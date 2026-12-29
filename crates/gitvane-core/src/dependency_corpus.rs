@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -6,10 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use providers::advisory::{
-    AdvisoryDownload, AdvisoryTransport, BundleRequest, ChangeRequest, OSV_BULK_ORIGIN_ALLOWLIST,
-    download_bundle, download_changes,
+    AdvisoryTransport, BundleRequest, ChangeRequest, OSV_BULK_ORIGIN_ALLOWLIST, download_bundle,
+    download_changes,
 };
-use providers::transport::conditional::ValidatorCache;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use shared_errors::{DependencyInsightsRejection, Error};
@@ -231,11 +229,6 @@ async fn wait_sync_lock(directory: PathBuf) -> shared_errors::Result<Arc<Advisor
     .await
 }
 
-struct SyncState {
-    validators: ValidatorCache,
-    revisions: BTreeMap<Ecosystem, String>,
-}
-
 async fn apply_changed_records(
     directory: &Path,
     budget: u64,
@@ -266,28 +259,21 @@ async fn apply_changed_records(
     }
 }
 
+#[derive(Default)]
 pub struct AdvisoryCorpusSync {
-    state: Arc<Mutex<SyncState>>,
+    session: Arc<Mutex<()>>,
 }
 
 impl AdvisoryCorpusSync {
-    pub fn new() -> shared_errors::Result<Self> {
-        Ok(Self {
-            state: Arc::new(Mutex::new(SyncState {
-                validators: ValidatorCache::new()?,
-                revisions: BTreeMap::new(),
-            })),
-        })
-    }
-
     pub async fn sync(
         &self,
         directory: PathBuf,
         request: SyncAdvisoryCorpusRequest,
         transport: &dyn AdvisoryTransport,
     ) -> shared_errors::Result<AdvisoryCorpusSyncOutcome> {
-        let session =
-            Arc::clone(&self.state).try_lock_owned().map_err(|_| Error::AdvisoryCorpusSyncBusy)?;
+        let session = Arc::clone(&self.session)
+            .try_lock_owned()
+            .map_err(|_| Error::AdvisoryCorpusSyncBusy)?;
         let lock = try_sync_lock(&directory)?;
         self.sync_locked(directory, request, transport, session, lock).await
     }
@@ -299,7 +285,7 @@ impl AdvisoryCorpusSync {
         cadence_hours: u32,
         transport: &dyn AdvisoryTransport,
     ) -> shared_errors::Result<Option<AdvisoryCorpusSyncOutcome>> {
-        let session = Arc::clone(&self.state).lock_owned().await;
+        let session = Arc::clone(&self.session).lock_owned().await;
         let lock = wait_sync_lock(directory.clone()).await?;
         let ecosystems = request.ecosystems.clone();
         let budget = request.budget_bytes;
@@ -324,7 +310,7 @@ impl AdvisoryCorpusSync {
         directory: PathBuf,
         request: SyncAdvisoryCorpusRequest,
         transport: &dyn AdvisoryTransport,
-        mut session: OwnedMutexGuard<SyncState>,
+        session: OwnedMutexGuard<()>,
         lock: Arc<AdvisorySyncLock>,
     ) -> shared_errors::Result<AdvisoryCorpusSyncOutcome> {
         if request.ecosystems.is_empty() || request.ecosystems.len() > DEPENDENCY_ECOSYSTEMS.len() {
@@ -354,28 +340,18 @@ impl AdvisoryCorpusSync {
                 } else {
                     ChangeRequest::since(&previous, ecosystem, byte_budget, now()?)
                 };
-                if let Some(changes) = changes {
-                    session.revisions.remove(&ecosystem);
-                    if apply_changed_records(&directory, budget, transport, changes, &lock).await? {
-                        return Ok(None);
-                    }
-                }
-                let previous = if !request.force
-                    && session.revisions.get(&ecosystem) == previous.bundle_revision_sha256.as_ref()
+                if let Some(changes) = changes
+                    && apply_changed_records(&directory, budget, transport, changes, &lock).await?
                 {
-                    Some(&previous)
-                } else {
-                    None
-                };
+                    return Ok(None);
+                }
                 download_bundle(
                     transport,
-                    &session.validators,
                     BundleRequest {
                         origin: OSV_BULK_ORIGIN_ALLOWLIST[0],
                         ecosystem,
                         byte_budget,
                         fetched_at_millis: now()?,
-                        previous,
                         expected_sha256: None,
                     },
                 )
@@ -383,8 +359,8 @@ impl AdvisoryCorpusSync {
                 .map(Some)
             }
             .await;
-            let download = match download {
-                Ok(Some(download)) => download,
+            let mut staged = match download {
+                Ok(Some(staged)) => staged,
                 Ok(None) => {
                     imported.push(ecosystem);
                     continue;
@@ -404,78 +380,42 @@ impl AdvisoryCorpusSync {
                 let result = (|| -> shared_errors::Result<()> {
                     let mut corpus =
                         store::advisory::AdvisoryStore::open_with_budget(&root, budget)?;
-                    let (provenance, pending) = match download {
-                        AdvisoryDownload::Staged(mut staged) => {
-                            if staged.provenance.freshness != AdvisoryFreshness::Fresh {
-                                return Err(invalid(INVALID_INSTALL));
-                            }
-                            let provenance = staged.provenance.clone();
-                            let revision = provenance
-                                .bundle_revision_sha256
-                                .as_deref()
-                                .ok_or_else(|| invalid(INVALID_INSTALL))?;
-                            let fetched = provenance
-                                .fetched_at_millis
-                                .ok_or_else(|| invalid(INVALID_INSTALL))?;
-                            let markers = staged.inspection.rejected_packages.clone();
-                            corpus.replace_ecosystem(
-                                ecosystem,
-                                revision,
-                                fetched,
-                                staged.packages()?,
-                                &markers,
-                            )?;
-                            (provenance, Some(staged.pending_validator))
-                        }
-                        AdvisoryDownload::NotModified { provenance, .. } => {
-                            let revision = provenance
-                                .bundle_revision_sha256
-                                .as_deref()
-                                .ok_or_else(|| invalid(INVALID_INSTALL))?;
-                            let fetched = provenance
-                                .fetched_at_millis
-                                .ok_or_else(|| invalid(INVALID_INSTALL))?;
-                            corpus.revalidate_ecosystem(ecosystem, revision, fetched)?;
-                            (provenance, None)
-                        }
-                    };
-                    corpus.update_pointer(now()?)?;
-                    if let Some(pending) = pending {
-                        session
-                            .validators
-                            .commit(pending.account_scope(), std::slice::from_ref(&pending))?;
+                    if staged.provenance.freshness != AdvisoryFreshness::Fresh {
+                        return Err(invalid(INVALID_INSTALL));
                     }
+                    let provenance = staged.provenance.clone();
                     let revision = provenance
                         .bundle_revision_sha256
+                        .as_deref()
                         .ok_or_else(|| invalid(INVALID_INSTALL))?;
-                    session.revisions.insert(ecosystem, revision);
-                    Ok(())
+                    let fetched =
+                        provenance.fetched_at_millis.ok_or_else(|| invalid(INVALID_INSTALL))?;
+                    let markers = staged.inspection.rejected_packages.clone();
+                    corpus.replace_ecosystem(
+                        ecosystem,
+                        revision,
+                        fetched,
+                        staged.packages()?,
+                        &markers,
+                    )?;
+                    corpus.update_pointer(now()?)
                 })();
                 drop(install_lock);
-                (session, result)
+                result
             })
             .await;
             match installed {
-                Ok((returned, result)) => {
-                    session = returned;
-                    if let Err(error) = result {
-                        failures.push(CorpusSyncFailure {
-                            ecosystem,
-                            reason: CorpusSyncFailureReason::Install,
-                            message: bounded_failure_message(&error.to_string()),
-                        });
-                    } else {
-                        imported.push(ecosystem);
-                    }
-                }
-                Err(error) => {
-                    session = Arc::clone(&self.state).lock_owned().await;
-                    failures.push(CorpusSyncFailure {
-                        ecosystem,
-                        reason: CorpusSyncFailureReason::Worker,
-                        message: bounded_failure_message(&format!("{INSTALL_WORKER}: {error}")),
-                    });
-                }
+                Ok(Ok(())) => imported.push(ecosystem),
+                Ok(Err(error)) => failures.push(CorpusSyncFailure {
+                    ecosystem,
+                    reason: CorpusSyncFailureReason::Install,
+                    message: bounded_failure_message(&error.to_string()),
+                }),
+                Err(error) => failures.push(CorpusSyncFailure {
+                    ecosystem,
+                    reason: CorpusSyncFailureReason::Worker,
+                    message: bounded_failure_message(&format!("{INSTALL_WORKER}: {error}")),
+                }),
             }
         }
         if imported.is_empty() && !ecosystems.is_empty() {

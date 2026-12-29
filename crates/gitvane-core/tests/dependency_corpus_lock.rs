@@ -35,7 +35,7 @@ async fn sync_refuses_an_advisory_lock_held_by_an_independent_file_handle() {
         .open(directory.path().join(SYNC_LOCK_FILE))
         .expect("lock file");
     lock.try_lock().expect("external owner holds lock");
-    let sync = AdvisoryCorpusSync::new().expect("sync");
+    let sync = AdvisoryCorpusSync::default();
     let request = SyncAdvisoryCorpusRequest {
         ecosystems: vec![Ecosystem::Npm],
         budget_bytes: DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES,
@@ -79,7 +79,7 @@ async fn a_failing_npm_bundle_leaves_the_crates_io_corpus_checked() {
         .expect("crates.io corpus");
     corpus.update_pointer(now).expect("published corpus");
     drop(corpus);
-    let sync = AdvisoryCorpusSync::new().expect("sync");
+    let sync = AdvisoryCorpusSync::default();
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let mut settled = Vec::new();
     run_corpus_refresh(
@@ -215,7 +215,7 @@ async fn a_refresh_of_a_stored_list_applies_only_the_changed_records() {
         missing: StatusCode::NOT_FOUND,
         requests: Mutex::default(),
     };
-    let sync = AdvisoryCorpusSync::new().expect("sync");
+    let sync = AdvisoryCorpusSync::default();
 
     let outcome = sync
         .sync(directory.path().to_owned(), npm_request(), &transport)
@@ -252,7 +252,7 @@ async fn only_an_unusable_or_missing_change_loads_the_whole_archive() {
             missing,
             requests: Mutex::default(),
         };
-        let sync = AdvisoryCorpusSync::new().expect("sync");
+        let sync = AdvisoryCorpusSync::default();
 
         let result = sync.sync(directory.path().to_owned(), npm_request(), &transport).await;
 

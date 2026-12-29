@@ -214,22 +214,6 @@ impl AdvisoryStore {
         Ok(AdvisoryReader { snapshot: self.engine.snapshot()?, now_millis, published: false })
     }
 
-    pub fn revalidate_ecosystem(
-        &mut self,
-        ecosystem: Ecosystem,
-        revision: &str,
-        fetched_at_millis: i64,
-    ) -> Result<()> {
-        records::revision(revision)?;
-        if fetched_at_millis < 0 {
-            return Err(invalid(INVALID_STATE));
-        }
-        self.engine.commit_optimistic(|snapshot| {
-            queries::revalidate(snapshot, ecosystem, revision, fetched_at_millis)
-                .map(|writes| (writes, ()))
-        })
-    }
-
     pub fn provenance(
         &mut self,
         ecosystem: Ecosystem,

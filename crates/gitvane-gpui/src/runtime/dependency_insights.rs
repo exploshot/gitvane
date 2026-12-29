@@ -308,7 +308,7 @@ impl RepositoryRuntime {
         let source = self.dependency_source();
         run_on(&self.handle, async move {
             let source = source?;
-            let sync = AdvisoryCorpusSync::new()?;
+            let sync = AdvisoryCorpusSync::default();
             let load_settings = || {
                 let store = Arc::clone(&source.store);
                 run_blocking(DEPENDENCY_SYNC_OPERATION, move || configured_settings(&store))
@@ -356,7 +356,7 @@ impl RepositoryRuntime {
                 force: false,
             };
             let transport = ReqwestAdvisoryTransport::new()?;
-            AdvisoryCorpusSync::new()?.sync(source.directory.clone(), request, &transport).await
+            AdvisoryCorpusSync::default().sync(source.directory.clone(), request, &transport).await
         })
     }
 

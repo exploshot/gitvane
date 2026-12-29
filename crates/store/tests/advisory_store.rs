@@ -152,7 +152,13 @@ fn crash_between_corpus_commit_and_pointer_publication_refuses_lookup() {
     assert!(!after.is_empty());
     assert_eq!(after[0], package(1, false).finding);
     store
-        .revalidate_ecosystem(Ecosystem::CratesIo, &revision(SECOND_DIGEST_BYTE), FETCHED_AT + 2)
+        .replace_ecosystem(
+            Ecosystem::CratesIo,
+            &revision(SECOND_DIGEST_BYTE),
+            FETCHED_AT + 2,
+            corpus(1, false),
+            &[],
+        )
         .expect("simulate timestamp disagreement");
     store
         .reader(FETCHED_AT + 2)

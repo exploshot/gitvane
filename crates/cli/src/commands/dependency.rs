@@ -193,7 +193,7 @@ pub async fn run_global(command: CorpusCommand) -> Result<Output, Failure> {
             }
             request.budget_bytes = configured.corpus_budget_bytes;
             let transport = providers::advisory::ReqwestAdvisoryTransport::new()?;
-            let sync = gitvane_core::dependency_corpus::AdvisoryCorpusSync::new()?;
+            let sync = gitvane_core::dependency_corpus::AdvisoryCorpusSync::default();
             let result = sync.sync(directory, request, &transport).await?;
             output(SYNC_COMMAND, "sync", &result)
         }

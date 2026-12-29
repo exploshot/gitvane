@@ -6,7 +6,7 @@ use shared_types::{AdvisoryFinding, DEPENDENCY_ECOSYSTEMS, Ecosystem, MAX_ADVISO
 use super::records::{self, AdvisoryPackage, AdvisoryProvenanceRecord, MAX_METADATA_BYTES};
 use super::{INVALID_STATE, database_error, invalid};
 use crate::engine::{
-    ADVISORY_PACKAGES, ADVISORY_PROVENANCE, ADVISORY_REJECTED, RecordKey, Snapshot, WriteSet,
+    ADVISORY_PACKAGES, ADVISORY_PROVENANCE, ADVISORY_REJECTED, RecordKey, Snapshot,
 };
 
 const JSON_OVERSIZED: &str = "stored advisory metadata exceeds its bound";
@@ -125,25 +125,4 @@ pub(super) fn lookup(
             Ok(package.finding)
         })
         .collect()
-}
-
-pub(super) fn revalidate(
-    snapshot: &Snapshot,
-    ecosystem: Ecosystem,
-    revision: &str,
-    fetched_at: i64,
-) -> Result<WriteSet> {
-    let key = ecosystem_prefix(ecosystem);
-    let current = snapshot
-        .get(&ADVISORY_PROVENANCE, &key)?
-        .filter(|record| record.value.revision == revision && record.value.fetched_at <= fetched_at)
-        .ok_or_else(|| invalid(INVALID_STATE))?;
-    let mut writes = WriteSet::new();
-    writes.put_if(
-        &ADVISORY_PROVENANCE,
-        &key,
-        current.version,
-        &AdvisoryProvenanceRecord { fetched_at, ..current.value },
-    )?;
-    Ok(writes)
 }

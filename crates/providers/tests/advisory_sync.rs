@@ -1,8 +1,7 @@
 use providers::advisory::{
-    AdvisoryDownload, AdvisoryResponse, AdvisoryTransport, BundleBody, BundleFuture, BundleRequest,
+    AdvisoryResponse, AdvisoryTransport, BundleBody, BundleFuture, BundleRequest,
     OSV_BULK_ORIGIN_ALLOWLIST, download_bundle, inspect_archive,
 };
-use providers::transport::conditional::ValidatorCache;
 use reqwest::{
     StatusCode, Url,
     header::{ETAG, HeaderMap, HeaderValue},
@@ -10,11 +9,10 @@ use reqwest::{
 use sha2::{Digest, Sha256};
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::{
-    AdvisoryFreshness, AdvisoryProvenance, Ecosystem, MAX_ADVISORY_ARCHIVE_ENTRY_BYTES,
-    MAX_ADVISORY_BUNDLE_BYTES,
+    AdvisoryFreshness, Ecosystem, MAX_ADVISORY_ARCHIVE_ENTRY_BYTES, MAX_ADVISORY_BUNDLE_BYTES,
 };
 use std::collections::VecDeque;
-use std::io::{Cursor, Read, Write};
+use std::io::{Cursor, Write};
 use std::sync::{
     Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -120,13 +118,12 @@ fn mixed_bundle_with_rejected(records: usize, rejected: &[u8]) -> Vec<u8> {
     writer.finish().expect("finish").into_inner()
 }
 
-fn request(previous: Option<&AdvisoryProvenance>) -> BundleRequest<'_> {
+fn request() -> BundleRequest<'static> {
     BundleRequest {
         origin: OSV_BULK_ORIGIN_ALLOWLIST[0],
         ecosystem: Ecosystem::Npm,
         byte_budget: MAX_ADVISORY_BUNDLE_BYTES,
         fetched_at_millis: TIMESTAMP,
-        previous,
         expected_sha256: None,
     }
 }
@@ -148,11 +145,9 @@ async fn sync_rejects_bundle_exceeding_the_byte_budget_before_completion() {
     let limit = bytes.len() as u64 - 1;
     for length in [Some(bytes.len() as u64), None] {
         let transport = FakeTransport::new(&bytes, StatusCode::OK, length, false);
-        let mut options = request(None);
+        let mut options = request();
         options.byte_budget = limit;
-        let error = download_bundle(&transport, &ValidatorCache::new().expect("cache"), options)
-            .await
-            .expect_err("budget");
+        let error = download_bundle(&transport, options).await.expect_err("budget");
         assert!(matches!(rejection(error), DependencyInsightsRejection::BundleOverBudget { .. }));
         assert_eq!(transport.calls.load(Ordering::SeqCst), 1);
     }
@@ -161,11 +156,9 @@ async fn sync_rejects_bundle_exceeding_the_byte_budget_before_completion() {
 #[tokio::test]
 async fn sync_rejects_non_allowlisted_origin() {
     let transport = FakeTransport::new(&[], StatusCode::OK, None, false);
-    let mut options = request(None);
+    let mut options = request();
     options.origin = "https://attacker.invalid/osv-vulnerabilities";
-    let error = download_bundle(&transport, &ValidatorCache::new().expect("cache"), options)
-        .await
-        .expect_err("origin");
+    let error = download_bundle(&transport, options).await.expect_err("origin");
     assert!(matches!(rejection(error), DependencyInsightsRejection::BundleOriginRejected { .. }));
     assert_eq!(transport.calls.load(Ordering::SeqCst), 0);
 }
@@ -174,53 +167,23 @@ async fn sync_rejects_non_allowlisted_origin() {
 async fn sync_records_digest_and_refuses_mismatched_repeat_import() {
     let bytes = valid_bundle();
     let digest = format!("{:x}", Sha256::digest(&bytes));
-    let cache = ValidatorCache::new().expect("cache");
     let transport = FakeTransport::new(&bytes, StatusCode::OK, None, false);
-    let result = download_bundle(&transport, &cache, request(None)).await.expect("download");
-    let AdvisoryDownload::Staged(staged) = result else { panic!("staged expected") };
+    let staged = download_bundle(&transport, request()).await.expect("download");
     assert!(staged.inspection.accepted_records >= MIN_FIXTURE_RECORDS);
     assert_eq!(staged.provenance.bundle_revision_sha256.as_deref(), Some(digest.as_str()));
     assert_eq!(staged.provenance.freshness, AdvisoryFreshness::Fresh);
     let different = format!("{:x}", Sha256::digest(b"different bundle"));
-    let mut options = request(None);
+    let mut options = request();
     options.expected_sha256 = Some(&different);
     let transport = FakeTransport::new(&bytes, StatusCode::OK, None, false);
-    let error = download_bundle(&transport, &cache, options).await.expect_err("digest");
+    let error = download_bundle(&transport, options).await.expect_err("digest");
     assert!(matches!(rejection(error), DependencyInsightsRejection::BundleDigestMismatch { .. }));
-    assert!(cache.is_empty().expect("cache remains uncommitted"));
 }
 
 #[tokio::test]
-async fn interrupted_sync_leaves_the_previous_bundle_intact() {
-    let bytes = valid_bundle();
-    let mut previous = tempfile::tempfile().expect("previous corpus fixture");
-    previous.write_all(&bytes).expect("previous content");
-    let cache = ValidatorCache::new().expect("cache");
-    let transport = FakeTransport::new(&bytes, StatusCode::OK, None, false);
-    let AdvisoryDownload::Staged(staged) =
-        download_bundle(&transport, &cache, request(None)).await.expect("initial download")
-    else {
-        panic!("staged expected")
-    };
-    assert!(staged.inspection.accepted_records >= MIN_FIXTURE_RECORDS);
-    cache
-        .commit(
-            staged.pending_validator.account_scope(),
-            std::slice::from_ref(&staged.pending_validator),
-        )
-        .expect("commit");
-    let before = cache.records(staged.pending_validator.account_scope()).expect("records");
-    assert!(!before.is_empty());
-    let transport = FakeTransport::new(&bytes, StatusCode::OK, None, true);
-    download_bundle(&transport, &cache, request(Some(&staged.provenance)))
-        .await
-        .expect_err("interruption");
-    assert_eq!(cache.records(staged.pending_validator.account_scope()).expect("records"), before);
-    use std::io::Seek;
-    previous.rewind().expect("rewind");
-    let mut after = Vec::new();
-    previous.read_to_end(&mut after).expect("read previous");
-    assert_eq!(after, bytes);
+async fn an_interrupted_download_is_refused() {
+    let transport = FakeTransport::new(&valid_bundle(), StatusCode::OK, None, true);
+    download_bundle(&transport, request()).await.expect_err("interruption");
 }
 
 #[test]
@@ -267,9 +230,7 @@ fn zip_bomb_ratio_and_entry_size_are_rejected() {
 async fn redirects_and_unsolicited_not_modified_are_rejected() {
     for status in [StatusCode::FOUND, StatusCode::NOT_MODIFIED] {
         let transport = FakeTransport::new(&[], status, None, true);
-        download_bundle(&transport, &ValidatorCache::new().expect("cache"), request(None))
-            .await
-            .expect_err("response rejected");
+        download_bundle(&transport, request()).await.expect_err("response rejected");
         assert_eq!(transport.calls.load(Ordering::SeqCst), 1);
     }
 }
@@ -315,11 +276,9 @@ async fn lying_content_length_does_not_bypass_stream_budget() {
             >= MIN_FIXTURE_RECORDS
     );
     let transport = FakeTransport::new(&bytes, StatusCode::OK, Some(1), false);
-    let mut options = request(None);
+    let mut options = request();
     options.byte_budget = CHUNK_BYTES as u64;
-    let error = download_bundle(&transport, &ValidatorCache::new().expect("cache"), options)
-        .await
-        .expect_err("stream limit");
+    let error = download_bundle(&transport, options).await.expect_err("stream limit");
     assert!(matches!(rejection(error), DependencyInsightsRejection::BundleOverBudget { .. }));
 }
 
@@ -335,13 +294,7 @@ async fn verified_archive_yields_shared_ingestion_records() {
         zip::CompressionMethod::Stored,
     );
     let transport = FakeTransport::new(&bytes, StatusCode::OK, None, false);
-    let downloaded =
-        download_bundle(&transport, &ValidatorCache::new().expect("cache"), request(None))
-            .await
-            .expect("download");
-    let AdvisoryDownload::Staged(mut staged) = downloaded else {
-        panic!("expected staged archive");
-    };
+    let mut staged = download_bundle(&transport, request()).await.expect("download");
     let records: Vec<shared_types::dependency_insights::AdvisoryPackage> = staged
         .packages()
         .expect("verified iterator")
@@ -372,13 +325,7 @@ async fn invalid_ranges_and_conflicting_licences_refuse_ingestion() {
             zip::CompressionMethod::Stored,
         );
         let transport = FakeTransport::new(&bytes, StatusCode::OK, None, false);
-        let downloaded =
-            download_bundle(&transport, &ValidatorCache::new().expect("cache"), request(None))
-                .await
-                .expect("download");
-        let AdvisoryDownload::Staged(mut staged) = downloaded else {
-            panic!("expected staged archive");
-        };
+        let mut staged = download_bundle(&transport, request()).await.expect("download");
         assert!(matches!(
             staged.packages().err().expect("cannot normalize archive"),
             Error::DependencyInsights {
@@ -450,13 +397,7 @@ async fn a_record_with_several_cvss_vectors_keeps_the_highest_rated_one() {
         zip::CompressionMethod::Stored,
     );
     let transport = FakeTransport::new(&bytes, StatusCode::OK, None, false);
-    let downloaded =
-        download_bundle(&transport, &ValidatorCache::new().expect("cache"), request(None))
-            .await
-            .expect("download");
-    let AdvisoryDownload::Staged(mut staged) = downloaded else {
-        panic!("expected staged archive");
-    };
+    let mut staged = download_bundle(&transport, request()).await.expect("download");
     let packages: Vec<_> =
         staged.packages().expect("iterator").collect::<Result<_>>().expect("normalized");
     assert!(packages.len() as u64 >= MIN_FIXTURE_RECORDS);
@@ -493,13 +434,8 @@ async fn normalized_osv_records_preserve_exact_versions_last_affected_and_limits
         zip::CompressionMethod::Stored,
     );
     let transport = FakeTransport::new(&bytes, StatusCode::OK, None, false);
-    let options = BundleRequest { ecosystem: Ecosystem::PyPi, ..request(None) };
-    let downloaded = download_bundle(&transport, &ValidatorCache::new().expect("cache"), options)
-        .await
-        .expect("download");
-    let AdvisoryDownload::Staged(mut staged) = downloaded else {
-        panic!("expected staged archive");
-    };
+    let options = BundleRequest { ecosystem: Ecosystem::PyPi, ..request() };
+    let mut staged = download_bundle(&transport, options).await.expect("download");
     let packages: Vec<_> =
         staged.packages().expect("iterator").collect::<Result<_>>().expect("normalized");
     assert!(packages.len() as u64 >= MIN_FIXTURE_RECORDS);

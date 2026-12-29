@@ -18,19 +18,14 @@ use shared_types::dependency_insights::{
 };
 
 use super::{ArchiveInspection, inspect_archive, invalid, rejected};
-use crate::transport::{
-    conditional::{RequestKey, ValidatorCache, ValidatorCapture},
-    origin::InstanceOrigin,
-};
+use crate::transport::origin::InstanceOrigin;
 
 pub const OSV_BULK_ORIGIN_ALLOWLIST: [&str; 1] =
     ["https://storage.googleapis.com/osv-vulnerabilities"];
 pub const ADVISORY_BUNDLE_DEADLINE_SECONDS: u64 = 1_800;
 const CONNECT_TIMEOUT_SECONDS: u64 = 10;
 const BUNDLE_FILE: &str = "all.zip";
-const VALIDATOR_SCOPE: &str = "osv-bulk-export";
 const USER_AGENT: &str = "GitVane/0.1";
-const INVALID_REVALIDATION: &str = "invalid advisory revalidation timestamp";
 const BUNDLE_ID: &str = "osv-bundle";
 const IDENTITY_ENCODING: &str = "identity";
 
@@ -129,7 +124,6 @@ pub struct BundleRequest<'a> {
     pub ecosystem: Ecosystem,
     pub byte_budget: u64,
     pub fetched_at_millis: i64,
-    pub previous: Option<&'a AdvisoryProvenance>,
     pub expected_sha256: Option<&'a str>,
 }
 
@@ -138,7 +132,6 @@ pub struct StagedAdvisoryBundle {
     pub ecosystem: Ecosystem,
     pub provenance: AdvisoryProvenance,
     pub inspection: ArchiveInspection,
-    pub pending_validator: ValidatorCapture,
     file: File,
 }
 
@@ -151,20 +144,13 @@ impl StagedAdvisoryBundle {
     }
 }
 
-#[derive(Debug)]
-pub enum AdvisoryDownload {
-    NotModified { provenance: AdvisoryProvenance, transferred_bytes: u64 },
-    Staged(StagedAdvisoryBundle),
-}
-
 pub async fn download_bundle(
     transport: &dyn AdvisoryTransport,
-    validators: &ValidatorCache,
     request: BundleRequest<'_>,
-) -> Result<AdvisoryDownload> {
+) -> Result<StagedAdvisoryBundle> {
     tokio::time::timeout(
         Duration::from_secs(ADVISORY_BUNDLE_DEADLINE_SECONDS),
-        download(transport, validators, request),
+        download(transport, request),
     )
     .await
     .map_err(|_| invalid(BUNDLE_ID, "bundle deadline exceeded"))?
@@ -172,9 +158,8 @@ pub async fn download_bundle(
 
 async fn download(
     transport: &dyn AdvisoryTransport,
-    validators: &ValidatorCache,
     request: BundleRequest<'_>,
-) -> Result<AdvisoryDownload> {
+) -> Result<StagedAdvisoryBundle> {
     let started = Instant::now();
     if !OSV_BULK_ORIGIN_ALLOWLIST.contains(&request.origin) {
         return Err(rejected(DependencyInsightsRejection::BundleOriginRejected {
@@ -193,42 +178,7 @@ async fn download(
     }
     let origin = InstanceOrigin::parse(request.origin)?;
     let url = origin.resolve(&[request.ecosystem.osv_name(), BUNDLE_FILE], &[])?;
-    let key = RequestKey::for_url(&url)?;
-    let previous = request.previous.filter(|value| {
-        value.freshness != AdvisoryFreshness::Absent
-            && value.freshness != AdvisoryFreshness::Invalid
-            && value.bundle_revision_sha256.as_ref().is_some_and(|digest| valid_digest(digest))
-    });
-    let cached = if previous.is_some() { validators.lookup(&key)? } else { None };
-    let headers = match &cached {
-        Some(value) => value.request_headers()?,
-        None => HeaderMap::new(),
-    };
-    let mut response = transport.get(url, headers).await?;
-    if response.status == StatusCode::NOT_MODIFIED {
-        let provenance = previous
-            .filter(|_| cached.is_some())
-            .ok_or_else(|| invalid(BUNDLE_ID, "unsolicited not-modified response"))?;
-        if let Some(expected) = request.expected_sha256
-            && !provenance
-                .bundle_revision_sha256
-                .as_deref()
-                .is_some_and(|observed| observed.eq_ignore_ascii_case(expected))
-        {
-            return Err(invalid(BUNDLE_ID, "not-modified revision does not match expected digest"));
-        }
-        let fetched_at =
-            provenance.fetched_at_millis.ok_or_else(|| invalid(BUNDLE_ID, INVALID_REVALIDATION))?;
-        if request.fetched_at_millis < fetched_at {
-            return Err(invalid(BUNDLE_ID, INVALID_REVALIDATION));
-        }
-        let provenance = AdvisoryProvenance {
-            fetched_at_millis: Some(request.fetched_at_millis),
-            freshness: AdvisoryFreshness::Fresh,
-            ..provenance.clone()
-        };
-        return Ok(AdvisoryDownload::NotModified { provenance, transferred_bytes: 0 });
-    }
+    let mut response = transport.get(url, HeaderMap::new()).await?;
     accepted(&response)?;
     let limit = request.byte_budget.min(MAX_ADVISORY_BUNDLE_BYTES);
     if let Some(length) = response.content_length {
@@ -282,19 +232,7 @@ async fn download(
         fetched_at_millis: Some(request.fetched_at_millis),
         freshness,
     };
-    let pending_validator = ValidatorCache::capture(
-        VALIDATOR_SCOPE,
-        &key,
-        &response.headers,
-        request.fetched_at_millis,
-    )?;
-    Ok(AdvisoryDownload::Staged(StagedAdvisoryBundle {
-        ecosystem: request.ecosystem,
-        provenance,
-        inspection,
-        pending_validator,
-        file,
-    }))
+    Ok(StagedAdvisoryBundle { ecosystem: request.ecosystem, provenance, inspection, file })
 }
 
 fn valid_digest(digest: &str) -> bool {

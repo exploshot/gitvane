@@ -40,6 +40,7 @@ struct RawGuestManifest {
     rootfs_uncompressed_bytes: u64,
     rootfs_shipped_bytes: u64,
     layers: Vec<GuestLayer>,
+    account_disk: Option<u32>,
 }
 
 pub struct GuestManifest {
@@ -91,6 +92,10 @@ impl GuestManifest {
             return Err(MicroVmRefusal::InvalidGuestDigest);
         }
         Ok(revision)
+    }
+
+    pub fn account_disk(&self) -> Option<u32> {
+        self.raw.account_disk
     }
 
     pub fn layers(&self) -> &[GuestLayer] {

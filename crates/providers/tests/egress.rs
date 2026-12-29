@@ -8,7 +8,6 @@ use providers::egress::{
 };
 use providers::model_keys::{ModelKeychain, ModelSecret, model_price};
 use providers::model_spend::RunSpendMeter;
-use providers::subscription_auth::SubscriptionSource;
 use reqwest::{
     Url,
     header::{AUTHORIZATION, HeaderName, HeaderValue},
@@ -64,13 +63,15 @@ fn configured_model_key_is_attached_only_to_its_account_and_origin() {
         AccountCredentialReference::ApiKey { handle: TEST_MODEL_HANDLE.to_owned() };
     let registry = AccountRegistry::new(vec![account], Vec::new(), Vec::new()).expect("registry");
     assert_eq!(registry.accounts().len(), 1);
-    let (_, credentials) = ProfileCredentials::from_configuration_with_keychain(
+    let (policy, credentials) = ProfileCredentials::from_configuration_with_keychain(
         &[],
         &registry,
         Some(&AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("selected account")),
         Arc::new(TestModelKeychain),
     )
     .expect("policy");
+    let model = policy.hosts().iter().find(|entry| entry.host() == MODEL_HOST).expect("model");
+    assert_eq!(model.methods(), &[EgressMethod::Get, EgressMethod::Post]);
     let url = Url::parse(&format!("https://{MODEL_HOST}/v1/messages")).expect("model URL");
     let (name, value) = credentials
         .authorization(MODEL_HOST, MODEL_ACCOUNT_ID, &url)
@@ -424,7 +425,7 @@ fn configured_model_and_package_policy_is_exact_and_account_bound() {
     .expect("policy");
     assert!(policy.hosts().len() >= 2);
     let model = policy.hosts().iter().find(|entry| entry.host() == MODEL_HOST).expect("model");
-    assert_eq!(model.methods(), &[EgressMethod::Get, EgressMethod::Post]);
+    assert_eq!(model.methods(), &[EgressMethod::Connect]);
     assert!(policy.hosts().iter().all(|entry| entry.host() != DISABLED_MODEL_HOST));
     let package =
         policy.hosts().iter().find(|entry| entry.host() == PACKAGE_HOST).expect("package");
@@ -478,141 +479,68 @@ fn selected_model_account_excludes_other_enabled_accounts_and_credentials() {
     assert!(other_policy.hosts().iter().all(|entry| entry.host() != MODEL_HOST));
 }
 
+const DECOY_URL: &str = "https://other.chatgpt.com";
+
 #[test]
-fn selected_codex_subscription_routes_only_to_allowlisted_workspace_hosts() {
-    let account = model_account(MODEL_ACCOUNT_ID, AccountToolKind::Codex, true);
-    let registry = AccountRegistry::new(vec![account], Vec::new(), Vec::new()).expect("registry");
-    assert_eq!(registry.accounts().len(), 1);
-    let selected = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("selected account");
-    let (policy, credentials) =
-        ProfileCredentials::from_configuration(&[], &registry, Some(&selected)).expect("policy");
-    assert_eq!(
-        credentials.model_hosts(),
-        vec![CHATGPT_MODEL_HOST, CHATGPT_GOV_HOST, CODEX_AUTH_HOST]
-    );
-    for host in [CHATGPT_MODEL_HOST, CHATGPT_GOV_HOST] {
-        assert!(policy.hosts().iter().any(|entry| entry.host() == host));
-    }
-    let id = session('a');
-    let (mut proxy, nonce) = EgressProxy::new(id.clone(), policy).expect("proxy");
-    let resolver = FakeResolver::new(&[PUBLIC_V4]);
-    let request = |url: String, method| EgressRequest {
-        url,
-        method,
-        account_id: MODEL_ACCOUNT_ID.to_owned(),
-        headers: Vec::new(),
-    };
-    let allowed = [
-        request(
-            format!("https://{CHATGPT_GOV_HOST}/backend-api/codex/responses"),
-            EgressMethod::Post,
+fn a_subscription_account_tunnels_to_exactly_the_hosts_of_its_tool() {
+    let cases: [(AccountToolKind, &[&str], &[&str]); 3] = [
+        (
+            AccountToolKind::ClaudeCode,
+            &["api.anthropic.com", "platform.claude.com"],
+            &["claude.ai"],
         ),
-        request(
-            format!("https://{CHATGPT_MODEL_HOST}/backend-api/codex/responses"),
-            EgressMethod::Post,
-        ),
+        (AccountToolKind::Codex, &[CHATGPT_MODEL_HOST, CHATGPT_GOV_HOST, CODEX_AUTH_HOST], &[]),
+        (AccountToolKind::Antigravity, &ANTIGRAVITY_HOSTS, &["accounts.google.com"]),
     ];
-    let mut allowed_count = 0;
-    for request in &allowed {
-        assert!(proxy.authorize(&id, &nonce, request, &resolver).is_ok(), "{}", request.url);
-        allowed_count += 1;
+    assert_eq!(cases.len(), 3);
+    for (tool, run, sign_in) in cases {
+        let (mut policy, mut credentials) = run_credentials(tool);
+        let hosts = |credentials: &ProfileCredentials| {
+            credentials
+                .model_hosts()
+                .iter()
+                .map(|host| {
+                    assert_eq!(host.methods(), &[EgressMethod::Connect], "{}", host.host());
+                    host.host().to_owned()
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(hosts(&credentials), run);
+        let account = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account");
+        credentials.allow_vendor_sign_in(&mut policy, tool, &account).expect("sign-in hosts");
+        assert_eq!(hosts(&credentials), [run, sign_in].concat());
     }
-    assert!(allowed_count > 0);
-    let refused = [
-        request(
-            format!("https://{CHATGPT_GOV_HOST}/backend-api/wham/accounts/check"),
-            EgressMethod::Get,
-        ),
-        request(
-            format!("https://{CHATGPT_GOV_HOST}/backend-api/wham/accounts/other"),
-            EgressMethod::Get,
-        ),
-        request(
-            format!("https://{CHATGPT_GOV_HOST}/backend-api/wham/config/bundle"),
-            EgressMethod::Get,
-        ),
-        request(
-            format!("https://{CHATGPT_GOV_HOST}/backend-api/codex/../wham/accounts/check"),
-            EgressMethod::Post,
-        ),
-        request(format!("https://{CHATGPT_GOV_HOST}/api/auth/session"), EgressMethod::Get),
-        request(
-            "https://other.chatgpt.com/backend-api/codex/responses".to_owned(),
-            EgressMethod::Post,
-        ),
-        request(
-            format!("https://{CHATGPT_GOV_HOST}:8443/backend-api/codex/responses"),
-            EgressMethod::Post,
-        ),
-    ];
-    let mut refused_count = 0;
-    for request in &refused {
-        assert_denied(proxy.authorize(&id, &nonce, request, &resolver));
-        refused_count += 1;
-    }
-    assert!(refused_count > 0);
 }
 
 #[tokio::test]
-async fn selected_codex_subscription_can_renew_only_at_oauth_token_path() {
-    let account = model_account(MODEL_ACCOUNT_ID, AccountToolKind::Codex, true);
-    let registry = AccountRegistry::new(vec![account], Vec::new(), Vec::new()).expect("registry");
-    assert_eq!(registry.accounts().len(), 1);
-    let selected = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("selected account");
-    let (policy, credentials) =
-        ProfileCredentials::from_configuration(&[], &registry, Some(&selected)).expect("policy");
-    assert!(policy.hosts().len() >= 3);
-    assert!(policy.hosts().iter().any(|host| host.host() == CODEX_AUTH_HOST));
-    let resolver = FakeResolver::new(&[PUBLIC_V4]);
-    let transport = FakeHttpTransport::new(vec![reply(200, None)]);
-    let request = EgressRequest {
-        url: format!("https://{CODEX_AUTH_HOST}/oauth/token"),
-        method: EgressMethod::Post,
-        account_id: MODEL_ACCOUNT_ID.to_owned(),
-        headers: Vec::new(),
-    };
-    let exchange = EgressService::new(policy.clone())
-        .execute(
-            session('a'),
-            request,
-            br#"{"grant_type":"refresh_token"}"#,
-            &resolver,
-            &transport,
-            &credentials,
-        )
-        .await
-        .expect("exchange");
-    assert_eq!(exchange.response.expect("response").status, 200);
-    assert_eq!(transport.calls.lock().expect("calls").len(), 1);
-    let id = session('b');
-    let (mut proxy, nonce) = EgressProxy::new(id.clone(), policy).expect("proxy");
-    let wrong_path = EgressRequest {
-        url: format!("https://{CODEX_AUTH_HOST}/api/auth/session"),
-        method: EgressMethod::Post,
-        account_id: MODEL_ACCOUNT_ID.to_owned(),
-        headers: Vec::new(),
-    };
-    assert_denied(proxy.authorize(&id, &nonce, &wrong_path, &resolver));
-    let wrong_method = EgressRequest {
-        url: format!("https://{CODEX_AUTH_HOST}/oauth/token"),
-        method: EgressMethod::Get,
-        account_id: MODEL_ACCOUNT_ID.to_owned(),
-        headers: Vec::new(),
-    };
-    assert_denied(proxy.authorize(&id, &nonce, &wrong_method, &resolver));
-    let broad_policy = EgressPolicy::new(vec![
-        AllowedHost::new(CODEX_AUTH_HOST, vec![EgressMethod::Get, EgressMethod::Post])
-            .expect("auth host"),
-    ]);
-    let broad_id = session('c');
-    let (mut broad_proxy, broad_nonce) =
-        EgressProxy::new(broad_id.clone(), broad_policy).expect("proxy");
-    assert_denied(broad_proxy.authorize(&broad_id, &broad_nonce, &wrong_method, &resolver));
+async fn a_subscription_account_takes_no_request_on_the_vendor_routes() {
+    let requests = [
+        (AccountToolKind::ClaudeCode, "https://api.anthropic.com/v1/messages"),
+        (AccountToolKind::Codex, "https://chatgpt.com/backend-api/codex/responses"),
+        (AccountToolKind::Codex, "https://auth.openai.com/oauth/token"),
+    ];
+    assert_eq!(requests.len(), 3);
+    for (tool, url) in requests {
+        let request = Call { method: EgressMethod::Post, ..call_without_headers(url) };
+        assert_eq!(
+            decision_of(tool, request).await,
+            EgressDecision::Refused(EgressRefusal::HostNotAllowed),
+            "{url}"
+        );
+        let tunnel = url.split('/').take(3).collect::<Vec<_>>().join("/");
+        assert_eq!(
+            decision_of(tool, call_without_headers(&tunnel)).await,
+            EgressDecision::Allowed,
+            "{tunnel}"
+        );
+    }
+    assert_eq!(
+        decision_of(AccountToolKind::Codex, call_without_headers(DECOY_URL)).await,
+        EgressDecision::Refused(EgressRefusal::KnownHostBlocked)
+    );
 }
 
-const OWN_TOKEN: &str = "own-subscription-token";
 const FOREIGN_BEARER: &str = "Bearer foreign-token";
-const FOREIGN_KEY: &str = "foreign-api-key";
 
 struct Call {
     method: EgressMethod,
@@ -634,26 +562,11 @@ fn run_credentials(tool: AccountToolKind) -> (EgressPolicy, ProfileCredentials) 
     )
     .expect("registry");
     let account = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account");
-    let (policy, mut credentials) =
-        ProfileCredentials::from_configuration(&[], &registry, Some(&account)).expect("policy");
-    let payload = match tool {
-        AccountToolKind::ClaudeCode => {
-            format!("{{\"claudeAiOauth\":{{\"accessToken\":\"{OWN_TOKEN}\"}}}}")
-        }
-        AccountToolKind::Codex => format!("{{\"tokens\":{{\"access_token\":\"{OWN_TOKEN}\"}}}}"),
-        AccountToolKind::Antigravity => return (policy, credentials),
-    };
-    let source = SubscriptionSource::Payload { tool, bytes: payload.into_bytes() };
-    credentials.hold_subscription(&account, source);
-    (policy, credentials)
+    ProfileCredentials::from_configuration(&[], &registry, Some(&account)).expect("policy")
 }
 
 async fn decision_of(tool: AccountToolKind, call: Call) -> EgressDecision {
     let body: &[u8] = if call.method == EgressMethod::Post { b"{}" } else { &[] };
-    decision_with_body(tool, call, body).await
-}
-
-async fn decision_with_body(tool: AccountToolKind, call: Call, body: &[u8]) -> EgressDecision {
     let (policy, credentials) = run_credentials(tool);
     let transport = FakeHttpTransport::new(vec![reply(200, None)]);
     let request = EgressRequest {
@@ -678,37 +591,15 @@ async fn decision_with_body(tool: AccountToolKind, call: Call, body: &[u8]) -> E
     exchange.decisions.first().expect("decision").decision.clone()
 }
 
-#[tokio::test]
-async fn the_requests_of_a_normal_run_of_each_program_pass() {
-    let own = format!("Bearer {OWN_TOKEN}");
-    let bearer = ("authorization", own.as_str());
-    let claude = |method, url: &str| {
-        (AccountToolKind::ClaudeCode, call(method, url, MODEL_ACCOUNT_ID, bearer))
-    };
-    let codex =
-        |method, url: &str| (AccountToolKind::Codex, call(method, url, MODEL_ACCOUNT_ID, bearer));
-    let requests = vec![
-        claude(EgressMethod::Post, "https://api.anthropic.com/v1/messages?beta=true"),
-        claude(EgressMethod::Post, "https://api.anthropic.com/v1/messages/count_tokens?beta=true"),
-        codex(EgressMethod::Post, "https://chatgpt.com/backend-api/codex/responses"),
-        codex(EgressMethod::Get, "https://chatgpt.com/backend-api/codex/models?client_version=1"),
-        codex(EgressMethod::Get, "https://chatgpt.com/backend-api/wham/accounts/check"),
-    ];
-    assert!(requests.len() >= 5);
-    for (tool, request) in requests {
-        let url = request.url.clone();
-        assert_eq!(decision_of(tool, request).await, EgressDecision::Allowed, "{url}");
-    }
-}
-
-const ANTIGRAVITY_RUN_URLS: [&str; 6] = [
-    "https://oauth2.googleapis.com",
-    "https://daily-cloudcode-pa.googleapis.com",
-    "https://cloudcode-pa.googleapis.com",
-    "https://aicode.googleapis.com",
-    "https://www.googleapis.com",
-    "https://businessaicode.googleapis.com",
+const ANTIGRAVITY_HOSTS: [&str; 6] = [
+    "oauth2.googleapis.com",
+    "daily-cloudcode-pa.googleapis.com",
+    "cloudcode-pa.googleapis.com",
+    "aicode.googleapis.com",
+    "www.googleapis.com",
+    "businessaicode.googleapis.com",
 ];
+
 const DAILY_URL: &str = "https://daily-cloudcode-pa.googleapis.com";
 const PRIVATE_V4: &str = "10.0.0.1";
 const TUNNEL_WAIT: Duration = Duration::from_millis(200);
@@ -833,9 +724,10 @@ async fn open_tunnels_are_limited_until_one_closes() {
 
 #[tokio::test]
 async fn only_an_exact_antigravity_host_on_a_public_address_is_tunnelled() {
-    assert_eq!(ANTIGRAVITY_RUN_URLS.len(), 6);
-    for url in ANTIGRAVITY_RUN_URLS {
-        let decision = decision_of(AccountToolKind::Antigravity, call_without_headers(url)).await;
+    assert_eq!(ANTIGRAVITY_HOSTS.len(), 6);
+    for host in ANTIGRAVITY_HOSTS {
+        let url = format!("https://{host}");
+        let decision = decision_of(AccountToolKind::Antigravity, call_without_headers(&url)).await;
         assert_eq!(decision, EgressDecision::Allowed, "{url}");
     }
     let refused = [
@@ -898,40 +790,6 @@ async fn no_request_of_an_antigravity_guest_is_sent_on_its_behalf() {
             "{method:?}"
         );
     }
-}
-
-#[tokio::test]
-async fn a_model_host_takes_only_the_accounts_own_token() {
-    let messages = "https://api.anthropic.com/v1/messages";
-    let responses = "https://chatgpt.com/backend-api/codex/responses";
-    let own = format!("Bearer {OWN_TOKEN}");
-    let refused = [
-        (AccountToolKind::ClaudeCode, messages, ("authorization", FOREIGN_BEARER)),
-        (AccountToolKind::ClaudeCode, messages, ("x-api-key", FOREIGN_KEY)),
-        (AccountToolKind::ClaudeCode, messages, ("authorization", OWN_TOKEN)),
-        (AccountToolKind::Codex, responses, ("authorization", FOREIGN_BEARER)),
-        (AccountToolKind::Codex, responses, ("x-api-key", own.as_str())),
-    ];
-    assert_eq!(refused.len(), 5);
-    for (tool, url, header) in refused {
-        let request = call(EgressMethod::Post, url, MODEL_ACCOUNT_ID, header);
-        assert_eq!(
-            decision_of(tool, request).await,
-            EgressDecision::Refused(EgressRefusal::ForeignCredential),
-            "{url} {}",
-            header.0
-        );
-    }
-    let files = call(
-        EgressMethod::Post,
-        "https://api.anthropic.com/v1/files",
-        MODEL_ACCOUNT_ID,
-        ("authorization", own.as_str()),
-    );
-    assert_eq!(
-        decision_of(AccountToolKind::ClaudeCode, files).await,
-        EgressDecision::Refused(EgressRefusal::PathNotAllowed)
-    );
 }
 
 #[tokio::test]
@@ -1550,22 +1408,44 @@ async fn upstream_websocket_upgrade_preserves_bidirectional_frames() {
     assert_eq!(server.join().expect("server"), frame);
 }
 
+async fn key_account_decision(body: &[u8]) -> EgressDecision {
+    let mut account = model_account(MODEL_ACCOUNT_ID, AccountToolKind::ClaudeCode, true);
+    account.credential =
+        AccountCredentialReference::ApiKey { handle: TEST_MODEL_HANDLE.to_owned() };
+    let registry = AccountRegistry::new(vec![account], Vec::new(), Vec::new()).expect("registry");
+    let (policy, credentials) = ProfileCredentials::from_configuration_with_keychain(
+        &[],
+        &registry,
+        Some(&AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account")),
+        Arc::new(TestModelKeychain),
+    )
+    .expect("policy");
+    let request = EgressRequest {
+        url: format!("https://{MODEL_HOST}/v1/messages/count_tokens"),
+        method: EgressMethod::Post,
+        account_id: MODEL_ACCOUNT_ID.to_owned(),
+        headers: Vec::new(),
+    };
+    let exchange = EgressService::new(policy)
+        .execute(
+            session('a'),
+            request,
+            body,
+            &FakeResolver::new(&[PUBLIC_V4]),
+            &FakeHttpTransport::new(vec![reply(200, None)]),
+            &credentials,
+        )
+        .await
+        .expect("exchange");
+    exchange.decisions.first().expect("decision").decision.clone()
+}
+
 #[tokio::test]
 async fn a_long_session_passes_and_a_request_above_the_bound_is_refused_by_name() {
-    let messages = || {
-        let own = format!("Bearer {OWN_TOKEN}");
-        call(
-            EgressMethod::Post,
-            "https://api.anthropic.com/v1/messages",
-            MODEL_ACCOUNT_ID,
-            ("authorization", &own),
-        )
-    };
     let largest = vec![b'a'; MAX_EGRESS_BODY_BYTES + 1];
-    let long = &largest[..3 * 1024 * 1024];
-    let passed = decision_with_body(AccountToolKind::ClaudeCode, messages(), long).await;
+    let passed = key_account_decision(&largest[..3 * 1024 * 1024]).await;
     assert!(matches!(passed, EgressDecision::Allowed), "{passed:?}");
-    let refused = decision_with_body(AccountToolKind::ClaudeCode, messages(), &largest).await;
+    let refused = key_account_decision(&largest).await;
     assert_eq!(refused, EgressDecision::Refused(EgressRefusal::RequestTooLarge));
 }
 

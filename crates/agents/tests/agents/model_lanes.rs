@@ -58,14 +58,14 @@ fn request() -> Result<AgentLaunchRequest> {
 fn subscription_profiles_isolate_claude_and_codex_environments() {
     let root = tempfile::tempdir().expect("profile root");
     let profiles = [
-        (SUBSCRIPTION_ID, AccountToolKind::ClaudeCode, "CLAUDE_CONFIG_DIR", 3),
-        (CODEX_ID, AccountToolKind::Codex, "CODEX_HOME", 2),
+        (SUBSCRIPTION_ID, AccountToolKind::ClaudeCode, "CLAUDE_CONFIG_DIR"),
+        (CODEX_ID, AccountToolKind::Codex, "CODEX_HOME"),
     ];
     assert_eq!(profiles.len(), 2);
     let lane = SubscriptionLane;
     let model = ModelField::new(MODEL.to_owned()).expect("model");
     let mut paths = Vec::new();
-    for (raw, tool, expected_key, expected_environment_count) in profiles {
+    for (raw, tool, expected_key) in profiles {
         let profile = profile(raw, tool, AccountCredentialReference::SubscriptionProfile);
         let path = root.path().join(profile.directory_name());
         std::fs::create_dir(&path).expect("profile directory");
@@ -76,7 +76,7 @@ fn subscription_profiles_isolate_claude_and_codex_environments() {
         else {
             panic!("subscription launch");
         };
-        assert_eq!(command.environment.len(), expected_environment_count);
+        assert_eq!(command.environment.len(), 2);
         assert_eq!(command.environment[0].1, path.to_string_lossy());
         assert_eq!(command.environment[0].0, expected_key);
         paths.push(path);

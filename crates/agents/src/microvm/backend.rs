@@ -348,7 +348,7 @@ const LAYER_SLOTS: [&str; 7] = [
     "antigravity",
     HOST_PROGRAM_DISK_NAME,
 ];
-pub const ANTIGRAVITY_ACCOUNT_DISK_BYTES: u64 = 256 * 1024 * 1024;
+pub const ACCOUNT_DISK_BYTES: u64 = 256 * 1024 * 1024;
 #[cfg(target_os = "macos")]
 const FIXED_BLOCK_DEVICES: usize = 2;
 #[cfg(target_os = "macos")]
@@ -358,8 +358,8 @@ pub(crate) const BLOCK_DEVICES: std::ops::RangeInclusive<usize> =
     FIXED_BLOCK_DEVICES..=FIXED_BLOCK_DEVICES + LAYER_SLOTS.len() + ACCOUNT_BLOCK_DEVICES;
 
 #[derive(Clone)]
-pub struct AntigravityDisks {
-    pub program: GuestLayerDisk,
+pub struct AccountDisks {
+    pub program: Option<GuestLayerDisk>,
     pub account: PathBuf,
     pub lease: Arc<dyn std::any::Any + Send + Sync>,
 }
@@ -427,11 +427,14 @@ impl BackendSpec {
     }
 
     pub fn with_account_disk(mut self, account_disk: Option<PathBuf>) -> Result<Self> {
-        if account_disk
-            .as_ref()
-            .is_some_and(|path| !path.is_absolute() || self.layers.len() != LAYER_SLOTS.len())
-        {
-            return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::AccountDiskUnavailable));
+        if let Some(path) = &account_disk {
+            if !path.is_absolute() {
+                return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::AccountDiskUnavailable));
+            }
+            for name in LAYER_SLOTS.into_iter().skip(self.layers.len()) {
+                let filler = self.filler_layer(name);
+                self.layers.push(filler);
+            }
         }
         self.account_disk = account_disk;
         Ok(self)
@@ -460,16 +463,20 @@ impl BackendSpec {
         for name in LAYER_SLOTS.into_iter().take(highest) {
             match layers.iter().find(|layer| layer.name == name) {
                 Some(layer) => ordered.push(layer.clone()),
-                None => ordered.push(GuestLayerDisk::new(
-                    name.to_owned(),
-                    self.base_disk.clone(),
-                    self.base_disk_sha256,
-                    self.base_disk_bytes,
-                )),
+                None => ordered.push(self.filler_layer(name)),
             }
         }
         self.layers = ordered;
         Ok(self)
+    }
+
+    fn filler_layer(&self, name: &str) -> GuestLayerDisk {
+        GuestLayerDisk::new(
+            name.to_owned(),
+            self.base_disk.clone(),
+            self.base_disk_sha256,
+            self.base_disk_bytes,
+        )
     }
 
     pub fn read_only_share(mut self) -> Self {
@@ -1213,7 +1220,7 @@ fn open_account_disk(path: &Path) -> Result<File> {
     let file =
         open_regular(path, true, MicroVmStage::Mount, MicroVmRefusal::AccountDiskUnavailable)?;
     let metadata = file.metadata().map_err(|_| unavailable())?;
-    if metadata.len() != ANTIGRAVITY_ACCOUNT_DISK_BYTES
+    if metadata.len() != ACCOUNT_DISK_BYTES
         || metadata.nlink() != 1
         || metadata.uid() != unsafe { libc::geteuid() }
         || metadata.mode() & ACCOUNT_DISK_FORBIDDEN_MODE != 0

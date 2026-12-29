@@ -104,16 +104,10 @@ pub fn guest_subscription_command(
     command: &GuestCommandSpec,
     cli: &str,
 ) -> Result<GuestCommandSpec> {
-    let (key, path, allowed): (&str, &str, &[&str]) = match cli {
-        CODEX_CLI => {
-            (CODEX_HOME_KEY, CODEX_GUEST_PROFILE, &[CODEX_HOME_KEY, GUEST_EGRESS_ACCOUNT_KEY])
-        }
-        CLAUDE_CLI => (
-            CLAUDE_CONFIG_DIR_KEY,
-            CLAUDE_GUEST_PROFILE,
-            &[CLAUDE_CONFIG_DIR_KEY, GUEST_EGRESS_ACCOUNT_KEY, ANTHROPIC_BASE_URL_KEY],
-        ),
-        ANTIGRAVITY_CLI => ("", "", &[GUEST_EGRESS_ACCOUNT_KEY, ANTIGRAVITY_MCP_KEY]),
+    let allowed: &[&str] = match cli {
+        CODEX_CLI => &[CODEX_HOME_KEY, GUEST_EGRESS_ACCOUNT_KEY],
+        CLAUDE_CLI => &[CLAUDE_CONFIG_DIR_KEY, GUEST_EGRESS_ACCOUNT_KEY],
+        ANTIGRAVITY_CLI => &[GUEST_EGRESS_ACCOUNT_KEY, ANTIGRAVITY_MCP_KEY],
         _ => return Err(invalid_launch_environment()),
     };
     let file_tools = command.environment.iter().any(|(name, value)| {
@@ -126,35 +120,10 @@ pub fn guest_subscription_command(
         .chain((cli == ANTIGRAVITY_CLI && file_tools).then_some(ANTIGRAVITY_FILES_KEY))
         .collect();
     checked_lane_environment(command, &allowed)?;
-    let refresh_account = if cli == CODEX_CLI {
-        let account = command
-            .environment
-            .iter()
-            .find(|(name, _)| name == GUEST_EGRESS_ACCOUNT_KEY)
-            .map(|(_, value)| value)
-            .ok_or_else(invalid_launch_environment)?;
-        Some(AccountId::try_from(account.to_owned()).map_err(|_| invalid_launch_environment())?)
-    } else {
-        None
-    };
     let mut guest = command.clone();
-    guest.environment.retain(|(name, _)| name.as_str() != GUEST_EGRESS_ACCOUNT_KEY);
-    for (name, value) in &mut guest.environment {
-        if name.as_str() == key {
-            *value = path.to_owned();
-        }
-    }
-    if let Some(account) = refresh_account {
-        guest.environment.push((
-            CODEX_REFRESH_TOKEN_URL_KEY.to_owned(),
-            format!("{CODEX_REFRESH_GUEST_ROUTE}/{}/oauth/token", account.as_str()),
-        ));
-    }
-    if cli == CODEX_CLI {
-        guest
-            .environment
-            .push((CODEX_CA_CERTIFICATE_KEY.to_owned(), GUEST_CA_CERTIFICATE.to_owned()));
-    }
+    guest.environment.retain(|(name, _)| {
+        ![GUEST_EGRESS_ACCOUNT_KEY, CLAUDE_CONFIG_DIR_KEY, CODEX_HOME_KEY].contains(&name.as_str())
+    });
     Ok(guest)
 }
 

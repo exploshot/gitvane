@@ -82,7 +82,7 @@ pub struct SessionArtifacts {
     pub(super) runtime_directory: PathBuf,
     pub(super) layers: Vec<GuestLayerDisk>,
     pub(super) user_layer: Option<UserLayerAttachment>,
-    pub(super) antigravity: Option<AntigravityDisks>,
+    pub(super) account_disks: Option<AccountDisks>,
     pub(super) _base_view_lease: Option<Arc<dyn std::any::Any + Send + Sync>>,
     pub(super) _artifact_leases: Vec<Arc<dyn std::any::Any + Send + Sync>>,
 }
@@ -165,10 +165,10 @@ impl SessionArtifacts {
         self
     }
 
-    pub fn with_antigravity(mut self, launcher: GuestLayerDisk, disks: AntigravityDisks) -> Self {
+    pub fn with_account_disks(mut self, launcher: GuestLayerDisk, disks: AccountDisks) -> Self {
         self.layers = vec![launcher];
         self.user_layer = None;
-        self.antigravity = Some(disks);
+        self.account_disks = Some(disks);
         self
     }
 
@@ -230,10 +230,11 @@ impl SessionArtifacts {
             fresh_scratch,
             read_only_share,
         } = request;
-        let program = match &self.antigravity {
-            Some(disks) => Some(&disks.program),
-            None => self.layers.iter().find_map(GuestLayerDisk::program),
-        };
+        let program = self
+            .account_disks
+            .as_ref()
+            .and_then(|disks| disks.program.as_ref())
+            .or_else(|| self.layers.iter().find_map(GuestLayerDisk::program));
         let mut spec = BackendSpec::new(
             session_id,
             architecture,
@@ -242,7 +243,7 @@ impl SessionArtifacts {
             resources,
         )?
         .with_layers(self.layers.iter().chain(program).cloned().collect())?
-        .with_account_disk(self.antigravity.as_ref().map(|disks| disks.account.clone()))?;
+        .with_account_disk(self.account_disks.as_ref().map(|disks| disks.account.clone()))?;
         if read_only_share {
             spec = spec.read_only_share();
         }
@@ -323,7 +324,7 @@ impl SessionArtifacts {
             runtime_directory,
             layers: Vec::new(),
             user_layer: None,
-            antigravity: None,
+            account_disks: None,
             _base_view_lease: None,
             _artifact_leases: Vec::new(),
         })
@@ -347,7 +348,11 @@ impl SessionArtifacts {
                 return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
             }
         }
-        verify_session_artifacts(self, architecture, manifest_digest)
+        verify_session_artifacts(self, architecture, manifest_digest)?;
+        if self.account_disks.is_some() {
+            require_account_disk_image(&self.manifest, self.manifest_bytes)?;
+        }
+        Ok(())
     }
 }
 
@@ -355,7 +360,7 @@ impl SessionArtifacts {
 pub struct SelectedCliProfile {
     pub(super) cli: String,
     pub(super) payload: Vec<u8>,
-    pub(super) antigravity: Option<AntigravityDisks>,
+    pub(super) account_disks: Option<AccountDisks>,
 }
 
 impl SelectedCliProfile {
@@ -363,8 +368,13 @@ impl SelectedCliProfile {
         &self.payload
     }
 
-    pub fn with_account_disk(disks: AntigravityDisks) -> Self {
-        Self { cli: ANTIGRAVITY_CLI.to_owned(), payload: Vec::new(), antigravity: Some(disks) }
+    pub fn with_account_disk(tool: AccountToolKind, disks: AccountDisks) -> Self {
+        let cli = match tool {
+            AccountToolKind::ClaudeCode => CLAUDE_CLI,
+            AccountToolKind::Codex => CODEX_CLI,
+            AccountToolKind::Antigravity => ANTIGRAVITY_CLI,
+        };
+        Self { cli: cli.to_owned(), payload: Vec::new(), account_disks: Some(disks) }
     }
 
     pub fn new(cli: String, mut payload: Vec<u8>) -> Result<Self> {
@@ -383,7 +393,7 @@ impl SelectedCliProfile {
             payload.fill(0);
             return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol));
         }
-        Ok(Self { cli, payload, antigravity: None })
+        Ok(Self { cli, payload, account_disks: None })
     }
 
     pub fn cli(&self) -> &str {

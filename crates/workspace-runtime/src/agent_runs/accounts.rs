@@ -316,10 +316,6 @@ impl RunServices {
             return Ok(self.capacity.min(configured).min(worker_limit));
         };
         let pool = self.current_account_pool()?.ok_or_else(persistence)?;
-        Ok(self
-            .capacity
-            .min(configured)
-            .min(pool.capacity(&package.model_family)?)
-            .min(worker_limit))
+        Ok(self.capacity.min(configured).min(pool.capacity(&package)?).min(worker_limit))
     }
 }

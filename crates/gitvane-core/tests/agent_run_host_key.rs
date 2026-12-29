@@ -89,7 +89,9 @@ async fn host_key_address_refuses_untrusted_requests_and_stays_bound_after_revok
     let (policy, credentials) = ProfileCredentials::for_key_account(&account).expect("key filter");
     assert_eq!(policy.hosts().len(), registry.accounts().len());
     assert_eq!(policy.hosts()[0].host(), "api.anthropic.com");
-    assert_eq!(credentials.model_hosts(), vec![policy.hosts()[0].host().to_owned()]);
+    assert!(
+        credentials.model_hosts().iter().map(|model| model.host()).eq([policy.hosts()[0].host()])
+    );
     assert!(credentials.model_request_url(ACCOUNT_ID, "/v1/messages").is_ok());
     assert!(credentials.model_request_url(ACCOUNT_ID, "/v1/models").is_ok());
     assert!(credentials.model_request_url(ACCOUNT_ID, "/v1/../admin").is_err());

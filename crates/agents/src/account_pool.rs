@@ -78,6 +78,7 @@ pub struct PoolPackage {
     pub wait_for_cooling: bool,
     allow_fallback_on_limit: bool,
     host_only: Vec<AccountId>,
+    sign_ins: HashMap<AccountId, usize>,
 }
 
 impl PoolPackage {
@@ -95,11 +96,17 @@ impl PoolPackage {
             wait_for_cooling,
             allow_fallback_on_limit: false,
             host_only: Vec::new(),
+            sign_ins: HashMap::new(),
         })
     }
 
     pub fn without_host_only(mut self, credentials: Vec<AccountId>) -> Self {
         self.host_only = credentials;
+        self
+    }
+
+    pub fn in_virtual_machine(mut self, sign_ins: HashMap<AccountId, usize>) -> Self {
+        self.sign_ins = sign_ins;
         self
     }
 
@@ -161,6 +168,8 @@ struct PoolState {
     version: u16,
     accounts: Vec<AccountState>,
     leases: HashMap<AgentRunId, AccountLease>,
+    #[serde(default)]
+    sign_in_leases: HashSet<AgentRunId>,
     sticky_accounts: HashMap<AgentRunId, AccountId>,
     completed: HashSet<AgentRunId>,
     next_generation: u64,
@@ -333,6 +342,7 @@ impl AccountPool {
                 version: POOL_STATE_VERSION,
                 accounts: states,
                 leases: HashMap::new(),
+                sign_in_leases: HashSet::new(),
                 sticky_accounts: HashMap::new(),
                 completed: HashSet::new(),
                 next_generation: 0,
@@ -446,7 +456,7 @@ impl AccountPool {
         Ok(result)
     }
 
-    pub fn capacity(&self, model_family: &str) -> Result<usize> {
+    pub fn capacity(&self, package: &PoolPackage) -> Result<usize> {
         let now = self.clock.now_ms()?;
         self.change(|state| {
             state.refresh(now);
@@ -456,10 +466,14 @@ impl AccountPool {
                 .filter(|entry| {
                     entry.enabled
                         && entry.cooling.is_none()
-                        && entry.account.model_families.iter().any(|family| family == model_family)
+                        && entry
+                            .account
+                            .model_families
+                            .iter()
+                            .any(|family| family == &package.model_family)
                 })
                 .try_fold(0usize, |total, entry| {
-                    total.checked_add(entry.account.concurrency_cap).ok_or_else(unavailable)
+                    total.checked_add(entry.limit(package)).ok_or_else(unavailable)
                 })
         })
     }
@@ -616,6 +630,18 @@ impl AccountPool {
     }
 }
 
+impl AccountState {
+    fn limit(&self, package: &PoolPackage) -> usize {
+        match package.sign_ins.get(&self.account.credential_id) {
+            Some(sign_ins) if self.account.tool == AccountToolKind::Antigravity => {
+                self.account.concurrency_cap.min(*sign_ins)
+            }
+            Some(sign_ins) => *sign_ins,
+            None => self.account.concurrency_cap,
+        }
+    }
+}
+
 impl PoolState {
     fn reconcile_config(&mut self, baseline: &Self) -> Result<()> {
         if self.version != POOL_STATE_VERSION {
@@ -688,10 +714,12 @@ impl PoolState {
                 || self.completed.contains(&lease.run_id)
                 || self.leases.get(&lease.run_id) != Some(lease)
                 || !self.accounts.iter().any(|entry| entry.account.id == lease.account_id)
-        }) || self.sticky_accounts.iter().any(|(run_id, account_id)| {
-            self.completed.contains(run_id)
-                || !self.accounts.iter().any(|entry| &entry.account.id == account_id)
-        }) {
+        }) || self.sign_in_leases.iter().any(|run_id| !self.leases.contains_key(run_id))
+            || self.sticky_accounts.iter().any(|(run_id, account_id)| {
+                self.completed.contains(run_id)
+                    || !self.accounts.iter().any(|entry| &entry.account.id == account_id)
+            })
+        {
             return Err(unavailable());
         }
         Ok(())
@@ -713,7 +741,7 @@ impl PoolState {
             return Err(invalid(InvalidRequestSite::PoolPackageInvalid));
         }
         let pin = package.pin.as_ref().or_else(|| self.sticky_accounts.get(&package.run_id));
-        let (host_only, eligible): (Vec<usize>, Vec<usize>) = self
+        let (host_only, admitted): (Vec<usize>, Vec<usize>) = self
             .accounts
             .iter()
             .enumerate()
@@ -722,9 +750,20 @@ impl PoolState {
             .partition(|index| {
                 package.host_only.contains(&self.accounts[*index].account.credential_id)
             });
+        let (unsigned, eligible): (Vec<usize>, Vec<usize>) =
+            admitted.into_iter().partition(|index| self.accounts[*index].limit(package) == 0);
         if eligible.is_empty() {
             if !host_only.is_empty() {
                 return Err(Error::ModelSignInHostOnly);
+            }
+            if let Some(index) = unsigned.first() {
+                let account = &self.accounts[*index].account;
+                return Err(Error::AgentRun {
+                    reason: AgentRunError::VmSignInRequired {
+                        account: account.credential_id.to_string(),
+                        tool: account.tool,
+                    },
+                });
             }
             if pin.is_none() && self.only_key_accounts_await_a_preference(&package.model_family) {
                 return Err(Error::AgentTooling {
@@ -736,7 +775,7 @@ impl PoolState {
         let chosen = if pin.is_some() {
             let index = eligible[0];
             let entry = &self.accounts[index];
-            if entry.cooling.is_some() || entry.held >= entry.account.concurrency_cap {
+            if entry.cooling.is_some() || self.free(entry, package) == 0 {
                 return Ok(PoolAdmission::Queued);
             }
             index
@@ -746,7 +785,7 @@ impl PoolState {
                 .copied()
                 .filter(|index| {
                     let entry = &self.accounts[*index];
-                    entry.cooling.is_none() && entry.held < entry.account.concurrency_cap
+                    entry.cooling.is_none() && self.free(entry, package) > 0
                 })
                 .max_by(|left, right| {
                     let a = &self.accounts[*left];
@@ -754,10 +793,7 @@ impl PoolState {
                     b.account
                         .preference
                         .cmp(&a.account.preference)
-                        .then_with(|| {
-                            (a.account.concurrency_cap - a.held)
-                                .cmp(&(b.account.concurrency_cap - b.held))
-                        })
+                        .then_with(|| self.free(a, package).cmp(&self.free(b, package)))
                         .then_with(|| b.last_limited_ms.cmp(&a.last_limited_ms))
                         .then_with(|| b.account.id.cmp(&a.account.id))
                 });
@@ -780,7 +816,26 @@ impl PoolState {
             generation: self.next_generation,
         };
         self.leases.insert(package.run_id, lease.clone());
+        if package.sign_ins.contains_key(&self.accounts[chosen].account.credential_id) {
+            self.sign_in_leases.insert(package.run_id);
+        }
         Ok(PoolAdmission::Leased(lease))
+    }
+
+    fn free(&self, entry: &AccountState, package: &PoolPackage) -> usize {
+        let signed_in = self
+            .leases
+            .values()
+            .filter(|lease| {
+                lease.account_id == entry.account.id && self.sign_in_leases.contains(&lease.run_id)
+            })
+            .count();
+        let used = if package.sign_ins.contains_key(&entry.account.credential_id) {
+            signed_in
+        } else {
+            entry.held.saturating_sub(signed_in)
+        };
+        entry.limit(package).saturating_sub(used)
     }
 
     fn only_key_accounts_await_a_preference(&self, model_family: &str) -> bool {
@@ -812,6 +867,7 @@ impl PoolState {
             .ok_or_else(unavailable)?;
         entry.held = entry.held.checked_sub(1).ok_or_else(unavailable)?;
         self.leases.remove(&lease.run_id);
+        self.sign_in_leases.remove(&lease.run_id);
         Ok(())
     }
 }

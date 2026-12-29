@@ -215,9 +215,9 @@ pub async fn selected_cli_profile_for_account(
         AccountToolKind::Codex => CODEX_CLI,
         AccountToolKind::ClaudeCode => CLAUDE_CLI,
         AccountToolKind::Antigravity => {
-            return crate::antigravity::run_disks(app_data_dir, &directory)
-                .await
-                .map(SelectedCliProfile::with_account_disk);
+            return crate::antigravity::run_disks(app_data_dir, &directory).await.map(|disks| {
+                SelectedCliProfile::with_account_disk(AccountToolKind::Antigravity, disks)
+            });
         }
     };
     let bytes = providers::subscription_auth::prepare_guest_subscription_credential(

@@ -22,8 +22,9 @@ use shared_errors::{
     AgentToolingRejection, Error, HostFailureCause, HostFailureSource, HostOperation,
     HostPredicate, MicroVmRefusal, MicroVmSessionId, MicroVmStage, ModelKeyRefusal, Result,
 };
-use shared_types::account_registry::AccountId;
+use shared_types::account_registry::{AccountId, AccountToolKind};
 use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt};
+use shared_types::guest_manifest::decode_guest_manifest;
 use shared_types::microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestExit, MAX_EGRESS_BODY_BYTES, MicroVmState,
     ScratchUsage, SessionDescription, SessionEvent, TeardownReport, TeardownResidue,
@@ -58,7 +59,7 @@ use crate::{
 use shared_errors::{WorkerError, WorkerResult};
 
 use super::backend::{
-    AntigravityDisks, BackendHandle, BackendSpec, BootTraceKind, DevicePlan, EGRESS_PORT,
+    AccountDisks, BackendHandle, BackendSpec, BootTraceKind, DevicePlan, EGRESS_PORT,
     GuestArtifacts, GuestLayerDisk, GuestResources, MAX_MEMORY_BYTES, MAX_SCRATCH_BYTES, MAX_VCPUS,
     MIN_MEMORY_BYTES, MIN_VCPUS, RELAY_PORT, SHA256_BYTES, ShareBinding, VmStartTiming, VmStream,
 };
@@ -147,14 +148,13 @@ const GUEST_CLIS: [(&str, &str, &str); 3] = [
     (ANTIGRAVITY_CLI, ANTIGRAVITY_PROGRAM, ANTIGRAVITY_CLI),
 ];
 const CODEX_HOME_KEY: &str = "CODEX_HOME";
-const CODEX_REFRESH_TOKEN_URL_KEY: &str = "CODEX_REFRESH_TOKEN_URL_OVERRIDE";
-const CODEX_REFRESH_GUEST_ROUTE: &str = "http://127.0.0.1:43175/codex-auth";
 const CODEX_CA_CERTIFICATE_KEY: &str = "CODEX_CA_CERTIFICATE";
 const CLAUDE_CONFIG_DIR_KEY: &str = "CLAUDE_CONFIG_DIR";
 pub(crate) const CODEX_GUEST_PROFILE: &str = "/run/gitvane/codex";
 const GUEST_CA_CERTIFICATE: &str = "/run/gitvane/egress-ca.pem";
 pub(crate) const CLAUDE_GUEST_PROFILE: &str = "/run/gitvane/claude";
 const MAX_CLI_ID_BYTES: usize = 64;
+const ACCOUNT_DISK_IMAGE_VERSION: u32 = 1;
 const PROFILE_SEQUENCE: u64 = OUTPUT_SEQUENCE_START + OUTPUT_SEQUENCE_STEP;
 const PROFILE_RESIDUE: &str = "oauth-profile";
 const EGRESS_STATUS_BYTES: usize = 2;

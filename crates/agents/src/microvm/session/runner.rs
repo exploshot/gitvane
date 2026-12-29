@@ -352,7 +352,7 @@ impl AgentRunner for MicroVmRunner {
             }
             let mut guest_command;
             let mut deferred_profile = None;
-            let mut antigravity = None;
+            let mut account_disks = None;
             if let Some(LaneLaunch::Subscription(command)) =
                 context.host_relay.as_ref().map(|prepared| &prepared.launch)
             {
@@ -362,7 +362,7 @@ impl AgentRunner for MicroVmRunner {
                 let account = context.account_lease.as_ref().map(|lease| lease.account_id.clone());
                 let mut profile = loader(context.run_id, account).await?;
                 let (expected_program, _) = guest_cli(&profile.cli)?;
-                antigravity = profile.antigravity.take();
+                account_disks = profile.account_disks.take();
                 if command.program != expected_program || command.program != guest_program {
                     return Err(refused(
                         MicroVmStage::Preflight,
@@ -373,7 +373,7 @@ impl AgentRunner for MicroVmRunner {
                 append_guest_launch_arguments(&mut command, &guest_launch.arguments)?;
                 append_guest_environment(&mut command, &guest_environment)?;
                 guest_command = command;
-                if antigravity.is_some() {
+                if account_disks.is_some() {
                     drop(profile);
                 } else if environment.as_ref().is_some_and(|plan| !plan.setup.is_empty()) {
                     deferred_profile = Some(profile);
@@ -417,6 +417,8 @@ impl AgentRunner for MicroVmRunner {
                 append_guest_environment(&mut command, &guest_environment)?;
                 guest_command = command;
             }
+            let carries_program =
+                account_disks.as_ref().is_some_and(|disks| disks.program.is_some());
             let bundle_descriptor = crate::conflict_delivery::launch_descriptor(
                 &guest_command.input,
                 &guest_command.stdin,
@@ -486,7 +488,7 @@ impl AgentRunner for MicroVmRunner {
                 }
                 if let Some(launch) = context.host_relay.as_ref().map(|prepared| &prepared.launch)
                     && (launch.command().program != guest_program
-                        || antigravity.is_none()
+                        || !carries_program
                             && !spec
                                 .artifacts
                                 .layers
@@ -519,7 +521,7 @@ impl AgentRunner for MicroVmRunner {
                     )?);
                 }
             }
-            if (environment.is_none() || antigravity.is_some())
+            if (environment.is_none() || carries_program)
                 && !spec.artifacts.layers.iter().any(|layer| layer.name == guest_cli_layer)
             {
                 let fetch = layer_loader.as_ref().ok_or_else(|| {
@@ -582,7 +584,7 @@ impl AgentRunner for MicroVmRunner {
                 })?;
                 spec = spec.with_restored_environment(Arc::clone(&environment.cache), selected);
             }
-            spec.artifacts.antigravity = antigravity;
+            spec.artifacts.account_disks = account_disks;
             let attempt = context.attempt;
             spec = spec.with_launch_fence(context.launch_fence);
             let (session, events) = MicroVmSession::start(spec, services).await?;

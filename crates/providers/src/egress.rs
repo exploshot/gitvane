@@ -52,19 +52,54 @@ const MODEL_OPENAI_HOST: &str = "api.openai.com";
 const MODEL_ANTHROPIC_HOST: &str = "api.anthropic.com";
 const MODEL_CHATGPT_HOST: &str = "chatgpt.com";
 const MODEL_CHATGPT_GOV_HOST: &str = "gov.chatgpt.com";
-const ANTIGRAVITY_RUN_HOSTS: [&str; 6] = [
-    "oauth2.googleapis.com",
-    "daily-cloudcode-pa.googleapis.com",
-    "cloudcode-pa.googleapis.com",
-    "aicode.googleapis.com",
-    "www.googleapis.com",
-    "businessaicode.googleapis.com",
-];
-const ANTIGRAVITY_SIGN_IN_HOSTS: [&str; 1] = ["accounts.google.com"];
-const ANTIGRAVITY_BLOCKED_HOSTS: &[&str] = &["lh3.googleusercontent.com"];
 const MODEL_CHATGPT_WORKSPACE_HOSTS: [&str; 2] = [MODEL_CHATGPT_HOST, MODEL_CHATGPT_GOV_HOST];
 const MODEL_CHATGPT_PATH: &str = "/backend-api/codex/";
 const CODEX_AUTH_HOST: &str = "auth.openai.com";
+
+struct VendorHosts {
+    run: &'static [&'static str],
+    sign_in: &'static [&'static str],
+    known_blocked: &'static [&'static str],
+}
+
+const fn vendor_hosts(tool: AccountToolKind) -> VendorHosts {
+    match tool {
+        AccountToolKind::ClaudeCode => VendorHosts {
+            run: &[MODEL_ANTHROPIC_HOST, "platform.claude.com"],
+            sign_in: &["claude.ai"],
+            known_blocked: &[
+                "http-intake.logs.us5.datadoghq.com",
+                "browser-intake-us5-datadoghq.com",
+                "downloads.claude.ai",
+                "mcp-proxy.anthropic.com",
+                "storage.googleapis.com",
+                "raw.githubusercontent.com",
+                "api.github.com",
+            ],
+        },
+        AccountToolKind::Codex => VendorHosts {
+            run: &[MODEL_CHATGPT_HOST, MODEL_CHATGPT_GOV_HOST, CODEX_AUTH_HOST],
+            sign_in: &[],
+            known_blocked: &[],
+        },
+        AccountToolKind::Antigravity => VendorHosts {
+            run: &[
+                "oauth2.googleapis.com",
+                "daily-cloudcode-pa.googleapis.com",
+                "cloudcode-pa.googleapis.com",
+                "aicode.googleapis.com",
+                "www.googleapis.com",
+                "businessaicode.googleapis.com",
+            ],
+            sign_in: &["accounts.google.com"],
+            known_blocked: &["lh3.googleusercontent.com"],
+        },
+    }
+}
+
+fn tunnel_hosts(hosts: &[&str]) -> Result<Vec<AllowedHost>> {
+    hosts.iter().map(|host| AllowedHost::new(host, vec![EgressMethod::Connect])).collect()
+}
 pub(crate) const ANTHROPIC_KEY_HEADER: &str = "x-api-key";
 const ANTHROPIC_VERSION_HEADER: &str = "anthropic-version";
 const ANTHROPIC_BETA_HEADER: &str = "anthropic-beta";
@@ -867,7 +902,7 @@ struct ProfileCredential {
 }
 
 struct ModelCredential {
-    host: String,
+    host: AllowedHost,
     account_id: String,
     key: Option<ModelKey>,
 }
@@ -912,7 +947,6 @@ impl ProfileCredentials {
             account.tool,
             &account.credential,
             &account.id,
-            false,
         )?;
         Ok((policy, credentials))
     }
@@ -938,7 +972,7 @@ impl ProfileCredentials {
         Ok(raw)
     }
 
-    pub fn model_hosts(&self) -> Vec<String> {
+    pub fn model_hosts(&self) -> Vec<AllowedHost> {
         self.model_entries.iter().map(|entry| entry.host.clone()).collect()
     }
 
@@ -1021,7 +1055,6 @@ impl ProfileCredentials {
                 account.tool,
                 &account.credential,
                 &account.id,
-                true,
             )?;
         }
         Ok((policy, credentials))
@@ -1039,7 +1072,6 @@ impl ProfileCredentials {
             tool,
             &AccountCredentialReference::SubscriptionProfile,
             account,
-            false,
         )?;
         Ok((policy, credentials))
     }
@@ -1058,29 +1090,33 @@ impl ProfileCredentials {
         Ok((policy, credentials))
     }
 
-    pub fn allow_antigravity_sign_in(
+    pub fn allow_vendor_sign_in(
         &mut self,
         policy: &mut EgressPolicy,
+        tool: AccountToolKind,
         account: &ModelAccountId,
     ) -> Result<()> {
-        let hosts = ANTIGRAVITY_SIGN_IN_HOSTS.map(str::to_owned).to_vec();
-        self.allow_model_hosts(policy, hosts, account, None)
+        let hosts = tunnel_hosts(vendor_hosts(tool).sign_in)?;
+        self.allow_model_hosts(policy, hosts, account, None);
+        Ok(())
     }
 
     fn model_entry(&self, host: &str, account_id: &str) -> Option<&ModelCredential> {
-        self.model_entries.iter().find(|entry| entry.host == host && entry.account_id == account_id)
+        self.model_entries
+            .iter()
+            .find(|entry| entry.host.host() == host && entry.account_id == account_id)
     }
 
     fn allow_model_hosts(
         &mut self,
         policy: &mut EgressPolicy,
-        hosts: Vec<String>,
+        hosts: Vec<AllowedHost>,
         account: &ModelAccountId,
         key: Option<ModelKey>,
-    ) -> Result<()> {
+    ) {
         for host in hosts {
-            if !policy.hosts.iter().any(|allowed| allowed.host() == host) {
-                policy.hosts.push(AllowedHost::new(&host, model_host_methods(&host))?);
+            if !policy.hosts.iter().any(|allowed| allowed.host() == host.host()) {
+                policy.hosts.push(host.clone());
             }
             self.model_entries.push(ModelCredential {
                 host,
@@ -1088,7 +1124,6 @@ impl ProfileCredentials {
                 key: key.clone(),
             });
         }
-        Ok(())
     }
 
     fn allow_model_account(
@@ -1097,15 +1132,24 @@ impl ProfileCredentials {
         tool: AccountToolKind,
         credential: &AccountCredentialReference,
         account: &ModelAccountId,
-        refreshable: bool,
     ) -> Result<()> {
         if matches!(credential, AccountCredentialReference::Endpoint { .. }) {
             return Err(refused());
         }
-        let (hosts, key) = match credential.key_handle().zip(credential.service_url(tool)) {
-            Some((handle, base)) => {
+        let (hosts, key) = match credential {
+            AccountCredentialReference::SubscriptionProfile => {
+                let vendor = vendor_hosts(tool);
+                self.known_blocked = vendor.known_blocked;
+                (tunnel_hosts(vendor.run)?, None)
+            }
+            _ => {
+                let (handle, base) = credential
+                    .key_handle()
+                    .zip(credential.service_url(tool))
+                    .ok_or_else(refused)?;
                 let url = Url::parse(base).map_err(|_| refused())?;
-                let host = url.host_str().ok_or_else(refused)?.to_owned();
+                let host = url.host_str().ok_or_else(refused)?;
+                let host = AllowedHost::new(host, vec![EgressMethod::Get, EgressMethod::Post])?;
                 let key = ModelKey {
                     handle: handle.to_owned(),
                     base: base.to_owned(),
@@ -1116,31 +1160,8 @@ impl ProfileCredentials {
                 };
                 (vec![host], Some(key))
             }
-            None => match tool {
-                AccountToolKind::ClaudeCode => (vec![MODEL_ANTHROPIC_HOST.to_owned()], None),
-                AccountToolKind::Codex => {
-                    (MODEL_CHATGPT_WORKSPACE_HOSTS.map(str::to_owned).to_vec(), None)
-                }
-                AccountToolKind::Antigravity => {
-                    (ANTIGRAVITY_RUN_HOSTS.map(str::to_owned).to_vec(), None)
-                }
-            },
         };
-        self.allow_model_hosts(policy, hosts, account, key)?;
-        if tool == AccountToolKind::Antigravity {
-            self.known_blocked = ANTIGRAVITY_BLOCKED_HOSTS;
-        }
-        if refreshable
-            && tool == AccountToolKind::Codex
-            && matches!(credential, AccountCredentialReference::SubscriptionProfile)
-        {
-            policy.hosts.push(AllowedHost::new(CODEX_AUTH_HOST, vec![EgressMethod::Post])?);
-            self.model_entries.push(ModelCredential {
-                host: CODEX_AUTH_HOST.to_owned(),
-                account_id: account.as_str().to_owned(),
-                key: None,
-            });
-        }
+        self.allow_model_hosts(policy, hosts, account, key);
         Ok(())
     }
 }
@@ -1761,14 +1782,6 @@ impl EgressService {
     }
 }
 
-pub fn model_host_methods(host: &str) -> Vec<EgressMethod> {
-    if ANTIGRAVITY_RUN_HOSTS.contains(&host) || ANTIGRAVITY_SIGN_IN_HOSTS.contains(&host) {
-        vec![EgressMethod::Connect]
-    } else {
-        vec![EgressMethod::Get, EgressMethod::Post]
-    }
-}
-
 fn resolution_error(reason: EgressRefusal) -> Error {
     if reason == EgressRefusal::ResolutionTimedOut {
         Error::MicroVmRefused {
@@ -1943,7 +1956,7 @@ impl EgressProxy {
                 EgressRefusal::HostNotAllowed
             });
         }
-        if path_refused(host, &request.method, &url) {
+        if request.method != EgressMethod::Connect && path_refused(host, &request.method, &url) {
             eprintln!("agent egress refused path: {host}{:.200}", url.path());
             return Err(EgressRefusal::PathNotAllowed);
         }

@@ -3233,71 +3233,40 @@ fn subscription_command(program: &'static str, environment: &[(&str, &str)]) -> 
 }
 
 #[test]
-fn codex_subscription_rewrites_profile_and_drops_host_egress_account() {
+fn a_subscription_guest_gets_no_profile_path_and_no_account() {
+    let cases =
+        [("/bin/codex", "codex", "CODEX_HOME"), ("/bin/claude", "claude", "CLAUDE_CONFIG_DIR")];
+    assert_eq!(cases.len(), 2);
+    for (program, cli, profile_key) in cases {
+        let command = subscription_command(
+            program,
+            &[
+                (profile_key, "/host/profile"),
+                ("GITVANE_EGRESS_ACCOUNT_ID", "00000000-0000-0000-0000-000000000075"),
+            ],
+        );
+        let guest = guest_subscription_command(&command, cli).expect("guest command");
+        assert!(guest.environment.is_empty(), "{cli}: {:?}", guest.environment);
+    }
+}
+
+#[test]
+fn subscription_refuses_unexpected_environment_key_at_preflight() {
     let command = subscription_command(
         "/bin/codex",
         &[
             ("CODEX_HOME", "/host/codex"),
             ("GITVANE_EGRESS_ACCOUNT_ID", "00000000-0000-0000-0000-000000000075"),
+            ("PATH", "/host/bin"),
         ],
     );
-    let guest = guest_subscription_command(&command, "codex").expect("guest command");
-    assert_eq!(
-        guest.environment,
-        vec![
-            ("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned()),
-            (
-                "CODEX_REFRESH_TOKEN_URL_OVERRIDE".to_owned(),
-                "http://127.0.0.1:43175/codex-auth/00000000-0000-0000-0000-000000000075/oauth/token"
-                    .to_owned(),
-            ),
-            ("CODEX_CA_CERTIFICATE".to_owned(), "/run/gitvane/egress-ca.pem".to_owned()),
-        ]
-    );
-}
-
-#[test]
-fn claude_subscription_rewrites_profile_and_preserves_guest_egress_url() {
-    let base_url = "http://127.0.0.1:43175/anthropic/00000000-0000-0000-0000-000000000075";
-    let command = subscription_command(
-        "/bin/claude",
-        &[
-            ("CLAUDE_CONFIG_DIR", "/host/claude"),
-            ("GITVANE_EGRESS_ACCOUNT_ID", "00000000-0000-0000-0000-000000000075"),
-            ("ANTHROPIC_BASE_URL", base_url),
-        ],
-    );
-    let guest = guest_subscription_command(&command, "claude").expect("guest command");
-    assert_eq!(
-        guest.environment,
-        vec![
-            ("CLAUDE_CONFIG_DIR".to_owned(), "/run/gitvane/claude".to_owned()),
-            ("ANTHROPIC_BASE_URL".to_owned(), base_url.to_owned()),
-        ]
-    );
-}
-
-#[test]
-fn subscription_refuses_unexpected_environment_key_at_preflight() {
-    for (case, account, extra) in [
-        ("invalid refresh account", "../other-account", None),
-        ("unexpected key", "00000000-0000-0000-0000-000000000075", Some(("PATH", "/host/bin"))),
-    ] {
-        let mut environment =
-            vec![("CODEX_HOME", "/host/codex"), ("GITVANE_EGRESS_ACCOUNT_ID", account)];
-        environment.extend(extra);
-        let command = subscription_command("/bin/codex", &environment);
-        assert!(
-            matches!(
-                guest_subscription_command(&command, "codex"),
-                Err(Error::MicroVmRefused {
-                    stage: MicroVmStage::Preflight,
-                    reason: MicroVmRefusal::InvalidGuestLaunchEnvironment,
-                })
-            ),
-            "{case}"
-        );
-    }
+    assert!(matches!(
+        guest_subscription_command(&command, "codex"),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InvalidGuestLaunchEnvironment,
+        })
+    ));
 }
 
 #[tokio::test]
@@ -3398,23 +3367,6 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         program: "/bin/codex",
         arguments: vec![
             "-c".to_owned(),
-            format!(
-                "openai_base_url=\"https://127.0.0.1:43176/chatgpt/{}/backend-api/codex\"",
-                selected_account.as_str()
-            ),
-            "-c".to_owned(),
-            format!(
-                "chatgpt_base_url=\"https://127.0.0.1:43176/chatgpt/{}/backend-api\"",
-                selected_account.as_str()
-            ),
-            "-c".to_owned(),
-            "model_provider=\"gitvane_http\"".to_owned(),
-            "-c".to_owned(),
-            format!(
-                "model_providers.gitvane_http={{name=\"OpenAI\",base_url=\"https://127.0.0.1:43176/chatgpt/{}/backend-api/codex\",wire_api=\"responses\",requires_openai_auth=true,supports_websockets=false,supports_standalone_web_search=true,http_headers={{version=\"0.157.0\"}}}}",
-                selected_account.as_str()
-            ),
-            "-c".to_owned(),
             "approval_policy=\"never\"".to_owned(),
             "-c".to_owned(),
             "features.apps=false".to_owned(),
@@ -3432,22 +3384,11 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
             "--json".to_owned(),
             "--model".to_owned(),
             CONTAINED_MODEL.to_owned(),
-            "--sandbox".to_owned(),
-            "workspace-write".to_owned(),
             CODEX_GUEST_OVERRIDE.to_owned(),
             "-".to_owned(),
         ],
         environment: vec![
-            ("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned()),
             (STAGED_CONFLICT_BUNDLE_PATH_ENV.to_owned(), launched_reference.path.clone()),
-            (
-                "CODEX_REFRESH_TOKEN_URL_OVERRIDE".to_owned(),
-                format!(
-                    "http://127.0.0.1:43175/codex-auth/{}/oauth/token",
-                    selected_account.as_str()
-                ),
-            ),
-            ("CODEX_CA_CERTIFICATE".to_owned(), "/run/gitvane/egress-ca.pem".to_owned()),
             ("PATH".to_owned(), "/run/gitvane/layers/rust-toolchain/bin:/bin".to_owned()),
         ],
         stdin: bounded_stdin.clone(),

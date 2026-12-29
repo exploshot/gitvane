@@ -71,7 +71,6 @@ const CODEX_APPS_DISABLED: &str = "features.apps=false";
 const CODEX_WEB_SEARCH_DISABLED: &str = "web_search=\"disabled\"";
 const CODEX_SANDBOX_FLAG: &str = "--sandbox";
 const CODEX_READ_ONLY: &str = "read-only";
-const CODEX_HTTP_PROVIDER: &str = "gitvane_http";
 const CODEX_KEY_PROVIDER: &str = "gitvane_key";
 const CODEX_WRITABLE_ROOTS_KEY: &str = "sandbox_workspace_write.writable_roots";
 pub(crate) const CODEX_STDIN_ARGUMENT: &str = "-";
@@ -97,10 +96,7 @@ pub(crate) const GUEST_KEY_PLACEHOLDER: &str = "gitvane-managed-key";
 pub const GUEST_EGRESS_ACCOUNT_KEY: &str = "GITVANE_EGRESS_ACCOUNT_ID";
 pub(crate) const GUEST_EGRESS_BASE_URL: &str = "http://127.0.0.1:43175";
 const GUEST_EGRESS_TLS_BASE_URL: &str = "https://127.0.0.1:43176";
-const GUEST_CHATGPT_ROUTE: &str = "chatgpt";
 const GUEST_OPENAI_ROUTE: &str = "openai";
-const CHATGPT_BACKEND_PATH: &str = "backend-api";
-const CHATGPT_CODEX_PATH: &str = "codex";
 pub(crate) const ANTHROPIC_BASE_URL_KEY: &str = "ANTHROPIC_BASE_URL";
 pub const CLAUDE_CONFIG_DIR_KEY: &str = "CLAUDE_CONFIG_DIR";
 pub const CODEX_HOME_KEY: &str = "CODEX_HOME";
@@ -1458,7 +1454,9 @@ impl AgentCliDriver for ClaudeCodeDriver {
         if let Some(reference) = &staged_bundle {
             environment.push((STAGED_CONFLICT_BUNDLE_PATH_ENV.to_owned(), reference.path.clone()));
         }
-        if let Some(account) = egress_account {
+        if let Some(account) = egress_account
+            && request.environment.iter().any(|(key, _)| key == CLAUDE_ENV_KEY)
+        {
             environment.push((
                 ANTHROPIC_BASE_URL_KEY.to_owned(),
                 format!("{GUEST_EGRESS_BASE_URL}/anthropic/{}", account.as_str()),
@@ -1505,6 +1503,8 @@ impl AgentCliDriver for CodexDriver {
         let egress_account = checked_environment(request, CODEX_ENV_KEY)?;
         let stdin = guest_stdin(&request.input)?;
         let staged_bundle = launch_descriptor(&request.input, &stdin)?;
+        let keyed = request.environment.iter().any(|(key, _)| key == CODEX_ENV_KEY);
+        let signed_in_inside = egress_account.is_some() && !keyed;
         let mut arguments = vec![
             "-c".to_owned(),
             "approval_policy=\"never\"".to_owned(),
@@ -1521,35 +1521,14 @@ impl AgentCliDriver for CodexDriver {
             "--json".to_owned(),
             "--model".to_owned(),
             self.model_id.as_str().to_owned(),
-            CODEX_SANDBOX_FLAG.to_owned(),
-            "workspace-write".to_owned(),
         ]);
-        if let Some(account) = &egress_account
-            && request.environment.iter().any(|(key, _)| key == CODEX_ENV_KEY)
-        {
+        if !signed_in_inside {
+            arguments.extend([CODEX_SANDBOX_FLAG.to_owned(), "workspace-write".to_owned()]);
+        }
+        if let Some(account) = egress_account.filter(|_| keyed) {
             let base =
                 format!("{GUEST_EGRESS_TLS_BASE_URL}/{GUEST_OPENAI_ROUTE}/{}/v1", account.as_str());
             arguments.splice(0..0, codex_key_config_args(&base));
-        } else if let Some(account) = &egress_account {
-            let backend = format!(
-                "{GUEST_EGRESS_TLS_BASE_URL}/{GUEST_CHATGPT_ROUTE}/{}/{CHATGPT_BACKEND_PATH}",
-                account.as_str()
-            );
-            arguments.splice(
-                0..0,
-                [
-                    "-c".to_owned(),
-                    format!("openai_base_url=\"{backend}/{CHATGPT_CODEX_PATH}\""),
-                    "-c".to_owned(),
-                    format!("chatgpt_base_url=\"{backend}\""),
-                    "-c".to_owned(),
-                    format!("model_provider=\"{CODEX_HTTP_PROVIDER}\""),
-                    "-c".to_owned(),
-                    format!(
-                        "model_providers.{CODEX_HTTP_PROVIDER}={{name=\"OpenAI\",base_url=\"{backend}/{CHATGPT_CODEX_PATH}\",wire_api=\"responses\",requires_openai_auth=true,supports_websockets=false,supports_standalone_web_search=true,http_headers={{version=\"{CODEX_CLI_VERSION}\"}}}}"
-                    ),
-                ],
-            );
         }
         arguments.push(CODEX_STDIN_ARGUMENT.to_owned());
         let mut environment = request.environment.clone();

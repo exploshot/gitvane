@@ -2,7 +2,7 @@ use crate::lease_gate::LeaseMutationAdmission;
 use crate::repository_leases::RepositoryLocalLeasePermit;
 use crate::repository_scope::{GrantSource, RepositoryScope, repository_identity_from_directory};
 use agents::ContainedWorkerBackend;
-use agents::microvm::backend::{AntigravityDisks, GuestLayerDisk};
+use agents::microvm::backend::{AccountDisks, GuestLayerDisk};
 use agents::microvm::overlay::ScratchRoot;
 use agents::microvm::preview::MicroVmPreviewLauncher;
 use agents::microvm::session::{
@@ -223,7 +223,7 @@ impl MicroVmBundle {
         gateway: Arc<dyn SessionGateway>,
         account: AccountId,
         launcher: GuestLayerDisk,
-        disks: AntigravityDisks,
+        disks: AccountDisks,
     ) -> Result<AccountSession> {
         let task_ref = format!("{ACCOUNT_TASK_REF_PREFIX}{}", account.as_str());
         let ServiceRun { root, checkout, worktree, mut record, lease: run_lease } =
@@ -241,7 +241,9 @@ impl MicroVmBundle {
                 gateway,
                 record.run.run_id,
                 (checkout, worktree),
-                |artifacts| artifacts.with_antigravity(launcher, disks).with_artifact_lease(lease),
+                |artifacts| {
+                    artifacts.with_account_disks(launcher, disks).with_artifact_lease(lease)
+                },
             )?;
             MicroVmSession::start(spec.with_egress_account_id(Some(account)), services).await
         }

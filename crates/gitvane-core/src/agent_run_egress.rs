@@ -8,7 +8,7 @@ use providers::egress::{
     EgressExchange, EgressExchangeContext, EgressMethod, EgressPolicy, EgressRefusal,
     EgressRequest, EgressResponse, EgressService, Gateway, GatewayCapability,
     HostScopedCredentials, HttpTransport, NoCredentials, PinnedHttpsTransport, ProfileCredentials,
-    Resolver, SystemResolver, model_host_methods,
+    Resolver, SystemResolver,
 };
 use providers::model_keys::{OsModelKeychain, model_price};
 use providers::model_spend::RunSpendMeter;
@@ -47,7 +47,7 @@ struct SessionCapability {
     revoked: bool,
     egress: Arc<SessionEgress>,
     credentials: Arc<dyn CredentialAttachment>,
-    model_hosts: Vec<String>,
+    model_hosts: Vec<AllowedHost>,
     refresh_profile: Option<(AccountId, PathBuf)>,
     run_id: Option<AgentRunId>,
     key_run: Option<Arc<KeyRun>>,
@@ -60,7 +60,7 @@ struct KeyRun {
 
 struct ConfiguredEgress {
     egress: Arc<SessionEgress>,
-    model_hosts: Vec<String>,
+    model_hosts: Vec<AllowedHost>,
     refresh_profile: Option<(AccountId, PathBuf)>,
     key_run: Option<Arc<KeyRun>>,
 }
@@ -381,16 +381,13 @@ impl SessionGateway for ProviderSessionGateway {
             Vec::new()
         };
         let mut policy_hosts = if approved { allowed } else { Vec::new() };
-        for host in &model_hosts {
-            policy_hosts
-                .push(AllowedHost::new(host, model_host_methods(host)).map_err(|_| unavailable())?);
-        }
+        policy_hosts.extend(model_hosts.iter().cloned());
         record.egress = Arc::new(SessionEgress {
             service: EgressService::new(EgressPolicy::new(policy_hosts)),
             credentials: if credentials_enabled {
                 Arc::new(HostScopedCredentials::new(
                     Arc::clone(&record.credentials),
-                    model_hosts.clone(),
+                    model_hosts.iter().map(|model| model.host().to_owned()).collect(),
                 ))
             } else {
                 Arc::new(NoCredentials)
@@ -401,7 +398,7 @@ impl SessionGateway for ProviderSessionGateway {
                 hosts
                     .iter()
                     .filter(|host| {
-                        !model_hosts.iter().any(|model| host_pattern_matches(host, model))
+                        !model_hosts.iter().any(|model| host_pattern_matches(host, model.host()))
                     })
                     .cloned()
                     .collect()
@@ -573,7 +570,11 @@ impl ProviderSessionGateway {
                     );
                 }
                 if let Some(account) = account_id.filter(|_| self.antigravity_sign_in) {
-                    credentials.allow_antigravity_sign_in(&mut policy, account)?;
+                    credentials.allow_vendor_sign_in(
+                        &mut policy,
+                        AccountToolKind::Antigravity,
+                        account,
+                    )?;
                 }
                 (refresh_profile, key_run, (policy, credentials))
             }

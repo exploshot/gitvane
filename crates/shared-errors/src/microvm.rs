@@ -207,6 +207,7 @@ pub enum MicroVmRefusal {
     GuestImageUnreadable(GuestImageProbeFailure),
     AccountDiskUnavailable,
     AccountDiskInUse,
+    GuestImageOutdated,
     AccountChoiceRequired,
     ProgramMissing { program: HostProgramKind },
     ProgramDownloadFailed { program: HostProgramKind, failure: ProgramDownloadFailure },
@@ -479,6 +480,7 @@ impl fmt::Display for MicroVmRefusal {
             Self::GuestImageUnreadable(failure) => {
                 write!(formatter, "guest image unreadable: {failure}")
             }
+            Self::GuestImageOutdated => formatter.write_str("virtual machine image too old"),
             Self::AccountDiskUnavailable => formatter
                 .write_str("the saved sign-in of this account is unavailable, sign in again"),
             Self::AccountDiskInUse => {

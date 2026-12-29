@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agents::microvm::backend::{
-    ANTIGRAVITY_ACCOUNT_DISK_BYTES, AntigravityDisks, GuestLayerDisk, HOST_PROGRAM_DISK_NAME,
+    ACCOUNT_DISK_BYTES, AccountDisks, GuestLayerDisk, HOST_PROGRAM_DISK_NAME,
 };
 use agents::microvm::session::GuestTaskResult;
 use agents::{GuestTask, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile};
@@ -136,7 +136,7 @@ pub(crate) async fn require_tunnel(data_dir: &Path, check: fn(&Path) -> Result<(
         .map_err(|_| Error::ModelProviderLoginFailed)?
 }
 
-pub(crate) async fn run_disks(data_dir: &Path, profile: &Path) -> Result<AntigravityDisks> {
+pub(crate) async fn run_disks(data_dir: &Path, profile: &Path) -> Result<AccountDisks> {
     let (data_dir, profile) = (data_dir.to_path_buf(), profile.to_path_buf());
     tokio::task::spawn_blocking(move || {
         if !signed_in(&profile, AccountToolKind::Antigravity, FIRST_SIGN_IN)? {
@@ -150,16 +150,16 @@ pub(crate) async fn run_disks(data_dir: &Path, profile: &Path) -> Result<Antigra
     .map_err(|_| Error::ModelProviderLoginFailed)?
 }
 
-fn account_disks(data_dir: &Path, account: &Arc<AccountDisk>) -> Result<AntigravityDisks> {
+fn account_disks(data_dir: &Path, account: &Arc<AccountDisk>) -> Result<AccountDisks> {
     let program = verified_host_program(data_dir, &antigravity_pin(host_architecture()?))?
         .ok_or_else(|| refused(program_missing()))?;
-    Ok(AntigravityDisks {
-        program: GuestLayerDisk::new(
+    Ok(AccountDisks {
+        program: Some(GuestLayerDisk::new(
             HOST_PROGRAM_DISK_NAME.to_owned(),
             program.path,
             program.sha256,
             program.bytes,
-        ),
+        )),
         account: account.path().to_path_buf(),
         lease: Arc::<AccountDisk>::clone(account),
     })
@@ -173,12 +173,7 @@ pub(crate) fn account_disk(profile: &Path) -> Result<Option<AccountDisk>> {
 }
 
 fn lease_account_disk(profile: &Path) -> Result<AccountDisk> {
-    AccountDisk::lease(
-        profile,
-        AccountToolKind::Antigravity,
-        FIRST_SIGN_IN,
-        ANTIGRAVITY_ACCOUNT_DISK_BYTES,
-    )
+    AccountDisk::lease(profile, AccountToolKind::Antigravity, FIRST_SIGN_IN, ACCOUNT_DISK_BYTES)
 }
 
 pub async fn sign_out(
@@ -389,7 +384,7 @@ impl SignIn {
             profile,
             AccountToolKind::Antigravity,
             FIRST_SIGN_IN,
-            ANTIGRAVITY_ACCOUNT_DISK_BYTES,
+            ACCOUNT_DISK_BYTES,
         )?;
         Ok(Self {
             store,

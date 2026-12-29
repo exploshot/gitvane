@@ -13,7 +13,7 @@ use shared_types::account_registry::{
 };
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_tooling::{LimitKind, LimitSignal, PositiveTimestamp, ResetTime};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use store::{AccountRegistryMutation, MAX_POOL_BINDINGS_PER_RUN, SqlStore, open_app_sql_store};
@@ -206,6 +206,37 @@ fn stated_limit() -> LimitSignal {
 }
 
 #[test]
+fn a_virtual_machine_run_takes_the_signed_in_disks_and_then_waits() {
+    let (pool, _) = fixture();
+    let in_machine = |id| {
+        package(id, None, true).in_virtual_machine(HashMap::from([
+            (account_id(FIRST_ACCOUNT), 1),
+            (account_id(SECOND_ACCOUNT), 0),
+        ]))
+    };
+    assert_eq!(pool.capacity(&in_machine(QUEUED_ID)).expect("capacity"), 1);
+    let taken = lease(pool.acquire(&in_machine(FIRST_RUN_ID)).expect("free sign-in"));
+    assert_eq!(taken.account_id, account_id(FIRST_ACCOUNT));
+    assert_eq!(pool.acquire(&in_machine(SECOND_RUN_ID)).expect("busy"), PoolAdmission::Queued);
+    lease(pool.acquire(&package(QUEUED_ID, Some(FIRST_ACCOUNT), true)).expect("host run"));
+    pool.release(&taken).expect("release");
+    lease(pool.acquire(&in_machine(SECOND_RUN_ID)).expect("freed sign-in"));
+}
+
+#[test]
+fn a_virtual_machine_run_without_a_sign_in_is_refused() {
+    let (pool, _) = fixture();
+    let unsigned = package(FIRST_RUN_ID, None, true).in_virtual_machine(HashMap::from([
+        (account_id(FIRST_ACCOUNT), 0),
+        (account_id(SECOND_ACCOUNT), 0),
+    ]));
+    assert!(matches!(
+        pool.acquire(&unsigned),
+        Err(Error::AgentRun { reason: AgentRunError::VmSignInRequired { .. } })
+    ));
+}
+
+#[test]
 fn accounts_times_cap_run_and_next_queues() {
     let (pool, _) = fixture();
     let mut leases = Vec::new();
@@ -214,7 +245,10 @@ fn accounts_times_cap_run_and_next_queues() {
         leases.push(lease(pool.acquire(&package(id, None, true)).expect("admit")));
     }
     assert_eq!(leases.len(), ACCOUNT_COUNT * CAP);
-    assert_eq!(pool.capacity(MODEL_FAMILY).expect("capacity"), ACCOUNT_COUNT * CAP);
+    assert_eq!(
+        pool.capacity(&package(QUEUED_ID, None, true)).expect("capacity"),
+        ACCOUNT_COUNT * CAP
+    );
     assert_eq!(
         pool.acquire(&package(QUEUED_ID, None, true)).expect("queue"),
         PoolAdmission::Queued
@@ -259,7 +293,10 @@ fn key_accounts_follow_subscriptions_and_stay_out_unless_allowed() {
 
     accounts[0].preference = AccountPreference::PinnedOnly;
     let pool = AccountPool::new(&registry, accounts, clock).expect("pool");
-    assert_eq!(pool.capacity(MODEL_FAMILY).expect("capacity"), ACCOUNT_COUNT * CAP);
+    assert_eq!(
+        pool.capacity(&package(QUEUED_ID, None, true)).expect("capacity"),
+        ACCOUNT_COUNT * CAP
+    );
     for id in [FIRST_RUN_ID, SECOND_RUN_ID] {
         let automatic = lease(pool.acquire(&package(id, None, true)).expect("admit"));
         assert_eq!(automatic.account_id, second);
@@ -307,7 +344,7 @@ fn vendor_429_requeues_to_another_account_and_completes_once() {
     assert!(vendor.completed.contains(&package.run_id));
     assert!(pool.complete(&second).is_err());
     assert!(pool.acquire(&package).is_err());
-    assert_eq!(pool.capacity(MODEL_FAMILY).expect("capacity"), CAP);
+    assert_eq!(pool.capacity(&package(QUEUED_ID, None, true)).expect("capacity"), CAP);
 }
 
 #[test]
@@ -328,13 +365,16 @@ fn cooling_expires_at_the_stated_reset() {
             .cooling,
         Some(CoolingUntil::Stated(PositiveTimestamp::new(RESET_MS).expect("reset")))
     );
-    assert_eq!(pool.capacity(MODEL_FAMILY).expect("capacity"), CAP);
+    assert_eq!(pool.capacity(&package(QUEUED_ID, None, true)).expect("capacity"), CAP);
     clock.set(RESET_MS - 1);
     assert_eq!(pool.acquire(&package).expect("before reset"), PoolAdmission::Queued);
     clock.set(RESET_MS);
     let next = lease(pool.acquire(&package).expect("at reset"));
     assert_eq!(next.account_id, account_id(FIRST_ACCOUNT));
-    assert_eq!(pool.capacity(MODEL_FAMILY).expect("capacity"), ACCOUNT_COUNT * CAP);
+    assert_eq!(
+        pool.capacity(&package(QUEUED_ID, None, true)).expect("capacity"),
+        ACCOUNT_COUNT * CAP
+    );
 }
 
 #[test]
@@ -349,7 +389,7 @@ fn pinned_package_waits_while_its_account_cools() {
     assert_eq!(pool.acquire(&pinned).expect("wait"), PoolAdmission::Queued);
     let other = lease(pool.acquire(&package(2, None, true)).expect("other"));
     assert_eq!(other.account_id, account_id(SECOND_ACCOUNT));
-    assert_eq!(pool.capacity(MODEL_FAMILY).expect("capacity"), CAP);
+    assert_eq!(pool.capacity(&package(QUEUED_ID, None, true)).expect("capacity"), CAP);
 }
 
 #[test]
@@ -548,7 +588,7 @@ fn all_cooling_after_a_limit_releases_the_guard_and_reports_the_limit() {
         Err(Error::AgentRun { reason: AgentRunError::PoolCooling })
     ));
     assert!(guard.lease().is_err());
-    assert_eq!(pool.capacity(MODEL_FAMILY).expect("capacity"), 0);
+    assert_eq!(pool.capacity(&package(QUEUED_ID, None, true)).expect("capacity"), 0);
 }
 
 #[test]

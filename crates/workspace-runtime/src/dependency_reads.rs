@@ -8,7 +8,7 @@ use dependency_insights::inventory::{LockInventory, inventory_with_direct};
 use dependency_insights::locate::{local_cargo_licenses, lockfile_location, span_location};
 use dependency_insights::revision::{
     MANIFEST_NAMES, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, RELATED_NAMES, analyze,
-    document_limit, is_document_of,
+    document_limit, included_documents, is_document_of,
 };
 use dependency_insights::usage::{UsageIndex, UsageMatcher};
 use git_engine::{
@@ -37,7 +37,7 @@ const DOCUMENT_UNREADABLE: &str = "dependency document is truncated or not utf-8
 const USAGE_LINE_INVALID: &str = "usage line number does not fit";
 const LIMIT_INVALID: &str = "dependency read limit does not fit in u64";
 const BUMP_PLAN_DIVERGES: &str = "the plan differs from the one derived from the current manifest";
-const LOCKFILE_NAME_COUNT: usize = 5;
+const LOCKFILE_NAME_COUNT: usize = 7;
 const CLOCK_BEFORE_EPOCH: &str = "system clock is before the unix epoch";
 const ORIGIN_TIMESTAMP_INVALID: &str = "dependency origin commit time is negative";
 const DEPENDENCY_INDEX_CAPACITY: usize = 4;
@@ -774,10 +774,14 @@ pub fn list_documents(
         if cut.is_none() && listing.truncation != RevisionTreeListingTruncation::Complete {
             merged.truncation = listing.truncation;
             cut = Some(match ecosystem {
-                Ecosystem::NuGet => DependencyReadLimit::NugetListing,
+                Ecosystem::NuGet | Ecosystem::PyPi => DependencyReadLimit::PackageListing,
                 Ecosystem::Npm | Ecosystem::CratesIo => DependencyReadLimit::TreeListing,
             });
         }
+    }
+    if ecosystems.contains(&Ecosystem::PyPi) {
+        let included = included_documents(&merged.paths, |path| reader.read_blob_bytes(path))?;
+        merged.paths.extend(included);
     }
     Ok((merged, cut))
 }
@@ -853,7 +857,9 @@ fn read_documents(
 pub fn origin_documents(manifest: &str) -> Vec<String> {
     let mut paths = ancestor_paths(manifest, MANIFEST_NAMES.iter().chain(RELATED_NAMES.iter()));
     let file_name = manifest.rsplit(PATH_SEPARATOR).next();
-    if file_name.is_some_and(|name| Ecosystem::NuGet.is_manifest(name)) {
+    let own_name =
+        |name: &str| Ecosystem::NuGet.is_manifest(name) || Ecosystem::PyPi.is_manifest(name);
+    if file_name.is_some_and(own_name) && !paths.iter().any(|path| *path == manifest) {
         paths.push(manifest.to_owned());
     }
     paths

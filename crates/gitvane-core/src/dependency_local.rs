@@ -13,18 +13,19 @@ use dependency_insights::revision;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use git_engine::RevisionBlobSource;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
-use shared_types::dependency_insights::NUGET_CENTRAL_FILE;
 use shared_types::dependency_insights::RELEASE_CACHE_MAX_AGE_SECONDS;
+use shared_types::dependency_insights::{NUGET_CENTRAL_FILE, PYTHON_PROJECT_FILE};
 use shared_types::{
-    AdvisoryFreshness, AdvisoryProvenance, ConstraintKind, DEPENDENCY_INSIGHTS_SCHEMA_VERSION,
-    DeclaredConstraint, DependencyAnalysisScope, DependencyComparison, DependencyIdentity,
-    DependencyInsight, DependencyInsightReport, DependencyInsightSelector,
-    DependencyInsightSettings, DependencyInsightStatus, DependencyInventory,
-    DependencyInventoryDiff, DependencyInventoryOutcome, DependencyInventoryRead, DependencyNode,
-    DependencyNotice, DependencyPolicyState, DependencyReadLimit, DependencyRelation,
-    DependencyRevision, DependencyTreeView, DependencyUnavailable, DependencyUnsupportedReason,
-    Ecosystem, PackageSource, ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion,
-    WorkingFileRead, WorkingFileUnavailable,
+    AdvisoryFreshness, AdvisoryProvenance, ConstraintKind, DEPENDENCY_ECOSYSTEMS,
+    DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DeclaredConstraint, DependencyAnalysisScope,
+    DependencyComparison, DependencyIdentity, DependencyInsight, DependencyInsightReport,
+    DependencyInsightSelector, DependencyInsightSettings, DependencyInsightStatus,
+    DependencyInventory, DependencyInventoryDiff, DependencyInventoryOutcome,
+    DependencyInventoryRead, DependencyNode, DependencyNotice, DependencyPolicyState,
+    DependencyReadLimit, DependencyRelation, DependencyRevision, DependencyTreeView,
+    DependencyUnavailable, DependencyUnsupportedReason, Ecosystem, PackageSource,
+    ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion, WorkingFileRead,
+    WorkingFileUnavailable,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dependency_reads::{
@@ -49,7 +50,10 @@ pub const LIST_ROW_LIMIT: usize = 256;
 const LIST_FINDINGS_PER_ROW: usize = 16;
 const RELEASE_INCIDENT_SCOPE: &str = "registry";
 const NO_STABLE_RELEASE: &str = "some dependencies have no stable release";
-pub const DEPENDENCY_SOURCE_FILES: [&str; 8] = [
+pub const DEPENDENCY_SOURCE_FILES: [&str; 11] = [
+    PYTHON_PROJECT_FILE,
+    "uv.lock",
+    "poetry.lock",
     "packages.lock.json",
     NUGET_CENTRAL_FILE,
     "package.json",
@@ -101,7 +105,8 @@ pub struct DependencyDiffSummary {
 pub fn is_dependency_source(path: &str) -> bool {
     let file_name = path.rsplit('/').next();
     file_name.is_some_and(|file| {
-        DEPENDENCY_SOURCE_FILES.contains(&file) || Ecosystem::NuGet.is_manifest(file)
+        DEPENDENCY_SOURCE_FILES.contains(&file)
+            || DEPENDENCY_ECOSYSTEMS.iter().any(|ecosystem| ecosystem.is_manifest(file))
     })
 }
 
@@ -509,12 +514,13 @@ pub fn require_complete(incomplete: Option<DependencyReadLimit>) -> Result<()> {
     match incomplete {
         Some(DependencyReadLimit::TreeListing) => Err(revision::invalid(INCOMPLETE_TREE)),
         Some(DependencyReadLimit::Documents) => Err(revision::invalid(DOCUMENT_LIMIT)),
-        Some(DependencyReadLimit::NugetListing) | None => Ok(()),
+        Some(DependencyReadLimit::PackageListing) | None => Ok(()),
     }
 }
 
 pub fn require_listed(incomplete: Option<DependencyReadLimit>, wanted: Ecosystem) -> Result<()> {
-    if incomplete == Some(DependencyReadLimit::NugetListing) && wanted == Ecosystem::NuGet {
+    let own_listing = matches!(wanted, Ecosystem::NuGet | Ecosystem::PyPi);
+    if incomplete == Some(DependencyReadLimit::PackageListing) && own_listing {
         return Err(revision::invalid(INCOMPLETE_TREE));
     }
     Ok(())

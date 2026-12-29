@@ -119,7 +119,7 @@ impl DependencyCooldown {
         let override_days = match ecosystem {
             Ecosystem::Npm => self.npm_days,
             Ecosystem::CratesIo => self.crates_io_days,
-            Ecosystem::NuGet => None,
+            Ecosystem::NuGet | Ecosystem::PyPi => None,
         };
         match override_days {
             Some(days) => days,

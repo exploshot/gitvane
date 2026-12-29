@@ -15,6 +15,7 @@ use crate::inventory::LockGraph;
 const MANIFEST_NOT_PARSED: &str = "manifest was not parsed";
 const LOCKFILE_NOT_PARSED: &str = "lockfile was not parsed";
 
+pub(crate) use input::validate_document;
 pub use input::{MAX_CARGO_DOCUMENT_BYTES, MAX_CARGO_TOML_DEPTH, MAX_CARGO_TOML_NODES};
 
 #[derive(Debug, Clone, Copy)]

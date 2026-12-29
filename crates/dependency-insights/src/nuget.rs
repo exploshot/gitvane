@@ -9,7 +9,7 @@ use shared_types::package_versions::{NugetRange, nuget_version};
 use crate::cargo::{MAX_CARGO_DOCUMENT_BYTES, MAX_CARGO_TOML_DEPTH, MAX_CARGO_TOML_NODES};
 use crate::inventory::{LockGraph, LockNode};
 use crate::npm::document::Document;
-use crate::revision::{invalid_at, lock_text, text};
+use crate::revision::{declared_row, invalid_at, lock_text, text};
 
 pub(crate) const NUGET_LOCK: &str = "packages.lock.json";
 pub(crate) const NUGET_CONFIGS: [&str; 3] = ["NuGet.config", "NuGet.Config", "nuget.config"];
@@ -299,32 +299,18 @@ pub(crate) fn analyze(
     for declared in declarations(project, central)? {
         let range = declared.raw().and_then(NugetRange::parse);
         let public = valid_package_id(&declared.name);
-        let base = DependencyInsight {
-            identity: DependencyIdentity {
-                ecosystem: Ecosystem::NuGet,
-                name: declared.name.clone(),
-                alias_of: None,
-                source: if public { PackageSource::Registry } else { PackageSource::Unsupported },
-                version: None,
-                manifest_path: path.to_owned(),
-                workspace_root: workspace_root.to_owned(),
-            },
-            declared: declared.constraint(range.as_ref()),
-            resolved: None,
-            resolution_state: ResolutionState::Unresolved,
-            unsupported_reason: None,
-            failure_reason: None,
-            findings: Vec::new(),
-            releases: ReleaseAvailability::default(),
-            provenance: AdvisoryProvenance::default(),
-            status: DependencyInsightStatus::Unknown,
+        let identity = DependencyIdentity {
+            ecosystem: Ecosystem::NuGet,
+            name: declared.name.clone(),
+            alias_of: None,
+            source: if public { PackageSource::Registry } else { PackageSource::Unsupported },
+            version: None,
+            manifest_path: path.to_owned(),
+            workspace_root: workspace_root.to_owned(),
         };
+        let base = declared_row(identity, declared.constraint(range.as_ref()));
         if !public {
-            rows.push(DependencyInsight {
-                resolution_state: ResolutionState::UnsupportedSource,
-                status: DependencyInsightStatus::Unsupported,
-                ..base
-            });
+            rows.push(base);
             continue;
         }
         let Some(lock) = &lock else {

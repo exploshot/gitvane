@@ -64,7 +64,7 @@ pub(super) fn validate_scope(input: &CargoAnalysisInput<'_>) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn validate_document(text: &str) -> std::result::Result<(), &'static str> {
+pub(crate) fn validate_document(text: &str) -> std::result::Result<toml::Value, &'static str> {
     if text.len() > MAX_CARGO_DOCUMENT_BYTES {
         return Err(DOCUMENT_LIMIT);
     }
@@ -89,7 +89,7 @@ pub(super) fn validate_document(text: &str) -> std::result::Result<(), &'static 
             return Err(STRUCTURE_LIMIT);
         }
     }
-    Ok(())
+    Ok(value)
 }
 
 pub(super) struct SourceMap<'a> {

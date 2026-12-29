@@ -105,7 +105,7 @@ pub const DEPENDENCY_INVENTORY_EMPTY: &str = "No packages match these filters";
 pub const DEPENDENCY_INVENTORY_EMPTY_DETAIL: &str = "Clear the search or the selected filters.";
 pub const DEPENDENCY_INVENTORY_NONE: &str = "No dependency manifests at this revision";
 pub const DEPENDENCY_INVENTORY_NONE_DETAIL: &str =
-    "Supported ecosystems are npm, crates.io and NuGet.";
+    "Supported ecosystems are npm, crates.io, NuGet and PyPI.";
 pub const DEPENDENCY_UNAVAILABLE_PATH: &str = "The repository path is missing or cannot be opened.";
 pub const DEPENDENCY_UNAVAILABLE_REPOSITORY: &str =
     "Dependencies are unavailable for this repository.";
@@ -261,6 +261,7 @@ pub const DEPENDENCY_GROUP_DEFERRED: &str = "Deferred or skipped";
 pub const DEPENDENCY_GROUP_UP_TO_DATE: &str = "Up to date";
 pub const DEPENDENCY_TAG_CARGO: &str = "cargo";
 pub const DEPENDENCY_TAG_NUGET: &str = "nuget";
+pub const DEPENDENCY_TAG_PYPI: &str = "pypi";
 pub const DEPENDENCY_CELL_EMPTY: &str = "\u{2013}";
 pub const DEPENDENCY_ROW_MENU_LABEL: &str = "Package actions";
 pub const DEPENDENCY_ROW_MENU_OPEN: &str = "Open in sidebar";

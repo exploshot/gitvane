@@ -9,6 +9,7 @@ const RUST_EXTENSIONS: [&str; 1] = ["rs"];
 const SCRIPT_EXTENSIONS: [&str; 10] =
     ["js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts", "vue", "svelte"];
 const DOTNET_EXTENSIONS: [&str; 3] = ["cs", "fs", "vb"];
+const PYTHON_EXTENSIONS: [&str; 1] = ["py"];
 const EXCLUDED_DIRECTORIES: [&str; 2] = ["target", "node_modules"];
 const RUST_IMPORT_PREFIXES: [&str; 2] = ["use ", "extern crate"];
 const REEXPORT_PREFIX: &str = "pub use";
@@ -133,13 +134,14 @@ impl UsageIndex {
 fn usage_token(identity: &DependencyIdentity) -> String {
     match identity.ecosystem {
         Ecosystem::CratesIo => identity.name.replace('-', "_"),
+        Ecosystem::PyPi => Ecosystem::PyPi.package_key(&identity.name).replace('-', "_"),
         Ecosystem::Npm | Ecosystem::NuGet => identity.name.clone(),
     }
 }
 
 fn line_tokens(ecosystem: Ecosystem, line: &str) -> Box<dyn Iterator<Item = &str> + '_> {
     match ecosystem {
-        Ecosystem::CratesIo => Box::new(
+        Ecosystem::CratesIo | Ecosystem::PyPi => Box::new(
             line.split(|character: char| !(character.is_ascii_alphanumeric() || character == '_'))
                 .filter(|token| !token.is_empty()),
         ),
@@ -174,6 +176,7 @@ fn wanted_path(ecosystem: Ecosystem, path: &str) -> bool {
         Ecosystem::CratesIo => &RUST_EXTENSIONS,
         Ecosystem::Npm => &SCRIPT_EXTENSIONS,
         Ecosystem::NuGet => &DOTNET_EXTENSIONS,
+        Ecosystem::PyPi => &PYTHON_EXTENSIONS,
     };
     let extension = path.rsplit_once('.').map(|(_, extension)| extension);
     extension.is_some_and(|extension| extensions.contains(&extension))
@@ -193,6 +196,12 @@ impl UsageMatcher {
                 let package = regex::escape(&identity.name);
                 format!(
                     r#"(?:(?-u:\b)from[ \t]*|(?-u:\b)require\([ \t]*|(?-u:\b)import\([ \t]*|(?-u:\b)import[ \t]+)['"]{package}(?:/[^'"]*)?['"]"#
+                )
+            }
+            Ecosystem::PyPi => {
+                let module = regex::escape(&usage_token(identity));
+                format!(
+                    r"^[ \t]*(?:import|from)[ \t]+{module}(?:\.|[ \t]*,|[ \t\r]*$|[ \t]+(?:as|import)(?-u:\b))"
                 )
             }
             Ecosystem::NuGet => {
@@ -230,7 +239,7 @@ impl UsageMatcher {
             Ecosystem::CratesIo => UsageKind::Path,
             Ecosystem::Npm if trimmed.starts_with(EXPORT_PREFIX) => UsageKind::Reexport,
             Ecosystem::Npm if found.as_str().contains(REQUIRE_CALL) => UsageKind::Require,
-            Ecosystem::Npm | Ecosystem::NuGet => UsageKind::Import,
+            Ecosystem::Npm | Ecosystem::NuGet | Ecosystem::PyPi => UsageKind::Import,
         };
         Some((column, kind, bounded_text(line_text)))
     }

@@ -9,6 +9,7 @@ pub mod matcher;
 pub mod npm;
 mod nuget;
 pub mod policy;
+mod python;
 pub mod revision;
 pub mod selection;
 pub mod tree;

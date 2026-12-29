@@ -17,6 +17,7 @@ pub const MAX_RELEASE_JSON_NODES: usize = 500_000;
 const FUTURE_RELEASE_TOLERANCE_SECONDS: i64 = 3_600;
 const MAX_RELEASE_RECORDS: usize = 20_000;
 const INVALID_NUGET_METADATA: &str = "invalid NuGet metadata";
+const INVALID_PYPI_METADATA: &str = "invalid PyPI metadata";
 const POPULATION_MISMATCH: &str = "package identity or release population mismatch";
 const INITIAL_SEMVER_COMPONENT: u64 = 0;
 const SECONDS_PER_DAY: i64 = 86_400;
@@ -80,6 +81,25 @@ struct CatalogEntry {
     published: Option<String>,
     #[serde(rename = "licenseExpression")]
     license: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PythonProject {
+    info: PythonInfo,
+    releases: BTreeMap<String, Vec<PythonFile>>,
+}
+
+#[derive(Deserialize)]
+struct PythonInfo {
+    name: String,
+    version: String,
+    license_expression: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PythonFile {
+    yanked: bool,
+    upload_time_iso_8601: Option<String>,
 }
 
 struct Published {
@@ -227,6 +247,30 @@ pub(super) fn parse(
                         version,
                         stamp: entry.published,
                     });
+                }
+            }
+        }
+        Ecosystem::PyPi => {
+            let project: PythonProject = bounded(ecosystem, bytes, INVALID_PYPI_METADATA)?;
+            let package = request.package().as_str();
+            if ecosystem.package_key(&project.info.name) != ecosystem.package_key(package)
+                || project.releases.is_empty()
+            {
+                return Err(invalid(ecosystem, POPULATION_MISMATCH));
+            }
+            if let Some(license) = project.info.license_expression
+                && let Some(version) = ecosystem.version(&project.info.version)
+            {
+                licenses.insert(version, license);
+            }
+            for (label, files) in project.releases {
+                let Some(version) = ecosystem.version(&label) else { continue };
+                let available: Vec<PythonFile> =
+                    files.into_iter().filter(|file| !file.yanked).collect();
+                if !available.is_empty() && version.pre.is_empty() {
+                    let stamp =
+                        available.into_iter().filter_map(|file| file.upload_time_iso_8601).min();
+                    versions.push(Published { version, label, stamp });
                 }
             }
         }

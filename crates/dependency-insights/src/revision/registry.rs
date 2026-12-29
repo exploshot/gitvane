@@ -286,11 +286,11 @@ pub trait Redirects {
 }
 
 #[derive(Default)]
-pub struct NugetConfig {
+pub struct PrivateSource {
     pub private: bool,
 }
 
-impl Redirects for NugetConfig {
+impl Redirects for PrivateSource {
     fn redirects(&self, _name: &str) -> bool {
         self.private
     }

@@ -17,7 +17,7 @@ use shared_types::dependency_insights::{
     DependencyIdentity, DependencyInsightSettings, Ecosystem, MAX_DEPENDENCY_NAME_BYTES,
     MAX_DEPENDENCY_VERSION_BYTES, ReleaseAvailability, ReleaseState, TransmittablePackageName,
 };
-use shared_types::package_versions::{NugetRange, PackageVersion};
+use shared_types::package_versions::{NugetRange, PackageVersion, PythonSpecifiers};
 
 pub struct ReleaseRequest {
     ecosystem: Ecosystem,
@@ -123,6 +123,12 @@ fn validate_package_name(ecosystem: Ecosystem, name: &str) -> Result<()> {
             })
     };
     let valid = match ecosystem {
+        Ecosystem::PyPi => {
+            name.starts_with(|first: char| first.is_ascii_alphanumeric())
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+        }
         Ecosystem::NuGet => {
             name.len() <= MAX_NUGET_NAME_BYTES
                 && !name.starts_with(['.', '-'])
@@ -164,6 +170,7 @@ enum ReleaseConstraint {
     Cargo(semver::VersionReq),
     Npm(node_semver::Range),
     NuGet(Option<NugetRange>),
+    PyPi(Option<PythonSpecifiers>),
 }
 
 impl ReleaseConstraint {
@@ -171,7 +178,8 @@ impl ReleaseConstraint {
         if value.len() > MAX_DEPENDENCY_VERSION_BYTES {
             return Err(payload::invalid(ecosystem, INVALID_RELEASE_CONSTRAINT));
         }
-        if value.trim().is_empty() && ecosystem != Ecosystem::NuGet {
+        let open_ended = matches!(ecosystem, Ecosystem::NuGet | Ecosystem::PyPi);
+        if value.trim().is_empty() && !open_ended {
             return Ok(Self::Unsupported(ecosystem));
         }
         match ecosystem {
@@ -182,6 +190,7 @@ impl ReleaseConstraint {
                 .map(Self::Npm)
                 .map_err(|_| Error::Validation { reason: INVALID_RELEASE_CONSTRAINT.to_owned() }),
             Ecosystem::NuGet => Ok(Self::NuGet(NugetRange::parse(value))),
+            Ecosystem::PyPi => Ok(Self::PyPi(PythonSpecifiers::parse(value))),
         }
     }
 
@@ -192,6 +201,9 @@ impl ReleaseConstraint {
             }
             Self::Cargo(range) => Ok(range.matches(version)),
             Self::NuGet(range) => Ok(range.as_ref().is_some_and(|range| range.matches(version))),
+            Self::PyPi(specifiers) => {
+                Ok(specifiers.as_ref().is_some_and(|specifiers| specifiers.matches(version)))
+            }
             Self::Npm(range) => {
                 let version = node_semver::Version::parse(version.to_string())
                     .map_err(|_| payload::invalid(Ecosystem::Npm, INVALID_NPM_VERSION))?;

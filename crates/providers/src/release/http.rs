@@ -19,6 +19,8 @@ const CRATES_INDEX_ORIGIN: &str = "https://index.crates.io";
 const NUGET_ORIGIN: &str = "https://api.nuget.org";
 const NUGET_REGISTRATION: &str = "/v3/registration5-gz-semver2";
 const NUGET_ACCEPT: &str = "application/json";
+const PYPI_ORIGIN: &str = "https://pypi.org";
+const PYPI_ACCEPT: &str = "application/json";
 const GZIP_ENCODING: &str = "gzip";
 const MAX_REGISTRATION_PAGES: usize = 64;
 pub const RELEASE_USER_AGENT: &str =
@@ -36,6 +38,7 @@ const NPM_FULL_ACCEPT: &str = "application/json";
 static NEXT_CRATES_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
 static NEXT_NPM_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
 static NEXT_NUGET_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
+static NEXT_PYPI_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
 
 pub type ReleaseHttpFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
 
@@ -111,11 +114,12 @@ impl<H: ReleaseHttp> RegistryReleaseTransport<H> {
                 Ecosystem::Npm if request.include_release_times => NPM_FULL_ACCEPT,
                 Ecosystem::Npm => NPM_ACCEPT,
                 Ecosystem::NuGet => NUGET_ACCEPT,
+                Ecosystem::PyPi => PYPI_ACCEPT,
             }),
         );
         let bytes = self.document(ecosystem, url, headers.clone()).await?;
         let pages = match ecosystem {
-            Ecosystem::Npm | Ecosystem::CratesIo => Vec::new(),
+            Ecosystem::Npm | Ecosystem::CratesIo | Ecosystem::PyPi => Vec::new(),
             Ecosystem::NuGet => self.registration_pages(request, &bytes, &headers).await?,
         };
         super::payload::parse(request, &bytes, &pages)
@@ -275,6 +279,7 @@ impl ReleaseHttp for ReqwestReleaseHttp {
             Ecosystem::CratesIo => &NEXT_CRATES_REQUEST,
             Ecosystem::Npm => &NEXT_NPM_REQUEST,
             Ecosystem::NuGet => &NEXT_NUGET_REQUEST,
+            Ecosystem::PyPi => &NEXT_PYPI_REQUEST,
         }
     }
 
@@ -308,6 +313,7 @@ fn request_url(request: &ReleaseRequest) -> Result<Url> {
         Ecosystem::NuGet => {
             format!("{NUGET_REGISTRATION}/{}/index.json", package.to_ascii_lowercase())
         }
+        Ecosystem::PyPi => format!("/pypi/{}/json", Ecosystem::PyPi.package_key(package)),
     };
     let url = Url::parse(&format!("{origin}{path}"))
         .map_err(|_| failed(request.ecosystem(), "cannot build registry URL"))?;
@@ -328,6 +334,7 @@ fn origin(ecosystem: Ecosystem) -> &'static str {
         Ecosystem::CratesIo => CRATES_INDEX_ORIGIN,
         Ecosystem::Npm => NPM_REGISTRY_ORIGIN,
         Ecosystem::NuGet => NUGET_ORIGIN,
+        Ecosystem::PyPi => PYPI_ORIGIN,
     }
 }
 

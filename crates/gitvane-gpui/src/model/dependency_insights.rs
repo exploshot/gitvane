@@ -300,6 +300,7 @@ pub fn ecosystem_tag(ecosystem: Ecosystem) -> &'static str {
         Ecosystem::Npm => copy::DEPENDENCY_ECOSYSTEM_NPM,
         Ecosystem::CratesIo => copy::DEPENDENCY_TAG_CARGO,
         Ecosystem::NuGet => copy::DEPENDENCY_TAG_NUGET,
+        Ecosystem::PyPi => copy::DEPENDENCY_TAG_PYPI,
     }
 }
 
@@ -308,6 +309,7 @@ pub fn ecosystem_tone(ecosystem: Ecosystem) -> BadgeTone {
         Ecosystem::Npm => BadgeTone::Teal,
         Ecosystem::CratesIo => BadgeTone::Warning,
         Ecosystem::NuGet => BadgeTone::Info,
+        Ecosystem::PyPi => BadgeTone::Accent,
     }
 }
 
@@ -1971,7 +1973,7 @@ fn read_omission(read: &DependencyInventoryRead) -> Option<&'static str> {
 
 fn limit_omission(limit: DependencyReadLimit) -> &'static str {
     match limit {
-        DependencyReadLimit::NugetListing | DependencyReadLimit::TreeListing => {
+        DependencyReadLimit::PackageListing | DependencyReadLimit::TreeListing => {
             copy::DEPENDENCY_OMITTED_TREE_LISTING
         }
         DependencyReadLimit::Documents => copy::DEPENDENCY_OMITTED_DOCUMENTS,

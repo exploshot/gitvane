@@ -203,6 +203,6 @@ fn dotnet_files_leave_the_other_ecosystems_their_own_file_limit() {
         };
         (read.direct.len(), read.incomplete)
     };
-    assert_eq!(read(&DEPENDENCY_ECOSYSTEMS), (2, Some(DependencyReadLimit::NugetListing)));
+    assert_eq!(read(&DEPENDENCY_ECOSYSTEMS), (2, Some(DependencyReadLimit::PackageListing)));
     assert_eq!(read(&[Ecosystem::CratesIo]), (2, None));
 }

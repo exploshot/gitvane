@@ -146,6 +146,9 @@ pub(super) fn validate_record(name: &str, bytes: &[u8], ecosystem: Ecosystem) ->
         }
         if let Some(ranges) = affected.ranges {
             for range in ranges {
+                if commit_range(&range, ecosystem) {
+                    continue;
+                }
                 if !matches!(range.kind.as_str(), "SEMVER" | "ECOSYSTEM") || range.events.is_empty()
                 {
                     return Err(invalid(name, "unsupported or empty affected range"));
@@ -170,6 +173,10 @@ pub(super) fn validate_record(name: &str, bytes: &[u8], ecosystem: Ecosystem) ->
         return Err(invalid(name, "advisory has no affected packages in bundle ecosystem"));
     }
     Ok(())
+}
+
+fn commit_range(range: &Range, ecosystem: Ecosystem) -> bool {
+    ecosystem == Ecosystem::PyPi && range.kind == COMMIT_RANGE
 }
 
 fn severity(name: &str, values: Option<Vec<Severity>>) -> Result<()> {
@@ -239,9 +246,12 @@ const MISSING_LICENCE: &str = "record has no explicit licence attribution";
 const GHSA_PREFIX: &str = "GHSA-";
 const RUSTSEC_PREFIX: &str = "RUSTSEC-";
 const MAL_PREFIX: &str = "MAL-";
+const PYSEC_PREFIX: &str = "PYSEC-";
+const COMMIT_RANGE: &str = "GIT";
 const GHSA_LICENCE: &str = "CC-BY-4.0";
 const RUSTSEC_LICENCE: &str = "CC0-1.0";
 const MAL_LICENCE: &str = "Apache-2.0";
+const PYSEC_LICENCE: &str = "CC-BY-4.0";
 const INVALID_RANGE_EVENTS: &str = "invalid or unsupported advisory range events";
 const OSV_ALL_VERSIONS: &str = "0";
 const OSV_UNBOUNDED_LIMIT: &str = "*";
@@ -257,6 +267,7 @@ fn validate_licence(name: &str, record: &Record) -> Result<String> {
         (None, None) if record.id.starts_with(GHSA_PREFIX) => GHSA_LICENCE.to_owned(),
         (None, None) if record.id.starts_with(RUSTSEC_PREFIX) => RUSTSEC_LICENCE.to_owned(),
         (None, None) if record.id.starts_with(MAL_PREFIX) => MAL_LICENCE.to_owned(),
+        (None, None) if record.id.starts_with(PYSEC_PREFIX) => PYSEC_LICENCE.to_owned(),
         (None, None) => return Err(invalid(name, MISSING_LICENCE)),
     };
     text(name, &licence, MAX_LICENCE_BYTES)?;
@@ -352,7 +363,8 @@ pub(super) fn normalize_record(
         count(name, affected_versions.len(), MAX_ADVISORY_AFFECTED_VERSIONS)?;
         let mut ranges = Vec::new();
         let mut fixed_versions = Vec::new();
-        for range in affected.ranges.into_iter().flatten() {
+        let listed = affected.ranges.into_iter().flatten();
+        for range in listed.filter(|range| !commit_range(range, ecosystem)) {
             for interval in normalized_ranges(name, range, ecosystem)? {
                 if let Some(fixed) = &interval.fixed {
                     fixed_versions.push(fixed.clone());
@@ -540,7 +552,7 @@ fn parse_range_version(
         ecosystem.advisory_version(raw, kind).ok_or_else(|| invalid(name, INVALID_RANGE_EVENTS))?;
     let stored = match ecosystem {
         Ecosystem::Npm | Ecosystem::CratesIo => version.to_string(),
-        Ecosystem::NuGet => raw.to_owned(),
+        Ecosystem::NuGet | Ecosystem::PyPi => raw.to_owned(),
     };
     Ok((version, stored))
 }

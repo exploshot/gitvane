@@ -1,7 +1,13 @@
+mod python;
+
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::ops::Deref;
 
 use semver::{BuildMetadata, Prerelease, Version};
+
+use python::{PublicKey, PythonKey};
+pub use python::{PythonSpecifiers, python_version};
 
 const MAX_VERSION_PARTS: usize = 4;
 const FLOATING_MARKER: char = '*';
@@ -11,10 +17,27 @@ const PROPERTY_MARKER: char = '$';
 pub struct PackageVersion {
     release: Version,
     revision: u64,
+    python: Option<Box<PythonKey>>,
 }
 
 impl PackageVersion {
+    fn public_key(&self) -> Cow<'_, PublicKey> {
+        if let Some(python) = &self.python {
+            return Cow::Borrowed(&python.public);
+        }
+        let release = &self.release;
+        let numbers = [release.major, release.minor, release.patch, self.revision];
+        let labelled = (!release.pre.is_empty()).then(|| python_version(&release.to_string()));
+        match labelled.flatten().and_then(|version| version.python) {
+            Some(python) => Cow::Owned(python.public),
+            None => Cow::Owned(PublicKey::numbered(numbers)),
+        }
+    }
+
     pub fn cmp_precedence(&self, other: &Self) -> Ordering {
+        if self.python.is_some() || other.python.is_some() {
+            return self.public_key().cmp(&other.public_key());
+        }
         let numbers = |version: &Self| {
             let release = &version.release;
             (release.major, release.minor, release.patch, version.revision)
@@ -25,7 +48,9 @@ impl PackageVersion {
 
 impl Ord for PackageVersion {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.cmp_precedence(other).then_with(|| self.release.build.cmp(&other.release.build))
+        self.cmp_precedence(other)
+            .then_with(|| self.python.cmp(&other.python))
+            .then_with(|| self.release.build.cmp(&other.release.build))
     }
 }
 
@@ -45,7 +70,7 @@ impl Deref for PackageVersion {
 
 impl From<Version> for PackageVersion {
     fn from(release: Version) -> Self {
-        Self { release, revision: 0 }
+        Self { release, revision: 0, python: None }
     }
 }
 
@@ -72,12 +97,12 @@ fn encoded(raw: &str, minimum_parts: usize) -> Option<PackageVersion> {
     let [major, minor, patch, revision] = parts;
     let pre = Prerelease::new(label).ok()?;
     let release = Version { major, minor, patch, pre, build: BuildMetadata::EMPTY };
-    Some(PackageVersion { release, revision })
+    Some(PackageVersion { release, revision, python: None })
 }
 
 pub fn release_version(raw: &str) -> Option<PackageVersion> {
     let semantic = Version::parse(raw).ok().map(PackageVersion::from);
-    semantic.or_else(|| encoded(raw, MAX_VERSION_PARTS))
+    semantic.or_else(|| encoded(raw, MAX_VERSION_PARTS)).or_else(|| python_version(raw))
 }
 
 pub fn nuget_version(raw: &str) -> Option<PackageVersion> {
@@ -155,10 +180,11 @@ impl NugetRange {
     }
 
     pub fn matches(&self, version: &PackageVersion) -> bool {
-        self.floor.as_ref().is_none_or(|floor| {
-            version > &floor.version || (floor.inclusive && version == &floor.version)
-        }) && self.ceiling.as_ref().is_none_or(|ceiling| {
-            version < &ceiling.version || (ceiling.inclusive && version == &ceiling.version)
-        })
+        let within = |bound: &Bound, beyond: Ordering| {
+            let ordering = version.cmp_precedence(&bound.version);
+            ordering == beyond || (bound.inclusive && ordering.is_eq())
+        };
+        self.floor.as_ref().is_none_or(|floor| within(floor, Ordering::Greater))
+            && self.ceiling.as_ref().is_none_or(|ceiling| within(ceiling, Ordering::Less))
     }
 }

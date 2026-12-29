@@ -1,10 +1,10 @@
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 
-use crate::package_versions::{PackageVersion, nuget_version};
+use crate::package_versions::{PackageVersion, nuget_version, python_version};
 
 pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 5;
 pub const DEPENDENCY_RESOLVER_VERSION: u32 = 6;
-pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 3;
+pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 4;
 pub const DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES: u64 = 1_073_741_824;
 pub const MIN_ADVISORY_CORPUS_BYTES: u64 = 67_108_864;
 pub const MAX_ADVISORY_CORPUS_BYTES: u64 = 8_589_934_592;
@@ -45,13 +45,19 @@ pub enum Ecosystem {
     CratesIo,
     #[serde(rename = "nuget")]
     NuGet,
+    #[serde(rename = "pypi")]
+    PyPi,
 }
 
 pub const NUGET_PROJECT_SUFFIXES: [&str; 3] = [".csproj", ".fsproj", ".vbproj"];
 pub const NUGET_CENTRAL_FILE: &str = "Directory.Packages.props";
+pub const PYTHON_PROJECT_FILE: &str = "pyproject.toml";
+pub const PYTHON_REQUIREMENTS_PREFIX: &str = "requirements";
+pub const PYTHON_REQUIREMENTS_SUFFIX: &str = ".txt";
+const PYTHON_NAME_SEPARATORS: [char; 3] = ['-', '_', '.'];
 
 pub const DEPENDENCY_ECOSYSTEMS: [Ecosystem; DEPENDENCY_ECOSYSTEM_COUNT] =
-    [Ecosystem::Npm, Ecosystem::CratesIo, Ecosystem::NuGet];
+    [Ecosystem::Npm, Ecosystem::CratesIo, Ecosystem::NuGet, Ecosystem::PyPi];
 
 impl Ecosystem {
     pub fn name(self) -> &'static str {
@@ -59,6 +65,7 @@ impl Ecosystem {
             Self::Npm => "npm",
             Self::CratesIo => "cratesIo",
             Self::NuGet => "nuget",
+            Self::PyPi => "pypi",
         }
     }
 
@@ -67,6 +74,7 @@ impl Ecosystem {
             Self::Npm => "npm",
             Self::CratesIo => "crates.io",
             Self::NuGet => "NuGet",
+            Self::PyPi => "PyPI",
         }
     }
 
@@ -75,6 +83,11 @@ impl Ecosystem {
             Self::Npm => file_name == "package.json",
             Self::CratesIo => file_name == "Cargo.toml",
             Self::NuGet => NUGET_PROJECT_SUFFIXES.iter().any(|suffix| file_name.ends_with(suffix)),
+            Self::PyPi => {
+                file_name == PYTHON_PROJECT_FILE
+                    || (file_name.starts_with(PYTHON_REQUIREMENTS_PREFIX)
+                        && file_name.ends_with(PYTHON_REQUIREMENTS_SUFFIX))
+            }
         }
     }
 
@@ -85,7 +98,7 @@ impl Ecosystem {
     pub fn rewrites_manifests(self) -> bool {
         match self {
             Self::Npm | Self::CratesIo => true,
-            Self::NuGet => false,
+            Self::NuGet | Self::PyPi => false,
         }
     }
 
@@ -94,6 +107,11 @@ impl Ecosystem {
         match self {
             Self::Npm | Self::NuGet => lowercase,
             Self::CratesIo => lowercase.replace('_', "-"),
+            Self::PyPi => lowercase
+                .split(PYTHON_NAME_SEPARATORS)
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join("-"),
         }
     }
 
@@ -101,6 +119,7 @@ impl Ecosystem {
         match self {
             Self::Npm | Self::CratesIo => semver::Version::parse(raw).ok().map(Into::into),
             Self::NuGet => nuget_version(raw),
+            Self::PyPi => python_version(raw),
         }
     }
 
@@ -108,6 +127,7 @@ impl Ecosystem {
         match self {
             Self::Npm | Self::CratesIo => parse_advisory_version(raw, kind).ok().map(Into::into),
             Self::NuGet => nuget_version(raw),
+            Self::PyPi => python_version(raw),
         }
     }
 }
@@ -614,7 +634,7 @@ pub enum DependencyNotice {
 )]
 #[serde(rename_all = "camelCase")]
 pub enum DependencyReadLimit {
-    NugetListing,
+    PackageListing,
     Documents,
     TreeListing,
 }

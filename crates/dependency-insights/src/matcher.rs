@@ -209,8 +209,11 @@ fn record_affects(
                 Some(canonical) => canonical,
                 None => exact.as_str(),
             },
-            Ecosystem::CratesIo | Ecosystem::NuGet => exact.as_str(),
+            Ecosystem::CratesIo | Ecosystem::NuGet | Ecosystem::PyPi => exact.as_str(),
         };
+        if ecosystem == Ecosystem::PyPi && ecosystem.version(canonical).is_none() {
+            continue;
+        }
         affected |= parse_version(ecosystem, canonical, AdvisoryRangeKind::Ecosystem)?
             .cmp_precedence(version)
             .is_eq();

@@ -3,7 +3,7 @@ use shared_errors::HostProgramKind;
 use crate::microvm::GuestArchitecture;
 
 const ANTIGRAVITY_VERSION: &str = "1.6.2";
-pub const CLAUDE_CODE_PROGRAM_VERSION: &str = "2.1.286";
+pub const CLAUDE_CODE_PROGRAM_VERSION: &str = "2.1.352";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProgramChecksum {
@@ -47,14 +47,14 @@ pub fn antigravity_pin(architecture: GuestArchitecture) -> HostProgramPin {
 pub fn claude_code_pin(architecture: GuestArchitecture) -> HostProgramPin {
     let (url, sha256, download_bytes) = match architecture {
         GuestArchitecture::X86_64 => (
-            "https://downloads.claude.ai/claude-code-releases/2.1.286/linux-x64/claude",
-            "fe503f65c6289d59c23e5b21ae44f03583f997dd33a2cbfc75ab4f96fb8fc73f",
-            241_667_256,
+            "https://downloads.claude.ai/claude-code-releases/2.1.352/linux-x64/claude",
+            "8bc94a846d365351c589c3e249b3c15de0f4fa7b17e32b903ad137d9cfdfa2fa",
+            319_918_768,
         ),
         GuestArchitecture::Aarch64 => (
-            "https://downloads.claude.ai/claude-code-releases/2.1.286/linux-arm64/claude",
-            "0292fa22ac2fd43e16be9d0e511ddd8347280d6e0ebaca744ef5b27e05d8d0f8",
-            241_033_208,
+            "https://downloads.claude.ai/claude-code-releases/2.1.352/linux-arm64/claude",
+            "c8cb45c2b0d99c8ff8c8d5c82bee3164a367da500de74635afb656278edf8588",
+            343_139_912,
         ),
     };
     HostProgramPin {

@@ -9,8 +9,8 @@ import sys
 
 NAME = 'claude-code'
 DEVICE = '/dev/vdd'
-PROGRAM_VERSION = '2.1.286'
-PROGRAM_BYTES = {'x86_64-linux': 241667256, 'aarch64-linux': 241033208}
+PROGRAM_VERSION = '2.1.352'
+PROGRAM_BYTES = {'x86_64-linux': 319918768, 'aarch64-linux': 343139912}
 PROGRAM_DEVICE = '/dev/vdi'
 LAUNCHER = """#!/bin/sh
 set -eu

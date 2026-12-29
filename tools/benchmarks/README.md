@@ -117,7 +117,7 @@ make sidecars SIDECAR_ARCH=x86_64-linux
 STAGE=$(mktemp -d) && IMAGE=dist/guest-images/x86_64-linux
 cp "$IMAGE"/base/{manifest.json,kernel,rootfs.squashfs} "$STAGE/"
 cp "$IMAGE/layers/claude-code/layer.squashfs" "$STAGE/claude.squashfs"
-curl -fsSL https://downloads.claude.ai/claude-code-releases/2.1.286/linux-x64/claude -o "$STAGE/claude"
+curl -fsSL https://downloads.claude.ai/claude-code-releases/2.1.352/linux-x64/claude -o "$STAGE/claude"
 echo "$CLAUDE_PROGRAM_SHA256  $STAGE/claude" | sha256sum -c -
 truncate -s %512 "$STAGE/claude"
 chmod 0444 "$STAGE/manifest.json" "$STAGE/kernel" "$STAGE/rootfs.squashfs" "$STAGE/claude.squashfs" "$STAGE/claude"

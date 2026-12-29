@@ -65,7 +65,7 @@ A layer holds only what the base image does not have.
 | codex | ripgrep | 15.2.0 | Unlicense or MIT |
 | codex | bubblewrap | 0.12.0 | LGPL-2.1-or-later |
 | codex | libcap, libselinux | 2.78, 3.10 | BSD-3-Clause, public domain |
-| claude-code | GitVane launcher only | 2.1.286 | Apache-2.0 |
+| claude-code | GitVane launcher only | 2.1.352 | Apache-2.0 |
 | rust-toolchain | Rust (official binaries), https://static.rust-lang.org/dist | 1.98.0 | MIT or Apache-2.0, LLVM: Apache-2.0 with LLVM exception |
 | rust-toolchain | GCC, binutils | 15.3.0, 2.46 | GPL-3.0-or-later |
 | rust-toolchain | gmp, mpfr, libmpc, isl | 6.3.0, 4.2.2, 1.4.0, 0.20 | LGPL, isl also MIT |

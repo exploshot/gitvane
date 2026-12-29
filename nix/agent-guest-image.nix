@@ -39,111 +39,20 @@ let
   worktreeMountAttempts = 1200;
   worktreeMountRetryDelay = "0.1";
   codex = pkgsUnstable.codex;
-  antigravityPermissions = pkgs.writeTextDir "settings.json" (builtins.toJSON {
-    agentMode = "default";
-    toolPermission = "request-review";
-    permissions = {
-      allow = [ "mcp(*)" ];
-      deny = [
-        "command(*)"
-        "unsandboxed(*)"
-        "read_file(*)"
-        "write_file(*)"
-        "read_url(*)"
-        "execute_url(*)"
-      ];
-    };
-  });
-  antigravityPrivatePaths = [
-    "/run/gitvane"
-    "/proc"
-    "/worktree/.git"
-    "/worktree/.gitvane-guest-git"
-  ];
-  antigravityReadPermissions = pkgs.writeTextDir "settings.json" (builtins.toJSON {
-    agentMode = "default";
-    toolPermission = "request-review";
-    permissions = {
-      allow = [ "mcp(*)" "read_file(/worktree)" ];
-      deny = [
-        "command(*)"
-        "unsandboxed(*)"
-        "write_file(*)"
-        "read_url(*)"
-        "execute_url(*)"
-      ] ++ map (path: "read_file(${path})") antigravityPrivatePaths;
-    };
-  });
-  antigravityWritePermissions = pkgs.writeTextDir "settings.json" (builtins.toJSON {
-    agentMode = "default";
-    toolPermission = "request-review";
-    permissions = {
-      allow = [ "mcp(*)" "read_file(/worktree)" "write_file(/worktree)" ];
-      deny = [
-        "command(*)"
-        "unsandboxed(*)"
-        "read_url(*)"
-        "execute_url(*)"
-      ] ++ pkgs.lib.concatMap (path: [ "read_file(${path})" "write_file(${path})" ]) antigravityPrivatePaths;
-    };
-  });
+  accountDiskContract = 1;
+  accountHomes = [ "/run/gitvane/claude" "/run/gitvane/codex" "/run/gitvane/antigravity-home" ];
   # Google's terms forbid shipping agy, the host supplies it
   antigravity = pkgs.writeScriptBin "agy" ''
     #!${busybox}/bin/sh
     set -e
-    clear_except() {
-      directory=$1
-      shift
-      if [ -L "$directory" ] || [ ! -d "$directory" ]; then
-        rm -rf "$directory"
-        mkdir "$directory"
-      fi
-      for entry in "$directory"/* "$directory"/.[!.]* "$directory"/..?*; do
-        [ -e "$entry" ] || [ -L "$entry" ] || continue
-        for kept in "$@"; do
-          if [ "''${entry##*/}" = "$kept" ]; then
-            continue 2
-          fi
-        done
-        rm -rf "$entry"
-      done
-    }
-    export AGY_CLI_DISABLE_AUTO_UPDATE=true
-    export HOME=/run/gitvane/antigravity-home
-    export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
-    export HTTPS_PROXY=http://127.0.0.1:43177
-    umask 077
-    state="$HOME/.gemini/antigravity-cli"
-    clear_except "$HOME" .gemini
-    clear_except "$HOME/.gemini" antigravity-cli
-    token="$state/antigravity-oauth-token-unified"
-    clear_except "$state" "''${token##*/}" "''${token##*/}-session" conversations
-    for kept in "$token" "$token-session"; do
-      if [ -L "$kept" ] || [ ! -f "$kept" ]; then
-        rm -rf "$kept"
-      fi
-    done
-    if [ -L "$state/conversations" ] || [ ! -d "$state/conversations" ]; then
-      rm -rf "$state/conversations"
-    else
-      find "$state/conversations" -type l -exec rm -f {} ';'
-    fi
-    mkdir "$HOME/.gemini/config"
-    if [ -z "''${GITVANE_ANTIGRAVITY_MCP:-}" ]; then
-      GITVANE_ANTIGRAVITY_MCP='{}'
-    fi
-    printf '%s' "$GITVANE_ANTIGRAVITY_MCP" > "$HOME/.gemini/config/mcp_config.json"
-    printf '{}' > "$HOME/.gemini/config/hooks.json"
-    chmod 0400 "$HOME/.gemini/config/mcp_config.json" "$HOME/.gemini/config/hooks.json"
-    case "''${GITVANE_ANTIGRAVITY_FILES:-}" in
-      read) permissions=${antigravityReadPermissions} ;;
-      write) permissions=${antigravityWritePermissions} ;;
-      *) permissions=${antigravityPermissions} ;;
-    esac
-    cat "$permissions/settings.json" > "$state/settings.json"
-    unset GITVANE_ANTIGRAVITY_MCP GITVANE_ANTIGRAVITY_FILES
-    cd /run/gitvane/antigravity
-    exec /run/gitvane/antigravity/antigravity "$@"
+    program=/nix/var/gitvane/antigravity
+    empty=/run/gitvane/antigravity
+    mkdir -p "$program" "$empty"
+    cp /dev/vdi "$program/antigravity.$$"
+    chmod 0500 "$program/antigravity.$$"
+    mv -f "$program/antigravity.$$" "$program/antigravity"
+    cd "$empty"
+    exec "$program/antigravity" "$@"
   '';
   glibcLoader =
     if system == "x86_64-linux" then { directory = "lib64"; name = "ld-linux-x86-64.so.2"; }
@@ -395,6 +304,7 @@ let
   baseManifest = pkgs.writeText "guest-base-manifest.json" (builtins.toJSON {
     arch = system;
     format = "squashfs";
+    accountDisk = accountDiskContract;
     kernel = {
       version = kernel.version;
       storePath = toString kernel;
@@ -416,7 +326,7 @@ let
     };
   });
   baseClosure = pkgs.buildPackages.closureInfo {
-    rootPaths = map (runtime: runtime.package) baseRuntimes ++ [ init runtimeMount startService ];
+    rootPaths = map (runtime: runtime.package) baseRuntimes ++ [ init runtimeMount startService pkgs.cacert ];
   };
   layerClosures = map (runtime: {
     inherit (runtime) name;
@@ -484,16 +394,12 @@ let
         bind_store_path "$storePath" ro,nosuid,nodev
       done
     fi
-    step antigravity
+    step account
     if [ -b /dev/vdj ]; then
-      ${busybox}/bin/rm -rf /scratch/antigravity
-      ${busybox}/bin/mkdir -p /run/gitvane/antigravity /run/gitvane/antigravity-home /scratch/antigravity
-      ${busybox}/bin/chmod 0700 /scratch/antigravity /run/gitvane/antigravity-home
-      ${busybox}/bin/cp /dev/vdi /scratch/antigravity/antigravity
-      ${busybox}/bin/chmod 0555 /scratch/antigravity/antigravity
-      ${busybox}/bin/touch /run/gitvane/antigravity/antigravity
-      ${busybox}/bin/mount --bind /scratch/antigravity/antigravity /run/gitvane/antigravity/antigravity
-      ${busybox}/bin/mount -o remount,bind,ro,nosuid,nodev /run/gitvane/antigravity/antigravity
+      for home in ${lib.concatStringsSep " " accountHomes}; do
+        ${busybox}/bin/mkdir -p "$home"
+        ${busybox}/bin/chmod 0700 "$home"
+      done
       accountMagic=$(${busybox}/bin/dd if=/dev/vdj bs=1 skip=${toString scratchMagicOffset} count=2 2>/dev/null | ${busybox}/bin/od -An -tx1 | ${busybox}/bin/tr -d '[:space:]')
       if [ "$accountMagic" != "${scratchMagicHex}" ]; then
         ${pkgs.e2fsprogs}/bin/mkfs.ext4 -F -q /dev/vdj
@@ -618,6 +524,9 @@ pkgs.stdenvNoCC.mkDerivation {
     test ! -e root${nix}
     test ! -e root${squashfsTools}
     cp ${./guest-egress.py} root/etc/gitvane/egress.py
+    cp ${./guest-account-launch.py} root/etc/gitvane/account-launch.py
+    chmod 0444 root/etc/gitvane/account-launch.py
+    ln -s ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt root/etc/gitvane/ca-bundle.crt
     cp ${./guest-conflict-bundle-reader.py} root/etc/gitvane/conflict-bundle-reader.py
     chmod 0444 root/etc/gitvane/conflict-bundle-reader.py
     cp ${baseClosure}/registration root/etc/gitvane/store-registration

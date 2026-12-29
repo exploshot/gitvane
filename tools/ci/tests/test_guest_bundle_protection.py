@@ -432,7 +432,7 @@ class GuestBundleProtectionTests(unittest.TestCase):
                                     'CAPABILITY_STEP_NO_NEW_PRIVS',
                                     'CAPABILITY_STEP_CAPSET', 'CAPABILITY_STEP_AMBIENT')),
             section(source, 'static int capability_refused(',
-                    'static int mount_antigravity_account('),
+                    'static int drop_shell_capabilities('),
             'int main(int argc, char **argv) {',
             '    if (argc < 3) { return 2; }',
             '    int control = open(argv[1], O_RDWR);',

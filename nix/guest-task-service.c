@@ -60,8 +60,10 @@
 #define CLI_CLAUDE_PROGRAM "/bin/claude"
 #define CLI_CODEX_PROGRAM "/bin/codex"
 #define CLI_ANTIGRAVITY_PROGRAM "/bin/agy"
-#define ANTIGRAVITY_ACCOUNT_DEVICE "/dev/vdj"
-#define ANTIGRAVITY_ACCOUNT_HOME "/run/gitvane/antigravity-home"
+#define ACCOUNT_DEVICE "/dev/vdj"
+#define ACCOUNT_LAUNCHER "/etc/gitvane/account-launch.py"
+#define ACCOUNT_LAUNCHER_ARGUMENTS 3
+#define PYTHON_PROGRAM "/bin/python3"
 #define MAX_RESUME_SESSION_BYTES 256
 #define RESUME_ARGUMENTS 2
 #define MAX_OUTPUT_UPDATES 256
@@ -1554,17 +1556,48 @@ static int drop_agent_capabilities(int diagnostic)
     return 0;
 }
 
-static int mount_antigravity_account(const struct task *task)
+static int drop_shell_capabilities(int diagnostic)
 {
-    if (strcmp(task->program, CLI_ANTIGRAVITY_PROGRAM) != 0) { return 0; }
+    struct __user_cap_header_struct header = {
+        .version = _LINUX_CAPABILITY_VERSION_3, .pid = 0
+    };
+    struct __user_cap_data_struct none[_LINUX_CAPABILITY_U32S_3] = {0};
+    if (drop_agent_capabilities(diagnostic) != 0) { return -1; }
+    return syscall(SYS_capset, &header, none) == 0
+        ? 0 : capability_refused(diagnostic, CAPABILITY_STEP_CAPSET);
+}
+
+static const char *account_home(const struct task *task)
+{
+    if (strcmp(task->program, CLI_ANTIGRAVITY_PROGRAM) == 0) { return ACCOUNT_ANTIGRAVITY_HOME; }
+    if (access(ACCOUNT_DEVICE, F_OK) != 0) { return NULL; }
+    if (strcmp(task->program, CLI_CLAUDE_PROGRAM) == 0) { return ACCOUNT_CLAUDE_HOME; }
+    return strcmp(task->program, CLI_CODEX_PROGRAM) == 0 ? ACCOUNT_CODEX_HOME : NULL;
+}
+
+static int mount_account(const struct task *task, const char *home)
+{
+    if (home == NULL) { return 0; }
     if (task->preview || task->setup
         || (!task->agent_overlay
             && (unshare(CLONE_NEWNS) != 0
                 || mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0))) {
         return -1;
     }
-    return mount(ANTIGRAVITY_ACCOUNT_DEVICE, ANTIGRAVITY_ACCOUNT_HOME, "ext4",
-        MS_NODEV | MS_NOSUID | MS_SYNCHRONOUS, NULL);
+    return mount(ACCOUNT_DEVICE, home, "ext4", MS_NODEV | MS_NOSUID | MS_SYNCHRONOUS, NULL);
+}
+
+static void start_program(const struct task *task, const char *home)
+{
+    if (home == NULL) {
+        execv(task->program, task->arguments);
+        return;
+    }
+    char *arguments[ACCOUNT_LAUNCHER_ARGUMENTS + MAX_ARGUMENTS + 2] = {
+        PYTHON_PROGRAM, "-I", ACCOUNT_LAUNCHER
+    };
+    memcpy(arguments + ACCOUNT_LAUNCHER_ARGUMENTS, task->arguments, sizeof(task->arguments));
+    execv(PYTHON_PROGRAM, arguments);
 }
 
 static int remove_overlay_entry(int directory, const char *name)
@@ -2808,8 +2841,9 @@ static int execute(int channel, const struct task *task, int input_channel)
             close(channel);
             _exit(126);
         }
+        const char *account = account_home(task);
         if (protected_bundle < 0
-            || mount_antigravity_account(task) != 0
+            || mount_account(task, account) != 0
             || (task->agent_overlay && drop_agent_capabilities(diagnostic) != 0)) {
             report_step_to(diagnostic, "agent mount isolation failed");
             if (task->agent_overlay) {
@@ -2894,7 +2928,7 @@ static int execute(int channel, const struct task *task, int input_channel)
             if (acknowledged != 0) { _exit(126); }
             report_step_to(diagnostic, "ack sent");
         }
-        execv(task->program, task->arguments);
+        start_program(task, account);
         if (report_step_to(diagnostic, "exec failed") < 0) { _exit(126); }
         _exit(127);
     }

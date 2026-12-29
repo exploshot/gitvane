@@ -52,8 +52,12 @@
 #define SHELL_PIDS_MAX "512"
 #define SHELL_WORKTREE "/worktree"
 #define SHELL_PROGRAM "/bin/sh"
+#define ACCOUNT_CLAUDE_HOME "/run/gitvane/claude"
+#define ACCOUNT_CODEX_HOME "/run/gitvane/codex"
+#define ACCOUNT_ANTIGRAVITY_HOME "/run/gitvane/antigravity-home"
 
 static int drop_agent_capabilities(int diagnostic);
+static int drop_shell_capabilities(int diagnostic);
 static int task_memory_ceiling(uint64_t totalram, uint64_t unit, uint64_t *ceiling);
 static int stop_task_cgroup(const char *cgroup, const char **failed);
 
@@ -245,8 +249,7 @@ static int shell_hide_directory(const char *directory)
 static int shell_isolate(pid_t service)
 {
     static const char *const hidden[] = {
-        "/run/gitvane/claude", "/run/gitvane/codex",
-        "/run/gitvane/antigravity-home", "/sys/fs/cgroup"
+        ACCOUNT_CLAUDE_HOME, ACCOUNT_CODEX_HOME, ACCOUNT_ANTIGRAVITY_HOME, "/sys/fs/cgroup"
     };
     long agent = shell_agent_process(service);
     if (agent < 0 || shell_join_agent_mounts(agent) != 0) { return SHELL_REFUSED_NO_RUN; }
@@ -296,7 +299,7 @@ static void shell_child(int terminal, int status, pid_t service)
             shell_fail(status, SHELL_REFUSED_FAILED);
         }
     }
-    if (drop_agent_capabilities(STDERR_FILENO) != 0 || shell_environment() != 0
+    if (drop_shell_capabilities(STDERR_FILENO) != 0 || shell_environment() != 0
         || signal(SIGPIPE, SIG_DFL) == SIG_ERR) {
         shell_fail(status, SHELL_REFUSED_FAILED);
     }

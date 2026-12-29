@@ -78,8 +78,7 @@ A layer holds only what the base image does not have.
 | nix-builder | AWS C libraries, s2n-tls, oneTBB | | Apache-2.0 |
 | nix-builder | libsodium, libblake3, libcpuid, lowdown | | ISC, Apache-2.0 or CC0, BSD, ISC |
 | nix-builder | nixpkgs itself | revision above | MIT |
-| antigravity | GitVane launcher and settings | 1.6.2 | Apache-2.0 |
-| antigravity | CA certificates, as in the base image | | MPL-2.0 |
+| antigravity | GitVane launcher only | 1.6.2 | Apache-2.0 |
 
 ## Licence texts and source archives
 

@@ -340,7 +340,7 @@ pub enum SessionEvent {
     EgressAllowed {
         sequence: u64,
         host: EgressHost,
-        status: u16,
+        status: Option<u16>,
         #[serde(rename = "elapsedMs")]
         elapsed_ms: u64,
     },

@@ -840,10 +840,13 @@ pub(super) async fn validate_runner_output_until_stop(
                     record_egress_denial(Arc::clone(store), run_id, &host, reason).await?;
                 }
                 if reason.decides_the_run() {
-                    observe_control_cause(
-                        &mut invalid,
-                        AgentRunOutputInvalidCause::EgressDenied { host: host.as_str().to_owned() },
-                    );
+                    let host = host.as_str().to_owned();
+                    let cause = if reason == EgressDenyReason::TransportFailed {
+                        AgentRunOutputInvalidCause::EgressUnreachable { host }
+                    } else {
+                        AgentRunOutputInvalidCause::EgressDenied { host }
+                    };
+                    observe_control_cause(&mut invalid, cause);
                 }
             }
             RunnerOutputFrame::Control(RunnerControlFrame::EgressAllowed {
@@ -857,6 +860,7 @@ pub(super) async fn validate_runner_output_until_stop(
                 }
                 if let Some((model_host, refusal)) = capture.account_refusal
                     && host.as_str() == model_host
+                    && let Some(status) = status
                 {
                     *refusal.lock().await = agents::account_refusal_from_status(u64::from(status));
                 }

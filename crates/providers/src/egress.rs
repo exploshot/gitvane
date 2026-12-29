@@ -27,7 +27,8 @@ use shared_types::account_registry::{
 };
 use shared_types::microvm::MAX_EGRESS_HOST_BYTES;
 use shared_types::provider::{ProviderProfile, ProviderTokenKind};
-use tokio::sync::{Semaphore, mpsc};
+use tokio::net::TcpStream;
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc};
 
 use crate::contract::auth::{
     ApiCredentialStore, AuthScheme, BoundCredential, GITLAB_PRIVATE_TOKEN_HEADER,
@@ -69,8 +70,6 @@ const ANTHROPIC_VERSION_HEADER: &str = "anthropic-version";
 const ANTHROPIC_BETA_HEADER: &str = "anthropic-beta";
 const ACCEPT_HEADER: &str = "accept";
 const CONTENT_TYPE_HEADER: &str = "content-type";
-const GOOGLE_CLIENT_HEADERS: [&str; 3] =
-    [CONTENT_TYPE_HEADER, "user-agent", "x-aicode-account-track"];
 const AUTHORIZATION_HEADER: &str = "authorization";
 const MAX_REFUSED_TOKENS: usize = 16;
 const BEARER_SCHEME: &str = "Bearer ";
@@ -88,7 +87,6 @@ const ACCOUNT_ROUTING_US: &str = "us";
 const ACCOUNT_ROUTING_US_CR: &str = "us_cr";
 const CONTENT_ENCODING_HEADER: &str = "content-encoding";
 const ZSTD_CONTENT_ENCODING: &str = "zstd";
-const GZIP_CONTENT_ENCODING: &str = "gzip";
 const UPGRADE_HEADER: &str = "upgrade";
 const CONNECTION_HEADER: &str = "connection";
 const WEBSOCKET_KEY_HEADER: &str = "sec-websocket-key";
@@ -115,6 +113,9 @@ const PACKAGE_HOSTS: &[&str] = &[
     "files.pythonhosted.org",
 ];
 const STREAM_CHANNEL_CAPACITY: usize = 1;
+pub const MAX_OPEN_TUNNELS: usize = 6;
+const TUNNEL_OPENED_STATUS: u16 = 200;
+const TUNNEL_ROOT_PATH: &str = "/";
 const STREAM_CHUNK_BYTES: usize = 64 * 1024;
 const EVENT_STREAM_CONTENT_TYPE: &str = "text/event-stream";
 const REDIRECT_STATUSES: &[u16] = &[301, 302, 303, 307, 308];
@@ -150,6 +151,7 @@ pub struct EgressTimeoutContract {
     pub inter_chunk_seconds: u64,
     pub total_seconds: u64,
     pub allowed_chunk_count: u64,
+    pub tunnel_idle_seconds: u64,
 }
 
 pub fn egress_timeout_contract() -> Result<EgressTimeoutContract> {
@@ -162,6 +164,7 @@ pub fn egress_timeout_contract() -> Result<EgressTimeoutContract> {
     let first_reply_budget =
         contract.inter_chunk_seconds.checked_add(contract.total_seconds).ok_or_else(refused)?;
     if contract.inter_chunk_seconds == 0
+        || contract.tunnel_idle_seconds == 0
         || contract.total_seconds != body_budget
         || contract.first_reply_seconds <= first_reply_budget
     {
@@ -174,6 +177,7 @@ pub fn egress_timeout_contract() -> Result<EgressTimeoutContract> {
 pub enum EgressMethod {
     Get,
     Post,
+    Connect,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -297,6 +301,10 @@ pub enum EgressBody {
         sender: mpsc::Sender<Vec<u8>>,
         receiver: mpsc::Receiver<Result<Option<Vec<u8>>>>,
     },
+    Tunnel {
+        sender: mpsc::Sender<Vec<u8>>,
+        receiver: mpsc::Receiver<Result<Option<Vec<u8>>>>,
+    },
 }
 
 pub type HttpFuture<'a> = Pin<Box<dyn Future<Output = Result<HttpResponse>> + Send + 'a>>;
@@ -336,10 +344,9 @@ impl HttpTransport for PinnedHttpsTransport {
             let mut builder = match request.method {
                 EgressMethod::Get => client.get(&request.url),
                 EgressMethod::Post => client.post(&request.url).body(body.to_vec()),
+                EgressMethod::Connect => return open_tunnel(destination).await,
             };
-            if request.method == EgressMethod::Post
-                && !request.headers.iter().any(|(name, _)| name == CONTENT_TYPE_HEADER)
-            {
+            if request.method == EgressMethod::Post {
                 builder = builder.header(CONTENT_TYPE, JSON_CONTENT_TYPE);
             }
             let has_authorization = authorization.is_some();
@@ -519,6 +526,87 @@ where
         let _ = output.send(result).await;
     });
     Ok((sender, receiver))
+}
+
+async fn open_tunnel(destination: &PinnedDestination) -> Result<HttpResponse> {
+    let connection =
+        tokio::time::timeout(EGRESS_FIRST_REPLY_TIMEOUT, TcpStream::connect(destination.address()))
+            .await
+            .map_err(|_| not_sent(&destination.session))?
+            .map_err(|_| not_sent(&destination.session))?;
+    tunnel_response(connection)
+}
+
+pub fn tunnel_response<S>(connection: S) -> Result<HttpResponse>
+where
+    S: AsyncRead + AsyncWrite + Send + 'static,
+{
+    let (sender, mut input) = mpsc::channel::<Vec<u8>>(STREAM_CHANNEL_CAPACITY);
+    let (output, receiver) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
+    let timeouts = egress_timeout_contract()?;
+    let idle = Duration::from_secs(timeouts.tunnel_idle_seconds);
+    let write_timeout = Duration::from_secs(timeouts.inter_chunk_seconds);
+    tokio::spawn(async move {
+        let (mut read, mut write) = tokio::io::split(connection);
+        let activity = Notify::new();
+        let download = async {
+            let mut buffer = vec![0; STREAM_CHUNK_BYTES];
+            while let Ok(length @ 1..) = read.read(&mut buffer).await {
+                if output.send(Ok(Some(buffer[..length].to_vec()))).await.is_err() {
+                    return;
+                }
+                activity.notify_one();
+            }
+        };
+        let upload = async {
+            while let Some(chunk) = input.recv().await {
+                if !matches!(
+                    tokio::time::timeout(write_timeout, write.write_all(&chunk)).await,
+                    Ok(Ok(()))
+                ) {
+                    return;
+                }
+                activity.notify_one();
+            }
+        };
+        let quiet =
+            async { while tokio::time::timeout(idle, activity.notified()).await.is_ok() {} };
+        tokio::select! {
+            biased;
+            () = output.closed() => return,
+            () = upload => {}
+            () = download => {}
+            () = quiet => {}
+        }
+        let _ = output.send(Ok(None)).await;
+    });
+    Ok(HttpResponse {
+        status: TUNNEL_OPENED_STATUS,
+        location: None,
+        body: EgressBody::Tunnel { sender, receiver },
+    })
+}
+
+fn holding(
+    slot: OwnedSemaphorePermit,
+    mut input: mpsc::Receiver<Result<Option<Vec<u8>>>>,
+) -> mpsc::Receiver<Result<Option<Vec<u8>>>> {
+    let (output, receiver) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
+    tokio::spawn(async move {
+        let _slot = slot;
+        loop {
+            let item = tokio::select! {
+                biased;
+                () = output.closed() => return,
+                item = input.recv() => item,
+            };
+            let Some(item) = item else { return };
+            if output.send(item).await.is_err() {
+                return;
+            }
+        }
+    });
+    receiver
 }
 
 async fn receive_upstream_response(
@@ -980,10 +1068,7 @@ impl ProfileCredentials {
     }
 
     fn model_entry(&self, host: &str, account_id: &str) -> Option<&ModelCredential> {
-        let opened_by_the_guest = account_id.is_empty() && google_host(host);
-        self.model_entries.iter().find(|entry| {
-            entry.host == host && (entry.account_id == account_id || opened_by_the_guest)
-        })
+        self.model_entries.iter().find(|entry| entry.host == host && entry.account_id == account_id)
     }
 
     fn allow_model_hosts(
@@ -995,9 +1080,7 @@ impl ProfileCredentials {
     ) -> Result<()> {
         for host in hosts {
             if !policy.hosts.iter().any(|allowed| allowed.host() == host) {
-                policy
-                    .hosts
-                    .push(AllowedHost::new(&host, vec![EgressMethod::Get, EgressMethod::Post])?);
+                policy.hosts.push(AllowedHost::new(&host, model_host_methods(&host))?);
             }
             self.model_entries.push(ModelCredential {
                 host,
@@ -1237,7 +1320,7 @@ impl SecretScrubber {
             }
             EgressBody::Streaming(input) => EgressBody::Streaming(self.relay(input)),
             EgressBody::Chunked(input) => EgressBody::Chunked(self.relay(input)),
-            socket @ EgressBody::WebSocket { .. } => socket,
+            socket @ (EgressBody::WebSocket { .. } | EgressBody::Tunnel { .. }) => socket,
         })
     }
 
@@ -1355,6 +1438,7 @@ impl Connector for ApprovedConnector {
 
 pub struct EgressService {
     policy: EgressPolicy,
+    tunnels: Arc<Semaphore>,
 }
 
 pub struct EgressExchangeContext {
@@ -1365,7 +1449,7 @@ pub struct EgressExchangeContext {
 
 impl EgressService {
     pub fn new(policy: EgressPolicy) -> Self {
-        Self { policy }
+        Self { policy, tunnels: Arc::new(Semaphore::new(MAX_OPEN_TUNNELS)) }
     }
 
     pub async fn execute(
@@ -1409,7 +1493,7 @@ impl EgressService {
             Self::execute_checked(
                 &mut proxy,
                 &nonce,
-                (request, body, spend),
+                (request, body, spend, &self.tunnels),
                 resolver,
                 transport,
                 credentials,
@@ -1434,7 +1518,12 @@ impl EgressService {
     async fn execute_checked(
         proxy: &mut EgressProxy,
         nonce: &EgressNonce,
-        (mut request, body, spend): (EgressRequest, &[u8], Option<Arc<RunSpendMeter>>),
+        (mut request, body, spend, tunnels): (
+            EgressRequest,
+            &[u8],
+            Option<Arc<RunSpendMeter>>,
+            &Arc<Semaphore>,
+        ),
         resolver: &(impl Resolver + ?Sized),
         transport: &(impl HttpTransport + ?Sized),
         credentials: &(impl CredentialAttachment + ?Sized),
@@ -1443,7 +1532,6 @@ impl EgressService {
         let header_host =
             Url::parse(&request.url).ok().and_then(|url| url.host_str().map(str::to_owned));
         let chatgpt_host = header_host.as_deref().is_some_and(chatgpt_workspace_host);
-        let google = header_host.as_deref().is_some_and(google_host);
         if websocket_request_key(&request).is_err()
             || request.headers.len() > MAX_GUEST_HEADERS
             || request.headers.iter().any(|(name, value)| {
@@ -1463,8 +1551,7 @@ impl EgressService {
                         | WEBSOCKET_KEY_HEADER
                         | WEBSOCKET_VERSION_HEADER
                         | OPENAI_BETA_HEADER
-                ) && !(google && GOOGLE_CLIENT_HEADERS.contains(&name.as_str()))
-                    || (name == OPENAI_BETA_HEADER && !chatgpt_host)
+                ) || (name == OPENAI_BETA_HEADER && !chatgpt_host)
                     || (name == CHATGPT_ACCOUNT_HEADER && !chatgpt_host)
                     || (name == FEDRAMP_HEADER && (!chatgpt_host || value != FEDRAMP_TRUE))
                     || (name == ACCOUNT_ROUTING_HEADER
@@ -1475,8 +1562,7 @@ impl EgressService {
                             )))
                     || (name == CONTENT_ENCODING_HEADER
                         && (request.method != EgressMethod::Post
-                            || !((chatgpt_host && value == ZSTD_CONTENT_ENCODING)
-                                || (google && value == GZIP_CONTENT_ENCODING))))
+                            || !(chatgpt_host && value == ZSTD_CONTENT_ENCODING)))
                     || value.len() > MAX_GUEST_HEADER_VALUE_BYTES
                     || HeaderValue::try_from(value.as_str()).is_err()
             })
@@ -1484,9 +1570,9 @@ impl EgressService {
                 && request.headers.iter().any(|(name, _)| name != ACCEPT_HEADER))
             || (header_host.as_deref() == Some(CODEX_AUTH_HOST)
                 && request.headers.iter().any(|(name, _)| name != ACCEPT_HEADER))
+            || (request.method == EgressMethod::Connect && !request.headers.is_empty())
             || (!request.headers.is_empty()
                 && !chatgpt_host
-                && !google
                 && !matches!(
                     header_host.as_deref(),
                     Some(
@@ -1552,13 +1638,21 @@ impl EgressService {
                 proxy.authorize_redirect(session, nonce, &request, &resolved)?
             };
             let url = Url::parse(&request.url).map_err(|_| refused())?;
-            if let Err(reason) =
-                credentials.admit(pinned.tls_host(), &request.account_id, &url, &request.headers)
+            let tunnel = request.method == EgressMethod::Connect;
+            if !tunnel
+                && let Err(reason) = credentials.admit(
+                    pinned.tls_host(),
+                    &request.account_id,
+                    &url,
+                    &request.headers,
+                )
             {
                 proxy.record(pinned.tls_host(), EgressDecision::Refused(reason));
                 return Err(refused());
             }
-            let authorization =
+            let authorization = if tunnel {
+                None
+            } else {
                 match credentials.authorization(pinned.tls_host(), &request.account_id, &url) {
                     Ok(value) => value,
                     Err(_) => {
@@ -1568,7 +1662,13 @@ impl EgressService {
                         );
                         return Err(refused());
                     }
-                };
+                }
+            };
+            let slot = if tunnel {
+                Some(Arc::clone(tunnels).acquire_owned().await.map_err(|_| refused())?)
+            } else {
+                None
+            };
             let mut scrubber =
                 authorization.as_ref().map(|(_, value)| SecretScrubber::new(value)).transpose()?;
             let answers = match resolve_with_deadline(
@@ -1618,7 +1718,7 @@ impl EgressService {
             };
             let elapsed_ms =
                 u64::try_from(hop_started.elapsed().as_millis()).map_err(|_| refused())?;
-            proxy.complete_hop(pinned.tls_host(), reply.status, elapsed_ms)?;
+            proxy.complete_hop(pinned.tls_host(), (!tunnel).then_some(reply.status), elapsed_ms)?;
             if REDIRECT_STATUSES.contains(&reply.status)
                 && let Some(location) = reply.location
             {
@@ -1649,14 +1749,24 @@ impl EgressService {
                 Some(scrubber) => scrubber.body(reply.status, reply.body).await?,
                 None => reply.body,
             };
+            let body = match (slot, body) {
+                (Some(slot), EgressBody::Tunnel { sender, receiver }) => {
+                    EgressBody::Tunnel { sender, receiver: holding(slot, receiver) }
+                }
+                (_, body) => body,
+            };
             return Ok(EgressResponse { status: reply.status, body });
         }
         Err(refused())
     }
 }
 
-fn google_host(host: &str) -> bool {
-    ANTIGRAVITY_RUN_HOSTS.contains(&host) || ANTIGRAVITY_SIGN_IN_HOSTS.contains(&host)
+pub fn model_host_methods(host: &str) -> Vec<EgressMethod> {
+    if ANTIGRAVITY_RUN_HOSTS.contains(&host) || ANTIGRAVITY_SIGN_IN_HOSTS.contains(&host) {
+        vec![EgressMethod::Connect]
+    } else {
+        vec![EgressMethod::Get, EgressMethod::Post]
+    }
 }
 
 fn resolution_error(reason: EgressRefusal) -> Error {
@@ -1815,7 +1925,10 @@ impl EgressProxy {
             .split(['/', '?', '#'])
             .next()
             .ok_or(EgressRefusal::InvalidRequest)?;
-        if authority != host {
+        if authority != host
+            || (request.method == EgressMethod::Connect
+                && (url.path() != TUNNEL_ROOT_PATH || url.query().is_some()))
+        {
             return Err(EgressRefusal::InvalidRequest);
         }
         if !self.policy.hosts.iter().any(|allowed| {
@@ -1823,7 +1936,8 @@ impl EgressProxy {
         }) {
             return Err(if redirect {
                 EgressRefusal::RedirectNotAllowed
-            } else if self.known_blocked.contains(&host) {
+            } else if request.method == EgressMethod::Connect || self.known_blocked.contains(&host)
+            {
                 EgressRefusal::KnownHostBlocked
             } else {
                 EgressRefusal::HostNotAllowed
@@ -1891,12 +2005,12 @@ impl EgressProxy {
         });
     }
 
-    fn complete_hop(&mut self, host: &str, status: u16, elapsed_ms: u64) -> Result<()> {
+    fn complete_hop(&mut self, host: &str, status: Option<u16>, elapsed_ms: u64) -> Result<()> {
         let event = self.events.events.back_mut().ok_or_else(refused)?;
         if event.host != host || event.decision != EgressDecision::Allowed {
             return Err(refused());
         }
-        event.status = Some(status);
+        event.status = status;
         event.elapsed_ms = Some(elapsed_ms);
         Ok(())
     }
@@ -1915,7 +2029,7 @@ impl EgressProxy {
     fn fail_pending_hop(&mut self) {
         if let Some(event) = self.events.events.back_mut()
             && event.decision == EgressDecision::Allowed
-            && event.status.is_none()
+            && event.elapsed_ms.is_none()
         {
             event.decision = EgressDecision::ConnectFailed;
         } else {

@@ -41,7 +41,7 @@ pub enum RunnerControlFrame {
     OutputCutOff,
     OutputFrameLimitExceeded,
     EgressDenied { host: EgressHost, reason: EgressDenyReason },
-    EgressAllowed { host: EgressHost, status: u16, elapsed_ms: u64 },
+    EgressAllowed { host: EgressHost, status: Option<u16>, elapsed_ms: u64 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

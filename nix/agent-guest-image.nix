@@ -95,8 +95,8 @@ let
     }
     export AGY_CLI_DISABLE_AUTO_UPDATE=true
     export HOME=/run/gitvane/antigravity-home
-    export SSL_CERT_FILE=/run/gitvane/egress-ca.pem
-    export HTTPS_PROXY=http://127.0.0.1:43175
+    export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
+    export HTTPS_PROXY=http://127.0.0.1:43177
     umask 077
     state="$HOME/.gemini/antigravity-cli"
     clear_except "$HOME" .gemini
@@ -372,7 +372,7 @@ let
     { name = "claude-code"; device = "/dev/vdd"; }
     { name = "rust-toolchain"; package = rustToolchain; extraPackages = [ cc ]; device = "/dev/vde"; }
     { name = "nix-builder"; package = nix; extraPackages = [ squashfsTools guestLayerBuild pkgs.path ]; device = "/dev/vdf"; }
-    { name = "antigravity"; package = antigravity; version = "1.6.2+files"; device = "/dev/vdh"; }
+    { name = "antigravity"; package = antigravity; version = "1.6.2+tunnel"; device = "/dev/vdh"; }
   ];
   # Anthropic's program may not be passed on, the host supplies it
   packagedLayers = builtins.filter (runtime: runtime ? package) layerRuntimes;

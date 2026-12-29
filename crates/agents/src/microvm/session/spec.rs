@@ -291,6 +291,7 @@ pub type GatewayFuture<'a> =
 pub enum GatewayEgressMethod {
     Get,
     Post,
+    Connect,
 }
 
 #[derive(Deserialize)]
@@ -319,10 +320,14 @@ pub enum GatewayEgressBody {
         sender: mpsc::Sender<Vec<u8>>,
         receiver: mpsc::Receiver<Result<Option<Vec<u8>>>>,
     },
+    Tunnel {
+        sender: mpsc::Sender<Vec<u8>>,
+        receiver: mpsc::Receiver<Result<Option<Vec<u8>>>>,
+    },
 }
 
 pub enum GatewayEgressVerdict {
-    Allowed { status: u16, elapsed_ms: u64 },
+    Allowed { status: Option<u16>, elapsed_ms: u64 },
     Denied(EgressDenyReason),
 }
 

@@ -37,7 +37,7 @@ in `nix/` of https://github.com/exploshot/gitvane.
 | npm | with Node.js 22.23.3 | Artistic-2.0 | the Node.js source |
 | Python | 3.13.15 | Python-2.0 | https://www.python.org/ftp/python/3.13.15/Python-3.13.15.tar.xz |
 | pip | 25.3 | MIT | https://github.com/pypa/pip/archive/refs/tags/25.3.tar.gz |
-| GitVane guest programs | 1 | GitVane's licence | `nix/` |
+| GitVane guest programs | 1 | Apache-2.0 | `nix/` |
 
 Libraries these pull in:
 
@@ -65,7 +65,7 @@ A layer holds only what the base image does not have.
 | codex | ripgrep | 15.2.0 | Unlicense or MIT |
 | codex | bubblewrap | 0.12.0 | LGPL-2.1-or-later |
 | codex | libcap, libselinux | 2.78, 3.10 | BSD-3-Clause, public domain |
-| claude-code | GitVane launcher only | 2.1.286 | GitVane's licence |
+| claude-code | GitVane launcher only | 2.1.286 | Apache-2.0 |
 | rust-toolchain | Rust (official binaries), https://static.rust-lang.org/dist | 1.98.0 | MIT or Apache-2.0, LLVM: Apache-2.0 with LLVM exception |
 | rust-toolchain | GCC, binutils | 15.3.0, 2.46 | GPL-3.0-or-later |
 | rust-toolchain | gmp, mpfr, libmpc, isl | 6.3.0, 4.2.2, 1.4.0, 0.20 | LGPL, isl also MIT |
@@ -78,7 +78,8 @@ A layer holds only what the base image does not have.
 | nix-builder | AWS C libraries, s2n-tls, oneTBB | | Apache-2.0 |
 | nix-builder | libsodium, libblake3, libcpuid, lowdown | | ISC, Apache-2.0 or CC0, BSD, ISC |
 | nix-builder | nixpkgs itself | revision above | MIT |
-| antigravity | GitVane launcher and settings only | 1.6.2 | GitVane's licence |
+| antigravity | GitVane launcher and settings | 1.6.2 | Apache-2.0 |
+| antigravity | CA certificates, as in the base image | | MPL-2.0 |
 
 ## Licence texts and source archives
 

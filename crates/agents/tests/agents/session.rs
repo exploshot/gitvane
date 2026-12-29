@@ -1621,7 +1621,7 @@ impl SessionGateway for FakeGateway {
             let host = if allowed { "allowed.example.test" } else { "denied.example.test" };
             let verdict = if allowed {
                 GatewayEgressVerdict::Allowed {
-                    status: TEST_EGRESS_OK_STATUS,
+                    status: Some(TEST_EGRESS_OK_STATUS),
                     elapsed_ms: TEST_EGRESS_ELAPSED_MS,
                 }
             } else {
@@ -1691,7 +1691,7 @@ impl SessionGateway for StreamingGateway {
                 decisions: vec![GatewayEgressDecision {
                     host: EgressHost::try_from("allowed.example.test".to_owned())?,
                     verdict: GatewayEgressVerdict::Allowed {
-                        status: TEST_EGRESS_OK_STATUS,
+                        status: Some(TEST_EGRESS_OK_STATUS),
                         elapsed_ms: TEST_EGRESS_ELAPSED_MS,
                     },
                 }],
@@ -6157,7 +6157,7 @@ impl SessionGateway for WebSocketGateway {
                 decisions: vec![GatewayEgressDecision {
                     host: EgressHost::try_from("chatgpt.com".to_owned())?,
                     verdict: GatewayEgressVerdict::Allowed {
-                        status: WEBSOCKET_STATUS,
+                        status: Some(WEBSOCKET_STATUS),
                         elapsed_ms: TEST_EGRESS_ELAPSED_MS,
                     },
                 }],

@@ -90,6 +90,7 @@ pub(super) struct EgressFlow {
     pub(super) decision_slot: Mutex<Option<mpsc::OwnedPermit<SessionEvent>>>,
     pub(super) duplex: Mutex<Option<mpsc::Sender<Vec<u8>>>>,
     pub(super) duplex_bytes: AtomicUsize,
+    pub(super) byte_limit: AtomicUsize,
     pub(super) upload_pending: AtomicBool,
 }
 
@@ -106,6 +107,7 @@ impl EgressFlow {
             decision_slot: Mutex::new(decision_slot),
             duplex: Mutex::new(None),
             duplex_bytes: AtomicUsize::new(0),
+            byte_limit: AtomicUsize::new(MAX_EGRESS_STREAM_BYTES),
             upload_pending: AtomicBool::new(false),
         }
     }
@@ -174,9 +176,10 @@ pub(super) fn accept_egress_control<P: EgressPeer>(
             let flow = flows.get(&request_id).ok_or_else(invalid)?;
             let sender =
                 flow.duplex.lock().map_err(|_| invalid())?.as_ref().ok_or_else(invalid)?.clone();
+            let limit = flow.byte_limit.load(Ordering::Acquire);
             flow.duplex_bytes
                 .fetch_update(Ordering::AcqRel, Ordering::Acquire, |total| {
-                    total.checked_add(data.len()).filter(|total| *total <= MAX_EGRESS_STREAM_BYTES)
+                    total.checked_add(data.len()).filter(|total| *total <= limit)
                 })
                 .map_err(|_| invalid())?;
             if uploads.len() >= MAX_PENDING_EGRESS_UPLOADS
@@ -373,11 +376,21 @@ pub(super) async fn send_egress_response<P: EgressPeer>(
             *lock(&flow.duplex, inner.session_id())? = Some(sender);
             (GatewayEgressBody::Streaming(receiver), EGRESS_WEBSOCKET_LENGTH, accept.into_bytes())
         }
+        GatewayEgressBody::Tunnel { sender, receiver } => {
+            if status != EGRESS_TUNNEL_STATUS {
+                return Err(invalid_egress_protocol());
+            }
+            *lock(&flow.duplex, inner.session_id())? = Some(sender);
+            flow.byte_limit.store(usize::MAX, Ordering::Release);
+            (GatewayEgressBody::Streaming(receiver), EGRESS_TUNNEL_LENGTH, Vec::new())
+        }
         body @ GatewayEgressBody::Chunked(_) => (body, EGRESS_CHUNKED_LENGTH, Vec::new()),
         body => (body, EGRESS_STREAM_LENGTH, Vec::new()),
     };
     match body {
-        GatewayEgressBody::WebSocket { .. } => Err(invalid_egress_protocol()),
+        GatewayEgressBody::WebSocket { .. } | GatewayEgressBody::Tunnel { .. } => {
+            Err(invalid_egress_protocol())
+        }
         GatewayEgressBody::Complete(body) => {
             let length = u32::try_from(body.len()).map_err(|_| invalid_egress_protocol())?;
             let mut chunks = body.chunks(EGRESS_RESPONSE_CHUNK_BYTES);
@@ -428,7 +441,9 @@ pub(super) async fn send_egress_response<P: EgressPeer>(
                 match message {
                     Some(Ok(Some(chunk))) if !chunk.is_empty() => {
                         total = match total.checked_add(chunk.len()) {
-                            Some(length) if length <= MAX_EGRESS_STREAM_BYTES => length,
+                            Some(length) if length <= flow.byte_limit.load(Ordering::Acquire) => {
+                                length
+                            }
                             _ => {
                                 send_egress_frame(inner, request_id, vec![EGRESS_STREAM_FAILED])
                                     .await?;

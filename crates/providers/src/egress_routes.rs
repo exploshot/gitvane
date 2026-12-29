@@ -41,20 +41,6 @@ const CHATGPT_GOV: &[Route] = &[
     get("/backend-api/codex/models", CODEX_MODELS_QUERY),
 ];
 const CODEX_AUTH: &[Route] = &[post("/oauth/token", &[])];
-const GOOGLE_TOKEN: &[Route] = &[post("/token", &[])];
-const GOOGLE_PROFILE: &[Route] = &[get("/oauth2/v2/userinfo", &[])];
-const GOOGLE_MODELS: &[Route] = &[
-    post("/v1internal:loadCodeAssist", &[]),
-    post("/v1internal:onboardUser", &[]),
-    post("/v1internal:fetchAvailableModels", &[]),
-    post("/v1internal:fetchUserInfo", &[]),
-    post("/v1internal:fetchAdminControls", &[]),
-    post("/v1internal:listExperiments", &[]),
-    post("/v1internal:retrieveUserQuotaSummary", &[]),
-    post("/v1internal:streamGenerateContent", &["alt"]),
-];
-const GOOGLE_LICENCES: &[Route] = &[get("/v1beta:fetchLicenses", &[])];
-
 fn routes(host: &str) -> Option<&'static [Route]> {
     match host {
         "api.anthropic.com" => Some(ANTHROPIC),
@@ -62,13 +48,6 @@ fn routes(host: &str) -> Option<&'static [Route]> {
         "chatgpt.com" => Some(CHATGPT),
         "gov.chatgpt.com" => Some(CHATGPT_GOV),
         "auth.openai.com" => Some(CODEX_AUTH),
-        "accounts.google.com" => Some(&[]),
-        "oauth2.googleapis.com" => Some(GOOGLE_TOKEN),
-        "www.googleapis.com" => Some(GOOGLE_PROFILE),
-        "daily-cloudcode-pa.googleapis.com"
-        | "cloudcode-pa.googleapis.com"
-        | "aicode.googleapis.com" => Some(GOOGLE_MODELS),
-        "businessaicode.googleapis.com" => Some(GOOGLE_LICENCES),
         _ => None,
     }
 }

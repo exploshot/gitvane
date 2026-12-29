@@ -1,5 +1,4 @@
 import importlib.util
-import gzip
 import http.client
 import io
 import json
@@ -27,7 +26,7 @@ SOCKET_TIMEOUT_SECONDS = 0.05
 ROUTING_DEADLINE_SECONDS = 1
 HTTP_FIXTURE_DEADLINE_SECONDS = 5
 HTTP_OK = 200
-ANTIGRAVITY_HOST_COUNT = 7
+TUNNEL_HOST = 'daily-cloudcode-pa.googleapis.com'
 LARGE_REPLY_BYTES = 128 * 1024
 LARGE_REQUEST_BYTES = 3 * 1024 * 1024 + 7
 EGRESS_CONTENT_OFFSET = module.HEADER_BYTES
@@ -76,7 +75,8 @@ class GuestEgressTests(unittest.TestCase):
             held.seek(0)
             self.assertEqual(held.read(), b'authority key')
         self.assertEqual(addresses, [(module.HTTP_HOST, module.HTTP_PORT),
-                                     (module.HTTP_HOST, module.HTTPS_PORT)])
+                                     (module.HTTP_HOST, module.HTTPS_PORT),
+                                     (module.HTTP_HOST, module.TUNNEL_PORT)])
         self.assertEqual(context.wrap_socket.call_args.kwargs, {'server_side': True})
 
     def test_origin_tcp_disconnect_releases_pending_slot(self):
@@ -377,22 +377,17 @@ class GuestEgressTests(unittest.TestCase):
         self.assertEqual(forwarded[0]['headers'], [])
         self.assertEqual(forwarded[0]['account_id'], '')
 
-    def test_opened_google_hosts_forward_only_their_own_host_header(self):
-        body = b'{}'
-        sent = gzip.compress(b'a=b')
+    def test_a_tunnel_carries_bytes_unchanged_and_ends_when_the_host_ends_it(self):
+        opening = bytes(range(256))
+        answer_bytes = opening[::-1]
         forwarded = []
-
-        def certificate(_host):
-            context = mock.Mock()
-            context.wrap_socket.side_effect = lambda connection, server_side: connection.dup()
-            return context
+        uploaded = bytearray()
 
         with tempfile.TemporaryDirectory() as directory:
             path = str(Path(directory) / 'egress.sock')
-            program = Path(directory) / 'antigravity'
-            program.touch()
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
-                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0),
+                                               module.TunnelHttpHandler) as server:
                 listener.bind(path)
                 listener.listen(1)
                 listener.settimeout(HTTP_FIXTURE_DEADLINE_SECONDS)
@@ -400,24 +395,12 @@ class GuestEgressTests(unittest.TestCase):
                 def answer():
                     with listener.accept()[0] as connection:
                         forwarded.append(json.loads(module.read_message(connection)))
-                        module.write_message(connection, struct.pack('>HI', HTTP_OK, len(body)) + body)
-
-                def post(host_header):
-                    with socket.create_connection(server.server_address,
-                                                  HTTP_FIXTURE_DEADLINE_SECONDS) as client, \
-                            client.makefile('rb') as reader:
-                        client.sendall(b'CONNECT oauth2.googleapis.com:443 HTTP/1.1\r\n\r\n')
-                        self.assertEqual(int(reader.readline().split()[1]), HTTP_OK)
-                        self.assertEqual(reader.readline(), b'\r\n')
-                        client.sendall(f'POST /token HTTP/1.1\r\nHost: {host_header}\r\n'
-                                       'Content-Type: application/x-www-form-urlencoded\r\n'
-                                       'X-Goog-Api-Key: foreign\r\n'
-                                       'Content-Encoding: gzip\r\n'
-                                       'Accept-Encoding: gzip\r\n'
-                                       f'Content-Length: {len(sent)}\r\n\r\n'.encode() + sent)
-                        response = http.client.HTTPResponse(client, method='POST')
-                        response.begin()
-                        return response.status
+                        module.write_message(connection, struct.pack(
+                            '>HI', HTTP_OK, module.TUNNEL_LENGTH))
+                        uploaded.extend(module.read_message(connection))
+                        module.write_message(
+                            connection, bytes((module.STREAM_DATA,)) + answer_bytes)
+                        module.write_message(connection, bytes((module.STREAM_END,)))
 
                 host = threading.Thread(target=answer)
                 worker = threading.Thread(target=server.serve_forever)
@@ -425,30 +408,109 @@ class GuestEgressTests(unittest.TestCase):
                 worker.start()
                 try:
                     with mock.patch.object(module, 'SOCKET_PATH', path), \
-                            mock.patch.object(module, 'ANTIGRAVITY_PROGRAM_PATH', str(program)), \
-                            mock.patch.object(module.REGISTRY_CERTIFICATES, 'context',
-                                              side_effect=certificate):
-                        for wrong in ('storage.googleapis.com', 'oauth2.googleapis.com.example.test'):
-                            with self.subTest(host=wrong):
-                                self.assertEqual(post(wrong), module.HTTP_FORBIDDEN)
-                        self.assertEqual(post('oauth2.googleapis.com'), HTTP_OK)
+                            socket.create_connection(server.server_address,
+                                                     HTTP_FIXTURE_DEADLINE_SECONDS) as client, \
+                            client.makefile('rb') as reader:
+                        client.sendall(f'CONNECT {TUNNEL_HOST}:443 HTTP/1.1\r\n\r\n'.encode())
+                        self.assertEqual(int(reader.readline().split()[1]), HTTP_OK)
+                        self.assertEqual(reader.readline(), b'\r\n')
+                        client.sendall(opening)
+                        self.assertEqual(reader.read(), answer_bytes)
                 finally:
                     server.shutdown()
                     worker.join(HTTP_FIXTURE_DEADLINE_SECONDS)
                     host.join(HTTP_FIXTURE_DEADLINE_SECONDS)
+        self.assertEqual(bytes(uploaded), opening)
         self.assertEqual(forwarded, [{
-            'account_id': '', 'url': 'https://oauth2.googleapis.com/token', 'method': 'POST',
-            'body': list(sent),
-            'headers': [['content-type', 'application/x-www-form-urlencoded'],
-                        ['content-encoding', 'gzip']],
+            'account_id': '', 'url': f'https://{TUNNEL_HOST}', 'method': 'CONNECT',
+            'body': [], 'headers': [],
         }])
 
-    def test_antigravity_hosts_match_the_hosts_the_app_allows(self):
+    def test_a_tunnel_the_host_denies_is_never_opened_or_decrypted(self):
+        forwarded = []
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0),
+                                               module.TunnelHttpHandler) as server:
+                listener.bind(path)
+                listener.listen(1)
+                listener.settimeout(HTTP_FIXTURE_DEADLINE_SECONDS)
+
+                def answer():
+                    with listener.accept()[0] as connection:
+                        forwarded.append(json.loads(module.read_message(connection)))
+                        module.write_message(connection, struct.pack(
+                            '>HI', module.HTTP_FORBIDDEN, 0))
+
+                def status(request):
+                    with socket.create_connection(server.server_address,
+                                                  HTTP_FIXTURE_DEADLINE_SECONDS) as client, \
+                            client.makefile('rb') as reader:
+                        client.sendall(f'{request} HTTP/1.1\r\n\r\n'.encode())
+                        return int(reader.readline().split()[1])
+
+                host = threading.Thread(target=answer)
+                worker = threading.Thread(target=server.serve_forever)
+                host.start()
+                worker.start()
+                try:
+                    with mock.patch.object(module, 'SOCKET_PATH', path), \
+                            mock.patch.object(module.REGISTRY_CERTIFICATES, 'context') as context:
+                        refused = (f'CONNECT {TUNNEL_HOST}:22', 'CONNECT 127.0.0.1:443',
+                                   'CONNECT [::1]:443', f'CONNECT {TUNNEL_HOST}',
+                                   f'GET https://{TUNNEL_HOST}/')
+                        for request in refused:
+                            with self.subTest(request=request):
+                                self.assertEqual(status(request), module.HTTP_FORBIDDEN)
+                        self.assertEqual(status('CONNECT storage.googleapis.com:443'),
+                                         module.HTTP_FORBIDDEN)
+                    context.assert_not_called()
+                finally:
+                    server.shutdown()
+                    worker.join(HTTP_FIXTURE_DEADLINE_SECONDS)
+                    host.join(HTTP_FIXTURE_DEADLINE_SECONDS)
+        self.assertEqual([request['url'] for request in forwarded],
+                         ['https://storage.googleapis.com'])
+
+    def test_a_tunnel_above_the_limit_is_refused_without_reaching_the_host(self):
+        with module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.TunnelHttpHandler) as server, \
+                mock.patch.object(module, 'TUNNEL_SLOTS', threading.Semaphore(0)), \
+                mock.patch.object(module, 'CLIENT_TIMEOUT_SECONDS', SOCKET_TIMEOUT_SECONDS):
+            worker = threading.Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                with socket.create_connection(server.server_address,
+                                              HTTP_FIXTURE_DEADLINE_SECONDS) as client, \
+                        client.makefile('rb') as reader:
+                    client.sendall(f'CONNECT {TUNNEL_HOST}:443 HTTP/1.1\r\n\r\n'.encode())
+                    self.assertEqual(int(reader.readline().split()[1]),
+                                     module.HTTP_SERVICE_UNAVAILABLE)
+            finally:
+                server.shutdown()
+                worker.join(HTTP_FIXTURE_DEADLINE_SECONDS)
+
+    def test_the_bridge_relays_a_tunnel_without_the_websocket_size_limit(self):
+        mailbox = module.ReplyMailbox()
+        bridge = mock.Mock()
+        client, remote = socket.socketpair()
+        with client, remote:
+            client.settimeout(HTTP_FIXTURE_DEADLINE_SECONDS)
+            remote.settimeout(HTTP_FIXTURE_DEADLINE_SECONDS)
+            handshake = struct.pack('>HI', HTTP_OK, module.TUNNEL_LENGTH)
+            mailbox.deliver(bytes((module.STREAM_DATA,)) + b'down')
+            mailbox.deliver(bytes((module.STREAM_END,)))
+            with mock.patch.object(module, 'MAX_RESPONSE_BODY', 1):
+                module.serve_duplex_client(client, bridge, 1, mailbox, handshake)
+            self.assertEqual(module.read_message(remote), handshake)
+            self.assertEqual(module.read_message(remote), bytes((module.STREAM_DATA,)) + b'down')
+            self.assertEqual(module.read_message(remote), bytes((module.STREAM_END,)))
+
+    def test_the_guest_limit_of_tunnels_matches_the_host_limit(self):
         source = EGRESS_SOURCE.read_text(encoding='utf-8')
-        listed = [host for name in ('RUN', 'SIGN_IN') for host in re.findall(
-            r'"([^"]+)"', source.split(f'const ANTIGRAVITY_{name}_HOSTS', 1)[1].split('];', 1)[0])]
-        self.assertEqual(len(listed), ANTIGRAVITY_HOST_COUNT)
-        self.assertEqual(sorted(listed), sorted(module.ANTIGRAVITY_HOSTS))
+        listed = re.findall(r'const MAX_OPEN_TUNNELS: usize = (\d+);', source)
+        self.assertEqual(listed, [str(module.MAX_OPEN_TUNNELS)])
 
     def test_package_cache_route_rejects_invalid_paths_and_post(self):
         cases = (('GET', '/package/cache.nixos.org/../secrets'),

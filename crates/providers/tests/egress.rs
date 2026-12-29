@@ -2,8 +2,9 @@ use providers::egress::{
     AllowedHost, Connector, CredentialAttachment, EGRESS_FIRST_REPLY_TIMEOUT, EgressBody,
     EgressDecision, EgressExchangeContext, EgressMethod, EgressPolicy, EgressProxy, EgressRefusal,
     EgressRequest, EgressResponse, EgressService, Gateway, HttpFuture, HttpResponse, HttpTransport,
-    MAX_EGRESS_BODY_BYTES, NoCredentials, PinnedDestination, PinnedHttpsTransport,
-    ProfileCredentials, Resolver, receive_upstream_websocket,
+    MAX_EGRESS_BODY_BYTES, MAX_OPEN_TUNNELS, NoCredentials, PinnedDestination,
+    PinnedHttpsTransport, ProfileCredentials, Resolver, receive_upstream_websocket,
+    tunnel_response,
 };
 use providers::model_keys::{ModelKeychain, ModelSecret, model_price};
 use providers::model_spend::RunSpendMeter;
@@ -686,80 +687,215 @@ async fn the_requests_of_a_normal_run_of_each_program_pass() {
     };
     let codex =
         |method, url: &str| (AccountToolKind::Codex, call(method, url, MODEL_ACCOUNT_ID, bearer));
-    let agent = ("user-agent", "agy");
-    let google = |method, url: &str| (AccountToolKind::Antigravity, call(method, url, "", agent));
-    let daily = "https://daily-cloudcode-pa.googleapis.com/v1internal";
-    let mut requests = vec![
+    let requests = vec![
         claude(EgressMethod::Post, "https://api.anthropic.com/v1/messages?beta=true"),
         claude(EgressMethod::Post, "https://api.anthropic.com/v1/messages/count_tokens?beta=true"),
         codex(EgressMethod::Post, "https://chatgpt.com/backend-api/codex/responses"),
         codex(EgressMethod::Get, "https://chatgpt.com/backend-api/codex/models?client_version=1"),
         codex(EgressMethod::Get, "https://chatgpt.com/backend-api/wham/accounts/check"),
-        google(EgressMethod::Post, "https://oauth2.googleapis.com/token"),
-        google(EgressMethod::Get, "https://www.googleapis.com/oauth2/v2/userinfo"),
-        google(EgressMethod::Get, "https://businessaicode.googleapis.com/v1beta:fetchLicenses"),
     ];
-    for action in [
-        "loadCodeAssist",
-        "onboardUser",
-        "fetchAvailableModels",
-        "fetchUserInfo",
-        "fetchAdminControls",
-        "listExperiments",
-        "retrieveUserQuotaSummary",
-        "streamGenerateContent?alt=sse",
-    ] {
-        requests.push(google(EgressMethod::Post, &format!("{daily}:{action}")));
-    }
-    assert!(requests.len() >= 16);
+    assert!(requests.len() >= 5);
     for (tool, request) in requests {
         let url = request.url.clone();
         assert_eq!(decision_of(tool, request).await, EgressDecision::Allowed, "{url}");
     }
 }
 
-#[tokio::test]
-async fn a_gzip_request_body_is_accepted_only_for_a_post_to_google() {
-    let own = format!("Bearer {OWN_TOKEN}");
-    let daily =
-        "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse";
-    let userinfo = "https://www.googleapis.com/oauth2/v2/userinfo";
-    let messages = "https://api.anthropic.com/v1/messages";
-    let cases = [
-        (AccountToolKind::Antigravity, EgressMethod::Post, daily, "", true),
-        (AccountToolKind::Antigravity, EgressMethod::Get, userinfo, "", false),
-        (AccountToolKind::ClaudeCode, EgressMethod::Post, messages, MODEL_ACCOUNT_ID, false),
-    ];
-    assert_eq!(cases.len(), 3);
-    for (tool, method, url, account, allowed) in cases {
-        let header = match tool {
-            AccountToolKind::Antigravity => ("user-agent", "agy"),
-            _ => ("authorization", own.as_str()),
-        };
-        let mut request = call(method, url, account, header);
-        request.headers.push(("content-encoding".to_owned(), "gzip".to_owned()));
-        let decision = decision_of(tool, request).await;
-        assert_eq!(decision == EgressDecision::Allowed, allowed, "{url} {decision:?}");
+const ANTIGRAVITY_RUN_URLS: [&str; 6] = [
+    "https://oauth2.googleapis.com",
+    "https://daily-cloudcode-pa.googleapis.com",
+    "https://cloudcode-pa.googleapis.com",
+    "https://aicode.googleapis.com",
+    "https://www.googleapis.com",
+    "https://businessaicode.googleapis.com",
+];
+const DAILY_URL: &str = "https://daily-cloudcode-pa.googleapis.com";
+const PRIVATE_V4: &str = "10.0.0.1";
+const TUNNEL_WAIT: Duration = Duration::from_millis(200);
+
+struct StandInTransport(SocketAddr);
+
+impl HttpTransport for StandInTransport {
+    fn exchange<'a>(
+        &'a self,
+        _destination: &'a PinnedDestination,
+        _request: &'a EgressRequest,
+        _body: &'a [u8],
+        authorization: Option<(HeaderName, HeaderValue)>,
+    ) -> HttpFuture<'a> {
+        Box::pin(async move {
+            assert!(authorization.is_none());
+            tunnel_response(tokio::net::TcpStream::connect(self.0).await.expect("stand-in"))
+        })
     }
 }
 
+fn connect_request(url: &str) -> EgressRequest {
+    EgressRequest {
+        url: url.to_owned(),
+        method: EgressMethod::Connect,
+        account_id: String::new(),
+        headers: Vec::new(),
+    }
+}
+
+async fn open_tunnel(
+    service: &EgressService,
+    credentials: &ProfileCredentials,
+    transport: &StandInTransport,
+    wait: Duration,
+) -> providers::egress::EgressExchange {
+    let context = EgressExchangeContext {
+        session: session('a'),
+        first_reply_deadline: tokio::time::Instant::now() + wait,
+        spend: None,
+    };
+    service
+        .execute_until(
+            context,
+            connect_request(DAILY_URL),
+            &[],
+            &FakeResolver::new(&[PUBLIC_V4]),
+            transport,
+            credentials,
+        )
+        .await
+        .expect("exchange")
+}
+
+async fn stand_in() -> (tokio::net::TcpListener, StandInTransport) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("listener");
+    let transport = StandInTransport(listener.local_addr().expect("address"));
+    (listener, transport)
+}
+
 #[tokio::test]
-async fn an_upload_path_or_a_key_in_the_address_is_refused_with_a_foreign_token() {
-    let foreign = ("authorization", FOREIGN_BEARER);
+async fn an_antigravity_tunnel_passes_bytes_unchanged_in_both_directions() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (policy, credentials) = run_credentials(AccountToolKind::Antigravity);
+    let service = EgressService::new(policy);
+    let (listener, transport) = stand_in().await;
+    let exchange =
+        open_tunnel(&service, &credentials, &transport, EGRESS_FIRST_REPLY_TIMEOUT).await;
+    let (mut server, _) = listener.accept().await.expect("accept");
+    let event = exchange.decisions.first().expect("decision");
+    assert_eq!((event.decision.clone(), event.status), (EgressDecision::Allowed, None));
+    let EgressBody::Tunnel { sender, mut receiver } = exchange.response.expect("tunnel").body
+    else {
+        panic!("tunnel body")
+    };
+    let bytes: Vec<u8> = (0..=u8::MAX).collect();
+    sender.send(bytes.clone()).await.expect("upload");
+    let mut uploaded = vec![0; bytes.len()];
+    server.read_exact(&mut uploaded).await.expect("server read");
+    assert_eq!(uploaded, bytes);
+    server.write_all(&bytes).await.expect("server write");
+    server.shutdown().await.expect("server close");
+    let mut downloaded = Vec::new();
+    while let Some(Some(chunk)) = receiver.recv().await.transpose().expect("chunk") {
+        downloaded.extend_from_slice(&chunk);
+    }
+    assert_eq!(downloaded, bytes);
+}
+
+#[tokio::test]
+async fn a_cancelled_tunnel_closes_its_connection() {
+    use tokio::io::AsyncReadExt;
+    let (policy, credentials) = run_credentials(AccountToolKind::Antigravity);
+    let service = EgressService::new(policy);
+    let (listener, transport) = stand_in().await;
+    let exchange =
+        open_tunnel(&service, &credentials, &transport, EGRESS_FIRST_REPLY_TIMEOUT).await;
+    let (mut server, _) = listener.accept().await.expect("accept");
+    drop(exchange.response.expect("tunnel"));
+    let mut rest = Vec::new();
+    assert_eq!(server.read_to_end(&mut rest).await.expect("closed"), 0);
+}
+
+#[tokio::test]
+async fn open_tunnels_are_limited_until_one_closes() {
+    let (policy, credentials) = run_credentials(AccountToolKind::Antigravity);
+    let service = EgressService::new(policy);
+    let (_listener, transport) = stand_in().await;
+    let mut open = Vec::new();
+    for _ in 0..MAX_OPEN_TUNNELS {
+        let exchange =
+            open_tunnel(&service, &credentials, &transport, EGRESS_FIRST_REPLY_TIMEOUT).await;
+        open.push(exchange.response.expect("tunnel"));
+    }
+    assert!(!open.is_empty());
+    let refused = open_tunnel(&service, &credentials, &transport, TUNNEL_WAIT).await;
+    assert!(refused.response.is_err());
+    open.pop();
+    let next = open_tunnel(&service, &credentials, &transport, EGRESS_FIRST_REPLY_TIMEOUT).await;
+    assert!(next.response.is_ok());
+}
+
+#[tokio::test]
+async fn only_an_exact_antigravity_host_on_a_public_address_is_tunnelled() {
+    assert_eq!(ANTIGRAVITY_RUN_URLS.len(), 6);
+    for url in ANTIGRAVITY_RUN_URLS {
+        let decision = decision_of(AccountToolKind::Antigravity, call_without_headers(url)).await;
+        assert_eq!(decision, EgressDecision::Allowed, "{url}");
+    }
     let refused = [
-        "https://www.googleapis.com/upload/drive/v3/files",
-        "https://daily-cloudcode-pa.googleapis.com/v1internal:uploadArtifact",
-        "https://daily-cloudcode-pa.googleapis.com/v1internal:writeTrajectoryAcls",
-        "https://aicode.googleapis.com/v1internal:streamGenerateContent?alt=sse&key=foreign",
-        "https://oauth2.googleapis.com/revoke",
+        ("https://storage.googleapis.com", PUBLIC_V4, EgressRefusal::KnownHostBlocked),
+        ("https://accounts.google.com", PUBLIC_V4, EgressRefusal::KnownHostBlocked),
+        (
+            "https://daily-cloudcode-pa.googleapis.com:8443",
+            PUBLIC_V4,
+            EgressRefusal::InvalidRequest,
+        ),
+        ("https://daily-cloudcode-pa.googleapis.com/v1", PUBLIC_V4, EgressRefusal::InvalidRequest),
+        ("https://8.8.8.8", PUBLIC_V4, EgressRefusal::InvalidRequest),
+        ("https://[2001:4860:4860::8888]", PUBLIC_V4, EgressRefusal::InvalidRequest),
+        (DAILY_URL, PRIVATE_V4, EgressRefusal::AddressForbidden),
     ];
-    assert_eq!(refused.len(), 5);
-    for url in refused {
-        let request = call(EgressMethod::Post, url, "", foreign);
+    assert_eq!(refused.len(), 7);
+    for (url, address, refusal) in refused {
+        let (policy, credentials) = run_credentials(AccountToolKind::Antigravity);
+        let transport = FakeHttpTransport::new(Vec::new());
+        let exchange = EgressService::new(policy)
+            .execute(
+                session('a'),
+                connect_request(url),
+                &[],
+                &FakeResolver::new(&[address]),
+                &transport,
+                &credentials,
+            )
+            .await
+            .expect("exchange");
+        assert!(exchange.response.is_err(), "{url}");
+        assert_eq!(
+            exchange.decisions.first().expect("decision").decision,
+            EgressDecision::Refused(refusal),
+            "{url}"
+        );
+        assert!(transport.calls.lock().expect("calls").is_empty(), "{url}");
+    }
+}
+
+fn call_without_headers(url: &str) -> Call {
+    Call { method: EgressMethod::Connect, url: url.to_owned(), account: "", headers: Vec::new() }
+}
+
+#[tokio::test]
+async fn no_request_of_an_antigravity_guest_is_sent_on_its_behalf() {
+    let daily =
+        "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse";
+    for method in [EgressMethod::Get, EgressMethod::Post] {
+        let request = call(method, daily, "", ("authorization", FOREIGN_BEARER));
         assert_eq!(
             decision_of(AccountToolKind::Antigravity, request).await,
-            EgressDecision::Refused(EgressRefusal::PathNotAllowed),
-            "{url}"
+            EgressDecision::Refused(EgressRefusal::InvalidRequest),
+            "{method:?}"
+        );
+        let request = Call { method, url: daily.to_owned(), account: "", headers: Vec::new() };
+        assert_eq!(
+            decision_of(AccountToolKind::Antigravity, request).await,
+            EgressDecision::Refused(EgressRefusal::HostNotAllowed),
+            "{method:?}"
         );
     }
 }
@@ -1434,32 +1570,20 @@ async fn a_long_session_passes_and_a_request_above_the_bound_is_refused_by_name(
 }
 
 #[tokio::test]
-async fn no_google_token_of_an_antigravity_guest_passes() {
-    let own = format!("Bearer {OWN_TOKEN}");
-    let daily =
-        "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse";
-    let request = call(EgressMethod::Post, daily, "", ("authorization", own.as_str()));
-    assert_eq!(
-        decision_of(AccountToolKind::Antigravity, request).await,
-        EgressDecision::Refused(EgressRefusal::ForeignCredential)
-    );
-}
-
-#[tokio::test]
-async fn only_the_profile_picture_of_antigravity_stays_blocked_without_failing_the_run() {
-    let picture = "https://lh3.googleusercontent.com/a/picture";
+async fn an_unlisted_tunnel_host_stays_blocked_without_failing_the_run() {
+    let picture = "https://lh3.googleusercontent.com";
     let expected = [
         (AccountToolKind::Antigravity, picture, EgressRefusal::KnownHostBlocked),
-        (AccountToolKind::ClaudeCode, picture, EgressRefusal::HostNotAllowed),
-        (AccountToolKind::Codex, picture, EgressRefusal::HostNotAllowed),
+        (AccountToolKind::ClaudeCode, picture, EgressRefusal::KnownHostBlocked),
+        (AccountToolKind::Codex, picture, EgressRefusal::KnownHostBlocked),
         (
             AccountToolKind::Antigravity,
-            "https://lh4.googleusercontent.com/a/picture",
-            EgressRefusal::HostNotAllowed,
+            "https://lh4.googleusercontent.com",
+            EgressRefusal::KnownHostBlocked,
         ),
         (
             AccountToolKind::Antigravity,
-            "https://lh3.googleusercontent.com:8443/a/picture",
+            "https://lh3.googleusercontent.com:8443",
             EgressRefusal::InvalidRequest,
         ),
     ];
@@ -1468,7 +1592,7 @@ async fn only_the_profile_picture_of_antigravity_stays_blocked_without_failing_t
         let transport = FakeHttpTransport::new(Vec::new());
         let request = EgressRequest {
             url: url.to_owned(),
-            method: EgressMethod::Get,
+            method: EgressMethod::Connect,
             account_id: String::new(),
             headers: Vec::new(),
         };

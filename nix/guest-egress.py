@@ -23,6 +23,7 @@ SOCKET_PATH = "/run/gitvane/egress.sock"
 HTTP_HOST = "127.0.0.1"
 HTTP_PORT = 43175
 HTTPS_PORT = 43176
+TUNNEL_PORT = 43177
 TLS_CERT_PATH = "/run/gitvane/egress-cert.pem"
 TLS_KEY_PATH = "/run/gitvane/egress-key.pem"
 TLS_CA_PATH = "/run/gitvane/egress-ca.pem"
@@ -35,6 +36,7 @@ OPENSSL_CONFIG_PATH = "/etc/gitvane/egress-openssl.cnf"
 OPENSSL_TIMEOUT_SECONDS = 10
 MAX_REGISTRY_CERTIFICATES = 32
 MAX_PENDING_REGISTRY_REQUESTS = 6
+MAX_OPEN_TUNNELS = 6
 MAX_DNS_NAME_CHARS = 253
 REGISTRY_HOST_PATTERN = re.compile(
     r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?")
@@ -103,6 +105,8 @@ if INTER_CHUNK_TIMEOUT_SECONDS <= 0 or ALLOWED_CHUNK_COUNT <= 1 \
         or TOTAL_TIMEOUT_SECONDS != INTER_CHUNK_TIMEOUT_SECONDS * (ALLOWED_CHUNK_COUNT - 1):
     raise ValueError("invalid egress timeout contract")
 GUEST_INTER_CHUNK_TIMEOUT_SECONDS = FIRST_REPLY_TIMEOUT_SECONDS - TOTAL_TIMEOUT_SECONDS
+TUNNEL_REPLY_TIMEOUT_SECONDS = EGRESS_TIMEOUTS["tunnel_idle_seconds"] \
+    + GUEST_INTER_CHUNK_TIMEOUT_SECONDS
 MAX_PENDING_REQUESTS = 8
 MAX_QUEUED_REPLY_FRAMES = 64
 CLIENT_POLL_SECONDS = 0.1
@@ -135,21 +139,12 @@ BODYLESS_RESPONSE_STATUSES = frozenset((HTTP_NO_CONTENT, HTTP_NOT_MODIFIED))
 STREAM_LENGTH = (1 << (LENGTH_BYTES * BITS_PER_BYTE)) - 1
 CHUNKED_LENGTH = STREAM_LENGTH - 1
 WEBSOCKET_LENGTH = STREAM_LENGTH - 2
+TUNNEL_LENGTH = STREAM_LENGTH - 3
 STREAM_DATA = 1
 STREAM_END = 0
 STREAM_FAILED = 2
 STREAM_UPLOAD_CREDIT = 3
 MAX_PENDING_DUPLEX_UPLOADS = 1
-ANTIGRAVITY_PROGRAM_PATH = "/run/gitvane/antigravity/antigravity"
-ANTIGRAVITY_HOSTS = frozenset((
-    "accounts.google.com", "oauth2.googleapis.com", "daily-cloudcode-pa.googleapis.com",
-    "cloudcode-pa.googleapis.com", "aicode.googleapis.com", "www.googleapis.com",
-    "businessaicode.googleapis.com",
-))
-GOOGLE_HEADERS = frozenset((
-    "authorization", "accept", "content-type", "user-agent", "x-aicode-account-track",
-    "content-encoding",
-))
 DUPLEX_CLOSED_ERRNOS = frozenset((errno.ENOTCONN, errno.EBADF))
 HTTP_PROTOCOL = "HTTP/1.1"
 WEBSOCKET_PROTOCOL = "websocket"
@@ -170,6 +165,7 @@ REFUSAL_ROUTE_INVALID = "invalid"
 REFUSAL_ROUTE_BRIDGE = "bridge"
 REFUSAL_ROUTE_PACKAGE = "package"
 REFUSAL_ROUTE_REGISTRY = "registry"
+REFUSAL_ROUTE_TUNNEL = "tunnel"
 REFUSAL_ROUTE_CHATGPT_ROUTING = "chatgpt-routing"
 REFUSAL_ROUTE_CHATGPT_BUNDLE = "chatgpt-bundle"
 REFUSAL_ROUTE_CHATGPT_MODEL = "chatgpt-model"
@@ -467,6 +463,7 @@ class RegistryCertificates:
 
 REGISTRY_CERTIFICATES = RegistryCertificates()
 REGISTRY_SLOTS = threading.BoundedSemaphore(MAX_PENDING_REGISTRY_REQUESTS)
+TUNNEL_SLOTS = threading.BoundedSemaphore(MAX_OPEN_TUNNELS)
 
 
 class ReplyMailbox:
@@ -678,7 +675,7 @@ def serve_client(client, bridge):
                     raise ValueError("invalid egress response")
                 remaining = struct.unpack(">I", chunk[STATUS_BYTES:STATUS_BYTES + LENGTH_BYTES])[0]
                 client.settimeout(GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
-                if remaining == WEBSOCKET_LENGTH:
+                if remaining in (WEBSOCKET_LENGTH, TUNNEL_LENGTH):
                     serve_duplex_client(client, bridge, sequence, mailbox, chunk)
                     completed = True
                     return
@@ -725,10 +722,15 @@ def shutdown_duplex(stream):
 
 
 def serve_duplex_client(client, bridge, sequence, mailbox, handshake):
-    expected_bytes = {
-        HTTP_SWITCHING_PROTOCOLS: STATUS_BYTES + LENGTH_BYTES + WEBSOCKET_ACCEPT_BYTES,
-    }.get(struct.unpack(">H", handshake[:STATUS_BYTES])[0])
-    if len(handshake) != expected_bytes:
+    status = struct.unpack(">H", handshake[:STATUS_BYTES])[0]
+    tunnel = struct.unpack(
+        ">I", handshake[STATUS_BYTES:STATUS_BYTES + LENGTH_BYTES])[0] == TUNNEL_LENGTH
+    expected_status, expected_bytes, total_limit, reply_timeout = (
+        (HTTP_OK, STATUS_BYTES + LENGTH_BYTES, math.inf, TUNNEL_REPLY_TIMEOUT_SECONDS)
+        if tunnel else
+        (HTTP_SWITCHING_PROTOCOLS, STATUS_BYTES + LENGTH_BYTES + WEBSOCKET_ACCEPT_BYTES,
+         MAX_RESPONSE_BODY, GUEST_INTER_CHUNK_TIMEOUT_SECONDS))
+    if status != expected_status or len(handshake) != expected_bytes:
         raise ValueError("invalid duplex handshake")
     write_message(client, handshake)
     bridge.credit(sequence)
@@ -748,7 +750,7 @@ def serve_duplex_client(client, bridge, sequence, mailbox, handshake):
                     return
                 data = read_message(client, time.monotonic() + GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
                 total += len(data)
-                if total > MAX_RESPONSE_BODY:
+                if total > total_limit:
                     raise ValueError("egress websocket upload too large")
                 bridge.upload(sequence, data)
         except (OSError, ValueError):
@@ -759,7 +761,7 @@ def serve_duplex_client(client, bridge, sequence, mailbox, handshake):
     total = 0
     try:
         while True:
-            chunk = mailbox.receive(timeout=GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
+            chunk = mailbox.receive(timeout=reply_timeout)
             if chunk == bytes((STREAM_UPLOAD_CREDIT,)):
                 upload_credit.release()
                 bridge.credit(sequence)
@@ -770,7 +772,7 @@ def serve_duplex_client(client, bridge, sequence, mailbox, handshake):
             if len(chunk) < 2 or chunk[0] != STREAM_DATA:
                 raise ValueError("invalid websocket response chunk")
             total += len(chunk) - 1
-            if total > MAX_RESPONSE_BODY:
+            if total > total_limit:
                 raise ValueError("egress websocket response too large")
             write_message(client, chunk)
             bridge.credit(sequence)
@@ -802,7 +804,6 @@ def websocket_accept(headers):
 class ModelHttpHandler(BaseHTTPRequestHandler):
     protocol_version = HTTP_PROTOCOL
     registry = None
-    google = False
 
     def do_GET(self):
         self.handle_model("GET")
@@ -818,8 +819,6 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                 or REGISTRY_HOST_PATTERN.fullmatch(host) is None:
             self.send_error(HTTP_FORBIDDEN)
             return
-        opened = GoogleHttpHandler if host in ANTIGRAVITY_HOSTS \
-            and os.path.exists(ANTIGRAVITY_PROGRAM_PATH) else RegistryHttpHandler
         try:
             context = REGISTRY_CERTIFICATES.context(host)
         except (OSError, subprocess.SubprocessError) as error:
@@ -832,7 +831,7 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             self.wfile.flush()
             self.connection.settimeout(GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
             with context.wrap_socket(self.connection, server_side=True) as tunnel:
-                opened(host, tunnel, self.client_address, self.server)
+                RegistryHttpHandler(host, tunnel, self.client_address, self.server)
         except OSError as error:
             log_refusal(REFUSAL_ROUTE_REGISTRY, error)
 
@@ -872,16 +871,9 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                                or any(value != FEDRAMP_TRUE for value in fedramp_values)):
             self.send_error(HTTP_BAD_REQUEST)
             return
-        package_request = (self.registry is not None and not self.google) \
+        package_request = self.registry is not None \
             or (len(parts) == 4 and parts[1:3] == ["package", PACKAGE_HOST])
-        if self.google:
-            if websocket or not self.path.startswith("/") or self.headers.get_all("host") not in (
-                    [self.registry], [f"{self.registry}:{HTTPS_DEFAULT_PORT}"]):
-                self.send_error(HTTP_FORBIDDEN)
-                return
-            upstream = f"https://{self.registry}{self.path}"
-            account_id = ""
-        elif self.registry is not None:
+        if self.registry is not None:
             if method != "GET" or websocket or not self.path.startswith("/"):
                 self.send_error(HTTP_BAD_REQUEST)
                 return
@@ -943,10 +935,9 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                 return
         staged = size if size > MAX_INLINE_BODY else 0
         headers = [(name.lower(), value) for name, value in self.headers.items()
-                   if (self.google and name.lower() in GOOGLE_HEADERS)
-                   or (self.registry is None and (
+                   if self.registry is None and (
                        name.lower() in FORWARDED_HEADERS
-                       or (websocket and name.lower() in WEBSOCKET_HEADERS)))]
+                       or (websocket and name.lower() in WEBSOCKET_HEADERS))]
         request = {
             "account_id": account_id,
             "url": upstream,
@@ -1080,7 +1071,7 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.forward_duplex(channel)
 
-    def forward_duplex(self, channel):
+    def forward_duplex(self, channel, total_limit=MAX_RESPONSE_BODY):
         self.wfile.flush()
         self.response_started = True
         self.close_connection = True
@@ -1097,7 +1088,7 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                     if not data:
                         raise ClientDisconnected("websocket client disconnected")
                     total += len(data)
-                    if total > MAX_RESPONSE_BODY:
+                    if total > total_limit:
                         raise ValueError("egress websocket upload too large")
                     write_message(channel, data)
             except (OSError, ValueError):
@@ -1114,7 +1105,7 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                 if len(chunk) < 2 or chunk[0] != STREAM_DATA:
                     raise ValueError("egress websocket stream failed")
                 total += len(chunk) - 1
-                if total > MAX_RESPONSE_BODY:
+                if total > total_limit:
                     raise ValueError("egress websocket response too large")
                 self.wfile.write(chunk[1:])
                 self.wfile.flush()
@@ -1140,8 +1131,50 @@ class RegistryHttpHandler(ModelHttpHandler):
             REGISTRY_SLOTS.release()
 
 
-class GoogleHttpHandler(RegistryHttpHandler):
-    google = True
+class TunnelHttpHandler(ModelHttpHandler):
+    def do_GET(self):
+        self.send_error(HTTP_FORBIDDEN)
+
+    do_POST = do_GET
+
+    def do_CONNECT(self):
+        self.close_connection = True
+        host, _, port = self.path.rpartition(":")
+        if port != str(HTTPS_DEFAULT_PORT) or len(host) > MAX_DNS_NAME_CHARS \
+                or REGISTRY_HOST_PATTERN.fullmatch(host) is None:
+            self.send_error(HTTP_FORBIDDEN)
+            return
+        if not TUNNEL_SLOTS.acquire(timeout=CLIENT_TIMEOUT_SECONDS):
+            self.send_error(HTTP_SERVICE_UNAVAILABLE)
+            return
+        try:
+            self.tunnel(host)
+        except (OSError, ValueError) as error:
+            log_refusal(REFUSAL_ROUTE_TUNNEL, error)
+        finally:
+            TUNNEL_SLOTS.release()
+
+    def tunnel(self, host):
+        payload = json.dumps({
+            "account_id": "", "url": f"https://{host}", "method": "CONNECT",
+            "body": [], "headers": [],
+        }, separators=(",", ":")).encode()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
+            channel.settimeout(FIRST_REPLY_TIMEOUT_SECONDS)
+            channel.connect(SOCKET_PATH)
+            write_message(channel, payload)
+            reply = read_message_while_connected(channel, self.connection)
+            if len(reply) < STATUS_BYTES + LENGTH_BYTES:
+                raise ValueError("invalid egress response")
+            status, length = struct.unpack(">HI", reply[:STATUS_BYTES + LENGTH_BYTES])
+            if status != HTTP_OK or length != TUNNEL_LENGTH:
+                self.send_error(HTTP_FORBIDDEN if status == HTTP_FORBIDDEN
+                                else HTTP_SERVICE_UNAVAILABLE)
+                return
+            channel.settimeout(None)
+            self.send_response_only(HTTP_OK)
+            self.end_headers()
+            self.forward_duplex(channel, math.inf)
 
 
 def serve():
@@ -1151,16 +1184,17 @@ def serve():
     os.unlink(TLS_KEY_PATH)
     REGISTRY_CERTIFICATES.hold_authority()
     with ThreadingHTTPServer((HTTP_HOST, HTTP_PORT), ModelHttpHandler) as http, \
-            ThreadingHTTPServer((HTTP_HOST, HTTPS_PORT), ModelHttpHandler) as https:
+            ThreadingHTTPServer((HTTP_HOST, HTTPS_PORT), ModelHttpHandler) as https, \
+            ThreadingHTTPServer((HTTP_HOST, TUNNEL_PORT), TunnelHttpHandler) as tunnel:
         https.socket = context.wrap_socket(https.socket, server_side=True)
         workers = [threading.Thread(target=server.serve_forever, daemon=True)
-                   for server in (http, https)]
+                   for server in (http, https, tunnel)]
         for worker in workers:
             worker.start()
         try:
             serve_vsock()
         finally:
-            for server in (http, https):
+            for server in (http, https, tunnel):
                 server.shutdown()
             for worker in workers:
                 worker.join()

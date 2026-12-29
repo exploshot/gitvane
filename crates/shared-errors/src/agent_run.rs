@@ -143,6 +143,8 @@ pub enum AgentRunOutputInvalidCause {
     FrameLimitExceeded,
     #[error("egress to {host} was denied")]
     EgressDenied { host: String },
+    #[error("{host} could not be reached")]
+    EgressUnreachable { host: String },
     #[error("stdout is not UTF-8")]
     StdoutNotUtf8,
     #[error("stderr is not UTF-8")]

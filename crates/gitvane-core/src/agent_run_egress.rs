@@ -8,7 +8,7 @@ use providers::egress::{
     EgressExchange, EgressExchangeContext, EgressMethod, EgressPolicy, EgressRefusal,
     EgressRequest, EgressResponse, EgressService, Gateway, GatewayCapability,
     HostScopedCredentials, HttpTransport, NoCredentials, PinnedHttpsTransport, ProfileCredentials,
-    Resolver, SystemResolver,
+    Resolver, SystemResolver, model_host_methods,
 };
 use providers::model_keys::{OsModelKeychain, model_price};
 use providers::model_spend::RunSpendMeter;
@@ -382,10 +382,8 @@ impl SessionGateway for ProviderSessionGateway {
         };
         let mut policy_hosts = if approved { allowed } else { Vec::new() };
         for host in &model_hosts {
-            policy_hosts.push(
-                AllowedHost::new(host, vec![EgressMethod::Get, EgressMethod::Post])
-                    .map_err(|_| unavailable())?,
-            );
+            policy_hosts
+                .push(AllowedHost::new(host, model_host_methods(host)).map_err(|_| unavailable())?);
         }
         record.egress = Arc::new(SessionEgress {
             service: EgressService::new(EgressPolicy::new(policy_hosts)),
@@ -647,6 +645,7 @@ impl ProviderSessionGateway {
         let method = match request.method {
             GatewayEgressMethod::Get => EgressMethod::Get,
             GatewayEgressMethod::Post => EgressMethod::Post,
+            GatewayEgressMethod::Connect => EgressMethod::Connect,
         };
         let (mut egress, refresh_profile, run_id, key_run) = {
             let sessions = self.sessions.lock().map_err(|_| denied())?;
@@ -793,6 +792,9 @@ impl ProviderSessionGateway {
                     EgressBody::WebSocket { accept, sender, receiver } => {
                         GatewayEgressBody::WebSocket { accept, sender, receiver }
                     }
+                    EgressBody::Tunnel { sender, receiver } => {
+                        GatewayEgressBody::Tunnel { sender, receiver }
+                    }
                 },
             }),
         })
@@ -834,7 +836,9 @@ async fn exchange_codex_refresh(
                     .map_err(|_| Error::SubscriptionRefreshInterrupted)
                     .and_then(|settled| settled)
                 }
-                EgressBody::WebSocket { .. } => Err(Error::SubscriptionRefreshInterrupted),
+                EgressBody::WebSocket { .. } | EgressBody::Tunnel { .. } => {
+                    Err(Error::SubscriptionRefreshInterrupted)
+                }
             };
             settled.map(|body| EgressResponse { status, body: EgressBody::Complete(body) })
         }
@@ -863,7 +867,7 @@ fn gateway_error_outcome(host: EgressHost, error: Error) -> GatewayEgressOutcome
 fn gateway_decision(event: providers::egress::EgressEvent) -> Result<GatewayEgressDecision> {
     let verdict = match event.decision {
         EgressDecision::Allowed => GatewayEgressVerdict::Allowed {
-            status: event.status.ok_or_else(denied)?,
+            status: event.status,
             elapsed_ms: event.elapsed_ms.ok_or_else(denied)?,
         },
         EgressDecision::ConnectFailed => {

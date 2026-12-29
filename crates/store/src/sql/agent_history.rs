@@ -66,6 +66,7 @@ const EGRESS_UNKNOWN_PORT: i32 = 0;
 const EGRESS_COUNT_INCREMENT: i64 = 1;
 const HTTP_STATUS_MIN: u16 = 100;
 const HTTP_STATUS_MAX: u16 = 599;
+const NO_HTTP_STATUS: i32 = 0;
 const POOL_LEASES_KEY: &str = "leases";
 const POOL_LEASE_GENERATION_KEY: &str = "generation";
 const NO_BINDING_AGE_CUTOFF_MS: i64 = 0;
@@ -79,7 +80,7 @@ pub struct AgentEgressDenialRecordInput {
 
 pub struct AgentEgressAllowedRecordInput {
     pub host: String,
-    pub status: u16,
+    pub status: Option<u16>,
     pub elapsed_ms: u64,
     pub observed_at_ms: i64,
 }
@@ -227,9 +228,12 @@ fn to_egress_denial(row: StoredAgentEgressDenial) -> Result<AgentEgressDenial> {
 }
 
 fn to_egress_allowed(row: StoredAgentEgressAllowed) -> Result<AgentEgressAllowed> {
+    let status = (row.status != NO_HTTP_STATUS)
+        .then(|| u16::try_from(row.status).map_err(|_| unavailable()))
+        .transpose()?;
     Ok(AgentEgressAllowed {
         host: row.host,
-        status: u16::try_from(row.status).map_err(|_| unavailable())?,
+        status,
         elapsed_ms: u64::try_from(row.elapsed_ms).map_err(|_| unavailable())?,
         observed_at_ms: row.observed_at_ms,
     })
@@ -885,7 +889,7 @@ impl SqlStore {
     ) -> Result<()> {
         let AgentEgressAllowedRecordInput { host, status, elapsed_ms, observed_at_ms } = input;
         if observed_at_ms < 0
-            || !(HTTP_STATUS_MIN..=HTTP_STATUS_MAX).contains(&status)
+            || status.is_some_and(|status| !(HTTP_STATUS_MIN..=HTTP_STATUS_MAX).contains(&status))
             || EgressHost::try_from(host.clone()).is_err()
         {
             return Err(invalid());
@@ -920,7 +924,7 @@ impl SqlStore {
                             run_id: hex.clone(),
                             sequence,
                             host: host.clone(),
-                            status: i32::from(status),
+                            status: status.map_or(NO_HTTP_STATUS, i32::from),
                             elapsed_ms,
                             observed_at_ms,
                         },

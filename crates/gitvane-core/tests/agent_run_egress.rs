@@ -92,7 +92,7 @@ async fn gateway_keeps_allowed_redirect_when_later_host_is_denied() {
     assert_eq!(outcome.decisions[0].host.as_str(), PACKAGE_HOST);
     assert!(matches!(
         outcome.decisions[0].verdict,
-        GatewayEgressVerdict::Allowed { status: 302, .. }
+        GatewayEgressVerdict::Allowed { status: Some(302), .. }
     ));
     assert!(matches!(
         outcome.decisions[1].verdict,
@@ -511,7 +511,7 @@ async fn repository_host_set_requires_durable_digest_approval_before_egress() {
         .expect("approved decision");
     assert!(matches!(approved.decisions.as_slice(), [decision] if matches!(
         &decision.verdict,
-        GatewayEgressVerdict::Allowed { status: TEST_EGRESS_OK_STATUS, .. }
+        GatewayEgressVerdict::Allowed { status: Some(TEST_EGRESS_OK_STATUS), .. }
     )));
     assert_eq!(approved.response.expect("approved response").status, 200);
     assert_eq!(calls.load(Ordering::Acquire), 2);

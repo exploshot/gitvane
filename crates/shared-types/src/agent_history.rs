@@ -64,7 +64,7 @@ pub struct AgentRunDetail {
 #[serde(rename_all = "camelCase")]
 pub struct AgentEgressAllowed {
     pub host: String,
-    pub status: u16,
+    pub status: Option<u16>,
     pub elapsed_ms: u64,
     pub observed_at_ms: i64,
 }

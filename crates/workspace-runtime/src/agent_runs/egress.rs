@@ -57,7 +57,7 @@ pub async fn record_egress_allowed(
     store: Arc<SqlStore>,
     run_id: AgentRunId,
     host: &EgressHost,
-    status: u16,
+    status: Option<u16>,
     elapsed_ms: u64,
 ) -> Result<()> {
     validate_egress_denial_host(host)?;

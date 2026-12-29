@@ -489,8 +489,12 @@ pub fn agent_runs_egress_denial(host: &str, port: Option<u16>, reason: &str, cou
     }
 }
 
-pub fn agent_runs_egress_allowed(host: &str, status: u16, elapsed_ms: u64) -> String {
-    format!("{host}{DOT_SEPARATOR}{status}{DOT_SEPARATOR}{elapsed_ms} ms")
+pub fn agent_runs_egress_allowed(host: &str, status: Option<u16>, elapsed_ms: u64) -> String {
+    let taken = format!("{elapsed_ms} ms");
+    match status {
+        Some(status) => format!("{host}{DOT_SEPARATOR}{status}{DOT_SEPARATOR}{taken}"),
+        None => format!("{host}{DOT_SEPARATOR}{taken}"),
+    }
 }
 
 pub fn agent_runs_egress_overflow(count: u64) -> String {

@@ -172,6 +172,7 @@ const APP_CLOSED_LABEL: &str = "The run stopped when GitVane closed. Its log and
 const INBOX_RELAY_EXITED_LABEL: &str = "inbox-relay-exited";
 const EGRESS_DENIED_OVERFLOW_LABEL: &str = "egress-denied-overflow";
 const EGRESS_ALLOWED_OVERFLOW_LABEL: &str = "egress-allowed-overflow";
+const EGRESS_TUNNEL_LABEL: &str = "tunnel";
 const EGRESS_ALLOWED_LABEL: &str = "egress-allowed";
 const EGRESS_DENIED_LABEL: &str = "egress-denied";
 const OUTPUT_COMMAND: &str = "agent.run.output";
@@ -1943,10 +1944,14 @@ fn detail_text(detail: &AgentRunDetail) -> String {
         lines.push(format!("{EGRESS_ALLOWED_OVERFLOW_LABEL}\t{}", detail.egress_allowed_overflow));
     }
     let mut allowed_lines = detail.egress_allowed.iter().take(MAX_HUMAN_ROWS).map(|allowed| {
+        let status = match allowed.status {
+            Some(status) => status.to_string(),
+            None => EGRESS_TUNNEL_LABEL.to_owned(),
+        };
         format!(
             "{EGRESS_ALLOWED_LABEL}\t{}\t{}\t{}\t{}",
             field(&allowed.host),
-            allowed.status,
+            status,
             allowed.elapsed_ms,
             allowed.observed_at_ms
         )

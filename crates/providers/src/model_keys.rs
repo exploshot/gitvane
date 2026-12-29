@@ -293,7 +293,7 @@ async fn collect(body: EgressBody) -> Result<Vec<u8>> {
     let mut receiver = match body {
         EgressBody::Complete(bytes) => return Ok(bytes),
         EgressBody::Streaming(receiver) | EgressBody::Chunked(receiver) => receiver,
-        EgressBody::WebSocket { .. } => {
+        EgressBody::WebSocket { .. } | EgressBody::Tunnel { .. } => {
             return Err(rejected(AgentToolingRejection::ProtocolRejected));
         }
     };

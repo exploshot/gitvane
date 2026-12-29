@@ -1211,18 +1211,26 @@ pub fn agent_status_rows(status: &AgentSettingsStatus) -> Vec<ManagedRow> {
         (true, None) => copy::AGENT_MCP_AVAILABLE.to_owned(),
         (false, _) => copy::AGENT_MCP_UNAVAILABLE.to_owned(),
     };
+    let missing = status.fallback_reason.and_then(copy::micro_vm_missing);
     vec![
         ManagedRow {
-            hint: status.fallback_reason.as_ref().map(ToString::to_string),
+            hint: status
+                .fallback_reason
+                .filter(|_| missing.is_none())
+                .map(|reason| reason.to_string()),
             ..row(
                 copy::AGENT_BACKEND_ID,
                 copy::AGENT_BACKEND_TITLE,
-                match status.fallback_reason {
-                    Some(_) => copy::AGENT_BACKEND_DIRECT,
-                    None => copy::agent_backend_detail(status.effective_backend),
+                match (missing, status.fallback_reason) {
+                    (Some((state, _)), _) => state,
+                    (None, Some(_)) => copy::AGENT_BACKEND_DIRECT,
+                    (None, None) => copy::agent_backend_detail(status.effective_backend),
                 },
                 Vec::new(),
-                &copy::ABOUT_ROW_AGENT_BACKEND,
+                match missing {
+                    Some((_, about)) => about,
+                    None => &copy::ABOUT_ROW_AGENT_BACKEND,
+                },
             )
         },
         row(

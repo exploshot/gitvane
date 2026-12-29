@@ -31,6 +31,10 @@ use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::repository_scope::RepositoryScope;
 
+#[cfg(target_os = "linux")]
+const UNPACKAGED_REFUSAL: MicroVmRefusal = MicroVmRefusal::MissingSidecar;
+#[cfg(not(target_os = "linux"))]
+const UNPACKAGED_REFUSAL: MicroVmRefusal = MicroVmRefusal::RunnerUnavailable;
 const GUEST_MANIFEST_PATH: &str = "guest-image/manifest.json";
 const GUEST_IMAGE_FINGERPRINT_FILES: [&str; 5] = [
     GUEST_MANIFEST_PATH,
@@ -454,6 +458,19 @@ fn virtualization_refusal() -> Option<MicroVmRefusal> {
     agents::microvm::session::native_virtualization_available().err().map(refusal_for)
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn linux_host_refusal() -> Result<Option<MicroVmRefusal>> {
+    if let Some(refusal) = virtualization_refusal() {
+        return Ok(Some(refusal));
+    }
+    let resources = discover_daemon_resource_directory()?;
+    match workspace_runtime::agent_run_microvm::check_preview_sidecars(resources.as_deref()) {
+        Ok(()) => Ok(None),
+        Err(Error::MicroVmRefused { reason, .. }) => Ok(Some(reason)),
+        Err(error) => Err(error),
+    }
+}
+
 fn refusal_for(error: Error) -> MicroVmRefusal {
     match error {
         Error::MicroVmRefused { reason, .. } => reason,
@@ -570,7 +587,7 @@ pub fn initialize_run_services(
             profile_loader: Arc::clone(&profile_loader),
             verified: Mutex::new(None),
         })),
-        Ok(None) => Err(MicroVmRefusal::RunnerUnavailable),
+        Ok(None) => Err(UNPACKAGED_REFUSAL),
         Err(error) => Err(refusal_for(error)),
     };
     let mut local_check_vm = None;

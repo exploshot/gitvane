@@ -787,7 +787,7 @@ pub async fn agent_settings_status(
         }
         Some(RepositoryAgentChoice::NotAllowed) => (None, None, Vec::new()),
         Some(RepositoryAgentChoice::InMicroVm) | None => match guest_layer_status(data_dir).await {
-            Ok(layers) => match scratch_root_refusal(data_dir).await? {
+            Ok(layers) => match host_refusal(data_dir).await? {
                 Some(reason) => (None, Some(reason), Vec::new()),
                 None => (Some(IsolationClass::MicroVm), None, layers),
             },
@@ -826,7 +826,7 @@ pub async fn agent_settings_status(
 }
 
 #[cfg(target_os = "macos")]
-async fn scratch_root_refusal(data_dir: &Path) -> Result<Option<MicroVmRefusal>> {
+async fn host_refusal(data_dir: &Path) -> Result<Option<MicroVmRefusal>> {
     let data_dir = data_dir.to_path_buf();
     tokio::task::spawn_blocking(move || {
         workspace_runtime::agent_run_microvm::scratch_root_refusal(&data_dir)
@@ -835,8 +835,15 @@ async fn scratch_root_refusal(data_dir: &Path) -> Result<Option<MicroVmRefusal>>
     .map_err(|_| Error::Ipc { detail: MODEL_PROVIDER_SNAPSHOT_TASK_FAILED.to_owned() })?
 }
 
-#[cfg(not(target_os = "macos"))]
-async fn scratch_root_refusal(_data_dir: &Path) -> Result<Option<MicroVmRefusal>> {
+#[cfg(target_os = "linux")]
+async fn host_refusal(_data_dir: &Path) -> Result<Option<MicroVmRefusal>> {
+    tokio::task::spawn_blocking(crate::agent_run_setup::linux_host_refusal)
+        .await
+        .map_err(|_| Error::Ipc { detail: MODEL_PROVIDER_SNAPSHOT_TASK_FAILED.to_owned() })?
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+async fn host_refusal(_data_dir: &Path) -> Result<Option<MicroVmRefusal>> {
     Ok(None)
 }
 

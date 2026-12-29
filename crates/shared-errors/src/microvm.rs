@@ -399,7 +399,7 @@ impl fmt::Display for MicroVmRefusal {
             Self::GuestLayerInUse => formatter.write_str("guest layer in use"),
             Self::GuestBaseViewInUse => formatter.write_str("guest base image in use"),
             Self::WrongArchitecture => formatter.write_str("wrong architecture"),
-            Self::MissingKvm => formatter.write_str("KVM unavailable"),
+            Self::MissingKvm => formatter.write_str("no read and write access to /dev/kvm"),
             Self::MissingEntitlement => {
                 formatter.write_str("virtualization entitlement unavailable")
             }
@@ -418,9 +418,12 @@ impl fmt::Display for MicroVmRefusal {
             Self::InvalidSysctlSize { expected, actual } => {
                 write!(formatter, "sysctl value size: expected {expected}, received {actual}")
             }
-            Self::MissingSidecar => formatter.write_str("sidecar unavailable"),
+            Self::MissingSidecar => formatter
+                .write_str("the microVM programs cloud-hypervisor and virtiofsd are not installed"),
             Self::SidecarDigestMismatch => formatter.write_str("sidecar digest mismatch"),
-            Self::UserNamespaceDenied => formatter.write_str("user namespace denied"),
+            Self::UserNamespaceDenied => {
+                formatter.write_str("this system does not let GitVane create a user namespace")
+            }
             Self::UnsafeWorktree => formatter.write_str("unsafe worktree"),
             Self::ScratchRootInvalid => formatter.write_str(
                 "the working folder for virtual machines cannot be used, choose a real folder \

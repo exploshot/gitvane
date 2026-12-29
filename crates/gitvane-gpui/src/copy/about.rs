@@ -1,4 +1,4 @@
-use shared_errors::{CredentialStoreUnavailableReason, NotificationRejection};
+use shared_errors::{CredentialStoreUnavailableReason, MicroVmRefusal, NotificationRejection};
 use shared_types::companion::CompanionCapability;
 use shared_types::settings_id::SettingId;
 use workspace_runtime::signing_rows::SigningKey;
@@ -135,6 +135,35 @@ pub const ABOUT_ROW_AGENT_BACKEND: About = [
     "It follows from what this computer supports.",
     SHOWN,
 ];
+pub const fn micro_vm_missing(reason: MicroVmRefusal) -> Option<(&'static str, &'static About)> {
+    match reason {
+        MicroVmRefusal::MissingSidecar => Some((
+            "cloud-hypervisor and virtiofsd missing",
+            &[
+                "A microVM needs the programs cloud-hypervisor and virtiofsd.",
+                "This installation does not contain them, so no agent can run in a microVM.",
+                SHOWN,
+            ],
+        )),
+        MicroVmRefusal::MissingKvm => Some((
+            "No access to /dev/kvm",
+            &[
+                "A microVM needs read and write access to /dev/kvm.",
+                "Your user cannot open it, so no agent can run in a microVM.",
+                SHOWN,
+            ],
+        )),
+        MicroVmRefusal::UserNamespaceDenied => Some((
+            "User namespaces not allowed",
+            &[
+                "A microVM needs the right to create a user namespace.",
+                "This system refuses it, so no agent can run in a microVM.",
+                SHOWN,
+            ],
+        )),
+        _ => None,
+    }
+}
 pub const ABOUT_ROW_AGENT_MCP: About =
     ["The address agents use to reach GitVane tools.", "It is offered while the app runs.", SHOWN];
 pub const ABOUT_ROW_DELIVERY: About = [

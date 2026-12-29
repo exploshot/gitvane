@@ -172,6 +172,8 @@ impl RunServices {
             granted_only: false,
             paused_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
             key_lease_opener: None,
+            program_fetching: Arc::new(AtomicBool::new(false)),
+            program_waiters: Arc::new(Mutex::new(HashSet::new())),
         })
     }
 

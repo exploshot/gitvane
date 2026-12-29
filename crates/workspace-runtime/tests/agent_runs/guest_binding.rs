@@ -23,6 +23,7 @@ use shared_types::agent_runtime::{RunAttempt, RunFailure, RunState};
 use shared_types::agent_tooling::ModelField;
 use shared_types::microvm::{GuestExit, SessionDescription, TeardownReport};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use store::account_disk::{AccountDisk, FIRST_SIGN_IN};
 use store::{AccountRegistryMutation, MicroVmRecord};
@@ -277,12 +278,13 @@ fn seed_accounts(fixture: &Fixture, tool: AccountToolKind, accounts: &[(&str, &s
 
 async fn guest_fixture() -> (Fixture, RunServices, Arc<RecordingHost>) {
     let swapped = [(PINNED_ACCOUNT, OTHER_ACCOUNT), (OTHER_ACCOUNT, PINNED_ACCOUNT)];
-    guest_fixture_with(AccountToolKind::ClaudeCode, &swapped).await
+    guest_fixture_with(AccountToolKind::ClaudeCode, &swapped, None).await
 }
 
 async fn guest_fixture_with(
     tool: AccountToolKind,
     accounts: &[(&str, &str)],
+    stalled_loads: Option<Arc<AtomicUsize>>,
 ) -> (Fixture, RunServices, Arc<RecordingHost>) {
     let fixture =
         fixture_with_launch(RunLaunchConfig::default().with_installed_guest_image()).await;
@@ -315,8 +317,14 @@ async fn guest_fixture_with(
     .with_layer_loader(Arc::new(move |name: &str| {
         let layer =
             GuestLayerDisk::new(name.to_owned(), base.clone(), digest, BASE_DISK.len() as u64);
-        Box::pin(async move { Ok(layer) })
-            as Pin<Box<dyn Future<Output = Result<GuestLayerDisk>> + Send>>
+        let stalled_loads = stalled_loads.clone();
+        Box::pin(async move {
+            if let Some(loads) = stalled_loads {
+                loads.fetch_add(1, Ordering::SeqCst);
+                std::future::pending::<()>().await;
+            }
+            Ok(layer)
+        }) as Pin<Box<dyn Future<Output = Result<GuestLayerDisk>> + Send>>
     }));
     let services = fixture.services.clone().with_micro_vm_runner(Arc::new(runner));
     (fixture, services, host)
@@ -332,8 +340,12 @@ struct SignInFixture {
 
 impl SignInFixture {
     async fn new(tool: AccountToolKind) -> Self {
-        let (fixture, services, host) =
-            guest_fixture_with(tool, &[(PINNED_ACCOUNT, PINNED_ACCOUNT)]).await;
+        Self::with_loads(tool, None).await
+    }
+
+    async fn with_loads(tool: AccountToolKind, stalled_loads: Option<Arc<AtomicUsize>>) -> Self {
+        let accounts = [(PINNED_ACCOUNT, PINNED_ACCOUNT)];
+        let (fixture, services, host) = guest_fixture_with(tool, &accounts, stalled_loads).await;
         let root =
             fixture._scratch.path().canonicalize().expect("scratch root").join("model-profiles");
         let registry = fixture.store.load_configured_account_registry().expect("accounts");
@@ -411,17 +423,47 @@ async fn a_run_whose_program_cannot_be_fetched_ends() {
     drop(setup.sign_in());
     let request = pinned_request(&setup.fixture);
     let run_id = request.run_id;
-    let submitted = setup.services.submit(request).await;
-    assert!(
-        matches!(
-            submitted,
-            Err(Error::MicroVmRefused { reason: MicroVmRefusal::ProgramMissing { .. }, .. })
-        ),
-        "{submitted:?}"
-    );
-    assert_eq!(stored(&setup.fixture, run_id).await.run.state, RunState::Failed);
+    setup.services.submit(request).await.expect("run waiting for the program");
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while stored(&setup.fixture, run_id).await.run.state != RunState::Failed {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the failed download ended the run");
+    let run = stored(&setup.fixture, run_id).await.run;
+    assert!(matches!(run.failure, Some(RunFailure::Validation { .. })), "{:?}", run.failure);
     assert!(setup.host.0.lock().expect("host calls").is_empty());
     assert!(setup.free_disk().is_ok());
+}
+
+#[tokio::test]
+async fn another_run_is_submitted_and_cancelled_while_the_program_is_fetched() {
+    let loads = Arc::new(AtomicUsize::new(0));
+    let setup =
+        SignInFixture::with_loads(AccountToolKind::ClaudeCode, Some(Arc::clone(&loads))).await;
+    drop(setup.sign_in());
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let first = setup.services.submit(pinned_request(&setup.fixture)).await.expect("first run");
+        while loads.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let second =
+            setup.services.submit(pinned_request(&setup.fixture)).await.expect("second run");
+        assert_eq!(second.state, RunState::Queued);
+        let current = stored(&setup.fixture, second.run_id).await.run;
+        let cancelled = setup
+            .services
+            .cancel(current.run_id, current.revision)
+            .await
+            .expect("cancelled second run");
+        assert_eq!(cancelled.state, RunState::Cancelled);
+        assert_eq!(stored(&setup.fixture, first.run_id).await.run.state, RunState::Queued);
+    })
+    .await
+    .expect("the download blocks nothing");
+    assert_eq!(loads.load(Ordering::SeqCst), 1);
+    assert!(setup.host.0.lock().expect("host calls").is_empty());
 }
 
 fn pinned_request(fixture: &Fixture) -> AgentRunRequest {

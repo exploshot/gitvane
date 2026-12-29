@@ -489,6 +489,8 @@ pub struct RunServices {
     granted_only: bool,
     paused_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopReport>>>,
     key_lease_opener: Option<agents::HostKeyLeaseOpener>,
+    program_fetching: Arc<AtomicBool>,
+    program_waiters: Arc<Mutex<HashSet<AgentRunId>>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

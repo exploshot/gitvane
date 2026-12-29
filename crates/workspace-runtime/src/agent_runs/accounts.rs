@@ -1,6 +1,48 @@
 use super::*;
 use crate::vm_sign_ins;
 
+struct ProgramFetch(Arc<AtomicBool>);
+
+impl Drop for ProgramFetch {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+fn claude_program_missing() -> Error {
+    Error::MicroVmRefused {
+        stage: MicroVmStage::Artifact,
+        reason: MicroVmRefusal::ProgramMissing {
+            program: shared_errors::HostProgramKind::ClaudeCode,
+        },
+    }
+}
+
+async fn claude_program_stored(data_dir: PathBuf) -> Result<bool> {
+    tokio::task::spawn_blocking(move || vm_sign_ins::claude_program_stored(&data_dir))
+        .await
+        .map_err(|_| persistence())?
+}
+
+async fn download_claude_program(
+    runner: &agents::microvm::session::MicroVmRunner,
+    data_dir: PathBuf,
+) -> Result<()> {
+    runner.load_layer(crate::guest_layers::CLAUDE_CODE_LAYER_NAME).await.map(drop).map_err(
+        |cause| match cause {
+            error @ Error::MicroVmRefused {
+                reason: MicroVmRefusal::ProgramDownloadFailed { .. },
+                ..
+            } => error,
+            cause => {
+                eprintln!("Claude Code program download failed: {cause}");
+                claude_program_missing()
+            }
+        },
+    )?;
+    if claude_program_stored(data_dir).await? { Ok(()) } else { Err(claude_program_missing()) }
+}
+
 pub(super) fn host_relay_target(relay: &agents::HostRelayListener) -> Result<agents::RelayTarget> {
     let program = std::env::current_exe().map_err(|_| {
         run_error(AgentRunError::IsolationUnavailable {
@@ -184,6 +226,9 @@ impl RunServices {
         relay: Option<agents::HostRelayListener>,
     ) -> Result<agents::PreparedLaneLaunch> {
         if record.run.required_isolation != IsolationClass::Host {
+            if lease.leased_account()?.tool == AccountToolKind::ClaudeCode {
+                self.await_claude_program(record.run.run_id).await?;
+            }
             let account_disks = match &launch {
                 LaneLaunch::Subscription(_) => self.lease_account_disk(lease).await?,
                 LaneLaunch::ApiKey { .. } => None,
@@ -228,11 +273,7 @@ impl RunServices {
             .clone()
             .ok_or(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable })?;
         let pool = self.current_account_pool()?.ok_or_else(persistence)?;
-        let account = lease.leased_account()?;
-        if account.tool == AccountToolKind::ClaudeCode {
-            self.fetch_missing_claude_program(&data_dir).await?;
-        }
-        let account_id = account.credential_id;
+        let account_id = lease.leased_account()?.credential_id;
         let remembered = pool.remembered_sign_in(lease.lease()?)?;
         let store = Arc::clone(&self.store);
         let (number, disks) = tokio::task::spawn_blocking(move || {
@@ -256,31 +297,54 @@ impl RunServices {
         Ok(Some(disks))
     }
 
-    async fn fetch_missing_claude_program(&self, data_dir: &Path) -> Result<()> {
-        let root = data_dir.to_path_buf();
-        let stored = tokio::task::spawn_blocking(move || vm_sign_ins::claude_program_stored(&root))
-            .await
-            .map_err(|_| persistence())??;
-        let Some(runner) = self.micro_vm().filter(|_| !stored) else {
+    async fn await_claude_program(&self, run_id: AgentRunId) -> Result<()> {
+        let Some(runner) = self.micro_vm() else {
             return Ok(());
         };
-        runner.load_layer(crate::guest_layers::CLAUDE_CODE_LAYER_NAME).await.map(drop).map_err(
-            |cause| match cause {
-                error @ Error::MicroVmRefused {
-                    reason: MicroVmRefusal::ProgramDownloadFailed { .. },
-                    ..
-                } => error,
-                cause => {
-                    eprintln!("Claude Code program download failed: {cause}");
-                    Error::MicroVmRefused {
-                        stage: MicroVmStage::Artifact,
-                        reason: MicroVmRefusal::ProgramMissing {
-                            program: shared_errors::HostProgramKind::ClaudeCode,
-                        },
-                    }
+        let data_dir = self
+            .history_root
+            .clone()
+            .ok_or(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable })?;
+        if claude_program_stored(data_dir.clone()).await? {
+            return Ok(());
+        }
+        self.program_waiters.lock().map_err(|_| persistence())?.insert(run_id);
+        if !self.program_fetching.swap(true, Ordering::AcqRel) {
+            let fetching = ProgramFetch(Arc::clone(&self.program_fetching));
+            let services = self.clone();
+            tokio::spawn(async move {
+                let outcome = download_claude_program(&runner, data_dir).await;
+                if let Err(error) = services.settle_program_waiters(outcome, fetching).await {
+                    eprintln!("agent runs waiting for Claude Code were not settled: {error}");
                 }
-            },
-        )
+            });
+        }
+        Err(run_error(AgentRunError::Capacity))
+    }
+
+    async fn settle_program_waiters(
+        &self,
+        outcome: Result<()>,
+        fetching: ProgramFetch,
+    ) -> Result<()> {
+        let waiting = std::mem::take(&mut *self.program_waiters.lock().map_err(|_| persistence())?);
+        drop(fetching);
+        let _dispatch = self.dispatch_lock.lock().await;
+        match outcome {
+            Ok(()) => {
+                let mut backoff = self.dispatch_backoff.lock().await;
+                waiting.into_iter().for_each(|run_id| backoff.clear(run_id));
+            }
+            Err(error) if self.finishing.load(Ordering::Acquire) => return Err(error),
+            Err(error) => {
+                let failure = RunFailure::Validation { reason: error.to_string() };
+                for run_id in waiting {
+                    self.fail_queued(run_id, failure.clone()).await?;
+                }
+            }
+        }
+        self.queue_notify.notify_one();
+        Ok(())
     }
 
     async fn open_host_key_credential(

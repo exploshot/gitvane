@@ -130,13 +130,10 @@ pub fn usage_view(model: &AgentRunsModel) -> Option<UsageView> {
 
 fn binding_text(binding: &ModelPoolBinding, accounts: &[RunAccount]) -> String {
     let account = accounts.iter().find(|account| account.id == binding.account_id);
-    let model = binding.model.as_deref().map(|model| match model {
-        ANTIGRAVITY_ACCOUNT_MODEL => copy::AGENT_RUN_PROGRAM_MODEL,
-        named => named,
-    });
+    let model = binding.model.as_deref().filter(|model| *model != ANTIGRAVITY_ACCOUNT_MODEL);
     let limited = binding.limit_signal.as_ref().map(|_| copy::AGENT_MODEL_POOL_LIMITED);
     let provider = account
-        .map(|account| account.name.as_str())
+        .map(|account| account.plain_name.as_str())
         .or_else(|| binding.vendor.as_deref().map(copy::agent_vendor_name));
     [provider, model, limited]
         .into_iter()

@@ -179,7 +179,6 @@ pub const AGENT_RUNS_OUTPUT_PENDING: &str = "Output appears when the run finishe
 pub const AGENT_RUNS_NO_OUTPUT: &str = "This run left no output.";
 pub const AGENT_RUNS_OUTPUT_REJECTED: &str = "The output of this run was rejected.";
 pub const AGENT_RUNS_OUTPUT_IN_FILES: &str = "The output is only in the files of this run.";
-pub const AGENT_RUN_PROGRAM_MODEL: &str = "the program's own model";
 pub const AGENT_FILE_OUTPUT: &str = "Agent output";
 pub const AGENT_FILE_MACHINE_CONSOLE: &str = "Virtual machine console";
 pub const AGENT_FILE_ERRORS: &str = "Agent error output";

@@ -1,10 +1,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use gitvane_core::agent_run_setup::ANTIGRAVITY_ACCOUNT_MODEL;
 use gitvane_gpui::agent_run_backend::AgentRunBackend;
+use gitvane_gpui::copy::MODEL_ANTIGRAVITY_DOWNLOAD_REQUIRED;
 use gitvane_gpui::model::{
     AccountPreferenceQuestion, AgentStartQuestion, AgentStartQuestionModel, PendingAgentStart,
-    RunAccount, account_preference_body, review_cost_line,
+    RunAccount, account_preference_body, pool_account, review_cost_line,
 };
 use shared_errors::{AgentRunError, Error};
 use shared_types::AgentRunId;
@@ -13,6 +15,7 @@ use shared_types::account_registry::{
     RunSpendingLimit,
 };
 use shared_types::automatic_review::AutomaticReviewSettings;
+use shared_types::model_pool_history::{ModelPoolBinding, ModelPoolObservability};
 use store::AccountRegistryMutation;
 
 const RUN_BYTE: u8 = 9;
@@ -173,6 +176,7 @@ fn the_key_question_and_the_review_setting_name_the_amounts() {
     let account = RunAccount {
         id: account_id(KEY_ACCOUNT_ID),
         name: "Work key".to_owned(),
+        plain_name: "Work key".to_owned(),
         limit: Some(RunSpendingLimit::UsdCents(250)),
         automatic: true,
     };
@@ -186,4 +190,35 @@ fn the_key_question_and_the_review_setting_name_the_amounts() {
     let line = review_cost_line(&settings, &[account]);
     assert!(line.starts_with("At most 14 agent runs a day"), "{line}");
     assert!(line.ends_with("Work key: at most $2.50 per run."), "{line}");
+}
+
+#[test]
+fn the_run_header_names_the_program_once_and_no_unchosen_model() {
+    let id = account_id(KEY_ACCOUNT_ID);
+    let profile = AccountProfile {
+        tool: AccountToolKind::Antigravity,
+        label: "Antigravity".to_owned(),
+        ..profile(id.clone(), AccountCredentialReference::SubscriptionProfile)
+    };
+    let account =
+        RunAccount::of(&profile, Some(MODEL_ANTIGRAVITY_DOWNLOAD_REQUIRED)).expect("run account");
+    let binding = ModelPoolBinding {
+        run_id: run_id(),
+        account_id: id,
+        generation: 1,
+        lane: None,
+        vendor: None,
+        model: Some(ANTIGRAVITY_ACCOUNT_MODEL.to_owned()),
+        version: None,
+        taken_at_ms: None,
+        released_at_ms: None,
+        limit_signal: None,
+        limit_outcome: None,
+    };
+    let pool = ModelPoolObservability::Available {
+        bindings: vec![binding],
+        accounts: Vec::new(),
+        capacity: Vec::new(),
+    };
+    assert_eq!(pool_account(&pool, &[account]).as_deref(), Some("Antigravity"));
 }

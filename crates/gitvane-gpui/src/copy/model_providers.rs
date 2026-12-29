@@ -168,7 +168,9 @@ pub const RUN_ACCOUNT_MISSING: &str = "Account not available";
 const RUN_ACCOUNT_PAID_BY_KEY: &str = "paid by key";
 
 pub fn run_account_name(account: &AccountProfile, unavailable: Option<&'static str>) -> String {
-    let mut parts = vec![account.label.as_str(), tool_name(account.tool)];
+    let tool = tool_name(account.tool);
+    let mut parts = vec![account.label.as_str()];
+    parts.extend((account.label != tool).then_some(tool));
     parts.extend(account.paid_by_key().then_some(RUN_ACCOUNT_PAID_BY_KEY));
     parts.extend(unavailable);
     parts.join(DOT_SEPARATOR)

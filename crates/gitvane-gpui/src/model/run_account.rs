@@ -12,6 +12,7 @@ use crate::copy;
 pub struct RunAccount {
     pub id: AccountId,
     pub name: String,
+    pub plain_name: String,
     pub limit: Option<RunSpendingLimit>,
     pub automatic: bool,
 }
@@ -21,6 +22,7 @@ impl RunAccount {
         Ok(Self {
             id: account.id.clone(),
             name: copy::run_account_name(account, missing),
+            plain_name: copy::run_account_name(account, None),
             limit: account
                 .run_spending_limit()
                 .map_err(|reason| Error::AccountRegistry { reason })?,

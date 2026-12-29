@@ -4,8 +4,9 @@ use std::collections::BTreeMap;
 
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::{
-    GO_MANIFEST, GO_WORK_FILE, MAX_DEPENDENCY_VERSION_BYTES, NUGET_CENTRAL_FILE,
-    PYTHON_PROJECT_FILE, ResolvedVersion,
+    CONAN_LOCK, CONAN_MANIFEST, CONAN_RECIPE, GO_MANIFEST, GO_WORK_FILE,
+    MAX_DEPENDENCY_VERSION_BYTES, NUGET_CENTRAL_FILE, PYTHON_PROJECT_FILE, ResolvedVersion,
+    VCPKG_CONFIGURATION, VCPKG_MANIFEST, notice_blocks,
 };
 use shared_types::{
     AdvisoryProvenance, DeclaredConstraint, DependencyIdentity, DependencyInsight,
@@ -15,16 +16,24 @@ use shared_types::{
 
 use crate::input::check_name_length;
 use crate::inventory::LockGraphs;
-use crate::{cargo, go, npm, nuget, python};
+use crate::{cargo, cpp, go, npm, nuget, python};
 use registry::{CargoConfig, Configuration, NpmConfig, PrivateSource};
 
 pub use registry::{
     MAX_CONFIG_BYTES, MAX_CONFIG_DEPTH, MAX_CONFIG_ENTRIES, MAX_CONFIG_LINE_BYTES, MAX_CONFIG_NODES,
 };
 
-pub const MANIFEST_NAMES: [&str; 5] =
-    ["Cargo.toml", "package.json", PYTHON_PROJECT_FILE, "requirements.txt", GO_MANIFEST];
-pub const RELATED_NAMES: [&str; 20] = [
+pub const MANIFEST_NAMES: [&str; 8] = [
+    "Cargo.toml",
+    "package.json",
+    PYTHON_PROJECT_FILE,
+    "requirements.txt",
+    GO_MANIFEST,
+    CONAN_MANIFEST,
+    CONAN_RECIPE,
+    VCPKG_MANIFEST,
+];
+pub const RELATED_NAMES: [&str; 22] = [
     "Cargo.lock",
     "package-lock.json",
     "npm-shrinkwrap.json",
@@ -32,6 +41,8 @@ pub const RELATED_NAMES: [&str; 20] = [
     nuget::NUGET_LOCK,
     python::UV_LOCK,
     python::POETRY_LOCK,
+    CONAN_LOCK,
+    VCPKG_CONFIGURATION,
     NUGET_CENTRAL_FILE,
     nuget::NUGET_CONFIGS[0],
     nuget::NUGET_CONFIGS[1],
@@ -49,7 +60,7 @@ pub const RELATED_NAMES: [&str; 20] = [
 const MAX_DOCUMENTS_PER_ECOSYSTEM: usize = 64;
 const MAX_PACKAGE_DOCUMENTS: usize = 512;
 pub const MAX_REVISION_DOCUMENTS: usize =
-    2 * MAX_DOCUMENTS_PER_ECOSYSTEM + 3 * MAX_PACKAGE_DOCUMENTS;
+    4 * MAX_DOCUMENTS_PER_ECOSYSTEM + 3 * MAX_PACKAGE_DOCUMENTS;
 pub const MAX_REVISION_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) const MAX_REVISION_DEPTH: usize = 32;
 const NPM_CONFIG: &str = ".npmrc";
@@ -68,7 +79,9 @@ const MANAGER_VERSION_SEPARATOR: char = '@';
 
 pub fn document_limit(ecosystem: Ecosystem) -> usize {
     match ecosystem {
-        Ecosystem::Npm | Ecosystem::CratesIo => MAX_DOCUMENTS_PER_ECOSYSTEM,
+        Ecosystem::Npm | Ecosystem::CratesIo | Ecosystem::Conan | Ecosystem::Vcpkg => {
+            MAX_DOCUMENTS_PER_ECOSYSTEM
+        }
         Ecosystem::NuGet | Ecosystem::PyPi | Ecosystem::Go => MAX_PACKAGE_DOCUMENTS,
     }
 }
@@ -90,6 +103,8 @@ pub fn is_document_of(ecosystem: Ecosystem, file_name: &str) -> bool {
             Ecosystem::PyPi => {
                 python::CONFIGS.contains(&file_name) || python::LOCKS.contains(&file_name)
             }
+            Ecosystem::Conan => file_name == CONAN_LOCK,
+            Ecosystem::Vcpkg => file_name == VCPKG_CONFIGURATION,
             Ecosystem::Go => false,
         }
 }
@@ -195,13 +210,16 @@ pub fn analyze_with_cargo_parser(
 pub fn reject_notices(
     (rows, notices): (Vec<DependencyInsight>, Vec<DependencyNotice>),
 ) -> Result<Vec<DependencyInsight>> {
-    match notices.first() {
-        None | Some(DependencyNotice::UnreadableLicenses { .. }) => Ok(rows),
-        Some(
-            DependencyNotice::AmbiguousLockfiles { manifest, .. }
-            | DependencyNotice::UnreadableLockfile { manifest, .. }
-            | DependencyNotice::UnreadableManifest { manifest, .. },
-        ) => Err(invalid_at(manifest, LOCKFILE_NOTICE)),
+    let blocking = notices.iter().find_map(|notice| match notice {
+        DependencyNotice::UnreadableLicenses { .. } => None,
+        DependencyNotice::UnreadableManifest { manifest, .. } if !notice_blocks(manifest) => None,
+        DependencyNotice::AmbiguousLockfiles { manifest, .. }
+        | DependencyNotice::UnreadableLockfile { manifest, .. }
+        | DependencyNotice::UnreadableManifest { manifest, .. } => Some(manifest),
+    });
+    match blocking {
+        Some(manifest) => Err(invalid_at(manifest, LOCKFILE_NOTICE)),
+        None => Ok(rows),
     }
 }
 
@@ -433,6 +451,12 @@ fn manifest_rows(
             Ok(rows)
         };
         unlocked_on_lock_failure(attempt(locked), path, notices, || attempt(None))?
+    } else if let Some(analysed) = cpp::rows(documents, ecosystems, path, notices) {
+        let rows = analysed?;
+        if let Some(graphs) = graphs {
+            cpp::pin(graphs, &rows)?;
+        }
+        rows
     } else if let Some(analysed) = go.rows(path) {
         let (rows, graph) = analysed?;
         if let Some(graphs) = graphs {
@@ -500,7 +524,7 @@ enum LockChoice<'a> {
     Ambiguous(Vec<String>),
 }
 
-fn unlocked_on_lock_failure(
+pub(crate) fn unlocked_on_lock_failure(
     first: Result<Vec<DependencyInsight>>,
     manifest: &str,
     notices: &mut Vec<DependencyNotice>,
@@ -541,7 +565,7 @@ pub(crate) fn directory(path: &str) -> &str {
     }
 }
 
-fn join(root: &str, name: &str) -> String {
+pub(crate) fn join(root: &str, name: &str) -> String {
     if root.is_empty() { name.to_owned() } else { format!("{root}/{name}") }
 }
 

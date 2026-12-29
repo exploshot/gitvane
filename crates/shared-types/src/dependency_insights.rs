@@ -1,10 +1,12 @@
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 
-use crate::package_versions::{PackageVersion, go_version, nuget_version, python_version};
+use crate::package_versions::{
+    PackageVersion, go_version, nuget_version, plain_version, python_version,
+};
 
 pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 5;
 pub const DEPENDENCY_RESOLVER_VERSION: u32 = 6;
-pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 5;
+pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 7;
 pub const DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES: u64 = 1_073_741_824;
 pub const MIN_ADVISORY_CORPUS_BYTES: u64 = 67_108_864;
 pub const MAX_ADVISORY_CORPUS_BYTES: u64 = 8_589_934_592;
@@ -48,6 +50,8 @@ pub enum Ecosystem {
     #[serde(rename = "pypi")]
     PyPi,
     Go,
+    Conan,
+    Vcpkg,
 }
 
 pub const NUGET_PROJECT_SUFFIXES: [&str; 3] = [".csproj", ".fsproj", ".vbproj"];
@@ -57,10 +61,27 @@ pub const PYTHON_REQUIREMENTS_PREFIX: &str = "requirements";
 pub const PYTHON_REQUIREMENTS_SUFFIX: &str = ".txt";
 pub const GO_MANIFEST: &str = "go.mod";
 pub const GO_WORK_FILE: &str = "go.work";
+pub const CONAN_MANIFEST: &str = "conanfile.txt";
+pub const CONAN_RECIPE: &str = "conanfile.py";
+pub const CONAN_LOCK: &str = "conan.lock";
+pub const VCPKG_MANIFEST: &str = "vcpkg.json";
+pub const VCPKG_CONFIGURATION: &str = "vcpkg-configuration.json";
+pub const UNKNOWN_DEPENDENCY_VERSION: &str = "unknown";
 const PYTHON_NAME_SEPARATORS: [char; 3] = ['-', '_', '.'];
 
-pub const DEPENDENCY_ECOSYSTEMS: [Ecosystem; DEPENDENCY_ECOSYSTEM_COUNT] =
-    [Ecosystem::Npm, Ecosystem::CratesIo, Ecosystem::NuGet, Ecosystem::PyPi, Ecosystem::Go];
+pub const DEPENDENCY_ECOSYSTEMS: [Ecosystem; DEPENDENCY_ECOSYSTEM_COUNT] = [
+    Ecosystem::Npm,
+    Ecosystem::CratesIo,
+    Ecosystem::NuGet,
+    Ecosystem::PyPi,
+    Ecosystem::Go,
+    Ecosystem::Conan,
+    Ecosystem::Vcpkg,
+];
+
+pub fn notice_blocks(manifest: &str) -> bool {
+    manifest.rsplit('/').next() != Some(CONAN_RECIPE)
+}
 
 impl Ecosystem {
     pub fn name(self) -> &'static str {
@@ -70,6 +91,8 @@ impl Ecosystem {
             Self::NuGet => "nuget",
             Self::PyPi => "pypi",
             Self::Go => "go",
+            Self::Conan => "conan",
+            Self::Vcpkg => "vcpkg",
         }
     }
 
@@ -80,6 +103,8 @@ impl Ecosystem {
             Self::NuGet => "NuGet",
             Self::PyPi => "PyPI",
             Self::Go => "Go",
+            Self::Conan => "ConanCenter",
+            Self::Vcpkg => "vcpkg",
         }
     }
 
@@ -94,6 +119,8 @@ impl Ecosystem {
                         && file_name.ends_with(PYTHON_REQUIREMENTS_SUFFIX))
             }
             Self::Go => file_name == GO_MANIFEST,
+            Self::Conan => file_name == CONAN_MANIFEST || file_name == CONAN_RECIPE,
+            Self::Vcpkg => file_name == VCPKG_MANIFEST,
         }
     }
 
@@ -101,19 +128,28 @@ impl Ecosystem {
         self.is_manifest(file_name)
             || (self == Self::NuGet && file_name == NUGET_CENTRAL_FILE)
             || (self == Self::Go && file_name == GO_WORK_FILE)
+            || (self == Self::Conan && file_name == CONAN_LOCK)
+            || (self == Self::Vcpkg && file_name == VCPKG_CONFIGURATION)
+    }
+
+    pub fn has_public_data(self) -> bool {
+        match self {
+            Self::Npm | Self::CratesIo | Self::NuGet | Self::PyPi | Self::Go => true,
+            Self::Conan | Self::Vcpkg => false,
+        }
     }
 
     pub fn rewrites_manifests(self) -> bool {
         match self {
             Self::Npm | Self::CratesIo => true,
-            Self::NuGet | Self::PyPi | Self::Go => false,
+            Self::NuGet | Self::PyPi | Self::Go | Self::Conan | Self::Vcpkg => false,
         }
     }
 
     pub fn package_key(self, name: &str) -> String {
         let lowercase = name.to_ascii_lowercase();
         match self {
-            Self::Npm | Self::NuGet => lowercase,
+            Self::Npm | Self::NuGet | Self::Conan | Self::Vcpkg => lowercase,
             Self::CratesIo => lowercase.replace('_', "-"),
             Self::PyPi => lowercase
                 .split(PYTHON_NAME_SEPARATORS)
@@ -127,7 +163,9 @@ impl Ecosystem {
     pub fn same_package(self, left: &str, right: &str) -> bool {
         match self {
             Self::PyPi => self.package_key(left) == self.package_key(right),
-            Self::Npm | Self::CratesIo | Self::NuGet | Self::Go => left == right,
+            Self::Npm | Self::CratesIo | Self::NuGet | Self::Go | Self::Conan | Self::Vcpkg => {
+                left == right
+            }
         }
     }
 
@@ -137,13 +175,14 @@ impl Ecosystem {
             Self::NuGet => nuget_version(raw),
             Self::PyPi => python_version(raw),
             Self::Go => go_version(raw),
+            Self::Conan | Self::Vcpkg => plain_version(raw),
         }
     }
 
     pub fn advisory_version(self, raw: &str, kind: AdvisoryRangeKind) -> Option<PackageVersion> {
         match self {
             Self::Npm | Self::CratesIo => parse_advisory_version(raw, kind).ok().map(Into::into),
-            Self::NuGet | Self::PyPi | Self::Go => self.version(raw),
+            Self::NuGet | Self::PyPi | Self::Go | Self::Conan | Self::Vcpkg => self.version(raw),
         }
     }
 }
@@ -209,6 +248,12 @@ pub struct DependencyIdentity {
     pub version: Option<String>,
     pub manifest_path: String,
     pub workspace_root: String,
+}
+
+impl DependencyIdentity {
+    pub fn has_release_source(&self) -> bool {
+        self.source.is_public_registry() && self.ecosystem.has_public_data()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

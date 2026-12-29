@@ -102,6 +102,11 @@ pub fn go_version(raw: &str) -> Option<PackageVersion> {
     semantic.or_else(|| encoded(bare, GO_VERSION_PARTS))
 }
 
+pub fn plain_version(raw: &str) -> Option<PackageVersion> {
+    let semantic = Version::parse(raw).ok().map(PackageVersion::from);
+    semantic.or_else(|| encoded(raw, 1))
+}
+
 pub fn nuget_version(raw: &str) -> Option<PackageVersion> {
     encoded(&raw.to_ascii_lowercase(), 1)
 }

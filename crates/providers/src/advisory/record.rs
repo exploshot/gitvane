@@ -564,7 +564,11 @@ fn parse_range_version(
     let version =
         ecosystem.advisory_version(raw, kind).ok_or_else(|| invalid(name, INVALID_RANGE_EVENTS))?;
     let stored = match ecosystem {
-        Ecosystem::Npm | Ecosystem::CratesIo | Ecosystem::Go => version.to_string(),
+        Ecosystem::Npm
+        | Ecosystem::CratesIo
+        | Ecosystem::Go
+        | Ecosystem::Conan
+        | Ecosystem::Vcpkg => version.to_string(),
         Ecosystem::NuGet | Ecosystem::PyPi => raw.to_owned(),
     };
     Ok((version, stored))

@@ -101,19 +101,14 @@ pub fn inventory_with_direct(
     let mut groups: BTreeMap<&str, Vec<&DependencyInsight>> = BTreeMap::new();
     let mut listed = BTreeSet::new();
     for row in &rows {
-        let Some(resolved) = &row.resolved else { continue };
-        if listed.insert((identity_key(&row.identity), resolved.version.clone())) {
-            nodes.push(DependencyNode {
-                identity: row.identity.clone(),
-                resolved_version: resolved.version.clone(),
-                relation: DependencyRelation::Direct,
-                manifest: row.identity.manifest_path.clone(),
-                lockfile: Some(resolved.lockfile_path.clone()),
-                span: None,
-                license: None,
-            });
+        if let Some(node) = listed_node(row)
+            && listed.insert((identity_key(&row.identity), node.resolved_version.clone()))
+        {
+            nodes.push(node);
         }
-        groups.entry(resolved.lockfile_path.as_str()).or_default().push(row);
+        if let Some(resolved) = &row.resolved {
+            groups.entry(resolved.lockfile_path.as_str()).or_default().push(row);
+        }
     }
     for (path, group) in groups {
         let graph = graphs.graphs.get(path).ok_or_else(|| invalid(MISSING_LOCKFILE))?;
@@ -144,6 +139,24 @@ pub fn inventory_with_direct(
         truncated,
     };
     Ok(LockInventory { inventory, direct: rows, omitted: truncated, notices })
+}
+
+fn listed_node(row: &DependencyInsight) -> Option<DependencyNode> {
+    let identity = &row.identity;
+    let (version, lockfile) = match &row.resolved {
+        Some(resolved) => (resolved.version.as_str(), Some(resolved.lockfile_path.clone())),
+        None if !identity.ecosystem.has_public_data() => (UNKNOWN_DEPENDENCY_VERSION, None),
+        None => return None,
+    };
+    Some(DependencyNode {
+        identity: identity.clone(),
+        resolved_version: version.to_owned(),
+        relation: DependencyRelation::Direct,
+        manifest: identity.manifest_path.clone(),
+        lockfile,
+        span: None,
+        license: None,
+    })
 }
 
 type Versioned<'a> = (&'a DependencyIdentity, &'a str);

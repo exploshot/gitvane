@@ -85,7 +85,9 @@ fn smallest_bundle_first(ecosystems: &[Ecosystem]) -> Vec<Ecosystem> {
         Ecosystem::Go => 2,
         Ecosystem::PyPi => 3,
         Ecosystem::Npm => 4,
+        Ecosystem::Conan | Ecosystem::Vcpkg => 5,
     });
+    ordered.retain(|ecosystem| ecosystem.has_public_data());
     ordered
 }
 
@@ -429,7 +431,7 @@ impl AdvisoryCorpusSync {
                 }
             }
         }
-        if imported.is_empty() {
+        if imported.is_empty() && !ecosystems.is_empty() {
             return Err(Error::DependencyInsights {
                 reason: DependencyInsightsRejection::CorpusSyncFailed {
                     failures: failures

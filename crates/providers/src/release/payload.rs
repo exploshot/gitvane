@@ -340,6 +340,9 @@ pub(super) fn parse(
                 release.stamp = info.time;
             }
         }
+        Ecosystem::Conan | Ecosystem::Vcpkg => {
+            return Err(invalid(ecosystem, "no public release source"));
+        }
     }
     let Some(installed) = &request.installed else {
         return Ok(ReleaseAvailability::default());

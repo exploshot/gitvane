@@ -49,11 +49,13 @@ pub(super) fn read_status_for_ecosystems(
     {
         return Err(invalid(INVALID_STATE));
     }
+    let sourced: Vec<Ecosystem> =
+        ecosystems.iter().copied().filter(|ecosystem| ecosystem.has_public_data()).collect();
     let mut freshness =
-        if ecosystems.is_empty() { AdvisoryFreshness::Absent } else { AdvisoryFreshness::Fresh };
+        if sourced.is_empty() { AdvisoryFreshness::Absent } else { AdvisoryFreshness::Fresh };
     let mut counts_by_ecosystem = Vec::new();
     let mut total = 0u64;
-    for ecosystem in ecosystems {
+    for ecosystem in &sourced {
         let provenance = read_provenance(snapshot, *ecosystem, now_millis)?;
         freshness = match (freshness, provenance.freshness) {
             (AdvisoryFreshness::Invalid, _) | (_, AdvisoryFreshness::Invalid) => {

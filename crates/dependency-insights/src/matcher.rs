@@ -120,6 +120,10 @@ pub fn match_insight(
         output.status = DependencyInsightStatus::Unsupported;
         return Ok(output);
     }
+    if !input.identity.ecosystem.has_public_data() {
+        output.status = DependencyInsightStatus::Unknown;
+        return Ok(output);
+    }
     if !registry_assumed(input)
         && matches!(
             input.status,
@@ -217,9 +221,12 @@ fn record_affects(
                 Some(canonical) => canonical,
                 None => exact.as_str(),
             },
-            Ecosystem::CratesIo | Ecosystem::NuGet | Ecosystem::PyPi | Ecosystem::Go => {
-                exact.as_str()
-            }
+            Ecosystem::CratesIo
+            | Ecosystem::NuGet
+            | Ecosystem::PyPi
+            | Ecosystem::Go
+            | Ecosystem::Conan
+            | Ecosystem::Vcpkg => exact.as_str(),
         };
         if ecosystem == Ecosystem::PyPi && ecosystem.version(canonical).is_none() {
             continue;

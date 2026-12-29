@@ -1,0 +1,345 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::Value;
+use shared_errors::{DependencyInsightsRejection, Error, Result};
+use shared_types::dependency_insights::*;
+
+use crate::inventory::{LockGraph, LockGraphs, add_pinned};
+use crate::revision::{
+    ancestors, check_declaration, declared_row, directory, invalid_at, join, resolved_row, text,
+    unlocked_on_lock_failure,
+};
+
+const MAX_CPP_BYTES: usize = 4 * 1024 * 1024;
+const REQUIRE_SECTIONS: [&str; 4] =
+    ["requires", "tool_requires", "build_requires", "test_requires"];
+const LOCK_SECTIONS: [&str; 4] =
+    ["requires", "build_requires", "python_requires", "config_requires"];
+const PUBLIC_REGISTRY: &str = "https://github.com/microsoft/vcpkg";
+const VERSION_KEYS: [&str; 4] = ["version", "version-semver", "version-date", "version-string"];
+const EMBEDDED_CONFIGURATION: [&str; 2] = ["vcpkg-configuration", "configuration"];
+const MINIMUM_KEY: &str = "version>=";
+const DEPENDENCIES: &str = "dependencies";
+const OVERRIDES: &str = "overrides";
+const INDIRECT: &str = "indirect";
+const RANGE_MARK: char = '[';
+const INVALID_REFERENCE: &str = "invalid Conan reference";
+const INVALID_NAME: &str = "C++ package name or version is invalid";
+const INVALID_DOCUMENT: &str = "invalid or oversized C++ package file";
+const UNREAD_RECIPE: &str = "conanfile.py is code and is not read; there is no conan.lock";
+
+type Documents = BTreeMap<String, Vec<u8>>;
+type Lock<'a> = Option<(&'a str, &'a [u8])>;
+
+struct Found<'a> {
+    path: &'a str,
+    rows: Vec<DependencyInsight>,
+    seen: BTreeSet<(String, String, Option<String>)>,
+}
+
+impl<'a> Found<'a> {
+    fn new(path: &'a str) -> Self {
+        Self { path, rows: Vec::new(), seen: BTreeSet::new() }
+    }
+
+    fn push(
+        &mut self,
+        (ecosystem, name, source): (Ecosystem, &str, PackageSource),
+        (raw, section): (&str, &str),
+        version: Option<(&str, &str)>,
+    ) -> Result<()> {
+        check_declaration(self.path, (name, Some(raw)), self.rows.len(), INVALID_NAME)?;
+        let pinned = version.map(|(version, _)| version.to_owned());
+        if !self.seen.insert((name.to_owned(), section.to_owned(), pinned)) {
+            return Ok(());
+        }
+        let row = declared_row(
+            DependencyIdentity {
+                ecosystem,
+                name: name.to_owned(),
+                alias_of: None,
+                source,
+                version: None,
+                manifest_path: self.path.to_owned(),
+                workspace_root: directory(self.path).to_owned(),
+            },
+            DeclaredConstraint {
+                raw: raw.to_owned(),
+                span: None,
+                kind: ConstraintKind::Range,
+                section: Some(section.to_owned()),
+            },
+        );
+        self.rows.push(match version {
+            Some((version, file)) => {
+                check_declaration(self.path, (name, Some(version)), 0, INVALID_NAME)?;
+                resolved_row(row, version, file)
+            }
+            None => row,
+        });
+        Ok(())
+    }
+}
+
+fn bounded<'a>(path: &str, bytes: &'a [u8]) -> Result<&'a str> {
+    if bytes.len() > MAX_CPP_BYTES {
+        return Err(invalid_at(path, INVALID_DOCUMENT));
+    }
+    text(path, bytes)
+}
+
+fn object(path: &str, bytes: &[u8]) -> Result<Value> {
+    serde_json::from_str::<Value>(bounded(path, bytes)?.trim_start_matches('\u{feff}'))
+        .ok()
+        .filter(Value::is_object)
+        .ok_or_else(|| invalid_at(path, INVALID_DOCUMENT))
+}
+
+fn reference(raw: &str) -> Option<(&str, &str)> {
+    let package = raw.split(['#', '%', '@']).next()?;
+    let (name, version) = package.split_once('/')?;
+    (!name.is_empty() && !version.is_empty() && !version.contains('/')).then_some((name, version))
+}
+
+fn lock_references(path: &str, bytes: &[u8]) -> Result<Vec<String>> {
+    let failed = || Error::DependencyInsights {
+        reason: DependencyInsightsRejection::LockfileParseFailed {
+            lockfile: path.to_owned(),
+            detail: INVALID_DOCUMENT.to_owned(),
+        },
+    };
+    let document = object(path, bytes).map_err(|_| failed())?;
+    let nodes = document.pointer("/graph_lock/nodes").and_then(Value::as_object);
+    let mut found = Vec::new();
+    match nodes {
+        Some(nodes) => {
+            for node in nodes.values() {
+                found.extend(node.get("ref").and_then(Value::as_str));
+            }
+        }
+        None => {
+            let mut sections = LOCK_SECTIONS.iter().filter_map(|key| document.get(key)).peekable();
+            sections.peek().ok_or_else(failed)?;
+            for section in sections {
+                for entry in section.as_array().ok_or_else(failed)? {
+                    found.push(entry.as_str().ok_or_else(failed)?);
+                }
+            }
+        }
+    }
+    if found.iter().any(|raw| raw.contains('/') && reference(raw).is_none()) {
+        return Err(failed());
+    }
+    Ok(found.into_iter().filter(|raw| raw.contains('/')).map(str::to_owned).collect())
+}
+
+fn required(source: &str) -> Vec<(&str, &str)> {
+    let mut section = None;
+    let mut found = Vec::new();
+    for written in source.trim_start_matches('\u{feff}').lines().map(str::trim) {
+        let written = match written.split_once(" #") {
+            Some((before, _)) => before.trim_end(),
+            None => written,
+        };
+        if written.is_empty() || written.starts_with('#') {
+            continue;
+        }
+        match written.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+            Some(header) => section = REQUIRE_SECTIONS.into_iter().find(|name| *name == header),
+            None => found.extend(section.map(|section| (written, section))),
+        }
+    }
+    found
+}
+
+fn conan(documents: &Documents, path: &str, lock: Lock<'_>) -> Result<Vec<DependencyInsight>> {
+    let name = path.rsplit('/').next();
+    let locked = match lock {
+        Some((file, bytes)) => {
+            lock_references(file, bytes)?.into_iter().map(|raw| (file, raw)).collect()
+        }
+        None => Vec::new(),
+    };
+    let mut found = Found::new(path);
+    let mut declared = BTreeSet::new();
+    if name == Some(CONAN_MANIFEST) {
+        let bytes = documents.get(path).ok_or_else(|| invalid_at(path, INVALID_DOCUMENT))?;
+        for (raw, section) in required(bounded(path, bytes)?) {
+            let (package, version) =
+                reference(raw).ok_or_else(|| invalid_at(path, INVALID_REFERENCE))?;
+            let identity = (Ecosystem::Conan, package, PackageSource::Registry);
+            declared.insert(package);
+            let mut resolved = false;
+            for (file, entry) in &locked {
+                if let Some((_, version)) = reference(entry).filter(|(name, _)| *name == package) {
+                    found.push(identity, (raw, section), Some((version, *file)))?;
+                    resolved = true;
+                }
+            }
+            if !resolved {
+                let exact = lock.is_none() && !version.starts_with(RANGE_MARK);
+                found.push(identity, (raw, section), exact.then_some((version, path)))?;
+            }
+        }
+    } else if name == Some(CONAN_RECIPE) && lock.is_none() {
+        return Err(invalid_at(path, UNREAD_RECIPE));
+    }
+    for (file, entry) in &locked {
+        let Some((package, version)) = reference(entry) else { continue };
+        if !declared.contains(package) {
+            let section = if name == Some(CONAN_MANIFEST) { INDIRECT } else { CONAN_LOCK };
+            let identity = (Ecosystem::Conan, package, PackageSource::Registry);
+            found.push(identity, (entry, section), Some((version, *file)))?;
+        }
+    }
+    Ok(found.rows)
+}
+
+fn public_registry(registry: &Value) -> bool {
+    let repository = registry.get("repository").and_then(Value::as_str);
+    match registry.get("kind").and_then(Value::as_str) {
+        Some("builtin") => true,
+        Some("git") => repository.is_some_and(|url| {
+            url.trim_end_matches('/').trim_end_matches(".git") == PUBLIC_REGISTRY
+        }),
+        _ => false,
+    }
+}
+
+fn source_of(configured: Option<&Result<Value>>, name: &str) -> PackageSource {
+    let configuration = match configured {
+        None => return PackageSource::Registry,
+        Some(Err(_)) => return PackageSource::PrivateRegistry,
+        Some(Ok(configuration)) => configuration,
+    };
+    let claims = |registry: &&Value| {
+        registry.get("packages").and_then(Value::as_array).is_some_and(|patterns| {
+            patterns.iter().filter_map(Value::as_str).any(|pattern| {
+                match pattern.strip_suffix('*') {
+                    Some(prefix) => name.starts_with(prefix),
+                    None => name == pattern,
+                }
+            })
+        })
+    };
+    let registry = configuration
+        .get("registries")
+        .and_then(Value::as_array)
+        .and_then(|registries| registries.iter().find(claims))
+        .or_else(|| configuration.get("default-registry"));
+    if configuration.is_object() && registry.is_none_or(public_registry) {
+        PackageSource::Registry
+    } else {
+        PackageSource::PrivateRegistry
+    }
+}
+
+fn configuration(documents: &Documents, path: &str, manifest: &Value) -> Option<Result<Value>> {
+    match EMBEDDED_CONFIGURATION.iter().find_map(|key| manifest.get(key)) {
+        Some(embedded) => Some(Ok(embedded.clone())),
+        None => ancestors(path).into_iter().find_map(|root| {
+            let file = join(root, VCPKG_CONFIGURATION);
+            documents.get(&file).map(|bytes| object(&file, bytes))
+        }),
+    }
+}
+
+fn list<'a>(path: &str, value: &'a Value, key: &str) -> Result<&'a [Value]> {
+    match value.get(key) {
+        None => Ok(&[]),
+        Some(entries) => {
+            entries.as_array().map(Vec::as_slice).ok_or_else(|| invalid_at(path, INVALID_DOCUMENT))
+        }
+    }
+}
+
+fn pinned(entry: &Value) -> Option<(&str, String)> {
+    let name = entry.get("name")?.as_str()?;
+    let version = VERSION_KEYS.iter().find_map(|key| entry.get(key)?.as_str())?;
+    Some(match entry.get("port-version").and_then(Value::as_u64) {
+        Some(port) if port > 0 && !version.contains('#') => (name, format!("{version}#{port}")),
+        _ => (name, version.to_owned()),
+    })
+}
+
+fn vcpkg(documents: &Documents, path: &str, bytes: &[u8]) -> Result<Vec<DependencyInsight>> {
+    let manifest = object(path, bytes)?;
+    let configured = configuration(documents, path, &manifest);
+    let mut overrides = BTreeMap::new();
+    for entry in list(path, &manifest, OVERRIDES)? {
+        let (name, version) = pinned(entry).ok_or_else(|| invalid_at(path, INVALID_DOCUMENT))?;
+        overrides.insert(name, version);
+    }
+    let mut groups = vec![(DEPENDENCIES.to_owned(), list(path, &manifest, DEPENDENCIES)?)];
+    for (feature, body) in manifest.get("features").and_then(Value::as_object).into_iter().flatten()
+    {
+        groups.push((format!("feature:{feature}"), list(path, body, DEPENDENCIES)?));
+    }
+    let mut found = Found::new(path);
+    let mut declared = BTreeSet::new();
+    for (section, entries) in &groups {
+        for entry in *entries {
+            let name = entry
+                .as_str()
+                .or_else(|| entry.get("name").and_then(Value::as_str))
+                .ok_or_else(|| invalid_at(path, INVALID_DOCUMENT))?;
+            let raw = match overrides.get(name) {
+                Some(version) => version.clone(),
+                None => match entry.get(MINIMUM_KEY).and_then(Value::as_str) {
+                    Some(minimum) => format!(">={minimum}"),
+                    None => String::new(),
+                },
+            };
+            declared.insert(name);
+            let identity = (Ecosystem::Vcpkg, name, source_of(configured.as_ref(), name));
+            let version = overrides.get(name).map(|version| (version.as_str(), path));
+            found.push(identity, (&raw, section), version)?;
+        }
+    }
+    for (name, version) in overrides.iter().filter(|(name, _)| !declared.contains(*name)) {
+        let identity = (Ecosystem::Vcpkg, *name, source_of(configured.as_ref(), name));
+        found.push(identity, (version, OVERRIDES), Some((version, path)))?;
+    }
+    Ok(found.rows)
+}
+
+pub(crate) fn rows(
+    documents: &Documents,
+    ecosystems: &[Ecosystem],
+    path: &str,
+    notices: &mut Vec<DependencyNotice>,
+) -> Option<Result<Vec<DependencyInsight>>> {
+    let name = path.rsplit('/').next()?;
+    let root = directory(path);
+    let beside = |file: &str| documents.contains_key(&join(root, file));
+    if name == VCPKG_MANIFEST && ecosystems.contains(&Ecosystem::Vcpkg) {
+        return documents.get(path).map(|bytes| vcpkg(documents, path, bytes));
+    }
+    let declares = match name {
+        CONAN_MANIFEST => true,
+        CONAN_RECIPE => !beside(CONAN_MANIFEST),
+        CONAN_LOCK => !beside(CONAN_MANIFEST) && !beside(CONAN_RECIPE),
+        _ => false,
+    };
+    if !declares || !ecosystems.contains(&Ecosystem::Conan) {
+        return None;
+    }
+    let lock = documents
+        .get_key_value(&join(root, CONAN_LOCK))
+        .map(|(file, bytes)| (file.as_str(), bytes.as_slice()));
+    Some(unlocked_on_lock_failure(conan(documents, path, lock), path, notices, || {
+        conan(documents, path, None)
+    }))
+}
+
+pub(crate) fn pin(graphs: &mut LockGraphs, rows: &[DependencyInsight]) -> Result<()> {
+    graphs.record(rows, |_| {
+        let mut graph = LockGraph::new();
+        for row in rows {
+            if let Some(resolved) = &row.resolved {
+                add_pinned(&mut graph, &row.identity.name, &resolved.version, row.identity.source);
+            }
+        }
+        Ok(graph)
+    })
+}

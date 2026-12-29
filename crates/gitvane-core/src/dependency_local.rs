@@ -14,7 +14,10 @@ use futures_util::stream::{FuturesUnordered, StreamExt};
 use git_engine::RevisionBlobSource;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::RELEASE_CACHE_MAX_AGE_SECONDS;
-use shared_types::dependency_insights::{GO_WORK_FILE, NUGET_CENTRAL_FILE, PYTHON_PROJECT_FILE};
+use shared_types::dependency_insights::{
+    CONAN_LOCK, GO_WORK_FILE, NUGET_CENTRAL_FILE, PYTHON_PROJECT_FILE, VCPKG_CONFIGURATION,
+    notice_blocks,
+};
 use shared_types::{
     AdvisoryFreshness, AdvisoryProvenance, ConstraintKind, DEPENDENCY_ECOSYSTEMS,
     DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DeclaredConstraint, DependencyAnalysisScope,
@@ -50,7 +53,7 @@ pub const LIST_ROW_LIMIT: usize = 256;
 const LIST_FINDINGS_PER_ROW: usize = 16;
 const RELEASE_INCIDENT_SCOPE: &str = "registry";
 const NO_STABLE_RELEASE: &str = "some dependencies have no stable release";
-pub const DEPENDENCY_SOURCE_FILES: [&str; 16] = [
+pub const DEPENDENCY_SOURCE_FILES: [&str; 18] = [
     GO_WORK_FILE,
     PYTHON_PROJECT_FILE,
     "uv.lock",
@@ -67,6 +70,8 @@ pub const DEPENDENCY_SOURCE_FILES: [&str; 16] = [
     "Cargo.lock",
     "package-lock.json",
     "npm-shrinkwrap.json",
+    CONAN_LOCK,
+    VCPKG_CONFIGURATION,
 ];
 const STATUS_PRIORITY: [DependencyInsightStatus; 7] = [
     DependencyInsightStatus::Failed,
@@ -181,11 +186,8 @@ pub fn truncate_listing(
 }
 
 pub fn registry_selectors(rows: &[DependencyInsight]) -> (Vec<DependencyInsightSelector>, bool) {
-    let mut selectors: Vec<DependencyInsightSelector> = rows
-        .iter()
-        .filter(|row| row.identity.source == PackageSource::Registry)
-        .map(selector_of)
-        .collect();
+    let mut selectors: Vec<DependencyInsightSelector> =
+        rows.iter().filter(|row| row.identity.has_release_source()).map(selector_of).collect();
     let capped = selectors.len() > MAX_ONLINE_SCAN_ROWS;
     selectors.truncate(MAX_ONLINE_SCAN_ROWS);
     (selectors, capped)
@@ -545,7 +547,9 @@ pub fn require_listed(incomplete: Option<DependencyReadLimit>, wanted: Ecosystem
 
 pub fn require_readable(notices: &[DependencyNotice]) -> Result<()> {
     let unreadable = notices.iter().find_map(|notice| match notice {
-        DependencyNotice::UnreadableManifest { manifest, detail } => Some((manifest, detail)),
+        DependencyNotice::UnreadableManifest { manifest, detail } => {
+            notice_blocks(manifest).then_some((manifest, detail))
+        }
         DependencyNotice::AmbiguousLockfiles { .. }
         | DependencyNotice::UnreadableLockfile { .. }
         | DependencyNotice::UnreadableLicenses { .. } => None,
@@ -948,7 +952,7 @@ where
         let visible: Vec<_> = head
             .iter()
             .filter(|row| belongs_to_file(row, manifest))
-            .filter(|row| row.identity.source == PackageSource::Registry)
+            .filter(|row| row.identity.has_release_source())
             .filter(|row| !unchanged_in(&base_rows, row))
             .map(selector_of)
             .filter(|candidate| head.iter().filter(|row| candidate.matches(row)).count() == 1)
@@ -1153,7 +1157,7 @@ where
     let mut releases = BTreeMap::new();
     for (index, row) in head.iter_mut().enumerate() {
         if !selected.contains(&index)
-            || row.identity.source != PackageSource::Registry
+            || !row.identity.has_release_source()
             || transport.withholds(&row.identity)
         {
             continue;
@@ -1399,7 +1403,9 @@ where
     let candidates: Vec<_> = candidates
         .into_iter()
         .filter(|(row, _)| {
-            if network.is_some_and(|transport| transport.withholds(&row.identity)) {
+            if !row.identity.has_release_source()
+                || network.is_some_and(|transport| transport.withholds(&row.identity))
+            {
                 return false;
             }
             let key = release_cache_key(row);

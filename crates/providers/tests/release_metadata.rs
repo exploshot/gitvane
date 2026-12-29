@@ -200,9 +200,12 @@ impl ReleaseHttp for FakeHttp {
     ) -> &tokio::sync::Mutex<Option<tokio::time::Instant>> {
         match ecosystem {
             Ecosystem::CratesIo => &self.crates_schedule,
-            Ecosystem::Npm | Ecosystem::NuGet | Ecosystem::PyPi | Ecosystem::Go => {
-                &self.npm_schedule
-            }
+            Ecosystem::Npm
+            | Ecosystem::NuGet
+            | Ecosystem::PyPi
+            | Ecosystem::Go
+            | Ecosystem::Conan
+            | Ecosystem::Vcpkg => &self.npm_schedule,
         }
     }
 
@@ -555,7 +558,11 @@ fn release_fixture(ecosystem: Ecosystem) -> (DependencyIdentity, Vec<u8>) {
             assert!(releases.len() >= MIN_RELEASE_CANDIDATES);
             crate_index(&identity.name, &releases)
         }
-        Ecosystem::NuGet | Ecosystem::PyPi | Ecosystem::Go => panic!("no release fixture"),
+        Ecosystem::NuGet
+        | Ecosystem::PyPi
+        | Ecosystem::Go
+        | Ecosystem::Conan
+        | Ecosystem::Vcpkg => panic!("no release fixture"),
     };
     (identity, payload)
 }
@@ -629,7 +636,11 @@ async fn pre_one_breaking_upgrades_are_flagged_for_both_ecosystems() {
                     .expect("payload")
                 }
                 Ecosystem::CratesIo => crate_index(&identity.name, &[(latest, false)]),
-                Ecosystem::NuGet | Ecosystem::PyPi | Ecosystem::Go => panic!("no release fixture"),
+                Ecosystem::NuGet
+                | Ecosystem::PyPi
+                | Ecosystem::Go
+                | Ecosystem::Conan
+                | Ecosystem::Vcpkg => panic!("no release fixture"),
             };
             let http = FakeHttp::response(StatusCode::OK, &bytes, HeaderMap::new(), None);
             let result = lookup_release(

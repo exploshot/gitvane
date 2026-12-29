@@ -114,7 +114,9 @@ impl<H: ReleaseHttp> RegistryReleaseTransport<H> {
         headers.insert(
             ACCEPT,
             HeaderValue::from_static(match ecosystem {
-                Ecosystem::CratesIo | Ecosystem::Go => TEXT_ACCEPT,
+                Ecosystem::CratesIo | Ecosystem::Go | Ecosystem::Conan | Ecosystem::Vcpkg => {
+                    TEXT_ACCEPT
+                }
                 Ecosystem::Npm if request.include_release_times => JSON_ACCEPT,
                 Ecosystem::Npm => NPM_ACCEPT,
                 Ecosystem::NuGet | Ecosystem::PyPi => JSON_ACCEPT,
@@ -133,7 +135,11 @@ impl<H: ReleaseHttp> RegistryReleaseTransport<H> {
     ) -> Result<Vec<Vec<u8>>> {
         let ecosystem = request.ecosystem();
         let urls = match ecosystem {
-            Ecosystem::Npm | Ecosystem::CratesIo | Ecosystem::PyPi => Vec::new(),
+            Ecosystem::Npm
+            | Ecosystem::CratesIo
+            | Ecosystem::PyPi
+            | Ecosystem::Conan
+            | Ecosystem::Vcpkg => Vec::new(),
             Ecosystem::NuGet => registration_urls(request, first)?,
             Ecosystem::Go => version_info_urls(request, first)?,
         };
@@ -280,7 +286,7 @@ impl ReleaseHttp for ReqwestReleaseHttp {
     fn request_schedule(&self, ecosystem: Ecosystem) -> &Mutex<Option<Instant>> {
         match ecosystem {
             Ecosystem::CratesIo => &NEXT_CRATES_REQUEST,
-            Ecosystem::Npm => &NEXT_NPM_REQUEST,
+            Ecosystem::Npm | Ecosystem::Conan | Ecosystem::Vcpkg => &NEXT_NPM_REQUEST,
             Ecosystem::NuGet => &NEXT_NUGET_REQUEST,
             Ecosystem::PyPi => &NEXT_PYPI_REQUEST,
             Ecosystem::Go => &NEXT_GO_REQUEST,
@@ -358,6 +364,8 @@ fn registry_url(request: &ReleaseRequest, path: &str) -> Result<Url> {
     Ok(url)
 }
 
+const NO_RELEASE_SOURCE: &str = "this package system has no public release source";
+
 fn request_url(request: &ReleaseRequest) -> Result<Url> {
     let package = request.package().as_str();
     let path = match request.ecosystem() {
@@ -368,6 +376,9 @@ fn request_url(request: &ReleaseRequest) -> Result<Url> {
         }
         Ecosystem::PyPi => format!("/pypi/{}/json", Ecosystem::PyPi.package_key(package)),
         Ecosystem::Go => format!("/{}/@v/list", go_escaped(package)),
+        ecosystem @ (Ecosystem::Conan | Ecosystem::Vcpkg) => {
+            return Err(failed(ecosystem, NO_RELEASE_SOURCE));
+        }
     };
     registry_url(request, &path)
 }
@@ -387,6 +398,7 @@ fn origin(ecosystem: Ecosystem) -> &'static str {
         Ecosystem::NuGet => NUGET_ORIGIN,
         Ecosystem::PyPi => PYPI_ORIGIN,
         Ecosystem::Go => GO_PROXY_ORIGIN,
+        Ecosystem::Conan | Ecosystem::Vcpkg => "",
     }
 }
 

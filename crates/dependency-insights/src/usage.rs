@@ -16,6 +16,7 @@ const RUST_IMPORT_PREFIXES: [&str; 2] = ["use ", "extern crate"];
 const REEXPORT_PREFIX: &str = "pub use";
 const EXPORT_PREFIX: &str = "export";
 const REQUIRE_CALL: &str = "require(";
+const USAGES_NOT_READ: &str = "usages are not read for this package system";
 const PATTERN_INVALID: &str = "usage pattern does not compile";
 const SCOPE_MARKER: char = '@';
 const PATH_SEPARATOR: char = '/';
@@ -136,7 +137,9 @@ fn usage_token(identity: &DependencyIdentity) -> String {
     match identity.ecosystem {
         Ecosystem::CratesIo => identity.name.replace('-', "_"),
         Ecosystem::PyPi => Ecosystem::PyPi.package_key(&identity.name).replace('-', "_"),
-        Ecosystem::Npm | Ecosystem::NuGet | Ecosystem::Go => identity.name.clone(),
+        Ecosystem::Npm | Ecosystem::NuGet | Ecosystem::Go | Ecosystem::Conan | Ecosystem::Vcpkg => {
+            identity.name.clone()
+        }
     }
 }
 
@@ -162,6 +165,7 @@ fn line_tokens(ecosystem: Ecosystem, line: &str) -> Box<dyn Iterator<Item = &str
         Ecosystem::Go => {
             Box::new(line.split('"').skip(1).step_by(2).flat_map(|path| prefixes(path, '/')))
         }
+        Ecosystem::Conan | Ecosystem::Vcpkg => Box::new(std::iter::empty()),
     }
 }
 
@@ -184,6 +188,7 @@ fn wanted_path(ecosystem: Ecosystem, path: &str) -> bool {
         Ecosystem::NuGet => &DOTNET_EXTENSIONS,
         Ecosystem::PyPi => &PYTHON_EXTENSIONS,
         Ecosystem::Go => &GO_EXTENSIONS,
+        Ecosystem::Conan | Ecosystem::Vcpkg => &[],
     };
     let extension = path.rsplit_once('.').map(|(_, extension)| extension);
     extension.is_some_and(|extension| extensions.contains(&extension))
@@ -221,6 +226,9 @@ impl UsageMatcher {
                 let module = regex::escape(&identity.name);
                 format!(r#"^[ \t]*(?:import[ \t]+)?(?:[A-Za-z0-9_.]+[ \t]+)?"{module}(?:/[^"]*)?""#)
             }
+            Ecosystem::Conan | Ecosystem::Vcpkg => {
+                return Err(invalid(USAGES_NOT_READ));
+            }
         };
         let compiled = Regex::new(&pattern).map_err(|_| invalid(PATTERN_INVALID))?;
         Ok(Self { ecosystem: identity.ecosystem, compiled })
@@ -250,9 +258,12 @@ impl UsageMatcher {
             Ecosystem::CratesIo => UsageKind::Path,
             Ecosystem::Npm if trimmed.starts_with(EXPORT_PREFIX) => UsageKind::Reexport,
             Ecosystem::Npm if found.as_str().contains(REQUIRE_CALL) => UsageKind::Require,
-            Ecosystem::Npm | Ecosystem::NuGet | Ecosystem::PyPi | Ecosystem::Go => {
-                UsageKind::Import
-            }
+            Ecosystem::Npm
+            | Ecosystem::NuGet
+            | Ecosystem::PyPi
+            | Ecosystem::Go
+            | Ecosystem::Conan
+            | Ecosystem::Vcpkg => UsageKind::Import,
         };
         Some((column, kind, bounded_text(line_text)))
     }

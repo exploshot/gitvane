@@ -42,7 +42,7 @@ impl ReleaseRequest {
             });
         }
         settings.validated()?.ecosystem_enabled(identity.ecosystem)?;
-        if !identity.source.is_public_registry() {
+        if !identity.has_release_source() {
             return Err(Error::DependencyInsights {
                 reason: DependencyInsightsRejection::PrivateSourceNotTransmittable {
                     package_source: identity.source.name().to_owned(),
@@ -135,6 +135,7 @@ fn validate_package_name(ecosystem: Ecosystem, name: &str) -> Result<()> {
             })
     };
     let valid = match ecosystem {
+        Ecosystem::Conan | Ecosystem::Vcpkg => false,
         Ecosystem::Go => {
             name.split('/').next().is_some_and(|host| host.contains('.'))
                 && name.split('/').all(|element| {
@@ -217,6 +218,7 @@ impl ReleaseConstraint {
             Ecosystem::NuGet => Ok(Self::NuGet(NugetRange::parse(value))),
             Ecosystem::PyPi => Ok(Self::PyPi(PythonSpecifiers::parse(value))),
             Ecosystem::Go => Ok(Self::Go(ecosystem.version(value))),
+            Ecosystem::Conan | Ecosystem::Vcpkg => Ok(Self::Unsupported(ecosystem)),
         }
     }
 

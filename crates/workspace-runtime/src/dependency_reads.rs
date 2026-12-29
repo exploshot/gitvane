@@ -38,7 +38,7 @@ const DOCUMENT_UNREADABLE: &str = "dependency document is truncated or not utf-8
 const USAGE_LINE_INVALID: &str = "usage line number does not fit";
 const LIMIT_INVALID: &str = "dependency read limit does not fit in u64";
 const BUMP_PLAN_DIVERGES: &str = "the plan differs from the one derived from the current manifest";
-const LOCKFILE_NAME_COUNT: usize = 7;
+const LOCKFILE_NAME_COUNT: usize = 8;
 const GO_SOURCES: [PackageSource; 3] =
     [PackageSource::Registry, PackageSource::PrivateRegistry, PackageSource::Path];
 const CLOCK_BEFORE_EPOCH: &str = "system clock is before the unix epoch";
@@ -777,9 +777,11 @@ pub fn list_documents(
         if cut.is_none() && listing.truncation != RevisionTreeListingTruncation::Complete {
             merged.truncation = listing.truncation;
             cut = Some(match ecosystem {
-                Ecosystem::NuGet | Ecosystem::PyPi | Ecosystem::Go => {
-                    DependencyReadLimit::PackageListing
-                }
+                Ecosystem::NuGet
+                | Ecosystem::PyPi
+                | Ecosystem::Go
+                | Ecosystem::Conan
+                | Ecosystem::Vcpkg => DependencyReadLimit::PackageListing,
                 Ecosystem::Npm | Ecosystem::CratesIo => DependencyReadLimit::TreeListing,
             });
         }

@@ -8,6 +8,7 @@ from pathlib import Path
 
 IMAGE = Path(__file__).resolve().parents[3] / 'nix' / 'agent-guest-image.nix'
 SETTINGS = '{"toolPermission":"strict"}'
+WRITE_SETTINGS = '{"toolPermission":"write"}'
 TOKEN = '.gemini/antigravity-cli/antigravity-oauth-token-unified'
 SESSION = TOKEN + '-session'
 CONVERSATION = '.gemini/antigravity-cli/conversations/one.db'
@@ -16,21 +17,24 @@ WRITTEN = {'.gemini/antigravity-cli/settings.json', '.gemini/config/mcp_config.j
 
 
 class AntigravityLauncherTests(unittest.TestCase):
-    def launch(self, root):
+    def launch(self, root, **variables):
         body = IMAGE.read_text(encoding='utf-8').split('writeScriptBin "agy" \'\'\n', 1)[1]
         script = body.split("\n  '';", 1)[0].replace("''${", '${')
         (root / 'settings.json').write_text(SETTINGS)
         script = script.replace('${antigravityPermissions}', str(root))
+        (root / 'write').mkdir(exist_ok=True)
+        (root / 'write' / 'settings.json').write_text(WRITE_SETTINGS)
+        script = script.replace('${antigravityWritePermissions}', str(root / 'write'))
         script = script.replace('/run/gitvane', str(root))
         script = re.sub(r'\$\{(busybox|pkgs\.cacert)\}', '', script)
         program = root / 'antigravity' / 'antigravity'
         program.parent.mkdir(exist_ok=True)
-        program.write_text('#!/bin/sh\nexit 0\n')
+        program.write_text('#!/bin/sh\n[ -z "${GITVANE_ANTIGRAVITY_FILES+set}" ]\n')
         program.chmod(0o700)
         launcher = root / 'agy'
         launcher.write_text(script.lstrip())
         subprocess.run(['/bin/sh', str(launcher)], check=True, env={
-            'PATH': '/bin:/usr/bin', 'GITVANE_ANTIGRAVITY_MCP': '{"mcpServers":{}}'})
+            'PATH': '/bin:/usr/bin', 'GITVANE_ANTIGRAVITY_MCP': '{"mcpServers":{}}', **variables})
         home = root / 'antigravity-home'
         return {str(path.relative_to(home)) for path in home.rglob('*') if not path.is_dir()}
 
@@ -58,6 +62,17 @@ class AntigravityLauncherTests(unittest.TestCase):
             self.assertEqual(json.loads((home / HOOKS).read_text()), {})
             self.assertEqual(settings.read_text(), SETTINGS)
             self.assertEqual(outside.read_text(), 'untouched')
+
+    def test_only_the_write_value_picks_the_file_permissions(self):
+        cases = [({}, SETTINGS), ({'GITVANE_ANTIGRAVITY_FILES': ''}, SETTINGS),
+                 ({'GITVANE_ANTIGRAVITY_FILES': 'all'}, SETTINGS),
+                 ({'GITVANE_ANTIGRAVITY_FILES': 'write'}, WRITE_SETTINGS)]
+        for variables, expected in cases:
+            with self.subTest(variables=variables), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                self.launch(root, **variables)
+                settings = root / 'antigravity-home/.gemini/antigravity-cli/settings.json'
+                self.assertEqual(settings.read_text(), expected)
 
     def test_a_link_in_place_of_the_token_or_its_directory_is_removed(self):
         with tempfile.TemporaryDirectory() as directory:

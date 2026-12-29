@@ -80,9 +80,9 @@ pub mod conflict_delivery;
 pub use cli_driver::{
     ANTIGRAVITY_ACCOUNT_MODEL, ANTIGRAVITY_CLI_VERSION, AgentCliDriver, AgentCliStream,
     AgentLaunchRequest, AgentResumeRequest, AntigravityDriver, CLAUDE_CODE_CLI_VERSION,
-    CLAUDE_CONFIG_DIR_KEY, CODEX_CLI_VERSION, CODEX_HOME_KEY, ClaudeCodeDriver, CliRecordRetention,
-    CliRecordSequence, CodexDriver, GuestCommandSpec, GuestStdinMode, MAX_AVAILABLE_MODELS,
-    MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES, MAX_CLI_STREAM_RECORDS,
+    CLAUDE_CONFIG_DIR_KEY, CODEX_CLI_VERSION, CODEX_HOME_KEY, ClaudeCodeDriver, CliFileTools,
+    CliRecordRetention, CliRecordSequence, CodexDriver, GuestCommandSpec, GuestStdinMode,
+    MAX_AVAILABLE_MODELS, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES, MAX_CLI_STREAM_RECORDS,
     MAX_GUEST_ENVIRONMENT_ENTRIES, MAX_GUEST_ENVIRONMENT_VALUE_BYTES, RelayTarget,
     account_refusal_from_cli_output, account_refusal_from_status, agent_messages,
     antigravity_reply, cli_driver_for, cli_record_retention, completed_session_from_cli_output,

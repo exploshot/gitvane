@@ -284,15 +284,26 @@ pub fn author_run_request(
 ) -> Result<AgentRunRequest> {
     let instructions = instructions_or_refuse(brief.instructions)?;
     let task_ref = author_task_ref(head, brief.title.trim())?;
-    let task = format!("{instructions}\n\n{AUTHOR_COMMIT_INSTRUCTION}");
+    let task = instructions.to_owned();
     let mut request = run_request(services, repository, RunKind::Author, task_ref, task, brief)?;
-    if writes_in_guest(request.kind, request.required_isolation)
-        && request.input.selected_cli() == Some(AgentCli::ClaudeCode)
-    {
-        let task = BoundedText::new(format!("{instructions}\n\n{AUTHOR_FILE_INSTRUCTION}"))?;
-        request.input = request.input.with_instructions(task);
-    }
+    close_author_instructions(&mut request, instructions)?;
     Ok(request)
+}
+
+pub(crate) fn close_author_instructions(
+    request: &mut AgentRunRequest,
+    instructions: &str,
+) -> Result<()> {
+    let edits_without_commands = writes_in_guest(request.kind, request.required_isolation)
+        && matches!(
+            request.input.selected_cli(),
+            Some(AgentCli::ClaudeCode | AgentCli::Antigravity)
+        );
+    let closing =
+        if edits_without_commands { AUTHOR_FILE_INSTRUCTION } else { AUTHOR_COMMIT_INSTRUCTION };
+    let task = BoundedText::new(format!("{instructions}\n\n{closing}"))?;
+    request.input = request.input.clone().with_instructions(task);
+    Ok(())
 }
 
 pub(crate) fn writes_in_guest(kind: RunKind, isolation: IsolationClass) -> bool {

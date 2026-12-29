@@ -254,6 +254,22 @@ impl RunServices {
         Box::pin(self.submit(request)).await
     }
 
+    async fn require_guest_file_writes(&self) -> Result<()> {
+        let data_dir = self
+            .history_root
+            .clone()
+            .ok_or(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable })?;
+        let manifest =
+            tokio::task::spawn_blocking(move || crate::guest_layers::base_manifest(&data_dir))
+                .await
+                .map_err(|_| persistence())??;
+        let writes = manifest.layers().iter().any(|layer| {
+            layer.name() == crate::guest_layers::ANTIGRAVITY_LAYER_NAME
+                && layer.writes_checkout_files()
+        });
+        if writes { Ok(()) } else { Err(run_error(AgentRunError::AntigravityWriteUnsupported)) }
+    }
+
     pub(super) async fn admit_queued(
         &self,
         request: AgentRunRequest,
@@ -275,6 +291,11 @@ impl RunServices {
             let _ = parse_author_task(&request.task_ref)?;
         }
         let request = self.authorize_request(request)?;
+        if writes_in_guest(request.kind, request.required_isolation)
+            && request.input.selected_cli() == Some(AgentCli::Antigravity)
+        {
+            self.require_guest_file_writes().await?;
+        }
         let required = request.required_isolation;
         let path = PathBuf::from(&request.repository_path);
         let admission = self.scope.admit(&path)?;

@@ -402,6 +402,12 @@ impl RunServices {
                         None
                     }
                 };
+                let file_tools =
+                    if writes_in_guest(running.run.kind, running.run.required_isolation) {
+                        agents::CliFileTools::CheckoutEdits
+                    } else {
+                        agents::CliFileTools::Denied
+                    };
                 let output_handle = Arc::clone(&handle);
                 let terminal_slot = Arc::clone(&slot);
                 let artifact_store = Arc::clone(&self.store);
@@ -429,6 +435,7 @@ impl RunServices {
                                 account_refusal: model_host
                                     .as_deref()
                                     .map(|host| (host, &slot.account_refusal)),
+                                file_tools,
                             },
                         )
                         .await
@@ -531,11 +538,15 @@ impl RunServices {
                                 })?;
                             let bytes = raw_cli_output.as_deref().ok_or_else(persistence)?;
                             if terminal_limit {
-                                agents::limited_session_from_cli_output(tool, &model, bytes)
-                                    .map(Some)
+                                agents::limited_session_from_cli_output(
+                                    tool, &model, file_tools, bytes,
+                                )
+                                .map(Some)
                             } else if output.terminal() == RunTerminal::Completed {
-                                agents::completed_session_from_cli_output(tool, &model, bytes)
-                                    .map(Some)
+                                agents::completed_session_from_cli_output(
+                                    tool, &model, file_tools, bytes,
+                                )
+                                .map(Some)
                             } else {
                                 Ok(None)
                             }

@@ -505,9 +505,13 @@ async fn codex_plan_output_above_text_budget_keeps_final_reply_and_usage() {
         assert!(!text.contains("input_tokens"));
         assert_eq!(agents::final_agent_reply(text).expect("final reply"), CODEX_PLAN_REPLY);
         let model = ModelField::new(CODEX_PLAN_MODEL.to_owned()).expect("model");
-        let session =
-            agents::completed_session_from_cli_output(AccountToolKind::Codex, &model, &raw)
-                .expect("completed session");
+        let session = agents::completed_session_from_cli_output(
+            AccountToolKind::Codex,
+            &model,
+            agents::CliFileTools::Denied,
+            &raw,
+        )
+        .expect("completed session");
         assert_eq!(session.as_str(), CODEX_PLAN_SESSION);
         let usage = agents::reported_usage_from_cli_output(AccountToolKind::Codex, &raw)
             .expect("usage")

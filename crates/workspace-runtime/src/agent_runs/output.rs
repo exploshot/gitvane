@@ -353,11 +353,11 @@ pub(super) struct CliRecordBuffer {
 }
 
 impl CliRecordBuffer {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(file_tools: agents::CliFileTools) -> Self {
         Self {
             pending: Vec::new(),
             final_message: None,
-            sequence: agents::CliRecordSequence::new(),
+            sequence: agents::CliRecordSequence::with_file_tools(file_tools),
             compacted: false,
             failure: None,
         }
@@ -384,7 +384,7 @@ impl CliRecordBuffer {
         if !self.compacted {
             self.compacted = true;
             self.pending = std::mem::take(stdout);
-            self.sequence = agents::CliRecordSequence::new();
+            self.sequence.restart();
         }
         self.push(stdout, reserved, &[])
     }
@@ -417,7 +417,7 @@ impl CliRecordBuffer {
             }
             self.compacted = true;
             self.pending = std::mem::take(stdout);
-            self.sequence = agents::CliRecordSequence::new();
+            self.sequence.restart();
         }
         self.pending.extend_from_slice(chunk);
         let mut consumed = 0;
@@ -604,6 +604,7 @@ pub async fn validate_runner_output_with_limit(
             diagnostic_signal: None,
             live_log: None,
             account_refusal: None,
+            file_tools: agents::CliFileTools::Denied,
         },
     )
     .await
@@ -621,6 +622,7 @@ pub(super) struct OutputCapture<'a> {
     pub(super) diagnostic_signal: Option<&'a McpHostExitSignal>,
     pub(super) live_log: Option<&'a LiveLog>,
     pub(super) account_refusal: Option<(&'a str, &'a AsyncMutex<Option<ModelKeyRefusal>>)>,
+    pub(super) file_tools: agents::CliFileTools,
 }
 
 impl OutputCapture<'_> {
@@ -656,7 +658,7 @@ pub(super) async fn validate_runner_output_until_stop(
     let mut stderr_tail_dropped = 0_u64;
     let mut stdout_partial_line = ToolTextCredentialPrefix::default();
     let mut stderr_partial_line = ToolTextCredentialPrefix::default();
-    let mut cli_records = CliRecordBuffer::new();
+    let mut cli_records = CliRecordBuffer::new(capture.file_tools);
     let mut invalid: Option<AgentRunOutputInvalidCause> = None;
     let mut diagnostic_lines = Vec::new();
     let mut interrupted = false;

@@ -54,6 +54,24 @@ let
       ];
     };
   });
+  antigravityWritePermissions = pkgs.writeTextDir "settings.json" (builtins.toJSON {
+    agentMode = "default";
+    toolPermission = "request-review";
+    permissions = {
+      allow = [ "mcp(*)" "read_file(/worktree)" "write_file(/worktree)" ];
+      deny = [
+        "command(*)"
+        "unsandboxed(*)"
+        "read_url(*)"
+        "execute_url(*)"
+      ] ++ pkgs.lib.concatMap (path: [ "read_file(${path})" "write_file(${path})" ]) [
+        "/run/gitvane"
+        "/proc"
+        "/worktree/.git"
+        "/worktree/.gitvane-guest-git"
+      ];
+    };
+  });
   # Google's terms forbid shipping agy, the host supplies it
   antigravity = pkgs.writeScriptBin "agy" ''
     #!${busybox}/bin/sh
@@ -102,8 +120,12 @@ let
     printf '%s' "$GITVANE_ANTIGRAVITY_MCP" > "$HOME/.gemini/config/mcp_config.json"
     printf '{}' > "$HOME/.gemini/config/hooks.json"
     chmod 0400 "$HOME/.gemini/config/mcp_config.json" "$HOME/.gemini/config/hooks.json"
-    cat ${antigravityPermissions}/settings.json > "$state/settings.json"
-    unset GITVANE_ANTIGRAVITY_MCP
+    permissions=${antigravityPermissions}
+    if [ "''${GITVANE_ANTIGRAVITY_FILES:-}" = write ]; then
+      permissions=${antigravityWritePermissions}
+    fi
+    cat "$permissions/settings.json" > "$state/settings.json"
+    unset GITVANE_ANTIGRAVITY_MCP GITVANE_ANTIGRAVITY_FILES
     cd /run/gitvane/antigravity
     exec /run/gitvane/antigravity/antigravity "$@"
   '';
@@ -350,7 +372,7 @@ let
     { name = "claude-code"; device = "/dev/vdd"; }
     { name = "rust-toolchain"; package = rustToolchain; extraPackages = [ cc ]; device = "/dev/vde"; }
     { name = "nix-builder"; package = nix; extraPackages = [ squashfsTools guestLayerBuild pkgs.path ]; device = "/dev/vdf"; }
-    { name = "antigravity"; package = antigravity; version = "1.6.2"; device = "/dev/vdh"; }
+    { name = "antigravity"; package = antigravity; version = "1.6.2+files"; device = "/dev/vdh"; }
   ];
   # Anthropic's program may not be passed on, the host supplies it
   packagedLayers = builtins.filter (runtime: runtime ? package) layerRuntimes;

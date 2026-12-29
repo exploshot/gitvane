@@ -48,6 +48,19 @@ const BUNDLE_GUIDANCE: &str = "Read conflictBundleFile using mcp__gitvane_confli
 pub(crate) const CODEX_PROGRAM: &str = "/bin/codex";
 pub(crate) const ANTIGRAVITY_PROGRAM: &str = "/bin/agy";
 pub(crate) const ANTIGRAVITY_MCP_KEY: &str = "GITVANE_ANTIGRAVITY_MCP";
+pub(crate) const ANTIGRAVITY_FILES_KEY: &str = "GITVANE_ANTIGRAVITY_FILES";
+pub(crate) const ANTIGRAVITY_FILES_WRITE: &str = "write";
+const ANTIGRAVITY_FILE_TOOLS: [&str; 9] = [
+    "read_file",
+    "view_file",
+    "list_dir",
+    "find_by_name",
+    "grep_search",
+    "write_to_file",
+    "replace_file_content",
+    "multi_replace_file_content",
+    "sed_file",
+];
 pub const ANTIGRAVITY_ACCOUNT_MODEL: &str = "account-default";
 const ANTIGRAVITY_UNKNOWN_RECORD: &str = "antigravity.unknown";
 const ANTIGRAVITY_MCP_PREFIX: &str = "mcp";
@@ -473,12 +486,26 @@ fn push_output_lines(stream: &mut AgentCliStream<'_>, bytes: &[u8]) -> Result<()
     Ok(())
 }
 
+fn session_driver(
+    tool: AccountToolKind,
+    model: &ModelField,
+    file_tools: CliFileTools,
+) -> Box<dyn AgentCliDriver> {
+    match tool {
+        AccountToolKind::Antigravity => {
+            Box::new(AntigravityDriver::new(model.clone()).with_file_tools(file_tools))
+        }
+        _ => cli_driver_for(tool, model),
+    }
+}
+
 pub fn limited_session_from_cli_output(
     tool: AccountToolKind,
     model: &ModelField,
+    file_tools: CliFileTools,
     bytes: &[u8],
 ) -> Result<CliSessionId> {
-    let driver = cli_driver_for(tool, model);
+    let driver = session_driver(tool, model, file_tools);
     let mut stream = AgentCliStream::new(driver.as_ref(), None);
     push_output_lines(&mut stream, bytes)?;
     let ending = if !stream.started {
@@ -501,9 +528,10 @@ pub fn limited_session_from_cli_output(
 pub fn completed_session_from_cli_output(
     tool: AccountToolKind,
     model: &ModelField,
+    file_tools: CliFileTools,
     bytes: &[u8],
 ) -> Result<CliSessionId> {
-    let driver = cli_driver_for(tool, model);
+    let driver = session_driver(tool, model, file_tools);
     let mut stream = AgentCliStream::new(driver.as_ref(), None);
     push_output_lines(&mut stream, bytes)?;
     stream.finish()?;
@@ -603,7 +631,11 @@ pub fn antigravity_reply(value: &Value) -> Result<Option<(bool, String)>> {
     Ok(Some((antigravity_success(result)?, response.to_owned())))
 }
 
-fn antigravity_tool(step: &Value, name: &str) -> Result<Option<AgentStreamEvent>> {
+fn antigravity_tool(
+    step: &Value,
+    name: &str,
+    file_tools: CliFileTools,
+) -> Result<Option<AgentStreamEvent>> {
     let bare = name
         .strip_prefix(ANTIGRAVITY_MCP_PREFIX)
         .map_or(name, |rest| rest.trim_start_matches(ANTIGRAVITY_MCP_SEPARATORS));
@@ -631,11 +663,15 @@ fn antigravity_tool(step: &Value, name: &str) -> Result<Option<AgentStreamEvent>
     if info.and_then(|info| info.get("error")).is_some_and(|error| !error.is_null()) {
         return Ok(None);
     }
+    if file_tools == CliFileTools::CheckoutEdits && ANTIGRAVITY_FILE_TOOLS.contains(&name) {
+        return tool_use(ANTIGRAVITY_SOURCE, name).map(Some);
+    }
     Err(stream_rejected(AgentStreamRejection::BuiltInTool))
 }
 
 fn antigravity_record(
     model_id: &ModelField,
+    file_tools: CliFileTools,
     bytes: &[u8],
 ) -> Result<(Vec<AgentStreamEvent>, Option<CliSessionId>)> {
     let value = event_value(bytes)?;
@@ -659,7 +695,7 @@ fn antigravity_record(
                 return Ok((Vec::new(), None));
             }
             let name = field(step, record, AgentStreamField::ToolName)?;
-            Ok((antigravity_tool(step, name)?.into_iter().collect(), None))
+            Ok((antigravity_tool(step, name, file_tools)?.into_iter().collect(), None))
         }
         AgentStreamRecord::AntigravityResult => {
             let result = antigravity_result(&value)?;
@@ -697,6 +733,10 @@ pub fn agent_messages(output: &str) -> String {
 }
 
 pub fn cli_record_retention(bytes: &[u8]) -> Result<CliRecordRetention> {
+    record_retention(CliFileTools::Denied, bytes)
+}
+
+fn record_retention(file_tools: CliFileTools, bytes: &[u8]) -> Result<CliRecordRetention> {
     let value = event_value(bytes)?;
     let unused_model = ModelField::new(CODEX_SOURCE.to_owned())?;
     let kind = record_type(&value)?;
@@ -740,19 +780,27 @@ pub fn cli_record_retention(bytes: &[u8]) -> Result<CliRecordRetention> {
             Ok(CliRecordRetention::Required)
         }
         "antigravity.init" | "antigravity.result" => {
-            antigravity_record(&unused_model, bytes)?;
+            antigravity_record(&unused_model, file_tools, bytes)?;
             Ok(CliRecordRetention::Required)
         }
         "antigravity.step_update" => {
-            antigravity_record(&unused_model, bytes)?;
+            antigravity_record(&unused_model, file_tools, bytes)?;
             Ok(CliRecordRetention::Discardable)
         }
         _ => Err(unknown_event(bytes)),
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CliFileTools {
+    #[default]
+    Denied,
+    CheckoutEdits,
+}
+
 #[derive(Default)]
 pub struct CliRecordSequence {
+    file_tools: CliFileTools,
     started: bool,
     terminal: bool,
     record_count: usize,
@@ -762,6 +810,14 @@ pub struct CliRecordSequence {
 impl CliRecordSequence {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_file_tools(file_tools: CliFileTools) -> Self {
+        Self { file_tools, ..Self::default() }
+    }
+
+    pub fn restart(&mut self) {
+        *self = Self::with_file_tools(self.file_tools);
     }
 
     pub fn push(&mut self, bytes: &[u8]) -> Result<CliRecordRetention> {
@@ -779,7 +835,7 @@ impl CliRecordSequence {
         if record == AgentStreamRecord::Unclassified {
             return Err(unknown_event(bytes));
         }
-        let retention = cli_record_retention(bytes)?;
+        let retention = record_retention(self.file_tools, bytes)?;
         let start = record == AgentStreamRecord::ThreadStarted
             || record == AgentStreamRecord::AntigravityInit
             || (record == AgentStreamRecord::System
@@ -1117,7 +1173,10 @@ impl GuestCommandSpec {
         }
         match self.program {
             CLAUDE_PROGRAM => allow_claude_file_edits(&mut self.arguments)?,
-            CODEX_PROGRAM | ANTIGRAVITY_PROGRAM => {}
+            ANTIGRAVITY_PROGRAM => self
+                .environment
+                .push((ANTIGRAVITY_FILES_KEY.to_owned(), ANTIGRAVITY_FILES_WRITE.to_owned())),
+            CODEX_PROGRAM => {}
             _ => return Err(rejected(AgentToolingRejection::Denied)),
         }
         Ok(self)
@@ -1130,7 +1189,11 @@ impl GuestCommandSpec {
             .any(|pair| pair[0] == CLAUDE_TOOLS_FLAG && pair[1].is_empty());
         match (self.program, isolation) {
             (CLAUDE_PROGRAM, _) if without_tools => return Ok(self),
-            (ANTIGRAVITY_PROGRAM, IsolationClass::MicroVm) => return Ok(self),
+            (ANTIGRAVITY_PROGRAM, IsolationClass::MicroVm)
+                if self.environment.iter().all(|(key, _)| key != ANTIGRAVITY_FILES_KEY) =>
+            {
+                return Ok(self);
+            }
             (CODEX_PROGRAM, IsolationClass::MicroVm) => {}
             _ => return Err(rejected(AgentToolingRejection::Denied)),
         }
@@ -1512,11 +1575,16 @@ impl AgentCliDriver for CodexDriver {
 #[derive(Debug, Clone)]
 pub struct AntigravityDriver {
     model_id: ModelField,
+    file_tools: CliFileTools,
 }
 
 impl AntigravityDriver {
     pub fn new(model_id: ModelField) -> Self {
-        Self { model_id }
+        Self { model_id, file_tools: CliFileTools::Denied }
+    }
+
+    pub fn with_file_tools(self, file_tools: CliFileTools) -> Self {
+        Self { file_tools, ..self }
     }
 
     fn command(
@@ -1570,12 +1638,12 @@ impl AgentCliDriver for AntigravityDriver {
     }
 
     fn parse_event(&self, bytes: &[u8]) -> Result<AgentStreamEvent> {
-        let (mut events, _) = antigravity_record(&self.model_id, bytes)?;
+        let (mut events, _) = antigravity_record(&self.model_id, self.file_tools, bytes)?;
         events.pop().ok_or_else(|| event_count_rejected(bytes))
     }
 
     fn parse_record(&self, bytes: &[u8]) -> Result<(Vec<AgentStreamEvent>, Option<CliSessionId>)> {
-        antigravity_record(&self.model_id, bytes)
+        antigravity_record(&self.model_id, self.file_tools, bytes)
     }
 
     fn resume_session(

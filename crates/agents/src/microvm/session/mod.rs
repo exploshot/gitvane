@@ -37,9 +37,10 @@ use store::{
 use tokio::sync::{Semaphore, mpsc, watch};
 
 use crate::cli_driver::{
-    ANTHROPIC_BASE_URL_KEY, ANTIGRAVITY_MCP_KEY, ANTIGRAVITY_PROGRAM, AgentCliDriver,
-    AgentLaunchRequest, CLAUDE_ENV_KEY, CODEX_ENV_KEY, CODEX_STDIN_ARGUMENT, ClaudeCodeDriver,
-    CodexDriver, GUEST_EGRESS_ACCOUNT_KEY, GUEST_KEY_PLACEHOLDER, GuestStdinMode,
+    ANTHROPIC_BASE_URL_KEY, ANTIGRAVITY_FILES_KEY, ANTIGRAVITY_FILES_WRITE, ANTIGRAVITY_MCP_KEY,
+    ANTIGRAVITY_PROGRAM, AgentCliDriver, AgentLaunchRequest, CLAUDE_ENV_KEY, CODEX_ENV_KEY,
+    CODEX_STDIN_ARGUMENT, ClaudeCodeDriver, CodexDriver, GUEST_EGRESS_ACCOUNT_KEY,
+    GUEST_KEY_PLACEHOLDER, GuestStdinMode,
 };
 use crate::conflict_delivery::{STAGED_CONFLICT_BUNDLE_PATH_ENV, launch_descriptor};
 use crate::guest_mcp::{GuestMcpLaunch, GuestMcpRun, GuestMcpVm, prepare_guest_servers};

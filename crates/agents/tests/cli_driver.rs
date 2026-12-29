@@ -2,8 +2,8 @@ use agents::conflict_delivery::ConflictBundleFile;
 use agents::{
     ANTIGRAVITY_ACCOUNT_MODEL, AgentCliDriver, AgentCliStream, AgentLaunchRequest,
     AgentResumeRequest, AgentRunFuture, AntigravityDriver, CLAUDE_CODE_CLI_VERSION,
-    CODEX_CLI_VERSION, ClaudeCodeDriver, CliRecordRetention, CliRecordSequence, CodexDriver,
-    GuestCommandSpec, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES,
+    CODEX_CLI_VERSION, ClaudeCodeDriver, CliFileTools, CliRecordRetention, CliRecordSequence,
+    CodexDriver, GuestCommandSpec, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES,
     account_refusal_from_cli_output, agent_messages, completed_session_from_cli_output,
     final_agent_reply, reported_usage_from_cli_output, terminal_limit_signal_from_cli_output,
 };
@@ -224,6 +224,24 @@ fn antigravity_built_in_tool_ends_the_run_and_a_denied_one_does_not() -> Result<
             AgentStreamRejection::BuiltInTool
         );
     }
+    let writing = AntigravityDriver::new(model(ANTIGRAVITY_MODEL)?)
+        .with_file_tools(CliFileTools::CheckoutEdits);
+    for name in ["read_file", "view_file", "write_to_file", "multi_replace_file_content"] {
+        let file_tool = step(name, serde_json::Value::Null);
+        assert!(matches!(
+            writing.parse_record(file_tool.as_bytes())?.0.as_slice(),
+            [AgentStreamEvent::ToolUse { .. }]
+        ));
+        assert_eq!(
+            stream_cause(driver.parse_record(file_tool.as_bytes())).0,
+            AgentStreamRejection::BuiltInTool
+        );
+    }
+    let command = step("run_command", serde_json::Value::Null);
+    assert_eq!(
+        stream_cause(writing.parse_record(command.as_bytes())).0,
+        AgentStreamRejection::BuiltInTool
+    );
     assert!(matches!(
         stream_cause(driver.parse_record(br#"{"event":"error"}"#)).0,
         AgentStreamRejection::UnknownEvent { .. }
@@ -763,8 +781,12 @@ fn codex_0_157_plan_stream_replays_to_a_completed_reply() -> Result<()> {
             if session_id.as_str() == CODEX_SESSION
                 && cli_version.as_str() == CODEX_0_157_VERSION));
         assert_eq!(events[1], AgentStreamEvent::Completed { success: true });
-        let session =
-            completed_session_from_cli_output(AccountToolKind::Codex, &model, fixture.as_bytes())?;
+        let session = completed_session_from_cli_output(
+            AccountToolKind::Codex,
+            &model,
+            CliFileTools::Denied,
+            fixture.as_bytes(),
+        )?;
         assert_eq!(session.as_str(), CODEX_SESSION);
         assert_eq!(final_agent_reply(fixture)?, CODEX_0_157_PLAN_REPLY);
         let usage = reported_usage_from_cli_output(AccountToolKind::Codex, fixture.as_bytes())?

@@ -7,7 +7,7 @@ use shared_types::dependency_insights::{
     Ecosystem, MAX_DEPENDENCY_VERSION_BYTES, ReleaseAvailability, ReleaseState,
 };
 use shared_types::license_within_cap;
-use shared_types::package_versions::PackageVersion;
+use shared_types::package_versions::{PackageVersion, maven_coordinates};
 
 use super::{ReleaseRequest, rejected};
 use crate::json_bounds::{Budgets, Violation, check_depth, check_value};
@@ -18,6 +18,8 @@ const FUTURE_RELEASE_TOLERANCE_SECONDS: i64 = 3_600;
 const MAX_RELEASE_RECORDS: usize = 20_000;
 const INVALID_NUGET_METADATA: &str = "invalid NuGet metadata";
 const INVALID_PYPI_METADATA: &str = "invalid PyPI metadata";
+const INVALID_MAVEN_METADATA: &str = "invalid Maven metadata";
+const DATE_VERSION_FLOOR: u64 = 19_000_000;
 const INVALID_GO_METADATA: &str = "invalid Go proxy metadata";
 const POPULATION_MISMATCH: &str = "package identity or release population mismatch";
 const INITIAL_SEMVER_COMPONENT: u64 = 0;
@@ -152,6 +154,36 @@ fn newest_within<'a>(
 
 fn newest(versions: &[Published]) -> Option<&Published> {
     versions.iter().max_by(|left, right| left.version.cmp(&right.version))
+}
+
+fn element<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
+    let (_, rest) = text.split_once(&format!("<{tag}>"))?;
+    rest.split_once(&format!("</{tag}>")).map(|(inner, _)| inner.trim())
+}
+
+fn maven_listed(request: &ReleaseRequest, bytes: &[u8]) -> Result<Vec<Published>> {
+    let ecosystem = Ecosystem::Maven;
+    let mismatch = || invalid(ecosystem, INVALID_MAVEN_METADATA);
+    let text = std::str::from_utf8(bytes).map_err(|_| mismatch())?;
+    let named = element(text, "groupId").zip(element(text, "artifactId"));
+    if named.is_none() || named != maven_coordinates(request.package().as_str()) {
+        return Err(mismatch());
+    }
+    let dated = |version: &PackageVersion| version.major >= DATE_VERSION_FLOOR;
+    let installed_dated = request.installed.as_ref().is_some_and(dated);
+    let listed = element(text, "versions").ok_or_else(mismatch)?;
+    let mut versions = Vec::new();
+    for (index, rest) in listed.split("<version>").skip(1).enumerate() {
+        if index >= MAX_RELEASE_RECORDS {
+            return Err(invalid(ecosystem, POPULATION_MISMATCH));
+        }
+        let (label, _) = rest.split_once("</version>").ok_or_else(mismatch)?;
+        let Some(version) = ecosystem.version(label) else { continue };
+        if version.pre.is_empty() && (installed_dated || !dated(&version)) {
+            versions.push(Published { version, label: label.to_owned(), stamp: None });
+        }
+    }
+    Ok(versions)
 }
 
 pub(super) fn selected_go_versions(request: &ReleaseRequest, list: &[u8]) -> Result<Vec<String>> {
@@ -329,6 +361,7 @@ pub(super) fn parse(
                 }
             }
         }
+        Ecosystem::Maven => versions = maven_listed(request, bytes)?,
         Ecosystem::Go => {
             versions = go_listed(request, bytes)?;
             for page in pages {

@@ -17,7 +17,7 @@ use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::RELEASE_CACHE_MAX_AGE_SECONDS;
 use shared_types::dependency_insights::{
     CONAN_LOCK, GO_WORK_FILE, NUGET_CENTRAL_FILE, PYTHON_PROJECT_FILE, VCPKG_CONFIGURATION,
-    is_sbom_file, known_version, notice_blocks,
+    known_version, notice_blocks,
 };
 use shared_types::{
     AdvisoryFreshness, AdvisoryProvenance, ConstraintKind, DEPENDENCY_ECOSYSTEMS,
@@ -33,8 +33,8 @@ use shared_types::{
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dependency_reads::{
-    fetch_dependency_inventory, fetch_dependency_tree, list_documents, origin_documents,
-    stored_inventory as read_stored_inventory,
+    UNREADABLE_DEPENDENCY_DOCUMENT, fetch_dependency_inventory, fetch_dependency_tree,
+    list_documents, origin_documents, stored_inventory as read_stored_inventory,
 };
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -427,8 +427,8 @@ fn working_documents(
                 ..
             } => {}
             WorkingFileRead::Unavailable { .. } if !searched(&path) => {}
-            WorkingFileRead::Unavailable { .. } if is_sbom_file(&path) => {
-                documents.insert(path, Vec::new());
+            WorkingFileRead::Unavailable { .. } if !notice_blocks(&path) => {
+                documents.insert(path, UNREADABLE_DEPENDENCY_DOCUMENT.to_vec());
             }
             WorkingFileRead::Unavailable { reason: WorkingFileUnavailable::TooLarge, .. } => {
                 return Err(revision::invalid(DOCUMENT_LIMIT));

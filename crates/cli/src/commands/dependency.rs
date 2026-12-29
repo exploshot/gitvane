@@ -57,7 +57,7 @@ fn output<T: Serialize>(
     Output::new(command, &OperationResult { operation, data: value }, text(value)?)
 }
 
-crate::value_enum! { pub enum EcosystemArg => Ecosystem { Npm, CratesIo, #[value(name = "nuget")] NuGet, #[value(name = "pypi")] PyPi, Go, Conan, Vcpkg, Other, } }
+crate::value_enum! { pub enum EcosystemArg => Ecosystem { Npm, CratesIo, #[value(name = "nuget")] NuGet, #[value(name = "pypi")] PyPi, Go, Maven, Conan, Vcpkg, Other, } }
 
 #[derive(Debug, Clone, Args, PartialEq, Eq)]
 pub struct PackageArgs {

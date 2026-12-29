@@ -107,7 +107,7 @@ pub const DEPENDENCY_INVENTORY_EMPTY: &str = "No packages match these filters";
 pub const DEPENDENCY_INVENTORY_EMPTY_DETAIL: &str = "Clear the search or the selected filters.";
 pub const DEPENDENCY_INVENTORY_NONE: &str = "No dependency manifests at this revision";
 pub const DEPENDENCY_INVENTORY_NONE_DETAIL: &str =
-    "Supported are npm, crates.io, NuGet, PyPI, Go, Conan, vcpkg and SBOM files.";
+    "Supported are npm, crates.io, NuGet, PyPI, Go, Maven, Gradle, Conan, vcpkg and SBOM files.";
 pub const DEPENDENCY_UNAVAILABLE_PATH: &str = "The repository path is missing or cannot be opened.";
 pub const DEPENDENCY_UNAVAILABLE_REPOSITORY: &str =
     "Dependencies are unavailable for this repository.";
@@ -265,6 +265,7 @@ pub const DEPENDENCY_TAG_CARGO: &str = "cargo";
 pub const DEPENDENCY_TAG_NUGET: &str = "nuget";
 pub const DEPENDENCY_TAG_PYPI: &str = "pypi";
 pub const DEPENDENCY_TAG_GO: &str = "go";
+pub const DEPENDENCY_TAG_MAVEN: &str = "maven";
 pub const DEPENDENCY_TAG_CONAN: &str = "conan";
 pub const DEPENDENCY_TAG_VCPKG: &str = "vcpkg";
 pub const DEPENDENCY_TAG_OTHER: &str = "other";
@@ -330,7 +331,8 @@ pub fn dependency_package_url(ecosystem: &str, name: &str, version: &str) -> Str
             None => format!("pkg:{name}"),
         };
     }
-    format!("pkg:{ecosystem}/{}@{version}", name.replacen('@', DEPENDENCY_PURL_AT, 1))
+    let path = name.replacen('@', DEPENDENCY_PURL_AT, 1).replacen(':', "/", 1);
+    format!("pkg:{ecosystem}/{path}@{version}")
 }
 
 pub fn dependency_notice_line(notice: &shared_types::DependencyNotice) -> String {

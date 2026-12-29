@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::{
-    CONAN_LOCK, CONAN_MANIFEST, CONAN_RECIPE, GO_MANIFEST, GO_WORK_FILE,
-    MAX_DEPENDENCY_VERSION_BYTES, NUGET_CENTRAL_FILE, PYTHON_PROJECT_FILE, ResolvedVersion,
-    VCPKG_CONFIGURATION, VCPKG_MANIFEST, is_sbom_file, notice_blocks,
+    CONAN_LOCK, CONAN_MANIFEST, CONAN_RECIPE, GO_MANIFEST, GO_WORK_FILE, GRADLE_BUILDS,
+    GRADLE_CATALOG, GRADLE_LOCKS, MAVEN_MANIFEST, MAVEN_SETTINGS, MAX_DEPENDENCY_VERSION_BYTES,
+    NUGET_CENTRAL_FILE, PYTHON_PROJECT_FILE, ResolvedVersion, VCPKG_CONFIGURATION, VCPKG_MANIFEST,
+    is_sbom_file, notice_blocks,
 };
 use shared_types::{
     AdvisoryProvenance, DeclaredConstraint, DependencyIdentity, DependencyInsight,
@@ -17,14 +18,14 @@ use shared_types::{
 use crate::input::check_name_length;
 use crate::inventory::LockGraphs;
 use crate::sbom::MAX_SBOM_DOCUMENTS;
-use crate::{cargo, cpp, go, npm, nuget, python, sbom};
+use crate::{cargo, cpp, go, maven, npm, nuget, python, sbom};
 use registry::{CargoConfig, Configuration, NpmConfig, PrivateSource};
 
 pub use registry::{
     MAX_CONFIG_BYTES, MAX_CONFIG_DEPTH, MAX_CONFIG_ENTRIES, MAX_CONFIG_LINE_BYTES, MAX_CONFIG_NODES,
 };
 
-pub const MANIFEST_NAMES: [&str; 8] = [
+pub const MANIFEST_NAMES: [&str; 14] = [
     "Cargo.toml",
     "package.json",
     PYTHON_PROJECT_FILE,
@@ -33,8 +34,14 @@ pub const MANIFEST_NAMES: [&str; 8] = [
     CONAN_MANIFEST,
     CONAN_RECIPE,
     VCPKG_MANIFEST,
+    MAVEN_MANIFEST,
+    GRADLE_CATALOG,
+    GRADLE_LOCKS[0],
+    GRADLE_LOCKS[1],
+    GRADLE_BUILDS[0],
+    GRADLE_BUILDS[1],
 ];
-pub const RELATED_NAMES: [&str; 22] = [
+pub const RELATED_NAMES: [&str; 23] = [
     "Cargo.lock",
     "package-lock.json",
     "npm-shrinkwrap.json",
@@ -57,11 +64,12 @@ pub const RELATED_NAMES: [&str; 22] = [
     "config",
     "config.toml",
     GO_WORK_FILE,
+    MAVEN_SETTINGS,
 ];
 const MAX_DOCUMENTS_PER_ECOSYSTEM: usize = 64;
 const MAX_PACKAGE_DOCUMENTS: usize = 512;
 pub const MAX_REVISION_DOCUMENTS: usize =
-    4 * MAX_DOCUMENTS_PER_ECOSYSTEM + 3 * MAX_PACKAGE_DOCUMENTS + MAX_SBOM_DOCUMENTS;
+    4 * MAX_DOCUMENTS_PER_ECOSYSTEM + 4 * MAX_PACKAGE_DOCUMENTS + MAX_SBOM_DOCUMENTS;
 pub const MAX_REVISION_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) const MAX_REVISION_DEPTH: usize = 32;
 const NPM_CONFIG: &str = ".npmrc";
@@ -84,7 +92,9 @@ pub fn document_limit(ecosystem: Ecosystem) -> usize {
             MAX_DOCUMENTS_PER_ECOSYSTEM
         }
         Ecosystem::Other => MAX_SBOM_DOCUMENTS,
-        Ecosystem::NuGet | Ecosystem::PyPi | Ecosystem::Go => MAX_PACKAGE_DOCUMENTS,
+        Ecosystem::NuGet | Ecosystem::PyPi | Ecosystem::Go | Ecosystem::Maven => {
+            MAX_PACKAGE_DOCUMENTS
+        }
     }
 }
 
@@ -105,7 +115,11 @@ pub fn is_document_of(ecosystem: Ecosystem, file_name: &str) -> bool {
             Ecosystem::PyPi => {
                 python::CONFIGS.contains(&file_name) || python::LOCKS.contains(&file_name)
             }
-            Ecosystem::Go | Ecosystem::Conan | Ecosystem::Vcpkg | Ecosystem::Other => false,
+            Ecosystem::Go
+            | Ecosystem::Maven
+            | Ecosystem::Conan
+            | Ecosystem::Vcpkg
+            | Ecosystem::Other => false,
         }
 }
 
@@ -263,6 +277,11 @@ pub(crate) fn collect(
     } else {
         go::GoFiles::default()
     };
+    let mut maven = if ecosystems.contains(&Ecosystem::Maven) {
+        maven::MavenFiles::read(documents)
+    } else {
+        maven::MavenFiles::default()
+    };
     for (path, bytes) in documents {
         let analysed = manifest_rows(
             documents,
@@ -271,7 +290,7 @@ pub(crate) fn collect(
             graphs.as_deref_mut(),
             &mut cargo_cache,
             &mut notices,
-            (path, bytes, &mut python, &mut go),
+            (path, bytes, &mut python, &mut go, &mut maven),
         );
         let mut rows = match analysed {
             Ok(Some(rows)) => rows,
@@ -318,11 +337,12 @@ fn manifest_rows(
     mut graphs: Option<&mut LockGraphs>,
     cargo_cache: &mut cargo::CargoDocumentCache,
     notices: &mut Vec<DependencyNotice>,
-    (path, bytes, python, go): (
+    (path, bytes, python, go, maven): (
         &String,
         &Vec<u8>,
         &mut python::PythonFiles<'_>,
         &mut go::GoFiles<'_>,
+        &mut maven::MavenFiles<'_>,
     ),
 ) -> Result<Option<Vec<DependencyInsight>>> {
     let name = path.rsplit('/').next();
@@ -455,16 +475,13 @@ fn manifest_rows(
             Ok(rows)
         };
         unlocked_on_lock_failure(attempt(locked), path, notices, || attempt(None))?
-    } else if let Some(analysed) = cpp::rows(documents, ecosystems, path, notices) {
+    } else if let Some(analysed) = cpp::rows(documents, ecosystems, path, notices)
+        .or_else(|| go.rows(path))
+        .or_else(|| maven.rows(path))
+    {
         let rows = analysed?;
         if let Some(graphs) = graphs {
-            cpp::pin(graphs, &rows)?;
-        }
-        rows
-    } else if let Some(analysed) = go.rows(path) {
-        let (rows, graph) = analysed?;
-        if let Some(graphs) = graphs {
-            graphs.record(&rows, |_| Ok(graph))?;
+            graphs.pin(&rows);
         }
         rows
     } else {

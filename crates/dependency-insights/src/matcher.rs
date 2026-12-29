@@ -225,11 +225,14 @@ fn record_affects(
             | Ecosystem::NuGet
             | Ecosystem::PyPi
             | Ecosystem::Go
+            | Ecosystem::Maven
             | Ecosystem::Conan
             | Ecosystem::Vcpkg
             | Ecosystem::Other => exact.as_str(),
         };
-        if ecosystem == Ecosystem::PyPi && ecosystem.version(canonical).is_none() {
+        if matches!(ecosystem, Ecosystem::PyPi | Ecosystem::Maven)
+            && ecosystem.version(canonical).is_none()
+        {
             continue;
         }
         affected |= parse_version(ecosystem, canonical, AdvisoryRangeKind::Ecosystem)?

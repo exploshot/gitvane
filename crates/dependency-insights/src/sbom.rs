@@ -13,7 +13,7 @@ const PURL_SCHEME: &str = "pkg:";
 const SECTION: &str = "sbom";
 const REPOSITORY_QUALIFIER: &str = "repository_url";
 const PORT_QUALIFIER: &str = "port_version";
-const PUBLIC_REPOSITORIES: [(Ecosystem, &str); 11] = [
+const PUBLIC_REPOSITORIES: [(Ecosystem, &str); 18] = [
     (Ecosystem::Npm, "registry.npmjs.org"),
     (Ecosystem::CratesIo, "crates.io"),
     (Ecosystem::CratesIo, "index.crates.io"),
@@ -23,6 +23,13 @@ const PUBLIC_REPOSITORIES: [(Ecosystem, &str); 11] = [
     (Ecosystem::PyPi, "pypi.org"),
     (Ecosystem::PyPi, "pypi.org/simple"),
     (Ecosystem::Go, "proxy.golang.org"),
+    (Ecosystem::Maven, "repo.maven.apache.org/maven2"),
+    (Ecosystem::Maven, "repo1.maven.org/maven2"),
+    (Ecosystem::Maven, "repo.maven.org/maven2"),
+    (Ecosystem::Maven, "central.maven.org/maven2"),
+    (Ecosystem::Maven, "maven.google.com"),
+    (Ecosystem::Maven, "dl.google.com/android/maven2"),
+    (Ecosystem::Maven, "dl.google.com/dl/android/maven2"),
     (Ecosystem::Conan, "center.conan.io"),
     (Ecosystem::Vcpkg, "github.com/microsoft/vcpkg"),
 ];
@@ -87,6 +94,7 @@ fn purl(raw: &str) -> Option<Purl> {
     let (ecosystem, name) = match kind.to_ascii_lowercase().as_str() {
         "npm" => (Ecosystem::Npm, joined),
         "golang" => (Ecosystem::Go, joined),
+        "maven" => (Ecosystem::Maven, joined.replacen('/', ":", 1)),
         "cargo" => (Ecosystem::CratesIo, name),
         "nuget" => (Ecosystem::NuGet, name),
         "pypi" => (Ecosystem::PyPi, name),

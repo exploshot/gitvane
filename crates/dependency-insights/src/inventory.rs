@@ -40,6 +40,16 @@ pub(crate) struct LockGraphs {
 }
 
 impl LockGraphs {
+    pub(crate) fn pin(&mut self, rows: &[DependencyInsight]) {
+        for row in rows {
+            if let Some(resolved) = &row.resolved {
+                let graph = self.graphs.entry(resolved.lockfile_path.clone()).or_default();
+                let identity = &row.identity;
+                add_pinned(graph, &identity.name, &resolved.version, identity.source);
+            }
+        }
+    }
+
     pub(crate) fn record(
         &mut self,
         rows: &[DependencyInsight],
@@ -161,8 +171,9 @@ pub fn inventory_with_direct(
 
 fn listed_node(row: &DependencyInsight) -> Option<DependencyNode> {
     let identity = &row.identity;
-    let unversioned_listed =
-        !identity.ecosystem.has_public_data() || is_sbom_file(&identity.manifest_path);
+    let unversioned_listed = !identity.ecosystem.has_public_data()
+        || identity.ecosystem == Ecosystem::Maven
+        || is_sbom_file(&identity.manifest_path);
     let (version, lockfile) = match &row.resolved {
         Some(resolved) => (resolved.version.as_str(), Some(resolved.lockfile_path.clone())),
         None if unversioned_listed => (UNKNOWN_DEPENDENCY_VERSION, None),

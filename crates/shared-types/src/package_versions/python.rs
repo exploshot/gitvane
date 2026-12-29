@@ -177,7 +177,7 @@ fn built(key: PythonKey) -> Option<PackageVersion> {
     let prerelease = key.public.phase != Phase::Final || key.public.dev != NO_DEV;
     let pre = if prerelease { Prerelease::new(SEMVER_PRE_LABEL).ok()? } else { Prerelease::EMPTY };
     let release = Version { major, minor, patch, pre, build: BuildMetadata::EMPTY };
-    Some(PackageVersion { release, revision: 0, python: Some(Box::new(key)) })
+    Some(PackageVersion { release, revision: 0, python: Some(Box::new(key)), maven: None })
 }
 
 pub fn python_version(raw: &str) -> Option<PackageVersion> {

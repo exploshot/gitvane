@@ -266,6 +266,7 @@ pub fn ecosystem_label(ecosystem: Ecosystem) -> &'static str {
         Ecosystem::NuGet => "NuGet",
         Ecosystem::PyPi => "PyPI",
         Ecosystem::Go => "Go",
+        Ecosystem::Maven => "Maven and Gradle",
         Ecosystem::Conan => "Conan",
         Ecosystem::Vcpkg => "vcpkg",
         Ecosystem::Other => "Other (from SBOM files)",

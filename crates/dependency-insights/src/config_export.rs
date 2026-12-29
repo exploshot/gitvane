@@ -220,6 +220,7 @@ fn ecosystem_key(ecosystem: Ecosystem) -> &'static str {
         Ecosystem::NuGet => "nuget",
         Ecosystem::PyPi => "pypi",
         Ecosystem::Go => "go",
+        Ecosystem::Maven => "maven",
         Ecosystem::Conan => "conan",
         Ecosystem::Vcpkg => "vcpkg",
         Ecosystem::Other => "other",

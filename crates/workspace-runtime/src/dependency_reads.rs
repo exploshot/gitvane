@@ -19,7 +19,7 @@ use git_engine::{
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_actions::MAX_USAGES;
 use shared_types::dependency_insights::{
-    RELEASE_CACHE_MAX_AGE_SECONDS, is_project_sbom, is_sbom_file,
+    RELEASE_CACHE_MAX_AGE_SECONDS, is_project_sbom, is_sbom_file, notice_blocks,
 };
 use shared_types::{
     BumpTarget, DEPENDENCY_ECOSYSTEMS, DependencyBumpPlan, DependencyIdentity, DependencyInsight,
@@ -42,8 +42,9 @@ const USAGE_LINE_INVALID: &str = "usage line number does not fit";
 const LIMIT_INVALID: &str = "dependency read limit does not fit in u64";
 const BUMP_PLAN_DIVERGES: &str = "the plan differs from the one derived from the current manifest";
 const LOCKFILE_NAME_COUNT: usize = 8;
-const GO_SOURCES: [PackageSource; 3] =
+const UNCOMPARED_SOURCES: [PackageSource; 3] =
     [PackageSource::Registry, PackageSource::PrivateRegistry, PackageSource::Path];
+pub const UNREADABLE_DEPENDENCY_DOCUMENT: [u8; 1] = [0xff];
 const CLOCK_BEFORE_EPOCH: &str = "system clock is before the unix epoch";
 const ORIGIN_TIMESTAMP_INVALID: &str = "dependency origin commit time is negative";
 const DEPENDENCY_INDEX_CAPACITY: usize = 4;
@@ -789,6 +790,7 @@ pub fn list_documents(
         Ecosystem::NuGet
         | Ecosystem::PyPi
         | Ecosystem::Go
+        | Ecosystem::Maven
         | Ecosystem::Conan
         | Ecosystem::Vcpkg => DependencyReadLimit::PackageListing,
         Ecosystem::Other => DependencyReadLimit::SbomListing,
@@ -862,7 +864,9 @@ fn read_documents(
         let bytes = match reader.read_blob_bytes(&path) {
             Ok(Some(bytes)) => bytes,
             Ok(None) => continue,
-            Err(Error::Validation { .. }) if sbom => Vec::new(),
+            Err(Error::Validation { .. }) if !notice_blocks(&path) => {
+                UNREADABLE_DEPENDENCY_DOCUMENT.to_vec()
+            }
             Err(Error::Validation { .. }) => {
                 truncated = true;
                 continue;
@@ -888,8 +892,11 @@ pub fn origin_documents(manifest: &str) -> Vec<String> {
     }
     let mut paths = ancestor_paths(manifest, MANIFEST_NAMES.iter().chain(RELATED_NAMES.iter()));
     let file_name = manifest.rsplit(PATH_SEPARATOR).next();
-    let own_name =
-        |name: &str| Ecosystem::NuGet.is_manifest(name) || Ecosystem::PyPi.is_manifest(name);
+    let own_name = |name: &str| {
+        Ecosystem::NuGet.is_manifest(name)
+            || Ecosystem::PyPi.is_manifest(name)
+            || Ecosystem::Maven.owns_file(name)
+    };
     if file_name.is_some_and(own_name) && !paths.iter().any(|path| *path == manifest) {
         paths.push(manifest.to_owned());
     }
@@ -980,8 +987,8 @@ fn parsed(kind: Kind, documents: Documents, sha: &str, ecosystem: Ecosystem) -> 
 
 fn seen(sighting: &Sighting, identity: &DependencyIdentity) -> Option<bool> {
     let (identities, conclusive) = sighting.as_deref()?;
-    let found = if identity.ecosystem == Ecosystem::Go {
-        GO_SOURCES
+    let found = if matches!(identity.ecosystem, Ecosystem::Go | Ecosystem::Maven) {
+        UNCOMPARED_SOURCES
             .into_iter()
             .any(|source| identities.contains(&DependencyIdentity { source, ..identity.clone() }))
     } else {

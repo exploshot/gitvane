@@ -570,7 +570,7 @@ fn parse_range_version(
         | Ecosystem::Conan
         | Ecosystem::Vcpkg
         | Ecosystem::Other => version.to_string(),
-        Ecosystem::NuGet | Ecosystem::PyPi => raw.to_owned(),
+        Ecosystem::NuGet | Ecosystem::PyPi | Ecosystem::Maven => raw.to_owned(),
     };
     Ok((version, stored))
 }

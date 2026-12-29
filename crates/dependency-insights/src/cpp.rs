@@ -4,7 +4,6 @@ use serde_json::Value;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::*;
 
-use crate::inventory::{LockGraph, LockGraphs, add_pinned};
 use crate::revision::{
     ancestors, check_declaration, declared_row, directory, invalid_at, join, resolved_row, text,
     unlocked_on_lock_failure,
@@ -342,16 +341,4 @@ pub(crate) fn rows(
     Some(unlocked_on_lock_failure(conan(documents, path, lock), path, notices, || {
         conan(documents, path, None)
     }))
-}
-
-pub(crate) fn pin(graphs: &mut LockGraphs, rows: &[DependencyInsight]) -> Result<()> {
-    graphs.record(rows, |_| {
-        let mut graph = LockGraph::new();
-        for row in rows {
-            if let Some(resolved) = &row.resolved {
-                add_pinned(&mut graph, &row.identity.name, &resolved.version, row.identity.source);
-            }
-        }
-        Ok(graph)
-    })
 }

@@ -122,6 +122,7 @@ impl DependencyCooldown {
             Ecosystem::NuGet
             | Ecosystem::PyPi
             | Ecosystem::Go
+            | Ecosystem::Maven
             | Ecosystem::Conan
             | Ecosystem::Vcpkg
             | Ecosystem::Other => None,

@@ -6,8 +6,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use flate2::read::GzDecoder;
 use reqwest::header::{ACCEPT, CONTENT_ENCODING, HeaderMap, HeaderValue, RETRY_AFTER, USER_AGENT};
 use reqwest::{StatusCode, Url};
-use shared_errors::{DependencyInsightsRejection, Result};
+use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::{DependencyIdentity, Ecosystem};
+use shared_types::package_versions::maven_coordinates;
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
@@ -20,6 +21,7 @@ const NUGET_ORIGIN: &str = "https://api.nuget.org";
 const NUGET_REGISTRATION: &str = "/v3/registration5-gz-semver2";
 const PYPI_ORIGIN: &str = "https://pypi.org";
 const GO_PROXY_ORIGIN: &str = "https://proxy.golang.org";
+const MAVEN_ORIGIN: &str = "https://repo.maven.apache.org";
 const GO_ESCAPE: char = '!';
 const GZIP_ENCODING: &str = "gzip";
 const MAX_REGISTRATION_PAGES: usize = 64;
@@ -33,6 +35,7 @@ const CONNECT_TIMEOUT_SECONDS: u64 = 10;
 const MAX_RETRY_DELAY_SECONDS: u64 = 86_400;
 const FALLBACK_RETRY_DELAY_SECONDS: u64 = 60;
 const TEXT_ACCEPT: &str = "text/plain";
+const XML_ACCEPT: &str = "text/xml";
 const NPM_ACCEPT: &str = "application/vnd.npm.install-v1+json";
 const JSON_ACCEPT: &str = "application/json";
 static NEXT_CRATES_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
@@ -40,6 +43,7 @@ static NEXT_NPM_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
 static NEXT_NUGET_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
 static NEXT_PYPI_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
 static NEXT_GO_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
+static NEXT_MAVEN_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
 
 pub type ReleaseHttpFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
 
@@ -122,6 +126,7 @@ impl<H: ReleaseHttp> RegistryReleaseTransport<H> {
                 Ecosystem::Npm if request.include_release_times => JSON_ACCEPT,
                 Ecosystem::Npm => NPM_ACCEPT,
                 Ecosystem::NuGet | Ecosystem::PyPi => JSON_ACCEPT,
+                Ecosystem::Maven => XML_ACCEPT,
             }),
         );
         let bytes = self.document(ecosystem, url, headers.clone()).await?;
@@ -140,6 +145,7 @@ impl<H: ReleaseHttp> RegistryReleaseTransport<H> {
             Ecosystem::Npm
             | Ecosystem::CratesIo
             | Ecosystem::PyPi
+            | Ecosystem::Maven
             | Ecosystem::Conan
             | Ecosystem::Vcpkg
             | Ecosystem::Other => Vec::new(),
@@ -231,7 +237,17 @@ impl<H: ReleaseHttp> ReleaseTransport for RegistryReleaseTransport<H> {
                     release.release_days.clear();
                     return Ok(release);
                 }
-                result
+                match result {
+                    Err(Error::DependencyInsights {
+                        reason:
+                            DependencyInsightsRejection::ReleaseHttpStatusRejected { status, .. },
+                    }) if ecosystem == Ecosystem::Maven
+                        && status == StatusCode::NOT_FOUND.as_u16() =>
+                    {
+                        Ok(shared_types::ReleaseAvailability::default())
+                    }
+                    other => other,
+                }
             })
             .await
             .map_err(|_| failed(ecosystem, "release request deadline exceeded"))?
@@ -295,6 +311,7 @@ impl ReleaseHttp for ReqwestReleaseHttp {
             Ecosystem::NuGet => &NEXT_NUGET_REQUEST,
             Ecosystem::PyPi => &NEXT_PYPI_REQUEST,
             Ecosystem::Go => &NEXT_GO_REQUEST,
+            Ecosystem::Maven => &NEXT_MAVEN_REQUEST,
         }
     }
 
@@ -369,6 +386,7 @@ fn registry_url(request: &ReleaseRequest, path: &str) -> Result<Url> {
     Ok(url)
 }
 
+const NO_PACKAGE_PATH: &str = "package name has no repository path";
 const NO_RELEASE_SOURCE: &str = "this package system has no public release source";
 
 fn request_url(request: &ReleaseRequest) -> Result<Url> {
@@ -381,6 +399,11 @@ fn request_url(request: &ReleaseRequest) -> Result<Url> {
         }
         Ecosystem::PyPi => format!("/pypi/{}/json", Ecosystem::PyPi.package_key(package)),
         Ecosystem::Go => format!("/{}/@v/list", go_escaped(package)),
+        Ecosystem::Maven => {
+            let (group, artifact) = maven_coordinates(package)
+                .ok_or_else(|| failed(Ecosystem::Maven, NO_PACKAGE_PATH))?;
+            format!("/maven2/{}/{artifact}/maven-metadata.xml", group.replace('.', "/"))
+        }
         ecosystem @ (Ecosystem::Conan | Ecosystem::Vcpkg | Ecosystem::Other) => {
             return Err(failed(ecosystem, NO_RELEASE_SOURCE));
         }
@@ -403,6 +426,7 @@ fn origin(ecosystem: Ecosystem) -> &'static str {
         Ecosystem::NuGet => NUGET_ORIGIN,
         Ecosystem::PyPi => PYPI_ORIGIN,
         Ecosystem::Go => GO_PROXY_ORIGIN,
+        Ecosystem::Maven => MAVEN_ORIGIN,
         Ecosystem::Conan | Ecosystem::Vcpkg | Ecosystem::Other => "",
     }
 }
@@ -461,7 +485,7 @@ pub fn release_retry_delay_seconds(headers: &HeaderMap) -> (Option<u64>, u64) {
     }
 }
 
-fn failed(ecosystem: Ecosystem, detail: &str) -> shared_errors::Error {
+fn failed(ecosystem: Ecosystem, detail: &str) -> Error {
     rejected(DependencyInsightsRejection::ReleaseRequestFailed {
         ecosystem: ecosystem.name().to_owned(),
         detail: detail.to_owned(),

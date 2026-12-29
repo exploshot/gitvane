@@ -3,7 +3,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use shared_errors::{Error, Result};
 use shared_types::dependency_insights::*;
 
-use crate::inventory::{LockGraph, add_pinned};
 use crate::python::include_target;
 use crate::revision::{check_declaration, declared_row, directory, invalid_at, resolved_row, text};
 
@@ -216,10 +215,7 @@ impl<'a> GoFiles<'a> {
         }
     }
 
-    pub(crate) fn rows(
-        &mut self,
-        path: &str,
-    ) -> Option<Result<(Vec<DependencyInsight>, LockGraph)>> {
+    pub(crate) fn rows(&mut self, path: &str) -> Option<Result<Vec<DependencyInsight>>> {
         if let Some(error) = self.failed.remove(path) {
             return Some(Err(error));
         }
@@ -235,7 +231,6 @@ impl<'a> GoFiles<'a> {
             .chain([file])
             .map(replacements)
             .collect();
-        let mut graph = LockGraph::new();
         let rows = file
             .requirements
             .iter()
@@ -276,10 +271,9 @@ impl<'a> GoFiles<'a> {
                 if source == PackageSource::Path {
                     return row;
                 }
-                add_pinned(&mut graph, name, version, source);
                 resolved_row(row, version, path)
             })
             .collect();
-        Some(Ok((rows, graph)))
+        Some(Ok(rows))
     }
 }

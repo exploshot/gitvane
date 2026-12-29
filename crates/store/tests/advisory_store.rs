@@ -218,9 +218,18 @@ fn corpus_status_is_coherent_and_missing_ecosystems_never_report_fresh() {
             &[],
         )
         .expect("go");
+    store
+        .replace_ecosystem(
+            Ecosystem::Maven,
+            &revision(SECOND_DIGEST_BYTE),
+            FETCHED_AT + 1,
+            corpus(1, false),
+            &[],
+        )
+        .expect("maven");
     let complete = store.status(FETCHED_AT + 1).expect("complete snapshot");
     assert!(complete.counts_by_ecosystem.len() >= 2);
-    assert_eq!(complete.record_count, 8);
+    assert_eq!(complete.record_count, 9);
     assert_eq!(
         complete.counts_by_ecosystem.iter().map(|row| row.count).sum::<u64>(),
         complete.record_count

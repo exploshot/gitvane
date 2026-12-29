@@ -302,6 +302,7 @@ pub fn ecosystem_tag(ecosystem: Ecosystem) -> &'static str {
         Ecosystem::NuGet => copy::DEPENDENCY_TAG_NUGET,
         Ecosystem::PyPi => copy::DEPENDENCY_TAG_PYPI,
         Ecosystem::Go => copy::DEPENDENCY_TAG_GO,
+        Ecosystem::Maven => copy::DEPENDENCY_TAG_MAVEN,
         Ecosystem::Conan => copy::DEPENDENCY_TAG_CONAN,
         Ecosystem::Vcpkg => copy::DEPENDENCY_TAG_VCPKG,
         Ecosystem::Other => copy::DEPENDENCY_TAG_OTHER,
@@ -312,7 +313,7 @@ pub fn ecosystem_tone(ecosystem: Ecosystem) -> BadgeTone {
     match ecosystem {
         Ecosystem::Npm => BadgeTone::Teal,
         Ecosystem::CratesIo => BadgeTone::Warning,
-        Ecosystem::NuGet => BadgeTone::Info,
+        Ecosystem::NuGet | Ecosystem::Maven => BadgeTone::Info,
         Ecosystem::PyPi => BadgeTone::Accent,
         Ecosystem::Go => BadgeTone::Pink,
         Ecosystem::Conan | Ecosystem::Vcpkg => BadgeTone::Success,

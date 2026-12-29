@@ -1,3 +1,4 @@
+mod maven;
 mod python;
 
 use std::cmp::Ordering;
@@ -5,6 +6,8 @@ use std::ops::Deref;
 
 use semver::{BuildMetadata, Prerelease, Version};
 
+use maven::MavenKey;
+pub use maven::{MavenRange, maven_coordinates, maven_exact, maven_version};
 use python::{PublicKey, PythonKey};
 pub use python::{PythonSpecifiers, python_version};
 
@@ -18,6 +21,7 @@ pub struct PackageVersion {
     release: Version,
     revision: u64,
     python: Option<Box<PythonKey>>,
+    maven: Option<Box<MavenKey>>,
 }
 
 impl PackageVersion {
@@ -30,8 +34,9 @@ impl PackageVersion {
             let release = &version.release;
             (release.major, release.minor, release.patch, version.revision)
         };
-        self.public_key()
-            .cmp(&other.public_key())
+        self.maven
+            .cmp(&other.maven)
+            .then_with(|| self.public_key().cmp(&other.public_key()))
             .then_with(|| numbers(self).cmp(&numbers(other)))
             .then_with(|| self.release.pre.cmp(&other.release.pre))
     }
@@ -61,7 +66,7 @@ impl Deref for PackageVersion {
 
 impl From<Version> for PackageVersion {
     fn from(release: Version) -> Self {
-        Self { release, revision: 0, python: None }
+        Self { release, revision: 0, python: None, maven: None }
     }
 }
 
@@ -88,7 +93,7 @@ fn encoded(raw: &str, minimum_parts: usize) -> Option<PackageVersion> {
     let [major, minor, patch, revision] = parts;
     let pre = Prerelease::new(label).ok()?;
     let release = Version { major, minor, patch, pre, build: BuildMetadata::EMPTY };
-    Some(PackageVersion { release, revision, python: None })
+    Some(PackageVersion { release, revision, python: None, maven: None })
 }
 
 pub fn release_version(raw: &str) -> Option<PackageVersion> {
@@ -123,12 +128,35 @@ pub struct NugetRange {
     ceiling: Option<Bound>,
 }
 
-fn bound(raw: &str, inclusive: bool) -> Option<Bound> {
-    Some(Bound { version: nuget_version(raw)?, inclusive })
+type Parser = fn(&str) -> Option<PackageVersion>;
+
+fn bound(raw: &str, inclusive: bool, parse: Parser) -> Option<Bound> {
+    Some(Bound { version: parse(raw)?, inclusive })
 }
 
-fn optional_bound(raw: &str, inclusive: bool) -> Option<Option<Bound>> {
-    if raw.is_empty() { Some(None) } else { bound(raw, inclusive).map(Some) }
+fn optional_bound(raw: &str, inclusive: bool, parse: Parser) -> Option<Option<Bound>> {
+    if raw.is_empty() { Some(None) } else { bound(raw, inclusive, parse).map(Some) }
+}
+
+fn bracketed(raw: &str, parse: Parser) -> Option<NugetRange> {
+    let open = raw.chars().next().filter(|first| matches!(first, '[' | '('))?;
+    let close = raw.chars().last().filter(|last| matches!(last, ']' | ')'))?;
+    let inner = raw.get(1..raw.len() - 1)?;
+    let (low, high) = (open == '[', close == ']');
+    match inner.split_once(',') {
+        Some((floor, ceiling)) => {
+            let range = NugetRange {
+                floor: optional_bound(floor.trim(), low, parse)?,
+                ceiling: optional_bound(ceiling.trim(), high, parse)?,
+            };
+            (range != NugetRange::default()).then_some(range)
+        }
+        None if low && high => {
+            let exact = bound(inner.trim(), true, parse)?;
+            Some(NugetRange { floor: Some(exact.clone()), ceiling: Some(exact) })
+        }
+        None => None,
+    }
 }
 
 fn floating(raw: &str) -> Option<NugetRange> {
@@ -138,11 +166,11 @@ fn floating(raw: &str) -> Option<NugetRange> {
     let prefix = raw.strip_suffix(".*")?;
     let mut parts =
         prefix.split('.').map(|part| part.parse::<u32>().ok()).collect::<Option<Vec<_>>>()?;
-    let floor = bound(prefix, true)?;
+    let floor = bound(prefix, true, nuget_version)?;
     let last = parts.last_mut()?;
     *last = last.checked_add(1)?;
     let next = parts.iter().map(u32::to_string).collect::<Vec<_>>().join(".");
-    Some(NugetRange { floor: Some(floor), ceiling: bound(&next, false) })
+    Some(NugetRange { floor: Some(floor), ceiling: bound(&next, false, nuget_version) })
 }
 
 impl NugetRange {
@@ -151,30 +179,13 @@ impl NugetRange {
         if raw.contains(PROPERTY_MARKER) {
             return None;
         }
-        let Some(open) = raw.chars().next().filter(|first| matches!(first, '[' | '(')) else {
-            return if raw.contains(FLOATING_MARKER) {
-                floating(raw)
-            } else {
-                Some(Self { floor: Some(bound(raw, true)?), ceiling: None })
-            };
-        };
-        let close = raw.chars().last().filter(|last| matches!(last, ']' | ')'))?;
-        let inner = raw.get(1..raw.len() - 1)?;
-        let (low, high) = (open == '[', close == ']');
-        match inner.split_once(',') {
-            Some((floor, ceiling)) => {
-                let range = Self {
-                    floor: optional_bound(floor.trim(), low)?,
-                    ceiling: optional_bound(ceiling.trim(), high)?,
-                };
-                (range != Self::default()).then_some(range)
-            }
-            None if low && high => {
-                let exact = bound(inner.trim(), true)?;
-                Some(Self { floor: Some(exact.clone()), ceiling: Some(exact) })
-            }
-            None => None,
+        if raw.starts_with(['[', '(']) {
+            return bracketed(raw, nuget_version);
         }
+        if raw.contains(FLOATING_MARKER) {
+            return floating(raw);
+        }
+        Some(Self { floor: Some(bound(raw, true, nuget_version)?), ceiling: None })
     }
 
     pub fn is_exact(&self) -> bool {

@@ -43,6 +43,7 @@ impl ReleaseHttp for RateLimitedHttp {
             | Ecosystem::NuGet
             | Ecosystem::PyPi
             | Ecosystem::Go
+            | Ecosystem::Maven
             | Ecosystem::Conan
             | Ecosystem::Vcpkg
             | Ecosystem::Other => &self.npm_schedule,

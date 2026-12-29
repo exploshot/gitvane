@@ -19,7 +19,9 @@ use shared_types::dependency_insights::{
     DependencyIdentity, DependencyInsightSettings, Ecosystem, MAX_DEPENDENCY_NAME_BYTES,
     MAX_DEPENDENCY_VERSION_BYTES, ReleaseAvailability, ReleaseState, TransmittablePackageName,
 };
-use shared_types::package_versions::{NugetRange, PackageVersion, PythonSpecifiers};
+use shared_types::package_versions::{
+    MavenRange, NugetRange, PackageVersion, PythonSpecifiers, maven_coordinates,
+};
 
 pub struct ReleaseRequest {
     ecosystem: Ecosystem,
@@ -148,6 +150,7 @@ fn validate_package_name(ecosystem: Ecosystem, name: &str) -> Result<()> {
                         })
                 })
         }
+        Ecosystem::Maven => maven_coordinates(name).is_some(),
         Ecosystem::PyPi => {
             name.starts_with(|first: char| first.is_ascii_alphanumeric())
                 && name
@@ -197,6 +200,7 @@ enum ReleaseConstraint {
     NuGet(Option<NugetRange>),
     PyPi(Option<PythonSpecifiers>),
     Go(Option<PackageVersion>),
+    Maven(Option<MavenRange>),
 }
 
 impl ReleaseConstraint {
@@ -204,7 +208,7 @@ impl ReleaseConstraint {
         if value.len() > MAX_DEPENDENCY_VERSION_BYTES {
             return Err(payload::invalid(ecosystem, INVALID_RELEASE_CONSTRAINT));
         }
-        let open_ended = matches!(ecosystem, Ecosystem::NuGet | Ecosystem::PyPi);
+        let open_ended = matches!(ecosystem, Ecosystem::NuGet | Ecosystem::PyPi | Ecosystem::Maven);
         if value.trim().is_empty() && !open_ended {
             return Ok(Self::Unsupported(ecosystem));
         }
@@ -218,6 +222,7 @@ impl ReleaseConstraint {
             Ecosystem::NuGet => Ok(Self::NuGet(NugetRange::parse(value))),
             Ecosystem::PyPi => Ok(Self::PyPi(PythonSpecifiers::parse(value))),
             Ecosystem::Go => Ok(Self::Go(ecosystem.version(value))),
+            Ecosystem::Maven => Ok(Self::Maven(MavenRange::parse(value))),
             Ecosystem::Conan | Ecosystem::Vcpkg | Ecosystem::Other => {
                 Ok(Self::Unsupported(ecosystem))
             }
@@ -234,6 +239,7 @@ impl ReleaseConstraint {
             Self::PyPi(specifiers) => {
                 Ok(specifiers.as_ref().is_some_and(|specifiers| specifiers.matches(version)))
             }
+            Self::Maven(range) => Ok(range.as_ref().is_some_and(|range| range.matches(version))),
             Self::Go(minimum) => Ok(minimum.as_ref().is_some_and(|minimum| {
                 version.major == minimum.major && version.cmp_precedence(minimum).is_ge()
             })),

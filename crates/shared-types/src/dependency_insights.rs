@@ -1,12 +1,12 @@
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 
 use crate::package_versions::{
-    PackageVersion, go_version, nuget_version, plain_version, python_version,
+    PackageVersion, go_version, maven_version, nuget_version, plain_version, python_version,
 };
 
 pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 5;
 pub const DEPENDENCY_RESOLVER_VERSION: u32 = 6;
-pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 8;
+pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 9;
 pub const DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES: u64 = 1_073_741_824;
 pub const MIN_ADVISORY_CORPUS_BYTES: u64 = 67_108_864;
 pub const MAX_ADVISORY_CORPUS_BYTES: u64 = 8_589_934_592;
@@ -50,6 +50,7 @@ pub enum Ecosystem {
     #[serde(rename = "pypi")]
     PyPi,
     Go,
+    Maven,
     Conan,
     Vcpkg,
     Other,
@@ -62,6 +63,12 @@ pub const PYTHON_REQUIREMENTS_PREFIX: &str = "requirements";
 pub const PYTHON_REQUIREMENTS_SUFFIX: &str = ".txt";
 pub const GO_MANIFEST: &str = "go.mod";
 pub const GO_WORK_FILE: &str = "go.work";
+pub const MAVEN_MANIFEST: &str = "pom.xml";
+pub const MAVEN_SETTINGS: &str = "settings.xml";
+pub const GRADLE_CATALOG: &str = "libs.versions.toml";
+pub const GRADLE_LOCKS: [&str; 2] = ["gradle.lockfile", "buildscript-gradle.lockfile"];
+pub const GRADLE_BUILDS: [&str; 2] = ["build.gradle", "build.gradle.kts"];
+pub const GRADLE_SCRIPT_SUFFIXES: [&str; 2] = [".gradle", ".gradle.kts"];
 pub const CONAN_MANIFEST: &str = "conanfile.txt";
 pub const CONAN_RECIPE: &str = "conanfile.py";
 pub const CONAN_LOCK: &str = "conan.lock";
@@ -78,6 +85,7 @@ pub const DEPENDENCY_ECOSYSTEMS: [Ecosystem; DEPENDENCY_ECOSYSTEM_COUNT] = [
     Ecosystem::NuGet,
     Ecosystem::PyPi,
     Ecosystem::Go,
+    Ecosystem::Maven,
     Ecosystem::Conan,
     Ecosystem::Vcpkg,
     Ecosystem::Other,
@@ -102,7 +110,11 @@ pub fn is_sbom_file(path: &str) -> bool {
 }
 
 pub fn notice_blocks(manifest: &str) -> bool {
-    !is_sbom_file(manifest) && manifest.rsplit('/').next() != Some(CONAN_RECIPE)
+    !is_sbom_file(manifest)
+        && manifest
+            .rsplit('/')
+            .next()
+            .is_none_or(|name| name != CONAN_RECIPE && !Ecosystem::Maven.owns_file(name))
 }
 
 impl Ecosystem {
@@ -113,6 +125,7 @@ impl Ecosystem {
             Self::NuGet => "nuget",
             Self::PyPi => "pypi",
             Self::Go => "go",
+            Self::Maven => "maven",
             Self::Conan => "conan",
             Self::Vcpkg => "vcpkg",
             Self::Other => "other",
@@ -126,6 +139,7 @@ impl Ecosystem {
             Self::NuGet => "NuGet",
             Self::PyPi => "PyPI",
             Self::Go => "Go",
+            Self::Maven => "Maven",
             Self::Conan => "ConanCenter",
             Self::Vcpkg => "vcpkg",
             Self::Other => "Other",
@@ -143,6 +157,12 @@ impl Ecosystem {
                         && file_name.ends_with(PYTHON_REQUIREMENTS_SUFFIX))
             }
             Self::Go => file_name == GO_MANIFEST,
+            Self::Maven => {
+                file_name == MAVEN_MANIFEST
+                    || file_name == GRADLE_CATALOG
+                    || GRADLE_LOCKS.contains(&file_name)
+                    || GRADLE_BUILDS.contains(&file_name)
+            }
             Self::Conan => file_name == CONAN_MANIFEST || file_name == CONAN_RECIPE,
             Self::Vcpkg => file_name == VCPKG_MANIFEST,
             Self::Other => is_sbom_file(file_name),
@@ -153,13 +173,16 @@ impl Ecosystem {
         self.is_manifest(file_name)
             || (self == Self::NuGet && file_name == NUGET_CENTRAL_FILE)
             || (self == Self::Go && file_name == GO_WORK_FILE)
+            || (self == Self::Maven
+                && (file_name == MAVEN_SETTINGS
+                    || GRADLE_SCRIPT_SUFFIXES.iter().any(|suffix| file_name.ends_with(suffix))))
             || (self == Self::Conan && file_name == CONAN_LOCK)
             || (self == Self::Vcpkg && file_name == VCPKG_CONFIGURATION)
     }
 
     pub fn has_public_data(self) -> bool {
         match self {
-            Self::Npm | Self::CratesIo | Self::NuGet | Self::PyPi | Self::Go => true,
+            Self::Npm | Self::CratesIo | Self::NuGet | Self::PyPi | Self::Go | Self::Maven => true,
             Self::Conan | Self::Vcpkg | Self::Other => false,
         }
     }
@@ -167,7 +190,13 @@ impl Ecosystem {
     pub fn rewrites_manifests(self) -> bool {
         match self {
             Self::Npm | Self::CratesIo => true,
-            Self::NuGet | Self::PyPi | Self::Go | Self::Conan | Self::Vcpkg | Self::Other => false,
+            Self::NuGet
+            | Self::PyPi
+            | Self::Go
+            | Self::Maven
+            | Self::Conan
+            | Self::Vcpkg
+            | Self::Other => false,
         }
     }
 
@@ -181,7 +210,7 @@ impl Ecosystem {
                 .filter(|part| !part.is_empty())
                 .collect::<Vec<_>>()
                 .join("-"),
-            Self::Go | Self::Other => name.to_owned(),
+            Self::Go | Self::Maven | Self::Other => name.to_owned(),
         }
     }
 
@@ -192,6 +221,7 @@ impl Ecosystem {
             | Self::CratesIo
             | Self::NuGet
             | Self::Go
+            | Self::Maven
             | Self::Conan
             | Self::Vcpkg
             | Self::Other => left == right,
@@ -204,6 +234,7 @@ impl Ecosystem {
             Self::NuGet => nuget_version(raw),
             Self::PyPi => python_version(raw),
             Self::Go => go_version(raw),
+            Self::Maven => maven_version(raw),
             Self::Conan | Self::Vcpkg | Self::Other => plain_version(raw),
         }
     }
@@ -211,9 +242,13 @@ impl Ecosystem {
     pub fn advisory_version(self, raw: &str, kind: AdvisoryRangeKind) -> Option<PackageVersion> {
         match self {
             Self::Npm | Self::CratesIo => parse_advisory_version(raw, kind).ok().map(Into::into),
-            Self::NuGet | Self::PyPi | Self::Go | Self::Conan | Self::Vcpkg | Self::Other => {
-                self.version(raw)
-            }
+            Self::NuGet
+            | Self::PyPi
+            | Self::Go
+            | Self::Maven
+            | Self::Conan
+            | Self::Vcpkg
+            | Self::Other => self.version(raw),
         }
     }
 }

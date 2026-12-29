@@ -36,7 +36,7 @@ const XML_LIMIT: &str = "XML document exceeds the byte, depth or node limit";
 const INVALID_NAME: &str = "invalid NuGet package name";
 const INVALID_LOCKED_VERSION: &str = "invalid locked NuGet version";
 
-fn document<'a>(path: &str, bytes: &'a [u8]) -> Result<roxmltree::Document<'a>> {
+pub(crate) fn document<'a>(path: &str, bytes: &'a [u8]) -> Result<roxmltree::Document<'a>> {
     if bytes.len() > MAX_CARGO_DOCUMENT_BYTES {
         return Err(invalid_at(path, XML_LIMIT));
     }

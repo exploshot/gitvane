@@ -32,7 +32,7 @@ fn both_sbom_forms_add_only_packages_the_own_files_do_not_name() {
     .into_iter()
     .map(|(path, text)| (path.to_owned(), text.as_bytes().to_vec()))
     .collect();
-    let ecosystems = [Ecosystem::Npm, Ecosystem::Other];
+    let ecosystems = [Ecosystem::Npm, Ecosystem::Maven, Ecosystem::Other];
     let read = inventory_with_direct(documents.clone(), &ecosystems, "rev").expect("inventory");
     let nodes: Vec<_> = read
         .inventory
@@ -50,7 +50,7 @@ fn both_sbom_forms_add_only_packages_the_own_files_do_not_name() {
             ("left-pad", "1.3.0", public),
             ("hidden", "1.0.0", PackageSource::PrivateRegistry),
             ("@acme/kit", "2.0.0", public),
-            ("maven/org.example/logger", "2.17.0", public),
+            ("org.example:logger", "2.17.0", public),
         ]
     );
     let released: Vec<_> =

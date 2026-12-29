@@ -8,6 +8,7 @@ mod input;
 pub mod inventory;
 pub mod locate;
 pub mod matcher;
+mod maven;
 pub mod npm;
 mod nuget;
 pub mod policy;

@@ -714,7 +714,7 @@ pub const fn setting_about(id: SettingId) -> &'static About {
         SettingId::EnabledEcosystems => &[
             "Which package ecosystems are scanned for dependencies.",
             "A switched-off ecosystem is not scanned.",
-            "npm, Cargo, NuGet, PyPI, Go, Conan, vcpkg and SBOM are on by default.",
+            "npm, Cargo, NuGet, PyPI, Go, Maven, Conan, vcpkg and SBOM are on by default.",
         ],
         SettingId::SyncCadenceHours => &[
             "How often advisory data is fetched again.",

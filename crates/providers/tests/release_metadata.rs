@@ -204,6 +204,7 @@ impl ReleaseHttp for FakeHttp {
             | Ecosystem::NuGet
             | Ecosystem::PyPi
             | Ecosystem::Go
+            | Ecosystem::Maven
             | Ecosystem::Conan
             | Ecosystem::Vcpkg
             | Ecosystem::Other => &self.npm_schedule,
@@ -562,6 +563,7 @@ fn release_fixture(ecosystem: Ecosystem) -> (DependencyIdentity, Vec<u8>) {
         Ecosystem::NuGet
         | Ecosystem::PyPi
         | Ecosystem::Go
+        | Ecosystem::Maven
         | Ecosystem::Conan
         | Ecosystem::Vcpkg
         | Ecosystem::Other => panic!("no release fixture"),
@@ -641,6 +643,7 @@ async fn pre_one_breaking_upgrades_are_flagged_for_both_ecosystems() {
                 Ecosystem::NuGet
                 | Ecosystem::PyPi
                 | Ecosystem::Go
+                | Ecosystem::Maven
                 | Ecosystem::Conan
                 | Ecosystem::Vcpkg
                 | Ecosystem::Other => panic!("no release fixture"),

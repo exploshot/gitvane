@@ -227,11 +227,19 @@ pub enum EgressDenyReason {
     RequestTooLarge,
     IdentityUnverified,
     TransportFailed,
+    KnownHostBlocked,
 }
 
 impl EgressDenyReason {
+    pub fn recorded(self) -> Self {
+        match self {
+            Self::KnownHostBlocked => Self::HostNotAllowed,
+            reason => reason,
+        }
+    }
+
     pub fn decides_the_run(self) -> bool {
-        !matches!(self, Self::PathNotAllowed | Self::IdentityUnverified)
+        !matches!(self, Self::PathNotAllowed | Self::IdentityUnverified | Self::KnownHostBlocked)
     }
 }
 

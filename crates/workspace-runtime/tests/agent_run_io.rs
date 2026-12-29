@@ -777,7 +777,11 @@ async fn unvalidated_egress_host_without_store_does_not_leak() {
 async fn a_refused_path_is_logged_and_the_program_alone_decides_the_result() {
     let cases = [(EXIT_CODE, RunTerminal::Completed), (FAILED_EXIT_CODE, RunTerminal::Failed)];
     for (code, terminal) in cases {
-        for reason in [EgressDenyReason::PathNotAllowed, EgressDenyReason::IdentityUnverified] {
+        for reason in [
+            EgressDenyReason::PathNotAllowed,
+            EgressDenyReason::IdentityUnverified,
+            EgressDenyReason::KnownHostBlocked,
+        ] {
             let host = EgressHost::try_from("api.example.test".to_owned()).expect("host");
             let output = validate_frames(vec![
                 stdout_frame(FIRST_SEQUENCE, b"answer"),

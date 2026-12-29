@@ -921,6 +921,7 @@ fn deny_reason(reason: EgressRefusal) -> EgressDenyReason {
         | EgressRefusal::WrongCapability => EgressDenyReason::InvalidRequest,
         EgressRefusal::RequestTooLarge => EgressDenyReason::RequestTooLarge,
         EgressRefusal::IdentityUnverified => EgressDenyReason::IdentityUnverified,
+        EgressRefusal::KnownHostBlocked => EgressDenyReason::KnownHostBlocked,
     }
 }
 

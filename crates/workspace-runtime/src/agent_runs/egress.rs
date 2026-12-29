@@ -39,7 +39,7 @@ pub async fn record_egress_denial(
                 AgentEgressDenialRecordInput {
                     host: host.as_str().to_owned(),
                     port,
-                    reason,
+                    reason: reason.recorded(),
                     seen_at_ms: now,
                 },
             )

@@ -66,6 +66,7 @@ fn event_and_teardown_round_trip_preserve_binary_bytes() {
         SessionEvent::Exited { sequence: 6, outcome: GuestExit::Code { code: 0 } },
     ];
     assert_eq!(events.len(), EVENT_VARIANTS);
+    assert_eq!(EgressDenyReason::KnownHostBlocked.recorded(), EgressDenyReason::HostNotAllowed);
     assert!(events.iter().any(|event| matches!(event, SessionEvent::Stdout { .. })));
     assert!(events.iter().any(|event| matches!(event, SessionEvent::Exited { .. })));
     for event in events {

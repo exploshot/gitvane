@@ -1514,6 +1514,54 @@ async fn unanswered_questions_about_google_accounts_are_limited() {
 }
 
 #[tokio::test]
+async fn only_the_profile_picture_of_antigravity_stays_blocked_without_failing_the_run() {
+    let picture = "https://lh3.googleusercontent.com/a/picture";
+    let expected = [
+        (AccountToolKind::Antigravity, picture, EgressRefusal::KnownHostBlocked),
+        (AccountToolKind::ClaudeCode, picture, EgressRefusal::HostNotAllowed),
+        (AccountToolKind::Codex, picture, EgressRefusal::HostNotAllowed),
+        (
+            AccountToolKind::Antigravity,
+            "https://lh4.googleusercontent.com/a/picture",
+            EgressRefusal::HostNotAllowed,
+        ),
+        (
+            AccountToolKind::Antigravity,
+            "https://lh3.googleusercontent.com:8443/a/picture",
+            EgressRefusal::InvalidRequest,
+        ),
+    ];
+    for (tool, url, refusal) in expected {
+        let (policy, credentials) = run_credentials(tool);
+        let transport = FakeHttpTransport::new(Vec::new());
+        let request = EgressRequest {
+            url: url.to_owned(),
+            method: EgressMethod::Get,
+            account_id: String::new(),
+            headers: Vec::new(),
+        };
+        let exchange = EgressService::new(policy)
+            .execute(
+                session('a'),
+                request,
+                &[],
+                &FakeResolver::new(&[PUBLIC_V4]),
+                &transport,
+                &credentials,
+            )
+            .await
+            .expect("exchange");
+        assert!(exchange.response.is_err(), "{url}");
+        assert_eq!(
+            exchange.decisions.first().expect("decision").decision,
+            EgressDecision::Refused(refusal),
+            "{url}"
+        );
+        assert!(transport.calls.lock().expect("calls").is_empty(), "{url}");
+    }
+}
+
+#[tokio::test]
 async fn a_sign_in_learns_the_google_account_of_its_first_token() {
     let (policy, mut credentials) = run_credentials(AccountToolKind::Antigravity);
     let slot = GoogleAccountSlot::default();

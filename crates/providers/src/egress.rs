@@ -60,6 +60,7 @@ const ANTIGRAVITY_RUN_HOSTS: [&str; 6] = [
     "businessaicode.googleapis.com",
 ];
 const ANTIGRAVITY_SIGN_IN_HOSTS: [&str; 1] = ["accounts.google.com"];
+const ANTIGRAVITY_BLOCKED_HOSTS: &[&str] = &["lh3.googleusercontent.com"];
 const MODEL_CHATGPT_WORKSPACE_HOSTS: [&str; 2] = [MODEL_CHATGPT_HOST, MODEL_CHATGPT_GOV_HOST];
 const MODEL_CHATGPT_PATH: &str = "/backend-api/codex/";
 const CODEX_AUTH_HOST: &str = "auth.openai.com";
@@ -195,6 +196,7 @@ pub enum EgressRefusal {
     ForeignCredential,
     RequestTooLarge,
     IdentityUnverified,
+    KnownHostBlocked,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -620,6 +622,10 @@ pub trait CredentialAttachment: Send + Sync {
         false
     }
 
+    fn known_blocked_hosts(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     fn admit(
         &self,
         host: &str,
@@ -764,6 +770,10 @@ impl CredentialAttachment for HostScopedCredentials {
 
     fn paid(&self, account_id: &str, url: &Url) -> bool {
         self.credentials.paid(account_id, url)
+    }
+
+    fn known_blocked_hosts(&self) -> &'static [&'static str] {
+        self.credentials.known_blocked_hosts()
     }
 
     fn admit(
@@ -948,6 +958,7 @@ pub struct ProfileCredentials {
     model_keychain: Arc<dyn ModelKeychain>,
     own_subscription: Option<OwnSubscription>,
     google: Option<GoogleIdentity>,
+    known_blocked: &'static [&'static str],
 }
 
 impl ProfileCredentials {
@@ -1056,6 +1067,7 @@ impl ProfileCredentials {
                 model_keychain: Arc::new(OsModelKeychain),
                 own_subscription: None,
                 google: None,
+                known_blocked: &[],
             },
         ))
     }
@@ -1202,6 +1214,9 @@ impl ProfileCredentials {
             },
         };
         self.allow_model_hosts(policy, hosts, account, key)?;
+        if tool == AccountToolKind::Antigravity {
+            self.known_blocked = ANTIGRAVITY_BLOCKED_HOSTS;
+        }
         if refreshable
             && tool == AccountToolKind::Codex
             && matches!(credential, AccountCredentialReference::SubscriptionProfile)
@@ -1218,6 +1233,10 @@ impl ProfileCredentials {
 }
 
 impl CredentialAttachment for ProfileCredentials {
+    fn known_blocked_hosts(&self) -> &'static [&'static str] {
+        self.known_blocked
+    }
+
     fn admit(
         &self,
         host: &str,
@@ -1580,6 +1599,7 @@ impl EgressService {
         let EgressExchangeContext { session, first_reply_deadline, spend } = context;
         let (mut proxy, nonce) = EgressProxy::new(session.clone(), self.policy.clone())?;
         proxy.current_host = event_host(&request.url);
+        proxy.known_blocked = credentials.known_blocked_hosts();
         let result = tokio::time::timeout_at(first_reply_deadline, async {
             match self.identify(&session, &request, resolver, transport, credentials).await {
                 Ok(()) => {
@@ -1931,6 +1951,7 @@ pub struct EgressProxy {
     policy: EgressPolicy,
     events: EgressEventBuffer,
     current_host: String,
+    known_blocked: &'static [&'static str],
 }
 
 impl EgressProxy {
@@ -1945,6 +1966,7 @@ impl EgressProxy {
                 policy,
                 events: EgressEventBuffer::new(),
                 current_host: INVALID_EVENT_HOST.to_owned(),
+                known_blocked: &[],
             },
             nonce,
         ))
@@ -2041,6 +2063,8 @@ impl EgressProxy {
         }) {
             return Err(if redirect {
                 EgressRefusal::RedirectNotAllowed
+            } else if self.known_blocked.contains(&host) {
+                EgressRefusal::KnownHostBlocked
             } else {
                 EgressRefusal::HostNotAllowed
             });

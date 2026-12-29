@@ -562,7 +562,9 @@ pub enum AgentRunAction {
 
 fn egress_reason_label(reason: EgressDenyReason) -> &'static str {
     match reason {
-        EgressDenyReason::HostNotAllowed => copy::AGENT_RUN_EGRESS_HOST_NOT_ALLOWED,
+        EgressDenyReason::HostNotAllowed | EgressDenyReason::KnownHostBlocked => {
+            copy::AGENT_RUN_EGRESS_HOST_NOT_ALLOWED
+        }
         EgressDenyReason::HostApprovalRequired => copy::AGENT_RUN_EGRESS_HOST_APPROVAL_REQUIRED,
         EgressDenyReason::FlowLimit => copy::AGENT_RUN_EGRESS_FLOW_LIMIT,
         EgressDenyReason::SocketStalled => copy::AGENT_RUN_EGRESS_SOCKET_STALLED,

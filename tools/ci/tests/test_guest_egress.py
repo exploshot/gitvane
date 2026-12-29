@@ -507,6 +507,14 @@ class GuestEgressTests(unittest.TestCase):
             self.assertEqual(module.read_message(remote), bytes((module.STREAM_DATA,)) + b'down')
             self.assertEqual(module.read_message(remote), bytes((module.STREAM_END,)))
 
+    def test_the_antigravity_guest_part_carries_the_mark_the_app_asks_for(self):
+        app = (MODULE_PATH.parents[1] / 'crates/workspace-runtime/src/guest_layers.rs').read_text(encoding='utf-8')
+        marks = re.findall(r'const ANTIGRAVITY_TUNNEL_MARK: &str = "([^"]+)";', app)
+        image = (MODULE_PATH.parents[1] / 'nix/agent-guest-image.nix').read_text(encoding='utf-8')
+        versions = re.findall(r'name = "antigravity";[^}]*version = "([^"]+)";', image)
+        self.assertEqual((len(marks), len(versions)), (1, 1))
+        self.assertTrue(versions[0].endswith(marks[0]))
+
     def test_the_guest_limit_of_tunnels_matches_the_host_limit(self):
         source = EGRESS_SOURCE.read_text(encoding='utf-8')
         listed = re.findall(r'const MAX_OPEN_TUNNELS: usize = (\d+);', source)

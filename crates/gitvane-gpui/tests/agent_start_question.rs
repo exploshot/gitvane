@@ -179,7 +179,6 @@ fn the_key_question_and_the_review_setting_name_the_amounts() {
         plain_name: "Work key".to_owned(),
         limit: Some(RunSpendingLimit::UsdCents(250)),
         automatic: true,
-        offered: true,
     };
     let body = account_preference_body(&AccountPreferenceQuestion {
         key_accounts: vec![account.clone()],

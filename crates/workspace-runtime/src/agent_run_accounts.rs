@@ -56,15 +56,6 @@ pub fn cli_for_tool(tool: AccountToolKind) -> AgentCli {
     }
 }
 
-pub fn require_unpaused(tool: AccountToolKind) -> Result<()> {
-    match tool {
-        AccountToolKind::Antigravity => {
-            Err(Error::AgentRun { reason: AgentRunError::AntigravityPaused })
-        }
-        AccountToolKind::Codex | AccountToolKind::ClaudeCode => Ok(()),
-    }
-}
-
 pub fn tool_for_cli_id(id: &str) -> Option<AccountToolKind> {
     [AccountToolKind::Codex, AccountToolKind::ClaudeCode]
         .into_iter()

@@ -52,7 +52,8 @@ impl RunServices {
             Err(
                 Error::AgentRun {
                     reason:
-                        AgentRunError::IsolationUnavailable { .. } | AgentRunError::AntigravityPaused,
+                        AgentRunError::IsolationUnavailable { .. }
+                        | AgentRunError::AntigravityGuestOutdated,
                 }
                 | Error::MicroVmRefused { .. },
             ) => Ok(None),

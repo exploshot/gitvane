@@ -11,7 +11,6 @@ use shared_types::flow::{
 };
 use shared_types::release_flow::{FlowReleaseSettings, PromotionMode};
 
-use crate::agent_run_accounts::{require_unpaused, tool_for_cli};
 use crate::flow_execution::{
     OUTCOME_ACCEPTED, OUTCOME_CHANGES_NEEDED, OUTCOME_COMPLETED, OUTCOME_FAILED, OUTCOME_PASSED,
 };
@@ -55,15 +54,6 @@ pub const FLOW_AGENT_CHOICES: [&str; 4] =
 const ACCOUNT_PREFIX: &str = "account:";
 const CODEX_MODEL_PREFIX: &str = "gpt-";
 const CLAUDE_MODEL_PREFIX: &str = "claude-";
-
-pub fn offered_flow_agents() -> impl Iterator<Item = &'static str> {
-    FLOW_AGENT_CHOICES.into_iter().filter(|agent| {
-        !matches!(
-            FlowAgent::parse(agent),
-            Ok(FlowAgent::Chosen { cli, .. }) if require_unpaused(tool_for_cli(cli)).is_err()
-        )
-    })
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FlowAgent {

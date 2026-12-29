@@ -22,10 +22,10 @@ use store::SqlStore;
 use store::antigravity::{AntigravityAccountDisk, antigravity_signed_in};
 use store::host_program::{host_program, verified_host_program};
 use tokio::sync::{mpsc, oneshot, watch};
-use workspace_runtime::agent_run_accounts::require_unpaused;
 use workspace_runtime::agent_run_microvm::{AccountSession, MicroVmBundle, keep_first};
 use workspace_runtime::guest_layers::{
-    ANTIGRAVITY_LAYER_NAME, fetch, host_architecture, layer_installed, verified_layer_disk,
+    ANTIGRAVITY_LAYER_NAME, fetch, host_architecture, layer_installed, require_antigravity_tunnel,
+    verified_layer_disk,
 };
 
 use crate::agent_run_egress::ProviderSessionGateway;
@@ -104,7 +104,6 @@ pub(crate) fn require_ready(data_dir: &Path) -> Result<()> {
 }
 
 pub async fn download(store: Arc<SqlStore>, data_dir: &Path) -> Result<()> {
-    require_unpaused(AccountToolKind::Antigravity)?;
     let fetcher = crate::guest_layers::fetcher(store)?;
     if !program_installed(data_dir)? {
         fetcher
@@ -115,6 +114,13 @@ pub async fn download(store: Arc<SqlStore>, data_dir: &Path) -> Result<()> {
     fetch(data_dir, ANTIGRAVITY_LAYER_NAME, &fetcher).await.map(drop)
 }
 
+pub(crate) async fn require_tunnel(data_dir: &Path, check: fn(&Path) -> Result<()>) -> Result<()> {
+    let data_dir = data_dir.to_path_buf();
+    tokio::task::spawn_blocking(move || check(&data_dir))
+        .await
+        .map_err(|_| Error::ModelProviderLoginFailed)?
+}
+
 pub(crate) async fn run_disks(data_dir: &Path, profile: &Path) -> Result<AntigravityDisks> {
     let (data_dir, profile) = (data_dir.to_path_buf(), profile.to_path_buf());
     tokio::task::spawn_blocking(move || {
@@ -123,6 +129,7 @@ pub(crate) async fn run_disks(data_dir: &Path, profile: &Path) -> Result<Antigra
         }
         let disk =
             Arc::new(AntigravityAccountDisk::lease(&profile, ANTIGRAVITY_ACCOUNT_DISK_BYTES)?);
+        require_antigravity_tunnel(&data_dir)?;
         account_disks(&data_dir, &disk)
     })
     .await
@@ -356,6 +363,7 @@ impl SignIn {
     ) -> Result<Self> {
         let fetcher = crate::guest_layers::fetcher(Arc::clone(&store))?;
         fetch(data_dir, ANTIGRAVITY_LAYER_NAME, &fetcher).await?;
+        require_tunnel(data_dir, require_antigravity_tunnel).await?;
         let launcher = verified_layer_disk(data_dir, ANTIGRAVITY_LAYER_NAME).await?;
         let disk = AntigravityAccountDisk::lease_sign_in(profile, ANTIGRAVITY_ACCOUNT_DISK_BYTES)?;
         Ok(Self {

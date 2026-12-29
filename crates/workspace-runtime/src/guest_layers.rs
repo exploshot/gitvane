@@ -33,6 +33,7 @@ pub const ANTIGRAVITY_LAYER_NAME: &str = guest_pin_records::ANTIGRAVITY_LAYER_NA
 pub const CODEX_LAYER_NAME: &str = guest_pin_records::CODEX_LAYER_NAME;
 pub const CLAUDE_CODE_LAYER_NAME: &str = guest_pin_records::CLAUDE_CODE_LAYER_NAME;
 pub const RUST_TOOLCHAIN_LAYER_NAME: &str = guest_pin_records::RUST_TOOLCHAIN_LAYER_NAME;
+const ANTIGRAVITY_TUNNEL_MARK: &str = "+tunnel";
 const MANIFEST_FILE: &str = "manifest.json";
 const LAYER_DISK_FILE: &str = "layer.squashfs";
 const MAX_KERNEL_BYTES: u64 = 1024 * 1024 * 1024;
@@ -244,6 +245,35 @@ pub fn status_against_pin(
 fn matches_pin(manifest: &[u8], pin: &GuestArtifactPin) -> bool {
     manifest.len() as u64 == pin.manifest_bytes()
         && format!("{:x}", sha2::Sha256::digest(manifest)) == pin.manifest_sha256()
+}
+
+pub fn require_antigravity_tunnel(data_dir: &Path) -> Result<()> {
+    match installed_base(data_dir)? {
+        Some(base) => require_tunnel_layer(base.layers()),
+        None => Err(Error::AgentRun { reason: AgentRunError::AntigravityGuestOutdated }),
+    }
+}
+
+pub fn refuse_outdated_antigravity_guest(data_dir: &Path) -> Result<()> {
+    match installed_base(data_dir)? {
+        Some(base) => require_tunnel_layer(base.layers()),
+        None => Ok(()),
+    }
+}
+
+fn installed_base(data_dir: &Path) -> Result<Option<GuestManifest>> {
+    let architecture = host_architecture()?;
+    let pin = pinned_artifact(architecture, BASE_LAYER_NAME)?;
+    let cache = GuestLayerCache::new(data_dir)?;
+    let _base_view = cache.lease_base_view()?;
+    Ok(current_base_view(&cache, architecture, &pin)?.0)
+}
+
+pub fn require_tunnel_layer(layers: &[GuestLayer]) -> Result<()> {
+    match layers.iter().find(|layer| layer.name() == ANTIGRAVITY_LAYER_NAME) {
+        Some(layer) if layer.version().ends_with(ANTIGRAVITY_TUNNEL_MARK) => Ok(()),
+        Some(_) | None => Err(Error::AgentRun { reason: AgentRunError::AntigravityGuestOutdated }),
+    }
 }
 
 pub fn current_base_view(

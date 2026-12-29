@@ -217,18 +217,6 @@ fn request(path: &std::path::Path) -> AgentRunRequest {
     .expect("valid run request")
 }
 
-#[tokio::test]
-async fn an_antigravity_run_start_is_refused_while_the_runs_are_paused() {
-    let fixture = fixture().await;
-    let mut request = request(&fixture.path);
-    request.input = request.input.with_selected_cli(AgentCli::Antigravity);
-    assert!(fixture.services.submit(request).await.is_err());
-    let paused = workspace_runtime::agent_run_accounts::require_unpaused(
-        shared_types::account_registry::AccountToolKind::Antigravity,
-    );
-    assert!(matches!(paused, Err(Error::AgentRun { reason: AgentRunError::AntigravityPaused })));
-}
-
 #[test]
 fn launch_rejects_definition_from_another_worktree_or_changed_executable() {
     let scratch = tempfile::tempdir().expect("temporary directory");

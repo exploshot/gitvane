@@ -26,7 +26,6 @@ use shared_types::user_guest_layer::UserLayerStatus;
 use shared_types::{
     AgentSettingsStatus, RepositoryTrackerBinding, StoreIdentity, TrackerConnection, TrackerSource,
 };
-use workspace_runtime::agent_run_accounts::require_unpaused;
 use workspace_runtime::guest_layers::{self, GuestLayerStatus};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 
@@ -629,9 +628,6 @@ fn login_actions(snapshot: &ModelProviderSnapshot, login: &ModelLogin) -> Vec<Ma
 
 fn tile_row(snapshot: &ModelProviderSnapshot, logins: &[ModelLogin], tile: &Tile) -> ManagedRow {
     let name = copy::tool_name(tile.tool);
-    if require_unpaused(tile.tool).is_err() {
-        return row(tile.id, name, copy::MODEL_PAUSED.to_owned(), Vec::new(), tile.about);
-    }
     let antigravity = tile.tool == AccountToolKind::Antigravity;
     let available = cli_available(snapshot, tile.tool);
     let found = match available {
@@ -813,7 +809,7 @@ fn account_actions(
                 unavailable_action(label, sign_in.clone(), copy::MODEL_REASON_CLI_MISSING)
             }
         };
-        if require_unpaused(account.tool).is_ok() && (account.enabled || !personal) {
+        if account.enabled || !personal {
             if matches!(account.availability, ModelProviderAvailability::SignedOut) {
                 actions.push(ManagedAction { primary: true, ..build(copy::MODEL_ACTION_SIGN_IN) });
             }

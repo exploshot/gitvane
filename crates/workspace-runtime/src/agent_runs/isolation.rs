@@ -239,7 +239,8 @@ impl RunServices {
             Err(
                 Error::AgentRun {
                     reason:
-                        AgentRunError::IsolationUnavailable { .. } | AgentRunError::AntigravityPaused,
+                        AgentRunError::IsolationUnavailable { .. }
+                        | AgentRunError::AntigravityGuestOutdated,
                 }
                 | Error::MicroVmRefused { .. },
             ) => Ok(false),
@@ -338,7 +339,6 @@ impl RunServices {
         class: IsolationClass,
         cli: AgentCli,
     ) -> Result<agents::GuestRunLaunch> {
-        require_unpaused(tool_for_cli(cli))?;
         let launch = self.current_launch()?;
         match class {
             IsolationClass::Host => launch.with_installed_guest_image(),

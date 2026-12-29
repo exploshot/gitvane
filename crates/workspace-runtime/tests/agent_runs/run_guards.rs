@@ -557,6 +557,23 @@ async fn mailbox_mode_write_refuses_revoked_repository_without_change() {
 }
 
 #[tokio::test]
+async fn a_finished_run_without_its_folder_still_reads_its_messages() {
+    let fixture = fixture().await;
+    let ActiveWorktreeRun { record, checkout } = started_run(&fixture).await;
+    let run_id = record.run.run_id;
+    let bus = BusService::new(fixture.store.bus().expect("bus store"));
+    bus.register_gui_human().await.expect("human principal");
+    std::fs::remove_dir_all(checkout).expect("vanished worktree");
+    assert!(matches!(
+        fixture.services.get_run_bus_mailboxes(bus.clone(), run_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } })
+    ));
+    let failed = RunTransition::Failed(RunFailure::AppClosed);
+    apply_transition(&fixture.store, &record, &failed).await;
+    fixture.services.get_run_bus_mailboxes(bus, run_id).await.expect("stored messages");
+}
+
+#[tokio::test]
 async fn an_unreadable_kept_worktree_is_still_listed_with_its_reason() {
     let fixture = fixture().await;
     let ActiveWorktreeRun { record, checkout } = started_run(&fixture).await;

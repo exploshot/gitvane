@@ -13,7 +13,7 @@ pub struct KeptRow {
     pub holds: std::result::Result<AgentWorktreeHoldings, String>,
 }
 
-const fn ended(state: RunState) -> bool {
+pub(super) const fn ended(state: RunState) -> bool {
     matches!(state, RunState::Completed | RunState::Failed | RunState::Cancelled)
 }
 

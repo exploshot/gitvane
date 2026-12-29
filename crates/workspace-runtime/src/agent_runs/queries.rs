@@ -6,6 +6,12 @@ use shared_types::companion::without_phone_origin;
 
 const MAX_PHONE_FINGERPRINT_BYTES: usize = 64;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BusAccess {
+    Read,
+    Write,
+}
+
 impl RunServices {
     pub async fn has_running_work(&self, finishing: bool) -> Result<bool> {
         self.finishing.fetch_or(finishing, Ordering::AcqRel);
@@ -386,6 +392,7 @@ impl RunServices {
     async fn in_bus_worktree<T, F>(
         &self,
         run_id: AgentRunId,
+        access: BusAccess,
         operation: impl FnOnce() -> F + Send + 'static,
     ) -> Result<T>
     where
@@ -393,11 +400,14 @@ impl RunServices {
         F: std::future::Future<Output = Result<T>>,
     {
         let (admission, record) = self.bus_admission(run_id).await?;
+        let stored_only = access == BusAccess::Read && super::kept::ended(record.run.state);
         let scope = Arc::clone(&self.scope);
         let runtime = tokio::runtime::Handle::try_current().map_err(|_| persistence())?;
         tokio::task::spawn_blocking(move || {
             scope.with_valid_admission(&admission, || {
-                Self::validate_bus_worktree(&admission, &record)?;
+                if !stored_only {
+                    Self::validate_bus_worktree(&admission, &record)?;
+                }
                 runtime.block_on(operation())
             })
         })
@@ -410,7 +420,10 @@ impl RunServices {
         bus: BusService,
         run_id: AgentRunId,
     ) -> Result<Vec<BusMailbox>> {
-        self.in_bus_worktree(run_id, move || async move { bus.run_mailboxes(run_id).await }).await
+        self.in_bus_worktree(run_id, BusAccess::Read, move || async move {
+            bus.run_mailboxes(run_id).await
+        })
+        .await
     }
 
     pub async fn instruct(
@@ -427,8 +440,11 @@ impl RunServices {
             return Err(Error::Companion { reason: CompanionRejection::MalformedRequest });
         }
         bus.register_gui_human().await?;
+        let listening = bus.clone();
         let recipients = self
-            .get_run_bus_mailboxes(bus.clone(), run_id)
+            .in_bus_worktree(run_id, BusAccess::Write, move || async move {
+                listening.run_mailboxes(run_id).await
+            })
             .await?
             .into_iter()
             .map(|mailbox| mailbox.principal_id)
@@ -447,7 +463,7 @@ impl RunServices {
         principal: BusPrincipalId,
         mode: MailboxMode,
     ) -> Result<()> {
-        self.in_bus_worktree(run_id, move || async move {
+        self.in_bus_worktree(run_id, BusAccess::Write, move || async move {
             bus.set_run_mailbox_mode(run_id, principal, mode).await
         })
         .await
@@ -460,10 +476,9 @@ impl RunServices {
         request: BusPageRequest,
     ) -> Result<BusPage> {
         let bus = bus.clone();
-        self.in_bus_worktree(
-            run_id,
-            move || async move { bus.held_run_page(run_id, request).await },
-        )
+        self.in_bus_worktree(run_id, BusAccess::Read, move || async move {
+            bus.held_run_page(run_id, request).await
+        })
         .await
     }
 
@@ -474,7 +489,7 @@ impl RunServices {
         principal: BusPrincipalId,
         delivery_id: BusDeliveryId,
     ) -> Result<bool> {
-        self.in_bus_worktree(run_id, move || async move {
+        self.in_bus_worktree(run_id, BusAccess::Write, move || async move {
             bus.release_held_run_delivery(run_id, principal, delivery_id).await
         })
         .await

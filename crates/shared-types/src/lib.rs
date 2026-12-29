@@ -296,7 +296,7 @@ pub use dependency_insights::{
     MAX_DEPENDENCY_SELECTION_ID_BYTES, MAX_DEPENDENCY_VERSION_BYTES, MIN_ADVISORY_CORPUS_BYTES,
     MIN_ADVISORY_SYNC_CADENCE_HOURS, OSV_BULK_EXPORT_SOURCE_NAME, PackageSource,
     RejectedAdvisoryPackage, ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion,
-    SourceSpan, SyncAdvisoryCorpusRequest, TransmittablePackageName, default_enabled_ecosystems,
+    SourceSpan, SyncAdvisoryCorpusRequest, TransmittablePackageName,
 };
 
 pub use review_analysis::{

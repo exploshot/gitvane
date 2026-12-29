@@ -145,7 +145,19 @@ fn stored_settings_without_dependency_insights_decode_to_the_default() {
 
     let encoded = serde_json::to_value(AppSettings::default()).expect("serialize app settings");
     assert_eq!(encoded["dependencyInsights"]["networkMode"], json!("online"));
-    assert_eq!(encoded["dependencyInsights"]["enabledEcosystems"], json!(["npm", "cratesIo"]));
+    let all = json!(["npm", "cratesIo", "nuget"]);
+    assert_eq!(encoded["dependencyInsights"]["enabledEcosystems"], all);
+
+    let saved = |record| {
+        serde_json::from_value::<DependencyInsightSettings>(record)
+            .expect("decode saved settings")
+            .enabled_ecosystems
+    };
+    assert_eq!(saved(json!({ "enabledEcosystems": ["npm"] })), [Ecosystem::Npm, Ecosystem::NuGet]);
+    assert_eq!(
+        saved(json!({ "enabledEcosystems": ["npm"], "knownEcosystems": all })),
+        [Ecosystem::Npm]
+    );
 }
 
 #[test]

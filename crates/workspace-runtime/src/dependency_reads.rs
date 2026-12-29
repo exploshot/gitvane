@@ -7,7 +7,8 @@ use dependency_insights::bump::{plan_bump, transitive_refusal};
 use dependency_insights::inventory::{LockInventory, inventory_with_direct};
 use dependency_insights::locate::{local_cargo_licenses, lockfile_location, span_location};
 use dependency_insights::revision::{
-    MANIFEST_NAMES, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, RELATED_NAMES, analyze, is_document,
+    MANIFEST_NAMES, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, RELATED_NAMES, analyze,
+    is_document_of,
 };
 use dependency_insights::usage::{UsageIndex, UsageMatcher};
 use git_engine::{
@@ -52,9 +53,18 @@ const USAGE_SLOT_MISSING: &str = "usage index has no slot for the package";
 type Cell<T> = Arc<Mutex<Option<Arc<T>>>>;
 type Bounded<K, T> = Mutex<VecDeque<(K, Cell<T>)>>;
 
+struct Searched(Mutex<Vec<Ecosystem>>);
+
+impl Default for Searched {
+    fn default() -> Self {
+        Self(Mutex::new(DEPENDENCY_ECOSYSTEMS.to_vec()))
+    }
+}
+
 #[derive(Default)]
 pub struct DependencyIndex {
-    revisions: Bounded<(String, String), RevisionIndex>,
+    searched: Searched,
+    revisions: Bounded<(String, String, Vec<Ecosystem>), RevisionIndex>,
     origins: Bounded<(String, String, Ecosystem), OriginSteps>,
 }
 
@@ -62,6 +72,7 @@ pub struct DependencyIndex {
 struct RevisionIndex {
     repository: String,
     oid: String,
+    ecosystems: Vec<Ecosystem>,
     full: Bounded<(), DependencyInventoryRead>,
     documents: Mutex<Documents>,
     usages: (Mutex<UsageState>, Condvar),
@@ -84,11 +95,21 @@ struct UsageScan {
 
 impl DependencyIndex {
     fn revision(&self, path: &str, revision: &str) -> Result<Arc<RevisionIndex>> {
+        let searched = locked(&self.searched.0)?.clone();
+        self.revision_for(path, revision, searched)
+    }
+
+    fn revision_for(
+        &self,
+        path: &str,
+        revision: &str,
+        ecosystems: Vec<Ecosystem>,
+    ) -> Result<Arc<RevisionIndex>> {
         let repository = git_engine::repository_identity(path)?.to_string_lossy().into_owned();
         let oid = git_engine::resolve_revision(path, revision)?;
-        let key = (repository.clone(), oid.clone());
+        let key = (repository.clone(), oid.clone(), ecosystems.clone());
         memo(&self.revisions, key, DEPENDENCY_INDEX_CAPACITY, || {
-            Ok(RevisionIndex { repository, oid, ..RevisionIndex::default() })
+            Ok(RevisionIndex { repository, oid, ecosystems, ..RevisionIndex::default() })
         })
     }
 
@@ -98,9 +119,7 @@ impl DependencyIndex {
         entry: &RevisionIndex,
         cache: Option<&Engine>,
     ) -> Result<Arc<DependencyInventoryRead>> {
-        memo(&entry.full, (), SINGLE_ENTRY, || {
-            inventory_of(path, &entry.repository, &entry.oid, cache)
-        })
+        memo(&entry.full, (), SINGLE_ENTRY, || inventory_of(path, entry, cache))
     }
 
     fn documents(
@@ -239,8 +258,7 @@ pub fn stored_inventory(
     let read = (|| {
         let repository = git_engine::repository_identity(path)?.to_string_lossy().into_owned();
         let oid = git_engine::resolve_revision(path, revision)?;
-        let stored =
-            store::latest_dependency_inventory(cache, &repository, &oid, &DEPENDENCY_ECOSYSTEMS)?;
+        let stored = store::latest_dependency_inventory(cache, &repository, &oid, ecosystems)?;
         Ok(stored.map(|read| scoped(&read, ecosystems)))
     })();
     settle(read, |_| None)
@@ -255,7 +273,8 @@ pub fn read_inventory(
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<DependencyInventoryOutcome> {
     let read = (|| {
-        let entry = index.revision(path, revision.as_str())?;
+        *locked(&index.searched.0)? = ecosystems.to_vec();
+        let entry = index.revision_for(path, revision.as_str(), ecosystems.to_vec())?;
         let full = index.full(path, &entry, cache)?;
         let mut read = scoped(&full, ecosystems);
         read.notices.extend(local_licenses(&mut read.inventory, checkpoint)?);
@@ -737,16 +756,38 @@ fn classify(error: &Error) -> Option<DependencyUnavailable> {
     }
 }
 
+pub fn list_documents(
+    reader: &RevisionBlobReader<'_>,
+    ecosystems: &[Ecosystem],
+) -> Result<(RevisionTreeListing, Option<Ecosystem>)> {
+    let mut merged = RevisionTreeListing {
+        paths: Vec::new(),
+        truncation: RevisionTreeListingTruncation::Complete,
+        entries_walked: 0,
+    };
+    let mut cut = None;
+    for &ecosystem in ecosystems {
+        let listing = reader.list_blob_paths_matching(&|name| is_document_of(ecosystem, name))?;
+        merged.paths.extend(listing.paths);
+        merged.entries_walked = merged.entries_walked.max(listing.entries_walked);
+        if cut.is_none() && listing.truncation != RevisionTreeListingTruncation::Complete {
+            merged.truncation = listing.truncation;
+            cut = Some(ecosystem);
+        }
+    }
+    Ok((merged, cut))
+}
+
 fn inventory_of(
     path: &str,
-    repository_id: &str,
-    oid: &str,
+    entry: &RevisionIndex,
     cache: Option<&Engine>,
 ) -> Result<DependencyInventoryRead> {
-    let ecosystems = &DEPENDENCY_ECOSYSTEMS;
+    let (repository_id, oid, ecosystems) =
+        (entry.repository.as_str(), entry.oid.as_str(), entry.ecosystems.as_slice());
     let source = RevisionBlobSource::open(path)?;
     let reader = source.revision(oid)?;
-    let listing = reader.list_blob_paths_matching(&is_document)?;
+    let (listing, _) = list_documents(&reader, ecosystems)?;
     let identity = documents_identity(&reader, &listing)?;
     if let Some(engine) = cache
         && let Some(cached) =

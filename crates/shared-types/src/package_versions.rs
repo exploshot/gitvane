@@ -1,7 +1,6 @@
 use semver::{BuildMetadata, Prerelease, Version};
 
 const MAX_VERSION_PARTS: usize = 4;
-const REVISION_BITS: u32 = 32;
 const FLOATING_MARKER: char = '*';
 const PROPERTY_MARKER: char = '$';
 
@@ -19,24 +18,22 @@ fn encoded(raw: &str, minimum_parts: usize) -> Option<Version> {
         if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
             return None;
         }
-        *slot = u64::from(part.parse::<u32>().ok()?);
+        *slot = part.parse::<u64>().ok()?;
         count = index + 1;
     }
     if count < minimum_parts {
         return None;
     }
     let [major, minor, patch, revision] = parts;
-    Some(Version {
-        major,
-        minor,
-        patch: (patch << REVISION_BITS) | revision,
-        pre: Prerelease::new(label).ok()?,
-        build: BuildMetadata::EMPTY,
-    })
+    let build = match revision {
+        0 => BuildMetadata::EMPTY,
+        revision => BuildMetadata::new(&revision.to_string()).ok()?,
+    };
+    Some(Version { major, minor, patch, pre: Prerelease::new(label).ok()?, build })
 }
 
 pub fn release_version(raw: &str) -> Option<Version> {
-    encoded(raw, 3)
+    Version::parse(raw).ok().or_else(|| encoded(raw, MAX_VERSION_PARTS))
 }
 
 pub fn nuget_version(raw: &str) -> Option<Version> {

@@ -171,7 +171,7 @@ impl ReleaseConstraint {
         if value.len() > MAX_DEPENDENCY_VERSION_BYTES {
             return Err(payload::invalid(ecosystem, INVALID_RELEASE_CONSTRAINT));
         }
-        if value.trim().is_empty() {
+        if value.trim().is_empty() && ecosystem != Ecosystem::NuGet {
             return Ok(Self::Unsupported(ecosystem));
         }
         match ecosystem {

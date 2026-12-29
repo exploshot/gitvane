@@ -191,6 +191,15 @@ fn corpus_status_is_coherent_and_missing_ecosystems_never_report_fresh() {
             &[],
         )
         .expect("cargo");
+    store
+        .replace_ecosystem(
+            Ecosystem::NuGet,
+            &revision(SECOND_DIGEST_BYTE),
+            FETCHED_AT + 1,
+            corpus(0, false),
+            &[],
+        )
+        .expect("nuget");
     let complete = store.status(FETCHED_AT + 1).expect("complete snapshot");
     assert!(complete.counts_by_ecosystem.len() >= 2);
     assert_eq!(complete.record_count, 5);

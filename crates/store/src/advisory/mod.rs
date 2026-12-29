@@ -103,7 +103,7 @@ impl AdvisoryStore {
             let package = package?;
             records::validate(&package)?;
             let identifier = package.finding.identifier.primary.clone();
-            let name = records::normalized_package_name(ecosystem, &package.name);
+            let name = ecosystem.package_key(&package.name);
             let key = (identifier.clone(), name.clone());
             if let Some(group) = grouped.get_mut(&key) {
                 let before = records::grouped_package_bytes(group)?;
@@ -161,7 +161,7 @@ impl AdvisoryStore {
             let mut occupied = grouped_bytes;
             let mut inserted_markers = BTreeSet::new();
             for marker in markers {
-                let name = records::normalized_package_name(marker.ecosystem, &marker.name);
+                let name = marker.ecosystem.package_key(&marker.name);
                 if !inserted_markers.insert((name.clone(), marker.identifier.as_str())) {
                     continue;
                 }

@@ -54,11 +54,40 @@ fn document<'a>(path: &str, bytes: &'a [u8]) -> Result<roxmltree::Document<'a>> 
     Ok(parsed)
 }
 
-struct Declared {
-    name: String,
+#[derive(Clone)]
+struct Written {
     raw: String,
     span: Option<SourceSpan>,
+}
+
+struct Declared {
+    name: String,
+    version: Option<Written>,
     conditional: bool,
+}
+
+impl Declared {
+    fn raw(&self) -> Option<&str> {
+        self.version.as_ref().map(|written| written.raw.as_str())
+    }
+
+    fn constraint(&self, range: Option<&NugetRange>) -> DeclaredConstraint {
+        let section = Some(PACKAGE_REFERENCE.to_owned());
+        match &self.version {
+            Some(Written { raw, span }) => DeclaredConstraint {
+                kind: constraint_kind(raw, range),
+                raw: raw.clone(),
+                span: *span,
+                section,
+            },
+            None => DeclaredConstraint {
+                kind: ConstraintKind::Unparsed,
+                raw: String::new(),
+                span: None,
+                section,
+            },
+        }
+    }
 }
 
 fn span(node: Node<'_, '_>, range: std::ops::Range<usize>) -> Option<SourceSpan> {
@@ -90,13 +119,12 @@ fn items(path: &str, bytes: &[u8], tag: &str) -> Result<Vec<Declared>> {
         }
         let written =
             written_version(node, VERSION_OVERRIDE).or_else(|| written_version(node, VERSION));
-        let (raw, span) = match written {
-            Some((raw, span)) => (raw.to_owned(), span),
-            None => (String::new(), None),
-        };
-        if raw.len() > MAX_DEPENDENCY_VERSION_BYTES || raw.chars().any(char::is_control) {
+        if written.is_some_and(|(raw, _)| {
+            raw.len() > MAX_DEPENDENCY_VERSION_BYTES || raw.chars().any(char::is_control)
+        }) {
             return Err(invalid_at(path, INVALID_NAME));
         }
+        let version = written.map(|(raw, span)| Written { raw: raw.to_owned(), span });
         let conditional = node
             .ancestors()
             .chain(node.children())
@@ -104,7 +132,7 @@ fn items(path: &str, bytes: &[u8], tag: &str) -> Result<Vec<Declared>> {
         if found.len() >= MAX_DEPENDENCY_INSIGHTS {
             return Err(invalid_at(path, DEPENDENCY_BUDGET));
         }
-        found.push(Declared { name: name.to_owned(), raw, span, conditional });
+        found.push(Declared { name: name.to_owned(), version, conditional });
     }
     Ok(found)
 }
@@ -118,7 +146,7 @@ fn merged(items: Vec<Declared>) -> BTreeMap<String, Declared> {
             }
             std::collections::btree_map::Entry::Occupied(slot) => {
                 let known = slot.into_mut();
-                known.conditional |= item.conditional || known.raw != item.raw;
+                known.conditional |= item.conditional || known.raw() != item.raw();
             }
         }
     }
@@ -136,16 +164,15 @@ fn declarations(
     Ok(merged(items(path, bytes, PACKAGE_REFERENCE)?)
         .into_iter()
         .map(|(key, mut item)| {
-            if item.raw.is_empty()
-                && let Some(version) = versions.get(&key)
+            if item.version.is_none()
+                && let Some(central) = versions.get(&key)
             {
-                item.raw.clone_from(&version.raw);
-                item.conditional |= version.conditional;
-                item.span = None;
+                item.version =
+                    central.version.clone().map(|written| Written { span: None, ..written });
+                item.conditional |= central.conditional;
             }
             if item.conditional {
-                item.raw.clear();
-                item.span = None;
+                item.version = None;
             }
             item
         })
@@ -270,7 +297,7 @@ pub(crate) fn analyze(
     let workspace_root = path.rsplit_once('/').map_or("", |(directory, _)| directory);
     let mut rows = Vec::new();
     for declared in declarations(project, central)? {
-        let range = NugetRange::parse(&declared.raw);
+        let range = declared.raw().and_then(NugetRange::parse);
         let public = valid_package_id(&declared.name);
         let base = DependencyInsight {
             identity: DependencyIdentity {
@@ -282,12 +309,7 @@ pub(crate) fn analyze(
                 manifest_path: path.to_owned(),
                 workspace_root: workspace_root.to_owned(),
             },
-            declared: DeclaredConstraint {
-                kind: constraint_kind(&declared.raw, range.as_ref()),
-                raw: declared.raw,
-                span: declared.span,
-                section: Some(PACKAGE_REFERENCE.to_owned()),
-            },
+            declared: declared.constraint(range.as_ref()),
             resolved: None,
             resolution_state: ResolutionState::Unresolved,
             unsupported_reason: None,

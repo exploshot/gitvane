@@ -62,12 +62,6 @@ impl Ecosystem {
         }
     }
 
-    pub fn enabled_by_default(self) -> bool {
-        match self {
-            Self::Npm | Self::CratesIo | Self::NuGet => true,
-        }
-    }
-
     pub fn osv_name(self) -> &'static str {
         match self {
             Self::Npm => "npm",
@@ -118,8 +112,8 @@ impl Ecosystem {
     }
 }
 
-pub fn default_enabled_ecosystems() -> Vec<Ecosystem> {
-    DEPENDENCY_ECOSYSTEMS.into_iter().filter(|ecosystem| ecosystem.enabled_by_default()).collect()
+fn ecosystems_before_recording() -> Vec<Ecosystem> {
+    vec![Ecosystem::Npm, Ecosystem::CratesIo]
 }
 
 #[derive(
@@ -812,10 +806,12 @@ impl DependencyNetworkMode {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+#[serde(remote = "Self", rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct DependencyInsightSettings {
     pub network_mode: DependencyNetworkMode,
     pub enabled_ecosystems: Vec<Ecosystem>,
+    #[serde(default = "ecosystems_before_recording")]
+    pub known_ecosystems: Vec<Ecosystem>,
     pub sync_cadence_hours: u32,
     pub corpus_budget_bytes: u64,
 }
@@ -824,10 +820,37 @@ impl Default for DependencyInsightSettings {
     fn default() -> Self {
         Self {
             network_mode: DependencyNetworkMode::default(),
-            enabled_ecosystems: default_enabled_ecosystems(),
+            enabled_ecosystems: DEPENDENCY_ECOSYSTEMS.to_vec(),
+            known_ecosystems: DEPENDENCY_ECOSYSTEMS.to_vec(),
             sync_cadence_hours: DEFAULT_ADVISORY_SYNC_CADENCE_HOURS,
             corpus_budget_bytes: DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES,
         }
+    }
+}
+
+impl serde::Serialize for DependencyInsightSettings {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for DependencyInsightSettings {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        let mut settings = Self::deserialize(deserializer)?;
+        for ecosystem in DEPENDENCY_ECOSYSTEMS {
+            if !settings.known_ecosystems.contains(&ecosystem)
+                && !settings.enabled_ecosystems.contains(&ecosystem)
+            {
+                settings.enabled_ecosystems.push(ecosystem);
+            }
+        }
+        settings.known_ecosystems = DEPENDENCY_ECOSYSTEMS.to_vec();
+        Ok(settings)
     }
 }
 

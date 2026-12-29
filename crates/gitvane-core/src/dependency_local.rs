@@ -11,7 +11,7 @@ use dependency_insights::policy::{
 };
 use dependency_insights::revision;
 use futures_util::stream::{FuturesUnordered, StreamExt};
-use git_engine::{RevisionBlobSource, RevisionTreeListingTruncation};
+use git_engine::RevisionBlobSource;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::NUGET_CENTRAL_FILE;
 use shared_types::dependency_insights::RELEASE_CACHE_MAX_AGE_SECONDS;
@@ -28,7 +28,7 @@ use shared_types::{
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dependency_reads::{
-    fetch_dependency_inventory, fetch_dependency_tree, origin_documents,
+    fetch_dependency_inventory, fetch_dependency_tree, list_documents, origin_documents,
     stored_inventory as read_stored_inventory,
 };
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -355,8 +355,10 @@ pub async fn working_tree_summary(
     settings: &DependencyInsightSettings,
 ) -> Result<DependencyDiffSummary> {
     let (worktree, wanted) = (worktree.to_path_buf(), paths.to_vec());
-    let documents =
-        run_blocking(WORKING_OPERATION, move || working_documents(&worktree, &wanted)).await?;
+    let ecosystems = settings.enabled_ecosystems.clone();
+    let (documents, incomplete) =
+        run_blocking(WORKING_OPERATION, move || working_documents(&worktree, &wanted, &ecosystems))
+            .await?;
     let (directory, owned) = (directory.to_path_buf(), settings.clone());
     let (head, notices) = run_blocking(WORKING_OPERATION, move || {
         let (rows, notices) = revision::analyze(&documents, &owned.enabled_ecosystems)?;
@@ -364,27 +366,38 @@ pub async fn working_tree_summary(
         Ok((head, notices))
     })
     .await?;
-    Ok(summarize(
-        paths,
-        SummaryRead { head, notices, incomplete: None, unavailable: None },
-        settings,
-    ))
+    Ok(summarize(paths, SummaryRead { head, notices, incomplete, unavailable: None }, settings))
 }
 
-fn working_documents(worktree: &Path, paths: &[String]) -> Result<BTreeMap<String, Vec<u8>>> {
+type WorkingDocuments = (BTreeMap<String, Vec<u8>>, Option<DependencyReadLimit>);
+
+fn working_documents(
+    worktree: &Path,
+    paths: &[String],
+    ecosystems: &[Ecosystem],
+) -> Result<WorkingDocuments> {
     let root = worktree
         .to_str()
         .ok_or_else(|| Error::RepositoryPathUnavailable { path: worktree.to_path_buf() })?;
+    let searched = |path: &String| {
+        path.rsplit('/').next().is_some_and(|name| {
+            ecosystems.iter().any(|ecosystem| revision::is_document_of(*ecosystem, name))
+        })
+    };
     let mut wanted: BTreeSet<String> =
-        paths.iter().flat_map(|path| origin_documents(path)).collect();
+        paths.iter().flat_map(|path| origin_documents(path)).filter(searched).collect();
+    let mut incomplete = None;
     match git_engine::resolve_revision(root, WORKING_BASE_REVISION) {
         Ok(oid) => {
-            let listing = RevisionBlobSource::open(root)?
-                .revision(&oid)?
-                .list_blob_paths_matching(&revision::is_document)?;
-            if listing.truncation != RevisionTreeListingTruncation::Complete {
-                return Err(revision::invalid(INCOMPLETE_TREE));
-            }
+            let source = RevisionBlobSource::open(root)?;
+            let (listing, cut) = list_documents(&source.revision(&oid)?, ecosystems)?;
+            incomplete = match cut {
+                None => None,
+                Some(Ecosystem::NuGet) => Some(DependencyReadLimit::TreeListing),
+                Some(Ecosystem::Npm | Ecosystem::CratesIo) => {
+                    return Err(revision::invalid(INCOMPLETE_TREE));
+                }
+            };
             wanted.extend(listing.paths);
         }
         Err(Error::RevisionNotFound { .. }) => {}

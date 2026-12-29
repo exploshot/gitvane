@@ -1,6 +1,6 @@
 use shared_types::{
-    DEPENDENCY_ECOSYSTEMS, DependencyIdentity, DependencyInventoryOutcome, DependencyRevision,
-    DependencyUsageQuery,
+    DEPENDENCY_ECOSYSTEMS, DependencyIdentity, DependencyInventoryOutcome, DependencyReadLimit,
+    DependencyRevision, DependencyUsageQuery, Ecosystem,
 };
 use workspace_runtime::dependency_reads::{
     DependencyIndex, read_inventory, read_locations, read_usages,
@@ -177,4 +177,31 @@ fn a_later_registry_download_updates_the_same_revision() {
     assert_eq!(before.inventory.revision_oid, after.inventory.revision_oid);
     assert_eq!(license(&after).as_deref(), Some("MIT"));
     assert_eq!(tree_license(tree()).as_deref(), Some("MIT"));
+}
+
+#[test]
+fn dotnet_files_leave_the_other_ecosystems_their_own_file_limit() {
+    let (root, path) = repository_at("", "nested");
+    for index in 0..=git_engine::MAX_MANIFEST_MATCHES {
+        std::fs::write(root.path().join(format!("a{index}.csproj")), "<Project/>")
+            .expect("project");
+    }
+    let repo = git2::Repository::open(&path).expect("open");
+    git_fixtures::stage_all(&repo);
+    let signature = git_fixtures::signature("test", "test@example.com");
+    let parent = repo.head().expect("head").peel_to_commit().expect("commit").id();
+    git_fixtures::commit_staged_to(&repo, Some("HEAD"), &[parent], "dotnet", &signature);
+    let revision = DependencyRevision::try_new("HEAD".to_owned()).expect("revision");
+    let index = DependencyIndex::default();
+    let read = |ecosystems: &[Ecosystem]| {
+        let DependencyInventoryOutcome::Ready(read) =
+            read_inventory(&path, &revision, ecosystems, None, &index, &|| Ok(()))
+                .expect("inventory")
+        else {
+            panic!("inventory unavailable");
+        };
+        (read.direct.len(), read.incomplete)
+    };
+    assert_eq!(read(&DEPENDENCY_ECOSYSTEMS), (2, Some(DependencyReadLimit::TreeListing)));
+    assert_eq!(read(&[Ecosystem::CratesIo]), (2, None));
 }

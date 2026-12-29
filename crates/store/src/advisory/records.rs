@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use shared_errors::Result;
 use shared_types::{
-    ADVISORY_BUNDLE_DIGEST_HEX_LENGTH, AdvisorySeverity, Ecosystem, MAX_ADVISORY_AFFECTED_VERSIONS,
+    ADVISORY_BUNDLE_DIGEST_HEX_LENGTH, AdvisorySeverity, MAX_ADVISORY_AFFECTED_VERSIONS,
     MAX_ADVISORY_ALIASES, MAX_ADVISORY_LINKS, MAX_ADVISORY_SUMMARY_BYTES,
     MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_VERSION_BYTES,
 };
@@ -49,10 +49,6 @@ pub(super) fn text(value: &str, maximum: usize) -> Result<()> {
         return Err(invalid(TEXT_INVALID));
     }
     Ok(())
-}
-
-pub(super) fn normalized_package_name(ecosystem: Ecosystem, name: &str) -> String {
-    ecosystem.package_key(name)
 }
 
 pub(super) fn grouped_package_bytes(package: &AdvisoryPackage) -> Result<u64> {
@@ -173,7 +169,7 @@ pub(super) fn validate_markers(
     let mut counts = std::collections::BTreeMap::new();
     for marker in markers {
         validate_marker(ecosystem, marker)?;
-        let name = normalized_package_name(ecosystem, &marker.name);
+        let name = ecosystem.package_key(&marker.name);
         let identifiers: &mut std::collections::BTreeSet<&str> = counts.entry(name).or_default();
         identifiers.insert(marker.identifier.as_str());
         if identifiers.len() > shared_types::MAX_ADVISORY_FINDINGS {

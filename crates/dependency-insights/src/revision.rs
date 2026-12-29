@@ -30,7 +30,9 @@ pub const RELATED_NAMES: [&str; 13] = [
     "config",
     "config.toml",
 ];
-pub const MAX_REVISION_DOCUMENTS: usize = 128;
+const MAX_DOCUMENTS_PER_ECOSYSTEM: usize = 64;
+pub const MAX_REVISION_DOCUMENTS: usize =
+    MAX_DOCUMENTS_PER_ECOSYSTEM * shared_types::DEPENDENCY_ECOSYSTEM_COUNT;
 pub const MAX_REVISION_BYTES: usize = 32 * 1024 * 1024;
 const MAX_REVISION_DEPTH: usize = 32;
 const NPM_CONFIG: &str = ".npmrc";
@@ -46,10 +48,21 @@ const PNPM_MANAGER: &str = "pnpm";
 const NPM_MANAGER: &str = "npm";
 const MANAGER_VERSION_SEPARATOR: char = '@';
 
-pub fn is_document(file_name: &str) -> bool {
-    MANIFEST_NAMES.contains(&file_name)
-        || RELATED_NAMES.contains(&file_name)
-        || Ecosystem::NuGet.is_manifest(file_name)
+pub fn is_document_of(ecosystem: Ecosystem, file_name: &str) -> bool {
+    ecosystem.owns_file(file_name)
+        || match ecosystem {
+            Ecosystem::CratesIo => {
+                file_name == CARGO_LOCK
+                    || CARGO_CONFIG.iter().any(|path| path.rsplit('/').next() == Some(file_name))
+            }
+            Ecosystem::Npm => {
+                [npm::SHRINKWRAP_LOCK, npm::PACKAGE_LOCK, npm::PNPM_LOCK, NPM_CONFIG, YARN_CONFIG]
+                    .contains(&file_name)
+            }
+            Ecosystem::NuGet => {
+                file_name == nuget::NUGET_LOCK || nuget::NUGET_CONFIGS.contains(&file_name)
+            }
+        }
 }
 
 pub fn invalid(detail: &str) -> Error {
@@ -277,7 +290,8 @@ fn manifest_rows(
             .map(|(path, bytes)| (path.as_str(), bytes.as_slice()));
         let configured = Configuration::from_result(nuget_configuration(documents, path));
         let mut attempt = |lock: Option<(&str, &[u8])>| -> Result<Vec<DependencyInsight>> {
-            let (mut rows, parsed) = nuget::analyze((path.as_str(), bytes.as_slice()), central, lock)?;
+            let (mut rows, parsed) =
+                nuget::analyze((path.as_str(), bytes.as_slice()), central, lock)?;
             registry::refuse_redirected(&mut rows, &configured, &configured);
             if let (Some(graphs), Some(parsed)) = (graphs.as_deref_mut(), &parsed) {
                 graphs.record(&rows, |_| Ok(parsed.graph()))?;

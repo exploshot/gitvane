@@ -81,7 +81,7 @@ pub(super) fn rejected_identifiers(
     ecosystem: Ecosystem,
     name: &str,
 ) -> Result<Vec<String>> {
-    let normalized_name = records::normalized_package_name(ecosystem, name);
+    let normalized_name = ecosystem.package_key(name);
     let rows =
         snapshot.scan_prefix(&ADVISORY_REJECTED, &name_prefix(ecosystem, &normalized_name))?;
     if rows.len() > MAX_ADVISORY_FINDINGS {
@@ -104,7 +104,7 @@ pub(super) fn lookup(
     ecosystem: Ecosystem,
     name: &str,
 ) -> Result<Vec<AdvisoryFinding>> {
-    let normalized_name = records::normalized_package_name(ecosystem, name);
+    let normalized_name = ecosystem.package_key(name);
     let rows =
         snapshot.scan_prefix(&ADVISORY_PACKAGES, &name_prefix(ecosystem, &normalized_name))?;
     if rows.len() > MAX_ADVISORY_FINDINGS {
@@ -113,7 +113,7 @@ pub(super) fn lookup(
     rows.into_iter()
         .map(|(_, record)| {
             let stored = record.value;
-            if records::normalized_package_name(ecosystem, &stored.name) != normalized_name
+            if ecosystem.package_key(&stored.name) != normalized_name
                 || stored.finding_json.len() > MAX_METADATA_BYTES
             {
                 return Err(invalid(JSON_OVERSIZED));

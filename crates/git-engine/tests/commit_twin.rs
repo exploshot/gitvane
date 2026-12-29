@@ -6,8 +6,8 @@ use shared_errors::{CommitCause, Error};
 use shared_types::{CommitRequest, Signature as RequestSignature};
 
 use crate::common::git_twin::{
-    TwinRepos, apply_fixed_environment, assert_child_succeeded, assert_identical, real_git_output,
-    spawn_gitvane_child,
+    TwinRepos, apply_fixed_environment, assert_child_succeeded, assert_identical, real_git,
+    real_git_output, spawn_gitvane_child,
 };
 use crate::common::git_version::{Version, running_git_version};
 
@@ -737,8 +737,7 @@ fn remote_fixture(path: &Path) {
     fixture(path);
     let repo = Repository::open(path).unwrap();
     repo.remote("origin", "https://example.test/team/repo.git").unwrap();
-    let oid = repo.refname_to_id("HEAD").unwrap();
-    repo.reference("refs/remotes/origin/main", oid, false, "fixture remote").unwrap();
+    real_git(path, &["update-ref", "-m", "fixture remote", "refs/remotes/origin/main", "HEAD"]);
     repo.reference_symbolic(
         "refs/remotes/origin/HEAD",
         "refs/remotes/origin/main",

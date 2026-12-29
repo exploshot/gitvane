@@ -19,6 +19,8 @@ const CRATES_INDEX_ORIGIN: &str = "https://index.crates.io";
 const NUGET_ORIGIN: &str = "https://api.nuget.org";
 const NUGET_REGISTRATION: &str = "/v3/registration5-gz-semver2";
 const PYPI_ORIGIN: &str = "https://pypi.org";
+const GO_PROXY_ORIGIN: &str = "https://proxy.golang.org";
+const GO_ESCAPE: char = '!';
 const GZIP_ENCODING: &str = "gzip";
 const MAX_REGISTRATION_PAGES: usize = 64;
 pub const RELEASE_USER_AGENT: &str =
@@ -30,13 +32,14 @@ const REQUEST_TIMEOUT_SECONDS: u64 = 60;
 const CONNECT_TIMEOUT_SECONDS: u64 = 10;
 const MAX_RETRY_DELAY_SECONDS: u64 = 86_400;
 const FALLBACK_RETRY_DELAY_SECONDS: u64 = 60;
-const CRATES_INDEX_ACCEPT: &str = "text/plain";
+const TEXT_ACCEPT: &str = "text/plain";
 const NPM_ACCEPT: &str = "application/vnd.npm.install-v1+json";
 const JSON_ACCEPT: &str = "application/json";
 static NEXT_CRATES_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
 static NEXT_NPM_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
 static NEXT_NUGET_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
 static NEXT_PYPI_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
+static NEXT_GO_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
 
 pub type ReleaseHttpFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
 
@@ -108,42 +111,32 @@ impl<H: ReleaseHttp> RegistryReleaseTransport<H> {
         headers.insert(
             ACCEPT,
             HeaderValue::from_static(match ecosystem {
-                Ecosystem::CratesIo => CRATES_INDEX_ACCEPT,
+                Ecosystem::CratesIo | Ecosystem::Go => TEXT_ACCEPT,
                 Ecosystem::Npm if request.include_release_times => JSON_ACCEPT,
                 Ecosystem::Npm => NPM_ACCEPT,
                 Ecosystem::NuGet | Ecosystem::PyPi => JSON_ACCEPT,
             }),
         );
         let bytes = self.document(ecosystem, url, headers.clone()).await?;
-        let pages = match ecosystem {
-            Ecosystem::Npm | Ecosystem::CratesIo | Ecosystem::PyPi => Vec::new(),
-            Ecosystem::NuGet => self.registration_pages(request, &bytes, &headers).await?,
-        };
+        let pages = self.follow_ups(request, &bytes, &headers).await?;
         super::payload::parse(request, &bytes, &pages)
     }
 
-    async fn registration_pages(
+    async fn follow_ups(
         &self,
         request: &ReleaseRequest,
-        index: &[u8],
+        first: &[u8],
         headers: &HeaderMap,
     ) -> Result<Vec<Vec<u8>>> {
         let ecosystem = request.ecosystem();
-        let missing = super::payload::missing_pages(index)?;
-        if missing.len() > MAX_REGISTRATION_PAGES {
-            return Err(super::payload::invalid(ecosystem, "too many release pages"));
-        }
-        let package = request.package().as_str().to_ascii_lowercase();
-        let prefix = format!("{NUGET_ORIGIN}{NUGET_REGISTRATION}/{package}/");
-        let mut total = index.len() as u64;
-        let mut pages = Vec::with_capacity(missing.len());
-        for page in missing {
-            let url = Url::parse(&page)
-                .map_err(|_| failed(ecosystem, "cannot read registry page URL"))?;
-            validate_origin(ecosystem, &url)?;
-            if !url.as_str().starts_with(&prefix) {
-                return Err(super::payload::invalid(ecosystem, "release page outside the package"));
-            }
+        let urls = match ecosystem {
+            Ecosystem::Npm | Ecosystem::CratesIo | Ecosystem::PyPi => Vec::new(),
+            Ecosystem::NuGet => registration_urls(request, first)?,
+            Ecosystem::Go => version_info_urls(request, first)?,
+        };
+        let mut total = first.len() as u64;
+        let mut pages = Vec::with_capacity(urls.len());
+        for url in urls {
             let bytes = self.document(ecosystem, url, headers.clone()).await?;
             total = total.saturating_add(bytes.len() as u64);
             check_size(total)?;
@@ -277,6 +270,7 @@ impl ReleaseHttp for ReqwestReleaseHttp {
             Ecosystem::Npm => &NEXT_NPM_REQUEST,
             Ecosystem::NuGet => &NEXT_NUGET_REQUEST,
             Ecosystem::PyPi => &NEXT_PYPI_REQUEST,
+            Ecosystem::Go => &NEXT_GO_REQUEST,
         }
     }
 
@@ -301,8 +295,57 @@ impl ReleaseHttp for ReqwestReleaseHttp {
     }
 }
 
+fn registration_urls(request: &ReleaseRequest, index: &[u8]) -> Result<Vec<Url>> {
+    let ecosystem = request.ecosystem();
+    let missing = super::payload::missing_pages(index)?;
+    if missing.len() > MAX_REGISTRATION_PAGES {
+        return Err(super::payload::invalid(ecosystem, "too many release pages"));
+    }
+    let package = request.package().as_str().to_ascii_lowercase();
+    let prefix = format!("{NUGET_ORIGIN}{NUGET_REGISTRATION}/{package}/");
+    missing
+        .into_iter()
+        .map(|page| {
+            let url = Url::parse(&page)
+                .map_err(|_| failed(ecosystem, "cannot read registry page URL"))?;
+            validate_origin(ecosystem, &url)?;
+            if !url.as_str().starts_with(&prefix) {
+                return Err(super::payload::invalid(ecosystem, "release page outside the package"));
+            }
+            Ok(url)
+        })
+        .collect()
+}
+
+fn go_escaped(raw: &str) -> String {
+    let mut escaped = String::with_capacity(raw.len());
+    for character in raw.chars() {
+        if character.is_ascii_uppercase() {
+            escaped.push(GO_ESCAPE);
+        }
+        escaped.push(character.to_ascii_lowercase());
+    }
+    escaped
+}
+
+fn version_info_urls(request: &ReleaseRequest, list: &[u8]) -> Result<Vec<Url>> {
+    let package = go_escaped(request.package().as_str());
+    super::payload::selected_go_versions(request, list)?
+        .iter()
+        .map(|version| {
+            registry_url(request, &format!("/{package}/@v/{}.info", go_escaped(version)))
+        })
+        .collect()
+}
+
+fn registry_url(request: &ReleaseRequest, path: &str) -> Result<Url> {
+    let url = Url::parse(&format!("{}{path}", origin(request.ecosystem())))
+        .map_err(|_| failed(request.ecosystem(), "cannot build registry URL"))?;
+    validate_origin(request.ecosystem(), &url)?;
+    Ok(url)
+}
+
 fn request_url(request: &ReleaseRequest) -> Result<Url> {
-    let origin = origin(request.ecosystem());
     let package = request.package().as_str();
     let path = match request.ecosystem() {
         Ecosystem::CratesIo => crates_index_path(&package.to_ascii_lowercase()),
@@ -311,11 +354,9 @@ fn request_url(request: &ReleaseRequest) -> Result<Url> {
             format!("{NUGET_REGISTRATION}/{}/index.json", package.to_ascii_lowercase())
         }
         Ecosystem::PyPi => format!("/pypi/{}/json", Ecosystem::PyPi.package_key(package)),
+        Ecosystem::Go => format!("/{}/@v/list", go_escaped(package)),
     };
-    let url = Url::parse(&format!("{origin}{path}"))
-        .map_err(|_| failed(request.ecosystem(), "cannot build registry URL"))?;
-    validate_origin(request.ecosystem(), &url)?;
-    Ok(url)
+    registry_url(request, &path)
 }
 
 fn crates_index_path(name: &str) -> String {
@@ -332,6 +373,7 @@ fn origin(ecosystem: Ecosystem) -> &'static str {
         Ecosystem::Npm => NPM_REGISTRY_ORIGIN,
         Ecosystem::NuGet => NUGET_ORIGIN,
         Ecosystem::PyPi => PYPI_ORIGIN,
+        Ecosystem::Go => GO_PROXY_ORIGIN,
     }
 }
 

@@ -219,6 +219,7 @@ fn ecosystem_key(ecosystem: Ecosystem) -> &'static str {
         Ecosystem::CratesIo => "cargo",
         Ecosystem::NuGet => "nuget",
         Ecosystem::PyPi => "pypi",
+        Ecosystem::Go => "go",
     }
 }
 

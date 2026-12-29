@@ -2,6 +2,7 @@ pub mod bump;
 pub mod cargo;
 pub mod compare;
 pub mod config_export;
+mod go;
 mod input;
 pub mod inventory;
 pub mod locate;

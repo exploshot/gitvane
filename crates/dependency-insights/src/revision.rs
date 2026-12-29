@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::{
-    MAX_DEPENDENCY_VERSION_BYTES, NUGET_CENTRAL_FILE, PYTHON_PROJECT_FILE, ResolvedVersion,
+    GO_MANIFEST, GO_WORK_FILE, MAX_DEPENDENCY_VERSION_BYTES, NUGET_CENTRAL_FILE,
+    PYTHON_PROJECT_FILE, ResolvedVersion,
 };
 use shared_types::{
     AdvisoryProvenance, DeclaredConstraint, DependencyIdentity, DependencyInsight,
@@ -14,16 +15,16 @@ use shared_types::{
 
 use crate::input::check_name_length;
 use crate::inventory::LockGraphs;
-use crate::{cargo, npm, nuget, python};
+use crate::{cargo, go, npm, nuget, python};
 use registry::{CargoConfig, Configuration, NpmConfig, PrivateSource};
 
 pub use registry::{
     MAX_CONFIG_BYTES, MAX_CONFIG_DEPTH, MAX_CONFIG_ENTRIES, MAX_CONFIG_LINE_BYTES, MAX_CONFIG_NODES,
 };
 
-pub const MANIFEST_NAMES: [&str; 4] =
-    ["Cargo.toml", "package.json", PYTHON_PROJECT_FILE, "requirements.txt"];
-pub const RELATED_NAMES: [&str; 19] = [
+pub const MANIFEST_NAMES: [&str; 5] =
+    ["Cargo.toml", "package.json", PYTHON_PROJECT_FILE, "requirements.txt", GO_MANIFEST];
+pub const RELATED_NAMES: [&str; 25] = [
     "Cargo.lock",
     "package-lock.json",
     "npm-shrinkwrap.json",
@@ -43,10 +44,17 @@ pub const RELATED_NAMES: [&str; 19] = [
     ".yarnrc.yml",
     "config",
     "config.toml",
+    GO_WORK_FILE,
+    go::SETTINGS[0],
+    go::SETTINGS[1],
+    go::SETTINGS[2],
+    go::SETTINGS[3],
+    go::SETTINGS[4],
 ];
 const MAX_DOCUMENTS_PER_ECOSYSTEM: usize = 64;
 const MAX_PACKAGE_DOCUMENTS: usize = 512;
-pub const MAX_REVISION_DOCUMENTS: usize = 2 * (MAX_DOCUMENTS_PER_ECOSYSTEM + MAX_PACKAGE_DOCUMENTS);
+pub const MAX_REVISION_DOCUMENTS: usize =
+    2 * MAX_DOCUMENTS_PER_ECOSYSTEM + 3 * MAX_PACKAGE_DOCUMENTS;
 pub const MAX_REVISION_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) const MAX_REVISION_DEPTH: usize = 32;
 const NPM_CONFIG: &str = ".npmrc";
@@ -66,7 +74,7 @@ const MANAGER_VERSION_SEPARATOR: char = '@';
 pub fn document_limit(ecosystem: Ecosystem) -> usize {
     match ecosystem {
         Ecosystem::Npm | Ecosystem::CratesIo => MAX_DOCUMENTS_PER_ECOSYSTEM,
-        Ecosystem::NuGet | Ecosystem::PyPi => MAX_PACKAGE_DOCUMENTS,
+        Ecosystem::NuGet | Ecosystem::PyPi | Ecosystem::Go => MAX_PACKAGE_DOCUMENTS,
     }
 }
 
@@ -87,6 +95,7 @@ pub fn is_document_of(ecosystem: Ecosystem, file_name: &str) -> bool {
             Ecosystem::PyPi => {
                 python::CONFIGS.contains(&file_name) || python::LOCKS.contains(&file_name)
             }
+            Ecosystem::Go => go::SETTINGS.contains(&file_name),
         }
 }
 
@@ -233,6 +242,11 @@ pub(crate) fn collect(
     } else {
         python::PythonFiles::default()
     };
+    let mut go = if ecosystems.contains(&Ecosystem::Go) {
+        go::GoFiles::read(documents)
+    } else {
+        go::GoFiles::default()
+    };
     for (path, bytes) in documents {
         let analysed = manifest_rows(
             documents,
@@ -241,7 +255,7 @@ pub(crate) fn collect(
             graphs.as_deref_mut(),
             &mut cargo_cache,
             &mut notices,
-            (path, bytes, &mut python),
+            (path, bytes, &mut python, &mut go),
         );
         let mut rows = match analysed {
             Ok(Some(rows)) => rows,
@@ -287,7 +301,12 @@ fn manifest_rows(
     mut graphs: Option<&mut LockGraphs>,
     cargo_cache: &mut cargo::CargoDocumentCache,
     notices: &mut Vec<DependencyNotice>,
-    (path, bytes, python): (&String, &Vec<u8>, &mut python::PythonFiles<'_>),
+    (path, bytes, python, go): (
+        &String,
+        &Vec<u8>,
+        &mut python::PythonFiles<'_>,
+        &mut go::GoFiles<'_>,
+    ),
 ) -> Result<Option<Vec<DependencyInsight>>> {
     let name = path.rsplit('/').next();
     let rows = if name == Some(CARGO_MANIFEST) && ecosystems.contains(&Ecosystem::CratesIo) {
@@ -419,6 +438,12 @@ fn manifest_rows(
             Ok(rows)
         };
         unlocked_on_lock_failure(attempt(locked), path, notices, || attempt(None))?
+    } else if let Some(analysed) = go.rows(path) {
+        let (rows, graph) = analysed?;
+        if let Some(graphs) = graphs {
+            graphs.record(&rows, |_| Ok(graph))?;
+        }
+        rows
     } else {
         return Ok(None);
     };

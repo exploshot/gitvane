@@ -1,10 +1,10 @@
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 
-use crate::package_versions::{PackageVersion, nuget_version, python_version};
+use crate::package_versions::{PackageVersion, go_version, nuget_version, python_version};
 
 pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 5;
 pub const DEPENDENCY_RESOLVER_VERSION: u32 = 6;
-pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 4;
+pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 5;
 pub const DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES: u64 = 1_073_741_824;
 pub const MIN_ADVISORY_CORPUS_BYTES: u64 = 67_108_864;
 pub const MAX_ADVISORY_CORPUS_BYTES: u64 = 8_589_934_592;
@@ -47,6 +47,7 @@ pub enum Ecosystem {
     NuGet,
     #[serde(rename = "pypi")]
     PyPi,
+    Go,
 }
 
 pub const NUGET_PROJECT_SUFFIXES: [&str; 3] = [".csproj", ".fsproj", ".vbproj"];
@@ -54,10 +55,12 @@ pub const NUGET_CENTRAL_FILE: &str = "Directory.Packages.props";
 pub const PYTHON_PROJECT_FILE: &str = "pyproject.toml";
 pub const PYTHON_REQUIREMENTS_PREFIX: &str = "requirements";
 pub const PYTHON_REQUIREMENTS_SUFFIX: &str = ".txt";
+pub const GO_MANIFEST: &str = "go.mod";
+pub const GO_WORK_FILE: &str = "go.work";
 const PYTHON_NAME_SEPARATORS: [char; 3] = ['-', '_', '.'];
 
 pub const DEPENDENCY_ECOSYSTEMS: [Ecosystem; DEPENDENCY_ECOSYSTEM_COUNT] =
-    [Ecosystem::Npm, Ecosystem::CratesIo, Ecosystem::NuGet, Ecosystem::PyPi];
+    [Ecosystem::Npm, Ecosystem::CratesIo, Ecosystem::NuGet, Ecosystem::PyPi, Ecosystem::Go];
 
 impl Ecosystem {
     pub fn name(self) -> &'static str {
@@ -66,6 +69,7 @@ impl Ecosystem {
             Self::CratesIo => "cratesIo",
             Self::NuGet => "nuget",
             Self::PyPi => "pypi",
+            Self::Go => "go",
         }
     }
 
@@ -75,6 +79,7 @@ impl Ecosystem {
             Self::CratesIo => "crates.io",
             Self::NuGet => "NuGet",
             Self::PyPi => "PyPI",
+            Self::Go => "Go",
         }
     }
 
@@ -88,17 +93,20 @@ impl Ecosystem {
                     || (file_name.starts_with(PYTHON_REQUIREMENTS_PREFIX)
                         && file_name.ends_with(PYTHON_REQUIREMENTS_SUFFIX))
             }
+            Self::Go => file_name == GO_MANIFEST,
         }
     }
 
     pub fn owns_file(self, file_name: &str) -> bool {
-        self.is_manifest(file_name) || (self == Self::NuGet && file_name == NUGET_CENTRAL_FILE)
+        self.is_manifest(file_name)
+            || (self == Self::NuGet && file_name == NUGET_CENTRAL_FILE)
+            || (self == Self::Go && file_name == GO_WORK_FILE)
     }
 
     pub fn rewrites_manifests(self) -> bool {
         match self {
             Self::Npm | Self::CratesIo => true,
-            Self::NuGet | Self::PyPi => false,
+            Self::NuGet | Self::PyPi | Self::Go => false,
         }
     }
 
@@ -112,13 +120,14 @@ impl Ecosystem {
                 .filter(|part| !part.is_empty())
                 .collect::<Vec<_>>()
                 .join("-"),
+            Self::Go => name.to_owned(),
         }
     }
 
     pub fn same_package(self, left: &str, right: &str) -> bool {
         match self {
             Self::PyPi => self.package_key(left) == self.package_key(right),
-            Self::Npm | Self::CratesIo | Self::NuGet => left == right,
+            Self::Npm | Self::CratesIo | Self::NuGet | Self::Go => left == right,
         }
     }
 
@@ -127,14 +136,14 @@ impl Ecosystem {
             Self::Npm | Self::CratesIo => semver::Version::parse(raw).ok().map(Into::into),
             Self::NuGet => nuget_version(raw),
             Self::PyPi => python_version(raw),
+            Self::Go => go_version(raw),
         }
     }
 
     pub fn advisory_version(self, raw: &str, kind: AdvisoryRangeKind) -> Option<PackageVersion> {
         match self {
             Self::Npm | Self::CratesIo => parse_advisory_version(raw, kind).ok().map(Into::into),
-            Self::NuGet => nuget_version(raw),
-            Self::PyPi => python_version(raw),
+            Self::NuGet | Self::PyPi | Self::Go => self.version(raw),
         }
     }
 }

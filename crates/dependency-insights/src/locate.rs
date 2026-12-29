@@ -9,7 +9,7 @@ use rustix::fs::{Dir, FileType, Mode, OFlags, open, openat};
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_actions::{DependencyLocation, license_within_cap};
 use shared_types::dependency_insights::{
-    DependencyInventory, DependencyNotice, Ecosystem, MAX_DEPENDENCY_INSIGHTS,
+    DependencyInventory, DependencyNotice, Ecosystem, GO_MANIFEST, MAX_DEPENDENCY_INSIGHTS,
     MAX_DEPENDENCY_VERSION_BYTES, PackageSource, SourceSpan,
 };
 
@@ -255,6 +255,11 @@ pub fn lockfile_location(
         NPM_LOCKFILE => npm_position(text, name, version),
         PNPM_LOCKFILE => pnpm_position(text, name, version),
         NUGET_LOCKFILE => nuget_position(text, name, version),
+        GO_MANIFEST => {
+            let needle = format!("{name} {version}");
+            let mut lines = text.lines().enumerate();
+            lines.find_map(|(index, line)| position(index, line.find(&needle)?))
+        }
         _ => None,
     }?;
     Some(DependencyLocation { path: path.to_owned(), line: found.0, column: found.1 })

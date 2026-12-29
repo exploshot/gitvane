@@ -8,7 +8,7 @@ use toml::Value;
 
 use crate::cargo::validate_document;
 use crate::input::{check_name_length, validate_dependency_path};
-use crate::inventory::{LockGraph, LockNode};
+use crate::inventory::{LockGraph, LockNode, add_pinned};
 use crate::npm::document::Document;
 use crate::revision::{
     DEPENDENCY_BUDGET, MAX_REVISION_DEPTH, ancestors, check_declaration, declared_row, directory,
@@ -184,7 +184,7 @@ fn public_index(url: &str) -> bool {
     PUBLIC_INDEXES.contains(&url)
 }
 
-fn include_target(from: &str, target: &str) -> Option<String> {
+pub(crate) fn include_target(from: &str, target: &str) -> Option<String> {
     if target.starts_with('/') {
         return None;
     }
@@ -784,13 +784,7 @@ pub(crate) fn analyze(
             }
             None => match specifiers.as_ref().and_then(PythonSpecifiers::pinned) {
                 Some(version) => {
-                    let node = LockNode {
-                        name: declared.name.clone(),
-                        version: version.to_owned(),
-                        source: PackageSource::Registry,
-                        dependencies: Vec::new(),
-                    };
-                    graph.insert(format!("{key}@{version}").into(), node);
+                    add_pinned(&mut graph, &declared.name, version);
                     rows.push(resolved_row(base, version, path));
                 }
                 None => rows.push(DependencyInsight {

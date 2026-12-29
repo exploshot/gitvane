@@ -14,7 +14,7 @@ use futures_util::stream::{FuturesUnordered, StreamExt};
 use git_engine::RevisionBlobSource;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::RELEASE_CACHE_MAX_AGE_SECONDS;
-use shared_types::dependency_insights::{NUGET_CENTRAL_FILE, PYTHON_PROJECT_FILE};
+use shared_types::dependency_insights::{GO_WORK_FILE, NUGET_CENTRAL_FILE, PYTHON_PROJECT_FILE};
 use shared_types::{
     AdvisoryFreshness, AdvisoryProvenance, ConstraintKind, DEPENDENCY_ECOSYSTEMS,
     DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DeclaredConstraint, DependencyAnalysisScope,
@@ -50,7 +50,9 @@ pub const LIST_ROW_LIMIT: usize = 256;
 const LIST_FINDINGS_PER_ROW: usize = 16;
 const RELEASE_INCIDENT_SCOPE: &str = "registry";
 const NO_STABLE_RELEASE: &str = "some dependencies have no stable release";
-pub const DEPENDENCY_SOURCE_FILES: [&str; 15] = [
+pub const DEPENDENCY_SOURCE_FILES: [&str; 17] = [
+    GO_WORK_FILE,
+    "go.env",
     PYTHON_PROJECT_FILE,
     "uv.lock",
     "poetry.lock",
@@ -531,7 +533,7 @@ pub fn require_complete(incomplete: Option<DependencyReadLimit>) -> Result<()> {
 pub fn require_listed(incomplete: Option<DependencyReadLimit>, wanted: Ecosystem) -> Result<()> {
     let cut = match incomplete {
         Some(DependencyReadLimit::PackageListing) => {
-            matches!(wanted, Ecosystem::NuGet | Ecosystem::PyPi)
+            !matches!(wanted, Ecosystem::Npm | Ecosystem::CratesIo)
         }
         Some(DependencyReadLimit::IncludedFiles) => wanted == Ecosystem::PyPi,
         Some(DependencyReadLimit::Documents | DependencyReadLimit::TreeListing) | None => false,

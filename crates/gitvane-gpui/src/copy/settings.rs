@@ -265,6 +265,7 @@ pub fn ecosystem_label(ecosystem: Ecosystem) -> &'static str {
         Ecosystem::CratesIo => "crates.io",
         Ecosystem::NuGet => "NuGet",
         Ecosystem::PyPi => "PyPI",
+        Ecosystem::Go => "Go",
     }
 }
 

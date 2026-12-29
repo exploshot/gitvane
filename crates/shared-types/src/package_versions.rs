@@ -9,6 +9,7 @@ use python::{PublicKey, PythonKey};
 pub use python::{PythonSpecifiers, python_version};
 
 const MAX_VERSION_PARTS: usize = 4;
+const GO_VERSION_PARTS: usize = 3;
 const FLOATING_MARKER: char = '*';
 const PROPERTY_MARKER: char = '$';
 
@@ -93,6 +94,12 @@ fn encoded(raw: &str, minimum_parts: usize) -> Option<PackageVersion> {
 pub fn release_version(raw: &str) -> Option<PackageVersion> {
     let semantic = Version::parse(raw).ok().map(PackageVersion::from);
     semantic.or_else(|| encoded(raw, MAX_VERSION_PARTS))
+}
+
+pub fn go_version(raw: &str) -> Option<PackageVersion> {
+    let bare = raw.trim_start_matches('v');
+    let semantic = Version::parse(bare).ok().map(PackageVersion::from);
+    semantic.or_else(|| encoded(bare, GO_VERSION_PARTS))
 }
 
 pub fn nuget_version(raw: &str) -> Option<PackageVersion> {

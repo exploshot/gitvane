@@ -217,7 +217,9 @@ fn record_affects(
                 Some(canonical) => canonical,
                 None => exact.as_str(),
             },
-            Ecosystem::CratesIo | Ecosystem::NuGet | Ecosystem::PyPi => exact.as_str(),
+            Ecosystem::CratesIo | Ecosystem::NuGet | Ecosystem::PyPi | Ecosystem::Go => {
+                exact.as_str()
+            }
         };
         if ecosystem == Ecosystem::PyPi && ecosystem.version(canonical).is_none() {
             continue;

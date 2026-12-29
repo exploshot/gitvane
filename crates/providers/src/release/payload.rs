@@ -18,6 +18,7 @@ const FUTURE_RELEASE_TOLERANCE_SECONDS: i64 = 3_600;
 const MAX_RELEASE_RECORDS: usize = 20_000;
 const INVALID_NUGET_METADATA: &str = "invalid NuGet metadata";
 const INVALID_PYPI_METADATA: &str = "invalid PyPI metadata";
+const INVALID_GO_METADATA: &str = "invalid Go proxy metadata";
 const POPULATION_MISMATCH: &str = "package identity or release population mismatch";
 const INITIAL_SEMVER_COMPONENT: u64 = 0;
 const SECONDS_PER_DAY: i64 = 86_400;
@@ -102,10 +103,64 @@ struct PythonFile {
     upload_time_iso_8601: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct GoInfo {
+    #[serde(rename = "Version")]
+    version: String,
+    #[serde(rename = "Time")]
+    time: Option<String>,
+}
+
 struct Published {
     version: PackageVersion,
     label: String,
     stamp: Option<String>,
+}
+
+fn go_listed(request: &ReleaseRequest, list: &[u8]) -> Result<Vec<Published>> {
+    let ecosystem = Ecosystem::Go;
+    let text = std::str::from_utf8(list).map_err(|_| invalid(ecosystem, INVALID_GO_METADATA))?;
+    let incompatible =
+        request.installed.as_ref().is_some_and(|installed| !installed.build.is_empty());
+    let mut versions = Vec::new();
+    for (index, label) in text.lines().filter(|line| !line.is_empty()).enumerate() {
+        if index >= MAX_RELEASE_RECORDS {
+            return Err(invalid(ecosystem, POPULATION_MISMATCH));
+        }
+        let version = parse_version(ecosystem, label)?;
+        if version.pre.is_empty() && (incompatible || version.build.is_empty()) {
+            versions.push(Published { version, label: label.to_owned(), stamp: None });
+        }
+    }
+    Ok(versions)
+}
+
+fn newest_within<'a>(
+    request: &ReleaseRequest,
+    versions: &'a [Published],
+) -> Result<Option<&'a Published>> {
+    let mut within = None;
+    for release in versions {
+        if request.constraint.matches(&release.version)?
+            && within.is_none_or(|current: &Published| release.version > current.version)
+        {
+            within = Some(release);
+        }
+    }
+    Ok(within)
+}
+
+fn newest(versions: &[Published]) -> Option<&Published> {
+    versions.iter().max_by(|left, right| left.version.cmp(&right.version))
+}
+
+pub(super) fn selected_go_versions(request: &ReleaseRequest, list: &[u8]) -> Result<Vec<String>> {
+    let versions = go_listed(request, list)?;
+    let selected = [newest(&versions), newest_within(request, &versions)?];
+    let mut labels: Vec<String> =
+        selected.into_iter().flatten().map(|release| release.label.clone()).collect();
+    labels.dedup();
+    Ok(labels)
 }
 
 pub(super) fn missing_pages(index: &[u8]) -> Result<Vec<String>> {
@@ -274,6 +329,17 @@ pub(super) fn parse(
                 }
             }
         }
+        Ecosystem::Go => {
+            versions = go_listed(request, bytes)?;
+            for page in pages {
+                let info: GoInfo = bounded(ecosystem, page, INVALID_GO_METADATA)?;
+                let release = versions
+                    .iter_mut()
+                    .find(|release| release.label == info.version)
+                    .ok_or_else(|| invalid(ecosystem, "release identity mismatch"))?;
+                release.stamp = info.time;
+            }
+        }
     }
     let Some(installed) = &request.installed else {
         return Ok(ReleaseAvailability::default());
@@ -290,15 +356,8 @@ pub(super) fn parse(
             }
         })
         .transpose()?;
-    let mut within = None;
-    for release in &versions {
-        if request.constraint.matches(&release.version)?
-            && within.is_none_or(|current: &Published| release.version > current.version)
-        {
-            within = Some(release);
-        }
-    }
-    let latest = versions.iter().max_by(|left, right| left.version.cmp(&right.version));
+    let within = newest_within(request, &versions)?;
+    let latest = newest(&versions);
     let mut release_days = BTreeMap::new();
     for release in &versions {
         if let Some(stamp) = &release.stamp {

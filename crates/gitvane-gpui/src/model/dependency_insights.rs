@@ -301,6 +301,7 @@ pub fn ecosystem_tag(ecosystem: Ecosystem) -> &'static str {
         Ecosystem::CratesIo => copy::DEPENDENCY_TAG_CARGO,
         Ecosystem::NuGet => copy::DEPENDENCY_TAG_NUGET,
         Ecosystem::PyPi => copy::DEPENDENCY_TAG_PYPI,
+        Ecosystem::Go => copy::DEPENDENCY_TAG_GO,
     }
 }
 
@@ -310,6 +311,7 @@ pub fn ecosystem_tone(ecosystem: Ecosystem) -> BadgeTone {
         Ecosystem::CratesIo => BadgeTone::Warning,
         Ecosystem::NuGet => BadgeTone::Info,
         Ecosystem::PyPi => BadgeTone::Accent,
+        Ecosystem::Go => BadgeTone::Pink,
     }
 }
 

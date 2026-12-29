@@ -123,6 +123,18 @@ fn validate_package_name(ecosystem: Ecosystem, name: &str) -> Result<()> {
             })
     };
     let valid = match ecosystem {
+        Ecosystem::Go => {
+            name.split('/').next().is_some_and(|host| host.contains('.'))
+                && name.split('/').all(|element| {
+                    !element.is_empty()
+                        && !element.starts_with('.')
+                        && !element.ends_with('.')
+                        && element.bytes().all(|byte| {
+                            byte.is_ascii_alphanumeric()
+                                || matches!(byte, b'-' | b'_' | b'.' | b'~')
+                        })
+                })
+        }
         Ecosystem::PyPi => {
             name.starts_with(|first: char| first.is_ascii_alphanumeric())
                 && name
@@ -171,6 +183,7 @@ enum ReleaseConstraint {
     Npm(node_semver::Range),
     NuGet(Option<NugetRange>),
     PyPi(Option<PythonSpecifiers>),
+    Go(Option<PackageVersion>),
 }
 
 impl ReleaseConstraint {
@@ -191,6 +204,7 @@ impl ReleaseConstraint {
                 .map_err(|_| Error::Validation { reason: INVALID_RELEASE_CONSTRAINT.to_owned() }),
             Ecosystem::NuGet => Ok(Self::NuGet(NugetRange::parse(value))),
             Ecosystem::PyPi => Ok(Self::PyPi(PythonSpecifiers::parse(value))),
+            Ecosystem::Go => Ok(Self::Go(ecosystem.version(value))),
         }
     }
 
@@ -204,6 +218,9 @@ impl ReleaseConstraint {
             Self::PyPi(specifiers) => {
                 Ok(specifiers.as_ref().is_some_and(|specifiers| specifiers.matches(version)))
             }
+            Self::Go(minimum) => Ok(minimum.as_ref().is_some_and(|minimum| {
+                version.major == minimum.major && version.cmp_precedence(minimum).is_ge()
+            })),
             Self::Npm(range) => {
                 let version = node_semver::Version::parse(version.to_string())
                     .map_err(|_| payload::invalid(Ecosystem::Npm, INVALID_NPM_VERSION))?;

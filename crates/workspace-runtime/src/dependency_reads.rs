@@ -774,7 +774,9 @@ pub fn list_documents(
         if cut.is_none() && listing.truncation != RevisionTreeListingTruncation::Complete {
             merged.truncation = listing.truncation;
             cut = Some(match ecosystem {
-                Ecosystem::NuGet | Ecosystem::PyPi => DependencyReadLimit::PackageListing,
+                Ecosystem::NuGet | Ecosystem::PyPi | Ecosystem::Go => {
+                    DependencyReadLimit::PackageListing
+                }
                 Ecosystem::Npm | Ecosystem::CratesIo => DependencyReadLimit::TreeListing,
             });
         }

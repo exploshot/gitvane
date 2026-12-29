@@ -117,6 +117,9 @@ pub(super) fn validate_record(name: &str, bytes: &[u8], ecosystem: Ecosystem) ->
     if let Some(references) = record.references {
         for reference in references {
             text(name, &reference.url, MAX_REFERENCE_BYTES)?;
+            if ecosystem == Ecosystem::Go && !reference.url.contains(SCHEME_MARK) {
+                continue;
+            }
             let url = reqwest::Url::parse(&reference.url).map_err(|error| invalid(name, error))?;
             if !matches!(url.scheme(), "https" | "http")
                 || !url.username().is_empty()
@@ -249,12 +252,15 @@ const RUSTSEC_PREFIX: &str = "RUSTSEC-";
 const MAL_PREFIX: &str = "MAL-";
 const PYSEC_PREFIX: &str = "PYSEC-";
 const OSS_FUZZ_PREFIX: &str = "OSV-";
+const GO_PREFIX: &str = "GO-";
+const SCHEME_MARK: &str = "://";
 const COMMIT_RANGE: &str = "GIT";
 const GHSA_LICENCE: &str = "CC-BY-4.0";
 const RUSTSEC_LICENCE: &str = "CC0-1.0";
 const MAL_LICENCE: &str = "Apache-2.0";
 const PYSEC_LICENCE: &str = "CC-BY-4.0";
 const OSS_FUZZ_LICENCE: &str = "CC-BY-4.0";
+const GO_LICENCE: &str = "CC-BY-4.0";
 const INVALID_RANGE_EVENTS: &str = "invalid or unsupported advisory range events";
 const OSV_ALL_VERSIONS: &str = "0";
 const OSV_UNBOUNDED_LIMIT: &str = "*";
@@ -272,6 +278,7 @@ fn validate_licence(name: &str, record: &Record) -> Result<String> {
         (None, None) if record.id.starts_with(MAL_PREFIX) => MAL_LICENCE.to_owned(),
         (None, None) if record.id.starts_with(PYSEC_PREFIX) => PYSEC_LICENCE.to_owned(),
         (None, None) if record.id.starts_with(OSS_FUZZ_PREFIX) => OSS_FUZZ_LICENCE.to_owned(),
+        (None, None) if record.id.starts_with(GO_PREFIX) => GO_LICENCE.to_owned(),
         (None, None) => return Err(invalid(name, MISSING_LICENCE)),
     };
     text(name, &licence, MAX_LICENCE_BYTES)?;
@@ -354,7 +361,8 @@ pub(super) fn normalize_record(
     aliases.sort();
     aliases.dedup();
     let references = record.references.into_iter().flatten().map(|reference| reference.url);
-    let mut links: Vec<_> = references.take(MAX_ADVISORY_LINKS).collect();
+    let absolute = references.filter(|url| url.contains(SCHEME_MARK));
+    let mut links: Vec<_> = absolute.take(MAX_ADVISORY_LINKS).collect();
     links.sort();
     links.dedup();
     let summary = record.summary.into_iter().collect::<String>();
@@ -556,7 +564,7 @@ fn parse_range_version(
     let version =
         ecosystem.advisory_version(raw, kind).ok_or_else(|| invalid(name, INVALID_RANGE_EVENTS))?;
     let stored = match ecosystem {
-        Ecosystem::Npm | Ecosystem::CratesIo => version.to_string(),
+        Ecosystem::Npm | Ecosystem::CratesIo | Ecosystem::Go => version.to_string(),
         Ecosystem::NuGet | Ecosystem::PyPi => raw.to_owned(),
     };
     Ok((version, stored))

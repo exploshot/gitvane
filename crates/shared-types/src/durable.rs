@@ -497,6 +497,8 @@ pub struct AgentsSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub antigravity_model: Option<crate::agent_tooling::ModelField>,
     pub max_concurrent_agents: u32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub continue_with_other_account_at_limit: bool,
 }
 
 impl Default for AgentsSettings {
@@ -509,6 +511,7 @@ impl Default for AgentsSettings {
             claude_code_model: None,
             antigravity_model: None,
             max_concurrent_agents: DEFAULT_CONCURRENT_AGENTS,
+            continue_with_other_account_at_limit: false,
         }
     }
 }

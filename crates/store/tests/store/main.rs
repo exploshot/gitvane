@@ -1,3 +1,6 @@
+#[cfg(unix)]
+#[path = "../account_disk.rs"]
+mod account_disk;
 #[path = "../advisory_store.rs"]
 mod advisory_store;
 #[cfg(unix)]

@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use shared_errors::AccountRegistryRejection as Rejection;
+pub use shared_errors::account_registry::AccountToolKind;
 
 pub const ACCOUNT_REGISTRY_SCHEMA_VERSION: u16 = 2;
 pub const DEFAULT_ACCOUNT_CONCURRENCY_CAP: usize = 1;
@@ -132,14 +133,6 @@ impl std::fmt::Display for AccountId {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(&self.0)
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AccountToolKind {
-    ClaudeCode,
-    Codex,
-    Antigravity,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

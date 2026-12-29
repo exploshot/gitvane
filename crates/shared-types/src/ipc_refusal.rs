@@ -286,6 +286,8 @@ ipc_refusal!(IpcAgentRunRefusal, AgentRunError, codes {
     NestedRepositoryInChanges => "agent_run_changes_hold_repository",
     AntigravityGuestOutdated => "agent_run_antigravity_guest_outdated",
     AntigravityTermsUnconfirmed => "agent_run_antigravity_terms_unconfirmed",
+    VmSignInRequired { .. } => "agent_run_vm_sign_in_required",
+    VmSignInsInUse { .. } => "agent_run_vm_sign_ins_in_use",
     WorktreeChanged { .. } => "agent_run_worktree_changed",
     RunnerLost { .. } => "agent_run_runner_lost",
     RunFailed { .. } => "agent_run_failed",

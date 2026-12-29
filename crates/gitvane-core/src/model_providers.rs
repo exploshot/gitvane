@@ -28,7 +28,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use store::antigravity::AntigravityAccountDisk;
+use store::account_disk::{AccountDisk, FIRST_SIGN_IN};
 use store::{AccountRegistryMutation, SqlStore};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
@@ -443,7 +443,7 @@ fn antigravity_account_disk(
     store: &SqlStore,
     profile_root: &Path,
     account: &AccountId,
-) -> Result<Option<(AntigravityAccountDisk, AccountProfile)>> {
+) -> Result<Option<(AccountDisk, AccountProfile)>> {
     let registry = store.load_configured_account_registry()?;
     let Some(profile) = registry
         .accounts()
@@ -689,7 +689,7 @@ fn sign_in_state(
         return agents::vendor_sign_in(tool, profile_root, directory);
     }
     Ok(agents::VendorSignIn {
-        signed_in: store::antigravity::antigravity_signed_in(directory)?,
+        signed_in: store::account_disk::signed_in(directory, tool, FIRST_SIGN_IN)?,
         email: LoginEmail::Absent,
     })
 }

@@ -19,7 +19,7 @@ use shared_types::host_program::antigravity_pin;
 use shared_types::microvm::{GuestExit, SessionEvent};
 use shared_types::text_safety::needs_escape;
 use store::SqlStore;
-use store::antigravity::{AntigravityAccountDisk, antigravity_signed_in};
+use store::account_disk::{AccountDisk, FIRST_SIGN_IN, signed_in};
 use store::host_program::{host_program, verified_host_program};
 use tokio::sync::{mpsc, oneshot, watch};
 use workspace_runtime::agent_run_microvm::{AccountSession, MicroVmBundle, keep_first};
@@ -139,11 +139,10 @@ pub(crate) async fn require_tunnel(data_dir: &Path, check: fn(&Path) -> Result<(
 pub(crate) async fn run_disks(data_dir: &Path, profile: &Path) -> Result<AntigravityDisks> {
     let (data_dir, profile) = (data_dir.to_path_buf(), profile.to_path_buf());
     tokio::task::spawn_blocking(move || {
-        if !antigravity_signed_in(&profile)? {
+        if !signed_in(&profile, AccountToolKind::Antigravity, FIRST_SIGN_IN)? {
             return Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable });
         }
-        let disk =
-            Arc::new(AntigravityAccountDisk::lease(&profile, ANTIGRAVITY_ACCOUNT_DISK_BYTES)?);
+        let disk = Arc::new(lease_account_disk(&profile)?);
         require_antigravity_tunnel(&data_dir)?;
         account_disks(&data_dir, &disk)
     })
@@ -151,10 +150,7 @@ pub(crate) async fn run_disks(data_dir: &Path, profile: &Path) -> Result<Antigra
     .map_err(|_| Error::ModelProviderLoginFailed)?
 }
 
-fn account_disks(
-    data_dir: &Path,
-    account: &Arc<AntigravityAccountDisk>,
-) -> Result<AntigravityDisks> {
+fn account_disks(data_dir: &Path, account: &Arc<AccountDisk>) -> Result<AntigravityDisks> {
     let program = verified_host_program(data_dir, &antigravity_pin(host_architecture()?))?
         .ok_or_else(|| refused(program_missing()))?;
     Ok(AntigravityDisks {
@@ -165,15 +161,24 @@ fn account_disks(
             program.bytes,
         ),
         account: account.path().to_path_buf(),
-        lease: Arc::<AntigravityAccountDisk>::clone(account),
+        lease: Arc::<AccountDisk>::clone(account),
     })
 }
 
-pub(crate) fn account_disk(profile: &Path) -> Result<Option<AntigravityAccountDisk>> {
+pub(crate) fn account_disk(profile: &Path) -> Result<Option<AccountDisk>> {
     if !profile.exists() {
         return Ok(None);
     }
-    AntigravityAccountDisk::lease(profile, ANTIGRAVITY_ACCOUNT_DISK_BYTES).map(Some)
+    lease_account_disk(profile).map(Some)
+}
+
+fn lease_account_disk(profile: &Path) -> Result<AccountDisk> {
+    AccountDisk::lease(
+        profile,
+        AccountToolKind::Antigravity,
+        FIRST_SIGN_IN,
+        ANTIGRAVITY_ACCOUNT_DISK_BYTES,
+    )
 }
 
 pub async fn sign_out(
@@ -366,7 +371,7 @@ pub(crate) struct SignIn {
     data_dir: PathBuf,
     account: AccountId,
     launcher: GuestLayerDisk,
-    disk: Arc<AntigravityAccountDisk>,
+    disk: Arc<AccountDisk>,
 }
 
 impl SignIn {
@@ -380,7 +385,12 @@ impl SignIn {
         fetch(data_dir, ANTIGRAVITY_LAYER_NAME, &fetcher).await?;
         require_tunnel(data_dir, require_antigravity_tunnel).await?;
         let launcher = verified_layer_disk(data_dir, ANTIGRAVITY_LAYER_NAME).await?;
-        let disk = AntigravityAccountDisk::lease_sign_in(profile, ANTIGRAVITY_ACCOUNT_DISK_BYTES)?;
+        let disk = AccountDisk::lease_sign_in(
+            profile,
+            AccountToolKind::Antigravity,
+            FIRST_SIGN_IN,
+            ANTIGRAVITY_ACCOUNT_DISK_BYTES,
+        )?;
         Ok(Self {
             store,
             data_dir: data_dir.to_path_buf(),
@@ -466,7 +476,7 @@ async fn open_session(
     data_dir: PathBuf,
     account: AccountId,
     launcher: GuestLayerDisk,
-    disk: Arc<AntigravityAccountDisk>,
+    disk: Arc<AccountDisk>,
 ) -> Result<AccountSession> {
     let resources = discover_packaged_resource_directory()?
         .ok_or_else(|| refused(MicroVmRefusal::MissingGuestImage))?;

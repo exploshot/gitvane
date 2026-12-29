@@ -343,6 +343,8 @@ define_error_codes! {
     Error::AgentRun { reason: AgentRunError::NestedRepositoryInChanges } => "agent_run_changes_hold_repository", Refused,
     Error::AgentRun { reason: AgentRunError::AntigravityGuestOutdated } => "agent_run_antigravity_guest_outdated", Refused,
     Error::AgentRun { reason: AgentRunError::AntigravityTermsUnconfirmed } => "agent_run_antigravity_terms_unconfirmed", Refused,
+    Error::AgentRun { reason: AgentRunError::VmSignInRequired { .. } } => "agent_run_vm_sign_in_required", Refused,
+    Error::AgentRun { reason: AgentRunError::VmSignInsInUse { .. } } => "agent_run_vm_sign_ins_in_use", Busy,
     Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } } => "agent_run_worktree_changed", Conflict,
     Error::AgentRun { reason: AgentRunError::RunnerLost { .. } } => "agent_run_runner_lost", Conflict,
     Error::AgentRun { reason: AgentRunError::RunFailed { .. } } => "agent_run_failed", Unavailable,

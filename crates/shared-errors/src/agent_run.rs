@@ -1,5 +1,6 @@
 use std::fmt;
 
+use crate::account_registry::AccountToolKind;
 use crate::{AgentToolingRejection, InvalidRequestSite, MicroVmRefusal};
 
 const ISOLATION_REASON_SEPARATOR: &str = ": ";
@@ -87,6 +88,10 @@ pub enum AgentRunError {
         "Antigravity needs you to accept Google's terms first: sign in again under Model providers"
     )]
     AntigravityTermsUnconfirmed,
+    #[error("{tool} account {account} has to be signed in for the virtual machine first")]
+    VmSignInRequired { account: String, tool: AccountToolKind },
+    #[error("every virtual machine sign-in of {tool} account {account} is in use")]
+    VmSignInsInUse { account: String, tool: AccountToolKind },
     #[error("agent run {run_id} worktree identity changed")]
     WorktreeChanged { run_id: String },
     #[error("agent run {run_id} runner was lost")]

@@ -94,3 +94,14 @@ fn a_relay_address_needs_https_or_loopback_and_carries_no_credentials() {
             .expect("settings stored before the relay choice");
     assert_eq!(stored.presence.relay, TeamRelay::Account);
 }
+
+#[test]
+fn continuing_with_another_account_is_off_for_new_and_older_settings() {
+    assert!(!AppSettings::default().agents.continue_with_other_account_at_limit);
+    let older: AppSettings =
+        serde_json::from_value(serde_json::json!({ "agents": { "maxConcurrentAgents": 4 } }))
+            .expect("settings stored before the choice");
+    assert!(!older.agents.continue_with_other_account_at_limit);
+    let written = serde_json::to_value(older).expect("serialize settings");
+    assert!(written["agents"].get("continueWithOtherAccountAtLimit").is_none());
+}

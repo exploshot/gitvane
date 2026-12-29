@@ -72,10 +72,7 @@ const CONTENT_TYPE_HEADER: &str = "content-type";
 const GOOGLE_CLIENT_HEADERS: [&str; 3] =
     [CONTENT_TYPE_HEADER, "user-agent", "x-aicode-account-track"];
 const AUTHORIZATION_HEADER: &str = "authorization";
-const GOOGLE_IDENTITY_URL: &str = "https://www.googleapis.com/oauth2/v2/userinfo";
-const MAX_GOOGLE_IDENTITY_BYTES: usize = 64 * 1024;
 const MAX_REFUSED_TOKENS: usize = 16;
-const MAX_UNANSWERED_LOOKUPS: usize = 64;
 const BEARER_SCHEME: &str = "Bearer ";
 pub(crate) const MESSAGES_RESOURCE: &str = "messages";
 const PAID_RESOURCES: [&str; 2] = ["responses", MESSAGES_RESOURCE];
@@ -195,7 +192,6 @@ pub enum EgressRefusal {
     PathNotAllowed,
     ForeignCredential,
     RequestTooLarge,
-    IdentityUnverified,
     KnownHostBlocked,
 }
 
@@ -633,23 +629,6 @@ pub trait CredentialAttachment: Send + Sync {
         url: &Url,
         headers: &[(String, String)],
     ) -> std::result::Result<(), EgressRefusal>;
-
-    fn unidentified_token(
-        &self,
-        _host: &str,
-        _account_id: &str,
-        _headers: &[(String, String)],
-    ) -> Option<String> {
-        None
-    }
-
-    fn identified(
-        &self,
-        _token: String,
-        _subject: Option<String>,
-    ) -> std::result::Result<(), EgressRefusal> {
-        Ok(())
-    }
 }
 
 fn presented_credentials(headers: &[(String, String)]) -> impl Iterator<Item = &(String, String)> {
@@ -658,55 +637,6 @@ fn presented_credentials(headers: &[(String, String)]) -> impl Iterator<Item = &
 
 fn bearer_token((name, value): &(String, String)) -> Option<&str> {
     value.strip_prefix(BEARER_SCHEME).filter(|_| name == AUTHORIZATION_HEADER)
-}
-
-#[derive(Deserialize)]
-struct GoogleAccount {
-    id: String,
-}
-
-struct IdentityLookup;
-
-impl CredentialAttachment for IdentityLookup {
-    fn authorization(
-        &self,
-        _host: &str,
-        _account_id: &str,
-        _url: &Url,
-    ) -> Result<Option<(HeaderName, HeaderValue)>> {
-        Ok(None)
-    }
-
-    fn admit(
-        &self,
-        _host: &str,
-        _account_id: &str,
-        _url: &Url,
-        _headers: &[(String, String)],
-    ) -> std::result::Result<(), EgressRefusal> {
-        Ok(())
-    }
-}
-
-async fn google_subject(body: EgressBody) -> Option<String> {
-    let bytes = match body {
-        EgressBody::Complete(bytes) => bytes,
-        EgressBody::Streaming(mut chunks) | EgressBody::Chunked(mut chunks) => {
-            let mut bytes = Vec::new();
-            while let Some(chunk) = chunks.recv().await?.ok()? {
-                bytes.extend_from_slice(&chunk);
-                if bytes.len() > MAX_GOOGLE_IDENTITY_BYTES {
-                    return None;
-                }
-            }
-            bytes
-        }
-        EgressBody::WebSocket { .. } => return None,
-    };
-    if bytes.len() > MAX_GOOGLE_IDENTITY_BYTES {
-        return None;
-    }
-    serde_json::from_slice::<GoogleAccount>(&bytes).ok().map(|account| account.id)
 }
 
 fn refuse_any_credential(headers: &[(String, String)]) -> std::result::Result<(), EgressRefusal> {
@@ -789,36 +719,12 @@ impl CredentialAttachment for HostScopedCredentials {
             refuse_any_credential(headers)
         }
     }
-
-    fn unidentified_token(
-        &self,
-        host: &str,
-        account_id: &str,
-        headers: &[(String, String)],
-    ) -> Option<String> {
-        self.credential_hosts
-            .iter()
-            .any(|allowed| allowed == host)
-            .then(|| self.credentials.unidentified_token(host, account_id, headers))
-            .flatten()
-    }
-
-    fn identified(
-        &self,
-        token: String,
-        subject: Option<String>,
-    ) -> std::result::Result<(), EgressRefusal> {
-        self.credentials.identified(token, subject)
-    }
 }
-
-pub type GoogleAccountSlot = Arc<Mutex<Option<String>>>;
 
 #[derive(Default)]
 struct KnownTokens {
     accepted: Vec<String>,
     foreign: Vec<String>,
-    unanswered: usize,
 }
 
 impl KnownTokens {
@@ -840,67 +746,6 @@ impl KnownTokens {
         } else if !self.exhausted() {
             self.foreign.push(token);
         }
-    }
-}
-
-struct GoogleIdentity {
-    subject: GoogleAccountSlot,
-    learning: bool,
-    tokens: Mutex<KnownTokens>,
-}
-
-impl GoogleIdentity {
-    fn admit(&self, token: &str) -> std::result::Result<(), EgressRefusal> {
-        let asked_and_refused = {
-            let tokens = self.tokens.lock().map_err(|_| EgressRefusal::CredentialUnavailable)?;
-            if tokens.accepts(token) {
-                return Ok(());
-            }
-            tokens.refuses(token) || tokens.exhausted()
-        };
-        let unknown_account = !self.learning
-            && self.subject.lock().map_err(|_| EgressRefusal::CredentialUnavailable)?.is_none();
-        Err(if unknown_account {
-            EgressRefusal::CredentialUnavailable
-        } else if asked_and_refused {
-            EgressRefusal::ForeignCredential
-        } else {
-            EgressRefusal::IdentityUnverified
-        })
-    }
-
-    fn wants(&self, token: &str) -> bool {
-        let known_account =
-            self.learning || self.subject.lock().is_ok_and(|subject| subject.is_some());
-        known_account
-            && self.tokens.lock().is_ok_and(|tokens| {
-                !tokens.accepts(token)
-                    && !tokens.refuses(token)
-                    && !tokens.exhausted()
-                    && tokens.unanswered < MAX_UNANSWERED_LOOKUPS
-            })
-    }
-
-    fn settle(
-        &self,
-        token: String,
-        subject: Option<String>,
-    ) -> std::result::Result<(), EgressRefusal> {
-        let Some(subject) = subject else {
-            let mut tokens =
-                self.tokens.lock().map_err(|_| EgressRefusal::CredentialUnavailable)?;
-            tokens.unanswered = tokens.unanswered.saturating_add(1);
-            return Ok(());
-        };
-        let mut own = self.subject.lock().map_err(|_| EgressRefusal::CredentialUnavailable)?;
-        let mut tokens = self.tokens.lock().map_err(|_| EgressRefusal::CredentialUnavailable)?;
-        if self.learning && own.is_none() {
-            *own = Some(subject.clone());
-        }
-        let matches = own.as_ref() == Some(&subject);
-        tokens.unanswered = 0;
-        tokens.settle(token, matches);
-        Ok(())
     }
 }
 
@@ -957,24 +802,10 @@ pub struct ProfileCredentials {
     model_entries: Vec<ModelCredential>,
     model_keychain: Arc<dyn ModelKeychain>,
     own_subscription: Option<OwnSubscription>,
-    google: Option<GoogleIdentity>,
     known_blocked: &'static [&'static str],
 }
 
 impl ProfileCredentials {
-    pub fn hold_google_account(&mut self, subject: Option<String>) {
-        self.google = Some(GoogleIdentity {
-            subject: Arc::new(Mutex::new(subject)),
-            learning: false,
-            tokens: Mutex::default(),
-        });
-    }
-
-    pub fn learn_google_account(&mut self, slot: GoogleAccountSlot) {
-        self.google =
-            Some(GoogleIdentity { subject: slot, learning: true, tokens: Mutex::default() });
-    }
-
     pub fn hold_subscription(&mut self, account: &ModelAccountId, source: SubscriptionSource) {
         self.own_subscription = Some(OwnSubscription {
             account_id: account.as_str().to_owned(),
@@ -1066,7 +897,6 @@ impl ProfileCredentials {
                 model_entries: Vec::new(),
                 model_keychain: Arc::new(OsModelKeychain),
                 own_subscription: None,
-                google: None,
                 known_blocked: &[],
             },
         ))
@@ -1252,10 +1082,6 @@ impl CredentialAttachment for ProfileCredentials {
         }
         for header in presented_credentials(headers) {
             let token = bearer_token(header).ok_or(EgressRefusal::ForeignCredential)?;
-            if google_host(host) {
-                self.google.as_ref().ok_or(EgressRefusal::ForeignCredential)?.admit(token)?;
-                continue;
-            }
             let own = self
                 .own_subscription
                 .as_ref()
@@ -1266,27 +1092,6 @@ impl CredentialAttachment for ProfileCredentials {
             }
         }
         Ok(())
-    }
-
-    fn unidentified_token(
-        &self,
-        host: &str,
-        account_id: &str,
-        headers: &[(String, String)],
-    ) -> Option<String> {
-        if !google_host(host) || self.model_entry(host, account_id).is_none() {
-            return None;
-        }
-        let token = presented_credentials(headers).find_map(bearer_token)?;
-        self.google.as_ref()?.wants(token).then(|| token.to_owned())
-    }
-
-    fn identified(
-        &self,
-        token: String,
-        subject: Option<String>,
-    ) -> std::result::Result<(), EgressRefusal> {
-        self.google.as_ref().ok_or(EgressRefusal::ForeignCredential)?.settle(token, subject)
     }
 
     fn authorization(
@@ -1601,20 +1406,15 @@ impl EgressService {
         proxy.current_host = event_host(&request.url);
         proxy.known_blocked = credentials.known_blocked_hosts();
         let result = tokio::time::timeout_at(first_reply_deadline, async {
-            match self.identify(&session, &request, resolver, transport, credentials).await {
-                Ok(()) => {
-                    Self::execute_checked(
-                        &mut proxy,
-                        &nonce,
-                        (request, body, spend),
-                        resolver,
-                        transport,
-                        credentials,
-                    )
-                    .await
-                }
-                Err(error) => Err(error),
-            }
+            Self::execute_checked(
+                &mut proxy,
+                &nonce,
+                (request, body, spend),
+                resolver,
+                transport,
+                credentials,
+            )
+            .await
         })
         .await;
         let response = match result {
@@ -1629,46 +1429,6 @@ impl EgressService {
             }
         };
         Ok(EgressExchange { decisions: proxy.events().iter().cloned().collect(), response })
-    }
-
-    async fn identify(
-        &self,
-        session: &MicroVmSessionId,
-        request: &EgressRequest,
-        resolver: &(impl Resolver + ?Sized),
-        transport: &(impl HttpTransport + ?Sized),
-        credentials: &(impl CredentialAttachment + ?Sized),
-    ) -> Result<()> {
-        let host = event_host(&request.url);
-        let Some(token) =
-            credentials.unidentified_token(&host, &request.account_id, &request.headers)
-        else {
-            return Ok(());
-        };
-        let lookup = EgressRequest {
-            url: GOOGLE_IDENTITY_URL.to_owned(),
-            method: EgressMethod::Get,
-            account_id: request.account_id.clone(),
-            headers: vec![(AUTHORIZATION_HEADER.to_owned(), format!("{BEARER_SCHEME}{token}"))],
-        };
-        let (mut proxy, nonce) = EgressProxy::new(session.clone(), self.policy.clone())?;
-        proxy.current_host = event_host(&lookup.url);
-        let reply = Self::execute_checked(
-            &mut proxy,
-            &nonce,
-            (lookup, &[], None),
-            resolver,
-            transport,
-            &IdentityLookup,
-        )
-        .await;
-        let subject = match reply {
-            Ok(reply) if SUCCESS_STATUSES.contains(&reply.status) => {
-                google_subject(reply.body).await
-            }
-            Ok(_) | Err(_) => None,
-        };
-        credentials.identified(token, subject).map_err(|_| refused())
     }
 
     async fn execute_checked(

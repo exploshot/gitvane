@@ -1,9 +1,9 @@
 use providers::egress::{
     AllowedHost, Connector, CredentialAttachment, EGRESS_FIRST_REPLY_TIMEOUT, EgressBody,
     EgressDecision, EgressExchangeContext, EgressMethod, EgressPolicy, EgressProxy, EgressRefusal,
-    EgressRequest, EgressResponse, EgressService, Gateway, GoogleAccountSlot, HttpFuture,
-    HttpResponse, HttpTransport, MAX_EGRESS_BODY_BYTES, NoCredentials, PinnedDestination,
-    PinnedHttpsTransport, ProfileCredentials, Resolver, receive_upstream_websocket,
+    EgressRequest, EgressResponse, EgressService, Gateway, HttpFuture, HttpResponse, HttpTransport,
+    MAX_EGRESS_BODY_BYTES, NoCredentials, PinnedDestination, PinnedHttpsTransport,
+    ProfileCredentials, Resolver, receive_upstream_websocket,
 };
 use providers::model_keys::{ModelKeychain, ModelSecret, model_price};
 use providers::model_spend::RunSpendMeter;
@@ -609,7 +609,6 @@ async fn selected_codex_subscription_can_renew_only_at_oauth_token_path() {
     assert_denied(broad_proxy.authorize(&broad_id, &broad_nonce, &wrong_method, &resolver));
 }
 
-const OWN_GOOGLE_ACCOUNT: &str = "108000000000000000001";
 const OWN_TOKEN: &str = "own-subscription-token";
 const FOREIGN_BEARER: &str = "Bearer foreign-token";
 const FOREIGN_KEY: &str = "foreign-api-key";
@@ -641,10 +640,7 @@ fn run_credentials(tool: AccountToolKind) -> (EgressPolicy, ProfileCredentials) 
             format!("{{\"claudeAiOauth\":{{\"accessToken\":\"{OWN_TOKEN}\"}}}}")
         }
         AccountToolKind::Codex => format!("{{\"tokens\":{{\"access_token\":\"{OWN_TOKEN}\"}}}}"),
-        AccountToolKind::Antigravity => {
-            credentials.hold_google_account(Some(OWN_GOOGLE_ACCOUNT.to_owned()));
-            return (policy, credentials);
-        }
+        AccountToolKind::Antigravity => return (policy, credentials),
     };
     let source = SubscriptionSource::Payload { tool, bytes: payload.into_bytes() };
     credentials.hold_subscription(&account, source);
@@ -658,12 +654,7 @@ async fn decision_of(tool: AccountToolKind, call: Call) -> EgressDecision {
 
 async fn decision_with_body(tool: AccountToolKind, call: Call, body: &[u8]) -> EgressDecision {
     let (policy, credentials) = run_credentials(tool);
-    let lookups = usize::from(tool == AccountToolKind::Antigravity);
-    let mut replies = vec![reply(200, None)];
-    if lookups > 0 {
-        replies.insert(0, google_account(OWN_GOOGLE_ACCOUNT));
-    }
-    let transport = FakeHttpTransport::new(replies);
+    let transport = FakeHttpTransport::new(vec![reply(200, None)]);
     let request = EgressRequest {
         url: call.url,
         method: call.method,
@@ -682,7 +673,7 @@ async fn decision_with_body(tool: AccountToolKind, call: Call, body: &[u8]) -> E
         .await
         .expect("exchange");
     let sent = transport.calls.lock().expect("calls").len();
-    assert_eq!(sent - lookups, usize::from(exchange.response.is_ok()));
+    assert_eq!(sent, usize::from(exchange.response.is_ok()));
     exchange.decisions.first().expect("decision").decision.clone()
 }
 
@@ -695,7 +686,8 @@ async fn the_requests_of_a_normal_run_of_each_program_pass() {
     };
     let codex =
         |method, url: &str| (AccountToolKind::Codex, call(method, url, MODEL_ACCOUNT_ID, bearer));
-    let google = |method, url: &str| (AccountToolKind::Antigravity, call(method, url, "", bearer));
+    let agent = ("user-agent", "agy");
+    let google = |method, url: &str| (AccountToolKind::Antigravity, call(method, url, "", agent));
     let daily = "https://daily-cloudcode-pa.googleapis.com/v1internal";
     let mut requests = vec![
         claude(EgressMethod::Post, "https://api.anthropic.com/v1/messages?beta=true"),
@@ -740,7 +732,11 @@ async fn a_gzip_request_body_is_accepted_only_for_a_post_to_google() {
     ];
     assert_eq!(cases.len(), 3);
     for (tool, method, url, account, allowed) in cases {
-        let mut request = call(method, url, account, ("authorization", own.as_str()));
+        let header = match tool {
+            AccountToolKind::Antigravity => ("user-agent", "agy"),
+            _ => ("authorization", own.as_str()),
+        };
+        let mut request = call(method, url, account, header);
         request.headers.push(("content-encoding".to_owned(), "gzip".to_owned()));
         let decision = decision_of(tool, request).await;
         assert_eq!(decision == EgressDecision::Allowed, allowed, "{url} {decision:?}");
@@ -1437,80 +1433,16 @@ async fn a_long_session_passes_and_a_request_above_the_bound_is_refused_by_name(
     assert_eq!(refused, EgressDecision::Refused(EgressRefusal::RequestTooLarge));
 }
 
-fn google_account(id: &str) -> HttpResponse {
-    let body = format!("{{\"id\":\"{id}\"}}").into_bytes();
-    HttpResponse { status: 200, location: None, body: EgressBody::Complete(body) }
-}
-
-async fn model_call(
-    policy: &EgressPolicy,
-    credentials: &ProfileCredentials,
-    token: &str,
-    replies: Vec<HttpResponse>,
-) -> (EgressDecision, usize) {
-    let transport = FakeHttpTransport::new(replies);
-    let request = EgressRequest {
-        url: "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse"
-            .to_owned(),
-        method: EgressMethod::Post,
-        account_id: String::new(),
-        headers: vec![("authorization".to_owned(), format!("Bearer {token}"))],
-    };
-    let exchange = EgressService::new(policy.clone())
-        .execute(
-            session('a'),
-            request,
-            b"{}",
-            &FakeResolver::new(&[PUBLIC_V4]),
-            &transport,
-            credentials,
-        )
-        .await
-        .expect("exchange");
-    let decision = exchange.decisions.first().expect("decision").decision.clone();
-    let sent = transport.calls.lock().expect("calls").len();
-    (decision, sent)
-}
-
 #[tokio::test]
-async fn a_model_path_takes_only_tokens_of_the_signed_in_google_account_also_renewed_ones() {
-    let (policy, credentials) = run_credentials(AccountToolKind::Antigravity);
-    let own = || vec![google_account(OWN_GOOGLE_ACCOUNT), reply(200, None)];
-    let foreign = || vec![google_account("foreign-account")];
-    let refused = EgressDecision::Refused(EgressRefusal::ForeignCredential);
-    let first = model_call(&policy, &credentials, "own-first", own()).await;
-    assert_eq!(first, (EgressDecision::Allowed, 2));
-    for failing in [vec![reply(500, None)], vec![reply(401, None)]] {
-        let unanswered = model_call(&policy, &credentials, "own-later", failing).await;
-        let unverified = EgressDecision::Refused(EgressRefusal::IdentityUnverified);
-        assert_eq!(unanswered, (unverified, 1));
-    }
-    let asked_again = model_call(&policy, &credentials, "own-later", own()).await;
-    assert_eq!(asked_again, (EgressDecision::Allowed, 2));
-    let stranger = model_call(&policy, &credentials, "stranger", foreign()).await;
-    assert_eq!(stranger, (refused.clone(), 1));
-    let renewed = model_call(&policy, &credentials, "own-renewed", own()).await;
-    assert_eq!(renewed, (EgressDecision::Allowed, 2));
-    let known = model_call(&policy, &credentials, "own-first", vec![reply(200, None)]).await;
-    assert_eq!(known, (EgressDecision::Allowed, 1));
-    for attempt in 0..15 {
-        model_call(&policy, &credentials, &format!("guess-{attempt}"), foreign()).await;
-    }
-    let exhausted = model_call(&policy, &credentials, "one-too-many", Vec::new()).await;
-    assert_eq!(exhausted, (refused, 0));
-}
-
-#[tokio::test]
-async fn unanswered_questions_about_google_accounts_are_limited() {
-    let (policy, credentials) = run_credentials(AccountToolKind::Antigravity);
-    let unverified = EgressDecision::Refused(EgressRefusal::IdentityUnverified);
-    for attempt in 0..64 {
-        let token = format!("unknown-{attempt}");
-        let asked = model_call(&policy, &credentials, &token, vec![reply(401, None)]).await;
-        assert_eq!(asked, (unverified.clone(), 1));
-    }
-    let limited = model_call(&policy, &credentials, "one-more", Vec::new()).await;
-    assert_eq!(limited, (unverified, 0));
+async fn no_google_token_of_an_antigravity_guest_passes() {
+    let own = format!("Bearer {OWN_TOKEN}");
+    let daily =
+        "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse";
+    let request = call(EgressMethod::Post, daily, "", ("authorization", own.as_str()));
+    assert_eq!(
+        decision_of(AccountToolKind::Antigravity, request).await,
+        EgressDecision::Refused(EgressRefusal::ForeignCredential)
+    );
 }
 
 #[tokio::test]
@@ -1559,15 +1491,4 @@ async fn only_the_profile_picture_of_antigravity_stays_blocked_without_failing_t
         );
         assert!(transport.calls.lock().expect("calls").is_empty(), "{url}");
     }
-}
-
-#[tokio::test]
-async fn a_sign_in_learns_the_google_account_of_its_first_token() {
-    let (policy, mut credentials) = run_credentials(AccountToolKind::Antigravity);
-    let slot = GoogleAccountSlot::default();
-    credentials.learn_google_account(Arc::clone(&slot));
-    let replies = vec![google_account("new-account"), reply(200, None)];
-    let learned = model_call(&policy, &credentials, "new-token", replies).await;
-    assert_eq!(learned, (EgressDecision::Allowed, 2));
-    assert_eq!(slot.lock().expect("slot").as_deref(), Some("new-account"));
 }

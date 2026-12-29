@@ -50,7 +50,10 @@ impl RunServices {
         match self.admit_launch(class, cli, None) {
             Ok(launch) => Ok(Some(launch.profile.program)),
             Err(
-                Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }
+                Error::AgentRun {
+                    reason:
+                        AgentRunError::IsolationUnavailable { .. } | AgentRunError::AntigravityPaused,
+                }
                 | Error::MicroVmRefused { .. },
             ) => Ok(None),
             Err(error) => Err(error),

@@ -237,7 +237,10 @@ impl RunServices {
         match self.effective_isolation_for(RunKind::Reviewer, None, path) {
             Ok(_) => Ok(self.mcp_host.is_some() && account_pool_available),
             Err(
-                Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }
+                Error::AgentRun {
+                    reason:
+                        AgentRunError::IsolationUnavailable { .. } | AgentRunError::AntigravityPaused,
+                }
                 | Error::MicroVmRefused { .. },
             ) => Ok(false),
             Err(error) => Err(error),
@@ -335,6 +338,7 @@ impl RunServices {
         class: IsolationClass,
         cli: AgentCli,
     ) -> Result<agents::GuestRunLaunch> {
+        require_unpaused(tool_for_cli(cli))?;
         let launch = self.current_launch()?;
         match class {
             IsolationClass::Host => launch.with_installed_guest_image(),

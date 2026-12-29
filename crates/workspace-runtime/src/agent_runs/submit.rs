@@ -212,7 +212,6 @@ impl RunServices {
                 request.input = request.input.with_provider_model(self.model_for(cli)?);
             }
             request.input = request.input.with_selected_cli(cli);
-            request.input = self.chosen_antigravity_account(request.input)?;
         }
         if (request.required_isolation == IsolationClass::Host || self.micro_vm_runner_attached())
             && request.input.provider_model().is_none()
@@ -233,6 +232,7 @@ impl RunServices {
         self.select_runner(request.required_isolation)?;
         let cli = self.cli_for_run(request.kind, Some(&request.input))?;
         self.resolve_run_launch(request.required_isolation, cli)?;
+        request.input = self.chosen_antigravity_account(request.input)?;
         if self.require_account_pool && !injected && self.current_account_pool()?.is_none() {
             return Err(run_error(AgentRunError::PoolNoAccounts));
         }
@@ -252,22 +252,6 @@ impl RunServices {
             });
         }
         Box::pin(self.submit(request)).await
-    }
-
-    async fn require_guest_file_writes(&self) -> Result<()> {
-        let data_dir = self
-            .history_root
-            .clone()
-            .ok_or(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable })?;
-        let manifest =
-            tokio::task::spawn_blocking(move || crate::guest_layers::base_manifest(&data_dir))
-                .await
-                .map_err(|_| persistence())??;
-        let writes = manifest.layers().iter().any(|layer| {
-            layer.name() == crate::guest_layers::ANTIGRAVITY_LAYER_NAME
-                && layer.writes_checkout_files()
-        });
-        if writes { Ok(()) } else { Err(run_error(AgentRunError::AntigravityWriteUnsupported)) }
     }
 
     pub(super) async fn admit_queued(
@@ -291,11 +275,6 @@ impl RunServices {
             let _ = parse_author_task(&request.task_ref)?;
         }
         let request = self.authorize_request(request)?;
-        if writes_in_guest(request.kind, request.required_isolation)
-            && request.input.selected_cli() == Some(AgentCli::Antigravity)
-        {
-            self.require_guest_file_writes().await?;
-        }
         let required = request.required_isolation;
         let path = PathBuf::from(&request.repository_path);
         let admission = self.scope.admit(&path)?;

@@ -7,7 +7,7 @@ use crate::agent_bus::BusService;
 use crate::agent_environment::{runtime_environment_plan, stage_agent_environment};
 use crate::agent_history::AgentHistoryService;
 use crate::agent_run_accounts::{
-    cli_for_tool, model_family, run_paid_by_key, tool_for_cli, tool_for_cli_id,
+    cli_for_tool, model_family, require_unpaused, run_paid_by_key, tool_for_cli, tool_for_cli_id,
 };
 use crate::agent_run_credential::InjectedCredentials;
 use crate::agent_run_launch::RunLaunchConfig;
@@ -878,7 +878,8 @@ fn launch_error_transition(error: &Error) -> RunTransition {
         Error::AgentRun { reason: AgentRunError::ForkConfirmationRequired { .. } } => {
             RunTransition::Failed(RunFailure::ForkConfirmationRequired)
         }
-        Error::StoreHeldByOtherVersion { .. } => {
+        Error::StoreHeldByOtherVersion { .. }
+        | Error::AgentRun { reason: AgentRunError::AntigravityPaused } => {
             RunTransition::Failed(RunFailure::Validation { reason: error.to_string() })
         }
         _ => RunTransition::Failed(RunFailure::RunnerLost),

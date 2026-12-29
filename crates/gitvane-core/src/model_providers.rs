@@ -1360,6 +1360,7 @@ pub async fn begin_login(
     existing_id: Option<String>,
     helper: &Path,
 ) -> Result<ModelProviderLoginStatus> {
+    workspace_runtime::agent_run_accounts::require_unpaused(tool)?;
     if tool == AccountToolKind::Antigravity {
         antigravity::require_ready(data_directory(profile_root)?)?;
     } else if !blocking_account_task(move || tool_available(tool)).await? {

@@ -10,7 +10,6 @@ const HEX_PAIR: usize = 2;
 const HEX_RADIX: u32 = 16;
 const NIXPKGS_REVISION_BYTES: usize = 40;
 const HOST_PROGRAM_VERSION_SUFFIX: &str = "+host";
-const FILE_WRITE_VERSION_SUFFIX: &str = "+files";
 const LAYER_CONTRACT: [(&str, &str); 3] =
     [("codex", "/dev/vdc"), ("claude-code", "/dev/vdd"), ("rust-toolchain", "/dev/vde")];
 const OPTIONAL_LAYERS: [(&str, &str); 2] =
@@ -55,9 +54,6 @@ impl GuestLayer {
     }
     pub fn version(&self) -> &str {
         &self.version
-    }
-    pub fn writes_checkout_files(&self) -> bool {
-        self.version.ends_with(FILE_WRITE_VERSION_SUFFIX)
     }
     pub fn needs_host_program(&self) -> bool {
         self.version.ends_with(HOST_PROGRAM_VERSION_SUFFIX)

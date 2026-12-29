@@ -6,7 +6,7 @@ use agents::microvm::session::{
 use providers::egress::{
     AllowedHost, CredentialAttachment, EGRESS_FIRST_REPLY_TIMEOUT, EgressBody, EgressDecision,
     EgressExchange, EgressExchangeContext, EgressMethod, EgressPolicy, EgressRefusal,
-    EgressRequest, EgressResponse, EgressService, Gateway, GatewayCapability, GoogleAccountSlot,
+    EgressRequest, EgressResponse, EgressService, Gateway, GatewayCapability,
     HostScopedCredentials, HttpTransport, NoCredentials, PinnedHttpsTransport, ProfileCredentials,
     Resolver, SystemResolver,
 };
@@ -27,7 +27,6 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use store::antigravity::antigravity_sign_in_subject;
 use tokio::sync::OnceCell;
 use workspace_runtime::agent_run_credential::InjectedCredentials;
 use workspace_runtime::flow_spending::flow_limit_for_run;
@@ -84,7 +83,7 @@ pub struct ProviderSessionGateway {
     profile_store: Option<Arc<store::SqlStore>>,
     profile_root: Option<PathBuf>,
     injected_credentials: InjectedCredentials,
-    antigravity_sign_in: Option<GoogleAccountSlot>,
+    antigravity_sign_in: bool,
     direct_account: Option<AccountId>,
     resolver: Arc<dyn Resolver + Send + Sync>,
     transport: Arc<dyn HttpTransport>,
@@ -140,7 +139,7 @@ impl ProviderSessionGateway {
             profile_store: None,
             profile_root: None,
             injected_credentials: InjectedCredentials::default(),
-            antigravity_sign_in: None,
+            antigravity_sign_in: false,
             direct_account: None,
             resolver,
             transport,
@@ -171,8 +170,8 @@ impl ProviderSessionGateway {
         Ok((account, policy, credentials))
     }
 
-    pub fn for_antigravity_sign_in(mut self, subject: GoogleAccountSlot) -> Self {
-        self.antigravity_sign_in = Some(subject);
+    pub fn for_antigravity_sign_in(mut self) -> Self {
+        self.antigravity_sign_in = true;
         self
     }
 
@@ -566,22 +565,17 @@ impl ProviderSessionGateway {
                     && let Some(root) = &self.profile_root
                 {
                     let directory = root.join(account.directory_name());
-                    if account.tool == AccountToolKind::Antigravity {
-                        credentials.hold_google_account(antigravity_sign_in_subject(&directory)?);
-                    } else {
-                        credentials.hold_subscription(
-                            &account.id,
-                            SubscriptionSource::Profile {
-                                tool: account.tool,
-                                profile_root: root.clone(),
-                                directory,
-                            },
-                        );
-                    }
+                    credentials.hold_subscription(
+                        &account.id,
+                        SubscriptionSource::Profile {
+                            tool: account.tool,
+                            profile_root: root.clone(),
+                            directory,
+                        },
+                    );
                 }
-                if let Some((account, slot)) = account_id.zip(self.antigravity_sign_in.as_ref()) {
+                if let Some(account) = account_id.filter(|_| self.antigravity_sign_in) {
                     credentials.allow_antigravity_sign_in(&mut policy, account)?;
-                    credentials.learn_google_account(Arc::clone(slot));
                 }
                 (refresh_profile, key_run, (policy, credentials))
             }
@@ -920,7 +914,6 @@ fn deny_reason(reason: EgressRefusal) -> EgressDenyReason {
         | EgressRefusal::Revoked
         | EgressRefusal::WrongCapability => EgressDenyReason::InvalidRequest,
         EgressRefusal::RequestTooLarge => EgressDenyReason::RequestTooLarge,
-        EgressRefusal::IdentityUnverified => EgressDenyReason::IdentityUnverified,
         EgressRefusal::KnownHostBlocked => EgressDenyReason::KnownHostBlocked,
     }
 }

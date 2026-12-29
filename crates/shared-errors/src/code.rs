@@ -341,7 +341,7 @@ define_error_codes! {
     Error::AgentRun { reason: AgentRunError::LeaseFenced { .. } } => "agent_run_lease_fenced", Refused,
     Error::AgentRun { reason: AgentRunError::CredentialInChanges } => "agent_run_changes_hold_token", Refused,
     Error::AgentRun { reason: AgentRunError::NestedRepositoryInChanges } => "agent_run_changes_hold_repository", Refused,
-    Error::AgentRun { reason: AgentRunError::AntigravityWriteUnsupported } => "agent_run_antigravity_write_unsupported", Refused,
+    Error::AgentRun { reason: AgentRunError::AntigravityPaused } => "agent_run_antigravity_paused", Refused,
     Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } } => "agent_run_worktree_changed", Conflict,
     Error::AgentRun { reason: AgentRunError::RunnerLost { .. } } => "agent_run_runner_lost", Conflict,
     Error::AgentRun { reason: AgentRunError::RunFailed { .. } } => "agent_run_failed", Unavailable,

@@ -79,8 +79,10 @@ pub enum AgentRunError {
     CredentialInChanges,
     #[error("the run's changes hold a nested repository and were not committed")]
     NestedRepositoryInChanges,
-    #[error("Antigravity can review here, but it needs the newer guest part to change files")]
-    AntigravityWriteUnsupported,
+    #[error(
+        "Antigravity runs are paused until GitVane passes its connection to Google through unopened"
+    )]
+    AntigravityPaused,
     #[error("agent run {run_id} worktree identity changed")]
     WorktreeChanged { run_id: String },
     #[error("agent run {run_id} runner was lost")]

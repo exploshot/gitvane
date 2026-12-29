@@ -1,5 +1,5 @@
 use super::merge_recovery::start_daemon;
-use super::{REPLY_SUCCESS, TOKEN, gv_remote, hello, setup};
+use super::{LEFT_FILES_NOTICE, REPLY_SUCCESS, TOKEN, gv_remote, hello, setup};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use clap::Parser;
 use daemon_binding::{RepositoryOperation, RepositoryResult};
@@ -136,9 +136,11 @@ async fn the_remote_computer_names_its_lfs_files_and_takes_only_checked_bytes() 
     let arguments = ["gv", "--remote", root.path().to_str().unwrap(), "--grant", GRANT, "status"];
     let cli = Cli::try_parse_from(arguments).unwrap();
     let agent = Box::pin(Target::open(&cli.global)).await.unwrap();
+    let alone = LEFT_FILES_NOTICE.write().await;
     Box::pin(load_remote_files(&agent, true)).await;
     agent.close().await.unwrap();
     let message = take_left_files().unwrap();
+    drop(alone);
     assert!(message.contains(LARGE_FILE) && message.contains("use Download"), "{message}");
     assert_eq!(forge.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
     assert!(left_files(&client, false).await.is_empty());

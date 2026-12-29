@@ -260,7 +260,10 @@ async fn wait_for_run_host(root: &Path) {
     .expect("run host ready timeout");
 }
 
+static LEFT_FILES_NOTICE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+
 async fn gv_remote(root: &Path, command: &[&str]) -> serde_json::Value {
+    let _shared = LEFT_FILES_NOTICE.read().await;
     let mut arguments = vec![
         "gv".to_owned(),
         "--remote".to_owned(),

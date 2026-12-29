@@ -716,6 +716,7 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
             }
         }
         ModelAccountCommand::List => {
+            gitvane_core::model_providers::ask_sign_ins(Arc::clone(&store), &root).await?;
             let snapshot = gitvane_core::model_providers::snapshot_with_probe(store, &root).await?;
             let text = snapshot
                 .accounts

@@ -61,13 +61,16 @@ pub use process::{
     process_identity_live_json, start_owned_contained_worker,
     start_owned_contained_worker_with_start_check,
 };
+mod codex_account;
 mod vendor_auth_probe;
+mod vendor_program;
 
 pub use claude_account::{
     claude_account_environment, claude_config_environment, claude_sign_in, claude_sign_out,
 };
+pub use codex_account::{codex_account_environment, codex_sign_in};
 pub use model_lanes::{checked_profile_directory, ensure_key_profile_directory};
-pub use vendor_auth_probe::{CodexLoginStamp, VendorSignIn, codex_login_stamp, vendor_sign_in};
+pub use vendor_auth_probe::{CodexLoginStamp, VendorSignIn, codex_login_stamp};
 
 mod advisory;
 mod cli_driver;

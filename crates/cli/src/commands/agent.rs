@@ -1498,6 +1498,7 @@ fn remote_unavailable() -> Failure {
 
 pub async fn subscription_snapshot(store: Arc<SqlStore>, root: &Path) -> Result<Output, Failure> {
     let profile_root = model_providers::model_provider_profile_root(root);
+    model_providers::ask_sign_ins(Arc::clone(&store), &profile_root).await?;
     let mut snapshot = model_providers::snapshot_with_probe(store, &profile_root).await?;
     snapshot.accounts.retain(|account| !account.paid_by_key());
     bounded_output(SNAPSHOT_COMMAND, &snapshot, model_text(&snapshot))
@@ -1512,6 +1513,7 @@ pub async fn model_with_store(
     let profile_root = model_providers::model_provider_profile_root(root);
     let (name, revision, mutation) = match command {
         ModelCommand::Snapshot => {
+            model_providers::ask_sign_ins(Arc::clone(&store), &profile_root).await?;
             let snapshot = model_providers::snapshot_with_probe(store, &profile_root).await?;
             return bounded_output(SNAPSHOT_COMMAND, &snapshot, model_text(&snapshot));
         }

@@ -664,8 +664,6 @@ pub enum Error {
         "the API key is still in the system keychain, so the account was not removed; unlock the keychain, then remove the account again"
     )]
     ModelKeyRemovalFailed,
-    #[error("model provider login credential is not yet complete")]
-    ModelProviderLoginCredentialPending,
     #[error("a GitVane account connection is already in progress")]
     GitVaneAccountBusy,
     #[error("this installation is already connected to a GitVane account; disconnect first")]

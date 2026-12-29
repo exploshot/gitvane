@@ -25,7 +25,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use store::account_disk::{AccountDisk, signed_in_numbers};
@@ -56,8 +56,6 @@ const KEY_HANDLE_FIELD: &str = "accounts.credential.handle";
 const MODEL_PROVIDER_SNAPSHOT_REVISION_ATTEMPTS: usize = 8;
 const CLAUDE_PROGRAM: &str = "claude";
 const CODEX_PROGRAM: &str = "codex";
-const CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
-const CODEX_HOME: &str = "CODEX_HOME";
 const LOGIN_OUTPUT_LIMIT: usize = 65_536;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(900);
 const SIGN_IN_ANSWER_AGE: Duration = Duration::from_secs(300);
@@ -292,9 +290,13 @@ pub async fn snapshot_with_probe(
     profile_root: &Path,
 ) -> Result<ModelProviderSnapshot> {
     let profile_root = profile_root.to_path_buf();
-    let prepared = tokio::task::spawn_blocking(move || prepare_snapshot(store, &profile_root))
-        .await
-        .map_err(|_| snapshot_task_failed())??;
+    let prepared = tokio::task::spawn_blocking(move || {
+        let prepared = prepare_snapshot(Arc::clone(&store), &profile_root)?;
+        ask_sign_ins_in_background(store, profile_root)?;
+        Ok::<_, Error>(prepared)
+    })
+    .await
+    .map_err(|_| snapshot_task_failed())??;
     probe_availability(prepared).await
 }
 
@@ -306,7 +308,10 @@ pub async fn mutate_with_probe(
 ) -> Result<ModelProviderSnapshot> {
     let profile_root = profile_root.to_path_buf();
     let prepared = tokio::task::spawn_blocking(move || {
-        mutate_prepared(store, &profile_root, expected_revision, mutation)
+        let prepared =
+            mutate_prepared(Arc::clone(&store), &profile_root, expected_revision, mutation)?;
+        ask_sign_ins_in_background(store, profile_root)?;
+        Ok::<_, Error>(prepared)
     })
     .await
     .map_err(|_| snapshot_task_failed())??;
@@ -559,15 +564,14 @@ fn account_view(
         AccountCredentialReference::SubscriptionProfile => {
             let directory = profile_root.join(profile.directory_name());
             if profile.tool != AccountToolKind::Antigravity {
-                on_this_computer =
-                    Some(match sign_in_state(profile.tool, profile_root, &directory, false) {
-                        Ok(sign_in) if sign_in.signed_in => {
-                            login_email = sign_in.email;
-                            ModelProviderAvailability::SignedIn
-                        }
-                        Ok(_) => ModelProviderAvailability::SignedOut,
-                        Err(_) => ModelProviderAvailability::Unavailable,
-                    });
+                on_this_computer = Some(match stored_sign_in(&directory)? {
+                    Some(Ok(sign_in)) if sign_in.signed_in => {
+                        login_email = sign_in.email;
+                        ModelProviderAvailability::SignedIn
+                    }
+                    Some(Ok(_)) => ModelProviderAvailability::SignedOut,
+                    Some(Err(_)) | None => ModelProviderAvailability::Unavailable,
+                });
             }
             let numbers = signed_in_numbers(&directory, profile.tool)?;
             vm_sign_ins = Some(numbers.len());
@@ -648,6 +652,7 @@ struct SignInAnswer {
 }
 
 static SIGN_IN_ROUND: AtomicU64 = AtomicU64::new(0);
+static SIGN_INS_ASKED: AtomicBool = AtomicBool::new(false);
 static SIGN_IN_ANSWERS: OnceLock<Mutex<HashMap<PathBuf, SignInAnswer>>> = OnceLock::new();
 
 fn sign_in_answers() -> Result<std::sync::MutexGuard<'static, HashMap<PathBuf, SignInAnswer>>> {
@@ -658,45 +663,105 @@ pub fn forget_sign_ins() {
     SIGN_IN_ROUND.fetch_add(1, Ordering::Relaxed);
 }
 
-fn claude_sign_in_state(
-    program: &Path,
-    profile_root: &Path,
-    directory: &Path,
-    fresh: bool,
-) -> Result<agents::VendorSignIn> {
-    let mut answers = sign_in_answers()?;
-    let round = SIGN_IN_ROUND.load(Ordering::Relaxed);
-    let signing_in = !fresh
-        && login_lock()?.values().any(|job| job.status.phase == ModelProviderLoginPhase::Running);
-    match answers.get(directory) {
-        Some(known)
-            if !fresh
-                && (signing_in
-                    || (known.round == round && known.asked.elapsed() < SIGN_IN_ANSWER_AGE)) =>
-        {
-            return known.answer.clone();
-        }
-        None if signing_in => return Err(Error::ModelProviderLoginBusy),
-        Some(_) | None => {}
-    }
-    let answer = agents::claude_sign_in(program, profile_root, directory);
-    let asked = std::time::Instant::now();
-    answers.insert(directory.to_path_buf(), SignInAnswer { asked, round, answer: answer.clone() });
-    answer
+fn stored_sign_in(directory: &Path) -> Result<Option<Result<agents::VendorSignIn>>> {
+    Ok(sign_in_answers()?.get(directory).map(|known| known.answer.clone()))
 }
 
-fn sign_in_state(
+pub async fn ask_sign_ins(store: Arc<SqlStore>, profile_root: &Path) -> Result<()> {
+    let profile_root = profile_root.to_path_buf();
+    tokio::task::spawn_blocking(move || refresh_sign_ins(&store, &profile_root))
+        .await
+        .map_err(|_| snapshot_task_failed())?
+}
+
+fn ask_sign_ins_in_background(store: Arc<SqlStore>, profile_root: PathBuf) -> Result<()> {
+    if SIGN_INS_ASKED.swap(true, Ordering::AcqRel) {
+        return Ok(());
+    }
+    std::thread::Builder::new()
+        .spawn(move || {
+            if let Err(error) = refresh_sign_ins(&store, &profile_root) {
+                eprintln!("model provider sign-in check failed: {error}");
+            }
+            SIGN_INS_ASKED.store(false, Ordering::Release);
+        })
+        .map(drop)
+        .map_err(|_| {
+            SIGN_INS_ASKED.store(false, Ordering::Release);
+            snapshot_task_failed()
+        })
+}
+
+fn refresh_sign_ins(store: &SqlStore, profile_root: &Path) -> Result<()> {
+    let round = SIGN_IN_ROUND.load(Ordering::Relaxed);
+    if login_lock()?.values().any(|job| job.status.phase == ModelProviderLoginPhase::Running) {
+        return Ok(());
+    }
+    let registry = store.load_configured_account_registry()?;
+    let due: Vec<(AccountToolKind, PathBuf)> = {
+        let answers = sign_in_answers()?;
+        registry
+            .accounts()
+            .iter()
+            .filter(|profile| {
+                profile.tool != AccountToolKind::Antigravity
+                    && profile.credential == AccountCredentialReference::SubscriptionProfile
+            })
+            .map(|profile| (profile.tool, profile_root.join(profile.directory_name())))
+            .filter(|(_, directory)| {
+                answers.get(directory).is_none_or(|known| {
+                    known.round != round || known.asked.elapsed() >= SIGN_IN_ANSWER_AGE
+                })
+            })
+            .collect()
+    };
+    for batch in due.chunks(MODEL_PROVIDER_PROBE_CONCURRENCY) {
+        std::thread::scope(|scope| {
+            let asking: Vec<_> = batch
+                .iter()
+                .map(|(tool, directory)| {
+                    scope.spawn(move || {
+                        let answer = ask_sign_in(*tool, profile_root, directory);
+                        let asked = std::time::Instant::now();
+                        sign_in_answers().map(|mut answers| {
+                            answers
+                                .insert(directory.clone(), SignInAnswer { asked, round, answer });
+                        })
+                    })
+                })
+                .collect();
+            asking.into_iter().try_for_each(|job| {
+                job.join().map_err(|_| snapshot_task_failed()).and_then(std::convert::identity)
+            })
+        })?;
+    }
+    Ok(())
+}
+
+fn ask_sign_in(
     tool: AccountToolKind,
     profile_root: &Path,
     directory: &Path,
-    fresh: bool,
 ) -> Result<agents::VendorSignIn> {
-    if tool == AccountToolKind::ClaudeCode
-        && let Some(program) = tool_executable(tool)?
-    {
-        return claude_sign_in_state(&program, profile_root, directory, fresh);
+    let program = tool_executable(tool)?.ok_or(Error::ModelProviderLoginUnavailable)?;
+    match tool {
+        AccountToolKind::ClaudeCode => agents::claude_sign_in(&program, profile_root, directory),
+        AccountToolKind::Codex => agents::codex_sign_in(&program, profile_root, directory),
+        AccountToolKind::Antigravity => Err(Error::ModelProviderLoginUnavailable),
     }
-    agents::vendor_sign_in(tool, profile_root, directory)
+}
+
+fn signed_in_here(tool: AccountToolKind, profile_root: &Path, directory: &Path) -> Result<bool> {
+    match tool {
+        AccountToolKind::ClaudeCode => match tool_executable(tool)? {
+            Some(program) => {
+                Ok(agents::claude_sign_in(&program, profile_root, directory)?.signed_in)
+            }
+            None => Ok(false),
+        },
+        AccountToolKind::Codex => Ok(agents::codex_login_stamp(profile_root, directory)?.is_some()),
+        AccountToolKind::Antigravity => Ok(false),
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -792,12 +857,10 @@ fn login_lock() -> Result<std::sync::MutexGuard<'static, HashMap<String, LoginJo
     login_jobs().lock().map_err(|_| login_error())
 }
 
-fn login_program(
-    tool: AccountToolKind,
-) -> Result<(&'static str, &'static [&'static str], &'static str)> {
+fn login_program(tool: AccountToolKind) -> Result<(&'static str, &'static [&'static str])> {
     match tool {
-        AccountToolKind::ClaudeCode => Ok((CLAUDE_PROGRAM, &["auth", "login"], CLAUDE_CONFIG_DIR)),
-        AccountToolKind::Codex => Ok((CODEX_PROGRAM, &["login"], CODEX_HOME)),
+        AccountToolKind::ClaudeCode => Ok((CLAUDE_PROGRAM, &["auth", "login"])),
+        AccountToolKind::Codex => Ok((CODEX_PROGRAM, &["login"])),
         AccountToolKind::Antigravity => Err(Error::ModelProviderLoginUnavailable),
     }
 }
@@ -988,7 +1051,7 @@ fn guest_cli_layer_available(name: &str, statuses: &[GuestLayerStatus]) -> Resul
 }
 
 fn tool_executable(tool: AccountToolKind) -> Result<Option<PathBuf>> {
-    let (program, _, _) = login_program(tool)?;
+    let (program, _) = login_program(tool)?;
     resolve_cli(program)
 }
 
@@ -1016,7 +1079,7 @@ pub fn login_environment(
     browser_socket: &Path,
     helper: &Path,
 ) -> Result<Vec<(OsString, OsString)>> {
-    let (_, _, config_key) = login_program(tool)?;
+    login_program(tool)?;
     if !executable_file(program) {
         return Err(Error::ModelProviderLoginUnavailable);
     }
@@ -1028,12 +1091,7 @@ pub fn login_environment(
     if tool == AccountToolKind::ClaudeCode {
         environment.extend(agents::claude_account_environment(profile)?);
     } else {
-        let profile = profile.as_os_str().to_os_string();
-        environment.extend([
-            (OsString::from("HOME"), profile.clone()),
-            (OsString::from("XDG_CONFIG_HOME"), profile.clone()),
-            (OsString::from(config_key), profile),
-        ]);
+        environment.extend(agents::codex_account_environment(profile)?);
     }
     if executable_file(helper)
         && helper.to_str().is_some_and(|path| {
@@ -1565,6 +1623,9 @@ pub async fn begin_login(
             }
             Err(error) => eprintln!("model provider login status failed: {error}"),
         }
+        if let Err(error) = ask_sign_ins_in_background(store, profile_root) {
+            eprintln!("model provider sign-in check did not start: {error}");
+        }
     });
     Ok(status)
 }
@@ -1576,8 +1637,7 @@ fn remove_incomplete_profile(
     directory: &Path,
 ) -> Result<()> {
     if !signed_in_numbers(directory, profile.tool)?.is_empty()
-        || (profile.tool != AccountToolKind::Antigravity
-            && sign_in_state(profile.tool, profile_root, directory, true)?.signed_in)
+        || signed_in_here(profile.tool, profile_root, directory)?
     {
         return Ok(());
     }
@@ -1762,14 +1822,7 @@ impl TerminalLogin {
     }
 
     fn completed(&mut self, profile_root: &Path, profile: &Path) -> Result<bool> {
-        let current = match agents::codex_login_stamp(profile_root, profile) {
-            Ok(current) => current,
-            Err(Error::ModelProviderLoginCredentialPending) => {
-                self.pending = None;
-                return Ok(false);
-            }
-            Err(error) => return Err(error),
-        };
+        let current = agents::codex_login_stamp(profile_root, profile)?;
         let stable = current.is_some() && current != self.initial && current == self.pending;
         self.pending = current;
         Ok(stable)
@@ -1812,7 +1865,7 @@ async fn run_login(
     mut cancel: watch::Receiver<bool>,
     helper: &Path,
 ) -> Result<LoginExit> {
-    let (_, args, _) = login_program(tool)?;
+    let (_, args) = login_program(tool)?;
     let program = tool_executable(tool)?.ok_or(Error::ModelProviderLoginUnavailable)?;
     let mut terminal = TerminalLogin::new(tool, profile_root, profile)?;
     let mut credential_poll = tokio::time::interval(LOGIN_CREDENTIAL_POLL);

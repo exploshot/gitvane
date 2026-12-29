@@ -147,20 +147,22 @@ fn codex_accepts_only_the_exact_ipv4_loopback_callback() {
 }
 
 #[test]
-fn codex_login_stamp_rejects_unreadable_tokens_and_foreign_profiles() {
+fn codex_login_stamp_follows_the_file_without_opening_it() {
+    use std::os::unix::fs::PermissionsExt;
     let root = tempfile::tempdir().expect("root");
     let root_path = root.path().canonicalize().expect("canonical root");
     let profile = root_path.join("account-1");
     std::fs::create_dir(&profile).expect("profile");
     let stamp = |profile: &Path| agents::codex_login_stamp(&root_path, profile);
     assert!(stamp(&profile).expect("absent").is_none());
-    std::fs::write(profile.join("auth.json"), br#"{"tokens":{"access_token":7}}"#).expect("write");
-    assert!(stamp(&profile).is_err());
-    std::fs::write(profile.join("auth.json"), b"{").expect("write");
-    assert!(stamp(&profile).is_err());
-    std::fs::write(profile.join("auth.json"), br#"{"tokens":{"access_token":"t"}}"#)
-        .expect("write");
-    assert!(stamp(&profile).expect("stamp").is_some());
+    let file = profile.join("auth.json");
+    std::fs::write(&file, b"first").expect("write");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).expect("closed");
+    let first = stamp(&profile).expect("stamp");
+    assert!(first.is_some());
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).expect("open");
+    std::fs::write(&file, b"second login").expect("rewrite");
+    assert!(stamp(&profile).expect("stamp") != first);
     assert!(stamp(&root_path).is_err());
 }
 

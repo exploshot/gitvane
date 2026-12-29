@@ -277,7 +277,6 @@ define_error_codes! {
     Error::ModelKeyRefused { reason: crate::ModelKeyRefusal::LocalAddressUnavailable } => "model_key_local_address_unavailable", Unavailable,
     Error::ModelKeyRefused { .. } => "model_key_refused", Refused,
     Error::ModelKeyRemovalFailed => "model_key_removal_failed", Unavailable,
-    Error::ModelProviderLoginCredentialPending => "model_provider_login_credential_pending", Unavailable,
     Error::GitVaneAccountBusy => "gitvane_account_busy", Busy,
     Error::GitVaneAccountAlreadyConnected => "gitvane_account_already_connected", Conflict,
     Error::GitVaneAccountUnconfigured => "gitvane_account_unconfigured", Unavailable,

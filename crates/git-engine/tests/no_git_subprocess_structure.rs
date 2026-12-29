@@ -33,9 +33,9 @@ const EXEC_FUNCTIONS: [&str; 11] = [
 ];
 const WRAPPERS: [&str; 7] = ["!", "command", "do", "env", "exec", "then", "time"];
 const PROCESS_STARTS: [(&str, usize); 27] = [
-    ("agents/src/claude_account.rs", 1),
     ("agents/src/host_process.rs", 1),
     ("agents/src/microvm/linux.rs", 1),
+    ("agents/src/vendor_program.rs", 1),
     ("cli/src/commands/lease.rs", 1),
     ("cli/src/oauth_session.rs", 1),
     ("cli/src/release_lease.rs", 2),

@@ -170,7 +170,14 @@ fn amend_keeps_author_and_extra_headers() {
             bytes.extend_from_slice(b"\nfixture-header first\n continuation\n\n");
             bytes.extend_from_slice(&raw[split + 2..]);
             let oid = repo.odb().unwrap().write(git2::ObjectType::Commit, &bytes).unwrap();
-            repo.reference("refs/heads/main", oid, true, "fixture headers").unwrap();
+            fs::write(path.join(".git/refs/heads/main"), format!("{oid}\n")).unwrap();
+            let signature =
+                Signature::new("Fixture", "fixture@example.test", &Time::new(DATE, 0)).unwrap();
+            for name in ["HEAD", "refs/heads/main"] {
+                let mut log = repo.reflog(name).unwrap();
+                log.append(oid, &signature, Some("fixture headers")).unwrap();
+                log.write().unwrap();
+            }
         },
         true,
         MESSAGE,

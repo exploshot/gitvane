@@ -22,10 +22,10 @@ use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
-    AccountAction, AccountField, AccountForm, AccountRequest, FeedbackField, FeedbackForm, Listing,
-    ManagedCommand, ManagedDetail, ManagedPage, ManagedRow, ManagedState, RepositoryData,
-    RepositoryTarget, SettingsDestination, about_rows, git_account_rows, repository_engine_rows,
-    token_expiry_warning,
+    AccountAction, AccountField, AccountForm, AccountRequest, FeedbackField, FeedbackForm,
+    IntegrationKind, Listing, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow, ManagedState,
+    RepositoryData, RepositoryTarget, SettingsDestination, about_rows, git_account_rows,
+    repository_engine_rows, token_expiry_warning,
 };
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::RepositoryRuntime;
@@ -418,7 +418,7 @@ fn account_form_demands_every_required_field_and_masks_the_token() {
     assert!(AccountField::Token.masked());
     assert_eq!(AccountField::ALL.iter().filter(|field| field.masked()).count(), 1);
     form.pick_deployment(ProviderDeployment::SelfHosted);
-    assert_eq!(form.request().err(), Some(AccountField::ApiOrigin));
+    assert_eq!(form.request().err(), Some(AccountField::WebOrigin));
     form.set_text(AccountField::ApiOrigin, "https://api.example.test".to_owned());
     assert_eq!(form.request().err(), Some(AccountField::WebOrigin));
     form.clear_token();
@@ -427,6 +427,27 @@ fn account_form_demands_every_required_field_and_masks_the_token() {
         AccountField::ALL.iter().map(|field| field.placeholder()).collect();
     assert_eq!(placeholders.len(), AccountField::ALL.len());
     assert!(placeholders.iter().all(|placeholder| !placeholder.is_empty()));
+}
+
+#[test]
+fn account_form_api_address_follows_the_web_address_until_it_is_edited() {
+    let mut form = AccountForm::default();
+    form.pick_deployment(ProviderDeployment::SelfHosted);
+    form.set_text(AccountField::WebOrigin, "https://example.test/git/".to_owned());
+    let kinds = [
+        (IntegrationKind::GitHub, "https://example.test/git/api/v3"),
+        (IntegrationKind::GitLab, "https://example.test/git/api/v4"),
+        (IntegrationKind::Forgejo, "https://example.test/git/api/v1"),
+    ];
+    for (kind, api) in kinds {
+        form.select_kind(kind);
+        assert_eq!(form.text(AccountField::ApiOrigin), api);
+    }
+    let edited = "https://api.example.test/api/v1";
+    form.set_text(AccountField::ApiOrigin, edited.to_owned());
+    form.set_text(AccountField::WebOrigin, "https://other.example.test".to_owned());
+    form.select_kind(IntegrationKind::GitLab);
+    assert_eq!(form.text(AccountField::ApiOrigin), edited);
 }
 
 #[gpui::test]

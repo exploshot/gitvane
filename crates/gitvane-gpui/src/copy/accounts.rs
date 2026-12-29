@@ -9,6 +9,7 @@ pub const ACCOUNT_MANAGE: &str = "Manage accounts";
 pub const ACCOUNT_TAB_TOKEN: &str = "Access token";
 pub const ACCOUNT_SIGN_IN_GITHUB: &str = "Sign in with GitHub";
 pub const ACCOUNT_SIGN_IN_GITLAB: &str = "Sign in with GitLab";
+pub const ACCOUNT_OWN_SERVER: &str = "Own server";
 pub const ACCOUNT_SIGN_IN_OPENING: &str = "Opening your browser…";
 pub const ACCOUNT_SIGN_IN_WAITING: &str = "Waiting for your approval…";
 pub const ACCOUNT_SIGN_IN_EXCHANGING: &str = "Finishing sign-in…";

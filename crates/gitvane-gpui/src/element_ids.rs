@@ -1183,6 +1183,7 @@ pub const ACCOUNT_SIGN_IN_SELECTOR: &str = "account-sign-in";
 pub const ACCOUNT_SIGN_IN_CODE_SELECTOR: &str = "account-sign-in-code";
 pub const ACCOUNT_SIGN_IN_NOTE_SELECTOR: &str = "account-sign-in-note";
 pub const ACCOUNT_OPEN_ID: &str = "account-open";
+pub const ACCOUNT_OWN_SERVER_ID: &str = "account-own-server";
 pub const ACCOUNT_SIGN_IN_GITHUB_ID: &str = "account-sign-in-github";
 pub const ACCOUNT_SIGN_IN_GITLAB_ID: &str = "account-sign-in-gitlab";
 pub const ACCOUNT_SIGN_IN_CANCEL_ID: &str = "account-sign-in-cancel";

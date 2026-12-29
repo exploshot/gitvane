@@ -983,15 +983,16 @@ pub const fn capability_about(capability: CompanionCapability) -> &'static About
 }
 pub const fn account_field_about(field: AccountField, kind: IntegrationKind) -> &'static About {
     match field {
-        AccountField::Token
-            if matches!(kind, IntegrationKind::GitHub | IntegrationKind::GitLab) =>
-        {
-            &[
-                "A token with repository read access and permission to submit reviews.",
-                "It is kept in the system keychain.",
-                "When editing, empty keeps the stored token.",
-            ]
-        }
+        AccountField::Token if matches!(kind, IntegrationKind::GitLab) => &[
+            "A token with the api scope, to read repositories and submit reviews.",
+            "It is kept in the system keychain.",
+            "When editing, empty keeps the stored token.",
+        ],
+        AccountField::Token if matches!(kind, IntegrationKind::GitHub) => &[
+            "A token with repository read access and permission to submit reviews.",
+            "It is kept in the system keychain.",
+            "When editing, empty keeps the stored token.",
+        ],
         AccountField::Token if matches!(kind, IntegrationKind::Forgejo) => &[
             "A token with read:user, write:repository and write:issue.",
             "It is kept in the system keychain. The API address is the web address plus /api/v1.",

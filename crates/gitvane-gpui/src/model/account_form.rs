@@ -1,4 +1,5 @@
 use providers::oauth::config::{OAuthClientConfig, api_origin, web_origin};
+use providers::transport::origin::{FORGEJO_REST_SUFFIX, GHES_REST_SUFFIX, GITLAB_REST_SUFFIX};
 use shared_errors::Error;
 use shared_types::provider::{
     ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderScopeProfile,
@@ -66,6 +67,16 @@ impl IntegrationKind {
 
     pub const ALL: [Self; 5] =
         [Self::GitHub, Self::GitLab, Self::Forgejo, Self::YouTrack, Self::Jira];
+}
+
+const URL_PATH_SEPARATOR: char = '/';
+
+const fn rest_suffix(kind: ProviderKind) -> &'static str {
+    match kind {
+        ProviderKind::GitHub => GHES_REST_SUFFIX,
+        ProviderKind::GitLab => GITLAB_REST_SUFFIX,
+        ProviderKind::Forgejo => FORGEJO_REST_SUFFIX,
+    }
 }
 
 pub const DEPLOYMENTS: [ProviderDeployment; 2] =
@@ -186,7 +197,7 @@ super::enum_metadata! {
 
 impl AccountField {
     pub const ALL: [Self; 5] =
-        [Self::ApiOrigin, Self::WebOrigin, Self::Token, Self::Proxy, Self::TrustedRoot];
+        [Self::WebOrigin, Self::ApiOrigin, Self::Token, Self::Proxy, Self::TrustedRoot];
     const PROVIDER: [Self; 5] = Self::ALL;
     const YOUTRACK: [Self; 3] = [Self::Label, Self::BaseUrl, Self::Token];
     const JIRA: [Self; 4] = [Self::Label, Self::BaseUrl, Self::Email, Self::Token];
@@ -358,10 +369,15 @@ impl AccountForm {
     pub fn select_kind(&mut self, kind: IntegrationKind) {
         self.clear_edit();
         self.menu = None;
-        self.kind = kind;
+        let self_hosted = self.deployment == ProviderDeployment::SelfHosted
+            && !self.kind.is_tracker()
+            && !kind.is_tracker();
+        self.following_web(|form| form.kind = kind);
         self.clear_token();
-        self.deployment = ProviderDeployment::Cloud;
-        self.reset_origins();
+        if !self_hosted {
+            self.deployment = ProviderDeployment::Cloud;
+            self.reset_origins();
+        }
         self.open = true;
     }
 
@@ -403,7 +419,7 @@ impl AccountForm {
     pub fn set_text(&mut self, field: AccountField, text: String) {
         match field {
             AccountField::ApiOrigin => self.api_origin = text,
-            AccountField::WebOrigin => self.web_origin = text,
+            AccountField::WebOrigin => self.following_web(|form| form.web_origin = text),
             AccountField::Token => self.token = Zeroizing::new(text),
             AccountField::Proxy => self.proxy = text,
             AccountField::TrustedRoot => self.trusted_root = text,
@@ -415,9 +431,30 @@ impl AccountForm {
     }
 
     pub fn pick_deployment(&mut self, deployment: ProviderDeployment) {
-        self.deployment = deployment;
         self.menu = None;
-        self.reset_origins();
+        self.tab = AccountTab::Token;
+        if self.deployment != deployment {
+            self.deployment = deployment;
+            self.reset_origins();
+        }
+    }
+
+    fn following_web(&mut self, change: impl FnOnce(&mut Self)) {
+        let follows = self.api_origin == self.derived_api_origin();
+        change(self);
+        if follows {
+            self.api_origin = self.derived_api_origin();
+        }
+    }
+
+    fn derived_api_origin(&self) -> String {
+        let web = self.web_origin.trim().trim_end_matches(URL_PATH_SEPARATOR);
+        match self.kind.target() {
+            IntegrationTarget::Provider(kind) if !web.is_empty() => {
+                format!("{web}{}", rest_suffix(kind))
+            }
+            _ => String::new(),
+        }
     }
 
     pub fn pick_token_kind(&mut self, kind: ProviderTokenKind) {

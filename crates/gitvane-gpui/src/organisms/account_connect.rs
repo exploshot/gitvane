@@ -2,7 +2,7 @@ use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, ScrollHandle, Styled, div, px};
 use gpui_base::v_flex;
-use shared_types::provider::{ProviderKind, ProviderSignInStatus};
+use shared_types::provider::{ProviderDeployment, ProviderKind, ProviderSignInStatus};
 
 use super::modal_overlay::{FormDialog, form_dialog};
 use crate::atoms::{
@@ -13,10 +13,10 @@ use crate::copy;
 use crate::element_ids::{
     ACCOUNT_BIND_PREFIXES_ID, ACCOUNT_CANCEL_ID, ACCOUNT_CLEAR_PREFIXES_ID,
     ACCOUNT_CONNECT_SELECTOR, ACCOUNT_CONNECT_TRACKER_ID, ACCOUNT_DEPLOYMENT_ID, ACCOUNT_KIND_ID,
-    ACCOUNT_OPEN_ID, ACCOUNT_PAGE_CONTENT_ID, ACCOUNT_PAGE_ID, ACCOUNT_REMOVE_REMAINING_ID,
-    ACCOUNT_SCOPE_ID, ACCOUNT_SIGN_IN_CANCEL_ID, ACCOUNT_SIGN_IN_CODE_SELECTOR,
-    ACCOUNT_SIGN_IN_COPY_ID, ACCOUNT_SIGN_IN_NOTE_SELECTOR, ACCOUNT_SIGN_IN_OPEN_ID,
-    ACCOUNT_SIGN_IN_SELECTOR, ACCOUNT_SUBMIT_ID, ACCOUNT_TOKEN_KIND_ID,
+    ACCOUNT_OPEN_ID, ACCOUNT_OWN_SERVER_ID, ACCOUNT_PAGE_CONTENT_ID, ACCOUNT_PAGE_ID,
+    ACCOUNT_REMOVE_REMAINING_ID, ACCOUNT_SCOPE_ID, ACCOUNT_SIGN_IN_CANCEL_ID,
+    ACCOUNT_SIGN_IN_CODE_SELECTOR, ACCOUNT_SIGN_IN_COPY_ID, ACCOUNT_SIGN_IN_NOTE_SELECTOR,
+    ACCOUNT_SIGN_IN_OPEN_ID, ACCOUNT_SIGN_IN_SELECTOR, ACCOUNT_SUBMIT_ID, ACCOUNT_TOKEN_KIND_ID,
     ACCOUNT_TRACKERS_EMPTY_SELECTOR, account_field_id, account_tab_id,
 };
 use crate::model::{
@@ -125,6 +125,12 @@ fn sign_in_panel(
                 action_press_if(availability.startable(), on_action, AccountAction::SignIn(kind));
             Some(tab_reachable(button(ButtonKind::Secondary, id, label, press)))
         });
+        let own_server = button(
+            ButtonKind::Secondary,
+            ACCOUNT_OWN_SERVER_ID,
+            copy::ACCOUNT_OWN_SERVER,
+            action_press(on_action, AccountAction::PickDeployment(ProviderDeployment::SelfHosted)),
+        );
         return panel
             .child(explained_select_row(
                 ACCOUNT_SCOPE_ID,
@@ -139,7 +145,7 @@ fn sign_in_panel(
                 on_action,
             ))
             .children(note)
-            .child(layout::row(layout::LOOSE).children(buttons));
+            .child(layout::row(layout::LOOSE).children(buttons).child(tab_reachable(own_server)));
     };
     let actions = DeviceCodeActions {
         open: action_press_if(

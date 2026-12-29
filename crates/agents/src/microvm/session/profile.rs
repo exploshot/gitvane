@@ -116,14 +116,14 @@ pub fn guest_subscription_command(
         ANTIGRAVITY_CLI => ("", "", &[GUEST_EGRESS_ACCOUNT_KEY, ANTIGRAVITY_MCP_KEY]),
         _ => return Err(invalid_launch_environment()),
     };
-    let writes = command
-        .environment
-        .iter()
-        .any(|(name, value)| name == ANTIGRAVITY_FILES_KEY && value == ANTIGRAVITY_FILES_WRITE);
+    let file_tools = command.environment.iter().any(|(name, value)| {
+        name == ANTIGRAVITY_FILES_KEY
+            && [ANTIGRAVITY_FILES_READ, ANTIGRAVITY_FILES_WRITE].contains(&value.as_str())
+    });
     let allowed: Vec<&str> = allowed
         .iter()
         .copied()
-        .chain((cli == ANTIGRAVITY_CLI && writes).then_some(ANTIGRAVITY_FILES_KEY))
+        .chain((cli == ANTIGRAVITY_CLI && file_tools).then_some(ANTIGRAVITY_FILES_KEY))
         .collect();
     checked_lane_environment(command, &allowed)?;
     let refresh_account = if cli == CODEX_CLI {

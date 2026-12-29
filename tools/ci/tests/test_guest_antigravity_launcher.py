@@ -9,6 +9,7 @@ from pathlib import Path
 IMAGE = Path(__file__).resolve().parents[3] / 'nix' / 'agent-guest-image.nix'
 SETTINGS = '{"toolPermission":"strict"}'
 WRITE_SETTINGS = '{"toolPermission":"write"}'
+READ_SETTINGS = '{"toolPermission":"read"}'
 TOKEN = '.gemini/antigravity-cli/antigravity-oauth-token-unified'
 SESSION = TOKEN + '-session'
 CONVERSATION = '.gemini/antigravity-cli/conversations/one.db'
@@ -25,6 +26,9 @@ class AntigravityLauncherTests(unittest.TestCase):
         (root / 'write').mkdir(exist_ok=True)
         (root / 'write' / 'settings.json').write_text(WRITE_SETTINGS)
         script = script.replace('${antigravityWritePermissions}', str(root / 'write'))
+        (root / 'read').mkdir(exist_ok=True)
+        (root / 'read' / 'settings.json').write_text(READ_SETTINGS)
+        script = script.replace('${antigravityReadPermissions}', str(root / 'read'))
         script = script.replace('/run/gitvane', str(root))
         script = re.sub(r'\$\{(busybox|pkgs\.cacert)\}', '', script)
         program = root / 'antigravity' / 'antigravity'
@@ -63,9 +67,10 @@ class AntigravityLauncherTests(unittest.TestCase):
             self.assertEqual(settings.read_text(), SETTINGS)
             self.assertEqual(outside.read_text(), 'untouched')
 
-    def test_only_the_write_value_picks_the_file_permissions(self):
+    def test_only_the_read_and_write_values_pick_file_permissions(self):
         cases = [({}, SETTINGS), ({'GITVANE_ANTIGRAVITY_FILES': ''}, SETTINGS),
                  ({'GITVANE_ANTIGRAVITY_FILES': 'all'}, SETTINGS),
+                 ({'GITVANE_ANTIGRAVITY_FILES': 'read'}, READ_SETTINGS),
                  ({'GITVANE_ANTIGRAVITY_FILES': 'write'}, WRITE_SETTINGS)]
         for variables, expected in cases:
             with self.subTest(variables=variables), tempfile.TemporaryDirectory() as directory:
@@ -97,6 +102,19 @@ class AntigravityLauncherTests(unittest.TestCase):
                 (home / name).symlink_to(outside)
                 self.assertEqual(self.launch(root), WRITTEN)
                 self.assertEqual(outside.read_text(), 'untouched')
+
+
+    def test_the_read_permissions_give_the_checkout_and_no_writing_shell_or_web(self):
+        image = IMAGE.read_text(encoding='utf-8')
+        rules = image.split('antigravityReadPermissions = ', 1)[1].split('\n  });', 1)[0]
+        allowed = rules.split('allow = [', 1)[1].split(']', 1)[0].split()
+        self.assertEqual(allowed, ['"mcp(*)"', '"read_file(/worktree)"'])
+        for denied in ('command(*)', 'unsandboxed(*)', 'write_file(*)', 'read_url(*)',
+                       'execute_url(*)'):
+            self.assertIn(f'"{denied}"', rules)
+        self.assertIn('map (path: "read_file(${path})") antigravityPrivatePaths', rules)
+        private = image.split('antigravityPrivatePaths = [', 1)[1].split(']', 1)[0].split()
+        self.assertLessEqual({'"/run/gitvane"', '"/proc"'}, set(private))
 
 
 if __name__ == '__main__':

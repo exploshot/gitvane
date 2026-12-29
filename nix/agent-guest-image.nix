@@ -54,6 +54,26 @@ let
       ];
     };
   });
+  antigravityPrivatePaths = [
+    "/run/gitvane"
+    "/proc"
+    "/worktree/.git"
+    "/worktree/.gitvane-guest-git"
+  ];
+  antigravityReadPermissions = pkgs.writeTextDir "settings.json" (builtins.toJSON {
+    agentMode = "default";
+    toolPermission = "request-review";
+    permissions = {
+      allow = [ "mcp(*)" "read_file(/worktree)" ];
+      deny = [
+        "command(*)"
+        "unsandboxed(*)"
+        "write_file(*)"
+        "read_url(*)"
+        "execute_url(*)"
+      ] ++ map (path: "read_file(${path})") antigravityPrivatePaths;
+    };
+  });
   antigravityWritePermissions = pkgs.writeTextDir "settings.json" (builtins.toJSON {
     agentMode = "default";
     toolPermission = "request-review";
@@ -64,12 +84,7 @@ let
         "unsandboxed(*)"
         "read_url(*)"
         "execute_url(*)"
-      ] ++ pkgs.lib.concatMap (path: [ "read_file(${path})" "write_file(${path})" ]) [
-        "/run/gitvane"
-        "/proc"
-        "/worktree/.git"
-        "/worktree/.gitvane-guest-git"
-      ];
+      ] ++ pkgs.lib.concatMap (path: [ "read_file(${path})" "write_file(${path})" ]) antigravityPrivatePaths;
     };
   });
   # Google's terms forbid shipping agy, the host supplies it
@@ -120,10 +135,11 @@ let
     printf '%s' "$GITVANE_ANTIGRAVITY_MCP" > "$HOME/.gemini/config/mcp_config.json"
     printf '{}' > "$HOME/.gemini/config/hooks.json"
     chmod 0400 "$HOME/.gemini/config/mcp_config.json" "$HOME/.gemini/config/hooks.json"
-    permissions=${antigravityPermissions}
-    if [ "''${GITVANE_ANTIGRAVITY_FILES:-}" = write ]; then
-      permissions=${antigravityWritePermissions}
-    fi
+    case "''${GITVANE_ANTIGRAVITY_FILES:-}" in
+      read) permissions=${antigravityReadPermissions} ;;
+      write) permissions=${antigravityWritePermissions} ;;
+      *) permissions=${antigravityPermissions} ;;
+    esac
     cat "$permissions/settings.json" > "$state/settings.json"
     unset GITVANE_ANTIGRAVITY_MCP GITVANE_ANTIGRAVITY_FILES
     cd /run/gitvane/antigravity

@@ -532,7 +532,7 @@ fn a_command_restricted_to_reading_gives_codex_no_writes_and_no_web_search() -> 
     let with_tools = GuestCommandSpec { arguments: Vec::new(), ..claude.clone() };
     let unknown = GuestCommandSpec { program: "/bin/other", ..claude.clone() };
     let antigravity = GuestCommandSpec { program: "/bin/agy", ..claude };
-    assert!(antigravity.clone().restricted_to_reading(IsolationClass::MicroVm).is_ok());
+    assert!(antigravity.clone().restricted_to_reading(IsolationClass::MicroVm).is_err());
     assert!(antigravity.restricted_to_reading(IsolationClass::Host).is_err());
     for refused in [with_tools, unknown] {
         assert!(refused.restricted_to_reading(IsolationClass::MicroVm).is_err());

@@ -402,12 +402,7 @@ impl RunServices {
                         None
                     }
                 };
-                let file_tools =
-                    if writes_in_guest(running.run.kind, running.run.required_isolation) {
-                        agents::CliFileTools::CheckoutEdits
-                    } else {
-                        agents::CliFileTools::Denied
-                    };
+                let file_tools = guest_file_tools(running.run.kind, running.run.required_isolation);
                 let output_handle = Arc::clone(&handle);
                 let terminal_slot = Arc::clone(&slot);
                 let artifact_store = Arc::clone(&self.store);
@@ -1382,12 +1377,17 @@ impl RunServices {
                 other => other,
             }
         };
-        let lane_launch = if writes_in_guest(prepared.run.kind, prepared.run.required_isolation) {
-            let launch = lane_launch
-                .ok_or_else(|| run_error(AgentRunError::AccountCredentialUnavailable))?;
-            Some(launch.allowing_file_edits(prepared.run.required_isolation)?)
-        } else {
-            lane_launch
+        let isolation = prepared.run.required_isolation;
+        let lane_launch = match guest_file_tools(prepared.run.kind, isolation) {
+            agents::CliFileTools::CheckoutEdits => {
+                let launch = lane_launch
+                    .ok_or_else(|| run_error(AgentRunError::AccountCredentialUnavailable))?;
+                Some(launch.allowing_file_edits(isolation)?)
+            }
+            agents::CliFileTools::CheckoutReads => {
+                lane_launch.map(|launch| launch.allowing_file_reads(isolation)).transpose()?
+            }
+            agents::CliFileTools::Denied => lane_launch,
         };
         let plan = match head.as_deref().filter(|_| !automatic) {
             Some(head) => runtime_environment_plan(

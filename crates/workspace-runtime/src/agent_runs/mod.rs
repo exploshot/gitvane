@@ -1,7 +1,7 @@
 use crate::agent_author::{
     AuthorArtifact, AuthorArtifactUnavailableReason, AuthorPublishOutcome, author_artifact,
-    commit_author_changes, parse_author_task, prepare_author_worktree, prepare_reviewer_worktree,
-    publish_author_run, writes_in_guest,
+    commit_author_changes, guest_file_tools, parse_author_task, prepare_author_worktree,
+    prepare_reviewer_worktree, publish_author_run,
 };
 use crate::agent_bus::BusService;
 use crate::agent_environment::{runtime_environment_plan, stage_agent_environment};

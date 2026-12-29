@@ -306,6 +306,14 @@ pub(crate) fn close_author_instructions(
     Ok(())
 }
 
+pub(crate) fn guest_file_tools(kind: RunKind, isolation: IsolationClass) -> agents::CliFileTools {
+    match (kind, isolation) {
+        (RunKind::Author, IsolationClass::MicroVm) => agents::CliFileTools::CheckoutEdits,
+        (RunKind::Reviewer, IsolationClass::MicroVm) => agents::CliFileTools::CheckoutReads,
+        _ => agents::CliFileTools::Denied,
+    }
+}
+
 pub(crate) fn writes_in_guest(kind: RunKind, isolation: IsolationClass) -> bool {
     kind == RunKind::Author && isolation == IsolationClass::MicroVm
 }

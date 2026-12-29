@@ -270,6 +270,11 @@ impl PreparedLaneLaunch {
         Ok(self.with_command(command))
     }
 
+    pub fn allowing_file_reads(self, isolation: IsolationClass) -> Result<Self> {
+        let command = self.command().clone().allowing_file_reads(isolation)?;
+        Ok(self.with_command(command))
+    }
+
     pub fn allowing_file_edits(self, isolation: IsolationClass) -> Result<Self> {
         let command = self.command().clone().allowing_file_edits(isolation)?;
         Ok(self.with_command(command))

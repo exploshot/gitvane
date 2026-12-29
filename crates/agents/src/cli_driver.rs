@@ -49,18 +49,12 @@ pub(crate) const CODEX_PROGRAM: &str = "/bin/codex";
 pub(crate) const ANTIGRAVITY_PROGRAM: &str = "/bin/agy";
 pub(crate) const ANTIGRAVITY_MCP_KEY: &str = "GITVANE_ANTIGRAVITY_MCP";
 pub(crate) const ANTIGRAVITY_FILES_KEY: &str = "GITVANE_ANTIGRAVITY_FILES";
+pub(crate) const ANTIGRAVITY_FILES_READ: &str = "read";
 pub(crate) const ANTIGRAVITY_FILES_WRITE: &str = "write";
-const ANTIGRAVITY_FILE_TOOLS: [&str; 9] = [
-    "read_file",
-    "view_file",
-    "list_dir",
-    "find_by_name",
-    "grep_search",
-    "write_to_file",
-    "replace_file_content",
-    "multi_replace_file_content",
-    "sed_file",
-];
+const ANTIGRAVITY_READ_TOOLS: [&str; 5] =
+    ["read_file", "view_file", "list_dir", "find_by_name", "grep_search"];
+const ANTIGRAVITY_WRITE_TOOLS: [&str; 4] =
+    ["write_to_file", "replace_file_content", "multi_replace_file_content", "sed_file"];
 pub const ANTIGRAVITY_ACCOUNT_MODEL: &str = "account-default";
 const ANTIGRAVITY_UNKNOWN_RECORD: &str = "antigravity.unknown";
 const ANTIGRAVITY_MCP_PREFIX: &str = "mcp";
@@ -663,7 +657,10 @@ fn antigravity_tool(
     if info.and_then(|info| info.get("error")).is_some_and(|error| !error.is_null()) {
         return Ok(None);
     }
-    if file_tools == CliFileTools::CheckoutEdits && ANTIGRAVITY_FILE_TOOLS.contains(&name) {
+    let reads = ANTIGRAVITY_READ_TOOLS.contains(&name) && file_tools != CliFileTools::Denied;
+    let writes =
+        ANTIGRAVITY_WRITE_TOOLS.contains(&name) && file_tools == CliFileTools::CheckoutEdits;
+    if reads || writes {
         return tool_use(ANTIGRAVITY_SOURCE, name).map(Some);
     }
     Err(stream_rejected(AgentStreamRejection::BuiltInTool))
@@ -795,6 +792,7 @@ fn record_retention(file_tools: CliFileTools, bytes: &[u8]) -> Result<CliRecordR
 pub enum CliFileTools {
     #[default]
     Denied,
+    CheckoutReads,
     CheckoutEdits,
 }
 
@@ -1182,6 +1180,17 @@ impl GuestCommandSpec {
         Ok(self)
     }
 
+    pub fn allowing_file_reads(mut self, isolation: IsolationClass) -> Result<Self> {
+        if isolation != IsolationClass::MicroVm {
+            return Err(rejected(AgentToolingRejection::Denied));
+        }
+        if self.program == ANTIGRAVITY_PROGRAM {
+            self.environment
+                .push((ANTIGRAVITY_FILES_KEY.to_owned(), ANTIGRAVITY_FILES_READ.to_owned()));
+        }
+        Ok(self)
+    }
+
     pub fn restricted_to_reading(mut self, isolation: IsolationClass) -> Result<Self> {
         let without_tools = self
             .arguments
@@ -1189,11 +1198,6 @@ impl GuestCommandSpec {
             .any(|pair| pair[0] == CLAUDE_TOOLS_FLAG && pair[1].is_empty());
         match (self.program, isolation) {
             (CLAUDE_PROGRAM, _) if without_tools => return Ok(self),
-            (ANTIGRAVITY_PROGRAM, IsolationClass::MicroVm)
-                if self.environment.iter().all(|(key, _)| key != ANTIGRAVITY_FILES_KEY) =>
-            {
-                return Ok(self);
-            }
             (CODEX_PROGRAM, IsolationClass::MicroVm) => {}
             _ => return Err(rejected(AgentToolingRejection::Denied)),
         }

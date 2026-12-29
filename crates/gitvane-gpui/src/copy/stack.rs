@@ -774,7 +774,7 @@ pub fn stack_preview_stays(count: usize) -> String {
 
 pub fn stack_preview_pushes(count: usize) -> String {
     match count {
-        0 => "Nothing to push.".to_owned(),
+        0 => "No pull request branch needs a push.".to_owned(),
         1 => "1 branch needs a push.".to_owned(),
         _ => format!("{count} branches need a push."),
     }

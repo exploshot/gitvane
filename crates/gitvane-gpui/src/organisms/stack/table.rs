@@ -201,10 +201,10 @@ fn table_row(
     };
     let body = row_frame()
         .when(row.paused, |element| element.bg(palette.running_bg.rgba()))
-        .when(row.focused, |element| element.bg(palette.accent_bg.rgba()))
         .when_some(row.preview.as_ref().and_then(preview_tint), |element, tint| {
             element.bg(tint.rgba())
         })
+        .when(row.focused, |element| element.bg(palette.accent_bg.rgba()))
         .child(marked("number", cell(theme::STACK_NUMBER_COLUMN_PX)).child(row.number.clone()))
         .child(marked("lane", lane_cell(lane_px, row.rail.clone(), index)))
         .child(wrapping_columns(

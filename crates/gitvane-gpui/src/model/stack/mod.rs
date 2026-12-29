@@ -1740,7 +1740,7 @@ fn after_shape(stack: &Stack, preview: &StackPreview) -> Stack {
     shaped
 }
 
-fn row_preview(preview: &StackPreview, branch: &str) -> StackRowPreview {
+fn row_preview(preview: &StackPreview, stack: &Stack, branch: &str) -> StackRowPreview {
     let settled =
         |cell: &str, change| StackRowPreview { cell: cell.to_owned(), change, details: Vec::new() };
     if preview.leaving_branches.iter().any(|leaving| leaving == branch) {
@@ -1760,8 +1760,9 @@ fn row_preview(preview: &StackPreview, branch: &str) -> StackRowPreview {
         StackRowChange::Stays
     };
     let mut parts = Vec::new();
-    let parents =
-        edge_parent(&preview.before_edges, branch).zip(edge_parent(&preview.after_edges, branch));
+    let parents = primary_parent(stack, branch)
+        .map(|edge| edge.parent_branch.as_str())
+        .zip(edge_parent(&preview.after_edges, branch));
     if let Some((old, new)) = parents.filter(|(old, new)| old != new) {
         parts.push(copy::stack_replaced(old, new));
     }
@@ -1818,8 +1819,11 @@ fn settled_move(preview: &StackPreview, branch: &str) -> bool {
 }
 
 fn preview_bar(preview: &StackPreview, stack: &Stack) -> StackPreviewBar {
-    let changes: Vec<StackRowChange> =
-        stack.nodes.iter().map(|node| row_preview(preview, &node.branch_name).change).collect();
+    let changes: Vec<StackRowChange> = stack
+        .nodes
+        .iter()
+        .map(|node| row_preview(preview, stack, &node.branch_name).change)
+        .collect();
     let count = |wanted: StackRowChange| changes.iter().filter(|change| **change == wanted).count();
     let conflicts = count(StackRowChange::Conflicts);
     let result = match preview.nodes.is_empty() {

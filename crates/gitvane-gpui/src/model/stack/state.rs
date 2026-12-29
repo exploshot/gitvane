@@ -736,7 +736,7 @@ impl StackModel {
             sections.trunk = Some(trunk_row(selected, trunk, trunk_rail, table.len()));
             if let Some(preview) = &scoped {
                 for row in &mut table {
-                    row.preview = Some(row_preview(preview, &row.branch));
+                    row.preview = Some(row_preview(preview, selected, &row.branch));
                 }
                 sections.preview_bar = Some(preview_bar(preview, selected));
             }

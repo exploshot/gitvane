@@ -12,6 +12,7 @@ const REPLACEMENT: &str = "\u{fffd}";
 const STREAM_COUNT: usize = 2;
 const CONTROL_UPDATES: usize = 2;
 const TEST_DROPPED: u64 = 7;
+const FIRST_EVENT_SEQUENCE: u64 = 1;
 
 fn event(sequence: u64, stream: WorkerStream, bytes: Vec<u8>) -> SessionEvent {
     let bytes = EventBytes::try_from(bytes).expect("bounded frame");

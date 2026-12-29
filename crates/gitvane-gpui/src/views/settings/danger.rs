@@ -73,7 +73,7 @@ impl SettingsView {
             .into_iter()
             .map(|key| SettingEdit { key, change: SettingChange::Reset })
             .collect();
-        self.apply_edits(edits, copy::SETTINGS_DANGER_KEY, cx);
+        self.apply_edits(edits, copy::SETTINGS_DANGER_KEY, SettingScope::Repository, cx);
         cx.notify();
     }
 }

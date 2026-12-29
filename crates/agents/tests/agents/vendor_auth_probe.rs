@@ -2,7 +2,7 @@ use agents::{VendorSignIn, claude_sign_in, codex_sign_in};
 use shared_errors::Result;
 use shared_types::account_registry::LoginEmail;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 const SERVER_PREAMBLE: &str = "read line\necho '{\"id\":0,\"result\":{}}'\nread line\nread line\necho '{\"method\":\"account/updated\",\"params\":{}}'\n";
 

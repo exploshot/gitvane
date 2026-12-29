@@ -11,7 +11,7 @@ use tokio::runtime::Handle;
 use workspace_runtime::agent_runs::IsolationPreflight;
 use workspace_runtime::{flow_library, flow_service};
 
-use crate::model::{FlowDecision, FlowListing, ReleaseStopRequest, ReleaseSubject};
+use crate::model::{FlowDecision, FlowListing, ReleaseStopRequest, ReleaseSubject, VersionRequest};
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 
 #[derive(Clone)]
@@ -25,10 +25,13 @@ async fn listing(
     store: &SqlStore,
     created: Option<FlowRecord>,
 ) -> shared_errors::Result<FlowListing> {
-    Ok(FlowListing {
-        opened: created.map(|record| record.summary.id),
-        summaries: flow_library::list(store).await?,
-    })
+    let summaries = flow_library::list(store).await?;
+    let mut steps = HashMap::with_capacity(summaries.len());
+    for summary in &summaries {
+        let record = flow_library::get(store, summary.id.clone()).await?;
+        steps.insert(summary.id.clone(), record.draft.nodes.len());
+    }
+    Ok(FlowListing { opened: created.map(|record| record.summary.id), summaries, steps })
 }
 
 impl FlowBackend {
@@ -142,11 +145,17 @@ impl FlowBackend {
         run_on(&self.handle, async move { flow_library::save_draft(&store, definition).await })
     }
 
-    pub fn save_version(&self, id: String) -> RuntimeFuture<FlowRecord> {
+    pub fn save_version(&self, request: VersionRequest) -> RuntimeFuture<bool> {
         let store = Arc::clone(&self.store);
         run_on(&self.handle, async move {
-            flow_library::save_version(&store, id.clone()).await?;
-            flow_library::get(&store, id).await
+            let VersionRequest { definition, seen_draft, seen_version } = request;
+            let saved =
+                flow_library::save_version_from(&store, definition, seen_draft, seen_version).await;
+            match saved {
+                Ok(_) => Ok(true),
+                Err(Error::Flow { reason: FlowRejection::DraftChanged }) => Ok(false),
+                Err(error) => Err(error),
+            }
         })
     }
 

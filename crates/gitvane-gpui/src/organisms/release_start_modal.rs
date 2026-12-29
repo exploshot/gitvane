@@ -4,19 +4,19 @@ use gpui_base::v_flex;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, ScrollRegion, action_click, action_press_if, button, edit_action,
-    mono_text, muted_text, secondary_button, section_title, text_input,
+    info_hint, mono_text, muted_text, secondary_button, section_title, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
     RELEASE_APPROVE_ID, RELEASE_BODY_ID, RELEASE_CANCEL_ID, RELEASE_DIALOG_SELECTOR,
-    RELEASE_PREVIEW_ID, RELEASE_STOP_BACK_ID, RELEASE_STOP_CONFIRM_ID, RELEASE_STOP_ID,
-    RELEASE_STOP_PUT_BACK_ID, RELEASE_TAG_ID,
+    RELEASE_HINT_ID, RELEASE_PREVIEW_ID, RELEASE_STOP_BACK_ID, RELEASE_STOP_CONFIRM_ID,
+    RELEASE_STOP_ID, RELEASE_STOP_PUT_BACK_ID, RELEASE_TAG_ID,
 };
 use crate::model::{
     FlowAction, FlowField, FlowLibraryModel, ReleaseStartAction, ReleaseStepRow, ReleaseStop,
 };
 use crate::molecules::labeled_input;
-use crate::organisms::flow_run_dialog::repository_choices;
+use crate::organisms::flow_windows::repository_choices;
 use crate::organisms::{ModalSections, ModalShell, modal_bar, modal_shell};
 use crate::theme;
 
@@ -68,8 +68,7 @@ pub fn release_start_modal(
         )
         .children(
             release.blocks().into_iter().map(|block| mono_text(block, theme::palette().danger)),
-        )
-        .child(muted_text(copy::RELEASE_APPROVAL_NOTE));
+        );
     let preview = FlowAction::Release(ReleaseStartAction::Preview);
     let close = FlowAction::Release(ReleaseStartAction::Close);
     let footer = modal_bar()
@@ -167,7 +166,11 @@ fn release_window(
         focus,
     };
     let sections = ModalSections {
-        header: modal_bar().child(section_title(copy::RELEASE_FLOW_TITLE)),
+        header: modal_bar().child(section_title(copy::RELEASE_FLOW_TITLE)).child(info_hint(
+            RELEASE_HINT_ID,
+            copy::RELEASE_FLOW_TITLE,
+            copy::RELEASE_APPROVAL_HINT,
+        )),
         toolbar: div(),
         body: div().flex_1().min_h_0().child(body.scroll_y_fit(RELEASE_BODY_ID)),
         footer,

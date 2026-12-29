@@ -119,7 +119,6 @@ mod suggestion_block;
 mod switcher;
 mod syntax_colors_editor;
 mod table_row;
-mod timeline_row;
 mod titled_section;
 mod toast_card;
 mod uncommitted_row;
@@ -307,7 +306,6 @@ pub use syntax_colors_editor::{
     SyntaxEditorHandlers, SyntaxEditorState, SyntaxHexTypedHandler, syntax_colors_editor,
 };
 pub use table_row::table_row;
-pub use timeline_row::pickable_timeline_rows;
 pub use titled_section::{ruled_section, titled_section};
 pub use toast_card::{ToastCardProps, ToastKind, toast_card, toast_overflow};
 pub use uncommitted_row::{UncommittedRowHandlers, UncommittedRowState, uncommitted_row};

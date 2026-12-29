@@ -3,15 +3,17 @@ use std::path::{Path, PathBuf};
 
 use shared_errors::{Error, FlowRejection, Result};
 use shared_types::flow::{
-    FlowDefinition, FlowExecution, FlowNode, FlowNodeType, FlowPackage, FlowRecord, FlowSimulation,
-    FlowSummary,
+    FlowDefinition, FlowEdge, FlowExecution, FlowNode, FlowNodeType, FlowPackage, FlowRecord,
+    FlowSimulation, FlowSummary,
 };
 use workspace_runtime::agent_runs::IsolationPreflight;
+use workspace_runtime::flow_edit::FlowChange;
+use workspace_runtime::flows::{FlowNodeProblem, node_problems};
 use workspace_runtime::{flow_edit, flows};
 
 use super::flow_edits::ReleaseField;
 use super::flow_edits::{self, FlowStepper};
-use super::flow_panes::{FlowPanes, FlowSection};
+use super::flow_panes::FlowPanes;
 use super::flow_runs::{DecisionGate, DecisionRequest, FlowRunsModel, FlowTab, RunFilter};
 use super::flow_simulation::FlowSimulationModel;
 use super::flow_workspace::{FlowRunForm, RepositoryChoice, RunDraft, RunField};
@@ -57,26 +59,42 @@ impl FlowField {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlowWindow {
+    AddStep,
+    Settings,
+    Limits,
+    Connect(&'static str),
+    NewFlow,
+    Import,
+    Text(u32),
+    EditText,
+    Details,
+    Discard,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FlowAction {
     Focus(FlowField),
     Edit(FlowField, String),
-    OpenNew,
-    CloseNew,
+    ShowWindow(FlowWindow),
+    CloseWindow,
+    ApplyWindow,
     Create,
-    OpenImport,
-    CloseImport,
     SubmitImport,
     PickImportFile,
     Open(String),
     OpenRun,
+    HideRun,
     CloseRun,
-    TogglePlan,
     SelectRepository(usize),
     StartRun,
     Release(ReleaseStartAction),
-    EditStep,
-    CloseStep,
+    StartEditing,
+    Unselect,
+    ShowArchived(bool),
+    AllRuns,
+    ConnectTo(String),
     SelectTab(FlowTab),
     SelectExecution(String),
     SetRunFilter(RunFilter),
@@ -84,10 +102,6 @@ pub enum FlowAction {
     SelectStep(String),
     TogglePromotionMode,
     ShowRun(String),
-    ToggleInspector,
-    ToggleMore,
-    CloseMore,
-    ToggleSection(FlowSection),
     Duplicate(String),
     SetArchived { id: String, archived: bool },
     AddNode(FlowNodeType),
@@ -96,6 +110,7 @@ pub enum FlowAction {
     SaveVersion,
     Validate,
     Discard,
+    ConfirmDiscard,
     SetAgentMenu(bool),
     PickAgent(String),
     Adjust { stepper: FlowStepper, increase: bool },
@@ -109,7 +124,7 @@ pub enum FlowAction {
     ToggleYaml,
     ApplyYaml,
     ViewVersionYaml(u32),
-    CopyVersion(u32),
+    UseVersion(u32),
     OpenAgentRun(String),
     PrepareGuest,
     DecideRun(DecisionRequest),
@@ -134,7 +149,7 @@ impl FlowAction {
                 | Self::PickAgent(_)
                 | Self::Adjust { .. }
                 | Self::Disconnect { .. }
-                | Self::CopyVersion(_)
+                | Self::UseVersion(_)
                 | Self::ToggleYaml
                 | Self::ViewVersionYaml(_)
                 | Self::Open(_)
@@ -147,14 +162,26 @@ impl FlowAction {
     pub fn needs_saved_draft(&self) -> bool {
         matches!(
             self,
-            Self::Open(_) | Self::Create | Self::SubmitImport | Self::Duplicate(_) | Self::OpenRun
+            Self::Open(_)
+                | Self::Create
+                | Self::SubmitImport
+                | Self::Duplicate(_)
+                | Self::OpenRun
+                | Self::ShowArchived(_)
         )
     }
+}
+
+pub struct VersionRequest {
+    pub definition: FlowDefinition,
+    pub seen_draft: FlowDefinition,
+    pub seen_version: u32,
 }
 
 pub struct FlowListing {
     pub opened: Option<String>,
     pub summaries: Vec<FlowSummary>,
+    pub steps: HashMap<String, usize>,
 }
 
 #[derive(Default)]
@@ -163,8 +190,12 @@ pub struct FlowLibraryModel {
     query: String,
     new_name: String,
     import_text: String,
-    creating: bool,
-    importing: bool,
+    steps: HashMap<String, usize>,
+    window: Option<FlowWindow>,
+    form_base: Option<(Option<FlowDefinition>, usize)>,
+    editing: bool,
+    edit_when_opened: bool,
+    archived_view: bool,
     loaded: bool,
     pending: bool,
     focus: Option<FlowField>,
@@ -175,16 +206,13 @@ pub struct FlowLibraryModel {
     runs: FlowRunsModel,
     panes: FlowPanes,
     step: Option<String>,
-    more_open: bool,
     agent_menu: bool,
     accounts: Vec<RunAccount>,
     repositories: Vec<RepositoryChoice>,
     draft: Option<FlowDefinition>,
-    validated: bool,
     node_label: String,
     release_texts: [String; ReleaseField::ALL.len()],
     release: ReleaseStartModel,
-    step_form: bool,
     node_role: String,
     undo: Vec<FlowDefinition>,
     redo: Vec<FlowDefinition>,
@@ -200,20 +228,21 @@ impl FlowLibraryModel {
     pub fn apply(&mut self, listing: FlowListing) -> Option<String> {
         if let Some(id) = listing.opened {
             let focus = self.focus;
-            if self.creating {
-                self.close_new();
-            }
-            if self.importing {
-                self.close_import();
+            if self.creating() || self.importing() {
+                self.close_window(false);
             }
             if self.holds_edits() {
                 self.focus = focus;
+                self.edit_when_opened = false;
             } else {
                 self.reset_selection(Some(id));
+                self.editing = std::mem::take(&mut self.edit_when_opened);
+                self.archived_view = false;
             }
         }
         self.loaded = true;
         self.summaries = listing.summaries;
+        self.steps = listing.steps;
         if self.selected.is_none() {
             let first = self.summaries.first().map(|summary| summary.id.clone());
             self.reset_selection(first);
@@ -227,9 +256,10 @@ impl FlowLibraryModel {
         }
         self.runs = FlowRunsModel::default();
         self.step = None;
-        self.more_open = false;
+        self.window = None;
+        self.form_base = None;
+        self.editing = false;
         self.draft = None;
-        self.validated = false;
         self.isolation = None;
         self.simulation = FlowSimulationModel::default();
         self.clear_history();
@@ -246,40 +276,45 @@ impl FlowLibraryModel {
     }
 
     pub fn canvas(&self) -> Option<CanvasView<'_>> {
+        let draft = |read_only, simulation| {
+            Some(CanvasView {
+                key: &self.record()?.summary.id,
+                definition: self.working()?,
+                execution: None,
+                simulation,
+                read_only,
+            })
+        };
         match self.runs.tab() {
-            FlowTab::Runs => self.runs.selected().map(|execution| CanvasView {
+            FlowTab::Runs => self.runs.opened().map(|execution| CanvasView {
                 key: &execution.id,
                 definition: &execution.definition,
                 execution: Some(execution),
                 simulation: None,
                 read_only: true,
             }),
-            FlowTab::Designer => Some(CanvasView {
-                key: &self.record()?.summary.id,
-                definition: self.working()?,
-                execution: self
-                    .runs
-                    .selected()
-                    .filter(|execution| RunFilter::Running.admits(execution.state)),
-                simulation: None,
-                read_only: false,
-            }),
-            FlowTab::Simulate => Some(CanvasView {
-                key: &self.record()?.summary.id,
-                definition: self.working()?,
-                execution: None,
-                simulation: self.simulation.result(self.working()?),
-                read_only: true,
-            }),
+            FlowTab::Designer => draft(!self.editing(), None),
+            FlowTab::Simulate => {
+                draft(true, self.working().and_then(|working| self.simulation.result(working)))
+            }
         }
     }
 
     pub fn canvas_step(&self) -> Option<&str> {
         match self.runs.tab() {
-            FlowTab::Runs => self.runs.step(),
+            FlowTab::Runs => None,
             FlowTab::Designer => self.step(),
             FlowTab::Simulate => self.simulation.current_node(self.working()?),
         }
+    }
+
+    pub fn simulated_path(&self) -> Vec<&str> {
+        let definition = self.working().filter(|_| self.runs.tab() == FlowTab::Simulate);
+        let simulation = definition.and_then(|definition| self.simulation.result(definition));
+        simulation.map_or_else(Vec::new, |simulation| {
+            let shown = simulation.events.iter().take(self.simulation.position() + 1);
+            shown.map(|event| event.node_id.as_str()).collect()
+        })
     }
 
     pub fn simulation(&self) -> &FlowSimulationModel {
@@ -309,11 +344,34 @@ impl FlowLibraryModel {
         let needle = self.query.to_lowercase();
         self.summaries
             .iter()
+            .filter(|summary| summary.archived == self.archived_view)
             .filter(|summary| {
                 summary.name.to_lowercase().contains(&needle)
                     || summary.id.to_lowercase().contains(&needle)
             })
             .collect()
+    }
+
+    pub fn archived_view(&self) -> bool {
+        self.archived_view
+    }
+
+    pub fn archived_count(&self) -> usize {
+        self.summaries.iter().filter(|summary| summary.archived).count()
+    }
+
+    pub fn show_archived(&mut self, archived: bool) -> Option<String> {
+        self.archived_view = archived;
+        self.query.clear();
+        self.visible().first().map(|summary| summary.id.clone())
+    }
+
+    pub fn has_own_flows(&self) -> bool {
+        self.summaries.iter().any(|summary| !summary.archived && !is_included_flow(&summary.id))
+    }
+
+    pub fn step_count(&self, id: &str) -> Option<usize> {
+        self.steps.get(id).copied()
     }
 
     pub fn selected(&self) -> Option<&FlowSummary> {
@@ -331,15 +389,15 @@ impl FlowLibraryModel {
     }
 
     pub fn importing(&self) -> bool {
-        self.importing
+        self.window == Some(FlowWindow::Import)
+    }
+
+    pub fn window(&self) -> Option<FlowWindow> {
+        self.window
     }
 
     pub fn can_import(&self) -> bool {
         !self.pending && !self.import_text.trim().is_empty()
-    }
-
-    pub fn count(&self) -> usize {
-        self.summaries.len()
     }
 
     pub fn runs(&self) -> &FlowRunsModel {
@@ -389,16 +447,16 @@ impl FlowLibraryModel {
         self.runs.select_tab(FlowTab::Runs);
     }
 
+    pub fn show_all_runs(&mut self) {
+        self.runs.close();
+    }
+
     pub fn panes(&self) -> &FlowPanes {
         &self.panes
     }
 
     pub fn panes_mut(&mut self) -> &mut FlowPanes {
         &mut self.panes
-    }
-
-    pub fn toggle_section(&mut self, section: FlowSection) {
-        self.panes.toggle_section(section);
     }
 
     pub fn step_slot(&self) -> Option<usize> {
@@ -414,10 +472,14 @@ impl FlowLibraryModel {
         self.step.as_deref()
     }
 
+    pub fn unselect(&mut self) {
+        self.step = None;
+        self.sync_node_text();
+    }
+
     pub fn select_step(&mut self, id: String) {
-        self.step_form = false;
         match self.runs.tab() {
-            FlowTab::Runs => return self.runs.select_step(id),
+            FlowTab::Runs => return,
             FlowTab::Simulate => return self.simulation.show_node(&id),
             FlowTab::Designer => {}
         }
@@ -465,8 +527,75 @@ impl FlowLibraryModel {
         self.draft.is_some()
     }
 
-    pub fn validated(&self) -> bool {
-        self.validated
+    fn baseline(&self) -> Option<&FlowDefinition> {
+        self.record()?.versions.last().map(|version| &version.definition)
+    }
+
+    pub fn unsaved(&self) -> bool {
+        let working = self.working().filter(|_| self.record().is_some());
+        working.is_some_and(|working| self.baseline() != Some(working))
+    }
+
+    pub fn editing(&self) -> bool {
+        let archived = self.selected().is_some_and(|summary| summary.archived);
+        !archived && self.record().is_some() && (self.editing || self.unsaved())
+    }
+
+    pub fn start_editing(&mut self) {
+        self.editing = true;
+    }
+
+    pub fn edit_next_opened(&mut self) {
+        self.edit_when_opened = true;
+    }
+
+    pub fn finish_editing(&mut self) {
+        self.editing = false;
+    }
+
+    pub fn changes(&self) -> Vec<FlowChange> {
+        match (self.baseline(), self.working()) {
+            (Some(base), Some(draft)) => flow_edit::compare(base, draft),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn problems(&self) -> Vec<(String, String)> {
+        let Some(definition) = self.working() else {
+            return Vec::new();
+        };
+        let problems = node_problems(definition);
+        definition
+            .nodes
+            .iter()
+            .filter_map(|node| Some((node, *problems.get(node.id.as_str())?)))
+            .flat_map(|(node, problem)| {
+                let sentences: Vec<String> = match problem {
+                    FlowNodeProblem::UnwiredOutcome => flows::outcomes(node.kind)
+                        .iter()
+                        .filter(|outcome| {
+                            flow_edits::wired_to(definition, &node.id, outcome).is_none()
+                        })
+                        .map(|outcome| copy::flow_unwired(&node.label, outcome))
+                        .collect(),
+                    FlowNodeProblem::Settings => {
+                        vec![copy::labelled(&node.label, copy::FLOW_PROBLEM_SETTINGS)]
+                    }
+                    FlowNodeProblem::Unreachable => {
+                        vec![copy::labelled(&node.label, copy::FLOW_PROBLEM_UNREACHABLE)]
+                    }
+                };
+                sentences.into_iter().map(|sentence| (node.id.clone(), sentence))
+            })
+            .collect()
+    }
+
+    pub fn invalid_reason(&self) -> Option<String> {
+        let error = flows::validate(self.working()?).err()?;
+        match self.problems().into_iter().next() {
+            Some((_, sentence)) => Some(sentence),
+            None => Some(error.to_string()),
+        }
     }
 
     pub fn can_save_draft(&self) -> bool {
@@ -474,26 +603,46 @@ impl FlowLibraryModel {
     }
 
     pub fn can_save_version(&self) -> bool {
-        !self.pending && !self.dirty() && self.record().is_some()
+        !self.pending && self.unsaved() && self.invalid_reason().is_none()
+    }
+
+    pub fn version_request(&self) -> Option<VersionRequest> {
+        let definition = self.working().filter(|_| self.can_save_version())?.clone();
+        let record = self.record()?;
+        Some(VersionRequest {
+            definition,
+            seen_draft: record.draft.clone(),
+            seen_version: record.summary.latest_version,
+        })
+    }
+
+    pub fn can_discard(&self) -> bool {
+        let stored = self.record().map(|record| &record.draft);
+        let ahead = self.baseline().is_some_and(|baseline| stored != Some(baseline));
+        !self.pending && (self.dirty() || self.yaml_unapplied() || ahead)
+    }
+
+    pub fn discards_stored_draft(&self) -> bool {
+        let stored = self.record().map(|record| &record.draft);
+        self.baseline().is_some_and(|baseline| stored != Some(baseline))
     }
 
     pub fn draft_request(&self) -> Option<FlowDefinition> {
         self.draft.clone()
     }
 
-    pub fn discard(&mut self) -> Result<()> {
+    pub fn discard(&mut self) -> Result<Option<FlowDefinition>> {
         self.draft = None;
-        self.validated = false;
+        self.editing = false;
         self.clear_history();
         self.reconcile_step()?;
-        self.apply_prepared()
+        self.apply_prepared()?;
+        let saved = self.record().map(|record| &record.draft);
+        Ok(self.baseline().filter(|baseline| saved != Some(*baseline)).cloned())
     }
 
-    pub fn validate(&mut self) -> Result<()> {
-        let definition = self.working().ok_or(Error::Flow { reason: FlowRejection::NotFound })?;
-        flows::validate(definition)?;
-        self.validated = true;
-        Ok(())
+    pub fn validate(&self) -> Result<()> {
+        flows::validate(&self.working_copy()?)
     }
 
     fn reconcile_step(&mut self) -> Result<()> {
@@ -540,7 +689,6 @@ impl FlowLibraryModel {
     fn replace_draft(&mut self, definition: FlowDefinition) {
         let saved = self.record().is_some_and(|record| record.draft == definition);
         self.draft = (!saved).then_some(definition);
-        self.validated = false;
         self.close_yaml();
     }
 
@@ -622,6 +770,62 @@ impl FlowLibraryModel {
         action.replaces_yaml() && self.yaml_unapplied()
     }
 
+    pub fn show_window(&mut self, window: FlowWindow) -> Result<()> {
+        match window {
+            FlowWindow::NewFlow => self.focus = Some(FlowField::NewName),
+            FlowWindow::Import => self.focus = Some(FlowField::ImportText),
+            FlowWindow::Settings | FlowWindow::Limits => {
+                self.form_base = Some((self.draft.clone(), self.undo.len()));
+                self.sync_node_text();
+            }
+            FlowWindow::AddStep
+            | FlowWindow::Connect(_)
+            | FlowWindow::Details
+            | FlowWindow::Discard
+            | FlowWindow::Text(_)
+            | FlowWindow::EditText => {}
+        }
+        self.window = Some(window);
+        Ok(())
+    }
+
+    pub fn close_window(&mut self, revert: bool) {
+        if let Some((draft, edits)) = self.form_base.take()
+            && revert
+        {
+            self.draft = draft;
+            self.undo.truncate(edits);
+            self.redo.clear();
+            self.sync_node_text();
+        }
+        match self.window.take() {
+            Some(FlowWindow::NewFlow) => self.new_name.clear(),
+            Some(FlowWindow::Import) => self.import_text.clear(),
+            _ => {}
+        }
+        self.agent_menu = false;
+        self.close_yaml();
+        self.focus = Some(FlowField::Search);
+    }
+
+    pub fn apply_window(&mut self) -> Result<()> {
+        self.focus(None)?;
+        self.close_window(false);
+        Ok(())
+    }
+
+    pub fn connect_to(&mut self, to: &str) -> Result<()> {
+        let Some(FlowWindow::Connect(outcome)) = self.window else {
+            return Ok(());
+        };
+        let from = self.step_id()?;
+        self.close_window(false);
+        self.edit(|definition| {
+            let edge = FlowEdge { from, outcome: outcome.to_owned(), to: to.to_owned() };
+            flow_edit::connect(definition, edge)
+        })
+    }
+
     pub fn toggle_yaml(&mut self) -> Result<()> {
         if self.editing_yaml() {
             self.close_yaml();
@@ -629,12 +833,14 @@ impl FlowLibraryModel {
         }
         let text = flows::render_draft_yaml(&self.working_copy()?)?;
         self.open_yaml(text);
+        self.window = Some(FlowWindow::EditText);
         Ok(())
     }
 
     pub fn view_version_yaml(&mut self, number: u32) -> Result<()> {
         let text = flows::render_draft_yaml(self.version_definition(number)?)?;
         self.open_yaml(text);
+        self.window = Some(FlowWindow::Text(number));
         Ok(())
     }
 
@@ -646,6 +852,9 @@ impl FlowLibraryModel {
     }
 
     fn close_yaml(&mut self) {
+        if matches!(self.window, Some(FlowWindow::EditText | FlowWindow::Text(_))) {
+            self.window = None;
+        }
         self.yaml.clear();
         self.yaml_base = None;
         if self.focus == Some(FlowField::Yaml) {
@@ -673,8 +882,9 @@ impl FlowLibraryModel {
             .ok_or(Error::Flow { reason: FlowRejection::VersionNotFound })
     }
 
-    pub fn copy_version(&mut self, number: u32) -> Result<()> {
+    pub fn use_version(&mut self, number: u32) -> Result<()> {
         let source = self.version_definition(number)?.clone();
+        self.editing = true;
         self.edit(|definition| {
             *definition = FlowDefinition { name: definition.name.clone(), ..source };
             Ok(())
@@ -777,18 +987,6 @@ impl FlowLibraryModel {
         }
     }
 
-    pub fn more_open(&self) -> bool {
-        self.more_open
-    }
-
-    pub fn toggle_more(&mut self) {
-        self.more_open = !self.more_open;
-    }
-
-    pub fn close_more(&mut self) {
-        self.more_open = false;
-    }
-
     pub fn set_run_filter(&mut self, filter: RunFilter) {
         self.runs.set_filter(filter);
     }
@@ -868,6 +1066,11 @@ impl FlowLibraryModel {
         &self.run
     }
 
+    pub fn close_run(&mut self) {
+        self.run.close();
+        self.focus = Some(FlowField::Search);
+    }
+
     pub fn open_run(&mut self) -> Result<()> {
         if !self.can_open_run() {
             return Ok(());
@@ -875,15 +1078,6 @@ impl FlowLibraryModel {
         self.run.open();
         self.isolation = None;
         self.focus(Some(FlowField::Run(RunField::Title)))
-    }
-
-    pub fn close_run(&mut self) {
-        self.run.close();
-        self.focus = Some(FlowField::Search);
-    }
-
-    pub fn toggle_plan(&mut self) {
-        self.run.toggle_plan();
     }
 
     pub fn start_blocker(&self) -> Option<String> {
@@ -1071,23 +1265,12 @@ impl FlowLibraryModel {
         }
     }
 
-    pub fn editing_step(&self) -> bool {
-        self.step_form && self.step.is_some()
-    }
-
-    pub fn set_step_form(&mut self, open: bool) {
-        self.step_form = open;
-        if !open {
-            self.focus = Some(FlowField::Search);
-        }
-    }
-
     pub fn query(&self) -> &str {
         &self.query
     }
 
     pub fn creating(&self) -> bool {
-        self.creating
+        self.window == Some(FlowWindow::NewFlow)
     }
 
     pub fn pending(&self) -> bool {
@@ -1158,23 +1341,6 @@ impl FlowLibraryModel {
         }
     }
 
-    pub fn open_new(&mut self) {
-        self.importing = false;
-        self.creating = true;
-        self.focus = Some(FlowField::NewName);
-    }
-
-    pub fn close_new(&mut self) {
-        self.dismiss_dialog();
-        self.new_name.clear();
-    }
-
-    pub fn dismiss_dialog(&mut self) {
-        self.creating = false;
-        self.importing = false;
-        self.focus = Some(FlowField::Search);
-    }
-
     pub fn holds_text(&self) -> bool {
         !self.new_name.trim().is_empty()
             || !self.import_text.trim().is_empty()
@@ -1191,8 +1357,9 @@ impl FlowLibraryModel {
     }
 
     pub fn discard_text(&mut self) {
-        self.close_new();
-        self.close_import();
+        self.close_window(false);
+        self.new_name.clear();
+        self.import_text.clear();
         self.discard_run();
     }
 
@@ -1200,23 +1367,8 @@ impl FlowLibraryModel {
         self.run.discard();
         self.focus = Some(FlowField::Search);
     }
-
-    pub fn open_import(&mut self) {
-        self.creating = false;
-        self.importing = true;
-        self.focus = Some(FlowField::ImportText);
-    }
-
-    pub fn close_import(&mut self) {
-        self.dismiss_dialog();
-        self.import_text.clear();
-    }
 }
 
-pub fn flow_version_label(version: u32) -> String {
-    format!("{}{version}", copy::FLOW_VERSION_PREFIX)
-}
-
-pub fn flow_state_name(summary: &FlowSummary) -> &'static str {
-    if summary.archived { copy::FLOW_STATE_ARCHIVED } else { copy::FLOW_STATE_ACTIVE }
+pub fn is_included_flow(id: &str) -> bool {
+    flows::is_included(id)
 }

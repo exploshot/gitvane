@@ -80,7 +80,8 @@ fn a_flow_created_in_flight_keeps_the_yaml_typed_before_it_lands() {
     model.toggle_yaml().expect("yaml");
     model.set_text(FlowField::Yaml, "typed".to_owned());
     let opened = Some("another-flow".to_owned());
-    let selected = model.apply(FlowListing { opened, summaries: Vec::new() });
+    let selected =
+        model.apply(FlowListing { opened, summaries: Vec::new(), steps: Default::default() });
     assert_ne!(selected.as_deref(), Some("another-flow"));
     assert_eq!(model.text(FlowField::Yaml), "typed");
 }

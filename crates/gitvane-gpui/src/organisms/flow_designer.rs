@@ -1,24 +1,19 @@
-use crate::molecules::content_layout as layout;
 use std::collections::HashMap;
 
 use gpui::prelude::*;
-use gpui::{Div, FocusHandle, px};
+use gpui::{Div, FocusHandle};
 
-use crate::atoms::{ActionHandler, BadgeTone};
+use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::element_ids::FLOW_DESIGNER_SELECTOR;
 use crate::model::{
-    CanvasBounds, CanvasView, EdgeLabels, FlowAction, FlowCanvasSession, FlowDecision,
-    FlowLibraryModel, Rect, allowed_flow_decisions, flow_ports, node_state_label, node_state_tone,
-    step_cards,
+    CanvasBounds, CanvasView, EdgeLabels, FlowCanvasSession, FlowLibraryModel, Rect, flow_ports,
+    node_state_label, node_state_tone, step_cards,
 };
 use crate::molecules::{FlowNodeCard, FlowPortChip, flow_node_card, flow_port_chip};
 use crate::organisms::{
-    CanvasHandler, CanvasLight, LayerFocus, canvas_layers, flow_decision_button, framed_canvas,
-    visible_cards, wire_layer,
+    CanvasHandler, CanvasLight, LayerFocus, canvas_layers, framed_canvas, visible_cards, wire_layer,
 };
-use crate::theme;
-use shared_types::flow::FlowNodeState;
 use workspace_runtime::flows::{FlowNodeProblem, node_problems};
 
 pub struct FlowDesigner<'a> {
@@ -36,45 +31,10 @@ fn problem_label(problem: FlowNodeProblem) -> &'static str {
     }
 }
 
-fn node_decisions(
-    props: &FlowDesigner<'_>,
-    canvas: &CanvasView<'_>,
-    on_action: &ActionHandler<FlowAction>,
-) -> Vec<Div> {
-    let Some(execution) = canvas.execution.filter(|_| canvas.read_only) else {
-        return Vec::new();
-    };
-    let decisions: Vec<FlowDecision> = allowed_flow_decisions(execution)
-        .into_iter()
-        .filter(|decision| matches!(decision, FlowDecision::Approve | FlowDecision::Reject))
-        .collect();
-    let viewport = props.session.viewport();
-    execution
-        .nodes
-        .iter()
-        .filter(|node| node.state == FlowNodeState::Waiting && !decisions.is_empty())
-        .filter_map(|node| {
-            let slot = canvas.definition.nodes.iter().position(|step| step.id == node.node_id)?;
-            let rect = viewport.screen_rect(props.session.scene().nodes.get(slot)?);
-            let target = format!("{}-{}", execution.id, node.node_id);
-            Some(
-                layout::row(px(theme::SPACE_4_PX))
-                    .absolute()
-                    .left(px(rect.x))
-                    .top(px(rect.bottom() + theme::SPACE_4_PX))
-                    .children(decisions.iter().map(|decision| {
-                        flow_decision_button(&target, execution, *decision, on_action)
-                    })),
-            )
-        })
-        .collect()
-}
-
 pub fn flow_designer(
     props: &FlowDesigner<'_>,
     canvas: &CanvasView<'_>,
     model: &FlowLibraryModel,
-    on_action: &ActionHandler<FlowAction>,
 ) -> Div {
     let definition = canvas.definition;
     let scene = props.session.scene();
@@ -123,9 +83,6 @@ pub fn flow_designer(
             .into_any_element(),
         )
     }));
-    cards.extend(
-        node_decisions(props, canvas, on_action).into_iter().map(IntoElement::into_any_element),
-    );
     let body = canvas_layers(
         (viewport, viewport.zoom_percent()),
         scene,

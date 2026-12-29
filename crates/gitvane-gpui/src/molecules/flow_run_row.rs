@@ -2,7 +2,7 @@ use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::{badge, press, pressable};
+use crate::atoms::{StatusKind, meta_text, press, pressable, status_icon};
 use crate::copy;
 use crate::element_ids::flow_run_row_id;
 use crate::model::ExecutionRow;
@@ -33,30 +33,33 @@ pub fn flow_run_header() -> Div {
     frame()
         .border_b_1()
         .border_color(rgb(palette.border))
-        .child(fixed(theme::FLOW_RUN_COLUMN_STATUS_PX, label(copy::FLOW_COLUMN_STATUS)))
-        .child(fixed(theme::FLOW_RUN_COLUMN_ID_PX, label(copy::FLOW_COLUMN_RUN)))
+        .child(fixed(theme::FLOW_RUN_COLUMN_STATUS_PX, div()))
+        .child(flexible().child(label(copy::FLOW_COLUMN_TASK)))
+        .child(flexible().child(label(copy::FLOW_COLUMN_STEP)))
+        .child(fixed(theme::FLOW_RUN_COLUMN_BRANCH_PX, label(copy::FLOW_COLUMN_BRANCH)))
         .child(fixed(theme::FLOW_RUN_COLUMN_TIME_PX, label(copy::FLOW_COLUMN_STARTED)))
         .child(fixed(theme::FLOW_RUN_COLUMN_TIME_PX, label(copy::FLOW_COLUMN_DURATION)))
-        .child(flexible().child(label(copy::FLOW_COLUMN_STEP)))
-        .child(flexible().child(label(copy::FLOW_COLUMN_PACKAGE)))
 }
 
 pub fn flow_run_row(
     row: &ExecutionRow,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let palette = theme::palette();
     let id = flow_run_row_id(&row.id);
     let selector = id.clone();
-    let package = [row.title.as_str(), row.branch.as_str()].join(copy::DOT_SEPARATOR);
+    let task = layout::inline(px(theme::SPACE_8_PX))
+        .child(div().min_w_0().truncate().child(text(row.title.clone())))
+        .child(meta_text(row.status));
     let body = frame()
         .debug_selector(move || selector.to_string())
-        .when(row.selected, |body| body.bg(palette.accent_bg.rgba()))
-        .child(fixed(theme::FLOW_RUN_COLUMN_STATUS_PX, badge(row.status, row.tone)))
-        .child(fixed(theme::FLOW_RUN_COLUMN_ID_PX, text(row.short_id.clone())))
+        .child(fixed(
+            theme::FLOW_RUN_COLUMN_STATUS_PX,
+            status_icon(StatusKind::of_tone(row.tone), row.tone.color()),
+        ))
+        .child(flexible().child(task))
+        .child(flexible().children(row.step.clone().map(text)))
+        .child(fixed(theme::FLOW_RUN_COLUMN_BRANCH_PX, text(row.branch.clone())))
         .child(fixed(theme::FLOW_RUN_COLUMN_TIME_PX, text(row.started.clone())))
-        .child(fixed(theme::FLOW_RUN_COLUMN_TIME_PX, text(row.duration.clone())))
-        .child(flexible().children(row.subtitle.clone().map(text)))
-        .child(flexible().child(text(package)));
+        .child(fixed(theme::FLOW_RUN_COLUMN_TIME_PX, text(row.duration.clone())));
     pressable(body, id, press(on_click))
 }

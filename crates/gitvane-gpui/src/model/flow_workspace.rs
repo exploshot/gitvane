@@ -1,11 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use shared_errors::{Error, Result};
-use shared_types::flow::{
-    FlowDefinition, FlowEdge, FlowNode, FlowNodeType, FlowPackage, FlowRecord,
-};
+use shared_types::flow::{FlowDefinition, FlowNode, FlowNodeType, FlowPackage};
+use shared_types::release_flow::FlowReleaseSettings;
 
-use super::flow_edits::flow_kind_label;
 use super::run_account::{RunAccount, agent_name};
 use crate::copy;
 
@@ -33,7 +31,6 @@ pub struct RunDraft {
 #[derive(Default)]
 pub struct FlowRunForm {
     open: bool,
-    plan_open: bool,
     title: String,
     brief: String,
     target_branch: String,
@@ -60,10 +57,6 @@ impl FlowRunForm {
         self.open
     }
 
-    pub fn plan_open(&self) -> bool {
-        self.plan_open
-    }
-
     pub fn open(&mut self) {
         self.open = true;
     }
@@ -81,11 +74,6 @@ impl FlowRunForm {
 
     pub fn close(&mut self) {
         self.open = false;
-        self.plan_open = false;
-    }
-
-    pub fn toggle_plan(&mut self) {
-        self.plan_open = !self.plan_open;
     }
 
     pub fn text(&self, field: RunField) -> &str {
@@ -168,75 +156,43 @@ impl FlowRunForm {
     }
 }
 
-pub struct FlowDetailRow {
-    pub label: &'static str,
-    pub value: String,
-}
-
-impl FlowDetailRow {
-    pub(super) fn new(label: &'static str, value: String) -> Self {
-        Self { label, value }
-    }
-}
-
-pub fn flow_detail_rows(record: &FlowRecord, definition: &FlowDefinition) -> Vec<FlowDetailRow> {
-    let entry = definition.nodes.iter().find(|node| node.kind == FlowNodeType::PackageReceived);
-    let mut rows = vec![
-        FlowDetailRow::new(copy::FLOW_DETAIL_VERSION, record.summary.latest_version.to_string()),
-        FlowDetailRow::new(copy::FLOW_DETAIL_NODE_COUNT, definition.nodes.len().to_string()),
-    ];
-    rows.extend(
-        entry.map(|node| FlowDetailRow::new(copy::FLOW_DETAIL_ENTRY_NODE, node.label.clone())),
-    );
-    rows.push(FlowDetailRow::new(
-        copy::FLOW_DETAIL_MAX_PARALLEL,
-        definition.limits.max_parallel_agents.to_string(),
-    ));
-    rows.push(FlowDetailRow::new(
-        copy::FLOW_DETAIL_MAX_STEPS,
-        definition.limits.max_steps.to_string(),
-    ));
-    rows.extend(
-        definition
-            .nodes
-            .iter()
-            .find_map(|node| node.settings.workspace.clone())
-            .map(|value| FlowDetailRow::new(copy::FLOW_DETAIL_ISOLATION, value)),
-    );
-    rows
-}
-
 pub struct StepCard {
     pub id: String,
-    pub index: usize,
     pub label: String,
-    pub kind: &'static str,
     pub node_kind: FlowNodeType,
-    pub role: Option<String>,
-    pub runner: Option<String>,
+    pub summary: String,
 }
 
-pub fn edge_target<'a>(definition: &'a FlowDefinition, edge: &FlowEdge) -> Option<&'a FlowNode> {
-    definition.nodes.iter().find(|candidate| candidate.id == edge.to)
+pub fn step_summary(node: &FlowNode, accounts: &[RunAccount]) -> String {
+    let settings = &node.settings;
+    let agent = settings.provider.as_deref().map(|value| agent_name(value, accounts).to_owned());
+    let parallel =
+        settings.concurrency.filter(|concurrency| *concurrency > 1).map(copy::flow_up_to_at_once);
+    let tries = settings.max_attempts.map(copy::flow_at_most_times);
+    let release = settings.release.as_ref().map(|release| match release {
+        FlowReleaseSettings::Fetch { remote } | FlowReleaseSettings::Push { remote } => {
+            remote.clone()
+        }
+        FlowReleaseSettings::Promote { from, to, .. } => copy::flow_branch_to_branch(from, to),
+        FlowReleaseSettings::Tag { branch, .. } => copy::flow_on_branch(branch),
+        FlowReleaseSettings::Command { command, .. } => command.clone(),
+    });
+    let first = agent.or(release);
+    let automatic =
+        (first.is_none() && tries.is_none()).then(|| copy::FLOW_STEP_AUTOMATIC.to_owned());
+    let parts: Vec<String> = [automatic, first, parallel, tries].into_iter().flatten().collect();
+    parts.join(copy::DOT_SEPARATOR)
 }
 
 pub fn step_cards(definition: &FlowDefinition, accounts: &[RunAccount]) -> Vec<StepCard> {
     definition
         .nodes
         .iter()
-        .enumerate()
-        .map(|(position, node)| StepCard {
+        .map(|node| StepCard {
             id: node.id.clone(),
-            index: position + 1,
             label: node.label.clone(),
-            kind: flow_kind_label(node.kind),
             node_kind: node.kind,
-            role: node.settings.role.clone(),
-            runner: node
-                .settings
-                .provider
-                .as_deref()
-                .map(|provider| agent_name(provider, accounts).to_owned()),
+            summary: step_summary(node, accounts),
         })
         .collect()
 }

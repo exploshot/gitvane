@@ -436,24 +436,22 @@ pub use flow_canvas::{
     DragOutcome, FlowCanvasSession, FlowPort, flow_card_height, flow_ports, flow_scene,
 };
 pub use flow_edits::{
-    FLOW_NODE_KINDS, FlowStepper, ReleaseField, StepperState, flow_kind_label, stepper_state,
+    FlowStepper, ReleaseField, StepperState, flow_step_name, stepper_state, wired_to,
 };
 pub use flow_library::{
-    CanvasView, FlowAction, FlowField, FlowLibraryModel, FlowListing, flow_state_name,
-    flow_version_label,
+    CanvasView, FlowAction, FlowField, FlowLibraryModel, FlowListing, FlowWindow, VersionRequest,
+    is_included_flow,
 };
-pub use flow_panes::{FlowPanes, FlowSection};
+pub use flow_panes::FlowPanes;
 pub use flow_runs::{
-    DecisionGate, DecisionRequest, ExecutionRow, FlowDecision, FlowRunsModel, FlowTab, RunFilter,
-    TimelineRow, allowed_flow_decisions, execution_detail_rows, execution_event_lines,
-    execution_output_lines, execution_run_links, execution_state_label, execution_step_rows,
-    execution_tone, is_failure, node_state_label, node_state_tone, run_duration_label,
-    run_started_label,
+    DecisionGate, DecisionRequest, ExecutionRow, FlowDecision, FlowRunsModel, FlowTab, RunEvent,
+    RunFilter, RunStepRow, allowed_flow_decisions, execution_run_links, execution_state_label,
+    execution_tone, is_failure, node_state_label, node_state_tone, run_duration_label, run_events,
+    run_position, run_started_label, run_step_rows, run_verdict,
 };
-pub use flow_simulation::{FlowSimulationModel, OutcomeChoice, simulation_rows};
+pub use flow_simulation::{FlowSimulationModel, OutcomeChoice};
 pub use flow_workspace::{
-    FlowDetailRow, RepositoryChoice, RunDraft, RunField, StepCard, edge_target, flow_detail_rows,
-    step_cards,
+    RepositoryChoice, RunDraft, RunField, StepCard, step_cards, step_summary,
 };
 pub use footer::{FetchHistory, FooterBranch, FooterHead};
 pub use forge_clone::{FirstRun, ForgeAction, ForgeBrowser, ForgeListing, WizardStep};
@@ -579,7 +577,7 @@ pub use pull_request_text_form::{PullRequestTextAction, PullRequestTextForm, Tex
 pub use quit_agreement::QuitAgreement;
 pub use release_start::{
     ReleaseAsk, ReleaseStartAction, ReleaseStartModel, ReleaseStepRow, ReleaseStop,
-    ReleaseStopRequest, ReleaseSubject, release_conflict,
+    ReleaseStopRequest, ReleaseSubject, release_conflict, release_done_lines,
 };
 pub use text_tables::{
     TableLine, TableRequest, TableSheet, TableState, TableSwitch, TextTables, changed_text,

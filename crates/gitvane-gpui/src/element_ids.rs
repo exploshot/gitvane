@@ -2099,8 +2099,6 @@ pub const KEY_RIGHT: &str = "right";
 prefixed_id!(review_file_id, REVIEW_FILE_PREFIX = "review-file-", usize);
 prefixed_id!(review_directory_id, REVIEW_DIRECTORY_PREFIX = "review-directory-", &str);
 
-prefixed_id!(review_timeline_row_id, REVIEW_TIMELINE_ROW_PREFIX = "review-timeline-row-", usize);
-
 pub const REVIEW_TREE_LIST_ID: &str = "review-tree-list";
 pub const REVIEW_MARK_TOGGLE_ID: &str = "review-mark-toggle";
 pub const REVIEW_SIDE_BODY_ID: &str = "review-side-body";
@@ -2601,16 +2599,38 @@ formatted_id!(saved_clause_option_id(index: usize, label: &str) -> SharedString,
 pub const RAIL_AGENTS_ID: &str = "rail-agents";
 pub const AGENTS_VIEW_SELECTOR: &str = "agents-view";
 pub const FLOW_SEARCH_ID: &str = "flow-search";
+pub const FLOW_PAGE_BACK_ID: &str = "flow-page-back";
+pub const FLOW_NEW_ID: &str = "flow-new";
+pub const FLOW_OWN_NEW_ID: &str = "flow-own-new";
+pub const FLOW_ARCHIVED_ID: &str = "flow-archived";
+pub const FLOW_ARCHIVE_ID: &str = "flow-archive";
+pub const FLOW_RESTORE_ID: &str = "flow-restore";
+pub const FLOW_DUPLICATE_ID: &str = "flow-duplicate";
+pub const FLOW_COPY_OWN_ID: &str = "flow-copy-own";
+pub const FLOW_EDIT_ID: &str = "flow-edit";
+pub const FLOW_VIEW_TEXT_ID: &str = "flow-view-text";
+pub const FLOW_VERSION_HINT_ID: &str = "flow-version-hint";
+pub const FLOW_ADD_STEP_ID: &str = "flow-add-step";
+pub const FLOW_DUPLICATE_STEP_ID: &str = "flow-duplicate-step";
+pub const FLOW_LIMITS_ID: &str = "flow-limits";
+pub const FLOW_STEP_BACK_ID: &str = "flow-step-back";
+pub const FLOW_ALL_RUNS_ID: &str = "flow-all-runs";
+pub const FLOW_DETAILS_ID: &str = "flow-details";
+pub const FLOW_RUNS_RUN_ID: &str = "flow-runs-run";
+pub const FLOW_SIMULATE_HINT_ID: &str = "flow-simulate-hint";
+pub const FLOW_RELEASE_PATH_HINT_ID: &str = "flow-release-path-hint";
+pub const FLOW_ADD_HINT_ID: &str = "flow-add-hint";
+pub const FLOW_WINDOW_APPLY_ID: &str = "flow-window-apply";
+pub const FLOW_WINDOW_BODY_ID: &str = "flow-window-body";
+pub const FLOW_WINDOW_CLOSE_ID: &str = "flow-window-close";
+pub const RELEASE_HINT_ID: &str = "release-hint";
 pub const FLOW_IMPORT_ID: &str = "flow-import";
 pub const FLOW_NAME_ID: &str = "flow-new-name";
 pub const FLOW_CREATE_ID: &str = "flow-create";
 pub const FLOW_IMPORT_TEXT_ID: &str = "flow-import-text";
 pub const FLOW_IMPORT_FILE_ID: &str = "flow-import-file";
 pub const FLOW_IMPORT_SUBMIT_ID: &str = "flow-import-submit";
-pub const FLOW_MORE_ID: &str = "flow-more";
 pub const FLOW_RAIL_SELECTOR: &str = "flow-rail";
-pub const FLOW_RAIL_SECTION_PREFIX: &str = "flow-rail-section";
-pub const FLOW_PANEL_TOGGLE_ID: &str = "flow-panel-toggle";
 pub const FLOW_PANEL_SELECTOR: &str = "flow-panel";
 pub const FLOW_DIALOG_CANCEL_ID: &str = "flow-dialog-cancel";
 pub const FLOW_DIALOG_SELECTOR: &str = "flow-dialog";
@@ -2624,7 +2644,6 @@ pub const FLOW_LIST_ID: &str = "flow-list";
 formatted_id!(flow_row_selector(id: &str) -> String, "{FLOW_ROW_PREFIX}{id}");
 prefixed_id!(flow_step_id, FLOW_STEP_PREFIX = "flow-step-", &str);
 formatted_id!(flow_node_label_id(selector: &str) -> SharedString, "{selector}-label");
-prefixed_id!(flow_rail_run_id, FLOW_RAIL_RUN_PREFIX = "flow-rail-run-", &str);
 formatted_id!(flow_action_id(id: &str, action: &str) -> SharedString, "{FLOW_ACTION_PREFIX}{action}-{id}");
 pub const SWITCHER_SEARCH_ID: &str = "switcher-search";
 
@@ -2633,9 +2652,6 @@ pub const FLOW_SAVE_DRAFT_ID: &str = "flow-save-draft";
 pub const FLOW_SAVE_VERSION_ID: &str = "flow-save-version";
 pub const FLOW_VALIDATE_ID: &str = "flow-validate";
 pub const FLOW_DISCARD_ID: &str = "flow-discard";
-pub const FLOW_UNSAVED_SELECTOR: &str = "flow-unsaved";
-pub const FLOW_VALID_SELECTOR: &str = "flow-valid";
-pub const FLOW_PALETTE_SELECTOR: &str = "flow-palette";
 pub const FLOW_DELETE_STEP_ID: &str = "flow-delete-step";
 pub const FLOW_UNDO_ID: &str = "flow-undo";
 pub const FLOW_REDO_ID: &str = "flow-redo";
@@ -2662,7 +2678,6 @@ pub const FLOW_RUN_TITLE_ID: &str = "flow-run-title";
 pub const FLOW_RUN_BRIEF_ID: &str = "flow-run-brief";
 pub const FLOW_RUN_BRANCH_ID: &str = "flow-run-branch";
 pub const FLOW_RUN_PLAN_ID: &str = "flow-run-plan";
-pub const FLOW_RUN_PLAN_TOGGLE_ID: &str = "flow-run-plan-toggle";
 pub const FLOW_RUN_START_ID: &str = "flow-run-start";
 pub const FLOW_RUN_CANCEL_ID: &str = "flow-run-cancel";
 pub const FLOW_RUN_REPOSITORY_ID: &str = "flow-run-repository";
@@ -2748,7 +2763,6 @@ prefixed_id!(agent_tool_call_deny_id, AGENT_TOOL_CALL_DENY_PREFIX = "agent-tool-
 pub const AGENT_RUN_CONSOLE_ID: &str = "agent-run-console";
 pub const AGENT_RUN_CONSOLE_SELECTOR: &str = "agent-run-console";
 pub const AGENT_RUN_FOLLOW_ID: &str = "agent-run-follow";
-pub const AGENT_MODE_RUNS_ID: &str = "agent-mode-runs";
 pub const AGENT_MODE_FLOWS_ID: &str = "agent-mode-flows";
 pub const AGENT_RUNS_NEW_ID: &str = "agent-runs-new";
 pub const AGENT_SETUP_REOPEN_ID: &str = "agent-setup-reopen";
@@ -2814,6 +2828,11 @@ pub const FLOW_DECISION_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     cancel_id: FLOW_DECISION_CONFIRM_CANCEL_ID,
     selector: FLOW_DECISION_CONFIRM_SELECTOR,
 };
+pub const FLOW_DISCARD_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: "flow-discard-confirm",
+    cancel_id: "flow-discard-cancel",
+    selector: "flow-discard-confirmation",
+};
 pub const AGENT_RUNS_SEARCH_ID: &str = "agent-runs-search";
 pub const AGENT_RUNS_NO_MATCHES_SELECTOR: &str = "agent-runs-no-matches";
 pub const AGENT_BUS_PANEL_SELECTOR: &str = "agent-bus-panel";
@@ -2862,7 +2881,6 @@ formatted_id!(agent_run_toolbar_id(run_id: &AgentRunId, control: RunControl) -> 
 pub const AGENT_TASK_ROLE_KEY: &str = "agent-task-role";
 prefixed_id!(agent_task_kind_id, AGENT_TASK_KIND_PREFIX = "agent-task-kind-", &str);
 formatted_id!(agent_run_console_tab_id(tab: ConsoleTab) -> SharedString, "{AGENT_RUN_CONSOLE_TAB_PREFIX}{}", tab.slug());
-formatted_id!(flow_run_step_id(node_id: &str) -> SharedString, "{FLOW_RUN_STEP_PREFIX}{node_id}");
 
 pub fn flow_decision_id(execution_id: &str, decision: FlowDecision) -> SharedString {
     let slug = match decision {
@@ -2873,7 +2891,6 @@ pub fn flow_decision_id(execution_id: &str, decision: FlowDecision) -> SharedStr
     };
     SharedString::from(format!("{FLOW_DECISION_PREFIX}{slug}-{execution_id}"))
 }
-pub const FLOW_RUN_STEP_PREFIX: &str = "flow-run-step-";
 pub const FLOW_RUN_ISOLATION_ID: &str = "flow-run-isolation";
 pub const REVISION_BROWSER_MODAL_SELECTOR: &str = "revision-browser-modal";
 pub const REVISION_BROWSER_EMPTY_SELECTOR: &str = "revision-browser-empty";
@@ -3073,9 +3090,6 @@ pub const RELEASE_STOP_PUT_BACK_ID: &str = "release-stop-put-back";
 pub const RELEASE_RESOLVE_ID: &str = "release-resolve";
 pub const RELEASE_PULL_REQUEST_ID: &str = "release-pull-request";
 pub const FLOW_STEP_EDIT_ID: &str = "flow-step-edit";
-pub const FLOW_STEP_DIALOG_SELECTOR: &str = "flow-step-dialog";
-pub const FLOW_STEP_BODY_ID: &str = "flow-step-body";
-pub const FLOW_STEP_CLOSE_ID: &str = "flow-step-close";
 
 pub const COMPOSER_SPLIT_ID: &str = "composer-split";
 pub const SPLIT_MODAL_SELECTOR: &str = "split-modal";

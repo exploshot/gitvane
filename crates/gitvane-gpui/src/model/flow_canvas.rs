@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use shared_types::flow::{FlowDefinition, FlowNode, FlowPosition};
+use shared_types::flow::{FlowDefinition, FlowPosition};
 use workspace_runtime::flows;
 
 use super::edge_router::{arrow_bounds, route_edges, settle, wire_spans};
@@ -29,10 +29,6 @@ fn wired_edges(definition: &FlowDefinition) -> Vec<(usize, usize, &str)> {
         .collect()
 }
 
-fn has_meta(node: &FlowNode) -> bool {
-    node.settings.role.is_some() || node.settings.provider.is_some()
-}
-
 pub fn flow_card_height(meta: bool, label_lines: usize) -> f32 {
     let rows = [
         theme::FLOW_NODE_KIND_ROW_PX,
@@ -54,7 +50,7 @@ pub fn flow_scene(definition: &FlowDefinition) -> Scene {
                 node.position.x as f32,
                 node.position.y as f32,
                 theme::FLOW_NODE_WIDTH_PX,
-                flow_card_height(has_meta(node), theme::FLOW_NODE_LABEL_LINES),
+                flow_card_height(true, theme::FLOW_NODE_LABEL_LINES),
             )
         })
         .collect();
@@ -224,6 +220,7 @@ pub struct FlowCanvasSession {
     scene: Scene,
     gesture: Gesture,
     read_only: bool,
+    path: Vec<String>,
 }
 
 impl Default for FlowCanvasSession {
@@ -234,6 +231,7 @@ impl Default for FlowCanvasSession {
             scene: Scene::default(),
             gesture: Gesture::Pan,
             read_only: false,
+            path: Vec::new(),
         }
     }
 }
@@ -272,8 +270,28 @@ impl FlowCanvasSession {
         if self.definition.as_ref() != Some(shown.as_ref()) {
             self.scene = flow_scene(&shown);
             self.definition = Some(shown.into_owned());
+            self.light_path();
         }
         self.pan_zoom.settle(key, size, self.scene.bounds);
+    }
+
+    pub fn show_path(&mut self, path: Vec<String>) {
+        if self.path != path {
+            self.path = path;
+            self.light_path();
+        }
+    }
+
+    fn light_path(&mut self) {
+        let Some(definition) = &self.definition else {
+            return;
+        };
+        for edge in &mut self.scene.edges {
+            let ends = definition.nodes.get(edge.from).zip(definition.nodes.get(edge.to));
+            edge.lit = ends.is_some_and(|(from, to)| {
+                self.path.windows(2).any(|pair| pair[0] == from.id && pair[1] == to.id)
+            });
+        }
     }
 
     pub fn pan_zoom(&mut self) -> &mut PanZoom {

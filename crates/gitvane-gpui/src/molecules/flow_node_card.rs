@@ -3,7 +3,6 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
 use crate::atoms::{BadgeTone, TooltipExt, badge_scaled, status_dot};
-use crate::copy;
 use crate::element_ids::{flow_node_label_id, flow_step_id};
 use crate::model::{Rect, StepCard};
 use crate::theme;
@@ -50,16 +49,11 @@ impl<'a> FlowNodeCard<'a> {
         state: Option<(BadgeTone, &'a str)>,
         scale: f32,
     ) -> Self {
-        let meta = [card.role.as_deref(), card.runner.as_deref()]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(copy::DOT_SEPARATOR);
         Self {
             selector: flow_step_id(&card.id),
-            kind: card.kind,
+            kind: "",
             label: &card.label,
-            meta,
+            meta: card.summary.clone(),
             accent: kind_accent(&theme::palette(), card.node_kind),
             bar: true,
             rect,
@@ -136,7 +130,10 @@ pub fn flow_node_card(props: &FlowNodeCard<'_>) -> Div {
                 .w(px(theme::FLOW_NODE_ACCENT_BAR_PX * scale))
                 .bg(rgb(props.accent))
         }))
-        .children((!props.compact).then_some(kind_row))
+        .children(
+            (!props.compact && (!props.kind.is_empty() || props.state.is_some()))
+                .then_some(kind_row),
+        )
         .child(label_row)
         .children(meta_row.filter(|_| !props.compact))
 }

@@ -4,9 +4,7 @@ use gpui::{Div, SharedString, div, px, rgb};
 
 use crate::atoms::{ActionHandler, ButtonKind, action_press_if, button, meta_text, section_title};
 use crate::copy;
-use crate::element_ids::{
-    AGENT_MODE_FLOWS_ID, AGENT_MODE_RUNS_ID, AGENT_RUNS_NEW_ID, AGENT_SETUP_REOPEN_ID,
-};
+use crate::element_ids::{AGENT_MODE_FLOWS_ID, AGENT_RUNS_NEW_ID, AGENT_SETUP_REOPEN_ID};
 use crate::model::{AgentRunAction, AgentRunsModel, AgentWindow, AgentsMode};
 use crate::theme;
 
@@ -27,13 +25,6 @@ pub fn agent_mode_header(
     let ghost = |id: &'static str, label: &'static str, action: AgentRunAction| {
         button(ButtonKind::Ghost, id, label, action_press_if(true, on_action, action))
     };
-    if model.mode() == AgentsMode::Flows {
-        return toolbar.child(ghost(
-            AGENT_MODE_RUNS_ID,
-            copy::AGENT_PAGE_BACK_TO_RUNS,
-            AgentRunAction::SetMode(AgentsMode::Runs),
-        ));
-    }
     toolbar
         .child(ghost(
             AGENT_MODE_FLOWS_ID,

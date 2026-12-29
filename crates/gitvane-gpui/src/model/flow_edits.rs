@@ -15,23 +15,6 @@ use crate::theme;
 const MAX_STEPS_INCREMENT: u32 = 10;
 const MIN_STEPPER_VALUE: u32 = 1;
 
-pub const FLOW_NODE_KINDS: [FlowNodeType; 14] = [
-    FlowNodeType::PackageReceived,
-    FlowNodeType::AgentsPlan,
-    FlowNodeType::AgentsRun,
-    FlowNodeType::AgentsReview,
-    FlowNodeType::ControlRetry,
-    FlowNodeType::ControlAttention,
-    FlowNodeType::DeliveryHarvest,
-    FlowNodeType::DeliveryIntegrate,
-    FlowNodeType::DeliveryCleanup,
-    FlowNodeType::ReleaseFetch,
-    FlowNodeType::ReleasePromote,
-    FlowNodeType::ReleaseTag,
-    FlowNodeType::ReleasePush,
-    FlowNodeType::ReleaseCommand,
-];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReleaseField {
     Remote,
@@ -133,22 +116,22 @@ pub fn toggle_promotion_mode(definition: &mut FlowDefinition, id: &str) -> Resul
     flow_edit::set_settings(definition, id, settings)
 }
 
-pub fn flow_kind_label(kind: FlowNodeType) -> &'static str {
+pub fn flow_step_name(kind: FlowNodeType) -> &'static str {
     match kind {
-        FlowNodeType::PackageReceived => copy::FLOW_KIND_PACKAGE_RECEIVED,
-        FlowNodeType::AgentsPlan => copy::FLOW_KIND_PLAN,
-        FlowNodeType::AgentsRun => copy::FLOW_KIND_RUN,
-        FlowNodeType::AgentsReview => copy::FLOW_KIND_REVIEW,
-        FlowNodeType::ControlRetry => copy::FLOW_KIND_RETRY,
-        FlowNodeType::ControlAttention => copy::FLOW_KIND_ATTENTION,
-        FlowNodeType::DeliveryHarvest => copy::FLOW_KIND_HARVEST,
-        FlowNodeType::DeliveryIntegrate => copy::FLOW_KIND_INTEGRATE,
-        FlowNodeType::DeliveryCleanup => copy::FLOW_KIND_CLEANUP,
-        FlowNodeType::ReleaseFetch => copy::FLOW_KIND_RELEASE_FETCH,
-        FlowNodeType::ReleasePromote => copy::FLOW_KIND_RELEASE_PROMOTE,
-        FlowNodeType::ReleaseTag => copy::FLOW_KIND_RELEASE_TAG,
-        FlowNodeType::ReleasePush => copy::FLOW_KIND_RELEASE_PUSH,
-        FlowNodeType::ReleaseCommand => copy::FLOW_KIND_RELEASE_COMMAND,
+        FlowNodeType::PackageReceived => copy::FLOW_STEP_PACKAGE_RECEIVED,
+        FlowNodeType::AgentsPlan => copy::FLOW_STEP_PLAN,
+        FlowNodeType::AgentsRun => copy::FLOW_STEP_RUN,
+        FlowNodeType::AgentsReview => copy::FLOW_STEP_REVIEW,
+        FlowNodeType::ControlRetry => copy::FLOW_STEP_RETRY,
+        FlowNodeType::ControlAttention => copy::FLOW_STEP_ATTENTION,
+        FlowNodeType::DeliveryHarvest => copy::FLOW_STEP_HARVEST,
+        FlowNodeType::DeliveryIntegrate => copy::FLOW_STEP_INTEGRATE,
+        FlowNodeType::DeliveryCleanup => copy::FLOW_STEP_CLEANUP,
+        FlowNodeType::ReleaseFetch => copy::FLOW_STEP_RELEASE_FETCH,
+        FlowNodeType::ReleasePromote => copy::FLOW_STEP_RELEASE_PROMOTE,
+        FlowNodeType::ReleaseTag => copy::FLOW_STEP_RELEASE_TAG,
+        FlowNodeType::ReleasePush => copy::FLOW_STEP_RELEASE_PUSH,
+        FlowNodeType::ReleaseCommand => copy::FLOW_STEP_RELEASE_COMMAND,
     }
 }
 
@@ -208,7 +191,7 @@ pub fn add_at(
     kind: FlowNodeType,
     center: Point2,
 ) -> Result<String> {
-    flow_edit::add_node(definition, kind, flow_kind_label(kind), placed_position(center))
+    flow_edit::add_node(definition, kind, flow_step_name(kind), placed_position(center))
 }
 
 pub fn insert_copy(definition: &mut FlowDefinition, source: &FlowNode) -> Result<String> {
@@ -240,6 +223,15 @@ pub fn connect_slots(
         to: node_id(definition, to)?,
     };
     flow_edit::connect(definition, edge)
+}
+
+pub fn wired_to<'a>(
+    definition: &'a FlowDefinition,
+    from: &str,
+    outcome: &str,
+) -> Option<&'a FlowNode> {
+    let edge = definition.edges.iter().find(|edge| edge.from == from && edge.outcome == outcome)?;
+    definition.nodes.iter().find(|node| node.id == edge.to)
 }
 
 pub fn set_role(definition: &mut FlowDefinition, id: &str, role: &str) -> Result<()> {

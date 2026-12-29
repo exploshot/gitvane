@@ -1,19 +1,21 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString};
+use gpui::{Div, SharedString, div};
+use shared_types::flow::{FlowDefinition, FlowSimulation};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, button, icon_button,
-    muted_text, press,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, action_press, button,
+    icon_button, info_hint, meta_text, muted_text, press, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
-    FLOW_SIMULATE_NEXT_ID, FLOW_SIMULATE_PREVIOUS_ID, FLOW_SIMULATE_RUN_ID, flow_outcome_id,
-    flow_simulation_step_id,
+    FLOW_RELEASE_PATH_HINT_ID, FLOW_SIMULATE_HINT_ID, FLOW_SIMULATE_NEXT_ID,
+    FLOW_SIMULATE_PREVIOUS_ID, FLOW_SIMULATE_RUN_ID, flow_outcome_id, flow_simulation_step_id,
 };
-use crate::model::{FlowAction, FlowLibraryModel, simulation_rows};
+use crate::model::{FlowAction, FlowLibraryModel};
 use crate::molecules::content_layout as layout;
-use crate::molecules::{pickable_timeline_rows, selectable_tab};
-use shared_types::flow::{FlowDefinition, FlowSimulation};
+use crate::molecules::selectable_tab;
+use crate::organisms::flow_designer::{FlowDesigner, flow_designer};
+use crate::organisms::flow_steps::{section, side_column};
 
 fn choices(
     model: &FlowLibraryModel,
@@ -38,6 +40,7 @@ fn choices(
 }
 
 fn trace(
+    definition: &FlowDefinition,
     simulation: &FlowSimulation,
     position: usize,
     on_action: &ActionHandler<FlowAction>,
@@ -48,10 +51,16 @@ fn trace(
             .and_then(|target| press(action_click(on_action, FlowAction::SimulationStep(target))));
         icon_button(id, glyph, label, IconButtonKind::Compact, handler)
     };
-    let rows = pickable_timeline_rows(&simulation_rows(simulation), on_action, |index| {
-        Some((flow_simulation_step_id(index), FlowAction::SimulationStep(index), index == position))
+    let rows = simulation.events.iter().enumerate().map(|(index, event)| {
+        let node = definition.nodes.iter().find(|node| node.id == event.node_id);
+        let name = node.map_or(event.node_id.as_str(), |node| node.label.as_str());
+        let pick = action_press(on_action, FlowAction::SimulationStep(index));
+        layout::inline(layout::NORMAL)
+            .child(meta_text((index + 1).to_string()))
+            .child(text_action(flow_simulation_step_id(index), name.to_owned(), pick))
+            .children((index == position).then(|| meta_text(copy::FLOW_SIMULATE_ON_PATH)))
     });
-    layout::column(layout::NORMAL)
+    section(&copy::flow_path_title(simulation.events.len()))
         .child(
             layout::inline(layout::NORMAL)
                 .child(step(
@@ -67,25 +76,53 @@ fn trace(
                     position.checked_add(1),
                 )),
         )
-        .child(rows)
+        .children(rows)
 }
 
-pub(super) fn flow_simulation_panel(
+fn side(
     model: &FlowLibraryModel,
     definition: &FlowDefinition,
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
-    let body = match model.simulation().result(definition) {
-        Some(simulation) => trace(simulation, model.simulation().position(), on_action),
-        None => layout::column(layout::NORMAL).child(muted_text(copy::FLOW_SIMULATE_EMPTY)),
+    let releases = definition.nodes.iter().any(|node| node.settings.release.is_some());
+    let (id, title, paragraphs) = if releases {
+        (FLOW_RELEASE_PATH_HINT_ID, copy::FLOW_TAB_SIMULATE, copy::FLOW_RELEASE_PATH_HINT)
+    } else {
+        (FLOW_SIMULATE_HINT_ID, copy::FLOW_SIMULATE_IF, copy::FLOW_SIMULATE_HINT)
     };
+    let head = layout::inline(layout::NORMAL)
+        .child(muted_text(title))
+        .child(info_hint(id, title, paragraphs));
+    let result = model.simulation().result(definition);
     layout::column(layout::LOOSE)
+        .child(head)
         .child(choices(model, definition, on_action))
         .child(button(
             ButtonKind::Primary,
             FLOW_SIMULATE_RUN_ID,
             copy::FLOW_SIMULATE_RUN,
-            press(action_click(on_action, FlowAction::RunSimulation)),
+            action_press(on_action, FlowAction::RunSimulation),
         ))
-        .child(body)
+        .children(result.map(|simulation| {
+            trace(definition, simulation, model.simulation().position(), on_action)
+        }))
+}
+
+pub(super) fn flow_simulation(
+    model: &FlowLibraryModel,
+    designer: &FlowDesigner<'_>,
+    on_action: &ActionHandler<FlowAction>,
+) -> Div {
+    let body = div().flex().flex_1().min_h_0().gap_3();
+    let (Some(canvas), Some(definition)) = (model.canvas(), model.working()) else {
+        return body;
+    };
+    body.child(
+        layout::column(layout::NORMAL)
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(flow_designer(designer, &canvas, model)),
+    )
+    .child(side_column(side(model, definition, on_action)))
 }

@@ -4,10 +4,6 @@ use shared_errors::Result;
 use shared_types::flow::{FlowDefinition, FlowNode, FlowNodeType, FlowSimulation};
 use workspace_runtime::flows;
 
-use super::flow_runs::TimelineRow;
-use crate::atoms::BadgeTone;
-use crate::copy;
-
 pub struct OutcomeChoice<'a> {
     pub node: &'a FlowNode,
     pub outcomes: &'static [&'static str],
@@ -86,26 +82,4 @@ impl FlowSimulationModel {
             self.position = position;
         }
     }
-}
-
-pub fn simulation_rows(simulation: &FlowSimulation) -> Vec<TimelineRow> {
-    simulation
-        .events
-        .iter()
-        .map(|event| {
-            let label = simulation
-                .definition
-                .nodes
-                .iter()
-                .find(|node| node.id == event.node_id)
-                .map_or_else(|| event.node_id.clone(), |node| node.label.clone());
-            TimelineRow {
-                label,
-                state: event.outcome.as_deref().and_then(copy::flow_outcome_text),
-                tone: BadgeTone::Neutral,
-                timing: (event.attempt > 0).then(|| copy::flow_event_attempt(event.attempt)),
-                absolute: None,
-            }
-        })
-        .collect()
 }

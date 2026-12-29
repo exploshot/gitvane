@@ -24,7 +24,6 @@
   "crates/gitvane-gpui/src/organisms/constellation_card.rs": 2,
   "crates/gitvane-gpui/src/organisms/diagram_block.rs": 1,
   "crates/gitvane-gpui/src/organisms/diff_viewer.rs": 3,
-  "crates/gitvane-gpui/src/organisms/flow_designer.rs": 1,
   "crates/gitvane-gpui/src/organisms/full_size_view.rs": 2,
   "crates/gitvane-gpui/src/organisms/history_purge.rs": 1,
   "crates/gitvane-gpui/src/organisms/image_compare.rs": 1,

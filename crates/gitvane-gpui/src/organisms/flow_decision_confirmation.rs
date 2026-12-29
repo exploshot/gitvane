@@ -2,9 +2,9 @@ use gpui::AnyElement;
 
 use crate::atoms::{ActionHandler, action_click};
 use crate::copy;
-use crate::element_ids::FLOW_DECISION_CONFIRMATION;
+use crate::element_ids::{FLOW_DECISION_CONFIRMATION, FLOW_DISCARD_CONFIRMATION};
 use crate::messages::escape_control;
-use crate::model::{FlowAction, FlowLibraryModel};
+use crate::model::{FlowAction, FlowLibraryModel, FlowWindow};
 use crate::organisms::{discard_confirmation, scrim_modal};
 
 pub fn flow_decision_confirmation(
@@ -23,5 +23,26 @@ pub fn flow_decision_confirmation(
         decision.label(),
         Box::new(action_click(on_action, FlowAction::ConfirmDecision)),
         Box::new(action_click(on_action, FlowAction::DismissDecision)),
+    )))
+}
+
+pub fn flow_discard_confirmation(
+    model: &FlowLibraryModel,
+    on_action: &ActionHandler<FlowAction>,
+) -> Option<AnyElement> {
+    let summary = model.selected().filter(|_| model.window() == Some(FlowWindow::Discard))?;
+    let warning = if model.discards_stored_draft() {
+        copy::FLOW_DISCARD_STORED_WARNING
+    } else {
+        copy::FLOW_DISCARD_EDITS_WARNING
+    };
+    Some(scrim_modal(discard_confirmation(
+        FLOW_DISCARD_CONFIRMATION,
+        copy::FLOW_DISCARD_TITLE,
+        &escape_control(&summary.name),
+        warning,
+        copy::FLOW_DISCARD,
+        Box::new(action_click(on_action, FlowAction::ConfirmDiscard)),
+        Box::new(action_click(on_action, FlowAction::CloseWindow)),
     )))
 }

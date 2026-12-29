@@ -24,10 +24,7 @@ use workspace_runtime::flows;
 
 use crate::agent_run_backend::AgentRunBackend;
 use crate::copy;
-use crate::element_ids::{
-    AGENTS_VIEW_SELECTOR, INSPECTOR_SPLIT_HANDLE_ID, KEY_ENTER, KEY_ESCAPE, KEY_TAB,
-    SPLIT_HANDLE_ID,
-};
+use crate::element_ids::{AGENTS_VIEW_SELECTOR, KEY_ESCAPE, SPLIT_HANDLE_ID};
 use crate::flow_backend::FlowBackend;
 use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with, track};
 use crate::messages::{
@@ -39,25 +36,26 @@ use crate::model::{
     AgentChannelsModel, AgentEnvironmentModel, AgentFolder, AgentRunAction, AgentRunsModel,
     AgentSetupModel, AgentStartQuestionModel, AgentTaskDraft, AgentWindow, AgentsMode,
     CanvasBounds, ChangesTarget, ControlRequest, DecisionGate, DecisionRequest, DragOutcome,
-    FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, ManagedPage,
-    Rect, ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow, Selection, SourceState,
-    SplitSide, TaskBase, TaskDrafts, Worktrees, canvas_centre, output_note, publish_notice,
-    run_title, step_target,
+    FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, FlowWindow,
+    ManagedPage, Rect, ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow, Selection,
+    SourceState, SplitSide, TaskBase, TaskDrafts, Worktrees, canvas_centre, is_included_flow,
+    output_note, publish_notice, run_title, step_target,
 };
 use crate::molecules::DialogFocus;
 use crate::organisms::{
-    CanvasAction, CanvasHandler, FlowDesigner, RunPage, agent_changed_files, agent_details_body,
-    agent_log_body, agent_mode_header, agent_refused_body, agent_run_confirmation, agent_run_list,
-    agent_run_page, agent_setup_body, agent_task_dialog, agent_usage_body, agent_window,
-    flow_decision_confirmation, flow_rail, flow_run_dialog, flow_side_panel, flow_step_dialog,
-    flow_workspace, release_start_modal, sync_console,
+    CanvasAction, CanvasHandler, FlowDesigner, FlowPage, RunPage, agent_changed_files,
+    agent_details_body, agent_log_body, agent_mode_header, agent_refused_body,
+    agent_run_confirmation, agent_run_list, agent_run_page, agent_setup_body, agent_task_dialog,
+    agent_usage_body, agent_window, flow_decision_confirmation, flow_discard_confirmation,
+    flow_page, flow_window, release_start_modal, sync_console,
 };
 use crate::picker::{file_options, picked_paths};
 use crate::runtime::RuntimeFuture;
-use crate::shortcuts::{TEXT_FIELD_CONTEXT, TEXT_FIELD_TAB_OWNER_CONTEXT};
+use crate::shortcuts::TEXT_FIELD_CONTEXT;
 use crate::theme;
 use channels::ChannelsState;
 use reload_state::{ReloadState, RunsJob};
+use shared_errors::{Error, FlowRejection};
 use shared_types::AgentRunId;
 use shared_types::agent_tooling::WaitingToolCall;
 use shared_types::flow::FlowRecord;
@@ -117,7 +115,6 @@ pub struct AgentsView {
     run_owner: Option<Arc<RunOwner>>,
     calls_in_flight: bool,
     console_list: ListState,
-    flow_rail_scroll: ScrollHandle,
     flow_runs_scroll: ScrollHandle,
     runs_scroll: ScrollHandle,
     repository: Option<PathBuf>,
@@ -178,7 +175,6 @@ impl AgentsView {
             run_owner: None,
             calls_in_flight: false,
             console_list: ListState::new(0, ListAlignment::Top, px(theme::LIST_OVERDRAW_PX)),
-            flow_rail_scroll: ScrollHandle::new(),
             flow_runs_scroll: ScrollHandle::new(),
             runs_scroll: ScrollHandle::new(),
             repository: None,
@@ -1339,9 +1335,54 @@ impl AgentsView {
         if !self.model.can_save_version() {
             return;
         }
-        if let Some(id) = self.model.selected_id().map(str::to_owned) {
-            let work = self.backend.save_version(id);
-            self.persist(copy::JOB_SAVING_VERSION, copy::FLOW_SAVE_VERSION_FAILED, work, cx);
+        if let Some(request) = self.model.version_request() {
+            self.model.finish_editing();
+            let work = self.backend.save_version(request);
+            let job = RunsJob::pending(
+                copy::JOB_SAVING_VERSION,
+                copy::FLOW_SAVE_VERSION_FAILED,
+                copy::FLOW_SAVE_GROUP,
+            );
+            self.runs_job(job, work, Self::settle_version, cx);
+        }
+    }
+
+    fn settle_version(&mut self, saved: bool, cx: &mut Context<Self>) {
+        if !saved {
+            let reason = Error::Flow { reason: FlowRejection::DraftChanged };
+            report_to(
+                &self.messages,
+                copy::FLOW_SAVE_GROUP,
+                MessageKind::FlowLibraryFailed,
+                None,
+                copy::FLOW_SAVE_VERSION_FAILED,
+                reason.to_string(),
+                cx,
+            );
+        }
+        self.reload(cx);
+    }
+
+    fn discard_draft(&mut self, cx: &mut Context<Self>) {
+        match self.model.discard() {
+            Ok(Some(definition)) => {
+                let work = self.backend.save_draft(definition);
+                self.persist(copy::JOB_SAVING_DRAFT, copy::FLOW_SAVE_DRAFT_FAILED, work, cx);
+            }
+            Ok(None) => {}
+            Err(error) => self.report_edit(Err(error), cx),
+        }
+    }
+
+    fn start_editing(&mut self, cx: &mut Context<Self>) {
+        let included = self.model.selected_id().filter(|id| is_included_flow(id));
+        match included.map(str::to_owned) {
+            Some(id) => {
+                self.model.edit_next_opened();
+                self.flow_action(FlowAction::Duplicate(id), cx);
+            }
+            None if self.model.editing() && !self.model.unsaved() => self.model.finish_editing(),
+            None => self.model.start_editing(),
         }
     }
 
@@ -1469,9 +1510,6 @@ impl AgentsView {
     }
 
     fn flow_action(&mut self, action: FlowAction, cx: &mut Context<Self>) {
-        if !matches!(action, FlowAction::ToggleMore) {
-            self.model.close_more();
-        }
         if !matches!(action, FlowAction::Focus(_) | FlowAction::Edit(..)) {
             self.edit(cx, FlowLibraryModel::blur_step_text);
         }
@@ -1489,8 +1527,7 @@ impl AgentsView {
             return;
         }
         match action {
-            FlowAction::OpenImport
-            | FlowAction::PickImportFile
+            FlowAction::PickImportFile
             | FlowAction::SubmitImport
             | FlowAction::Duplicate(_)
             | FlowAction::SetArchived { .. }
@@ -1499,11 +1536,25 @@ impl AgentsView {
                 self.edit(cx, |model| model.focus(Some(field)));
             }
             FlowAction::Edit(field, text) => self.edit_flow_text(field, text, cx),
-            FlowAction::OpenNew => self.model.open_new(),
-            FlowAction::CloseNew => self.model.close_new(),
+            FlowAction::ShowWindow(window) => {
+                self.edit(cx, |model| model.show_window(window));
+                if window == FlowWindow::Settings {
+                    self.load_accounts(cx);
+                }
+            }
+            FlowAction::CloseWindow => self.model.close_window(true),
+            FlowAction::ApplyWindow => self.edit(cx, FlowLibraryModel::apply_window),
             FlowAction::Create => self.submit(cx),
-            FlowAction::OpenImport => self.model.open_import(),
-            FlowAction::CloseImport => self.model.close_import(),
+            FlowAction::StartEditing => self.start_editing(cx),
+            FlowAction::Unselect => self.model.unselect(),
+            FlowAction::ShowArchived(archived) => {
+                if let Some(id) = self.model.show_archived(archived) {
+                    self.model.select(id.clone());
+                    self.open_flow(id, cx);
+                }
+            }
+            FlowAction::AllRuns => self.model.show_all_runs(),
+            FlowAction::ConnectTo(to) => self.edit(cx, |model| model.connect_to(&to)),
             FlowAction::SubmitImport => self.submit_import(cx),
             FlowAction::PickImportFile => self.pick_import(cx),
             FlowAction::Open(id) => {
@@ -1512,6 +1563,7 @@ impl AgentsView {
             }
             FlowAction::SelectStep(id) => self.model.select_step(id),
             FlowAction::AddNode(kind) => {
+                self.model.close_window(false);
                 let centre = self.canvas.viewport().to_world(canvas_centre(&self.canvas_bounds));
                 self.edit(cx, |model| model.add_node(kind, centre));
             }
@@ -1522,7 +1574,11 @@ impl AgentsView {
             FlowAction::SaveDraft => self.save_draft(cx),
             FlowAction::SaveVersion => self.save_version(cx),
             FlowAction::Validate => self.validate(cx),
-            FlowAction::Discard => self.edit(cx, FlowLibraryModel::discard),
+            FlowAction::Discard => self.edit(cx, |model| model.show_window(FlowWindow::Discard)),
+            FlowAction::ConfirmDiscard => {
+                self.model.close_window(false);
+                self.discard_draft(cx);
+            }
             FlowAction::SetAgentMenu(open) => {
                 self.model.set_agent_menu(open);
                 if open {
@@ -1547,7 +1603,7 @@ impl AgentsView {
             FlowAction::ViewVersionYaml(number) => {
                 self.edit(cx, |model| model.view_version_yaml(number))
             }
-            FlowAction::CopyVersion(number) => self.edit(cx, |model| model.copy_version(number)),
+            FlowAction::UseVersion(number) => self.edit(cx, |model| model.use_version(number)),
             FlowAction::OpenAgentRun(id) => match AgentRunId::try_from(id) {
                 Ok(run_id) => self.show_run(run_id, cx),
                 Err(error) => report_to(
@@ -1571,10 +1627,6 @@ impl AgentsView {
                 let gate = self.model.request_decision(shown);
                 self.pass_decision(gate, cx);
             }
-            FlowAction::ToggleInspector => self.model.panes_mut().toggle_inspector(),
-            FlowAction::ToggleMore => self.model.toggle_more(),
-            FlowAction::CloseMore => self.model.close_more(),
-            FlowAction::ToggleSection(section) => self.model.toggle_section(section),
             FlowAction::OpenRun => match self.model.release_version() {
                 Some(subject) => {
                     self.model.open_release(subject);
@@ -1583,10 +1635,8 @@ impl AgentsView {
                 None => self.edit(cx, FlowLibraryModel::open_run),
             },
             FlowAction::Release(action) => self.release_action(action, cx),
-            FlowAction::EditStep => self.model.set_step_form(true),
-            FlowAction::CloseStep => self.model.set_step_form(false),
+            FlowAction::HideRun => self.model.close_run(),
             FlowAction::CloseRun => self.model.discard_run(),
-            FlowAction::TogglePlan => self.model.toggle_plan(),
             FlowAction::SelectRepository(index) => self.model.select_repository(index),
             FlowAction::StartRun => self.start_run(cx),
             FlowAction::SelectTab(tab) => {
@@ -1682,29 +1732,14 @@ impl AgentsView {
             if self.runs.pending_confirmation().is_some() {
                 self.runs.cancel_confirm();
                 cx.notify();
-                return;
-            }
-            if self.model.runs().pending_decision().is_some() {
+            } else if self.model.runs().pending_decision().is_some() {
                 self.model.cancel_decision();
                 cx.notify();
-                return;
+            } else if self.model.window() == Some(FlowWindow::Discard) {
+                self.model.close_window(false);
+                cx.notify();
             }
         }
-        let Some(field) = self.model.focused().filter(|field| *field != FlowField::Search) else {
-            return;
-        };
-        let node_field = matches!(field, FlowField::NodeLabel | FlowField::NodeRole);
-        match event.keystroke.key.as_str() {
-            KEY_ENTER | KEY_TAB | KEY_ESCAPE if node_field => {
-                self.edit(cx, FlowLibraryModel::blur_step_text);
-            }
-            KEY_ESCAPE if self.model.run().is_open() => self.model.close_run(),
-            KEY_ESCAPE if self.model.creating() || self.model.importing() => {
-                self.model.dismiss_dialog();
-            }
-            _ => return,
-        }
-        cx.notify();
     }
 
     fn split(&self, id: &'static str, side: SplitSide, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -1713,11 +1748,11 @@ impl AgentsView {
             self.model.panes().dragging(side),
             side.axis(),
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                this.model.panes_mut().begin(side, side.pointer(event.position));
+                this.model.panes_mut().begin(side.pointer(event.position));
                 cx.notify();
             }),
             cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.model.panes_mut().reset(side);
+                this.model.panes_mut().reset();
                 cx.notify();
             }),
         )
@@ -1777,6 +1812,8 @@ impl Render for AgentsView {
                 view.read_only,
             );
         }
+        let path = self.model.simulated_path().into_iter().map(str::to_owned).collect();
+        self.canvas.show_path(path);
         let canvas_entity = cx.entity();
         let on_canvas: CanvasHandler = Rc::new(move |action, cx: &mut App| {
             canvas_entity.update(cx, |view, cx| view.canvas_action(action, cx))
@@ -1800,13 +1837,7 @@ impl Render for AgentsView {
             .size_full()
             .debug_selector(|| AGENTS_VIEW_SELECTOR.to_owned())
             .track_focus(&self.focus)
-            .when_some(self.model.focused(), |view, field| {
-                view.key_context(if matches!(field, FlowField::NodeLabel | FlowField::NodeRole) {
-                    TEXT_FIELD_TAB_OWNER_CONTEXT
-                } else {
-                    TEXT_FIELD_CONTEXT
-                })
-            })
+            .when(self.model.focused().is_some(), |view| view.key_context(TEXT_FIELD_CONTEXT))
             .capture_any_mouse_down(
                 cx.listener(|this, _: &MouseDownEvent, window, cx| window.focus(&this.focus, cx)),
             )
@@ -1823,10 +1854,19 @@ impl Render for AgentsView {
         self.question_focus.follow_inside(asking, window, cx);
         let window_open = self.runs.mode() == AgentsMode::Runs && self.runs.window().is_some();
         self.window_focus.follow_inside(window_open, window, cx);
-        let modal_open = self.model.release().is_open() || self.model.editing_step();
+        let modal_open = self.model.release().is_open()
+            || self.model.run().is_open()
+            || self.model.window().is_some_and(|window| window != FlowWindow::Discard);
         self.release_focus.follow_inside(modal_open, window, cx);
         let row = || div().flex().size_full();
         let pane = |row: Div| div().flex_1().min_h_0().child(row);
+        let repository = self
+            .repository
+            .as_deref()
+            .and_then(Path::file_name)
+            .map(|name| SharedString::from(escape_control(&name.to_string_lossy())));
+        let header = (self.runs.mode() == AgentsMode::Runs)
+            .then(|| agent_mode_header(&self.runs, repository.clone(), &on_run_action));
         let body = match self.runs.mode() {
             AgentsMode::Runs => {
                 let width = self.model.panes().rail().rendered_width();
@@ -1875,45 +1915,27 @@ impl Render for AgentsView {
                     .children(self.environment_confirmation(cx))
             }
             AgentsMode::Flows => {
-                let panel = flow_side_panel(&self.model, now, &on_action);
-                let panel_handle = (panel.is_some()
-                    && !self.model.panes().inspector().is_collapsed())
-                .then(|| self.split(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
-                pane(
-                    row()
-                        .child(flow_rail(
-                            &self.model,
-                            now,
-                            &flow_search,
-                            &self.flow_rail_scroll,
-                            &on_action,
-                        ))
-                        .child(split_gutter(Some(rail_handle)))
-                        .child(flow_workspace(
-                            &self.model,
-                            now,
-                            &designer,
-                            &self.flow_runs_scroll,
-                            &on_action,
-                        ))
-                        .children(
-                            panel
-                                .map(|panel| [split_gutter(panel_handle), panel.into_any_element()])
-                                .into_iter()
-                                .flatten(),
-                        ),
-                )
-                .children(flow_run_dialog(&self.model, &on_action))
-                .children(release_start_modal(&self.model, &self.release_focus.trap, &on_action))
-                .children(flow_step_dialog(&self.model, &self.release_focus.trap, &on_action))
-                .children(flow_decision_confirmation(&self.model, &on_action))
+                let page = FlowPage {
+                    model: &self.model,
+                    now_seconds: now,
+                    designer,
+                    search: &flow_search,
+                    runs_scroll: &self.flow_runs_scroll,
+                    repository,
+                    on_action: &on_action,
+                    on_page: &on_run_action,
+                };
+                pane(row().child(flow_page(&page, rail_handle)))
+                    .children(flow_window(&self.model, &self.release_focus.trap, &on_action))
+                    .children(release_start_modal(
+                        &self.model,
+                        &self.release_focus.trap,
+                        &on_action,
+                    ))
+                    .children(flow_decision_confirmation(&self.model, &on_action))
+                    .children(flow_discard_confirmation(&self.model, &on_action))
             }
         };
-        let repository = self
-            .repository
-            .as_deref()
-            .and_then(Path::file_name)
-            .map(|name| SharedString::from(escape_control(&name.to_string_lossy())));
-        layout.child(agent_mode_header(&self.runs, repository, &on_run_action)).child(body)
+        layout.children(header).child(body)
     }
 }

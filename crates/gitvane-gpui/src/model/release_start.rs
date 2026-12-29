@@ -273,6 +273,11 @@ impl ReleaseStartModel {
     }
 }
 
+pub fn release_done_lines(execution: &FlowExecution) -> Vec<String> {
+    let results = execution.release.iter().flat_map(|release| &release.results);
+    results.filter_map(|result| done_line(&result.effect)).collect()
+}
+
 fn release_stop(execution: &FlowExecution) -> Result<ReleaseStop> {
     let run = execution
         .release

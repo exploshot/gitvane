@@ -561,16 +561,7 @@ impl RepositoryView {
                     view.sync_context_review(cx);
                     view.settle_previews(cx);
                     view.start_requested_preview(cx);
-                    match view.repository_pull_requests.unloaded_request() {
-                        Some((repository, number)) => {
-                            view.load_requested_pull_request(generation, repository, number, cx)
-                        }
-                        None => {
-                            let selection =
-                                view.repository_pull_requests.take_requested_selection();
-                            view.open_requested_selection(selection, cx);
-                        }
-                    }
+                    view.settle_requested_selection(generation, cx);
                     if auto_sync
                         && view.subview == RepositorySubview::PullRequests
                         && let Some(repository) = view.repository_pull_requests.begin_auto_sync()
@@ -589,6 +580,18 @@ impl RepositoryView {
         });
     }
 
+    pub(super) fn settle_requested_selection(&mut self, generation: u64, cx: &mut Context<Self>) {
+        match self.repository_pull_requests.unloaded_request() {
+            Some((repository, number)) => {
+                self.load_requested_pull_request(generation, repository, number, cx)
+            }
+            None => {
+                let selection = self.repository_pull_requests.take_requested_selection();
+                self.open_requested_selection(selection, cx);
+            }
+        }
+    }
+
     fn load_requested_pull_request(
         &mut self,
         generation: u64,
@@ -603,7 +606,10 @@ impl RepositoryView {
                 view.repository_pull_requests.apply_requested(generation, &pull_request, now)
             });
             match applied {
-                Ok(selection) => view.open_requested_selection(selection, cx),
+                Ok(selection) => {
+                    view.settle_previews(cx);
+                    view.open_requested_selection(selection, cx)
+                }
                 Err(error)
                     if view.repository_pull_requests.admits(generation)
                         && view

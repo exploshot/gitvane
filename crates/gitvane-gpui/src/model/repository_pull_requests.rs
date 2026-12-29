@@ -1333,6 +1333,7 @@ impl RepositoryPullRequestsModel {
             return Ok(());
         }
         let held = self.selected_row().cloned();
+        let (mut targets, mut bases) = self.preview_inputs.clone();
         self.loading = false;
         self.confirming = false;
         self.page_failed = false;
@@ -1370,6 +1371,8 @@ impl RepositoryPullRequestsModel {
             && view.is_partial()
             && view.row(held.number).is_none()
         {
+            self.preview_inputs.0.extend(targets.remove_entry(&held.number));
+            self.preview_inputs.1.extend(bases.remove_entry(&held.number));
             view.rows.push(held);
         }
         self.search_pages_left = search_budget(&self.filter.parsed);
@@ -1621,16 +1624,12 @@ impl RepositoryPullRequestsModel {
         if page.page != view.page + 1 {
             return Ok(());
         }
-        let fresh: Vec<&NormalizedPullRequest> = page
-            .items
-            .iter()
-            .filter(|item| view.rows.iter().all(|row| i32::try_from(row.number) != Ok(item.number)))
-            .collect();
-        let rows =
-            self.accounts.context(repository, &self.open_pull_requests, now_seconds).rows(fresh)?;
+        let context = self.accounts.context(repository, &self.open_pull_requests, now_seconds);
+        let rows = context.rows(&page.items)?;
         let (targets, bases) = preview_inputs(&page.items)?;
         self.preview_inputs.0.extend(targets);
         self.preview_inputs.1.extend(bases);
+        view.rows.retain(|held| rows.iter().all(|row| row.number != held.number));
         view.rows.extend(rows);
         view.page = page.page;
         view.has_more = page.has_more;
@@ -1689,9 +1688,14 @@ impl RepositoryPullRequestsModel {
         ) else {
             return Ok(None);
         };
-        let context = self.accounts.context(repository, &self.open_pull_requests, now_seconds);
-        view.rows.extend(context.rows([pull_request])?);
-        self.refresh_counts();
+        if view.rows.iter().all(|row| i32::try_from(row.number) != Ok(pull_request.number)) {
+            let context = self.accounts.context(repository, &self.open_pull_requests, now_seconds);
+            view.rows.extend(context.rows([pull_request])?);
+            let (targets, bases) = preview_inputs(std::slice::from_ref(pull_request))?;
+            self.preview_inputs.0.extend(targets);
+            self.preview_inputs.1.extend(bases);
+            self.refresh_counts();
+        }
         Ok(self.take_requested_selection())
     }
 

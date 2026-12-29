@@ -30,7 +30,9 @@ pub fn pull_request_badge_trigger(
     handlers: PullRequestBadgeHandlers,
 ) -> Stateful<Div> {
     let PullRequestBadgeHandlers { on_hover, on_dismiss, on_open, focus, row_focus } = handlers;
-    let opener = std::rc::Rc::clone(&on_open);
+    let on_hover = std::rc::Rc::new(on_hover);
+    let opener = std::rc::Rc::clone(&on_hover);
+    let on_enter = std::rc::Rc::clone(&on_open);
     let badge = pull_request_badge(row)
         .id(pull_request_badge_id(&row.key))
         .cursor_pointer()
@@ -47,7 +49,8 @@ pub fn pull_request_badge_trigger(
                     on_dismiss(cx);
                     window.focus(&row_focus, cx);
                 }
-                KEY_ENTER | KEY_SPACE => opener(cx),
+                KEY_ENTER => on_enter(cx),
+                KEY_SPACE => opener(&true, window, cx),
                 _ => return,
             }
             cx.stop_propagation();

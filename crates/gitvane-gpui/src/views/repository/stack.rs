@@ -927,12 +927,14 @@ impl RepositoryView {
     pub(super) fn show_repository_pull_request(&mut self, number: u64, cx: &mut Context<Self>) {
         let model = &mut self.repository_pull_requests;
         let unlisted = !model.lists(number);
-        if unlisted {
-            model.set_state_filter(PullRequestStateFilter::All);
-        }
+        let switched = unlisted && model.set_state_filter(PullRequestStateFilter::All);
         self.select_repository_pull_request(number, cx);
         if unlisted && self.subview == RepositorySubview::PullRequests {
-            self.reload_repository_pull_requests(cx);
+            if switched {
+                self.reload_repository_pull_requests(cx);
+            } else if !self.repository_pull_requests.is_loading() {
+                self.settle_requested_selection(self.repository_pull_requests.generation(), cx);
+            }
         }
         self.show_subview(RepositorySubview::PullRequests, cx);
     }

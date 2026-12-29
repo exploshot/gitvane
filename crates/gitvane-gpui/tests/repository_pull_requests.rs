@@ -1190,6 +1190,15 @@ fn a_requested_number_outside_the_loaded_page_selects_that_pull_request() {
     let selection = model.apply_requested(generation, &found, NOW).expect("row applies");
     assert_eq!(selection.map(|(_, selected)| selected), Some(number));
     assert_eq!(model.selected_row().map(|row| row.number), Some(number));
+    let listed = model.listed_count();
+    let RepositoryPullRequests::Linked(mut next) = linked(true, false) else {
+        panic!("linked fixture");
+    };
+    next.page.page += 1;
+    next.page.items = vec![found];
+    model.apply_page(generation, &next.page, NOW).expect("page applies");
+    assert_eq!(model.listed_count(), listed);
+    assert!(model.preview_inputs().is_some_and(|(targets, _)| targets.contains_key(&number)));
 }
 
 #[test]

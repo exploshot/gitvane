@@ -7,7 +7,8 @@ use shared_types::dependency_insights::*;
 use shared_types::package_versions::{MavenRange, maven_version};
 
 const PARENT: &str = "<project><groupId>org.example</groupId><artifactId>parent</artifactId>
-<version>1.0</version><properties><log.version>2.14.1</log.version></properties>
+<version>1.0</version><properties><log.version>2.14.1</log.version>
+<loop>${loop}${loop}</loop></properties>
 <dependencyManagement><dependencies><dependency><groupId>org.example</groupId>
 <artifactId>managed</artifactId><version>3.0</version></dependency></dependencies>
 </dependencyManagement></project>";
@@ -19,7 +20,16 @@ const CHILD: &str = "<project><parent><groupId>org.example</groupId>
 <dependency><groupId>org.example</groupId><artifactId>managed</artifactId></dependency>
 <dependency><groupId>org.example</groupId><artifactId>unknown</artifactId>
 <version>${elsewhere}</version></dependency>
+<dependency><groupId>org.example</groupId><artifactId>looped</artifactId>
+<version>${loop}</version></dependency>
 </dependencies></project>";
+const STRAY: &str = "<project><parent><groupId>org.example</groupId>
+<artifactId>parent</artifactId><version>2.0</version></parent><artifactId>stray</artifactId>
+<dependencies><dependency><groupId>org.example</groupId><artifactId>stray-logger</artifactId>
+<version>1.0</version></dependency></dependencies></project>";
+const RICH: &str = "[libraries]
+rich = { module = \"org.example:rich\", version = { require = \"1.0\", prefer = \"1.5\" } }
+";
 const CATALOG: &str = "[versions]
 http = \"4.9.0\"
 [libraries]
@@ -32,6 +42,9 @@ fn pom_catalog_and_lock_files_name_versions_only_where_they_are_known() {
     let documents: BTreeMap<String, Vec<u8>> = [
         ("pom.xml", PARENT),
         ("app/pom.xml", CHILD),
+        ("stray/pom.xml", STRAY),
+        ("jvm/gradle/libs.versions.toml", RICH),
+        ("jvm/buildscript-gradle.lockfile", "org.example:plugin:1.0=classpath"),
         ("android/gradle/libs.versions.toml", CATALOG),
         ("android/app/gradle.lockfile", LOCKED),
         ("android/app/build.gradle.kts", "repositories { mavenCentral() }"),
@@ -42,28 +55,35 @@ fn pom_catalog_and_lock_files_name_versions_only_where_they_are_known() {
     .collect();
     let read =
         inventory_with_direct(documents.clone(), &[Ecosystem::Maven], "rev").expect("inventory");
-    let nodes: Vec<_> = read
+    let mut nodes: Vec<_> = read
         .inventory
         .nodes
         .iter()
         .map(|node| (node.identity.name.as_str(), node.resolved_version.as_str()))
         .collect();
+    nodes.sort_unstable();
     assert_eq!(
         nodes,
         [
             ("org.example:http", "4.9.3"),
             ("org.example:logger", "2.14.1"),
+            ("org.example:looped", UNKNOWN_DEPENDENCY_VERSION),
             ("org.example:managed", "3.0"),
+            ("org.example:plugin", "1.0"),
+            ("org.example:rich", "1.5"),
+            ("org.example:stray-logger", "1.0"),
             ("org.example:unknown", UNKNOWN_DEPENDENCY_VERSION),
         ]
     );
     assert!(!read.inventory.truncated);
+    let withheld = read.direct.iter().filter(|row| !row.identity.has_release_source());
+    assert!(withheld.map(|row| row.identity.name.as_str()).eq(["org.example:stray-logger"]));
     let skipped: Vec<_> = read.notices.iter().filter_map(DependencyNotice::skipped_file).collect();
     assert_eq!(skipped, ["tool/build.gradle"]);
     let mut private = documents;
     private.insert(
         "settings.gradle".to_owned(),
-        b"maven { url = uri(\"https://repo.example.invalid\") }".to_vec(),
+        b"maven { url = repoUrl }\nmaven { url \"https://repo1.maven.org/maven2\" }".to_vec(),
     );
     let read = inventory_with_direct(private, &[Ecosystem::Maven], "rev").expect("inventory");
     assert!(read.direct.len() >= nodes.len());
@@ -91,6 +111,7 @@ fn versions_and_ranges_follow_maven_order() {
     for (left, right) in [("1.0", "1.0.0"), ("1.0.Final", "1"), ("1-a1", "1-alpha-1")] {
         assert_eq!(maven_version(left), maven_version(right), "{left} {right}");
     }
+    assert!(maven_version("2.0.0.RC1") < maven_version("2.0.0-RC2"));
     let range = MavenRange::parse("[1.0,2.0),[3.0]").expect("range");
     let within = |raw: &str| range.matches(&maven_version(raw).expect("version"));
     assert!(within("1.0") && within("1.9.9") && within("3.0.0"));

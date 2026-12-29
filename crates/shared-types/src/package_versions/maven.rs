@@ -1,15 +1,12 @@
 use std::cmp::Ordering;
 
-use semver::{BuildMetadata, Prerelease, Version};
-
-use super::{NugetRange, PackageVersion, bracketed};
+use super::{NugetRange, PackageVersion, assembled, bracketed};
 
 const QUALIFIERS: [&str; 7] = ["alpha", "beta", "milestone", "rc", "snapshot", "", "sp"];
 const RELEASE_RANK: usize = 5;
 const UNKNOWN_RANK: usize = 7;
 const SHORT_QUALIFIERS: [(&str, &str); 3] = [("a", "alpha"), ("b", "beta"), ("m", "milestone")];
 const ALIASES: [(&str, &str); 4] = [("ga", ""), ("final", ""), ("release", ""), ("cr", "rc")];
-const SEMVER_PRE_LABEL: &str = "pre";
 const DYNAMIC_MARKER: char = '+';
 const RANGE_OPENERS: [char; 2] = ['[', '('];
 const RANGE_CLOSERS: [char; 2] = [']', ')'];
@@ -132,6 +129,9 @@ fn items(lower: &str) -> Option<Vec<Item>> {
             continue;
         }
         let digit = byte.is_ascii_digit();
+        if !digit && at == start && !current.is_empty() {
+            outer.push(std::mem::take(&mut current));
+        }
         if digit != digits && at > start {
             let done = &lower[start..at];
             current.push(if digit { word(done, true) } else { item(true, done)? });
@@ -171,23 +171,13 @@ pub fn maven_version(raw: &str) -> Option<PackageVersion> {
         return None;
     }
     let items = items(&raw.to_ascii_lowercase())?;
-    let mut numbers = [0_u64; 3];
     let leading = items.iter().map_while(|item| match item {
         Item::Number(number) => Some(*number),
         Item::Word(..) | Item::List(_) => None,
     });
-    for (slot, number) in numbers.iter_mut().zip(leading) {
-        *slot = number;
-    }
-    let [major, minor, patch] = numbers;
-    let pre = if prerelease(&items) {
-        Prerelease::new(SEMVER_PRE_LABEL).ok()?
-    } else {
-        Prerelease::EMPTY
-    };
-    let release = Version { major, minor, patch, pre, build: BuildMetadata::EMPTY };
-    let maven = Some(Box::new(MavenKey(items)));
-    Some(PackageVersion { release, revision: 0, python: None, maven })
+    let mut version = assembled(leading, prerelease(&items))?;
+    version.maven = Some(Box::new(MavenKey(items)));
+    Some(version)
 }
 
 pub fn maven_exact(raw: &str) -> Option<&str> {
@@ -230,9 +220,7 @@ impl MavenRange {
 
     pub fn matches(&self, version: &PackageVersion) -> bool {
         match self {
-            Self::Preferred(wanted) => {
-                version.major == wanted.major && version.cmp_precedence(wanted).is_ge()
-            }
+            Self::Preferred(wanted) => version.continues(wanted),
             Self::Intervals(intervals) => intervals.iter().any(|range| range.matches(version)),
         }
     }

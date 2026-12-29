@@ -1,6 +1,4 @@
-use semver::{BuildMetadata, Prerelease, Version};
-
-use super::{Bound, NugetRange, PackageVersion};
+use super::{Bound, NugetRange, PackageVersion, assembled};
 
 const PRE_LABELS: [(&str, Phase); 8] = [
     ("alpha", Phase::Alpha),
@@ -15,7 +13,6 @@ const PRE_LABELS: [(&str, Phase); 8] = [
 const POST_LABELS: [&str; 3] = ["post", "rev", "r"];
 const DEV_LABEL: [&str; 1] = ["dev"];
 const SEPARATORS: [char; 3] = ['-', '_', '.'];
-const SEMVER_PRE_LABEL: &str = "pre";
 const NO_DEV: u64 = u64::MAX;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -169,15 +166,10 @@ fn parsed(raw: &str) -> Option<Parsed> {
 }
 
 fn built(key: PythonKey) -> Option<PackageVersion> {
-    let mut numbers = [0_u64; 3];
-    for (slot, part) in numbers.iter_mut().zip(&key.public.release) {
-        *slot = *part;
-    }
-    let [major, minor, patch] = numbers;
     let prerelease = key.public.phase != Phase::Final || key.public.dev != NO_DEV;
-    let pre = if prerelease { Prerelease::new(SEMVER_PRE_LABEL).ok()? } else { Prerelease::EMPTY };
-    let release = Version { major, minor, patch, pre, build: BuildMetadata::EMPTY };
-    Some(PackageVersion { release, revision: 0, python: Some(Box::new(key)), maven: None })
+    let mut version = assembled(key.public.release.iter().copied(), prerelease)?;
+    version.python = Some(Box::new(key));
+    Some(version)
 }
 
 pub fn python_version(raw: &str) -> Option<PackageVersion> {

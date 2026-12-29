@@ -25,6 +25,10 @@ pub struct PackageVersion {
 }
 
 impl PackageVersion {
+    pub fn continues(&self, minimum: &Self) -> bool {
+        self.major == minimum.major && self.cmp_precedence(minimum).is_ge()
+    }
+
     fn public_key(&self) -> Option<&PublicKey> {
         self.python.as_deref().map(|key| &key.public)
     }
@@ -68,6 +72,18 @@ impl From<Version> for PackageVersion {
     fn from(release: Version) -> Self {
         Self { release, revision: 0, python: None, maven: None }
     }
+}
+
+const SEMVER_PRE_LABEL: &str = "pre";
+
+fn assembled(parts: impl IntoIterator<Item = u64>, prerelease: bool) -> Option<PackageVersion> {
+    let mut numbers = [0_u64; 3];
+    for (slot, part) in numbers.iter_mut().zip(parts) {
+        *slot = part;
+    }
+    let [major, minor, patch] = numbers;
+    let pre = if prerelease { Prerelease::new(SEMVER_PRE_LABEL).ok()? } else { Prerelease::EMPTY };
+    Some(Version { major, minor, patch, pre, build: BuildMetadata::EMPTY }.into())
 }
 
 fn encoded(raw: &str, minimum_parts: usize) -> Option<PackageVersion> {

@@ -5,8 +5,8 @@ use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::*;
 
 use crate::revision::{
-    ancestors, check_declaration, declared_row, directory, invalid_at, join, resolved_row, text,
-    unlocked_on_lock_failure,
+    ancestors, check_declaration, constrained, declared_row, directory, identified, invalid_at,
+    join, resolved_row, text, unlocked_on_lock_failure,
 };
 use crate::sbom::public;
 
@@ -70,21 +70,8 @@ impl<'a> Found<'a> {
             return Ok(());
         }
         let row = declared_row(
-            DependencyIdentity {
-                ecosystem,
-                name: name.to_owned(),
-                alias_of: None,
-                source,
-                version: None,
-                manifest_path: self.path.to_owned(),
-                workspace_root: directory(self.path).to_owned(),
-            },
-            DeclaredConstraint {
-                raw: raw.to_owned(),
-                span: None,
-                kind: ConstraintKind::Range,
-                section: Some(section.to_owned()),
-            },
+            identified((ecosystem, name, source), self.path),
+            constrained(raw, ConstraintKind::Range, section),
         );
         self.rows.push(match version {
             Some((version, file)) => {

@@ -12,8 +12,9 @@ use crate::inventory::{LockGraph, LockNode, add_pinned};
 use crate::npm::document::Document;
 use crate::revision::{
     DEPENDENCY_BUDGET, MAX_REVISION_DEPTH, ancestors, check_declaration, declared_row, directory,
-    invalid_at, lock_text, resolved_row, text,
+    identified, invalid_at, lock_text, resolved_row, text,
 };
+use crate::sbom::public;
 
 pub(crate) const UV_LOCK: &str = "uv.lock";
 pub(crate) const POETRY_LOCK: &str = "poetry.lock";
@@ -28,12 +29,6 @@ const INDEX_VARIABLES: [&str; 3] = ["_index", "find_links", "pypi_url"];
 const PIP_KEYS: [&str; 2] = ["index", "find-links"];
 pub(crate) const LOCKS: [&str; 2] = [UV_LOCK, POETRY_LOCK];
 const MAX_INCLUDED_FILES: usize = 64;
-const PUBLIC_INDEXES: [&str; 4] = [
-    "https://pypi.org/simple",
-    "https://pypi.org/simple/",
-    "https://pypi.python.org/simple",
-    "https://pypi.python.org/simple/",
-];
 const INDEX_OPTIONS: [(&str, &str); 4] =
     [("--index-url", "-i"), ("--extra-index-url", ""), ("--find-links", "-f"), ("--no-index", "")];
 const INCLUDE_OPTIONS: [(&str, &str, bool); 2] =
@@ -180,10 +175,6 @@ fn named(name: &str, long: &str, short: &str) -> bool {
     name == short || (name.len() > 2 && long.starts_with(name))
 }
 
-fn public_index(url: &str) -> bool {
-    PUBLIC_INDEXES.contains(&url)
-}
-
 pub(crate) fn include_target(from: &str, target: &str) -> Option<String> {
     if target.starts_with('/') {
         return None;
@@ -277,7 +268,7 @@ fn requirements(path: &str, source: &str) -> Result<PythonDocument> {
         let line = without_comment(&line);
         document.private |= options(line).into_iter().any(|(name, value)| {
             INDEX_OPTIONS.iter().any(|(long, short)| named(name, long, short))
-                && value.is_none_or(|url| !public_index(url))
+                && value.is_none_or(|url| !public(Ecosystem::PyPi, url))
         });
         if line.starts_with('-') {
             continue;
@@ -309,7 +300,7 @@ fn alternatives(value: &Value) -> &[Value] {
 }
 
 fn private_url(url: &Value) -> bool {
-    url.as_str().is_none_or(|url| !public_index(url))
+    url.as_str().is_none_or(|url| !public(Ecosystem::PyPi, url))
 }
 
 fn private_entry(entry: &Value) -> bool {
@@ -367,7 +358,7 @@ fn private_pip_config(source: &str) -> bool {
     let settings = source.lines().map(str::trim).filter(|line| !line.starts_with(['#', ';']));
     settings.filter_map(|line| line.split_once(['=', ':'])).any(|(key, value)| {
         let key = key.to_ascii_lowercase();
-        PIP_KEYS.iter().any(|marker| key.contains(marker)) && !public_index(value.trim())
+        PIP_KEYS.iter().any(|marker| key.contains(marker)) && !public(Ecosystem::PyPi, value.trim())
     })
 }
 
@@ -582,7 +573,7 @@ struct PythonLock {
 }
 
 fn public_or_private(url: Option<&str>) -> PackageSource {
-    if url.is_some_and(|url| PUBLIC_INDEXES.contains(&url)) {
+    if url.is_some_and(|url| public(Ecosystem::PyPi, url)) {
         PackageSource::Registry
     } else {
         PackageSource::PrivateRegistry
@@ -723,7 +714,6 @@ pub(crate) fn analyze(
         }
         None => None,
     };
-    let workspace_root = path.rsplit_once('/').map_or("", |(directory, _)| directory);
     let mut graph = match &lock {
         Some((_, lock)) => lock.graph(),
         None => LockGraph::new(),
@@ -737,15 +727,7 @@ pub(crate) fn analyze(
         let parsed = PythonSpecifiers::parse(&declared.raw);
         let kind = constraint_kind(&declared.raw, parsed.as_ref());
         let specifiers = parsed.filter(|_| !declared.conditional);
-        let identity = DependencyIdentity {
-            ecosystem: Ecosystem::PyPi,
-            name: declared.name.clone(),
-            alias_of: None,
-            source: declared.source,
-            version: None,
-            manifest_path: path.to_owned(),
-            workspace_root: workspace_root.to_owned(),
-        };
+        let identity = identified((Ecosystem::PyPi, &declared.name, declared.source), path);
         let constraint = DeclaredConstraint {
             raw: declared.raw.clone(),
             span: None,

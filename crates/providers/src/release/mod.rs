@@ -240,9 +240,9 @@ impl ReleaseConstraint {
                 Ok(specifiers.as_ref().is_some_and(|specifiers| specifiers.matches(version)))
             }
             Self::Maven(range) => Ok(range.as_ref().is_some_and(|range| range.matches(version))),
-            Self::Go(minimum) => Ok(minimum.as_ref().is_some_and(|minimum| {
-                version.major == minimum.major && version.cmp_precedence(minimum).is_ge()
-            })),
+            Self::Go(minimum) => {
+                Ok(minimum.as_ref().is_some_and(|minimum| version.continues(minimum)))
+            }
             Self::Npm(range) => {
                 let version = node_semver::Version::parse(version.to_string())
                     .map_err(|_| payload::invalid(Ecosystem::Npm, INVALID_NPM_VERSION))?;

@@ -4,7 +4,9 @@ use shared_errors::{Error, Result};
 use shared_types::dependency_insights::*;
 
 use crate::python::include_target;
-use crate::revision::{check_declaration, declared_row, directory, invalid_at, resolved_row, text};
+use crate::revision::{
+    check_declaration, constrained, declared_row, identified, invalid_at, resolved_row, text,
+};
 
 const PRIVATE_SUFFIXES: [&str; 11] = [
     "arpa",
@@ -249,24 +251,10 @@ impl<'a> GoFiles<'a> {
                         (&requirement.name, &requirement.version, source)
                     }
                 };
-                let identity = DependencyIdentity {
-                    ecosystem: Ecosystem::Go,
-                    name: name.clone(),
-                    alias_of: None,
-                    source,
-                    version: None,
-                    manifest_path: path.to_owned(),
-                    workspace_root: directory(path).to_owned(),
-                };
                 let section = if requirement.indirect { INDIRECT } else { REQUIRE };
                 let row = declared_row(
-                    identity,
-                    DeclaredConstraint {
-                        raw: version.clone(),
-                        span: None,
-                        kind: ConstraintKind::Range,
-                        section: Some(section.to_owned()),
-                    },
+                    identified((Ecosystem::Go, name, source), path),
+                    constrained(version, ConstraintKind::Range, section),
                 );
                 if source == PackageSource::Path {
                     return row;

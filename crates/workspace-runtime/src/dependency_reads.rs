@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -42,8 +42,12 @@ const USAGE_LINE_INVALID: &str = "usage line number does not fit";
 const LIMIT_INVALID: &str = "dependency read limit does not fit in u64";
 const BUMP_PLAN_DIVERGES: &str = "the plan differs from the one derived from the current manifest";
 const LOCKFILE_NAME_COUNT: usize = 8;
-const UNCOMPARED_SOURCES: [PackageSource; 3] =
-    [PackageSource::Registry, PackageSource::PrivateRegistry, PackageSource::Path];
+const UNCOMPARED_SOURCES: [PackageSource; 4] = [
+    PackageSource::Registry,
+    PackageSource::PrivateRegistry,
+    PackageSource::Path,
+    PackageSource::Unsupported,
+];
 pub const UNREADABLE_DEPENDENCY_DOCUMENT: [u8; 1] = [0xff];
 const CLOCK_BEFORE_EPOCH: &str = "system clock is before the unix epoch";
 const ORIGIN_TIMESTAMP_INVALID: &str = "dependency origin commit time is negative";
@@ -767,7 +771,7 @@ pub fn list_documents(
     reader: &RevisionBlobReader<'_>,
     ecosystems: &[Ecosystem],
 ) -> Result<(RevisionTreeListing, Option<DependencyReadLimit>)> {
-    let found: Vec<Cell<usize>> = ecosystems.iter().map(|_| Cell::new(0)).collect();
+    let found: Vec<cell::Cell<usize>> = ecosystems.iter().map(|_| cell::Cell::new(0)).collect();
     let wanted = |name: &str| {
         let mut kept = false;
         for (&ecosystem, count) in ecosystems.iter().zip(&found) {

@@ -10,16 +10,13 @@ use crate::cargo::{MAX_CARGO_DOCUMENT_BYTES, MAX_CARGO_TOML_DEPTH, MAX_CARGO_TOM
 use crate::inventory::{LockGraph, LockNode};
 use crate::npm::document::Document;
 use crate::revision::{
-    DEPENDENCY_BUDGET, check_declaration, declared_row, invalid_at, lock_text, resolved_row, text,
+    DEPENDENCY_BUDGET, check_declaration, constrained, declared_row, identified, invalid_at,
+    lock_text, resolved_row, text,
 };
+use crate::sbom::public;
 
 pub(crate) const NUGET_LOCK: &str = "packages.lock.json";
 pub(crate) const NUGET_CONFIGS: [&str; 3] = ["NuGet.config", "NuGet.Config", "nuget.config"];
-const PUBLIC_SOURCES: [&str; 3] = [
-    "https://api.nuget.org/v3/index.json",
-    "https://www.nuget.org/api/v2",
-    "https://www.nuget.org/api/v2/",
-];
 const PACKAGE_REFERENCE: &str = "PackageReference";
 const PACKAGE_VERSION: &str = "PackageVersion";
 const PACKAGE_SOURCES: &str = "packageSources";
@@ -73,20 +70,12 @@ impl Declared {
     }
 
     fn constraint(&self, range: Option<&NugetRange>) -> DeclaredConstraint {
-        let section = Some(PACKAGE_REFERENCE.to_owned());
         match &self.version {
             Some(Written { raw, span }) => DeclaredConstraint {
-                kind: constraint_kind(raw, range),
-                raw: raw.clone(),
                 span: *span,
-                section,
+                ..constrained(raw, constraint_kind(raw, range), PACKAGE_REFERENCE)
             },
-            None => DeclaredConstraint {
-                kind: ConstraintKind::Unparsed,
-                raw: String::new(),
-                span: None,
-                section,
-            },
+            None => constrained("", ConstraintKind::Unparsed, PACKAGE_REFERENCE),
         }
     }
 }
@@ -285,20 +274,12 @@ pub(crate) fn analyze(
 ) -> Result<(Vec<DependencyInsight>, Option<NugetLock>)> {
     let path = project.0;
     let lock = lockfile.map(|(path, bytes)| NugetLock::parse(path, bytes)).transpose()?;
-    let workspace_root = path.rsplit_once('/').map_or("", |(directory, _)| directory);
     let mut rows = Vec::new();
     for declared in declarations(project, central)? {
         let range = declared.raw().and_then(NugetRange::parse);
         let public = valid_package_id(&declared.name);
-        let identity = DependencyIdentity {
-            ecosystem: Ecosystem::NuGet,
-            name: declared.name.clone(),
-            alias_of: None,
-            source: if public { PackageSource::Registry } else { PackageSource::Unsupported },
-            version: None,
-            manifest_path: path.to_owned(),
-            workspace_root: workspace_root.to_owned(),
-        };
+        let source = if public { PackageSource::Registry } else { PackageSource::Unsupported };
+        let identity = identified((Ecosystem::NuGet, &declared.name, source), path);
         let base = declared_row(identity, declared.constraint(range.as_ref()));
         if !public {
             rows.push(base);
@@ -336,6 +317,6 @@ pub(crate) fn names_private_source(path: &str, bytes: &[u8]) -> Result<bool> {
         .flat_map(|sources| sources.children())
         .filter(|entry| entry.tag_name().name() == SOURCE_ENTRY)
         .any(|entry| {
-            !entry.attribute("value").is_some_and(|value| PUBLIC_SOURCES.contains(&value))
+            !entry.attribute("value").is_some_and(|value| public(Ecosystem::NuGet, value))
         }))
 }

@@ -10,8 +10,8 @@ use shared_types::dependency_insights::{
     is_sbom_file, notice_blocks,
 };
 use shared_types::{
-    AdvisoryProvenance, DeclaredConstraint, DependencyIdentity, DependencyInsight,
-    DependencyInsightStatus, DependencyNotice, Ecosystem, MAX_DEPENDENCY_INSIGHTS,
+    AdvisoryProvenance, ConstraintKind, DeclaredConstraint, DependencyIdentity, DependencyInsight,
+    DependencyInsightStatus, DependencyNotice, Ecosystem, MAX_DEPENDENCY_INSIGHTS, PackageSource,
     ReleaseAvailability, ResolutionState,
 };
 
@@ -158,6 +158,25 @@ pub(crate) fn resolved_row(
         lockfile_path: lockfile.to_owned(),
     });
     row
+}
+
+pub(crate) fn identified(
+    (ecosystem, name, source): (Ecosystem, &str, PackageSource),
+    manifest_path: &str,
+) -> DependencyIdentity {
+    DependencyIdentity {
+        ecosystem,
+        name: name.to_owned(),
+        alias_of: None,
+        source,
+        version: None,
+        manifest_path: manifest_path.to_owned(),
+        workspace_root: directory(manifest_path).to_owned(),
+    }
+}
+
+pub(crate) fn constrained(raw: &str, kind: ConstraintKind, section: &str) -> DeclaredConstraint {
+    DeclaredConstraint { raw: raw.to_owned(), span: None, kind, section: Some(section.to_owned()) }
 }
 
 pub(crate) fn declared_row(

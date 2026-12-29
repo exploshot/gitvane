@@ -4,7 +4,7 @@ use serde_json::Value;
 use shared_types::dependency_insights::*;
 
 use crate::cpp::Requirement;
-use crate::revision::{check_declaration, declared_row, directory, resolved_row};
+use crate::revision::{check_declaration, constrained, declared_row, identified, resolved_row};
 
 pub const MAX_SBOM_DOCUMENTS: usize = 32;
 pub const MAX_SBOM_BYTES: usize = 4 * 1024 * 1024;
@@ -13,21 +13,24 @@ const PURL_SCHEME: &str = "pkg:";
 const SECTION: &str = "sbom";
 const REPOSITORY_QUALIFIER: &str = "repository_url";
 const PORT_QUALIFIER: &str = "port_version";
-const PUBLIC_REPOSITORIES: [(Ecosystem, &str); 18] = [
+const PUBLIC_REPOSITORIES: [(Ecosystem, &str); 21] = [
     (Ecosystem::Npm, "registry.npmjs.org"),
     (Ecosystem::CratesIo, "crates.io"),
     (Ecosystem::CratesIo, "index.crates.io"),
     (Ecosystem::CratesIo, "github.com/rust-lang/crates.io-index"),
     (Ecosystem::NuGet, "api.nuget.org/v3/index.json"),
     (Ecosystem::NuGet, "www.nuget.org"),
+    (Ecosystem::NuGet, "www.nuget.org/api/v2"),
     (Ecosystem::PyPi, "pypi.org"),
     (Ecosystem::PyPi, "pypi.org/simple"),
+    (Ecosystem::PyPi, "pypi.python.org/simple"),
     (Ecosystem::Go, "proxy.golang.org"),
     (Ecosystem::Maven, "repo.maven.apache.org/maven2"),
     (Ecosystem::Maven, "repo1.maven.org/maven2"),
     (Ecosystem::Maven, "repo.maven.org/maven2"),
     (Ecosystem::Maven, "central.maven.org/maven2"),
     (Ecosystem::Maven, "maven.google.com"),
+    (Ecosystem::Maven, "plugins.gradle.org/m2"),
     (Ecosystem::Maven, "dl.google.com/android/maven2"),
     (Ecosystem::Maven, "dl.google.com/dl/android/maven2"),
     (Ecosystem::Conan, "center.conan.io"),
@@ -67,7 +70,7 @@ fn decoded(raw: &str) -> Option<String> {
 }
 
 pub(crate) fn public(ecosystem: Ecosystem, url: &str) -> bool {
-    url.split("://").last().is_some_and(|bare| {
+    url.splitn(2, "://").last().is_some_and(|bare| {
         let bare = bare.trim_end_matches('/').trim_end_matches(".git");
         PUBLIC_REPOSITORIES.contains(&(ecosystem, bare))
     })
@@ -162,20 +165,10 @@ fn row(path: &str, found: Purl) -> Option<DependencyInsight> {
     });
     let row = declared_row(
         DependencyIdentity {
-            ecosystem,
-            name,
-            alias_of: None,
-            source,
             version: version.clone(),
-            manifest_path: path.to_owned(),
-            workspace_root: directory(path).to_owned(),
+            ..identified((ecosystem, &name, source), path)
         },
-        DeclaredConstraint {
-            raw,
-            span: None,
-            kind: ConstraintKind::Exact,
-            section: Some(SECTION.to_owned()),
-        },
+        constrained(&raw, ConstraintKind::Exact, SECTION),
     );
     Some(match version {
         Some(version) => resolved_row(row, &version, path),

@@ -1,8 +1,12 @@
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-use git_engine::{RevisionBlobReader, RevisionBlobSource, RevisionTreeListingTruncation};
+use git_engine::{
+    ReviewDiffFileEvidence, RevisionBlobReader, RevisionBlobSource, RevisionTreeListingTruncation,
+};
 use serde::{Deserialize, Serialize};
 use serde_saphyr::budget::{Budget, EnforcingPolicy, check_yaml_budget};
+use shared_errors::Error;
 use shared_types::preview::{
     MAX_PREVIEW_CONFIG_BYTES, PREVIEW_SCHEMA_VERSION, PREVIEW_TOOLCHAIN_REGISTRIES,
     PreviewCapabilities, PreviewCommand, PreviewConfigurationDraft, PreviewConfigurationEdit,
@@ -25,6 +29,7 @@ const DJANGO_PORT: u16 = 8000;
 const FLASK_PORT: u16 = 5000;
 const NODE_TOOLCHAIN: &str = "node";
 const PYTHON_TOOLCHAIN: &str = "python";
+const PROJECT_MANIFESTS: [&str; 3] = ["package.json", "manage.py", "pyproject.toml"];
 const MARKERS: [&str; 14] = [
     "package.json",
     "package-lock.json",
@@ -485,10 +490,64 @@ fn detect_project(
     Ok(Some(proposal))
 }
 
+fn changed_paths(
+    repository_path: &str,
+    [base, head]: [&str; 2],
+) -> shared_errors::Result<BTreeSet<Vec<u8>>> {
+    let fork = match git_engine::resolve_merge_base(repository_path, base, head) {
+        Ok(fork) => fork,
+        Err(error) => return unranked_if_not_here(error),
+    };
+    let files =
+        match ReviewDiffFileEvidence::tree_to_tree_changed_paths(repository_path, &fork, head) {
+            Ok(files) => files,
+            Err(error) => return unranked_if_not_here(error),
+        };
+    Ok(files.into_iter().flat_map(|file| [file.old_path, file.new_path]).flatten().collect())
+}
+
+fn unranked_if_not_here(error: Error) -> shared_errors::Result<BTreeSet<Vec<u8>>> {
+    match error {
+        Error::RevisionNotFound { .. }
+        | Error::HistoryNotHere
+        | Error::PartialCloneObjectMissing { .. }
+        | Error::Git { .. } => Ok(BTreeSet::new()),
+        error => Err(error),
+    }
+}
+
+fn changed_counts<'roots>(
+    roots: &'roots BTreeMap<String, BTreeSet<String>>,
+    changed: &BTreeSet<Vec<u8>>,
+) -> BTreeMap<&'roots str, usize> {
+    let projects = roots
+        .iter()
+        .filter(|(_, names)| PROJECT_MANIFESTS.iter().any(|manifest| names.contains(*manifest)))
+        .map(|(root, _)| root.as_str())
+        .collect::<Vec<_>>();
+    let contains = |root: &str, path: &[u8]| {
+        root == "." || path.strip_prefix(root.as_bytes()).is_some_and(|rest| rest.starts_with(b"/"))
+    };
+    let depth = |root: &str| if root == "." { 0 } else { root.len() };
+    let mut counts = BTreeMap::new();
+    for path in changed {
+        let nearest = projects
+            .iter()
+            .copied()
+            .filter(|root| contains(root, path))
+            .max_by_key(|root| depth(root));
+        if let Some(root) = nearest {
+            *counts.entry(root).or_insert(0) += 1;
+        }
+    }
+    counts
+}
+
 fn detect(
     reader: &RevisionBlobReader<'_>,
     managed_image: &dyn Fn(&str) -> Option<String>,
     context: &ResolutionContext,
+    changed: &BTreeSet<Vec<u8>>,
 ) -> Result<PreviewConfigurationDraft, PreviewRejection> {
     let names = MARKERS.into_iter().map(str::to_owned).collect::<BTreeSet<_>>();
     let listing = reader
@@ -506,10 +565,15 @@ fn detect(
         roots.entry(root).or_default().insert(name);
     }
     let mut refusal = PreviewRejection::NoProjectDetected;
-    for (root, names) in roots {
-        let detected = validate_preview_path(&root)
-            .and_then(|()| detect_project(reader, &root, &names, managed_image));
-        if let Err(rejection) = &detected {
+    let counts = changed_counts(&roots, changed);
+    let mut candidates: Vec<_> = roots.iter().collect();
+    candidates.sort_by_cached_key(|(root, _)| Reverse(counts.get(root.as_str()).copied()));
+    for (root, names) in candidates {
+        let detected = validate_preview_path(root)
+            .and_then(|()| detect_project(reader, root, names, managed_image));
+        if let Err(rejection) = &detected
+            && refusal == PreviewRejection::NoProjectDetected
+        {
             refusal = *rejection;
         }
         if let Ok(Some(proposal)) = detected {
@@ -569,6 +633,7 @@ pub fn preview_configuration(
     context: &ResolutionContext,
     managed_image: &dyn Fn(&str) -> Option<String>,
     detection_only: bool,
+    compared: Option<[&str; 2]>,
 ) -> PreviewConfigurationOutcome {
     let source = match RevisionBlobSource::open(repository_path) {
         Ok(source) => source,
@@ -606,7 +671,12 @@ pub fn preview_configuration(
                 return file_draft(&reader, &text, managed_image, context);
             }
         }
-        detect(&reader, managed_image, context)
+        let changed = match compared {
+            Some(revisions) => changed_paths(repository_path, revisions)
+                .map_err(|_| PreviewRejection::InvalidConfiguration)?,
+            None => BTreeSet::new(),
+        };
+        detect(&reader, managed_image, context, &changed)
     })();
     configuration_outcome(parsed)
 }

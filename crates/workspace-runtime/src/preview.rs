@@ -18,12 +18,12 @@ pub use shared_types::preview::PreviewGuestLimits;
 use shared_types::preview::{
     GuestLiveness, PREVIEW_DEFAULT_MEMORY_BYTES, PreviewAdapterSnapshot, PreviewApproval,
     PreviewComparisonIdentities, PreviewComparisonIdentityOutcome, PreviewConfigurationDraft,
-    PreviewConfigurationEdit, PreviewConfigurationOutcome, PreviewExportOutcome, PreviewFailure,
-    PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization, PreviewPhase,
-    PreviewProposal, PreviewProposalLayer, PreviewRejection, PreviewSession, PreviewSessionOutcome,
-    PreviewSettings, PreviewSettingsOutcome, PreviewStartAuthorization, PreviewStartOutcome,
-    PreviewStopReason, PreviewUnavailable, StartPreviewRequest, preview_revision_is_current,
-    resolve_preview_proposal,
+    PreviewConfigurationEdit, PreviewConfigurationOutcome, PreviewConfigurationSource,
+    PreviewExportOutcome, PreviewFailure, PreviewIdentity, PreviewIdentityOutcome,
+    PreviewLocalAuthorization, PreviewPhase, PreviewProposal, PreviewProposalLayer,
+    PreviewRejection, PreviewSession, PreviewSessionOutcome, PreviewSettings,
+    PreviewSettingsOutcome, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
+    PreviewUnavailable, StartPreviewRequest, preview_revision_is_current, resolve_preview_proposal,
 };
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
 use store::{LocalDirectoryPath, RecordId, SqlStore, StoredPreviewPlace};
@@ -905,6 +905,17 @@ impl PreviewService {
         context: &ResolutionContext,
         detection_only: bool,
     ) -> Result<PreviewConfigurationOutcome> {
+        self.ranked_source(repository_path, identity, context, detection_only, true).await
+    }
+
+    async fn ranked_source(
+        &self,
+        repository_path: &str,
+        identity: &PreviewIdentity,
+        context: &ResolutionContext,
+        detection_only: bool,
+        by_pull_request: bool,
+    ) -> Result<PreviewConfigurationOutcome> {
         identity.validate().map_err(|_| invalid())?;
         let images = match self.managed_images().await? {
             Ok(images) => images,
@@ -913,6 +924,11 @@ impl PreviewService {
         let path = repository_path.to_owned();
         let revision = identity.revision.clone();
         let context = context.clone();
+        let pull_request_id = RecordId::parse(&identity.pull_request_id)?;
+        let pull_request = self.store.find_pull_request(pull_request_id).await?;
+        let compared = pull_request
+            .filter(|_| by_pull_request)
+            .and_then(|found| Some((found.base_oid?, found.head_oid)));
         self.scheduled_repository(repository_path, move || {
             Ok(crate::preview_configuration::preview_configuration(
                 &path,
@@ -920,6 +936,7 @@ impl PreviewService {
                 &context,
                 &|toolchain| images.get(toolchain).cloned(),
                 detection_only,
+                compared.as_ref().map(|(base, head)| [base.as_str(), head.as_str()]),
             ))
         })
         .await
@@ -1209,10 +1226,32 @@ impl PreviewService {
         let mut foreign_commands = false;
         if readable {
             let own = self.read_configuration(repository_path, &identity, false).await;
-            match &settings {
-                Some(held) => {
-                    foreign_commands = own.is_ok_and(|own| !from_revision(&own, &held.proposal))
-                }
+            match settings.clone() {
+                Some(held) => match own {
+                    Ok(PreviewConfigurationOutcome::Draft(draft))
+                        if draft.source == PreviewConfigurationSource::Detected
+                            && !same_commands(&held.proposal, &draft.proposal) =>
+                    {
+                        let context = &draft.context;
+                        match self
+                            .ranked_source(repository_path, &identity, context, true, false)
+                            .await?
+                        {
+                            PreviewConfigurationOutcome::Draft(earlier)
+                                if earlier.proposal == held.proposal =>
+                            {
+                                let prior = Some(held.proposal_sha256);
+                                let (layers, context) = (draft.layers, draft.context);
+                                self.save_proposals(identity.clone(), layers, context, prior)?;
+                                settings = self.settings(identity.clone())?;
+                            }
+                            earlier => foreign_commands = !from_revision(&earlier, &held.proposal),
+                        }
+                    }
+                    own => {
+                        foreign_commands = own.is_ok_and(|own| !from_revision(&own, &held.proposal))
+                    }
+                },
                 None => match own? {
                     PreviewConfigurationOutcome::Draft(draft) => {
                         let draft = *draft;

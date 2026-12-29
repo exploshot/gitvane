@@ -27,6 +27,7 @@ fn source(path: &Path, revision: &str) -> PreviewConfigurationOutcome {
         &ResolutionContext::default(),
         &|_| Some(IMAGE.to_owned()),
         false,
+        None,
     )
 }
 
@@ -80,6 +81,38 @@ fn detects_each_supported_project_family_at_the_exact_revision() {
         detected += 1;
     }
     assert_eq!(checked, detected * 2);
+}
+
+#[test]
+fn detection_prefers_the_project_a_pull_request_changes() {
+    let (directory, repository) = fixture();
+    let manifest = "{\"scripts\":{\"dev\":\"vite\"}}";
+    let projects = [
+        ("a/package.json", manifest),
+        ("web/package.json", manifest),
+        ("web/docs/site/package.json", manifest),
+    ];
+    let base = commit(&repository, &projects);
+    let head = commit(
+        &repository,
+        &[("web/src/a.js", "ok"), ("web/src/b.js", "ok"), ("web/docs/site/README.md", "ok")],
+    );
+    let detected = |compared| {
+        let outcome = preview_configuration(
+            directory.path().to_str().unwrap(),
+            &head,
+            &ResolutionContext::default(),
+            &|_| Some(IMAGE.to_owned()),
+            true,
+            compared,
+        );
+        let PreviewConfigurationOutcome::Draft(draft) = outcome else {
+            panic!("expected a detected draft");
+        };
+        draft.proposal.project_root
+    };
+    assert_eq!(detected(Some([base.as_str(), head.as_str()])), "web");
+    assert_eq!(detected(None), "a");
 }
 
 #[test]

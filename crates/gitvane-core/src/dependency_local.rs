@@ -50,10 +50,11 @@ pub const LIST_ROW_LIMIT: usize = 256;
 const LIST_FINDINGS_PER_ROW: usize = 16;
 const RELEASE_INCIDENT_SCOPE: &str = "registry";
 const NO_STABLE_RELEASE: &str = "some dependencies have no stable release";
-pub const DEPENDENCY_SOURCE_FILES: [&str; 11] = [
+pub const DEPENDENCY_SOURCE_FILES: [&str; 12] = [
     PYTHON_PROJECT_FILE,
     "uv.lock",
     "poetry.lock",
+    "uv.toml",
     "packages.lock.json",
     NUGET_CENTRAL_FILE,
     "package.json",
@@ -137,7 +138,10 @@ fn selector_of(row: &DependencyInsight) -> DependencyInsightSelector {
 
 fn is_outdated(row: &DependencyInsight) -> Result<bool> {
     match &row.resolved {
-        Some(resolved) => Ok(release_update(&row.releases, &resolved.version)?.is_some()),
+        Some(resolved) => {
+            let ecosystem = row.identity.ecosystem;
+            Ok(release_update(ecosystem, &row.releases, &resolved.version)?.is_some())
+        }
         None => Ok(false),
     }
 }
@@ -208,7 +212,7 @@ struct IdentitySelector<'a> {
 
 impl IdentitySelector<'_> {
     fn selects(&self, identity: &DependencyIdentity, resolved: Option<&str>) -> bool {
-        identity.name == self.name
+        identity.ecosystem.same_package(&identity.name, self.name)
             && self.manifest.is_none_or(|path| path == identity.manifest_path)
             && (self.version.is_none() || self.version == resolved)
     }
@@ -415,6 +419,7 @@ fn working_documents(
                 reason: WorkingFileUnavailable::Missing | WorkingFileUnavailable::NotRegularFile,
                 ..
             } => {}
+            WorkingFileRead::Unavailable { .. } if !searched(&path) => {}
             WorkingFileRead::Unavailable { reason: WorkingFileUnavailable::TooLarge, .. } => {
                 return Err(revision::invalid(DOCUMENT_LIMIT));
             }
@@ -514,13 +519,21 @@ pub fn require_complete(incomplete: Option<DependencyReadLimit>) -> Result<()> {
     match incomplete {
         Some(DependencyReadLimit::TreeListing) => Err(revision::invalid(INCOMPLETE_TREE)),
         Some(DependencyReadLimit::Documents) => Err(revision::invalid(DOCUMENT_LIMIT)),
-        Some(DependencyReadLimit::PackageListing) | None => Ok(()),
+        Some(DependencyReadLimit::IncludedFiles | DependencyReadLimit::PackageListing) | None => {
+            Ok(())
+        }
     }
 }
 
 pub fn require_listed(incomplete: Option<DependencyReadLimit>, wanted: Ecosystem) -> Result<()> {
-    let own_listing = matches!(wanted, Ecosystem::NuGet | Ecosystem::PyPi);
-    if incomplete == Some(DependencyReadLimit::PackageListing) && own_listing {
+    let cut = match incomplete {
+        Some(DependencyReadLimit::PackageListing) => {
+            matches!(wanted, Ecosystem::NuGet | Ecosystem::PyPi)
+        }
+        Some(DependencyReadLimit::IncludedFiles) => wanted == Ecosystem::PyPi,
+        Some(DependencyReadLimit::Documents | DependencyReadLimit::TreeListing) | None => false,
+    };
+    if cut {
         return Err(revision::invalid(INCOMPLETE_TREE));
     }
     Ok(())
@@ -1287,14 +1300,18 @@ impl FetchedReleases {
     }
 }
 
-fn release_update(releases: &ReleaseAvailability, resolved: &str) -> Result<Option<UpdateKind>> {
+fn release_update(
+    ecosystem: Ecosystem,
+    releases: &ReleaseAvailability,
+    resolved: &str,
+) -> Result<Option<UpdateKind>> {
     let Some(latest) =
         releases.latest_stable_overall.as_deref().filter(|_| releases.state == ReleaseState::Known)
     else {
         return Ok(None);
     };
-    let latest = parse_version(latest)?;
-    let resolved = parse_version(resolved)?;
+    let latest = parse_version(ecosystem, latest)?;
+    let resolved = parse_version(ecosystem, resolved)?;
     Ok((latest > resolved).then(|| update_kind(&resolved, &latest)))
 }
 
@@ -1454,7 +1471,7 @@ where
                 continue;
             }
         };
-        let update = match release_update(&availability, &resolved.version) {
+        let update = match release_update(ecosystem, &availability, &resolved.version) {
             Ok(update) => update,
             Err(error) => {
                 fetch.record_failure(ecosystem, &error);

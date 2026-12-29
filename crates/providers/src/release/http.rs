@@ -18,9 +18,7 @@ const NPM_REGISTRY_ORIGIN: &str = "https://registry.npmjs.org";
 const CRATES_INDEX_ORIGIN: &str = "https://index.crates.io";
 const NUGET_ORIGIN: &str = "https://api.nuget.org";
 const NUGET_REGISTRATION: &str = "/v3/registration5-gz-semver2";
-const NUGET_ACCEPT: &str = "application/json";
 const PYPI_ORIGIN: &str = "https://pypi.org";
-const PYPI_ACCEPT: &str = "application/json";
 const GZIP_ENCODING: &str = "gzip";
 const MAX_REGISTRATION_PAGES: usize = 64;
 pub const RELEASE_USER_AGENT: &str =
@@ -34,7 +32,7 @@ const MAX_RETRY_DELAY_SECONDS: u64 = 86_400;
 const FALLBACK_RETRY_DELAY_SECONDS: u64 = 60;
 const CRATES_INDEX_ACCEPT: &str = "text/plain";
 const NPM_ACCEPT: &str = "application/vnd.npm.install-v1+json";
-const NPM_FULL_ACCEPT: &str = "application/json";
+const JSON_ACCEPT: &str = "application/json";
 static NEXT_CRATES_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
 static NEXT_NPM_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
 static NEXT_NUGET_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
@@ -111,10 +109,9 @@ impl<H: ReleaseHttp> RegistryReleaseTransport<H> {
             ACCEPT,
             HeaderValue::from_static(match ecosystem {
                 Ecosystem::CratesIo => CRATES_INDEX_ACCEPT,
-                Ecosystem::Npm if request.include_release_times => NPM_FULL_ACCEPT,
+                Ecosystem::Npm if request.include_release_times => JSON_ACCEPT,
                 Ecosystem::Npm => NPM_ACCEPT,
-                Ecosystem::NuGet => NUGET_ACCEPT,
-                Ecosystem::PyPi => PYPI_ACCEPT,
+                Ecosystem::NuGet | Ecosystem::PyPi => JSON_ACCEPT,
             }),
         );
         let bytes = self.document(ecosystem, url, headers.clone()).await?;

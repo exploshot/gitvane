@@ -51,10 +51,6 @@ impl PublicKey {
         }
         Self { epoch, release, phase: Phase::Final, phase_number: 0, post: None, dev: NO_DEV }
     }
-
-    pub(super) fn numbered(numbers: [u64; 4]) -> Self {
-        Self::new(0, &numbers)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]

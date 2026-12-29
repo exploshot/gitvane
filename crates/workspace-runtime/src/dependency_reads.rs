@@ -780,8 +780,12 @@ pub fn list_documents(
         }
     }
     if ecosystems.contains(&Ecosystem::PyPi) {
-        let included = included_documents(&merged.paths, |path| reader.read_blob_bytes(path))?;
+        let (included, complete) =
+            included_documents(&merged.paths, |path| reader.read_blob_bytes(path))?;
         merged.paths.extend(included);
+        if !complete {
+            cut = cut.or(Some(DependencyReadLimit::IncludedFiles));
+        }
     }
     Ok((merged, cut))
 }

@@ -9,7 +9,9 @@ use shared_types::package_versions::{NugetRange, nuget_version};
 use crate::cargo::{MAX_CARGO_DOCUMENT_BYTES, MAX_CARGO_TOML_DEPTH, MAX_CARGO_TOML_NODES};
 use crate::inventory::{LockGraph, LockNode};
 use crate::npm::document::Document;
-use crate::revision::{declared_row, invalid_at, lock_text, text};
+use crate::revision::{
+    DEPENDENCY_BUDGET, check_declaration, declared_row, invalid_at, lock_text, resolved_row, text,
+};
 
 pub(crate) const NUGET_LOCK: &str = "packages.lock.json";
 pub(crate) const NUGET_CONFIGS: [&str; 3] = ["NuGet.config", "NuGet.Config", "nuget.config"];
@@ -33,7 +35,6 @@ const MAX_PACKAGE_ID_BYTES: usize = 100;
 const XML_LIMIT: &str = "XML document exceeds the byte, depth or node limit";
 const INVALID_NAME: &str = "invalid NuGet package name";
 const INVALID_LOCKED_VERSION: &str = "invalid locked NuGet version";
-const DEPENDENCY_BUDGET: &str = "dependency count exceeds budget";
 
 fn document<'a>(path: &str, bytes: &'a [u8]) -> Result<roxmltree::Document<'a>> {
     if bytes.len() > MAX_CARGO_DOCUMENT_BYTES {
@@ -113,25 +114,15 @@ fn items(path: &str, bytes: &[u8], tag: &str) -> Result<Vec<Declared>> {
     let mut found = Vec::new();
     for node in parsed.descendants().filter(|node| node.tag_name().name() == tag) {
         let Some(name) = node.attribute(INCLUDE).map(str::trim) else { continue };
-        crate::input::check_name_length(name)?;
-        if name.is_empty() || name.chars().any(char::is_control) {
-            return Err(invalid_at(path, INVALID_NAME));
-        }
         let written =
             written_version(node, VERSION_OVERRIDE).or_else(|| written_version(node, VERSION));
-        if written.is_some_and(|(raw, _)| {
-            raw.len() > MAX_DEPENDENCY_VERSION_BYTES || raw.chars().any(char::is_control)
-        }) {
-            return Err(invalid_at(path, INVALID_NAME));
-        }
+        let raw = written.map(|(raw, _)| raw);
+        check_declaration(path, (name, raw), found.len(), INVALID_NAME)?;
         let version = written.map(|(raw, span)| Written { raw: raw.to_owned(), span });
         let conditional = node
             .ancestors()
             .chain(node.children())
             .any(|near| near.has_attribute(CONDITION) || near.tag_name().name() == OTHERWISE);
-        if found.len() >= MAX_DEPENDENCY_INSIGHTS {
-            return Err(invalid_at(path, DEPENDENCY_BUDGET));
-        }
         found.push(Declared { name: name.to_owned(), version, conditional });
     }
     Ok(found)
@@ -329,13 +320,7 @@ pub(crate) fn analyze(
         for version in versions {
             let mut row = base.clone();
             row.identity.name = spelling.to_owned();
-            row.resolution_state = ResolutionState::Resolved;
-            row.resolved = Some(ResolvedVersion {
-                version: version.to_owned(),
-                span: None,
-                lockfile_path: lock.path.clone(),
-            });
-            rows.push(row);
+            rows.push(resolved_row(row, version, &lock.path));
         }
         if rows.len() > MAX_DEPENDENCY_INSIGHTS {
             return Err(invalid_at(path, DEPENDENCY_BUDGET));

@@ -10,10 +10,14 @@ use crate::cargo::validate_document;
 use crate::input::{check_name_length, validate_dependency_path};
 use crate::inventory::{LockGraph, LockNode};
 use crate::npm::document::Document;
-use crate::revision::{declared_row, invalid_at, lock_text, text};
+use crate::revision::{
+    DEPENDENCY_BUDGET, MAX_REVISION_DEPTH, ancestors, check_declaration, declared_row, directory,
+    invalid_at, lock_text, resolved_row, text,
+};
 
 pub(crate) const UV_LOCK: &str = "uv.lock";
 pub(crate) const POETRY_LOCK: &str = "poetry.lock";
+pub(crate) const UV_CONFIG: &str = "uv.toml";
 pub(crate) const LOCKS: [&str; 2] = [UV_LOCK, POETRY_LOCK];
 const MAX_INCLUDED_FILES: usize = 64;
 const PUBLIC_INDEXES: [&str; 4] = [
@@ -22,10 +26,12 @@ const PUBLIC_INDEXES: [&str; 4] = [
     "https://pypi.python.org/simple",
     "https://pypi.python.org/simple/",
 ];
-const INDEX_OPTIONS: [(&str, Option<&str>); 3] =
-    [("--index-url", Some("-i")), ("--extra-index-url", None), ("--find-links", Some("-f"))];
-const INCLUDE_OPTION: (&str, &str) = ("--requirement", "-r");
-const NO_INDEX_OPTION: &str = "--no-index";
+const INDEX_OPTIONS: [(&str, &str); 4] =
+    [("--index-url", "-i"), ("--extra-index-url", ""), ("--find-links", "-f"), ("--no-index", "")];
+const INCLUDE_OPTIONS: [(&str, &str, bool); 2] =
+    [("--requirement", "-r", true), ("--constraint", "-c", false)];
+const URL_KEYS: [&str; 3] = ["index-url", "extra-index-url", "find-links"];
+const ANY_VERSION: &str = "";
 const ARCHIVE_SUFFIXES: [&str; 3] = [".whl", ".tar.gz", ".zip"];
 const OPERATOR_STARTS: [char; 5] = ['<', '>', '=', '!', '~'];
 const INTERPRETER_ENTRY: &str = "python";
@@ -38,7 +44,6 @@ const POETRY_DEV_SECTION: &str = "tool.poetry.dev-dependencies";
 const POETRY_GROUP_SECTION: &str = "tool.poetry.group";
 const INVALID_NAME: &str = "invalid Python requirement";
 const INVALID_LOCK: &str = "invalid locked Python package";
-const DEPENDENCY_BUDGET: &str = "dependency count exceeds budget";
 
 struct Declared {
     name: String,
@@ -51,7 +56,8 @@ struct Declared {
 #[derive(Default)]
 pub(crate) struct PythonDocument {
     declared: Vec<Declared>,
-    pub(crate) private: bool,
+    private: bool,
+    sources: BTreeMap<String, PackageSource>,
 }
 
 impl PythonDocument {
@@ -62,17 +68,7 @@ impl PythonDocument {
         (name, raw): (&str, &str),
         source: PackageSource,
     ) -> Result<()> {
-        check_name_length(name)?;
-        if name.is_empty()
-            || name.chars().any(char::is_control)
-            || raw.len() > MAX_DEPENDENCY_VERSION_BYTES
-            || raw.chars().any(char::is_control)
-        {
-            return Err(invalid_at(path, INVALID_NAME));
-        }
-        if self.declared.len() >= MAX_DEPENDENCY_INSIGHTS {
-            return Err(invalid_at(path, DEPENDENCY_BUDGET));
-        }
+        check_declaration(path, (name, Some(raw)), self.declared.len(), INVALID_NAME)?;
         self.declared.push(Declared {
             name: name.to_owned(),
             raw: raw.to_owned(),
@@ -147,11 +143,37 @@ fn without_comment(line: &str) -> &str {
     head.trim_end()
 }
 
-fn option<'a>(line: &'a str, long: &str, short: Option<&str>) -> Option<&'a str> {
-    line.strip_prefix(long)
-        .and_then(|rest| rest.strip_prefix(['=', ' ', '\t']))
-        .or_else(|| short.and_then(|short| line.strip_prefix(short)))
-        .map(str::trim)
+fn options(line: &str) -> Vec<(&str, Option<&str>)> {
+    let mut words = line.split_whitespace().peekable();
+    let mut found = Vec::new();
+    while let Some(word) = words.next() {
+        if !word.starts_with('-') {
+            continue;
+        }
+        let (name, attached) = if word.starts_with("--") {
+            match word.split_once('=') {
+                Some((name, value)) => (name, Some(value)),
+                None => (word, None),
+            }
+        } else {
+            match word.split_at_checked(2) {
+                Some((name, rest)) => (name, Some(rest.trim_start_matches('='))),
+                None => (word, None),
+            }
+        };
+        let attached = attached.filter(|value| !value.is_empty());
+        let value = attached.or_else(|| words.next_if(|next| !next.starts_with('-')));
+        found.push((name, value));
+    }
+    found
+}
+
+fn named(name: &str, long: &str, short: &str) -> bool {
+    name == short || (name.len() > 2 && long.starts_with(name))
+}
+
+fn public_index(url: &str) -> bool {
+    PUBLIC_INDEXES.contains(&url)
 }
 
 fn include_target(from: &str, target: &str) -> Option<String> {
@@ -170,52 +192,86 @@ fn include_target(from: &str, target: &str) -> Option<String> {
         }
     }
     let joined = parts.join("/");
-    validate_dependency_path(&joined, false).then_some(joined)
+    (parts.len() <= MAX_REVISION_DEPTH && validate_dependency_path(&joined, false))
+        .then_some(joined)
 }
 
-fn includes(path: &str, source: &str) -> Vec<String> {
-    let (long, short) = INCLUDE_OPTION;
-    logical_lines(source)
-        .iter()
-        .filter_map(|line| option(without_comment(line), long, Some(short)))
-        .filter_map(|target| include_target(path, target))
-        .collect()
+struct Include {
+    target: Option<String>,
+    declares: bool,
 }
 
-pub(crate) fn included(
-    roots: &[String],
-    mut read: impl FnMut(&str) -> Result<Option<Vec<u8>>>,
-) -> Result<Vec<String>> {
-    let mut seen: BTreeSet<String> = roots.iter().cloned().collect();
-    let mut queue: Vec<String> =
-        roots.iter().filter(|path| path.ends_with(PYTHON_REQUIREMENTS_SUFFIX)).cloned().collect();
+fn includes(path: &str, source: &str) -> Vec<Include> {
     let mut found = Vec::new();
-    while let Some(path) = queue.pop() {
-        let bytes = match read(&path) {
-            Ok(Some(bytes)) => bytes,
-            Ok(None) | Err(Error::Validation { .. }) => continue,
-            Err(error) => return Err(error),
-        };
-        for target in includes(&path, &String::from_utf8_lossy(&bytes)) {
-            if found.len() < MAX_INCLUDED_FILES && seen.insert(target.clone()) {
-                found.push(target.clone());
-                queue.push(target);
+    for line in logical_lines(source) {
+        for (name, value) in options(without_comment(&line)) {
+            let option = INCLUDE_OPTIONS.iter().find(|(long, short, _)| named(name, long, short));
+            if let Some((_, _, declares)) = option {
+                let target = value.and_then(|value| include_target(path, value));
+                found.push(Include { target, declares: *declares });
             }
         }
     }
-    Ok(found)
+    found
+}
+
+fn readable(
+    read: &mut impl FnMut(&str) -> Result<Option<Vec<u8>>>,
+    path: &str,
+) -> Result<Option<Vec<u8>>> {
+    match read(path) {
+        Err(Error::Validation { .. }) => Ok(None),
+        other => other,
+    }
+}
+
+pub fn included(
+    roots: &[String],
+    mut read: impl FnMut(&str) -> Result<Option<Vec<u8>>>,
+) -> Result<(Vec<String>, bool)> {
+    let mut tried: BTreeSet<String> = roots.iter().cloned().collect();
+    let mut queue = Vec::new();
+    for root in roots.iter().filter(|path| path.ends_with(PYTHON_REQUIREMENTS_SUFFIX)) {
+        if let Some(bytes) = readable(&mut read, root)? {
+            queue.push((root.clone(), bytes));
+        }
+    }
+    let mut found = Vec::new();
+    let mut complete = true;
+    let mut followed = 0;
+    while let Some((path, bytes)) = queue.pop() {
+        for include in includes(&path, &String::from_utf8_lossy(&bytes)) {
+            let Some(target) = include.target else {
+                complete = false;
+                continue;
+            };
+            if !tried.insert(target.clone()) {
+                continue;
+            }
+            followed += 1;
+            let bytes =
+                if followed <= MAX_INCLUDED_FILES { readable(&mut read, &target)? } else { None };
+            match bytes {
+                Some(bytes) => {
+                    found.push(target.clone());
+                    queue.push((target, bytes));
+                }
+                None => complete = false,
+            }
+        }
+    }
+    Ok((found, complete))
 }
 
 fn requirements(path: &str, source: &str) -> Result<PythonDocument> {
     let mut document = PythonDocument::default();
     for line in logical_lines(source) {
         let line = without_comment(&line);
+        document.private |= options(line).into_iter().any(|(name, value)| {
+            INDEX_OPTIONS.iter().any(|(long, short)| named(name, long, short))
+                && value.is_none_or(|url| !public_index(url))
+        });
         if line.starts_with('-') {
-            document.private |= line.starts_with(NO_INDEX_OPTION)
-                || INDEX_OPTIONS
-                    .iter()
-                    .filter_map(|(long, short)| option(line, long, *short))
-                    .any(|index| !PUBLIC_INDEXES.contains(&index));
             continue;
         }
         let Some(line) = line.split(" --").next() else { continue };
@@ -244,39 +300,43 @@ fn alternatives(value: &Value) -> &[Value] {
     if let Value::Array(values) = value { values } else { std::slice::from_ref(value) }
 }
 
-fn private_index(tool: &Value) -> bool {
-    let public = |url: &Value| url.as_str().is_some_and(|url| PUBLIC_INDEXES.contains(&url));
-    let uv = tool.get("uv");
-    let listed = ["index-url", "extra-index-url", "find-links"]
-        .iter()
-        .filter_map(|key| uv?.get(*key))
-        .flat_map(alternatives)
-        .any(|url| !public(url));
-    let declared =
-        [uv.and_then(|uv| uv.get("index")), tool.get("poetry").and_then(|own| own.get("source"))]
-            .into_iter()
-            .flatten()
-            .flat_map(alternatives)
-            .filter_map(|index| index.get("url"))
-            .any(|url| !public(url));
-    listed || declared
+fn private_index(uv: Option<&Value>, poetry: Option<&Value>) -> bool {
+    let private = |url: &Value| url.as_str().is_none_or(|url| !public_index(url));
+    let listed = |indexes: Option<&Value>| {
+        let entries = indexes.into_iter().flat_map(alternatives);
+        entries.filter_map(|index| index.get("url")).any(private)
+    };
+    let tables = [uv, uv.and_then(|uv| uv.get("pip"))];
+    let uv_private = tables.into_iter().flatten().any(|table| {
+        table.get("no-index").and_then(Value::as_bool) == Some(true)
+            || URL_KEYS.iter().filter_map(|key| table.get(*key)).flat_map(alternatives).any(private)
+            || listed(table.get("index"))
+    });
+    uv_private || listed(poetry.and_then(|own| own.get("source")))
+}
+
+fn poetry_constraint<'a>(path: &str, entry: &'a Value) -> Result<&'a str> {
+    let written = match entry {
+        Value::Table(table) => table.get("version"),
+        other => Some(other),
+    };
+    match written {
+        None => Ok(ANY_VERSION),
+        Some(Value::String(written)) => Ok(written.trim()),
+        Some(_) => Err(invalid_at(path, INVALID_NAME)),
+    }
 }
 
 struct Pyproject<'a> {
     path: &'a str,
-    overrides: BTreeMap<String, PackageSource>,
     document: PythonDocument,
 }
 
 impl Pyproject<'_> {
     fn strings(&mut self, section: &str, values: Option<&Value>) -> Result<()> {
         let values = values.and_then(Value::as_array).into_iter().flatten();
-        for (name, raw) in values.filter_map(Value::as_str).filter_map(requirement) {
-            let source = match self.overrides.get(&Ecosystem::PyPi.package_key(name)) {
-                Some(source) => *source,
-                None => PackageSource::Registry,
-            };
-            self.document.declare(self.path, Some(section), (name, raw), source)?;
+        for found in values.filter_map(Value::as_str).filter_map(requirement) {
+            self.document.declare(self.path, Some(section), found, PackageSource::Registry)?;
         }
         Ok(())
     }
@@ -294,12 +354,7 @@ impl Pyproject<'_> {
                 continue;
             }
             for entry in alternatives(value) {
-                let written =
-                    entry.as_str().or_else(|| entry.get("version").and_then(Value::as_str));
-                let raw = match written {
-                    Some(written) => written.trim(),
-                    None => "",
-                };
+                let raw = poetry_constraint(self.path, entry)?;
                 let source = source_of(entry);
                 self.document.declare(self.path, Some(section), (name, raw), source)?;
             }
@@ -312,7 +367,8 @@ fn pyproject(path: &str, source: &str) -> Result<PythonDocument> {
     let root = validate_document(source).map_err(|detail| invalid_at(path, detail))?;
     let tool = root.get("tool");
     let sources = tool.and_then(|tool| tool.get("uv")?.get("sources")?.as_table());
-    let overrides = sources
+    let mut reader = Pyproject { path, document: PythonDocument::default() };
+    reader.document.sources = sources
         .into_iter()
         .flatten()
         .filter_map(|(name, value)| {
@@ -323,14 +379,13 @@ fn pyproject(path: &str, source: &str) -> Result<PythonDocument> {
             Some((Ecosystem::PyPi.package_key(name), source))
         })
         .collect();
-    let mut reader = Pyproject { path, overrides, document: PythonDocument::default() };
-    reader.document.private = tool.is_some_and(private_index);
+    let poetry = tool.and_then(|tool| tool.get("poetry"));
+    reader.document.private = private_index(tool.and_then(|tool| tool.get("uv")), poetry);
     let project = root.get("project");
     reader.strings(PROJECT_SECTION, project.and_then(|project| project.get("dependencies")))?;
     let optional = project.and_then(|project| project.get("optional-dependencies"));
     reader.groups(OPTIONAL_SECTION, optional)?;
     reader.groups(GROUPS_SECTION, root.get("dependency-groups"))?;
-    let poetry = tool.and_then(|tool| tool.get("poetry"));
     reader.poetry(POETRY_SECTION, poetry.and_then(|own| own.get("dependencies")))?;
     reader.poetry(POETRY_DEV_SECTION, poetry.and_then(|own| own.get("dev-dependencies")))?;
     let groups = poetry.and_then(|own| own.get("group")?.as_table());
@@ -341,25 +396,118 @@ fn pyproject(path: &str, source: &str) -> Result<PythonDocument> {
     Ok(reader.document)
 }
 
-pub(crate) fn document(path: &str, bytes: &[u8]) -> Result<PythonDocument> {
-    let source = text(path, bytes)?;
-    if path.ends_with(PYTHON_REQUIREMENTS_SUFFIX) {
-        requirements(path, source)
-    } else {
-        pyproject(path, source)
+fn file_name(path: &str) -> &str {
+    match path.rsplit_once('/') {
+        Some((_, name)) => name,
+        None => path,
     }
 }
 
-pub(crate) fn private_documents(documents: &BTreeMap<String, Vec<u8>>) -> BTreeSet<&str> {
-    documents
-        .iter()
-        .filter(|(path, _)| {
-            path.ends_with(PYTHON_REQUIREMENTS_SUFFIX)
-                || path.rsplit('/').next() == Some(PYTHON_PROJECT_FILE)
-        })
-        .filter(|(path, bytes)| !matches!(document(path, bytes), Ok(read) if !read.private))
-        .map(|(path, _)| path.as_str())
-        .collect()
+fn document(path: &str, bytes: &[u8]) -> Result<PythonDocument> {
+    let source = text(path, bytes)?;
+    match file_name(path) {
+        PYTHON_PROJECT_FILE => pyproject(path, source),
+        UV_CONFIG => {
+            let root = validate_document(source).map_err(|detail| invalid_at(path, detail))?;
+            let private = private_index(Some(&root), None);
+            Ok(PythonDocument { private, ..PythonDocument::default() })
+        }
+        _ => requirements(path, source),
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct PythonFiles<'a> {
+    pub(crate) parsed: BTreeMap<&'a str, PythonDocument>,
+    pub(crate) failed: BTreeMap<&'a str, Error>,
+    pub(crate) declaring: BTreeSet<&'a str>,
+    pub(crate) private: BTreeSet<&'a str>,
+}
+
+impl<'a> PythonFiles<'a> {
+    pub(crate) fn read(documents: &'a BTreeMap<String, Vec<u8>>) -> Self {
+        let mut files = Self::default();
+        let mut edges: Vec<(&str, &str)> = Vec::new();
+        let mut unread = BTreeSet::new();
+        let mut queue = Vec::new();
+        for path in documents.keys().map(String::as_str) {
+            if Ecosystem::PyPi.is_manifest(file_name(path)) {
+                files.declaring.insert(path);
+                queue.push(path);
+            } else if file_name(path) == UV_CONFIG {
+                queue.push(path);
+            }
+        }
+        while let Some(path) = queue.pop() {
+            if files.parsed.contains_key(path) || files.failed.contains_key(path) {
+                continue;
+            }
+            let Some(bytes) = documents.get(path) else { continue };
+            match document(path, bytes) {
+                Ok(read) => {
+                    files.parsed.insert(path, read);
+                }
+                Err(error) => {
+                    files.failed.insert(path, error);
+                }
+            }
+            if [PYTHON_PROJECT_FILE, UV_CONFIG].contains(&file_name(path)) {
+                continue;
+            }
+            for include in includes(path, &String::from_utf8_lossy(bytes)) {
+                let Some((target, _)) =
+                    include.target.and_then(|target| documents.get_key_value(&target))
+                else {
+                    unread.insert(path);
+                    continue;
+                };
+                if include.declares {
+                    files.declaring.insert(target);
+                }
+                edges.push((path, target.as_str()));
+                queue.push(target);
+            }
+        }
+        files.spread_privacy(&edges, &unread);
+        files
+    }
+
+    fn spread_privacy(&mut self, edges: &[(&'a str, &'a str)], unread: &BTreeSet<&str>) {
+        let own = self.parsed.iter().filter(|(_, read)| read.private).map(|(path, _)| *path);
+        let direct: BTreeSet<&str> =
+            self.failed.keys().copied().chain(own).map(directory).collect();
+        let mut reached: Vec<&'a str> = self
+            .parsed
+            .keys()
+            .chain(self.failed.keys())
+            .copied()
+            .filter(|path| {
+                unread.contains(path) || ancestors(path).iter().any(|above| direct.contains(above))
+            })
+            .collect();
+        while let Some(path) = reached.pop() {
+            if self.private.insert(path) {
+                reached.extend(edges.iter().filter_map(|&(from, to)| {
+                    (from == path).then_some(to).or_else(|| (to == path).then_some(from))
+                }));
+            }
+        }
+    }
+
+    pub(crate) fn sources(&self, path: &str) -> BTreeMap<String, PackageSource> {
+        let mut sources = BTreeMap::new();
+        for above in ancestors(path).into_iter().rev() {
+            let project = if above.is_empty() {
+                PYTHON_PROJECT_FILE.to_owned()
+            } else {
+                format!("{above}/{PYTHON_PROJECT_FILE}")
+            };
+            if let Some(read) = self.parsed.get(project.as_str()) {
+                sources.extend(read.sources.clone());
+            }
+        }
+        sources
+    }
 }
 
 struct Locked {
@@ -505,6 +653,7 @@ fn constraint_kind(raw: &str, specifiers: Option<&PythonSpecifiers>) -> Constrai
 pub(crate) fn analyze(
     path: &str,
     document: &PythonDocument,
+    sources: &BTreeMap<String, PackageSource>,
     lockfile: Option<(&str, &[u8])>,
     member: Option<&str>,
 ) -> Result<(Vec<DependencyInsight>, LockGraph)> {
@@ -522,7 +671,11 @@ pub(crate) fn analyze(
         None => LockGraph::new(),
     };
     let mut rows = Vec::new();
-    for declared in document.merged() {
+    for mut declared in document.merged() {
+        let key = Ecosystem::PyPi.package_key(&declared.name);
+        if let Some(overridden) = sources.get(&key) {
+            declared.source = *overridden;
+        }
         let parsed = PythonSpecifiers::parse(&declared.raw);
         let kind = constraint_kind(&declared.raw, parsed.as_ref());
         let specifiers = parsed.filter(|_| !declared.conditional);
@@ -546,16 +699,6 @@ pub(crate) fn analyze(
             rows.push(base);
             continue;
         }
-        let key = Ecosystem::PyPi.package_key(&declared.name);
-        let resolved = |mut row: DependencyInsight, version: &str, lockfile: &str| {
-            row.resolution_state = ResolutionState::Resolved;
-            row.resolved = Some(ResolvedVersion {
-                version: version.to_owned(),
-                span: None,
-                lockfile_path: lockfile.to_owned(),
-            });
-            row
-        };
         match &lock {
             Some((lock_path, lock)) => {
                 let admitted = lock.packages.iter().filter(|(name, locked)| {
@@ -572,7 +715,7 @@ pub(crate) fn analyze(
                     identity.source = locked.source;
                     let row = declared_row(identity, base.declared.clone());
                     rows.push(if locked.source.is_public_registry() {
-                        resolved(row, &locked.version, lock_path)
+                        resolved_row(row, &locked.version, lock_path)
                     } else {
                         row
                     });
@@ -590,7 +733,7 @@ pub(crate) fn analyze(
                         dependencies: Vec::new(),
                     };
                     graph.insert(format!("{key}@{version}").into(), node);
-                    rows.push(resolved(base, version, path));
+                    rows.push(resolved_row(base, version, path));
                 }
                 None => rows.push(DependencyInsight {
                     resolution_state: ResolutionState::LockfileMissing,

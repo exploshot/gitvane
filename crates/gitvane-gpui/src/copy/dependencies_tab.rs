@@ -97,6 +97,7 @@ pub const DEPENDENCY_DETAIL_EMPTY_DETAIL: &str =
     "Versions, advisories, changelog and policy appear here.";
 pub const DEPENDENCY_OMITTED_TREE_LISTING: &str =
     "Packages omitted: the repository tree listing limit was reached";
+pub const DEPENDENCY_OMITTED_INCLUDES: &str = "Some Python files named by -r or -c were not read";
 pub const DEPENDENCY_OMITTED_DOCUMENTS: &str =
     "Packages omitted: the manifest and lockfile document limit was reached";
 pub const DEPENDENCY_OMITTED_PACKAGES: &str =

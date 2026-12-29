@@ -4,7 +4,7 @@ use std::path::Path;
 pub use dependency_insights::bump::{admits_bump_target, is_wanted_update};
 pub use dependency_insights::matcher::clears_advisory;
 pub use dependency_insights::policy::{RiskGroup, UpdateKind, UpdateStatus, compare_versions};
-use dependency_insights::policy::{extended_until, parse_version, update_kind, validate_policy};
+use dependency_insights::policy::{comparable, extended_until, update_kind, validate_policy};
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 pub use shared_types::advisory_severity::{SeverityBand, band as severity_band};
 use shared_types::{
@@ -183,7 +183,7 @@ fn ensure_group(state: &DependencyPolicyState, group: &PolicyGroup) -> Result<()
 }
 
 pub fn change_update_kind(from: &str, to: &str) -> Option<UpdateKind> {
-    let (from, to) = (parse_version(from).ok()?, parse_version(to).ok()?);
+    let (from, to) = comparable(from, to)?;
     match from.cmp(&to) {
         Ordering::Less => Some(update_kind(&from, &to)),
         Ordering::Greater => Some(update_kind(&to, &from)),

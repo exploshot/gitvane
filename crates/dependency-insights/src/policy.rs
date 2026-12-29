@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 
 use shared_errors::{Error, Result};
-use shared_types::package_versions::{PackageVersion, release_version};
+use shared_types::package_versions::{PackageVersion, python_version, release_version};
 use shared_types::{
     DependencyPolicy, DependencyPolicyState, EXTEND_DAYS, Ecosystem, MAX_POLICY_HORIZON_DAYS,
     MAX_POLICY_REASON_BYTES, PolicyKind, PolicyScope, WAIVER_MAX_DAYS, waiver_cap,
@@ -70,8 +70,14 @@ pub enum UpdateKind {
     Major,
 }
 
-pub fn parse_version(text: &str) -> Result<PackageVersion> {
-    release_version(text.trim_start_matches('v')).ok_or_else(|| invalid(VERSION_UNREADABLE))
+pub fn parse_version(ecosystem: Ecosystem, text: &str) -> Result<PackageVersion> {
+    ecosystem.version(text.trim_start_matches('v')).ok_or_else(|| invalid(VERSION_UNREADABLE))
+}
+
+pub fn comparable(left: &str, right: &str) -> Option<(PackageVersion, PackageVersion)> {
+    let (left, right) = (left.trim_start_matches('v'), right.trim_start_matches('v'));
+    let both = |parse: fn(&str) -> Option<PackageVersion>| parse(left).zip(parse(right));
+    both(release_version).or_else(|| both(python_version))
 }
 
 fn breaking_key(version: &PackageVersion) -> (u64, u64, u64) {
@@ -83,7 +89,12 @@ fn breaking_key(version: &PackageVersion) -> (u64, u64, u64) {
 }
 
 pub fn compare_versions(left: &str, right: &str) -> Ordering {
-    parse_version(left).ok().cmp(&parse_version(right).ok()).then_with(|| left.cmp(right))
+    let readable = |text: &str| comparable(text, text).is_some();
+    match comparable(left, right) {
+        Some((first, second)) => first.cmp(&second),
+        None => readable(left).cmp(&readable(right)),
+    }
+    .then_with(|| left.cmp(right))
 }
 
 pub fn update_kind(current: &PackageVersion, latest: &PackageVersion) -> UpdateKind {
@@ -127,8 +138,9 @@ fn active_policy(
                 expires_day: policy.until_day,
             },
             PolicyKind::Stay => {
-                let current = parse_version(input.current)?;
-                if update_kind(&current, &parse_version(input.latest)?) != UpdateKind::Major {
+                let current = parse_version(input.ecosystem, input.current)?;
+                let latest = parse_version(input.ecosystem, input.latest)?;
+                if update_kind(&current, &latest) != UpdateKind::Major {
                     continue;
                 }
                 UpdateStatus::Stayed {
@@ -158,7 +170,7 @@ fn waiver_for<'a>(
 
 fn applies_to(policy: &DependencyPolicy, input: &StatusInput<'_>) -> bool {
     policy.ecosystem == input.ecosystem
-        && policy.package == input.package
+        && input.ecosystem.same_package(&policy.package, input.package)
         && match policy.scope {
             PolicyScope::Repository => true,
             PolicyScope::Manifest => policy.manifest.as_deref() == input.manifest,

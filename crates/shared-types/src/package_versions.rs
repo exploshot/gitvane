@@ -1,6 +1,5 @@
 mod python;
 
-use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::ops::Deref;
 
@@ -21,28 +20,19 @@ pub struct PackageVersion {
 }
 
 impl PackageVersion {
-    fn public_key(&self) -> Cow<'_, PublicKey> {
-        if let Some(python) = &self.python {
-            return Cow::Borrowed(&python.public);
-        }
-        let release = &self.release;
-        let numbers = [release.major, release.minor, release.patch, self.revision];
-        let labelled = (!release.pre.is_empty()).then(|| python_version(&release.to_string()));
-        match labelled.flatten().and_then(|version| version.python) {
-            Some(python) => Cow::Owned(python.public),
-            None => Cow::Owned(PublicKey::numbered(numbers)),
-        }
+    fn public_key(&self) -> Option<&PublicKey> {
+        self.python.as_deref().map(|key| &key.public)
     }
 
     pub fn cmp_precedence(&self, other: &Self) -> Ordering {
-        if self.python.is_some() || other.python.is_some() {
-            return self.public_key().cmp(&other.public_key());
-        }
         let numbers = |version: &Self| {
             let release = &version.release;
             (release.major, release.minor, release.patch, version.revision)
         };
-        numbers(self).cmp(&numbers(other)).then_with(|| self.release.pre.cmp(&other.release.pre))
+        self.public_key()
+            .cmp(&other.public_key())
+            .then_with(|| numbers(self).cmp(&numbers(other)))
+            .then_with(|| self.release.pre.cmp(&other.release.pre))
     }
 }
 
@@ -102,7 +92,7 @@ fn encoded(raw: &str, minimum_parts: usize) -> Option<PackageVersion> {
 
 pub fn release_version(raw: &str) -> Option<PackageVersion> {
     let semantic = Version::parse(raw).ok().map(PackageVersion::from);
-    semantic.or_else(|| encoded(raw, MAX_VERSION_PARTS)).or_else(|| python_version(raw))
+    semantic.or_else(|| encoded(raw, MAX_VERSION_PARTS))
 }
 
 pub fn nuget_version(raw: &str) -> Option<PackageVersion> {

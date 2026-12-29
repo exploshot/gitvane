@@ -13,13 +13,13 @@ use shared_types::dependency_insights::{
     MAX_DEPENDENCY_VERSION_BYTES, PackageSource, SourceSpan,
 };
 
+use crate::python::{POETRY_LOCK, UV_LOCK};
+
 const CARGO_LOCKFILE: &str = "Cargo.lock";
 const NPM_LOCKFILE: &str = "package-lock.json";
 const PNPM_LOCKFILE: &str = "pnpm-lock.yaml";
 const NODE_MODULES: &str = "node_modules/";
 const NUGET_LOCKFILE: &str = "packages.lock.json";
-const UV_LOCKFILE: &str = "uv.lock";
-const POETRY_LOCKFILE: &str = "poetry.lock";
 const NPM_PACKAGES: &str = "packages";
 const NPM_VERSION_LOOKAHEAD: usize = 6;
 const FIRST_POSITION: u32 = 1;
@@ -251,7 +251,7 @@ pub fn lockfile_location(
 ) -> Option<DependencyLocation> {
     let text = std::str::from_utf8(bytes).ok()?;
     let found = match basename(path) {
-        CARGO_LOCKFILE | UV_LOCKFILE | POETRY_LOCKFILE => cargo_position(text, name, version),
+        CARGO_LOCKFILE | UV_LOCK | POETRY_LOCK => cargo_position(text, name, version),
         NPM_LOCKFILE => npm_position(text, name, version),
         PNPM_LOCKFILE => pnpm_position(text, name, version),
         NUGET_LOCKFILE => nuget_position(text, name, version),

@@ -115,6 +115,13 @@ impl Ecosystem {
         }
     }
 
+    pub fn same_package(self, left: &str, right: &str) -> bool {
+        match self {
+            Self::PyPi => self.package_key(left) == self.package_key(right),
+            Self::Npm | Self::CratesIo | Self::NuGet => left == right,
+        }
+    }
+
     pub fn version(self, raw: &str) -> Option<PackageVersion> {
         match self {
             Self::Npm | Self::CratesIo => semver::Version::parse(raw).ok().map(Into::into),
@@ -634,6 +641,7 @@ pub enum DependencyNotice {
 )]
 #[serde(rename_all = "camelCase")]
 pub enum DependencyReadLimit {
+    IncludedFiles,
     PackageListing,
     Documents,
     TreeListing,

@@ -472,7 +472,11 @@ async fn a_record_with_several_cvss_vectors_keeps_the_highest_rated_one() {
 #[tokio::test]
 async fn normalized_osv_records_preserve_exact_versions_last_affected_and_limits() {
     let mut record: serde_json::Value = serde_json::from_slice(RECORD).expect("record");
-    record["license"] = serde_json::json!("CC0-1.0");
+    record["id"] = serde_json::json!("OSV-2026-1");
+    record.as_object_mut().expect("object").remove("license").expect("license");
+    record["references"] = (0..40)
+        .map(|index| serde_json::json!({"url": format!("https://example.invalid/{index:02}")}))
+        .collect();
     record["affected"][0]["versions"] = serde_json::json!(["9.0.0"]);
     record["affected"][0]["ranges"] = serde_json::json!([
         {"type": "ECOSYSTEM", "events": [{"last_affected": "2.0.0"}, {"introduced": "1.0.0"}]},
@@ -495,6 +499,7 @@ async fn normalized_osv_records_preserve_exact_versions_last_affected_and_limits
         staged.packages().expect("iterator").collect::<Result<_>>().expect("normalized");
     assert!(packages.len() as u64 >= MIN_FIXTURE_RECORDS);
     let finding = &packages[0].finding;
+    assert_eq!((finding.source_licence.as_str(), finding.links.len()), ("CC-BY-4.0", 32));
     assert_eq!(finding.affected_versions, ["9.0.0"]);
     assert!(finding.affected_ranges.len() >= 3);
     assert_eq!(finding.affected_ranges[0].kind, shared_types::AdvisoryRangeKind::Ecosystem);

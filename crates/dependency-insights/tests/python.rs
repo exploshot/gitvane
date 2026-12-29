@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use dependency_insights::inventory::inventory_with_direct;
 use dependency_insights::matcher::match_insight;
@@ -31,8 +31,10 @@ name = "acme-deep"
 version = "1.0"
 source = { registry = "https://pypi.org/simple" }
 "#;
-const ROOT_REQUIREMENTS: &str = "-r pins.txt\n-r ../../outside.txt\n./local/package\n";
+const ROOT_REQUIREMENTS: &str = "-r pins.txt\n./local/package\n";
 const PINS: &str = "acme-pin==3.1 \\\n    --hash=sha256:aa # why\nacme-open>=1\n";
+const SERVICE: &str = "--index-url https://packages.invalid/simple\n-r ../shared.txt\n";
+const BY_NAME: &str = "-r private.in\n-c ../.git/config\nacme-named\n";
 
 fn documents() -> BTreeMap<String, Vec<u8>> {
     [
@@ -40,6 +42,10 @@ fn documents() -> BTreeMap<String, Vec<u8>> {
         ("uv.lock", LOCK),
         ("tools/requirements.txt", ROOT_REQUIREMENTS),
         ("tools/pins.txt", PINS),
+        ("api/requirements.txt", SERVICE),
+        ("shared.txt", "acme-shared==1\n"),
+        ("web/requirements.txt", BY_NAME),
+        ("web/private.in", "--no-index\nacme-hidden==2\n"),
     ]
     .into_iter()
     .map(|(path, text)| (path.to_owned(), text.as_bytes().to_vec()))
@@ -48,14 +54,25 @@ fn documents() -> BTreeMap<String, Vec<u8>> {
 
 #[test]
 fn project_lock_and_requirement_files_are_read_together() {
-    let listed = ["tools/requirements.txt".to_owned()];
+    let listed = ["tools/requirements.txt", "web/requirements.txt"].map(str::to_owned);
     let found = included_documents(&listed, |path| Ok(documents().get(path).cloned()));
-    assert_eq!(found.expect("includes"), ["tools/pins.txt"]);
+    assert_eq!(
+        found.expect("includes"),
+        (["web/private.in", "tools/pins.txt"].map(str::to_owned).to_vec(), false)
+    );
     let read = inventory_with_direct(documents(), &[Ecosystem::PyPi], "rev").expect("inventory");
     assert!(read.notices.is_empty(), "{:?}", read.notices);
+    let private: BTreeSet<_> = read
+        .direct
+        .iter()
+        .filter(|row| row.identity.source == PackageSource::Unsupported)
+        .map(|row| row.identity.name.as_str())
+        .collect();
+    assert_eq!(private, BTreeSet::from(["acme-hidden", "acme-named", "acme-shared"]));
     let direct: Vec<_> = read
         .direct
         .iter()
+        .filter(|row| !private.contains(row.identity.name.as_str()))
         .map(|row| {
             let resolved = row.resolved.as_ref().map(|resolved| resolved.version.as_str());
             (row.identity.name.as_str(), row.declared.raw.as_str(), resolved)

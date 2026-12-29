@@ -115,7 +115,6 @@ pub(super) fn validate_record(name: &str, bytes: &[u8], ecosystem: Ecosystem) ->
         }
     }
     if let Some(references) = record.references {
-        count(name, references.len(), MAX_ADVISORY_LINKS)?;
         for reference in references {
             text(name, &reference.url, MAX_REFERENCE_BYTES)?;
             let url = reqwest::Url::parse(&reference.url).map_err(|error| invalid(name, error))?;
@@ -138,6 +137,7 @@ pub(super) fn validate_record(name: &str, bytes: &[u8], ecosystem: Ecosystem) ->
         text(name, &affected.package.name, MAX_DEPENDENCY_NAME_BYTES)?;
         severity(name, affected.severity)?;
         let mut version_evidence = 0;
+        let mut commit_evidence = false;
         if let Some(versions) = affected.versions {
             for version in versions {
                 text(name, &version, MAX_DEPENDENCY_VERSION_BYTES)?;
@@ -147,6 +147,7 @@ pub(super) fn validate_record(name: &str, bytes: &[u8], ecosystem: Ecosystem) ->
         if let Some(ranges) = affected.ranges {
             for range in ranges {
                 if commit_range(&range, ecosystem) {
+                    commit_evidence = true;
                     continue;
                 }
                 if !matches!(range.kind.as_str(), "SEMVER" | "ECOSYSTEM") || range.events.is_empty()
@@ -165,7 +166,7 @@ pub(super) fn validate_record(name: &str, bytes: &[u8], ecosystem: Ecosystem) ->
                 }
             }
         }
-        if version_evidence == 0 {
+        if version_evidence == 0 && !commit_evidence {
             return Err(invalid(name, "missing affected version evidence"));
         }
     }
@@ -247,11 +248,13 @@ const GHSA_PREFIX: &str = "GHSA-";
 const RUSTSEC_PREFIX: &str = "RUSTSEC-";
 const MAL_PREFIX: &str = "MAL-";
 const PYSEC_PREFIX: &str = "PYSEC-";
+const OSS_FUZZ_PREFIX: &str = "OSV-";
 const COMMIT_RANGE: &str = "GIT";
 const GHSA_LICENCE: &str = "CC-BY-4.0";
 const RUSTSEC_LICENCE: &str = "CC0-1.0";
 const MAL_LICENCE: &str = "Apache-2.0";
 const PYSEC_LICENCE: &str = "CC-BY-4.0";
+const OSS_FUZZ_LICENCE: &str = "CC-BY-4.0";
 const INVALID_RANGE_EVENTS: &str = "invalid or unsupported advisory range events";
 const OSV_ALL_VERSIONS: &str = "0";
 const OSV_UNBOUNDED_LIMIT: &str = "*";
@@ -268,6 +271,7 @@ fn validate_licence(name: &str, record: &Record) -> Result<String> {
         (None, None) if record.id.starts_with(RUSTSEC_PREFIX) => RUSTSEC_LICENCE.to_owned(),
         (None, None) if record.id.starts_with(MAL_PREFIX) => MAL_LICENCE.to_owned(),
         (None, None) if record.id.starts_with(PYSEC_PREFIX) => PYSEC_LICENCE.to_owned(),
+        (None, None) if record.id.starts_with(OSS_FUZZ_PREFIX) => OSS_FUZZ_LICENCE.to_owned(),
         (None, None) => return Err(invalid(name, MISSING_LICENCE)),
     };
     text(name, &licence, MAX_LICENCE_BYTES)?;
@@ -349,8 +353,8 @@ pub(super) fn normalize_record(
     let mut aliases: Vec<_> = record.aliases.into_iter().flatten().collect();
     aliases.sort();
     aliases.dedup();
-    let mut links: Vec<_> =
-        record.references.into_iter().flatten().map(|reference| reference.url).collect();
+    let references = record.references.into_iter().flatten().map(|reference| reference.url);
+    let mut links: Vec<_> = references.take(MAX_ADVISORY_LINKS).collect();
     links.sort();
     links.dedup();
     let summary = record.summary.into_iter().collect::<String>();
@@ -363,8 +367,9 @@ pub(super) fn normalize_record(
         count(name, affected_versions.len(), MAX_ADVISORY_AFFECTED_VERSIONS)?;
         let mut ranges = Vec::new();
         let mut fixed_versions = Vec::new();
-        let listed = affected.ranges.into_iter().flatten();
-        for range in listed.filter(|range| !commit_range(range, ecosystem)) {
+        let (commits, listed): (Vec<_>, Vec<_>) =
+            affected.ranges.into_iter().flatten().partition(|range| commit_range(range, ecosystem));
+        for range in listed {
             for interval in normalized_ranges(name, range, ecosystem)? {
                 if let Some(fixed) = &interval.fixed {
                     fixed_versions.push(fixed.clone());
@@ -374,6 +379,9 @@ pub(super) fn normalize_record(
             }
         }
         if ranges.is_empty() && affected_versions.is_empty() {
+            if !commits.is_empty() {
+                continue;
+            }
             return Err(invalid(name, INVALID_RANGE_EVENTS));
         }
         fixed_versions.sort();

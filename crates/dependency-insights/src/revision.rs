@@ -1,10 +1,10 @@
 mod registry;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::{
-    NUGET_CENTRAL_FILE, PYTHON_PROJECT_FILE, PYTHON_REQUIREMENTS_SUFFIX,
+    MAX_DEPENDENCY_VERSION_BYTES, NUGET_CENTRAL_FILE, PYTHON_PROJECT_FILE, ResolvedVersion,
 };
 use shared_types::{
     AdvisoryProvenance, DeclaredConstraint, DependencyIdentity, DependencyInsight,
@@ -12,6 +12,7 @@ use shared_types::{
     ReleaseAvailability, ResolutionState,
 };
 
+use crate::input::check_name_length;
 use crate::inventory::LockGraphs;
 use crate::{cargo, npm, nuget, python};
 use registry::{CargoConfig, Configuration, NpmConfig, PrivateSource};
@@ -22,7 +23,7 @@ pub use registry::{
 
 pub const MANIFEST_NAMES: [&str; 4] =
     ["Cargo.toml", "package.json", PYTHON_PROJECT_FILE, "requirements.txt"];
-pub const RELATED_NAMES: [&str; 15] = [
+pub const RELATED_NAMES: [&str; 16] = [
     "Cargo.lock",
     "package-lock.json",
     "npm-shrinkwrap.json",
@@ -34,6 +35,7 @@ pub const RELATED_NAMES: [&str; 15] = [
     nuget::NUGET_CONFIGS[0],
     nuget::NUGET_CONFIGS[1],
     nuget::NUGET_CONFIGS[2],
+    python::UV_CONFIG,
     ".npmrc",
     ".yarnrc.yml",
     "config",
@@ -43,7 +45,7 @@ const MAX_DOCUMENTS_PER_ECOSYSTEM: usize = 64;
 const MAX_PACKAGE_DOCUMENTS: usize = 512;
 pub const MAX_REVISION_DOCUMENTS: usize = 2 * (MAX_DOCUMENTS_PER_ECOSYSTEM + MAX_PACKAGE_DOCUMENTS);
 pub const MAX_REVISION_BYTES: usize = 32 * 1024 * 1024;
-const MAX_REVISION_DEPTH: usize = 32;
+pub(crate) const MAX_REVISION_DEPTH: usize = 32;
 const NPM_CONFIG: &str = ".npmrc";
 const YARN_CONFIG: &str = ".yarnrc.yml";
 const CARGO_MANIFEST: &str = "Cargo.toml";
@@ -52,6 +54,7 @@ const CARGO_CONFIG: [&str; 2] = [".cargo/config", ".cargo/config.toml"];
 const INPUT_INVALID: &str = "revision documents exceed bounds or are not valid UTF-8";
 const LOCKFILE_NOTICE: &str = "lockfile is ambiguous or unreadable";
 const INPUT_ID: &str = "dependency revision";
+pub(crate) const DEPENDENCY_BUDGET: &str = "dependency count exceeds budget";
 const NPM_LOCK_PRECEDENCE: [&str; 2] = [npm::SHRINKWRAP_LOCK, npm::PACKAGE_LOCK];
 const PNPM_MANAGER: &str = "pnpm";
 const NPM_MANAGER: &str = "npm";
@@ -78,15 +81,45 @@ pub fn is_document_of(ecosystem: Ecosystem, file_name: &str) -> bool {
             Ecosystem::NuGet => {
                 file_name == nuget::NUGET_LOCK || nuget::NUGET_CONFIGS.contains(&file_name)
             }
-            Ecosystem::PyPi => python::LOCKS.contains(&file_name),
+            Ecosystem::PyPi => file_name == python::UV_CONFIG || python::LOCKS.contains(&file_name),
         }
 }
 
-pub fn included_documents(
-    listed: &[String],
-    read: impl FnMut(&str) -> Result<Option<Vec<u8>>>,
-) -> Result<Vec<String>> {
-    python::included(listed, read)
+pub use crate::python::included as included_documents;
+
+pub(crate) fn check_declaration(
+    path: &str,
+    (name, raw): (&str, Option<&str>),
+    found: usize,
+    invalid_name: &str,
+) -> Result<()> {
+    check_name_length(name)?;
+    if name.is_empty()
+        || name.chars().any(char::is_control)
+        || raw.is_some_and(|raw| {
+            raw.len() > MAX_DEPENDENCY_VERSION_BYTES || raw.chars().any(char::is_control)
+        })
+    {
+        return Err(invalid_at(path, invalid_name));
+    }
+    if found >= MAX_DEPENDENCY_INSIGHTS {
+        return Err(invalid_at(path, DEPENDENCY_BUDGET));
+    }
+    Ok(())
+}
+
+pub(crate) fn resolved_row(
+    mut row: DependencyInsight,
+    version: &str,
+    lockfile: &str,
+) -> DependencyInsight {
+    row.resolution_state = ResolutionState::Resolved;
+    row.resolved = Some(ResolvedVersion {
+        version: version.to_owned(),
+        span: None,
+        lockfile_path: lockfile.to_owned(),
+    });
+    row
 }
 
 pub(crate) fn declared_row(
@@ -190,10 +223,10 @@ pub(crate) fn collect(
     let mut result = Vec::new();
     let mut notices = Vec::new();
     let mut cargo_cache = cargo::CargoDocumentCache::default();
-    let private = if ecosystems.contains(&Ecosystem::PyPi) {
-        python::private_documents(documents)
+    let mut python = if ecosystems.contains(&Ecosystem::PyPi) {
+        python::PythonFiles::read(documents)
     } else {
-        BTreeSet::new()
+        python::PythonFiles::default()
     };
     for (path, bytes) in documents {
         let analysed = manifest_rows(
@@ -203,7 +236,7 @@ pub(crate) fn collect(
             graphs.as_deref_mut(),
             &mut cargo_cache,
             &mut notices,
-            (path, bytes, &private),
+            (path, bytes, &mut python),
         );
         let mut rows = match analysed {
             Ok(Some(rows)) => rows,
@@ -249,7 +282,7 @@ fn manifest_rows(
     mut graphs: Option<&mut LockGraphs>,
     cargo_cache: &mut cargo::CargoDocumentCache,
     notices: &mut Vec<DependencyNotice>,
-    (path, bytes, private): (&String, &Vec<u8>, &BTreeSet<&str>),
+    (path, bytes, python): (&String, &Vec<u8>, &mut python::PythonFiles<'_>),
 ) -> Result<Option<Vec<DependencyInsight>>> {
     let name = path.rsplit('/').next();
     let rows = if name == Some(CARGO_MANIFEST) && ecosystems.contains(&Ecosystem::CratesIo) {
@@ -355,13 +388,17 @@ fn manifest_rows(
             Ok(rows)
         };
         unlocked_on_lock_failure(attempt(lock), path, notices, || attempt(None))?
-    } else if ecosystems.contains(&Ecosystem::PyPi)
-        && name.is_some_and(|name| {
-            name == PYTHON_PROJECT_FILE || name.ends_with(PYTHON_REQUIREMENTS_SUFFIX)
-        })
-    {
-        let parsed = python::document(path, bytes)?;
-        let configured = python_configuration(documents, path, private)?;
+    } else if python.declaring.contains(path.as_str()) {
+        if let Some(error) = python.failed.remove(path.as_str()) {
+            return Err(error);
+        }
+        let Some(parsed) = python.parsed.get(path.as_str()) else {
+            return Ok(None);
+        };
+        let configured = Configuration::Parsed(PrivateSource {
+            private: python.private.contains(path.as_str()),
+        });
+        let sources = python.sources(path);
         let locked =
             (name == Some(PYTHON_PROJECT_FILE)).then(|| python_lock(documents, path)).flatten();
         let mut attempt = |locked: Option<PythonLockChoice<'_>>| -> Result<Vec<DependencyInsight>> {
@@ -369,7 +406,7 @@ fn manifest_rows(
                 Some(locked) => (Some(locked.lockfile), locked.member),
                 None => (None, None),
             };
-            let (mut rows, graph) = python::analyze(path, &parsed, lock, member)?;
+            let (mut rows, graph) = python::analyze(path, parsed, &sources, lock, member)?;
             registry::refuse_redirected(&mut rows, &configured, &configured);
             if let Some(graphs) = graphs.as_deref_mut() {
                 graphs.record(&rows, |_| Ok(graph))?;
@@ -472,7 +509,7 @@ pub(crate) fn text<'a>(path: &str, bytes: &'a [u8]) -> Result<&'a str> {
     std::str::from_utf8(bytes).map_err(|_| invalid_at(path, INPUT_INVALID))
 }
 
-fn directory(path: &str) -> &str {
+pub(crate) fn directory(path: &str) -> &str {
     match path.rsplit_once('/') {
         Some((parent, _)) => parent,
         None => "",
@@ -483,7 +520,7 @@ fn join(root: &str, name: &str) -> String {
     if root.is_empty() { name.to_owned() } else { format!("{root}/{name}") }
 }
 
-fn ancestors(path: &str) -> Vec<&str> {
+pub(crate) fn ancestors(path: &str) -> Vec<&str> {
     let mut current = directory(path);
     let mut result = vec![current];
     while !current.is_empty() {
@@ -554,18 +591,6 @@ fn python_lock<'a>(
             .flatten();
         Some(PythonLockChoice { lockfile: (found.as_str(), bytes.as_slice()), member })
     })
-}
-
-fn python_configuration(
-    documents: &BTreeMap<String, Vec<u8>>,
-    path: &str,
-    private: &BTreeSet<&str>,
-) -> Result<Configuration<PrivateSource>> {
-    let above = ancestors(path);
-    let included = python::included(&[path.to_owned()], |path| Ok(documents.get(path).cloned()))?;
-    let redirected = private.iter().any(|other| above.contains(&directory(other)))
-        || included.iter().any(|other| private.contains(other.as_str()));
-    Ok(Configuration::Parsed(PrivateSource { private: redirected }))
 }
 
 fn registry_context(configured: &Configuration<NpmConfig>) -> npm::RegistryContext {

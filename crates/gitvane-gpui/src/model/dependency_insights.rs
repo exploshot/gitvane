@@ -1977,6 +1977,7 @@ fn limit_omission(limit: DependencyReadLimit) -> &'static str {
             copy::DEPENDENCY_OMITTED_TREE_LISTING
         }
         DependencyReadLimit::Documents => copy::DEPENDENCY_OMITTED_DOCUMENTS,
+        DependencyReadLimit::IncludedFiles => copy::DEPENDENCY_OMITTED_INCLUDES,
     }
 }
 

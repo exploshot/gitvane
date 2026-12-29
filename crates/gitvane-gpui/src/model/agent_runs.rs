@@ -616,8 +616,23 @@ pub fn publish_notice(outcome: &AuthorPublishOutcome) -> (MessageSeverity, Strin
             return (MessageSeverity::Warning, copy::agent_runs_publish_uncommitted(&files));
         }
         AuthorPublishOutcome::Unavailable {
+            reason: AuthorArtifactUnavailableReason::IgnoredOnly { files },
+        } => {
+            let files: Vec<String> = files.iter().map(|file| escape_control(file)).collect();
+            return (MessageSeverity::Warning, copy::agent_runs_publish_ignored(&files));
+        }
+        AuthorPublishOutcome::Unavailable {
+            reason: AuthorArtifactUnavailableReason::SignInToken,
+        } => copy::AGENT_RUNS_PUBLISH_SIGN_IN_TOKEN,
+        AuthorPublishOutcome::Unavailable {
+            reason: AuthorArtifactUnavailableReason::NestedRepository,
+        } => copy::AGENT_RUNS_PUBLISH_NESTED_REPOSITORY,
+        AuthorPublishOutcome::Unavailable {
             reason: AuthorArtifactUnavailableReason::Unreadable,
         } => copy::AGENT_RUNS_PUBLISH_UNREADABLE,
+        AuthorPublishOutcome::Unavailable {
+            reason: AuthorArtifactUnavailableReason::NoChanges,
+        } => copy::AGENT_RUNS_PUBLISH_NO_CHANGES,
         AuthorPublishOutcome::Unavailable { .. } => copy::AGENT_RUNS_PUBLISH_UNAVAILABLE,
         AuthorPublishOutcome::Refused { reason } => match reason {
             AuthorPublishRefusal::Busy => copy::AGENT_RUNS_PUBLISH_BUSY,

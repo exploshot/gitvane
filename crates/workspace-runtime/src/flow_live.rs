@@ -1077,6 +1077,10 @@ impl LiveFlowRunner {
                         | AuthorArtifactUnavailableReason::WorktreeChanged
                         | AuthorArtifactUnavailableReason::Unreadable
                         | AuthorArtifactUnavailableReason::Uncommitted { .. }
+                        | AuthorArtifactUnavailableReason::NoChanges
+                        | AuthorArtifactUnavailableReason::IgnoredOnly { .. }
+                        | AuthorArtifactUnavailableReason::SignInToken
+                        | AuthorArtifactUnavailableReason::NestedRepository
                 }
             )
         {

@@ -404,6 +404,12 @@ pub const AGENT_RUNS_PUBLISH_UNAVAILABLE: &str =
     "The committed agent result is no longer available.";
 pub const AGENT_RUNS_PUBLISH_UNREADABLE: &str =
     "The agent worktree cannot be read, so its result was not published.";
+pub const AGENT_RUNS_PUBLISH_NO_CHANGES: &str =
+    "The agent changed no files, so there is nothing to publish.";
+pub const AGENT_RUNS_PUBLISH_SIGN_IN_TOKEN: &str = "The changes hold a sign-in token, so they \
+    were not committed. Remove it in the run's worktree, then publish again.";
+pub const AGENT_RUNS_PUBLISH_NESTED_REPOSITORY: &str = "The changes hold a repository inside the \
+    repository, so they were not committed. Remove it in the run's worktree, then publish again.";
 pub const AGENT_RUNS_PUBLISH_BUSY: &str = "The repository is busy. Try again.";
 pub const AGENT_RUNS_PUBLISH_CHANGED: &str = "The pull request changed since this run started. \
     Start a revision run with Revise with agent on the pull request.";
@@ -417,14 +423,25 @@ pub const AGENT_RUNS_PUBLISH_CORRUPT: &str =
 pub const AGENT_RUNS_PUBLISH_EXHAUSTED: &str = "The pull request takes no more revisions.";
 
 pub fn agent_runs_publish_uncommitted(files: &[String]) -> String {
+    format!(
+        "These files of the run are not committed: {}. Commit or discard them in the run's \
+         worktree, then try again.",
+        agent_runs_named_files(files)
+    )
+}
+
+pub fn agent_runs_publish_ignored(files: &[String]) -> String {
+    format!(
+        "The agent changed only ignored files, so there is nothing to publish: {}.",
+        agent_runs_named_files(files)
+    )
+}
+
+fn agent_runs_named_files(files: &[String]) -> String {
     let named: Vec<&str> = files.iter().take(AGENT_RUNS_NAMED_FILES).map(String::as_str).collect();
     let more = files.len().saturating_sub(named.len());
     let rest = if more == 0 { String::new() } else { format!(" and {more} more") };
-    format!(
-        "The committed result is there, but these files are not committed: {}{rest}. Commit or \
-         discard them in the run's worktree, then try again.",
-        named.join(", ")
-    )
+    format!("{}{rest}", named.join(", "))
 }
 const AGENT_RUNS_NAMED_FILES: usize = 5;
 

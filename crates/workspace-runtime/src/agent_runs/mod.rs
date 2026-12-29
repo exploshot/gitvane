@@ -1,6 +1,7 @@
 use crate::agent_author::{
     AuthorArtifact, AuthorArtifactUnavailableReason, AuthorPublishOutcome, author_artifact,
-    parse_author_task, prepare_author_worktree, prepare_reviewer_worktree, publish_author_run,
+    commit_author_changes, parse_author_task, prepare_author_worktree, prepare_reviewer_worktree,
+    publish_author_run,
 };
 use crate::agent_bus::BusService;
 use crate::agent_environment::{runtime_environment_plan, stage_agent_environment};
@@ -884,7 +885,7 @@ fn launch_error_transition(error: &Error) -> RunTransition {
     }
 }
 
-fn recorded_worktree_identity(record: &AgentRunRecord) -> Result<AgentWorktreeIdentity> {
+pub(crate) fn recorded_worktree_identity(record: &AgentRunRecord) -> Result<AgentWorktreeIdentity> {
     Ok(AgentWorktreeIdentity {
         repository_id: record.run.repository_id.clone(),
         worktree_id: record.run.worktree_id.ok_or_else(persistence)?,

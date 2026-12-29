@@ -11,8 +11,8 @@ use shared_errors::{
 };
 use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, RunKind, RunState,
-    WorktreeDisposition,
+    AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunKind,
+    RunState, WorktreeDisposition,
 };
 use shared_types::automatic_review::AutomaticReviewTask;
 use shared_types::review_target::ReviewTarget;
@@ -21,8 +21,9 @@ use store::{AgentRunRecord, SqlStore, StoredAgentRunDelivery, StoredDeliveredCom
 
 use crate::agent_commit_marks::agent_commit_marks;
 use crate::agent_deliveries::record_delivery;
-use crate::agent_runs::{RunServices, admit_agent_commit};
+use crate::agent_runs::{RunServices, admit_agent_commit, recorded_worktree_identity};
 use crate::blocking::run_blocking;
+use crate::code_index::secrets::holds_sign_in_token;
 use crate::dashboard_session::DashboardSession;
 use crate::local_review_quality;
 use crate::reads::ReadOperation;
@@ -32,6 +33,9 @@ pub const MULTIPLAN_AUTHOR_PREFIX: &str = "multiplan-author:";
 pub const REVISION_AUTHOR_PREFIX: &str = "local-pr:";
 pub const REVIEW_TARGET_PREFIX: &str = "review-target:";
 pub const REVIEW_TARGET_INSTRUCTION: &str = "Review the commits in this range:";
+const AUTHOR_COMMIT_PREFIX: &str = "chore: ";
+const AUTHOR_COMMIT_FALLBACK: &str = "agent changes";
+const MAX_AUTHOR_COMMIT_SUBJECT_CHARS: usize = 72;
 pub const AUTHOR_COMMIT_INSTRUCTION: &str =
     "Commit the completed change in this isolated worktree.";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
@@ -61,6 +65,10 @@ pub enum AuthorArtifactUnavailableReason {
     Unreadable,
     Uncommitted { files: Vec<String> },
     RepositoryUnavailable,
+    NoChanges,
+    IgnoredOnly { files: Vec<String> },
+    SignInToken,
+    NestedRepository,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,9 +122,16 @@ impl GitAuthor {
         identity: &AgentWorktreeIdentity,
         base: &str,
     ) -> AuthorArtifactUnavailableReason {
-        match git_engine::uncommitted_agent_worktree_files(repo_path, identity, base) {
+        match git_engine::uncommitted_agent_worktree_files(repo_path, identity) {
             Ok(Some(files)) => AuthorArtifactUnavailableReason::Uncommitted { files },
-            Ok(None) => AuthorArtifactUnavailableReason::WorktreeChanged,
+            Ok(None) => match git_engine::agent_worktree_unchanged(repo_path, identity, base) {
+                Ok(true) => self.without_changes(identity),
+                Ok(false) => AuthorArtifactUnavailableReason::WorktreeChanged,
+                Err(error) => {
+                    tracing::warn!(%error, "agent worktree could not be read");
+                    AuthorArtifactUnavailableReason::Unreadable
+                }
+            },
             Err(error @ (Error::Git { .. } | Error::Repo { .. })) => {
                 tracing::warn!(%error, "agent worktree could not be read");
                 AuthorArtifactUnavailableReason::Unreadable
@@ -124,6 +139,22 @@ impl GitAuthor {
             Err(error) => {
                 tracing::warn!(%error, "agent worktree is not the one of the run");
                 AuthorArtifactUnavailableReason::WorktreeChanged
+            }
+        }
+    }
+
+    fn without_changes(&self, identity: &AgentWorktreeIdentity) -> AuthorArtifactUnavailableReason {
+        let ignored = identity
+            .canonical_path
+            .to_str()
+            .ok_or_else(unavailable)
+            .and_then(git_engine::ignored_worktree_top_level_paths);
+        match ignored {
+            Ok(files) if files.is_empty() => AuthorArtifactUnavailableReason::NoChanges,
+            Ok(files) => AuthorArtifactUnavailableReason::IgnoredOnly { files },
+            Err(error) => {
+                tracing::warn!(%error, "ignored files of the agent worktree could not be read");
+                AuthorArtifactUnavailableReason::Unreadable
             }
         }
     }
@@ -438,6 +469,64 @@ pub fn prepare_author_worktree(
     GitAuthor.position_author_worktree(repo_path, identity, &base)
 }
 
+pub fn commit_author_changes(repo_path: &str, record: &AgentRunRecord) -> Result<Option<String>> {
+    if record.run.kind != RunKind::Author
+        || record.run.required_isolation != IsolationClass::MicroVm
+    {
+        return Ok(None);
+    }
+    let identity = recorded_worktree_identity(record)?;
+    let subject = author_commit_subject(record.run.display_name.as_deref());
+    git_engine::commit_agent_worktree_changes(repo_path, &identity, &subject, &holds_sign_in_token)
+}
+
+fn commit_waiting_changes(repo_path: &str, record: &AgentRunRecord) -> Result<Option<String>> {
+    let task = parse_author_task(&record.task_ref)?.ok_or_else(unavailable)?;
+    let (AuthorTask::New { base_oid, .. } | AuthorTask::Revision { base_oid, .. }) = task;
+    if !git_engine::agent_worktree_stands_at(&recorded_worktree_identity(record)?, &base_oid)? {
+        return Ok(None);
+    }
+    commit_author_changes(repo_path, record)
+}
+
+fn retry_author_commit(
+    repo_path: &str,
+    record: &AgentRunRecord,
+) -> Option<AuthorArtifactUnavailableReason> {
+    if record.run.kind != RunKind::Author
+        || !matches!(record.run.state, RunState::Completed | RunState::Idle)
+    {
+        return None;
+    }
+    match commit_waiting_changes(repo_path, record) {
+        Ok(_) => None,
+        Err(Error::AgentRun { reason: AgentRunError::CredentialInChanges }) => {
+            Some(AuthorArtifactUnavailableReason::SignInToken)
+        }
+        Err(Error::AgentRun { reason: AgentRunError::NestedRepositoryInChanges }) => {
+            Some(AuthorArtifactUnavailableReason::NestedRepository)
+        }
+        Err(error) => {
+            tracing::warn!(%error, "agent run changes could not be committed");
+            None
+        }
+    }
+}
+
+fn author_commit_subject(display_name: Option<&str>) -> String {
+    let named =
+        display_name.and_then(|name| name.lines().map(str::trim).find(|line| !line.is_empty()));
+    let summary = match named {
+        Some(name) => name,
+        None => AUTHOR_COMMIT_FALLBACK,
+    };
+    AUTHOR_COMMIT_PREFIX
+        .chars()
+        .chain(summary.chars().filter(|character| !character.is_control()))
+        .take(MAX_AUTHOR_COMMIT_SUBJECT_CHARS)
+        .collect()
+}
+
 pub fn author_artifact(repo_path: &str, record: &AgentRunRecord) -> Result<AuthorArtifact> {
     if record.run.kind != RunKind::Author
         || !matches!(record.run.state, RunState::Completed | RunState::Idle)
@@ -614,6 +703,8 @@ pub async fn publish_author_run(
         && record.run.disposition == WorktreeDisposition::Removed
     {
         AuthorArtifact::Unavailable { reason: AuthorArtifactUnavailableReason::WorktreeMissing }
+    } else if let Some(reason) = retry_author_commit(repo_path, record) {
+        AuthorArtifact::Unavailable { reason }
     } else {
         author_artifact(repo_path, record)?
     };

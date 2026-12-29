@@ -1,3 +1,6 @@
+use crate::agent_snapshot::{
+    AGENT_AUTHOR_EMAIL, AGENT_AUTHOR_NAME, MICROVM_WORKTREE_GIT_DIRECTORY,
+};
 use crate::checkout_filters::require_unfiltered_checkout;
 use rustix::fs::{AtFlags, Dir, Mode, OFlags, fstat, open, openat, statat};
 use std::collections::BTreeMap;
@@ -9,8 +12,8 @@ use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
 use git2::{
-    AttrCheckFlags, AttrValue, ErrorCode, Repository, RepositoryState, Signature,
-    build::CheckoutBuilder,
+    AttrCheckFlags, AttrValue, Delta, ErrorCode, FileMode, IndexAddOption, Repository,
+    RepositoryState, Signature, build::CheckoutBuilder,
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, Error, InvalidRequestSite, StagedDeletionCause};
@@ -18,7 +21,8 @@ use shared_types::{AgentRunId, WorktreeId};
 
 use crate::repository::git_err;
 use crate::repository::{
-    open_admitted_linked_worktree, open_repository, open_repository_worktree, repository_identity,
+    open_admitted_linked_worktree, open_admitted_linked_worktree_for_write, open_repository,
+    open_repository_worktree, repository_identity,
 };
 use crate::staged_admin_removal::admin_modules_present;
 use crate::status::worktree_ignored_path_count;
@@ -47,6 +51,9 @@ const CLEAN_REMOVAL_FORCE: u8 = 0;
 const MAX_ROLLBACK_DIRECTORY_DEPTH: usize = 128;
 const VALIDATE_OPERATION: &str = "validate_agent_worktree_root";
 const FILTER_OPERATION: &str = "inspect_agent_worktree_filters";
+const COMMIT_CHANGES_OPERATION: &str = "commit_agent_worktree_changes";
+const EVERY_PATH: [&str; 1] = ["*"];
+const NESTED_GIT_ENTRY: &str = ".git";
 const FILTER_ATTRIBUTE: &str = "filter";
 const FILTER_SMUDGE: &str = "smudge";
 const FILTER_PROCESS: &str = "process";
@@ -470,25 +477,136 @@ pub fn committed_agent_worktree_head(
     base_oid: &str,
 ) -> Result<String, Error> {
     let inspection = inspect_agent_worktree(repo_path, identity)?;
-    if inspection.dirty || inspection.locked {
+    if inspection.locked || !pending_paths(identity)?.is_empty() {
         return Err(invalid_request());
     }
     committed_head(identity, base_oid)
 }
 
-pub fn uncommitted_agent_worktree_files(
+pub fn commit_agent_worktree_changes(
+    repo_path: &str,
+    identity: &AgentWorktreeIdentity,
+    message: &str,
+    holds_secret: &dyn Fn(&[u8]) -> bool,
+) -> Result<Option<String>, Error> {
+    let inspection = inspect_agent_worktree(repo_path, identity)?;
+    if inspection.locked {
+        return Err(invalid_request());
+    }
+    refuse_nested_repositories(&identity.canonical_path)?;
+    if !inspection.dirty {
+        return Ok(None);
+    }
+    let failed = |error| git_err(COMMIT_CHANGES_OPERATION, error);
+    let change = crate::open_change::OpenChange::begin(COMMIT_CHANGES_OPERATION)?;
+    let (repo, _guard) = open_admitted_linked_worktree_for_write(
+        &identity.canonical_path,
+        COMMIT_CHANGES_OPERATION,
+    )?;
+    let mut outside_guest_git =
+        |path: &Path, _: &[u8]| i32::from(path.starts_with(MICROVM_WORKTREE_GIT_DIRECTORY));
+    let mut index = repo.index().map_err(failed)?;
+    index
+        .add_all(EVERY_PATH, IndexAddOption::DEFAULT, Some(&mut outside_guest_git))
+        .map_err(failed)?;
+    index.update_all(EVERY_PATH, Some(&mut outside_guest_git)).map_err(failed)?;
+    let tree = repo.find_tree(index.write_tree().map_err(failed)?).map_err(failed)?;
+    let head = repo.head().and_then(|head| head.peel_to_commit()).map_err(failed)?;
+    refuse_secret_blobs(&repo, &head.tree().map_err(failed)?, &tree, holds_secret)?;
+    index.write().map_err(failed)?;
+    let committed = if head.tree_id() == tree.id() {
+        None
+    } else {
+        let author = Signature::now(AGENT_AUTHOR_NAME, AGENT_AUTHOR_EMAIL).map_err(failed)?;
+        let commit = repo
+            .commit(Some("HEAD"), &author, &author, message, &tree, &[&head])
+            .map_err(failed)?;
+        Some(commit.to_string())
+    };
+    change.complete();
+    Ok(committed)
+}
+
+pub fn agent_worktree_stands_at(
+    identity: &AgentWorktreeIdentity,
+    oid: &str,
+) -> Result<bool, Error> {
+    Ok(worktree_head(identity)?.to_string() == oid)
+}
+
+pub fn agent_worktree_unchanged(
     repo_path: &str,
     identity: &AgentWorktreeIdentity,
     base_oid: &str,
+) -> Result<bool, Error> {
+    inspect_agent_worktree(repo_path, identity)?;
+    Ok(pending_paths(identity)?.is_empty() && worktree_head(identity)?.to_string() == base_oid)
+}
+
+pub fn uncommitted_agent_worktree_files(
+    repo_path: &str,
+    identity: &AgentWorktreeIdentity,
 ) -> Result<Option<Vec<String>>, Error> {
-    let inspection = inspect_agent_worktree(repo_path, identity)?;
-    if !inspection.dirty || inspection.locked {
+    if inspect_agent_worktree(repo_path, identity)?.locked {
         return Ok(None);
     }
-    committed_head(identity, base_oid)?;
+    let paths = pending_paths(identity)?;
+    Ok((!paths.is_empty()).then_some(paths))
+}
+
+fn pending_paths(identity: &AgentWorktreeIdentity) -> Result<Vec<String>, Error> {
     let repo = open_admitted_linked_worktree(&identity.canonical_path, "uncommitted_agent_files")?;
-    let entries = crate::status::worktree_status_entries(&repo)?;
-    Ok(Some(entries.into_iter().map(|entry| entry.path).collect()))
+    Ok(crate::status::worktree_status_entries(&repo)?
+        .into_iter()
+        .map(|entry| entry.path)
+        .filter(|path| !Path::new(path).starts_with(MICROVM_WORKTREE_GIT_DIRECTORY))
+        .collect())
+}
+
+fn refuse_nested_repositories(root: &Path) -> Result<(), Error> {
+    let repo = open_admitted_linked_worktree(root, COMMIT_CHANGES_OPERATION)?;
+    let mut folders = vec![PathBuf::new()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(root.join(&folder)).map_err(|_| invalid_request())? {
+            let entry = entry.map_err(|_| invalid_request())?;
+            let path = folder.join(entry.file_name());
+            if entry.file_name().eq_ignore_ascii_case(NESTED_GIT_ENTRY) {
+                if folder.as_os_str().is_empty() {
+                    continue;
+                }
+                return Err(Error::AgentRun { reason: AgentRunError::NestedRepositoryInChanges });
+            }
+            if entry.file_type().map_err(|_| invalid_request())?.is_dir()
+                && path != Path::new(MICROVM_WORKTREE_GIT_DIRECTORY)
+                && !repo
+                    .is_path_ignored(&path)
+                    .map_err(|error| git_err(COMMIT_CHANGES_OPERATION, error))?
+            {
+                folders.push(path);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn refuse_secret_blobs(
+    repo: &Repository,
+    before: &git2::Tree<'_>,
+    after: &git2::Tree<'_>,
+    holds_secret: &dyn Fn(&[u8]) -> bool,
+) -> Result<(), Error> {
+    let failed = |error| git_err(COMMIT_CHANGES_OPERATION, error);
+    let diff = repo.diff_tree_to_tree(Some(before), Some(after), None).map_err(failed)?;
+    for delta in diff.deltas() {
+        let file = delta.new_file();
+        if delta.status() == Delta::Deleted || file.mode() == FileMode::Commit {
+            continue;
+        }
+        if holds_secret(repo.find_blob(file.id()).map_err(failed)?.content()) {
+            return Err(Error::AgentRun { reason: AgentRunError::CredentialInChanges });
+        }
+    }
+    Ok(())
 }
 
 fn committed_head(identity: &AgentWorktreeIdentity, base_oid: &str) -> Result<String, Error> {

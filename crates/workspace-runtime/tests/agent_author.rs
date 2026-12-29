@@ -24,6 +24,7 @@ use workspace_runtime::agent_author::AuthorPublishRefusal;
 use workspace_runtime::agent_author::REVISION_AUTHOR_PREFIX;
 use workspace_runtime::agent_author::author_artifact;
 use workspace_runtime::agent_author::authored_pull_request;
+use workspace_runtime::agent_author::commit_author_changes;
 use workspace_runtime::agent_author::publish_author_artifact;
 use workspace_runtime::agent_author::publish_author_run;
 
@@ -268,4 +269,74 @@ fn an_unreadable_worktree_is_not_reported_as_changed() {
         artifact,
         AuthorArtifact::Unavailable { reason: AuthorArtifactUnavailableReason::Unreadable }
     );
+}
+
+#[test]
+fn a_writing_run_that_left_its_files_uncommitted_ends_as_an_artifact() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().canonicalize().expect("canonical").join("repository");
+    let repository = Repository::init(&path).expect("repository");
+    let base = commit(&repository, None, "base");
+    repository.set_head("refs/heads/main").expect("head");
+    let repository_path = path.to_str().expect("repository path");
+    let mut run = record(format!("author:{base}:Review"), RunState::Completed);
+    let identity = git_engine::create_agent_worktree(
+        repository_path,
+        run.run.run_id,
+        WorktreeId::from_bytes([2; 16]),
+    )
+    .expect("agent worktree");
+    run.run.repository_id = identity.repository_id.clone();
+    run.run.worktree_path = identity.canonical_path.to_str().map(str::to_owned);
+    run.worktree_admin_identity = Some(identity.admin_identity.clone());
+    assert_eq!(
+        author_artifact(repository_path, &run).expect("artifact"),
+        AuthorArtifact::Unavailable { reason: AuthorArtifactUnavailableReason::NoChanges }
+    );
+    std::fs::write(identity.canonical_path.join("written.txt"), "written").expect("new file");
+
+    let head = commit_author_changes(repository_path, &run).expect("commit").expect("one commit");
+
+    assert!(matches!(
+        author_artifact(repository_path, &run).expect("artifact"),
+        AuthorArtifact::New { head_oid, .. } if head_oid == head
+    ));
+}
+
+#[tokio::test]
+async fn publishing_commits_leftover_files_unless_they_hold_a_sign_in_token() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().canonicalize().expect("canonical").join("repository");
+    let repository = Repository::init(&path).expect("repository");
+    let base = commit(&repository, None, "base");
+    repository.set_head("refs/heads/main").expect("head");
+    let repository_path = path.to_str().expect("repository path");
+    let sql = store::open_app_sql_store(&directory.path().join("state")).expect("store");
+    let mut run = record(format!("author:{base}:Review"), RunState::Completed);
+    let identity = git_engine::create_agent_worktree(
+        repository_path,
+        run.run.run_id,
+        WorktreeId::from_bytes([2; 16]),
+    )
+    .expect("agent worktree");
+    run.run.repository_id = identity.repository_id.clone();
+    run.run.worktree_path = identity.canonical_path.to_str().map(str::to_owned);
+    run.worktree_admin_identity = Some(identity.admin_identity.clone());
+    let written = identity.canonical_path.join("written.txt");
+    std::fs::write(&written, format!("token ya29.{}", "A1".repeat(20))).expect("token file");
+
+    assert_eq!(
+        publish_author_run(repository_path, &run, &sql, GitEnvironmentPolicy::ScrubInherited)
+            .await
+            .expect("refused publish"),
+        AuthorPublishOutcome::Unavailable { reason: AuthorArtifactUnavailableReason::SignInToken },
+    );
+    std::fs::write(&written, "written").expect("clean file");
+
+    assert!(matches!(
+        publish_author_run(repository_path, &run, &sql, GitEnvironmentPolicy::ScrubInherited)
+            .await
+            .expect("publish"),
+        AuthorPublishOutcome::Published { .. }
+    ));
 }

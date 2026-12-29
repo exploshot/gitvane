@@ -996,6 +996,7 @@ impl RunServices {
                                                 )
                                             ) =>
                                     {
+                                        services.keep_author_changes(&current, entry).await;
                                         services.paused_proofs.lock().await.insert(run_id, report);
                                         match services
                                             .terminal_transition(

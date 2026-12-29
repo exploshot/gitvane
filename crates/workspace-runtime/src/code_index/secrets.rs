@@ -71,6 +71,7 @@ const TOKEN_PREFIXES: [&str; 23] = [
     "eyJ",
 ];
 const TOKEN_MIN_BYTES: usize = 20;
+const SIGN_IN_TOKEN_PREFIXES: [&str; 4] = ["ya29.", "1//0", "sk-ant-oat", "sk-ant-ort"];
 const KEY_BLOCK_BEGIN: &str = "-----BEGIN ";
 const KEY_BLOCK_END: &str = "-----END ";
 const KEY_BLOCK_LABEL: &str = "PRIVATE KEY";
@@ -257,6 +258,20 @@ fn holds_token(line: &str) -> bool {
                 .iter()
                 .filter_map(|prefix| word.strip_prefix(prefix))
                 .any(|rest| !is_lowercase_name(rest))
+    })
+}
+
+pub(crate) fn holds_sign_in_token(bytes: &[u8]) -> bool {
+    String::from_utf8_lossy(bytes).lines().any(|line| {
+        SIGN_IN_TOKEN_PREFIXES.iter().any(|prefix| {
+            line.match_indices(prefix).any(|(start, found)| {
+                line[start + found.len()..]
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+                    .count()
+                    >= TOKEN_MIN_BYTES
+            })
+        })
     })
 }
 

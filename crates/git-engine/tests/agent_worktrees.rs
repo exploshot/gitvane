@@ -42,6 +42,10 @@ const FIXTURE_DRIVER: &str = "fixture";
 const LFS_DRIVER: &str = "lfs";
 const FILTERED_PATH_COUNT: usize = 2;
 const FILTER_SCRIPT: &str = "smudge.sh";
+#[cfg(unix)]
+const HOOKS_DIRECTORY: &str = "hooks";
+#[cfg(unix)]
+const PLANTED_HOOKS: [&str; 3] = ["pre-commit", "commit-msg", "post-commit"];
 const OUTSIDE_MARKER: &str = "outside-marker";
 const ADMIN_WORKTREES_DIRECTORY: &str = "worktrees";
 const ADMIN_MARKER_FILE: &str = "gitvane-agent-run";
@@ -392,6 +396,96 @@ fn dirty_agent_worktree_is_retained() {
         Err(Error::WorktreeRemoveDirty { .. })
     ));
     assert!(identity.canonical_path.join(DIRTY_FILE).exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn leftover_agent_changes_become_one_commit_without_hooks() {
+    let fixture = Fixture::new();
+    let repo = Repository::open(fixture.repo()).expect("repository opens");
+    let author = Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).expect("signature constructs");
+    test_support::commit_path(&repo, COMMITTED_FILE, INITIAL_CONTENT, COMMIT_SUBJECT, &author);
+    let base = repo.head().expect("head exists").target().expect("head target");
+    let marker = fixture.repo_path.join(OUTSIDE_MARKER);
+    let hooks = fixture.repo_path.join(GIT_DIRECTORY).join(HOOKS_DIRECTORY);
+    std::fs::create_dir_all(&hooks).expect("hooks directory");
+    for hook in PLANTED_HOOKS {
+        script_fixture::write_executable(
+            &hooks.join(hook),
+            &format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+        );
+    }
+    let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
+        .expect("agent worktree opens");
+    let commit = |identity: &AgentWorktreeIdentity| {
+        git_engine::commit_agent_worktree_changes(fixture.repo(), identity, COMMIT_SUBJECT, &|_| {
+            false
+        })
+        .expect("changes commit")
+    };
+    assert_eq!(commit(&identity), None);
+    let base_oid = base.to_string();
+    assert!(
+        git_engine::agent_worktree_unchanged(fixture.repo(), &identity, &base_oid)
+            .expect("worktree reads")
+    );
+    std::fs::write(identity.canonical_path.join(DIRTY_FILE), DIRTY_CONTENT).expect("new file");
+    std::fs::write(identity.canonical_path.join(INITIAL_FILE), DIRTY_CONTENT)
+        .expect("changed file");
+    std::fs::remove_file(identity.canonical_path.join(COMMITTED_FILE)).expect("deleted file");
+    let guest = identity.canonical_path.join(git_engine::MICROVM_WORKTREE_GIT_DIRECTORY);
+    std::fs::create_dir(&guest).expect("guest directory");
+    std::fs::write(guest.join(DIRTY_FILE), DIRTY_CONTENT).expect("guest file");
+    let head = commit(&identity).expect("one commit");
+    let commit =
+        repo.find_commit(git2::Oid::from_str(&head).expect("commit oid")).expect("commit exists");
+    assert_eq!(commit.parent_ids().collect::<Vec<_>>(), [base]);
+    let tree = commit.tree().expect("commit tree");
+    let names: Vec<_> =
+        tree.iter().filter_map(|entry| entry.name().ok().map(str::to_owned)).collect();
+    assert_eq!(names, [INITIAL_FILE, DIRTY_FILE]);
+    assert!(!marker.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_nested_repository_stops_the_agent_commit() {
+    let fixture = Fixture::new();
+    let repo = Repository::open(fixture.repo()).expect("repository opens");
+    let author = Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).expect("signature constructs");
+    test_support::commit_path(&repo, COMMITTED_FILE, INITIAL_CONTENT, COMMIT_SUBJECT, &author);
+    let base = repo.head().expect("head exists").target().expect("head target");
+    let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
+        .expect("agent worktree opens");
+    let nested = identity.canonical_path.join(NESTED_DIRECTORY);
+    let refused = || {
+        matches!(
+            git_engine::commit_agent_worktree_changes(
+                fixture.repo(),
+                &identity,
+                COMMIT_SUBJECT,
+                &|_| false,
+            ),
+            Err(Error::AgentRun { reason: AgentRunError::NestedRepositoryInChanges })
+        )
+    };
+    Repository::init(&nested).expect("nested repository");
+    std::fs::write(nested.join(DIRTY_FILE), DIRTY_CONTENT).expect("nested file");
+    assert!(refused());
+    std::fs::remove_dir_all(&nested).expect("nested removed");
+    std::fs::create_dir(&nested).expect("nested directory");
+    std::fs::write(nested.join(DIRTY_FILE), DIRTY_CONTENT).expect("nested file");
+    std::fs::write(
+        nested.join(GIT_DIRECTORY),
+        format!("gitdir: {}\n", fixture.repo_path.join(GIT_DIRECTORY).display()),
+    )
+    .expect("git file");
+    assert!(refused());
+    std::fs::remove_dir_all(&nested).expect("nested removed");
+    std::fs::create_dir_all(nested.join(GIT_DIRECTORY.to_uppercase())).expect("empty git folder");
+    assert!(refused());
+    let worktree = Repository::open(&identity.canonical_path).expect("worktree opens");
+    assert_eq!(worktree.head().expect("head").target(), Some(base));
 }
 
 #[test]

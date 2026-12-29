@@ -44,7 +44,26 @@ const HOOKS_DIRECTORY: &str = "hooks";
 const NEUTRAL_CONFIG: &str = "[core]\n\trepositoryformatversion = 0\n\tbare = true\n";
 pub(crate) const GUEST_AGENT_EMAIL: &str = "gitvane-agent@localhost";
 const UNCARRIED_COMMITS: &str = "the commits of a sandboxed run could not be noted";
-const MICROVM_WORKTREE_CONFIG: &str = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = /worktree\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n[user]\n\tname = GitVane Agent\n\temail = gitvane-agent@localhost\n";
+macro_rules! agent_author_name {
+    () => {
+        "GitVane Agent"
+    };
+}
+macro_rules! agent_author_email {
+    () => {
+        "gitvane-agent@localhost"
+    };
+}
+pub(crate) const AGENT_AUTHOR_NAME: &str = agent_author_name!();
+pub(crate) const AGENT_AUTHOR_EMAIL: &str = agent_author_email!();
+const MICROVM_WORKTREE_CONFIG: &str = concat!(
+    "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = /worktree\n",
+    "[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n[user]\n\tname = ",
+    agent_author_name!(),
+    "\n\temail = ",
+    agent_author_email!(),
+    "\n"
+);
 const STAGE_WORKTREE_OPERATION: &str = "stage_microvm_worktree_gitdir";
 const RECONCILE_WORKTREE_OPERATION: &str = "reconcile_microvm_worktree_gitdir";
 const GITLINK_FILEMODE: i32 = 0o160000;

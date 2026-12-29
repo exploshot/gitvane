@@ -75,6 +75,12 @@ pub enum AgentRunError {
     LeaseOccupied { owner: String, task_id: String },
     #[error("agent run {run_id} attempt {attempt} was fenced")]
     LeaseFenced { run_id: String, attempt: u64 },
+    #[error("the run's changes hold a sign-in token and were not committed")]
+    CredentialInChanges,
+    #[error("the run's changes hold a nested repository and were not committed")]
+    NestedRepositoryInChanges,
+    #[error("Antigravity can review here, but it needs the newer guest part to change files")]
+    AntigravityWriteUnsupported,
     #[error("agent run {run_id} worktree identity changed")]
     WorktreeChanged { run_id: String },
     #[error("agent run {run_id} runner was lost")]

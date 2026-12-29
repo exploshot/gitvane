@@ -146,6 +146,19 @@ impl RunServices {
         Ok(stop)
     }
 
+    pub(super) async fn keep_author_changes(&self, current: &AgentRunRecord, entry: &LiveRun) {
+        let repository = entry.repository_path.clone();
+        let record = current.clone();
+        let committed =
+            tokio::task::spawn_blocking(move || commit_author_changes(&repository, &record))
+                .await
+                .map_err(|_| persistence())
+                .and_then(|committed| committed);
+        if let Err(error) = committed {
+            eprintln!("agent run changes not committed: {error}");
+        }
+    }
+
     pub(super) async fn settle_terminal(
         &self,
         current: &AgentRunRecord,
@@ -193,6 +206,7 @@ impl RunServices {
                     code: SUCCESS_GUEST_EXIT_CODE
                 }))
             ) {
+            self.keep_author_changes(current, entry).await;
             None
         } else {
             match failure_artifacts(

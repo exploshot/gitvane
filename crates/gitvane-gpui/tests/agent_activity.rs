@@ -1,5 +1,6 @@
 use gitvane_gpui::model::{
-    ActivityKind, ChangesTarget, RunControl, activity_rows, changes_target, run_controls,
+    ActivityKind, ChangesTarget, RunControl, activity_rows, changes_target, cli_exit_reason,
+    run_controls,
 };
 use shared_types::agent_history::{
     AgentEgressDenial, AgentHistoryWorktreeAvailability, AgentRunDetail,
@@ -7,7 +8,7 @@ use shared_types::agent_history::{
 use shared_types::agent_run_changes::{AgentRunChangeSet, AgentRunChangedCommit};
 use shared_types::agent_run_metrics::{AgentRunMetrics, RunProgress, RunTokenUsage};
 use shared_types::agent_runtime::{
-    AgentRunStep, IsolationClass, RunAttempt, RunGroupId, WorktreeDisposition,
+    AgentRunStep, IsolationClass, RunAttempt, RunFailure, RunGroupId, WorktreeDisposition,
 };
 use shared_types::agent_tooling::{
     ToolCallRecord, ToolCallRecordInput, ToolDecision, ToolDecisionSource,
@@ -143,6 +144,40 @@ fn a_refused_address_is_never_reported_as_a_success() {
     let kinds: Vec<ActivityKind> =
         activity_rows(&detail, &calls, [], &[]).into_iter().map(|row| row.kind).collect();
     assert_eq!(kinds, [ActivityKind::Refused, ActivityKind::ToolCall { refused: true }]);
+}
+
+#[test]
+fn the_reason_of_an_exit_is_the_short_error_as_one_plain_line() {
+    let reason = |diagnostic: &str| {
+        let failure: RunFailure = serde_json::from_value(serde_json::json!({
+            "agentCliExited": {
+                "code": 3,
+                "diagnostic": diagnostic,
+                "stderrTail": "error: something else",
+                "relayReason": "eof"
+            }
+        }))
+        .expect("failure");
+        cli_exit_reason(&failure)
+    };
+    let short = "TOOL_ERROR: {\"short_error\":\"Request refused.\\n\\u001f detail\"}";
+    let foreign = "API Error: 403 {\"error\":{\"message\":\"Not allowed.\"}}";
+    let cut = "TOOL_ERROR: {\"short_error\":\"Request ref";
+
+    assert_eq!(reason(short).as_deref(), Some("Request refused."));
+    assert_eq!(reason(foreign).as_deref(), Some("Not allowed."));
+    assert_eq!(reason(cut).as_deref(), Some(cut));
+}
+
+#[test]
+fn one_end_is_one_row() {
+    let steps = [RunStepKind::GuestExit, RunStepKind::Reconcile];
+    let mut detail = detail(RunState::Failed, &steps, &[]);
+    for step in &mut detail.steps {
+        step.state = RunStepState::Failed;
+    }
+
+    assert_eq!(kinds(&detail), [ActivityKind::Failed]);
 }
 
 #[test]

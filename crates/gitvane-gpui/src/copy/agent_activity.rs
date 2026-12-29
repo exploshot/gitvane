@@ -2,9 +2,10 @@ use crate::model::times::SECONDS_PER_MINUTE;
 
 pub const AGENT_PAGE_FAILED: &str = "Failed";
 
-pub fn agent_activity_prepared(machine: bool, time: &str) -> String {
+pub fn agent_activity_prepared(machine: bool, time: Option<String>) -> String {
     let place = if machine { "the virtual machine" } else { "the run" };
-    format!("Prepared {place}, {time}")
+    let prepared = format!("Prepared {place}");
+    [Some(prepared), time].into_iter().flatten().collect::<Vec<_>>().join(", ")
 }
 
 pub fn agent_activity_refused(count: u64) -> String {

@@ -27,7 +27,6 @@ pub enum TaskKind {
     #[default]
     Feature,
     Reviewer(ReviewTargetKind),
-    Conflict,
 }
 
 impl TaskKind {
@@ -61,31 +60,18 @@ pub struct TaskKindOption {
     pub kind: TaskKind,
     pub slug: &'static str,
     pub label: &'static str,
-    pub detail: &'static str,
-    pub enabled: bool,
 }
 
-pub const TASK_KINDS: [TaskKindOption; 3] = [
+pub const TASK_KINDS: [TaskKindOption; 2] = [
     TaskKindOption {
         kind: TaskKind::Feature,
         slug: "feature",
         label: copy::AGENT_TASK_KIND_FEATURE,
-        detail: copy::AGENT_TASK_KIND_FEATURE_DETAIL,
-        enabled: true,
     },
     TaskKindOption {
         kind: TaskKind::Reviewer(ReviewTargetKind::Branch),
         slug: "reviewer",
         label: copy::AGENT_RUN_KIND_REVIEWER,
-        detail: copy::AGENT_TASK_KIND_REVIEWER_DETAIL,
-        enabled: true,
-    },
-    TaskKindOption {
-        kind: TaskKind::Conflict,
-        slug: "conflict",
-        label: copy::AGENT_RUN_KIND_CONFLICT,
-        detail: copy::AGENT_TASK_KIND_CONFLICT_UNAVAILABLE,
-        enabled: false,
     },
 ];
 
@@ -205,9 +191,7 @@ impl AgentTaskDraft {
     }
 
     pub fn set_kind(&mut self, kind: TaskKind) {
-        if TASK_KINDS.iter().any(|option| option.kind.same_row(kind) && option.enabled) {
-            self.kind = kind;
-        }
+        self.kind = kind;
     }
 
     pub fn set_pending(&mut self, pending: bool) {
@@ -245,7 +229,7 @@ impl AgentTaskDraft {
                 base_oid: self.trimmed(TaskField::ReviewBase),
                 head_oid: self.trimmed(TaskField::ReviewHead),
             }),
-            TaskKind::Feature | TaskKind::Conflict => None,
+            TaskKind::Feature => None,
         }
     }
 

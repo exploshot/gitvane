@@ -7,22 +7,22 @@ use shared_types::agent_history::AgentArtifact;
 use std::rc::Rc;
 
 use crate::atoms::{
-    ActionHandler, ScrollRegion, action_click, caps_title, info_hint, input_field, meta_text,
-    muted_text, press, pressable, resize_list, secondary_button, section_title,
+    ActionHandler, ScrollRegion, TooltipExt, action_click, caps_title, info_hint, input_field,
+    meta_text, muted_text, press, pressable, resize_list, secondary_button, section_title,
 };
 use crate::copy;
 use crate::element_ids::{
     AGENT_LOG_FILES_ID, AGENT_RUN_ARTIFACT_LOAD_MORE_ID, AGENT_RUN_CONSOLE_ID,
     AGENT_RUN_CONSOLE_SELECTOR, AGENT_RUN_EARLIER_ID, AGENT_RUN_FOLLOW_ID,
     AGENT_RUN_HISTORY_LOAD_MORE_ID, AGENT_RUN_OPEN_FLOW_ID, AGENT_RUN_OPEN_TERMINAL_ID,
-    AGENT_RUN_OPEN_WORKTREE_ID, AGENT_SETUP_LAYER_HINT_ID, AGENT_WINDOW_BODY_ID,
-    AGENT_WINDOW_CLOSE_ID, AGENT_WINDOW_SELECTOR, AGENT_WORKTREE_ROW_PREFIX, agent_run_artifact_id,
-    agent_run_console_tab_id, prefixed_id,
+    AGENT_RUN_OPEN_WORKTREE_ID, AGENT_RUN_USER_LAYER_ID, AGENT_SETUP_LAYER_HINT_ID,
+    AGENT_WINDOW_BODY_ID, AGENT_WINDOW_CLOSE_ID, AGENT_WINDOW_SELECTOR, AGENT_WORKTREE_ROW_PREFIX,
+    agent_run_artifact_id, agent_run_console_tab_id, prefixed_id,
 };
 use crate::messages::escape_control;
 use crate::model::{
     AgentRunAction, AgentRunsModel, AgentWindow, ConsoleTab, KIND_HEADERS, OwnedWorktree, StatsRow,
-    Worktrees, line_matches, run_started_label, run_title, usage_view,
+    Worktrees, artifact_name, line_matches, run_started_label, run_title, usage_view,
 };
 use crate::molecules::{
     LogLine, inspector_field_row, inspector_mono_field_row, log_list, selectable_tab,
@@ -176,14 +176,14 @@ fn artifact_row(
                     div()
                         .min_w_0()
                         .truncate()
-                        .child(SharedString::from(escape_control(&artifact.kind))),
+                        .child(SharedString::from(artifact_name(&artifact.kind))),
                 )
                 .child(muted_text(meta)),
-            )
-            .child(div().min_w_0().truncate().child(muted_text(digest))),
+            ),
         agent_run_artifact_id(&artifact.id),
         press(action_click(on_action, AgentRunAction::OpenArtifact(artifact.id.clone()))),
     )
+    .hint(digest)
 }
 
 fn artifacts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> Div {
@@ -212,8 +212,9 @@ pub fn agent_details_body(
     tooling: AnyElement,
     on_action: &Handler,
 ) -> AnyElement {
-    let layer = model.user_layer_line().map(|line| {
-        layout::inline(layout::COMPACT).child(muted_text(line)).child(info_hint(
+    let layer = model.user_layer_line().map(|(line, digest)| {
+        let line = muted_text(line).id(AGENT_RUN_USER_LAYER_ID).hint(digest);
+        layout::inline(layout::COMPACT).child(line).child(info_hint(
             AGENT_SETUP_LAYER_HINT_ID,
             copy::AGENT_PAGE_DETAILS,
             copy::AGENT_RUN_USER_LAYER_ABOUT,
@@ -254,10 +255,12 @@ fn console_lines(model: &AgentRunsModel) -> Vec<LogLine> {
         ConsoleTab::Output if model.output_pending() => {
             vec![plain(copy::AGENT_RUNS_OUTPUT_PENDING, palette.text_muted)]
         }
-        ConsoleTab::Output => buffered(&console.output)
-            .into_iter()
-            .chain(model.state_tail().map(|(text, tone)| plain(&text, tone.color())))
-            .collect(),
+        ConsoleTab::Output => {
+            let mut lines = buffered(&console.output);
+            lines.extend(model.phase_lines().iter().map(|line| plain(line, palette.text_muted)));
+            lines.extend(model.state_tail().map(|(text, tone)| plain(&text, tone.color())));
+            lines
+        }
         ConsoleTab::Artifacts if console.artifact.is_some() => buffered(&console.artifact_text),
         ConsoleTab::Artifacts => vec![plain(copy::AGENT_RUNS_ARTIFACT_PICK, palette.text_muted)],
         ConsoleTab::Egress => {
@@ -309,18 +312,20 @@ pub fn agent_log_body(
         .border_r_1()
         .border_color(rgb(theme::palette().border))
         .children(tabs);
-    let follow = selectable_tab(
-        SharedString::from(AGENT_RUN_FOLLOW_ID),
-        copy::AGENT_RUN_FOLLOW,
-        console.follow,
-        action_click(on_action, AgentRunAction::ToggleFollow),
-    );
+    let follow = model.output_pending().then(|| {
+        selectable_tab(
+            SharedString::from(AGENT_RUN_FOLLOW_ID),
+            copy::AGENT_RUN_FOLLOW,
+            console.follow,
+            action_click(on_action, AgentRunAction::ToggleFollow),
+        )
+    });
     let content = layout::column(layout::NORMAL)
         .flex_1()
         .min_w_0()
         .h_full()
         .p(px(theme::SPACE_8_PX))
-        .child(h_flex().gap_2().child(div().flex_1().child(input_field(filter))).child(follow))
+        .child(h_flex().gap_2().child(div().flex_1().child(input_field(filter))).children(follow))
         .children((console.tab == ConsoleTab::Artifacts).then(|| {
             div()
                 .flex_none()
@@ -374,13 +379,24 @@ pub fn agent_usage_body(model: &AgentRunsModel) -> AnyElement {
     )
 }
 
+fn wide_row(host: Div, reason: Div, count: Div) -> Div {
+    h_flex()
+        .items_start()
+        .gap_2()
+        .py_1()
+        .child(host.flex_1().min_w_0())
+        .child(reason.flex_1().min_w_0())
+        .child(count.flex_none().w(px(theme::AGENT_TABLE_COLUMN_PX)))
+}
+
 pub fn agent_refused_body(model: &AgentRunsModel) -> AnyElement {
-    let heading = table_row(
+    let heading = wide_row(
         caps_title(copy::AGENT_PAGE_COLUMN_HOST),
-        [copy::AGENT_PAGE_COLUMN_REASON, copy::AGENT_PAGE_COLUMN_COUNT].map(caps_title),
+        caps_title(copy::AGENT_PAGE_COLUMN_REASON),
+        caps_title(copy::AGENT_PAGE_COLUMN_COUNT),
     );
     let rows = model.refused_addresses().into_iter().map(|(host, reason, count)| {
-        table_row(text_cell(host), [text_cell(reason), text_cell(count.to_string())])
+        wide_row(text_cell(host), text_cell(reason), text_cell(count.to_string()))
     });
     scrolled(v_flex().child(heading).children(rows))
 }

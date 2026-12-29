@@ -14,15 +14,15 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     AGENT_PAGE_DETAILS_ID, AGENT_PAGE_FACTS_ID, AGENT_PAGE_LOG_ID, AGENT_PAGE_MESSAGES_ID,
-    AGENT_PAGE_REFUSED_ID, AGENT_RUN_CHANGE_AGENT_ACCESS_ID, AGENT_RUN_CONFIRMATION,
-    AGENT_RUN_INSPECTOR_ID, AGENT_RUN_INSPECTOR_SELECTOR, AGENT_RUN_MISSING_SELECTOR,
-    AGENT_RUNS_EMPTY_SELECTOR, agent_run_toolbar_id, agent_tool_call_allow_id,
-    agent_tool_call_deny_id,
+    AGENT_PAGE_REASON_LOG_ID, AGENT_PAGE_REFUSED_ID, AGENT_RUN_CHANGE_AGENT_ACCESS_ID,
+    AGENT_RUN_CONFIRMATION, AGENT_RUN_INSPECTOR_ID, AGENT_RUN_INSPECTOR_SELECTOR,
+    AGENT_RUN_MISSING_SELECTOR, AGENT_RUNS_EMPTY_SELECTOR, agent_run_toolbar_id,
+    agent_tool_call_allow_id, agent_tool_call_deny_id,
 };
 use crate::messages::escape_control;
 use crate::model::times::MILLIS_PER_SECOND;
 use crate::model::{
-    ActivityKind, ActivityRow, AgentRunAction, AgentRunsModel, AgentWindow, RunControl,
+    ActivityKind, ActivityRow, AgentRunAction, AgentRunsModel, AgentWindow, RunAccount, RunControl,
     pool_account, run_controls, run_kind_label, run_state_label, run_state_tone, run_title,
     tool_call_deadline,
 };
@@ -37,6 +37,7 @@ pub struct RunPage<'a> {
     pub now_seconds: i64,
     pub activity: &'a [ActivityRow],
     pub changed_files: Option<AnyElement>,
+    pub accounts: &'a [RunAccount],
 }
 
 fn idle_state(model: &AgentRunsModel) -> Div {
@@ -101,12 +102,12 @@ fn reason(run: &AgentRun, model: &AgentRunsModel) -> Option<String> {
         .or_else(|| model.failure_reason())
 }
 
-fn summary(run: &AgentRun, model: &AgentRunsModel, now_seconds: i64) -> String {
-    let account = model.selected_model_pool().and_then(pool_account);
+fn summary(run: &AgentRun, page: &RunPage) -> String {
+    let RunPage { model, now_seconds, accounts, .. } = *page;
+    let account = model.selected_model_pool().and_then(|pool| pool_account(pool, accounts));
     [
         Some(run_kind_label(run.kind).to_owned()),
-        run.provider.as_deref().map(escape_control),
-        account,
+        account.or_else(|| run.provider.as_deref().map(escape_control)),
         model.duration_label(now_seconds),
         model.tokens_total(run.run_id).map(copy::agent_runs_tokens),
         model
@@ -143,7 +144,7 @@ fn head(run: &AgentRun, page: &RunPage, on_action: &Handler) -> Div {
                 .child(badge(run_state_label(run.state), run_state_tone(run.state)))
                 .children(reason(run, model).map(meta_text)),
         )
-        .child(meta_text(summary(run, model, page.now_seconds)))
+        .child(meta_text(summary(run, page)))
         .child(
             h_flex()
                 .flex_wrap()
@@ -206,13 +207,21 @@ fn answer_card(call: &WaitingToolCall, now_seconds: i64, on_action: &Handler) ->
         )
 }
 
-fn result_card(run: &AgentRun, model: &AgentRunsModel) -> Option<Div> {
+fn result_card(run: &AgentRun, model: &AgentRunsModel, on_action: &Handler) -> Option<Div> {
     match run.state {
-        RunState::Failed | RunState::RecoveryBlocked => model.failure_reason().map(|reason| {
-            card(BadgeTone::Danger)
-                .child(section_title(copy::AGENT_PAGE_FAILED))
-                .child(div().type_primary().child(SharedString::from(reason)))
-        }),
+        RunState::Failed | RunState::RecoveryBlocked => {
+            model.exit_reason().or_else(|| model.failure_reason()).map(|reason| {
+                card(BadgeTone::Danger)
+                    .child(section_title(copy::AGENT_PAGE_FAILED))
+                    .child(div().type_primary().child(SharedString::from(reason)))
+                    .child(layout::row(layout::COMPACT).child(window_button(
+                        AGENT_PAGE_REASON_LOG_ID,
+                        copy::AGENT_PAGE_OPEN_LOG,
+                        AgentWindow::Log,
+                        on_action,
+                    )))
+            })
+        }
         RunState::Completed => {
             let lines = model.output_tail(true);
             (!lines.is_empty()).then(|| {
@@ -338,7 +347,7 @@ pub fn agent_run_page(page: RunPage, on_action: &Handler) -> Div {
         .max_w(px(theme::AGENT_PAGE_STREAM_MAX_WIDTH_PX))
         .children(calls)
         .children(latest_output_card(model))
-        .children(result_card(run, model))
+        .children(result_card(run, model, on_action))
         .child(happened(run, &page, on_action));
     let header = head(run, &page, on_action);
     let side = layout::column(px(theme::SPACE_16_PX))

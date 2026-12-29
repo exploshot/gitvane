@@ -258,8 +258,8 @@ pub use agent_marks::{AgentMarkView, AgentMarks, MarkLoad, MarkPlan};
 pub use agent_runs::{
     AgentRunAction, AgentRunsModel, AgentWindow, AgentsMode, ChoiceLoad, ConsoleTab,
     ControlRequest, LineBuffer, ReplayOutcome, RunControl, RunGroup, RunRow, Selection,
-    line_matches, publish_notice, run_controls, run_kind_label, run_state_label, run_state_tone,
-    run_title, tool_call_deadline,
+    artifact_name, cli_exit_reason, line_matches, output_note, publish_notice, run_controls,
+    run_kind_label, run_state_label, run_state_tone, run_title, tool_call_deadline,
 };
 pub use agent_setup::{
     AgentSetupAction, AgentSetupModel, SetupKey, SetupStep, SetupStepState, agent_setup_intro,

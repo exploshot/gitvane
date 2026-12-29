@@ -41,8 +41,8 @@ use crate::model::{
     CanvasBounds, ChangesTarget, ControlRequest, DecisionGate, DecisionRequest, DragOutcome,
     FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, ManagedPage,
     Rect, ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow, Selection, SourceState,
-    SplitSide, TaskBase, TaskDrafts, Worktrees, canvas_centre, publish_notice, run_title,
-    step_target,
+    SplitSide, TaskBase, TaskDrafts, Worktrees, canvas_centre, output_note, publish_notice,
+    run_title, step_target,
 };
 use crate::molecules::DialogFocus;
 use crate::organisms::{
@@ -695,12 +695,21 @@ impl AgentsView {
         let Some(run_id) = self.runs.output_wanted() else {
             return;
         };
-        let work = self.runs_backend.current_output(run_id);
+        let read = self.runs_backend.current_output(run_id);
+        let work: RuntimeFuture<_> = Box::pin(async move {
+            match read.await {
+                Ok(read) => Ok(Ok(read)),
+                Err(error) => output_note(&error).map(Err).ok_or(error),
+            }
+        });
         self.runs_job(
             RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUN_OUTPUT)),
             work,
             move |view, read, _| {
-                view.runs.apply_current_output(run_id, &read);
+                match read {
+                    Ok(read) => view.runs.apply_current_output(run_id, &read),
+                    Err(note) => view.runs.apply_output_note(run_id, note),
+                }
                 view.follow_console();
             },
             cx,
@@ -912,6 +921,9 @@ impl AgentsView {
     }
 
     fn load_model_pool(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
+        if self.model.accounts().is_empty() {
+            self.load_accounts(cx);
+        }
         let work = self.runs_backend.model_pool(run_id);
         self.runs_job(
             RunsJob::new(None, copy::AGENT_MODEL_POOL_FAILED, copy::AGENT_MODEL_POOL_GROUP),
@@ -1835,6 +1847,7 @@ impl Render for AgentsView {
                         now_seconds: now,
                         activity: &activity,
                         changed_files,
+                        accounts: self.model.accounts(),
                     };
                     row()
                         .child(agent_run_list(

@@ -3,7 +3,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, SharedString, div, px};
+use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, div};
 use gpui_base::v_flex;
 
 use crate::atoms::{
@@ -15,14 +15,14 @@ use crate::element_ids::{
     AGENT_TASK_ACCOUNT_ID, AGENT_TASK_BASE_BRANCH_ID, AGENT_TASK_BASE_CLEAR_ID, AGENT_TASK_BASE_ID,
     AGENT_TASK_BRANCH_ID, AGENT_TASK_CANCEL_ID, AGENT_TASK_DIALOG_BODY_ID,
     AGENT_TASK_DIALOG_SELECTOR, AGENT_TASK_HEAD_ID, AGENT_TASK_INSTRUCTIONS_ID,
-    AGENT_TASK_START_ID, AGENT_TASK_TITLE_ID, agent_task_kind_id,
+    AGENT_TASK_ROLE_KEY, AGENT_TASK_START_ID, AGENT_TASK_TITLE_ID, agent_task_kind_id,
 };
 use crate::model::{
     AgentRunAction, AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, RunAccount,
     TASK_FIELD_COUNT, TASK_KINDS, TaskField, TaskKind, TaskKindOption, account_name,
 };
 use crate::molecules::{
-    SelectState, disabled_radio_row, inspector_field_row, labeled_input, radio_row, select_row,
+    SelectState, explained_heading, inspector_field_row, labeled_input, radio_row, select_row,
 };
 use crate::organisms::{ModalSections, ModalShell, modal_bar, modal_footer, modal_shell};
 use crate::theme;
@@ -32,21 +32,15 @@ fn kind_row(
     draft: &AgentTaskDraft,
     on_action: &ActionHandler<AgentRunAction>,
 ) -> gpui::Stateful<Div> {
-    let id = agent_task_kind_id(option.slug);
-    let detail = SharedString::from(option.detail);
-    if option.enabled {
-        let selected = draft.kind().same_row(option.kind);
-        let kind = if selected { draft.kind() } else { option.kind };
-        radio_row(
-            id,
-            option.label,
-            Some(detail),
-            selected,
-            Box::new(action_click(on_action, AgentRunAction::SetTaskKind(kind))),
-        )
-    } else {
-        disabled_radio_row(id, option.label, detail)
-    }
+    let selected = draft.kind().same_row(option.kind);
+    let kind = if selected { draft.kind() } else { option.kind };
+    radio_row(
+        agent_task_kind_id(option.slug),
+        option.label,
+        None,
+        selected,
+        Box::new(action_click(on_action, AgentRunAction::SetTaskKind(kind))),
+    )
 }
 
 const FIELD_COPY: [(&str, &str, &str); TASK_FIELD_COUNT] = [
@@ -151,13 +145,6 @@ fn account_select(
     )
 }
 
-fn blocker_row(blocker: Option<&'static str>) -> Div {
-    div()
-        .h(px(theme::REWRITE_WARNING_LINE_HEIGHT_PX))
-        .flex_shrink_0()
-        .children(blocker.map(muted_text))
-}
-
 fn task_body(
     draft: &AgentTaskDraft,
     accounts: &[RunAccount],
@@ -187,13 +174,16 @@ fn task_body(
             [TaskField::Title, TaskField::Instructions]
                 .map(|field| task_field(draft, field, on_action)),
         )
+        .child(explained_heading(
+            AGENT_TASK_ROLE_KEY,
+            copy::AGENT_TASK_ROLE_LABEL,
+            &copy::AGENT_TASK_ROLE_ABOUT,
+        ))
         .children(TASK_KINDS.iter().map(|option| kind_row(option, draft, on_action)))
         .children(match draft.kind() {
             TaskKind::Reviewer(target) => Some(review_target_picker(draft, target, on_action)),
-            TaskKind::Feature | TaskKind::Conflict => None,
-        })
-        .child(muted_text(copy::AGENT_TASK_NOTE))
-        .child(blocker_row(draft.blocker()));
+            TaskKind::Feature => None,
+        });
     v_flex()
         .flex_1()
         .min_h_0()
@@ -203,7 +193,7 @@ fn task_body(
 
 fn task_footer(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentRunAction>) -> Div {
     modal_footer()
-        .child(div().flex_1())
+        .child(div().flex_1().min_w_0().children(draft.blocker().map(muted_text)))
         .child(button(
             ButtonKind::Secondary,
             AGENT_TASK_CANCEL_ID,

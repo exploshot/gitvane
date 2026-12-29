@@ -1,4 +1,5 @@
 use chrono::{DateTime, Days, Local, NaiveDate};
+use gitvane_core::agent_run_setup::ANTIGRAVITY_ACCOUNT_MODEL;
 use shared_errors::{AgentHistoryRejection, Error, Result};
 use shared_types::AgentRun;
 use shared_types::model_pool_history::{ModelPoolBinding, ModelPoolObservability};
@@ -7,6 +8,7 @@ use shared_types::repository_insights::{AgentTypeRunStats, RepositoryAgentRunSta
 use super::agent_runs::{AgentRunsModel, cost_label, run_kind_label, sum_reported, usage_totals};
 use super::flow_runs::{MILLIS_PER_SECOND, elapsed_label};
 use super::insights::group_thousands;
+use super::run_account::RunAccount;
 use crate::copy;
 use crate::messages::escape_control;
 use crate::theme;
@@ -126,9 +128,17 @@ pub fn usage_view(model: &AgentRunsModel) -> Option<UsageView> {
     })
 }
 
-fn binding_text(binding: &ModelPoolBinding) -> String {
+fn binding_text(binding: &ModelPoolBinding, accounts: &[RunAccount]) -> String {
+    let account = accounts.iter().find(|account| account.id == binding.account_id);
+    let model = binding.model.as_deref().map(|model| match model {
+        ANTIGRAVITY_ACCOUNT_MODEL => copy::AGENT_RUN_PROGRAM_MODEL,
+        named => named,
+    });
     let limited = binding.limit_signal.as_ref().map(|_| copy::AGENT_MODEL_POOL_LIMITED);
-    [Some(binding.account_id.as_str()), binding.model.as_deref(), limited]
+    let provider = account
+        .map(|account| account.name.as_str())
+        .or_else(|| binding.vendor.as_deref().map(copy::agent_vendor_name));
+    [provider, model, limited]
         .into_iter()
         .flatten()
         .map(escape_control)
@@ -136,9 +146,10 @@ fn binding_text(binding: &ModelPoolBinding) -> String {
         .join(LIST_SEPARATOR)
 }
 
-pub fn pool_account(pool: &ModelPoolObservability) -> Option<String> {
+pub fn pool_account(pool: &ModelPoolObservability, accounts: &[RunAccount]) -> Option<String> {
     let ModelPoolObservability::Available { bindings, .. } = pool else {
         return None;
     };
-    bindings.first().map(binding_text)
+    let text = binding_text(bindings.first()?, accounts);
+    (!text.is_empty()).then_some(text)
 }

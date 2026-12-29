@@ -1,6 +1,6 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, div, px};
+use gpui::{AnyElement, Div, ElementId, div, px};
 use gpui_base::v_flex;
 use shared_types::agent_tooling::{
     McpServerActivation, McpServerStatus, SavedToolApproval, ToolApprovalScope, ToolCallRecord,
@@ -10,14 +10,15 @@ use shared_types::agent_tooling::{
 use super::{consequence_confirmation, scrim_modal};
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ScrollRegion, TooltipExt, action_click, badge, button,
-    meta_text, muted_text, press_if, secondary_button, skeleton_block, toggle,
+    info_hint, meta_text, muted_text, press, press_if, secondary_button, skeleton_block, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
-    AGENT_TOOLING_APPROVE_ID, AGENT_TOOLING_CONFIRMATION, AGENT_TOOLING_PANEL_SELECTOR,
-    AGENT_TOOLING_PREVIEW_ID, AGENT_TOOLING_REFRESH_ID, AGENT_TOOLING_SAVED_LIST_ID,
-    AGENT_TOOLING_TAKE_BACK_ALL_ID, AGENT_TOOLING_TAKE_BACK_REPOSITORY_ID, agent_tooling_scope_id,
-    agent_tooling_server_id, agent_tooling_take_back_id, agent_tooling_tool_id,
+    AGENT_TOOLING_APPROVE_ID, AGENT_TOOLING_CALL_PREFIX, AGENT_TOOLING_CONFIRMATION,
+    AGENT_TOOLING_PANEL_SELECTOR, AGENT_TOOLING_PREVIEW_ID, AGENT_TOOLING_REFRESH_ID,
+    AGENT_TOOLING_SAVED_LIST_ID, AGENT_TOOLING_TAKE_BACK_ALL_ID,
+    AGENT_TOOLING_TAKE_BACK_REPOSITORY_ID, agent_tooling_scope_id, agent_tooling_server_id,
+    agent_tooling_take_back_id, agent_tooling_tool_id, info_hint_id,
 };
 use crate::messages::escape_control;
 use crate::model::{APPROVAL_SCOPES, AgentChannelsModel, ChannelAction};
@@ -29,8 +30,12 @@ use crate::theme::{self, ThemeStyle};
 type Handler = ActionHandler<ChannelAction>;
 
 fn scope_row(model: &AgentChannelsModel, on_action: &Handler) -> Div {
+    let offered = |scope: &ToolApprovalScope| {
+        *scope != ToolApprovalScope::PerRun || model.live() || model.scope() == Some(*scope)
+    };
     let segments = APPROVAL_SCOPES
         .into_iter()
+        .filter(offered)
         .map(|scope| Segment {
             id: agent_tooling_scope_id(&format!("{scope:?}")),
             label: copy::tooling_scope(scope).into(),
@@ -97,7 +102,14 @@ fn server_row(server: &McpServerStatus, on_action: &Handler) -> Div {
         .map(|_| (copy::AGENT_TOOLING_DEFINITION_DIGEST, server.effective_digest.as_str()));
     let recorded = activation
         .map(|activation| (copy::AGENT_TOOLING_RECORDED_DIGEST, activation.definition_digest()));
-    let details = executable.into_iter().chain(effective).chain(recorded).map(digest_line);
+    let digests = effective.into_iter().chain(recorded).map(move |(label, value)| {
+        let owner = ElementId::from(agent_tooling_server_id(&server.server_id));
+        digest_line(owner, label, value)
+    });
+    let executable = executable.map(|(label, value)| {
+        let separator = copy::AGENT_CHANNELS_LABEL_SEPARATOR;
+        meta_text(format!("{label}{separator}{}", escape_control(value)))
+    });
     let head = layout::inline(layout::NORMAL)
         .child(layout::flexible().truncate().child(escape_control(&server.server_id)))
         .child(badge(state, tone))
@@ -106,12 +118,11 @@ fn server_row(server: &McpServerStatus, on_action: &Handler) -> Div {
             active,
             press_if(server.definition.is_some() || active, action_click(on_action, action)),
         ));
-    v_flex().child(head).children(details)
+    v_flex().child(head).children(executable).children(digests)
 }
 
-fn digest_line((label, value): (&str, &str)) -> Div {
-    let separator = copy::AGENT_CHANNELS_LABEL_SEPARATOR;
-    meta_text(format!("{label}{separator}{}", escape_control(value)))
+fn digest_line(owner: ElementId, label: &'static str, value: &str) -> impl IntoElement + use<> {
+    meta_text(label).id((owner, label)).hint(escape_control(value))
 }
 
 fn saved_row(saved: &SavedToolApproval, on_action: &Handler) -> Div {
@@ -122,8 +133,6 @@ fn saved_row(saved: &SavedToolApproval, on_action: &Handler) -> Div {
     };
     let scope = copy::tooling_scope(saved.approval.scope());
     let run = saved.approval.run_id().map(|run| meta_text(run.to_hex()).truncate());
-    let shared = (saved.approval.scope() == ToolApprovalScope::Global)
-        .then(|| meta_text(copy::AGENT_TOOLING_SAVED_SHARED).truncate());
     let headline =
         format!("{}{sep}{scope}{sep}{repository}", copy::tooling_tool(saved.approval.tool()));
     let saved_time = saved.saved_at_seconds.and_then(|seconds| {
@@ -143,7 +152,7 @@ fn saved_row(saved: &SavedToolApproval, on_action: &Handler) -> Div {
             copy::AGENT_TOOLING_TAKE_BACK,
             action_click(on_action, ChannelAction::TakeBackOne(saved.id.clone())),
         ));
-    v_flex().child(head).children(run).children(shared)
+    v_flex().child(head).children(run)
 }
 
 fn saved_section(model: &AgentChannelsModel, on_action: &Handler) -> Div {
@@ -164,10 +173,17 @@ fn saved_section(model: &AgentChannelsModel, on_action: &Handler) -> Div {
             ChannelAction::TakeBackAll,
         ),
     ]
-    .map(|(id, label, enabled, action)| {
-        let press = press_if(enabled, action_click(on_action, action));
-        button(ButtonKind::Secondary, id, label, press).into_any_element()
+    .into_iter()
+    .filter(|(_, _, offered, _)| *offered)
+    .map(|(id, label, _, action)| {
+        secondary_button(id, label, action_click(on_action, action)).into_any_element()
     });
+    let about = info_hint(
+        info_hint_id(AGENT_TOOLING_SAVED_LIST_ID),
+        copy::AGENT_TOOLING_SAVED,
+        &copy::AGENT_TOOLING_SAVED_ABOUT,
+    );
+    let header = std::iter::once(about.into_any_element()).chain(buttons);
     let area = match saved {
         Some(rows) if any => {
             let rows = rows.iter().map(|row| saved_row(row, on_action));
@@ -182,9 +198,9 @@ fn saved_section(model: &AgentChannelsModel, on_action: &Handler) -> Div {
     } else {
         copy::AGENT_TOOLING_SAVED_EMPTY
     };
-    titled_section(copy::AGENT_TOOLING_SAVED, buttons, area, empty)
+    titled_section(copy::AGENT_TOOLING_SAVED, header, area, empty)
         .flex_none()
-        .h(px(theme::AGENT_TOOLING_SAVED_HEIGHT_PX))
+        .when(any, |section| section.h(px(theme::AGENT_TOOLING_SAVED_HEIGHT_PX)))
 }
 
 fn call_row(call: &ToolCallRecord) -> Div {
@@ -199,9 +215,12 @@ fn call_row(call: &ToolCallRecord) -> Div {
     };
     let detail =
         format!("{result}{}{}{unit}", copy::AGENT_CHANNELS_DETAIL_SEPARATOR, call.elapsed_ms());
-    let arguments = digest_line((copy::AGENT_TOOLING_ARGUMENT_DIGEST, call.argument_sha256()));
-    let output =
-        call.result_sha256().map(|digest| digest_line((copy::AGENT_TOOLING_RESULT_DIGEST, digest)));
+    let owner = ElementId::from((AGENT_TOOLING_CALL_PREFIX, call.sequence()));
+    let arguments =
+        digest_line(owner.clone(), copy::AGENT_TOOLING_ARGUMENT_DIGEST, call.argument_sha256());
+    let output = call
+        .result_sha256()
+        .map(|digest| digest_line(owner, copy::AGENT_TOOLING_RESULT_DIGEST, digest));
     let unanswered = ToolDecision::Denied { source: ToolDecisionSource::Unanswered };
     let next =
         (call.decision() == unanswered).then(|| meta_text(copy::AGENT_TOOLING_UNANSWERED_NEXT));
@@ -222,31 +241,38 @@ fn grant_section(model: &AgentChannelsModel, on_action: &Handler) -> Div {
             ),
             (copy::AGENT_TOOLING_SERVER, escape_control(preview.server())),
             (copy::AGENT_TOOLING_FENCE, preview.fence().to_string()),
-            (copy::AGENT_TOOLING_DIGEST, escape_control(preview.configuration_digest())),
         ]
         .map(|(label, value)| inspector_field_row(label, value, None))
         .into_iter()
+        .chain(std::iter::once(div().child(digest_line(
+            ElementId::from(AGENT_TOOLING_PREVIEW_ID),
+            copy::AGENT_TOOLING_DIGEST,
+            preview.configuration_digest(),
+        ))))
         .chain(preview.policy_decisions().iter().map(move |row| tool_row(model, row, on_action)))
     });
-    let empty =
-        if model.live() { copy::AGENT_TOOLING_NO_PREVIEW } else { copy::AGENT_TOOLING_NOT_LIVE };
-    titled_section(copy::AGENT_TOOLING_GRANT, [], rows, empty)
+    let about = info_hint(
+        info_hint_id(AGENT_TOOLING_APPROVE_ID),
+        copy::AGENT_TOOLING_GRANT,
+        &copy::AGENT_TOOLING_GRANT_ABOUT,
+    );
+    let header = [about.into_any_element()];
+    titled_section(copy::AGENT_TOOLING_GRANT, header, rows, copy::AGENT_TOOLING_NO_PREVIEW)
         .child(muted_text(model.grant_state()))
-        .child(muted_text(copy::AGENT_TOOLING_NEXT_LAUNCH))
         .child(
             layout::row(layout::NORMAL)
                 .child(button(
                     ButtonKind::Secondary,
                     AGENT_TOOLING_PREVIEW_ID,
                     copy::AGENT_TOOLING_PREVIEW,
-                    press_if(model.live(), action_click(on_action, ChannelAction::PreviewGrant)),
+                    press(action_click(on_action, ChannelAction::PreviewGrant)),
                 ))
                 .child(button(
                     ButtonKind::Primary,
                     AGENT_TOOLING_APPROVE_ID,
                     copy::AGENT_TOOLING_APPROVE,
                     press_if(
-                        model.live() && !model.selected_tools().is_empty(),
+                        !model.selected_tools().is_empty(),
                         action_click(on_action, ChannelAction::ApproveGrant),
                     ),
                 )),
@@ -273,9 +299,18 @@ pub fn agent_tooling_panel(model: &AgentChannelsModel, on_action: &Handler) -> A
             Box::new(action_click(on_action, ChannelAction::DismissPending)),
         ))
     });
+    let live = model.live();
+    let refresh = live.then(|| {
+        secondary_button(
+            AGENT_TOOLING_REFRESH_ID,
+            copy::REFRESH,
+            action_click(on_action, ChannelAction::Refresh),
+        )
+        .into_any_element()
+    });
     let panel = panel
         .child(scope_row(model, on_action))
-        .child(grant_section(model, on_action))
+        .children(live.then(|| grant_section(model, on_action)))
         .child(saved_section(model, on_action))
         .child(titled_section(
             copy::AGENT_TOOLING_SERVERS,
@@ -288,20 +323,9 @@ pub fn agent_tooling_panel(model: &AgentChannelsModel, on_action: &Handler) -> A
         ))
         .child(titled_section(
             copy::AGENT_TOOLING_CALLS,
-            [secondary_button(
-                AGENT_TOOLING_REFRESH_ID,
-                copy::REFRESH,
-                action_click(on_action, ChannelAction::Refresh),
-            )
-            .into_any_element()],
+            refresh,
             tooling.into_iter().flat_map(|snapshot| &snapshot.calls).map(call_row),
             copy::AGENT_TOOLING_CALLS_EMPTY,
-        ))
-        .child(titled_section(
-            copy::AGENT_TOOLING_PROPOSALS,
-            [],
-            [],
-            copy::AGENT_TOOLING_PROPOSALS_DETAIL,
         ));
     div().size_full().child(panel).children(confirmation).into_any_element()
 }

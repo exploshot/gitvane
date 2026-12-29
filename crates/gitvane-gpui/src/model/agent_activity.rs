@@ -5,7 +5,7 @@ use shared_types::agent_runtime::{AgentRunStep, IsolationClass};
 use shared_types::agent_tooling::{ToolCallRecord, ToolDecision};
 use shared_types::{RunState, RunStepKind, RunStepState};
 
-use super::agent_runs::{failure_line, step_kind_label};
+use super::agent_runs::{failure_line, internal_phase, step_kind_label};
 use super::flow_runs::{MILLIS_PER_SECOND, elapsed_label};
 use crate::copy;
 use crate::messages::escape_control;
@@ -61,7 +61,7 @@ fn prepared_row(detail: &AgentRunDetail) -> Option<ActivityRow> {
     Some(ActivityRow {
         kind: ActivityKind::Prepared,
         at_ms: Some(started),
-        text: copy::agent_activity_prepared(machine, &elapsed_label(seconds)),
+        text: copy::agent_activity_prepared(machine, (seconds > 0).then(|| elapsed_label(seconds))),
     })
 }
 
@@ -142,7 +142,7 @@ pub fn activity_rows<'a>(
         .steps
         .iter()
         .filter(|step| step.state == RunStepState::Failed)
-        .filter(|step| step.kind != RunStepKind::EgressDenied)
+        .filter(|step| step.kind != RunStepKind::EgressDenied && !internal_phase(step.kind))
         .map(|step| ActivityRow {
             kind: ActivityKind::StepFailed,
             at_ms: Some(step.started_at_ms),

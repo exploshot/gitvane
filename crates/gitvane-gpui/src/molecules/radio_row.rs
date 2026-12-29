@@ -25,15 +25,19 @@ fn radio(selected: bool) -> Div {
         })
 }
 
-fn row(
+pub fn radio_row(
     id: SharedString,
     label: impl Into<SharedString>,
     detail: Option<SharedString>,
     selected: bool,
-    on_click: Option<ClickHandler>,
+    on_click: ClickHandler,
 ) -> Stateful<Div> {
     let selector = id.clone();
-    let enabled = on_click.is_some();
+    let handler: ClickHandler = Box::new(move |event, window, cx| {
+        if !selected {
+            on_click(event, window, cx);
+        }
+    });
     let row = pressable(
         selected_wash(
             layout::inline(px(theme::SPACE_12_PX))
@@ -51,26 +55,10 @@ fn row(
                 .children(detail.map(meta_text)),
         ),
         id,
-        on_click.map(|handler| -> ClickHandler {
-            Box::new(move |event, window, cx| {
-                if !selected {
-                    handler(event, window, cx);
-                }
-            })
-        }),
+        Some(handler),
     )
     .debug_selector(move || selector.to_string());
-    if enabled { hover_wash(row) } else { row }
-}
-
-pub fn radio_row(
-    id: SharedString,
-    label: impl Into<SharedString>,
-    detail: Option<SharedString>,
-    selected: bool,
-    on_click: ClickHandler,
-) -> Stateful<Div> {
-    row(id, label, detail, selected, Some(on_click))
+    hover_wash(row)
 }
 
 pub fn explained_radio_row(
@@ -93,12 +81,4 @@ pub fn explained_radio_row(
         }
     });
     hover_wash(pressable(frame, id, Some(handler)))
-}
-
-pub fn disabled_radio_row(
-    id: SharedString,
-    label: impl Into<SharedString>,
-    reason: SharedString,
-) -> Stateful<Div> {
-    row(id, label, Some(reason), false, None)
 }

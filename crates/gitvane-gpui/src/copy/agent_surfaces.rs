@@ -14,6 +14,7 @@ pub const AGENT_PAGE_BACK_TO_RUNS: &str = "Runs";
 pub const AGENT_PAGE_DETAILS: &str = "Details";
 pub const AGENT_PAGE_MESSAGES: &str = "Messages";
 pub const AGENT_PAGE_FULL_LOG: &str = "Full log";
+pub const AGENT_PAGE_OPEN_LOG: &str = "Open log";
 pub const AGENT_PAGE_SHOW_LIST: &str = "Show list";
 pub const AGENT_PAGE_MORE: &str = "More";
 pub const AGENT_PAGE_CLOSE: &str = "Close";

@@ -1,5 +1,6 @@
 use crate::agent_run_egress::ProviderSessionGateway;
 use crate::model_providers::model_provider_profile_root;
+pub use agents::ANTIGRAVITY_ACCOUNT_MODEL;
 use agents::microvm::session::{MicroVmRunner, SelectedCliProfile, SelectedCliProfileLoader};
 use agents::{ContainedWorkerBackend, LeaseService};
 use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::SharedString;
 use shared_errors::{
-    AgentRunOutputInvalidCause, AgentStreamRejection, AgentToolingRejection, Error,
+    AgentRunError, AgentRunOutputInvalidCause, AgentStreamRejection, AgentToolingRejection, Error,
     ModelKeyRefusal, Result,
 };
 use shared_types::account_registry::AccountId;
@@ -19,6 +19,7 @@ use shared_types::flow::FlowExecution;
 use shared_types::microvm::EgressDenyReason;
 use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::repository_insights::{AgentTypeRunStats, RepositoryAgentRunStatsOutcome};
+use shared_types::text_safety::bounded_line;
 use shared_types::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, RepositoryAgentChoice,
     RunFailure, RunKind, RunState, RunStepKind, RunStepState,
@@ -27,7 +28,9 @@ use workspace_runtime::agent_author::{
     AuthorArtifactUnavailableReason, AuthorPublishOutcome, AuthorPublishRefusal,
 };
 use workspace_runtime::agent_runs::{
-    AgentRunsUnavailableReason, RunOutputRead, repository_unavailable_reason,
+    AgentRunsUnavailableReason, CLI_STDERR_ARTIFACT_KIND, GUEST_OUTPUT_CAUSE_ARTIFACT_KIND,
+    GUEST_SERIAL_ARTIFACT_KIND, RELAY_TRANSPORT_ARTIFACT_KIND, RUN_OUTPUT_ARTIFACT_KIND,
+    RunOutputRead, TERMINAL_USE_ARTIFACT_KIND, repository_unavailable_reason,
     vm_terminal_availability,
 };
 
@@ -237,6 +240,76 @@ fn worktree_availability_label(availability: AgentHistoryWorktreeAvailability) -
         AgentHistoryWorktreeAvailability::Unavailable => copy::AGENT_RUN_WORKTREE_UNAVAILABLE,
     }
 }
+
+pub(super) fn internal_phase(kind: RunStepKind) -> bool {
+    matches!(kind, RunStepKind::GuestExit | RunStepKind::Reconcile)
+}
+
+fn ended(state: RunState) -> bool {
+    matches!(
+        state,
+        RunState::Completed | RunState::Failed | RunState::Cancelled | RunState::RecoveryBlocked
+    )
+}
+
+fn diagnostic_text(diagnostic: &str) -> Option<String> {
+    let report = diagnostic
+        .find('{')
+        .and_then(|start| serde_json::from_str::<serde_json::Value>(&diagnostic[start..]).ok());
+    let named = report.as_ref().and_then(|report| {
+        let error = report
+            .get("short_error")
+            .or_else(|| report.get("error")?.get("message"))
+            .or_else(|| report.get("message"))?;
+        error.as_str()?.lines().next()
+    });
+    named.or(Some(diagnostic)).map(str::to_owned)
+}
+
+pub fn cli_exit_reason(failure: &RunFailure) -> Option<String> {
+    let RunFailure::AgentCliExited { diagnostic, stderr_tail, .. } = failure else {
+        return None;
+    };
+    let text =
+        diagnostic.as_ref().and_then(|found| diagnostic_text(found.as_str())).or_else(|| {
+            let tail = stderr_tail.as_ref()?.as_str();
+            tail.lines().rfind(|line| !line.trim().is_empty()).map(str::to_owned)
+        })?;
+    let reason = bounded_line(&copy::hide_home(&text), theme::AGENT_REASON_MAX_CHARS);
+    (!reason.is_empty()).then_some(reason)
+}
+
+pub fn output_note(error: &Error) -> Option<&'static str> {
+    let Error::AgentRun { reason } = error else {
+        return None;
+    };
+    match reason {
+        AgentRunError::NoOutput { .. } | AgentRunError::RunFailed { .. } => {
+            Some(copy::AGENT_RUNS_NO_OUTPUT)
+        }
+        AgentRunError::OutputInvalid { .. } | AgentRunError::OutputTerminalMissing { .. } => {
+            Some(copy::AGENT_RUNS_OUTPUT_REJECTED)
+        }
+        AgentRunError::ArtifactReferenceRequired { .. } => Some(copy::AGENT_RUNS_OUTPUT_IN_FILES),
+        _ => None,
+    }
+}
+
+pub fn artifact_name(kind: &str) -> String {
+    let known = ARTIFACT_NAMES.iter().find(|(base, _)| {
+        kind.strip_prefix(base).is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+    });
+    known.map_or_else(|| escape_control(kind), |(_, name)| (*name).to_owned())
+}
+
+const ARTIFACT_NAMES: [(&str, &str); 6] = [
+    (RUN_OUTPUT_ARTIFACT_KIND, copy::AGENT_FILE_OUTPUT),
+    (GUEST_SERIAL_ARTIFACT_KIND, copy::AGENT_FILE_MACHINE_CONSOLE),
+    (CLI_STDERR_ARTIFACT_KIND, copy::AGENT_FILE_ERRORS),
+    (RELAY_TRANSPORT_ARTIFACT_KIND, copy::AGENT_FILE_CONNECTION),
+    (GUEST_OUTPUT_CAUSE_ARTIFACT_KIND, copy::AGENT_FILE_REJECTION),
+    (TERMINAL_USE_ARTIFACT_KIND, copy::AGENT_FILE_TERMINAL),
+];
 
 pub fn failure_line(failure: &RunFailure) -> String {
     let label = match failure {
@@ -858,13 +931,33 @@ impl AgentRunsModel {
 
     pub fn output_wanted(&self) -> Option<AgentRunId> {
         let run = self.selected_run()?;
-        (RunGroup::of(run.state) == RunGroup::Finished
-            && self.console.output_loaded_for != Some(run.run_id))
-        .then_some(run.run_id)
+        (ended(run.state) && self.console.output_loaded_for != Some(run.run_id))
+            .then_some(run.run_id)
     }
 
     pub fn output_pending(&self) -> bool {
-        self.selected_run().is_some_and(|run| RunGroup::of(run.state) != RunGroup::Finished)
+        self.selected_run().is_some_and(|run| !ended(run.state))
+    }
+
+    pub fn apply_output_note(&mut self, run_id: AgentRunId, note: &str) {
+        if self.is_selected(run_id) {
+            self.console.output.clear();
+            self.console.output.push_text(note);
+            self.console.output_loaded_for = Some(run_id);
+        }
+    }
+
+    pub fn phase_lines(&self) -> Vec<String> {
+        self.selected_detail()
+            .into_iter()
+            .flat_map(|detail| &detail.steps)
+            .filter(|step| internal_phase(step.kind) && step.state == RunStepState::Failed)
+            .map(|step| copy::agent_activity_step_failed(step_kind_label(step.kind)))
+            .collect()
+    }
+
+    pub fn exit_reason(&self) -> Option<String> {
+        cli_exit_reason(self.selected_run()?.failure.as_ref()?)
     }
 
     pub fn artifacts(&self) -> &[AgentArtifact] {
@@ -1193,12 +1286,10 @@ impl AgentRunsModel {
             .map(|()| (run.run_id, run_title(run)))
     }
 
-    pub fn user_layer_line(&self) -> Option<String> {
+    pub fn user_layer_line(&self) -> Option<(String, String)> {
         self.selected_detail()?.user_layer.as_ref().map(|layer| {
-            copy::agent_runs_user_layer(
-                &escape_control(&layer.name),
-                &escape_control(&layer.sha256),
-            )
+            let line = copy::agent_runs_user_layer(&escape_control(&layer.name));
+            (line, copy::agent_runs_artifact_digest(&escape_control(&layer.sha256)))
         })
     }
 
@@ -1359,9 +1450,10 @@ impl AgentRunsModel {
         if !self.is_selected(run_id) {
             return;
         }
-        self.console.output.clear();
-        self.console.output.push_text(output.text().as_str());
-        self.console.output_loaded_for = Some(run_id);
+        let text = output.text();
+        let shown =
+            if text.as_str().is_empty() { copy::AGENT_RUNS_NO_OUTPUT } else { text.as_str() };
+        self.apply_output_note(run_id, shown);
         self.keep_output_tail(run_id, true, output.text().as_str());
     }
 

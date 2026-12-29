@@ -133,7 +133,7 @@ pub use kept::KeptRow;
 pub use live_log::output_tail_start;
 use live_log::{LiveLog, LiveLogs, LogStream};
 pub use output::*;
-pub use vm_terminal::vm_terminal_availability;
+pub use vm_terminal::{TERMINAL_USE_ARTIFACT_KIND, vm_terminal_availability};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentRunsUnavailableReason {
@@ -173,15 +173,15 @@ const INBOX_DOORBELL_ATTEMPTS_START: u64 = 0;
 
 const RUN_OWNER_PREFIX: &str = "agent-run-";
 
-const RUN_OUTPUT_ARTIFACT_KIND: &str = "run-output";
+pub const RUN_OUTPUT_ARTIFACT_KIND: &str = "run-output";
 
-const GUEST_SERIAL_ARTIFACT_KIND: &str = "guest-serial-tail";
+pub const GUEST_SERIAL_ARTIFACT_KIND: &str = "guest-serial-tail";
 
-const CLI_STDERR_ARTIFACT_KIND: &str = "cli-stderr-tail";
+pub const CLI_STDERR_ARTIFACT_KIND: &str = "cli-stderr-tail";
 
-const RELAY_TRANSPORT_ARTIFACT_KIND: &str = "relay-transport-cause";
+pub const RELAY_TRANSPORT_ARTIFACT_KIND: &str = "relay-transport-cause";
 
-const GUEST_OUTPUT_CAUSE_ARTIFACT_KIND: &str = "guest-output-cause";
+pub const GUEST_OUTPUT_CAUSE_ARTIFACT_KIND: &str = "guest-output-cause";
 
 const FINAL_TAIL_ARTIFACT_SUFFIX: &str = "-final";
 

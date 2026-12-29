@@ -1,7 +1,7 @@
 use super::*;
 use shared_errors::TerminalError;
 
-const TERMINAL_USE_ARTIFACT_KIND: &str = "terminal-used";
+pub const TERMINAL_USE_ARTIFACT_KIND: &str = "terminal-used";
 const TERMINAL_USE_NOTE: &str = "A person opened a terminal in this run's virtual machine. Changes made there are part of the run's result.\n";
 
 fn terminal_refusal(reason: TerminalError) -> Error {

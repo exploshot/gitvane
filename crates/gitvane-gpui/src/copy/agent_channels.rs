@@ -1,3 +1,4 @@
+use super::about::About;
 use super::{AGENT_RUN_KIND_AUTHOR, AGENT_RUN_KIND_CONFLICT, AGENT_RUN_KIND_REVIEWER};
 use shared_types::agent_bus::{BusMessageKind, DeliveryState, MailboxMode};
 use shared_types::agent_tooling::{
@@ -30,11 +31,21 @@ pub const AGENT_TOOLING_SCOPE: &str = "Approval scope";
 pub const AGENT_TOOLING_GRANT: &str = "Tool grant";
 pub const AGENT_TOOLING_PREVIEW: &str = "Preview grant";
 pub const AGENT_TOOLING_APPROVE: &str = "Approve selected";
-pub const AGENT_TOOLING_NO_PREVIEW: &str = "Preview the grant to choose which tools to approve.";
+pub const AGENT_TOOLING_NO_PREVIEW: &str = "No preview yet";
+pub const AGENT_TOOLING_GRANT_ABOUT: About = [
+    "Preview the grant to choose which tools to approve.",
+    "An approval applies from the next launch. A draft tool only drafts; review the draft before applying.",
+    "No tool is approved by default.",
+];
+pub const AGENT_TOOLING_SAVED_ABOUT: About = [
+    "Permissions you saved while approving a tool.",
+    "A permission for all repositories holds in every one. Take back ends it everywhere.",
+    "No permission is saved by default.",
+];
 pub const AGENT_TOOLING_ROLE: &str = "Role";
 pub const AGENT_TOOLING_SERVER: &str = "Server";
 pub const AGENT_TOOLING_FENCE: &str = "Fence";
-pub const AGENT_TOOLING_DIGEST: &str = "Configuration digest";
+pub const AGENT_TOOLING_DIGEST: &str = "Configuration checksum";
 pub const AGENT_TOOLING_SERVERS: &str = "MCP servers";
 pub const AGENT_TOOLING_SERVERS_EMPTY: &str = "No MCP servers are configured.";
 pub const AGENT_TOOLING_ACTIVE: &str = "Active";
@@ -48,14 +59,11 @@ pub const AGENT_TOOLING_NO_RESULT: &str = "No result";
 pub const AGENT_TOOLING_GRANT_CURRENT: &str = "Grant issued in this session.";
 pub const AGENT_TOOLING_GRANT_STALE: &str = "Grant is stale; refresh and approve again.";
 pub const AGENT_TOOLING_GRANT_EXPIRED: &str = "Grant expired; approve again.";
-pub const AGENT_TOOLING_GRANT_NONE: &str = "No current grant is known in this session.";
-pub const AGENT_TOOLING_DEFINITION_DIGEST: &str = "Definition SHA-256";
-pub const AGENT_TOOLING_RECORDED_DIGEST: &str = "Last accepted definition SHA-256";
-pub const AGENT_TOOLING_ARGUMENT_DIGEST: &str = "Argument SHA-256";
-pub const AGENT_TOOLING_RESULT_DIGEST: &str = "Result SHA-256";
-pub const AGENT_TOOLING_PROPOSALS: &str = "Proposal previews";
-pub const AGENT_TOOLING_PROPOSALS_DETAIL: &str = "Review a proposal draft in its dedicated \
-     preview before applying it. Tool approval only grants access to draft creation.";
+pub const AGENT_TOOLING_GRANT_NONE: &str = "No grant in this session";
+pub const AGENT_TOOLING_DEFINITION_DIGEST: &str = "Definition checksum";
+pub const AGENT_TOOLING_RECORDED_DIGEST: &str = "Accepted definition checksum";
+pub const AGENT_TOOLING_ARGUMENT_DIGEST: &str = "Arguments checksum";
+pub const AGENT_TOOLING_RESULT_DIGEST: &str = "Result checksum";
 
 pub const AGENT_CHANNELS_LOAD_GROUP: &str = "agent-channels-load";
 pub const AGENT_CHANNELS_ACT_GROUP: &str = "agent-channels-act";
@@ -71,8 +79,6 @@ pub const JOB_APPROVING_AGENT_GRANT: &str = "Approving tool grant";
 pub const JOB_SETTING_AGENT_SCOPE: &str = "Changing approval scope";
 pub const JOB_SETTING_AGENT_ACTIVATION: &str = "Changing MCP activation";
 pub const AGENT_TOOLING_RESULT_RECORDED: &str = "Result recorded";
-pub const AGENT_TOOLING_NOT_LIVE: &str = "Grants can be previewed only while the run is running.";
-pub const AGENT_TOOLING_NEXT_LAUNCH: &str = "An approval applies from the next launch of an agent.";
 pub const AGENT_TOOLING_EXECUTABLE: &str = "Executable";
 pub const AGENT_TOOLING_WORKDIR: &str = "Working directory";
 pub const AGENT_TOOLING_CONFIRM_TITLE: &str = "Confirm tool change";
@@ -80,12 +86,9 @@ pub const AGENT_TOOLING_CONFIRM_SCOPE_WARNING: &str = "Changing this deletes eve
      permission of every repository. Agents that run now lose those tools at once.";
 pub const AGENT_TOOLING_SAVED: &str = "Saved permissions";
 pub const AGENT_TOOLING_SAVED_EMPTY: &str = "No tool permission is saved.";
-pub const AGENT_TOOLING_SAVED_SHARED: &str =
-    "Holds in every repository. Take back ends it everywhere.";
 pub const AGENT_TOOLING_SAVED_GROUP: &str = "agent-tooling-saved";
 pub const AGENT_TOOLING_SAVED_FAILED: &str = "Saved permissions could not be read";
-pub const AGENT_TOOLING_SAVED_FAILED_DETAIL: &str =
-    "The saved permissions could not be read. You can still take back all of them.";
+pub const AGENT_TOOLING_SAVED_FAILED_DETAIL: &str = "Could not be read";
 pub const AGENT_TOOLING_TAKE_BACK: &str = "Take back";
 pub const AGENT_TOOLING_TAKE_BACK_REPOSITORY: &str = "Take back this repository";
 pub const AGENT_TOOLING_TAKE_BACK_ALL: &str = "Take back all";

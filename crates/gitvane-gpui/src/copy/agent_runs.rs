@@ -62,7 +62,7 @@ pub fn agent_runs_failure_with_detail(label: &str, detail: &str) -> String {
 }
 
 pub fn agent_runs_cli_exit(code: i32) -> String {
-    format!("Agent CLI exited with code {code}. Open the Output tab to see why.")
+    format!("The agent stopped with exit code {code}")
 }
 
 pub fn agent_runs_runner_exit(code: i32) -> String {
@@ -108,13 +108,22 @@ pub const AGENT_RUN_STEP_ADMISSION: &str = "Admission";
 pub const AGENT_RUN_STEP_WORKTREE_CREATE: &str = "Create worktree";
 pub const AGENT_RUN_STEP_RUNNER_START: &str = "Start runner";
 pub const AGENT_RUN_STEP_EXECUTION: &str = "Execution";
-pub const AGENT_RUN_STEP_EGRESS_DENIED: &str = "Egress denied";
+pub const AGENT_RUN_STEP_EGRESS_DENIED: &str = "Blocked request";
 pub const AGENT_RUN_STEP_GUEST_EXIT: &str = "Guest exit";
 pub const AGENT_RUN_STEP_OUTPUT_ARTIFACT: &str = "Output artifact";
 pub const AGENT_RUN_STEP_PAUSE: &str = "Pause";
 pub const AGENT_RUN_STEP_STOP: &str = "Stop";
 pub const AGENT_RUN_STEP_RECONCILE: &str = "Reconcile";
 pub const AGENT_RUN_STEP_WORKTREE_CLEANUP: &str = "Clean up worktree";
+
+pub fn agent_vendor_name(vendor: &str) -> &str {
+    match vendor {
+        "anthropic" => "Anthropic",
+        "openai" => "OpenAI",
+        "google" => "Google",
+        named => named,
+    }
+}
 
 pub const AGENT_RUN_FACT_PROVIDER: &str = "Provider";
 pub const AGENT_RUN_FACT_TICKET: &str = "Ticket";
@@ -145,7 +154,7 @@ pub const AGENT_RUN_WORKTREE_UNAVAILABLE: &str = "Unavailable";
 
 pub const AGENT_RUN_TAB_OUTPUT: &str = "Output";
 pub const AGENT_RUN_TAB_ARTIFACTS: &str = "Artifacts";
-pub const AGENT_RUN_TAB_EGRESS: &str = "Egress";
+pub const AGENT_RUN_TAB_EGRESS: &str = "Network";
 pub const AGENT_RUN_FOLLOW: &str = "Follow";
 pub const AGENT_RUN_CONSOLE_DROPPED_PREFIX: &str = "Earlier lines dropped: ";
 
@@ -167,6 +176,16 @@ pub const AGENT_RUNS_SELECTION_MISSING: &str = "No run selected";
 pub const AGENT_RUNS_SELECT_RUN: &str =
     "The run is no longer listed. Pick another run on the left.";
 pub const AGENT_RUNS_OUTPUT_PENDING: &str = "Output appears when the run finishes.";
+pub const AGENT_RUNS_NO_OUTPUT: &str = "This run left no output.";
+pub const AGENT_RUNS_OUTPUT_REJECTED: &str = "The output of this run was rejected.";
+pub const AGENT_RUNS_OUTPUT_IN_FILES: &str = "The output is only in the files of this run.";
+pub const AGENT_RUN_PROGRAM_MODEL: &str = "the program's own model";
+pub const AGENT_FILE_OUTPUT: &str = "Agent output";
+pub const AGENT_FILE_MACHINE_CONSOLE: &str = "Virtual machine console";
+pub const AGENT_FILE_ERRORS: &str = "Agent error output";
+pub const AGENT_FILE_CONNECTION: &str = "Connection problem";
+pub const AGENT_FILE_REJECTION: &str = "Why output was rejected";
+pub const AGENT_FILE_TERMINAL: &str = "Terminal use";
 pub const AGENT_RUNS_ARTIFACTS_EMPTY: &str = "This run has no artifacts.";
 pub const AGENT_RUNS_EGRESS_EMPTY: &str = "No network requests were recorded.";
 pub const AGENT_RUNS_ARTIFACT_STALE: &str = "Artifact chunk arrived out of order";
@@ -360,7 +379,7 @@ pub const AGENT_RUN_FAILURE_ATTEMPTS_EXHAUSTED: &str =
     "Every attempt stopped at the account's rate or quota limit.";
 pub const AGENT_RUN_FAILURE_STOP_UNCONFIRMED: &str = "Stop was not confirmed";
 pub const AGENT_RUN_FAILURE_PERSISTENCE: &str = "GitVane could not read or save the state of \
-    this run. Open the Output tab, then choose Run again.";
+    this run. Choose Run again.";
 
 pub const AGENT_RUNS_TITLE: &str = "Agents";
 pub const AGENT_RUNS_LOAD_MORE: &str = "Load more";
@@ -428,8 +447,8 @@ pub fn agent_runs_partial_artifacts(count: usize) -> String {
     format!("Showing the first {count} recorded artifacts; more history is available.")
 }
 
-pub fn agent_runs_user_layer(name: &str, digest: &str) -> String {
-    format!("Attached user layer: {name}{DOT_SEPARATOR}{digest}")
+pub fn agent_runs_user_layer(name: &str) -> String {
+    format!("Attached user layer: {name}")
 }
 
 pub fn agent_runs_artifact_digest(digest: &str) -> String {

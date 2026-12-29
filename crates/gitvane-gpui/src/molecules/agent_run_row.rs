@@ -3,9 +3,11 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
 use shared_types::{AgentRun, RunState};
 
-use crate::atoms::{StatusKind, TooltipExt, meta_text, press, pressable, status_icon};
+use crate::atoms::{
+    ClickHandler, StatusKind, TooltipExt, meta_text, press, pressable, status_icon, text_action,
+};
 use crate::copy;
-use crate::element_ids::agent_run_row_id;
+use crate::element_ids::{AGENT_RUN_ADD_SIGN_IN_PREFIX, agent_run_row_id};
 use crate::model::{RunGroup, run_kind_label, run_state_tone, run_title};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
@@ -24,6 +26,7 @@ pub fn agent_run_row(
     age: String,
     selected: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    add_sign_in: Option<ClickHandler>,
 ) -> Stateful<Div> {
     let palette = theme::palette();
     let id = agent_run_row_id(&run.run_id);
@@ -31,8 +34,22 @@ pub fn agent_run_row(
     let title = SharedString::from(run_title(run));
     let kind = run_kind_label(run.kind);
     let meta = match run.state {
+        RunState::Queued if add_sign_in.is_some() => copy::RUN_SIGN_INS_IN_USE.to_owned(),
         RunState::Queued => copy::agent_run_queued_line(kind),
         _ => kind.to_owned(),
+    };
+    let trailing = match add_sign_in {
+        Some(add) => {
+            let id = format!("{AGENT_RUN_ADD_SIGN_IN_PREFIX}{}", run.run_id.to_hex());
+            let add: ClickHandler = Box::new(move |event, window, cx| {
+                cx.stop_propagation();
+                add(event, window, cx)
+            });
+            text_action(SharedString::from(id), copy::RUN_ADD_SIGN_IN, Some(add))
+                .flex_none()
+                .into_any_element()
+        }
+        None => meta_text(age).flex_none().into_any_element(),
     };
     let body = layout::row(px(theme::SPACE_8_PX))
         .debug_selector(move || selector.to_string())
@@ -62,7 +79,7 @@ pub fn agent_run_row(
                     layout::inline(layout::NORMAL)
                         .justify_between()
                         .child(meta_text(meta).truncate())
-                        .child(meta_text(age).flex_none()),
+                        .child(trailing),
                 ),
         );
     pressable(body, id, press(on_click)).hint(title)

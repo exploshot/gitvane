@@ -22,7 +22,6 @@ use gitvane_core::issue_trackers::{
 };
 use gitvane_core::model_providers::{
     self, LoginTarget, ModelProviderLoginPhase, ModelProviderLoginStatus, NewKeyAccount,
-    SignInPlace,
 };
 use gitvane_core::oauth::{SystemBrowser, sign_in_registry};
 use gitvane_core::provider_accounts::{self, SavedAccounts};
@@ -715,8 +714,7 @@ impl ManagedBackend {
 
     pub fn model_login_begin(
         &self,
-        tool: AccountToolKind,
-        existing: Option<String>,
+        target: LoginTarget,
         accepts_terms: bool,
     ) -> RuntimeFuture<ModelProviderLoginStatus> {
         let store = Arc::clone(&self.store);
@@ -724,8 +722,7 @@ impl ManagedBackend {
         let logins = Arc::clone(&self.logins);
         run_on(&self.handle, async move {
             let helper = std::env::current_exe().map_err(|_| Error::ModelProviderLoginFailed)?;
-            let new_account = existing.is_none();
-            let target = LoginTarget { tool, existing, place: SignInPlace::usual(tool) };
+            let (tool, new_account) = (target.tool, target.existing.is_none());
             if accepts_terms {
                 antigravity::confirm_terms(&store)?;
             }

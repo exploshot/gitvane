@@ -231,3 +231,20 @@ fn several_plans_are_offered_and_the_picked_number_is_sent() {
     prompt.follow(&connect(), &offered, now);
     assert_eq!(prompt.view(now).map(|view| view.phase), Some(SignInPhase::Checking));
 }
+
+#[test]
+fn the_window_checks_a_code_against_the_tool_that_asked() {
+    let long = "c".repeat(2_000);
+    for (tool, phase) in [
+        (AccountToolKind::ClaudeCode, SignInPhase::Waiting),
+        (AccountToolKind::Antigravity, SignInPhase::Checking),
+    ] {
+        let now = Instant::now();
+        let mut prompt = SignInPrompt::default();
+        prompt.follow(&ManagedCommand::ConnectModel(tool), &login_status(Some(ADDRESS)), now);
+        prompt.act(SignInAction::Edit(long.clone().into()));
+
+        assert!(prompt.act(SignInAction::Send).is_some());
+        assert_eq!(prompt.view(now).map(|view| view.phase), Some(phase));
+    }
+}

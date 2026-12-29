@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use gitvane_core::model_providers::ModelProviderLoginStatus;
-use gitvane_core::vm_sign_in::{SIGN_IN_CODE_WAIT, checked_code};
+use gitvane_core::model_providers::{ModelProviderAccount, ModelProviderLoginStatus, SignInPlace};
+use gitvane_core::vm_sign_in::{SIGN_IN_CODE_WAIT, checked_code, takes_pasted_code};
+use shared_errors::{AgentRunError, Error};
 use shared_types::account_registry::AccountToolKind;
 
 use crate::model::{KeyText, ManagedCommand};
@@ -10,11 +11,54 @@ use crate::model::{KeyText, ManagedCommand};
 const SECONDS_PER_MINUTE: u64 = 60;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelSignIn {
+    pub account: String,
+    pub tool: AccountToolKind,
+    pub another: bool,
+}
+
+impl ModelSignIn {
+    pub fn refused(error: &Error) -> Option<Self> {
+        match error {
+            Error::Dispatch { source, .. } => Self::refused(source),
+            Error::AgentRun { reason: AgentRunError::VmSignInRequired { account, tool } } => {
+                Some(Self { account: account.clone(), tool: *tool, another: false })
+            }
+            _ => None,
+        }
+    }
+
+    pub fn again(accounts: &[ModelProviderAccount], id: &str) -> Option<Self> {
+        let account = accounts.iter().find(|account| account.id == id)?;
+        Some(Self { account: account.id.clone(), tool: account.tool, another: false })
+    }
+
+    pub fn beside_full(accounts: &[ModelProviderAccount]) -> Option<(Self, String)> {
+        let full = accounts.iter().find(|account| {
+            account.enabled
+                && account.tool != AccountToolKind::Antigravity
+                && account.vm_sign_ins.is_some_and(|count| count > 0 && account.running >= count)
+        })?;
+        let request = Self { account: full.id.clone(), tool: full.tool, another: true };
+        Some((request, full.label.clone()))
+    }
+
+    pub fn command(&self) -> ManagedCommand {
+        ManagedCommand::SignInModel {
+            account: self.account.clone(),
+            tool: self.tool,
+            place: SignInPlace::VirtualMachine { another: self.another },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignInAction {
     Edit(KeyText),
     Send,
     Pick(usize),
     Reopen,
+    CopyCode,
     Restart,
     Close,
 }
@@ -30,8 +74,10 @@ pub enum SignInPhase {
 #[derive(Debug)]
 struct Asked {
     account: String,
+    tool: AccountToolKind,
     restart: ManagedCommand,
     url: String,
+    device_code: Option<String>,
     code: KeyText,
     phase: SignInPhase,
     deadline: Instant,
@@ -41,6 +87,8 @@ struct Asked {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct SignInView<'a> {
+    pub tool: AccountToolKind,
+    pub device_code: Option<&'a str>,
     pub code: &'a str,
     pub phase: SignInPhase,
     pub minutes_left: u64,
@@ -61,16 +109,21 @@ impl SignInPrompt {
         status: &ModelProviderLoginStatus,
         now: Instant,
     ) {
-        let (Some(account), Some(url)) = (&status.account_id, &status.sign_in_url) else {
+        let (Some(account), Some(url), Some(tool)) =
+            (&status.account_id, &status.sign_in_url, restart.sign_in_tool())
+        else {
             return;
         };
         if let Some(asked) = &mut self.asked
             && asked.account == *account
-            && asked.plans.is_empty()
-            && !status.plans.is_empty()
         {
-            asked.plans.clone_from(&status.plans);
-            asked.phase = SignInPhase::Choosing;
+            if status.device_code.is_some() {
+                asked.device_code.clone_from(&status.device_code);
+            }
+            if asked.plans.is_empty() && !status.plans.is_empty() {
+                asked.plans.clone_from(&status.plans);
+                asked.phase = SignInPhase::Choosing;
+            }
         }
         let waits =
             self.asked.as_ref().is_some_and(|asked| asked.account != *account || asked.url == *url);
@@ -79,8 +132,10 @@ impl SignInPrompt {
         }
         self.asked = Some(Asked {
             account: account.clone(),
+            tool,
             restart: restart.clone(),
             url: url.clone(),
+            device_code: status.device_code.clone(),
             code: KeyText::default(),
             phase: SignInPhase::Waiting,
             deadline: now + SIGN_IN_CODE_WAIT,
@@ -105,6 +160,8 @@ impl SignInPrompt {
 
     pub fn view(&self, now: Instant) -> Option<SignInView<'_>> {
         self.asked.as_ref().map(|asked| SignInView {
+            tool: asked.tool,
+            device_code: asked.device_code.as_deref(),
             code: asked.code.as_str(),
             phase: asked.phase,
             minutes_left: asked
@@ -141,16 +198,20 @@ impl SignInPrompt {
                 })
             }
             SignInAction::Send => {
-                if asked.phase != SignInPhase::Waiting || asked.code.as_str().trim().is_empty() {
+                if asked.phase != SignInPhase::Waiting
+                    || !takes_pasted_code(asked.tool)
+                    || asked.code.as_str().trim().is_empty()
+                {
                     return None;
                 }
                 let code = KeyText::from(asked.code.as_str().trim().to_owned());
-                if checked_code(AccountToolKind::Antigravity, code.as_str()).is_ok() {
+                if checked_code(asked.tool, code.as_str()).is_ok() {
                     asked.phase = SignInPhase::Checking;
                     asked.code = KeyText::default();
                 }
                 Some(ManagedCommand::SubmitModelCode { account: asked.account.clone(), code })
             }
+            SignInAction::CopyCode => asked.device_code.clone().map(ManagedCommand::CopyText),
             SignInAction::Reopen => Some(ManagedCommand::OpenLink(asked.url.clone())),
             SignInAction::Restart => self.asked.take().map(|asked| asked.restart),
             SignInAction::Close => {

@@ -9,10 +9,10 @@ use gitvane_core::antigravity::{
 use gitvane_core::companion::PairingStage;
 use gitvane_core::model_providers::{
     ModelKeyService, ModelProviderAccount, ModelProviderAvailability, ModelProviderLane,
-    ModelProviderSnapshot,
+    ModelProviderSnapshot, SignInPlace,
 };
 use gitvane_core::provider_accounts::{SavedAccountUnavailable, SavedAccounts};
-use gitvane_core::vm_sign_in::SignInStep;
+use gitvane_core::vm_sign_in::{SignInStep, takes_pasted_code};
 use shared_errors::{Error, Result};
 use shared_types::account_registry::{
     AccountToolKind, LoginEmail, OPENROUTER_SERVICE_URL, RunSpendingLimit,
@@ -34,7 +34,7 @@ use crate::atoms::BadgeTone;
 use crate::copy::{self, About};
 use crate::element_ids;
 use crate::model::times::message_label;
-use crate::model::{CommandKind, CommandReport, KeyText};
+use crate::model::{CommandKind, CommandReport, KeyText, ModelSignIn};
 use crate::system_notifications::Availability;
 use crate::theme;
 
@@ -102,7 +102,7 @@ pub enum ManagedCommand {
     BeginModelLimit { account: String, limit: RunSpendingLimit, revision: String },
     SetModelLimit { account: String, limit: RunSpendingLimit, revision: String },
     ConnectModel(AccountToolKind),
-    SignInModel { account: String, tool: AccountToolKind },
+    SignInModel { account: String, tool: AccountToolKind, place: SignInPlace },
     CancelModelLogin(String),
     BeginAntigravityTerms { account: Option<String> },
     ConfirmAntigravityTerms { account: Option<String> },
@@ -140,6 +140,28 @@ pub enum ManagedCommand {
 }
 
 impl ManagedCommand {
+    pub fn sign_in_tool(&self) -> Option<AccountToolKind> {
+        match self {
+            Self::ConnectModel(tool) | Self::SignInModel { tool, .. } => Some(*tool),
+            Self::ConfirmAntigravityTerms { .. } => Some(AccountToolKind::Antigravity),
+            _ => None,
+        }
+    }
+
+    pub fn sign_in_place(&self) -> Option<SignInPlace> {
+        match self {
+            Self::SignInModel { place, .. } => Some(*place),
+            _ => self.sign_in_tool().map(SignInPlace::usual),
+        }
+    }
+
+    pub fn virtual_machine_sign_in(&self) -> Option<AccountToolKind> {
+        match self.sign_in_place()? {
+            SignInPlace::VirtualMachine { .. } => self.sign_in_tool(),
+            SignInPlace::ThisComputer => None,
+        }
+    }
+
     pub fn job(&self) -> &'static str {
         match self {
             Self::Fetch(_) => CommandKind::Fetch.job(),
@@ -603,7 +625,8 @@ fn missing_tool(
 fn login_state(login: &ModelLogin) -> &'static str {
     match (login.tool, &login.sign_in_url) {
         (AccountToolKind::Antigravity, None) => copy::antigravity_step(login.sign_in_step),
-        (AccountToolKind::Antigravity, Some(_)) => copy::MODEL_ANTIGRAVITY_WAITING,
+        (_, None) if login.sign_in_step.is_some() => copy::antigravity_step(login.sign_in_step),
+        (tool, Some(_)) if takes_pasted_code(tool) => copy::MODEL_ANTIGRAVITY_WAITING,
         _ if login.terminal_fallback => copy::MODEL_TERMINAL_WAITING,
         _ => copy::MODEL_WAITING,
     }
@@ -823,36 +846,20 @@ fn account_actions(
             revision: revision.clone(),
         },
     )];
-    if subscription {
-        let sign_in = after_terms(
-            snapshot,
-            account.tool,
-            Some(id.clone()),
-            ManagedCommand::SignInModel { account: id.clone(), tool: account.tool },
-        );
-        let cli = cli_available(snapshot, account.tool);
-        let build = |label| match cli {
-            Some(true) | None => action(label, sign_in.clone()),
-            Some(false) => {
-                unavailable_action(label, sign_in.clone(), copy::MODEL_REASON_CLI_MISSING)
-            }
-        };
-        if account.enabled || !personal {
-            if matches!(account.availability, ModelProviderAvailability::SignedOut) {
-                actions.push(ManagedAction { primary: true, ..build(copy::MODEL_ACTION_SIGN_IN) });
-            }
-            actions.push(build(copy::MODEL_ACTION_SIGN_IN_AGAIN));
-        }
-        if personal && matches!(account.availability, ModelProviderAvailability::SignedIn) {
-            actions.push(action(
-                copy::MODEL_ANTIGRAVITY_SIGN_OUT,
-                ManagedCommand::SignOutModel(id.clone()),
-            ));
-            actions.push(action(
-                copy::MODEL_ANTIGRAVITY_REMOVE_ACCESS,
-                ManagedCommand::OpenLink(ANTIGRAVITY_ACCESS_URL.to_owned()),
-            ));
-        }
+    let in_machine = account.vm_sign_ins.is_some_and(|count| count > 0);
+    if subscription && personal && in_machine {
+        actions.push(action(
+            copy::MODEL_ANTIGRAVITY_SIGN_OUT,
+            ManagedCommand::SignOutModel(id.clone()),
+        ));
+        actions.push(action(
+            copy::MODEL_ANTIGRAVITY_REMOVE_ACCESS,
+            ManagedCommand::OpenLink(ANTIGRAVITY_ACCESS_URL.to_owned()),
+        ));
+    }
+    if subscription && !personal && in_machine {
+        let another = ModelSignIn { account: id.clone(), tool: account.tool, another: true };
+        actions.push(action(copy::MODEL_ACTION_ADD_SIGN_IN, another.command()));
     }
     actions.extend(copy_login_action(account));
     if account.paid_by_key()
@@ -957,17 +964,13 @@ fn account_row(
 ) -> Result<ManagedRow> {
     let login = logins.iter().find(|login| login.account_id == account.id);
     let tool = copy::tool_name(account.tool);
-    let mut state = vec![model_status(snapshot, account, login.is_some())?];
+    let state = model_status(snapshot, account, login.is_some())?;
     let mut fields: Vec<String> =
         (tool != account.label).then(|| tool.to_owned()).into_iter().collect();
     fields.push(lane_label(account).to_owned());
     let mut failure = None;
-    match &account.login_email {
-        LoginEmail::Known(email) => state.push(email.clone()),
-        LoginEmail::Unreadable => {
-            failure = Some((copy::MODEL_LOGIN_EMAIL_UNREADABLE, account.label.clone()));
-        }
-        LoginEmail::Absent => {}
+    if account.login_email == LoginEmail::Unreadable {
+        failure = Some((copy::MODEL_LOGIN_EMAIL_UNREADABLE, account.label.clone()));
     }
     fields.push(copy::model_count(account.concurrency_cap, copy::MODEL_PARALLEL));
     fields.extend(account.model.clone());
@@ -992,26 +995,101 @@ fn account_row(
         ..row(
             &account.id,
             &account.label,
-            state.join(copy::DOT_SEPARATOR),
+            state,
             account_actions(snapshot, account, index, login),
             &copy::ABOUT_ROW_MODEL_ACCOUNT,
         )
     })
 }
 
+fn sign_in_button(signed_in: bool, command: ManagedCommand) -> ManagedAction {
+    if signed_in {
+        action(copy::MODEL_ACTION_SIGN_IN_AGAIN, command)
+    } else {
+        ManagedAction { primary: true, ..action(copy::MODEL_ACTION_SIGN_IN, command) }
+    }
+}
+
+fn computer_row(
+    snapshot: &ModelProviderSnapshot,
+    account: &ModelProviderAccount,
+    state: ModelProviderAvailability,
+) -> ManagedRow {
+    let signed_in = matches!(state, ModelProviderAvailability::SignedIn);
+    let label = match state {
+        ModelProviderAvailability::SignedIn => copy::MODEL_SIGNED_IN,
+        ModelProviderAvailability::SignedOut => copy::MODEL_NOT_SIGNED_IN,
+        _ => copy::MODEL_UNAVAILABLE,
+    };
+    let mut detail = vec![label.to_owned()];
+    if let LoginEmail::Known(email) = &account.login_email {
+        detail.push(email.clone());
+    }
+    let command = ManagedCommand::SignInModel {
+        account: account.id.clone(),
+        tool: account.tool,
+        place: SignInPlace::ThisComputer,
+    };
+    let mut button = sign_in_button(signed_in, command);
+    if cli_available(snapshot, account.tool) == Some(false) {
+        button.unavailable = Some(copy::MODEL_REASON_CLI_MISSING);
+    }
+    row(
+        format!("{}{}", account.id, element_ids::MODEL_THIS_COMPUTER_SUFFIX),
+        copy::MODEL_THIS_COMPUTER,
+        detail.join(copy::DOT_SEPARATOR),
+        vec![button],
+        &copy::ABOUT_ROW_MODEL_THIS_COMPUTER,
+    )
+}
+
+fn machine_row(
+    snapshot: &ModelProviderSnapshot,
+    account: &ModelProviderAccount,
+    count: usize,
+) -> ManagedRow {
+    let sign_in = ModelSignIn { account: account.id.clone(), tool: account.tool, another: false };
+    let command = after_terms(snapshot, account.tool, Some(account.id.clone()), sign_in.command());
+    let mut button = sign_in_button(count > 0, command);
+    let personal = account.tool == AccountToolKind::Antigravity;
+    if personal && cli_available(snapshot, account.tool) == Some(false) {
+        button.unavailable = Some(copy::MODEL_REASON_CLI_MISSING);
+    }
+    let actions = if personal && !account.enabled { Vec::new() } else { vec![button] };
+    row(
+        format!("{}{}", account.id, element_ids::MODEL_VIRTUAL_MACHINE_SUFFIX),
+        copy::MODEL_VIRTUAL_MACHINE,
+        copy::model_vm_sign_ins(count),
+        actions,
+        &copy::ABOUT_ROW_MODEL_VIRTUAL_MACHINE,
+    )
+}
+
+fn sign_in_rows(
+    snapshot: &ModelProviderSnapshot,
+    account: &ModelProviderAccount,
+) -> impl Iterator<Item = ManagedRow> {
+    let computer = account.on_this_computer.map(|state| computer_row(snapshot, account, state));
+    let machine = account.vm_sign_ins.map(|count| machine_row(snapshot, account, count));
+    computer.into_iter().chain(machine)
+}
+
 pub fn model_provider_rows(
     snapshot: &ModelProviderSnapshot,
     logins: &[ModelLogin],
 ) -> Result<Vec<ManagedRow>> {
-    let accounts = snapshot
-        .accounts
-        .iter()
-        .enumerate()
-        .filter(|(_, account)| !joining(logins, account))
-        .map(|(index, account)| account_row(snapshot, account, index, logins))
-        .collect::<Result<Vec<_>>>()?;
+    let mut accounts = Vec::new();
+    let mut listed = 0;
+    for (index, account) in snapshot.accounts.iter().enumerate() {
+        if joining(logins, account) {
+            continue;
+        }
+        listed += 1;
+        accounts.push(account_row(snapshot, account, index, logins)?);
+        accounts.extend(sign_in_rows(snapshot, account));
+    }
     let tiles = TILES.iter().map(|tile| tile_row(snapshot, logins, tile));
-    Ok(std::iter::once(capacity_row(snapshot, accounts.len()))
+    Ok(std::iter::once(capacity_row(snapshot, listed))
         .chain(accounts)
         .chain(tiles)
         .chain([key_row(snapshot)])

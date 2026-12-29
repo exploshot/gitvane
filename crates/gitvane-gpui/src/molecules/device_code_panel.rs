@@ -1,9 +1,10 @@
 use crate::molecules::content_layout as layout;
-use gpui::Div;
 use gpui::prelude::*;
+use gpui::{Div, px};
 
 use crate::atoms::{ClickHandler, muted_text, section_title, text_action};
 use crate::copy;
+use crate::theme;
 
 pub struct DeviceCodeIds {
     pub code_selector: &'static str,
@@ -30,7 +31,7 @@ pub fn device_code_panel(
         layout::column(layout::COMPACT)
             .debug_selector(|| selector.to_owned())
             .child(muted_text(copy::ACCOUNT_SIGN_IN_CODE))
-            .child(section_title(code))
+            .child(section_title(code).text_size(px(theme::sized(theme::TYPE_STAT_PX))))
     });
     let expires = expires_in_seconds.map(|seconds| muted_text(copy::account_expires(seconds)));
     let copy_code = actions

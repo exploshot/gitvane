@@ -13,7 +13,7 @@ use crate::organisms::sign_in_dialog;
 pub struct SignInWindow {
     prompt: SignInPrompt,
     focus: DialogFocus,
-    shown: Option<(SignInPhase, u64)>,
+    shown: Option<(SignInPhase, u64, bool)>,
 }
 
 impl EventEmitter<ManagedCommand> for SignInWindow {}
@@ -31,7 +31,10 @@ impl SignInWindow {
     ) {
         let now = Instant::now();
         self.prompt.follow(restart, status, now);
-        let shown = self.prompt.view(now).map(|view| (view.phase, view.minutes_left));
+        let shown = self
+            .prompt
+            .view(now)
+            .map(|view| (view.phase, view.minutes_left, view.device_code.is_some()));
         if shown != self.shown {
             self.shown = shown;
             cx.notify();

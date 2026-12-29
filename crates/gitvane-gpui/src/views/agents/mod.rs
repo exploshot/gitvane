@@ -37,9 +37,9 @@ use crate::model::{
     AgentSetupModel, AgentStartQuestionModel, AgentTaskDraft, AgentWindow, AgentsMode,
     CanvasBounds, ChangesTarget, ControlRequest, DecisionGate, DecisionRequest, DragOutcome,
     FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, FlowWindow,
-    ManagedPage, Rect, ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow, Selection,
-    SourceState, SplitSide, TaskBase, TaskDrafts, Worktrees, canvas_centre, is_included_flow,
-    output_note, publish_notice, run_title, step_target,
+    ManagedPage, ModelSignIn, Rect, ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow,
+    Selection, SourceState, SplitSide, TaskBase, TaskDrafts, Worktrees, canvas_centre,
+    is_included_flow, output_note, publish_notice, run_title, step_target,
 };
 use crate::molecules::DialogFocus;
 use crate::organisms::{
@@ -59,6 +59,7 @@ use shared_errors::{Error, FlowRejection};
 use shared_types::AgentRunId;
 use shared_types::agent_tooling::WaitingToolCall;
 use shared_types::flow::FlowRecord;
+use sign_ins::Attention;
 
 mod channels;
 mod dispatch;
@@ -66,6 +67,7 @@ mod environment;
 mod release;
 mod reload_state;
 mod setup;
+mod sign_ins;
 mod start_question;
 mod surfaces;
 
@@ -74,6 +76,7 @@ pub struct AgentSetupSettingsRequested(pub ManagedPage);
 impl EventEmitter<AgentSetupSettingsRequested> for AgentsView {}
 
 pub use release::ReleaseFollowUp;
+pub use sign_ins::{ModelSignInRequested, RunStoppedAtLimit};
 
 pub struct AgentWorktreeRequested(pub PathBuf);
 
@@ -112,6 +115,7 @@ pub struct AgentsView {
     question_focus: DialogFocus,
     release_focus: DialogFocus,
     published_attention: Option<String>,
+    limit_offered: bool,
     run_owner: Option<Arc<RunOwner>>,
     calls_in_flight: bool,
     console_list: ListState,
@@ -172,6 +176,7 @@ impl AgentsView {
             question_focus: DialogFocus::new(cx),
             release_focus: DialogFocus::new(cx),
             published_attention: None,
+            limit_offered: false,
             run_owner: None,
             calls_in_flight: false,
             console_list: ListState::new(0, ListAlignment::Top, px(theme::LIST_OVERDRAW_PX)),
@@ -445,9 +450,13 @@ impl AgentsView {
                             cx.notify();
                             return;
                         }
-                        if guest_image_refused(&error) {
+                        let sign_in = ModelSignIn::refused(&error).map(|request| {
+                            let label = copy::MODEL_ACTION_SIGN_IN;
+                            Self::sign_in_action(label, Some(request), cx)
+                        });
+                        if sign_in.is_some() || guest_image_refused(&error) {
                             view.messages.update(cx, |messages, cx| {
-                                messages.push_error(job.failure, &error, cx)
+                                messages.push_error_with_action(job.failure, &error, sign_in, cx)
                             });
                             return;
                         }
@@ -498,6 +507,7 @@ impl AgentsView {
                 view.runs.apply_leases(leases);
                 view.runs.apply_stats(stats);
                 view.publish_attention(cx);
+                view.follow_waiting_runs(cx);
                 if view.runs.window() == Some(AgentWindow::Setup) {
                     view.load_worktrees(None, cx);
                 }
@@ -527,22 +537,35 @@ impl AgentsView {
     }
 
     fn publish_attention(&mut self, cx: &mut Context<Self>) {
-        let attention = self.runs.attention().or_else(|| self.model.waiting_for_sign_in());
-        if attention == self.published_attention {
+        let attention = match self.runs.attention() {
+            Some(text) => {
+                let need = match self.runs.refused_sign_in_run() {
+                    Some(run_id) => Attention::SignIn(Some(run_id)),
+                    None => Attention::Plain,
+                };
+                Some((text, need))
+            }
+            None => self.model.waiting_for_sign_in().map(|(text, run)| {
+                let run = run.and_then(|run| match AgentRunId::try_from(run) {
+                    Ok(run_id) => Some(run_id),
+                    Err(error) => {
+                        tracing::warn!(%error, "a flow names no usable run");
+                        None
+                    }
+                });
+                (text, Attention::SignIn(run))
+            }),
+        };
+        let text = attention.as_ref().map(|(text, _)| text);
+        if text == self.published_attention.as_ref() {
             return;
         }
-        self.published_attention = attention.clone();
-        self.messages.update(cx, |messages, cx| {
-            messages.dismiss_group(copy::AGENT_RUN_ATTENTION_GROUP, cx);
-            if let Some(text) = attention {
-                let key = MessageKey {
-                    group: copy::AGENT_RUN_ATTENTION_GROUP.to_owned(),
-                    kind: MessageKind::AgentRunFailed,
-                    code: Some(text.clone()),
-                };
-                messages.push_keyed_severity(key, MessageSeverity::Warning, text, None, cx);
-            }
-        });
+        self.published_attention = text.cloned();
+        self.messages
+            .update(cx, |messages, cx| messages.dismiss_group(copy::AGENT_RUN_ATTENTION_GROUP, cx));
+        if let Some((text, need)) = attention {
+            self.publish_attention_message(text, need, cx);
+        }
     }
 
     fn refresh_waiting_calls(&mut self, cx: &mut Context<Self>) {
@@ -955,6 +978,7 @@ impl AgentsView {
                 self.select_run_with_thread(run_id, None, cx);
             }
             AgentRunAction::ToggleGroup(group) => self.runs.toggle_group(group),
+            AgentRunAction::AddSignIn => self.request_added_sign_in(cx),
             AgentRunAction::OpenWindow(window) => self.open_window(window, cx),
             AgentRunAction::CloseWindow => self.runs.close_window(),
             AgentRunAction::OpenFlowRun => {

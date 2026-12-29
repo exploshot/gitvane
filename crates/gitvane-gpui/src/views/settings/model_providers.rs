@@ -2,8 +2,10 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use gitvane_core::model_providers::{
-    ModelProviderLoginPhase, ModelProviderLoginStatus, login_failure, openai_keys_enabled,
+    LoginTarget, ModelProviderLoginPhase, ModelProviderLoginStatus, login_failure,
+    openai_keys_enabled,
 };
+use gitvane_core::vm_sign_in::takes_pasted_code;
 use gpui::prelude::*;
 use gpui::{AnyElement, AsyncApp, ClipboardItem, Context, Div, SharedString, WeakEntity, Window};
 use shared_errors::Error;
@@ -28,10 +30,11 @@ use crate::runtime::RuntimeFuture;
 use crate::theme;
 use crate::views::open_external;
 
-fn login_failed_summary(tool: AccountToolKind) -> &'static str {
-    match tool {
-        AccountToolKind::Antigravity => copy::MODEL_ANTIGRAVITY_LOGIN_FAILED,
-        AccountToolKind::ClaudeCode | AccountToolKind::Codex => copy::MODEL_LOGIN_FAILED,
+fn login_failed_summary(claim: &ManagedCommand) -> &'static str {
+    match claim.virtual_machine_sign_in() {
+        Some(AccountToolKind::Antigravity) => copy::MODEL_ANTIGRAVITY_LOGIN_FAILED,
+        Some(AccountToolKind::ClaudeCode | AccountToolKind::Codex) => copy::MODEL_VM_LOGIN_FAILED,
+        None => copy::MODEL_LOGIN_FAILED,
     }
 }
 
@@ -49,13 +52,13 @@ impl LoginEnd {
         Self { outcome: JobOutcome::Failed, report: Some((summary, error)) }
     }
 
-    fn of(tool: AccountToolKind, status: &ModelProviderLoginStatus) -> Option<Self> {
+    fn of(claim: &ManagedCommand, status: &ModelProviderLoginStatus) -> Option<Self> {
         match status.phase {
             ModelProviderLoginPhase::Running => None,
             ModelProviderLoginPhase::SignedIn => Some(Self::quiet(JobOutcome::Finished)),
             ModelProviderLoginPhase::Cancelled => Some(Self::quiet(JobOutcome::Cancelled)),
             ModelProviderLoginPhase::Failed => {
-                Some(Self::failed(login_failed_summary(tool), login_failure(status)))
+                Some(Self::failed(login_failed_summary(claim), login_failure(status)))
             }
             ModelProviderLoginPhase::Unavailable => Some(Self::failed(
                 copy::MODEL_LOGIN_UNAVAILABLE,
@@ -200,7 +203,7 @@ impl SettingsView {
                 self.model_form_action(ModelFormAction::OpenAdd, cx)
             }
             ManagedCommand::ConnectModel(tool) => self.begin_model_login(command, *tool, None, cx),
-            ManagedCommand::SignInModel { account, tool } => {
+            ManagedCommand::SignInModel { account, tool, .. } => {
                 self.begin_model_login(command, *tool, Some(account.clone()), cx)
             }
             ManagedCommand::BeginAntigravityTerms { account } => {
@@ -255,7 +258,7 @@ impl SettingsView {
         existing: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let Some(backend) = self.backend.clone() else {
+        let (Some(backend), Some(place)) = (self.backend.clone(), claim.sign_in_place()) else {
             return;
         };
         self.models.busy.begin(claim);
@@ -263,13 +266,14 @@ impl SettingsView {
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
         let job = jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_MODEL_SIGNING_IN, cx));
         let accepts_terms = matches!(claim, ManagedCommand::ConfirmAntigravityTerms { .. });
-        let beginning = backend.model_login_begin(tool, existing, accepts_terms);
+        let target = LoginTarget { tool, existing, place };
+        let beginning = backend.model_login_begin(target, accepts_terms);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let mut watched = None;
             let ended = Self::drive_model_login(
                 &this,
                 &backend,
-                (tool, job, &claim),
+                (job, &claim),
                 beginning,
                 &mut watched,
                 cx,
@@ -308,14 +312,14 @@ impl SettingsView {
     async fn drive_model_login(
         this: &WeakEntity<Self>,
         backend: &ManagedBackend,
-        (tool, job, claim): (AccountToolKind, u64, &ManagedCommand),
+        (job, claim): (u64, &ManagedCommand),
         beginning: RuntimeFuture<ModelProviderLoginStatus>,
         watched: &mut Option<String>,
         cx: &mut AsyncApp,
     ) -> LoginEnd {
         let mut status = match beginning.await {
             Ok(status) => status,
-            Err(error) => return LoginEnd::failed(login_failed_summary(tool), error),
+            Err(error) => return LoginEnd::failed(login_failed_summary(claim), error),
         };
         let mut shown = None;
         let mut page_reported = false;
@@ -323,7 +327,7 @@ impl SettingsView {
             let Some(view) = this.upgrade() else {
                 return LoginEnd::quiet(JobOutcome::Cancelled);
             };
-            let ended = LoginEnd::of(tool, &status);
+            let ended = LoginEnd::of(claim, &status);
             let seen = Some((
                 status.phase,
                 status.terminal_fallback,
@@ -333,7 +337,7 @@ impl SettingsView {
             ));
             if ended.is_none() && shown != seen {
                 view.update(cx, |view, cx| {
-                    view.name_model_login_job(tool, job, &status, cx);
+                    view.name_model_login_job(claim, job, &status, cx);
                     view.reload_models(cx);
                 });
             }
@@ -371,16 +375,17 @@ impl SettingsView {
 
     fn name_model_login_job(
         &self,
-        tool: AccountToolKind,
+        claim: &ManagedCommand,
         job: u64,
         status: &ModelProviderLoginStatus,
         cx: &mut Context<Self>,
     ) {
-        if tool != AccountToolKind::Antigravity {
+        let Some(tool) = claim.virtual_machine_sign_in() else {
             return;
-        }
+        };
         let label = match status.sign_in_url {
-            Some(_) => copy::MODEL_ANTIGRAVITY_WAITING,
+            Some(_) if takes_pasted_code(tool) => copy::MODEL_ANTIGRAVITY_WAITING,
+            Some(_) => copy::MODEL_WAITING,
             None => copy::antigravity_step(status.sign_in_step),
         };
         if let Err(error) = self.jobs.update(cx, |jobs, cx| jobs.revise(job, label, Vec::new(), cx))
@@ -403,16 +408,11 @@ impl SettingsView {
             self.sign_in.update(cx, |sign_in, cx| sign_in.finish(account, failed, cx));
         }
         if end.outcome == JobOutcome::Finished
-            && matches!(
-                claim,
-                ManagedCommand::ConnectModel(AccountToolKind::Antigravity)
-                    | ManagedCommand::SignInModel { tool: AccountToolKind::Antigravity, .. }
-                    | ManagedCommand::ConfirmAntigravityTerms { .. }
-            )
+            && let Some(tool) = claim.virtual_machine_sign_in()
         {
             self.messages.update(cx, |messages, cx| {
                 let severity = MessageSeverity::Info;
-                messages.push_severity(severity, copy::SIGN_IN_DONE, None, None, cx)
+                messages.push_severity(severity, copy::sign_in_done(tool), None, None, cx)
             });
         }
         self.finish_model_job(job, end.outcome, cx);

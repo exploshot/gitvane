@@ -1,3 +1,4 @@
+use gitvane_core::vm_sign_in::takes_pasted_code;
 use gpui::prelude::*;
 use gpui::{AnyElement, FocusHandle, div, px};
 
@@ -11,7 +12,9 @@ use crate::copy;
 use crate::element_ids;
 use crate::model::{SignInAction, SignInPhase, SignInView};
 use crate::molecules::content_layout as layout;
-use crate::molecules::{FocusTrap, radio_row, window_layer};
+use crate::molecules::{
+    DeviceCodeActions, DeviceCodeIds, FocusTrap, device_code_panel, radio_row, window_layer,
+};
 use crate::theme;
 
 pub fn sign_in_dialog(
@@ -20,7 +23,9 @@ pub fn sign_in_dialog(
     on_action: &ActionHandler<SignInAction>,
 ) -> AnyElement {
     let phase = view.phase;
+    let pastes = takes_pasted_code(view.tool);
     let line = match phase {
+        SignInPhase::Waiting if !pastes => copy::SIGN_IN_DEVICE_WAITING.to_owned(),
         SignInPhase::Waiting => copy::sign_in_minutes_left(view.minutes_left),
         SignInPhase::Choosing => copy::SIGN_IN_CHOOSE_PLAN.to_owned(),
         SignInPhase::Checking => copy::SIGN_IN_CHECKING.to_owned(),
@@ -28,6 +33,8 @@ pub fn sign_in_dialog(
     };
     let body = if phase == SignInPhase::Choosing {
         plan_list(view, on_action)
+    } else if !pastes {
+        device_code(view, on_action)
     } else {
         code_entry(view, on_action)
     };
@@ -37,6 +44,13 @@ pub fn sign_in_dialog(
             element_ids::SIGN_IN_RESTART_ID,
             copy::SIGN_IN_RESTART,
             press(action_click(on_action, SignInAction::Restart)),
+        )
+    } else if !pastes {
+        button(
+            ButtonKind::Primary,
+            element_ids::SIGN_IN_COPY_ID,
+            copy::ACCOUNT_SIGN_IN_COPY_CODE,
+            press_if(view.device_code.is_some(), action_click(on_action, SignInAction::CopyCode)),
         )
     } else {
         let ready = match phase {
@@ -54,8 +68,8 @@ pub fn sign_in_dialog(
     let panel = dialog_panel(theme::palette().border)
         .debug_selector(|| element_ids::SIGN_IN_DIALOG_ID.to_owned())
         .w(px(theme::FORM_DIALOG_WIDTH_PX))
-        .child(section_title(copy::SIGN_IN_TITLE))
-        .child(muted_text(copy::SIGN_IN_SENTENCE))
+        .child(section_title(copy::sign_in_title(view.tool)))
+        .child(muted_text(copy::sign_in_sentence(view.tool)))
         .child(div().h(px(theme::SIGN_IN_BODY_HEIGHT_PX)).overflow_hidden().child(body))
         .child(
             div()
@@ -90,7 +104,7 @@ fn code_entry(view: &SignInView<'_>, on_action: &ActionHandler<SignInAction>) ->
             text_input(
                 element_ids::SIGN_IN_CODE_ID,
                 shown,
-                copy::MODEL_ANTIGRAVITY_CODE,
+                copy::sign_in_code_field(view.tool),
                 edit_action(on_action, |code| SignInAction::Edit(code.into())),
             )
             .autofocus(true)
@@ -104,6 +118,22 @@ fn code_entry(view: &SignInView<'_>, on_action: &ActionHandler<SignInAction>) ->
             press_if(waiting, action_click(on_action, SignInAction::Reopen)),
         ))
         .into_any_element()
+}
+
+fn device_code(view: &SignInView<'_>, on_action: &ActionHandler<SignInAction>) -> AnyElement {
+    let Some(code) = view.device_code else {
+        return muted_text(copy::SIGN_IN_DEVICE_PENDING).into_any_element();
+    };
+    let ids = DeviceCodeIds {
+        code_selector: element_ids::SIGN_IN_DEVICE_CODE_SELECTOR,
+        open: element_ids::SIGN_IN_REOPEN_ID,
+        copy: element_ids::SIGN_IN_COPY_ID,
+        cancel: element_ids::SIGN_IN_DEVICE_CANCEL_ID,
+    };
+    let waiting = view.phase == SignInPhase::Waiting;
+    let open = press_if(waiting, action_click(on_action, SignInAction::Reopen));
+    let actions = DeviceCodeActions { open, copy: None, cancel: None };
+    device_code_panel(&ids, Some(code), None, actions).into_any_element()
 }
 
 fn plan_list(view: &SignInView<'_>, on_action: &ActionHandler<SignInAction>) -> AnyElement {

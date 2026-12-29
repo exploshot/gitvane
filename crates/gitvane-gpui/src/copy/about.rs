@@ -76,6 +76,16 @@ pub const ABOUT_ROW_MODEL_ACCOUNT: About = [
     "Its menu enables it, signs it in, orders it and limits its parallel runs.",
     "A new account is enabled.",
 ];
+pub const ABOUT_ROW_MODEL_THIS_COMPUTER: About = [
+    "The sign-in that the program on this computer holds.",
+    "Runs on this computer use it.",
+    "Runs in a virtual machine have their own sign-in.",
+];
+pub const ABOUT_ROW_MODEL_VIRTUAL_MACHINE: About = [
+    "The sign-in lies on a disk that only this account's virtual machines use.",
+    "The program in the machine can read it. GitVane does not read it and cannot see the traffic.",
+    "For repositories you do not trust, use an API key.",
+];
 pub const ABOUT_ROW_LAYER: About = [
     "One of your own additions to the guest image.",
     "Activate makes its packages available to new runs; Remove deletes it.",

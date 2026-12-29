@@ -742,7 +742,7 @@ pub use sidebar_focus::{
     sidebar_stops,
 };
 pub use sidebar_layout::{ARRANGEABLE_SECTIONS, SectionDrag, SidebarEdit, SidebarLayout};
-pub use sign_in_prompt::{SignInAction, SignInPhase, SignInPrompt, SignInView};
+pub use sign_in_prompt::{ModelSignIn, SignInAction, SignInPhase, SignInPrompt, SignInView};
 pub use source_dialog::{
     CloneTarget, RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind,
     clone_directory_name, clone_offers_accounts, cloned_remote_uri, default_clone_folder,

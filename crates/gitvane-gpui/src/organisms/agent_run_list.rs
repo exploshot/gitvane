@@ -6,8 +6,8 @@ use shared_types::{AgentRun, AgentRunId};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, SurfaceVariant, action_click, action_press_if, button, caps_title,
-    flow_list, flow_window, info_hint, input_field, meta_text, scroll_column, skeleton_line,
-    spark_bars, surface,
+    flow_list, flow_window, info_hint, input_field, meta_text, press_if, scroll_column,
+    skeleton_line, spark_bars, surface,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -74,6 +74,10 @@ fn entry_row(
             run_started_label(run.updated_at_ms, now_seconds),
             selected == Some(run.run_id),
             action_click(on_action, AgentRunAction::Select(run.run_id)),
+            press_if(
+                model.waits_for_sign_in(run),
+                action_click(on_action, AgentRunAction::AddSignIn),
+            ),
         )
         .into_any_element(),
     }

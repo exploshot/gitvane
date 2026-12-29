@@ -29,8 +29,8 @@ pub const MODEL_ANTIGRAVITY_DOWNLOAD_LAUNCHER: &str = "Download GitVane's guest 
 pub const MODEL_ANTIGRAVITY_TERMS: &str = "Read Google's terms";
 pub const MODEL_ANTIGRAVITY_TERMS_TITLE: &str = "Use Antigravity?";
 pub const MODEL_ANTIGRAVITY_TERMS_CONFIRM: &str = "Accept and sign in";
-pub const SIGN_IN_TITLE: &str = "Sign in to Antigravity";
-pub const SIGN_IN_SENTENCE: &str = "Sign in on Google's page, then paste the code it shows here.";
+pub const SIGN_IN_DEVICE_WAITING: &str = "Waiting for OpenAI";
+pub const SIGN_IN_DEVICE_PENDING: &str = "Waiting for the code…";
 pub const SIGN_IN_REOPEN: &str = "Open the page again";
 pub const SIGN_IN_SEND: &str = "Sign in";
 pub const SIGN_IN_RESTART: &str = "Start again";
@@ -38,7 +38,34 @@ pub const SIGN_IN_CHECKING: &str = "Checking the code…";
 pub const SIGN_IN_ENDED: &str = "This sign-in has ended.";
 pub const SIGN_IN_CHOOSE_PLAN: &str = "Choose the plan to sign in with.";
 pub const SIGN_IN_HIDDEN_CODE: &str = "••••••••••••";
-pub const SIGN_IN_DONE: &str = "Antigravity is connected";
+
+pub fn sign_in_title(tool: AccountToolKind) -> String {
+    format!("Sign in to {}", tool_name(tool))
+}
+
+pub fn sign_in_sentence(tool: AccountToolKind) -> &'static str {
+    match tool {
+        AccountToolKind::ClaudeCode => {
+            "Sign in on Anthropic's page, then paste the code it shows here."
+        }
+        AccountToolKind::Codex => "Type this code on OpenAI's page.",
+        AccountToolKind::Antigravity => {
+            "Sign in on Google's page, then paste the code it shows here."
+        }
+    }
+}
+
+pub fn sign_in_code_field(tool: AccountToolKind) -> &'static str {
+    match tool {
+        AccountToolKind::ClaudeCode => "Code from Anthropic",
+        AccountToolKind::Codex => "Code from OpenAI",
+        AccountToolKind::Antigravity => "Code from Google",
+    }
+}
+
+pub fn sign_in_done(tool: AccountToolKind) -> String {
+    format!("{} is connected", tool_name(tool))
+}
 
 pub fn sign_in_plan(number: usize, name: &str) -> String {
     if name.is_empty() { format!("Plan {number}") } else { name.to_owned() }
@@ -51,7 +78,6 @@ pub fn sign_in_minutes_left(minutes: u64) -> String {
         _ => format!("About {minutes} minutes left"),
     }
 }
-pub const MODEL_ANTIGRAVITY_CODE: &str = "Code from Google";
 pub const MODEL_ANTIGRAVITY_SIGN_OUT: &str = "Sign out on this computer";
 pub const MODEL_ANTIGRAVITY_REMOVE_ACCESS: &str = "Remove access at Google";
 pub const MODEL_ANTIGRAVITY_DOWNLOAD_FAILED: &str = "Could not download Antigravity";
@@ -74,6 +100,28 @@ pub const MODEL_ACTION_COPY_INSTALL: &str = "Copy install command";
 pub const MODEL_ACTION_COPY_LOGIN: &str = "Copy terminal sign-in command";
 pub const MODEL_ACTION_SIGN_IN: &str = "Sign in";
 pub const MODEL_ACTION_SIGN_IN_AGAIN: &str = "Sign in again";
+pub const MODEL_ACTION_ADD_SIGN_IN: &str = "Add another sign-in";
+pub const MODEL_THIS_COMPUTER: &str = "This computer";
+pub const MODEL_VIRTUAL_MACHINE: &str = "Virtual machine";
+pub const MODEL_NOT_SIGNED_IN: &str = "Not signed in";
+pub const RUN_SIGN_INS_IN_USE: &str = "Sign-ins in use";
+pub const RUN_ADD_SIGN_IN: &str = "Add sign-in";
+pub const MODEL_SIGN_INS_FULL_GROUP: &str = "model-sign-ins-full";
+pub const LIMIT_GROUP: &str = "model-account-limit";
+pub const LIMIT_REACHED: &str = "A run is waiting at a usage limit";
+pub const LIMIT_TURN_ON: &str = "Turn on";
+
+pub fn model_vm_sign_ins(count: usize) -> String {
+    match count {
+        0 => MODEL_NOT_SIGNED_IN.to_owned(),
+        1 => "1 sign-in".to_owned(),
+        count => format!("{count} sign-ins"),
+    }
+}
+
+pub fn sign_ins_in_use(label: &str) -> String {
+    format!("All sign-ins of {label} are in use. A run is waiting.")
+}
 pub const MODEL_MENU_LABEL: &str = "Account actions";
 pub const MODEL_REASON_CLI_MISSING: &str = "Set up this agent first";
 pub const MODEL_REASON_FIRST: &str = "Already first";
@@ -131,6 +179,8 @@ pub const MODEL_LOGIN_GROUP: &str = "settings-model-login";
 pub const MODEL_LOGIN_FAILED: &str = "Could not sign in. Try again or sign in from a terminal.";
 pub const MODEL_ANTIGRAVITY_LOGIN_FAILED: &str =
     "Could not sign in to Antigravity. Read the reason, then connect again.";
+pub const MODEL_VM_LOGIN_FAILED: &str =
+    "Could not sign in for the virtual machine. Read the reason, then try again.";
 pub const MODEL_LOGIN_PAGE_NOT_OPENED: &str = "The sign-in page did not open";
 pub const MODEL_LOGIN_POLL_FAILED: &str = "Could not read the sign-in status";
 pub const MODEL_LOGIN_CANCEL_FAILED: &str = "Could not cancel the sign-in";

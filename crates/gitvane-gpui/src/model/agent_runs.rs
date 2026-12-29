@@ -44,7 +44,7 @@ use super::rebase::short_oid;
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::messages::{MessageSeverity, escape_control};
-use crate::model::AgentFolder;
+use crate::model::{AgentFolder, ModelSignIn};
 use crate::theme;
 use shared_types::agent_bus::BusConversationEntry;
 use shared_types::agent_tooling::ToolCallRecord;
@@ -535,6 +535,7 @@ pub enum AgentRunAction {
     OpenWindow(AgentWindow),
     CloseWindow,
     OpenFlowRun,
+    AddSignIn,
     ToggleFollow,
     OpenArtifact(String),
     LoadMoreArtifact,
@@ -674,6 +675,7 @@ pub struct AgentRunsModel {
     window: Option<AgentWindow>,
     flow: Option<(AgentRunId, FlowExecution)>,
     model_pool: Option<(AgentRunId, ModelPoolObservability)>,
+    full_sign_in: Option<ModelSignIn>,
     changes: Option<(AgentRunId, AgentRunChanges)>,
     output_tail: Option<(AgentRunId, bool, Vec<String>)>,
     mode: AgentsMode,
@@ -707,6 +709,7 @@ impl Default for AgentRunsModel {
             window: None,
             flow: None,
             model_pool: None,
+            full_sign_in: None,
             changes: None,
             output_tail: None,
             mode: AgentsMode::default(),
@@ -944,6 +947,43 @@ impl AgentRunsModel {
         }
         let flagged = run.failure.is_some() || RunGroup::of(run.state) == RunGroup::NeedsYou;
         flagged.then(|| state_reason(run))
+    }
+
+    pub fn refused_sign_in_run(&self) -> Option<AgentRunId> {
+        self.selected_run()
+            .filter(|run| run.failure == Some(RunFailure::SubscriptionRefreshFailed))
+            .map(|run| run.run_id)
+    }
+
+    pub fn queued_in_machine(&self) -> bool {
+        self.runs.iter().any(|run| self.queued_for_machine(run))
+    }
+
+    fn queued_for_machine(&self, run: &AgentRun) -> bool {
+        run.state == RunState::Queued
+            && run.required_isolation == IsolationClass::MicroVm
+            && !self.repository_choice_unset(run.state)
+    }
+
+    pub fn waits_at_limit(&self) -> bool {
+        self.runs.iter().any(|run| {
+            run.state == RunState::WaitingForAccount
+                && run.required_isolation == IsolationClass::MicroVm
+        })
+    }
+
+    pub fn full_sign_in(&self) -> Option<&ModelSignIn> {
+        self.full_sign_in.as_ref()
+    }
+
+    pub fn waits_for_sign_in(&self, run: &AgentRun) -> bool {
+        self.full_sign_in.is_some() && self.queued_for_machine(run)
+    }
+
+    pub fn apply_full_sign_in(&mut self, request: Option<ModelSignIn>) -> bool {
+        let changed = self.full_sign_in != request;
+        self.full_sign_in = request;
+        changed
     }
 
     pub fn output_wanted(&self) -> Option<AgentRunId> {

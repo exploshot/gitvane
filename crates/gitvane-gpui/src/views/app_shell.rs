@@ -96,13 +96,13 @@ use crate::views::{
     AgentSetupRequested, AgentSetupSettingsRequested, AgentTerminalRequested,
     AgentWorktreeRequested, AgentsView, AiHelpSettingsChanged, AppUpdates, ChecksRequested,
     DashboardEvent, DashboardView, FeedbackView, ForgeCloneEvent, ForgeCloneView,
-    ForgeWizardRequested, IssueRequested, LocalPullRequestRequested, MultiplanReviewRequested,
-    OfflineStateChanged, PlanStackRequested, ProviderAccountsChanged, PullRequestPanel,
-    PullRequestsSynced, ReleaseFollowUp, RepositoryActionRequested, RepositoryEvent,
-    RepositoryHeader, RepositoryView, ReviewEvent, ReviewRequested, ReviewView, SettingsApplied,
-    SettingsClosed, SettingsRepairAsked, SettingsView, SpaceSettingsRequested, SpacesView,
-    StatusFooter, TerminalFooterSummary, TerminalPasteRequest, TerminalView, TerminalViewEvent,
-    any_window_visible,
+    ForgeWizardRequested, IssueRequested, LocalPullRequestRequested, ModelSignInRequested,
+    MultiplanReviewRequested, OfflineStateChanged, PlanStackRequested, ProviderAccountsChanged,
+    PullRequestPanel, PullRequestsSynced, ReleaseFollowUp, RepositoryActionRequested,
+    RepositoryEvent, RepositoryHeader, RepositoryView, ReviewEvent, ReviewRequested, ReviewView,
+    RunStoppedAtLimit, SettingsApplied, SettingsClosed, SettingsRepairAsked, SettingsView,
+    SpaceSettingsRequested, SpacesView, StatusFooter, TerminalFooterSummary, TerminalPasteRequest,
+    TerminalView, TerminalViewEvent, any_window_visible,
 };
 use shared_errors::Error;
 use shared_types::endpoint::is_remote_endpoint;
@@ -921,6 +921,20 @@ impl AppShell {
         .detach();
         cx.subscribe(&agents, |this, _, event: &AgentSetupSettingsRequested, cx| {
             this.open_settings(SettingsDestination::Managed(event.0), cx)
+        })
+        .detach();
+        cx.subscribe(&agents, |this, _, event: &ModelSignInRequested, cx| {
+            let page = SettingsDestination::Managed(ManagedPage::ModelProviders);
+            this.open_settings(page, cx);
+            if let (Some(settings), Some(request)) = (this.settings.clone(), &event.0) {
+                settings.update(cx, |settings, cx| settings.run_managed(request.command(), cx));
+            }
+        })
+        .detach();
+        cx.subscribe(&agents, |this, _, _: &RunStoppedAtLimit, cx| {
+            if let Some(settings) = this.settings.clone() {
+                settings.update(cx, |settings, cx| settings.offer_limit_switch(cx));
+            }
         })
         .detach();
         cx.subscribe(&agents, |this, _, event: &AgentTerminalRequested, cx| {

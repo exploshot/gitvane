@@ -1235,6 +1235,37 @@ impl SettingsView {
         cx.notify();
     }
 
+    pub fn offer_limit_switch(&mut self, cx: &mut Context<Self>) {
+        let SettingsState::Loaded(document) = self.model.state() else {
+            return;
+        };
+        match document.app_settings() {
+            Ok(settings) if settings.agents.continue_with_other_account_at_limit => {}
+            Ok(_) => self.push_limit_offer(cx),
+            Err(error) => self.report(None, copy::SETTINGS_LOAD_FAILED, error.to_string(), cx),
+        }
+    }
+
+    fn push_limit_offer(&mut self, cx: &mut Context<Self>) {
+        let view = cx.weak_entity();
+        let turn_on = ToastAction::new(copy::LIMIT_TURN_ON, move |_, cx| {
+            if let Err(error) = view.update(cx, |view, cx| view.turn_on_limit_switch(cx)) {
+                tracing::warn!(%error, "the settings view is gone");
+            }
+        });
+        let key = MessageKey::bare(copy::LIMIT_GROUP, MessageKind::AgentRunFailed);
+        self.messages.update(cx, |messages, cx| {
+            messages.push_keyed_with_action(key, copy::LIMIT_REACHED, None, turn_on, cx)
+        });
+    }
+
+    fn turn_on_limit_switch(&mut self, cx: &mut Context<Self>) {
+        let key = SettingId::ContinueWithOtherAccountAtLimit.key();
+        let change = SettingChange::Set(SettingValue::Toggle(true));
+        self.apply_edits(vec![SettingEdit { key, change }], key, SettingScope::Global, cx);
+        self.messages.update(cx, |messages, cx| messages.dismiss_group(copy::LIMIT_GROUP, cx));
+    }
+
     fn request_edit(&mut self, edit: SettingEdit, cx: &mut Context<Self>) {
         let turns_on = matches!(edit.change, SettingChange::Set(SettingValue::Toggle(true)));
         if turns_on && edit.key == SettingId::ShareWeeklyTotals.key() {
@@ -1298,18 +1329,19 @@ impl SettingsView {
             return;
         }
         let key = edit.key;
-        self.apply_edits(vec![edit], key, cx);
+        let scope = self.model.scope();
+        self.apply_edits(vec![edit], key, scope, cx);
     }
 
     fn apply_edits(
         &mut self,
         edits: Vec<SettingEdit>,
         report_key: &'static str,
+        scope: SettingScope,
         cx: &mut Context<Self>,
     ) {
         let store = Arc::clone(&self.store);
         let common = self.model.common().map(Path::to_path_buf);
-        let scope = self.model.scope();
         let write =
             cx.background_spawn(async move { save_edits(&store, common.as_deref(), scope, edits) });
         self.spawn_tracked(copy::JOB_SAVING_SETTING, write, cx, move |view, outcome, cx| {

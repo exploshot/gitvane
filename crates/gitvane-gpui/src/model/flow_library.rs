@@ -1001,7 +1001,7 @@ impl FlowLibraryModel {
         }
     }
 
-    pub fn waiting_for_sign_in(&self) -> Option<String> {
+    pub fn waiting_for_sign_in(&self) -> Option<(String, Option<String>)> {
         self.runs.waiting_for_sign_in()
     }
 

@@ -411,11 +411,16 @@ impl FlowRunsModel {
         }
     }
 
-    pub fn waiting_for_sign_in(&self) -> Option<String> {
-        self.executions
+    pub fn waiting_for_sign_in(&self) -> Option<(String, Option<String>)> {
+        let execution = self.executions.iter().find(|execution| waits_for_sign_in(execution))?;
+        let stopped = execution.events.last().map(|event| &event.node_id);
+        let run = execution
+            .nodes
             .iter()
-            .find(|execution| waits_for_sign_in(execution))
-            .map(|execution| copy::flow_waits_for_sign_in(&execution.package.title))
+            .find(|node| Some(&node.node_id) == stopped)
+            .and_then(|node| node.runs.last())
+            .map(|run| run.run_id.clone());
+        Some((copy::flow_waits_for_sign_in(&execution.package.title), run))
     }
 
     pub fn apply_execution(&mut self, execution: FlowExecution) {

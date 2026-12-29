@@ -7,7 +7,8 @@ use crate::machine_terminal::{machine_session, machine_size};
 use gitvane_core::agent_run_setup::{AgentTaskStart, agent_task_request, submit_agent_run};
 use gitvane_core::antigravity;
 use gitvane_core::model_providers::{
-    AgentSetupGap, agent_settings_status, agent_setup_gaps, pool_observability,
+    AgentSetupGap, ModelProviderAccount, agent_settings_status, agent_setup_gaps,
+    model_provider_profile_root, pool_observability, snapshot_with_probe,
 };
 use gitvane_core::notifications::WatchedRun;
 use gitvane_core::run_host::{self, RunOwner, RunOwners};
@@ -50,8 +51,8 @@ use workspace_runtime::flow_service;
 use workspace_runtime::reads::ReadOperation;
 
 use crate::model::{
-    AccountPreferenceQuestion, ExtraBusPages, RunAccount, RunBusSnapshot, RunToolingSnapshot,
-    TaskSubmission, run_accounts, throughput_window_start_ms,
+    AccountPreferenceQuestion, ExtraBusPages, ModelSignIn, RunAccount, RunBusSnapshot,
+    RunToolingSnapshot, TaskSubmission, run_accounts, throughput_window_start_ms,
 };
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on, run_read_on};
 
@@ -128,6 +129,37 @@ impl AgentRunBackend {
 
     pub fn model_pool(&self, run_id: AgentRunId) -> RuntimeFuture<ModelPoolObservability> {
         run_on(&self.handle, pool_observability(Arc::clone(&self.store), run_id))
+    }
+
+    pub fn refused_sign_in(&self, run_id: AgentRunId) -> RuntimeFuture<Option<ModelSignIn>> {
+        let pool = self.model_pool(run_id);
+        let accounts = self.model_accounts();
+        run_on(&self.handle, async move {
+            let ModelPoolObservability::Available { bindings, .. } = pool.await? else {
+                return Ok(None);
+            };
+            let Some(last) = bindings
+                .into_iter()
+                .filter(|binding| binding.run_id == run_id)
+                .max_by_key(|binding| binding.generation)
+            else {
+                return Ok(None);
+            };
+            Ok(ModelSignIn::again(&accounts.await?, last.account_id.as_str()))
+        })
+    }
+
+    pub fn full_sign_in(&self) -> RuntimeFuture<Option<(ModelSignIn, String)>> {
+        let accounts = self.model_accounts();
+        run_on(&self.handle, async move { Ok(ModelSignIn::beside_full(&accounts.await?)) })
+    }
+
+    fn model_accounts(&self) -> RuntimeFuture<Vec<ModelProviderAccount>> {
+        let store = Arc::clone(&self.store);
+        run_on(&self.handle, async move {
+            let root = model_provider_profile_root(&app_data_dir()?);
+            Ok(snapshot_with_probe(store, &root).await?.accounts)
+        })
     }
 
     pub fn flow_of(&self, run_id: AgentRunId) -> RuntimeFuture<Option<FlowExecution>> {

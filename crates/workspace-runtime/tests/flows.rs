@@ -1238,6 +1238,23 @@ async fn remote_start_rejects_builtin_definition_before_catalog_write() {
 }
 
 #[tokio::test]
+async fn an_earlier_release_first_version_gets_the_second_and_stays_archived() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let store = store::open_peer_sql_store(directory.path()).expect("flow store");
+    let mut earlier = built_in_definition();
+    earlier.nodes.first_mut().expect("first step").position.x += 1;
+    store.create_flow(earlier.clone()).await.expect("older flow");
+    store.save_flow_version(earlier.id.clone(), |_| Ok(())).await.expect("older version");
+    store.set_flow_archived(earlier.id.clone(), true).await.expect("archive flow");
+    ensure_builtin(&store).await.expect("upgrade");
+    let upgraded = store.get_flow(earlier.id.clone()).await.expect("upgraded flow");
+    let versions: Vec<_> = upgraded.versions.iter().map(|version| &version.definition).collect();
+    assert_eq!(versions, [&earlier, &built_in_definition()]);
+    assert_eq!(upgraded.draft, built_in_definition());
+    assert!(upgraded.summary.archived);
+}
+
+#[tokio::test]
 async fn two_upgrades_at_once_publish_one_second_version() {
     let source_directory = tempfile::tempdir().expect("source directory");
     let source = store::open_peer_sql_store(source_directory.path()).expect("source store");

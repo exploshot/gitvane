@@ -699,8 +699,8 @@ async fn ensure_stored(
     let replacement = current.clone();
     let untouched = move |record: &FlowRecord| {
         record.summary.latest_version == BUILTIN_FIRST_VERSION
-            && record.versions.iter().all(|version| version.definition == first)
-            && (record.draft == first || record.draft == current)
+            && (record.draft == current
+                || record.versions.iter().all(|version| version.definition == record.draft))
     };
     sql.publish_flow_version(replacement, untouched, validate).await?;
     Ok(())

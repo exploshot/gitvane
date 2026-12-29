@@ -24,7 +24,7 @@ pub const AGENT_BUS_THREAD_STEERING: &str = "Your messages to this run";
 pub const AGENT_BUS_LOAD_OLDER: &str = "Load older messages";
 
 pub fn agent_bus_from_phone(fingerprint: &str) -> String {
-    format!("Phone {fingerprint}")
+    format!("Companion {fingerprint}")
 }
 
 pub const AGENT_TOOLING_SCOPE: &str = "Approval scope";
@@ -193,14 +193,14 @@ pub fn tooling_decision(decision: ToolDecision) -> &'static str {
             "Allowed once in gv"
         }
         ToolDecision::Answered { by: ToolCallAnswerer::Phone, approved: true } => {
-            "Allowed once on a phone"
+            "Allowed once on a companion"
         }
         ToolDecision::Answered { by: ToolCallAnswerer::App, approved: false } => {
             "Denied in the app"
         }
         ToolDecision::Answered { by: ToolCallAnswerer::Cli, approved: false } => "Denied in gv",
         ToolDecision::Answered { by: ToolCallAnswerer::Phone, approved: false } => {
-            "Denied on a phone"
+            "Denied on a companion"
         }
         ToolDecision::Attempted => "Attempted",
         ToolDecision::AuthorizationFailed => "Authorization failed",

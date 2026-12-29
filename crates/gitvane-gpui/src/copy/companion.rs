@@ -2,17 +2,17 @@ use std::time::Duration;
 
 use shared_types::companion::CompanionCapability;
 
-pub const COMPANION_UNAVAILABLE: &str = "The phone companion is unavailable";
-pub const COMPANION_PAIR_TITLE: &str = "Pair a phone";
+pub const COMPANION_UNAVAILABLE: &str = "The companion is unavailable";
+pub const COMPANION_PAIR_TITLE: &str = "Pair a companion";
 pub const COMPANION_PAIR: &str = "Show pairing code";
-pub const COMPANION_SCAN_HINT: &str = "Scan with the GitVane phone app.";
-pub const COMPANION_CONFIRM_TITLE: &str = "Confirm the new phone";
+pub const COMPANION_SCAN_HINT: &str = "Scan with the GitVane companion app.";
+pub const COMPANION_CONFIRM_TITLE: &str = "Confirm the new companion";
 pub const COMPANION_CONFIRM_HINT: &str =
-    "Confirm only if the phone shows the same fingerprint. Until then it cannot read anything.";
-pub const COMPANION_CONFIRM: &str = "Confirm phone";
+    "Confirm only if the companion shows the same fingerprint. Until then it cannot read anything.";
+pub const COMPANION_CONFIRM: &str = "Confirm companion";
 pub const COMPANION_DECLINE: &str = "Reject";
 pub const COMPANION_FINGERPRINT: &str = "Fingerprint";
-pub const COMPANION_GIVEN_NAME: &str = "Name given by the phone";
+pub const COMPANION_GIVEN_NAME: &str = "Name given by the companion";
 pub const COMPANION_ACTION_STARTED: &str = "not finished";
 pub const COMPANION_ACTION_DONE: &str = "done";
 pub const COMPANION_ACTION_FAILED: &str = "refused";
@@ -20,16 +20,16 @@ pub const COMPANION_LAST_ACTIVE: &str = "Last active";
 pub const COMPANION_NEVER: &str = "never";
 pub const COMPANION_ENDPOINT_TITLE: &str = "This computer";
 pub const COMPANION_ENDPOINT_OFF: &str =
-    "Phones cannot reach it yet. Listening starts when you pair a phone.";
+    "Companions cannot reach it yet. Listening starts when you pair a companion.";
 pub const COMPANION_REACH_RELAY: &str =
-    "Phones can reach it on the same network and through the relay.";
+    "Companions can reach it on the same network and through the relay.";
 pub const COMPANION_REACH_RELAY_DOWN: &str =
-    "Phones can reach it on the same network only. The relay is not connected.";
+    "Companions can reach it on the same network only. The relay is not connected.";
 pub const COMPANION_REACH_NOT_OFFERED: &str =
-    "Phones can reach it on the same network only. Your account server offers no relay.";
+    "Companions can reach it on the same network only. Your account server offers no relay.";
 pub const COMPANION_REACH_UNREACHABLE: &str =
-    "Phones can reach it on the same network only. The account server cannot be reached.";
-pub const COMPANION_REACH_NO_RELAY: &str = "Phones can reach it on the same network only.";
+    "Companions can reach it on the same network only. The account server cannot be reached.";
+pub const COMPANION_REACH_NO_RELAY: &str = "Companions can reach it on the same network only.";
 pub const COMPANION_STATE_OFF: &str = "Not reachable yet";
 pub const COMPANION_STATE_RELAY: &str = "Network and relay";
 pub const COMPANION_STATE_RELAY_DOWN: &str = "Relay not connected";
@@ -42,26 +42,27 @@ pub const COMPANION_COPY: &str = "Copy";
 pub const COMPANION_ADDRESSES: &str = "Addresses";
 pub const COMPANION_RELAY: &str = "Relay";
 pub const COMPANION_NO_RELAY: &str = "None";
-pub const COMPANION_NOT_REGISTERED: &str = "The relay does not have the current list of phones";
+pub const COMPANION_NOT_REGISTERED: &str = "The relay does not have the current list of companions";
 pub const COMPANION_LIST_SEPARATOR: &str = "\n";
 pub const COMPANION_PAIRED: &str = "Paired";
-pub const COMPANION_NONE_TITLE: &str = "No phone paired";
-pub const COMPANION_GROUP_PHONES: &str = "Paired phones";
-pub const COMPANION_GROUP_ACTIVITY: &str = "Phone activity";
+pub const COMPANION_NONE_TITLE: &str = "No companion paired";
+pub const COMPANION_GROUP_PHONES: &str = "Paired companions";
+pub const COMPANION_GROUP_ACTIVITY: &str = "Companion activity";
 pub const COMPANION_MANAGE: &str = "Manage";
 pub const COMPANION_CLOSE: &str = "Close";
-pub const COMPANION_REMOVE: &str = "Remove phone";
-pub const COMPANION_REMOVE_TITLE: &str = "Remove this phone?";
+pub const COMPANION_ALLOW_ALL: &str = "Allow all";
+pub const COMPANION_REMOVE: &str = "Remove companion";
+pub const COMPANION_REMOVE_TITLE: &str = "Remove this companion?";
 pub const COMPANION_REMOVE_WARNING: &str =
-    "The phone is disconnected at once and has to be paired again.";
-pub const COMPANION_REMOVED_ELSEWHERE: &str = "This phone was removed";
-pub const COMPANION_REVIEW: &str = "Review phone";
-pub const COMPANION_REVIEW_HINT: &str = "Phone waiting";
+    "The companion is disconnected at once and has to be paired again.";
+pub const COMPANION_REMOVED_ELSEWHERE: &str = "This companion was removed";
+pub const COMPANION_REVIEW: &str = "Review companion";
+pub const COMPANION_REVIEW_HINT: &str = "Companion waiting";
 pub const COMPANION_EXPIRED: &str = "This code has expired";
 pub const COMPANION_NEW_CODE: &str = "Show a new code";
 pub const COMPANION_PERMISSION_FAILED: &str = "The permission could not be changed";
 pub const COMPANION_PAIRING_FAILED: &str = "The pairing code could not be created";
-pub const COMPANION_RESUME_FAILED: &str = "Paired phones cannot connect";
+pub const COMPANION_RESUME_FAILED: &str = "Paired companions cannot connect";
 pub const JOB_PAIRING_COMPANION: &str = "Creating pairing code";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PermissionGroup {
@@ -72,7 +73,7 @@ pub enum PermissionGroup {
 }
 
 impl PermissionGroup {
-    pub const ALL: [Self; 4] = [Self::Repository, Self::PullRequests, Self::Issues, Self::Agents];
+    pub const ALL: [Self; 4] = [Self::Repository, Self::PullRequests, Self::Agents, Self::Issues];
 
     pub const fn title(self) -> &'static str {
         match self {
@@ -122,24 +123,24 @@ pub fn companion_action_title(
     approve: Option<bool>,
 ) -> &'static str {
     match (capability, approve) {
-        (CompanionCapability::DecideApprovals, Some(false)) => "Phone action: reject flow",
-        (CompanionCapability::DecideApprovals, _) => "Phone action: approve flow",
-        (CompanionCapability::CancelRuns, _) => "Phone action: cancel run",
-        (CompanionCapability::SteerRuns, _) => "Phone action: instruct agent",
-        (CompanionCapability::SubmitReviews, Some(false)) => "Phone action: request changes",
-        (CompanionCapability::SubmitReviews, _) => "Phone action: approve pull request",
-        (CompanionCapability::WriteReviews, _) => "Phone action: write review comment",
-        (CompanionCapability::ManagePullRequests, _) => "Phone action: change pull request",
-        (CompanionCapability::MergePullRequests, _) => "Phone action: merge pull request",
-        (CompanionCapability::WriteIssues, _) => "Phone action: change issue",
-        (CompanionCapability::ChangeRepository, _) => "Phone action: change repository",
-        (CompanionCapability::SyncRepository, _) => "Phone action: fetch, pull or push",
-        (CompanionCapability::RewriteRepository, _) => "Phone action: delete or rewrite",
-        (CompanionCapability::OverwriteRemote, _) => "Phone action: overwrite a remote branch",
-        (CompanionCapability::ReadToolOutput, _) => "Phone action: read tool results",
-        (CompanionCapability::StartAgents, _) => "Phone action: start or stop agents",
-        (CompanionCapability::DecideToolCalls, Some(false)) => "Phone action: deny tool call",
-        (CompanionCapability::DecideToolCalls, _) => "Phone action: allow tool call once",
+        (CompanionCapability::DecideApprovals, Some(false)) => "Companion action: reject flow",
+        (CompanionCapability::DecideApprovals, _) => "Companion action: approve flow",
+        (CompanionCapability::CancelRuns, _) => "Companion action: cancel run",
+        (CompanionCapability::SteerRuns, _) => "Companion action: instruct agent",
+        (CompanionCapability::SubmitReviews, Some(false)) => "Companion action: request changes",
+        (CompanionCapability::SubmitReviews, _) => "Companion action: approve pull request",
+        (CompanionCapability::WriteReviews, _) => "Companion action: write review comment",
+        (CompanionCapability::ManagePullRequests, _) => "Companion action: change pull request",
+        (CompanionCapability::MergePullRequests, _) => "Companion action: merge pull request",
+        (CompanionCapability::WriteIssues, _) => "Companion action: change issue",
+        (CompanionCapability::ChangeRepository, _) => "Companion action: change repository",
+        (CompanionCapability::SyncRepository, _) => "Companion action: fetch, pull or push",
+        (CompanionCapability::RewriteRepository, _) => "Companion action: delete or rewrite",
+        (CompanionCapability::OverwriteRemote, _) => "Companion action: overwrite a remote branch",
+        (CompanionCapability::ReadToolOutput, _) => "Companion action: read tool results",
+        (CompanionCapability::StartAgents, _) => "Companion action: start or stop agents",
+        (CompanionCapability::DecideToolCalls, Some(false)) => "Companion action: deny tool call",
+        (CompanionCapability::DecideToolCalls, _) => "Companion action: allow tool call once",
     }
 }
 
@@ -167,6 +168,10 @@ pub fn companion_relay(url: &str, connected: bool) -> String {
     format!("{url} ({state})")
 }
 
+pub fn companion_share(held: usize, all: usize) -> String {
+    format!("{held} of {all}")
+}
+
 pub fn companion_permission_count(held: usize, all: usize) -> String {
-    format!("{held} of {all} allowed")
+    format!("{} allowed", companion_share(held, all))
 }

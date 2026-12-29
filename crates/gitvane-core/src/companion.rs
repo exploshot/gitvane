@@ -1548,11 +1548,11 @@ pub fn pairing_code(link: &PairingLink) -> Result<Vec<Vec<bool>>> {
 pub fn allow_companion(
     store: &store::SqlStore,
     device: &str,
-    capability: CompanionCapability,
+    capabilities: &[CompanionCapability],
     allowed: bool,
 ) -> Result<CompanionDevice> {
     let device = DeviceId::from_hex(device)?.to_hex();
-    store::set_companion_capability(store, &device, capability, allowed)
+    store::set_companion_capabilities(store, &device, capabilities, allowed)
 }
 
 pub fn revoke_companion(store: &store::SqlStore, device: &str) -> Result<()> {

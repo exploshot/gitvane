@@ -1235,8 +1235,8 @@ impl ManagedBackend {
                 ManagedCommand::PairCompanion => {
                     companion_runtime(companion)?.pair().await.map(|()| None)
                 }
-                ManagedCommand::AllowCompanion { device, capability, allowed } => {
-                    blocking(move || allow_companion(&store, &device, capability, allowed))
+                ManagedCommand::AllowCompanion { device, capabilities, allowed } => {
+                    blocking(move || allow_companion(&store, &device, &capabilities, allowed))
                         .await
                         .map(|_| None)
                 }

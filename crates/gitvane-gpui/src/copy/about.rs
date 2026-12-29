@@ -26,8 +26,8 @@ const TOOL_CHANGE: &str =
 const AFTER_SAVE: &str = "It applies to the next request after saving.";
 const QUIET: &str =
     "Off stays quiet. Notices arrive only while the GitVane window is not in front.";
-const PHONE_CHANGE: &str = "On lets this phone do it; off takes it away.";
-const PHONE_DEFAULT: &str = "Off for a newly paired phone.";
+const PHONE_CHANGE: &str = "On lets this companion do it; off takes it away.";
+const PHONE_DEFAULT: &str = "Off for a newly paired companion.";
 const PRESELECTED: &str = "The preselected choice is the default.";
 const FOLLOWS: &str = "The fields below follow your choice.";
 
@@ -171,36 +171,36 @@ pub const ABOUT_ROW_DELIVERY: About = [
     "Change it in your system settings. Notices arrive only while the GitVane window is not in front.",
     SHOWN,
 ];
-pub const ABOUT_PHONE_READS: About = [
-    "A paired phone can always read repositories, pull requests, issues, reviews, agent runs with answers, and approvals.",
-    "The switches below allow more than reading.",
-    "A newly paired phone can only read.",
+pub const ABOUT_COMPANION_ALLOW_ALL: About = [
+    "On lets this companion do everything listed below; off takes it all away.",
+    "It can always read repositories, pull requests, issues, reviews, agent runs and approvals.",
+    "A newly paired companion can only read.",
 ];
 pub const ABOUT_ROW_PHONE: About = [
-    "A phone paired with this computer.",
+    "A companion paired with this computer.",
     "Manage sets what it may do or removes its access.",
-    "A newly paired phone can only read.",
+    "A newly paired companion can only read.",
 ];
 pub const ABOUT_ROW_PAIR_PHONE: About = [
-    "Shows a code for the GitVane phone app to pair a phone with this computer.",
-    "You compare a code on both sides before the phone gets access. A pairing code works once.",
-    "No phone is paired until you pair one.",
+    "Shows a code for the GitVane companion app to pair a companion with this computer.",
+    "You compare a code on both sides before the companion gets access. A pairing code works once.",
+    "No companion is paired until you pair one.",
 ];
 pub const ABOUT_ROW_PHONE_ADDRESSES: About = [
-    "The network addresses a phone can use to reach this computer.",
+    "The network addresses a companion can use to reach this computer.",
     "Copy puts them on the clipboard.",
     SHOWN,
 ];
 pub const ABOUT_ROW_PHONE_FINGERPRINT: About =
-    ["The fingerprint of this computer.", "Compare it with the one your phone shows.", SHOWN];
+    ["The fingerprint of this computer.", "Compare it with the one your companion shows.", SHOWN];
 pub const ABOUT_ROW_PHONE_RELAY: About = [
-    "The relay that passes messages when a phone is not on your network.",
+    "The relay that passes messages when a companion is not on your network.",
     "Copy puts its address on the clipboard.",
     SHOWN,
 ];
 pub const ABOUT_ROW_PHONE_ACTION: About = [
-    "Something a paired phone asked this computer to do.",
-    "The line says which phone, what for and how it ended.",
+    "Something a paired companion asked this computer to do.",
+    "The line says which companion, what for and how it ended.",
     SHOWN,
 ];
 pub const ABOUT_ROW_CONSENT: About = [
@@ -911,73 +911,75 @@ pub const fn tool_about(group: ToolGroup) -> &'static About {
 pub const fn capability_about(capability: CompanionCapability) -> &'static About {
     match capability {
         CompanionCapability::SubmitReviews => &[
-            "This phone may approve pull requests and request changes.",
+            "This companion may approve pull requests and request changes.",
             PHONE_CHANGE,
             PHONE_DEFAULT,
         ],
         CompanionCapability::WriteReviews => &[
-            "This phone may write, answer and submit review comments.",
+            "This companion may write, answer and submit review comments.",
             PHONE_CHANGE,
             PHONE_DEFAULT,
         ],
         CompanionCapability::ManagePullRequests => &[
-            "This phone may rerun checks and change reviewers, labels and draft state.",
+            "This companion may rerun checks and change reviewers, labels and draft state.",
             PHONE_CHANGE,
             PHONE_DEFAULT,
         ],
         CompanionCapability::MergePullRequests => &[
-            "This phone may merge pull requests; Face ID is asked each time.",
+            "This companion may merge pull requests; Face ID is asked each time.",
             PHONE_CHANGE,
             PHONE_DEFAULT,
         ],
         CompanionCapability::ChangeRepository => &[
-            "This phone may stage, commit, stash and switch branches.",
+            "This companion may stage, commit, stash and switch branches.",
             PHONE_CHANGE,
             PHONE_DEFAULT,
         ],
         CompanionCapability::SyncRepository => &[
-            "This phone may fetch, pull and push the current branch, never force push.",
+            "This companion may fetch, pull and push the current branch, never force push.",
             PHONE_CHANGE,
             PHONE_DEFAULT,
         ],
         CompanionCapability::RewriteRepository => &[
-            "This phone may delete, discard, rebase and restack; Face ID is asked each time.",
+            "This companion may delete, discard, rebase and restack; Face ID is asked each time.",
             PHONE_CHANGE,
             PHONE_DEFAULT,
         ],
         CompanionCapability::OverwriteRemote => &[
-            "This phone may overwrite the remote after a rejected push; it needs fetch, pull and push too, and Face ID each time.",
+            "This companion may overwrite the remote after a rejected push; it needs fetch, pull and push too, and Face ID each time.",
             PHONE_CHANGE,
             PHONE_DEFAULT,
         ],
         CompanionCapability::StartAgents => &[
-            "This phone may start, pause, resume and stop agent runs and flows; Face ID for each start.",
+            "This companion may start, pause, resume and stop agent runs and flows; Face ID for each start.",
             PHONE_CHANGE,
             PHONE_DEFAULT,
         ],
         CompanionCapability::WriteIssues => &[
-            "This phone may comment on issues and change their state.",
+            "This companion may comment on issues and change their state.",
             PHONE_CHANGE,
             PHONE_DEFAULT,
         ],
         CompanionCapability::DecideApprovals => {
-            &["This phone may approve or reject waiting flows.", PHONE_CHANGE, PHONE_DEFAULT]
+            &["This companion may approve or reject waiting flows.", PHONE_CHANGE, PHONE_DEFAULT]
         }
         CompanionCapability::DecideToolCalls => &[
-            "This phone may allow or deny single tool calls and read their arguments.",
+            "This companion may allow or deny single tool calls and read their arguments.",
             PHONE_CHANGE,
             PHONE_DEFAULT,
         ],
         CompanionCapability::ReadToolOutput => &[
-            "This phone may read what agent tools returned, file contents included.",
+            "This companion may read what agent tools returned, file contents included.",
             PHONE_CHANGE,
             PHONE_DEFAULT,
         ],
-        CompanionCapability::SteerRuns => {
-            &["This phone may send instructions to running agents.", PHONE_CHANGE, PHONE_DEFAULT]
-        }
+        CompanionCapability::SteerRuns => &[
+            "This companion may send instructions to running agents.",
+            PHONE_CHANGE,
+            PHONE_DEFAULT,
+        ],
         CompanionCapability::CancelRuns => {
-            &["This phone may cancel agent runs.", PHONE_CHANGE, PHONE_DEFAULT]
+            &["This companion may cancel agent runs.", PHONE_CHANGE, PHONE_DEFAULT]
         }
     }
 }
@@ -1210,9 +1212,9 @@ pub const fn page_about(page: ManagedPage) -> &'static About {
             "Access never expires by itself.",
         ],
         ManagedPage::Companion => &[
-            "Phones that follow your repositories, agent runs and approvals.",
-            "Each permission of a phone can be switched on or off under Manage.",
-            "A newly paired phone can only read.",
+            "Companions, such as a phone, that follow your repositories, agent runs and approvals.",
+            "Each permission of a companion can be switched on or off under Manage.",
+            "A newly paired companion can only read.",
         ],
         ManagedPage::About => &[
             "The installed version, where GitVane keeps its data and how much it uses.",
@@ -1278,30 +1280,30 @@ pub const SERVER_VARIABLES_ABOUT: About = [
 ];
 
 pub const ABOUT_REACH_OFF: About =
-    [super::COMPANION_ENDPOINT_OFF, "Pairing a phone makes this computer reachable.", SHOWN];
+    [super::COMPANION_ENDPOINT_OFF, "Pairing a companion makes this computer reachable.", SHOWN];
 pub const ABOUT_REACH_NO_RELAY: About = [
     super::COMPANION_REACH_NO_RELAY,
-    "Details shows the fingerprint, addresses and relay. Listening starts when you pair a phone.",
+    "Details shows the fingerprint, addresses and relay. Listening starts when you pair a companion.",
     SHOWN,
 ];
 pub const ABOUT_REACH_NOT_OFFERED: About = [
     super::COMPANION_REACH_NOT_OFFERED,
-    "Details shows the fingerprint, addresses and relay. Listening starts when you pair a phone.",
+    "Details shows the fingerprint, addresses and relay. Listening starts when you pair a companion.",
     SHOWN,
 ];
 pub const ABOUT_REACH_UNREACHABLE: About = [
     super::COMPANION_REACH_UNREACHABLE,
-    "Details shows the fingerprint, addresses and relay. Listening starts when you pair a phone.",
+    "Details shows the fingerprint, addresses and relay. Listening starts when you pair a companion.",
     SHOWN,
 ];
 pub const ABOUT_REACH_RELAY: About = [
     super::COMPANION_REACH_RELAY,
-    "Details shows the fingerprint, addresses and relay. Listening starts when you pair a phone.",
+    "Details shows the fingerprint, addresses and relay. Listening starts when you pair a companion.",
     SHOWN,
 ];
 pub const ABOUT_REACH_RELAY_DOWN: About = [
     super::COMPANION_REACH_RELAY_DOWN,
-    "Details shows the fingerprint, addresses and relay. Listening starts when you pair a phone.",
+    "Details shows the fingerprint, addresses and relay. Listening starts when you pair a companion.",
     SHOWN,
 ];
 

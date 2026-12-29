@@ -340,7 +340,7 @@ pub use commit_suggestion::{
     commit_suggestion_availability,
 };
 pub use companion::{
-    CompanionReadout, CompanionRowKind, companion_action_line, companion_identity,
+    CompanionReadout, CompanionRowKind, companion_action_line, companion_history,
     companion_row_kind, companion_rows,
 };
 pub use compare_files::{CompareBasis, CompareFiles, RangeSummary};

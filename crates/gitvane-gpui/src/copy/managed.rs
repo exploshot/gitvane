@@ -134,7 +134,7 @@ pub fn page_label(page: ManagedPage) -> &'static str {
         ManagedPage::UserLayers => "Guest layers",
         ManagedPage::EngineRemotes => "Engine and remotes",
         ManagedPage::RepositoryAccess => "Repository access",
-        ManagedPage::Companion => "Phone companion",
+        ManagedPage::Companion => "Companion",
         ManagedPage::About => "About and storage",
     }
 }

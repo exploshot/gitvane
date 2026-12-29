@@ -251,7 +251,7 @@ const MCP_RETENTION_AUTHORIZATION_HELP: &str =
     "Allow model pool history retention changes for this MCP session";
 const REPO_ABOUT: &str = "Inspect repository state and operational settings";
 const DEVICE_ABOUT: &str = "Show device identity and manage trusted devices";
-const COMPANION_ABOUT: &str = "Pair phones and manage what each paired phone may do";
+const COMPANION_ABOUT: &str = "Pair companions and manage what each paired companion may do";
 const SPACE_ABOUT: &str = "Share reviews through end-to-end encrypted spaces";
 const JOB_ABOUT: &str = "Issue and control repository jobs";
 const LAYER_ABOUT: &str = "Inspect, fetch, build and manage guest layers";

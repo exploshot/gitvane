@@ -33,27 +33,28 @@ const ALLOW_COMMAND: &str = "companion.allow";
 const DENY_COMMAND: &str = "companion.deny";
 const REVOKE_COMMAND: &str = "companion.revoke";
 const SERVE_COMMAND: &str = "companion.serve";
-const LIST_ABOUT: &str = "List paired phones, what each may do and what they did";
-const ALLOW_ABOUT: &str = "Allow a paired phone one kind of action";
-const DENY_ABOUT: &str = "Stop allowing a paired phone one kind of action";
-const REVOKE_ABOUT: &str = "Revoke a paired phone and disconnect it";
-const SERVE_ABOUT: &str = "Serve this repository to paired phones until interrupted";
+const LIST_ABOUT: &str = "List paired companions, what each may do and what they did";
+const ALLOW_ABOUT: &str = "Allow a paired companion one kind of action";
+const DENY_ABOUT: &str = "Stop allowing a paired companion one kind of action";
+const REVOKE_ABOUT: &str = "Revoke a paired companion and disconnect it";
+const SERVE_ABOUT: &str = "Serve this repository to paired companions until interrupted";
 const DEVICE_HELP: &str = "Phone identity as 64 hex characters";
-const PAIR_HELP: &str = "Print a pairing code for one new phone and ask before it is paired";
+const PAIR_HELP: &str = "Print a pairing code for one new companion and ask before it is paired";
 const RELAY_NOT_OFFERED: &str = "relay: the account server offers none";
 const RELAY_UNREACHABLE: &str = "relay: the account server cannot be reached";
-const SERVING: &str = "serving paired phones as ";
+const SERVING: &str = "serving paired companions as ";
 const PAIR_NEEDS_TERMINAL: &str = "pairing asks for a confirmation and needs a terminal";
-const PAIR_PROMPT: &str = "Pair this phone? Confirm only if it shows the same fingerprint [y/N] ";
-const GIVEN_NAME: &str = "name given by the phone: ";
+const PAIR_PROMPT: &str =
+    "Pair this companion? Confirm only if it shows the same fingerprint [y/N] ";
+const GIVEN_NAME: &str = "name given by the companion: ";
 pub(crate) const PAIR_CONFIRM: &str = "y";
-const PAIR_CONFIRMED: &str = "phone paired";
-const PAIR_DECLINED: &str = "phone rejected";
-const PAIR_ENDED: &str = "the pairing code expired or the phone left";
-const RELAY_KEEPS_PHONE: &str = "the relay may still let the phone connect; a running GitVane removes it, otherwise run this command again or sign out and in again: ";
+const PAIR_CONFIRMED: &str = "companion paired";
+const PAIR_DECLINED: &str = "companion rejected";
+const PAIR_ENDED: &str = "the pairing code expired or the companion left";
+const RELAY_KEEPS_PHONE: &str = "the relay may still let the companion connect; a running GitVane removes it, otherwise run this command again or sign out and in again: ";
 const PHONE_NOT_PAIRED: &str =
-    "the phone is not paired with this computer; only its removal at the relay is tried again";
-const ACTIONS_NOT_SHOWN: &str = "phone actions were not shown here";
+    "the companion is not paired with this computer; only its removal at the relay is tried again";
+const ACTIONS_NOT_SHOWN: &str = "companion actions were not shown here";
 const QUIET_MODULES: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -144,11 +145,11 @@ pub async fn run(command: CompanionCommand, global: &GlobalArgs) -> Result<Outpu
             Output::new(LIST_COMMAND, &phones, text)
         }
         CompanionCommand::Allow { device, capability } => {
-            let device = allow_companion(&local_store()?, &device, capability.into(), true)?;
+            let device = allow_companion(&local_store()?, &device, &[capability.into()], true)?;
             Output::new(ALLOW_COMMAND, &device, device_line(&device))
         }
         CompanionCommand::Deny { device, capability } => {
-            let device = allow_companion(&local_store()?, &device, capability.into(), false)?;
+            let device = allow_companion(&local_store()?, &device, &[capability.into()], false)?;
             Output::new(DENY_COMMAND, &device, device_line(&device))
         }
         CompanionCommand::Revoke { device } => {

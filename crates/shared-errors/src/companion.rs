@@ -34,11 +34,11 @@ pub enum CompanionRejection {
     FilesNotLoaded,
     #[error("the approval is no longer waiting for a decision")]
     ApprovalSettled,
-    #[error("this changed since the phone showed it; look again and decide anew")]
+    #[error("this changed since the companion showed it; look again and decide anew")]
     StateChanged,
     #[error("this action was already sent once")]
     ActionReplayed,
-    #[error("too many actions from this phone; wait a minute")]
+    #[error("too many actions from this companion; wait a minute")]
     ActionLimit,
     #[error("no agent of this run takes messages now")]
     RunNotListening,
@@ -56,7 +56,7 @@ pub enum CompanionRejection {
     DraftLocked,
     #[error("the pending comments belong to an older commit")]
     DraftOutdated,
-    #[error("a pending comment cannot be shown whole on the phone; submit on the computer")]
+    #[error("a pending comment cannot be shown whole on the companion; submit on the computer")]
     DraftUnshown,
     #[error("a merge is scheduled for this pull request, change it on the computer")]
     AutoMergeOn,
@@ -92,7 +92,7 @@ pub enum CompanionRejection {
     PushRefused,
     #[error("older commits are not on the computer; fetch the full history there")]
     HistoryCut,
-    #[error("the default or a protected branch is not overwritten from the phone")]
+    #[error("the default or a protected branch is not overwritten from the companion")]
     BranchProtected,
     #[error("the branch has diverged; pull on the computer")]
     PullDiverged,
@@ -120,7 +120,7 @@ pub enum CompanionRejection {
     CommandTimedOut,
     #[error("ended midway; files may be partly updated; look at the computer")]
     EndedMidway,
-    #[error("the computer does not fetch this remote for a phone; do it on the computer")]
+    #[error("the computer does not fetch this remote for a companion; do it on the computer")]
     RemoteNeedsComputer,
     #[error("git does not say where this branch would be pushed to")]
     NoPushTarget,
@@ -128,7 +128,7 @@ pub enum CompanionRejection {
     StashRefused,
     #[error("the stash was saved, but files changed meanwhile and stayed; look at the computer")]
     StashSavedFilesKept,
-    #[error("this computer has no network address a phone can reach")]
+    #[error("this computer has no network address a companion can reach")]
     NoAddress,
     #[error("the pairing code could not be drawn")]
     CodeUnavailable,
@@ -136,7 +136,7 @@ pub enum CompanionRejection {
     LinkInvalid,
     #[error("this pairing code needs a newer version of the app")]
     LinkUnsupported,
-    #[error("too many phones are connected to this computer; try again later")]
+    #[error("too many companions are connected to this computer; try again later")]
     Busy,
     #[error("the computer took too long to read the repository; try again")]
     ReadTimedOut,
@@ -166,7 +166,7 @@ pub enum CompanionRejection {
     AgentChoiceNeeded,
     #[error("agents are not set up on the computer; set them up there")]
     AgentSetupNeeded,
-    #[error("too many agent starts from this phone; wait ten minutes")]
+    #[error("too many agent starts from this companion; wait ten minutes")]
     AgentStartLimit,
     #[error("this commit comes from outside the repository; start it on the computer")]
     AgentConfirmationNeeded,

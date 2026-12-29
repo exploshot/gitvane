@@ -62,10 +62,10 @@ impl Fixture {
     }
 
     fn withdraw(&self, phone: &str) {
-        store::set_companion_capability(
+        store::set_companion_capabilities(
             &self.store,
             phone,
-            CompanionCapability::DecideToolCalls,
+            &[CompanionCapability::DecideToolCalls],
             false,
         )
         .expect("right withdrawn");

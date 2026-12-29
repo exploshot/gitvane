@@ -11,22 +11,23 @@ use shared_types::companion::{CompanionCapability, CompanionDevice};
 
 use super::{SettingsView, report_to};
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_press_if, button, muted_text, press, qr_code,
-    secondary_button, section_title, toggle,
+    ActionHandler, ButtonKind, IconName, action_press_if, button, mono_text, muted_text, press,
+    qr_code, secondary_button, section_title, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
-    COMPANION_CONFIRM_PHONE_ID, COMPANION_DECLINE_PHONE_ID, COMPANION_MODAL_CLOSE_ID,
-    COMPANION_NEW_CODE_ID, COMPANION_REMOVE_ID, companion_permission_id, managed_row_selector,
+    COMPANION_ALLOW_ALL_ID, COMPANION_CONFIRM_PHONE_ID, COMPANION_DECLINE_PHONE_ID,
+    COMPANION_MODAL_CLOSE_ID, COMPANION_NEW_CODE_ID, COMPANION_REMOVE_ID, companion_group_id,
+    companion_permission_id, managed_row_selector,
 };
 use crate::messages::{MessageKind, MessageSeverity};
 use crate::model::{
     CompanionRowKind, ManagedCommand, ManagedPage, ManagedRow, ManagedState, ModelBusy,
-    companion_identity, companion_row_kind,
+    companion_history, companion_row_kind,
 };
 use crate::molecules::content_layout as layout;
 use crate::molecules::{
-    RowHeading, detail_text, explained_title, managed_row, settings_group, settings_groups,
+    RowHeading, detail_text, explained_group, managed_row, settings_group, settings_groups,
     settings_row_frame,
 };
 use crate::organisms::{CompanionModalContent, companion_modal};
@@ -247,76 +248,121 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn permission_rows(
+    fn permission_toggle(
+        device: &CompanionDevice,
+        id: String,
+        capabilities: Vec<CompanionCapability>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let on = capabilities.iter().all(|wanted| device.capabilities.contains(wanted));
+        let command = ManagedCommand::AllowCompanion {
+            device: device.id.clone(),
+            capabilities,
+            allowed: !on,
+        };
+        toggle(
+            SharedString::from(id),
+            on,
+            press(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                view.run_managed(command.clone(), cx)
+            })),
+        )
+        .into_any_element()
+    }
+
+    fn permission_count(device: &CompanionDevice, among: &[CompanionCapability]) -> gpui::Div {
+        let held = among.iter().filter(|capability| device.capabilities.contains(capability));
+        muted_text(copy::companion_share(held.count(), among.len()))
+    }
+
+    fn allow_all_row(device: &CompanionDevice, cx: &mut Context<Self>) -> AnyElement {
+        let all = CompanionCapability::ALL;
+        let id = COMPANION_ALLOW_ALL_ID.to_owned();
+        let controls = [
+            Self::permission_count(device, &all).into_any_element(),
+            Self::permission_toggle(device, id.clone(), all.to_vec(), cx),
+        ];
+        let heading = RowHeading::new(copy::COMPANION_ALLOW_ALL, &copy::ABOUT_COMPANION_ALLOW_ALL);
+        div()
+            .px_3()
+            .rounded(px(theme::RADIUS_MD_PX))
+            .bg(theme::palette().accent_bg.rgba())
+            .child(settings_row_frame(id, heading, None, controls))
+            .into_any_element()
+    }
+
+    fn permission_group(
         device: &CompanionDevice,
         group: copy::PermissionGroup,
+        columns: u16,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) -> AnyElement {
         let mut permissions = CompanionCapability::ALL
             .into_iter()
             .map(|capability| (capability, copy::companion_permission(capability)))
             .filter(|(_, permission)| permission.group == group)
             .collect::<Vec<_>>();
         permissions.sort_by_key(|(_, permission)| permission.order);
-        permissions
-            .into_iter()
-            .map(|(capability, permission)| {
-                let allowed = device.capabilities.contains(&capability);
-                let command = ManagedCommand::AllowCompanion {
-                    device: device.id.clone(),
-                    capability,
-                    allowed: !allowed,
-                };
-                let id = companion_permission_id(capability);
-                settings_row_frame(
-                    id.clone(),
-                    RowHeading::new(permission.title, copy::capability_about(capability)),
-                    None,
-                    [toggle(
-                        SharedString::from(id),
-                        allowed,
-                        press(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                            view.run_managed(command.clone(), cx)
-                        })),
-                    )
-                    .into_any_element()],
-                )
-                .into_any_element()
-            })
-            .collect()
+        let members = permissions.iter().map(|(capability, _)| *capability).collect::<Vec<_>>();
+        let count = Self::permission_count(device, &members).into_any_element();
+        let switch = (members.len() > 1)
+            .then(|| Self::permission_toggle(device, companion_group_id(group), members, cx));
+        let rows = permissions.into_iter().map(|(capability, permission)| {
+            let id = companion_permission_id(capability);
+            let control = Self::permission_toggle(device, id.clone(), vec![capability], cx);
+            let about = copy::capability_about(capability);
+            settings_row_frame(id, RowHeading::new(permission.title, about), None, [control])
+        });
+        let grid = div().grid().grid_cols(columns).gap_x(px(theme::SPACE_32_PX)).children(rows);
+        explained_group(group.title(), Some(count), switch, [grid.into_any_element()])
+            .into_any_element()
     }
 
-    fn phone_content(device: &CompanionDevice, cx: &mut Context<Self>) -> CompanionModalContent {
-        let identity = explained_title(
-            muted_text(companion_identity(device)),
-            &device.name,
-            device.name.clone(),
-            &copy::ABOUT_PHONE_READS,
-        )
-        .pt_3()
-        .into_any_element();
-        let groups = copy::PermissionGroup::ALL.map(|group| {
-            settings_group(group.title(), None, Self::permission_rows(device, group, cx))
-                .into_any_element()
-        });
+    fn phone_footer(device: &CompanionDevice, cx: &mut Context<Self>) -> gpui::Div {
         let remove = ManagedCommand::BeginRevokeCompanion {
             device: device.id.clone(),
             name: copy::companion_subject(&device.name, &device.fingerprint),
         };
+        let identity = layout::column(layout::COMPACT)
+            .flex_1()
+            .min_w_0()
+            .child(companion_history(device))
+            .child(mono_text(
+                copy::companion_fingerprint_label(&device.fingerprint),
+                theme::palette().text_muted,
+            ));
+        layout::inline(layout::LOOSE).w_full().child(identity).child(button(
+            ButtonKind::Danger,
+            COMPANION_REMOVE_ID,
+            copy::COMPANION_REMOVE,
+            press(
+                cx.listener(move |view, _: &ClickEvent, _, cx| {
+                    view.run_managed(remove.clone(), cx)
+                }),
+            ),
+        ))
+    }
+
+    fn phone_content(
+        device: &CompanionDevice,
+        columns: u16,
+        cx: &mut Context<Self>,
+    ) -> CompanionModalContent {
+        let allow_all = Self::allow_all_row(device, cx);
+        let groups = copy::PermissionGroup::ALL
+            .map(|group| Self::permission_group(device, group, columns, cx));
         CompanionModalContent {
+            symbol: Some(IconName::MonitorSmartphone),
             title: SharedString::from(device.name.clone()),
             body: vec![
-                identity,
-                layout::column(layout::LOOSE).pt_4().children(groups).into_any_element(),
+                layout::column(layout::NORMAL)
+                    .pt_3()
+                    .child(allow_all)
+                    .children(groups)
+                    .into_any_element(),
             ],
-            footer: Some(button(
-                ButtonKind::Danger,
-                COMPANION_REMOVE_ID,
-                copy::COMPANION_REMOVE,
-                press(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                    view.run_managed(remove.clone(), cx)
-                })),
-            )),
+            footer: Some(Self::phone_footer(device, cx)),
+            width_px: theme::COMPANION_PHONE_MODAL_WIDTH_PX,
             height_px: theme::COMPANION_PHONE_MODAL_HEIGHT_PX,
         }
     }
@@ -407,9 +453,11 @@ impl SettingsView {
             .child(status)
             .child(layout::inline(layout::NORMAL).children(buttons));
         CompanionModalContent {
+            symbol: None,
             title: copy::COMPANION_PAIR_TITLE.into(),
             body: vec![body.into_any_element()],
             footer: None,
+            width_px: theme::COMPANION_MODAL_WIDTH_PX,
             height_px: theme::COMPANION_PAIRING_MODAL_HEIGHT_PX,
         }
     }
@@ -500,10 +548,14 @@ impl SettingsView {
         settings_row_frame(selector, heading, details, control).into_any_element()
     }
 
-    fn companion_content(&self, cx: &mut Context<Self>) -> Option<CompanionModalContent> {
+    fn companion_content(
+        &self,
+        columns: u16,
+        cx: &mut Context<Self>,
+    ) -> Option<CompanionModalContent> {
         match self.companion.dialog.as_ref()? {
             CompanionDialog::Phone { device, .. } => {
-                self.paired_phone(device).map(|device| Self::phone_content(device, cx))
+                self.paired_phone(device).map(|device| Self::phone_content(device, columns, cx))
             }
             CompanionDialog::Pairing { view, remaining } => {
                 Some(Self::pairing_content(view, *remaining, cx))
@@ -513,6 +565,7 @@ impl SettingsView {
                 let busy = ModelBusy::default();
                 self.companion_commands().find_map(|command| match command {
                     ManagedCommand::ShowCompanionDetails(details) => Some(CompanionModalContent {
+                        symbol: None,
                         title: copy::COMPANION_DETAILS_TITLE.into(),
                         body: details
                             .iter()
@@ -521,6 +574,7 @@ impl SettingsView {
                             })
                             .collect(),
                         footer: None,
+                        width_px: theme::COMPANION_MODAL_WIDTH_PX,
                         height_px: theme::COMPANION_DETAILS_MODAL_HEIGHT_PX,
                     }),
                     _ => None,
@@ -534,7 +588,10 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let content = self.companion_content(cx);
+        let narrow =
+            f32::from(window.viewport_size().width) < theme::COMPANION_PHONE_MODAL_WIDTH_PX;
+        let columns = if narrow { 1 } else { theme::COMPANION_PERMISSION_COLUMNS };
+        let content = self.companion_content(columns, cx);
         self.companion_focus.follow_inside(content.is_some(), window, cx);
         let entity = cx.entity();
         content.map(|content| {

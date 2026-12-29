@@ -47,29 +47,27 @@ pub fn companion_row_kind(row: &ManagedRow) -> CompanionRowKind {
     }
 }
 
-fn fingerprint_line(fingerprint: &str) -> String {
-    copy::labelled(copy::COMPANION_FINGERPRINT, copy::companion_fingerprint_label(fingerprint))
+fn last_active_line(device: &CompanionDevice) -> String {
+    match device.last_active_ms.and_then(absolute_label) {
+        Some(at) => copy::labelled(copy::COMPANION_LAST_ACTIVE, at),
+        None => copy::labelled(copy::COMPANION_LAST_ACTIVE, copy::COMPANION_NEVER),
+    }
 }
 
-pub fn companion_identity(device: &CompanionDevice) -> String {
-    std::iter::once(fingerprint_line(&device.fingerprint))
-        .chain(
-            absolute_label(device.paired_at_ms)
-                .map(|at| copy::labelled(copy::COMPANION_PAIRED, at)),
-        )
+pub fn companion_history(device: &CompanionDevice) -> String {
+    absolute_label(device.paired_at_ms)
+        .map(|at| copy::labelled(copy::COMPANION_PAIRED, at))
+        .into_iter()
+        .chain([last_active_line(device)])
         .collect::<Vec<_>>()
         .join(copy::DOT_SEPARATOR)
 }
 
 fn device_row(device: &CompanionDevice) -> ManagedRow {
-    let active = match device.last_active_ms.and_then(absolute_label) {
-        Some(at) => copy::labelled(copy::COMPANION_LAST_ACTIVE, at),
-        None => copy::labelled(copy::COMPANION_LAST_ACTIVE, copy::COMPANION_NEVER),
-    };
     let count =
         copy::companion_permission_count(device.capabilities.len(), CompanionCapability::ALL.len());
     ManagedRow {
-        hint: Some(active),
+        hint: Some(last_active_line(device)),
         ..row(
             format!("{DEVICE_ROW_PREFIX}{}", device.id),
             &device.name,

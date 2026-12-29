@@ -355,8 +355,8 @@ async fn an_action_is_refused_without_its_right_on_stale_state_and_when_sent_twi
         refused(answer, CompanionRejection::CapabilityMissing);
     }
 
-    allow_companion(store, &device, CompanionCapability::CancelRuns, true).unwrap();
-    allow_companion(store, &device, CompanionCapability::SteerRuns, true).unwrap();
+    allow_companion(store, &device, &[CompanionCapability::CancelRuns], true).unwrap();
+    allow_companion(store, &device, &[CompanionCapability::SteerRuns], true).unwrap();
     let stale = ask(host, phone, act(5, cancel.clone())).await;
     refused(stale, CompanionRejection::StateChanged);
     refused(ask(host, phone, act(6, step)).await, CompanionRejection::StateChanged);
@@ -378,12 +378,24 @@ async fn an_action_is_refused_without_its_right_on_stale_state_and_when_sent_twi
 }
 
 #[tokio::test]
+async fn every_right_is_allowed_and_taken_away_in_one_write() {
+    let desktop = desktop();
+    let (_repository, phone, _run) = phone_with_run(&desktop).await;
+    let device = phone.to_hex();
+    let all = CompanionCapability::ALL;
+    let allowed = allow_companion(&desktop.store, &device, &all, true).unwrap();
+    assert_eq!(allowed.capabilities, BTreeSet::from(all));
+    let denied = allow_companion(&desktop.store, &device, &all, false).unwrap();
+    assert!(denied.capabilities.is_empty());
+}
+
+#[tokio::test]
 async fn refused_actions_never_push_out_done_ones_and_a_phone_gets_ten_a_minute() {
     let desktop = desktop();
     let (_repository, phone, _run) = phone_with_run(&desktop).await;
     let store = &desktop.store;
     let device = phone.to_hex();
-    allow_companion(store, &device, CompanionCapability::CancelRuns, true).unwrap();
+    allow_companion(store, &device, &[CompanionCapability::CancelRuns], true).unwrap();
     let begin = |sequence: u32, capability, at_ms| {
         let action = CompanionActionRecord {
             device: device.clone(),
@@ -478,10 +490,10 @@ async fn a_paired_phone_reads_its_own_rights_and_the_computers_address() {
         host.confirm_pairing(&waiting.id).await.unwrap();
     });
     answered.unwrap();
-    allow_companion(&store, &phone.to_hex(), CompanionCapability::SubmitReviews, true).unwrap();
+    allow_companion(&store, &phone.to_hex(), &[CompanionCapability::SubmitReviews], true).unwrap();
 
     let (replies, mut queued) = mpsc::channel(REPLIES);
-    allow_companion(&store, &phone.to_hex(), CompanionCapability::WriteReviews, true).unwrap();
+    allow_companion(&store, &phone.to_hex(), &[CompanionCapability::WriteReviews], true).unwrap();
     let older = CompanionRequest::Device { knows: BTreeSet::new(), protocol: 0 };
     host.answer(phone, older, replies).await.unwrap();
     match queued.recv().await {
@@ -543,7 +555,7 @@ async fn a_phone_with_the_right_approves_one_waiting_call_and_nothing_of_it_is_s
     refused(unseen, CompanionRejection::CapabilityMissing);
     let unasked = ask(&host, phone, act(1, answer(&held.call_id, &held.argument_sha256))).await;
     refused(unasked, CompanionRejection::CapabilityMissing);
-    allow_companion(store, &device, CompanionCapability::DecideToolCalls, true).unwrap();
+    allow_companion(store, &device, &[CompanionCapability::DecideToolCalls], true).unwrap();
     let call = shown_calls(&host, phone).await.remove(0);
     assert_eq!((call.run_id, call.hidden_characters), (run_id, 0));
     assert!(call.arguments.contains(ONLY_SHOWN));
@@ -568,7 +580,7 @@ async fn a_phone_with_the_right_approves_one_waiting_call_and_nothing_of_it_is_s
     let mut next = waiting.register(&grant, 2, &hiding).await.unwrap();
     let call = shown_calls(&host, phone).await.remove(0);
     assert!(call.hidden_characters > 0 && !call.arguments.contains("hidden"));
-    allow_companion(store, &device, CompanionCapability::DecideToolCalls, false).unwrap();
+    allow_companion(store, &device, &[CompanionCapability::DecideToolCalls], false).unwrap();
     let withdrawn = ask(&host, phone, act(4, answer(&call.call_id, &call.argument_sha256))).await;
     refused(withdrawn, CompanionRejection::CapabilityMissing);
     revoke_companion(store, &device).unwrap();
@@ -646,7 +658,7 @@ impl HttpTransport for GitHub {
                 if self.provided.takes_merge_right {
                     let phone = DeviceId::from_bytes([1; 32]).to_hex();
                     let right = CompanionCapability::MergePullRequests;
-                    allow_companion(&self.store, &phone, right, false).unwrap();
+                    allow_companion(&self.store, &phone, &[right], false).unwrap();
                 }
                 let runs = match self.provided.check_run {
                     Some(run) if self.provided.fork == (path == FORK_CHECK_RUNS_PATH) => {
@@ -1171,7 +1183,7 @@ async fn a_head_without_its_files_shows_no_diff_and_takes_no_approval() {
     refused(diff.map(drop), CompanionRejection::FilesNotLoaded);
 
     let right = CompanionCapability::SubmitReviews;
-    allow_companion(store, &reviewed.phone.to_hex(), right, true).unwrap();
+    allow_companion(store, &reviewed.phone.to_hex(), &[right], true).unwrap();
     let action = approval(reviewed.repository.clone(), &moved);
     refused(
         ask(&reviewed.desktop.host, reviewed.phone, act(1, action)).await,
@@ -1212,7 +1224,7 @@ async fn a_phone_revoked_while_the_provider_is_read_submits_no_review() {
         .unwrap();
     hold_pull_request(&desktop.store, &provider, Arc::clone(&github)).await;
     let right = CompanionCapability::SubmitReviews;
-    allow_companion(&desktop.store, &phone.to_hex(), right, true).unwrap();
+    allow_companion(&desktop.store, &phone.to_hex(), &[right], true).unwrap();
 
     let repository = first_repository(&desktop.host, phone).await;
     let action = approval(repository, HEAD);
@@ -1344,7 +1356,7 @@ async fn sent(reviewed: &Reviewed, sequence: u64, head: &str, write: CompanionWr
 
 fn may_write(reviewed: &Reviewed, capability: CompanionCapability) {
     let device = reviewed.phone.to_hex();
-    allow_companion(&reviewed.desktop.store, &device, capability, true).unwrap();
+    allow_companion(&reviewed.desktop.store, &device, &[capability], true).unwrap();
 }
 
 fn threaded(id: usize, node: &str, own: bool) -> SnapshotUpsert<ProviderReviewComment> {
@@ -1539,7 +1551,7 @@ async fn a_right_to_approve_alone_does_not_send_pending_comments() {
     let revision = reviewed.summary().await.writing.unwrap().draft.unwrap().revision;
     let device = reviewed.phone.to_hex();
     let store = &reviewed.desktop.store;
-    allow_companion(store, &device, CompanionCapability::WriteReviews, false).unwrap();
+    allow_companion(store, &device, &[CompanionCapability::WriteReviews], false).unwrap();
     may_write(&reviewed, CompanionCapability::SubmitReviews);
 
     let approve = CompanionWrite::Submit {
@@ -2305,7 +2317,7 @@ impl Worked {
 
     fn allow(&self, capability: CompanionCapability, allowed: bool) {
         let device = self.browsed.phone.to_hex();
-        allow_companion(&self.browsed.desktop.store, &device, capability, allowed).unwrap();
+        allow_companion(&self.browsed.desktop.store, &device, &[capability], allowed).unwrap();
     }
 
     async fn workspace(&self) -> CompanionWorkspace {
@@ -3180,7 +3192,7 @@ impl Starting {
     fn may_start(&self, allowed: bool) {
         let store = &self.browsed.desktop.store;
         let device = self.browsed.phone.to_hex();
-        allow_companion(store, &device, CompanionCapability::StartAgents, allowed).unwrap();
+        allow_companion(store, &device, &[CompanionCapability::StartAgents], allowed).unwrap();
     }
 
     fn choose(&self, choice: RepositoryAgentChoice) {
@@ -3300,7 +3312,7 @@ async fn a_phone_starts_five_agents_in_ten_minutes_at_most() {
     let (_repository, phone, _run) = phone_with_run(&desktop).await;
     let store = &desktop.store;
     let device = phone.to_hex();
-    allow_companion(store, &device, CompanionCapability::StartAgents, true).unwrap();
+    allow_companion(store, &device, &[CompanionCapability::StartAgents], true).unwrap();
     let begin = |sequence: u64, target: &str, at_ms| {
         let action = CompanionActionRecord {
             device: device.clone(),
@@ -3330,7 +3342,7 @@ async fn an_error_after_the_right_was_checked_leaves_the_outcome_unknown() {
     let desktop = desktop();
     let (_repository, phone, run_id) = phone_with_run(&desktop).await;
     let device = phone.to_hex();
-    allow_companion(&desktop.store, &device, CompanionCapability::StartAgents, true).unwrap();
+    allow_companion(&desktop.store, &device, &[CompanionCapability::StartAgents], true).unwrap();
     let services = services_of(&desktop);
     let host = CompanionHost::new(
         Arc::clone(&desktop.session),
@@ -3555,7 +3567,7 @@ async fn losing_the_only_phone_answerer_refuses_the_wait_immediately() {
         let desktop = desktop();
         let (_repository, phone, run_id) = phone_with_run(&desktop).await;
         let device = phone.to_hex();
-        allow_companion(&desktop.store, &device, CompanionCapability::DecideToolCalls, true)
+        allow_companion(&desktop.store, &device, &[CompanionCapability::DecideToolCalls], true)
             .unwrap();
         let refreshed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         for fails in [true, false] {
@@ -3584,10 +3596,10 @@ async fn losing_the_only_phone_answerer_refuses_the_wait_immediately() {
         assert_eq!(listed.len(), 1);
         match loss {
             PhoneAnswerLoss::Right => {
-                store::set_companion_capability(
+                store::set_companion_capabilities(
                     &desktop.store,
                     &device,
-                    CompanionCapability::DecideToolCalls,
+                    &[CompanionCapability::DecideToolCalls],
                     false,
                 )
                 .unwrap();
@@ -3618,7 +3630,7 @@ async fn another_phone_or_a_desktop_that_has_the_question_keeps_the_wait_answera
         let desktop = desktop();
         let (_repository, phone, run_id) = phone_with_run(&desktop).await;
         let device = phone.to_hex();
-        allow_companion(&desktop.store, &device, CompanionCapability::DecideToolCalls, true)
+        allow_companion(&desktop.store, &device, &[CompanionCapability::DecideToolCalls], true)
             .unwrap();
         let other = DeviceId::from_bytes([2; 32]);
         if !desktop_answers {
@@ -3665,7 +3677,8 @@ async fn a_phone_right_removed_through_another_store_handle_refuses_the_wait() {
     let desktop = desktop();
     let (_repository, phone, run_id) = phone_with_run(&desktop).await;
     let device = phone.to_hex();
-    allow_companion(&desktop.store, &device, CompanionCapability::DecideToolCalls, true).unwrap();
+    allow_companion(&desktop.store, &device, &[CompanionCapability::DecideToolCalls], true)
+        .unwrap();
     let services = services_of(&desktop);
     let waiting = services.waiting_tool_calls();
     let grant = RunToolGrant::new(run_id, 1, "c".repeat(64), Vec::new(), i64::MAX).unwrap();
@@ -3682,10 +3695,10 @@ async fn a_phone_right_removed_through_another_store_handle_refuses_the_wait() {
     };
     let withdraw = async {
         tokio::task::yield_now().await;
-        store::set_companion_capability(
+        store::set_companion_capabilities(
             &peer,
             &device,
-            CompanionCapability::DecideToolCalls,
+            &[CompanionCapability::DecideToolCalls],
             false,
         )
         .unwrap();

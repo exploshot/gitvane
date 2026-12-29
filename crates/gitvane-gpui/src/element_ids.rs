@@ -356,6 +356,7 @@ pub const COMPANION_MODAL_SELECTOR: &str = "companion-modal";
 pub const COMPANION_MODAL_BODY_ID: &str = "companion-modal-body";
 pub const COMPANION_MODAL_CLOSE_ID: &str = "companion-modal-close";
 pub const COMPANION_REMOVE_ID: &str = "companion-remove";
+pub const COMPANION_ALLOW_ALL_ID: &str = "companion-allow-all";
 pub const COMPANION_NEW_CODE_ID: &str = "companion-new-code";
 pub const COMPANION_CONFIRM_PHONE_ID: &str = "companion-confirm-phone";
 pub const COMPANION_DECLINE_PHONE_ID: &str = "companion-decline-phone";
@@ -2953,6 +2954,10 @@ pub const REWRITE_WARNING_SUFFIX: &str = "rewrite-warning";
 
 pub fn companion_permission_id(capability: CompanionCapability) -> String {
     format!("companion-permission-{capability:?}")
+}
+
+pub fn companion_group_id(group: impl Debug) -> String {
+    format!("companion-group-{group:?}")
 }
 
 pub const REPOSITORY_UNDO_ID: &str = "repository-undo";

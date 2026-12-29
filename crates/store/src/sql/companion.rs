@@ -67,10 +67,10 @@ pub fn list_companion_devices(store: &SqlStore) -> Result<Vec<CompanionDevice>> 
     Ok(store.durable().scan(&COMPANION_DEVICES)?.into_iter().map(|(_, held)| held.value).collect())
 }
 
-pub fn set_companion_capability(
+pub fn set_companion_capabilities(
     store: &SqlStore,
     device: &str,
-    capability: CompanionCapability,
+    capabilities: &[CompanionCapability],
     allowed: bool,
 ) -> Result<CompanionDevice> {
     let key = device_key(device);
@@ -80,9 +80,9 @@ pub fn set_companion_capability(
             .ok_or(Error::Companion { reason: CompanionRejection::NotPaired })?;
         let mut paired = held.value;
         if allowed {
-            paired.capabilities.insert(capability);
+            paired.capabilities.extend(capabilities);
         } else {
-            paired.capabilities.remove(&capability);
+            paired.capabilities.retain(|held| !capabilities.contains(held));
         }
         writes.put_if(&COMPANION_DEVICES, &key, held.version, &paired)?;
         Ok(paired)

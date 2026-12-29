@@ -63,8 +63,8 @@ use sha2::Digest;
 use shared_errors::microvm::ResidueKind;
 use shared_errors::{
     AgentRunError, AgentToolingRejection, Error, HostFailureSource, HostOperation, HostPredicate,
-    MicroVmFailureCause, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, WorkerError,
-    WorkerResult,
+    MicroVmFailureCause, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, VzErrorDomain,
+    VzOperation, WorkerError, WorkerResult,
 };
 use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{
@@ -278,6 +278,97 @@ impl BackendDriver for DelayedTaskListener {
             Ok(Box::new(Cursor::new(Vec::new())))
         }
     }
+}
+
+struct ResetOutputListener {
+    attempts: Arc<AtomicUsize>,
+    guests: Arc<Mutex<Vec<std::os::unix::net::UnixStream>>>,
+    nonce: [u8; HOST_NONCE_BYTES],
+    session: MicroVmSessionId,
+}
+
+impl BackendDriver for ResetOutputListener {
+    fn stop(&self, _grace: Duration) -> Result<GuestExit> {
+        Ok(GuestExit::Lost)
+    }
+
+    fn wait(&self) -> GuestExitFuture<'_> {
+        Box::pin(async { Ok(GuestExit::Lost) })
+    }
+
+    fn probe_liveness(&self) -> Result<bool> {
+        Ok(true)
+    }
+
+    fn connect_vsock(&self, _port: u32) -> Result<Box<dyn VmStream>> {
+        let attempt = self.attempts.fetch_add(1, Ordering::SeqCst);
+        if attempt == 1 {
+            return Err(Error::MicroVmFailed {
+                stage: MicroVmStage::Stream,
+                session_id: self.session.clone(),
+                cause: Some(MicroVmFailureCause::VzError {
+                    operation: VzOperation::Connect,
+                    domain: VzErrorDomain::Posix,
+                    code: i64::from(libc::ECONNRESET),
+                    detail: None,
+                    console_tail: Vec::new(),
+                }),
+            });
+        }
+        let (host, mut guest) = std::os::unix::net::UnixStream::pair().expect("socket pair");
+        self.guests.lock().expect("guests").push(guest.try_clone().expect("held guest"));
+        let nonce = self.nonce;
+        let session = self.session.clone();
+        std::thread::spawn(move || {
+            GuestFrame::read_from(&mut guest, FrameLimits::default()).expect("host frame");
+            let (channel, sequence, payload) = if attempt == 0 {
+                let accepted = GuestHandshake {
+                    version: PROTOCOL_VERSION,
+                    session_id: session.clone(),
+                    nonce: nonce.to_vec(),
+                    manifest_digest: MANIFEST_DIGEST.to_owned(),
+                    mount_root: None,
+                };
+                let payload = serde_json::to_vec(&accepted).expect("handshake");
+                (GuestChannel::Control, 2, payload)
+            } else {
+                let ready = b"gitvane-service: session ready\n".to_vec();
+                (GuestChannel::Stdio(StdioChannel::Stdout), 1, ready)
+            };
+            let reply =
+                GuestFrame::new(channel, session, nonce, sequence, payload, FrameLimits::default())
+                    .expect("guest frame");
+            guest
+                .write_all(&reply.encode(FrameLimits::default()).expect("frame bytes"))
+                .expect("guest reply");
+        });
+        Ok(Box::new(host))
+    }
+}
+
+#[test]
+fn a_connection_reset_while_the_guest_starts_is_tried_again() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let guests = Arc::new(Mutex::new(Vec::new()));
+    let nonce = [7; HOST_NONCE_BYTES];
+    let description = SessionDescription::new(
+        AgentRunId::from_bytes(RUN_BYTES),
+        IsolationClass::MicroVm,
+        GuestArchitecture::X86_64,
+        MANIFEST_DIGEST.to_owned(),
+    )
+    .expect("description");
+    let backend = BackendHandle::from_driver(Box::new(ResetOutputListener {
+        attempts: Arc::clone(&attempts),
+        guests,
+        nonce,
+        session: description.session_id.clone(),
+    }));
+    let mount = MountIdentity { sha256: MANIFEST_DIGEST.to_owned() };
+    let transport = agents::microvm::session::NativeGuestTransport::new();
+    transport.handshake(&backend, &description, &nonce, &mount).expect("handshake");
+    assert_eq!(attempts.load(Ordering::SeqCst), 3);
+    transport.close(&description.session_id).expect("close");
 }
 
 struct HeldEgressSocket {

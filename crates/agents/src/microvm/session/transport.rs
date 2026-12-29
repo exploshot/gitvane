@@ -115,6 +115,7 @@ impl GuestTransport for NativeGuestTransport {
         nonce: &[u8; HOST_NONCE_BYTES],
         mount_identity: &MountIdentity,
     ) -> Result<GuestHandshake> {
+        let connecting_since = Instant::now();
         let mut control = connect_session_stream(backend, &description.session_id)?;
         let mut greeting = Vec::with_capacity(
             CONTROL_HELLO.len()
@@ -166,7 +167,11 @@ impl GuestTransport for NativeGuestTransport {
             .lock()
             .map_err(|_| failed(MicroVmStage::Handshake, &description.session_id))? =
             Some((description.session_id.clone(), *nonce));
-        let mut output = backend.connect_vsock(RELAY_PORT)?;
+        let mut output = connect_guest_stream(
+            backend,
+            &description.session_id,
+            SESSION_CONNECT_WAIT.saturating_sub(connecting_since.elapsed()),
+        )?;
         let output_registration = GuestFrame::new(
             GuestChannel::Control,
             description.session_id.clone(),

@@ -1,6 +1,6 @@
 use std::{collections::HashMap, ffi::OsString, fs};
 
-use git2::{Config, ErrorCode, ObjectType, Oid, Repository, Sort};
+use git2::{Config, ErrorCode, ObjectType, Oid, Reflog, Repository, Signature, Sort};
 use shared_errors::{CommitCause, Error};
 use shared_types::SwitchReturnOutcome;
 
@@ -550,22 +550,24 @@ fn move_head(
     };
     match branch {
         Some(branch) => {
+            let old = transaction.locked_target(&branch)?;
+            let old = match old {
+                Some(oid) => oid,
+                None => crate::validation::repository_zero_oid(repo)
+                    .map_err(|error| git_err(OPERATION, error))?,
+            };
             transaction.set_target(&branch, new, Some(&signature), reflog)?;
             if log_new
                 || repo.reference_has_log(&branch).map_err(|error| git_err(OPERATION, error))?
             {
-                let mut log = repo.reflog(&branch).map_err(|error| git_err(OPERATION, error))?;
-                log.append_bytes(new, &signature, Some(reflog))
-                    .map_err(|error| git_err(OPERATION, error))?;
+                let log = moved_log(repo, &branch, (old, new), &signature, reflog)?;
                 transaction.set_reflog(&branch, log)?;
             }
             transaction.set_symbolic_target("HEAD", &branch, Some(&signature), reflog)?;
             if log_new
                 || repo.reference_has_log("HEAD").map_err(|error| git_err(OPERATION, error))?
             {
-                let mut log = repo.reflog("HEAD").map_err(|error| git_err(OPERATION, error))?;
-                log.append_bytes(new, &signature, Some(reflog))
-                    .map_err(|error| git_err(OPERATION, error))?;
+                let log = moved_log(repo, "HEAD", (old, new), &signature, reflog)?;
                 transaction.set_reflog("HEAD", log)?;
             }
         }
@@ -573,6 +575,21 @@ fn move_head(
     }
     transaction.finish()?;
     Ok(())
+}
+
+// see NGG-4409: libgit2 takes an entry's old id from the entry before it
+fn moved_log<'repo>(
+    repo: &'repo Repository,
+    name: &str,
+    (old, new): (Oid, Oid),
+    who: &Signature<'_>,
+    message: &[u8],
+) -> Result<Reflog<'repo>, Error> {
+    let mut log = repo.reflog(name).map_err(|error| git_err(OPERATION, error))?;
+    log.append_bytes(old, who, None).map_err(|error| git_err(OPERATION, error))?;
+    log.append_bytes(new, who, Some(message)).map_err(|error| git_err(OPERATION, error))?;
+    log.remove(1, false).map_err(|error| git_err(OPERATION, error))?;
+    Ok(log)
 }
 
 pub(crate) type BeforeMove<'a> = &'a mut dyn FnMut(Oid) -> Result<(), Error>;

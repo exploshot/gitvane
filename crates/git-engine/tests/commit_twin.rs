@@ -154,6 +154,29 @@ fn amend() {
 }
 
 #[test]
+fn amend_after_a_move_outside_the_log() {
+    if child() {
+        return;
+    }
+    commit_case(
+        "commit-amend-moved",
+        |path| {
+            fixture(path);
+            let repo = Repository::open(path).unwrap();
+            let old = repo.head().unwrap().peel_to_commit().unwrap();
+            let signature =
+                Signature::new("Fixture", "fixture@example.test", &Time::new(DATE, 0)).unwrap();
+            let tree = old.tree().unwrap();
+            let moved =
+                repo.commit(None, &signature, &signature, "moved\n", &tree, &[&old]).unwrap();
+            fs::write(path.join(".git/refs/heads/main"), format!("{moved}\n")).unwrap();
+        },
+        true,
+        MESSAGE,
+    );
+}
+
+#[test]
 fn amend_keeps_author_and_extra_headers() {
     if child() {
         return;

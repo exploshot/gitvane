@@ -8,7 +8,6 @@ pub struct MicroVmRunner {
     pub(super) limits: ResourceLimits,
     pub(super) egress_revision: u64,
     pub(super) services: SessionServices,
-    pub(super) selected_cli_profile: Option<Arc<SelectedCliProfileLoader>>,
     pub(super) layer_loader: Option<Arc<GuestLayerLoader>>,
     pub(super) limits_loader: Option<Arc<dyn Fn() -> Result<ResourceLimits> + Send + Sync>>,
     pub(super) base_view_lease_loader: Option<Arc<BaseViewLeaseLoader>>,
@@ -17,12 +16,6 @@ pub struct MicroVmRunner {
 pub type BaseViewLeaseLoader =
     dyn Fn() -> Result<Arc<dyn std::any::Any + Send + Sync>> + Send + Sync;
 
-pub type SelectedCliProfileLoader = dyn Fn(
-        AgentRunId,
-        Option<AccountId>,
-    ) -> Pin<Box<dyn Future<Output = Result<SelectedCliProfile>> + Send>>
-    + Send
-    + Sync;
 pub type GuestLayerLoader =
     dyn Fn(&str) -> Pin<Box<dyn Future<Output = Result<GuestLayerDisk>> + Send>> + Send + Sync;
 
@@ -57,7 +50,6 @@ impl MicroVmRunner {
             limits,
             egress_revision,
             services,
-            selected_cli_profile: None,
             layer_loader: None,
             limits_loader: None,
             base_view_lease_loader: None,
@@ -66,11 +58,6 @@ impl MicroVmRunner {
 
     pub fn with_layer_loader(mut self, loader: Arc<GuestLayerLoader>) -> Self {
         self.layer_loader = Some(loader);
-        self
-    }
-
-    pub fn with_selected_cli_profile(mut self, loader: Arc<SelectedCliProfileLoader>) -> Self {
-        self.selected_cli_profile = Some(loader);
         self
     }
 
@@ -269,7 +256,7 @@ impl AgentRunner for MicroVmRunner {
         IsolationClass::MicroVm
     }
 
-    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+    fn start(&self, mut context: RunContext) -> AgentRunFuture<RunHandle> {
         let architecture = self.architecture;
         let digest = self.manifest_digest.clone();
         let artifacts = self.artifacts.clone();
@@ -279,7 +266,6 @@ impl AgentRunner for MicroVmRunner {
         let limits_loader = self.limits_loader.clone();
         let revision = self.egress_revision;
         let services = self.services.clone().for_session();
-        let selected_cli_profile = self.selected_cli_profile.clone();
         let layer_loader = self.layer_loader.clone();
         Box::pin(async move {
             let artifacts = match base_view_lease_loader {
@@ -351,35 +337,27 @@ impl AgentRunner for MicroVmRunner {
                 );
             }
             let mut guest_command;
-            let mut deferred_profile = None;
-            let mut account_disks = None;
+            let account_disks =
+                context.host_relay.as_mut().and_then(|prepared| prepared.account_disks.take());
             if let Some(LaneLaunch::Subscription(command)) =
                 context.host_relay.as_ref().map(|prepared| &prepared.launch)
             {
-                let loader = selected_cli_profile.as_ref().ok_or(Error::AgentTooling {
-                    reason: AgentToolingRejection::ModelUnavailable,
-                })?;
-                let account = context.account_lease.as_ref().map(|lease| lease.account_id.clone());
-                let mut profile = loader(context.run_id, account).await?;
-                let (expected_program, _) = guest_cli(&profile.cli)?;
-                account_disks = profile.account_disks.take();
-                if command.program != expected_program || command.program != guest_program {
+                if command.program != guest_program {
                     return Err(refused(
                         MicroVmStage::Preflight,
                         MicroVmRefusal::InvalidGuestProtocol,
                     ));
                 }
-                let mut command = guest_subscription_command(command, &profile.cli)?;
+                if account_disks.is_none() {
+                    return Err(refused(
+                        MicroVmStage::Mount,
+                        MicroVmRefusal::AccountDiskUnavailable,
+                    ));
+                }
+                let mut command = guest_subscription_command(command)?;
                 append_guest_launch_arguments(&mut command, &guest_launch.arguments)?;
                 append_guest_environment(&mut command, &guest_environment)?;
                 guest_command = command;
-                if account_disks.is_some() {
-                    drop(profile);
-                } else if environment.as_ref().is_some_and(|plan| !plan.setup.is_empty()) {
-                    deferred_profile = Some(profile);
-                } else {
-                    spec = spec.with_selected_cli_profile(profile);
-                }
             } else if let Some(LaneLaunch::ApiKey { command, .. }) =
                 context.host_relay.as_ref().map(|prepared| &prepared.launch)
             {
@@ -655,12 +633,6 @@ impl AgentRunner for MicroVmRunner {
                     session.stop(DEFAULT_STOP_GRACE).await?;
                     return Err(error);
                 }
-            }
-            if let Some(profile) = deferred_profile
-                && let Err(error) = session.install_profile(profile).await
-            {
-                session.stop(DEFAULT_STOP_GRACE).await?;
-                return Err(error);
             }
             let guest_mcp = if let Some(admission) = admission {
                 let vm: Arc<dyn GuestMcpVm> = session.clone();

@@ -353,8 +353,9 @@ fn needs_setup(error: &Error) -> bool {
                 reason: AgentRunError::ModelRequired
                     | AgentRunError::PoolCooling
                     | AgentRunError::PoolNoAccounts
-                    | AgentRunError::AntigravityGuestOutdated
                     | AgentRunError::AntigravityTermsUnconfirmed
+                    | AgentRunError::VmSignInRequired { .. }
+                    | AgentRunError::VmSignInsInUse { .. }
                     | AgentRunError::AccountCredentialUnavailable
                     | AgentRunError::SubscriptionRefreshFailed
                     | AgentRunError::IsolationUnavailable { .. }

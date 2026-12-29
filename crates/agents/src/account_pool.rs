@@ -5,6 +5,7 @@ use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_tooling::ModelLane;
 use shared_types::agent_tooling::{LimitSignal, ModelField, PositiveTimestamp, ResetTime};
 use std::collections::{HashMap, HashSet};
+use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use store::{
@@ -77,7 +78,7 @@ pub struct PoolPackage {
     pub pin: Option<AccountId>,
     pub wait_for_cooling: bool,
     allow_fallback_on_limit: bool,
-    host_only: Vec<AccountId>,
+    keep_sign_in_at_limit: bool,
     sign_ins: HashMap<AccountId, usize>,
 }
 
@@ -95,18 +96,18 @@ impl PoolPackage {
             pin,
             wait_for_cooling,
             allow_fallback_on_limit: false,
-            host_only: Vec::new(),
+            keep_sign_in_at_limit: false,
             sign_ins: HashMap::new(),
         })
     }
 
-    pub fn without_host_only(mut self, credentials: Vec<AccountId>) -> Self {
-        self.host_only = credentials;
-        self
-    }
-
-    pub fn in_virtual_machine(mut self, sign_ins: HashMap<AccountId, usize>) -> Self {
+    pub fn in_virtual_machine(
+        mut self,
+        sign_ins: HashMap<AccountId, usize>,
+        keep_sign_in_at_limit: bool,
+    ) -> Self {
         self.sign_ins = sign_ins;
+        self.keep_sign_in_at_limit = keep_sign_in_at_limit;
         self
     }
 
@@ -164,6 +165,12 @@ struct AccountState {
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct RunSignIn {
+    account_id: AccountId,
+    number: NonZeroU32,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct PoolState {
     version: u16,
     accounts: Vec<AccountState>,
@@ -171,6 +178,8 @@ struct PoolState {
     #[serde(default)]
     sign_in_leases: HashSet<AgentRunId>,
     sticky_accounts: HashMap<AgentRunId, AccountId>,
+    #[serde(default)]
+    run_sign_ins: HashMap<AgentRunId, RunSignIn>,
     completed: HashSet<AgentRunId>,
     next_generation: u64,
 }
@@ -344,6 +353,7 @@ impl AccountPool {
                 leases: HashMap::new(),
                 sign_in_leases: HashSet::new(),
                 sticky_accounts: HashMap::new(),
+                run_sign_ins: HashMap::new(),
                 completed: HashSet::new(),
                 next_generation: 0,
             }),
@@ -482,13 +492,11 @@ impl AccountPool {
         let now = self.clock.now_ms()?;
         self.change(|state| {
             state.refresh(now);
+            let home = state.home(package);
             let eligible: Vec<_> = state
                 .accounts
                 .iter()
-                .filter(|entry| {
-                    entry.enabled
-                        && entry.account.admits(&package.model_family, package.pin.as_ref())
-                })
+                .filter(|entry| entry.enabled && entry.account.admits(&package.model_family, home))
                 .collect();
             if eligible.is_empty() {
                 return Err(invalid(InvalidRequestSite::PoolNoEligibleAccountForResume));
@@ -516,6 +524,27 @@ impl AccountPool {
                 return Ok(PoolAdmission::Queued);
             }
             state.acquire(package)
+        })
+    }
+
+    pub fn remember_sign_in(&self, lease: &AccountLease, number: NonZeroU32) -> Result<()> {
+        self.change(|state| {
+            state.check_lease(lease)?;
+            state
+                .run_sign_ins
+                .insert(lease.run_id, RunSignIn { account_id: lease.account_id.clone(), number });
+            Ok(())
+        })
+    }
+
+    pub fn remembered_sign_in(&self, lease: &AccountLease) -> Result<Option<NonZeroU32>> {
+        self.change(|state| {
+            state.check_lease(lease)?;
+            Ok(state
+                .run_sign_ins
+                .get(&lease.run_id)
+                .filter(|home| home.account_id == lease.account_id)
+                .map(|home| home.number))
         })
     }
 
@@ -567,9 +596,12 @@ impl AccountPool {
             entry.cooling = Some(until);
             entry.last_limited_ms = Some(now);
             entry.limit_count = entry.limit_count.checked_add(1).ok_or_else(unavailable)?;
+            let kept =
+                package.keep_sign_in_at_limit && state.sign_in_leases.contains(&package.run_id);
             state.release(lease)?;
-            if package.allow_fallback_on_limit && package.pin.is_none() {
+            if package.allow_fallback_on_limit && package.pin.is_none() && !kept {
                 state.sticky_accounts.remove(&package.run_id);
+                state.run_sign_ins.remove(&package.run_id);
             } else {
                 state.sticky_accounts.insert(package.run_id, lease.account_id.clone());
             }
@@ -588,6 +620,7 @@ impl AccountPool {
         self.change(|state| {
             state.release(lease)?;
             state.sticky_accounts.remove(&lease.run_id);
+            state.run_sign_ins.remove(&lease.run_id);
             state.completed.insert(lease.run_id);
             Ok(())
         })
@@ -607,6 +640,7 @@ impl AccountPool {
                 state.release(&lease)?;
             }
             state.sticky_accounts.remove(&run_id);
+            state.run_sign_ins.remove(&run_id);
             state.completed.insert(run_id);
             Ok(())
         })
@@ -643,6 +677,14 @@ impl AccountState {
 }
 
 impl PoolState {
+    fn home<'a>(&'a self, package: &'a PoolPackage) -> Option<&'a AccountId> {
+        package
+            .pin
+            .as_ref()
+            .or_else(|| self.sticky_accounts.get(&package.run_id))
+            .or_else(|| self.run_sign_ins.get(&package.run_id).map(|home| &home.account_id))
+    }
+
     fn reconcile_config(&mut self, baseline: &Self) -> Result<()> {
         if self.version != POOL_STATE_VERSION {
             return Err(unavailable());
@@ -673,6 +715,9 @@ impl PoolState {
         self.accounts = updated;
         self.sticky_accounts.retain(|_, account_id| {
             self.accounts.iter().any(|entry| &entry.account.id == account_id)
+        });
+        self.run_sign_ins.retain(|_, home| {
+            self.accounts.iter().any(|entry| entry.account.id == home.account_id)
         });
         self.validate_structure()
     }
@@ -740,22 +785,15 @@ impl PoolState {
         {
             return Err(invalid(InvalidRequestSite::PoolPackageInvalid));
         }
-        let pin = package.pin.as_ref().or_else(|| self.sticky_accounts.get(&package.run_id));
-        let (host_only, admitted): (Vec<usize>, Vec<usize>) = self
+        let pin = self.home(package);
+        let (unsigned, eligible): (Vec<usize>, Vec<usize>) = self
             .accounts
             .iter()
             .enumerate()
             .filter(|(_, entry)| entry.enabled && entry.account.admits(&package.model_family, pin))
             .map(|(index, _)| index)
-            .partition(|index| {
-                package.host_only.contains(&self.accounts[*index].account.credential_id)
-            });
-        let (unsigned, eligible): (Vec<usize>, Vec<usize>) =
-            admitted.into_iter().partition(|index| self.accounts[*index].limit(package) == 0);
+            .partition(|index| self.accounts[*index].limit(package) == 0);
         if eligible.is_empty() {
-            if !host_only.is_empty() {
-                return Err(Error::ModelSignInHostOnly);
-            }
             if let Some(index) = unsigned.first() {
                 let account = &self.accounts[*index].account;
                 return Err(Error::AgentRun {

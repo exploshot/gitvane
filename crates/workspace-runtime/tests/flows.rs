@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use tokio::sync::Notify;
 
-use shared_errors::{Error, FlowRejection};
+use shared_errors::{AgentRunError, Error, FlowRejection};
 use shared_types::AgentCli;
 use shared_types::account_registry::AccountId;
 use shared_types::agent_tooling::ModelField;
@@ -459,6 +459,65 @@ impl FlowNodeRunner for UnavailableFlowRunner {
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
         Box::pin(async { Err(Error::RepositoryPathUnavailable { path: "/tmp/missing".into() }) })
     }
+}
+
+struct EndedSignInRunner {
+    signed_in: AtomicBool,
+    inner: StubFlowRunner,
+}
+
+impl FlowNodeRunner for EndedSignInRunner {
+    fn execute<'a>(
+        &'a self,
+        node: &'a FlowNode,
+        execution: &'a mut FlowExecution,
+        progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<FlowNodeResult>> + Send + 'a>> {
+        if self.signed_in.load(Ordering::SeqCst) {
+            return self.inner.execute(node, execution, progress);
+        }
+        Box::pin(async {
+            Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
+        })
+    }
+
+    fn integrate<'a>(
+        &'a self,
+        execution: &'a FlowExecution,
+        progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        self.inner.integrate(execution, progress)
+    }
+
+    fn cleanup_stopped<'a>(
+        &'a self,
+        execution: &'a FlowExecution,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        self.inner.cleanup_stopped(execution)
+    }
+}
+
+#[tokio::test]
+async fn a_flow_waits_at_the_step_whose_sign_in_ended_and_goes_on_after_a_new_one() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let store = Arc::new(store::open_app_sql_store(directory.path()).expect("flow store"));
+    let runner = Arc::new(EndedSignInRunner {
+        signed_in: AtomicBool::new(false),
+        inner: StubFlowRunner::new(&["completed", "completed", "accepted"]),
+    });
+    ensure_builtin(&store).await.expect("built-in flow");
+    let service = FlowService::new(Arc::clone(&store), runner.clone());
+    let waiting = service
+        .start(built_in_definition().id, BUILTIN_FLOW_VERSION, package())
+        .await
+        .expect("waits for a sign-in");
+    assert_eq!(waiting.state, FlowExecutionState::Interrupted);
+    assert!(waiting.events.last().is_some_and(|event| event.refusal.is_some()));
+
+    runner.signed_in.store(true, Ordering::SeqCst);
+    let resumed = service.resume(waiting.id, waiting.revision).await.expect("goes on");
+    assert_eq!(resumed.state, FlowExecutionState::WaitingReview);
+    assert!(resumed.nodes.iter().all(|node| node.attempts <= 1));
 }
 
 #[test]

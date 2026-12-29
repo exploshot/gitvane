@@ -22,7 +22,6 @@ use shared_errors::{
     AgentToolingRejection, Error, HostFailureCause, HostFailureSource, HostOperation,
     HostPredicate, MicroVmRefusal, MicroVmSessionId, MicroVmStage, ModelKeyRefusal, Result,
 };
-use shared_types::account_registry::{AccountId, AccountToolKind};
 use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt};
 use shared_types::guest_manifest::decode_guest_manifest;
 use shared_types::microvm::{
@@ -40,8 +39,8 @@ use tokio::sync::{Semaphore, mpsc, watch};
 use crate::cli_driver::{
     ANTHROPIC_BASE_URL_KEY, ANTIGRAVITY_FILES_KEY, ANTIGRAVITY_FILES_READ, ANTIGRAVITY_FILES_WRITE,
     ANTIGRAVITY_MCP_KEY, ANTIGRAVITY_PROGRAM, AgentCliDriver, AgentLaunchRequest, CLAUDE_ENV_KEY,
-    CODEX_ENV_KEY, CODEX_STDIN_ARGUMENT, ClaudeCodeDriver, CodexDriver, GUEST_EGRESS_ACCOUNT_KEY,
-    GUEST_KEY_PLACEHOLDER, GuestStdinMode,
+    CODEX_ENV_KEY, CODEX_FILES_KEY, CODEX_FILES_READ, CODEX_FILES_WRITE, CODEX_STDIN_ARGUMENT,
+    ClaudeCodeDriver, CodexDriver, GUEST_EGRESS_ACCOUNT_KEY, GUEST_KEY_PLACEHOLDER, GuestStdinMode,
 };
 use crate::conflict_delivery::{STAGED_CONFLICT_BUNDLE_PATH_ENV, launch_descriptor};
 use crate::guest_mcp::{GuestMcpLaunch, GuestMcpRun, GuestMcpVm, prepare_guest_servers};
@@ -94,8 +93,6 @@ const ENVIRONMENT_PATH_KEY: &str = "PATH";
 const ENVIRONMENT_STAGE_KEY: &str = "GITVANE_SETUP_STAGE";
 const ENVIRONMENT_DIGEST_PREFIX: &str = "sha256:";
 const ENVIRONMENT_PATH_SEPARATOR: &str = ":";
-const PROFILE_REVOKE_TIMEOUT: Duration = Duration::from_secs(2);
-const PROFILE_INSTALL_TIMEOUT: Duration = Duration::from_secs(2);
 const CLI_ACK_DEADLINE: Duration = Duration::from_secs(10);
 const CONTROL_STOP_SEND_TIMEOUT: Duration = Duration::from_secs(1);
 const GUEST_MCP_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -133,10 +130,6 @@ const CONTROL_HELLO: &[u8] = b"hello:";
 const CONTROL_OUTPUT_REGISTRATION: &[u8] = b"output";
 const OUTPUT_READY_MESSAGE: &[u8] = b"gitvane-service: session ready\n";
 const CONTROL_STDIN_CLOSED: &[u8] = b"stdin-closed";
-const CONTROL_PROFILE_INSTALL: &[u8] = b"oauth-install:";
-const CONTROL_PROFILE_INSTALLED: &[u8] = b"oauth-installed:";
-const CONTROL_PROFILE_REVOKE: &[u8] = b"oauth-revoke:";
-const CONTROL_PROFILE_REVOKED: &[u8] = b"oauth-revoked:";
 const CODEX_PROGRAM: &str = "/bin/codex";
 const CLAUDE_PROGRAM: &str = "/bin/claude";
 const CODEX_CLI: &str = "codex";
@@ -147,16 +140,9 @@ const GUEST_CLIS: [(&str, &str, &str); 3] = [
     (CLAUDE_CLI, CLAUDE_PROGRAM, "claude-code"),
     (ANTIGRAVITY_CLI, ANTIGRAVITY_PROGRAM, ANTIGRAVITY_CLI),
 ];
-const CODEX_HOME_KEY: &str = "CODEX_HOME";
 const CODEX_CA_CERTIFICATE_KEY: &str = "CODEX_CA_CERTIFICATE";
-const CLAUDE_CONFIG_DIR_KEY: &str = "CLAUDE_CONFIG_DIR";
-pub(crate) const CODEX_GUEST_PROFILE: &str = "/run/gitvane/codex";
 const GUEST_CA_CERTIFICATE: &str = "/run/gitvane/egress-ca.pem";
-pub(crate) const CLAUDE_GUEST_PROFILE: &str = "/run/gitvane/claude";
-const MAX_CLI_ID_BYTES: usize = 64;
 const ACCOUNT_DISK_IMAGE_VERSION: u32 = 1;
-const PROFILE_SEQUENCE: u64 = OUTPUT_SEQUENCE_START + OUTPUT_SEQUENCE_STEP;
-const PROFILE_RESIDUE: &str = "oauth-profile";
 const EGRESS_STATUS_BYTES: usize = 2;
 const EGRESS_LENGTH_BYTES: usize = 4;
 const EGRESS_REQUEST_ID_BYTES: usize = std::mem::size_of::<u64>();
@@ -222,10 +208,10 @@ mod events;
 mod handle;
 pub(crate) mod helpers;
 mod install_egress;
+mod launch;
 mod mcp;
 mod monitor;
 mod native;
-mod profile;
 mod runner;
 mod shell;
 mod spec;
@@ -242,10 +228,10 @@ pub use handle::*;
 use helpers::*;
 pub use install_egress::InstallGatewayFactory;
 pub(crate) use install_egress::{InstallEgress, registry_environment};
+pub use launch::*;
 pub use mcp::*;
 pub use monitor::*;
 pub use native::*;
-pub use profile::*;
 pub use runner::*;
 pub use shell::*;
 pub use spec::*;

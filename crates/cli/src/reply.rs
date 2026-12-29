@@ -115,7 +115,8 @@ const BISECT_NEXT_STEPS: &str = "; use gv bisect start, or mark each commit of t
      bisect good or gv bisect bad";
 const CHECKED_OUT_NEXT_STEPS: &str =
     ": run gv reset <branch> <rev> --mode hard --expected-oid <current tip>";
-const MODEL_LOGIN_NEXT_STEPS: &str = ", or run gv account model login <account-id>";
+const MODEL_LOGIN_NEXT_STEPS: &str =
+    ", or run gv account model login --virtual-machine <account-id>";
 const FETCH_NEXT_STEPS: &str = "; run `gv fetch`";
 const UNSHALLOW_NEXT_STEPS: &str = "; run `gv fetch --unshallow`";
 const SEND_ON_FILE_NEXT_STEPS: &str = "; with gv: --on-file <comment-id>";
@@ -147,7 +148,9 @@ fn remote_next_steps(code: &str, refused: Option<&IpcRefusal>) -> &'static str {
         ("rebase_conflict" | "merge_conflict", _) => CONFLICTS_NEXT_STEPS,
         ("history_not_here", _) => UNSHALLOW_NEXT_STEPS,
         ("repository_identity_changed", _) => REGRANT_NEXT_STEPS,
-        ("agent_run_subscription_refresh_failed", _) => MODEL_LOGIN_NEXT_STEPS,
+        ("agent_run_subscription_refresh_failed" | "agent_run_vm_sign_in_required", _) => {
+            MODEL_LOGIN_NEXT_STEPS
+        }
         ("ai_help_consent_required", _) => AI_HELP_CONSENT_NEXT_STEPS,
         (_, Some(IpcRefusal::Bisect { reason: IpcBisectRefusal::RunRequiresOwnWorktree })) => {
             BISECT_NEXT_STEPS
@@ -210,7 +213,10 @@ fn with_error_hint(error: &Error, message: String) -> String {
         Error::BranchIntegration {
             reason: BranchIntegrationRejection::CheckedOutElsewhere { .. },
         } => format!("{message}{CHECKED_OUT_NEXT_STEPS}"),
-        Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed } => {
+        Error::AgentRun {
+            reason:
+                AgentRunError::SubscriptionRefreshFailed | AgentRunError::VmSignInRequired { .. },
+        } => {
             format!("{message}{MODEL_LOGIN_NEXT_STEPS}")
         }
         Error::AiHelp { reason: AiHelpRefusal::Off } => {

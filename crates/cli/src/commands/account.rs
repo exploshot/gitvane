@@ -4,8 +4,9 @@ use std::sync::Arc;
 use clap::Subcommand;
 use gitvane_core::antigravity::{self, ANTIGRAVITY_TERMS_NOTE, ANTIGRAVITY_TERMS_URL};
 use gitvane_core::model_providers::{
-    ModelKeyService, ModelProviderLoginPhase, ModelProviderLoginStatus, NewKeyAccount,
-    add_key_account, begin_login, check_account_key, openai_keys_enabled, replace_account_key,
+    LoginTarget, ModelKeyService, ModelProviderAvailability, ModelProviderLoginPhase,
+    ModelProviderLoginStatus, NewKeyAccount, SignInPlace, add_key_account, begin_login,
+    check_account_key, openai_keys_enabled, replace_account_key,
 };
 use providers::model_keys::{MAX_MODEL_SECRET_BYTES, ModelSecret};
 use shared_errors::Error;
@@ -22,6 +23,7 @@ use shared_types::provider::{
 };
 use std::time::Duration;
 
+use crate::GlobalArgs;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 
@@ -72,6 +74,10 @@ const COMPATIBILITY_PREFIX: &str = "  compatibility: ";
 const CALLBACK_DELIVERED: &str = "Provider callback delivered\n";
 const DOWNLOAD_ANTIGRAVITY_ABOUT: &str =
     "Download Antigravity from Google (about 130 MB); see https://antigravity.google/terms";
+const VIRTUAL_MACHINE_HELP: &str =
+    "Sign in inside the virtual machine, for runs there; Antigravity always does";
+const ANOTHER_HELP: &str =
+    "Add one more sign-in in the virtual machine, so one more run can work at the same time";
 const TERMS_HELP: &str = "Accept Google's terms for Antigravity without being asked";
 const TERMS_CONFIRM_REQUIRED: &str = "the first Antigravity sign-in requires --yes";
 const TERMS_PROMPT: &str = "Type yes to continue: ";
@@ -79,6 +85,10 @@ const TERMS_PROMPT_OPERATION: &str = "write_antigravity_terms_confirmation";
 const SIGN_IN_PROMPT_OPERATION: &str = "write_sign_in_prompt";
 const SIGN_IN_CODE_OPERATION: &str = "read_sign_in_code";
 const MODEL_LOGIN_POLL_INTERVAL: Duration = Duration::from_millis(500);
+const OLD_COPIES_STAYED: &str = "Could not delete earlier copies of a sign-in";
+const SIGN_IN_AGAIN: &str = "Sign in again with --virtual-machine for runs in the virtual machine";
+const THIS_COMPUTER_ONLY: &str = "accounts belong to the computer gv runs on; to change them on \
+    another computer run gv there, for example ssh -t <host> gv account model login <account-id>";
 const SET_ASIDE_OPERATION: &str = "account.set-aside-sign-ins";
 const SET_ASIDE_PROMPT_OPERATION: &str = "write_set_aside_confirmation";
 const SET_ASIDE_CONFIRM_REQUIRED: &str = "setting the saved sign-ins aside requires --yes";
@@ -223,6 +233,8 @@ pub enum ModelAccountCommand {
     Connect {
         #[arg(value_enum, help = "Model tool to connect")]
         tool: ModelToolArg,
+        #[arg(long, help = VIRTUAL_MACHINE_HELP)]
+        virtual_machine: bool,
         #[arg(long, help = TERMS_HELP)]
         yes: bool,
     },
@@ -280,14 +292,18 @@ pub enum ModelAccountCommand {
     Login {
         #[arg(help = "Saved subscription account ID")]
         account_id: String,
+        #[arg(long, help = VIRTUAL_MACHINE_HELP)]
+        virtual_machine: bool,
+        #[arg(long, help = ANOTHER_HELP)]
+        another: bool,
         #[arg(long, help = TERMS_HELP)]
         yes: bool,
     },
     #[command(
-        about = "Delete the stored sign-in of an Antigravity account; remove the access at https://myaccount.google.com/connections"
+        about = "Delete every sign-in of an account in the virtual machine; remove Antigravity's access at https://myaccount.google.com/connections"
     )]
     SignOut {
-        #[arg(help = "Antigravity account ID")]
+        #[arg(help = "Subscription account ID")]
         account_id: String,
     },
     #[command(about = DOWNLOAD_ANTIGRAVITY_ABOUT)]
@@ -384,6 +400,13 @@ fn answer(ask: impl FnOnce() -> Result<String, Error> + Send + 'static) -> Answe
     receiver
 }
 
+fn show_device_code(url: &str, code: &str) -> Result<(), Error> {
+    let mut stderr = std::io::stderr();
+    writeln!(stderr, "Open {url} and enter the code {code} there")
+        .and_then(|()| stderr.flush())
+        .map_err(|error| Error::Ipc { detail: format!("{SIGN_IN_PROMPT_OPERATION}: {error}") })
+}
+
 fn ask_for_code(url: String) -> Answer {
     answer(move || asked_line(&format!("Open {url} and paste the code here: ")))
 }
@@ -420,7 +443,10 @@ async fn wait_for_login(account_id: String) -> Result<Output, Failure> {
         let status = gitvane_core::model_providers::poll_login(&account_id)?;
         if let Some(url) = status.sign_in_url.clone().filter(|_| !asked) {
             asked = true;
-            code = Some(ask_for_code(url));
+            match &status.device_code {
+                Some(shown) => show_device_code(&url, shown)?,
+                None => code = Some(ask_for_code(url)),
+            }
         }
         if !status.plans.is_empty() && !plan_asked && code.is_none() {
             plan_asked = true;
@@ -616,14 +642,48 @@ fn accept_antigravity_terms(
     Ok(())
 }
 
+fn login_target(
+    tool: AccountToolKind,
+    existing: Option<String>,
+    virtual_machine: bool,
+    another: bool,
+) -> LoginTarget {
+    let place = if virtual_machine || another {
+        SignInPlace::VirtualMachine { another }
+    } else {
+        SignInPlace::usual(tool)
+    };
+    LoginTarget { tool, existing, place }
+}
+
+fn sign_in_places(
+    on_this_computer: Option<ModelProviderAvailability>,
+    vm_sign_ins: Option<usize>,
+) -> String {
+    let host = on_this_computer.map(|state| format!("  this computer: {state:?}"));
+    let machine = vm_sign_ins.map(|count| format!("  virtual machine: {count}"));
+    host.into_iter().chain(machine).collect()
+}
+
 async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
     let store = model_store()?;
     let root = model_root()?;
+    match gitvane_core::vm_sign_in::delete_old_copies(Arc::clone(&store), root.clone()).await {
+        Ok(accounts) if accounts.is_empty() => {}
+        Ok(accounts) => eprintln!("{SIGN_IN_AGAIN}: {}", accounts.join(", ")),
+        Err(error) => eprintln!("{OLD_COPIES_STAYED}: {error}"),
+    }
     match command {
-        ModelAccountCommand::Connect { tool, yes } => {
+        ModelAccountCommand::Connect { tool, virtual_machine, yes } => {
             accept_antigravity_terms(&store, tool.into(), yes)?;
             let helper = std::env::current_exe().map_err(|_| Error::ModelProviderLoginFailed)?;
-            let status = begin_login(store, &root, tool.into(), None, &helper).await?;
+            let status = begin_login(
+                store,
+                &root,
+                login_target(tool.into(), None, virtual_machine, false),
+                &helper,
+            )
+            .await?;
             match status.account_id.as_ref() {
                 Some(id) if status.phase == ModelProviderLoginPhase::Running => {
                     wait_for_login(id.clone()).await
@@ -631,7 +691,7 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                 _ => Output::new("account.model.connect", &status, login_text(&status)),
             }
         }
-        ModelAccountCommand::Login { account_id, yes } => {
+        ModelAccountCommand::Login { account_id, virtual_machine, another, yes } => {
             let (registry, _) = store.load_configured_account_registry_revision()?;
             let tool = registry
                 .accounts()
@@ -641,7 +701,13 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                 .ok_or(Error::ModelProviderLoginFailed)?;
             accept_antigravity_terms(&store, tool, yes)?;
             let helper = std::env::current_exe().map_err(|_| Error::ModelProviderLoginFailed)?;
-            let status = begin_login(store, &root, tool, Some(account_id), &helper).await?;
+            let status = begin_login(
+                store,
+                &root,
+                login_target(tool, Some(account_id), virtual_machine, another),
+                &helper,
+            )
+            .await?;
             match status.account_id.as_ref() {
                 Some(id) if status.phase == ModelProviderLoginPhase::Running => {
                     wait_for_login(id.clone()).await
@@ -678,8 +744,9 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                         Some(limit) => format!("  at most {limit} per run"),
                         None => String::new(),
                     };
+                    let places = sign_in_places(account.on_this_computer, account.vm_sign_ins);
                     format!(
-                        "{}  {}  {:?}{email}{model}{automatic}{limit}\n",
+                        "{}  {}  {:?}{places}{email}{model}{automatic}{limit}\n",
                         account.id, account.label, account.availability
                     )
                 })
@@ -689,7 +756,7 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
         }
         ModelAccountCommand::SignOut { account_id } => {
             let account = model_account_id(account_id)?;
-            gitvane_core::antigravity::sign_out(store, &root, &account).await?;
+            gitvane_core::vm_sign_in::sign_out(store, &root, &account).await?;
             Output::new("account.model.sign_out", &account, "Signed out\n".to_owned())
         }
         ModelAccountCommand::DownloadAntigravity => {
@@ -937,7 +1004,10 @@ fn trusted_root(path: std::path::PathBuf) -> Result<String, Error> {
         .map_err(|_| Error::Validation { reason: TRUSTED_ROOT_NOT_UTF8.to_owned() })
 }
 
-pub async fn run(command: AccountCommand) -> Result<Output, Failure> {
+pub async fn run(command: AccountCommand, global: &GlobalArgs) -> Result<Output, Failure> {
+    if global.remote.is_some() {
+        return Err(Error::Validation { reason: THIS_COMPUTER_ONLY.to_owned() }.into());
+    }
     let command = match command {
         AccountCommand::Model { command } => return run_model(command).await,
         AccountCommand::Gitvane { command } => return run_gitvane(command).await,

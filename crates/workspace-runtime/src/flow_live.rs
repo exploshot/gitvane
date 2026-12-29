@@ -194,6 +194,10 @@ fn cancelled() -> Error {
     Error::Flow { reason: FlowRejection::ExecutionChanged }
 }
 
+fn sign_in_ended() -> Error {
+    Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed }
+}
+
 fn run_failure_code(failure: &RunFailure) -> Result<String> {
     match serde_json::to_value(failure).map_err(|_| unavailable())? {
         serde_json::Value::String(code) => Ok(code),
@@ -214,6 +218,9 @@ fn run_failure_code(failure: &RunFailure) -> Result<String> {
 
 pub fn failed_run_error(run: &AgentRun) -> Result<Error> {
     let failure = run.failure.as_ref().ok_or_else(unavailable)?;
+    if failure == &RunFailure::SubscriptionRefreshFailed {
+        return Ok(sign_in_ended());
+    }
     Ok(Error::AgentRun {
         reason: AgentRunError::RunFailed {
             run_id: run.run_id.to_hex(),
@@ -249,6 +256,9 @@ pub async fn persisted_failed_run_error(
     run: &AgentRun,
 ) -> Result<Error> {
     let recorded = run.failure.as_ref().ok_or_else(unavailable)?;
+    if recorded == &RunFailure::SubscriptionRefreshFailed {
+        return Ok(sign_in_ended());
+    }
     let mut failure = run_failure_code(recorded)?;
     let mut step_cursor = None;
     let mut failed_step = None;
@@ -835,6 +845,7 @@ impl LiveFlowRunner {
                     reason:
                         AgentRunError::NoOutput { .. }
                         | AgentRunError::RunFailed { .. }
+                        | AgentRunError::SubscriptionRefreshFailed
                         | AgentRunError::OutputInvalid { .. }
                         | AgentRunError::OutputTerminalMissing { .. }
                         | AgentRunError::ArtifactReferenceRequired { .. },
@@ -1200,9 +1211,12 @@ impl LiveFlowRunner {
                 Err(error @ Error::Flow { reason: FlowRejection::ExecutionChanged }) => {
                     return Err(error.clone());
                 }
-                Err(error @ Error::AgentRun { reason: AgentRunError::RunFailed { .. } }) => {
-                    Err(error.clone())
-                }
+                Err(
+                    error @ Error::AgentRun {
+                        reason:
+                            AgentRunError::RunFailed { .. } | AgentRunError::SubscriptionRefreshFailed,
+                    },
+                ) => Err(error.clone()),
                 _ => Ok(()),
             };
             match self

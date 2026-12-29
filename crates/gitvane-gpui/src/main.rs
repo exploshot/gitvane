@@ -22,7 +22,8 @@ use gitvane_gpui::copy::UPDATE_INSTALL_FAILED;
 use gitvane_gpui::copy::{
     CACHE_ENGINE_UNAVAILABLE, COMPANION_RESUME_FAILED, DESCRIPTOR_LIMIT_RAISE_FAILED,
     ISSUE_CACHE_RECONCILE_FAILED, LEGACY_STATE_DISCARDED, LEGACY_STATE_NOTICE_FAILED,
-    LFS_FILES_LEFT_AS_POINTERS, RUN_HOST_FAILED, WINDOW_BOUNDS_RESTORE_FAILED,
+    LFS_FILES_LEFT_AS_POINTERS, MODEL_SIGN_INS_NOT_REMOVED, MODEL_SIGN_INS_REMOVED,
+    RUN_HOST_FAILED, WINDOW_BOUNDS_RESTORE_FAILED,
 };
 use gitvane_gpui::copy::{REMOTE_RESOURCES_UNAVAILABLE, SHORTCUTS_BINDINGS_REJECTED, WINDOW_TITLE};
 use gitvane_gpui::due_builds::follow_due_builds;
@@ -549,6 +550,24 @@ fn main() {
                 if let Err(error) = companion.await {
                     let detail = Some(error.to_string());
                     deliver_from_task(&companion_messages, COMPANION_RESUME_FAILED, detail, cx);
+                }
+            })
+            .detach();
+            let old_copies = managed_backend.delete_old_sign_in_copies();
+            let old_copy_messages = messages.clone();
+            cx.spawn(async move |cx: &mut AsyncApp| match old_copies.await {
+                Ok(accounts) if accounts.is_empty() => {}
+                Ok(accounts) => old_copy_messages.update(cx, |messages, cx| {
+                    messages.push_lines(
+                        MessageSeverity::Warning,
+                        MODEL_SIGN_INS_REMOVED,
+                        &accounts,
+                        cx,
+                    )
+                }),
+                Err(error) => {
+                    let detail = Some(error.to_string());
+                    deliver_from_task(&old_copy_messages, MODEL_SIGN_INS_NOT_REMOVED, detail, cx)
                 }
             })
             .detach();

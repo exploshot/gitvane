@@ -60,6 +60,8 @@ const BUS_RECONCILER_UNAVAILABLE: &str = "agent bus cross-process reconciler una
 const BUS_RECONCILE_RETRYING: &str = "agent bus cross-process reconcile failed, retrying";
 const ID_BYTES: usize = 16;
 const APP_DATA_METADATA_FAILED: &str = "inspect daemon app data directory";
+const OLD_COPIES_STAYED: &str = "Could not delete earlier copies of a sign-in";
+const SIGN_IN_AGAIN: &str = "Sign in again for runs in the virtual machine";
 const MICRO_VM_ISOLATION_UNAVAILABLE: &str = "agent run microVM isolation unavailable";
 const APPARMOR_CURRENT: &str = "/proc/self/attr/current";
 const APPARMOR_PROFILE: &str = "gitvane";
@@ -532,6 +534,12 @@ async fn initialize_agent_runs(
 ) -> Result<(Arc<RunServices>, Arc<store::SqlStore>)> {
     let app_data_dir = daemon_data_directory(config_directory, owned)?;
     let store = Arc::new(store::open_cli_bus_sql_store(&app_data_dir)?);
+    let profiles = gitvane_core::model_providers::model_provider_profile_root(&app_data_dir);
+    match gitvane_core::vm_sign_in::delete_old_copies(Arc::clone(&store), profiles).await {
+        Ok(accounts) if accounts.is_empty() => {}
+        Ok(accounts) => eprintln!("{SIGN_IN_AGAIN}: {}", accounts.join(", ")),
+        Err(error) => eprintln!("{OLD_COPIES_STAYED}: {error}"),
+    }
     let bus = BusService::new(store.bus()?);
     let configuration = Arc::new(StoreToolConfiguration::new(Arc::clone(&store)));
     let source = WorkspaceToolingSource::new(Arc::clone(&scope), Arc::clone(&store), configuration);

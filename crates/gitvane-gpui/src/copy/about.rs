@@ -809,6 +809,11 @@ pub const fn setting_about(id: SettingId) -> &'static About {
             "Further runs wait their turn.",
             "The default is 4.",
         ],
+        SettingId::ContinueWithOtherAccountAtLimit => &[
+            "What a run in a virtual machine does when its subscription reaches a limit.",
+            "On, it continues with another account of the same tool. Off, it waits until the limit resets.",
+            "Off by default. API key accounts and runs on this computer are not affected.",
+        ],
         SettingId::NetworkPolicy => &[
             "Which network access agent runs in a microVM have.",
             "Off gives none, the allow list only the listed destinations.",

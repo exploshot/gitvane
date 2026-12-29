@@ -213,19 +213,6 @@ fn residue_blocks_settlement_until_reconciliation_clears_it() {
 }
 
 #[test]
-fn profile_revocation_is_durable_without_persisting_payload() {
-    let fx = Fixture::open();
-    let new = fx.record(9);
-    fx.run(fx.store.record_microvm_preparing(new.clone())).expect("preparing");
-    fx.run(fx.store.record_microvm_profile_revoked(new.session.session_id.clone()))
-        .expect("revoked");
-    let rows = fx.unsettled();
-    assert_eq!(rows.len(), 1);
-    assert!(rows[0].oauth_revoked_at_ms.is_some());
-    assert_eq!(rows[0].process_identity, new.process_identity);
-}
-
-#[test]
 fn stopped_process_proof_requires_matching_identity_and_stop_state() {
     const SEED: u8 = 25;
     const STOPPED_IDENTITY: &str = "stopped-process-proof";

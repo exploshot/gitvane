@@ -200,16 +200,6 @@ pub enum PreviewSourceUnavailableReason {
     Other,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum CredentialSettlementCause {
-    #[error("its identity or bytes differ from the file GitVane created")]
-    Replaced,
-    #[error("its identity or bytes could not be verified")]
-    Unverifiable,
-    #[error("it could not be removed")]
-    Unremovable,
-}
-
 impl std::fmt::Display for PreviewSourceUnavailableReason {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
@@ -640,8 +630,6 @@ pub enum Error {
     ModelProviderLoginRejected { detail: String },
     #[error("model provider login failed: the sign-in was not finished in time")]
     ModelProviderLoginTimedOut,
-    #[error("This sign-in works for agents on this computer. In a microVM use an API key.")]
-    ModelSignInHostOnly,
     #[error("model provider login is already running")]
     ModelProviderLoginBusy,
     #[error("model provider login was cancelled")]
@@ -678,10 +666,6 @@ pub enum Error {
     ModelKeyRemovalFailed,
     #[error("model provider login credential is not yet complete")]
     ModelProviderLoginCredentialPending,
-    #[error("another GitVane process is renewing this model account sign-in; try again")]
-    SubscriptionRefreshBusy,
-    #[error("the model account sign-in could not be renewed; check the connection and try again")]
-    SubscriptionRefreshInterrupted,
     #[error("a GitVane account connection is already in progress")]
     GitVaneAccountBusy,
     #[error("this installation is already connected to a GitVane account; disconnect first")]
@@ -910,8 +894,6 @@ pub enum Error {
     RemoteClone { reason: RemoteCloneRefusal },
     #[error("{reason}")]
     AccountRegistry { reason: AccountRegistryRejection },
-    #[error("credential publication preserved {path:?} because {cause}")]
-    CredentialPublicationPreserved { path: PathBuf, cause: CredentialSettlementCause },
     #[error("{search}")]
     RemoteDaemonArtifactUnavailable { search: DaemonArtifactSearch },
     #[error("no gitvane daemon is packaged for {target}")]

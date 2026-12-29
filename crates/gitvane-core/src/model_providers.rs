@@ -28,7 +28,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use store::account_disk::{AccountDisk, FIRST_SIGN_IN};
+use store::account_disk::{AccountDisk, signed_in_numbers};
 use store::{AccountRegistryMutation, SqlStore};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
@@ -44,9 +44,8 @@ use workspace_runtime::guest_layers::{
     CLAUDE_CODE_LAYER_NAME, CODEX_LAYER_NAME, GuestLayerStatus, status as guest_layer_status,
 };
 
-use crate::antigravity::{
-    self, AntigravityAvailability, SignIn, SignInControls, SignInNotice, SignInStep,
-};
+use crate::antigravity::{self, AntigravityAvailability};
+use crate::vm_sign_in::{self, SignIn, SignInControls, SignInNotice, SignInStep};
 
 const MODEL_PROVIDER_PROFILE_DIRECTORY: &str = "model-provider-profiles";
 const MODEL_PROVIDER_PROBE_CONCURRENCY: usize = 8;
@@ -142,6 +141,8 @@ pub struct ModelProviderAccount {
     pub running: usize,
     pub cooling: Option<ModelProviderCooling>,
     pub availability: ModelProviderAvailability,
+    pub on_this_computer: Option<ModelProviderAvailability>,
+    pub vm_sign_ins: Option<usize>,
     pub login_command: Option<String>,
     pub login_email: LoginEmail,
     pub automatic_use: bool,
@@ -414,18 +415,18 @@ fn mutate_prepared(
             return Err(Error::OpenAiKeysDisabled);
         }
     }
-    let signed_in_disk = match &mutation {
+    let sign_ins = match &mutation {
         AccountRegistryMutation::Remove(account) => {
             remove_stored_key(&store, expected_revision.clone(), account)?;
             sign_out_claude_account(&store, profile_root, account)?;
-            antigravity_account_disk(&store, profile_root, account)?
+            stored_sign_ins(&store, profile_root, account)?
         }
         _ => None,
     };
     let (registry, revision) =
         store.mutate_configured_account_registry(expected_revision, mutation)?;
-    if let Some((disk, profile)) = signed_in_disk
-        && let Err(error) = disk.delete()
+    if let Some((disks, profile)) = sign_ins
+        && let Err(error) = vm_sign_in::delete_disks(disks)
     {
         return Err(
             match store
@@ -439,21 +440,21 @@ fn mutate_prepared(
     prepare_applied_mutation(store, profile_root, &registry, revision)
 }
 
-fn antigravity_account_disk(
+fn stored_sign_ins(
     store: &SqlStore,
     profile_root: &Path,
     account: &AccountId,
-) -> Result<Option<(AccountDisk, AccountProfile)>> {
+) -> Result<Option<(Vec<AccountDisk>, AccountProfile)>> {
     let registry = store.load_configured_account_registry()?;
-    let Some(profile) = registry
-        .accounts()
-        .iter()
-        .find(|profile| &profile.id == account && profile.tool == AccountToolKind::Antigravity)
-    else {
+    let Some(profile) = registry.accounts().iter().find(|profile| {
+        &profile.id == account
+            && profile.credential == AccountCredentialReference::SubscriptionProfile
+    }) else {
         return Ok(None);
     };
-    let disk = antigravity::account_disk(&profile_root.join(profile.directory_name()))?;
-    Ok(disk.map(|disk| (disk, profile.clone())))
+    let directory = profile_root.join(profile.directory_name());
+    let disks = vm_sign_in::stored_disks(&directory, profile.tool)?;
+    Ok((!disks.is_empty()).then(|| (disks, profile.clone())))
 }
 
 fn sign_out_claude_account(
@@ -552,20 +553,28 @@ fn account_view(
         }
     });
     let mut login_email = LoginEmail::Absent;
+    let mut on_this_computer = None;
+    let mut vm_sign_ins = None;
     let mut availability = match &profile.credential {
         AccountCredentialReference::SubscriptionProfile => {
-            match sign_in_state(
-                profile.tool,
-                profile_root,
-                &profile_root.join(profile.directory_name()),
-                false,
-            ) {
-                Ok(sign_in) if sign_in.signed_in => {
-                    login_email = sign_in.email;
-                    ModelProviderAvailability::SignedIn
-                }
-                Ok(_) => ModelProviderAvailability::SignedOut,
-                Err(_) => ModelProviderAvailability::Unavailable,
+            let directory = profile_root.join(profile.directory_name());
+            if profile.tool != AccountToolKind::Antigravity {
+                on_this_computer =
+                    Some(match sign_in_state(profile.tool, profile_root, &directory, false) {
+                        Ok(sign_in) if sign_in.signed_in => {
+                            login_email = sign_in.email;
+                            ModelProviderAvailability::SignedIn
+                        }
+                        Ok(_) => ModelProviderAvailability::SignedOut,
+                        Err(_) => ModelProviderAvailability::Unavailable,
+                    });
+            }
+            let numbers = signed_in_numbers(&directory, profile.tool)?;
+            vm_sign_ins = Some(numbers.len());
+            match on_this_computer {
+                Some(state) if numbers.is_empty() => state,
+                None if numbers.is_empty() => ModelProviderAvailability::SignedOut,
+                Some(_) | None => ModelProviderAvailability::SignedIn,
             }
         }
         AccountCredentialReference::ApiKey { handle }
@@ -613,6 +622,8 @@ fn account_view(
         running: status.map_or(0, |status| status.running),
         cooling,
         availability,
+        on_this_computer,
+        vm_sign_ins,
         login_command,
         login_email,
         automatic_use: matches!(
@@ -685,13 +696,7 @@ fn sign_in_state(
     {
         return claude_sign_in_state(&program, profile_root, directory, fresh);
     }
-    if tool != AccountToolKind::Antigravity {
-        return agents::vendor_sign_in(tool, profile_root, directory);
-    }
-    Ok(agents::VendorSignIn {
-        signed_in: store::account_disk::signed_in(directory, tool, FIRST_SIGN_IN)?,
-        email: LoginEmail::Absent,
-    })
+    agents::vendor_sign_in(tool, profile_root, directory)
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -713,6 +718,7 @@ pub struct ModelProviderLoginStatus {
     pub terminal_command: Option<String>,
     pub terminal_fallback: bool,
     pub sign_in_url: Option<String>,
+    pub device_code: Option<String>,
     pub sign_in_step: Option<SignInStep>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub plans: Vec<String>,
@@ -724,10 +730,52 @@ pub struct ModelProviderLoginStatus {
     pub failure: Option<Error>,
 }
 
+impl ModelProviderLoginStatus {
+    fn starting(account_id: Option<String>, terminal_command: Option<String>) -> Self {
+        Self {
+            account_id,
+            phase: ModelProviderLoginPhase::Running,
+            code: None,
+            terminal_command,
+            terminal_fallback: false,
+            sign_in_url: None,
+            device_code: None,
+            sign_in_step: None,
+            plans: Vec::new(),
+            page_url: None,
+            page_failed: false,
+            failure: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignInPlace {
+    ThisComputer,
+    VirtualMachine { another: bool },
+}
+
+impl SignInPlace {
+    pub fn usual(tool: AccountToolKind) -> Self {
+        match tool {
+            AccountToolKind::ClaudeCode | AccountToolKind::Codex => Self::ThisComputer,
+            AccountToolKind::Antigravity => Self::VirtualMachine { another: false },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginTarget {
+    pub tool: AccountToolKind,
+    pub existing: Option<String>,
+    pub place: SignInPlace,
+}
+
 struct LoginJob {
+    tool: AccountToolKind,
     status: ModelProviderLoginStatus,
     cancel: watch::Sender<bool>,
-    codes: mpsc::Sender<String>,
+    codes: Option<mpsc::Sender<String>>,
 }
 
 static LOGIN_JOBS: OnceLock<Mutex<HashMap<String, LoginJob>>> = OnceLock::new();
@@ -1360,38 +1408,29 @@ pub async fn check_account_key(store: Arc<SqlStore>, account_id: String) -> Resu
 pub async fn begin_login(
     store: Arc<SqlStore>,
     profile_root: &Path,
-    tool: AccountToolKind,
-    existing_id: Option<String>,
+    LoginTarget { tool, existing, place }: LoginTarget,
     helper: &Path,
 ) -> Result<ModelProviderLoginStatus> {
     if tool == AccountToolKind::Antigravity {
+        if place != (SignInPlace::VirtualMachine { another: false }) {
+            return Err(Error::ModelProviderLoginUnavailable);
+        }
         if !antigravity::terms_confirmed(&store)? {
             return Err(Error::AgentRun { reason: AgentRunError::AntigravityTermsUnconfirmed });
         }
         antigravity::require_ready(data_directory(profile_root)?)?;
-        antigravity::require_tunnel(
-            data_directory(profile_root)?,
-            workspace_runtime::guest_layers::refuse_outdated_antigravity_guest,
-        )
-        .await?;
-    } else if !blocking_account_task(move || tool_available(tool)).await? {
+    } else if place == SignInPlace::ThisComputer
+        && !blocking_account_task(move || tool_available(tool)).await?
+    {
         return Ok(ModelProviderLoginStatus {
-            account_id: existing_id,
             phase: ModelProviderLoginPhase::Unavailable,
             code: Some(Error::ModelProviderLoginUnavailable.code().to_owned()),
-            terminal_command: None,
-            terminal_fallback: false,
-            sign_in_url: None,
-            sign_in_step: None,
-            plans: Vec::new(),
-            page_url: None,
-            page_failed: false,
-            failure: None,
+            ..ModelProviderLoginStatus::starting(existing, None)
         });
     }
     let (registry, revision) = store.load_configured_account_registry_revision()?;
-    let created = existing_id.is_none();
-    let profile = match existing_id {
+    let created = existing.is_none();
+    let profile = match existing {
         Some(id) => registry
             .accounts()
             .iter()
@@ -1431,9 +1470,11 @@ pub async fn begin_login(
             return Err(error);
         }
     };
-    let command = match tool {
-        AccountToolKind::Antigravity => Ok(None),
-        _ => providers::model_provider_status::terminal_login_command(tool, &directory).map(Some),
+    let command = match place {
+        SignInPlace::VirtualMachine { .. } => Ok(None),
+        SignInPlace::ThisComputer => {
+            providers::model_provider_status::terminal_login_command(tool, &directory).map(Some)
+        }
     };
     let command = match command {
         Ok(command) => command,
@@ -1455,37 +1496,29 @@ pub async fn begin_login(
         remove_incomplete_profile(&store, &profile, profile_root, &directory)?;
         return Err(error);
     }
-    let status = ModelProviderLoginStatus {
-        account_id: Some(account_id.clone()),
-        phase: ModelProviderLoginPhase::Running,
-        code: None,
-        terminal_command: command,
-        terminal_fallback: false,
-        sign_in_url: None,
-        sign_in_step: None,
-        plans: Vec::new(),
-        page_url: None,
-        page_failed: false,
-        failure: None,
-    };
+    let status = ModelProviderLoginStatus::starting(Some(account_id.clone()), command);
     let (cancel, receiver) = watch::channel(false);
     let (codes, code_receiver) = mpsc::channel(LOGIN_CODE_QUEUE);
+    let codes = vm_sign_in::takes_pasted_code(tool).then_some(codes);
     let mut jobs = login_lock()?;
     if jobs.get(&account_id).is_some_and(|job| job.status.phase == ModelProviderLoginPhase::Running)
     {
         return Err(Error::ModelProviderLoginBusy);
     }
     jobs.retain(|_, job| job.status.phase == ModelProviderLoginPhase::Running);
-    jobs.insert(account_id.clone(), LoginJob { status: status.clone(), cancel, codes });
+    jobs.insert(account_id.clone(), LoginJob { tool, status: status.clone(), cancel, codes });
     drop(jobs);
     let profile_root = profile_root.to_path_buf();
     let helper = helper.to_path_buf();
     tokio::spawn(async move {
-        let result = if tool == AccountToolKind::Antigravity {
-            let controls = SignInControls { codes: code_receiver, cancel: receiver };
-            run_antigravity_login(&store, &profile_root, &directory, &profile.id, controls).await
-        } else {
-            run_login(tool, &profile_root, &directory, &account_id, receiver, &helper).await
+        let result = match place {
+            SignInPlace::VirtualMachine { another } => {
+                let controls = SignInControls { codes: code_receiver, cancel: receiver };
+                run_vm_login(&store, &directory, &profile, another, controls).await
+            }
+            SignInPlace::ThisComputer => {
+                run_login(tool, &profile_root, &directory, &account_id, receiver, &helper).await
+            }
         };
         let (phase, failure) = match result {
             Ok(LoginExit::SignedIn) => (ModelProviderLoginPhase::SignedIn, None),
@@ -1523,6 +1556,7 @@ pub async fn begin_login(
                     job.status.terminal_fallback = false;
                     job.status.phase = phase;
                     job.status.sign_in_url = None;
+                    job.status.device_code = None;
                     job.status.sign_in_step = None;
                     job.status.page_url = None;
                     job.status.code = failure.as_ref().map(|error| error.code().to_owned());
@@ -1541,7 +1575,10 @@ fn remove_incomplete_profile(
     profile_root: &Path,
     directory: &Path,
 ) -> Result<()> {
-    if sign_in_state(profile.tool, profile_root, directory, true)?.signed_in {
+    if !signed_in_numbers(directory, profile.tool)?.is_empty()
+        || (profile.tool != AccountToolKind::Antigravity
+            && sign_in_state(profile.tool, profile_root, directory, true)?.signed_in)
+    {
         return Ok(());
     }
     for _ in 0..MODEL_PROVIDER_SNAPSHOT_REVISION_ATTEMPTS {
@@ -1629,31 +1666,36 @@ pub fn cancel_login(account_id: &str) -> Result<ModelProviderLoginStatus> {
 }
 
 pub fn submit_login_code(account_id: &str, code: &str) -> Result<()> {
-    let code = antigravity::checked_code(code)?;
-    login_lock()?
-        .get(account_id)
+    let mut jobs = login_lock()?;
+    let job = jobs
+        .get_mut(account_id)
         .filter(|job| job.status.sign_in_url.is_some())
-        .ok_or_else(login_error)?
-        .codes
-        .try_send(code)
-        .map_err(|_| Error::ModelProviderLoginBusy)
+        .ok_or_else(login_error)?;
+    let codes = job.codes.as_ref().ok_or_else(login_error)?;
+    codes
+        .try_send(vm_sign_in::checked_code(job.tool, code)?)
+        .map_err(|_| Error::ModelProviderLoginBusy)?;
+    if job.tool == AccountToolKind::ClaudeCode {
+        job.codes = None;
+    }
+    Ok(())
 }
 
-async fn run_antigravity_login(
+async fn run_vm_login(
     store: &Arc<SqlStore>,
-    profile_root: &Path,
     directory: &Path,
-    account: &AccountId,
+    profile: &AccountProfile,
+    another: bool,
     mut controls: SignInControls,
 ) -> Result<LoginExit> {
-    let data_dir = data_directory(profile_root)?;
-    let account_id = account.as_str().to_owned();
+    let data_dir = directory.parent().ok_or_else(login_error).and_then(data_directory)?;
+    let account_id = profile.id.as_str().to_owned();
     let notice = move |notice| take_sign_in_notice(&account_id, notice);
     notice(SignInNotice::Step(SignInStep::GuestImage))?;
-    let prepare = SignIn::prepare(Arc::clone(store), data_dir, directory, account.clone());
+    let prepare = SignIn::prepare(Arc::clone(store), data_dir, directory, profile, another);
     let sign_in = tokio::select! {
         prepared = prepare => prepared?,
-        asked = antigravity::cancelled(&mut controls.cancel) => {
+        asked = vm_sign_in::cancelled(&mut controls.cancel) => {
             return asked.map(|()| LoginExit::Cancelled);
         }
     };
@@ -1668,6 +1710,10 @@ pub fn noticed_sign_in(
     match notice {
         SignInNotice::Step(step) => {
             status.sign_in_step = Some(step);
+            None
+        }
+        SignInNotice::DeviceCode(code) => {
+            status.device_code = Some(code);
             None
         }
         SignInNotice::Address(url) => {
@@ -1689,7 +1735,7 @@ fn take_sign_in_notice(account_id: &str, notice: SignInNotice) -> Result<()> {
         let account_id = account_id.to_owned();
         tokio::spawn(async move {
             if let Err(error) = open_sign_in_page(&account_id, url, false).await {
-                tracing::warn!(%error, "the Google page was not handed to the browser");
+                tracing::warn!(%error, "the sign-in page was not handed to the browser");
             }
         });
     }

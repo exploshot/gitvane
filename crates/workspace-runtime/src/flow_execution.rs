@@ -1,4 +1,4 @@
-use shared_errors::{Error, FlowRejection, Result};
+use shared_errors::{AgentRunError, Error, FlowRejection, Result};
 use shared_types::agent_runtime::validate_agent_run_repository_path;
 use shared_types::flow::{
     FlowDefinition, FlowExecution, FlowExecutionEvent, FlowExecutionState, FlowNode,
@@ -401,9 +401,24 @@ fn change_node(
     append_event(execution, state, outcome, attempt, now_ms)
 }
 
+fn waits_for_sign_in(error: &Error) -> bool {
+    match error {
+        Error::Dispatch { source, .. } => waits_for_sign_in(source),
+        Error::AgentRun {
+            reason:
+                AgentRunError::SubscriptionRefreshFailed | AgentRunError::VmSignInRequired { .. },
+        } => true,
+        _ => false,
+    }
+}
+
 fn fail_node(execution: &mut FlowExecution, error: &Error, now_ms: i64) -> Result<()> {
-    execution.state = FlowExecutionState::Unavailable;
-    change_node(execution, FlowNodeState::Failed, Some(&error.to_string()), now_ms)?;
+    if execution.state == FlowExecutionState::Running && waits_for_sign_in(error) {
+        interrupt(execution, now_ms)?;
+    } else {
+        execution.state = FlowExecutionState::Unavailable;
+        change_node(execution, FlowNodeState::Failed, Some(&error.to_string()), now_ms)?;
+    }
     let event =
         execution.events.last_mut().ok_or_else(|| rejected(FlowRejection::ExecutionUnavailable))?;
     event.refusal = shared_types::ipc_refusal::refusal(error);

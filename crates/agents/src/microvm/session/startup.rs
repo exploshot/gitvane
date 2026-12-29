@@ -8,8 +8,6 @@ pub(super) struct StartupGuard {
     pub(super) challenge: Option<crate::microvm::share::ShareChallenge>,
     pub(super) scratch: Option<ScratchLayer>,
     pub(super) backend: Option<Arc<BackendHandle>>,
-    pub(super) profile_cli: Option<String>,
-    pub(super) profile_nonce: Option<[u8; HOST_NONCE_BYTES]>,
     pub(super) gateway_issued: bool,
     pub(super) pending: Option<tokio::task::JoinHandle<Result<()>>>,
     pub(super) base_view_lease: Option<BaseViewLease>,
@@ -31,8 +29,6 @@ impl StartupGuard {
             challenge: None,
             scratch: None,
             backend: None,
-            profile_cli: None,
-            profile_nonce: None,
             gateway_issued: false,
             pending: None,
             base_view_lease: spec.artifacts.base_view_lease(),
@@ -174,20 +170,6 @@ impl StartupGuard {
                 }
             }
         }
-        let profile_exchange_failed =
-            if let (Some(cli), Some(nonce)) = (&self.profile_cli, self.profile_nonce) {
-                revoke_profile(
-                    &self.services,
-                    &self.id,
-                    nonce,
-                    cli,
-                    PROFILE_SEQUENCE + OUTPUT_SEQUENCE_STEP,
-                )
-                .await
-                .is_err()
-            } else {
-                false
-            };
         let settled = match state {
             Some(state) => {
                 let mut residue = Vec::new();
@@ -196,9 +178,6 @@ impl StartupGuard {
                 }
                 if gateway_error.is_some() {
                     residue.push(residue_step(ResidueKind::Socket, &self.id, GATEWAY_RESIDUE));
-                }
-                if profile_exchange_failed {
-                    residue.push(residue_step(ResidueKind::Socket, &self.id, PROFILE_RESIDUE));
                 }
                 self.fail_start(scratch, backend.as_ref(), share, state, residue, cancelled).await
             }
@@ -219,9 +198,6 @@ impl StartupGuard {
                 ];
                 if closed.is_err() || gateway_error.is_some() {
                     residue.push(residue_item(ResidueKind::Socket, &self.id));
-                }
-                if profile_exchange_failed {
-                    residue.push(residue_step(ResidueKind::Socket, &self.id, PROFILE_RESIDUE));
                 }
                 if stopped.is_err() {
                     retain_base_view_lease(&self.id, self.base_view_lease.take());
@@ -288,8 +264,6 @@ impl Drop for StartupGuard {
             challenge: self.challenge.take(),
             scratch: self.scratch.take(),
             backend: self.backend.take(),
-            profile_cli: self.profile_cli.take(),
-            profile_nonce: self.profile_nonce.take(),
             gateway_issued: self.gateway_issued,
             pending: self.pending.take(),
             base_view_lease: self.base_view_lease.take(),

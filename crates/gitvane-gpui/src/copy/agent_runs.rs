@@ -340,8 +340,8 @@ pub const FLOW_DECISION_STOP: &str = "Stop";
 
 pub const AGENT_RUN_FAILURE_ADMISSION: &str = "Admission refused";
 pub const AGENT_RUN_FAILURE_MODEL_UNAVAILABLE: &str = "Model unavailable";
-pub const AGENT_RUN_FAILURE_SIGN_IN_EXPIRED: &str = "The model account sign-in expired and could \
-    not be renewed. Sign in again in Settings, Model providers.";
+pub const AGENT_RUN_FAILURE_SIGN_IN_EXPIRED: &str = "The model account has no valid sign-in for \
+    this run. Sign in again in Settings, Model providers.";
 pub const AGENT_RUN_FAILURE_MODEL_REJECTED: &str = "Model rejected the request";
 pub const AGENT_RUN_FAILURE_KEY_ACCOUNT_ANSWER_REQUIRED: &str = "The only account for this model is \
     paid by API key and agents may not use it on their own. Check it in Settings, Model providers.";
@@ -519,6 +519,12 @@ pub const AGENT_RUN_EGRESS_FOREIGN_CREDENTIAL: &str =
     "A key or token of another account was refused";
 pub const AGENT_RUN_EGRESS_TRANSPORT_FAILED: &str = "Transport failed";
 
+pub fn flow_waits_for_sign_in(title: &str) -> String {
+    format!(
+        "{title} waits: its model account has no valid sign-in. Sign in in Settings, Model \
+         providers, then resume the flow."
+    )
+}
 pub const AGENT_RUN_ATTENTION_GROUP: &str = "agent-run-attention";
 pub const AGENT_TOOL_CALLS_GROUP: &str = "agent-tool-calls";
 pub const AGENT_TOOL_CALLS_LOAD_GROUP: &str = "agent-tool-calls-load";

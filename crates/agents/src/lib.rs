@@ -66,13 +66,8 @@ mod vendor_auth_probe;
 pub use claude_account::{
     claude_account_environment, claude_config_environment, claude_sign_in, claude_sign_out,
 };
-pub use model_lanes::{
-    checked_profile_directory, ensure_key_profile_directory, needs_sign_in_on_this_computer,
-};
-pub use vendor_auth_probe::{
-    CodexCredentialLock, CodexLoginStamp, CredentialPublication, VendorSignIn, codex_login_stamp,
-    lock_codex_credential, read_selected_cli_credential, vendor_sign_in,
-};
+pub use model_lanes::{checked_profile_directory, ensure_key_profile_directory};
+pub use vendor_auth_probe::{CodexLoginStamp, VendorSignIn, codex_login_stamp, vendor_sign_in};
 
 mod advisory;
 mod cli_driver;
@@ -87,8 +82,8 @@ pub use cli_driver::{
     account_refusal_from_cli_output, account_refusal_from_status, agent_messages,
     antigravity_reply, cli_driver_for, cli_record_retention, completed_session_from_cli_output,
     final_agent_reply, limit_signal_from_cli_output, limited_session_from_cli_output,
-    reported_usage_from_cli_output, terminal_limit_signal_from_cli_output,
-    unknown_cli_event_sha256, validate_guest_run_input,
+    reported_usage_from_cli_output, sign_in_ended_in_cli_output,
+    terminal_limit_signal_from_cli_output, unknown_cli_event_sha256, validate_guest_run_input,
 };
 mod account_pool;
 pub mod guest_mcp;
@@ -104,7 +99,7 @@ pub use account_pool::{
 };
 pub use model_lanes::{
     ApiKeyLane, LaneDispatch, LaneDispatcher, LaneHealth, LaneLaunch, LaneProvenance,
-    ModelLaneAdapter, SubscriptionLane, injected_subscription_launch,
+    ModelLaneAdapter, SubscriptionLane,
 };
 pub use run_clock::{CallUserWait, MAX_RUN_USER_WAIT, RunCall, RunClock, UserWait, longest_run};
 pub use run_lifecycle::{

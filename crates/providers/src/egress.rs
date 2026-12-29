@@ -4,7 +4,7 @@ use std::net::ToSocketAddrs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::{
-    Arc, Mutex, OnceLock,
+    Arc, OnceLock,
     atomic::{AtomicBool, Ordering},
 };
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -39,7 +39,6 @@ use crate::egress_routes::path_refused;
 use crate::model_keys::{ModelKeychain, ModelSecret, OsModelKeychain};
 use crate::model_spend::{RunSpendMeter, SpendReservation};
 use crate::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
-use crate::subscription_auth::SubscriptionSource;
 use crate::transport::origin::InstanceOrigin;
 
 const NONCE_BYTES: usize = 32;
@@ -104,10 +103,7 @@ pub(crate) const ANTHROPIC_KEY_HEADER: &str = "x-api-key";
 const ANTHROPIC_VERSION_HEADER: &str = "anthropic-version";
 const ANTHROPIC_BETA_HEADER: &str = "anthropic-beta";
 const ACCEPT_HEADER: &str = "accept";
-const CONTENT_TYPE_HEADER: &str = "content-type";
 const AUTHORIZATION_HEADER: &str = "authorization";
-const MAX_REFUSED_TOKENS: usize = 16;
-const BEARER_SCHEME: &str = "Bearer ";
 pub(crate) const MESSAGES_RESOURCE: &str = "messages";
 const PAID_RESOURCES: [&str; 2] = ["responses", MESSAGES_RESOURCE];
 const FREE_RESOURCES: [&str; 2] = ["messages/count_tokens", "models"];
@@ -754,19 +750,11 @@ pub trait CredentialAttachment: Send + Sync {
     ) -> std::result::Result<(), EgressRefusal>;
 }
 
-fn presented_credentials(headers: &[(String, String)]) -> impl Iterator<Item = &(String, String)> {
-    headers.iter().filter(|(name, _)| name == AUTHORIZATION_HEADER || name == ANTHROPIC_KEY_HEADER)
-}
-
-fn bearer_token((name, value): &(String, String)) -> Option<&str> {
-    value.strip_prefix(BEARER_SCHEME).filter(|_| name == AUTHORIZATION_HEADER)
-}
-
 fn refuse_any_credential(headers: &[(String, String)]) -> std::result::Result<(), EgressRefusal> {
-    match presented_credentials(headers).next() {
-        Some(_) => Err(EgressRefusal::ForeignCredential),
-        None => Ok(()),
-    }
+    let presented = headers
+        .iter()
+        .any(|(name, _)| name == AUTHORIZATION_HEADER || name == ANTHROPIC_KEY_HEADER);
+    if presented { Err(EgressRefusal::ForeignCredential) } else { Ok(()) }
 }
 
 pub struct NoCredentials;
@@ -844,57 +832,6 @@ impl CredentialAttachment for HostScopedCredentials {
     }
 }
 
-#[derive(Default)]
-struct KnownTokens {
-    accepted: Vec<String>,
-    foreign: Vec<String>,
-}
-
-impl KnownTokens {
-    fn accepts(&self, token: &str) -> bool {
-        self.accepted.iter().any(|known| known == token)
-    }
-
-    fn refuses(&self, token: &str) -> bool {
-        self.foreign.iter().any(|known| known == token)
-    }
-
-    fn exhausted(&self) -> bool {
-        self.foreign.len() >= MAX_REFUSED_TOKENS
-    }
-
-    fn settle(&mut self, token: String, own: bool) {
-        if own {
-            self.accepted.push(token);
-        } else if !self.exhausted() {
-            self.foreign.push(token);
-        }
-    }
-}
-
-struct OwnSubscription {
-    account_id: String,
-    source: SubscriptionSource,
-    tokens: Mutex<KnownTokens>,
-}
-
-impl OwnSubscription {
-    fn holds(&self, token: &str) -> std::result::Result<bool, EgressRefusal> {
-        let mut tokens = self.tokens.lock().map_err(|_| EgressRefusal::CredentialUnavailable)?;
-        if tokens.accepts(token) {
-            return Ok(true);
-        }
-        if tokens.refuses(token) || tokens.exhausted() {
-            return Ok(false);
-        }
-        let current =
-            self.source.access_token().map_err(|_| EgressRefusal::CredentialUnavailable)?;
-        let matches = current == token;
-        tokens.settle(token.to_owned(), matches);
-        Ok(matches)
-    }
-}
-
 struct ProfileCredential {
     host: String,
     scope: AccountScope,
@@ -924,19 +861,10 @@ pub struct ProfileCredentials {
     entries: Vec<ProfileCredential>,
     model_entries: Vec<ModelCredential>,
     model_keychain: Arc<dyn ModelKeychain>,
-    own_subscription: Option<OwnSubscription>,
     known_blocked: &'static [&'static str],
 }
 
 impl ProfileCredentials {
-    pub fn hold_subscription(&mut self, account: &ModelAccountId, source: SubscriptionSource) {
-        self.own_subscription = Some(OwnSubscription {
-            account_id: account.as_str().to_owned(),
-            source,
-            tokens: Mutex::default(),
-        });
-    }
-
     pub fn for_key_account(account: &AccountProfile) -> Result<(EgressPolicy, Self)> {
         if !account.enabled || !account.paid_by_key() {
             return Err(refused());
@@ -1018,7 +946,6 @@ impl ProfileCredentials {
                 entries,
                 model_entries: Vec::new(),
                 model_keychain: Arc::new(OsModelKeychain),
-                own_subscription: None,
                 known_blocked: &[],
             },
         ))
@@ -1057,22 +984,6 @@ impl ProfileCredentials {
                 &account.id,
             )?;
         }
-        Ok((policy, credentials))
-    }
-
-    pub fn from_injected_subscription(
-        profiles: &[ProviderProfile],
-        tool: AccountToolKind,
-        account: &ModelAccountId,
-    ) -> Result<(EgressPolicy, Self)> {
-        let (mut policy, mut credentials) =
-            Self::with_package_hosts(profiles, Arc::new(OsModelKeychain))?;
-        credentials.allow_model_account(
-            &mut policy,
-            tool,
-            &AccountCredentialReference::SubscriptionProfile,
-            account,
-        )?;
         Ok((policy, credentials))
     }
 
@@ -1184,18 +1095,7 @@ impl CredentialAttachment for ProfileCredentials {
         if let Some(key) = &entry.key {
             return model_resource(&key.base, url).map(|_| ()).ok_or(EgressRefusal::PathNotAllowed);
         }
-        for header in presented_credentials(headers) {
-            let token = bearer_token(header).ok_or(EgressRefusal::ForeignCredential)?;
-            let own = self
-                .own_subscription
-                .as_ref()
-                .filter(|own| own.account_id == account_id)
-                .ok_or(EgressRefusal::ForeignCredential)?;
-            if !own.holds(token)? {
-                return Err(EgressRefusal::ForeignCredential);
-            }
-        }
-        Ok(())
+        refuse_any_credential(headers)
     }
 
     fn authorization(
@@ -1589,19 +1489,12 @@ impl EgressService {
             })
             || (header_host.as_deref() == Some(PACKAGE_NIX_CACHE_HOST)
                 && request.headers.iter().any(|(name, _)| name != ACCEPT_HEADER))
-            || (header_host.as_deref() == Some(CODEX_AUTH_HOST)
-                && request.headers.iter().any(|(name, _)| name != ACCEPT_HEADER))
             || (request.method == EgressMethod::Connect && !request.headers.is_empty())
             || (!request.headers.is_empty()
                 && !chatgpt_host
                 && !matches!(
                     header_host.as_deref(),
-                    Some(
-                        MODEL_OPENAI_HOST
-                            | MODEL_ANTHROPIC_HOST
-                            | CODEX_AUTH_HOST
-                            | PACKAGE_NIX_CACHE_HOST
-                    )
+                    Some(MODEL_OPENAI_HOST | MODEL_ANTHROPIC_HOST | PACKAGE_NIX_CACHE_HOST)
                 ))
         {
             proxy.record(

@@ -237,11 +237,7 @@ impl RunServices {
         match self.effective_isolation_for(RunKind::Reviewer, None, path) {
             Ok(_) => Ok(self.mcp_host.is_some() && account_pool_available),
             Err(
-                Error::AgentRun {
-                    reason:
-                        AgentRunError::IsolationUnavailable { .. }
-                        | AgentRunError::AntigravityGuestOutdated,
-                }
+                Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }
                 | Error::MicroVmRefused { .. },
             ) => Ok(false),
             Err(error) => Err(error),

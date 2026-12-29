@@ -185,15 +185,9 @@ impl agents::HostKeyLease for HostKeyLeaseAdapter {
     }
 }
 
-pub fn host_key_lease_opener(
-    store: Arc<store::SqlStore>,
-    profile_root: std::path::PathBuf,
-    injected_credentials: workspace_runtime::agent_run_credential::InjectedCredentials,
-) -> agents::HostKeyLeaseOpener {
+pub fn host_key_lease_opener(store: Arc<store::SqlStore>) -> agents::HostKeyLeaseOpener {
     Arc::new(move |account: AccountId, run: AgentRunId| {
-        let gateway = ProviderSessionGateway::configured(Arc::clone(&store))
-            .with_profile_root(profile_root.clone())
-            .with_injected_credentials(injected_credentials.clone());
+        let gateway = ProviderSessionGateway::configured(Arc::clone(&store));
         Box::pin(async move {
             let address = HostKeyAddress::open(gateway, account, run).await?;
             Ok(Box::new(HostKeyLeaseAdapter(address)) as Box<dyn agents::HostKeyLease>)

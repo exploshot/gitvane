@@ -1,6 +1,5 @@
 use agents::microvm::session::{
-    GatewayEgressMethod, GatewayEgressRequest, GatewayEgressVerdict, SelectedCliProfile,
-    SessionGateway,
+    GatewayEgressMethod, GatewayEgressRequest, GatewayEgressVerdict, SessionGateway,
 };
 use gitvane_core::agent_run_egress::ProviderSessionGateway;
 use providers::egress::{
@@ -10,12 +9,10 @@ use shared_errors::MicroVmSessionId;
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind, KeyAccountUse,
 };
-use shared_types::agent_runtime::AgentRunId;
 use shared_types::microvm::EgressDenyReason;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use store::AccountRegistryMutation;
-use workspace_runtime::agent_run_credential::InjectedCredentials;
 
 const SESSION: &str = "20852085208520852085208520852085";
 const REPOSITORY_ID: &str = "proj-2085-regression";
@@ -23,15 +20,10 @@ const NONCE: [u8; 32] = [9; 32];
 const EGRESS_REVISION: u64 = 1;
 const ACCOUNT_ID: &str = "b13f8562-8239-44d1-8140-b2833c69bdb4";
 const PUBLIC_ADDRESS: &str = "8.8.8.8";
-const CODEX_RESPONSES_URL: &str = "https://chatgpt.com/backend-api/codex/responses";
+const CODEX_URL: &str = "https://chatgpt.com";
 const AGENT_HOST: &str = "agent-egress.example.org";
 const AGENT_URL: &str = "https://agent-egress.example.org/gitvane";
 const OUTSIDE_URL: &str = "https://outside.example.org/";
-const AUTHORIZATION_HEADER: &str = "authorization";
-const CHATGPT_ACCOUNT_HEADER: &str = "chatgpt-account-id";
-const GUEST_BEARER: &str = "Bearer guest-subscription-token";
-const GUEST_CHATGPT_ACCOUNT: &str = "acct-subscription";
-const GUEST_PROFILE: &str = r#"{"tokens":{"access_token":"guest-subscription-token"}}"#;
 const UPSTREAM_OK: u16 = 200;
 
 #[derive(Clone)]
@@ -108,23 +100,14 @@ async fn model_host_survives_a_non_empty_repository_agent_host_list() {
         .expect("registered account");
     let transport = Arc::new(RecordingTransport::default());
     let selected = AccountId::try_from(ACCOUNT_ID.to_owned()).expect("selected account");
-    let injected = InjectedCredentials::default();
-    let run_id = AgentRunId::generate().expect("run id");
-    let profile = SelectedCliProfile::new("codex".to_owned(), GUEST_PROFILE.as_bytes().to_vec())
-        .expect("profile");
-    injected
-        .insert_if_absent(run_id, profile, AccountToolKind::Codex, selected.clone())
-        .expect("injected run");
     let gateway = ProviderSessionGateway::configured_with_components(
         Arc::clone(&store),
         Arc::new(PublicResolver),
         transport.clone(),
-    )
-    .with_injected_credentials(injected);
+    );
     let session = MicroVmSessionId::try_from(SESSION.to_owned()).expect("session");
     let capability =
         gateway.issue(&session, &NONCE, EGRESS_REVISION, Some(&selected)).expect("capability");
-    gateway.bind_run(&session, run_id).expect("bound run");
     let agent_hosts = vec![AGENT_HOST.to_owned()];
     let before_switch = gateway
         .request(
@@ -150,11 +133,7 @@ async fn model_host_survives_a_non_empty_repository_agent_host_list() {
         .switch_policy(&session, REPOSITORY_ID, &[], &agent_hosts, true)
         .expect("agent phase policy");
 
-    let mut model_request = request(&capability, CODEX_RESPONSES_URL, GatewayEgressMethod::Post);
-    model_request.headers = vec![
-        (AUTHORIZATION_HEADER.to_owned(), GUEST_BEARER.to_owned()),
-        (CHATGPT_ACCOUNT_HEADER.to_owned(), GUEST_CHATGPT_ACCOUNT.to_owned()),
-    ];
+    let model_request = request(&capability, CODEX_URL, GatewayEgressMethod::Connect);
     let model = gateway
         .request(session.clone(), NONCE, EGRESS_REVISION, model_request)
         .await
@@ -180,7 +159,7 @@ async fn model_host_survives_a_non_empty_repository_agent_host_list() {
     ));
     assert_eq!(agent.response.expect("agent response").status, UPSTREAM_OK);
     let calls = transport.0.lock().expect("transport calls").clone();
-    assert_eq!(calls, vec![CODEX_RESPONSES_URL.to_owned(), AGENT_URL.to_owned()]);
+    assert_eq!(calls, vec![CODEX_URL.to_owned(), AGENT_URL.to_owned()]);
 
     let outside = gateway
         .request(

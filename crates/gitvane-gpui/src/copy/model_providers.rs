@@ -1,5 +1,5 @@
 use super::DOT_SEPARATOR;
-use gitvane_core::antigravity::SignInStep;
+use gitvane_core::vm_sign_in::SignInStep;
 use shared_types::account_registry::{AccountProfile, AccountToolKind, RunSpendingLimit};
 
 pub const MODEL_CLAUDE_NAME: &str = "Claude Code";
@@ -20,6 +20,8 @@ pub fn antigravity_step(step: Option<SignInStep>) -> &'static str {
         Some(SignInStep::Address) => MODEL_ANTIGRAVITY_ADDRESS,
     }
 }
+pub const MODEL_SIGN_INS_REMOVED: &str = "Sign in again for runs in the virtual machine";
+pub const MODEL_SIGN_INS_NOT_REMOVED: &str = "Could not delete earlier copies of a sign-in";
 pub const MODEL_ANTIGRAVITY_WAITING: &str = "Waiting for code";
 pub const MODEL_ANTIGRAVITY_DOWNLOAD: &str = "Download Antigravity";
 pub const MODEL_ANTIGRAVITY_LAUNCHER_REQUIRED: &str = "Guest part missing";

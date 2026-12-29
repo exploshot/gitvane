@@ -284,7 +284,6 @@ ipc_refusal!(IpcAgentRunRefusal, AgentRunError, codes {
     LeaseFenced { .. } => "agent_run_lease_fenced",
     CredentialInChanges => "agent_run_changes_hold_token",
     NestedRepositoryInChanges => "agent_run_changes_hold_repository",
-    AntigravityGuestOutdated => "agent_run_antigravity_guest_outdated",
     AntigravityTermsUnconfirmed => "agent_run_antigravity_terms_unconfirmed",
     VmSignInRequired { .. } => "agent_run_vm_sign_in_required",
     VmSignInsInUse { .. } => "agent_run_vm_sign_ins_in_use",

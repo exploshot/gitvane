@@ -125,6 +125,7 @@ pub mod stored_reads;
 pub mod team_document_endpoint;
 pub mod team_thread_post_back;
 pub mod user_layers;
+pub mod vm_sign_in;
 pub mod waiting_tool_calls;
 
 pub use agent_mcp::rpc;

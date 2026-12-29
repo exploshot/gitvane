@@ -44,6 +44,7 @@ impl SignInFiles {
 }
 
 pub struct AccountDisk {
+    number: NonZeroU32,
     files: SignInFiles,
     path: PathBuf,
     _lock: OwnedFd,
@@ -59,7 +60,7 @@ impl AccountDisk {
         let files = SignInFiles::new(profile, tool, number);
         let lock = lock_disk(&files.lock)?;
         let path = files.account.clone();
-        Self::open(files, path, bytes, lock)
+        Self::open(number, files, path, bytes, lock)
     }
 
     pub fn lease_sign_in(
@@ -72,7 +73,20 @@ impl AccountDisk {
         let lock = lock_disk(&files.lock)?;
         remove_file(&files.staged)?;
         let path = files.staged.clone();
-        Self::open(files, path, bytes, lock)
+        Self::open(number, files, path, bytes, lock)
+    }
+
+    pub fn lease_signed_in(
+        profile: &Path,
+        tool: AccountToolKind,
+        number: NonZeroU32,
+        bytes: u64,
+    ) -> Result<Option<Self>> {
+        if !signed_in(profile, tool, number)? {
+            return Ok(None);
+        }
+        let disk = Self::lease(profile, tool, number, bytes)?;
+        Ok(signed_in(profile, tool, number)?.then_some(disk))
     }
 
     pub fn lease_free(
@@ -83,13 +97,13 @@ impl AccountDisk {
     ) -> Result<Self> {
         let mut in_use = false;
         for number in signed_in_numbers(profile, tool)? {
-            match Self::lease(profile, tool, number, bytes) {
+            match Self::lease_signed_in(profile, tool, number, bytes) {
                 Err(Error::MicroVmRefused { reason: MicroVmRefusal::AccountDiskInUse, .. }) => {
                     in_use = true;
                 }
                 Err(error) => return Err(error),
-                Ok(disk) if signed_in(profile, tool, number)? => return Ok(disk),
-                Ok(_) => {}
+                Ok(Some(disk)) => return Ok(disk),
+                Ok(None) => {}
             }
         }
         let account = account.to_string();
@@ -102,7 +116,13 @@ impl AccountDisk {
         })
     }
 
-    fn open(files: SignInFiles, path: PathBuf, bytes: u64, lock: OwnedFd) -> Result<Self> {
+    fn open(
+        number: NonZeroU32,
+        files: SignInFiles,
+        path: PathBuf,
+        bytes: u64,
+        lock: OwnedFd,
+    ) -> Result<Self> {
         let disk =
             File::from(open_private_file(&path, OFlags::NONBLOCK, OPEN_OPERATION, DISK_SUBJECT)?);
         let length = disk.metadata().map_err(account_unavailable)?.size();
@@ -111,7 +131,11 @@ impl AccountDisk {
         } else if length != bytes {
             return Err(account_refused(MicroVmRefusal::AccountDiskUnavailable));
         }
-        Ok(Self { files, path, _lock: lock })
+        Ok(Self { number, files, path, _lock: lock })
+    }
+
+    pub fn number(&self) -> NonZeroU32 {
+        self.number
     }
 
     pub fn path(&self) -> &Path {
@@ -127,12 +151,16 @@ impl AccountDisk {
         fs::write(&self.files.marker, []).map_err(account_unavailable)
     }
 
+    pub fn forget_sign_in(&self) -> Result<()> {
+        remove_file(&self.files.marker)
+    }
+
     pub fn discard_attempt(&self) -> Result<()> {
         remove_file(&self.files.staged)
     }
 
     pub fn delete(self) -> Result<()> {
-        remove_file(&self.files.marker)?;
+        self.forget_sign_in()?;
         self.discard_attempt()?;
         remove_file(&self.files.account)
     }
@@ -151,6 +179,20 @@ pub fn signed_in_numbers(profile: &Path, tool: AccountToolKind) -> Result<Vec<No
     for number in sign_in_numbers() {
         if signed_in(profile, tool, number)? {
             numbers.push(number);
+        }
+    }
+    Ok(numbers)
+}
+
+pub fn stored_numbers(profile: &Path, tool: AccountToolKind) -> Result<Vec<NonZeroU32>> {
+    let mut numbers = Vec::new();
+    for number in sign_in_numbers() {
+        let files = SignInFiles::new(profile, tool, number);
+        for file in [files.account, files.staged, files.marker] {
+            if file.try_exists().map_err(account_unavailable)? {
+                numbers.push(number);
+                break;
+            }
         }
     }
     Ok(numbers)

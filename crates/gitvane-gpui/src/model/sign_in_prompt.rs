@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use gitvane_core::antigravity::{SIGN_IN_CODE_WAIT, checked_code};
 use gitvane_core::model_providers::ModelProviderLoginStatus;
+use gitvane_core::vm_sign_in::{SIGN_IN_CODE_WAIT, checked_code};
+use shared_types::account_registry::AccountToolKind;
 
 use crate::model::{KeyText, ManagedCommand};
 
@@ -144,7 +145,7 @@ impl SignInPrompt {
                     return None;
                 }
                 let code = KeyText::from(asked.code.as_str().trim().to_owned());
-                if checked_code(code.as_str()).is_ok() {
+                if checked_code(AccountToolKind::Antigravity, code.as_str()).is_ok() {
                     asked.phase = SignInPhase::Checking;
                     asked.code = KeyText::default();
                 }

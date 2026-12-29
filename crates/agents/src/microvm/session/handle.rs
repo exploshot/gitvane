@@ -36,7 +36,6 @@ pub(super) struct SessionInner {
     pub(super) traffic_lock: Arc<tokio::sync::Mutex<()>>,
     pub(super) status_tx: watch::Sender<RunnerLiveness>,
     pub(super) stopped_tx: watch::Sender<bool>,
-    pub(super) profile_cli: Mutex<Option<String>>,
     pub(super) guest_mcp_servers: Mutex<BTreeSet<String>>,
     pub(super) run_clock: Arc<RunClock>,
 }
@@ -320,44 +319,6 @@ impl MicroVmSession {
         if let Err(error) = egress_started {
             return guard.abort(error).await;
         }
-        if let Some(profile) = &spec.selected_cli_profile {
-            let frame = match GuestFrame::new(
-                GuestChannel::Control,
-                spec.description.session_id.clone(),
-                nonce,
-                PROFILE_SEQUENCE,
-                profile.install_payload(),
-                FrameLimits::default(),
-            ) {
-                Ok(frame) => frame,
-                Err(error) => return guard.abort(error).await,
-            };
-            guard.profile_cli = Some(profile.cli.clone());
-            guard.profile_nonce = Some(nonce);
-            let transport = Arc::clone(&services.transport);
-            let id = spec.description.session_id.clone();
-            let acknowledged = tokio::time::timeout(
-                PROFILE_INSTALL_TIMEOUT,
-                tokio::task::spawn_blocking(move || transport.exchange(frame)),
-            )
-            .await
-            .map_err(|_| failed(MicroVmStage::Handshake, &id))
-            .and_then(|result| result.map_err(|_| failed(MicroVmStage::Handshake, &id)))
-            .and_then(|result| result)
-            .and_then(|frame| {
-                verify_profile_ack(
-                    &frame,
-                    &id,
-                    &nonce,
-                    CONTROL_PROFILE_INSTALLED,
-                    &profile.cli,
-                    PROFILE_SEQUENCE,
-                )
-            });
-            if let Err(error) = acknowledged {
-                return guard.abort(error).await;
-            }
-        }
         if let Err(error) = guard
             .persist(services.records.transition(
                 spec.description.session_id.clone(),
@@ -368,7 +329,6 @@ impl MicroVmSession {
         {
             return guard.abort(error).await;
         }
-        let profile_cli = guard.profile_cli.clone();
         let (event_tx, events) = mpsc::channel(EVENT_QUEUE_CAPACITY);
         let reserve_slot = || {
             event_tx
@@ -412,11 +372,7 @@ impl MicroVmSession {
             socket_stalled_slot: Mutex::new(Some(socket_stalled_slot)),
             flow_limit_slots: Mutex::new(flow_limit_slots),
             exit_slot: Mutex::new(Some(exit_slot)),
-            sequence: AtomicU64::new(if profile_cli.is_some() {
-                PROFILE_SEQUENCE
-            } else {
-                OUTPUT_SEQUENCE_START
-            }),
+            sequence: AtomicU64::new(OUTPUT_SEQUENCE_START),
             output_bytes: AtomicU64::new(0),
             stdin_closed: AtomicBool::new(false),
             stopping: Arc::new(AtomicBool::new(false)),
@@ -432,7 +388,6 @@ impl MicroVmSession {
             traffic_lock: Arc::new(tokio::sync::Mutex::new(())),
             status_tx,
             stopped_tx,
-            profile_cli: Mutex::new(profile_cli),
             guest_mcp_servers: Mutex::new(BTreeSet::new()),
             run_clock: Arc::default(),
         });
@@ -460,44 +415,6 @@ impl MicroVmSession {
             agent_hosts,
             true,
         )
-    }
-
-    pub(super) async fn install_profile(&self, profile: SelectedCliProfile) -> Result<()> {
-        let _traffic = Arc::clone(&self.inner.traffic_lock).lock_owned().await;
-        let id = &self.inner.description.session_id;
-        if self.inner.stopping.load(Ordering::Acquire)
-            || lock(&self.inner.profile_cli, id)?.is_some()
-        {
-            return Err(failed(MicroVmStage::Handshake, id));
-        }
-        let sequence = self.inner.next_sequence()?;
-        let frame = GuestFrame::new(
-            GuestChannel::Control,
-            id.clone(),
-            self.inner.nonce,
-            sequence,
-            profile.install_payload(),
-            FrameLimits::default(),
-        )?;
-        let transport = Arc::clone(&self.inner.services.transport);
-        let expected_id = id.clone();
-        let reply = tokio::time::timeout(
-            PROFILE_INSTALL_TIMEOUT,
-            tokio::task::spawn_blocking(move || transport.exchange(frame)),
-        )
-        .await
-        .map_err(|_| failed(MicroVmStage::Handshake, &expected_id))?
-        .map_err(|_| failed(MicroVmStage::Handshake, &expected_id))??;
-        verify_profile_ack(
-            &reply,
-            id,
-            &self.inner.nonce,
-            CONTROL_PROFILE_INSTALLED,
-            &profile.cli,
-            sequence,
-        )?;
-        *lock(&self.inner.profile_cli, id)? = Some(profile.cli.clone());
-        Ok(())
     }
 
     pub(super) async fn publish_environment(

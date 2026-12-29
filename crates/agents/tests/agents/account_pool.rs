@@ -14,6 +14,7 @@ use shared_types::account_registry::{
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_tooling::{LimitKind, LimitSignal, PositiveTimestamp, ResetTime};
 use std::collections::{HashMap, HashSet};
+use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use store::{AccountRegistryMutation, MAX_POOL_BINDINGS_PER_RUN, SqlStore, open_app_sql_store};
@@ -209,10 +210,10 @@ fn stated_limit() -> LimitSignal {
 fn a_virtual_machine_run_takes_the_signed_in_disks_and_then_waits() {
     let (pool, _) = fixture();
     let in_machine = |id| {
-        package(id, None, true).in_virtual_machine(HashMap::from([
-            (account_id(FIRST_ACCOUNT), 1),
-            (account_id(SECOND_ACCOUNT), 0),
-        ]))
+        package(id, None, true).in_virtual_machine(
+            HashMap::from([(account_id(FIRST_ACCOUNT), 1), (account_id(SECOND_ACCOUNT), 0)]),
+            true,
+        )
     };
     assert_eq!(pool.capacity(&in_machine(QUEUED_ID)).expect("capacity"), 1);
     let taken = lease(pool.acquire(&in_machine(FIRST_RUN_ID)).expect("free sign-in"));
@@ -226,14 +227,43 @@ fn a_virtual_machine_run_takes_the_signed_in_disks_and_then_waits() {
 #[test]
 fn a_virtual_machine_run_without_a_sign_in_is_refused() {
     let (pool, _) = fixture();
-    let unsigned = package(FIRST_RUN_ID, None, true).in_virtual_machine(HashMap::from([
-        (account_id(FIRST_ACCOUNT), 0),
-        (account_id(SECOND_ACCOUNT), 0),
-    ]));
+    let unsigned = package(FIRST_RUN_ID, None, true).in_virtual_machine(
+        HashMap::from([(account_id(FIRST_ACCOUNT), 0), (account_id(SECOND_ACCOUNT), 0)]),
+        true,
+    );
     assert!(matches!(
         pool.acquire(&unsigned),
         Err(Error::AgentRun { reason: AgentRunError::VmSignInRequired { .. } })
     ));
+}
+
+#[test]
+fn a_virtual_machine_run_changes_the_account_at_a_limit_only_with_consent() {
+    for stays in [true, false] {
+        let (pool, clock) = fixture();
+        let package =
+            package(FIRST_RUN_ID, None, true).enable_fallback_on_limit().in_virtual_machine(
+                HashMap::from([(account_id(FIRST_ACCOUNT), 1), (account_id(SECOND_ACCOUNT), 1)]),
+                stays,
+            );
+        let first = lease(pool.acquire(&package).expect("first"));
+        assert_eq!(first.account_id, account_id(FIRST_ACCOUNT));
+        pool.remember_sign_in(&first, NonZeroU32::MIN).expect("remembered");
+
+        let next = pool.limited(&first, &package, &stated_limit()).expect("limit");
+        if stays {
+            assert_eq!(next, PoolAdmission::Queued);
+            clock.set(RESET_MS);
+            let resumed = lease(pool.acquire(&package).expect("after the reset"));
+            assert_eq!(resumed.account_id, account_id(FIRST_ACCOUNT));
+            let number = pool.remembered_sign_in(&resumed).expect("number");
+            assert_eq!(number, Some(NonZeroU32::MIN));
+        } else {
+            let moved = lease(next);
+            assert_eq!(moved.account_id, account_id(SECOND_ACCOUNT));
+            assert_eq!(pool.remembered_sign_in(&moved).expect("number"), None);
+        }
+    }
 }
 
 #[test]

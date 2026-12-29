@@ -28,9 +28,6 @@ use workspace_runtime::guest_layers::fetch;
 use workspace_runtime::guest_layers::host_architecture;
 use workspace_runtime::guest_layers::layer_name_for_digest_against_pin;
 use workspace_runtime::guest_layers::pinned_artifact;
-use workspace_runtime::guest_layers::refuse_outdated_antigravity_guest;
-use workspace_runtime::guest_layers::require_antigravity_tunnel;
-use workspace_runtime::guest_layers::require_tunnel_layer;
 use workspace_runtime::guest_layers::status;
 use workspace_runtime::guest_layers::status_against_pin;
 use workspace_runtime::user_layers;
@@ -429,39 +426,6 @@ fn fixture_manifest(architecture: GuestArchitecture) -> Vec<u8> {
         "rootfsShippedBytes": DISK_BYTES.len(), "layers": layers
     }))
     .expect("manifest")
-}
-
-#[test]
-fn an_antigravity_guest_part_without_the_tunnel_is_refused() {
-    let layers = |version: &str| {
-        let mut manifest: serde_json::Value =
-            serde_json::from_slice(&fixture_manifest(GuestArchitecture::Aarch64)).expect("json");
-        manifest["layers"][0]["name"] = "antigravity".into();
-        manifest["layers"][0]["version"] = version.into();
-        shared_types::guest_manifest::decode_guest_manifest(
-            &serde_json::to_vec(&manifest).expect("manifest"),
-        )
-        .expect("decoded")
-    };
-    require_tunnel_layer(layers("1.6.2+tunnel").layers()).expect("tunnel");
-    for outdated in ["1.6.2", "1.6.2+files"] {
-        let refused = require_tunnel_layer(layers(outdated).layers());
-        assert!(
-            matches!(
-                refused,
-                Err(Error::AgentRun { reason: AgentRunError::AntigravityGuestOutdated })
-            ),
-            "{refused:?}"
-        );
-    }
-    assert!(require_tunnel_layer(&[]).is_err());
-    let data_dir = tempfile::tempdir().expect("data directory");
-    refuse_outdated_antigravity_guest(data_dir.path()).expect("nothing installed yet");
-    let missing = require_antigravity_tunnel(data_dir.path());
-    assert!(
-        matches!(missing, Err(Error::AgentRun { reason: AgentRunError::AntigravityGuestOutdated })),
-        "{missing:?}"
-    );
 }
 
 fn fixture_pin(manifest: &[u8]) -> GuestArtifactPin {

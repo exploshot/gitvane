@@ -1001,6 +1001,10 @@ impl FlowLibraryModel {
         }
     }
 
+    pub fn waiting_for_sign_in(&self) -> Option<String> {
+        self.runs.waiting_for_sign_in()
+    }
+
     pub fn apply_execution(&mut self, execution: FlowExecution) {
         if self.selected.as_deref() == Some(execution.flow_id.as_str()) {
             self.runs.apply_execution(execution);

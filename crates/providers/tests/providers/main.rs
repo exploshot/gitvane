@@ -108,8 +108,6 @@ mod review_capture;
 mod review_repository;
 #[path = "../sealed_keychain.rs"]
 mod sealed_keychain;
-#[path = "../subscription_auth.rs"]
-mod subscription_auth;
 mod support;
 #[path = "../team_document_iroh_round_trip.rs"]
 mod team_document_iroh_round_trip;

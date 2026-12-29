@@ -44,6 +44,7 @@ impl RunServices {
         entry: &LiveRun,
         failure: RunFailure,
     ) -> Result<AgentRun> {
+        let failure = sign_in_failure(entry, failure);
         let mut persisted_digests = HashMap::new();
         if current.run.state == RunState::RecoveryBlocked
             && entry.output_slot.artifact_root.is_some()
@@ -797,5 +798,28 @@ impl RunServices {
         .await;
         bus.finish_subscription(subscription.subscription_id)?;
         result
+    }
+}
+
+fn sign_in_failure(entry: &LiveRun, failure: RunFailure) -> RunFailure {
+    let reported = matches!(
+        failure,
+        RunFailure::RunnerExitCode { .. }
+            | RunFailure::RunnerFailed
+            | RunFailure::AgentCliExited { .. }
+            | RunFailure::InboxRelayExited { .. }
+            | RunFailure::InboxRelayUnavailable
+            | RunFailure::InboxDeliveryFailed
+            | RunFailure::OutputInvalid { .. }
+            | RunFailure::ModelUnavailable
+    );
+    match &entry.account_disk {
+        Some(disk) if reported && entry.output_slot.sign_in_ended.load(Ordering::Acquire) => {
+            if let Err(error) = disk.forget_sign_in() {
+                eprintln!("ended agent sign-in stays recorded: {error}");
+            }
+            RunFailure::SubscriptionRefreshFailed
+        }
+        _ => failure,
     }
 }

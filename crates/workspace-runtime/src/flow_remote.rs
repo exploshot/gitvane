@@ -106,18 +106,13 @@ impl FlowResult {
                             && execution.state == FlowExecutionState::Unavailable))
                     && !matches!(
                         execution.state,
-                        FlowExecutionState::Interrupted
-                            | FlowExecutionState::Rejected
-                            | FlowExecutionState::Stopped
+                        FlowExecutionState::Rejected | FlowExecutionState::Stopped
                     )
             }
             (Self::Execution(execution), FlowOperation::Reject { id, expected_revision }) => {
                 execution.id == *id
                     && execution.revision > *expected_revision
-                    && !matches!(
-                        execution.state,
-                        FlowExecutionState::Interrupted | FlowExecutionState::Stopped
-                    )
+                    && execution.state != FlowExecutionState::Stopped
             }
             (Self::Execution(execution), FlowOperation::Stop { id, expected_revision }) => {
                 execution.id == *id

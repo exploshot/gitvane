@@ -13,8 +13,6 @@ use crate::cli_driver::{
     CLAUDE_CONFIG_DIR_KEY, CLAUDE_ENV_KEY, CODEX_ENV_KEY, CODEX_HOME_KEY, GUEST_EGRESS_ACCOUNT_KEY,
     GUEST_KEY_PLACEHOLDER, RelayTarget, cli_driver_for,
 };
-use crate::microvm::session::{CLAUDE_GUEST_PROFILE, CODEX_GUEST_PROFILE};
-use crate::vendor_auth_probe::CLAUDE_CREDENTIAL_FILE;
 use crate::{
     AccountLeaseGuard, AccountPool, AgentLaunchRequest, GuestCommandSpec, PoolAdmission,
     PoolPackage,
@@ -123,61 +121,22 @@ impl ModelLaneAdapter for SubscriptionLane {
         if !self.supports(&profile.credential) || !profile.enabled {
             return Err(rejected(AgentToolingRejection::ModelUnavailable));
         }
-        if profile.tool == AccountToolKind::Antigravity {
-            return injected_subscription_launch(profile.tool, model, request, &profile.id);
+        let key = match profile.tool {
+            AccountToolKind::ClaudeCode => Some(CLAUDE_CONFIG_DIR_KEY),
+            AccountToolKind::Codex => Some(CODEX_HOME_KEY),
+            AccountToolKind::Antigravity => None,
+        };
+        let mut environment =
+            vec![(GUEST_EGRESS_ACCOUNT_KEY.to_owned(), profile.id.as_str().to_owned())];
+        if let Some(key) = key.filter(|_| matches!(request.relay(), RelayTarget::Host { .. })) {
+            let directory = checked_profile_directory(profile_root, profile)?;
+            let directory =
+                directory.to_str().ok_or_else(|| rejected(AgentToolingRejection::PathRejected))?;
+            environment.insert(0, (key.to_owned(), directory.to_owned()));
         }
-        let directory = checked_profile_directory(profile_root, profile)?;
-        if needs_sign_in_on_this_computer(profile, profile_root)
-            && !matches!(request.relay(), RelayTarget::Host { .. })
-            && cfg!(target_os = "macos")
-        {
-            return Err(Error::ModelSignInHostOnly);
-        }
-        let directory =
-            directory.to_str().ok_or_else(|| rejected(AgentToolingRejection::PathRejected))?;
-        subscription_launch(profile.tool, model, request, directory, &profile.id)
+        let request = request.with_environment(environment)?;
+        Ok(LaneLaunch::Subscription(cli_driver_for(profile.tool, model).guest_launch(&request)?))
     }
-}
-
-pub fn needs_sign_in_on_this_computer(profile: &AccountProfile, profile_root: &Path) -> bool {
-    profile.tool == AccountToolKind::ClaudeCode
-        && matches!(profile.credential, AccountCredentialReference::SubscriptionProfile)
-        && !profile_root.join(profile.directory_name()).join(CLAUDE_CREDENTIAL_FILE).is_file()
-}
-
-pub fn injected_subscription_launch(
-    tool: AccountToolKind,
-    model: &ModelField,
-    request: &AgentLaunchRequest,
-    account: &AccountId,
-) -> Result<LaneLaunch> {
-    let directory = match tool {
-        AccountToolKind::ClaudeCode => CLAUDE_GUEST_PROFILE,
-        AccountToolKind::Codex => CODEX_GUEST_PROFILE,
-        AccountToolKind::Antigravity => "",
-    };
-    subscription_launch(tool, model, request, directory, account)
-}
-
-fn subscription_launch(
-    tool: AccountToolKind,
-    model: &ModelField,
-    request: &AgentLaunchRequest,
-    directory: &str,
-    account: &AccountId,
-) -> Result<LaneLaunch> {
-    let key = match tool {
-        AccountToolKind::ClaudeCode => Some(CLAUDE_CONFIG_DIR_KEY),
-        AccountToolKind::Codex => Some(CODEX_HOME_KEY),
-        AccountToolKind::Antigravity => None,
-    };
-    let environment = key
-        .map(|key| (key.to_owned(), directory.to_owned()))
-        .into_iter()
-        .chain([(GUEST_EGRESS_ACCOUNT_KEY.to_owned(), account.as_str().to_owned())])
-        .collect();
-    let request = request.with_environment(environment)?;
-    Ok(LaneLaunch::Subscription(cli_driver_for(tool, model).guest_launch(&request)?))
 }
 
 pub fn checked_profile_directory(root: &Path, profile: &AccountProfile) -> Result<PathBuf> {

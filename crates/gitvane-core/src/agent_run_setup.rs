@@ -1,16 +1,13 @@
 use crate::agent_run_egress::ProviderSessionGateway;
 use crate::model_providers::model_provider_profile_root;
 pub use agents::ANTIGRAVITY_ACCOUNT_MODEL;
-use agents::microvm::session::{MicroVmRunner, SelectedCliProfile, SelectedCliProfileLoader};
+use agents::microvm::session::MicroVmRunner;
 use agents::{ContainedWorkerBackend, LeaseService};
-use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
 use shared_errors::{
-    AgentRunError, AgentToolingRejection, Error, MicroVmRefusal, MicroVmStage,
-    RESOURCE_DIRECTORY_ENV, ResourceDirectorySource, Result,
+    AgentRunError, Error, MicroVmRefusal, MicroVmStage, RESOURCE_DIRECTORY_ENV,
+    ResourceDirectorySource, Result,
 };
-use shared_types::account_registry::{
-    AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
-};
+use shared_types::account_registry::{AccountCredentialReference, AccountProfile, AccountRegistry};
 use shared_types::agent_runtime::{AgentRun, AgentRunRequest};
 use shared_types::review_target::ReviewTarget;
 use std::ffi::OsString;
@@ -50,10 +47,8 @@ const GUEST_OBJECT_DIRECTORY: &str = "guest-layers/sha256";
 const GUEST_IMAGE_DETECTION_ATTEMPTS: usize = 2;
 const EXECUTABLE_LOCATION_FAILED: &str = "locate executable for packaged resources";
 const ISOLATION_UNAVAILABLE: &str = "agent run isolation unavailable";
-const CODEX_CLI: &str = "codex";
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 const HEAD_REVISION: &str = "HEAD";
-const CLAUDE_CLI: &str = "claude";
 #[cfg(target_os = "macos")]
 const MACOS_EXECUTABLE_DIRECTORY: &str = "MacOS";
 #[cfg(target_os = "macos")]
@@ -194,68 +189,11 @@ pub struct RunServiceIntegrations {
     pub bus: Option<BusService>,
 }
 
-pub async fn selected_cli_profile_for_account(
-    registry: &AccountRegistry,
-    app_data_dir: &Path,
-    account_id: &AccountId,
-    transport: &Arc<dyn HttpTransport>,
-) -> Result<SelectedCliProfile> {
-    let profile = registry
-        .accounts()
-        .iter()
-        .find(|profile| &profile.id == account_id)
-        .filter(|profile| {
-            profile.enabled
-                && matches!(&profile.credential, AccountCredentialReference::SubscriptionProfile)
-        })
-        .ok_or(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })?;
-    let profile_root = model_provider_profile_root(app_data_dir);
-    let directory = profile_root.join(profile.directory_name());
-    let cli = match profile.tool {
-        AccountToolKind::Codex => CODEX_CLI,
-        AccountToolKind::ClaudeCode => CLAUDE_CLI,
-        AccountToolKind::Antigravity => {
-            return crate::antigravity::run_disks(app_data_dir, &directory).await.map(|disks| {
-                SelectedCliProfile::with_account_disk(AccountToolKind::Antigravity, disks)
-            });
-        }
-    };
-    let bytes = providers::subscription_auth::prepare_guest_subscription_credential(
-        profile.tool,
-        &profile_root,
-        &directory,
-        transport,
-    )
-    .await?;
-    SelectedCliProfile::new(cli.to_owned(), bytes)
-        .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
-}
-
-pub async fn selected_cli_profile_from_store(
-    store: &SqlStore,
-    app_data_dir: &Path,
-    account_id: &AccountId,
-    transport: &Arc<dyn HttpTransport>,
-) -> Result<SelectedCliProfile> {
-    let (registry, _) = store
-        .load_configured_account_registry_revision()
-        .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })?;
-    let antigravity = registry
-        .accounts()
-        .iter()
-        .any(|profile| &profile.id == account_id && profile.tool == AccountToolKind::Antigravity);
-    if antigravity && !crate::antigravity::terms_confirmed(store)? {
-        return Err(Error::AgentRun { reason: AgentRunError::AntigravityTermsUnconfirmed });
-    }
-    selected_cli_profile_for_account(&registry, app_data_dir, account_id, transport).await
-}
-
 fn runner_for_bundle(
     bundle: MicroVmBundle,
     store: Arc<SqlStore>,
     gateway: Arc<ProviderSessionGateway>,
     scheduler: GitScheduler,
-    profile_loader: Arc<SelectedCliProfileLoader>,
 ) -> Result<Arc<MicroVmRunner>> {
     let base_limits = bundle.limits();
     let settings_store = Arc::clone(&store);
@@ -269,7 +207,7 @@ fn runner_for_bundle(
     });
     let fetcher = Arc::new(crate::guest_layers::fetcher(Arc::clone(&store))?);
     let runner = bundle.replaceable_runner(store, gateway, scheduler, fetcher)?;
-    Ok(Arc::new(runner.with_selected_cli_profile(profile_loader).with_limits_loader(limits_loader)))
+    Ok(Arc::new(runner.with_limits_loader(limits_loader)))
 }
 
 struct MicroVmDetector {
@@ -278,7 +216,6 @@ struct MicroVmDetector {
     store: Arc<SqlStore>,
     gateway: Arc<ProviderSessionGateway>,
     scheduler: GitScheduler,
-    profile_loader: Arc<SelectedCliProfileLoader>,
     verified: Mutex<Option<(String, GuestImageFingerprint)>>,
 }
 
@@ -441,7 +378,6 @@ impl MicroVmDetector {
             Arc::clone(&self.store),
             Arc::clone(&self.gateway),
             self.scheduler.clone(),
-            Arc::clone(&self.profile_loader),
         ) {
             Ok(runner) => MicroVmDetection::Available(runner),
             Err(error) => return Some(MicroVmDetection::Refused(refusal_for(error))),
@@ -542,7 +478,7 @@ pub fn initialize_run_services(
         shared_types::durable::MAX_CONCURRENT_AGENTS as usize,
         launch,
     )?
-    .with_durable_account_lanes(profile_root.clone())
+    .with_durable_account_lanes(profile_root)
     .with_mcp_host(mcp_host)
     .with_history_root(app_data_dir.to_path_buf())
     .with_live_launch_config();
@@ -550,41 +486,10 @@ pub fn initialize_run_services(
         services = services.with_bus(bus);
     }
 
-    let injected_credentials = services.injected_credentials();
-    services =
-        services.with_host_key_lease_opener(crate::agent_run_host_key::host_key_lease_opener(
-            Arc::clone(&store),
-            profile_root.clone(),
-            injected_credentials.clone(),
-        ));
-    let gateway = Arc::new(
-        ProviderSessionGateway::configured(Arc::clone(&store))
-            .with_profile_root(profile_root)
-            .with_injected_credentials(injected_credentials.clone()),
+    services = services.with_host_key_lease_opener(
+        crate::agent_run_host_key::host_key_lease_opener(Arc::clone(&store)),
     );
-    let refresh_transport: Arc<dyn HttpTransport> =
-        Arc::new(ReqwestTransport::new(TransportConfig::default())?);
-    let selected_profile_store = Arc::clone(&store);
-    let selected_profile_data_dir = app_data_dir.to_path_buf();
-    let profile_loader: Arc<SelectedCliProfileLoader> = Arc::new(move |run_id, account_id| {
-        let store = Arc::clone(&selected_profile_store);
-        let data_dir = selected_profile_data_dir.clone();
-        let transport = Arc::clone(&refresh_transport);
-        let injected = injected_credentials.clone();
-        Box::pin(async move {
-            if let Some(profile) = injected.get(run_id)? {
-                return Ok(profile);
-            }
-            if store.agent_run_injected(run_id).await? {
-                return Err(Error::AgentRun {
-                    reason: AgentRunError::AccountCredentialUnavailable,
-                });
-            }
-            let account_id = account_id
-                .ok_or(Error::AgentRun { reason: AgentRunError::AccountCredentialUnavailable })?;
-            selected_cli_profile_from_store(&store, &data_dir, &account_id, &transport).await
-        })
-    });
+    let gateway = Arc::new(ProviderSessionGateway::configured(Arc::clone(&store)));
     let detector = match resource_dir {
         Ok(Some(directory)) => Ok(Arc::new(MicroVmDetector {
             resource_dir: directory,
@@ -592,7 +497,6 @@ pub fn initialize_run_services(
             store: Arc::clone(&store),
             gateway: Arc::clone(&gateway),
             scheduler: scheduler.clone(),
-            profile_loader: Arc::clone(&profile_loader),
             verified: Mutex::new(None),
         })),
         Ok(None) => Err(UNPACKAGED_REFUSAL),

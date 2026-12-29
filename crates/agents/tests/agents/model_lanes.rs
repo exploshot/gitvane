@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use agents::{
     AccountPool, AccountPreference, AgentLaunchRequest, ApiKeyLane, LaneDispatcher, LaneLaunch,
-    ModelAccount, ModelLaneAdapter, PoolAdmission, PoolPackage, SubscriptionLane,
-    SystemAccountPoolClock, claude_sign_in, claude_sign_out, needs_sign_in_on_this_computer,
+    ModelAccount, ModelLaneAdapter, PoolPackage, RelayTarget, SubscriptionLane,
+    SystemAccountPoolClock, claude_sign_in, claude_sign_out,
 };
 use shared_errors::{Error, ModelKeyRefusal, Result};
 use shared_types::account_registry::{
@@ -54,8 +54,12 @@ fn request() -> Result<AgentLaunchRequest> {
     AgentLaunchRequest::new(input, vec![ModelField::new(MODEL.to_owned())?], Vec::new())
 }
 
+fn host_relay() -> RelayTarget {
+    RelayTarget::Host { program: "/usr/bin/gitvane-relay".into(), environment: Vec::new() }
+}
+
 #[test]
-fn subscription_profiles_isolate_claude_and_codex_environments() {
+fn host_subscriptions_use_their_profile_and_guest_ones_carry_no_host_path() {
     let root = tempfile::tempdir().expect("profile root");
     let profiles = [
         (SUBSCRIPTION_ID, AccountToolKind::ClaudeCode, "CLAUDE_CONFIG_DIR"),
@@ -70,12 +74,17 @@ fn subscription_profiles_isolate_claude_and_codex_environments() {
         let path = root.path().join(profile.directory_name());
         std::fs::create_dir(&path).expect("profile directory");
         std::fs::write(path.join(".credentials.json"), "{}").expect("sign-in file");
-        let LaneLaunch::Subscription(command) = lane
-            .prepare(&profile, &model, &request().expect("request"), root.path())
-            .expect("launch")
+        let host = request().expect("request").with_relay(host_relay());
+        let LaneLaunch::Subscription(command) =
+            lane.prepare(&profile, &model, &host, root.path()).expect("launch")
         else {
             panic!("subscription launch");
         };
+        let guest = lane
+            .prepare(&profile, &model, &request().expect("request"), root.path())
+            .expect("guest launch");
+        let shown = path.to_string_lossy();
+        assert!(guest.command().environment.iter().all(|(_, value)| *value != shown));
         assert_eq!(command.environment.len(), 2);
         assert_eq!(command.environment[0].1, path.to_string_lossy());
         assert_eq!(command.environment[0].0, expected_key);
@@ -94,20 +103,13 @@ fn subscription_refuses_missing_and_symlinked_profile_directories() {
         AccountCredentialReference::SubscriptionProfile,
     );
     let model = ModelField::new(MODEL.to_owned()).expect("model");
-    assert!(
-        SubscriptionLane
-            .prepare(&profile, &model, &request().expect("request"), root.path())
-            .is_err()
-    );
+    let host = request().expect("request").with_relay(host_relay());
+    assert!(SubscriptionLane.prepare(&profile, &model, &host, root.path()).is_err());
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(root.path(), root.path().join(profile.directory_name()))
             .expect("symlink");
-        assert!(
-            SubscriptionLane
-                .prepare(&profile, &model, &request().expect("request"), root.path())
-                .is_err()
-        );
+        assert!(SubscriptionLane.prepare(&profile, &model, &host, root.path()).is_err());
     }
 }
 
@@ -204,47 +206,4 @@ fn a_linked_account_folder_is_never_asked_or_signed_out() {
     assert!(claude_sign_out(&program, root.path(), &linked).is_err());
     assert!(claude_sign_in(&program, root.path(), &linked).is_err());
     assert!(!started.exists());
-}
-
-#[test]
-fn an_account_with_a_file_wins_over_a_keychain_only_one() {
-    let root = tempfile::tempdir().expect("profile root");
-    let profiles = [SUBSCRIPTION_ID, CODEX_ID].map(|raw| {
-        profile(raw, AccountToolKind::ClaudeCode, AccountCredentialReference::SubscriptionProfile)
-    });
-    for profile in &profiles {
-        std::fs::create_dir(root.path().join(profile.directory_name())).expect("folder");
-    }
-    std::fs::write(root.path().join(profiles[1].directory_name()).join(".credentials.json"), "{}")
-        .expect("sign-in file");
-    let host_only: Vec<_> = profiles
-        .iter()
-        .filter(|profile| needs_sign_in_on_this_computer(profile, root.path()))
-        .map(|profile| profile.id.clone())
-        .collect();
-    assert_eq!(host_only, [profiles[0].id.clone()]);
-    let family = "claude";
-    let accounts = profiles
-        .iter()
-        .map(|profile| ModelAccount {
-            id: profile.id.clone(),
-            credential_id: profile.id.clone(),
-            tool: profile.tool,
-            enabled: true,
-            concurrency_cap: ACCOUNT_CAP,
-            model_families: vec![family.to_owned()],
-            preference: AccountPreference::Included,
-        })
-        .collect();
-    let registry =
-        AccountRegistry::new(profiles.to_vec(), Vec::new(), Vec::new()).expect("registry");
-    let pool =
-        AccountPool::new(&registry, accounts, Arc::new(SystemAccountPoolClock)).expect("pool");
-    let package = PoolPackage::new(AgentRunId::from_bytes([1; 16]), family.to_owned(), None, false)
-        .expect("package")
-        .without_host_only(host_only);
-    let PoolAdmission::Leased(lease) = pool.acquire(&package).expect("admission") else {
-        panic!("leased account");
-    };
-    assert_eq!(lease.account_id, profiles[1].id);
 }

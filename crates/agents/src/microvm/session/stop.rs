@@ -32,13 +32,6 @@ pub(super) async fn stop_inner_with_failure(
     if guest_mcp_revocation_failed {
         residue.push(residue_step(ResidueKind::Socket, id, GUEST_MCP_RESIDUE));
     }
-    let profile_cli = lock(&inner.profile_cli, id)?.clone();
-    if let Some(cli) = &profile_cli {
-        let sequence = inner.next_sequence()?;
-        if revoke_profile(&inner.services, id, inner.nonce, cli, sequence).await.is_err() {
-            residue.push(residue_step(ResidueKind::Socket, id, PROFILE_RESIDUE));
-        }
-    }
     if inner.services.gateway.revoke(id).is_err() {
         residue.push(residue_step(ResidueKind::Socket, id, GATEWAY_RESIDUE));
     }

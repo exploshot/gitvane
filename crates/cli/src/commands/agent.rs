@@ -9,7 +9,6 @@ use clap::Subcommand;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use gitvane_core::model_providers::{self, ModelProviderSnapshot};
 use gitvane_core::run_host;
-use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::{AgentRunError, Error, InvalidRequestSite};
@@ -38,7 +37,6 @@ use workspace_runtime::agent_environment::{
     EnvironmentTarget, environment_host_approval, environment_status, environment_target,
     prune_environment, rebuild_environment,
 };
-use workspace_runtime::agent_run_credential::InjectedCredential;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_ownership::{
     MAX_AGENT_RUN_RESULT_BYTES, ownership_field, ownership_page,
@@ -62,9 +60,6 @@ const AGENT_REMOTE_UNAVAILABLE: &str = "remote agent runtime";
 const ARTIFACT_NOT_UTF8: &str = "artifact content is not valid UTF-8 at byte offset";
 const ARTIFACT_CONTINUATION_INVALID: &str = "artifact continuation is invalid";
 const REPOSITORY_MISMATCH: &str = "agent run request targets a different repository";
-const INJECT_ACCOUNT_REQUIRED: &str = "credential injection requires an account pin in the request";
-const INJECT_ACCOUNT_LOCAL_ONLY: &str = "an Antigravity account runs only on this computer";
-const INJECT_REMOTE_ONLY: &str = "credential injection requires --remote";
 const REQUEST_INVALID: &str = "agent run request is invalid";
 const FAILURE_LABEL: &str = "\tfailure=";
 const WAITING_LABEL: &str = "\twaiting=";
@@ -382,11 +377,6 @@ pub enum RunCommand {
         request: String,
         #[arg(long, value_parser = crate::parse_text, help = "Model ID for this run; overrides the configured CLI default")]
         model: Option<String>,
-        #[arg(
-            long,
-            help = "Send this machine's subscription credential to the remote daemon for this run only"
-        )]
-        inject_credential: bool,
     },
     #[command(about = SHOW_ABOUT)]
     Show {
@@ -588,9 +578,6 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
     let Target::Local(local) = target else {
         return run_remote(command, target, target, json).await;
     };
-    if matches!(&command, RunCommand::Start { inject_credential: true, .. }) {
-        return Err(Error::Validation { reason: INJECT_REMOTE_ONLY.to_owned() }.into());
-    }
     Box::pin(run_local(command, target, local, json)).await
 }
 
@@ -774,27 +761,6 @@ pub(crate) fn parse_run_request(
     Ok(request)
 }
 
-async fn local_injected_credential(
-    request: &AgentRunRequest,
-) -> Result<InjectedCredential, Failure> {
-    let account_id = request
-        .input
-        .account_pin()
-        .ok_or_else(|| Error::Validation { reason: INJECT_ACCOUNT_REQUIRED.to_owned() })?;
-    let data_dir = crate::data_dir::app_data_dir()?;
-    let store = store::open_peer_sql_store(&data_dir)?;
-    let transport: Arc<dyn HttpTransport> =
-        Arc::new(ReqwestTransport::new(TransportConfig::default())?);
-    let profile = gitvane_core::agent_run_setup::selected_cli_profile_from_store(
-        &store, &data_dir, account_id, &transport,
-    )
-    .await?;
-    if profile.payload().is_empty() {
-        return Err(Error::Validation { reason: INJECT_ACCOUNT_LOCAL_ONLY.to_owned() }.into());
-    }
-    Ok(InjectedCredential::from_profile(&profile))
-}
-
 async fn run_remote(
     command: RunCommand,
     target: &Target,
@@ -802,17 +768,9 @@ async fn run_remote(
     json: bool,
 ) -> Result<Output, Failure> {
     let (name, operation) = match command {
-        RunCommand::Start { request, model, inject_credential } => {
+        RunCommand::Start { request, model } => {
             let request = Box::new(parse_run_request(&request, model)?);
-            let operation = if inject_credential {
-                AgentRunOperation::StartInjected {
-                    credential: local_injected_credential(&request).await?,
-                    request,
-                }
-            } else {
-                AgentRunOperation::Start(request)
-            };
-            (START_COMMAND, operation)
+            (START_COMMAND, AgentRunOperation::Start(request))
         }
         RunCommand::Show { run_id } => (
             SHOW_COMMAND,

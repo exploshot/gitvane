@@ -6,38 +6,28 @@ use agents::microvm::session::{
 use providers::egress::{
     AllowedHost, CredentialAttachment, EGRESS_FIRST_REPLY_TIMEOUT, EgressBody, EgressDecision,
     EgressExchange, EgressExchangeContext, EgressMethod, EgressPolicy, EgressRefusal,
-    EgressRequest, EgressResponse, EgressService, Gateway, GatewayCapability,
-    HostScopedCredentials, HttpTransport, NoCredentials, PinnedHttpsTransport, ProfileCredentials,
-    Resolver, SystemResolver,
+    EgressRequest, EgressService, Gateway, GatewayCapability, HostScopedCredentials, HttpTransport,
+    NoCredentials, PinnedHttpsTransport, ProfileCredentials, Resolver, SystemResolver,
 };
 use providers::model_keys::{OsModelKeychain, model_price};
 use providers::model_spend::RunSpendMeter;
-use providers::subscription_auth::{
-    GuestCodexRefresh, SubscriptionSource, begin_guest_codex_refresh, settle_guest_codex_refresh,
-    settle_guest_codex_refresh_stream,
-};
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::AgentNetworkPolicy;
 use shared_types::account_registry::{
-    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind, RunSpendingLimit,
+    AccountId, AccountProfile, AccountToolKind, RunSpendingLimit,
 };
 use shared_types::agent_runtime::{AgentRunId, AgentRunInput};
 use shared_types::microvm::{EgressDenyReason, EgressHost};
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::OnceCell;
-use workspace_runtime::agent_run_credential::InjectedCredentials;
 use workspace_runtime::flow_spending::flow_limit_for_run;
 
 const SESSION_NONCE_BYTES: usize = 32;
 const CLAUDE_HELPER_MODELS: [&str; 2] = ["claude-haiku-4-5", "claude-haiku-4-5-20251001"];
 const MODEL_VARIANT_START: char = '[';
 const INVALID_EVENT_HOST: &str = "<invalid>";
-const CODEX_REFRESH_URL: &str = "https://auth.openai.com/oauth/token";
-const REFRESH_REPLY_STATUS: u16 = 200;
-const REFRESH_SETTLE_TIMEOUT: Duration = Duration::from_secs(30);
 const EGRESS_GATEWAY_REPLY_GRACE: Duration = Duration::from_secs(1);
 
 struct SessionCapability {
@@ -48,7 +38,6 @@ struct SessionCapability {
     egress: Arc<SessionEgress>,
     credentials: Arc<dyn CredentialAttachment>,
     model_hosts: Vec<AllowedHost>,
-    refresh_profile: Option<(AccountId, PathBuf)>,
     run_id: Option<AgentRunId>,
     key_run: Option<Arc<KeyRun>>,
 }
@@ -61,29 +50,20 @@ struct KeyRun {
 struct ConfiguredEgress {
     egress: Arc<SessionEgress>,
     model_hosts: Vec<AllowedHost>,
-    refresh_profile: Option<(AccountId, PathBuf)>,
     key_run: Option<Arc<KeyRun>>,
-}
-
-enum EgressAccount<'a> {
-    Registered(Option<&'a AccountId>),
-    Injected(AccountToolKind, &'a AccountId, Vec<u8>),
 }
 
 struct SessionEgress {
     service: EgressService,
     credentials: Arc<dyn CredentialAttachment>,
     unapproved_hosts: Vec<String>,
-    refresh_enabled: bool,
 }
 
 pub struct ProviderSessionGateway {
     sessions: Mutex<HashMap<MicroVmSessionId, SessionCapability>>,
     default_egress: Arc<SessionEgress>,
     profile_store: Option<Arc<store::SqlStore>>,
-    profile_root: Option<PathBuf>,
-    injected_credentials: InjectedCredentials,
-    antigravity_sign_in: bool,
+    signing_in: Option<AccountToolKind>,
     direct_account: Option<AccountId>,
     resolver: Arc<dyn Resolver + Send + Sync>,
     transport: Arc<dyn HttpTransport>,
@@ -134,12 +114,9 @@ impl ProviderSessionGateway {
                 service: EgressService::new(policy),
                 credentials,
                 unapproved_hosts: Vec::new(),
-                refresh_enabled: false,
             }),
             profile_store: None,
-            profile_root: None,
-            injected_credentials: InjectedCredentials::default(),
-            antigravity_sign_in: false,
+            signing_in: None,
             direct_account: None,
             resolver,
             transport,
@@ -170,18 +147,8 @@ impl ProviderSessionGateway {
         Ok((account, policy, credentials))
     }
 
-    pub fn for_antigravity_sign_in(mut self) -> Self {
-        self.antigravity_sign_in = true;
-        self
-    }
-
-    pub fn with_profile_root(mut self, profile_root: PathBuf) -> Self {
-        self.profile_root = Some(profile_root);
-        self
-    }
-
-    pub fn with_injected_credentials(mut self, credentials: InjectedCredentials) -> Self {
-        self.injected_credentials = credentials;
+    pub fn for_vendor_sign_in(mut self, tool: AccountToolKind) -> Self {
+        self.signing_in = Some(tool);
         self
     }
 
@@ -254,14 +221,11 @@ impl SessionGateway for ProviderSessionGateway {
         if revision == 0 {
             return Err(denied());
         }
-        let ConfiguredEgress { egress, model_hosts, refresh_profile, key_run } = match &self
-            .profile_store
-        {
-            Some(store) => self.configured_egress(store, EgressAccount::Registered(account_id))?,
+        let ConfiguredEgress { egress, model_hosts, key_run } = match &self.profile_store {
+            Some(store) => self.configured_egress(store, account_id)?,
             None => ConfiguredEgress {
                 egress: Arc::clone(&self.default_egress),
                 model_hosts: Vec::new(),
-                refresh_profile: None,
                 key_run: None,
             },
         };
@@ -283,7 +247,6 @@ impl SessionGateway for ProviderSessionGateway {
                 egress,
                 credentials,
                 model_hosts,
-                refresh_profile,
                 run_id: None,
                 key_run,
             },
@@ -292,25 +255,8 @@ impl SessionGateway for ProviderSessionGateway {
     }
 
     fn bind_run(&self, session: &MicroVmSessionId, run_id: AgentRunId) -> Result<()> {
-        let injected = match (&self.profile_store, self.injected_credentials.egress(run_id)?) {
-            (Some(store), Some((tool, account))) => {
-                let profile = self.injected_credentials.get(run_id)?.ok_or_else(denied)?;
-                let payload = profile.subscription_payload().to_vec();
-                let injected = EgressAccount::Injected(tool, &account, payload);
-                Some(self.configured_egress(store, injected)?)
-            }
-            (None, Some(_)) => return Err(denied()),
-            (_, None) => None,
-        };
         let mut sessions = self.sessions.lock().map_err(|_| denied())?;
         let record = sessions.get_mut(session).ok_or_else(denied)?;
-        if let Some(injected) = injected {
-            record.credentials = Arc::clone(&injected.egress.credentials);
-            record.egress = injected.egress;
-            record.model_hosts = injected.model_hosts;
-            record.refresh_profile = injected.refresh_profile;
-            record.key_run = injected.key_run;
-        }
         record.run_id = Some(run_id);
         Ok(())
     }
@@ -403,9 +349,6 @@ impl SessionGateway for ProviderSessionGateway {
                     .cloned()
                     .collect()
             },
-            refresh_enabled: credentials_enabled
-                && !network_off
-                && record.refresh_profile.is_some(),
         });
         Ok(())
     }
@@ -419,7 +362,6 @@ impl SessionGateway for ProviderSessionGateway {
     ) -> GatewayFuture<'_> {
         Box::pin(async move {
             let host = event_host(&request.url)?;
-            let refresh = is_codex_refresh(&request.url);
             let deadline = tokio::time::Instant::now() + EGRESS_FIRST_REPLY_TIMEOUT;
             let result = tokio::time::timeout(
                 EGRESS_FIRST_REPLY_TIMEOUT + EGRESS_GATEWAY_REPLY_GRACE,
@@ -430,14 +372,10 @@ impl SessionGateway for ProviderSessionGateway {
                 Ok(Ok(outcome)) => Ok(outcome),
                 Ok(Err(error)) => Ok(gateway_error_outcome(host, error)),
                 Err(_) => {
-                    let error = if refresh {
-                        Error::SubscriptionRefreshInterrupted
-                    } else {
-                        Error::MicroVmFailed {
-                            stage: MicroVmStage::Egress,
-                            session_id: session,
-                            cause: None,
-                        }
+                    let error = Error::MicroVmFailed {
+                        stage: MicroVmStage::Egress,
+                        session_id: session,
+                        cause: None,
                     };
                     Ok(gateway_error_outcome(host, error))
                 }
@@ -447,13 +385,6 @@ impl SessionGateway for ProviderSessionGateway {
 }
 
 impl ProviderSessionGateway {
-    async fn run_injected(&self, run_id: AgentRunId) -> Result<bool> {
-        match &self.profile_store {
-            Some(store) => store.agent_run_injected(run_id).await,
-            None => self.injected_credentials.holds(run_id),
-        }
-    }
-
     async fn spend_meter(
         &self,
         account: &AccountProfile,
@@ -501,7 +432,7 @@ impl ProviderSessionGateway {
     fn configured_egress(
         &self,
         store: &store::SqlStore,
-        account: EgressAccount<'_>,
+        account_id: Option<&AccountId>,
     ) -> Result<ConfiguredEgress> {
         let network =
             workspace_runtime::operational_settings::app_settings(store)?.sandboxing.network_policy;
@@ -518,9 +449,7 @@ impl ProviderSessionGateway {
                     service: EgressService::new(policy),
                     credentials: Arc::new(credentials),
                     unapproved_hosts: Vec::new(),
-                    refresh_enabled: false,
                 }),
-                refresh_profile: None,
                 key_run: Some(Arc::new(KeyRun { account, meter: OnceCell::new() })),
             });
         }
@@ -528,67 +457,16 @@ impl ProviderSessionGateway {
         if !profiles.unavailable.is_empty() {
             return Err(denied());
         }
-        let (refresh_profile, key_run, (policy, credentials)) = match account {
-            EgressAccount::Registered(account_id) => {
-                let registry = store.load_configured_account_registry()?;
-                let selected = account_id
-                    .and_then(|id| registry.accounts().iter().find(|account| &account.id == id));
-                let key_run = selected.filter(|account| account.paid_by_key()).map(|account| {
-                    Arc::new(KeyRun { account: account.clone(), meter: OnceCell::new() })
-                });
-                let refresh_profile = selected
-                    .filter(|account| {
-                        account.enabled
-                            && account.tool == AccountToolKind::Codex
-                            && matches!(
-                                &account.credential,
-                                AccountCredentialReference::SubscriptionProfile
-                            )
-                    })
-                    .and_then(|account| {
-                        self.profile_root
-                            .as_ref()
-                            .map(|root| (account.id.clone(), root.join(account.directory_name())))
-                    });
-                let (mut policy, mut credentials) = ProfileCredentials::from_configuration(
-                    &profiles.profiles,
-                    &registry,
-                    account_id,
-                )?;
-                if let Some(account) = selected
-                    && let AccountCredentialReference::SubscriptionProfile = &account.credential
-                    && let Some(root) = &self.profile_root
-                {
-                    let directory = root.join(account.directory_name());
-                    credentials.hold_subscription(
-                        &account.id,
-                        SubscriptionSource::Profile {
-                            tool: account.tool,
-                            profile_root: root.clone(),
-                            directory,
-                        },
-                    );
-                }
-                if let Some(account) = account_id.filter(|_| self.antigravity_sign_in) {
-                    credentials.allow_vendor_sign_in(
-                        &mut policy,
-                        AccountToolKind::Antigravity,
-                        account,
-                    )?;
-                }
-                (refresh_profile, key_run, (policy, credentials))
-            }
-            EgressAccount::Injected(tool, account_id, bytes) => {
-                let (policy, mut credentials) = ProfileCredentials::from_injected_subscription(
-                    &profiles.profiles,
-                    tool,
-                    account_id,
-                )?;
-                credentials
-                    .hold_subscription(account_id, SubscriptionSource::Payload { tool, bytes });
-                (None, None, (policy, credentials))
-            }
-        };
+        let registry = store.load_configured_account_registry()?;
+        let key_run = account_id
+            .and_then(|id| registry.accounts().iter().find(|account| &account.id == id))
+            .filter(|account| account.paid_by_key())
+            .map(|account| Arc::new(KeyRun { account: account.clone(), meter: OnceCell::new() }));
+        let (mut policy, mut credentials) =
+            ProfileCredentials::from_configuration(&profiles.profiles, &registry, account_id)?;
+        if let Some((account, tool)) = account_id.zip(self.signing_in) {
+            credentials.allow_vendor_sign_in(&mut policy, tool, account)?;
+        }
         let policy = match network {
             AgentNetworkPolicy::Off => EgressPolicy::new(Vec::new()),
             AgentNetworkPolicy::Allowlist => policy,
@@ -603,11 +481,8 @@ impl ProviderSessionGateway {
                 service: EgressService::new(policy),
                 credentials: Arc::new(credentials),
                 unapproved_hosts: Vec::new(),
-                refresh_enabled: refresh_profile.is_some()
-                    && network == AgentNetworkPolicy::Allowlist,
             }),
             model_hosts,
-            refresh_profile,
             key_run,
         })
     }
@@ -648,15 +523,10 @@ impl ProviderSessionGateway {
             GatewayEgressMethod::Post => EgressMethod::Post,
             GatewayEgressMethod::Connect => EgressMethod::Connect,
         };
-        let (mut egress, refresh_profile, run_id, key_run) = {
+        let (mut egress, run_id, key_run) = {
             let sessions = self.sessions.lock().map_err(|_| denied())?;
             let record = sessions.get(&session).ok_or_else(denied)?;
-            (
-                Arc::clone(&record.egress),
-                record.refresh_profile.clone(),
-                record.run_id,
-                record.key_run.clone(),
-            )
+            (Arc::clone(&record.egress), record.run_id, record.key_run.clone())
         };
         if self.direct_account.is_some() {
             let (account, policy, credentials) = self.host_key_configuration()?;
@@ -673,7 +543,6 @@ impl ProviderSessionGateway {
                 service: EgressService::new(policy),
                 credentials: Arc::new(credentials),
                 unapproved_hosts: Vec::new(),
-                refresh_enabled: false,
             });
         }
         let host = event_host(&request.url)?;
@@ -690,34 +559,6 @@ impl ProviderSessionGateway {
                 response: Err(denied()),
             });
         }
-        let pending_refresh = if is_codex_refresh(&request.url) {
-            if let Some(run_id) = run_id
-                && self.run_injected(run_id).await?
-            {
-                return Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed });
-            }
-            if !egress.refresh_enabled {
-                return Err(denied());
-            }
-            let (account_id, directory) = refresh_profile.ok_or_else(denied)?;
-            if method != EgressMethod::Post || request.account_id != account_id.as_str() {
-                return Err(denied());
-            }
-            let root = self.profile_root.as_ref().ok_or_else(denied)?;
-            let pending = begin_guest_codex_refresh(root, &directory, &request.body).await?;
-            if let Some(body) = pending.refreshed_elsewhere() {
-                return Ok(GatewayEgressOutcome {
-                    decisions: Vec::new(),
-                    response: Ok(GatewayEgressResponse {
-                        status: REFRESH_REPLY_STATUS,
-                        body: GatewayEgressBody::Complete(body.to_vec()),
-                    }),
-                });
-            }
-            Some(pending)
-        } else {
-            None
-        };
         let spend = match key_run.zip(run_id) {
             Some((key_run, run_id)) if method == EgressMethod::Post => {
                 let open = || self.spend_meter(&key_run.account, run_id, &session);
@@ -731,48 +572,31 @@ impl ProviderSessionGateway {
             account_id: request.account_id,
             headers: request.headers,
         };
-        let EgressExchange { decisions, response } = match pending_refresh {
-            Some(pending) => tokio::spawn(exchange_codex_refresh(
-                egress,
-                Arc::clone(&self.resolver),
-                Arc::clone(&self.transport),
-                session,
+        let EgressExchange { decisions, response } = egress
+            .service
+            .execute_until(
+                EgressExchangeContext {
+                    session: session.clone(),
+                    first_reply_deadline: deadline,
+                    spend,
+                },
                 guest_request,
-                pending,
-            ))
-            .await
-            .map_err(|_| Error::SubscriptionRefreshInterrupted)??,
-            None => {
-                let EgressExchange { decisions, response } = egress
-                    .service
-                    .execute_until(
-                        EgressExchangeContext {
-                            session: session.clone(),
-                            first_reply_deadline: deadline,
-                            spend,
-                        },
-                        guest_request,
-                        &request.body,
-                        self.resolver.as_ref(),
-                        self.transport.as_ref(),
-                        egress.credentials.as_ref(),
-                    )
-                    .await?;
-                let connect_failed = response.is_err()
-                    && decisions
-                        .iter()
-                        .any(|event| event.decision == EgressDecision::ConnectFailed);
-                let response = if connect_failed {
-                    Err(Error::MicroVmFailed {
-                        stage: MicroVmStage::Egress,
-                        session_id: session,
-                        cause: None,
-                    })
-                } else {
-                    response
-                };
-                EgressExchange { decisions, response }
-            }
+                &request.body,
+                self.resolver.as_ref(),
+                self.transport.as_ref(),
+                egress.credentials.as_ref(),
+            )
+            .await?;
+        let connect_failed = response.is_err()
+            && decisions.iter().any(|event| event.decision == EgressDecision::ConnectFailed);
+        let response = if connect_failed {
+            Err(Error::MicroVmFailed {
+                stage: MicroVmStage::Egress,
+                session_id: session,
+                cause: None,
+            })
+        } else {
+            response
         };
         let mut decisions =
             decisions.into_iter().map(gateway_decision).collect::<Result<Vec<_>>>()?;
@@ -800,52 +624,6 @@ impl ProviderSessionGateway {
             }),
         })
     }
-}
-
-async fn exchange_codex_refresh(
-    egress: Arc<SessionEgress>,
-    resolver: Arc<dyn Resolver + Send + Sync>,
-    transport: Arc<dyn HttpTransport>,
-    session: MicroVmSessionId,
-    request: EgressRequest,
-    pending: GuestCodexRefresh,
-) -> Result<EgressExchange> {
-    let deadline = tokio::time::Instant::now() + REFRESH_SETTLE_TIMEOUT;
-    let outbound_body = pending.outbound_body().to_vec();
-    let EgressExchange { decisions, response } = egress
-        .service
-        .execute_until(
-            EgressExchangeContext { session, first_reply_deadline: deadline, spend: None },
-            request,
-            &outbound_body,
-            resolver.as_ref(),
-            transport.as_ref(),
-            egress.credentials.as_ref(),
-        )
-        .await
-        .map_err(|_| Error::SubscriptionRefreshInterrupted)?;
-    let response = match response {
-        Ok(EgressResponse { status, body }) => {
-            let settled = match body {
-                EgressBody::Complete(body) => settle_guest_codex_refresh(pending, status, &body),
-                EgressBody::Streaming(receiver) | EgressBody::Chunked(receiver) => {
-                    tokio::time::timeout_at(
-                        deadline,
-                        settle_guest_codex_refresh_stream(pending, status, receiver),
-                    )
-                    .await
-                    .map_err(|_| Error::SubscriptionRefreshInterrupted)
-                    .and_then(|settled| settled)
-                }
-                EgressBody::WebSocket { .. } | EgressBody::Tunnel { .. } => {
-                    Err(Error::SubscriptionRefreshInterrupted)
-                }
-            };
-            settled.map(|body| EgressResponse { status, body: EgressBody::Complete(body) })
-        }
-        Err(_) => Err(Error::SubscriptionRefreshInterrupted),
-    };
-    Ok(EgressExchange { decisions, response })
 }
 
 fn gateway_error_outcome(host: EgressHost, error: Error) -> GatewayEgressOutcome {
@@ -886,10 +664,6 @@ fn host_pattern_matches(pattern: &str, host: &str) -> bool {
     } else {
         pattern == host
     }
-}
-
-fn is_codex_refresh(url: &str) -> bool {
-    url::Url::parse(url).is_ok_and(|url| url.as_str() == CODEX_REFRESH_URL)
 }
 
 fn event_host(raw: &str) -> Result<EgressHost> {

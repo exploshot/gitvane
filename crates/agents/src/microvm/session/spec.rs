@@ -12,7 +12,6 @@ pub struct SessionSpec {
     pub(super) egress_revision: u64,
     pub(super) egress_account_id: Option<shared_types::account_registry::AccountId>,
     pub(super) network_policy: Option<(Vec<String>, Vec<String>)>,
-    pub(super) selected_cli_profile: Option<SelectedCliProfile>,
     pub(super) restored_environment:
         Option<(Arc<AgentEnvironmentCache>, SelectedAgentEnvironmentSnapshot)>,
     pub(super) restored_source: Option<std::fs::File>,
@@ -61,16 +60,10 @@ impl SessionSpec {
             egress_revision,
             egress_account_id: None,
             network_policy: None,
-            selected_cli_profile: None,
             restored_environment: None,
             restored_source: None,
             launch_fence: None,
         })
-    }
-
-    pub fn with_selected_cli_profile(mut self, profile: SelectedCliProfile) -> Self {
-        self.selected_cli_profile = Some(profile);
-        self
     }
 
     pub fn with_launch_fence(mut self, fence: Arc<dyn crate::RunStartFence>) -> Self {
@@ -182,7 +175,6 @@ pub trait SessionRecords: Send + Sync {
         expected_identity: String,
         stopped_identity: String,
     ) -> SessionFuture<()>;
-    fn profile_revoked(&self, id: MicroVmSessionId) -> SessionFuture<()>;
     fn residue(&self, id: MicroVmSessionId, items: Vec<TeardownResidue>) -> SessionFuture<()>;
     fn record(&self, id: MicroVmSessionId) -> SessionFuture<Option<MicroVmRecord>>;
     fn unsettled(&self) -> SessionFuture<Vec<MicroVmRecord>>;
@@ -229,11 +221,6 @@ impl SessionRecords for SqlSessionRecords {
         Box::pin(async move {
             store.record_microvm_process_exited(id, expected_identity, stopped_identity).await
         })
-    }
-
-    fn profile_revoked(&self, id: MicroVmSessionId) -> SessionFuture<()> {
-        let store = Arc::clone(&self.store);
-        Box::pin(async move { store.record_microvm_profile_revoked(id).await })
     }
 
     fn residue(&self, id: MicroVmSessionId, items: Vec<TeardownResidue>) -> SessionFuture<()> {

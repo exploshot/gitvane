@@ -378,24 +378,9 @@ class GuestProfileControlTests(unittest.TestCase):
         self.assertEqual(built.returncode, 0, built.stderr)
         return program
 
-    def test_host_and_guest_share_the_profile_frame_contract(self):
+    def test_host_and_guest_share_the_control_frame_contract(self):
         header = HEADER.read_text()
         host = ''.join(path.read_text() for path in sorted(SESSION_DIR.glob('*.rs')))
-        names = {
-            'PROFILE_INSTALL': 'CONTROL_PROFILE_INSTALL',
-            'PROFILE_INSTALLED': 'CONTROL_PROFILE_INSTALLED',
-            'PROFILE_REVOKE': 'CONTROL_PROFILE_REVOKE',
-            'PROFILE_REVOKED': 'CONTROL_PROFILE_REVOKED',
-        }
-        guest_definitions = re.findall(
-            r'^#define PROFILE_(?:INSTALL|INSTALLED|REVOKE|REVOKED) ', header, re.M)
-        self.assertEqual(len(guest_definitions), len(names))
-        for guest_name, host_name in names.items():
-            guest = re.search(rf'#define {guest_name} "([^"]+)"', header)
-            host_value = re.search(rf'const {host_name}: &\[u8\] = b"([^"]+)";', host)
-            self.assertIsNotNone(guest)
-            self.assertIsNotNone(host_value)
-            self.assertEqual(guest.group(1), host_value.group(1))
         for guest_name, host_name in (('PROFILE_STDIN_CLOSED', 'CONTROL_STDIN_CLOSED'),
                                       ('PROFILE_EXIT', 'CONTROL_EXIT')):
             guest = re.search(rf'#define {guest_name} "([^"]+)"', header)

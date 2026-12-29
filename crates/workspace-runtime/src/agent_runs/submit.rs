@@ -7,7 +7,7 @@ use super::*;
 impl RunServices {
     pub async fn submit(&self, request: AgentRunRequest) -> Result<AgentRun> {
         let dispatch = Arc::clone(&self.dispatch_lock).lock_owned().await;
-        let run = Box::pin(self.admit_submission(request, false)).await?;
+        let run = Box::pin(self.admit_submission(request)).await?;
         if run.state != RunState::Queued {
             return Ok(run);
         }
@@ -18,54 +18,13 @@ impl RunServices {
     }
 
     pub async fn submit_external_admitted(&self, request: AgentRunRequest) -> Result<AgentRun> {
-        self.submit_external_admitted_with_credential(request, None).await
-    }
-
-    pub async fn submit_external_admitted_with_credential(
-        &self,
-        request: AgentRunRequest,
-        credential: Option<SelectedCliProfile>,
-    ) -> Result<AgentRun> {
         if request.kind == RunKind::Conflict {
             return Err(Error::ConflictAgentRefused {
                 reason: ConflictAgentRefusal::InvalidBundle,
             });
         }
-        let run_id = request.run_id;
-        let inserted = match credential {
-            Some(credential) => {
-                match self.store.get_agent_run(run_id).await {
-                    Ok(_) => {
-                        return Err(Error::invalid_agent_run(
-                            InvalidRequestSite::RunRequestMismatch,
-                        ));
-                    }
-                    Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => {}
-                    Err(error) => return Err(error),
-                }
-                let run_tool = tool_for_cli(self.cli_for_run(request.kind, Some(&request.input))?);
-                let tool = tool_for_cli_id(credential.cli())
-                    .filter(|tool| *tool == run_tool)
-                    .ok_or_else(|| run_error(AgentRunError::AccountCredentialUnavailable))?;
-                let account = request
-                    .input
-                    .account_pin()
-                    .cloned()
-                    .ok_or_else(|| run_error(AgentRunError::AccountCredentialUnavailable))?;
-                if !self.injected_credentials.insert_if_absent(run_id, credential, tool, account)? {
-                    return Err(Error::invalid_agent_run(InvalidRequestSite::RunRequestMismatch));
-                }
-                true
-            }
-            None => false,
-        };
-        let admitted = Box::pin(self.admit_submission(request, inserted)).await;
-        let queued = matches!(&admitted, Ok(run) if run.state == RunState::Queued);
-        if inserted && !queued {
-            self.injected_credentials.forget(run_id)?;
-        }
-        let run = admitted?;
-        if !queued {
+        let run = Box::pin(self.admit_submission(request)).await?;
+        if run.state != RunState::Queued {
             return Ok(run);
         }
         self.spawn_submitted_dispatch(run.run_id, None);
@@ -123,6 +82,7 @@ impl RunServices {
                         | AgentRunError::RevisionConflict { .. }
                         | AgentRunError::ChoiceRequired { .. }
                         | AgentRunError::ForkConfirmationRequired { .. }
+                        | AgentRunError::VmSignInsInUse { .. }
                 } | Error::RepositoryLeaseBusy { .. }
                     | Error::RepositoryScopeBusy
                     | Error::StoreHeldByOtherVersion { .. }
@@ -151,11 +111,7 @@ impl RunServices {
         Ok(())
     }
 
-    pub(super) async fn admit_submission(
-        &self,
-        request: AgentRunRequest,
-        injected: bool,
-    ) -> Result<AgentRun> {
+    pub(super) async fn admit_submission(&self, request: AgentRunRequest) -> Result<AgentRun> {
         if request.kind == RunKind::Author {
             let _ = parse_author_task(&request.task_ref)?;
         }
@@ -233,11 +189,11 @@ impl RunServices {
         let cli = self.cli_for_run(request.kind, Some(&request.input))?;
         self.resolve_run_launch(request.required_isolation, cli)?;
         request.input = self.chosen_antigravity_account(request.input)?;
-        if self.require_account_pool && !injected && self.current_account_pool()?.is_none() {
+        if self.require_account_pool && self.current_account_pool()?.is_none() {
             return Err(run_error(AgentRunError::PoolNoAccounts));
         }
         self.start_queue_worker();
-        let run = self.admit_queued(request, injected).await?;
+        let run = self.admit_queued(request).await?;
         if let Some(ids) = &self.command_run_ids {
             ids.lock().map_err(|_| persistence())?.insert(run.run_id);
         }
@@ -254,11 +210,7 @@ impl RunServices {
         Box::pin(self.submit(request)).await
     }
 
-    pub(super) async fn admit_queued(
-        &self,
-        request: AgentRunRequest,
-        injected: bool,
-    ) -> Result<AgentRun> {
+    pub(super) async fn admit_queued(&self, request: AgentRunRequest) -> Result<AgentRun> {
         if !self.reconciled.load(Ordering::Acquire) {
             return Err(persistence());
         }
@@ -307,11 +259,6 @@ impl RunServices {
                     if let Some(existing) =
                         existing_run(&runtime, store.as_ref(), &request, &repository_id)?
                     {
-                        if injected {
-                            return Err(Error::invalid_agent_run(
-                                InvalidRequestSite::RunRequestMismatch,
-                            ));
-                        }
                         job.checkpoint()?;
                         scope.admit(&path)?;
                         return Ok(existing);
@@ -353,19 +300,11 @@ impl RunServices {
                         ended_at_ms: None,
                     };
                     record.run.validate()?;
-                    let inserted = if injected {
-                        runtime.block_on(store.insert_injected_agent_run(record.clone()))
-                    } else {
-                        runtime.block_on(store.insert_agent_run(record.clone()))
-                    };
-                    match inserted {
+                    match runtime.block_on(store.insert_agent_run(record.clone())) {
                         Ok(()) => Ok(record.run),
                         Err(error) => {
                             match existing_run(&runtime, store.as_ref(), &request, &repository_id)?
                             {
-                                Some(_) if injected => Err(Error::invalid_agent_run(
-                                    InvalidRequestSite::RunRequestMismatch,
-                                )),
                                 Some(existing) => Ok(existing),
                                 None => Err(error),
                             }
@@ -518,7 +457,7 @@ impl RunServices {
                 if run.required_isolation == IsolationClass::Host {
                     self.place_host_session(run.run_id, account_lease.as_ref(), &session).await?;
                 }
-                let tool = self.subscription_tool(run.run_id, account_lease.as_ref())?;
+                let tool = Self::subscription_tool(account_lease.as_ref())?;
                 let driver = agents::cli_driver_for(tool, &model);
                 driver.resume_session(&session, &AgentResumeRequest::new(request)).await.map_err(
                     |error| match error {
@@ -582,7 +521,12 @@ impl RunServices {
             Error::AgentRun {
                 reason: AgentRunError::PoolNoAccounts | AgentRunError::PoolBindingCapExceeded { .. },
             } => RunFailure::Admission,
-            Error::ModelSignInHostOnly => RunFailure::Validation { reason: error.to_string() },
+            Error::AgentRun { reason: AgentRunError::VmSignInRequired { .. } } => {
+                RunFailure::SubscriptionRefreshFailed
+            }
+            Error::AgentRun { reason: AgentRunError::AntigravityTermsUnconfirmed } => {
+                RunFailure::Validation { reason: error.to_string() }
+            }
             _ => return self.settle_guest_input_error(run_id, error).await,
         };
         self.fail_queued(run_id, failure).await?;

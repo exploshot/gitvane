@@ -73,6 +73,9 @@ const CODEX_SANDBOX_FLAG: &str = "--sandbox";
 const CODEX_READ_ONLY: &str = "read-only";
 const CODEX_KEY_PROVIDER: &str = "gitvane_key";
 const CODEX_WRITABLE_ROOTS_KEY: &str = "sandbox_workspace_write.writable_roots";
+pub(crate) const CODEX_FILES_KEY: &str = "GITVANE_CODEX_FILES";
+pub(crate) const CODEX_FILES_READ: &str = "read";
+pub(crate) const CODEX_FILES_WRITE: &str = "write";
 pub(crate) const CODEX_STDIN_ARGUMENT: &str = "-";
 const GUEST_MCP_RELAY: &str = "/bin/gitvane-mcp-relay";
 const CLAUDE_SOURCE: &str = "claude_code";
@@ -81,6 +84,9 @@ const CLAUDE_BUILTIN_SERVER: &str = "claude";
 const CODEX_BUILTIN_SERVER: &str = "codex";
 const REFUSED_KEY_STATUSES: [u64; 2] = [401, 403];
 const TRAILING_REFUSAL_RECORDS: usize = 3;
+const SIGN_IN_REFUSED_STATUS: u64 = 401;
+const CODEX_SIGN_IN_ENDED_TEXTS: [&str; 3] =
+    ["access token could not be refreshed", "sign in again", "status 401 Unauthorized"];
 const NO_CREDIT_STATUS: u64 = 402;
 const RATE_LIMIT_STATUS: u64 = 429;
 const USD_MICROS: f64 = 1_000_000.0;
@@ -369,6 +375,34 @@ pub fn account_refusal_from_cli_output(bytes: &[u8]) -> Option<ModelKeyRefusal> 
         .filter(|line| !line.is_empty())
         .take(TRAILING_REFUSAL_RECORDS)
         .find_map(account_refusal_from_cli_record)
+}
+
+pub fn sign_in_ended_in_cli_output(bytes: &[u8]) -> bool {
+    bytes
+        .rsplit(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .take(TRAILING_REFUSAL_RECORDS)
+        .any(sign_in_ended_in_cli_record)
+}
+
+fn sign_in_ended_in_cli_record(bytes: &[u8]) -> bool {
+    let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
+        return false;
+    };
+    let text = |field: &str| value.get(field).and_then(Value::as_str);
+    let message = match text("type") {
+        Some("assistant") => return text("error") == Some("authentication_failed"),
+        Some("result") => {
+            return value.get("api_error_status").and_then(Value::as_u64)
+                == Some(SIGN_IN_REFUSED_STATUS);
+        }
+        Some("turn.failed") => value.pointer("/error/message").and_then(Value::as_str),
+        Some("error") => text("message"),
+        _ => None,
+    };
+    message.is_some_and(|message| {
+        CODEX_SIGN_IN_ENDED_TEXTS.iter().any(|ended| message.contains(ended))
+    })
 }
 
 fn account_refusal_from_cli_record(bytes: &[u8]) -> Option<ModelKeyRefusal> {
@@ -1161,6 +1195,10 @@ impl GuestCommandSpec {
             .collect()
     }
 
+    fn codex_files(&mut self) -> Option<&mut String> {
+        self.environment.iter_mut().find(|(key, _)| key == CODEX_FILES_KEY).map(|(_, files)| files)
+    }
+
     pub fn allowing_file_edits(mut self, isolation: IsolationClass) -> Result<Self> {
         if isolation != IsolationClass::MicroVm {
             return Err(rejected(AgentToolingRejection::Denied));
@@ -1170,7 +1208,11 @@ impl GuestCommandSpec {
             ANTIGRAVITY_PROGRAM => self
                 .environment
                 .push((ANTIGRAVITY_FILES_KEY.to_owned(), ANTIGRAVITY_FILES_WRITE.to_owned())),
-            CODEX_PROGRAM => {}
+            CODEX_PROGRAM => {
+                if let Some(files) = self.codex_files() {
+                    CODEX_FILES_WRITE.clone_into(files);
+                }
+            }
             _ => return Err(rejected(AgentToolingRejection::Denied)),
         }
         Ok(self)
@@ -1196,6 +1238,10 @@ impl GuestCommandSpec {
             (CLAUDE_PROGRAM, _) if without_tools => return Ok(self),
             (CODEX_PROGRAM, IsolationClass::MicroVm) => {}
             _ => return Err(rejected(AgentToolingRejection::Denied)),
+        }
+        if let Some(files) = self.codex_files() {
+            CODEX_FILES_READ.clone_into(files);
+            return Ok(self);
         }
         let sandbox = self
             .arguments
@@ -1532,6 +1578,9 @@ impl AgentCliDriver for CodexDriver {
         }
         arguments.push(CODEX_STDIN_ARGUMENT.to_owned());
         let mut environment = request.environment.clone();
+        if signed_in_inside {
+            environment.push((CODEX_FILES_KEY.to_owned(), CODEX_FILES_READ.to_owned()));
+        }
         if let Some(reference) = staged_bundle {
             environment.push((STAGED_CONFLICT_BUNDLE_PATH_ENV.to_owned(), reference.path));
         }

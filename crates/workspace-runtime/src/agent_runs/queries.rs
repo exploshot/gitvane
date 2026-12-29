@@ -54,9 +54,6 @@ impl RunServices {
         {
             return Err(invalid_transition(record.run.state, RunState::Queued));
         }
-        if self.store.agent_run_injected(run_id).await? {
-            return Err(run_error(AgentRunError::AccountCredentialUnavailable));
-        }
         if self.store.get_flow_execution_for_run(run_id.to_hex()).await?.is_some() {
             return Err(Error::invalid_agent_run(InvalidRequestSite::FlowOwnedRerun));
         }

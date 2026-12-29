@@ -54,6 +54,12 @@ impl RunServices {
             .and_then(agents::PreparedLaneLaunch::model_host)
             .map(str::to_owned);
 
+        let account_disk = lane_launch
+            .as_ref()
+            .and_then(|launch| launch.account_disks.as_ref())
+            .and_then(|disks| Arc::clone(&disks.lease).downcast::<AccountDisk>().ok());
+        let signed_in_inside = account_disk.is_some();
+
         let record = self.store.get_agent_run(run_id).await?;
         let account_package = self.account_package(&record)?;
         let capacity = self.dispatch_capacity(&record)?;
@@ -128,7 +134,7 @@ impl RunServices {
                     notify: Notify::new(),
                 });
                 let cli_session_context = subscription_cli.then(|| {
-                    let tool = self.subscription_tool(run_id, account_lease.as_ref())?;
+                    let tool = Self::subscription_tool(account_lease.as_ref())?;
                     let model = prepared
                         .input
                         .as_ref()
@@ -387,6 +393,7 @@ impl RunServices {
                     stderr_tail,
                     limit_signals: AsyncMutex::new(None),
                     account_refusal: AsyncMutex::new(None),
+                    sign_in_ended: AtomicBool::new(false),
                     notify: Notify::new(),
                     consumed: AtomicBool::new(false),
                     finished: AtomicBool::new(false),
@@ -458,6 +465,13 @@ impl RunServices {
                                     agents::account_refusal_from_cli_output(bytes)
                             {
                                 *slot.account_refusal.lock().await = Some(refusal);
+                            }
+                            if signed_in_inside
+                                && raw_cli_output
+                                    .as_deref()
+                                    .is_some_and(agents::sign_in_ended_in_cli_output)
+                            {
+                                slot.sign_in_ended.store(true, Ordering::Release);
                             }
                             *slot.limit_signals.lock().await = Some((observed, terminal));
                             if let Ok(output) = &output
@@ -568,6 +582,7 @@ impl RunServices {
                         account_lease,
                         account_package,
                         subscription_cli,
+                        account_disk,
                     },
                 );
                 let live = Arc::clone(&self.live);

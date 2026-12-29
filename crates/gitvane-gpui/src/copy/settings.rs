@@ -160,6 +160,7 @@ pub const fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::ClaudeCodeModel => setting("Claude Code model", "Models", ""),
         SettingId::AntigravityModel => setting("Antigravity model", "Models", "google gemini"),
         SettingId::MaxConcurrentAgents => setting("Concurrent agents", "Limits", "parallel workers"),
+        SettingId::ContinueWithOtherAccountAtLimit => setting("At a limit, continue with another of my accounts", "Limits", "subscription usage switch"),
         SettingId::NetworkPolicy => setting("Network policy", "Isolation", ""),
         SettingId::MicrovmScratchRoot => setting("Working folder for virtual machines", "Isolation", "disk path folder directory scratch root"),
         SettingId::CpuCount => setting("vCPUs", "Resource limits", "cores processors"),

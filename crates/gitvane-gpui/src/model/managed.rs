@@ -4,7 +4,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use chrono::NaiveDate;
 use gitvane_core::antigravity::{
-    ANTIGRAVITY_ACCESS_URL, ANTIGRAVITY_TERMS_URL, AntigravityAvailability, SignInStep,
+    ANTIGRAVITY_ACCESS_URL, ANTIGRAVITY_TERMS_URL, AntigravityAvailability,
 };
 use gitvane_core::companion::PairingStage;
 use gitvane_core::model_providers::{
@@ -12,6 +12,7 @@ use gitvane_core::model_providers::{
     ModelProviderSnapshot,
 };
 use gitvane_core::provider_accounts::{SavedAccountUnavailable, SavedAccounts};
+use gitvane_core::vm_sign_in::SignInStep;
 use shared_errors::{Error, Result};
 use shared_types::account_registry::{
     AccountToolKind, LoginEmail, OPENROUTER_SERVICE_URL, RunSpendingLimit,

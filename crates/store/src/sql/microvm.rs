@@ -408,24 +408,6 @@ impl SqlStore {
         .await
     }
 
-    pub async fn record_microvm_profile_revoked(&self, id: MicroVmSessionId) -> Result<()> {
-        let durable = self.durable_handle();
-        self.write(payload_bytes_of(&id)?, move || {
-            durable.commit_optimistic(|snapshot| {
-                let record = load_session(snapshot, &id)?;
-                if decode::<MicroVmState>(record.value.state.clone())? == MicroVmState::Stopped {
-                    return Err(stale_state());
-                }
-                let writes = touch(&record, |session, now| {
-                    session.oauth_revoked_at_ms = Some(now);
-                    session.updated_at_ms = now;
-                })?;
-                Ok((writes, ()))
-            })
-        })
-        .await
-    }
-
     pub async fn record_microvm_residue(
         &self,
         id: MicroVmSessionId,

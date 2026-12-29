@@ -15,9 +15,9 @@ use crate::agent_records::{
     StoredAgentRun, StoredAgentRunInboxWake, StoredAgentRunStep, StoredAgentRunUnreadOutput,
 };
 use crate::engine::{
-    AGENT_RUN_EVENT_CLOCK, AGENT_RUN_INJECTED_CREDENTIALS, AGENT_RUN_STEPS, AGENT_RUN_STEPS_BY_RUN,
-    AGENT_RUN_UNREAD_OUTPUT, AGENT_RUNS, MICROVM_SESSIONS, MICROVM_SESSIONS_BY_RUN, Record,
-    RecordKey, RecordVersion, Snapshot, WriteSet,
+    AGENT_RUN_EVENT_CLOCK, AGENT_RUN_STEPS, AGENT_RUN_STEPS_BY_RUN, AGENT_RUN_UNREAD_OUTPUT,
+    AGENT_RUNS, MICROVM_SESSIONS, MICROVM_SESSIONS_BY_RUN, Record, RecordKey, RecordVersion,
+    Snapshot, WriteSet,
 };
 use crate::mcp_approvals::stage_ended_run;
 use crate::sql::agent_run_spending::stage_restart;
@@ -1072,14 +1072,6 @@ impl SqlStore {
         self.write(payload, move || durable.update(stage)).await.map_err(typed_store_error)
     }
 
-    pub async fn agent_run_injected(&self, run_id: AgentRunId) -> Result<bool> {
-        self.read_runs(move |snapshot| {
-            Ok(snapshot.version(&AGENT_RUN_INJECTED_CREDENTIALS, &run_key(&run_id.to_hex()))?
-                != RecordVersion::ABSENT)
-        })
-        .await
-    }
-
     pub async fn pending_agent_run_inbox_wake(
         &self,
         run_id: AgentRunId,
@@ -1144,15 +1136,6 @@ impl SqlStore {
         let payload = payload_bytes_of(&record)?;
         self.commit_runs(payload, move |snapshot, writes| stage_insert(snapshot, writes, &record))
             .await
-    }
-
-    pub async fn insert_injected_agent_run(&self, record: AgentRunRecord) -> Result<()> {
-        let payload = payload_bytes_of(&record)?;
-        self.commit_runs(payload, move |snapshot, writes| {
-            stage_insert(snapshot, writes, &record)?;
-            writes.put(&AGENT_RUN_INJECTED_CREDENTIALS, &run_key(&record.run.run_id.to_hex()), &())
-        })
-        .await
     }
 
     fn sync_bus_session(&self, current: &AgentRunRecord, next: &AgentRunRecord) -> Result<()> {

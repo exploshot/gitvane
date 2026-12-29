@@ -6,10 +6,7 @@ use crate::agent_author::{
 use crate::agent_bus::BusService;
 use crate::agent_environment::{runtime_environment_plan, stage_agent_environment};
 use crate::agent_history::AgentHistoryService;
-use crate::agent_run_accounts::{
-    cli_for_tool, model_family, run_paid_by_key, tool_for_cli, tool_for_cli_id,
-};
-use crate::agent_run_credential::InjectedCredentials;
+use crate::agent_run_accounts::{cli_for_tool, model_family, run_paid_by_key, tool_for_cli};
 use crate::agent_run_launch::RunLaunchConfig;
 use crate::dispatch_backoff::DispatchBackoff;
 use crate::isolation_backend::{IsolationBackend, MicroVmDetection, MicroVmRedetector};
@@ -22,7 +19,7 @@ use crate::tool_permissions::{ToolPermission, effective_configuration, host_gran
 use crate::waiting_tool_calls::WaitingToolCalls;
 use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::overlay::ScratchLayer;
-use agents::microvm::session::{McpHostChannel, SelectedCliProfile};
+use agents::microvm::session::McpHostChannel;
 use agents::{
     AccountLeaseGuard, AgentEnvironmentCommand, AgentEnvironmentRun, AgentLaunchRequest,
     AgentResumeRequest, AgentRunFuture, GuestMcpAdmission, LaneDispatcher, LaneLaunch,
@@ -85,6 +82,7 @@ use std::pin::Pin;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use store::account_disk::AccountDisk;
 use store::{
     AGENT_RUN_PAGE_LIMIT, AgentArtifactWriteInput, AgentEgressAllowedRecordInput,
     AgentEgressDenialRecordInput, AgentRunRecord, SqlStore, list_server_activations,
@@ -311,6 +309,7 @@ struct LiveRun {
     account_lease: Option<AccountLeaseGuard>,
     account_package: Option<PoolPackage>,
     subscription_cli: bool,
+    account_disk: Option<Arc<AccountDisk>>,
 }
 
 struct OutputSlot {
@@ -330,6 +329,7 @@ struct OutputSlot {
     stderr_tail: Arc<AsyncMutex<Vec<u8>>>,
     limit_signals: AsyncMutex<Option<(Option<LimitSignal>, Option<LimitSignal>)>>,
     account_refusal: AsyncMutex<Option<ModelKeyRefusal>>,
+    sign_in_ended: AtomicBool,
     notify: Notify,
     consumed: AtomicBool,
     finished: AtomicBool,
@@ -470,7 +470,6 @@ pub struct RunServices {
     redetect_lock: Arc<Mutex<()>>,
     mcp_host: Option<Arc<dyn RunMcpHost>>,
     waiting_tool_calls: Arc<WaitingToolCalls>,
-    injected_credentials: InjectedCredentials,
     bus: Option<BusService>,
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
     abandoned_authors: Arc<AsyncMutex<HashSet<AgentRunId>>>,
@@ -847,9 +846,6 @@ fn launch_error_transition(error: &Error) -> RunTransition {
             reason: shared_errors::REVISION_INVALID_REASON.to_owned(),
         }),
         Error::AgentTooling { reason } => RunTransition::Failed(tooling_run_failure(*reason)),
-        Error::SubscriptionRefreshBusy | Error::SubscriptionRefreshInterrupted => {
-            RunTransition::Failed(RunFailure::ModelUnavailable)
-        }
         Error::ConflictAgentRefused {
             reason:
                 ConflictAgentRefusal::StagedBundleMismatch {
@@ -878,11 +874,13 @@ fn launch_error_transition(error: &Error) -> RunTransition {
         Error::AgentRun { reason: AgentRunError::ForkConfirmationRequired { .. } } => {
             RunTransition::Failed(RunFailure::ForkConfirmationRequired)
         }
+        Error::AgentRun { reason: AgentRunError::VmSignInRequired { .. } } => {
+            RunTransition::Failed(RunFailure::SubscriptionRefreshFailed)
+        }
         Error::StoreHeldByOtherVersion { .. }
-        | Error::AgentRun {
-            reason:
-                AgentRunError::AntigravityGuestOutdated | AgentRunError::AntigravityTermsUnconfirmed,
-        } => RunTransition::Failed(RunFailure::Validation { reason: error.to_string() }),
+        | Error::AgentRun { reason: AgentRunError::AntigravityTermsUnconfirmed } => {
+            RunTransition::Failed(RunFailure::Validation { reason: error.to_string() })
+        }
         _ => RunTransition::Failed(RunFailure::RunnerLost),
     }
 }

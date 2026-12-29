@@ -1,8 +1,8 @@
-use gitvane_core::antigravity::program_refusal;
 use gitvane_core::model_providers::{
     ModelProviderLoginPhase, ModelProviderLoginStatus, allowed_login_url, automatic_login_url,
     cli_search_paths, login_environment, login_failure,
 };
+use gitvane_core::vm_sign_in::program_refusal;
 use shared_errors::Error;
 use shared_types::account_registry::AccountToolKind;
 use std::path::Path;
@@ -214,6 +214,7 @@ fn a_failed_sign_in_keeps_its_reason() {
         terminal_command: None,
         terminal_fallback: false,
         sign_in_url: None,
+        device_code: None,
         sign_in_step: None,
         plans: Vec::new(),
         page_url: None,
@@ -222,6 +223,7 @@ fn a_failed_sign_in_keeps_its_reason() {
     };
     assert!(matches!(login_failure(&status), Error::RepositoryLeaseStateUnavailable));
     let refused = program_refusal(
+        AccountToolKind::Antigravity,
         "agy login ended with exit code 2",
         "\u{1b}[31mcannot open /dev/tty\u{1b}[0m at https://accounts.google.com/o?code=1 \
          accounts.google.com/device 4/shortCode someone@example.com\n",

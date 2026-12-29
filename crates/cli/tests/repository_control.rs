@@ -235,6 +235,7 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
         "app.agents.featureCli" => ("claudeCode", json!("claudeCode")),
         "app.agents.conflictCli" => ("claudeCode", json!("claudeCode")),
         "app.agents.maxConcurrentAgents" => ("2", json!(2)),
+        "app.agents.continueWithOtherAccountAtLimit" => ("true", json!(true)),
         "app.agents.codexModel" => ("gpt-test-model", json!("gpt-test-model")),
         "app.agents.claudeCodeModel" => ("claude-test-model", json!("claude-test-model")),
         "app.agents.antigravityModel" => ("gemini-test-model", json!("gemini-test-model")),

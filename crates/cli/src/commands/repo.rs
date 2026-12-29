@@ -700,6 +700,8 @@ settings_keys! {
             app.agents.conflict_cli, string_setting(value)?;
         AgentsMaxConcurrentAgents => "app.agents.maxConcurrentAgents",
             app.agents.max_concurrent_agents, parse_setting(value)?;
+        AgentsContinueWithOtherAccountAtLimit => "app.agents.continueWithOtherAccountAtLimit",
+            app.agents.continue_with_other_account_at_limit, parse_setting(value)?;
         AgentsCodexModel => "app.agents.codexModel",
             app.agents.codex_model, default_model(value)?;
         AgentsClaudeCodeModel => "app.agents.claudeCodeModel",

@@ -83,7 +83,16 @@ A run that was started without you waits in the queue until you choose where age
 
 ## Model accounts
 
-Agents use the model accounts from **Settings, Model providers**. When an account is paid by API key, GitVane asks once how agents may use it:
+Agents use the model accounts from **Settings, Model providers**.
+
+A subscription used in a microVM is signed in there by the official program itself. GitVane shows the page of the provider and, where needed, a code, and stores only the disk of the virtual machine. It does not read or copy the sign-in on this computer. One sign-in serves one run at a time; add another one for runs at the same time:
+
+```
+gv account model login --virtual-machine <account-id>
+gv account model login --another <account-id>
+```
+
+When an account is paid by API key, GitVane asks once how agents may use it:
 
 - **Subscription first, API key when it is at its limit or busy:** the key is charged only while the subscription cannot take the run.
 - **Subscription only:** at the limit of the subscription, a run waits or ends with the reason. The key is used only when you choose it for a run.

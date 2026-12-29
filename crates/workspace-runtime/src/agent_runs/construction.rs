@@ -50,11 +50,7 @@ impl RunServices {
         match self.admit_launch(class, cli, None) {
             Ok(launch) => Ok(Some(launch.profile.program)),
             Err(
-                Error::AgentRun {
-                    reason:
-                        AgentRunError::IsolationUnavailable { .. }
-                        | AgentRunError::AntigravityGuestOutdated,
-                }
+                Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }
                 | Error::MicroVmRefused { .. },
             ) => Ok(None),
             Err(error) => Err(error),
@@ -128,7 +124,6 @@ impl RunServices {
             None
         };
         let backend = IsolationBackend::new(&store, runner, false);
-        let injected_credentials = InjectedCredentials::observing(&store)?;
         let waiting_tool_calls = WaitingToolCalls::observing(&store)?;
         Ok(Self {
             scope,
@@ -158,7 +153,6 @@ impl RunServices {
             redetect_lock: Arc::new(Mutex::new(())),
             mcp_host: None,
             waiting_tool_calls,
-            injected_credentials,
             bus: None,
             live: Arc::new(AsyncMutex::new(HashMap::new())),
             abandoned_authors: Arc::new(AsyncMutex::new(HashSet::new())),
@@ -206,10 +200,6 @@ impl RunServices {
 
     pub fn waiting_tool_calls(&self) -> &Arc<WaitingToolCalls> {
         &self.waiting_tool_calls
-    }
-
-    pub fn injected_credentials(&self) -> InjectedCredentials {
-        self.injected_credentials.clone()
     }
 
     pub fn with_owned_command_runs(mut self) -> Self {

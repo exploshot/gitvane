@@ -147,6 +147,7 @@ pub fn eligible_conflict_lane(
     let accounts = &snapshot.accounts;
     accounts.iter().filter(unpaid).chain(accounts.iter().filter(automatic)).find_map(|account| {
         if account.enabled
+            && account.vm_sign_ins != Some(0)
             && matches!(
                 account.availability,
                 ModelProviderAvailability::Ready | ModelProviderAvailability::SignedIn

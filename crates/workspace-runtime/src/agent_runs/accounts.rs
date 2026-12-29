@@ -1,4 +1,5 @@
 use super::*;
+use crate::vm_sign_ins;
 
 pub(super) fn host_relay_target(relay: &agents::HostRelayListener) -> Result<agents::RelayTarget> {
     let program = std::env::current_exe().map_err(|_| {
@@ -49,9 +50,6 @@ impl RunServices {
     }
 
     pub(super) fn account_package(&self, record: &AgentRunRecord) -> Result<Option<PoolPackage>> {
-        if self.injected_credentials.holds(record.run.run_id)? {
-            return Ok(None);
-        }
         if self.current_account_pool()?.is_none() {
             if self.require_account_pool || self.durable_account_pool {
                 return Err(run_error(AgentRunError::PoolNoAccounts));
@@ -78,35 +76,24 @@ impl RunServices {
             };
             model_family(tool_for_cli(cli)).to_owned()
         };
-        Ok(Some(
-            PoolPackage::new(
-                run.run_id,
-                family,
-                record.input.as_ref().and_then(|input| input.account_pin()).cloned(),
-                true,
-            )?
-            .enable_fallback_on_limit()
-            .without_host_only(self.accounts_for_this_computer_only(run.required_isolation)?),
-        ))
-    }
-
-    fn accounts_for_this_computer_only(
-        &self,
-        isolation: IsolationClass,
-    ) -> Result<Vec<shared_types::account_registry::AccountId>> {
-        let Some(root) = &self.lane_profile_root else {
-            return Ok(Vec::new());
+        let package = PoolPackage::new(
+            run.run_id,
+            family,
+            record.input.as_ref().and_then(|input| input.account_pin()).cloned(),
+            true,
+        )?
+        .enable_fallback_on_limit();
+        let Some(root) = self
+            .lane_profile_root
+            .as_ref()
+            .filter(|_| run.required_isolation == IsolationClass::MicroVm)
+        else {
+            return Ok(Some(package));
         };
-        if isolation == IsolationClass::Host || !cfg!(target_os = "macos") {
-            return Ok(Vec::new());
-        }
-        let registry = self.store.load_configured_account_registry()?;
-        Ok(registry
-            .accounts()
-            .iter()
-            .filter(|profile| agents::needs_sign_in_on_this_computer(profile, root))
-            .map(|profile| profile.id.clone())
-            .collect())
+        let sign_ins = vm_sign_ins::counted(&self.store.load_configured_account_registry()?, root)?;
+        let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
+        let stays = !settings.agents.continue_with_other_account_at_limit;
+        Ok(Some(package.in_virtual_machine(sign_ins, stays)))
     }
 
     pub(super) async fn acquire_account(
@@ -114,7 +101,7 @@ impl RunServices {
         record: &AgentRunRecord,
     ) -> Result<Option<(Option<AccountLeaseGuard>, Option<agents::PreparedLaneLaunch>)>> {
         let Some(package) = self.account_package(record)? else {
-            return Ok(Some((None, self.injected_lane_launch(record).await?)));
+            return Ok(Some((None, None)));
         };
         let pool = self.current_account_pool()?.ok_or_else(persistence)?;
         match pool.acquire_for_dispatch(&package)? {
@@ -144,28 +131,8 @@ impl RunServices {
         Ok((Some(dispatch.lease), Some(prepared)))
     }
 
-    pub(super) fn subscription_tool(
-        &self,
-        run_id: AgentRunId,
-        lease: Option<&AccountLeaseGuard>,
-    ) -> Result<AccountToolKind> {
-        match lease {
-            Some(lease) => Ok(lease.leased_account()?.tool),
-            None => Ok(self.injected_credentials.egress(run_id)?.ok_or_else(persistence)?.0),
-        }
-    }
-
-    pub(super) async fn injected_lane_launch(
-        &self,
-        record: &AgentRunRecord,
-    ) -> Result<Option<agents::PreparedLaneLaunch>> {
-        let Some((tool, account)) = self.injected_credentials.egress(record.run.run_id)? else {
-            return Ok(None);
-        };
-        let (model, request) = launch_request(record)?;
-        let (request, relay) = self.apply_host_relay(record, request)?;
-        let launch = agents::injected_subscription_launch(tool, &model, &request, &account)?;
-        self.finish_injected_prepared_launch(record, launch, relay).await.map(Some)
+    pub(super) fn subscription_tool(lease: Option<&AccountLeaseGuard>) -> Result<AccountToolKind> {
+        Ok(lease.ok_or_else(persistence)?.leased_account()?.tool)
     }
 
     fn apply_host_relay(
@@ -217,7 +184,14 @@ impl RunServices {
         relay: Option<agents::HostRelayListener>,
     ) -> Result<agents::PreparedLaneLaunch> {
         if record.run.required_isolation != IsolationClass::Host {
-            return Ok(agents::PreparedLaneLaunch::guest(launch));
+            let account_disks = match &launch {
+                LaneLaunch::Subscription(_) => self.lease_account_disk(lease).await?,
+                LaneLaunch::ApiKey { .. } => None,
+            };
+            return Ok(agents::PreparedLaneLaunch {
+                account_disks,
+                ..agents::PreparedLaneLaunch::guest(launch)
+            });
         }
         if relay.is_none() {
             return Err(run_error(AgentRunError::IsolationUnavailable {
@@ -233,31 +207,49 @@ impl RunServices {
             }
         };
         let server_environment = Vec::new();
-        Ok(agents::PreparedLaneLaunch { launch, relay, host_key, server_environment })
+        Ok(agents::PreparedLaneLaunch {
+            launch,
+            relay,
+            host_key,
+            server_environment,
+            account_disks: None,
+        })
     }
 
-    async fn finish_injected_prepared_launch(
+    async fn lease_account_disk(
         &self,
-        record: &AgentRunRecord,
-        launch: LaneLaunch,
-        relay: Option<agents::HostRelayListener>,
-    ) -> Result<agents::PreparedLaneLaunch> {
-        if record.run.required_isolation != IsolationClass::Host {
-            return Ok(agents::PreparedLaneLaunch::guest(launch));
-        }
-        if relay.is_none() {
-            return Err(run_error(AgentRunError::IsolationUnavailable {
-                required: IsolationClass::Host.to_string(),
-                micro_vm_refusal: None,
-            }));
-        }
-        if matches!(launch, LaneLaunch::ApiKey { .. }) {
-            return Err(Error::AgentTooling {
-                reason: AgentToolingRejection::HostKeyConfigurationRejected,
-            });
-        }
-        let server_environment = Vec::new();
-        Ok(agents::PreparedLaneLaunch { launch, relay, host_key: None, server_environment })
+        lease: &AccountLeaseGuard,
+    ) -> Result<Option<agents::microvm::backend::AccountDisks>> {
+        let Some(profile_root) = self.lane_profile_root.clone() else {
+            return Ok(None);
+        };
+        let data_dir = self
+            .history_root
+            .clone()
+            .ok_or(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable })?;
+        let pool = self.current_account_pool()?.ok_or_else(persistence)?;
+        let account_id = lease.leased_account()?.credential_id;
+        let remembered = pool.remembered_sign_in(lease.lease()?)?;
+        let store = Arc::clone(&self.store);
+        let (number, disks) = tokio::task::spawn_blocking(move || {
+            let registry = store.load_configured_account_registry()?;
+            let profile = registry
+                .accounts()
+                .iter()
+                .find(|profile| profile.id == account_id)
+                .ok_or_else(persistence)?;
+            if profile.tool == AccountToolKind::Antigravity
+                && !crate::operational_settings::app_settings(store.as_ref())?
+                    .antigravity_terms_confirmed
+            {
+                return Err(run_error(AgentRunError::AntigravityTermsUnconfirmed));
+            }
+            vm_sign_ins::lease_for_run(&data_dir, &profile_root, profile, remembered)
+        })
+        .await
+        .map_err(|_| persistence())??;
+        pool.remember_sign_in(lease.lease()?, number)?;
+        Ok(Some(disks))
     }
 
     async fn open_host_key_credential(

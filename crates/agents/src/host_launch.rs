@@ -6,6 +6,7 @@ use crate::cli_driver::{
 };
 use crate::conflict_delivery::STAGED_CONFLICT_BUNDLE_PATH_ENV;
 use crate::host_runner::filtered_host_environment;
+use crate::microvm::backend::AccountDisks;
 use crate::microvm::protocol::SHARE_MOUNT_POINT;
 use crate::{HostRelayListener, LaneLaunch};
 use shared_errors::{AgentToolingRejection, Error, Result};
@@ -250,11 +251,18 @@ pub struct PreparedLaneLaunch {
     pub relay: Option<HostRelayListener>,
     pub host_key: Option<HostKeyRunCredential>,
     pub server_environment: Vec<(OsString, OsString)>,
+    pub account_disks: Option<AccountDisks>,
 }
 
 impl PreparedLaneLaunch {
     pub fn guest(launch: LaneLaunch) -> Self {
-        Self { launch, relay: None, host_key: None, server_environment: Vec::new() }
+        Self {
+            launch,
+            relay: None,
+            host_key: None,
+            server_environment: Vec::new(),
+            account_disks: None,
+        }
     }
 
     pub fn command(&self) -> &GuestCommandSpec {

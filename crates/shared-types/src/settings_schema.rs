@@ -343,6 +343,7 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global(SettingId::ClaudeCodeModel, Agents, Text),
     SettingDescriptor::global(SettingId::AntigravityModel, Agents, Text),
     SettingDescriptor::global(SettingId::MaxConcurrentAgents, Agents, number(MIN_CONCURRENT_AGENTS as u64, MAX_CONCURRENT_AGENTS as u64, 1, count(CountUnit::Agents))),
+    SettingDescriptor::global(SettingId::ContinueWithOtherAccountAtLimit, Agents, Toggle),
     SettingDescriptor::global(SettingId::NetworkPolicy, Sandboxing, choice(&[Off, Allowlist])),
     SettingDescriptor::global(SettingId::MicrovmScratchRoot, Sandboxing, Text),
     SettingDescriptor::global(SettingId::CpuCount, Sandboxing, number(MIN_AGENT_VCPUS as u64, MAX_AGENT_VCPUS as u64, 1, count(CountUnit::Vcpus))),

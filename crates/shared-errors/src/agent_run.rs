@@ -56,7 +56,7 @@ pub enum AgentRunError {
     #[error("model account credential is unavailable")]
     AccountCredentialUnavailable,
     #[error(
-        "the model account sign-in expired and could not be renewed; sign in again in Settings, Model providers"
+        "the model account has no valid sign-in for this run; sign in again in Settings, Model providers"
     )]
     SubscriptionRefreshFailed,
     #[error("agent run {run_id} exhausted its limit attempts after {attempts} starts")]
@@ -80,10 +80,6 @@ pub enum AgentRunError {
     CredentialInChanges,
     #[error("the run's changes hold a nested repository and were not committed")]
     NestedRepositoryInChanges,
-    #[error(
-        "Antigravity needs the newer guest part, which passes its connection to Google through unopened"
-    )]
-    AntigravityGuestOutdated,
     #[error(
         "Antigravity needs you to accept Google's terms first: sign in again under Model providers"
     )]

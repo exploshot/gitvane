@@ -2379,7 +2379,6 @@ fn starts_agent(operation: &RepositoryOperation) -> bool {
 fn run_starts_agent(operation: &AgentRunOperation) -> bool {
     match operation {
         AgentRunOperation::Start(_)
-        | AgentRunOperation::StartInjected { .. }
         | AgentRunOperation::StartAuthor { .. }
         | AgentRunOperation::Resume { .. }
         | AgentRunOperation::Steer { .. } => true,

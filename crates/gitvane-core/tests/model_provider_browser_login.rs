@@ -1,5 +1,6 @@
 use gitvane_core::model_providers::{
-    LoginBrowserHandoff, ModelProviderLoginPhase as Phase, begin_login, cancel_login, poll_login,
+    LoginBrowserHandoff, LoginTarget, ModelProviderLoginPhase as Phase, SignInPlace, begin_login,
+    cancel_login, poll_login,
 };
 use shared_types::account_registry::AccountToolKind;
 use std::{io::Write, os::unix::fs::PermissionsExt, path::Path, sync::Arc};
@@ -124,11 +125,16 @@ async fn exercise_run_login(root: &Path) {
     let tool = if claude { AccountToolKind::ClaudeCode } else { AccountToolKind::Codex };
     let store = Arc::new(store::open_app_sql_store(root).expect("store"));
     let profiles = root.join("profiles");
-    let id = begin_login(store, &profiles, tool, None, &root.join("bin/browser-helper"))
-        .await
-        .expect("begin")
-        .account_id
-        .expect("id");
+    let id = begin_login(
+        store,
+        &profiles,
+        LoginTarget { tool, existing: None, place: SignInPlace::ThisComputer },
+        &root.join("bin/browser-helper"),
+    )
+    .await
+    .expect("begin")
+    .account_id
+    .expect("id");
     let completed = timeout(Duration::from_secs(12), async {
         loop {
             let status = poll_login(&id).expect("poll");

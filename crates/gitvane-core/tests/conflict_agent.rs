@@ -140,6 +140,9 @@ fn lane_account(
         running: 0,
         cooling: None,
         availability,
+        on_this_computer: None,
+        vm_sign_ins: matches!(lane, ModelProviderLane::Subscription)
+            .then_some(usize::from(matches!(availability, ModelProviderAvailability::Ready))),
         login_command: None,
         login_email: LoginEmail::Absent,
         automatic_use,

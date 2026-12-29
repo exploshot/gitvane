@@ -1,61 +1,5 @@
 use super::*;
 
-pub(super) fn verify_profile_ack(
-    frame: &GuestFrame,
-    id: &MicroVmSessionId,
-    nonce: &[u8; HOST_NONCE_BYTES],
-    prefix: &[u8],
-    cli: &str,
-    request_sequence: u64,
-) -> Result<()> {
-    if frame.channel() != GuestChannel::Control
-        || frame.session_id() != id
-        || frame.nonce() != nonce
-        || frame.payload().len() != prefix.len() + cli.len()
-        || !frame.payload().starts_with(prefix)
-        || &frame.payload()[prefix.len()..] != cli.as_bytes()
-        || frame.sequence() != request_sequence + OUTPUT_SEQUENCE_STEP
-    {
-        return Err(refused(MicroVmStage::Handshake, MicroVmRefusal::InvalidGuestProtocol));
-    }
-    Ok(())
-}
-
-pub(super) async fn revoke_profile(
-    services: &SessionServices,
-    id: &MicroVmSessionId,
-    nonce: [u8; HOST_NONCE_BYTES],
-    cli: &str,
-    sequence: u64,
-) -> Result<()> {
-    let frame = GuestFrame::new(
-        GuestChannel::Control,
-        id.clone(),
-        nonce,
-        sequence,
-        profile_control_payload(CONTROL_PROFILE_REVOKE, cli),
-        FrameLimits::default(),
-    )?;
-    let transport = Arc::clone(&services.transport);
-    let expected_id = id.clone();
-    let reply = tokio::time::timeout(
-        PROFILE_REVOKE_TIMEOUT,
-        tokio::task::spawn_blocking(move || transport.exchange(frame)),
-    )
-    .await
-    .map_err(|_| failed(MicroVmStage::Stop, &expected_id))?
-    .map_err(|_| failed(MicroVmStage::Stop, &expected_id))??;
-    verify_profile_ack(&reply, id, &nonce, CONTROL_PROFILE_REVOKED, cli, sequence)?;
-    services.records.profile_revoked(id.clone()).await
-}
-
-pub(super) fn profile_control_payload(prefix: &[u8], cli: &str) -> Vec<u8> {
-    let mut payload = Vec::with_capacity(prefix.len() + cli.len());
-    payload.extend_from_slice(prefix);
-    payload.extend_from_slice(cli.as_bytes());
-    payload
-}
-
 fn checked_lane_environment(command: &GuestCommandSpec, allowed: &[&str]) -> Result<()> {
     let reference = launch_descriptor(&command.input, &command.stdin)?;
     let actual = command.environment.iter().map(|(name, _)| name.as_str()).collect::<BTreeSet<_>>();
@@ -100,14 +44,11 @@ pub(super) fn guest_key_command(command: &GuestCommandSpec) -> Result<GuestComma
     Ok(guest)
 }
 
-pub fn guest_subscription_command(
-    command: &GuestCommandSpec,
-    cli: &str,
-) -> Result<GuestCommandSpec> {
-    let allowed: &[&str] = match cli {
-        CODEX_CLI => &[CODEX_HOME_KEY, GUEST_EGRESS_ACCOUNT_KEY],
-        CLAUDE_CLI => &[CLAUDE_CONFIG_DIR_KEY, GUEST_EGRESS_ACCOUNT_KEY],
-        ANTIGRAVITY_CLI => &[GUEST_EGRESS_ACCOUNT_KEY, ANTIGRAVITY_MCP_KEY],
+pub fn guest_subscription_command(command: &GuestCommandSpec) -> Result<GuestCommandSpec> {
+    let allowed: &[&str] = match command.program {
+        CODEX_PROGRAM => &[GUEST_EGRESS_ACCOUNT_KEY, CODEX_FILES_KEY],
+        CLAUDE_PROGRAM => &[GUEST_EGRESS_ACCOUNT_KEY],
+        ANTIGRAVITY_PROGRAM => &[GUEST_EGRESS_ACCOUNT_KEY, ANTIGRAVITY_MCP_KEY],
         _ => return Err(invalid_launch_environment()),
     };
     let file_tools = command.environment.iter().any(|(name, value)| {
@@ -117,13 +58,18 @@ pub fn guest_subscription_command(
     let allowed: Vec<&str> = allowed
         .iter()
         .copied()
-        .chain((cli == ANTIGRAVITY_CLI && file_tools).then_some(ANTIGRAVITY_FILES_KEY))
+        .chain(
+            (command.program == ANTIGRAVITY_PROGRAM && file_tools).then_some(ANTIGRAVITY_FILES_KEY),
+        )
         .collect();
     checked_lane_environment(command, &allowed)?;
+    if command.environment.iter().any(|(name, value)| {
+        name == CODEX_FILES_KEY && ![CODEX_FILES_READ, CODEX_FILES_WRITE].contains(&value.as_str())
+    }) {
+        return Err(invalid_launch_environment());
+    }
     let mut guest = command.clone();
-    guest.environment.retain(|(name, _)| {
-        ![GUEST_EGRESS_ACCOUNT_KEY, CLAUDE_CONFIG_DIR_KEY, CODEX_HOME_KEY].contains(&name.as_str())
-    });
+    guest.environment.retain(|(name, _)| name != GUEST_EGRESS_ACCOUNT_KEY);
     Ok(guest)
 }
 

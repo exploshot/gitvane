@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use shared_types::flow::{
     FlowDefinition, FlowExecution, FlowExecutionState, FlowNodeRunRole, FlowNodeState,
 };
+use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcRefusal};
 
 use workspace_runtime::flow_execution::resumable;
 
@@ -74,6 +75,20 @@ impl RunFilter {
             Self::Failed => is_failure(state),
         }
     }
+}
+
+fn waits_for_sign_in(execution: &FlowExecution) -> bool {
+    execution.state == FlowExecutionState::Interrupted
+        && execution.events.last().is_some_and(|event| {
+            matches!(
+                event.refusal,
+                Some(IpcRefusal::AgentRun {
+                    reason: IpcAgentRunRefusal::SubscriptionRefreshFailed
+                        | IpcAgentRunRefusal::VmSignInRequired,
+                    ..
+                })
+            )
+        })
 }
 
 pub fn is_failure(state: FlowExecutionState) -> bool {
@@ -394,6 +409,13 @@ impl FlowRunsModel {
             self.selected = Some(id.to_owned());
             self.open = true;
         }
+    }
+
+    pub fn waiting_for_sign_in(&self) -> Option<String> {
+        self.executions
+            .iter()
+            .find(|execution| waits_for_sign_in(execution))
+            .map(|execution| copy::flow_waits_for_sign_in(&execution.package.title))
     }
 
     pub fn apply_execution(&mut self, execution: FlowExecution) {

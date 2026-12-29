@@ -5,7 +5,8 @@ use agents::{
     CODEX_CLI_VERSION, ClaudeCodeDriver, CliFileTools, CliRecordRetention, CliRecordSequence,
     CodexDriver, GuestCommandSpec, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES,
     account_refusal_from_cli_output, agent_messages, completed_session_from_cli_output,
-    final_agent_reply, reported_usage_from_cli_output, terminal_limit_signal_from_cli_output,
+    final_agent_reply, reported_usage_from_cli_output, sign_in_ended_in_cli_output,
+    terminal_limit_signal_from_cli_output,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{
@@ -538,6 +539,50 @@ fn a_command_restricted_to_reading_gives_codex_no_writes_and_no_web_search() -> 
         assert!(refused.restricted_to_reading(IsolationClass::MicroVm).is_err());
     }
     Ok(())
+}
+
+#[test]
+fn a_signed_in_codex_guest_is_told_whether_it_may_write() -> Result<()> {
+    let account = vec![(
+        "GITVANE_EGRESS_ACCOUNT_ID".to_owned(),
+        "00000000-0000-0000-0000-000000000001".to_owned(),
+    )];
+    let input = AgentRunInput::new(BoundedText::new(INSTRUCTIONS.to_owned())?, vec![])?;
+    let request = AgentLaunchRequest::new(input, vec![model(CODEX_MODEL)?], account)?;
+    let command = CodexDriver::new(model(CODEX_MODEL)?).guest_launch(&request)?;
+    let mode = |command: &GuestCommandSpec| {
+        assert!(!command.arguments.iter().any(|argument| argument.contains("--sandbox")));
+        let mut modes = command.environment.iter().filter(|(key, _)| key == "GITVANE_CODEX_FILES");
+        let mode = modes.next().map(|(_, mode)| mode.clone());
+        assert!(modes.next().is_none());
+        mode
+    };
+    assert_eq!(mode(&command).as_deref(), Some("read"));
+    let writing = command.clone().allowing_file_edits(IsolationClass::MicroVm)?;
+    assert_eq!(mode(&writing).as_deref(), Some("write"));
+    let reading = writing.restricted_to_reading(IsolationClass::MicroVm)?;
+    assert_eq!(mode(&reading).as_deref(), Some("read"));
+    Ok(())
+}
+
+#[test]
+fn an_ended_sign_in_is_read_from_the_program_and_not_from_the_agent() {
+    for (record, ended) in [
+        (r#"{"type":"assistant","error":"authentication_failed","message":{}}"#, true),
+        (r#"{"type":"result","is_error":true,"api_error_status":401}"#, true),
+        (r#"{"type":"result","is_error":true,"api_error_status":429}"#, false),
+        (
+            r#"{"type":"turn.failed","error":{"message":"Your access token could not be refreshed. Please sign in again."}}"#,
+            true,
+        ),
+        (r#"{"type":"turn.failed","error":{"message":"stream disconnected"}}"#, false),
+        (
+            r#"{"type":"item.completed","item":{"type":"agent_message","text":"sign in again"}}"#,
+            false,
+        ),
+    ] {
+        assert_eq!(sign_in_ended_in_cli_output(record.as_bytes()), ended, "{record}");
+    }
 }
 
 fn conflict_input(content: Vec<u8>) -> Result<AgentRunInput> {

@@ -25,6 +25,7 @@ const DERIVATIONS_POINTER: &str = "/global/derivations";
 const AGENTS_POINTER: &str = "/agents";
 const APPEARANCE_POINTER: &str = "/appearance";
 const MARK_AGENT_COMMITS_FIELD: &str = "markAgentCommits";
+const CONTINUE_WITH_OTHER_ACCOUNT_FIELD: &str = "continueWithOtherAccountAtLimit";
 const ANTIGRAVITY_MODEL_FIELD: &str = "antigravityModel";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -193,6 +194,13 @@ fn app_json(settings: &AppSettings) -> Result<Value> {
         .and_then(Value::as_object_mut)
         .ok_or_else(|| refusal(mark, SettingsEditRejection::MissingSlot))?
         .entry(MARK_AGENT_COMMITS_FIELD)
+        .or_insert(Value::Bool(false));
+    let another_account = SettingId::ContinueWithOtherAccountAtLimit.key();
+    document
+        .pointer_mut(AGENTS_POINTER)
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| refusal(another_account, SettingsEditRejection::MissingSlot))?
+        .entry(CONTINUE_WITH_OTHER_ACCOUNT_FIELD)
         .or_insert(Value::Bool(false));
     Ok(document)
 }

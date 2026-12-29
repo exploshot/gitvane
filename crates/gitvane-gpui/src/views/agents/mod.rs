@@ -527,7 +527,7 @@ impl AgentsView {
     }
 
     fn publish_attention(&mut self, cx: &mut Context<Self>) {
-        let attention = self.runs.attention();
+        let attention = self.runs.attention().or_else(|| self.model.waiting_for_sign_in());
         if attention == self.published_attention {
             return;
         }
@@ -911,7 +911,10 @@ impl AgentsView {
             JobTracking::finished(),
             work,
             move |view| view.model.settle_decision(&decided),
-            |view, execution, _| view.model.apply_execution(execution),
+            |view, execution, cx| {
+                view.model.apply_execution(execution);
+                view.publish_attention(cx);
+            },
             cx,
         );
     }
@@ -1208,9 +1211,10 @@ impl AgentsView {
         self.runs_job(
             RunsJob::flow(copy::JOB_LOADING_RUNS, copy::FLOW_RUNS_FAILED, copy::FLOW_RUNS_GROUP),
             work,
-            move |view, (executions, starters), _| {
+            move |view, (executions, starters), cx| {
                 view.model.apply_starters(starters);
                 view.model.apply_executions(&flow_id, executions);
+                view.publish_attention(cx);
             },
             cx,
         );

@@ -613,7 +613,10 @@ impl RunServices {
                     Error::RepositoryLeaseBusy { .. }
                     | Error::RepositoryScopeBusy
                     | Error::AgentRun {
-                        reason: AgentRunError::Capacity | AgentRunError::OutputRetentionCapacity,
+                        reason:
+                            AgentRunError::Capacity
+                            | AgentRunError::OutputRetentionCapacity
+                            | AgentRunError::VmSignInsInUse { .. },
                     },
                 ) => {
                     self.dispatch_backoff
@@ -636,7 +639,10 @@ impl RunServices {
                     Error::RepositoryLeaseBusy { .. }
                     | Error::RepositoryScopeBusy
                     | Error::AgentRun {
-                        reason: AgentRunError::Capacity | AgentRunError::OutputRetentionCapacity,
+                        reason:
+                            AgentRunError::Capacity
+                            | AgentRunError::OutputRetentionCapacity
+                            | AgentRunError::VmSignInsInUse { .. },
                     },
                 ) => {
                     pending = true;
@@ -808,7 +814,12 @@ fn queued_failure(error: &Error) -> Option<RunFailure> {
         Error::MicroVmRefused { reason: MicroVmRefusal::GuestTaskInputTooLarge { .. }, .. } => {
             RunFailure::InvalidRequestAt(InvalidRequestSite::GuestTaskInputTooLarge)
         }
-        Error::ModelSignInHostOnly => RunFailure::Validation { reason: error.to_string() },
+        Error::AgentRun { reason: AgentRunError::VmSignInRequired { .. } } => {
+            RunFailure::SubscriptionRefreshFailed
+        }
+        Error::AgentRun { reason: AgentRunError::AntigravityTermsUnconfirmed } => {
+            RunFailure::Validation { reason: error.to_string() }
+        }
         _ => RunFailure::Validation { reason: error.validation_reason()?.to_owned() },
     })
 }

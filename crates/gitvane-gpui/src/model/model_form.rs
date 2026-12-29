@@ -134,6 +134,9 @@ enum Mode {
         label: String,
         revision: String,
     },
+    AntigravityTerms {
+        account: Option<String>,
+    },
 }
 
 fn limit_help(limit: RunSpendingLimit) -> &'static str {
@@ -182,13 +185,17 @@ impl ModelForm {
         }
     }
 
+    pub fn asks_antigravity_terms(&self) -> bool {
+        matches!(self.mode, Mode::AntigravityTerms { .. })
+    }
+
     pub fn adding(&self) -> bool {
         self.mode == Mode::Add
     }
 
     pub fn dialog(&self) -> Option<(&'static str, &'static str)> {
         match self.mode {
-            Mode::Closed | Mode::Remove { .. } => None,
+            Mode::Closed | Mode::Remove { .. } | Mode::AntigravityTerms { .. } => None,
             Mode::Add => Some((copy::MODEL_ADD_TITLE, copy::MODEL_ADD_SUBMIT)),
             Mode::ReplaceKey { .. } => {
                 Some((copy::MODEL_ACTION_REPLACE_KEY, copy::MODEL_ACTION_REPLACE_KEY))
@@ -220,6 +227,10 @@ impl ModelForm {
 
     pub fn open_remove(&mut self, account: String, label: String, revision: String) {
         *self = Self { mode: Mode::Remove { account, label, revision }, ..Self::default() };
+    }
+
+    pub fn open_antigravity_terms(&mut self, account: Option<String>) {
+        *self = Self { mode: Mode::AntigravityTerms { account }, ..Self::default() };
     }
 
     pub fn close(&mut self) {
@@ -286,7 +297,7 @@ impl ModelForm {
             (Mode::Limit { limit: RunSpendingLimit::Tokens(_), .. }, _) => {
                 &[ModelField::LimitTokens]
             }
-            (Mode::Closed | Mode::Remove { .. }, _) => &[],
+            (Mode::Closed | Mode::Remove { .. } | Mode::AntigravityTerms { .. }, _) => &[],
         }
     }
 
@@ -323,6 +334,9 @@ impl ModelForm {
                 account: account.clone(),
                 revision: revision.clone(),
             }),
+            Mode::AntigravityTerms { account } => {
+                Ok(ManagedCommand::ConfirmAntigravityTerms { account: account.clone() })
+            }
             Mode::Rename { account, revision } => Ok(ManagedCommand::RenameModel {
                 account: account.clone(),
                 label,

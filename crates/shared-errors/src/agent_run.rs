@@ -83,6 +83,8 @@ pub enum AgentRunError {
         "Antigravity needs the newer guest part, which passes its connection to Google through unopened"
     )]
     AntigravityGuestOutdated,
+    #[error("Antigravity needs you to accept Google's terms before the first sign-in")]
+    AntigravityTermsUnconfirmed,
     #[error("agent run {run_id} worktree identity changed")]
     WorktreeChanged { run_id: String },
     #[error("agent run {run_id} runner was lost")]

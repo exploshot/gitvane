@@ -1543,6 +1543,11 @@ pub const MODEL_REMOVE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     cancel_id: MODEL_REMOVE_CANCEL_ID,
     selector: MODEL_REMOVE_CONFIRM_SELECTOR,
 };
+pub const MODEL_TERMS_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: "model-terms-confirm",
+    cancel_id: "model-terms-cancel",
+    selector: "model-terms-confirmation",
+};
 pub const MODEL_LANE_ID: &str = "model-add-lane";
 pub const MODEL_CONCURRENCY_KEY: &str = "model-add-concurrency";
 pub const AI_HELP_SERVICE_MENU_ID: &str = "ai-help-service";

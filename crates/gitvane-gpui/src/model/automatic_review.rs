@@ -73,7 +73,8 @@ pub fn review_notice(state: &AutomaticReviewState, at: &NoticeScope) -> Option<R
                 ReviewSkip::DailyLimitReached => format!("limit/{repository}/{}", at.day),
                 ReviewSkip::NoAccount
                 | ReviewSkip::IsolationUnavailable
-                | ReviewSkip::AgentNeedsIsolation => format!("{skip:?}/{repository}"),
+                | ReviewSkip::AgentNeedsIsolation
+                | ReviewSkip::AntigravityNeedsPerson => format!("{skip:?}/{repository}"),
                 ReviewSkip::NoAgentChoice
                 | ReviewSkip::AgentsNotAllowed
                 | ReviewSkip::ForkNeedsIsolation

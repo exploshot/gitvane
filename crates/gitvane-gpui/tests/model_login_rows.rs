@@ -24,6 +24,7 @@ fn snapshot(accounts: Vec<ModelProviderAccount>) -> ModelProviderSnapshot {
         claude_available: Some(true),
         codex_available: Some(true),
         antigravity: AntigravityAvailability::Ready,
+        antigravity_terms_confirmed: true,
     }
 }
 

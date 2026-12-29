@@ -173,6 +173,7 @@ fn the_conflict_agent_uses_a_key_account_only_when_automatic_use_is_on() {
             available_capacity: 0,
             cooling_capacity: 0,
             claude_available: Some(true),
+            antigravity_terms_confirmed: false,
             codex_available: Some(false),
             antigravity: AntigravityAvailability::Ready,
         };

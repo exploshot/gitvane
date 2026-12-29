@@ -27,11 +27,14 @@ use workspace_runtime::guest_layers::{
     ANTIGRAVITY_LAYER_NAME, fetch, host_architecture, layer_installed, require_antigravity_tunnel,
     verified_layer_disk,
 };
+use workspace_runtime::operational_settings::{app_settings, update_app_settings};
 
 use crate::agent_run_egress::ProviderSessionGateway;
 use crate::agent_run_setup::discover_packaged_resource_directory;
 use crate::model_providers::shown_words;
 
+pub const ANTIGRAVITY_TERMS_NOTE: &str = "Google's terms apply. Use only your own account; \
+    GitVane does not belong to Google. Google may use the data to improve its products.";
 const PROGRAM: &str = "/bin/agy";
 const LOGIN_ARGUMENTS: [&str; 2] = ["login", "--no-browser"];
 const STATUS_ARGUMENTS: [&str; 2] = ["login", "--status"];
@@ -94,6 +97,18 @@ pub fn availability(data_dir: &Path) -> Result<AntigravityAvailability> {
     } else {
         AntigravityAvailability::Ready
     })
+}
+
+pub fn terms_confirmed(store: &SqlStore) -> Result<bool> {
+    Ok(app_settings(store)?.antigravity_terms_confirmed)
+}
+
+pub fn confirm_terms(store: &SqlStore) -> Result<()> {
+    update_app_settings(store, |settings| {
+        settings.antigravity_terms_confirmed = true;
+        Ok(())
+    })
+    .map(drop)
 }
 
 pub(crate) fn require_ready(data_dir: &Path) -> Result<()> {

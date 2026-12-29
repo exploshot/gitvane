@@ -203,6 +203,13 @@ impl SettingsView {
             ManagedCommand::SignInModel { account, tool } => {
                 self.begin_model_login(command, *tool, Some(account.clone()), cx)
             }
+            ManagedCommand::BeginAntigravityTerms { account } => {
+                self.models.form.open_antigravity_terms(account.clone());
+            }
+            ManagedCommand::ConfirmAntigravityTerms { account } => {
+                let tool = AccountToolKind::Antigravity;
+                self.begin_model_login(command, tool, account.clone(), cx)
+            }
             ManagedCommand::CancelModelLogin(account) => {
                 self.cancel_model_login(account.clone(), cx)
             }
@@ -255,7 +262,8 @@ impl SettingsView {
         let claim = claim.clone();
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
         let job = jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_MODEL_SIGNING_IN, cx));
-        let beginning = backend.model_login_begin(tool, existing);
+        let accepts_terms = matches!(claim, ManagedCommand::ConfirmAntigravityTerms { .. });
+        let beginning = backend.model_login_begin(tool, existing, accepts_terms);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let mut watched = None;
             let ended = Self::drive_model_login(
@@ -399,6 +407,7 @@ impl SettingsView {
                 claim,
                 ManagedCommand::ConnectModel(AccountToolKind::Antigravity)
                     | ManagedCommand::SignInModel { tool: AccountToolKind::Antigravity, .. }
+                    | ManagedCommand::ConfirmAntigravityTerms { .. }
             )
         {
             self.messages.update(cx, |messages, cx| {

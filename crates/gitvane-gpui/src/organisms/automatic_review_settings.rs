@@ -86,7 +86,7 @@ fn account_control(
         None => copy::RUN_ACCOUNT_AUTOMATIC,
     };
     let automatic = (copy::RUN_ACCOUNT_AUTOMATIC.to_owned(), ReviewSettingsAction::Account(None));
-    let choices = load.accounts.iter().map(|account| {
+    let choices = load.accounts.iter().filter(|account| !account.person_only).map(|account| {
         (account.name.clone(), ReviewSettingsAction::Account(Some(account.id.clone())))
     });
     select_control(

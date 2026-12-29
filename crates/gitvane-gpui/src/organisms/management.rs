@@ -14,8 +14,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    DISCARD_CONFIRMATION, ISSUE_BRANCH_CONFIRMATION, ISSUE_BRANCH_CURRENT_ID, KEY_DOWN, KEY_UP,
-    MANAGEMENT_CANCEL_ID, MANAGEMENT_CLOSE_ID, MANAGEMENT_DIALOG_SELECTOR,
+    ConfirmationIds, DISCARD_CONFIRMATION, ISSUE_BRANCH_CONFIRMATION, ISSUE_BRANCH_CURRENT_ID,
+    KEY_DOWN, KEY_UP, MANAGEMENT_CANCEL_ID, MANAGEMENT_CLOSE_ID, MANAGEMENT_DIALOG_SELECTOR,
     MANAGEMENT_HEALTH_BASE_ID, MANAGEMENT_HEALTH_HEADER_SELECTOR, MANAGEMENT_OPTION_ID,
     MANAGEMENT_PAGE_SCROLL_ID, MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_REFRESH_ID,
     MANAGEMENT_REMOTE_ADD_ID, MANAGEMENT_SECONDARY_ID, MANAGEMENT_SUBMIT_ID,
@@ -434,6 +434,23 @@ pub fn confirmation_card(
         text,
         consequence,
         (ButtonKind::Danger, copy::CANCEL, None),
+        true,
+        on_confirm,
+        on_cancel,
+    )
+}
+
+pub fn agreement_card(
+    ids: ConfirmationIds,
+    text: &ManagementConfirmation,
+    on_confirm: ClickHandler,
+    on_cancel: ClickHandler,
+) -> Div {
+    labelled_confirmation(
+        ids,
+        text,
+        &ConsequenceView::none(),
+        (ButtonKind::Primary, copy::CANCEL, None),
         true,
         on_confirm,
         on_cancel,

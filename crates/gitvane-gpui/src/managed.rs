@@ -715,6 +715,7 @@ impl ManagedBackend {
         &self,
         tool: AccountToolKind,
         existing: Option<String>,
+        accepts_terms: bool,
     ) -> RuntimeFuture<ModelProviderLoginStatus> {
         let store = Arc::clone(&self.store);
         let root = model_providers::model_provider_profile_root(&self.data_dir);
@@ -722,6 +723,9 @@ impl ManagedBackend {
         run_on(&self.handle, async move {
             let helper = std::env::current_exe().map_err(|_| Error::ModelProviderLoginFailed)?;
             let new_account = existing.is_none();
+            if accepts_terms {
+                antigravity::confirm_terms(&store)?;
+            }
             let status =
                 model_providers::begin_login(store, &root, tool, existing, &helper).await?;
             logins.settle(Some((tool, new_account)), &status)?;
@@ -1191,6 +1195,8 @@ impl ManagedBackend {
                 | ManagedCommand::ConnectModel(_)
                 | ManagedCommand::SignInModel { .. }
                 | ManagedCommand::CancelModelLogin(_)
+                | ManagedCommand::BeginAntigravityTerms { .. }
+                | ManagedCommand::ConfirmAntigravityTerms { .. }
                 | ManagedCommand::OpenLink(_)
                 | ManagedCommand::BeginAddModelKey
                 | ManagedCommand::SetModelMenu(_)

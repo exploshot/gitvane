@@ -57,9 +57,9 @@ pub const ABOUT_ROW_MODEL_CODEX: About = [
     "No account is connected until you connect one.",
 ];
 pub const ABOUT_ROW_MODEL_ANTIGRAVITY: About = [
-    "Agents run Antigravity with your Google account and its plan, only in a microVM.",
-    "Connecting downloads about 130 MB from Google and signs an account in. Of Google's services, its runs reach only what the program needs.",
-    "No account is connected until you connect one.",
+    "Agents run Antigravity with your Google account and its plan, only in a virtual machine.",
+    "GitVane neither reads nor checks the traffic to Google.",
+    "Use only your own account; GitVane does not belong to Google.",
 ];
 pub const ABOUT_ROW_MODEL_ADD_KEY: About = [
     "Adds Claude, OpenRouter or another model service that you pay by its API key.",
@@ -1114,7 +1114,8 @@ pub const fn layer_field_about(field: LayerField) -> &'static About {
 pub const fn menu_about(command: &ManagedCommand) -> &'static About {
     match command {
         ManagedCommand::SetModelEnabled { .. } => &ABOUT_MENU_ENABLE,
-        ManagedCommand::SignInModel { .. } => &ABOUT_MENU_SIGN_IN,
+        ManagedCommand::SignInModel { .. }
+        | ManagedCommand::BeginAntigravityTerms { account: Some(_) } => &ABOUT_MENU_SIGN_IN,
         ManagedCommand::SignOutModel(_) => &ABOUT_MENU_SIGN_OUT,
         ManagedCommand::OpenLink(_) => &ABOUT_MENU_OPEN_LINK,
         ManagedCommand::CopyText(_) => &ABOUT_MENU_COPY,
@@ -1137,6 +1138,8 @@ pub const fn menu_about(command: &ManagedCommand) -> &'static About {
         | ManagedCommand::ReplaceModelKey { .. }
         | ManagedCommand::SetModelLimit { .. }
         | ManagedCommand::ConnectModel(_)
+        | ManagedCommand::BeginAntigravityTerms { account: None }
+        | ManagedCommand::ConfirmAntigravityTerms { .. }
         | ManagedCommand::CancelModelLogin(_)
         | ManagedCommand::BeginAddModelKey
         | ManagedCommand::SubmitModelCode { .. }

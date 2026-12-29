@@ -101,6 +101,9 @@ pub const fn review_skip_line(skip: ReviewSkip) -> &'static str {
             "Not prepared: code from a fork or from someone else is only reviewed in a microVM."
         }
         ReviewSkip::AgentNeedsIsolation => "Not prepared: this agent only runs in a microVM.",
+        ReviewSkip::AntigravityNeedsPerson => {
+            "Not prepared: Antigravity needs you to start the run."
+        }
         ReviewSkip::IsolationUnavailable => "Not prepared: no microVM is available here.",
         ReviewSkip::NoAccount => "Not prepared: no model account is connected.",
         ReviewSkip::DailyLimitReached => "Not prepared: today's limit of reviews is reached.",

@@ -673,6 +673,8 @@ pub struct AppSettings {
     pub notifications: crate::notifications::NotificationSettings,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub setup_offered: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub antigravity_terms_confirmed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clone_folder: Option<String>,
     #[serde(default, skip_serializing_if = "crate::app_update::VersionCheckSettings::is_default")]

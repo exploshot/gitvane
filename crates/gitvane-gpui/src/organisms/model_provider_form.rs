@@ -1,3 +1,4 @@
+use gitvane_core::antigravity::{ANTIGRAVITY_TERMS_NOTE, ANTIGRAVITY_TERMS_URL};
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, div, px};
 
@@ -9,15 +10,15 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     MODEL_ADD_SUBMIT_ID, MODEL_CANCEL_ID, MODEL_CONCURRENCY_KEY, MODEL_FORM_ID, MODEL_LANE_ID,
-    MODEL_REMOVE_CONFIRMATION, model_field_id,
+    MODEL_REMOVE_CONFIRMATION, MODEL_TERMS_CONFIRMATION, model_field_id,
 };
-use crate::model::{ModelField, ModelForm, ModelFormAction, ModelLane};
+use crate::model::{ManagementConfirmation, ModelField, ModelForm, ModelFormAction, ModelLane};
 use crate::molecules::content_layout as layout;
 use crate::molecules::{
     RowHeading, SelectState, explained_input, explained_select_row, settings_row_frame,
 };
-use crate::organisms::discard_confirmation;
 use crate::organisms::scrim_modal;
+use crate::organisms::{agreement_card, discard_confirmation};
 use crate::theme;
 
 fn field_row(
@@ -52,6 +53,21 @@ fn remove_confirmation(label: &str, on_action: &ActionHandler<ModelFormAction>) 
         label,
         copy::MODEL_REMOVE_WARNING,
         copy::MODEL_REMOVE_CONFIRM,
+        Box::new(action_click(on_action, ModelFormAction::Submit)),
+        Box::new(action_click(on_action, ModelFormAction::Cancel)),
+    ))
+}
+
+fn antigravity_terms(on_action: &ActionHandler<ModelFormAction>) -> AnyElement {
+    let text = ManagementConfirmation {
+        title: copy::MODEL_ANTIGRAVITY_TERMS_TITLE,
+        warning: ANTIGRAVITY_TERMS_NOTE,
+        confirm: copy::MODEL_ANTIGRAVITY_TERMS_CONFIRM,
+        subject: ANTIGRAVITY_TERMS_URL.to_owned(),
+    };
+    scrim_modal(agreement_card(
+        MODEL_TERMS_CONFIRMATION,
+        &text,
         Box::new(action_click(on_action, ModelFormAction::Submit)),
         Box::new(action_click(on_action, ModelFormAction::Cancel)),
     ))
@@ -130,5 +146,7 @@ pub fn model_provider_dialog(
 }
 
 pub fn model_provider_form(form: &ModelForm, on_action: &ActionHandler<ModelFormAction>) -> Div {
-    div().children(form.removing().map(|label| remove_confirmation(label, on_action)))
+    div()
+        .children(form.removing().map(|label| remove_confirmation(label, on_action)))
+        .children(form.asks_antigravity_terms().then(|| antigravity_terms(on_action)))
 }

@@ -205,6 +205,7 @@ pub enum ReviewSkip {
     AgentsNotAllowed,
     ForkNeedsIsolation,
     AgentNeedsIsolation,
+    AntigravityNeedsPerson,
     IsolationUnavailable,
     NoAccount,
     DailyLimitReached,

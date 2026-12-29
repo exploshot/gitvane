@@ -169,6 +169,7 @@ pub struct ModelProviderSnapshot {
     pub claude_available: Option<bool>,
     pub codex_available: Option<bool>,
     pub antigravity: AntigravityAvailability,
+    pub antigravity_terms_confirmed: bool,
 }
 
 struct PreparedSnapshot {
@@ -213,6 +214,7 @@ fn snapshot_from_registry(
     cli_availability: (Option<bool>, Option<bool>),
 ) -> Result<PreparedSnapshot> {
     let (claude_available, codex_available) = cli_availability;
+    let antigravity_terms_confirmed = antigravity::terms_confirmed(&store)?;
     if registry.accounts().is_empty() {
         return Ok(PreparedSnapshot {
             snapshot: ModelProviderSnapshot {
@@ -223,6 +225,7 @@ fn snapshot_from_registry(
                 claude_available,
                 codex_available,
                 antigravity: antigravity::availability(data_directory(profile_root)?)?,
+                antigravity_terms_confirmed,
             },
             probes: Vec::new(),
         });
@@ -265,6 +268,7 @@ fn snapshot_from_registry(
             claude_available,
             codex_available,
             antigravity: antigravity::availability(data_directory(profile_root)?)?,
+            antigravity_terms_confirmed,
         },
         probes,
     })
@@ -1361,6 +1365,9 @@ pub async fn begin_login(
     helper: &Path,
 ) -> Result<ModelProviderLoginStatus> {
     if tool == AccountToolKind::Antigravity {
+        if !antigravity::terms_confirmed(&store)? {
+            return Err(Error::AgentRun { reason: AgentRunError::AntigravityTermsUnconfirmed });
+        }
         antigravity::require_ready(data_directory(profile_root)?)?;
         antigravity::require_tunnel(
             data_directory(profile_root)?,

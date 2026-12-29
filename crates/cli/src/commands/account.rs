@@ -2,6 +2,7 @@ use std::io::{self, Write};
 use std::sync::Arc;
 
 use clap::Subcommand;
+use gitvane_core::antigravity::{self, ANTIGRAVITY_TERMS_NOTE, ANTIGRAVITY_TERMS_URL};
 use gitvane_core::model_providers::{
     ModelKeyService, ModelProviderLoginPhase, ModelProviderLoginStatus, NewKeyAccount,
     add_key_account, begin_login, check_account_key, openai_keys_enabled, replace_account_key,
@@ -71,6 +72,10 @@ const COMPATIBILITY_PREFIX: &str = "  compatibility: ";
 const CALLBACK_DELIVERED: &str = "Provider callback delivered\n";
 const DOWNLOAD_ANTIGRAVITY_ABOUT: &str =
     "Download Antigravity from Google (about 130 MB); see https://antigravity.google/terms";
+const TERMS_HELP: &str = "Accept Google's terms for Antigravity without being asked";
+const TERMS_CONFIRM_REQUIRED: &str = "the first Antigravity sign-in requires --yes";
+const TERMS_PROMPT: &str = "Type yes to continue: ";
+const TERMS_PROMPT_OPERATION: &str = "write_antigravity_terms_confirmation";
 const SIGN_IN_PROMPT_OPERATION: &str = "write_sign_in_prompt";
 const SIGN_IN_CODE_OPERATION: &str = "read_sign_in_code";
 const MODEL_LOGIN_POLL_INTERVAL: Duration = Duration::from_millis(500);
@@ -218,6 +223,8 @@ pub enum ModelAccountCommand {
     Connect {
         #[arg(value_enum, help = "Model tool to connect")]
         tool: ModelToolArg,
+        #[arg(long, help = TERMS_HELP)]
+        yes: bool,
     },
     #[command(
         about = "Add an account with your own API key, read from standard input or an environment variable"
@@ -273,6 +280,8 @@ pub enum ModelAccountCommand {
     Login {
         #[arg(help = "Saved subscription account ID")]
         account_id: String,
+        #[arg(long, help = TERMS_HELP)]
+        yes: bool,
     },
     #[command(
         about = "Delete the stored sign-in of an Antigravity account; remove the access at https://myaccount.google.com/connections"
@@ -586,11 +595,33 @@ async fn run_gitvane(command: GitvaneAccountCommand) -> Result<Output, Failure> 
     }
 }
 
+fn accept_antigravity_terms(
+    store: &store::SqlStore,
+    tool: AccountToolKind,
+    yes: bool,
+) -> Result<(), Failure> {
+    if tool != AccountToolKind::Antigravity || antigravity::terms_confirmed(store)? {
+        return Ok(());
+    }
+    if !yes {
+        super::history::require_terminal(TERMS_CONFIRM_REQUIRED)?;
+        let mut stderr = io::stderr().lock();
+        write!(stderr, "{ANTIGRAVITY_TERMS_URL}\n{ANTIGRAVITY_TERMS_NOTE}\n{TERMS_PROMPT}")
+            .and_then(|()| stderr.flush())
+            .map_err(|error| Error::Ipc { detail: format!("{TERMS_PROMPT_OPERATION}: {error}") })?;
+        drop(stderr);
+        super::history::read_confirmation(io::stdin().lock())?;
+    }
+    antigravity::confirm_terms(store)?;
+    Ok(())
+}
+
 async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
     let store = model_store()?;
     let root = model_root()?;
     match command {
-        ModelAccountCommand::Connect { tool } => {
+        ModelAccountCommand::Connect { tool, yes } => {
+            accept_antigravity_terms(&store, tool.into(), yes)?;
             let helper = std::env::current_exe().map_err(|_| Error::ModelProviderLoginFailed)?;
             let status = begin_login(store, &root, tool.into(), None, &helper).await?;
             match status.account_id.as_ref() {
@@ -600,7 +631,7 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                 _ => Output::new("account.model.connect", &status, login_text(&status)),
             }
         }
-        ModelAccountCommand::Login { account_id } => {
+        ModelAccountCommand::Login { account_id, yes } => {
             let (registry, _) = store.load_configured_account_registry_revision()?;
             let tool = registry
                 .accounts()
@@ -608,6 +639,7 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                 .find(|profile| profile.id.as_str() == account_id)
                 .map(|profile| profile.tool)
                 .ok_or(Error::ModelProviderLoginFailed)?;
+            accept_antigravity_terms(&store, tool, yes)?;
             let helper = std::env::current_exe().map_err(|_| Error::ModelProviderLoginFailed)?;
             let status = begin_login(store, &root, tool, Some(account_id), &helper).await?;
             match status.account_id.as_ref() {

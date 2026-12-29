@@ -5,7 +5,7 @@ use gitvane_core::agent_run_choice_copy::{AGENT_RUN_CHOICE_NOT_SET_TEXT, agent_r
 use gitvane_core::automatic_reviews::{open_review_records, review_day};
 use serde::Serialize;
 use shared_errors::Error;
-use shared_types::account_registry::AccountId;
+use shared_types::account_registry::{AccountId, AccountToolKind};
 use shared_types::agent_tooling::ModelField;
 use shared_types::automatic_review::{
     AutomaticReviewSettings, AutomaticReviewState, ReviewSkip, ReviewStrictness,
@@ -38,6 +38,8 @@ const MODEL_HELP: &str = "Model that runs the reviews";
 const DEFAULT_HELP: &str = "Change the default for repositories without own settings";
 const REMOTE_UNSUPPORTED: &str =
     "automatic reviews are local-only; set them with gv on this computer";
+const ACCOUNT_NEEDS_PERSON: &str =
+    "Antigravity needs you to start the run; automatic reviews cannot use this account";
 const APP_NOTE: &str = "The GitVane app starts the reviews; gv only changes the settings.";
 const COST_NOTE: &str = "Reviews use your own model account, up to two agent runs per review, \
      and the code of the pull request is sent to that model service. These settings apply to \
@@ -162,6 +164,7 @@ fn change(
             if let Some(account) = account {
                 let account = AccountId::try_from(account)
                     .map_err(|reason| Error::AccountRegistry { reason })?;
+                refuse_person_only(store, &account)?;
                 settings.account = Some(account);
             }
             if let Some(model) = model {
@@ -185,6 +188,18 @@ fn change(
     lines.extend(note.map(str::to_owned));
     lines.push(APP_NOTE.to_owned());
     Output::new(name, &settings, lines.join("\n"))
+}
+
+fn refuse_person_only(store: &SqlStore, id: &AccountId) -> Result<(), Error> {
+    let registry = store.load_configured_account_registry()?;
+    let person_only = registry
+        .accounts()
+        .iter()
+        .any(|account| &account.id == id && account.tool == AccountToolKind::Antigravity);
+    if person_only {
+        return Err(Error::Validation { reason: ACCOUNT_NEEDS_PERSON.to_owned() });
+    }
+    Ok(())
 }
 
 fn switch(on: bool) -> &'static str {

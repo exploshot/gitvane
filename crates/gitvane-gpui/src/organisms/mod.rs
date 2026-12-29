@@ -230,9 +230,9 @@ pub use local_review::{
     LocalReviewHandler, LocalReviewWorkspace, local_review_workspace, review_thread,
 };
 pub use management::{
-    ManagementContent, ManagementForm, ManagementHandler, ManagementPage, confirmation_card,
-    health_base_picker, issue_branch_panel, manage_modal, management_confirmation,
-    management_dialog, management_form, management_page,
+    ManagementContent, ManagementForm, ManagementHandler, ManagementPage, agreement_card,
+    confirmation_card, health_base_picker, issue_branch_panel, manage_modal,
+    management_confirmation, management_dialog, management_form, management_page,
 };
 pub use message_list::message_list;
 pub use modal_overlay::{

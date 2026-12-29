@@ -103,6 +103,8 @@ pub enum ManagedCommand {
     ConnectModel(AccountToolKind),
     SignInModel { account: String, tool: AccountToolKind },
     CancelModelLogin(String),
+    BeginAntigravityTerms { account: Option<String> },
+    ConfirmAntigravityTerms { account: Option<String> },
     OpenLink(String),
     BeginAddModelKey,
     SubmitModelCode { account: String, code: KeyText },
@@ -180,6 +182,12 @@ impl ManagedCommand {
             Self::ReorderModels { order, .. } => order.clone(),
             Self::ConnectModel(tool) => vec![copy::tool_name(*tool).to_owned()],
             Self::DownloadAntigravity => vec![copy::MODEL_ANTIGRAVITY_NAME.to_owned()],
+            Self::BeginAntigravityTerms { account: Some(account) }
+            | Self::ConfirmAntigravityTerms { account: Some(account) } => vec![account.clone()],
+            Self::BeginAntigravityTerms { account: None }
+            | Self::ConfirmAntigravityTerms { account: None } => {
+                vec![copy::tool_name(AccountToolKind::Antigravity).to_owned()]
+            }
             _ => Vec::new(),
         }
     }
@@ -549,6 +557,19 @@ fn terms_action() -> ManagedAction {
     )
 }
 
+fn after_terms(
+    snapshot: &ModelProviderSnapshot,
+    tool: AccountToolKind,
+    account: Option<String>,
+    command: ManagedCommand,
+) -> ManagedCommand {
+    if tool == AccountToolKind::Antigravity && !snapshot.antigravity_terms_confirmed {
+        ManagedCommand::BeginAntigravityTerms { account }
+    } else {
+        command
+    }
+}
+
 fn missing_tool(
     snapshot: &ModelProviderSnapshot,
     tool: AccountToolKind,
@@ -653,7 +674,8 @@ fn tile_row(snapshot: &ModelProviderSnapshot, logins: &[ModelLogin], tile: &Tile
         }
         busy => {
             let label = add_label(snapshot, logins, tile.tool);
-            let connect = action(label, ManagedCommand::ConnectModel(tile.tool));
+            let command = ManagedCommand::ConnectModel(tile.tool);
+            let connect = action(label, after_terms(snapshot, tile.tool, None, command));
             let connect = match busy {
                 Some(_) => {
                     ManagedAction { unavailable: Some(copy::MODEL_REASON_SIGN_IN_FIRST), ..connect }
@@ -801,7 +823,12 @@ fn account_actions(
         },
     )];
     if subscription {
-        let sign_in = ManagedCommand::SignInModel { account: id.clone(), tool: account.tool };
+        let sign_in = after_terms(
+            snapshot,
+            account.tool,
+            Some(id.clone()),
+            ManagedCommand::SignInModel { account: id.clone(), tool: account.tool },
+        );
         let cli = cli_available(snapshot, account.tool);
         let build = |label| match cli {
             Some(true) | None => action(label, sign_in.clone()),

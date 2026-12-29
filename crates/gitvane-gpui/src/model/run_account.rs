@@ -15,6 +15,7 @@ pub struct RunAccount {
     pub plain_name: String,
     pub limit: Option<RunSpendingLimit>,
     pub automatic: bool,
+    pub person_only: bool,
 }
 
 impl RunAccount {
@@ -30,6 +31,7 @@ impl RunAccount {
                 account.key_account_use,
                 KeyAccountUse::WhenNeeded | KeyAccountUse::First
             ),
+            person_only: account.tool == AccountToolKind::Antigravity,
         })
     }
 }

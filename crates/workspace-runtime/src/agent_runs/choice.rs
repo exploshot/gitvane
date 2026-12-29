@@ -127,6 +127,9 @@ impl RunServices {
         let Some(tool) = tool else {
             return Ok(Some(ReviewSkip::NoAccount));
         };
+        if tool == AccountToolKind::Antigravity {
+            return Ok(Some(ReviewSkip::AntigravityNeedsPerson));
+        }
         if on_host && tool != AccountToolKind::ClaudeCode {
             return Ok(Some(ReviewSkip::AgentNeedsIsolation));
         }

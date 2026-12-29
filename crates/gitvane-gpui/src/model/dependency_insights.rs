@@ -304,6 +304,7 @@ pub fn ecosystem_tag(ecosystem: Ecosystem) -> &'static str {
         Ecosystem::Go => copy::DEPENDENCY_TAG_GO,
         Ecosystem::Conan => copy::DEPENDENCY_TAG_CONAN,
         Ecosystem::Vcpkg => copy::DEPENDENCY_TAG_VCPKG,
+        Ecosystem::Other => copy::DEPENDENCY_TAG_OTHER,
     }
 }
 
@@ -315,6 +316,7 @@ pub fn ecosystem_tone(ecosystem: Ecosystem) -> BadgeTone {
         Ecosystem::PyPi => BadgeTone::Accent,
         Ecosystem::Go => BadgeTone::Pink,
         Ecosystem::Conan | Ecosystem::Vcpkg => BadgeTone::Success,
+        Ecosystem::Other => BadgeTone::Neutral,
     }
 }
 
@@ -1072,10 +1074,9 @@ pub(super) struct NodeFacts {
 }
 
 fn explore_view(state: &InventoryState, node: &DependencyNode, facts: &NodeFacts) -> ExploreView {
-    let mut view = state.explore.view(
-        matches!(node.relation, DependencyRelation::Direct)
-            && node.identity.ecosystem.rewrites_manifests(),
-    );
+    let mut view = state
+        .explore
+        .view(matches!(node.relation, DependencyRelation::Direct) && node.identity.rewritable());
     view.fix.wanted_offered =
         facts.declared.as_deref().zip(facts.wanted()).is_some_and(|(declared, wanted)| {
             Some(wanted) != facts.latest()
@@ -1982,6 +1983,7 @@ fn limit_omission(limit: DependencyReadLimit) -> &'static str {
             copy::DEPENDENCY_OMITTED_TREE_LISTING
         }
         DependencyReadLimit::Documents => copy::DEPENDENCY_OMITTED_DOCUMENTS,
+        DependencyReadLimit::SbomListing => copy::DEPENDENCY_OMITTED_SBOM,
         DependencyReadLimit::IncludedFiles => copy::DEPENDENCY_OMITTED_INCLUDES,
     }
 }

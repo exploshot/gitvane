@@ -6,7 +6,7 @@ use crate::package_versions::{
 
 pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 5;
 pub const DEPENDENCY_RESOLVER_VERSION: u32 = 6;
-pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 7;
+pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 8;
 pub const DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES: u64 = 1_073_741_824;
 pub const MIN_ADVISORY_CORPUS_BYTES: u64 = 67_108_864;
 pub const MAX_ADVISORY_CORPUS_BYTES: u64 = 8_589_934_592;
@@ -52,6 +52,7 @@ pub enum Ecosystem {
     Go,
     Conan,
     Vcpkg,
+    Other,
 }
 
 pub const NUGET_PROJECT_SUFFIXES: [&str; 3] = [".csproj", ".fsproj", ".vbproj"];
@@ -66,6 +67,8 @@ pub const CONAN_RECIPE: &str = "conanfile.py";
 pub const CONAN_LOCK: &str = "conan.lock";
 pub const VCPKG_MANIFEST: &str = "vcpkg.json";
 pub const VCPKG_CONFIGURATION: &str = "vcpkg-configuration.json";
+pub const SBOM_FILE: &str = "bom.json";
+pub const SBOM_SUFFIXES: [&str; 2] = [".cdx.json", ".spdx.json"];
 pub const UNKNOWN_DEPENDENCY_VERSION: &str = "unknown";
 const PYTHON_NAME_SEPARATORS: [char; 3] = ['-', '_', '.'];
 
@@ -77,10 +80,17 @@ pub const DEPENDENCY_ECOSYSTEMS: [Ecosystem; DEPENDENCY_ECOSYSTEM_COUNT] = [
     Ecosystem::Go,
     Ecosystem::Conan,
     Ecosystem::Vcpkg,
+    Ecosystem::Other,
 ];
 
+pub fn is_sbom_file(path: &str) -> bool {
+    path.rsplit('/').next().is_some_and(|name| {
+        name == SBOM_FILE || SBOM_SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
+    })
+}
+
 pub fn notice_blocks(manifest: &str) -> bool {
-    manifest.rsplit('/').next() != Some(CONAN_RECIPE)
+    !is_sbom_file(manifest) && manifest.rsplit('/').next() != Some(CONAN_RECIPE)
 }
 
 impl Ecosystem {
@@ -93,6 +103,7 @@ impl Ecosystem {
             Self::Go => "go",
             Self::Conan => "conan",
             Self::Vcpkg => "vcpkg",
+            Self::Other => "other",
         }
     }
 
@@ -105,6 +116,7 @@ impl Ecosystem {
             Self::Go => "Go",
             Self::Conan => "ConanCenter",
             Self::Vcpkg => "vcpkg",
+            Self::Other => "Other",
         }
     }
 
@@ -121,6 +133,7 @@ impl Ecosystem {
             Self::Go => file_name == GO_MANIFEST,
             Self::Conan => file_name == CONAN_MANIFEST || file_name == CONAN_RECIPE,
             Self::Vcpkg => file_name == VCPKG_MANIFEST,
+            Self::Other => false,
         }
     }
 
@@ -135,14 +148,14 @@ impl Ecosystem {
     pub fn has_public_data(self) -> bool {
         match self {
             Self::Npm | Self::CratesIo | Self::NuGet | Self::PyPi | Self::Go => true,
-            Self::Conan | Self::Vcpkg => false,
+            Self::Conan | Self::Vcpkg | Self::Other => false,
         }
     }
 
     pub fn rewrites_manifests(self) -> bool {
         match self {
             Self::Npm | Self::CratesIo => true,
-            Self::NuGet | Self::PyPi | Self::Go | Self::Conan | Self::Vcpkg => false,
+            Self::NuGet | Self::PyPi | Self::Go | Self::Conan | Self::Vcpkg | Self::Other => false,
         }
     }
 
@@ -156,16 +169,20 @@ impl Ecosystem {
                 .filter(|part| !part.is_empty())
                 .collect::<Vec<_>>()
                 .join("-"),
-            Self::Go => name.to_owned(),
+            Self::Go | Self::Other => name.to_owned(),
         }
     }
 
     pub fn same_package(self, left: &str, right: &str) -> bool {
         match self {
             Self::PyPi => self.package_key(left) == self.package_key(right),
-            Self::Npm | Self::CratesIo | Self::NuGet | Self::Go | Self::Conan | Self::Vcpkg => {
-                left == right
-            }
+            Self::Npm
+            | Self::CratesIo
+            | Self::NuGet
+            | Self::Go
+            | Self::Conan
+            | Self::Vcpkg
+            | Self::Other => left == right,
         }
     }
 
@@ -175,14 +192,16 @@ impl Ecosystem {
             Self::NuGet => nuget_version(raw),
             Self::PyPi => python_version(raw),
             Self::Go => go_version(raw),
-            Self::Conan | Self::Vcpkg => plain_version(raw),
+            Self::Conan | Self::Vcpkg | Self::Other => plain_version(raw),
         }
     }
 
     pub fn advisory_version(self, raw: &str, kind: AdvisoryRangeKind) -> Option<PackageVersion> {
         match self {
             Self::Npm | Self::CratesIo => parse_advisory_version(raw, kind).ok().map(Into::into),
-            Self::NuGet | Self::PyPi | Self::Go | Self::Conan | Self::Vcpkg => self.version(raw),
+            Self::NuGet | Self::PyPi | Self::Go | Self::Conan | Self::Vcpkg | Self::Other => {
+                self.version(raw)
+            }
         }
     }
 }
@@ -252,7 +271,13 @@ pub struct DependencyIdentity {
 
 impl DependencyIdentity {
     pub fn has_release_source(&self) -> bool {
-        self.source.is_public_registry() && self.ecosystem.has_public_data()
+        self.source.is_public_registry()
+            && self.ecosystem.has_public_data()
+            && !is_sbom_file(&self.manifest_path)
+    }
+
+    pub fn rewritable(&self) -> bool {
+        self.ecosystem.rewrites_manifests() && !is_sbom_file(&self.manifest_path)
     }
 }
 
@@ -695,6 +720,7 @@ pub enum DependencyNotice {
 )]
 #[serde(rename_all = "camelCase")]
 pub enum DependencyReadLimit {
+    SbomListing,
     IncludedFiles,
     PackageListing,
     Documents,

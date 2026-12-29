@@ -222,6 +222,7 @@ fn ecosystem_key(ecosystem: Ecosystem) -> &'static str {
         Ecosystem::Go => "go",
         Ecosystem::Conan => "conan",
         Ecosystem::Vcpkg => "vcpkg",
+        Ecosystem::Other => "other",
     }
 }
 

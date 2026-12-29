@@ -7,6 +7,7 @@ use shared_types::dependency_insights::*;
 use crate::cargo::StandardCargoDocumentParser;
 use crate::compare::{IdentityKey, compare_dependencies_with, identity_key};
 use crate::revision::{MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, collect, invalid};
+use crate::sbom::package_of;
 
 pub const MAX_WALK_DEPTH: u32 = 32;
 pub const MAX_NODE_PARENTS: usize = 16;
@@ -94,13 +95,13 @@ pub fn inventory_with_direct(
 ) -> Result<LockInventory> {
     let mut truncated = truncate(&mut documents);
     let mut graphs = LockGraphs::default();
-    let (rows, notices) =
+    let (mut rows, notices) =
         collect(&documents, ecosystems, &mut StandardCargoDocumentParser, Some(&mut graphs))?;
     truncated |= graphs.truncated;
     let mut nodes = Vec::new();
     let mut groups: BTreeMap<&str, Vec<&DependencyInsight>> = BTreeMap::new();
     let mut listed = BTreeSet::new();
-    for row in &rows {
+    for row in rows.iter().filter(|row| !is_sbom_file(&row.identity.manifest_path)) {
         if let Some(node) = listed_node(row)
             && listed.insert((identity_key(&row.identity), node.resolved_version.clone()))
         {
@@ -115,6 +116,23 @@ pub fn inventory_with_direct(
         let limit = MAX_DEPENDENCY_INSIGHTS.saturating_sub(nodes.len());
         nodes.extend(walk(graph, path, &group, limit, &mut truncated));
     }
+    let mut known: BTreeSet<_> =
+        nodes.iter().map(|node| package_of(&node.identity, &node.resolved_version)).collect();
+    rows.retain(|row| {
+        if !is_sbom_file(&row.identity.manifest_path) {
+            return true;
+        }
+        let Some(node) = listed_node(row) else { return true };
+        if !known.insert(package_of(&node.identity, &node.resolved_version)) {
+            return false;
+        }
+        if nodes.len() < MAX_DEPENDENCY_INSIGHTS {
+            nodes.push(node);
+        } else {
+            truncated = true;
+        }
+        true
+    });
     for node in &mut nodes {
         if node.identity.ecosystem == Ecosystem::CratesIo
             && node.identity.source == PackageSource::Path
@@ -143,9 +161,11 @@ pub fn inventory_with_direct(
 
 fn listed_node(row: &DependencyInsight) -> Option<DependencyNode> {
     let identity = &row.identity;
+    let unversioned_listed =
+        !identity.ecosystem.has_public_data() || is_sbom_file(&identity.manifest_path);
     let (version, lockfile) = match &row.resolved {
         Some(resolved) => (resolved.version.as_str(), Some(resolved.lockfile_path.clone())),
-        None if !identity.ecosystem.has_public_data() => (UNKNOWN_DEPENDENCY_VERSION, None),
+        None if unversioned_listed => (UNKNOWN_DEPENDENCY_VERSION, None),
         None => return None,
     };
     Some(DependencyNode {
@@ -301,10 +321,12 @@ fn versions<'a>(
 fn truncate(documents: &mut Documents) -> bool {
     let mut total = 0usize;
     let fitting = documents
-        .values()
+        .iter()
         .take(MAX_REVISION_DOCUMENTS)
-        .take_while(|content| {
-            total = total.saturating_add(content.len());
+        .take_while(|(path, content)| {
+            if !is_sbom_file(path) {
+                total = total.saturating_add(content.len());
+            }
             total <= MAX_REVISION_BYTES
         })
         .count();

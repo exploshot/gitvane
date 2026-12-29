@@ -16,7 +16,7 @@ use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::RELEASE_CACHE_MAX_AGE_SECONDS;
 use shared_types::dependency_insights::{
     CONAN_LOCK, GO_WORK_FILE, NUGET_CENTRAL_FILE, PYTHON_PROJECT_FILE, VCPKG_CONFIGURATION,
-    notice_blocks,
+    is_sbom_file, notice_blocks,
 };
 use shared_types::{
     AdvisoryFreshness, AdvisoryProvenance, ConstraintKind, DEPENDENCY_ECOSYSTEMS,
@@ -117,6 +117,7 @@ pub fn is_dependency_source(path: &str) -> bool {
     file_name.is_some_and(|file| {
         DEPENDENCY_SOURCE_FILES.contains(&file)
             || DEPENDENCY_ECOSYSTEMS.iter().any(|ecosystem| ecosystem.is_manifest(file))
+            || is_sbom_file(file)
     })
 }
 
@@ -396,7 +397,8 @@ fn working_documents(
         .ok_or_else(|| Error::RepositoryPathUnavailable { path: worktree.to_path_buf() })?;
     let searched = |path: &String| {
         path.rsplit('/').next().is_some_and(|name| {
-            ecosystems.iter().any(|ecosystem| revision::is_document_of(*ecosystem, name))
+            is_sbom_file(name)
+                || ecosystems.iter().any(|ecosystem| revision::is_document_of(*ecosystem, name))
         })
     };
     let mut wanted: BTreeSet<String> =
@@ -426,6 +428,9 @@ fn working_documents(
                 ..
             } => {}
             WorkingFileRead::Unavailable { .. } if !searched(&path) => {}
+            WorkingFileRead::Unavailable { .. } if is_sbom_file(&path) => {
+                documents.insert(path, Vec::new());
+            }
             WorkingFileRead::Unavailable { reason: WorkingFileUnavailable::TooLarge, .. } => {
                 return Err(revision::invalid(DOCUMENT_LIMIT));
             }
@@ -525,9 +530,12 @@ pub fn require_complete(incomplete: Option<DependencyReadLimit>) -> Result<()> {
     match incomplete {
         Some(DependencyReadLimit::TreeListing) => Err(revision::invalid(INCOMPLETE_TREE)),
         Some(DependencyReadLimit::Documents) => Err(revision::invalid(DOCUMENT_LIMIT)),
-        Some(DependencyReadLimit::IncludedFiles | DependencyReadLimit::PackageListing) | None => {
-            Ok(())
-        }
+        Some(
+            DependencyReadLimit::SbomListing
+            | DependencyReadLimit::IncludedFiles
+            | DependencyReadLimit::PackageListing,
+        )
+        | None => Ok(()),
     }
 }
 
@@ -537,7 +545,12 @@ pub fn require_listed(incomplete: Option<DependencyReadLimit>, wanted: Ecosystem
             !matches!(wanted, Ecosystem::Npm | Ecosystem::CratesIo)
         }
         Some(DependencyReadLimit::IncludedFiles) => wanted == Ecosystem::PyPi,
-        Some(DependencyReadLimit::Documents | DependencyReadLimit::TreeListing) | None => false,
+        Some(
+            DependencyReadLimit::SbomListing
+            | DependencyReadLimit::Documents
+            | DependencyReadLimit::TreeListing,
+        )
+        | None => false,
     };
     if cut {
         return Err(revision::invalid(INCOMPLETE_TREE));

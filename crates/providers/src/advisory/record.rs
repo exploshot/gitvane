@@ -568,7 +568,8 @@ fn parse_range_version(
         | Ecosystem::CratesIo
         | Ecosystem::Go
         | Ecosystem::Conan
-        | Ecosystem::Vcpkg => version.to_string(),
+        | Ecosystem::Vcpkg
+        | Ecosystem::Other => version.to_string(),
         Ecosystem::NuGet | Ecosystem::PyPi => raw.to_owned(),
     };
     Ok((version, stored))

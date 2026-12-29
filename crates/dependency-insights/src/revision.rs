@@ -6,7 +6,7 @@ use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::{
     CONAN_LOCK, CONAN_MANIFEST, CONAN_RECIPE, GO_MANIFEST, GO_WORK_FILE,
     MAX_DEPENDENCY_VERSION_BYTES, NUGET_CENTRAL_FILE, PYTHON_PROJECT_FILE, ResolvedVersion,
-    VCPKG_CONFIGURATION, VCPKG_MANIFEST, notice_blocks,
+    VCPKG_CONFIGURATION, VCPKG_MANIFEST, is_sbom_file, notice_blocks,
 };
 use shared_types::{
     AdvisoryProvenance, DeclaredConstraint, DependencyIdentity, DependencyInsight,
@@ -16,7 +16,8 @@ use shared_types::{
 
 use crate::input::check_name_length;
 use crate::inventory::LockGraphs;
-use crate::{cargo, cpp, go, npm, nuget, python};
+use crate::sbom::MAX_SBOM_DOCUMENTS;
+use crate::{cargo, cpp, go, npm, nuget, python, sbom};
 use registry::{CargoConfig, Configuration, NpmConfig, PrivateSource};
 
 pub use registry::{
@@ -60,7 +61,7 @@ pub const RELATED_NAMES: [&str; 22] = [
 const MAX_DOCUMENTS_PER_ECOSYSTEM: usize = 64;
 const MAX_PACKAGE_DOCUMENTS: usize = 512;
 pub const MAX_REVISION_DOCUMENTS: usize =
-    4 * MAX_DOCUMENTS_PER_ECOSYSTEM + 3 * MAX_PACKAGE_DOCUMENTS;
+    4 * MAX_DOCUMENTS_PER_ECOSYSTEM + 3 * MAX_PACKAGE_DOCUMENTS + MAX_SBOM_DOCUMENTS;
 pub const MAX_REVISION_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) const MAX_REVISION_DEPTH: usize = 32;
 const NPM_CONFIG: &str = ".npmrc";
@@ -79,9 +80,11 @@ const MANAGER_VERSION_SEPARATOR: char = '@';
 
 pub fn document_limit(ecosystem: Ecosystem) -> usize {
     match ecosystem {
-        Ecosystem::Npm | Ecosystem::CratesIo | Ecosystem::Conan | Ecosystem::Vcpkg => {
-            MAX_DOCUMENTS_PER_ECOSYSTEM
-        }
+        Ecosystem::Npm
+        | Ecosystem::CratesIo
+        | Ecosystem::Conan
+        | Ecosystem::Vcpkg
+        | Ecosystem::Other => MAX_DOCUMENTS_PER_ECOSYSTEM,
         Ecosystem::NuGet | Ecosystem::PyPi | Ecosystem::Go => MAX_PACKAGE_DOCUMENTS,
     }
 }
@@ -105,7 +108,7 @@ pub fn is_document_of(ecosystem: Ecosystem, file_name: &str) -> bool {
             }
             Ecosystem::Conan => file_name == CONAN_LOCK,
             Ecosystem::Vcpkg => file_name == VCPKG_CONFIGURATION,
-            Ecosystem::Go => false,
+            Ecosystem::Go | Ecosystem::Other => false,
         }
 }
 
@@ -242,6 +245,9 @@ pub(crate) fn collect(
         {
             return Err(invalid_at(path, INPUT_INVALID));
         }
+        if is_sbom_file(path) {
+            continue;
+        }
         bytes = bytes.checked_add(content.len()).ok_or_else(|| invalid(INPUT_INVALID))?;
         if bytes > MAX_REVISION_BYTES {
             return Err(invalid(INPUT_INVALID));
@@ -286,6 +292,7 @@ pub(crate) fn collect(
         }
         result.append(&mut rows);
     }
+    sbom::append(documents, ecosystems, &mut result, &mut notices);
     Ok((result, notices))
 }
 

@@ -145,7 +145,7 @@ fn stored_settings_without_dependency_insights_decode_to_the_default() {
 
     let encoded = serde_json::to_value(AppSettings::default()).expect("serialize app settings");
     assert_eq!(encoded["dependencyInsights"]["networkMode"], json!("online"));
-    let all = json!(["npm", "cratesIo", "nuget", "pypi", "go", "conan", "vcpkg"]);
+    let all = json!(["npm", "cratesIo", "nuget", "pypi", "go", "conan", "vcpkg", "other"]);
     assert_eq!(encoded["dependencyInsights"]["enabledEcosystems"], all);
 
     let saved = |record| {
@@ -161,7 +161,8 @@ fn stored_settings_without_dependency_insights_decode_to_the_default() {
             Ecosystem::PyPi,
             Ecosystem::Go,
             Ecosystem::Conan,
-            Ecosystem::Vcpkg
+            Ecosystem::Vcpkg,
+            Ecosystem::Other
         ]
     );
     assert_eq!(

@@ -123,7 +123,8 @@ impl DependencyCooldown {
             | Ecosystem::PyPi
             | Ecosystem::Go
             | Ecosystem::Conan
-            | Ecosystem::Vcpkg => None,
+            | Ecosystem::Vcpkg
+            | Ecosystem::Other => None,
         };
         match override_days {
             Some(days) => days,

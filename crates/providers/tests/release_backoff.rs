@@ -44,7 +44,8 @@ impl ReleaseHttp for RateLimitedHttp {
             | Ecosystem::PyPi
             | Ecosystem::Go
             | Ecosystem::Conan
-            | Ecosystem::Vcpkg => &self.npm_schedule,
+            | Ecosystem::Vcpkg
+            | Ecosystem::Other => &self.npm_schedule,
         }
     }
 

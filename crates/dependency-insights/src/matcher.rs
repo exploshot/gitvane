@@ -226,7 +226,8 @@ fn record_affects(
             | Ecosystem::PyPi
             | Ecosystem::Go
             | Ecosystem::Conan
-            | Ecosystem::Vcpkg => exact.as_str(),
+            | Ecosystem::Vcpkg
+            | Ecosystem::Other => exact.as_str(),
         };
         if ecosystem == Ecosystem::PyPi && ecosystem.version(canonical).is_none() {
             continue;

@@ -13,6 +13,7 @@ mod nuget;
 pub mod policy;
 mod python;
 pub mod revision;
+pub mod sbom;
 pub mod selection;
 pub mod tree;
 pub mod usage;

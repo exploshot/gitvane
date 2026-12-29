@@ -10,6 +10,7 @@ use dependency_insights::revision::{
     MANIFEST_NAMES, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, RELATED_NAMES, analyze,
     document_limit, included_documents, is_document_of,
 };
+use dependency_insights::sbom::{MAX_SBOM_DOCUMENTS, MAX_SBOM_TOTAL_BYTES};
 use dependency_insights::usage::{UsageIndex, UsageMatcher};
 use git_engine::{
     FirstParentWindow, RevisionBlobReader, RevisionBlobSource, RevisionTreeListing,
@@ -17,7 +18,7 @@ use git_engine::{
 };
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_actions::MAX_USAGES;
-use shared_types::dependency_insights::RELEASE_CACHE_MAX_AGE_SECONDS;
+use shared_types::dependency_insights::{RELEASE_CACHE_MAX_AGE_SECONDS, is_sbom_file};
 use shared_types::{
     BumpTarget, DEPENDENCY_ECOSYSTEMS, DependencyBumpPlan, DependencyIdentity, DependencyInsight,
     DependencyInventory, DependencyInventoryOutcome, DependencyInventoryRead, DependencyLocations,
@@ -232,7 +233,9 @@ fn memo<K: PartialEq, T>(
 fn scoped(read: &DependencyInventoryRead, ecosystems: &[Ecosystem]) -> DependencyInventoryRead {
     let manifest_in_scope = |manifest: &str| {
         let name = manifest.rsplit(PATH_SEPARATOR).next();
-        name.is_some_and(|name| ecosystems.iter().any(|ecosystem| ecosystem.owns_file(name)))
+        name.is_some_and(|name| {
+            is_sbom_file(name) || ecosystems.iter().any(|ecosystem| ecosystem.owns_file(name))
+        })
     };
     let mut scoped = read.clone();
     scoped.inventory.ecosystems =
@@ -781,7 +784,8 @@ pub fn list_documents(
                 | Ecosystem::PyPi
                 | Ecosystem::Go
                 | Ecosystem::Conan
-                | Ecosystem::Vcpkg => DependencyReadLimit::PackageListing,
+                | Ecosystem::Vcpkg
+                | Ecosystem::Other => DependencyReadLimit::PackageListing,
                 Ecosystem::Npm | Ecosystem::CratesIo => DependencyReadLimit::TreeListing,
             });
         }
@@ -792,6 +796,15 @@ pub fn list_documents(
         merged.paths.extend(included);
         if !complete {
             cut = cut.or(Some(DependencyReadLimit::IncludedFiles));
+        }
+    }
+    if !ecosystems.is_empty() {
+        let listing = reader.list_blob_paths_matching(&is_sbom_file, MAX_SBOM_DOCUMENTS)?;
+        merged.paths.extend(listing.paths);
+        merged.entries_walked = merged.entries_walked.max(listing.entries_walked);
+        if cut.is_none() && listing.truncation != RevisionTreeListingTruncation::Complete {
+            merged.truncation = listing.truncation;
+            cut = Some(DependencyReadLimit::SbomListing);
         }
     }
     Ok((merged, cut))
@@ -846,16 +859,25 @@ fn read_documents(
     let mut documents = Documents::new();
     let mut total = 0usize;
     let mut truncated = false;
+    let mut sbom_total = 0usize;
     for path in paths {
+        let sbom = is_sbom_file(&path);
         let bytes = match reader.read_blob_bytes(&path) {
             Ok(Some(bytes)) => bytes,
             Ok(None) => continue,
+            Err(Error::Validation { .. }) if sbom => Vec::new(),
             Err(Error::Validation { .. }) => {
                 truncated = true;
                 continue;
             }
             Err(error) => return Err(error),
         };
+        if sbom {
+            sbom_total = sbom_total.saturating_add(bytes.len());
+            let kept = if sbom_total > MAX_SBOM_TOTAL_BYTES { Vec::new() } else { bytes };
+            documents.insert(path, kept);
+            continue;
+        }
         total = total.saturating_add(bytes.len());
         if documents.len() >= MAX_REVISION_DOCUMENTS || total > MAX_REVISION_BYTES {
             return Ok((documents, true));
@@ -866,6 +888,9 @@ fn read_documents(
 }
 
 pub fn origin_documents(manifest: &str) -> Vec<String> {
+    if is_sbom_file(manifest) {
+        return vec![manifest.to_owned()];
+    }
     let mut paths = ancestor_paths(manifest, MANIFEST_NAMES.iter().chain(RELATED_NAMES.iter()));
     let file_name = manifest.rsplit(PATH_SEPARATOR).next();
     let own_name =

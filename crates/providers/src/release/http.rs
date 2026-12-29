@@ -114,9 +114,11 @@ impl<H: ReleaseHttp> RegistryReleaseTransport<H> {
         headers.insert(
             ACCEPT,
             HeaderValue::from_static(match ecosystem {
-                Ecosystem::CratesIo | Ecosystem::Go | Ecosystem::Conan | Ecosystem::Vcpkg => {
-                    TEXT_ACCEPT
-                }
+                Ecosystem::CratesIo
+                | Ecosystem::Go
+                | Ecosystem::Conan
+                | Ecosystem::Vcpkg
+                | Ecosystem::Other => TEXT_ACCEPT,
                 Ecosystem::Npm if request.include_release_times => JSON_ACCEPT,
                 Ecosystem::Npm => NPM_ACCEPT,
                 Ecosystem::NuGet | Ecosystem::PyPi => JSON_ACCEPT,
@@ -139,7 +141,8 @@ impl<H: ReleaseHttp> RegistryReleaseTransport<H> {
             | Ecosystem::CratesIo
             | Ecosystem::PyPi
             | Ecosystem::Conan
-            | Ecosystem::Vcpkg => Vec::new(),
+            | Ecosystem::Vcpkg
+            | Ecosystem::Other => Vec::new(),
             Ecosystem::NuGet => registration_urls(request, first)?,
             Ecosystem::Go => version_info_urls(request, first)?,
         };
@@ -286,7 +289,9 @@ impl ReleaseHttp for ReqwestReleaseHttp {
     fn request_schedule(&self, ecosystem: Ecosystem) -> &Mutex<Option<Instant>> {
         match ecosystem {
             Ecosystem::CratesIo => &NEXT_CRATES_REQUEST,
-            Ecosystem::Npm | Ecosystem::Conan | Ecosystem::Vcpkg => &NEXT_NPM_REQUEST,
+            Ecosystem::Npm | Ecosystem::Conan | Ecosystem::Vcpkg | Ecosystem::Other => {
+                &NEXT_NPM_REQUEST
+            }
             Ecosystem::NuGet => &NEXT_NUGET_REQUEST,
             Ecosystem::PyPi => &NEXT_PYPI_REQUEST,
             Ecosystem::Go => &NEXT_GO_REQUEST,
@@ -376,7 +381,7 @@ fn request_url(request: &ReleaseRequest) -> Result<Url> {
         }
         Ecosystem::PyPi => format!("/pypi/{}/json", Ecosystem::PyPi.package_key(package)),
         Ecosystem::Go => format!("/{}/@v/list", go_escaped(package)),
-        ecosystem @ (Ecosystem::Conan | Ecosystem::Vcpkg) => {
+        ecosystem @ (Ecosystem::Conan | Ecosystem::Vcpkg | Ecosystem::Other) => {
             return Err(failed(ecosystem, NO_RELEASE_SOURCE));
         }
     };
@@ -398,7 +403,7 @@ fn origin(ecosystem: Ecosystem) -> &'static str {
         Ecosystem::NuGet => NUGET_ORIGIN,
         Ecosystem::PyPi => PYPI_ORIGIN,
         Ecosystem::Go => GO_PROXY_ORIGIN,
-        Ecosystem::Conan | Ecosystem::Vcpkg => "",
+        Ecosystem::Conan | Ecosystem::Vcpkg | Ecosystem::Other => "",
     }
 }
 

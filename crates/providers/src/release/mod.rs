@@ -135,7 +135,7 @@ fn validate_package_name(ecosystem: Ecosystem, name: &str) -> Result<()> {
             })
     };
     let valid = match ecosystem {
-        Ecosystem::Conan | Ecosystem::Vcpkg => false,
+        Ecosystem::Conan | Ecosystem::Vcpkg | Ecosystem::Other => false,
         Ecosystem::Go => {
             name.split('/').next().is_some_and(|host| host.contains('.'))
                 && name.split('/').all(|element| {
@@ -218,7 +218,9 @@ impl ReleaseConstraint {
             Ecosystem::NuGet => Ok(Self::NuGet(NugetRange::parse(value))),
             Ecosystem::PyPi => Ok(Self::PyPi(PythonSpecifiers::parse(value))),
             Ecosystem::Go => Ok(Self::Go(ecosystem.version(value))),
-            Ecosystem::Conan | Ecosystem::Vcpkg => Ok(Self::Unsupported(ecosystem)),
+            Ecosystem::Conan | Ecosystem::Vcpkg | Ecosystem::Other => {
+                Ok(Self::Unsupported(ecosystem))
+            }
         }
     }
 

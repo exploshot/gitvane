@@ -205,7 +205,8 @@ impl ReleaseHttp for FakeHttp {
             | Ecosystem::PyPi
             | Ecosystem::Go
             | Ecosystem::Conan
-            | Ecosystem::Vcpkg => &self.npm_schedule,
+            | Ecosystem::Vcpkg
+            | Ecosystem::Other => &self.npm_schedule,
         }
     }
 
@@ -562,7 +563,8 @@ fn release_fixture(ecosystem: Ecosystem) -> (DependencyIdentity, Vec<u8>) {
         | Ecosystem::PyPi
         | Ecosystem::Go
         | Ecosystem::Conan
-        | Ecosystem::Vcpkg => panic!("no release fixture"),
+        | Ecosystem::Vcpkg
+        | Ecosystem::Other => panic!("no release fixture"),
     };
     (identity, payload)
 }
@@ -640,7 +642,8 @@ async fn pre_one_breaking_upgrades_are_flagged_for_both_ecosystems() {
                 | Ecosystem::PyPi
                 | Ecosystem::Go
                 | Ecosystem::Conan
-                | Ecosystem::Vcpkg => panic!("no release fixture"),
+                | Ecosystem::Vcpkg
+                | Ecosystem::Other => panic!("no release fixture"),
             };
             let http = FakeHttp::response(StatusCode::OK, &bytes, HeaderMap::new(), None);
             let result = lookup_release(

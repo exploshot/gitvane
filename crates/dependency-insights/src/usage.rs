@@ -137,9 +137,12 @@ fn usage_token(identity: &DependencyIdentity) -> String {
     match identity.ecosystem {
         Ecosystem::CratesIo => identity.name.replace('-', "_"),
         Ecosystem::PyPi => Ecosystem::PyPi.package_key(&identity.name).replace('-', "_"),
-        Ecosystem::Npm | Ecosystem::NuGet | Ecosystem::Go | Ecosystem::Conan | Ecosystem::Vcpkg => {
-            identity.name.clone()
-        }
+        Ecosystem::Npm
+        | Ecosystem::NuGet
+        | Ecosystem::Go
+        | Ecosystem::Conan
+        | Ecosystem::Vcpkg
+        | Ecosystem::Other => identity.name.clone(),
     }
 }
 
@@ -165,7 +168,7 @@ fn line_tokens(ecosystem: Ecosystem, line: &str) -> Box<dyn Iterator<Item = &str
         Ecosystem::Go => {
             Box::new(line.split('"').skip(1).step_by(2).flat_map(|path| prefixes(path, '/')))
         }
-        Ecosystem::Conan | Ecosystem::Vcpkg => Box::new(std::iter::empty()),
+        Ecosystem::Conan | Ecosystem::Vcpkg | Ecosystem::Other => Box::new(std::iter::empty()),
     }
 }
 
@@ -188,7 +191,7 @@ fn wanted_path(ecosystem: Ecosystem, path: &str) -> bool {
         Ecosystem::NuGet => &DOTNET_EXTENSIONS,
         Ecosystem::PyPi => &PYTHON_EXTENSIONS,
         Ecosystem::Go => &GO_EXTENSIONS,
-        Ecosystem::Conan | Ecosystem::Vcpkg => &[],
+        Ecosystem::Conan | Ecosystem::Vcpkg | Ecosystem::Other => &[],
     };
     let extension = path.rsplit_once('.').map(|(_, extension)| extension);
     extension.is_some_and(|extension| extensions.contains(&extension))
@@ -226,7 +229,7 @@ impl UsageMatcher {
                 let module = regex::escape(&identity.name);
                 format!(r#"^[ \t]*(?:import[ \t]+)?(?:[A-Za-z0-9_.]+[ \t]+)?"{module}(?:/[^"]*)?""#)
             }
-            Ecosystem::Conan | Ecosystem::Vcpkg => {
+            Ecosystem::Conan | Ecosystem::Vcpkg | Ecosystem::Other => {
                 return Err(invalid(USAGES_NOT_READ));
             }
         };
@@ -263,7 +266,8 @@ impl UsageMatcher {
             | Ecosystem::PyPi
             | Ecosystem::Go
             | Ecosystem::Conan
-            | Ecosystem::Vcpkg => UsageKind::Import,
+            | Ecosystem::Vcpkg
+            | Ecosystem::Other => UsageKind::Import,
         };
         Some((column, kind, bounded_text(line_text)))
     }

@@ -340,7 +340,7 @@ pub(super) fn parse(
                 release.stamp = info.time;
             }
         }
-        Ecosystem::Conan | Ecosystem::Vcpkg => {
+        Ecosystem::Conan | Ecosystem::Vcpkg | Ecosystem::Other => {
             return Err(invalid(ecosystem, "no public release source"));
         }
     }

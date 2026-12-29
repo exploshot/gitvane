@@ -268,6 +268,7 @@ pub fn ecosystem_label(ecosystem: Ecosystem) -> &'static str {
         Ecosystem::Go => "Go",
         Ecosystem::Conan => "Conan",
         Ecosystem::Vcpkg => "vcpkg",
+        Ecosystem::Other => "Other (from SBOM files)",
     }
 }
 

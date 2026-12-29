@@ -16,6 +16,7 @@ use gitvane_core::stack_plan::{owned_branches, stack_order};
 use gitvane_core::stack_submission::ConfirmedSubmission;
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::check_outcome::CheckOutcome;
+use shared_types::text_safety::sanitize;
 use shared_types::{
     ConflictAgentDraft, ConflictAgentLane, ConflictAgentProposal, ForeignStackTool,
     PrReviewDecision, RepositoryUnavailableReason, Stack, StackAffectedRef, StackBranchPullRequest,
@@ -442,7 +443,7 @@ pub enum StackRowChange {
 pub struct StackRowPreview {
     pub cell: String,
     pub change: StackRowChange,
-    pub note: Option<String>,
+    pub details: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1741,7 +1742,7 @@ fn after_shape(stack: &Stack, preview: &StackPreview) -> Stack {
 
 fn row_preview(preview: &StackPreview, branch: &str) -> StackRowPreview {
     let settled =
-        |cell: &str, change| StackRowPreview { cell: cell.to_owned(), change, note: None };
+        |cell: &str, change| StackRowPreview { cell: cell.to_owned(), change, details: Vec::new() };
     if preview.leaving_branches.iter().any(|leaving| leaving == branch) {
         return settled(copy::STACK_PREVIEW_LEAVES, StackRowChange::Leaves);
     }
@@ -1780,7 +1781,7 @@ fn row_preview(preview: &StackPreview, branch: &str) -> StackRowPreview {
         }
         None => parts.push(copy::STACK_PREVIEW_STAYS.to_owned()),
     }
-    let note = node.merge_base_collapse.as_ref().map(|collapse| {
+    let mut details = Vec::from_iter(node.merge_base_collapse.as_ref().map(|collapse| {
         parts.push(collapse_badge(collapse.anchor_verdict).to_owned());
         let recovered = collapse.recovered_anchor_oid.as_deref().map(short_oid);
         copy::stack_collapse_explainer(
@@ -1788,7 +1789,11 @@ fn row_preview(preview: &StackPreview, branch: &str) -> StackRowPreview {
             &short_oid(&collapse.graph_merge_base_oid),
             recovered.as_deref(),
         )
-    });
+    }));
+    details.extend(node.conflicted_paths.iter().map(|path| sanitize(path)));
+    if node.more_conflicted_paths > 0 {
+        details.push(copy::stack_more_conflicts(node.more_conflicted_paths));
+    }
     let incoming: Vec<&StackPreviewEdge> =
         preview.after_edges.iter().filter(|edge| edge.child_branch == branch).collect();
     if !incoming.is_empty() && incoming.iter().all(|edge| edge.child_oid.is_none()) {
@@ -1802,7 +1807,7 @@ fn row_preview(preview: &StackPreview, branch: &str) -> StackRowPreview {
     if !joins.is_empty() {
         parts.push(copy::stack_also_merges(&joins));
     }
-    StackRowPreview { cell: joined(parts), change, note }
+    StackRowPreview { cell: joined(parts), change, details }
 }
 
 fn settled_move(preview: &StackPreview, branch: &str) -> bool {

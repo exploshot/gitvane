@@ -9,7 +9,7 @@ use super::common::{ci_word, pill, pull_request_trigger, status_word};
 use super::{StackCards, StackHandler, StackTree};
 use crate::atoms::{
     BadgeTone, IconButtonKind, IconName, TooltipExt, action_click, action_press, badge, focus_ring,
-    icon_button, lane_canvas, meta_text, muted_text, press, pressable, text_action,
+    icon_button, lane_canvas, lane_tail, meta_text, muted_text, press, pressable, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -168,6 +168,25 @@ fn preview_tint(preview: &StackRowPreview) -> Option<Tint> {
     }
 }
 
+fn detail_block(lane_px: f32, rail: DisplayRail, lines: &[String]) -> Div {
+    let lane = div()
+        .relative()
+        .flex_none()
+        .self_stretch()
+        .w(px(lane_px))
+        .child(lane_tail(rail).top_0().w(px(lane_px)));
+    layout::inline(layout::NORMAL)
+        .px_2()
+        .child(cell(theme::STACK_NUMBER_COLUMN_PX))
+        .child(lane)
+        .child(
+            gpui_base::v_flex()
+                .flex_1()
+                .min_w_0()
+                .children(lines.iter().map(|line| meta_text(line.clone()).truncate())),
+        )
+}
+
 fn table_row(
     index: usize,
     lane_px: f32,
@@ -201,11 +220,12 @@ fn table_row(
     let row_focus = cards.row_focus(&row_id);
     let selector = row_id.clone();
     let pressed = pressable(body, row_id, press(action_click(on_action, row.select)));
-    let note = row.preview.as_ref().and_then(|preview| preview.note.clone());
-    div()
-        .debug_selector(move || selector)
-        .child(focus_ring(pressed, &row_focus))
-        .children(note.map(|note| meta_text(note).px_2()))
+    let details = row
+        .preview
+        .as_ref()
+        .filter(|preview| !preview.details.is_empty())
+        .map(|preview| detail_block(lane_px, row.rail.clone(), &preview.details));
+    div().debug_selector(move || selector).child(focus_ring(pressed, &row_focus)).children(details)
 }
 
 fn trunk_row(trunk: &StackTrunkRow, index: usize, lane_px: f32) -> Div {

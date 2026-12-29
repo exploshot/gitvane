@@ -92,6 +92,7 @@ pub(super) struct Halt {
     pub secondary_tip: Option<Oid>,
     pub cause: HaltCause,
     pub carry: Option<Carry>,
+    pub paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,7 +104,7 @@ pub(super) struct Carry {
 
 pub(super) enum Replay {
     Replayed { tip: Oid, tier: StackResolutionTier },
-    Halted(Halt),
+    Halted(Box<Halt>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -525,6 +526,7 @@ pub(super) fn replay_commits(
                     (tree, dropped)
                 }
                 Join::Conflicted(mut index) => {
+                    let paths = conflicted_paths(&index)?;
                     let carry = carry_conflict(
                         repository,
                         &mut index,
@@ -534,22 +536,24 @@ pub(super) fn replay_commits(
                         line,
                         &commits[position + 1..],
                     )?;
-                    return Ok(Replay::Halted(Halt {
+                    return Ok(Replay::Halted(Box::new(Halt {
                         base,
                         picked: *picked,
                         secondary_tip,
                         cause: HaltCause::Conflict,
                         carry,
-                    }));
+                        paths,
+                    })));
                 }
                 Join::Diverged(diverged_paths) => {
-                    return Ok(Replay::Halted(Halt {
+                    return Ok(Replay::Halted(Box::new(Halt {
                         base,
                         picked: *picked,
                         secondary_tip,
+                        paths: diverged_paths.clone(),
                         cause: HaltCause::JoinTreeDiverged { diverged_paths },
                         carry: None,
-                    }));
+                    })));
                 }
             };
             let (tree, dropped) = tree;
@@ -583,6 +587,7 @@ pub(super) fn replay_commits(
         let Some((tree, accepted_tier, dropped)) =
             decide_merge_tree(repository, &mut index, synthetic, structural_enabled)?
         else {
+            let paths = conflicted_paths(&index)?;
             let carry = carry_conflict(
                 repository,
                 &mut index,
@@ -592,13 +597,14 @@ pub(super) fn replay_commits(
                 line,
                 &commits[position + 1..],
             )?;
-            return Ok(Replay::Halted(Halt {
+            return Ok(Replay::Halted(Box::new(Halt {
                 base,
                 picked: *picked,
                 secondary_tip,
                 cause: HaltCause::Conflict,
                 carry,
-            }));
+                paths,
+            })));
         };
         if accepted_tier != StackResolutionTier::CherryPick {
             tier = accepted_tier;
@@ -1175,7 +1181,7 @@ fn replay_line(
             secondary_tip,
         )? {
             Replay::Replayed { tip, tier } => Outcome::Rewritten { tip, tier },
-            Replay::Halted(halt) => Outcome::Halted(halt),
+            Replay::Halted(halt) => Outcome::Halted(*halt),
         },
     )
 }

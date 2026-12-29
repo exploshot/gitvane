@@ -746,6 +746,10 @@ pub fn stack_replaced(old: &str, new: &str) -> String {
     format!("{old}{}{new}", super::SPACED_ARROW)
 }
 
+pub fn stack_more_conflicts(count: usize) -> String {
+    format!("and {count} more")
+}
+
 pub fn stack_also_merges(parents: &[&str]) -> String {
     format!("also merges {}", parents.join(", "))
 }

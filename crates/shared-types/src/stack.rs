@@ -668,10 +668,14 @@ stack_type!(record StackNodeMergeBaseCollapse {
     pub collapse: StackMergeBaseCollapse,
 });
 
+pub const MAX_STACK_PREVIEW_CONFLICT_PATHS: usize = 20;
+
 stack_type!(record StackNodePreview {
     pub branch_name: String,
     pub verdict: StackNodePreviewVerdict,
     pub merge_base_collapse: Option<StackMergeBaseCollapse>,
+    pub conflicted_paths: Vec<String>,
+    pub more_conflicted_paths: usize,
 });
 
 stack_type!(record StackPreviewEdge {

@@ -8,9 +8,10 @@ use gitvane_core::stack_plan::{layer_bases, layer_faults, stack_name_fault, stac
 use gitvane_core::stack_provider_binding::StackProviderBindPreview;
 use shared_types::provider::ProviderRequestState;
 use shared_types::{
-    Stack, StackBackupRestore, StackNodePreviewVerdict, StackOperation, StackOperationState,
-    StackPreview, StackPreviewEdge, StackRestorePoint, StackRestorePointStatus, StackStepState,
-    StackSubmissionAction, StackSubmissionPreview, StackSubmissionReceipt, WorktreeOverlapReport,
+    Stack, StackBackupRestore, StackNodePreview, StackNodePreviewVerdict, StackOperation,
+    StackOperationState, StackPreview, StackPreviewEdge, StackRestorePoint,
+    StackRestorePointStatus, StackStepState, StackSubmissionAction, StackSubmissionPreview,
+    StackSubmissionReceipt, WorktreeOverlapReport,
 };
 use std::collections::BTreeSet;
 use store::{StackPlanDraft, StackPlanLayerSource};
@@ -393,6 +394,20 @@ pub fn preview(preview: &StackPreview, show_before: bool, show_verdicts: bool) -
             .collect();
         text.push_str(&render_table(VERDICTS_TITLE, VERDICT_HEADERS, rows));
     }
+    for node in preview.nodes.iter().filter(|node| !node.conflicted_paths.is_empty()) {
+        text.push_str(&conflicts(node));
+    }
+    text
+}
+
+fn conflicts(node: &StackNodePreview) -> String {
+    let mut text = format!("{}{CONFLICTS_SUFFIX}\n", sanitize(&node.branch_name));
+    for path in &node.conflicted_paths {
+        text.push_str(&format!("  {}\n", sanitize(path)));
+    }
+    if node.more_conflicted_paths > 0 {
+        text.push_str(&format!("  and {} more\n", node.more_conflicted_paths));
+    }
     text
 }
 
@@ -518,6 +533,7 @@ pub fn submission_receipt(receipt: &StackSubmissionReceipt) -> String {
     format!("submitted stack operation {}\n", sanitize(receipt.operation_id.as_str()))
 }
 
+const CONFLICTS_SUFFIX: &str = " conflicts in:";
 const LEAVES_SUFFIX: &str = " is merged and leaves the stack";
 const LAND_TITLE: &str = "Stack land preview";
 const LAND_HEADERS: [&str; 4] = ["ORDER", "PR", "HEAD", "CURRENT BASE"];

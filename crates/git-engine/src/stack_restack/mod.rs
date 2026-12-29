@@ -13,12 +13,12 @@ use std::path::Path;
 use git2::{Oid, Repository};
 use shared_errors::{Error, StackRejection};
 use shared_types::{
-    StackAffectedRef, StackBackupRestore, StackCheckoutRefresh, StackId, StackMergeBaseCollapse,
-    StackNodeMergeBaseCollapse, StackNodePreview, StackNodePreviewVerdict, StackOperation,
-    StackOperationId, StackOperationKind, StackOperationState, StackOperationStep, StackPause,
-    StackPauseReason, StackPreview, StackPreviewEdge, StackRefreshedCheckout,
-    StackResolutionDetail, StackResolutionProvenance, StackResolutionTier, StackRestoredRef,
-    StackStepAction, StackStepState,
+    MAX_STACK_PREVIEW_CONFLICT_PATHS, StackAffectedRef, StackBackupRestore, StackCheckoutRefresh,
+    StackId, StackMergeBaseCollapse, StackNodeMergeBaseCollapse, StackNodePreview,
+    StackNodePreviewVerdict, StackOperation, StackOperationId, StackOperationKind,
+    StackOperationState, StackOperationStep, StackPause, StackPauseReason, StackPreview,
+    StackPreviewEdge, StackRefreshedCheckout, StackResolutionDetail, StackResolutionProvenance,
+    StackResolutionTier, StackRestoredRef, StackStepAction, StackStepState,
 };
 
 use crate::StructuralPolicy;
@@ -2194,8 +2194,11 @@ fn build_preview(
                 child_oid: after_oid.clone(),
             });
         }
+        let (conflicted_paths, more_conflicted_paths) = preview_conflicts(&entry.outcome);
         nodes.push(StackNodePreview {
             branch_name: entry.line.branch_name.clone(),
+            conflicted_paths,
+            more_conflicted_paths,
             verdict,
             merge_base_collapse: collapses.get(&entry.line.branch_name).cloned(),
         });
@@ -2211,6 +2214,17 @@ fn build_preview(
         leaving_branches: Vec::new(),
         signatures: Default::default(),
     })
+}
+
+fn preview_conflicts(outcome: &Outcome) -> (Vec<String>, usize) {
+    let paths: BTreeSet<&String> = match outcome {
+        Outcome::Halted(halt) => halt.paths.iter().collect(),
+        Outcome::HeldCarry(carry) => carry.paths.iter().collect(),
+        _ => BTreeSet::new(),
+    };
+    let more = paths.len().saturating_sub(MAX_STACK_PREVIEW_CONFLICT_PATHS);
+    let shown = paths.into_iter().take(MAX_STACK_PREVIEW_CONFLICT_PATHS).cloned().collect();
+    (shown, more)
 }
 
 fn rewritten_moves(

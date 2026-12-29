@@ -623,6 +623,15 @@ fn conflicted_fanout_scenario(name: &str) -> Scenario {
     })
 }
 
+#[test]
+fn a_conflicting_restack_preview_names_its_file() {
+    let preview = conflicted_fanout_scenario("restack-preview-conflict-file").preview();
+    let node = preview.nodes.iter().find(|node| node.branch_name == BRANCH_B).unwrap();
+    assert_eq!(node.verdict, StackNodePreviewVerdict::NeedsResolution);
+    assert_eq!(node.conflicted_paths, vec![TRACKED_FILE.to_string()]);
+    assert_eq!(node.more_conflicted_paths, 0);
+}
+
 fn stack_rejection(error: Error) -> StackRejection {
     match error {
         Error::Stack { reason } => reason,

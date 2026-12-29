@@ -380,7 +380,11 @@ impl RepositoryView {
     ) {
         let refused = match intent {
             ContextIntent::Less => self.shown_diff_mut().less_context(file, gap),
-            ContextIntent::Fold | ContextIntent::FoldAll | ContextIntent::WholeLine { .. } => {
+            ContextIntent::Fold
+            | ContextIntent::FoldAll
+            | ContextIntent::WholeLine { .. }
+            | ContextIntent::ShowTable(_)
+            | ContextIntent::TableRows => {
                 self.shown_diff_mut().fold(file, gap, intent);
                 Ok(())
             }
@@ -389,6 +393,7 @@ impl RepositoryView {
                 .begin_context(file, gap, direction)
                 .map(|load| self.load_context(load, cx)),
         };
+        self.load_table(file, intent, self.shown_slot(), cx);
         if let Err(error) = refused {
             push_note(&self.messages, copy::DIFF_CONTEXT_FAILED, Some(error.to_string()), cx);
         }

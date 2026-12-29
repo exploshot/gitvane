@@ -816,6 +816,12 @@ const DIFF_CONTEXT_WHOLE_LINE: &str = "whole";
 const DIFF_CONTEXT_WHOLE_OLD_LINE: &str = "whole-old";
 const DIFF_CONTEXT_FOLD: &str = "fold";
 const DIFF_CONTEXT_FOLD_ALL: &str = "fold-all";
+const DIFF_CONTEXT_TABLE: &str = "table";
+const DIFF_CONTEXT_TABLE_ROWS: &str = "table-rows";
+pub const DIFF_TABLE_ID: &str = "diff-view-table";
+pub const DIFF_TEXT_ID: &str = "diff-view-text";
+pub const DIFF_TABLE_NOTES_ID: &str = "diff-table-notes";
+pub const DIFF_TABLE_SELECTOR: &str = "diff-table";
 
 formatted_id!(working_row_selector => working_row_id(index: usize), "{WORKING_ROW_PREFIX}{index}");
 formatted_id!(working_action_selector => working_action_id(index: usize), "{WORKING_ACTION_PREFIX}{index}");
@@ -839,6 +845,8 @@ pub fn diff_context_selector(intent: ContextIntent, file: usize, gap: usize) -> 
         ContextIntent::FoldAll => DIFF_CONTEXT_FOLD_ALL,
         ContextIntent::WholeLine { old: true } => DIFF_CONTEXT_WHOLE_OLD_LINE,
         ContextIntent::WholeLine { old: false } => DIFF_CONTEXT_WHOLE_LINE,
+        ContextIntent::ShowTable(_) => DIFF_CONTEXT_TABLE,
+        ContextIntent::TableRows => DIFF_CONTEXT_TABLE_ROWS,
     };
     format!("{DIFF_CONTEXT_PREFIX}{kind}-{file}-{gap}")
 }
@@ -852,6 +860,8 @@ formatted_id!(diff_agent_marker_id(suggestion: &str) -> SharedString, "diff-agen
 pub const DIFF_TICKET_TEXT_ID: &str = "diff-ticket-text";
 
 formatted_id!(diff_ticket_id(scope: impl Debug, old: Option<u32>, new: Option<u32>) -> SharedString, "diff-ticket-{scope:?}-{old:?}-{new:?}");
+
+formatted_id!(table_cell_id(file: usize, row: Option<usize>, column: usize) -> SharedString, "diff-table-cell-{file}-{row:?}-{column}");
 
 prefixed_id!(lfs_download_id, LFS_DOWNLOAD_PREFIX = "lfs-download-", &str);
 

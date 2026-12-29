@@ -12,12 +12,15 @@ use crate::jobs::{
     BackgroundJobs, JobCanceller, JobTracking, is_cancelled, spawn_tracked_with, track_lfs_download,
 };
 use crate::messages::{MessageCentre, MessageKey, MessageKind};
-use crate::model::{DiffEffect, DiffModel, LfsDownloadTarget, LoadedImage, PictureId};
+use crate::model::{
+    ContextIntent, DiffEffect, DiffModel, LfsDownloadTarget, LoadedImage, PictureId,
+};
 use crate::organisms::LfsConsent;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 
 const IMAGE_MESSAGE_GROUP: &str = "image-load:";
 const UASSET_MESSAGE_GROUP: &str = "uasset-load:";
+const TABLE_MESSAGE_GROUP: &str = "table-load:";
 
 struct BlobLoadCopy {
     label: &'static str,
@@ -130,6 +133,39 @@ pub(super) trait DiffMediaHost: Sized + 'static {
     ) {
         let blobs = self.media_diff(slot).pending_uassets();
         self.load_uasset_blobs(path, blobs, generation, slot, cx);
+    }
+
+    fn load_table(
+        &mut self,
+        file: usize,
+        intent: ContextIntent,
+        slot: Self::Slot,
+        cx: &mut Context<Self>,
+    ) {
+        let diff = self.media_diff(slot);
+        let request = diff.table_request(file);
+        let generation = diff.generation();
+        let (ContextIntent::ShowTable(true), Some(request), Some(path)) =
+            (intent, request, self.media_path(slot))
+        else {
+            return;
+        };
+        let (runtime, jobs, messages) = self.media_services();
+        let key = request.path.clone();
+        let loading = runtime.diff_table(path, request);
+        load_diff_blob(
+            (jobs, messages),
+            BlobLoadCopy {
+                label: copy::JOB_LOADING_TABLE,
+                message_group: TABLE_MESSAGE_GROUP,
+                failure: copy::TABLE_LOAD_FAILED,
+            },
+            vec![(key, loading)],
+            String::clone,
+            |diff, generation, path, sheet, _renderer| diff.apply_table(generation, path, sheet),
+            (generation, move |view: &mut Self| view.media_diff_mut(slot)),
+            cx,
+        );
     }
 
     fn load_uasset_blobs<I>(

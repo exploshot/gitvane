@@ -1,4 +1,5 @@
 use super::*;
+use crate::copy;
 use crate::model::CompareBasis;
 use git_engine::LogFilter;
 
@@ -614,6 +615,22 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn diff_table(
+        &self,
+        path: PathBuf,
+        request: TableRequest,
+    ) -> RuntimeFuture<Arc<TableSheet>> {
+        self.on_session(move |session| async move {
+            let before = table_text(&session, &path, request.before.as_ref()).await?;
+            let after = table_text(&session, &path, request.after.as_ref()).await?;
+            run_blocking(TABLE_OPERATION, move || {
+                let refused = Error::Validation { reason: copy::TABLE_REFUSED.to_owned() };
+                request.sheet(before, after).ok_or(refused)
+            })
+            .await
+        })
+    }
+
     pub fn image_blob(
         &self,
         path: PathBuf,
@@ -770,4 +787,18 @@ impl RepositoryRuntime {
             })
         })
     }
+}
+
+async fn table_text(
+    session: &Arc<DashboardSession>,
+    path: &Path,
+    source: Option<&shared_types::DiffBlob>,
+) -> Result<Option<String>> {
+    let Some(source) = source.cloned() else {
+        return Ok(None);
+    };
+    let read = ReadOperation::TableText { source };
+    let text = session.load(path.to_path_buf(), read).await?.into_table_text()?;
+    let refused = Error::Validation { reason: copy::TABLE_REFUSED.to_owned() };
+    text.map(Some).ok_or(refused)
 }

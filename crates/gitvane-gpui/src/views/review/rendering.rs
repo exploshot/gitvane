@@ -60,6 +60,7 @@ impl Render for ReviewView {
             Rc::new(move |file, hunk, intent, cx: &mut App| {
                 entity.update(cx, |view, cx| {
                     view.shown_diff_mut().fold(file, hunk, intent);
+                    view.load_table(file, intent, view.shown_slot(), cx);
                     cx.notify();
                 })
             })

@@ -14,8 +14,8 @@ use crate::atoms::{
     AvatarSource, ClickHandler, HScroll, IconButtonKind, IconName, IconSize, LineDecoration,
     LineFlow, LineLayers, RangeAction, TokenHover, TooltipExt, decorated_diff_line, diff_line,
     flow_list, flow_top, flow_width_px, flow_window, focus_ring, hscrollbar, icon_button,
-    icon_sized, jump_to_row, muted_text, press, press_if, pressable, range_background, ranged,
-    scrolled_rows, secondary_button, text_action, text_input, virtual_list,
+    icon_sized, jump_to_row, meta_text, muted_text, press, press_if, pressable, range_background,
+    ranged, scrolled_rows, secondary_button, text_action, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -23,18 +23,19 @@ use crate::element_ids::{
     DIFF_EDIT_ID, DIFF_EMPTY_SELECTOR, DIFF_FOCUS_ID, DIFF_FOLD_ALL_ID, DIFF_HEADER_SELECTOR,
     DIFF_HISTORY_ID, DIFF_HUNK_SELECTOR, DIFF_LAYOUT_SPLIT_ID, DIFF_LAYOUT_UNIFIED_ID,
     DIFF_LESS_ALL_ID, DIFF_LIST_ID, DIFF_LIST_SELECTOR, DIFF_MODE_FILE_ID, DIFF_MORE_ID,
-    DIFF_NEXT_HUNK_ID, DIFF_PATH_ID, DIFF_PINNED_SELECTOR, DIFF_PREVIOUS_HUNK_ID,
-    DIFF_WHITESPACE_ID, DIFF_WRAP_ID, FILE_VIEW_ID, FILE_VIEW_INPUT_SELECTOR, INSPECTION_LIST_ID,
-    INSPECTION_LIST_SELECTOR, KEY_ESCAPE, REVIEW_MARK_TOGGLE_ID, diff_agent_marker_id,
-    diff_context_id, diff_line_id, diff_line_selector, diff_more_selected, diff_note_marker_id,
-    diff_ticket_id, file_revert_id, hunk_revert_id, lfs_download_id,
+    DIFF_NEXT_HUNK_ID, DIFF_PATH_ID, DIFF_PINNED_SELECTOR, DIFF_PREVIOUS_HUNK_ID, DIFF_TABLE_ID,
+    DIFF_TABLE_NOTES_ID, DIFF_TEXT_ID, DIFF_WHITESPACE_ID, DIFF_WRAP_ID, FILE_VIEW_ID,
+    FILE_VIEW_INPUT_SELECTOR, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR, KEY_ESCAPE,
+    REVIEW_MARK_TOGGLE_ID, diff_agent_marker_id, diff_context_id, diff_line_id, diff_line_selector,
+    diff_more_selected, diff_note_marker_id, diff_ticket_id, file_revert_id, hunk_revert_id,
+    lfs_download_id,
 };
 use crate::model::{
     AgentSuggestionRow, BlameLine, BlameModel, CodeNotesModel, ContextIntent,
     DependencyInsightsModel, DiffLayout, DiffLineView, DiffMode, DiffModel, DiffRow, DiffStatus,
     Emphasis, FileHeader, FilePaths, FileState, FileStats, InspectionModel, InspectionStatus,
-    LfsDownloadTarget, LineAnchor, LineToken, RangeGesture, RowHeights, ThreadColumn,
-    image_lfs_target, middle_ellipsis, syntax_language, uasset_lfs_target,
+    LfsDownloadTarget, LineAnchor, LineToken, RangeGesture, RowHeights, TableState, TableSwitch,
+    ThreadColumn, image_lfs_target, middle_ellipsis, syntax_language, uasset_lfs_target,
 };
 use crate::molecules::{
     BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, LfsDownloadState, OverflowItem,
@@ -45,6 +46,7 @@ use crate::molecules::{
 use crate::organisms::node_canvas::measure_layer;
 use crate::organisms::source_editor::{SourceEditor, source_editor};
 use crate::organisms::{DetailIntent, IntentAction};
+use crate::organisms::{TableView, table_head, table_line};
 use crate::organisms::{ThreadAction, image_compare, image_sheet, inline_thread, uasset_compare};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
@@ -270,7 +272,7 @@ fn file_row(file: &FileHeader) -> Div {
         .children(file.encoding.map(|label| div().ml_auto().child(muted_text(label))))
 }
 
-fn pinned_header(text: SharedString) -> Div {
+fn pinned_bar(content: impl IntoElement) -> Div {
     div()
         .debug_selector(|| DIFF_PINNED_SELECTOR.to_owned())
         .absolute()
@@ -281,7 +283,7 @@ fn pinned_header(text: SharedString) -> Div {
         .flex()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
-        .child(hunk_header(None, text, None))
+        .child(content)
 }
 
 fn lfs_download_state(
@@ -402,7 +404,10 @@ fn line_flow(props: &DiffViewer) -> LineFlow {
     let model = props.model;
     let width = flow_width_px(props.scroll);
     LineFlow {
-        x_px: model.flow().x_px(model.max_hscroll(width)),
+        x_px: match model.flow().wrap() {
+            true => 0.0,
+            false => model.flow().x_px(model.max_hscroll(width)),
+        },
         columns: model.wrap_columns(width),
         scroll: false,
     }
@@ -646,7 +651,53 @@ fn row(
             block_slice(index, *slice, theme::DIFF_UASSET_BLOCK_ROWS, content).into_any_element()
         }
         DiffRow::UassetSlice { .. } => div().into_any_element(),
+        DiffRow::Table { file, line, sheet } => {
+            table_line(*file, sheet, *line, table_view(props), props.on_context)
+        }
     }
+}
+
+fn table_view(props: &DiffViewer) -> TableView {
+    let width_px = flow_width_px(props.scroll);
+    TableView { x_px: props.model.flow().x_px(props.model.max_hscroll(width_px)), width_px }
+}
+
+fn table_switch(props: &DiffViewer, top: usize) -> Option<Div> {
+    let TableSwitch { file, state } = props.model.table_switch(top)?;
+    let tabled = state.is_some();
+    let segment = |id: &'static str, label: &'static str, table: bool| {
+        let show = Rc::clone(props.on_context);
+        let scroll = props.scroll.clone();
+        let heights = props.model.row_heights(flow_width_px(props.scroll));
+        let header = props.model.file_row(file).filter(|row| *row < top);
+        view_segment(id, label, tabled == table, move |_, _, cx| {
+            if tabled == table {
+                return;
+            }
+            if let Some(row) = header {
+                jump_to_row(&scroll, &heights, row);
+            }
+            show(file, 0, ContextIntent::ShowTable(table), cx)
+        })
+    };
+    let loading = state == Some(TableState::Loading);
+    let label = if loading { copy::TABLE_LOADING } else { copy::DIFF_VIEW_TABLE };
+    let note = match &state {
+        Some(TableState::Ready(sheet)) if !sheet.notes.is_empty() => Some(
+            div()
+                .id(DIFF_TABLE_NOTES_ID)
+                .min_w_0()
+                .truncate()
+                .hint(sheet.notes.clone())
+                .child(meta_text(sheet.notes.clone())),
+        ),
+        _ => None,
+    };
+    let switch = segmented_control(vec![
+        segment(DIFF_TABLE_ID, label, true),
+        segment(DIFF_TEXT_ID, copy::DIFF_VIEW_TEXT, false),
+    ]);
+    Some(layout::inline(px(theme::SPACE_8_PX)).min_w_0().children(note).child(switch.flex_none()))
 }
 
 fn hunk_navigation(props: &DiffViewer, top: usize) -> Option<Div> {
@@ -1059,6 +1110,7 @@ fn diff_header(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div 
                 edit(cx)
             })
         }))
+        .children(diff_mode.then(|| table_switch(props, top)).flatten())
         .child(view_switch(props, model.layout(), on_layout).flex_none())
         .child(
             layout::inline(px(theme::SPACE_8_PX))
@@ -1234,7 +1286,11 @@ fn diff_body(props: &DiffViewer, heights: &RowHeights, top: usize) -> AnyElement
                 })
                 .collect();
             let pinned = model.pinned_header(top);
-            let hscroll = (!model.flow().wrap()).then(|| HScroll {
+            let pinned_table = model
+                .pinned_table(top)
+                .map(|(file, sheet)| pinned_bar(table_head(file, sheet, table_view(props))));
+            let scrolls = !model.flow().wrap() || model.has_tables();
+            let hscroll = scrolls.then(|| HScroll {
                 offset: model.flow().hscroll(),
                 max_px: model.max_hscroll(flow_width_px(props.scroll)),
             });
@@ -1248,7 +1304,8 @@ fn diff_body(props: &DiffViewer, heights: &RowHeights, top: usize) -> AnyElement
                         .debug_selector(|| DIFF_LIST_SELECTOR.to_owned()),
                 )
                 .children(scrollbar)
-                .children(pinned.map(|header| pinned_header(header.clone())))
+                .children(pinned.map(|header| pinned_bar(hunk_header(None, header.clone(), None))))
+                .children(pinned_table)
                 .into_any_element()
         }
     }

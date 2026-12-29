@@ -372,6 +372,7 @@ mod diagram_block;
 mod full_size_view;
 mod image_compare;
 mod inline_thread;
+mod table_compare;
 mod thread_comment;
 mod uasset_compare;
 pub use code_notes_modal::{
@@ -386,5 +387,6 @@ pub use diagram_block::diagram_block;
 pub use full_size_view::FullSizeView;
 pub use image_compare::{image_compare, image_sheet};
 pub use inline_thread::{ThreadAction, ThreadIntent, inline_thread};
+pub use table_compare::{TableView, table_head, table_line};
 pub use thread_comment::{ThreadFace, thread_header};
 pub use uasset_compare::uasset_compare;

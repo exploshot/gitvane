@@ -8,7 +8,7 @@ use gitvane_core::lfs_checkout::LfsQuestion;
 use gitvane_gpui::atoms::ActionHandler;
 use gitvane_gpui::element_ids::{commit_row_selector, lfs_download_id};
 use gitvane_gpui::jobs::JobOutcome;
-use gitvane_gpui::model::{Anchoring, DiffLayout, DiffRow, TokenCache, flatten};
+use gitvane_gpui::model::{Anchoring, DiffLayout, DiffRow, TextTables, TokenCache, flatten};
 use gitvane_gpui::organisms::{CheckoutQuestion, LfsConsent};
 use gitvane_gpui::shortcuts::CloseTab;
 use gitvane_gpui::{copy, element_ids, theme};
@@ -45,6 +45,7 @@ fn binary_row(files: &[Arc<DiffFile>]) -> DiffRow {
         DiffLayout::Unified,
         Anchoring::Staging,
         &mut TokenCache::new(theme::REVIEW_PARSED_FILES_CAPACITY),
+        &TextTables::default(),
     );
     rows.into_iter()
         .find(|row| matches!(row, DiffRow::Binary { slice: 0, .. }))

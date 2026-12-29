@@ -3,18 +3,16 @@ use std::collections::HashSet;
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{App, Div, SharedString, Window, px, rgb};
-use shared_types::{UassetSummaryRead, text_safety};
+use shared_types::UassetSummaryRead;
 
 use crate::atoms::muted_text;
 use crate::copy;
 use crate::element_ids::{UASSET_COMPARE_SELECTOR, UASSET_TABLE_SELECTOR, lfs_download_id};
-use crate::model::{DiffLayout, UassetPreview, UassetReady, uasset_notice_line};
+use crate::model::{DiffLayout, UassetPreview, UassetReady, changed_text, uasset_notice_line};
 use crate::molecules::{LfsDownloadState, lfs_download_row};
 use crate::organisms::image_compare;
 use crate::theme;
 use gpui_base::v_flex;
-
-const ROW_TEXT_LIMIT: usize = 256;
 
 #[derive(IntoElement)]
 pub struct UassetCompare {
@@ -52,37 +50,12 @@ fn classify(preview: Option<&UassetPreview>) -> (Option<&UassetReady>, Option<&U
     }
 }
 
-fn changed_text(before: Option<&str>, after: Option<&str>, empty: &'static str) -> String {
-    let safe = |value: &str| safe_row_text(value.to_owned());
-    match (before, after) {
-        (Some(before), Some(after)) if before != after => {
-            format!("{}{}{}", safe(before), copy::SPACED_ARROW, safe(after))
-        }
-        (_, Some(after)) => safe(after),
-        (Some(before), None) => safe(before),
-        (None, None) => empty.to_owned(),
-    }
-}
-
 fn imports_delta(before: &[String], after: &[String]) -> (usize, usize) {
     let before_set: HashSet<&str> = before.iter().map(String::as_str).collect();
     let after_set: HashSet<&str> = after.iter().map(String::as_str).collect();
     let added = after.iter().filter(|package| !before_set.contains(package.as_str())).count();
     let removed = before.iter().filter(|package| !after_set.contains(package.as_str())).count();
     (added, removed)
-}
-
-fn safe_row_text(value: String) -> String {
-    let filtered: String = value
-        .chars()
-        .filter(|character| !character.is_control() && !text_safety::is_bidi_control(*character))
-        .collect();
-    if filtered.chars().count() <= ROW_TEXT_LIMIT {
-        return filtered;
-    }
-    let mut truncated: String = filtered.chars().take(ROW_TEXT_LIMIT).collect();
-    truncated.push('…');
-    truncated
 }
 
 fn field_row(label: &'static str, value: String) -> Div {

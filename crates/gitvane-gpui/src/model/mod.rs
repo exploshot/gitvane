@@ -218,6 +218,7 @@ mod tab_model;
 mod terminal_colors;
 mod terminal_tabs;
 mod text_flow;
+mod text_tables;
 mod thread_anchor;
 mod thread_ui;
 pub mod times;
@@ -579,6 +580,10 @@ pub use quit_agreement::QuitAgreement;
 pub use release_start::{
     ReleaseAsk, ReleaseStartAction, ReleaseStartModel, ReleaseStepRow, ReleaseStop,
     ReleaseStopRequest, ReleaseSubject, release_conflict,
+};
+pub use text_tables::{
+    TableLine, TableRequest, TableSheet, TableState, TableSwitch, TextTables, changed_text,
+    safe_row_text, table_cell_text, table_width_px,
 };
 pub use undo::{UndoConfirmation, UndoModel, undo_request};
 

@@ -160,11 +160,21 @@ fn place_threads(
     ui: &ThreadUi,
 ) -> Placement {
     let index = line_index(rows, files);
+    let tabled: HashSet<usize> = rows
+        .iter()
+        .filter_map(|row| match row {
+            DiffRow::Table { file, .. } => Some(*file),
+            _ => None,
+        })
+        .collect();
     let mut placement = Placement::new();
     for (id, thread) in threads.iter().enumerate() {
         let Some(anchor) = &thread.anchor else {
             continue;
         };
+        if file_of(files, anchor).is_some_and(|file| tabled.contains(&file)) {
+            continue;
+        }
         let Some(spot) = spot_of(&index, files, anchor) else {
             continue;
         };

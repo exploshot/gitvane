@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use gitvane_gpui::model::{
     Anchoring, DiffEffect, DiffLayout, DiffModel, DiffRow, FileLocation, ProviderReviewModel,
-    ReviewRevisions, SourceOrigin, SourceSyntax, SyntaxKind, SyntaxLanguage, TokenCache,
-    changed_word_ranges, flatten, sourced_emphases, syntax_emphases,
+    ReviewRevisions, SourceOrigin, SourceSyntax, SyntaxKind, SyntaxLanguage, TextTables,
+    TokenCache, changed_word_ranges, flatten, sourced_emphases, syntax_emphases,
 };
 use gitvane_gpui::theme;
 use shared_types::provider::{ProviderCommentPage, ProviderReviewComment};
@@ -162,6 +162,7 @@ fn a_typescript_diff_line_with_a_division_still_highlights() {
         DiffLayout::Unified,
         Anchoring::Staging,
         &mut TokenCache::new(theme::REVIEW_PARSED_FILES_CAPACITY),
+        &TextTables::default(),
     );
     let highlighted: Vec<_> = rows
         .iter()

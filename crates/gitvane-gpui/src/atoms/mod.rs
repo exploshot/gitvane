@@ -34,6 +34,7 @@ mod status_icon;
 mod stepper;
 mod surface;
 mod tab_pill;
+mod table_cell;
 mod terminal_canvas;
 mod text_field;
 mod toggle;
@@ -111,6 +112,7 @@ pub use surface::{
     surface, surface_style, toolbar_divider, vertical_divider,
 };
 pub use tab_pill::{compact_tab, tab_pill, toolbar_tab, underline_tab};
+pub use table_cell::table_cell;
 pub use terminal_canvas::{
     GlyphRun, TerminalCanvasStyle, TerminalLinkHover, cell_bounds, glyph_runs, terminal_canvas,
 };

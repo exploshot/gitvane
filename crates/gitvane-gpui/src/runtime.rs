@@ -260,7 +260,8 @@ use crate::model::{
     MarkChange, PageRequest, ParsedSources, PictureId, PreviewTarget, ProviderReference,
     PullRequestCheckoutTarget, RangeSummary, RepositoryData, RepositoryOfflineMarks,
     ReviewMarksSnapshot, ReviewTarget, RunGroup, SourceOrigin, SourceRequest, SourceSyntax,
-    StackOutcome, StackPlan, SubmodulePage, commit_range, conversation_comments, image_preview,
+    StackOutcome, StackPlan, SubmodulePage, TableRequest, TableSheet, commit_range,
+    conversation_comments, image_preview,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::pull_requests::{
@@ -296,6 +297,7 @@ const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
 const PICTURE_OPERATION: &str = "read_picture";
 static PICTURE_SLOTS: Semaphore = Semaphore::const_new(2);
 const HIGHLIGHT_OPERATION: &str = "diff_highlight_sources";
+const TABLE_OPERATION: &str = "diff_text_tables";
 const EXPLORER_SECTIONS_PATCH_FIELD: &str = "explorerSections";
 const WORKTREE_SETTINGS_OPERATION: &str = "worktree_settings";
 const BRANCH_INTEGRATION_SETTINGS_OPERATION: &str = "branch_integration_settings";

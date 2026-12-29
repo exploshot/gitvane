@@ -17,6 +17,8 @@ pub enum ContextIntent {
     Fold,
     FoldAll,
     WholeLine { old: bool },
+    ShowTable(bool),
+    TableRows,
 }
 
 #[derive(Debug, Clone)]

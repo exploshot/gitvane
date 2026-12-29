@@ -32,6 +32,8 @@ use crate::model::excalidraw::drawing_preview;
 use crate::model::file_tree::PATH_SEPARATOR;
 use crate::model::node_canvas::CanvasBounds;
 use crate::model::recency_cache::RecencyCache;
+use crate::model::text_tables::{TableLine, TableRequest, TableSheet};
+use crate::model::text_tables::{TableSwitch, TextTables, table_width_px};
 use crate::model::{
     CommentPrompt, ConsequenceView, HunkLine, LoadGate, ManagementConfirmation, ReviewThread,
     RowHeights, TextFlow, ThreadAnchor, ThreadBlock, ThreadComposeKind, ThreadListIntent,
@@ -246,6 +248,11 @@ pub enum DiffRow {
     },
     Composer {
         slice: usize,
+    },
+    Table {
+        file: usize,
+        line: TableLine,
+        sheet: Arc<TableSheet>,
     },
 }
 
@@ -994,6 +1001,7 @@ pub fn flatten(
     layout: DiffLayout,
     anchoring: Anchoring,
     tokens: &mut TokenCache,
+    tables: &TextTables,
 ) -> Vec<DiffRow> {
     let mut rows = Vec::new();
     for (file, entry) in files.iter().enumerate() {
@@ -1016,6 +1024,10 @@ pub fn flatten(
                 && !entry.binary)
                 .then_some(copy::LFS_FILE_COMMENTS_ONLY),
         }));
+        if let Some(table) = tables.rows(file, entry) {
+            rows.extend(table);
+            continue;
+        }
         if entry.content_unchanged {
             rows.push(DiffRow::ContentUnchanged);
         } else {
@@ -1144,6 +1156,8 @@ pub struct DiffModel {
     images: HashMap<PictureId, ImagePreview>,
     uassets: HashMap<String, UassetPreview>,
     downloading_lfs: HashSet<String>,
+    tables: TextTables,
+    table_extent: Option<(usize, usize)>,
     wanted: Arc<()>,
     subject: Option<String>,
     checkout: Option<PathBuf>,
@@ -1186,6 +1200,8 @@ impl Default for DiffModel {
             images: HashMap::new(),
             uassets: HashMap::new(),
             downloading_lfs: HashSet::new(),
+            tables: TextTables::default(),
+            table_extent: None,
             wanted: Arc::default(),
             subject: None,
             checkout: None,
@@ -1451,6 +1467,7 @@ impl DiffModel {
         self.images.clear();
         self.uassets.clear();
         self.downloading_lfs.clear();
+        self.tables = TextTables::default();
         self.chosen.clear();
         self.folded.clear();
         self.whole_lines.clear();
@@ -1484,6 +1501,7 @@ impl DiffModel {
                     .map(|(key, _)| (key.clone(), UassetPreview::Loading))
                     .collect();
                 self.entries = self.loaded.iter().map(|file| file_entry(file)).collect();
+                self.tables = TextTables::default();
                 self.present();
                 self.status = DiffStatus::Ready;
                 DiffEffect::Applied
@@ -1707,6 +1725,17 @@ impl DiffModel {
 
     fn set_rows(&mut self, rows: Vec<DiffRow>) {
         self.flow.set_lines(rows.iter().map(row_chars).collect());
+        self.table_extent = rows
+            .iter()
+            .filter_map(|row| match row {
+                DiffRow::Table { line: TableLine::Head, sheet, .. } => {
+                    Some((sheet.chars.iter().sum(), sheet.chars.len()))
+                }
+                _ => None,
+            })
+            .max_by(|left, right| {
+                table_width_px(left.0, left.1).total_cmp(&table_width_px(right.0, right.1))
+            });
         self.rows = rows;
     }
 
@@ -1745,13 +1774,78 @@ impl DiffModel {
         self.flow.columns(self.text_width_px(list_px), theme::sized(theme::TYPE_ROW_SECONDARY_PX))
     }
 
+    pub fn file_row(&self, file: usize) -> Option<usize> {
+        self.rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| matches!(row, DiffRow::File(_)))
+            .nth(file)
+            .map(|(row, _)| row)
+    }
+
     pub fn row_heights(&self, list_px: f32) -> Rc<RowHeights> {
         self.flow.heights(theme::sized(theme::ROW_H_DENSE_PX), self.wrap_columns(list_px))
     }
 
     pub fn max_hscroll(&self, list_px: f32) -> f32 {
-        self.flow
-            .max_scroll(theme::sized(theme::TYPE_ROW_SECONDARY_PX), self.text_width_px(list_px))
+        let font_px = theme::sized(theme::TYPE_ROW_SECONDARY_PX);
+        let text = self.flow.max_scroll(font_px, self.text_width_px(list_px));
+        let table = self.table_extent.map(|(chars, columns)| {
+            table_width_px(chars, columns) + theme::DIFF_MARKER_WIDTH_PX - list_px
+        });
+        table.into_iter().fold(text, f32::max)
+    }
+
+    pub fn has_tables(&self) -> bool {
+        self.table_extent.is_some()
+    }
+
+    pub fn table_request(&self, file: usize) -> Option<TableRequest> {
+        self.tables.request(self.files.get(file)?)
+    }
+
+    pub fn apply_table(
+        &mut self,
+        generation: u64,
+        path: &str,
+        sheet: Result<Arc<TableSheet>>,
+    ) -> DiffEffect {
+        if !self.gate.admits(generation) {
+            return DiffEffect::Stale;
+        }
+        let settled = self.tables.admit(path, sheet);
+        self.reflow();
+        match settled {
+            Ok(()) => DiffEffect::Applied,
+            Err(error) => DiffEffect::Failed(error.to_string()),
+        }
+    }
+
+    pub fn table_switch(&self, top: usize) -> Option<TableSwitch> {
+        let index = self.file_index_at(top)?;
+        self.tables.switch(index, self.files.get(index)?)
+    }
+
+    pub fn pinned_table(&self, top: usize) -> Option<(usize, &Arc<TableSheet>)> {
+        match self.rows.get(top)? {
+            DiffRow::Table { file, line: TableLine::Body(_) | TableLine::Gap { .. }, sheet } => {
+                Some((*file, sheet))
+            }
+            _ => None,
+        }
+    }
+
+    fn show_table(&mut self, file: usize, shown: bool) {
+        if let Some(entry) = self.files.get(file) {
+            self.tables.show(entry, shown);
+            self.reflow();
+        }
+    }
+
+    fn show_text(&mut self, path: &str) {
+        if self.tables.hide(path) {
+            self.reflow();
+        }
     }
 
     fn composer_hunk(&self, files: &[Arc<DiffFile>]) -> Option<(usize, usize)> {
@@ -1766,8 +1860,14 @@ impl DiffModel {
         if let Some(composing) = self.composer_hunk(files) {
             self.folded.remove(&composing);
         }
-        let mut rows =
-            flatten(files, &self.contexts, self.layout, self.anchoring, &mut self.tokens);
+        let mut rows = flatten(
+            files,
+            &self.contexts,
+            self.layout,
+            self.anchoring,
+            &mut self.tokens,
+            &self.tables,
+        );
         self.sources.recolor(&mut rows, files, self.gate.current());
         let mut rows =
             weave_threads(rows, files, &self.threads, &self.thread_ui, self.composer.as_ref());
@@ -1794,6 +1894,13 @@ impl DiffModel {
             ContextIntent::WholeLine { old } => {
                 if let Ok(line) = u32::try_from(hunk) {
                     self.whole_lines.insert((file, old, Some(line)));
+                    self.reflow();
+                }
+            }
+            ContextIntent::ShowTable(shown) => self.show_table(file, shown),
+            ContextIntent::TableRows => {
+                if let Some(entry) = self.files.get(file) {
+                    self.tables.open(entry, hunk);
                     self.reflow();
                 }
             }
@@ -1828,14 +1935,9 @@ impl DiffModel {
 
     pub fn reveal_line(&mut self, path: &str, side: DiffSide, line: u32) -> Option<usize> {
         let file = self.files.iter().position(|file| file_path(file) == Some(path))?;
+        self.show_text(path);
         if !self.files[file].has_provider_line_numbers() {
-            return self
-                .rows
-                .iter()
-                .enumerate()
-                .filter(|(_, row)| matches!(row, DiffRow::File(_)))
-                .nth(file)
-                .map(|(row, _)| row);
+            return self.file_row(file);
         }
         let hunk = line_hunk(&self.files, path, side, line)?;
         if self.folded.remove(&hunk) {
@@ -1913,6 +2015,9 @@ impl DiffModel {
     }
 
     pub fn set_composer(&mut self, composer: Option<ThreadAnchor>) {
+        if let Some(anchor) = &composer {
+            self.show_text(&anchor.path);
+        }
         if self.composer != composer {
             self.composer = composer;
             self.reflow();
@@ -1925,6 +2030,9 @@ impl DiffModel {
     }
 
     pub fn set_revealed(&mut self, anchor: Option<ThreadAnchor>) {
+        if let Some(anchor) = &anchor {
+            self.show_text(&anchor.path);
+        }
         self.revealed = anchor;
         self.refresh_marked();
     }
@@ -2187,10 +2295,7 @@ impl DiffModel {
         }
         let file =
             self.files.iter().position(|file| named(&current_path(&file.old_path, &file.new_path)));
-        let row = file.and_then(|file| {
-            let headers = self.rows.iter().enumerate();
-            headers.filter(|(_, row)| matches!(row, DiffRow::File(_))).nth(file).map(|(row, _)| row)
-        });
+        let row = file.and_then(|file| self.file_row(file));
         match (row, self.status) {
             (Some(row), _) => FileLocation::Row(row),
             (None, DiffStatus::Loading | DiffStatus::TooLarge) => FileLocation::Pending,

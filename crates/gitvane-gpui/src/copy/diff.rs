@@ -8,6 +8,18 @@ pub const JOB_FETCHING_MISSING_FILES: &str = "Fetching missing files";
 pub const FETCH_MISSING_FAILED: &str = "Could not fetch the missing files";
 pub const FETCH_MISSING_CANCEL_FAILED: &str = "Could not cancel fetching the missing files";
 pub const IMAGE_LOAD_FAILED: &str = "Could not load the image";
+pub const JOB_LOADING_TABLE: &str = "Loading table";
+pub const TABLE_LOAD_FAILED: &str = "Could not load the table";
+pub const DIFF_VIEW_TABLE: &str = "Table";
+pub const DIFF_VIEW_TEXT: &str = "Text";
+pub const TABLE_REFUSED: &str = "the file is too large, has too many rows or columns or too long a cell, \
+                                 or is not a complete table";
+pub const TABLE_LOADING: &str = "Loading\u{2026}";
+pub const TABLE_BY_POSITION: &str = "Rows by position";
+pub const TABLE_DESCRIPTION_CHANGED: &str = "description changed";
+pub const TABLE_NOTE_SEPARATOR: &str = " \u{b7} ";
+pub const TABLE_LINE_BREAK: &str = "\u{23ce}";
+pub const TABLE_MARKER_CHANGED: &str = "~";
 pub const SYNTAX_UNRESOLVED_LANGUAGE: &str = "No syntax grammar for this language";
 pub const SYNTAX_THEME_UNBUILDABLE: &str = "Could not build the editor syntax theme";
 pub const SYNTAX_THEME_SUBJECT: &str = "editor";
@@ -131,6 +143,18 @@ pub const DIFF_CONTEXT_FAILED: &str = "Could not load context. Try again.";
 pub const JOB_LOADING_CONTEXT: &str = "Loading context";
 pub const JOB_LOADING_HIGHLIGHTING: &str = "Loading highlighting";
 pub const HIGHLIGHT_SOURCE_FAILED: &str = "Highlighting could not read a file";
+
+pub fn table_key(column: &str) -> String {
+    format!("Rows by {column}")
+}
+
+pub fn table_changed_columns(count: usize) -> String {
+    super::plural(count, "changed column", "changed columns")
+}
+
+pub fn table_moved_rows(count: usize) -> String {
+    super::plural(count, "moved row", "moved rows")
+}
 
 pub fn diff_context_count(count: u32) -> String {
     super::plural(count, "unchanged line", "unchanged lines")

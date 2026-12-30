@@ -71,7 +71,7 @@ pub fn agent_setup_guide(
         ChoiceLoad::Loaded => !model.gaps.loading(),
     };
     let content = v_flex().child(title_row(can_check, explanation(repository_choice), on_action));
-    let content = match (choice_load, repository_choice) {
+    match (choice_load, repository_choice) {
         (ChoiceLoad::Loading, _) => content.child(meta_text(copy::AGENT_SETUP_CHECKING)),
         (ChoiceLoad::Failed, _) => content.child(meta_text(copy::AGENT_SETUP_STEP_UNKNOWN)),
         (ChoiceLoad::Loaded, Some(RepositoryAgentChoice::NotAllowed)) => {
@@ -88,6 +88,5 @@ pub fn agent_setup_guide(
                 column.child(step_row(index + 1, step, on_action))
             })
         }
-    };
-    content
+    }
 }

@@ -23,9 +23,8 @@ use crate::element_ids::{
 use crate::messages::escape_control;
 use crate::model::times::MILLIS_PER_SECOND;
 use crate::model::{
-    ActivityKind, ActivityRow, AgentRunAction, AgentRunsModel, AgentWindow, RunAccount, RunAnswer,
-    RunControl, pool_account, run_kind_label, run_state_label, run_state_tone, run_title,
-    tool_call_deadline,
+    ActivityKind, ActivityRow, AgentRunAction, AgentRunsModel, AgentWindow, RunAccount, RunControl,
+    pool_account, run_kind_label, run_state_label, run_state_tone, run_title, tool_call_deadline,
 };
 use crate::molecules::{
     agent_no_repository, centred_empty_state, inspector_field_row, outlined_card, timeline_row,

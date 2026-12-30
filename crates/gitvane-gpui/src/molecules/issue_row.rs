@@ -137,7 +137,7 @@ pub fn issue_headings(show_source: bool) -> Div {
                 .child(cell(theme::ICON_MD_PX))
                 .child(cell(theme::ICON_MD_PX))
                 .child(cell(theme::ISSUE_ID_WIDTH_PX).child(copy::ISSUES_COLUMN_ID))
-                .child(title_cell().child(copy::ISSUES_COLUMN_TITLE))
+                .child(title_cell(copy::ISSUES_COLUMN_TITLE, None))
                 .child(cell(theme::ISSUE_STATE_WIDTH_PX).child(copy::ISSUES_COLUMN_STATE))
                 .child(cell(theme::sized(theme::CONTROL_H_PX)).child(copy::ISSUES_POINTS_SHORT))
                 .child(cell(theme::sized(theme::CONTROL_H_PX)).child(copy::ISSUES_PRIORITY_SHORT))

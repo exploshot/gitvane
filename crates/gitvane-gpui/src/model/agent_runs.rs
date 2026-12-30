@@ -109,7 +109,7 @@ super::enum_metadata! {
 }
 
 impl RunGroup {
-    pub const LISTED: [Self; 3] = [Self::NeedsYou, Self::Active, Self::Finished];
+    pub const LISTED: [Self; 3] = [Self::Active, Self::NeedsYou, Self::Finished];
 
     pub fn listed(self) -> Self {
         match self {
@@ -331,6 +331,18 @@ const ARTIFACT_NAMES: [(&str, &str); 6] = [
     (TERMINAL_USE_ARTIFACT_KIND, copy::AGENT_FILE_TERMINAL),
 ];
 
+fn built_in_tool_refused(cause: &AgentRunOutputInvalidCause) -> bool {
+    matches!(
+        cause,
+        AgentRunOutputInvalidCause::CliRecordRejected {
+            rejection: AgentToolingRejection::StreamRejected {
+                cause: AgentStreamRejection::BuiltInTool
+            },
+            ..
+        }
+    )
+}
+
 pub fn failure_line(failure: &RunFailure) -> String {
     let label = match failure {
         RunFailure::Admission => copy::AGENT_RUN_FAILURE_ADMISSION,
@@ -362,17 +374,7 @@ pub fn failure_line(failure: &RunFailure) -> String {
             );
         }
         RunFailure::OutputUnread => copy::AGENT_RUN_FAILURE_OUTPUT_UNREAD,
-        RunFailure::OutputInvalid { cause }
-            if matches!(
-                &**cause,
-                AgentRunOutputInvalidCause::CliRecordRejected {
-                    rejection: AgentToolingRejection::StreamRejected {
-                        cause: AgentStreamRejection::BuiltInTool
-                    },
-                    ..
-                }
-            ) =>
-        {
+        RunFailure::OutputInvalid { cause } if built_in_tool_refused(cause) => {
             copy::AGENT_RUN_FAILURE_BUILT_IN_TOOL
         }
         RunFailure::OutputInvalid { .. } => copy::AGENT_RUN_FAILURE_OUTPUT_INVALID,
@@ -1190,8 +1192,14 @@ impl AgentRunsModel {
             .collect()
     }
 
-    pub fn exit_reason(&self) -> Option<String> {
-        cli_exit_reason(self.selected_run()?.failure.as_ref()?)
+    pub fn refusal_reason(&self) -> Option<String> {
+        let failure = self.selected_run()?.failure.as_ref()?;
+        match failure {
+            RunFailure::OutputInvalid { cause } if !built_in_tool_refused(cause) => Some(
+                bounded_line(&escape_control(&cause.to_string()), theme::AGENT_REASON_MAX_CHARS),
+            ),
+            failure => cli_exit_reason(failure),
+        }
     }
 
     pub fn artifacts(&self) -> &[AgentArtifact] {
@@ -1556,6 +1564,14 @@ impl AgentRunsModel {
             let line = copy::agent_runs_user_layer(&escape_control(&layer.name));
             (line, copy::agent_runs_artifact_digest(&escape_control(&layer.sha256)))
         })
+    }
+
+    pub fn row_detail(&self, run: &AgentRun) -> String {
+        match self.calls_of(run.run_id).next() {
+            Some(call) => copy::agent_run_waits_for(call.tool.wire_name()),
+            None if RunGroup::of(run.state) == RunGroup::NeedsYou => state_reason(run),
+            None => run_kind_label(run.kind).to_owned(),
+        }
     }
 
     pub fn group_of(&self, run: &AgentRun) -> RunGroup {

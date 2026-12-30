@@ -74,6 +74,7 @@ fn entry_row(
             run_started_label(run.updated_at_ms, now_seconds),
             selected == Some(run.run_id),
             repository_line(model, run),
+            model.row_detail(run),
             action_click(on_action, AgentRunAction::Select(run.run_id)),
             press_if(
                 model.waits_for_sign_in(run),

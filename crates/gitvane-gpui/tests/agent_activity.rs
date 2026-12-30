@@ -19,6 +19,8 @@ use shared_types::{AgentRun, AgentRunId, RunKind, RunState, RunStepKind, RunStep
 const RUN_BYTE: u8 = 9;
 const REFUSALS_PER_HOST: u64 = 3;
 const DIGEST_CHARS: usize = 64;
+const PREPARING_MS: i64 = 3_000;
+const CONTINUED_AT_MS: i64 = 5_520_000;
 
 fn run_id() -> AgentRunId {
     AgentRunId::from_bytes([RUN_BYTE; 16])
@@ -131,6 +133,35 @@ fn preparation_steps_and_refused_addresses_fold_into_one_row_each() {
     failed.egress_denials.clear();
     failed.steps[2].state = RunStepState::Failed;
     assert_eq!(kinds(&failed), [ActivityKind::StepFailed]);
+}
+
+#[test]
+fn the_preparation_time_of_a_continued_attempt_leaves_out_what_came_before_it() {
+    let prepared = |steps: &[(RunState, RunStepKind, u64, i64)]| {
+        let mut detail = detail(RunState::Running, &[], &[]);
+        detail.steps = (1..)
+            .zip(steps)
+            .map(|(sequence, (run_state, kind, attempt, at_ms))| AgentRunStep {
+                run_state: *run_state,
+                attempt: RunAttempt::new(*attempt),
+                started_at_ms: *at_ms,
+                finished_at_ms: Some(*at_ms),
+                ..step(sequence, *kind)
+            })
+            .collect();
+        activity_rows(&detail, [], [], &[]).remove(0).text
+    };
+    let continued = [
+        (RunState::Preparing, RunStepKind::Admission, 2, CONTINUED_AT_MS),
+        (RunState::Running, RunStepKind::RunnerStart, 2, CONTINUED_AT_MS + PREPARING_MS),
+    ];
+    let earlier = [
+        (RunState::Preparing, RunStepKind::Admission, 1, 0),
+        (RunState::Running, RunStepKind::RunnerStart, 1, PREPARING_MS),
+        (RunState::Queued, RunStepKind::Admission, 2, PREPARING_MS),
+    ];
+
+    assert_eq!(prepared(&[&earlier[..], &continued[..]].concat()), prepared(&continued));
 }
 
 #[test]

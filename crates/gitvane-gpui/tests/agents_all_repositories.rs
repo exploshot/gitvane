@@ -8,19 +8,23 @@ use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{AgentRunsModel, RunControl};
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
+use gitvane_gpui::theme;
 use gitvane_gpui::views::{AppShell, DashboardView};
-use gpui::{AppContext, TestAppContext};
+use gpui::{AppContext, TestAppContext, px};
 use providers::transport::SpendCaller;
 use shared_types::AgentRunId;
+use shared_types::durable::AppearanceSettings;
 use workspace_runtime::agent_runs::{AgentRunOverview, AgentRunRepository};
 
 use crate::review_thread_column::bus_seed;
 use crate::support;
 
 const GONE_REPOSITORY: &str = "gone/.git";
+const DOUBLED_FONT_PX: u8 = 26;
+const TITLE_REPEATS: usize = 12;
 
 #[test]
-fn the_agents_page_shows_runs_without_an_open_repository() {
+fn long_titles_keep_every_run_row_at_one_height_without_an_open_repository() {
     let mut single = TestAppContext::single();
     let cx = &mut single;
     cx.executor().allow_parking();
@@ -31,15 +35,23 @@ fn the_agents_page_shows_runs_without_an_open_repository() {
     let data = directory.path().join("data");
     let store = Arc::new(store::open_app_sql_store(&data).expect("store"));
     let session = support::open_session(&tokio, store.clone());
-    let run = AgentRunId::generate().expect("run");
     let seed = bus_seed::BusSeed::open(&data).expect("seed");
-    let mut record = bus_seed::StoredAgentRun::running(&run.to_hex(), "owner", 1, None);
-    record.repository_id =
-        directory.path().join(GONE_REPOSITORY).to_str().expect("path").to_owned();
-    record.lease_id = None;
-    record.lease_fence = None;
-    record.owner_instance_id = None;
-    seed.put_run(&record).expect("run");
+    let runs = [(); 2].map(|()| {
+        let run = AgentRunId::generate().expect("run");
+        let mut record = bus_seed::StoredAgentRun::running(&run.to_hex(), "owner", 1, None);
+        record.repository_id =
+            directory.path().join(GONE_REPOSITORY).to_str().expect("path").to_owned();
+        record.display_name = Some("a long run title ".repeat(TITLE_REPEATS));
+        record.lease_id = None;
+        record.lease_fence = None;
+        record.owner_instance_id = None;
+        seed.put_run(&record).expect("run");
+        run
+    });
+    cx.update(|cx| {
+        let appearance = AppearanceSettings { font_size_px: DOUBLED_FONT_PX, ..Default::default() };
+        theme::apply(&appearance, cx);
+    });
     let dashboard_runtime = DashboardRuntime::from_session(tokio.handle().clone(), session.clone());
     let runtime = RepositoryRuntime::new(tokio.handle().clone(), session);
     let environment = ProviderEnvironment::from_store(store.clone(), SpendCaller::ManualRefresh)
@@ -70,9 +82,18 @@ fn the_agents_page_shows_runs_without_an_open_repository() {
     support::redraw(window);
     crate::click_support::click(window, RAIL_AGENTS_ID.to_owned());
 
-    crate::repository_mount::wait_until(window, "the run is not listed", |window| {
-        support::bounds(window, agent_run_row_id(&run).to_string()).is_some()
+    crate::repository_mount::wait_until(window, "the runs are not listed", |window| {
+        runs.iter().all(|run| support::bounds(window, agent_run_row_id(run).to_string()).is_some())
     });
+    let mut rows: Vec<_> = runs
+        .iter()
+        .filter_map(|run| support::bounds(window, agent_run_row_id(run).to_string()))
+        .collect();
+    assert_eq!(rows.len(), runs.len());
+    rows.sort_by(|left, right| f32::from(left.origin.y).total_cmp(&f32::from(right.origin.y)));
+    let height = px(theme::sized(theme::AGENT_RUN_ROW_HEIGHT_PX));
+    assert!(rows.iter().all(|row| row.size.height == height), "{rows:?}");
+    assert_eq!(rows[1].origin.y - rows[0].origin.y, height);
 }
 
 #[test]

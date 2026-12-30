@@ -1495,8 +1495,7 @@ pub const FLOW_GRID_PX: f32 = 16.0;
 pub const FLOW_COPY_OFFSET_PX: f32 = 2.0 * FLOW_GRID_PX;
 pub const FLOW_YAML_HEIGHT_PX: f32 = 420.0;
 
-pub const AGENT_RUN_ROW_HEIGHT_PX: f32 = 64.0;
-pub const AGENT_RUN_TITLE_LINES: usize = 2;
+pub const AGENT_RUN_ROW_HEIGHT_PX: f32 = 52.0;
 pub const AGENT_RUN_LINE_PX: f32 = 4.0;
 pub const AGENT_RUN_HEADER_LINES: usize = (TABLE_HEADER_H_PX / AGENT_RUN_LINE_PX) as usize;
 pub const AGENT_RUN_ROW_LINES: usize = (AGENT_RUN_ROW_HEIGHT_PX / AGENT_RUN_LINE_PX) as usize;

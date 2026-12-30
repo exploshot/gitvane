@@ -48,7 +48,19 @@ fn preparation(step: &AgentRunStep) -> bool {
 }
 
 fn prepared_row(detail: &AgentRunDetail) -> Option<ActivityRow> {
-    let steps = || detail.steps.iter().filter(|step| preparation(step));
+    let attempt = detail
+        .steps
+        .iter()
+        .filter(|step| step.kind == RunStepKind::RunnerStart)
+        .map(|step| step.attempt.value())
+        .max()?;
+    let steps = || {
+        detail.steps.iter().filter(move |step| {
+            preparation(step)
+                && step.attempt.value() == attempt
+                && step.run_state != RunState::Queued
+        })
+    };
     let runner_started = steps()
         .any(|step| step.kind == RunStepKind::RunnerStart && step.state == RunStepState::Succeeded);
     if !runner_started || steps().any(|step| step.state == RunStepState::Failed) {

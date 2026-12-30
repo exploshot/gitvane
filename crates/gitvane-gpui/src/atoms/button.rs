@@ -47,6 +47,7 @@ pub fn button(
         div()
             .flex()
             .items_center()
+            .justify_center()
             .min_h(px(theme::sized(theme::BUTTON_H_PX)))
             .px(px(theme::SPACE_12_PX))
             .rounded(px(theme::RADIUS_XL_PX))

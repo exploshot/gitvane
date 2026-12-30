@@ -97,6 +97,9 @@ fn agent_access_action(
 }
 
 fn reason(run: &AgentRun, model: &AgentRunsModel) -> Option<String> {
+    if matches!(run.state, RunState::Failed | RunState::RecoveryBlocked) {
+        return None;
+    }
     let waiting = model.calls_of(run.run_id).next();
     waiting
         .map(|call| copy::agent_run_waits_for(call.tool.wire_name()))
@@ -134,42 +137,52 @@ fn head(run: &AgentRun, page: &RunPage, on_action: &Handler) -> Div {
             press(action_click(on_action, AgentRunAction::Control(id, control))),
         )
     });
+    let actions = layout::inline(layout::NORMAL)
+        .flex_none()
+        .child(window_button(
+            AGENT_PAGE_MESSAGES_ID,
+            copy::AGENT_PAGE_MESSAGES,
+            AgentWindow::Messages,
+            on_action,
+        ))
+        .child(window_button(
+            AGENT_PAGE_DETAILS_ID,
+            copy::AGENT_PAGE_DETAILS,
+            AgentWindow::Details,
+            on_action,
+        ))
+        .children(agent_access_action(run, model, on_action))
+        .children(controls);
+    let state = div()
+        .flex_none()
+        .type_secondary()
+        .text_color(rgb(run_state_tone(run.state).color()))
+        .child(run_state_label(run.state));
+    let facts = [reason(run, model), Some(summary(run, page))]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(copy::DOT_SEPARATOR);
     layout::column(layout::COMPACT)
         .flex_none()
         .px(px(theme::SPACE_16_PX))
         .py(px(theme::SPACE_8_PX))
         .border_b_1()
         .border_color(rgb(theme::palette().border))
-        .child(div().min_w_0().truncate().child(section_title(run_title(run))))
         .child(
             layout::inline(layout::NORMAL)
-                .child(badge(run_state_label(run.state), run_state_tone(run.state)))
+                .child(div().flex_1().min_w_0().truncate().child(section_title(run_title(run))))
+                .child(actions),
+        )
+        .child(
+            layout::inline(layout::NORMAL)
+                .child(state)
                 .children(
                     model
                         .folder_missing(run)
                         .then(|| badge(copy::AGENT_RUN_FOLDER_MISSING, BadgeTone::Danger)),
                 )
-                .children(reason(run, model).map(meta_text)),
-        )
-        .child(meta_text(summary(run, page)))
-        .child(
-            h_flex()
-                .flex_wrap()
-                .gap_2()
-                .children(controls)
-                .children(agent_access_action(run, model, on_action))
-                .child(window_button(
-                    AGENT_PAGE_MESSAGES_ID,
-                    copy::AGENT_PAGE_MESSAGES,
-                    AgentWindow::Messages,
-                    on_action,
-                ))
-                .child(window_button(
-                    AGENT_PAGE_DETAILS_ID,
-                    copy::AGENT_PAGE_DETAILS,
-                    AgentWindow::Details,
-                    on_action,
-                )),
+                .child(meta_text(facts).min_w_0().truncate()),
         )
 }
 
@@ -217,7 +230,7 @@ fn answer_card(call: &WaitingToolCall, now_seconds: i64, on_action: &Handler) ->
 fn result_card(run: &AgentRun, model: &AgentRunsModel, on_action: &Handler) -> Option<Div> {
     match run.state {
         RunState::Failed | RunState::RecoveryBlocked => {
-            model.exit_reason().or_else(|| model.failure_reason()).map(|reason| {
+            model.refusal_reason().or_else(|| model.failure_reason()).map(|reason| {
                 card(BadgeTone::Danger)
                     .child(section_title(copy::AGENT_PAGE_FAILED))
                     .child(div().type_primary().child(SharedString::from(reason)))
@@ -297,7 +310,7 @@ fn activity_icon(kind: ActivityKind, failed: bool) -> (StatusKind, BadgeTone) {
     }
 }
 
-fn activity_row(row: &ActivityRow, run: &AgentRun, on_action: &Handler) -> Div {
+fn activity_row(index: usize, row: &ActivityRow, run: &AgentRun, on_action: &Handler) -> Div {
     let failed = matches!(run.state, RunState::Failed | RunState::RecoveryBlocked);
     let (icon, tone) = activity_icon(row.kind, failed);
     let offset = row.at_ms.map(|at_ms| {
@@ -317,9 +330,9 @@ fn activity_row(row: &ActivityRow, run: &AgentRun, on_action: &Handler) -> Div {
         .gap_2()
         .py_1()
         .px(px(theme::SPACE_8_PX))
-        .radius_md()
+        .when(index > 0, |body| body.border_t_1().border_color(rgb(theme::palette().border)))
         .when(row.kind == ActivityKind::Refused, |body| {
-            body.border_1().border_color(rgb(tone.color()))
+            body.radius_md().border_1().border_color(rgb(tone.color()))
         });
     body.child(
         div()
@@ -343,9 +356,10 @@ fn happened(run: &AgentRun, page: &RunPage, on_action: &Handler) -> Div {
     let heading = h_flex().justify_between().child(caps_title(copy::AGENT_PAGE_HAPPENED)).child(
         window_button(AGENT_PAGE_LOG_ID, copy::AGENT_PAGE_FULL_LOG, AgentWindow::Log, on_action),
     );
+    let rows = page.activity.iter().enumerate();
     layout::column(layout::COMPACT)
         .child(heading)
-        .children(page.activity.iter().map(|row| activity_row(row, run, on_action)))
+        .child(v_flex().children(rows.map(|(index, row)| activity_row(index, row, run, on_action))))
 }
 
 fn facts(model: &AgentRunsModel, now_seconds: i64) -> Div {

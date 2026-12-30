@@ -245,7 +245,7 @@ pub use account_form::{
     TOKEN_KINDS, TrackerRequest, account_tab_text, deployment_text, scope_text, sign_in_descriptor,
     sign_in_failure_detail, sign_in_finished, sign_in_line, token_kind_text,
 };
-pub use agent_activity::{ActivityKind, ActivityRow, activity_rows, bus_sender};
+pub use agent_activity::{ActivityKind, ActivityRow, AgentWork, activity_rows, bus_sender};
 pub use agent_changes::{
     ChangesTarget, changed_file_entry, changes_target, changes_unavailable_label,
 };

@@ -4,7 +4,7 @@ use agents::{
     AgentRunFuture, AntigravityDriver, ApiKeyLane, CLAUDE_CODE_CLI_VERSION, CODEX_CLI_VERSION,
     ClaudeCodeDriver, CliFileTools, CliRecordRetention, CliRecordSequence, CodexDriver,
     GuestCommandSpec, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES, MAX_CLI_STREAM_RECORDS,
-    ModelLaneAdapter, account_refusal_from_cli_output, agent_messages,
+    ModelLaneAdapter, ReadableKind, account_refusal_from_cli_output, agent_messages,
     completed_session_from_cli_output, final_agent_reply, limit_signal_from_cli_output,
     readable_output, reported_usage_from_cli_output, sign_in_ended_in_cli_output,
     terminal_limit_signal_from_cli_output, unknown_cli_event_cause,
@@ -1166,6 +1166,10 @@ fn a_key_account_still_needs_a_chosen_model() -> Result<()> {
     Ok(())
 }
 
+fn texts(output: &str) -> Vec<String> {
+    readable_output(output).into_iter().map(|line| line.text).collect()
+}
+
 #[test]
 fn readable_output_shows_text_and_work_of_all_three_programs_without_json() {
     let codex = [
@@ -1177,14 +1181,25 @@ fn readable_output_shows_text_and_work_of_all_three_programs_without_json() {
         r#"{"type":"item.completed","item":{"type":"agent_mess"#,
     ]
     .join("\n");
-    assert_eq!(readable_output(&codex), ["$ ls -a", "update a.rs", "Done.", "\\u{1b}[2J"]);
+    assert_eq!(texts(&codex), ["$ ls -a", "update a.rs", "Done.", "\\u{1b}[2J"]);
     let claude = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Checking."},{"type":"tool_use","name":"Read","input":{"file_path":"a.rs"}},{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}"#;
-    assert_eq!(readable_output(claude), ["Checking.", "Read a.rs", "Bash ls"]);
+    assert_eq!(texts(claude), ["Checking.", "Read a.rs", "Bash ls"]);
     let antigravity = r#"{"event":"init"}
 {"event":"step_update","step_update":{"step_type":"tool","state":"ACTIVE","tool_name":"edit_file","tool_info":{"parameters":{"Path":"/worktree/calc.py"}}}}
 {"event":"step_update","step_update":{"step_type":"tool","state":"DONE","tool_name":"edit_file","tool_info":{"parameters":{"Path":"/worktree/calc.py"}}}}
 {"event":"unheard_of"}"#;
-    assert_eq!(readable_output(antigravity), ["edit_file /worktree/calc.py"]);
-    assert_eq!(readable_output("plain\ntext"), ["plain", "text"]);
+    assert_eq!(texts(antigravity), ["edit_file /worktree/calc.py"]);
+    assert_eq!(texts("plain\ntext"), ["plain", "text"]);
+    let ran = [
+        r#"{"type":"item.started","item":{"type":"command_execution","command":"make"}}"#,
+        r#"{"type":"item.completed","item":{"type":"command_execution","command":"make","exit_code":2}}"#,
+        r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}"#,
+        r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}"#,
+    ]
+    .join("\n");
+    let kinds: Vec<ReadableKind> =
+        readable_output(&ran).into_iter().map(|line| line.kind).collect();
+    let failed = ReadableKind::Command { succeeded: Some(false) };
+    assert_eq!(kinds, [failed, ReadableKind::Command { succeeded: Some(true) }]);
 }

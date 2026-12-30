@@ -1,14 +1,16 @@
 use shared_types::agent_bus::{BusConversationEntry, BusProvenance, PHONE_PRINCIPAL_PREFIX};
 use shared_types::agent_history::AgentRunDetail;
-use shared_types::agent_run_changes::AgentRunChangedCommit;
+use shared_types::agent_run_changes::{AgentRunChangedCommit, AgentRunChangedFile};
 use shared_types::agent_runtime::{AgentRunStep, IsolationClass};
 use shared_types::agent_tooling::{ToolCallRecord, ToolDecision};
 use shared_types::{RunState, RunStepKind, RunStepState};
+use workspace_runtime::{ReadableKind, ReadableLine};
 
 use super::agent_runs::{failure_line, internal_phase, step_kind_label};
 use super::flow_runs::{MILLIS_PER_SECOND, elapsed_label};
 use crate::copy;
 use crate::messages::escape_control;
+use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActivityKind {
@@ -16,6 +18,8 @@ pub enum ActivityKind {
     Refused,
     ToolCall { refused: bool },
     Message,
+    Command { succeeded: Option<bool> },
+    File,
     Commit,
     StepFailed,
     Finished,
@@ -28,6 +32,37 @@ pub struct ActivityRow {
     pub kind: ActivityKind,
     pub at_ms: Option<i64>,
     pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AgentWork<'a> {
+    pub commits: &'a [AgentRunChangedCommit],
+    pub files: &'a [AgentRunChangedFile],
+    pub total_files: u64,
+    pub commands: &'a [ReadableLine],
+}
+
+fn command_rows(commands: &[ReadableLine]) -> impl Iterator<Item = ActivityRow> + '_ {
+    commands.iter().filter_map(|line| match line.kind {
+        ReadableKind::Command { succeeded } => Some(ActivityRow {
+            kind: ActivityKind::Command { succeeded },
+            at_ms: None,
+            text: copy::agent_activity_command(&line.text, succeeded),
+        }),
+        ReadableKind::Text | ReadableKind::File | ReadableKind::Tool => None,
+    })
+}
+
+fn file_rows<'a>(worked: &AgentWork<'a>) -> impl Iterator<Item = ActivityRow> + 'a {
+    let files = worked.files;
+    let shown = files.iter().take(theme::AGENT_ACTIVITY_MAX_ENTRIES).map(|file| {
+        let counts = file.added.zip(file.removed);
+        copy::agent_activity_file(&escape_control(&file.path), counts)
+    });
+    let listed = files.len().min(theme::AGENT_ACTIVITY_MAX_ENTRIES) as u64;
+    let hidden = worked.total_files.saturating_sub(listed);
+    let more = (hidden > 0).then(|| copy::agent_changes_more(hidden));
+    shown.chain(more).map(|text| ActivityRow { kind: ActivityKind::File, at_ms: None, text })
 }
 
 pub fn bus_sender(entry: &BusConversationEntry) -> String {
@@ -143,7 +178,7 @@ pub fn activity_rows<'a>(
     detail: &AgentRunDetail,
     calls: impl IntoIterator<Item = &'a ToolCallRecord>,
     messages: impl IntoIterator<Item = &'a BusConversationEntry>,
-    commits: &[AgentRunChangedCommit],
+    worked: &AgentWork<'_>,
 ) -> Vec<ActivityRow> {
     let working = detail
         .steps
@@ -168,7 +203,8 @@ pub fn activity_rows<'a>(
             &escape_control(&entry.message.body),
         ),
     });
-    let committed = commits.iter().map(|commit| ActivityRow {
+    let older = worked.commits.len().saturating_sub(theme::AGENT_ACTIVITY_MAX_ENTRIES);
+    let committed = worked.commits.iter().skip(older).map(|commit| ActivityRow {
         kind: ActivityKind::Commit,
         at_ms: Some(commit.committed_at_ms),
         text: copy::agent_activity_commit(&commit.short_id, &commit.subject),
@@ -180,6 +216,8 @@ pub fn activity_rows<'a>(
         .chain(tool_rows(calls, working))
         .chain(said)
         .chain(failed)
+        .chain(command_rows(worked.commands))
+        .chain(file_rows(worked))
         .chain(committed)
     {
         if !rows.iter().any(|known| known.kind == row.kind && known.text == row.text) {

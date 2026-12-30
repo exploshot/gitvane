@@ -36,9 +36,9 @@ use workspace_runtime::agent_runs::{
     repository_unavailable_reason, vm_terminal_availability,
 };
 use workspace_runtime::local_agent_review::{UntrustedReport, read_review_report};
-use workspace_runtime::{final_agent_reply, readable_output};
+use workspace_runtime::{ReadableKind, ReadableLine, final_agent_reply, readable_output};
 
-use super::agent_activity::{ActivityRow, activity_rows};
+use super::agent_activity::{ActivityRow, AgentWork, activity_rows};
 use super::agent_changes::{ChangesTarget, changes_target};
 use super::agent_start_question::StartAnswer;
 use super::agent_task_draft::{TaskField, TaskKind};
@@ -482,6 +482,7 @@ pub struct ConsoleState {
     pub follow: bool,
     pub output: LineBuffer,
     pub readable: LineBuffer,
+    pub commands: Vec<ReadableLine>,
     pub output_read: bool,
     pub artifact_text: LineBuffer,
     pub output_loaded_for: Option<AgentRunId>,
@@ -495,6 +496,7 @@ impl Default for ConsoleState {
             follow: true,
             output: LineBuffer::default(),
             readable: LineBuffer::default(),
+            commands: Vec::new(),
             output_read: false,
             artifact_text: LineBuffer::default(),
             output_loaded_for: None,
@@ -507,6 +509,7 @@ impl ConsoleState {
     fn reset_content(&mut self) {
         self.output.clear();
         self.readable.clear();
+        self.commands.clear();
         self.output_read = false;
         self.artifact_text.clear();
         self.output_loaded_for = None;
@@ -1047,9 +1050,14 @@ impl AgentRunsModel {
         calls: impl IntoIterator<Item = &'a ToolCallRecord>,
         messages: impl IntoIterator<Item = &'a BusConversationEntry>,
     ) -> Vec<ActivityRow> {
-        let commits = self.change_set().map_or(&[][..], |set| set.commits.as_slice());
+        let changes = self.change_set();
+        let commits = changes.map_or(&[][..], |set| set.commits.as_slice());
+        let files = changes.map_or(&[][..], |set| set.files.as_slice());
+        let total_files = changes.map_or(0, |set| set.total_files);
+        let commands = &self.console.commands;
+        let worked = AgentWork { commits, files, total_files, commands };
         let rows =
-            self.selected_detail().map(|detail| activity_rows(detail, calls, messages, commits));
+            self.selected_detail().map(|detail| activity_rows(detail, calls, messages, &worked));
         rows.into_iter().flatten().collect()
     }
 
@@ -1177,9 +1185,15 @@ impl AgentRunsModel {
         console.output.clear();
         console.output.push_text(text);
         console.readable.clear();
+        console.commands.clear();
         for line in readable_output(text) {
-            console.readable.push_text(&line);
+            console.readable.push_text(&line.text);
+            if matches!(line.kind, ReadableKind::Command { .. }) {
+                console.commands.push(line);
+            }
         }
+        let older = console.commands.len().saturating_sub(theme::AGENT_ACTIVITY_MAX_ENTRIES);
+        console.commands.drain(..older);
         console.output_read = output_read;
     }
 
@@ -1712,7 +1726,7 @@ impl AgentRunsModel {
     fn keep_output_tail(&mut self, run_id: AgentRunId, text: &str) {
         let mut lines = readable_output(text);
         lines.drain(..lines.len().saturating_sub(theme::AGENT_PAGE_EXCERPT_LINES));
-        self.output_tail = Some((run_id, lines));
+        self.output_tail = Some((run_id, lines.into_iter().map(|line| line.text).collect()));
     }
 
     pub fn apply_current_output(&mut self, run_id: AgentRunId, read: &RunOutputRead) {

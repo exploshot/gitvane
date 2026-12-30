@@ -14,7 +14,7 @@ use crate::model::{
     AdvisoryCardView, ChangelogLineView, DependencyAction, PackageFactsView, TimelineEntryView,
     VersionRowView,
 };
-use crate::molecules::{dependency_policy_card, segmented_control, severity_badge};
+use crate::molecules::{dependency_policy_card, segmented_control, severity_badge, timeline_row};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -104,16 +104,15 @@ fn timeline_entry(entry: &TimelineEntryView) -> AnyElement {
     } else {
         ring_dot(palette.text_faint, false)
     };
-    layout::inline(layout::NORMAL)
+    let facts = layout::inline(layout::NORMAL)
         .flex_wrap()
-        .child(dot)
         .child(mono_text(SharedString::from(entry.version.clone()), palette.text_secondary))
         .children(entry.released.clone().map(|date| mono_text(date, palette.text_faint)))
         .children(entry.age_days.map(|days| meta_text(copy::dependency_age_ago(days))))
         .children(entry.tags.iter().map(|(label, tone)| {
             outline_chip(SharedString::from(label.clone()), *tone, ChipSize::Compact)
-        }))
-        .into_any_element()
+        }));
+    timeline_row(None, dot, facts).into_any_element()
 }
 
 fn advisory_card(

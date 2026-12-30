@@ -26,7 +26,9 @@ use crate::model::{
     RunControl, pool_account, run_kind_label, run_state_label, run_state_tone, run_title,
     tool_call_deadline,
 };
-use crate::molecules::{agent_no_repository, centred_empty_state, inspector_field_row};
+use crate::molecules::{
+    agent_no_repository, centred_empty_state, inspector_field_row, timeline_row,
+};
 use crate::organisms::{ReportSuggestion, discard_confirmation, review_report, scrim_modal};
 use crate::theme::{self, ThemeStyle};
 
@@ -297,7 +299,15 @@ fn activity_icon(kind: ActivityKind, failed: bool) -> (StatusKind, BadgeTone) {
         ActivityKind::Prepared | ActivityKind::Message | ActivityKind::Commit => {
             (StatusKind::Success, BadgeTone::Neutral)
         }
-        ActivityKind::ToolCall { refused: false } => (StatusKind::Success, BadgeTone::Neutral),
+        ActivityKind::ToolCall { refused: false }
+        | ActivityKind::File
+        | ActivityKind::Command { succeeded: Some(true) } => {
+            (StatusKind::Success, BadgeTone::Neutral)
+        }
+        ActivityKind::Command { succeeded: Some(false) } => {
+            (StatusKind::Failure, BadgeTone::Danger)
+        }
+        ActivityKind::Command { succeeded: None } => (StatusKind::Pending, BadgeTone::Neutral),
         ActivityKind::Refused if !failed => (StatusKind::Attention, BadgeTone::Neutral),
         ActivityKind::ToolCall { refused: true } | ActivityKind::Refused => {
             (StatusKind::Attention, BadgeTone::Warning)
@@ -325,31 +335,16 @@ fn activity_row(index: usize, row: &ActivityRow, run: &AgentRun, on_action: &Han
             on_action,
         )
     });
-    let body = h_flex()
-        .items_start()
-        .gap_2()
-        .py_1()
-        .px(px(theme::SPACE_8_PX))
+    let text = div()
+        .type_primary()
+        .line_clamp(theme::AGENT_PAGE_EXCERPT_LINES)
+        .child(SharedString::from(row.text.clone()));
+    timeline_row(Some(offset.into_iter().collect()), status_icon(icon, tone.color()), text)
         .when(index > 0, |body| body.border_t_1().border_color(rgb(theme::palette().border)))
         .when(row.kind == ActivityKind::Refused, |body| {
             body.radius_md().border_1().border_color(rgb(tone.color()))
-        });
-    body.child(
-        div()
-            .flex_none()
-            .w(px(theme::AGENT_PAGE_TIME_COLUMN_PX))
-            .children(offset.map(|text| mono_text(text, theme::palette().text_muted))),
-    )
-    .child(div().flex_none().child(status_icon(icon, tone.color())))
-    .child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .type_primary()
-            .line_clamp(theme::AGENT_PAGE_EXCERPT_LINES)
-            .child(SharedString::from(row.text.clone())),
-    )
-    .children(link)
+        })
+        .children(link)
 }
 
 fn happened(run: &AgentRun, page: &RunPage, on_action: &Handler) -> Div {

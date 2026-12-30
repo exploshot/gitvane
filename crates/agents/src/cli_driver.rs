@@ -141,6 +141,11 @@ const CLI_START_RECORDS: [&str; 3] = ["thread.started", "system", "antigravity.i
 const JSON_OBJECT_START: char = '{';
 const MAX_READABLE_LINE_CHARS: usize = 200;
 const SHELL_COMMAND_MARK: &str = "$";
+const CLAUDE_SHELL_TOOL: &str = "Bash";
+const CLAUDE_FILE_TOOLS: [&str; 4] = ["Read", "Edit", "Write", "NotebookEdit"];
+const ANTIGRAVITY_COMMAND_KEYS: [&str; 2] = ["command", "CommandLine"];
+const ANTIGRAVITY_STEP_DONE: &str = "DONE";
+const ANTIGRAVITY_STEP_FAILED: &str = "ERROR";
 const TOOL_DETAIL_KEYS: [&str; 7] =
     ["command", "CommandLine", "file_path", "notebook_path", "path", "Path", "pattern"];
 pub(crate) const CLAUDE_ENV_KEY: &str = "ANTHROPIC_API_KEY";
@@ -907,34 +912,92 @@ pub fn agent_messages(output: &str) -> String {
         .join(AGENT_MESSAGE_SEPARATOR)
 }
 
-pub fn readable_output(output: &str) -> Vec<String> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadableKind {
+    Text,
+    Command { succeeded: Option<bool> },
+    File,
+    Tool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadableLine {
+    pub kind: ReadableKind,
+    pub text: String,
+}
+
+struct RecordEntry {
+    line: ReadableLine,
+    call: Option<String>,
+}
+
+const PENDING_COMMAND: ReadableKind = ReadableKind::Command { succeeded: None };
+
+pub fn readable_output(output: &str) -> Vec<ReadableLine> {
     let mut lines = Vec::new();
+    let mut calls = Vec::new();
     for line in output.lines() {
         let record = event_value(line.as_bytes()).ok().filter(|value| record_type(value).is_ok());
         match record {
             Some(value) => {
-                let shown = record_activity(&value).into_iter().flatten();
-                for text in shown {
-                    for part in text.lines().filter(|part| !part.trim().is_empty()) {
-                        let part = readable_line(part);
-                        if lines.last() != Some(&part) {
-                            lines.push(part);
-                        }
+                settle_claude_commands(&value, &calls, &mut lines);
+                for RecordEntry { line, call } in record_activity(&value).into_iter().flatten() {
+                    let shown = line.text.lines().filter(|part| !part.trim().is_empty());
+                    let single = matches!(line.kind, ReadableKind::Command { .. });
+                    for part in shown.take(if single { 1 } else { usize::MAX }) {
+                        push_readable(&mut lines, line.kind, readable_line(part));
+                    }
+                    if let (Some(call), Some(index)) = (call, lines.len().checked_sub(1)) {
+                        calls.push((call, index));
                     }
                 }
             }
             None if line.trim_start().starts_with(JSON_OBJECT_START) => {}
-            None => lines.push(readable_line(line)),
+            None => {
+                lines.push(ReadableLine { kind: ReadableKind::Text, text: readable_line(line) })
+            }
         }
     }
     lines
+}
+
+fn push_readable(lines: &mut Vec<ReadableLine>, kind: ReadableKind, text: String) {
+    match lines.last_mut() {
+        Some(last) if last.text == text && (last.kind == kind || last.kind == PENDING_COMMAND) => {
+            last.kind = kind;
+        }
+        _ => lines.push(ReadableLine { kind, text }),
+    }
 }
 
 fn readable_line(line: &str) -> String {
     escape_control(&line.chars().take(MAX_READABLE_LINE_CHARS).collect::<String>())
 }
 
-fn record_activity(value: &Value) -> Result<Vec<String>> {
+fn settle_claude_commands(value: &Value, calls: &[(String, usize)], lines: &mut [ReadableLine]) {
+    if record_type(value).ok() != Some("user") {
+        return;
+    }
+    let blocks = claude_content(value, AgentStreamRecord::User).into_iter().flatten();
+    for block in blocks {
+        let Some(id) = block.get("tool_use_id").and_then(Value::as_str) else {
+            continue;
+        };
+        let failed = block.get("is_error").and_then(Value::as_bool) == Some(true);
+        let settled = calls.iter().find(|(call, _)| call == id);
+        if let Some(line) = settled.and_then(|(_, index)| lines.get_mut(*index))
+            && line.kind == PENDING_COMMAND
+        {
+            line.kind = ReadableKind::Command { succeeded: Some(!failed) };
+        }
+    }
+}
+
+fn entry(kind: ReadableKind, text: String) -> RecordEntry {
+    RecordEntry { line: ReadableLine { kind, text }, call: None }
+}
+
+fn record_activity(value: &Value) -> Result<Vec<RecordEntry>> {
     Ok(match record_type(value)? {
         "item.started" | "item.completed" => {
             codex_activity(codex_item(value, AgentStreamRecord::ItemCompleted)?)
@@ -944,7 +1007,10 @@ fn record_activity(value: &Value) -> Result<Vec<String>> {
             .filter_map(claude_activity)
             .collect(),
         "antigravity.step_update" => antigravity_activity(value).into_iter().collect(),
-        "antigravity.result" => agent_reply(value)?.map(str::to_owned).into_iter().collect(),
+        "antigravity.result" => agent_reply(value)?
+            .map(|reply| entry(ReadableKind::Text, reply.to_owned()))
+            .into_iter()
+            .collect(),
         _ => Vec::new(),
     })
 }
@@ -959,14 +1025,26 @@ fn tool_line(name: &str, input: Option<&Value>) -> String {
     joined_words(Some(name), detail)
 }
 
-fn codex_activity(item: &Value) -> Vec<String> {
+fn codex_activity(item: &Value) -> Vec<RecordEntry> {
     let text = |key: &str| item.get(key).and_then(Value::as_str);
     match text("type") {
-        Some(CODEX_AGENT_MESSAGE) => text("text").map(str::to_owned).into_iter().collect(),
-        Some("command_execution") => text("command")
-            .map(|command| joined_words(Some(SHELL_COMMAND_MARK), Some(command)))
+        Some(CODEX_AGENT_MESSAGE) => text("text")
+            .map(|said| entry(ReadableKind::Text, said.to_owned()))
             .into_iter()
             .collect(),
+        Some("command_execution") => {
+            let succeeded = match item.get("exit_code").and_then(Value::as_i64) {
+                Some(code) => Some(code == 0),
+                None => (text("status") == Some("failed")).then_some(false),
+            };
+            text("command")
+                .map(|command| {
+                    let shown = joined_words(Some(SHELL_COMMAND_MARK), Some(command));
+                    entry(ReadableKind::Command { succeeded }, shown)
+                })
+                .into_iter()
+                .collect()
+        }
         Some("file_change") => item
             .get("changes")
             .and_then(Value::as_array)
@@ -974,25 +1052,50 @@ fn codex_activity(item: &Value) -> Vec<String> {
             .flatten()
             .filter_map(|change| {
                 let path = change.get("path")?.as_str()?;
-                Some(joined_words(change.get("kind").and_then(Value::as_str), Some(path)))
+                let kind = change.get("kind").and_then(Value::as_str);
+                Some(entry(ReadableKind::File, joined_words(kind, Some(path))))
             })
             .collect(),
         _ => Vec::new(),
     }
 }
 
-fn claude_activity(block: &Value) -> Option<String> {
+fn claude_activity(block: &Value) -> Option<RecordEntry> {
     match block.get("type")?.as_str()? {
-        CLAUDE_TEXT_BLOCK => block.get("text")?.as_str().map(str::to_owned),
-        "tool_use" => Some(tool_line(block.get("name")?.as_str()?, block.get("input"))),
+        CLAUDE_TEXT_BLOCK => {
+            Some(entry(ReadableKind::Text, block.get("text")?.as_str()?.to_owned()))
+        }
+        "tool_use" => {
+            let name = block.get("name")?.as_str()?;
+            let kind = match name {
+                CLAUDE_SHELL_TOOL => PENDING_COMMAND,
+                _ if CLAUDE_FILE_TOOLS.contains(&name) => ReadableKind::File,
+                _ => ReadableKind::Tool,
+            };
+            let call = block.get("id").and_then(Value::as_str).map(str::to_owned);
+            Some(RecordEntry { call, ..entry(kind, tool_line(name, block.get("input"))) })
+        }
         _ => None,
     }
 }
 
-fn antigravity_activity(value: &Value) -> Option<String> {
+fn antigravity_activity(value: &Value) -> Option<RecordEntry> {
     let step = value.get(AgentStreamField::StepUpdate.as_str())?;
     let name = step.get(AgentStreamField::ToolName.as_str())?.as_str()?;
-    Some(tool_line(name, step.pointer("/tool_info/parameters")))
+    let input = step.pointer("/tool_info/parameters");
+    let runs = input
+        .is_some_and(|input| ANTIGRAVITY_COMMAND_KEYS.iter().any(|key| input.get(key).is_some()));
+    let kind = if runs {
+        let succeeded = match step.get("state").and_then(Value::as_str) {
+            Some(ANTIGRAVITY_STEP_DONE) => Some(true),
+            Some(ANTIGRAVITY_STEP_FAILED) => Some(false),
+            _ => None,
+        };
+        ReadableKind::Command { succeeded }
+    } else {
+        ReadableKind::Tool
+    };
+    Some(entry(kind, tool_line(name, input)))
 }
 
 pub fn cli_record_retention(bytes: &[u8]) -> Result<CliRecordRetention> {

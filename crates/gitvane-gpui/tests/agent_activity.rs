@@ -1,6 +1,6 @@
 use gitvane_gpui::model::{
-    ActivityKind, ChangesTarget, RunControl, activity_rows, changes_target, cli_exit_reason,
-    run_controls,
+    ActivityKind, AgentWork, ChangesTarget, RunControl, activity_rows, changes_target,
+    cli_exit_reason, run_controls,
 };
 use shared_types::agent_history::{
     AgentEgressDenial, AgentHistoryWorktreeAvailability, AgentRunDetail,
@@ -110,7 +110,7 @@ fn detail(state: RunState, kinds: &[RunStepKind], hosts: &[&str]) -> AgentRunDet
 }
 
 fn kinds(detail: &AgentRunDetail) -> Vec<ActivityKind> {
-    activity_rows(detail, [], [], &[]).into_iter().map(|row| row.kind).collect()
+    activity_rows(detail, [], [], &AgentWork::default()).into_iter().map(|row| row.kind).collect()
 }
 
 #[test]
@@ -125,7 +125,7 @@ fn preparation_steps_and_refused_addresses_fold_into_one_row_each() {
     let detail = detail(RunState::Running, &steps, &["one.example", "two.example"]);
 
     assert_eq!(kinds(&detail), [ActivityKind::Prepared, ActivityKind::Refused]);
-    let rows = activity_rows(&detail, [], [], &[]);
+    let rows = activity_rows(&detail, [], [], &AgentWork::default());
     assert!(rows[1].text.starts_with(&(2 * REFUSALS_PER_HOST).to_string()));
 
     let mut failed = detail;
@@ -149,7 +149,7 @@ fn the_preparation_time_of_a_continued_attempt_leaves_out_what_came_before_it() 
                 ..step(sequence, *kind)
             })
             .collect();
-        activity_rows(&detail, [], [], &[]).remove(0).text
+        activity_rows(&detail, [], [], &AgentWork::default()).remove(0).text
     };
     let continued = [
         (RunState::Preparing, RunStepKind::Admission, 2, CONTINUED_AT_MS),
@@ -172,8 +172,10 @@ fn a_refused_address_is_never_reported_as_a_success() {
     assert_eq!(kinds(&detail), [ActivityKind::Refused]);
     let denied = ToolDecision::Denied { source: ToolDecisionSource::Role };
     let calls = [call(1, ToolDecision::Attempted), call(2, denied)];
-    let kinds: Vec<ActivityKind> =
-        activity_rows(&detail, &calls, [], &[]).into_iter().map(|row| row.kind).collect();
+    let kinds: Vec<ActivityKind> = activity_rows(&detail, &calls, [], &AgentWork::default())
+        .into_iter()
+        .map(|row| row.kind)
+        .collect();
     assert_eq!(kinds, [ActivityKind::Refused, ActivityKind::ToolCall { refused: true }]);
 }
 
@@ -268,7 +270,10 @@ fn a_commit_of_the_run_is_a_row_before_the_end() {
     let detail = detail(RunState::Cancelled, &[RunStepKind::Execution], &[]);
     let commits = change_set().commits;
     let kinds: Vec<ActivityKind> =
-        activity_rows(&detail, [], [], &commits).into_iter().map(|row| row.kind).collect();
+        activity_rows(&detail, [], [], &AgentWork { commits: &commits, ..AgentWork::default() })
+            .into_iter()
+            .map(|row| row.kind)
+            .collect();
 
     assert_eq!(kinds, [ActivityKind::Commit, ActivityKind::Stopped]);
 }

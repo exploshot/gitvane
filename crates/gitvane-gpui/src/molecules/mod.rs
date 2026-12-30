@@ -104,7 +104,6 @@ mod review_mark_toggle;
 mod row_columns;
 mod secret_field;
 mod section_caption;
-mod section_frame;
 mod section_header;
 mod selectable_tab;
 mod settings_group;
@@ -282,7 +281,6 @@ pub use review_mark_toggle::review_mark_toggle;
 pub use row_columns::{faded, fixed_column, graph_cell, graph_row_states, name_column};
 pub use secret_field::{SecretField, forget_copied_secret, secret_field, secret_input};
 pub use section_caption::section_caption;
-pub use section_frame::section_frame;
 pub use section_header::{
     SectionAction, SectionArrange, SectionMenu, SectionMove, arrangeable_section, section_header,
 };
@@ -314,7 +312,7 @@ pub use syntax_colors_editor::{
 pub use table_grid::{column_heading, grid_row};
 pub use table_row::table_row;
 pub use timeline_row::timeline_row;
-pub use titled_section::{ruled_section, titled_section};
+pub use titled_section::{ruled_section, section_frame, titled_section};
 pub use toast_card::{ToastCardProps, ToastKind, copy_notice, toast_card, toast_overflow};
 pub use uncommitted_row::{UncommittedRowHandlers, UncommittedRowState, uncommitted_row};
 pub use window_controls::{

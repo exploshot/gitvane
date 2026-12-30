@@ -9,7 +9,8 @@ use crate::element_ids::{
     SHORTCUTS_EMPTY_SELECTOR, SHORTCUTS_FILTER_SELECTOR, SHORTCUTS_MODAL_SELECTOR,
     review_fixed_row_id, shortcut_group_selector, shortcut_row_selector,
 };
-use crate::molecules::{empty_state, outlined_card};
+use crate::molecules::content_layout as layout;
+use crate::molecules::{empty_state, outlined_card, section_frame};
 use crate::shortcuts::ShortcutRegistry;
 use crate::theme;
 
@@ -28,13 +29,8 @@ fn shortcut_row(id: &str, label: &'static str, tokens: Vec<SharedString>) -> Div
 
 fn section(group: &'static str, rows: impl Iterator<Item = Div>) -> Div {
     let selector = shortcut_group_selector(group);
-    div()
-        .debug_selector(move || selector)
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(section_title(group))
-        .children(rows)
+    let list = layout::column(layout::COMPACT).children(rows);
+    section_frame(section_title(group), None::<Div>, [list]).debug_selector(move || selector)
 }
 
 pub fn shortcuts_modal(

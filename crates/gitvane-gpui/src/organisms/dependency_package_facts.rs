@@ -15,7 +15,8 @@ use crate::model::{
     VersionRowView,
 };
 use crate::molecules::{
-    dependency_policy_card, outlined_card, segmented_control, severity_badge, timeline_row,
+    dependency_policy_card, outlined_card, section_frame, segmented_control, severity_badge,
+    timeline_row,
 };
 use crate::theme;
 use gpui_base::v_flex;
@@ -29,14 +30,16 @@ pub(super) fn section(title: &str, body: Vec<AnyElement>, empty: Option<&'static
     let selector = title.to_owned();
     let fallback =
         empty.filter(|_| body.is_empty()).map(|text| muted_text(text).into_any_element());
-    layout::column(layout::NORMAL)
-        .mt(px(theme::SPACE_16_PX))
-        .pt(px(theme::SPACE_12_PX))
-        .border_t_1()
-        .border_color(rgb(palette.panel_border))
-        .debug_selector(move || selector)
-        .child(caps_title(title).text_color(rgb(palette.text_faint)))
-        .child(layout::column(layout::COMPACT).children(body).children(fallback))
+    section_frame(
+        caps_title(title).text_color(rgb(palette.text_faint)),
+        None::<Div>,
+        [layout::column(layout::COMPACT).children(body).children(fallback)],
+    )
+    .mt(px(theme::SPACE_16_PX))
+    .pt(px(theme::SPACE_12_PX))
+    .border_t_1()
+    .border_color(rgb(palette.panel_border))
+    .debug_selector(move || selector)
 }
 
 pub(super) fn listed_section(title: &str, body: Vec<AnyElement>) -> Option<Div> {

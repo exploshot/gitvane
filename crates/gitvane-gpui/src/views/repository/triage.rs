@@ -1040,7 +1040,11 @@ impl RepositoryView {
             .py_2()
             .border_t_1()
             .border_color(rgb(theme::palette().border))
-            .child(section_frame(title, action, (!closed).then(|| content.into_any_element())))
+            .child(section_frame(
+                title,
+                action.map(|action| div().ml_auto().child(action)),
+                (!closed).then(|| content.min_w_0()),
+            ))
     }
 
     pub(super) fn triage_detail(

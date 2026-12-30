@@ -76,7 +76,8 @@ fn section_with_action(
     action: Option<AnyElement>,
     body: impl IntoElement,
 ) -> Div {
-    section_frame(caps_title(title), action, Some(body.into_any_element()))
+    let trailing = action.map(|action| div().ml_auto().child(action));
+    section_frame(caps_title(title), trailing, [div().min_w_0().child(body)])
 }
 
 fn outbox_section(conflicts: &OutboxConflicts<'_>) -> Option<Div> {

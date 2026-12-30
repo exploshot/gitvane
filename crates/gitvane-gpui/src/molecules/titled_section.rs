@@ -1,5 +1,6 @@
+use super::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, div, rgb};
+use gpui::{AnyElement, Div, rgb};
 use gpui_base::v_flex;
 
 use crate::atoms::{muted_text, section_title};
@@ -13,8 +14,16 @@ pub fn titled_section(
 ) -> Div {
     let rows: Vec<Div> = rows.into_iter().collect();
     let empty_line = rows.is_empty().then(|| muted_text(empty));
-    let heading = div().flex().items_center().gap_2().child(section_title(title)).children(header);
-    v_flex().gap_2().child(heading).children(rows).children(empty_line)
+    section_frame(section_title(title), header, rows).children(empty_line)
+}
+
+pub fn section_frame(
+    title: impl IntoElement,
+    header: impl IntoIterator<Item = impl IntoElement>,
+    rows: impl IntoIterator<Item = impl IntoElement>,
+) -> Div {
+    let heading = layout::inline(layout::NORMAL).child(title).children(header);
+    v_flex().gap_2().child(heading).children(rows)
 }
 
 pub fn ruled_section(selector: &'static str) -> Div {

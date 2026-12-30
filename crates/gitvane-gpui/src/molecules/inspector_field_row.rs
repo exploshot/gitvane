@@ -1,6 +1,7 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div};
+use gpui_base::h_flex;
 
 use crate::atoms::muted_text;
 use crate::theme::{self, ThemeStyle};
@@ -10,7 +11,7 @@ pub fn labelled_row(label: &'static str, value: impl IntoElement) -> Div {
         .justify_between()
         .type_primary()
         .child(muted_text(label))
-        .child(value)
+        .child(h_flex().flex_1().min_w_0().justify_end().child(value))
 }
 
 pub fn inspector_field_row(

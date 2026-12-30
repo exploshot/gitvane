@@ -479,42 +479,17 @@ impl SettingsView {
                 CompanionRowKind::Action => activity.push(row),
             }
         }
+        let group = |title: &'static str, rows: Vec<&ManagedRow>| {
+            let rows = rows.into_iter().map(|row| managed_row(row, &on_command).into_any_element());
+            settings_group(title, None, rows).into_any_element()
+        };
         let mut groups: Vec<AnyElement> = Vec::new();
-        if !devices.is_empty() {
-            groups.push(
-                settings_group(
-                    copy::COMPANION_GROUP_PHONES,
-                    None,
-                    devices
-                        .into_iter()
-                        .map(|row| managed_row(row, &on_command).into_any_element())
-                        .collect::<Vec<_>>(),
-                )
-                .into_any_element(),
-            );
-        }
+        groups.extend((!devices.is_empty()).then(|| group(copy::COMPANION_GROUP_PHONES, devices)));
         groups.extend(pair.map(|row| Self::companion_pair_row(row, &on_command, busy)));
-        groups.extend(endpoint.map(|row| {
-            settings_group(
-                copy::COMPANION_ENDPOINT_TITLE,
-                None,
-                vec![managed_row(row, &on_command).into_any_element()],
-            )
-            .into_any_element()
-        }));
-        if !activity.is_empty() {
-            groups.push(
-                settings_group(
-                    copy::COMPANION_GROUP_ACTIVITY,
-                    None,
-                    activity
-                        .into_iter()
-                        .map(|row| managed_row(row, &on_command).into_any_element())
-                        .collect::<Vec<_>>(),
-                )
-                .into_any_element(),
-            );
-        }
+        groups.extend(endpoint.map(|row| group(copy::COMPANION_ENDPOINT_TITLE, vec![row])));
+        groups.extend(
+            (!activity.is_empty()).then(|| group(copy::COMPANION_GROUP_ACTIVITY, activity)),
+        );
         settings_groups(groups)
     }
 

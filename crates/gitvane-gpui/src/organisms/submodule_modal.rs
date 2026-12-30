@@ -26,7 +26,7 @@ use crate::molecules::{
     author_cell, hash_copy_button, inspector_field_row, sha_text, subject_text, when_text,
 };
 use crate::organisms::{
-    ModalSections, ModalShell, confirmation_card, modal_empty, modal_find_bar, modal_footer,
+    ModalSections, ModalShell, confirmation_card, hint_footer, modal_empty, modal_find_bar,
     modal_shell, modal_title_bar, scrim_modal,
 };
 use crate::theme::{self, ThemeStyle};
@@ -237,33 +237,30 @@ fn commit_row(
 
 fn footer(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div {
     let view = props.view;
-    modal_footer()
-        .children(view.actions.iter().map(|(action, label)| {
-            secondary_button(
-                submodule_modal_action_id(label),
-                *label,
-                action_click(on_action, SubmoduleModalAction::Manage(*action)),
-            )
-        }))
-        .children(props.history.can_grow().then(|| {
-            secondary_button(
-                SUBMODULE_MODAL_MORE_ID,
-                copy::SUBMODULE_HISTORY_MORE,
-                action_click(on_action, SubmoduleModalAction::LoadMore),
-            )
-        }))
-        .child(div().flex_1())
-        .child(copy::REVISION_BROWSER_KEY_HINT)
-        .child(button(
-            ButtonKind::Primary,
-            SUBMODULE_MODAL_CHECKOUT_ID,
-            copy::SUBMODULE_CHECKOUT_COMMIT,
-            action_press_if(
-                props.can_checkout,
-                on_action,
-                SubmoduleModalAction::Manage(ManagementAction::CheckoutSubmoduleCommit(
-                    view.checkout_index,
-                )),
-            ),
-        ))
+    let actions = view.actions.iter().map(|(action, label)| {
+        secondary_button(
+            submodule_modal_action_id(label),
+            *label,
+            action_click(on_action, SubmoduleModalAction::Manage(*action)),
+        )
+    });
+    let older = props.history.can_grow().then(|| {
+        secondary_button(
+            SUBMODULE_MODAL_MORE_ID,
+            copy::SUBMODULE_HISTORY_MORE,
+            action_click(on_action, SubmoduleModalAction::LoadMore),
+        )
+    });
+    hint_footer(actions.chain(older), copy::REVISION_BROWSER_KEY_HINT).child(button(
+        ButtonKind::Primary,
+        SUBMODULE_MODAL_CHECKOUT_ID,
+        copy::SUBMODULE_CHECKOUT_COMMIT,
+        action_press_if(
+            props.can_checkout,
+            on_action,
+            SubmoduleModalAction::Manage(ManagementAction::CheckoutSubmoduleCommit(
+                view.checkout_index,
+            )),
+        ),
+    ))
 }

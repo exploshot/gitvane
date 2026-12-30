@@ -234,3 +234,7 @@ pub fn modal_footer() -> Div {
         .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
         .text_color(rgb(palette.text_faint))
 }
+
+pub fn hint_footer(status: impl IntoIterator<Item = impl IntoElement>, hint: &'static str) -> Div {
+    modal_footer().children(status).child(div().flex_1()).child(hint)
+}

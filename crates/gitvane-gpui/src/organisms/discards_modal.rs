@@ -19,8 +19,8 @@ use crate::model::{
 use crate::molecules::content_layout as layout;
 use crate::molecules::{column_heading, fixed_column, grid_row};
 use crate::organisms::{
-    ModalShell, TitleClose, closing_shell, consequence_confirmation_without_shortcut, modal_empty,
-    modal_footer,
+    ModalShell, TitleClose, closing_shell, consequence_confirmation_without_shortcut, hint_footer,
+    modal_empty,
 };
 use crate::theme;
 
@@ -176,11 +176,7 @@ fn row_actions(row: &DiscardRow, on_action: &DiscardsModalHandler) -> Div {
 fn footer(props: &DiscardsModal<'_>) -> Div {
     let budget = props.model.budget();
     let unreadable = props.model.unreadable_entries().len();
-    modal_footer()
-        .flex()
-        .gap_3()
-        .children(budget.map(|(used, max, days)| copy::discards_budget_line(used, max, days)))
-        .children((unreadable > 0).then(|| copy::discards_unreadable_note(unreadable)))
-        .child(div().flex_1())
-        .child(copy::DISCARDS_KEY_HINT)
+    let unreadable = (unreadable > 0).then(|| copy::discards_unreadable_note(unreadable));
+    let budget = budget.map(|(used, max, days)| copy::discards_budget_line(used, max, days));
+    hint_footer(budget.into_iter().chain(unreadable), copy::DISCARDS_KEY_HINT)
 }

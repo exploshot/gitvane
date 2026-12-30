@@ -20,7 +20,7 @@ use crate::model::{
 };
 use crate::organisms::image_sheet;
 use crate::organisms::{
-    ModalSections, ModalShell, SourceEditor, modal_bar, modal_empty, modal_footer, modal_shell,
+    ModalSections, ModalShell, SourceEditor, hint_footer, modal_bar, modal_empty, modal_shell,
     modal_title_bar, source_editor,
 };
 use crate::theme::{self, ThemeStyle};
@@ -215,9 +215,6 @@ fn footer(props: &RevisionBrowser<'_>) -> Div {
     } else {
         copy::revision_browser_shown(model.row_count(), model.total_paths())
     };
-    modal_footer()
-        .child(count)
-        .children(model.truncated().then_some(copy::REVISION_BROWSER_TRUNCATED))
-        .child(div().flex_1())
-        .child(copy::REVISION_BROWSER_KEY_HINT)
+    let truncated = model.truncated().then(|| copy::REVISION_BROWSER_TRUNCATED.to_owned());
+    hint_footer([count].into_iter().chain(truncated), copy::REVISION_BROWSER_KEY_HINT)
 }

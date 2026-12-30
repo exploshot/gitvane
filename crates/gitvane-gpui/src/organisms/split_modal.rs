@@ -269,9 +269,9 @@ fn footer(props: &SplitModal<'_>, on_action: &SplitHandler) -> Div {
     let cancel = Rc::clone(on_action);
     let create = Rc::clone(on_action);
     modal_footer()
-        .child(div().flex_1())
+        .justify_end()
         .child(button(
-            ButtonKind::Ghost,
+            ButtonKind::Secondary,
             SPLIT_CANCEL_ID,
             copy::SPLIT_CANCEL,
             press_if(!props.creating, move |_, _, cx| cancel(SplitAction::Close, cx)),

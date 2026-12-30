@@ -29,7 +29,7 @@ use crate::model::{
 use crate::molecules::{
     column_heading, fixed_column, grid_row, toggle_chip, worktree_overlap_mark,
 };
-use crate::organisms::{ManagementPage, modal_bar, modal_empty, modal_footer};
+use crate::organisms::{ManagementPage, hint_footer, modal_bar, modal_empty};
 use crate::theme::{self, ThemeStyle};
 
 const ROW_GROUP: &str = "worktrees-row";
@@ -449,10 +449,5 @@ fn entry_row(entry: &WorktreeEntry, selected: bool, on_action: &WorktreesHandler
 
 fn footer(props: &WorktreesModal<'_>) -> Div {
     let shown = props.model.visible(props.entries).len();
-    modal_footer()
-        .flex()
-        .gap_3()
-        .child(copy::worktrees_shown(shown, props.entries.len()))
-        .child(div().flex_1())
-        .child(copy::WORKTREES_KEY_HINT)
+    hint_footer([copy::worktrees_shown(shown, props.entries.len())], copy::WORKTREES_KEY_HINT)
 }

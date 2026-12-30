@@ -18,6 +18,7 @@ use shared_types::flow::{
     FlowExecution, FlowExecutionState, FlowNode, FlowNodeRunRole, FlowNodeState, FlowNodeType,
 };
 use shared_types::local_agent_review::{LocalAgentReviewOutcome, StartLocalAgentReviewRequest};
+use shared_types::text_safety::bounded_line;
 use shared_types::{
     LocalCheckResult, LocalCheckStatus, LocalCheckVerdict, LocalCommitOid, LocalMergeStrategy,
     LocalPullRequestId, LocalPullRequestRevisionOid, MergeLocalPullRequestOutcome,
@@ -55,6 +56,8 @@ const ROLE_LABEL: &str = "\nRole: ";
 const TASK_LABEL: &str = "\nTask: ";
 const FEEDBACK_LABEL: &str = "\nReview feedback: ";
 const MULTIPLAN_FLOW_TASK_COUNT: usize = 1;
+const RUN_NAME_SEPARATOR: &str = " \u{b7} ";
+const MAX_RUN_NAME_CHARS: usize = 64;
 const RUN_POLL: Duration = Duration::from_millis(500);
 pub(crate) const RUN_WAIT: Duration =
     Duration::from_secs(3600).saturating_add(agents::MAX_RUN_USER_WAIT);
@@ -143,6 +146,13 @@ enum AuthorOutcome {
 struct AuthorRound {
     next: usize,
     latest: Vec<Option<String>>,
+}
+
+fn flow_run_name(execution: &FlowExecution) -> Option<String> {
+    let step =
+        execution.definition.nodes.iter().find(|node| node.id == execution.current_node_id)?;
+    let name = format!("{}{RUN_NAME_SEPARATOR}{}", execution.package.title, step.label);
+    Some(bounded_line(&name, MAX_RUN_NAME_CHARS))
 }
 
 fn author_round(execution: &FlowExecution, node_id: &str) -> Result<AuthorRound> {
@@ -799,6 +809,7 @@ impl LiveFlowRunner {
             input,
         )?;
         close_run_instructions(&mut request, &prompt)?;
+        request.display_name = flow_run_name(execution);
         Ok(request)
     }
 
@@ -1197,7 +1208,8 @@ impl LiveFlowRunner {
             let prepared = self
                 .with_repository(execution, || prepare_local_agent_review(request))?
                 .map_err(|_| unavailable())?;
-            let run_request = prepared.run_request();
+            let mut run_request = prepared.run_request();
+            run_request.display_name = flow_run_name(execution);
             let run_id = run_request.run_id;
             progress.record_run(execution, run_id.to_hex(), FlowNodeRunRole::Reviewer).await?;
             let reviewed = self

@@ -4,14 +4,14 @@ use std::rc::Rc;
 use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, ElementId, FontWeight, MouseButton, MouseDownEvent, ScrollHandle,
-    SharedString, Stateful, div, px, rgb,
+    AnyElement, App, Div, ElementId, MouseButton, MouseDownEvent, ScrollHandle, SharedString,
+    Stateful, div, px, rgb,
 };
 use shared_types::agent_runtime::AgentRunId;
 
 use crate::atoms::{
-    ClickHandler, IconName, RunOpen, SurfaceVariant, flow_leading_px, flow_rows, flow_window_after,
-    icon, muted_text, press, press_if, scrollbar_frame, surface, text_action,
+    ClickHandler, IconName, RunOpen, SurfaceVariant, caps_title, flow_leading_px, flow_rows,
+    flow_window_after, icon, muted_text, press, press_if, scrollbar_frame, surface, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -181,14 +181,10 @@ fn file_list(props: &CommitDetail, actions: &DetailActions) -> AnyElement {
 
 fn files_header(props: &CommitDetail, on_intent: &IntentAction) -> Div {
     let model = props.model;
-    let eyebrow = div()
+    let eyebrow = caps_title(copy::DETAIL_FILES_EYEBROW)
         .debug_selector(|| DETAIL_FILES_EYEBROW_SELECTOR.to_owned())
         .px(px(theme::SPACE_16_PX))
-        .pt(px(theme::SPACE_12_PX))
-        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(rgb(theme::palette().text_muted))
-        .child(copy::DETAIL_FILES_EYEBROW);
+        .pt(px(theme::SPACE_12_PX));
     let toolbar = layout::inline(px(theme::SPACE_8_PX))
         .debug_selector(|| DETAIL_TOOLBAR_SELECTOR.to_owned())
         .px(px(theme::SPACE_16_PX))

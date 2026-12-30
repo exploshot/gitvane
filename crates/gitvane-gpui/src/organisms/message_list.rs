@@ -1,9 +1,11 @@
 use crate::molecules::content_layout as layout;
 use chrono::Local;
 use gpui::prelude::*;
-use gpui::{App, Div, Entity, FocusHandle, FontWeight, SharedString, Stateful, div, px, rgb};
+use gpui::{App, Div, Entity, FocusHandle, FontWeight, Stateful, div, px, rgb};
 
-use crate::atoms::{BadgeTone, ButtonKind, IconName, button, press, press_if, scroll_column};
+use crate::atoms::{
+    BadgeTone, ButtonKind, IconName, button, caps_title, press, press_if, scroll_column,
+};
 use crate::copy;
 use crate::element_ids::{
     MESSAGE_ACTION_ID, MESSAGE_BESIDE_ACTION_ID, MESSAGE_CLEAR_ID, MESSAGE_CLEAR_SELECTOR,
@@ -141,13 +143,7 @@ pub fn message_list(
                 .justify_between()
                 .px(px(theme::SPACE_4_PX))
                 .pb(px(theme::SPACE_6_PX))
-                .child(
-                    div()
-                        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(palette.text_muted))
-                        .child(SharedString::from(copy::MESSAGES_TITLE.to_uppercase())),
-                )
+                .child(caps_title(copy::MESSAGES_TITLE))
                 .children((!rows.is_empty()).then(|| {
                     div().debug_selector(|| MESSAGE_CLEAR_SELECTOR.to_owned()).child(button(
                         ButtonKind::Secondary,

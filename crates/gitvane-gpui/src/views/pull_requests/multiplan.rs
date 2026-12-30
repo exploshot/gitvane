@@ -8,10 +8,7 @@ use shared_errors::{Error, Result};
 use shared_types::multiplan::{MultiplanAnalysis, MultiplanEdit};
 use workspace_runtime::space_programmes::SharedProgramme;
 
-use super::{
-    MultiplanReviewRequested, OfflineStateChanged, PullRequestPanel, RepositoryActionRequested,
-    forward,
-};
+use super::{MultiplanReviewRequested, PullRequestPanel, RepositoryActionRequested, forward};
 use crate::atoms::{SliderRange, released_slider_state, sync_slider};
 use crate::copy;
 use crate::element_ids::{MULTIPLAN_REVISION_SLIDER_ID, prefixed_id};
@@ -436,61 +433,6 @@ impl PullRequestPanel {
             nearby,
             cx,
             |panel, nearby, _| panel.multiplan.set_nearby(nearby),
-        );
-    }
-
-    pub(crate) fn take_offline(&mut self, set: Result<OfflineSet>, cx: &mut Context<Self>) {
-        let set = match set {
-            Ok(set) => set,
-            Err(error) => return self.report_error(copy::TAKE_OFFLINE_FAILED, &error, cx),
-        };
-        let work = self.runtime.take_offline(set);
-        self.spawn_tracked(
-            copy::JOB_TAKING_OFFLINE,
-            work,
-            cx,
-            |panel, outcome, cx| match outcome {
-                Ok(report) => {
-                    for error in &report.failed {
-                        panel.report_error(copy::OFFLINE_PULL_REQUEST_FAILED, error, cx);
-                    }
-                    for error in &report.budget_failed {
-                        panel.report_error(copy::OFFLINE_BUDGET_ENFORCEMENT_FAILED, error, cx);
-                    }
-                    for error in &report.mirror_failed {
-                        panel.report_error(copy::OFFLINE_THREAD_MIRROR_FAILED, error, cx);
-                    }
-                    for error in &report.fallback {
-                        panel.report_error(copy::OFFLINE_SYNC_FELL_BACK, error, cx);
-                    }
-                    panel.refresh_offline_marks(cx);
-                    cx.emit(OfflineStateChanged);
-                }
-                Err(error) => panel.report_error(copy::TAKE_OFFLINE_FAILED, &error, cx),
-            },
-        );
-    }
-
-    pub(crate) fn release_offline(&mut self, set: Result<OfflineSet>, cx: &mut Context<Self>) {
-        let set = match set {
-            Ok(set) => set,
-            Err(error) => return self.report_error(copy::RELEASE_OFFLINE_FAILED, &error, cx),
-        };
-        let work = self.runtime.release_offline(set);
-        self.spawn_tracked(
-            copy::JOB_RELEASING_OFFLINE,
-            work,
-            cx,
-            |panel, outcome, cx| match outcome {
-                Ok(release) => {
-                    for error in &release.failed {
-                        panel.report_error(copy::RELEASE_OFFLINE_FAILED, error, cx);
-                    }
-                    panel.refresh_offline_marks(cx);
-                    cx.emit(OfflineStateChanged);
-                }
-                Err(error) => panel.report_error(copy::RELEASE_OFFLINE_FAILED, &error, cx),
-            },
         );
     }
 

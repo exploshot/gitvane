@@ -1,6 +1,77 @@
 macro_rules! offline_host {
     ($view:ty, report = $report:ident, changed = $changed:ident) => {
         impl $view {
+            pub(crate) fn take_offline(
+                &mut self,
+                set: shared_errors::Result<$crate::pull_requests::OfflineSet>,
+                cx: &mut gpui::Context<Self>,
+            ) {
+                let set = match set {
+                    Ok(set) => set,
+                    Err(error) => {
+                        return self.$report($crate::copy::TAKE_OFFLINE_FAILED, &error, cx);
+                    }
+                };
+                let work = self.runtime.take_offline(set);
+                self.spawn_tracked(
+                    $crate::copy::JOB_TAKING_OFFLINE,
+                    work,
+                    cx,
+                    |view, outcome, cx| match outcome {
+                        Ok(report) => {
+                            for error in &report.failed {
+                                view.$report($crate::copy::OFFLINE_PULL_REQUEST_FAILED, error, cx);
+                            }
+                            for error in &report.budget_failed {
+                                view.$report(
+                                    $crate::copy::OFFLINE_BUDGET_ENFORCEMENT_FAILED,
+                                    error,
+                                    cx,
+                                );
+                            }
+                            for error in &report.mirror_failed {
+                                view.$report($crate::copy::OFFLINE_THREAD_MIRROR_FAILED, error, cx);
+                            }
+                            for error in &report.fallback {
+                                view.$report($crate::copy::OFFLINE_SYNC_FELL_BACK, error, cx);
+                            }
+                            view.$changed(cx);
+                        }
+                        Err(error) => view.$report($crate::copy::TAKE_OFFLINE_FAILED, &error, cx),
+                    },
+                );
+            }
+
+            pub(crate) fn release_offline(
+                &mut self,
+                set: shared_errors::Result<$crate::pull_requests::OfflineSet>,
+                cx: &mut gpui::Context<Self>,
+            ) {
+                let set = match set {
+                    Ok(set) => set,
+                    Err(error) => {
+                        return self.$report($crate::copy::RELEASE_OFFLINE_FAILED, &error, cx);
+                    }
+                };
+                let work = self.runtime.release_offline(set);
+                self.spawn_tracked(
+                    $crate::copy::JOB_RELEASING_OFFLINE,
+                    work,
+                    cx,
+                    |view, outcome, cx| match outcome {
+                        Ok(release) => {
+                            for error in &release.failed {
+                                view.$report($crate::copy::RELEASE_OFFLINE_FAILED, error, cx);
+                            }
+                            view.$changed(cx);
+                        }
+                        Err(error) => {
+                            view.$report($crate::copy::RELEASE_OFFLINE_FAILED, &error, cx)
+                        }
+                    },
+                );
+            }
+
             pub(crate) fn load_outbox(&mut self, cx: &mut gpui::Context<Self>) {
                 let Some((key, true)) = self.selected_outbox() else {
                     self.outbox.clear();

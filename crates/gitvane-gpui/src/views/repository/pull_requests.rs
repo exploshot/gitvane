@@ -152,11 +152,13 @@ impl RepositoryView {
             RepositoryPullRequestsAction::TakeMarkedOffline => {
                 let targets = self.repository_pull_requests.marked_targets();
                 self.repository_pull_requests.clear_marks();
-                self.take_offline(OfflineSet::ReviewTargets(targets), cx);
+                self.take_offline(Ok(OfflineSet::ReviewTargets(targets)), cx);
             }
             RepositoryPullRequestsAction::TakeRepositoryOffline => {
                 match self.repository_pull_requests.repository().cloned() {
-                    Some(repository) => self.take_offline(OfflineSet::Repository(repository), cx),
+                    Some(repository) => {
+                        self.take_offline(Ok(OfflineSet::Repository(repository)), cx)
+                    }
                     None => self.report_operation_error(
                         copy::TAKE_OFFLINE_FAILED,
                         &Error::Validation {
@@ -175,7 +177,9 @@ impl RepositoryView {
             RepositoryPullRequestsAction::ReleaseRepositoryOffline => {
                 self.repository_pull_requests.set_release_confirming(false);
                 match self.repository_pull_requests.repository().cloned() {
-                    Some(repository) => self.release_repository_offline(repository, cx),
+                    Some(repository) => {
+                        self.release_offline(Ok(OfflineSet::Repository(repository)), cx)
+                    }
                     None => self.report_operation_error(
                         copy::RELEASE_OFFLINE_FAILED,
                         &Error::Validation {
@@ -364,50 +368,6 @@ impl RepositoryView {
     pub(super) fn reload_repository_pull_requests(&mut self, cx: &mut Context<Self>) {
         let generation = self.repository_pull_requests.begin_reload();
         self.spawn_repository_pull_requests_load(generation, false, cx);
-    }
-
-    fn take_offline(&mut self, set: OfflineSet, cx: &mut Context<Self>) {
-        let work = self.runtime.take_offline(set);
-        self.spawn_tracked(copy::JOB_TAKING_OFFLINE, work, cx, |view, outcome, cx| match outcome {
-            Ok(report) => {
-                for error in &report.failed {
-                    view.report_operation_error(copy::OFFLINE_PULL_REQUEST_FAILED, error, cx);
-                }
-                for error in &report.budget_failed {
-                    view.report_operation_error(copy::OFFLINE_BUDGET_ENFORCEMENT_FAILED, error, cx);
-                }
-                for error in &report.mirror_failed {
-                    view.report_operation_error(copy::OFFLINE_THREAD_MIRROR_FAILED, error, cx);
-                }
-                for error in &report.fallback {
-                    view.report_operation_error(copy::OFFLINE_SYNC_FELL_BACK, error, cx);
-                }
-                view.refresh_offline_marks(cx);
-            }
-            Err(error) => view.report_operation_error(copy::TAKE_OFFLINE_FAILED, &error, cx),
-        });
-    }
-
-    fn release_repository_offline(
-        &mut self,
-        repository: ProviderRepository,
-        cx: &mut Context<Self>,
-    ) {
-        let work = self.runtime.release_offline(OfflineSet::Repository(repository));
-        self.spawn_tracked(
-            copy::JOB_RELEASING_OFFLINE,
-            work,
-            cx,
-            |view, outcome, cx| match outcome {
-                Ok(release) => {
-                    for error in &release.failed {
-                        view.report_operation_error(copy::RELEASE_OFFLINE_FAILED, error, cx);
-                    }
-                    view.refresh_offline_marks(cx);
-                }
-                Err(error) => view.report_operation_error(copy::RELEASE_OFFLINE_FAILED, &error, cx),
-            },
-        );
     }
 
     pub(crate) fn refresh_offline_marks(&mut self, cx: &mut Context<Self>) {

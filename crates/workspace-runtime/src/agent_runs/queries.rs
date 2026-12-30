@@ -1124,6 +1124,23 @@ impl RunServices {
     }
 
     pub async fn resume(&self, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
+        let _dispatch = self.dispatch_lock.lock().await;
+        self.requeue_resumed(run_id, revision).await?;
+        Box::pin(self.drain_queue_locked(Some(run_id))).await?;
+        Ok(self.store.get_agent_run(run_id).await?.run)
+    }
+
+    pub async fn resume_external_admitted(
+        &self,
+        run_id: AgentRunId,
+        revision: u64,
+    ) -> Result<AgentRun> {
+        let queued = self.requeue_resumed(run_id, revision).await?;
+        self.spawn_submitted_dispatch(run_id, None);
+        Ok(queued)
+    }
+
+    async fn requeue_resumed(&self, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
         let record = self.store.get_agent_run(run_id).await?;
         self.scope.require_granted_common_directory(Path::new(&record.run.repository_id))?;
         if record.input.is_none() {
@@ -1147,7 +1164,6 @@ impl RunServices {
         }
         let cli = self.cli_for_run(record.run.kind, record.input.as_ref())?;
         self.resolve_run_launch(record.run.required_isolation, cli)?;
-        let _dispatch = self.dispatch_lock.lock().await;
         let unread = self.store.agent_run_has_unread_output(run_id).await?;
         let retain_unread = record.run.state == RunState::Idle && unread;
         if unread && !retain_unread {
@@ -1177,28 +1193,28 @@ impl RunServices {
         }
         let (queued, step) =
             apply_run_transition(&record, &RunTransition::ResumeQueued, resume_at_ms)?;
+        let resumed = queued.run.clone();
+        let mut outputs = self.outputs.lock().await;
         self.store
             .transition_agent_run_requeueing_output(run_id, revision, queued, step, retain_unread)
             .await?;
-        if retain_unread {
-            let previous = self.outputs.lock().await.remove(&run_id);
-            if let Some(slot) = previous {
-                let _value = slot.value.lock().await;
-                if !slot.consumed.load(Ordering::Acquire) {
-                    self.retained_outputs
-                        .lock()
-                        .await
-                        .entry(run_id)
-                        .or_default()
-                        .push_back(Arc::clone(&slot));
-                }
+        let previous = if retain_unread { outputs.remove(&run_id) } else { None };
+        self.paused_proofs.lock().await.remove(&run_id);
+        drop(outputs);
+        if let Some(slot) = previous {
+            let _value = slot.value.lock().await;
+            if !slot.consumed.load(Ordering::Acquire) {
+                self.retained_outputs
+                    .lock()
+                    .await
+                    .entry(run_id)
+                    .or_default()
+                    .push_back(Arc::clone(&slot));
             }
         }
-        self.paused_proofs.lock().await.remove(&run_id);
         self.start_queue_worker();
         self.queue_notify.notify_one();
-        Box::pin(self.drain_queue_locked(Some(run_id))).await?;
-        Ok(self.store.get_agent_run(run_id).await?.run)
+        Ok(resumed)
     }
 
     pub async fn replay_events_since(

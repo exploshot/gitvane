@@ -395,7 +395,7 @@ pub async fn execute(
         AgentRunOperation::Resume { run_id, revision, expected_fence } => {
             let revision =
                 controlled_revision(services, admission, run_id, revision, expected_fence).await?;
-            services.resume(run_id, revision).await.map(AgentRunResult::Run)
+            services.resume_external_admitted(run_id, revision).await.map(AgentRunResult::Run)
         }
         AgentRunOperation::Cancel { run_id, revision, expected_fence } => {
             let revision =

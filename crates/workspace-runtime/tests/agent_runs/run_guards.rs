@@ -1,6 +1,6 @@
 use super::flow_local_tasks::{
     ActiveWorktreeRun, CLEANUP_DIRTY_FILE, CLEANUP_SESSION, apply_transition, seed_queued_run,
-    seed_worktree, unheld_lease,
+    seed_queued_run_with_input, seed_worktree, unheld_lease,
 };
 use super::*;
 use agents::microvm::overlay::ScratchRoot;
@@ -640,4 +640,31 @@ async fn only_a_worktree_with_nothing_of_its_own_is_discarded() {
     let run = fixture.services.discard_kept_worktree(run_id).await.expect("discarded");
     assert_eq!(run.disposition, WorktreeDisposition::Removed);
     assert!(!checkout.exists());
+}
+
+#[tokio::test]
+async fn a_resume_over_the_wire_is_answered_before_the_run_starts() {
+    let launch = RunLaunchConfig::default().with_installed_guest_image();
+    let fixture = fixture_with_launch(launch).await;
+    let services = with_guest_runner(&fixture);
+    let instructions = BoundedText::new("task".to_owned()).expect("instructions");
+    let input = AgentRunInput::new(instructions, Vec::new())
+        .expect("input")
+        .with_selected_cli(AgentCli::ClaudeCode);
+    let path = repository_path(&fixture);
+    let kind = RunKind::LocalTask;
+    let queued = seed_queued_run_with_input(&fixture, path, kind, TASK_REF, Some(input)).await;
+    let active = seed_worktree(&fixture, path, &queued, &unheld_lease()).await.record;
+    let started = RunTransition::Started(IsolationClass::MicroVm);
+    let running = apply_transition(&fixture.store, &active, &started).await;
+    let session_id = CliSessionId::new(CLEANUP_SESSION.to_owned()).expect("session ID");
+    let idle =
+        apply_transition(&fixture.store, &running, &RunTransition::Idle { session_id }).await;
+
+    let accepted = services
+        .resume_external_admitted(idle.run.run_id, idle.run.revision)
+        .await
+        .expect("accepted resume");
+
+    assert_eq!(accepted.state, RunState::Queued);
 }

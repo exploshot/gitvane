@@ -219,6 +219,16 @@ pub(super) async fn seed_queued_run(
     kind: RunKind,
     task_ref: &str,
 ) -> store::AgentRunRecord {
+    seed_queued_run_with_input(fixture, repository_path, kind, task_ref, None).await
+}
+
+pub(super) async fn seed_queued_run_with_input(
+    fixture: &Fixture,
+    repository_path: &str,
+    kind: RunKind,
+    task_ref: &str,
+    input: Option<AgentRunInput>,
+) -> store::AgentRunRecord {
     let run_id = AgentRunId::generate().expect("run id");
     let admission = fixture.scope.admit(&fixture.path).expect("repository admission");
     let repository_id = admission.common().to_str().expect("utf8 common directory").to_owned();
@@ -247,7 +257,7 @@ pub(super) async fn seed_queued_run(
         resume_session_id: None,
         source_worktree_path: Some(repository_path.to_owned()),
         task_ref: task_ref.to_owned(),
-        input: None,
+        input,
         worktree_admin_identity: None,
         lease_id: None,
         lease_fence: None,

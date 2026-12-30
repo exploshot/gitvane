@@ -248,7 +248,7 @@ pub fn select_row<A: Clone + 'static>(
 ) -> Div {
     let control =
         select_control(selector, value, state, set_open, choices, DropdownAlign::Start, on_action)
-            .w(px(theme::SETTINGS_CONTROL_WIDTH_PX));
+            .w_full();
     labeled_input(label, control).debug_selector(move || selector.to_owned())
 }
 
@@ -280,7 +280,7 @@ pub fn select_control<A: Clone + 'static>(
     .py_1()
     .radius_md()
     .border_1()
-    .border_color(rgb(theme::palette().border))
+    .border_color(rgb(theme::palette().control_border))
     .debug_selector(move || trigger_selector);
     let opener = action_click(on_action, set_open(true));
     let trigger = trigger.when(enabled, |trigger| open_on_arrows(trigger, open, opener));
@@ -305,7 +305,7 @@ pub fn explained_select_row<A: Clone + 'static>(
 ) -> Div {
     let control =
         select_control(selector, value, state, set_open, choices, DropdownAlign::Start, on_action)
-            .w(px(theme::SETTINGS_CONTROL_WIDTH_PX));
+            .w_full();
     layout::column(layout::COMPACT)
         .child(explained_heading(selector, heading.label, heading.about))
         .child(control)

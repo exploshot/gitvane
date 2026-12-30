@@ -1,10 +1,9 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, px};
+use gpui::{Div, SharedString};
 
 use super::{DropdownAlign, SelectState, labeled_input, select_control};
 use crate::atoms::ActionHandler;
 use crate::copy;
-use crate::theme;
 
 pub fn branch_select<A: Clone + 'static>(
     (selector, label): (&'static str, Option<&'static str>),
@@ -30,7 +29,7 @@ pub fn branch_select<A: Clone + 'static>(
     let align = DropdownAlign::Start;
     let control = select_control(selector, value, state, set_open, choices, align, on_action);
     let field = match label {
-        Some(label) => labeled_input(label, control.w(px(theme::SETTINGS_CONTROL_WIDTH_PX))),
+        Some(label) => labeled_input(label, control.w_full()),
         None => control,
     };
     field.debug_selector(move || selector.to_owned())

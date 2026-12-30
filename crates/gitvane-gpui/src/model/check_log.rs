@@ -5,7 +5,7 @@ use gpui::SharedString;
 use providers::contract::dto::{MAX_JOB_LOG_SEARCH_QUERY_BYTES, visible_text};
 use shared_errors::{Error, Result};
 use shared_types::ci_runs::{CiRunState, CiStep, span_seconds};
-use shared_types::provider::ProviderJobLog;
+use shared_types::provider::{ProviderJobLog, ProviderJobLogLine, ProviderJobLogSearchHit};
 
 use crate::copy;
 use crate::model::times::local_label;
@@ -36,6 +36,12 @@ pub struct GroupHeader {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogFold {
+    Step(usize),
+    Group(usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckLogRow {
     Step(usize),
     Line(usize),
@@ -53,6 +59,7 @@ pub struct LogOutlineEntry {
 #[derive(Debug)]
 pub struct CheckLog {
     job_id: String,
+    local: bool,
     running: bool,
     phase: CheckLogPhase,
     parsed: ParsedCheckLog,
@@ -130,6 +137,7 @@ impl CheckLog {
     pub fn new(job_id: String, running: bool) -> Self {
         Self {
             job_id,
+            local: false,
             running,
             phase: CheckLogPhase::Loading,
             parsed: ParsedCheckLog::default(),
@@ -154,6 +162,50 @@ impl CheckLog {
             reveal: None,
             fetched: None,
         }
+    }
+
+    pub fn local() -> Self {
+        Self { local: true, ..Self::new(String::new(), false) }
+    }
+
+    pub fn show_lines(&mut self, lines: &[SharedString], first_number: u64) {
+        let lines: Vec<ProviderJobLogLine> = (first_number..)
+            .zip(lines)
+            .map(|(number, text)| ProviderJobLogLine { number, text: text.to_string() })
+            .collect();
+        let search_hits = self
+            .searched
+            .iter()
+            .flat_map(|query| matching_lines(lines.iter().map(|line| line.text.as_str()), query))
+            .collect();
+        let log = ProviderJobLog {
+            check_id: String::new(),
+            lines,
+            truncated: false,
+            byte_length: 0,
+            ansi_stripped: false,
+            search_hits,
+            search_hits_truncated: false,
+        };
+        self.apply(self.searched.clone(), log);
+    }
+
+    pub fn search_shown_lines(&mut self) {
+        self.searched = self.search_query();
+        self.position = None;
+        let hits: Vec<ProviderJobLogSearchHit> = self
+            .searched
+            .iter()
+            .flat_map(|query| matching_lines(self.raw.split('\n'), query))
+            .collect();
+        self.mark_hits(&hits);
+    }
+
+    fn mark_hits(&mut self, hits: &[ProviderJobLogSearchHit]) {
+        self.hits = hits.iter().map(|hit| hit.line.saturating_sub(1)).collect();
+        self.hit_rows = self.hits.iter().filter_map(|line| self.parsed.row_of(*line)).collect();
+        self.hit_rows.sort_unstable();
+        self.hit_rows.dedup();
     }
 
     pub fn job_id(&self) -> &str {
@@ -591,15 +643,15 @@ impl CheckLog {
             .enumerate()
             .map(|(index, group)| match previous.get(index) {
                 Some(state) => *state,
-                None => group.errors == 0,
+                None => !self.local && group.errors == 0,
             })
             .collect();
         self.step_of = assign_log_steps(self.parsed.lines(), &self.steps);
         self.hits_truncated = log.search_hits_truncated;
-        self.hits = log.search_hits.iter().map(|hit| hit.line.saturating_sub(1)).collect();
-        self.hit_rows = self.hits.iter().filter_map(|line| self.parsed.row_of(*line)).collect();
-        self.hit_rows.sort_unstable();
-        self.hit_rows.dedup();
+        self.mark_hits(&log.search_hits);
+        if self.local {
+            self.timestamps = self.parsed.lines().iter().any(|line| line.timestamp.is_some());
+        }
         self.rebuild_visible();
         self.fetched = Some(Utc::now());
         if !self.opened {
@@ -621,6 +673,18 @@ impl CheckLog {
             self.phase = CheckLogPhase::Failed;
         }
     }
+}
+
+fn matching_lines<'a>(
+    lines: impl Iterator<Item = &'a str>,
+    query: &str,
+) -> Vec<ProviderJobLogSearchHit> {
+    let needle = query.to_lowercase();
+    (1..)
+        .zip(lines)
+        .filter(|(_, line)| line.to_lowercase().contains(&needle))
+        .map(|(line, _)| ProviderJobLogSearchHit { line, column: 0 })
+        .collect()
 }
 
 pub fn wrapping_step(current: Option<usize>, total: usize, forward: bool) -> Option<usize> {

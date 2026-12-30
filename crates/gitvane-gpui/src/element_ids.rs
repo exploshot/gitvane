@@ -2768,6 +2768,8 @@ prefixed_id!(agent_tool_call_deny_id, AGENT_TOOL_CALL_DENY_PREFIX = "agent-tool-
 pub const AGENT_RUN_CONSOLE_ID: &str = "agent-run-console";
 pub const AGENT_RUN_CONSOLE_SELECTOR: &str = "agent-run-console";
 pub const AGENT_RUN_FOLLOW_ID: &str = "agent-run-follow";
+pub const AGENT_RUN_LOG_COPY_ID: &str = "agent-run-log-copy";
+pub const AGENT_RUN_LOG_WRAP_ID: &str = "agent-run-log-wrap";
 pub const AGENT_MODE_FLOWS_ID: &str = "agent-mode-flows";
 pub const AGENT_RUNS_NEW_ID: &str = "agent-runs-new";
 prefixed_id!(

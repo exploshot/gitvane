@@ -257,8 +257,8 @@ pub use agent_environment::{AgentEnvironmentModel, EnvironmentAction, host_rows}
 pub use agent_marks::{AgentMarkView, AgentMarks, MarkLoad, MarkPlan};
 pub use agent_runs::{
     AgentRunAction, AgentRunsModel, AgentWindow, AgentsMode, AgentsScope, ChoiceLoad, ConsoleTab,
-    ControlRequest, LineBuffer, ReplayOutcome, RunAnswer, RunControl, RunGroup, RunRow, Selection,
-    artifact_name, cli_exit_reason, line_matches, output_note, publish_notice, run_controls,
+    ControlRequest, LineBuffer, LogContent, ReplayOutcome, RunAnswer, RunControl, RunGroup, RunRow,
+    Selection, artifact_name, cli_exit_reason, output_note, publish_notice, run_controls,
     run_kind_label, run_state_label, run_state_tone, run_title, tool_call_deadline,
 };
 pub use agent_setup::{
@@ -304,7 +304,7 @@ pub use branch_review::{
 pub use change_request_links::link_references;
 pub use check_log::{
     CheckDetail, CheckLog, CheckLogPhase, CheckLogRow, GROUP_CLOSED_MARK, GROUP_OPEN_MARK,
-    GROUP_SUFFIX_SEPARATOR, GroupHeader, LogOutlineEntry, LogSubject, wrapping_step,
+    GROUP_SUFFIX_SEPARATOR, GroupHeader, LogFold, LogOutlineEntry, LogSubject, wrapping_step,
 };
 pub use check_log_parse::{
     CheckLogGroup, CheckLogLine, CheckLogLineKind, CheckLogSpan, CheckLogTone, ParsedCheckLog,

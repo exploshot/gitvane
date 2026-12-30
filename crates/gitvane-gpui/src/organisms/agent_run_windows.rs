@@ -1,33 +1,37 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, Entity, FocusHandle, ListState, SharedString, div, px, rgb};
+use gpui::{
+    AnyElement, Div, Entity, FocusHandle, ScrollHandle, SharedString, Stateful, div, px, rgb,
+};
 use gpui_base::{h_flex, v_flex};
 use gpui_component::input::InputState;
 use shared_types::agent_history::AgentArtifact;
 use std::rc::Rc;
 
 use crate::atoms::{
-    ActionHandler, ScrollRegion, TooltipExt, action_click, caps_title, info_hint, input_field,
-    meta_text, muted_text, press, pressable, resize_list, secondary_button, section_title,
+    ActionHandler, ScrollRegion, TooltipExt, action_click, caps_title, info_hint, meta_text,
+    muted_text, press, pressable, secondary_button, section_title,
 };
 use crate::copy;
 use crate::element_ids::{
     AGENT_LOG_FILES_ID, AGENT_RUN_ARTIFACT_LOAD_MORE_ID, AGENT_RUN_CONSOLE_ID,
     AGENT_RUN_CONSOLE_SELECTOR, AGENT_RUN_EARLIER_ID, AGENT_RUN_FOLLOW_ID,
-    AGENT_RUN_HISTORY_LOAD_MORE_ID, AGENT_RUN_OPEN_FLOW_ID, AGENT_RUN_OPEN_TERMINAL_ID,
-    AGENT_RUN_OPEN_WORKTREE_ID, AGENT_RUN_USER_LAYER_ID, AGENT_SETUP_LAYER_HINT_ID,
-    AGENT_WINDOW_BODY_ID, AGENT_WINDOW_CLOSE_ID, AGENT_WINDOW_SELECTOR, AGENT_WORKTREE_ROW_PREFIX,
-    agent_run_artifact_id, agent_run_console_tab_id, prefixed_id,
+    AGENT_RUN_HISTORY_LOAD_MORE_ID, AGENT_RUN_LOG_COPY_ID, AGENT_RUN_LOG_WRAP_ID,
+    AGENT_RUN_OPEN_FLOW_ID, AGENT_RUN_OPEN_TERMINAL_ID, AGENT_RUN_OPEN_WORKTREE_ID,
+    AGENT_RUN_USER_LAYER_ID, AGENT_SETUP_LAYER_HINT_ID, AGENT_WINDOW_BODY_ID,
+    AGENT_WINDOW_CLOSE_ID, AGENT_WINDOW_SELECTOR, AGENT_WORKTREE_ROW_PREFIX, agent_run_artifact_id,
+    agent_run_console_tab_id, prefixed_id,
 };
 use crate::messages::escape_control;
 use crate::model::{
-    AgentRunAction, AgentRunsModel, AgentWindow, ConsoleTab, KIND_HEADERS, OwnedWorktree, StatsRow,
-    Worktrees, artifact_name, line_matches, run_started_label, run_title, usage_view,
+    AgentRunAction, AgentRunsModel, AgentWindow, CheckLog, ConsoleTab, KIND_HEADERS, OwnedWorktree,
+    StatsRow, Worktrees, artifact_name, run_started_label, run_title, usage_view,
 };
-use crate::molecules::{
-    LogLine, inspector_field_row, inspector_mono_field_row, log_list, selectable_tab,
+use crate::molecules::{inspector_field_row, inspector_mono_field_row, selectable_tab};
+use crate::organisms::{
+    FoldHandler, ModalSections, ModalShell, log_find, log_line_count, log_toggle, log_view,
+    modal_bar, modal_empty, modal_footer, modal_shell, modal_title_bar,
 };
-use crate::organisms::{ModalSections, ModalShell, modal_shell, modal_title_bar};
 use crate::theme::{self, ThemeStyle};
 
 type Handler = ActionHandler<AgentRunAction>;
@@ -237,109 +241,109 @@ pub fn agent_details_body(
         .into_any_element()
 }
 
-fn console_lines(model: &AgentRunsModel) -> Vec<LogLine> {
-    let palette = theme::palette();
-    let console = model.console();
-    let plain =
-        |text: &str, color: u32| LogLine { text: SharedString::from(text.to_owned()), color };
-    let shared = |text: &SharedString| LogLine { text: text.clone(), color: palette.text };
-    let buffered = |buffer: &crate::model::LineBuffer| {
-        let dropped = (buffer.dropped() > 0)
-            .then(|| plain(&copy::agent_runs_dropped_lines(buffer.dropped()), palette.text_muted));
-        let unmatched = (!buffer.lines().is_empty() && buffer.visible().is_empty())
-            .then(|| plain(copy::AGENT_RUNS_LOG_NO_MATCHES, palette.text_muted));
-        let visible = buffer.visible().iter().map(shared);
-        dropped.into_iter().chain(visible).chain(unmatched).collect::<Vec<_>>()
-    };
-    match console.tab {
-        ConsoleTab::Output if model.output_pending() => {
-            vec![plain(copy::AGENT_RUNS_OUTPUT_PENDING, palette.text_muted)]
-        }
-        ConsoleTab::Output => {
-            let mut lines = buffered(&console.output);
-            lines.extend(model.phase_lines().iter().map(|line| plain(line, palette.text_muted)));
-            lines.extend(model.state_tail().map(|(text, tone)| plain(&text, tone.color())));
-            lines
-        }
-        ConsoleTab::Artifacts if console.artifact.is_some() => buffered(&console.artifact_text),
-        ConsoleTab::Artifacts => vec![plain(copy::AGENT_RUNS_ARTIFACT_PICK, palette.text_muted)],
-        ConsoleTab::Egress => {
-            let lines = model.egress_lines();
-            if lines.is_empty() {
-                return vec![plain(copy::AGENT_RUNS_EGRESS_EMPTY, palette.text_muted)];
-            }
-            let matched: Vec<LogLine> = lines
-                .iter()
-                .filter(|line| line_matches(line, &console.needle))
-                .map(|line| plain(line, palette.text))
-                .collect();
-            if matched.is_empty() {
-                vec![plain(copy::AGENT_RUNS_LOG_NO_MATCHES, palette.text_muted)]
-            } else {
-                matched
-            }
-        }
-    }
+pub struct RunLogView<'a> {
+    pub log: &'a CheckLog,
+    pub find: &'a Entity<InputState>,
+    pub scroll: &'a ScrollHandle,
 }
 
-pub fn sync_console(model: &AgentRunsModel, list: &ListState) {
-    resize_list(list, console_lines(model).len(), theme::sized(theme::LOG_ROW_PX));
+fn log_source(model: &AgentRunsModel, tab: ConsoleTab, on_action: &Handler) -> Stateful<Div> {
+    selectable_tab(
+        agent_run_console_tab_id(tab),
+        tab.label(),
+        model.console().tab == tab,
+        action_click(on_action, AgentRunAction::SetTab(tab)),
+    )
+}
+
+fn log_sources(model: &AgentRunsModel, on_action: &Handler) -> impl IntoElement + use<> {
+    let console = model.console();
+    let shown = console.artifact.as_ref().filter(|_| console.tab == ConsoleTab::Artifacts);
+    let files = model.log_files().into_iter().map(|file| {
+        selectable_tab(
+            agent_run_artifact_id(&file.id),
+            copy::agent_runs_log_file(&artifact_name(&file.kind), file.size_bytes),
+            shown.is_some_and(|cursor| cursor.artifact_id == file.id),
+            action_click(on_action, AgentRunAction::OpenArtifact(file.id.clone())),
+        )
+    });
+    layout::column(layout::COMPACT)
+        .h_full()
+        .p(px(theme::SPACE_8_PX))
+        .child(log_source(model, ConsoleTab::Output, on_action))
+        .child(log_source(model, ConsoleTab::RawOutput, on_action))
+        .children(files)
+        .child(log_source(model, ConsoleTab::Egress, on_action))
+        .scroll_y(AGENT_LOG_FILES_ID)
+}
+
+fn log_tools(model: &AgentRunsModel, view: &RunLogView, on_action: &Handler) -> Div {
+    let follow = model.output_pending().then(|| {
+        log_toggle(
+            AGENT_RUN_FOLLOW_ID,
+            copy::AGENT_RUN_FOLLOW,
+            model.console().follow,
+            action_click(on_action, AgentRunAction::ToggleFollow),
+        )
+    });
+    modal_bar()
+        .child(log_find(view.find, view.log))
+        .child(div().flex_1())
+        .children(follow)
+        .child(log_toggle(
+            AGENT_RUN_LOG_WRAP_ID,
+            copy::REVIEW_CHECK_LOG_WRAP,
+            view.log.flow().wrap(),
+            action_click(on_action, AgentRunAction::ToggleLogWrap),
+        ))
+        .child(secondary_button(
+            AGENT_RUN_LOG_COPY_ID,
+            copy::REVIEW_CHECK_LOG_COPY,
+            action_click(on_action, AgentRunAction::CopyLog),
+        ))
 }
 
 pub fn agent_log_body(
     model: &AgentRunsModel,
-    now_seconds: i64,
-    list: &ListState,
-    filter: &Entity<InputState>,
+    view: &RunLogView,
     on_action: &Handler,
 ) -> AnyElement {
-    let console = model.console();
-    let lines = console_lines(model);
-    resize_list(list, lines.len(), theme::sized(theme::LOG_ROW_PX));
-    let tabs = ConsoleTab::EVERY.into_iter().map(|tab| {
-        selectable_tab(
-            agent_run_console_tab_id(tab),
-            tab.label(),
-            console.tab == tab,
-            action_click(on_action, AgentRunAction::SetTab(tab)),
+    let content = model.log_content();
+    let more = model.console().artifact.as_ref().is_some_and(|cursor| !cursor.eof);
+    let more = (more && model.console().tab == ConsoleTab::Artifacts).then(|| {
+        secondary_button(
+            AGENT_RUN_ARTIFACT_LOAD_MORE_ID,
+            copy::AGENT_RUNS_LOAD_MORE,
+            action_click(on_action, AgentRunAction::LoadMoreArtifact),
         )
     });
-    let outline = layout::column(layout::COMPACT)
+    let lines = if view.log.line_count() == 0 {
+        modal_empty(content.empty, AGENT_RUN_CONSOLE_SELECTOR)
+    } else {
+        let folds = Rc::clone(on_action);
+        let folds: FoldHandler = Rc::new(move |fold, cx| folds(AgentRunAction::FoldLog(fold), cx));
+        log_view(AGENT_RUN_CONSOLE_ID, view.log, view.scroll, &folds)
+    };
+    let footer = modal_footer()
+        .child(log_line_count(view.log, content.dropped > 0))
+        .children((content.dropped > 0).then(|| copy::agent_runs_dropped_lines(content.dropped)));
+    let outline = div()
         .flex_none()
         .w(px(theme::AGENT_LOG_TABS_WIDTH_PX))
         .h_full()
-        .p(px(theme::SPACE_8_PX))
         .border_r_1()
         .border_color(rgb(theme::palette().border))
-        .children(tabs);
-    let follow = model.output_pending().then(|| {
-        selectable_tab(
-            SharedString::from(AGENT_RUN_FOLLOW_ID),
-            copy::AGENT_RUN_FOLLOW,
-            console.follow,
-            action_click(on_action, AgentRunAction::ToggleFollow),
-        )
-    });
-    let content = layout::column(layout::NORMAL)
+        .child(log_sources(model, on_action));
+    let body = v_flex()
         .flex_1()
         .min_w_0()
         .h_full()
-        .p(px(theme::SPACE_8_PX))
-        .child(h_flex().gap_2().child(div().flex_1().child(input_field(filter))).children(follow))
-        .children((console.tab == ConsoleTab::Artifacts).then(|| {
-            div()
-                .flex_none()
-                .max_h(px(theme::AGENT_LOG_FILES_MAX_HEIGHT_PX))
-                .scroll_y_fit(AGENT_LOG_FILES_ID)
-                .child(artifacts(model, now_seconds, on_action))
-        }))
+        .child(log_tools(model, view, on_action))
         .children(history_more(model, on_action))
-        .child(
-            log_list(AGENT_RUN_CONSOLE_ID, AGENT_RUN_CONSOLE_SELECTOR, list, lines)
-                .flex_1()
-                .min_h_0(),
-        );
-    h_flex().size_full().items_start().child(outline).child(content).into_any_element()
+        .children(more)
+        .child(lines)
+        .child(footer);
+    h_flex().size_full().items_start().child(outline).child(body).into_any_element()
 }
 
 fn table_row(name: Div, cells: impl IntoIterator<Item = Div>) -> Div {

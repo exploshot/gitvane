@@ -48,7 +48,7 @@ use super::rebase::short_oid;
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::messages::{MessageSeverity, escape_control};
-use crate::model::{AgentFolder, ModelSignIn};
+use crate::model::{AgentFolder, LogFold, ModelSignIn};
 use crate::theme;
 use shared_types::agent_bus::BusConversationEntry;
 use shared_types::agent_tooling::ToolCallRecord;
@@ -309,11 +309,18 @@ pub fn output_note(error: &Error) -> Option<&'static str> {
 }
 
 pub fn artifact_name(kind: &str) -> String {
-    let known = ARTIFACT_NAMES.iter().find(|(base, _)| {
-        kind.strip_prefix(base).is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
-    });
-    known.map_or_else(|| escape_control(kind), |(_, name)| (*name).to_owned())
+    artifact_rank(kind)
+        .and_then(|rank| ARTIFACT_NAMES.get(rank))
+        .map_or_else(|| escape_control(kind), |(_, name)| (*name).to_owned())
 }
+
+fn artifact_rank(kind: &str) -> Option<usize> {
+    ARTIFACT_NAMES.iter().position(|(base, _)| {
+        kind.strip_prefix(base).is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+    })
+}
+
+const RUN_OUTPUT_RANK: usize = 0;
 
 const ARTIFACT_NAMES: [(&str, &str); 6] = [
     (RUN_OUTPUT_ARTIFACT_KIND, copy::AGENT_FILE_OUTPUT),
@@ -415,39 +422,26 @@ super::enum_metadata! {
     #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
     pub enum ConsoleTab {
         #[default]
-        Output => (copy::AGENT_RUN_TAB_OUTPUT, "output"),
-        Artifacts => (copy::AGENT_RUN_TAB_ARTIFACTS, "artifacts"),
+        Output => (copy::AGENT_FILE_OUTPUT, "output"),
+        RawOutput => (copy::AGENT_RUN_TAB_RAW, "raw-output"),
+        Artifacts => (copy::AGENT_PAGE_FILES, "artifacts"),
         Egress => (copy::AGENT_RUN_TAB_EGRESS, "egress"),
     }
     label: &'static str = 0;
     slug: &'static str = 1;
 }
 
-impl ConsoleTab {
-    pub const EVERY: [Self; 3] = [Self::Output, Self::Artifacts, Self::Egress];
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct LineBuffer {
     lines: VecDeque<SharedString>,
     dropped: usize,
-    needle: String,
-    matched: VecDeque<SharedString>,
 }
 
 impl LineBuffer {
     pub fn push_text(&mut self, text: &str) {
-        for line in text.lines() {
-            let line = SharedString::from(escape_control(line));
-            if !self.needle.is_empty() && line_matches(&line, &self.needle) {
-                self.matched.push_back(line.clone());
-            }
-            self.lines.push_back(line);
-        }
+        self.lines.extend(text.lines().map(|line| SharedString::from(escape_control(line))));
         while self.lines.len() > CONSOLE_MAX_LINES {
-            if self.lines.pop_front().as_ref() == self.matched.front() {
-                self.matched.pop_front();
-            }
+            self.lines.pop_front();
             self.dropped += 1;
         }
     }
@@ -456,31 +450,21 @@ impl LineBuffer {
         &self.lines
     }
 
-    pub fn visible(&self) -> &VecDeque<SharedString> {
-        if self.needle.is_empty() { &self.lines } else { &self.matched }
-    }
-
     pub fn dropped(&self) -> usize {
         self.dropped
     }
 
-    fn set_needle(&mut self, needle: &str) {
-        if self.needle == needle {
-            return;
-        }
-        self.needle = needle.to_owned();
-        self.matched = if needle.is_empty() {
-            VecDeque::new()
-        } else {
-            self.lines.iter().filter(|line| line_matches(line, needle)).cloned().collect()
-        };
-    }
-
     fn clear(&mut self) {
         self.lines.clear();
-        self.matched.clear();
         self.dropped = 0;
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogContent {
+    pub lines: Vec<SharedString>,
+    pub dropped: usize,
+    pub empty: &'static str,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -495,10 +479,11 @@ pub struct ConsoleState {
     pub tab: ConsoleTab,
     pub follow: bool,
     pub output: LineBuffer,
+    pub readable: LineBuffer,
+    pub output_read: bool,
     pub artifact_text: LineBuffer,
     pub output_loaded_for: Option<AgentRunId>,
     pub artifact: Option<ArtifactCursor>,
-    pub needle: String,
 }
 
 impl Default for ConsoleState {
@@ -507,10 +492,11 @@ impl Default for ConsoleState {
             tab: ConsoleTab::default(),
             follow: true,
             output: LineBuffer::default(),
+            readable: LineBuffer::default(),
+            output_read: false,
             artifact_text: LineBuffer::default(),
             output_loaded_for: None,
             artifact: None,
-            needle: String::new(),
         }
     }
 }
@@ -518,6 +504,8 @@ impl Default for ConsoleState {
 impl ConsoleState {
     fn reset_content(&mut self) {
         self.output.clear();
+        self.readable.clear();
+        self.output_read = false;
         self.artifact_text.clear();
         self.output_loaded_for = None;
         self.artifact = None;
@@ -561,6 +549,9 @@ pub enum AgentRunAction {
     ConfirmControl,
     DismissConfirm,
     SetTab(ConsoleTab),
+    CopyLog,
+    ToggleLogWrap,
+    FoldLog(LogFold),
     OpenWindow(AgentWindow),
     CloseWindow,
     OpenFlowRun,
@@ -612,10 +603,6 @@ fn egress_reason_label(reason: EgressDenyReason) -> &'static str {
         EgressDenyReason::ForeignCredential => copy::AGENT_RUN_EGRESS_FOREIGN_CREDENTIAL,
         EgressDenyReason::TransportFailed => copy::AGENT_RUN_EGRESS_TRANSPORT_FAILED,
     }
-}
-
-pub fn line_matches(line: &str, needle: &str) -> bool {
-    needle.is_empty() || line.to_lowercase().contains(needle)
 }
 
 fn keep_loaded(fresh: &mut AgentRunDetail, held: AgentRunDetail) {
@@ -1177,11 +1164,21 @@ impl AgentRunsModel {
 
     pub fn apply_output_note(&mut self, run_id: AgentRunId, note: &str) {
         if self.is_selected(run_id) {
-            self.console.output.clear();
-            self.console.output.push_text(note);
+            self.show_output(note, false);
             self.console.output_loaded_for = Some(run_id);
             self.answer = Some((run_id, None));
         }
+    }
+
+    fn show_output(&mut self, text: &str, output_read: bool) {
+        let console = &mut self.console;
+        console.output.clear();
+        console.output.push_text(text);
+        console.readable.clear();
+        for line in readable_output(text) {
+            console.readable.push_text(&line);
+        }
+        console.output_read = output_read;
     }
 
     pub fn phase_lines(&self) -> Vec<String> {
@@ -1408,6 +1405,7 @@ impl AgentRunsModel {
         if self.selected != Some(run_id) {
             self.detail = None;
             self.console.reset_content();
+            self.answer = None;
             self.confirm = None;
         }
         self.selected = Some(run_id);
@@ -1428,11 +1426,46 @@ impl AgentRunsModel {
         self.console.tab = tab;
     }
 
-    pub fn set_log_filter(&mut self, filter: &str) {
-        let console = &mut self.console;
-        console.needle = filter.trim().to_lowercase();
-        console.output.set_needle(&console.needle);
-        console.artifact_text.set_needle(&console.needle);
+    pub fn log_content(&self) -> LogContent {
+        let console = &self.console;
+        let buffer = match console.tab {
+            ConsoleTab::Output => &console.readable,
+            ConsoleTab::RawOutput => &console.output,
+            ConsoleTab::Artifacts => &console.artifact_text,
+            ConsoleTab::Egress => {
+                return LogContent {
+                    lines: self.egress_lines().into_iter().map(SharedString::from).collect(),
+                    dropped: 0,
+                    empty: copy::AGENT_RUNS_EGRESS_EMPTY,
+                };
+            }
+        };
+        let mut lines: Vec<SharedString> = buffer.lines().iter().cloned().collect();
+        if console.tab == ConsoleTab::Output {
+            lines.extend(self.phase_lines().into_iter().map(SharedString::from));
+            lines.extend(self.state_tail().map(|(text, _)| SharedString::from(text)));
+        }
+        let empty = if console.tab != ConsoleTab::Artifacts && self.output_pending() {
+            copy::AGENT_RUNS_OUTPUT_PENDING
+        } else {
+            copy::AGENT_RUNS_NO_OUTPUT
+        };
+        LogContent { lines, dropped: buffer.dropped(), empty }
+    }
+
+    pub fn log_files(&self) -> Vec<&AgentArtifact> {
+        let mut files: Vec<&AgentArtifact> = self
+            .artifacts()
+            .iter()
+            .filter(|file| {
+                !self.console.output_read || artifact_rank(&file.kind) != Some(RUN_OUTPUT_RANK)
+            })
+            .collect();
+        files.sort_by_key(|file| {
+            let rank = artifact_rank(&file.kind);
+            (rank.is_none(), rank)
+        });
+        files
     }
 
     pub fn history_notices(&self) -> Vec<String> {
@@ -1675,6 +1708,7 @@ impl AgentRunsModel {
                 self.console.output_loaded_for = None;
                 self.answer = None;
                 self.keep_output_tail(run_id, &log.text);
+                self.show_output(&log.text, true);
             }
             RunOutputRead::Working(_) => {}
         }
@@ -1686,10 +1720,9 @@ impl AgentRunsModel {
         }
         let text = output.text();
         if self.selected_run().is_some_and(|run| run.state != RunState::Idle) {
-            let shown =
-                if text.as_str().is_empty() { copy::AGENT_RUNS_NO_OUTPUT } else { text.as_str() };
-            self.apply_output_note(run_id, shown);
+            self.console.output_loaded_for = Some(run_id);
         }
+        self.show_output(text.as_str(), !text.as_str().is_empty());
         let reviewer = self.selected_run().is_some_and(|run| run.kind == RunKind::Reviewer);
         self.answer = Some((run_id, run_answer(reviewer, text.as_str())));
     }

@@ -219,7 +219,7 @@ pub use issue_text::{
 };
 pub use lfs_download::{LfsDownloadState, lfs_download_row};
 pub use local_pull_request_row::local_pull_request_row;
-pub use log_box::{LogLine, log_box, log_list};
+pub use log_box::{LogLine, log_box};
 pub use managed_row::{detail_text, managed_row, value_row};
 pub use menu_list::{fill_list, menu_list};
 pub use menu_row::{

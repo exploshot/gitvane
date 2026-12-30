@@ -8,11 +8,10 @@ use gitvane_terminal::{GridSize, Session};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
-    KeyDownEvent, ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Render, ScrollHandle, SharedString, Stateful, WeakEntity, Window, div, px,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, ScrollHandle,
+    SharedString, Stateful, WeakEntity, Window, div, px,
 };
 use gpui_base::v_flex;
-use gpui_component::input::InputState;
 
 use super::external_browser::open_external;
 use super::settings::report_to;
@@ -44,11 +43,11 @@ use crate::model::{
 };
 use crate::molecules::{DialogFocus, PickerRow};
 use crate::organisms::{
-    CanvasAction, CanvasHandler, FlowDesigner, FlowPage, RunPage, agent_changed_files,
+    CanvasAction, CanvasHandler, FlowDesigner, FlowPage, RunLogView, RunPage, agent_changed_files,
     agent_details_body, agent_log_body, agent_mode_header, agent_refused_body,
     agent_run_confirmation, agent_run_list, agent_run_page, agent_setup_body, agent_task_dialog,
     agent_usage_body, agent_window, flow_decision_confirmation, flow_discard_confirmation,
-    flow_page, flow_window, release_start_modal, sync_console,
+    flow_page, flow_window, release_start_modal,
 };
 use crate::picker::{file_options, picked_paths};
 use crate::runtime::RuntimeFuture;
@@ -56,6 +55,7 @@ use crate::shortcuts::TEXT_FIELD_CONTEXT;
 use crate::theme;
 use channels::ChannelsState;
 use reload_state::{ReloadState, RunsJob};
+use run_log::RunLogPane;
 use shared_errors::{Error, FlowRejection};
 use shared_types::AgentRunId;
 use shared_types::agent_tooling::WaitingToolCall;
@@ -67,6 +67,7 @@ mod dispatch;
 mod environment;
 mod release;
 mod reload_state;
+mod run_log;
 mod setup;
 mod sign_ins;
 mod start_question;
@@ -119,7 +120,7 @@ pub struct AgentsView {
     limit_offered: bool,
     run_owners: RunOwnerSet,
     calls_in_flight: bool,
-    console_list: ListState,
+    run_log: RunLogPane,
     flow_runs_scroll: ScrollHandle,
     runs_scroll: ScrollHandle,
     repository: Option<PathBuf>,
@@ -145,7 +146,6 @@ pub struct AgentsView {
     canvas_focus: FocusHandle,
     flow_search: Option<SearchInput>,
     run_search: Option<SearchInput>,
-    log_filter: Option<SearchInput>,
     channels: ChannelsState,
     environment: AgentEnvironmentModel,
     setup: AgentSetupModel,
@@ -184,7 +184,7 @@ impl AgentsView {
             limit_offered: false,
             run_owners: RunOwnerSet::new(),
             calls_in_flight: false,
-            console_list: ListState::new(0, ListAlignment::Top, px(theme::LIST_OVERDRAW_PX)),
+            run_log: RunLogPane::new(),
             flow_runs_scroll: ScrollHandle::new(),
             runs_scroll: ScrollHandle::new(),
             repository: None,
@@ -210,7 +210,6 @@ impl AgentsView {
             canvas_focus: cx.focus_handle(),
             flow_search: None,
             run_search: None,
-            log_filter: None,
             channels: ChannelsState::default(),
             environment: AgentEnvironmentModel::default(),
             setup: AgentSetupModel::default(),
@@ -755,7 +754,6 @@ impl AgentsView {
                 view.runs.apply_detail(detail);
                 view.publish_attention(cx);
                 view.load_output_if_wanted(cx);
-                view.follow_console();
             },
             cx,
         );
@@ -814,12 +812,9 @@ impl AgentsView {
         self.runs_job(
             RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUN_OUTPUT)),
             work,
-            move |view, read, _| {
-                match read {
-                    Ok(read) => view.runs.apply_current_output(run_id, &read),
-                    Err(note) => view.runs.apply_output_note(run_id, note),
-                }
-                view.follow_console();
+            move |view, read, _| match read {
+                Ok(read) => view.runs.apply_current_output(run_id, &read),
+                Err(note) => view.runs.apply_output_note(run_id, note),
             },
             cx,
         );
@@ -915,17 +910,9 @@ impl AgentsView {
                         cx,
                     );
                 }
-                view.follow_console();
             },
             cx,
         );
-    }
-
-    fn follow_console(&self) {
-        if self.runs.console().follow {
-            sync_console(&self.runs, &self.console_list);
-            self.console_list.scroll_to_end();
-        }
     }
 
     fn refresh_changed_runs(&mut self, cx: &mut Context<Self>) {
@@ -1093,8 +1080,15 @@ impl AgentsView {
             }
             AgentRunAction::ToggleFollow => {
                 self.runs.toggle_follow();
-                self.follow_console();
+                self.run_log.refresh();
             }
+            AgentRunAction::CopyLog => {
+                if let Err(error) = self.run_log.copy(cx) {
+                    self.report_run_log(&error, copy::AGENT_RUNS_LOG_COPY_FAILED, cx);
+                }
+            }
+            AgentRunAction::ToggleLogWrap => self.run_log.toggle_wrap(),
+            AgentRunAction::FoldLog(fold) => self.run_log.fold(fold),
             AgentRunAction::OpenArtifact(artifact_id) => {
                 self.runs.begin_artifact(artifact_id);
                 self.load_artifact_chunk(cx);
@@ -1185,7 +1179,7 @@ impl AgentsView {
             AgentWindow::Setup => self.open_setup(cx),
             AgentWindow::Log => {
                 self.load_output_if_wanted(cx);
-                self.follow_console();
+                self.run_log.refresh();
             }
             AgentWindow::Details | AgentWindow::Messages => self.channel_tab_opened(cx),
             AgentWindow::Refused | AgentWindow::Usage => {}
@@ -1195,7 +1189,6 @@ impl AgentsView {
     fn window_layer(
         &mut self,
         now_seconds: i64,
-        log_filter: &Entity<InputState>,
         on_action: &ActionHandler<AgentRunAction>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1207,7 +1200,10 @@ impl AgentsView {
                 agent_details_body(&self.runs, now_seconds, tooling, on_action)
             }
             AgentWindow::Log => {
-                agent_log_body(&self.runs, now_seconds, &self.console_list, log_filter, on_action)
+                let find = self.prepare_run_log(window, cx);
+                let pane = &self.run_log;
+                let view = RunLogView { log: &pane.log, find: &find, scroll: &pane.scroll };
+                agent_log_body(&self.runs, &view, on_action)
             }
             AgentWindow::Refused => agent_refused_body(&self.runs),
             AgentWindow::Messages => self.bus_panel(window, cx),
@@ -1917,13 +1913,6 @@ impl Render for AgentsView {
             cx,
             |view, query| view.runs.set_query(query),
         );
-        let log_filter = search_state(
-            &mut self.log_filter,
-            copy::AGENT_RUNS_LOG_FILTER_PLACEHOLDER,
-            window,
-            cx,
-            |view, query| view.runs.set_log_filter(&query),
-        );
         if let Some(view) = self.model.canvas() {
             let area = self.canvas_bounds.get();
             self.canvas.settle(
@@ -2031,7 +2020,7 @@ impl Render for AgentsView {
                         .child(split_gutter(Some(rail_handle)))
                         .child(agent_run_page(page, &on_run_action))
                 };
-                let shown = self.window_layer(now, &log_filter, &on_run_action, window, cx);
+                let shown = self.window_layer(now, &on_run_action, window, cx);
                 pane(workspace)
                     .children(shown)
                     .children(agent_run_confirmation(&self.runs, &on_run_action))

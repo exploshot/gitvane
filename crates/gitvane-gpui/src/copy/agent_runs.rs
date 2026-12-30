@@ -152,8 +152,7 @@ pub const AGENT_RUN_WORKTREE_REMOVED: &str = "Removed";
 pub const AGENT_RUN_WORKTREE_MISSING: &str = "Missing";
 pub const AGENT_RUN_WORKTREE_UNAVAILABLE: &str = "Unavailable";
 
-pub const AGENT_RUN_TAB_OUTPUT: &str = "Output";
-pub const AGENT_RUN_TAB_ARTIFACTS: &str = "Artifacts";
+pub const AGENT_RUN_TAB_RAW: &str = "Raw output";
 pub const AGENT_RUN_TAB_EGRESS: &str = "Network";
 pub const AGENT_RUN_FOLLOW: &str = "Follow";
 pub const AGENT_RUN_CONSOLE_DROPPED_PREFIX: &str = "Earlier lines dropped: ";
@@ -181,7 +180,7 @@ pub const AGENT_RUNS_OUTPUT_REJECTED: &str = "The output of this run was rejecte
 pub const AGENT_RUNS_OUTPUT_IN_FILES: &str = "The output is only in the files of this run.";
 pub const AGENT_FILE_OUTPUT: &str = "Agent output";
 pub const AGENT_FILE_MACHINE_CONSOLE: &str = "Virtual machine console";
-pub const AGENT_FILE_ERRORS: &str = "Agent error output";
+pub const AGENT_FILE_ERRORS: &str = "Error output";
 pub const AGENT_FILE_CONNECTION: &str = "Connection problem";
 pub const AGENT_FILE_REJECTION: &str = "Why output was rejected";
 pub const AGENT_FILE_TERMINAL: &str = "Terminal use";
@@ -390,10 +389,8 @@ pub fn agents_tab(needs_you: usize) -> String {
     }
 }
 pub const AGENT_RUNS_LOAD_MORE: &str = "Load more";
-pub const AGENT_RUNS_ARTIFACT_PICK: &str = "Select an artifact to read it.";
+pub const AGENT_RUNS_LOG_COPY_FAILED: &str = "Could not copy the run log";
 pub const AGENT_RUNS_FLOW_DECISION_WARNING: &str = "This decision cannot be undone.";
-pub const AGENT_RUNS_LOG_FILTER_PLACEHOLDER: &str = "Filter log";
-pub const AGENT_RUNS_LOG_NO_MATCHES: &str = "No lines match the filter.";
 pub const AGENT_RUNS_OPEN_WORKTREE: &str = "Open worktree";
 pub const AGENT_RUNS_OPEN_TERMINAL: &str = "Open terminal";
 pub const AGENT_RUNS_OPEN_RUN: &str = "Open run";
@@ -482,6 +479,10 @@ pub const AGENT_RUNS_FACTS_TITLE: &str = "Facts";
 
 pub fn agent_runs_dropped_lines(count: usize) -> String {
     format!("{AGENT_RUN_CONSOLE_DROPPED_PREFIX}{count}")
+}
+
+pub fn agent_runs_log_file(name: &str, size_bytes: u64) -> String {
+    format!("{name}{DOT_SEPARATOR}{size_bytes} B")
 }
 
 pub fn agent_runs_artifact_meta(size_bytes: u64, age: &str) -> String {

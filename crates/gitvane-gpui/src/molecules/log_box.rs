@@ -1,7 +1,6 @@
 use gpui::prelude::*;
-use gpui::{Div, ElementId, ListState, SharedString, Stateful, div, rgb};
+use gpui::{Div, ElementId, SharedString, Stateful, div, rgb};
 
-use crate::atoms::measured_list;
 use crate::theme::{self, ThemeStyle};
 
 #[derive(Clone)]
@@ -30,21 +29,4 @@ pub fn log_box(
     lines: impl IntoIterator<Item = LogLine>,
 ) -> Stateful<Div> {
     log_surface(id, selector).p_2().children(lines.into_iter().map(log_text))
-}
-
-pub fn log_list(
-    id: &'static str,
-    selector: &'static str,
-    state: &ListState,
-    lines: Vec<LogLine>,
-) -> Stateful<Div> {
-    measured_list(id, state, log_surface(id, selector), move |index, _, _| {
-        div()
-            .w_full()
-            .px_2()
-            .when(index == 0, Styled::pt_2)
-            .when(index + 1 == lines.len(), Styled::pb_2)
-            .children(lines.get(index).cloned().map(log_text))
-            .into_any_element()
-    })
 }

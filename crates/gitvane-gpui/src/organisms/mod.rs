@@ -65,6 +65,7 @@ mod issues;
 mod layer_build;
 mod local_pull_requests;
 mod local_review;
+mod log_view;
 mod management;
 mod message_list;
 mod modal_overlay;
@@ -143,8 +144,8 @@ pub use agent_run_choice_modal::{
 pub use agent_run_list::agent_run_list;
 pub use agent_run_page::{RunPage, agent_run_confirmation, agent_run_page};
 pub use agent_run_windows::{
-    agent_details_body, agent_log_body, agent_refused_body, agent_setup_body, agent_usage_body,
-    agent_window, sync_console,
+    RunLogView, agent_details_body, agent_log_body, agent_refused_body, agent_setup_body,
+    agent_usage_body, agent_window,
 };
 pub use agent_setup_guide::agent_setup_guide;
 pub use agent_task_dialog::agent_task_dialog;
@@ -230,6 +231,7 @@ pub use local_pull_requests::local_pull_requests_list;
 pub use local_review::{
     LocalReviewHandler, LocalReviewWorkspace, local_review_workspace, review_thread,
 };
+pub use log_view::{FoldHandler, log_find, log_line_count, log_toggle, log_view};
 pub use management::{
     ManagementContent, ManagementForm, ManagementHandler, ManagementPage, agreement_card,
     confirmation_card, health_base_picker, issue_branch_panel, manage_modal,

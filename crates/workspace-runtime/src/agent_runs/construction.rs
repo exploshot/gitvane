@@ -166,6 +166,7 @@ impl RunServices {
             retained_outputs: Arc::new(AsyncMutex::new(HashMap::new())),
             live_logs: Arc::new(LiveLogs::default()),
             idle_wakes: Arc::new(AsyncMutex::new(HashSet::new())),
+            model_list_repeats: Arc::new(AsyncMutex::new(HashMap::new())),
             dispatch_backoff: Arc::new(AsyncMutex::new(DispatchBackoff::default())),
             finishing: Arc::new(AtomicBool::new(false)),
             history_root: None,

@@ -157,7 +157,10 @@ impl RunServices {
             .as_ref()
             .and_then(AgentRunInput::provider_model)
             .is_some_and(|model| model.as_str() != agents::ACCOUNT_DEFAULT_MODEL);
-        if chosen || current.run.attempt.value() != FIRST_ATTEMPT {
+        let run_id = current.run.run_id;
+        let attempt = current.run.attempt.value();
+        let repeated = self.model_list_repeats.lock().await.get(&run_id).copied();
+        if chosen || repeated.and_then(|from| from.checked_add(1)) == Some(attempt) {
             return Ok(false);
         }
         let slot = &entry.output_slot;
@@ -181,6 +184,7 @@ impl RunServices {
             return Ok(false);
         }
         self.stop_terminal_guest(current, entry).await?;
+        self.model_list_repeats.lock().await.insert(run_id, attempt);
         let session_id = current.resume_session_id.clone();
         self.retry_terminal_transition(current, RunTransition::RetryAfterLimit { session_id })
             .await?;

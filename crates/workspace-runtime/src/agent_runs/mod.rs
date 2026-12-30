@@ -485,6 +485,7 @@ pub struct RunServices {
     retained_outputs: Arc<AsyncMutex<HashMap<AgentRunId, VecDeque<Arc<OutputSlot>>>>>,
     live_logs: Arc<LiveLogs>,
     idle_wakes: Arc<AsyncMutex<HashSet<AgentRunId>>>,
+    model_list_repeats: Arc<AsyncMutex<HashMap<AgentRunId, u64>>>,
     dispatch_backoff: Arc<AsyncMutex<DispatchBackoff>>,
     finishing: Arc<AtomicBool>,
     history_root: Option<PathBuf>,

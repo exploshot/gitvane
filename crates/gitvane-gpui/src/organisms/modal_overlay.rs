@@ -100,9 +100,9 @@ fn modal_panel(height_px: f32) -> Div {
         .bg(rgb(palette.surface))
 }
 
-pub struct FormDialog {
+pub struct FormDialog<T = &'static str> {
     pub selector: &'static str,
-    pub title: &'static str,
+    pub title: T,
     pub body: Div,
     pub cancel: Stateful<Div>,
     pub submit: Stateful<Div>,
@@ -114,10 +114,39 @@ pub fn form_dialog<A: Clone + 'static>(
     on_action: &ActionHandler<A>,
     close: A,
 ) -> AnyElement {
+    let panel = form_panel(dialog, theme::FORM_DIALOG_WIDTH_PX);
+    let (dismiss, dismissed) = (Rc::clone(on_action), close.clone());
+    let escape = Rc::clone(on_action);
+    window_layer(
+        dismissable_overlay(panel, move |_, _, cx| dismiss(dismissed.clone(), cx))
+            .trap_focus(focus)
+            .on_escape(move |_, _, cx| escape(close.clone(), cx)),
+        theme::MODAL_SHELL_PRIORITY,
+    )
+}
+
+pub fn held_form_dialog<T: Into<SharedString>, A: Clone + 'static>(
+    dialog: FormDialog<T>,
+    width_px: f32,
+    focus: &FocusHandle,
+    on_action: &ActionHandler<A>,
+    close: A,
+) -> AnyElement {
+    let panel = form_panel(dialog, width_px);
+    let escape = Rc::clone(on_action);
+    window_layer(
+        modal_frame_sized(panel, width_px)
+            .trap_focus(focus)
+            .on_escape(move |_, _, cx| escape(close.clone(), cx)),
+        theme::MODAL_SHELL_PRIORITY,
+    )
+}
+
+fn form_panel<T: Into<SharedString>>(dialog: FormDialog<T>, width_px: f32) -> Div {
     let selector = dialog.selector;
-    let panel = dialog_panel(theme::palette().border)
+    dialog_panel(theme::palette().border)
         .debug_selector(move || selector.to_owned())
-        .w(px(theme::FORM_DIALOG_WIDTH_PX))
+        .w(px(width_px))
         .max_h_full()
         .overflow_hidden()
         .child(section_title(dialog.title))
@@ -129,15 +158,7 @@ pub fn form_dialog<A: Clone + 'static>(
                 .max_h(px(theme::FORM_DIALOG_BODY_MAX_HEIGHT_PX))
                 .scroll_y_fit(FORM_DIALOG_BODY_ID),
         )
-        .child(dialog_actions(dialog.cancel, dialog.submit));
-    let (dismiss, dismissed) = (Rc::clone(on_action), close.clone());
-    let escape = Rc::clone(on_action);
-    window_layer(
-        dismissable_overlay(panel, move |_, _, cx| dismiss(dismissed.clone(), cx))
-            .trap_focus(focus)
-            .on_escape(move |_, _, cx| escape(close.clone(), cx)),
-        theme::MODAL_SHELL_PRIORITY,
-    )
+        .child(dialog_actions(dialog.cancel, dialog.submit))
 }
 
 pub fn modal_bar() -> Div {

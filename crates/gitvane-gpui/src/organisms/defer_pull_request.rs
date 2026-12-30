@@ -1,12 +1,9 @@
-use std::rc::Rc;
+use gpui::{AnyElement, FocusHandle, prelude::*};
 
-use gpui::prelude::*;
-use gpui::{AnyElement, FocusHandle, div};
-
-use super::modal_frame;
+use super::modal_overlay::{FormDialog, held_form_dialog};
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, button, dialog_actions, dialog_panel, edit_action,
-    muted_text, press, secondary_button, section_title, text_input,
+    ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, press,
+    secondary_button, text_input,
 };
 use gitvane_core::pull_request_deferrals::format_defer_minutes;
 
@@ -16,7 +13,8 @@ use crate::element_ids::{
     pr_defer_preset_id,
 };
 use crate::model::{DEFER_PRESET_MINUTES, DeferAction, DeferPrompt};
-use crate::molecules::{FocusTrap, labeled_input, window_layer};
+use crate::molecules::content_layout as layout;
+use crate::molecules::labeled_input;
 use crate::theme;
 
 pub fn defer_pull_request_modal(
@@ -39,31 +37,25 @@ pub fn defer_pull_request_modal(
             action_click(handler, DeferAction::Preset(*minutes)),
         )
     });
-    let actions = dialog_actions(
-        secondary_button(
+    let dialog = FormDialog {
+        selector: PR_DEFER_PROMPT_SELECTOR,
+        title: copy::PR_DEFER_TITLE,
+        body: layout::column(layout::NORMAL)
+            .child(muted_text(copy::pr_defer_prompt_subject(&prompt.reference)))
+            .child(layout::wrap(layout::NORMAL).children(presets))
+            .child(labeled_input(copy::PR_DEFER_LABEL, input)),
+        cancel: secondary_button(
             PR_DEFER_CANCEL_ID,
             copy::CANCEL,
             action_click(handler, DeferAction::Cancel),
         ),
-        button(
+        submit: button(
             ButtonKind::Primary,
             PR_DEFER_SUBMIT_ID,
             copy::PR_DEFER_CONFIRM,
             press(action_click(handler, DeferAction::Submit)),
         ),
-    );
-    let on_cancel = Rc::clone(handler);
-    let panel = dialog_panel(theme::palette().border)
-        .debug_selector(|| PR_DEFER_PROMPT_SELECTOR.to_owned())
-        .child(section_title(copy::PR_DEFER_TITLE))
-        .child(muted_text(copy::pr_defer_prompt_subject(&prompt.reference)))
-        .child(div().flex().flex_wrap().gap_2().children(presets))
-        .child(labeled_input(copy::PR_DEFER_LABEL, input))
-        .child(actions);
-    window_layer(
-        modal_frame(panel)
-            .trap_focus(focus)
-            .on_escape(move |_, _, cx| on_cancel(DeferAction::Cancel, cx)),
-        1,
-    )
+    };
+    let width = theme::CONFIRM_MODAL_WIDTH_PX;
+    held_form_dialog(dialog, width, focus, handler, DeferAction::Cancel)
 }

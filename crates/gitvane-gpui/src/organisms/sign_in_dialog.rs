@@ -2,19 +2,16 @@ use gitvane_core::vm_sign_in::takes_pasted_code;
 use gpui::prelude::*;
 use gpui::{AnyElement, FocusHandle, div, px};
 
-use super::modal_overlay::modal_frame_sized;
+use super::modal_overlay::{FormDialog, held_form_dialog};
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, button, dialog_actions, dialog_panel, edit_action,
-    muted_text, press, press_if, progress_bar_indeterminate, scroll_column, section_title,
-    text_input,
+    ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, press, press_if,
+    progress_bar_indeterminate, scroll_column, text_input,
 };
 use crate::copy;
 use crate::element_ids;
 use crate::model::{SignInAction, SignInPhase, SignInView};
 use crate::molecules::content_layout as layout;
-use crate::molecules::{
-    DeviceCodeActions, DeviceCodeIds, FocusTrap, device_code_panel, radio_row, window_layer,
-};
+use crate::molecules::{DeviceCodeActions, DeviceCodeIds, device_code_panel, radio_row};
 use crate::theme;
 
 pub fn sign_in_dialog(
@@ -65,10 +62,7 @@ pub fn sign_in_dialog(
             press_if(ready, action_click(on_action, SignInAction::Send)),
         )
     };
-    let panel = dialog_panel(theme::palette().border)
-        .debug_selector(|| element_ids::SIGN_IN_DIALOG_ID.to_owned())
-        .w(px(theme::FORM_DIALOG_WIDTH_PX))
-        .child(section_title(copy::sign_in_title(view.tool)))
+    let body = layout::column(layout::NORMAL)
         .child(muted_text(copy::sign_in_sentence(view.tool)))
         .child(div().h(px(theme::SIGN_IN_BODY_HEIGHT_PX)).overflow_hidden().child(body))
         .child(
@@ -76,23 +70,21 @@ pub fn sign_in_dialog(
                 .h(px(theme::PROGRESS_TRACK_HEIGHT_PX))
                 .children((phase == SignInPhase::Checking).then(progress_bar_indeterminate)),
         )
-        .child(muted_text(line).h(px(theme::SIGN_IN_LINE_HEIGHT_PX)).truncate())
-        .child(dialog_actions(
-            button(
-                ButtonKind::Secondary,
-                element_ids::SIGN_IN_CANCEL_ID,
-                copy::CANCEL,
-                press(action_click(on_action, SignInAction::Close)),
-            ),
-            submit,
-        ));
-    let escape = std::rc::Rc::clone(on_action);
-    window_layer(
-        modal_frame_sized(layout::column(layout::NORMAL).child(panel), theme::FORM_DIALOG_WIDTH_PX)
-            .trap_focus(focus)
-            .on_escape(move |_, _, cx| escape(SignInAction::Close, cx)),
-        theme::MODAL_SHELL_PRIORITY,
-    )
+        .child(muted_text(line).h(px(theme::SIGN_IN_LINE_HEIGHT_PX)).truncate());
+    let dialog = FormDialog {
+        selector: element_ids::SIGN_IN_DIALOG_ID,
+        title: copy::sign_in_title(view.tool),
+        body,
+        cancel: button(
+            ButtonKind::Secondary,
+            element_ids::SIGN_IN_CANCEL_ID,
+            copy::CANCEL,
+            press(action_click(on_action, SignInAction::Close)),
+        ),
+        submit,
+    };
+    let width = theme::FORM_DIALOG_WIDTH_PX;
+    held_form_dialog(dialog, width, focus, on_action, SignInAction::Close)
 }
 
 fn code_entry(view: &SignInView<'_>, on_action: &ActionHandler<SignInAction>) -> AnyElement {

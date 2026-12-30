@@ -2,6 +2,7 @@ use super::flow_local_tasks::{
     ActiveWorktreeRun, CLEANUP_DIRTY_FILE, CLEANUP_SESSION, apply_transition, seed_queued_run,
     seed_queued_run_with_input, seed_worktree, unheld_lease,
 };
+use super::guest_binding::{PINNED_ACCOUNT, seed_accounts};
 use super::*;
 use agents::microvm::overlay::ScratchRoot;
 use agents::microvm::protocol::{HOST_NONCE_BYTES, MANIFEST_DIGEST_HEX_BYTES};
@@ -13,7 +14,7 @@ use agents::microvm::session::{
 use agents::{RepositoryLeaseFence, RepositoryLeasePermit, RunTransition};
 use shared_errors::{MicroVmSessionId, Result};
 use shared_types::AgentCli;
-use shared_types::account_registry::AccountId;
+use shared_types::account_registry::{AccountId, AccountToolKind};
 use shared_types::agent_bus::{BusPrincipalId, MailboxMode};
 use shared_types::agent_runtime::{RunFailure, RunState, WorktreeDisposition, WorktreeId};
 use shared_types::agent_tooling::CliSessionId;
@@ -646,6 +647,8 @@ async fn only_a_worktree_with_nothing_of_its_own_is_discarded() {
 async fn a_resume_over_the_wire_is_answered_before_the_run_starts() {
     let launch = RunLaunchConfig::default().with_installed_guest_image();
     let fixture = fixture_with_launch(launch).await;
+    let account = (PINNED_ACCOUNT, PINNED_ACCOUNT);
+    seed_accounts(&fixture, AccountToolKind::ClaudeCode, &[account]);
     let services = with_guest_runner(&fixture);
     let instructions = BoundedText::new("task".to_owned()).expect("instructions");
     let input = AgentRunInput::new(instructions, Vec::new())

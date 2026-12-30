@@ -29,7 +29,7 @@ use store::account_disk::{AccountDisk, FIRST_SIGN_IN};
 use store::{AccountRegistryMutation, MicroVmRecord};
 use workspace_runtime::agent_run_accounts::model_family;
 
-const PINNED_ACCOUNT: &str = "00000000-0000-0000-0000-000000000001";
+pub(super) const PINNED_ACCOUNT: &str = "00000000-0000-0000-0000-000000000001";
 const OTHER_ACCOUNT: &str = "00000000-0000-0000-0000-000000000002";
 const PROVIDER_MODEL: &str = "claude-test-model";
 const BASE_DISK: &[u8] = b"b";
@@ -229,7 +229,7 @@ fn account_id(value: &str) -> AccountId {
     AccountId::try_from(value.to_owned()).expect("account ID")
 }
 
-fn seed_accounts(fixture: &Fixture, tool: AccountToolKind, accounts: &[(&str, &str)]) {
+pub(super) fn seed_accounts(fixture: &Fixture, tool: AccountToolKind, accounts: &[(&str, &str)]) {
     for (id, _) in accounts.iter().copied() {
         let (_, revision) =
             fixture.store.load_configured_account_registry_revision().expect("registry revision");

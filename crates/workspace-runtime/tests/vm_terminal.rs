@@ -18,6 +18,7 @@ const STATES: [RunState; 12] = [
     RunState::Cancelled,
     RunState::RecoveryBlocked,
 ];
+const ACCOUNT: &str = "00000000-0000-0000-0000-000000000001";
 const ENDED_STATES: usize = 4;
 const NOT_READY_STATES: usize = 7;
 
@@ -53,7 +54,7 @@ fn a_run_on_this_computer_has_no_terminal_in_a_virtual_machine() {
 
 #[test]
 fn a_sign_in_is_busy_only_while_another_run_really_works_with_it() {
-    let account = AccountId::try_from("work".to_owned()).expect("account");
+    let account = AccountId::try_from(ACCOUNT.to_owned()).expect("account");
     let queued = AgentRunId::generate().expect("run");
     let other = AgentRunId::generate().expect("run");
     let demand = |holder: AgentRunId, state: RunState| {

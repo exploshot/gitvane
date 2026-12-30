@@ -1,6 +1,6 @@
 use super::about::About;
 use super::{AGENT_RUN_KIND_AUTHOR, AGENT_RUN_KIND_CONFLICT, AGENT_RUN_KIND_REVIEWER};
-use shared_types::agent_bus::{BusMessageKind, DeliveryState, MailboxMode};
+use shared_types::agent_bus::{BusMessageKind, BusPrincipalKind, DeliveryState, MailboxMode};
 use shared_types::agent_tooling::{
     AgentRole, GitVaneTool, ToolApprovalScope, ToolCallAnswerer, ToolDecision, ToolDecisionSource,
 };
@@ -13,7 +13,6 @@ pub const AGENT_BUS_ALL_THREADS: &str = "All threads";
 pub const AGENT_BUS_CONVERSATION: &str = "Conversation";
 pub const AGENT_BUS_MAILBOXES: &str = "Mailboxes";
 pub const AGENT_BUS_HELD: &str = "Held deliveries";
-pub const AGENT_BUS_HELD_EMPTY: &str = "No deliveries are held.";
 pub const AGENT_BUS_STEER_PLACEHOLDER: &str = "Steer this run";
 pub const AGENT_BUS_STEER_SEND: &str = "Send";
 pub const AGENT_BUS_RELEASE: &str = "Release";
@@ -129,6 +128,15 @@ pub fn bus_delivery_state(state: DeliveryState) -> &'static str {
         DeliveryState::Acked => "Acked",
         DeliveryState::Dead => "Dead",
         DeliveryState::Refused => "Refused",
+    }
+}
+
+pub fn bus_mailbox_name(kind: BusPrincipalKind) -> &'static str {
+    match kind {
+        BusPrincipalKind::AgentRun => "This run",
+        BusPrincipalKind::AgentSession => "Session",
+        BusPrincipalKind::Human => AGENT_BUS_FROM_YOU,
+        BusPrincipalKind::ReviewThread => "Review thread",
     }
 }
 

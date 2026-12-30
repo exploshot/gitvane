@@ -204,8 +204,8 @@ pub use diff_viewer::{
     ReviewMarkControl, diff_viewer, revert_hunk_action, step_hunk,
 };
 pub use discard_confirmation::{
-    consequence_confirmation, consequence_confirmation_without_shortcut, danger_panel,
-    danger_tint_panel, discard_confirmation, labelled_confirmation, unsent_confirmation,
+    consequence_confirmation, danger_panel, danger_tint_panel, discard_confirmation,
+    labelled_confirmation, unsent_confirmation,
 };
 pub use discards_modal::{
     DiscardsModal, DiscardsModalHandler, discards_delete_confirmation_panel, discards_modal,
@@ -233,9 +233,9 @@ pub use local_review::{
 };
 pub use log_view::{FoldHandler, log_find, log_line_count, log_toggle, log_view};
 pub use management::{
-    ManagementContent, ManagementForm, ManagementHandler, ManagementPage, agreement_card,
-    confirmation_card, health_base_picker, issue_branch_panel, manage_modal,
-    management_confirmation, management_dialog, management_form, management_page,
+    ManagementContent, ManagementForm, ManagementHandler, ManagementPage, confirmation_card,
+    health_base_picker, issue_branch_panel, manage_modal, management_confirmation,
+    management_dialog, management_form, management_page,
 };
 pub use message_list::message_list;
 pub use modal_overlay::{

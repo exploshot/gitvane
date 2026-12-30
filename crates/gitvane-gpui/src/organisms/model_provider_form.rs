@@ -12,12 +12,14 @@ use crate::element_ids::{
     MODEL_ADD_SUBMIT_ID, MODEL_CANCEL_ID, MODEL_CONCURRENCY_KEY, MODEL_FORM_ID, MODEL_LANE_ID,
     MODEL_REMOVE_CONFIRMATION, MODEL_TERMS_CONFIRMATION, model_field_id,
 };
-use crate::model::{ManagementConfirmation, ModelField, ModelForm, ModelFormAction, ModelLane};
+use crate::model::{
+    ConsequenceView, ManagementConfirmation, ModelField, ModelForm, ModelFormAction, ModelLane,
+};
 use crate::molecules::content_layout as layout;
 use crate::molecules::{
     RowHeading, SelectState, explained_input, explained_select_row, settings_row_frame,
 };
-use crate::organisms::{agreement_card, discard_confirmation};
+use crate::organisms::{discard_confirmation, labelled_confirmation};
 use crate::theme;
 
 fn field_row(
@@ -65,9 +67,12 @@ fn antigravity_terms(on_action: &ActionHandler<ModelFormAction>) -> AnyElement {
         confirm: copy::MODEL_ANTIGRAVITY_TERMS_CONFIRM,
         subject: ANTIGRAVITY_TERMS_URL.to_owned(),
     };
-    modal_around(agreement_card(
+    modal_around(labelled_confirmation(
         MODEL_TERMS_CONFIRMATION,
         &text,
+        &ConsequenceView::none(),
+        (ButtonKind::Primary, copy::CANCEL, None),
+        true,
         Box::new(action_click(on_action, ModelFormAction::Submit)),
         Box::new(action_click(on_action, ModelFormAction::Cancel)),
     ))

@@ -327,6 +327,7 @@ pub fn agent_tooling_confirmation(
             AGENT_TOOLING_CONFIRMATION,
             &text,
             &consequence,
+            true,
             Box::new(action_click(on_action, ChannelAction::ConfirmPending)),
             Box::new(action_click(on_action, ChannelAction::DismissPending)),
         ))

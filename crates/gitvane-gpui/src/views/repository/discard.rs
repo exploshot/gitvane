@@ -12,7 +12,7 @@ use crate::element_ids::DISCARD_SAVE_REQUIRED_CONFIRMATION;
 use crate::jobs::BackgroundJobs;
 use crate::messages::{MessageCentre, MessageSeverity, ToastAction};
 use crate::model::{ConsequenceView, DiscardRetry, DiscardSaveRequired, ManagementConfirmation};
-use crate::organisms::consequence_confirmation_without_shortcut;
+use crate::organisms::consequence_confirmation;
 
 pub(crate) fn push_discard<C: AppContext>(
     messages: &Entity<MessageCentre>,
@@ -163,10 +163,11 @@ impl RepositoryView {
                 lines: prompt.paths.iter().cloned().map(SharedString::from).collect(),
                 ..ConsequenceView::none()
             };
-            let panel = consequence_confirmation_without_shortcut(
+            let panel = consequence_confirmation(
                 DISCARD_SAVE_REQUIRED_CONFIRMATION,
                 &text,
                 &consequence,
+                false,
                 Box::new(move |_, _, cx| {
                     confirm.update(cx, |view, cx| view.confirm_discard_prompt(cx))
                 }),

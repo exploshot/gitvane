@@ -19,7 +19,7 @@ use crate::model::{
 };
 use crate::molecules::content_layout as layout;
 use crate::molecules::{column_heading, fixed_column, grid_row};
-use crate::organisms::{consequence_confirmation_without_shortcut, hint_footer, modal_empty};
+use crate::organisms::{consequence_confirmation, hint_footer, modal_empty};
 use crate::theme;
 
 pub type DiscardsModalHandler = ActionHandler<DiscardsModalAction>;
@@ -56,10 +56,11 @@ pub fn discards_delete_confirmation_panel(
         confirm: copy::DISCARDS_DELETE,
         subject,
     };
-    consequence_confirmation_without_shortcut(
+    consequence_confirmation(
         DISCARDS_DELETE_CONFIRMATION,
         &text,
         &ConsequenceView::none(),
+        false,
         Box::new(action_click(on_action, DiscardsModalAction::ConfirmDelete)),
         Box::new(action_click(on_action, DiscardsModalAction::CancelDelete)),
     )

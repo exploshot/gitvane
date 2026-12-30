@@ -25,8 +25,7 @@ use crate::model::{
 };
 use crate::molecules::{CommentCard, CommentTime, comment_card};
 use crate::organisms::{
-    consequence_confirmation_without_shortcut, discard_confirmation, modal_bar, modal_empty,
-    modal_footer,
+    consequence_confirmation, discard_confirmation, modal_bar, modal_empty, modal_footer,
 };
 use crate::shortcuts::{CancelDialog, ConfirmDialog, DIALOG_CONTEXT};
 use crate::theme;
@@ -68,10 +67,11 @@ pub fn code_note_removal_panel(file: &str, on_action: &CodeNotesHandler) -> Div 
         confirm: copy::CODE_NOTES_REMOVE,
         subject: file.to_owned(),
     };
-    consequence_confirmation_without_shortcut(
+    consequence_confirmation(
         CODE_NOTES_REMOVE_CONFIRMATION,
         &text,
         &ConsequenceView::none(),
+        false,
         Box::new(action_click(on_action, CodeNotesAction::Confirm)),
         Box::new(action_click(on_action, CodeNotesAction::Keep)),
     )

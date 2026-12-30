@@ -580,6 +580,7 @@ impl RepositoryView {
                 DISCARD_CONFIRMATION,
                 &target.confirmation(),
                 &target.consequence(),
+                true,
                 Box::new(move |_, window, cx| {
                     confirm.update(cx, |view, cx| view.confirm_discard(window, cx))
                 }),

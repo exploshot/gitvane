@@ -70,13 +70,15 @@ pub fn discard_confirmation(
         confirm: confirm_label,
         subject: subject.to_owned(),
     };
-    consequence_confirmation(ids, &text, &ConsequenceView::none(), on_confirm, on_cancel)
+    consequence_confirmation(ids, &text, &ConsequenceView::none(), true, on_confirm, on_cancel)
 }
 
+// NGG-4365: no Ctrl/Cmd+Enter where nothing can be brought back
 pub fn consequence_confirmation(
     ids: ConfirmationIds,
     text: &ManagementConfirmation,
     consequence: &ConsequenceView,
+    shortcut_enabled: bool,
     on_confirm: ClickHandler,
     on_cancel: ClickHandler,
 ) -> Div {
@@ -85,7 +87,7 @@ pub fn consequence_confirmation(
         text,
         consequence,
         (ButtonKind::Secondary, copy::CANCEL, None),
-        true,
+        shortcut_enabled,
         on_confirm,
         on_cancel,
     )
@@ -112,25 +114,6 @@ pub fn unsent_confirmation(
         on_keep,
     ))
     .show()
-}
-
-// NGG-4365: no Ctrl/Cmd+Enter where nothing can be brought back
-pub fn consequence_confirmation_without_shortcut(
-    ids: ConfirmationIds,
-    text: &ManagementConfirmation,
-    consequence: &ConsequenceView,
-    on_confirm: ClickHandler,
-    on_cancel: ClickHandler,
-) -> Div {
-    labelled_confirmation(
-        ids,
-        text,
-        consequence,
-        (ButtonKind::Secondary, copy::CANCEL, None),
-        false,
-        on_confirm,
-        on_cancel,
-    )
 }
 
 pub fn labelled_confirmation(

@@ -420,23 +420,6 @@ pub fn confirmation_card(
     )
 }
 
-pub fn agreement_card(
-    ids: ConfirmationIds,
-    text: &ManagementConfirmation,
-    on_confirm: ClickHandler,
-    on_cancel: ClickHandler,
-) -> Div {
-    labelled_confirmation(
-        ids,
-        text,
-        &ConsequenceView::none(),
-        (ButtonKind::Primary, copy::CANCEL, None),
-        true,
-        on_confirm,
-        on_cancel,
-    )
-}
-
 pub fn issue_branch_panel(
     text: &ManagementConfirmation,
     from_current: Option<ClickHandler>,

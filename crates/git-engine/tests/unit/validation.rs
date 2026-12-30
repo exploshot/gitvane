@@ -1,16 +1,18 @@
 use super::{
-    STACK_RESTACK_WORKTREE_DIR_NAME, canonical_oid, reject_git_directory_path, validated_path,
+    AGENT_CHECKOUT_DIRECTORY, AGENT_WORKTREE_DIRECTORY, STACK_RESTACK_WORKTREE_DIR_NAME,
+    canonical_oid, reject_git_directory_path, validated_path,
 };
 use git2::{Repository, Signature};
 use shared_errors::Error;
 use std::fs;
 use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
 
 const REASON: &str = "noncanonical test oid";
 const VALID_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const UPPERCASE_OID: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const ZERO_OID: &str = "0000000000000000000000000000000000000000";
-const RESTACK_WORKTREE_NAME: &str = "restack-boundary";
+const AGENT_RUN_NAME: &str = "0a1b2c3d";
 const METADATA_ALIAS: &str = "metadata";
 const METADATA_CONFIG_PATH: &str = "metadata/config";
 const CONFLICT_PATH: &str = "conflicted.txt";
@@ -31,17 +33,26 @@ fn canonical_oid_accepts_only_full_lowercase_nonzero_oids() {
 }
 
 #[test]
-fn restack_git_directory_boundary_refuses_lexically_valid_metadata_alias() {
+fn managed_worktree_boundary_refuses_lexically_valid_metadata_alias() {
+    for holder in [
+        PathBuf::from(STACK_RESTACK_WORKTREE_DIR_NAME),
+        Path::new(AGENT_WORKTREE_DIRECTORY).join(AGENT_RUN_NAME),
+    ] {
+        assert_managed_worktree_boundary(&holder);
+    }
+}
+
+fn assert_managed_worktree_boundary(holder: &Path) {
     let (_directory, repo) = test_support::repository();
     let signature = Signature::now(TEST_AUTHOR, TEST_EMAIL).unwrap();
     let tree_oid = repo.index().unwrap().write_tree().unwrap();
     let tree = repo.find_tree(tree_oid).unwrap();
     repo.commit(Some("HEAD"), &signature, &signature, INITIAL_COMMIT, &tree, &[]).unwrap();
     let common = repo.commondir().canonicalize().unwrap();
-    let restack_root = common.join(STACK_RESTACK_WORKTREE_DIR_NAME);
-    fs::create_dir(&restack_root).unwrap();
-    let workdir = restack_root.join(RESTACK_WORKTREE_NAME);
-    let worktree = repo.worktree(RESTACK_WORKTREE_NAME, &workdir, None).unwrap();
+    let restack_root = common.join(holder);
+    fs::create_dir_all(&restack_root).unwrap();
+    let workdir = restack_root.join(AGENT_CHECKOUT_DIRECTORY);
+    let worktree = repo.worktree(AGENT_CHECKOUT_DIRECTORY, &workdir, None).unwrap();
     let restack = Repository::open_from_worktree(&worktree).unwrap();
     assert!(restack.is_worktree());
     assert_eq!(restack.commondir().canonicalize().unwrap(), common);

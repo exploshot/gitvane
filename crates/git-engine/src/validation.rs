@@ -5,6 +5,7 @@ use std::path::{Component, Path, PathBuf};
 use git2::{Branch, ObjectFormat, Oid, Repository};
 use shared_errors::Error;
 
+use crate::agent_worktrees::{AGENT_CHECKOUT_DIRECTORY, AGENT_WORKTREE_DIRECTORY};
 use crate::git_directory_case::{
     CaseSensitivity, path_is_within_directory as path_matches_directory,
 };
@@ -345,6 +346,14 @@ pub(crate) fn existing_repo_file_metadata_raw(
     Ok(Some(metadata))
 }
 
+fn is_managed_worktree(common: &Path, workdir: &Path) -> bool {
+    let holder = workdir.parent();
+    let agent_root = common.join(AGENT_WORKTREE_DIRECTORY);
+    holder == Some(common.join(STACK_RESTACK_WORKTREE_DIR_NAME).as_path())
+        || (workdir.ends_with(AGENT_CHECKOUT_DIRECTORY)
+            && holder.and_then(Path::parent) == Some(agent_root.as_path()))
+}
+
 pub(crate) fn reject_git_directory_path(
     repo: &Repository,
     path: &str,
@@ -362,8 +371,7 @@ pub(crate) fn reject_git_directory_path(
         if path_is_within_directory(canonical_target, &git_dir, path)? {
             if repo.is_worktree() && git_dir == common {
                 let workdir = canonical_repository_workdir(repo)?;
-                let restack_root = common.join(STACK_RESTACK_WORKTREE_DIR_NAME);
-                if workdir.parent() == Some(restack_root.as_path())
+                if is_managed_worktree(&common, &workdir)
                     && path_is_within_directory(canonical_target, &workdir, path)?
                 {
                     continue;

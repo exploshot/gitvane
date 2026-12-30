@@ -1084,3 +1084,25 @@ fn an_unknown_claude_record_names_its_type_and_subtype() -> Result<()> {
     assert!(matches!(stored, AgentRunOutputInvalidCause::CliEventUnknown { kind: None, .. }));
     Ok(())
 }
+
+#[test]
+fn antigravity_may_edit_and_write_files_in_a_writing_run_only() -> Result<()> {
+    let writing = AntigravityDriver::new(model(ANTIGRAVITY_MODEL)?)
+        .with_file_tools(CliFileTools::CheckoutEdits);
+    let reading = AntigravityDriver::new(model(ANTIGRAVITY_MODEL)?)
+        .with_file_tools(CliFileTools::CheckoutReads);
+    for name in ["edit_file", "write_file"] {
+        let step = format!(
+            "{{\"event\":\"step_update\",\"step_update\":{{\"step_type\":\"tool\",\"state\":\"DONE\",\"tool_name\":\"{name}\",\"tool_info\":{{\"parameters\":{{\"Path\":\"/worktree/calc.py\"}}}}}}}}"
+        );
+        assert!(matches!(
+            writing.parse_record(step.as_bytes())?.0.as_slice(),
+            [AgentStreamEvent::ToolUse { tool, .. }] if tool.as_str() == name
+        ));
+        assert_eq!(
+            stream_cause(reading.parse_record(step.as_bytes())).0,
+            AgentStreamRejection::BuiltInTool
+        );
+    }
+    Ok(())
+}

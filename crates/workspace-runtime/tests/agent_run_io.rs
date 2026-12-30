@@ -349,7 +349,8 @@ async fn antigravity_built_in_tool_is_the_reason_of_the_failed_run() {
         AgentRunOutputInvalidCause::CliRecordRejected {
             rejection: AgentToolingRejection::StreamRejected {
                 cause: AgentStreamRejection::BuiltInTool
-            }
+            },
+            tool: Some("run_command".to_owned()),
         }
     );
 }

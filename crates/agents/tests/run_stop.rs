@@ -183,7 +183,11 @@ impl RunBackendHandle for FakeMicroVmBackend {
         Ok(receiver)
     }
 
-    fn cancel(&self) {}
+    fn cancel(&self) {
+        self.status.send_replace(RunnerLiveness::Exited(agents::RunnerExitEvidence::MicroVm(
+            GuestExit::Lost,
+        )));
+    }
 
     fn stop(&self) -> AgentRunFuture<TeardownReport> {
         let report = self.teardown.clone();
@@ -353,6 +357,32 @@ async fn wrong_vm_teardown_session_keeps_cancellation_blocked() {
         .expect("blocked run");
     assert_eq!(blocked.run.state, RunState::RecoveryBlocked);
     assert_eq!(blocked.run.failure, Some(RunFailure::StopUnconfirmed));
+}
+
+#[tokio::test]
+async fn a_run_the_host_ended_is_terminal_once_its_teardown_is_confirmed() {
+    let (backend, _status) = fake_micro_vm(teardown(Vec::new()));
+    let handle = RunHandle::micro_vm(run_id(), queued().run.attempt, backend).expect("handle");
+    handle.end_run();
+    handle.terminal_waiter().await.expect("confirmed teardown");
+
+    let residue = TeardownResidue { kind: ResidueKind::VmProcess, identifier: WORKTREE.to_owned() };
+    let (backend, _status) = fake_micro_vm(teardown(vec![residue]));
+    let handle = RunHandle::micro_vm(run_id(), queued().run.attempt, backend).expect("handle");
+    handle.end_run();
+    assert!(matches!(
+        handle.terminal_waiter().await,
+        Err(Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } })
+    ));
+
+    let (backend, status) = fake_micro_vm(teardown(Vec::new()));
+    let handle = RunHandle::micro_vm(run_id(), queued().run.attempt, backend).expect("handle");
+    status
+        .send_replace(RunnerLiveness::Exited(agents::RunnerExitEvidence::MicroVm(GuestExit::Lost)));
+    assert!(matches!(
+        handle.terminal_waiter().await,
+        Err(Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } })
+    ));
 }
 
 async fn blocked_runner_failure(store: &SqlStore, failure: RunFailure) -> AgentRunRecord {

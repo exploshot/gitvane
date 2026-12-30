@@ -583,6 +583,7 @@ impl RunServices {
                 let queue_notify = Arc::clone(&self.queue_notify);
                 let services = self.clone();
                 let terminal = handle.terminal_waiter();
+                let ended_handle = Arc::clone(&handle);
                 tokio::spawn(async move {
                     tokio::pin!(terminal);
                     let ended = async {
@@ -620,6 +621,11 @@ impl RunServices {
                             eprintln!("agent inbox worker failed: {error}");
                             Some(RunFailure::Persistence)
                         }
+                    };
+                    let (terminal_result, inbox_failure) = if ended_handle.ended_by_host() {
+                        (ended_handle.terminal_waiter().await, None)
+                    } else {
+                        (terminal_result, inbox_failure)
                     };
                     let recovery_failure = match inbox_failure.as_ref() {
                         Some(failure) => failure.clone(),

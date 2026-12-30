@@ -348,7 +348,8 @@ pub fn failure_line(failure: &RunFailure) -> String {
                 AgentRunOutputInvalidCause::CliRecordRejected {
                     rejection: AgentToolingRejection::StreamRejected {
                         cause: AgentStreamRejection::BuiltInTool
-                    }
+                    },
+                    ..
                 }
             ) =>
         {

@@ -30,6 +30,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use store::{AGENT_RUN_PAGE_LIMIT, AgentArtifactWriteInput, AgentRunRecord, SqlStore};
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
 
@@ -308,13 +309,7 @@ impl RunnerStopReport {
             matches!(self.verdict, RunnerStopVerdict::Exited(_) | RunnerStopVerdict::Fenced);
         termination
             && self.unconfirmed_residue.is_empty()
-            && self.teardown.as_ref().is_none_or(|teardown| {
-                teardown.guest_stopped
-                    && teardown.sidecars_reaped
-                    && teardown.mounts_released
-                    && teardown.overlay_removed
-                    && teardown.residue.is_empty()
-            })
+            && self.teardown.as_ref().is_none_or(teardown_confirmed)
     }
 
     pub fn verdict(&self) -> RunnerStopVerdict {
@@ -337,6 +332,7 @@ pub struct RunHandle {
     checkpoint: Option<mpsc::Sender<oneshot::Sender<Result<()>>>>,
     stop_proven: Option<watch::Sender<bool>>,
     settled_stop: Mutex<Option<RunnerStopReport>>,
+    ended_by_host: Arc<AtomicBool>,
 }
 
 pub trait RunBackendHandle: Send + Sync {
@@ -391,8 +387,13 @@ impl RunHandle {
         self.run_id
     }
 
-    pub fn cancel(&self) {
+    pub fn end_run(&self) {
+        self.ended_by_host.store(true, Ordering::Release);
         self.runner.cancel();
+    }
+
+    pub fn ended_by_host(&self) -> bool {
+        self.ended_by_host.load(Ordering::Acquire)
     }
 
     pub fn open_host_mcp_channel(
@@ -434,6 +435,7 @@ impl RunHandle {
             checkpoint: None,
             stop_proven: None,
             settled_stop: Mutex::new(None),
+            ended_by_host: Arc::default(),
         })
     }
 
@@ -504,12 +506,7 @@ impl RunHandle {
                     cause: None,
                 });
             }
-            let verdict = if teardown.guest_stopped
-                && teardown.sidecars_reaped
-                && teardown.mounts_released
-                && teardown.overlay_removed
-                && teardown.residue.is_empty()
-            {
+            let verdict = if teardown_confirmed(&teardown) {
                 let observed_after_stop = status.borrow().clone();
                 let observed = match observed_liveness(observed_before_stop) {
                     exited @ RunnerLiveness::Exited(_) => exited,
@@ -538,11 +535,16 @@ impl RunHandle {
     pub fn terminal_waiter(&self) -> AgentRunFuture<()> {
         let mut status = self.status.clone();
         let run_id = self.run_id;
+        let runner = Arc::clone(&self.runner);
+        let ended_by_host = Arc::clone(&self.ended_by_host);
         Box::pin(async move {
             loop {
                 let current = status.borrow_and_update().clone();
                 match observed_liveness(current) {
                     RunnerLiveness::Exited(_) | RunnerLiveness::Fenced => return Ok(()),
+                    RunnerLiveness::Unknown if ended_by_host.load(Ordering::Acquire) => {
+                        return confirm_teardown(runner.as_ref(), run_id).await;
+                    }
                     RunnerLiveness::Unknown => return Err(stop_unconfirmed(run_id)),
                     RunnerLiveness::Alive => {
                         status.changed().await.map_err(|_| runner_lost(run_id))?
@@ -551,6 +553,24 @@ impl RunHandle {
             }
         })
     }
+}
+
+fn teardown_confirmed(teardown: &TeardownReport) -> bool {
+    teardown.guest_stopped
+        && teardown.sidecars_reaped
+        && teardown.mounts_released
+        && teardown.overlay_removed
+        && teardown.residue.is_empty()
+}
+
+async fn confirm_teardown(runner: &dyn RunBackendHandle, run_id: AgentRunId) -> Result<()> {
+    let session_id = runner.session_id();
+    let teardown =
+        runner.stop().await.map_err(|error| stop_unconfirmed(run_id).with_cleanup(error))?;
+    if teardown.session_id != session_id || !teardown_confirmed(&teardown) {
+        return Err(stop_unconfirmed(run_id));
+    }
+    Ok(())
 }
 
 fn settled_micro_vm_liveness(

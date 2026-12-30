@@ -133,8 +133,12 @@ pub enum AgentRunOutputInvalidCause {
     StderrBudget,
     #[error("a CLI record exceeds the record size limit")]
     CliRecordTooLarge,
-    #[error("a CLI record was rejected: {rejection}")]
-    CliRecordRejected { rejection: AgentToolingRejection },
+    #[error("a CLI record was rejected: {rejection}{}", RefusedTool(.tool))]
+    CliRecordRejected {
+        rejection: AgentToolingRejection,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<String>,
+    },
     #[error("a CLI event is unknown{} (sha256:{sha256})", CliRecordName(.kind, .subtype))]
     CliEventUnknown {
         sha256: String,
@@ -166,6 +170,17 @@ pub enum AgentRunOutputInvalidCause {
     SessionRedactionFailed,
     #[error("guest serial console tail exceeds its bound")]
     GuestSerialTailTooLarge,
+}
+
+struct RefusedTool<'a>(&'a Option<String>);
+
+impl fmt::Display for RefusedTool<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(tool) => write!(formatter, " (tool {tool})"),
+            None => Ok(()),
+        }
+    }
 }
 
 struct CliRecordName<'a>(&'a Option<String>, &'a Option<String>);

@@ -54,8 +54,14 @@ pub(crate) const ANTIGRAVITY_FILES_READ: &str = "read";
 pub(crate) const ANTIGRAVITY_FILES_WRITE: &str = "write";
 const ANTIGRAVITY_READ_TOOLS: [&str; 5] =
     ["read_file", "view_file", "list_dir", "find_by_name", "grep_search"];
-const ANTIGRAVITY_WRITE_TOOLS: [&str; 4] =
-    ["write_to_file", "replace_file_content", "multi_replace_file_content", "sed_file"];
+const ANTIGRAVITY_WRITE_TOOLS: [&str; 6] = [
+    "edit_file",
+    "write_file",
+    "write_to_file",
+    "replace_file_content",
+    "multi_replace_file_content",
+    "sed_file",
+];
 pub const ANTIGRAVITY_ACCOUNT_MODEL: &str = "account-default";
 const ANTIGRAVITY_UNKNOWN_RECORD: &str = "antigravity.unknown";
 const ANTIGRAVITY_MCP_PREFIX: &str = "mcp";
@@ -225,6 +231,12 @@ fn record_name(value: &Value, field: AgentStreamField) -> Option<String> {
                 && name.bytes().all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.'))
         })
         .map(str::to_owned)
+}
+
+pub fn cli_record_tool_name(bytes: &[u8]) -> Option<String> {
+    let value = event_value(bytes).ok()?;
+    let step = value.get(AgentStreamField::StepUpdate.as_str())?;
+    record_name(step, AgentStreamField::ToolName).filter(|name| !name.contains('.'))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

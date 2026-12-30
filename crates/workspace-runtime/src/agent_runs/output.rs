@@ -250,7 +250,8 @@ pub(super) fn ends_run(cause: &AgentRunOutputInvalidCause) -> bool {
         AgentRunOutputInvalidCause::CliRecordRejected {
             rejection: AgentToolingRejection::StreamRejected {
                 cause: AgentStreamRejection::BuiltInTool
-            }
+            },
+            ..
         }
     )
 }
@@ -305,7 +306,13 @@ pub(super) fn cli_record_cause(error: &Error, record: &[u8]) -> AgentRunOutputIn
         return AgentRunOutputInvalidCause::CliRecordMalformed;
     }
     if let Error::AgentTooling { reason } = error {
-        return AgentRunOutputInvalidCause::CliRecordRejected { rejection: *reason };
+        let tool = matches!(
+            reason,
+            AgentToolingRejection::StreamRejected { cause: AgentStreamRejection::BuiltInTool }
+        )
+        .then(|| agents::cli_record_tool_name(record))
+        .flatten();
+        return AgentRunOutputInvalidCause::CliRecordRejected { rejection: *reason, tool };
     }
     AgentRunOutputInvalidCause::CliRecordMalformed
 }
@@ -762,7 +769,7 @@ pub(super) async fn validate_runner_output_until_stop(
                 {
                     observe_control_cause(&mut invalid, cause.clone());
                     if let Some(handle) = handle {
-                        handle.cancel();
+                        handle.end_run();
                     }
                 }
                 observe_cause(&mut invalid, retained);

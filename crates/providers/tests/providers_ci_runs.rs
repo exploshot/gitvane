@@ -160,6 +160,25 @@ async fn github_lists_runs_with_the_chosen_filter() {
 }
 
 #[tokio::test]
+async fn github_generated_workflow_paths_name_no_repository_file() {
+    let run = |id: u64, path: &str| json!({"id":id,"name":"CodeQL","head_sha":HEAD,"status":"queued","path":path});
+    let runs = json!({"total_count":2,"workflow_runs":[
+        run(9, "dynamic/github-code-scanning/codeql"),
+        run(10, ".github/workflows/ci.yml")]});
+    let transport =
+        ScriptedTransport::new(vec![response(repository("https://github.com")), response(runs)]);
+    let adapter = GithubAdapter::new(connected(ProviderKind::GitHub, &transport)).unwrap();
+    let identity = identity(ProviderKind::GitHub);
+    let filter = CiRunFilter::default();
+    let fetched = adapter.ci_runs(&identity, &filter, 1, None).await.unwrap();
+    let ConditionalFetch::Fresh { value, .. } = fetched else {
+        panic!("expected a fresh page");
+    };
+    let paths: Vec<_> = value.runs.iter().map(|run| run.workflow_path.as_deref()).collect();
+    assert_eq!(paths, [None, Some(".github/workflows/ci.yml")]);
+}
+
+#[tokio::test]
 async fn forgejo_lists_runs_of_a_branch() {
     let runs = json!({"total_count":1,"workflow_runs":[{"id":9,"title":"change",
         "workflow_id":"ci.yml","index_in_repo":4,"prettyref":"main","commit_sha":HEAD,

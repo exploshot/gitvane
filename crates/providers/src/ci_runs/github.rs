@@ -21,6 +21,7 @@ const JOB_ID_FIELD: &str = "job_id";
 
 const WORKFLOW_DIRECTORY: [&str; 2] = [".github", "workflows"];
 const STATE_FIELD: &str = "run state filter";
+const GENERATED_WORKFLOW_PREFIX: &str = "dynamic/";
 
 fn state_of(value: &Value) -> Result<CiRunState> {
     Ok(match wire::text(value, "status")?.as_str() {
@@ -56,6 +57,9 @@ fn workflow_path(value: &Value) -> Result<Option<String>> {
     let Some(raw) = wire::optional_text(value, "path")? else {
         return Ok(None);
     };
+    if raw.starts_with(GENERATED_WORKFLOW_PREFIX) {
+        return Ok(None);
+    }
     let path = raw.split_once('@').map_or(raw.as_str(), |(path, _)| path);
     wire::repository_relative_path(path, "path").map(Some)
 }

@@ -1,6 +1,11 @@
 use crate::common::close_gui_owner_async as close_flow_store;
+use gitvane_cli::commands::agent::{ModelCommand, model_with_store};
 #[cfg(unix)]
 use providers_remote::{AuthSecret, Cancellation, ReadHandler, RemoteServer, TransportLimits};
+use shared_errors::InvalidRequestSite;
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
+};
 use shared_types::flow::{FlowExecutionState, FlowPackage};
 #[cfg(unix)]
 use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
@@ -502,4 +507,85 @@ fn gv_flow_library_commands_work_without_a_repository() {
     let response: serde_json::Value =
         serde_json::from_slice(&duplicate_choice.stdout).expect("flow failure JSON");
     assert_eq!(response["code"], "flow_simulation_choice");
+}
+
+#[tokio::test]
+async fn gv_flow_run_start_admits_its_first_agent_run() {
+    let fixture = crate::common::repository();
+    fixture
+        .repo
+        .reference("refs/heads/main", fixture.head, true, "target branch")
+        .expect("target branch");
+    let data = fixture.temp.path().join("app-data");
+    let sql = std::sync::Arc::new(store::open_app_sql_store(&data).expect("open flow store"));
+    workspace_runtime::agent_runs::set_repository_choice(
+        &sql,
+        &fixture.repo.commondir().canonicalize().expect("common directory"),
+        shared_types::RepositoryAgentChoice::OnThisComputer,
+    )
+    .expect("agents on this computer");
+    workspace_runtime::agent_runs::confirm_fork_commit(
+        &sql,
+        &fixture.repo.commondir().canonicalize().expect("common directory"),
+        &fixture.head.to_string(),
+    )
+    .expect("confirmed commit");
+    let snapshot = model_with_store(ModelCommand::Snapshot, sql.clone(), &data, None)
+        .await
+        .expect("account snapshot");
+    let disabled = AccountProfile {
+        id: AccountId::try_from("00000000-0000-0000-0000-000000000097".to_owned())
+            .expect("account id"),
+        tool: AccountToolKind::Codex,
+        label: "disabled".to_owned(),
+        credential: AccountCredentialReference::SubscriptionProfile,
+        enabled: false,
+        concurrency_cap: 1,
+        created_at_unix_seconds: 1,
+        updated_at_unix_seconds: 1,
+        key_account_use: shared_types::account_registry::KeyAccountUse::Unasked,
+        run_limit: None,
+    };
+    model_with_store(
+        ModelCommand::Add {
+            profile: serde_json::to_string(&disabled).expect("account JSON"),
+            revision: snapshot.result["revision"].as_str().expect("revision").to_owned(),
+        },
+        sql.clone(),
+        &data,
+        None,
+    )
+    .await
+    .expect("add account");
+    close_flow_store(&sql, &data).await;
+    drop(sql);
+    let package = FlowPackage {
+        repository_path: fixture.path.to_str().expect("repository path").to_owned(),
+        title: "CLI first step".to_owned(),
+        brief: "Plan the package".to_owned(),
+        target_branch: "main".to_owned(),
+        plan: None,
+        multiplan_approval: None,
+    };
+    let started = run_flow_json(
+        &data,
+        &[
+            "flow",
+            "run",
+            "start",
+            workspace_runtime::flows::BUILTIN_FLOW_ID,
+            "--version",
+            "1",
+            "--package",
+            &serde_json::to_string(&package).expect("package JSON"),
+        ],
+    );
+    let reason = started["result"]["events"]
+        .as_array()
+        .expect("flow events")
+        .iter()
+        .find(|event| event["state"] == "failed")
+        .and_then(|event| event["outcome"].as_str())
+        .expect("failed step reason");
+    assert!(reason.contains(&InvalidRequestSite::PoolNoEligibleAccount.to_string()), "{reason}");
 }

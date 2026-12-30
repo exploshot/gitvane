@@ -2882,6 +2882,10 @@ prefixed_id!(agent_tooling_server_id, AGENT_TOOLING_SERVER_PREFIX = "agent-tooli
 pub const AGENT_RUNS_RAIL_EMPTY_SELECTOR: &str = "agent-runs-rail-empty";
 pub const AGENT_RUN_OPEN_FLOW_ID: &str = "agent-run-open-flow";
 pub const AGENT_RUN_EARLIER_ID: &str = "agent-run-open-earlier";
+pub const AGENT_RUN_COPY_ID: &str = "agent-run-copy-id";
+pub const AGENT_RUN_COPY_REPOSITORY_ID: &str = "agent-run-copy-repository";
+pub const AGENT_RUN_COPY_WORKTREE_ID: &str = "agent-run-copy-worktree";
+pub const AGENT_RUN_REPOSITORY_ID: &str = "agent-run-repository";
 
 pub const AGENT_RUN_GROUP_PREFIX: &str = "agent-run-group-";
 const AGENT_RUN_TOOLBAR_PREFIX: &str = "agent-run-toolbar-";

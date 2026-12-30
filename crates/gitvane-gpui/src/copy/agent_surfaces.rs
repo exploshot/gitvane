@@ -79,3 +79,11 @@ pub const fn agent_run_runs_in(isolation: IsolationClass) -> &'static str {
 pub fn agent_run_queued_line(kind: &str) -> String {
     format!("{kind}{DOT_SEPARATOR}queued")
 }
+
+pub const AGENT_PAGE_COPY: &str = "Copy";
+pub const AGENT_DETAILS_RUN: &str = "Run";
+pub const AGENT_DETAILS_PERMISSIONS: &str = "Permissions";
+
+pub fn agent_runs_file_attempt(name: &str, attempt: u64) -> String {
+    format!("{name}, attempt {attempt}")
+}

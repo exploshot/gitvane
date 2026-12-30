@@ -9,7 +9,7 @@ use super::reload_state::RunsJob;
 use crate::atoms::{ActionHandler, SearchInput};
 use crate::copy;
 use crate::model::{AgentChannelsModel, AgentWindow, Begin, ChannelAction};
-use crate::organisms::{agent_bus_panel, agent_tooling_panel};
+use crate::organisms::{agent_bus_panel, agent_tooling_confirmation, agent_tooling_panel};
 use crate::runtime::RuntimeFuture;
 
 #[derive(Default)]
@@ -54,8 +54,10 @@ impl AgentsView {
         agent_bus_panel(&self.channels.model, &steer, &on_action)
     }
 
-    pub(super) fn tooling_panel(&self, cx: &mut Context<Self>) -> AnyElement {
-        agent_tooling_panel(&self.channels.model, &self.channel_handler(cx))
+    pub(super) fn tooling_panel(&self, cx: &mut Context<Self>) -> (AnyElement, Option<AnyElement>) {
+        let on_action = self.channel_handler(cx);
+        let model = &self.channels.model;
+        (agent_tooling_panel(model, &on_action), agent_tooling_confirmation(model, &on_action))
     }
 
     fn channel_handler(&self, cx: &mut Context<Self>) -> ActionHandler<ChannelAction> {

@@ -7,6 +7,7 @@ pub const COPIED_COMMIT_ID: &str = "Commit ID copied";
 pub const COPIED_DIGEST: &str = "Digest copied";
 pub const COPIED_FINGERPRINT: &str = "Fingerprint copied";
 pub const COPIED_FOLDER_PATH: &str = "Folder path copied";
+pub const COPIED_RUN_ID: &str = "Run id copied";
 pub const COPIED_HASH: &str = "Content hash copied";
 pub const COPIED_ISSUE_KEY: &str = "Issue key copied";
 pub const COPIED_LINK: &str = "Link copied";

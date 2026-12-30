@@ -280,25 +280,11 @@ fn grant_section(model: &AgentChannelsModel, on_action: &Handler) -> Div {
 }
 
 pub fn agent_tooling_panel(model: &AgentChannelsModel, on_action: &Handler) -> AnyElement {
-    let panel = v_flex()
-        .debug_selector(|| AGENT_TOOLING_PANEL_SELECTOR.to_owned())
-        .size_full()
-        .scroll_y(AGENT_TOOLING_PANEL_SELECTOR)
-        .p_3()
-        .gap_3();
+    let panel = v_flex().debug_selector(|| AGENT_TOOLING_PANEL_SELECTOR.to_owned()).gap_3();
     let tooling = model.tooling.ready();
     if tooling.is_none() && !model.tooling.failed() {
         return panel.child(skeleton_block(&theme::PR_SKELETON_ROW_WIDTHS)).into_any_element();
     }
-    let confirmation = model.confirmation().map(|(text, consequence)| {
-        scrim_modal(consequence_confirmation(
-            AGENT_TOOLING_CONFIRMATION,
-            &text,
-            &consequence,
-            Box::new(action_click(on_action, ChannelAction::ConfirmPending)),
-            Box::new(action_click(on_action, ChannelAction::DismissPending)),
-        ))
-    });
     let live = model.live();
     let refresh = live.then(|| {
         secondary_button(
@@ -308,7 +294,7 @@ pub fn agent_tooling_panel(model: &AgentChannelsModel, on_action: &Handler) -> A
         )
         .into_any_element()
     });
-    let panel = panel
+    panel
         .child(scope_row(model, on_action))
         .children(live.then(|| grant_section(model, on_action)))
         .child(saved_section(model, on_action))
@@ -326,6 +312,20 @@ pub fn agent_tooling_panel(model: &AgentChannelsModel, on_action: &Handler) -> A
             refresh,
             tooling.into_iter().flat_map(|snapshot| &snapshot.calls).map(call_row),
             copy::AGENT_TOOLING_CALLS_EMPTY,
-        ));
-    div().size_full().child(panel).children(confirmation).into_any_element()
+        ))
+        .into_any_element()
+}
+
+pub fn agent_tooling_confirmation(
+    model: &AgentChannelsModel,
+    on_action: &Handler,
+) -> Option<AnyElement> {
+    let (text, consequence) = model.confirmation()?;
+    Some(scrim_modal(consequence_confirmation(
+        AGENT_TOOLING_CONFIRMATION,
+        &text,
+        &consequence,
+        Box::new(action_click(on_action, ChannelAction::ConfirmPending)),
+        Box::new(action_click(on_action, ChannelAction::DismissPending)),
+    )))
 }

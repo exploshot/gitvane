@@ -9,9 +9,10 @@ use shared_types::agent_history::AgentArtifact;
 use std::rc::Rc;
 
 use crate::atoms::{
-    ActionHandler, ScrollRegion, TooltipExt, action_click, caps_title, info_hint, meta_text,
-    muted_text, press, pressable, secondary_button, section_title,
+    ActionHandler, IconName, ScrollRegion, TooltipExt, action_click, caps_title, info_hint,
+    meta_text, muted_text, press, pressable, secondary_button, section_title,
 };
+use crate::clipboard::copy_to_clipboard;
 use crate::copy;
 use crate::element_ids::{
     AGENT_LOG_FILES_ID, AGENT_RUN_ARTIFACT_LOAD_MORE_ID, AGENT_RUN_CONSOLE_ID,
@@ -27,7 +28,9 @@ use crate::model::{
     AgentRunAction, AgentRunsModel, AgentWindow, CheckLog, ConsoleTab, KIND_HEADERS, OwnedWorktree,
     StatsRow, Worktrees, artifact_name, run_started_label, run_title, usage_view,
 };
-use crate::molecules::{inspector_field_row, inspector_mono_field_row, selectable_tab};
+use crate::molecules::{
+    copy_button, inspector_field_row, inspector_mono_field_row, labelled_row, selectable_tab,
+};
 use crate::organisms::{
     FoldHandler, ModalSections, ModalShell, log_find, log_line_count, log_toggle, log_view,
     modal_bar, modal_empty, modal_footer, modal_shell, modal_title_bar,
@@ -49,12 +52,13 @@ fn window_title(window: AgentWindow) -> &'static str {
 
 fn window_size(window: AgentWindow) -> (f32, f32) {
     match window {
-        AgentWindow::Details | AgentWindow::Log | AgentWindow::Usage => {
+        AgentWindow::Log | AgentWindow::Usage => {
             (theme::AGENT_WIDE_WINDOW_WIDTH_PX, theme::AGENT_WIDE_WINDOW_HEIGHT_PX)
         }
-        AgentWindow::Refused | AgentWindow::Messages | AgentWindow::Setup => {
-            (theme::AGENT_WINDOW_WIDTH_PX, theme::AGENT_WINDOW_HEIGHT_PX)
-        }
+        AgentWindow::Details
+        | AgentWindow::Refused
+        | AgentWindow::Messages
+        | AgentWindow::Setup => (theme::AGENT_WINDOW_WIDTH_PX, theme::AGENT_WINDOW_HEIGHT_PX),
     }
 }
 
@@ -108,14 +112,37 @@ fn history_more(model: &AgentRunsModel, on_action: &Handler) -> Option<Div> {
     })
 }
 
+fn copy_value(selector: &'static str, value: String, line: &'static str) -> Stateful<Div> {
+    copy_button(
+        selector.into(),
+        copy::AGENT_PAGE_COPY.to_owned(),
+        IconName::Copy,
+        move |_, _, cx| copy_to_clipboard(value.clone(), line, cx),
+    )
+}
+
 fn detail_fact(
     model: &AgentRunsModel,
     (label, value): (&'static str, String),
     on_action: &Handler,
 ) -> Div {
     match label {
-        copy::AGENT_RUN_FACT_ID => inspector_mono_field_row(label, value),
+        copy::AGENT_RUN_FACT_ID => {
+            let copied = copy_value(AGENT_RUN_COPY_ID, value.clone(), copy::COPIED_RUN_ID);
+            inspector_mono_field_row(label, value).child(copied)
+        }
+        copy::AGENT_RUN_FACT_REPOSITORY => {
+            let path = model.selected_run().map(|run| model.repository_path(run));
+            let name = div().id(AGENT_RUN_REPOSITORY_ID).min_w_0().truncate().child(value);
+            let copied = path.clone().map(|path| {
+                copy_value(AGENT_RUN_COPY_REPOSITORY_ID, path, copy::COPIED_FOLDER_PATH)
+            });
+            labelled_row(label, name.when_some(path, |name, path| name.hint(path))).children(copied)
+        }
         copy::AGENT_RUN_FACT_WORKTREE => {
+            let copied = model
+                .worktree_path()
+                .map(|path| copy_value(AGENT_RUN_COPY_WORKTREE_ID, path, copy::COPIED_FOLDER_PATH));
             let open = model.openable_worktree().map(|_| {
                 secondary_button(
                     AGENT_RUN_OPEN_WORKTREE_ID,
@@ -131,7 +158,7 @@ fn detail_fact(
                     action_click(on_action, AgentRunAction::OpenTerminal),
                 )
             });
-            inspector_field_row(label, value, open).children(terminal)
+            inspector_field_row(label, value, copied).children(open).children(terminal)
         }
         copy::AGENT_RUN_FACT_EARLIER => {
             let open = model.earlier_run().map(|earlier| {
@@ -159,6 +186,7 @@ fn detail_fact(
 
 fn artifact_row(
     artifact: &AgentArtifact,
+    name: String,
     selected: bool,
     now_seconds: i64,
     on_action: &Handler,
@@ -176,13 +204,8 @@ fn artifact_row(
             .type_primary()
             .when(selected, |body| body.bg(palette.accent_bg.rgba()))
             .child(
-                head.child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .child(SharedString::from(artifact_name(&artifact.kind))),
-                )
-                .child(muted_text(meta)),
+                head.child(div().min_w_0().truncate().child(SharedString::from(name)))
+                    .child(muted_text(meta)),
             ),
         agent_run_artifact_id(&artifact.id),
         press(action_click(on_action, AgentRunAction::OpenArtifact(artifact.id.clone()))),
@@ -199,7 +222,12 @@ fn artifacts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> D
         .children(rows.is_empty().then(|| muted_text(copy::AGENT_RUNS_ARTIFACTS_EMPTY)))
         .children(rows.iter().map(|artifact| {
             let selected = open == Some(artifact.id.as_str());
-            artifact_row(artifact, selected, now_seconds, on_action)
+            let name = artifact_name(&artifact.kind);
+            let name = match model.artifact_attempt(artifact) {
+                Some(attempt) => copy::agent_runs_file_attempt(&name, attempt),
+                None => name,
+            };
+            artifact_row(artifact, name, selected, now_seconds, on_action)
         }))
         .children(more.then(|| {
             secondary_button(
@@ -210,10 +238,14 @@ fn artifacts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> D
         }))
 }
 
+fn group(title: &'static str) -> Div {
+    layout::column(layout::COMPACT).child(section_title(title))
+}
+
 pub fn agent_details_body(
     model: &AgentRunsModel,
     now_seconds: i64,
-    tooling: AnyElement,
+    (tooling, confirmation): (AnyElement, Option<AnyElement>),
     on_action: &Handler,
 ) -> AnyElement {
     let layer = model.user_layer_line().map(|(line, digest)| {
@@ -224,21 +256,17 @@ pub fn agent_details_body(
             copy::AGENT_RUN_USER_LAYER_ABOUT,
         ))
     });
-    let left = layout::column(px(theme::SPACE_16_PX))
-        .children(model.detail_facts().into_iter().map(|fact| detail_fact(model, fact, on_action)))
-        .children(layer)
+    let facts = model.detail_facts().into_iter();
+    let content = layout::column(px(theme::SPACE_16_PX))
         .child(
-            layout::column(layout::COMPACT)
-                .child(section_title(copy::AGENT_PAGE_FILES))
-                .child(artifacts(model, now_seconds, on_action)),
+            group(copy::AGENT_DETAILS_RUN)
+                .children(facts.map(|fact| detail_fact(model, fact, on_action)))
+                .children(layer)
+                .children(history_more(model, on_action)),
         )
-        .children(history_more(model, on_action));
-    h_flex()
-        .size_full()
-        .items_start()
-        .child(div().flex_1().min_w_0().h_full().child(scrolled(left)))
-        .child(div().flex_1().min_w_0().h_full().child(tooling))
-        .into_any_element()
+        .child(group(copy::AGENT_PAGE_FILES).child(artifacts(model, now_seconds, on_action)))
+        .child(group(copy::AGENT_DETAILS_PERMISSIONS).child(tooling));
+    div().size_full().child(scrolled(content)).children(confirmation).into_any_element()
 }
 
 pub struct RunLogView<'a> {

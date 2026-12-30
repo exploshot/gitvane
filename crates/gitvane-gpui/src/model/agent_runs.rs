@@ -938,9 +938,17 @@ impl AgentRunsModel {
     }
 
     pub fn repository_label(&self, run: &AgentRun) -> Option<String> {
-        if self.scope == AgentsScope::Repository {
-            return None;
+        (self.scope != AgentsScope::Repository).then(|| self.repository_name(run)).flatten()
+    }
+
+    pub fn repository_path(&self, run: &AgentRun) -> String {
+        match self.folder_of(run.run_id) {
+            Some(folder) => escape_control(&folder.display().to_string()),
+            None => escape_control(&run.repository_id),
         }
+    }
+
+    fn repository_name(&self, run: &AgentRun) -> Option<String> {
         let common = Path::new(&run.repository_id);
         let folder = match common.file_name() {
             Some(name) if name == GIT_DIRECTORY => common.parent()?,
@@ -1922,6 +1930,16 @@ impl AgentRunsModel {
         .collect()
     }
 
+    pub fn worktree_path(&self) -> Option<String> {
+        self.selected_run()?.worktree_path.as_deref().map(escape_control)
+    }
+
+    pub fn artifact_attempt(&self, artifact: &AgentArtifact) -> Option<u64> {
+        let sequence = artifact.step_sequence?;
+        let steps = &self.selected_detail()?.steps;
+        steps.iter().find(|step| step.sequence == sequence).map(|step| step.attempt.value())
+    }
+
     pub fn detail_facts(&self) -> Vec<(&'static str, String)> {
         let Some(run) = self.selected_run() else {
             return Vec::new();
@@ -1952,7 +1970,7 @@ impl AgentRunsModel {
             self.earlier_run().map(|earlier| copy::agent_runs_earlier_changes(&short_id(earlier)));
         [
             Some((copy::AGENT_RUN_FACT_ID, run.run_id.to_hex())),
-            Some((copy::AGENT_RUN_FACT_REPOSITORY, escape_control(&run.repository_id))),
+            self.repository_name(run).map(|name| (copy::AGENT_RUN_FACT_REPOSITORY, name)),
             worktree.map(|value| (copy::AGENT_RUN_FACT_WORKTREE, value)),
             flow.map(|value| (copy::AGENT_RUN_FACT_FLOW, value)),
             run.provider

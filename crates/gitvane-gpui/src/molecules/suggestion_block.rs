@@ -42,18 +42,18 @@ pub fn suggestion_block(
     } else {
         v_flex().children(removed).children(added)
     };
+    captioned_block(copy::REVIEW_SUGGESTION_LABEL, body)
+}
+
+pub fn captioned_block(caption: &'static str, body: impl IntoElement) -> Div {
+    let palette = theme::palette();
     v_flex()
         .border_1()
         .border_color(rgb(palette.border))
         .rounded(px(theme::RADIUS_MD_PX))
         .overflow_hidden()
         .child(
-            div()
-                .px_2()
-                .py_1()
-                .type_secondary()
-                .text_color(rgb(palette.text_muted))
-                .child(copy::REVIEW_SUGGESTION_LABEL),
+            div().px_2().py_1().type_secondary().text_color(rgb(palette.text_muted)).child(caption),
         )
         .child(body)
 }

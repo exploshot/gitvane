@@ -32,6 +32,7 @@ pub enum DropdownAlign {
 pub enum PanelWidth {
     Fixed(f32),
     AtLeast(f32),
+    Trigger,
 }
 
 impl From<f32> for PanelWidth {
@@ -137,6 +138,7 @@ pub fn dropdown_host(
             (Anchor::BottomLeft, div().left_0().top_0(), -theme::SPACE_4_PX)
         }
     };
+    let sized = Rc::clone(&focus);
     let area = Rc::new(Cell::new(Bounds::<Pixels>::default()));
     let tracked = Rc::clone(&area);
     let stops = Rc::new(RefCell::new(None::<Stops>));
@@ -152,7 +154,7 @@ pub fn dropdown_host(
             )
             .child(PanelStops { key: panel_key, slot: panel_stops, panel })
             .into_any_element();
-        floating(panel, anchor, gap_px, width, SurfaceVariant::Menu)
+        AnchoredPanel { panel, anchor, gap_px, width, trigger: Rc::clone(&sized) }
     });
     let dismiss = Rc::new(on_dismiss);
     let dismiss_on_escape = Rc::clone(&dismiss);
@@ -212,6 +214,27 @@ struct TriggerState {
     handle: FocusHandle,
     opener: FocusHandle,
     picking: Option<FocusHandle>,
+    width: Option<Pixels>,
+}
+
+#[derive(IntoElement)]
+struct AnchoredPanel {
+    panel: AnyElement,
+    anchor: Anchor,
+    gap_px: f32,
+    width: PanelWidth,
+    trigger: Rc<RefCell<Option<Entity<TriggerState>>>>,
+}
+
+impl RenderOnce for AnchoredPanel {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let measured = self.trigger.borrow().as_ref().and_then(|state| state.read(cx).width);
+        let width = match (self.width, measured) {
+            (PanelWidth::Trigger, Some(width)) => PanelWidth::Fixed(f32::from(width)),
+            (width, _) => width,
+        };
+        floating(self.panel, self.anchor, self.gap_px, width, SurfaceVariant::Menu)
+    }
 }
 
 #[derive(IntoElement)]
@@ -226,7 +249,7 @@ impl RenderOnce for TriggerFocus {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.key, cx, |_, cx| {
             let handle = cx.focus_handle();
-            TriggerState { opener: handle.clone(), handle, picking: None }
+            TriggerState { opener: handle.clone(), handle, picking: None, width: None }
         });
         if !self.open {
             let picked = state.update(cx, |state, _| state.picking.take());
@@ -237,8 +260,20 @@ impl RenderOnce for TriggerFocus {
         }
         let handle = state.read(cx).handle.clone();
         let pressed = state.clone();
+        let measured = state.clone();
         *self.slot.borrow_mut() = Some(state);
         div()
+            .relative()
+            .child(
+                canvas(
+                    move |bounds, _, cx| {
+                        measured.update(cx, |state, _| state.width = Some(bounds.size.width))
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
             .track_focus(&handle)
             .on_mouse_up(MouseButton::Left, move |_, window, cx| {
                 if !handle.contains_focused(window, cx) {
@@ -343,6 +378,7 @@ fn floating(
     let surface = match width {
         PanelWidth::Fixed(width_px) => surface.w(px(width_px)),
         PanelWidth::AtLeast(width_px) => surface.min_w(px(width_px)),
+        PanelWidth::Trigger => surface.min_w(px(theme::MENU_WIDTH_PX)),
     };
     deferred(
         anchored()

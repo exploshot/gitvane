@@ -9,7 +9,7 @@ use gpui::{
 
 use super::explained_title::{explained_heading, noted_title};
 use super::menu_row::{menu_highlight, menu_row};
-use super::popover::{DropdownAlign, dropdown_host, open_on_arrows};
+use super::popover::{DropdownAlign, PanelWidth, dropdown_host, open_on_arrows};
 use crate::atoms::{
     ActionHandler, BadgeTone, IconName, IconSize, TextInput, action_click, badge, chevron_action,
     press, press_if, reveal_row, scrolled_rows, section_title, virtual_list,
@@ -284,14 +284,9 @@ pub fn select_control<A: Clone + 'static>(
     .debug_selector(move || trigger_selector);
     let opener = action_click(on_action, set_open(true));
     let trigger = trigger.when(enabled, |trigger| open_on_arrows(trigger, open, opener));
-    dropdown_host(
-        selector,
-        trigger,
-        panel,
-        theme::SETTINGS_CONTROL_WIDTH_PX,
-        align,
-        move |_, _, cx| dismiss(close.clone(), cx),
-    )
+    dropdown_host(selector, trigger, panel, PanelWidth::Trigger, align, move |_, _, cx| {
+        dismiss(close.clone(), cx)
+    })
 }
 
 pub fn explained_select_row<A: Clone + 'static>(

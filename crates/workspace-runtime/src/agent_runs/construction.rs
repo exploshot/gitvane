@@ -47,7 +47,7 @@ impl RunServices {
             return Ok(None);
         }
         let cli = self.cli_for_run(RunKind::Conflict, None)?;
-        match self.admit_launch(class, cli, None) {
+        match self.admit_launch(class, cli) {
             Ok(launch) => Ok(Some(launch.profile.program)),
             Err(
                 Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }

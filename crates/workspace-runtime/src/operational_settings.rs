@@ -18,15 +18,16 @@ pub fn cli_for_role(settings: &AppSettings, kind: RunKind) -> Result<AgentCli> {
     }
 }
 
-pub fn model_for_cli(settings: &AppSettings, cli: AgentCli) -> Result<Option<ModelField>> {
-    Ok(match cli {
-        AgentCli::Codex => settings.agents.codex_model.clone(),
-        AgentCli::ClaudeCode => settings.agents.claude_code_model.clone(),
-        AgentCli::Antigravity => Some(match &settings.agents.antigravity_model {
-            Some(model) => model.clone(),
-            None => ModelField::new(agents::ANTIGRAVITY_ACCOUNT_MODEL.to_owned())?,
-        }),
-    })
+pub fn model_for_cli(settings: &AppSettings, cli: AgentCli) -> Result<ModelField> {
+    let chosen = match cli {
+        AgentCli::Codex => &settings.agents.codex_model,
+        AgentCli::ClaudeCode => &settings.agents.claude_code_model,
+        AgentCli::Antigravity => &settings.agents.antigravity_model,
+    };
+    match chosen {
+        Some(model) => Ok(model.clone()),
+        None => Ok(ModelField::new(agents::ACCOUNT_DEFAULT_MODEL.to_owned())?),
+    }
 }
 
 pub fn app_settings(store: &store::SqlStore) -> Result<AppSettings> {

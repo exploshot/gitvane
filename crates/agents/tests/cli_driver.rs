@@ -1,10 +1,10 @@
 use agents::conflict_delivery::ConflictBundleFile;
 use agents::{
-    ANTIGRAVITY_ACCOUNT_MODEL, AgentCliDriver, AgentCliStream, AgentLaunchRequest,
-    AgentResumeRequest, AgentRunFuture, AntigravityDriver, CLAUDE_CODE_CLI_VERSION,
-    CODEX_CLI_VERSION, ClaudeCodeDriver, CliFileTools, CliRecordRetention, CliRecordSequence,
-    CodexDriver, GuestCommandSpec, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES,
-    MAX_CLI_STREAM_RECORDS, account_refusal_from_cli_output, agent_messages,
+    ACCOUNT_DEFAULT_MODEL, AgentCliDriver, AgentCliStream, AgentLaunchRequest, AgentResumeRequest,
+    AgentRunFuture, AntigravityDriver, ApiKeyLane, CLAUDE_CODE_CLI_VERSION, CODEX_CLI_VERSION,
+    ClaudeCodeDriver, CliFileTools, CliRecordRetention, CliRecordSequence, CodexDriver,
+    GuestCommandSpec, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES, MAX_CLI_STREAM_RECORDS,
+    ModelLaneAdapter, account_refusal_from_cli_output, agent_messages,
     completed_session_from_cli_output, final_agent_reply, limit_signal_from_cli_output,
     reported_usage_from_cli_output, sign_in_ended_in_cli_output,
     terminal_limit_signal_from_cli_output, unknown_cli_event_cause,
@@ -12,9 +12,12 @@ use agents::{
 use sha2::{Digest, Sha256};
 use shared_errors::{
     AgentRunOutputInvalidCause, AgentStreamEnding, AgentStreamRecord, AgentStreamRejection,
-    AgentStreamTransition, AgentToolingRejection, CliEventDigest, Error, ModelKeyRefusal, Result,
+    AgentStreamTransition, AgentToolingRejection, CliEventDigest, Error, MicroVmRefusal,
+    ModelKeyRefusal, Result,
 };
-use shared_types::account_registry::AccountToolKind;
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind, KeyAccountUse,
+};
 use shared_types::agent_runtime::{AgentContextRef, AgentRunInput, BoundedText, IsolationClass};
 use shared_types::agent_tooling::{
     AgentStreamEvent, CliSessionId, LimitKind, ModelField, ResetTime,
@@ -189,8 +192,8 @@ async fn antigravity_records_map_to_events_and_usage_and_resume_keeps_the_conver
 
 #[test]
 fn antigravity_without_a_chosen_model_leaves_the_model_to_the_account() -> Result<()> {
-    let driver = AntigravityDriver::new(model(ANTIGRAVITY_ACCOUNT_MODEL)?);
-    let command = driver.guest_launch(&request(ANTIGRAVITY_ACCOUNT_MODEL)?)?;
+    let driver = AntigravityDriver::new(model(ACCOUNT_DEFAULT_MODEL)?);
+    let command = driver.guest_launch(&request(ACCOUNT_DEFAULT_MODEL)?)?;
     assert!(command.arguments.iter().any(|argument| argument == "--input-format"));
     assert!(!command.arguments.iter().any(|argument| argument == "--model"));
     Ok(())
@@ -1103,6 +1106,60 @@ fn antigravity_may_edit_and_write_files_in_a_writing_run_only() -> Result<()> {
             stream_cause(reading.parse_record(step.as_bytes())).0,
             AgentStreamRejection::BuiltInTool
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn without_a_chosen_model_the_program_picks_its_own() -> Result<()> {
+    let claude = ClaudeCodeDriver::new(model(ACCOUNT_DEFAULT_MODEL)?);
+    let codex = CodexDriver::new(model(ACCOUNT_DEFAULT_MODEL)?);
+    for driver in [&claude as &dyn AgentCliDriver, &codex] {
+        let command = driver.guest_launch(&request(ACCOUNT_DEFAULT_MODEL)?)?;
+        assert!(
+            !command
+                .arguments
+                .iter()
+                .any(|argument| argument == "--model" || argument == "--fallback-model")
+        );
+    }
+    let init = format!(
+        "{{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"{CLAUDE_MODEL}\",\"claude_code_version\":\"{CLAUDE_CODE_CLI_VERSION}\",\"session_id\":\"0f0e0d0c-0000-4000-8000-000000000001\"}}"
+    );
+    assert!(matches!(
+        claude.parse_event(init.as_bytes())?,
+        AgentStreamEvent::Started { model_id, .. } if model_id.as_str() == CLAUDE_MODEL
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_key_account_still_needs_a_chosen_model() -> Result<()> {
+    for tool in [AccountToolKind::ClaudeCode, AccountToolKind::Codex] {
+        let profile = AccountProfile {
+            id: AccountId::try_from("00000000-0000-0000-0000-000000000001".to_owned())
+                .expect("account id"),
+            tool,
+            label: "key".to_owned(),
+            credential: AccountCredentialReference::ApiKey {
+                handle: "model-api-key:00000000-0000-0000-0000-000000000001".to_owned(),
+            },
+            enabled: true,
+            concurrency_cap: 1,
+            key_account_use: KeyAccountUse::Unasked,
+            run_limit: None,
+            created_at_unix_seconds: 1,
+            updated_at_unix_seconds: 1,
+        };
+        assert!(matches!(
+            ApiKeyLane::new(true).prepare(
+                &profile,
+                &model(ACCOUNT_DEFAULT_MODEL)?,
+                &request(ACCOUNT_DEFAULT_MODEL)?,
+                std::path::Path::new("/"),
+            ),
+            Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingModel, .. })
+        ));
     }
     Ok(())
 }

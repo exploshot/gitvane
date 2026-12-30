@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gitvane_core::agent_run_setup::ANTIGRAVITY_ACCOUNT_MODEL;
+use gitvane_core::agent_run_setup::ACCOUNT_DEFAULT_MODEL;
 use gitvane_gpui::agent_run_backend::AgentRunBackend;
 use gitvane_gpui::copy::MODEL_ANTIGRAVITY_DOWNLOAD_REQUIRED;
 use gitvane_gpui::model::{
@@ -209,7 +209,7 @@ fn the_run_header_names_the_program_once_and_no_unchosen_model() {
         generation: 1,
         lane: None,
         vendor: None,
-        model: Some(ANTIGRAVITY_ACCOUNT_MODEL.to_owned()),
+        model: Some(ACCOUNT_DEFAULT_MODEL.to_owned()),
         version: None,
         taken_at_ms: None,
         released_at_ms: None,

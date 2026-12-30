@@ -11,7 +11,8 @@ use agents::microvm::session::{
     SqlSessionRecords, SystemSessionClock,
 };
 use agents::{RepositoryLeaseFence, RepositoryLeasePermit, RunTransition};
-use shared_errors::{MicroVmRefusal, MicroVmSessionId, Result};
+use shared_errors::{MicroVmSessionId, Result};
+use shared_types::AgentCli;
 use shared_types::account_registry::AccountId;
 use shared_types::agent_bus::{BusPrincipalId, MailboxMode};
 use shared_types::agent_runtime::{RunFailure, RunState, WorktreeDisposition, WorktreeId};
@@ -509,19 +510,25 @@ async fn lost_handle_with_dead_runner_settles_after_fence() {
 }
 
 #[tokio::test]
-async fn a_refusing_microvm_runner_never_falls_back_to_the_host() {
+async fn a_run_without_a_chosen_model_starts_for_claude_code_and_codex() {
     let fixture = live_fixture().await;
     let services = with_guest_runner(&fixture);
     let path = fixture.path.to_str().expect("UTF-8 repository");
-    assert!(matches!(
-        services.effective_isolation_for(RunKind::LocalTask, None, path),
-        Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingModel, .. })
-    ));
+    for cli in [AgentCli::ClaudeCode, AgentCli::Codex] {
+        let instructions = BoundedText::new("task".to_owned()).expect("instructions");
+        let input =
+            AgentRunInput::new(instructions, Vec::new()).expect("input").with_selected_cli(cli);
+        assert_eq!(
+            services
+                .effective_isolation_for(RunKind::LocalTask, Some(&input), path)
+                .expect("admitted without a model"),
+            IsolationClass::MicroVm
+        );
+    }
     let preflight = services
         .flow_isolation_preflight(&workspace_runtime::flows::built_in_definition(), path)
         .expect("isolation preflight");
-    assert_eq!(preflight.backend, None);
-    assert_eq!(preflight.refusal, Some(MicroVmRefusal::MissingModel));
+    assert_eq!(preflight.refusal, None);
 }
 
 #[tokio::test]

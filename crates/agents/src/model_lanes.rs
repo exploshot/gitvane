@@ -2,7 +2,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use shared_errors::{AgentToolingRejection, Error, InvalidRequestSite, ModelKeyRefusal, Result};
+use shared_errors::{
+    AgentToolingRejection, Error, InvalidRequestSite, MicroVmRefusal, MicroVmStage,
+    ModelKeyRefusal, Result,
+};
 use shared_types::account_registry::{
     ACCOUNT_ENDPOINT_SCHEME_PREFIX, AccountCredentialReference, AccountId, AccountProfile,
     AccountRegistry, AccountToolKind,
@@ -11,7 +14,7 @@ use shared_types::agent_tooling::{ModelField, ModelLane};
 
 use crate::cli_driver::{
     CLAUDE_CONFIG_DIR_KEY, CLAUDE_ENV_KEY, CODEX_ENV_KEY, CODEX_HOME_KEY, GUEST_EGRESS_ACCOUNT_KEY,
-    GUEST_KEY_PLACEHOLDER, RelayTarget, cli_driver_for,
+    GUEST_KEY_PLACEHOLDER, RelayTarget, chosen_model, cli_driver_for,
 };
 use crate::{
     AccountLeaseGuard, AccountPool, AgentLaunchRequest, GuestCommandSpec, PoolAdmission,
@@ -248,6 +251,12 @@ impl ModelLaneAdapter for ApiKeyLane {
                 let request = AgentLaunchRequest::new(input, vec![model.clone()], environment)?
                     .with_relay(request.relay().clone());
                 cli_driver_for(profile.tool, &model).guest_launch(&request)?
+            }
+            _ if chosen_model(model).is_none() => {
+                return Err(Error::MicroVmRefused {
+                    stage: MicroVmStage::Preflight,
+                    reason: MicroVmRefusal::MissingModel,
+                });
             }
             _ => cli_driver_for(profile.tool, model)
                 .guest_launch(&request.with_environment(environment)?)?,

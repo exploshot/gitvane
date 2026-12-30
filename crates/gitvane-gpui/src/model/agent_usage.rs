@@ -1,5 +1,5 @@
 use chrono::{DateTime, Days, Local, NaiveDate};
-use gitvane_core::agent_run_setup::ANTIGRAVITY_ACCOUNT_MODEL;
+use gitvane_core::agent_run_setup::ACCOUNT_DEFAULT_MODEL;
 use shared_errors::{AgentHistoryRejection, Error, Result};
 use shared_types::AgentRun;
 use shared_types::model_pool_history::{ModelPoolBinding, ModelPoolObservability};
@@ -130,7 +130,7 @@ pub fn usage_view(model: &AgentRunsModel) -> Option<UsageView> {
 
 fn binding_text(binding: &ModelPoolBinding, accounts: &[RunAccount]) -> String {
     let account = accounts.iter().find(|account| account.id == binding.account_id);
-    let model = binding.model.as_deref().filter(|model| *model != ANTIGRAVITY_ACCOUNT_MODEL);
+    let model = binding.model.as_deref().filter(|model| *model != ACCOUNT_DEFAULT_MODEL);
     let limited = binding.limit_signal.as_ref().map(|_| copy::AGENT_MODEL_POOL_LIMITED);
     let provider = account
         .map(|account| account.plain_name.as_str())

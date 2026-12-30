@@ -190,12 +190,9 @@ impl RunServices {
         &self,
         class: IsolationClass,
         cli: AgentCli,
-        input: Option<&AgentRunInput>,
     ) -> Result<agents::GuestRunLaunch> {
         self.select_runner(class)?;
-        let launch = self.resolve_run_launch(class, cli)?;
-        self.validate_run_model(class, cli, input)?;
-        Ok(launch)
+        self.resolve_run_launch(class, cli)
     }
 
     fn admit_isolation(
@@ -206,7 +203,7 @@ impl RunServices {
     ) -> Result<Selection> {
         let cli = self.cli_for_run(kind, input)?;
         let class = self.resolve_isolation_choice_for_path(path)?;
-        match (self.admit_launch(class, cli, input), class) {
+        match (self.admit_launch(class, cli), class) {
             (Ok(_), _) => Ok((Ok(class), None)),
             (Err(error @ Error::MicroVmRefused { reason, .. }), IsolationClass::MicroVm) => {
                 Ok((Err(error), Some(reason)))
@@ -262,8 +259,7 @@ impl RunServices {
 
     pub(super) fn model_for(&self, cli: AgentCli) -> Result<ModelField> {
         let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
-        crate::operational_settings::model_for_cli(&settings, cli)?
-            .ok_or_else(|| run_error(AgentRunError::ModelRequired))
+        crate::operational_settings::model_for_cli(&settings, cli)
     }
 
     pub(super) fn chosen_antigravity_account(&self, input: AgentRunInput) -> Result<AgentRunInput> {
@@ -307,31 +303,6 @@ impl RunServices {
         };
         let registry = self.store.load_configured_account_registry()?;
         Ok(registry.accounts().iter().find(|account| &account.id == pin).cloned())
-    }
-
-    pub(super) fn validate_run_model(
-        &self,
-        class: IsolationClass,
-        cli: AgentCli,
-        input: Option<&AgentRunInput>,
-    ) -> Result<()> {
-        if input.and_then(AgentRunInput::provider_model).is_some() {
-            return Ok(());
-        }
-        if class == IsolationClass::Host {
-            return self.model_for(cli).map(|_| ());
-        }
-        if !self.micro_vm_runner_attached() {
-            return Ok(());
-        }
-        let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
-        if crate::operational_settings::model_for_cli(&settings, cli)?.is_none() {
-            return Err(Error::MicroVmRefused {
-                stage: MicroVmStage::Preflight,
-                reason: MicroVmRefusal::MissingModel,
-            });
-        }
-        Ok(())
     }
 
     pub(super) fn resolve_run_launch(

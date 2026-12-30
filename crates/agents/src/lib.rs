@@ -78,7 +78,7 @@ mod advisory;
 mod cli_driver;
 pub mod conflict_delivery;
 pub use cli_driver::{
-    ANTIGRAVITY_ACCOUNT_MODEL, ANTIGRAVITY_CLI_VERSION, AgentCliDriver, AgentCliStream,
+    ACCOUNT_DEFAULT_MODEL, ANTIGRAVITY_CLI_VERSION, AgentCliDriver, AgentCliStream,
     AgentLaunchRequest, AgentResumeRequest, AntigravityDriver, CLAUDE_CODE_CLI_VERSION,
     CLAUDE_CONFIG_DIR_KEY, CODEX_CLI_VERSION, CODEX_HOME_KEY, ClaudeCodeDriver, CliFileTools,
     CliRecordRetention, CliRecordSequence, CodexDriver, GuestCommandSpec, GuestStdinMode,

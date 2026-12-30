@@ -62,7 +62,7 @@ const ANTIGRAVITY_WRITE_TOOLS: [&str; 6] = [
     "multi_replace_file_content",
     "sed_file",
 ];
-pub const ANTIGRAVITY_ACCOUNT_MODEL: &str = "account-default";
+pub const ACCOUNT_DEFAULT_MODEL: &str = "account-default";
 const ANTIGRAVITY_UNKNOWN_RECORD: &str = "antigravity.unknown";
 const ANTIGRAVITY_MCP_PREFIX: &str = "mcp";
 const ANTIGRAVITY_MCP_SEPARATORS: [char; 2] = ['_', '/'];
@@ -1172,7 +1172,8 @@ fn claude_record(
     let events = match kind {
         "system" => match field(&value, record, AgentStreamField::Subtype)? {
             "init" => {
-                if field(&value, record, AgentStreamField::Model)? != model_id.as_str() {
+                let reported = field(&value, record, AgentStreamField::Model)?;
+                if chosen_model(model_id).is_some_and(|chosen| chosen != reported) {
                     return Err(rejected(AgentToolingRejection::ModelUnavailable));
                 }
                 if field(&value, record, AgentStreamField::ClaudeCodeVersion)?
@@ -1181,7 +1182,7 @@ fn claude_record(
                     return Err(rejected(AgentToolingRejection::ProtocolRejected));
                 }
                 Ok(vec![started(
-                    model_id,
+                    &ModelField::new(reported.to_owned())?,
                     CLAUDE_CODE_CLI_VERSION,
                     field(&value, record, AgentStreamField::SessionId)?,
                 )?])
@@ -1476,6 +1477,10 @@ pub trait AgentCliDriver: Send + Sync {
     }
 }
 
+pub(crate) fn chosen_model(model_id: &ModelField) -> Option<&str> {
+    Some(model_id.as_str()).filter(|model| *model != ACCOUNT_DEFAULT_MODEL)
+}
+
 fn checked_model(model_id: &ModelField, request: &AgentLaunchRequest) -> Result<()> {
     if !request.supports_model(model_id) {
         return Err(rejected(AgentToolingRejection::ModelUnavailable));
@@ -1646,10 +1651,11 @@ impl AgentCliDriver for ClaudeCodeDriver {
             "--output-format".to_owned(),
             "stream-json".to_owned(),
             "--verbose".to_owned(),
-            "--model".to_owned(),
-            self.model_id.as_str().to_owned(),
-            "--fallback-model".to_owned(),
-            self.model_id.as_str().to_owned(),
+        ];
+        if let Some(model) = chosen_model(&self.model_id) {
+            arguments.extend(["--model", model, "--fallback-model", model].map(str::to_owned));
+        }
+        arguments.extend([
             "--mcp-config".to_owned(),
             mcp_servers(staged_bundle.as_ref(), &request.relay)?,
             "--strict-mcp-config".to_owned(),
@@ -1657,7 +1663,7 @@ impl AgentCliDriver for ClaudeCodeDriver {
             "user".to_owned(),
             CLAUDE_ALLOWED_TOOLS_FLAG.to_owned(),
             "mcp__gitvane__*".to_owned(),
-        ];
+        ]);
         if staged_bundle.is_some() {
             arguments.push(CLAUDE_BUNDLE_TOOL.to_owned());
         }
@@ -1741,9 +1747,10 @@ impl AgentCliDriver for CodexDriver {
             format!("mcp_servers.gitvane.tool_timeout_sec={}", AGENT_CLI_TOOL_TIMEOUT.as_secs()),
             "exec".to_owned(),
             "--json".to_owned(),
-            "--model".to_owned(),
-            self.model_id.as_str().to_owned(),
         ]);
+        if let Some(model) = chosen_model(&self.model_id) {
+            arguments.extend(["--model", model].map(str::to_owned));
+        }
         if !signed_in_inside {
             arguments.extend([CODEX_SANDBOX_FLAG.to_owned(), "workspace-write".to_owned()]);
         }
@@ -1814,8 +1821,7 @@ impl AntigravityDriver {
         if let Some(reference) = staged_bundle {
             environment.push((STAGED_CONFLICT_BUNDLE_PATH_ENV.to_owned(), reference.path));
         }
-        let chosen = (self.model_id.as_str() != ANTIGRAVITY_ACCOUNT_MODEL)
-            .then(|| ["--model", self.model_id.as_str()]);
+        let chosen = chosen_model(&self.model_id).map(|model| ["--model", model]);
         Ok(GuestCommandSpec {
             program: ANTIGRAVITY_PROGRAM,
             arguments: [

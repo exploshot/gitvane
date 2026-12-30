@@ -1,6 +1,6 @@
 use crate::agent_run_egress::ProviderSessionGateway;
 use crate::model_providers::model_provider_profile_root;
-pub use agents::ANTIGRAVITY_ACCOUNT_MODEL;
+pub use agents::ACCOUNT_DEFAULT_MODEL;
 use agents::microvm::session::MicroVmRunner;
 use agents::{ContainedWorkerBackend, LeaseService};
 use shared_errors::{

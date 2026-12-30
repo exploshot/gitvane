@@ -4,6 +4,8 @@ pub const INBOX_LIST_TOOL_NAME: &str = "inbox_list";
 pub const INBOX_READ_TOOL_NAME: &str = "inbox_read";
 pub const INBOX_ACK_TOOL_NAME: &str = "inbox_ack";
 pub const MESSAGE_SEND_TOOL_NAME: &str = "message_send";
+pub const MCP_SERVER_NAME: &str = "gitvane";
+pub const MCP_INBOX_MAX_PAGE: u32 = 16;
 pub const PHONE_PRINCIPAL_PREFIX: &str = "phone-";
 
 macro_rules! bus_id {
@@ -196,8 +198,14 @@ pub struct BusReviewBridge {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct McpInboxListRequest {
+    #[serde(default)]
     pub after_seq: i64,
+    #[serde(default = "default_inbox_limit")]
     pub limit: u32,
+}
+
+const fn default_inbox_limit() -> u32 {
+    MCP_INBOX_MAX_PAGE
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -252,6 +260,31 @@ impl BusMcpTool {
             Self::InboxRead => INBOX_READ_TOOL_NAME,
             Self::InboxAck => INBOX_ACK_TOOL_NAME,
             Self::MessageSend => MESSAGE_SEND_TOOL_NAME,
+        }
+    }
+
+    pub const fn required_arguments(self) -> &'static [&'static str] {
+        match self {
+            Self::InboxList => &[],
+            Self::InboxRead => &["delivery_id"],
+            Self::InboxAck => &["delivery_id", "claim_generation"],
+            Self::MessageSend => &["thread_id", "recipients", "kind", "body", "idempotency_key"],
+        }
+    }
+
+    pub const fn optional_arguments(self) -> &'static [&'static str] {
+        match self {
+            Self::InboxList => &["after_seq", "limit"],
+            Self::InboxRead | Self::InboxAck => &[],
+            Self::MessageSend => &["parent_message_id"],
+        }
+    }
+
+    pub fn argument_type(argument: &str) -> &'static str {
+        match argument {
+            "after_seq" | "limit" | "claim_generation" => "integer",
+            "recipients" => "array",
+            _ => "string",
         }
     }
 }

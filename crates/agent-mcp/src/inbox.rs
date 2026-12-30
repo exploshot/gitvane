@@ -13,7 +13,7 @@ use store::StoredBusRunPrincipal;
 use tokio::sync::watch;
 use workspace_runtime::agent_bus::BusService;
 
-pub const MCP_INBOX_MAX_PAGE: u32 = 16;
+pub use shared_types::agent_bus::MCP_INBOX_MAX_PAGE;
 pub const MCP_INBOX_MIN_PAGE: u32 = 1;
 pub const MCP_MESSAGE_MAX_BODY_BYTES: usize = 24_576;
 const INBOX_START_SEQUENCE: i64 = 0;

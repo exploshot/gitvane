@@ -43,7 +43,7 @@ use tokio::sync::{Mutex, mpsc, watch};
 use workspace_runtime::agent_tooling::{HOST_TOOL_SERVER, RunTooling, ToolingSource};
 use workspace_runtime::waiting_tool_calls::{CallAnswer, ToolCallPermit, WaitingToolCalls};
 
-pub const MCP_SERVER_NAME: &str = "gitvane";
+pub use shared_types::agent_bus::MCP_SERVER_NAME;
 pub const MCP_SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 const UNKNOWN_TOOL: &str = "unknown_tool";
 const INVALID_ARGUMENTS: &str = "invalid arguments";
@@ -295,19 +295,9 @@ fn named_bus_tool(name: &str) -> Option<BusMcpTool> {
 }
 
 fn bus_schema(tool: BusMcpTool) -> serde_json::Map<String, Value> {
-    let required: &[&str] = match tool {
-        BusMcpTool::InboxList => &["after_seq", "limit"],
-        BusMcpTool::InboxRead => &["delivery_id"],
-        BusMcpTool::InboxAck => &["delivery_id", "claim_generation"],
-        BusMcpTool::MessageSend => &["thread_id", "recipients", "kind", "body", "idempotency_key"],
-    };
     let mut properties = serde_json::Map::new();
-    for field in required {
-        let kind = match *field {
-            "after_seq" | "limit" | "claim_generation" => "integer",
-            "recipients" => "array",
-            _ => "string",
-        };
+    for field in tool.required_arguments().iter().chain(tool.optional_arguments()) {
+        let kind = BusMcpTool::argument_type(field);
         properties.insert((*field).to_owned(), json!({"type":kind}));
     }
     if tool == BusMcpTool::MessageSend {
@@ -316,7 +306,7 @@ fn bus_schema(tool: BusMcpTool) -> serde_json::Map<String, Value> {
     let mut schema = serde_json::Map::new();
     schema.insert("type".to_owned(), json!("object"));
     schema.insert("properties".to_owned(), Value::Object(properties));
-    schema.insert("required".to_owned(), json!(required));
+    schema.insert("required".to_owned(), json!(tool.required_arguments()));
     schema.insert("additionalProperties".to_owned(), json!(false));
     schema
 }
@@ -1247,8 +1237,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
             failed_decision = decision;
             let result = if decision == ToolDecision::Allowed || decision.approved_once() {
                 if let Some(extra) = extra {
-                    let arguments = serde_json::to_value(&request.arguments)
-                        .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+                    let arguments = call_arguments(&request);
                     let executed = match extra {
                         ExtraTool::Bus(bus_tool) => {
                             self.executor.execute_bus(&self.grant, bus_tool, arguments).await
@@ -1389,12 +1378,15 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
     }
 }
 
-fn tool_call_input(request: &CallToolRequestParams) -> serde_json::Result<ToolCallInput> {
-    let arguments = match &request.arguments {
+fn call_arguments(request: &CallToolRequestParams) -> Value {
+    match &request.arguments {
         Some(arguments) => json!(arguments),
         None => json!({}),
-    };
-    serde_json::from_value(json!({"name": request.name, "arguments": arguments}))
+    }
+}
+
+fn tool_call_input(request: &CallToolRequestParams) -> serde_json::Result<ToolCallInput> {
+    serde_json::from_value(json!({"name": request.name, "arguments": call_arguments(request)}))
 }
 
 fn valid_tool_name(name: &str) -> bool {

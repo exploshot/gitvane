@@ -143,7 +143,7 @@ SERIAL_BUDGET_TESTS = {
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
-    'agent-mcp': ('agent_mcp_integration', 61),
+    'agent-mcp': ('agent_mcp_integration', 62),
     'git-engine': ('git_engine_integration', 1748),
     'agents': ('agents_integration', 215),
     'gitvane-core': ('issue_tracker_origin', 11),
@@ -202,7 +202,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-core/team_document_replica_iroh': '3a7353ee80fac428ff30f96fda7ca22eacaad5e0fbcd249e444bffd873e163b0',
     'gitvane-core/remote_reopen': '637530fd8d15f8683fb2954d0a60749fb5247dd1a517056bf5e0cf059afb4bb1',
     'gitvane-core/remote_session_workers': 'ce30b9f43550d51e3f3e97445664e313299d1ea3b413deca91b2ef28aa334002',
-    'agent-mcp': '4c3ca165405899b739f9a0b81e540061ef9c665397ec32a552af88e5393ee088',
+    'agent-mcp': 'b3540861631ac3ef3d32382b29eae5460dbb628572c5bc10575c07773c4359d2',
     'git-engine': '57d73900b41432afcf2c76fa17ff90dc4ba92b5ba5cbc3d7faa956743bb67333',
     'agents': 'b0bf33f8bf6e25472b0f46ec4366964894fd776068fed757a80c3d43ced7dac4',
     'gitvane-core': 'ce79b5abf00e1fb7eff0a58efc7e8316c6fc9519e485aca9a17cac7fe215adab',

@@ -433,8 +433,9 @@ impl RunServices {
                 let model = command.input.provider_model().cloned().ok_or_else(|| {
                     run_error(AgentRunError::SessionUnavailable { run_id: run.run_id.to_hex() })
                 })?;
+                let tool = Self::subscription_tool(account_lease.as_ref())?;
                 let input = if self.store.agent_run_has_active_inbox_wake(run.run_id).await? {
-                    inbox_wake_input(model.clone())?
+                    inbox_wake_input(model.clone(), tool)?
                 } else {
                     command.input.clone()
                 };
@@ -449,7 +450,6 @@ impl RunServices {
                 if run.required_isolation == IsolationClass::Host {
                     self.place_host_session(run.run_id, account_lease.as_ref(), &session).await?;
                 }
-                let tool = Self::subscription_tool(account_lease.as_ref())?;
                 let driver = agents::cli_driver_for(tool, &model);
                 driver.resume_session(&session, &AgentResumeRequest::new(request)).await.map_err(
                     |error| match error {

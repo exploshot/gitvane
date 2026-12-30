@@ -1,8 +1,42 @@
 use super::*;
+use shared_types::agent_bus::{BusMcpTool, INBOX_LIST_TOOL_NAME, MCP_SERVER_NAME};
 
-pub(super) fn inbox_wake_input(model: ModelField) -> Result<AgentRunInput> {
-    Ok(AgentRunInput::new(BoundedText::new(INBOX_WAKE_PROMPT.to_owned())?, Vec::new())?
-        .with_provider_model(model))
+pub(super) fn inbox_wake_input(model: ModelField, tool: AccountToolKind) -> Result<AgentRunInput> {
+    let prompt = match tool {
+        AccountToolKind::Antigravity => antigravity_wake_prompt(),
+        AccountToolKind::ClaudeCode | AccountToolKind::Codex => INBOX_WAKE_PROMPT.to_owned(),
+    };
+    Ok(AgentRunInput::new(BoundedText::new(prompt)?, Vec::new())?.with_provider_model(model))
+}
+
+fn antigravity_wake_prompt() -> String {
+    let tools = BusMcpTool::ALL.map(described_tool).join("; ");
+    format!(
+        "Call the tool {INBOX_LIST_TOOL_NAME} of the MCP server {MCP_SERVER_NAME} to read pending \
+         inbox messages, then handle them according to your existing task instructions. The \
+         server's inbox tools and their arguments: {tools}. The tool description files cannot be \
+         read and are not needed."
+    )
+}
+
+fn described_tool(tool: BusMcpTool) -> String {
+    format!(
+        "{} (required: {}; optional: {})",
+        tool.name(),
+        described_arguments(tool.required_arguments()),
+        described_arguments(tool.optional_arguments())
+    )
+}
+
+fn described_arguments(arguments: &[&str]) -> String {
+    if arguments.is_empty() {
+        return "none".to_owned();
+    }
+    arguments
+        .iter()
+        .map(|argument| format!("{argument} {}", BusMcpTool::argument_type(argument)))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 #[derive(Debug)]

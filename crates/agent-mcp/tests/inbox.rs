@@ -118,6 +118,18 @@ async fn send(
 }
 
 #[tokio::test]
+async fn inbox_list_without_arguments_answers_an_empty_list() {
+    let fixture = fixture();
+    let page = fixture
+        .inbox
+        .execute(&grant(RUN_HEX), BusMcpTool::InboxList, json!({}))
+        .await
+        .expect("empty inbox");
+    assert_eq!(page["rows"].as_array().expect("rows").len(), 0);
+    assert_eq!(page["hasMore"], false);
+}
+
+#[tokio::test]
 async fn inbox_refuses_a_grant_for_another_run() {
     let fixture = fixture();
     assert!(!fixture.inbox.authorize(&grant(OTHER_RUN_HEX)).await.expect("authorize"));

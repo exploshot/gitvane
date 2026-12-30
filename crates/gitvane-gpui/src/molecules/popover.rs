@@ -263,17 +263,11 @@ impl RenderOnce for TriggerFocus {
         let measured = state.clone();
         *self.slot.borrow_mut() = Some(state);
         div()
-            .relative()
-            .child(
-                canvas(
-                    move |bounds, _, cx| {
-                        measured.update(cx, |state, _| state.width = Some(bounds.size.width))
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
-            )
+            .on_children_prepainted(move |children, _, cx| {
+                measured.update(cx, |state, _| {
+                    state.width = children.first().map(|trigger| trigger.size.width)
+                })
+            })
             .track_focus(&handle)
             .on_mouse_up(MouseButton::Left, move |_, window, cx| {
                 if !handle.contains_focused(window, cx) {

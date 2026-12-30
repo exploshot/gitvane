@@ -7,8 +7,8 @@ use gpui_base::v_flex;
 use std::rc::Rc;
 
 use crate::atoms::{
-    ActionHandler, ClickHandler, IconButtonKind, IconName, ScrollRegion, dialog_actions,
-    dialog_panel, icon_button, section_title, text_input,
+    ActionHandler, ClickHandler, IconButtonKind, IconName, ScrollRegion, action_press,
+    dialog_actions, dialog_panel, icon_button, section_title, text_input,
 };
 use crate::element_ids::{FORM_DIALOG_BODY_ID, SCRIM_MODAL_FOCUS_ID};
 use crate::molecules::{
@@ -80,6 +80,29 @@ pub fn modal_shell(
         modal_frame_sized(panel, shell.width_px).trap_focus(shell.focus).on_escape(on_escape),
         theme::MODAL_SHELL_PRIORITY,
     )
+}
+
+pub struct TitleClose<A> {
+    pub title: SharedString,
+    pub id: &'static str,
+    pub label: &'static str,
+    pub action: A,
+}
+
+pub fn closing_shell<A: Clone + 'static, B: IntoElement>(
+    shell: &ModalShell<'_>,
+    close: TitleClose<A>,
+    badges: impl IntoIterator<Item = B>,
+    [toolbar, body, footer]: [Div; 3],
+    on_action: &ActionHandler<A>,
+) -> AnyElement {
+    let TitleClose { title, id, label, action } = close;
+    let on_close = action_press(on_action, action.clone());
+    let header = modal_title_bar(title, badges, id, label, on_close);
+    let escape = Rc::clone(on_action);
+    modal_shell(shell, ModalSections { header, toolbar, body, footer }, move |_, _, cx| {
+        escape(action.clone(), cx)
+    })
 }
 
 pub fn page_modal(content: AnyElement, focus: &FocusHandle) -> AnyElement {

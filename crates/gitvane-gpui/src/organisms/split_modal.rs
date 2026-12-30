@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, ScrollHandle, Stateful, div, px, rgb};
+use gpui::{AnyElement, Div, FocusHandle, ScrollHandle, Stateful, div, px, rgb};
 use gpui_base::v_flex;
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, button, icon_button,
-    meta_text, muted_text, press, press_if, scrolled_rows, text_input, virtual_list,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, button, icon_button, meta_text,
+    muted_text, press_if, scrolled_rows, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -18,8 +18,9 @@ use crate::element_ids::{
 };
 use crate::model::{SplitAction, SplitBucket, SplitCard, SplitModel, SplitRow};
 use crate::molecules::content_layout as layout;
-use crate::organisms::{ModalSections, ModalShell, modal_bar, modal_empty, modal_footer};
-use crate::organisms::{modal_shell, modal_title_bar};
+use crate::organisms::{
+    ModalShell, TitleClose, closing_shell, modal_bar, modal_empty, modal_footer,
+};
 use crate::theme::{self, ThemeStyle};
 
 pub type SplitHandler = ActionHandler<SplitAction>;
@@ -33,27 +34,22 @@ pub struct SplitModal<'a> {
 }
 
 pub fn split_modal(props: &SplitModal<'_>, on_action: &SplitHandler) -> AnyElement {
-    let close = Rc::clone(on_action);
-    modal_shell(
+    closing_shell(
         &ModalShell {
             selector: SPLIT_MODAL_SELECTOR,
             width_px: theme::SPLIT_MODAL_WIDTH_PX,
             height_px: theme::SPLIT_MODAL_HEIGHT_PX,
             focus: props.focus,
         },
-        ModalSections {
-            header: modal_title_bar(
-                copy::SPLIT_OPEN,
-                None::<Div>,
-                SPLIT_CLOSE_ID,
-                copy::SPLIT_CLOSE,
-                press(action_click(on_action, SplitAction::Close)),
-            ),
-            toolbar: toolbar(props, on_action),
-            body: body(props, on_action),
-            footer: footer(props, on_action),
+        TitleClose {
+            title: copy::SPLIT_OPEN.into(),
+            id: SPLIT_CLOSE_ID,
+            label: copy::SPLIT_CLOSE,
+            action: SplitAction::Close,
         },
-        move |_: &KeyDownEvent, _, cx| close(SplitAction::Close, cx),
+        None::<Div>,
+        [toolbar(props, on_action), body(props, on_action), footer(props, on_action)],
+        on_action,
     )
 }
 

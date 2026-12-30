@@ -1,7 +1,5 @@
-use std::rc::Rc;
-
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, ScrollHandle, Stateful, div, px, rgb};
+use gpui::{AnyElement, Div, FocusHandle, ScrollHandle, Stateful, div, px, rgb};
 use gpui_base::v_flex;
 
 use crate::atoms::{
@@ -21,8 +19,8 @@ use crate::model::{
 use crate::molecules::content_layout as layout;
 use crate::molecules::{column_heading, fixed_column, grid_row};
 use crate::organisms::{
-    ModalSections, ModalShell, consequence_confirmation_without_shortcut, modal_empty,
-    modal_footer, modal_shell, modal_title_bar,
+    ModalShell, TitleClose, closing_shell, consequence_confirmation_without_shortcut, modal_empty,
+    modal_footer,
 };
 use crate::theme;
 
@@ -36,31 +34,22 @@ pub struct DiscardsModal<'a> {
 }
 
 pub fn discards_modal(props: &DiscardsModal<'_>, on_action: &DiscardsModalHandler) -> AnyElement {
-    let close = Rc::clone(on_action);
-    modal_shell(
+    closing_shell(
         &ModalShell {
             selector: DISCARDS_MODAL_SELECTOR,
             width_px: theme::DISCARDS_MODAL_WIDTH_PX,
             height_px: theme::DISCARDS_MODAL_HEIGHT_PX,
             focus: props.focus,
         },
-        ModalSections {
-            header: header(on_action),
-            toolbar: div(),
-            body: body(props, on_action),
-            footer: footer(props),
+        TitleClose {
+            title: copy::DISCARDS_MODAL_TITLE.into(),
+            id: DISCARDS_CLOSE_ID,
+            label: copy::DISCARDS_CLOSE,
+            action: DiscardsModalAction::Close,
         },
-        move |_: &KeyDownEvent, _, cx| close(DiscardsModalAction::Close, cx),
-    )
-}
-
-fn header(on_action: &DiscardsModalHandler) -> Div {
-    modal_title_bar(
-        copy::DISCARDS_MODAL_TITLE,
         None::<Div>,
-        DISCARDS_CLOSE_ID,
-        copy::DISCARDS_CLOSE,
-        press(action_click(on_action, DiscardsModalAction::Close)),
+        [div(), body(props, on_action), footer(props)],
+        on_action,
     )
 }
 

@@ -1,7 +1,5 @@
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, App, Div, FocusHandle, KeyDownEvent, SharedString, Stateful, Window, div, px,
-};
+use gpui::{AnyElement, Div, FocusHandle, SharedString, Stateful, div, px};
 use shared_types::flow::{FlowDefinition, FlowNode, FlowNodeType};
 use shared_types::release_flow::{FlowReleaseSettings, PromotionMode};
 use workspace_runtime::flows::{FLOW_AGENT_CHOICES, FlowAgent};
@@ -29,7 +27,7 @@ use crate::molecules::content_layout as layout;
 use crate::molecules::{
     SelectState, branch_select, flow_stepper_row, inspector_field_row, labeled_input, select_row,
 };
-use crate::organisms::{ModalSections, ModalShell, modal_bar, modal_shell, modal_title_bar};
+use crate::organisms::{ModalShell, TitleClose, closing_shell, modal_bar};
 use crate::theme;
 
 const AGENT_STEPS: [(&str, &[FlowNodeType]); 3] = [
@@ -92,26 +90,22 @@ fn shell(window: Sheet, focus: &FocusHandle, on_action: &ActionHandler<FlowActio
         height_px: window.size.1,
         focus,
     };
-    let sections = ModalSections {
-        header: modal_title_bar(
-            window.title,
-            window.info,
-            FLOW_WINDOW_CLOSE_ID,
-            copy::FLOW_STEP_CLOSE,
-            action_press(on_action, window.close.clone()),
-        ),
-        toolbar: div(),
-        body: div()
-            .flex_1()
-            .min_h_0()
-            .child(window.body.p(px(theme::SPACE_16_PX)).scroll_y_fit(FLOW_WINDOW_BODY_ID)),
-        footer: window.footer,
-    };
-    let escape = on_action.clone();
-    let close = window.close;
-    modal_shell(&shell, sections, move |_: &KeyDownEvent, _: &mut Window, cx: &mut App| {
-        escape(close.clone(), cx)
-    })
+    let body = div()
+        .flex_1()
+        .min_h_0()
+        .child(window.body.p(px(theme::SPACE_16_PX)).scroll_y_fit(FLOW_WINDOW_BODY_ID));
+    closing_shell(
+        &shell,
+        TitleClose {
+            title: window.title,
+            id: FLOW_WINDOW_CLOSE_ID,
+            label: copy::FLOW_STEP_CLOSE,
+            action: window.close,
+        },
+        window.info,
+        [div(), body, window.footer],
+        on_action,
+    )
 }
 
 fn footer(

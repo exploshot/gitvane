@@ -517,11 +517,11 @@ pub use local_review::{
     LocalReviewView, MergeChoice, PendingSend, ThreadCommentView, ThreadView,
 };
 pub use managed::{
-    CliGate, DeliveryState, EngineOutcome, GUEST_IMAGE_LICENCES_URL, ManagedAction, ManagedCommand,
-    ManagedDetail, ManagedPage, ManagedRow, ManagedState, ModelBusy, ModelLogin, about_rows,
-    agent_status_loading_rows, agent_status_rows, cli_gate, delivery_rows, git_account_rows,
-    guest_layer_rows, has_trackers, layer_rows, model_provider_rows, note_token_expiry,
-    snapshot_usage_rows, token_expiry_warning, tracker_rows,
+    CardMark, CliGate, DeliveryState, EngineOutcome, GUEST_IMAGE_LICENCES_URL, ManagedAction,
+    ManagedCommand, ManagedDetail, ManagedPage, ManagedRow, ManagedState, ModelBusy, ModelLogin,
+    about_rows, agent_status_loading_rows, agent_status_rows, cli_gate, delivery_rows,
+    git_account_rows, guest_layer_rows, has_trackers, layer_rows, model_provider_rows,
+    note_token_expiry, snapshot_usage_rows, token_expiry_warning, tracker_rows,
 };
 pub use management::{
     ConsequenceRequest, DEFAULT_STALE_AFTER_DAYS, DraftEdit, HealthTableRow, InspectorField,

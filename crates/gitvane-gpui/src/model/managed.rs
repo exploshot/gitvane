@@ -30,7 +30,7 @@ use shared_types::{
 use workspace_runtime::guest_layers::{self, GuestLayerStatus};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 
-use crate::atoms::BadgeTone;
+use crate::atoms::{BadgeTone, IconName};
 use crate::copy::{self, About};
 use crate::element_ids;
 use crate::model::times::message_label;
@@ -337,6 +337,13 @@ impl From<&Option<String>> for ManagedDetail {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardMark {
+    Account(IconName),
+    SignedIn,
+    SigningIn,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManagedRow {
     pub id: String,
@@ -344,7 +351,7 @@ pub struct ManagedRow {
     pub detail: ManagedDetail,
     pub actions: Vec<ManagedAction>,
     pub provider: Option<ProviderKind>,
-    pub menu: bool,
+    pub card: Option<CardMark>,
     pub tracker: bool,
     pub failure: Option<(&'static str, String)>,
     pub badge: Option<(&'static str, BadgeTone)>,
@@ -378,7 +385,7 @@ pub(super) fn row(
         detail: detail.into(),
         actions,
         provider: None,
-        menu: false,
+        card: None,
         tracker: false,
         failure: None,
         badge: None,
@@ -533,6 +540,7 @@ pub struct ModelLogin {
     pub account_id: String,
     pub tool: AccountToolKind,
     pub new_account: bool,
+    pub place: SignInPlace,
     pub terminal_fallback: bool,
     pub sign_in_url: Option<String>,
     pub sign_in_step: Option<SignInStep>,
@@ -616,9 +624,10 @@ fn missing_tool(
             );
         }
     };
+    let label = copy::model_install_action(copy::tool_name(tool));
     (
         copy::MODEL_CLI_MISSING.to_owned(),
-        vec![action(copy::MODEL_ACTION_COPY_INSTALL, ManagedCommand::CopyText(install.to_owned()))],
+        vec![action(label, ManagedCommand::CopyText(install.to_owned()))],
     )
 }
 
@@ -674,79 +683,47 @@ fn login_actions(snapshot: &ModelProviderSnapshot, login: &ModelLogin) -> Vec<Ma
 fn tile_row(snapshot: &ModelProviderSnapshot, logins: &[ModelLogin], tile: &Tile) -> ManagedRow {
     let name = copy::tool_name(tile.tool);
     let antigravity = tile.tool == AccountToolKind::Antigravity;
-    let available = cli_available(snapshot, tile.tool);
-    let found = match available {
-        Some(true) => {
-            if antigravity {
-                copy::MODEL_ANTIGRAVITY_READY
-            } else {
-                copy::MODEL_CLI_FOUND
-            }
-        }
+    let found = match cli_available(snapshot, tile.tool) {
+        Some(true) if antigravity => copy::MODEL_ANTIGRAVITY_READY,
+        Some(true) => copy::MODEL_CLI_FOUND,
         Some(false) => {
             let (state, actions) = missing_tool(snapshot, tile.tool);
-            return row(tile.id, name, state, main_first(actions), tile.about);
+            return row(tile.id, name, state, actions, tile.about);
         }
         None => copy::MODEL_CLI_CHECK_FAILED,
-    }
-    .to_owned();
-    let mut hint = None;
-    let (state, actions) = match logins.first() {
-        Some(login) if login.tool == tile.tool => {
-            hint = login_command(snapshot, login);
-            (login_state(login).to_owned(), login_actions(snapshot, login))
-        }
-        busy => {
-            let label = add_label(snapshot, logins, tile.tool);
-            let command = ManagedCommand::ConnectModel(tile.tool);
-            let connect = action(label, after_terms(snapshot, tile.tool, None, command));
-            let connect = match busy {
-                Some(_) => {
-                    ManagedAction { unavailable: Some(copy::MODEL_REASON_SIGN_IN_FIRST), ..connect }
-                }
-                None => connect,
-            };
-            (found, std::iter::once(connect).chain(antigravity.then(terms_action)).collect())
-        }
     };
-    ManagedRow { hint, ..row(tile.id, name, state, main_first(actions), tile.about) }
-}
-
-fn main_first(mut actions: Vec<ManagedAction>) -> Vec<ManagedAction> {
-    if let Some(main) = actions.first_mut() {
-        main.primary = true;
+    let joined = logins.iter().find(|login| login.new_account && login.tool == tile.tool);
+    if let Some(login) = joined {
+        let pending = row(tile.id, name, found, Vec::new(), tile.about);
+        return signing_in(pending, snapshot, login);
     }
-    actions
+    let command = ManagedCommand::ConnectModel(tile.tool);
+    let mut connect = action(name, after_terms(snapshot, tile.tool, None, command));
+    connect.unavailable = (!logins.is_empty()).then_some(copy::MODEL_REASON_SIGN_IN_FIRST);
+    let actions = std::iter::once(connect).chain(antigravity.then(terms_action)).collect();
+    row(tile.id, name, found, actions, tile.about)
 }
 
-fn add_label(
-    snapshot: &ModelProviderSnapshot,
-    logins: &[ModelLogin],
-    tool: AccountToolKind,
-) -> &'static str {
-    let connected = snapshot.accounts.iter().any(|account| {
-        account.tool == tool
-            && matches!(account.lane, ModelProviderLane::Subscription)
-            && !joining(logins, account)
-    });
-    if connected { copy::MODEL_ACTION_ADD_ANOTHER } else { copy::MODEL_ACTION_CONNECT }
+fn signing_in(row: ManagedRow, snapshot: &ModelProviderSnapshot, login: &ModelLogin) -> ManagedRow {
+    ManagedRow {
+        detail: login_state(login).into(),
+        actions: login_actions(snapshot, login),
+        hint: login_command(snapshot, login),
+        card: Some(CardMark::SigningIn),
+        ..row
+    }
 }
 
 fn joining(logins: &[ModelLogin], account: &ModelProviderAccount) -> bool {
     logins.iter().any(|login| login.new_account && login.account_id == account.id)
 }
 
-fn key_row(snapshot: &ModelProviderSnapshot) -> ManagedRow {
-    let label = if snapshot.accounts.iter().any(ModelProviderAccount::paid_by_key) {
-        copy::MODEL_ACTION_ADD_ANOTHER
-    } else {
-        copy::MODEL_ADD_OPEN
-    };
+fn key_row() -> ManagedRow {
     row(
         element_ids::MODEL_ADD_KEY_ID,
         copy::MODEL_ADD_TITLE,
         String::new(),
-        main_first(vec![action(label, ManagedCommand::BeginAddModelKey)]),
+        vec![action(copy::MODEL_ADD_TITLE, ManagedCommand::BeginAddModelKey)],
         &copy::ABOUT_ROW_MODEL_ADD_KEY,
     )
 }
@@ -768,11 +745,7 @@ fn capacity_row(snapshot: &ModelProviderSnapshot, listed: usize) -> ManagedRow {
 fn model_status(
     snapshot: &ModelProviderSnapshot,
     account: &ModelProviderAccount,
-    signing_in: bool,
 ) -> Result<String> {
-    if signing_in {
-        return Ok(copy::MODEL_SIGNING_IN.to_owned());
-    }
     if !account.enabled {
         return Ok(match account.running {
             0 => copy::EFFECT_DISABLED.to_owned(),
@@ -829,11 +802,7 @@ fn account_actions(
     snapshot: &ModelProviderSnapshot,
     account: &ModelProviderAccount,
     index: usize,
-    login: Option<&ModelLogin>,
 ) -> Vec<ManagedAction> {
-    if let Some(login) = login {
-        return login_actions(snapshot, login);
-    }
     let revision = snapshot.revision.clone();
     let id = account.id.clone();
     let subscription = matches!(account.lane, ModelProviderLane::Subscription);
@@ -957,55 +926,69 @@ fn account_actions(
     actions
 }
 
+fn account_icon(account: &ModelProviderAccount) -> IconName {
+    match (&account.lane, account.tool) {
+        (ModelProviderLane::Subscription, AccountToolKind::ClaudeCode) => IconName::Sparkles,
+        (ModelProviderLane::Subscription, AccountToolKind::Codex) => IconName::Terminal,
+        (ModelProviderLane::Subscription, AccountToolKind::Antigravity) => IconName::Zap,
+        _ => IconName::KeyRound,
+    }
+}
+
 fn account_row(
     snapshot: &ModelProviderSnapshot,
     account: &ModelProviderAccount,
     index: usize,
-    logins: &[ModelLogin],
+    login: Option<&ModelLogin>,
 ) -> Result<ManagedRow> {
-    let login = logins.iter().find(|login| login.account_id == account.id);
     let tool = copy::tool_name(account.tool);
-    let state = model_status(snapshot, account, login.is_some())?;
-    let mut fields: Vec<String> =
-        (tool != account.label).then(|| tool.to_owned()).into_iter().collect();
-    fields.push(lane_label(account).to_owned());
+    let other_name = (tool != account.label).then(|| tool.to_owned());
+    let subscription = matches!(account.lane, ModelProviderLane::Subscription);
+    let status = model_status(snapshot, account)?;
+    let mut facts = Vec::new();
+    if subscription {
+        let in_halves = [copy::MODEL_SIGNED_IN, copy::MODEL_SIGNED_OUT, copy::MODEL_READY];
+        facts.extend(Some(status).filter(|status| !in_halves.contains(&status.as_str())));
+        if let LoginEmail::Known(email) = &account.login_email {
+            facts.push(email.clone());
+        }
+        facts.extend(other_name.clone());
+    } else {
+        facts.extend([status, lane_label(account).to_owned()]);
+    }
     let mut failure = None;
     if account.login_email == LoginEmail::Unreadable {
         failure = Some((copy::MODEL_LOGIN_EMAIL_UNREADABLE, account.label.clone()));
     }
-    fields.push(copy::model_count(account.concurrency_cap, copy::MODEL_PARALLEL));
-    fields.extend(account.model.clone());
-    fields.extend(account.run_limit.map(copy::model_run_limit));
+    facts.push(copy::model_count(account.concurrency_cap, copy::MODEL_PARALLEL));
+    facts.extend(account.model.clone());
+    facts.extend(account.run_limit.map(copy::model_run_limit));
     if account.paid_by_key() {
-        fields.push(
+        facts.push(
             if account.automatic_use { copy::MODEL_AUTOMATIC } else { copy::MODEL_ONLY_CHOSEN }
                 .to_owned(),
         );
     }
-    fields.extend(account.key_check.map(|check| check.to_string()));
-    fields.extend(account.key_refusal.map(|refusal| refusal.to_string()));
-    if let (Some(login), Some(command)) = (login, &account.login_command)
-        && login.terminal_fallback
-    {
-        fields.push(copy::labelled(copy::MODEL_TERMINAL_COMMAND, command));
-    }
+    facts.extend(account.key_check.map(|check| check.to_string()));
+    facts.extend(account.key_refusal.map(|refusal| refusal.to_string()));
+    let facts = facts.join(copy::DOT_SEPARATOR);
+    let (detail, hint) =
+        if subscription { (String::new(), Some(facts)) } else { (facts, other_name) };
+    let actions = match login {
+        Some(_) => Vec::new(),
+        None => account_actions(snapshot, account, index),
+    };
     Ok(ManagedRow {
-        menu: login.is_none(),
+        card: Some(CardMark::Account(account_icon(account))),
         failure,
-        hint: Some(fields.join(copy::DOT_SEPARATOR)),
-        ..row(
-            &account.id,
-            &account.label,
-            state,
-            account_actions(snapshot, account, index, login),
-            &copy::ABOUT_ROW_MODEL_ACCOUNT,
-        )
+        hint,
+        ..row(&account.id, &account.label, detail, actions, &copy::ABOUT_ROW_MODEL_ACCOUNT)
     })
 }
 
-fn sign_in_button(signed_in: bool, command: ManagedCommand) -> ManagedAction {
+fn sign_in_button(signed_in: bool, again: &str, command: ManagedCommand) -> ManagedAction {
     if signed_in {
-        action(copy::MODEL_ACTION_SIGN_IN_AGAIN, command)
+        action(again, command)
     } else {
         ManagedAction { primary: true, ..action(copy::MODEL_ACTION_SIGN_IN, command) }
     }
@@ -1023,26 +1006,23 @@ fn computer_row(
         ModelProviderAvailability::Checking => copy::MODEL_CHECKING,
         _ => copy::MODEL_UNAVAILABLE,
     };
-    let mut detail = vec![label.to_owned()];
-    if let LoginEmail::Known(email) = &account.login_email {
-        detail.push(email.clone());
-    }
     let command = ManagedCommand::SignInModel {
         account: account.id.clone(),
         tool: account.tool,
         place: SignInPlace::ThisComputer,
     };
-    let mut button = sign_in_button(signed_in, command);
+    let mut button = sign_in_button(signed_in, copy::MODEL_ACTION_SIGN_IN_AGAIN_HERE, command);
     if cli_available(snapshot, account.tool) == Some(false) {
         button.unavailable = Some(copy::MODEL_REASON_CLI_MISSING);
     }
-    row(
+    let shown = row(
         format!("{}{}", account.id, element_ids::MODEL_THIS_COMPUTER_SUFFIX),
         copy::MODEL_THIS_COMPUTER,
-        detail.join(copy::DOT_SEPARATOR),
+        label,
         vec![button],
         &copy::ABOUT_ROW_MODEL_THIS_COMPUTER,
-    )
+    );
+    ManagedRow { card: signed_in.then_some(CardMark::SignedIn), ..shown }
 }
 
 fn machine_row(
@@ -1052,27 +1032,42 @@ fn machine_row(
 ) -> ManagedRow {
     let sign_in = ModelSignIn { account: account.id.clone(), tool: account.tool, another: false };
     let command = after_terms(snapshot, account.tool, Some(account.id.clone()), sign_in.command());
-    let mut button = sign_in_button(count > 0, command);
+    let again = copy::MODEL_ACTION_SIGN_IN_AGAIN_MACHINE;
+    let mut button = sign_in_button(count > 0, again, command);
     let personal = account.tool == AccountToolKind::Antigravity;
     if personal && cli_available(snapshot, account.tool) == Some(false) {
         button.unavailable = Some(copy::MODEL_REASON_CLI_MISSING);
     }
     let actions = if personal && !account.enabled { Vec::new() } else { vec![button] };
-    row(
+    let shown = row(
         format!("{}{}", account.id, element_ids::MODEL_VIRTUAL_MACHINE_SUFFIX),
         copy::MODEL_VIRTUAL_MACHINE,
         copy::model_vm_sign_ins(count),
         actions,
         &copy::ABOUT_ROW_MODEL_VIRTUAL_MACHINE,
-    )
+    );
+    ManagedRow { card: (count > 0).then_some(CardMark::SignedIn), ..shown }
 }
 
 fn sign_in_rows(
     snapshot: &ModelProviderSnapshot,
     account: &ModelProviderAccount,
+    login: Option<&ModelLogin>,
 ) -> impl Iterator<Item = ManagedRow> {
-    let computer = account.on_this_computer.map(|state| computer_row(snapshot, account, state));
-    let machine = account.vm_sign_ins.map(|count| machine_row(snapshot, account, count));
+    let here = login.filter(|login| login.place == SignInPlace::ThisComputer);
+    let there = login.filter(|login| login.place != SignInPlace::ThisComputer);
+    let followed = |shown: ManagedRow, login: Option<&ModelLogin>| match login {
+        Some(login) => signing_in(shown, snapshot, login),
+        None => shown,
+    };
+    let computer = account
+        .on_this_computer
+        .or(here.map(|_| ModelProviderAvailability::SignedOut))
+        .map(|state| followed(computer_row(snapshot, account, state), here));
+    let machine = account
+        .vm_sign_ins
+        .or(there.map(|_| 0))
+        .map(|count| followed(machine_row(snapshot, account, count), there));
     computer.into_iter().chain(machine)
 }
 
@@ -1087,14 +1082,15 @@ pub fn model_provider_rows(
             continue;
         }
         listed += 1;
-        accounts.push(account_row(snapshot, account, index, logins)?);
-        accounts.extend(sign_in_rows(snapshot, account));
+        let login = logins.iter().find(|login| login.account_id == account.id);
+        accounts.push(account_row(snapshot, account, index, login)?);
+        accounts.extend(sign_in_rows(snapshot, account, login));
     }
     let tiles = TILES.iter().map(|tile| tile_row(snapshot, logins, tile));
     Ok(std::iter::once(capacity_row(snapshot, listed))
         .chain(accounts)
         .chain(tiles)
-        .chain([key_row(snapshot)])
+        .chain([key_row()])
         .collect())
 }
 

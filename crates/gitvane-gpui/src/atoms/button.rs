@@ -1,18 +1,13 @@
 use gpui::prelude::*;
-use std::time::Duration;
-
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, ClickEvent, Div, ElementId, Role, SharedString,
-    Stateful, Transformation, Window, div, percentage, px, rgb,
+    AnyElement, App, ClickEvent, Div, ElementId, Role, SharedString, Stateful, Window, div, px, rgb,
 };
 
 use crate::atoms::{
     ClickHandler, IconName, IconSize, TooltipExt, control, control_chrome, icon_sized, press,
-    pressable,
+    pressable, spinner,
 };
 use crate::theme::{self, ThemeStyle};
-
-const SPINNER_ANIMATION: &str = "spinner";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonKind {
@@ -172,16 +167,10 @@ fn control_surface(
 }
 
 fn control_glyph(id: &ElementId, glyph: IconName) -> AnyElement {
-    let icon = icon_sized(glyph, IconSize::Tiny, theme::palette().text_secondary);
-    if glyph != IconName::LoaderCircle {
-        return icon.into_any_element();
+    let color = theme::palette().text_secondary;
+    if glyph == IconName::LoaderCircle {
+        spinner(id.clone(), IconSize::Tiny, color)
+    } else {
+        icon_sized(glyph, IconSize::Tiny, color).into_any_element()
     }
-    icon.with_animation(
-        (id.clone(), SPINNER_ANIMATION),
-        Animation::new(Duration::from_millis(theme::SPINNER_PERIOD_MS)).repeat(),
-        |spinner, progress| {
-            spinner.with_transformation(Transformation::rotate(percentage(progress)))
-        },
-    )
-    .into_any_element()
 }

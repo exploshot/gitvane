@@ -53,7 +53,7 @@ use crate::messages::{
 };
 use crate::model::{
     ConsequenceView, DeliveryState, EngineOutcome, GUEST_IMAGE_LICENCES_URL, LayerForm,
-    ManagedCommand, ManagedPage, ManagedRow, ManagedState, ManagementConfirmation, ModelBusy,
+    ManagedCommand, ManagedPage, ManagedRow, ManagedState, ManagementConfirmation,
     RepositorySettingsModel, RepositoryTarget, ReviewSettingsAction, ReviewSettingsForm,
     SettingsDestination, SettingsModel, SettingsPage, SettingsState, SyntaxKind, SyntaxLanguage,
     agent_status_loading_rows, agent_status_rows, appearance_draft, category_group, delivery_rows,
@@ -555,7 +555,7 @@ impl SettingsView {
             settings_group(
                 copy::NOTIFICATION_DELIVERY_GROUP,
                 None,
-                Self::managed_rows(&delivery_rows(state), &[], &ModelBusy::default(), None, cx),
+                Self::managed_rows(&delivery_rows(state), &[], cx),
             )
         })
     }
@@ -1857,14 +1857,12 @@ impl SettingsView {
     fn managed_rows(
         rows: &[ManagedRow],
         extra: &[ManagedRow],
-        busy: &ModelBusy,
-        open_menu: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let on_command = Self::command_handler(cx);
         rows.iter()
             .chain(extra)
-            .map(|row| managed_row(row, &on_command, busy, open_menu).into_any_element())
+            .map(|row| managed_row(row, &on_command).into_any_element())
             .collect()
     }
 
@@ -1900,9 +1898,7 @@ impl SettingsView {
             ManagedState::Loaded(rows) if page == ManagedPage::Companion => {
                 vec![self.companion_page_body(rows, cx).into_any_element()]
             }
-            ManagedState::Loaded(rows) => {
-                Self::managed_rows(rows, &self.outcome, &self.models.busy, self.models.menu(), cx)
-            }
+            ManagedState::Loaded(rows) => Self::managed_rows(rows, &self.outcome, cx),
         };
         let section = match page {
             ManagedPage::GitAccounts => Some(self.accounts_section(cx)),
@@ -1917,9 +1913,9 @@ impl SettingsView {
         };
         let body = match (page, copy::page_section_title(page, self.model.scope())) {
             (ManagedPage::UserLayers, _) => self.layers_section(entries, cx),
-            (ManagedPage::ModelProviders, Some(title)) => match state {
+            (ManagedPage::ModelProviders, _) => match state {
                 ManagedState::Loaded(rows) => self.model_provider_groups(rows, cx),
-                _ => settings_group(title, None, entries),
+                _ => div().children(entries),
             },
             (_, Some(title)) => settings_group(title, None, entries),
             (_, None) => div().children(entries),
@@ -1980,7 +1976,7 @@ impl SettingsView {
             settings_group(
                 copy::SETTINGS_GROUP_AGENT_STATUS,
                 reopen,
-                Self::managed_rows(&rows, &[], &ModelBusy::default(), None, cx),
+                Self::managed_rows(&rows, &[], cx),
             )
         })
     }
@@ -1993,13 +1989,7 @@ impl SettingsView {
             settings_group(
                 copy::SETTINGS_GROUP_OFFLINE_STORAGE,
                 None,
-                Self::managed_rows(
-                    &snapshot_usage_rows(usage),
-                    &[],
-                    &ModelBusy::default(),
-                    None,
-                    cx,
-                ),
+                Self::managed_rows(&snapshot_usage_rows(usage), &[], cx),
             )
         })
     }
@@ -2009,6 +1999,7 @@ impl SettingsView {
         page: &SettingsPage,
         body: impl IntoElement,
         actions: Option<AnyElement>,
+        head_action: Option<AnyElement>,
     ) -> AnyElement {
         let header = match (self.managed_page(), page.selected) {
             (Some(managed), _) => Some((page_group(managed), copy::page_label(managed))),
@@ -2023,6 +2014,7 @@ impl SettingsView {
                     .into(),
                 title,
                 about: self.managed_page().map(copy::page_about),
+                action: head_action,
             }),
             body,
             actions,
@@ -2038,7 +2030,8 @@ impl SettingsView {
         if let Some((managed, state)) = self.managed.as_ref() {
             let actions = (*managed == ManagedPage::AiHelp).then(|| self.ai_help_actions(cx));
             let body = self.managed_body(*managed, state, cx);
-            return self.section_page(page, body, actions.flatten());
+            let head_action = self.model_page_head(cx);
+            return self.section_page(page, body, actions.flatten(), head_action);
         }
         let scope = self.model.scope();
         let body = match (scope, self.model.target(), self.model.state()) {
@@ -2126,7 +2119,7 @@ impl SettingsView {
                 )
             }
         };
-        self.section_page(page, body, None)
+        self.section_page(page, body, None, None)
     }
 }
 

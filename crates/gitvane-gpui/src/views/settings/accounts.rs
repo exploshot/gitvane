@@ -193,9 +193,7 @@ impl SettingsView {
             Some(ManagedState::Loaded(rows)) => rows.iter().cloned().partition(|row| row.tracker),
             _ => (Vec::new(), Vec::new()),
         };
-        let rows = |rows: &[ManagedRow], cx: &mut Context<Self>| {
-            Self::managed_rows(rows, &[], &self.models.busy, self.models.menu(), cx)
-        };
+        let rows = |rows: &[ManagedRow], cx: &mut Context<Self>| Self::managed_rows(rows, &[], cx);
         let tracker_list = rows(&tracker_rows, cx);
         let connected = rows(&account_rows, cx);
         let trackers = tracker_connect(

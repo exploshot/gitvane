@@ -88,18 +88,17 @@ pub const JOB_DOWNLOADING_ANTIGRAVITY: &str = "Downloading Antigravity from Goog
 pub const JOB_SIGNING_OUT_ANTIGRAVITY: &str = "Signing out of Antigravity";
 pub const MODEL_CLAUDE_INSTALL: &str = "npm install -g @anthropic-ai/claude-code";
 pub const MODEL_CODEX_INSTALL: &str = "npm install -g @openai/codex";
-pub const MODEL_ACTION_CONNECT: &str = "Connect";
-pub const MODEL_ACTION_ADD_ANOTHER: &str = "Add another";
+pub const MODEL_ADD_ACCOUNT: &str = "Add account";
+pub const MODEL_NOT_AVAILABLE: &str = "Not available";
 pub const MODEL_REASON_SIGN_IN_FIRST: &str = "Finish the running sign-in first";
-pub const MODEL_ACCOUNTS_TITLE: &str = "Your accounts";
-pub const MODEL_ADD_SECTION: &str = "Add an account";
 pub const MODEL_NO_ACCOUNT: &str = "No account yet";
 pub const MODEL_ACTION_CANCEL: &str = "Cancel sign-in";
 pub const MODEL_ACTION_OPEN_SIGN_IN: &str = "Open sign-in page";
 pub const MODEL_ACTION_COPY_INSTALL: &str = "Copy install command";
 pub const MODEL_ACTION_COPY_LOGIN: &str = "Copy terminal sign-in command";
 pub const MODEL_ACTION_SIGN_IN: &str = "Sign in";
-pub const MODEL_ACTION_SIGN_IN_AGAIN: &str = "Sign in again";
+pub const MODEL_ACTION_SIGN_IN_AGAIN_HERE: &str = "Sign in again on this computer";
+pub const MODEL_ACTION_SIGN_IN_AGAIN_MACHINE: &str = "Sign in again for the virtual machine";
 pub const MODEL_ACTION_ADD_SIGN_IN: &str = "Add another sign-in";
 pub const MODEL_THIS_COMPUTER: &str = "This computer";
 pub const MODEL_VIRTUAL_MACHINE: &str = "Virtual machine";
@@ -119,6 +118,10 @@ pub fn model_vm_sign_ins(count: usize) -> String {
     }
 }
 
+pub fn model_install_action(tool: &str) -> String {
+    format!("{tool}: {MODEL_ACTION_COPY_INSTALL}")
+}
+
 pub fn sign_ins_in_use(label: &str) -> String {
     format!("All sign-ins of {label} are in use. A run is waiting.")
 }
@@ -133,7 +136,6 @@ pub const MODEL_ACTION_FEWER_RUNS: &str = "Fewer parallel runs";
 pub const MODEL_ACTION_MORE_RUNS: &str = "More parallel runs";
 pub const MODEL_WAITING: &str = "Waiting for browser";
 pub const MODEL_TERMINAL_WAITING: &str = "Waiting for terminal";
-pub const MODEL_SIGNING_IN: &str = "Signing in";
 pub const MODEL_CLI_CHECK_FAILED: &str = "Check failed";
 pub const MODEL_CLI_FOUND: &str = "Installed";
 pub const MODEL_CLI_MISSING: &str = "Not installed";
@@ -188,7 +190,6 @@ pub const MODEL_LOGIN_UNAVAILABLE: &str = "The CLI for this provider is not inst
 pub const MODEL_FORM_GROUP: &str = "settings-model-form";
 pub const MODEL_FORM_INCOMPLETE: &str = "The connection is incomplete";
 pub const MODEL_FORM_ENDPOINT_INVALID: &str = "The service address is not usable";
-pub const MODEL_ADD_OPEN: &str = "Add API key";
 pub const MODEL_ADD_TITLE: &str = "Use your own API key";
 pub const MODEL_RENAME_TITLE: &str = "Rename account";
 pub const MODEL_ADD_SUBMIT: &str = "Add connection";

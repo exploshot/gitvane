@@ -356,6 +356,7 @@ pub fn repository_settings_panel(
     );
     let header = SettingsPageHeader {
         about: None,
+        action: None,
         breadcrumb: copy::breadcrumb(
             copy::REPO_SETTINGS_TITLE,
             copy::REPO_SETTINGS_NAV_CAPTION,

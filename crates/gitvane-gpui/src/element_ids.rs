@@ -1523,6 +1523,7 @@ pub const MODEL_TILE_ANTIGRAVITY_ID: &str = "model-tile-antigravity";
 pub const MODEL_OFFER_IDS: [&str; 4] =
     [MODEL_TILE_CLAUDE_ID, MODEL_TILE_CODEX_ID, MODEL_TILE_ANTIGRAVITY_ID, MODEL_ADD_KEY_ID];
 pub const MODEL_CAPACITY_ID: &str = "model-capacity";
+pub const MODEL_ADD_ACCOUNT_ID: &str = "model-add-account";
 pub const MODEL_FORM_ID: &str = "model-provider-form";
 pub const SIGN_IN_DIALOG_ID: &str = "antigravity-sign-in";
 pub const SIGN_IN_CODE_ID: &str = "antigravity-sign-in-code";

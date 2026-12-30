@@ -68,6 +68,7 @@ mod local_review;
 mod management;
 mod message_list;
 mod modal_overlay;
+mod model_provider_cards;
 mod model_provider_form;
 mod multiplan;
 mod multiplan_edit;
@@ -239,6 +240,7 @@ pub use modal_overlay::{
     ModalSections, ModalShell, modal_bar, modal_empty, modal_find_bar, modal_footer, modal_frame,
     modal_frame_sized, modal_shell, modal_title_bar, page_modal, scrim_modal, trapped_modal,
 };
+pub use model_provider_cards::{ProviderCards, model_provider_cards, model_provider_head};
 pub use model_provider_form::{model_provider_dialog, model_provider_form};
 pub use multiplan::{MultiplanHandlers, multiplan as multiplan_view, revision_scrubber};
 pub use multiplan_panel::{MultiplanDetailHandlers, PanelHandlers, multiplan_detail};

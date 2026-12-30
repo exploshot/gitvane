@@ -7,7 +7,7 @@ use gitvane_core::model_providers::{
 };
 use gitvane_core::vm_sign_in::takes_pasted_code;
 use gpui::prelude::*;
-use gpui::{AnyElement, AsyncApp, ClipboardItem, Context, Div, SharedString, WeakEntity, Window};
+use gpui::{AnyElement, AsyncApp, ClipboardItem, Context, Div, WeakEntity, Window};
 use shared_errors::Error;
 use shared_types::AgentRunId;
 use shared_types::account_registry::AccountToolKind;
@@ -15,17 +15,17 @@ use shared_types::settings_schema::SettingScope;
 
 use super::{SettingsView, report_row_failures, report_to};
 use crate::atoms::ActionHandler;
-use crate::atoms::muted_text;
 use crate::copy;
-use crate::element_ids;
 use crate::jobs::JobOutcome;
 use crate::managed::ManagedBackend;
 use crate::messages::{MessageKind, MessageSeverity, deliver_from_task, guest_image_refused};
 use crate::model::{
     ManagedCommand, ManagedPage, ManagedRow, ManagedState, ModelBusy, ModelForm, ModelFormAction,
 };
-use crate::molecules::{described_group, managed_row, settings_group, settings_groups};
-use crate::organisms::{model_provider_dialog, model_provider_form};
+use crate::organisms::{
+    ProviderCards, model_provider_cards, model_provider_dialog, model_provider_form,
+    model_provider_head,
+};
 use crate::runtime::RuntimeFuture;
 use crate::theme;
 use crate::views::open_external;
@@ -98,29 +98,24 @@ impl SettingsView {
     }
 
     pub(super) fn model_provider_groups(&self, rows: &[ManagedRow], cx: &mut Context<Self>) -> Div {
-        let (summary, rows): (Vec<_>, Vec<_>) =
-            rows.iter().partition(|row| row.id == element_ids::MODEL_CAPACITY_ID);
-        let (offers, accounts): (Vec<_>, Vec<_>) =
-            rows.into_iter().partition(|row| element_ids::MODEL_OFFER_IDS.contains(&&*row.id));
-        let line = summary
-            .first()
-            .map(|row| muted_text(SharedString::from(row.title.clone())).into_any_element());
         let on_command = Self::command_handler(cx);
-        let render = |row: &ManagedRow| {
-            managed_row(row, &on_command, &self.models.busy, self.models.menu()).into_any_element()
+        model_provider_cards(&self.provider_cards(rows, &on_command))
+    }
+
+    pub(super) fn model_page_head(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Some((ManagedPage::ModelProviders, ManagedState::Loaded(rows))) = &self.managed else {
+            return None;
         };
-        let accounts: Vec<AnyElement> = accounts.into_iter().map(render).collect();
-        let offers: Vec<AnyElement> = offers.into_iter().map(render).collect();
-        settings_groups([
-            described_group(
-                copy::MODEL_ACCOUNTS_TITLE,
-                &copy::ABOUT_ROW_MODEL_CAPACITY,
-                line,
-                accounts,
-            )
-            .into_any_element(),
-            settings_group(copy::MODEL_ADD_SECTION, None, offers).into_any_element(),
-        ])
+        let on_command = Self::command_handler(cx);
+        Some(model_provider_head(&self.provider_cards(rows, &on_command)).into_any_element())
+    }
+
+    fn provider_cards<'a>(
+        &'a self,
+        rows: &'a [ManagedRow],
+        on_command: &'a ActionHandler<ManagedCommand>,
+    ) -> ProviderCards<'a> {
+        ProviderCards { rows, busy: &self.models.busy, menu: self.models.menu(), on_command }
     }
 
     pub(super) fn model_modal(

@@ -27,6 +27,7 @@ mod scroll_area;
 mod skeleton;
 mod slider;
 mod spark_bars;
+mod spinner;
 mod split_handle;
 mod status_code;
 mod status_dot;
@@ -102,6 +103,7 @@ pub use slider::{
     SliderRange, released_slider_state, slider_state, slider_value, sync_slider, value_slider,
 };
 pub use spark_bars::spark_bars;
+pub use spinner::spinner;
 pub use split_handle::{split_gutter, split_handle, split_pane_handle};
 pub use status_code::status_code;
 pub use status_dot::{color_swatch, ring_dot, status_dot, status_square};

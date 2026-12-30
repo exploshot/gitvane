@@ -709,6 +709,8 @@ pub const EXPLAIN_MODAL_WIDTH_PX: f32 = 560.0;
 pub const EXPLAIN_MODAL_HEIGHT_PX: f32 = 480.0;
 pub const ACCOUNT_PAGE_HEIGHT_PX: f32 = 400.0;
 pub const MODEL_KEY_FORM_HEIGHT_PX: f32 = 512.0;
+pub const MODEL_ICON_TILE_PX: f32 = 36.0;
+pub const MODEL_SIGN_IN_HALF_BASIS_PX: f32 = 320.0;
 pub const SPACE_FINGERPRINT_PX: f32 = 18.0;
 pub const SECRET_FIELD_CLIPBOARD_CLEAR_DELAY: std::time::Duration =
     std::time::Duration::from_secs(60);

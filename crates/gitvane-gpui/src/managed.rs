@@ -22,6 +22,7 @@ use gitvane_core::issue_trackers::{
 };
 use gitvane_core::model_providers::{
     self, LoginTarget, ModelProviderLoginPhase, ModelProviderLoginStatus, NewKeyAccount,
+    SignInPlace,
 };
 use gitvane_core::oauth::{SystemBrowser, sign_in_registry};
 use gitvane_core::provider_accounts::{self, SavedAccounts};
@@ -298,7 +299,7 @@ impl LoginBook {
 
     pub fn settle(
         &self,
-        started: Option<(AccountToolKind, bool)>,
+        started: Option<(AccountToolKind, bool, SignInPlace)>,
         status: &ModelProviderLoginStatus,
     ) -> Result<()> {
         let Some(id) = status.account_id.as_ref() else {
@@ -313,17 +314,17 @@ impl LoginBook {
                 logins[position].sign_in_step = status.sign_in_step;
                 logins[position].page_url.clone_from(&status.page_url);
             }
-            (None, Some((tool, new_account)), ModelProviderLoginPhase::Running) => {
-                logins.push(ModelLogin {
+            (None, Some((tool, new_account, place)), ModelProviderLoginPhase::Running) => logins
+                .push(ModelLogin {
                     account_id: id.clone(),
                     tool,
                     new_account,
+                    place,
                     terminal_fallback: status.terminal_fallback,
                     sign_in_url: status.sign_in_url.clone(),
                     sign_in_step: status.sign_in_step,
                     page_url: status.page_url.clone(),
-                })
-            }
+                }),
             (Some(position), _, _) => {
                 logins.remove(position);
             }
@@ -722,12 +723,12 @@ impl ManagedBackend {
         let logins = Arc::clone(&self.logins);
         run_on(&self.handle, async move {
             let helper = std::env::current_exe().map_err(|_| Error::ModelProviderLoginFailed)?;
-            let (tool, new_account) = (target.tool, target.existing.is_none());
+            let started = (target.tool, target.existing.is_none(), target.place);
             if accepts_terms {
                 antigravity::confirm_terms(&store)?;
             }
             let status = model_providers::begin_login(store, &root, target, &helper).await?;
-            logins.settle(Some((tool, new_account)), &status)?;
+            logins.settle(Some(started), &status)?;
             Ok(status)
         })
     }

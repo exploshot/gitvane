@@ -487,7 +487,7 @@ impl SettingsView {
                     None,
                     devices
                         .into_iter()
-                        .map(|row| managed_row(row, &on_command, busy, None).into_any_element())
+                        .map(|row| managed_row(row, &on_command).into_any_element())
                         .collect::<Vec<_>>(),
                 )
                 .into_any_element(),
@@ -498,7 +498,7 @@ impl SettingsView {
             settings_group(
                 copy::COMPANION_ENDPOINT_TITLE,
                 None,
-                vec![managed_row(row, &on_command, busy, None).into_any_element()],
+                vec![managed_row(row, &on_command).into_any_element()],
             )
             .into_any_element()
         }));
@@ -509,7 +509,7 @@ impl SettingsView {
                     None,
                     activity
                         .into_iter()
-                        .map(|row| managed_row(row, &on_command, busy, None).into_any_element())
+                        .map(|row| managed_row(row, &on_command).into_any_element())
                         .collect::<Vec<_>>(),
                 )
                 .into_any_element(),
@@ -562,16 +562,13 @@ impl SettingsView {
             }
             CompanionDialog::Details => {
                 let on_command = Self::command_handler(cx);
-                let busy = ModelBusy::default();
                 self.companion_commands().find_map(|command| match command {
                     ManagedCommand::ShowCompanionDetails(details) => Some(CompanionModalContent {
                         symbol: None,
                         title: copy::COMPANION_DETAILS_TITLE.into(),
                         body: details
                             .iter()
-                            .map(|row| {
-                                managed_row(row, &on_command, &busy, None).into_any_element()
-                            })
+                            .map(|row| managed_row(row, &on_command).into_any_element())
                             .collect(),
                         footer: None,
                         width_px: theme::COMPANION_MODAL_WIDTH_PX,

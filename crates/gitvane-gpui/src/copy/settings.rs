@@ -278,12 +278,12 @@ pub const fn page_section_title(page: ManagedPage, scope: SettingScope) -> Optio
     match (page, scope) {
         (ManagedPage::EngineRemotes, SettingScope::Global) => Some("Approved remote hosts"),
         (ManagedPage::EngineRemotes, SettingScope::Repository) => Some("Repository remotes"),
-        (ManagedPage::ModelProviders, _) => Some(super::MODEL_ACCOUNTS_TITLE),
         (ManagedPage::GuestImage, _) => Some("Image status"),
         (ManagedPage::About, _) => Some("This installation"),
         (
             ManagedPage::GitAccounts
             | ManagedPage::TeamSpace
+            | ManagedPage::ModelProviders
             | ManagedPage::AiHelp
             | ManagedPage::UserLayers
             | ManagedPage::RepositoryAccess

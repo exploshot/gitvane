@@ -3,7 +3,7 @@ use std::time::Instant;
 use gitvane_core::antigravity::AntigravityAvailability;
 use gitvane_core::model_providers::{
     ModelProviderAccount, ModelProviderAvailability, ModelProviderLane, ModelProviderLoginPhase,
-    ModelProviderLoginStatus, ModelProviderSnapshot,
+    ModelProviderLoginStatus, ModelProviderSnapshot, SignInPlace,
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
@@ -60,6 +60,7 @@ fn waiting() -> ModelLogin {
         account_id: ACCOUNT.to_owned(),
         tool: AccountToolKind::ClaudeCode,
         new_account: true,
+        place: SignInPlace::VirtualMachine { another: false },
         terminal_fallback: false,
         sign_in_url: None,
         sign_in_step: None,

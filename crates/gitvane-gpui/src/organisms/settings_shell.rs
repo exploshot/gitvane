@@ -13,6 +13,7 @@ pub struct SettingsPageHeader {
     pub breadcrumb: SharedString,
     pub title: &'static str,
     pub about: Option<&'static About>,
+    pub action: Option<AnyElement>,
 }
 
 pub fn settings_page(
@@ -21,7 +22,7 @@ pub fn settings_page(
     actions: Option<AnyElement>,
 ) -> AnyElement {
     let heading_block = header.map(|header| {
-        v_flex()
+        let titles = v_flex()
             .child(
                 div()
                     .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
@@ -33,7 +34,12 @@ pub fn settings_page(
                     explained_title(heading(header.title), SETTINGS_PAGE_ID, header.title, about)
                 }
                 None => div().child(heading(header.title)),
-            })
+            });
+        layout::row(layout::LOOSE)
+            .items_end()
+            .justify_between()
+            .child(titles)
+            .children(header.action)
     });
     v_flex()
         .flex_1()

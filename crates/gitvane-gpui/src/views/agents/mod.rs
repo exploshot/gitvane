@@ -137,6 +137,8 @@ pub struct AgentsView {
     repository_picker: bool,
     shown: bool,
     poll_in_flight: bool,
+    flow_runs_changed: bool,
+    flow_runs_in_flight: bool,
     changes_read: Option<AgentRunId>,
     changes_again: bool,
     output_in_flight: bool,
@@ -201,6 +203,8 @@ impl AgentsView {
             repository_picker: false,
             shown: false,
             poll_in_flight: false,
+            flow_runs_changed: false,
+            flow_runs_in_flight: false,
             changes_read: None,
             changes_again: false,
             output_in_flight: false,
@@ -431,6 +435,8 @@ impl AgentsView {
 
     fn store_checked(&mut self, changed: bool, cx: &mut Context<Self>) {
         self.store_changed |= changed;
+        self.flow_runs_changed |= changed;
+        self.follow_flow_runs(cx);
         if changed {
             self.reload_repository_choice(cx);
         }
@@ -1348,14 +1354,39 @@ impl AgentsView {
     }
 
     fn load_runs(&mut self, flow_id: String, cx: &mut Context<Self>) {
+        self.load_runs_as(flow_id, Some(copy::JOB_LOADING_RUNS), cx);
+    }
+
+    fn follow_flow_runs(&mut self, cx: &mut Context<Self>) {
+        if !self.shown || !self.flow_runs_changed || self.flow_runs_in_flight {
+            return;
+        }
+        if let Some(id) = self.model.selected_id().map(str::to_owned) {
+            self.flow_runs_changed = false;
+            self.flow_runs_in_flight = true;
+            self.load_runs_as(id, None, cx);
+        }
+    }
+
+    fn load_runs_as(
+        &mut self,
+        flow_id: String,
+        label: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) {
         let work = self.backend.executions(flow_id.clone());
-        self.runs_job(
-            RunsJob::flow(copy::JOB_LOADING_RUNS, copy::FLOW_RUNS_FAILED, copy::FLOW_RUNS_GROUP),
+        let job =
+            RunsJob::flow(copy::JOB_LOADING_RUNS, copy::FLOW_RUNS_FAILED, copy::FLOW_RUNS_GROUP);
+        self.runs_job_settling(
+            RunsJob { label, ..job },
+            JobTracking::finished(),
             work,
+            |view| view.flow_runs_in_flight = false,
             move |view, (executions, starters), cx| {
                 view.model.apply_starters(starters);
                 view.model.apply_executions(&flow_id, executions);
                 view.publish_attention(cx);
+                cx.notify();
             },
             cx,
         );

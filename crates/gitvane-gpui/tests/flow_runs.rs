@@ -229,3 +229,18 @@ fn a_review_answer_is_read_as_a_report_and_anything_else_stays_text() {
     ));
     assert_eq!(review_answers("looks fine"), [RunAnswer::Text("looks fine".to_owned())]);
 }
+
+#[test]
+fn an_older_reading_never_replaces_what_the_page_already_shows() {
+    let older = execution("run", FLOW_ID, FlowExecutionState::Running);
+    let mut newer = older.clone();
+    newer.state = FlowExecutionState::WaitingDelivery;
+    newer.revision += 1;
+    let mut model = selected_model(vec![newer]);
+
+    model.apply_executions(FLOW_ID, vec![older.clone()]);
+    model.apply_execution(older);
+
+    let shown = model.runs().selected().expect("selected");
+    assert_eq!(shown.state, FlowExecutionState::WaitingDelivery);
+}

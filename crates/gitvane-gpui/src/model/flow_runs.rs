@@ -436,7 +436,14 @@ impl FlowRunsModel {
         self.executions.iter().find(|execution| execution.id == id)
     }
 
-    pub fn set_executions(&mut self, executions: Vec<FlowExecution>) {
+    pub fn set_executions(&mut self, mut executions: Vec<FlowExecution>) {
+        for execution in &mut executions {
+            let newer =
+                self.execution(&execution.id).filter(|known| known.revision > execution.revision);
+            if let Some(known) = newer {
+                *execution = known.clone();
+            }
+        }
         let kept = self
             .selected
             .as_deref()
@@ -490,7 +497,9 @@ impl FlowRunsModel {
     }
 
     pub fn apply_execution(&mut self, execution: FlowExecution) {
-        if let Some(known) = self.executions.iter_mut().find(|known| known.id == execution.id) {
+        if let Some(known) = self.executions.iter_mut().find(|known| known.id == execution.id)
+            && known.revision <= execution.revision
+        {
             *known = execution;
         }
     }

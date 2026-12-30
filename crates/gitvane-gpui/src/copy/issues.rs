@@ -226,14 +226,12 @@ pub fn provider_card_checks(
     )
 }
 
-const ISSUE_SOURCE_CHOSEN_MARK: &str = "\u{2713}";
-
 pub fn issue_source_label(connection: &str, project: &str) -> String {
     format!("{connection}{}{project}", super::DETAIL_SEPARATOR)
 }
 
 pub fn issue_source_chosen(label: &str) -> String {
-    format!("{ISSUE_SOURCE_CHOSEN_MARK} {label}")
+    format!("\u{2713} {label}")
 }
 
 pub fn provider_card_link(id: &str, title: &str) -> String {

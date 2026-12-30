@@ -42,7 +42,6 @@ pub const REVIEW_THREADS_RESOLVED: &str = "Resolved";
 pub const REVIEW_THREADS_OUTDATED: &str = "Outdated";
 pub const REVIEW_THREADS_CONVERSATION: &str = "Pull request comments";
 pub const REVIEW_THREAD_GENERAL: &str = "General comment";
-pub const DIFF_OUTDATED_THREADS: &str = "Outdated comments";
 pub fn thread_state_title(state: ReviewThreadState) -> &'static str {
     match state {
         ReviewThreadState::Unresolved => REVIEW_THREADS_UNRESOLVED,
@@ -165,7 +164,7 @@ pub fn diff_thread_range(start: impl std::fmt::Display, end: impl std::fmt::Disp
 }
 
 pub fn diff_outdated_heading(count: usize) -> String {
-    format!("{DIFF_OUTDATED_THREADS} ({count})")
+    format!("Outdated comments ({count})")
 }
 
 pub fn review_thread_file_missing(path: &str) -> String {
@@ -194,12 +193,11 @@ pub const REVIEW_CHECK_LOG_HINTS: &str =
 pub const REVIEW_COLLAPSE_ALL: &str = "Collapse all";
 pub const REVIEW_EXPAND_ALL: &str = "Expand all";
 pub const REVIEW_CHECK_DURATION_UNAVAILABLE: &str = "Duration unavailable";
-const NO_CURRENT_ERROR: &str = "\u{2013}";
 pub fn review_check_log_errors(rank: Option<usize>, total: usize) -> String {
     match (rank, total) {
         (_, 0) => format!("{total} errors"),
         (Some(at), _) => format!("Error {} of {total}", at + 1),
-        (None, _) => format!("Error {NO_CURRENT_ERROR} of {total}"),
+        (None, _) => format!("Error \u{2013} of {total}"),
     }
 }
 pub fn review_check_log_entry_errors(count: usize) -> String {

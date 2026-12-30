@@ -16,7 +16,6 @@ use crate::messages::failure_detail;
 const PAIR_ROW_ID: &str = "companion-pair";
 const ENDPOINT_ROW_ID: &str = "companion-endpoint";
 const DEVICE_ROW_PREFIX: &str = "companion-device-";
-const ACTION_ROW_PREFIX: &str = "companion-action-";
 const SHOWN_ACTIONS: usize = 20;
 
 pub struct CompanionReadout {
@@ -229,7 +228,7 @@ pub fn companion_action_line(action: &CompanionActionRecord) -> String {
 
 fn action_row(action: &CompanionActionRecord) -> ManagedRow {
     row(
-        format!("{ACTION_ROW_PREFIX}{}-{}", action.device, action.sequence),
+        format!("companion-action-{}-{}", action.device, action.sequence),
         copy::companion_action_title(action.capability, action.approve),
         companion_action_line(action),
         Vec::new(),

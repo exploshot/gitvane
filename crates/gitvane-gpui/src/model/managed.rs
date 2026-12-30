@@ -42,7 +42,6 @@ pub const GUEST_IMAGE_LICENCES_URL: &str =
     "https://github.com/exploshot/gitvane/blob/main/docs/guest-image-licenses.md";
 
 const TOKEN_EXPIRY_WARNING_DAYS: i64 = 7;
-const TRACKER_ROW_PREFIX: &str = "tracker:";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManagedPage {
@@ -512,7 +511,7 @@ pub fn tracker_rows(trackers: &[TrackerConnection]) -> Vec<ManagedRow> {
             tracker: true,
             hint: Some(tracker_kind(tracker.source).to_owned()),
             ..row(
-                format!("{TRACKER_ROW_PREFIX}{}", tracker.connection_id),
+                format!("tracker:{}", tracker.connection_id),
                 &tracker.label,
                 tracker_detail(tracker, None),
                 vec![

@@ -94,8 +94,6 @@ pub const MAILBOX_MODES: [MailboxMode; 3] =
 pub const APPROVAL_SCOPES: [ToolApprovalScope; 3] =
     [ToolApprovalScope::PerRun, ToolApprovalScope::PerRepository, ToolApprovalScope::Global];
 
-const STEER_KEY_PREFIX: &str = "gui-steer";
-
 fn labelled(label: &str, value: &str) -> SharedString {
     format!("{label}{}{value}", copy::AGENT_CHANNELS_LABEL_SEPARATOR).into()
 }
@@ -210,8 +208,7 @@ impl AgentChannelsModel {
 
     pub fn set_draft(&mut self, draft: String) {
         if draft != self.draft {
-            self.draft_key =
-                format!("{STEER_KEY_PREFIX}-{}", chrono::Utc::now().timestamp_micros());
+            self.draft_key = format!("gui-steer-{}", chrono::Utc::now().timestamp_micros());
             self.draft = draft;
         }
     }

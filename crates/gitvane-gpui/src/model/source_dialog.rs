@@ -30,7 +30,6 @@ const EMPTY: &str = "";
 const USER_PARAMETER: &str = "?user=";
 const LABEL_PARAMETER: &str = "&label=";
 const LABEL_QUERY: &str = "?label=";
-const PERCENT_PREFIX: char = '%';
 const UNRESERVED: [char; 4] = ['-', '_', '.', '~'];
 const FIELD_COUNT: usize = 9;
 const HOME_VARIABLE: &str = "HOME";
@@ -195,7 +194,7 @@ fn encoded(text: &str) -> String {
         if byte.is_ascii_alphanumeric() || UNRESERVED.contains(&char::from(byte)) {
             out.push(char::from(byte));
         } else {
-            out.push_str(&format!("{PERCENT_PREFIX}{byte:02X}"));
+            out.push_str(&format!("%{byte:02X}"));
         }
         out
     })

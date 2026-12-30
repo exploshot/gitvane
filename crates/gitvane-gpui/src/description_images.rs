@@ -39,7 +39,6 @@ const MAX_CACHED_IMAGES: usize = MAX_DESCRIPTION_IMAGES * VISIBLE_DESCRIPTIONS;
 const CACHE_TTL: Duration = Duration::from_secs(300);
 const REPORTED_SCOPE_LIMIT: usize = 64;
 const REPORTED_DETAIL_LIMIT: usize = 16;
-const MESSAGE_GROUP: &str = "description-image:";
 
 #[derive(Default)]
 struct Reported {
@@ -144,7 +143,7 @@ impl DescriptionImages {
         let runtime = cx.global_mut::<ImageRuntime>();
         let Some(details) = runtime.reported.record(scope, error.to_string()) else { return };
         let messages = runtime.messages.clone();
-        let group = format!("{MESSAGE_GROUP}{scope:x}");
+        let group = format!("description-image:{scope:x}");
         let key = MessageKey {
             group: group.clone(),
             kind: MessageKind::ImageLoadFailed,

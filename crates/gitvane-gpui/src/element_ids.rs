@@ -112,8 +112,6 @@ pub const TOAST_ACTION_ID: &str = "toast-action";
 pub const TOAST_BESIDE_ACTION_ID: &str = "toast-beside-action";
 pub const MESSAGE_ACTION_ID: &str = "message-action";
 pub const MESSAGE_BESIDE_ACTION_ID: &str = "message-beside-action";
-const MESSAGE_ACTION_SELECTOR_PREFIX: &str = "message-action-";
-const TOAST_ACTION_SELECTOR_PREFIX: &str = "toast-action-";
 pub const SHOW_ALL_ACTION_ID: &str = "show-all-repositories";
 pub const SEARCH_FIELD_SELECTOR: &str = "recent-search";
 pub const SWITCHER_ROWS_ID: &str = "switcher-rows";
@@ -196,16 +194,8 @@ pub const RAIL_PULL_REQUESTS_ID: &str = "rail-pull-requests";
 pub const RAIL_REPOSITORY_ID: &str = "rail-repository";
 pub const RAIL_ACCOUNT_ID: &str = "rail-account";
 pub const ACCOUNT_MANAGE_ID: &str = "account-manage";
-const ACCOUNT_LINE_PREFIX: &str = "account-line-";
 pub const SEARCH_TRIGGER_ID: &str = "search-trigger";
 pub const TAB_MENU_ID: &str = "tab-menu";
-const TAB_MENU_SELECTED_PREFIX: &str = "tab-menu-selected-";
-const TAB_LOCAL_PREFIX: &str = "tab-local-";
-const TAB_AGENTS_PREFIX: &str = "tab-agents-";
-const TAB_REMOTE_HOST_PREFIX: &str = "tab-remote-host-";
-const TAB_REMOTE_HEALTH_PREFIX: &str = "tab-remote-health-";
-const TAB_UNAVAILABLE_PREFIX: &str = "tab-unavailable-";
-const TAB_RESTORING_PREFIX: &str = "tab-restoring-";
 pub const TAB_STRIP_SCROLL_ID: &str = "tab-strip-scroll";
 pub const TAB_UNAVAILABLE_BODY_ID: &str = "tab-unavailable-body";
 pub const WINDOW_MINIMIZE_ID: &str = "window-minimize";
@@ -231,34 +221,21 @@ pub const SOURCE_PARENT_ID: &str = "source-parent";
 pub const SOURCE_CONNECT_ID: &str = "source-connect";
 pub const SOURCE_NO_SESSION_SELECTOR: &str = "source-no-session";
 
-const REPOSITORY_CARD_PREFIX: &str = "repository-card-";
-const QUEUE_FILTER_PREFIX: &str = "queue-filter-";
-const QUEUE_ROW_PREFIX: &str = "queue-row-";
-const QUEUE_ACTION_PREFIX: &str = "queue-action-";
-const ACTIVITY_ACTION_PREFIX: &str = "activity-action-";
-const UNAVAILABLE_STATE_PREFIX: &str = "unavailable-state-";
 const REPOSITORY_OPEN_PREFIX: &str = "repository-open-";
 const REPOSITORY_RESUME_PREFIX: &str = "repository-resume-";
-const REPOSITORY_CURRENT_PREFIX: &str = "repository-current-";
 const REPOSITORY_REGRANT_PREFIX: &str = "repository-regrant-";
 const REPOSITORY_RELOCATE_PREFIX: &str = "repository-relocate-";
 const REPOSITORY_REOPEN_PREFIX: &str = "repository-reopen-";
 const REPOSITORY_REMOVE_PREFIX: &str = "repository-remove-";
-const FOOTER_BADGE_PREFIX: &str = "footer-badge-";
-const MESSAGE_ENTRY_PREFIX: &str = "message-entry-";
-const MESSAGE_DISMISS_PREFIX: &str = "message-dismiss-";
-const MESSAGE_COPY_PREFIX: &str = "message-copy-";
-const MESSAGE_TIME_PREFIX: &str = "message-time-";
-const MESSAGE_COUNT_PREFIX: &str = "message-count-";
 
-formatted_id!(queue_filter_selector(index: usize) -> String, "{QUEUE_FILTER_PREFIX}{index}");
-formatted_id!(queue_row_selector(index: usize) -> String, "{QUEUE_ROW_PREFIX}{index}");
-formatted_id!(queue_action_selector(index: usize) -> String, "{QUEUE_ACTION_PREFIX}{index}");
-formatted_id!(activity_action_selector(slug: &str, index: usize) -> String, "{ACTIVITY_ACTION_PREFIX}{slug}-{index}");
-formatted_id!(repository_card_selector => repository_card_id(path: &str), "{REPOSITORY_CARD_PREFIX}{path}");
+formatted_id!(queue_filter_selector(index: usize) -> String, "queue-filter-{index}");
+formatted_id!(queue_row_selector(index: usize) -> String, "queue-row-{index}");
+formatted_id!(queue_action_selector(index: usize) -> String, "queue-action-{index}");
+formatted_id!(activity_action_selector(slug: &str, index: usize) -> String, "activity-action-{slug}-{index}");
+formatted_id!(repository_card_selector => repository_card_id(path: &str), "repository-card-{path}");
 prefixed_id!(repository_pin_id, REPOSITORY_PIN_PREFIX = "repository-pin-", &str);
-formatted_id!(unavailable_state_selector(path: &str) -> String, "{UNAVAILABLE_STATE_PREFIX}{path}");
-formatted_id!(repository_current_selector(path: &str) -> String, "{REPOSITORY_CURRENT_PREFIX}{path}");
+formatted_id!(unavailable_state_selector(path: &str) -> String, "unavailable-state-{path}");
+formatted_id!(repository_current_selector(path: &str) -> String, "repository-current-{path}");
 
 pub fn repository_action_selector(path: &str, action: RecentAction) -> String {
     let prefix = match action {
@@ -272,14 +249,14 @@ pub fn repository_action_selector(path: &str, action: RecentAction) -> String {
     format!("{prefix}{path}")
 }
 
-formatted_id!(footer_badge_selector(severity: MessageSeverity) -> String, "{FOOTER_BADGE_PREFIX}{}", severity.slug());
-formatted_id!(message_entry_selector(id: u64) -> String, "{MESSAGE_ENTRY_PREFIX}{id}");
-formatted_id!(message_dismiss_selector(id: u64) -> String, "{MESSAGE_DISMISS_PREFIX}{id}");
-formatted_id!(message_copy_selector(id: u64) -> String, "{MESSAGE_COPY_PREFIX}{id}");
-formatted_id!(message_time_selector(id: u64) -> String, "{MESSAGE_TIME_PREFIX}{id}");
-formatted_id!(message_count_selector(id: u64) -> String, "{MESSAGE_COUNT_PREFIX}{id}");
-formatted_id!(message_action_selector(id: u64) -> String, "{MESSAGE_ACTION_SELECTOR_PREFIX}{id}");
-formatted_id!(toast_action_selector(id: u64) -> String, "{TOAST_ACTION_SELECTOR_PREFIX}{id}");
+formatted_id!(footer_badge_selector(severity: MessageSeverity) -> String, "footer-badge-{}", severity.slug());
+formatted_id!(message_entry_selector(id: u64) -> String, "message-entry-{id}");
+formatted_id!(message_dismiss_selector(id: u64) -> String, "message-dismiss-{id}");
+formatted_id!(message_copy_selector(id: u64) -> String, "message-copy-{id}");
+formatted_id!(message_time_selector(id: u64) -> String, "message-time-{id}");
+formatted_id!(message_count_selector(id: u64) -> String, "message-count-{id}");
+formatted_id!(message_action_selector(id: u64) -> String, "message-action-{id}");
+formatted_id!(toast_action_selector(id: u64) -> String, "toast-action-{id}");
 prefixed_id!(toast_card_id, TOAST_CARD_PREFIX = "toast-card-", u64);
 formatted_id!(toast_details_selector(id: u64) -> String, "{TOAST_DETAILS_PREFIX}{id}");
 prefixed_id!(toast_details_id, TOAST_DETAILS_PREFIX = "toast-details-", u64);
@@ -287,15 +264,15 @@ formatted_id!(toast_dismiss_selector(id: u64) -> String, "{TOAST_DISMISS_PREFIX}
 prefixed_id!(toast_dismiss_id, TOAST_DISMISS_PREFIX = "toast-dismiss-", u64);
 prefixed_id!(tab_repository_id, TAB_REPOSITORY_PREFIX = "tab-repository-", usize);
 prefixed_id!(tab_close_id, TAB_CLOSE_PREFIX = "tab-close-", usize);
-formatted_id!(tab_menu_selected_selector(index: usize) -> String, "{TAB_MENU_SELECTED_PREFIX}{index}");
+formatted_id!(tab_menu_selected_selector(index: usize) -> String, "tab-menu-selected-{index}");
 prefixed_id!(view_menu_item_id, VIEW_MENU_ITEM_PREFIX = "view-menu-item-", &str);
 prefixed_id!(tab_menu_repository_id, TAB_MENU_REPOSITORY_PREFIX = "tab-menu-repository-", usize);
-formatted_id!(tab_agents_selector(index: usize) -> String, "{TAB_AGENTS_PREFIX}{index}");
-formatted_id!(tab_local_selector(index: usize) -> String, "{TAB_LOCAL_PREFIX}{index}");
-formatted_id!(tab_remote_host_selector(index: usize) -> String, "{TAB_REMOTE_HOST_PREFIX}{index}");
-formatted_id!(tab_remote_health_selector(index: usize) -> String, "{TAB_REMOTE_HEALTH_PREFIX}{index}");
-formatted_id!(tab_unavailable_selector(index: usize) -> String, "{TAB_UNAVAILABLE_PREFIX}{index}");
-formatted_id!(tab_restoring_selector(index: usize) -> String, "{TAB_RESTORING_PREFIX}{index}");
+formatted_id!(tab_agents_selector(index: usize) -> String, "tab-agents-{index}");
+formatted_id!(tab_local_selector(index: usize) -> String, "tab-local-{index}");
+formatted_id!(tab_remote_host_selector(index: usize) -> String, "tab-remote-host-{index}");
+formatted_id!(tab_remote_health_selector(index: usize) -> String, "tab-remote-health-{index}");
+formatted_id!(tab_unavailable_selector(index: usize) -> String, "tab-unavailable-{index}");
+formatted_id!(tab_restoring_selector(index: usize) -> String, "tab-restoring-{index}");
 
 pub const PR_EMPTY_SELECTOR: &str = "pull-request-empty";
 pub const PR_BROWSER_LIST_ID: &str = "pr-browser-list";
@@ -334,9 +311,8 @@ prefixed_id!(
     PR_FILTER_CHIP_PREFIX = "pull-request-filter-chip-",
     usize
 );
-const CONSENT_DETAIL_PREFIX: &str = "consent-detail-";
 
-formatted_id!(consent_detail_selector(label: &str) -> String, "{CONSENT_DETAIL_PREFIX}{label}");
+formatted_id!(consent_detail_selector(label: &str) -> String, "consent-detail-{label}");
 
 pub const CONSENT_APPROVE_ID: &str = "consent-approve";
 pub const COMPANION_MODAL_SELECTOR: &str = "companion-modal";
@@ -452,14 +428,10 @@ pub const MULTIPLAN_NEW_PR_ID: &str = "multiplan-new-pr";
 
 formatted_id!(prefixed_id(prefix: &str, id: &str) -> SharedString, "{prefix}{id}");
 
-const PR_FILTER_PREFIX: &str = "pull-request-filter-";
 const PR_ROW_PREFIX: &str = "pull-request-row-";
-const PR_REVIEWER_INFIX: &str = "-reviewer-";
-const PR_ASSIGNEE_INFIX: &str = "-assignee-";
 const PR_REVIEWER_TEAM: &str = "team";
 const PR_REVIEWER_USER: &str = "user";
 const PR_CI_SUFFIX: &str = "-ci";
-const PR_AUTHOR_SUFFIX: &str = "-author";
 
 pub fn pull_request_filter_selector(filter: DashboardPullRequestFilter) -> String {
     let name = match filter {
@@ -467,7 +439,7 @@ pub fn pull_request_filter_selector(filter: DashboardPullRequestFilter) -> Strin
         DashboardPullRequestFilter::ReviewRequested => "review",
         DashboardPullRequestFilter::Authored => "authored",
     };
-    format!("{PR_FILTER_PREFIX}{name}")
+    format!("pull-request-filter-{name}")
 }
 
 prefixed_id!(pull_request_sort_option_id, PR_SORT_OPTION_PREFIX, usize);
@@ -485,10 +457,10 @@ prefixed_id!(
 
 pub fn pull_request_reviewer_id(key: &str, team: bool, login: &str) -> SharedString {
     let kind = if team { PR_REVIEWER_TEAM } else { PR_REVIEWER_USER };
-    SharedString::from(format!("{PR_ROW_PREFIX}{key}{PR_REVIEWER_INFIX}{kind}-{login}"))
+    SharedString::from(format!("{PR_ROW_PREFIX}{key}-reviewer-{kind}-{login}"))
 }
 
-formatted_id!(pull_request_assignee_id(key: &str, login: &str) -> SharedString, "{PR_ROW_PREFIX}{key}{PR_ASSIGNEE_INFIX}{login}");
+formatted_id!(pull_request_assignee_id(key: &str, login: &str) -> SharedString, "{PR_ROW_PREFIX}{key}-assignee-{login}");
 
 pub const PR_HOVERCARD_ID: &str = "pr-hovercard";
 pub const PR_HOVERCARD_OPEN_ID: &str = "pr-hovercard-open";
@@ -498,7 +470,7 @@ const PR_BADGE_PREFIX: &str = "pr-badge-";
 
 formatted_id!(pull_request_badge_id(key: &str) -> SharedString, "{PR_BADGE_PREFIX}{key}");
 formatted_id!(stack_badge_focus_id(row_id: &str, key: &str) -> SharedString, "{row_id}/{}", pull_request_badge_id(key));
-formatted_id!(pull_request_author_id(key: &str) -> SharedString, "{PR_ROW_PREFIX}{key}{PR_AUTHOR_SUFFIX}");
+formatted_id!(pull_request_author_id(key: &str) -> SharedString, "{PR_ROW_PREFIX}{key}-author");
 formatted_id!(pull_request_ci_badge_id(key: &str) -> SharedString, "{PR_BADGE_PREFIX}{key}{PR_CI_SUFFIX}");
 formatted_id!(pull_request_ci_id(key: &str) -> SharedString, "{PR_ROW_PREFIX}{key}{PR_CI_SUFFIX}");
 
@@ -516,12 +488,7 @@ pub const PALETTE_LIST_ID: &str = "command-palette-list";
 pub const PALETTE_BODY_ID: &str = "command-palette-body";
 pub const PALETTE_FILTER_ID: &str = "command-palette-filter";
 pub const PALETTE_EMPTY_SELECTOR: &str = "command-palette-empty";
-const PALETTE_ROW_PREFIX: &str = "command-palette-row-";
-const JOB_ROW_PREFIX: &str = "job-row-";
-const SHORTCUT_ROW_PREFIX: &str = "shortcut-row-";
 const JOB_ACTION_PREFIX: &str = "job-action-";
-const SHORTCUT_GROUP_PREFIX: &str = "shortcut-group-";
-const REVIEW_FIXED_ROW_PREFIX: &str = "review-fixed-";
 
 prefixed_id!(job_cancel_id, JOB_CANCEL_PREFIX = "job-cancel-", u64);
 formatted_id!(job_cancel_selector(id: u64) -> String, "{JOB_CANCEL_PREFIX}{id}");
@@ -529,12 +496,12 @@ formatted_id!(job_action_id(id: u64, index: usize) -> SharedString, "{JOB_ACTION
 formatted_id!(job_action_selector(id: u64, index: usize) -> String, "{JOB_ACTION_PREFIX}{id}-{index}");
 prefixed_id!(job_open_id, JOB_OPEN_PREFIX = "job-open-", u64);
 formatted_id!(job_open_selector(id: u64) -> String, "{JOB_OPEN_PREFIX}{id}");
-formatted_id!(job_row_selector(id: u64) -> String, "{JOB_ROW_PREFIX}{id}");
-formatted_id!(shortcut_row_selector(id: &str) -> String, "{SHORTCUT_ROW_PREFIX}{id}");
-formatted_id!(review_fixed_row_id(id: &str) -> String, "{REVIEW_FIXED_ROW_PREFIX}{id}");
-formatted_id!(account_line_selector(index: usize) -> String, "{ACCOUNT_LINE_PREFIX}{index}");
-formatted_id!(palette_row_selector(id: &str) -> String, "{PALETTE_ROW_PREFIX}{id}");
-formatted_id!(shortcut_group_selector(group: &str) -> String, "{SHORTCUT_GROUP_PREFIX}{group}");
+formatted_id!(job_row_selector(id: u64) -> String, "job-row-{id}");
+formatted_id!(shortcut_row_selector(id: &str) -> String, "shortcut-row-{id}");
+formatted_id!(review_fixed_row_id(id: &str) -> String, "review-fixed-{id}");
+formatted_id!(account_line_selector(index: usize) -> String, "account-line-{index}");
+formatted_id!(palette_row_selector(id: &str) -> String, "command-palette-row-{id}");
+formatted_id!(shortcut_group_selector(group: &str) -> String, "shortcut-group-{group}");
 
 pub const REPOSITORY_SWITCHER_ID: &str = "repository-switcher";
 pub const BACK_TO_PARENT_ID: &str = "repository-back-to-parent";
@@ -587,9 +554,8 @@ pub const REPOSITORY_RECOVERY_REOPEN_SELECTOR: &str = "repository-recovery-reope
 pub const REPOSITORY_RECOVERY_LOCATE_SELECTOR: &str = "repository-recovery-locate-action";
 pub const REPOSITORY_RECOVERY_REMOVE_SELECTOR: &str = "repository-recovery-remove-action";
 pub const REPOSITORY_FAILED_SELECTOR: &str = "repository-failed";
-const REF_ROW_PREFIX: &str = "ref-row-";
 
-formatted_id!(ref_row_selector => ref_row_id(id: &str), "{REF_ROW_PREFIX}{id}");
+formatted_id!(ref_row_selector => ref_row_id(id: &str), "ref-row-{id}");
 formatted_id!(section_selector(prefix: &str, index: usize) -> String, "{prefix}-{index}");
 formatted_id!(section_action_selector(prefix: &str, index: usize) -> String, "{prefix}-{index}-action");
 
@@ -626,9 +592,8 @@ pub const GRAPH_INSIGHTS_CLEAR_ID: &str = "graph-insights-clear";
 prefixed_id!(graph_heat_metric_id, GRAPH_HEAT_METRIC_PREFIX = "graph-heat-metric-", usize);
 
 prefixed_id!(graph_insight_bin_id, GRAPH_INSIGHT_BIN_PREFIX = "graph-insight-bin-", usize);
-const GRAPH_COLUMN_HANDLE_PREFIX: &str = "graph-column-handle-";
 
-formatted_id!(graph_column_handle_selector => graph_column_handle_id(label: &str), "{GRAPH_COLUMN_HANDLE_PREFIX}{label}");
+formatted_id!(graph_column_handle_selector => graph_column_handle_id(label: &str), "graph-column-handle-{label}");
 
 pub const COMMIT_SEARCH_SCOPE_ID: &str = "commit-search-scope";
 pub const CODE_SEARCH_SCOPE_ID: &str = "code-search-scope";
@@ -642,36 +607,23 @@ const CODE_SEARCH_HIT_PREFIX: &str = "code-search-hit-";
 formatted_id!(code_search_hit_selector => code_search_hit_id(sha: &str), "{CODE_SEARCH_HIT_PREFIX}{sha}");
 formatted_id!(code_line_hit_selector(position: usize) -> String, "{CODE_SEARCH_HIT_PREFIX}line-{position}");
 
-const UNCOMMITTED_ROW_PREFIX: &str = "graph-uncommitted-row-";
-const UNCOMMITTED_COUNTS_PREFIX: &str = "graph-uncommitted-counts-";
-const UNCOMMITTED_NAME_PREFIX: &str = "graph-uncommitted-name-";
-const UNCOMMITTED_BRANCH_PREFIX: &str = "graph-uncommitted-branch-";
-const UNCOMMITTED_CURRENT_PREFIX: &str = "graph-uncommitted-current-";
-const UNCOMMITTED_UNAVAILABLE_PREFIX: &str = "graph-uncommitted-unavailable-";
-const UNCOMMITTED_COUNT_PREFIX: &str = "graph-uncommitted-count-";
-const UNCOMMITTED_OPEN_PREFIX: &str = "graph-uncommitted-open-";
-const COMMIT_ROW_PREFIX: &str = "commit-row-";
-const COMMIT_OVERFLOW_PREFIX: &str = "commit-overflow-";
 const COMMIT_REF_CHIP_PREFIX: &str = "commit-ref-chip-";
-const GRAPH_REF_ROW_PREFIX: &str = "graph-ref-row-";
-const GRAPH_REF_ACTION_PREFIX: &str = "graph-ref-action-";
-const WORKTREE_OVERLAP_MARK_PREFIX: &str = "worktree-overlap-mark-";
 
-formatted_id!(worktree_overlap_mark_selector => worktree_overlap_mark_id(path: &str), "{WORKTREE_OVERLAP_MARK_PREFIX}{path}");
+formatted_id!(worktree_overlap_mark_selector => worktree_overlap_mark_id(path: &str), "worktree-overlap-mark-{path}");
 pub const DETAIL_AGENT_MARK_ID: &str = "detail-agent-mark";
 pub const DETAIL_EXPLAIN_ID: &str = "detail-explain";
 prefixed_id!(commit_agent_mark_id, COMMIT_AGENT_MARK_PREFIX = "commit-agent-mark-", &str);
-formatted_id!(uncommitted_row_selector => uncommitted_row_id(path: &str), "{UNCOMMITTED_ROW_PREFIX}{path}");
-formatted_id!(uncommitted_counts_selector(path: &str) -> String, "{UNCOMMITTED_COUNTS_PREFIX}{path}");
-formatted_id!(uncommitted_count_selector(path: &str, symbol: &str) -> String, "{UNCOMMITTED_COUNT_PREFIX}{symbol}-{path}");
-formatted_id!(uncommitted_name_selector(path: &str) -> String, "{UNCOMMITTED_NAME_PREFIX}{path}");
-formatted_id!(uncommitted_branch_selector(path: &str) -> String, "{UNCOMMITTED_BRANCH_PREFIX}{path}");
-formatted_id!(uncommitted_unavailable_selector(path: &str) -> String, "{UNCOMMITTED_UNAVAILABLE_PREFIX}{path}");
-formatted_id!(uncommitted_current_selector(path: &str) -> String, "{UNCOMMITTED_CURRENT_PREFIX}{path}");
-formatted_id!(uncommitted_open_selector => uncommitted_open_id(path: &str), "{UNCOMMITTED_OPEN_PREFIX}{path}");
-formatted_id!(commit_row_selector => commit_row_id(sha: &str), "{COMMIT_ROW_PREFIX}{sha}");
+formatted_id!(uncommitted_row_selector => uncommitted_row_id(path: &str), "graph-uncommitted-row-{path}");
+formatted_id!(uncommitted_counts_selector(path: &str) -> String, "graph-uncommitted-counts-{path}");
+formatted_id!(uncommitted_count_selector(path: &str, symbol: &str) -> String, "graph-uncommitted-count-{symbol}-{path}");
+formatted_id!(uncommitted_name_selector(path: &str) -> String, "graph-uncommitted-name-{path}");
+formatted_id!(uncommitted_branch_selector(path: &str) -> String, "graph-uncommitted-branch-{path}");
+formatted_id!(uncommitted_unavailable_selector(path: &str) -> String, "graph-uncommitted-unavailable-{path}");
+formatted_id!(uncommitted_current_selector(path: &str) -> String, "graph-uncommitted-current-{path}");
+formatted_id!(uncommitted_open_selector => uncommitted_open_id(path: &str), "graph-uncommitted-open-{path}");
+formatted_id!(commit_row_selector => commit_row_id(sha: &str), "commit-row-{sha}");
 prefixed_id!(commit_issue_id, COMMIT_ISSUE_PREFIX = "commit-issue-", &str);
-formatted_id!(commit_overflow_selector => commit_overflow_id(sha: &str), "{COMMIT_OVERFLOW_PREFIX}{sha}");
+formatted_id!(commit_overflow_selector => commit_overflow_id(sha: &str), "commit-overflow-{sha}");
 prefixed_id!(
     commit_worktree_marker_id,
     COMMIT_WORKTREE_MARKER_PREFIX = "commit-worktree-marker-",
@@ -681,8 +633,8 @@ formatted_id!(
     commit_bisect_mark_selector => commit_bisect_mark_id(sha: &str),
     "commit-bisect-mark-{sha}"
 );
-formatted_id!(graph_ref_row_selector => graph_ref_row_id(full_name: &str), "{GRAPH_REF_ROW_PREFIX}{full_name}");
-formatted_id!(graph_ref_action_selector => graph_ref_action_id(full_name: &str), "{GRAPH_REF_ACTION_PREFIX}{full_name}");
+formatted_id!(graph_ref_row_selector => graph_ref_row_id(full_name: &str), "graph-ref-row-{full_name}");
+formatted_id!(graph_ref_action_selector => graph_ref_action_id(full_name: &str), "graph-ref-action-{full_name}");
 formatted_id!(commit_ref_chip_id(sha: &str, ref_id: &str) -> SharedString, "{COMMIT_REF_CHIP_PREFIX}{sha}-{ref_id}");
 formatted_id!(commit_ref_chip_selector(sha: &str) -> String, "{COMMIT_REF_CHIP_PREFIX}{sha}");
 pub const DIFF_BLOCK_ID: &str = "diff-block";
@@ -707,16 +659,12 @@ pub const DETAIL_PARENT_ROW_SELECTOR: &str = "detail-parent-row";
 pub const DETAIL_ROOT_NOTE_SELECTOR: &str = "detail-root-note";
 pub const DETAIL_MERGE_NOTE_SELECTOR: &str = "detail-merge-note";
 pub const DETAIL_BODY_ID: &str = "detail-body-markdown";
-const DETAIL_HASH_REVEAL_PREFIX: &str = "detail-hash-reveal-";
-const DETAIL_HASH_COPY_PREFIX: &str = "detail-hash-copy-";
-const DETAIL_FILE_PREFIX: &str = "detail-file-";
 
-formatted_id!(detail_file_selector => detail_file_id(index: usize), "{DETAIL_FILE_PREFIX}{index}");
+formatted_id!(detail_file_selector => detail_file_id(index: usize), "detail-file-{index}");
 
 pub const DETAIL_VIEW_TOGGLE_ID: &str = "detail-view-toggle";
-const DETAIL_DIRECTORY_PREFIX: &str = "detail-directory-";
 
-formatted_id!(detail_directory_selector => detail_directory_id(row: usize), "{DETAIL_DIRECTORY_PREFIX}{row}");
+formatted_id!(detail_directory_selector => detail_directory_id(row: usize), "detail-directory-{row}");
 
 pub const INSPECTION_LIST_ID: &str = "inspection-list";
 pub const BLAME_CARD_ID: &str = "blame-card";
@@ -733,16 +681,8 @@ pub const OWNERSHIP_PANEL_SELECTOR: &str = "ownership-gaps-panel";
 pub const OWNERSHIP_LIST_ID: &str = "ownership-gaps-list";
 pub const WORKING_TITLE_SELECTOR: &str = "working-title";
 pub const WORKING_PANEL_SELECTOR: &str = "working-panel";
-const WORKING_ROW_PREFIX: &str = "working-row-";
-const WORKING_ACTION_PREFIX: &str = "working-action-";
 pub const WORKING_FILTER_ID: &str = "working-filter";
-const HUNK_STAGE_PREFIX: &str = "hunk-stage-";
-const HUNK_UNSTAGE_PREFIX: &str = "hunk-unstage-";
-const HUNK_CLEAR_PREFIX: &str = "hunk-clear-";
-const HUNK_DISCARD_PREFIX: &str = "hunk-discard-";
 const HUNK_REVERT_PREFIX: &str = "hunk-revert-";
-const DIFF_LINE_PREFIX: &str = "diff-line-";
-const DIFF_CONTEXT_PREFIX: &str = "diff-context-";
 const DIFF_CONTEXT_UP: &str = "up";
 const DIFF_CONTEXT_DOWN: &str = "down";
 const DIFF_CONTEXT_LESS: &str = "less";
@@ -756,18 +696,18 @@ pub const DIFF_TABLE_ID: &str = "diff-view-table";
 pub const DIFF_TEXT_ID: &str = "diff-view-text";
 pub const DIFF_TABLE_NOTES_ID: &str = "diff-table-notes";
 
-formatted_id!(working_row_selector => working_row_id(index: usize), "{WORKING_ROW_PREFIX}{index}");
-formatted_id!(working_action_selector => working_action_id(index: usize), "{WORKING_ACTION_PREFIX}{index}");
+formatted_id!(working_row_selector => working_row_id(index: usize), "working-row-{index}");
+formatted_id!(working_action_selector => working_action_id(index: usize), "working-action-{index}");
 formatted_id!(working_group_selector(group: &str) -> String, "{WORKING_GROUP_PREFIX}{group}");
 prefixed_id!(working_group_id, WORKING_GROUP_PREFIX = "working-group-", &str);
 prefixed_id!(working_bulk_id, WORKING_BULK_PREFIX = "working-bulk-", &str);
-formatted_id!(hunk_stage_id(file: usize, hunk: usize) -> SharedString, "{HUNK_STAGE_PREFIX}{file}-{hunk}");
-formatted_id!(hunk_unstage_id(file: usize, hunk: usize) -> SharedString, "{HUNK_UNSTAGE_PREFIX}{file}-{hunk}");
-formatted_id!(hunk_clear_id(file: usize, hunk: usize) -> SharedString, "{HUNK_CLEAR_PREFIX}{file}-{hunk}");
+formatted_id!(hunk_stage_id(file: usize, hunk: usize) -> SharedString, "hunk-stage-{file}-{hunk}");
+formatted_id!(hunk_unstage_id(file: usize, hunk: usize) -> SharedString, "hunk-unstage-{file}-{hunk}");
+formatted_id!(hunk_clear_id(file: usize, hunk: usize) -> SharedString, "hunk-clear-{file}-{hunk}");
 formatted_id!(file_revert_id(file: usize) -> SharedString, "{HUNK_REVERT_PREFIX}{file}-file");
 formatted_id!(hunk_revert_id(file: usize, hunk: usize) -> SharedString, "{HUNK_REVERT_PREFIX}{file}-{hunk}");
-formatted_id!(hunk_discard_id(file: usize, hunk: usize) -> SharedString, "{HUNK_DISCARD_PREFIX}{file}-{hunk}");
-formatted_id!(diff_line_selector => diff_line_id(anchor: LineAnchor), "{DIFF_LINE_PREFIX}{}-{}-{}", anchor.file, anchor.hunk, anchor.index);
+formatted_id!(hunk_discard_id(file: usize, hunk: usize) -> SharedString, "hunk-discard-{file}-{hunk}");
+formatted_id!(diff_line_selector => diff_line_id(anchor: LineAnchor), "diff-line-{}-{}-{}", anchor.file, anchor.hunk, anchor.index);
 
 pub fn diff_context_selector(intent: ContextIntent, file: usize, gap: usize) -> String {
     let kind = match intent {
@@ -781,7 +721,7 @@ pub fn diff_context_selector(intent: ContextIntent, file: usize, gap: usize) -> 
         ContextIntent::ShowTable(_) => DIFF_CONTEXT_TABLE,
         ContextIntent::TableRows => DIFF_CONTEXT_TABLE_ROWS,
     };
-    format!("{DIFF_CONTEXT_PREFIX}{kind}-{file}-{gap}")
+    format!("diff-context-{kind}-{file}-{gap}")
 }
 
 pub fn diff_context_id(intent: ContextIntent, file: usize, gap: usize) -> SharedString {
@@ -962,10 +902,9 @@ pub const COMMAND_PUSH_NEW_ID: &str = "command-push-new";
 pub const COMMAND_CANCEL_ID: &str = "command-cancel";
 pub const COMMAND_CANCEL_PULL_ID: &str = "command-cancel-pull";
 pub const COMMAND_RETRY_ID: &str = "command-retry";
-const COMMAND_CHOICE_PREFIX: &str = "command-choice-";
 
 prefixed_id!(command_run_id, COMMAND_RUN_PREFIX = "command-run-", &str);
-formatted_id!(command_choice_id(group: &str, index: usize) -> SharedString, "{COMMAND_CHOICE_PREFIX}{group}-{index}");
+formatted_id!(command_choice_id(group: &str, index: usize) -> SharedString, "command-choice-{group}-{index}");
 prefixed_id!(command_options_id, COMMAND_OPTIONS_PREFIX = "command-options-", &str);
 
 pub const REMOTE_HOST_SELECTOR: &str = "repository-remote-host";
@@ -976,12 +915,10 @@ pub const SLUG_BRANCH_MENU: &str = "branch-menu";
 pub const SLUG_NETWORK_MENU: &str = "overflow";
 pub const SLUG_MENU_NEW_BRANCH: &str = "new-branch";
 pub const SLUG_MENU_COMPARE: &str = "compare-with-current";
-const MENU_RUN_PREFIX: &str = "run-";
-const MENU_OPTIONS_PREFIX: &str = "options-";
 
 prefixed_id!(toolbar_action_id, TOOLBAR_ACTION_PREFIX = "repository-toolbar-", &str);
-formatted_id!(menu_run_slug(kind_slug: &str) -> String, "{MENU_RUN_PREFIX}{kind_slug}");
-formatted_id!(menu_options_slug(kind_slug: &str) -> String, "{MENU_OPTIONS_PREFIX}{kind_slug}");
+formatted_id!(menu_run_slug(kind_slug: &str) -> String, "run-{kind_slug}");
+formatted_id!(menu_options_slug(kind_slug: &str) -> String, "options-{kind_slug}");
 prefixed_id!(toolbar_menu_item_id, TOOLBAR_MENU_ITEM_PREFIX = "repository-toolbar-menu-", &str);
 
 pub const OPERATIONS_BAR_SELECTOR: &str = "operations-bar";
@@ -1031,7 +968,6 @@ pub const CONFLICT_REDO_ID: &str = "conflict-redo";
 pub const CONFLICT_NEXT_OPEN_ID: &str = "conflict-next-open";
 pub const CONFLICTS_LEAVE_MODAL_SELECTOR: &str = "conflicts-leave-modal";
 const CONFLICT_OVERVIEW_PREFIX: &str = "conflict-overview-";
-const CONFLICT_HUNK_LINE_INFIX: &str = "-line-";
 pub const REBASE_PANEL_SELECTOR: &str = "rebase-panel";
 pub const REBASE_MODAL_SELECTOR: &str = "rebase-modal";
 pub const REBASE_APPLY_ID: &str = "rebase-apply";
@@ -1048,10 +984,7 @@ pub const REBASE_ABORT_CONFIRM_ID: &str = "rebase-abort-confirm";
 pub const REBASE_ABORT_CANCEL_ID: &str = "rebase-abort-cancel";
 pub const INTEGRATION_MORE_ID: &str = "integration-more-commits";
 pub const INTEGRATION_COMMITS_ID: &str = "integration-moved-commits";
-const ACCOUNT_CHOICE_INFIX: &str = "-choice-";
 const CONFLICT_HUNK_PREFIX: &str = "conflict-hunk-";
-const CONFLICT_PICK_LINES_PREFIX: &str = "conflict-pick-lines-";
-const REBASE_ACTION_ITEM_PREFIX: &str = "rebase-action-item-";
 
 prefixed_id!(operation_button_id, OPERATION_BUTTON_PREFIX = "operation-", &str);
 prefixed_id!(integration_choice_id, INTEGRATION_CHOICE_PREFIX = "integration-choice-", &str);
@@ -1062,14 +995,14 @@ prefixed_id!(session_resume_id, SESSION_RESUME_PREFIX = "session-resume-", usize
 prefixed_id!(session_abort_id, SESSION_ABORT_PREFIX = "session-abort-", usize);
 prefixed_id!(conflict_file_id, CONFLICT_FILE_PREFIX = "conflict-file-", usize);
 formatted_id!(conflict_hunk_id(index: usize, slug: &str) -> SharedString, "{CONFLICT_HUNK_PREFIX}{index}-{slug}");
-formatted_id!(conflict_pick_lines_selector(side: &str) -> String, "{CONFLICT_PICK_LINES_PREFIX}{side}");
-formatted_id!(conflict_hunk_line_id(hunk: usize, slug: &str, line: usize) -> SharedString, "{CONFLICT_HUNK_PREFIX}{hunk}-{slug}{CONFLICT_HUNK_LINE_INFIX}{line}");
+formatted_id!(conflict_pick_lines_selector(side: &str) -> String, "conflict-pick-lines-{side}");
+formatted_id!(conflict_hunk_line_id(hunk: usize, slug: &str, line: usize) -> SharedString, "{CONFLICT_HUNK_PREFIX}{hunk}-{slug}-line-{line}");
 prefixed_id!(conflict_overview_tick_id, CONFLICT_OVERVIEW_PREFIX, usize);
 prefixed_id!(conflict_pane_id, CONFLICT_PANE_PREFIX = "conflict-pane-", &str);
 prefixed_id!(rebase_step_id, REBASE_STEP_PREFIX = "rebase-step-", usize);
 prefixed_id!(rebase_row_id, REBASE_ROW_PREFIX = "rebase-row-", usize);
 prefixed_id!(rebase_message_id, REBASE_MESSAGE_PREFIX = "rebase-message-", usize);
-formatted_id!(rebase_action_item_id(index: usize, action: RebaseAction) -> SharedString, "{REBASE_ACTION_ITEM_PREFIX}{index}-{}", action.keyword());
+formatted_id!(rebase_action_item_id(index: usize, action: RebaseAction) -> SharedString, "rebase-action-item-{index}-{}", action.keyword());
 prefixed_id!(rebase_up_id, REBASE_UP_PREFIX = "rebase-up-", usize);
 prefixed_id!(rebase_down_id, REBASE_DOWN_PREFIX = "rebase-down-", usize);
 
@@ -1091,13 +1024,11 @@ pub const FEEDBACK_ANONYMOUS_ID: &str = "feedback-anonymous";
 pub const FEEDBACK_EMAIL_ID: &str = "feedback-email";
 pub const FEEDBACK_SUMMARY_ID: &str = "feedback-summary";
 pub const FEEDBACK_DESCRIPTION_ID: &str = "feedback-description";
-pub const FEEDBACK_KIND_ID_PREFIX: &str = "feedback-kind";
 pub const FEEDBACK_RELOAD_ID: &str = "feedback-reload";
 pub const FEEDBACK_FORGET_EMAIL_ID: &str = "feedback-forget-email";
 pub const FEEDBACK_IMAGES_ID: &str = "feedback-images";
 pub const FEEDBACK_LOGS_ID: &str = "feedback-logs";
 pub const FEEDBACK_LOG_LIST_ID: &str = "feedback-log-list";
-pub const FEEDBACK_REMOVE_ID_PREFIX: &str = "feedback-remove";
 pub const FEEDBACK_SEND_ID: &str = "feedback-send";
 pub const FEEDBACK_CLOSE_ID: &str = "feedback-close";
 pub const ACCOUNT_CONNECT_SELECTOR: &str = "account-connect";
@@ -1141,13 +1072,8 @@ pub const FORM_DIALOG_BODY_ID: &str = "form-dialog-body";
 pub const ACCOUNT_BIND_PREFIXES_ID: &str = "account-bind-prefixes";
 pub const ACCOUNT_CLEAR_PREFIXES_ID: &str = "account-clear-prefixes";
 pub const ACCOUNT_REMOVE_REMAINING_ID: &str = "account-remove-remaining";
-const MANAGED_ROW_PREFIX: &str = "managed-row-";
-const MANAGED_ACTION_PREFIX: &str = "managed-action-";
-const SETTINGS_SCOPE_PREFIX: &str = "settings-scope-";
 const SETTINGS_SCOPE_GLOBAL_SLUG: &str = "global";
 const SETTINGS_SCOPE_REPOSITORY_SLUG: &str = "repository";
-const SETTING_ROW_PREFIX: &str = "setting-row-";
-const SETTING_CONTROL_PREFIX: &str = "setting-control-";
 pub const SETTING_CONTROL_TEXT: &str = "text";
 pub const SETTING_CONTROL_SLIDER: &str = "slider";
 pub const SETTING_CONTROL_ENABLE: &str = "enable";
@@ -1167,11 +1093,11 @@ pub fn settings_scope_id(scope: SettingScope) -> SharedString {
         SettingScope::Global => SETTINGS_SCOPE_GLOBAL_SLUG,
         SettingScope::Repository => SETTINGS_SCOPE_REPOSITORY_SLUG,
     };
-    SharedString::from(format!("{SETTINGS_SCOPE_PREFIX}{slug}"))
+    SharedString::from(format!("settings-scope-{slug}"))
 }
 
-formatted_id!(setting_row_selector(key: &str) -> String, "{SETTING_ROW_PREFIX}{key}");
-formatted_id!(setting_control_id(key: &str, option: &str) -> SharedString, "{SETTING_CONTROL_PREFIX}{key}-{option}");
+formatted_id!(setting_row_selector(key: &str) -> String, "setting-row-{key}");
+formatted_id!(setting_control_id(key: &str, option: &str) -> SharedString, "setting-control-{key}-{option}");
 prefixed_id!(setting_reset_id, SETTING_RESET_PREFIX = "setting-reset-", &str);
 pub const ISSUES_BUTTON_ID: &str = "issues-button";
 pub const ISSUES_PANEL_SELECTOR: &str = "issues-panel";
@@ -1251,7 +1177,6 @@ pub const SWITCH_DIALOG_STASH_RETURN_ID: &str = "switch-dialog-stash-return";
 pub const SWITCH_DIALOG_UNTRACKED_CHECKBOX_ID: &str = "switch-dialog-untracked-checkbox";
 pub const SWITCH_DIALOG_NOTICE_ID: &str = "switch-dialog-notice";
 pub const SWITCH_DIALOG_BODY_ID: &str = "switch-dialog-body";
-const MANAGEMENT_NOTICE_PREFIX: &str = "management-notice-";
 pub const MANAGEMENT_OPTION_ID: &str = "management-option";
 pub const MANAGEMENT_HEALTH_BASE_ID: &str = "management-health-base";
 pub const REPO_SETTINGS_PANEL_SELECTOR: &str = "repo-settings-panel";
@@ -1362,7 +1287,7 @@ formatted_id!(issue_action_id(index: usize, slug: &str) -> SharedString, "{ISSUE
 prefixed_id!(jira_transition_id, JIRA_TRANSITION_PREFIX = "jira-transition-", usize);
 prefixed_id!(management_tab_id, MANAGEMENT_TAB_PREFIX = "management-tab-", &str);
 formatted_id!(management_row_id(scope: &str, index: usize) -> String, "{MANAGEMENT_ROW_PREFIX}{scope}-{index}");
-formatted_id!(management_notice_selector(scope: &str) -> String, "{MANAGEMENT_NOTICE_PREFIX}{scope}");
+formatted_id!(management_notice_selector(scope: &str) -> String, "management-notice-{scope}");
 pub fn management_field_id(index: usize) -> String {
     if index == 0 {
         MANAGEMENT_INPUT_ID.to_owned()
@@ -1373,14 +1298,12 @@ pub fn management_field_id(index: usize) -> String {
 formatted_id!(management_health_base_item_id(index: usize) -> SharedString, "{MANAGEMENT_HEALTH_BASE_ID}-item-{index}");
 formatted_id!(management_action_id(index: usize, slug: &str) -> SharedString, "{MANAGEMENT_ROW_PREFIX}{index}-{slug}");
 prefixed_id!(managed_page_id, MANAGED_PAGE_PREFIX = "managed-page-", &str);
-formatted_id!(managed_row_selector(row: &str) -> String, "{MANAGED_ROW_PREFIX}{row}");
+formatted_id!(managed_row_selector(row: &str) -> String, "managed-row-{row}");
 
 prefixed_id!(managed_menu_id, MANAGED_MENU_PREFIX = "managed-menu-", &str);
 
-const SELECT_TRIGGER_SUFFIX: &str = "-trigger";
-
-formatted_id!(select_trigger_selector(selector: &str) -> String, "{selector}{SELECT_TRIGGER_SUFFIX}");
-formatted_id!(choice_id(menu: &str, index: usize) -> SharedString, "{menu}{ACCOUNT_CHOICE_INFIX}{index}");
+formatted_id!(select_trigger_selector(selector: &str) -> String, "{selector}-trigger");
+formatted_id!(choice_id(menu: &str, index: usize) -> SharedString, "{menu}-choice-{index}");
 formatted_id!(secret_save_button_id(field: &str) -> SharedString, "{field}-save");
 prefixed_id!(account_field_id, ACCOUNT_FIELD_PREFIX = "account-field-", &str);
 prefixed_id!(source_row_id, SOURCE_ROW_PREFIX = "source-row-", usize);
@@ -1432,7 +1355,7 @@ prefixed_id!(
 prefixed_id!(local_review_file_id, LOCAL_REVIEW_FILE_PREFIX = "local-review-file-", usize);
 prefixed_id!(compare_file_id, COMPARE_FILE_PREFIX = "compare-file-", usize);
 prefixed_id!(layer_field_id, LAYER_FIELD_PREFIX = "layer-field-", &str);
-formatted_id!(managed_action_id(row: &str, label: &str) -> SharedString, "{MANAGED_ACTION_PREFIX}{row}-{label}");
+formatted_id!(managed_action_id(row: &str, label: &str) -> SharedString, "managed-action-{row}-{label}");
 
 pub const WORKER_EMPTY_SELECTOR: &str = "remote-worker-empty";
 pub const WORKER_INPUT_ID: &str = "remote-worker-input";
@@ -1643,13 +1566,11 @@ pub const INSIGHTS_CI_SELECTOR: &str = "insights-ci";
 pub const INSIGHTS_CI_SLOW_SELECTOR: &str = "insights-ci-slow";
 pub const INSIGHTS_DEPENDENCIES_SELECTOR: &str = "insights-dependencies";
 pub const INSIGHTS_STATE_SELECTOR: &str = "insights-state";
-const INSIGHTS_PUNCH_PREFIX: &str = "insights-punch-";
-const INSIGHTS_CALENDAR_COLUMN_PREFIX: &str = "insights-calendar-column-";
 prefixed_id!(insights_range_id, INSIGHTS_RANGE_PREFIX = "insights-range-", &str);
 prefixed_id!(insights_group_id, INSIGHTS_GROUP_PREFIX = "insights-group-", &str);
 prefixed_id!(insights_day_id, INSIGHTS_DAY_PREFIX = "insights-day-", i64);
-formatted_id!(insights_punch_id(weekday: u8, hour: u8) -> SharedString, "{INSIGHTS_PUNCH_PREFIX}{weekday}-{hour}");
-formatted_id!(insights_calendar_column_selector(index: usize) -> String, "{INSIGHTS_CALENDAR_COLUMN_PREFIX}{index}");
+formatted_id!(insights_punch_id(weekday: u8, hour: u8) -> SharedString, "insights-punch-{weekday}-{hour}");
+formatted_id!(insights_calendar_column_selector(index: usize) -> String, "insights-calendar-column-{index}");
 formatted_id!(insights_bar_selector(chart: &str, index: usize) -> String, "{chart}-bar-{index}");
 formatted_id!(insights_commit_id(section: &str, oid: &str) -> SharedString, "{section}-{oid}");
 prefixed_id!(insights_period_id, INSIGHTS_PERIOD_PREFIX = "insights-period-", i64);
@@ -1657,15 +1578,13 @@ pub const DEPENDENCY_DETAIL_SELECTOR: &str = "dependency-insights-detail";
 pub const DEPENDENCY_DETAIL_CLOSE_ID: &str = "dependency-insights-detail-close";
 pub const DEPENDENCY_CARD_CLOSE_ID: &str = "dependency-insights-card-close";
 pub const DEPENDENCY_CARD_DETAILS_ID: &str = "dependency-insights-card-details";
-const DEPENDENCY_STATUS_PREFIX: &str = "dependency-insights-status-";
 
 pub const DEPENDENCY_SURFACE_ROW: &str = "row";
 pub const DEPENDENCY_SURFACE_CARD: &str = "card";
 
-formatted_id!(dependency_status_id(surface: &str, key: &str) -> SharedString, "{DEPENDENCY_STATUS_PREFIX}{surface}-{key}");
-const DEPENDENCY_ROW_PREFIX: &str = "dependency-insights-row-";
+formatted_id!(dependency_status_id(surface: &str, key: &str) -> SharedString, "dependency-insights-status-{surface}-{key}");
 
-formatted_id!(dependency_row_selector(path: &str) -> String, "{DEPENDENCY_ROW_PREFIX}{path}");
+formatted_id!(dependency_row_selector(path: &str) -> String, "dependency-insights-row-{path}");
 
 pub const DEPENDENCIES_SEARCH_ID: &str = "dependencies-search";
 pub const DEPENDENCIES_SIDEBAR_SELECTOR: &str = "dependencies-sidebar";
@@ -1768,17 +1687,14 @@ pub const STACK_MERGE_UNMATCHED_SELECTOR: &str = "stack-merge-unmatched";
 pub const STACK_RESTACK_SUBTREE_ID: &str = "stack-restack-subtree";
 pub const STACK_RAIL_COLUMN_ID: &str = "stack-rail-column";
 pub const STACK_CENTRE_COLUMN_ID: &str = "stack-centre-column";
-const STACK_SIDE_COLUMN_PREFIX: &str = "stack-side-column-";
 pub const STACK_NO_SELECTION_SELECTOR: &str = "stack-no-selection";
-const STACK_MODE_PREFIX: &str = "stack-mode-";
 const STACK_TABLE_ROW_PREFIX: &str = "stack-table-row-";
-const STACK_INSPECTOR_FIELD_PREFIX: &str = "stack-inspector-field-";
-formatted_id!(stack_mode_id(index: usize) -> String, "{STACK_MODE_PREFIX}{index}");
-formatted_id!(stack_open_pr_id(index: usize) -> String, "{STACK_OPEN_PR_PREFIX}{index}");
+formatted_id!(stack_mode_id(index: usize) -> String, "stack-mode-{index}");
+formatted_id!(stack_open_pr_id(index: usize) -> String, "stack-open-pr-{index}");
 formatted_id!(stack_table_row_id(index: usize) -> String, "{STACK_TABLE_ROW_PREFIX}{index}");
-formatted_id!(stack_side_column_id(branch: Option<&str>) -> SharedString, "{STACK_SIDE_COLUMN_PREFIX}{branch:?}");
+formatted_id!(stack_side_column_id(branch: Option<&str>) -> SharedString, "stack-side-column-{branch:?}");
 formatted_id!(stack_table_cell_id(index: usize, column: &str) -> String, "{STACK_TABLE_ROW_PREFIX}{index}-{column}");
-formatted_id!(stack_inspector_field_id(slug: &str) -> String, "{STACK_INSPECTOR_FIELD_PREFIX}{slug}");
+formatted_id!(stack_inspector_field_id(slug: &str) -> String, "stack-inspector-field-{slug}");
 pub const STACK_INPUT_ID: &str = "stack-input";
 pub const STACK_REFRESH_ID: &str = "stack-refresh";
 pub const STACK_PREVIEW_ID: &str = "stack-preview";
@@ -1810,7 +1726,6 @@ pub const STACK_MENU_ID: &str = "stack-menu";
 pub const STACK_RESTACK_ID: &str = "stack-restack";
 pub const STACK_ALERT_SELECTOR: &str = "stack-alert";
 pub const STACK_ALERT_PREVIEW_ID: &str = "stack-alert-preview";
-const STACK_OPEN_PR_PREFIX: &str = "stack-open-pr-";
 pub const STACK_PLAN_ENTRY_ID: &str = "stack-plan-entry";
 pub const PR_PLAN_STACK_ID: &str = "pull-request-plan-stack";
 pub const REPO_PR_PLAN_STACK_ID: &str = "repo-pull-request-plan-stack";
@@ -1841,7 +1756,6 @@ pub const STACK_PLAN_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     cancel_id: STACK_PLAN_CANCEL_ID,
     selector: STACK_PLAN_CONFIRM_SELECTOR,
 };
-const STACK_PLAN_LAYER_PREFIX: &str = "stack-plan-layer-";
 pub const STACK_PLAN_PART_UP: &str = "up";
 pub const STACK_PLAN_PART_DOWN: &str = "down";
 pub const STACK_PLAN_PART_REMOVE: &str = "remove";
@@ -1849,7 +1763,7 @@ pub const STACK_PLAN_PART_PICKER: &str = "picker";
 pub const STACK_PLAN_PART_COMMITS: &str = "commits";
 pub const STACK_PLAN_PART_BRANCH: &str = "branch";
 pub const STACK_PLAN_PART_TITLE: &str = "title";
-formatted_id!(stack_plan_layer_id(layer: u64, part: &str) -> String, "{STACK_PLAN_LAYER_PREFIX}{layer}-{part}");
+formatted_id!(stack_plan_layer_id(layer: u64, part: &str) -> String, "stack-plan-layer-{layer}-{part}");
 pub const STACK_FORM_SUBMIT_ID: &str = "stack-form-submit";
 pub const STACK_FORM_CANCEL_ID: &str = "stack-form-cancel";
 pub const STACK_CONFIRM_ID: &str = "stack-confirm";
@@ -1860,9 +1774,7 @@ pub const STACK_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     cancel_id: STACK_CANCEL_ID,
     selector: STACK_CONFIRM_SELECTOR,
 };
-const STACK_ROW_PREFIX: &str = "stack-row-";
 const STACK_BRANCH_PREFIX: &str = "stack-branch-";
-const STACK_BRANCH_ROW_PREFIX: &str = "stack-branch-row-";
 const STACK_OPERATION_PREFIX: &str = "stack-operation-";
 const STACK_CANDIDATE_PREFIX: &str = "stack-candidate-";
 const STACK_RESTORE_PREFIX: &str = "stack-restore-";
@@ -1906,9 +1818,9 @@ indexed_stack_ids! {
     stack_clean_up_id, stack_clean_up_action_id, STACK_CLEAN_UP_PREFIX;
     stack_recovery_id, stack_recovery_action_id, STACK_RECOVERY_PREFIX;
 }
-formatted_id!(stack_branch_row_id(index: usize) -> String, "{STACK_BRANCH_ROW_PREFIX}{index}");
+formatted_id!(stack_branch_row_id(index: usize) -> String, "stack-branch-row-{index}");
 prefixed_id!(stack_lane_toggle_id, STACK_LANE_PREFIX = "stack-lane-", usize);
-formatted_id!(stack_row_id(index: usize) -> String, "{STACK_ROW_PREFIX}{index}");
+formatted_id!(stack_row_id(index: usize) -> String, "stack-row-{index}");
 formatted_id!(stack_chip_id(branch: usize, chip: usize) -> String, "{STACK_BRANCH_PREFIX}{branch}-chip-{chip}");
 formatted_id!(stack_candidate_chip_id(candidate: usize, chip: usize) -> String, "{STACK_CANDIDATE_PREFIX}{candidate}-chip-{chip}");
 formatted_id!(stack_commit_id(branch: usize, commit: usize) -> String, "{STACK_COMMIT_PREFIX}{branch}-{commit}");
@@ -2053,11 +1965,9 @@ pub const REVIEW_VERDICT_MENU_ID: &str = "review-verdict-menu";
 pub const REVIEW_GROUPS_TOGGLE_ID: &str = "review-groups-toggle";
 pub const REVIEW_GROUP_SCOPE_ID: &str = "review-group-scope";
 pub const REVIEW_TREE_SCOPE_CLEAR_ID: &str = "review-tree-scope-clear";
-const REVIEW_GROUP_SECTION_PREFIX: &str = "review-group-section-";
 pub const REVIEW_PENDING_EMPTY_SELECTOR: &str = "review-pending-empty";
 pub const REVIEW_THREADS_EMPTY_SELECTOR: &str = "review-threads-empty";
 pub const REVIEW_CHECKS_EMPTY_SELECTOR: &str = "review-checks-empty";
-const REVIEW_COMMENT_BODY_PREFIX: &str = "review-comment-body-";
 const THREAD_CONTROL_DIFF_PREFIX: &str = "diff-thread-control-";
 const THREAD_CONTROL_SIDE_PREFIX: &str = "review-thread-control-";
 const THREAD_CONTROL_EXPAND: &str = "expand";
@@ -2071,17 +1981,13 @@ const THREAD_CONTROL_DELETE: &str = "delete";
 const THREAD_CONTROL_DISMISS_REVIEW: &str = "dismiss-review";
 const THREAD_CONTROL_CONFIRM: &str = "confirm";
 const THREAD_CONTROL_CANCEL: &str = "cancel";
-const THREAD_CONTROL_REACT: &str = "react-";
 const THREAD_CONTROL_ADD_REACTION: &str = "add-reaction";
-const THREAD_CONTROL_CLASSIFIER: &str = "classifier-";
 const THREAD_CONTROL_OPEN_AGENT_THREAD: &str = "open-agent-thread";
 const THREAD_CONTROL_SEND_TO_AGENT: &str = "send-to-agent";
-const DIFF_THREAD_BODY_PREFIX: &str = "diff-thread-body-";
-const LOCAL_REVIEW_COMMENT_BODY_PREFIX: &str = "local-review-comment-body-";
 
-formatted_id!(review_comment_body_id(thread: usize, comment: usize) -> SharedString, "{REVIEW_COMMENT_BODY_PREFIX}{thread}-{comment}");
+formatted_id!(review_comment_body_id(thread: usize, comment: usize) -> SharedString, "review-comment-body-{thread}-{comment}");
 prefixed_id!(diff_thread_id, DIFF_THREAD_PREFIX = "diff-thread-", usize);
-formatted_id!(diff_thread_body_id(thread: usize, comment: usize) -> SharedString, "{DIFF_THREAD_BODY_PREFIX}{thread}-{comment}");
+formatted_id!(diff_thread_body_id(thread: usize, comment: usize) -> SharedString, "diff-thread-body-{thread}-{comment}");
 
 crate::model::enum_metadata! {
     #[derive(Debug, Clone, Copy)]
@@ -2097,9 +2003,9 @@ crate::model::enum_metadata! {
         DismissReview => (THREAD_CONTROL_DISMISS_REVIEW.to_owned(),),
         Confirm => (THREAD_CONTROL_CONFIRM.to_owned(),),
         Cancel => (THREAD_CONTROL_CANCEL.to_owned(),),
-        React(slot: usize) => (format!("{THREAD_CONTROL_REACT}{slot}"),),
+        React(slot: usize) => (format!("react-{slot}"),),
         AddReaction => (THREAD_CONTROL_ADD_REACTION.to_owned(),),
-        Classifier(slot: usize) => (format!("{THREAD_CONTROL_CLASSIFIER}{slot}"),),
+        Classifier(slot: usize) => (format!("classifier-{slot}"),),
         SendToAgent => (THREAD_CONTROL_SEND_TO_AGENT.to_owned(),),
         OpenAgentThread => (THREAD_CONTROL_OPEN_AGENT_THREAD.to_owned(),),
     }
@@ -2118,7 +2024,7 @@ pub fn thread_control_id(
 
 prefixed_id!(diff_thread_full_id, DIFF_THREAD_FULL_PREFIX = "diff-thread-full-", usize);
 prefixed_id!(review_pending_body_id, REVIEW_PENDING_BODY_PREFIX = "review-pending-body-", usize);
-formatted_id!(local_review_comment_body_id(thread: usize, comment: usize) -> SharedString, "{LOCAL_REVIEW_COMMENT_BODY_PREFIX}{thread}-{comment}");
+formatted_id!(local_review_comment_body_id(thread: usize, comment: usize) -> SharedString, "local-review-comment-body-{thread}-{comment}");
 prefixed_id!(review_thread_id, REVIEW_THREAD_PREFIX = "review-thread-", usize);
 prefixed_id!(review_pending_edit_id, REVIEW_PENDING_EDIT_PREFIX = "review-pending-edit-", usize);
 prefixed_id!(
@@ -2146,7 +2052,7 @@ prefixed_id!(
 prefixed_id!(review_group_id, REVIEW_GROUP_PREFIX = "review-group-", usize);
 prefixed_id!(review_group_file_id, REVIEW_GROUP_FILE_PREFIX = "review-group-file-", usize);
 prefixed_id!(review_group_notes_id, REVIEW_GROUP_NOTES_PREFIX = "review-group-notes-", usize);
-formatted_id!(review_group_section_id(file: usize, section: usize) -> SharedString, "{REVIEW_GROUP_SECTION_PREFIX}{file}-{section}");
+formatted_id!(review_group_section_id(file: usize, section: usize) -> SharedString, "review-group-section-{file}-{section}");
 prefixed_id!(review_stack_layer_id, REVIEW_STACK_LAYER_PREFIX = "review-stack-layer-", usize);
 formatted_id!(stack_layer_row_selector(branch: &str) -> String, "stack-layer-row-{branch}");
 prefixed_id!(review_run_id, REVIEW_RUN_PREFIX = "review-run-", usize);
@@ -2194,11 +2100,9 @@ pub const REVIEW_COMPOSER_CANCEL_ID: &str = "review-composer-cancel";
 pub const REVIEW_SUBMIT_CANCEL_ID: &str = "review-submit-cancel";
 pub const REVIEW_SUBMIT_CONFIRM_ID: &str = "review-submit-confirm";
 pub const REPO_PR_DESCRIPTION_ID: &str = "repo-pr-description";
-const OUTBOX_CONFLICT_PREFIX: &str = "outbox-conflict-";
-const OUTBOX_ACTION_PREFIX: &str = "outbox-action-";
 
-formatted_id!(outbox_conflict_selector(key: &str) -> String, "{OUTBOX_CONFLICT_PREFIX}{key}");
-formatted_id!(outbox_action_id(key: &str, label: &str) -> SharedString, "{OUTBOX_ACTION_PREFIX}{key}-{label}");
+formatted_id!(outbox_conflict_selector(key: &str) -> String, "outbox-conflict-{key}");
+formatted_id!(outbox_action_id(key: &str, label: &str) -> SharedString, "outbox-action-{key}-{label}");
 formatted_id!(verdict_id(prefix: &str, slug: &str) -> SharedString, "{prefix}{slug}");
 
 pub const REPO_PR_OPEN_ID: &str = "repo-pr-open";
@@ -2358,14 +2262,12 @@ pub const RELEASE_COPY_ID: &str = "release-copy";
 pub const RELEASE_EXPORT_ID: &str = "release-export";
 pub const RELEASE_SLUG_BREAKING: &str = "breaking";
 pub const RELEASE_SLUG_GROUP: &str = "group";
-const RELEASE_KEY_PREFIX: &str = "release-key-";
-formatted_id!(release_key_id(section_slug: &str, oid: &str, key: &str) -> SharedString, "{RELEASE_KEY_PREFIX}{section_slug}-{oid}-{key}");
+formatted_id!(release_key_id(section_slug: &str, oid: &str, key: &str) -> SharedString, "release-key-{section_slug}-{oid}-{key}");
 pub const RELEASE_NO_TAGS_SELECTOR: &str = "release-no-tags";
 pub const RELEASE_EMPTY_SELECTOR: &str = "release-empty";
 pub const RELEASE_SLUG_FROM: &str = "from";
 pub const RELEASE_SLUG_TO: &str = "to";
-const RELEASE_PICK_PREFIX: &str = "release-pick-";
-formatted_id!(release_pick_id(end_slug: &str, index: usize) -> SharedString, "{RELEASE_PICK_PREFIX}{end_slug}-{index}");
+formatted_id!(release_pick_id(end_slug: &str, index: usize) -> SharedString, "release-pick-{end_slug}-{index}");
 pub const PURGE_PANEL_SELECTOR: &str = "history-purge-panel";
 pub const PURGE_PANEL_SCROLL_ID: &str = "history-purge-scroll";
 pub const PURGE_CLOSE_ID: &str = "history-purge-close";
@@ -2384,29 +2286,22 @@ pub const PURGE_SLUG_REFS: &str = "refs";
 pub const PURGE_SLUG_SECRETS: &str = "secrets";
 pub const PURGE_SLUG_CONFIRM: &str = "confirm";
 pub const PURGE_SLUG_RESULT: &str = "result";
-const PURGE_PREVIOUS_PREFIX: &str = "history-purge-previous-";
 prefixed_id!(purge_field_id, PURGE_FIELD_PREFIX = "history-purge-field-", &str);
 prefixed_id!(purge_blob_id, PURGE_BLOB_PREFIX = "history-purge-blob-", usize);
 prefixed_id!(purge_undo_id, PURGE_UNDO_PREFIX = "history-purge-undo-", &str);
 prefixed_id!(purge_finalize_id, PURGE_FINALIZE_PREFIX = "history-purge-finalize-", &str);
-formatted_id!(purge_previous_slug(index: usize) -> String, "{PURGE_PREVIOUS_PREFIX}{index}");
-formatted_id!(detail_hash_reveal_selector(sha: &str) -> String, "{DETAIL_HASH_REVEAL_PREFIX}{sha}");
-formatted_id!(detail_hash_copy_selector(sha: &str) -> String, "{DETAIL_HASH_COPY_PREFIX}{sha}");
+formatted_id!(purge_previous_slug(index: usize) -> String, "history-purge-previous-{index}");
+formatted_id!(detail_hash_reveal_selector(sha: &str) -> String, "detail-hash-reveal-{sha}");
+formatted_id!(detail_hash_copy_selector(sha: &str) -> String, "detail-hash-copy-{sha}");
 
 pub const COMMIT_CARD_ID: &str = "commit-card";
 pub const BRANCH_CARD_ID: &str = "branch-card";
 pub const COMMIT_CARD_BODY_ID: &str = "commit-card-body";
 pub const COMMIT_CARD_ISSUE_OPEN_ID: &str = "commit-card-issue-open";
 pub const COMMIT_CARD_ISSUE_COPY_SELECTOR: &str = "commit-card-issue-copy";
-const COMMIT_CARD_COPY_PREFIX: &str = "commit-card-copy-";
-const COMMIT_CARD_REF_PREFIX: &str = "commit-card-ref-";
 
-formatted_id!(commit_card_copy_selector(text: &str) -> String, "{COMMIT_CARD_COPY_PREFIX}{text}");
-formatted_id!(commit_card_ref_selector(id: &str) -> String, "{COMMIT_CARD_REF_PREFIX}{id}");
-const REF_FOLDER_PREFIX: &str = "ref-folder-";
-const REMOTE_MENU_PREFIX: &str = "remote-menu-";
-const REMOTE_FETCH_PREFIX: &str = "remote-fetch-";
-const SUBTREE_PULL_PREFIX: &str = "subtree-pull-";
+formatted_id!(commit_card_copy_selector(text: &str) -> String, "commit-card-copy-{text}");
+formatted_id!(commit_card_ref_selector(id: &str) -> String, "commit-card-ref-{id}");
 const STASH_APPLY_PREFIX: &str = "stash-apply-";
 const STASH_POP_PREFIX: &str = "stash-pop-";
 const STASH_DROP_PREFIX: &str = "stash-drop-";
@@ -2415,10 +2310,10 @@ const STASH_DROP_CANCEL_PREFIX: &str = "stash-drop-cancel-";
 pub const SIDEBAR_MORE_ID: &str = "sidebar-more";
 pub const SIDEBAR_NAME_ID: &str = "sidebar-name";
 pub const SIDEBAR_RAIL_HEAD_ID: &str = "sidebar-rail-head";
-formatted_id!(ref_folder_selector => ref_folder_id(key: &str), "{REF_FOLDER_PREFIX}{key}");
-formatted_id!(remote_menu_selector(remote: &str) -> String, "{REMOTE_MENU_PREFIX}{remote}");
-formatted_id!(remote_fetch_selector => remote_fetch_id(remote: &str), "{REMOTE_FETCH_PREFIX}{remote}");
-formatted_id!(subtree_pull_selector => subtree_pull_id(row: &str), "{SUBTREE_PULL_PREFIX}{row}");
+formatted_id!(ref_folder_selector => ref_folder_id(key: &str), "ref-folder-{key}");
+formatted_id!(remote_menu_selector(remote: &str) -> String, "remote-menu-{remote}");
+formatted_id!(remote_fetch_selector => remote_fetch_id(remote: &str), "remote-fetch-{remote}");
+formatted_id!(subtree_pull_selector => subtree_pull_id(row: &str), "subtree-pull-{row}");
 
 pub fn stash_row_button_selector(action: StashRowAction, row: &str) -> String {
     let prefix = match action {
@@ -2521,15 +2416,13 @@ pub const FLOW_PANEL_SELECTOR: &str = "flow-panel";
 pub const FLOW_DIALOG_CANCEL_ID: &str = "flow-dialog-cancel";
 pub const FLOW_DIALOG_SELECTOR: &str = "flow-dialog";
 pub const FLOW_EMPTY_SELECTOR: &str = "flow-empty";
-const FLOW_ROW_PREFIX: &str = "flow-row-";
-const FLOW_ACTION_PREFIX: &str = "flow-action-";
 
 pub const FLOW_LIST_ID: &str = "flow-list";
 
-formatted_id!(flow_row_selector(id: &str) -> String, "{FLOW_ROW_PREFIX}{id}");
+formatted_id!(flow_row_selector(id: &str) -> String, "flow-row-{id}");
 prefixed_id!(flow_step_id, FLOW_STEP_PREFIX = "flow-step-", &str);
 formatted_id!(flow_node_label_id(selector: &str) -> SharedString, "{selector}-label");
-formatted_id!(flow_action_id(id: &str, action: &str) -> SharedString, "{FLOW_ACTION_PREFIX}{action}-{id}");
+formatted_id!(flow_action_id(id: &str, action: &str) -> SharedString, "flow-action-{action}-{id}");
 pub const SWITCHER_SEARCH_ID: &str = "switcher-search";
 
 pub const FLOW_RUN_ID: &str = "flow-run";
@@ -2551,9 +2444,8 @@ pub const FLOW_STEPPER_CONCURRENCY_KEY: &str = "flow-concurrency";
 pub const FLOW_STEPPER_ATTEMPTS_KEY: &str = "flow-attempts";
 pub const FLOW_STEPPER_PARALLEL_KEY: &str = "flow-max-parallel";
 pub const FLOW_STEPPER_STEPS_KEY: &str = "flow-max-steps";
-const FLOW_PORT_PREFIX: &str = "flow-port-";
 
-formatted_id!(flow_port_id(node: &str, outcome: &str) -> SharedString, "{FLOW_PORT_PREFIX}{node}-{outcome}");
+formatted_id!(flow_port_id(node: &str, outcome: &str) -> SharedString, "flow-port-{node}-{outcome}");
 pub const FLOW_TAB_DESIGNER_ID: &str = "flow-tab-designer";
 pub const FLOW_WORKSPACE_EMPTY_SELECTOR: &str = "flow-workspace-empty";
 pub const FLOW_RUN_DIALOG_SELECTOR: &str = "flow-run-dialog";
@@ -2590,34 +2482,24 @@ pub const MULTIPLAN_ANSWER_ID: &str = "answer";
 pub const MULTIPLAN_REOPEN_ID: &str = "reopen";
 pub const MULTIPLAN_ACCEPT_ID: &str = "accept";
 pub const MULTIPLAN_DISMISS_ID: &str = "dismiss";
-const MULTIPLAN_QUESTION_PREFIX: &str = "multiplan-question-";
 
 pub const MULTIPLAN_NOTE_ID: &str = "note";
 
-formatted_id!(multiplan_question_button_id(question: &str, action: &str) -> SharedString, "{MULTIPLAN_QUESTION_PREFIX}{question}-{action}");
+formatted_id!(multiplan_question_button_id(question: &str, action: &str) -> SharedString, "multiplan-question-{question}-{action}");
 
-pub const CONSTELLATION_CARD_PREFIX: &str = "constellation-card";
-
-pub const CONSTELLATION_DIFF_PREFIX: &str = "constellation-diff";
-pub const CONSTELLATION_TITLE_PREFIX: &str = "constellation-title";
-pub const CONSTELLATION_OPEN_PREFIX: &str = "constellation-open";
-pub const CONSTELLATION_REVIEWED_PREFIX: &str = "constellation-reviewed";
-
-pub const CONSTELLATION_LOCATION_PREFIX: &str = "constellation-location";
-
-formatted_id!(constellation_location_id(index: usize) -> SharedString, "{CONSTELLATION_LOCATION_PREFIX}-{index}");
+formatted_id!(constellation_location_id(index: usize) -> SharedString, "constellation-location-{index}");
 
 pub const CONSTELLATION_RESIZE_PREFIXES: [&str; 3] =
     ["constellation-resize-right", "constellation-resize-bottom", "constellation-resize-corner"];
 pub const CONSTELLATION_CODE_PREFIX: &str = "constellation-code";
 
-formatted_id!(constellation_title_id(index: usize) -> SharedString, "{CONSTELLATION_TITLE_PREFIX}-{index}");
-formatted_id!(constellation_card_id(index: usize) -> String, "{CONSTELLATION_CARD_PREFIX}-{index}");
-formatted_id!(constellation_line_id(index: usize, line: usize) -> SharedString, "{CONSTELLATION_DIFF_PREFIX}-{index}-{line}");
-formatted_id!(constellation_open_id(index: usize) -> SharedString, "{CONSTELLATION_OPEN_PREFIX}-{index}");
-formatted_id!(constellation_reviewed_id(index: usize) -> SharedString, "{CONSTELLATION_REVIEWED_PREFIX}-{index}");
-formatted_id!(feedback_kind_id(index: usize) -> SharedString, "{FEEDBACK_KIND_ID_PREFIX}-{index}");
-formatted_id!(feedback_remove_id(index: usize) -> SharedString, "{FEEDBACK_REMOVE_ID_PREFIX}-{index}");
+formatted_id!(constellation_title_id(index: usize) -> SharedString, "constellation-title-{index}");
+formatted_id!(constellation_card_id(index: usize) -> String, "constellation-card-{index}");
+formatted_id!(constellation_line_id(index: usize, line: usize) -> SharedString, "constellation-diff-{index}-{line}");
+formatted_id!(constellation_open_id(index: usize) -> SharedString, "constellation-open-{index}");
+formatted_id!(constellation_reviewed_id(index: usize) -> SharedString, "constellation-reviewed-{index}");
+formatted_id!(feedback_kind_id(index: usize) -> SharedString, "feedback-kind-{index}");
+formatted_id!(feedback_remove_id(index: usize) -> SharedString, "feedback-remove-{index}");
 
 pub const AGENT_RUNS_LIST_ID: &str = "agent-runs-list";
 pub const AGENT_RUNS_EMPTY_SELECTOR: &str = "agent-runs-empty";
@@ -2746,9 +2628,8 @@ pub const AGENT_TOOLING_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     cancel_id: "agent-tooling-confirm-cancel",
     selector: "agent-tooling-confirmation",
 };
-const AGENT_CHANNEL_MODE_PREFIX: &str = "agent-bus-mode-";
 
-formatted_id!(agent_bus_mode_id(principal: &str, mode: &str) -> SharedString, "{AGENT_CHANNEL_MODE_PREFIX}{mode}-{principal}");
+formatted_id!(agent_bus_mode_id(principal: &str, mode: &str) -> SharedString, "agent-bus-mode-{mode}-{principal}");
 prefixed_id!(agent_changed_file_id, AGENT_CHANGED_FILE_PREFIX = "agent-changed-file-", usize);
 prefixed_id!(agent_bus_release_id, AGENT_CHANNEL_RELEASE_PREFIX = "agent-bus-release-", &str);
 prefixed_id!(agent_tooling_scope_id, AGENT_TOOLING_SCOPE_PREFIX = "agent-tooling-scope-", &str);
@@ -2768,16 +2649,13 @@ pub const AGENT_RUN_COPY_WORKTREE_ID: &str = "agent-run-copy-worktree";
 pub const AGENT_RUN_REPOSITORY_ID: &str = "agent-run-repository";
 
 pub const AGENT_RUN_GROUP_PREFIX: &str = "agent-run-group-";
-const AGENT_RUN_TOOLBAR_PREFIX: &str = "agent-run-toolbar-";
-const AGENT_RUN_CONSOLE_TAB_PREFIX: &str = "agent-run-console-tab-";
-const FLOW_DECISION_PREFIX: &str = "flow-decision-";
 
 prefixed_id!(agent_run_row_id, AGENT_RUN_ROW_PREFIX = "agent-run-row-", &AgentRunId);
 prefixed_id!(agent_run_answer_id, AGENT_RUN_ANSWER_PREFIX = "agent-run-answer-", &AgentRunId);
-formatted_id!(agent_run_toolbar_id(run_id: &AgentRunId, control: RunControl) -> SharedString, "{AGENT_RUN_TOOLBAR_PREFIX}{}-{run_id}", control.slug());
+formatted_id!(agent_run_toolbar_id(run_id: &AgentRunId, control: RunControl) -> SharedString, "agent-run-toolbar-{}-{run_id}", control.slug());
 pub const AGENT_TASK_ROLE_KEY: &str = "agent-task-role";
 prefixed_id!(agent_task_kind_id, AGENT_TASK_KIND_PREFIX = "agent-task-kind-", &str);
-formatted_id!(agent_run_console_tab_id(tab: ConsoleTab) -> SharedString, "{AGENT_RUN_CONSOLE_TAB_PREFIX}{}", tab.slug());
+formatted_id!(agent_run_console_tab_id(tab: ConsoleTab) -> SharedString, "agent-run-console-tab-{}", tab.slug());
 
 pub fn flow_decision_id(execution_id: &str, decision: FlowDecision) -> SharedString {
     let slug = match decision {
@@ -2786,7 +2664,7 @@ pub fn flow_decision_id(execution_id: &str, decision: FlowDecision) -> SharedStr
         FlowDecision::Resume => "resume",
         FlowDecision::Stop => "stop",
     };
-    SharedString::from(format!("{FLOW_DECISION_PREFIX}{slug}-{execution_id}"))
+    SharedString::from(format!("flow-decision-{slug}-{execution_id}"))
 }
 pub const FLOW_RUN_ISOLATION_ID: &str = "flow-run-isolation";
 pub const REVISION_BROWSER_MODAL_SELECTOR: &str = "revision-browser-modal";
@@ -2820,9 +2698,8 @@ pub const PR_DEFER_INPUT_ID: &str = "pull-request-defer-input";
 pub const PR_DEFER_SUBMIT_ID: &str = "pull-request-defer-submit";
 pub const PR_DEFER_CANCEL_ID: &str = "pull-request-defer-cancel";
 pub const PR_DEFERRED_TOGGLE_ID: &str = "pull-request-deferred-toggle";
-const PR_DEFER_PRESET_PREFIX: &str = "pull-request-defer-preset-";
 
-formatted_id!(pr_defer_preset_id(minutes: u64) -> String, "{PR_DEFER_PRESET_PREFIX}{minutes}");
+formatted_id!(pr_defer_preset_id(minutes: u64) -> String, "pull-request-defer-preset-{minutes}");
 
 pub const HOVERCARD_FOOTER_SELECTOR: &str = "hovercard-footer";
 

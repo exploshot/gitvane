@@ -23,8 +23,6 @@ pub const MULTIPLAN_SHARED_CUT: &str =
 pub const MULTIPLAN_SHARED_FAILED: &str = "Could not load the multiplans of your spaces";
 pub const MULTIPLAN_LOAD_FAILED: &str = "Could not load the multiplan";
 pub const MULTIPLAN_CYCLE_FOUND: &str = "Multiplan has a blocking cycle";
-pub const MULTIPLAN_MISSING_PR: &str = "Multiplan PR unavailable";
-pub const MULTIPLAN_MISSING_EDGE: &str = "Multiplan dependency unavailable";
 pub const MULTIPLAN_NO_PR_SELECTED: &str = "No multiplan PR is selected";
 pub const MULTIPLAN_REPOSITORY_ACTION_FAILED: &str = "Could not open the PR repository";
 pub const MULTIPLAN_EMPTY: &str = "No multiplans";
@@ -229,7 +227,7 @@ pub fn programme_nav_label(title: &str, needs_you: Option<usize>) -> String {
 }
 
 pub fn multiplan_missing_edge(id: &str) -> String {
-    format!("{MULTIPLAN_MISSING_EDGE}: {id}")
+    format!("Multiplan dependency unavailable: {id}")
 }
 
 pub fn multiplan_missing_group(id: &str) -> String {
@@ -237,7 +235,7 @@ pub fn multiplan_missing_group(id: &str) -> String {
 }
 
 pub fn multiplan_missing_pr(id: &str) -> String {
-    format!("{MULTIPLAN_MISSING_PR}: {id}")
+    format!("Multiplan PR unavailable: {id}")
 }
 
 pub const MULTIPLAN_REPOSITORY_NOT_OPENED: &str = "Not open locally";
@@ -404,14 +402,13 @@ pub const MULTIPLAN_EDGE_STACK: &str = "Stacked";
 pub const MULTIPLAN_EDGE_PRODUCTION: &str = "Production dependency";
 pub const MULTIPLAN_EDGE_RELATES: &str = "Related";
 pub const MULTIPLAN_EDGE_MERGE_FIRST: &str = "Must merge first";
-const MULTIPLAN_EDGE_BLOCKER_UNKNOWN: &str = "blocker unknown";
 
 pub fn multiplan_edge_blocked(rationale: &str, blocker: &str) -> String {
     format!("{rationale}{DOT_SEPARATOR}blocked by {blocker}")
 }
 
 pub fn multiplan_edge_blocker_unknown(rationale: &str) -> String {
-    format!("{rationale}{DOT_SEPARATOR}{MULTIPLAN_EDGE_BLOCKER_UNKNOWN}")
+    format!("{rationale}{DOT_SEPARATOR}blocker unknown")
 }
 
 pub fn multiplan_critical_path(keys: &str, minutes: i64) -> String {

@@ -113,7 +113,6 @@ pub fn pull_previous(oid: &str) -> String {
 pub fn pull_target(oid: &str) -> String {
     format!("Fetched commit: {oid}")
 }
-pub const PULL_REFUSED: &str = "Pull refused";
 pub const REFUSAL_MISSING_UPSTREAM: &str = "the branch has no upstream";
 pub const REFUSAL_UPSTREAM_GONE: &str = "the upstream branch is not on the remote";
 pub const PUSH_TARGET_CHANGED: &str = "The push target changed. Check it and push again.";
@@ -131,7 +130,7 @@ pub fn pull_done(status: &str) -> String {
 }
 
 pub fn pull_refusal(reason: &str) -> String {
-    format!("{PULL_REFUSED}: {reason}")
+    format!("Pull refused: {reason}")
 }
 
 pub fn git_exit_reason(exit_code: u8, reason: &impl std::fmt::Display) -> String {
@@ -281,8 +280,6 @@ pub const REJECTED_PUSH_DEFAULT_BRANCH_UNKNOWN: &str =
 pub const REJECTED_PUSH_EXPAND_FIRST: &str =
     "More commits would be lost than are listed below. Expand the list first.";
 
-pub const REJECTED_PUSH_PROTECTION_UNKNOWN: &str =
-    "GitVane could not check whether this branch is protected";
 pub const REJECTED_PUSH_NO_PROVIDER: &str = "no provider is available";
 pub const REJECTED_PUSH_NOT_LINKED: &str = "this repository is not linked to a signed-in provider";
 pub const REJECTED_PUSH_UNVERIFIED: &str =
@@ -291,7 +288,7 @@ pub const REJECTED_PUSH_NO_TARGET: &str =
     "Pull is unavailable: the remote branch and commit could not be determined.";
 
 pub fn rejected_push_protection_unknown(reason: &str) -> String {
-    format!("{REJECTED_PUSH_PROTECTION_UNKNOWN}: {reason}")
+    format!("GitVane could not check whether this branch is protected: {reason}")
 }
 
 pub fn rejected_push_more(total: usize, listed: usize) -> String {

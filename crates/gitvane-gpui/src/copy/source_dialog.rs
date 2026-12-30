@@ -84,10 +84,9 @@ pub const JOB_LISTING_HOSTS: &str = "Reading SSH config hosts";
 pub const JOB_LISTING_DIRECTORY: &str = "Listing remote directory";
 pub const JOB_RESOLVING_SSH_USER: &str = "Reading the SSH user";
 pub const REMOTE_USER_FAILED: &str = "Could not read the SSH user for this host.";
-const REMOTE_EFFECTIVE_USER_PREFIX: &str = "SSH user: ";
 
 pub fn remote_effective_user(user: &str) -> String {
-    format!("{REMOTE_EFFECTIVE_USER_PREFIX}{user}")
+    format!("SSH user: {user}")
 }
 
 pub fn clone_hint(forge: &str, transport: &str) -> String {

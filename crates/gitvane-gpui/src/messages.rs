@@ -39,7 +39,6 @@ gpui::actions!(gitvane, [OpenSandboxingSettings]);
 
 const CLIPBOARD_GROUP: &str = "clipboard";
 const TOAST_GROUP: &str = "toast";
-const AUTOMATIC_FETCH_GROUP: &str = "automatic-fetch";
 pub const KEYCHAIN_GROUP: &str = "keychain";
 pub const MESSAGES_TARGET: &str = "gitvane::messages";
 pub const PR_SWEEP_GROUP: &str = "pull-request-sweep";
@@ -310,7 +309,7 @@ pub fn command_failure(summary: &str, remote: Option<&str>, error: &Error) -> Co
 
 pub fn automatic_fetch_key(common: &Path, remote: &str) -> MessageKey {
     MessageKey {
-        group: format!("{AUTOMATIC_FETCH_GROUP}:{}", common.display()),
+        group: format!("automatic-fetch:{}", common.display()),
         kind: MessageKind::AutomaticFetch,
         code: Some(remote.to_owned()),
     }

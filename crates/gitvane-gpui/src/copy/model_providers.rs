@@ -94,7 +94,6 @@ pub const MODEL_REASON_SIGN_IN_FIRST: &str = "Finish the running sign-in first";
 pub const MODEL_NO_ACCOUNT: &str = "No account yet";
 pub const MODEL_ACTION_CANCEL: &str = "Cancel sign-in";
 pub const MODEL_ACTION_OPEN_SIGN_IN: &str = "Open sign-in page";
-pub const MODEL_ACTION_COPY_INSTALL: &str = "Copy install command";
 pub const MODEL_ACTION_COPY_LOGIN: &str = "Copy terminal sign-in command";
 pub const MODEL_ACTION_SIGN_IN: &str = "Sign in";
 pub const MODEL_ACTION_SIGN_IN_AGAIN_HERE: &str = "Sign in again on this computer";
@@ -119,7 +118,7 @@ pub fn model_vm_sign_ins(count: usize) -> String {
 }
 
 pub fn model_install_action(tool: &str) -> String {
-    format!("{tool}: {MODEL_ACTION_COPY_INSTALL}")
+    format!("{tool}: Copy install command")
 }
 
 pub fn sign_ins_in_use(label: &str) -> String {

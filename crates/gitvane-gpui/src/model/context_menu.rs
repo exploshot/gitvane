@@ -45,7 +45,6 @@ const FIRST_MAINLINE_PARENT: u32 = 1;
 const ROOT_PARENT_COUNT: usize = 0;
 const MERGE_PARENT_COUNT: usize = 1;
 const SINGLE_PARENT_COUNT: usize = 1;
-const MESSAGE_BODY_SEPARATOR: &str = "\n\n";
 const NAME_STAGES: &[&str] = &[];
 const TAG_STAGES: &[&str] = &[copy::PROMPT_CREATE_TAG];
 const ANNOTATED_TAG_STAGES: &[&str] = &[copy::PROMPT_CREATE_TAG, copy::PROMPT_TAG_ANNOTATION];
@@ -53,7 +52,6 @@ const WORKTREE_STAGES: &[&str] = &[copy::PROMPT_WORKTREE_NAME, copy::PROMPT_WORK
 const COMPARE_STAGES: &[&str] = &[copy::PROMPT_COMPARE_TARGET];
 const EDIT_MESSAGE_STAGES: &[&str] = &[copy::PROMPT_EDIT_MESSAGE];
 const PASTE_PATCH_STAGES: &[&str] = &[copy::PROMPT_PASTE_PATCH];
-const PATCH_TEXT_NEWLINE: &str = "\n";
 const RENAME_STAGES: &[&str] = &[copy::PROMPT_RENAME];
 const UPSTREAM_STAGES: &[&str] = &[copy::PROMPT_SET_UPSTREAM];
 
@@ -1552,7 +1550,7 @@ fn viewed(target: &ContextTarget, pick: impl Fn(&RefView) -> bool) -> bool {
 
 fn full_message(summary: &str, body: Option<&str>) -> String {
     match body.map(str::trim).filter(|body| !body.is_empty()) {
-        Some(body) => format!("{summary}{MESSAGE_BODY_SEPARATOR}{body}"),
+        Some(body) => format!("{summary}\n\n{body}"),
         None => summary.to_owned(),
     }
 }
@@ -1566,7 +1564,7 @@ pub fn submit(
     let given = answers.first().filter(|answer| !answer.trim().is_empty());
     let given = given.ok_or(OperationRefusal::EmptyName)?;
     if command == C::PastePatch {
-        return Ok(ContextEffect::Plan(apply_patch_plan(format!("{given}{PATCH_TEXT_NEWLINE}"))));
+        return Ok(ContextEffect::Plan(apply_patch_plan(format!("{given}\n"))));
     }
     let name = given.trim();
     let second = answers.get(1).map(|answer| answer.trim()).filter(|answer| !answer.is_empty());

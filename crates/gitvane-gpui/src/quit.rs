@@ -27,8 +27,6 @@ pub const QUIT_DRAIN_BUDGET: Duration = Duration::from_secs(5);
 pub const QUIT_DRAIN_OPERATION: &str = "quit_drain";
 pub const RUNTIME_SHUTDOWN_BUDGET: Duration = Duration::from_secs(1);
 pub const PREVIEW_STOP_BUDGET: Duration = Duration::from_secs(8);
-const PREVIEWS_NOT_STOPPED: &str =
-    "a running preview or test command was not stopped before the quit";
 pub const EXIT_BUDGET: Duration = Duration::from_secs(3);
 pub const LAST_RESORT_EXIT_BUDGET: Duration = Duration::from_secs(60);
 const EXIT_QUIT: i32 = 0;
@@ -36,7 +34,6 @@ const CACHE_SEAL_BUDGET: Duration = Duration::from_secs(1);
 const CACHE_SEAL_OPERATION: &str = "cache_seal";
 const CACHE_IDLE_SPAN: Duration = Duration::from_secs(30);
 const CACHE_COMPACTION_OPERATION: &str = "cache_compaction";
-const CACHE_NOT_SEALED: &str = "the cache was not sealed; the next start repairs it";
 const MAC_QUIT_KEYSTROKE: &str = "cmd-q";
 const OTHER_QUIT_KEYSTROKE: &str = "ctrl-q";
 const OUTSIDE_TERMINAL_CONTEXT: &str = "!Terminal";
@@ -124,7 +121,7 @@ impl CacheSettler {
     pub async fn seal(self) {
         let sealing = run_blocking(CACHE_SEAL_OPERATION, move || seal_cache_store(&self.cache));
         if let Err(error) = bounded(CACHE_SEAL_BUDGET, sealing).await {
-            tracing::warn!(%error, "{CACHE_NOT_SEALED}");
+            tracing::warn!(%error, "the cache was not sealed; the next start repairs it");
         }
     }
 
@@ -183,8 +180,6 @@ pub fn exit_if_still_running_after(budget: Duration) {
     });
 }
 
-const TERMINALS_NOT_CLOSED: &str =
-    "a terminal session was not closed before the quit; the drain continues without it";
 const TERMINAL_DRAIN_REAP_MARGIN: Duration = Duration::from_secs(1);
 
 pub fn drain(
@@ -213,7 +208,7 @@ pub fn drain(
         });
         let (terminals, drained) = tokio::join!(terminals, mutations);
         if let Err(error) = terminals {
-            tracing::warn!(%error, "{TERMINALS_NOT_CLOSED}");
+            tracing::warn!(%error, "a terminal session was not closed before the quit; the drain continues without it");
         }
         cache.seal().await;
         drained
@@ -226,7 +221,7 @@ pub fn stop_repository_runs(runtime: &RepositoryRuntime) -> RuntimeFuture<()> {
     run_on(&runtime.handle, async move {
         let stopping = async { tokio::join!(bisect_runs, async { host?.stop_all().await }).1 };
         if let Err(error) = bounded(PREVIEW_STOP_BUDGET, stopping).await {
-            tracing::warn!(%error, "{PREVIEWS_NOT_STOPPED}");
+            tracing::warn!(%error, "a running preview or test command was not stopped before the quit");
         }
         Ok(())
     })

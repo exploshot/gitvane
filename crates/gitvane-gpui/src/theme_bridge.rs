@@ -15,7 +15,6 @@ use crate::theme::{self, Palette};
 const STYLE_KEY: &str = "style";
 const SYNTAX_KEY: &str = "syntax";
 const COLOR_KEY: &str = "color";
-const HEX_COLOR_PREFIX: char = '#';
 
 const SELECTION_ALPHA: f32 = 0.45;
 const SEARCH_MATCH_ALPHA: f32 = 0.75;
@@ -38,7 +37,7 @@ fn build_theme(dark: bool, language: Option<SyntaxLanguage>) -> Option<Arc<Highl
     for (capture, color) in
         kinds.into_iter().chain([(EMBEDDED_CAPTURE, theme::palette_of(dark).text)])
     {
-        let color = format!("{HEX_COLOR_PREFIX}{color:06x}");
+        let color = format!("#{color:06x}");
         syntax.insert(capture.to_owned(), json!({ COLOR_KEY: color }));
     }
     serde_json::from_value::<HighlightTheme>(value).ok().map(Arc::new)

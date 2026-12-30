@@ -328,16 +328,14 @@ pub const PR_HEADER_MORE: &str = "More";
 pub const PR_HEADER_SCOPE_TITLE: &str = "View";
 pub const REPO_PR_SCOPE_CUSTOM: &str = "Custom";
 pub const PR_VIEW_REMOVE: &str = "\u{d7}";
-pub const PR_VIEW_REFUSED_PREFIX: &str = "A saved view cannot hold this qualifier: ";
-pub const PR_VIEW_UNSUPPORTED_PREFIX: &str = "GitVane does not support the qualifier: ";
 pub const PR_VIEW_EMPTY_QUERY: &str = "Enter a filter before saving a view.";
 
 pub fn pr_view_unsupported(qualifier: &str) -> String {
-    format!("{PR_VIEW_UNSUPPORTED_PREFIX}{qualifier}")
+    format!("GitVane does not support the qualifier: {qualifier}")
 }
 
 pub fn pr_view_refused(qualifier: &str) -> String {
-    format!("{PR_VIEW_REFUSED_PREFIX}{qualifier}")
+    format!("A saved view cannot hold this qualifier: {qualifier}")
 }
 
 pub const PR_LOAD_MORE: &str = "Load more";

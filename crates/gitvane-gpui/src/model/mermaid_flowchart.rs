@@ -129,7 +129,6 @@ const ID_JOINERS: [char; 2] = ['-', '.'];
 const CLASS_MARK: &str = ":::";
 const TITLE_OPEN: char = '[';
 const TITLE_CLOSE: char = ']';
-const NOTE_ID: &str = "[note]";
 const LABEL_BAR: char = '|';
 const GROUP_SEPARATOR: char = '&';
 const TEXT_EDGES: [(&str, &[&str]); 3] = [
@@ -406,7 +405,7 @@ impl Flowchart {
     }
 
     pub(super) fn note(&mut self, target: Option<usize>, text: &str) -> Result<(), MermaidError> {
-        let id = format!("{NOTE_ID}{}", self.nodes.len());
+        let id = format!("[note]{}", self.nodes.len());
         let note = self.state(&id, &wrapped_label(text)?, DiagramShape::Box)?;
         let Some(target) = target else { return Ok(()) };
         let line = LineStyle::Dashed;

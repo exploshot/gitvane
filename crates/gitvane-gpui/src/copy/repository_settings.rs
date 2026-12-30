@@ -92,12 +92,11 @@ pub const REPO_SETTINGS_CHANGE_FAILED: &str = "The confirmed change could not be
 pub const REPO_SETTINGS_REMOVE_TRACKER_TITLE: &str = "Disconnect this issue tracker?";
 pub const REPO_SETTINGS_REMOVE_TRACKER_WARNING: &str =
     "The stored credential is deleted and the tracker is removed for every repository.";
-pub const REMOTE_NOT_CONNECTED_PREFIX: &str = "No connected account found for remote ";
 pub const CONNECT_REMOTE_UNAVAILABLE: &str = "This remote cannot be connected";
 pub const INTEGRATIONS_UNAVAILABLE: &str = "Integrations are unavailable in this session";
 
 pub fn remote_not_connected(remote: &str) -> String {
-    format!("{REMOTE_NOT_CONNECTED_PREFIX}{remote}")
+    format!("No connected account found for remote {remote}")
 }
 
 pub fn grants_unreadable(count: usize) -> String {

@@ -40,7 +40,6 @@ pub const DEPENDENCY_MAJOR_UPGRADE: &str = "Major upgrade available";
 pub const DEPENDENCY_COMPARE_TITLE: &str = "Compared with parent revision";
 pub const DEPENDENCY_EVIDENCE_TITLE: &str = "Advisory evidence";
 pub const DEPENDENCY_CORPUS_TITLE: &str = "Advisory corpus";
-pub const DEPENDENCY_UNRESOLVED: &str = "unresolved";
 pub const DEPENDENCY_WITHDRAWN: &str = "withdrawn";
 pub const DEPENDENCY_RELEASE_UNKNOWN: &str = "Release information unavailable";
 pub const DEPENDENCY_RELEASE_OFFLINE: &str = "Release information unavailable offline";
@@ -73,7 +72,7 @@ pub fn dependency_summary_line(dependencies: usize, advisories: usize, clear: bo
 pub fn dependency_versions(declared: &str, resolved: Option<&str>) -> String {
     match resolved {
         Some(version) => format!("{declared} {ARROW} {version}"),
-        None => format!("{declared} ({DEPENDENCY_UNRESOLVED})"),
+        None => format!("{declared} (unresolved)"),
     }
 }
 

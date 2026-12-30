@@ -168,11 +168,9 @@ pub const COMMIT_DATE_FORMAT: &str = "%Y-%m-%d %H:%M";
 
 pub const REPOSITORY_PATH_UNNAMED: &str = "The repository path has no directory name";
 
-const COMPARE_PATH_SEPARATOR: &str = " -- ";
-
 pub fn compare_subject(old: &str, new: &str, path: Option<&str>) -> String {
     match path {
-        Some(path) => format!("{old}..{new}{COMPARE_PATH_SEPARATOR}{path}"),
+        Some(path) => format!("{old}..{new} -- {path}"),
         None => format!("{old}..{new}"),
     }
 }
@@ -244,7 +242,6 @@ pub fn worktree_name_branch(name: &str, branch: &str) -> String {
     format!("{name}{DETAIL_SEPARATOR}{branch}")
 }
 pub const WORKTREE_ROW_UNAVAILABLE: &str = "Unavailable";
-pub const WORKTREE_OVERLAP_HINT_PREFIX: &str = "Also uncommitted in";
 pub fn worktree_overlap_partner_line(
     partner: &str,
     files: &[String],
@@ -254,7 +251,7 @@ pub fn worktree_overlap_partner_line(
     if hidden_files > 0 {
         shown.push_str(&format!(" (+{hidden_files} more)"));
     }
-    format!("{WORKTREE_OVERLAP_HINT_PREFIX} {partner}: {shown}")
+    format!("Also uncommitted in {partner}: {shown}")
 }
 pub fn worktree_overlap_hint(lines: &[String], hidden_partners: usize) -> String {
     let mut text = lines.join("\n");

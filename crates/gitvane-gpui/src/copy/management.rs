@@ -29,8 +29,6 @@ pub const REBIND_WARNING: &str = "Another checkout holds these team documents. I
      trusted devices.";
 pub const REBIND_CONFIRM: &str = "It is gone, move them";
 const REBIND_FROM_UNKNOWN: &str = "GitVane does not know where the old checkout was.";
-const REBIND_FROM_UNREACHABLE: &str =
-    "The old checkout can be one of these, which cannot be opened now: ";
 pub const TEAM_DOCUMENT_SYNC: &str = "Sync document";
 pub const TEAM_DOCUMENT_PLACEHOLDER: &str = "multiplan";
 pub const JOB_SYNCING_TEAM_DOCUMENT: &str = "Syncing team document";
@@ -103,7 +101,10 @@ pub fn rebind_subject(
     let from = if unreachable.is_empty() {
         REBIND_FROM_UNKNOWN.to_owned()
     } else {
-        format!("{REBIND_FROM_UNREACHABLE}{}", unreachable.join(LIST_SEPARATOR))
+        format!(
+            "The old checkout can be one of these, which cannot be opened now: {}",
+            unreachable.join(LIST_SEPARATOR)
+        )
     };
     format!(
         "Move {} and {} to {repository}. {from}",
@@ -190,9 +191,8 @@ pub const SUBMODULE_PRESENT: &str = "Present";
 pub const SUBMODULE_MISSING: &str = "Not checked out";
 pub const SUBMODULE_EMPTY_DIRECTORY: &str = "Empty directory";
 pub const SUBMODULE_NOT_REPOSITORY: &str = "Not a repository";
-pub const SUBMODULE_REFUSED: &str = "Refused";
 pub fn submodule_refused(reason: &str) -> String {
-    format!("{SUBMODULE_REFUSED}: {reason}")
+    format!("Refused: {reason}")
 }
 pub const SUBMODULE_UNREADABLE: &str = "Unreadable";
 pub const SUBMODULE_UNDECLARED: &str = "Undeclared";
@@ -204,7 +204,6 @@ const SUBMODULE_DIRTY: &str = "Dirty";
 const DIRTY_MODIFIED: &str = "modified";
 const DIRTY_STAGED: &str = "staged";
 const DIRTY_UNTRACKED: &str = "untracked";
-pub const SUBMODULE_DIRTY_UNKNOWN: &str = "Dirty state unknown";
 pub const SUBMODULE_AVAILABLE: &str = "Available";
 pub const SUBMODULE_FIELD_URL: &str = "URL";
 pub const SUBMODULE_FIELD_RESOLVED: &str = "Resolves to";
@@ -226,10 +225,9 @@ pub const SUBMODULE_ANSWER_NO: &str = "No";
 pub const SUBMODULE_NO_URL: &str = "No URL declared";
 pub const SUBMODULE_URL_SANITISED: &str = "Sanitized for display";
 pub const SUBMODULE_NO_STAGE: &str = "No stage recorded";
-pub const SUBMODULE_DECLARED_NAME: &str = "Declared name";
 
 pub fn declared_name(name: &str) -> String {
-    format!("{SUBMODULE_DECLARED_NAME}: {name}")
+    format!("Declared name: {name}")
 }
 
 pub const SUBMODULE_MODAL_CLOSE: &str = "Close";
@@ -470,7 +468,7 @@ pub fn dirty_unknown(reason: shared_types::SubmoduleDirtyUnknown) -> String {
         Reason::PathRefused => "path refused",
         Reason::ScanFailed => "scan failed",
     };
-    format!("{SUBMODULE_DIRTY_UNKNOWN} \u{b7} {text}")
+    format!("Dirty state unknown \u{b7} {text}")
 }
 
 pub fn dirty_counts(modified: u32, staged: u32, untracked: u32) -> String {

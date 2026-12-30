@@ -16,7 +16,6 @@ pub const ACCOUNT_SIGN_IN_EXCHANGING: &str = "Finishing sign-in…";
 pub const ACCOUNT_SIGN_IN_CODE: &str = "Enter this code in your browser";
 pub const ACCOUNT_SIGN_IN_COPY_CODE: &str = "Copy code";
 pub const ACCOUNT_SIGN_IN_OPEN_VERIFICATION: &str = "Open verification page";
-pub const ACCOUNT_SIGN_IN_EXPIRES: &str = "Expires in";
 pub const ACCOUNT_SIGN_IN_POLL_FAILED: &str = "Sign-in status could not be read";
 pub const ACCOUNT_SIGN_IN_CANCEL_FAILED: &str = "Sign-in could not be cancelled";
 pub const ACCOUNT_SIGN_IN_OPEN_FAILED: &str = "The verification page could not be opened";
@@ -166,7 +165,7 @@ pub fn credential_state(reason: CredentialStoreUnavailableReason) -> &'static st
 }
 
 pub fn account_expires(seconds: u32) -> String {
-    format!("{ACCOUNT_SIGN_IN_EXPIRES} {seconds}s")
+    format!("Expires in {seconds}s")
 }
 
 const ORIGIN_SCHEME: &str = "https://";

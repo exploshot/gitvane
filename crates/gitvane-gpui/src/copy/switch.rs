@@ -25,9 +25,6 @@ pub const SWITCH_BLOCKED_OPEN_REPOSITORY: &str =
     "Open the repository window to choose how to handle these changes.";
 
 const SWITCH_RETURN_APPLIED: &str = "Local changes are back on this branch";
-const SWITCH_RETURN_APPLIED_ENTRY_KEPT: &str =
-    "Local changes are back on this branch; the stash entry could not be removed";
-const SWITCH_RETURN_KEPT: &str = "Local changes stayed in the stash";
 const SWITCH_UNTRACKED_CONSENT_REQUIRED: &str =
     "Untracked files are in the way of this switch; agree to stash them and retry.";
 
@@ -75,9 +72,11 @@ pub fn local_changes_detail(returned: &shared_types::SwitchReturnOutcome) -> Str
     let mut line = match returned.status {
         SwitchReturnStatus::Applied => SWITCH_RETURN_APPLIED.to_owned(),
         SwitchReturnStatus::AppliedEntryKept => {
-            format!("{SWITCH_RETURN_APPLIED_ENTRY_KEPT}: {stash}")
+            format!(
+                "Local changes are back on this branch; the stash entry could not be removed: {stash}"
+            )
         }
-        SwitchReturnStatus::Kept => format!("{SWITCH_RETURN_KEPT}: {stash}"),
+        SwitchReturnStatus::Kept => format!("Local changes stayed in the stash: {stash}"),
     };
     if let Some(detail) = &returned.detail {
         line.push_str(": ");

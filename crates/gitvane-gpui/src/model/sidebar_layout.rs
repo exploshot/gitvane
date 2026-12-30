@@ -24,16 +24,14 @@ pub const ARRANGEABLE_SECTIONS: [RefSectionKind; 8] = [
     RefSectionKind::PullRequests,
 ];
 
-const ORDER_KEY_PREFIX: &str = "sidebar-order";
-const HIDDEN_KEY_PREFIX: &str = "sidebar-hidden";
 const KEY_SEPARATOR: &str = ":";
 
 fn order_key(position: usize, kind: RefSectionKind) -> String {
-    format!("{ORDER_KEY_PREFIX}{KEY_SEPARATOR}{position}{KEY_SEPARATOR}{}", kind.slug())
+    format!("sidebar-order{KEY_SEPARATOR}{position}{KEY_SEPARATOR}{}", kind.slug())
 }
 
 fn hidden_key(kind: RefSectionKind) -> String {
-    format!("{HIDDEN_KEY_PREFIX}{KEY_SEPARATOR}{}", kind.slug())
+    format!("sidebar-hidden{KEY_SEPARATOR}{}", kind.slug())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

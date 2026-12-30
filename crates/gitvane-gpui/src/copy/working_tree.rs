@@ -60,7 +60,6 @@ pub const COMPOSER_OPTIONS: &str = "Commit options";
 pub const COMPOSER_PUSH_AFTER: &str = "Push after committing";
 pub const COMPOSER_SKIP_HOOKS: &str = "Skip Git hooks";
 pub const COMPOSER_STAGE_TO_COMMIT: &str = "Stage changes to commit";
-const COMPOSER_COMMIT_LEAD: &str = "Commit changes to ";
 pub const COMPOSER_COMMITTING: &str = "Committing…";
 pub const COMPOSER_EMPTY_MESSAGE: &str = "Enter a commit summary";
 pub const COMPOSER_NOTHING_STAGED: &str = "Stage changes before committing";
@@ -85,13 +84,10 @@ pub const MESSAGE_EXPECTED_TICKET_PREFIX: &str =
     "This repository usually starts subjects with a ticket key.";
 pub const MESSAGE_EXPECTED_TICKET_SUFFIX: &str =
     "This repository usually ends subjects with a ticket key.";
-const MESSAGE_SUBJECT_LIMIT_LEAD: &str = "Subject exceeds this repository’s ";
-const MESSAGE_SUBJECT_LIMIT_TAIL: &str = "-character guideline.";
 pub const COMPOSER_SUGGESTION_APPLY: &str = "Apply";
-const COMPOSER_SUGGESTION_LEAD: &str = "Suggested prefix: ";
 
 pub fn message_subject_too_long(limit: usize) -> String {
-    format!("{MESSAGE_SUBJECT_LIMIT_LEAD}{limit}{MESSAGE_SUBJECT_LIMIT_TAIL}")
+    format!("Subject exceeds this repository’s {limit}-character guideline.")
 }
 
 pub fn composer_unfinished_line(operation: &str, takes_message: bool) -> String {
@@ -104,11 +100,11 @@ pub fn composer_unfinished_line(operation: &str, takes_message: bool) -> String 
 }
 
 pub fn composer_suggestion_line(prefix: &str) -> String {
-    format!("{COMPOSER_SUGGESTION_LEAD}{prefix}")
+    format!("Suggested prefix: {prefix}")
 }
 
 pub fn composer_commit_label(count: usize) -> String {
-    format!("{COMPOSER_COMMIT_LEAD}{}", super::plural(count, "file", "files"))
+    format!("Commit changes to {}", super::plural(count, "file", "files"))
 }
 
 pub fn discard_lines_selected(count: usize) -> String {

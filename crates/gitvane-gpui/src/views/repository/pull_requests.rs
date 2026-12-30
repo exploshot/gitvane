@@ -55,10 +55,6 @@ use crate::views::{
 use providers::avatar::AvatarOrigin;
 use workspace_runtime::pull_request_checkout::PULL_REQUEST_HEAD_MOVED;
 
-const STORED_LIST_UNREAD: &str = "the stored pull requests could not be read";
-const STORED_VIEWERS_UNREAD: &str = "the provider accounts could not be read";
-const STORED_TEAMS_UNREAD: &str = "the stored review teams could not be read";
-
 impl RepositoryView {
     pub(super) fn pull_requests_action(
         &mut self,
@@ -417,11 +413,13 @@ impl RepositoryView {
                 };
                 match accounts {
                     Ok(viewers) => view.repository_pull_requests.set_viewers(&viewers.accounts),
-                    Err(error) => tracing::warn!(%error, "{STORED_VIEWERS_UNREAD}"),
+                    Err(error) => tracing::warn!(%error, "the provider accounts could not be read"),
                 }
                 match teams {
                     Ok(stored) => view.repository_pull_requests.set_viewer_teams(stored),
-                    Err(error) => tracing::warn!(%error, "{STORED_TEAMS_UNREAD}"),
+                    Err(error) => {
+                        tracing::warn!(%error, "the stored review teams could not be read")
+                    }
                 }
                 view.repository_pull_requests.apply_stored(generation, &loaded, now)
             });
@@ -431,7 +429,7 @@ impl RepositoryView {
                     cx.notify();
                 }
                 Ok(false) => {}
-                Err(error) => tracing::warn!(%error, "{STORED_LIST_UNREAD}"),
+                Err(error) => tracing::warn!(%error, "the stored pull requests could not be read"),
             }
         });
     }

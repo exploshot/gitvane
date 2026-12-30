@@ -87,7 +87,6 @@ pub const INTEGRATION_REBASE: &str = "Rebase";
 pub const INTEGRATION_NOT_FAST_FORWARD: &str = "The target cannot be fast-forwarded";
 pub const BLOCK_INVALID_PAIR: &str = "These branches cannot be integrated";
 pub const BLOCK_EMPTY: &str = "Nothing to integrate";
-pub const BLOCK_CHECKED_OUT: &str = "Checked out in another worktree";
 pub const BLOCK_DIRTY_TARGET: &str = "The target has uncommitted changes";
 pub const BLOCK_DIRTY_SOURCE: &str = "The source has uncommitted changes";
 pub const BLOCK_MERGE_COMMIT: &str = "The range contains a merge commit";
@@ -266,7 +265,7 @@ pub fn dirty_paths(label: &str, paths: &[String], omitted: usize) -> String {
 }
 
 pub fn checked_out_at(path: &str) -> String {
-    format!("{BLOCK_CHECKED_OUT}: {path}")
+    format!("Checked out in another worktree: {path}")
 }
 
 pub fn integration_leftover(path: &str) -> String {

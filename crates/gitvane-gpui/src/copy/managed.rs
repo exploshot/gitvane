@@ -227,15 +227,13 @@ pub fn agent_backend_detail(backend: Option<IsolationClass>) -> &'static str {
     }
 }
 
-const BYTE_LABEL: &str = "B";
 const BYTE_UNITS: [&str; 3] = ["KiB", "MiB", "GiB"];
-const LARGEST_BYTE_UNIT: &str = "TiB";
 const BYTE_UNIT_STEP: u128 = 1024;
 const BYTE_DECIMAL_SCALE: f64 = 10.0;
 
 pub(super) fn scaled_bytes(bytes: u128) -> String {
     if bytes < BYTE_UNIT_STEP {
-        return format!("{bytes} {BYTE_LABEL}");
+        return format!("{bytes} B");
     }
     let step = BYTE_UNIT_STEP as f64;
     let mut value = bytes as f64;
@@ -246,7 +244,7 @@ pub(super) fn scaled_bytes(bytes: u128) -> String {
             return format!("{rounded:.1} {unit}");
         }
     }
-    format!("{:.1} {LARGEST_BYTE_UNIT}", value / step)
+    format!("{:.1} TiB", value / step)
 }
 
 pub fn snapshot_usage_total(usage: &PullRequestSnapshotUsage) -> String {

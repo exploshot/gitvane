@@ -210,12 +210,10 @@ pub const PATCH_CREATE_FAILED: &str = "Could not create the patch";
 pub const PATCH_READ_FAILED: &str = "Could not read the patch file";
 
 pub fn workdir_compare_subject(sha: &str) -> String {
-    format!("{sha}..{WORKDIR_COMPARE_LABEL}")
+    format!("{sha}..working directory")
 }
 
 pub use workdir_compare_subject as worktree_wip_subject;
-
-const WORKDIR_COMPARE_LABEL: &str = "working directory";
 
 pub const CHECKOUT_FAILED: &str = "Could not check out";
 pub const RENAME_FAILED: &str = "Could not rename the branch";

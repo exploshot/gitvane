@@ -120,7 +120,6 @@ use shared_types::{
 use tokio::sync::{broadcast, mpsc, watch};
 
 const REVIEW_DIAGNOSTICS_GROUP: &str = "review-diagnostics:";
-const REVIEW_CHECKS_FAILURE_GROUP: &str = "review-checks-failure:";
 const REVIEW_STATUS_DIAGNOSTICS_GROUP: &str = "review-status-diagnostics:";
 const REVIEW_DEPENDENCIES_GROUP: &str = "review-dependencies:";
 const REVIEW_FILES_CAPPED_GROUP: &str = "review-files-capped:";
@@ -559,7 +558,7 @@ impl ReviewView {
 
     fn report_checks_failure(&self, lines: &[String], cx: &mut Context<Self>) {
         let target = self.model.target();
-        let group = format!("{REVIEW_CHECKS_FAILURE_GROUP}{}#{}", target.full_path, target.number);
+        let group = format!("review-checks-failure:{}#{}", target.full_path, target.number);
         self.messages.update(cx, |messages, cx| {
             if lines.is_empty() {
                 messages.dismiss_group(&group, cx);

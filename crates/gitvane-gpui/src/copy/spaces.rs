@@ -94,8 +94,6 @@ const COMPARED: &str = "I compared the fingerprint over another channel and it i
 const REPLACES_STORED: &str = "This device already has this space; joining replaces its trusted device list. Continue only if a member told you so over another channel. ";
 const CODE_WAS_USED: &str =
     "This device joined the space. The code you used must be replaced now. ";
-const DEVICE_FORGETS: &str = "This device forgets its copy and its repository links. Reviews stay \
-    on this device.";
 const NO_NEW_CODE: &str = "Continue without a new code";
 const REMOVES_MEMBER: &str = "Every device of this member is removed and their account loses \
     access at the relay.";
@@ -228,7 +226,8 @@ pub fn space_step(of: &SpaceStep) -> SpaceStepText {
                 SpaceDeletion::LocalCopy => ("Delete the local copy", DELETES_COPY),
             };
             step(title, title)
-                .text(format!("{consequence} {DEVICE_FORGETS}"))
+                .text(format!("{consequence} This device forgets its copy and its repository links. Reviews stay \
+    on this device."))
                 .field((format!("Type {} to confirm", space_short_id(*space)).as_str(), ""))
         }
         SpaceStep::TakeVersion { scope, .. } => {

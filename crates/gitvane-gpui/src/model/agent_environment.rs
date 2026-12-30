@@ -7,8 +7,6 @@ use super::{ConsequenceView, ManagedRow, ManagementConfirmation};
 use crate::copy;
 use crate::messages::escape_control;
 
-const AGENT_POOL_ROW_PREFIX: &str = "agent-pool-row-";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnvironmentAction {
     Refresh,
@@ -48,7 +46,7 @@ impl AgentEnvironmentModel {
             .enumerate()
             .map(|(index, profile)| {
                 row(
-                    format!("{AGENT_POOL_ROW_PREFIX}{index}"),
+                    format!("agent-pool-row-{index}"),
                     escape_control(&profile.label),
                     copy::agent_pool_row_meta(
                         copy::tool_name(profile.tool),

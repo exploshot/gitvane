@@ -135,8 +135,6 @@ fn forward<A: 'static>(
     Rc::new(move |action, cx| entity.update(cx, |this, cx| apply(this, action, cx)))
 }
 
-const REFRESH_GROUP_SEPARATOR: char = '\u{1f}';
-
 fn notice_key(notice: &PullRequestNotice) -> MessageKey {
     MessageKey {
         code: Some(notice.identity()),
@@ -146,7 +144,7 @@ fn notice_key(notice: &PullRequestNotice) -> MessageKey {
 
 fn refresh_group(account: &str, repository: Option<&str>) -> String {
     match repository {
-        Some(repository) => format!("{account}{REFRESH_GROUP_SEPARATOR}{repository}"),
+        Some(repository) => format!("{account}\u{1f}{repository}"),
         None => account.to_owned(),
     }
 }

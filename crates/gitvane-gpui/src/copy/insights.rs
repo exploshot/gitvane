@@ -42,7 +42,6 @@ pub const INSIGHTS_NO_MATCHES: &str = "No matching commits.";
 pub const INSIGHTS_WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 pub const INSIGHTS_MONTHS: [&str; 12] =
     ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-pub const INSIGHTS_UPDATED_LABEL: &str = "Updated";
 pub const INSIGHTS_NOT_UPDATED: &str = "Not updated yet";
 pub const INSIGHTS_UNAVAILABLE_PANEL: &str = "Insights are unavailable";
 pub const INSIGHTS_UNAVAILABLE_DETAIL: &str = "The message centre names the reason.";
@@ -51,8 +50,6 @@ pub const INSIGHTS_CI_SLOWEST: &str = "Slowest CI jobs";
 pub const INSIGHTS_DEPENDENCIES_SECTION: &str = "Dependencies";
 pub const INSIGHTS_CI_EMPTY: &str = "No CI data loaded for this branch.";
 pub const INSIGHTS_DEPENDENCIES_EMPTY: &str = "No dependency changes in the loaded history.";
-pub const INSIGHTS_SELECTED_DAYS_MID: &str = " to ";
-pub const INSIGHTS_SELECTED_WEEKDAY_LEAD: &str = " \u{b7} ";
 pub const INSIGHTS_SELECTED_HOUR_SUFFIX: &str = ":00";
 pub const INSIGHTS_LINES_ADDED_SIGN: &str = "+";
 pub const INSIGHTS_LINES_DELETED_SIGN: &str = "-";
@@ -70,11 +67,11 @@ pub fn insights_day_tooltip(day: &str, count: &str) -> String {
 }
 
 pub fn insights_selected_days(from: &str, through: &str) -> String {
-    format!("{from}{INSIGHTS_SELECTED_DAYS_MID}{through}")
+    format!("{from} to {through}")
 }
 
 pub fn insights_selected_slot(weekday: &str, hour: u8) -> String {
-    format!("{INSIGHTS_SELECTED_WEEKDAY_LEAD}{weekday} {hour:02}{INSIGHTS_SELECTED_HOUR_SUFFIX}")
+    format!(" \u{b7} {weekday} {hour:02}{INSIGHTS_SELECTED_HOUR_SUFFIX}")
 }
 
 pub fn insights_byline(author: &str, date: Option<&str>) -> String {
@@ -104,5 +101,5 @@ pub fn insights_more_rows(count: usize) -> String {
 }
 
 pub fn insights_updated(at: &str) -> String {
-    format!("{INSIGHTS_UPDATED_LABEL} {at}")
+    format!("Updated {at}")
 }

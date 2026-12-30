@@ -1,4 +1,3 @@
-pub const SOURCE_LABEL: &str = "File contents";
 pub const SOURCE_SAVE: &str = "Save file";
 pub const SOURCE_CANCEL: &str = "Cancel editing";
 pub const SOURCE_DIRTY: &str = "Unsaved changes";
@@ -27,5 +26,5 @@ pub fn source_too_large() -> String {
 }
 
 pub fn source_label(path: &str) -> String {
-    format!("{SOURCE_LABEL} — {path}")
+    format!("File contents — {path}")
 }

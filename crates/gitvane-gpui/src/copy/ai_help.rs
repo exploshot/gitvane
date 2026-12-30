@@ -116,12 +116,10 @@ pub fn ai_help_problem(problem: AiHelpProblem) -> &'static str {
     }
 }
 
-const AI_HELP_CONSENT_ACCOUNT_GONE: &str = "account removed";
-
 pub fn ai_help_consent_service(address: &str, model: &str, account: Option<&str>) -> String {
     match account {
         Some(account) => format!("{address}, {model}, {account}"),
-        None => format!("{address}, {model}, {AI_HELP_CONSENT_ACCOUNT_GONE}"),
+        None => format!("{address}, {model}, account removed"),
     }
 }
 

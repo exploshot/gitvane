@@ -215,11 +215,9 @@ pub fn saved_preview(matched: u32, truncated: bool) -> String {
     format!("{} matching", saved_match_count(matched, truncated))
 }
 
-const PR_SYNC_SKIPPED_REASON: &str = "because the provider sent data GitVane cannot store.";
-
 pub fn pr_sync_skipped(count: usize) -> String {
     format!(
-        "{} {PR_SYNC_SKIPPED_REASON}",
+        "{} because the provider sent data GitVane cannot store.",
         super::plural(count, "pull request was skipped", "pull requests were skipped")
     )
 }

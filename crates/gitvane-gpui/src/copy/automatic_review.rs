@@ -52,8 +52,6 @@ pub const NOTE_NOT_USEFUL: &str = "Not useful";
 pub const NOTES_REVIEW_AGAIN: &str = "Review again";
 pub const JOB_REOPENING_REVIEW: &str = "Opening the review again";
 pub const REVIEW_AGAIN_FAILED: &str = "The review could not be opened again";
-const NOTES_WITHOUT_DIFF: &str =
-    "The diff of these files was missing or cut, so they may not have been looked at in full:";
 
 pub fn review_job_label(number: u64) -> String {
     format!("Preparing the review of #{number}")
@@ -65,7 +63,10 @@ pub fn notes_older_commit(head_oid: &str) -> String {
 }
 
 pub fn notes_without_diff(paths: &[String]) -> String {
-    format!("{NOTES_WITHOUT_DIFF} {}", sanitize(&paths.join(", ")))
+    format!(
+        "The diff of these files was missing or cut, so they may not have been looked at in full: {}",
+        sanitize(&paths.join(", "))
+    )
 }
 
 pub fn note_location(path: &str, line: u32) -> String {

@@ -157,7 +157,6 @@ pub const AGENT_RUN_WORKTREE_UNAVAILABLE: &str = "Unavailable";
 pub const AGENT_RUN_TAB_RAW: &str = "Raw output";
 pub const AGENT_RUN_TAB_EGRESS: &str = "Network";
 pub const AGENT_RUN_FOLLOW: &str = "Follow";
-pub const AGENT_RUN_CONSOLE_DROPPED_PREFIX: &str = "Earlier lines dropped: ";
 
 pub const AGENT_RUNS_EMPTY_TITLE: &str = "No agent runs yet";
 pub const AGENT_RUNS_EMPTY: &str =
@@ -480,7 +479,7 @@ pub fn agent_runs_artifact_digest(digest: &str) -> String {
 pub const AGENT_RUNS_FACTS_TITLE: &str = "Facts";
 
 pub fn agent_runs_dropped_lines(count: usize) -> String {
-    format!("{AGENT_RUN_CONSOLE_DROPPED_PREFIX}{count}")
+    format!("Earlier lines dropped: {count}")
 }
 
 pub fn agent_runs_log_file(name: &str, size_bytes: u64) -> String {

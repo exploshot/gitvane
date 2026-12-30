@@ -12,7 +12,6 @@ use super::dependency_compare::DeltaKind;
 use super::dependency_insights::NodeFacts;
 use crate::copy;
 
-const MANIFEST_SLUG_PREFIX: &str = "manifest-";
 const SLUG_SEPARATOR: &str = "-";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -199,7 +198,7 @@ impl FacetValue {
             Self::Status(status) => slugify(status.label()),
             Self::Update(kind) => slugify(update_label(kind)),
             Self::Ecosystem(ecosystem) => slugify(copy::ecosystem_label(ecosystem)),
-            Self::Manifest(index) => format!("{MANIFEST_SLUG_PREFIX}{index}"),
+            Self::Manifest(index) => format!("manifest-{index}"),
             Self::Relation(relation) => slugify(relation.label()),
         }
     }

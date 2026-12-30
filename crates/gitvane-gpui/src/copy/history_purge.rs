@@ -48,8 +48,6 @@ pub const fn history_purge_size_unavailable(reason: HistorySizeUnavailable) -> &
     }
 }
 pub const HISTORY_PURGE_SIZE_APPLY: &str = "Add selected paths";
-pub const HISTORY_PURGE_SIZE_FIRST: &str = "first";
-pub const HISTORY_PURGE_SIZE_LAST: &str = "last";
 pub const HISTORY_PURGE_AT_HEAD: &str = "at HEAD";
 pub const HISTORY_PURGE_RETAINED_AT_HEAD: &str = "retained at HEAD under another path";
 pub const HISTORY_PURGE_HISTORY_ONLY: &str = "history only";
@@ -98,8 +96,6 @@ pub const HISTORY_PURGE_FINALIZE_FAILED: &str = "Could not finalize the history 
 pub const HISTORY_PURGE_DONE: &str = "History purge complete. Backup references were kept.";
 pub const HISTORY_PURGE_UNDONE: &str = "History purge undone";
 pub const HISTORY_PURGE_FINALIZED: &str = "History purge finalized";
-pub const HISTORY_PURGE_REMOVED_REFLOGS: &str =
-    "Removed the reflogs of deleted references that named purged content";
 
 pub const REFUSAL_PURGE_NO_NAME: &str = "The repository has no name to confirm";
 pub const REFUSAL_PURGE_NO_INPUT: &str = "Enter at least one path or literal secret";
@@ -125,7 +121,7 @@ pub fn history_purge_size_estimate(bytes: u64) -> String {
 
 pub fn history_purge_size_row(bytes: u64, location: &str, first: &str, last: &str) -> String {
     format!(
-        "{} \u{b7} {location} \u{b7} {HISTORY_PURGE_SIZE_FIRST} {first} \u{b7} {HISTORY_PURGE_SIZE_LAST} {last}",
+        "{} \u{b7} {location} \u{b7} first {first} \u{b7} last {last}",
         super::managed::scaled_bytes(u128::from(bytes))
     )
 }
@@ -146,7 +142,9 @@ pub fn history_purge_finalized(finalized: &shared_types::history_purge::PurgeFin
     let mut lines = vec![HISTORY_PURGE_FINALIZED.to_owned()];
     if !finalized.removed_reflogs.is_empty() {
         let reflogs = finalized.removed_reflogs.join(", ");
-        lines.push(format!("{HISTORY_PURGE_REMOVED_REFLOGS}: {reflogs}"));
+        lines.push(format!(
+            "Removed the reflogs of deleted references that named purged content: {reflogs}"
+        ));
     }
     lines.extend(finalized.kept_unchecked.iter().cloned());
     shared_types::text_safety::sanitize(&lines.join(". "))

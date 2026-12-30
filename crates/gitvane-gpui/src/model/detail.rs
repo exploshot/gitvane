@@ -20,7 +20,6 @@ use crate::theme;
 
 const INITIALS_LENGTH: usize = 2;
 const TRAILER_SEPARATOR: &str = ": ";
-const MARKDOWN_HARD_BREAK: &str = "\\";
 
 #[derive(Debug, Clone)]
 pub struct CommitHeader {
@@ -50,7 +49,7 @@ pub fn with_trailer_breaks(body: &str) -> String {
         .enumerate()
         .map(|(index, line)| {
             if trailers && index >= start && index < last {
-                format!("{line}{MARKDOWN_HARD_BREAK}")
+                format!("{line}\\")
             } else {
                 (*line).to_owned()
             }

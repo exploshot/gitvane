@@ -14,8 +14,6 @@ pub const STACK_EMPTY_IMPORTABLE_REASON: &str =
     "An importable stack was detected. Review its metadata or create a native stack.";
 pub const STACK_ACTION_DISMISS_IMPORT: &str = "Not now";
 pub const STACK_IMPORT_HANDOFF_BANNER: &str = "Import keeps the recorded branch relationships. GitVane manages the stack after import; foreign tool metadata stays unchanged.";
-pub const STACK_IMPORT_FROZEN_EXPLANATION: &str =
-    "Import keeps the source tool’s Frozen label and leaves these branch refs unchanged.";
 pub const STACK_CHAIN_SEPARATOR: &str = " → ";
 pub const STACK_RAIL_TITLE: &str = "Stacks";
 pub const STACK_BUILT_ON: &str = "Built on";
@@ -470,7 +468,9 @@ pub fn stack_import_stacks(count: usize) -> String {
 
 pub fn stack_import_frozen(count: usize) -> String {
     let noun = if count == 1 { "branch" } else { "branches" };
-    format!("{count} {noun} frozen by the foreign tool. {STACK_IMPORT_FROZEN_EXPLANATION}")
+    format!(
+        "{count} {noun} frozen by the foreign tool. Import keeps the source tool’s Frozen label and leaves these branch refs unchanged."
+    )
 }
 
 pub fn stack_import_membership_note(count: usize) -> String {
@@ -623,7 +623,6 @@ pub const STACK_CONFLICT_AGENT_RUN_FAILED: &str = "The conflict agent did not fi
 pub const STACK_AGENT_ACCEPT_FAILED: &str = "Could not apply the agent proposal";
 pub const STACK_AGENT_REJECT_FAILED: &str = "Could not discard the agent proposal";
 pub const STACK_REFUSAL_NO_WORKTREE: &str = "The paused branch has no usable worktree";
-pub const STACK_PAUSE_DIVERGED_EXPLAINER: &str = "The original merge left this content out on purpose. Restore the exclusion here, or continue to accept the rebuilt merge.";
 pub const STACK_PAUSE_SELECTED_MARK: &str = "› ";
 pub const STACK_PAUSE_WORKTREE: &str = "Worktree";
 pub const STACK_PAUSE_CONFLICTED: &str = "Conflicted paths";
@@ -900,7 +899,9 @@ pub fn stack_agent_merged(path: &str, bytes: usize) -> String {
 }
 
 pub fn stack_pause_diverged_detail(paths: &str) -> String {
-    format!("{STACK_PAUSE_DIVERGED_EXPLAINER} {paths}")
+    format!(
+        "The original merge left this content out on purpose. Restore the exclusion here, or continue to accept the rebuilt merge. {paths}"
+    )
 }
 
 pub fn stack_trunk_key(stack_id: &str, trunk: &str) -> String {

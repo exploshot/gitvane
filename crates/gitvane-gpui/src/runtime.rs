@@ -313,7 +313,6 @@ const COMMENT_PAGES_CLOSED: &str = "review comment pages are no longer awaited";
 const WORKDIR_FILE_OPERATION: &str = "workdir_file_path";
 const CORPUS_EVENTS_CLOSED: &str = "the dependency corpus event receiver closed";
 const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
-const RUNTIME_TASK_FAILED: &str = "dashboard runtime task did not complete";
 const PROVIDERS_UNAVAILABLE: &str = "repository providers are not configured";
 const REVIEW_ANALYSIS_TABLE: &str = "review_analysis";
 const REVIEW_ANALYSIS_PAGE_ABSENT: &str = "a stored review analysis page is absent";
@@ -330,7 +329,6 @@ const LAST_STATUS_OPERATION: &str = "last_status";
 const STACK_PLAN_TRUNK_OPERATION: &str = "read_stack_plan_trunk";
 const PATCH_FILE_NOT_REGULAR: &str = "the patch source is not a regular file";
 const PATCH_FILE_TOO_LARGE: &str = "the patch file exceeds the size limit";
-const CREDENTIAL_WARNING_DROPPED: &str = "credential warning receiver closed";
 const REPOSITORY_PATH_NOT_TEXT: &str = "repository path is not valid text";
 
 pub type CacheFaults = mpsc::UnboundedSender<(&'static str, Error)>;
@@ -343,7 +341,7 @@ pub fn credential_warning_sink() -> (CredentialWarningSink, mpsc::UnboundedRecei
     let (sender, receiver) = mpsc::unbounded_channel();
     let sink: CredentialWarningSink = Arc::new(move |warning| {
         if let Err(error) = sender.send(warning) {
-            tracing::warn!(%error, "{CREDENTIAL_WARNING_DROPPED}");
+            tracing::warn!(%error, "credential warning receiver closed");
         }
     });
     (sink, receiver)
@@ -626,9 +624,9 @@ fn spawned<T: Send + 'static>(
     let abort = abort_on_drop.then(|| AbortOnDrop(joined.abort_handle()));
     let work = Box::pin(async move {
         let _held = abort;
-        joined
-            .await
-            .map_err(|error| Error::Ipc { detail: format!("{RUNTIME_TASK_FAILED}: {error}") })?
+        joined.await.map_err(|error| Error::Ipc {
+            detail: format!("dashboard runtime task did not complete: {error}"),
+        })?
     });
     ReadFuture { started, work }
 }

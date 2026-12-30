@@ -23,7 +23,6 @@ pub const HASH_MERGED_HINT: &str = "The tip of another history brought into this
 pub const HASH_MERGE_EXPLANATION: &str =
     "This merge combines histories. The diff below compares with Previous commit.";
 pub const HASH_REVEAL: &str = "Show commit in History";
-pub const HASH_COPY: &str = "Copy full commit hash";
 pub const RELATIVE_MINUTE_AGO: &str = "1 minute ago";
 pub const RELATIVE_HOUR_AGO: &str = "1 hour ago";
 pub const RELATIVE_YESTERDAY: &str = "yesterday";
@@ -47,7 +46,7 @@ pub fn hash_reveal_tooltip(explanation: Option<&str>, sha: &str) -> String {
 }
 
 pub fn hash_copy_tooltip(sha: &str) -> String {
-    format!("{HASH_COPY}{TOOLTIP_LINE_BREAK}{sha}")
+    format!("Copy full commit hash{TOOLTIP_LINE_BREAK}{sha}")
 }
 
 pub fn relative_plural(amount: i64, unit: &str) -> String {

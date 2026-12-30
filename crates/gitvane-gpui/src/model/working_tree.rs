@@ -68,8 +68,6 @@ super::enum_metadata! {
     action_label: &'static str = 6;
 }
 
-const LITERAL_PATHSPEC: &str = ":(literal)";
-
 const SECTION_COUNT: usize = 3;
 const SECTIONS: [WorkingGroup; SECTION_COUNT] =
     [WorkingGroup::Staged, WorkingGroup::Unstaged, WorkingGroup::Untracked];
@@ -180,7 +178,7 @@ fn literal_pathspec(path: String) -> String {
     if matches!(git_engine::is_raw_path_identity(&path), Ok(true)) {
         path
     } else {
-        format!("{LITERAL_PATHSPEC}{path}")
+        format!(":(literal){path}")
     }
 }
 

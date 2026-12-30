@@ -79,8 +79,6 @@ use crate::views::{AppUpdates, SignInWindow, SpacesView};
 use shared_types::durable::{KeyboardSettings, parse_syntax_color};
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 
-const SETTINGS_EVENTS_CLOSED: &str = "the settings event receiver closed";
-
 pub(super) fn report_to(
     messages: &Entity<MessageCentre>,
     group: &'static str,
@@ -1111,7 +1109,7 @@ impl SettingsView {
             self.model.common().map(Path::to_path_buf),
             move |event| {
                 if let Err(error) = sender.send(event) {
-                    tracing::warn!(%error, "{SETTINGS_EVENTS_CLOSED}");
+                    tracing::warn!(%error, "the settings event receiver closed");
                 }
             },
         );

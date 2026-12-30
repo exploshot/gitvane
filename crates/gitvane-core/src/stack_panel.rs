@@ -21,7 +21,9 @@ use crate::remote_stacks::{
     ProviderTokenResolver, RemoteStackReadout, bind_cached_pull_requests, linked_provider,
     read_cached_open_pull_requests, read_remote_stacks,
 };
-use crate::stack_commands::{self, ReparentStackPlan, STACK_SERVICES, StackExecutionScope};
+use crate::stack_commands::{
+    self, AdoptedRewrite, ReparentStackPlan, STACK_SERVICES, StackExecutionScope,
+};
 use crate::stack_land::{
     self, RememberedLanding, StackLandApproval, StackLandOffer, StackLandPreview, StackLandRun,
     StackLandStop,
@@ -394,6 +396,28 @@ stack_repo_mutation_commands! {
     });
 
     pub async fn update_stack(stack: Stack) -> Result<Stack> => update_stack_impl(stack);
+}
+
+pub async fn adopt_rewritten(
+    session: &DashboardSession,
+    path: PathBuf,
+    stack: Stack,
+    rewrites: Vec<AdoptedRewrite>,
+) -> Result<Stack> {
+    let store = session.store();
+    let repo_path = stack_commands::path_to_utf8_owned(&path)?;
+    session
+        .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {
+            stack_commands::sync_stack_impl(
+                &STACK_SERVICES,
+                store,
+                repo_path,
+                stack,
+                &rewrites,
+                canonical,
+            )
+        })
+        .await
 }
 
 pub async fn rename_stack(

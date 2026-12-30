@@ -8,7 +8,7 @@ use crate::views;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::Subcommand;
 use gitvane_core::remote_stacks::{self, RemoteStack, RemoteStackReadout};
-use gitvane_core::stack_commands::{self, STACK_SERVICES, StackExecutionScope};
+use gitvane_core::stack_commands::{self, AdoptedRewrite, STACK_SERVICES, StackExecutionScope};
 use gitvane_core::stack_land::{
     StackLandApproval, StackLandPreview, StackLandReceipt, StackLandStop, StackLandWrite,
 };
@@ -50,7 +50,7 @@ const DELETE_ABOUT: &str = "Delete a stack";
 const RECONCILE_ABOUT: &str = "Reconcile a stack against its current branch tips";
 const ADOPT_REWRITTEN_HELP: &str =
     "Adopt the current, reviewed tip of this stack branch even though history was rewritten";
-const SYNC_ABOUT: &str = "Adopt fast-forwarded tips of a stack's branches";
+const SYNC_ABOUT: &str = "Adopt new tips of a stack's branches, rewritten ones by name";
 const PREVIEW_ABOUT: &str = "Preview restacking a stack onto its current bases";
 const SHOW_BEFORE_HELP: &str = "Show the current topology before the proposed topology";
 const SHOW_VERDICTS_HELP: &str = "Show the restack verdict for each node";
@@ -263,7 +263,7 @@ pub enum StackCommand {
     },
     #[command(about = SYNC_ABOUT)]
     Sync {
-        #[arg(help = "Stack whose fast-forwarded tips to adopt", value_parser = crate::parse_text)]
+        #[arg(help = "Stack whose new branch tips to adopt", value_parser = crate::parse_text)]
         stack_id: String,
         #[arg(long = "adopt-rewritten", value_name = "BRANCH", help = ADOPT_REWRITTEN_HELP, value_parser = crate::parse_text)]
         adopt_rewritten: Vec<String>,
@@ -1137,6 +1137,10 @@ async fn sync(
     let identity = identity_path(local)?;
     let remedy_stack_id = stack_id.clone();
     let (store, stack) = saved_stack(identity, stack_id).await?;
+    let rewrites: Vec<AdoptedRewrite> = adopt_rewritten
+        .into_iter()
+        .map(|branch_name| AdoptedRewrite { branch_name, confirmed_tip: None })
+        .collect();
     let updated = local
         .stack_mutation(MutationInterruption::Unsupported, move |canonical, _| {
             stack_commands::sync_stack_impl(
@@ -1144,7 +1148,7 @@ async fn sync(
                 store,
                 repo_path,
                 stack,
-                &adopt_rewritten,
+                &rewrites,
                 canonical,
             )
         })

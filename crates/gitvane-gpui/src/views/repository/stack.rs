@@ -165,7 +165,11 @@ impl RepositoryView {
                 Ok(name) => self.spawn_switch(name, None, cx),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
-            StackAction::AdoptTip(index) => self.run_stack(self.stack.adopt_tip_plan(index), cx),
+            StackAction::AdoptTip(index) => {
+                if !self.stack.request_adopt_rewritten(Some(index)) {
+                    self.run_stack(self.stack.adopt_tip_plan(index), cx)
+                }
+            }
             StackAction::OpenPullRequest(index) => match self.stack.pull_request_number(index) {
                 Ok(number) => self.show_repository_pull_request(number, cx),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
@@ -273,6 +277,7 @@ impl RepositoryView {
 
     fn run_stack(&mut self, plan: Result<StackPlan, StackRefusal>, cx: &mut Context<Self>) {
         match plan {
+            Ok(StackPlan::Preview(..)) if self.stack.request_adopt_rewritten(None) => {}
             Ok(plan) => self.spawn_stack_plan(plan, cx),
             Err(refusal) => self.refuse_management(refusal.line(), cx),
         }

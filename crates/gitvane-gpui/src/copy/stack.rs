@@ -113,6 +113,7 @@ pub const STACK_REMOTE_INCOMPLETE: &str =
     "The synced pull request list is incomplete, so some remote stacks may be missing.";
 pub const STACK_ACTION_REVIEW_MERGE: &str = "Review upstream merge";
 pub const STACK_ACTION_ADOPT_TIP: &str = "Adopt tip";
+pub const STACK_ACTION_ADOPT_REWRITTEN: &str = "Adopt rewritten tip";
 pub const STACK_ACTION_OPEN_DIFF: &str = "Diff";
 pub const STACK_ACTION_OPEN_PR: &str = "Open PR";
 pub const STACK_ACTION_PREVIEW_SUBMISSION: &str = "Preview submit";
@@ -251,6 +252,9 @@ pub const STACK_CONFIRM_APPLY_WARNING: &str =
 pub const STACK_CONFIRM_ABORT_TITLE: &str = "Abort this stack operation?";
 pub const STACK_CONFIRM_ABORT_WARNING: &str =
     "Branches already rewritten are restored from the backup refs.";
+pub const STACK_CONFIRM_ADOPT_REWRITTEN_TITLE: &str = "Adopt rewritten branches?";
+pub const STACK_CONFIRM_ADOPT_REWRITTEN_WARNING: &str =
+    "These branches were rewritten outside GitVane. The stack records their new commits.";
 pub const STACK_CONFIRM_RESTORE_TITLE: &str = "Restore the stack from this backup?";
 pub const STACK_CONFIRM_RESTORE_WARNING: &str =
     "Every branch in the restore point is reset to its recorded commit.";
@@ -336,6 +340,10 @@ pub fn stack_folded(count: usize) -> String {
 
 pub fn stack_reparented(child: &str, base: &str) -> String {
     format!("{child} now sits on {base} in this stack. Preview a restack to move its commits.")
+}
+
+pub fn stack_rewritten_line(branch: &str, old: &str, new: &str) -> String {
+    format!("{branch}: {old} \u{2192} {new}")
 }
 
 pub fn stack_branch_count(count: usize) -> String {

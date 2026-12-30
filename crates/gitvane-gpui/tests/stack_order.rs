@@ -1,6 +1,9 @@
 use gitvane_core::remote_stacks::RemoteStackReadout;
+use gitvane_core::stack_commands::AdoptedRewrite;
 use gitvane_core::stack_panel::StackPanelData;
-use gitvane_gpui::model::{StackBody, StackModel, StackSections};
+use gitvane_gpui::copy;
+use gitvane_gpui::model::{StackAction, StackBody, StackModel, StackPlan, StackSections};
+use shared_types::StackBranchSummary;
 use shared_types::{
     STACK_SCHEMA_VERSION, Stack, StackDiscoveryState, StackEdge, StackId, StackListing, StackNode,
     StackNodePreview, StackNodePreviewVerdict, StackOperationKind, StackPreview, StackPreviewEdge,
@@ -43,6 +46,10 @@ pub(crate) fn stack(nodes: Vec<StackNode>, edges: Vec<StackEdge>) -> Stack {
 }
 
 fn model(stack: Stack) -> StackModel {
+    model_with(stack, Vec::new())
+}
+
+fn model_with(stack: Stack, summaries: Vec<StackBranchSummary>) -> StackModel {
     let mut model = StackModel::default();
     model.set_data(
         StackPanelData {
@@ -56,7 +63,7 @@ fn model(stack: Stack) -> StackModel {
             recoverable_operations: Vec::new(),
             latest_operation: None,
             selected: Some(stack),
-            summaries: Vec::new(),
+            summaries,
             reconciliations: Vec::new(),
             restore_points: Vec::new(),
             remote: RemoteStackReadout::default(),
@@ -201,4 +208,45 @@ fn preview(verdicts: &[(&str, StackNodePreviewVerdict)]) -> StackPreview {
         leaving_branches: Vec::new(),
         signatures: Default::default(),
     }
+}
+
+#[test]
+fn a_rewritten_tip_is_adopted_only_after_a_confirmation_naming_both_commits() {
+    let stack = stack(vec![node("feat-a")], vec![edge("feat-a", TRUNK)]);
+    let mut model = model_with(
+        stack.clone(),
+        vec![StackBranchSummary {
+            branch_name: "feat-a".to_owned(),
+            parent_branch: TRUNK.to_owned(),
+            parent_tip_oid: None,
+            tip_oid: Some("amended-oid".to_owned()),
+            base_oid: None,
+            ahead: 1,
+            behind: 0,
+            files_changed: 0,
+            additions: 0,
+            deletions: 0,
+            checked_out: false,
+            can_adopt_tip: false,
+            commits: Vec::new(),
+            commits_truncated: false,
+            pull_request: None,
+            unavailable: None,
+        }],
+    );
+    let StackBody::Sections(sections) = model.body(0, &[], false, Some(TRUNK)) else {
+        panic!("stack sections");
+    };
+    assert!(sections.branches.iter().any(|row| {
+        row.actions.contains(&(StackAction::AdoptTip(0), copy::STACK_ACTION_ADOPT_REWRITTEN))
+    }));
+
+    assert!(model.request_adopt_rewritten(None));
+    let confirmation = model.confirmation().expect("a confirmation");
+    assert_eq!(confirmation.subject, copy::stack_rewritten_line("feat-a", "feat-a-", "amended"));
+    let rewrite = AdoptedRewrite {
+        branch_name: "feat-a".to_owned(),
+        confirmed_tip: Some("amended-oid".to_owned()),
+    };
+    assert_eq!(model.confirm(), Some(StackPlan::AdoptRewritten(Box::new(stack), vec![rewrite])));
 }

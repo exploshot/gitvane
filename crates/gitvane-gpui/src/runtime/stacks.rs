@@ -167,6 +167,9 @@ impl RepositoryRuntime {
                 StackPlan::AdoptTip(stack) => {
                     stack_panel::update_stack(&session, path, stack).await?;
                 }
+                StackPlan::AdoptRewritten(stack, rewrites) => {
+                    stack_panel::adopt_rewritten(&session, path, *stack, rewrites).await?;
+                }
                 StackPlan::Preview(stack, root_branch) => {
                     let preview =
                         stack_panel::preview_restack(&session, path, stack, root_branch).await?;

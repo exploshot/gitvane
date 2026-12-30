@@ -1590,18 +1590,48 @@ pub fn reconcile_stack_impl(
     repository.reconcile(&validated)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdoptedRewrite {
+    pub branch_name: String,
+    pub confirmed_tip: Option<String>,
+}
+
+fn keep_recorded_forks(
+    stack: &mut Stack,
+    recorded: &[StackEdge],
+    repository: &git_engine::StackRepository,
+) -> shared_errors::Result<()> {
+    for (edge, previous) in stack.edges.iter_mut().zip(recorded) {
+        if edge.fork_oid == previous.fork_oid {
+            continue;
+        }
+        let child_tip = repository.branch_tip(&edge.child_branch)?;
+        if git_engine::CommitAncestry::is_ancestor(repository, &previous.fork_oid, &child_tip)?
+            && git_engine::CommitAncestry::is_ancestor(
+                repository,
+                &edge.fork_oid,
+                &previous.fork_oid,
+            )?
+        {
+            edge.fork_oid.clone_from(&previous.fork_oid);
+        }
+    }
+    Ok(())
+}
+
 pub fn sync_stack_impl(
     services: &StackServices,
     store: Arc<store::SqlStore>,
     repo_path: String,
     mut stack: Stack,
-    adopted_rewrites: &[String],
+    adopted_rewrites: &[AdoptedRewrite],
     canonical: PathBuf,
 ) -> shared_errors::Result<Stack> {
     let repository_identity = restack_workspace(&canonical)?.repository_identity;
     verify_stack_repository_identity(&stack, &repository_identity, UPDATE_STACK_COMMAND)?;
     if let Some(unknown) = adopted_rewrites
         .iter()
+        .map(|rewrite| &rewrite.branch_name)
         .find(|branch| !stack.nodes.iter().any(|node| &node.branch_name == *branch))
     {
         return Err(Error::Validation {
@@ -1635,8 +1665,15 @@ pub fn sync_stack_impl(
             }
             Err(error) => return Err(error),
         };
-        let adopted = adopted_rewrites.contains(&node.branch_name);
-        if !adopted
+        let rewrite =
+            adopted_rewrites.iter().find(|rewrite| rewrite.branch_name == node.branch_name);
+        if rewrite
+            .and_then(|rewrite| rewrite.confirmed_tip.as_ref())
+            .is_some_and(|confirmed| confirmed != &current_tip_oid)
+        {
+            return Err(Error::Validation { reason: STACK_TIP_MOVED_AGAIN.to_string() });
+        }
+        if rewrite.is_none()
             && !git_engine::CommitAncestry::is_ancestor(
                 &repository,
                 &node.tip_oid,
@@ -1653,8 +1690,11 @@ pub fn sync_stack_impl(
         }
         node.tip_oid = current_tip_oid;
     }
-    let adopted: BTreeSet<String> = adopted_rewrites.iter().cloned().collect();
+    let adopted: BTreeSet<String> =
+        adopted_rewrites.iter().map(|rewrite| rewrite.branch_name.clone()).collect();
+    let recorded_edges = stack.edges.clone();
     recompute_edge_forks(&mut stack, &adopted, &repository)?;
+    keep_recorded_forks(&mut stack, &recorded_edges, &repository)?;
     git_engine::validate_stack(&stack, &repository)?;
     validated_stack(&repo_path, &stack)?;
     let mut siblings =

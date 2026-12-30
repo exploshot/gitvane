@@ -6,7 +6,9 @@ pub use land::{StackLandDialog, StackLandLine, landing_summary};
 use std::path::PathBuf;
 
 use gitvane_core::remote_stacks::{RemoteStack, RemoteStackGap};
-use gitvane_core::stack_commands::{ReparentStackPlan, STACK_UPSTREAM_MERGE_SCAN_LIMIT};
+use gitvane_core::stack_commands::{
+    AdoptedRewrite, ReparentStackPlan, STACK_UPSTREAM_MERGE_SCAN_LIMIT,
+};
 use gitvane_core::stack_land::{
     RememberedLanding, StackLandAction, StackLandApproval, StackLandOffer, StackLandPreview,
     StackLandReceipt, StackLandRun, StackLandState, StackLandStop,
@@ -165,6 +167,7 @@ pub enum StackPlan {
     Rename(Stack, String),
     CheckoutRemote { remote_name: String, branch_name: String },
     AdoptTip(Stack),
+    AdoptRewritten(Box<Stack>, Vec<AdoptedRewrite>),
 }
 
 impl StackPlan {
@@ -222,7 +225,7 @@ impl StackPlan {
             Self::Import(..) => copy::JOB_IMPORTING_STACKS,
             Self::Rename(..) => copy::JOB_RENAMING_STACK,
             Self::CheckoutRemote { .. } => copy::JOB_CHECKING_OUT_STACK_BRANCH,
-            Self::AdoptTip(_) => copy::JOB_ADOPTING_TIP,
+            Self::AdoptTip(_) | Self::AdoptRewritten(..) => copy::JOB_ADOPTING_TIP,
         }
     }
 
@@ -252,7 +255,7 @@ impl StackPlan {
             Self::Import(..) => copy::STACK_IMPORT_FAILED,
             Self::Rename(..) => copy::STACK_RENAME_FAILED,
             Self::CheckoutRemote { .. } => copy::STACK_CHECKOUT_FAILED,
-            Self::AdoptTip(_) => copy::STACK_ADOPT_TIP_FAILED,
+            Self::AdoptTip(_) | Self::AdoptRewritten(..) => copy::STACK_ADOPT_TIP_FAILED,
         }
     }
 }
@@ -535,6 +538,7 @@ enum Pending {
     Submit(Box<StackSubmissionPreview>),
     Import(ForeignStackTool, Box<StackImportPreview>),
     MarkMerged { stack_id: String, branch_name: String, subject: String },
+    AdoptRewritten(Box<Stack>, Vec<AdoptedRewrite>, String),
 }
 
 #[derive(Debug, Default)]
@@ -901,6 +905,16 @@ fn tip_adoptable(summary: Option<&StackBranchSummary>, outcome: Option<&StackNod
                     | StackNodeOutcome::ParentMovedAndTipMovedExternally { .. }
             )
         )
+}
+
+fn rewritten_tip<'a>(
+    node: &StackNode,
+    summary: Option<&'a StackBranchSummary>,
+) -> Option<&'a String> {
+    summary
+        .filter(|summary| summary.unavailable.is_none() && !summary.can_adopt_tip)
+        .and_then(|summary| summary.tip_oid.as_ref())
+        .filter(|tip| **tip != node.tip_oid)
 }
 
 fn live_pull_request(summary: Option<&StackBranchSummary>) -> Option<&StackBranchPullRequest> {

@@ -979,6 +979,9 @@ impl StackModel {
                 }
                 if tip_adoptable(summary, outcome) {
                     actions.push((StackAction::AdoptTip(index), copy::STACK_ACTION_ADOPT_TIP));
+                } else if rewritten_tip(node, summary).is_some() {
+                    actions
+                        .push((StackAction::AdoptTip(index), copy::STACK_ACTION_ADOPT_REWRITTEN));
                 }
                 if locatable {
                     actions.push((StackAction::History(index), copy::STACK_ACTION_HISTORY));
@@ -1158,6 +1161,32 @@ impl StackModel {
         Ok(StackPlan::AdoptTip(stack))
     }
 
+    pub fn request_adopt_rewritten(&mut self, index: Option<usize>) -> bool {
+        let (Some(data), Ok(stack)) = (&self.data, self.selected()) else { return false };
+        let mut asked = false;
+        let mut rewrites = Vec::new();
+        let mut lines = Vec::new();
+        for (position, node) in stack.nodes.iter().enumerate() {
+            let summary = node_summary(data, &node.branch_name);
+            let Some(tip) = rewritten_tip(node, summary) else { continue };
+            asked |= index.is_none_or(|index| index == position);
+            lines.push(copy::stack_rewritten_line(
+                &node.branch_name,
+                &short_oid(&node.tip_oid),
+                &short_oid(tip),
+            ));
+            rewrites.push(AdoptedRewrite {
+                branch_name: node.branch_name.clone(),
+                confirmed_tip: Some(tip.clone()),
+            });
+        }
+        if asked {
+            let stack = Box::new(stack.clone());
+            self.pending = Some(Pending::AdoptRewritten(stack, rewrites, lines.join("\n")));
+        }
+        asked
+    }
+
     pub fn pull_request_number(&self, index: usize) -> Result<u64, StackRefusal> {
         let binding = self.node(index)?.provider_binding.as_ref();
         binding.map(|binding| binding.change_request_number).ok_or(StackRefusal::NoPullRequest)
@@ -1203,6 +1232,12 @@ impl StackModel {
                 warning: copy::STACK_CONFIRM_SUBMIT_WARNING,
                 confirm: copy::STACK_ACTION_SUBMIT,
                 subject: self.submit_subject(preview),
+            }),
+            Pending::AdoptRewritten(_, _, subject) => Some(ManagementConfirmation {
+                title: copy::STACK_CONFIRM_ADOPT_REWRITTEN_TITLE,
+                warning: copy::STACK_CONFIRM_ADOPT_REWRITTEN_WARNING,
+                confirm: copy::STACK_ACTION_ADOPT_REWRITTEN,
+                subject: subject.clone(),
             }),
             Pending::MarkMerged { subject, .. } => Some(ManagementConfirmation {
                 title: copy::STACK_CONFIRM_MARK_MERGED_TITLE,
@@ -1269,6 +1304,9 @@ impl StackModel {
                 Some(StackPlan::Submit(Box::new(submission)))
             }
             Pending::Import(tool, preview) => Some(StackPlan::Import(tool, preview)),
+            Pending::AdoptRewritten(stack, rewrites, _) => {
+                Some(StackPlan::AdoptRewritten(stack, rewrites))
+            }
             Pending::MarkMerged { stack_id, branch_name, .. } => {
                 Some(StackPlan::MarkMerged { stack_id, branch_name })
             }

@@ -7,7 +7,7 @@ use gpui::{App, Context, Deferred, Entity, Pixels, Point};
 use shared_errors::Result;
 use shared_types::FileBlame;
 
-use super::hover_card::drive_hover_card;
+use super::hover_card::drive_scoped_hover_card;
 use crate::atoms::{AvatarSource, ClickHandler};
 use crate::copy;
 use crate::messages::MessageCentre;
@@ -113,14 +113,19 @@ pub trait BlameHost: Sized + 'static {
         pointer: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        drive_hover_card(
+        drive_scoped_hover_card(
             self,
             |view: &mut Self| view.blame_card_mut(),
             sha,
             (entered, pointer),
             None,
+            Self::redraw_blame,
             cx,
         );
+    }
+
+    fn redraw_blame(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
     }
 
     fn dismiss_blame_card(&mut self) {

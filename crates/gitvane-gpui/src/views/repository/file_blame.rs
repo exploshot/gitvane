@@ -1,4 +1,4 @@
-use gpui::{App, ClickEvent, Context, Entity, Pixels, Point, Window, px};
+use gpui::{App, ClickEvent, Context, Entity, Window, px};
 use shared_errors::{Error, Result};
 use shared_types::{FileHistoryEntry, MissingContents};
 
@@ -11,7 +11,7 @@ use crate::model::{
     Before, BlameCommit, BlameModel, CommitCard, DiffMode, InspectionEffect, InspectionRequest,
 };
 use crate::organisms::DetailIntent;
-use crate::views::{BlameCardParts, BlameHost, drive_scoped_hover_card, report_inspection};
+use crate::views::{BlameCardParts, BlameHost, report_inspection};
 
 fn missing_history(request: &InspectionRequest) -> MissingContents {
     MissingContents::History {
@@ -128,22 +128,8 @@ impl BlameHost for RepositoryView {
         &self.messages
     }
 
-    fn hover_blame_card(
-        &mut self,
-        sha: &str,
-        entered: bool,
-        pointer: Point<Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        drive_scoped_hover_card(
-            self,
-            |view: &mut Self| view.blame_card_mut(),
-            sha,
-            (entered, pointer),
-            None,
-            Self::redraw_diff,
-            cx,
-        );
+    fn redraw_blame(&mut self, cx: &mut Context<Self>) {
+        self.redraw_diff(cx);
     }
 
     fn start_blame(&mut self, request: InspectionRequest, cx: &mut Context<Self>) {

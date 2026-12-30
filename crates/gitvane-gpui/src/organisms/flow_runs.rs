@@ -218,7 +218,10 @@ fn decision_card(execution: &FlowExecution, on_action: &ActionHandler<FlowAction
 fn facts(execution: &FlowExecution, now_seconds: i64) -> Div {
     let fact = |label, value: String| inspector_field_row(label, value, None);
     section(copy::FLOW_RUN_FACTS)
-        .child(fact(copy::FLOW_RUN_BRANCH_LABEL, escape_control(&execution.package.target_branch)))
+        .child(fact(
+            copy::FLOW_RUN_BRANCH_LABEL,
+            escape_control(theme::branch_name(&execution.package.target_branch)),
+        ))
         .child(fact(copy::FLOW_RUN_DETAIL_VERSION, execution.version.to_string()))
         .child(fact(
             copy::FLOW_RUN_DETAIL_STARTED,

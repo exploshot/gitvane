@@ -12,6 +12,7 @@ use super::times::{SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE};
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::messages::escape_control;
+use crate::theme;
 
 pub(super) const MILLIS_PER_SECOND: i64 = 1_000;
 
@@ -323,7 +324,7 @@ fn execution_row(execution: &FlowExecution, now_seconds: i64) -> ExecutionRow {
         tone: execution_tone(execution.state),
         title: execution.package.title.clone(),
         step: node_label(&execution.definition, &execution.current_node_id).map(str::to_owned),
-        branch: execution.package.target_branch.clone(),
+        branch: theme::branch_name(&execution.package.target_branch).to_owned(),
         started: run_started_label(execution.created_at_ms, now_seconds),
         duration: run_duration_label(execution, now_seconds),
     }

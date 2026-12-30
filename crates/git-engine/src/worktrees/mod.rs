@@ -132,7 +132,7 @@ use crate::{
     status::get_repository_status,
     submodule_removal::{
         NestedBlock, SubmoduleCheckout, classify_submodule, refuse_staged_modules_unless_verified,
-        unaccounted_modules,
+        tags_confirmation_required, unaccounted_modules,
     },
     validation::{is_absent, local_branch_name_is_valid, validated_oid, validated_repo_path},
 };

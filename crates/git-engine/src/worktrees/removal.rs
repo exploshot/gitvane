@@ -160,6 +160,7 @@ pub(crate) fn worktree_removal_status(
         }
     };
     let mut nested = None;
+    let mut tags = None;
     let mut modified = 0;
     let mut untracked = 0;
     for entry in entries {
@@ -193,7 +194,10 @@ pub(crate) fn worktree_removal_status(
         }
         match classify_submodule(repo.path(), checkout, relative, entry.id)? {
             SubmoduleCheckout::Uninitialised => {}
-            SubmoduleCheckout::Absorbed(gitdir) => {
+            SubmoduleCheckout::Absorbed { gitdir, tags: held } => {
+                if let Some(reason) = held {
+                    tags.get_or_insert(NestedBlock { path: relative.to_path_buf(), reason });
+                }
                 if !absorbed_gitdirs.insert(gitdir) {
                     nested.get_or_insert_with(|| NestedBlock {
                         path: relative.to_path_buf(),
@@ -208,14 +212,16 @@ pub(crate) fn worktree_removal_status(
         }
     }
     if let Some(reason) = unaccounted_modules(repo.path(), checkout, &absorbed_gitdirs)? {
-        nested.get_or_insert(NestedBlock { path: repo.path().join(MODULES_DIRECTORY), reason });
+        let tags_only = matches!(reason, NestedReason::TagsOnly { .. });
+        let held = if tags_only { &mut tags } else { &mut nested };
+        held.get_or_insert(NestedBlock { path: repo.path().join(MODULES_DIRECTORY), reason });
     }
     if nested.is_none()
         && let Some(path) = unignored_nested_repository(repo, checkout, &absorbed_paths)?
     {
         nested = Some(NestedBlock { path, reason: NestedReason::UnignoredRepository });
     }
-    Ok((nested, modified, untracked))
+    Ok((nested.or(tags), modified, untracked))
 }
 
 pub(crate) fn finish_staged_worktree_removal<T>(
@@ -372,6 +378,7 @@ fn remove_worktree_internal(
             .map_err(remove_error)?
             .is_some();
     let status_checked = checkout_exists && !depth_capped && force < FORCE_OVERRIDE_DIRTY;
+    let tags_confirmed = matches!(changes, LocalChanges::Backup(Some(_)));
     let mut scanned = false;
     let state = if depth_capped {
         let is_current = match repo.workdir() {
@@ -410,6 +417,12 @@ fn remove_worktree_internal(
             checkout,
             scanned.then_some(state.status.entries.as_slice()),
         )?;
+        let (tags, nested): (Option<NestedBlock>, Option<NestedBlock>) = match nested {
+            Some(block) if matches!(block.reason, NestedReason::TagsOnly { .. }) => {
+                (Some(block), None)
+            }
+            other => (None, other),
+        };
         if let Some(block) = nested {
             return Err(worktree_err(
                 REMOVE_OPERATION,
@@ -422,6 +435,11 @@ fn remove_worktree_internal(
                 modified,
                 untracked,
             });
+        }
+        if let Some(block) = tags
+            && !tags_confirmed
+        {
+            return Err(tags_confirmation_required(&block.path, &block.reason));
         }
     }
 
@@ -531,8 +549,12 @@ fn remove_worktree_internal(
         });
     }
     if force < FORCE_OVERRIDE_DIRTY
-        && let Err(error) =
-            refuse_staged_modules_unless_verified(&admin, &staged_admin, status_checked)
+        && let Err(error) = refuse_staged_modules_unless_verified(
+            &admin,
+            &staged_admin,
+            status_checked,
+            tags_confirmed,
+        )
     {
         if matches!(&error, Error::WorktreeRollbackFailed { .. }) {
             return Err(error);
@@ -917,7 +939,9 @@ fn worktree_removal_blockers(
             open_admitted_linked_worktree(Path::new(&state.worktree.path), STATE_OPERATION)?;
         let (nested, modified, untracked) =
             worktree_removal_status(&linked, Path::new(&state.worktree.path), scanned)?;
-        if let Some(block) = nested {
+        if let Some(block) =
+            nested.filter(|block| !matches!(block.reason, NestedReason::TagsOnly { .. }))
+        {
             blockers.push(ConsequenceBlocker::NestedRepository {
                 path: block.path.display().to_string(),
                 reason: block.reason,

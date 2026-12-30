@@ -881,6 +881,52 @@ fn remove_worktree_allows_submodule_with_release_tags_outside_every_branch() {
     git(&module, &["checkout", "--detach", "HEAD~1"]);
     let error = crate::common::remove_worktree(repo_path(&fixture), &second, 0)
         .expect_err("a local tag holding unpushed work must prevent removal");
+    assert_tags_need_confirmation(error, "local-work");
+    assert!(module.join(README_FILE).is_file());
+}
+
+fn assert_tags_need_confirmation(error: Error, tag: &str) {
+    let expected = NestedReason::TagsOnly { count: 1, names: vec![tag.to_owned()] }.to_string();
+    assert!(
+        matches!(&error, Error::Discard {
+            reason: shared_errors::DiscardRejection::SaveRequired { paths, reason },
+        } if paths == &[SUBMODULE_PATH.to_owned()] && reason == &expected),
+        "unexpected error: {error:?}"
+    );
+}
+
+fn remove_confirmed(fixture: &Fixture, path: &str) -> Result<(), Error> {
+    let mut staged = None;
+    git_engine::stage_worktree_removal(repo_path(fixture), path, 0, Some(&[]), &mut staged)?;
+    staged.map_or(Ok(()), git_engine::StagedWorktreeRemoval::delete)
+}
+
+#[test]
+fn remove_worktree_asks_to_confirm_upstream_tags_without_a_main_submodule_checkout() {
+    let (fixture, origin) = fixture_with_submodule("uninitialised-main-tag-removal");
+    git(&origin.path, &["checkout", "-b", "release"]);
+    git(&origin.path, &["commit", "--allow-empty", "-m", "release only"]);
+    git(&origin.path, &["tag", RELEASE_TAG]);
+    git(&origin.path, &["checkout", "main"]);
+    git(&origin.path, &["branch", "-D", "release"]);
+    git(&fixture.path, &["submodule", "deinit", "-f", SUBMODULE_PATH]);
+    std::fs::remove_dir_all(fixture.path.join(".git/modules").join(SUBMODULE_PATH)).unwrap();
+
+    let first =
+        add_worktree_with_absorbed_submodule(&fixture, FEATURE_WORKTREE_NAME, FEATURE_BRANCH);
+    let error = crate::common::remove_worktree(repo_path(&fixture), &first, 0)
+        .expect_err("tags no remote branch reaches must be confirmed");
+    assert_tags_need_confirmation(error, RELEASE_TAG);
+    remove_confirmed(&fixture, &first).expect("a confirmation covers tags");
+    assert!(!Path::new(&first).exists());
+
+    let second = add_worktree_with_absorbed_submodule(&fixture, SECOND_WORKTREE, SECOND_BRANCH);
+    let module = Path::new(&second).join(SUBMODULE_PATH);
+    git(&module, &["commit", "--allow-empty", "-m", "unpushed"]);
+    git(&module, &["branch", LOCAL_ONLY_BRANCH]);
+    git(&module, &["checkout", "--detach", "HEAD~1"]);
+    let error =
+        remove_confirmed(&fixture, &second).expect_err("a confirmation must not cover own commits");
     assert!(matches!(error, Error::Worktree { operation: "remove", detail }
         if detail.contains("unpushed commits")));
     assert!(module.join(README_FILE).is_file());

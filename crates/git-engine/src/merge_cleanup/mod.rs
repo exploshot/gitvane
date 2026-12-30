@@ -106,7 +106,7 @@ use git2::{
     IndexEntryExtendedFlag, IndexEntryFlag, Oid, Repository, RepositoryState, WorktreeLockStatus,
 };
 use serde::{Deserialize, Serialize};
-use shared_errors::{Error, MergeCleanupCheck as CleanupCheck};
+use shared_errors::{Error, MergeCleanupCheck as CleanupCheck, NestedReason};
 use shared_types::{BranchHygieneVerdict, MergeCleanup};
 
 use crate::diff::head_tree;
@@ -123,7 +123,9 @@ use crate::staged_directory_removal::{
     remove_staged_directory_until_done, remove_staged_directory_without_checkout,
 };
 use crate::status::worktree_ignored_path_count;
-use crate::submodule_removal::{normalized_join, submodule_history_block};
+use crate::submodule_removal::{
+    normalized_join, submodule_history_block, tags_confirmation_required,
+};
 #[cfg(unix)]
 use crate::worktrees::{RemovalIdentity, move_to_removal_staging, removal_identity};
 use crate::worktrees::{

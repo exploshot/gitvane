@@ -25,6 +25,11 @@ pub enum NestedReason {
     NestedRepository,
     #[error("submodule has unpushed commits")]
     UnpushedCommits,
+    #[error(
+        "submodule has tags holding commits that no remote branch reaches ({count}): {}",
+        .names.join(", ")
+    )]
+    TagsOnly { count: usize, names: Vec<String> },
     #[error("submodules share one gitdir")]
     DuplicateGitdir,
     #[error("module data not belonging to a clean submodule")]

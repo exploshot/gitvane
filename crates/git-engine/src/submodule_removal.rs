@@ -3,7 +3,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use git2::{ErrorCode, ObjectType, Oid, Reference, Repository, Revwalk, StatusOptions, Statuses};
-use shared_errors::{Error, NestedReason};
+use shared_errors::{DiscardRejection, Error, NestedReason};
+use shared_types::TAG_REF_PREFIX;
 
 use crate::{
     credentials::SCHEME_SEPARATOR,
@@ -28,6 +29,7 @@ const LINKED_HEAD_FILE: &str = "HEAD";
 const SYMBOLIC_HEAD_PREFIX: &str = "ref:";
 const STASH_REFERENCE: &str = "refs/stash";
 const WORKTREE_CONFIG_KEY: &str = "core.worktree";
+const MAX_NAMED_TAGS: usize = 3;
 
 pub(crate) struct NestedBlock {
     pub(crate) path: PathBuf,
@@ -40,10 +42,20 @@ impl fmt::Display for NestedBlock {
     }
 }
 
+pub(crate) fn tags_confirmation_required(path: &Path, reason: &NestedReason) -> Error {
+    Error::Discard {
+        reason: DiscardRejection::SaveRequired {
+            paths: vec![path.display().to_string()],
+            reason: reason.to_string(),
+        },
+    }
+}
+
 pub(crate) fn refuse_staged_modules_unless_verified(
     admin: &Path,
     staged_admin: &Path,
     verified: bool,
+    tags_confirmed: bool,
 ) -> Result<(), Error> {
     let modules_present = match admin_modules_present(staged_admin) {
         Ok(present) => present,
@@ -72,6 +84,7 @@ pub(crate) fn refuse_staged_modules_unless_verified(
             history_block(&repo, survivor.as_ref(), &[staged_admin], &home)
         }) {
             Ok(None) => {}
+            Ok(Some(NestedReason::TagsOnly { .. })) if tags_confirmed => {}
             Ok(Some(_)) => return refuse_staged_admin_modules(admin, staged_admin),
             Err(error) => return restore_staged_admin(admin, staged_admin, error),
         }
@@ -90,13 +103,17 @@ pub(crate) fn unaccounted_modules(
     if !absorbed.is_subset(&found) {
         return Ok(Some(NestedReason::UnaccountedModules));
     }
+    let mut tags = None;
     for gitdir in found.difference(absorbed) {
         let survivor = surviving_module(admin, admin, gitdir)?;
         if let Err(reason) = unaccounted_gitdir_clean(admin, gitdir, checkout, survivor.as_ref()) {
-            return Ok(Some(reason));
+            if !matches!(reason, NestedReason::TagsOnly { .. }) {
+                return Ok(Some(reason));
+            }
+            tags.get_or_insert(reason);
         }
     }
-    Ok(None)
+    Ok(tags)
 }
 
 fn unaccounted_gitdir_clean(
@@ -252,42 +269,74 @@ fn history_block(
         Err(error) => return Err(git_err(REMOVE_OPERATION, error)),
     }
     let work_tree = configured_work_tree(repo)?.map(|tree| normalized_join(home, tree));
-    if unpushed_commits(repo, survivor, doomed, work_tree.as_deref())? {
-        return Ok(Some(NestedReason::UnpushedCommits));
-    }
-    Ok(None)
+    unpushed_work(repo, survivor, doomed, work_tree.as_deref())
 }
 
-fn unpushed_commits(
+fn unpushed_work(
     repo: &Repository,
     survivor: Option<&Repository>,
     doomed: &[&Path],
     work_tree: Option<&Path>,
-) -> Result<bool, Error> {
+) -> Result<Option<NestedReason>, Error> {
     let walk_error = |error| git_err(REMOVE_OPERATION, error);
     let mut walk = repo.revwalk().map_err(walk_error)?;
+    let mut own = Vec::new();
+    let mut tags = Vec::new();
+    let mut tag_names = Vec::new();
     for reference in repo.references_glob(ALL_REFERENCES_GLOB).map_err(walk_error)? {
         let reference = reference.map_err(walk_error)?;
         if tag_survives(survivor, &reference)? {
             continue;
         }
+        let tag = reference.is_tag().then(|| {
+            String::from_utf8_lossy(reference.name_bytes())
+                .trim_start_matches(TAG_REF_PREFIX)
+                .to_owned()
+        });
         match reference.peel(ObjectType::Commit) {
-            Ok(commit) => walk.push(commit.id()).map_err(walk_error)?,
-            Err(error) if error.code() == ErrorCode::Peel => return Ok(true),
+            Ok(commit) => {
+                walk.push(commit.id()).map_err(walk_error)?;
+                match tag {
+                    Some(name) => tags.push((name, commit.id())),
+                    None => own.push(commit.id()),
+                }
+            }
+            Err(error) if error.code() == ErrorCode::Peel => match tag {
+                Some(name) => tag_names.push(name),
+                None => return Ok(Some(NestedReason::UnpushedCommits)),
+            },
             Err(error) if error.code() == ErrorCode::NotFound && reference.is_remote() => {}
             Err(error) => return Err(walk_error(error)),
         }
     }
     match repo.head() {
-        Ok(_) => walk.push_head().map_err(walk_error)?,
+        Ok(head) => {
+            let commit = head.peel(ObjectType::Commit).map_err(walk_error)?.id();
+            walk.push(commit).map_err(walk_error)?;
+            own.push(commit);
+        }
         Err(error) if error.code() == ErrorCode::UnbornBranch => {}
         Err(error) => return Err(walk_error(error)),
     }
     for detached in linked_worktree_heads(repo)? {
         walk.push(detached).map_err(walk_error)?;
+        own.push(detached);
     }
     hide_remote_commits(repo, &mut walk, doomed, work_tree)?;
-    Ok(walk.next().transpose().map_err(walk_error)?.is_some())
+    let unreached = walk.collect::<Result<HashSet<_>, _>>().map_err(walk_error)?;
+    if own.iter().any(|commit| unreached.contains(commit)) {
+        return Ok(Some(NestedReason::UnpushedCommits));
+    }
+    tag_names.extend(
+        tags.into_iter().filter(|(_, commit)| unreached.contains(commit)).map(|(name, _)| name),
+    );
+    if tag_names.is_empty() {
+        return Ok((!unreached.is_empty()).then_some(NestedReason::UnpushedCommits));
+    }
+    tag_names.sort();
+    let count = tag_names.len();
+    tag_names.truncate(MAX_NAMED_TAGS);
+    Ok(Some(NestedReason::TagsOnly { count, names: tag_names }))
 }
 
 fn tag_survives(survivor: Option<&Repository>, reference: &Reference<'_>) -> Result<bool, Error> {
@@ -458,7 +507,7 @@ pub(crate) fn module_gitdirs(admin: &Path) -> Result<Option<BTreeSet<PathBuf>>, 
 
 pub(crate) enum SubmoduleCheckout {
     Uninitialised,
-    Absorbed(PathBuf),
+    Absorbed { gitdir: PathBuf, tags: Option<NestedReason> },
     Blocked(NestedReason),
 }
 
@@ -490,7 +539,7 @@ pub(crate) fn classify_submodule(
         return Ok(SubmoduleCheckout::Blocked(NestedReason::MissingGitlinkFile));
     }
     Ok(match absorbed_gitdir(admin, checkout, &path, recorded) {
-        Ok(gitdir) => SubmoduleCheckout::Absorbed(gitdir),
+        Ok((gitdir, tags)) => SubmoduleCheckout::Absorbed { gitdir, tags },
         Err(reason) => SubmoduleCheckout::Blocked(reason),
     })
 }
@@ -500,7 +549,7 @@ fn absorbed_gitdir(
     checkout: &Path,
     path: &Path,
     recorded: Oid,
-) -> Result<PathBuf, NestedReason> {
+) -> Result<(PathBuf, Option<NestedReason>), NestedReason> {
     let repo = Repository::open(path).map_err(|error| git_err(REMOVE_OPERATION, error))?;
     let canonical_checkout = path.canonicalize().map_err(remove_error)?;
     let workdir_matches = match repo.workdir() {
@@ -525,8 +574,10 @@ fn absorbed_gitdir(
     if unignored_nested_repository(&repo, path, &HashSet::new())?.is_some() {
         return Err(NestedReason::NestedRepository);
     }
-    if let Some(reason) = submodule_history_block(&repo, admin, checkout)? {
-        return Err(reason);
-    }
-    Ok(repo.path().canonicalize().map_err(remove_error)?)
+    let tags = match submodule_history_block(&repo, admin, checkout)? {
+        Some(reason @ NestedReason::TagsOnly { .. }) => Some(reason),
+        Some(reason) => return Err(reason),
+        None => None,
+    };
+    Ok((repo.path().canonicalize().map_err(remove_error)?, tags))
 }

@@ -315,8 +315,15 @@ pub(super) fn check_submodule_work(
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     let checkout = checkout_directory(linked)?;
-    let unsaved = |module: &Repository| {
-        submodule_history_block(module, linked.path(), checkout).map(|block| block.is_some())
+    let unsaved = |module: &Repository, relative: &str| match submodule_history_block(
+        module,
+        linked.path(),
+        checkout,
+    )? {
+        Some(reason @ NestedReason::TagsOnly { .. }) => {
+            Err(tags_confirmation_required(Path::new(relative), &reason))
+        }
+        block => Ok(block.is_some()),
     };
     let index = linked.index().map_err(|error| git_err(OPERATION, error))?;
     for entry in index.iter().filter(|entry| entry.mode == GITLINK_MODE) {
@@ -326,7 +333,7 @@ pub(super) fn check_submodule_work(
         let Some(git_dir) = submodule_git_dir(&work_tree, &original)? else {
             let admin = linked.path().join(MODULES_DIRECTORY).join(relative);
             let present = std::fs::exists(&admin).map_err(cleanup_git_error)?;
-            if present && unsaved(&open_module(&admin)?)? {
+            if present && unsaved(&open_module(&admin)?, relative)? {
                 return Err(Error::WorktreeRemoveDirty { worktree_path: original_path.to_owned() });
             }
             continue;
@@ -339,7 +346,7 @@ pub(super) fn check_submodule_work(
             true,
             SubmoduleStatus::Ignore,
         )? || module_head(&module)? != Some(entry.id)
-            || unsaved(&module)?
+            || unsaved(&module, relative)?
         {
             return Err(Error::WorktreeRemoveDirty { worktree_path: original_path.to_owned() });
         }

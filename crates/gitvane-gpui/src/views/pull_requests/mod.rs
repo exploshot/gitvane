@@ -70,7 +70,7 @@ use crate::organisms::{
 use crate::pull_requests::{OfflineSet, PollHealth, PullRequestRuntime, now_seconds};
 use crate::shortcuts::TAB_OWNER_CONTEXT;
 use crate::theme;
-use crate::views::pane_persistence::PanePersistence;
+use crate::views::pane_persistence::{PanePersistence, split_drag_host};
 use crate::views::scoped_view::ScopedView;
 use crate::views::{
     RepositoryView, SpacesView, load_when_settled, open_external, pull_request_command_work,
@@ -1466,26 +1466,6 @@ impl PullRequestPanel {
             .save(SavedPaneWidths { nav: self.nav.width(), detail: self.detail.width() }, cx);
     }
 
-    fn end_drag(&mut self, cx: &mut Context<Self>) {
-        if self.drag.take().is_some() {
-            self.save_panes(cx);
-        }
-        cx.notify();
-    }
-
-    fn begin_drag(
-        &mut self,
-        side: SplitSide,
-        event: &MouseDownEvent,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.pane_persistence.cancel_restore();
-        let width = self.shown_width(side, window);
-        self.drag = Some(SplitDrag::begin(side, side.pointer(event.position), width));
-        cx.notify();
-    }
-
     fn reset_split(&mut self, side: SplitSide, cx: &mut Context<Self>) {
         self.pane_persistence.cancel_restore();
         *self.layout(side) = SplitLayout::new(side);
@@ -1500,20 +1480,12 @@ impl PullRequestPanel {
         }
     }
 
-    fn drag_to(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        let Some(drag) = self.drag else {
-            return;
-        };
-        if event.pressed_button == Some(MouseButton::Left) {
-            let side = drag.side();
-            self.layout(side).set_width(drag.size_at(side.pointer(event.position)));
-            cx.notify();
-        } else {
-            self.end_drag(cx);
-        }
+    fn set_split_width(&mut self, side: SplitSide, width: f32, _: &mut Context<Self>) {
+        self.layout(side).set_width(width);
     }
 }
 
+split_drag_host!(PullRequestPanel);
 offline_host::offline_host!(PullRequestPanel, report = report_error, changed = offline_changed);
 
 impl EventEmitter<AccountsRestored> for PullRequestPanel {}
@@ -1841,7 +1813,7 @@ impl Render for PullRequestPanel {
                 self.drag.is_some_and(|drag| drag.side() == side),
                 side.axis(),
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    this.begin_drag(side, event, window, cx)
+                    this.begin_drag(side, this.shown_width(side, window), event, cx)
                 }),
                 cx.listener(move |this, _: &ClickEvent, _, cx| this.reset_split(side, cx)),
             )

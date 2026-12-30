@@ -67,3 +67,45 @@ impl PanePersistence {
         );
     }
 }
+
+macro_rules! split_drag_host {
+    ($view:ty) => {
+        impl $view {
+            fn begin_drag(
+                &mut self,
+                side: $crate::model::SplitSide,
+                width: f32,
+                event: &gpui::MouseDownEvent,
+                cx: &mut gpui::Context<Self>,
+            ) {
+                self.pane_persistence.cancel_restore();
+                let pointer = side.pointer(event.position);
+                self.drag = Some($crate::model::SplitDrag::begin(side, pointer, width));
+                cx.notify();
+            }
+
+            fn drag_to(&mut self, event: &gpui::MouseMoveEvent, cx: &mut gpui::Context<Self>) {
+                let Some(drag) = self.drag else {
+                    return;
+                };
+                if event.pressed_button == Some(gpui::MouseButton::Left) {
+                    let side = drag.side();
+                    let width = drag.size_at(side.pointer(event.position));
+                    self.set_split_width(side, width, cx);
+                } else {
+                    self.end_drag(cx);
+                }
+                cx.notify();
+            }
+
+            fn end_drag(&mut self, cx: &mut gpui::Context<Self>) {
+                if self.drag.take().is_some() {
+                    self.save_panes(cx);
+                }
+                cx.notify();
+            }
+        }
+    };
+}
+
+pub(super) use split_drag_host;

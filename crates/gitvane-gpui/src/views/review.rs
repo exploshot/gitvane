@@ -100,7 +100,7 @@ use crate::shortcuts::{
 use crate::theme;
 use crate::views::check_log_pane::{CheckJump, CheckLogHost, CheckLogPane};
 use crate::views::diff_images::DiffMediaHost;
-use crate::views::pane_persistence::PanePersistence;
+use crate::views::pane_persistence::{PanePersistence, split_drag_host};
 use crate::views::{
     BlameCardParts, BlameHost, RepositoryView, dependency_card_host, dependency_token_hover,
     drive_hover_card, open_external, pull_request_command_work, spawn_ci_insights,
@@ -298,6 +298,7 @@ impl BlameHost for ReviewView {
 impl EventEmitter<ReviewEvent> for ReviewView {}
 
 tracked_view!(ReviewView);
+split_drag_host!(ReviewView);
 
 impl PullRequestTextHost for ReviewView {
     fn text_editor(&mut self) -> &mut PullRequestTextEditor {
@@ -1624,30 +1625,8 @@ impl ReviewView {
         open_external(Ok(url), copy::REVIEW_OPEN_FAILED, &self.messages, None, cx);
     }
 
-    fn begin_drag(
-        &mut self,
-        side: SplitSide,
-        width: f32,
-        event: &MouseDownEvent,
-        cx: &mut Context<Self>,
-    ) {
-        self.pane_persistence.cancel_restore();
-        self.drag = Some(SplitDrag::begin(side, side.pointer(event.position), width));
-        cx.notify();
-    }
-
-    fn drag_to(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        let Some(drag) = self.drag else {
-            return;
-        };
-        if event.pressed_button == Some(MouseButton::Left) {
-            let side = drag.side();
-            let width = drag.size_at(side.pointer(event.position));
-            self.panes.update(cx, |panes, _| panes.layout_mut(side).set_width(width));
-        } else {
-            self.end_drag(cx);
-        }
-        cx.notify();
+    fn set_split_width(&mut self, side: SplitSide, width: f32, cx: &mut Context<Self>) {
+        self.panes.update(cx, |panes, _| panes.layout_mut(side).set_width(width));
     }
 
     fn range_row_at(&self, position: Point<Pixels>) -> usize {
@@ -1792,12 +1771,6 @@ impl ReviewView {
         let saved =
             store::SavedPaneWidths { nav: panes.tree().width(), detail: panes.side().width() };
         self.pane_persistence.save(saved, cx);
-    }
-
-    fn end_drag(&mut self, cx: &mut Context<Self>) {
-        if self.drag.take().is_some() {
-            self.save_panes(cx);
-        }
     }
 
     pub fn handle(&mut self, action: ReviewAction, cx: &mut Context<Self>) {

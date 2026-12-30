@@ -1,4 +1,5 @@
 use crate::clipboard::copy_to_clipboard;
+use crate::messages::push_severity;
 use shared_types::ci_runs::CiStep;
 
 use super::*;
@@ -115,15 +116,14 @@ impl ReviewView {
             move |view: &mut Self, delivered, cx| {
                 view.model.end_rerun(&settled_job, delivered);
                 if delivered {
-                    view.messages.update(cx, |messages, cx| {
-                        messages.push_severity(
-                            MessageSeverity::Info,
-                            copy::REVIEW_CHECK_RERUN_QUEUED,
-                            None,
-                            None,
-                            cx,
-                        )
-                    });
+                    push_severity(
+                        &view.messages,
+                        MessageSeverity::Info,
+                        copy::REVIEW_CHECK_RERUN_QUEUED,
+                        None,
+                        None,
+                        cx,
+                    );
                     view.ci = None;
                     view.load_ci(cx);
                     view.reload_checks(cx);

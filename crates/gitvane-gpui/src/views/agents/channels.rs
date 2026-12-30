@@ -1,5 +1,3 @@
-use crate::views::bind;
-
 use gpui::{AnyElement, Context, Window};
 use shared_types::{AgentRunId, RunState};
 use workspace_runtime::agent_tooling::TakeBack;
@@ -11,6 +9,7 @@ use crate::copy;
 use crate::model::{AgentChannelsModel, AgentWindow, Begin, ChannelAction};
 use crate::organisms::{agent_bus_panel, agent_tooling_confirmation, agent_tooling_panel};
 use crate::runtime::RuntimeFuture;
+use crate::views::bind;
 
 #[derive(Default)]
 pub(super) struct ChannelsState {

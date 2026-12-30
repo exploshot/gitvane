@@ -9,6 +9,10 @@ mod lfs_questions;
 mod notifications;
 mod palette;
 
+use crate::messages::{
+    KEYCHAIN_GROUP, MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction,
+    deliver_from_task, push_failure, push_note,
+};
 use crate::views::withdraw_install;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -40,10 +44,6 @@ use crate::element_ids::{
 };
 use crate::jobs::{JobTracking, spawn_tracked_with, track};
 use crate::managed::ManagedBackend;
-use crate::messages::{
-    KEYCHAIN_GROUP, MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction,
-    deliver_from_task,
-};
 use crate::model::{
     AgentFolders, AgentsScope, ChangesTarget, ChromeAction, CloneTarget, CommandKind,
     CommandPalette, CommitDrafts, FirstRun, HighlightStep, HostLookupReports,
@@ -365,9 +365,9 @@ impl AppShell {
                     cx,
                 );
             }
-            Err(error) => messages.update(cx, |messages, cx| {
-                messages.push(copy::AVATAR_CLIENT_UNAVAILABLE, Some(error.to_string()), cx)
-            }),
+            Err(error) => {
+                push_note(&messages, copy::AVATAR_CLIENT_UNAVAILABLE, Some(error.to_string()), cx)
+            }
         }
         let feedback =
             cx.new(|cx| FeedbackView::new(feedback_messages, feedback_jobs, feedback_handle, cx));
@@ -602,9 +602,7 @@ impl AppShell {
                             }
                         }
                         Err(error) => {
-                            messages.update(cx, |messages, cx| {
-                                messages.push_error(copy::REVIEW_SYNC_FAULT, &error, cx)
-                            });
+                            push_failure(&messages, copy::REVIEW_SYNC_FAULT, &error, cx);
                         }
                     }
                 }
@@ -763,8 +761,7 @@ impl AppShell {
         let action = ToastAction::new(copy::REWATCH_REMOTE, move |_, cx| {
             let endpoint = endpoint.clone();
             if shell.update(cx, |shell, cx| shell.restart_watch(endpoint, cx)).is_err() {
-                messages
-                    .update(cx, |messages, cx| messages.push(copy::REMOTE_WATCH_STOPPED, None, cx));
+                push_note(&messages, copy::REMOTE_WATCH_STOPPED, None, cx);
             }
         });
         let jobs = self.dashboard.read(cx).jobs().clone();
@@ -1135,9 +1132,7 @@ impl AppShell {
             let asked =
                 track(&jobs, &messages, copy::JOB_RESTORING_PROVIDER_ACCOUNTS, retry, cx).await;
             if let Err(error) = asked {
-                messages.update(cx, |messages, cx| {
-                    messages.push_error(copy::PR_RESTORE_FAILED, &error, cx)
-                });
+                push_failure(&messages, copy::PR_RESTORE_FAILED, &error, cx);
             }
         })
         .detach();
@@ -1181,9 +1176,7 @@ impl AppShell {
         let messages = self.messages.clone();
         cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
             if let Err(error) = forgetting.await {
-                messages.update(cx, |messages, cx| {
-                    messages.push_error(copy::STORED_COPY_SWEEP_FAILED, &error, cx)
-                });
+                push_failure(&messages, copy::STORED_COPY_SWEEP_FAILED, &error, cx);
             }
         })
         .detach();
@@ -1290,7 +1283,7 @@ impl AppShell {
             Some(reason) => reason.to_owned(),
             None => crate::messages::failure_detail(&error),
         };
-        self.messages.update(cx, |messages, cx| messages.push(summary, Some(detail), cx));
+        push_note(&self.messages, summary, Some(detail), cx);
     }
 
     fn report_lines(&self, summary: &'static str, lines: &[String], cx: &mut Context<Self>) {
@@ -1536,9 +1529,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let Some(path) = tab.filter(|path| self.tabs.index_of_path(path).is_some()) else {
-            return self.messages.update(cx, |messages, cx| {
-                messages.push(copy::REVIEW_PREVIEW_REPOSITORY_CLOSED, None, cx)
-            });
+            return push_note(&self.messages, copy::REVIEW_PREVIEW_REPOSITORY_CLOSED, None, cx);
         };
         let tab = self.tabs.index_of_path(&path).and_then(|index| self.tabs.get(index));
         if tab.is_some_and(|tab| tab.view().is_none()) {

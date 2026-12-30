@@ -1,4 +1,3 @@
-use crate::views::bind;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -11,6 +10,7 @@ use crate::copy;
 use crate::model::times::epoch_seconds;
 use crate::model::{DiscardsModalAction, DiscardsModalModel};
 use crate::organisms::{DiscardsModal, discards_delete_confirmation_panel, discards_modal};
+use crate::views::bind;
 use workspace_runtime::mutations::MutationOperation;
 
 pub(super) struct DiscardsModalState {

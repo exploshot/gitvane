@@ -1,5 +1,3 @@
-use crate::views::bind;
-
 use gpui::{AnyElement, Context};
 
 use super::modal_focus::ModalFocus;
@@ -7,6 +5,7 @@ use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::model::{BrowserRow, RevisionBrowserAction, RevisionBrowserModel, short_oid};
 use crate::organisms::{RevisionBrowser, RevisionBrowserHandler, revision_browser};
+use crate::views::bind;
 
 pub(super) struct RevisionBrowserState {
     model: RevisionBrowserModel,

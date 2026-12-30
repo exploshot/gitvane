@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::messages::dismiss_group;
+
 pub(super) struct DiffReading {
     pub(super) checkout: PathBuf,
     pub(super) files: RuntimeFuture<Vec<DiffFile>>,
@@ -604,7 +606,7 @@ impl RepositoryView {
             }
         }
         if applied == COUNT {
-            self.messages.update(cx, |messages, cx| messages.dismiss_group(&group, cx));
+            dismiss_group(&self.messages, &group, cx);
         }
     }
 

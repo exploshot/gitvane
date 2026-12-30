@@ -1,4 +1,3 @@
-use crate::views::bind;
 use std::future::Future;
 
 use gitvane_core::explain::{
@@ -14,6 +13,7 @@ use crate::clipboard::copy_to_clipboard;
 use crate::jobs::{JobCanceller, track_cancellable};
 use crate::managed::ManagedBackend;
 use crate::model::{AskRun, ConsentAnswer};
+use crate::views::bind;
 
 struct GatheredExplain {
     basis: ExplainBasis,

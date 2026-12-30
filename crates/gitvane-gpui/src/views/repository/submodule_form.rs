@@ -1,3 +1,4 @@
+use crate::messages::{MessageSeverity, push_severity};
 use crate::views::bind;
 use gpui::{AnyElement, AsyncApp, Context, WeakEntity};
 use workspace_runtime::jobs::named_job_for_request;
@@ -6,7 +7,6 @@ use super::RepositoryView;
 use super::commands::{job_outcome, reporting_progress, transport_canceller};
 use crate::copy;
 use crate::jobs::settle;
-use crate::messages::MessageSeverity;
 use crate::model::{RequestPlan, SubmoduleSubmission, SubtreeFetchPlan};
 use crate::organisms::submodule_form_dialog;
 
@@ -72,15 +72,14 @@ impl RepositoryView {
                         Err(error) => view.report_operation_error(failure, &error, cx),
                     }
                     if let Some(warning) = warning {
-                        view.messages.update(cx, |messages, cx| {
-                            messages.push_severity(
-                                MessageSeverity::Warning,
-                                warning,
-                                None,
-                                None,
-                                cx,
-                            )
-                        });
+                        push_severity(
+                            &view.messages,
+                            MessageSeverity::Warning,
+                            warning,
+                            None,
+                            None,
+                            cx,
+                        );
                     }
                     view.reload(cx);
                 });

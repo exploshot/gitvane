@@ -10,7 +10,7 @@ use shared_types::FileBlame;
 use super::hover_card::drive_scoped_hover_card;
 use crate::atoms::{AvatarSource, ClickHandler};
 use crate::copy;
-use crate::messages::MessageCentre;
+use crate::messages::{MessageCentre, push_note};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     Before, BlameCommit, BlameModel, CommitCard, InspectionEffect, InspectionRequest,
@@ -48,8 +48,7 @@ pub(crate) fn report_inspection<V: 'static>(
     cx: &mut Context<V>,
 ) {
     if let InspectionEffect::Failed(detail) = effect {
-        messages
-            .update(cx, |messages, cx| messages.push(copy::INSPECTION_FAILED, Some(detail), cx));
+        push_note(messages, copy::INSPECTION_FAILED, Some(detail), cx);
     }
     cx.notify();
 }

@@ -1,3 +1,4 @@
+use crate::messages::push_severity;
 use crate::views::bind;
 use std::path::{Path, PathBuf};
 
@@ -252,9 +253,7 @@ impl RepositoryView {
             Some(stopped) => {
                 let summary = copy::split_stopped(stopped.commit_number);
                 let detail = Some(stopped.detail.clone());
-                self.messages.update(cx, |messages, cx| {
-                    messages.push_severity(MessageSeverity::Error, summary, detail, None, cx)
-                });
+                push_severity(&self.messages, MessageSeverity::Error, summary, detail, None, cx);
             }
             None => self.announce(copy::split_created(outcome.commits.len()), cx),
         }

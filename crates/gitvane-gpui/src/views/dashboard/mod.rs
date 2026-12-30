@@ -41,7 +41,8 @@ use crate::element_ids::{DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_QUEUE_COLUMN
 use crate::instrumentation::FirstFrameProbe;
 use crate::jobs::{BackgroundJobs, JobCanceller, JobOutcome, describe, track};
 use crate::messages::{
-    MessageCentre, MessageSeverity, ToastAction, deliver_from_task, toast_dropped_pin,
+    MessageCentre, MessageSeverity, ToastAction, deliver_from_task, push_note, push_severity,
+    toast_dropped_pin,
 };
 use crate::molecules::DialogFocus;
 use shared_types::endpoint::is_remote_endpoint;
@@ -242,7 +243,7 @@ impl DashboardView {
 
     fn report(&self, summary: &str, detail: Option<String>, cx: &mut Context<Self>) {
         let summary = SharedString::from(summary.to_owned());
-        self.messages.update(cx, |messages, cx| messages.push(summary, detail, cx));
+        push_note(&self.messages, summary, detail, cx);
     }
 
     pub fn set_refresh_suspended(&self, suspended: bool) {
@@ -918,15 +919,14 @@ impl Notice {
             });
         }
         match self.action {
-            Some(action) => messages.update(cx, |messages, cx| {
-                messages.push_severity(
-                    MessageSeverity::Error,
-                    self.summary,
-                    self.detail,
-                    Some(action),
-                    cx,
-                )
-            }),
+            Some(action) => push_severity(
+                messages,
+                MessageSeverity::Error,
+                self.summary,
+                self.detail,
+                Some(action),
+                cx,
+            ),
             None => deliver_from_task(messages, self.summary, self.detail, cx),
         }
     }
@@ -975,7 +975,7 @@ fn redeploy_action(
     ToastAction::new(copy::REDEPLOY_DAEMON, move |_, cx| {
         let path = path.clone();
         if !matches!(view.update(cx, |view, cx| view.open_consent(path, cx)), Ok(true)) {
-            messages.update(cx, |messages, cx| messages.push(copy::REOPEN_FAILED, None, cx));
+            push_note(&messages, copy::REOPEN_FAILED, None, cx);
         }
     })
 }
@@ -998,9 +998,7 @@ fn undo_action(
         let entry = removed.clone();
         if view.update(cx, |view, cx| view.restore_removed(entry, repin, cx)).is_err() {
             let messages = messages.clone();
-            cx.defer(move |cx| {
-                messages.update(cx, |messages, cx| messages.push(copy::RESTORE_FAILED, None, cx))
-            });
+            cx.defer(move |cx| push_note(&messages, copy::RESTORE_FAILED, None, cx));
         }
     })
 }

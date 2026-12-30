@@ -1,3 +1,4 @@
+use crate::messages::{MessageCentre, MessageSeverity, push_note, push_severity};
 use crate::organisms::modal_around;
 use crate::views::bind;
 use std::collections::BTreeSet;
@@ -16,8 +17,6 @@ use shared_types::AdvisoryCorpusSyncOutcome;
 use crate::atoms::{ActionHandler, TokenHover};
 use crate::copy;
 use crate::jobs::{BackgroundJobs, JobOutcome, settle};
-use crate::messages::MessageCentre;
-use crate::messages::MessageSeverity;
 use crate::model::{
     DependencyAction, DependencyConfigDialog, DependencyInsightsModel, DependencySettled, epoch_day,
 };
@@ -26,7 +25,6 @@ use crate::organisms::{dependency_config_dialog, dependency_detail_pane, depende
 use crate::runtime::{CorpusRefreshEvent, DependencyDetailRequest, RuntimeFuture};
 use crate::theme;
 
-use super::operations::push_note;
 use super::{DiffSlot, RepositoryEvent, RepositoryView};
 use crate::views::{dependency_card_host, dependency_token_hover, spawn_token_releases};
 
@@ -388,15 +386,14 @@ impl RepositoryView {
                         if current {
                             view.dismiss_dependency_config();
                         }
-                        view.messages.update(cx, |messages, cx| {
-                            messages.push_severity(
-                                MessageSeverity::Info,
-                                copy::dependency_config_written(count),
-                                None,
-                                None,
-                                cx,
-                            )
-                        });
+                        push_severity(
+                            &view.messages,
+                            MessageSeverity::Info,
+                            copy::dependency_config_written(count),
+                            None,
+                            None,
+                            cx,
+                        );
                     }
                     Err(error) => {
                         view.dependency_config

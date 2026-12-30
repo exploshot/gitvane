@@ -1,8 +1,8 @@
 use gpui::{Context, Pixels, Point};
 
-use super::operations::push_note;
 use super::{RepositoryView, WriteQueue};
 use crate::copy;
+use crate::messages::push_note;
 use crate::model::{
     ARRANGEABLE_SECTIONS, ContextTarget, RefSectionKind, SidebarEdit, SidebarLayout,
 };

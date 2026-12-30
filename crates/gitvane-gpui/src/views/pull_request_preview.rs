@@ -1,3 +1,6 @@
+use crate::messages::{
+    MessageKey, MessageKind, MessageSeverity, dismiss_group, push_failure, push_note,
+};
 use crate::organisms::modal_around;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -20,14 +23,12 @@ use workspace_runtime::preview_routes::PreviewFileRoutes;
 
 use super::RepositoryView;
 use super::external_browser::open_external;
-use super::repository::operations::{push_failure, push_note};
 use crate::atoms::action_click;
 use crate::copy;
 use crate::element_ids::REVIEW_PREVIEW_INSTALL_CONFIRMATION;
 use crate::jobs::{
     JobCanceller, JobOutcome, JobTracking, is_cancelled, settle, spawn_tracked_with, track,
 };
-use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
     ComparisonAction, ComparisonView, PreviewAction, PreviewComparison, PreviewComponents,
     PreviewFile, PreviewModel, PreviewPanelView, PreviewPlaces, PreviewSide, PreviewTarget,
@@ -603,7 +604,7 @@ impl PullRequestPreviewHost {
             for side in PREVIEW_SIDES {
                 for group in PREVIEW_LINE_GROUPS {
                     let group = view.preview_line_group(group, side, host);
-                    view.messages.update(cx, |messages, cx| messages.dismiss_group(&group, cx));
+                    dismiss_group(&view.messages, &group, cx);
                 }
             }
         })
@@ -936,7 +937,7 @@ impl PullRequestPreviewHost {
     }
 
     pub(super) fn refuse(&mut self, summary: &'static str, cx: &mut Context<Self>) {
-        self.messages.update(cx, |messages, cx| messages.push(summary, None, cx));
+        push_note(&self.messages, summary, None, cx);
     }
 
     pub(super) fn comparison_action(&mut self, action: ComparisonAction, cx: &mut Context<Self>) {

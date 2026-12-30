@@ -1,4 +1,3 @@
-use crate::views::bind;
 use gpui::{AsyncApp, Context, Stateful, WeakEntity};
 use shared_errors::Result;
 use shared_types::ChangelogReport;
@@ -11,6 +10,7 @@ use crate::jobs::track;
 use crate::model::{ReleaseAction, link_references};
 use crate::organisms::{ReleaseHandler, release_panel};
 use crate::picker::picked_save_path;
+use crate::views::bind;
 
 impl RepositoryView {
     pub(super) fn release_action(&mut self, action: ReleaseAction, cx: &mut Context<Self>) {

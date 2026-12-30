@@ -1,4 +1,3 @@
-use crate::views::bind;
 use std::path::PathBuf;
 
 use gpui::{AnyElement, App, Context, FocusHandle};
@@ -12,6 +11,7 @@ use crate::model::{
 };
 use crate::organisms::{code_note_discard_panel, code_note_removal_panel, code_notes_modal};
 use crate::runtime::local_path;
+use crate::views::bind;
 
 pub(super) struct CodeNotesState {
     pub(super) model: CodeNotesModel,

@@ -1,3 +1,4 @@
+use crate::messages::{MessageKind, dismiss_group, failure_detail};
 use crate::views::bind;
 use std::time::Duration;
 
@@ -18,8 +19,6 @@ use crate::clipboard::copy_to_clipboard;
 use crate::copy;
 use crate::element_ids::SETTINGS_WIZARD_ID;
 use crate::jobs::{JobOutcome, tracked_view};
-use crate::messages::MessageKind;
-use crate::messages::failure_detail;
 use crate::model::{
     AccountAction, AccountForm, ManagedCommand, ManagedPage, ManagedRow, ManagedState,
     ManagementConfirmation, SIGN_IN_KINDS, SignInAvailability, has_trackers,
@@ -630,8 +629,7 @@ impl SettingsView {
             cx.emit(ProviderAccountsChanged);
         }
         if outcome != JobOutcome::Failed {
-            self.messages
-                .update(cx, |messages, cx| messages.dismiss_group(copy::ACCOUNT_GITVANE_GROUP, cx));
+            dismiss_group(&self.messages, copy::ACCOUNT_GITVANE_GROUP, cx);
         } else {
             self.report_account(
                 copy::ACCOUNT_GITVANE_GROUP,

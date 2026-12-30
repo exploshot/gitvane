@@ -1,3 +1,4 @@
+use crate::messages::{MessageSeverity, ToastAction, push_severity};
 use crate::views::bind;
 use std::rc::Rc;
 use std::time::SystemTime;
@@ -32,7 +33,6 @@ use crate::element_ids::{
     JIRA_PR_TITLE_INPUT_ID, JIRA_PR_URL_INPUT_ID, KEY_J, KEY_K, KEY_SPACE,
 };
 use crate::jobs::{is_endpoint_unsupported, is_user_cancelled, retry_superseded};
-use crate::messages::{MessageSeverity, ToastAction};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     CardKey, CardMove, IssueTarget, IssuesAction, IssuesBody, IssuesModel, ManagementConfirmation,
@@ -1181,9 +1181,7 @@ impl RepositoryView {
                 }
             })
         });
-        self.messages.update(cx, |messages, cx| {
-            messages.push_severity(MessageSeverity::Info, line, None, switch, cx)
-        });
+        push_severity(&self.messages, MessageSeverity::Info, line, None, switch, cx);
     }
 
     pub(super) fn issues_panel(

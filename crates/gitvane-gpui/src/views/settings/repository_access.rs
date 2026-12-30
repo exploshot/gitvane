@@ -1,3 +1,4 @@
+use crate::messages::push_failure;
 use crate::views::bind;
 use std::path::PathBuf;
 
@@ -57,9 +58,9 @@ impl SettingsView {
             RepositorySettingsAction::ConfirmRevoke => match self.access.confirm_revoke() {
                 Ok(Some(PendingChange::Revoke(identity))) => revoke_grant(self, identity, cx),
                 Ok(_) => {}
-                Err(error) => self.messages.update(cx, |messages, cx| {
-                    messages.push_error(crate::copy::GRANT_REVOKE_FAILED, &error, cx)
-                }),
+                Err(error) => {
+                    push_failure(&self.messages, crate::copy::GRANT_REVOKE_FAILED, &error, cx)
+                }
             },
             _ => {}
         }

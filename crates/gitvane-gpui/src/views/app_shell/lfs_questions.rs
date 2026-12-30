@@ -14,7 +14,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::copy;
 use crate::jobs::{JobCanceller, is_cancelled, track_lfs_download};
-use crate::messages::MessageSeverity;
+use crate::messages::{MessageSeverity, push_failure};
 use crate::organisms::{CheckoutQuestion, LfsConsent};
 use crate::runtime::is_remote_path;
 
@@ -111,9 +111,7 @@ impl AppShell {
         let messages = self.messages.clone();
         cx.spawn(async move |_, cx| {
             if let Err(error) = filling.await {
-                messages.update(cx, |messages, cx| {
-                    messages.push_error(copy::LFS_CHECKOUT_FAILED, &error, cx)
-                });
+                push_failure(&messages, copy::LFS_CHECKOUT_FAILED, &error, cx);
             }
         })
         .detach();
@@ -198,9 +196,7 @@ impl AppShell {
                     shell.remote_lfs_fills.remove(&repository);
                 }
                 Err(error) => {
-                    shell.messages.update(cx, |messages, cx| {
-                        messages.push_error(copy::LFS_CHECKOUT_FAILED, &error, cx)
-                    });
+                    push_failure(&shell.messages, copy::LFS_CHECKOUT_FAILED, &error, cx);
                     shell.fill_waiting_remote_lfs(repository, cx);
                 }
             });
@@ -231,9 +227,9 @@ impl AppShell {
                 let Some(shell) = this.upgrade() else { return };
                 shell.update(cx, |shell, cx| match files {
                     Ok(files) => shell.load_remote_lfs(endpoint.into(), files, cx),
-                    Err(error) => shell.messages.update(cx, |messages, cx| {
-                        messages.push_error(copy::LFS_LEFT_LIST_FAILED, &error, cx)
-                    }),
+                    Err(error) => {
+                        push_failure(&shell.messages, copy::LFS_LEFT_LIST_FAILED, &error, cx)
+                    }
                 });
             }
         })
@@ -253,9 +249,7 @@ impl AppShell {
                     self.fill_remote_lfs(repository, missing, None, cx);
                 }
             }
-            Err(error) => self.messages.update(cx, |messages, cx| {
-                messages.push_error(copy::LFS_CHECKOUT_FAILED, &error, cx)
-            }),
+            Err(error) => push_failure(&self.messages, copy::LFS_CHECKOUT_FAILED, &error, cx),
         }
     }
 

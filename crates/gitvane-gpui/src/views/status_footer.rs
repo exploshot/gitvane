@@ -1,3 +1,4 @@
+use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, dismiss_group};
 use crate::views::bind;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -24,7 +25,6 @@ use crate::element_ids::{
     terminal_footer_tab_count_id,
 };
 use crate::jobs::{BackgroundJobs, JobCanceller, JobOpener};
-use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{FooterBranch, group_messages, unread_rows};
 use crate::molecules::{
     FocusTrap, MessagesTrigger, engine_metrics_badge, messages_trigger, profile_writer_badge,
@@ -423,9 +423,7 @@ impl StatusFooter {
         }
         match refreshed {
             Ok(metrics) => {
-                self.messages.update(cx, |messages, cx| {
-                    messages.dismiss_group(ENGINE_METRICS_REFRESH_GROUP, cx);
-                });
+                dismiss_group(&self.messages, ENGINE_METRICS_REFRESH_GROUP, cx);
                 self.engine_metrics = metrics;
             }
             Err(error) => {
@@ -457,9 +455,7 @@ impl StatusFooter {
             return;
         }
         self.engine_metrics = None;
-        self.messages.update(cx, |messages, cx| {
-            messages.dismiss_group(ENGINE_METRICS_REFRESH_GROUP, cx);
-        });
+        dismiss_group(&self.messages, ENGINE_METRICS_REFRESH_GROUP, cx);
         cx.notify();
     }
 

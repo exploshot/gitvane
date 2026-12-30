@@ -10,7 +10,7 @@ use gpui::{
 use crate::atoms::{HoverHandler, TokenHover};
 use crate::copy;
 use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with};
-use crate::messages::MessageCentre;
+use crate::messages::{MessageCentre, push_failure};
 use crate::model::{
     CardTimer, CommitCard, DependencyCardView, DependencyInsightsModel, TokenPointer,
     TokenReleaseLoad,
@@ -169,9 +169,7 @@ pub(crate) fn spawn_token_releases<V: 'static>(
                 Err(error) => model(view).token_releases_admit(generation).then_some(error),
             };
             if let Some(error) = failure {
-                reporter.update(cx, |messages, cx| {
-                    messages.push_error(copy::DEPENDENCY_RELEASES_FAILED, &error, cx)
-                });
+                push_failure(&reporter, copy::DEPENDENCY_RELEASES_FAILED, &error, cx);
             }
             cx.notify();
         },

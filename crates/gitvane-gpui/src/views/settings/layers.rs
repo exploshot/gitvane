@@ -1,10 +1,9 @@
-use crate::views::bind;
-
 use gpui::{AnyElement, Context, Div, Window};
 
 use super::SettingsView;
 use crate::model::{LayerAction, ManagedCommand, ManagedPage};
 use crate::organisms::{layer_build, layer_dialog};
+use crate::views::bind;
 
 impl SettingsView {
     pub(super) fn layers_section(&self, layers: Vec<AnyElement>, cx: &mut Context<Self>) -> Div {

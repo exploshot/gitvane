@@ -1,4 +1,3 @@
-use crate::views::bind;
 use std::path::Path;
 
 use gitvane_core::stack_plan::local_branch_names;
@@ -15,6 +14,7 @@ use crate::model::{
 };
 use crate::organisms::{WorktreesContent, WorktreesHandler, WorktreesModal, worktrees_page};
 use crate::theme;
+use crate::views::bind;
 
 pub(super) struct WorktreesModalState {
     model: WorktreeModalModel,

@@ -1,3 +1,7 @@
+use crate::messages::{
+    MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction, dismiss_group,
+    failure_detail, guest_image_refused, push_failure, push_note, push_severity,
+};
 use crate::molecules::content_layout as layout;
 use crate::organisms::modal_around;
 use crate::views::bind;
@@ -49,10 +53,6 @@ use crate::element_ids::{
 };
 use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with, track};
 use crate::managed::{AgentStatuses, ManagedBackend};
-use crate::messages::{
-    MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction, failure_detail,
-    guest_image_refused,
-};
 use crate::model::{
     ConsequenceView, DeliveryState, EngineOutcome, GUEST_IMAGE_LICENCES_URL, LayerForm,
     ManagedCommand, ManagedPage, ManagedRow, ManagedState, ManagementConfirmation,
@@ -125,8 +125,7 @@ fn load_state(
 ) -> SettingsState {
     match SettingsDocument::load(store, common) {
         Ok(document) => {
-            messages
-                .update(cx, |messages, cx| messages.dismiss_group(copy::SETTINGS_LOAD_GROUP, cx));
+            dismiss_group(messages, copy::SETTINGS_LOAD_GROUP, cx);
             SettingsState::Loaded(document)
         }
         Err(error) => {
@@ -343,9 +342,7 @@ impl SettingsView {
             }
             match outcome {
                 Ok(rows) => {
-                    view.messages.update(cx, |messages, cx| {
-                        messages.dismiss_group(copy::SIGNING_LOAD_GROUP, cx)
-                    });
+                    dismiss_group(&view.messages, copy::SIGNING_LOAD_GROUP, cx);
                     view.model.signing = rows;
                 }
                 Err(error) => report_to(
@@ -536,9 +533,7 @@ impl SettingsView {
             Ok(settings) => settings,
             Err(error) => {
                 let detail = Some(failure_detail(&error));
-                self.messages.update(cx, |messages, cx| {
-                    messages.push(copy::NOTIFICATION_SOURCE_FAILED, detail, cx)
-                });
+                push_note(&self.messages, copy::NOTIFICATION_SOURCE_FAILED, detail, cx);
                 return;
             }
         };
@@ -600,7 +595,7 @@ impl SettingsView {
             *state(view).0 = false;
             match outcome {
                 Ok(value) => {
-                    view.messages.update(cx, |messages, cx| messages.dismiss_group(group, cx));
+                    dismiss_group(&view.messages, group, cx);
                     *state(view).1 = Some(value);
                     if view.agent_status_missing() {
                         view.load_agent_status(cx);
@@ -852,9 +847,7 @@ impl SettingsView {
             match view.report_answers_kept(outcome, cx) {
                 Ok(engine) => {
                     view.models.busy.end(&command);
-                    view.messages.update(cx, |messages, cx| {
-                        messages.dismiss_group(copy::MANAGED_MUTATION_GROUP, cx)
-                    });
+                    dismiss_group(&view.messages, copy::MANAGED_MUTATION_GROUP, cx);
                     if let Some(engine) = engine {
                         view.show_engine_outcome(engine, cx);
                     }
@@ -917,9 +910,7 @@ impl SettingsView {
     ) -> Result<Option<EngineOutcome>> {
         match outcome {
             Err(error @ Error::ExplainAnswersKept { .. }) => {
-                self.messages.update(cx, |messages, cx| {
-                    messages.push_error(copy::AI_HELP_ANSWERS_KEPT, &error, cx)
-                });
+                push_failure(&self.messages, copy::AI_HELP_ANSWERS_KEPT, &error, cx);
                 Ok(None)
             }
             outcome => outcome,
@@ -975,15 +966,14 @@ impl SettingsView {
                     && !(shown && self.open_waiting_phone(phone, cx))
                 {
                     let phone = copy::companion_subject(&phone.name, &phone.fingerprint);
-                    self.messages.update(cx, |messages, cx| {
-                        messages.push_severity(
-                            MessageSeverity::Info,
-                            copy::COMPANION_CONFIRM_TITLE,
-                            Some(phone),
-                            None,
-                            cx,
-                        )
-                    });
+                    push_severity(
+                        &self.messages,
+                        MessageSeverity::Info,
+                        copy::COMPANION_CONFIRM_TITLE,
+                        Some(phone),
+                        None,
+                        cx,
+                    );
                 }
                 stage
             }
@@ -1036,8 +1026,7 @@ impl SettingsView {
             return self.clear_editing(cx);
         }
         if target != RepositoryTarget::Unresolved {
-            self.messages
-                .update(cx, |messages, cx| messages.dismiss_group(copy::SETTINGS_TARGET_GROUP, cx));
+            dismiss_group(&self.messages, copy::SETTINGS_TARGET_GROUP, cx);
         }
         let state = load_state(&self.store, &self.messages, target.common(), cx);
         self.model.replace(state, target);
@@ -1134,9 +1123,7 @@ impl SettingsView {
     pub fn apply_event(&mut self, event: SettingsEvent, cx: &mut Context<Self>) {
         match event {
             SettingsEvent::Changed(scope) => {
-                self.messages.update(cx, |messages, cx| {
-                    messages.dismiss_group(copy::invalid_group(scope), cx)
-                });
+                dismiss_group(&self.messages, copy::invalid_group(scope), cx);
                 self.reload(cx);
                 self.settings_applied(cx);
             }
@@ -1204,9 +1191,7 @@ impl SettingsView {
         ToastAction::new(copy::SETTINGS_START_DEFAULTS, move |_, cx| {
             let path = path.clone();
             if view.update(cx, |view, cx| view.ask_default_settings(path, scope, cx)).is_err() {
-                messages.update(cx, |messages, cx| {
-                    messages.push(copy::SETTINGS_WRITE_FAILED, None, cx)
-                });
+                push_note(&messages, copy::SETTINGS_WRITE_FAILED, None, cx);
             }
         })
     }
@@ -1292,7 +1277,7 @@ impl SettingsView {
         let key = SettingId::ContinueWithOtherAccountAtLimit.key();
         let change = SettingChange::Set(SettingValue::Toggle(true));
         self.apply_edits(vec![SettingEdit { key, change }], key, SettingScope::Global, cx);
-        self.messages.update(cx, |messages, cx| messages.dismiss_group(copy::LIMIT_GROUP, cx));
+        dismiss_group(&self.messages, copy::LIMIT_GROUP, cx);
     }
 
     fn request_edit(&mut self, edit: SettingEdit, cx: &mut Context<Self>) {

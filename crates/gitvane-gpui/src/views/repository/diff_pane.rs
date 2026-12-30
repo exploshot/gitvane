@@ -1,9 +1,9 @@
 use gpui::{Context, Window};
 use shared_types::RepositoryPaneLayout;
 
-use super::operations::push_note;
 use super::{RepositoryView, WriteQueue};
 use crate::copy;
+use crate::messages::push_note;
 use crate::theme;
 
 impl RepositoryView {

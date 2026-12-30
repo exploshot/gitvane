@@ -14,7 +14,7 @@ use workspace_runtime::jobs::GitScheduler;
 
 use crate::copy;
 use crate::jobs::{BackgroundJobs, JobOutcome, track, track_routine};
-use crate::messages::{MessageCentre, MessageSeverity, ToastAction};
+use crate::messages::{MessageCentre, MessageSeverity, ToastAction, push_failure, push_severity};
 use crate::model::QuitAgreement;
 use crate::remote::RemoteRuntime;
 use crate::runtime::{DashboardRuntime, RepositoryRuntime, RuntimeFuture, run_on};
@@ -162,9 +162,7 @@ impl CacheSettler {
                     Ok(CacheCompaction::Interrupted) => {}
                     Ok(CacheCompaction::NotDue | CacheCompaction::Compacted) => return,
                     Err(error) => {
-                        return messages.update(cx, |messages, cx| {
-                            messages.push_error(copy::CACHE_COMPACTION_FAILED, &error, cx)
-                        });
+                        return push_failure(&messages, copy::CACHE_COMPACTION_FAILED, &error, cx);
                     }
                 }
             }
@@ -302,15 +300,14 @@ where
                         cx.default_global::<QuitAgreement>().end();
                         terminate(cx)
                     });
-                    messages.update(cx, |messages, cx| {
-                        messages.push_severity(
-                            MessageSeverity::Error,
-                            copy::QUIT_DRAIN_FAILED,
-                            Some(error.to_string()),
-                            Some(force),
-                            cx,
-                        )
-                    })
+                    push_severity(
+                        &messages,
+                        MessageSeverity::Error,
+                        copy::QUIT_DRAIN_FAILED,
+                        Some(error.to_string()),
+                        Some(force),
+                        cx,
+                    )
                 }
             }
         })

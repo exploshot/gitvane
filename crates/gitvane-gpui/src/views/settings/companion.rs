@@ -1,3 +1,4 @@
+use crate::messages::{MessageKind, MessageSeverity, push_severity};
 use crate::views::bind;
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,7 +22,6 @@ use crate::element_ids::{
     COMPANION_MODAL_CLOSE_ID, COMPANION_NEW_CODE_ID, COMPANION_REMOVE_ID, companion_group_id,
     companion_permission_id, managed_row_selector,
 };
-use crate::messages::{MessageKind, MessageSeverity};
 use crate::model::{
     CompanionRowKind, ManagedCommand, ManagedPage, ManagedRow, ManagedState, ModelBusy,
     companion_history, companion_row_kind,
@@ -233,15 +233,14 @@ impl SettingsView {
         let subject = subject.clone();
         self.companion.close();
         self.clear_question();
-        self.messages.update(cx, |messages, cx| {
-            messages.push_severity(
-                MessageSeverity::Info,
-                copy::COMPANION_REMOVED_ELSEWHERE,
-                Some(subject),
-                None,
-                cx,
-            )
-        });
+        push_severity(
+            &self.messages,
+            MessageSeverity::Info,
+            copy::COMPANION_REMOVED_ELSEWHERE,
+            Some(subject),
+            None,
+            cx,
+        );
     }
 
     fn close_companion_dialog(&mut self, cx: &mut Context<Self>) {

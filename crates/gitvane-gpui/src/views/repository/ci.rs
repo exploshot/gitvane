@@ -1,3 +1,4 @@
+use crate::messages::{MessageCentre, push_failure, push_note};
 use crate::views::bind;
 use std::rc::Rc;
 use std::time::Duration;
@@ -14,13 +15,11 @@ use shared_types::ci_runs::{CiAction, CiJob, CiRunState, CiStep, span_seconds};
 use shared_types::provider::{ProviderJobLog, ProviderRepository};
 use tokio::sync::mpsc;
 
-use super::operations::push_note;
 use super::{RepositoryState, RepositoryView, guarded_destructive_overlay};
 use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::element_ids::CI_CONFIRMATION;
 use crate::jobs::BackgroundJobs;
-use crate::messages::MessageCentre;
 use crate::model::{
     CheckLog, CiConfirm, CiDialog, CiFilterDraft, CiListPhase, CiRunsModel, CiSelection,
     CiStartForm, CiViewAction, LogSubject, PanZoom, RepositorySubview, UNIT_SCALE, hit_test,
@@ -196,7 +195,7 @@ impl RepositoryView {
         let messages = self.messages.clone();
         cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
             while let Some((summary, error)) = arrivals.recv().await {
-                messages.update(cx, |messages, cx| messages.push_error(summary, &error, cx));
+                push_failure(&messages, summary, &error, cx);
             }
         })
         .detach();

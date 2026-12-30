@@ -1,5 +1,6 @@
 use super::*;
 use crate::atoms::reveal_row;
+use crate::messages::{push_note, push_severity};
 use crate::model::{CommitOpening, CommitRefusal, MarkPlan};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -130,9 +131,7 @@ impl ReviewView {
     }
 
     fn explain_closed_commit(&self, line: &'static str, cx: &mut Context<Self>) {
-        self.messages.update(cx, |messages, cx| {
-            messages.push_severity(MessageSeverity::Info, line, None, None, cx)
-        });
+        push_severity(&self.messages, MessageSeverity::Info, line, None, None, cx);
     }
 
     pub(super) fn open_commit(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -247,9 +246,9 @@ impl ReviewView {
                     view.load_uassets(path.clone(), generation, DiffSlot::Commit, cx);
                     view.load_sources(path, DiffSlot::Commit, cx);
                 }
-                DiffEffect::Failed(detail) => view.messages.update(cx, |messages, cx| {
-                    messages.push(copy::REVIEW_DIFF_FAILED, Some(detail), cx)
-                }),
+                DiffEffect::Failed(detail) => {
+                    push_note(&view.messages, copy::REVIEW_DIFF_FAILED, Some(detail), cx)
+                }
                 _ => {}
             }
             cx.notify();

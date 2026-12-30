@@ -1,3 +1,4 @@
+use crate::messages::{MessageSeverity, push_severity};
 use crate::views::bind;
 use std::rc::Rc;
 
@@ -17,7 +18,6 @@ use crate::element_ids::{
     REPO_PR_DETAIL_SPLIT_HANDLE_ID, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID,
 };
 use crate::jobs::{JobCanceller, is_cancelled, track_cancellable};
-use crate::messages::MessageSeverity;
 use crate::model::{
     DiffStatus, FooterBranch, HeadChip, LocalReviewAction, LocalReviewField, MergeChoice,
     RepositoryPullRequestsBody, SplitSide,
@@ -270,9 +270,7 @@ impl RepositoryView {
             match outcome {
                 Ok(bridge) => {
                     let text = ReviewBridgeOutcome::from_bridge(&bridge).text().to_owned();
-                    view.messages.update(cx, |messages, cx| {
-                        messages.push_severity(MessageSeverity::Info, text, None, None, cx)
-                    });
+                    push_severity(&view.messages, MessageSeverity::Info, text, None, None, cx);
                 }
                 Err(error) => {
                     view.report_operation_error(copy::REVIEW_AGENT_BRIDGE_FAILED, &error, cx)
@@ -311,15 +309,14 @@ impl RepositoryView {
             match outcome {
                 Ok(projection_failure) => {
                     if let Some(detail) = projection_failure {
-                        view.messages.update(cx, |messages, cx| {
-                            messages.push_severity(
-                                MessageSeverity::Warning,
-                                copy::LOCAL_REVIEW_PROJECTION_FAILED,
-                                Some(detail),
-                                None,
-                                cx,
-                            )
-                        });
+                        push_severity(
+                            &view.messages,
+                            MessageSeverity::Warning,
+                            copy::LOCAL_REVIEW_PROJECTION_FAILED,
+                            Some(detail),
+                            None,
+                            cx,
+                        );
                     }
                     view.reload_repository_pull_requests(cx);
                 }

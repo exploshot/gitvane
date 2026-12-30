@@ -5,9 +5,9 @@ use gpui::Context;
 use store::CommitDraft;
 
 use super::RepositoryView;
-use super::operations::push_failure;
 use super::write_queue::WriteQueue;
 use crate::copy;
+use crate::messages::push_failure;
 
 impl RepositoryView {
     pub(super) fn load_commit_draft(&mut self, cx: &mut Context<Self>) {

@@ -4,8 +4,7 @@ use std::rc::Rc;
 use gpui::{AsyncApp, Context, Entity, WeakEntity};
 use shared_errors::Result;
 
-use super::operations::push_failure;
-use crate::messages::MessageCentre;
+use crate::messages::{MessageCentre, push_failure};
 
 pub(in crate::views) struct WriteQueue<T> {
     running: bool,

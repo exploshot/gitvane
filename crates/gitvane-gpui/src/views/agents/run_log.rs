@@ -6,6 +6,7 @@ use shared_types::AgentRunId;
 use super::AgentsView;
 use crate::atoms::{SearchInput, flow_width_px, jump_to_row};
 use crate::copy;
+use crate::messages::push_failure;
 use crate::model::{CheckLog, ConsoleTab, LogContent, LogFold};
 use crate::views::{apply_log_reveal, copy_log_to_clipboard, toggle_log_wrap};
 
@@ -124,6 +125,6 @@ impl AgentsView {
         summary: &'static str,
         cx: &mut Context<Self>,
     ) {
-        self.messages.update(cx, |messages, cx| messages.push_error(summary, error, cx));
+        push_failure(&self.messages, summary, error, cx);
     }
 }

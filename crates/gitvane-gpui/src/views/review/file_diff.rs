@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::messages::push_note;
+
 impl ReviewView {
     pub(super) fn load_local_diff(&mut self, cx: &mut Context<Self>) {
         let linked = self.linked.as_ref().map(|linked| linked.path.clone());
@@ -26,9 +28,9 @@ impl ReviewView {
                     view.load_uassets(path.clone(), generation, DiffSlot::Request, cx);
                     view.load_sources(path, DiffSlot::Request, cx);
                 }
-                Ok(DiffEffect::Failed(detail)) => view.messages.update(cx, |messages, cx| {
-                    messages.push(copy::REVIEW_DIFF_FAILED, Some(detail), cx)
-                }),
+                Ok(DiffEffect::Failed(detail)) => {
+                    push_note(&view.messages, copy::REVIEW_DIFF_FAILED, Some(detail), cx)
+                }
                 Ok(_) => {}
                 Err(error) => {
                     view.apply_pending_jump();
@@ -54,9 +56,7 @@ impl ReviewView {
                     if let DiffEffect::Failed(detail) =
                         view.slot_diff_mut(slot).apply_sources(outcome)
                     {
-                        messages.update(cx, |messages, cx| {
-                            messages.push(copy::HIGHLIGHT_SOURCE_FAILED, Some(detail), cx)
-                        });
+                        push_note(&messages, copy::HIGHLIGHT_SOURCE_FAILED, Some(detail), cx);
                     }
                     view.model.recolor_threads();
                     cx.notify();

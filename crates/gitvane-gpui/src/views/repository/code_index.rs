@@ -7,14 +7,13 @@ use shared_errors::Result;
 use shared_types::JobId;
 use workspace_runtime::jobs::named_job_for_scope;
 
-use super::operations::push_failure;
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::jobs::{
     BackgroundJobs, JobCanceller, JobOutcome, discard, failure_outcome, is_cancelled,
     is_superseded, settle,
 };
-use crate::messages::MessageCentre;
+use crate::messages::{MessageCentre, push_failure};
 use crate::runtime::RepositoryRuntime;
 use crate::theme;
 

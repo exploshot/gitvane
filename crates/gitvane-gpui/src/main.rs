@@ -31,7 +31,8 @@ use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, tracing_sink}
 use gitvane_gpui::jobs::follow_lfs_checkouts;
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::{
-    MessageCentre, MessageSeverity, deliver_from_task, follow_companion_actions,
+    MessageCentre, MessageSeverity, deliver_from_task, follow_companion_actions, push_note,
+    push_severity,
 };
 use gitvane_gpui::molecules::requested_decorations;
 use gitvane_gpui::organisms::CheckoutQuestion;
@@ -592,56 +593,42 @@ fn main() {
             WindowBoundsSaver::new(window_store, messages.clone(), restore).attach(window, cx);
             if let Err(error) = restored_window {
                 let detail = Some(error.to_string());
-                messages.update(cx, |messages, cx| {
-                    messages.push(WINDOW_BOUNDS_RESTORE_FAILED, detail, cx)
-                });
+                push_note(&messages, WINDOW_BOUNDS_RESTORE_FAILED, detail, cx);
             }
             report_install_outcome(&data_dir, &messages, cx);
             if let Some(error) = update_failure {
                 let detail = Some(error.to_string());
-                messages
-                    .update(cx, |messages, cx| messages.push(UPDATE_INSTALL_FAILED, detail, cx));
+                push_note(&messages, UPDATE_INSTALL_FAILED, detail, cx);
             }
             match store::take_legacy_state_notice(&data_dir) {
-                Ok(Some(notice)) => messages.update(cx, |messages, cx| {
-                    messages.push_severity(
-                        MessageSeverity::Warning,
-                        LEGACY_STATE_DISCARDED,
-                        Some(notice.summary()),
-                        None,
-                        cx,
-                    )
-                }),
+                Ok(Some(notice)) => push_severity(
+                    &messages,
+                    MessageSeverity::Warning,
+                    LEGACY_STATE_DISCARDED,
+                    Some(notice.summary()),
+                    None,
+                    cx,
+                ),
                 Ok(None) => {}
-                Err(error) => messages.update(cx, |messages, cx| {
-                    messages.push(LEGACY_STATE_NOTICE_FAILED, Some(error.to_string()), cx)
-                }),
+                Err(error) => {
+                    push_note(&messages, LEGACY_STATE_NOTICE_FAILED, Some(error.to_string()), cx)
+                }
             }
             if let Some(failure) = remote.resource_dir_failure() {
                 let detail = failure.to_owned();
-                messages.update(cx, |messages, cx| {
-                    messages.push(REMOTE_RESOURCES_UNAVAILABLE, Some(detail), cx)
-                });
+                push_note(&messages, REMOTE_RESOURCES_UNAVAILABLE, Some(detail), cx);
             }
             if let Some(failure) = cache_failure {
-                messages.update(cx, |messages, cx| {
-                    messages.push(CACHE_ENGINE_UNAVAILABLE, Some(failure.to_string()), cx)
-                });
+                push_note(&messages, CACHE_ENGINE_UNAVAILABLE, Some(failure.to_string()), cx);
             }
             if let Some(failure) = reconcile_failure {
-                messages.update(cx, |messages, cx| {
-                    messages.push(ISSUE_CACHE_RECONCILE_FAILED, Some(failure.to_string()), cx)
-                });
+                push_note(&messages, ISSUE_CACHE_RECONCILE_FAILED, Some(failure.to_string()), cx);
             }
             if let Some(failure) = descriptor_failure {
-                messages.update(cx, |messages, cx| {
-                    messages.push(DESCRIPTOR_LIMIT_RAISE_FAILED, Some(failure.to_string()), cx)
-                });
+                push_note(&messages, DESCRIPTOR_LIMIT_RAISE_FAILED, Some(failure.to_string()), cx);
             }
             for failure in binding_failures {
-                messages.update(cx, |messages, cx| {
-                    messages.push(SHORTCUTS_BINDINGS_REJECTED, Some(failure.to_string()), cx)
-                });
+                push_note(&messages, SHORTCUTS_BINDINGS_REJECTED, Some(failure.to_string()), cx);
             }
             let probe = FirstFrameProbe::new(clock, tracing_sink());
             let panel = cx.new(|cx| PullRequestPanel::new(pull_requests, messages.clone(), cx));
@@ -696,9 +683,9 @@ fn main() {
             );
             match installed {
                 Ok(()) => quit::route_window_close_through_drain(window, cx),
-                Err(failure) => messages.update(cx, |messages, cx| {
-                    messages.push(SHORTCUTS_BINDINGS_REJECTED, Some(failure.to_string()), cx)
-                }),
+                Err(failure) => {
+                    push_note(&messages, SHORTCUTS_BINDINGS_REJECTED, Some(failure.to_string()), cx)
+                }
             }
             cx.new(|cx| {
                 let mut shell = AppShell::with_registry(dashboard, messages, registry, cx)

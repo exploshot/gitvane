@@ -1,3 +1,6 @@
+use crate::messages::{
+    MessageKey, MessageKind, MessageSeverity, failure_detail, push_failure, push_note,
+};
 use crate::views::bind;
 use std::ops::Range;
 use std::rc::Rc;
@@ -14,7 +17,6 @@ use shared_errors::Error;
 use shared_types::PrSyncSummary;
 use shared_types::provider::{ProviderPullRequestAction, ProviderRepository};
 
-use super::operations::{push_failure, push_note};
 use super::{RepositoryEvent, RepositoryView};
 
 use crate::atoms::{
@@ -26,7 +28,6 @@ use crate::element_ids::{
     KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP, REPO_PR_FACET_FILTER_ID, REPO_PR_SEARCH_ID,
 };
 use crate::jobs::retry_superseded;
-use crate::messages::{MessageKey, MessageKind, MessageSeverity, failure_detail};
 use crate::model::TextTarget;
 use crate::model::times::epoch_seconds;
 use crate::model::{

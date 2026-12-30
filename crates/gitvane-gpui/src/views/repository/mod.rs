@@ -1,3 +1,7 @@
+use crate::messages::{
+    MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task, push_failure,
+    push_note, report_syntax_failures,
+};
 use crate::molecules::content_layout as layout;
 use crate::organisms::{Modal, modal, modal_around};
 use crate::views::bind;
@@ -40,7 +44,6 @@ use gitvane_core::new_pull_request::PullRequestOffer;
 use self::history_detail::HistoryDetail;
 use self::history_sidebar::HistorySidebar;
 use self::modal_focus::ModalFocus;
-use self::operations::{push_failure, push_note};
 use super::pull_request_text::{PullRequestTextEditor, PullRequestTextHost};
 use crate::atoms::{
     ActionHandler, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName, IconSize,
@@ -76,10 +79,6 @@ use crate::instrumentation::{
 use crate::jobs::{
     BackgroundJobs, JobOutcome, SUPERSEDED_RETRY_LIMIT, is_cancelled, is_live_duplicate,
     is_scheduler_shutdown, is_superseded, track, track_read,
-};
-use crate::messages::{
-    MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,
-    report_syntax_failures,
 };
 use crate::model::NewPullRequestForm;
 use crate::model::UnsavedWork;

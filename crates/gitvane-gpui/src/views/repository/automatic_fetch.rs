@@ -5,12 +5,11 @@ use shared_errors::{AutomaticFetchQuestion, AutomaticFetchRefusal, Error};
 use shared_types::automatic_fetch::AutomaticFetchChoice;
 
 use super::RepositoryView;
-use super::operations::push_note;
 use crate::copy;
 use crate::jobs::is_superseded;
 use crate::messages::{
     MessageCentre, MessageSeverity, ToastAction, automatic_fetch_key, automatic_fetch_pause,
-    deliver_from_task,
+    deliver_from_task, push_failure, push_note,
 };
 use crate::model::FetchHistory;
 use crate::runtime::RepositoryRuntime;
@@ -163,9 +162,7 @@ impl RepositoryView {
                 }
             }
             Err(error) if is_superseded(&error) => {}
-            Err(error) => view.messages.update(cx, |messages, cx| {
-                messages.push_error(copy::AUTOMATIC_FETCH_NOT_READ, &error, cx)
-            }),
+            Err(error) => push_failure(&view.messages, copy::AUTOMATIC_FETCH_NOT_READ, &error, cx),
         });
     }
 }

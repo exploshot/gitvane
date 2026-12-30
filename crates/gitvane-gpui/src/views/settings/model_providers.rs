@@ -1,3 +1,7 @@
+use crate::messages::{
+    MessageKind, MessageSeverity, deliver_from_task, dismiss_group, guest_image_refused,
+    push_failure,
+};
 use crate::views::bind;
 use std::collections::HashSet;
 
@@ -19,7 +23,6 @@ use crate::clipboard::copy_to_clipboard;
 use crate::copy;
 use crate::jobs::JobOutcome;
 use crate::managed::ManagedBackend;
-use crate::messages::{MessageKind, MessageSeverity, deliver_from_task, guest_image_refused};
 use crate::model::{
     ManagedCommand, ManagedPage, ManagedRow, ManagedState, ModelBusy, ModelForm, ModelFormAction,
 };
@@ -140,8 +143,7 @@ impl SettingsView {
     fn submit_model_form(&mut self, cx: &mut Context<Self>) {
         match self.models.form.submit() {
             Ok(command) => {
-                self.messages
-                    .update(cx, |messages, cx| messages.dismiss_group(copy::MODEL_FORM_GROUP, cx));
+                dismiss_group(&self.messages, copy::MODEL_FORM_GROUP, cx);
                 self.models.form.close();
                 self.run_managed(command, cx);
             }
@@ -402,12 +404,12 @@ impl SettingsView {
         self.finish_model_job(job, end.outcome, cx);
         match end.report {
             Some((summary, error)) if guest_image_refused(&error) => {
-                self.messages.update(cx, |messages, cx| messages.push_error(summary, &error, cx))
+                push_failure(&self.messages, summary, &error, cx)
             }
             Some((summary, error)) => self.report_model_login(summary, error.to_string(), cx),
-            None if end.outcome == JobOutcome::Finished => self
-                .messages
-                .update(cx, |messages, cx| messages.dismiss_group(copy::MODEL_LOGIN_GROUP, cx)),
+            None if end.outcome == JobOutcome::Finished => {
+                dismiss_group(&self.messages, copy::MODEL_LOGIN_GROUP, cx)
+            }
             None => {}
         }
         self.reload_models(cx);

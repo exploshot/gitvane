@@ -39,7 +39,7 @@ use crate::element_ids::{PR_DETAIL_SPLIT_HANDLE_ID, PR_NAV_SPLIT_HANDLE_ID};
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, PR_SWEEP_GROUP, deliver_from_task,
-    failure_detail,
+    failure_detail, push_failure, push_note,
 };
 use crate::model::TextTarget;
 use crate::model::{
@@ -487,7 +487,7 @@ impl PullRequestPanel {
 
     fn report_error(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
         let detail = failure_detail(error);
-        self.messages.update(cx, |messages, cx| messages.push(summary, Some(detail), cx));
+        push_note(&self.messages, summary, Some(detail), cx);
     }
 
     fn on_fact_refresh(&mut self, event: PrFactRefreshEvent, cx: &mut Context<Self>) {
@@ -1268,17 +1268,17 @@ impl PullRequestPanel {
                         |panel: &mut Self| &mut panel.bar,
                         cx,
                     ),
-                    Err(error) => self.messages.update(cx, |messages, cx| {
-                        messages.push_error(copy::REVIEW_DRAFTS_COUNT_FAILED, &error, cx)
-                    }),
+                    Err(error) => {
+                        push_failure(&self.messages, copy::REVIEW_DRAFTS_COUNT_FAILED, &error, cx)
+                    }
                 }
             }
             PullRequestBarEffect::Refused(reason) => {
                 self.messages.update(cx, |messages, cx| messages.push_warning(reason, cx))
             }
-            PullRequestBarEffect::Failed(error) => self.messages.update(cx, |messages, cx| {
-                messages.push_error(copy::PR_ACTION_FAILED_TO_START, &error, cx)
-            }),
+            PullRequestBarEffect::Failed(error) => {
+                push_failure(&self.messages, copy::PR_ACTION_FAILED_TO_START, &error, cx)
+            }
         }
         cx.notify();
     }
@@ -1310,9 +1310,7 @@ impl PullRequestPanel {
             ),
             Err(error) => {
                 self.bar.finish(false, command.posted_comment().as_ref());
-                self.messages.update(cx, |messages, cx| {
-                    messages.push_error(command.failure_summary(), &error, cx)
-                });
+                push_failure(&self.messages, command.failure_summary(), &error, cx);
             }
         }
     }

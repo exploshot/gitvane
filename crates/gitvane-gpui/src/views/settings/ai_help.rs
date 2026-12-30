@@ -1,3 +1,4 @@
+use crate::messages::{MessageCentre, MessageKind, dismiss_group};
 use crate::views::bind;
 use std::rc::Rc;
 
@@ -10,7 +11,6 @@ use tokio::sync::watch;
 use super::{SettingsView, report_to};
 use crate::copy;
 use crate::jobs::{JobCanceller, JobTracking, is_cancelled, spawn_tracked_with};
-use crate::messages::{MessageCentre, MessageKind};
 use crate::model::{
     AiHelpAction, AiHelpDiscovery, AiHelpForm, AiHelpLoad, ManagedCommand, ManagedPage,
     ManagementConfirmation,
@@ -129,9 +129,7 @@ impl SettingsView {
             }
             match outcome {
                 Ok(overview) => {
-                    view.messages.update(cx, |messages, cx| {
-                        messages.dismiss_group(copy::AI_HELP_LOAD_GROUP, cx)
-                    });
+                    dismiss_group(&view.messages, copy::AI_HELP_LOAD_GROUP, cx);
                     let discovery_address = view.ai_help.form.address.trim().to_owned();
                     let discovery_choice = view.ai_help.form.choice;
                     view.ai_help.form.reload(&view.ai_help.saved, &overview.status.settings);
@@ -243,9 +241,7 @@ impl SettingsView {
         self.ai_help.form.invalidate_test();
         match self.ai_help.form.submit_with_accounts(&self.ai_help.accounts) {
             Ok(command) => {
-                self.messages.update(cx, |messages, cx| {
-                    messages.dismiss_group(copy::AI_HELP_LOAD_GROUP, cx)
-                });
+                dismiss_group(&self.messages, copy::AI_HELP_LOAD_GROUP, cx);
                 self.run_managed(command, cx);
             }
             Err(refusal) => report_to(
@@ -298,9 +294,7 @@ impl SettingsView {
                     Ok(AiHelpDiscovery::Found { models, problems }) => {
                         view.ai_help.discovered_models = models;
                         if problems.is_empty() {
-                            messages.update(cx, |messages, cx| {
-                                messages.dismiss_group(copy::AI_HELP_FIND_GROUP, cx)
-                            });
+                            dismiss_group(&messages, copy::AI_HELP_FIND_GROUP, cx);
                         } else {
                             let lines = copy::ai_help_search_lines(&[], &problems);
                             report_search(&messages, copy::AI_HELP_FIND_FAILED, lines, cx);
@@ -360,9 +354,7 @@ impl SettingsView {
                             Some(copy::ai_help_test_result(&report)),
                             false,
                         ) {
-                            view.messages.update(cx, |messages, cx| {
-                                messages.dismiss_group(copy::AI_HELP_TEST_GROUP, cx)
-                            });
+                            dismiss_group(&view.messages, copy::AI_HELP_TEST_GROUP, cx);
                         }
                     }
                     Err(error) if is_cancelled(&error) => {}

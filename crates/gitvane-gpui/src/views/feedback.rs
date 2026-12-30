@@ -1,3 +1,6 @@
+use crate::messages::{
+    MessageCentre, MessageSeverity, deliver_from_task, failure_detail, push_severity,
+};
 use crate::organisms::modal_around;
 use crate::views::bind;
 use std::path::PathBuf;
@@ -24,7 +27,6 @@ use workspace_runtime::operational_settings::{
 use crate::atoms::{ActionHandler, FocusRing};
 use crate::copy;
 use crate::jobs::{BackgroundJobs, track, tracked_view};
-use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task, failure_detail};
 use crate::model::{AttachedImage, FeedbackAction, FeedbackForm, FeedbackPending};
 use crate::organisms::{FeedbackDialogProps, feedback_dialog};
 use crate::picker::{file_options, picked_paths};
@@ -332,8 +334,7 @@ impl FeedbackView {
         detail: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        self.messages
-            .update(cx, |messages, cx| messages.push_severity(severity, summary, detail, None, cx));
+        push_severity(&self.messages, severity, summary, detail, None, cx);
     }
 
     fn add_images(&mut self, cx: &mut Context<Self>) {

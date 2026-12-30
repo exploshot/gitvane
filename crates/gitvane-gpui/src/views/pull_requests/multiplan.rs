@@ -13,7 +13,9 @@ use crate::atoms::{SliderRange, released_slider_state, sync_slider};
 use crate::copy;
 use crate::element_ids::{MULTIPLAN_REVISION_SLIDER_ID, prefixed_id};
 use crate::jobs::{track, tracked_view};
-use crate::messages::{MessageKey, MessageKind, MessageSeverity, ToastAction};
+use crate::messages::{
+    MessageKey, MessageKind, MessageSeverity, ToastAction, dismiss_group, push_note,
+};
 use crate::model::{
     AskAction, EditRequest, GraphKey, GraphMove, MultiplanAction, MultiplanLoad, MultiplanPopover,
     MultiplanTab, PlanAction, PlanField, Point2, PresenceChange, PullRequestCardState,
@@ -137,9 +139,7 @@ impl PullRequestPanel {
                 Ok((list, outcomes)) => {
                     panel.multiplan.summary_retries = 0;
                     if outcomes.iter().all(|outcome| outcome.is_ok()) {
-                        panel.messages.update(cx, |messages, cx| {
-                            messages.dismiss_group(PROGRAMME_SUMMARIES_GROUP, cx)
-                        });
+                        dismiss_group(&panel.messages, PROGRAMME_SUMMARIES_GROUP, cx);
                     }
                     let mut analyses = Vec::new();
                     for outcome in outcomes {
@@ -1216,9 +1216,7 @@ impl PullRequestPanel {
 
     fn report_new_cycle(&mut self, cx: &mut Context<Self>) {
         if let Some(cycle) = self.multiplan.take_new_cycle() {
-            self.messages.update(cx, |messages, cx| {
-                messages.push(copy::MULTIPLAN_CYCLE_FOUND, Some(cycle), cx)
-            });
+            push_note(&self.messages, copy::MULTIPLAN_CYCLE_FOUND, Some(cycle), cx);
         }
     }
 

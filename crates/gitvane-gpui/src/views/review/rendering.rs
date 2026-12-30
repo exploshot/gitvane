@@ -1,4 +1,5 @@
 use super::*;
+use crate::messages::push_failure;
 use crate::model::TextTarget;
 use crate::organisms::modal_around;
 use crate::views::bind;
@@ -453,9 +454,7 @@ impl Render for ReviewView {
                 | RepositoryPullRequestsAction::Preview(..) => {
                     let error =
                         Error::Validation { reason: copy::REVIEW_ACTION_UNHANDLED.to_owned() };
-                    messages.update(cx, |messages, cx| {
-                        messages.push_error(copy::REVIEW_ACTION_UNHANDLED, &error, cx)
-                    })
+                    push_failure(&messages, copy::REVIEW_ACTION_UNHANDLED, &error, cx)
                 }
             })
         };

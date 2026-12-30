@@ -1,4 +1,5 @@
 use super::*;
+use crate::messages::push_failure;
 use crate::runtime::keychain_answer_count;
 
 impl ReviewView {
@@ -276,9 +277,7 @@ impl ReviewView {
                     }
                     None => {
                         if let Err(error) = runtime.close_review_stream(&stream.key) {
-                            messages.update(cx, |messages, cx| {
-                                messages.push_error(copy::REVIEW_FILES_FAILED, &error, cx)
-                            });
+                            push_failure(&messages, copy::REVIEW_FILES_FAILED, &error, cx);
                         }
                         Ok(None)
                     }
@@ -342,9 +341,7 @@ impl ReviewView {
                 Err(error) => Err(error),
             };
             if let Err(error) = followed {
-                messages.update(cx, |messages, cx| {
-                    messages.push_error(copy::REVIEW_LOAD_FAILED, &error, cx)
-                });
+                push_failure(&messages, copy::REVIEW_LOAD_FAILED, &error, cx);
             }
         })
         .detach();

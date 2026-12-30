@@ -7,7 +7,7 @@ use shared_types::provider::ProviderJobLog;
 use crate::atoms::SearchInput;
 use crate::copy;
 use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with};
-use crate::messages::MessageCentre;
+use crate::messages::{MessageCentre, push_failure};
 use crate::model::{CheckDetail, CheckLog};
 use crate::organisms::ReviewAction;
 use crate::runtime::RuntimeFuture;
@@ -129,7 +129,7 @@ pub(super) trait CheckLogHost: Sized + 'static {
 
     fn report_check_log(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
         let (_, messages) = self.log_tracking();
-        messages.update(cx, |messages, cx| messages.push_error(summary, error, cx));
+        push_failure(&messages, summary, error, cx);
     }
 
     fn show_check_log(

@@ -1,3 +1,4 @@
+use crate::messages::{MessageCentre, MessageSeverity, push_failure, push_severity};
 use crate::molecules::content_layout as layout;
 use crate::molecules::{start_button, start_row};
 use crate::organisms::modal;
@@ -23,7 +24,6 @@ use crate::element_ids::{
     WELCOME_OPEN_ID,
 };
 use crate::jobs::{BackgroundJobs, tracked_view};
-use crate::messages::{MessageCentre, MessageSeverity};
 use crate::model::{ForgeAction, ForgeBrowser, WizardStep};
 use crate::organisms::{ForgeRowMode, clone_folder_note, forge_repositories, modal_footer};
 use crate::picker::{directory_options, picked_paths};
@@ -127,15 +127,14 @@ impl ForgeCloneView {
                                 if !view.reported_paths.insert(failure.path.clone()) {
                                     continue;
                                 }
-                                view.messages.update(cx, |messages, cx| {
-                                    messages.push_severity(
-                                        MessageSeverity::Warning,
-                                        copy::FORGE_LOCAL_REPOSITORY_UNAVAILABLE,
-                                        Some(format!("{}: {}", failure.path, failure.reason)),
-                                        None,
-                                        cx,
-                                    )
-                                });
+                                push_severity(
+                                    &view.messages,
+                                    MessageSeverity::Warning,
+                                    copy::FORGE_LOCAL_REPOSITORY_UNAVAILABLE,
+                                    Some(format!("{}: {}", failure.path, failure.reason)),
+                                    None,
+                                    cx,
+                                );
                             }
                             view.browser.apply(generation, page);
                         }
@@ -174,7 +173,7 @@ impl ForgeCloneView {
     }
 
     fn report(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
-        self.messages.update(cx, |messages, cx| messages.push_error(summary, error, cx));
+        push_failure(&self.messages, summary, error, cx);
     }
 
     fn debounced_query(&mut self, cx: &mut Context<Self>) {

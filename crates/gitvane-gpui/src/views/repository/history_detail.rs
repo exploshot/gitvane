@@ -1,4 +1,3 @@
-use crate::views::bind;
 use std::rc::Rc;
 use std::time::SystemTime;
 
@@ -14,6 +13,7 @@ use crate::model::times::epoch_seconds;
 use crate::model::{AgentMarkView, DetailModel, SplitLayout};
 use crate::molecules::IssueClick;
 use crate::organisms::{CommitDetail, DetailActions, DetailIntent, commit_detail, inspector_panel};
+use crate::views::bind;
 
 pub(super) enum HistoryDetailEvent {
     File(usize),

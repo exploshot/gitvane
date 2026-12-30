@@ -1,3 +1,4 @@
+use crate::messages::push_note;
 use crate::views::bind;
 use std::time::SystemTime;
 
@@ -5,7 +6,6 @@ use gpui::{Context, Div, Window, px};
 use shared_errors::Result;
 use shared_types::repository_insights::RepositoryActivity;
 
-use super::operations::push_note;
 use super::{DiffSlot, RepositoryView};
 use crate::copy;
 use crate::element_ids::{INSIGHTS_FROM_ID, INSIGHTS_THROUGH_ID};

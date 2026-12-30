@@ -1,4 +1,3 @@
-use crate::views::bind;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -18,6 +17,7 @@ use crate::model::{
     PurgeAction, PurgeRefusal, PurgeTarget, literal_path, purge_job_id, repository_name,
 };
 use crate::organisms::{PurgeHandler, history_purge_panel};
+use crate::views::bind;
 
 const PURGE_POLL_INTERVAL: Duration = Duration::from_millis(500);
 

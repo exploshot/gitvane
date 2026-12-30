@@ -1,4 +1,3 @@
-use crate::views::bind;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,6 +16,7 @@ use crate::messages::MessageCentre;
 use crate::model::{SecretSaveAction, SecretSaveDialog};
 use crate::organisms::secret_save_dialog;
 use crate::password_backend::PasswordBackend;
+use crate::views::bind;
 
 pub struct SecretSaveClosed {
     pub saved: bool,

@@ -1,3 +1,4 @@
+use crate::messages::{MessageCentre, MessageSeverity, failure_detail, push_note};
 use crate::views::bind;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -35,7 +36,6 @@ use super::external_browser::open_external;
 use crate::clipboard::copy_to_clipboard;
 use crate::copy;
 use crate::jobs::{BackgroundJobs, JobCanceller, JobTracking, is_cancelled, spawn_tracked_with};
-use crate::messages::{MessageCentre, MessageSeverity, failure_detail};
 use crate::model::times::{epoch_seconds, relative_long};
 use crate::molecules::DialogFocus;
 use crate::organisms::{
@@ -301,9 +301,7 @@ impl AppUpdates {
             Err(error) => {
                 self.outcome = Some(copy::UPDATE_CHECK_FAILED_LINE);
                 let detail = failure_detail(&error);
-                self.messages.update(cx, |messages, cx| {
-                    messages.push(copy::UPDATE_CHECK_FAILED, Some(detail), cx)
-                });
+                push_note(&self.messages, copy::UPDATE_CHECK_FAILED, Some(detail), cx);
             }
         }
         cx.notify();
@@ -390,9 +388,7 @@ impl AppUpdates {
 
     fn report_install(&mut self, error: &Error, cx: &mut Context<Self>) {
         let detail = failure_detail(error);
-        self.messages.update(cx, |messages, cx| {
-            messages.push(copy::UPDATE_INSTALL_FAILED, Some(detail), cx)
-        });
+        push_note(&self.messages, copy::UPDATE_INSTALL_FAILED, Some(detail), cx);
     }
 
     fn save(&mut self, change: impl FnOnce(&mut AppUpdatePreferences), cx: &mut Context<Self>) {
@@ -404,8 +400,7 @@ impl AppUpdates {
     }
 
     fn report_store(&mut self, detail: String, cx: &mut Context<Self>) {
-        self.messages
-            .update(cx, |messages, cx| messages.push(copy::UPDATE_STORE_FAILED, Some(detail), cx));
+        push_note(&self.messages, copy::UPDATE_STORE_FAILED, Some(detail), cx);
     }
 
     fn fitting(&self) -> Option<&AvailableUpdate> {
@@ -564,5 +559,5 @@ pub fn report_install_outcome(data_dir: &Path, messages: &Entity<MessageCentre>,
         Ok(Some(UpdateNotice::NotInstalled { detail })) => (copy::UPDATE_INSTALL_FAILED, detail),
         Err(error) => (copy::UPDATE_INSTALL_FAILED, error.to_string()),
     };
-    messages.update(cx, |messages, cx| messages.push(title, Some(detail), cx));
+    push_note(messages, title, Some(detail), cx);
 }

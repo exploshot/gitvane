@@ -1,5 +1,3 @@
-use crate::views::bind;
-
 use gpui::{AnyElement, Context};
 
 use super::AgentsView;
@@ -8,6 +6,7 @@ use crate::copy;
 use crate::model::{Begin, EnvironmentAction};
 use crate::organisms::{agent_environment_confirmation, agent_environment_panel, agent_pool_panel};
 use crate::runtime::RuntimeFuture;
+use crate::views::bind;
 
 impl AgentsView {
     pub(super) fn environment_panels(&self, cx: &mut Context<Self>) -> [AnyElement; 2] {

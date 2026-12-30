@@ -2,11 +2,11 @@ use gpui::{AsyncApp, Context, WeakEntity};
 use shared_errors::Result;
 
 use super::RepositoryView;
-use super::operations::push_note;
 use crate::copy;
 use crate::jobs::{
     JobOutcome, discard, is_cancelled, run_started, settle, settle_work, tracked_view,
 };
+use crate::messages::push_note;
 use crate::model::ExploreKind;
 use crate::runtime::ReadStart;
 

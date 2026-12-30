@@ -1,5 +1,3 @@
-use crate::views::bind;
-
 use gpui::{Context, Div};
 
 use super::reload_state::RunsJob;
@@ -8,6 +6,7 @@ use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::model::{AgentSetupAction, AgentWindow, AgentsMode, Begin, SetupKey};
 use crate::organisms::agent_setup_guide;
+use crate::views::bind;
 use crate::views::open_external;
 
 impl AgentsView {

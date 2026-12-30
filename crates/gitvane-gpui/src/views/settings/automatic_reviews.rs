@@ -1,4 +1,3 @@
-use crate::views::bind;
 use std::sync::Arc;
 
 use gpui::prelude::*;
@@ -11,6 +10,7 @@ use crate::copy;
 use crate::model::{ReviewSettingsAction, ReviewSettingsScope, announce_review_change};
 use crate::organisms::automatic_review_settings_group;
 use crate::runtime::{load_review_settings, save_review_settings};
+use crate::views::bind;
 
 impl SettingsView {
     pub(super) fn load_review_defaults(&mut self, cx: &mut Context<Self>) {

@@ -8,7 +8,7 @@ use shared_types::provider::{ProviderMergeOptions, ProviderReviewerCandidate};
 
 use crate::copy;
 use crate::jobs::{BackgroundJobs, track};
-use crate::messages::{MessageCentre, MessageSeverity};
+use crate::messages::{MessageCentre, MessageSeverity, push_failure};
 use crate::model::{
     PullRequestBarAction, PullRequestBarState, PullRequestCommand, PullRequestCommandOutcome,
     ReviewCommand, ReviewerSearchOutcome, SubmitRoute, replay_held, snapshot_route,
@@ -191,9 +191,9 @@ pub fn spawn_sent_drafts<V: 'static>(
             view.update(cx, |view, cx| {
                 match rows {
                     Ok(rows) => bar(view).show_sent_drafts(revision, rows),
-                    Err(error) => messages.update(cx, |messages, cx| {
-                        messages.push_error(copy::REVIEW_DRAFTS_COUNT_FAILED, &error, cx)
-                    }),
+                    Err(error) => {
+                        push_failure(&messages, copy::REVIEW_DRAFTS_COUNT_FAILED, &error, cx)
+                    }
                 }
                 cx.notify();
             });
@@ -255,9 +255,7 @@ pub fn spawn_merge_options<V: 'static>(
             view.update(cx, |view, cx| {
                 let provider = bar(view).merge_provider();
                 if let Some(error) = bar(view).finish_merge_options(revision, loaded) {
-                    messages.update(cx, |messages, cx| {
-                        messages.push_error(copy::pr_merge_options_failed(provider), &error, cx)
-                    });
+                    push_failure(&messages, copy::pr_merge_options_failed(provider), &error, cx);
                 }
                 cx.notify();
             });

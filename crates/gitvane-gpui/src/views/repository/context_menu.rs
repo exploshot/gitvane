@@ -1,3 +1,4 @@
+use crate::messages::{MessageSeverity, ToastAction, push_failure, push_severity};
 use crate::views::bind;
 use std::future::Future;
 use std::path::PathBuf;
@@ -20,7 +21,6 @@ use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::signing_rows;
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
-use super::operations::push_failure;
 use super::{
     DiffReading, DiffSlot, RepositoryEvent, RepositoryState, RepositoryView, ShownCompare,
     WorkdirCompare,
@@ -30,7 +30,6 @@ use crate::clipboard::copy_to_clipboard;
 use crate::copy;
 use crate::element_ids::{CONTEXT_PROMPT_ID, CONTEXT_SIGN_TAG_ID, KEY_ENTER};
 use crate::jobs::{JobOutcome, track, track_classified};
-use crate::messages::{MessageSeverity, ToastAction};
 use crate::model::{
     CommandAction, ContextAction, ContextCommand, ContextEffect, ContextItem, ContextMenu,
     ContextTarget, Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab,
@@ -473,9 +472,7 @@ impl RepositoryView {
                 });
             }
         });
-        self.messages.update(cx, |messages, cx| {
-            messages.push_severity(MessageSeverity::Warning, message, None, Some(ask), cx)
-        });
+        push_severity(&self.messages, MessageSeverity::Warning, message, None, Some(ask), cx);
     }
 
     fn delete_remote_branches(

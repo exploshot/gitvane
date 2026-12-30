@@ -1,5 +1,5 @@
 use super::*;
-use crate::messages::ToastAction;
+use crate::messages::{ToastAction, push_note, push_severity};
 use crate::model::{DraftCommentEdit, discard_capture};
 use crate::views::repository::discard::{push_discard, push_restored, restore_discard_action};
 use gitvane_core::review_drafts::AnchorBase;
@@ -182,9 +182,7 @@ impl ReviewView {
                 Ok(lost) => {
                     view.report_lost_edits(lost, cx);
                     if announce {
-                        view.messages.update(cx, |messages, cx| {
-                            messages.push(copy::REVIEW_DRAFT_KEPT, None, cx)
-                        });
+                        push_note(&view.messages, copy::REVIEW_DRAFT_KEPT, None, cx);
                     }
                     if added {
                         view.model.diff.clear_range();
@@ -448,9 +446,7 @@ impl ReviewView {
             let url = Ok(url.clone());
             open_external(url, copy::REVIEW_OPEN_FAILED, &messages, None, cx);
         });
-        self.messages.update(cx, |messages, cx| {
-            messages.push_severity(MessageSeverity::Warning, summary, detail, Some(look), cx)
-        });
+        push_severity(&self.messages, MessageSeverity::Warning, summary, detail, Some(look), cx);
     }
 
     fn track_submission(
@@ -730,9 +726,7 @@ impl ReviewView {
                     if view.model.target().key() == key {
                         view.model.diff.bridge_comment(comment_id, bridge);
                     }
-                    view.messages.update(cx, |messages, cx| {
-                        messages.push_severity(MessageSeverity::Info, text, None, None, cx)
-                    });
+                    push_severity(&view.messages, MessageSeverity::Info, text, None, None, cx);
                     cx.notify();
                 }
                 Err(error) => view.report(copy::REVIEW_AGENT_BRIDGE_FAILED, &error, cx),

@@ -1,3 +1,4 @@
+use crate::messages::{MessageKey, MessageKind, MessageSeverity, push_severity};
 use crate::views::bind;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -19,7 +20,6 @@ use super::{LoadKind, RepositoryState, RepositorySubview, RepositoryView};
 use crate::clipboard::copy_to_clipboard;
 use crate::copy;
 use crate::element_ids::{INSPECTOR_SPLIT_HANDLE_ID, STACK_INPUT_ID};
-use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     ConflictScope, PullRequestRowView, PullRequestStateFilter, RepositoryPullRequestsBody,
@@ -538,15 +538,14 @@ impl RepositoryView {
             let wanted = view.stack.wanted_stack_id();
             view.load_stacks(wanted, cx);
         });
-        self.messages.update(cx, |messages, cx| {
-            messages.push_severity(
-                MessageSeverity::Warning,
-                copy::STACK_LAND_STOPPED,
-                Some(detail),
-                Some(action),
-                cx,
-            )
-        });
+        push_severity(
+            &self.messages,
+            MessageSeverity::Warning,
+            copy::STACK_LAND_STOPPED,
+            Some(detail),
+            Some(action),
+            cx,
+        );
     }
 
     pub(super) fn checked_out_tip(&self, path: &Path) -> Option<(PathBuf, String)> {

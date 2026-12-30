@@ -1,3 +1,4 @@
+use crate::messages::{MessageKey, MessageKind, failure_detail, push_note};
 use crate::views::bind;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -7,7 +8,6 @@ use shared_errors::Result;
 use shared_types::{AgentRunId, RepositoryAgentChoice};
 use workspace_runtime::tool_permissions::{AgentToolSettings, ToolGroup, ToolPermission};
 
-use super::operations::push_note;
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
 use crate::views::grants::{GrantHost, GrantServices, authorize_grant, load_grants, revoke_grant};
 
@@ -15,7 +15,6 @@ const INTEGRATIONS_MESSAGE_GROUP: &str = "repository-integrations";
 use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::jobs::is_endpoint_unsupported;
-use crate::messages::{MessageKey, MessageKind, failure_detail};
 use crate::model::{
     PendingChange, RepositoryHead, RepositoryRulesModel, RepositorySettingsAction,
     RepositorySettingsContext, RepositorySettingsModel, RepositorySettingsTab,

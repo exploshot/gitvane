@@ -1,5 +1,3 @@
-use crate::views::bind;
-
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Div, Entity, Window};
 use shared_errors::Error;
@@ -18,6 +16,7 @@ use crate::molecules::DialogFocus;
 use crate::organisms::{account_connect, account_dialog, tracker_connect, tracker_group};
 use crate::runtime::RuntimeFuture;
 use crate::views::agents::AgentsView;
+use crate::views::bind;
 use crate::views::{PullRequestPanel, SpacesView};
 use gpui_base::v_flex;
 

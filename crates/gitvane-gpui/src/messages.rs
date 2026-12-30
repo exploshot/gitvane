@@ -43,6 +43,40 @@ pub const KEYCHAIN_GROUP: &str = "keychain";
 pub const MESSAGES_TARGET: &str = "gitvane::messages";
 pub const PR_SWEEP_GROUP: &str = "pull-request-sweep";
 
+pub fn push_note<C: AppContext>(
+    messages: &Entity<MessageCentre>,
+    summary: impl Into<SharedString>,
+    detail: Option<String>,
+    cx: &mut C,
+) {
+    messages.update(cx, |messages, cx| messages.push(summary, detail, cx));
+}
+
+pub fn push_failure<C: AppContext>(
+    messages: &Entity<MessageCentre>,
+    summary: impl Into<SharedString>,
+    error: &Error,
+    cx: &mut C,
+) {
+    messages.update(cx, |messages, cx| messages.push_error(summary, error, cx));
+}
+
+pub fn push_severity<C: AppContext>(
+    messages: &Entity<MessageCentre>,
+    severity: MessageSeverity,
+    summary: impl Into<SharedString>,
+    detail: Option<String>,
+    action: Option<ToastAction>,
+    cx: &mut C,
+) {
+    messages
+        .update(cx, |messages, cx| messages.push_severity(severity, summary, detail, action, cx));
+}
+
+pub fn dismiss_group<C: AppContext>(messages: &Entity<MessageCentre>, group: &str, cx: &mut C) {
+    messages.update(cx, |messages, cx| messages.dismiss_group(group, cx));
+}
+
 pub fn report_syntax_failures(messages: &Entity<MessageCentre>, cx: &mut App) {
     for failure in take_syntax_failures() {
         let (summary, language) = match failure {
@@ -54,7 +88,7 @@ pub fn report_syntax_failures(messages: &Entity<MessageCentre>, cx: &mut App) {
                 (copy::SYNTAX_THEME_UNBUILDABLE, copy::SYNTAX_THEME_SUBJECT)
             }
         };
-        messages.update(cx, |messages, cx| messages.push(summary, Some(language.to_owned()), cx));
+        push_note(messages, summary, Some(language.to_owned()), cx);
     }
 }
 
@@ -79,7 +113,7 @@ pub fn report_diagram_failure(source: &str, notice: String, cx: &mut App) {
         return;
     }
     let messages = reports.messages.clone();
-    cx.defer(move |cx| messages.update(cx, |messages, cx| messages.push(notice, None, cx)));
+    cx.defer(move |cx| push_note(&messages, notice, None, cx));
 }
 
 fn pull_request_start_detail(error: &Error) -> Option<String> {
@@ -321,7 +355,7 @@ pub fn deliver_from_task(
     detail: Option<String>,
     cx: &mut AsyncApp,
 ) {
-    messages.update(cx, |messages, cx| messages.push(summary, detail, cx));
+    push_note(messages, summary, detail, cx);
 }
 
 pub fn follow_companion_actions(
@@ -343,9 +377,7 @@ pub fn follow_companion_actions(
                     };
                     let title = copy::companion_action_title(action.capability, action.approve);
                     let detail = Some(companion_action_line(&action));
-                    messages.update(cx, |messages, cx| {
-                        messages.push_severity(severity, title, detail, None, cx)
-                    });
+                    push_severity(&messages, severity, title, detail, None, cx);
                 }
                 Err(broadcast::error::RecvError::Lagged(missed)) => {
                     tracing::warn!(missed, "companion actions were not shown");

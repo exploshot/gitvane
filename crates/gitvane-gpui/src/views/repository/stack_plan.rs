@@ -1,4 +1,3 @@
-use crate::views::bind;
 use gpui::Context;
 
 use super::{RepositoryState, RepositoryView};
@@ -8,6 +7,7 @@ use crate::model::{
     PlanSeed, RepositorySurface, SaveNext, StackModel, StackPlanAction, StackPlanModel,
 };
 use crate::organisms::{PlanHandler, StackPlanSurface};
+use crate::views::bind;
 use gitvane_core::stack_plan::local_branch_names;
 
 pub(super) fn plan_context<'a>(

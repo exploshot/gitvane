@@ -1,5 +1,6 @@
 use super::*;
 use crate::jobs::is_endpoint_unsupported;
+use crate::messages::dismiss_group;
 
 impl RepositoryView {
     pub fn set_recents(&mut self, recents: Vec<RowView>, cx: &mut Context<Self>) {
@@ -138,7 +139,7 @@ impl RepositoryView {
                 }
                 let opening = !matches!(self.state, RepositoryState::Ready(_));
                 let group = self.notice_group(REPOSITORY_UNAVAILABLE_GROUP);
-                self.messages.update(cx, |messages, cx| messages.dismiss_group(&group, cx));
+                dismiss_group(&self.messages, &group, cx);
                 let everything = std::mem::take(&mut self.reload_everything) || opening;
                 if opening {
                     self.load_commit_draft(cx);

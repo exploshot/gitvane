@@ -1,3 +1,7 @@
+use crate::messages::{
+    MessageCentre, MessageSeverity, ToastAction, command_failure, deliver_from_task, push_note,
+    push_severity,
+};
 use crate::model::{FetchHistory, Listing, times::epoch_seconds};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -15,15 +19,11 @@ use workspace_runtime::jobs::{named_job_for_request, named_job_for_scope};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use super::lfs_push::LfsResend;
-use super::operations::push_note;
 use super::{DiffSlot, LoadKind, PushedRef, RepositoryEvent, RepositoryState, RepositoryView};
 use crate::copy;
 use crate::jobs::{
     BackgroundJobs, JobCanceller, JobOutcome, describe, discard, is_endpoint_unsupported,
     is_superseded, settle, track,
-};
-use crate::messages::{
-    MessageCentre, MessageSeverity, ToastAction, command_failure, deliver_from_task,
 };
 use crate::model::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, PushQuestion,
@@ -293,9 +293,7 @@ impl RepositoryView {
         detail: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        self.messages.update(cx, |messages, cx| {
-            messages.push_severity(MessageSeverity::Warning, summary, detail, None, cx)
-        });
+        push_severity(&self.messages, MessageSeverity::Warning, summary, detail, None, cx);
     }
 
     pub(super) fn refuse_command(&mut self, refusal: CommandRefusal, cx: &mut Context<Self>) {

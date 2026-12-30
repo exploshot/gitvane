@@ -1,3 +1,4 @@
+use crate::messages::{MessageCentre, deliver_from_task, push_note};
 use crate::organisms::modal_around;
 use std::sync::Arc;
 
@@ -10,7 +11,6 @@ use shared_types::remote_consent::RemoteDeploymentConsentRequest;
 
 use crate::copy;
 use crate::element_ids::KEY_ESCAPE;
-use crate::messages::{MessageCentre, deliver_from_task};
 use crate::organisms::consent_dialog;
 use crate::remote::RemoteRuntime;
 use crate::theme;
@@ -46,9 +46,7 @@ impl ConsentDialog {
         let (ticket, preparing) = match preparation {
             Ok(prepared) => prepared,
             Err(error) => {
-                messages.update(cx, |messages, cx| {
-                    messages.push(copy::CONSENT_PREPARE_FAILED, Some(error.to_string()), cx);
-                });
+                push_note(&messages, copy::CONSENT_PREPARE_FAILED, Some(error.to_string()), cx);
                 cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                     if let Some(dialog) = this.upgrade() {
                         dialog.update(cx, |_, cx| cx.emit(ConsentOutcome::Closed));

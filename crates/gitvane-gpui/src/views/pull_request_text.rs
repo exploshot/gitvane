@@ -8,7 +8,7 @@ use super::repository::modal_focus::ModalFocus;
 use crate::atoms::{ActionHandler, SharedClickHandler};
 use crate::copy;
 use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with};
-use crate::messages::MessageCentre;
+use crate::messages::{MessageCentre, push_failure, push_note};
 use crate::model::{PullRequestTextAction, PullRequestTextForm, TextTarget};
 use crate::organisms::pull_request_text_modal;
 use crate::runtime::PullRequestTextAccess;
@@ -87,7 +87,7 @@ fn report<H: PullRequestTextHost>(
     cx: &mut Context<H>,
 ) {
     let (_, messages) = host.text_jobs();
-    messages.update(cx, |messages, cx| messages.push_error(summary, error, cx));
+    push_failure(&messages, summary, error, cx);
 }
 
 fn edit_pull_request_text<H: PullRequestTextHost>(
@@ -148,9 +148,7 @@ fn save_pull_request_text<H: PullRequestTextHost>(host: &mut H, cx: &mut Context
                 Ok(written) => {
                     if written == TextWrite::Unsure {
                         let (_, messages) = host.text_jobs();
-                        messages.update(cx, |messages, cx| {
-                            messages.push(copy::PR_TEXT_UNSURE, None, cx)
-                        });
+                        push_note(&messages, copy::PR_TEXT_UNSURE, None, cx);
                     }
                     host.text_editor().form.finish_save(Some(written));
                     host.text_saved(cx);

@@ -6,8 +6,8 @@ use shared_types::RepositoryUnavailableReason;
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 use super::RepositoryView;
-use super::operations::push_note;
 use crate::copy;
+use crate::messages::push_note;
 use crate::model::WorkingTreeModel;
 
 pub(super) struct InspectedWorktree {

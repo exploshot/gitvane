@@ -6,10 +6,9 @@ use shared_types::{UndoRequest, UndoStep};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
-use super::operations::push_note;
 use super::{OpenRepositories, RepositoryState, RepositoryView};
 use crate::copy;
-use crate::messages::MessageSeverity;
+use crate::messages::{MessageSeverity, push_note, push_severity};
 use crate::model::{Listing, UndoConfirmation, undo_request};
 
 impl RepositoryView {
@@ -177,15 +176,14 @@ impl RepositoryView {
                         } else {
                             MessageSeverity::Warning
                         };
-                        view.messages.update(cx, |messages, cx| {
-                            messages.push_severity(
-                                severity,
-                                copy::undo_result(&outcome, redo),
-                                None,
-                                Some(action),
-                                cx,
-                            )
-                        });
+                        push_severity(
+                            &view.messages,
+                            severity,
+                            copy::undo_result(&outcome, redo),
+                            None,
+                            Some(action),
+                            cx,
+                        );
                         view.reload(cx);
                     }
                     Err(Error::Undo { reason: UndoRejection::NeedsConfirmation { remotes } }) => {

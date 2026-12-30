@@ -1,3 +1,4 @@
+use crate::messages::{MessageKind, MessageSeverity, failure_detail, push_severity};
 use crate::views::bind;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -16,7 +17,6 @@ use super::{LEASES_MESSAGE_GROUP, LoadKind, RepositoryEvent, RepositoryState, Re
 use crate::atoms::ActionHandler;
 use crate::clipboard::copy_to_clipboard;
 use crate::copy;
-use crate::messages::{MessageKind, MessageSeverity, failure_detail};
 use crate::model::{
     AgentFolders, ConsequenceRead, ConsequenceRequest, DraftEdit, Listing, ManagementAction,
     ManagementBatch, ManagementModel, ManagementPlan, ManagementRefusal, ManagementTab,
@@ -640,9 +640,14 @@ impl RepositoryView {
                     );
                 }
                 if let Some(warning) = warning {
-                    self.messages.update(cx, |messages, cx| {
-                        messages.push_severity(MessageSeverity::Warning, warning, None, None, cx)
-                    });
+                    push_severity(
+                        &self.messages,
+                        MessageSeverity::Warning,
+                        warning,
+                        None,
+                        None,
+                        cx,
+                    );
                 }
                 self.management.clear_drafts();
             }
@@ -693,15 +698,14 @@ impl RepositoryView {
                 .filter_map(|(i, result)| result.as_ref().err().map(|e| (i, e)))
             {
                 match skip_labels.get(index).zip(branch_busy_blocker(error)) {
-                    Some((name, blocker)) => view.messages.update(cx, |messages, cx| {
-                        messages.push_severity(
-                            MessageSeverity::Warning,
-                            copy::health_skipped_busy(name, &blocker),
-                            None,
-                            None,
-                            cx,
-                        )
-                    }),
+                    Some((name, blocker)) => push_severity(
+                        &view.messages,
+                        MessageSeverity::Warning,
+                        copy::health_skipped_busy(name, &blocker),
+                        None,
+                        None,
+                        cx,
+                    ),
                     None => {
                         failed = true;
                         if adds_worktree {

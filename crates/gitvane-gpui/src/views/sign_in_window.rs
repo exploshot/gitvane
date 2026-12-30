@@ -1,4 +1,3 @@
-use crate::views::bind;
 use std::time::Instant;
 
 use gitvane_core::model_providers::ModelProviderLoginStatus;
@@ -9,6 +8,7 @@ use crate::atoms::ActionHandler;
 use crate::model::{ManagedCommand, SignInAction, SignInPhase, SignInPrompt};
 use crate::molecules::DialogFocus;
 use crate::organisms::sign_in_dialog;
+use crate::views::bind;
 
 pub struct SignInWindow {
     prompt: SignInPrompt,

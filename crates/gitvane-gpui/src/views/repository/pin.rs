@@ -1,9 +1,9 @@
 use gpui::Context;
 use shared_errors::Result;
 
-use super::operations::push_note;
 use super::{RepositoryState, RepositoryView, WriteQueue};
 use crate::copy;
+use crate::messages::push_note;
 use crate::runtime::SavedGraphView;
 
 impl RepositoryView {

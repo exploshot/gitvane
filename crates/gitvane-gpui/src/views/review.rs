@@ -9,6 +9,10 @@ mod rendering;
 use super::pull_request_preview::PreviewPreflightRefreshed;
 use super::pull_request_text::{PullRequestTextEditor, PullRequestTextHost};
 use crate::clipboard::copy_to_clipboard;
+use crate::messages::{
+    MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task, push_failure,
+    push_note, report_syntax_failures,
+};
 use crate::molecules::content_layout as layout;
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -50,10 +54,6 @@ use crate::instrumentation::{
     CONSTELLATION_FIRST_CARD_EVENT, CONSTELLATION_LOAD_STARTED_EVENT, StartupClock,
 };
 use crate::jobs::{BackgroundJobs, JobOutcome, settle, track, track_routine, tracked_view};
-use crate::messages::{
-    MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,
-    report_syntax_failures,
-};
 use crate::model::RepositoryPullRequestsAction;
 use crate::model::{
     BlameCommit, BlameModel, CanvasBounds, CardTarget, CheckLog, CiInsightsBody, CommentRef,
@@ -278,8 +278,7 @@ impl BlameHost for ReviewView {
     fn start_blame(&mut self, request: InspectionRequest, cx: &mut Context<Self>) {
         let Some(path) = self.linked.as_ref().map(|linked| linked.path.clone()) else {
             self.reset_blame();
-            self.messages
-                .update(cx, |messages, cx| messages.push(copy::BLAME_NEEDS_REPOSITORY, None, cx));
+            push_note(&self.messages, copy::BLAME_NEEDS_REPOSITORY, None, cx);
             return;
         };
         let generation = request.generation;
@@ -451,9 +450,7 @@ impl ReviewView {
 
     fn close_snapshot_stream(&self, key: &PullRequestSnapshotKey, cx: &mut App) {
         if let Err(error) = self.runtime.close_review_stream(key) {
-            self.messages.update(cx, |messages, cx| {
-                messages.push_error(copy::REVIEW_FILES_FAILED, &error, cx)
-            });
+            push_failure(&self.messages, copy::REVIEW_FILES_FAILED, &error, cx);
         }
     }
 
@@ -470,7 +467,7 @@ impl ReviewView {
     }
 
     fn report(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
-        self.messages.update(cx, |messages, cx| messages.push_error(summary, error, cx));
+        push_failure(&self.messages, summary, error, cx);
     }
 
     fn repository(
@@ -691,9 +688,12 @@ impl ReviewView {
             move |view, outcome, cx| match outcome {
                 Ok(listing) => {
                     if let Some(detail) = failure_detail(&listing.failures, &listing.connections) {
-                        view.messages.update(cx, |messages, cx| {
-                            messages.push(copy::REVIEW_ISSUE_OPTIONS_LOAD_FAILED, Some(detail), cx)
-                        });
+                        push_note(
+                            &view.messages,
+                            copy::REVIEW_ISSUE_OPTIONS_LOAD_FAILED,
+                            Some(detail),
+                            cx,
+                        );
                     }
                     view.model.apply_issue_options(listing.issues);
                 }

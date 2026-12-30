@@ -1,4 +1,3 @@
-use crate::views::bind;
 use std::path::PathBuf;
 
 use gpui::{AnyElement, Context};
@@ -9,6 +8,7 @@ use super::{RepositoryEvent, RepositoryState, RepositoryView};
 use crate::copy;
 use crate::model::{SwitchDialogAction, SwitchDialogOperation, SwitchDialogState};
 use crate::organisms::{SwitchDialogHandler, switch_dialog};
+use crate::views::bind;
 
 impl RepositoryView {
     pub(super) fn spawn_switch(

@@ -1,3 +1,7 @@
+use crate::messages::{
+    MessageCentre, MessageKey, MessageKind, MessageSeverity, dismiss_group, escape_control,
+    failure_detail, failure_note, guest_image_refused, push_severity,
+};
 use crate::views::bind;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -28,10 +32,6 @@ use crate::element_ids::{
 };
 use crate::flow_backend::FlowBackend;
 use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with, track};
-use crate::messages::{
-    MessageCentre, MessageKey, MessageKind, MessageSeverity, escape_control, failure_detail,
-    failure_note, guest_image_refused,
-};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     AgentChannelsModel, AgentEnvironmentModel, AgentFolder, AgentRunAction, AgentRunsModel,
@@ -507,8 +507,7 @@ impl AgentsView {
                         if job.reload {
                             view.reload.succeeded();
                         }
-                        view.messages
-                            .update(cx, |messages, cx| messages.dismiss_group(job.group, cx));
+                        dismiss_group(&view.messages, job.group, cx);
                         apply(view, value, cx);
                     }
                     Err(error) => {
@@ -658,8 +657,7 @@ impl AgentsView {
             return;
         }
         self.published_attention = text.cloned();
-        self.messages
-            .update(cx, |messages, cx| messages.dismiss_group(copy::AGENT_RUN_ATTENTION_GROUP, cx));
+        dismiss_group(&self.messages, copy::AGENT_RUN_ATTENTION_GROUP, cx);
         if let Some((text, need)) = attention {
             self.publish_attention_message(text, need, cx);
         }
@@ -797,9 +795,7 @@ impl AgentsView {
             work,
             move |view, outcome, cx| {
                 let (severity, summary) = publish_notice(&outcome);
-                view.messages.update(cx, |messages, cx| {
-                    messages.push_severity(severity, summary, None, None, cx)
-                });
+                push_severity(&view.messages, severity, summary, None, None, cx);
                 if view.selected_run_id() == Some(run_id) {
                     view.load_detail(run_id, false, cx);
                 }
@@ -1406,9 +1402,7 @@ impl AgentsView {
     }
 
     fn warn(&self, summary: String, cx: &mut Context<Self>) {
-        self.messages.update(cx, |messages, cx| {
-            messages.push_severity(MessageSeverity::Warning, summary, None, None, cx)
-        });
+        push_severity(&self.messages, MessageSeverity::Warning, summary, None, None, cx);
     }
 
     fn report_edit(&self, result: shared_errors::Result<()>, cx: &mut Context<Self>) {
@@ -1436,9 +1430,7 @@ impl AgentsView {
 
     fn validate(&mut self, cx: &mut Context<Self>) {
         match self.model.validate() {
-            Ok(()) => self
-                .messages
-                .update(cx, |messages, cx| messages.dismiss_group(copy::FLOW_EDIT_GROUP, cx)),
+            Ok(()) => dismiss_group(&self.messages, copy::FLOW_EDIT_GROUP, cx),
             Err(error) => report_to(
                 &self.messages,
                 copy::FLOW_EDIT_GROUP,

@@ -1,4 +1,5 @@
 use super::*;
+use crate::messages::push_note;
 use crate::model::QuitAgreement;
 use crate::views::withdraw_install;
 
@@ -365,7 +366,7 @@ impl AppShell {
             Ok(false) => return,
             Err(error) => (copy::outcome_unknown(label), Some(error.to_string())),
         };
-        self.messages.update(cx, |messages, cx| messages.push(summary, detail, cx));
+        push_note(&self.messages, summary, detail, cx);
     }
 
     pub(super) fn has_tab_on_host(&self, lost: &str) -> bool {
@@ -401,9 +402,7 @@ impl AppShell {
         for (endpoint, failure) in lookups {
             match failure {
                 Some(detail) if self.host_lookup_reports.first_report(&endpoint, &detail) => {
-                    self.messages.update(cx, |messages, cx| {
-                        messages.push(copy::TAB_HOST_LOOKUP_FAILED, Some(detail), cx)
-                    });
+                    push_note(&self.messages, copy::TAB_HOST_LOOKUP_FAILED, Some(detail), cx);
                 }
                 Some(_) => {}
                 None => self.host_lookup_reports.recovered(&endpoint),

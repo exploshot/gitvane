@@ -6,11 +6,10 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
 use super::RepositoryView;
 use super::guarded_destructive_overlay;
-use super::operations::push_note;
 use crate::copy;
 use crate::element_ids::DISCARD_SAVE_REQUIRED_CONFIRMATION;
 use crate::jobs::BackgroundJobs;
-use crate::messages::{MessageCentre, MessageSeverity, ToastAction};
+use crate::messages::{MessageCentre, MessageSeverity, ToastAction, push_note, push_severity};
 use crate::model::{ConsequenceView, DiscardRetry, DiscardSaveRequired, ManagementConfirmation};
 use crate::organisms::consequence_confirmation;
 
@@ -119,15 +118,14 @@ impl RepositoryView {
     fn confirm_discard_prompt(&mut self, cx: &mut Context<Self>) {
         if let Some(prompt) = self.discard_prompt.take() {
             if !self.discard_prompt_checkout_current(&prompt) {
-                self.messages.update(cx, |messages, cx| {
-                    messages.push_severity(
-                        MessageSeverity::Warning,
-                        copy::DISCARD_PROMPT_STALE.to_owned(),
-                        None,
-                        None,
-                        cx,
-                    )
-                });
+                push_severity(
+                    &self.messages,
+                    MessageSeverity::Warning,
+                    copy::DISCARD_PROMPT_STALE.to_owned(),
+                    None,
+                    None,
+                    cx,
+                );
                 cx.notify();
                 return;
             }

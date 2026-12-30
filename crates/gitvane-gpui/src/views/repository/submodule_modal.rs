@@ -1,4 +1,3 @@
-use crate::views::bind;
 use std::time::SystemTime;
 
 use gpui::{AnyElement, Context};
@@ -8,6 +7,7 @@ use crate::copy;
 use crate::model::times::epoch_seconds;
 use crate::model::{Listing, SubmoduleModalAction, SubmodulePage};
 use crate::organisms::{SubmoduleModal, SubmoduleModalHandler, submodule_modal};
+use crate::views::bind;
 
 impl RepositoryView {
     pub(super) fn submodule_modal_open(&self) -> bool {

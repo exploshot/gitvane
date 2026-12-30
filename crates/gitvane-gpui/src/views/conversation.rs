@@ -3,7 +3,7 @@ use shared_errors::Result;
 
 use crate::copy;
 use crate::jobs::{BackgroundJobs, track};
-use crate::messages::{MessageCentre, MessageKey, MessageKind, failure_detail};
+use crate::messages::{MessageCentre, MessageKey, MessageKind, failure_detail, push_failure};
 use crate::model::ConversationComment;
 use crate::runtime::ConversationReads;
 
@@ -80,9 +80,7 @@ pub fn spawn_review_stack<V: 'static>(
                 Ok(nav) => *stack = nav,
                 Err(error) => {
                     *stack = crate::model::ReviewStackNav::Failed;
-                    messages.update(cx, |messages, cx| {
-                        messages.push_error(copy::REVIEW_STACK_LOAD_FAILED, &error, cx);
-                    });
+                    push_failure(&messages, copy::REVIEW_STACK_LOAD_FAILED, &error, cx);
                 }
             }
             cx.notify();

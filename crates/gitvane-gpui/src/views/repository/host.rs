@@ -1,3 +1,4 @@
+use crate::messages::push_note;
 use crate::views::bind;
 use std::rc::Rc;
 
@@ -6,7 +7,6 @@ use gpui::{App, Context, Div, Pixels, Point, div};
 use shared_errors::{Error, Result};
 use shared_types::remote_host_specs::{RemoteHostSpecs, RemoteHostSpecsRequest};
 
-use super::operations::push_note;
 use super::{RepositoryView, workers};
 use crate::atoms::{SurfaceVariant, split_gutter, surface};
 use crate::copy;

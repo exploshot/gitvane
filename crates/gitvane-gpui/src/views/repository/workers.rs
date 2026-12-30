@@ -1,3 +1,4 @@
+use crate::messages::push_note;
 use crate::organisms::modal_around;
 use crate::views::bind;
 use std::path::Path;
@@ -14,7 +15,6 @@ use shared_types::remote_workers::MAX_WORKER_TASK_INPUT_BYTES;
 use shared_types::{RepositoryEndpoint, parse_repository_endpoint};
 
 use super::RepositoryView;
-use super::operations::push_note;
 use crate::atoms::dialog_panel;
 use crate::copy;
 use crate::jobs::JobOutcome;

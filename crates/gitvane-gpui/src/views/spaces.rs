@@ -1,3 +1,4 @@
+use crate::messages::{MessageCentre, MessageSeverity, ToastAction, push_failure, push_severity};
 use crate::views::bind;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -18,7 +19,6 @@ use super::secret_save::{SecretSaveClosed, SecretSaveView};
 use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::jobs::{BackgroundJobs, JobOutcome, tracked_view};
-use crate::messages::{MessageCentre, MessageSeverity, ToastAction};
 use crate::model::{
     ManagedPage, SpaceAction, SpaceDialog, SpaceSecret, SpaceState, SpaceStep, SpacesModel,
 };
@@ -193,7 +193,7 @@ impl SpacesView {
     }
 
     fn report_error(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
-        self.messages.update(cx, |messages, cx| messages.push_error(summary, error, cx));
+        push_failure(&self.messages, summary, error, cx);
     }
 
     fn report(
@@ -221,9 +221,7 @@ impl SpacesView {
         if let Some(declined) = declined {
             action = action.when_dismissed(move |cx| answer(&declined, cx));
         }
-        self.messages.update(cx, |messages, cx| {
-            messages.push_severity(severity, summary, Some(detail), Some(action), cx)
-        });
+        push_severity(&self.messages, severity, summary, Some(detail), Some(action), cx);
     }
 
     fn saver_closed(&mut self, saved: bool, cx: &mut Context<Self>) {

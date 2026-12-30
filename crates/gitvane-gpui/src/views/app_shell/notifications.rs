@@ -24,7 +24,7 @@ use workspace_runtime::operational_settings::app_settings;
 use super::AppShell;
 use crate::agent_run_backend::{AgentRunBackend, RunOwnerSet};
 use crate::copy;
-use crate::messages::{MessageSeverity, failure_detail};
+use crate::messages::{MessageSeverity, failure_detail, push_note};
 use crate::model::ShellPage;
 use crate::pull_requests::PullRequestRuntime;
 use crate::quit::QuitGate;
@@ -206,9 +206,7 @@ impl AppShell {
     fn report_notification_source(&mut self, error: &Error, cx: &mut Context<Self>) {
         let detail = failure_detail(error);
         if self.notices.reported.insert(detail.clone()) {
-            self.messages.update(cx, |messages, cx| {
-                messages.push(copy::NOTIFICATION_SOURCE_FAILED, Some(detail), cx)
-            });
+            push_note(&self.messages, copy::NOTIFICATION_SOURCE_FAILED, Some(detail), cx);
         }
     }
 

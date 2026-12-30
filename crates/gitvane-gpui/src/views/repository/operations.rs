@@ -1,3 +1,6 @@
+use crate::messages::{
+    MessageKey, MessageKind, MessageSeverity, ToastAction, push_failure, push_note, push_severity,
+};
 use crate::organisms::modal;
 use crate::views::bind;
 use gpui::prelude::*;
@@ -7,8 +10,8 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use gpui::{
-    AnyElement, App, AppContext, AsyncApp, Context, Div, Entity, InteractiveElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, Point, SharedString, WeakEntity,
+    AnyElement, App, AsyncApp, Context, Div, InteractiveElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, Point, SharedString, WeakEntity,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -27,7 +30,6 @@ use crate::element_ids::{
 };
 use crate::element_ids::{CONFLICT_RESULT_EDITOR_ID, KEY_DOWN, KEY_RIGHT, KEY_UP, KEY_Z};
 use crate::jobs::{JobAction, JobOutcome, is_endpoint_unsupported, track};
-use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction};
 use crate::model::{
     ConflictFile, ConflictScope, ConflictsModel, ContextAction, ContextCommand,
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, OperationAction, OperationContext,
@@ -44,24 +46,6 @@ use crate::organisms::{
     rebase_panel, recovered_sessions, sequence_abort, stopped_item,
 };
 use crate::theme;
-
-pub(crate) fn push_note<C: AppContext>(
-    messages: &Entity<MessageCentre>,
-    summary: impl Into<SharedString>,
-    detail: Option<String>,
-    cx: &mut C,
-) {
-    messages.update(cx, |messages, cx| messages.push(summary, detail, cx));
-}
-
-pub(crate) fn push_failure<C: AppContext>(
-    messages: &Entity<MessageCentre>,
-    summary: impl Into<SharedString>,
-    error: &Error,
-    cx: &mut C,
-) {
-    messages.update(cx, |messages, cx| messages.push_error(summary, error, cx));
-}
 
 fn left_in(
     found: &[(Option<String>, SubmoduleInspection)],
@@ -695,9 +679,7 @@ impl RepositoryView {
     }
 
     pub(super) fn announce(&mut self, line: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.messages.update(cx, |messages, cx| {
-            messages.push_severity(MessageSeverity::Info, line, None, None, cx)
-        });
+        push_severity(&self.messages, MessageSeverity::Info, line, None, None, cx);
     }
 
     pub(super) fn report_left_behind(
@@ -814,15 +796,14 @@ impl RepositoryView {
         let Some(leftover) = leftover else {
             return;
         };
-        self.messages.update(cx, |messages, cx| {
-            messages.push_severity(
-                MessageSeverity::Warning,
-                copy::integration_leftover(&leftover.worktree_path),
-                Some(leftover.reason.clone()),
-                None,
-                cx,
-            )
-        });
+        push_severity(
+            &self.messages,
+            MessageSeverity::Warning,
+            copy::integration_leftover(&leftover.worktree_path),
+            Some(leftover.reason.clone()),
+            None,
+            cx,
+        );
     }
 
     fn session_request(&self) -> Option<BranchIntegrationRequest> {
@@ -1021,9 +1002,7 @@ impl RepositoryView {
             OperationOutcome::HeadKept(detail) => {
                 self.close_finished(ends, cx);
                 let (severity, summary) = (MessageSeverity::Warning, copy::ABORT_KEPT_HEAD);
-                self.messages.update(cx, |messages, cx| {
-                    messages.push_severity(severity, summary, Some(detail), None, cx)
-                });
+                push_severity(&self.messages, severity, summary, Some(detail), None, cx);
             }
             OperationOutcome::Paused => self.announce(copy::REBASE_PAUSED, cx),
             OperationOutcome::Conflicted(session) => {

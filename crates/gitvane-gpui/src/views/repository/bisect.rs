@@ -1,4 +1,3 @@
-use crate::views::bind;
 use shared_types::RevertRequest;
 use shared_types::bisect::{BisectOrigin, BisectPhase, BisectState, BisectVerdict};
 use workspace_runtime::bisect_run::BisectRunEnd;
@@ -11,6 +10,7 @@ use crate::model::{
 use crate::organisms::{StateAction, bisect_state_actions, discard_confirmation};
 use crate::runtime::bisect::BisectRunEvent;
 use crate::runtime::is_remote_path;
+use crate::views::bind;
 
 use super::*;
 

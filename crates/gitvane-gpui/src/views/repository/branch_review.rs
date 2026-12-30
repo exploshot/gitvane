@@ -1,4 +1,3 @@
-use crate::views::bind;
 use gitvane_core::stack_plan::local_branch_names;
 use gpui::{Context, Stateful};
 
@@ -6,6 +5,7 @@ use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::model::{BranchReviewAction, BranchReviewWrite};
 use crate::organisms::{BranchReviewHandler, branch_review_panel};
+use crate::views::bind;
 
 impl RepositoryView {
     pub(super) fn open_branch_review(&mut self, cx: &mut Context<Self>) {

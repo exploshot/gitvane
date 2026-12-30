@@ -7,7 +7,10 @@ use crate::copy;
 use crate::jobs::{
     BackgroundJobs, JobTracking, is_endpoint_unsupported, spawn_tracked_with, track,
 };
-use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, toast_dropped_pin};
+use crate::messages::{
+    MessageCentre, MessageKey, MessageKind, MessageSeverity, push_failure, push_severity,
+    toast_dropped_pin,
+};
 use crate::model::RepositorySettingsModel;
 use crate::picker::{directory_options, picked_paths};
 use crate::runtime::RepositoryRuntime;
@@ -44,9 +47,7 @@ pub(super) fn load_grants<V: GrantHost>(view: &mut V, cx: &mut Context<V>) {
                 Err(error) if is_endpoint_unsupported(&error) => {
                     view.grant_model().mark_unavailable()
                 }
-                Err(error) => messages.update(cx, |messages, cx| {
-                    messages.push_error(copy::GRANTS_LOAD_FAILED, &error, cx)
-                }),
+                Err(error) => push_failure(&messages, copy::GRANTS_LOAD_FAILED, &error, cx),
             }
             cx.notify();
         },
@@ -68,9 +69,7 @@ pub(super) fn revoke_grant<V: GrantHost>(view: &mut V, identity: String, cx: &mu
         move |view: &mut V, outcome, cx| {
             match outcome {
                 Ok(_) => load_grants(view, cx),
-                Err(error) => messages.update(cx, |messages, cx| {
-                    messages.push_error(copy::GRANT_REVOKE_FAILED, &error, cx)
-                }),
+                Err(error) => push_failure(&messages, copy::GRANT_REVOKE_FAILED, &error, cx),
             }
             cx.notify();
         },
@@ -103,9 +102,9 @@ pub(super) fn authorize_grant<V: GrantHost>(view: &mut V, cx: &mut Context<V>) {
                 view.grant_model().set_authorizing(false);
                 match outcome {
                     Some(Ok(_)) => load_grants(view, cx),
-                    Some(Err(error)) => messages.update(cx, |messages, cx| {
-                        messages.push_error(copy::GRANT_AUTHORIZE_FAILED, &error, cx)
-                    }),
+                    Some(Err(error)) => {
+                        push_failure(&messages, copy::GRANT_AUTHORIZE_FAILED, &error, cx)
+                    }
                     None => {}
                 }
                 cx.notify();
@@ -132,8 +131,7 @@ fn locate_grants<V: 'static>(
         }
     });
     for error in failed {
-        messages
-            .update(cx, |messages, cx| messages.push_error(copy::GRANTS_LOAD_FAILED, &error, cx));
+        push_failure(messages, copy::GRANTS_LOAD_FAILED, &error, cx);
     }
 }
 
@@ -143,15 +141,14 @@ fn report_notes<V: 'static>(
     cx: &mut Context<V>,
 ) {
     if let Some(count) = model.take_unreadable_report() {
-        messages.update(cx, |messages, cx| {
-            messages.push_severity(
-                MessageSeverity::Warning,
-                copy::grants_unreadable(count),
-                None,
-                None,
-                cx,
-            )
-        });
+        push_severity(
+            messages,
+            MessageSeverity::Warning,
+            copy::grants_unreadable(count),
+            None,
+            None,
+            cx,
+        );
     }
     if let Some(paths) = model.take_identity_change_report() {
         let key = MessageKey {

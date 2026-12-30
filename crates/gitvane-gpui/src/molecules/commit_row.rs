@@ -10,9 +10,9 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, AvatarSource, ClickHandler, CountStyle, HoverHandler, IconName, IconSize,
-    MouseDownHandler, MoveHandler, RunOpen, TooltipExt, agent_mark, avatar, count_pill, edge_bar,
-    edit_action, icon_sized, lane_canvas, named, press, pressable, ref_chip, text_input,
+    ActionHandler, AvatarSource, ClickHandler, HoverHandler, IconName, IconSize, MouseDownHandler,
+    MoveHandler, RunOpen, TooltipExt, agent_mark, avatar, chip_overflow, edge_bar, edit_action,
+    icon_sized, lane_canvas, named, press, pressable, ref_chip, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -78,12 +78,7 @@ fn chip(
 
 fn overflow_pill(sha: &str, hidden: usize) -> Div {
     let selector = commit_overflow_selector(sha);
-    count_pill(copy::ref_overflow(hidden), CountStyle::Pill)
-        .flex()
-        .items_center()
-        .h(px(theme::sized(theme::REF_CHIP_HEIGHT_PX)))
-        .rounded(px(theme::RADIUS_SM_PX))
-        .debug_selector(move || selector)
+    chip_overflow(copy::ref_overflow(hidden)).debug_selector(move || selector)
 }
 
 fn worktree_marker(sha: &str, paths: &[String]) -> Stateful<Div> {

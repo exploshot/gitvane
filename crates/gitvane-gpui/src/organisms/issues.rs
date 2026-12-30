@@ -76,6 +76,7 @@ pub struct IssuesPanel<'a> {
     pub sort: IssueSort,
     pub hide_reviewed: bool,
     pub status_menu: bool,
+    pub tags_card: Option<&'a str>,
     pub notice: Option<String>,
     pub review: Option<bool>,
     pub scope: IssueFilter,
@@ -93,6 +94,7 @@ struct IssueTable<'a> {
     style: IssueRowStyle,
     selected: Option<usize>,
     status_menu: Option<(usize, StatusOptions<'a>)>,
+    tags_card: Option<&'a str>,
     card: Option<&'a IssueCard<'a>>,
 }
 
@@ -121,7 +123,7 @@ fn issue_table(
     on_context: &IssueContext,
     scroll: &ScrollHandle,
 ) -> Div {
-    let IssueTable { rows, previews, style, selected, status_menu, card } = table;
+    let IssueTable { rows, previews, style, selected, status_menu, tags_card, card } = table;
     let total = rows.len().min(previews.len());
     let window = scrolled_rows(scroll, total, theme::sized(theme::ROW_H_PX));
     let start = window.start;
@@ -135,6 +137,7 @@ fn issue_table(
             let row_style = IssueRowStyle {
                 reviewed: entry.reviewed,
                 revealed: entry.cursor || selected == Some(index),
+                tags_open: tags_card == Some(entry.hover_key.as_str()),
                 ..style
             };
             let options =
@@ -154,7 +157,8 @@ fn issue_table(
                         context(index, event.position, cx)
                     })
                     .on_hover(keyed_hover(on_hover, &entry.hover_key));
-            let panel = card.filter(|card| card.index == index).map(|card| {
+            let hovered = card.filter(|card| card.index == index && tags_card.is_none());
+            let panel = hovered.map(|card| {
                 let content = issue_hovercard(
                     &CardView::tracker(card.view, card.issue),
                     None,
@@ -463,6 +467,7 @@ pub fn issues_panel(
         card,
         detail,
         status_menu,
+        tags_card,
         ..
     } = props;
     let selected = detail.as_ref().map(|detail| detail.index);
@@ -499,9 +504,22 @@ pub fn issues_panel(
             ))
             .into_any_element(),
         IssuesBody::Rows(rows) => {
-            let style = IssueRowStyle { now, show_source, revealed: false, reviewed: None };
-            let table =
-                IssueTable { rows, previews, style, selected, status_menu, card: card.as_ref() };
+            let style = IssueRowStyle {
+                now,
+                show_source,
+                revealed: false,
+                reviewed: None,
+                tags_open: false,
+            };
+            let table = IssueTable {
+                rows,
+                previews,
+                style,
+                selected,
+                status_menu,
+                tags_card,
+                card: card.as_ref(),
+            };
             issue_table(table, on_action, on_hover, on_context, scroll).into_any_element()
         }
         IssuesBody::Unlinked(rows) => div()

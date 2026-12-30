@@ -167,6 +167,8 @@ pub enum IssuesAction {
     OpenStatusMenu(usize),
     PickStatus(usize),
     CloseStatusMenu,
+    ToggleTags(usize),
+    CloseTags,
     PostComment,
     LinkPullRequest,
     ToggleCommentOrder,
@@ -544,6 +546,7 @@ pub struct IssuesModel {
     transitions: Vec<IssueTransition>,
     transition_choice: usize,
     status_menu: bool,
+    tags_card: Option<String>,
     detail_expanded: bool,
     comments: BTreeMap<IssueTarget, String>,
     pub pull_request_url: String,
@@ -1967,6 +1970,20 @@ impl IssuesModel {
 
     pub fn set_status_menu(&mut self, open: bool) {
         self.status_menu = open;
+    }
+
+    pub fn tags_card(&self) -> Option<&str> {
+        self.tags_card.as_deref()
+    }
+
+    pub fn toggle_tags(&mut self, index: usize) {
+        let key =
+            self.visible().get(index).map(|issue| hover_key(&issue.connection_id, &issue.issue_id));
+        self.tags_card = key.filter(|key| self.tags_card.as_ref() != Some(key));
+    }
+
+    pub fn close_tags(&mut self) -> bool {
+        self.tags_card.take().is_some()
     }
 
     pub fn comment_body(&self) -> Option<String> {

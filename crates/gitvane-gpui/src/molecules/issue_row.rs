@@ -6,17 +6,19 @@ use gpui_base::v_flex;
 use shared_types::{IssueTransition, TrackerIssuePreview, TrackerStateCategory};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, IconButtonKind, IconName, TooltipExt, action_click, avatar, badge,
-    hover_reveal, icon, icon_badge, icon_button, muted_text, press, pressable,
+    ActionHandler, BadgeTone, IconButtonKind, IconName, ScrollRegion, TooltipExt, action_click,
+    avatar, badge, chip_overflow, hover_reveal, icon, icon_badge, icon_button, muted_text, press,
+    pressable, ref_chip,
 };
 use crate::copy;
 use crate::element_ids::{
     ISSUE_ASSIGNEE_SLUG, ISSUE_MENU_SLUG, ISSUE_STATUS_MENU_ID, ISSUE_STATUS_OPTION_ID,
-    ISSUE_STATUS_SLUG, ISSUE_UPDATED_SLUG, issue_action_id, issue_row_id,
+    ISSUE_STATUS_SLUG, ISSUE_TAGS_MENU_ID, ISSUE_TAGS_SLUG, ISSUE_UPDATED_SLUG, issue_action_id,
+    issue_row_id,
 };
 use crate::model::times::{absolute_label, relative_short};
 use crate::model::triage::{field, story_points};
-use crate::model::{IssueOrigin, IssuesAction, assignee_label, initials, source_name};
+use crate::model::{IssueOrigin, IssuesAction, RefRowKind, assignee_label, initials, source_name};
 use crate::molecules::{DropdownAlign, dropdown_host, menu_row, open_on_arrows};
 use crate::theme::{self, ThemeStyle};
 
@@ -30,6 +32,7 @@ pub struct IssueRowStyle {
     pub show_source: bool,
     pub revealed: bool,
     pub reviewed: Option<bool>,
+    pub tags_open: bool,
 }
 
 pub type IssueMenu = Rc<dyn Fn(usize, Point<Pixels>, &mut App)>;
@@ -38,8 +41,83 @@ fn cell(width: f32) -> Div {
     div().w(px(width)).flex_none().min_w_0().truncate()
 }
 
-fn title_cell() -> Div {
-    div().flex_1().min_w_0().truncate()
+fn title_cell(title: &str, tags: Option<Div>) -> Div {
+    let text = div().flex_1().truncate().child(SharedString::from(title.to_owned()));
+    match tags {
+        None => text.min_w_0(),
+        Some(tags) => columns()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .child(text.min_w(px(theme::sized(theme::ISSUE_TITLE_MIN_WIDTH_PX))))
+            .child(tags.min_w_0().overflow_hidden()),
+    }
+}
+
+fn tag_chip(name: &str) -> Div {
+    ref_chip(SharedString::from(name.to_owned()), None, RefRowKind::Tag)
+}
+
+fn tag_card(issue: &TrackerIssuePreview) -> AnyElement {
+    v_flex()
+        .items_start()
+        .gap_1()
+        .p_2()
+        .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
+        .scroll_y_fit(ISSUE_TAGS_MENU_ID)
+        .children(issue.labels.iter().map(|name| tag_chip(name)))
+        .children(issue.more_labels.then(|| muted_text(copy::ISSUE_MORE_NOT_SHOWN)))
+        .into_any_element()
+}
+
+fn tags_overflow(
+    index: usize,
+    issue: &TrackerIssuePreview,
+    open: bool,
+    on_action: &ActionHandler<IssuesAction>,
+) -> Div {
+    let toggle = Rc::clone(on_action);
+    let dismiss = Rc::clone(on_action);
+    let trigger = pressable(
+        chip_overflow(copy::ISSUE_TAGS_OVERFLOW),
+        issue_action_id(index, ISSUE_TAGS_SLUG),
+        press(move |_, _, cx| {
+            cx.stop_propagation();
+            toggle(IssuesAction::ToggleTags(index), cx);
+        }),
+    )
+    .hint(copy::ISSUE_ALL_TAGS);
+    let opener = action_click(on_action, IssuesAction::ToggleTags(index));
+    dropdown_host(
+        (ISSUE_TAGS_MENU_ID, index),
+        open_on_arrows(trigger, open, opener),
+        open.then(|| tag_card(issue)),
+        theme::TAB_MENU_WIDTH_PX,
+        DropdownAlign::Start,
+        move |_, _, cx| dismiss(IssuesAction::CloseTags, cx),
+    )
+}
+
+fn tag_pills(
+    index: usize,
+    issue: &TrackerIssuePreview,
+    open: bool,
+    on_action: &ActionHandler<IssuesAction>,
+) -> Option<Div> {
+    let shown = issue
+        .labels
+        .iter()
+        .take(theme::ISSUE_TAG_LIMIT)
+        .map(|name| tag_chip(name).max_w(px(theme::sized(theme::ISSUE_TAG_MAX_WIDTH_PX))));
+    let overflow = issue.more_labels || issue.labels.len() > theme::ISSUE_TAG_LIMIT;
+    (!issue.labels.is_empty()).then(|| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_4_PX))
+            .children(shown)
+            .children(overflow.then(|| tags_overflow(index, issue, open, on_action)))
+    })
 }
 
 fn columns() -> Div {
@@ -209,6 +287,7 @@ pub fn issue_cells(
     reviewed: Option<bool>,
     pending: bool,
     state: Div,
+    tags: Option<Div>,
 ) -> Div {
     leading_columns()
         .child(cell(theme::ICON_MD_PX).children(reviewed.map(|done| {
@@ -225,7 +304,7 @@ pub fn issue_cells(
                 .font_family(theme::MONO_FONT_FAMILY)
                 .child(SharedString::from(issue.issue_id.clone())),
         )
-        .child(title_cell().child(SharedString::from(issue.summary.clone())))
+        .child(title_cell(&issue.summary, tags))
         .child(cell(theme::ISSUE_STATE_WIDTH_PX).child(state))
         .child(
             cell(theme::sized(theme::CONTROL_H_PX))
@@ -258,8 +337,9 @@ pub fn issue_row(
     };
     let menu = Rc::clone(on_menu);
     let state = status_dropdown(index, issue, status_options, on_action);
+    let tags = tag_pills(index, issue, style.tags_open, on_action);
     let select = pressable(
-        issue_cells(index, issue, style.reviewed, false, state)
+        issue_cells(index, issue, style.reviewed, false, state, tags)
             .children(style.show_source.then(|| source_cell(source)))
             .child(updated_cell),
         issue_action_id(index, copy::DEPENDENCY_DETAILS),

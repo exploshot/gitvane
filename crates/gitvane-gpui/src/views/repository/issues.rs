@@ -184,6 +184,10 @@ impl RepositoryView {
                 }
             }
             IssuesAction::CloseStatusMenu => self.issues.set_status_menu(false),
+            IssuesAction::ToggleTags(index) => self.issues.toggle_tags(index),
+            IssuesAction::CloseTags => {
+                self.issues.close_tags();
+            }
             IssuesAction::PostComment => self.post_issue_comment(cx),
             IssuesAction::LinkPullRequest => self.start_jira(
                 copy::JOB_LINKING_JIRA_PR,
@@ -1250,6 +1254,7 @@ impl RepositoryView {
             notice: self.issues.stored_notice(now),
             hide_reviewed: self.issues.hide_reviewed(),
             status_menu: self.issues.status_menu_open(),
+            tags_card: self.issues.tags_card(),
             review: rows.iter().find(|row| row.cursor).map(|row| row.reviewed == Some(true)),
             scope: self.issues.filter(),
             input,
@@ -1370,6 +1375,11 @@ impl RepositoryView {
                 MouseButton::Left,
                 cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
             )
+            .on_scroll_wheel(cx.listener(|this, _, _, cx| {
+                if this.issues.close_tags() {
+                    cx.notify();
+                }
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.modifiers == Default::default() {
                     let action = match event.keystroke.key.as_str() {

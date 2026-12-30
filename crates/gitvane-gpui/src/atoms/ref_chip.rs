@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, div, px, rgb};
 
-use crate::atoms::{IconName, IconSize, icon_sized};
+use crate::atoms::{CountStyle, IconName, IconSize, count_pill, icon_sized};
 use crate::copy;
 use crate::model::RefRowKind;
 use crate::theme;
@@ -52,6 +52,14 @@ pub fn ref_chip(label: impl Into<SharedString>, color: Option<usize>, kind: RefR
         .text_color(rgb(text))
         .child(icon_sized(ref_glyph(kind), IconSize::Chip, text))
         .child(label_parts(&label))
+}
+
+pub fn chip_overflow(label: impl Into<SharedString>) -> Div {
+    count_pill(label, CountStyle::Pill)
+        .flex()
+        .items_center()
+        .h(px(theme::sized(theme::REF_CHIP_HEIGHT_PX)))
+        .rounded(px(theme::RADIUS_SM_PX))
 }
 
 fn label_parts(label: &str) -> Div {

@@ -226,7 +226,7 @@ pub use issues::{
     IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs,
     issue_comment_box, issue_sources, issues_panel,
 };
-pub use layer_build::layer_build;
+pub use layer_build::{layer_build, layer_dialog};
 pub use local_pull_requests::local_pull_requests_list;
 pub use local_review::{
     LocalReviewHandler, LocalReviewWorkspace, local_review_workspace, review_thread,

@@ -184,7 +184,9 @@ pub use empty_state::{
     padded_empty_state, searched_empty_state,
 };
 pub use engine_metrics_badge::engine_metrics_badge;
-pub use explained_title::{explained_heading, explained_input, explained_title};
+pub use explained_title::{
+    explained_heading, explained_input, explained_menu_row, explained_title,
+};
 pub use facet_dropdown::{FacetOptionItem, facet_option_row};
 pub use file_selector::{RowContext, file_selector, windowed_file_selector};
 pub use filter_chip::{filter_chip, toggle_chip};
@@ -249,8 +251,8 @@ pub use picker_dropdown::{PickerRow, picker_dropdown};
 pub use picker_input::{PickerChoice, PickerField, picker_input};
 pub(crate) use picture::{PICTURE_ACTIVE_WINDOW, PICTURE_BYTE_BUDGET, Picture, rendered_bytes};
 pub use popover::{
-    DismissHandler, DropdownAlign, dropdown_host, hovercard_host, keyed_hover, open_on_arrows,
-    popover_host,
+    DismissHandler, DropdownAlign, PanelWidth, dropdown_host, hovercard_host, keyed_hover,
+    open_on_arrows, popover_host,
 };
 pub use pr_query_box::{QueryBoxActions, QueryBoxProps, adornment_element, pr_query_box};
 pub use preview_runtime_hovercard::preview_runtime_hovercard;

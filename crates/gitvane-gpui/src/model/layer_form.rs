@@ -3,6 +3,8 @@ use crate::model::ManagedCommand;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LayerAction {
+    Open,
+    Cancel,
     SetSourceMenu(bool),
     PickSource(LayerSource),
     Edit(LayerField, String),
@@ -47,6 +49,7 @@ impl LayerSource {
 
 #[derive(Debug, Default)]
 pub struct LayerForm {
+    shown: bool,
     source: LayerSource,
     source_menu: bool,
     name: String,
@@ -64,6 +67,19 @@ impl LayerForm {
 
     pub fn source_label(&self) -> &'static str {
         self.source.label()
+    }
+
+    pub fn shown(&self) -> bool {
+        self.shown
+    }
+
+    pub fn open(&mut self) {
+        self.shown = true;
+    }
+
+    pub fn close(&mut self) {
+        self.shown = false;
+        self.source_menu = false;
     }
 
     pub fn source_menu(&self) -> bool {

@@ -1280,8 +1280,7 @@ pub fn cli_gate(
     let guest =
         status.is_some_and(|status| status.effective_backend == Some(IsolationClass::MicroVm));
     let label = match (installed, guest) {
-        (Some(true), true) => Some(copy::AGENT_CLI_GUEST_INSTALLED),
-        (Some(true), false) => Some(copy::AGENT_CLI_INSTALLED),
+        (Some(true), _) => None,
         (Some(false), true) => Some(copy::AGENT_CLI_GUEST_MISSING),
         (Some(false), false) => Some(copy::AGENT_CLI_MISSING),
         (None, _) => Some(copy::AGENT_CLI_UNKNOWN),

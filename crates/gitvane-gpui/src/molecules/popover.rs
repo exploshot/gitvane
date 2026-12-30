@@ -28,6 +28,18 @@ pub enum DropdownAlign {
     StartAbove,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PanelWidth {
+    Fixed(f32),
+    AtLeast(f32),
+}
+
+impl From<f32> for PanelWidth {
+    fn from(width_px: f32) -> Self {
+        Self::Fixed(width_px)
+    }
+}
+
 pub fn popover_host(
     trigger: impl IntoElement,
     panel: Option<AnyElement>,
@@ -39,7 +51,7 @@ pub fn popover_host(
             panel,
             Anchor::BottomLeft,
             -theme::MESSAGE_POPOVER_GAP_PX,
-            width_px,
+            width_px.into(),
             SurfaceVariant::Island,
         )
     });
@@ -110,11 +122,12 @@ pub fn dropdown_host(
     id: impl Into<ElementId>,
     trigger: impl IntoElement,
     panel: Option<AnyElement>,
-    width_px: f32,
+    width: impl Into<PanelWidth>,
     align: DropdownAlign,
     on_dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
     let open = panel.is_some();
+    let width = width.into();
     let key: ElementId = id.into();
     let focus = Rc::new(RefCell::new(None::<Entity<TriggerState>>));
     let (anchor, edge, gap_px) = match align {
@@ -139,7 +152,7 @@ pub fn dropdown_host(
             )
             .child(PanelStops { key: panel_key, slot: panel_stops, panel })
             .into_any_element();
-        floating(panel, anchor, gap_px, width_px, SurfaceVariant::Menu)
+        floating(panel, anchor, gap_px, width, SurfaceVariant::Menu)
     });
     let dismiss = Rc::new(on_dismiss);
     let dismiss_on_escape = Rc::clone(&dismiss);
@@ -323,15 +336,20 @@ fn floating(
     panel: AnyElement,
     anchor: Anchor,
     offset_y_px: f32,
-    width_px: f32,
+    width: PanelWidth,
     variant: SurfaceVariant,
 ) -> Deferred {
+    let surface = opaque_surface(variant).occlude();
+    let surface = match width {
+        PanelWidth::Fixed(width_px) => surface.w(px(width_px)),
+        PanelWidth::AtLeast(width_px) => surface.min_w(px(width_px)),
+    };
     deferred(
         anchored()
             .anchor(anchor)
             .offset(point(px(0.), px(offset_y_px)))
             .snap_to_window()
-            .child(opaque_surface(variant).occlude().w(px(width_px)).child(panel)),
+            .child(surface.child(panel)),
     )
     .with_priority(1)
 }

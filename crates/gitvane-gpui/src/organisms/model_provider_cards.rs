@@ -15,8 +15,8 @@ use crate::element_ids::{
 use crate::model::{CardMark, ManagedAction, ManagedCommand, ManagedRow, ModelBusy};
 use crate::molecules::content_layout as layout;
 use crate::molecules::{
-    DropdownAlign, detail_text, dropdown_host, explained_title, open_on_arrows, outlined_card,
-    reason_menu_row,
+    DropdownAlign, PanelWidth, detail_text, dropdown_host, explained_menu_row, explained_title,
+    open_on_arrows, outlined_card, reason_menu_row,
 };
 use crate::theme;
 
@@ -134,7 +134,8 @@ fn dropdown(
     let button = button.when(enabled, |button| open_on_arrows(button, open, opener));
     let panel = items.filter(|_| open).map(|items| v_flex().children(items).into_any_element());
     let dismiss = action_click(cards.on_command, ManagedCommand::SetModelMenu(None));
-    dropdown_host(id, button, panel, width_px, DropdownAlign::End, move |_, window, cx| {
+    let width = PanelWidth::AtLeast(width_px);
+    dropdown_host(id, button, panel, width, DropdownAlign::End, move |_, window, cx| {
         dismiss(&Default::default(), window, cx)
     })
     .into_any_element()
@@ -161,7 +162,7 @@ fn menu_entry(
             run(event, window, cx)
         },
     );
-    explained_title(entry, &id, action.label.clone(), about).into_any_element()
+    explained_menu_row(entry, &id, action.label.clone(), about).into_any_element()
 }
 
 fn account_menu(
@@ -239,12 +240,9 @@ fn account_card(cards: &ProviderCards, account: &ManagedRow, glyph: IconName) ->
             IconName::Archive,
             &copy::ABOUT_ROW_MODEL_VIRTUAL_MACHINE,
         );
-        layout::wrap(layout::WIDE).child(half(cards, &here, here_about, computer)).child(half(
-            cards,
-            &there,
-            there_about,
-            machine,
-        ))
+        layout::wrap(px(theme::SPACE_32_PX))
+            .child(half(cards, &here, here_about, computer))
+            .child(half(cards, &there, there_about, machine))
     } else {
         layout::inline(layout::NORMAL)
             .min_h(px(theme::sized(theme::BUTTON_H_PX)))
@@ -271,7 +269,11 @@ pub fn model_provider_head(cards: &ProviderCards) -> Div {
         .flat_map(|row| {
             let note = Some(detail_text(row)).filter(|note| !note.is_empty());
             row.actions.iter().map(move |action| {
-                menu_entry(cards, row, action, note.clone().map(SharedString::from), row.about)
+                let note = match action.command {
+                    ManagedCommand::OpenLink(_) => None,
+                    _ => note.clone().map(SharedString::from),
+                };
+                menu_entry(cards, row, action, note, row.about)
             })
         })
         .collect();

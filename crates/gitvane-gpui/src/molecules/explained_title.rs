@@ -1,6 +1,6 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, MouseButton, SharedString, div};
+use gpui::{Div, MouseButton, SharedString, Stateful, div};
 
 use crate::atoms::{info_hint, section_title};
 use crate::copy::About;
@@ -22,10 +22,28 @@ pub fn noted_title(
     about: &'static About,
     note: Option<SharedString>,
 ) -> Div {
-    let hint = div()
+    layout::inline(layout::NORMAL).child(name).child(title_hint(key, title, about, note))
+}
+
+fn title_hint(
+    key: &str,
+    title: impl Into<SharedString>,
+    about: &'static About,
+    note: Option<SharedString>,
+) -> Div {
+    div()
+        .flex_none()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(info_hint(info_hint_id(key), title, about).noted(note));
-    layout::inline(layout::NORMAL).child(name).child(hint)
+        .child(info_hint(info_hint_id(key), title, about).noted(note))
+}
+
+pub fn explained_menu_row(
+    entry: Stateful<Div>,
+    key: &str,
+    title: impl Into<SharedString>,
+    about: &'static About,
+) -> Stateful<Div> {
+    entry.child(title_hint(key, title, about, None))
 }
 
 pub fn explained_heading(key: &str, label: impl Into<SharedString>, about: &'static About) -> Div {

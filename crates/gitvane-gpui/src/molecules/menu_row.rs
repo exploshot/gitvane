@@ -16,12 +16,11 @@ fn menu_body(label: impl IntoElement, shortcut: Option<SharedString>, destructiv
     let color = if destructive { theme::palette().danger } else { theme::palette().text };
     layout::inline(layout::LOOSE)
         .flex_shrink_0()
-        .justify_between()
         .px_3()
         .py_1()
         .type_primary()
         .text_color(rgb(color))
-        .child(div().min_w_0().truncate().child(label))
+        .child(div().flex_grow(1.0).min_w_0().truncate().child(label))
         .children(shortcut.map(|chord| {
             div()
                 .flex_shrink_0()

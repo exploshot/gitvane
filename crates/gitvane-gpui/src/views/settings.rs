@@ -206,6 +206,7 @@ pub struct SettingsView {
     backend: Option<ManagedBackend>,
     updates: Option<Entity<AppUpdates>>,
     managed: Option<(ManagedPage, ManagedState)>,
+    known_rows: Vec<(ManagedPage, Vec<ManagedRow>)>,
     access: RepositorySettingsModel,
     repository: Option<PathBuf>,
     open_repositories: Vec<PathBuf>,
@@ -226,6 +227,7 @@ pub struct SettingsView {
     companion_focus: DialogFocus,
     companion: companion::CompanionState,
     model_focus: DialogFocus,
+    layer_focus: DialogFocus,
     sign_in: Entity<SignInWindow>,
     engine: engine::EngineState,
     layers: LayerForm,
@@ -282,6 +284,7 @@ impl SettingsView {
             backend: None,
             updates: None,
             managed: None,
+            known_rows: Vec::new(),
             access: Default::default(),
             repository: None,
             open_repositories: Vec::new(),
@@ -302,6 +305,7 @@ impl SettingsView {
             companion_focus: DialogFocus::new(cx),
             companion: companion::CompanionState::default(),
             model_focus: DialogFocus::new(cx),
+            layer_focus: DialogFocus::new(cx),
             sign_in,
             engine: engine::EngineState::default(),
             layers: LayerForm::default(),
@@ -422,6 +426,7 @@ impl SettingsView {
 
     fn clear_dialogs(&mut self) {
         self.companion.close();
+        self.layers.close();
         self.clear_question();
     }
 
@@ -606,7 +611,7 @@ impl SettingsView {
         self.outcome.clear();
         self.accounts.form.drop_secrets();
         self.clear_dialogs();
-        self.managed = Some((page, ManagedState::Loading));
+        self.managed = Some((page, self.entry_state(page)));
         self.clear_editing(cx);
         if page == ManagedPage::ModelProviders {
             gitvane_core::model_providers::forget_sign_ins();
@@ -614,6 +619,24 @@ impl SettingsView {
         self.load_managed(page, cx);
         self.restart_model_refresh(cx);
         cx.notify();
+    }
+
+    fn known(&self, page: ManagedPage) -> Option<&Vec<ManagedRow>> {
+        self.known_rows.iter().find(|(known, _)| *known == page).map(|(_, rows)| rows)
+    }
+
+    fn keep_known(&mut self, page: ManagedPage, rows: &[ManagedRow]) {
+        if matches!(page, ManagedPage::GuestImage | ManagedPage::UserLayers) {
+            self.known_rows.retain(|(known, _)| *known != page);
+            self.known_rows.push((page, rows.to_vec()));
+        }
+    }
+
+    fn entry_state(&self, page: ManagedPage) -> ManagedState {
+        match self.known(page) {
+            Some(rows) => ManagedState::Loaded(rows.clone()),
+            None => ManagedState::Loading,
+        }
     }
 
     pub fn reload_accounts(&mut self, cx: &mut Context<Self>) {
@@ -678,7 +701,7 @@ impl SettingsView {
                     }
                 }
                 Err(error) => {
-                    if view.managed_page() == Some(page) {
+                    if view.managed_page() == Some(page) && view.known(page).is_none() {
                         view.managed = Some((page, ManagedState::Failed));
                     }
                     cx.notify();
@@ -717,6 +740,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         report_row_failures(&self.messages, &rows, cx);
+        self.keep_known(page, &rows);
         if self.managed_page() == Some(page) {
             self.managed = Some((page, ManagedState::Loaded(rows)));
             self.close_removed_phone(cx);
@@ -1704,7 +1728,7 @@ impl SettingsView {
         self.change_model(|model| model.set_scope(scope), cx);
         match self.managed_page() {
             Some(page) if page.in_scope(scope) => {
-                self.managed = Some((page, ManagedState::Loading));
+                self.managed = Some((page, self.entry_state(page)));
                 self.load_managed(page, cx);
             }
             _ => self.managed = None,
@@ -1884,7 +1908,7 @@ impl SettingsView {
                 Vec::new()
             }
             ManagedState::Loading => {
-                vec![skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element()]
+                vec![div().py_3().child(skeleton_rows(theme::PR_SKELETON_ROWS)).into_any_element()]
             }
             ManagedState::Failed => vec![Self::retry_button(page, cx).into_any_element()],
             ManagedState::Loaded(rows) if rows.is_empty() => {
@@ -1933,14 +1957,14 @@ impl SettingsView {
             .child(body)
             .children(updates)
             .children((page == ManagedPage::GuestImage).then(|| {
-                secondary_button(
+                div().flex().pt_3().child(secondary_button(
                     GUEST_IMAGE_LICENCES_ID,
                     copy::GUEST_IMAGE_LICENCES,
                     cx.listener(|view, _: &ClickEvent, _, cx| {
                         let url = GUEST_IMAGE_LICENCES_URL.to_owned();
                         view.run_managed(ManagedCommand::OpenLink(url), cx)
                     }),
-                )
+                ))
             }))
     }
 
@@ -2175,6 +2199,7 @@ impl Render for SettingsView {
         let gitvane_modal = self.gitvane_modal(window, cx);
         let question_modal = self.question_modal(window, cx);
         let model_modal = self.model_modal(window, cx);
+        let layer_modal = self.layer_modal(window, cx);
         let companion_dialog = self.companion_dialog(window, cx);
         let close = div().debug_selector(|| SETTINGS_CLOSE_ID.to_owned()).child(back_action(
             SETTINGS_CLOSE_ID,
@@ -2201,6 +2226,7 @@ impl Render for SettingsView {
             .children(companion_dialog)
             .children(question_modal)
             .children(model_modal)
+            .children(layer_modal)
             .track_focus(&self.focus)
             .when(self.recording.is_some() || self.editing.is_some(), |view| {
                 view.key_context(TAB_OWNER_CONTEXT)

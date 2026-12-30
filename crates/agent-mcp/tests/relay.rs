@@ -894,6 +894,29 @@ async fn denied_call_is_audited_before_arguments_are_decoded() {
 }
 
 #[tokio::test]
+async fn wrong_arguments_are_refused_with_the_names_the_tool_takes() {
+    let channel = FakeChannel::new(
+        run(),
+        vm(),
+        wire(&[
+            hello(run(), FENCE, VM_ID, NONCE),
+            init(MCP_PROTOCOL_VERSION),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"commit_diff","arguments":{"oid":"guessed-value"}}}),
+        ]),
+    );
+    let observed = channel.clone();
+    let authority = FakeAuthority::new(ToolDecision::Allowed);
+    server(authority, FakeExecutor::default(), FakeAudit::default())
+        .serve_bounded_channel(channel, grant(vec![GitVaneTool::CommitDiff]))
+        .await
+        .unwrap();
+    assert_eq!(
+        observed.replies().await[1]["result"]["content"][0]["text"],
+        "invalid arguments: commit_diff requires path (string), may take none"
+    );
+}
+
+#[tokio::test]
 async fn duplicate_tool_name_is_audited_before_rmcp_decodes() {
     const DUPLICATE_NAME_CALL: &[u8] = br#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"repository_status","name":"repository_status","arguments":{}}}"#;
     let authority = FakeAuthority::new(ToolDecision::Allowed);

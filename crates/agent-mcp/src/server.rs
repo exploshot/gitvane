@@ -47,6 +47,7 @@ pub use shared_types::agent_bus::MCP_SERVER_NAME;
 pub const MCP_SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 const UNKNOWN_TOOL: &str = "unknown_tool";
 const INVALID_ARGUMENTS: &str = "invalid arguments";
+const NO_ARGUMENTS: &str = "none";
 const CALL_DENIED: &str = "tool call denied";
 const CALL_ANSWERER_UNAVAILABLE: &str =
     "tool call denied: the phone can no longer answer and no other answerer is available";
@@ -309,6 +310,37 @@ fn bus_schema(tool: BusMcpTool) -> serde_json::Map<String, Value> {
     schema.insert("required".to_owned(), json!(tool.required_arguments()));
     schema.insert("additionalProperties".to_owned(), json!(false));
     schema
+}
+
+fn listed_arguments<'a>(
+    schema: &serde_json::Map<String, Value>,
+    names: impl Iterator<Item = &'a str>,
+) -> String {
+    let listed = names
+        .map(|name| match schema["properties"][name]["type"].as_str() {
+            Some(kind) => format!("{name} ({kind})"),
+            None => name.to_owned(),
+        })
+        .collect::<Vec<_>>();
+    if listed.is_empty() { NO_ARGUMENTS.to_owned() } else { listed.join(", ") }
+}
+
+fn invalid_arguments(tool: &str, schema: &serde_json::Map<String, Value>) -> String {
+    let required = schema["required"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>();
+    let optional = schema["properties"]
+        .as_object()
+        .into_iter()
+        .flat_map(serde_json::Map::keys)
+        .map(String::as_str)
+        .filter(|name| !required.contains(name));
+    let optional = listed_arguments(schema, optional);
+    let required = listed_arguments(schema, required.iter().copied());
+    format!("{INVALID_ARGUMENTS}: {tool} requires {required}, may take {optional}")
 }
 
 #[derive(Clone, Copy)]
@@ -990,6 +1022,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
             Some(name) => name,
             None => UNKNOWN_TOOL,
         };
+        let mut refused = INVALID_ARGUMENTS.to_owned();
         let authorized = match GitVaneTool::from_wire_name(name) {
             Some(tool)
                 if !ambiguous
@@ -999,6 +1032,7 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
                 self.authority.authorize(&self.grant, self.fence, tool, now_ms()?).await.map(
                     |decision| match decision {
                         ToolDecision::Allowed => {
+                            refused = invalid_arguments(name, &schema(tool));
                             ToolDecision::Denied { source: ToolDecisionSource::Validation }
                         }
                         denied => denied,
@@ -1009,20 +1043,17 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
                 && raw.len() <= MAX_TOOL_PAYLOAD_BYTES
                 && named_bus_tool(name).is_some() =>
             {
-                self.executor
-                    .authorize_bus(
-                        &self.grant,
-                        named_bus_tool(name)
-                            .ok_or_else(|| rejected(AgentToolingRejection::ProtocolRejected))?,
-                    )
-                    .await
-                    .map(|allowed| ToolDecision::Denied {
-                        source: if allowed {
-                            ToolDecisionSource::Validation
-                        } else {
-                            ToolDecisionSource::Broker
-                        },
-                    })
+                let bus_tool = named_bus_tool(name)
+                    .ok_or_else(|| rejected(AgentToolingRejection::ProtocolRejected))?;
+                self.executor.authorize_bus(&self.grant, bus_tool).await.map(|allowed| {
+                    let source = if allowed {
+                        refused = invalid_arguments(name, &bus_schema(bus_tool));
+                        ToolDecisionSource::Validation
+                    } else {
+                        ToolDecisionSource::Broker
+                    };
+                    ToolDecision::Denied { source }
+                })
             }
             _ => Ok(ToolDecision::Denied { source: ToolDecisionSource::Validation }),
         };
@@ -1041,13 +1072,15 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
                 return Err(error);
             }
         };
-        let result = CallToolResult::error(vec![ContentBlock::text(
-            if matches!(decision, ToolDecision::Denied { source: ToolDecisionSource::Validation }) {
-                INVALID_ARGUMENTS
-            } else {
-                CALL_DENIED
-            },
-        )]);
+        let text = if matches!(
+            decision,
+            ToolDecision::Denied { source: ToolDecisionSource::Validation }
+        ) {
+            refused
+        } else {
+            CALL_DENIED.to_owned()
+        };
+        let result = CallToolResult::error(vec![ContentBlock::text(text)]);
         let result_bytes = serde_json::to_vec(&result)
             .map_err(|_| rejected(AgentToolingRejection::RejectedResult))?;
         let elapsed_ms = elapsed_milliseconds(start.elapsed().as_millis())?;
@@ -1313,7 +1346,11 @@ impl<A: ToolAuthority, E: ToolExecutor, U: ToolAudit> RunHandler<A, E, U> {
                         Some(Err(_)) | None => {
                             decision =
                                 ToolDecision::Denied { source: ToolDecisionSource::Validation };
-                            CallToolResult::error(vec![ContentBlock::text(INVALID_ARGUMENTS)])
+                            let text = match tool {
+                                Some(tool) => invalid_arguments(tool.wire_name(), &schema(tool)),
+                                None => INVALID_ARGUMENTS.to_owned(),
+                            };
+                            CallToolResult::error(vec![ContentBlock::text(text)])
                         }
                     }
                 }

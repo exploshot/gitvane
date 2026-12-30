@@ -17,7 +17,6 @@ use crate::model::{
     PurgeAction, PurgeRefusal, PurgeTarget, literal_path, purge_job_id, repository_name,
 };
 use crate::organisms::{PurgeHandler, history_purge_panel};
-use crate::runtime::RuntimeFuture;
 
 const PURGE_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
@@ -222,53 +221,46 @@ impl RepositoryView {
     }
 
     fn undo_purge(&mut self, target: PurgeTarget, cx: &mut Context<Self>) {
-        match self.history_purge.start_undo(target) {
-            Ok(purge_id) => {
-                let working = self.runtime.mutation_operation(
-                    self.path.clone(),
-                    MutationOperation::UndoHistoryPurge { purge_id },
-                    MutationResult::into_undo_history_purge,
-                );
-                self.spawn_purge_housekeeping(
-                    copy::JOB_UNDOING_PURGE,
-                    copy::HISTORY_PURGE_UNDO_FAILED,
-                    |_| copy::HISTORY_PURGE_UNDONE.to_owned(),
-                    working,
-                    cx,
-                );
-            }
-            Err(refusal) => self.refuse_purge(refusal, cx),
-        }
+        let started = self
+            .history_purge
+            .start_undo(target)
+            .map(|purge_id| MutationOperation::UndoHistoryPurge { purge_id });
+        self.spawn_purge_housekeeping(
+            started,
+            MutationResult::into_undo_history_purge,
+            (copy::JOB_UNDOING_PURGE, copy::HISTORY_PURGE_UNDO_FAILED),
+            |_| copy::HISTORY_PURGE_UNDONE.to_owned(),
+            cx,
+        );
     }
 
     fn finalize_purge(&mut self, target: PurgeTarget, cx: &mut Context<Self>) {
-        match self.history_purge.start_finalize(target) {
-            Ok(purge_id) => {
-                let working = self.runtime.mutation_operation(
-                    self.path.clone(),
-                    MutationOperation::FinalizeHistoryPurge { purge_id },
-                    MutationResult::into_finalize_history_purge,
-                );
-                self.spawn_purge_housekeeping(
-                    copy::JOB_FINALIZING_PURGE,
-                    copy::HISTORY_PURGE_FINALIZE_FAILED,
-                    copy::history_purge_finalized,
-                    working,
-                    cx,
-                );
-            }
-            Err(refusal) => self.refuse_purge(refusal, cx),
-        }
+        let started = self
+            .history_purge
+            .start_finalize(target)
+            .map(|purge_id| MutationOperation::FinalizeHistoryPurge { purge_id });
+        self.spawn_purge_housekeeping(
+            started,
+            MutationResult::into_finalize_history_purge,
+            (copy::JOB_FINALIZING_PURGE, copy::HISTORY_PURGE_FINALIZE_FAILED),
+            copy::history_purge_finalized,
+            cx,
+        );
     }
 
     fn spawn_purge_housekeeping<T: Send + 'static>(
         &mut self,
-        job: &'static str,
-        failure: &'static str,
+        started: Result<MutationOperation, PurgeRefusal>,
+        read: fn(MutationResult) -> shared_errors::Result<T>,
+        (job, failure): (&'static str, &'static str),
         done: fn(&T) -> String,
-        working: RuntimeFuture<T>,
         cx: &mut Context<Self>,
     ) {
+        let operation = match started {
+            Ok(operation) => operation,
+            Err(refusal) => return self.refuse_purge(refusal, cx),
+        };
+        let working = self.runtime.mutation_operation(self.path.clone(), operation, read);
         self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(result) => {

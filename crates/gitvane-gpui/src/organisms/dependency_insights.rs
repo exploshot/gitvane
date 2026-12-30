@@ -3,22 +3,23 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, IconButtonKind, IconName, ScrollRegion, action_click, action_press, compact_tab,
-    icon_button, meta_text, muted_text, pressable, secondary_button, skeleton_block, virtual_list,
+    ActionHandler, IconButtonKind, IconName, ScrollRegion, action_click, action_press, icon_button,
+    meta_text, muted_text, secondary_button, skeleton_block, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_EMPTY_CLEAR_ID, DEPENDENCIES_EMPTY_SELECTOR, DEPENDENCIES_LIST_ID,
     DEPENDENCIES_PANEL_SELECTOR, DEPENDENCIES_SIDEBAR_SELECTOR, DEPENDENCIES_SIDEBAR_TOGGLE_ID,
-    DEPENDENCY_DETAIL_SELECTOR, DEPENDENCY_SURFACE_ROW, dependency_row_selector,
+    DEPENDENCY_DETAIL_SELECTOR, DEPENDENCY_SURFACE_ROW, dependencies_part_id,
+    dependency_row_selector,
 };
 use crate::model::{
     DependencyAction, DependencyInventoryBody, DependencyInventoryView, DependencyLineView,
     DependencyRowView,
 };
 use crate::molecules::{
-    dependency_delta_row, dependency_group_row, dependency_status_icon, dependency_table_header,
-    empty_state, inventory_row,
+    choice_segments, dependency_delta_row, dependency_group_row, dependency_status_icon,
+    dependency_table_header, empty_state, inventory_row,
 };
 use crate::organisms::dependency_chips;
 use crate::theme;
@@ -208,17 +209,15 @@ pub fn dependency_inventory_panel(
     let DependencyInventoryPanel { view, table, search, sidebar, detail, .. } = props;
     let table = table.flex().flex_col().flex_1().min_h_0().child(rows);
     let toolbar = toolbar(search, sidebar.is_some(), on_action).child(
-        layout::inline(layout::COMPACT).flex_none().children(
-            [(false, copy::DEPENDENCY_VIEW_TABLE), (true, copy::DEPENDENCY_VIEW_TREE)].map(
-                |(tree, label)| {
-                    pressable(
-                        compact_tab(div().child(label), view.tree_mode == tree),
-                        crate::element_ids::dependencies_part_id(LIST_MODE, tree as usize),
-                        action_press(on_action, DependencyAction::SetTreeMode(tree)),
-                    )
-                },
-            ),
-        ),
+        choice_segments(
+            [false, true],
+            view.tree_mode,
+            |index| dependencies_part_id(LIST_MODE, index),
+            |tree| if tree { copy::DEPENDENCY_VIEW_TREE } else { copy::DEPENDENCY_VIEW_TABLE },
+            DependencyAction::SetTreeMode,
+            on_action,
+        )
+        .flex_none(),
     );
     let detail = match detail {
         Some(detail) => detail.w_full().into_any_element(),

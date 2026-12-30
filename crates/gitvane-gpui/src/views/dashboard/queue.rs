@@ -1,11 +1,13 @@
 use crate::molecules::content_layout as layout;
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{ClickEvent, Context, Div, KeyDownEvent, SharedString, Stateful, Window, div, px, rgb};
 
 use super::{DashboardEvent, DashboardView};
 use crate::atoms::{
-    ButtonKind, SurfaceVariant, TooltipExt, badge, button, count_badge, icon, meta_text,
-    muted_text, press, press_if, scroll_column, secondary_button, surface, tab_pill, tab_reachable,
+    ActionHandler, ButtonKind, SurfaceVariant, TooltipExt, badge, button, icon, meta_text,
+    muted_text, press, press_if, scroll_column, secondary_button, surface, tab_reachable,
     text_action,
 };
 use crate::copy;
@@ -18,7 +20,7 @@ use crate::model::{
     MultiplanChoice, PullRequestKey, PullRequestSummaryState, QueueGroup, QueueItem, SourceState,
     agent_items, cursor_target, plan_items, review_item,
 };
-use crate::molecules::{empty_state, offline_actions, panel_header};
+use crate::molecules::{empty_state, filter_tabs, offline_actions, panel_header};
 use crate::theme::{self, ThemeStyle};
 use crate::views::PullRequestPanel;
 use gpui_base::v_flex;
@@ -112,24 +114,27 @@ impl DashboardView {
     }
 
     fn render_queue_filters(&self, items: &[QueueItem], cx: &Context<Self>) -> Div {
-        let chips = QueueGroup::ORDERED.into_iter().enumerate().map(|(index, group)| {
-            let count = items.iter().filter(|item| group.admits(item.kind)).count();
-            let chip: Stateful<Div> = div()
-                .id(SharedString::from(queue_filter_selector(index)))
-                .debug_selector(move || queue_filter_selector(index))
-                .gap_2()
-                .cursor_pointer()
-                .type_primary()
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.queue_group = group;
-                    this.queue_selected = 0;
-                    cx.notify();
-                }))
-                .child(group.label())
-                .child(count_badge(SharedString::from(count.to_string())));
-            tab_pill(chip, self.queue_group == group)
+        let counts = QueueGroup::ORDERED.map(|group| {
+            Some(items.iter().filter(|item| group.admits(item.kind)).count().to_string())
         });
-        layout::wrap(layout::NORMAL).px(px(theme::SPACE_16_PX)).pb_3().children(chips)
+        let view = cx.entity();
+        let pick: ActionHandler<QueueGroup> = Rc::new(move |group, cx| {
+            view.update(cx, |this, cx| {
+                this.queue_group = group;
+                this.queue_selected = 0;
+                cx.notify();
+            })
+        });
+        let current = self.queue_group;
+        layout::wrap(layout::NORMAL).px(px(theme::SPACE_16_PX)).pb_3().children(filter_tabs(
+            QueueGroup::ORDERED,
+            move |group| group == current,
+            |index| SharedString::from(queue_filter_selector(index)),
+            QueueGroup::label,
+            &pick,
+            |group| group,
+            &counts,
+        ))
     }
 
     fn render_queue_row(

@@ -28,6 +28,7 @@ pub const CI_UNLINKED: &str = "No CI runs to show";
 pub const CI_UNLINKED_DETAIL: &str = "Link this repository to a provider account, then refresh.";
 pub const CI_LOADING: &str = "Loading CI runs";
 pub const CI_RUNS_NO_MATCH: &str = "No runs match";
+pub const CI_RUN_LOADING: &str = "Loading the jobs of this run";
 pub const CI_PICK_RUN: &str = "Pick a run to see its jobs";
 pub const CI_RUN_GONE: &str = "This run no longer exists";
 pub const CI_NO_JOBS: &str = "The provider lists no jobs for this run";
@@ -73,7 +74,3 @@ pub const CI_REASON_NOTHING_FAILED: &str = "No job of this run failed";
 pub const CI_REASON_SENDING: &str = "A request is being sent";
 pub const CI_REASON_NO_LOG: &str = "A trigger job has no log";
 pub const CI_JOBS: &str = "Jobs";
-
-pub fn ci_action_blocked(action: &str, reason: &str) -> String {
-    format!("{action}: {reason}")
-}

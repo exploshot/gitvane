@@ -191,6 +191,10 @@ fn compact_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> V
     items
 }
 
+pub fn meta_line() -> Div {
+    layout::inline(layout::NORMAL).overflow_hidden()
+}
+
 pub fn pull_request_row(
     row: &PullRequestRowView,
     mut options: PullRequestRowOptions,
@@ -261,7 +265,7 @@ pub fn pull_request_row(
         .cursor_pointer()
         .on_click(on_click);
     let body = named(body, Role::Button, row.title.clone());
-    let meta_line = layout::inline(layout::NORMAL).overflow_hidden();
+    let meta_line = meta_line();
     if compact {
         body.child(
             headline.child(

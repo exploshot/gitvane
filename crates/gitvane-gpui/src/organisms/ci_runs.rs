@@ -7,18 +7,21 @@ use shared_types::ci_runs::{CiAction, CiBlocked, CiJob, CiRun, CiRunState, span_
 use workspace_runtime::ci_workflow::job_columns;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, ScrollRegion, action_click, badge, button, meta_text,
-    muted_text, press, press_if, pressable, scrolled_rows, secondary_button, section_title,
-    text_input, virtual_list,
+    ActionHandler, BadgeTone, ButtonKind, ScrollRegion, TooltipExt, action_click, badge, button,
+    meta_text, muted_text, press, press_if, pressable, scrolled_rows, secondary_button,
+    section_title, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::*;
 use crate::model::times::epoch_seconds;
 use crate::model::{
     CanvasBounds, CiRunsModel, CiSelection, CiViewAction, PanZoom, ReviewCheckState, short_oid,
+    updated_ago,
 };
 use crate::molecules::content_layout as layout;
-use crate::molecules::{FlowNodeCard, TitleLinks, empty_state, flow_node_card, linked_title};
+use crate::molecules::{
+    FlowNodeCard, TitleLinks, empty_state, flow_node_card, linked_title, meta_line,
+};
 use crate::organisms::review_side_pane::{check_badge, check_group};
 use crate::organisms::{
     CanvasHandler, CanvasLight, LayerFocus, canvas_layers, framed_canvas, visible_cards,
@@ -129,33 +132,37 @@ fn toolbar(model: &CiRunsModel, on_action: &ActionHandler<CiViewAction>) -> Div 
                     copy::CI_CLEAR,
                     action_click(on_action, CiViewAction::ClearFilter),
                 ))
-                .child(button(
-                    ButtonKind::Primary,
-                    CI_START_ID,
-                    copy::CI_START,
-                    press_if(startable, action_click(on_action, CiViewAction::OpenStart)),
-                )),
+                .child(
+                    button(
+                        ButtonKind::Primary,
+                        CI_START_ID,
+                        copy::CI_START,
+                        press_if(startable, action_click(on_action, CiViewAction::OpenStart)),
+                    )
+                    .when_some(blocked, |start, blocked| start.hint(ci_blocked_reason(blocked))),
+                ),
         )
         .child(
             layout::wrap(layout::COMPACT)
                 .children(states)
                 .children(model.stored_notice(epoch_seconds(SystemTime::now())).map(muted_text)),
         )
-        .children(blocked.map(|blocked| muted_text(ci_blocked_reason(blocked))))
 }
 
-fn run_row(run: &CiRun, picked: bool, on_action: &ActionHandler<CiViewAction>) -> AnyElement {
+fn run_row(
+    run: &CiRun,
+    now_seconds: i64,
+    picked: bool,
+    on_action: &ActionHandler<CiViewAction>,
+) -> AnyElement {
     let palette = theme::palette();
     let facts = [
         run.ref_name.clone(),
         Some(short_oid(&run.head_oid)),
         run.actor.clone(),
+        run.started_at.map(|started| updated_ago(now_seconds, started)),
         duration_text(run.duration_seconds()),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join("  ");
+    ];
     let row = div()
         .h(px(theme::sized(theme::CI_ROW_HEIGHT_PX)))
         .px_2()
@@ -175,7 +182,7 @@ fn run_row(run: &CiRun, picked: bool, on_action: &ActionHandler<CiViewAction>) -
             layout::column(px(0.0))
                 .min_w_0()
                 .child(div().truncate().child(run.name.clone()))
-                .child(muted_text(facts).truncate()),
+                .child(meta_line().children(facts.into_iter().flatten().map(meta_text))),
         );
     pressable(
         row,
@@ -199,10 +206,11 @@ fn run_list(props: &CiPanel<'_>, on_action: &ActionHandler<CiViewAction>) -> Div
     }
     let window = scrolled_rows(props.list_scroll, total, theme::sized(theme::CI_ROW_HEIGHT_PX));
     let picked = model.selected.as_ref().map(|selected| selected.id.as_str());
+    let now_seconds = epoch_seconds(SystemTime::now());
     let rows = window
         .clone()
         .filter_map(|position| model.runs.get(position))
-        .map(|run| run_row(run, picked == Some(run.id.as_str()), on_action))
+        .map(|run| run_row(run, now_seconds, picked == Some(run.id.as_str()), on_action))
         .collect();
     column
         .child(
@@ -246,32 +254,20 @@ fn run_actions(model: &CiRunsModel, run: &CiRun, on_action: &ActionHandler<CiVie
             finished.then_some(copy::CI_REASON_FINISHED),
         ),
     ];
-    let mut reasons: Vec<SharedString> = Vec::new();
     let mut buttons = Vec::new();
     for (id, label, action, state_reason) in entries {
-        let blocked = support.and_then(|support| support.blocked(action)).map(|blocked| {
-            let reason = ci_blocked_reason(blocked);
-            match blocked {
-                CiBlocked::Provider | CiBlocked::ServerVersion => {
-                    SharedString::from(copy::ci_action_blocked(label, reason))
-                }
-                _ => SharedString::from(reason),
-            }
-        });
+        let blocked = support.and_then(|support| support.blocked(action)).map(ci_blocked_reason);
         let sending = model.sending.then_some(copy::CI_REASON_SENDING);
-        let reason = blocked.or(sending.or(state_reason).map(SharedString::from));
-        let enabled = reason.is_none();
-        if let Some(reason) = reason
-            && !reasons.contains(&reason)
-        {
-            reasons.push(reason);
-        }
-        buttons.push(button(
-            ButtonKind::Secondary,
-            id,
-            label,
-            press_if(enabled, action_click(on_action, CiViewAction::Ask(action))),
-        ));
+        let reason = blocked.or(sending).or(state_reason);
+        buttons.push(
+            button(
+                ButtonKind::Secondary,
+                id,
+                label,
+                press_if(reason.is_none(), action_click(on_action, CiViewAction::Ask(action))),
+            )
+            .when_some(reason, |button, reason| button.hint(reason)),
+        );
     }
     let commit = secondary_button(
         CI_SHOW_COMMIT_ID,
@@ -285,17 +281,15 @@ fn run_actions(model: &CiRunsModel, run: &CiRun, on_action: &ActionHandler<CiVie
             action_click(on_action, CiViewAction::OpenUrl(url)),
         )
     });
-    layout::column(layout::COMPACT)
-        .child(
-            layout::wrap(layout::NORMAL).children(buttons).child(commit).children(browser).child(
-                secondary_button(
-                    CI_CLOSE_RUN_ID,
-                    copy::CI_CLOSE_RUN,
-                    action_click(on_action, CiViewAction::CloseRun),
-                ),
+    layout::column(layout::COMPACT).child(
+        layout::wrap(layout::NORMAL).children(buttons).child(commit).children(browser).child(
+            secondary_button(
+                CI_CLOSE_RUN_ID,
+                copy::CI_CLOSE_RUN,
+                action_click(on_action, CiViewAction::CloseRun),
             ),
-        )
-        .children(reasons.into_iter().map(muted_text))
+        ),
+    )
 }
 
 fn job_card(job: &CiJob, slot: usize, picked: bool, rect: crate::model::Rect, scale: f32) -> Div {
@@ -327,6 +321,8 @@ fn job_detail(
     on_action: &ActionHandler<CiViewAction>,
 ) -> Div {
     let blocked = model.session.as_ref().and_then(|session| session.support().logs);
+    let reason =
+        blocked.map(ci_blocked_reason).or((!job.has_log).then_some(copy::CI_REASON_NO_LOG));
     let steps = selected.steps_of(job).iter().map(|step| {
         layout::row(layout::NORMAL)
             .child(badge(copy::ci_state_label(step.state), ci_state_tone(step.state)))
@@ -339,15 +335,18 @@ fn job_detail(
         .child(
             layout::row(layout::NORMAL)
                 .child(section_title(job.name.clone()))
-                .child(button(
-                    ButtonKind::Secondary,
-                    CI_OPEN_LOG_ID,
-                    copy::CI_OPEN_LOG,
-                    press_if(
-                        blocked.is_none() && job.has_log,
-                        action_click(on_action, CiViewAction::OpenLog(job.id.clone())),
-                    ),
-                ))
+                .child(
+                    button(
+                        ButtonKind::Secondary,
+                        CI_OPEN_LOG_ID,
+                        copy::CI_OPEN_LOG,
+                        press_if(
+                            reason.is_none(),
+                            action_click(on_action, CiViewAction::OpenLog(job.id.clone())),
+                        ),
+                    )
+                    .when_some(reason, |button, reason| button.hint(reason)),
+                )
                 .children(job.web_url.clone().map(|url| {
                     secondary_button(
                         SharedString::from(format!("{CI_OPEN_RUN_ID}-job")),
@@ -356,8 +355,6 @@ fn job_detail(
                     )
                 })),
         )
-        .children(blocked.map(|blocked| muted_text(ci_blocked_reason(blocked))))
-        .children((!job.has_log).then(|| muted_text(copy::CI_REASON_NO_LOG)))
         .children(steps)
         .h_full()
         .scroll_y(CI_JOB_DETAIL_ID);
@@ -446,7 +443,7 @@ fn run_detail(
         return column.child(empty_state(copy::CI_RUN_GONE, None, CI_EMPTY_SELECTOR));
     }
     let Some(detail) = selected.detail() else {
-        return column.child(empty_state(copy::CI_LOADING, None, CI_EMPTY_SELECTOR));
+        return column.child(empty_state(copy::CI_RUN_LOADING, None, CI_EMPTY_SELECTOR));
     };
     let run = &detail.run;
     let header =

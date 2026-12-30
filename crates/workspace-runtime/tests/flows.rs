@@ -1058,6 +1058,76 @@ async fn failed_delivery_can_resume_without_repeating_approval() {
     assert_eq!(runner.integrations.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
 
+struct RetryCleanupRunner {
+    steps: StubFlowRunner,
+    cleanups: std::sync::atomic::AtomicU32,
+}
+
+impl FlowNodeRunner for RetryCleanupRunner {
+    fn execute<'a>(
+        &'a self,
+        node: &'a FlowNode,
+        execution: &'a mut FlowExecution,
+        progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<FlowNodeResult>> + Send + 'a>> {
+        if node.kind == FlowNodeType::DeliveryCleanup
+            && self.cleanups.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0
+        {
+            return Box::pin(async {
+                Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
+            });
+        }
+        self.steps.execute(node, execution, progress)
+    }
+
+    fn integrate<'a>(
+        &'a self,
+        execution: &'a FlowExecution,
+        progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        self.steps.integrate(execution, progress)
+    }
+}
+
+#[tokio::test]
+async fn failed_tidy_up_resumes_without_running_the_other_steps_again() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("open flow store"));
+    let runner = Arc::new(RetryCleanupRunner {
+        steps: StubFlowRunner::new(&[
+            "completed",
+            "completed",
+            "accepted",
+            "completed",
+            "passed",
+            "cleanup",
+        ]),
+        cleanups: std::sync::atomic::AtomicU32::new(0),
+    });
+    let service = FlowService::new(store, runner.clone());
+    let review = service.start(built_in_definition().id, 1, package()).await.expect("start flow");
+    let delivery =
+        service.approve(review.id.clone(), review.revision).await.expect("approve review");
+    let failed =
+        service.approve(delivery.id.clone(), delivery.revision).await.expect("failed tidy-up");
+    assert_eq!(failed.state, FlowExecutionState::Unavailable);
+    assert!(flow_execution::resumable(&failed));
+    let attempts = |execution: &FlowExecution| {
+        execution
+            .nodes
+            .iter()
+            .filter(|node| node.node_id != execution.current_node_id)
+            .map(|node| node.attempts)
+            .collect::<Vec<_>>()
+    };
+    let others = attempts(&failed);
+    assert!(others.len() > 1);
+    let completed = service.resume(failed.id, failed.revision).await.expect("tidy up again");
+    assert_eq!(completed.state, FlowExecutionState::Completed);
+    assert_eq!(attempts(&completed), others);
+    assert_eq!(runner.cleanups.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
 #[test]
 fn execution_rejects_traversal_and_oversized_supplied_plan() {
     let definition = built_in_definition();

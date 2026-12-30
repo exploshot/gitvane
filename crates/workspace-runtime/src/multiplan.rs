@@ -477,7 +477,9 @@ fn merged_delivery_recovery(execution: &FlowExecution) -> Result<bool> {
             ) && flow_execution::delivery_approved(execution)
         }
         _ => {
-            execution.state == FlowExecutionState::Interrupted
+            (execution.state == FlowExecutionState::Interrupted
+                || (execution.state == FlowExecutionState::Unavailable
+                    && node.kind == FlowNodeType::DeliveryCleanup))
                 && execution.definition.nodes.iter().any(|node| {
                     node.kind == FlowNodeType::DeliveryIntegrate
                         && flow_execution::delivery_approved_for(execution, &node.id)

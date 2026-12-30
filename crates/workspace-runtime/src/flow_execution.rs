@@ -873,6 +873,7 @@ pub fn resumable(execution: &FlowExecution) -> bool {
         FlowExecutionState::Interrupted => true,
         FlowExecutionState::Unavailable => current_node(execution).is_ok_and(|node| {
             node.kind.is_release()
+                || (node.kind == FlowNodeType::DeliveryCleanup && execution.release.is_none())
                 || (node.kind == FlowNodeType::DeliveryIntegrate && delivery_approved(execution))
         }),
         _ => false,

@@ -75,6 +75,7 @@ const ANTIGRAVITY_LIMIT_CODE: &str = "rate_limit_exceeded";
 const ANTIGRAVITY_STEP_DONE: &str = "DONE";
 const NO_PRINT_TIMEOUT: &str = "0";
 const CODEX_APPS_DISABLED: &str = "features.apps=false";
+const CODEX_PLUGINS_DISABLED: &str = "features.plugins=false";
 const CODEX_WEB_SEARCH_DISABLED: &str = "web_search=\"disabled\"";
 const CODEX_SANDBOX_FLAG: &str = "--sandbox";
 const CODEX_READ_ONLY: &str = "read-only";
@@ -1738,6 +1739,8 @@ impl AgentCliDriver for CodexDriver {
             "approval_policy=\"never\"".to_owned(),
             "-c".to_owned(),
             CODEX_APPS_DISABLED.to_owned(),
+            "-c".to_owned(),
+            CODEX_PLUGINS_DISABLED.to_owned(),
             "-c".to_owned(),
             codex_writable_roots(Path::new(SHARE_MOUNT_POINT))?,
         ];

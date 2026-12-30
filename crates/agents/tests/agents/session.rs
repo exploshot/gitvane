@@ -3253,6 +3253,8 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
             "-c".to_owned(),
             "features.apps=false".to_owned(),
             "-c".to_owned(),
+            "features.plugins=false".to_owned(),
+            "-c".to_owned(),
             format!(
                 "sandbox_workspace_write.writable_roots=[\"{SHARE_MOUNT_POINT}/{MICROVM_WORKTREE_GIT_DIRECTORY}\"]"
             ),

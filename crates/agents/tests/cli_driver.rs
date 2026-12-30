@@ -457,6 +457,8 @@ fn launch_flags_and_guest_input_are_fixed() -> Result<()> {
             "-c".to_owned(),
             "features.apps=false".to_owned(),
             "-c".to_owned(),
+            "features.plugins=false".to_owned(),
+            "-c".to_owned(),
             format!(
                 "sandbox_workspace_write.writable_roots=[\"{}/{}\"]",
                 agents::microvm::protocol::SHARE_MOUNT_POINT,

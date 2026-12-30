@@ -1612,6 +1612,10 @@ impl FlowNodeRunner for LiveFlowRunner {
 
     fn admit_agents(&self, execution: &FlowExecution) -> Result<()> {
         let package = &execution.package;
+        git_engine::require_commit_identity(
+            &package.repository_path,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )?;
         self.runs.admit_flow_commits(&package.repository_path, &package.target_branch)?;
         self.runs.admit_chosen_agents(&execution.definition, &package.repository_path)
     }

@@ -244,7 +244,7 @@ pub use cherry_pick::{
 pub use clone_process::{CloneCancelHandle, CloneProcess};
 pub use commit::{
     amend_commit, author_signature_at, create_commit, current_author_signature,
-    get_commit_identity, staged_fingerprint,
+    get_commit_identity, require_commit_identity, staged_fingerprint,
 };
 pub use commit_graph::{
     CommitGraphBuild, CommitGraphRefSnapshot, CommitGraphSeedTip, INITIAL_COMMIT_GRAPH_NODES,

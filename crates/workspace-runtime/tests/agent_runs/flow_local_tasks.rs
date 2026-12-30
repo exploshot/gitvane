@@ -407,6 +407,36 @@ async fn cleanup_refuses_a_recorded_reviewer_resumed_after_review() {
 }
 
 #[tokio::test]
+async fn a_flow_is_refused_at_its_start_without_an_author_name() {
+    let fixture = fixture().await;
+    git2::Repository::open(&fixture.path)
+        .expect("repository")
+        .config()
+        .expect("repository config")
+        .set_str("user.name", "")
+        .expect("blank author name");
+    let execution = workspace_runtime::flow_execution::start(
+        CLEANUP_REVIEWER_FLOW.to_owned(),
+        1,
+        workspace_runtime::flows::built_in_definition(),
+        FlowPackage {
+            repository_path: fixture.path.to_str().expect("repository path").to_owned(),
+            title: CLEANUP_FLOW_TITLE.to_owned(),
+            brief: CLEANUP_FLOW_BRIEF.to_owned(),
+            target_branch: FLOW_TARGET_BRANCH.to_owned(),
+            plan: None,
+            multiplan_approval: None,
+        },
+        CLEANUP_NOW_MS,
+    )
+    .expect("flow execution start");
+    let live =
+        LiveFlowRunner::new(Arc::new(fixture.services.clone()), Arc::clone(&fixture.store), None);
+    let refusal = live.admit_agents(&execution).expect_err("missing identity refused");
+    assert!(matches!(&refusal, Error::Commit { detail, .. } if detail.contains("user.name")));
+}
+
+#[tokio::test]
 async fn cleanup_removes_an_idle_reviewer_checkout_once_it_is_unchanged() {
     let fixture = fixture().await;
     let repository_path = fixture.path.to_str().expect("repository path").to_owned();

@@ -78,6 +78,17 @@ pub fn get_commit_identity(
     Ok(Some(CommitIdentity { name, email }))
 }
 
+pub fn require_commit_identity(
+    repo_path: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<(), Error> {
+    let repo = crate::caller_config::open(repo_path, environment)?;
+    for author in [true, false] {
+        crate::commit_writer::identity(&repo, environment, author, None)?;
+    }
+    Ok(())
+}
+
 pub fn create_commit(
     repo_path: &str,
     request: &CommitRequest,

@@ -1,3 +1,5 @@
+use shared_errors::LocalAgentReviewAvailability;
+
 pub const LOCAL_REVIEW_PROJECTION_FAILED: &str =
     "The change was saved but the review index could not be updated";
 pub const LOCAL_REVIEW_HEAD_LABEL: &str = "Head branch";
@@ -34,7 +36,7 @@ pub const LOCAL_REVIEW_TARGET_REQUIRED: &str = "Enter the target branch first.";
 pub const LOCAL_REVIEW_HEAD_REQUIRED: &str = "Enter the head branch first.";
 pub const LOCAL_REVIEW_REPLY_REQUIRED: &str = "Select a thread and enter a reply first.";
 pub const LOCAL_REVIEW_THREAD_REQUIRED: &str = "Select a thread first.";
-pub const LOCAL_REVIEW_MISSING: &str = "The local pull request no longer exists.";
+pub const LOCAL_REVIEW_MISSING: &str = LocalAgentReviewAvailability::PullRequestUnavailable.text();
 pub const LOCAL_REVIEW_UNREADABLE_NAMESPACE_LIMIT: &str =
     "The repository holds too many local pull requests to read this one.";
 pub const LOCAL_REVIEW_UNREADABLE_REFERENCE: &str =
@@ -69,7 +71,7 @@ pub fn local_review_send_recipient(run: &str) -> String {
 }
 pub const JOB_REPLYING_LOCAL_REVIEW: &str = "Sending review reply";
 pub const JOB_RESOLVING_LOCAL_REVIEW: &str = "Updating review thread";
-pub const LOCAL_REVIEW_CHANGED: &str = "The pull request changed. Reload it and try again.";
+pub const LOCAL_REVIEW_CHANGED: &str = LocalAgentReviewAvailability::RevisionChanged.text();
 pub const LOCAL_REVIEW_CHANGED_DURING_MERGE: &str =
     "The pull request changed while it was being merged. Try the merge again.";
 pub const LOCAL_REVIEW_BUSY: &str = "The repository is busy. Try again shortly.";
@@ -78,7 +80,8 @@ pub const LOCAL_REVIEW_NOT_OPEN: &str = "The local pull request is not open.";
 pub const LOCAL_REVIEW_CHECKS_RED: &str = "The checks are red.";
 pub const LOCAL_REVIEW_CHECKS_NOT_RUN: &str = "The checks have not run for this head.";
 pub const LOCAL_REVIEW_UNRESOLVED_THREADS: &str = "Unresolved review threads remain.";
-pub const LOCAL_REVIEW_STATE_UNAVAILABLE: &str = "The review state is unavailable.";
+pub const LOCAL_REVIEW_STATE_UNAVAILABLE: &str =
+    LocalAgentReviewAvailability::StorageUnavailable.text();
 pub const LOCAL_REVIEW_CONFLICTS: &str = "The merge has conflicts.";
 pub const LOCAL_REVIEW_DIRTY_TARGET: &str = "The target worktree has uncommitted changes.";
 pub const LOCAL_REVIEW_VM_UNAVAILABLE: &str = "The check VM is unavailable.";
@@ -103,10 +106,13 @@ pub const LOCAL_REVIEW_AGENT_NO_SUGGESTIONS: &str = "No pending suggestions";
 pub const AGENT_REPORT_SUGGESTIONS: &str = "Suggestions";
 pub const AGENT_REPORT_API: &str = "API";
 pub const AGENT_REPORT_DEPENDENCIES: &str = "Dependencies";
-pub const LOCAL_REVIEW_AGENT_REPOSITORY: &str = "The repository is unavailable for an agent review";
-pub const LOCAL_REVIEW_AGENT_RUNTIME: &str = "No agent runtime is available for local review";
-pub const LOCAL_REVIEW_AGENT_OUTPUT: &str = "The agent returned output that could not be used";
-pub const LOCAL_REVIEW_AGENT_SUGGESTION_UNAVAILABLE: &str = "The suggestion is no longer available";
+pub const LOCAL_REVIEW_AGENT_REPOSITORY: &str =
+    LocalAgentReviewAvailability::RepositoryUnavailable.text();
+pub const LOCAL_REVIEW_AGENT_RUNTIME: &str =
+    LocalAgentReviewAvailability::RuntimeUnavailable.text();
+pub const LOCAL_REVIEW_AGENT_OUTPUT: &str = LocalAgentReviewAvailability::MalformedOutput.text();
+pub const LOCAL_REVIEW_AGENT_SUGGESTION_UNAVAILABLE: &str =
+    LocalAgentReviewAvailability::SuggestionUnavailable.text();
 pub const LOCAL_REVIEW_REVISE_FAILED: &str = "The agent review could not be run";
 pub const LOCAL_REVIEW_SETTLE_FAILED: &str = "The suggestion could not be settled";
 pub const JOB_REVISING_LOCAL_REVIEW: &str = "Running agent review";

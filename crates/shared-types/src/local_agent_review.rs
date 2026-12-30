@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+pub use shared_errors::LocalAgentReviewAvailability;
 
 use crate::agent_runtime::AgentRunId;
 use crate::{DiffSide, LocalPullRequestId, LocalPullRequestRevisionOid};
@@ -26,20 +27,6 @@ pub struct SettleLocalAgentSuggestionRequest {
     pub expected_revision_oid: LocalPullRequestRevisionOid,
     pub suggestion_id: String,
     pub accept: bool,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum LocalAgentReviewAvailability {
-    RepositoryUnavailable,
-    WorktreeUnavailable,
-    PullRequestUnavailable,
-    RevisionChanged,
-    RuntimeUnavailable,
-    MalformedOutput,
-    DiffUnavailable,
-    SuggestionUnavailable,
-    StorageUnavailable,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

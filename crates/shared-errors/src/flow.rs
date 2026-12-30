@@ -1,3 +1,41 @@
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LocalAgentReviewAvailability {
+    RepositoryUnavailable,
+    WorktreeUnavailable,
+    PullRequestUnavailable,
+    RevisionChanged,
+    RuntimeUnavailable,
+    MalformedOutput,
+    DiffUnavailable,
+    SuggestionUnavailable,
+    StorageUnavailable,
+}
+
+impl LocalAgentReviewAvailability {
+    pub const fn text(&self) -> &'static str {
+        match self {
+            Self::RepositoryUnavailable | Self::WorktreeUnavailable => {
+                "The repository is unavailable for an agent review"
+            }
+            Self::PullRequestUnavailable => "The local pull request no longer exists.",
+            Self::RevisionChanged => "The pull request changed. Reload it and try again.",
+            Self::RuntimeUnavailable => "No agent runtime is available for local review",
+            Self::MalformedOutput | Self::DiffUnavailable => {
+                "The agent returned output that could not be used"
+            }
+            Self::SuggestionUnavailable => "The suggestion is no longer available",
+            Self::StorageUnavailable => "The review state is unavailable.",
+        }
+    }
+}
+
+impl std::fmt::Display for LocalAgentReviewAvailability {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.text())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum FlowRejection {
     #[error("flow schema version is unsupported")]
@@ -70,4 +108,6 @@ pub enum FlowRejection {
     ExecutionUnavailable,
     #[error("flow agent run {run_id} failed: {failure}")]
     AgentRunFailed { run_id: String, failure: String },
+    #[error("the review of this step failed: {reason}")]
+    ReviewUnavailable { reason: LocalAgentReviewAvailability },
 }

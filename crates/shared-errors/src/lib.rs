@@ -45,7 +45,7 @@ mod settings_edit;
 pub use branch_integration::BranchIntegrationRejection;
 pub use branch_upstream::BranchUpstreamRejection;
 pub use conflict_agent::ConflictAgentRefusal;
-pub use flow::FlowRejection;
+pub use flow::{FlowRejection, LocalAgentReviewAvailability};
 pub use insight_unavailability::InsightUnavailability;
 pub use local_review::LocalReviewRefusal;
 pub use multiplan::MultiplanRejection;

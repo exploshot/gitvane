@@ -7,7 +7,10 @@ use std::time::Duration;
 use futures_util::future::join_all;
 use futures_util::stream::{self, StreamExt};
 use git_engine::{AdvanceLocalPullRequestHeadOutcome, AdvanceLocalPullRequestHeadRequest};
-use shared_errors::{AgentHistoryRejection, AgentRunError, Error, FlowRejection, Result};
+use shared_errors::{
+    AgentHistoryRejection, AgentRunError, Error, FlowRejection, LocalAgentReviewAvailability,
+    Result,
+};
 use shared_types::agent_history::AgentArtifact;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, MAX_AGENT_RUN_TEXT_BYTES,
@@ -58,6 +61,7 @@ const FEEDBACK_LABEL: &str = "\nReview feedback: ";
 const MULTIPLAN_FLOW_TASK_COUNT: usize = 1;
 const RUN_NAME_SEPARATOR: &str = " \u{b7} ";
 const MAX_RUN_NAME_CHARS: usize = 64;
+const REVIEW_ATTEMPTS: u32 = 2;
 const RUN_POLL: Duration = Duration::from_millis(500);
 pub(crate) const RUN_WAIT: Duration =
     Duration::from_secs(3600).saturating_add(agents::MAX_RUN_USER_WAIT);
@@ -198,6 +202,10 @@ fn author_round(execution: &FlowExecution, node_id: &str) -> Result<AuthorRound>
 
 fn unavailable() -> Error {
     Error::Flow { reason: FlowRejection::ExecutionUnavailable }
+}
+
+fn review_unavailable(reason: LocalAgentReviewAvailability) -> Error {
+    Error::Flow { reason: FlowRejection::ReviewUnavailable { reason } }
 }
 
 fn cancelled() -> Error {
@@ -1199,74 +1207,87 @@ impl LiveFlowRunner {
         let mut result = FlowNodeResult::new(OUTCOME_ACCEPTED);
         let mut feedback = Vec::new();
         for pull_request in self.pull_requests(execution)? {
-            progress.ensure_active()?;
-            let request = StartLocalAgentReviewRequest {
-                repository_path: execution.package.repository_path.clone(),
-                local_pull_request_id: LocalPullRequestId::new(pull_request.id.as_str()),
-                expected_revision_oid: LocalPullRequestRevisionOid::new(pull_request.revision_oid),
-            };
-            let prepared = self
-                .with_repository(execution, || prepare_local_agent_review(request))?
-                .map_err(|_| unavailable())?;
-            let mut run_request = prepared.run_request();
-            run_request.display_name = flow_run_name(execution);
-            let run_id = run_request.run_id;
-            progress.record_run(execution, run_id.to_hex(), FlowNodeRunRole::Reviewer).await?;
-            let reviewed = self
-                .await_live(
-                    progress,
-                    LocalReviewer::review(self.runs.as_ref(), run_request),
-                    LiveCancellation::Agent(run_id),
-                )
-                .await;
-            let run_settled = match &reviewed {
-                Err(error @ Error::Flow { reason: FlowRejection::ExecutionChanged }) => {
-                    return Err(error.clone());
-                }
-                Err(
-                    error @ Error::AgentRun {
-                        reason:
-                            AgentRunError::RunFailed { .. } | AgentRunError::SubscriptionRefreshFailed,
-                    },
-                ) => Err(error.clone()),
-                _ => Ok(()),
-            };
-            match self
-                .await_live(
-                    progress,
-                    async {
-                        match &self.scope {
-                            Some(scope) => {
-                                complete_local_agent_review_with_repository_scope(
-                                    self.store.as_ref(),
-                                    prepared,
-                                    reviewed,
-                                    scope,
-                                    self.admission.as_deref(),
-                                )
-                                .await
-                            }
-                            None => {
-                                complete_local_agent_review(self.store.as_ref(), prepared, reviewed)
-                                    .await
-                            }
-                        }
-                    },
-                    LiveCancellation::Finish,
-                )
-                .await?
-            {
-                LocalAgentReviewOutcome::Available(report) => {
-                    if !report.suggestions.is_empty() {
-                        result.outcome = OUTCOME_CHANGES_NEEDED.to_owned();
+            let mut attempts_left = REVIEW_ATTEMPTS;
+            let report = loop {
+                progress.ensure_active()?;
+                let request = StartLocalAgentReviewRequest {
+                    repository_path: execution.package.repository_path.clone(),
+                    local_pull_request_id: LocalPullRequestId::new(pull_request.id.as_str()),
+                    expected_revision_oid: LocalPullRequestRevisionOid::new(
+                        pull_request.revision_oid.clone(),
+                    ),
+                };
+                let prepared = self
+                    .with_repository(execution, || prepare_local_agent_review(request))?
+                    .map_err(review_unavailable)?;
+                let mut run_request = prepared.run_request();
+                run_request.display_name = flow_run_name(execution);
+                let run_id = run_request.run_id;
+                progress.record_run(execution, run_id.to_hex(), FlowNodeRunRole::Reviewer).await?;
+                let reviewed = self
+                    .await_live(
+                        progress,
+                        LocalReviewer::review(self.runs.as_ref(), run_request),
+                        LiveCancellation::Agent(run_id),
+                    )
+                    .await;
+                let run_settled = match &reviewed {
+                    Err(error @ Error::Flow { reason: FlowRejection::ExecutionChanged }) => {
+                        return Err(error.clone());
                     }
-                    feedback.push(serde_json::to_string(&report).map_err(|_| unavailable())?);
+                    Err(
+                        error @ Error::AgentRun {
+                            reason:
+                                AgentRunError::RunFailed { .. }
+                                | AgentRunError::SubscriptionRefreshFailed,
+                        },
+                    ) => Err(error.clone()),
+                    _ => Ok(()),
+                };
+                match self
+                    .await_live(
+                        progress,
+                        async {
+                            match &self.scope {
+                                Some(scope) => {
+                                    complete_local_agent_review_with_repository_scope(
+                                        self.store.as_ref(),
+                                        prepared,
+                                        reviewed,
+                                        scope,
+                                        self.admission.as_deref(),
+                                    )
+                                    .await
+                                }
+                                None => {
+                                    complete_local_agent_review(
+                                        self.store.as_ref(),
+                                        prepared,
+                                        reviewed,
+                                    )
+                                    .await
+                                }
+                            }
+                        },
+                        LiveCancellation::Finish,
+                    )
+                    .await?
+                {
+                    LocalAgentReviewOutcome::Available(report) => break report,
+                    LocalAgentReviewOutcome::Unavailable(reason) => {
+                        run_settled?;
+                        attempts_left -= 1;
+                        let unreadable = reason == LocalAgentReviewAvailability::MalformedOutput;
+                        if attempts_left == 0 || !unreadable {
+                            return Err(review_unavailable(reason));
+                        }
+                    }
                 }
-                LocalAgentReviewOutcome::Unavailable(_) => {
-                    run_settled?;
-                    return Err(unavailable());
-                }
+            };
+            if !report.suggestions.is_empty() {
+                result.outcome = OUTCOME_CHANGES_NEEDED.to_owned();
             }
+            feedback.push(serde_json::to_string(&report).map_err(|_| unavailable())?);
         }
         result.review_verdict = Some(format!("{}: {}", result.outcome, feedback.join("\n")));
         Ok(result)

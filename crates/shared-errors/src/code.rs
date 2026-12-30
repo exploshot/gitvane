@@ -447,6 +447,7 @@ define_error_codes! {
     Error::Flow { reason: FlowRejection::ExecutionChanged } => "flow_execution_changed", Conflict,
     Error::Flow { reason: FlowRejection::ExecutionUnavailable } => "flow_execution_unavailable", Unavailable,
     Error::Flow { reason: FlowRejection::AgentRunFailed { .. } } => "flow_agent_run_failed", Unavailable,
+    Error::Flow { reason: FlowRejection::ReviewUnavailable { .. } } => "flow_review_unavailable", Unavailable,
     Error::Multiplan { reason: MultiplanRejection::StaleRevision } => "multiplan_stale_revision", Conflict,
     Error::Multiplan { reason: MultiplanRejection::Stale } => "multiplan_stale", Conflict,
     Error::Multiplan { reason: MultiplanRejection::QuestionsOpen } => "multiplan_questions_open", Refused,

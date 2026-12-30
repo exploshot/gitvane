@@ -1474,3 +1474,44 @@ pub const ABOUT_ROW_AI_TEST: About = [
     "It may cost money with a paid account; save changes first.",
     "Nothing is tested until you press Test.",
 ];
+
+pub const ABOUT_ROW_AGENT_PROVIDER: About = [
+    "Agents need at least one enabled Codex or Claude Code account to talk to a model.",
+    NO_DEFAULT,
+    NEXT_RUN,
+];
+pub const ABOUT_ROW_AGENT_IMAGE: About = [
+    "The guest image agents boot from, with a Codex or Claude Code layer on it.",
+    NO_DEFAULT,
+    NEXT_RUN,
+];
+pub const ABOUT_ROW_AGENT_PROGRAM: About = [
+    "Agents on this computer run as the Codex or Claude Code command line tool.",
+    "Install at least one of them so GitVane can find it.",
+    NEXT_RUN,
+];
+pub const ABOUT_ROW_AGENT_DENIED: About = [
+    "This repository does not allow agents to run.",
+    "Change this in Repository settings > Agents.",
+    AT_ONCE,
+];
+pub const ABOUT_ROW_AGENT_SNAPSHOT: About = [
+    "The prepared environment runs start from, built from the environment file at HEAD.",
+    "Refresh reads its state again. Rebuild prepares it anew from that file.",
+    NEXT_RUN,
+];
+pub const ABOUT_ROW_AGENT_CACHE: About = [
+    "The disk space the stored environment snapshots take.",
+    "Prune removes stored snapshots to free that space; they are prepared again when needed.",
+    AT_ONCE,
+];
+pub const ABOUT_ROW_AGENT_HOSTS: About = [
+    "The network hosts the repository asks agents to be able to reach.",
+    "Nothing is reachable until you approve the list.",
+    NEXT_RUN,
+];
+pub const ABOUT_ROW_AGENT_POOL: About = [
+    "How many agent runs the model accounts can work on at once.",
+    "Read-only here. Accounts are edited in Settings.",
+    NEXT_RUN,
+];

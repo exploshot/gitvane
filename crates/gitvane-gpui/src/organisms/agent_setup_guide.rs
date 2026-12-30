@@ -1,6 +1,6 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, px};
+use gpui::{Div, div, px};
 use gpui_base::v_flex;
 use shared_types::RepositoryAgentChoice;
 
@@ -9,10 +9,12 @@ use crate::atoms::{
     section_title,
 };
 use crate::copy;
-use crate::element_ids::{AGENT_SETUP_CHECK_ID, AGENT_SETUP_HINT_ID, AGENT_SETUP_SELECTOR};
-use crate::model::{
-    AgentSetupAction, AgentSetupModel, ChoiceLoad, SetupStep, SetupStepState, agent_setup_intro,
+use crate::element_ids::{
+    AGENT_SETUP_CHECK_ID, AGENT_SETUP_DENIED_ID, AGENT_SETUP_HINT_ID, AGENT_SETUP_SELECTOR,
+    agent_setup_step_id,
 };
+use crate::model::{AgentSetupAction, AgentSetupModel, ChoiceLoad, SetupStep, SetupStepState};
+use crate::molecules::label_actions_row;
 use crate::theme;
 
 fn step_row(number: usize, step: &SetupStep, on_action: &ActionHandler<AgentSetupAction>) -> Div {
@@ -22,37 +24,12 @@ fn step_row(number: usize, step: &SetupStep, on_action: &ActionHandler<AgentSetu
         SetupStepState::Done => (copy::AGENT_SETUP_STEP_DONE, BadgeTone::Success),
         SetupStepState::Missing => (copy::AGENT_SETUP_STEP_TODO, BadgeTone::Warning),
     };
-    let actions =
-        step.actions.iter().fold(layout::row(layout::NORMAL), |row, (action, text, id)| {
-            row.child(button(
-                ButtonKind::Secondary,
-                *id,
-                *text,
-                action_press_if(true, on_action, *action),
-            ))
-        });
-    layout::column(layout::NORMAL)
-        .child(
-            layout::inline(layout::NORMAL)
-                .child(section_title(SharedString::from(format!("{number}. {}", step.title))))
-                .child(badge(label, tone)),
-        )
-        .child(meta_text(step.detail))
-        .child(actions)
-}
-
-fn readiness_row(model: &AgentSetupModel) -> Div {
-    let missing = model.missing_lines();
-    let body = if model.gaps.ready().is_none() && !model.gaps.loading() {
-        v_flex().child(meta_text(copy::AGENT_SETUP_NOT_CHECKED))
-    } else if model.gaps.ready().is_none() {
-        v_flex().child(meta_text(copy::AGENT_SETUP_CHECKING))
-    } else if missing.is_empty() {
-        v_flex().child(meta_text(copy::AGENT_SETUP_READY))
-    } else {
-        missing.into_iter().fold(v_flex(), |lines, line| lines.child(meta_text(line)))
-    };
-    layout::column(layout::NORMAL).child(section_title(copy::AGENT_SETUP_STEP_READY)).child(body)
+    let actions = step.actions.iter().map(|(action, text, id)| {
+        let click = action_press_if(true, on_action, *action);
+        button(ButtonKind::Secondary, *id, *text, click).into_any_element()
+    });
+    let controls = [badge(label, tone).into_any_element()].into_iter().chain(actions);
+    label_actions_row(agent_setup_step_id(number), step.title, step.about, controls)
 }
 
 fn explanation(
@@ -100,18 +77,21 @@ pub fn agent_setup_guide(
         .child(title_row(can_check, explanation(repository_choice), on_action));
     let content = match (choice_load, repository_choice) {
         (ChoiceLoad::Loading, _) => content.child(meta_text(copy::AGENT_SETUP_CHECKING)),
-        (ChoiceLoad::Failed, _) => content.child(meta_text(copy::AGENT_SETUP_NOT_CHECKED)),
+        (ChoiceLoad::Failed, _) => content.child(meta_text(copy::AGENT_SETUP_STEP_UNKNOWN)),
         (ChoiceLoad::Loaded, Some(RepositoryAgentChoice::NotAllowed)) => {
-            content.child(meta_text(copy::AGENT_SETUP_NOT_ALLOWED_LINE))
+            let state = badge(copy::AGENT_SETUP_NOT_ALLOWED, BadgeTone::Warning);
+            content.child(label_actions_row(
+                AGENT_SETUP_DENIED_ID.into(),
+                copy::AGENT_SETUP_AGENTS,
+                &copy::ABOUT_ROW_AGENT_DENIED,
+                [state.into_any_element()],
+            ))
         }
-        (ChoiceLoad::Loaded, choice) => model
-            .steps(choice)
-            .iter()
-            .enumerate()
-            .fold(content.child(meta_text(agent_setup_intro(choice))), |column, (index, step)| {
+        (ChoiceLoad::Loaded, choice) => {
+            model.steps(choice).iter().enumerate().fold(content, |column, (index, step)| {
                 column.child(step_row(index + 1, step, on_action))
             })
-            .child(readiness_row(model)),
+        }
     };
     v_flex()
         .debug_selector(|| AGENT_SETUP_SELECTOR.to_owned())

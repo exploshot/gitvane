@@ -5,7 +5,7 @@ use shared_types::RepositoryAgentChoice;
 
 use super::load_gate::PanelGate;
 use super::managed::ManagedPage;
-use crate::copy;
+use crate::copy::{self, About};
 
 pub type SetupKey = (Option<PathBuf>, Option<RepositoryAgentChoice>);
 
@@ -26,7 +26,7 @@ pub enum SetupStepState {
 
 pub struct SetupStep {
     pub title: &'static str,
-    pub detail: &'static str,
+    pub about: &'static About,
     pub state: SetupStepState,
     pub actions: &'static [(AgentSetupAction, &'static str, &'static str)],
 }
@@ -88,7 +88,7 @@ impl AgentSetupModel {
     pub fn steps(&self, repository_choice: Option<RepositoryAgentChoice>) -> Vec<SetupStep> {
         let provider = SetupStep {
             title: copy::AGENT_SETUP_STEP_PROVIDER,
-            detail: copy::AGENT_SETUP_STEP_PROVIDER_DETAIL,
+            about: &copy::ABOUT_ROW_AGENT_PROVIDER,
             state: self.step_state(&[AgentSetupGap::ModelProvider]),
             actions: PROVIDER_PAGES,
         };
@@ -97,7 +97,7 @@ impl AgentSetupModel {
                 provider,
                 SetupStep {
                     title: copy::AGENT_SETUP_STEP_IMAGE,
-                    detail: copy::AGENT_SETUP_IMAGE_DETAIL,
+                    about: &copy::ABOUT_ROW_AGENT_IMAGE,
                     state: self.step_state(&[AgentSetupGap::GuestImage, AgentSetupGap::AgentLayer]),
                     actions: IMAGE_PAGES,
                 },
@@ -106,7 +106,7 @@ impl AgentSetupModel {
                 provider,
                 SetupStep {
                     title: copy::AGENT_SETUP_STEP_HOST_CLI,
-                    detail: copy::AGENT_SETUP_HOST_CLI_DETAIL,
+                    about: &copy::ABOUT_ROW_AGENT_PROGRAM,
                     state: self.step_state(&[AgentSetupGap::HostCli]),
                     actions: INSTALL_PAGES,
                 },
@@ -114,28 +114,5 @@ impl AgentSetupModel {
             Some(RepositoryAgentChoice::NotAllowed) => Vec::new(),
             None => vec![provider],
         }
-    }
-
-    pub fn missing_lines(&self) -> Vec<&'static str> {
-        self.gaps
-            .ready()
-            .into_iter()
-            .flatten()
-            .map(|gap| match gap {
-                AgentSetupGap::ModelProvider => copy::AGENT_SETUP_GAP_PROVIDER,
-                AgentSetupGap::GuestImage => copy::AGENT_SETUP_GAP_IMAGE,
-                AgentSetupGap::AgentLayer => copy::AGENT_SETUP_GAP_LAYER,
-                AgentSetupGap::HostCli => copy::AGENT_SETUP_GAP_HOST_CLI,
-            })
-            .collect()
-    }
-}
-
-pub fn agent_setup_intro(repository_choice: Option<RepositoryAgentChoice>) -> &'static str {
-    match repository_choice {
-        Some(RepositoryAgentChoice::InMicroVm) => copy::AGENT_SETUP_INTRO_MICROVM,
-        Some(RepositoryAgentChoice::OnThisComputer) => copy::AGENT_SETUP_INTRO_HOST,
-        Some(RepositoryAgentChoice::NotAllowed) => copy::AGENT_SETUP_NOT_ALLOWED_LINE,
-        None => copy::AGENT_SETUP_INTRO_UNSET,
     }
 }

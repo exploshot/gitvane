@@ -2831,6 +2831,16 @@ pub const AGENT_ENV_APPROVAL: ConfirmationIds = ConfirmationIds {
     selector: "agent-environment-approval",
 };
 pub const AGENT_POOL_PANEL_SELECTOR: &str = "agent-pool-panel";
+pub const AGENT_ENV_SNAPSHOT_ID: &str = "agent-env-snapshot";
+pub const AGENT_ENV_CACHE_ID: &str = "agent-env-cache";
+pub const AGENT_ENV_HOSTS_ID: &str = "agent-env-hosts";
+pub const AGENT_POOL_CONCURRENCY_ID: &str = "agent-pool-concurrency";
+pub const AGENT_SETUP_DENIED_ID: &str = "agent-setup-denied";
+
+pub fn agent_setup_step_id(number: usize) -> gpui::SharedString {
+    format!("agent-setup-step-{number}").into()
+}
+
 pub const AGENT_POOL_SETTINGS_ID: &str = "agent-pool-settings";
 pub const FLOW_DECISION_CONFIRM_ID: &str = "flow-decision-confirm";
 pub const FLOW_DECISION_CONFIRM_CANCEL_ID: &str = "flow-decision-confirm-cancel";

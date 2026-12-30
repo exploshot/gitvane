@@ -261,9 +261,7 @@ pub use agent_runs::{
     Selection, artifact_name, cli_exit_reason, output_note, publish_notice, run_controls,
     run_kind_label, run_state_label, run_state_tone, run_title, tool_call_deadline,
 };
-pub use agent_setup::{
-    AgentSetupAction, AgentSetupModel, SetupKey, SetupStep, SetupStepState, agent_setup_intro,
-};
+pub use agent_setup::{AgentSetupAction, AgentSetupModel, SetupKey, SetupStep, SetupStepState};
 pub use agent_start_question::{
     AccountPreferenceQuestion, AgentStartQuestion, AgentStartQuestionModel, PendingAgentStart,
     StartAnswer, account_preference_body,

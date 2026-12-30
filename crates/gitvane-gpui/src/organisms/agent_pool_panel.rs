@@ -1,11 +1,13 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, div};
 
-use crate::atoms::{IconName, muted_text, secondary_button};
+use crate::atoms::{BadgeTone, IconName, badge, secondary_button};
 use crate::copy;
-use crate::element_ids::{AGENT_POOL_PANEL_SELECTOR, AGENT_POOL_SETTINGS_ID};
+use crate::element_ids::{
+    AGENT_POOL_CONCURRENCY_ID, AGENT_POOL_PANEL_SELECTOR, AGENT_POOL_SETTINGS_ID,
+};
 use crate::model::AgentEnvironmentModel;
-use crate::molecules::{centred_empty_state, inspector_field_row, titled_section, value_row};
+use crate::molecules::{centred_empty_state, label_actions_row, titled_section, value_row};
 use crate::shortcuts::OpenSettings;
 use crate::theme;
 use gpui_base::v_flex;
@@ -28,19 +30,21 @@ pub fn agent_pool_panel(model: &AgentEnvironmentModel) -> AnyElement {
         .child(settings_button()),
         Some((concurrency, rows)) => v_flex()
             .gap_2()
-            .child(inspector_field_row(
+            .child(label_actions_row(
+                AGENT_POOL_CONCURRENCY_ID.into(),
                 copy::AGENT_POOL_FACT_CONCURRENCY,
-                concurrency.to_string(),
-                None,
+                &copy::ABOUT_ROW_AGENT_POOL,
+                [
+                    badge(concurrency.to_string(), BadgeTone::Neutral).into_any_element(),
+                    settings_button().into_any_element(),
+                ],
             ))
             .child(titled_section(
                 copy::AGENT_POOL_ACCOUNTS_TITLE,
                 [],
                 rows.iter().map(value_row),
                 copy::AGENT_POOL_EMPTY,
-            ))
-            .child(muted_text(copy::AGENT_POOL_READ_ONLY))
-            .child(settings_button()),
+            )),
     };
     v_flex()
         .debug_selector(|| AGENT_POOL_PANEL_SELECTOR.to_owned())

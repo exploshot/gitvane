@@ -18,22 +18,21 @@ pub const AGENT_ENV_APPROVE_WARNING: &str =
 
 pub const AGENT_ENV_HOSTS_TITLE: &str = "Egress hosts";
 pub const AGENT_ENV_FACT_SNAPSHOT: &str = "Snapshot";
-pub const AGENT_ENV_FACT_CACHED: &str = "Cached";
+pub const AGENT_ENV_CACHED: &str = "Cached";
+pub const AGENT_ENV_NOT_CACHED: &str = "Not cached";
+pub const AGENT_ENV_CACHE: &str = "Snapshot cache";
+pub const AGENT_ENV_FACT_KEY: &str = "Snapshot key";
 pub const AGENT_ENV_FACT_ENTRIES: &str = "Cache entries";
-pub const AGENT_ENV_FACT_SIZE: &str = "Cache size";
 pub const AGENT_ENV_FACT_BUDGET: &str = "Cache budget";
 pub const AGENT_ENV_FACT_DIGEST: &str = "Host digest";
 pub const AGENT_ENV_HOST_SETUP: &str = "Setup";
 pub const AGENT_ENV_HOST_AGENT: &str = "Agent";
-pub const AGENT_ENV_NO_HOSTS: &str = "No egress hosts are requested.";
+pub const AGENT_ENV_NO_HOSTS: &str = "None requested";
 
 pub const AGENT_ENV_NOT_CONFIGURED_TITLE: &str = "No environment file";
-pub const AGENT_ENV_NOT_CONFIGURED: &str =
-    "This repository does not define an agent environment at HEAD.";
 
 pub const AGENT_POOL_ACCOUNTS_TITLE: &str = "Accounts";
 pub const AGENT_POOL_FACT_CONCURRENCY: &str = "Concurrency";
-pub const AGENT_POOL_READ_ONLY: &str = "Read-only here. Accounts are edited in Settings.";
 pub const AGENT_POOL_EMPTY_TITLE: &str = "No accounts";
 pub const AGENT_POOL_EMPTY: &str = "No model accounts are configured.";
 
@@ -44,10 +43,6 @@ pub fn agent_pool_row_meta(tool: &str, cap: usize, enabled: bool) -> String {
 
 pub fn agent_env_host_line(label: &str, host: &str) -> String {
     format!("{label}: {host}")
-}
-
-pub fn agent_env_yes_no(value: bool) -> &'static str {
-    if value { "Yes" } else { "No" }
 }
 
 pub fn agent_env_approval(approved: bool) -> &'static str {

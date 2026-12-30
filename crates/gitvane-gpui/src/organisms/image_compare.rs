@@ -15,33 +15,41 @@ use crate::organisms::FullSizeView;
 use crate::theme;
 use gpui_base::v_flex;
 
-#[derive(Clone, IntoElement)]
-pub struct ImageCompare {
-    before: Option<ImagePreview>,
-    after: Option<ImagePreview>,
-    before_lfs: Option<LfsDownloadState>,
-    after_lfs: Option<LfsDownloadState>,
-    layout: DiffLayout,
-    key: SharedString,
+macro_rules! comparison {
+    ($view:ident, $build:ident, $preview:ty) => {
+        #[derive(Clone, IntoElement)]
+        pub struct $view {
+            before: Option<$preview>,
+            after: Option<$preview>,
+            before_lfs: Option<LfsDownloadState>,
+            after_lfs: Option<LfsDownloadState>,
+            layout: DiffLayout,
+            key: SharedString,
+        }
+
+        pub fn $build(
+            before: Option<&$preview>,
+            after: Option<&$preview>,
+            before_lfs: Option<LfsDownloadState>,
+            after_lfs: Option<LfsDownloadState>,
+            layout: DiffLayout,
+            key: impl Into<SharedString>,
+        ) -> $view {
+            $view {
+                before: before.cloned(),
+                after: after.cloned(),
+                before_lfs,
+                after_lfs,
+                layout,
+                key: key.into(),
+            }
+        }
+    };
 }
 
-pub fn image_compare(
-    before: Option<&ImagePreview>,
-    after: Option<&ImagePreview>,
-    before_lfs: Option<LfsDownloadState>,
-    after_lfs: Option<LfsDownloadState>,
-    layout: DiffLayout,
-    key: impl Into<SharedString>,
-) -> ImageCompare {
-    ImageCompare {
-        before: before.cloned(),
-        after: after.cloned(),
-        before_lfs,
-        after_lfs,
-        layout,
-        key: key.into(),
-    }
-}
+pub(super) use comparison;
+
+comparison!(ImageCompare, image_compare, ImagePreview);
 
 pub fn image_sheet(preview: &ImagePreview) -> Div {
     let inline = v_flex()

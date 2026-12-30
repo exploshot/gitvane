@@ -11,36 +11,11 @@ use crate::element_ids::{UASSET_COMPARE_SELECTOR, UASSET_TABLE_SELECTOR, lfs_dow
 use crate::model::{DiffLayout, UassetPreview, UassetReady, changed_text, uasset_notice_line};
 use crate::molecules::{LfsDownloadState, lfs_download_row};
 use crate::organisms::image_compare;
+use crate::organisms::image_compare::comparison;
 use crate::theme;
 use gpui_base::v_flex;
 
-#[derive(IntoElement)]
-pub struct UassetCompare {
-    before: Option<UassetPreview>,
-    after: Option<UassetPreview>,
-    before_lfs: Option<LfsDownloadState>,
-    after_lfs: Option<LfsDownloadState>,
-    layout: DiffLayout,
-    key: SharedString,
-}
-
-pub fn uasset_compare(
-    before: Option<&UassetPreview>,
-    after: Option<&UassetPreview>,
-    before_lfs: Option<LfsDownloadState>,
-    after_lfs: Option<LfsDownloadState>,
-    layout: DiffLayout,
-    key: impl Into<SharedString>,
-) -> UassetCompare {
-    UassetCompare {
-        before: before.cloned(),
-        after: after.cloned(),
-        before_lfs,
-        after_lfs,
-        layout,
-        key: key.into(),
-    }
-}
+comparison!(UassetCompare, uasset_compare, UassetPreview);
 
 fn classify(preview: Option<&UassetPreview>) -> (Option<&UassetReady>, Option<&UassetSummaryRead>) {
     match preview {

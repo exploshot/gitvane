@@ -29,7 +29,7 @@ use crate::flow_backend::FlowBackend;
 use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with, track};
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, escape_control, failure_detail,
-    guest_image_refused,
+    failure_note, guest_image_refused,
 };
 use crate::model::times::epoch_seconds;
 use crate::model::{
@@ -539,7 +539,11 @@ impl AgentsView {
                         } else {
                             (MessageKind::AgentRunFailed, failure_detail(&error))
                         };
-                        report_to(&view.messages, job.group, kind, None, job.failure, detail, cx);
+                        let key = MessageKey { group: job.group.to_owned(), kind, code: None };
+                        let note = failure_note(&error);
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push_keyed_noted(key, job.failure, &note, &detail, None, cx)
+                        });
                     }
                 }
             },

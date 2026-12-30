@@ -6,6 +6,7 @@ use super::*;
 
 impl RunServices {
     pub async fn submit(&self, request: AgentRunRequest) -> Result<AgentRun> {
+        self.ensure_reconciled().await?;
         let dispatch = Arc::clone(&self.dispatch_lock).lock_owned().await;
         let run = Box::pin(self.admit_submission(request)).await?;
         if run.state != RunState::Queued {
@@ -23,6 +24,7 @@ impl RunServices {
                 reason: ConflictAgentRefusal::InvalidBundle,
             });
         }
+        self.ensure_reconciled().await?;
         let run = Box::pin(self.admit_submission(request)).await?;
         if run.state != RunState::Queued {
             return Ok(run);

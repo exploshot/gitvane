@@ -278,16 +278,23 @@ fn seed_accounts(fixture: &Fixture, tool: AccountToolKind, accounts: &[(&str, &s
 
 async fn guest_fixture() -> (Fixture, RunServices, Arc<RecordingHost>) {
     let swapped = [(PINNED_ACCOUNT, OTHER_ACCOUNT), (OTHER_ACCOUNT, PINNED_ACCOUNT)];
-    guest_fixture_with(AccountToolKind::ClaudeCode, &swapped, None).await
+    guest_fixture_with(reconciled_guest().await, AccountToolKind::ClaudeCode, &swapped, None)
 }
 
-async fn guest_fixture_with(
+fn guest_launch() -> RunLaunchConfig {
+    RunLaunchConfig::default().with_installed_guest_image()
+}
+
+async fn reconciled_guest() -> Fixture {
+    fixture_with_launch(guest_launch()).await
+}
+
+fn guest_fixture_with(
+    fixture: Fixture,
     tool: AccountToolKind,
     accounts: &[(&str, &str)],
     stalled_loads: Option<Arc<AtomicUsize>>,
 ) -> (Fixture, RunServices, Arc<RecordingHost>) {
-    let fixture =
-        fixture_with_launch(RunLaunchConfig::default().with_installed_guest_image()).await;
     seed_accounts(&fixture, tool, accounts);
     let base = fixture._scratch.path().canonicalize().expect("scratch root").join("base");
     std::fs::write(&base, BASE_DISK).expect("base disk");
@@ -344,8 +351,16 @@ impl SignInFixture {
     }
 
     async fn with_loads(tool: AccountToolKind, stalled_loads: Option<Arc<AtomicUsize>>) -> Self {
+        Self::on(reconciled_guest().await, tool, stalled_loads)
+    }
+
+    fn on(
+        fixture: Fixture,
+        tool: AccountToolKind,
+        stalled_loads: Option<Arc<AtomicUsize>>,
+    ) -> Self {
         let accounts = [(PINNED_ACCOUNT, PINNED_ACCOUNT)];
-        let (fixture, services, host) = guest_fixture_with(tool, &accounts, stalled_loads).await;
+        let (fixture, services, host) = guest_fixture_with(fixture, tool, &accounts, stalled_loads);
         let root =
             fixture._scratch.path().canonicalize().expect("scratch root").join("model-profiles");
         let registry = fixture.store.load_configured_account_registry().expect("accounts");
@@ -389,6 +404,23 @@ async fn a_run_without_a_sign_in_says_so_before_a_machine_starts() {
     assert_eq!(run.state, RunState::Failed);
     assert_eq!(run.failure, Some(RunFailure::SubscriptionRefreshFailed));
     assert!(setup.host.0.lock().expect("host calls").is_empty());
+}
+
+#[tokio::test]
+async fn a_run_started_before_startup_reconciliation_is_stored() {
+    let fixture = unreconciled_fixture(guest_launch(), DEFAULT_RUN_CAPACITY);
+    let setup = SignInFixture::on(fixture, AccountToolKind::Codex, None);
+    let request = pinned_request(&setup.fixture);
+    let run_id = request.run_id;
+    let submitted = setup.services.submit(request).await;
+    assert!(
+        matches!(
+            submitted,
+            Err(Error::AgentRun { reason: AgentRunError::VmSignInRequired { .. } })
+        ),
+        "{submitted:?}"
+    );
+    assert_eq!(stored(&setup.fixture, run_id).await.run.state, RunState::Failed);
 }
 
 #[tokio::test]

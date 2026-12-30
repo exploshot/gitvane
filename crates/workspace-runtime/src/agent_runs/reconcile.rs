@@ -5,6 +5,13 @@ impl RunServices {
         Box::pin(self.reconcile_inner(ReconcileScope::All)).await
     }
 
+    pub async fn ensure_reconciled(&self) -> Result<()> {
+        if !self.reconciled.load(Ordering::Acquire) {
+            self.reconcile().await?;
+        }
+        Ok(())
+    }
+
     pub(super) async fn reconcile_inner(
         &self,
         scope: ReconcileScope,

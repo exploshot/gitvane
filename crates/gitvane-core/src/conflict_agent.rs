@@ -170,6 +170,7 @@ pub async fn available_lane(
     profile_root: &Path,
     repository: &ConflictAgentAdmission,
 ) -> Result<Option<ConflictAgentLane>> {
+    services.ensure_reconciled().await?;
     let Some(family) = services.conflict_model_family(repository.canonical()?)? else {
         return Ok(None);
     };
@@ -312,6 +313,7 @@ pub async fn dispatch(
 ) -> Result<AgentRun> {
     let PausedNodeTarget { repository, operation_id, branch_name } = target;
     checkpoint()?;
+    services.ensure_reconciled().await?;
     if !services.conflict_available(repository.canonical()?)? {
         return Err(refused(ConflictAgentRefusal::Unavailable));
     }

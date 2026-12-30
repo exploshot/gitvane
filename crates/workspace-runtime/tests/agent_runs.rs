@@ -157,6 +157,12 @@ async fn fixture_with_launch(launch: RunLaunchConfig) -> Fixture {
 }
 
 async fn fixture_with_launch_and_capacity(launch: RunLaunchConfig, capacity: usize) -> Fixture {
+    let fixture = unreconciled_fixture(launch, capacity);
+    fixture.services.reconcile().await.expect("startup reconciliation");
+    fixture
+}
+
+fn unreconciled_fixture(launch: RunLaunchConfig, capacity: usize) -> Fixture {
     let scratch = tempfile::tempdir().expect("scratch");
     let path = scratch.path().join("repository");
     let repository = git2::Repository::init(&path).expect("repository");
@@ -192,7 +198,6 @@ async fn fixture_with_launch_and_capacity(launch: RunLaunchConfig, capacity: usi
             shared_types::RepositoryAgentChoice::InMicroVm,
         )
         .expect("repository choice");
-    services.reconcile().await.expect("startup reconciliation");
     Fixture { _scratch: scratch, path, scope, services, store }
 }
 

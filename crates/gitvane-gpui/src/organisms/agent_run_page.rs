@@ -27,7 +27,7 @@ use crate::model::{
     tool_call_deadline,
 };
 use crate::molecules::{
-    agent_no_repository, centred_empty_state, inspector_field_row, timeline_row,
+    agent_no_repository, centred_empty_state, inspector_field_row, outlined_card, timeline_row,
 };
 use crate::organisms::{ReportSuggestion, discard_confirmation, review_report, scrim_modal};
 use crate::theme::{self, ThemeStyle};
@@ -189,10 +189,9 @@ fn head(run: &AgentRun, page: &RunPage, on_action: &Handler) -> Div {
 }
 
 fn card(tone: BadgeTone) -> Div {
-    layout::column(layout::NORMAL)
+    outlined_card()
+        .gap(layout::NORMAL)
         .flex_none()
-        .radius_md()
-        .border_1()
         .border_color(rgb(tone.color()))
         .p(px(theme::SPACE_12_PX))
 }

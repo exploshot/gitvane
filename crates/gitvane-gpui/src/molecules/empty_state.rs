@@ -1,6 +1,6 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, FontWeight, SharedString, div, px, rgb};
+use gpui::{AnyElement, Div, FontWeight, SharedString, div, px, rgb};
 
 use crate::atoms::{IconName, IconSize, icon, icon_sized, muted_text};
 use crate::copy;
@@ -18,6 +18,14 @@ pub fn empty_state(
         .py_4()
         .child(div().child(line.into()))
         .children(detail.map(muted_text))
+}
+
+pub fn padded_empty_state(
+    line: &'static str,
+    detail: Option<&'static str>,
+    selector: &'static str,
+) -> AnyElement {
+    empty_state(line, detail, selector).p_3().into_any_element()
 }
 
 pub fn centred_notice_state(

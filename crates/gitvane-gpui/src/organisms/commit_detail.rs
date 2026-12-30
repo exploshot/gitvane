@@ -26,7 +26,8 @@ use crate::model::{
 };
 use crate::molecules::{
     CommitHeaderProps, HashAction, IssueHover, IssueOpen, RowContext, changed_file_row,
-    commit_header, directory_row, empty_state, panel_header, stat_summary, untitled_panel_header,
+    commit_header, directory_row, empty_state, padded_empty_state, panel_header, stat_summary,
+    untitled_panel_header,
 };
 use crate::theme;
 use gpui_base::v_flex;
@@ -101,10 +102,6 @@ fn clock_notice(line: &'static str, detail: Option<&'static str>, sha: Option<&s
         .into_any_element()
 }
 
-fn notice(line: &'static str, detail: Option<&'static str>) -> AnyElement {
-    empty_state(line, detail, DETAIL_EMPTY_SELECTOR).p_3().into_any_element()
-}
-
 fn pending_body() -> AnyElement {
     div().flex_1().debug_selector(|| DETAIL_EMPTY_SELECTOR.to_owned()).into_any_element()
 }
@@ -161,7 +158,7 @@ fn detail_row(
 fn file_list(props: &CommitDetail, actions: &DetailActions) -> AnyElement {
     let model = props.model;
     if model.is_empty() {
-        return notice(copy::DETAIL_NO_FILES, None);
+        return padded_empty_state(copy::DETAIL_NO_FILES, None, DETAIL_EMPTY_SELECTOR);
     }
     let total = model.row_count();
     let heights = RowHeights::uniform(total, theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
@@ -218,7 +215,9 @@ pub fn commit_detail(props: &CommitDetail, actions: &DetailActions) -> Div {
             Some(copy::DETAIL_SELECTED_GUIDANCE),
             props.model.missing_sha(),
         ),
-        DetailStatus::Unavailable(reason) => notice(reason.line(), Some(reason.detail())),
+        DetailStatus::Unavailable(reason) => {
+            padded_empty_state(reason.line(), Some(reason.detail()), DETAIL_EMPTY_SELECTOR)
+        }
         DetailStatus::Ready => scrollbar_frame(
             DETAIL_SCROLL_ID,
             props.scroll,

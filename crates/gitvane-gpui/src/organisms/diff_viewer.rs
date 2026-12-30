@@ -41,7 +41,7 @@ use crate::molecules::{
     BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, LfsDownloadState, OverflowItem,
     OverflowMenu, Segment, TicketLinks, blame_cell, blocked_hunk_action, context_gap, empty_state,
     file_stat_cells, hunk_actions, hunk_header, hunk_stepper, inspection_row, lfs_download_row,
-    overflow_menu, review_mark_toggle, segmented_control,
+    overflow_menu, padded_empty_state, review_mark_toggle, segmented_control,
 };
 use crate::organisms::node_canvas::measure_layer;
 use crate::organisms::source_editor::{SourceEditor, source_editor};
@@ -1184,10 +1184,6 @@ fn loading_body() -> AnyElement {
         .into_any_element()
 }
 
-fn notice_body(line: &'static str, detail: Option<&'static str>) -> AnyElement {
-    empty_state(line, detail, DIFF_EMPTY_SELECTOR).p_3().into_any_element()
-}
-
 fn click_with<T: Clone + 'static>(action: &ChoiceAction<T>, value: T) -> ClickHandler {
     let action = Rc::clone(action);
     Box::new(move |_, _, cx| action(value.clone(), cx))
@@ -1217,9 +1213,11 @@ fn inspection_body(tools: DiffTools) -> AnyElement {
         InspectionStatus::Closed | InspectionStatus::Loading | InspectionStatus::Failed => {
             pending_body()
         }
-        InspectionStatus::Unavailable(reason) => notice_body(reason.line(), Some(reason.detail())),
+        InspectionStatus::Unavailable(reason) => {
+            padded_empty_state(reason.line(), Some(reason.detail()), DIFF_EMPTY_SELECTOR)
+        }
         InspectionStatus::Ready if inspection.is_empty() => {
-            notice_body(copy::INSPECTION_NO_HISTORY, None)
+            padded_empty_state(copy::INSPECTION_NO_HISTORY, None, DIFF_EMPTY_SELECTOR)
         }
         InspectionStatus::Ready => {
             let total = inspection.len();
@@ -1252,7 +1250,7 @@ fn blame_file_row(tools: BlameTools, line: &BlameLine) -> AnyElement {
 fn blame_file_body(tools: BlameTools, scroll: &ScrollHandle) -> AnyElement {
     let blame = tools.blame;
     if blame.is_empty() {
-        return notice_body(copy::INSPECTION_NO_LINES, None);
+        return padded_empty_state(copy::INSPECTION_NO_LINES, None, DIFF_EMPTY_SELECTOR);
     }
     let total = blame.len();
     let window = scrolled_rows(scroll, total, theme::sized(theme::ROW_H_DENSE_PX));
@@ -1273,7 +1271,7 @@ fn diff_body(props: &DiffViewer, heights: &RowHeights, top: usize) -> AnyElement
         DiffStatus::Ready => None,
     };
     match notice {
-        Some(Some(line)) => notice_body(line, None),
+        Some(Some(line)) => padded_empty_state(line, None, DIFF_EMPTY_SELECTOR),
         Some(None) => pending_body(),
         None => {
             let window = flow_window(props.scroll, heights);

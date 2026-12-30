@@ -182,7 +182,7 @@ pub use draft_editor::{DraftEditor, DraftEditorExtra, draft_editor};
 pub use ecosystem_editor::ecosystem_editor;
 pub use empty_state::{
     agent_no_repository, centred_empty_state, centred_notice_state, empty_state, icon_empty_state,
-    searched_empty_state,
+    padded_empty_state, searched_empty_state,
 };
 pub use engine_metrics_badge::engine_metrics_badge;
 pub use explained_title::{explained_heading, explained_input, explained_title};

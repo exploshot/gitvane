@@ -18,7 +18,6 @@ use crate::organisms::node_canvas::{local, measure_layer};
 use crate::organisms::{ModalSections, ModalShell, modal_bar, modal_shell};
 use crate::theme;
 
-const HEADER_PX: f32 = 52.0;
 const MIN_SIZE: Point2 = (640.0, 400.0);
 const WINDOW_SHARE: f32 = 0.9;
 const FIT_RANGE: Point2 = (0.5, 1.6);
@@ -58,14 +57,17 @@ impl Opening {
             (f32::from(available.height) - theme::TITLEBAR_HEIGHT_PX) * WINDOW_SHARE,
         );
         let content = Rect::new(0.0, 0.0, size.0.max(1.0), size.1.max(1.0));
-        let mut viewport = Viewport::new((maximum.0, (maximum.1 - HEADER_PX).max(0.0)));
+        let mut viewport =
+            Viewport::new((maximum.0, (maximum.1 - theme::TITLEBAR_HEIGHT_PX).max(0.0)));
         viewport.fit_between(content, FIT_RANGE);
         let padding = crate::model::FIT_PADDING_PX * 2.0;
         let panel = (
             (size.0 * viewport.scale + padding).max(MIN_SIZE.0).min(maximum.0),
-            (size.1 * viewport.scale + padding + HEADER_PX).max(MIN_SIZE.1).min(maximum.1),
+            (size.1 * viewport.scale + padding + theme::TITLEBAR_HEIGHT_PX)
+                .max(MIN_SIZE.1)
+                .min(maximum.1),
         );
-        viewport.size = (panel.0, (panel.1 - HEADER_PX).max(0.0));
+        viewport.size = (panel.0, (panel.1 - theme::TITLEBAR_HEIGHT_PX).max(0.0));
         viewport.fit_between(content, FIT_RANGE);
         let focus = cx.focus_handle();
         let previous = window.focused(cx);
@@ -174,7 +176,7 @@ impl RenderOnce for FullSizeView {
         let close_on_close = on_close.clone();
         let centre = (viewport.size.0 / 2.0, viewport.size.1 / 2.0);
         let header = modal_bar()
-            .h(px(HEADER_PX))
+            .h(px(theme::TITLEBAR_HEIGHT_PX))
             .flex_none()
             .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(self.title))
             .child(

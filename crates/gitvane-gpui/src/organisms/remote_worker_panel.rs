@@ -20,9 +20,6 @@ use crate::theme;
 
 use gpui_component::scroll::Scrollable;
 
-const INPUT_MIN_HEIGHT_PX: f32 = 72.0;
-const LOGS_MAX_HEIGHT_PX: f32 = 256.0;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkerAction {
     Type(String),
@@ -58,7 +55,7 @@ fn log_view(run: &WorkerRun) -> Scrollable<Stateful<Div>> {
             },
         }),
     )
-    .max_h(px(LOGS_MAX_HEIGHT_PX))
+    .max_h(px(theme::REMOTE_WORKER_LOGS_MAX_HEIGHT_PX))
     .scroll_y_fit(WORKER_LOGS_ID)
 }
 
@@ -115,7 +112,7 @@ pub fn remote_worker_panel(panel: &WorkerPanel, on_action: &WorkerHandler) -> Di
                         copy::WORKER_TASK_PLACEHOLDER,
                         edit_action(on_action, WorkerAction::Type),
                     )
-                    .multiline(INPUT_MIN_HEIGHT_PX),
+                    .multiline(theme::REMOTE_WORKER_INPUT_MIN_HEIGHT_PX),
                 ),
             )
             .children(panel.blocked.then(|| muted_row(copy::WORKER_BUSY)))

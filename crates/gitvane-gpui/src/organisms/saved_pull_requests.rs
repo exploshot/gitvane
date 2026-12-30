@@ -33,7 +33,6 @@ use crate::organisms::{
 use crate::theme;
 use gpui_base::v_flex;
 
-const CLAUSE_MENU_WIDTH_PX: f32 = 220.0;
 const SAVED_NAMING_IDS: NamePromptIds = NamePromptIds {
     title: copy::SAVED_FILTER_TITLE,
     selector: SAVED_NAMING_SELECTOR,
@@ -44,7 +43,6 @@ const SAVED_NAMING_IDS: NamePromptIds = NamePromptIds {
 const INVALID_CLAUSE_PART: &str = "remove";
 const INVALID_CLAUSE_REPAIR_PART: &str = "repair";
 const INVALID_CLAUSE_VALUE_PART: &str = "value";
-const FILTER_POPOVER_MIN_HEIGHT_PX: f32 = 420.0;
 
 pub type SavedHandler = ActionHandler<SavedAction>;
 
@@ -136,7 +134,7 @@ fn clause_row(index: usize, clause: &Clause, editor: &ViewEditor, on_action: &Sa
             saved_clause_id(index, SAVED_CLAUSE_FIELD_PART),
             trigger,
             menu,
-            CLAUSE_MENU_WIDTH_PX,
+            theme::SAVED_CLAUSE_MENU_WIDTH_PX,
             DropdownAlign::Start,
             move |_, _, cx| dismiss(SavedAction::CloseMenu, cx),
         ))
@@ -352,7 +350,7 @@ pub fn filter_popover(
             .flex_col()
             .gap_3()
             .p_3()
-            .min_h(px(FILTER_POPOVER_MIN_HEIGHT_PX))
+            .min_h(px(theme::PR_FILTER_POPOVER_MIN_HEIGHT_PX))
             .child(builder(draft, on_action))
             .child(
                 layout::inline(layout::NORMAL)

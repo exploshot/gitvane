@@ -786,7 +786,11 @@ pub(super) fn named_run_title(name: Option<&str>, kind: RunKind, run_id: AgentRu
         None => {
             let label = match kind {
                 RunKind::Reviewer => copy::AGENT_RUN_TITLE_REVIEW,
-                RunKind::LocalTask | RunKind::Author | RunKind::Conflict => run_kind_label(kind),
+                RunKind::LocalTask
+                | RunKind::Author
+                | RunKind::Conflict
+                | RunKind::UserLayerBuild
+                | RunKind::AccountSignIn => run_kind_label(kind),
             };
             copy::agent_runs_short_title(label, &short_id(run_id))
         }

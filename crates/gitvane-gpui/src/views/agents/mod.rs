@@ -9,7 +9,7 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, ScrollHandle,
-    SharedString, Stateful, WeakEntity, Window, div, px,
+    SharedString, Stateful, WeakEntity, Window, div,
 };
 use gpui_base::v_flex;
 

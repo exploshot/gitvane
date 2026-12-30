@@ -112,9 +112,9 @@ use crate::model::{
     WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout, WorktreeRowView,
     commit_prefix, contains_revision, current_worktree, log_filter, message_notices, next_hit,
     reorder_block, row_scroll_offset_px, saved_view_id, short_oid, sidebar_sections, stash_label,
-    unavailable_line, watch_start_effect, with_saved_views, with_worktree_overlaps,
-    with_worktree_readouts, worktree_overlap_hints, worktree_rows, worktree_status_targets,
-    worktree_unavailable_line,
+    unavailable_line, watch_start_effect, with_run_titles, with_saved_views,
+    with_worktree_overlaps, with_worktree_readouts, worktree_overlap_hints, worktree_rows,
+    worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{
     BisectBarAction, BisectBarView, BisectCommitRef, BisectMarks, BisectModel, BisectPreviewAction,
@@ -659,6 +659,7 @@ pub struct RepositoryView {
     settings: RepositorySettingsModel,
     integrations: integrations::IntegrationsState,
     agents: Option<Entity<AgentsView>>,
+    run_titles: HashMap<String, String>,
     pub(super) repository_pull_requests: RepositoryPullRequestsModel,
     pub(super) preview_host: Entity<super::pull_request_preview::PullRequestPreviewHost>,
     outbox: OutboxList,
@@ -1009,6 +1010,7 @@ impl RepositoryView {
             settings: RepositorySettingsModel::default(),
             integrations: integrations::IntegrationsState::new(cx),
             agents: None,
+            run_titles: HashMap::new(),
             repository_pull_requests: RepositoryPullRequestsModel::default(),
             preview_host,
             outbox: OutboxList::default(),
@@ -1481,13 +1483,13 @@ impl RepositoryView {
             .zip(self.working.change_counts())
             .map(|(tree, counts)| (tree.path.as_str(), WorktreeReadout::Counts(counts)));
         let text_query = if contains_revision(&self.filter).is_some() { "" } else { &self.filter };
+        let sections = with_run_titles(
+            self.branch_contains.restrict(self.base_sections(data, text_query)),
+            &self.run_titles,
+        );
         self.sidebar_layout.arrange(with_saved_views(
             with_worktree_overlaps(
-                with_worktree_readouts(
-                    self.branch_contains.restrict(self.base_sections(data, text_query)),
-                    &self.worktree_counts,
-                    current,
-                ),
+                with_worktree_readouts(sections, &self.worktree_counts, current),
                 &self.worktree_overlaps,
             ),
             &self.saved_views,

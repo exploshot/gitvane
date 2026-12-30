@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Instant, SystemTime};
@@ -302,6 +302,11 @@ impl AgentsView {
 
     pub fn run_folders(&self) -> impl Iterator<Item = AgentFolder> {
         self.runs.folders()
+    }
+
+    pub fn run_titles(&self) -> HashMap<String, String> {
+        let runs = self.runs.runs().iter();
+        runs.map(|run| (run.run_id.to_hex(), run_title(run))).collect()
     }
 
     pub fn run_rows(&self) -> SourceState<Vec<RunRow>> {

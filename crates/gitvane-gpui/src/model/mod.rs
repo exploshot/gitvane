@@ -673,8 +673,8 @@ pub use repository::{
     StashRowAction, StickySection, WatchStartEffect, local_branch_row_id,
     mutation_unavailable_reason, names_remote, remote_branch_row_id, remote_name_row_id,
     saved_view_id, sidebar_sections, stash_index, sticky_section, unavailable_line,
-    unavailable_reason, watch_start_effect, with_saved_views, with_worktree_overlaps,
-    with_worktree_readouts,
+    unavailable_reason, watch_start_effect, with_run_titles, with_saved_views,
+    with_worktree_overlaps, with_worktree_readouts,
 };
 pub use repository::{OfferedOperations, STOPPED_ACTIONS, is_offered};
 pub use repository::{TAG_REF_PREFIX, TrackerIndex, tracker_index};

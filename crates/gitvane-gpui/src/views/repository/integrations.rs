@@ -63,7 +63,13 @@ impl IntegrationsState {
 impl RepositoryView {
     pub fn attach_agents(&mut self, agents: Entity<AgentsView>, cx: &mut Context<Self>) {
         let mut counted = agents.read(cx).repository_needs_you_count();
-        cx.observe(&agents, move |_, agents, cx| {
+        self.run_titles = agents.read(cx).run_titles();
+        cx.observe(&agents, move |view, agents, cx| {
+            let titles = agents.read(cx).run_titles();
+            if titles != view.run_titles {
+                view.run_titles = titles;
+                cx.notify();
+            }
             let needs_you = agents.read(cx).repository_needs_you_count();
             if needs_you != counted {
                 counted = needs_you;

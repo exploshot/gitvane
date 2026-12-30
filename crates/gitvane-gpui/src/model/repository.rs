@@ -36,6 +36,7 @@ const TAG_ID_PREFIX: &str = "tag:";
 pub use shared_types::TAG_REF_PREFIX;
 const STASH_ID_PREFIX: &str = "stash:";
 const WORKTREE_ID_PREFIX: &str = "worktree:";
+const AGENT_CHECKOUT_LEAF: &str = "checkout";
 const SUBMODULE_ID_PREFIX: &str = "submodule:";
 const SUBTREE_ID_PREFIX: &str = "subtree:";
 const SAVED_VIEW_ID_PREFIX: &str = "saved-pr-view:";
@@ -1242,6 +1243,26 @@ pub fn with_worktree_readouts(
                 Some((current_path, readout)) if current_path == path => Some(readout),
                 _ => readouts.get(path).copied(),
             };
+        }
+    }
+    sections
+}
+
+fn agent_run_of(path: &str) -> Option<&str> {
+    let checkout = Path::new(path);
+    let run = checkout.parent()?.file_name()?.to_str()?;
+    checkout.file_name().is_some_and(|leaf| leaf == AGENT_CHECKOUT_LEAF).then_some(run)
+}
+
+pub fn with_run_titles(
+    mut sections: Vec<RefSection>,
+    titles: &HashMap<String, String>,
+) -> Vec<RefSection> {
+    let rows = sections.iter_mut().flat_map(|section| section.groups.iter_mut());
+    for row in rows.flat_map(|group| group.rows.iter_mut()) {
+        let run = row.id.strip_prefix(WORKTREE_ID_PREFIX).and_then(agent_run_of);
+        if let Some(title) = run.and_then(|run| titles.get(run)) {
+            row.label.clone_from(title);
         }
     }
     sections

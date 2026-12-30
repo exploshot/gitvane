@@ -287,4 +287,34 @@ impl BusMcpTool {
             _ => "string",
         }
     }
+
+    pub fn wake_prompt() -> String {
+        let tools = Self::ALL.map(Self::described).join("; ");
+        format!(
+            "Call the tool {INBOX_LIST_TOOL_NAME} of the MCP server {MCP_SERVER_NAME} to read \
+             pending inbox messages, then handle them according to your existing task \
+             instructions. These are the server's inbox tools and their arguments. {tools}. The \
+             tool description files cannot be read and are not needed."
+        )
+    }
+
+    fn described(self) -> String {
+        format!(
+            "{} (requires {}, may take {})",
+            self.name(),
+            Self::described_arguments(self.required_arguments()),
+            Self::described_arguments(self.optional_arguments())
+        )
+    }
+
+    fn described_arguments(arguments: &[&str]) -> String {
+        if arguments.is_empty() {
+            return "none".to_owned();
+        }
+        arguments
+            .iter()
+            .map(|argument| format!("{argument} {}", Self::argument_type(argument)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
 }

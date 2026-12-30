@@ -1,9 +1,10 @@
 use serde_json::json;
 use shared_types::agent_bus::{
-    BusDeliveryId, BusPrincipalId, INBOX_ACK_TOOL_NAME, INBOX_LIST_TOOL_NAME, INBOX_READ_TOOL_NAME,
-    MESSAGE_SEND_TOOL_NAME, McpInboxAckRequest, McpInboxListRequest, McpInboxReadRequest,
-    McpMessageSendRequest,
+    BusDeliveryId, BusMcpTool, BusPrincipalId, INBOX_ACK_TOOL_NAME, INBOX_LIST_TOOL_NAME,
+    INBOX_READ_TOOL_NAME, MESSAGE_SEND_TOOL_NAME, McpInboxAckRequest, McpInboxListRequest,
+    McpInboxReadRequest, McpMessageSendRequest,
 };
+use shared_types::agent_runtime::BoundedText;
 
 #[test]
 fn mcp_tool_shapes_use_implicit_sender_and_inbox() {
@@ -65,4 +66,12 @@ fn mcp_tool_shapes_use_implicit_sender_and_inbox() {
         }))
         .is_err()
     );
+}
+
+#[test]
+fn wake_prompt_passes_the_run_text_check() {
+    let prompt = BusMcpTool::wake_prompt();
+    assert!(BusMcpTool::ALL.len() >= 4);
+    assert!(BusMcpTool::ALL.iter().all(|tool| prompt.contains(tool.name())));
+    BoundedText::new(prompt).expect("wake prompt is accepted as run text");
 }

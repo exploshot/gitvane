@@ -88,8 +88,8 @@ pub fn grant_time_label(unix_seconds: i64, subject: &str) -> Result<String> {
 }
 
 pub fn fetched_label(millis: Option<i64>) -> String {
-    match millis.and_then(DateTime::<Utc>::from_timestamp_millis) {
-        Some(at) => at.format(copy::FETCHED_FORMAT).to_string(),
+    match millis.and_then(absolute_label) {
+        Some(label) => label,
         None => copy::FETCHED_UNAVAILABLE.to_owned(),
     }
 }

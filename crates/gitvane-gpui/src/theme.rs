@@ -643,7 +643,6 @@ pub const SPLIT_HIT_PX: f32 = 8.0;
 pub const SPLIT_LINE_PX: f32 = 1.0;
 pub const SPLIT_LINE_ACTIVE_PX: f32 = 2.0;
 pub const PAGE_MAX_FORM_PX: f32 = 760.0;
-pub const AGENT_SETUP_MAX_WIDTH_PX: f32 = 640.0;
 pub const PANEL_HEADER_H_PX: f32 = 28.0;
 pub const TOOLTIP_OPEN_MS: u64 = 300;
 pub const TOOLTIP_WARM_MS: u64 = 300;

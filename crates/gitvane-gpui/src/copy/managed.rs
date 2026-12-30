@@ -231,7 +231,7 @@ const BYTE_UNITS: [&str; 3] = ["KiB", "MiB", "GiB"];
 const BYTE_UNIT_STEP: u128 = 1024;
 const BYTE_DECIMAL_SCALE: f64 = 10.0;
 
-pub(super) fn scaled_bytes(bytes: u128) -> String {
+pub fn scaled_bytes(bytes: u128) -> String {
     if bytes < BYTE_UNIT_STEP {
         return format!("{bytes} B");
     }

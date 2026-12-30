@@ -1,6 +1,6 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{Div, div, px};
+use gpui::{Div, div};
 use gpui_base::v_flex;
 use shared_types::RepositoryAgentChoice;
 
@@ -14,7 +14,6 @@ use crate::element_ids::{
 };
 use crate::model::{AgentSetupAction, AgentSetupModel, ChoiceLoad, SetupStep, SetupStepState};
 use crate::molecules::label_actions_row;
-use crate::theme;
 
 fn step_row(number: usize, step: &SetupStep, on_action: &ActionHandler<AgentSetupAction>) -> Div {
     let (label, tone) = match step.state {
@@ -71,9 +70,7 @@ pub fn agent_setup_guide(
         ChoiceLoad::Failed => true,
         ChoiceLoad::Loaded => !model.gaps.loading(),
     };
-    let content = layout::column(layout::WIDE)
-        .max_w(px(theme::AGENT_SETUP_MAX_WIDTH_PX))
-        .child(title_row(can_check, explanation(repository_choice), on_action));
+    let content = v_flex().child(title_row(can_check, explanation(repository_choice), on_action));
     let content = match (choice_load, repository_choice) {
         (ChoiceLoad::Loading, _) => content.child(meta_text(copy::AGENT_SETUP_CHECKING)),
         (ChoiceLoad::Failed, _) => content.child(meta_text(copy::AGENT_SETUP_STEP_UNKNOWN)),
@@ -92,5 +89,5 @@ pub fn agent_setup_guide(
             })
         }
     };
-    v_flex().size_full().p(px(theme::SPACE_16_PX)).child(content)
+    content
 }

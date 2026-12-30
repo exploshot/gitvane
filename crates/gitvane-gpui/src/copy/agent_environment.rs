@@ -16,7 +16,7 @@ pub const AGENT_ENV_APPROVE_TITLE: &str = "Approve egress hosts";
 pub const AGENT_ENV_APPROVE_WARNING: &str =
     "Agents in this repository may reach these hosts. The list comes from the repository.";
 
-pub const AGENT_ENV_HOSTS_TITLE: &str = "Egress hosts";
+pub const AGENT_ENV_HOSTS_TITLE: &str = "Allowed addresses";
 pub const AGENT_ENV_FACT_SNAPSHOT: &str = "Snapshot";
 pub const AGENT_ENV_CACHED: &str = "Cached";
 pub const AGENT_ENV_NOT_CACHED: &str = "Not cached";

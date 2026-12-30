@@ -76,7 +76,7 @@ pub fn agent_environment_panel(model: &AgentEnvironmentModel, on_action: &Handle
             copy::AGENT_ENV_CACHE,
             &copy::ABOUT_ROW_AGENT_CACHE,
             [
-                badge(copy::consent_bytes(status.cache.bytes), BadgeTone::Neutral)
+                badge(copy::scaled_bytes(status.cache.bytes.into()), BadgeTone::Neutral)
                     .into_any_element(),
                 action_button(model, prune, Action::Prune, on_action),
             ],
@@ -90,7 +90,7 @@ pub fn agent_environment_panel(model: &AgentEnvironmentModel, on_action: &Handle
         );
         let mut facts = vec![
             (copy::AGENT_ENV_FACT_ENTRIES, status.cache.entries.to_string()),
-            (copy::AGENT_ENV_FACT_BUDGET, copy::consent_bytes(status.cache.budget_bytes)),
+            (copy::AGENT_ENV_FACT_BUDGET, copy::scaled_bytes(status.cache.budget_bytes.into())),
         ];
         if let Some(key) = &status.snapshot_key {
             facts.insert(0, (copy::AGENT_ENV_FACT_KEY, escape_control(key)));

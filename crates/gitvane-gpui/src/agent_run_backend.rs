@@ -32,7 +32,11 @@ use shared_types::flow::FlowExecution;
 use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::repository_insights::{RepositoryAgentRunStats, RepositoryAgentRunStatsOutcome};
 use shared_types::review_target::ReviewTarget;
-use shared_types::{AgentRun, AgentRunId, AgentWorktreeLease, BranchRef, RepositoryAgentChoice};
+use shared_types::{
+    AgentRun, AgentRunId, AgentWorktreeLease, BranchRef, ListLocalCheckDefinitionsRequest,
+    LocalCheckDefinition, PutLocalCheckDefinitionRequest, RemoveLocalCheckDefinitionRequest,
+    RepositoryAgentChoice,
+};
 use store::ProfileChangeFeed;
 use tokio::runtime::Handle;
 use workspace_runtime::agent_author::{AuthorPublishOutcome, RunBrief};
@@ -53,6 +57,7 @@ use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::automatic_review::is_automatic_review;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::flow_service;
+use workspace_runtime::local_checks;
 use workspace_runtime::operational_settings::{app_settings, cli_for_role};
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::vm_sign_ins::queued_sign_in_demand;
@@ -70,6 +75,14 @@ pub struct AgentRunBackend {
     handle: Handle,
     store: Arc<store::SqlStore>,
     engine: Option<RepositoryRuntime>,
+}
+
+async fn listed_checks(
+    store: &store::SqlStore,
+    repository_path: String,
+) -> Result<Vec<LocalCheckDefinition>> {
+    let request = ListLocalCheckDefinitionsRequest { repository_path };
+    local_checks::list_local_check_definitions(store, request).await
 }
 
 const ENVIRONMENT_OPERATION: &str = "agent environment";
@@ -655,6 +668,46 @@ impl AgentRunBackend {
                 }
             }
             Ok(stats)
+        })
+    }
+
+    pub fn local_checks(
+        &self,
+        repository_path: String,
+    ) -> RuntimeFuture<Vec<LocalCheckDefinition>> {
+        let store = Arc::clone(&self.store);
+        run_on(&self.handle, async move { listed_checks(&store, repository_path).await })
+    }
+
+    pub fn save_local_check(
+        &self,
+        repository_path: String,
+        definition: LocalCheckDefinition,
+    ) -> RuntimeFuture<Vec<LocalCheckDefinition>> {
+        let store = Arc::clone(&self.store);
+        run_on(&self.handle, async move {
+            let request = PutLocalCheckDefinitionRequest {
+                repository_path: repository_path.clone(),
+                definition,
+            };
+            local_checks::put_local_check_definition(&store, request).await?;
+            listed_checks(&store, repository_path).await
+        })
+    }
+
+    pub fn remove_local_check(
+        &self,
+        repository_path: String,
+        name: String,
+    ) -> RuntimeFuture<Vec<LocalCheckDefinition>> {
+        let store = Arc::clone(&self.store);
+        run_on(&self.handle, async move {
+            let request = RemoveLocalCheckDefinitionRequest {
+                repository_path: repository_path.clone(),
+                name,
+            };
+            local_checks::remove_local_check_definition(&store, request).await?;
+            listed_checks(&store, repository_path).await
         })
     }
 

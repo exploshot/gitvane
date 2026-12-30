@@ -172,8 +172,7 @@ pub const FLOW_SIMULATE_RUN: &str = "Show the path";
 pub const FLOW_SIMULATE_PREVIOUS: &str = "Previous step";
 pub const FLOW_SIMULATE_NEXT: &str = "Next step";
 pub const FLOW_SIMULATE_ON_PATH: &str = "On path";
-pub const FLOW_NO_CHECKS_SET_UP: &str =
-    "No checks are set up for this repository, and the app cannot add one yet.";
+pub const FLOW_NO_CHECKS_SET_UP: &str = "No checks are set up for this repository.";
 pub const FLOW_DECISION_STALE: &str =
     "The run changed since it was shown, so the decision was not sent";
 pub const FLOW_CREATED_NOT_OPENED: &str =

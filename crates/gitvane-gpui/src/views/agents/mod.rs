@@ -36,11 +36,11 @@ use crate::model::times::epoch_seconds;
 use crate::model::{
     AgentChannelsModel, AgentEnvironmentModel, AgentFolder, AgentRunAction, AgentRunsModel,
     AgentSetupModel, AgentStartQuestionModel, AgentTaskDraft, AgentWindow, AgentsMode, AgentsScope,
-    CanvasBounds, ChangesTarget, ControlRequest, DecisionGate, DecisionRequest, DragOutcome,
-    FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, FlowWindow,
-    ManagedPage, ModelSignIn, Rect, ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow,
-    Selection, SourceState, SplitSide, TaskBase, TaskDrafts, Worktrees, canvas_centre,
-    is_included_flow, output_note, publish_notice, run_title, step_target,
+    CanvasBounds, ChangesTarget, ChecksForm, ControlRequest, DecisionGate, DecisionRequest,
+    DragOutcome, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab,
+    FlowWindow, ManagedPage, ModelSignIn, Rect, ReplayOutcome, RepositoryChoice, RunControl,
+    RunDraft, RunRow, Selection, SourceState, SplitSide, TaskBase, TaskDrafts, Worktrees,
+    canvas_centre, is_included_flow, output_note, publish_notice, run_title, step_target,
 };
 use crate::molecules::{DialogFocus, PickerRow};
 use crate::organisms::{
@@ -64,6 +64,7 @@ use shared_types::flow::FlowRecord;
 use sign_ins::Attention;
 
 mod channels;
+mod checks;
 mod dispatch;
 mod environment;
 mod release;
@@ -123,6 +124,8 @@ pub struct AgentsView {
     start_question: AgentStartQuestionModel,
     question_focus: DialogFocus,
     release_focus: DialogFocus,
+    checks: Option<ChecksForm>,
+    checks_focus: DialogFocus,
     published_attention: Option<(String, Option<String>)>,
     limit_offered: bool,
     run_owners: RunOwnerSet,
@@ -189,6 +192,8 @@ impl AgentsView {
             start_question: AgentStartQuestionModel::default(),
             question_focus: DialogFocus::new(cx),
             release_focus: DialogFocus::new(cx),
+            checks: None,
+            checks_focus: DialogFocus::new(cx),
             published_attention: None,
             limit_offered: false,
             run_owners: RunOwnerSet::new(),
@@ -1197,6 +1202,11 @@ impl AgentsView {
                 None,
                 cx,
             ),
+            AgentRunAction::OpenChecks => {
+                if let Some(repository) = self.home_path() {
+                    self.open_checks(repository, cx);
+                }
+            }
             AgentRunAction::OpenAgentAccessQuestion => {
                 if let Some(path) = self.selected_folder() {
                     self.start_question.open_choice(path);
@@ -1244,7 +1254,8 @@ impl AgentsView {
             AgentWindow::Setup => {
                 let guide = self.setup_guide(cx).into_any_element();
                 let [environment, pool] = self.environment_panels(cx);
-                let panels = [guide, environment, pool];
+                let checks = self.checks_row(cx);
+                let panels = [guide, checks, environment, pool];
                 agent_setup_body(&self.runs, &self.worktrees, panels, on_action)
             }
             AgentWindow::Usage => agent_usage_body(&self.runs),
@@ -1813,6 +1824,7 @@ impl AgentsView {
             FlowAction::ChooseOutcome { node, outcome } => self.model.choose_outcome(node, outcome),
             FlowAction::RunSimulation => self.edit(cx, FlowLibraryModel::run_simulation),
             FlowAction::SimulationStep(position) => self.model.show_simulation_step(position),
+            FlowAction::SetUpChecks(repository) => self.open_checks(repository, cx),
             FlowAction::DecideRun(shown) => {
                 let gate = self.model.request_decision(shown);
                 self.pass_decision(gate, cx);
@@ -2035,6 +2047,7 @@ impl Render for AgentsView {
             || self.model.run().is_open()
             || self.model.window().is_some_and(|window| window != FlowWindow::Discard);
         self.release_focus.follow_inside(modal_open, window, cx);
+        self.checks_focus.follow_inside(self.checks.is_some(), window, cx);
         let row = || div().flex().size_full();
         let pane = |row: Div| div().flex_1().min_h_0().child(row);
         let repository = self
@@ -2122,6 +2135,6 @@ impl Render for AgentsView {
                     .children(flow_discard_confirmation(&self.model, &on_action))
             }
         };
-        layout.children(header).child(body)
+        layout.children(header).child(body).children(self.checks_dialog(cx))
     }
 }

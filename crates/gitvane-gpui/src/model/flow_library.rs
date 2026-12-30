@@ -131,6 +131,7 @@ pub enum FlowAction {
     OpenAgentRun(String),
     PrepareGuest,
     DecideRun(DecisionRequest),
+    SetUpChecks(String),
     ChooseOutcome { node: String, outcome: &'static str },
     RunSimulation,
     SimulationStep(usize),

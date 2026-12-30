@@ -40,7 +40,7 @@ const COMMIT_OID_BYTES: usize = 40;
 const CLOCK_UNAVAILABLE: &str = "local check timestamp is unavailable";
 const WORKER_FAILURE: &str = "local check worker failed";
 const GUEST_SHELL: &str = "/bin/sh";
-const GUEST_SHELL_NAME: &str = "sh";
+pub const GUEST_SHELL_NAME: &str = "sh";
 const MAX_PULL_REQUEST_ID_BYTES: usize = git_engine::MAX_LOCAL_PULL_REQUEST_ID_BYTES;
 const CHECK_LOCATION_CHANGED: &str =
     "The repository run location changed. Reopen the form before running.";

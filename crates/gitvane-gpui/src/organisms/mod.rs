@@ -63,6 +63,7 @@ mod icon_rail;
 mod insights;
 mod issues;
 mod layer_build;
+mod local_checks;
 mod local_pull_requests;
 mod local_review;
 mod log_view;
@@ -227,6 +228,7 @@ pub use issues::{
     issue_comment_box, issue_sources, issues_panel,
 };
 pub use layer_build::{layer_build, layer_dialog};
+pub use local_checks::{checks_modal, checks_setup_row};
 pub use local_pull_requests::local_pull_requests_list;
 pub use local_review::{
     LocalReviewHandler, LocalReviewWorkspace, local_review_workspace, review_thread,

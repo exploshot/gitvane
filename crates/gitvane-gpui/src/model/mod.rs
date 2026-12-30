@@ -121,6 +121,7 @@ mod issues;
 mod lane_geometry;
 mod layer_form;
 mod load_gate;
+mod local_checks;
 mod local_pull_request_form;
 mod local_pull_requests;
 mod local_review;
@@ -445,8 +446,9 @@ pub use flow_panes::FlowPanes;
 pub use flow_runs::{
     DecisionGate, DecisionRequest, ExecutionRow, FlowDecision, FlowRunsModel, FlowTab, RunEvent,
     RunFilter, RunStepRow, allowed_flow_decisions, execution_run_links, execution_state_label,
-    execution_tone, failure_reason, gate_reasons, is_failure, node_state_label, node_state_tone,
-    run_duration_label, run_events, run_position, run_started_label, run_step_rows, run_verdict,
+    execution_tone, failure_reason, gate_reasons, is_failure, lacks_checks, node_state_label,
+    node_state_tone, run_duration_label, run_events, run_position, run_started_label,
+    run_step_rows, run_verdict,
 };
 pub use flow_simulation::{FlowSimulationModel, OutcomeChoice};
 pub use flow_workspace::{
@@ -506,6 +508,7 @@ pub use lane_geometry::{
 };
 pub use layer_form::{LayerAction, LayerField, LayerForm, LayerSource};
 pub use load_gate::Begin;
+pub use local_checks::{ChecksAction, ChecksField, ChecksForm, DEFAULT_CHECK_MINUTES, check_line};
 pub use local_pull_request_form::{
     LocalPullRequestDraft, LocalPullRequestField, LocalPullRequestForm,
 };

@@ -476,13 +476,14 @@ fn worktree_section(model: &AgentRunsModel, worktrees: &Worktrees, on_action: &H
 pub fn agent_setup_body(
     model: &AgentRunsModel,
     worktrees: &Worktrees,
-    panels: [AnyElement; 3],
+    panels: [AnyElement; 4],
     on_action: &Handler,
 ) -> AnyElement {
-    let [guide, environment, pool] = panels;
+    let [guide, checks, environment, pool] = panels;
     scrolled(
         layout::column(px(theme::SPACE_16_PX))
             .child(guide)
+            .child(checks)
             .child(environment)
             .child(pool)
             .child(worktree_section(model, worktrees, on_action)),

@@ -51,6 +51,23 @@ pub const RULES_EMPTY_SELECTOR: &str = "repository-rules-empty";
 pub const RULE_ADD_ID: &str = "repository-rule-add";
 pub const RULE_DIALOG_SELECTOR: &str = "repository-rule-dialog";
 pub const RULE_INPUT_ID: &str = "repository-rule-input";
+pub const CHECKS_ABOUT_ID: &str = "local-checks-about";
+pub const CHECKS_CLOSE_ID: &str = "local-checks-close";
+pub const CHECKS_DIALOG_SELECTOR: &str = "local-checks-dialog";
+pub const CHECKS_EMPTY_SELECTOR: &str = "local-checks-empty";
+pub const CHECKS_FLOW_ID: &str = "local-checks-flow-open";
+pub const CHECKS_LIST_ID: &str = "local-checks-list";
+pub const CHECKS_OPEN_ID: &str = "local-checks-open";
+pub const CHECKS_SETUP_SELECTOR: &str = "local-checks-setup";
+pub const CHECK_COMMAND_ID: &str = "local-check-command";
+pub const CHECK_MINUTES_ID: &str = "local-check-minutes";
+pub const CHECK_NAME_ID: &str = "local-check-name";
+pub const CHECK_SAVE_ID: &str = "local-check-save";
+
+pub fn check_entry_id(name: &str, part: &str) -> String {
+    format!("local-check-{part}-{name}")
+}
+
 pub const RULE_SAVE_ID: &str = "repository-rule-save";
 pub const RULE_CANCEL_ID: &str = "repository-rule-cancel";
 pub const SKILLS_ABOUT_ID: &str = "repository-skills-about";

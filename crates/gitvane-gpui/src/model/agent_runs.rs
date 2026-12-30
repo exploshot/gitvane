@@ -605,6 +605,7 @@ pub enum AgentRunAction {
     OpenWindow(AgentWindow),
     CloseWindow,
     OpenFlowRun,
+    OpenChecks,
     AddSignIn,
     ToggleFollow,
     OpenArtifact(String),

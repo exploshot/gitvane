@@ -10,7 +10,7 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    FLOW_ALL_RUNS_ID, FLOW_DETAILS_ID, FLOW_RUNS_EMPTY_SELECTOR, FLOW_RUNS_LIST_ID,
+    CHECKS_FLOW_ID, FLOW_ALL_RUNS_ID, FLOW_DETAILS_ID, FLOW_RUNS_EMPTY_SELECTOR, FLOW_RUNS_LIST_ID,
     FLOW_RUNS_REFRESH_ID, FLOW_RUNS_RUN_ID, RELEASE_CONTINUE_ID, RELEASE_PULL_REQUEST_ID,
     RELEASE_RESOLVE_ID, flow_action_id, flow_decision_id, flow_run_filter_id,
 };
@@ -18,8 +18,8 @@ use crate::messages::escape_control;
 use crate::model::{
     DecisionRequest, FlowAction, FlowDecision, FlowLibraryModel, FlowWindow, ReleaseStartAction,
     RunFilter, allowed_flow_decisions, execution_run_links, execution_state_label, execution_tone,
-    failure_reason, gate_reasons, release_conflict, release_done_lines, review_answers,
-    run_duration_label, run_events, run_position, run_started_label, run_verdict,
+    failure_reason, gate_reasons, lacks_checks, release_conflict, release_done_lines,
+    review_answers, run_duration_label, run_events, run_position, run_started_label, run_verdict,
 };
 use crate::molecules::content_layout as layout;
 use crate::molecules::{
@@ -202,6 +202,23 @@ fn bar(execution: &FlowExecution, on_action: &ActionHandler<FlowAction>) -> Div 
         ))
 }
 
+fn set_up_checks(
+    execution: &FlowExecution,
+    on_action: &ActionHandler<FlowAction>,
+) -> Option<Stateful<Div>> {
+    lacks_checks(execution).then(|| {
+        button(
+            ButtonKind::Primary,
+            CHECKS_FLOW_ID,
+            copy::CHECKS_SET_UP,
+            action_press(
+                on_action,
+                FlowAction::SetUpChecks(execution.package.repository_path.clone()),
+            ),
+        )
+    })
+}
+
 fn decision_card(execution: &FlowExecution, on_action: &ActionHandler<FlowAction>) -> Option<Div> {
     let decisions: Vec<FlowDecision> = allowed_flow_decisions(execution)
         .into_iter()
@@ -217,9 +234,15 @@ fn decision_card(execution: &FlowExecution, on_action: &ActionHandler<FlowAction
                     },
                 ),
             )
-            .child(layout::wrap(layout::NORMAL).children(
-                decisions.into_iter().map(|taken| decision_button(execution, taken, on_action)),
-            ))
+            .child(
+                layout::wrap(layout::NORMAL)
+                    .children(set_up_checks(execution, on_action))
+                    .children(
+                        decisions
+                            .into_iter()
+                            .map(|taken| decision_button(execution, taken, on_action)),
+                    ),
+            )
     })
 }
 

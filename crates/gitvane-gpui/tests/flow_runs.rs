@@ -1,10 +1,14 @@
 use std::path::PathBuf;
+use std::sync::Arc;
+
+use crate::git_fixture::git;
+use gitvane_gpui::agent_run_backend::AgentRunBackend;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    DecisionGate, DecisionRequest, FlowDecision, FlowLibraryModel, ReleaseSubject,
-    RepositoryChoice, RunAnswer, allowed_flow_decisions, failure_reason, gate_reasons,
-    review_answers, run_events,
+    ChecksField, ChecksForm, DecisionGate, DecisionRequest, FlowDecision, FlowLibraryModel,
+    ReleaseSubject, RepositoryChoice, RunAnswer, allowed_flow_decisions, failure_reason,
+    gate_reasons, review_answers, run_events,
 };
 use shared_types::flow::{
     FlowExecution, FlowExecutionEvent, FlowExecutionState, FlowNodeState, FlowPackage,
@@ -273,4 +277,25 @@ fn a_failed_step_says_why_and_a_merge_that_was_approved_can_be_resumed() {
     let model = selected_model(vec![run]);
     let rows = model.runs().rows(0);
     assert!(rows[0].step.as_ref().is_some_and(|step| step.ends_with(REASON)));
+}
+
+#[tokio::test]
+async fn a_check_saved_from_the_form_is_stored_as_a_shell_command() {
+    let directory = tempfile::tempdir().expect("scratch directory");
+    let repository = tempfile::tempdir().expect("repository directory");
+    git(repository.path(), &["init", "--quiet"]);
+    let path = repository.path().to_str().expect("repository path").to_owned();
+    let store = Arc::new(store::open_app_sql_store(directory.path()).expect("sql store"));
+    let backend = AgentRunBackend::new(tokio::runtime::Handle::current(), store, None);
+    let mut form = ChecksForm::new(path.clone());
+    form.type_text(ChecksField::Name, "tests".to_owned());
+    form.type_text(ChecksField::Command, "make test".to_owned());
+
+    let definition = form.definition().expect("a complete form");
+    let stored = backend.save_local_check(path, definition).await.expect("saved check");
+
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].program, "sh");
+    assert_eq!(stored[0].args, ["-c", "make test"]);
+    assert_eq!(stored[0].timeout_secs, 300);
 }

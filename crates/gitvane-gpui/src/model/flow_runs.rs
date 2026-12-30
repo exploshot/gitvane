@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use shared_types::endpoint::is_remote_endpoint;
 use shared_types::flow::{
     FlowDefinition, FlowExecution, FlowExecutionEvent, FlowExecutionState, FlowNodeRunRole,
     FlowNodeState,
@@ -326,6 +327,11 @@ pub fn gate_reasons(execution: &FlowExecution) -> Vec<String> {
             }
         })
         .collect()
+}
+
+pub fn lacks_checks(execution: &FlowExecution) -> bool {
+    !is_remote_endpoint(&execution.package.repository_path)
+        && gate_reasons(execution).iter().any(|reason| reason == copy::FLOW_NO_CHECKS_SET_UP)
 }
 
 pub fn failure_reason(execution: &FlowExecution) -> Option<String> {

@@ -1,6 +1,5 @@
 use crate::messages::{
-    MessageKind, MessageSeverity, deliver_from_task, dismiss_group, guest_image_refused,
-    push_failure,
+    MessageSeverity, deliver_from_task, dismiss_group, guest_image_refused, push_failure,
 };
 use crate::views::bind;
 use std::collections::HashSet;
@@ -17,7 +16,7 @@ use shared_types::AgentRunId;
 use shared_types::account_registry::AccountToolKind;
 use shared_types::settings_schema::SettingScope;
 
-use super::{SettingsView, report_row_failures, report_to};
+use super::{SettingsView, report_row_failures, report_settings_failure};
 use crate::atoms::ActionHandler;
 use crate::clipboard::copy_to_clipboard;
 use crate::copy;
@@ -147,10 +146,9 @@ impl SettingsView {
                 self.models.form.close();
                 self.run_managed(command, cx);
             }
-            Err(refusal) => report_to(
+            Err(refusal) => report_settings_failure(
                 &self.messages,
                 copy::MODEL_FORM_GROUP,
-                MessageKind::SettingsFailed,
                 Some(refusal.detail()),
                 refusal.summary(),
                 refusal.detail(),
@@ -214,10 +212,9 @@ impl SettingsView {
         detail: String,
         cx: &mut Context<Self>,
     ) {
-        report_to(
+        report_settings_failure(
             &self.messages,
             copy::MODEL_LOGIN_GROUP,
-            MessageKind::SettingsFailed,
             Some(summary.to_owned()),
             summary,
             detail,
@@ -502,10 +499,9 @@ impl SettingsView {
                 self.managed = Some((ManagedPage::ModelProviders, ManagedState::Loaded(rows)));
                 cx.notify();
             }
-            Err(error) => report_to(
+            Err(error) => report_settings_failure(
                 &self.messages,
                 copy::MANAGED_LOAD_GROUP,
-                MessageKind::SettingsFailed,
                 Some(copy::page_label(ManagedPage::ModelProviders).to_owned()),
                 copy::MANAGED_LOAD_FAILED,
                 error.to_string(),

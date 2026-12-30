@@ -93,6 +93,17 @@ pub(super) fn report_to(
     messages.update(cx, |messages, cx| messages.push_keyed(key, summary, Some(detail), cx));
 }
 
+pub(super) fn report_settings_failure(
+    messages: &Entity<MessageCentre>,
+    group: &'static str,
+    code: Option<String>,
+    summary: &'static str,
+    detail: String,
+    cx: &mut App,
+) {
+    report_to(messages, group, MessageKind::SettingsFailed, code, summary, detail, cx);
+}
+
 pub(super) fn report_row_failures(
     messages: &Entity<MessageCentre>,
     rows: &[ManagedRow],
@@ -105,10 +116,9 @@ pub(super) fn report_row_failures(
     });
     for (row, (summary, detail)) in rows.iter().filter_map(|row| Some((row, row.failure.as_ref()?)))
     {
-        report_to(
+        report_settings_failure(
             messages,
             copy::MANAGED_LOAD_GROUP,
-            MessageKind::SettingsFailed,
             Some(row.id.clone()),
             summary,
             detail.clone(),
@@ -129,10 +139,9 @@ fn load_state(
             SettingsState::Loaded(document)
         }
         Err(error) => {
-            report_to(
+            report_settings_failure(
                 messages,
                 copy::SETTINGS_LOAD_GROUP,
-                MessageKind::SettingsFailed,
                 None,
                 copy::SETTINGS_LOAD_FAILED,
                 error.to_string(),
@@ -345,10 +354,9 @@ impl SettingsView {
                     dismiss_group(&view.messages, copy::SIGNING_LOAD_GROUP, cx);
                     view.model.signing = rows;
                 }
-                Err(error) => report_to(
+                Err(error) => report_settings_failure(
                     &view.messages,
                     copy::SIGNING_LOAD_GROUP,
-                    MessageKind::SettingsFailed,
                     None,
                     copy::SIGNING_LOAD_FAILED,
                     error.to_string(),
@@ -601,10 +609,9 @@ impl SettingsView {
                         view.load_agent_status(cx);
                     }
                 }
-                Err(error) => report_to(
+                Err(error) => report_settings_failure(
                     &view.messages,
                     group,
-                    MessageKind::SettingsFailed,
                     None,
                     failure,
                     error.to_string(),
@@ -698,15 +705,16 @@ impl SettingsView {
                                 rows.extend(tracker_rows);
                             }
                         }
-                        Some(Err(error)) if view.managed_page() == Some(page) => report_to(
-                            &view.messages,
-                            copy::MANAGED_LOAD_GROUP,
-                            MessageKind::SettingsFailed,
-                            Some(copy::TRACKERS_LOAD_FAILED.to_owned()),
-                            copy::TRACKERS_LOAD_FAILED,
-                            error.to_string(),
-                            cx,
-                        ),
+                        Some(Err(error)) if view.managed_page() == Some(page) => {
+                            report_settings_failure(
+                                &view.messages,
+                                copy::MANAGED_LOAD_GROUP,
+                                Some(copy::TRACKERS_LOAD_FAILED.to_owned()),
+                                copy::TRACKERS_LOAD_FAILED,
+                                error.to_string(),
+                                cx,
+                            )
+                        }
                         Some(Err(_)) | None => {}
                     }
                 }
@@ -718,20 +726,18 @@ impl SettingsView {
                     if let Some(Err(tracker_error)) = tracker_outcome
                         && view.managed_page() == Some(page)
                     {
-                        report_to(
+                        report_settings_failure(
                             &view.messages,
                             copy::MANAGED_LOAD_GROUP,
-                            MessageKind::SettingsFailed,
                             Some(copy::TRACKERS_LOAD_FAILED.to_owned()),
                             copy::TRACKERS_LOAD_FAILED,
                             tracker_error.to_string(),
                             cx,
                         );
                     }
-                    report_to(
+                    report_settings_failure(
                         &view.messages,
                         copy::MANAGED_LOAD_GROUP,
-                        MessageKind::SettingsFailed,
                         Some(copy::page_label(page).to_owned()),
                         copy::MANAGED_LOAD_FAILED,
                         error.to_string(),
@@ -773,10 +779,9 @@ impl SettingsView {
             cx,
             move |view, loaded, cx| {
                 if let Err(error) = view.accounts.prefill_tracker_email(&connection_id, loaded) {
-                    report_to(
+                    report_settings_failure(
                         &messages,
                         copy::MANAGED_LOAD_GROUP,
-                        MessageKind::SettingsFailed,
                         Some(connection_id),
                         copy::TRACKER_EMAIL_LOAD_FAILED,
                         error.to_string(),
@@ -881,10 +886,9 @@ impl SettingsView {
                         view.offer_again(command, &error, cx);
                         return;
                     }
-                    report_to(
+                    report_settings_failure(
                         &view.messages,
                         copy::MANAGED_MUTATION_GROUP,
-                        MessageKind::SettingsFailed,
                         Some(command.failure(&error).to_owned()),
                         command.failure(&error),
                         error.to_string(),
@@ -978,10 +982,9 @@ impl SettingsView {
                 stage
             }
             Err(error) => {
-                report_to(
+                report_settings_failure(
                     &self.messages,
                     copy::MANAGED_LOAD_GROUP,
-                    MessageKind::SettingsFailed,
                     Some(copy::page_label(ManagedPage::Companion).to_owned()),
                     copy::MANAGED_LOAD_FAILED,
                     error.to_string(),
@@ -1048,10 +1051,9 @@ impl SettingsView {
             Some(path) => format!("{}:{}", path.display(), error.code()),
             None => error.code().to_owned(),
         };
-        report_to(
+        report_settings_failure(
             &self.messages,
             copy::SETTINGS_TARGET_GROUP,
-            MessageKind::SettingsFailed,
             Some(code),
             copy::SETTINGS_REPOSITORY_UNAVAILABLE,
             error.to_string(),
@@ -1066,15 +1068,7 @@ impl SettingsView {
         detail: String,
         cx: &mut Context<Self>,
     ) {
-        report_to(
-            &self.messages,
-            copy::SETTINGS_GROUP,
-            MessageKind::SettingsFailed,
-            code,
-            summary,
-            detail,
-            cx,
-        );
+        report_settings_failure(&self.messages, copy::SETTINGS_GROUP, code, summary, detail, cx);
     }
 
     fn clear_report(&self, code: &str, cx: &mut Context<Self>) {

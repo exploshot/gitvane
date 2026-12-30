@@ -1,4 +1,4 @@
-use crate::messages::{MessageKind, dismiss_group, failure_detail};
+use crate::messages::{dismiss_group, failure_detail};
 use crate::views::bind;
 use std::time::Duration;
 
@@ -13,7 +13,7 @@ use shared_types::gitvane_account::{
 };
 use shared_types::provider::{ProviderKind, ProviderSignInState, ProviderSignInStatus};
 
-use super::{ForgeWizardRequested, ProviderAccountsChanged, SettingsView, report_to};
+use super::{ForgeWizardRequested, ProviderAccountsChanged, SettingsView, report_settings_failure};
 use crate::atoms::secondary_button;
 use crate::clipboard::copy_to_clipboard;
 use crate::copy;
@@ -274,7 +274,7 @@ impl SettingsView {
         detail: String,
         cx: &mut Context<Self>,
     ) {
-        report_to(&self.messages, group, MessageKind::SettingsFailed, code, summary, detail, cx);
+        report_settings_failure(&self.messages, group, code, summary, detail, cx);
     }
 
     fn finish_job(&self, job: u64, outcome: JobOutcome, cx: &mut Context<Self>) {

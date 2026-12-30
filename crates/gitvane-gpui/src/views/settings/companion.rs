@@ -1,4 +1,4 @@
-use crate::messages::{MessageKind, MessageSeverity, push_severity};
+use crate::messages::{MessageSeverity, push_severity};
 use crate::views::bind;
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,7 +11,7 @@ use gpui::{
 };
 use shared_types::companion::{CompanionCapability, CompanionDevice};
 
-use super::{SettingsView, report_to};
+use super::{SettingsView, report_settings_failure};
 use crate::atoms::{
     ActionHandler, ButtonKind, IconName, action_press_if, button, mono_text, muted_text, press,
     qr_code, secondary_button, section_title, toggle,
@@ -100,10 +100,9 @@ impl SettingsView {
             Some(PairingStage::Scan(link)) => match pairing_code(link) {
                 Ok(code) => PairingView::Scan { code: Some(Arc::new(code)) },
                 Err(error) => {
-                    report_to(
+                    report_settings_failure(
                         &self.messages,
                         copy::MANAGED_MUTATION_GROUP,
-                        MessageKind::SettingsFailed,
                         Some(copy::COMPANION_PAIRING_FAILED.to_owned()),
                         copy::COMPANION_PAIRING_FAILED,
                         error.to_string(),
@@ -203,10 +202,9 @@ impl SettingsView {
                 let outcome = loading.await;
                 view.update(cx, |view, cx| match outcome {
                     Ok(rows) => view.show_managed_rows(ManagedPage::Companion, rows, cx),
-                    Err(error) => report_to(
+                    Err(error) => report_settings_failure(
                         &view.messages,
                         copy::MANAGED_LOAD_GROUP,
-                        MessageKind::SettingsFailed,
                         Some(copy::page_label(ManagedPage::Companion).to_owned()),
                         copy::MANAGED_LOAD_FAILED,
                         error.to_string(),

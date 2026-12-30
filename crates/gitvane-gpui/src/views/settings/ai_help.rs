@@ -1,4 +1,4 @@
-use crate::messages::{MessageCentre, MessageKind, dismiss_group};
+use crate::messages::{MessageCentre, dismiss_group};
 use crate::views::bind;
 use std::rc::Rc;
 
@@ -8,7 +8,7 @@ use shared_types::ai_help::{AiHelpProblem, AiHelpSettings};
 use std::time::Duration;
 use tokio::sync::watch;
 
-use super::{SettingsView, report_to};
+use super::{SettingsView, report_settings_failure};
 use crate::copy;
 use crate::jobs::{JobCanceller, JobTracking, is_cancelled, spawn_tracked_with};
 use crate::model::{
@@ -43,15 +43,7 @@ fn report_search(
     detail: String,
     cx: &mut App,
 ) {
-    report_to(
-        messages,
-        copy::AI_HELP_FIND_GROUP,
-        MessageKind::SettingsFailed,
-        None,
-        summary,
-        detail,
-        cx,
-    );
+    report_settings_failure(messages, copy::AI_HELP_FIND_GROUP, None, summary, detail, cx);
 }
 
 impl SettingsView {
@@ -83,10 +75,9 @@ impl SettingsView {
                         Err(error) => {
                             if this
                                 .update(cx, |view, cx| {
-                                    report_to(
+                                    report_settings_failure(
                                         &view.messages,
                                         copy::AI_HELP_LOAD_GROUP,
-                                        MessageKind::SettingsFailed,
                                         None,
                                         copy::AI_HELP_LOAD_FAILED,
                                         error.to_string(),
@@ -149,10 +140,9 @@ impl SettingsView {
                     if view.ai_help.load == AiHelpLoad::Loading {
                         view.ai_help.load = AiHelpLoad::Failed;
                     }
-                    report_to(
+                    report_settings_failure(
                         &view.messages,
                         copy::AI_HELP_LOAD_GROUP,
-                        MessageKind::SettingsFailed,
                         None,
                         copy::AI_HELP_LOAD_FAILED,
                         error.to_string(),
@@ -244,10 +234,9 @@ impl SettingsView {
                 dismiss_group(&self.messages, copy::AI_HELP_LOAD_GROUP, cx);
                 self.run_managed(command, cx);
             }
-            Err(refusal) => report_to(
+            Err(refusal) => report_settings_failure(
                 &self.messages,
                 copy::AI_HELP_LOAD_GROUP,
-                MessageKind::SettingsFailed,
                 None,
                 refusal.summary(),
                 refusal.summary().to_owned(),
@@ -360,10 +349,9 @@ impl SettingsView {
                     Err(error) if is_cancelled(&error) => {}
                     Err(error) => {
                         view.ai_help.form.accept_test(&settings, None, true);
-                        report_to(
+                        report_settings_failure(
                             &messages,
                             copy::AI_HELP_TEST_GROUP,
-                            MessageKind::SettingsFailed,
                             None,
                             copy::AI_HELP_TEST_FAILED,
                             error.to_string(),

@@ -444,6 +444,20 @@ impl SettingsView {
         cx.notify();
     }
 
+    fn question_card(
+        text: &ManagementConfirmation,
+        confirm: fn(&mut Self, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (confirm_entity, cancel_entity) = (cx.entity(), cx.entity());
+        confirmation_card(
+            text,
+            &ConsequenceView::none(),
+            Box::new(move |_, _, cx| confirm_entity.update(cx, confirm)),
+            Box::new(move |_, _, cx| cancel_entity.update(cx, |view, cx| view.cancel_question(cx))),
+        )
+    }
+
     fn question_modal(
         &mut self,
         window: &mut Window,
@@ -1220,17 +1234,13 @@ impl SettingsView {
     }
 
     fn repair_question(&self, repair: &SettingsRepair, cx: &mut Context<Self>) -> Div {
-        let (confirm_entity, cancel_entity) = (cx.entity(), cx.entity());
-        confirmation_card(
+        Self::question_card(
             &ManagementConfirmation::start_default_settings(
                 repair.scope,
                 copy::settings_kept_as(&repair.aside),
             ),
-            &ConsequenceView::none(),
-            Box::new(move |_, _, cx| {
-                confirm_entity.update(cx, |view, cx| view.start_default_settings(cx))
-            }),
-            Box::new(move |_, _, cx| cancel_entity.update(cx, |view, cx| view.cancel_question(cx))),
+            Self::start_default_settings,
+            cx,
         )
     }
 
@@ -1241,13 +1251,7 @@ impl SettingsView {
                 copy::setting_copy(SettingId::ShareWeeklyTotals).label,
             ),
         };
-        let (confirm_entity, cancel_entity) = (cx.entity(), cx.entity());
-        Some(confirmation_card(
-            &text,
-            &ConsequenceView::none(),
-            Box::new(move |_, _, cx| confirm_entity.update(cx, |view, cx| view.switch_on(cx))),
-            Box::new(move |_, _, cx| cancel_entity.update(cx, |view, cx| view.cancel_question(cx))),
-        ))
+        Some(Self::question_card(&text, Self::switch_on, cx))
     }
 
     fn switch_on(&mut self, cx: &mut Context<Self>) {

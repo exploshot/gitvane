@@ -21,13 +21,13 @@ use crate::jobs::{JobOutcome, tracked_view};
 use crate::messages::MessageKind;
 use crate::messages::failure_detail;
 use crate::model::{
-    AccountAction, AccountForm, ConsequenceView, ManagedCommand, ManagedPage, ManagedRow,
-    ManagedState, ManagementConfirmation, SIGN_IN_KINDS, SignInAvailability, has_trackers,
+    AccountAction, AccountForm, ManagedCommand, ManagedPage, ManagedRow, ManagedState,
+    ManagementConfirmation, SIGN_IN_KINDS, SignInAvailability, has_trackers,
     sign_in_failure_detail, sign_in_finished,
 };
 use crate::molecules::settings_groups;
 use crate::organisms::{
-    GitVaneSignInModal, account_connect, account_dialog, confirmation_card, gitvane_account_row,
+    GitVaneSignInModal, account_connect, account_dialog, gitvane_account_row,
     gitvane_sign_in_modal, tracker_connect, tracker_empty_line,
 };
 use crate::runtime::RuntimeFuture;
@@ -170,14 +170,10 @@ impl SettingsView {
 
     pub(super) fn tracker_removal_question(&self, cx: &mut Context<Self>) -> Option<Div> {
         let tracker = self.accounts.removing_tracker.as_ref()?;
-        let (confirm_entity, cancel_entity) = (cx.entity(), cx.entity());
-        Some(confirmation_card(
+        Some(Self::question_card(
             &ManagementConfirmation::remove_tracker(tracker.label.clone()),
-            &ConsequenceView::none(),
-            Box::new(move |_, _, cx| {
-                confirm_entity.update(cx, |view, cx| view.confirm_tracker_removal(cx))
-            }),
-            Box::new(move |_, _, cx| cancel_entity.update(cx, |view, cx| view.cancel_question(cx))),
+            Self::confirm_tracker_removal,
+            cx,
         ))
     }
 

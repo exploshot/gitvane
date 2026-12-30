@@ -1,8 +1,7 @@
 use gpui::{Context, Div, Task};
 
 use super::SettingsView;
-use crate::model::{ConsequenceView, ManagedCommand, ManagementConfirmation};
-use crate::organisms::confirmation_card;
+use crate::model::{ManagedCommand, ManagementConfirmation};
 
 #[derive(Default)]
 pub(super) struct EngineState {
@@ -34,19 +33,10 @@ impl EngineState {
 
 impl SettingsView {
     pub(super) fn revoke_question(&self, cx: &mut Context<Self>) -> Option<Div> {
-        self.engine.revoking.as_ref().map(|(confirmation, _)| {
-            let (confirm_entity, cancel_entity) = (cx.entity(), cx.entity());
-            confirmation_card(
-                confirmation,
-                &ConsequenceView::none(),
-                Box::new(move |_, _, cx| {
-                    confirm_entity.update(cx, |view, cx| view.confirm_revoke(cx))
-                }),
-                Box::new(move |_, _, cx| {
-                    cancel_entity.update(cx, |view, cx| view.cancel_question(cx))
-                }),
-            )
-        })
+        self.engine
+            .revoking
+            .as_ref()
+            .map(|(confirmation, _)| Self::question_card(confirmation, Self::confirm_revoke, cx))
     }
 
     fn confirm_revoke(&mut self, cx: &mut Context<Self>) {

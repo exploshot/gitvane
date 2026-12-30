@@ -7,6 +7,7 @@ use shared_types::text_safety::{bounded_indented_line, bounded_passage};
 use crate::atoms::{caps_title, mono_text, muted_text, offline_markdown};
 use crate::copy;
 use crate::messages::escape_control;
+use crate::model::RunAnswer;
 use crate::molecules::content_layout as layout;
 use crate::theme::{self, ThemeStyle};
 
@@ -79,4 +80,26 @@ pub fn review_report(
         )
         .child(audit(part("api"), copy::AGENT_REPORT_API, api_audit))
         .child(audit(part("dependencies"), copy::AGENT_REPORT_DEPENDENCIES, dependency_audit))
+}
+
+pub fn answer_body(id: &SharedString, answer: &RunAnswer) -> Div {
+    match answer {
+        RunAnswer::Text(text) => {
+            div().type_primary().child(offline_markdown(id.clone(), text.clone()))
+        }
+        RunAnswer::Report(report) => {
+            let suggestions = report
+                .suggestions
+                .iter()
+                .map(|suggestion| ReportSuggestion {
+                    file_path: &suggestion.file_path,
+                    line: suggestion.line,
+                    body: &suggestion.body,
+                    replacement: suggestion.replacement.as_deref(),
+                    actions: None,
+                })
+                .collect();
+            review_report(id, &report.api_audit, &report.dependency_audit, suggestions)
+        }
+    }
 }

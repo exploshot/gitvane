@@ -18,13 +18,14 @@ use crate::messages::escape_control;
 use crate::model::{
     DecisionRequest, FlowAction, FlowDecision, FlowLibraryModel, FlowWindow, ReleaseStartAction,
     RunFilter, allowed_flow_decisions, execution_run_links, execution_state_label, execution_tone,
-    gate_reasons, release_conflict, release_done_lines, run_duration_label, run_events,
-    run_position, run_started_label, run_verdict,
+    gate_reasons, release_conflict, release_done_lines, review_answers, run_duration_label,
+    run_events, run_position, run_started_label, run_verdict,
 };
 use crate::molecules::content_layout as layout;
 use crate::molecules::{
     empty_state, flow_run_header, flow_run_row, inspector_field_row, selectable_tab, timeline_row,
 };
+use crate::organisms::answer_body;
 use crate::organisms::flow_designer::{FlowDesigner, flow_designer};
 use crate::organisms::flow_steps::{section, side_column};
 use crate::theme;
@@ -209,7 +210,13 @@ fn decision_card(execution: &FlowExecution, on_action: &ActionHandler<FlowAction
     (!decisions.is_empty()).then(|| {
         section(copy::FLOW_YOUR_DECISION)
             .children(gate_reasons(execution).into_iter().map(muted_text))
-            .children(run_verdict(execution).map(|verdict| muted_text(escape_control(verdict))))
+            .children(
+                run_verdict(execution).map(review_answers).into_iter().flatten().enumerate().map(
+                    |(index, answer)| {
+                        answer_body(&flow_action_id(&execution.id, &index.to_string()), &answer)
+                    },
+                ),
+            )
             .child(layout::wrap(layout::NORMAL).children(
                 decisions.into_iter().map(|taken| decision_button(execution, taken, on_action)),
             ))

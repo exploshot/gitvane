@@ -9,8 +9,8 @@ use shared_types::{AgentRun, RunState};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconName, ScrollRegion, StatusKind, SurfaceVariant,
-    action_click, badge, button, caps_title, meta_text, mono_text, muted_text, offline_markdown,
-    press, section_title, status_icon, surface,
+    action_click, badge, button, caps_title, meta_text, mono_text, muted_text, press,
+    section_title, status_icon, surface,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -30,7 +30,7 @@ use crate::model::{
 use crate::molecules::{
     agent_no_repository, centred_empty_state, inspector_field_row, outlined_card, timeline_row,
 };
-use crate::organisms::{ReportSuggestion, discard_confirmation, review_report};
+use crate::organisms::{answer_body, discard_confirmation};
 use crate::theme::{self, ThemeStyle};
 
 type Handler = ActionHandler<AgentRunAction>;
@@ -255,28 +255,6 @@ fn result_card(run: &AgentRun, model: &AgentRunsModel, on_action: &Handler) -> O
                 .child(answer_body(&agent_run_answer_id(&run.run_id), answer))
         }),
         _ => None,
-    }
-}
-
-fn answer_body(id: &SharedString, answer: &RunAnswer) -> Div {
-    match answer {
-        RunAnswer::Text(text) => {
-            div().type_primary().child(offline_markdown(id.clone(), text.clone()))
-        }
-        RunAnswer::Report(report) => {
-            let suggestions = report
-                .suggestions
-                .iter()
-                .map(|suggestion| ReportSuggestion {
-                    file_path: &suggestion.file_path,
-                    line: suggestion.line,
-                    body: &suggestion.body,
-                    replacement: suggestion.replacement.as_deref(),
-                    actions: None,
-                })
-                .collect();
-            review_report(id, &report.api_audit, &report.dependency_audit, suggestions)
-        }
     }
 }
 

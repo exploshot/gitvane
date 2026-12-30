@@ -18,6 +18,7 @@ use shared_types::agent_runtime::{
 };
 use shared_types::agent_tooling::WaitingToolCall;
 use shared_types::flow::FlowExecution;
+use shared_types::local_agent_review::LocalAgentReviewReport;
 use shared_types::microvm::EgressDenyReason;
 use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::repository_insights::{AgentTypeRunStats, RepositoryAgentRunStats};
@@ -35,7 +36,9 @@ use workspace_runtime::agent_runs::{
     RUN_OUTPUT_ARTIFACT_KIND, RunOutputRead, TERMINAL_USE_ARTIFACT_KIND,
     repository_unavailable_reason, vm_terminal_availability,
 };
-use workspace_runtime::local_agent_review::{UntrustedReport, read_review_report};
+use workspace_runtime::local_agent_review::{
+    UntrustedReport, UntrustedSuggestion, read_review_report,
+};
 use workspace_runtime::{ReadableKind, ReadableLine, final_agent_reply, readable_output};
 
 use super::agent_activity::{ActivityRow, AgentWork, activity_rows};
@@ -55,6 +58,7 @@ use shared_types::agent_tooling::ToolCallRecord;
 
 pub const CONSOLE_MAX_LINES: usize = 2000;
 const SHORT_RUN_ID_CHARS: usize = 8;
+const VERDICT_SEPARATOR: &str = ": ";
 
 const GIT_DIRECTORY: &str = ".git";
 
@@ -552,6 +556,32 @@ fn run_answer(reviewer: bool, output: &str) -> Option<RunAnswer> {
         Some(report) => RunAnswer::Report(report),
         None => RunAnswer::Text(bounded_passage(&reply, MAX_AGENT_RUN_TEXT_BYTES)),
     })
+}
+
+pub fn review_answers(verdict: &str) -> Vec<RunAnswer> {
+    let reports: Option<Vec<RunAnswer>> = verdict
+        .split_once(VERDICT_SEPARATOR)
+        .and_then(|(_, reports)| reports.lines().map(reviewed_report).collect());
+    match reports.filter(|reports| !reports.is_empty()) {
+        Some(reports) => reports,
+        None => vec![RunAnswer::Text(bounded_passage(verdict, MAX_AGENT_RUN_TEXT_BYTES))],
+    }
+}
+
+fn reviewed_report(line: &str) -> Option<RunAnswer> {
+    let report: LocalAgentReviewReport = serde_json::from_str(line).ok()?;
+    let suggestions = report.suggestions.into_iter().map(|suggestion| UntrustedSuggestion {
+        file_path: suggestion.file_path,
+        side: suggestion.side,
+        line: suggestion.line,
+        body: suggestion.body,
+        replacement: suggestion.replacement,
+    });
+    Some(RunAnswer::Report(UntrustedReport {
+        dependency_audit: report.dependency_audit,
+        api_audit: report.api_audit,
+        suggestions: suggestions.collect(),
+    }))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

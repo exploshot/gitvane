@@ -380,7 +380,7 @@ pub use diagram_block::diagram_block;
 pub use full_size_view::FullSizeView;
 pub use image_compare::{image_compare, image_sheet};
 pub use inline_thread::{ThreadAction, ThreadIntent, inline_thread};
-pub use review_report::{ReportSuggestion, review_report};
+pub use review_report::{ReportSuggestion, answer_body, review_report};
 pub use table_compare::{TableView, table_head, table_line};
 pub use thread_comment::{ThreadFace, thread_header};
 pub use uasset_compare::uasset_compare;

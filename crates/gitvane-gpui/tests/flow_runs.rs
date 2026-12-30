@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     DecisionGate, DecisionRequest, FlowDecision, FlowLibraryModel, ReleaseSubject,
-    RepositoryChoice, allowed_flow_decisions, gate_reasons, run_events,
+    RepositoryChoice, RunAnswer, allowed_flow_decisions, gate_reasons, review_answers, run_events,
 };
 use shared_types::flow::{
     FlowExecution, FlowExecutionEvent, FlowExecutionState, FlowNodeState, FlowPackage,
@@ -211,4 +211,21 @@ fn the_decision_says_why_the_checks_did_not_pass() {
         ["test: failed with exit code 1"]
     );
     assert_eq!(gated("the check VM is unavailable"), ["the check VM is unavailable"]);
+}
+
+#[test]
+fn a_review_answer_is_read_as_a_report_and_anything_else_stays_text() {
+    let report = serde_json::json!({
+        "runId": "0".repeat(32),
+        "sourceRevisionOid": "1".repeat(40),
+        "dependencyAudit": "no new dependencies",
+        "apiAudit": "no API change",
+        "suggestions": []
+    });
+    let answers = review_answers(&format!("accepted: {report}"));
+    assert!(matches!(
+        answers.as_slice(),
+        [RunAnswer::Report(read)] if read.api_audit == "no API change"
+    ));
+    assert_eq!(review_answers("looks fine"), [RunAnswer::Text("looks fine".to_owned())]);
 }

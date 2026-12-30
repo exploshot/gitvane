@@ -1,9 +1,12 @@
 use std::path::PathBuf;
 
 use gitvane_gpui::model::{
-    DecisionGate, DecisionRequest, FlowDecision, FlowLibraryModel, ReleaseSubject, RepositoryChoice,
+    DecisionGate, DecisionRequest, FlowDecision, FlowLibraryModel, ReleaseSubject,
+    RepositoryChoice, allowed_flow_decisions, run_events,
 };
-use shared_types::flow::{FlowExecution, FlowExecutionState, FlowPackage};
+use shared_types::flow::{
+    FlowExecution, FlowExecutionEvent, FlowExecutionState, FlowNodeState, FlowPackage,
+};
 use shared_types::release_flow::{
     ReleaseEffect, ReleasePlan, ReleasePreview, ReleaseResult, ReleaseRun,
 };
@@ -153,4 +156,24 @@ fn a_release_without_a_repository_asks_for_one() {
     assert!(model.release().is_open());
     assert_eq!(model.release().path(), None);
     assert!(model.release_mut().begin_load().is_none());
+}
+
+#[test]
+fn a_step_is_one_row_with_its_final_state() {
+    let mut run = execution("one", "flow", FlowExecutionState::Unavailable);
+    run.events = [(FlowNodeState::Running, 0), (FlowNodeState::Failed, 3_000)]
+        .into_iter()
+        .zip(1..)
+        .map(|((state, at_ms), sequence)| FlowExecutionEvent {
+            sequence,
+            node_id: run.current_node_id.clone(),
+            state,
+            outcome: None,
+            refusal: None,
+            attempt: 1,
+            at_ms,
+        })
+        .collect();
+    assert_eq!(run_events(&run).len(), 1);
+    assert!(!allowed_flow_decisions(&run).contains(&FlowDecision::Stop));
 }

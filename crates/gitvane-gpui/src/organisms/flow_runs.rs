@@ -6,7 +6,7 @@ use workspace_runtime::release_service::pull_request_offer;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, StatusKind, action_click, action_press, action_press_if, button,
-    meta_text, muted_text, scrolled_rows, section_title, status_icon, text_action, virtual_list,
+    muted_text, scrolled_rows, section_title, status_icon, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -24,7 +24,7 @@ use crate::model::{
 };
 use crate::molecules::content_layout as layout;
 use crate::molecules::{
-    empty_state, flow_run_header, flow_run_row, inspector_field_row, selectable_tab,
+    empty_state, flow_run_header, flow_run_row, inspector_field_row, selectable_tab, timeline_row,
 };
 use crate::organisms::flow_designer::{FlowDesigner, flow_designer};
 use crate::organisms::flow_steps::{section, side_column};
@@ -235,10 +235,8 @@ fn facts(execution: &FlowExecution, now_seconds: i64) -> Div {
 
 fn events(execution: &FlowExecution) -> Div {
     section(copy::FLOW_RUN_EVENTS_TITLE).children(run_events(execution).into_iter().map(|event| {
-        layout::inline(layout::NORMAL)
-            .child(meta_text(event.at))
-            .child(status_icon(StatusKind::of_tone(event.tone), event.tone.color()))
-            .child(muted_text(event.text).min_w_0().truncate())
+        let marker = status_icon(StatusKind::of_tone(event.tone), event.tone.color());
+        timeline_row(Some(event.at), marker, div().child(muted_text(event.text).truncate()))
     }))
 }
 

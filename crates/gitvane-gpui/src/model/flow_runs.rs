@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 
 use shared_types::flow::{
-    FlowDefinition, FlowExecution, FlowExecutionState, FlowNodeRunRole, FlowNodeState,
+    FlowDefinition, FlowExecution, FlowExecutionEvent, FlowExecutionState, FlowNodeRunRole,
+    FlowNodeState,
 };
 use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcRefusal};
 
@@ -43,10 +44,15 @@ pub fn allowed_flow_decisions(execution: &FlowExecution) -> Vec<FlowDecision> {
     if resumable(execution) && execution.release.is_none() {
         decisions.push(FlowDecision::Resume);
     }
-    if !matches!(
-        state,
-        FlowExecutionState::Completed | FlowExecutionState::Rejected | FlowExecutionState::Stopped
-    ) {
+    let failed_for_good = state == FlowExecutionState::Unavailable && execution.release.is_none();
+    if !failed_for_good
+        && !matches!(
+            state,
+            FlowExecutionState::Completed
+                | FlowExecutionState::Rejected
+                | FlowExecutionState::Stopped
+        )
+    {
         decisions.push(FlowDecision::Stop);
     }
     decisions
@@ -123,6 +129,8 @@ pub fn execution_tone(state: FlowExecutionState) -> BadgeTone {
         BadgeTone::Success
     } else if state == FlowExecutionState::Stopped {
         BadgeTone::Neutral
+    } else if state == FlowExecutionState::Running {
+        BadgeTone::Info
     } else {
         BadgeTone::Warning
     }
@@ -143,7 +151,8 @@ pub fn node_state_tone(state: FlowNodeState) -> BadgeTone {
     match state {
         FlowNodeState::Completed => BadgeTone::Success,
         FlowNodeState::Failed | FlowNodeState::NeedsAttention => BadgeTone::Danger,
-        FlowNodeState::Running | FlowNodeState::Waiting => BadgeTone::Warning,
+        FlowNodeState::Running => BadgeTone::Info,
+        FlowNodeState::Waiting => BadgeTone::Warning,
         FlowNodeState::Queued => BadgeTone::Neutral,
     }
 }
@@ -209,21 +218,42 @@ fn step_label(definition: &FlowDefinition, node_id: &str) -> String {
     node_label(definition, node_id).map_or_else(|| node_id.to_owned(), str::to_owned)
 }
 
+fn event_result(event: &FlowExecutionEvent) -> String {
+    let unsaved = matches!(
+        event.refusal,
+        Some(IpcRefusal::AgentRun { reason: IpcAgentRunRefusal::Persistence, .. })
+    );
+    if unsaved {
+        return copy::FLOW_RUN_NOT_SAVED.to_owned();
+    }
+    event
+        .outcome
+        .as_deref()
+        .map_or_else(|| node_state_label(event.state).to_owned(), copy::flow_outcome_label)
+}
+
 pub fn run_events(execution: &FlowExecution) -> Vec<RunEvent> {
+    let since = |at_ms: i64, from_ms: i64| at_ms.saturating_sub(from_ms).max(0) / MILLIS_PER_SECOND;
     execution
         .events
-        .iter()
-        .map(|event| {
-            let seconds =
-                event.at_ms.saturating_sub(execution.created_at_ms).max(0) / MILLIS_PER_SECOND;
-            let result = event
-                .outcome
-                .as_deref()
-                .map_or_else(|| node_state_label(event.state).to_owned(), copy::flow_outcome_label);
+        .chunk_by(|left, right| left.node_id == right.node_id && left.attempt == right.attempt)
+        .filter_map(|step| step.first().zip(step.last()))
+        .map(|(first, last)| {
+            let seconds = since(first.at_ms, execution.created_at_ms);
+            let line = copy::labelled(
+                step_label(&execution.definition, &last.node_id),
+                event_result(last),
+            );
+            let took = (last.state != FlowNodeState::Running)
+                .then(|| elapsed_label(since(last.at_ms, first.at_ms)));
             RunEvent {
                 at: copy::flow_clock(seconds / SECONDS_PER_MINUTE, seconds % SECONDS_PER_MINUTE),
-                tone: node_state_tone(event.state),
-                text: copy::labelled(step_label(&execution.definition, &event.node_id), result),
+                tone: node_state_tone(last.state),
+                text: [Some(line), took]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(copy::DOT_SEPARATOR),
             }
         })
         .collect()

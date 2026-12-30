@@ -146,6 +146,7 @@ pub fn flow_edge(outcome: &str, target: &str) -> String {
     format!("{} \u{2192} {target}", flow_outcome_label(outcome))
 }
 
+pub const FLOW_RUN_NOT_SAVED: &str = "the agent run could not be saved";
 pub const FLOW_PALETTE_TITLE: &str = "Add step";
 pub const FLOW_SAVE_DRAFT: &str = "Save draft";
 pub const FLOW_SAVE_VERSION: &str = "Save as new version";

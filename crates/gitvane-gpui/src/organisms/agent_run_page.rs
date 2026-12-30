@@ -8,25 +8,26 @@ use shared_types::{AgentRun, RunState};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconName, ScrollRegion, StatusKind, SurfaceVariant,
-    action_click, badge, button, caps_title, meta_text, mono_text, muted_text, press,
-    section_title, status_icon, surface,
+    action_click, badge, button, caps_title, meta_text, mono_text, muted_text, offline_markdown,
+    press, section_title, status_icon, surface,
 };
 use crate::copy;
 use crate::element_ids::{
     AGENT_PAGE_DETAILS_ID, AGENT_PAGE_FACTS_ID, AGENT_PAGE_LOG_ID, AGENT_PAGE_MESSAGES_ID,
     AGENT_PAGE_REASON_LOG_ID, AGENT_PAGE_REFUSED_ID, AGENT_RUN_CHANGE_AGENT_ACCESS_ID,
     AGENT_RUN_CONFIRMATION, AGENT_RUN_INSPECTOR_ID, AGENT_RUN_INSPECTOR_SELECTOR,
-    AGENT_RUN_MISSING_SELECTOR, AGENT_RUNS_EMPTY_SELECTOR, agent_run_toolbar_id,
-    agent_tool_call_allow_id, agent_tool_call_deny_id,
+    AGENT_RUN_MISSING_SELECTOR, AGENT_RUNS_EMPTY_SELECTOR, agent_run_answer_id,
+    agent_run_toolbar_id, agent_tool_call_allow_id, agent_tool_call_deny_id,
 };
 use crate::messages::escape_control;
 use crate::model::times::MILLIS_PER_SECOND;
 use crate::model::{
-    ActivityKind, ActivityRow, AgentRunAction, AgentRunsModel, AgentWindow, RunAccount, RunControl,
-    pool_account, run_kind_label, run_state_label, run_state_tone, run_title, tool_call_deadline,
+    ActivityKind, ActivityRow, AgentRunAction, AgentRunsModel, AgentWindow, RunAccount, RunAnswer,
+    RunControl, pool_account, run_kind_label, run_state_label, run_state_tone, run_title,
+    tool_call_deadline,
 };
 use crate::molecules::{agent_no_repository, centred_empty_state, inspector_field_row};
-use crate::organisms::{discard_confirmation, scrim_modal};
+use crate::organisms::{ReportSuggestion, discard_confirmation, review_report, scrim_modal};
 use crate::theme::{self, ThemeStyle};
 
 type Handler = ActionHandler<AgentRunAction>;
@@ -228,24 +229,41 @@ fn result_card(run: &AgentRun, model: &AgentRunsModel, on_action: &Handler) -> O
                     )))
             })
         }
-        RunState::Completed => {
-            let lines = model.output_tail(true);
-            (!lines.is_empty()).then(|| {
-                card(BadgeTone::Success).child(section_title(copy::AGENT_PAGE_RESULT)).child(
-                    v_flex().children(
-                        lines.iter().map(|line| mono_text(line.clone(), theme::palette().text)),
-                    ),
-                )
-            })
-        }
+        RunState::Completed | RunState::Idle => model.answer().map(|answer| {
+            card(BadgeTone::Success)
+                .child(section_title(copy::AGENT_PAGE_RESULT))
+                .child(answer_body(&agent_run_answer_id(&run.run_id), answer))
+        }),
         _ => None,
+    }
+}
+
+fn answer_body(id: &SharedString, answer: &RunAnswer) -> Div {
+    match answer {
+        RunAnswer::Text(text) => {
+            div().type_primary().child(offline_markdown(id.clone(), text.clone()))
+        }
+        RunAnswer::Report(report) => {
+            let suggestions = report
+                .suggestions
+                .iter()
+                .map(|suggestion| ReportSuggestion {
+                    file_path: &suggestion.file_path,
+                    line: suggestion.line,
+                    body: &suggestion.body,
+                    replacement: suggestion.replacement.as_deref(),
+                    actions: None,
+                })
+                .collect();
+            review_report(id, &report.api_audit, &report.dependency_audit, suggestions)
+        }
     }
 }
 
 fn latest_output_card(model: &AgentRunsModel) -> Option<Div> {
     model.live_output_run()?;
     let row = px(theme::sized(theme::AGENT_PAGE_EXCERPT_ROW_PX));
-    let lines = model.output_tail(false);
+    let lines = model.output_tail();
     let empty = lines.is_empty().then(|| muted_text(copy::AGENT_OUTPUT_NONE_YET));
     let text = lines
         .iter()
@@ -261,12 +279,13 @@ fn latest_output_card(model: &AgentRunsModel) -> Option<Div> {
     )
 }
 
-fn activity_icon(kind: ActivityKind) -> (StatusKind, BadgeTone) {
+fn activity_icon(kind: ActivityKind, failed: bool) -> (StatusKind, BadgeTone) {
     match kind {
         ActivityKind::Prepared | ActivityKind::Message | ActivityKind::Commit => {
             (StatusKind::Success, BadgeTone::Neutral)
         }
         ActivityKind::ToolCall { refused: false } => (StatusKind::Success, BadgeTone::Neutral),
+        ActivityKind::Refused if !failed => (StatusKind::Attention, BadgeTone::Neutral),
         ActivityKind::ToolCall { refused: true } | ActivityKind::Refused => {
             (StatusKind::Attention, BadgeTone::Warning)
         }
@@ -279,7 +298,8 @@ fn activity_icon(kind: ActivityKind) -> (StatusKind, BadgeTone) {
 }
 
 fn activity_row(row: &ActivityRow, run: &AgentRun, on_action: &Handler) -> Div {
-    let (icon, tone) = activity_icon(row.kind);
+    let failed = matches!(run.state, RunState::Failed | RunState::RecoveryBlocked);
+    let (icon, tone) = activity_icon(row.kind, failed);
     let offset = row.at_ms.map(|at_ms| {
         let millis = at_ms.saturating_sub(run.created_at_ms).max(0);
         copy::agent_activity_offset(millis / MILLIS_PER_SECOND)

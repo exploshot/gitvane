@@ -6,7 +6,7 @@ use agents::{
     GuestCommandSpec, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES, MAX_CLI_STREAM_RECORDS,
     ModelLaneAdapter, account_refusal_from_cli_output, agent_messages,
     completed_session_from_cli_output, final_agent_reply, limit_signal_from_cli_output,
-    reported_usage_from_cli_output, sign_in_ended_in_cli_output,
+    readable_output, reported_usage_from_cli_output, sign_in_ended_in_cli_output,
     terminal_limit_signal_from_cli_output, unknown_cli_event_cause,
 };
 use sha2::{Digest, Sha256};
@@ -1164,4 +1164,27 @@ fn a_key_account_still_needs_a_chosen_model() -> Result<()> {
         ));
     }
     Ok(())
+}
+
+#[test]
+fn readable_output_shows_text_and_work_of_all_three_programs_without_json() {
+    let codex = [
+        r#"{"type":"thread.started"}"#,
+        r#"{"type":"item.started","item":{"type":"command_execution","command":"ls -a"}}"#,
+        r#"{"type":"item.completed","item":{"type":"command_execution","command":"ls -a"}}"#,
+        r#"{"type":"item.completed","item":{"type":"file_change","changes":[{"path":"a.rs","kind":"update"}]}}"#,
+        r#"{"type":"item.completed","item":{"type":"agent_message","text":"Done.\n\u001b[2J"}}"#,
+        r#"{"type":"item.completed","item":{"type":"agent_mess"#,
+    ]
+    .join("\n");
+    assert_eq!(readable_output(&codex), ["$ ls -a", "update a.rs", "Done.", "\\u{1b}[2J"]);
+    let claude = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Checking."},{"type":"tool_use","name":"Read","input":{"file_path":"a.rs"}},{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}"#;
+    assert_eq!(readable_output(claude), ["Checking.", "Read a.rs", "Bash ls"]);
+    let antigravity = r#"{"event":"init"}
+{"event":"step_update","step_update":{"step_type":"tool","state":"ACTIVE","tool_name":"edit_file","tool_info":{"parameters":{"Path":"/worktree/calc.py"}}}}
+{"event":"step_update","step_update":{"step_type":"tool","state":"DONE","tool_name":"edit_file","tool_info":{"parameters":{"Path":"/worktree/calc.py"}}}}
+{"event":"unheard_of"}"#;
+    assert_eq!(readable_output(antigravity), ["edit_file /worktree/calc.py"]);
+    assert_eq!(readable_output("plain\ntext"), ["plain", "text"]);
 }

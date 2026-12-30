@@ -13,13 +13,15 @@ use shared_types::agent_history::{
 };
 use shared_types::agent_run_changes::{AgentRunChangeSet, AgentRunChanges};
 use shared_types::agent_run_metrics::{AgentRunMetrics, RunProgress, RunTokenUsage};
-use shared_types::agent_runtime::{AgentRunReplay, IsolationClass, WorktreeDisposition};
+use shared_types::agent_runtime::{
+    AgentRunReplay, IsolationClass, MAX_AGENT_RUN_TEXT_BYTES, WorktreeDisposition,
+};
 use shared_types::agent_tooling::WaitingToolCall;
 use shared_types::flow::FlowExecution;
 use shared_types::microvm::EgressDenyReason;
 use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::repository_insights::{AgentTypeRunStats, RepositoryAgentRunStats};
-use shared_types::text_safety::bounded_line;
+use shared_types::text_safety::{bounded_line, bounded_passage};
 use shared_types::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, RepositoryAgentChoice,
     RunFailure, RunKind, RunState, RunStepKind, RunStepState,
@@ -33,6 +35,8 @@ use workspace_runtime::agent_runs::{
     RUN_OUTPUT_ARTIFACT_KIND, RunOutputRead, TERMINAL_USE_ARTIFACT_KIND,
     repository_unavailable_reason, vm_terminal_availability,
 };
+use workspace_runtime::local_agent_review::{UntrustedReport, read_review_report};
+use workspace_runtime::{final_agent_reply, readable_output};
 
 use super::agent_activity::{ActivityRow, activity_rows};
 use super::agent_changes::{ChangesTarget, changes_target};
@@ -528,6 +532,21 @@ pub enum Selection {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunAnswer {
+    Report(UntrustedReport),
+    Text(String),
+}
+
+fn run_answer(reviewer: bool, output: &str) -> Option<RunAnswer> {
+    let reply = final_agent_reply(output).ok().filter(|reply| !reply.trim().is_empty())?;
+    let report = reviewer.then(|| read_review_report(&reply).ok()).flatten();
+    Some(match report {
+        Some(report) => RunAnswer::Report(report),
+        None => RunAnswer::Text(bounded_passage(&reply, MAX_AGENT_RUN_TEXT_BYTES)),
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReplayOutcome {
     Refresh(Vec<AgentRunId>),
     Reload,
@@ -689,7 +708,8 @@ pub struct AgentRunsModel {
     model_pool: Option<(AgentRunId, ModelPoolObservability)>,
     full_sign_in: Option<ModelSignIn>,
     changes: Option<(AgentRunId, AgentRunChanges)>,
-    output_tail: Option<(AgentRunId, bool, Vec<String>)>,
+    output_tail: Option<(AgentRunId, Vec<String>)>,
+    answer: Option<(AgentRunId, Option<RunAnswer>)>,
     mode: AgentsMode,
     scope: AgentsScope,
     home: Option<String>,
@@ -727,6 +747,7 @@ impl Default for AgentRunsModel {
             full_sign_in: None,
             changes: None,
             output_tail: None,
+            answer: None,
             mode: AgentsMode::default(),
             scope: AgentsScope::default(),
             home: None,
@@ -1143,8 +1164,11 @@ impl AgentRunsModel {
 
     pub fn output_wanted(&self) -> Option<AgentRunId> {
         let run = self.selected_run()?;
-        (ended(run.state) && self.console.output_loaded_for != Some(run.run_id))
-            .then_some(run.run_id)
+        let wanted = match run.state {
+            RunState::Idle => self.answer.as_ref().is_none_or(|held| held.0 != run.run_id),
+            state => ended(state) && self.console.output_loaded_for != Some(run.run_id),
+        };
+        wanted.then_some(run.run_id)
     }
 
     pub fn output_pending(&self) -> bool {
@@ -1156,6 +1180,7 @@ impl AgentRunsModel {
             self.console.output.clear();
             self.console.output.push_text(note);
             self.console.output_loaded_for = Some(run_id);
+            self.answer = Some((run_id, None));
         }
     }
 
@@ -1625,19 +1650,20 @@ impl AgentRunsModel {
         .then_some(run.run_id)
     }
 
-    pub fn output_tail(&self, finished: bool) -> &[String] {
-        let held = self
-            .output_tail
-            .as_ref()
-            .filter(|held| Some(held.0) == self.selected && held.1 == finished);
-        held.map_or(&[][..], |held| held.2.as_slice())
+    pub fn output_tail(&self) -> &[String] {
+        let held = self.output_tail.as_ref().filter(|held| Some(held.0) == self.selected);
+        held.map_or(&[][..], |held| held.1.as_slice())
     }
 
-    fn keep_output_tail(&mut self, run_id: AgentRunId, finished: bool, text: &str) {
-        let mut lines: Vec<String> =
-            text.lines().rev().take(theme::AGENT_PAGE_EXCERPT_LINES).map(escape_control).collect();
-        lines.reverse();
-        self.output_tail = Some((run_id, finished, lines));
+    pub fn answer(&self) -> Option<&RunAnswer> {
+        let held = self.answer.as_ref().filter(|held| Some(held.0) == self.selected);
+        held.and_then(|held| held.1.as_ref())
+    }
+
+    fn keep_output_tail(&mut self, run_id: AgentRunId, text: &str) {
+        let mut lines = readable_output(text);
+        lines.drain(..lines.len().saturating_sub(theme::AGENT_PAGE_EXCERPT_LINES));
+        self.output_tail = Some((run_id, lines));
     }
 
     pub fn apply_current_output(&mut self, run_id: AgentRunId, read: &RunOutputRead) {
@@ -1647,7 +1673,8 @@ impl AgentRunsModel {
                 if self.is_selected(run_id) && self.live_output_run() == Some(run_id) =>
             {
                 self.console.output_loaded_for = None;
-                self.keep_output_tail(run_id, false, &log.text);
+                self.answer = None;
+                self.keep_output_tail(run_id, &log.text);
             }
             RunOutputRead::Working(_) => {}
         }
@@ -1658,10 +1685,13 @@ impl AgentRunsModel {
             return;
         }
         let text = output.text();
-        let shown =
-            if text.as_str().is_empty() { copy::AGENT_RUNS_NO_OUTPUT } else { text.as_str() };
-        self.apply_output_note(run_id, shown);
-        self.keep_output_tail(run_id, true, output.text().as_str());
+        if self.selected_run().is_some_and(|run| run.state != RunState::Idle) {
+            let shown =
+                if text.as_str().is_empty() { copy::AGENT_RUNS_NO_OUTPUT } else { text.as_str() };
+            self.apply_output_note(run_id, shown);
+        }
+        let reviewer = self.selected_run().is_some_and(|run| run.kind == RunKind::Reviewer);
+        self.answer = Some((run_id, run_answer(reviewer, text.as_str())));
     }
 
     pub fn begin_artifact(&mut self, artifact_id: String) {

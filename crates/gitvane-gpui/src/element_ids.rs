@@ -2225,11 +2225,6 @@ pub fn thread_control_id(
 prefixed_id!(diff_thread_full_id, DIFF_THREAD_FULL_PREFIX = "diff-thread-full-", usize);
 prefixed_id!(review_pending_body_id, REVIEW_PENDING_BODY_PREFIX = "review-pending-body-", usize);
 formatted_id!(local_review_comment_body_id(thread: usize, comment: usize) -> SharedString, "{LOCAL_REVIEW_COMMENT_BODY_PREFIX}{thread}-{comment}");
-prefixed_id!(
-    local_review_suggestion_body_id,
-    LOCAL_REVIEW_SUGGESTION_BODY_PREFIX = "local-review-suggestion-body-",
-    usize
-);
 prefixed_id!(review_thread_id, REVIEW_THREAD_PREFIX = "review-thread-", usize);
 prefixed_id!(review_pending_edit_id, REVIEW_PENDING_EDIT_PREFIX = "review-pending-edit-", usize);
 prefixed_id!(
@@ -2419,6 +2414,7 @@ pub const PR_LOADING_SELECTOR: &str = "pr-loading";
 pub const REPO_PR_DETAIL_LOADING_SELECTOR: &str = "repo-pr-detail-loading";
 pub const LOCAL_REVIEW_CHECK_SELECTOR: &str = "local-review-check";
 pub const LOCAL_REVIEW_META_SELECTOR: &str = "local-review-meta";
+pub const LOCAL_REVIEW_REPORT_ID: &str = "local-review-report";
 pub const LOCAL_REVIEW_TAB_COMMENTS_ID: &str = "local-review-tab-comments";
 pub const LOCAL_REVIEW_TAB_AGENT_ID: &str = "local-review-tab-agent";
 pub const LOCAL_REVIEW_TAB_CHECKS_ID: &str = "local-review-tab-checks";
@@ -2891,6 +2887,7 @@ const AGENT_RUN_CONSOLE_TAB_PREFIX: &str = "agent-run-console-tab-";
 const FLOW_DECISION_PREFIX: &str = "flow-decision-";
 
 prefixed_id!(agent_run_row_id, AGENT_RUN_ROW_PREFIX = "agent-run-row-", &AgentRunId);
+prefixed_id!(agent_run_answer_id, AGENT_RUN_ANSWER_PREFIX = "agent-run-answer-", &AgentRunId);
 formatted_id!(agent_run_toolbar_id(run_id: &AgentRunId, control: RunControl) -> SharedString, "{AGENT_RUN_TOOLBAR_PREFIX}{}-{run_id}", control.slug());
 pub const AGENT_TASK_ROLE_KEY: &str = "agent-task-role";
 prefixed_id!(agent_task_kind_id, AGENT_TASK_KIND_PREFIX = "agent-task-kind-", &str);

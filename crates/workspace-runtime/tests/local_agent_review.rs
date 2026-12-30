@@ -22,7 +22,7 @@ use std::sync::Mutex;
 use tempfile::TempDir;
 use workspace_runtime::local_agent_review::{
     LocalReviewer, accept_local_agent_suggestion, list_admitted_local_agent_reviews,
-    parse_review_output, settle_admitted_local_agent_suggestion,
+    parse_review_output, read_review_report, settle_admitted_local_agent_suggestion,
     settle_serialized_local_agent_suggestion,
 };
 use workspace_runtime::local_review_threads::ReviewThreads;
@@ -477,4 +477,16 @@ async fn review_fixture(
     let reviewed = reviewer.review(prepared.run_request()).await;
     workspace_runtime::local_agent_review::complete_local_agent_review(store, prepared, reviewed)
         .await
+}
+
+#[test]
+fn review_report_is_read_without_a_diff_within_the_byte_limits() {
+    let report = read_review_report(GOOD_OUTPUT).expect("report");
+    assert_eq!(report.suggestions.len(), 1);
+    assert_eq!(report.suggestions[0].line, 2);
+    let oversized = GOOD_OUTPUT.replace("Changed fixture line.", &"a".repeat(4097));
+    assert!(matches!(
+        read_review_report(&oversized),
+        Err(LocalAgentReviewAvailability::MalformedOutput)
+    ));
 }

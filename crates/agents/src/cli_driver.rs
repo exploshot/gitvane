@@ -23,6 +23,7 @@ use shared_types::agent_tooling::{
 use shared_types::repository_insights::{
     AgentRunUsage, MAX_AGENT_RUN_COST_MICROS_USD, MAX_AGENT_RUN_TOKENS,
 };
+use shared_types::text_safety::escape_control;
 use std::path::{Path, PathBuf};
 
 pub const CLAUDE_CODE_CLI_VERSION: &str = shared_types::host_program::CLAUDE_CODE_PROGRAM_VERSION;
@@ -138,6 +139,10 @@ const CODEX_AGENT_MESSAGE: &str = "agent_message";
 const AGENT_MESSAGE_SEPARATOR: &str = "\n\n";
 const CLI_START_RECORDS: [&str; 3] = ["thread.started", "system", "antigravity.init"];
 const JSON_OBJECT_START: char = '{';
+const MAX_READABLE_LINE_CHARS: usize = 200;
+const SHELL_COMMAND_MARK: &str = "$";
+const TOOL_DETAIL_KEYS: [&str; 7] =
+    ["command", "CommandLine", "file_path", "notebook_path", "path", "Path", "pattern"];
 pub(crate) const CLAUDE_ENV_KEY: &str = "ANTHROPIC_API_KEY";
 pub(crate) const CODEX_ENV_KEY: &str = "OPENAI_API_KEY";
 pub(crate) const GUEST_KEY_PLACEHOLDER: &str = "gitvane-managed-key";
@@ -900,6 +905,94 @@ pub fn agent_messages(output: &str) -> String {
         .filter_map(|value| agent_reply(&value).ok().flatten().map(str::to_owned))
         .collect::<Vec<_>>()
         .join(AGENT_MESSAGE_SEPARATOR)
+}
+
+pub fn readable_output(output: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    for line in output.lines() {
+        let record = event_value(line.as_bytes()).ok().filter(|value| record_type(value).is_ok());
+        match record {
+            Some(value) => {
+                let shown = record_activity(&value).into_iter().flatten();
+                for text in shown {
+                    for part in text.lines().filter(|part| !part.trim().is_empty()) {
+                        let part = readable_line(part);
+                        if lines.last() != Some(&part) {
+                            lines.push(part);
+                        }
+                    }
+                }
+            }
+            None if line.trim_start().starts_with(JSON_OBJECT_START) => {}
+            None => lines.push(readable_line(line)),
+        }
+    }
+    lines
+}
+
+fn readable_line(line: &str) -> String {
+    escape_control(&line.chars().take(MAX_READABLE_LINE_CHARS).collect::<String>())
+}
+
+fn record_activity(value: &Value) -> Result<Vec<String>> {
+    Ok(match record_type(value)? {
+        "item.started" | "item.completed" => {
+            codex_activity(codex_item(value, AgentStreamRecord::ItemCompleted)?)
+        }
+        "assistant" => claude_content(value, AgentStreamRecord::Assistant)?
+            .iter()
+            .filter_map(claude_activity)
+            .collect(),
+        "antigravity.step_update" => antigravity_activity(value).into_iter().collect(),
+        "antigravity.result" => agent_reply(value)?.map(str::to_owned).into_iter().collect(),
+        _ => Vec::new(),
+    })
+}
+
+fn joined_words(first: Option<&str>, second: Option<&str>) -> String {
+    [first, second].into_iter().flatten().collect::<Vec<_>>().join(" ")
+}
+
+fn tool_line(name: &str, input: Option<&Value>) -> String {
+    let detail =
+        input.and_then(|input| TOOL_DETAIL_KEYS.iter().find_map(|key| input.get(key)?.as_str()));
+    joined_words(Some(name), detail)
+}
+
+fn codex_activity(item: &Value) -> Vec<String> {
+    let text = |key: &str| item.get(key).and_then(Value::as_str);
+    match text("type") {
+        Some(CODEX_AGENT_MESSAGE) => text("text").map(str::to_owned).into_iter().collect(),
+        Some("command_execution") => text("command")
+            .map(|command| joined_words(Some(SHELL_COMMAND_MARK), Some(command)))
+            .into_iter()
+            .collect(),
+        Some("file_change") => item
+            .get("changes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|change| {
+                let path = change.get("path")?.as_str()?;
+                Some(joined_words(change.get("kind").and_then(Value::as_str), Some(path)))
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn claude_activity(block: &Value) -> Option<String> {
+    match block.get("type")?.as_str()? {
+        CLAUDE_TEXT_BLOCK => block.get("text")?.as_str().map(str::to_owned),
+        "tool_use" => Some(tool_line(block.get("name")?.as_str()?, block.get("input"))),
+        _ => None,
+    }
+}
+
+fn antigravity_activity(value: &Value) -> Option<String> {
+    let step = value.get(AgentStreamField::StepUpdate.as_str())?;
+    let name = step.get(AgentStreamField::ToolName.as_str())?.as_str()?;
+    Some(tool_line(name, step.pointer("/tool_info/parameters")))
 }
 
 pub fn cli_record_retention(bytes: &[u8]) -> Result<CliRecordRetention> {

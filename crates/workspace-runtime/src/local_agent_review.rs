@@ -28,6 +28,7 @@ use std::time::Duration;
 
 const MAX_SUGGESTIONS: usize = 64;
 const MAX_AUDIT_BYTES: usize = 4096;
+const MAX_PATH_BYTES: usize = 4096;
 const MAX_BODY_BYTES: usize = team_docs::MAX_COMMENT_BODY_BYTES;
 const MAX_REPLACEMENT_BYTES: usize = 8192;
 const RETENTION_MILLIS: i64 = 30 * 24 * 60 * 60 * 1000;
@@ -245,22 +246,22 @@ impl LocalReviewer for CancellableReviewer {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct UntrustedReport {
-    dependency_audit: String,
-    api_audit: String,
-    suggestions: Vec<UntrustedSuggestion>,
+pub struct UntrustedReport {
+    pub dependency_audit: String,
+    pub api_audit: String,
+    pub suggestions: Vec<UntrustedSuggestion>,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct UntrustedSuggestion {
-    file_path: String,
-    side: DiffSide,
-    line: u32,
-    body: String,
-    replacement: Option<String>,
+pub struct UntrustedSuggestion {
+    pub file_path: String,
+    pub side: DiffSide,
+    pub line: u32,
+    pub body: String,
+    pub replacement: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -331,35 +332,43 @@ pub(crate) fn diff_line<'a>(
     })
 }
 
+fn bounded_suggestion(item: &UntrustedSuggestion) -> bool {
+    let combined_bytes = item.body.len()
+        + item
+            .replacement
+            .as_ref()
+            .map_or(0, |replacement| REPLACEMENT_PREFIX.len() + replacement.len());
+    bounded(&item.file_path, MAX_PATH_BYTES)
+        && bounded(&item.body, MAX_BODY_BYTES)
+        && combined_bytes <= MAX_BODY_BYTES
+        && item.replacement.as_deref().is_none_or(|value| bounded(value, MAX_REPLACEMENT_BYTES))
+}
+
+pub fn read_review_report(
+    raw: &str,
+) -> std::result::Result<UntrustedReport, LocalAgentReviewAvailability> {
+    let untrusted: UntrustedReport =
+        serde_json::from_str(raw).map_err(|_| LocalAgentReviewAvailability::MalformedOutput)?;
+    if untrusted.suggestions.len() > MAX_SUGGESTIONS
+        || !bounded(&untrusted.dependency_audit, MAX_AUDIT_BYTES)
+        || !bounded(&untrusted.api_audit, MAX_AUDIT_BYTES)
+        || !untrusted.suggestions.iter().all(bounded_suggestion)
+    {
+        return Err(LocalAgentReviewAvailability::MalformedOutput);
+    }
+    Ok(untrusted)
+}
+
 pub fn parse_review_output(
     raw: &str,
     run_id: AgentRunId,
     revision: LocalPullRequestRevisionOid,
     files: &[DiffFile],
 ) -> std::result::Result<LocalAgentReviewReport, LocalAgentReviewAvailability> {
-    let untrusted: UntrustedReport =
-        serde_json::from_str(raw).map_err(|_| LocalAgentReviewAvailability::MalformedOutput)?;
-    if untrusted.suggestions.len() > MAX_SUGGESTIONS
-        || !bounded(&untrusted.dependency_audit, MAX_AUDIT_BYTES)
-        || !bounded(&untrusted.api_audit, MAX_AUDIT_BYTES)
-    {
-        return Err(LocalAgentReviewAvailability::MalformedOutput);
-    }
+    let untrusted = read_review_report(raw)?;
     let mut suggestions = Vec::with_capacity(untrusted.suggestions.len());
     for (index, item) in untrusted.suggestions.into_iter().enumerate() {
-        let combined_bytes = item.body.len()
-            + item
-                .replacement
-                .as_ref()
-                .map_or(0, |replacement| REPLACEMENT_PREFIX.len() + replacement.len());
-        if !bounded(&item.body, MAX_BODY_BYTES)
-            || combined_bytes > MAX_BODY_BYTES
-            || item
-                .replacement
-                .as_deref()
-                .is_some_and(|value| !bounded(value, MAX_REPLACEMENT_BYTES))
-            || diff_line(files, &item.file_path, item.side, item.line).is_none()
-        {
+        if diff_line(files, &item.file_path, item.side, item.line).is_none() {
             return Err(LocalAgentReviewAvailability::MalformedOutput);
         }
         suggestions.push(LocalAgentSuggestion {

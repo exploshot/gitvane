@@ -182,6 +182,8 @@ pub mod issue_previews;
 pub mod random_hex;
 pub mod repository_insights;
 
+pub use agents::{final_agent_reply, readable_output};
+
 #[cfg(unix)]
 pub mod clone_operation;
 pub mod live_control;

@@ -18,12 +18,12 @@ use crate::copy;
 use crate::element_ids::{
     LOCAL_REVIEW_ADVANCE_ID, LOCAL_REVIEW_CANCEL_AGENT_ID, LOCAL_REVIEW_CHECK_SELECTOR,
     LOCAL_REVIEW_MERGE_CONFIRMATION, LOCAL_REVIEW_MERGE_ID, LOCAL_REVIEW_META_SELECTOR,
-    LOCAL_REVIEW_REVISE_ID, LOCAL_REVIEW_RUN_CHECKS_ID, LOCAL_REVIEW_SEND_AGENT_ID,
-    LOCAL_REVIEW_SEND_REPLY_ID, LOCAL_REVIEW_SQUASH_ID, LOCAL_REVIEW_TAB_AGENT_ID,
-    LOCAL_REVIEW_TAB_CHECKS_ID, LOCAL_REVIEW_TAB_COMMENTS_ID, REVIEW_SELECT_FILE_SELECTOR,
-    REVIEW_SIDE_SELECTOR, REVIEW_TREE_SELECTOR, local_review_accept_id, local_review_check_row_id,
-    local_review_comment_body_id, local_review_field_id, local_review_file_id,
-    local_review_reject_id, local_review_resolve_id, local_review_suggestion_body_id,
+    LOCAL_REVIEW_REPORT_ID, LOCAL_REVIEW_REVISE_ID, LOCAL_REVIEW_RUN_CHECKS_ID,
+    LOCAL_REVIEW_SEND_AGENT_ID, LOCAL_REVIEW_SEND_REPLY_ID, LOCAL_REVIEW_SQUASH_ID,
+    LOCAL_REVIEW_TAB_AGENT_ID, LOCAL_REVIEW_TAB_CHECKS_ID, LOCAL_REVIEW_TAB_COMMENTS_ID,
+    REVIEW_SELECT_FILE_SELECTOR, REVIEW_SIDE_SELECTOR, REVIEW_TREE_SELECTOR,
+    local_review_accept_id, local_review_check_row_id, local_review_comment_body_id,
+    local_review_field_id, local_review_file_id, local_review_reject_id, local_review_resolve_id,
     local_review_thread_id,
 };
 use crate::model::{
@@ -36,7 +36,7 @@ use crate::molecules::{
     open_run_control, tab_track,
 };
 use crate::organisms::discard_confirmation;
-use crate::organisms::plain_comment_body;
+use crate::organisms::{ReportSuggestion, plain_comment_body, review_report};
 use crate::theme;
 use gpui_base::v_flex;
 use gpui_component::scroll::Scrollable;
@@ -139,55 +139,30 @@ fn field(
     labeled_input(field.label(), input)
 }
 
-fn suggestion(
+fn settle_buttons(
     index: usize,
     row: &AgentSuggestionRow,
     busy: bool,
     on_action: &LocalReviewHandler,
-) -> Div {
-    let accept_id = local_review_accept_id(index);
-    let reject_id = local_review_reject_id(index);
-    layout::inline(layout::NORMAL)
-        .justify_between()
-        .py_1()
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .child(muted_text(SharedString::from(format!(
-                    "{}{}{}",
-                    row.file_path,
-                    copy::LOCAL_REVIEW_LINE_SEPARATOR,
-                    row.line
-                ))))
-                .child(plain_comment_body(local_review_suggestion_body_id(index), &row.body))
-                .children(row.replacement.as_ref().map(|replacement| {
-                    muted_text(SharedString::from(format!(
-                        "{}{}",
-                        copy::LOCAL_REVIEW_AGENT_REPLACEMENT_PREFIX,
-                        replacement
-                    )))
-                })),
-        )
-        .child(
-            button_row(
-                vec![
-                    (
-                        accept_id,
-                        copy::LOCAL_REVIEW_ACCEPT,
-                        LocalReviewAction::SettleSuggestion(row.id.clone(), true),
-                    ),
-                    (
-                        reject_id,
-                        copy::LOCAL_REVIEW_REJECT,
-                        LocalReviewAction::SettleSuggestion(row.id.clone(), false),
-                    ),
-                ],
-                busy,
-                on_action,
-            )
-            .flex_shrink_0(),
-        )
+) -> AnyElement {
+    button_row(
+        vec![
+            (
+                local_review_accept_id(index),
+                copy::LOCAL_REVIEW_ACCEPT,
+                LocalReviewAction::SettleSuggestion(row.id.clone(), true),
+            ),
+            (
+                local_review_reject_id(index),
+                copy::LOCAL_REVIEW_REJECT,
+                LocalReviewAction::SettleSuggestion(row.id.clone(), false),
+            ),
+        ],
+        busy,
+        on_action,
+    )
+    .flex_shrink_0()
+    .into_any_element()
 }
 
 fn agent_review(
@@ -197,30 +172,26 @@ fn agent_review(
 ) -> Div {
     let body = match digest {
         None => div().child(muted_text(copy::LOCAL_REVIEW_AGENT_EMPTY)),
-        Some(digest) => v_flex()
-            .child(muted_text(SharedString::from(format!(
-                "{}{}",
-                copy::LOCAL_REVIEW_AGENT_API_PREFIX,
-                digest.api_audit
-            ))))
-            .child(muted_text(SharedString::from(format!(
-                "{}{}",
-                copy::LOCAL_REVIEW_AGENT_DEPENDENCY_PREFIX,
-                digest.dependency_audit
-            ))))
-            .children(
-                digest
-                    .suggestions
-                    .is_empty()
-                    .then(|| muted_text(copy::LOCAL_REVIEW_AGENT_NO_SUGGESTIONS)),
+        Some(digest) => {
+            let suggestions = digest
+                .suggestions
+                .iter()
+                .enumerate()
+                .map(|(index, row)| ReportSuggestion {
+                    file_path: &row.file_path,
+                    line: row.line,
+                    body: &row.body,
+                    replacement: row.replacement.as_deref(),
+                    actions: Some(settle_buttons(index, row, busy, on_action)),
+                })
+                .collect();
+            review_report(
+                LOCAL_REVIEW_REPORT_ID,
+                &digest.api_audit,
+                &digest.dependency_audit,
+                suggestions,
             )
-            .children(
-                digest
-                    .suggestions
-                    .iter()
-                    .enumerate()
-                    .map(|(index, row)| suggestion(index, row, busy, on_action)),
-            ),
+        }
     };
     v_flex().child(section_title(copy::LOCAL_REVIEW_AGENT_TITLE)).child(body)
 }

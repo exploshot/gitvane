@@ -18,8 +18,8 @@ use crate::element_ids::{
 use crate::model::{
     DependencyAction, POLICY_DURATIONS, POLICY_KINDS, POLICY_SCOPES, PolicyField, PolicyFormView,
 };
-use crate::molecules::{Segment, focus_segment, segmented_control};
-use crate::theme::{self, ThemeStyle};
+use crate::molecules::{Segment, focus_segment, outlined_card, segmented_control};
+use crate::theme;
 
 pub struct PolicyHost<'a> {
     pub element: Stateful<Div>,
@@ -79,11 +79,9 @@ fn waiver_fieldset(
     ((ring, app), typed): (FocusWire<'_>, &PolicyTyped),
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
-    layout::column(layout::COMPACT)
+    outlined_card()
+        .gap(layout::COMPACT)
         .p_2()
-        .radius_md()
-        .border_1()
-        .border_color(rgb(theme::palette().border))
         .child(caps_title(copy::DEPENDENCY_POLICY_WAIVER_TITLE))
         .children(form.advisories.first().map(|first| {
             meta_text(SharedString::from(copy::dependency_policy_advisory_summary(

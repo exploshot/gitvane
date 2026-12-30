@@ -14,7 +14,9 @@ use crate::model::{
     AdvisoryCardView, ChangelogLineView, DependencyAction, PackageFactsView, TimelineEntryView,
     VersionRowView,
 };
-use crate::molecules::{dependency_policy_card, segmented_control, severity_badge, timeline_row};
+use crate::molecules::{
+    dependency_policy_card, outlined_card, segmented_control, severity_badge, timeline_row,
+};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -121,12 +123,10 @@ fn advisory_card(
     on_action: &ActionHandler<DependencyAction>,
 ) -> AnyElement {
     let palette = theme::palette();
-    let body = layout::column(layout::COMPACT)
+    let body = outlined_card()
+        .gap(layout::COMPACT)
         .px_2()
         .py_1()
-        .rounded(px(theme::RADIUS_MD_PX))
-        .border_1()
-        .border_color(rgb(palette.border))
         .bg(rgb(palette.surface_sunken))
         .child(layout::inline(layout::NORMAL).children(severity_badge(card.band, None)).child(
             mono_text(

@@ -17,8 +17,8 @@ use crate::model::{
     DependencyAction, DependencyConfigDialog, config_note_copy, config_tool_label,
     config_tool_version,
 };
-use crate::molecules::empty_state;
-use crate::theme::{self, ThemeStyle};
+use crate::molecules::{empty_state, outlined_card};
+use crate::theme;
 
 use gpui_component::scroll::Scrollable;
 
@@ -48,11 +48,8 @@ fn file_block(dialog: &DependencyConfigDialog, file: &ConfigFile) -> Div {
                 ),
         )
         .child(
-            div()
+            outlined_card()
                 .p_2()
-                .radius_md()
-                .border_1()
-                .border_color(rgb(theme::palette().border))
                 .bg(rgb(theme::palette().surface_sunken))
                 .font_family(theme::MONO_FONT_FAMILY)
                 .whitespace_normal()

@@ -10,8 +10,8 @@ use crate::element_ids::{
     PR_LOADING_SELECTOR, PR_NO_ACCOUNT_SELECTOR, PR_OPEN_ACCOUNTS_ID,
     REPO_PR_DETAIL_LOADING_SELECTOR, REPOSITORY_LOADING_SELECTOR,
 };
-use crate::molecules::empty_state;
-use crate::theme::{self, ThemeStyle};
+use crate::molecules::{empty_state, outlined_card};
+use crate::theme;
 use gpui_base::v_flex;
 
 pub fn skeleton_rows(rows: usize) -> Div {
@@ -52,14 +52,12 @@ pub fn repository_loading_body(summary: Option<String>) -> Div {
 }
 
 pub fn pull_request_loading_card() -> Div {
-    layout::column(layout::LOOSE)
+    outlined_card()
         .debug_selector(|| PR_LOADING_SELECTOR.to_owned())
+        .gap(layout::LOOSE)
         .flex_1()
         .min_h_0()
         .p_4()
-        .radius_md()
-        .border_1()
-        .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().surface))
         .child(section_title(copy::PR_CARD_TITLE))
         .child(progress_bar_indeterminate())

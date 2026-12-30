@@ -9,9 +9,9 @@ use crate::element_ids::{
     SHORTCUTS_EMPTY_SELECTOR, SHORTCUTS_FILTER_SELECTOR, SHORTCUTS_MODAL_SELECTOR,
     review_fixed_row_id, shortcut_group_selector, shortcut_row_selector,
 };
-use crate::molecules::empty_state;
+use crate::molecules::{empty_state, outlined_card};
 use crate::shortcuts::ShortcutRegistry;
-use crate::theme::{self, ThemeStyle};
+use crate::theme;
 
 fn shortcut_row(id: &str, label: &'static str, tokens: Vec<SharedString>) -> Div {
     let selector = shortcut_row_selector(id);
@@ -61,17 +61,12 @@ pub fn shortcuts_modal(
     });
     let empty = (sections.is_empty() && fixed.is_none() && hints.is_none())
         .then(|| empty_state(copy::SHORTCUTS_NO_MATCHES, None, SHORTCUTS_EMPTY_SELECTOR));
-    div()
+    outlined_card()
         .debug_selector(|| SHORTCUTS_MODAL_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
         .gap_2()
         .w(px(theme::SHORTCUTS_MODAL_WIDTH_PX))
         .max_h(max_height)
         .p_3()
-        .radius_md()
-        .border_1()
-        .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().surface_raised))
         .child(
             div()

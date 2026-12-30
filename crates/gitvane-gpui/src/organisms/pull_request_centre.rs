@@ -23,14 +23,14 @@ use crate::model::{
 };
 use crate::molecules::{
     DropdownAlign, FacetOptionItem, OverflowItem, SwitcherPanel, empty_state, facet_option_row,
-    filter_chip, switcher_panel,
+    filter_chip, outlined_card, switcher_panel,
 };
 use crate::organisms::repository_pull_request_header::states;
 use crate::organisms::{
     BrowserGroup, HeaderDropdown, HeaderOverflow, HeaderScope, MenuActions, PullRequestHeader,
     PullRequestRows, SavedHandler, ScopeRow, pull_request_browser, pull_request_header,
 };
-use crate::theme::{self, ThemeStyle};
+use crate::theme;
 use gpui_base::v_flex;
 
 pub struct PullRequestCentreHandlers<'a> {
@@ -322,15 +322,7 @@ pub fn pull_request_centre(
         | PullRequestCardState::Unavailable => (div(), 0),
         PullRequestCardState::Ready(view) => (ready(view, rows, on_action), view.chips.len()),
     };
-    let frame = v_flex()
-        .flex_1()
-        .min_h_0()
-        .gap_2()
-        .p_4()
-        .radius_md()
-        .border_1()
-        .border_color(rgb(theme::palette().border))
-        .bg(rgb(theme::palette().surface));
+    let frame = outlined_card().flex_1().min_h_0().gap_2().p_4().bg(rgb(theme::palette().surface));
     Some(match multiplan_body {
         Some(multiplan) => frame.child(scrollbar_frame(
             PR_MULTIPLAN_SCROLL_ID,

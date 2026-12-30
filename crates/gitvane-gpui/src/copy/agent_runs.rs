@@ -33,6 +33,8 @@ pub fn agent_tool_call_deadline(left: &str) -> String {
     format!("Counts for this call only. Denied without an answer in {left}.")
 }
 
+pub const AGENT_RUN_TITLE_REVIEW: &str = "Review";
+
 pub fn agent_runs_short_title(kind: &str, short_id: &str) -> String {
     format!("{kind} {short_id}")
 }

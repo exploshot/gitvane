@@ -8,14 +8,16 @@ use shared_types::agent_history::{
     PoolHistoryRetentionOutcome, PoolHistoryRetentionSettings, PoolHistoryRetentionSweepStatus,
 };
 use shared_types::agent_runtime::AgentRunId;
-use store::{AGENT_RETENTION_BATCH_MAX, AGENT_RUN_PAGE_LIMIT, SqlStore};
+use store::{
+    AGENT_ARTIFACT_CHUNK_MAX_BYTES, AGENT_ARTIFACT_MAX_BYTES, AGENT_RETENTION_BATCH_MAX,
+    AGENT_RUN_PAGE_LIMIT, SqlStore,
+};
 use tokio::sync::watch;
 
 pub const AGENT_HISTORY_SWEEP_BATCHES_PER_TICK: u32 = 8;
 const AGENT_HISTORY_RETENTION_CONTINUATION_DELAY: Duration = Duration::from_millis(100);
 const RUN_OUTPUT_ARTIFACT_PREFIX: &str = "run-output-";
 const FINAL_OUTPUT_ARTIFACT_SUFFIX: &str = "-final";
-const RUN_OUTPUT_READ_BYTES: u32 = 64 * 1024;
 
 pub struct AgentHistoryService {
     store: Arc<SqlStore>,
@@ -103,14 +105,33 @@ impl AgentHistoryService {
         let Some(artifact) = final_artifact.or(artifact) else {
             return Ok(None);
         };
-        if artifact.size_bytes > u64::from(RUN_OUTPUT_READ_BYTES) {
+        if artifact.size_bytes > AGENT_ARTIFACT_MAX_BYTES as u64 {
             return Err(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable });
         }
-        let chunk = self.artifact_chunk(artifact.id.clone(), 0, RUN_OUTPUT_READ_BYTES).await?;
-        if !chunk.eof || chunk.bytes.len() as u64 != artifact.size_bytes {
+        let mut bytes = Vec::new();
+        loop {
+            let chunk = self
+                .artifact_chunk(
+                    artifact.id.clone(),
+                    bytes.len() as u64,
+                    AGENT_ARTIFACT_CHUNK_MAX_BYTES,
+                )
+                .await?;
+            let stalled = chunk.bytes.is_empty() && !chunk.eof;
+            bytes.extend(chunk.bytes);
+            if stalled || bytes.len() as u64 > artifact.size_bytes {
+                return Err(Error::AgentHistory {
+                    reason: AgentHistoryRejection::StorageUnavailable,
+                });
+            }
+            if chunk.eof {
+                break;
+            }
+        }
+        if bytes.len() as u64 != artifact.size_bytes {
             return Err(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable });
         }
-        String::from_utf8(chunk.bytes)
+        String::from_utf8(bytes)
             .map(Some)
             .map_err(|_| Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable })
     }

@@ -228,9 +228,10 @@ pub use sql::agent_egress_host_approvals::{
     agent_egress_hosts_approved, approve_agent_egress_hosts,
 };
 pub use sql::agent_history::{
-    AGENT_ARTIFACTS_PER_RUN_MAX, AGENT_EGRESS_ALLOWED_PER_RUN_MAX,
-    AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX, AGENT_RETENTION_BATCH_MAX, AgentArtifactWriteInput,
-    AgentEgressAllowedRecordInput, AgentEgressDenialRecordInput,
+    AGENT_ARTIFACT_CHUNK_MAX_BYTES, AGENT_ARTIFACT_MAX_BYTES, AGENT_ARTIFACTS_PER_RUN_MAX,
+    AGENT_EGRESS_ALLOWED_PER_RUN_MAX, AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX,
+    AGENT_RETENTION_BATCH_MAX, AgentArtifactWriteInput, AgentEgressAllowedRecordInput,
+    AgentEgressDenialRecordInput,
 };
 pub use sql::branch_review_roots::{branch_review_root, review_roots, reviewed_branches};
 pub use sql::companion::{

@@ -248,7 +248,7 @@ impl FlowLibraryModel {
         self.summaries = listing.summaries;
         self.steps = listing.steps;
         if self.selected.is_none() {
-            let first = self.summaries.first().map(|summary| summary.id.clone());
+            let first = self.visible().first().map(|summary| summary.id.clone());
             self.reset_selection(first);
         }
         self.selected.clone()

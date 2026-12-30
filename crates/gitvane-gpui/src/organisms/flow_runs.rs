@@ -227,13 +227,6 @@ fn decision_card(execution: &FlowExecution, on_action: &ActionHandler<FlowAction
     (!decisions.is_empty()).then(|| {
         section(copy::FLOW_YOUR_DECISION)
             .children(gate_reasons(execution).into_iter().map(muted_text))
-            .children(
-                run_verdict(execution).map(review_answers).into_iter().flatten().enumerate().map(
-                    |(index, answer)| {
-                        answer_body(&flow_action_id(&execution.id, &index.to_string()), &answer)
-                    },
-                ),
-            )
             .child(
                 layout::wrap(layout::NORMAL)
                     .children(set_up_checks(execution, on_action))
@@ -242,6 +235,13 @@ fn decision_card(execution: &FlowExecution, on_action: &ActionHandler<FlowAction
                             .into_iter()
                             .map(|taken| decision_button(execution, taken, on_action)),
                     ),
+            )
+            .children(
+                run_verdict(execution).map(review_answers).into_iter().flatten().enumerate().map(
+                    |(index, answer)| {
+                        answer_body(&flow_action_id(&execution.id, &index.to_string()), &answer)
+                    },
+                ),
             )
     })
 }

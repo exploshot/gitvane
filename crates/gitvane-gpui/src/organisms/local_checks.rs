@@ -107,7 +107,8 @@ fn check_form(form: &ChecksForm, on_action: &Handler) -> Div {
 pub fn checks_modal(form: &ChecksForm, focus: &FocusHandle, on_action: &Handler) -> AnyElement {
     let about = info_hint(CHECKS_ABOUT_ID, copy::CHECKS_TITLE, &copy::CHECKS_ABOUT);
     let list = scroll_column(CHECKS_LIST_ID).child(settings_rows(check_rows(form, on_action)));
-    let body = v_flex().flex_1().min_h_0().gap_4().child(list).child(check_form(form, on_action));
+    let body =
+        v_flex().flex_1().min_h_0().gap_4().p_4().child(list).child(check_form(form, on_action));
     modal(CHECKS_DIALOG_SELECTOR, focus)
         .size(theme::AGENT_WINDOW_WIDTH_PX, theme::AGENT_WINDOW_HEIGHT_PX)
         .title(copy::CHECKS_TITLE)

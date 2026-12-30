@@ -2,12 +2,10 @@ use std::sync::Arc;
 
 use agents::ContainedWorkerBackend;
 use shared_errors::Result;
-use shared_types::flow::{FlowExecution, FlowPackage};
 use store::SqlStore;
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::flow_execution::FlowNodeRunner;
 use workspace_runtime::flow_live::LiveFlowRunner;
-use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::local_checks::LocalCheckGuest;
 use workspace_runtime::repository_scope::RepositoryScope;
 
@@ -36,14 +34,4 @@ pub fn installed_worker_backend() -> Result<Option<Arc<dyn ContainedWorkerBacken
         return Ok(None);
     };
     locate_installed_worker_backend(&resources, &workspace_runtime::app_data::app_data_dir()?)
-}
-
-pub async fn start_flow(
-    store: Arc<SqlStore>,
-    runner: Arc<dyn FlowNodeRunner>,
-    flow_id: String,
-    version: u32,
-    package: FlowPackage,
-) -> Result<FlowExecution> {
-    FlowService::new(store, runner).start(flow_id, version, package).await
 }

@@ -311,7 +311,7 @@ pub fn gate_reasons(execution: &FlowExecution) -> Vec<String> {
     let green = LocalCheckVerdict::Green.to_string();
     let red = LocalCheckVerdict::Red { failed: Vec::new() }.to_string();
     let not_run = LocalCheckVerdict::NotRun.to_string();
-    execution
+    let mut reasons: Vec<String> = execution
         .nodes
         .iter()
         .find(|node| node.node_id == execution.current_node_id)
@@ -326,7 +326,9 @@ pub fn gate_reasons(execution: &FlowExecution) -> Vec<String> {
                 escape_control(line)
             }
         })
-        .collect()
+        .collect();
+    reasons.dedup();
+    reasons
 }
 
 pub fn lacks_checks(execution: &FlowExecution) -> bool {

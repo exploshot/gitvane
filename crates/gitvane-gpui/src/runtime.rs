@@ -1575,7 +1575,9 @@ impl RepositoryRuntime {
         let cell = Arc::clone(&self.run_services);
         self.on_session(move |session| async move {
             let runner = live_runner(&cell, &session, &package.repository_path)?;
-            flow_start::start_flow(session.store(), runner, flow_id, version, package).await
+            FlowService::new(session.store(), runner)
+                .start_remote(flow_id, version, package, None)
+                .await
         })
     }
 

@@ -926,22 +926,14 @@ where
         return Err(rejected(MultiplanRejection::ApprovalRequired));
     }
     let runner = runner_for(&path)?;
-    start_package(store, runner, package, None).await
-}
-
-pub async fn start_package(
-    store: Arc<store::SqlStore>,
-    runner: Arc<dyn FlowNodeRunner>,
-    package: FlowPackage,
-    configured_flow_id: Option<String>,
-) -> Result<FlowExecution> {
-    let flow_id = match configured_flow_id {
-        Some(id) => id,
-        None => flows::BUILTIN_FLOW_ID.to_owned(),
-    };
     flows::ensure_builtin(&store).await?;
-    let flow = store.get_flow(flow_id.clone()).await?;
-    FlowService::new(store, runner).start(flow_id, flow.summary.latest_version, package).await
+    let flow_id = flows::BUILTIN_FLOW_ID.to_owned();
+    let version = store.get_flow(flow_id.clone()).await?.summary.latest_version;
+    let service = FlowService::new(store, runner);
+    match expected_target_branch {
+        Some(_) => service.start_remote(flow_id, version, package, None).await,
+        None => service.start(flow_id, version, package).await,
+    }
 }
 
 fn stable_identity(pr: &MultiplanPr) -> (u8, &str, &str, &str) {

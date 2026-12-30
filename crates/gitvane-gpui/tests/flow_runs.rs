@@ -211,6 +211,7 @@ fn the_decision_says_why_the_checks_did_not_pass() {
         gate_reasons(&run)
     };
     assert_eq!(gated("not run"), [copy::FLOW_NO_CHECKS_SET_UP]);
+    assert_eq!(gated("not run\nnot run"), [copy::FLOW_NO_CHECKS_SET_UP]);
     assert_eq!(
         gated("red: test\ntest: failed with exit code 1"),
         ["test: failed with exit code 1"]

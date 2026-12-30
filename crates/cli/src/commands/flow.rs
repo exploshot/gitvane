@@ -772,8 +772,7 @@ async fn run_execution(
             if spending.agents > 0 {
                 eprintln!("{FLOW_SPENDING_LIMIT}: {spending}");
             }
-            let execution =
-                gitvane_core::flow_start::start_flow(store, runner, id, version, package).await?;
+            let execution = FlowService::new(store, runner).start(id, version, package).await?;
             execution_output(FLOW_RUN_START, &execution)
         }
         FlowRunCommand::Status(FlowExecutionArgs { id }) => {

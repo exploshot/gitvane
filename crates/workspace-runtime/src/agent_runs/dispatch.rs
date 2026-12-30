@@ -945,6 +945,29 @@ impl RunServices {
                         }
                         entry.account_lease = None;
                     }
+                    let repeated = if entry.subscription_cli
+                        && terminal_confirmed
+                        && matches!(inbox_failure, None | Some(RunFailure::AgentCliExited { .. }))
+                    {
+                        services.repeat_after_unread_model_list(&current, entry).await
+                    } else {
+                        Ok(false)
+                    };
+                    match repeated {
+                        Ok(true) => {
+                            if let Some(lease) = entry.account_lease.as_mut()
+                                && let Err(error) = lease.release()
+                            {
+                                eprintln!("model account lease release failed: {error}");
+                            }
+                            services.outputs.lock().await.remove(&run_id);
+                            entries.remove(&run_id);
+                            queue_notify.notify_one();
+                            return;
+                        }
+                        Ok(false) => {}
+                        Err(error) => eprintln!("agent run could not start again: {error}"),
+                    }
                     let idle_session = if entry.subscription_cli
                         && may_idle
                         && inbox_failure.is_none()

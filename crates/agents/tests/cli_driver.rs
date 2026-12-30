@@ -5,9 +5,9 @@ use agents::{
     ClaudeCodeDriver, CliFileTools, CliRecordRetention, CliRecordSequence, CodexDriver,
     GuestCommandSpec, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES, MAX_CLI_STREAM_RECORDS,
     ModelLaneAdapter, ReadableKind, account_refusal_from_cli_output, agent_messages,
-    completed_session_from_cli_output, final_agent_reply, limit_signal_from_cli_output,
-    readable_output, reported_usage_from_cli_output, sign_in_ended_in_cli_output,
-    terminal_limit_signal_from_cli_output, unknown_cli_event_cause,
+    codex_model_list_unread, completed_session_from_cli_output, final_agent_reply,
+    limit_signal_from_cli_output, readable_output, reported_usage_from_cli_output,
+    sign_in_ended_in_cli_output, terminal_limit_signal_from_cli_output, unknown_cli_event_cause,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{
@@ -591,6 +591,18 @@ fn an_ended_sign_in_is_read_from_the_program_and_not_from_the_agent() {
     ] {
         assert_eq!(sign_in_ended_in_cli_output(record.as_bytes()), ended, "{record}");
     }
+}
+
+#[test]
+fn only_an_unread_model_list_that_produced_nothing_is_started_again() {
+    let stderr = b"ERROR codex_models_manager::manager: failed to refresh available models: \
+                   unexpected status 401";
+    let failed = r#"{"type":"turn.failed","error":{"message":"{\"code\":\"model_not_found\",\"subreason\":\"model_not_in_accessible_catalog\"}"}}"#;
+    let worked = r#"{"type":"item.completed","item":{"type":"agent_message","text":"done"}}"#;
+    assert!(codex_model_list_unread(failed.as_bytes(), stderr));
+    assert!(!codex_model_list_unread(failed.as_bytes(), b""));
+    assert!(!codex_model_list_unread(format!("{worked}\n{failed}").as_bytes(), stderr));
+    assert!(!codex_model_list_unread(br#"{"type":"turn.failed"}"#, stderr));
 }
 
 fn conflict_input(content: Vec<u8>) -> Result<AgentRunInput> {

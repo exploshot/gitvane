@@ -147,6 +147,50 @@ impl RunServices {
         Ok(stop)
     }
 
+    pub(super) async fn repeat_after_unread_model_list(
+        &self,
+        current: &AgentRunRecord,
+        entry: &LiveRun,
+    ) -> Result<bool> {
+        let chosen = current
+            .input
+            .as_ref()
+            .and_then(AgentRunInput::provider_model)
+            .is_some_and(|model| model.as_str() != agents::ACCOUNT_DEFAULT_MODEL);
+        if chosen || current.run.attempt.value() != FIRST_ATTEMPT {
+            return Ok(false);
+        }
+        let slot = &entry.output_slot;
+        tokio::time::timeout(INBOX_OUTPUT_SETTLEMENT_TIMEOUT, async {
+            loop {
+                let notified = slot.notify.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                if slot.finished.load(Ordering::Acquire) {
+                    break;
+                }
+                notified.await;
+            }
+        })
+        .await
+        .map_err(|_| persistence())?;
+        let Some(stdout) = slot.failure_output.lock().await.clone() else {
+            return Ok(false);
+        };
+        if !agents::codex_model_list_unread(&stdout, &slot.stderr_tail.lock().await) {
+            return Ok(false);
+        }
+        self.stop_terminal_guest(current, entry).await?;
+        let session_id = current.resume_session_id.clone();
+        self.retry_terminal_transition(current, RunTransition::RetryAfterLimit { session_id })
+            .await?;
+        eprintln!(
+            "agent run {} starts again, Codex could not read its model list",
+            current.run.run_id
+        );
+        Ok(true)
+    }
+
     pub(super) async fn keep_author_changes(&self, current: &AgentRunRecord, entry: &LiveRun) {
         let repository = entry.repository_path.clone();
         let record = current.clone();

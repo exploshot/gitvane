@@ -28,6 +28,8 @@ use std::path::{Path, PathBuf};
 
 pub const CLAUDE_CODE_CLI_VERSION: &str = shared_types::host_program::CLAUDE_CODE_PROGRAM_VERSION;
 pub const CODEX_CLI_VERSION: &str = "0.157.0";
+const CODEX_MODEL_LIST_REFUSED: &str = "failed to refresh available models: unexpected status 401";
+const CODEX_MODEL_NOT_LISTED: &str = "model_not_in_accessible_catalog";
 pub const ANTIGRAVITY_CLI_VERSION: &str = "1.6.2";
 pub const MAX_CLI_STREAM_EVENT_BYTES: usize = 1_048_576;
 pub const MAX_CLI_STREAM_RECORDS: usize = 10_000;
@@ -497,6 +499,30 @@ pub fn sign_in_ended_in_cli_output(bytes: &[u8]) -> bool {
         .filter(|line| !line.is_empty() && !is_cli_notice(line))
         .take(TRAILING_REFUSAL_RECORDS)
         .any(sign_in_ended_in_cli_record)
+}
+
+pub fn codex_model_list_unread(stdout: &[u8], stderr: &[u8]) -> bool {
+    if !String::from_utf8_lossy(stderr).contains(CODEX_MODEL_LIST_REFUSED) {
+        return false;
+    }
+    let mut refused = false;
+    for value in stdout
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
+    {
+        match value.get("type").and_then(Value::as_str) {
+            Some("turn.failed") => {
+                refused = value.to_string().contains(CODEX_MODEL_NOT_LISTED);
+            }
+            Some("item.started" | "item.updated" | "item.completed")
+                if value.pointer("/item/type").and_then(Value::as_str) != Some("error") =>
+            {
+                return false;
+            }
+            _ => {}
+        }
+    }
+    refused
 }
 
 fn sign_in_ended_in_cli_record(bytes: &[u8]) -> bool {

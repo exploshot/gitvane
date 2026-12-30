@@ -117,6 +117,7 @@ mod start_row;
 mod stat_bar;
 mod stat_tile;
 mod suggestion_block;
+mod sunken_list_box;
 mod switcher;
 mod syntax_colors_editor;
 mod table_grid;
@@ -302,6 +303,7 @@ pub use start_row::{start_button, start_row};
 pub use stat_bar::{change_bar, stat_summary};
 pub use stat_tile::stat_panel;
 pub use suggestion_block::suggestion_block;
+pub use sunken_list_box::sunken_list_box;
 pub use switcher::{
     Segment, Switcher, SwitcherChoice, SwitcherPanel, choice_row, choice_segments, focus_segment,
     segmented_control, switcher_button, switcher_dropdown, switcher_item_id, switcher_panel,

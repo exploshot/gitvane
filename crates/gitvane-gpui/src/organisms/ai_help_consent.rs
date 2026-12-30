@@ -1,6 +1,6 @@
 use gitvane_core::ai_help::AiHelpRequestDetails;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FocusHandle, ScrollHandle, px, rgb};
+use gpui::{AnyElement, Div, FocusHandle, ScrollHandle, px};
 use gpui_base::v_flex;
 use shared_types::ai_help::AiHelpConsentState;
 
@@ -14,6 +14,7 @@ use crate::element_ids::{
     AI_HELP_CONSENT_ALLOW_ID, AI_HELP_CONSENT_FACTS_ID, AI_HELP_CONSENT_FILE_LIST_ID,
     AI_HELP_CONSENT_FILE_ROW_ID, AI_HELP_CONSENT_NOT_NOW_ID, AI_HELP_CONSENT_SELECTOR,
 };
+use crate::molecules::sunken_list_box;
 use crate::theme;
 
 fn material_lines(details: &AiHelpRequestDetails) -> Vec<String> {
@@ -62,22 +63,14 @@ fn material_file_list(details: &AiHelpRequestDetails, scroll: &ScrollHandle) -> 
                 .into_any_element()
         })
         .collect();
-    v_flex()
-        .h(px(theme::AI_HELP_CONSENT_FILE_LIST_HEIGHT_PX))
-        .flex_shrink_0()
-        .px_2()
-        .rounded(px(theme::RADIUS_MD_PX))
-        .border_1()
-        .border_color(rgb(theme::palette().control_border))
-        .bg(rgb(theme::palette().surface_sunken))
-        .child(virtual_list(
-            AI_HELP_CONSENT_FILE_LIST_ID,
-            scroll,
-            lines.len(),
-            window,
-            theme::sized(theme::AI_HELP_CONSENT_FILE_ROW_PX),
-            rows,
-        ))
+    sunken_list_box(theme::AI_HELP_CONSENT_FILE_LIST_HEIGHT_PX).flex_shrink_0().child(virtual_list(
+        AI_HELP_CONSENT_FILE_LIST_ID,
+        scroll,
+        lines.len(),
+        window,
+        theme::sized(theme::AI_HELP_CONSENT_FILE_ROW_PX),
+        rows,
+    ))
 }
 
 pub fn ai_help_consent_dialog<A: Clone + 'static>(

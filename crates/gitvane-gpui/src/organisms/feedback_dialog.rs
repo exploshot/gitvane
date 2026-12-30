@@ -1,6 +1,6 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, ObjectFit, ScrollHandle, SharedString, div, img, px, rgb};
+use gpui::{AnyElement, App, Div, ObjectFit, ScrollHandle, SharedString, div, img, px};
 use shared_types::{FeedbackAttachment, FeedbackAttachmentKind};
 
 use crate::atoms::{
@@ -16,9 +16,10 @@ use crate::element_ids::{
     feedback_remove_id,
 };
 use crate::model::{FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
-use crate::molecules::{field_row, focus_segment, labeled_input, segmented_control};
-use crate::theme::{self, ThemeStyle};
-use gpui_base::v_flex;
+use crate::molecules::{
+    field_row, focus_segment, labeled_input, segmented_control, sunken_list_box,
+};
+use crate::theme;
 
 const BASE64_GROUP_CHARS: usize = 4;
 const BASE64_GROUP_BYTES: usize = 3;
@@ -153,21 +154,14 @@ fn log_preview(form: &FeedbackForm, props: &FeedbackDialogProps) -> Div {
         .map(|line| log_row(SharedString::from(line.clone())).into_any_element())
         .collect();
     layout::column(layout::COMPACT).child(meta_text(copy::FEEDBACK_LOG_PREVIEW)).child(
-        v_flex()
-            .h(px(theme::FEEDBACK_LOG_VIEWPORT_PX))
-            .px_2()
-            .radius_md()
-            .border_1()
-            .border_color(rgb(theme::palette().control_border))
-            .bg(rgb(theme::palette().surface_sunken))
-            .child(virtual_list(
-                FEEDBACK_LOG_LIST_ID,
-                props.log_scroll,
-                lines.len(),
-                window,
-                theme::sized(theme::LOG_ROW_PX),
-                rows,
-            )),
+        sunken_list_box(theme::FEEDBACK_LOG_VIEWPORT_PX).child(virtual_list(
+            FEEDBACK_LOG_LIST_ID,
+            props.log_scroll,
+            lines.len(),
+            window,
+            theme::sized(theme::LOG_ROW_PX),
+            rows,
+        )),
     )
 }
 

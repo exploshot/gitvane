@@ -1377,6 +1377,24 @@ impl RepositoryRuntime {
         run_on(&self.handle, body(Arc::clone(&self.session)))
     }
 
+    fn on_services_at<T, Operation, Pending>(
+        &self,
+        path: PathBuf,
+        operation: Operation,
+    ) -> RuntimeFuture<T>
+    where
+        T: Send + 'static,
+        Operation: FnOnce(Arc<RunServices>, String) -> Pending + Send + 'static,
+        Pending: Future<Output = Result<T>> + Send + 'static,
+    {
+        let cell = Arc::clone(&self.run_services);
+        self.on_session(move |session| async move {
+            local_path(&path)?;
+            let path = repository_path_str(&path)?;
+            operation(resolve_run_services(&cell, &session)?, path).await
+        })
+    }
+
     fn on_session_read<T, Fut>(
         &self,
         body: impl FnOnce(Arc<DashboardSession>) -> Fut,
@@ -1643,12 +1661,7 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
     ) -> RuntimeFuture<Option<RepositoryAgentChoice>> {
-        let cell = Arc::clone(&self.run_services);
-        self.on_session(move |session| async move {
-            local_path(&path)?;
-            let path = repository_path_str(&path)?;
-            resolve_run_services(&cell, &session)?.repository_choice(&path)
-        })
+        self.on_services_at(path, |services, path| async move { services.repository_choice(&path) })
     }
 
     pub fn set_repository_agent_choice(
@@ -1656,21 +1669,16 @@ impl RepositoryRuntime {
         path: PathBuf,
         choice: RepositoryAgentChoice,
     ) -> RuntimeFuture<()> {
-        let cell = Arc::clone(&self.run_services);
-        self.on_session(move |session| async move {
-            local_path(&path)?;
-            let path = repository_path_str(&path)?;
-            resolve_run_services(&cell, &session)?.set_repository_choice(&path, choice)
+        self.on_services_at(path, move |services, path| async move {
+            services.set_repository_choice(&path, choice)
         })
     }
 
     pub fn repository_tool_settings(&self, path: PathBuf) -> RuntimeFuture<AgentToolSettings> {
-        let cell = Arc::clone(&self.run_services);
-        self.on_session(move |session| async move {
-            local_path(&path)?;
-            let path = repository_path_str(&path)?;
-            resolve_run_services(&cell, &session)?.tool_settings(&path).await
-        })
+        self.on_services_at(
+            path,
+            |services, path| async move { services.tool_settings(&path).await },
+        )
     }
 
     pub fn set_repository_tool_permission(
@@ -1679,22 +1687,15 @@ impl RepositoryRuntime {
         group: ToolGroup,
         permission: ToolPermission,
     ) -> RuntimeFuture<AgentToolSettings> {
-        let cell = Arc::clone(&self.run_services);
-        self.on_session(move |session| async move {
-            local_path(&path)?;
-            let path = repository_path_str(&path)?;
-            let services = resolve_run_services(&cell, &session)?;
+        self.on_services_at(path, move |services, path| async move {
             services.set_tool_permission(&path, group, permission)?;
             services.tool_settings(&path).await
         })
     }
 
     pub fn repository_instructions(&self, path: PathBuf) -> RuntimeFuture<RepositoryInstructions> {
-        let cell = Arc::clone(&self.run_services);
-        self.on_session(move |session| async move {
-            local_path(&path)?;
-            let path = repository_path_str(&path)?;
-            resolve_run_services(&cell, &session)?.repository_instructions(&path)
+        self.on_services_at(path, |services, path| async move {
+            services.repository_instructions(&path)
         })
     }
 
@@ -1703,11 +1704,8 @@ impl RepositoryRuntime {
         path: PathBuf,
         change: InstructionsChange,
     ) -> RuntimeFuture<RepositoryInstructions> {
-        let cell = Arc::clone(&self.run_services);
-        self.on_session(move |session| async move {
-            local_path(&path)?;
-            let path = repository_path_str(&path)?;
-            resolve_run_services(&cell, &session)?.change_repository_instructions(&path, &change)
+        self.on_services_at(path, move |services, path| async move {
+            services.change_repository_instructions(&path, &change)
         })
     }
 
@@ -1716,22 +1714,15 @@ impl RepositoryRuntime {
         path: PathBuf,
         allowed: bool,
     ) -> RuntimeFuture<AgentToolSettings> {
-        let cell = Arc::clone(&self.run_services);
-        self.on_session(move |session| async move {
-            local_path(&path)?;
-            let path = repository_path_str(&path)?;
-            let services = resolve_run_services(&cell, &session)?;
+        self.on_services_at(path, move |services, path| async move {
             services.set_agent_notes(&path, allowed)?;
             services.tool_settings(&path).await
         })
     }
 
     pub fn confirm_fork_run(&self, path: PathBuf, head_commit: String) -> RuntimeFuture<()> {
-        let cell = Arc::clone(&self.run_services);
-        self.on_session(move |session| async move {
-            local_path(&path)?;
-            let path = repository_path_str(&path)?;
-            resolve_run_services(&cell, &session)?.confirm_fork_run(&path, &head_commit)
+        self.on_services_at(path, move |services, path| async move {
+            services.confirm_fork_run(&path, &head_commit)
         })
     }
 

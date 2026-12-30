@@ -135,8 +135,14 @@ pub enum AgentRunOutputInvalidCause {
     CliRecordTooLarge,
     #[error("a CLI record was rejected: {rejection}")]
     CliRecordRejected { rejection: AgentToolingRejection },
-    #[error("a CLI event is unknown (sha256:{sha256})")]
-    CliEventUnknown { sha256: String },
+    #[error("a CLI event is unknown{} (sha256:{sha256})", CliRecordName(.kind, .subtype))]
+    CliEventUnknown {
+        sha256: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subtype: Option<String>,
+    },
     #[error("a CLI record is malformed")]
     CliRecordMalformed,
     #[error("guest output was truncated by {dropped_bytes} bytes")]
@@ -160,6 +166,20 @@ pub enum AgentRunOutputInvalidCause {
     SessionRedactionFailed,
     #[error("guest serial console tail exceeds its bound")]
     GuestSerialTailTooLarge,
+}
+
+struct CliRecordName<'a>(&'a Option<String>, &'a Option<String>);
+
+impl fmt::Display for CliRecordName<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(kind) = self.0 {
+            write!(formatter, ", type {kind}")?;
+        }
+        if let Some(subtype) = self.1 {
+            write!(formatter, ", subtype {subtype}")?;
+        }
+        Ok(())
+    }
 }
 
 struct IsolationRefusalReason<'a>(&'a Option<MicroVmRefusal>);

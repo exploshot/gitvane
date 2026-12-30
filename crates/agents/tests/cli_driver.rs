@@ -4,14 +4,15 @@ use agents::{
     AgentResumeRequest, AgentRunFuture, AntigravityDriver, CLAUDE_CODE_CLI_VERSION,
     CODEX_CLI_VERSION, ClaudeCodeDriver, CliFileTools, CliRecordRetention, CliRecordSequence,
     CodexDriver, GuestCommandSpec, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES,
-    account_refusal_from_cli_output, agent_messages, completed_session_from_cli_output,
-    final_agent_reply, reported_usage_from_cli_output, sign_in_ended_in_cli_output,
-    terminal_limit_signal_from_cli_output,
+    MAX_CLI_STREAM_RECORDS, account_refusal_from_cli_output, agent_messages,
+    completed_session_from_cli_output, final_agent_reply, limit_signal_from_cli_output,
+    reported_usage_from_cli_output, sign_in_ended_in_cli_output,
+    terminal_limit_signal_from_cli_output, unknown_cli_event_cause,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{
-    AgentStreamEnding, AgentStreamRecord, AgentStreamRejection, AgentStreamTransition,
-    AgentToolingRejection, CliEventDigest, Error, ModelKeyRefusal, Result,
+    AgentRunOutputInvalidCause, AgentStreamEnding, AgentStreamRecord, AgentStreamRejection,
+    AgentStreamTransition, AgentToolingRejection, CliEventDigest, Error, ModelKeyRefusal, Result,
 };
 use shared_types::account_registry::AccountToolKind;
 use shared_types::agent_runtime::{AgentContextRef, AgentRunInput, BoundedText, IsolationClass};
@@ -882,5 +883,204 @@ fn codex_0_157_failed_stream_ends_unsuccessful_without_leaking_the_error() -> Re
         AgentStreamRejection::Ending { ending: AgentStreamEnding::WithoutCompletedTurn }
     );
     assert!(!message.contains(CODEX_0_157_FAILURE_CODE));
+    Ok(())
+}
+
+const CLAUDE_RESULT_SUCCESS: &str = "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"550e8400-e29b-41d4-a716-446655440000\"}";
+const CLAUDE_EARLY_NOTICE_SUBTYPES: [&str; 4] =
+    ["hook_started", "hook_progress", "hook_response", "plugin_install"];
+const CLAUDE_LATE_NOTICE_SUBTYPES: [&str; 17] = [
+    "status",
+    "compact_boundary",
+    "informational",
+    "permission_denied",
+    "task_started",
+    "task_progress",
+    "task_updated",
+    "task_notification",
+    "background_tasks_changed",
+    "thinking_tokens",
+    "session_state_changed",
+    "commands_changed",
+    "files_persisted",
+    "worker_shutting_down",
+    "session_writes_lost",
+    "control_request_progress",
+    "model_refusal_no_fallback",
+];
+const CLAUDE_NOTICE_TYPES: [&str; 6] = [
+    "tool_progress",
+    "tool_use_summary",
+    "auth_status",
+    "prompt_suggestion",
+    "conversation_reset",
+    "stream_event",
+];
+const CLAUDE_RESET_SECONDS: i64 = 1_800_000_000;
+
+fn claude_init() -> String {
+    format!(
+        "{{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"{CLAUDE_MODEL}\",\"claude_code_version\":\"{CLAUDE_CODE_CLI_VERSION}\",\"session_id\":\"{CLAUDE_SESSION}\"}}"
+    )
+}
+
+fn system_record(subtype: &str) -> String {
+    format!("{{\"type\":\"system\",\"subtype\":\"{subtype}\"}}")
+}
+
+fn typed_record(kind: &str) -> String {
+    format!("{{\"type\":\"{kind}\"}}")
+}
+
+fn rate_limit_record(status: &str) -> String {
+    format!(
+        "{{\"type\":\"rate_limit_event\",\"rate_limit_info\":{{\"status\":\"{status}\",\"resetsAt\":{CLAUDE_RESET_SECONDS}}}}}"
+    )
+}
+
+fn late_notices() -> Vec<String> {
+    CLAUDE_LATE_NOTICE_SUBTYPES
+        .iter()
+        .map(|subtype| system_record(subtype))
+        .chain(CLAUDE_NOTICE_TYPES.iter().map(|kind| typed_record(kind)))
+        .chain(["allowed", "allowed_warning"].map(rate_limit_record))
+        .collect()
+}
+
+#[test]
+fn claude_notices_give_no_event_and_end_no_run() -> Result<()> {
+    let model = model(CLAUDE_MODEL)?;
+    let early: Vec<_> =
+        CLAUDE_EARLY_NOTICE_SUBTYPES.iter().map(|subtype| system_record(subtype)).collect();
+    let late = late_notices();
+    assert!(early.len() >= CLAUDE_EARLY_NOTICE_SUBTYPES.len() && late.len() > early.len());
+    let mut lines = early.clone();
+    lines.push(claude_init());
+    lines.extend(late.iter().cloned());
+    lines.push(CLAUDE_RESULT_SUCCESS.to_owned());
+    lines.extend(late.iter().cloned());
+    let driver = ClaudeCodeDriver::new(model.clone());
+    assert_eq!(events(&driver, &lines.join("\n"))?.len(), 2);
+    let mut sequence = CliRecordSequence::new();
+    for line in &lines {
+        sequence.push(line.as_bytes())?;
+    }
+    let session = completed_session_from_cli_output(
+        AccountToolKind::ClaudeCode,
+        &model,
+        CliFileTools::Denied,
+        lines.join("\n").as_bytes(),
+    )?;
+    assert_eq!(session.as_str(), CLAUDE_SESSION);
+    for notice in late {
+        assert!(CliRecordSequence::new().push(notice.as_bytes()).is_err(), "{notice}");
+        assert!(AgentCliStream::new(&driver, None).push_line(notice.as_bytes()).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn claude_progress_notices_do_not_use_up_the_record_limit() -> Result<()> {
+    let driver = ClaudeCodeDriver::new(model(CLAUDE_MODEL)?);
+    let mut stream = AgentCliStream::new(&driver, None);
+    let mut sequence = CliRecordSequence::new();
+    let init = claude_init();
+    stream.push_line(init.as_bytes())?;
+    sequence.push(init.as_bytes())?;
+    for notice in [system_record("thinking_tokens"), typed_record("tool_progress")] {
+        for _ in 0..=MAX_CLI_STREAM_RECORDS {
+            stream.push_line(notice.as_bytes())?;
+            sequence.push(notice.as_bytes())?;
+        }
+    }
+    stream.push_line(CLAUDE_RESULT_SUCCESS.as_bytes())?;
+    sequence.push(CLAUDE_RESULT_SUCCESS.as_bytes())?;
+    stream.finish()
+}
+
+#[test]
+fn a_rejected_claude_rate_limit_event_is_a_limit_with_its_reset() -> Result<()> {
+    let driver = ClaudeCodeDriver::new(model(CLAUDE_MODEL)?);
+    let rejected = rate_limit_record("rejected");
+    let lines = [claude_init(), rejected.clone(), CLAUDE_RESULT_SUCCESS.to_owned()];
+    let events = events(&driver, &lines.join("\n"))?;
+    assert!(matches!(&events[1], AgentStreamEvent::Limit(signal)
+        if signal.kind() == LimitKind::Rate
+            && matches!(signal.reset(), ResetTime::Stated { at_ms }
+                if at_ms.value() == CLAUDE_RESET_SECONDS * 1_000)));
+    let mut sequence = CliRecordSequence::new();
+    sequence.push(claude_init().as_bytes())?;
+    assert_eq!(sequence.push(rejected.as_bytes())?, CliRecordRetention::Required);
+    let output = [rejected, String::from_utf8_lossy(CLAUDE_RATE_LIMIT).into_owned()].join("\n");
+    let signal = limit_signal_from_cli_output(output.as_bytes())?.expect("limit signal");
+    assert!(matches!(signal.reset(), ResetTime::Stated { .. }));
+    for status in ["allowed", "allowed_warning"] {
+        assert_eq!(limit_signal_from_cli_output(rate_limit_record(status).as_bytes())?, None);
+    }
+    let mentioned = br#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Grep","input":{"pattern":"rate_limit_event"}}]}}"#;
+    assert_eq!(limit_signal_from_cli_output(mentioned)?, None);
+    let refused = br#"{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"session_id":"550e8400-e29b-41d4-a716-446655440000"}"#;
+    assert_eq!(
+        terminal_limit_signal_from_cli_output(refused)?.map(|signal| signal.kind()),
+        Some(LimitKind::Rate)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_claude_refusal_fallback_to_another_model_is_refused() -> Result<()> {
+    let driver = ClaudeCodeDriver::new(model(CLAUDE_MODEL)?);
+    let result = driver.parse_record(system_record("model_refusal_fallback").as_bytes());
+    assert!(matches!(
+        result,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
+    ));
+    Ok(())
+}
+
+#[test]
+fn claude_content_blocks_are_accepted_except_server_tool_blocks() -> Result<()> {
+    let driver = ClaudeCodeDriver::new(model(CLAUDE_MODEL)?);
+    let message = |kind: &str, block: &str| {
+        format!("{{\"type\":\"{kind}\",\"message\":{{\"content\":[{{\"type\":\"{block}\"}}]}}}}")
+    };
+    let accepted = [
+        message("assistant", "redacted_thinking"),
+        message("user", "image"),
+        message("user", "document"),
+        message("user", "search_result"),
+    ];
+    for record in accepted {
+        assert!(driver.parse_record(record.as_bytes())?.0.is_empty(), "{record}");
+    }
+    for block in ["server_tool_use", "web_search_tool_result"] {
+        let record = message("assistant", block);
+        assert!(driver.parse_record(record.as_bytes()).is_err(), "{record}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_unknown_claude_record_names_its_type_and_subtype() -> Result<()> {
+    let driver = ClaudeCodeDriver::new(model(CLAUDE_MODEL)?);
+    let too_long = "a".repeat(65);
+    let cases = [
+        (system_record("future_notice"), Some("system"), Some("future_notice")),
+        (typed_record("future.event"), Some("future.event"), None),
+        (system_record("Secret Value"), Some("system"), None),
+        (typed_record(&too_long), None, None),
+    ];
+    for (record, expected_kind, expected_subtype) in cases {
+        let Err(error) = driver.parse_record(record.as_bytes()) else {
+            panic!("unknown record accepted: {record}");
+        };
+        let cause = unknown_cli_event_cause(&error, record.as_bytes()).expect("unknown cause");
+        assert!(matches!(&cause, AgentRunOutputInvalidCause::CliEventUnknown { kind, subtype, .. }
+            if kind.as_deref() == expected_kind && subtype.as_deref() == expected_subtype));
+        assert!(!cause.to_string().contains("Secret"));
+    }
+    let stored: AgentRunOutputInvalidCause =
+        serde_json::from_str(r#"{"cliEventUnknown":{"sha256":"00"}}"#).expect("stored cause");
+    assert!(matches!(stored, AgentRunOutputInvalidCause::CliEventUnknown { kind: None, .. }));
     Ok(())
 }

@@ -10,14 +10,15 @@ use git_engine::MICROVM_WORKTREE_GIT_DIRECTORY;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use shared_errors::{
-    AgentStreamEnding, AgentStreamField, AgentStreamRecord, AgentStreamRejection,
-    AgentStreamTransition, AgentToolingRejection, CliEventDigest, Error, ModelKeyRefusal, Result,
+    AgentRunOutputInvalidCause, AgentStreamEnding, AgentStreamField, AgentStreamRecord,
+    AgentStreamRejection, AgentStreamTransition, AgentToolingRejection, CliEventDigest, Error,
+    ModelKeyRefusal, Result,
 };
 use shared_types::account_registry::{AccountId, AccountToolKind};
 use shared_types::agent_runtime::{AgentRunInput, IsolationClass};
 use shared_types::agent_tooling::{
     AGENT_CLI_TOOL_TIMEOUT, AgentStreamEvent, CliSessionId, LimitKind, LimitSignal, ModelField,
-    ResetTime, ToolIdentifier,
+    PositiveTimestamp, ResetTime, ToolIdentifier,
 };
 use shared_types::repository_insights::{
     AgentRunUsage, MAX_AGENT_RUN_COST_MICROS_USD, MAX_AGENT_RUN_TOKENS,
@@ -90,7 +91,41 @@ const CODEX_SIGN_IN_ENDED_TEXTS: [&str; 3] =
 const NO_CREDIT_STATUS: u64 = 402;
 const RATE_LIMIT_STATUS: u64 = 429;
 const USD_MICROS: f64 = 1_000_000.0;
-const CLAUDE_API_RETRY_MARKER: &[u8] = b"\"api_retry\"";
+const CLAUDE_LIMIT_MARKERS: [&[u8]; 2] = [b"\"api_retry\"", b"\"rate_limit_event\""];
+const CLAUDE_NOTICE_RECORDS: [&str; 7] = [
+    "rate_limit_event",
+    "tool_progress",
+    "tool_use_summary",
+    "auth_status",
+    "prompt_suggestion",
+    "conversation_reset",
+    "stream_event",
+];
+const CLAUDE_EARLY_NOTICES: [&str; 4] =
+    ["hook_started", "hook_progress", "hook_response", "plugin_install"];
+const CLAUDE_SYSTEM_NOTICES: [&str; 17] = [
+    "status",
+    "compact_boundary",
+    "informational",
+    "permission_denied",
+    "task_started",
+    "task_progress",
+    "task_updated",
+    "task_notification",
+    "background_tasks_changed",
+    "thinking_tokens",
+    "session_state_changed",
+    "commands_changed",
+    "files_persisted",
+    "worker_shutting_down",
+    "session_writes_lost",
+    "control_request_progress",
+    "model_refusal_no_fallback",
+];
+const CLAUDE_UNCOUNTED_SUBTYPE: &str = "thinking_tokens";
+const MAX_CLI_RECORD_NAME_BYTES: usize = 64;
+const MAX_CLAUDE_RESET_EPOCH_SECONDS: u64 = 100_000_000_000;
+const MILLIS_PER_SECOND: u64 = 1_000;
 const CLAUDE_TEXT_BLOCK: &str = "text";
 const CODEX_AGENT_MESSAGE: &str = "agent_message";
 const AGENT_MESSAGE_SEPARATOR: &str = "\n\n";
@@ -158,17 +193,72 @@ fn unknown_event(bytes: &[u8]) -> Error {
     })
 }
 
-pub fn unknown_cli_event_sha256(error: &Error, bytes: &[u8]) -> Option<String> {
-    match error {
-        Error::AgentTooling {
-            reason:
-                AgentToolingRejection::StreamRejected {
-                    cause: AgentStreamRejection::UnknownEvent { sha256 },
-                },
-        } if *sha256 == CliEventDigest::new(Sha256::digest(bytes).into()) => {
-            Some(sha256.to_string())
+pub fn unknown_cli_event_cause(error: &Error, bytes: &[u8]) -> Option<AgentRunOutputInvalidCause> {
+    let Error::AgentTooling {
+        reason:
+            AgentToolingRejection::StreamRejected {
+                cause: AgentStreamRejection::UnknownEvent { sha256 },
+            },
+    } = error
+    else {
+        return None;
+    };
+    if *sha256 != CliEventDigest::new(Sha256::digest(bytes).into()) {
+        return None;
+    }
+    let value = serde_json::from_slice::<Value>(bytes).ok();
+    let name = |field: AgentStreamField| value.as_ref().and_then(|value| record_name(value, field));
+    Some(AgentRunOutputInvalidCause::CliEventUnknown {
+        sha256: sha256.to_string(),
+        kind: name(AgentStreamField::Type).or_else(|| name(AgentStreamField::Event)),
+        subtype: name(AgentStreamField::Subtype),
+    })
+}
+
+fn record_name(value: &Value, field: AgentStreamField) -> Option<String> {
+    value
+        .get(field.as_str())
+        .and_then(Value::as_str)
+        .filter(|name| {
+            !name.is_empty()
+                && name.len() <= MAX_CLI_RECORD_NAME_BYTES
+                && name.bytes().all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.'))
+        })
+        .map(str::to_owned)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CliNotice {
+    Anytime,
+    AfterStart,
+}
+
+fn cli_notice(value: &Value) -> Option<CliNotice> {
+    let text = |field: AgentStreamField| value.get(field.as_str()).and_then(Value::as_str);
+    let kind = text(AgentStreamField::Type)?;
+    if kind != AgentStreamRecord::System.as_str() {
+        return CLAUDE_NOTICE_RECORDS.contains(&kind).then_some(CliNotice::AfterStart);
+    }
+    let subtype = text(AgentStreamField::Subtype)?;
+    if CLAUDE_EARLY_NOTICES.contains(&subtype) {
+        Some(CliNotice::Anytime)
+    } else {
+        CLAUDE_SYSTEM_NOTICES.contains(&subtype).then_some(CliNotice::AfterStart)
+    }
+}
+
+pub fn is_cli_notice(bytes: &[u8]) -> bool {
+    event_value(bytes).is_ok_and(|value| cli_notice(&value).is_some())
+}
+
+fn counts_toward_record_limit(value: &Value, record: AgentStreamRecord) -> bool {
+    match record {
+        AgentStreamRecord::AntigravityStep | AgentStreamRecord::ToolProgress => false,
+        AgentStreamRecord::System => {
+            value.get(AgentStreamField::Subtype.as_str()).and_then(Value::as_str)
+                != Some(CLAUDE_UNCOUNTED_SUBTYPE)
         }
-        _ => None,
+        _ => true,
     }
 }
 
@@ -275,12 +365,13 @@ pub fn reported_usage_from_cli_output(
     let mut usage: Option<AgentRunUsage> = None;
     let mut records = 0_usize;
     for line in bytes.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
-        records = records.checked_add(1).ok_or_else(stream_limit)?;
+        let value = event_value(line)?;
+        let record = AgentStreamRecord::classify(record_type(&value)?);
+        let counted = usize::from(counts_toward_record_limit(&value, record));
+        records = records.checked_add(counted).ok_or_else(stream_limit)?;
         if records > MAX_CLI_STREAM_RECORDS {
             return Err(stream_limit());
         }
-        let value = event_value(line)?;
-        let record = AgentStreamRecord::classify(record_type(&value)?);
         let terminal = matches!(
             (tool, record),
             (AccountToolKind::ClaudeCode, AgentStreamRecord::Result)
@@ -372,7 +463,7 @@ fn claude_api_retry_signal(status: u64) -> Result<Option<LimitSignal>> {
 pub fn account_refusal_from_cli_output(bytes: &[u8]) -> Option<ModelKeyRefusal> {
     bytes
         .rsplit(|byte| *byte == b'\n')
-        .filter(|line| !line.is_empty())
+        .filter(|line| !line.is_empty() && !is_cli_notice(line))
         .take(TRAILING_REFUSAL_RECORDS)
         .find_map(account_refusal_from_cli_record)
 }
@@ -380,7 +471,7 @@ pub fn account_refusal_from_cli_output(bytes: &[u8]) -> Option<ModelKeyRefusal> 
 pub fn sign_in_ended_in_cli_output(bytes: &[u8]) -> bool {
     bytes
         .rsplit(|byte| *byte == b'\n')
-        .filter(|line| !line.is_empty())
+        .filter(|line| !line.is_empty() && !is_cli_notice(line))
         .take(TRAILING_REFUSAL_RECORDS)
         .any(sign_in_ended_in_cli_record)
 }
@@ -431,22 +522,61 @@ pub fn account_refusal_from_status(status: u64) -> Option<ModelKeyRefusal> {
     }
 }
 
+fn claude_reset_time(info: &Value) -> Result<ResetTime> {
+    let record = AgentStreamRecord::RateLimitEvent;
+    let name = AgentStreamField::ResetsAt;
+    let Some(reset) = info.get(name.as_str()).filter(|reset| !reset.is_null()) else {
+        return Ok(ResetTime::Absent);
+    };
+    let seconds = reset.as_u64().ok_or_else(|| field_rejected(record, name))?;
+    let at_ms = Some(seconds)
+        .filter(|seconds| *seconds <= MAX_CLAUDE_RESET_EPOCH_SECONDS)
+        .and_then(|seconds| seconds.checked_mul(MILLIS_PER_SECOND))
+        .and_then(|millis| i64::try_from(millis).ok())
+        .ok_or_else(|| out_of_range(record, name))?;
+    Ok(ResetTime::Stated { at_ms: PositiveTimestamp::new(at_ms)? })
+}
+
+fn claude_rate_limit_signal(value: &Value) -> Result<Option<LimitSignal>> {
+    let record = AgentStreamRecord::RateLimitEvent;
+    let name = AgentStreamField::RateLimitInfo;
+    let info = value
+        .get(name.as_str())
+        .filter(|info| info.is_object())
+        .ok_or_else(|| field_rejected(record, name))?;
+    match field(info, record, AgentStreamField::Status)? {
+        "allowed" | "allowed_warning" => Ok(None),
+        "rejected" => Ok(Some(LimitSignal::new(
+            LimitKind::Rate,
+            claude_reset_time(info)?,
+            CLAUDE_SOURCE.to_owned(),
+        )?)),
+        _ => Err(field_rejected(record, AgentStreamField::Status)),
+    }
+}
+
 pub fn limit_signal_from_cli_output(bytes: &[u8]) -> Result<Option<LimitSignal>> {
-    let mut signal = None;
+    let mut signal: Option<LimitSignal> = None;
     for line in bytes.split(|byte| *byte == b'\n') {
-        if !line.windows(CLAUDE_API_RETRY_MARKER.len()).any(|part| part == CLAUDE_API_RETRY_MARKER)
+        if !CLAUDE_LIMIT_MARKERS
+            .iter()
+            .any(|marker| line.windows(marker.len()).any(|part| part == *marker))
         {
             continue;
         }
         let value = event_value(line)?;
-        let record = AgentStreamRecord::classify(record_type(&value)?);
-        if record != AgentStreamRecord::System
-            || field(&value, record, AgentStreamField::Subtype)? != "api_retry"
-        {
-            return Err(field_rejected(record, AgentStreamField::Subtype));
-        }
-        if let Some(status) = error_status(&value)?
-            && let Some(limited) = claude_api_retry_signal(status)?
+        let subtype = value.get(AgentStreamField::Subtype.as_str()).and_then(Value::as_str);
+        let limited = match (AgentStreamRecord::classify(record_type(&value)?), subtype) {
+            (AgentStreamRecord::RateLimitEvent, _) => claude_rate_limit_signal(&value)?,
+            (AgentStreamRecord::System, Some("api_retry")) => match error_status(&value)? {
+                Some(status) => claude_api_retry_signal(status)?,
+                None => None,
+            },
+            _ => None,
+        };
+        if let Some(limited) = limited
+            && (limited.reset() != ResetTime::Absent
+                || signal.as_ref().is_none_or(|kept| kept.reset() == ResetTime::Absent))
         {
             signal = Some(limited);
         }
@@ -471,10 +601,10 @@ pub fn terminal_limit_signal_from_cli_output(bytes: &[u8]) -> Result<Option<Limi
             (antigravity_limited(result).then_some(LimitKind::Rate), ANTIGRAVITY_SOURCE)
         }
         Some("result") if !claude_result(&value, bytes)?.0 => {
-            match value.get("error_status").and_then(Value::as_u64) {
-                Some(RATE_LIMIT_STATUS) => (Some(LimitKind::Rate), CLAUDE_SOURCE),
-                _ => (None, CLAUDE_SOURCE),
-            }
+            let limited = ["error_status", "api_error_status"]
+                .iter()
+                .any(|name| value.get(name).and_then(Value::as_u64) == Some(RATE_LIMIT_STATUS));
+            (limited.then_some(LimitKind::Rate), CLAUDE_SOURCE)
         }
         Some("turn.failed") => {
             let model = ModelField::new(CODEX_SOURCE.to_owned())?;
@@ -768,6 +898,14 @@ fn record_retention(file_tools: CliFileTools, bytes: &[u8]) -> Result<CliRecordR
     let unused_model = ModelField::new(CODEX_SOURCE.to_owned())?;
     let kind = record_type(&value)?;
     let record = AgentStreamRecord::classify(kind);
+    if cli_notice(&value).is_some() {
+        let (events, _) = claude_record(&unused_model, bytes)?;
+        return Ok(if events.is_empty() {
+            CliRecordRetention::Discardable
+        } else {
+            CliRecordRetention::Required
+        });
+    }
     match kind {
         phase @ ("item.started" | "item.updated" | "item.completed") => {
             codex_record(&unused_model, bytes)?;
@@ -849,12 +987,14 @@ impl CliRecordSequence {
     }
 
     pub fn push(&mut self, bytes: &[u8]) -> Result<CliRecordRetention> {
-        if self.terminal {
+        let value = event_value(bytes);
+        let notice = value.as_ref().ok().and_then(cli_notice);
+        if self.terminal && notice.is_none() {
             return Err(transition_rejected(bytes, AgentStreamTransition::AfterTerminal));
         }
-        let value = event_value(bytes)?;
+        let value = value?;
         let record = AgentStreamRecord::classify(record_type(&value)?);
-        let counted = usize::from(record != AgentStreamRecord::AntigravityStep);
+        let counted = usize::from(counts_toward_record_limit(&value, record));
         let record_count = self.record_count.checked_add(counted).ok_or_else(stream_limit)?;
         let byte_count = self.byte_count.checked_add(bytes.len()).ok_or_else(stream_limit)?;
         if record_count > MAX_CLI_STREAM_RECORDS || byte_count > MAX_CLI_STREAM_BYTES {
@@ -864,6 +1004,23 @@ impl CliRecordSequence {
             return Err(unknown_event(bytes));
         }
         let retention = record_retention(self.file_tools, bytes)?;
+        match notice {
+            Some(CliNotice::Anytime) => {}
+            Some(CliNotice::AfterStart) if self.started => {}
+            Some(CliNotice::AfterStart) => {
+                return Err(stream_rejected(AgentStreamRejection::Transition {
+                    record,
+                    transition: AgentStreamTransition::BeforeStart,
+                }));
+            }
+            None => self.advance(&value, record)?,
+        }
+        self.record_count = record_count;
+        self.byte_count = byte_count;
+        Ok(retention)
+    }
+
+    fn advance(&mut self, value: &Value, record: AgentStreamRecord) -> Result<()> {
         let start = record == AgentStreamRecord::ThreadStarted
             || record == AgentStreamRecord::AntigravityInit
             || (record == AgentStreamRecord::System
@@ -886,9 +1043,7 @@ impl CliRecordSequence {
                 | AgentStreamRecord::Result
                 | AgentStreamRecord::AntigravityResult
         );
-        self.record_count = record_count;
-        self.byte_count = byte_count;
-        Ok(retention)
+        Ok(())
     }
 }
 
@@ -994,6 +1149,13 @@ fn claude_record(
     let value = event_value(bytes)?;
     let kind = record_type(&value)?;
     let record = AgentStreamRecord::classify(kind);
+    if cli_notice(&value).is_some() {
+        let limited = match record {
+            AgentStreamRecord::RateLimitEvent => claude_rate_limit_signal(&value)?,
+            _ => None,
+        };
+        return Ok((limited.map(AgentStreamEvent::Limit).into_iter().collect(), None));
+    }
     let mut terminal_session = None;
     let events = match kind {
         "system" => match field(&value, record, AgentStreamField::Subtype)? {
@@ -1019,13 +1181,14 @@ fn claude_record(
                 };
                 Ok(limited.map(AgentStreamEvent::Limit).into_iter().collect())
             }
+            "model_refusal_fallback" => Err(rejected(AgentToolingRejection::ModelUnavailable)),
             _ => Err(unknown_event(bytes)),
         },
         "assistant" => {
             let mut tools = Vec::new();
             for block in claude_content(&value, record)? {
                 match field(block, record, AgentStreamField::Type)? {
-                    "text" | "thinking" => {}
+                    "text" | "thinking" | "redacted_thinking" => {}
                     "tool_use" => {
                         tools.push(claude_tool(field(block, record, AgentStreamField::Name)?)?);
                     }
@@ -1037,7 +1200,7 @@ fn claude_record(
         "user" => {
             for block in claude_content(&value, record)? {
                 match field(block, record, AgentStreamField::Type)? {
-                    "text" | "tool_result" => {}
+                    "text" | "tool_result" | "image" | "document" | "search_result" => {}
                     _ => return Err(unknown_event(bytes)),
                 }
             }
@@ -1689,6 +1852,14 @@ impl AgentCliDriver for AntigravityDriver {
     }
 }
 
+fn uncounted_record(bytes: &[u8]) -> bool {
+    event_value(bytes).is_ok_and(|value| {
+        record_type(&value).is_ok_and(|kind| {
+            !counts_toward_record_limit(&value, AgentStreamRecord::classify(kind))
+        })
+    })
+}
+
 pub struct AgentCliStream<'a> {
     driver: &'a dyn AgentCliDriver,
     expected_session: Option<CliSessionId>,
@@ -1720,9 +1891,10 @@ impl<'a> AgentCliStream<'a> {
         if self.cancelled {
             return Err(rejected(AgentToolingRejection::Cancelled));
         }
+        let notice = event_value(bytes).ok().as_ref().and_then(cli_notice);
         let blocked = if self.failed {
             Some(AgentStreamTransition::AfterRejection)
-        } else if self.terminal {
+        } else if self.terminal && notice.is_none() {
             Some(AgentStreamTransition::AfterTerminal)
         } else {
             None
@@ -1731,9 +1903,10 @@ impl<'a> AgentCliStream<'a> {
             return Err(transition_rejected(bytes, transition));
         }
         let result = (|| {
+            let counted = !uncounted_record(bytes);
             let record_count = self
                 .record_count
-                .checked_add(1)
+                .checked_add(usize::from(counted))
                 .ok_or_else(|| rejected(AgentToolingRejection::LimitExceeded))?;
             let byte_count = self
                 .byte_count
@@ -1795,7 +1968,7 @@ impl<'a> AgentCliStream<'a> {
                     _ if !self.started => {
                         return Err(transition_rejected(bytes, AgentStreamTransition::BeforeStart));
                     }
-                    _ if self.terminal => {
+                    _ if self.terminal && notice.is_none() => {
                         return Err(transition_rejected(
                             bytes,
                             AgentStreamTransition::AfterTerminal,
@@ -1804,7 +1977,7 @@ impl<'a> AgentCliStream<'a> {
                     _ => {}
                 }
             }
-            if !self.started {
+            if !self.started && notice != Some(CliNotice::Anytime) {
                 return Err(transition_rejected(bytes, AgentStreamTransition::BeforeStart));
             }
             Ok(events)

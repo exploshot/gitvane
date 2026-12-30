@@ -86,9 +86,9 @@ pub use cli_driver::{
     MAX_GUEST_ENVIRONMENT_ENTRIES, MAX_GUEST_ENVIRONMENT_VALUE_BYTES, RelayTarget,
     account_refusal_from_cli_output, account_refusal_from_status, agent_messages,
     antigravity_reply, cli_driver_for, cli_record_retention, completed_session_from_cli_output,
-    final_agent_reply, limit_signal_from_cli_output, limited_session_from_cli_output,
-    reported_usage_from_cli_output, sign_in_ended_in_cli_output,
-    terminal_limit_signal_from_cli_output, unknown_cli_event_sha256, validate_guest_run_input,
+    final_agent_reply, is_cli_notice, limit_signal_from_cli_output,
+    limited_session_from_cli_output, reported_usage_from_cli_output, sign_in_ended_in_cli_output,
+    terminal_limit_signal_from_cli_output, unknown_cli_event_cause, validate_guest_run_input,
 };
 mod account_pool;
 pub mod guest_mcp;

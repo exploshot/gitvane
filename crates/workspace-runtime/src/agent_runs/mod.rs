@@ -65,9 +65,9 @@ use shared_types::agent_tooling::{
     AgentRole, GitVaneTool, McpServerActivation, RoleToolTemplate, RunToolGrant,
 };
 use shared_types::agent_tooling::{
-    CliSessionId, LimitSignal, ModelField, TOOL_TEXT_REDACTION, ToolTextCredentialPrefix,
-    is_cli_session_key, is_tool_credential_key, redact_tool_text_credentials,
-    tool_text_credential_cut,
+    CliSessionId, LimitSignal, ModelField, ResetTime, TOOL_TEXT_REDACTION,
+    ToolTextCredentialPrefix, is_cli_session_key, is_tool_credential_key,
+    redact_tool_text_credentials, tool_text_credential_cut,
 };
 use shared_types::microvm::MicroVmState;
 use shared_types::microvm::SessionDescription;

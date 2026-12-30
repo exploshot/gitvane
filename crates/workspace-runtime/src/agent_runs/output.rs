@@ -294,8 +294,8 @@ pub(super) fn append_within_text_budget(
 }
 
 pub(super) fn cli_record_cause(error: &Error, record: &[u8]) -> AgentRunOutputInvalidCause {
-    if let Some(sha256) = agents::unknown_cli_event_sha256(error, record) {
-        return AgentRunOutputInvalidCause::CliEventUnknown { sha256 };
+    if let Some(cause) = agents::unknown_cli_event_cause(error, record) {
+        return cause;
     }
     if !serde_json::from_slice::<serde_json::Value>(record).is_ok_and(|value| {
         ["type", "event"]
@@ -997,11 +997,17 @@ pub(super) fn observed_cli_limit_signals(
     let observed = agents::limit_signal_from_cli_output(stdout)?;
     let terminal = match text.lines().rev().find(|line| {
         let record = line.trim();
-        !record.is_empty() && (strict_cli_records || record.starts_with('{'))
+        !record.is_empty()
+            && (strict_cli_records || record.starts_with('{'))
+            && !agents::is_cli_notice(record.as_bytes())
     }) {
         Some(last_record) => agents::terminal_limit_signal_from_cli_output(last_record.as_bytes())?,
         None => None,
     };
+    let terminal = terminal.map(|terminal| match &observed {
+        Some(stated) if stated.reset() != ResetTime::Absent => stated.clone(),
+        _ => terminal,
+    });
     Ok((observed, terminal))
 }
 

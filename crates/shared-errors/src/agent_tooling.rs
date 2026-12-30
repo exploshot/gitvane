@@ -97,6 +97,13 @@ pub enum AgentStreamRecord {
     Assistant,
     User,
     Result,
+    RateLimitEvent,
+    ToolProgress,
+    ToolUseSummary,
+    AuthStatus,
+    PromptSuggestion,
+    ConversationReset,
+    StreamEvent,
     AntigravityInit,
     AntigravityStep,
     AntigravityResult,
@@ -104,7 +111,7 @@ pub enum AgentStreamRecord {
 }
 
 impl AgentStreamRecord {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 23] = [
         Self::ThreadStarted,
         Self::TurnStarted,
         Self::TurnCompleted,
@@ -117,6 +124,13 @@ impl AgentStreamRecord {
         Self::Assistant,
         Self::User,
         Self::Result,
+        Self::RateLimitEvent,
+        Self::ToolProgress,
+        Self::ToolUseSummary,
+        Self::AuthStatus,
+        Self::PromptSuggestion,
+        Self::ConversationReset,
+        Self::StreamEvent,
         Self::AntigravityInit,
         Self::AntigravityStep,
         Self::AntigravityResult,
@@ -137,6 +151,13 @@ impl AgentStreamRecord {
             "assistant" => Self::Assistant,
             "user" => Self::User,
             "result" => Self::Result,
+            "rate_limit_event" => Self::RateLimitEvent,
+            "tool_progress" => Self::ToolProgress,
+            "tool_use_summary" => Self::ToolUseSummary,
+            "auth_status" => Self::AuthStatus,
+            "prompt_suggestion" => Self::PromptSuggestion,
+            "conversation_reset" => Self::ConversationReset,
+            "stream_event" => Self::StreamEvent,
             "antigravity.init" => Self::AntigravityInit,
             "antigravity.step_update" => Self::AntigravityStep,
             "antigravity.result" => Self::AntigravityResult,
@@ -158,6 +179,13 @@ impl AgentStreamRecord {
             Self::Assistant => "assistant",
             Self::User => "user",
             Self::Result => "result",
+            Self::RateLimitEvent => "rate_limit_event",
+            Self::ToolProgress => "tool_progress",
+            Self::ToolUseSummary => "tool_use_summary",
+            Self::AuthStatus => "auth_status",
+            Self::PromptSuggestion => "prompt_suggestion",
+            Self::ConversationReset => "conversation_reset",
+            Self::StreamEvent => "stream_event",
             Self::AntigravityInit => "antigravity.init",
             Self::AntigravityStep => "antigravity.step_update",
             Self::AntigravityResult => "antigravity.result",
@@ -208,6 +236,8 @@ pub enum AgentStreamField {
     Status,
     Response,
     CacheReadTokens,
+    RateLimitInfo,
+    ResetsAt,
 }
 
 impl AgentStreamField {
@@ -246,6 +276,8 @@ impl AgentStreamField {
             Self::Status => "status",
             Self::Response => "response",
             Self::CacheReadTokens => "cache_read_tokens",
+            Self::RateLimitInfo => "rate_limit_info",
+            Self::ResetsAt => "resetsAt",
         }
     }
 }

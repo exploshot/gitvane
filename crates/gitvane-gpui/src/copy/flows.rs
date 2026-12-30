@@ -210,6 +210,7 @@ pub const FLOW_INSPECTOR_LIMITS_TITLE: &str = "Limits";
 pub const FLOW_EDIT_GROUP: &str = "flows-edit";
 pub const FLOW_EDIT_REJECTED: &str = "Flow edit rejected";
 pub const FLOW_VALIDATE_REJECTED: &str = "Flow is not valid";
+pub const FLOW_VALIDATE_PASSED: &str = "No problems found";
 pub const FLOW_SAVE_DRAFT_FAILED: &str = "Draft could not be saved";
 pub const FLOW_SAVE_VERSION_FAILED: &str = "Version could not be saved";
 pub const FLOW_SAVE_GROUP: &str = "flows-save";

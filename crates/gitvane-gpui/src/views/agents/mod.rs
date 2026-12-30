@@ -1448,7 +1448,11 @@ impl AgentsView {
 
     fn validate(&mut self, cx: &mut Context<Self>) {
         match self.model.validate() {
-            Ok(()) => dismiss_group(&self.messages, copy::FLOW_EDIT_GROUP, cx),
+            Ok(()) => {
+                dismiss_group(&self.messages, copy::FLOW_EDIT_GROUP, cx);
+                let summary = copy::FLOW_VALIDATE_PASSED.to_owned();
+                push_severity(&self.messages, MessageSeverity::Info, summary, None, None, cx);
+            }
             Err(error) => report_to(
                 &self.messages,
                 copy::FLOW_EDIT_GROUP,

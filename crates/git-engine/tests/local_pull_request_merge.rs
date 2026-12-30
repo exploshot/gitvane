@@ -13,6 +13,7 @@ use git_engine::{
     merge_local_pull_request_with_rendezvous, open_local_pull_request,
 };
 use git2::{Oid, Repository, WorktreeAddOptions};
+use shared_errors::{BranchIntegrationRejection, Error};
 use tempfile::TempDir;
 
 const BASE_REF: &str = "refs/heads/main";
@@ -436,15 +437,15 @@ fn short_target_preserves_dirty_linked_worktree_refusal() -> Result<(), Box<dyn 
     let revision = fixture.revision_oid();
     let mut request = fixture.request(LocalMergeStrategy::Merge);
     request.target_branch = SHORT_BASE_BRANCH.to_owned();
-    let reason = refused(merge_local_pull_request_with_rendezvous(
+    let outcome = merge_local_pull_request_with_rendezvous(
         fixture.path(),
         &request,
         &green_gate(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(0),
         git_engine::StructuralPolicy::Disabled,
-    )?);
-    assert!(matches!(reason, LocalMergeRefusal::DirtyTargetWorktree { .. }));
+    );
+    assert_dirty_target(outcome);
     assert_unchanged(&fixture, fixture.base, &revision);
     assert_eq!(fs::read_to_string(worktree.join(FILE_NAME))?, DIRTY_CONTENT);
     Ok(())
@@ -738,13 +739,30 @@ fn conflict_reports_bounded_paths_without_moving_refs() {
 }
 
 #[test]
-fn dirty_checked_out_target_refuses() {
+fn dirty_checked_out_target_refuses_naming_the_file_and_moves_nothing() {
     let fixture = Fixture::linear();
     let worktree = fixture.linked_target_worktree();
     fs::write(worktree.join(FILE_NAME), DIRTY_CONTENT).expect("dirty worktree");
     let target = fixture.target_oid();
     let revision = fixture.revision_oid();
-    let reason = refused(
+    let outcome = merge_local_pull_request_with_rendezvous(
+        fixture.path(),
+        &fixture.request(LocalMergeStrategy::Merge),
+        &green_gate(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        || Ok(0),
+        git_engine::StructuralPolicy::Enabled,
+    );
+    assert_dirty_target(outcome);
+    assert_unchanged(&fixture, target, &revision);
+    assert_eq!(fs::read_to_string(worktree.join(FILE_NAME)).expect("local edit"), DIRTY_CONTENT);
+}
+
+#[test]
+fn checked_out_target_is_left_at_the_merged_commit() {
+    let fixture = Fixture::linear();
+    let worktree = fixture.linked_target_worktree();
+    let merge = merged_oid(
         merge_local_pull_request_with_rendezvous(
             fixture.path(),
             &fixture.request(LocalMergeStrategy::Merge),
@@ -753,13 +771,50 @@ fn dirty_checked_out_target_refuses() {
             || Ok(0),
             git_engine::StructuralPolicy::Enabled,
         )
-        .expect("refusal"),
+        .expect("merge into checked out branch"),
     );
-    assert_eq!(
-        reason,
-        LocalMergeRefusal::DirtyTargetWorktree {
-            path: worktree.to_str().expect("utf8 worktree").to_owned(),
+    assert_eq!(fs::read_to_string(worktree.join(FILE_NAME)).expect("merged"), SECOND_CONTENT);
+    let checkout = Repository::open(&worktree).expect("target worktree");
+    assert_eq!(checkout.head().expect("head").target(), Some(merge));
+    assert!(checkout.statuses(None).expect("status").is_empty());
+}
+
+#[test]
+fn unrelated_local_changes_survive_a_merge_into_a_checked_out_target() {
+    let fixture = Fixture::linear();
+    let worktree = fixture.linked_target_worktree();
+    fs::write(worktree.join(SECOND_FILE_NAME), DIRTY_CONTENT).expect("staged file");
+    fs::write(worktree.join(THIRD_FILE_NAME), DIRTY_CONTENT).expect("untracked file");
+    let checkout = Repository::open(&worktree).expect("target worktree");
+    let mut index = checkout.index().expect("index");
+    index.add_path(Path::new(SECOND_FILE_NAME)).expect("stage");
+    index.write().expect("write index");
+    merged_oid(
+        merge_local_pull_request_with_rendezvous(
+            fixture.path(),
+            &fixture.request(LocalMergeStrategy::Merge),
+            &green_gate(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            || Ok(0),
+            git_engine::StructuralPolicy::Enabled,
+        )
+        .expect("merge beside local changes"),
+    );
+    assert_eq!(fs::read_to_string(worktree.join(FILE_NAME)).expect("merged"), SECOND_CONTENT);
+    let checkout = Repository::open(&worktree).expect("target worktree");
+    let status = |name| checkout.status_file(Path::new(name)).expect("status");
+    assert_eq!(status(SECOND_FILE_NAME), git2::Status::INDEX_NEW);
+    assert_eq!(status(THIRD_FILE_NAME), git2::Status::WT_NEW);
+}
+
+fn assert_dirty_target(outcome: Result<MergeLocalPullRequestOutcome, Error>) {
+    match outcome {
+        Err(Error::BranchIntegration {
+            reason: BranchIntegrationRejection::DirtyTarget { paths, omitted },
+        }) => {
+            assert_eq!(paths, vec![FILE_NAME.to_owned()]);
+            assert_eq!(omitted, 0);
         }
-    );
-    assert_unchanged(&fixture, target, &revision);
+        outcome => panic!("unexpected merge outcome: {outcome:?}"),
+    }
 }

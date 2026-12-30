@@ -2352,9 +2352,6 @@ fn merge_refusal(value: git_engine::LocalMergeRefusal) -> LocalMergeRefusal {
         git_engine::LocalMergeRefusal::Conflicts { paths, truncated } => {
             LocalMergeRefusal::Conflicts { paths, truncated }
         }
-        git_engine::LocalMergeRefusal::DirtyTargetWorktree { path } => {
-            LocalMergeRefusal::DirtyTargetWorktree { path }
-        }
         git_engine::LocalMergeRefusal::Busy => LocalMergeRefusal::Busy,
         git_engine::LocalMergeRefusal::Corrupt { cause } => {
             LocalMergeRefusal::Corrupt { cause: corruption_cause(cause) }

@@ -341,8 +341,7 @@ pub use local_pull_request_merge::{
     LocalCheckVerdict, LocalMergeGate, LocalMergeRefusal, LocalMergeStrategy,
     MAX_LOCAL_MERGE_CHECK_NAME_BYTES, MAX_LOCAL_MERGE_CONFLICT_PATH_BYTES,
     MAX_LOCAL_MERGE_CONFLICT_PATHS, MAX_LOCAL_MERGE_FAILED_CHECKS, MAX_LOCAL_MERGE_INDEX_ENTRIES,
-    MAX_LOCAL_MERGE_MESSAGE_BYTES, MAX_LOCAL_MERGE_TARGET_BRANCH_BYTES,
-    MAX_LOCAL_MERGE_WORKTREE_STATUS_ENTRIES, MAX_LOCAL_MERGE_WORKTREES,
+    MAX_LOCAL_MERGE_MESSAGE_BYTES, MAX_LOCAL_MERGE_TARGET_BRANCH_BYTES, MAX_LOCAL_MERGE_WORKTREES,
     MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
     merge_local_pull_request_on_target_with_rendezvous, merge_local_pull_request_with_rendezvous,
 };

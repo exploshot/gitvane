@@ -95,7 +95,6 @@ fn merge_refusal(reason: &LocalMergeRefusal) -> &'static str {
         | LocalMergeRefusal::BaseChanged { .. }
         | LocalMergeRefusal::TargetMoved { .. } => copy::LOCAL_REVIEW_CHANGED,
         LocalMergeRefusal::Conflicts { .. } => copy::LOCAL_REVIEW_CONFLICTS,
-        LocalMergeRefusal::DirtyTargetWorktree { .. } => copy::LOCAL_REVIEW_DIRTY_TARGET,
         LocalMergeRefusal::Busy => copy::LOCAL_REVIEW_BUSY,
         LocalMergeRefusal::ChangedDuringMerge => copy::LOCAL_REVIEW_CHANGED_DURING_MERGE,
         LocalMergeRefusal::Corrupt { cause } => unreadable_cause_copy(*cause),

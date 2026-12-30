@@ -1,14 +1,13 @@
 use crate::ref_transaction::transaction;
 use std::path::{Path, PathBuf};
 
-use git2::{ErrorCode, Oid, Repository, StatusOptions};
+use git2::{ErrorCode, Oid, Repository};
 use shared_errors::Error;
 pub use shared_types::LocalCheckVerdict;
 
 use crate::commit_writer::{
     CleanUp, CommitKind, CommitRequestDraft, HookPolicy, PrepareSource, commit_index,
 };
-use crate::external_filter::filtered_statuses;
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::local_pull_request::LOCAL_PULL_REQUEST_REF_PREFIX;
 use crate::local_pull_request::{
@@ -19,12 +18,14 @@ use crate::merge::index_from_tree_merge;
 use crate::open_change::OpenChange;
 use crate::operation_state::MergeState;
 use crate::programs::hooks::{HookCall, HookName, HookOutcome, run_hook};
-use crate::repository::{git_err, observed_ref_target, open_repository};
+use crate::repository::{git_err, observed_ref_target};
+use crate::sequence_state::repository_operation_in_progress;
 use crate::structural_replay;
 use crate::tree_merge::{MergeBase, MergeRequest, MergeSide, TreeMerge, merge_trees};
+use crate::tree_switch::{IgnoredFiles, switch_tree};
 use crate::validation::{canonical_oid, local_branch_name_is_valid};
 use crate::worktrees::WorktreePlacement;
-use crate::worktrees::add_detached_worktree;
+use crate::worktrees::{add_detached_worktree, with_rollback};
 use crate::{LocalPullRequestId, LocalPullRequestState, list_worktrees};
 use crate::{branch_integration::short_branch_name, ref_prefixes::LOCAL_BRANCH_REF_PREFIX};
 
@@ -36,7 +37,6 @@ pub const MAX_LOCAL_MERGE_CHECK_NAME_BYTES: usize = 1024;
 pub const MAX_LOCAL_MERGE_MESSAGE_BYTES: usize = 64 * 1024;
 pub const MAX_LOCAL_MERGE_TARGET_BRANCH_BYTES: usize = 1024;
 pub const MAX_LOCAL_MERGE_WORKTREES: usize = 1024;
-pub const MAX_LOCAL_MERGE_WORKTREE_STATUS_ENTRIES: usize = 200_000;
 
 const UPDATE_MERGE_REFS: &str = "update_local_merge_refs";
 const REF_CHANGED: &str = "local merge reference changed while locked";
@@ -81,11 +81,6 @@ const USER_NAME_CONFIG: &str = "user.name";
 const USER_EMAIL_CONFIG: &str = "user.email";
 const HOOKS_PATH_CONFIG: &str = "core.hooksPath";
 
-enum TargetWorktree {
-    Clean(PathBuf),
-    Dirty(String),
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocalMergeStrategy {
     Merge,
@@ -118,7 +113,6 @@ pub enum LocalMergeRefusal {
     BaseChanged { expected: String, observed: String },
     TargetMoved { expected: String, observed: Option<String> },
     Conflicts { paths: Vec<String>, truncated: bool },
-    DirtyTargetWorktree { path: String },
     Busy,
     Corrupt { cause: LocalPullRequestCorruption },
     ChangedDuringMerge,
@@ -249,15 +243,16 @@ where
             observed: target_oid.map(|oid| oid.to_string()),
         }));
     }
-    let target_worktree = match target_worktree(repo_path, &target_branch)? {
-        Some(TargetWorktree::Dirty(path)) => {
-            return Ok(MergeLocalPullRequestOutcome::Refused(
-                LocalMergeRefusal::DirtyTargetWorktree { path },
-            ));
-        }
-        Some(TargetWorktree::Clean(path)) => Some(path),
+    let target_worktree = target_worktree(repo_path, &target_branch)?;
+    let checkout = match &target_worktree {
+        Some(path) => Some(crate::caller_config::open(path, environment)?),
         None => None,
     };
+    if let Some(checkout) = &checkout
+        && repository_operation_in_progress(checkout)?
+    {
+        return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Busy));
+    }
     let base = repository
         .find_commit(expected_target)
         .map_err(|error| git_err("find_local_merge_base", error))?;
@@ -305,7 +300,7 @@ where
             tree_oid: merged.tree,
             strategy: request.strategy,
             message: &message,
-            target_worktree: target_worktree.as_deref(),
+            target_worktree: target_worktree.as_deref().map(Path::new),
         },
         environment,
     )?;
@@ -334,12 +329,27 @@ where
     }
     let metadata_ref = format!("{LOCAL_PULL_REQUEST_REF_PREFIX}{}", request.id.as_str());
     let expected_metadata = canonical_oid(&pull_request.revision_oid, "local PR revision oid")?;
-    if let RefTransactionOutcome::Rejected(detail) = update_merge_refs(
+    let switch = |from: Oid, to: Oid| match &checkout {
+        Some(checkout) => switch_tree(checkout, environment, Some(from), to, IgnoredFiles::Keep),
+        None => Ok(()),
+    };
+    switch(expected_target, merge_oid)?;
+    let updated = update_merge_refs(
         &repository,
         RefUpdate { reference: &target_branch, next: merge_oid, expected: expected_target },
         RefUpdate { reference: &metadata_ref, next: metadata_oid, expected: expected_metadata },
         environment,
-    )? {
+    );
+    let put_back = match updated {
+        Ok(RefTransactionOutcome::Updated) => Ok(()),
+        _ => switch(merge_oid, expected_target),
+    };
+    let updated = match (updated, put_back) {
+        (Ok(updated), Ok(())) => updated,
+        (Ok(_), Err(error)) => return Err(error),
+        (Err(error), put_back) => return Err(with_rollback(error, put_back)),
+    };
+    if let RefTransactionOutcome::Rejected(detail) = updated {
         let observed_metadata =
             observed_ref_target(&repository, &metadata_ref, "observe_local_merge_metadata")?;
         if observed_metadata.is_none() {
@@ -667,7 +677,7 @@ fn validate_message(message: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn target_worktree(repo_path: &str, target_branch: &str) -> Result<Option<TargetWorktree>, Error> {
+fn target_worktree(repo_path: &str, target_branch: &str) -> Result<Option<String>, Error> {
     let branch = target_branch
         .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
         .ok_or_else(|| target_validation(target_branch, TARGET_NAMESPACE))?;
@@ -675,24 +685,10 @@ fn target_worktree(repo_path: &str, target_branch: &str) -> Result<Option<Target
     if worktrees.len() > MAX_LOCAL_MERGE_WORKTREES {
         return Err(validation("local merge worktree count exceeds its limit"));
     }
-    for worktree in worktrees {
-        if worktree.prunable || worktree.branch_name.as_deref() != Some(branch) {
-            continue;
-        }
-        let repository = open_repository(&worktree.path)?;
-        let mut options = StatusOptions::new();
-        options.include_untracked(true).recurse_untracked_dirs(true).update_index(false);
-        let statuses =
-            filtered_statuses(&repository, "inspect_local_merge_worktree", &mut options)?;
-        if statuses.len() > MAX_LOCAL_MERGE_WORKTREE_STATUS_ENTRIES {
-            return Err(validation("local merge worktree status exceeds its entry limit"));
-        }
-        if !statuses.is_empty() {
-            return Ok(Some(TargetWorktree::Dirty(worktree.path)));
-        }
-        return Ok(Some(TargetWorktree::Clean(PathBuf::from(worktree.path))));
-    }
-    Ok(None)
+    Ok(worktrees
+        .into_iter()
+        .find(|worktree| !worktree.prunable && worktree.branch_name.as_deref() == Some(branch))
+        .map(|worktree| worktree.path))
 }
 
 fn target_worktree_commit_config(

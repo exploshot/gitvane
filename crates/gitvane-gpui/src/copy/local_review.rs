@@ -83,7 +83,6 @@ pub const LOCAL_REVIEW_UNRESOLVED_THREADS: &str = "Unresolved review threads rem
 pub const LOCAL_REVIEW_STATE_UNAVAILABLE: &str =
     LocalAgentReviewAvailability::StorageUnavailable.text();
 pub const LOCAL_REVIEW_CONFLICTS: &str = "The merge has conflicts.";
-pub const LOCAL_REVIEW_DIRTY_TARGET: &str = "The target worktree has uncommitted changes.";
 pub const LOCAL_REVIEW_VM_UNAVAILABLE: &str = "The check VM is unavailable.";
 pub const LOCAL_REVIEW_GUEST_UNSUPPORTED: &str = "The check VM does not support this task.";
 pub const LOCAL_REVIEW_HEAD_MOVED: &str = "The head moved while the checks ran.";

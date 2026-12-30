@@ -34,7 +34,6 @@ pub enum LocalMergeRefusal {
     BaseChanged { expected: LocalCommitOid, observed: LocalCommitOid },
     TargetMoved { expected: LocalCommitOid, observed: Option<LocalCommitOid> },
     Conflicts { paths: Vec<String>, truncated: bool },
-    DirtyTargetWorktree { path: String },
     Busy,
     ChangedDuringMerge,
     Corrupt { cause: LocalReviewUnreadableCause },

@@ -1561,13 +1561,34 @@ impl LiveFlowRunner {
                     self.check_repository(execution)?;
                     run = self.runs.remove_completed_author_worktree(run.run_id).await?;
                 }
+                if run.kind == RunKind::Reviewer
+                    && matches!(
+                        run.disposition,
+                        WorktreeDisposition::RetainedUnknown
+                            | WorktreeDisposition::RetainedDirty
+                            | WorktreeDisposition::CleanRemovable
+                    )
+                {
+                    self.check_repository(execution)?;
+                    let record = self.store.get_agent_run(run.run_id).await?;
+                    run = self
+                        .runs
+                        .remove_run_worktree(&record, git_engine::remove_clean_agent_worktree)
+                        .await?;
+                }
                 match run.disposition {
                     WorktreeDisposition::Removed => {}
                     WorktreeDisposition::None
                         if run.worktree_id.is_none() && run.worktree_path.is_none() => {}
-                    _ => {
-                        return Err(Error::AgentRun {
-                            reason: AgentRunError::WorktreeChanged { run_id: run.run_id.to_hex() },
+                    disposition => {
+                        let dirty = disposition == WorktreeDisposition::RetainedDirty;
+                        return Err(match run.worktree_path.filter(|_| dirty) {
+                            Some(worktree_path) => Error::WorktreeRemoveDirty { worktree_path },
+                            None => Error::AgentRun {
+                                reason: AgentRunError::WorktreeChanged {
+                                    run_id: run.run_id.to_hex(),
+                                },
+                            },
                         });
                     }
                 }

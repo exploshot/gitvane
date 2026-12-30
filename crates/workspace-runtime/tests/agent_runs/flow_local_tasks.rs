@@ -407,6 +407,55 @@ async fn cleanup_refuses_a_recorded_reviewer_resumed_after_review() {
 }
 
 #[tokio::test]
+async fn cleanup_removes_an_idle_reviewer_checkout_once_it_is_unchanged() {
+    let fixture = fixture().await;
+    let repository_path = fixture.path.to_str().expect("repository path").to_owned();
+    let ActiveWorktreeRun { record: active, checkout } = admit_active_worktree_run(
+        &fixture,
+        &repository_path,
+        RunKind::Reviewer,
+        CLEANUP_REVIEWER_TASK,
+    )
+    .await;
+    let running = apply_transition(
+        &fixture.store,
+        &active,
+        &agents::RunTransition::Started(IsolationClass::MicroVm),
+    )
+    .await;
+    let idle = apply_transition(
+        &fixture.store,
+        &running,
+        &agents::RunTransition::Idle {
+            session_id: CliSessionId::new(CLEANUP_SESSION.to_owned()).expect("session id"),
+        },
+    )
+    .await;
+    let execution = admit_cleanup_execution(
+        &fixture,
+        &repository_path,
+        CLEANUP_REVIEWER_FLOW,
+        "review",
+        idle.run.run_id,
+        FlowNodeRunRole::Reviewer,
+        None,
+    )
+    .await;
+    let live =
+        LiveFlowRunner::new(Arc::new(fixture.services.clone()), Arc::clone(&fixture.store), None);
+    let error = live.cleanup_stopped(&execution).await.expect_err("changed checkout stays");
+    assert!(matches!(error, Error::WorktreeRemoveDirty { .. }));
+    assert!(checkout.join(CLEANUP_DIRTY_FILE).exists());
+
+    std::fs::remove_file(checkout.join(CLEANUP_DIRTY_FILE)).expect("undo the change");
+    live.cleanup_stopped(&execution).await.expect("unchanged checkout is removed");
+    let removed = fixture.store.get_agent_run(idle.run.run_id).await.expect("reviewer run");
+    assert_eq!(removed.run.state, RunState::Cancelled);
+    assert_eq!(removed.run.disposition, WorktreeDisposition::Removed);
+    assert!(!checkout.exists());
+}
+
+#[tokio::test]
 async fn cleanup_refuses_a_failed_author_with_an_unreleased_worktree() {
     let fixture = fixture().await;
     let repository_path = fixture.path.to_str().expect("repository path").to_owned();

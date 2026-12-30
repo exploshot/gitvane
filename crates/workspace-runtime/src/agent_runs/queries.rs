@@ -248,7 +248,7 @@ impl RunServices {
         }
     }
 
-    pub(super) async fn remove_run_worktree(
+    pub(crate) async fn remove_run_worktree(
         &self,
         record: &AgentRunRecord,
         remove: fn(&str, &AgentWorktreeIdentity) -> Result<()>,

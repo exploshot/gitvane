@@ -10,7 +10,7 @@ use gpui_base::v_flex;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, TooltipExt, action_click, badge, button, edit_action,
-    meta_text, mono_text, press, press_if, scrolled_rows, status_dot, text_input, virtual_list,
+    mono_text, press, press_if, scrolled_rows, status_dot, text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -26,7 +26,9 @@ use crate::model::{
     ManagementAction, WorktreeCreateNotice, WorktreeEntry, WorktreeGroup, WorktreeListRow,
     WorktreeModalAction, WorktreeModalModel, middle_ellipsis,
 };
-use crate::molecules::{fixed_column, toggle_chip, worktree_overlap_mark};
+use crate::molecules::{
+    column_heading, fixed_column, grid_row, toggle_chip, worktree_overlap_mark,
+};
 use crate::organisms::{ManagementPage, modal_bar, modal_empty, modal_footer};
 use crate::theme::{self, ThemeStyle};
 
@@ -246,33 +248,18 @@ fn body(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
     v_flex().flex_1().min_h_0().child(column_header()).child(list(props, on_action))
 }
 
-fn grid_row() -> Div {
-    layout::inline(px(theme::SPACE_12_PX))
-        .h(px(theme::sized(theme::WORKTREES_ROW_HEIGHT_PX)))
-        .px(px(theme::SPACE_12_PX))
-        .type_secondary()
-}
-
 fn column_header() -> Div {
-    let palette = theme::palette();
-    let label = |text: &'static str| meta_text(text).truncate();
-    grid_row()
-        .border_b_1()
-        .border_color(rgb(palette.border))
-        .child(fixed_column(theme::WORKTREES_MARK_WIDTH_PX))
-        .child(
-            fixed_column(theme::WORKTREES_NAME_WIDTH_PX).child(label(copy::WORKTREES_COLUMN_NAME)),
-        )
-        .child(layout::flexible().child(label(copy::WORKTREES_COLUMN_PATH)))
-        .child(
-            fixed_column(theme::WORKTREES_BRANCH_WIDTH_PX)
-                .child(label(copy::WORKTREES_COLUMN_BRANCH)),
-        )
-        .child(
-            fixed_column(theme::WORKTREES_CHANGES_WIDTH_PX)
-                .child(label(copy::WORKTREES_COLUMN_CHANGES)),
-        )
-        .child(fixed_column(theme::WORKTREE_OVERLAP_MARK_WIDTH_PX))
+    column_heading(
+        theme::WORKTREES_ROW_HEIGHT_PX,
+        [
+            (Some(theme::WORKTREES_MARK_WIDTH_PX), None),
+            (Some(theme::WORKTREES_NAME_WIDTH_PX), Some(copy::WORKTREES_COLUMN_NAME)),
+            (None, Some(copy::WORKTREES_COLUMN_PATH)),
+            (Some(theme::WORKTREES_BRANCH_WIDTH_PX), Some(copy::WORKTREES_COLUMN_BRANCH)),
+            (Some(theme::WORKTREES_CHANGES_WIDTH_PX), Some(copy::WORKTREES_COLUMN_CHANGES)),
+            (Some(theme::WORKTREE_OVERLAP_MARK_WIDTH_PX), None),
+        ],
+    )
 }
 
 fn list(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Stateful<Div> {
@@ -304,7 +291,7 @@ fn list(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Stateful<Di
 
 fn group_header(group: WorktreeGroup, count: usize) -> AnyElement {
     let palette = theme::palette();
-    grid_row()
+    grid_row(theme::WORKTREES_ROW_HEIGHT_PX)
         .id(worktrees_header_id(group.slug()))
         .gap(px(theme::SPACE_8_PX))
         .text_color(rgb(palette.text_muted))
@@ -409,7 +396,7 @@ fn changes_cell(entry: &WorktreeEntry) -> Div {
 
 fn entry_row(entry: &WorktreeEntry, selected: bool, on_action: &WorktreesHandler) -> AnyElement {
     let palette = theme::palette();
-    grid_row()
+    grid_row(theme::WORKTREES_ROW_HEIGHT_PX)
         .relative()
         .child(fixed_column(theme::WORKTREES_MARK_WIDTH_PX).child(status_dot(entry.group.color())))
         .child(fixed_column(theme::WORKTREES_NAME_WIDTH_PX).truncate().child(entry.name.clone()))

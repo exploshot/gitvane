@@ -5,8 +5,8 @@ use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, ScrollHandle, Stateful, d
 use gpui_base::v_flex;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, action_click, badge, button, meta_text, press,
-    scrolled_rows, virtual_list,
+    ActionHandler, BadgeTone, ButtonKind, action_click, badge, button, press, scrolled_rows,
+    virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -19,12 +19,12 @@ use crate::model::{
     ManagementConfirmation, discard_rows,
 };
 use crate::molecules::content_layout as layout;
-use crate::molecules::fixed_column;
+use crate::molecules::{column_heading, fixed_column, grid_row};
 use crate::organisms::{
     ModalSections, ModalShell, consequence_confirmation_without_shortcut, modal_empty,
     modal_footer, modal_shell, modal_title_bar,
 };
-use crate::theme::{self, ThemeStyle};
+use crate::theme;
 
 pub type DiscardsModalHandler = ActionHandler<DiscardsModalAction>;
 
@@ -103,24 +103,17 @@ fn body(props: &DiscardsModal<'_>, on_action: &DiscardsModalHandler) -> Div {
     }
 }
 
-fn grid_row() -> Div {
-    layout::inline(px(theme::SPACE_12_PX))
-        .h(px(theme::sized(theme::DISCARDS_ROW_HEIGHT_PX)))
-        .px(px(theme::SPACE_12_PX))
-        .type_secondary()
-}
-
 fn column_header() -> Div {
-    let palette = theme::palette();
-    let label = |text: &'static str| meta_text(text).truncate();
-    grid_row()
-        .border_b_1()
-        .border_color(rgb(palette.border))
-        .child(fixed_column(theme::DISCARDS_OPERATION_WIDTH_PX))
-        .child(layout::flexible().child(label(copy::DISCARDS_COLUMN_FILES)))
-        .child(fixed_column(theme::DISCARDS_SIZE_WIDTH_PX).child(label(copy::DISCARDS_COLUMN_SIZE)))
-        .child(fixed_column(theme::DISCARDS_TIME_WIDTH_PX).child(label(copy::DISCARDS_COLUMN_TIME)))
-        .child(fixed_column(theme::DISCARDS_ACTIONS_WIDTH_PX))
+    column_heading(
+        theme::DISCARDS_ROW_HEIGHT_PX,
+        [
+            (Some(theme::DISCARDS_OPERATION_WIDTH_PX), None),
+            (None, Some(copy::DISCARDS_COLUMN_FILES)),
+            (Some(theme::DISCARDS_SIZE_WIDTH_PX), Some(copy::DISCARDS_COLUMN_SIZE)),
+            (Some(theme::DISCARDS_TIME_WIDTH_PX), Some(copy::DISCARDS_COLUMN_TIME)),
+            (Some(theme::DISCARDS_ACTIONS_WIDTH_PX), None),
+        ],
+    )
 }
 
 fn list(
@@ -149,7 +142,7 @@ fn list(
 fn row_view(row: &DiscardRow, on_action: &DiscardsModalHandler) -> AnyElement {
     let palette = theme::palette();
     let row_id = row.id.clone();
-    grid_row()
+    grid_row(theme::DISCARDS_ROW_HEIGHT_PX)
         .child(fixed_column(theme::DISCARDS_OPERATION_WIDTH_PX).child(badge(
             copy::discard_operation_label(row.operation).to_owned(),
             BadgeTone::Neutral,

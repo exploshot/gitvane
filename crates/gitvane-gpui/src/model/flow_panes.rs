@@ -1,13 +1,18 @@
 use super::inspector::{SplitDrag, SplitLayout, SplitSide};
+use crate::theme;
 
 pub struct FlowPanes {
     rail: SplitLayout,
     drag: Option<SplitDrag>,
 }
 
+fn default_rail() -> SplitLayout {
+    SplitLayout::restored(SplitSide::Sidebar, theme::PANE_ASIDE_DEFAULT_PX)
+}
+
 impl Default for FlowPanes {
     fn default() -> Self {
-        Self { rail: SplitLayout::new(SplitSide::Sidebar), drag: None }
+        Self { rail: default_rail(), drag: None }
     }
 }
 
@@ -21,7 +26,7 @@ impl FlowPanes {
     }
 
     pub fn reset(&mut self) {
-        self.rail = SplitLayout::new(SplitSide::Sidebar);
+        self.rail = default_rail();
     }
 
     pub fn begin(&mut self, pointer: f32) {

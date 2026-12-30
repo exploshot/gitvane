@@ -142,9 +142,8 @@ const JSON_OBJECT_START: char = '{';
 const MAX_READABLE_LINE_CHARS: usize = 200;
 const SHELL_COMMAND_MARK: &str = "$";
 const CLAUDE_SHELL_TOOL: &str = "Bash";
-const CLAUDE_FILE_TOOLS: [&str; 4] = ["Read", "Edit", "Write", "NotebookEdit"];
+const CLAUDE_CHANGE_TOOLS: [&str; 4] = ["Read", "Edit", "Write", "NotebookEdit"];
 const ANTIGRAVITY_COMMAND_KEYS: [&str; 2] = ["command", "CommandLine"];
-const ANTIGRAVITY_STEP_DONE: &str = "DONE";
 const ANTIGRAVITY_STEP_FAILED: &str = "ERROR";
 const TOOL_DETAIL_KEYS: [&str; 7] =
     ["command", "CommandLine", "file_path", "notebook_path", "path", "Path", "pattern"];
@@ -1069,7 +1068,7 @@ fn claude_activity(block: &Value) -> Option<RecordEntry> {
             let name = block.get("name")?.as_str()?;
             let kind = match name {
                 CLAUDE_SHELL_TOOL => PENDING_COMMAND,
-                _ if CLAUDE_FILE_TOOLS.contains(&name) => ReadableKind::File,
+                _ if CLAUDE_CHANGE_TOOLS.contains(&name) => ReadableKind::File,
                 _ => ReadableKind::Tool,
             };
             let call = block.get("id").and_then(Value::as_str).map(str::to_owned);

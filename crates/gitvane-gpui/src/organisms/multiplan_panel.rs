@@ -11,14 +11,13 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     MULTIPLAN_ACCEPT_ID, MULTIPLAN_AGENT_QUESTIONS_TOGGLE_ID, MULTIPLAN_ANSWER_ID,
-    MULTIPLAN_APPROVAL_SELECTOR, MULTIPLAN_APPROVE_ID, MULTIPLAN_ASK_ID, MULTIPLAN_ASK_OPTIONS_ID,
-    MULTIPLAN_ASK_PROMPT_ID, MULTIPLAN_ASK_SUBMIT_ID, MULTIPLAN_CLOSE_ID, MULTIPLAN_CONFIRM_ID,
-    MULTIPLAN_DEPENDS_LINK_PREFIX, MULTIPLAN_DISMISS_ID, MULTIPLAN_DRAFT_ID,
-    MULTIPLAN_HINT_SELECTOR, MULTIPLAN_NEXT_ID, MULTIPLAN_NOTE_ID, MULTIPLAN_OPEN_PR_ID,
-    MULTIPLAN_PANEL_BRANCH_SELECTOR, MULTIPLAN_PANEL_SELECTOR, MULTIPLAN_PREVIOUS_ID,
-    MULTIPLAN_REOPEN_ID, MULTIPLAN_REPOSITORY_ACTION_ID, MULTIPLAN_START_ID,
-    MULTIPLAN_SUMMARY_SELECTOR, MULTIPLAN_UNBLOCKS_LINK_PREFIX, detail_hash_copy_selector,
-    multiplan_question_button_id, prefixed_id,
+    MULTIPLAN_APPROVE_ID, MULTIPLAN_ASK_ID, MULTIPLAN_ASK_OPTIONS_ID, MULTIPLAN_ASK_PROMPT_ID,
+    MULTIPLAN_ASK_SUBMIT_ID, MULTIPLAN_CLOSE_ID, MULTIPLAN_CONFIRM_ID,
+    MULTIPLAN_DEPENDS_LINK_PREFIX, MULTIPLAN_DISMISS_ID, MULTIPLAN_DRAFT_ID, MULTIPLAN_NEXT_ID,
+    MULTIPLAN_NOTE_ID, MULTIPLAN_OPEN_PR_ID, MULTIPLAN_PANEL_BRANCH_SELECTOR,
+    MULTIPLAN_PREVIOUS_ID, MULTIPLAN_REOPEN_ID, MULTIPLAN_REPOSITORY_ACTION_ID, MULTIPLAN_START_ID,
+    MULTIPLAN_UNBLOCKS_LINK_PREFIX, detail_hash_copy_selector, multiplan_question_button_id,
+    prefixed_id,
 };
 use crate::model::{
     AskAction, AskDraft, AskField, MultiplanAction, MultiplanApprovalView, MultiplanCheckView,
@@ -200,7 +199,6 @@ fn content_hash(hash: &str) -> Div {
 
 fn summary(view: &MultiplanSummaryView) -> Div {
     div()
-        .debug_selector(|| MULTIPLAN_SUMMARY_SELECTOR.to_owned())
         .flex()
         .flex_col()
         .gap_1()
@@ -222,9 +220,7 @@ fn summary(view: &MultiplanSummaryView) -> Div {
 }
 
 fn reason(view: &MultiplanApprovalView) -> Option<Div> {
-    view.reason.clone().map(|reason| {
-        div().debug_selector(|| MULTIPLAN_HINT_SELECTOR.to_owned()).child(muted_text(reason))
-    })
+    view.reason.clone().map(|reason| div().child(muted_text(reason)))
 }
 
 fn links(
@@ -265,7 +261,6 @@ fn state_body(
             column.children(panel.open.iter().map(|item| question(item, on_action, on_note)))
         }
         MultiplanDetailState::Approval => column
-            .debug_selector(|| MULTIPLAN_APPROVAL_SELECTOR.to_owned())
             .children(approval.summary.as_ref().map(summary))
             .child(
                 inline_row()
@@ -367,7 +362,6 @@ pub fn multiplan_detail(
             Some(on_close),
         ));
     let body = div()
-        .debug_selector(|| MULTIPLAN_PANEL_SELECTOR.to_owned())
         .children(panel.branch.clone().map(|branch| {
             let index = match panel.repository_path.as_deref() {
                 Some(path) => color(path, &branch),

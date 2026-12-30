@@ -8,7 +8,7 @@ use shared_types::DiffLineOrigin;
 
 use crate::atoms::{TooltipExt, line_background, line_foreground, press, table_cell, text_action};
 use crate::copy;
-use crate::element_ids::{DIFF_TABLE_SELECTOR, diff_context_id, table_cell_id};
+use crate::element_ids::{diff_context_id, table_cell_id};
 use crate::model::{
     ContextIntent, TableLine, TableSheet, safe_row_text, table_cell_text, table_width_px,
 };
@@ -83,7 +83,6 @@ pub fn table_head(file: usize, sheet: &TableSheet, view: TableView) -> Div {
         })
         .collect();
     table_row(copy::DIFF_MARKER_CONTEXT, theme::palette().surface, view.x_px - lead, cells)
-        .debug_selector(|| DIFF_TABLE_SELECTOR.to_owned())
 }
 
 pub fn table_line(

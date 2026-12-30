@@ -3,9 +3,7 @@ use gpui::{Div, Keystroke, SharedString, px};
 
 use crate::atoms::{ClickHandler, IconButtonKind, IconName, icon_button, search_counter};
 use crate::copy;
-use crate::element_ids::{
-    FIND_BAR_SELECTOR, FIND_CLOSE_ID, FIND_NEXT_ID, FIND_PREVIOUS_ID, KEY_ENTER, KEY_ESCAPE,
-};
+use crate::element_ids::{FIND_CLOSE_ID, FIND_NEXT_ID, FIND_PREVIOUS_ID, KEY_ENTER, KEY_ESCAPE};
 use crate::theme;
 use gpui_base::h_flex;
 
@@ -60,7 +58,6 @@ pub fn find_bar(
             Some(handlers.close),
         ));
     h_flex()
-        .debug_selector(|| FIND_BAR_SELECTOR.to_owned())
         .flex_1()
         .min_w_0()
         .flex_wrap()

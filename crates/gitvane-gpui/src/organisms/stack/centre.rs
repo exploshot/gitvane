@@ -13,16 +13,15 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     STACK_ALERT_PREVIEW_ID, STACK_ALERT_SELECTOR, STACK_APPLY_ID, STACK_CENTRE_COLUMN_ID,
-    STACK_CENTRE_SELECTOR, STACK_CHECK_UPSTREAM_ID, STACK_CONTINUE_LAND_ID, STACK_DISCARD_ID,
-    STACK_DRAFT_ID, STACK_EMPTY_SELECTOR, STACK_FORGET_LANDING_ID, STACK_IMPORT_ID, STACK_LAND_ID,
-    STACK_MENU_ID, STACK_MERGE_MATCHED_SELECTOR, STACK_MERGE_UNMATCHED_SELECTOR, STACK_NAME_ID,
+    STACK_CHECK_UPSTREAM_ID, STACK_CONTINUE_LAND_ID, STACK_DISCARD_ID, STACK_DRAFT_ID,
+    STACK_EMPTY_SELECTOR, STACK_FORGET_LANDING_ID, STACK_IMPORT_ID, STACK_LAND_ID, STACK_MENU_ID,
+    STACK_MERGE_MATCHED_SELECTOR, STACK_MERGE_UNMATCHED_SELECTOR, STACK_NAME_ID,
     STACK_NO_SELECTION_SELECTOR, STACK_PLAN_ENTRY_ID, STACK_PREVIEW_BAR_SELECTOR, STACK_PREVIEW_ID,
-    STACK_PREVIEW_SUBMISSION_ID, STACK_PROVENANCE_SELECTOR, STACK_RENAME_ID, STACK_RESTACK_ID,
-    STACK_STOP_LANDING_ID, STACK_SUBMISSION_ACTIONS_SELECTOR, STACK_SUBMISSION_GRID_SELECTOR,
-    STACK_SUBMISSION_PROJECTION_SELECTOR, STACK_SUBMIT_ID, STACK_SUBTITLE_SELECTOR,
-    STACK_TITLE_SELECTOR, STACK_UPDATED_SELECTOR, stack_attention_action_id, stack_attention_id,
-    stack_import_review_action_id, stack_import_review_id, stack_mode_id, stack_rejected_action_id,
-    stack_rejected_id,
+    STACK_PREVIEW_SUBMISSION_ID, STACK_RENAME_ID, STACK_RESTACK_ID, STACK_STOP_LANDING_ID,
+    STACK_SUBMISSION_ACTIONS_SELECTOR, STACK_SUBMISSION_GRID_SELECTOR,
+    STACK_SUBMISSION_PROJECTION_SELECTOR, STACK_SUBMIT_ID, STACK_TITLE_SELECTOR,
+    stack_attention_action_id, stack_attention_id, stack_import_review_action_id,
+    stack_import_review_id, stack_mode_id, stack_rejected_action_id, stack_rejected_id,
 };
 use crate::model::{StackAction, StackEmpty, StackMode, StackSections, StackTitle};
 use crate::molecules::{
@@ -58,21 +57,9 @@ fn toolbar(title: &StackTitle, sections: &StackSections, on_action: &StackHandle
                 .child(
                     layout::inline(layout::NORMAL)
                         .flex_wrap()
-                        .child(
-                            div()
-                                .debug_selector(|| STACK_PROVENANCE_SELECTOR.to_owned())
-                                .child(pill(&title.provenance)),
-                        )
-                        .child(
-                            div()
-                                .debug_selector(|| STACK_SUBTITLE_SELECTOR.to_owned())
-                                .child(muted_text(title.subtitle.clone())),
-                        )
-                        .child(
-                            div()
-                                .debug_selector(|| STACK_UPDATED_SELECTOR.to_owned())
-                                .child(meta_text(title.updated.clone())),
-                        ),
+                        .child(div().child(pill(&title.provenance)))
+                        .child(div().child(muted_text(title.subtitle.clone())))
+                        .child(div().child(meta_text(title.updated.clone()))),
                 )
                 .child(choice_segments(
                     StackMode::ALL,
@@ -282,7 +269,6 @@ pub fn centre_column(
     let lanes = matches!(sections.mode, StackMode::Tree);
     let overview = matches!(sections.mode, StackMode::Overview);
     let body = scroll_column(STACK_CENTRE_COLUMN_ID)
-        .debug_selector(|| STACK_CENTRE_SELECTOR.to_owned())
         .gap_2()
         .min_w_0()
         .children(sections.stacks.is_empty().then(|| empty_hero(&sections.empty, on_action)))

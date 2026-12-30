@@ -16,7 +16,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     PALETTE_BODY_ID, PALETTE_EMPTY_SELECTOR, PALETTE_FILTER_ID, PALETTE_FILTER_SELECTOR,
-    PALETTE_HINT_SELECTOR, PALETTE_LIST_ID, PALETTE_SELECTOR, palette_row_selector,
+    PALETTE_LIST_ID, PALETTE_SELECTOR, palette_row_selector,
 };
 use crate::model::{CommandPalette, PaletteEntry, PaletteTarget};
 use crate::molecules::{disabled_reason, empty_state};
@@ -116,10 +116,7 @@ pub fn command_palette(
 ) -> Stateful<Div> {
     let entries = palette.entries();
     let active = palette.active(entries.len());
-    let hint = palette
-        .query()
-        .is_empty()
-        .then(|| meta_text(copy::PALETTE_HINT).debug_selector(|| PALETTE_HINT_SELECTOR.to_owned()));
+    let hint = palette.query().is_empty().then(|| meta_text(copy::PALETTE_HINT));
     let searching = palette.searching().then(|| meta_text(copy::PALETTE_SEARCHING));
     let empty = (entries.is_empty() && !palette.searching())
         .then(|| empty_state(copy::PALETTE_NO_MATCHES, None, PALETTE_EMPTY_SELECTOR));

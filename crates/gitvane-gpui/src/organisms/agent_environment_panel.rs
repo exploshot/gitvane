@@ -6,8 +6,7 @@ use crate::atoms::{ActionHandler, BadgeTone, ButtonKind, action_click, badge, bu
 use crate::copy;
 use crate::element_ids::{
     AGENT_ENV_APPROVAL, AGENT_ENV_APPROVE_ID, AGENT_ENV_CACHE_ID, AGENT_ENV_HOSTS_ID,
-    AGENT_ENV_PANEL_SELECTOR, AGENT_ENV_PRUNE_ID, AGENT_ENV_REBUILD_ID, AGENT_ENV_REFRESH_ID,
-    AGENT_ENV_SNAPSHOT_ID,
+    AGENT_ENV_PRUNE_ID, AGENT_ENV_REBUILD_ID, AGENT_ENV_REFRESH_ID, AGENT_ENV_SNAPSHOT_ID,
 };
 use crate::messages::escape_control;
 use crate::model::{AgentEnvironmentModel, EnvironmentAction as Action, host_rows};
@@ -108,11 +107,7 @@ pub fn agent_environment_panel(model: &AgentEnvironmentModel, on_action: &Handle
             .child(approval_row)
             .children(hosts.into_iter().map(|(label, host)| inspector_mono_field_row(label, host)))
     });
-    v_flex()
-        .debug_selector(|| AGENT_ENV_PANEL_SELECTOR.to_owned())
-        .child(snapshot_row(model, on_action))
-        .children(body)
-        .into_any_element()
+    v_flex().child(snapshot_row(model, on_action)).children(body).into_any_element()
 }
 
 pub fn agent_environment_confirmation(

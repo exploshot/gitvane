@@ -139,7 +139,6 @@ impl Render for RepositoryView {
         let lfs_consent = self.lfs_consent.as_mut().map(|question| question.render(window, cx));
         let lfs_push = self.lfs_push_consent.as_mut().map(|question| question.render(window, cx));
         let view = div()
-            .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
             .key_context(self.key_context(window, cx))
             .track_focus(&self.root_focus)
             .on_action(cx.listener(|this, _: &crate::shortcuts::UndoRepository, _, cx| {

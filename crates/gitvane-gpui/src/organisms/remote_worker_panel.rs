@@ -10,7 +10,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     WORKER_EMPTY_SELECTOR, WORKER_INPUT_ID, WORKER_INPUT_SELECTOR, WORKER_LAUNCH_ID,
-    WORKER_LOGS_ID, WORKER_LOGS_SELECTOR, WORKER_PANEL_SELECTOR, WORKER_PROFILE_SELECTOR,
+    WORKER_LOGS_ID, WORKER_LOGS_SELECTOR, WORKER_PROFILE_SELECTOR,
 };
 use crate::model::{WorkerRun, outcome_label};
 use crate::molecules::{
@@ -124,7 +124,6 @@ pub fn remote_worker_panel(panel: &WorkerPanel, on_action: &WorkerHandler) -> Di
             ))
     });
     div()
-        .debug_selector(|| WORKER_PANEL_SELECTOR.to_owned())
         .flex()
         .flex_col()
         .gap_2()

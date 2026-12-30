@@ -11,9 +11,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    AGENT_RUN_GROUP_PREFIX, AGENT_RUNS_LIST_ID, AGENT_RUNS_LIST_SELECTOR,
-    AGENT_RUNS_NO_MATCHES_SELECTOR, AGENT_RUNS_RAIL_EMPTY_SELECTOR, AGENT_RUNS_SEARCH_ID,
-    AGENT_USAGE_HINT_ID, AGENT_USAGE_MORE_ID,
+    AGENT_RUN_GROUP_PREFIX, AGENT_RUNS_LIST_ID, AGENT_RUNS_NO_MATCHES_SELECTOR,
+    AGENT_RUNS_RAIL_EMPTY_SELECTOR, AGENT_RUNS_SEARCH_ID, AGENT_USAGE_HINT_ID, AGENT_USAGE_MORE_ID,
 };
 use crate::model::{
     AgentRunAction, AgentRunsModel, AgentWindow, RowHeights, RunGroup, UsageView,
@@ -185,7 +184,6 @@ pub fn agent_run_list(
     on_action: &ActionHandler<AgentRunAction>,
 ) -> Div {
     surface(SurfaceVariant::Island)
-        .debug_selector(|| AGENT_RUNS_LIST_SELECTOR.to_owned())
         .flex_none()
         .h_full()
         .w(px(width_px))

@@ -4,7 +4,6 @@ use gpui::{AnyElement, App, ClickEvent, Div, ElementId, SharedString, Window, di
 
 use crate::atoms::{BadgeTone, TooltipExt, compact_tab, press, pressable};
 use crate::copy;
-use crate::element_ids::CENTRE_BAR_SELECTOR;
 use crate::theme;
 
 pub struct CentreTabView {
@@ -58,7 +57,6 @@ pub fn tab_track(tabs: Vec<AnyElement>) -> Div {
 pub fn centre_bar(lead: Vec<AnyElement>, actions: Vec<AnyElement>) -> Div {
     let palette = theme::palette();
     layout::inline(px(theme::SPACE_8_PX))
-        .debug_selector(|| CENTRE_BAR_SELECTOR.to_owned())
         .justify_between()
         .flex_none()
         .p(px(theme::SPACE_8_PX))

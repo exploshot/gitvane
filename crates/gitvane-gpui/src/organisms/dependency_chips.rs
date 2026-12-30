@@ -4,9 +4,7 @@ use gpui::{Div, FontWeight, px, rgb};
 
 use crate::atoms::{ActionHandler, ButtonKind, action_press, button};
 use crate::copy;
-use crate::element_ids::{
-    DEPENDENCIES_CHIPS_SELECTOR, DEPENDENCIES_CLEAR_ID, DEPENDENCIES_DELTA_SUMMARY_SELECTOR,
-};
+use crate::element_ids::{DEPENDENCIES_CLEAR_ID, DEPENDENCIES_DELTA_SUMMARY_SELECTOR};
 use crate::model::{
     CHIP_FACETS, DependencyAction, DependencyCompareSummary, DependencyInventoryView,
 };
@@ -44,7 +42,6 @@ pub fn dependency_chips(
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     layout::inline(layout::COMPACT)
-        .debug_selector(|| DEPENDENCIES_CHIPS_SELECTOR.to_owned())
         .min_h(px(theme::sized(theme::BUTTON_H_PX)))
         .flex_wrap()
         .children(CHIP_FACETS.into_iter().filter_map(|(value, label)| {

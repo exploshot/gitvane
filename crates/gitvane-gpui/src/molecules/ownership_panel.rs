@@ -5,7 +5,7 @@ use gpui::{Div, SharedString, div, px};
 use super::panel_header::panel_frame;
 use crate::atoms::{ScrollRegion, muted_text, section_title};
 use crate::copy;
-use crate::element_ids::{OWNERSHIP_LIST_ID, OWNERSHIP_NOTICE_SELECTOR, OWNERSHIP_PANEL_SELECTOR};
+use crate::element_ids::{OWNERSHIP_LIST_ID, OWNERSHIP_PANEL_SELECTOR};
 use crate::model::{OwnershipLine, OwnershipRows};
 use crate::theme::{self, ThemeStyle};
 
@@ -21,9 +21,7 @@ pub fn ownership_section(rows: &OwnershipRows) -> Option<Div> {
     let body = match rows {
         OwnershipRows::Hidden => return None,
         OwnershipRows::Absent => muted_text(copy::OWNERSHIP_ABSENT).into_any_element(),
-        OwnershipRows::Covered => muted_text(copy::OWNERSHIP_NO_GAPS)
-            .debug_selector(|| OWNERSHIP_NOTICE_SELECTOR.to_owned())
-            .into_any_element(),
+        OwnershipRows::Covered => muted_text(copy::OWNERSHIP_NO_GAPS).into_any_element(),
         OwnershipRows::Limited(notice) => {
             muted_text(SharedString::from(notice.clone())).into_any_element()
         }

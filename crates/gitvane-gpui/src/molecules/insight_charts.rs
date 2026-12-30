@@ -8,9 +8,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    INSIGHTS_CALENDAR_CELL_SELECTOR, INSIGHTS_CALENDAR_GRID_SELECTOR, insights_bar_selector,
-    insights_calendar_column_selector, insights_commit_id, insights_day_id, insights_period_id,
-    insights_punch_id,
+    insights_bar_selector, insights_calendar_column_selector, insights_commit_id, insights_day_id,
+    insights_period_id, insights_punch_id,
 };
 use crate::model::{
     Axis, BarCell, CalendarCell, CommitLine, InsightsAction, InsightsPick, PunchCell, day_label,
@@ -110,11 +109,8 @@ pub fn heat_calendar(
     months: &[Option<&'static str>],
     on_action: &InsightsHandler,
 ) -> Div {
-    let grid = layout::row(px(theme::SPACE_HAIRLINE_PX))
-        .debug_selector(|| INSIGHTS_CALENDAR_GRID_SELECTOR.to_owned())
-        .flex_1()
-        .min_w_0()
-        .children(columns.iter().enumerate().map(|(index, column)| {
+    let grid = layout::row(px(theme::SPACE_HAIRLINE_PX)).flex_1().min_w_0().children(
+        columns.iter().enumerate().map(|(index, column)| {
             layout::column(px(theme::SPACE_HAIRLINE_PX))
                 .debug_selector(move || insights_calendar_column_selector(index))
                 .flex_1()
@@ -122,8 +118,7 @@ pub fn heat_calendar(
                 .children(column.iter().map(|cell| {
                     match cell {
                         Some(cell) => pressable(
-                            heat_fill(cell.selected, cell.opacity, theme::palette().success)
-                                .debug_selector(|| INSIGHTS_CALENDAR_CELL_SELECTOR.to_owned()),
+                            heat_fill(cell.selected, cell.opacity, theme::palette().success),
                             insights_day_id(cell.day),
                             action_press_if(
                                 cell.commits > 0,
@@ -143,7 +138,8 @@ pub fn heat_calendar(
                         }
                     }
                 }))
-        }));
+        }),
+    );
     layout::column(layout::COMPACT)
         .w_full()
         .child(slot_labels(

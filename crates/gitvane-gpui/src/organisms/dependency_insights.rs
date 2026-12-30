@@ -9,9 +9,8 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_EMPTY_CLEAR_ID, DEPENDENCIES_EMPTY_SELECTOR, DEPENDENCIES_LIST_ID,
-    DEPENDENCIES_PANEL_SELECTOR, DEPENDENCIES_SIDEBAR_SELECTOR, DEPENDENCIES_SIDEBAR_TOGGLE_ID,
-    DEPENDENCY_DETAIL_SELECTOR, DEPENDENCY_SURFACE_ROW, dependencies_part_id,
-    dependency_row_selector,
+    DEPENDENCIES_SIDEBAR_SELECTOR, DEPENDENCIES_SIDEBAR_TOGGLE_ID, DEPENDENCY_DETAIL_SELECTOR,
+    DEPENDENCY_SURFACE_ROW, dependencies_part_id, dependency_row_selector,
 };
 use crate::model::{
     DependencyAction, DependencyInventoryBody, DependencyInventoryView, DependencyLineView,
@@ -230,7 +229,6 @@ pub fn dependency_inventory_panel(
         .into_any_element(),
     };
     gpui_base::v_flex()
-        .debug_selector(|| DEPENDENCIES_PANEL_SELECTOR.to_owned())
         .flex_1()
         .min_h_0()
         .child(toolbar)

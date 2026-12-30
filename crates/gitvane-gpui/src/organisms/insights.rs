@@ -9,11 +9,10 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    INSIGHTS_BAR_SELECTOR, INSIGHTS_CALENDAR_SELECTOR, INSIGHTS_CHURN_BARS_SELECTOR,
-    INSIGHTS_CHURN_SELECTOR, INSIGHTS_CI_SELECTOR, INSIGHTS_CI_SLOW_SELECTOR, INSIGHTS_CLEAR_ID,
-    INSIGHTS_CONTROLS_SELECTOR, INSIGHTS_DEPENDENCIES_SELECTOR, INSIGHTS_LARGEST_SELECTOR,
-    INSIGHTS_LOAD_MORE_ID, INSIGHTS_MATCHES_SELECTOR, INSIGHTS_NOTICE_SELECTOR,
-    INSIGHTS_PANEL_SELECTOR, INSIGHTS_PUNCH_SELECTOR, INSIGHTS_REFRESH_ID, INSIGHTS_SCROLL_ID,
+    INSIGHTS_CALENDAR_SELECTOR, INSIGHTS_CHURN_BARS_SELECTOR, INSIGHTS_CHURN_SELECTOR,
+    INSIGHTS_CI_SELECTOR, INSIGHTS_CI_SLOW_SELECTOR, INSIGHTS_CLEAR_ID,
+    INSIGHTS_DEPENDENCIES_SELECTOR, INSIGHTS_LARGEST_SELECTOR, INSIGHTS_LOAD_MORE_ID,
+    INSIGHTS_MATCHES_SELECTOR, INSIGHTS_PUNCH_SELECTOR, INSIGHTS_REFRESH_ID, INSIGHTS_SCROLL_ID,
     INSIGHTS_SHOW_MORE_ID, INSIGHTS_STATE_SELECTOR, INSIGHTS_STATS_SELECTOR,
     INSIGHTS_VOLUME_BARS_SELECTOR, INSIGHTS_VOLUME_SELECTOR, insights_group_id, insights_range_id,
 };
@@ -116,7 +115,6 @@ fn dashboard_bar(
     on_action: &InsightsHandler,
 ) -> Div {
     layout::inline(layout::NORMAL)
-        .debug_selector(|| INSIGHTS_BAR_SELECTOR.to_owned())
         .flex_none()
         .flex_wrap()
         .px(px(theme::SPACE_8_PX))
@@ -126,7 +124,6 @@ fn dashboard_bar(
         .bg(rgb(theme::palette().surface))
         .child(
             layout::inline(layout::NORMAL)
-                .debug_selector(|| INSIGHTS_CONTROLS_SELECTOR.to_owned())
                 .flex_wrap()
                 .child(range_tabs(preset, on_action))
                 .child(div().w(px(theme::INSIGHTS_FIELD_WIDTH_PX)).child(fields.0))
@@ -413,7 +410,6 @@ fn grid_rows(
 fn notice(name: IconName, title: &'static str, detail: &'static str) -> Vec<AnyElement> {
     vec![
         div()
-            .debug_selector(|| INSIGHTS_NOTICE_SELECTOR.to_owned())
             .flex_1()
             .flex()
             .items_center()
@@ -453,7 +449,6 @@ pub fn insights_panel(props: InsightsDashboard, on_action: &InsightsHandler) -> 
         }
     };
     gpui_base::v_flex()
-        .debug_selector(|| INSIGHTS_PANEL_SELECTOR.to_owned())
         .w_full()
         .flex_1()
         .min_h_0()

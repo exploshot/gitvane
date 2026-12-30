@@ -12,8 +12,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     STACK_IMPORT_ID, STACK_PLAN_DRAFT_ROW_ID, STACK_PLAN_ENTRY_ID, STACK_RAIL_COLUMN_ID,
-    STACK_RAIL_SELECTOR, STACK_REFRESH_ID, stack_recovery_action_id, stack_recovery_id,
-    stack_row_id,
+    STACK_REFRESH_ID, stack_recovery_action_id, stack_recovery_id, stack_row_id,
 };
 use crate::model::{StackAction, StackCard, StackSections};
 use crate::molecules::{RailRowView, flow_rail_row, flow_rail_row_with_footer};
@@ -110,7 +109,6 @@ pub fn stack_rail(
     on_action: &StackHandler,
 ) -> Div {
     layout::column(layout::NORMAL)
-        .debug_selector(|| STACK_RAIL_SELECTOR.to_owned())
         .flex_none()
         .w(px(theme::PANE_NAV_DEFAULT_PX))
         .h_full()

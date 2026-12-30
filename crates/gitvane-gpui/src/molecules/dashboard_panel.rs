@@ -3,7 +3,6 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, FontWeight, SharedString, div, px, rgb};
 
 use crate::atoms::{SurfaceVariant, meta_text, muted_text, surface};
-use crate::element_ids::INSIGHTS_SKELETON_SELECTOR;
 use crate::theme::{self, ThemeStyle};
 
 pub enum PanelState {
@@ -22,10 +21,7 @@ impl PanelState {
     fn body(self) -> AnyElement {
         match self {
             Self::Ready(body) => body,
-            Self::Loading => div()
-                .debug_selector(|| INSIGHTS_SKELETON_SELECTOR.to_owned())
-                .child(skeleton())
-                .into_any_element(),
+            Self::Loading => div().child(skeleton()).into_any_element(),
             Self::Empty(line) => div()
                 .flex_1()
                 .min_h(px(theme::INSIGHTS_STATE_HEIGHT_PX))

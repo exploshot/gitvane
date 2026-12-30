@@ -7,7 +7,7 @@ use crate::copy;
 use crate::element_ids::{
     FOOTER_BRANCH_SELECTOR, FOOTER_CHANGES_SELECTOR, FOOTER_DETACHED_SELECTOR,
     FOOTER_REVIEW_SELECTOR, FOOTER_SHORTCUTS_ID, FOOTER_SHORTCUTS_SELECTOR,
-    FOOTER_UNAVAILABLE_SELECTOR, STATUS_BAR_SELECTOR,
+    FOOTER_UNAVAILABLE_SELECTOR,
 };
 use crate::model::{FooterBranch, FooterHead};
 use crate::molecules::{ahead_behind, identified_branch_chip};
@@ -90,7 +90,6 @@ pub fn status_bar(state: StatusBarState, widgets: FooterWidgets) -> Div {
     .hover(|hover| hover.text_color(rgb(theme::palette().text)))
     .child(shortcuts_label);
     layout::inline(px(theme::SPACE_14_PX))
-        .debug_selector(|| STATUS_BAR_SELECTOR.to_owned())
         .flex_none()
         .h(px(theme::STATUS_BAR_HEIGHT_PX))
         .px(px(theme::palette().status_bar_padding_x_px))

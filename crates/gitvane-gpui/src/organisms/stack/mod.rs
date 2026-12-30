@@ -26,8 +26,7 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    STACK_CONFIRMATION, STACK_FORM_CANCEL_ID, STACK_FORM_SELECTOR, STACK_FORM_SUBMIT_ID,
-    STACK_PANEL_SELECTOR, STACK_UNAVAILABLE_SELECTOR,
+    STACK_CONFIRMATION, STACK_FORM_CANCEL_ID, STACK_FORM_SUBMIT_ID, STACK_UNAVAILABLE_SELECTOR,
 };
 use crate::model::{
     AgentMarks, ConsequenceView, ManagementConfirmation, SplitLayout, StackAction, StackBody,
@@ -130,7 +129,6 @@ fn body_content(
 fn stack_form(view: StackFormView, on_action: &StackHandler) -> Div {
     let StackFormView { subject, input } = view;
     layout::column(layout::NORMAL)
-        .debug_selector(|| STACK_FORM_SELECTOR.to_owned())
         .child(section_title(copy::STACK_ACTION_RENAME))
         .children(subject.map(muted_text))
         .child(
@@ -159,7 +157,6 @@ pub fn stack_panel(
     on_action: &StackHandler,
 ) -> Div {
     layout::column(layout::NORMAL)
-        .debug_selector(|| STACK_PANEL_SELECTOR.to_owned())
         .flex_1()
         .min_h_0()
         .px(px(theme::SPACE_16_PX))

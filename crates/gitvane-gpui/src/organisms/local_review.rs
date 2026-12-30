@@ -16,12 +16,11 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    LOCAL_REVIEW_ADVANCE_ID, LOCAL_REVIEW_CANCEL_AGENT_ID, LOCAL_REVIEW_CHECK_SELECTOR,
-    LOCAL_REVIEW_MERGE_CONFIRMATION, LOCAL_REVIEW_MERGE_ID, LOCAL_REVIEW_META_SELECTOR,
-    LOCAL_REVIEW_REPORT_ID, LOCAL_REVIEW_REVISE_ID, LOCAL_REVIEW_RUN_CHECKS_ID,
-    LOCAL_REVIEW_SEND_AGENT_ID, LOCAL_REVIEW_SEND_REPLY_ID, LOCAL_REVIEW_SQUASH_ID,
-    LOCAL_REVIEW_TAB_AGENT_ID, LOCAL_REVIEW_TAB_CHECKS_ID, LOCAL_REVIEW_TAB_COMMENTS_ID,
-    REVIEW_SELECT_FILE_SELECTOR, REVIEW_SIDE_SELECTOR, REVIEW_TREE_SELECTOR,
+    LOCAL_REVIEW_ADVANCE_ID, LOCAL_REVIEW_CANCEL_AGENT_ID, LOCAL_REVIEW_MERGE_CONFIRMATION,
+    LOCAL_REVIEW_MERGE_ID, LOCAL_REVIEW_REPORT_ID, LOCAL_REVIEW_REVISE_ID,
+    LOCAL_REVIEW_RUN_CHECKS_ID, LOCAL_REVIEW_SEND_AGENT_ID, LOCAL_REVIEW_SEND_REPLY_ID,
+    LOCAL_REVIEW_SQUASH_ID, LOCAL_REVIEW_TAB_AGENT_ID, LOCAL_REVIEW_TAB_CHECKS_ID,
+    LOCAL_REVIEW_TAB_COMMENTS_ID, REVIEW_SELECT_FILE_SELECTOR, REVIEW_SIDE_SELECTOR,
     local_review_accept_id, local_review_check_row_id, local_review_comment_body_id,
     local_review_field_id, local_review_file_id, local_review_reject_id, local_review_resolve_id,
     local_review_thread_id,
@@ -256,11 +255,7 @@ fn check_rows(checks: &[CheckRowView]) -> Div {
 
 fn checks(view: &LocalReviewView<'_>) -> Div {
     layout::column(layout::COMPACT)
-        .child(
-            div()
-                .debug_selector(|| LOCAL_REVIEW_CHECK_SELECTOR.to_owned())
-                .child(muted_text(SharedString::from(view.check_line.clone()))),
-        )
+        .child(div().child(muted_text(SharedString::from(view.check_line.clone()))))
         .child(check_rows(&view.checks))
 }
 
@@ -384,20 +379,17 @@ fn header(view: Option<&LocalReviewView<'_>>, on_action: &LocalReviewHandler) ->
         .items_center()
         .gap_2()
         .children(view.map(|view| badge(view.meta.state, BadgeTone::Neutral)));
-    let meta = div()
-        .debug_selector(|| LOCAL_REVIEW_META_SELECTOR.to_owned())
-        .flex()
-        .items_center()
-        .gap_3()
-        .h(px(theme::REVIEW_HEADER_META_HEIGHT_PX))
-        .children(view.map(|view| {
-            muted_text(SharedString::from(format!(
-                "{}{}{}",
-                view.meta.base,
-                copy::SPACED_ARROW,
-                view.meta.head
-            )))
-        }));
+    let meta =
+        div().flex().items_center().gap_3().h(px(theme::REVIEW_HEADER_META_HEIGHT_PX)).children(
+            view.map(|view| {
+                muted_text(SharedString::from(format!(
+                    "{}{}{}",
+                    view.meta.base,
+                    copy::SPACED_ARROW,
+                    view.meta.head
+                )))
+            }),
+        );
     review_header(
         title,
         action_click(on_action, LocalReviewAction::Close),
@@ -414,7 +406,6 @@ fn tree(
     on_file_context: &RowContext,
 ) -> Div {
     pane(width)
-        .debug_selector(|| REVIEW_TREE_SELECTOR.to_owned())
         .gap_1()
         .p_3()
         .child(section_title(copy::LOCAL_REVIEW_FILES_TITLE))

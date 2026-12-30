@@ -8,11 +8,10 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    MESSAGE_ACTION_ID, MESSAGE_BESIDE_ACTION_ID, MESSAGE_CLEAR_ID, MESSAGE_CLEAR_SELECTOR,
-    MESSAGE_COPY_ID, MESSAGE_DISMISS_ID, MESSAGE_EMPTY_SELECTOR, MESSAGE_ENTRIES_ID,
-    MESSAGE_LIST_ID, MESSAGE_LIST_SELECTOR, message_action_selector, message_copy_selector,
-    message_count_selector, message_dismiss_selector, message_entry_selector,
-    message_time_selector,
+    MESSAGE_ACTION_ID, MESSAGE_BESIDE_ACTION_ID, MESSAGE_CLEAR_ID, MESSAGE_COPY_ID,
+    MESSAGE_DISMISS_ID, MESSAGE_EMPTY_SELECTOR, MESSAGE_ENTRIES_ID, MESSAGE_LIST_ID,
+    message_action_selector, message_copy_selector, message_count_selector,
+    message_dismiss_selector, message_entry_selector, message_time_selector,
 };
 use crate::messages::{MessageCentre, MessageSeverity, ToastAction};
 use crate::model::MessageRow;
@@ -133,7 +132,6 @@ pub fn message_list(
     let palette = theme::palette();
     gpui_base::v_flex()
         .id(MESSAGE_LIST_ID)
-        .debug_selector(|| MESSAGE_LIST_SELECTOR.to_owned())
         .max_h(px(max_height_px))
         .p(px(theme::SPACE_8_PX))
         .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
@@ -145,7 +143,7 @@ pub fn message_list(
                 .pb(px(theme::SPACE_6_PX))
                 .child(caps_title(copy::MESSAGES_TITLE))
                 .children((!rows.is_empty()).then(|| {
-                    div().debug_selector(|| MESSAGE_CLEAR_SELECTOR.to_owned()).child(button(
+                    div().child(button(
                         ButtonKind::Secondary,
                         MESSAGE_CLEAR_ID,
                         copy::CLEAR_ALL,

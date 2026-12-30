@@ -15,8 +15,8 @@ use crate::copy;
 use crate::element_ids::{
     KEY_BACKSPACE, KEY_DELETE, KEY_EQUALS, KEY_LEFT, KEY_MINUS, KEY_PLUS, KEY_RIGHT, KEY_ZERO,
     NODE_CANVAS_ANALYSE_ID, NODE_CANVAS_FIT_ID, NODE_CANVAS_FIT_WIDTH_ID,
-    NODE_CANVAS_MINIMAP_SELECTOR, NODE_CANVAS_SELECTOR, NODE_CANVAS_STATE_SELECTOR,
-    NODE_CANVAS_ZOOM_IN_ID, NODE_CANVAS_ZOOM_OUT_ID, NODE_CANVAS_ZOOM_RESET_ID,
+    NODE_CANVAS_STATE_SELECTOR, NODE_CANVAS_ZOOM_IN_ID, NODE_CANVAS_ZOOM_OUT_ID,
+    NODE_CANVAS_ZOOM_RESET_ID,
 };
 use crate::model::{
     AnalysisState, CORNER_RADIUS_PX, CULL_MARGIN_PX, CanvasBounds, CardEdge, CardHunk,
@@ -237,7 +237,6 @@ fn minimap_layer(
     .size_full();
     Some(
         div()
-            .debug_selector(|| NODE_CANVAS_MINIMAP_SELECTOR.to_owned())
             .absolute()
             .left(px(frame.x))
             .top(px(frame.y))
@@ -766,7 +765,6 @@ fn canvas_frame(
         }
     };
     div()
-        .debug_selector(|| NODE_CANVAS_SELECTOR.to_owned())
         .relative()
         .flex_1()
         .min_h_0()

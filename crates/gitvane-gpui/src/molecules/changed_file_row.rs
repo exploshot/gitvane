@@ -8,7 +8,6 @@ use gpui::{
 
 use crate::atoms::{TooltipExt, hover_wash, named, press, pressable, reveal_spring, status_code};
 use crate::copy;
-use crate::element_ids::{CHANGED_FILE_STATS_SELECTOR, CHANGED_FILE_STATUS_SELECTOR};
 use crate::model::{FileEntry, FileStats};
 use crate::theme::{self, Tint};
 use shared_types::LfsBlobStatus;
@@ -79,7 +78,6 @@ fn stats_cell(file: &FileEntry) -> Option<Stateful<gpui::Div>> {
     (!cells.is_empty()).then(|| {
         div()
             .id(STATS_TOOLTIP_ID)
-            .debug_selector(|| CHANGED_FILE_STATS_SELECTOR.to_owned())
             .when_some(stats_tooltip(file), |cell, reason| cell.hint(reason))
             .flex()
             .flex_none()
@@ -143,7 +141,6 @@ pub fn changed_file_row(
                 div()
                     .w(px(theme::FILE_STATUS_COLUMN_PX))
                     .flex_none()
-                    .debug_selector(|| CHANGED_FILE_STATUS_SELECTOR.to_owned())
                     .child(status_code(file.status)),
             )
             .child(layout::flexible().truncate().font_family(theme::MONO_FONT_FAMILY).child(label))

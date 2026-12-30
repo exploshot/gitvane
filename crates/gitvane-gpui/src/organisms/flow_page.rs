@@ -12,10 +12,9 @@ use crate::copy;
 use crate::element_ids::{
     FLOW_ARCHIVE_ID, FLOW_ARCHIVED_ID, FLOW_COPY_OWN_ID, FLOW_DISCARD_ID, FLOW_DUPLICATE_ID,
     FLOW_EDIT_ID, FLOW_EMPTY_SELECTOR, FLOW_IMPORT_ID, FLOW_LIST_ID, FLOW_NEW_ID, FLOW_OWN_NEW_ID,
-    FLOW_PAGE_BACK_ID, FLOW_RAIL_SELECTOR, FLOW_RESTORE_ID, FLOW_RUN_ID, FLOW_SAVE_DRAFT_ID,
-    FLOW_SAVE_VERSION_ID, FLOW_SEARCH_ID, FLOW_SELECTED_SELECTOR, FLOW_TAB_DESIGNER_ID,
-    FLOW_TAB_RUNS_ID, FLOW_TAB_SIMULATE_ID, FLOW_VALIDATE_ID, FLOW_VERSION_HINT_ID,
-    FLOW_VIEW_TEXT_ID, FLOW_WORKSPACE_EMPTY_SELECTOR, FLOW_WORKSPACE_SELECTOR, flow_row_selector,
+    FLOW_PAGE_BACK_ID, FLOW_RESTORE_ID, FLOW_RUN_ID, FLOW_SAVE_DRAFT_ID, FLOW_SAVE_VERSION_ID,
+    FLOW_SEARCH_ID, FLOW_TAB_DESIGNER_ID, FLOW_TAB_RUNS_ID, FLOW_TAB_SIMULATE_ID, FLOW_VALIDATE_ID,
+    FLOW_VERSION_HINT_ID, FLOW_VIEW_TEXT_ID, FLOW_WORKSPACE_EMPTY_SELECTOR, flow_row_selector,
 };
 use crate::model::{
     AgentRunAction, AgentsMode, FlowAction, FlowField, FlowLibraryModel, FlowTab, FlowWindow,
@@ -166,7 +165,6 @@ fn list(page: &FlowPage<'_>) -> Div {
     let empty = (model.loaded() && model.visible().is_empty() && !model.query().is_empty())
         .then(|| empty_state(copy::FLOWS_EMPTY_LIBRARY, None, FLOW_EMPTY_SELECTOR).px_3());
     surface(SurfaceVariant::Island)
-        .debug_selector(|| FLOW_RAIL_SELECTOR.to_owned())
         .flex_none()
         .h_full()
         .w(px(model.panes().rail().rendered_width()))
@@ -348,7 +346,6 @@ fn tabs(active: FlowTab, on_action: &ActionHandler<FlowAction>) -> Div {
 fn detail(page: &FlowPage<'_>) -> Div {
     let model = page.model;
     let workspace = surface(SurfaceVariant::Island)
-        .debug_selector(|| FLOW_WORKSPACE_SELECTOR.to_owned())
         .flex_1()
         .min_w_0()
         .h_full()
@@ -364,7 +361,6 @@ fn detail(page: &FlowPage<'_>) -> Div {
     let tab = model.runs().tab();
     let in_run = tab == FlowTab::Runs && model.runs().opened().is_some();
     let head = layout::inline(layout::NORMAL)
-        .debug_selector(|| FLOW_SELECTED_SELECTOR.to_owned())
         .flex_none()
         .justify_between()
         .child(div().min_w_0().truncate().child(section_title(summary.name.clone())))

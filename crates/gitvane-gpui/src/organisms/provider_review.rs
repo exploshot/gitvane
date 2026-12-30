@@ -18,15 +18,15 @@ use crate::copy;
 use crate::element_ids::{
     REVIEW_BACK_ID, REVIEW_CONVERSATION_COMMENT_ID, REVIEW_COPY_LINK_ID, REVIEW_COPY_OID_ID,
     REVIEW_COPY_OID_MENU_ID, REVIEW_DRAFTS_SAVED_ID, REVIEW_FILES_EMPTY_SELECTOR,
-    REVIEW_HEADER_SELECTOR, REVIEW_ISSUE_ROW_PREFIX, REVIEW_LINK_REPOSITORY_ID,
-    REVIEW_LIST_NEXT_ID, REVIEW_LIST_POSITION_ID, REVIEW_LIST_PREVIOUS_ID, REVIEW_LOADING_SELECTOR,
-    REVIEW_MODE_CONSTELLATION_ID, REVIEW_MODE_FILES_ID, REVIEW_MORE_ID, REVIEW_NEXT_FILE_ID,
-    REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PATCH_ID, REVIEW_PREVIEW_CARD_KEY,
-    REVIEW_PREVIEW_ID, REVIEW_PREVIOUS_FILE_ID, REVIEW_PROGRESS_SELECTOR, REVIEW_REANALYZE_ID,
-    REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR, REVIEW_SIGN_IN_RETRY_ID,
-    REVIEW_STACK_LINK_ID, REVIEW_TREE_LIST_ID, REVIEW_TREE_SCOPE_CLEAR_ID, REVIEW_TREE_SELECTOR,
-    REVIEW_TREE_TOGGLE_ID, REVIEW_UNAVAILABLE_SELECTOR, REVIEW_VERDICT_MENU_ID,
-    REVIEW_VERDICT_PREFIX, TITLE_ISSUES_ID, review_directory_id, review_file_id, verdict_id,
+    REVIEW_ISSUE_ROW_PREFIX, REVIEW_LINK_REPOSITORY_ID, REVIEW_LIST_NEXT_ID,
+    REVIEW_LIST_POSITION_ID, REVIEW_LIST_PREVIOUS_ID, REVIEW_MODE_CONSTELLATION_ID,
+    REVIEW_MODE_FILES_ID, REVIEW_MORE_ID, REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR,
+    REVIEW_OPEN_PROVIDER_ID, REVIEW_PATCH_ID, REVIEW_PREVIEW_CARD_KEY, REVIEW_PREVIEW_ID,
+    REVIEW_PREVIOUS_FILE_ID, REVIEW_PROGRESS_SELECTOR, REVIEW_REANALYZE_ID, REVIEW_REFRESH_ID,
+    REVIEW_SELECT_FILE_SELECTOR, REVIEW_SIGN_IN_RETRY_ID, REVIEW_STACK_LINK_ID,
+    REVIEW_TREE_LIST_ID, REVIEW_TREE_SCOPE_CLEAR_ID, REVIEW_TREE_TOGGLE_ID,
+    REVIEW_UNAVAILABLE_SELECTOR, REVIEW_VERDICT_MENU_ID, REVIEW_VERDICT_PREFIX, TITLE_ISSUES_ID,
+    review_directory_id, review_file_id, verdict_id,
 };
 use crate::model::{
     DraftPhase, DraftRecoveryAction, IssueMenuEntry, PillView, ReviewAvailability, ReviewCheck,
@@ -558,7 +558,6 @@ pub(super) fn review_header(
     meta: Div,
 ) -> Div {
     div()
-        .debug_selector(|| REVIEW_HEADER_SELECTOR.to_owned())
         .flex()
         .flex_col()
         .flex_none()
@@ -687,7 +686,7 @@ fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
         if props.tree_collapsed { copy::REVIEW_TREE_EXPAND } else { copy::REVIEW_TREE_COLLAPSE },
         action_press(on_action, ReviewAction::ToggleTree),
     );
-    let frame = pane(props.tree_width).debug_selector(|| REVIEW_TREE_SELECTOR.to_owned());
+    let frame = pane(props.tree_width);
     if props.tree_collapsed {
         return frame.child(untitled_panel_header().child(toggle));
     }
@@ -758,7 +757,6 @@ fn panes(
 
 pub(super) fn loading_panes(tree_width: f32, side_width: f32, gutters: ReviewGutters) -> Div {
     review_body()
-        .debug_selector(|| REVIEW_LOADING_SELECTOR.to_owned())
         .child(pane(tree_width).child(skeleton_column(theme::REVIEW_SKELETON_FILES)))
         .child(gutters.tree)
         .child(
@@ -809,7 +807,6 @@ fn signed_out_body(
 
 pub(super) fn review_frame(header: Div, active: bool, body: Div) -> Div {
     div()
-        .debug_selector(|| REVIEW_ROOT_SELECTOR.to_owned())
         .flex()
         .flex_col()
         .size_full()

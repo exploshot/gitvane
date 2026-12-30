@@ -11,10 +11,7 @@ use crate::atoms::{
     pressable, skeleton_block, skeleton_line, status_dot, text_action,
 };
 use crate::copy;
-use crate::element_ids::{
-    ISSUE_CARD_OPEN_ID, ISSUE_CARD_SECTIONS_SELECTOR, ISSUE_CARD_SELECTOR, ISSUE_PARTIAL_SELECTOR,
-    ISSUE_RICH_CONTENT_SELECTOR, ISSUE_SUBTASKS_SELECTOR, issue_source_row_id,
-};
+use crate::element_ids::{ISSUE_CARD_OPEN_ID, ISSUE_CARD_SELECTOR, issue_source_row_id};
 use crate::model::{
     CardTarget, CardValue, CardView, CommentOrder, IssuesAction, initials, is_parent_for_relation,
     is_subtask_of_relation,
@@ -57,14 +54,12 @@ fn list_field(label: &'static str, items: &[CardValue]) -> Div {
 }
 
 pub fn card_sections(card: &CardView) -> Div {
-    layout::column(px(theme::SPACE_12_PX))
-        .debug_selector(|| ISSUE_CARD_SECTIONS_SELECTOR.to_owned())
-        .children(
-            card.sections
-                .iter()
-                .filter(|(_, lines)| !lines.is_empty())
-                .map(|(label, lines)| list_field(label, lines)),
-        )
+    layout::column(px(theme::SPACE_12_PX)).children(
+        card.sections
+            .iter()
+            .filter(|(_, lines)| !lines.is_empty())
+            .map(|(label, lines)| list_field(label, lines)),
+    )
 }
 
 pub type SourcePick = Rc<dyn Fn(usize, &mut App)>;
@@ -302,7 +297,6 @@ fn subtasks_section(
         if show_all { rows.len() } else { rows.len().min(theme::DETAIL_SUBTASKS_VISIBLE_ROWS) };
     let mut block =
         layout::column(layout::COMPACT)
-            .debug_selector(|| ISSUE_SUBTASKS_SELECTOR.to_owned())
             .children(progress.map(|count| {
                 muted_text(copy::issue_subtasks_progress(count.resolved, count.total))
             }))
@@ -576,7 +570,6 @@ pub fn issue_detail_content(
         }
     });
     let read = layout::column(layout::NORMAL)
-        .debug_selector(|| ISSUE_RICH_CONTENT_SELECTOR.to_owned())
         .children(description_section)
         .children(attachments.map(|body| section(copy::TRIAGE_FILES, None, body)))
         .children(
@@ -594,9 +587,9 @@ pub fn issue_detail_content(
             )
             .map(|(switch, body)| section(copy::TRIAGE_COMMENTS, switch, body)),
         )
-        .children(details.filter(|details| details.partial).map(|_| {
-            muted_text(copy::TRIAGE_PARTIAL).debug_selector(|| ISSUE_PARTIAL_SELECTOR.to_owned())
-        }));
+        .children(
+            details.filter(|details| details.partial).map(|_| muted_text(copy::TRIAGE_PARTIAL)),
+        );
     let side = layout::column(layout::NORMAL)
         .child(section(copy::TRIAGE_DETAILS, None, fields))
         .children(development.map(|body| section(copy::JIRA_DEVELOPMENT, None, body)));

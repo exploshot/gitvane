@@ -15,7 +15,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     GRAPH_EMPTY_SELECTOR, GRAPH_LIST_ID, GRAPH_LIST_SELECTOR, GRAPH_MENU_ID, GRAPH_MENU_SELECTOR,
-    HISTORY_CUT_SELECTOR, HISTORY_CUT_UNSHALLOW_ID,
+    HISTORY_CUT_UNSHALLOW_ID,
 };
 use crate::model::{
     AgentMarks, BisectMarks, BranchCardView, CommandAction, CommitCardView, CommitRowView,
@@ -317,7 +317,6 @@ pub fn commit_graph(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Div 
 
 fn history_cut_row(on_command: &CommandHandler) -> Div {
     layout::row(px(theme::SPACE_8_PX))
-        .debug_selector(|| HISTORY_CUT_SELECTOR.to_owned())
         .flex_none()
         .px(px(theme::SPACE_16_PX))
         .py(px(theme::SPACE_6_PX))

@@ -8,10 +8,7 @@ use crate::atoms::{
     mono_text, muted_text, section_title, surface, text_action,
 };
 use crate::copy;
-use crate::element_ids::{
-    REPOSITORY_CENTRE_SELECTOR, STASH_BASE_STRIP_SELECTOR, STASH_DROP_DETAIL_ID,
-    STASH_PAGE_SELECTOR,
-};
+use crate::element_ids::{STASH_DROP_DETAIL_ID, STASH_PAGE_SELECTOR};
 use crate::model::{StashCommand, StashDropPrompt};
 use crate::theme;
 
@@ -86,7 +83,6 @@ fn header(view: &StashPage<'_>, on_command: &ActionHandler<StashCommand>) -> Div
 
 fn base_strip(view: &StashPage<'_>, on_command: &ActionHandler<StashCommand>) -> Div {
     layout::inline(layout::NORMAL)
-        .debug_selector(|| STASH_BASE_STRIP_SELECTOR.to_owned())
         .px(px(theme::SPACE_16_PX))
         .py_2()
         .border_b_1()
@@ -108,7 +104,6 @@ pub fn stash_page(
     diff: Div,
 ) -> Div {
     surface(SurfaceVariant::Island)
-        .debug_selector(|| REPOSITORY_CENTRE_SELECTOR.to_owned())
         .flex_1()
         .child(header(view, on_command))
         .child(base_strip(view, on_command))

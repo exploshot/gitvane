@@ -3,7 +3,6 @@ use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, div, px, relative, rgb};
 
 use crate::atoms::{AvatarSource, avatar};
-use crate::element_ids::DETAIL_IDENTITY_SELECTOR;
 use crate::theme;
 
 pub fn commit_identity(
@@ -14,7 +13,6 @@ pub fn commit_identity(
 ) -> Div {
     let palette = theme::palette();
     layout::inline(px(theme::INLINE_GROUP_GAP_PX))
-        .debug_selector(|| DETAIL_IDENTITY_SELECTOR.to_owned())
         .line_height(relative(theme::DETAIL_IDENTITY_LINE_HEIGHT))
         .child(avatar(initials.clone(), theme::AVATAR_DETAIL_PX).image(picture))
         .child(

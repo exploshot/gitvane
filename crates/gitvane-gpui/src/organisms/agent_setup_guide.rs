@@ -10,8 +10,7 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    AGENT_SETUP_CHECK_ID, AGENT_SETUP_DENIED_ID, AGENT_SETUP_HINT_ID, AGENT_SETUP_SELECTOR,
-    agent_setup_step_id,
+    AGENT_SETUP_CHECK_ID, AGENT_SETUP_DENIED_ID, AGENT_SETUP_HINT_ID, agent_setup_step_id,
 };
 use crate::model::{AgentSetupAction, AgentSetupModel, ChoiceLoad, SetupStep, SetupStepState};
 use crate::molecules::label_actions_row;
@@ -93,9 +92,5 @@ pub fn agent_setup_guide(
             })
         }
     };
-    v_flex()
-        .debug_selector(|| AGENT_SETUP_SELECTOR.to_owned())
-        .size_full()
-        .p(px(theme::SPACE_16_PX))
-        .child(content)
+    v_flex().size_full().p(px(theme::SPACE_16_PX)).child(content)
 }

@@ -42,8 +42,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    GUEST_IMAGE_LICENCES_ID, KEY_ENTER, KEY_ESCAPE, KEY_TAB, MANAGED_PAGE_SELECTOR,
-    SETTINGS_AGENT_SETUP_ID, SETTINGS_CLOSE_ID, SETTINGS_MANAGED_RETRY_ID, SETTINGS_OPEN_FILE_ID,
+    GUEST_IMAGE_LICENCES_ID, KEY_ENTER, KEY_ESCAPE, KEY_TAB, SETTINGS_AGENT_SETUP_ID,
+    SETTINGS_CLOSE_ID, SETTINGS_MANAGED_RETRY_ID, SETTINGS_OPEN_FILE_ID,
     SETTINGS_UNAVAILABLE_SELECTOR, SETTINGS_VIEW_SELECTOR, settings_scope_id,
 };
 use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with, track};
@@ -1955,14 +1955,8 @@ impl SettingsView {
             .as_ref()
             .filter(|_| page == ManagedPage::About)
             .map(|updates| updates.update(cx, |updates, cx| updates.settings_section(cx)));
-        div()
-            .debug_selector(|| MANAGED_PAGE_SELECTOR.to_owned())
-            .flex()
-            .flex_col()
-            .children(section)
-            .child(body)
-            .children(updates)
-            .children((page == ManagedPage::GuestImage).then(|| {
+        div().flex().flex_col().children(section).child(body).children(updates).children(
+            (page == ManagedPage::GuestImage).then(|| {
                 div().flex().pt_3().child(secondary_button(
                     GUEST_IMAGE_LICENCES_ID,
                     copy::GUEST_IMAGE_LICENCES,
@@ -1971,7 +1965,8 @@ impl SettingsView {
                         view.run_managed(ManagedCommand::OpenLink(url), cx)
                     }),
                 ))
-            }))
+            }),
+        )
     }
 
     fn empty_line(&self) -> &'static str {

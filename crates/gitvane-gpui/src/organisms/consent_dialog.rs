@@ -11,8 +11,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    CONSENT_APPROVE_ID, CONSENT_ARTIFACT_DIGEST_ID, CONSENT_DECLINE_ID, CONSENT_DIALOG_SELECTOR,
-    CONSENT_RESOURCE_DIGEST_ID, consent_detail_selector,
+    CONSENT_APPROVE_ID, CONSENT_ARTIFACT_DIGEST_ID, CONSENT_DECLINE_ID, CONSENT_RESOURCE_DIGEST_ID,
+    consent_detail_selector,
 };
 use crate::theme::{self, ThemeStyle};
 
@@ -113,7 +113,6 @@ pub fn consent_dialog(
     let approvable = request.is_some() && !deciding;
     let declinable = !deciding;
     dialog_panel(theme::palette().warning)
-        .debug_selector(|| CONSENT_DIALOG_SELECTOR.to_owned())
         .w_full()
         .child(section_title(copy::CONSENT_TITLE))
         .child(body)

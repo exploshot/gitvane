@@ -16,8 +16,8 @@ use crate::element_ids::{
     SAVED_CLAUSE_REMOVE_PART, SAVED_CLAUSE_VALUE_PART, SAVED_DELETE_CONFIRMATION,
     SAVED_EDITOR_CANCEL_ID, SAVED_EDITOR_SAVE_ID, SAVED_EDITOR_SELECTOR, SAVED_FILTER_NAME_ID,
     SAVED_MATCH_ALL_ID, SAVED_MATCH_ANY_ID, SAVED_MODE_BUILDER_ID, SAVED_MODE_RAW_ID,
-    SAVED_NAMING_CANCEL_ID, SAVED_NAMING_SELECTOR, SAVED_NAMING_SUBMIT_ID, SAVED_PANEL_SELECTOR,
-    SAVED_PREVIEW_ID, SAVED_RAW_ID, SAVED_VIEW_NAME_ID, saved_clause_id, saved_clause_option_id,
+    SAVED_NAMING_CANCEL_ID, SAVED_NAMING_SELECTOR, SAVED_NAMING_SUBMIT_ID, SAVED_PREVIEW_ID,
+    SAVED_RAW_ID, SAVED_VIEW_NAME_ID, saved_clause_id, saved_clause_option_id,
     saved_invalid_clause_id,
 };
 use crate::model::{
@@ -420,12 +420,6 @@ pub fn saved_forms(
     };
     let editor = saved.editor().map(|editor| view_editor(editor, title, focus, on_action));
     (naming.is_some() || editor.is_some() || confirmation.is_some()).then(|| {
-        div()
-            .debug_selector(|| SAVED_PANEL_SELECTOR.to_owned())
-            .absolute()
-            .inset_0()
-            .children(naming)
-            .children(editor)
-            .children(confirmation)
+        div().absolute().inset_0().children(naming).children(editor).children(confirmation)
     })
 }

@@ -5,7 +5,6 @@ use gpui::{Div, FocusHandle};
 
 use crate::atoms::BadgeTone;
 use crate::copy;
-use crate::element_ids::FLOW_DESIGNER_SELECTOR;
 use crate::model::{
     CanvasBounds, CanvasView, EdgeLabels, FlowCanvasSession, FlowLibraryModel, Rect, flow_ports,
     node_state_label, node_state_tone, step_cards,
@@ -93,8 +92,5 @@ pub fn flow_designer(
         LayerFocus { fit_width: false, reset_zoom: false, lanes: false, light: CanvasLight::Even },
     )
     .children(props.session.wire_preview().map(wire_layer));
-    framed_canvas(props.focus, props.bounds, body, props.on_canvas)
-        .debug_selector(|| FLOW_DESIGNER_SELECTOR.to_owned())
-        .flex_1()
-        .min_h_0()
+    framed_canvas(props.focus, props.bounds, body, props.on_canvas).flex_1().min_h_0()
 }

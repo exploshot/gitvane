@@ -13,8 +13,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    STACK_TABLE_SELECTOR, STACK_TRUNK_ROW_SELECTOR, TITLE_ISSUES_ID, stack_lane_toggle_id,
-    stack_open_pr_id, stack_table_cell_id, stack_table_row_id,
+    TITLE_ISSUES_ID, stack_lane_toggle_id, stack_open_pr_id, stack_table_cell_id,
+    stack_table_row_id,
 };
 use crate::model::{
     DisplayRail, StackFold, StackRowChange, StackRowPreview, StackTableRow, StackTrunkRow,
@@ -237,7 +237,6 @@ fn table_row(
 
 fn trunk_row(trunk: &StackTrunkRow, index: usize, lane_px: f32) -> Div {
     row_frame()
-        .debug_selector(|| STACK_TRUNK_ROW_SELECTOR.to_owned())
         .child(cell(theme::STACK_NUMBER_COLUMN_PX))
         .child(lane_cell(lane_px, trunk.rail.clone(), index))
         .child(grow_cell().child(meta_text(trunk.branch.clone())))
@@ -258,7 +257,6 @@ pub fn branch_table(
     let lane_px = lane_width_px(rows);
     Some(
         div()
-            .debug_selector(|| STACK_TABLE_SELECTOR.to_owned())
             .track_focus(&tree.handle)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&focus, cx))
             .on_key_down(move |event, _, cx| on_key(event, cx))

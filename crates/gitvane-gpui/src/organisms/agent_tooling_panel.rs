@@ -16,10 +16,9 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     AGENT_TOOLING_APPROVE_ID, AGENT_TOOLING_CALL_PREFIX, AGENT_TOOLING_CONFIRMATION,
-    AGENT_TOOLING_PANEL_SELECTOR, AGENT_TOOLING_PREVIEW_ID, AGENT_TOOLING_REFRESH_ID,
-    AGENT_TOOLING_SAVED_LIST_ID, AGENT_TOOLING_TAKE_BACK_ALL_ID,
-    AGENT_TOOLING_TAKE_BACK_REPOSITORY_ID, agent_tooling_scope_id, agent_tooling_server_id,
-    agent_tooling_take_back_id, agent_tooling_tool_id, info_hint_id,
+    AGENT_TOOLING_PREVIEW_ID, AGENT_TOOLING_REFRESH_ID, AGENT_TOOLING_SAVED_LIST_ID,
+    AGENT_TOOLING_TAKE_BACK_ALL_ID, AGENT_TOOLING_TAKE_BACK_REPOSITORY_ID, agent_tooling_scope_id,
+    agent_tooling_server_id, agent_tooling_take_back_id, agent_tooling_tool_id, info_hint_id,
 };
 use crate::messages::escape_control;
 use crate::model::{APPROVAL_SCOPES, AgentChannelsModel, ChannelAction};
@@ -281,7 +280,7 @@ fn grant_section(model: &AgentChannelsModel, on_action: &Handler) -> Div {
 }
 
 pub fn agent_tooling_panel(model: &AgentChannelsModel, on_action: &Handler) -> AnyElement {
-    let panel = v_flex().debug_selector(|| AGENT_TOOLING_PANEL_SELECTOR.to_owned()).gap_3();
+    let panel = v_flex().gap_3();
     let tooling = model.tooling.ready();
     if tooling.is_none() && !model.tooling.failed() {
         return panel.child(skeleton_block(&theme::PR_SKELETON_ROW_WIDTHS)).into_any_element();

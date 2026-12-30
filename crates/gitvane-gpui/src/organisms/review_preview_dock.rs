@@ -13,10 +13,10 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    REVIEW_PREVIEW_BACK_ID, REVIEW_PREVIEW_DETAILS_ID, REVIEW_PREVIEW_DOCK_SELECTOR,
-    REVIEW_PREVIEW_FILE_NEXT_ID, REVIEW_PREVIEW_FILE_PREVIOUS_ID, REVIEW_PREVIEW_FORWARD_ID,
-    REVIEW_PREVIEW_LOGS_ID, REVIEW_PREVIEW_PAGE_SELECTOR, REVIEW_PREVIEW_RELOAD_ID,
-    REVIEW_PREVIEW_ROUTE_PREFIX, REVIEW_PREVIEW_SIDE_PREFIX, REVIEW_PREVIEW_VIEWPORT_PREFIX,
+    REVIEW_PREVIEW_BACK_ID, REVIEW_PREVIEW_DETAILS_ID, REVIEW_PREVIEW_FILE_NEXT_ID,
+    REVIEW_PREVIEW_FILE_PREVIOUS_ID, REVIEW_PREVIEW_FORWARD_ID, REVIEW_PREVIEW_LOGS_ID,
+    REVIEW_PREVIEW_RELOAD_ID, REVIEW_PREVIEW_ROUTE_PREFIX, REVIEW_PREVIEW_SIDE_PREFIX,
+    REVIEW_PREVIEW_VIEWPORT_PREFIX,
 };
 use crate::model::{
     ComparisonView, PreviewAction, PreviewFileView, PreviewPanelView, PreviewSide, PreviewStep,
@@ -176,7 +176,7 @@ pub fn review_preview_dock(
     width: f32,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
-    let frame = pane(width).debug_selector(|| REVIEW_PREVIEW_DOCK_SELECTOR.to_owned());
+    let frame = pane(width);
     let frame = if dock.compared || dock.page.is_some() {
         frame.child(toolbar(dock, on_action))
     } else {
@@ -191,18 +191,12 @@ pub fn review_preview_dock(
                 .children(dock.file.as_ref().map(|file| file_places(file, dock.side, on_action)))
                 .children(dock.file.as_ref().map(|_| route_row(&dock.routes, dock.side, on_action)))
                 .child(viewports(dock.viewport, on_action))
-                .child(
-                    div()
-                        .debug_selector(|| REVIEW_PREVIEW_PAGE_SELECTOR.to_owned())
-                        .flex()
-                        .justify_center()
-                        .flex_1()
-                        .min_h_0()
-                        .child(match dock.viewport.width() {
-                            Some(width) => web_view(page).h_full().w(px(width)).max_w_full(),
-                            None => web_view(page).size_full(),
-                        }),
-                ),
+                .child(div().flex().justify_center().flex_1().min_h_0().child(
+                    match dock.viewport.width() {
+                        Some(width) => web_view(page).h_full().w(px(width)).max_w_full(),
+                        None => web_view(page).size_full(),
+                    },
+                )),
         ),
         None => frame.child(
             body.child(pr_preview_panel(&dock.panel, dock.side, on_action))

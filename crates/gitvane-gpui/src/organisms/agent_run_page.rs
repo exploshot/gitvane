@@ -16,9 +16,9 @@ use crate::copy;
 use crate::element_ids::{
     AGENT_PAGE_DETAILS_ID, AGENT_PAGE_FACTS_ID, AGENT_PAGE_LOG_ID, AGENT_PAGE_MESSAGES_ID,
     AGENT_PAGE_REASON_LOG_ID, AGENT_PAGE_REFUSED_ID, AGENT_RUN_CHANGE_AGENT_ACCESS_ID,
-    AGENT_RUN_CONFIRMATION, AGENT_RUN_INSPECTOR_ID, AGENT_RUN_INSPECTOR_SELECTOR,
-    AGENT_RUN_MISSING_SELECTOR, AGENT_RUNS_EMPTY_SELECTOR, agent_run_answer_id,
-    agent_run_toolbar_id, agent_tool_call_allow_id, agent_tool_call_deny_id,
+    AGENT_RUN_CONFIRMATION, AGENT_RUN_INSPECTOR_ID, AGENT_RUN_MISSING_SELECTOR,
+    AGENT_RUNS_EMPTY_SELECTOR, agent_run_answer_id, agent_run_toolbar_id, agent_tool_call_allow_id,
+    agent_tool_call_deny_id,
 };
 use crate::messages::escape_control;
 use crate::model::times::MILLIS_PER_SECOND;
@@ -367,11 +367,7 @@ fn facts(model: &AgentRunsModel, now_seconds: i64) -> Div {
 }
 
 pub fn agent_run_page(page: RunPage, on_action: &Handler) -> Div {
-    let pane = surface(SurfaceVariant::Island)
-        .debug_selector(|| AGENT_RUN_INSPECTOR_SELECTOR.to_owned())
-        .flex_1()
-        .min_w_0()
-        .h_full();
+    let pane = surface(SurfaceVariant::Island).flex_1().min_w_0().h_full();
     let model = page.model;
     let Some(run) = model.selected_run() else {
         return pane.child(idle_state(model).flex_1());

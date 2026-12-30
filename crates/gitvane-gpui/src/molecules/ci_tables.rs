@@ -4,7 +4,6 @@ use gpui::{Div, SharedString, div, px, relative, rgb};
 
 use crate::atoms::{caps_title, meta_text, mono_text, muted_text, status_dot};
 use crate::copy;
-use crate::element_ids::{CI_CHECK_SELECTOR, CI_SLOW_SELECTOR};
 use crate::model::{CiCard, CiCheckRow, CiRunPoint, CiSlowRow};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
@@ -38,7 +37,6 @@ fn check_row(row: &CiCheckRow, run_limit: usize) -> Div {
             .children(row.runs.iter().skip(row.runs.len().saturating_sub(run_limit)).map(run_row))
     };
     v_flex()
-        .debug_selector(|| CI_CHECK_SELECTOR.to_owned())
         .gap_1()
         .pb_2()
         .child(name_cell(row.name.clone()))
@@ -69,7 +67,6 @@ fn slow_row(row: &CiSlowRow) -> Div {
         .children(row.previous.map(|previous| bar(previous, palette.control_border)))
         .children(row.current.map(|current| bar(current, palette.accent)));
     layout::inline(layout::NORMAL)
-        .debug_selector(|| CI_SLOW_SELECTOR.to_owned())
         .child(
             layout::inline(layout::COMPACT)
                 .w(px(theme::CI_NAME_WIDTH_PX))

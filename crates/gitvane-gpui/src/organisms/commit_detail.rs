@@ -15,11 +15,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    DETAIL_EMPTY_SELECTOR, DETAIL_FILES_EYEBROW_SELECTOR, DETAIL_LIST_ID, DETAIL_LIST_SELECTOR,
-    DETAIL_MISSING_SHA_SELECTOR, DETAIL_SCROLL_ID, DETAIL_SUMMARY_SELECTOR,
-    DETAIL_TOOLBAR_SELECTOR, DETAIL_VIEW_TOGGLE_ID, INSPECTOR_SELECTOR, INSPECTOR_TOGGLE_ID,
-    SCROLL_FRAME_SUFFIX, detail_directory_id, detail_directory_selector, detail_file_id,
-    detail_file_selector,
+    DETAIL_EMPTY_SELECTOR, DETAIL_LIST_ID, DETAIL_SCROLL_ID, DETAIL_VIEW_TOGGLE_ID,
+    INSPECTOR_TOGGLE_ID, SCROLL_FRAME_SUFFIX, detail_directory_id, detail_directory_selector,
+    detail_file_id, detail_file_selector,
 };
 use crate::model::{
     AgentMarkView, DetailModel, DetailRow, DetailStatus, RowHeights, SplitLayout, Unavailable,
@@ -91,7 +89,6 @@ fn clock_notice(line: &'static str, detail: Option<&'static str>, sha: Option<&s
         )
         .children(sha.map(|sha| {
             div()
-                .debug_selector(|| DETAIL_MISSING_SHA_SELECTOR.to_owned())
                 .px(px(theme::SPACE_16_PX))
                 .pb(px(theme::SPACE_12_PX))
                 .font_family(theme::MONO_FONT_FAMILY)
@@ -170,20 +167,15 @@ fn file_list(props: &CommitDetail, actions: &DetailActions) -> AnyElement {
         .enumerate()
         .map(|(offset, row)| detail_row(model, window.start + offset, row, actions))
         .collect();
-    flow_rows(&heights, window, rows)
-        .id(DETAIL_LIST_ID)
-        .debug_selector(|| DETAIL_LIST_SELECTOR.to_owned())
-        .into_any_element()
+    flow_rows(&heights, window, rows).id(DETAIL_LIST_ID).into_any_element()
 }
 
 fn files_header(props: &CommitDetail, on_intent: &IntentAction) -> Div {
     let model = props.model;
     let eyebrow = caps_title(copy::DETAIL_FILES_EYEBROW)
-        .debug_selector(|| DETAIL_FILES_EYEBROW_SELECTOR.to_owned())
         .px(px(theme::SPACE_16_PX))
         .pt(px(theme::SPACE_12_PX));
     let toolbar = layout::inline(px(theme::SPACE_8_PX))
-        .debug_selector(|| DETAIL_TOOLBAR_SELECTOR.to_owned())
         .px(px(theme::SPACE_16_PX))
         .py(px(theme::SPACE_4_PX))
         .child(text_action(
@@ -199,10 +191,7 @@ fn files_header(props: &CommitDetail, on_intent: &IntentAction) -> Div {
         }));
     v_flex()
         .child(eyebrow)
-        .children((!model.is_empty()).then(|| {
-            stat_summary(model.len(), model.totals())
-                .debug_selector(|| DETAIL_SUMMARY_SELECTOR.to_owned())
-        }))
+        .children((!model.is_empty()).then(|| stat_summary(model.len(), model.totals())))
         .child(toolbar)
 }
 
@@ -256,7 +245,7 @@ pub fn inspector_panel(
         if layout.is_collapsed() { copy::INSPECTOR_EXPAND } else { copy::INSPECTOR_COLLAPSE },
         press(intent_handler(on_intent, DetailIntent::ToggleInspector)),
     );
-    side_panel(layout, title, toggle, body).debug_selector(|| INSPECTOR_SELECTOR.to_owned())
+    side_panel(layout, title, toggle, body)
 }
 
 pub fn side_panel(

@@ -11,9 +11,9 @@ use super::issue_text::{IssueHover, IssueOpen, issue_links};
 use crate::atoms::{RunOpen, agent_mark, markdown_text, text_action};
 use crate::copy;
 use crate::element_ids::{
-    DETAIL_AGENT_MARK_ID, DETAIL_BODY_ID, DETAIL_BODY_SELECTOR, DETAIL_COMMIT_ROW_SELECTOR,
-    DETAIL_EXPLAIN_ID, DETAIL_HEADER_SELECTOR, DETAIL_ISSUE_TEXT_ID, DETAIL_MERGE_NOTE_SELECTOR,
-    DETAIL_PARENT_ROW_SELECTOR, DETAIL_ROOT_NOTE_SELECTOR,
+    DETAIL_AGENT_MARK_ID, DETAIL_BODY_ID, DETAIL_COMMIT_ROW_SELECTOR, DETAIL_EXPLAIN_ID,
+    DETAIL_ISSUE_TEXT_ID, DETAIL_MERGE_NOTE_SELECTOR, DETAIL_PARENT_ROW_SELECTOR,
+    DETAIL_ROOT_NOTE_SELECTOR,
 };
 use crate::model::times::relative_long;
 use crate::model::{AgentMarkView, CommitHeader};
@@ -82,7 +82,6 @@ pub fn commit_header(props: &CommitHeaderProps) -> Div {
     let committed =
         SharedString::from(copy::detail_committed(&relative_long(props.now, header.committed_at)));
     gpui_base::v_flex()
-        .debug_selector(|| DETAIL_HEADER_SELECTOR.to_owned())
         .flex_none()
         .px(px(theme::SPACE_16_PX))
         .pt(px(theme::SPACE_16_PX))
@@ -151,7 +150,6 @@ pub fn commit_header(props: &CommitHeaderProps) -> Div {
         )
         .children(header.body.clone().map(|body| {
             div()
-                .debug_selector(|| DETAIL_BODY_SELECTOR.to_owned())
                 .my(px(theme::SPACE_12_PX))
                 .type_primary()
                 .child(markdown_text(DETAIL_BODY_ID, body))

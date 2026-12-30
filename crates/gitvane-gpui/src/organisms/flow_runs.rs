@@ -10,10 +10,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    FLOW_ALL_RUNS_ID, FLOW_DETAILS_ID, FLOW_RUNS_DETAILS_SELECTOR, FLOW_RUNS_EMPTY_SELECTOR,
-    FLOW_RUNS_LIST_ID, FLOW_RUNS_REFRESH_ID, FLOW_RUNS_RUN_ID, FLOW_RUNS_SELECTOR,
-    RELEASE_CONTINUE_ID, RELEASE_PULL_REQUEST_ID, RELEASE_RESOLVE_ID, flow_action_id,
-    flow_decision_id, flow_run_filter_id,
+    FLOW_ALL_RUNS_ID, FLOW_DETAILS_ID, FLOW_RUNS_EMPTY_SELECTOR, FLOW_RUNS_LIST_ID,
+    FLOW_RUNS_REFRESH_ID, FLOW_RUNS_RUN_ID, RELEASE_CONTINUE_ID, RELEASE_PULL_REQUEST_ID,
+    RELEASE_RESOLVE_ID, flow_action_id, flow_decision_id, flow_run_filter_id,
 };
 use crate::messages::escape_control;
 use crate::model::{
@@ -99,12 +98,7 @@ fn table(
             shown,
         ))
     };
-    layout::column(layout::NORMAL)
-        .debug_selector(|| FLOW_RUNS_SELECTOR.to_owned())
-        .flex_1()
-        .min_h_0()
-        .child(toolbar(model, on_action))
-        .child(body)
+    layout::column(layout::NORMAL).flex_1().min_h_0().child(toolbar(model, on_action)).child(body)
 }
 
 fn decision_button(
@@ -264,7 +258,6 @@ fn run_view(
     let done = release_done_lines(execution);
     let side =
         layout::column(layout::LOOSE)
-            .debug_selector(|| FLOW_RUNS_DETAILS_SELECTOR.to_owned())
             .children(decision_card(execution, on_action))
             .children((!done.is_empty()).then(|| {
                 section(copy::RELEASE_STOP_DONE).children(done.into_iter().map(muted_text))

@@ -5,7 +5,7 @@ use gpui::{App, Axis, Div, FontWeight, MouseDownEvent, SharedString, div, px, rg
 
 use crate::atoms::{IconButtonKind, IconName, icon_button, press, split_pane_handle};
 use crate::copy;
-use crate::element_ids::{GRAPH_HEADER_SELECTOR, GRAPH_INSIGHTS_TOGGLE_ID, graph_column_handle_id};
+use crate::element_ids::{GRAPH_INSIGHTS_TOGGLE_ID, graph_column_handle_id};
 use crate::model::{GraphColumn, GraphColumns};
 use crate::molecules::graph_cell;
 use crate::theme;
@@ -77,7 +77,6 @@ pub fn graph_column_header(
 ) -> Div {
     let palette = theme::palette();
     div()
-        .debug_selector(|| GRAPH_HEADER_SELECTOR.to_owned())
         .relative()
         .flex()
         .flex_none()

@@ -18,11 +18,10 @@ use crate::copy;
 use crate::element_ids::{
     ISSUE_COMMENT_POST_ID, ISSUE_DETAIL_BACK_ID, ISSUE_DETAIL_BROWSER_ID, ISSUE_DETAIL_CLOSE_ID,
     ISSUE_DETAIL_MORE_ID, ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_PARENT_ID, ISSUE_DETAIL_SCROLL_ID,
-    ISSUE_DETAIL_SELECTOR, ISSUE_DETAIL_START_ID, ISSUES_CONNECT_ID, ISSUES_HINT_SELECTOR,
-    ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR, ISSUES_REFRESH_ID, ISSUES_ROWS_ID,
-    JIRA_APPLY_TRANSITION_ID, JIRA_LINK_PR_ID, JIRA_PREPARE_FLOW_ID, JIRA_TRANSITIONS_ID,
-    SCROLL_FRAME_SUFFIX, issue_action_id, issue_row_id, issues_scope_id, issues_sort_id,
-    issues_source_id, issues_state_id, jira_transition_id,
+    ISSUE_DETAIL_START_ID, ISSUES_CONNECT_ID, ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR,
+    ISSUES_REFRESH_ID, ISSUES_ROWS_ID, JIRA_APPLY_TRANSITION_ID, JIRA_LINK_PR_ID,
+    JIRA_PREPARE_FLOW_ID, JIRA_TRANSITIONS_ID, SCROLL_FRAME_SUFFIX, issue_action_id, issue_row_id,
+    issues_scope_id, issues_sort_id, issues_source_id, issues_state_id, jira_transition_id,
 };
 use crate::model::{
     CardView, IssueEntry, IssueFilter, IssueOrigin, IssueRow, IssueSort, IssueStateFilter,
@@ -351,7 +350,6 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler, on_context: &Iss
         ),
     );
     v_flex()
-        .debug_selector(|| ISSUE_DETAIL_SELECTOR.to_owned())
         .when(expanded, |pane| pane.flex_1().min_w_0())
         .when(!expanded, |pane| pane.flex_none().min_h_0().w(px(theme::PANE_ASIDE_DEFAULT_PX)))
         .min_h_0()
@@ -530,9 +528,5 @@ pub fn issues_panel(
                 )
                 .children(detail.map(|detail| issue_detail(detail, on_action, on_context))),
         )
-        .children(rows_shown.then(|| {
-            div()
-                .debug_selector(|| ISSUES_HINT_SELECTOR.to_owned())
-                .child(muted_text(copy::ISSUES_SHORTCUT_HINT))
-        }))
+        .children(rows_shown.then(|| div().child(muted_text(copy::ISSUES_SHORTCUT_HINT))))
 }

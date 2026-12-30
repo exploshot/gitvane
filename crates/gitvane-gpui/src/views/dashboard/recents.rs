@@ -10,9 +10,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    DASHBOARD_RECENTS_SCROLL_ID, DASHBOARD_ROWS_SELECTOR, RECENTS_CLONE_ID, RECENTS_EMPTY_SELECTOR,
-    RECENTS_OPEN_ID, REPOSITORIES_PANEL_SELECTOR, SHOW_ALL_ACTION_ID, SORT_ACTIVITY_ID,
-    SORT_NAME_ID,
+    DASHBOARD_RECENTS_SCROLL_ID, RECENTS_CLONE_ID, RECENTS_EMPTY_SELECTOR, RECENTS_OPEN_ID,
+    SHOW_ALL_ACTION_ID, SORT_ACTIVITY_ID, SORT_NAME_ID,
 };
 use crate::model::RowView;
 use crate::molecules::{empty_state, panel_header};
@@ -127,7 +126,6 @@ impl DashboardView {
             padded(div()).child(empty_state(line, detail, RECENTS_EMPTY_SELECTOR)).children(starts)
         });
         surface(SurfaceVariant::Standard)
-            .debug_selector(|| REPOSITORIES_PANEL_SELECTOR.to_owned())
             .flex_1()
             .flex_grow(theme::DASHBOARD_RECENTS_GROW)
             .min_h_0()
@@ -138,13 +136,8 @@ impl DashboardView {
             )
             .children(empty)
             .child(
-                scroll_column(DASHBOARD_RECENTS_SCROLL_ID).child(
-                    div()
-                        .debug_selector(|| DASHBOARD_ROWS_SELECTOR.to_owned())
-                        .flex()
-                        .flex_col()
-                        .children(rows),
-                ),
+                scroll_column(DASHBOARD_RECENTS_SCROLL_ID)
+                    .child(div().flex().flex_col().children(rows)),
             )
     }
 }

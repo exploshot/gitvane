@@ -49,10 +49,9 @@ impl Render for AppShell {
                     TabBody::Repository { content: TabContent::Open(view), .. } => {
                         cached_while_terminal_open(view, self.terminal_panel_open())
                     }
-                    TabBody::Repository { content: TabContent::Restoring, .. } => div()
-                        .size_full()
-                        .debug_selector(|| TAB_RESTORING_BODY_ID.to_owned())
-                        .into_any_element(),
+                    TabBody::Repository { content: TabContent::Restoring, .. } => {
+                        div().size_full().into_any_element()
+                    }
                     TabBody::Repository { path, content } => {
                         self.recovery_body(&open.label, path, content, cx)
                     }
@@ -477,14 +476,7 @@ impl Render for AppShell {
                         &on_page,
                         &on_chrome,
                     ))
-                    .child(
-                        div()
-                            .debug_selector(|| SHELL_STAGE_SELECTOR.to_owned())
-                            .flex_1()
-                            .min_w_0()
-                            .p(px(theme::ISLAND_GAP_PX))
-                            .child(content),
-                    ),
+                    .child(div().flex_1().min_w_0().p(px(theme::ISLAND_GAP_PX)).child(content)),
             )
             .children(self.terminal_panel(window, cx))
             .child(

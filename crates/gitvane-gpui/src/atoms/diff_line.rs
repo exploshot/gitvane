@@ -10,7 +10,7 @@ use shared_types::DiffLineOrigin;
 
 use crate::atoms::{press, pressable, wrapped_styled};
 use crate::copy;
-use crate::element_ids::{DIFF_GUTTER_SELECTOR, DIFF_MARKER_SELECTOR, DIFF_TOKEN_TEXT_ID};
+use crate::element_ids::DIFF_TOKEN_TEXT_ID;
 use crate::model::{
     Emphasis, LineAnchor, LineToken, RangeGesture, TokenPointer, WrappedText, text_runs,
 };
@@ -163,7 +163,6 @@ pub fn gutter_background(origin: Option<DiffLineOrigin>) -> u32 {
 
 fn gutter(number: Option<u32>, origin: Option<DiffLineOrigin>, wrapped: bool) -> Div {
     div()
-        .debug_selector(|| DIFF_GUTTER_SELECTOR.to_owned())
         .h_full()
         .when(wrapped, Styled::items_start)
         .when(!wrapped, Styled::items_center)
@@ -329,7 +328,6 @@ pub fn decorated_diff_line(
         )
         .child(
             div()
-                .debug_selector(|| DIFF_MARKER_SELECTOR.to_owned())
                 .w(px(theme::DIFF_MARKER_WIDTH_PX))
                 .flex_none()
                 .flex()

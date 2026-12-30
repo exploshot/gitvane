@@ -12,12 +12,11 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    PR_ACTION_CONFIRMATION, REPO_PR_ASIDE_SELECTOR, REPO_PR_COMMENT_CANCEL_ID,
-    REPO_PR_COMMENT_INPUT_ID, REPO_PR_COMMENT_POST_ID, REPO_PR_DESCRIPTION_ID,
-    REPO_PR_DETAIL_EMPTY_SELECTOR, REPO_PR_DETAIL_ID, REPO_PR_DETAIL_SCROLL_ID, REPO_PR_ISSUES_ID,
-    REPO_PR_LABEL_INPUT_ID, REPO_PR_LABEL_REMOVE_PREFIX, REPO_PR_REVIEWER_INPUT_ID,
-    REPO_PR_REVIEWER_REMOVE_PREFIX, REPO_PR_REVIEWER_SUGGESTIONS_ID, TITLE_ISSUES_ID,
-    repo_pr_reviewer_suggestion_id, verdict_id,
+    PR_ACTION_CONFIRMATION, REPO_PR_COMMENT_CANCEL_ID, REPO_PR_COMMENT_INPUT_ID,
+    REPO_PR_COMMENT_POST_ID, REPO_PR_DESCRIPTION_ID, REPO_PR_DETAIL_EMPTY_SELECTOR,
+    REPO_PR_DETAIL_ID, REPO_PR_DETAIL_SCROLL_ID, REPO_PR_ISSUES_ID, REPO_PR_LABEL_INPUT_ID,
+    REPO_PR_LABEL_REMOVE_PREFIX, REPO_PR_REVIEWER_INPUT_ID, REPO_PR_REVIEWER_REMOVE_PREFIX,
+    REPO_PR_REVIEWER_SUGGESTIONS_ID, TITLE_ISSUES_ID, repo_pr_reviewer_suggestion_id, verdict_id,
 };
 use crate::model::{
     CiInsightsBody, ComparisonView, ConversationComment, LabelView, ManagementConfirmation,
@@ -594,6 +593,5 @@ pub fn pull_request_detail_pane(width_px: f32, body: AnyElement) -> Div {
         .flex_none()
         .h_full()
         .w(px(width_px))
-        .debug_selector(|| REPO_PR_ASIDE_SELECTOR.to_owned())
         .child(v_flex().flex_1().min_h_0().child(body))
 }

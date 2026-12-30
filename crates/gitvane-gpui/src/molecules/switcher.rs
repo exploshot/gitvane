@@ -10,7 +10,7 @@ use crate::atoms::{
     control_chrome, count_badge, focus_ring, icon_sized, muted_text, named, pressable,
     section_title, toolbar_tab,
 };
-use crate::element_ids::{SWITCHER_EMPTY_SELECTOR, SWITCHER_ROWS_ID, SWITCHER_TITLE_SELECTOR};
+use crate::element_ids::SWITCHER_ROWS_ID;
 use crate::molecules::{DropdownAlign, dropdown_host, menu_list, muted_row, tab_track};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
@@ -204,12 +204,7 @@ pub fn choice_row(choice: SwitcherChoice) -> AnyElement {
 pub fn switcher_panel(panel: SwitcherPanel) -> AnyElement {
     let SwitcherPanel { title, search, rows, highlighted, empty, footer } = panel;
     let body = if rows.is_empty() {
-        vec![
-            div()
-                .debug_selector(|| SWITCHER_EMPTY_SELECTOR.to_owned())
-                .child(muted_row(empty).px_3().py_1())
-                .into_any_element(),
-        ]
+        vec![div().child(muted_row(empty).px_3().py_1()).into_any_element()]
     } else {
         rows
     };
@@ -217,7 +212,6 @@ pub fn switcher_panel(panel: SwitcherPanel) -> AnyElement {
         .p(px(theme::MENU_PADDING_PX))
         .children(title.map(|title| {
             div()
-                .debug_selector(|| SWITCHER_TITLE_SELECTOR.to_owned())
                 .px_3()
                 .py_1()
                 .border_b_1()

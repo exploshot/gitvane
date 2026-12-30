@@ -12,7 +12,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     ISSUE_ASSIGNEE_SLUG, ISSUE_MENU_SLUG, ISSUE_STATUS_MENU_ID, ISSUE_STATUS_OPTION_ID,
-    ISSUE_STATUS_SLUG, ISSUE_UPDATED_SLUG, ISSUES_HEADINGS_SELECTOR, issue_action_id, issue_row_id,
+    ISSUE_STATUS_SLUG, ISSUE_UPDATED_SLUG, issue_action_id, issue_row_id,
 };
 use crate::model::times::{absolute_label, relative_short};
 use crate::model::triage::{field, story_points};
@@ -52,7 +52,6 @@ fn leading_columns() -> Div {
 
 pub fn issue_headings(show_source: bool) -> Div {
     columns()
-        .debug_selector(|| ISSUES_HEADINGS_SELECTOR.to_owned())
         .type_secondary()
         .text_color(rgb(theme::palette().text_muted))
         .child(

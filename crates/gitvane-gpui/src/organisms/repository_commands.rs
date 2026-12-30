@@ -15,9 +15,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    COMMAND_CANCEL_ID, COMMAND_CANCEL_PULL_ID, COMMAND_NO_VERIFY_ID, COMMAND_PANEL_SELECTOR,
-    COMMAND_POLICY_ID, COMMAND_PRUNE_ID, COMMAND_PUSH_NEW_ID, COMMAND_PUSH_UPSTREAM_ID,
-    COMMAND_REMOTE_ID, COMMAND_RETRY_ID, COMMAND_SUBMIT_ID, COMMAND_TAGS_ID, REMOTE_HOST_SELECTOR,
+    COMMAND_CANCEL_ID, COMMAND_CANCEL_PULL_ID, COMMAND_NO_VERIFY_ID, COMMAND_POLICY_ID,
+    COMMAND_PRUNE_ID, COMMAND_PUSH_NEW_ID, COMMAND_PUSH_UPSTREAM_ID, COMMAND_REMOTE_ID,
+    COMMAND_RETRY_ID, COMMAND_SUBMIT_ID, COMMAND_TAGS_ID, REMOTE_HOST_SELECTOR,
     TOOLBAR_COMPACT_COMMANDS_ID, command_choice_id, command_options_id, command_run_id,
     toolbar_action_id, toolbar_menu_item_id,
 };
@@ -368,7 +368,6 @@ fn command_panel(
     };
     let submit_remote = (kind == CommandKind::Push).then_some(chosen).flatten();
     layout::column(px(theme::SPACE_12_PX))
-        .debug_selector(|| COMMAND_PANEL_SELECTOR.to_owned())
         .px(px(theme::SPACE_16_PX))
         .py(px(theme::SPACE_12_PX))
         .child(

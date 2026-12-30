@@ -15,8 +15,8 @@ use crate::element_ids::{
     ACCOUNT_CONNECT_SELECTOR, ACCOUNT_CONNECT_TRACKER_ID, ACCOUNT_DEPLOYMENT_ID, ACCOUNT_KIND_ID,
     ACCOUNT_OPEN_ID, ACCOUNT_OWN_SERVER_ID, ACCOUNT_PAGE_CONTENT_ID, ACCOUNT_PAGE_ID,
     ACCOUNT_REMOVE_REMAINING_ID, ACCOUNT_SCOPE_ID, ACCOUNT_SIGN_IN_CANCEL_ID,
-    ACCOUNT_SIGN_IN_CODE_SELECTOR, ACCOUNT_SIGN_IN_COPY_ID, ACCOUNT_SIGN_IN_NOTE_SELECTOR,
-    ACCOUNT_SIGN_IN_OPEN_ID, ACCOUNT_SIGN_IN_SELECTOR, ACCOUNT_SUBMIT_ID, ACCOUNT_TOKEN_KIND_ID,
+    ACCOUNT_SIGN_IN_CODE_SELECTOR, ACCOUNT_SIGN_IN_COPY_ID, ACCOUNT_SIGN_IN_OPEN_ID,
+    ACCOUNT_SIGN_IN_SELECTOR, ACCOUNT_SUBMIT_ID, ACCOUNT_TOKEN_KIND_ID,
     ACCOUNT_TRACKERS_EMPTY_SELECTOR, account_field_id, account_tab_id,
 };
 use crate::model::{
@@ -156,18 +156,14 @@ fn sign_in_panel(
         copy: action_press_if(status.user_code.is_some(), on_action, AccountAction::CopyCode),
         cancel: action_press(on_action, AccountAction::CancelSignIn),
     };
-    panel
-        .children(sign_in_line(status.state).map(|line| {
-            div()
-                .debug_selector(|| ACCOUNT_SIGN_IN_NOTE_SELECTOR.to_owned())
-                .child(muted_text(line))
-        }))
-        .child(device_code_panel(
+    panel.children(sign_in_line(status.state).map(|line| div().child(muted_text(line)))).child(
+        device_code_panel(
             &SIGN_IN_CODE_IDS,
             status.user_code.as_deref(),
             status.expires_in_seconds,
             actions,
-        ))
+        ),
+    )
 }
 
 fn connection_form(

@@ -59,13 +59,13 @@ use crate::element_ids::{
     HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID, HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID,
     INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP,
     PANEL_MODAL_SCROLL_ID, PANEL_MODAL_SELECTOR, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
-    REPO_PR_SEARCH_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
-    REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID,
-    REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
-    REPOSITORY_VIEW_SELECTOR, REVISION_BROWSER_MENU_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
-    SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_DISCARDS_OPEN_ID, WORKING_FILTER_ID,
-    WORKING_PANEL_SELECTOR, compare_file_id, hunk_clear_id, hunk_discard_id, hunk_stage_id,
-    hunk_unstage_id, is_destructive_dialog_cancel_key, view_menu_item_id,
+    REPO_PR_SEARCH_ID, REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID,
+    REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID,
+    REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REVISION_BROWSER_MENU_ID,
+    SPLIT_HANDLE_ID, STACK_TOGGLE_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID,
+    WORKING_DISCARDS_OPEN_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id,
+    hunk_clear_id, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
+    is_destructive_dialog_cancel_key, view_menu_item_id,
 };
 use crate::instrumentation::{
     REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
@@ -1995,9 +1995,7 @@ enum DiffDock {
 
 impl RepositoryView {
     fn workbench(&self, bar: Div, body: Div, dock: DiffDock, cx: &mut Context<Self>) -> Div {
-        let column = surface(SurfaceVariant::Island)
-            .debug_selector(|| REPOSITORY_CENTRE_SELECTOR.to_owned())
-            .flex_1();
+        let column = surface(SurfaceVariant::Island).flex_1();
         match dock {
             DiffDock::Focused => column.child(
                 self.history_scopes

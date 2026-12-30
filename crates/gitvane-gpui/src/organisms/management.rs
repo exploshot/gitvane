@@ -17,13 +17,12 @@ use crate::copy;
 use crate::element_ids::{
     DISCARD_CONFIRMATION, ISSUE_BRANCH_CONFIRMATION, ISSUE_BRANCH_CURRENT_ID, KEY_DOWN, KEY_UP,
     MANAGEMENT_CANCEL_ID, MANAGEMENT_CLOSE_ID, MANAGEMENT_DIALOG_SELECTOR,
-    MANAGEMENT_HEALTH_BASE_ID, MANAGEMENT_HEALTH_HEADER_SELECTOR, MANAGEMENT_OPTION_ID,
-    MANAGEMENT_PAGE_SCROLL_ID, MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_REFRESH_ID,
-    MANAGEMENT_REMOTE_ADD_ID, MANAGEMENT_SECONDARY_ID, MANAGEMENT_SUBMIT_ID,
-    MANAGEMENT_SUBMODULE_ADD_ID, MANAGEMENT_SUBTREE_FORM_ID, MANAGEMENT_SUBTREES_INCOMPLETE_ID,
-    SETTINGS_NAV_LIST_ID, management_action_id, management_field_id,
-    management_health_base_item_id, management_notice_selector, management_row_id,
-    management_tab_id,
+    MANAGEMENT_HEALTH_BASE_ID, MANAGEMENT_OPTION_ID, MANAGEMENT_PAGE_SCROLL_ID,
+    MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_REFRESH_ID, MANAGEMENT_REMOTE_ADD_ID,
+    MANAGEMENT_SECONDARY_ID, MANAGEMENT_SUBMIT_ID, MANAGEMENT_SUBMODULE_ADD_ID,
+    MANAGEMENT_SUBTREE_FORM_ID, MANAGEMENT_SUBTREES_INCOMPLETE_ID, SETTINGS_NAV_LIST_ID,
+    management_action_id, management_field_id, management_health_base_item_id,
+    management_notice_selector, management_row_id, management_tab_id,
 };
 use crate::model::{
     ConsequenceView, DraftEdit, HealthTableRow, ManagementAction, ManagementBody,
@@ -229,7 +228,6 @@ fn health_header() -> Div {
             copy::HEALTH_COLUMN_DEBT.into(),
         ],
     )
-    .debug_selector(|| MANAGEMENT_HEALTH_HEADER_SELECTOR.to_owned())
     .type_secondary()
     .text_color(rgb(theme::palette().text_muted))
 }

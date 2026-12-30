@@ -3,13 +3,11 @@ use gpui::{Div, FontWeight, div, px, rgb};
 
 use crate::atoms::{SurfaceVariant, surface};
 use crate::copy;
-use crate::element_ids::APPEARANCE_PREVIEW_SELECTOR;
 use crate::theme::{self, ThemeStyle};
 
 pub fn appearance_preview() -> Div {
     let palette = theme::palette();
     surface(SurfaceVariant::Standard)
-        .debug_selector(|| APPEARANCE_PREVIEW_SELECTOR.to_owned())
         .gap(px(theme::SPACE_8_PX))
         .p_4()
         .mt_3()

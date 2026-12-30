@@ -8,7 +8,7 @@ use crate::atoms::{
     SliderRange, meta_text, muted_text, skeleton_block, slider_state, slider_value, value_slider,
 };
 use crate::copy;
-use crate::element_ids::{IMAGE_SWIPE_SELECTOR, lfs_download_id};
+use crate::element_ids::lfs_download_id;
 use crate::model::{DiffLayout, ImageNotice, ImagePreview, ReadyImage, image_change_line};
 use crate::molecules::{LfsDownloadState, Picture, lfs_download_row};
 use crate::organisms::FullSizeView;
@@ -204,11 +204,7 @@ impl ImageCompare {
             .flex_1()
             .min_h_0()
             .child(clipped_box().child(picture(before)).children(reveal(after, percent)))
-            .child(div().debug_selector(|| IMAGE_SWIPE_SELECTOR.to_owned()).child(value_slider(
-                &state,
-                copy::IMAGE_SWIPE_LABEL,
-                cx,
-            )))
+            .child(div().child(value_slider(&state, copy::IMAGE_SWIPE_LABEL, cx)))
             .child(
                 layout::row(layout::LOOSE)
                     .children(info_line(self.before.as_ref()))

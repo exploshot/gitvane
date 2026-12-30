@@ -6,7 +6,7 @@ use crate::atoms::{ClickHandler, IconButtonKind, IconName, TooltipExt, icon_butt
 use crate::copy;
 use crate::element_ids::{
     SIDEBAR_HEADER_SELECTOR, SIDEBAR_MORE_ID, SIDEBAR_NAME_ID, SIDEBAR_NEW_BRANCH_ID,
-    SIDEBAR_RAIL_HEAD_ID, SIDEBAR_RAIL_SELECTOR, SIDEBAR_TOGGLE_ID,
+    SIDEBAR_RAIL_HEAD_ID, SIDEBAR_TOGGLE_ID,
 };
 use crate::theme;
 
@@ -81,7 +81,6 @@ fn header_button(
 
 pub fn sidebar_rail(reveal_head: Option<ClickHandler>) -> Div {
     layout::column(px(theme::SPACE_4_PX))
-        .debug_selector(|| SIDEBAR_RAIL_SELECTOR.to_owned())
         .flex_none()
         .items_center()
         .py(px(theme::CHIP_GAP_PX))

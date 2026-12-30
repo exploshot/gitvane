@@ -6,10 +6,7 @@ use crate::atoms::{
     ClickHandler, progress_bar_indeterminate, secondary_button, section_title, skeleton_line,
 };
 use crate::copy;
-use crate::element_ids::{
-    PR_LOADING_SELECTOR, PR_NO_ACCOUNT_SELECTOR, PR_OPEN_ACCOUNTS_ID,
-    REPO_PR_DETAIL_LOADING_SELECTOR, REPOSITORY_LOADING_SELECTOR,
-};
+use crate::element_ids::{PR_NO_ACCOUNT_SELECTOR, PR_OPEN_ACCOUNTS_ID};
 use crate::molecules::{empty_state, outlined_card};
 use crate::theme;
 use gpui_base::v_flex;
@@ -37,7 +34,6 @@ pub fn repository_loading_body(summary: Option<String>) -> Div {
         }
     };
     let panes = layout::row(px(theme::ISLAND_GAP_PX))
-        .debug_selector(|| REPOSITORY_LOADING_SELECTOR.to_owned())
         .flex_1()
         .min_h_0()
         .child(pane(Some(theme::PANE_NAV_DEFAULT_PX), theme::REPOSITORY_SKELETON_SIDEBAR_ROWS))
@@ -53,7 +49,6 @@ pub fn repository_loading_body(summary: Option<String>) -> Div {
 
 pub fn pull_request_loading_card() -> Div {
     outlined_card()
-        .debug_selector(|| PR_LOADING_SELECTOR.to_owned())
         .gap(layout::LOOSE)
         .flex_1()
         .min_h_0()
@@ -66,7 +61,6 @@ pub fn pull_request_loading_card() -> Div {
 
 pub fn pull_request_detail_loading() -> AnyElement {
     div()
-        .debug_selector(|| REPO_PR_DETAIL_LOADING_SELECTOR.to_owned())
         .p(px(theme::SPACE_16_PX))
         .child(skeleton_rows(theme::PR_DETAIL_SKELETON_LINES))
         .into_any_element()

@@ -10,9 +10,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    FEEDBACK_ANONYMOUS_ID, FEEDBACK_CLOSE_ID, FEEDBACK_DESCRIPTION_ID, FEEDBACK_DIALOG_SELECTOR,
-    FEEDBACK_EMAIL_ID, FEEDBACK_FORGET_EMAIL_ID, FEEDBACK_IMAGES_ID, FEEDBACK_LOG_LIST_ID,
-    FEEDBACK_LOGS_ID, FEEDBACK_RELOAD_ID, FEEDBACK_SEND_ID, FEEDBACK_SUMMARY_ID, feedback_kind_id,
+    FEEDBACK_ANONYMOUS_ID, FEEDBACK_CLOSE_ID, FEEDBACK_DESCRIPTION_ID, FEEDBACK_EMAIL_ID,
+    FEEDBACK_FORGET_EMAIL_ID, FEEDBACK_IMAGES_ID, FEEDBACK_LOG_LIST_ID, FEEDBACK_LOGS_ID,
+    FEEDBACK_RELOAD_ID, FEEDBACK_SEND_ID, FEEDBACK_SUMMARY_ID, feedback_kind_id,
     feedback_remove_id,
 };
 use crate::model::{FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
@@ -221,7 +221,6 @@ pub fn feedback_dialog(props: FeedbackDialogProps, cx: &App) -> Div {
             }))
     };
     dialog_panel(palette.border)
-        .debug_selector(|| FEEDBACK_DIALOG_SELECTOR.to_owned())
         .w(px(theme::FORM_DIALOG_WIDTH_PX))
         .max_h_full()
         .overflow_hidden()

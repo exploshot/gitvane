@@ -16,8 +16,7 @@ use crate::copy;
 use crate::element_ids::{
     NAV_BACK_ID, NAV_FORWARD_ID, SCROLL_FRAME_SUFFIX, SEARCH_TRIGGER_ID, SOURCE_CLONE_ID,
     SOURCE_MENU_FORGE_ID, SOURCE_MENU_ID, SOURCE_OPEN_ID, SOURCE_REMOTE_ID, TAB_MENU_ID,
-    TAB_STRIP_SCROLL_ID, TAB_STRIP_SELECTOR, tab_menu_repository_id, tab_menu_selected_selector,
-    tab_repository_id,
+    TAB_STRIP_SCROLL_ID, tab_menu_repository_id, tab_menu_selected_selector, tab_repository_id,
 };
 use crate::model::{ChromeAction, TabStatus};
 use crate::molecules::{
@@ -290,7 +289,6 @@ pub fn tab_strip(
     props.scroll.revealed.set(reveal);
     let overflow = overflow(&tabs, props.tab_menu_open, on_action);
     let strip = layout::row(px(theme::SPACE_8_PX))
-        .debug_selector(|| TAB_STRIP_SELECTOR.to_owned())
         .flex_1()
         .min_w_0()
         .h(px(theme::sized(theme::CONTROL_H_LG_PX)))

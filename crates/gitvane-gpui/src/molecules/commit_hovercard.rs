@@ -11,8 +11,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     COMMIT_CARD_BODY_ID, COMMIT_CARD_ID, COMMIT_CARD_ISSUE_COPY_SELECTOR,
-    COMMIT_CARD_ISSUE_OPEN_ID, COMMIT_CARD_ISSUE_SELECTOR, COMMIT_CARD_PIN_SELECTOR,
-    COMMIT_CARD_ROOT_SELECTOR, commit_card_copy_selector, commit_card_ref_selector,
+    COMMIT_CARD_ISSUE_OPEN_ID, commit_card_copy_selector, commit_card_ref_selector,
 };
 use crate::model::{CommitCardView, issue_ranges};
 use crate::molecules::{
@@ -73,9 +72,7 @@ pub fn issue_pill(key: SharedString, on_issue: &IssueOpen, on_hover: &IssueHover
         .mt(px(theme::SPACE_6_PX))
         .child(
             pressable(
-                div()
-                    .debug_selector(|| COMMIT_CARD_ISSUE_SELECTOR.to_owned())
-                    .child(badge(key, BadgeTone::Accent)),
+                div().child(badge(key, BadgeTone::Accent)),
                 COMMIT_CARD_ISSUE_OPEN_ID,
                 press(move |_, window, cx| {
                     open(&opened, issue_click(window, cx), window.mouse_position(), cx)
@@ -146,11 +143,7 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
         .items_start()
         .gap(px(theme::SPACE_8_PX))
         .child(layout::flexible().child(card.summary.clone()))
-        .children(pinned.then(|| {
-            div()
-                .debug_selector(|| COMMIT_CARD_PIN_SELECTOR.to_owned())
-                .child(icon(IconName::Pin, palette.accent))
-        }))
+        .children(pinned.then(|| div().child(icon(IconName::Pin, palette.accent))))
         .children(
             issue_key(&card.summary, issue_binding)
                 .map(|key| issue_pill(key, on_issue, on_issue_hover)),
@@ -185,11 +178,5 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
                 .child(parents(card))
                 .children(refs(card)),
         );
-    div().debug_selector(|| COMMIT_CARD_ROOT_SELECTOR.to_owned()).child(hovercard_frame(
-        COMMIT_CARD_ID,
-        header,
-        content,
-        [],
-        None,
-    ))
+    div().child(hovercard_frame(COMMIT_CARD_ID, header, content, [], None))
 }

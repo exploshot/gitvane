@@ -5,7 +5,7 @@ use gpui::{ClickEvent, Context, Div, SharedString, div, px};
 use super::DashboardView;
 use crate::atoms::{SurfaceVariant, badge, meta_text, progress_bar, scroll_column, surface};
 use crate::copy;
-use crate::element_ids::{ACTIVITY_PANEL_SELECTOR, DASHBOARD_ACTIVITY_SCROLL_ID};
+use crate::element_ids::DASHBOARD_ACTIVITY_SCROLL_ID;
 use crate::model::{MultiplanChoice, QueueTarget, RunRow, SourceState};
 use crate::molecules::{activity_row, panel_header};
 use crate::theme;
@@ -91,7 +91,6 @@ impl DashboardView {
             SourceState::Ready(runs) => self.run_rows_view(runs, cx),
         };
         surface(SurfaceVariant::Standard)
-            .debug_selector(|| ACTIVITY_PANEL_SELECTOR.to_owned())
             .flex_1()
             .min_h_0()
             .child(panel_header(copy::ACTIVITY_TITLE))

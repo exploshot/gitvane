@@ -36,8 +36,7 @@ use crate::atoms::{ActionHandler, FocusRing, SearchInput, split_pane_handle};
 use crate::avatar_images;
 use crate::copy;
 use crate::element_ids::{
-    KEY_ESCAPE, SHELL_STAGE_SELECTOR, TAB_RESTORING_BODY_ID, TAB_UNAVAILABLE_BODY_ID,
-    TERMINAL_PANEL_SELECTOR, TERMINAL_RESIZE_HANDLE_ID,
+    KEY_ESCAPE, TAB_UNAVAILABLE_BODY_ID, TERMINAL_PANEL_SELECTOR, TERMINAL_RESIZE_HANDLE_ID,
 };
 use crate::jobs::{JobTracking, spawn_tracked_with, track};
 use crate::managed::ManagedBackend;

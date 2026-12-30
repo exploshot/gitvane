@@ -397,7 +397,6 @@ fn job_graph(
     )
     .flex_1()
     .min_h_0()
-    .debug_selector(|| CI_GRAPH_SELECTOR.to_owned())
 }
 
 pub fn ci_check_state(state: CiRunState) -> ReviewCheckState {
@@ -431,7 +430,7 @@ fn stage_groups(jobs: &[CiJob], on_action: &ActionHandler<CiViewAction>) -> Div 
         check_group(title, listed.len(), rows)
     });
     let content = layout::column(layout::LOOSE).children(groups).h_full().scroll_y(CI_JOBS_ID);
-    div().flex_1().min_h_0().debug_selector(|| CI_GRAPH_SELECTOR.to_owned()).child(content)
+    div().flex_1().min_h_0().child(content)
 }
 
 fn run_detail(
@@ -487,7 +486,6 @@ pub fn ci_panel(
     on_canvas: &CanvasHandler,
 ) -> Div {
     layout::column(layout::NORMAL)
-        .debug_selector(|| CI_RUNS_PANEL_SELECTOR.to_owned())
         .size_full()
         .min_h_0()
         .p(px(theme::SPACE_16_PX))

@@ -21,21 +21,18 @@ use crate::element_ids::{
     MULTIPLAN_ADD_PREFIX, MULTIPLAN_ADD_PRS_ID, MULTIPLAN_ADD_SELECTED_ID, MULTIPLAN_CREATE_ID,
     MULTIPLAN_CYCLE_FROM_PREFIX, MULTIPLAN_CYCLE_TO_PREFIX, MULTIPLAN_DELETE_CONFIRMATION,
     MULTIPLAN_DELETE_ID, MULTIPLAN_EMPTY_SELECTOR, MULTIPLAN_FOCUS_CLEAR_ID,
-    MULTIPLAN_FOCUS_DETAILS_ID, MULTIPLAN_FOCUS_OPEN_ID, MULTIPLAN_FOCUS_SELECTOR,
-    MULTIPLAN_FOCUS_UNBLOCKS_PREFIX, MULTIPLAN_FOCUS_WAITS_PREFIX, MULTIPLAN_GOAL_APPLY_ID,
-    MULTIPLAN_GOAL_CANCEL_ID, MULTIPLAN_GOAL_ID, MULTIPLAN_GOAL_OPEN_ID, MULTIPLAN_GOAL_SELECTOR,
-    MULTIPLAN_GRAPH_SELECTOR, MULTIPLAN_LENS_PREFIX, MULTIPLAN_LENS_ROW_ID,
-    MULTIPLAN_NEARBY_LIST_ID, MULTIPLAN_NEARBY_ROW_PREFIX, MULTIPLAN_NEARBY_SELECTOR,
-    MULTIPLAN_NODE_PREFIX, MULTIPLAN_POINTER_HIDE_ID, MULTIPLAN_POINTER_SHOW_ID,
-    MULTIPLAN_PRESENCE_PREFIX, MULTIPLAN_QUEUE_ACTION_PREFIX, MULTIPLAN_QUEUE_LIST_ID,
-    MULTIPLAN_QUEUE_ROW_PREFIX, MULTIPLAN_QUEUE_SEARCH_ID, MULTIPLAN_QUEUE_SELECTOR,
-    MULTIPLAN_QUEUE_TOGGLE_ID, MULTIPLAN_REFRESH_ID, MULTIPLAN_RELEASE_OFFLINE_ID,
-    MULTIPLAN_RETRY_ID, MULTIPLAN_REVISION_SELECTOR, MULTIPLAN_SIDE_SCROLL_ID,
+    MULTIPLAN_FOCUS_DETAILS_ID, MULTIPLAN_FOCUS_OPEN_ID, MULTIPLAN_FOCUS_UNBLOCKS_PREFIX,
+    MULTIPLAN_FOCUS_WAITS_PREFIX, MULTIPLAN_GOAL_APPLY_ID, MULTIPLAN_GOAL_CANCEL_ID,
+    MULTIPLAN_GOAL_ID, MULTIPLAN_GOAL_OPEN_ID, MULTIPLAN_LENS_PREFIX, MULTIPLAN_LENS_ROW_ID,
+    MULTIPLAN_NEARBY_LIST_ID, MULTIPLAN_NEARBY_ROW_PREFIX, MULTIPLAN_NODE_PREFIX,
+    MULTIPLAN_POINTER_HIDE_ID, MULTIPLAN_POINTER_SHOW_ID, MULTIPLAN_PRESENCE_PREFIX,
+    MULTIPLAN_QUEUE_ACTION_PREFIX, MULTIPLAN_QUEUE_LIST_ID, MULTIPLAN_QUEUE_ROW_PREFIX,
+    MULTIPLAN_QUEUE_SEARCH_ID, MULTIPLAN_QUEUE_TOGGLE_ID, MULTIPLAN_REFRESH_ID,
+    MULTIPLAN_RELEASE_OFFLINE_ID, MULTIPLAN_RETRY_ID, MULTIPLAN_SIDE_SCROLL_ID,
     MULTIPLAN_STACK_CANCEL_ID, MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_OPEN_ID,
-    MULTIPLAN_TAKE_OFFLINE_ID, MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR,
-    MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_CHIP_ID,
-    MULTIPLAN_WINDOW_DAY_PREFIX, MULTIPLAN_WINDOW_ENABLED_ID, MULTIPLAN_WINDOW_END_ID,
-    MULTIPLAN_WINDOW_SELECTOR, MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
+    MULTIPLAN_TAKE_OFFLINE_ID, MULTIPLAN_TITLE_ID, MULTIPLAN_WINDOW_APPLY_ID,
+    MULTIPLAN_WINDOW_CHIP_ID, MULTIPLAN_WINDOW_DAY_PREFIX, MULTIPLAN_WINDOW_ENABLED_ID,
+    MULTIPLAN_WINDOW_END_ID, MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
 };
 use crate::model::{
     CanvasBounds, DetailLevel, EdgeLabels, MINIMAP_MARGIN_PX, MINIMAP_WIDTH_PX, MultiplanAction,
@@ -71,7 +68,6 @@ pub struct MultiplanHandlers<'a> {
 
 pub fn revision_scrubber(line: String, state: &Entity<SliderState>, cx: &App) -> AnyElement {
     inline_row()
-        .debug_selector(|| MULTIPLAN_REVISION_SELECTOR.to_owned())
         .child(meta_text(line))
         .child(div().w(px(theme::MULTIPLAN_REVISION_SLIDER_WIDTH_PX)).child(value_slider(
             state,
@@ -105,7 +101,7 @@ fn section(title: &'static str, count: Option<String>) -> Div {
 
 fn goal_line(tab: &MultiplanTab, on: &Act) -> Div {
     let busy = tab.busy();
-    let row = inline_row().debug_selector(|| MULTIPLAN_GOAL_SELECTOR.to_owned());
+    let row = inline_row();
     if !tab.goal_editing {
         let label =
             tab.saved_goal().map_or_else(|| copy::MULTIPLAN_GOAL_ADD.to_owned(), str::to_owned);
@@ -195,12 +191,7 @@ fn programme_page(
                 .child(heading(view.title.clone())),
         )
         .children(editable.then(|| programme_editor(tab, on)))
-        .child(
-            div()
-                .flex_none()
-                .debug_selector(|| MULTIPLAN_TOTALS_SELECTOR.to_owned())
-                .child(muted_text(view.totals.clone())),
-        )
+        .child(div().flex_none().child(muted_text(view.totals.clone())))
         .child(presence_avatars(tab.presence.names()))
         .children(tab.presence.typing_line().map(|line| meta_text(line).flex_none()))
         .child(
@@ -388,7 +379,6 @@ fn focus_panel(graph: &MultiplanGraphView, tab: &MultiplanTab, on: &Act) -> Opti
     });
     Some(
         surface(SurfaceVariant::Standard)
-            .debug_selector(|| MULTIPLAN_FOCUS_SELECTOR.to_owned())
             .w(px(theme::MULTIPLAN_QUEUE_WIDTH_PX))
             .flex_none()
             .p_3()
@@ -517,7 +507,6 @@ fn dependencies(
     )
     .child(legend(view.path_line.as_deref(), minimap_shown(viewport, scene)));
     div()
-        .debug_selector(|| MULTIPLAN_GRAPH_SELECTOR.to_owned())
         .flex()
         .flex_col()
         .flex_1()
@@ -554,7 +543,6 @@ fn work_queue(view: &MultiplanAnalysisView, tab: &MultiplanTab, on: &Act) -> Div
     let queue = view.queue(tab.queue_query());
     let focus = tab.graph_focus();
     surface(SurfaceVariant::Standard)
-        .debug_selector(|| MULTIPLAN_QUEUE_SELECTOR.to_owned())
         .w(px(theme::MULTIPLAN_QUEUE_WIDTH_PX))
         .flex_1()
         .min_h_0()
@@ -828,7 +816,6 @@ fn window_chip(
         DropdownAlign::Start,
         on_dismiss,
     )
-    .debug_selector(|| MULTIPLAN_WINDOW_SELECTOR.to_owned())
 }
 
 fn search_field(search: &Entity<InputState>) -> Div {
@@ -844,7 +831,6 @@ fn add_popover(kind: ButtonKind, tab: &MultiplanTab, search: &Entity<InputState>
     let rows = tab.nearby();
     let panel = (tab.popover == Some(MultiplanPopover::Add)).then(|| {
         surface(SurfaceVariant::Standard)
-            .debug_selector(|| MULTIPLAN_NEARBY_SELECTOR.to_owned())
             .p_3()
             .gap_2()
             .child(search_field(search))
@@ -960,11 +946,5 @@ pub fn multiplan(tab: &MultiplanTab, mut handlers: MultiplanHandlers<'_>) -> Div
                 tab.analysis().map(|view| programme_page(view, tab, &handlers, slots, page_stack)),
             ),
     };
-    div()
-        .debug_selector(|| MULTIPLAN_VIEW_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .flex_1()
-        .gap_3()
-        .child(body)
+    div().flex().flex_col().flex_1().gap_3().child(body)
 }

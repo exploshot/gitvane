@@ -22,13 +22,12 @@ use crate::element_ids::{
     COMPARE_BASIS_ID, DIFF_BLAME_ID, DIFF_BLAME_UNAVAILABLE_ID, DIFF_BLOCK_ID, DIFF_CLOSE_ID,
     DIFF_EDIT_ID, DIFF_EMPTY_SELECTOR, DIFF_FOCUS_ID, DIFF_FOLD_ALL_ID, DIFF_HEADER_SELECTOR,
     DIFF_HISTORY_ID, DIFF_HUNK_SELECTOR, DIFF_LAYOUT_SPLIT_ID, DIFF_LAYOUT_UNIFIED_ID,
-    DIFF_LESS_ALL_ID, DIFF_LIST_ID, DIFF_LIST_SELECTOR, DIFF_MODE_FILE_ID, DIFF_MORE_ID,
-    DIFF_NEXT_HUNK_ID, DIFF_PATH_ID, DIFF_PINNED_SELECTOR, DIFF_PREVIOUS_HUNK_ID, DIFF_TABLE_ID,
-    DIFF_TABLE_NOTES_ID, DIFF_TEXT_ID, DIFF_WHITESPACE_ID, DIFF_WRAP_ID, FILE_VIEW_ID,
-    FILE_VIEW_INPUT_SELECTOR, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR, KEY_ESCAPE,
-    REVIEW_MARK_TOGGLE_ID, diff_agent_marker_id, diff_context_id, diff_line_id, diff_line_selector,
-    diff_more_selected, diff_note_marker_id, diff_ticket_id, file_revert_id, hunk_revert_id,
-    lfs_download_id,
+    DIFF_LESS_ALL_ID, DIFF_LIST_ID, DIFF_MODE_FILE_ID, DIFF_MORE_ID, DIFF_NEXT_HUNK_ID,
+    DIFF_PATH_ID, DIFF_PREVIOUS_HUNK_ID, DIFF_TABLE_ID, DIFF_TABLE_NOTES_ID, DIFF_TEXT_ID,
+    DIFF_WHITESPACE_ID, DIFF_WRAP_ID, FILE_VIEW_ID, FILE_VIEW_INPUT_SELECTOR, INSPECTION_LIST_ID,
+    KEY_ESCAPE, REVIEW_MARK_TOGGLE_ID, diff_agent_marker_id, diff_context_id, diff_line_id,
+    diff_line_selector, diff_more_selected, diff_note_marker_id, diff_ticket_id, file_revert_id,
+    hunk_revert_id, lfs_download_id,
 };
 use crate::model::{
     AgentSuggestionRow, BlameLine, BlameModel, CodeNotesModel, ContextIntent,
@@ -274,7 +273,6 @@ fn file_row(file: &FileHeader) -> Div {
 
 fn pinned_bar(content: impl IntoElement) -> Div {
     div()
-        .debug_selector(|| DIFF_PINNED_SELECTOR.to_owned())
         .absolute()
         .top_0()
         .left_0()
@@ -1203,7 +1201,6 @@ fn inspection_list(
         theme::sized(theme::ROW_H_DENSE_PX),
         rows,
     )
-    .debug_selector(|| INSPECTION_LIST_SELECTOR.to_owned())
     .into_any_element()
 }
 
@@ -1297,10 +1294,7 @@ fn diff_body(props: &DiffViewer, heights: &RowHeights, top: usize) -> AnyElement
                 .relative()
                 .flex_1()
                 .min_h_0()
-                .child(
-                    flow_list(DIFF_LIST_ID, props.scroll, heights, window, rows, hscroll)
-                        .debug_selector(|| DIFF_LIST_SELECTOR.to_owned()),
-                )
+                .child(flow_list(DIFF_LIST_ID, props.scroll, heights, window, rows, hscroll))
                 .children(scrollbar)
                 .children(pinned.map(|header| pinned_bar(hunk_header(None, header.clone(), None))))
                 .children(pinned_table)

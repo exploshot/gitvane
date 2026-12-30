@@ -11,7 +11,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_CONFIG_BODY_ID, DEPENDENCIES_CONFIG_CANCEL_ID, DEPENDENCIES_CONFIG_EMPTY_SELECTOR,
-    DEPENDENCIES_CONFIG_SELECTOR, DEPENDENCIES_CONFIG_WRITE_ID, dependencies_config_tab_id,
+    DEPENDENCIES_CONFIG_WRITE_ID, dependencies_config_tab_id,
 };
 use crate::model::{
     DependencyAction, DependencyConfigDialog, config_note_copy, config_tool_label,
@@ -93,7 +93,6 @@ pub fn dependency_config_dialog(
 ) -> Div {
     let ready = dialog.has_files() && !dialog.writing();
     dialog_panel(theme::palette().border)
-        .debug_selector(|| DEPENDENCIES_CONFIG_SELECTOR.to_owned())
         .p_3()
         .child(
             layout::inline(layout::NORMAL)

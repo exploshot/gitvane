@@ -1,9 +1,9 @@
 use crate::molecules::content_layout as layout;
+use crate::organisms::modal;
 use std::path::Path;
-use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, div, px};
+use gpui::{AnyElement, Div, FocusHandle, div, px};
 use gpui_base::v_flex;
 
 use crate::atoms::{
@@ -26,7 +26,7 @@ use crate::molecules::{
     SelectState, branch_select, explained_heading, inspector_field_row, labeled_input, radio_row,
     select_row,
 };
-use crate::organisms::{ModalSections, ModalShell, modal_bar, modal_footer, modal_shell};
+use crate::organisms::modal_footer;
 use crate::theme;
 
 fn kind_row(
@@ -268,21 +268,12 @@ pub fn agent_task_dialog(
     on_action: &ActionHandler<AgentRunAction>,
 ) -> Option<AnyElement> {
     task.map(|(draft, repository)| {
-        let dismiss = Rc::clone(on_action);
-        modal_shell(
-            &ModalShell {
-                selector: AGENT_TASK_DIALOG_SELECTOR,
-                width_px: theme::AGENT_TASK_MODAL_WIDTH_PX,
-                height_px: theme::AGENT_TASK_MODAL_HEIGHT_PX,
-                focus,
-            },
-            ModalSections {
-                header: modal_bar().child(section_title(copy::AGENT_TASK_TITLE)),
-                toolbar: div(),
-                body: task_body(draft, accounts, repository, on_action),
-                footer: task_footer(draft, on_action),
-            },
-            move |_: &KeyDownEvent, _, cx| dismiss(AgentRunAction::CloseTask, cx),
-        )
+        modal(AGENT_TASK_DIALOG_SELECTOR, focus)
+            .size(theme::AGENT_TASK_MODAL_WIDTH_PX, theme::AGENT_TASK_MODAL_HEIGHT_PX)
+            .title(copy::AGENT_TASK_TITLE)
+            .body(task_body(draft, accounts, repository, on_action))
+            .footer(task_footer(draft, on_action))
+            .escape(on_action, AgentRunAction::CloseTask)
+            .show()
     })
 }

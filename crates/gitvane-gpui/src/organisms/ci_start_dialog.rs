@@ -1,16 +1,17 @@
+use crate::organisms::modal;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, SharedString, div};
 use shared_types::ci_runs::{CI_FALSE_VALUE, CI_TRUE_VALUE, CiInput, CiInputKind};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, ScrollRegion, action_click, button, muted_text, press, press_if,
-    secondary_button, section_title, text_input,
+    secondary_button, text_input,
 };
 use crate::copy;
 use crate::element_ids::*;
 use crate::model::{CiStartForm, CiViewAction, short_oid};
 use crate::molecules::content_layout as layout;
-use crate::organisms::{ModalSections, ModalShell, modal_bar, modal_footer, modal_shell};
+use crate::organisms::{modal_bar, modal_footer};
 use crate::theme;
 
 fn choice(
@@ -94,17 +95,11 @@ pub fn ci_start_dialog(
         .flat_map(|workflow| &workflow.inputs)
         .enumerate()
         .map(|(slot, input)| input_row(slot, input, form, on_action));
-    let close = on_action.clone();
-    modal_shell(
-        &ModalShell {
-            selector: CI_DIALOG_SELECTOR,
-            width_px: theme::CI_DIALOG_WIDTH_PX,
-            height_px: theme::CI_DIALOG_HEIGHT_PX,
-            focus,
-        },
-        ModalSections {
-            header: modal_bar().child(section_title(copy::CI_START)),
-            toolbar: modal_bar()
+    modal(CI_DIALOG_SELECTOR, focus)
+        .size(theme::CI_DIALOG_WIDTH_PX, theme::CI_DIALOG_HEIGHT_PX)
+        .title(copy::CI_START)
+        .toolbar(
+            modal_bar()
                 .child(div().flex_1().child(text_input(
                     CI_REFERENCE_ID,
                     &form.reference,
@@ -120,7 +115,9 @@ pub fn ci_start_dialog(
                         action_click(on_action, CiViewAction::LoadWorkflows),
                     ),
                 )),
-            body: div().flex_1().min_h_0().child(
+        )
+        .body(
+            div().flex_1().min_h_0().child(
                 layout::column(layout::LOOSE)
                     .p_3()
                     .h_full()
@@ -132,7 +129,9 @@ pub fn ci_start_dialog(
                     .children(inputs)
                     .scroll_y(CI_DIALOG_BODY_ID),
             ),
-            footer: modal_footer()
+        )
+        .footer(
+            modal_footer()
                 .child(button(
                     ButtonKind::Primary,
                     CI_SUBMIT_ID,
@@ -144,7 +143,7 @@ pub fn ci_start_dialog(
                     copy::CI_DIALOG_CLOSE,
                     action_click(on_action, CiViewAction::Dismiss),
                 )),
-        },
-        move |_, _, cx| close(CiViewAction::Dismiss, cx),
-    )
+        )
+        .escape(on_action, CiViewAction::Dismiss)
+        .show()
 }

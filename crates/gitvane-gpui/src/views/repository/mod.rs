@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::organisms::{Modal, modal, modal_around};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
@@ -57,12 +58,12 @@ use crate::element_ids::{
     DISCARD_CONFIRMATION, GRAPH_FIND_ID, HISTORY_ACTIONS_ID, HISTORY_BISECT_MENU_ID,
     HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID, HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID,
     INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP,
-    PANEL_MODAL_SCROLL_ID, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPO_PR_SEARCH_ID,
-    REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR,
-    REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID,
-    REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
-    REVISION_BROWSER_MENU_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID, SWITCHER_SEARCH_ID,
-    VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_DISCARDS_OPEN_ID, WORKING_FILTER_ID,
+    PANEL_MODAL_SCROLL_ID, PANEL_MODAL_SELECTOR, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
+    REPO_PR_SEARCH_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
+    REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID,
+    REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
+    REPOSITORY_VIEW_SELECTOR, REVISION_BROWSER_MENU_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
+    SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_DISCARDS_OPEN_ID, WORKING_FILTER_ID,
     WORKING_PANEL_SELECTOR, compare_file_id, hunk_clear_id, hunk_discard_id, hunk_stage_id,
     hunk_unstage_id, is_destructive_dialog_cancel_key, view_menu_item_id,
 };
@@ -126,10 +127,9 @@ use crate::model::{
     save_required_mutation,
 };
 use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout, TAG_REF_PREFIX};
-use crate::molecules::window_layer;
 use crate::molecules::{
     BranchNameDraft, CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest,
-    DialogFocus, DismissHandler, DropdownAlign, FindBarHandlers, FindKey, FocusTrap, GapAction,
+    DialogFocus, DismissHandler, DropdownAlign, FindBarHandlers, FindKey, GapAction,
     InsightsToggleAction, OverflowItem, OverflowMenu, Segment, Switcher, SwitcherChoice,
     SwitcherPanel, TicketLinks, centre_bar, centre_tab, choice_row, dropdown_host, find_bar,
     find_key, hunk_actions, menu_row, mode_pill, open_on_arrows, overflow_menu, segmented_control,
@@ -149,9 +149,8 @@ use crate::organisms::{
     WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover, WorkingTree,
     WorktreeOpen, ai_help_consent_dialog, code_search_panel, commit_composer, commit_graph,
     commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer,
-    explain_answer_modal, modal_frame, page_modal, repository_loading_body, repository_recovery,
-    repository_toolbar_actions, revert_hunk_action, source_editor, stash_page, step_hunk,
-    working_tree,
+    explain_answer_modal, repository_loading_body, repository_recovery, repository_toolbar_actions,
+    revert_hunk_action, source_editor, stash_page, step_hunk, working_tree,
 };
 use crate::runtime::{
     DeferredListings, RepositoryRuntime, RuntimeFuture, SavedGraphView, StatusRequest, both_started,
@@ -1227,11 +1226,10 @@ impl RepositoryView {
 
     fn panel_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if let Some(purge) = self.history_purge_panel(cx) {
-            return Some(page_modal(fill_overlay(purge).into_any_element(), &self.page_focus.trap));
+            return Some(self.page_modal(fill_overlay(purge)));
         }
         if let Some(settings) = self.settings_panel(cx) {
-            let settings = fill_overlay(settings).min_h_0().into_any_element();
-            return Some(page_modal(settings, &self.page_focus.trap));
+            return Some(self.page_modal(fill_overlay(settings).min_h_0()));
         }
         let panels: Vec<AnyElement> = self
             .release_panel(cx)
@@ -1240,18 +1238,23 @@ impl RepositoryView {
             .chain(self.branch_review_panel(cx).map(|panel| fill_overlay(panel).into_any_element()))
             .collect();
         (!panels.is_empty()).then(|| {
-            page_modal(
+            self.page_modal(
                 div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h_0()
                     .scroll_y(PANEL_MODAL_SCROLL_ID)
-                    .children(panels)
-                    .into_any_element(),
-                &self.page_focus.trap,
+                    .children(panels),
             )
         })
+    }
+
+    fn page_modal(&self, content: impl IntoElement) -> AnyElement {
+        modal(PANEL_MODAL_SELECTOR, &self.page_focus.trap)
+            .size(theme::PAGE_MODAL_WIDTH_PX, theme::PAGE_MODAL_HEIGHT_PX)
+            .body(div().flex().flex_col().flex_1().min_h_0().child(content))
+            .show()
     }
 
     fn page_open(&self) -> bool {
@@ -1939,26 +1942,22 @@ fn guarded_destructive_overlay(
     cx: &mut Context<RepositoryView>,
     on_cancel_key: impl Fn(&mut RepositoryView, &mut Window, &mut Context<RepositoryView>) + 'static,
 ) -> AnyElement {
-    guarded_overlay(modal_frame(panel), focus, cx, on_cancel_key)
+    guarded_overlay(modal_around(panel), focus, cx, on_cancel_key)
 }
 
 fn guarded_overlay(
-    frame: Div,
+    window: Modal,
     focus: &FocusHandle,
     cx: &mut Context<RepositoryView>,
     on_cancel_key: impl Fn(&mut RepositoryView, &mut Window, &mut Context<RepositoryView>) + 'static,
 ) -> AnyElement {
-    window_layer(
-        frame.trap_focus(focus).on_key_down(cx.listener(
-            move |this, event: &KeyDownEvent, window, cx| {
-                if is_destructive_dialog_cancel_key(event.keystroke.key.as_str()) {
-                    on_cancel_key(this, window, cx);
-                    cx.stop_propagation();
-                }
-            },
-        )),
-        1,
-    )
+    let cancel = cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+        if is_destructive_dialog_cancel_key(event.keystroke.key.as_str()) {
+            on_cancel_key(this, window, cx);
+            cx.stop_propagation();
+        }
+    });
+    window.focus(focus).priority(1).frame(move |frame| frame.on_key_down(cancel)).show()
 }
 
 fn confirmation_overlay(
@@ -1967,8 +1966,8 @@ fn confirmation_overlay(
     cx: &mut Context<RepositoryView>,
     on_cancel_key: impl Fn(&mut RepositoryView, &mut Window, &mut Context<RepositoryView>) + 'static,
 ) -> AnyElement {
-    let frame = modal_frame(panel).bg(gpui::transparent_black());
-    guarded_overlay(frame, focus, cx, on_cancel_key)
+    let window = modal_around(panel).frame(|frame| frame.bg(gpui::transparent_black()));
+    guarded_overlay(window, focus, cx, on_cancel_key)
 }
 
 struct ShownCompare {

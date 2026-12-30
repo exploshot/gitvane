@@ -1,9 +1,10 @@
+use crate::organisms::modal;
 use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, ScrollHandle, SharedString, div, px, rgb};
 
-use super::{ModalSections, ModalShell, StateAction, modal_footer, modal_shell};
+use super::{StateAction, modal_footer};
 use crate::atoms::{
     ActionHandler, ButtonKind, ScrollRegion, action_click, action_press, action_press_if, button,
     muted_text, press, scrollbar_frame, scrolled_rows, secondary_button, section_title,
@@ -203,16 +204,12 @@ pub fn bisect_preview_modal(
             press(action_click(on_action, BisectPreviewAction::Cancel)),
         ));
     let escape = Rc::clone(on_action);
-    modal_shell(
-        &ModalShell {
-            selector: BISECT_PREVIEW_SELECTOR,
-            width_px: theme::FORM_DIALOG_WIDTH_PX,
-            height_px: theme::BISECT_PREVIEW_HEIGHT_PX,
-            focus,
-        },
-        ModalSections { header: div(), toolbar: div(), body, footer },
-        move |_: &KeyDownEvent, _, cx| escape(BisectPreviewAction::Cancel, cx),
-    )
+    modal(BISECT_PREVIEW_SELECTOR, focus)
+        .size(theme::FORM_DIALOG_WIDTH_PX, theme::BISECT_PREVIEW_HEIGHT_PX)
+        .body(body)
+        .footer(footer)
+        .on_escape(move |_: &KeyDownEvent, _, cx| escape(BisectPreviewAction::Cancel, cx))
+        .show()
 }
 
 pub struct BisectResultProps<'a> {
@@ -452,16 +449,12 @@ pub fn bisect_result_modal(
     ));
     let footer = result_footer(props, on_action);
     let escape = Rc::clone(on_action);
-    modal_shell(
-        &ModalShell {
-            selector: BISECT_RESULT_SELECTOR,
-            width_px: theme::FORM_DIALOG_WIDTH_PX,
-            height_px: theme::BISECT_RESULT_HEIGHT_PX,
-            focus: props.focus,
-        },
-        ModalSections { header: div(), toolbar: div(), body, footer },
-        move |_: &KeyDownEvent, _, cx| escape(BisectResultAction::Close, cx),
-    )
+    modal(BISECT_RESULT_SELECTOR, props.focus)
+        .size(theme::FORM_DIALOG_WIDTH_PX, theme::BISECT_RESULT_HEIGHT_PX)
+        .body(body)
+        .footer(footer)
+        .on_escape(move |_: &KeyDownEvent, _, cx| escape(BisectResultAction::Close, cx))
+        .show()
 }
 
 pub fn bisect_run_modal(
@@ -474,22 +467,13 @@ pub fn bisect_run_modal(
     };
     let body = bisect_run_body(model, stage, on_action);
     let footer = bisect_run_footer(stage, model, on_action);
-    let escape = Rc::clone(on_action);
-    modal_shell(
-        &ModalShell {
-            selector: BISECT_RUN_SELECTOR,
-            width_px: theme::FORM_DIALOG_WIDTH_PX,
-            height_px: theme::BISECT_RUN_HEIGHT_PX,
-            focus,
-        },
-        ModalSections {
-            header: div().p_3().child(section_title(copy::BISECT_RUN_TITLE)),
-            toolbar: div(),
-            body,
-            footer,
-        },
-        move |_: &KeyDownEvent, _, cx| escape(BisectRunAction::Dismiss, cx),
-    )
+    modal(BISECT_RUN_SELECTOR, focus)
+        .size(theme::FORM_DIALOG_WIDTH_PX, theme::BISECT_RUN_HEIGHT_PX)
+        .title(copy::BISECT_RUN_TITLE)
+        .body(body)
+        .footer(footer)
+        .escape(on_action, BisectRunAction::Dismiss)
+        .show()
 }
 
 fn bisect_run_body(

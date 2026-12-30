@@ -1,3 +1,4 @@
+use crate::organisms::modal_around;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div};
 
@@ -11,7 +12,7 @@ use crate::element_ids::{
 use crate::messages::escape_control;
 use crate::model::{AgentEnvironmentModel, EnvironmentAction as Action, host_rows};
 use crate::molecules::{inspector_field_row, inspector_mono_field_row, label_actions_row};
-use crate::organisms::{consequence_confirmation, scrim_modal};
+use crate::organisms::consequence_confirmation;
 use gpui_base::v_flex;
 
 type Handler = ActionHandler<Action>;
@@ -119,11 +120,14 @@ pub fn agent_environment_confirmation(
     on_action: &Handler,
 ) -> Option<AnyElement> {
     let (text, consequence) = model.pending_approval()?;
-    Some(scrim_modal(consequence_confirmation(
-        AGENT_ENV_APPROVAL,
-        &text,
-        &consequence,
-        Box::new(action_click(on_action, Action::ConfirmApproval)),
-        Box::new(action_click(on_action, Action::DismissApproval)),
-    )))
+    Some(
+        modal_around(consequence_confirmation(
+            AGENT_ENV_APPROVAL,
+            &text,
+            &consequence,
+            Box::new(action_click(on_action, Action::ConfirmApproval)),
+            Box::new(action_click(on_action, Action::DismissApproval)),
+        ))
+        .show(),
+    )
 }

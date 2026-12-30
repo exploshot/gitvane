@@ -1,3 +1,4 @@
+use crate::organisms::modal;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -9,10 +10,9 @@ use shared_errors::Error;
 use shared_types::LfsDownloadRequest;
 use shared_types::text_safety::sanitize;
 
-use super::{ModalSections, ModalShell, modal_shell};
 use crate::atoms::{
     ActionHandler, ButtonKind, ScrollRegion, button, dialog_actions, focus_ring, muted_text, press,
-    section_title, tab_reachable,
+    tab_reachable,
 };
 use crate::{copy, element_ids, theme};
 
@@ -217,17 +217,11 @@ impl<Answer: Clone + 'static> LfsConsent<Answer> {
             (self.previous.clone(), self.previous.clone(), self.previous.clone());
         let answer = self.answer.clone();
         let files = self.text.files.iter().cloned();
-        modal_shell(
-            &ModalShell {
-                selector: element_ids::LFS_CONSENT_SELECTOR,
-                width_px: theme::LFS_CONSENT_WIDTH_PX,
-                height_px: theme::LFS_CONSENT_HEIGHT_PX,
-                focus: &self.focus,
-            },
-            ModalSections {
-                header: div().p_3().child(section_title(self.text.title)),
-                toolbar: div(),
-                body: div().flex().flex_col().flex_1().min_h_0().min_w_0().child(
+        modal(element_ids::LFS_CONSENT_SELECTOR, &self.focus)
+            .size(theme::LFS_CONSENT_WIDTH_PX, theme::LFS_CONSENT_HEIGHT_PX)
+            .title(self.text.title)
+            .body(
+                div().flex().flex_col().flex_1().min_h_0().min_w_0().child(
                     div()
                         .w_full()
                         .min_w_0()
@@ -250,7 +244,9 @@ impl<Answer: Clone + 'static> LfsConsent<Answer> {
                         }))
                         .scroll_y(element_ids::LFS_CONSENT_BODY_ID),
                 ),
-                footer: dialog_actions(
+            )
+            .footer(
+                dialog_actions(
                     focus_ring(
                         button(
                             ButtonKind::Secondary,
@@ -281,13 +277,13 @@ impl<Answer: Clone + 'static> LfsConsent<Answer> {
                 )
                 .p_3()
                 .flex_shrink_0(),
-            },
-            move |_, window, cx| {
+            )
+            .on_escape(move |_, window, cx| {
                 if let Some(focus) = &escape_focus {
                     window.focus(focus, cx);
                 }
                 escape(None, cx);
-            },
-        )
+            })
+            .show()
     }
 }

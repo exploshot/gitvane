@@ -1,3 +1,4 @@
+use crate::organisms::modal_around;
 use std::sync::Arc;
 
 use gpui::prelude::*;
@@ -10,8 +11,7 @@ use shared_types::remote_consent::RemoteDeploymentConsentRequest;
 use crate::copy;
 use crate::element_ids::KEY_ESCAPE;
 use crate::messages::{MessageCentre, deliver_from_task};
-use crate::molecules::window_layer;
-use crate::organisms::{consent_dialog, modal_frame_sized};
+use crate::organisms::consent_dialog;
 use crate::remote::RemoteRuntime;
 use crate::theme;
 
@@ -155,16 +155,18 @@ impl Render for ConsentDialog {
             Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.approve(cx))),
             Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.decline(cx))),
         );
-        window_layer(
-            modal_frame_sized(dialog, theme::CONSENT_MODAL_WIDTH_PX)
-                .track_focus(&self.focus)
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    if event.keystroke.key == KEY_ESCAPE {
-                        this.decline(cx);
-                    }
-                    cx.stop_propagation();
-                })),
-            CONSENT_PRIORITY,
-        )
+        let focus = self.focus.clone();
+        let keys = cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            if event.keystroke.key == KEY_ESCAPE {
+                this.decline(cx);
+            }
+            cx.stop_propagation();
+        });
+        modal_around(dialog)
+            .width(theme::CONSENT_MODAL_WIDTH_PX)
+            .untrapped()
+            .priority(CONSENT_PRIORITY)
+            .frame(move |frame| frame.track_focus(&focus).on_key_down(keys))
+            .show()
     }
 }

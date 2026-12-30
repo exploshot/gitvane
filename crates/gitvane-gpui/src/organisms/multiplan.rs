@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::organisms::modal_around;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -51,7 +52,7 @@ use crate::organisms::multiplan_edit::{
 };
 use crate::organisms::{
     CanvasHandler, CanvasLight, LayerFocus, canvas_layers, discard_confirmation, framed_canvas,
-    scrim_modal, visible_cards,
+    visible_cards,
 };
 use crate::theme;
 use gpui_base::v_flex;
@@ -253,7 +254,7 @@ fn programme_page(
         }))
         .children(link_offer);
     let confirmation = tab.deleting().then(|| {
-        scrim_modal(discard_confirmation(
+        modal_around(discard_confirmation(
             MULTIPLAN_DELETE_CONFIRMATION,
             copy::MULTIPLAN_DELETE_TITLE,
             &view.title,
@@ -262,6 +263,7 @@ fn programme_page(
             tap(on, MultiplanAction::ConfirmDelete),
             tap(on, MultiplanAction::CancelDelete),
         ))
+        .show()
     });
     let body = if empty {
         empty_programme(on_stack.map(|on_stack| {

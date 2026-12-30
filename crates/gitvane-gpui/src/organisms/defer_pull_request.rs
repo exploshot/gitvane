@@ -1,6 +1,6 @@
+use crate::organisms::modal;
 use gpui::{AnyElement, FocusHandle, prelude::*};
 
-use super::modal_overlay::{FormDialog, held_form_dialog};
 use crate::atoms::{
     ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, press,
     secondary_button, text_input,
@@ -37,25 +37,26 @@ pub fn defer_pull_request_modal(
             action_click(handler, DeferAction::Preset(*minutes)),
         )
     });
-    let dialog = FormDialog {
-        selector: PR_DEFER_PROMPT_SELECTOR,
-        title: copy::PR_DEFER_TITLE,
-        body: layout::column(layout::NORMAL)
-            .child(muted_text(copy::pr_defer_prompt_subject(&prompt.reference)))
-            .child(layout::wrap(layout::NORMAL).children(presets))
-            .child(labeled_input(copy::PR_DEFER_LABEL, input)),
-        cancel: secondary_button(
-            PR_DEFER_CANCEL_ID,
-            copy::CANCEL,
-            action_click(handler, DeferAction::Cancel),
-        ),
-        submit: button(
-            ButtonKind::Primary,
-            PR_DEFER_SUBMIT_ID,
-            copy::PR_DEFER_CONFIRM,
-            press(action_click(handler, DeferAction::Submit)),
-        ),
-    };
-    let width = theme::CONFIRM_MODAL_WIDTH_PX;
-    held_form_dialog(dialog, width, focus, handler, DeferAction::Cancel)
+    modal(PR_DEFER_PROMPT_SELECTOR, focus)
+        .title(copy::PR_DEFER_TITLE)
+        .body(
+            layout::column(layout::NORMAL)
+                .child(muted_text(copy::pr_defer_prompt_subject(&prompt.reference)))
+                .child(layout::wrap(layout::NORMAL).children(presets))
+                .child(labeled_input(copy::PR_DEFER_LABEL, input)),
+        )
+        .cancel(
+            handler,
+            [PR_DEFER_CANCEL_ID, copy::CANCEL],
+            DeferAction::Cancel,
+            button(
+                ButtonKind::Primary,
+                PR_DEFER_SUBMIT_ID,
+                copy::PR_DEFER_CONFIRM,
+                press(action_click(handler, DeferAction::Submit)),
+            ),
+        )
+        .held()
+        .width(theme::CONFIRM_MODAL_WIDTH_PX)
+        .show()
 }

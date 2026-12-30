@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::organisms::modal_around;
 mod accounts;
 mod ai_help;
 mod automatic_reviews;
@@ -66,9 +67,9 @@ use crate::molecules::{
 };
 use crate::organisms::{
     BeginEditHandler, HoverPreviewHandler, SettingRowHandlers, SettingRowHost, SettingRowState,
-    SettingsPageHeader, SettingsTreeHead, TypedEditHandler, confirmation_card, scrim_modal,
-    setting_row, setting_sections, settings_page, settings_shell, settings_tree,
-    signing_effective_group, signing_row, skeleton_rows,
+    SettingsPageHeader, SettingsTreeHead, TypedEditHandler, confirmation_card, setting_row,
+    setting_sections, settings_page, settings_shell, settings_tree, signing_effective_group,
+    signing_row, skeleton_rows,
 };
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry, TAB_OWNER_CONTEXT};
@@ -462,11 +463,12 @@ impl SettingsView {
         self.question_focus.follow_inside(question.is_some(), window, cx);
         let entity = cx.entity();
         question.map(|card| {
-            scrim_modal(
+            modal_around(
                 card.trap_focus(&self.question_focus.trap).on_escape(move |_, _, cx| {
                     entity.update(cx, |view, cx| view.cancel_question(cx))
                 }),
             )
+            .show()
         })
     }
 

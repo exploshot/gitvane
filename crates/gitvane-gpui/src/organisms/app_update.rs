@@ -1,3 +1,4 @@
+use crate::organisms::modal;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -10,7 +11,6 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, FocusHandle, SharedString, Stateful, div};
 use shared_types::app_update::UpdateChannel;
 
-use super::modal_overlay::{FormDialog, form_dialog};
 use crate::atoms::{
     ActionHandler, ButtonKind, OpenMarkdownLink, action_press, action_press_if, button, mono_text,
     muted_text, offline_markdown, section_title, text_action, toggle,
@@ -231,17 +231,11 @@ pub fn update_dialog(
             copy::UPDATE_SKIP,
             action_press(on_action, UpdateAction::Skip),
         ));
-    let dialog = FormDialog {
-        selector: UPDATE_DIALOG_SELECTOR,
-        title: copy::UPDATE_TITLE,
-        body,
-        cancel: button(
-            ButtonKind::Secondary,
-            UPDATE_CLOSE_ID,
-            copy::UPDATE_CLOSE,
-            action_press(on_action, UpdateAction::Close),
-        ),
-        submit: match install {
+    let dialog = modal(UPDATE_DIALOG_SELECTOR, focus).title(copy::UPDATE_TITLE).body(body).cancel(
+        on_action,
+        [UPDATE_CLOSE_ID, copy::UPDATE_CLOSE],
+        UpdateAction::Close,
+        match install {
             Some(Ok(())) => button(
                 ButtonKind::Primary,
                 UPDATE_PRIMARY_ID,
@@ -250,7 +244,7 @@ pub fn update_dialog(
             ),
             Some(Err(_)) | None => primary_action(&update.way, on_action),
         },
-    };
+    );
     let follow = Rc::clone(on_action);
     div()
         .absolute()
@@ -258,6 +252,6 @@ pub fn update_dialog(
         .on_action(move |link: &OpenMarkdownLink, _, cx: &mut App| {
             follow(UpdateAction::Open(link.0.clone()), cx)
         })
-        .child(form_dialog(dialog, focus, on_action, UpdateAction::Close))
+        .child(dialog.show())
         .into_any_element()
 }

@@ -1,19 +1,20 @@
 use crate::molecules::content_layout as layout;
 use crate::molecules::{start_button, start_row};
+use crate::organisms::modal;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
     AnyElement, AsyncApp, Context, Div, Entity, EventEmitter, FocusHandle, ScrollHandle, Task,
-    WeakEntity, Window, div,
+    WeakEntity, Window,
 };
 use shared_errors::Error;
 use shared_types::remote_clone::RemoteCloneRequest;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconName, TooltipExt, action_click, button, muted_text, press,
-    press_if, scroll_column, section_title, tab_reachable,
+    press_if, scroll_column, tab_reachable,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -24,10 +25,7 @@ use crate::element_ids::{
 use crate::jobs::{BackgroundJobs, tracked_view};
 use crate::messages::{MessageCentre, MessageSeverity};
 use crate::model::{ForgeAction, ForgeBrowser, WizardStep};
-use crate::organisms::{
-    ForgeRowMode, ModalSections, ModalShell, clone_folder_note, forge_repositories, modal_bar,
-    modal_footer, modal_shell,
-};
+use crate::organisms::{ForgeRowMode, clone_folder_note, forge_repositories, modal_footer};
 use crate::picker::{directory_options, picked_paths};
 use crate::runtime::{RepositoryRuntime, keychain_answer_count, on_keychain_answer};
 use crate::theme;
@@ -401,28 +399,24 @@ impl ForgeCloneView {
                 (copy::FORGE_TITLE, self.browser_body(on_action), self.browser_footer(on_action))
             }
         };
-        let escape = Rc::clone(on_action);
-        modal_shell(
-            &ModalShell {
-                selector: FORGE_DIALOG_SELECTOR,
-                width_px: theme::FORGE_DIALOG_WIDTH_PX,
-                height_px: match self.wizard {
+        modal(FORGE_DIALOG_SELECTOR, &self.focus)
+            .size(
+                theme::FORGE_DIALOG_WIDTH_PX,
+                match self.wizard {
                     Some(WizardStep::Welcome) => theme::WELCOME_DIALOG_HEIGHT_PX,
                     _ => theme::FORGE_DIALOG_HEIGHT_PX,
                 },
-                focus: &self.focus,
-            },
-            ModalSections {
-                header: modal_bar().child(section_title(title)),
-                toolbar: div(),
-                body: layout::column(layout::NORMAL)
+            )
+            .title(title)
+            .body(
+                layout::column(layout::NORMAL)
                     .flex_1()
                     .min_h_0()
                     .child(scroll_column(FORGE_BODY_ID).p_4().child(body)),
-                footer,
-            },
-            move |_, _, cx| escape(ForgeAction::Close, cx),
-        )
+            )
+            .footer(footer)
+            .escape(on_action, ForgeAction::Close)
+            .show()
     }
 }
 

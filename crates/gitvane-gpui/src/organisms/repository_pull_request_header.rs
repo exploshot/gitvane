@@ -1,5 +1,6 @@
+use crate::organisms::modal_around;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FocusHandle, SharedString, div};
+use gpui::{AnyElement, Div, FocusHandle, SharedString};
 
 use super::repository_pull_requests::sync_control;
 use crate::atoms::{ActionHandler, TooltipExt, action_click, muted_text};
@@ -22,7 +23,7 @@ use crate::molecules::{
 };
 use crate::organisms::{
     HeaderDropdown, HeaderOverflow, HeaderScope, MenuActions, NamePromptIds, PullRequestHeader,
-    ScopeRow, discard_confirmation, name_prompt, pull_request_header, scrim_modal,
+    ScopeRow, discard_confirmation, name_prompt, pull_request_header,
 };
 use crate::theme;
 use gpui_base::v_flex;
@@ -315,7 +316,7 @@ fn release_confirmation(
             RepositoryPullRequestsAction::CancelReleaseRepositoryOffline,
         )),
     );
-    Some(scrim_modal(div().child(card)))
+    Some(modal_around(card).show())
 }
 
 pub fn repository_pull_request_header(

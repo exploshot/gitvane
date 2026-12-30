@@ -1,3 +1,4 @@
+use crate::organisms::{modal, modal_around};
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, SharedString, div};
 use workspace_runtime::repository_instructions::{
@@ -5,7 +6,6 @@ use workspace_runtime::repository_instructions::{
 };
 
 use super::discard_confirmation::discard_confirmation;
-use super::modal_overlay::{FormDialog, form_dialog, scrim_modal};
 use super::repository_servers::{server_confirm, server_dialog, server_group};
 use crate::atoms::{
     ActionHandler, action_click, action_press, edit_action, info_hint, mono_text, muted_text,
@@ -156,26 +156,20 @@ fn rule_dialog(editor: &RuleEditor, focus: &FocusHandle, on_action: &RulesHandle
     )
     .on_enter_action(on_action, RulesAction::Save)
     .autofocus(true);
-    form_dialog(
-        FormDialog {
-            selector: RULE_DIALOG_SELECTOR,
-            title: if editor.id.is_some() { copy::RULE_EDIT_TITLE } else { copy::RULE_NEW_TITLE },
-            body: explained_input(RULE_INPUT_ID, copy::RULE_FIELD, &copy::RULE_FIELD_ABOUT, input),
-            submit: secondary_button(
+    modal(RULE_DIALOG_SELECTOR, focus)
+        .title(if editor.id.is_some() { copy::RULE_EDIT_TITLE } else { copy::RULE_NEW_TITLE })
+        .body(explained_input(RULE_INPUT_ID, copy::RULE_FIELD, &copy::RULE_FIELD_ABOUT, input))
+        .cancel(
+            on_action,
+            [RULE_CANCEL_ID, copy::CANCEL],
+            RulesAction::Dismiss,
+            secondary_button(
                 RULE_SAVE_ID,
                 copy::RULE_SAVE,
                 action_click(on_action, RulesAction::Save),
             ),
-            cancel: secondary_button(
-                RULE_CANCEL_ID,
-                copy::CANCEL,
-                action_click(on_action, RulesAction::Dismiss),
-            ),
-        },
-        focus,
-        on_action,
-        RulesAction::Dismiss,
-    )
+        )
+        .show()
 }
 
 fn skill_dialog(
@@ -186,30 +180,20 @@ fn skill_dialog(
     let on = skill.state == SwitchState::On;
     let label = if on { copy::SKILL_SWITCH_OFF } else { copy::SKILL_SWITCH_ON };
     let lines = skill.content.lines().map(|line| mono_text(line.to_owned(), theme::palette().text));
-    form_dialog(
-        FormDialog {
-            selector: SKILL_DIALOG_SELECTOR,
-            title: copy::SKILLS_GROUP,
-            body: div()
-                .flex()
-                .flex_col()
-                .children(skill.path.clone().map(muted_text))
-                .children(lines),
-            submit: secondary_button(
+    modal(SKILL_DIALOG_SELECTOR, focus)
+        .title(copy::SKILLS_GROUP)
+        .body(div().flex().flex_col().children(skill.path.clone().map(muted_text)).children(lines))
+        .cancel(
+            on_action,
+            [SKILL_CLOSE_ID, copy::SKILL_CLOSE],
+            RulesAction::Dismiss,
+            secondary_button(
                 SKILL_SWITCH_ID,
                 label,
                 action_click(on_action, RulesAction::SwitchSkill(skill.id.clone(), !on)),
             ),
-            cancel: secondary_button(
-                SKILL_CLOSE_ID,
-                copy::SKILL_CLOSE,
-                action_click(on_action, RulesAction::Dismiss),
-            ),
-        },
-        focus,
-        on_action,
-        RulesAction::Dismiss,
-    )
+        )
+        .show()
 }
 
 fn removal_dialog(
@@ -234,7 +218,7 @@ fn removal_dialog(
         Box::new(action_click(on_action, RulesAction::ConfirmRemove)),
         Box::new(action_click(on_action, RulesAction::Dismiss)),
     );
-    Some(scrim_modal(div().child(card)))
+    Some(modal_around(card).show())
 }
 
 pub fn repository_rules_groups(

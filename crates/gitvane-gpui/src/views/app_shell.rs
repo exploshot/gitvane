@@ -60,8 +60,7 @@ use crate::model::{
     terminal_palette_colors, unavailable_line, unavailable_reason, without_credentials,
 };
 use crate::molecules::{
-    DialogFocus, FocusTrap, IssueClick, WindowControlHandler, backdrop, dismissable_overlay,
-    perform_window_control, window_layer, window_resize_edges,
+    DialogFocus, IssueClick, WindowControlHandler, perform_window_control, window_resize_edges,
 };
 use crate::organisms::{
     CheckoutQuestion, LfsConsent, PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab,

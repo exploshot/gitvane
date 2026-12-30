@@ -1,10 +1,10 @@
+use crate::organisms::modal;
 use gitvane_core::ai_help::AiHelpRequestDetails;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, ScrollHandle, px};
 use gpui_base::v_flex;
 use shared_types::ai_help::AiHelpConsentState;
 
-use super::modal_overlay::{FormDialog, form_dialog};
 use crate::atoms::{
     ActionHandler, ButtonKind, ScrollRegion as _, TooltipExt as _, action_press, button, meta_text,
     muted_text, scrolled_rows, virtual_list,
@@ -103,26 +103,19 @@ pub fn ai_help_consent_dialog<A: Clone + 'static>(
     let body = v_flex()
         .child(v_flex().h(px(theme::AI_HELP_CONSENT_FACTS_HEIGHT_PX)).flex_shrink_0().child(facts))
         .child(material_file_list(details, file_scroll));
-    form_dialog(
-        FormDialog {
-            selector: AI_HELP_CONSENT_SELECTOR,
-            title,
-            body,
-            cancel: button(
-                ButtonKind::Secondary,
-                AI_HELP_CONSENT_NOT_NOW_ID,
-                copy::AI_HELP_CONSENT_NOT_NOW,
-                action_press(on_action, not_now.clone()),
-            ),
-            submit: button(
+    modal(AI_HELP_CONSENT_SELECTOR, focus)
+        .title(title)
+        .body(body)
+        .cancel(
+            on_action,
+            [AI_HELP_CONSENT_NOT_NOW_ID, copy::AI_HELP_CONSENT_NOT_NOW],
+            not_now,
+            button(
                 ButtonKind::Primary,
                 AI_HELP_CONSENT_ALLOW_ID,
                 copy::AI_HELP_CONSENT_ALLOW,
                 action_press(on_action, allow),
             ),
-        },
-        focus,
-        on_action,
-        not_now,
-    )
+        )
+        .show()
 }

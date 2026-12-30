@@ -89,7 +89,7 @@ use crate::organisms::{
     ReviewMarkControl, ReviewSide, ReviewSubmitDialog, ReviewWorkspace, VerdictControl,
     check_log_modal, diff_viewer, discard_confirmation, node_canvas, pull_request_detail,
     pull_request_detail_loading, revert_hunk_action, review_preview_dock, review_submit_dialog,
-    review_workspace, scrim_modal, stack_modal, step_hunk, unsent_confirmation,
+    review_workspace, stack_modal, step_hunk, unsent_confirmation,
 };
 use crate::picker::picked_save_path;
 use crate::runtime::review_hotspots::LinkedRepository;

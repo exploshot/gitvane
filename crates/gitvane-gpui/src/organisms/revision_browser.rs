@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::organisms::modal;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -19,10 +20,7 @@ use crate::model::{
     BrowserRow, FileState, RevisionBrowserAction, RevisionBrowserModel, syntax_language,
 };
 use crate::organisms::image_sheet;
-use crate::organisms::{
-    ModalSections, ModalShell, SourceEditor, hint_footer, modal_bar, modal_empty, modal_shell,
-    modal_title_bar, source_editor,
-};
+use crate::organisms::{SourceEditor, hint_footer, modal_bar, modal_empty, source_editor};
 use crate::theme::{self, ThemeStyle};
 
 pub type RevisionBrowserHandler = ActionHandler<RevisionBrowserAction>;
@@ -40,36 +38,24 @@ pub fn revision_browser(
 ) -> AnyElement {
     let escape = Rc::clone(on_action);
     let file_open = props.model.file().is_some();
-    modal_shell(
-        &ModalShell {
-            selector: REVISION_BROWSER_MODAL_SELECTOR,
-            width_px: theme::REVISION_BROWSER_WIDTH_PX,
-            height_px: theme::REVISION_BROWSER_HEIGHT_PX,
-            focus: props.focus,
-        },
-        ModalSections {
-            header: header(props, on_action),
-            toolbar: toolbar(props, on_action),
-            body: body(props, on_action),
-            footer: footer(props),
-        },
-        move |_: &KeyDownEvent, _, cx| {
+    modal(REVISION_BROWSER_MODAL_SELECTOR, props.focus)
+        .size(theme::REVISION_BROWSER_WIDTH_PX, theme::REVISION_BROWSER_HEIGHT_PX)
+        .title(copy::revision_browser_title(props.short_revision))
+        .close(
+            on_action,
+            [REVISION_BROWSER_CLOSE_ID, copy::REVISION_BROWSER_CLOSE],
+            RevisionBrowserAction::Close,
+        )
+        .toolbar(toolbar(props, on_action))
+        .body(body(props, on_action))
+        .footer(footer(props))
+        .on_escape(move |_: &KeyDownEvent, _, cx| {
             escape(
                 if file_open { RevisionBrowserAction::Back } else { RevisionBrowserAction::Close },
                 cx,
             )
-        },
-    )
-}
-
-fn header(props: &RevisionBrowser<'_>, on_action: &RevisionBrowserHandler) -> Div {
-    modal_title_bar(
-        copy::revision_browser_title(props.short_revision),
-        None::<Div>,
-        REVISION_BROWSER_CLOSE_ID,
-        copy::REVISION_BROWSER_CLOSE,
-        press(action_click(on_action, RevisionBrowserAction::Close)),
-    )
+        })
+        .show()
 }
 
 fn toolbar(props: &RevisionBrowser<'_>, on_action: &RevisionBrowserHandler) -> Div {

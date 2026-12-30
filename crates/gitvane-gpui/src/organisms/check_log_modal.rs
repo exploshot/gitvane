@@ -1,3 +1,4 @@
+use crate::organisms::{modal, modal_around};
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -27,9 +28,8 @@ use crate::organisms::ci_runs::duration_text;
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::organisms::review_side_pane::{RerunUi, check_badge};
 use crate::organisms::{
-    FoldHandler, ModalSections, ModalShell, ci_state_tone, discard_confirmation, log_find,
-    log_line_count, log_toggle, log_view, modal_bar, modal_empty, modal_footer, modal_shell,
-    scrim_modal,
+    FoldHandler, ci_state_tone, discard_confirmation, log_find, log_line_count, log_toggle,
+    log_view, modal_bar, modal_empty, modal_footer,
 };
 use crate::theme;
 
@@ -47,20 +47,15 @@ pub fn check_log_modal(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> 
     let query_empty = props.log.is_none_or(|log| log.find().query().is_empty());
     let confirming =
         props.subject.job_id.as_deref().is_some_and(|id| props.rerun.confirming == Some(id));
-    modal_shell(
-        &ModalShell {
-            selector: REVIEW_CHECK_LOG_MODAL_SELECTOR,
-            width_px: theme::CHECK_LOG_MODAL_WIDTH_PX,
-            height_px: theme::CHECK_LOG_MODAL_HEIGHT_PX,
-            focus: props.focus,
-        },
-        ModalSections {
-            header: header(props, on_action),
-            toolbar: match props.log {
-                Some(log) => toolbar(props, log, on_action),
-                None => div(),
-            },
-            body: v_flex()
+    modal(REVIEW_CHECK_LOG_MODAL_SELECTOR, props.focus)
+        .size(theme::CHECK_LOG_MODAL_WIDTH_PX, theme::CHECK_LOG_MODAL_HEIGHT_PX)
+        .header(header(props, on_action))
+        .toolbar(match props.log {
+            Some(log) => toolbar(props, log, on_action),
+            None => div(),
+        })
+        .body(
+            v_flex()
                 .flex_1()
                 .min_h_0()
                 .children(props.subject.excerpt.clone().map(|excerpt| {
@@ -70,12 +65,12 @@ pub fn check_log_modal(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> 
                     Some(log) => body(props, log, on_action),
                     None => notice(copy::REVIEW_CHECK_NO_LOG),
                 }),
-            footer: match props.log {
-                Some(log) => footer(log),
-                None => div(),
-            },
-        },
-        move |_: &KeyDownEvent, _, cx| {
+        )
+        .footer(match props.log {
+            Some(log) => footer(log),
+            None => div(),
+        })
+        .on_escape(move |_: &KeyDownEvent, _, cx| {
             close(
                 if confirming {
                     ReviewAction::CancelRerunCheckJob
@@ -86,8 +81,8 @@ pub fn check_log_modal(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> 
                 },
                 cx,
             )
-        },
-    )
+        })
+        .show()
 }
 
 fn state_color(state: ReviewCheckState) -> u32 {
@@ -162,7 +157,7 @@ fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
             press(action_click(on_action, ReviewAction::CloseCheckLog)),
         )));
     let confirmation = confirming.then(|| {
-        scrim_modal(discard_confirmation(
+        modal_around(discard_confirmation(
             REVIEW_CHECK_RERUN_CONFIRMATION,
             copy::REVIEW_CHECK_RERUN_TITLE,
             &check.name,
@@ -171,6 +166,7 @@ fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
             Box::new(action_click(on_action, ReviewAction::ConfirmRerunCheckJob)),
             Box::new(action_click(on_action, ReviewAction::CancelRerunCheckJob)),
         ))
+        .show()
     });
     v_flex().child(bar).children(confirmation)
 }

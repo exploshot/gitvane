@@ -1,11 +1,11 @@
+use crate::organisms::modal;
 use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, ElementId, FocusHandle, SharedString, Stateful};
 
 use super::local_review::LocalReviewHandler;
-use super::modal_overlay::{FormDialog, form_dialog};
-use crate::atoms::{ButtonKind, action_press, action_press_if, button, muted_text};
+use crate::atoms::{ButtonKind, action_press_if, button, muted_text};
 use crate::copy;
 use crate::element_ids::{
     LOCAL_REVIEW_SEND_AGENT_CANCEL_ID, LOCAL_REVIEW_SEND_AGENT_CONFIRM_ID,
@@ -20,11 +20,10 @@ pub fn review_send_dialog(
     focus: &FocusHandle,
     on_action: &LocalReviewHandler,
 ) -> AnyElement {
-    form_dialog(
-        FormDialog {
-            selector: LOCAL_REVIEW_SEND_AGENT_SELECTOR,
-            title: copy::LOCAL_REVIEW_SEND_AGENT_TITLE,
-            body: v_flex()
+    modal(LOCAL_REVIEW_SEND_AGENT_SELECTOR, focus)
+        .title(copy::LOCAL_REVIEW_SEND_AGENT_TITLE)
+        .body(
+            v_flex()
                 .child(SharedString::from(copy::local_review_send_recipient(&sending.recipient)))
                 .children(
                     sending.message.clone().map(|message| muted_text(SharedString::from(message))),
@@ -39,13 +38,12 @@ pub fn review_send_dialog(
                         .child(include_chip(index, pressed, on_action))
                         .child(muted_text(SharedString::from(comment.note.clone())))
                 })),
-            cancel: button(
-                ButtonKind::Secondary,
-                LOCAL_REVIEW_SEND_AGENT_CANCEL_ID,
-                copy::CANCEL,
-                action_press(on_action, LocalReviewAction::CancelSend),
-            ),
-            submit: button(
+        )
+        .cancel(
+            on_action,
+            [LOCAL_REVIEW_SEND_AGENT_CANCEL_ID, copy::CANCEL],
+            LocalReviewAction::CancelSend,
+            button(
                 ButtonKind::Primary,
                 LOCAL_REVIEW_SEND_AGENT_CONFIRM_ID,
                 copy::LOCAL_REVIEW_SEND_AGENT_CONFIRM,
@@ -55,11 +53,8 @@ pub fn review_send_dialog(
                     LocalReviewAction::ConfirmSend,
                 ),
             ),
-        },
-        focus,
-        on_action,
-        LocalReviewAction::CancelSend,
-    )
+        )
+        .show()
 }
 
 fn include_chip(index: usize, pressed: bool, on_action: &LocalReviewHandler) -> Stateful<Div> {

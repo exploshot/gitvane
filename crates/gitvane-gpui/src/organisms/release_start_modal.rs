@@ -1,3 +1,4 @@
+use crate::organisms::modal;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, div, px};
 use gpui_base::v_flex;
@@ -17,7 +18,7 @@ use crate::model::{
 };
 use crate::molecules::labeled_input;
 use crate::organisms::flow_windows::repository_choices;
-use crate::organisms::{ModalSections, ModalShell, modal_bar, modal_shell};
+use crate::organisms::modal_bar;
 use crate::theme;
 
 fn step_card(row: &ReleaseStepRow) -> Div {
@@ -159,24 +160,16 @@ fn release_window(
     footer: Div,
     on_action: &ActionHandler<FlowAction>,
 ) -> AnyElement {
-    let shell = ModalShell {
-        selector: RELEASE_DIALOG_SELECTOR,
-        width_px: theme::FORM_DIALOG_WIDTH_PX,
-        height_px: theme::RELEASE_DIALOG_HEIGHT_PX,
-        focus,
-    };
-    let sections = ModalSections {
-        header: modal_bar().child(section_title(copy::RELEASE_FLOW_TITLE)).child(info_hint(
+    modal(RELEASE_DIALOG_SELECTOR, focus)
+        .size(theme::FORM_DIALOG_WIDTH_PX, theme::RELEASE_DIALOG_HEIGHT_PX)
+        .title(copy::RELEASE_FLOW_TITLE)
+        .header_extra([info_hint(
             RELEASE_HINT_ID,
             copy::RELEASE_FLOW_TITLE,
             copy::RELEASE_APPROVAL_HINT,
-        )),
-        toolbar: div(),
-        body: div().flex_1().min_h_0().child(body.scroll_y_fit(RELEASE_BODY_ID)),
-        footer,
-    };
-    let escape = on_action.clone();
-    modal_shell(&shell, sections, move |_, _, cx| {
-        escape(FlowAction::Release(ReleaseStartAction::Close), cx)
-    })
+        )])
+        .escape(on_action, FlowAction::Release(ReleaseStartAction::Close))
+        .body(div().flex_1().min_h_0().child(body.scroll_y_fit(RELEASE_BODY_ID)))
+        .footer(footer)
+        .show()
 }

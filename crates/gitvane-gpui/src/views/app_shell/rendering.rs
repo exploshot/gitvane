@@ -1,4 +1,5 @@
 use super::*;
+use crate::organisms::modal_around;
 
 fn cached_while_terminal_open<V: Render>(view: &Entity<V>, cache: bool) -> AnyElement {
     if cache {
@@ -133,94 +134,85 @@ impl Render for AppShell {
             .map_or(0.0, |repository| repository.read(cx).right_controls_width_px());
         let lfs_consent = self.lfs_consent.as_mut().map(|question| question.render(window, cx));
         let footer = self.footer.read(cx);
-        let modal = footer.shortcuts_filter().cloned().map(|filter| {
+        let shortcuts = footer.shortcuts_filter().cloned().map(|filter| {
             let footer_entity = self.footer.clone();
-            window_layer(
-                backdrop()
-                    .key_context(TEXT_FIELD_CONTEXT)
-                    .track_focus(footer.shortcuts_focus())
-                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                        this.footer.update(cx, |footer, cx| footer.shortcuts_key(event, window, cx))
-                    }))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, window, cx| {
-                            this.footer
-                                .update(cx, |footer, cx| footer.toggle_shortcuts(window, cx));
-                            window.prevent_default();
-                        }),
-                    )
-                    .child(
-                        div()
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(shortcuts_modal(
-                                cx.global::<ShortcutRegistry>(),
-                                footer.shortcuts_query(),
-                                &filter,
-                                window.viewport_size().height * theme::OVERLAY_MAX_HEIGHT_FRACTION,
-                                move |_: &ClickEvent, window, cx| {
-                                    footer_entity.update(cx, |footer, cx| {
-                                        footer.toggle_shortcuts(window, cx)
-                                    })
-                                },
-                            )),
-                    ),
-                0,
-            )
+            let focus = footer.shortcuts_focus().clone();
+            let keys = cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.footer.update(cx, |footer, cx| footer.shortcuts_key(event, window, cx))
+            });
+            modal_around(shortcuts_modal(
+                cx.global::<ShortcutRegistry>(),
+                footer.shortcuts_query(),
+                &filter,
+                window.viewport_size().height * theme::OVERLAY_MAX_HEIGHT_FRACTION,
+                move |_: &ClickEvent, window, cx| {
+                    footer_entity.update(cx, |footer, cx| footer.toggle_shortcuts(window, cx))
+                },
+            ))
+            .untrapped()
+            .priority(0)
+            .dismiss_outside(cx.listener(|this, _, window, cx| {
+                this.footer.update(cx, |footer, cx| footer.toggle_shortcuts(window, cx));
+            }))
+            .frame(move |frame| {
+                frame.key_context(TEXT_FIELD_CONTEXT).track_focus(&focus).on_key_down(keys)
+            })
+            .show()
         });
         let palette_overlay = self.palette_input.as_ref().map(|input| {
             let shell = cx.entity();
             let on_pick: PickHandler = Rc::new(move |target, window, cx| {
                 shell.update(cx, |shell, cx| shell.run_target(target, window, cx))
             });
-            window_layer(
-                dismissable_overlay(
-                    command_palette(
-                        &self.palette,
-                        input.state(),
-                        window.viewport_size().height * theme::OVERLAY_MAX_HEIGHT_FRACTION,
-                        &self.palette_scroll,
-                        &on_pick,
-                    ),
-                    cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                        this.toggle_palette(window, cx)
-                    }),
-                )
-                .key_context(TEXT_FIELD_TAB_OWNER_CONTEXT)
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                    this.palette_key(event, window, cx)
-                }))
-                .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
-                    this.step_palette(HighlightStep::Previous, cx);
-                    cx.stop_propagation();
-                }))
-                .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
-                    this.step_palette(HighlightStep::Next, cx);
-                    cx.stop_propagation();
-                })),
-                0,
+            let keys = cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.palette_key(event, window, cx)
+            });
+            let up = cx.listener(|this, _: &MoveUp, _, cx| {
+                this.step_palette(HighlightStep::Previous, cx);
+                cx.stop_propagation();
+            });
+            let down = cx.listener(|this, _: &MoveDown, _, cx| {
+                this.step_palette(HighlightStep::Next, cx);
+                cx.stop_propagation();
+            });
+            modal_around(command_palette(
+                &self.palette,
+                input.state(),
+                window.viewport_size().height * theme::OVERLAY_MAX_HEIGHT_FRACTION,
+                &self.palette_scroll,
+                &on_pick,
+            ))
+            .untrapped()
+            .priority(0)
+            .dismiss_outside(
+                cx.listener(|this, _: &MouseDownEvent, window, cx| this.toggle_palette(window, cx)),
             )
+            .frame(move |frame| {
+                frame
+                    .key_context(TEXT_FIELD_TAB_OWNER_CONTEXT)
+                    .on_key_down(keys)
+                    .capture_action(up)
+                    .capture_action(down)
+            })
+            .show()
         });
         let source_overlay = self.source_dialog.as_ref().map(|form| {
             let shell = cx.entity();
             let on_source: ActionHandler<SourceDialogAction> = Rc::new(move |action, cx| {
                 shell.update(cx, |shell, cx| shell.source_action(action, cx))
             });
-            window_layer(
-                dismissable_overlay(
-                    source_dialog(form, &on_source, &self.clone_target_focus, cx),
-                    cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                        this.close_source_dialog();
-                        cx.notify();
-                    }),
-                )
-                .trap_focus(&self.source_focus)
+            modal_around(source_dialog(form, &on_source, &self.clone_target_focus, cx))
+                .focus(&self.source_focus)
+                .priority(0)
+                .dismiss_outside(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    this.close_source_dialog();
+                    cx.notify();
+                }))
                 .on_escape(cx.listener(|this, _: &KeyDownEvent, _, cx| {
                     this.close_source_dialog();
                     cx.notify();
-                })),
-                0,
-            )
+                }))
+                .show()
         });
         let sign_in = self.settings.as_ref().map(|view| view.read(cx).sign_in_window());
         div()
@@ -503,7 +495,7 @@ impl Render for AppShell {
                     .child(self.messages.clone()),
             )
             .child(self.footer.clone())
-            .children(modal)
+            .children(shortcuts)
             .children(self.dashboard.read(cx).consent())
             .children(palette_overlay)
             .children(source_overlay)

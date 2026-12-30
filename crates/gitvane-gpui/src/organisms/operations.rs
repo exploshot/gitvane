@@ -1,12 +1,9 @@
-use super::{
-    ModalSections, ModalShell, confirmation_card, discard_confirmation, modal_footer, modal_shell,
-    scrim_modal,
-};
+use super::{confirmation_card, discard_confirmation, modal_footer};
 use crate::molecules::content_layout as layout;
+use crate::organisms::{modal, modal_around};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, KeyDownEvent, ScrollHandle,
-    SharedString, Stateful, Window, div, px, rgb,
+    AnyElement, Div, ElementId, FocusHandle, ScrollHandle, SharedString, Stateful, div, px, rgb,
 };
 use shared_types::RebaseAction;
 use std::rc::Rc;
@@ -57,7 +54,7 @@ pub fn sequence_abort(
     kind: OperationKind,
     on_action: &ActionHandler<OperationAction>,
 ) -> AnyElement {
-    scrim_modal(discard_confirmation(
+    modal_around(discard_confirmation(
         SEQUENCE_ABORT_CONFIRMATION,
         copy::SEQUENCE_ABORT_TITLE,
         kind.job_label(),
@@ -66,6 +63,7 @@ pub fn sequence_abort(
         Box::new(action_click(on_action, OperationAction::ConfirmAbort)),
         Box::new(action_click(on_action, OperationAction::CancelAbort)),
     ))
+    .show()
 }
 
 pub struct StateAction {
@@ -165,22 +163,12 @@ pub fn integration_dialog(
             copy::CANCEL,
             press(action_click(on_action, OperationAction::CloseIntegration)),
         ));
-    let escape = Rc::clone(on_action);
-    modal_shell(
-        &ModalShell {
-            selector: INTEGRATION_DIALOG_SELECTOR,
-            width_px: theme::FORM_DIALOG_WIDTH_PX,
-            height_px: theme::REBASE_MODAL_HEIGHT_PX,
-            focus,
-        },
-        ModalSections {
-            header: div(),
-            toolbar: div(),
-            body: div().flex().flex_col().flex_1().min_h_0().child(body),
-            footer: controls,
-        },
-        move |_: &KeyDownEvent, _, cx| escape(OperationAction::CloseIntegration, cx),
-    )
+    modal(INTEGRATION_DIALOG_SELECTOR, focus)
+        .size(theme::FORM_DIALOG_WIDTH_PX, theme::REBASE_MODAL_HEIGHT_PX)
+        .body(div().flex().flex_col().flex_1().min_h_0().child(body))
+        .footer(controls)
+        .escape(on_action, OperationAction::CloseIntegration)
+        .show()
 }
 fn moved_commits(dialog: &IntegrationDialog, on_action: &ActionHandler<OperationAction>) -> Div {
     let remaining = dialog.remaining_commits();
@@ -245,7 +233,7 @@ fn session_block(
     };
     v_flex().child(recovery_row(SharedString::from(row.label.clone()), controls)).children(
         (confirming == Some(row.index)).then(|| {
-            scrim_modal(discard_confirmation(
+            modal_around(discard_confirmation(
                 SESSION_ABORT_CONFIRMATION,
                 copy::SESSION_ABORT_TITLE,
                 &row.label,
@@ -254,6 +242,7 @@ fn session_block(
                 Box::new(action_click(on_action, OperationAction::ConfirmSessionAbort)),
                 Box::new(action_click(on_action, OperationAction::CancelSessionAbort)),
             ))
+            .show()
         }),
     )
 }
@@ -631,7 +620,7 @@ fn recovery_block(
         .child(recovery_row(SharedString::from(row.label.clone()), controls))
         .children(row.details.iter().map(|line| muted_row(SharedString::from(line.clone()))))
         .children((confirming == Some(row.index)).then(|| {
-            scrim_modal(discard_confirmation(
+            modal_around(discard_confirmation(
                 REBASE_ABORT_CONFIRMATION,
                 copy::REBASE_ABORT_TITLE,
                 &row.label,
@@ -640,6 +629,7 @@ fn recovery_block(
                 Box::new(action_click(on_action, OperationAction::ConfirmRecoverAbort)),
                 Box::new(action_click(on_action, OperationAction::CancelRecoverAbort)),
             ))
+            .show()
         }))
 }
 #[derive(Default)]
@@ -893,31 +883,16 @@ pub fn conflicts_leave_modal(
         confirm: copy::CONFLICTS_LEAVE_CONFIRM,
         subject: String::new(),
     };
-    modal_shell(
-        &ModalShell {
-            selector: CONFLICTS_LEAVE_MODAL_SELECTOR,
-            width_px: theme::CONFIRM_MODAL_WIDTH_PX,
-            height_px: theme::CONFLICTS_LEAVE_MODAL_HEIGHT_PX,
-            focus,
-        },
-        ModalSections {
-            header: div(),
-            toolbar: div(),
-            body: div().p_3().child(confirmation_card(
-                &text,
-                &ConsequenceView::none(),
-                Box::new(action_click(on_action, OperationAction::ConfirmCloseConflicts)),
-                Box::new(action_click(on_action, OperationAction::CancelCloseConflicts)),
-            )),
-            footer: div(),
-        },
-        {
-            let cancel = action_click(on_action, OperationAction::CancelCloseConflicts);
-            move |_: &KeyDownEvent, window: &mut Window, cx: &mut App| {
-                cancel(&ClickEvent::default(), window, cx)
-            }
-        },
-    )
+    modal(CONFLICTS_LEAVE_MODAL_SELECTOR, focus)
+        .size(theme::CONFIRM_MODAL_WIDTH_PX, theme::CONFLICTS_LEAVE_MODAL_HEIGHT_PX)
+        .body(div().p_3().child(confirmation_card(
+            &text,
+            &ConsequenceView::none(),
+            Box::new(action_click(on_action, OperationAction::ConfirmCloseConflicts)),
+            Box::new(action_click(on_action, OperationAction::CancelCloseConflicts)),
+        )))
+        .escape(on_action, OperationAction::CancelCloseConflicts)
+        .show()
 }
 
 fn bounds_field(
@@ -1143,16 +1118,11 @@ pub fn git_undo_modal(
         GIT_UNDO_CANCEL_ID, GIT_UNDO_CONFIRM_ID, GIT_UNDO_MODAL_SELECTOR, GIT_UNDO_REMOTES_ID,
     };
     let label = if confirmation.redo { copy::REDO_LABEL } else { copy::UNDO_LABEL };
-    modal_shell(
-        &ModalShell {
-            selector: GIT_UNDO_MODAL_SELECTOR,
-            width_px: theme::CONFIRM_MODAL_WIDTH_PX,
-            height_px: theme::UNDO_MODAL_HEIGHT_PX,
-            focus,
-        },
-        ModalSections {
-            header: super::modal_bar().child(section_title(label)),
-            toolbar: v_flex()
+    modal(GIT_UNDO_MODAL_SELECTOR, focus)
+        .size(theme::CONFIRM_MODAL_WIDTH_PX, theme::UNDO_MODAL_HEIGHT_PX)
+        .title(label)
+        .toolbar(
+            v_flex()
                 .p_3()
                 .flex_none()
                 .child(
@@ -1165,7 +1135,9 @@ pub fn git_undo_modal(
                 .children(
                     confirmation.step.moves_files.then(|| muted_text(copy::UNDO_FILES_WARNING)),
                 ),
-            body: v_flex()
+        )
+        .body(
+            v_flex()
                 .flex_1()
                 .min_h_0()
                 .px_3()
@@ -1186,23 +1158,20 @@ pub fn git_undo_modal(
                     .flex_1()
                     .min_h_0(),
                 ),
-            footer: super::modal_bar()
-                .justify_end()
-                .child(secondary_button(
-                    GIT_UNDO_CANCEL_ID,
-                    copy::CANCEL,
-                    action_click(on_action, OperationAction::CancelUndo),
-                ))
-                .child(button(
-                    ButtonKind::Primary,
-                    GIT_UNDO_CONFIRM_ID,
-                    label,
-                    press(action_click(on_action, OperationAction::ConfirmUndo)),
-                )),
-        },
-        {
-            let cancel = action_click(on_action, OperationAction::CancelUndo);
-            move |_, window, cx| cancel(&ClickEvent::default(), window, cx)
-        },
-    )
+        )
+        .actions(
+            secondary_button(
+                GIT_UNDO_CANCEL_ID,
+                copy::CANCEL,
+                action_click(on_action, OperationAction::CancelUndo),
+            ),
+            button(
+                ButtonKind::Primary,
+                GIT_UNDO_CONFIRM_ID,
+                label,
+                press(action_click(on_action, OperationAction::ConfirmUndo)),
+            ),
+        )
+        .escape(on_action, OperationAction::CancelUndo)
+        .show()
 }

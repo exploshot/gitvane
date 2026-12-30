@@ -1,3 +1,4 @@
+use crate::organisms::modal_around;
 use std::collections::BTreeSet;
 use std::time::SystemTime;
 
@@ -19,10 +20,8 @@ use crate::messages::MessageSeverity;
 use crate::model::{
     DependencyAction, DependencyConfigDialog, DependencyInsightsModel, DependencySettled, epoch_day,
 };
-use crate::molecules::{DetailsAction, FocusTrap, window_layer};
-use crate::organisms::{
-    dependency_config_dialog, dependency_detail_pane, dependency_fix_dialog, modal_frame_sized,
-};
+use crate::molecules::DetailsAction;
+use crate::organisms::{dependency_config_dialog, dependency_detail_pane, dependency_fix_dialog};
 use crate::runtime::{CorpusRefreshEvent, DependencyDetailRequest, RuntimeFuture};
 use crate::theme;
 
@@ -421,15 +420,16 @@ impl RepositoryView {
         }
         let fix = self.history_deps().fix_view().filter(|fix| fix.open)?;
         let panel = dependency_fix_dialog(&fix, &self.dependency_handler(cx));
-        Some(window_layer(
-            modal_frame_sized(panel, theme::DEPENDENCY_CONFIG_MODAL_WIDTH_PX)
-                .trap_focus(&self.dependency_config_focus)
+        Some(
+            modal_around(panel)
+                .width(theme::DEPENDENCY_CONFIG_MODAL_WIDTH_PX)
+                .focus(&self.dependency_config_focus)
                 .on_escape(cx.listener(|this, _: &KeyDownEvent, _, cx| {
                     this.history_deps_mut().explore_mut().dismiss_plan();
                     cx.notify();
-                })),
-            theme::MODAL_SHELL_PRIORITY,
-        ))
+                }))
+                .show(),
+        )
     }
 
     pub(super) fn dependency_config_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -439,15 +439,17 @@ impl RepositoryView {
                 this.dismiss_dependency_config();
                 cx.notify();
             }));
-        Some(window_layer(
-            modal_frame_sized(panel, theme::DEPENDENCY_CONFIG_MODAL_WIDTH_PX)
-                .trap_focus(&self.dependency_config_focus)
+        Some(
+            modal_around(panel)
+                .width(theme::DEPENDENCY_CONFIG_MODAL_WIDTH_PX)
+                .priority(1)
+                .focus(&self.dependency_config_focus)
                 .on_escape(cx.listener(|this, _: &KeyDownEvent, _, cx| {
                     this.dismiss_dependency_config();
                     cx.notify();
-                })),
-            1,
-        ))
+                }))
+                .show(),
+        )
     }
 
     fn load_dependency_detail(&mut self, scan: bool, cx: &mut Context<Self>) {

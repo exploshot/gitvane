@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::organisms::{modal, modal_around};
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -32,10 +33,8 @@ use crate::molecules::{
     PickerRow, action_cells, action_row, empty_state, field_row, fill_list, option_row,
     picker_dropdown,
 };
-use crate::organisms::modal_overlay::{FormDialog, form_dialog};
 use crate::organisms::{
-    ModalSections, ModalShell, labelled_confirmation, modal_bar, modal_footer, modal_shell,
-    modal_title_bar, scrim_modal, settings_tree_frame, settings_tree_row,
+    labelled_confirmation, modal_bar, modal_footer, settings_tree_frame, settings_tree_row,
 };
 use crate::theme::{self, ThemeStyle};
 
@@ -92,34 +91,21 @@ pub fn manage_modal(
     on_action: &ManagementHandler,
     on_escape: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let close = press(action_click(on_action, ManagementAction::Close));
     let body = gpui_base::h_flex()
         .items_stretch()
         .flex_1()
         .min_h_0()
         .child(navigation(tab, on_action))
         .child(v_flex().flex_1().min_w_0().min_h_0().child(page.toolbar).child(page.body));
-    modal_shell(
-        &ModalShell {
-            selector: MANAGEMENT_PANEL_SELECTOR,
-            width_px: theme::PAGE_MODAL_WIDTH_PX,
-            height_px: theme::PAGE_MODAL_HEIGHT_PX,
-            focus,
-        },
-        ModalSections {
-            header: modal_title_bar(
-                copy::MANAGE_REPOSITORY,
-                badges,
-                MANAGEMENT_CLOSE_ID,
-                copy::MANAGE_CLOSE,
-                close,
-            ),
-            toolbar: div(),
-            body,
-            footer: page.footer,
-        },
-        on_escape,
-    )
+    modal(MANAGEMENT_PANEL_SELECTOR, focus)
+        .size(theme::PAGE_MODAL_WIDTH_PX, theme::PAGE_MODAL_HEIGHT_PX)
+        .title(copy::MANAGE_REPOSITORY)
+        .header_extra(badges)
+        .close(on_action, [MANAGEMENT_CLOSE_ID, copy::MANAGE_CLOSE], ManagementAction::Close)
+        .body(body)
+        .footer(page.footer)
+        .on_escape(on_escape)
+        .show()
 }
 
 pub fn management_page(
@@ -150,26 +136,20 @@ pub fn management_dialog(
     on_edit: &ActionHandler<DraftEdit>,
 ) -> AnyElement {
     let spec = form.spec;
-    form_dialog(
-        FormDialog {
-            selector: MANAGEMENT_DIALOG_SELECTOR,
-            title,
-            body: v_flex().children(form_fields(&form, on_action, on_edit)),
-            submit: secondary_button(
+    modal(MANAGEMENT_DIALOG_SELECTOR, focus)
+        .title(title)
+        .body(v_flex().children(form_fields(&form, on_action, on_edit)))
+        .cancel(
+            on_action,
+            [MANAGEMENT_CANCEL_ID, copy::CANCEL],
+            ManagementAction::CloseForm,
+            secondary_button(
                 MANAGEMENT_SUBMIT_ID,
                 spec.submit_label,
                 action_click(on_action, spec.submit),
             ),
-            cancel: secondary_button(
-                MANAGEMENT_CANCEL_ID,
-                copy::CANCEL,
-                action_click(on_action, ManagementAction::CloseForm),
-            ),
-        },
-        focus,
-        on_action,
-        ManagementAction::CloseForm,
-    )
+        )
+        .show()
 }
 
 fn section_actions(tab: ManagementTab, on_action: &ManagementHandler) -> Vec<Stateful<Div>> {
@@ -484,10 +464,11 @@ pub fn management_confirmation(
     consequence: &ConsequenceView,
     on_action: &ManagementHandler,
 ) -> AnyElement {
-    scrim_modal(confirmation_card(
+    modal_around(confirmation_card(
         text,
         consequence,
         Box::new(action_click(on_action, ManagementAction::Confirm)),
         Box::new(action_click(on_action, ManagementAction::Cancel)),
     ))
+    .show()
 }

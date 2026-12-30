@@ -1,7 +1,6 @@
-use std::rc::Rc;
-
+use crate::organisms::modal;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, Stateful, div};
+use gpui::{AnyElement, Div, FocusHandle, Stateful, div};
 use gpui_base::v_flex;
 
 use crate::atoms::{
@@ -15,7 +14,7 @@ use crate::element_ids::{
 };
 use crate::model::{SwitchDialogAction, SwitchDialogOperation, SwitchDialogState};
 use crate::molecules::option_row;
-use crate::organisms::{ModalSections, ModalShell, modal_bar, modal_footer, modal_shell};
+use crate::organisms::modal_footer;
 use crate::theme::{self, ThemeStyle};
 use shared_types::SwitchChangesChoice;
 
@@ -26,27 +25,19 @@ pub fn switch_dialog(
     focus: &FocusHandle,
     on_action: &SwitchDialogHandler,
 ) -> AnyElement {
-    let close = Rc::clone(on_action);
-    modal_shell(
-        &ModalShell {
-            selector: SWITCH_DIALOG_SELECTOR,
-            width_px: theme::SWITCH_DIALOG_WIDTH_PX,
-            height_px: theme::SWITCH_DIALOG_HEIGHT_PX,
-            focus,
-        },
-        ModalSections {
-            header: modal_bar().child(section_title(state.title())),
-            toolbar: div().px_3().h_6().flex_none().children(state.head_moved.then(|| {
-                div()
-                    .debug_selector(|| SWITCH_DIALOG_NOTICE_ID.to_owned())
-                    .type_secondary()
-                    .child(copy::SWITCH_DIALOG_HEAD_MOVED)
-            })),
-            body: body(state, on_action),
-            footer: footer(state, on_action),
-        },
-        move |_: &KeyDownEvent, _, cx| close(SwitchDialogAction::Cancel, cx),
-    )
+    modal(SWITCH_DIALOG_SELECTOR, focus)
+        .size(theme::SWITCH_DIALOG_WIDTH_PX, theme::SWITCH_DIALOG_HEIGHT_PX)
+        .title(state.title())
+        .toolbar(div().px_3().h_6().flex_none().children(state.head_moved.then(|| {
+            div()
+                .debug_selector(|| SWITCH_DIALOG_NOTICE_ID.to_owned())
+                .type_secondary()
+                .child(copy::SWITCH_DIALOG_HEAD_MOVED)
+        })))
+        .body(body(state, on_action))
+        .footer(footer(state, on_action))
+        .escape(on_action, SwitchDialogAction::Cancel)
+        .show()
 }
 
 fn file_section(label: &'static str, paths: &[String], hint: Option<&'static str>) -> Option<Div> {

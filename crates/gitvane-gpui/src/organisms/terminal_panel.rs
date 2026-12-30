@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::organisms::{modal, modal_around};
 use gitvane_terminal::{PastePreview, PastePreviewLine};
 use gpui::prelude::*;
 use gpui::{
@@ -28,10 +29,7 @@ use crate::model::{
     ConsequenceView, ManagementConfirmation, RowHeights, TerminalEndReason, TerminalPanelAction,
     TerminalTab, TerminalTabId, TerminalTabStatus, TerminalTabs, columns_for, wrapped_rows,
 };
-use crate::organisms::{
-    ModalSections, ModalShell, labelled_confirmation, modal_shell, trapped_modal,
-    unsent_confirmation,
-};
+use crate::organisms::{labelled_confirmation, unsent_confirmation};
 use crate::theme;
 
 fn tab_label(tab: &TerminalTab, bell: bool) -> impl IntoElement {
@@ -297,18 +295,17 @@ fn program_confirmation(
         reserves_space: true,
         listed: Vec::new(),
     };
-    trapped_modal(
-        labelled_confirmation(
-            ids,
-            text,
-            &consequence,
-            (ButtonKind::Primary, copy::CANCEL, None),
-            true,
-            on_confirm,
-            on_cancel,
-        ),
-        focus,
-    )
+    modal_around(labelled_confirmation(
+        ids,
+        text,
+        &consequence,
+        (ButtonKind::Primary, copy::CANCEL, None),
+        true,
+        on_confirm,
+        on_cancel,
+    ))
+    .focus(focus)
+    .show()
 }
 
 pub fn terminal_busy_confirmation(
@@ -450,24 +447,11 @@ pub fn terminal_paste_confirmation(
         .map(|line| paste_preview_row(line, columns))
         .collect();
     let list = flow_list(TERMINAL_PASTE_LIST_ID, scroll, &heights, window, rows, None);
-    modal_shell(
-        &ModalShell {
-            selector: TERMINAL_PASTE_SELECTOR,
-            width_px: theme::CONFIRM_MODAL_WIDTH_PX,
-            height_px: theme::TERMINAL_PASTE_MODAL_HEIGHT_PX,
-            focus,
-        },
-        ModalSections {
-            header: terminal_paste_header(preview),
-            toolbar: div(),
-            body: div().flex_1().min_h_0().child(list),
-            footer: terminal_paste_footer(on_action),
-        },
-        {
-            let cancel = action_click(on_action, TerminalPanelAction::CancelPaste);
-            move |_: &KeyDownEvent, window: &mut Window, cx: &mut App| {
-                cancel(&ClickEvent::default(), window, cx)
-            }
-        },
-    )
+    modal(TERMINAL_PASTE_SELECTOR, focus)
+        .size(theme::CONFIRM_MODAL_WIDTH_PX, theme::TERMINAL_PASTE_MODAL_HEIGHT_PX)
+        .header(terminal_paste_header(preview))
+        .body(div().flex_1().min_h_0().child(list))
+        .footer(terminal_paste_footer(on_action))
+        .escape(on_action, TerminalPanelAction::CancelPaste)
+        .show()
 }

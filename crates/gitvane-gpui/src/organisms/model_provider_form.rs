@@ -1,8 +1,8 @@
+use crate::organisms::{modal, modal_around};
 use gitvane_core::antigravity::{ANTIGRAVITY_TERMS_NOTE, ANTIGRAVITY_TERMS_URL};
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, div, px};
 
-use super::modal_overlay::{FormDialog, form_dialog};
 use crate::atoms::{
     ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, press, press_if,
     stepper, text_input,
@@ -17,7 +17,6 @@ use crate::molecules::content_layout as layout;
 use crate::molecules::{
     RowHeading, SelectState, explained_input, explained_select_row, settings_row_frame,
 };
-use crate::organisms::scrim_modal;
 use crate::organisms::{agreement_card, discard_confirmation};
 use crate::theme;
 
@@ -47,7 +46,7 @@ fn field_row(
 }
 
 fn remove_confirmation(label: &str, on_action: &ActionHandler<ModelFormAction>) -> AnyElement {
-    scrim_modal(discard_confirmation(
+    modal_around(discard_confirmation(
         MODEL_REMOVE_CONFIRMATION,
         copy::MODEL_REMOVE_TITLE,
         label,
@@ -56,6 +55,7 @@ fn remove_confirmation(label: &str, on_action: &ActionHandler<ModelFormAction>) 
         Box::new(action_click(on_action, ModelFormAction::Submit)),
         Box::new(action_click(on_action, ModelFormAction::Cancel)),
     ))
+    .show()
 }
 
 fn antigravity_terms(on_action: &ActionHandler<ModelFormAction>) -> AnyElement {
@@ -65,12 +65,13 @@ fn antigravity_terms(on_action: &ActionHandler<ModelFormAction>) -> AnyElement {
         confirm: copy::MODEL_ANTIGRAVITY_TERMS_CONFIRM,
         subject: ANTIGRAVITY_TERMS_URL.to_owned(),
     };
-    scrim_modal(agreement_card(
+    modal_around(agreement_card(
         MODEL_TERMS_CONFIRMATION,
         &text,
         Box::new(action_click(on_action, ModelFormAction::Submit)),
         Box::new(action_click(on_action, ModelFormAction::Cancel)),
     ))
+    .show()
 }
 
 fn concurrency_row(form: &ModelForm, on_action: &ActionHandler<ModelFormAction>) -> Div {
@@ -114,35 +115,34 @@ pub fn model_provider_dialog(
             on_action,
         )
     });
-    Some(form_dialog(
-        FormDialog {
-            selector: MODEL_FORM_ID,
-            title,
-            body: layout::column(layout::NORMAL).child(
-                layout::column(layout::LOOSE)
-                    .flex_shrink_0()
-                    .when(form.adding(), |body| body.min_h(px(theme::MODEL_KEY_FORM_HEIGHT_PX)))
-                    .children(lane)
-                    .children(form.fields().iter().map(|field| field_row(form, *field, on_action)))
-                    .children(form.adding().then(|| concurrency_row(form, on_action))),
-            ),
-            cancel: button(
-                ButtonKind::Secondary,
-                MODEL_CANCEL_ID,
-                copy::CANCEL,
-                press(action_click(on_action, ModelFormAction::Cancel)),
-            ),
-            submit: button(
-                ButtonKind::Primary,
-                MODEL_ADD_SUBMIT_ID,
-                submit,
-                press(action_click(on_action, ModelFormAction::Submit)),
-            ),
-        },
-        focus,
-        on_action,
-        ModelFormAction::Cancel,
-    ))
+    Some(
+        modal(MODEL_FORM_ID, focus)
+            .title(title)
+            .body(
+                layout::column(layout::NORMAL).child(
+                    layout::column(layout::LOOSE)
+                        .flex_shrink_0()
+                        .when(form.adding(), |body| body.min_h(px(theme::MODEL_KEY_FORM_HEIGHT_PX)))
+                        .children(lane)
+                        .children(
+                            form.fields().iter().map(|field| field_row(form, *field, on_action)),
+                        )
+                        .children(form.adding().then(|| concurrency_row(form, on_action))),
+                ),
+            )
+            .cancel(
+                on_action,
+                [MODEL_CANCEL_ID, copy::CANCEL],
+                ModelFormAction::Cancel,
+                button(
+                    ButtonKind::Primary,
+                    MODEL_ADD_SUBMIT_ID,
+                    submit,
+                    press(action_click(on_action, ModelFormAction::Submit)),
+                ),
+            )
+            .show(),
+    )
 }
 
 pub fn model_provider_form(form: &ModelForm, on_action: &ActionHandler<ModelFormAction>) -> Div {

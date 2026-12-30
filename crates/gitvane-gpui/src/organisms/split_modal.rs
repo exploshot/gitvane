@@ -1,3 +1,4 @@
+use crate::organisms::modal;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -18,9 +19,7 @@ use crate::element_ids::{
 };
 use crate::model::{SplitAction, SplitBucket, SplitCard, SplitModel, SplitRow};
 use crate::molecules::content_layout as layout;
-use crate::organisms::{
-    ModalShell, TitleClose, closing_shell, modal_bar, modal_empty, modal_footer,
-};
+use crate::organisms::{modal_bar, modal_empty, modal_footer};
 use crate::theme::{self, ThemeStyle};
 
 pub type SplitHandler = ActionHandler<SplitAction>;
@@ -34,23 +33,14 @@ pub struct SplitModal<'a> {
 }
 
 pub fn split_modal(props: &SplitModal<'_>, on_action: &SplitHandler) -> AnyElement {
-    closing_shell(
-        &ModalShell {
-            selector: SPLIT_MODAL_SELECTOR,
-            width_px: theme::SPLIT_MODAL_WIDTH_PX,
-            height_px: theme::SPLIT_MODAL_HEIGHT_PX,
-            focus: props.focus,
-        },
-        TitleClose {
-            title: copy::SPLIT_OPEN.into(),
-            id: SPLIT_CLOSE_ID,
-            label: copy::SPLIT_CLOSE,
-            action: SplitAction::Close,
-        },
-        None::<Div>,
-        [toolbar(props, on_action), body(props, on_action), footer(props, on_action)],
-        on_action,
-    )
+    modal(SPLIT_MODAL_SELECTOR, props.focus)
+        .size(theme::SPLIT_MODAL_WIDTH_PX, theme::SPLIT_MODAL_HEIGHT_PX)
+        .title(copy::SPLIT_OPEN)
+        .close(on_action, [SPLIT_CLOSE_ID, copy::SPLIT_CLOSE], SplitAction::Close)
+        .toolbar(toolbar(props, on_action))
+        .body(body(props, on_action))
+        .footer(footer(props, on_action))
+        .show()
 }
 
 fn toolbar(props: &SplitModal<'_>, on_action: &SplitHandler) -> Div {

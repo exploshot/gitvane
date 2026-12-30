@@ -1,14 +1,16 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, FocusHandle, KeyDownEvent, SharedString, Stateful, Window, div, px, rgb,
+    AnyElement, App, Div, FocusHandle, KeyDownEvent, MouseDownEvent, SharedString, Stateful,
+    Window, div, px, rgb,
 };
 use gpui_base::v_flex;
 use std::rc::Rc;
 
 use crate::atoms::{
-    ActionHandler, ClickHandler, IconButtonKind, IconName, ScrollRegion, action_press,
-    dialog_actions, dialog_panel, icon_button, section_title, text_input,
+    ActionHandler, ClickHandler, IconButtonKind, IconName, ScrollRegion, action_click,
+    action_press, dialog_actions, dialog_panel, icon_button, secondary_button, section_title,
+    text_input,
 };
 use crate::element_ids::{FORM_DIALOG_BODY_ID, SCRIM_MODAL_FOCUS_ID};
 use crate::molecules::{
@@ -16,18 +18,285 @@ use crate::molecules::{
 };
 use crate::theme;
 
-pub fn modal_frame(content: Div) -> Div {
-    modal_frame_sized(content, theme::CONFIRM_MODAL_WIDTH_PX)
+type KeyHandler = Box<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
+type OutsideHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
+type FrameStep = Box<dyn FnOnce(Div) -> Div>;
+
+enum Trapping {
+    Own,
+    Held(FocusHandle),
+    Untrapped,
 }
 
-pub fn scrim_modal(content: Div) -> AnyElement {
-    window_layer(TrappedCard(content), theme::MODAL_SHELL_PRIORITY)
+pub struct Modal {
+    given: Option<AnyElement>,
+    selector: Option<&'static str>,
+    trapping: Trapping,
+    width_px: f32,
+    height_px: Option<f32>,
+    priority: usize,
+    title: Option<SharedString>,
+    extras: Vec<AnyElement>,
+    close: Option<(&'static str, &'static str, Option<ClickHandler>)>,
+    header: Option<Div>,
+    toolbar: Vec<Div>,
+    body: Option<Div>,
+    footer: Option<Div>,
+    actions: Option<[Stateful<Div>; 2]>,
+    escape: Option<KeyHandler>,
+    outside: Option<OutsideHandler>,
+    frame: Vec<FrameStep>,
+}
+
+pub fn modal(selector: &'static str, focus: &FocusHandle) -> Modal {
+    let mut modal = Modal::new(Trapping::Held(focus.clone()), theme::FORM_DIALOG_WIDTH_PX);
+    modal.selector = Some(selector);
+    modal
+}
+
+pub fn modal_around(panel: impl IntoElement) -> Modal {
+    let mut modal = Modal::new(Trapping::Own, theme::CONFIRM_MODAL_WIDTH_PX);
+    modal.given = Some(panel.into_any_element());
+    modal
+}
+
+impl Modal {
+    fn new(trapping: Trapping, width_px: f32) -> Self {
+        Self {
+            given: None,
+            selector: None,
+            trapping,
+            width_px,
+            height_px: None,
+            priority: theme::MODAL_SHELL_PRIORITY,
+            title: None,
+            extras: Vec::new(),
+            close: None,
+            header: None,
+            toolbar: Vec::new(),
+            body: None,
+            footer: None,
+            actions: None,
+            escape: None,
+            outside: None,
+            frame: Vec::new(),
+        }
+    }
+
+    pub fn width(mut self, width_px: f32) -> Self {
+        self.width_px = width_px;
+        self
+    }
+
+    pub fn size(mut self, width_px: f32, height_px: f32) -> Self {
+        self.height_px = Some(height_px);
+        self.width(width_px)
+    }
+
+    pub fn priority(mut self, priority: usize) -> Self {
+        self.priority = priority;
+        self
+    }
+
+    pub fn focus(mut self, focus: &FocusHandle) -> Self {
+        self.trapping = Trapping::Held(focus.clone());
+        self
+    }
+
+    pub fn untrapped(mut self) -> Self {
+        self.trapping = Trapping::Untrapped;
+        self
+    }
+
+    pub fn title(mut self, title: impl Into<SharedString>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    pub fn header_extra(mut self, extras: impl IntoIterator<Item = impl IntoElement>) -> Self {
+        self.extras.extend(extras.into_iter().map(IntoElement::into_any_element));
+        self
+    }
+
+    pub fn close<A: Clone + 'static>(
+        mut self,
+        on_action: &ActionHandler<A>,
+        [id, label]: [&'static str; 2],
+        action: A,
+    ) -> Self {
+        self.close = Some((id, label, action_press(on_action, action.clone())));
+        self.escape(on_action, action)
+    }
+
+    pub fn header(mut self, header: Div) -> Self {
+        self.header = Some(header);
+        self
+    }
+
+    pub fn toolbar(mut self, toolbar: Div) -> Self {
+        self.toolbar.push(toolbar);
+        self
+    }
+
+    pub fn body(mut self, body: Div) -> Self {
+        self.body = Some(body);
+        self
+    }
+
+    pub fn footer(mut self, footer: Div) -> Self {
+        self.footer = Some(footer);
+        self
+    }
+
+    pub fn actions(mut self, cancel: Stateful<Div>, submit: Stateful<Div>) -> Self {
+        self.actions = Some([cancel, submit]);
+        self
+    }
+
+    pub fn escape<A: Clone + 'static>(self, on_action: &ActionHandler<A>, action: A) -> Self {
+        let handler = Rc::clone(on_action);
+        self.on_escape(move |_, _, cx| handler(action.clone(), cx))
+    }
+
+    pub fn on_escape(
+        mut self,
+        escape: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.escape = Some(Box::new(escape));
+        self
+    }
+
+    pub fn dismiss_outside(
+        mut self,
+        outside: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.outside = Some(Box::new(outside));
+        self
+    }
+
+    pub fn cancel_with<A: Clone + 'static>(self, on_action: &ActionHandler<A>, action: A) -> Self {
+        let handler = Rc::clone(on_action);
+        let outside = action.clone();
+        self.dismiss_outside(move |_, _, cx| handler(outside.clone(), cx)).escape(on_action, action)
+    }
+
+    pub fn cancel<A: Clone + 'static>(
+        self,
+        on_action: &ActionHandler<A>,
+        [id, label]: [&'static str; 2],
+        action: A,
+        submit: Stateful<Div>,
+    ) -> Self {
+        let cancel = secondary_button(id, label, action_click(on_action, action.clone()));
+        self.actions(cancel, submit).cancel_with(on_action, action)
+    }
+
+    pub fn held(mut self) -> Self {
+        self.outside = None;
+        self
+    }
+
+    pub fn frame(mut self, step: impl FnOnce(Div) -> Div + 'static) -> Self {
+        self.frame.push(Box::new(step));
+        self
+    }
+
+    pub fn show(mut self) -> AnyElement {
+        let trapping = std::mem::replace(&mut self.trapping, Trapping::Untrapped);
+        let steps = std::mem::take(&mut self.frame);
+        let (escape, outside) = (self.escape.take(), self.outside.take());
+        let (width_px, priority) = (self.width_px, self.priority);
+        let panel = match (self.given.take(), self.height_px) {
+            (Some(panel), _) => panel,
+            (None, Some(height_px)) => self.shell(height_px),
+            (None, None) => self.card(),
+        };
+        let frame = match outside {
+            Some(outside) => dismissable_overlay(panel, outside),
+            None => {
+                backdrop().child(v_flex().w(px(width_px)).max_w_full().max_h_full().child(panel))
+            }
+        };
+        let frame = match &trapping {
+            Trapping::Held(focus) => frame.trap_focus(focus),
+            Trapping::Own | Trapping::Untrapped => frame,
+        };
+        let frame = match escape {
+            Some(escape) => frame.on_escape(escape),
+            None => frame,
+        };
+        let frame = steps.into_iter().fold(frame, |frame, step| step(frame));
+        match trapping {
+            Trapping::Own => window_layer(AutoTrap(frame), priority),
+            Trapping::Held(_) | Trapping::Untrapped => window_layer(frame, priority),
+        }
+    }
+
+    fn shell(self, height_px: f32) -> AnyElement {
+        let close = self.close;
+        let bar = self.title.map(|title| {
+            modal_bar().flex_none().child(section_title(title)).children(self.extras).when_some(
+                close,
+                |bar, (id, label, on_close)| {
+                    let kind = IconButtonKind::Chrome;
+                    bar.child(div().flex_1()).child(icon_button(
+                        id,
+                        IconName::X,
+                        label,
+                        kind,
+                        on_close,
+                    ))
+                },
+            )
+        });
+        let actions = self
+            .actions
+            .map(|[cancel, submit]| modal_bar().justify_end().child(cancel).child(submit));
+        let palette = theme::palette();
+        v_flex()
+            .h(px(height_px))
+            .max_h_full()
+            .min_h_0()
+            .overflow_hidden()
+            .rounded(px(theme::RADIUS_LG_PX))
+            .border_1()
+            .border_color(rgb(palette.border))
+            .bg(rgb(palette.surface))
+            .when_some(self.selector, |panel, selector| {
+                panel.debug_selector(move || selector.to_owned())
+            })
+            .children(self.header.or(bar))
+            .children(self.toolbar)
+            .children(self.body)
+            .children(self.footer.or(actions))
+            .into_any_element()
+    }
+
+    fn card(self) -> AnyElement {
+        let body = self.body.map(|body| {
+            body.gap_3()
+                .min_h_0()
+                .max_h(px(theme::FORM_DIALOG_BODY_MAX_HEIGHT_PX))
+                .scroll_y_fit(FORM_DIALOG_BODY_ID)
+        });
+        dialog_panel(theme::palette().border)
+            .when_some(self.selector, |panel, selector| {
+                panel.debug_selector(move || selector.to_owned())
+            })
+            .w(px(self.width_px))
+            .max_h_full()
+            .overflow_hidden()
+            .children(self.title.map(section_title))
+            .children(body)
+            .children(self.actions.map(|[cancel, submit]| dialog_actions(cancel, submit)))
+            .into_any_element()
+    }
 }
 
 #[derive(IntoElement)]
-struct TrappedCard(Div);
+struct AutoTrap(Div);
 
-impl RenderOnce for TrappedCard {
+impl RenderOnce for AutoTrap {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let focus = window.use_keyed_state(SCRIM_MODAL_FOCUS_ID, cx, |window, cx| {
             let mut focus = DialogFocus::new(cx);
@@ -38,150 +307,8 @@ impl RenderOnce for TrappedCard {
             .detach();
             focus
         });
-        modal_frame(self.0).trap_focus(&focus.read(cx).trap)
+        self.0.trap_focus(&focus.read(cx).trap)
     }
-}
-
-pub fn trapped_modal(content: Div, focus: &FocusHandle) -> AnyElement {
-    window_layer(modal_frame(content).trap_focus(focus), theme::MODAL_SHELL_PRIORITY)
-}
-
-pub fn modal_frame_sized(content: Div, width_px: f32) -> Div {
-    backdrop().child(v_flex().w(px(width_px)).max_w_full().max_h_full().child(content))
-}
-
-pub struct ModalShell<'a> {
-    pub selector: &'static str,
-    pub width_px: f32,
-    pub height_px: f32,
-    pub focus: &'a FocusHandle,
-}
-
-pub struct ModalSections {
-    pub header: Div,
-    pub toolbar: Div,
-    pub body: Div,
-    pub footer: Div,
-}
-
-pub fn modal_shell(
-    shell: &ModalShell<'_>,
-    sections: ModalSections,
-    on_escape: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let selector = shell.selector;
-    let panel = modal_panel(shell.height_px)
-        .debug_selector(move || selector.to_owned())
-        .child(sections.header)
-        .child(sections.toolbar)
-        .child(sections.body)
-        .child(sections.footer);
-    window_layer(
-        modal_frame_sized(panel, shell.width_px).trap_focus(shell.focus).on_escape(on_escape),
-        theme::MODAL_SHELL_PRIORITY,
-    )
-}
-
-pub struct TitleClose<A> {
-    pub title: SharedString,
-    pub id: &'static str,
-    pub label: &'static str,
-    pub action: A,
-}
-
-pub fn closing_shell<A: Clone + 'static, B: IntoElement>(
-    shell: &ModalShell<'_>,
-    close: TitleClose<A>,
-    badges: impl IntoIterator<Item = B>,
-    [toolbar, body, footer]: [Div; 3],
-    on_action: &ActionHandler<A>,
-) -> AnyElement {
-    let TitleClose { title, id, label, action } = close;
-    let on_close = action_press(on_action, action.clone());
-    let header = modal_title_bar(title, badges, id, label, on_close);
-    let escape = Rc::clone(on_action);
-    modal_shell(shell, ModalSections { header, toolbar, body, footer }, move |_, _, cx| {
-        escape(action.clone(), cx)
-    })
-}
-
-pub fn page_modal(content: AnyElement, focus: &FocusHandle) -> AnyElement {
-    let panel = modal_panel(theme::PAGE_MODAL_HEIGHT_PX).max_h_full().child(content);
-    let frame = modal_frame_sized(panel, theme::PAGE_MODAL_WIDTH_PX).trap_focus(focus);
-    window_layer(frame, theme::MODAL_SHELL_PRIORITY)
-}
-
-fn modal_panel(height_px: f32) -> Div {
-    let palette = theme::palette();
-    v_flex()
-        .h(px(height_px))
-        .min_h_0()
-        .overflow_hidden()
-        .rounded(px(theme::RADIUS_LG_PX))
-        .border_1()
-        .border_color(rgb(palette.border))
-        .bg(rgb(palette.surface))
-}
-
-pub struct FormDialog<T = &'static str> {
-    pub selector: &'static str,
-    pub title: T,
-    pub body: Div,
-    pub cancel: Stateful<Div>,
-    pub submit: Stateful<Div>,
-}
-
-pub fn form_dialog<A: Clone + 'static>(
-    dialog: FormDialog,
-    focus: &FocusHandle,
-    on_action: &ActionHandler<A>,
-    close: A,
-) -> AnyElement {
-    let panel = form_panel(dialog, theme::FORM_DIALOG_WIDTH_PX);
-    let (dismiss, dismissed) = (Rc::clone(on_action), close.clone());
-    let escape = Rc::clone(on_action);
-    window_layer(
-        dismissable_overlay(panel, move |_, _, cx| dismiss(dismissed.clone(), cx))
-            .trap_focus(focus)
-            .on_escape(move |_, _, cx| escape(close.clone(), cx)),
-        theme::MODAL_SHELL_PRIORITY,
-    )
-}
-
-pub fn held_form_dialog<T: Into<SharedString>, A: Clone + 'static>(
-    dialog: FormDialog<T>,
-    width_px: f32,
-    focus: &FocusHandle,
-    on_action: &ActionHandler<A>,
-    close: A,
-) -> AnyElement {
-    let panel = form_panel(dialog, width_px);
-    let escape = Rc::clone(on_action);
-    window_layer(
-        modal_frame_sized(panel, width_px)
-            .trap_focus(focus)
-            .on_escape(move |_, _, cx| escape(close.clone(), cx)),
-        theme::MODAL_SHELL_PRIORITY,
-    )
-}
-
-fn form_panel<T: Into<SharedString>>(dialog: FormDialog<T>, width_px: f32) -> Div {
-    let selector = dialog.selector;
-    dialog_panel(theme::palette().border)
-        .debug_selector(move || selector.to_owned())
-        .w(px(width_px))
-        .max_h_full()
-        .overflow_hidden()
-        .child(section_title(dialog.title))
-        .child(
-            dialog
-                .body
-                .gap_3()
-                .min_h_0()
-                .max_h(px(theme::FORM_DIALOG_BODY_MAX_HEIGHT_PX))
-                .scroll_y_fit(FORM_DIALOG_BODY_ID),
-        )
-        .child(dialog_actions(dialog.cancel, dialog.submit))
 }
 
 pub fn modal_bar() -> Div {
@@ -190,20 +317,6 @@ pub fn modal_bar() -> Div {
         .py_2()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
-}
-
-pub fn modal_title_bar(
-    title: impl Into<SharedString>,
-    badges: impl IntoIterator<Item = impl IntoElement>,
-    close_id: &'static str,
-    close_label: &'static str,
-    on_close: Option<ClickHandler>,
-) -> Div {
-    modal_bar()
-        .child(section_title(title))
-        .children(badges)
-        .child(div().flex_1())
-        .child(icon_button(close_id, IconName::X, close_label, IconButtonKind::Chrome, on_close))
 }
 
 pub fn modal_find_bar(

@@ -1,6 +1,6 @@
+use crate::organisms::modal_around;
 use std::path::{Path, PathBuf};
 
-use gpui::prelude::*;
 use gpui::{AnyElement, ClickEvent, Context, KeyDownEvent, Window};
 use shared_errors::Error;
 
@@ -8,7 +8,7 @@ use super::AppShell;
 use crate::copy;
 use crate::model::{ConsequenceView, ManagementConfirmation};
 use crate::molecules::{DialogFocus, FocusTrap};
-use crate::organisms::{confirmation_card, scrim_modal};
+use crate::organisms::confirmation_card;
 use crate::runtime::is_remote_path;
 
 type FollowUp = Box<dyn FnOnce(&mut AppShell, &mut Context<AppShell>)>;
@@ -138,6 +138,6 @@ impl AppShell {
         let card = card.trap_focus(&self.trust.focus.trap).on_escape(
             cx.listener(|shell, _: &KeyDownEvent, _, cx| shell.dismiss_trust_question(cx)),
         );
-        Some(scrim_modal(card).into_any_element())
+        Some(modal_around(card).show())
     }
 }

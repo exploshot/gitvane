@@ -239,9 +239,7 @@ pub use management::{
 };
 pub use message_list::message_list;
 pub use modal_overlay::{
-    ModalSections, ModalShell, TitleClose, closing_shell, hint_footer, modal_bar, modal_empty,
-    modal_find_bar, modal_footer, modal_frame, modal_frame_sized, modal_shell, modal_title_bar,
-    page_modal, scrim_modal, trapped_modal,
+    Modal, hint_footer, modal, modal_around, modal_bar, modal_empty, modal_find_bar, modal_footer,
 };
 pub use model_provider_cards::{ProviderCards, model_provider_cards, model_provider_head};
 pub use model_provider_form::{model_provider_dialog, model_provider_form};

@@ -1,3 +1,4 @@
+use crate::organisms::modal;
 use std::{path::PathBuf, rc::Rc};
 
 use crate::model::lost_unlisted;
@@ -11,7 +12,7 @@ use super::{RepositoryView, modal_focus::ModalFocus};
 use crate::atoms::{ButtonKind, ScrollRegion, button, muted_text, press, press_if};
 use crate::model::{CommandKind, CommandPlan, CommandReport, short_oid};
 use crate::molecules::{Segment, segmented_control};
-use crate::organisms::{ModalSections, ModalShell, modal_bar, modal_footer, modal_shell};
+use crate::organisms::modal_footer;
 use crate::{copy, theme};
 
 pub(super) struct PendingPush {
@@ -442,29 +443,23 @@ impl RepositoryView {
             .child(row("rejected-push-notice", notice.map(text)))
             .child(row("rejected-push-policy", Some(policy)))
             .child(list_section);
-        Some(modal_shell(
-            &ModalShell {
-                selector: "rejected-push-modal",
-                width_px: theme::REJECTED_PUSH_WIDTH_PX,
-                height_px: theme::REJECTED_PUSH_HEIGHT_PX,
-                focus: &self.rejected_push.modal.focus,
-            },
-            ModalSections {
-                header: modal_bar().flex_none().child(copy::REJECTED_PUSH_TITLE),
-                toolbar: div(),
-                body: v_flex().flex_1().min_h_0().child(body),
-                footer: actions,
-            },
-            move |_, _, cx| {
-                escape.update(cx, |view, cx| {
-                    if std::mem::take(&mut view.rejected_push.confirming) {
+        Some(
+            modal("rejected-push-modal", &self.rejected_push.modal.focus)
+                .size(theme::REJECTED_PUSH_WIDTH_PX, theme::REJECTED_PUSH_HEIGHT_PX)
+                .title(copy::REJECTED_PUSH_TITLE)
+                .body(v_flex().flex_1().min_h_0().child(body))
+                .footer(actions)
+                .on_escape(move |_, _, cx| {
+                    escape.update(cx, |view, cx| {
+                        if std::mem::take(&mut view.rejected_push.confirming) {
+                            cx.notify();
+                            return;
+                        }
+                        view.rejected_push.pending = None;
                         cx.notify();
-                        return;
-                    }
-                    view.rejected_push.pending = None;
-                    cx.notify();
+                    })
                 })
-            },
-        ))
+                .show(),
+        )
     }
 }

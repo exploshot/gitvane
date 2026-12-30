@@ -1,7 +1,7 @@
+use crate::organisms::modal;
 use gpui::prelude::*;
 use gpui::{AnyElement, FocusHandle, div, px};
 
-use super::modal_overlay::{FormDialog, form_dialog};
 use crate::atoms::{ActionHandler, action_click, edit_action, secondary_button, text_input};
 use crate::copy;
 use crate::molecules::labeled_input;
@@ -28,25 +28,21 @@ pub fn name_prompt<A: Clone + 'static>(
         text_input(ids.input, text, copy::SAVED_NAME_PLACEHOLDER, edit_action(handler, on_edit))
             .on_enter_action(handler, submit.clone())
             .autofocus(true);
-    form_dialog(
-        FormDialog {
-            selector: ids.selector,
-            title: ids.title,
-            body: div().child(
+    modal(ids.selector, focus)
+        .title(ids.title)
+        .body(
+            div().child(
                 div().h(px(theme::SAVED_NAME_BODY_HEIGHT_PX)).child(
                     labeled_input(copy::SAVED_NAME_LABEL, input)
                         .debug_selector(move || ids.input.to_owned()),
                 ),
             ),
-            submit: secondary_button(ids.submit, copy::SAVED_SAVE, action_click(handler, submit)),
-            cancel: secondary_button(
-                ids.cancel,
-                copy::CANCEL,
-                action_click(handler, cancel.clone()),
-            ),
-        },
-        focus,
-        handler,
-        cancel,
-    )
+        )
+        .cancel(
+            handler,
+            [ids.cancel, copy::CANCEL],
+            cancel,
+            secondary_button(ids.submit, copy::SAVED_SAVE, action_click(handler, submit)),
+        )
+        .show()
 }

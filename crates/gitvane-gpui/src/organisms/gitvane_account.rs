@@ -1,16 +1,13 @@
-use std::rc::Rc;
-
+use crate::organisms::modal;
 use gitvane_core::gitvane_account::INVITE_ONLY;
 use gpui::prelude::*;
-use gpui::{AnyElement, FocusHandle, KeyDownEvent, div};
+use gpui::{AnyElement, FocusHandle};
 use shared_types::gitvane_account::{
     GitVaneAccountStatus, GitVaneConnectionState, GitVaneEndpointStatus, GitVaneEnrollment,
 };
 
-use super::modal_overlay::{ModalSections, ModalShell, modal_shell};
 use crate::atoms::{
-    ActionHandler, ScrollRegion, action_press, action_press_if, muted_text, section_title,
-    text_action,
+    ActionHandler, ScrollRegion, action_press, action_press_if, muted_text, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -97,20 +94,10 @@ pub fn gitvane_sign_in_modal(
         .flex_1()
         .min_h_0()
         .child(v_flex().flex_1().min_h_0().child(content).scroll_y(ACCOUNT_GITVANE_MODAL_BODY_ID));
-    let escape = Rc::clone(on_action);
-    modal_shell(
-        &ModalShell {
-            selector: ACCOUNT_GITVANE_MODAL_SELECTOR,
-            width_px: theme::GITVANE_SIGNIN_MODAL_WIDTH_PX,
-            height_px: theme::GITVANE_SIGNIN_MODAL_HEIGHT_PX,
-            focus: props.focus,
-        },
-        ModalSections {
-            header: div().p_3().child(section_title(copy::ACCOUNT_GITVANE_TITLE)),
-            toolbar: div(),
-            body,
-            footer: div(),
-        },
-        move |_: &KeyDownEvent, _, cx| escape(AccountAction::CancelGitVane, cx),
-    )
+    modal(ACCOUNT_GITVANE_MODAL_SELECTOR, props.focus)
+        .size(theme::GITVANE_SIGNIN_MODAL_WIDTH_PX, theme::GITVANE_SIGNIN_MODAL_HEIGHT_PX)
+        .title(copy::ACCOUNT_GITVANE_TITLE)
+        .body(body)
+        .escape(on_action, AccountAction::CancelGitVane)
+        .show()
 }

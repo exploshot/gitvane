@@ -1,11 +1,10 @@
+use crate::organisms::modal;
 use gpui::prelude::*;
 use gpui::{AnyElement, FocusHandle};
 use gpui_base::v_flex;
 
-use super::modal_overlay::{FormDialog, form_dialog};
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_press, action_press_if, button, edit_action, muted_text,
-    text_input,
+    ActionHandler, ButtonKind, action_press_if, button, edit_action, muted_text, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -78,30 +77,25 @@ pub fn secret_save_dialog(
         ),
         on_action,
     );
-    form_dialog(
-        FormDialog {
-            selector: SECRET_SAVE_SELECTOR,
-            title: copy::SECRET_FIELD_SAVE,
-            body: v_flex()
+    modal(SECRET_SAVE_SELECTOR, focus)
+        .title(copy::SECRET_FIELD_SAVE)
+        .body(
+            v_flex()
                 .child(muted_text(copy::SECRET_SAVE_TEXT))
                 .child(title)
                 .children(account)
                 .child(vault),
-            cancel: button(
-                ButtonKind::Secondary,
-                SECRET_SAVE_CANCEL_ID,
-                copy::CANCEL,
-                action_press(on_action, SecretSaveAction::Close),
-            ),
-            submit: button(
+        )
+        .cancel(
+            on_action,
+            [SECRET_SAVE_CANCEL_ID, copy::CANCEL],
+            SecretSaveAction::Close,
+            button(
                 ButtonKind::Primary,
                 SECRET_SAVE_SUBMIT_ID,
                 if dialog.busy { copy::SECRET_SAVE_WAITING } else { copy::SECRET_SAVE_SUBMIT },
                 action_press_if(dialog.target().is_some(), on_action, SecretSaveAction::Submit),
             ),
-        },
-        focus,
-        on_action,
-        SecretSaveAction::Close,
-    )
+        )
+        .show()
 }

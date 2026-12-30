@@ -1,3 +1,4 @@
+use crate::organisms::modal;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -14,8 +15,8 @@ use crate::clipboard::copy_to_clipboard;
 use crate::copy;
 use crate::element_ids::{KEY_EQUALS, KEY_MINUS, KEY_PLUS};
 use crate::model::{CanvasBounds, Point2, Rect, Viewport, ZOOM_STEP_FACTOR};
+use crate::organisms::modal_bar;
 use crate::organisms::node_canvas::{local, measure_layer};
-use crate::organisms::{ModalSections, ModalShell, modal_bar, modal_shell};
 use crate::theme;
 
 const MIN_SIZE: Point2 = (640.0, 400.0);
@@ -291,16 +292,14 @@ impl RenderOnce for FullSizeView {
                 change(&keys, cx, |open| open.viewport.zoom_at(factor, centre, ZOOM_RANGE));
                 cx.stop_propagation();
             })
-            .child(modal_shell(
-                &ModalShell {
-                    selector: "full-size-view",
-                    width_px: panel.0,
-                    height_px: panel.1,
-                    focus: &focus,
-                },
-                ModalSections { header, toolbar: div(), body, footer: div() },
-                move |_, w, cx| close_viewer(&keyboard, on_close.as_ref(), w, cx),
-            ));
+            .child(
+                modal("full-size-view", &focus)
+                    .size(panel.0, panel.1)
+                    .header(header)
+                    .body(body)
+                    .on_escape(move |_, w, cx| close_viewer(&keyboard, on_close.as_ref(), w, cx))
+                    .show(),
+            );
         gpui_base::v_flex().flex_1().min_h_0().child(inline).child(overlay).into_any_element()
     }
 }

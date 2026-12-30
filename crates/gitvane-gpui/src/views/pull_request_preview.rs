@@ -1,3 +1,4 @@
+use crate::organisms::modal_around;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -35,7 +36,6 @@ use crate::model::{
 };
 use crate::organisms::{
     PreviewDock, RepositoryPullRequestsHandler, discard_confirmation, preview_configuration_dialog,
-    scrim_modal,
 };
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
@@ -563,15 +563,18 @@ impl PullRequestPreviewHost {
                 let action = RepositoryPullRequestsAction::Preview(PreviewSide::Head, action);
                 Box::new(action_click(on_action, action))
             };
-            return Some(scrim_modal(discard_confirmation(
-                REVIEW_PREVIEW_INSTALL_CONFIRMATION,
-                copy::REVIEW_PREVIEW_INSTALL,
-                copy::REVIEW_PREVIEW_INSTALL_SUBJECT,
-                copy::REVIEW_PREVIEW_INSTALL_WARNING,
-                copy::REVIEW_PREVIEW_INSTALL,
-                answer(PreviewAction::InstallRuntime),
-                answer(PreviewAction::CancelInstallRuntime),
-            )));
+            return Some(
+                modal_around(discard_confirmation(
+                    REVIEW_PREVIEW_INSTALL_CONFIRMATION,
+                    copy::REVIEW_PREVIEW_INSTALL,
+                    copy::REVIEW_PREVIEW_INSTALL_SUBJECT,
+                    copy::REVIEW_PREVIEW_INSTALL_WARNING,
+                    copy::REVIEW_PREVIEW_INSTALL,
+                    answer(PreviewAction::InstallRuntime),
+                    answer(PreviewAction::CancelInstallRuntime),
+                ))
+                .show(),
+            );
         }
         PREVIEW_SIDES.into_iter().find_map(|side| {
             let form = self.preview_side(side).form()?;

@@ -1,16 +1,14 @@
 use crate::molecules::DialogFocus;
 use crate::molecules::content_layout as layout;
+use crate::organisms::modal;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ElementId, FocusHandle, Window, div};
 
 use super::StackHandler;
-use crate::atoms::{
-    ButtonKind, action_click, action_press, button, meta_text, muted_text, secondary_button,
-};
+use crate::atoms::{ButtonKind, action_press, button, meta_text, muted_text};
 use crate::copy;
 use crate::element_ids::{STACK_LAND_CANCEL_ID, STACK_LAND_CONFIRM_ID, STACK_LAND_DIALOG_SELECTOR};
 use crate::model::{StackAction, StackLandDialog};
-use crate::organisms::modal_overlay::{FormDialog, form_dialog};
 
 #[derive(IntoElement)]
 pub struct LandDialogHost {
@@ -53,25 +51,19 @@ fn land_dialog(
         }))
         .children(dialog.writes.is_empty().then(|| muted_text(copy::STACK_LAND_NO_WRITES)))
         .children(dialog.stop.as_deref().map(|stop| muted_text(copy::stack_land_stop(stop))));
-    form_dialog(
-        FormDialog {
-            selector: STACK_LAND_DIALOG_SELECTOR,
-            title: copy::STACK_LAND_TITLE,
-            body,
-            cancel: secondary_button(
-                STACK_LAND_CANCEL_ID,
-                copy::CANCEL,
-                action_click(on_action, StackAction::CancelLand),
-            ),
-            submit: button(
+    modal(STACK_LAND_DIALOG_SELECTOR, focus)
+        .title(copy::STACK_LAND_TITLE)
+        .body(body)
+        .cancel(
+            on_action,
+            [STACK_LAND_CANCEL_ID, copy::CANCEL],
+            StackAction::CancelLand,
+            button(
                 ButtonKind::Primary,
                 STACK_LAND_CONFIRM_ID,
                 copy::STACK_ACTION_CONFIRM_LAND,
                 action_press(on_action, StackAction::ConfirmLand),
             ),
-        },
-        focus,
-        on_action,
-        StackAction::CancelLand,
-    )
+        )
+        .show()
 }

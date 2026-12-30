@@ -1,9 +1,9 @@
+use crate::organisms::modal;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, SharedString, div};
 use workspace_runtime::repository_instructions::SwitchState;
 use workspace_runtime::repository_servers::RepositoryServer;
 
-use super::modal_overlay::{FormDialog, form_dialog};
 use super::repository_rules::{RulesHandler, about, entry_row, listed};
 use crate::atoms::{
     action_click, action_press, edit_action, mono_text, muted_text, press, secondary_button,
@@ -141,26 +141,20 @@ pub(super) fn server_dialog(
             &copy::SERVER_VARIABLES_ABOUT,
             input(SERVER_VARIABLES_ID, &editor.variables, ServerField::Variables, on_action),
         ));
-    form_dialog(
-        FormDialog {
-            selector: SERVER_DIALOG_SELECTOR,
-            title: if editor.existing { copy::SERVER_EDIT_TITLE } else { copy::SERVER_NEW_TITLE },
-            body,
-            submit: secondary_button(
+    modal(SERVER_DIALOG_SELECTOR, focus)
+        .title(if editor.existing { copy::SERVER_EDIT_TITLE } else { copy::SERVER_NEW_TITLE })
+        .body(body)
+        .cancel(
+            on_action,
+            [SERVER_CANCEL_ID, copy::CANCEL],
+            RulesAction::Dismiss,
+            secondary_button(
                 SERVER_SAVE_ID,
                 copy::SERVER_SAVE,
                 action_click(on_action, RulesAction::SaveServer),
             ),
-            cancel: secondary_button(
-                SERVER_CANCEL_ID,
-                copy::CANCEL,
-                action_click(on_action, RulesAction::Dismiss),
-            ),
-        },
-        focus,
-        on_action,
-        RulesAction::Dismiss,
-    )
+        )
+        .show()
 }
 
 pub(super) fn server_confirm(
@@ -182,24 +176,18 @@ pub(super) fn server_confirm(
             .child(div().child(warning))
             .child(div().child(copy::SERVER_TOOLS_WARNING))
     });
-    form_dialog(
-        FormDialog {
-            selector: SERVER_CONFIRM_SELECTOR,
-            title: copy::SERVER_CONFIRM_TITLE,
-            body: div().flex().flex_col().child(section_title(server.name.clone())).children(shown),
-            submit: secondary_button(
+    modal(SERVER_CONFIRM_SELECTOR, focus)
+        .title(copy::SERVER_CONFIRM_TITLE)
+        .body(div().flex().flex_col().child(section_title(server.name.clone())).children(shown))
+        .cancel(
+            on_action,
+            [SERVER_CLOSE_ID, copy::SKILL_CLOSE],
+            RulesAction::Dismiss,
+            secondary_button(
                 SERVER_SWITCH_ID,
                 label,
                 action_click(on_action, RulesAction::SwitchServer(server.name.clone(), !on)),
             ),
-            cancel: secondary_button(
-                SERVER_CLOSE_ID,
-                copy::SKILL_CLOSE,
-                action_click(on_action, RulesAction::Dismiss),
-            ),
-        },
-        focus,
-        on_action,
-        RulesAction::Dismiss,
-    )
+        )
+        .show()
 }

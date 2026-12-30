@@ -1,3 +1,4 @@
+use crate::organisms::modal;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, SharedString, Stateful, div, px};
 use shared_types::flow::{FlowDefinition, FlowNode, FlowNodeType};
@@ -27,7 +28,7 @@ use crate::molecules::content_layout as layout;
 use crate::molecules::{
     SelectState, branch_select, flow_stepper_row, inspector_field_row, labeled_input, select_row,
 };
-use crate::organisms::{ModalShell, TitleClose, closing_shell, modal_bar};
+use crate::organisms::modal_bar;
 use crate::theme;
 
 const AGENT_STEPS: [(&str, &[FlowNodeType]); 3] = [
@@ -84,28 +85,18 @@ fn sheet(title: impl Into<SharedString>, body: Div, footer: Div) -> Sheet {
 }
 
 fn shell(window: Sheet, focus: &FocusHandle, on_action: &ActionHandler<FlowAction>) -> AnyElement {
-    let shell = ModalShell {
-        selector: window.selector,
-        width_px: window.size.0,
-        height_px: window.size.1,
-        focus,
-    };
     let body = div()
         .flex_1()
         .min_h_0()
         .child(window.body.p(px(theme::SPACE_16_PX)).scroll_y_fit(FLOW_WINDOW_BODY_ID));
-    closing_shell(
-        &shell,
-        TitleClose {
-            title: window.title,
-            id: FLOW_WINDOW_CLOSE_ID,
-            label: copy::FLOW_STEP_CLOSE,
-            action: window.close,
-        },
-        window.info,
-        [div(), body, window.footer],
-        on_action,
-    )
+    modal(window.selector, focus)
+        .size(window.size.0, window.size.1)
+        .title(window.title)
+        .header_extra(window.info)
+        .close(on_action, [FLOW_WINDOW_CLOSE_ID, copy::FLOW_STEP_CLOSE], window.close)
+        .body(body)
+        .footer(window.footer)
+        .show()
 }
 
 fn footer(

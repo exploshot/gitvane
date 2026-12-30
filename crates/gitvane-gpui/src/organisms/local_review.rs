@@ -1,5 +1,5 @@
 use crate::molecules::content_layout as layout;
-use crate::organisms::scrim_modal;
+use crate::organisms::modal_around;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -103,7 +103,7 @@ fn confirmation(choice: MergeChoice, subject: &str, on_action: &LocalReviewHandl
             copy::LOCAL_REVIEW_SQUASH,
         ),
     };
-    scrim_modal(discard_confirmation(
+    modal_around(discard_confirmation(
         LOCAL_REVIEW_MERGE_CONFIRMATION,
         title,
         subject,
@@ -112,6 +112,7 @@ fn confirmation(choice: MergeChoice, subject: &str, on_action: &LocalReviewHandl
         Box::new(action_click(on_action, LocalReviewAction::ConfirmMerge)) as ClickHandler,
         Box::new(action_click(on_action, LocalReviewAction::CancelMerge)) as ClickHandler,
     ))
+    .show()
 }
 
 fn field(

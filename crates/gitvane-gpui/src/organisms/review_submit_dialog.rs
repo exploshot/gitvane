@@ -1,3 +1,4 @@
+use crate::organisms::modal_around;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Div, FocusHandle, KeyDownEvent, ScrollHandle, SharedString, Window, div, px,
@@ -14,8 +15,7 @@ use crate::element_ids::{
 };
 use crate::model::PendingRow;
 use crate::molecules::content_layout as layout;
-use crate::molecules::{DraftEditor, FocusTrap, draft_editor, window_layer};
-use crate::organisms::modal_frame;
+use crate::molecules::{DraftEditor, draft_editor};
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::organisms::review_side_pane::pending_badge;
 use crate::theme;
@@ -108,8 +108,5 @@ pub fn review_submit_dialog(
 ) -> AnyElement {
     let panel = review_submit_panel(dialog, on_action)
         .children((!drafts.is_empty()).then(|| scrolled_drafts(drafts, drafts_scroll)));
-    window_layer(
-        modal_frame(panel).trap_focus(focus).on_key_down(on_key),
-        theme::MODAL_SHELL_PRIORITY,
-    )
+    modal_around(panel).focus(focus).frame(move |frame| frame.on_key_down(on_key)).show()
 }

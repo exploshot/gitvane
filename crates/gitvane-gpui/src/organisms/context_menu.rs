@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::organisms::modal_around;
 use gpui::prelude::*;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
@@ -22,10 +23,8 @@ use crate::model::{
     ConsequenceView, ContextAction, ContextCommand, ContextItem, ContextMenu, ContextTarget,
     HighlightStep, ManagementConfirmation, Picker,
 };
-use crate::molecules::{
-    FocusTrap, menu_highlight, menu_row, menu_separator, reason_menu_row, window_layer,
-};
-use crate::organisms::{labelled_confirmation, modal_frame};
+use crate::molecules::{FocusTrap, menu_highlight, menu_row, menu_separator, reason_menu_row};
+use crate::organisms::labelled_confirmation;
 use crate::shortcuts::{CancelDialog, DIALOG_CONTEXT};
 use crate::theme;
 use gpui_base::v_flex;
@@ -262,7 +261,7 @@ pub fn reword_modal(
         .child(warning)
         .child(actions);
     let panel = surface(SurfaceVariant::Menu).gap_2().child(section_title(title)).child(form);
-    window_layer(modal_frame(panel), 1)
+    modal_around(panel).untrapped().priority(1).show()
 }
 
 pub fn confirmation_modal(
@@ -286,11 +285,13 @@ pub fn confirmation_modal(
         Box::new(move |_, _, cx| confirm(ContextAction::Confirm, cx)),
         Box::new(move |_, _, cx| cancel(ContextAction::Cancel, cx)),
     );
-    window_layer(
-        modal_frame(panel)
-            .trap_focus(focus)
-            .key_context(DIALOG_CONTEXT)
-            .on_action(move |_: &CancelDialog, _, cx| escape(ContextAction::Dismiss, cx)),
-        1,
-    )
+    modal_around(panel)
+        .focus(focus)
+        .priority(1)
+        .frame(move |frame| {
+            frame
+                .key_context(DIALOG_CONTEXT)
+                .on_action(move |_: &CancelDialog, _, cx| escape(ContextAction::Dismiss, cx))
+        })
+        .show()
 }

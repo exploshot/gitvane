@@ -1,10 +1,10 @@
 use crate::molecules::content_layout as layout;
+use crate::organisms::modal;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, px};
 use gpui_base::v_flex;
 use team_docs::{DeviceId, Zeroizing};
 
-use super::modal_overlay::{FormDialog, form_dialog};
 use crate::atoms::{
     ActionHandler, ButtonKind, action_click, button, edit_action, meta_text, mono_text, muted_text,
     press, press_if, section_title, text_input, toggle,
@@ -116,26 +116,23 @@ pub fn space_dialog(
         SpaceStep::Remove { .. } | SpaceStep::Delete { .. } => ButtonKind::Danger,
         _ => ButtonKind::Primary,
     };
-    form_dialog(
-        FormDialog {
-            selector: SPACE_DIALOG_SELECTOR,
-            title: lines.title,
-            body,
-            cancel: button(
+    modal(SPACE_DIALOG_SELECTOR, focus)
+        .title(lines.title)
+        .body(body)
+        .actions(
+            button(
                 ButtonKind::Secondary,
                 SPACE_DIALOG_CANCEL_ID,
                 lines.cancel,
                 press_if(!dialog.locked(), action_click(on_action, SpaceAction::Close)),
             ),
-            submit: button(
+            button(
                 kind,
                 SPACE_DIALOG_SUBMIT_ID,
                 if dialog.busy { copy::SPACE_WORKING } else { lines.submit },
                 press_if(dialog.can_submit(), action_click(on_action, SpaceAction::Submit)),
             ),
-        },
-        focus,
-        on_action,
-        SpaceAction::Close,
-    )
+        )
+        .cancel_with(on_action, SpaceAction::Close)
+        .show()
 }

@@ -1,14 +1,15 @@
+use crate::organisms::modal;
 use std::rc::Rc;
 use std::time::SystemTime;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, SharedString, div, px};
+use gpui::{AnyElement, Div, FocusHandle, SharedString, div, px};
 use gpui_base::v_flex;
 use workspace_runtime::code_notes::{CodeNoteEntry, shown_text};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, action_click, action_press_if, button, edit_action, meta_text,
-    muted_text, press, scroll_column, secondary_button, text_action, text_input,
+    muted_text, scroll_column, secondary_button, text_action, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -24,8 +25,8 @@ use crate::model::{
 };
 use crate::molecules::{CommentCard, CommentTime, comment_card};
 use crate::organisms::{
-    ModalSections, ModalShell, consequence_confirmation_without_shortcut, discard_confirmation,
-    modal_bar, modal_empty, modal_footer, modal_shell, modal_title_bar,
+    consequence_confirmation_without_shortcut, discard_confirmation, modal_bar, modal_empty,
+    modal_footer,
 };
 use crate::shortcuts::{CancelDialog, ConfirmDialog, DIALOG_CONTEXT};
 use crate::theme;
@@ -38,24 +39,13 @@ pub fn code_notes_modal(
     focus: &FocusHandle,
     on_action: &CodeNotesHandler,
 ) -> AnyElement {
-    let back = Rc::clone(on_action);
-    modal_shell(
-        &ModalShell {
-            selector: CODE_NOTES_MODAL_SELECTOR,
-            width_px: theme::CODE_NOTES_MODAL_WIDTH_PX,
-            height_px: theme::CODE_NOTES_MODAL_HEIGHT_PX,
-            focus,
-        },
-        ModalSections {
-            header: modal_title_bar(
-                copy::CODE_NOTES_TITLE,
-                None::<Div>,
-                CODE_NOTES_CLOSE_ID,
-                copy::CODE_NOTES_CLOSE,
-                press(action_click(on_action, CodeNotesAction::Close)),
-            ),
-            toolbar: toolbar(model, dialog, on_action),
-            body: v_flex()
+    modal(CODE_NOTES_MODAL_SELECTOR, focus)
+        .size(theme::CODE_NOTES_MODAL_WIDTH_PX, theme::CODE_NOTES_MODAL_HEIGHT_PX)
+        .title(copy::CODE_NOTES_TITLE)
+        .close(on_action, [CODE_NOTES_CLOSE_ID, copy::CODE_NOTES_CLOSE], CodeNotesAction::Close)
+        .toolbar(toolbar(model, dialog, on_action))
+        .body(
+            v_flex()
                 .flex_1()
                 .min_h_0()
                 .children(model.refusal().map(|reason| {
@@ -65,10 +55,10 @@ pub fn code_notes_modal(
                     Some(composer) => compose_body(model, composer, on_action),
                     None => list_body(model, dialog, on_action),
                 }),
-            footer: footer(model, dialog, on_action),
-        },
-        move |_: &KeyDownEvent, _, cx| back(CodeNotesAction::Back, cx),
-    )
+        )
+        .footer(footer(model, dialog, on_action))
+        .escape(on_action, CodeNotesAction::Back)
+        .show()
 }
 
 pub fn code_note_removal_panel(file: &str, on_action: &CodeNotesHandler) -> Div {

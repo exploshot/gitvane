@@ -1,3 +1,4 @@
+use crate::organisms::modal_around;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -18,9 +19,7 @@ use crate::atoms::dialog_panel;
 use crate::copy;
 use crate::jobs::JobOutcome;
 use crate::model::{RemoteWorkersModel, SessionKey};
-use crate::organisms::{
-    WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel, scrim_modal,
-};
+use crate::organisms::{WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel};
 use crate::remote::{RemoteRuntime, WorkerOutput};
 use crate::theme;
 use crate::worker_reports::{
@@ -389,7 +388,7 @@ impl RepositoryView {
 
     pub(super) fn workers_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let panel = self.workers_panel(cx).filter(|_| self.workers.open)?;
-        Some(scrim_modal(dialog_panel(theme::palette().border).child(panel)))
+        Some(modal_around(dialog_panel(theme::palette().border).child(panel)).show())
     }
 
     fn workers_panel(&self, cx: &mut Context<Self>) -> Option<Div> {

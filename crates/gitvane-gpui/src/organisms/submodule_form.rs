@@ -1,7 +1,7 @@
+use crate::organisms::modal;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, div, px};
 
-use super::modal_overlay::{FormDialog, form_dialog};
 use crate::atoms::{
     ActionHandler, action_click, edit_action, meta_text, secondary_button, text_input,
 };
@@ -47,30 +47,24 @@ pub fn submodule_form_dialog(
             labeled_input(label, input).debug_selector(move || id.to_owned())
         },
     );
-    form_dialog(
-        FormDialog {
-            selector: SUBMODULE_FORM_SELECTOR,
-            title,
-            body: div().flex().flex_col().children(fields).child(
-                div().h(px(theme::SUBMODULE_RESOLVED_HEIGHT_PX)).overflow_hidden().children(
-                    resolved.map(|address| {
-                        meta_text(format!("{}: {address}", copy::SUBMODULE_FIELD_RESOLVED))
-                    }),
-                ),
+    modal(SUBMODULE_FORM_SELECTOR, focus)
+        .title(title)
+        .body(div().flex().flex_col().children(fields).child(
+            div().h(px(theme::SUBMODULE_RESOLVED_HEIGHT_PX)).overflow_hidden().children(
+                resolved.map(|address| {
+                    meta_text(format!("{}: {address}", copy::SUBMODULE_FIELD_RESOLVED))
+                }),
             ),
-            submit: secondary_button(
+        ))
+        .cancel(
+            on_action,
+            [SUBMODULE_FORM_CANCEL_ID, copy::CANCEL],
+            ManagementAction::CloseForm,
+            secondary_button(
                 SUBMODULE_FORM_SUBMIT_ID,
                 submit_label,
                 action_click(on_action, ManagementAction::SubmitSubmoduleForm),
             ),
-            cancel: secondary_button(
-                SUBMODULE_FORM_CANCEL_ID,
-                copy::CANCEL,
-                action_click(on_action, ManagementAction::CloseForm),
-            ),
-        },
-        focus,
-        on_action,
-        ManagementAction::CloseForm,
-    )
+        )
+        .show()
 }

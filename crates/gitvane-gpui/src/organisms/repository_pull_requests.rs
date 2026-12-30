@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::organisms::modal;
 use gpui::prelude::*;
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -226,47 +227,36 @@ pub fn local_pull_request_modal(
     scroll: &ScrollHandle,
     on_action: &RepositoryPullRequestsHandler,
 ) -> AnyElement {
-    super::modal_shell(
-        &super::ModalShell {
-            selector: REPO_PR_LOCAL_FORM_SELECTOR,
-            width_px: theme::CONFIRM_MODAL_WIDTH_PX,
-            height_px: theme::REPO_PR_LOCAL_MODAL_HEIGHT_PX,
-            focus,
-        },
-        super::ModalSections {
-            header: super::modal_bar().child(section_title(copy::REPO_PR_LOCAL_CREATE)),
-            toolbar: div(),
-            body: div().flex().flex_1().min_h_0().p_3().child(scrollbar_frame(
-                REPO_PR_LOCAL_SCROLL_ID,
-                scroll,
-                div().id(REPO_PR_LOCAL_SCROLL_ID).child(local_form(form, branches, on_action)),
-            )),
-            footer: super::modal_bar()
-                .justify_end()
-                .child(button(
-                    ButtonKind::Secondary,
-                    REPO_PR_LOCAL_CANCEL_ID,
-                    copy::CANCEL,
-                    press_if(
-                        !form.creating(),
-                        action_click(on_action, RepositoryPullRequestsAction::CancelLocal),
-                    ),
-                ))
-                .child(button(
-                    ButtonKind::Primary,
-                    REPO_PR_LOCAL_CREATE_ID,
-                    copy::REPO_PR_LOCAL_CREATE,
-                    press_if(
-                        !form.creating(),
-                        action_click(on_action, RepositoryPullRequestsAction::CreateLocal),
-                    ),
-                )),
-        },
-        {
-            let handler = Rc::clone(on_action);
-            move |_, _, cx| handler(RepositoryPullRequestsAction::EscapeLocal, cx)
-        },
-    )
+    modal(REPO_PR_LOCAL_FORM_SELECTOR, focus)
+        .size(theme::CONFIRM_MODAL_WIDTH_PX, theme::REPO_PR_LOCAL_MODAL_HEIGHT_PX)
+        .title(copy::REPO_PR_LOCAL_CREATE)
+        .body(div().flex().flex_1().min_h_0().p_3().child(scrollbar_frame(
+            REPO_PR_LOCAL_SCROLL_ID,
+            scroll,
+            div().id(REPO_PR_LOCAL_SCROLL_ID).child(local_form(form, branches, on_action)),
+        )))
+        .actions(
+            button(
+                ButtonKind::Secondary,
+                REPO_PR_LOCAL_CANCEL_ID,
+                copy::CANCEL,
+                press_if(
+                    !form.creating(),
+                    action_click(on_action, RepositoryPullRequestsAction::CancelLocal),
+                ),
+            ),
+            button(
+                ButtonKind::Primary,
+                REPO_PR_LOCAL_CREATE_ID,
+                copy::REPO_PR_LOCAL_CREATE,
+                press_if(
+                    !form.creating(),
+                    action_click(on_action, RepositoryPullRequestsAction::CreateLocal),
+                ),
+            ),
+        )
+        .escape(on_action, RepositoryPullRequestsAction::EscapeLocal)
+        .show()
 }
 
 fn local_list<'a>(

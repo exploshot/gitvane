@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::organisms::modal_around;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 use gpui_base::{h_flex, v_flex};
@@ -29,7 +30,7 @@ use crate::model::{
 use crate::molecules::{
     agent_no_repository, centred_empty_state, inspector_field_row, outlined_card, timeline_row,
 };
-use crate::organisms::{ReportSuggestion, discard_confirmation, review_report, scrim_modal};
+use crate::organisms::{ReportSuggestion, discard_confirmation, review_report};
 use crate::theme::{self, ThemeStyle};
 
 type Handler = ActionHandler<AgentRunAction>;
@@ -415,13 +416,16 @@ pub fn agent_run_page(page: RunPage, on_action: &Handler) -> Div {
 
 pub fn agent_run_confirmation(model: &AgentRunsModel, on_action: &Handler) -> Option<AnyElement> {
     let subject = model.pending_confirmation()?;
-    Some(scrim_modal(discard_confirmation(
-        AGENT_RUN_CONFIRMATION,
-        copy::AGENT_RUNS_CONFIRM_TITLE,
-        &subject,
-        copy::AGENT_RUNS_CANCEL_WARNING,
-        RunControl::Cancel.label(),
-        Box::new(action_click(on_action, AgentRunAction::ConfirmControl)),
-        Box::new(action_click(on_action, AgentRunAction::DismissConfirm)),
-    )))
+    Some(
+        modal_around(discard_confirmation(
+            AGENT_RUN_CONFIRMATION,
+            copy::AGENT_RUNS_CONFIRM_TITLE,
+            &subject,
+            copy::AGENT_RUNS_CANCEL_WARNING,
+            RunControl::Cancel.label(),
+            Box::new(action_click(on_action, AgentRunAction::ConfirmControl)),
+            Box::new(action_click(on_action, AgentRunAction::DismissConfirm)),
+        ))
+        .show(),
+    )
 }

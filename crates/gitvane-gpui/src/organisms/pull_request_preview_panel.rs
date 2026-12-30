@@ -1,12 +1,10 @@
 use crate::molecules::content_layout as layout;
+use crate::organisms::modal;
 use gpui::prelude::*;
 use gpui::{Div, ElementId, SharedString, div, rgb};
 use shared_types::preview::PreviewApproval;
 
-use crate::atoms::{
-    ButtonKind, IconButtonKind, IconName, action_click, button, icon_button, muted_text, press,
-    secondary_button, section_title,
-};
+use crate::atoms::{ButtonKind, action_click, button, muted_text, secondary_button, section_title};
 use crate::copy;
 use crate::element_ids::{
     PR_PREVIEW_ALLOW_HOSTS_ID, PR_PREVIEW_APPROVE_ID, PR_PREVIEW_BASE_PANEL_SELECTOR,
@@ -140,31 +138,18 @@ pub fn pull_request_preview_modal(
     on_action: &RepositoryPullRequestsHandler,
 ) -> gpui::AnyElement {
     use crate::atoms::ScrollRegion;
-    use crate::organisms::{
-        ModalSections, ModalShell, modal_bar, modal_shell, preview_comparison_panel,
-    };
+    use crate::organisms::preview_comparison_panel;
     let close = RepositoryPullRequestsAction::Preview(PreviewSide::Head, PreviewAction::Dismiss);
-    let escape = std::rc::Rc::clone(on_action);
-    modal_shell(
-        &ModalShell {
-            selector: crate::element_ids::PR_PREVIEW_MODAL_ID,
-            width_px: theme::PR_PREVIEW_MODAL_WIDTH_PX,
-            height_px: theme::PR_PREVIEW_MODAL_HEIGHT_PX,
-            focus,
-        },
-        ModalSections {
-            header: modal_bar()
-                .child(section_title(copy::PREVIEW_MODAL_TITLE))
-                .child(div().flex_1())
-                .child(icon_button(
-                    crate::element_ids::PR_PREVIEW_MODAL_CLOSE_ID,
-                    IconName::X,
-                    copy::PREVIEW_DISMISS,
-                    IconButtonKind::Chrome,
-                    press(action_click(on_action, close.clone())),
-                )),
-            toolbar: div(),
-            body: div().flex().flex_1().min_h_0().gap_4().p_3().children(
+    modal(crate::element_ids::PR_PREVIEW_MODAL_ID, focus)
+        .size(theme::PR_PREVIEW_MODAL_WIDTH_PX, theme::PR_PREVIEW_MODAL_HEIGHT_PX)
+        .title(copy::PREVIEW_MODAL_TITLE)
+        .close(
+            on_action,
+            [crate::element_ids::PR_PREVIEW_MODAL_CLOSE_ID, copy::PREVIEW_DISMISS],
+            close,
+        )
+        .body(
+            div().flex().flex_1().min_h_0().gap_4().p_3().children(
                 [
                     (
                         crate::element_ids::PR_PREVIEW_MODAL_SCROLL_ID,
@@ -188,8 +173,6 @@ pub fn pull_request_preview_modal(
                     )
                 }),
             ),
-            footer: div(),
-        },
-        move |_, _, cx| escape(close.clone(), cx),
-    )
+        )
+        .show()
 }

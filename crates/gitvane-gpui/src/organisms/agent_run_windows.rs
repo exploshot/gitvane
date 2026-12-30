@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::organisms::modal;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Div, Entity, FocusHandle, ScrollHandle, SharedString, Stateful, div, px, rgb,
@@ -33,8 +34,8 @@ use crate::molecules::{
     copy_button, inspector_field_row, inspector_mono_field_row, labelled_row, selectable_tab,
 };
 use crate::organisms::{
-    FoldHandler, ModalShell, TitleClose, closing_shell, log_find, log_line_count, log_toggle,
-    log_view, modal_bar, modal_empty, modal_footer,
+    FoldHandler, log_find, log_line_count, log_toggle, log_view, modal_bar, modal_empty,
+    modal_footer,
 };
 use crate::theme::{self, ThemeStyle};
 
@@ -70,18 +71,16 @@ pub fn agent_window(
     on_action: &Handler,
 ) -> AnyElement {
     let (width_px, height_px) = window_size(window);
-    closing_shell(
-        &ModalShell { selector: AGENT_WINDOW_SELECTOR, width_px, height_px, focus },
-        TitleClose {
-            title: window_title(window).into(),
-            id: AGENT_WINDOW_CLOSE_ID,
-            label: copy::AGENT_PAGE_CLOSE,
-            action: AgentRunAction::CloseWindow,
-        },
-        None::<Div>,
-        [div(), v_flex().flex_1().min_h_0().child(body), div()],
-        on_action,
-    )
+    modal(AGENT_WINDOW_SELECTOR, focus)
+        .size(width_px, height_px)
+        .title(window_title(window))
+        .close(
+            on_action,
+            [AGENT_WINDOW_CLOSE_ID, copy::AGENT_PAGE_CLOSE],
+            AgentRunAction::CloseWindow,
+        )
+        .body(v_flex().flex_1().min_h_0().child(body))
+        .show()
 }
 
 fn scrolled(content: Div) -> AnyElement {

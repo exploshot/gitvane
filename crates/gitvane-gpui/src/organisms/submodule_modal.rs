@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::organisms::{modal, modal_around};
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -6,9 +7,9 @@ use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, ScrollHandle, div, px, rg
 use gpui_base::v_flex;
 
 use crate::atoms::{
-    ActionHandler, AvatarSource, BadgeTone, ButtonKind, IconName, action_click, action_press,
-    action_press_if, badge, button, edit_action, meta_text, scrolled_rows, secondary_button,
-    selected_wash, virtual_list,
+    ActionHandler, AvatarSource, BadgeTone, ButtonKind, IconName, action_click, action_press_if,
+    badge, button, edit_action, meta_text, scrolled_rows, secondary_button, selected_wash,
+    virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -25,10 +26,7 @@ use crate::model::{
 use crate::molecules::{
     author_cell, hash_copy_button, inspector_field_row, sha_text, subject_text, when_text,
 };
-use crate::organisms::{
-    ModalSections, ModalShell, confirmation_card, hint_footer, modal_empty, modal_find_bar,
-    modal_shell, modal_title_bar, scrim_modal,
-};
+use crate::organisms::{confirmation_card, hint_footer, modal_empty, modal_find_bar};
 use crate::theme::{self, ThemeStyle};
 
 pub type SubmoduleModalHandler = ActionHandler<SubmoduleModalAction>;
@@ -51,20 +49,26 @@ pub fn submodule_modal(
 ) -> AnyElement {
     let close = Rc::clone(on_action);
     let confirming = props.confirmation.is_some();
-    modal_shell(
-        &ModalShell {
-            selector: SUBMODULE_MODAL_SELECTOR,
-            width_px: theme::SUBMODULE_MODAL_WIDTH_PX,
-            height_px: theme::SUBMODULE_MODAL_HEIGHT_PX,
-            focus: props.focus,
-        },
-        ModalSections {
-            header: header(props, on_action),
-            toolbar: toolbar(props, on_action),
-            body: body(props, on_action),
-            footer: footer(props, on_action),
-        },
-        move |_: &KeyDownEvent, _, cx| {
+    modal(SUBMODULE_MODAL_SELECTOR, props.focus)
+        .size(theme::SUBMODULE_MODAL_WIDTH_PX, theme::SUBMODULE_MODAL_HEIGHT_PX)
+        .title(props.view.path.clone())
+        .header_extra(
+            props
+                .view
+                .checked_out
+                .is_some()
+                .then(|| badge(copy::SUBMODULE_BADGE_CHECKED_OUT, BadgeTone::Accent)),
+        )
+        .close(
+            on_action,
+            [SUBMODULE_MODAL_CLOSE_ID, copy::SUBMODULE_MODAL_CLOSE],
+            SubmoduleModalAction::Manage(ManagementAction::CloseInspection),
+        )
+        .toolbar(details(props, on_action))
+        .toolbar(toolbar(props, on_action))
+        .body(body(props, on_action))
+        .footer(footer(props, on_action))
+        .on_escape(move |_: &KeyDownEvent, _, cx| {
             close(
                 SubmoduleModalAction::Manage(if confirming {
                     ManagementAction::Cancel
@@ -73,25 +77,13 @@ pub fn submodule_modal(
                 }),
                 cx,
             )
-        },
-    )
+        })
+        .show()
 }
 
-fn header(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div {
+fn details(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div {
     let view = props.view;
     v_flex()
-        .child(modal_title_bar(
-            view.path.clone(),
-            view.checked_out
-                .is_some()
-                .then(|| badge(copy::SUBMODULE_BADGE_CHECKED_OUT, BadgeTone::Accent)),
-            SUBMODULE_MODAL_CLOSE_ID,
-            copy::SUBMODULE_MODAL_CLOSE,
-            action_press(
-                on_action,
-                SubmoduleModalAction::Manage(ManagementAction::CloseInspection),
-            ),
-        ))
         .children(view.unavailable.as_ref().map(|reason| {
             div()
                 .px_3()
@@ -127,7 +119,7 @@ fn toolbar(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div
             edit_action(on_action, SubmoduleModalAction::Query),
         ))
         .children(props.confirmation.as_ref().map(|text| {
-            scrim_modal(confirmation_card(
+            modal_around(confirmation_card(
                 text,
                 props.consequence,
                 Box::new(action_click(
@@ -139,6 +131,7 @@ fn toolbar(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div
                     SubmoduleModalAction::Manage(ManagementAction::Cancel),
                 )),
             ))
+            .show()
         }))
 }
 

@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::organisms::{modal, modal_around};
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -26,10 +27,7 @@ use crate::model::{
 use crate::molecules::{
     DropdownAlign, FocusTrap, dropdown_host, labeled_input, menu_row, mode_pill, open_on_arrows,
 };
-use crate::organisms::{
-    ModalSections, ModalShell, NamePromptIds, discard_confirmation, modal_bar, modal_footer,
-    modal_shell, name_prompt, scrim_modal,
-};
+use crate::organisms::{NamePromptIds, discard_confirmation, modal_footer, name_prompt};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -301,18 +299,12 @@ fn view_editor(
             .child(query),
     );
     let close = Rc::clone(on_action);
-    modal_shell(
-        &ModalShell {
-            selector: SAVED_EDITOR_SELECTOR,
-            width_px: theme::SAVED_EDITOR_WIDTH_PX,
-            height_px: theme::SAVED_EDITOR_HEIGHT_PX,
-            focus,
-        },
-        ModalSections {
-            header: modal_bar().flex_none().child(title),
-            toolbar: div(),
-            body,
-            footer: v_flex()
+    modal(SAVED_EDITOR_SELECTOR, focus)
+        .size(theme::SAVED_EDITOR_WIDTH_PX, theme::SAVED_EDITOR_HEIGHT_PX)
+        .title(title)
+        .body(body)
+        .footer(
+            v_flex()
                 .flex_none()
                 .child(div().h(px(theme::SAVED_PREVIEW_HEIGHT_PX)).px_3().children(preview))
                 .child(modal_footer().children([
@@ -333,9 +325,9 @@ fn view_editor(
                         action_click(on_action, SavedAction::CancelEditor),
                     ),
                 ])),
-        },
-        move |_, _, cx| close(SavedAction::CancelEditor, cx),
-    )
+        )
+        .on_escape(move |_, _, cx| close(SavedAction::CancelEditor, cx))
+        .show()
 }
 
 pub fn filter_popover(
@@ -395,7 +387,7 @@ pub fn saved_forms(
     let confirmation = saved.confirming().and_then(|(kind, id)| {
         saved.row_name(*kind, id).map(|subject| {
             let close = Rc::clone(on_action);
-            scrim_modal(
+            modal_around(
                 div()
                     .trap_focus(focus)
                     .on_escape(move |_, _, cx| close(SavedAction::CancelDelete, cx))
@@ -409,6 +401,7 @@ pub fn saved_forms(
                         Box::new(action_click(on_action, SavedAction::CancelDelete)),
                     )),
             )
+            .show()
         })
     });
     let naming = saved.naming().map(|text| {

@@ -1,5 +1,5 @@
 use crate::molecules::content_layout as layout;
-use crate::organisms::scrim_modal;
+use crate::organisms::modal_around;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -214,7 +214,7 @@ pub fn stack_plan_surface(view: StackPlanView, on_action: &PlanHandler) -> Scrol
         .gap_2()
         .child(header)
         .children(confirming_discard.then(|| {
-            scrim_modal(discard_confirmation(
+            modal_around(discard_confirmation(
                 STACK_PLAN_CONFIRMATION,
                 copy::STACK_PLAN_DISCARD_TITLE,
                 copy::STACK_PLAN_DISCARD_SUBJECT,
@@ -223,6 +223,7 @@ pub fn stack_plan_surface(view: StackPlanView, on_action: &PlanHandler) -> Scrol
                 Box::new(action_click(on_action, Action::ConfirmDiscard)),
                 Box::new(action_click(on_action, Action::CancelDiscard)),
             ))
+            .show()
         }))
         .child(plan_input(
             copy::STACK_PLAN_NAME_LABEL,

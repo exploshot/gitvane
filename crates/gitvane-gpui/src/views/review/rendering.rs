@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::TextTarget;
+use crate::organisms::modal_around;
 use crate::views::pull_request_text::{edit_text_click, pull_request_text_view};
 use shared_types::provider::ProviderKind;
 
@@ -359,7 +360,7 @@ impl Render for ReviewView {
         let on_preview_hover = Self::preview_card_hover(cx);
         let lfs_consent = self.lfs_consent.as_mut().map(|question| question.render(window, cx));
         let install_dialog = self.install_confirm.then(|| {
-            scrim_modal(discard_confirmation(
+            modal_around(discard_confirmation(
                 REVIEW_PREVIEW_INSTALL_CONFIRMATION,
                 copy::REVIEW_PREVIEW_INSTALL,
                 copy::REVIEW_PREVIEW_INSTALL_SUBJECT,
@@ -368,6 +369,7 @@ impl Render for ReviewView {
                 Box::new(action_click(&on_action, ReviewAction::ConfirmInstallPreviewRuntime)),
                 Box::new(action_click(&on_action, ReviewAction::CancelInstallPreviewRuntime)),
             ))
+            .show()
         });
         let unsent_dialog = self.confirming_discard.then(|| {
             unsent_confirmation(

@@ -1,3 +1,4 @@
+use crate::organisms::modal_around;
 use gpui::AnyElement;
 
 use crate::atoms::{ActionHandler, action_click};
@@ -5,7 +6,7 @@ use crate::copy;
 use crate::element_ids::{FLOW_DECISION_CONFIRMATION, FLOW_DISCARD_CONFIRMATION};
 use crate::messages::escape_control;
 use crate::model::{FlowAction, FlowLibraryModel, FlowWindow};
-use crate::organisms::{discard_confirmation, scrim_modal};
+use crate::organisms::discard_confirmation;
 
 pub fn flow_decision_confirmation(
     model: &FlowLibraryModel,
@@ -15,15 +16,18 @@ pub fn flow_decision_confirmation(
     let title = escape_control(&execution.package.title);
     let subject: Vec<String> =
         [Some(title), model.runs().started_from(&execution.id)].into_iter().flatten().collect();
-    Some(scrim_modal(discard_confirmation(
-        FLOW_DECISION_CONFIRMATION,
-        decision.label(),
-        &subject.join(copy::DOT_SEPARATOR),
-        copy::AGENT_RUNS_FLOW_DECISION_WARNING,
-        decision.label(),
-        Box::new(action_click(on_action, FlowAction::ConfirmDecision)),
-        Box::new(action_click(on_action, FlowAction::DismissDecision)),
-    )))
+    Some(
+        modal_around(discard_confirmation(
+            FLOW_DECISION_CONFIRMATION,
+            decision.label(),
+            &subject.join(copy::DOT_SEPARATOR),
+            copy::AGENT_RUNS_FLOW_DECISION_WARNING,
+            decision.label(),
+            Box::new(action_click(on_action, FlowAction::ConfirmDecision)),
+            Box::new(action_click(on_action, FlowAction::DismissDecision)),
+        ))
+        .show(),
+    )
 }
 
 pub fn flow_discard_confirmation(
@@ -36,13 +40,16 @@ pub fn flow_discard_confirmation(
     } else {
         copy::FLOW_DISCARD_EDITS_WARNING
     };
-    Some(scrim_modal(discard_confirmation(
-        FLOW_DISCARD_CONFIRMATION,
-        copy::FLOW_DISCARD_TITLE,
-        &escape_control(&summary.name),
-        warning,
-        copy::FLOW_DISCARD,
-        Box::new(action_click(on_action, FlowAction::ConfirmDiscard)),
-        Box::new(action_click(on_action, FlowAction::CloseWindow)),
-    )))
+    Some(
+        modal_around(discard_confirmation(
+            FLOW_DISCARD_CONFIRMATION,
+            copy::FLOW_DISCARD_TITLE,
+            &escape_control(&summary.name),
+            warning,
+            copy::FLOW_DISCARD,
+            Box::new(action_click(on_action, FlowAction::ConfirmDiscard)),
+            Box::new(action_click(on_action, FlowAction::CloseWindow)),
+        ))
+        .show(),
+    )
 }

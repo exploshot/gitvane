@@ -1,5 +1,6 @@
 use super::*;
-use crate::organisms::trapped_modal;
+use crate::molecules::FocusTrap;
+use crate::organisms::modal_around;
 
 impl RepositoryView {
     pub(super) fn compare_selected(&mut self, cx: &mut Context<Self>) {
@@ -36,7 +37,7 @@ impl RepositoryView {
             &close,
         )
         .on_escape(cx.listener(|this, _: &KeyDownEvent, _, cx| this.open_compare_form(cx)));
-        Some(trapped_modal(panel, &self.form_focus.trap))
+        Some(modal_around(panel).focus(&self.form_focus.trap).show())
     }
 
     pub(super) fn run_compare_form(&mut self, cx: &mut Context<Self>) {

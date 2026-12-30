@@ -1,3 +1,4 @@
+use crate::organisms::modal;
 use gpui::prelude::*;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -1653,28 +1654,21 @@ impl RepositoryView {
             .overflow_hidden()
             .scroll_y(crate::element_ids::REBASE_PANEL_SELECTOR);
             let escape = handler.clone();
-            let modal = crate::organisms::modal_shell(
-                &crate::organisms::ModalShell {
-                    selector: crate::element_ids::REBASE_MODAL_SELECTOR,
-                    width_px: theme::FORM_DIALOG_WIDTH_PX,
-                    height_px: theme::REBASE_MODAL_HEIGHT_PX,
-                    focus: &self.rebase_modal.focus,
-                },
-                crate::organisms::ModalSections {
-                    header: gpui::div(),
-                    toolbar: gpui::div(),
-                    body: gpui::div().flex().flex_col().flex_1().min_h_0().child(body),
-                    footer: crate::organisms::modal_footer()
+            let modal = modal(crate::element_ids::REBASE_MODAL_SELECTOR, &self.rebase_modal.focus)
+                .size(theme::FORM_DIALOG_WIDTH_PX, theme::REBASE_MODAL_HEIGHT_PX)
+                .body(gpui::div().flex().flex_col().flex_1().min_h_0().child(body))
+                .footer(
+                    crate::organisms::modal_footer()
                         .h(gpui::px(theme::REBASE_FOOTER_HEIGHT_PX))
                         .flex_shrink_0()
                         .children(dirty.then_some(copy::REBASE_EDITED_ESCAPE_HINT)),
-                },
-                move |_: &KeyDownEvent, _, cx| {
+                )
+                .on_escape(move |_: &KeyDownEvent, _, cx| {
                     if !dirty {
                         escape(OperationAction::CancelRebase, cx)
                     }
-                },
-            );
+                })
+                .show();
             panels.push(gpui::div().child(modal).on_key_down(cx.listener(
                 |this, event: &KeyDownEvent, _, cx| this.type_rebase_message(event, cx),
             )));

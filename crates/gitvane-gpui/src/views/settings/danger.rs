@@ -1,3 +1,4 @@
+use crate::organisms::modal_around;
 use gpui::{AnyElement, ClickEvent, Context};
 use gpui::{div, prelude::*};
 use shared_types::settings_schema::{SettingCategory, SettingScope};
@@ -10,7 +11,6 @@ use crate::copy;
 use crate::element_ids::{DANGER_RESET_CONFIRMATION, DANGER_RESET_ID, DANGER_ZONE_SELECTOR};
 use crate::molecules::{RowHeading, danger_group, settings_row_frame};
 use crate::organisms::discard_confirmation;
-use crate::organisms::scrim_modal;
 
 const DANGER_ZONE_CATEGORY: SettingCategory = SettingCategory::Git;
 
@@ -34,7 +34,7 @@ impl SettingsView {
             return None;
         }
         let confirmation = self.danger_confirming.then(|| {
-            scrim_modal(discard_confirmation(
+            modal_around(discard_confirmation(
                 DANGER_RESET_CONFIRMATION,
                 copy::SETTINGS_DANGER_CONFIRM_TITLE,
                 &copy::overridden_settings(keys.len()),
@@ -46,6 +46,7 @@ impl SettingsView {
                     cx.notify();
                 })),
             ))
+            .show()
         });
         let row = settings_row_frame(
             DANGER_ZONE_SELECTOR.to_owned(),

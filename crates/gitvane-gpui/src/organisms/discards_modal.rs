@@ -1,3 +1,4 @@
+use crate::organisms::modal;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, ScrollHandle, Stateful, div, px, rgb};
 use gpui_base::v_flex;
@@ -18,10 +19,7 @@ use crate::model::{
 };
 use crate::molecules::content_layout as layout;
 use crate::molecules::{column_heading, fixed_column, grid_row};
-use crate::organisms::{
-    ModalShell, TitleClose, closing_shell, consequence_confirmation_without_shortcut, hint_footer,
-    modal_empty,
-};
+use crate::organisms::{consequence_confirmation_without_shortcut, hint_footer, modal_empty};
 use crate::theme;
 
 pub type DiscardsModalHandler = ActionHandler<DiscardsModalAction>;
@@ -34,23 +32,13 @@ pub struct DiscardsModal<'a> {
 }
 
 pub fn discards_modal(props: &DiscardsModal<'_>, on_action: &DiscardsModalHandler) -> AnyElement {
-    closing_shell(
-        &ModalShell {
-            selector: DISCARDS_MODAL_SELECTOR,
-            width_px: theme::DISCARDS_MODAL_WIDTH_PX,
-            height_px: theme::DISCARDS_MODAL_HEIGHT_PX,
-            focus: props.focus,
-        },
-        TitleClose {
-            title: copy::DISCARDS_MODAL_TITLE.into(),
-            id: DISCARDS_CLOSE_ID,
-            label: copy::DISCARDS_CLOSE,
-            action: DiscardsModalAction::Close,
-        },
-        None::<Div>,
-        [div(), body(props, on_action), footer(props)],
-        on_action,
-    )
+    modal(DISCARDS_MODAL_SELECTOR, props.focus)
+        .size(theme::DISCARDS_MODAL_WIDTH_PX, theme::DISCARDS_MODAL_HEIGHT_PX)
+        .title(copy::DISCARDS_MODAL_TITLE)
+        .close(on_action, [DISCARDS_CLOSE_ID, copy::DISCARDS_CLOSE], DiscardsModalAction::Close)
+        .body(body(props, on_action))
+        .footer(footer(props))
+        .show()
 }
 
 pub fn discards_delete_confirmation_panel(

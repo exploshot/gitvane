@@ -1,3 +1,4 @@
+use crate::organisms::modal_around;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -25,7 +26,6 @@ use crate::copy;
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task, failure_detail};
 use crate::model::{AttachedImage, FeedbackAction, FeedbackForm, FeedbackPending};
-use crate::molecules::{FocusTrap, dismissable_overlay, window_layer};
 use crate::organisms::{FeedbackDialogProps, feedback_dialog};
 use crate::picker::{file_options, picked_paths};
 use crate::runtime::jira_media::decode_image_within;
@@ -523,15 +523,13 @@ impl Render for FeedbackView {
             },
             cx,
         );
-        window_layer(
-            dismissable_overlay(
-                dialog,
-                cx.listener(|this, _: &MouseDownEvent, _, cx| this.close(cx)),
-            )
-            .trap_focus(&self.focus)
+        let scroll = cx.listener(|_, _: &ScrollEvent, _, cx| cx.notify());
+        modal_around(dialog)
+            .focus(&self.focus)
+            .priority(0)
+            .dismiss_outside(cx.listener(|this, _: &MouseDownEvent, _, cx| this.close(cx)))
             .on_escape(cx.listener(|this, _: &KeyDownEvent, _, cx| this.close(cx)))
-            .on_scroll(cx.listener(|_, _: &ScrollEvent, _, cx| cx.notify())),
-            0,
-        )
+            .frame(move |frame| frame.on_scroll(scroll))
+            .show()
     }
 }

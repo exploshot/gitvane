@@ -1,10 +1,10 @@
 use crate::molecules::content_layout as layout;
+use crate::organisms::modal;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, ScrollHandle, Styled, div, px};
 use gpui_base::v_flex;
 use shared_types::provider::{ProviderDeployment, ProviderKind, ProviderSignInStatus};
 
-use super::modal_overlay::{FormDialog, form_dialog};
 use crate::atoms::{
     ActionHandler, ButtonKind, FocusWire, action_press, action_press_if, button, edit_action,
     muted_text, steady_scrollbar_frame, tab_reachable, text_action, text_input,
@@ -291,29 +291,22 @@ pub fn account_dialog(
         Some(sign_in) => provider_pages(form, sign_in, prefix_actions, on_action),
         None => v_flex().child(connection_form(form, prefix_actions, on_action)),
     };
-    form_dialog(
-        FormDialog {
-            selector: ACCOUNT_CONNECT_SELECTOR,
-            title,
-            body,
-            cancel: button(
-                ButtonKind::Secondary,
-                ACCOUNT_CANCEL_ID,
-                copy::CANCEL,
-                action_press(on_action, AccountAction::Close),
-            ),
-            submit: button(
+    modal(ACCOUNT_CONNECT_SELECTOR, focus)
+        .title(title)
+        .body(body)
+        .cancel(
+            on_action,
+            [ACCOUNT_CANCEL_ID, copy::CANCEL],
+            AccountAction::Close,
+            button(
                 ButtonKind::Primary,
                 ACCOUNT_SUBMIT_ID,
                 submit_label,
                 action_press(on_action, AccountAction::Submit),
             )
             .when(!(tracker || token_page), Styled::hidden),
-        },
-        focus,
-        on_action,
-        AccountAction::Close,
-    )
+        )
+        .show()
 }
 
 fn open_button(

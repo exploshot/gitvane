@@ -1,8 +1,8 @@
+use crate::organisms::modal;
 use gitvane_core::vm_sign_in::takes_pasted_code;
 use gpui::prelude::*;
 use gpui::{AnyElement, FocusHandle, div, px};
 
-use super::modal_overlay::{FormDialog, held_form_dialog};
 use crate::atoms::{
     ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, press, press_if,
     progress_bar_indeterminate, scroll_column, text_input,
@@ -71,20 +71,17 @@ pub fn sign_in_dialog(
                 .children((phase == SignInPhase::Checking).then(progress_bar_indeterminate)),
         )
         .child(muted_text(line).h(px(theme::SIGN_IN_LINE_HEIGHT_PX)).truncate());
-    let dialog = FormDialog {
-        selector: element_ids::SIGN_IN_DIALOG_ID,
-        title: copy::sign_in_title(view.tool),
-        body,
-        cancel: button(
-            ButtonKind::Secondary,
-            element_ids::SIGN_IN_CANCEL_ID,
-            copy::CANCEL,
-            press(action_click(on_action, SignInAction::Close)),
-        ),
-        submit,
-    };
-    let width = theme::FORM_DIALOG_WIDTH_PX;
-    held_form_dialog(dialog, width, focus, on_action, SignInAction::Close)
+    modal(element_ids::SIGN_IN_DIALOG_ID, focus)
+        .title(copy::sign_in_title(view.tool))
+        .body(body)
+        .cancel(
+            on_action,
+            [element_ids::SIGN_IN_CANCEL_ID, copy::CANCEL],
+            SignInAction::Close,
+            submit,
+        )
+        .held()
+        .show()
 }
 
 fn code_entry(view: &SignInView<'_>, on_action: &ActionHandler<SignInAction>) -> AnyElement {

@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::organisms::modal_around;
 use gpui::prelude::*;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -40,9 +41,8 @@ use crate::model::{
     ThreadFilter, ThreadListIntent, ThreadUi, grouped_threads, updated_ago,
 };
 use crate::molecules::{
-    CentreTabView, DraftEditor, FocusTrap, changed_file_row, dismissable_overlay, draft_editor,
-    empty_state, icon_empty_state, open_run_control, ownership_section, section_caption,
-    toggle_chip, window_layer,
+    CentreTabView, DraftEditor, changed_file_row, draft_editor, empty_state, icon_empty_state,
+    open_run_control, ownership_section, section_caption, toggle_chip,
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::organisms::{
@@ -834,13 +834,11 @@ pub fn stack_modal(nav: &ReviewStackNav, on_action: &ReviewHandler) -> AnyElemen
         None,
         Rc::new(move |_, cx| cancel(ReviewAction::SetStackModal(false), cx)),
         move |focus| {
-            window_layer(
-                dismissable_overlay(content.trap_focus(focus), move |_, _, cx| {
-                    dismiss(ReviewAction::SetStackModal(false), cx)
-                }),
-                1,
-            )
-            .into_any_element()
+            modal_around(content)
+                .focus(focus)
+                .priority(1)
+                .dismiss_outside(move |_, _, cx| dismiss(ReviewAction::SetStackModal(false), cx))
+                .show()
         },
     )
     .into_any_element()

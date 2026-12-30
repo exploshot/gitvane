@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::organisms::modal_around;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, ElementId, div, px};
 use gpui_base::v_flex;
@@ -7,7 +8,7 @@ use shared_types::agent_tooling::{
     ToolDecision, ToolDecisionSource, ToolGrantPreviewDecision,
 };
 
-use super::{consequence_confirmation, scrim_modal};
+use super::consequence_confirmation;
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ScrollRegion, TooltipExt, action_click, badge, button,
     info_hint, meta_text, muted_text, press, press_if, secondary_button, skeleton_block, toggle,
@@ -321,11 +322,14 @@ pub fn agent_tooling_confirmation(
     on_action: &Handler,
 ) -> Option<AnyElement> {
     let (text, consequence) = model.confirmation()?;
-    Some(scrim_modal(consequence_confirmation(
-        AGENT_TOOLING_CONFIRMATION,
-        &text,
-        &consequence,
-        Box::new(action_click(on_action, ChannelAction::ConfirmPending)),
-        Box::new(action_click(on_action, ChannelAction::DismissPending)),
-    )))
+    Some(
+        modal_around(consequence_confirmation(
+            AGENT_TOOLING_CONFIRMATION,
+            &text,
+            &consequence,
+            Box::new(action_click(on_action, ChannelAction::ConfirmPending)),
+            Box::new(action_click(on_action, ChannelAction::DismissPending)),
+        ))
+        .show(),
+    )
 }

@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::organisms::modal_around;
 use git_engine::AgentWorktreeHoldings;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, rgb};
@@ -29,7 +30,7 @@ use crate::molecules::{
     settings_groups, settings_row_frame,
 };
 use crate::organisms::{
-    AccessListing, SettingsPageHeader, access_confirmation, repository_access_group, scrim_modal,
+    AccessListing, SettingsPageHeader, access_confirmation, repository_access_group,
     settings_nav_list, settings_page, settings_shell, settings_tree_frame, settings_tree_row,
     tracker_empty_line,
 };
@@ -344,7 +345,7 @@ pub fn repository_settings_panel(
     on_action: &RepositorySettingsHandler,
 ) -> Div {
     let confirmation =
-        confirmation.map(|text| scrim_modal(div().child(access_confirmation(text, on_action))));
+        confirmation.map(|text| modal_around(access_confirmation(text, on_action)).show());
     let groups = settings_groups(
         body.map(|body| section(tab, body, on_action).into_any_element())
             .into_iter()

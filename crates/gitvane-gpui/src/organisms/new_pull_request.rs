@@ -1,9 +1,8 @@
-use std::rc::Rc;
-
+use crate::organisms::{Modal, modal};
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, FocusHandle, ScrollHandle, SharedString, div, px};
+use gpui::{AnyElement, Div, FocusHandle, ScrollHandle, SharedString, div, px};
 
-use super::modal_overlay::{ModalSections, ModalShell, modal_bar, modal_shell};
+use super::modal_overlay::modal_bar;
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, action_click,
     action_press_if, button, edit_action, icon_button, muted_text, offline_markdown, press_if,
@@ -171,13 +170,16 @@ pub fn new_pull_request_modal(
         Some(fork) => format!("{}:{}", fork.full_path, offer.head_branch),
         None => offer.head_branch.clone(),
     };
-    let header = modal_bar()
-        .child(section_title(copy::NEW_PR_TITLE))
-        .child(layout::flexible().truncate().child(muted_text(copy::pull_request_source(&source))));
-    let escape = Rc::clone(on_action);
-    Some(form_modal((focus, scroll), header, fields, footer, move |cx| {
-        escape(NewPullRequestAction::Escape, cx)
-    }))
+    let source =
+        layout::flexible().truncate().child(muted_text(copy::pull_request_source(&source)));
+    Some(
+        form_modal((focus, scroll), fields)
+            .title(copy::NEW_PR_TITLE)
+            .header_extra([source])
+            .footer(footer)
+            .escape(on_action, NewPullRequestAction::Escape)
+            .show(),
+    )
 }
 
 fn people(
@@ -346,42 +348,23 @@ pub fn pull_request_text_modal(
             if changed { copy::PR_TEXT_REPLACE } else { copy::SAVED_SAVE },
             press_if(idle, action_click(on_action, PullRequestTextAction::Save)),
         ));
-    let escape = Rc::clone(on_action);
-    Some(form_modal(
-        (focus, scroll),
-        modal_bar().child(section_title(copy::PR_TEXT_EDIT)),
-        fields,
-        footer,
-        move |cx| escape(PullRequestTextAction::Escape, cx),
-    ))
+    Some(
+        form_modal((focus, scroll), fields)
+            .title(copy::PR_TEXT_EDIT)
+            .footer(footer)
+            .escape(on_action, PullRequestTextAction::Escape)
+            .show(),
+    )
 }
 
-fn form_modal(
-    (focus, scroll): (&FocusHandle, &ScrollHandle),
-    header: Div,
-    fields: Div,
-    footer: Div,
-    escape: impl Fn(&mut App) + 'static,
-) -> AnyElement {
-    modal_shell(
-        &ModalShell {
-            selector: NEW_PR_FORM_SELECTOR,
-            width_px: theme::NEW_PR_MODAL_WIDTH_PX,
-            height_px: theme::NEW_PR_MODAL_HEIGHT_PX,
-            focus,
-        },
-        ModalSections {
-            header,
-            toolbar: div(),
-            body: div().flex().flex_1().min_h_0().p_3().child(steady_scrollbar_frame(
-                NEW_PR_SCROLL_ID,
-                scroll,
-                fields.id(NEW_PR_SCROLL_ID).debug_selector(|| NEW_PR_SCROLL_ID.to_owned()),
-            )),
-            footer,
-        },
-        move |_, _, cx| escape(cx),
-    )
+fn form_modal((focus, scroll): (&FocusHandle, &ScrollHandle), fields: Div) -> Modal {
+    modal(NEW_PR_FORM_SELECTOR, focus)
+        .size(theme::NEW_PR_MODAL_WIDTH_PX, theme::NEW_PR_MODAL_HEIGHT_PX)
+        .body(div().flex().flex_1().min_h_0().p_3().child(steady_scrollbar_frame(
+            NEW_PR_SCROLL_ID,
+            scroll,
+            fields.id(NEW_PR_SCROLL_ID).debug_selector(|| NEW_PR_SCROLL_ID.to_owned()),
+        )))
 }
 
 fn description<A: Clone + 'static>(

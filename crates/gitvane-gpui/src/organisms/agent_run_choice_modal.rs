@@ -1,3 +1,4 @@
+use crate::organisms::modal;
 use std::rc::Rc;
 
 use gitvane_core::agent_run_choice_copy::{
@@ -8,11 +9,11 @@ use shared_types::RepositoryAgentChoice;
 
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, SharedString, div};
+use gpui::{AnyElement, Div, FocusHandle, SharedString, div};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, ScrollRegion, action_click, action_press, action_press_if, button,
-    muted_text, secondary_button, section_title, text_action,
+    muted_text, secondary_button, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -24,7 +25,7 @@ use crate::molecules::radio_row;
 use crate::theme;
 use gpui_base::v_flex;
 
-use super::{ModalSections, ModalShell, modal_bar, modal_footer, modal_shell};
+use super::modal_footer;
 
 pub struct AgentAccessOption {
     pub id: &'static str,
@@ -72,7 +73,6 @@ pub fn agent_access_modal(
     question: AgentAccessModal<'_>,
     on_action: &ActionHandler<AgentRunAction>,
 ) -> AnyElement {
-    let escape = Rc::clone(on_action);
     let pick = Rc::clone(on_action);
     let on_pick: ActionHandler<StartAnswer> =
         Rc::new(move |answer, cx| pick(AgentRunAction::PickStartAnswer(answer), cx));
@@ -95,21 +95,13 @@ pub fn agent_access_modal(
             question.confirm_label,
             action_press_if(question.can_confirm, on_action, AgentRunAction::ConfirmStartAnswer),
         ));
-    modal_shell(
-        &ModalShell {
-            selector: question.selector,
-            width_px: theme::AGENT_ACCESS_MODAL_WIDTH_PX,
-            height_px: theme::AGENT_ACCESS_MODAL_HEIGHT_PX,
-            focus: question.focus,
-        },
-        ModalSections {
-            header: modal_bar().child(section_title(question.title)),
-            toolbar: div(),
-            body: agent_access_body(question.body, question.options, question.picked, &on_pick),
-            footer,
-        },
-        move |_: &KeyDownEvent, _, cx| escape(AgentRunAction::CancelStartQuestion, cx),
-    )
+    modal(question.selector, question.focus)
+        .size(theme::AGENT_ACCESS_MODAL_WIDTH_PX, theme::AGENT_ACCESS_MODAL_HEIGHT_PX)
+        .title(question.title)
+        .body(agent_access_body(question.body, question.options, question.picked, &on_pick))
+        .footer(footer)
+        .escape(on_action, AgentRunAction::CancelStartQuestion)
+        .show()
 }
 
 pub fn agent_access_body(

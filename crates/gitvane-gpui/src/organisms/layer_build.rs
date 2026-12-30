@@ -1,8 +1,8 @@
 use crate::molecules::content_layout as layout;
+use crate::organisms::modal;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle};
 
-use super::modal_overlay::{FormDialog, held_form_dialog};
 use crate::atoms::{
     ActionHandler, ButtonKind, action_click, action_press, button, edit_action, secondary_button,
     text_action, text_input,
@@ -16,7 +16,6 @@ use crate::model::{LayerAction, LayerField, LayerForm, LayerSource};
 use crate::molecules::{
     RowHeading, SelectState, explained_input, explained_select_row, settings_group,
 };
-use crate::theme;
 
 fn field_row(form: &LayerForm, field: LayerField, on_action: &ActionHandler<LayerAction>) -> Div {
     layout::column(layout::COMPACT).child(explained_input(
@@ -70,27 +69,26 @@ pub fn layer_dialog(
             .collect(),
         on_action,
     );
-    let dialog = FormDialog {
-        selector: LAYER_DIALOG_SELECTOR,
-        title: copy::LAYER_NEW,
-        body: layout::column(layout::NORMAL).child(
-            layout::column(layout::LOOSE)
-                .flex_shrink_0()
-                .child(source)
-                .children(form.fields().into_iter().map(|field| field_row(form, field, on_action))),
-        ),
-        cancel: secondary_button(
-            LAYER_CANCEL_ID,
-            copy::CANCEL,
-            action_click(on_action, LayerAction::Cancel),
-        ),
-        submit: button(
-            ButtonKind::Primary,
-            LAYER_BUILD_ID,
-            copy::LAYER_BUILD,
-            action_press(on_action, LayerAction::Build),
-        ),
-    };
-    let width = theme::FORM_DIALOG_WIDTH_PX;
-    Some(held_form_dialog(dialog, width, focus, on_action, LayerAction::Cancel))
+    Some(
+        modal(LAYER_DIALOG_SELECTOR, focus)
+            .title(copy::LAYER_NEW)
+            .body(layout::column(layout::NORMAL).child(
+                layout::column(layout::LOOSE).flex_shrink_0().child(source).children(
+                    form.fields().into_iter().map(|field| field_row(form, field, on_action)),
+                ),
+            ))
+            .cancel(
+                on_action,
+                [LAYER_CANCEL_ID, copy::CANCEL],
+                LayerAction::Cancel,
+                button(
+                    ButtonKind::Primary,
+                    LAYER_BUILD_ID,
+                    copy::LAYER_BUILD,
+                    action_press(on_action, LayerAction::Build),
+                ),
+            )
+            .held()
+            .show(),
+    )
 }

@@ -1699,6 +1699,7 @@ pub const REPOSITORY_SUBVIEW_ID: &str = "repository-subview";
 pub const REPOSITORY_OVERLAY_ID: &str = "repository-overlay";
 pub const SCRIM_MODAL_FOCUS_ID: &str = "scrim-modal-focus";
 pub const PANEL_MODAL_SCROLL_ID: &str = "panel-modal-scroll";
+pub const PANEL_MODAL_SELECTOR: &str = "panel-modal";
 pub const AGENTS_OPEN_ID: &str = "agents-open";
 pub const INSIGHTS_OPEN_ID: &str = "insights-open";
 pub const DEPENDENCIES_OPEN_ID: &str = "dependencies-open";

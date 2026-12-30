@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::organisms::modal_around;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -33,7 +34,7 @@ use crate::molecules::{
 use crate::organisms::conversation_comment_row;
 use crate::organisms::{
     RepositoryPullRequestsHandler, ReviewSubmitDialog, ci_insights_panel, discard_confirmation,
-    review_submit_panel, scrim_modal, sent_drafts_summary,
+    review_submit_panel, sent_drafts_summary,
 };
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
@@ -552,7 +553,7 @@ fn verdict_dialog(
         },
         on_action,
     );
-    scrim_modal(panel.children((!drafts.is_empty()).then(|| sent_drafts_summary(drafts))))
+    modal_around(panel.children((!drafts.is_empty()).then(|| sent_drafts_summary(drafts)))).show()
 }
 
 fn action_confirmation(
@@ -574,7 +575,7 @@ fn action_confirmation(
             cancel(RepositoryPullRequestsAction::bar(PullRequestBarAction::Cancel), cx)
         }),
     );
-    scrim_modal(panel)
+    modal_around(panel).show()
 }
 
 pub fn pull_request_detail_empty() -> AnyElement {

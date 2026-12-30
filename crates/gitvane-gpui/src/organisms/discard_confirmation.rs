@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::organisms::modal_around;
 use gpui::prelude::*;
 use std::rc::Rc;
 
@@ -11,7 +12,6 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{ConfirmationIds, REVIEW_UNSENT_CONFIRMATION};
 use crate::model::{ConsequenceView, ManagementConfirmation};
-use crate::organisms::scrim_modal;
 use crate::theme::{self, ThemeStyle};
 
 pub(super) fn warning_slot(id: &'static str, lines: impl IntoIterator<Item = AnyElement>) -> Div {
@@ -102,7 +102,7 @@ pub fn unsent_confirmation(
         confirm: copy::REVIEW_UNSENT_DISCARD,
         subject,
     };
-    scrim_modal(labelled_confirmation(
+    modal_around(labelled_confirmation(
         REVIEW_UNSENT_CONFIRMATION,
         &question,
         &ConsequenceView::none(),
@@ -111,6 +111,7 @@ pub fn unsent_confirmation(
         on_discard,
         on_keep,
     ))
+    .show()
 }
 
 // NGG-4365: no Ctrl/Cmd+Enter where nothing can be brought back

@@ -3,6 +3,7 @@ use crate::vendor_auth_probe::{VendorSignIn, classify, own_folder, refused};
 use crate::vendor_program::{ErrorOutput, VendorProgram};
 use serde::Deserialize;
 use shared_errors::{Error, Result};
+use shared_types::account_registry::LoginEmail;
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitStatus;
@@ -49,7 +50,7 @@ pub fn claude_account_environment(profile: &Path) -> Result<Vec<(OsString, OsStr
 
 pub fn claude_sign_in(program: &Path, root: &Path, profile: &Path) -> Result<VendorSignIn> {
     if !own_folder(root, profile)? {
-        return Err(Error::ModelProviderLoginUnavailable);
+        return Ok(VendorSignIn { signed_in: false, email: LoginEmail::Absent });
     }
     let (exit, answer) = ask(program, profile, &STATUS_ARGUMENTS)?;
     let status: AuthStatus = serde_json::from_slice(&answer).map_err(|_| refused(exit))?;

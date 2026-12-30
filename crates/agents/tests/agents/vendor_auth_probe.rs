@@ -67,3 +67,12 @@ fn claude_answers_give_the_state_and_an_unknown_one_gives_none() {
     let unknown = fixture("echo 'not json'\nexit 1\n");
     assert!(claude_sign_in(&unknown.program, &unknown.root, &unknown.profile).is_err());
 }
+
+#[test]
+fn an_account_without_its_folder_is_signed_out() {
+    let fixture = fixture("exit 2\n");
+    let absent = fixture.root.join("absent");
+    for ask in [claude_sign_in, codex_sign_in] {
+        assert!(!ask(&fixture.program, &fixture.root, &absent).expect("state").signed_in);
+    }
+}

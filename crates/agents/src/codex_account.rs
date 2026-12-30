@@ -54,7 +54,7 @@ pub fn codex_account_environment(profile: &Path) -> Result<[(OsString, OsString)
 
 pub fn codex_sign_in(program: &Path, root: &Path, profile: &Path) -> Result<VendorSignIn> {
     if !own_folder(root, profile)? {
-        return Err(Error::ModelProviderLoginUnavailable);
+        return Ok(VendorSignIn { signed_in: false, email: LoginEmail::Absent });
     }
     match account_read(program, profile) {
         Ok(sign_in) => Ok(sign_in),

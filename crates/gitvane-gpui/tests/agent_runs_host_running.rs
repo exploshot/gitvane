@@ -53,3 +53,24 @@ fn host_running_ignores_a_run_not_yet_assigned_an_isolation() {
     model.apply_run(run(3, RunState::Preparing, None));
     assert!(!model.host_running());
 }
+
+#[test]
+fn a_run_raises_its_notice_only_when_it_fails_while_watched() {
+    let mut model = AgentRunsModel::default();
+    let old = run(4, RunState::Failed, None);
+    let watched = run(5, RunState::Running, None);
+    model.apply_run(old.clone());
+    model.apply_run(watched.clone());
+    model.select(old.run_id);
+    assert_eq!(model.attention(), None);
+
+    model.select(watched.run_id);
+    let mut failed = run(5, RunState::Failed, None);
+    failed.revision = 2;
+    model.apply_run(failed);
+    assert!(model.attention().is_some());
+
+    model.select(old.run_id);
+    model.select(watched.run_id);
+    assert_eq!(model.attention(), None);
+}

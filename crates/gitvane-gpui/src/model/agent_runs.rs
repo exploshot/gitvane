@@ -724,6 +724,7 @@ pub struct AgentRunsModel {
     earlier_runs: HashMap<AgentRunId, AgentRunId>,
     runs: Vec<AgentRun>,
     selected: Option<AgentRunId>,
+    newly_flagged: Option<AgentRunId>,
     pinned: Option<AgentRunId>,
     detail: Option<AgentRunDetail>,
     last_sequence: u64,
@@ -762,6 +763,7 @@ impl Default for AgentRunsModel {
             earlier_runs: HashMap::new(),
             runs: Vec::new(),
             selected: None,
+            newly_flagged: None,
             pinned: None,
             detail: None,
             last_sequence: 0,
@@ -780,6 +782,10 @@ impl Default for AgentRunsModel {
             repository_choice_load: ChoiceLoad::Loading,
         }
     }
+}
+
+fn flagged(run: &AgentRun) -> bool {
+    run.failure.is_some() || RunGroup::of(run.state) == RunGroup::NeedsYou
 }
 
 pub fn tool_call_deadline(call: &WaitingToolCall, now_seconds: i64) -> String {
@@ -1136,8 +1142,9 @@ impl AgentRunsModel {
         if run.state == RunState::Queued && self.repository_choice_unset(run) {
             return Some((copy::AGENT_ACCESS_WAITING_FOR_CHOICE.to_owned(), None));
         }
-        let flagged = run.failure.is_some() || RunGroup::of(run.state) == RunGroup::NeedsYou;
-        flagged.then(|| {
+        let noticed = self.newly_flagged == Some(run.run_id)
+            || run.failure == Some(RunFailure::SubscriptionRefreshFailed);
+        (flagged(run) && noticed).then(|| {
             let summary = copy::agent_run_event(&run_title(run), run_state_label(run.state));
             (summary, run.failure.as_ref().map(failure_line))
         })
@@ -1361,12 +1368,27 @@ impl AgentRunsModel {
         {
             detail.run = run.clone();
         }
+        let before = self.watched();
         match self.runs.iter_mut().find(|known| known.run_id == run.run_id) {
             Some(known) if run.revision >= known.revision => *known = run,
             Some(_) => {}
             None => self.runs.push(run),
         }
         self.sort();
+        self.notice_change(before);
+    }
+
+    fn watched(&self) -> Option<(AgentRunId, RunState, Option<RunFailure>)> {
+        self.selected_run().map(|run| (run.run_id, run.state, run.failure.clone()))
+    }
+
+    fn notice_change(&mut self, before: Option<(AgentRunId, RunState, Option<RunFailure>)>) {
+        if let (Some((known, state, failure)), Some(run)) = (before, self.selected_run())
+            && known == run.run_id
+            && (state, &failure) != (run.state, &run.failure)
+        {
+            self.newly_flagged = flagged(run).then_some(known);
+        }
     }
 
     pub fn apply_page(&mut self, page: AgentRunPage) {
@@ -1374,6 +1396,7 @@ impl AgentRunsModel {
     }
 
     fn apply_runs(&mut self, runs: Vec<AgentRun>) {
+        let before = self.watched();
         self.runs = runs;
         let kept = self
             .detail
@@ -1382,6 +1405,7 @@ impl AgentRunsModel {
             .filter(|run| self.pinned == Some(run.run_id) && self.run(run.run_id).is_none());
         self.runs.extend(kept);
         self.sort();
+        self.notice_change(before);
         self.loaded = true;
         let listed = self.selected_run().is_some_and(|run| self.in_scope(run));
         let awaited = self.selected.is_some() && self.selected == self.pinned;
@@ -1471,6 +1495,7 @@ impl AgentRunsModel {
             self.console.reset_content();
             self.answer = None;
             self.confirm = None;
+            self.newly_flagged = None;
         }
         self.selected = Some(run_id);
     }

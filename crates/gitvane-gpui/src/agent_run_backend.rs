@@ -31,6 +31,7 @@ use shared_types::agent_tooling::{
 use shared_types::flow::FlowExecution;
 use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::repository_insights::{RepositoryAgentRunStats, RepositoryAgentRunStatsOutcome};
+use shared_types::review_target::ReviewTarget;
 use shared_types::{AgentRun, AgentRunId, AgentWorktreeLease, BranchRef, RepositoryAgentChoice};
 use store::ProfileChangeFeed;
 use tokio::runtime::Handle;
@@ -58,7 +59,7 @@ use crate::model::{
     AccountPreferenceQuestion, ExtraBusPages, ModelSignIn, RunAccount, RunBusSnapshot,
     RunToolingSnapshot, TaskSubmission, run_accounts, throughput_window_start_ms,
 };
-use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on, run_read_on};
+use crate::runtime::{RepositoryRuntime, RuntimeFuture, resolve_revision, run_on, run_read_on};
 
 pub type RunOwnerSet = HashMap<PathBuf, Arc<RunOwner>>;
 
@@ -297,6 +298,15 @@ impl AgentRunBackend {
         self.with_engine(move |engine| async move {
             let TaskSubmission { title, instructions, review, base_branch, account } = submission;
             let services = engine.agent_run_services()?;
+            let review = match review {
+                Some(ReviewTarget::CommitRange { base_oid, head_oid }) => {
+                    Some(ReviewTarget::CommitRange {
+                        base_oid: resolve_revision(&engine.session, &path, base_oid).await?,
+                        head_oid: resolve_revision(&engine.session, &path, head_oid).await?,
+                    })
+                }
+                other => other,
+            };
             let brief =
                 RunBrief { title: &title, instructions: &instructions, account: account.as_ref() };
             let task = AgentTaskStart {

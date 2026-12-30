@@ -267,8 +267,9 @@ pub use agent_start_question::{
     StartAnswer, account_preference_body,
 };
 pub use agent_task_draft::{
-    AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, ReviewTargetOption, TASK_FIELD_COUNT,
-    TASK_KINDS, TaskBase, TaskDrafts, TaskField, TaskKind, TaskKindOption, TaskSubmission,
+    AgentTaskDraft, BranchSlot, REVIEW_TARGET_KINDS, ReviewTargetKind, ReviewTargetOption,
+    TASK_FIELD_COUNT, TASK_KINDS, TaskBase, TaskDrafts, TaskField, TaskKind, TaskKindOption,
+    TaskSubmission,
 };
 pub use agent_usage::{
     KIND_HEADERS, StatsRow, UsageDay, UsageView, pool_account, throughput_window_start_ms,

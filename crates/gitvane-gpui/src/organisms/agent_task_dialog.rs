@@ -3,22 +3,23 @@ use std::path::Path;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, div};
+use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, div, px};
 use gpui_base::v_flex;
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, ScrollRegion, action_click, button, edit_action, muted_text,
-    press_if, secondary_button, section_title, text_input,
+    ActionHandler, ButtonKind, ScrollRegion, TextInput, action_click, button, edit_action,
+    muted_text, press_if, secondary_button, section_title, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
     AGENT_TASK_ACCOUNT_ID, AGENT_TASK_BASE_BRANCH_ID, AGENT_TASK_BASE_CLEAR_ID, AGENT_TASK_BASE_ID,
-    AGENT_TASK_BRANCH_ID, AGENT_TASK_CANCEL_ID, AGENT_TASK_DIALOG_BODY_ID,
-    AGENT_TASK_DIALOG_SELECTOR, AGENT_TASK_HEAD_ID, AGENT_TASK_INSTRUCTIONS_ID,
-    AGENT_TASK_ROLE_KEY, AGENT_TASK_START_ID, AGENT_TASK_TITLE_ID, agent_task_kind_id,
+    AGENT_TASK_BASE_PICK_ID, AGENT_TASK_BRANCH_ID, AGENT_TASK_CANCEL_ID, AGENT_TASK_DIALOG_BODY_ID,
+    AGENT_TASK_DIALOG_SELECTOR, AGENT_TASK_HEAD_ID, AGENT_TASK_HEAD_PICK_ID,
+    AGENT_TASK_INSTRUCTIONS_ID, AGENT_TASK_ROLE_KEY, AGENT_TASK_START_ID, AGENT_TASK_TITLE_ID,
+    agent_task_kind_id,
 };
 use crate::model::{
-    AgentRunAction, AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, RunAccount,
+    AgentRunAction, AgentTaskDraft, BranchSlot, REVIEW_TARGET_KINDS, ReviewTargetKind, RunAccount,
     TASK_FIELD_COUNT, TASK_KINDS, TaskField, TaskKind, TaskKindOption, account_name,
 };
 use crate::molecules::{
@@ -51,27 +52,78 @@ const FIELD_COPY: [(&str, &str, &str); TASK_FIELD_COUNT] = [
         copy::AGENT_TASK_INSTRUCTIONS_LABEL,
         copy::AGENT_TASK_INSTRUCTIONS_PLACEHOLDER,
     ),
-    (AGENT_TASK_BRANCH_ID, copy::AGENT_TASK_BRANCH_LABEL, copy::AGENT_TASK_BRANCH_PLACEHOLDER),
-    (AGENT_TASK_BASE_ID, copy::AGENT_TASK_BASE_LABEL, copy::AGENT_TASK_OID_PLACEHOLDER),
-    (AGENT_TASK_HEAD_ID, copy::AGENT_TASK_HEAD_LABEL, copy::AGENT_TASK_OID_PLACEHOLDER),
+    (AGENT_TASK_BASE_ID, copy::AGENT_TASK_BASE_LABEL, copy::AGENT_TASK_REVISION_PLACEHOLDER),
+    (AGENT_TASK_HEAD_ID, copy::AGENT_TASK_HEAD_LABEL, copy::AGENT_TASK_REVISION_PLACEHOLDER),
 ];
+
+fn task_input(
+    draft: &AgentTaskDraft,
+    field: TaskField,
+    on_action: &ActionHandler<AgentRunAction>,
+) -> TextInput {
+    let (id, _, placeholder) = FIELD_COPY[field as usize];
+    text_input(
+        id,
+        draft.text(field),
+        placeholder,
+        edit_action(on_action, move |text| AgentRunAction::EditTask(field, text)),
+    )
+}
 
 fn task_field(
     draft: &AgentTaskDraft,
     field: TaskField,
     on_action: &ActionHandler<AgentRunAction>,
 ) -> Div {
-    let (id, label, placeholder) = FIELD_COPY[field as usize];
+    let (_, label, _) = FIELD_COPY[field as usize];
     labeled_input(
         label,
-        text_input(
-            id,
-            draft.text(field),
-            placeholder,
-            edit_action(on_action, move |text| AgentRunAction::EditTask(field, text)),
-        )
-        .multiline_when(field == TaskField::Instructions, theme::FLOW_RUN_BRIEF_MIN_HEIGHT_PX)
-        .autofocus(field == TaskField::Title),
+        task_input(draft, field, on_action)
+            .multiline_when(field == TaskField::Instructions, theme::FLOW_RUN_BRIEF_MIN_HEIGHT_PX)
+            .autofocus(field == TaskField::Title),
+    )
+}
+
+fn task_branch_select(
+    draft: &AgentTaskDraft,
+    slot: BranchSlot,
+    (selector, label): (&'static str, Option<&'static str>),
+    (chosen, unchosen): (Option<&str>, Option<&'static str>),
+    on_action: &ActionHandler<AgentRunAction>,
+) -> Div {
+    branch_select(
+        (selector, label),
+        (chosen, unchosen),
+        draft.branches(),
+        SelectState { open: draft.branch_menu(slot), enabled: true },
+        (
+            move |open| AgentRunAction::SetTaskBranchMenu(slot, open),
+            move |name| AgentRunAction::PickTaskBranch(slot, name),
+        ),
+        on_action,
+    )
+}
+
+fn revision_field(
+    draft: &AgentTaskDraft,
+    (field, pick_id): (TaskField, &'static str),
+    on_action: &ActionHandler<AgentRunAction>,
+) -> Div {
+    let (_, label, _) = FIELD_COPY[field as usize];
+    let typed = draft.text(field);
+    let picked = draft.branches().iter().any(|branch| branch == typed).then_some(typed);
+    let pick = task_branch_select(
+        draft,
+        BranchSlot::Field(field),
+        (pick_id, None),
+        (picked, None),
+        on_action,
+    );
+    labeled_input(
+        label,
+        layout::inline(layout::NORMAL)
+            .child(layout::flexible().child(task_input(draft, field, on_action)))
+            .child(pick.flex_none().w(px(theme::SETTINGS_CONTROL_WIDTH_PX))),
     )
 }
 
@@ -80,9 +132,20 @@ fn review_target_picker(
     target: ReviewTargetKind,
     on_action: &ActionHandler<AgentRunAction>,
 ) -> Div {
-    let fields: &[TaskField] = match target {
-        ReviewTargetKind::Branch => &[TaskField::ReviewBranch],
-        ReviewTargetKind::CommitRange => &[TaskField::ReviewBase, TaskField::ReviewHead],
+    let fields = match target {
+        ReviewTargetKind::Branch => vec![task_branch_select(
+            draft,
+            BranchSlot::Review,
+            (AGENT_TASK_BRANCH_ID, Some(copy::AGENT_TASK_BRANCH_LABEL)),
+            (draft.review_branch(), None),
+            on_action,
+        )],
+        ReviewTargetKind::CommitRange => [
+            (TaskField::ReviewBase, AGENT_TASK_BASE_PICK_ID),
+            (TaskField::ReviewHead, AGENT_TASK_HEAD_PICK_ID),
+        ]
+        .map(|field| revision_field(draft, field, on_action))
+        .into(),
     };
     layout::column(layout::NORMAL)
         .child(section_title(copy::AGENT_TASK_TARGET_LABEL))
@@ -98,16 +161,15 @@ fn review_target_picker(
                 )),
             )
         }))
-        .children(fields.iter().map(|field| task_field(draft, *field, on_action)))
+        .children(fields)
 }
 
 fn base_branch_select(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentRunAction>) -> Div {
-    branch_select(
+    task_branch_select(
+        draft,
+        BranchSlot::Base,
         (AGENT_TASK_BASE_BRANCH_ID, Some(copy::AGENT_TASK_BASE_BRANCH_LABEL)),
         (draft.base_branch(), Some(copy::AGENT_TASK_BASE_BRANCH_DETACHED)),
-        draft.branches(),
-        SelectState { open: draft.branch_menu(), enabled: true },
-        (AgentRunAction::SetTaskBranchMenu, AgentRunAction::PickTaskBranch),
         on_action,
     )
 }

@@ -41,7 +41,7 @@ use workspace_runtime::{ReadableKind, ReadableLine, final_agent_reply, readable_
 use super::agent_activity::{ActivityRow, AgentWork, activity_rows};
 use super::agent_changes::{ChangesTarget, changes_target};
 use super::agent_start_question::StartAnswer;
-use super::agent_task_draft::{TaskField, TaskKind};
+use super::agent_task_draft::{BranchSlot, TaskField, TaskKind};
 use super::flow_runs::{MILLIS_PER_SECOND, elapsed_label, run_started_label};
 use super::insights::group_thousands;
 use super::rebase::short_oid;
@@ -576,8 +576,8 @@ pub enum AgentRunAction {
     SubmitTask,
     CloseTask,
     ClearTaskBase,
-    SetTaskBranchMenu(bool),
-    PickTaskBranch(String),
+    SetTaskBranchMenu(BranchSlot, bool),
+    PickTaskBranch(BranchSlot, String),
     AnswerToolCall { call_id: String, approve: bool },
     SetTaskAccountMenu(bool),
     PickTaskAccount(Option<AccountId>),

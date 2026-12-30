@@ -11,9 +11,15 @@ use workspace_runtime::agent_author::MAX_AUTHOR_TITLE_BYTES;
 pub enum TaskField {
     Title,
     Instructions,
-    ReviewBranch,
     ReviewBase,
     ReviewHead,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BranchSlot {
+    Base,
+    Review,
+    Field(TaskField),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,7 +120,8 @@ pub struct AgentTaskDraft {
     base: Option<TaskBase>,
     branches: Vec<String>,
     base_branch: Option<String>,
-    branch_menu: bool,
+    review_branch: Option<String>,
+    branch_menu: Option<BranchSlot>,
     account: Option<AccountId>,
     account_menu: bool,
 }
@@ -150,19 +157,27 @@ impl AgentTaskDraft {
         self.base_branch.as_deref()
     }
 
-    pub fn pick_branch(&mut self, name: String) {
+    pub fn review_branch(&self) -> Option<&str> {
+        self.review_branch.as_deref()
+    }
+
+    pub fn pick_branch(&mut self, slot: BranchSlot, name: String) {
         if self.branches.contains(&name) {
-            self.base_branch = Some(name);
+            match slot {
+                BranchSlot::Base => self.base_branch = Some(name),
+                BranchSlot::Review => self.review_branch = Some(name),
+                BranchSlot::Field(field) => self.set(field, name),
+            }
         }
-        self.branch_menu = false;
+        self.branch_menu = None;
     }
 
-    pub fn branch_menu(&self) -> bool {
-        self.branch_menu
+    pub fn branch_menu(&self, slot: BranchSlot) -> bool {
+        self.branch_menu == Some(slot)
     }
 
-    pub fn set_branch_menu(&mut self, open: bool) {
-        self.branch_menu = open;
+    pub fn set_branch_menu(&mut self, slot: BranchSlot, open: bool) {
+        self.branch_menu = open.then_some(slot);
     }
 
     pub fn account(&self) -> Option<&AccountId> {
@@ -219,7 +234,7 @@ impl AgentTaskDraft {
     fn review_target(&self) -> Option<ReviewTarget> {
         match self.kind {
             TaskKind::Reviewer(ReviewTargetKind::Branch) => {
-                Some(ReviewTarget::Branch { name: self.trimmed(TaskField::ReviewBranch) })
+                self.review_branch.clone().map(|name| ReviewTarget::Branch { name })
             }
             TaskKind::Reviewer(ReviewTargetKind::CommitRange) => Some(ReviewTarget::CommitRange {
                 base_oid: self.trimmed(TaskField::ReviewBase),
@@ -229,12 +244,23 @@ impl AgentTaskDraft {
         }
     }
 
+    fn lacks_target(&self) -> bool {
+        match (self.kind, self.review_target()) {
+            (TaskKind::Feature, _) => false,
+            (_, Some(ReviewTarget::CommitRange { base_oid, head_oid })) => {
+                base_oid.is_empty() || head_oid.is_empty()
+            }
+            (_, Some(target)) => target.validate().is_err(),
+            (_, None) => true,
+        }
+    }
+
     pub fn blocker(&self) -> Option<&'static str> {
         if self.text(TaskField::Title).trim().is_empty() {
             Some(copy::AGENT_TASK_NEEDS_TITLE)
         } else if self.text(TaskField::Instructions).trim().is_empty() {
             Some(copy::AGENT_TASK_NEEDS_INSTRUCTIONS)
-        } else if self.review_target().is_some_and(|target| target.validate().is_err()) {
+        } else if self.lacks_target() {
             Some(copy::AGENT_TASK_NEEDS_TARGET)
         } else {
             None
@@ -267,7 +293,7 @@ impl TaskDrafts {
             && !draft.pending
             && draft.written()
         {
-            draft.branch_menu = false;
+            draft.branch_menu = None;
             draft.account_menu = false;
             self.kept.insert(repository.to_path_buf(), draft);
         }

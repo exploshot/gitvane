@@ -1148,11 +1148,11 @@ impl AgentsView {
                 self.update_task(AgentTaskDraft::clear_base);
                 self.load_task_branches(cx);
             }
-            AgentRunAction::SetTaskBranchMenu(open) => {
-                self.update_task(|draft| draft.set_branch_menu(open))
+            AgentRunAction::SetTaskBranchMenu(slot, open) => {
+                self.update_task(|draft| draft.set_branch_menu(slot, open))
             }
-            AgentRunAction::PickTaskBranch(name) => {
-                self.update_task(|draft| draft.pick_branch(name))
+            AgentRunAction::PickTaskBranch(slot, name) => {
+                self.update_task(|draft| draft.pick_branch(slot, name))
             }
             AgentRunAction::SetTaskAccountMenu(open) => {
                 self.update_task(|draft| draft.set_account_menu(open))

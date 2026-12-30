@@ -2563,7 +2563,7 @@ impl RepositoryRuntime {
     }
 }
 
-async fn resolve_revision(
+pub(crate) async fn resolve_revision(
     session: &Arc<DashboardSession>,
     path: &Path,
     revision: String,

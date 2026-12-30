@@ -1,3 +1,4 @@
+use crate::views::bind;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -247,9 +248,7 @@ impl Render for SecretSaveView {
         if std::mem::take(&mut self.focus_pending) {
             window.focus(&self.focus, cx);
         }
-        let view = cx.entity();
-        let on_action: ActionHandler<SecretSaveAction> =
-            Rc::new(move |action, cx: &mut App| view.update(cx, |view, cx| view.act(action, cx)));
+        let on_action: ActionHandler<SecretSaveAction> = bind(&cx.entity(), Self::act);
         secret_save_dialog(dialog, &self.focus, &on_action)
     }
 }

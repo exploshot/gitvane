@@ -1,3 +1,4 @@
+use crate::views::bind;
 use gitvane_core::stack_plan::local_branch_names;
 use gpui::{Context, Stateful};
 
@@ -87,7 +88,7 @@ impl RepositoryView {
             return None;
         }
         let branches = local_branch_names(&self.repository_data()?.branches);
-        let handler: BranchReviewHandler = Self::bind(&cx.entity(), Self::branch_review_action);
+        let handler: BranchReviewHandler = bind(&cx.entity(), Self::branch_review_action);
         Some(branch_review_panel(&self.branch_review, &branches, &handler))
     }
 }

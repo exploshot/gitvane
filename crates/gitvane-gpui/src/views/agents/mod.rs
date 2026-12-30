@@ -1,3 +1,4 @@
+use crate::views::bind;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -1953,10 +1954,7 @@ impl Render for AgentsView {
         }
         let path = self.model.simulated_path().into_iter().map(str::to_owned).collect();
         self.canvas.show_path(path);
-        let canvas_entity = cx.entity();
-        let on_canvas: CanvasHandler = Rc::new(move |action, cx: &mut App| {
-            canvas_entity.update(cx, |view, cx| view.canvas_action(action, cx))
-        });
+        let on_canvas: CanvasHandler = bind(&cx.entity(), Self::canvas_action);
         let designer = FlowDesigner {
             session: &self.canvas,
             bounds: &self.canvas_bounds,
@@ -1964,13 +1962,9 @@ impl Render for AgentsView {
             on_canvas: &on_canvas,
         };
         let entity = cx.entity();
-        let on_action: ActionHandler<FlowAction> =
-            Rc::new(move |action, cx| entity.update(cx, |view, cx| view.flow_action(action, cx)));
+        let on_action: ActionHandler<FlowAction> = bind(&entity, Self::flow_action);
         let now = epoch_seconds(SystemTime::now());
-        let runs_entity = cx.entity();
-        let on_run_action: ActionHandler<AgentRunAction> = Rc::new(move |action, cx| {
-            runs_entity.update(cx, |view, cx| view.run_action(action, cx))
-        });
+        let on_run_action: ActionHandler<AgentRunAction> = bind(&cx.entity(), Self::run_action);
         let rail_handle = self.split(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx);
         let layout = v_flex()
             .size_full()

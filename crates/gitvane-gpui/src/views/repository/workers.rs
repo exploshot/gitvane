@@ -1,6 +1,6 @@
 use crate::organisms::modal_around;
+use crate::views::bind;
 use std::path::Path;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use gitvane_core::remote_workers::{
@@ -393,9 +393,7 @@ impl RepositoryView {
 
     fn workers_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
         let endpoint = self.worker_endpoint()?;
-        let entity = cx.entity();
-        let on_action: WorkerHandler =
-            Rc::new(move |action, cx| entity.update(cx, |view, cx| view.worker_action(action, cx)));
+        let on_action: WorkerHandler = bind(&cx.entity(), Self::worker_action);
         let model = &self.workers.model;
         let profiles = model.profiles(&endpoint)?;
         let selected = model.selected_profile(&endpoint).map(|profile| profile.profile_id.as_str());

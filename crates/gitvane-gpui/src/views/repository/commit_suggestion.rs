@@ -1,3 +1,4 @@
+use crate::views::bind;
 use gitvane_core::ai_help::{AiHelpAskResponse, AiHelpPreparedRequest};
 use gitvane_core::commit_suggestion::{
     CommitSuggestionBasis, CommitSuggestionMaterialRequest, commit_suggestion_basis,
@@ -341,7 +342,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let prepared = self.commit_suggestion_prepared.as_ref()?;
-        let on_action = Self::bind(&cx.entity(), Self::commit_suggestion_consent_action);
+        let on_action = bind(&cx.entity(), Self::commit_suggestion_consent_action);
         Some(ai_help_consent_dialog(
             prepared.details(),
             &self.commit_suggestion_focus,

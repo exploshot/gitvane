@@ -1,4 +1,5 @@
 use crate::organisms::modal;
+use crate::views::bind;
 use gpui::prelude::*;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -1694,7 +1695,7 @@ impl RepositoryView {
         &self,
         cx: &mut Context<Self>,
     ) -> ActionHandler<OperationAction> {
-        Self::bind(&cx.entity(), Self::operation_action)
+        bind(&cx.entity(), Self::operation_action)
     }
 
     fn conflict_panel_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {

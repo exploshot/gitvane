@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::views::bind;
 mod media;
 mod outbox;
 use super::{RepositoryEvent, RepositoryView};
@@ -1265,7 +1266,7 @@ impl RepositoryView {
             linked_resolved_expanded,
             description_loading,
         };
-        let handler = self.issues_handler(cx);
+        let handler = bind(&cx.entity(), Self::issues_action);
         let issues = &self.issues;
         crate::molecules::issue_detail_content(
             props,

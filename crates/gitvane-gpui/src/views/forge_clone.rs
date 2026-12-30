@@ -1,8 +1,8 @@
 use crate::molecules::content_layout as layout;
 use crate::molecules::{start_button, start_row};
 use crate::organisms::modal;
+use crate::views::bind;
 use std::collections::BTreeSet;
-use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
@@ -425,9 +425,7 @@ impl Render for ForgeCloneView {
         if std::mem::take(&mut self.take_focus) {
             window.focus(&self.focus, cx);
         }
-        let view = cx.entity();
-        let on_action: ActionHandler<ForgeAction> =
-            Rc::new(move |action, cx| view.update(cx, |view, cx| view.act(action, cx)));
+        let on_action: ActionHandler<ForgeAction> = bind(&cx.entity(), Self::act);
         self.dialog(&on_action)
     }
 }

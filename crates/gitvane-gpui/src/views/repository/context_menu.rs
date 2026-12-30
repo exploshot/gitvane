@@ -1,3 +1,4 @@
+use crate::views::bind;
 use std::future::Future;
 use std::path::PathBuf;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -1094,7 +1095,7 @@ impl RepositoryView {
                 _ => window.focus(&self.context.focus, cx),
             }
         }
-        let handler: ContextHandler = Self::bind(&cx.entity(), Self::context_action);
+        let handler: ContextHandler = bind(&cx.entity(), Self::context_action);
         if let Some(confirmation) = self.context.confirmation() {
             let consequence = self.context.consequence_view().with_branch_protection(
                 self.branch_protection.as_ref().and_then(|(_, protected)| *protected),

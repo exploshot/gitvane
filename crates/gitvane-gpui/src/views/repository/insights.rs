@@ -1,3 +1,4 @@
+use crate::views::bind;
 use std::time::SystemTime;
 
 use gpui::{Context, Div, Window, px};
@@ -100,7 +101,7 @@ impl RepositoryView {
     }
 
     pub(super) fn insights_panel(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let handler: InsightsHandler = Self::bind(&cx.entity(), Self::insights_action);
+        let handler: InsightsHandler = bind(&cx.entity(), Self::insights_action);
         let fields = (self.search_field(INSIGHTS_FROM_ID), self.search_field(INSIGHTS_THROUGH_ID));
         let body = self.insights.body(epoch_day(SystemTime::now()));
         let dependency_model = self.dependencies_in(DiffSlot::History);

@@ -1,5 +1,6 @@
 use super::*;
 use crate::organisms::modal_around;
+use crate::views::bind;
 
 fn cached_while_terminal_open<V: Render>(view: &Entity<V>, cache: bool) -> AnyElement {
     if cache {
@@ -77,12 +78,8 @@ impl Render for AppShell {
             self.focus_agents = false;
         }
         let shell = cx.entity();
-        let on_page: ActionHandler<ShellPage> =
-            Rc::new(move |page, cx| shell.update(cx, |shell, cx| shell.select_page(page, cx)));
-        let on_chrome: ActionHandler<ChromeAction> = {
-            let shell = cx.entity();
-            Rc::new(move |action, cx| shell.update(cx, |shell, cx| shell.chrome_action(action, cx)))
-        };
+        let on_page: ActionHandler<ShellPage> = bind(&shell, Self::select_page);
+        let on_chrome: ActionHandler<ChromeAction> = bind(&cx.entity(), Self::chrome_action);
         let remote = self.repository_runtime.as_ref().and_then(RepositoryRuntime::remote).cloned();
         let on_window: WindowControlHandler = Rc::new(perform_window_control);
         if let Some(drag) = self.tab_drag.as_mut().filter(|drag| drag.is_active()) {
@@ -196,10 +193,8 @@ impl Render for AppShell {
             .show()
         });
         let source_overlay = self.source_dialog.as_ref().map(|form| {
-            let shell = cx.entity();
-            let on_source: ActionHandler<SourceDialogAction> = Rc::new(move |action, cx| {
-                shell.update(cx, |shell, cx| shell.source_action(action, cx))
-            });
+            let on_source: ActionHandler<SourceDialogAction> =
+                bind(&cx.entity(), Self::source_action);
             modal_around(source_dialog(form, &on_source, &self.clone_target_focus, cx))
                 .focus(&self.source_focus)
                 .priority(0)

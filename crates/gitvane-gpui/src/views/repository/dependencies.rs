@@ -1,4 +1,5 @@
 use crate::organisms::modal_around;
+use crate::views::bind;
 use std::collections::BTreeSet;
 use std::time::SystemTime;
 
@@ -175,7 +176,7 @@ impl RepositoryView {
         &self,
         cx: &mut Context<Self>,
     ) -> ActionHandler<DependencyAction> {
-        Self::bind(&cx.entity(), Self::dependency_action)
+        bind(&cx.entity(), Self::dependency_action)
     }
 
     pub(super) fn dependency_detail_pane(&self, cx: &mut Context<Self>) -> Option<Scrollable<Div>> {

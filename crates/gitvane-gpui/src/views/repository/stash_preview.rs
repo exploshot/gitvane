@@ -1,4 +1,5 @@
 use super::*;
+use crate::views::bind;
 
 impl RepositoryView {
     pub(super) fn stashes(&self) -> &[StashEntry] {
@@ -138,7 +139,7 @@ impl RepositoryView {
     }
 
     pub(super) fn stash_centre(&self, preview: &StashPreview, cx: &mut Context<Self>) -> Div {
-        let on_command: ActionHandler<StashCommand> = Self::bind(&cx.entity(), Self::stash_command);
+        let on_command: ActionHandler<StashCommand> = bind(&cx.entity(), Self::stash_command);
         let files = (self.diff.status() == DiffStatus::Ready).then(|| {
             self.diff_file_list(cx).flex_none().w(px(theme::STASH_FILES_WIDTH_PX)).h_full()
         });

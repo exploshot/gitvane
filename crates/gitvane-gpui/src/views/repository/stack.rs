@@ -1,3 +1,4 @@
+use crate::views::bind;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
@@ -844,7 +845,7 @@ impl RepositoryView {
         );
         let plan = self.plan_surface(cx);
         let confirmation = self.stack.confirmation().map(|text| (text, self.stack.cancel_label()));
-        let on_action: StackHandler = Self::bind(&cx.entity(), Self::stack_action);
+        let on_action: StackHandler = bind(&cx.entity(), Self::stack_action);
         stack_panel(
             &body,
             form,
@@ -954,7 +955,7 @@ impl RepositoryView {
     }
 
     fn stack_side<'a>(&'a self, cx: &'a mut Context<Self>) -> StackSide<'a> {
-        let on_intent: IntentAction = Self::bind(&cx.entity(), Self::detail_intent);
+        let on_intent: IntentAction = bind(&cx.entity(), Self::detail_intent);
         let handle = (!self.inspector.is_collapsed())
             .then(|| self.split_handle(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
         let entity = cx.entity();

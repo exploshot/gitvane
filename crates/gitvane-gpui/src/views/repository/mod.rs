@@ -1,5 +1,6 @@
 use crate::molecules::content_layout as layout;
 use crate::organisms::{Modal, modal, modal_around};
+use crate::views::bind;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
@@ -1634,9 +1635,9 @@ impl RepositoryView {
 
     fn toolbar_actions(&self, space: ToolbarSpace, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
-        let toolbar: ToolbarHandler = Self::bind(&entity, Self::toolbar_action);
-        let menu: MenuHandler = Self::bind(&entity, Self::menu_action);
-        let command: CommandHandler = Self::bind(&entity, Self::command_action);
+        let toolbar: ToolbarHandler = bind(&entity, Self::toolbar_action);
+        let menu: MenuHandler = bind(&entity, Self::menu_action);
+        let command: CommandHandler = bind(&entity, Self::command_action);
         let remote = self.remote_handler(cx);
         let remotes = self.remotes_switcher(space.compact() || !space.command_text(), cx);
         let app: &App = cx;
@@ -1881,14 +1882,6 @@ impl RepositoryView {
             && self.pending_file.is_some();
         let editable = (in_revision || working_source) && self.diff.status() == DiffStatus::Ready;
         editable.then(|| Self::view_action(&cx.entity(), Self::open_source))
-    }
-
-    fn bind<A: 'static>(
-        entity: &Entity<Self>,
-        run: fn(&mut Self, A, &mut Context<Self>),
-    ) -> ActionHandler<A> {
-        let entity = entity.clone();
-        Rc::new(move |action, cx: &mut App| entity.update(cx, |view, cx| run(view, action, cx)))
     }
 
     fn view_action(entity: &Entity<Self>, run: fn(&mut Self, &mut Context<Self>)) -> FocusAction {

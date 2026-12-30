@@ -1,3 +1,4 @@
+use crate::views::bind;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -87,7 +88,7 @@ impl RepositoryView {
                 can_drop: Rc::new(|_: &str, _: &str, _: &App| false),
                 on_drop: Rc::new(|_: &str, _: &str, _: Point<Pixels>, _: &mut App| {}),
             },
-            toggle_section: Self::bind(&entity, Self::toggle_section),
+            toggle_section: bind(&entity, Self::toggle_section),
         };
         let sections: Vec<_> = self.host.section().into_iter().collect();
         let rows = sidebar_rows(&sections, &self.section_states, &self.collapsed_folders);

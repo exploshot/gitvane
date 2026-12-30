@@ -1,3 +1,4 @@
+use crate::views::bind;
 use std::rc::Rc;
 
 use gpui::{AnyElement, App, AsyncApp, Context, Div, Entity, IntoElement, Task, WeakEntity};
@@ -175,11 +176,11 @@ impl SettingsView {
     }
 
     pub(super) fn ai_help_body(&self, cx: &mut Context<Self>) -> Div {
-        ai_help_section(&self.ai_help_view(), &Self::ai_help_handler(cx))
+        ai_help_section(&self.ai_help_view(), &bind(&cx.entity(), Self::ai_help_action))
     }
 
     pub(super) fn ai_help_actions(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        ai_help_save_row(&self.ai_help_view(), &Self::ai_help_handler(cx))
+        ai_help_save_row(&self.ai_help_view(), &bind(&cx.entity(), Self::ai_help_action))
             .map(IntoElement::into_any_element)
     }
 
@@ -198,13 +199,6 @@ impl SettingsView {
             consents: state.consents.as_ref(),
             dirty: state.load == AiHelpLoad::Failed || !state.form.matches_settings(&state.saved),
         }
-    }
-
-    fn ai_help_handler(cx: &mut Context<Self>) -> crate::atoms::ActionHandler<AiHelpAction> {
-        let entity = cx.entity();
-        Rc::new(move |action, cx| {
-            entity.update(cx, |view, cx| view.ai_help_action(action, cx));
-        })
     }
 
     pub fn ai_help_action(&mut self, action: AiHelpAction, cx: &mut Context<Self>) {

@@ -1,5 +1,5 @@
+use crate::views::bind;
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use gpui::{AnyElement, Context};
 use shared_errors::{Error, SwitchMutationRefusal};
@@ -256,10 +256,7 @@ impl RepositoryView {
 
     pub(super) fn switch_dialog_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let dialog = self.switch_dialog.as_ref()?;
-        let entity = cx.entity();
-        let on_action: SwitchDialogHandler = Rc::new(move |action, cx| {
-            entity.update(cx, |view, cx| view.switch_dialog_action(action, cx))
-        });
+        let on_action: SwitchDialogHandler = bind(&cx.entity(), Self::switch_dialog_action);
         Some(switch_dialog(dialog, &self.switch_dialog_focus, &on_action))
     }
 }

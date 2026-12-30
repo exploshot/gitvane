@@ -1,5 +1,5 @@
+use crate::views::bind;
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use gitvane_core::space_service::{RepositoryLink, SpaceService, recovery_code_item};
@@ -96,8 +96,7 @@ impl SpacesView {
     }
 
     fn handler(view: &Entity<Self>) -> ActionHandler<SpaceAction> {
-        let view = view.clone();
-        Rc::new(move |action, cx: &mut App| view.update(cx, |view, cx| view.act(action, cx)))
+        bind(view, Self::act)
     }
 
     pub fn page(view: &Entity<Self>, cx: &App) -> Div {

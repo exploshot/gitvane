@@ -1,28 +1,25 @@
-use std::rc::Rc;
+use crate::views::bind;
 
 use gpui::{AnyElement, Context};
 
 use super::AgentsView;
 use super::reload_state::RunsJob;
-use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::model::{Begin, EnvironmentAction};
 use crate::organisms::{agent_environment_confirmation, agent_environment_panel, agent_pool_panel};
 use crate::runtime::RuntimeFuture;
 
 impl AgentsView {
-    fn environment_handler(&self, cx: &mut Context<Self>) -> ActionHandler<EnvironmentAction> {
-        let entity = cx.entity();
-        Rc::new(move |action, cx| entity.update(cx, |view, cx| view.environment_action(action, cx)))
-    }
-
     pub(super) fn environment_panels(&self, cx: &mut Context<Self>) -> [AnyElement; 2] {
-        let handler = self.environment_handler(cx);
+        let handler = bind(&cx.entity(), Self::environment_action);
         [agent_environment_panel(&self.environment, &handler), agent_pool_panel(&self.environment)]
     }
 
     pub(super) fn environment_confirmation(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        agent_environment_confirmation(&self.environment, &self.environment_handler(cx))
+        agent_environment_confirmation(
+            &self.environment,
+            &bind(&cx.entity(), Self::environment_action),
+        )
     }
 
     pub(super) fn sync_environment(&mut self, cx: &mut Context<Self>) {

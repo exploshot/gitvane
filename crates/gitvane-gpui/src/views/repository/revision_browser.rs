@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use crate::views::bind;
 
 use gpui::{AnyElement, Context};
 
@@ -123,10 +123,7 @@ impl RepositoryView {
             return None;
         }
         let revision = self.revision_browser.model.revision()?;
-        let entity = cx.entity();
-        let on_action: RevisionBrowserHandler = Rc::new(move |action, cx| {
-            entity.update(cx, |view, cx| view.revision_browser_action(action, cx))
-        });
+        let on_action: RevisionBrowserHandler = bind(&cx.entity(), Self::revision_browser_action);
         Some(revision_browser(
             &RevisionBrowser {
                 model: &self.revision_browser.model,

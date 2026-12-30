@@ -1,5 +1,6 @@
 use super::*;
 use crate::organisms::{ChoiceAction, LineMenuAction, LineNotes};
+use crate::views::bind;
 use gpui_component::scroll::Scrollable;
 
 impl RepositoryView {
@@ -194,7 +195,7 @@ impl RepositoryView {
 
     pub(super) fn diff_surface(&self, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
-        let on_layout: LayoutAction = Self::bind(&entity, Self::set_layout);
+        let on_layout: LayoutAction = bind(&entity, Self::set_layout);
         let on_focus = Self::view_action(&entity, Self::toggle_focus);
         let on_close: CloseAction = {
             let entity = entity.clone();
@@ -222,14 +223,14 @@ impl RepositoryView {
         };
         let revision_tools = history && !self.comparing() && revision_file.is_some();
         let (file_path, revision) = revision_file.unzip();
-        let on_mode: ModeAction = Self::bind(&entity, Self::set_diff_mode);
+        let on_mode: ModeAction = bind(&entity, Self::set_diff_mode);
         let on_history = Self::view_action(&entity, Self::toggle_history);
         let on_blame = Self::view_action(&entity, Self::toggle_blame);
         let on_switch_basis = Self::view_action(&entity, Self::switch_compare_basis);
         let on_blame_hover = Self::blame_hover_action(&entity);
         let picture_of = |email: &str| self.graph.picture_of(email);
         let blame_card = self.blame_card_host(cx);
-        let on_navigate = Self::bind(&entity, Self::detail_intent);
+        let on_navigate = bind(&entity, Self::detail_intent);
         let on_whitespace = Self::view_action(&entity, Self::toggle_whitespace);
         let on_wrap = Self::view_action(&entity, Self::toggle_wrap);
         let on_less_all = Self::view_action(&entity, Self::less_all_context);
@@ -240,7 +241,7 @@ impl RepositoryView {
         let dependency_card = self.dependency_card_host(cx);
         let (on_issue, _) = self.card_actions(&entity);
         let on_ticket = Self::ticket_hover(&entity);
-        let on_hunk_step: HunkStepAction = Self::bind(&entity, Self::step_diff_hunk);
+        let on_hunk_step: HunkStepAction = bind(&entity, Self::step_diff_hunk);
         let on_notes: ChoiceAction<String> = {
             let entity = entity.clone();
             Rc::new(move |path: String, cx: &mut App| {
@@ -981,13 +982,13 @@ impl RepositoryView {
         let on_card_hover: CardHover = Self::hover_action(&entity, Self::hover_commit_card);
         let on_card_dismiss: DismissHandler = Self::view_action(&entity, Self::dismiss_commit_card);
         let branch_edit = self.draft_edit_handler(cx);
-        let branch_action = self.management_handler(cx);
+        let branch_action = bind(&cx.entity(), Self::management_action);
         let on_insights_toggle: InsightsToggleAction =
             Self::view_action(&entity, Self::toggle_insights);
-        let on_insight_pick: BinPick = Self::bind(&entity, Self::pick_insight_bin);
+        let on_insight_pick: BinPick = bind(&entity, Self::pick_insight_bin);
         let on_insight_clear: InsightsClear = Self::view_action(&entity, Self::clear_insights);
         let on_heat_metric: ActionHandler<Option<GraphHeatMetric>> =
-            Self::bind(&entity, Self::select_heat_metric);
+            bind(&entity, Self::select_heat_metric);
         let insights = Some(GraphInsightsProps {
             state: &self.graph_insights,
             on_toggle: &on_insights_toggle,
@@ -999,7 +1000,7 @@ impl RepositoryView {
         let branch_drop = self.branch_drop_wiring(&entity);
         let on_agent_run: RunOpen = Self::view_run(&entity);
         let branch_target = self.management.branch_form_sha();
-        let on_command: CommandHandler = Self::bind(&entity, Self::command_action);
+        let on_command: CommandHandler = bind(&entity, Self::command_action);
         let history = commit_graph(
             &CommitGraph {
                 model: &self.graph,

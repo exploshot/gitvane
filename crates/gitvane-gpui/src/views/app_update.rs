@@ -1,3 +1,4 @@
+use crate::views::bind;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -31,7 +32,6 @@ use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 
 use super::external_browser::open_external;
-use crate::atoms::ActionHandler;
 use crate::clipboard::copy_to_clipboard;
 use crate::copy;
 use crate::jobs::{BackgroundJobs, JobCanceller, JobTracking, is_cancelled, spawn_tracked_with};
@@ -461,13 +461,6 @@ impl AppUpdates {
         }
     }
 
-    fn action_handler(cx: &mut Context<Self>) -> ActionHandler<UpdateAction> {
-        let entity = cx.entity();
-        Rc::new(move |action, cx: &mut App| {
-            entity.update(cx, |updates, cx| updates.run(action, cx))
-        })
-    }
-
     fn run(&mut self, action: UpdateAction, cx: &mut Context<Self>) {
         match action {
             UpdateAction::SetAutomatic(automatic) => self.write_automatic(automatic, cx),
@@ -505,7 +498,7 @@ impl AppUpdates {
         });
         let state =
             UpdateSettings { release, cli_link: self.cli_link.clone(), linking: self.linking };
-        update_settings(state, &Self::action_handler(cx))
+        update_settings(state, &bind(&cx.entity(), Self::run))
     }
 }
 
@@ -525,7 +518,7 @@ impl Render for AppUpdates {
             return div().into_any_element();
         };
         let install = self.place.as_ref().map(|_| ()).map_err(|block| *block);
-        update_dialog(&update, install, &self.focus.trap, &Self::action_handler(cx))
+        update_dialog(&update, install, &self.focus.trap, &bind(&cx.entity(), Self::run))
     }
 }
 

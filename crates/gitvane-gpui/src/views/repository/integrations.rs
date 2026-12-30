@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use crate::views::bind;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Div, Entity, Window};
@@ -8,7 +8,6 @@ use shared_types::{RepositoryTrackerBinding, TrackerConnection};
 
 use super::settings::stored;
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
-use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::managed::{ManagedBackend, SetupFollowUps};
 use crate::model::{
@@ -208,13 +207,6 @@ impl RepositoryView {
         editing.map(|connection_id| (backend, connection_id))
     }
 
-    fn integration_handler(cx: &mut Context<Self>) -> ActionHandler<AccountAction> {
-        let entity = cx.entity();
-        Rc::new(move |action, cx: &mut App| {
-            entity.update(cx, |view, cx| view.integration_action(action, cx))
-        })
-    }
-
     pub(super) fn account_modal(
         &mut self,
         window: &mut Window,
@@ -224,7 +216,7 @@ impl RepositoryView {
             && !SpacesView::is_open(self.integrations.spaces.as_ref(), cx);
         self.integrations.focus.follow(open, window, cx);
         open.then(|| {
-            let on_action = Self::integration_handler(cx);
+            let on_action = bind(&cx.entity(), Self::integration_action);
             account_dialog(
                 &self.integrations.form,
                 None,
@@ -242,7 +234,7 @@ impl RepositoryView {
     ) -> Option<Div> {
         self.integrations.backend.as_ref()?;
         (self.settings.tab() == Some(RepositorySettingsTab::Integrations)).then(|| {
-            let on_action = Self::integration_handler(cx);
+            let on_action = bind(&cx.entity(), Self::integration_action);
             let space_link = self
                 .integrations
                 .spaces
@@ -252,7 +244,7 @@ impl RepositoryView {
             let trackers = tracker_group(
                 &self.settings.tracker_rows(),
                 first_index,
-                &self.settings_handler(cx),
+                &bind(&cx.entity(), Self::settings_action),
             );
             let remaining = self.leftover_credentials_pending();
             let openers = &self.integrations.focus.openers;

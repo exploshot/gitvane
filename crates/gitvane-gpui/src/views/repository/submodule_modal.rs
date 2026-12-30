@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use crate::views::bind;
 use std::time::SystemTime;
 
 use gpui::{AnyElement, Context};
@@ -78,10 +78,7 @@ impl RepositoryView {
         }
         let view = self.management.submodule_inspector()?;
         let stashes = self.stashes();
-        let entity = cx.entity();
-        let on_action: SubmoduleModalHandler = Rc::new(move |action, cx| {
-            entity.update(cx, |view, cx| view.submodule_modal_action(action, cx))
-        });
+        let on_action: SubmoduleModalHandler = bind(&cx.entity(), Self::submodule_modal_action);
         Some(submodule_modal(
             &SubmoduleModal {
                 can_checkout: self.management.can_checkout(view.checkout_index),

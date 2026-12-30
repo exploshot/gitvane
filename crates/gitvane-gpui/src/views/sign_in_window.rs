@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use crate::views::bind;
 use std::time::Instant;
 
 use gitvane_core::model_providers::ModelProviderLoginStatus;
@@ -56,9 +56,7 @@ impl SignInWindow {
 
 impl Render for SignInWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shell = cx.entity();
-        let on_action: ActionHandler<SignInAction> =
-            Rc::new(move |action, cx| shell.update(cx, |view, cx| view.act(action, cx)));
+        let on_action: ActionHandler<SignInAction> = bind(&cx.entity(), Self::act);
         let view = self.prompt.view(Instant::now());
         self.focus.follow(view.is_some(), window, cx);
         match view {

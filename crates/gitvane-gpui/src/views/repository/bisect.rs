@@ -1,3 +1,4 @@
+use crate::views::bind;
 use shared_types::RevertRequest;
 use shared_types::bisect::{BisectOrigin, BisectPhase, BisectState, BisectVerdict};
 use workspace_runtime::bisect_run::BisectRunEnd;
@@ -137,15 +138,11 @@ impl RepositoryView {
         Some(bisect_bar(state, current, more, self.bisect_busy(cx)))
     }
 
-    fn bisect_bar_handler(&self, cx: &mut Context<Self>) -> ActionHandler<BisectBarAction> {
-        Self::bind(&cx.entity(), Self::bisect_bar_action)
-    }
-
     pub(super) fn bisect_item(
         &self,
         cx: &mut Context<Self>,
     ) -> Option<(SharedString, Vec<StateAction>)> {
-        let handler = self.bisect_bar_handler(cx);
+        let handler = bind(&cx.entity(), Self::bisect_bar_action);
         let view = self.bisect_bar_view(cx)?;
         Some(bisect_state_actions(&view, &handler))
     }
@@ -323,10 +320,8 @@ impl RepositoryView {
         if !self.bisect.preview.open {
             return None;
         }
-        let entity = cx.entity();
-        let handler: ActionHandler<BisectPreviewAction> = Rc::new(move |action, cx| {
-            entity.update(cx, |view, cx| view.bisect_preview_action(action, cx))
-        });
+        let handler: ActionHandler<BisectPreviewAction> =
+            bind(&cx.entity(), Self::bisect_preview_action);
         Some(crate::organisms::bisect_preview_modal(
             &self.bisect.preview,
             &self.bisect_preview_modal.focus,
@@ -472,10 +467,8 @@ impl RepositoryView {
             BisectResultView::Found { commit } => self.bisect_commit_ref(commit),
             BisectResultView::Ambiguous { .. } | BisectResultView::FixedSince { .. } => None,
         };
-        let entity = cx.entity();
-        let handler: ActionHandler<BisectResultAction> = Rc::new(move |action, cx| {
-            entity.update(cx, |view, cx| view.bisect_result_action(action, cx))
-        });
+        let handler: ActionHandler<BisectResultAction> =
+            bind(&cx.entity(), Self::bisect_result_action);
         Some(crate::organisms::bisect_result_modal(
             &crate::organisms::BisectResultProps {
                 marks: &state.marks,
@@ -680,15 +673,11 @@ impl RepositoryView {
         });
     }
 
-    fn bisect_run_handler(&self, cx: &mut Context<Self>) -> ActionHandler<BisectRunAction> {
-        Self::bind(&cx.entity(), Self::bisect_run_action)
-    }
-
     pub(super) fn bisect_run_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.bisect.run.is_open() {
             return None;
         }
-        let handler = self.bisect_run_handler(cx);
+        let handler = bind(&cx.entity(), Self::bisect_run_action);
         Some(crate::organisms::bisect_run_modal(
             &self.bisect.run,
             &self.bisect_run_modal.focus,

@@ -1,6 +1,7 @@
 use super::*;
 use crate::model::TextTarget;
 use crate::organisms::modal_around;
+use crate::views::bind;
 use crate::views::pull_request_text::{edit_text_click, pull_request_text_view};
 use shared_types::provider::ProviderKind;
 
@@ -13,12 +14,7 @@ impl Render for ReviewView {
         self.model.protect_files(visible);
         let check_log_find = self.prepare_check_log(window, cx);
         let entity = cx.entity();
-        let on_action: ReviewHandler = {
-            let entity = entity.clone();
-            Rc::new(move |action, cx: &mut App| {
-                entity.update(cx, |view, cx| view.handle(action, cx))
-            })
-        };
+        let on_action: ReviewHandler = bind(&entity, Self::handle);
         let on_layout: LayoutAction = {
             let entity = entity.clone();
             Rc::new(move |layout: DiffLayout, cx: &mut App| {
@@ -73,12 +69,7 @@ impl Render for ReviewView {
                 entity.update(cx, |view, cx| view.step_hunk(forward, cx))
             })
         };
-        let on_range: RangeAction = {
-            let entity = entity.clone();
-            Rc::new(move |gesture, cx: &mut App| {
-                entity.update(cx, |view, cx| view.range_gesture(gesture, cx))
-            })
-        };
+        let on_range: RangeAction = bind(&entity, Self::range_gesture);
         let on_mark: FocusAction = {
             let entity = entity.clone();
             Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_reviewed(cx)))
@@ -217,12 +208,7 @@ impl Render for ReviewView {
                 })
             })
         };
-        let on_note: ActionHandler<NoteAction> = {
-            let entity = entity.clone();
-            Rc::new(move |action, cx: &mut App| {
-                entity.update(cx, |view, cx| view.note_action(action, cx))
-            })
-        };
+        let on_note: ActionHandler<NoteAction> = bind(&entity, Self::note_action);
         let own = self.commits.shown().is_none();
         let diff = diff_viewer(
             &DiffViewer {
@@ -510,12 +496,7 @@ impl Render for ReviewView {
         let pending_controls = self.drafts.controls();
         let canvas_size = self.canvas_bounds.get();
         self.constellation.settle((canvas_size.width, canvas_size.height));
-        let on_canvas: CanvasHandler = {
-            let entity = entity.clone();
-            Rc::new(move |action, cx: &mut App| {
-                entity.update(cx, |view, cx| view.canvas_action(action, cx))
-            })
-        };
+        let on_canvas: CanvasHandler = bind(&entity, Self::canvas_action);
         let (level, selected) = (self.constellation.level(), self.constellation.selected());
         let mut held = std::mem::take(&mut self.card_hunks);
         let source_revision = self.model.diff.source_revision();

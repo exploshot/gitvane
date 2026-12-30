@@ -1,5 +1,5 @@
+use crate::views::bind;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 
 use gitvane_core::split_suggestion::PreparedSplitSuggestion;
 use gpui::{AnyElement, App, Context, Window};
@@ -15,7 +15,7 @@ use super::*;
 use crate::model::{
     AskFlow, AskPhase, DiscardRetry, DiscardSaveRequired, SplitAction, SplitModel, SplitPlans,
 };
-use crate::organisms::{SplitHandler, SplitModal, ai_help_consent_dialog, split_modal};
+use crate::organisms::{SplitModal, ai_help_consent_dialog, split_modal};
 
 pub(super) struct SplitDialog {
     pub(super) model: Option<SplitModel>,
@@ -260,18 +260,13 @@ impl RepositoryView {
         }
     }
 
-    fn split_handler(&self, cx: &mut Context<Self>) -> SplitHandler {
-        let entity = cx.entity();
-        Rc::new(move |action, cx| entity.update(cx, |view, cx| view.split_action(action, cx)))
-    }
-
     pub(super) fn split_consent_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let prepared = self.split.prepared.as_ref().filter(|_| self.split_modal_open())?;
         Some(ai_help_consent_dialog(
             prepared.request.details(),
             &self.commit_suggestion_focus,
             &self.commit_suggestion_file_scroll,
-            &self.split_handler(cx),
+            &bind(&cx.entity(), Self::split_action),
             SplitAction::AllowSuggestion,
             SplitAction::CancelSuggestion,
         ))
@@ -279,7 +274,7 @@ impl RepositoryView {
 
     pub(super) fn split_changes_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.split_modal_open().then(|| {
-            let handler = self.split_handler(cx);
+            let handler = bind(&cx.entity(), Self::split_action);
             split_modal(
                 &SplitModal {
                     model: self.split.model.as_ref(),

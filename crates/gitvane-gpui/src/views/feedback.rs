@@ -1,12 +1,12 @@
 use crate::organisms::modal_around;
+use crate::views::bind;
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use gitvane_core::feedback;
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, Context, Entity, FocusHandle, KeyDownEvent, MouseDownEvent, Render, ScrollEvent,
+    AsyncApp, Context, Entity, FocusHandle, KeyDownEvent, MouseDownEvent, Render, ScrollEvent,
     ScrollHandle, WeakEntity, Window, div,
 };
 use providers::feedback::validate_attachments;
@@ -481,10 +481,7 @@ impl Render for FeedbackView {
                 self.load_kinds(cx);
             }
         }
-        let view = cx.entity();
-        let on_action: ActionHandler<FeedbackAction> = Rc::new(move |action, cx: &mut App| {
-            view.update(cx, |view, cx| view.action(action, cx))
-        });
+        let on_action: ActionHandler<FeedbackAction> = bind(&cx.entity(), Self::action);
         let dialog = feedback_dialog(
             FeedbackDialogProps {
                 form: &self.form,

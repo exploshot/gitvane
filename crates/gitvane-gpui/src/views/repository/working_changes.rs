@@ -1,5 +1,6 @@
 use crate::clipboard::copy_to_clipboard;
 use crate::jobs::{JobTracking, is_user_cancelled, spawn_tracked_with};
+use crate::views::bind;
 use gitvane_core::remote_routing::is_outcome_unknown;
 use gpui::App;
 use shared_types::commit_suggestion::CommitSuggestionHintKind;
@@ -537,7 +538,7 @@ impl RepositoryView {
 
     pub(super) fn line_action(&self, cx: &mut Context<Self>) -> Option<LineAction> {
         self.shown_working_side().filter(|side| side.selects_lines())?;
-        Some(Self::bind(&cx.entity(), Self::toggle_line))
+        Some(bind(&cx.entity(), Self::toggle_line))
     }
 
     fn request_discard(
@@ -847,10 +848,10 @@ impl RepositoryView {
 
     pub(super) fn status_column(&self, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
-        let on_select: WorkingRowAction = Self::bind(&entity, Self::select_working);
-        let on_toggle: WorkingRowAction = Self::bind(&entity, Self::toggle_working);
-        let on_mark: WorkingRowAction = Self::bind(&entity, Self::mark_working);
-        let on_extend: WorkingRowAction = Self::bind(&entity, Self::extend_working);
+        let on_select: WorkingRowAction = bind(&entity, Self::select_working);
+        let on_toggle: WorkingRowAction = bind(&entity, Self::toggle_working);
+        let on_mark: WorkingRowAction = bind(&entity, Self::mark_working);
+        let on_extend: WorkingRowAction = bind(&entity, Self::extend_working);
         let on_row_context: WorkingRowContext = {
             let entity = entity.clone();
             Rc::new(move |index: usize, position: Point<Pixels>, cx: &mut App| {
@@ -876,7 +877,7 @@ impl RepositoryView {
                 });
             })
         };
-        let on_bulk: WorkingGroupAction = Self::bind(&entity, Self::bulk_working);
+        let on_bulk: WorkingGroupAction = bind(&entity, Self::bulk_working);
         let filter_count = SharedString::from(copy::filter_count(
             self.shown().matched_count(),
             self.shown().tracked_count(),

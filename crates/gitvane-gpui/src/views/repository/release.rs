@@ -1,3 +1,4 @@
+use crate::views::bind;
 use gpui::{AsyncApp, Context, Stateful, WeakEntity};
 use shared_errors::Result;
 use shared_types::ChangelogReport;
@@ -115,7 +116,7 @@ impl RepositoryView {
         if !self.release.is_open() || !matches!(self.state, RepositoryState::Ready(_)) {
             return None;
         }
-        let handler: ReleaseHandler = Self::bind(&cx.entity(), Self::release_action);
+        let handler: ReleaseHandler = bind(&cx.entity(), Self::release_action);
         let linking = self.repository_pull_requests.is_loading();
         Some(release_panel(&self.release, linking, &handler))
     }

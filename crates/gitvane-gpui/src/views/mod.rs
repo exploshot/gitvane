@@ -29,6 +29,12 @@ mod status_footer;
 mod terminal;
 mod update_recovery;
 
+use std::rc::Rc;
+
+use gpui::{App, Context, Entity};
+
+use crate::atoms::ActionHandler;
+
 pub use agents::{
     AgentChangesRequested, AgentMachineTerminalOpened, AgentSetupSettingsRequested,
     AgentTerminalRequested, AgentWorktreeRequested, AgentsView, ModelSignInRequested,
@@ -76,4 +82,12 @@ pub use update_recovery::{AlreadyRunning, RecoveryOffer, UpdateRecovery};
 
 fn stage_width(window: &gpui::Window) -> f32 {
     f32::from(window.viewport_size().width) - crate::theme::STAGE_CHROME_PX
+}
+
+pub(crate) fn bind<V: 'static, A: 'static>(
+    entity: &Entity<V>,
+    run: fn(&mut V, A, &mut Context<V>),
+) -> ActionHandler<A> {
+    let entity = entity.clone();
+    Rc::new(move |action, cx: &mut App| entity.update(cx, |view, cx| run(view, action, cx)))
 }

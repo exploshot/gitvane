@@ -1,3 +1,4 @@
+use crate::views::bind;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -559,12 +560,9 @@ impl Render for StatusFooter {
             .into_any_element(),
         };
         let jobs_entity = self.jobs.clone();
-        let cancel_job: JobCanceller =
-            Rc::new(move |id, cx: &mut App| jobs_entity.update(cx, |jobs, cx| jobs.cancel(id, cx)));
+        let cancel_job: JobCanceller = bind(&jobs_entity, BackgroundJobs::cancel);
         let dashboard_entity = self.dashboard.clone();
-        let open_job: JobOpener = Rc::new(move |path, cx: &mut App| {
-            dashboard_entity.update(cx, |dashboard, cx| dashboard.open_path(path, cx))
-        });
+        let open_job: JobOpener = bind(&dashboard_entity, DashboardView::open_path);
         let terminal_toggle = self.terminal_toggle_button(cx);
         let jobs = self.jobs.read(cx);
         let jobs_panel_element = self.jobs_popover.open.then(|| {

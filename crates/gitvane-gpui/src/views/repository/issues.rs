@@ -1,3 +1,4 @@
+use crate::views::bind;
 use std::rc::Rc;
 use std::time::SystemTime;
 
@@ -38,8 +39,8 @@ use crate::model::{
     ProviderReference, failure_detail, near_end,
 };
 use crate::organisms::{
-    CardHover, IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs,
-    issue_branch_panel, issue_comment_box, issue_sources, issues_panel,
+    CardHover, IssueCard, IssueContext, IssueDetail, IssuesPanel, JiraInputs, issue_branch_panel,
+    issue_comment_box, issue_sources, issues_panel,
 };
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::{ISSUES_LIST_CONTEXT, IssueOpenInProvider, IssueStartWork};
@@ -1196,7 +1197,12 @@ impl RepositoryView {
         } else {
             self.repository_issue_results(branches, width, cx)
         };
-        issue_sources(self.issues.source(), self.triage.open, &self.issues_handler(cx), results)
+        issue_sources(
+            self.issues.source(),
+            self.triage.open,
+            &bind(&cx.entity(), Self::issues_action),
+            results,
+        )
     }
 
     fn repository_issue_results(
@@ -1267,7 +1273,7 @@ impl RepositoryView {
                         issue_comment_box(
                             self.issue_comment_field(cx),
                             !self.issues.write_busy && self.issues.comment_body().is_some(),
-                            &self.issues_handler(cx),
+                            &bind(&cx.entity(), Self::issues_action),
                         )
                     });
                 let sections = self.triage_detail(detail_issue, composer, stacked, cx);
@@ -1302,7 +1308,7 @@ impl RepositoryView {
         let on_context: IssueContext = Rc::new(move |index, position, cx| {
             entity.update(cx, |view, cx| view.open_issue_menu(index, position, cx))
         });
-        issues_panel(props, &self.issues_handler(cx), &on_hover, &on_context)
+        issues_panel(props, &bind(&cx.entity(), Self::issues_action), &on_hover, &on_context)
     }
 
     fn review_issue(&mut self, done: bool, cx: &mut Context<Self>) {
@@ -1445,9 +1451,5 @@ impl RepositoryView {
             can_link: self.issues.pull_request_link().is_some(),
             pull_request_title: self.search_field(JIRA_PR_TITLE_INPUT_ID),
         }
-    }
-
-    pub(super) fn issues_handler(&self, cx: &mut Context<Self>) -> IssuesHandler {
-        Self::bind(&cx.entity(), Self::issues_action)
     }
 }

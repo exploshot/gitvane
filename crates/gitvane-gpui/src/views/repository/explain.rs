@@ -1,3 +1,4 @@
+use crate::views::bind;
 use std::future::Future;
 
 use gitvane_core::explain::{
@@ -340,7 +341,7 @@ impl RepositoryView {
 
     pub(super) fn explain_consent_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let prepared = self.explain_prepared.as_ref()?;
-        let on_action = Self::bind(&cx.entity(), Self::explain_consent_action);
+        let on_action = bind(&cx.entity(), Self::explain_consent_action);
         Some(ai_help_consent_dialog(
             prepared.details(),
             &self.explain_focus,
@@ -352,7 +353,7 @@ impl RepositoryView {
     }
 
     pub(super) fn explain_result_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let on_action = Self::bind(&cx.entity(), Self::explain_modal_action);
+        let on_action = bind(&cx.entity(), Self::explain_modal_action);
         let entity = cx.entity();
         let on_navigate: ExplainNavigate = Rc::new(move |sha: &str, _window, cx| {
             let sha = sha.to_owned();

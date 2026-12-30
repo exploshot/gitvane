@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use crate::views::bind;
 
 use gpui::{Context, Div};
 
@@ -86,9 +86,7 @@ impl AgentsView {
     }
 
     pub(super) fn setup_guide(&self, cx: &mut Context<Self>) -> Div {
-        let entity = cx.entity();
-        let on_action: ActionHandler<AgentSetupAction> =
-            Rc::new(move |action, cx| entity.update(cx, |view, cx| view.setup_action(action, cx)));
+        let on_action: ActionHandler<AgentSetupAction> = bind(&cx.entity(), Self::setup_action);
         agent_setup_guide(
             &self.setup,
             self.runs.repository_choice_load(),

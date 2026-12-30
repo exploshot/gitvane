@@ -1,4 +1,5 @@
 use super::*;
+use crate::views::bind;
 
 pub(super) enum TerminalBusyAction {
     CloseTab(TerminalTabId),
@@ -873,8 +874,7 @@ impl AppShell {
         &self,
         cx: &mut Context<Self>,
     ) -> ActionHandler<TerminalPanelAction> {
-        let shell = cx.entity();
-        Rc::new(move |action, cx| shell.update(cx, |shell, cx| shell.terminal_action(action, cx)))
+        bind(&cx.entity(), Self::terminal_action)
     }
 
     fn terminal_panel_height(&self, window: &Window) -> f32 {

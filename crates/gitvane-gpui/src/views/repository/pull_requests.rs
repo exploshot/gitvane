@@ -1,3 +1,4 @@
+use crate::views::bind;
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::SystemTime;
@@ -38,9 +39,8 @@ use crate::model::{
 use crate::molecules::{QueryBoxActions, QueryBoxProps, pr_query_box};
 use crate::organisms::{
     DetailPlacement, OutboxConflicts, PullRequestDetail, RepositoryHeaderInputs,
-    RepositoryPullRequestsHandler, RepositoryPullRequestsView, pull_request_detail,
-    pull_request_detail_empty, pull_request_detail_pane, repository_pull_request_header,
-    repository_pull_requests_panel,
+    RepositoryPullRequestsView, pull_request_detail, pull_request_detail_empty,
+    pull_request_detail_pane, repository_pull_request_header, repository_pull_requests_panel,
 };
 use crate::pull_requests::now_seconds;
 use crate::pull_requests::{OfflineSet, ProviderRequestMode};
@@ -1015,7 +1015,7 @@ impl RepositoryView {
         crate::organisms::repository_pull_request_naming(
             &self.repository_pull_requests,
             &self.pull_request_naming.trap,
-            &self.pull_requests_handler(cx),
+            &bind(&cx.entity(), Self::pull_requests_action),
         )
     }
 
@@ -1033,7 +1033,7 @@ impl RepositoryView {
             &branches,
             &self.local_pull_request_modal.focus,
             &self.local_pull_request_modal.scroll,
-            &self.pull_requests_handler(cx),
+            &bind(&cx.entity(), Self::pull_requests_action),
         ))
     }
 
@@ -1281,7 +1281,7 @@ impl RepositoryView {
     pub(super) fn pull_requests_panel(&self, cx: &mut Context<Self>) -> Div {
         let model = &self.repository_pull_requests;
         let now_seconds = epoch_seconds(SystemTime::now());
-        let handler = self.pull_requests_handler(cx);
+        let handler = bind(&cx.entity(), Self::pull_requests_action);
         let links = self.title_links(&cx.entity());
         repository_pull_requests_panel(
             &RepositoryPullRequestsView {
@@ -1463,8 +1463,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let entity = cx.entity();
-        let on_outbox: ActionHandler<OutboxIntent> =
-            Rc::new(move |intent, cx| entity.update(cx, |view, cx| view.outbox_intent(intent, cx)));
+        let on_outbox: ActionHandler<OutboxIntent> = bind(&entity, Self::outbox_intent);
         let model = &self.repository_pull_requests;
         let (preview, comparison) =
             self.preview_host.read(cx).panels(model.selected_row().map(|row| row.number));
@@ -1499,14 +1498,10 @@ impl RepositoryView {
                         on_action: &on_outbox,
                     }),
                 },
-                &self.pull_requests_handler(cx),
+                &bind(&cx.entity(), Self::pull_requests_action),
             ),
             None => pull_request_detail_empty(),
         }
-    }
-
-    fn pull_requests_handler(&self, cx: &mut Context<Self>) -> RepositoryPullRequestsHandler {
-        Self::bind(&cx.entity(), Self::pull_requests_action)
     }
 }
 

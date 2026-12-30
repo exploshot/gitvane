@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use crate::views::bind;
 use std::time::Duration;
 
 use gpui::{
@@ -13,7 +13,7 @@ use shared_types::gitvane_account::{
 use shared_types::provider::{ProviderKind, ProviderSignInState, ProviderSignInStatus};
 
 use super::{ForgeWizardRequested, ProviderAccountsChanged, SettingsView, report_to};
-use crate::atoms::{ActionHandler, secondary_button};
+use crate::atoms::secondary_button;
 use crate::clipboard::copy_to_clipboard;
 use crate::copy;
 use crate::element_ids::SETTINGS_WIZARD_ID;
@@ -115,11 +115,6 @@ impl AccountsState {
 }
 
 impl SettingsView {
-    fn account_handler(cx: &mut Context<Self>) -> ActionHandler<AccountAction> {
-        let entity = cx.entity();
-        Rc::new(move |action, cx| entity.update(cx, |view, cx| view.account_action(action, cx)))
-    }
-
     pub(super) fn account_modal(
         &mut self,
         window: &mut Window,
@@ -142,7 +137,7 @@ impl SettingsView {
                 Some((status, choices, &self.account_scroll)),
                 false,
                 &self.account_focus.trap,
-                &Self::account_handler(cx),
+                &bind(&cx.entity(), Self::account_action),
             )
         })
     }
@@ -163,7 +158,7 @@ impl SettingsView {
                     calling: self.accounts.gitvane.calling,
                     focus: &self.gitvane_focus.trap,
                 },
-                &Self::account_handler(cx),
+                &bind(&cx.entity(), Self::account_action),
             )
         })
     }
@@ -178,7 +173,7 @@ impl SettingsView {
     }
 
     pub(super) fn accounts_section(&self, cx: &mut Context<Self>) -> Div {
-        let on_action = Self::account_handler(cx);
+        let on_action = bind(&cx.entity(), Self::account_action);
         let empty_line = matches!(
             self.managed_state(),
             Some(ManagedState::Loaded(rows)) if !has_trackers(rows)

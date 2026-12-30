@@ -1,3 +1,4 @@
+use crate::views::bind;
 use std::rc::Rc;
 
 use gpui::{
@@ -282,7 +283,7 @@ impl RepositoryView {
 
     pub(super) fn local_review_send_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let sending = self.local_review.sending()?;
-        let on_action = Self::bind(&cx.entity(), Self::local_review_action);
+        let on_action = bind(&cx.entity(), Self::local_review_action);
         Some(review_send_dialog(sending, &self.local_review_send.focus, &on_action))
     }
 
@@ -492,7 +493,7 @@ impl RepositoryView {
                 diff,
             },
             gutters,
-            &Self::bind(&cx.entity(), Self::local_review_action),
+            &bind(&cx.entity(), Self::local_review_action),
             &on_file_context,
         )
     }

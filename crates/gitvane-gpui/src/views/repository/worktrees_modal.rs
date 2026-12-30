@@ -1,5 +1,5 @@
+use crate::views::bind;
 use std::path::Path;
-use std::rc::Rc;
 
 use gitvane_core::stack_plan::local_branch_names;
 use gpui::{App, Context, Keystroke, Window, point, px};
@@ -230,10 +230,7 @@ impl RepositoryView {
         if !self.worktrees_modal_open() {
             return None;
         }
-        let entity = cx.entity();
-        let on_action: WorktreesHandler = Rc::new(move |action, cx| {
-            entity.update(cx, |view, cx| view.worktree_modal_action(action, cx))
-        });
+        let on_action: WorktreesHandler = bind(&cx.entity(), Self::worktree_modal_action);
         let model = &self.worktrees_modal.model;
         let entries = self.worktree_entries();
         let rows = self.worktree_rows(&entries);

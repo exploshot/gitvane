@@ -1,3 +1,4 @@
+use crate::views::bind;
 use std::rc::Rc;
 use std::time::SystemTime;
 
@@ -146,7 +147,7 @@ impl RepositoryView {
         _window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let on_intent = Self::bind(&cx.entity(), Self::detail_intent);
+        let on_intent = bind(&cx.entity(), Self::detail_intent);
         let panel = inspector_panel(
             &self.inspector,
             self.working_title(),

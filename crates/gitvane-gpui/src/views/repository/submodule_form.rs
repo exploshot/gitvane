@@ -1,3 +1,4 @@
+use crate::views::bind;
 use gpui::{AnyElement, AsyncApp, Context, WeakEntity};
 use workspace_runtime::jobs::named_job_for_request;
 
@@ -17,7 +18,7 @@ impl RepositoryView {
             self.management.drafts(),
             self.management.submodule_address_preview(),
             &self.form_focus.trap,
-            &self.management_handler(cx),
+            &bind(&cx.entity(), Self::management_action),
             &self.draft_edit_handler(cx),
         ))
     }

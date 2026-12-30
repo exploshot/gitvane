@@ -1,5 +1,6 @@
 use crate::molecules::content_layout as layout;
 use crate::organisms::modal_around;
+use crate::views::bind;
 mod accounts;
 mod ai_help;
 mod automatic_reviews;
@@ -1828,12 +1829,8 @@ impl SettingsView {
 
     fn handlers(cx: &mut Context<Self>) -> SettingRowHandlers {
         let view = cx.entity();
-        let editor = view.clone();
-        let edit: ActionHandler<SettingEdit> =
-            Rc::new(move |edit, cx| editor.update(cx, |view, cx| view.request_edit(edit, cx)));
-        let beginner = view.clone();
-        let begin: BeginEditHandler =
-            Rc::new(move |key, cx| beginner.update(cx, |view, cx| view.begin(key, cx)));
+        let edit: ActionHandler<SettingEdit> = bind(&view, Self::request_edit);
+        let begin: BeginEditHandler = bind(&view, Self::begin);
         let typer = view.clone();
         let typed: TypedEditHandler = Rc::new(move |key, text, cx| {
             typer.update(cx, |view, cx| view.type_edit(key, text, cx))
@@ -1847,10 +1844,7 @@ impl SettingsView {
             Rc::new(move |_, cx| committer.update(cx, |view, cx| view.commit_editing(cx)));
         let languager = view.clone();
         let hex_typer = view.clone();
-        let hex_committer = view.clone();
-        let shortcut: ShortcutHandler = Rc::new(move |command, cx| {
-            view.update(cx, |view, cx| view.shortcut_action(command, cx))
-        });
+        let shortcut: ShortcutHandler = bind(&view, Self::shortcut_action);
         let syntax = SyntaxEditorHandlers {
             language: Rc::new(move |language, cx| {
                 languager.update(cx, |view, cx| {
@@ -1865,9 +1859,7 @@ impl SettingsView {
                     cx.notify();
                 })
             }),
-            hex_commit: Rc::new(move |kind, cx| {
-                hex_committer.update(cx, |view, cx| view.commit_syntax_hex(kind, cx))
-            }),
+            hex_commit: bind(&view, Self::commit_syntax_hex),
         };
         SettingRowHandlers { edit, begin, typed, hover, commit, shortcut, syntax }
     }
@@ -1877,17 +1869,12 @@ impl SettingsView {
         self.updates = Some(updates);
     }
 
-    fn command_handler(cx: &mut Context<Self>) -> ActionHandler<ManagedCommand> {
-        let entity = cx.entity();
-        Rc::new(move |command, cx| entity.update(cx, |view, cx| view.run_managed(command, cx)))
-    }
-
     fn managed_rows(
         rows: &[ManagedRow],
         extra: &[ManagedRow],
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let on_command = Self::command_handler(cx);
+        let on_command = bind(&cx.entity(), Self::run_managed);
         rows.iter()
             .chain(extra)
             .map(|row| managed_row(row, &on_command).into_any_element())
@@ -2172,16 +2159,12 @@ impl Render for SettingsView {
         let search_state = search_input.state().clone();
         let page = self.model.page();
         let entity = cx.entity();
-        let on_select: ActionHandler<SettingCategory> =
-            Rc::new(move |category, cx| entity.update(cx, |view, cx| view.select(category, cx)));
+        let on_select: ActionHandler<SettingCategory> = bind(&entity, Self::select);
         let search = input_field(&search_state).on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _: &MouseDownEvent, _, cx| this.commit_editing(cx)),
         );
-        let managed_entity = cx.entity();
-        let on_managed: ActionHandler<ManagedPage> = Rc::new(move |page, cx| {
-            managed_entity.update(cx, |view, cx| view.select_managed(page, cx))
-        });
+        let on_managed: ActionHandler<ManagedPage> = bind(&cx.entity(), Self::select_managed);
         let scope = (self.repository.is_some() || self.model.scope() == SettingScope::Repository)
             .then(|| self.scope_switch(cx));
         let tree = settings_tree(

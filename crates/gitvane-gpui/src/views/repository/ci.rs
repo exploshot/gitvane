@@ -1,3 +1,4 @@
+use crate::views::bind;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -462,8 +463,8 @@ impl RepositoryView {
 
     pub(super) fn ci_panel(&self, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
-        let on_action = Self::bind(&entity, Self::ci_action);
-        let on_canvas: CanvasHandler = Self::bind(&entity, Self::ci_canvas_action);
+        let on_action = bind(&entity, Self::ci_action);
+        let on_canvas: CanvasHandler = bind(&entity, Self::ci_canvas_action);
         let links = self.title_links(&cx.entity());
         let props = CiPanel {
             links: Some(&links),
@@ -732,11 +733,11 @@ impl RepositoryView {
             return overlays;
         }
         let entity = cx.entity();
-        let on_action: ActionHandler<CiViewAction> = Self::bind(&entity, Self::ci_action);
+        let on_action: ActionHandler<CiViewAction> = bind(&entity, Self::ci_action);
         if let Some(((subject, log), find)) =
             self.ci.log.detail.0.as_ref().zip(self.ci.log.find_state())
         {
-            let on_log: ReviewHandler = Self::bind(&entity, Self::ci_log_action);
+            let on_log: ReviewHandler = bind(&entity, Self::ci_log_action);
             overlays.push(check_log_modal(
                 &CheckLogModal {
                     subject,

@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use crate::views::bind;
 use std::sync::Arc;
 
 use gpui::prelude::*;
@@ -73,10 +73,8 @@ impl SettingsView {
         {
             return None;
         }
-        let view = cx.entity();
-        let on_action: ActionHandler<ReviewSettingsAction> = Rc::new(move |action, cx| {
-            view.update(cx, |view, cx| view.request_review_default(action, cx))
-        });
+        let on_action: ActionHandler<ReviewSettingsAction> =
+            bind(&cx.entity(), Self::request_review_default);
         automatic_review_settings_group(&self.review_defaults, &on_action)
     }
 }

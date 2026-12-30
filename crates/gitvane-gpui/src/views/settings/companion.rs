@@ -1,3 +1,4 @@
+use crate::views::bind;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -467,7 +468,7 @@ impl SettingsView {
         rows: &[ManagedRow],
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let on_command = Self::command_handler(cx);
+        let on_command = bind(&cx.entity(), Self::run_managed);
         let busy = &self.models.busy;
         let (mut devices, mut activity) = (Vec::new(), Vec::new());
         let (mut pair, mut endpoint) = (None, None);
@@ -536,7 +537,7 @@ impl SettingsView {
                 Some(Self::pairing_content(view, *remaining, cx))
             }
             CompanionDialog::Details => {
-                let on_command = Self::command_handler(cx);
+                let on_command = bind(&cx.entity(), Self::run_managed);
                 self.companion_commands().find_map(|command| match command {
                     ManagedCommand::ShowCompanionDetails(details) => Some(CompanionModalContent {
                         symbol: None,

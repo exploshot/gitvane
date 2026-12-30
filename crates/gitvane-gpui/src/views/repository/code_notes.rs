@@ -1,5 +1,5 @@
+use crate::views::bind;
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use gpui::{AnyElement, App, Context, FocusHandle};
 
@@ -10,9 +10,7 @@ use crate::copy;
 use crate::model::{
     CodeNoteChange, CodeNotesAction, CodeNotesModel, NoteConfirmation, NoteLine, NoteTarget,
 };
-use crate::organisms::{
-    CodeNotesHandler, code_note_discard_panel, code_note_removal_panel, code_notes_modal,
-};
+use crate::organisms::{code_note_discard_panel, code_note_removal_panel, code_notes_modal};
 use crate::runtime::local_path;
 
 pub(super) struct CodeNotesState {
@@ -192,16 +190,11 @@ impl RepositoryView {
         });
     }
 
-    fn code_notes_handler(cx: &mut Context<Self>) -> CodeNotesHandler {
-        let entity = cx.entity();
-        Rc::new(move |action, cx| entity.update(cx, |view, cx| view.code_notes_action(action, cx)))
-    }
-
     pub(super) fn code_notes_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let model = &self.code_notes.model;
         let dialog = model.dialog()?;
         let focus = &self.code_notes.modal.focus;
-        Some(code_notes_modal(model, dialog, focus, &Self::code_notes_handler(cx)))
+        Some(code_notes_modal(model, dialog, focus, &bind(&cx.entity(), Self::code_notes_action)))
     }
 
     pub(super) fn code_note_confirmation_modal(
@@ -209,7 +202,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let dialog = self.code_notes.model.dialog()?;
-        let handler = Self::code_notes_handler(cx);
+        let handler = bind(&cx.entity(), Self::code_notes_action);
         let panel = match dialog.confirming.as_ref()? {
             NoteConfirmation::Remove(_) => code_note_removal_panel(&dialog.file, &handler),
             NoteConfirmation::Discard { .. } => code_note_discard_panel(&dialog.file, &handler),

@@ -1,3 +1,4 @@
+use crate::views::bind;
 use std::path::PathBuf;
 use std::rc::Rc;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -782,7 +783,7 @@ impl RepositoryView {
         if self.submodule_modal_open() || self.discards_modal_open() {
             return None;
         }
-        let handler = self.management_handler(cx);
+        let handler = bind(&cx.entity(), Self::management_action);
         let (badges, mut page) = match self.worktrees_page(cx) {
             Some(worktrees) => worktrees,
             None => {
@@ -809,7 +810,7 @@ impl RepositoryView {
         page.body = page.body.children(confirmation).children(dialog);
         let creating = self.worktrees_modal.creating();
         let confirming = self.management.confirmation(&data.stashes).is_some();
-        let worktrees = Self::bind(&cx.entity(), Self::worktree_modal_action);
+        let worktrees = bind(&cx.entity(), Self::worktree_modal_action);
         let escape = if confirming {
             WorktreeModalAction::Manage(ManagementAction::Cancel)
         } else if self.management.form_open() {
@@ -834,7 +835,7 @@ impl RepositoryView {
         };
         let shell = div().track_focus(&self.management_focus);
         let edits = self.draft_edit_handler(cx);
-        Some(management_form(form, shell, &self.management_handler(cx), &edits))
+        Some(management_form(form, shell, &bind(&cx.entity(), Self::management_action), &edits))
     }
 
     fn management_dialog(
@@ -873,10 +874,6 @@ impl RepositoryView {
                 cx.notify();
             })
         })
-    }
-
-    pub(super) fn management_handler(&self, cx: &mut Context<Self>) -> ManagementHandler {
-        Self::bind(&cx.entity(), Self::management_action)
     }
 }
 

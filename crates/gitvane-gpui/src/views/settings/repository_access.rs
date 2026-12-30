@@ -1,13 +1,11 @@
+use crate::views::bind;
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use gpui::{Context, Div, ParentElement, div};
 
 use super::SettingsView;
 use crate::model::{PendingChange, RepositorySettingsAction, RepositorySettingsModel};
-use crate::organisms::{
-    AccessListing, RepositorySettingsHandler, access_confirmation, repository_access_group,
-};
+use crate::organisms::{AccessListing, access_confirmation, repository_access_group};
 use crate::views::grants::{GrantHost, GrantServices, authorize_grant, load_grants, revoke_grant};
 
 impl GrantHost for SettingsView {
@@ -34,19 +32,14 @@ impl SettingsView {
         let group = repository_access_group(
             &self.access.access(),
             AccessListing::Everywhere,
-            &self.access_handler(cx),
+            &bind(&cx.entity(), Self::access_action),
         );
         div().child(group)
     }
 
     pub(super) fn repository_access_question(&self, cx: &mut Context<Self>) -> Option<Div> {
         let confirmation = self.access.confirmation()?;
-        Some(access_confirmation(confirmation, &self.access_handler(cx)))
-    }
-
-    fn access_handler(&self, cx: &mut Context<Self>) -> RepositorySettingsHandler {
-        let entity = cx.entity();
-        Rc::new(move |action, cx| entity.update(cx, |view, cx| view.access_action(action, cx)))
+        Some(access_confirmation(confirmation, &bind(&cx.entity(), Self::access_action)))
     }
 
     fn access_action(&mut self, action: RepositorySettingsAction, cx: &mut Context<Self>) {

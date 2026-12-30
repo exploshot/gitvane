@@ -1,6 +1,7 @@
 use super::*;
 use crate::molecules::FocusTrap;
 use crate::organisms::modal_around;
+use crate::views::bind;
 
 impl RepositoryView {
     pub(super) fn compare_selected(&mut self, cx: &mut Context<Self>) {
@@ -406,7 +407,7 @@ impl RepositoryView {
     }
 
     pub(super) fn diff_file_list(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let on_select: ActionHandler<usize> = Self::bind(&cx.entity(), Self::select_compare_file);
+        let on_select: ActionHandler<usize> = bind(&cx.entity(), Self::select_compare_file);
         let entries = match self.range_files() {
             Some(range) => range.entries(),
             None => self.diff.file_entries(),

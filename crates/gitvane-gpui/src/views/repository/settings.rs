@@ -1,3 +1,4 @@
+use crate::views::bind;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -22,8 +23,8 @@ use crate::model::{
 };
 use crate::molecules::settings_groups;
 use crate::organisms::{
-    RepositorySettingsHandler, RulesHandler, agent_kept_group, automatic_review_settings_group,
-    lfs_address_group, repository_rules_groups, repository_settings_panel,
+    RulesHandler, agent_kept_group, automatic_review_settings_group, lfs_address_group,
+    repository_rules_groups, repository_settings_panel,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{RuntimeFuture, is_remote_path};
@@ -486,20 +487,20 @@ impl RepositoryView {
             }
         };
         let sections = if tab == RepositorySettingsTab::Agents {
-            let handler = self.settings_handler(cx);
+            let handler = bind(&cx.entity(), Self::settings_action);
             let on_review: ActionHandler<ReviewSettingsAction> =
                 Rc::new(move |action, cx| handler(RepositorySettingsAction::Reviews(action), cx));
             let reviews = automatic_review_settings_group(&self.settings.reviews, &on_review);
-            let kept = agent_kept_group(&self.settings, &self.settings_handler(cx));
+            let kept = agent_kept_group(&self.settings, &bind(&cx.entity(), Self::settings_action));
             let groups = reviews.into_iter().chain(kept).map(IntoElement::into_any_element);
             Some(settings_groups(groups))
         } else if tab == RepositorySettingsTab::Rules {
-            let handler = self.settings_handler(cx);
+            let handler = bind(&cx.entity(), Self::settings_action);
             let on_rules: RulesHandler =
                 Rc::new(move |action, cx| handler(RepositorySettingsAction::Rules(action), cx));
             repository_rules_groups(&self.settings.rules, &self.rules_focus, &on_rules)
         } else if tab == RepositorySettingsTab::General {
-            let on_action = self.settings_handler(cx);
+            let on_action = bind(&cx.entity(), Self::settings_action);
             body.as_ref()
                 .zip(self.settings.lfs_address_row())
                 .map(|(body, row)| lfs_address_group(&row, body.row_count(), &on_action))
@@ -512,11 +513,7 @@ impl RepositoryView {
             body.as_ref(),
             self.settings.confirmation(),
             sections,
-            &self.settings_handler(cx),
+            &bind(&cx.entity(), Self::settings_action),
         ))
-    }
-
-    pub(super) fn settings_handler(&self, cx: &mut Context<Self>) -> RepositorySettingsHandler {
-        Self::bind(&cx.entity(), Self::settings_action)
     }
 }

@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use crate::views::bind;
 
 use gpui::{AnyElement, Context, Window};
 use shared_types::{AgentRunId, RunState};
@@ -6,7 +6,7 @@ use workspace_runtime::agent_tooling::TakeBack;
 
 use super::AgentsView;
 use super::reload_state::RunsJob;
-use crate::atoms::{ActionHandler, SearchInput};
+use crate::atoms::SearchInput;
 use crate::copy;
 use crate::model::{AgentChannelsModel, AgentWindow, Begin, ChannelAction};
 use crate::organisms::{agent_bus_panel, agent_tooling_confirmation, agent_tooling_panel};
@@ -50,19 +50,14 @@ impl AgentsView {
         });
         steer.sync(self.channels.model.draft(), window, cx);
         let steer = steer.state().clone();
-        let on_action = self.channel_handler(cx);
+        let on_action = bind(&cx.entity(), Self::channel_action);
         agent_bus_panel(&self.channels.model, &steer, &on_action)
     }
 
     pub(super) fn tooling_panel(&self, cx: &mut Context<Self>) -> (AnyElement, Option<AnyElement>) {
-        let on_action = self.channel_handler(cx);
+        let on_action = bind(&cx.entity(), Self::channel_action);
         let model = &self.channels.model;
         (agent_tooling_panel(model, &on_action), agent_tooling_confirmation(model, &on_action))
-    }
-
-    fn channel_handler(&self, cx: &mut Context<Self>) -> ActionHandler<ChannelAction> {
-        let entity = cx.entity();
-        Rc::new(move |action, cx| entity.update(cx, |view, cx| view.channel_action(action, cx)))
     }
 
     pub(super) fn channel_tab_opened(&mut self, cx: &mut Context<Self>) {

@@ -1,3 +1,4 @@
+use crate::views::bind;
 use gpui::Context;
 
 use super::{RepositoryState, RepositoryView};
@@ -178,7 +179,7 @@ impl RepositoryView {
     pub(super) fn plan_surface(&self, cx: &mut Context<Self>) -> Option<StackPlanSurface> {
         let context = plan_context(&self.state, &self.graph, &self.stack, &self.stack_plan);
         let view = self.stack_plan.view(&context)?;
-        let on_action: PlanHandler = Self::bind(&cx.entity(), Self::stack_plan_action);
+        let on_action: PlanHandler = bind(&cx.entity(), Self::stack_plan_action);
         Some(StackPlanSurface { view, on_action })
     }
 }

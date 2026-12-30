@@ -1,5 +1,5 @@
+use crate::views::bind;
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::time::SystemTime;
 
 use gpui::{AnyElement, App, Context, FocusHandle, Window};
@@ -10,9 +10,7 @@ use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::model::times::epoch_seconds;
 use crate::model::{DiscardsModalAction, DiscardsModalModel};
-use crate::organisms::{
-    DiscardsModal, DiscardsModalHandler, discards_delete_confirmation_panel, discards_modal,
-};
+use crate::organisms::{DiscardsModal, discards_delete_confirmation_panel, discards_modal};
 use workspace_runtime::mutations::MutationOperation;
 
 pub(super) struct DiscardsModalState {
@@ -109,13 +107,6 @@ impl RepositoryView {
         });
     }
 
-    fn discards_modal_handler(cx: &mut Context<Self>) -> DiscardsModalHandler {
-        let entity = cx.entity();
-        Rc::new(move |action, cx| {
-            entity.update(cx, |view, cx| view.discards_modal_action(action, cx))
-        })
-    }
-
     pub(super) fn discards_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.discards_modal_open().then(|| {
             discards_modal(
@@ -125,7 +116,7 @@ impl RepositoryView {
                     focus: &self.discards_modal.modal.focus,
                     scroll: &self.discards_modal.modal.scroll,
                 },
-                &Self::discards_modal_handler(cx),
+                &bind(&cx.entity(), Self::discards_modal_action),
             )
         })
     }
@@ -136,7 +127,7 @@ impl RepositoryView {
             let panel = discards_delete_confirmation_panel(
                 &self.discards_modal.model,
                 id,
-                &Self::discards_modal_handler(cx),
+                &bind(&cx.entity(), Self::discards_modal_action),
             );
             confirmation_overlay(panel, &self.discards_modal.delete_focus, cx, |view, _, cx| {
                 view.discards_modal_action(DiscardsModalAction::CancelDelete, cx)

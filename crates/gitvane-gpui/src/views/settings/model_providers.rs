@@ -1,5 +1,5 @@
+use crate::views::bind;
 use std::collections::HashSet;
-use std::rc::Rc;
 
 use gitvane_core::model_providers::{
     LoginTarget, ModelProviderLoginPhase, ModelProviderLoginStatus, login_failure,
@@ -79,17 +79,12 @@ pub(super) struct ModelProvidersState {
 }
 
 impl SettingsView {
-    fn model_form_handler(cx: &mut Context<Self>) -> ActionHandler<ModelFormAction> {
-        let entity = cx.entity();
-        Rc::new(move |action, cx| entity.update(cx, |view, cx| view.model_form_action(action, cx)))
-    }
-
     pub(super) fn model_providers_section(&self, cx: &mut Context<Self>) -> Div {
-        model_provider_form(&self.models.form, &Self::model_form_handler(cx))
+        model_provider_form(&self.models.form, &bind(&cx.entity(), Self::model_form_action))
     }
 
     pub(super) fn model_provider_groups(&self, rows: &[ManagedRow], cx: &mut Context<Self>) -> Div {
-        let on_command = Self::command_handler(cx);
+        let on_command = bind(&cx.entity(), Self::run_managed);
         model_provider_cards(&self.provider_cards(rows, &on_command))
     }
 
@@ -97,7 +92,7 @@ impl SettingsView {
         let Some((ManagedPage::ModelProviders, ManagedState::Loaded(rows))) = &self.managed else {
             return None;
         };
-        let on_command = Self::command_handler(cx);
+        let on_command = bind(&cx.entity(), Self::run_managed);
         Some(model_provider_head(&self.provider_cards(rows, &on_command)).into_any_element())
     }
 
@@ -119,7 +114,7 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let on_action = Self::model_form_handler(cx);
+        let on_action = bind(&cx.entity(), Self::model_form_action);
         let dialog = (self.managed_page() == Some(ManagedPage::ModelProviders))
             .then(|| model_provider_dialog(&self.models.form, &self.model_focus.trap, &on_action))
             .flatten();

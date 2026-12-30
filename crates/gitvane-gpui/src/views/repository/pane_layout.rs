@@ -1022,7 +1022,7 @@ impl RepositoryView {
                 cursor: self
                     .rows_focus
                     .is_focused(window)
-                    .then(|| self.card.cursor.as_deref())
+                    .then_some(self.card.cursor.as_deref())
                     .flatten(),
                 uncommitted_selected: self.selected_worktree(),
                 open_pending: self.ref_actions_pending(),

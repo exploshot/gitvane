@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import json
+import os
 import re
 import subprocess
 import sys
@@ -73,6 +74,9 @@ SHELL_FLAGS = ('-c', '-lc')
 SHELL_ARGUMENT = r'\s*\)?\s*(?:,|\.arg\()\s*&?\s*(?:' + RUST_STRING + '|' + RUST_NAME + ')'
 FORMER_NAMES_PATH = 'crates/providers/src/former_names.rs'
 FORMER_NAME_PREFIX = 'com.gitvane'
+PRIVATE_ID = re.compile(r'(?<![\w-])(?:NGG|ngg|GIT|CL)-(?:A-)?\d+')
+PRIVATE_ID_ALLOWED = {('crates/git-engine/src/rebase.rs', 'NGG-' '50')}
+PRIVATE_ID_SKIPPED = {'vendor', 'target', 'dist', 'node_modules', '__pycache__'}
 GIT_START_EXEMPT = 'crates/test-support/'
 GIT_START_ALLOWED = {
     ('crates/daemon/src/worker_catalog.rs', '/bin/git'):
@@ -330,7 +334,7 @@ def page_surface_counts(read, listing):
 def check_page_surfaces(read, listing, allowlist):
     counts = page_surface_counts(read, listing)
     problems = [] if counts else ['no positioned surface found, the scan sees nothing']
-    hint = 'positioned or panel surface (use a modal or a reserved place, NGG-4446)'
+    hint = 'positioned or panel surface (use a modal or a reserved place)'
     return problems + ratchet(counts, allowlist, hint)
 
 
@@ -363,7 +367,7 @@ def conditional_row_counts(read, listing):
 def check_conditional_rows(read, listing, allowlist):
     counts, columns = conditional_row_counts(read, listing)
     problems = [] if columns else ['no view column found, the scan sees nothing']
-    hint = 'conditional row above view content (reserve its place or use a modal, NGG-4446)'
+    hint = 'conditional row above view content (reserve its place or use a modal)'
     return problems + ratchet(counts, allowlist, hint)
 
 
@@ -504,6 +508,19 @@ def tree_reader(root):
     return (lambda path: (root / path).read_text()), listing
 
 
+def text_reader(root):
+    listing = [Path(folder, name).relative_to(root).as_posix() for folder, folders, names in os.walk(root)
+               if not folders.__setitem__(slice(None), [f for f in folders if f == '.github' or f[0] != '.' and f not in PRIVATE_ID_SKIPPED])
+               for name in names if name[0] != '.' and not Path(folder, name).is_symlink()]
+    return (lambda path: (root / path).read_text(errors='replace')), listing
+
+
+def check_private_ids(read, listing):
+    return ([] if listing else ['no files to check for private ids']) + [
+        f'{path}: {found} is a private id (say the reason in plain words)' for path in listing
+        for found in PRIVATE_ID.findall(read(path)) if (path, found) not in PRIVATE_ID_ALLOWED]
+
+
 def git_starts_in_rust(source, constants):
     found = GIT_LITERAL_START.findall(source)
     for name, value in constants.items():
@@ -584,7 +601,7 @@ def run_all(read, listing):
 def main(argv):
     rev = argv[1] if len(argv) > 1 else None
     read, listing = rev_reader(ROOT, rev) if rev else tree_reader(ROOT)
-    problems = run_all(read, listing)
+    problems = run_all(read, listing) + ([] if rev else check_private_ids(*text_reader(ROOT)))
     print('\n'.join(problems))
     return 1 if problems else 0
 

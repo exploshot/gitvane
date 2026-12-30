@@ -338,6 +338,18 @@ class GvTextTests(unittest.TestCase):
         read, listing = guards.tree_reader(guards.ROOT)
         self.assertEqual(guards.check_gv_texts(read, listing), [])
 
+class PrivateIdTests(unittest.TestCase):
+    def test_a_planted_id_fails_and_ordinary_text_passes(self):
+        planted = '// see ' + 'NGG-' + '1'
+        self.assertEqual(len(guards.check_private_ids(*fixture({VIEW: planted}))), 1)
+        self.assertEqual(guards.check_private_ids(*fixture({VIEW: 'SHA-256 UTF-8 LEGIT-1'})), [])
+        self.assertTrue(guards.check_private_ids(*fixture({})))
+
+    def test_live_tree_has_no_private_id(self):
+        read, listing = guards.text_reader(guards.ROOT)
+        self.assertGreater(len(listing), len(guards.tree_reader(guards.ROOT)[1]))
+        self.assertEqual(guards.check_private_ids(read, listing), [])
+
 
 if __name__ == '__main__':
     unittest.main()

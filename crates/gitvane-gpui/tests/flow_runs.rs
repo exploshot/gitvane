@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     DecisionGate, DecisionRequest, FlowDecision, FlowLibraryModel, ReleaseSubject,
-    RepositoryChoice, allowed_flow_decisions, run_events,
+    RepositoryChoice, allowed_flow_decisions, gate_reasons, run_events,
 };
 use shared_types::flow::{
     FlowExecution, FlowExecutionEvent, FlowExecutionState, FlowNodeState, FlowPackage,
@@ -191,4 +191,24 @@ fn a_flow_waiting_after_its_checks_offers_a_decision_that_says_what_happens() {
         assert!(decisions.contains(&FlowDecision::Reject));
         assert_eq!(FlowDecision::Approve.label_in(state), label);
     }
+}
+
+#[test]
+fn the_decision_says_why_the_checks_did_not_pass() {
+    let gated = |result: &str| {
+        let mut run = execution("run", FLOW_ID, FlowExecutionState::WaitingGateRetry);
+        let node = run
+            .nodes
+            .iter_mut()
+            .find(|node| node.node_id == run.current_node_id)
+            .expect("current node");
+        node.gate_results.push(result.to_owned());
+        gate_reasons(&run)
+    };
+    assert_eq!(gated("not run"), [copy::FLOW_NO_CHECKS_SET_UP]);
+    assert_eq!(
+        gated("red: test\ntest: failed with exit code 1"),
+        ["test: failed with exit code 1"]
+    );
+    assert_eq!(gated("the check VM is unavailable"), ["the check VM is unavailable"]);
 }

@@ -18,8 +18,8 @@ use crate::messages::escape_control;
 use crate::model::{
     DecisionRequest, FlowAction, FlowDecision, FlowLibraryModel, FlowWindow, ReleaseStartAction,
     RunFilter, allowed_flow_decisions, execution_run_links, execution_state_label, execution_tone,
-    release_conflict, release_done_lines, run_duration_label, run_events, run_position,
-    run_started_label, run_verdict,
+    gate_reasons, release_conflict, release_done_lines, run_duration_label, run_events,
+    run_position, run_started_label, run_verdict,
 };
 use crate::molecules::content_layout as layout;
 use crate::molecules::{
@@ -208,6 +208,7 @@ fn decision_card(execution: &FlowExecution, on_action: &ActionHandler<FlowAction
         .collect();
     (!decisions.is_empty()).then(|| {
         section(copy::FLOW_YOUR_DECISION)
+            .children(gate_reasons(execution).into_iter().map(muted_text))
             .children(run_verdict(execution).map(|verdict| muted_text(escape_control(verdict))))
             .child(layout::wrap(layout::NORMAL).children(
                 decisions.into_iter().map(|taken| decision_button(execution, taken, on_action)),

@@ -445,8 +445,8 @@ pub use flow_panes::FlowPanes;
 pub use flow_runs::{
     DecisionGate, DecisionRequest, ExecutionRow, FlowDecision, FlowRunsModel, FlowTab, RunEvent,
     RunFilter, RunStepRow, allowed_flow_decisions, execution_run_links, execution_state_label,
-    execution_tone, is_failure, node_state_label, node_state_tone, run_duration_label, run_events,
-    run_position, run_started_label, run_step_rows, run_verdict,
+    execution_tone, gate_reasons, is_failure, node_state_label, node_state_tone,
+    run_duration_label, run_events, run_position, run_started_label, run_step_rows, run_verdict,
 };
 pub use flow_simulation::{FlowSimulationModel, OutcomeChoice};
 pub use flow_workspace::{

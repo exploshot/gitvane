@@ -5,6 +5,7 @@ use shared_types::flow::{
     FlowNodeState,
 };
 use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcRefusal};
+use shared_types::local_checks::LocalCheckVerdict;
 
 use workspace_runtime::flow_execution::resumable;
 
@@ -300,6 +301,31 @@ pub fn run_step_rows(execution: &FlowExecution) -> Vec<RunStepRow> {
 
 pub fn run_verdict(execution: &FlowExecution) -> Option<&str> {
     execution.nodes.iter().rev().find_map(|node| node.review_verdicts.last()).map(String::as_str)
+}
+
+pub fn gate_reasons(execution: &FlowExecution) -> Vec<String> {
+    if execution.state != FlowExecutionState::WaitingGateRetry {
+        return Vec::new();
+    }
+    let green = LocalCheckVerdict::Green.to_string();
+    let red = LocalCheckVerdict::Red { failed: Vec::new() }.to_string();
+    let not_run = LocalCheckVerdict::NotRun.to_string();
+    execution
+        .nodes
+        .iter()
+        .find(|node| node.node_id == execution.current_node_id)
+        .and_then(|node| node.gate_results.last())
+        .into_iter()
+        .flat_map(|result| result.lines())
+        .filter(|line| *line != green && !line.starts_with(&red))
+        .map(|line| {
+            if line == not_run {
+                copy::FLOW_NO_CHECKS_SET_UP.to_owned()
+            } else {
+                escape_control(line)
+            }
+        })
+        .collect()
 }
 
 pub fn run_position(execution: &FlowExecution) -> String {

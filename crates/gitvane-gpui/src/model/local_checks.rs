@@ -68,8 +68,7 @@ impl ChecksForm {
     }
 
     pub fn saved(&mut self) {
-        let cleared = Self::new(std::mem::take(&mut self.repository));
-        *self = Self { checks: self.checks.take(), ..cleared };
+        *self = Self::new(std::mem::take(&mut self.repository));
     }
 }
 

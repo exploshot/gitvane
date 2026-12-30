@@ -5,10 +5,10 @@ use gpui_base::v_flex;
 
 use super::repository_rules::{entry_row, listed};
 use crate::atoms::{
-    ActionHandler, ButtonKind, TextInput, action_click, action_press, action_press_if, button,
-    edit_action, info_hint, muted_text, scroll_column, secondary_button, text_action, text_input,
+    ActionHandler, ButtonKind, action_click, action_press, action_press_if, button, edit_action,
+    info_hint, muted_text, scroll_column, secondary_button, text_action, text_input,
 };
-use crate::copy;
+use crate::copy::{self, About};
 use crate::element_ids::{
     CHECK_COMMAND_ID, CHECK_MINUTES_ID, CHECK_NAME_ID, CHECK_SAVE_ID, CHECKS_ABOUT_ID,
     CHECKS_CLOSE_ID, CHECKS_DIALOG_SELECTOR, CHECKS_EMPTY_SELECTOR, CHECKS_LIST_ID, CHECKS_OPEN_ID,
@@ -43,10 +43,16 @@ pub fn checks_setup_row(remote: bool, on_action: &ActionHandler<AgentRunAction>)
     settings_rows([row.into_any_element()]).into_any_element()
 }
 
-fn input(id: &'static str, text: &str, field: ChecksField, on_action: &Handler) -> TextInput {
+fn explained_field(
+    (id, field): (&'static str, ChecksField),
+    (label, about): (&'static str, &'static About),
+    text: &str,
+    on_action: &Handler,
+) -> Div {
     let typed = move |text| ChecksAction::Type(field, text);
-    text_input(id, text, "", edit_action(on_action, typed))
-        .on_enter_action(on_action, ChecksAction::Save)
+    let input = text_input(id, text, "", edit_action(on_action, typed))
+        .on_enter_action(on_action, ChecksAction::Save);
+    explained_input(id, label, about, input)
 }
 
 fn check_rows(form: &ChecksForm, on_action: &Handler) -> Vec<AnyElement> {
@@ -72,31 +78,25 @@ fn check_rows(form: &ChecksForm, on_action: &Handler) -> Vec<AnyElement> {
 }
 
 fn check_form(form: &ChecksForm, on_action: &Handler) -> Div {
-    let field = |id, label, about, text: &str, field| {
-        explained_input(id, label, about, input(id, text, field, on_action))
-    };
     let savable = !form.pending && form.definition().is_some();
     layout::column(layout::NORMAL)
-        .child(field(
-            CHECK_NAME_ID,
-            copy::CHECK_NAME,
-            &copy::CHECK_NAME_ABOUT,
+        .child(explained_field(
+            (CHECK_NAME_ID, ChecksField::Name),
+            (copy::CHECK_NAME, &copy::CHECK_NAME_ABOUT),
             &form.name,
-            ChecksField::Name,
+            on_action,
         ))
-        .child(field(
-            CHECK_COMMAND_ID,
-            copy::CHECK_COMMAND,
-            &copy::CHECK_COMMAND_ABOUT,
+        .child(explained_field(
+            (CHECK_COMMAND_ID, ChecksField::Command),
+            (copy::CHECK_COMMAND, &copy::CHECK_COMMAND_ABOUT),
             &form.command,
-            ChecksField::Command,
+            on_action,
         ))
-        .child(field(
-            CHECK_MINUTES_ID,
-            copy::CHECK_MINUTES,
-            &copy::CHECK_MINUTES_ABOUT,
+        .child(explained_field(
+            (CHECK_MINUTES_ID, ChecksField::Minutes),
+            (copy::CHECK_MINUTES, &copy::CHECK_MINUTES_ABOUT),
             &form.minutes,
-            ChecksField::Minutes,
+            on_action,
         ))
         .child(layout::inline(layout::NORMAL).justify_end().child(button(
             ButtonKind::Secondary,

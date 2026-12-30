@@ -3,7 +3,8 @@ use std::path::PathBuf;
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     DecisionGate, DecisionRequest, FlowDecision, FlowLibraryModel, ReleaseSubject,
-    RepositoryChoice, RunAnswer, allowed_flow_decisions, gate_reasons, review_answers, run_events,
+    RepositoryChoice, RunAnswer, allowed_flow_decisions, failure_reason, gate_reasons,
+    review_answers, run_events,
 };
 use shared_types::flow::{
     FlowExecution, FlowExecutionEvent, FlowExecutionState, FlowNodeState, FlowPackage,
@@ -243,4 +244,33 @@ fn an_older_reading_never_replaces_what_the_page_already_shows() {
 
     let shown = model.runs().selected().expect("selected");
     assert_eq!(shown.state, FlowExecutionState::WaitingDelivery);
+}
+
+#[test]
+fn a_failed_step_says_why_and_a_merge_that_was_approved_can_be_resumed() {
+    const REASON: &str =
+        "commit failed: configure valid user.name and user.email before committing";
+    let mut run = execution("run", FLOW_ID, FlowExecutionState::Unavailable);
+    run.current_node_id = "integrate".to_owned();
+    for (sequence, (state, outcome)) in (1..).zip([
+        (FlowNodeState::Waiting, "passed"),
+        (FlowNodeState::Waiting, "approved"),
+        (FlowNodeState::Failed, REASON),
+    ]) {
+        run.events.push(FlowExecutionEvent {
+            sequence,
+            node_id: "integrate".to_owned(),
+            state,
+            outcome: Some(outcome.to_owned()),
+            refusal: None,
+            attempt: 1,
+            at_ms: 0,
+        });
+    }
+
+    assert_eq!(failure_reason(&run).as_deref(), Some(REASON));
+    assert!(allowed_flow_decisions(&run).contains(&FlowDecision::Resume));
+    let model = selected_model(vec![run]);
+    let rows = model.runs().rows(0);
+    assert!(rows[0].step.as_ref().is_some_and(|step| step.ends_with(REASON)));
 }

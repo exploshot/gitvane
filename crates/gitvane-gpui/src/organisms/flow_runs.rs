@@ -1,12 +1,12 @@
 use gpui::prelude::*;
-use gpui::{Div, ScrollHandle, Stateful, div, px};
+use gpui::{Div, ScrollHandle, SharedString, Stateful, div, px};
 use shared_types::flow::{FlowExecution, FlowExecutionState};
 use workspace_runtime::flow_execution::{FAILED_STEP_NOTE, resumable};
 use workspace_runtime::release_service::pull_request_offer;
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, StatusKind, action_click, action_press, action_press_if, button,
-    muted_text, scrolled_rows, section_title, status_icon, text_action, virtual_list,
+    ActionHandler, BadgeTone, ButtonKind, StatusKind, action_click, action_press, action_press_if,
+    button, muted_text, scrolled_rows, section_title, status_icon, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -18,8 +18,8 @@ use crate::messages::escape_control;
 use crate::model::{
     DecisionRequest, FlowAction, FlowDecision, FlowLibraryModel, FlowWindow, ReleaseStartAction,
     RunFilter, allowed_flow_decisions, execution_run_links, execution_state_label, execution_tone,
-    gate_reasons, release_conflict, release_done_lines, review_answers, run_duration_label,
-    run_events, run_position, run_started_label, run_verdict,
+    failure_reason, gate_reasons, release_conflict, release_done_lines, review_answers,
+    run_duration_label, run_events, run_position, run_started_label, run_verdict,
 };
 use crate::molecules::content_layout as layout;
 use crate::molecules::{
@@ -28,7 +28,7 @@ use crate::molecules::{
 use crate::organisms::answer_body;
 use crate::organisms::flow_designer::{FlowDesigner, flow_designer};
 use crate::organisms::flow_steps::{section, side_column};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 
 fn run_button(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Stateful<Div> {
     let versioned = model.record().is_some_and(|record| !record.versions.is_empty());
@@ -241,7 +241,12 @@ fn facts(execution: &FlowExecution, now_seconds: i64) -> Div {
 fn events(execution: &FlowExecution) -> Div {
     section(copy::FLOW_RUN_EVENTS_TITLE).children(run_events(execution).into_iter().map(|event| {
         let marker = status_icon(StatusKind::of_tone(event.tone), event.tone.color());
-        timeline_row(Some(event.at), marker, div().child(muted_text(event.text).truncate()))
+        let line = muted_text(event.text);
+        let line = match event.tone {
+            BadgeTone::Danger => line,
+            _ => line.truncate(),
+        };
+        timeline_row(Some(event.at), marker, div().child(line))
     }))
 }
 
@@ -269,14 +274,18 @@ fn run_view(
     let done = release_done_lines(execution);
     let side =
         layout::column(layout::LOOSE)
-            .children(decision_card(execution, on_action))
-            .children((!done.is_empty()).then(|| {
-                section(copy::RELEASE_STOP_DONE).children(done.into_iter().map(muted_text))
-            }))
+            .children(
+                failure_reason(execution)
+                    .map(|reason| div().type_primary().child(SharedString::from(reason))),
+            )
             .children(
                 (execution.state == FlowExecutionState::Unavailable && !resumable(execution))
                     .then(|| muted_text(FAILED_STEP_NOTE)),
             )
+            .children(decision_card(execution, on_action))
+            .children((!done.is_empty()).then(|| {
+                section(copy::RELEASE_STOP_DONE).children(done.into_iter().map(muted_text))
+            }))
             .child(facts(execution, now_seconds))
             .child(events(execution))
             .children(agent_runs(execution, on_action));

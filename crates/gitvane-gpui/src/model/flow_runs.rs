@@ -328,6 +328,12 @@ pub fn gate_reasons(execution: &FlowExecution) -> Vec<String> {
         .collect()
 }
 
+pub fn failure_reason(execution: &FlowExecution) -> Option<String> {
+    let event = execution.events.last().filter(|_| is_failure(execution.state))?;
+    let outcome = event.outcome.as_deref().filter(|_| event.state == FlowNodeState::Failed)?;
+    Some(escape_control(&copy::flow_outcome_label(outcome)))
+}
+
 pub fn run_position(execution: &FlowExecution) -> String {
     copy::flow_at_step(&step_label(&execution.definition, &execution.current_node_id))
 }
@@ -366,7 +372,12 @@ fn execution_row(execution: &FlowExecution, now_seconds: i64) -> ExecutionRow {
         status: execution_state_label(execution.state),
         tone: execution_tone(execution.state),
         title: execution.package.title.clone(),
-        step: node_label(&execution.definition, &execution.current_node_id).map(str::to_owned),
+        step: node_label(&execution.definition, &execution.current_node_id).map(|step| {
+            match failure_reason(execution) {
+                Some(reason) => copy::labelled(step.to_owned(), reason),
+                None => step.to_owned(),
+            }
+        }),
         branch: theme::branch_name(&execution.package.target_branch).to_owned(),
         started: run_started_label(execution.created_at_ms, now_seconds),
         duration: run_duration_label(execution, now_seconds),

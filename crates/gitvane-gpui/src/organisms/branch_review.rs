@@ -9,15 +9,15 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    BRANCH_REVIEW_CLOSE_ID, BRANCH_REVIEW_LOAD_ID, BRANCH_REVIEW_OPEN_THREAD_ID,
-    BRANCH_REVIEW_PANEL_SELECTOR, BRANCH_REVIEW_REPLY_ID, branch_review_field_id,
-    branch_review_verdict_id,
+    BRANCH_REVIEW_BRANCH_ID, BRANCH_REVIEW_CLOSE_ID, BRANCH_REVIEW_LOAD_ID,
+    BRANCH_REVIEW_OPEN_THREAD_ID, BRANCH_REVIEW_PANEL_SELECTOR, BRANCH_REVIEW_REPLY_ID,
+    branch_review_field_id, branch_review_verdict_id,
 };
 use crate::model::{
     BranchReviewAction, BranchReviewField, BranchReviewModel, ReviewVerdict, ThreadCommentView,
     ThreadView,
 };
-use crate::molecules::{labeled_input, muted_row, panel_frame};
+use crate::molecules::{SelectState, branch_select, labeled_input, muted_row, panel_frame};
 use crate::organisms::review_thread;
 
 pub type BranchReviewHandler = ActionHandler<BranchReviewAction>;
@@ -101,6 +101,7 @@ fn snapshot_sections(
 
 pub fn branch_review_panel(
     model: &BranchReviewModel,
+    branches: &[&str],
     on_action: &BranchReviewHandler,
 ) -> Stateful<Div> {
     panel_frame(BRANCH_REVIEW_PANEL_SELECTOR)
@@ -115,11 +116,14 @@ pub fn branch_review_panel(
                     press(action_click(on_action, BranchReviewAction::Close)),
                 )),
         )
-        .child(field(
-            model,
-            BranchReviewField::Branch,
-            copy::BRANCH_REVIEW_BRANCH,
-            copy::BRANCH_REVIEW_BRANCH_PLACEHOLDER,
+        .child(branch_select(
+            (BRANCH_REVIEW_BRANCH_ID, Some(copy::BRANCH_REVIEW_BRANCH)),
+            (Some(model.text(BranchReviewField::Branch)), None),
+            branches,
+            SelectState { open: model.menu(), enabled: true },
+            (BranchReviewAction::Menu, |branch| {
+                BranchReviewAction::Edit(BranchReviewField::Branch, branch)
+            }),
             on_action,
         ))
         .child(secondary_button(

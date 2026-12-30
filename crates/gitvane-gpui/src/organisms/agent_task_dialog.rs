@@ -103,11 +103,10 @@ fn review_target_picker(
 
 fn base_branch_select(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentRunAction>) -> Div {
     branch_select(
-        AGENT_TASK_BASE_BRANCH_ID,
-        copy::AGENT_TASK_BASE_BRANCH_LABEL,
-        draft.base_branch(),
+        (AGENT_TASK_BASE_BRANCH_ID, Some(copy::AGENT_TASK_BASE_BRANCH_LABEL)),
+        (draft.base_branch(), Some(copy::AGENT_TASK_BASE_BRANCH_DETACHED)),
         draft.branches(),
-        draft.branch_menu(),
+        SelectState { open: draft.branch_menu(), enabled: true },
         (AgentRunAction::SetTaskBranchMenu, AgentRunAction::PickTaskBranch),
         on_action,
     )

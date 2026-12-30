@@ -1,3 +1,4 @@
+use gitvane_core::stack_plan::local_branch_names;
 use gpui::{Context, Stateful};
 
 use super::{RepositoryState, RepositoryView};
@@ -30,6 +31,11 @@ impl RepositoryView {
             }
             BranchReviewAction::Edit(field, text) => {
                 self.branch_review.set_text(field, text);
+                cx.notify();
+                return;
+            }
+            BranchReviewAction::Menu(open) => {
+                self.branch_review.set_menu(open);
                 cx.notify();
                 return;
             }
@@ -77,10 +83,11 @@ impl RepositoryView {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<gpui::Div>> {
-        if !self.branch_review.is_open() || !matches!(self.state, RepositoryState::Ready(_)) {
+        if !self.branch_review.is_open() {
             return None;
         }
+        let branches = local_branch_names(&self.repository_data()?.branches);
         let handler: BranchReviewHandler = Self::bind(&cx.entity(), Self::branch_review_action);
-        Some(branch_review_panel(&self.branch_review, &handler))
+        Some(branch_review_panel(&self.branch_review, &branches, &handler))
     }
 }

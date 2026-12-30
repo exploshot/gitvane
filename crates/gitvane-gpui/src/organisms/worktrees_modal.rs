@@ -27,7 +27,8 @@ use crate::model::{
     WorktreeModalAction, WorktreeModalModel, middle_ellipsis,
 };
 use crate::molecules::{
-    column_heading, fixed_column, grid_row, toggle_chip, worktree_overlap_mark,
+    SelectState, branch_select, column_heading, fixed_column, grid_row, toggle_chip,
+    worktree_overlap_mark,
 };
 use crate::organisms::{ManagementPage, hint_footer, modal_bar, modal_empty};
 use crate::theme::{self, ThemeStyle};
@@ -43,6 +44,7 @@ pub struct WorktreesModal<'a> {
     pub empty_line: &'static str,
     pub derived_path: Option<String>,
     pub holder: Option<WorktreeCreateNotice>,
+    pub branches: &'a [&'a str],
     pub scroll: &'a ScrollHandle,
 }
 
@@ -160,17 +162,26 @@ fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
             true,
             action_click(on_action, WorktreeModalAction::CreateExisting(true)),
         ))
-        .child(
-            div().w(px(theme::WORKTREES_BRANCH_WIDTH_PX)).flex_none().child(
-                text_input(
-                    WORKTREES_CREATE_BRANCH_ID,
-                    branch,
-                    copy::WORKTREES_CREATE_BRANCH_PLACEHOLDER,
-                    edit_action(on_action, WorktreeModalAction::CreateBranch),
-                )
-                .on_enter_action(on_action, WorktreeModalAction::SubmitCreate),
-            ),
-        )
+        .child(div().w(px(theme::WORKTREES_BRANCH_WIDTH_PX)).flex_none().child(if existing {
+            branch_select(
+                (WORKTREES_CREATE_BRANCH_ID, None),
+                (Some(branch), None),
+                props.branches,
+                SelectState { open: props.model.branch_menu(), enabled: true },
+                (WorktreeModalAction::BranchMenu, WorktreeModalAction::CreateBranch),
+                on_action,
+            )
+            .into_any_element()
+        } else {
+            text_input(
+                WORKTREES_CREATE_BRANCH_ID,
+                branch,
+                copy::WORKTREES_CREATE_BRANCH_PLACEHOLDER,
+                edit_action(on_action, WorktreeModalAction::CreateBranch),
+            )
+            .on_enter_action(on_action, WorktreeModalAction::SubmitCreate)
+            .into_any_element()
+        }))
         .children((!existing).then(|| {
             div().w(px(theme::WORKTREES_BRANCH_WIDTH_PX)).flex_none().child(
                 text_input(

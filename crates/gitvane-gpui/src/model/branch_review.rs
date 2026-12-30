@@ -22,6 +22,7 @@ super::enum_metadata! {
 pub enum BranchReviewAction {
     Close,
     Edit(BranchReviewField, String),
+    Menu(bool),
     Load,
     Select(String),
     OpenThread,
@@ -52,6 +53,7 @@ super::enum_metadata! {
 #[derive(Debug, Default)]
 pub struct BranchReviewModel {
     open: bool,
+    menu: bool,
     branch: String,
     path: String,
     line: String,
@@ -76,12 +78,21 @@ impl BranchReviewModel {
 
     pub fn close(&mut self) {
         self.open = false;
+        self.menu = false;
         self.unload();
     }
 
     fn unload(&mut self) {
         self.snapshot = None;
         self.selected = None;
+    }
+
+    pub fn menu(&self) -> bool {
+        self.menu
+    }
+
+    pub fn set_menu(&mut self, open: bool) {
+        self.menu = open;
     }
 
     pub fn text(&self, field: BranchReviewField) -> &str {
@@ -97,6 +108,7 @@ impl BranchReviewModel {
         match field {
             BranchReviewField::Branch => {
                 self.branch = text;
+                self.menu = false;
                 self.unload();
             }
             BranchReviewField::Path => self.path = text,

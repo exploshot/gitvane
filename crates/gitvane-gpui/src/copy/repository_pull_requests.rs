@@ -73,7 +73,7 @@ pub const CI_UNAVAILABLE_NO_HISTORY: &str = "No check history is available for t
 pub const CI_UNAVAILABLE_INCOMPLETE: &str =
     "The available check history is incomplete. Retry later.";
 pub const REPO_PR_LOCAL_BASE: &str = "Base";
-pub const REPO_PR_LOCAL_BRANCH_PLACEHOLDER: &str = "Select a branch";
+pub const BRANCH_SELECT_PLACEHOLDER: &str = "Select a branch";
 pub const REPO_PR_LOCAL_HEAD: &str = "Head";
 pub const REPO_PR_LOCAL_TITLE_FIELD: &str = "Title";
 pub const REPO_PR_LOCAL_TITLE_PLACEHOLDER: &str = "Describe the change";
@@ -172,7 +172,7 @@ pub fn repo_pr_updated(ago: &str) -> String {
     format!("Updated {ago}")
 }
 
-pub const REPO_PR_NO_LOCAL_BRANCHES: &str = "No local branches";
+pub const BRANCH_SELECT_EMPTY: &str = "No local branches";
 
 pub fn repo_pr_empty(state: &str) -> String {
     format!(

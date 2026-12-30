@@ -2933,6 +2933,7 @@ pub const REVISION_BROWSER_LIST_ID: &str = "revision-browser-list";
 pub const REVISION_BROWSER_FILE_ID: &str = "revision-browser-file";
 prefixed_id!(revision_browser_row_id, REVISION_BROWSER_ROW_PREFIX = "revision-browser-row-", usize);
 pub const BRANCH_REVIEW_PANEL_SELECTOR: &str = "branch-review-panel";
+pub const BRANCH_REVIEW_BRANCH_ID: &str = "branch-review-field-branch";
 pub const BRANCH_REVIEW_CLOSE_ID: &str = "branch-review-close";
 pub const BRANCH_REVIEW_LOAD_ID: &str = "branch-review-load";
 pub const BRANCH_REVIEW_OPEN_THREAD_ID: &str = "branch-review-open-thread";

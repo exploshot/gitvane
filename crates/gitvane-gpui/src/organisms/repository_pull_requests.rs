@@ -28,8 +28,8 @@ use crate::model::{
     RepositoryPullRequestsBody, StackLeads, SyncIndicator, open_only_query, updated_ago,
 };
 use crate::molecules::{
-    PullRequestRowOptions, SelectState, StackDisclosure, TitleLinks, empty_state, labeled_input,
-    local_pull_request_row, panel_frame, pull_request_row, select_row,
+    PullRequestRowOptions, SelectState, StackDisclosure, TitleLinks, branch_select, empty_state,
+    labeled_input, local_pull_request_row, panel_frame, pull_request_row,
 };
 use crate::organisms::pull_request_states::skeleton_rows;
 use crate::theme;
@@ -157,7 +157,7 @@ fn local_rows<'a>(
     )
 }
 
-fn branch_select(
+fn branch_field(
     selector: &'static str,
     label: &'static str,
     field: LocalPullRequestField,
@@ -165,30 +165,15 @@ fn branch_select(
     branches: &[&str],
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
-    let chosen = form.text(field);
-    let value = match (chosen.is_empty(), branches.is_empty()) {
-        (false, _) => chosen,
-        (true, false) => copy::REPO_PR_LOCAL_BRANCH_PLACEHOLDER,
-        (true, true) => copy::REPO_PR_NO_LOCAL_BRANCHES,
-    };
-    select_row(
-        selector,
-        label,
-        value,
-        SelectState {
-            open: form.menu() == Some(field),
-            enabled: !form.creating() && !branches.is_empty(),
-        },
-        move |open| RepositoryPullRequestsAction::SetLocalMenu(open.then_some(field)),
-        branches
-            .iter()
-            .map(|branch| {
-                (
-                    SharedString::from((*branch).to_owned()),
-                    RepositoryPullRequestsAction::PickLocal(field, (*branch).to_owned()),
-                )
-            })
-            .collect(),
+    branch_select(
+        (selector, Some(label)),
+        (Some(form.text(field)), None),
+        branches,
+        SelectState { open: form.menu() == Some(field), enabled: !form.creating() },
+        (
+            move |open: bool| RepositoryPullRequestsAction::SetLocalMenu(open.then_some(field)),
+            move |branch| RepositoryPullRequestsAction::PickLocal(field, branch),
+        ),
         on_action,
     )
 }
@@ -203,7 +188,7 @@ fn local_form(
         .flex_col()
         .gap_2()
         .child(muted_text(copy::LOCAL_PR_STAYS_HERE))
-        .child(branch_select(
+        .child(branch_field(
             REPO_PR_LOCAL_BASE_ID,
             copy::REPO_PR_LOCAL_BASE,
             LocalPullRequestField::Base,
@@ -211,7 +196,7 @@ fn local_form(
             branches,
             on_action,
         ))
-        .child(branch_select(
+        .child(branch_field(
             REPO_PR_LOCAL_HEAD_ID,
             copy::REPO_PR_LOCAL_HEAD,
             LocalPullRequestField::Head,

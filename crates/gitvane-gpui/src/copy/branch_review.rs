@@ -1,7 +1,6 @@
 pub const BRANCH_REVIEW_TITLE: &str = "Branch review";
 pub const BRANCH_REVIEW_CLOSE: &str = "Close";
 pub const BRANCH_REVIEW_BRANCH: &str = "Branch";
-pub const BRANCH_REVIEW_BRANCH_PLACEHOLDER: &str = "Branch name";
 pub const BRANCH_REVIEW_PATH: &str = "File path";
 pub const BRANCH_REVIEW_PATH_PLACEHOLDER: &str = "File path for a new thread";
 pub const BRANCH_REVIEW_LINE: &str = "Line";

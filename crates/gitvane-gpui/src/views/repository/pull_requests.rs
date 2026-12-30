@@ -4,13 +4,14 @@ use std::time::SystemTime;
 
 use gitvane_core::pull_request_sync::SyncProgress;
 use gitvane_core::repository_pull_requests::{FIRST_PAGE, candidate_not_visible};
+use gitvane_core::stack_plan::local_branch_names;
 use gpui::{
     AnyElement, App, AsyncApp, Context, Div, Focusable, InteractiveElement, KeyDownEvent,
     MouseButton, MouseDownEvent, WeakEntity, Window,
 };
 use shared_errors::Error;
+use shared_types::PrSyncSummary;
 use shared_types::provider::{ProviderPullRequestAction, ProviderRepository};
-use shared_types::{PrSyncSummary, RefKind};
 
 use super::operations::{push_failure, push_note};
 use super::{RepositoryEvent, RepositoryView};
@@ -1068,13 +1069,7 @@ impl RepositoryView {
         if !form.is_open() {
             return None;
         }
-        let data = self.repository_data()?;
-        let branches: Vec<_> = data
-            .branches
-            .iter()
-            .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
-            .map(|branch| branch.name.as_str())
-            .collect();
+        let branches = local_branch_names(&self.repository_data()?.branches);
         Some(crate::organisms::local_pull_request_modal(
             form,
             &branches,

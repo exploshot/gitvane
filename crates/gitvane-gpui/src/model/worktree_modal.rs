@@ -177,6 +177,7 @@ pub enum WorktreeModalAction {
     DismissCreate,
     CreateExisting(bool),
     CreateBranch(String),
+    BranchMenu(bool),
     CreateFrom(String),
     SubmitCreate,
     OpenSelected,
@@ -192,6 +193,7 @@ pub struct WorktreeModalModel {
     dismissed: Option<WorktreeCreateDraft>,
     refusal: Option<String>,
     adding: bool,
+    branch_menu: bool,
     selected: Option<String>,
     defaults: WorktreeSettings,
 }
@@ -265,6 +267,14 @@ impl WorktreeModalModel {
         self.selected = None;
     }
 
+    pub fn branch_menu(&self) -> bool {
+        self.branch_menu
+    }
+
+    pub fn set_branch_menu(&mut self, open: bool) {
+        self.branch_menu = open;
+    }
+
     pub fn create(&self) -> Option<&WorktreeCreateDraft> {
         self.create.as_ref()
     }
@@ -275,6 +285,7 @@ impl WorktreeModalModel {
 
     pub fn close_create(&mut self) {
         self.create = None;
+        self.branch_menu = false;
         self.refusal = None;
     }
 

@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::rc::Rc;
 
+use gitvane_core::stack_plan::local_branch_names;
 use gpui::{App, Context, Keystroke, Window, point, px};
 
 use super::modal_focus::ModalFocus;
@@ -62,7 +63,11 @@ impl RepositoryView {
                 self.worktrees_modal.model.edit_create(|draft| draft.existing = existing)
             }
             WorktreeModalAction::CreateBranch(branch) => {
+                self.worktrees_modal.model.set_branch_menu(false);
                 self.worktrees_modal.model.edit_create(|draft| draft.branch = branch)
+            }
+            WorktreeModalAction::BranchMenu(open) => {
+                self.worktrees_modal.model.set_branch_menu(open)
             }
             WorktreeModalAction::CreateFrom(from) => {
                 self.worktrees_modal.model.edit_create(|draft| draft.from = from)
@@ -234,6 +239,7 @@ impl RepositoryView {
         let model = &self.worktrees_modal.model;
         let entries = self.worktree_entries();
         let rows = self.worktree_rows(&entries);
+        let branches = local_branch_names(&self.repository_data()?.branches);
         Some(worktrees_page(
             &WorktreesModal {
                 entries: &entries,
@@ -243,6 +249,7 @@ impl RepositoryView {
                 derived_path: model.derived_path(&self.path),
                 holder: model.branch_holder(self.management.worktree_listing()),
                 scroll: &self.worktrees_modal.modal.scroll,
+                branches: &branches,
             },
             &on_action,
         ))

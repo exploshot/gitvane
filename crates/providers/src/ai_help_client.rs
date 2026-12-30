@@ -59,7 +59,6 @@ fn host_is_loopback(url: &Url) -> bool {
     })
 }
 
-// see NGG-4379
 pub fn address_allowed(address: &str) -> bool {
     let Ok(url) = parsed_address(address) else { return false };
     url.host_str().is_some()

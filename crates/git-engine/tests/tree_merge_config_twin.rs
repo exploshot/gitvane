@@ -49,9 +49,8 @@ fn mktree(path: &Path, lines: &str) -> String {
     String::from_utf8_lossy(&output.stdout).trim_end().to_owned()
 }
 
-// git accepts "copy"/"copies" for merge.renames, the same as diff.renames;
-// a plain boolean parser must not fail the merge outright.
-// NGG-4248 (review M M1).
+// git accepts "copy"/"copies" for merge.renames, the same as diff.renames; a
+// plain boolean parser must not fail the merge outright.
 #[test]
 fn merge_renames_copies_setting_does_not_fail_a_rename_merge() {
     let twin = TwinRepos::init("merge-renames-copies");
@@ -91,10 +90,8 @@ fn merge_renames_copies_setting_does_not_fail_a_rename_merge() {
     assert_worktree_matches(&twin);
 }
 
-// A failure to even build the reapplied merge (an unparsable merge.renames)
-// must still land the autostashed changes in the stash list, not only in
-// the MERGE_AUTOSTASH state file this path was about to remove.
-// NGG-4248 (review M M1).
+// A reapplied merge that cannot be built (bad merge.renames) must still land
+// the changes in the stash list, not only in MERGE_AUTOSTASH.
 #[test]
 fn merge_autostash_reapply_failure_lands_edits_in_the_stash_list() {
     let twin = TwinRepos::init("merge-autostash-reapply-failure");
@@ -132,9 +129,9 @@ fn merge_autostash_reapply_failure_lands_edits_in_the_stash_list() {
     assert_eq!(real_git(path, &["show", "stash@{0}:file.txt"]), "local edit queued for the stash");
 }
 
-// git normalises a regular file's mode when reading a tree entry; a legacy
-// or hostile raw mode (not one of git2's own enum values) must not panic
-// the merge. NGG-4248 (review M M3).
+// git normalises a regular file's mode when reading a tree entry; a legacy or
+// hostile raw mode (not one of git2's own enum values) must not panic the
+// merge.
 #[test]
 fn merge_with_a_legacy_raw_filemode_does_not_panic() {
     let twin = TwinRepos::init("merge-legacy-filemode");
@@ -178,8 +175,7 @@ fn merge_with_a_legacy_raw_filemode_does_not_panic() {
 }
 
 // merge.directoryRenames is a tri-state: "conflict" plus any git boolean
-// spelling, not only the literal strings "true"/"false". NGG-4248 (review
-// M L2).
+// spelling, not only the literal strings "true"/"false".
 #[test]
 fn directory_renames_negative_spellings_disable_relocation() {
     for value in ["no", "off", "0"] {
@@ -227,7 +223,6 @@ fn directory_renames_negative_spellings_disable_relocation() {
 
 // git falls back to the default conflict marker width on an unparsable
 // conflict-marker-size attribute instead of failing the whole merge.
-// NGG-4248 (review M L4).
 #[test]
 fn unparsable_conflict_marker_size_falls_back_to_the_default() {
     let twin = TwinRepos::init("conflict-marker-size-fallback");

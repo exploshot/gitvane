@@ -508,7 +508,6 @@ fn workspace_members(root: &Path) -> BTreeSet<PathBuf> {
         .collect()
 }
 
-// see NGG-4248
 #[test]
 fn every_way_to_start_git_is_found() {
     let tools = "pub const TOOL: &str = \"/usr/bin/git\"; pub static LFS: &str = \"git-lfs\"; \
@@ -580,7 +579,6 @@ fn every_way_to_start_git_is_found() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-// see NGG-4248
 #[test]
 fn no_product_code_starts_the_git_program() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("crates directory");

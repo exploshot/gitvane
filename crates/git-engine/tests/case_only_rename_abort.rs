@@ -45,8 +45,8 @@ fn abort_merge_allows_a_genuine_case_only_rename_with_ignorecase() {
     assert!(!temp.path().join("readme.md").exists());
 }
 
-// libgit2's ignore_case index flag conflates these two exact-byte paths in
-// a batched checkout_tree, dropping one; see NGG-4248 (review B/D new H5).
+// libgit2's ignore_case index flag conflates these two exact-byte paths in a
+// batched checkout_tree, dropping one.
 #[test]
 fn abort_merge_restores_pre_existing_case_colliding_files_on_a_case_sensitive_disk() {
     let (temp, repo) = test_support::repository();
@@ -91,9 +91,8 @@ fn abort_merge_restores_pre_existing_case_colliding_files_on_a_case_sensitive_di
     assert_eq!(std::fs::read_to_string(temp.path().join("file.txt")).unwrap(), "B-ours\n");
 }
 
-// An unrelated case-colliding pair elsewhere in the tree (never touched by
-// the merge or its abort) must not make abort refuse or move either file:
-// this worked on main before 786dcc1580 and must keep working. NGG-4248.
+// An unrelated case-colliding pair elsewhere in the tree must not make abort
+// refuse or move either file.
 #[test]
 fn abort_merge_ignores_an_unrelated_case_colliding_pair_elsewhere_in_the_tree() {
     let (temp, repo) = test_support::repository();

@@ -109,9 +109,9 @@ fn failure_of(source: &GitConfigCredentialSource) -> CredentialHelperFailure {
     }
 }
 
-// git2 stores a multivar value byte for byte, unlike git's own writer;
-// escape it the way `git config` would, so it round-trips the same
-// through either writer. NGG-4248.
+// git2 stores a multivar value byte for byte, unlike git's own writer; escape
+// it the way `git config` would, so it round-trips the same through either
+// writer.
 fn escaped_config_value(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")
 }

@@ -115,8 +115,7 @@ fn run_merge(
     };
     crate::partial_history::require_common_history(&repo, before, target)?;
     // git writes ORIG_HEAD before any later refusal (ff-only, unrelated
-    // histories, local changes, hooks) and even when already up to date;
-    // see NGG-4248.
+    // histories, local changes, hooks) and even when already up to date.
     crate::operation_state::write_worktree_ref(
         &repo,
         environment,
@@ -145,9 +144,8 @@ fn run_merge(
     }
     prepare_merge_checkout(&repo, environment, target, &merge_bases)?;
     create_merge_autostash(&mut repo, environment)?;
-    // git re-applies the autostash on any failure once it has created one:
-    // a refusal here must not leave MERGE_AUTOSTASH behind for the next
-    // merge to trip over. See NGG-4248 (review B new M1).
+    // git re-applies the autostash on any failure once it has created one: a
+    // refusal must not leave MERGE_AUTOSTASH for the next merge to trip over.
     if let Err(error) =
         switch::check_integration_changes(&repo, target, IntegrationChangesMode::Merge { no_ff })
     {
@@ -254,8 +252,7 @@ fn fast_forward_to(
     message: Option<&str>,
 ) -> Result<MergeOutcome, Error> {
     // git overwrites an ignored file by default even on a fast-forward
-    // checkout; see NGG-4248 (review B new H1 #1), proof in
-    // exp-fixB2/ff_ignored.
+    // checkout.
     crate::tree_switch::switch_tree(
         repo,
         environment,
@@ -268,8 +265,8 @@ fn fast_forward_to(
     if message.is_some() {
         reflog.push_str(" (no commit created; -m option ignored)");
     }
-    // A plain lock+set_target never compared the old value, so a concurrent
-    // mover's commit could be silently overwritten; see NGG-4248.
+    // A plain lock+set_target never compares the old value, so a concurrent
+    // mover's commit could be silently overwritten.
     crate::ref_transaction::update(repo, environment, ref_name, Some(target), before, reflog)?;
     run_post_merge_hook(repo, environment)?;
     Ok(MergeOutcome {
@@ -305,8 +302,8 @@ pub(crate) fn fast_forward_merge(
         target,
         IgnoredFiles::Overwrite,
     )?;
-    // A plain lock+set_target never compared the old value, so a concurrent
-    // mover's commit could be silently overwritten; see NGG-4248.
+    // A plain lock+set_target never compares the old value, so a concurrent
+    // mover's commit could be silently overwritten.
     crate::ref_transaction::update(
         &repo,
         environment,
@@ -343,8 +340,8 @@ fn true_merge(
         theirs: MergeSide { tree: target_commit.tree_id(), label: revision.into() },
         options: crate::merge_options::MergeOptions::default(),
     };
-    // A no-op checkpoint ignored with_process_limit/with_unattended_processes
-    // entirely; see NGG-4248 (review B L3).
+    // A no-op checkpoint would ignore with_process_limit and
+    // with_unattended_processes entirely.
     let mut merged =
         merge_trees(repo, environment, &request, &crate::external_filter::cancellation)?;
     let had_conflicts = !merged.conflicts.is_empty();
@@ -362,7 +359,7 @@ fn true_merge(
     let merge_tag = merge_tag_oid.map(|tag_oid| read_tag_bytes(repo, tag_oid)).transpose()?;
     let full_message = full_merge_message(repo, revision, message, merge_tag.as_deref())?;
     // A late worktree-update refusal must leave no MERGE_HEAD behind; the
-    // switch runs before merge state is written. NGG-4248 (review B/D H2).
+    // switch runs before merge state is written.
     crate::tree_merge::apply_merge_worktree(
         repo,
         environment,
@@ -371,7 +368,7 @@ fn true_merge(
         IgnoredFiles::Overwrite,
     )?;
     // MERGE_HEAD keeps the tag's own oid for a tag merge, not its peeled
-    // commit; `merge --continue` re-derives mergetag from it. NGG-4248.
+    // commit; `merge --continue` re-derives mergetag from it.
     MergeState {
         heads: vec![match merge_tag_oid {
             Some(tag) => tag,
@@ -590,8 +587,8 @@ pub fn continue_merge(
     if message.is_some() {
         write_merge_msg(&repo, &final_message)?;
     }
-    // `merge --continue` without -m follows commit.cleanup (default strip);
-    // an explicit message uses --cleanup=whitespace. NGG-4248 (review B M6).
+    // `merge --continue` without -m follows commit.cleanup (default strip); an
+    // explicit message uses --cleanup=whitespace.
     let clean_up = continue_commit_cleanup(&repo, message.is_none())?;
     let draft = CommitRequestDraft {
         kind: CommitKind::MergeContinue,
@@ -652,8 +649,7 @@ fn continue_commit_cleanup(repo: &Repository, edited: bool) -> Result<CleanUp, E
         Some("whitespace") => CleanUp::Whitespace,
         Some("verbatim") => CleanUp::Verbatim,
         // scissors cuts the message at a scissors line that an unattended
-        // continue never writes; keep the text instead of silently
-        // dropping it. See NGG-4248.
+        // continue never writes; keep the text instead of silently dropping it.
         Some("scissors") => CleanUp::Whitespace,
         Some(_) => return Err(Error::Validation { reason: INVALID_CLEANUP_MODE.to_owned() }),
     })
@@ -673,7 +669,7 @@ pub(crate) fn abort_merge_over(
 ) -> Result<MergeOutcome, Error> {
     let change = OpenChange::begin(MERGE)?;
     // Every entry point opens through caller_config::open (test isolation,
-    // GIT_CONFIG_GLOBAL); abort must match. NGG-4248 (review B L4).
+    // GIT_CONFIG_GLOBAL); abort must match.
     let mut repo = crate::caller_config::open(repo_path, environment)?;
     if repo.state() != RepositoryState::Merge {
         return Err(Error::Validation { reason: INVALID_STATE.to_owned() });
@@ -684,7 +680,7 @@ pub(crate) fn abort_merge_over(
         .map(|commit| commit.id())
         .map_err(|error| git_err(MERGE, error))?;
     // git records "reset: moving to HEAD" (the literal word) for this abort,
-    // unlike cherry-pick/revert abort which log the oid; see NGG-4248.
+    // unlike cherry-pick/revert abort which log the oid.
     if !saved.is_empty() {
         crate::tree_switch::reset_merge_over(&repo, environment, pre_abort_head, saved)?;
     }
@@ -696,9 +692,8 @@ pub(crate) fn abort_merge_over(
         DETACHED_HEAD_EXPRESSION,
         Some(pre_abort_head),
     )?;
-    // NGG-4248 review C L1: clear the merge markers before popping the
-    // autostash (which removes MERGE_AUTOSTASH itself either way), so a
-    // crash in between leaves "not merging", never a stale MERGE_HEAD.
+    // Clear the merge markers before popping the autostash, so a crash in
+    // between leaves "not merging", never a stale MERGE_HEAD.
     crate::operation_state::clear_branch_state(&repo, environment, true)?;
     remove_structural_merge_record(&repo)?;
     let local_changes = apply_pending_merge_autostash(&mut repo, environment)?;
@@ -827,8 +822,8 @@ fn full_merge_message(
     }
 }
 
-// A tag merge is recognized only when `revision` resolves directly to a
-// tag object, not through a peeled commit. NGG-4248 (review B M5).
+// A tag merge is recognized only when `revision` resolves directly to a tag
+// object, not through a peeled commit.
 fn resolve_merge_tag(repo: &Repository, revision: &str) -> Result<Option<Oid>, Error> {
     let object = repo.revparse_single(revision).map_err(|error| git_err(MERGE, error))?;
     Ok(object.as_tag().map(|tag| tag.id()))
@@ -840,9 +835,9 @@ fn read_tag_bytes(repo: &Repository, tag_oid: Oid) -> Result<Vec<u8>, Error> {
     Ok(object.data().to_vec())
 }
 
-// A MERGE_HEAD entry left by true_merge is the tag's own oid when the
-// original merge was of an annotated tag; `merge --continue` must still
-// parent the commit off the tag's peeled commit. See NGG-4248.
+// A MERGE_HEAD entry left by true_merge is the tag's own oid when the original
+// merge was of an annotated tag; `merge --continue` must still parent the
+// commit off the tag's peeled commit.
 pub(crate) fn peeled_merge_parent(repo: &Repository, head: Oid) -> Result<Oid, Error> {
     match repo.find_object(head, None).and_then(|object| object.peel_to_commit()) {
         Ok(commit) => Ok(commit.id()),
@@ -850,9 +845,8 @@ pub(crate) fn peeled_merge_parent(repo: &Repository, head: Oid) -> Result<Oid, E
     }
 }
 
-// Re-derives the mergetag header on `merge --continue` from the same
-// MERGE_HEAD entry, for a signed tag only, matching true_merge's own rule.
-// See NGG-4248 (review B new follow-up), proof in exp-fixB3/repo2.
+// Re-derives the mergetag header on `merge --continue` from the same MERGE_HEAD
+// entry, for a signed tag only, matching true_merge's own rule.
 pub(crate) fn mergetag_header(
     repo: &Repository,
     head: Oid,
@@ -876,7 +870,7 @@ const PGP_SIGNATURE_MARKER: &[u8] = b"-----BEGIN PGP SIGNATURE-----";
 const SSH_SIGNATURE_MARKER: &[u8] = b"-----BEGIN SSH SIGNATURE-----";
 
 // A mergetag header is added only for a *signed* tag, whether or not the
-// signature can be verified. NGG-4248 (review B M5).
+// signature can be verified.
 fn tag_is_signed(raw: &[u8]) -> bool {
     contains_subsequence(raw, PGP_SIGNATURE_MARKER)
         || contains_subsequence(raw, SSH_SIGNATURE_MARKER)
@@ -906,8 +900,8 @@ fn indent_continuation_lines(bytes: &[u8]) -> Vec<u8> {
     result
 }
 
-// git embeds the tag's own stored text (for a signed tag, including its
-// trailing signature armor) after "Merge tag '<name>'"; see exp-fixB2/mtag2.
+// git embeds the tag's stored text (for a signed tag, with its signature armor)
+// after "Merge tag '<name>'".
 fn append_tag_body(raw: &[u8], text: &mut Vec<u8>) {
     let body = tag_message_section(raw);
     if body.is_empty() {
@@ -951,7 +945,7 @@ fn full_ref_subject(repo: &Repository, revision: &str) -> Option<String> {
 }
 
 // Fallback for a full ref (`refs/heads/<name>`); find_branch/find_reference
-// expect the short form. NGG-4248 (review B M6).
+// expect the short form.
 fn exact_ref_kind_subject(repo: &Repository, revision: &str) -> Option<String> {
     if repo.find_branch(revision, BranchType::Local).is_ok() {
         return Some(format!("branch '{revision}'"));
@@ -975,9 +969,8 @@ fn merge_subject(repo: &Repository, revision: &str) -> String {
     }
 }
 
-// A `<branch>~<n>`/`<branch>^<n>` revision names the branch, "(early
-// part)" unless offset zero; tags, remote refs, double suffixes and
-// reflog syntax fall back to the literal text. NGG-4248 (review B M6).
+// `<branch>~<n>` or `^<n>` names the branch, "(early part)" unless offset zero;
+// tags, remotes, double suffixes and reflog syntax stay literal.
 fn early_part_branch_subject(repo: &Repository, revision: &str) -> Option<String> {
     let (name, nonzero_offset) = split_ancestor_suffix(revision)?;
     repo.find_branch(name, BranchType::Local).ok()?;
@@ -1049,8 +1042,8 @@ fn glob_matches(pattern: &str, branch: &str) -> bool {
     };
     match glob::Pattern::new(pattern) {
         Ok(compiled) => compiled.matches_with(branch, options),
-        // An unparsable merge.suppressdest glob is treated as a literal
-        // branch name, matching git's config leniency; see NGG-4248.
+        // An unparsable merge.suppressdest glob is treated as a literal branch
+        // name, matching git's config leniency.
         Err(_) => pattern == branch,
     }
 }

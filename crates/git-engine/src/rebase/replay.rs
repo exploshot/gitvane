@@ -184,7 +184,7 @@ pub(super) fn replay_plan(
         let head = match apply_index(source, repository, environment, &step, &source_commit) {
             Ok(head) => head,
             Err(error) => {
-                // see NGG-4439: nothing was committed, so Continue picks again.
+                // nothing was committed, so Continue picks again.
                 unpick(repository)?;
                 session.phase = SessionPhase::Replay;
                 write_rebase_session(repository, session)?;
@@ -237,8 +237,8 @@ pub(super) fn checkpoint_commit(
     finish_commit(repository, session, head)
 }
 
-// Resolving writes files as the person sees them; a later pick compares
-// them with what is stored. NGG-4444.
+// Resolving writes files as the person sees them; a later pick compares them
+// with what is stored.
 fn restore_stored_form(repository: &Repository) -> Result<(), Error> {
     if !crate::checkout_filters::has_filter_settings(repository)? {
         return Ok(());

@@ -532,7 +532,6 @@ fn rebase_resolution_rejects_session_replacement_after_conflict_read() {
     );
 }
 
-// see NGG-4439
 #[test]
 fn a_refused_signature_keeps_the_solved_integrate_rebase() {
     let fixture = Fixture::new();

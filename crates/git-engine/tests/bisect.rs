@@ -153,7 +153,7 @@ fn a_terminal_start_with_names_and_custom_terms_is_read_correctly() {
     assert_eq!(head.name().unwrap(), BRANCH);
 }
 
-// NGG-4248 Medium 3: branch before tag, matching git checkout.
+// Branch before tag, matching git checkout.
 #[test]
 fn a_bisect_reset_prefers_a_local_branch_over_a_tag_of_the_same_name() {
     let scratch = init_repo("bisect-reset-branch-vs-tag");
@@ -749,7 +749,7 @@ fn possible_bisect_commits_first_parent_excludes_the_merged_branch() {
     assert!(full.contains(&side.to_string()));
 }
 
-// NGG-4248 review D2 Medium 2, verified against real git in exp-fixD2/fp.
+// Verified against real git.
 #[test]
 fn possible_bisect_commits_first_parent_excludes_a_merge_only_reachable_as_a_second_parent() {
     let scratch = init_repo("bisect-possible-first-parent-diamond");

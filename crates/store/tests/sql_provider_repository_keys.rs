@@ -41,7 +41,7 @@ async fn stored_full_paths(store: &SqlStore, account_id: &RecordId) -> Vec<Strin
     paths
 }
 
-// C2 - full_path is the second natural key, so a second record may
+// full_path is the second natural key, so a second record may
 // not claim a full path an existing record owns.
 #[tokio::test]
 async fn upsert_refuses_a_full_path_owned_by_another_record() {

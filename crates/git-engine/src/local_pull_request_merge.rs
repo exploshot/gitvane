@@ -508,9 +508,9 @@ fn commit_in_worktree(
                 committer_date: None,
                 message: message.as_bytes().to_vec(),
                 clean_up: CleanUp::Whitespace,
-                // `merge --no-commit` + `--continue` uses the pre-commit
-                // hook, not pre-merge-commit; post-merge runs only after
-                // the commit exists. NGG-4248 (review B M2).
+                // `merge --no-commit` + `--continue` uses the pre-commit hook,
+                // not pre-merge-commit; post-merge runs only after the commit
+                // exists.
                 hooks: HookPolicy {
                     pre: Some(HookName::PreCommit),
                     prepare: Some(PrepareSource::Merge),

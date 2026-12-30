@@ -300,8 +300,8 @@ fn populate_sequencer(
     Ok(repository)
 }
 
-// The clone's files stay as stored, its settings clean what the person
-// resolves there. NGG-4444.
+// The clone's files stay as stored, its settings clean what the person resolves
+// there.
 fn inherit_filters(source: &Repository, clone: &Repository) -> Result<(), Error> {
     let failed = |err| rebase_git_error(REBASE_EXECUTE_STEP, err);
     let settings = source.config().map_err(failed)?;

@@ -151,7 +151,7 @@ pub fn revert_no_commit(
         options: crate::merge_options::MergeOptions::default(),
     };
     let merged = merge_trees(&repo, environment, &request_tree, &no_checkpoint)?;
-    // NGG-4248 Medium 9: baseline is the pre-op index, not HEAD.
+    // Baseline is the pre-op index, not HEAD.
     apply_merge(
         &repo,
         environment,
@@ -254,9 +254,9 @@ pub fn continue_revert(
         committer: None,
         committer_date: None,
         message,
-        // NGG-4248: no -m escape hatch here either.
+        // no -m escape hatch here either.
         clean_up: CleanUp::Strip,
-        // NGG-4248 review D6: hooks differ from a conflict-free revert.
+        // Hooks differ from a conflict-free revert.
         hooks: HookPolicy {
             pre: Some(HookName::PreCommit),
             prepare: Some(PrepareSource::Merge),
@@ -264,7 +264,7 @@ pub fn continue_revert(
             post_commit: true,
         },
         allow_empty: false,
-        // NGG-4248: git itself refuses an empty continue message too.
+        // git itself refuses an empty continue message too.
         allow_empty_message: false,
         reflog: Vec::new(),
         extra_headers: Vec::new(),
@@ -284,14 +284,14 @@ fn continue_revert_sequence(
     environment: GitEnvironmentPolicy,
     remaining: Vec<Oid>,
 ) -> Result<CommitOutcome, Error> {
-    // NGG-4248 review D5: read once per call.
+    // Read once per call.
     let sequencer_options = crate::sequencer::read_sequencer_options(repo)?;
     let mainline = match sequencer_options.mainline {
         Some(mainline) => mainline,
         None => NON_MERGE_MAINLINE,
     };
     let multi = !remaining.is_empty();
-    // NGG-4248 review D2 High: one shared continuation loop.
+    // One shared continuation loop.
     let progress = crate::sequencer::drive_sequence(
         repo,
         environment,
@@ -328,7 +328,7 @@ pub fn abort_revert(
     let repo = crate::caller_config::open(repo_path, environment)?;
     crate::promisor::attach(&repo, environment)?;
     require_revert(&repo)?;
-    // NGG-4248 review D2/D7: rewinds only when abort-safety matches HEAD.
+    // Rewinds only when abort-safety matches HEAD.
     if sequence_head_moved(&repo)? {
         crate::operation_state::remove_branch_state(&repo, environment)?;
         crate::operation_state::SequencerFiles::remove(&repo)?;
@@ -345,7 +345,7 @@ pub fn abort_revert(
             .map(|commit| commit.id())
             .map_err(|error| git_err(REVERT, error))?,
     };
-    // NGG-4248: ORIG_HEAD/reflog written even when HEAD does not move.
+    // ORIG_HEAD/reflog are written even when HEAD does not move.
     crate::native_rebase::refuse_untracked_in_the_way(&repo, restore_to)?;
     crate::tree_switch::reset_to(
         &repo,
@@ -419,8 +419,8 @@ fn write_state_file(repo: &Repository, file: &str, bytes: &[u8]) -> Result<(), E
     })
 }
 
-// git's conflict-marker label for a reverted commit's parent side names
-// the reverted commit, not the parent itself. See NGG-4248.
+// git's conflict-marker label for a reverted commit's parent side names the
+// reverted commit, not the parent itself.
 fn revert_message_bytes(target: &Commit<'_>, mainline: u32) -> Result<Vec<u8>, Error> {
     let parent = if target.parent_count() > crate::rebase::MERGE_PARENT_THRESHOLD {
         Some(mainline_parent(target, mainline)?)

@@ -1397,7 +1397,6 @@ fn a_relative_remote_resolves_against_the_repository_like_git() {
     });
 }
 
-// see NGG-4248
 #[test]
 fn a_remote_named_like_the_start_of_another_is_told_apart() {
     let (directory, repository) = test_support::repository();
@@ -1492,8 +1491,8 @@ const RENAME_SOURCE_FETCH_REFSPEC: &str = "+refs/heads/*:refs/remotes/origin/*";
 const RENAME_RELOCATED_FETCH_REFSPEC: &str = "+refs/heads/*:refs/remotes/upstream/*";
 const RENAME_SOURCE_URL: &str = "https://example.test/repo.git";
 
-// NGG-4248 F6(a): a remote section ending the config file with no final
-// newline must not merge the relocated fetch line onto the url line.
+// A remote section ending the config without a final newline must not merge the
+// relocated fetch line onto the url line.
 #[test]
 fn remote_rename_adds_a_missing_newline_before_relocating_fetch() {
     let fixture = common::init_repo(RENAME_FIXTURE_NO_NEWLINE);
@@ -1526,8 +1525,8 @@ fn remote_rename_adds_a_missing_newline_before_relocating_fetch() {
     );
 }
 
-// NGG-4248 F6(b): git parses a differently cased key and a quoted,
-// commented value; the rename must match the same way, not the raw text.
+// git parses a differently cased key and a quoted, commented value; the rename
+// must match the same way, not the raw text.
 #[test]
 fn remote_rename_matches_a_quoted_commented_differently_cased_fetch_key() {
     let fixture = common::init_repo(RENAME_FIXTURE_CASE_QUOTED);

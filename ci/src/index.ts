@@ -368,7 +368,7 @@ function withInstalledGpuiBinaries(cargo: string, binaries: string[], linkJobs: 
   return (container) => container.withExec(['sh', '-ec', [
     `${LIST_WORKSPACE_SOURCES} > ${WORKSPACE_SOURCES_LIST}`,
     `${CARGO_SNAPSHOT.join(' ')} ${cargo} --lib`,
-    // a file the lib pass writes there makes the bin pass rebuild (NGG-4143)
+    // a file the lib pass writes there makes the bin pass rebuild
     `${LIST_WORKSPACE_SOURCES} | LC_ALL=C comm -13 ${WORKSPACE_SOURCES_LIST} - | while IFS= read -r written; do echo "build wrote into the sources: $written"; rm -- "$written"; done`,
     `${CARGO_SNAPSHOT.join(' ')} ${cargo} ${binaries.map((name) => `--bin ${name}`).join(' ')} --jobs ${linkJobs}`,
     ...install,

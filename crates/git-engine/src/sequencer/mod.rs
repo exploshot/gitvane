@@ -122,7 +122,7 @@ pub(crate) struct SequenceKind {
     pub(crate) todo_line: fn(&Commit<'_>) -> Result<String, Error>,
 }
 
-// NGG-4248 review D2 High: one shared continuation loop.
+// One shared continuation loop.
 pub(crate) fn drive_sequence(
     repo: &Repository,
     policy: GitEnvironmentPolicy,

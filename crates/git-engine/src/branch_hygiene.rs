@@ -1427,7 +1427,7 @@ fn worktree_cleanliness(
             unavailable_reason: unavailable_reason.map(|reason| reason_text(reason).to_owned()),
         };
     }
-    // see NGG-4426: stock status cannot read such a checkout either.
+    // stock status cannot read such a checkout either.
     let result = reporting_failed_filters(|| {
         cleanup_worktree_blocker(
             &open_repository(worktree_path)?,

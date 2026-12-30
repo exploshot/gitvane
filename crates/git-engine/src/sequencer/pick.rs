@@ -38,7 +38,7 @@ const KNOWN_OPTION_KEYS: &[&str] = &[
     "allow-rerere-auto",
     "default-msg-cleanup",
 ];
-// NGG-4248: "resolve" refused, not honoured.
+// "resolve" is refused, not honoured.
 const KNOWN_STRATEGIES: &[&str] = &["ort", "recursive"];
 
 pub(crate) struct SequencerOptions {
@@ -223,14 +223,14 @@ pub(crate) fn run_step(
             theirs: MergeSide { tree: trees.theirs.id(), label: trees.theirs_label.clone() },
             options: options.merge_options.clone(),
         };
-        // NGG-4248 review D8: no CHERRY_PICK_HEAD/REVERT_HEAD left behind.
+        // No CHERRY_PICK_HEAD/REVERT_HEAD left behind.
         match merge_trees(repo, policy, &request, checkpoint) {
             Ok(merged) => merged,
             Err(error) => return Err(abandon_step(repo, policy, worktree_ref, error)),
         }
     };
-    // NGG-4248: stop state recorded before the worktree gets conflict
-    // markers or an empty-pause checkout, not after.
+    // Stop state is recorded before the worktree gets conflict markers or an
+    // empty-pause checkout, not after.
     let will_pause = !merged.conflicts.is_empty()
         || (merged.tree == head_commit.tree_id() && !options.allow_empty && !options.drop_empty);
     if will_pause {
@@ -275,9 +275,8 @@ pub(crate) fn run_step(
         return Ok(StepResult::Skipped);
     }
     let draft = step_commit_draft(repo, policy, &commit, &head_commit, &options)?;
-    // NGG-4248 review C M3: save it before attempting the commit, so a
-    // signing error or a prepare-commit-msg refusal still leaves MERGE_MSG
-    // for --continue, matching CHERRY_PICK_HEAD/REVERT_HEAD staying too.
+    // Saved before the commit attempt, so a signing error or a
+    // prepare-commit-msg refusal still leaves MERGE_MSG for --continue.
     write_merge_message(repo, &draft.message)?;
     let written = with_sequencer_overrides(repo, &options, || commit_index(repo, policy, draft))?;
     Ok(StepResult::Committed(written.oid))
@@ -297,7 +296,7 @@ fn commit_empty_step(
     }
     let mut draft = step_commit_draft(repo, policy, commit, head_commit, options)?;
     draft.allow_empty = true;
-    // NGG-4248 review C M3: same as the non-empty commit path above.
+    // Same as the non-empty commit path above.
     write_merge_message(repo, &draft.message)?;
     let written = with_sequencer_overrides(repo, options, || commit_index(repo, policy, draft))?;
     Ok(StepResult::Committed(written.oid))
@@ -435,7 +434,7 @@ fn step_trees<'repo>(
     }
 }
 
-// NGG-4248: shared by cherry-pick -m and revert -m.
+// Shared by cherry-pick -m and revert -m.
 fn mainline_parent<'repo>(commit: &Commit<'repo>, mainline: u32) -> Result<Commit<'repo>, Error> {
     let parent_count = commit.parent_count();
     if mainline == 0 {

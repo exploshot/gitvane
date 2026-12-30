@@ -241,7 +241,7 @@ fn merge_conflict_both_ways_match_stock_git() {
             fs::write(path.join("file"), "resolved\n").expect("resolve conflict");
             real_git(path, &["add", "file"]);
         }
-        // NGG-4248: continue_merge must match `git merge --continue`.
+        // continue_merge must match `git merge --continue`.
         real_git(&twin.git_path, &["merge", "--continue"]);
         if start_gitvane {
             continue_merge(
@@ -497,7 +497,7 @@ fn cherry_pick_conflict_both_ways_match_stock_git() {
             real_git(path, &["add", "file"]);
         }
         real_git(&twin.git_path, &["cherry-pick", "--continue"]);
-        // NGG-4248 D18: every direction finishes through GitVane.
+        // every direction finishes through GitVane.
         continue_cherry_pick(path, GitEnvironmentPolicy::HonourCaller).expect("continue pick");
     } else if case.contains("skip") {
         real_git(&twin.git_path, &["cherry-pick", "--skip"]);
@@ -526,7 +526,7 @@ fn pick_git_sequence_fixture(path: &Path) {
     commit_file(path, "file", "main\n", "main change");
 }
 
-// NGG-4248 review D2, D3: GitVane reads a git-started sequence's own state.
+// GitVane reads a git-started sequence's own state.
 #[test]
 fn cherry_pick_git_started_sequence_matches_stock_git() {
     let Ok(case) = std::env::var(PICK_GIT_SEQUENCE_CHILD) else {
@@ -681,7 +681,7 @@ fn revert_conflict_both_ways_match_stock_git() {
             real_git(path, &["add", "file"]);
         }
         real_git(&twin.git_path, &["revert", "--continue"]);
-        // NGG-4248 D18: every direction finishes through GitVane.
+        // every direction finishes through GitVane.
         continue_revert(path, GitEnvironmentPolicy::HonourCaller).expect("continue revert");
     } else {
         real_git(&twin.git_path, &["revert", "--abort"]);
@@ -817,7 +817,7 @@ fn revert_mainline_fixture(path: &Path) {
     real_git(path, &["commit", "-qam", "D_three"]);
 }
 
-// NGG-4248 review D5: GitVane must honour a git-started sequence's opts.
+// GitVane must honour a git-started sequence's opts.
 #[test]
 fn cherry_pick_sequence_options_match_stock_git() {
     let Ok(case) = std::env::var(PICK_OPTIONS_CHILD) else {
@@ -886,8 +886,8 @@ fn cherry_pick_sequence_options_match_stock_git() {
         real_git(conflict_path, &["add", "file"]);
     }
     if case == "no-commit" {
-        // NGG-4248: git also refuses -n's second conflict; only the
-        // refusal is checked here, not the exact state.
+        // git also refuses -n's second conflict; only the refusal is checked
+        // here, not the exact state.
         let control = real_git_output(&twin.git_path, &["cherry-pick", "--continue"]);
         assert!(!control.status.success(), "{case}: git must also refuse");
         let result = continue_cherry_pick(path, GitEnvironmentPolicy::HonourCaller);
@@ -918,10 +918,8 @@ fn pick_allow_empty_message_fixture(path: &Path) {
     commit_file(path, "file", "main\n", "main change");
 }
 
-// NGG-4248: real git only honours allow-empty-message for a clean step;
-// --continue's own resolution commit refuses an empty message either
-// way (proven in exp-fixD2/emptymsg8..16), so only the resumed clean
-// step after --continue is exercised here.
+// git honours allow-empty-message only for a clean step, not for --continue's
+// own commit, so only the resumed clean step is exercised here.
 #[test]
 fn cherry_pick_allow_empty_message_matches_stock_git() {
     if isolated_child() {
@@ -968,7 +966,7 @@ fn revert_git_sequence_fixture(path: &Path) {
     commit_file(path, "file", "after\n", "change file again");
 }
 
-// NGG-4248 review D2 High 1: one continuation loop, shared with cherry-pick.
+// One continuation loop, shared with cherry-pick.
 #[test]
 fn revert_git_started_sequence_matches_stock_git() {
     let Ok(case) = std::env::var(REVERT_GIT_SEQUENCE_CHILD) else {

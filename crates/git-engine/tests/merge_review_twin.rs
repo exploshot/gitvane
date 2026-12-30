@@ -402,8 +402,8 @@ fn an_autostash_keeps_a_directory_that_became_a_file() {
     assert_eq!(std::fs::read(twin.gitvane_path.join("a")).expect("stashed file"), b"file\n");
 }
 
-// NGG-4248 review C L1: aborting a conflicted merge must still restore the
-// autostash, not lose it to a window opened by clearing state too early.
+// Aborting a conflicted merge must still restore the autostash, not lose it by
+// clearing state too early.
 #[test]
 fn merge_abort_restores_the_autostash() {
     if !as_child("merge_abort_restores_the_autostash") {
@@ -582,7 +582,6 @@ fn a_hard_reset_keeps_a_file_below_a_symlink_outside_the_sparse_cone() {
     assert_worktree_matches(&twin);
 }
 
-// see NGG-4248
 #[test]
 fn aborting_a_merge_keeps_an_own_file_outside_the_sparse_cone() {
     if !as_child("aborting_a_merge_keeps_an_own_file_outside_the_sparse_cone") {

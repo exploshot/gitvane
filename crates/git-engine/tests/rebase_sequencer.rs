@@ -301,10 +301,8 @@ fn exec_isolation_upstream(repository: &Repository, base: Oid, content: &str) ->
         .expect("upstream commit")
 }
 
-// The exec environment feature (H4, NGG-4248) lives only in the native
-// rebase engine (crates/git-engine/src/sequencer/rebase.rs), which runs
-// directly against the caller's own repository and workdir; it has no
-// separate retained sequencer worktree.
+// The exec environment lives only in the native rebase engine
+// (sequencer/rebase.rs), which has no separate retained sequencer worktree.
 #[test]
 fn rebase_exec_runs_with_no_repository_location_and_cannot_reach_the_outer_repository() {
     let (_directory, repository) = test_support::repository();

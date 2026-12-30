@@ -18,9 +18,8 @@ const LARGE_FILE: &str = "large.bin";
 const IGNORED_FILE: &str = "local.conf";
 const FILE_SIZE_LIMIT: &str = "trap '' XFSZ; ulimit -f 16; exec \"$@\"";
 
-// NGG-4248 F5: a start checkout refused by a held index lock must leave no
-// rebase state; a later abort must say there is nothing to abort, not
-// discard an edit made after the refusal.
+// A start checkout refused by a held index lock leaves no rebase state; a later
+// abort must not discard an edit made after the refusal.
 #[test]
 fn start_checkout_failure_leaves_no_rebase_state() {
     let (directory, repository) = test_support::repository();
@@ -65,9 +64,8 @@ fn start_checkout_failure_leaves_no_rebase_state() {
     );
 }
 
-// NGG-4423 (review C L2): a crash between applying the autostash and
-// removing the rebase-merge directory must finish the clean-up on the next
-// continue, without re-running finish or re-applying the stash.
+// A crash between applying the autostash and removing rebase-merge must clean
+// up on continue, without re-applying the stash.
 #[test]
 fn continue_after_the_marker_finishes_cleanup_once() {
     let (directory, repository) = test_support::repository();
@@ -95,7 +93,6 @@ fn continue_after_the_marker_finishes_cleanup_once() {
     );
 }
 
-// see NGG-4425
 #[test]
 fn continue_finishes_an_apply_rebase_that_already_carries_the_marker() {
     let (directory, repository) = test_support::repository();
@@ -117,7 +114,6 @@ fn continue_finishes_an_apply_rebase_that_already_carries_the_marker() {
     assert!(!state.exists());
 }
 
-// see NGG-4425
 #[test]
 fn continue_after_the_marker_keeps_a_merge_started_since() {
     let (directory, repository) = test_support::repository();
@@ -142,13 +138,11 @@ fn continue_after_the_marker_keeps_a_merge_started_since() {
     assert!(leftovers.iter().all(|leftover| leftover.exists()));
 }
 
-// see NGG-4425
 #[test]
 fn a_switch_whose_index_cannot_be_written_puts_the_files_back() {
     a_switch_on_a_full_disk_puts_the_files_back(INDEX_FILLERS, 0);
 }
 
-// see NGG-4425
 #[test]
 fn a_switch_whose_files_cannot_be_written_puts_the_files_back() {
     a_switch_on_a_full_disk_puts_the_files_back(0, LARGE_BYTES);

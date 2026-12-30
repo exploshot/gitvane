@@ -874,8 +874,8 @@ fn remove_submodule_refuses_and_leaves_tree_untouched_when_gitmodules_header_is_
     let fixture = Fixture::new();
     let child_root = fixture.parent_path().join(ALPHA_PATH);
     let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
-    // Header lacks whitespace before the quoted name, so it is
-    // resolvable but `gitmodules_header_matches` cannot re-find it (B4).
+    // Header lacks whitespace before the quoted name, so it is resolvable but
+    // `gitmodules_header_matches` cannot re-find it.
     let unmatchable_gitmodules =
         format!("[submodule\"{ALPHA_NAME}\"]\n\tpath = {ALPHA_PATH}\n\turl = \"{HTTPS_URL}\"\n");
     std::fs::write(fixture.parent_path().join(GITMODULES_FILE), unmatchable_gitmodules).unwrap();

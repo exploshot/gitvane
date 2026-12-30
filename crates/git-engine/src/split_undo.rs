@@ -55,7 +55,7 @@ impl SplitLedger {
         &self.entry.id
     }
 
-    // NGG-4381: written before the branch moves, so a crash keeps the step.
+    // Written before the branch moves, so a crash keeps the step.
     pub(crate) fn record(&mut self, repo: &Repository, commit: Oid) -> Result<(), Error> {
         let tree = repo.find_commit(commit).map_err(git_error)?.tree_id();
         let message = &mut self.entry.message;
@@ -108,8 +108,8 @@ impl SplitLedger {
     }
 }
 
-// NGG-4381: a split that died before its first commit only moved the index,
-// so it counts as applied with unmoved refs and can be undone.
+// A split that died before its first commit only moved the index, so it counts
+// as applied with unmoved refs and can be undone.
 pub(super) fn unrecorded(message: &mut UndoMessage) {
     if message.split.is_none() || message.status != UndoMessageStatus::Pending {
         return;

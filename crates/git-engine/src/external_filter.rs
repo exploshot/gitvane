@@ -268,7 +268,7 @@ pub(crate) fn worktree_differs(
     })
 }
 
-// A failed required filter counts its files as edited. See NGG-4426.
+// A failed required filter counts its files as edited.
 pub(crate) fn comparing_edits<T>(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
@@ -494,8 +494,8 @@ struct Early {
     delayed: BTreeMap<String, BTreeMap<PathBuf, Driver>>,
 }
 
-// A private clone shows filtered files as stored, so what is typed there
-// would be filtered twice. LFS keeps pointers as they are. NGG-4444.
+// A private clone shows filtered files as stored, so what is typed there would
+// be filtered twice. LFS keeps pointers as they are.
 pub(crate) fn stored_form_filter(repo: &Repository, path: &Path) -> Result<Option<String>, Error> {
     if private_clone_source(repo)?.is_none() {
         return Ok(None);

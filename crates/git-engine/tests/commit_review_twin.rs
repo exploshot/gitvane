@@ -77,7 +77,6 @@ enum Finish {
     Commit,
 }
 
-// see NGG-4248
 #[test]
 fn a_finished_merge_gives_the_saved_changes_back() {
     if child() {
@@ -146,7 +145,6 @@ fn a_finished_merge_gives_the_saved_changes_back() {
     }
 }
 
-// see NGG-4248
 #[test]
 fn a_refused_commit_leaves_the_saved_changes_waiting() {
     if child() {
@@ -166,7 +164,6 @@ fn a_refused_commit_leaves_the_saved_changes_waiting() {
     assert_same_outcome(&twin);
 }
 
-// see NGG-4248
 #[test]
 fn a_clean_merge_refused_by_a_hook_stays_open_with_the_saved_changes() {
     if child() {
@@ -202,7 +199,6 @@ fn resume(path: &str, clashes: bool) {
     assert_eq!(merged.local_changes.is_some(), clashes);
 }
 
-// see NGG-4248
 #[test]
 fn a_stopped_merge_with_saved_changes_can_be_ended_from_the_app() {
     if child() {
@@ -301,7 +297,6 @@ fn environments(git_directory: &Path, root: &Path) -> BTreeSet<String> {
         .collect()
 }
 
-// see NGG-4248
 #[test]
 fn hooks_get_the_environment_git_gives_them() {
     if child() {
@@ -374,7 +369,6 @@ fn hooks_get_the_environment_git_gives_them() {
     }
 }
 
-// see NGG-4248
 #[test]
 fn a_fast_forward_pull_runs_post_merge() {
     if child() {
@@ -430,7 +424,6 @@ fn a_fast_forward_pull_runs_post_merge() {
     }
 }
 
-// see NGG-4248
 #[test]
 fn a_bare_repository_names_itself_to_its_hooks() {
     if child() {
@@ -452,7 +445,6 @@ fn a_bare_repository_names_itself_to_its_hooks() {
     assert_eq!(ours, environments(&theirs, &twin.git_path));
 }
 
-// see NGG-4248
 #[test]
 fn an_empty_hooks_path_runs_no_hook() {
     if child() {
@@ -479,7 +471,6 @@ fn use_signer(path: &Path) {
     run_git(path, &["config", "user.signingkey", "fixture-key"], true);
 }
 
-// see NGG-4248
 #[test]
 fn a_commit_finishes_the_merge_of_an_annotated_tag() {
     if child() {
@@ -507,7 +498,6 @@ fn a_commit_finishes_the_merge_of_an_annotated_tag() {
     }
 }
 
-// see NGG-4248
 #[test]
 fn continuing_a_merge_runs_the_hooks_of_a_commit() {
     if child() {
@@ -534,7 +524,6 @@ fn continuing_a_merge_runs_the_hooks_of_a_commit() {
 
 const HOME_IN_PROGRAM_SINCE: Version = (2, 54, 0);
 
-// see NGG-4248
 #[test]
 fn signing_programs_may_start_with_the_home_directory() {
     const MARKER: &str = "GITVANE_SIGNER_HOME_TEST";
@@ -583,7 +572,6 @@ fn tag_request(name: &str, target: &str, message: Option<&str>) -> TagCreateRequ
     }
 }
 
-// see NGG-4248
 #[test]
 fn force_sign_annotated_signs_only_annotated_tags() {
     if child() {
@@ -615,7 +603,6 @@ fn force_sign_annotated_signs_only_annotated_tags() {
     }
 }
 
-// see NGG-4248
 #[test]
 fn a_commit_ends_the_sequence_only_at_its_last_pick() {
     if child() {
@@ -651,7 +638,6 @@ fn a_commit_ends_the_sequence_only_at_its_last_pick() {
     }
 }
 
-// see NGG-4248
 #[test]
 fn an_amend_keeps_an_author_without_an_email() {
     if child() {
@@ -673,7 +659,6 @@ fn an_amend_keeps_an_author_without_an_email() {
     assert_identical(&twin);
 }
 
-// see NGG-4248
 #[test]
 fn a_held_index_lock_refuses_a_commit_before_its_hooks() {
     if child() {
@@ -698,7 +683,6 @@ fn a_held_index_lock_refuses_a_commit_before_its_hooks() {
     }
 }
 
-// see NGG-4248
 #[test]
 fn an_amend_is_allowed_during_a_revert() {
     if child() {
@@ -719,7 +703,6 @@ fn an_amend_is_allowed_during_a_revert() {
     assert_identical(&twin);
 }
 
-// see NGG-4248
 #[test]
 fn a_reference_transaction_hook_can_refuse_while_preparing() {
     if child() {

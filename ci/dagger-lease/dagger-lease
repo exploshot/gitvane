@@ -244,7 +244,7 @@ def open_conn(host, port, proxy=None, timeout=10.0):
                 ip = ipaddress.ip_address(host)
                 addr = (b"\x01" if ip.version == 4 else b"\x04") + ip.packed
             except ValueError:
-                name = host.encode("idna")  # UnicodeError is a ValueError: callers catch it (N3)
+                name = host.encode("idna")  # UnicodeError is a ValueError: callers catch it
                 if len(name) > 255:
                     raise ConnectionError("host name too long") from None
                 addr = b"\x03" + bytes([len(name)]) + name
@@ -266,7 +266,7 @@ def open_conn(host, port, proxy=None, timeout=10.0):
                 if len(buf) > 8192:
                     raise ConnectionError("proxy reply too long")
                 buf += _recv_exact(s, 1)
-            parts = buf.split(b"\r\n", 1)[0].split()  # N2: the reason phrase is optional
+            parts = buf.split(b"\r\n", 1)[0].split()  # the reason phrase is optional
             if len(parts) < 2 or not parts[0].startswith(b"HTTP/") or parts[1] != b"200":
                 raise ConnectionError("proxy refused CONNECT")
         return s
@@ -320,7 +320,7 @@ class Relay:
             except OSError:
                 if self.closed.is_set():
                     return
-                if not warned:  # N5: e.g. EMFILE: say so once and keep trying
+                if not warned:  # e.g. EMFILE: say so once and keep trying
                     warned = True
                     log("relay accept failed; retrying")
                 self.closed.wait(0.2)
@@ -348,7 +348,7 @@ class Relay:
                     else:
                         live.remove(src)
                         dst.shutdown(socket.SHUT_WR)
-        except (OSError, ValueError):  # ValueError: a host name the proxy protocol cannot carry (N3)
+        except (OSError, ValueError):  # ValueError: a host name the proxy protocol cannot carry
             pass
         finally:
             for s in (c, up):
@@ -410,7 +410,7 @@ class Broker:
             return r.status, obj if isinstance(obj, dict) else {}, dict(r.getheaders())
         except (OSError, http.client.HTTPException, ValueError):
             # ValueError: http.client refuses a malformed header value and its message quotes the value
-            # (the token): never let it propagate or be logged (C2)
+            # (the token): never let it propagate or be logged
             return 0, {}, {}
         finally:
             c.close()
@@ -425,7 +425,7 @@ def reachable(engine_url, timeout=5.0, tries=2, proxy=None):
         try:
             with open_conn(u.hostname, u.port, proxy, timeout):
                 return True
-        except (OSError, ValueError):  # N3: UnicodeError from an unencodable host name
+        except (OSError, ValueError):  # UnicodeError from an unencodable host name
             pass
     return False
 
@@ -477,20 +477,20 @@ class Lease:
         self.meta = meta or {}
         self.stop = threading.Event()
         self.relay = None
-        self.lock = threading.RLock()  # N5: release_on_signal runs in a signal handler, possibly while this thread holds the lock
+        self.lock = threading.RLock()  # release_on_signal runs in a signal handler, possibly while this thread holds the lock
         self.tripped = None  # reason the lease was lost
         self.on_fence = None
-        self.guard = None  # F2: callable, False = the watchdog that backs the fencing is gone
+        self.guard = None  # callable, False = the watchdog that backs the fencing is gone
         self.sig_sent = False
         self.limit = max(1.0, self.ttl - min(10.0, self.ttl / 10))  # give up before the broker's own expiry
-        # H1: the broker's clock for this lease starts when it grants, which is before the reply reaches us (its state save and the
+        # the broker's clock for this lease starts when it grants, which is before the reply reaches us (its state save and the
         # network come in between). The client clock therefore starts when the request was SENT (`sent`, monotonic). A request that
         # was queued for long was granted late in its wait, so the start is never taken from more than half a limit ago; the first
         # heartbeat (made at once, see _beat) then sets it exactly.
         now = time.monotonic()
         self.born = self.last_ok = now if sent is None else max(sent, now - self.limit / 2)
         self.state_file = None
-        LIVE.append(self)  # N-C6: only after every attribute release() needs exists
+        LIVE.append(self)  # only after every attribute release() needs exists
         self.thread = threading.Thread(target=self._beat, daemon=True)
         self.thread.start()
         self.watchdog = threading.Thread(target=self._watch, daemon=True)
@@ -534,7 +534,7 @@ class Lease:
 
     def _beat(self):
         warned = False
-        first = True  # H1: the first heartbeat goes out at once and replaces the estimate of the lease start by a measured one
+        first = True  # the first heartbeat goes out at once and replaces the estimate of the lease start by a measured one
         while first or not self.stop.wait(max(HEARTBEAT_FLOOR, min(HEARTBEAT_MAX, self.ttl / 3))):
             first = False
             t0 = time.monotonic()
@@ -551,7 +551,7 @@ class Lease:
                     self.fenced = False
                     log("lease unknown to the broker (no fencing support); continuing without a slot guarantee")
                 return
-            elif not warned:  # N-C7: say so once instead of failing silently. 401/5xx/network: the deadline in _watch covers it
+            elif not warned:  # say so once instead of failing silently. 401/5xx/network: the deadline in _watch covers it
                 warned = True
                 log(f"heartbeat failed (HTTP {st}); retrying")
 
@@ -783,15 +783,15 @@ def acquire(broker, repo, job_id, runner, wait, trust, exclude, deadline_pad=15,
         body["exclude"] = sorted(exclude)
     extra = {PROFILE_HEADER: profile} if profile else None
     while True:
-        sent = time.monotonic()  # H1: before the request leaves; the lease clock starts here
+        sent = time.monotonic()  # before the request leaves; the lease clock starts here
         remaining = deadline - time.monotonic()
         body["wait"] = math.ceil(remaining)
         st, obj, hdr = broker.call("POST", "/lease", body, timeout=remaining + deadline_pad, headers=extra)
-        if st not in RETRYABLE_STATUSES or (st == 503 and obj.get("final") is True):  # H3: the broker says a retry cannot help
+        if st not in RETRYABLE_STATUSES or (st == 503 and obj.get("final") is True):  # the broker says a retry cannot help
             break
         try:
             retry = int(hdr.get("Retry-After", "5") or 5)
-        except ValueError:  # N-C7: a non-integer Retry-After is not a reason to fail
+        except ValueError:  # a non-integer Retry-After is not a reason to fail
             retry = 5
         retry = min(max(retry, 1), 600 if st == 503 and hdr.get("Retry-After") else 30)
         if deadline - time.monotonic() - retry <= 0:  # the pause outlasts the wait: nothing to gain by sleeping through it
@@ -817,7 +817,7 @@ def pick_engine(broker, repo, job_id, runner, wait, trust, proxy=None, platform=
         return lease, lease.url, f"leased engine {lease.engine}"
     first = lease.engine
     log(f"engine {first} is not reachable from this host; checking another engine before reporting it")
-    # C1: hold the first lease (a report needs it) and prove this host's network works by reaching a second
+    # hold the first lease (a report needs it) and prove this host's network works by reaching a second
     # engine. No report without that proof: a runner with a broken network must not cool a healthy engine.
     lease2, why = acquire(broker, repo, job_id, runner, min(wait, CORROBORATE_WAIT), trust, {first}, platform=platform, profile=profile, fenced=fenced)
     if not lease2:
@@ -869,7 +869,7 @@ def main(argv, env=os.environ):
     if tf:
         try:
             token = open(tf).read().strip()
-        except (OSError, ValueError):  # ValueError: not decodable; never print the exception (C2)
+        except (OSError, ValueError):  # ValueError: not decodable; never print the exception
             log("cannot read the token file")
     token = token or env.get("DAGGER_BROKER_TOKEN", "").strip()
     if token and not TOKEN_RE.fullmatch(token):
@@ -902,11 +902,11 @@ def main(argv, env=os.environ):
     try:
         proxy, ignored = proxy_from_env(env)
     except ValueError:  # never echo the value
-        # N1: an explicitly set but invalid DAGGER_LEASE_PROXY is fatal: no lease, and no fallback either
+        # an explicitly set but invalid DAGGER_LEASE_PROXY is fatal: no lease, and no fallback either
         # (the fallback would have to go through the same proxy)
         log("DAGGER_LEASE_PROXY must be socks5://host:port or http://host:port (no credentials); not running")
         return EX_TEMPFAIL
-    if ignored:  # S1: never the value, only the variable
+    if ignored:  # never the value, only the variable
         log(f"{ignored} ignored (not a usable socks5://host:port); connecting directly")
 
     child_env = {k: v for k, v in env.items() if k not in ("DAGGER_BROKER_TOKEN", "DAGGER_BROKER_TOKEN_FILE")}
@@ -923,7 +923,7 @@ def main(argv, env=os.environ):
     def forward(signum, _frame):
         if proc is None:  # still leasing: stop, the finally below releases
             raise SystemExit(128 + signum)
-        # the group gets the signal whether or not its leader still runs, and SIGKILL after SIGNAL_KILL_GRACE if anything ignores it (B3, B4)
+        # the group gets the signal whether or not its leader still runs, and SIGKILL after SIGNAL_KILL_GRACE if anything ignores it
         (group or Group(proc.pid)).escalate(signum, SIGNAL_KILL_GRACE)
         # Release now, marked as signal-caused, instead of after the command has ended: a runner that cancels a job
         # escalates to SIGKILL within seconds and the wrapper would never get to its release. The broker holds the slot for a
@@ -941,7 +941,7 @@ def main(argv, env=os.environ):
     try:
         engine_url, note = None, ""
         if broker_url and token and repo:
-            # F2: the fencing promise (the command dies with the wrapper) rests on the watchdog: it must be running before the broker is
+            # the fencing promise (the command dies with the wrapper) rests on the watchdog: it must be running before the broker is
             # told this client fences, and before the command starts. Without it the lease is asked for as an unfenced one (long tombstone).
             wd = start_watchdog()
             if wd is None:
@@ -949,7 +949,7 @@ def main(argv, env=os.environ):
             try:
                 lease, engine_url, note = pick_engine(Broker(broker_url, token, proxy=proxy), repo, job_id, runner,
                                                       wait, trust, proxy, platform, profile, fenced=wd is not None)
-            except ValueError:  # bad DAGGER_BROKER_URL; the text of an exception is never logged (C2)
+            except ValueError:  # bad DAGGER_BROKER_URL; the text of an exception is never logged
                 lease, note = None, "DAGGER_BROKER_URL must be http(s)://host[:port]"
         else:
             lease, note = None, "broker url, token or repo not configured"
@@ -966,7 +966,7 @@ def main(argv, env=os.environ):
                 # an aarch64 job on an amd64 engine "to try" (it fails late and hides the cause)
                 log(f"no engine with platform {platform} and no matching fallback (DAGGER_FALLBACK_PLATFORM); not running")
                 return EX_TEMPFAIL
-            if fallback and trust == "trusted":  # S-C3: unset DAGGER_TRUST is untrusted: fail closed
+            if fallback and trust == "trusted":  # unset DAGGER_TRUST is untrusted: fail closed
                 engine_url = fallback
                 log("using the fallback engine")
             elif args.get("require"):
@@ -1026,7 +1026,7 @@ def main(argv, env=os.environ):
             log("the command started with an invalid process id; it cannot be signalled, the slot stays held")
             raise
         if lease:
-            # B2: if this process is killed without a chance to release, the watchdog kills the command, so the slot is not used twice
+            # if this process is killed without a chance to release, the watchdog kills the command, so the slot is not used twice
             if wd is not None:
                 armed = arm_watchdog(wd, proc.pid)
                 if not armed and lease.fenced:
@@ -1034,7 +1034,7 @@ def main(argv, env=os.environ):
                     group.escalate(signal.SIGKILL, 0)
                     proc.wait()
                     return EX_TEMPFAIL
-                lease.guard = lambda w=wd: w[0].poll() is None  # F2: a watchdog that dies during the run ends the fenced command
+                lease.guard = lambda w=wd: w[0].poll() is None  # a watchdog that dies during the run ends the fenced command
             lease.arm(terminate_group)
         while True:
             try:
@@ -1047,9 +1047,9 @@ def main(argv, env=os.environ):
             return EX_FENCED
         return 128 - rc if rc < 0 else rc
     finally:
-        for s in old:  # N-C6: a follow-up signal must not kill us before the DELETE
+        for s in old:  # a follow-up signal must not kill us before the DELETE
             signal.signal(s, signal.SIG_IGN)
-        empty = group.settle() if group else proc is None  # B4; a started command without a Group is not known to be gone: the slot is released when nothing of the command runs any more
+        empty = group.settle() if group else proc is None  # a started command without a Group is not known to be gone: the slot is released when nothing of the command runs any more
         if not empty:
             log("the command's process group could not be emptied; the broker keeps the slot held")
         for l in list(LIVE):
@@ -1077,10 +1077,10 @@ if __name__ == "__main__":
     fill_std_fds()
     rc = main(sys.argv[1:])
     for f in (sys.stdout, sys.stderr):
-        if f is None:  # that descriptor was closed at the start: nothing to flush (G1)
+        if f is None:  # that descriptor was closed at the start: nothing to flush
             continue
         try:
             f.flush()
-        except (OSError, ValueError):  # a closed stderr must not turn the exit status into 120 (F1)
+        except (OSError, ValueError):  # a closed stderr must not turn the exit status into 120
             os._exit(rc if isinstance(rc, int) else 1)
     sys.exit(rc)

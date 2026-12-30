@@ -1329,8 +1329,8 @@ fn missing_gitmodules_section(path: &str) -> Error {
     }
 }
 
-// read-only header-match check, run before any deletion so a
-// refusal leaves the child worktree and index untouched (B4).
+// read-only header-match check, run before any deletion so a refusal leaves the
+// child worktree and index untouched.
 fn require_gitmodules_section_present(
     workdir: &Path,
     path: &str,

@@ -319,10 +319,8 @@ pub(crate) fn added_path_collision(
     Ok(added_path_collisions(repo, head, targets)?.into_iter().next())
 }
 
-// Every directory the target turns into a file is a separate collision
-// root; checking only the first leaves a later one to reach libgit2's own
-// checkout mid-way through, which gives a half-changed worktree. NGG-4248
-// (F4a).
+// Every directory the target turns into a file is its own collision root;
+// checking only the first leaves a half-changed worktree.
 pub(crate) fn added_path_collisions(
     repo: &Repository,
     head: Oid,

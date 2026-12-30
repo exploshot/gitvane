@@ -455,7 +455,7 @@ impl Addition<'_> {
     }
 
     // A private clone holds filtered files as stored: only such a form is
-    // taken, as it is. NGG-4444.
+    // taken, as it is.
     fn add_stored_form(
         &self,
         index: &mut Index,

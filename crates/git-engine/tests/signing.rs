@@ -278,7 +278,6 @@ fn commit_everything(repo: &Repository, message: &str, parents: &[&git2::Commit<
     repo.commit(None, &signature, &signature, message, &tree, parents).expect("commit")
 }
 
-// see NGG-4248
 #[test]
 fn an_ssh_signature_leaves_the_files_of_the_worktree_alone() {
     const SIGNER: &str = "#!/bin/sh\nfor argument do payload=$argument; done\nprintf '%s\\n' \"$payload\" > signed-path\nprintf 'ssh fixture\\n' > \"$payload.sig\"\n";
@@ -321,7 +320,6 @@ fn an_ssh_signature_leaves_the_files_of_the_worktree_alone() {
     assert!(!payload.exists(), "the private directory must be gone");
 }
 
-// see NGG-4248
 #[test]
 fn a_merge_driver_leaves_the_files_of_the_worktree_alone() {
     let (directory, repo) = fixture();
@@ -460,7 +458,6 @@ fn assert_rewritten_and_signed(repo: &Repository, base: git2::Oid) {
     }
 }
 
-// see NGG-4439
 #[test]
 fn a_planned_rebase_signs_with_the_configuration_of_the_source_repository() {
     let (directory, repo, base) = signed_rewrite_fixture();

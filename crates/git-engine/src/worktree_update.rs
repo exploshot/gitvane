@@ -80,9 +80,9 @@ pub(crate) fn update_worktree(
         .chain(crate::tree_switch::conflicted_index_paths(&index))
         .collect();
     let update = Update { repo, previous, tree, changes: &changes, sparse: &sparse };
-    // An ignored occupant is removed only after refuse_lost_work passes,
-    // under the lock, directly before the write, and put back if the
-    // write itself then fails. NGG-4248 (F4b).
+    // An ignored occupant is removed only after refuse_lost_work passes, under
+    // the lock, directly before the write, and put back if the write itself
+    // then fails.
     with_occupants_removed(repo, occupants, || {
         restoring_on_failure(repo, &changes, environment, &[], || {
             update.apply(&mut index, environment, fetches, &forced, conflicts)?;
@@ -216,9 +216,8 @@ fn fetch_before_lock(
     })
 }
 
-// Forced the filtered way a plain switch writes, overwrite not refuse.
-// The caller supplies forced: each one needs a different set outside the
-// cone, and computing it here would force the wrong one. NGG-4248 (F1).
+// Forced, as a plain filtered switch writes: overwrite, not refuse. The caller
+// supplies forced, as each needs a different set outside the cone.
 pub(crate) fn force_write_paths(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
@@ -388,9 +387,8 @@ struct Update<'a> {
 }
 
 impl Update<'_> {
-    // forced carries the paths that are written although the sparse cone
-    // excludes them (a conflict, in the filtered switch; the caller's own
-    // policy, in a forced reset). NGG-4248 (F9, F1).
+    // forced carries paths written although the sparse cone excludes them (a
+    // conflict in a filtered switch, the caller's policy in a forced reset).
     fn apply(
         &self,
         index: &mut Index,
@@ -417,8 +415,8 @@ impl Update<'_> {
         create_gitlinks(repo, &written)?;
         record(index, changes, sparse, forced)?;
         // Stages the same index write that materialized the worktree, so a
-        // crash between them never leaves conflict markers at stage 0 with
-        // no MERGE_HEAD to resume them. NGG-4248 (review M L5).
+        // crash between them never leaves conflict markers at stage 0 with no
+        // MERGE_HEAD to resume them.
         crate::tree_merge::stage_conflicts(index, conflicts)?;
         Ok(())
     }
@@ -550,8 +548,8 @@ fn refuse_lost_work(
     } else {
         BTreeSet::new()
     };
-    // An occupant this call is about to remove on the caller's behalf is
-    // not untracked work to protect; see F4(b) (NGG-4248).
+    // An occupant this call is about to remove on the caller's behalf is not
+    // untracked work to protect.
     let is_removed = |path: &[u8]| {
         removed.contains(path)
             || occupants.iter().any(|occupant| occupant.as_slice() == path)
@@ -705,7 +703,7 @@ fn record(
             !(IndexEntryExtendedFlag::SKIP_WORKTREE | IndexEntryExtendedFlag::INTENT_TO_ADD).bits();
         // A conflicted path is force-included although it sits outside the
         // sparse cone; see the forced set this shares with written() and
-        // unwritten_attributes(). NGG-4248 (F9).
+        // unwritten_attributes().
         if !sparse.contains(path) && !forced.contains(path) {
             entry.flags_extended |= IndexEntryExtendedFlag::SKIP_WORKTREE.bits();
         }

@@ -31,7 +31,7 @@ const BISECT_FIRST_PARENT_FILE: &str = "BISECT_FIRST_PARENT";
 const BISECT_EXPECTED_REV_FILE: &str = "BISECT_EXPECTED_REV";
 
 pub(super) const BISECT_SMALL_FILE_MAX_BYTES: u64 = 4096;
-// NGG-4248 Low 3: a backstop, not a realistic session ceiling.
+// A backstop, not a realistic session ceiling.
 pub(super) const BISECT_LOG_MAX_BYTES: u64 = 64 * 1024 * 1024;
 const SKIP_TERM: &str = "skip";
 const POSSIBLE_COMMIT_INVALID: &str = "a bisect range takes full commit ids only";

@@ -226,7 +226,6 @@ fn dirty_submodule_path(
     Ok(None)
 }
 
-// see NGG-4366
 pub(crate) fn first_dirty_submodule(
     repo_path: &str,
     environment: GitEnvironmentPolicy,

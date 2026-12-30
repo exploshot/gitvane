@@ -4814,7 +4814,7 @@ async fn live_guest_reads_embedded_manifest_from_base_image() {
     for field in ["rootfsSha256", "rootfsUncompressedBytes", "rootfsShippedBytes"] {
         assert!(fields.remove(field).is_some());
     }
-    // a repacked base keeps the old launcher entry inside, see NGG-4451
+    // a repacked base keeps the old launcher entry inside
     for manifest in [&mut actual, &mut expected] {
         let layers = manifest["layers"].as_array_mut().expect("guest layer population");
         let before = layers.len();

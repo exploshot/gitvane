@@ -78,8 +78,8 @@ fn similarity_threshold(options: &crate::merge_options::MergeOptions) -> f32 {
     }
 }
 
-// A bare find-renames=<n> (no `%`) reads as a decimal fraction before n's
-// own digits: =5 is .5 (50%), =100 is .100 (10%). NGG-4248 (review B Low1).
+// A bare find-renames=<n> (no `%`) reads as a decimal fraction before n's own
+// digits: =5 is .5 (50%), =100 is .100 (10%).
 fn rename_percent_fraction(value: u16) -> f32 {
     if value == 0 {
         return 0.0;
@@ -114,9 +114,8 @@ enum DirectoryRenamePolicy {
     Disabled,
 }
 
-// merge.directoryRenames is a tri-state, not a plain bool: "conflict" plus
-// any git boolean spelling (yes/no/on/off/1/0), not only "true"/"false".
-// NGG-4248 (review M L2).
+// merge.directoryRenames is a tri-state, not a plain bool: "conflict" plus any
+// git boolean spelling (yes/no/on/off/1/0), not only "true"/"false".
 fn directory_rename_policy(repo: &Repository) -> Result<DirectoryRenamePolicy, Error> {
     let config = repo.config().map_err(|error| git_err(OPERATION, error))?;
     match config.get_string("merge.directoryRenames") {
@@ -151,8 +150,8 @@ fn split_directory(path: &[u8]) -> (Option<&[u8]>, &[u8]) {
     }
 }
 
-// A gitlink's oid names a submodule commit, never a blob. git pairs no
-// empty files in a merge. NGG-4248 (review B H4).
+// A gitlink's oid names a submodule commit, never a blob. git pairs no empty
+// files in a merge.
 fn candidates(
     repo: &Repository,
     present: &FlatEntries,
@@ -305,9 +304,8 @@ fn unique_names<'a>(files: &'a [Candidate], used: &[bool]) -> HashMap<&'a [u8], 
     names
 }
 
-// Similarity is the share of bytes in lines (long ones cut into pieces)
-// that both files hold, so an inserted line moves nothing else. NGG-4248
-// (review B M3), proof in exp-fixB2/rn5-6 and exp-mergefix/run3.sh.
+// Similarity is the share of bytes in lines (long ones cut into pieces) that
+// both files hold, so an inserted line moves nothing else.
 const SIMILARITY_CHUNK_BYTES: usize = 64;
 
 type Chunks = BTreeMap<u64, usize>;
@@ -379,8 +377,8 @@ enum DirectoryTarget {
     Split,
 }
 
-// A directory counts as renamed only once nothing is left at the old path;
-// its files name the new one by majority. NGG-4248 (review B H3).
+// A directory counts as renamed only once nothing is left at the old path; its
+// files name the new one by majority.
 fn renamed_directories(
     renames: &RenameMap,
     mover: &SideView<'_>,

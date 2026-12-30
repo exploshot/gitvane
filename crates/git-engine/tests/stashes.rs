@@ -1001,7 +1001,6 @@ fn saving_compares_filtered_files_before_their_attributes_are_reset() {
     assert_eq!(saved_in(&stash, &fixture.repository, "data.low").unwrap(), "mine\n");
 }
 
-// see NGG-4426
 #[test]
 fn saving_leaves_an_untouched_filtered_file_on_disk() {
     let fixture = Fixture::new();

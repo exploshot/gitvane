@@ -190,9 +190,9 @@ fn restore_autostash(repo: &Repository, policy: GitEnvironmentPolicy) -> Result<
     let signature = reflog_identity(repo, policy)?;
     let mut update = transaction(repo, policy, OPERATION)?;
     update.lock_ref(STASH_REF)?;
-    // A ref created fresh (no prior stash) gets no reflog from set_target
-    // alone (libgit2 refdb_fs.c); build it explicitly so `git stash list`
-    // still finds the entry. See NGG-4248.
+    // A ref created fresh (no prior stash) gets no reflog from set_target alone
+    // (libgit2 refdb_fs.c); build it explicitly so `git stash list` still finds
+    // the entry.
     let mut log = repo.reflog(STASH_REF).map_err(|error| git_err(OPERATION, error))?;
     log.append(oid, &signature, Some(AUTOSTASH_MESSAGE))
         .map_err(|error| git_err(OPERATION, error))?;
@@ -510,7 +510,7 @@ fn system_hostname() -> Option<String> {
     if hostname.is_empty() { None } else { Some(hostname) }
 }
 
-// see NGG-4248: no getaddrinfo FQDN enrichment, unlike git's ident.c
+// no getaddrinfo FQDN enrichment, unlike git's ident.c
 fn default_identity() -> (String, String) {
     let (name, login) = match passwd_identity() {
         Some(identity) => identity,

@@ -127,7 +127,7 @@ pub(crate) fn create_autostash(
     draft.tree = worktree;
     draft.parents.push(index_commit);
     // No trailing newline: matches stash/save.rs and git's own "w" commit
-    // message byte-for-byte (NGG-4248).
+    // message.
     draft.message = format!("On {branch}: {MESSAGE}").into_bytes();
     let stash = write_commit_object(repo, policy, &draft, None)?;
     atomic_write::publish(&to.path(repo), format!("{stash}\n").as_bytes(), true)
@@ -149,7 +149,7 @@ fn reset_worktree_and_index(
 }
 
 // A failed reset's progress cannot be told reliably, so the stash is kept
-// reachable on refs/stash before the state file is removed. NGG-4248 (F3).
+// reachable on refs/stash before the state file is removed.
 fn recover_or_discard_autostash(
     repo: &Repository,
     policy: GitEnvironmentPolicy,
@@ -189,9 +189,9 @@ pub(crate) fn apply_autostash(
         theirs: MergeSide { tree: saved.tree_id(), label: "Stashed changes".into() },
         options: crate::merge_options::MergeOptions::default(),
     };
-    // A failure to even build the merge (an unparsable diff.renames, for
-    // one) must still land the changes in the stash list, not only in the
-    // state file this function is about to remove. NGG-4248 (M M1).
+    // A merge that cannot even be built (bad diff.renames) must still land the
+    // changes in the stash list, not only in the state file about to be
+    // removed.
     let merged = match merge_trees(repo, policy, &request, &|| Ok(())) {
         Ok(merged) => merged,
         Err(error) => {
@@ -209,7 +209,6 @@ pub(crate) fn apply_autostash(
     if let Err(error) = applied {
         // An outside-cone edit lives only in the stash until this write
         // succeeds; a duplicate stash entry is fine, losing it is not.
-        // NGG-4248 (F11).
         tracing::warn!(%error, "autostash reapply failed; keeping the changes in the stash");
         return end_kept_in_stash(repo, policy, from, stash, change);
     }

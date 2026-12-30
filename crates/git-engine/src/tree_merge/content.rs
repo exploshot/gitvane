@@ -189,9 +189,8 @@ fn normalize_cr_at_eol(bytes: &[u8]) -> Vec<u8> {
     split_lines_with_terminators(bytes).into_iter().flat_map(strip_cr).collect()
 }
 
-// NGG-4248: byte-exact only when ancestor/ours/theirs keep the same line
-// count (no insertion or deletion alongside the CR change); otherwise falls
-// back to the broader (space-and-CR) libgit2 EOL comparator below.
+// Byte-exact only when ancestor/ours/theirs keep the same line count; otherwise
+// the broader (space-and-CR) libgit2 EOL comparator below applies.
 fn reconstruct_cr_preserved(
     normalized_result: &[u8],
     ancestor_original: &[u8],
@@ -299,8 +298,8 @@ pub(crate) fn marker_size_for(repo: &Repository, path: &[u8]) -> Result<u16, Err
     let value = repo
         .get_attr_bytes(native, MARKER_SIZE_ATTRIBUTE, AttrCheckFlags::FILE_THEN_INDEX)
         .map_err(|error| git_err(OPERATION, error))?;
-    // git falls back to the default width on an unparsable
-    // conflict-marker-size instead of failing the merge. NGG-4248 (M L4).
+    // git falls back to the default width on an unparsable conflict-marker-size
+    // instead of failing the merge.
     Ok(match AttrValue::from_bytes(value) {
         AttrValue::String(text) => match text.parse::<u16>() {
             Ok(size) => size,

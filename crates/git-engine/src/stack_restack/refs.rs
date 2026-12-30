@@ -535,7 +535,7 @@ pub(super) fn require_clean_checkouts(
     Ok(())
 }
 
-// A failed refresh takes the references back. NGG-4444.
+// A failed refresh takes the references back.
 pub(super) fn move_and_refresh(
     repository: &RestackRepository,
     moves: &[BranchMove],
@@ -719,7 +719,7 @@ pub(super) fn refresh_stale_checkouts(
     Ok(())
 }
 
-// A full force checkout would fill a sparse checkout. See NGG-4426.
+// A full force checkout would fill a sparse checkout.
 fn force_checkout_head(
     repository: &Repository,
     guard: &LinkedWorktreeWriteGuard,

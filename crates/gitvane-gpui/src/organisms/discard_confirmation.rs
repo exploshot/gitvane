@@ -73,7 +73,7 @@ pub fn discard_confirmation(
     consequence_confirmation(ids, &text, &ConsequenceView::none(), true, on_confirm, on_cancel)
 }
 
-// NGG-4365: no Ctrl/Cmd+Enter where nothing can be brought back
+// no Ctrl/Cmd+Enter where nothing can be brought back
 pub fn consequence_confirmation(
     ids: ConfirmationIds,
     text: &ManagementConfirmation,

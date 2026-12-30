@@ -19,10 +19,8 @@ fn commit_file(path: &Path, name: &str, content: &str, message: &str) {
     real_git(path, &["commit", "-qm", message]);
 }
 
-// Commit objects carry an author/committer date, which the gitvane side
-// does not fix the way the real-git fixture commands do; comparing the
-// resulting tree rather than the commit or ref still proves every path's
-// content, mode and presence matches exactly. NGG-4248 (review M H1).
+// The commit dates are not pinned on the gitvane side, so comparing the tree
+// still proves content, mode and presence of every path.
 fn head_tree_id(path: &Path) -> Oid {
     let repository = Repository::open(path).expect("open repository");
     let head = repository.head().expect("HEAD");
@@ -30,9 +28,8 @@ fn head_tree_id(path: &Path) -> Oid {
     commit.tree().expect("HEAD tree").id()
 }
 
-// A merge autostash resets the worktree to HEAD before replaying the merge;
-// git never touches a skip-worktree path while doing so, present or not.
-// NGG-4248 (review M H1).
+// A merge autostash resets the worktree to HEAD before replaying the merge; git
+// never touches a skip-worktree path while doing so.
 #[test]
 fn merge_autostash_keeps_a_present_skip_worktree_edit() {
     let twin = TwinRepos::init("merge-autostash-skip-worktree");
@@ -79,7 +76,7 @@ fn merge_autostash_keeps_a_present_skip_worktree_edit() {
 }
 
 // Same mechanism, the other hiding flag, and a direct (non-apply-backend)
-// rebase rather than a merge. NGG-4248 (review M H1).
+// rebase rather than a merge.
 #[test]
 fn rebase_autostash_keeps_a_present_assume_unchanged_edit() {
     let twin = TwinRepos::init("rebase-autostash-assume-unchanged");
@@ -126,9 +123,8 @@ fn rebase_autostash_keeps_a_present_assume_unchanged_edit() {
     assert_worktree_matches(&twin);
 }
 
-// The sparse variant: a cone-excluded path that is nonetheless present and
-// edited on disk must survive the autostash's reset exactly like a manually
-// marked file does. NGG-4248 (review M H1).
+// The sparse variant: a cone-excluded path that is present and edited on disk
+// must survive the autostash reset like a marked file.
 #[test]
 fn merge_autostash_keeps_a_present_sparse_excluded_edit() {
     let twin = TwinRepos::init("merge-autostash-sparse-cone");
@@ -185,10 +181,8 @@ fn merge_autostash_keeps_a_present_sparse_excluded_edit() {
     assert_worktree_matches(&twin);
 }
 
-// A refused autostash reset (a path staged differently from HEAD with a
-// hidden edit on top) must remove the state file it just published;
-// otherwise every later autostash merge sees one already in progress, and
-// an unrelated commit would apply the stale stash on top. NGG-4248 (F3).
+// A refused autostash reset must remove the state file it just published, or a
+// later merge would apply the stale stash on top.
 #[test]
 fn a_refused_merge_autostash_leaves_no_state_file() {
     let twin = TwinRepos::init("merge-autostash-refused-leaves-no-state");
@@ -222,10 +216,8 @@ fn a_refused_merge_autostash_leaves_no_state_file() {
     );
 }
 
-// Whether the reset wrote anything before a held lock refuses it cannot be
-// told reliably from the caller, so the state file is still removed, but
-// only once the stash is reachable; nothing was written here, so the edit
-// stays exactly where the user left it. NGG-4248 (F3).
+// A held lock refuses the reset; the state file is removed only once the stash
+// is reachable, and the edit stays where it was.
 #[test]
 fn a_locked_index_during_merge_autostash_leaves_no_state_file_and_keeps_the_edit() {
     let twin = TwinRepos::init("merge-autostash-locked-index");

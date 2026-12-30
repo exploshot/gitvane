@@ -53,7 +53,7 @@ impl Blockers {
         self.tracked.is_empty() && self.untracked.is_empty() && self.ignored.is_empty()
     }
 
-    // git overwrites an ignored file by default, see NGG-4248
+    // git overwrites an ignored file by default
     fn blocks_merge(&self) -> bool {
         !self.tracked.is_empty() || !self.untracked.is_empty()
     }
@@ -566,9 +566,8 @@ fn integration_blockers(
             None => true,
         };
     let from = before.0;
-    // A merge writes only what the incoming side changed since the merge
-    // base and HEAD does not hold yet, so nothing else may block it, see
-    // NGG-4248
+    // A merge writes only what the incoming side changed since the merge base
+    // and HEAD does not hold yet, so nothing else may block it
     let diff_base = match (from, mode) {
         (Some(from), IntegrationChangesMode::Merge { .. }) => match repo.merge_base(from, to) {
             Ok(base) => Some(base),
@@ -601,7 +600,7 @@ fn integration_blockers(
         }
     }
     // Marked files (assume-unchanged, skip-worktree) block only where the
-    // integration writes, see NGG-4248
+    // integration writes
     let mut touched = touched_path_set(repo, diff_base, to)?;
     if diff_base != from {
         let ahead = touched_path_set(repo, from, to)?;

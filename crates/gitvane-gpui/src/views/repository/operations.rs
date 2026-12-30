@@ -1187,7 +1187,7 @@ impl RepositoryView {
         }
     }
 
-    // see NGG-4439: a refused later pick leaves the panel with an old pause.
+    // a refused later pick leaves the panel with an old pause.
     fn reread_session(&mut self, open: Box<BranchIntegrationSession>, cx: &mut Context<Self>) {
         let loading = self.runtime.read_operation(
             self.path.clone(),

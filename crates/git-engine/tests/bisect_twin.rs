@@ -420,7 +420,6 @@ impl Drop for Pair {
     }
 }
 
-// see NGG-4248
 #[test]
 fn taking_back_an_answer_matches_git_bisect_replay() {
     if child("taking_back_an_answer_matches_git_bisect_replay") {

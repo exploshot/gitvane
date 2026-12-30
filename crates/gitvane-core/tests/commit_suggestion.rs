@@ -412,32 +412,32 @@ async fn issue_of(branch: &str, bound: &[&str], sampled: &[&str]) -> Option<Stri
 #[tokio::test]
 async fn only_a_known_key_or_a_marked_number_is_the_issue_of_a_branch() {
     for (branch, issue) in [
-        ("fix/NGG-99-bug", Some("NGG-99")),
-        ("ngg-99", Some("NGG-99")),
-        ("feat/4380-suggest-message", Some("NGG-4380")),
-        ("fix/issue-12", Some("NGG-12")),
-        ("fix/crash-#12", Some("NGG-12")),
+        ("fix/ABC-99-bug", Some("ABC-99")),
+        ("abc-99", Some("ABC-99")),
+        ("feat/4380-suggest-message", Some("ABC-4380")),
+        ("fix/issue-12", Some("ABC-12")),
+        ("fix/crash-#12", Some("ABC-12")),
         ("fix/UTF-8-names", None),
         ("release/2026-12", None),
         ("release/2026-autumn", None),
         ("backup/2026-12-25", None),
-        ("ngg-2026-12-25", None),
+        ("abc-2026-12-25", None),
         ("fix/20261225-hotfix", None),
         ("dependabot/cargo/serde-1.0.200", None),
         ("v2-rewrite", None),
         ("feat/top-10-list", None),
         ("main", None),
     ] {
-        assert_eq!(issue_of(branch, &["NGG"], &[]).await.as_deref(), issue, "{branch}");
+        assert_eq!(issue_of(branch, &["ABC"], &[]).await.as_deref(), issue, "{branch}");
     }
 }
 
 #[tokio::test]
 async fn a_marked_number_needs_exactly_one_known_project() {
     let branch = "feat/4380-suggest";
-    assert_eq!(issue_of(branch, &["NGG"], &["OTHER"]).await.as_deref(), Some("NGG-4380"));
-    assert_eq!(issue_of(branch, &[], &["NGG"]).await.as_deref(), Some("NGG-4380"));
-    assert_eq!(issue_of(branch, &[], &["NGG", "OTHER"]).await, None);
+    assert_eq!(issue_of(branch, &["ABC"], &["OTHER"]).await.as_deref(), Some("ABC-4380"));
+    assert_eq!(issue_of(branch, &[], &["ABC"]).await.as_deref(), Some("ABC-4380"));
+    assert_eq!(issue_of(branch, &[], &["ABC", "OTHER"]).await, None);
     assert_eq!(issue_of(branch, &[], &[]).await, None);
 }
 
@@ -526,7 +526,7 @@ impl Repository {
                 vec![hunk(vec![(DiffLineOrigin::Addition, "fn added() {}")])],
             )],
             branch: Some("feat/4380-suggest-message".to_owned()),
-            ticket_keys: vec!["NGG".to_owned()],
+            ticket_keys: vec!["ABC".to_owned()],
         }
     }
 
@@ -599,12 +599,12 @@ async fn staged_material_carries_the_change_the_style_and_the_issue_as_data() {
     let gathered = repository.gather(false, new_hint()).await.expect("material");
 
     assert!(entry(&gathered.material, "src/lib.rs").contains("fn added() {}"));
-    assert!(entry(&gathered.material, "/commit message/style").contains("NGG-4380"));
+    assert!(entry(&gathered.material, "/commit message/style").contains("ABC-4380"));
     assert_eq!(
         entry(&gathered.material, "/commit message/titles by the same author"),
         "ändere die Nachricht"
     );
-    assert!(!gathered.instruction.contains("NGG-4380"));
+    assert!(!gathered.instruction.contains("ABC-4380"));
 }
 
 #[tokio::test]

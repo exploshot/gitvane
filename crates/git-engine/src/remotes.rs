@@ -617,9 +617,8 @@ fn remote_section_name(line: &str) -> Result<String, Error> {
 
 const FETCH_CONFIG_KEY: &str = "fetch";
 
-// git moves a rewritten `fetch` value to the end of the section, past
-// keys like `pushurl` it leaves untouched; match that on rename, rather
-// than replacing the value in place. See NGG-4248.
+// git moves a rewritten `fetch` value to the end of the section, past keys like
+// `pushurl`; match that on rename instead of replacing in place.
 fn relocate_fetch_updates(body: &str, updates: &[(String, String)]) -> String {
     if updates.is_empty() {
         return body.to_owned();
@@ -638,9 +637,8 @@ fn relocate_fetch_updates(body: &str, updates: &[(String, String)]) -> String {
             None => kept.push_str(line),
         }
     }
-    // NGG-4248 F6: the matched lines were cut out above; without their own
-    // trailing newline (a last line with none at end of file), appending
-    // would run the next value onto the same line.
+    // The matched lines were cut out above; without their own trailing newline,
+    // appending would run the next value onto the same line.
     if !appended.is_empty() && !kept.is_empty() && !kept.ends_with('\n') {
         kept.push('\n');
     }
@@ -650,9 +648,8 @@ fn relocate_fetch_updates(body: &str, updates: &[(String, String)]) -> String {
     kept
 }
 
-// git parses the key case-insensitively and may see the value quoted or
-// followed by a comment; reuse its own parser instead of comparing raw
-// text, so a rename still finds the refspec to move. See NGG-4248 F6.
+// git reads the key case-insensitively and may see the value quoted or
+// commented; reuse its parser so a rename still finds the refspec.
 fn fetch_value_in_line(line: &str) -> Option<String> {
     let text = format!("[remote \"gitvanesectionmarker\"]\n{}\n", line.trim_end_matches('\n'));
     let config = git2::Config::create_from_str(&text).ok()?;

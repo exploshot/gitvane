@@ -980,7 +980,7 @@ impl RenameSetting {
 }
 
 // diff.renames/merge.renames accept "copy"/"copies" alongside a git bool;
-// git2's get_bool rejects those words outright. NGG-4248 (review M M1).
+// git2's get_bool rejects those words outright.
 pub(crate) fn rename_setting(
     config: &git2::Config,
     key: &str,

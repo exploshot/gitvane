@@ -375,7 +375,6 @@ fn colliding_tag_name_is_refused_without_replacing_the_existing_tag() {
     assert_eq!(reference.target().unwrap(), fixture.head_oid);
 }
 
-// see NGG-4248
 #[test]
 fn a_tag_message_keeps_lines_that_start_with_a_number_sign() {
     const TEXT: &str = "#123 release\n\n# highlights\n";

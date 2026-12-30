@@ -227,10 +227,8 @@ fn resolve(path: &Path, file: &str, content: &[u8]) {
     real_git(path, &["add", "--", file]);
 }
 
-// A strategy option (no-renames, subtree=...) changes which path is really
-// conflicted (old-name.txt instead of subject.txt, or shifted under the
-// subtree prefix): ask git which paths are unmerged instead of guessing
-// one name per fixture (NGG-4248).
+// A strategy option changes which path is really conflicted: ask git which
+// paths are unmerged instead of guessing one name per fixture.
 fn resolve_conflicts(path: &Path, content: &[u8]) {
     let output = real_git_output(path, &["diff", "--name-only", "--diff-filter=U"]);
     assert!(output.status.success(), "list unmerged paths");

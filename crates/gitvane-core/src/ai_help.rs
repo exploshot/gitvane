@@ -457,7 +457,7 @@ pub async fn list_ai_help_models(
     list_models(&service.address, key.as_ref(), &mut cancel).await
 }
 
-// see NGG-4382 and NGG-4381: a yes counts only for the text it was given to
+// a yes counts only for the text it was given to
 const HISTORY_TEXT_VERSION: u8 = 2;
 
 #[derive(Serialize, Deserialize)]

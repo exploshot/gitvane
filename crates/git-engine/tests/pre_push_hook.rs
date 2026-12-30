@@ -225,7 +225,6 @@ fn lease_mismatch_still_refuses_with_no_verify() {
     assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), diverged);
 }
 
-// see NGG-4248
 #[test]
 fn configured_pre_push_hooks_all_read_the_refs_and_can_refuse() {
     let fixture = fixture_with_topic(true, CODE_FILE);

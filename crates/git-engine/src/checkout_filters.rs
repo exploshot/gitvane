@@ -249,8 +249,8 @@ fn planned_changes(
     Ok(changes)
 }
 
-// libgit2 reports no removal to a checkout's notify callback, and a
-// failing program must leave removed files in place. NGG-4444.
+// libgit2 reports no removal to a checkout's notify callback, and a failing
+// program must leave removed files in place.
 fn add_removals(
     repo: &Repository,
     object: Option<&Object<'_>>,
@@ -276,8 +276,8 @@ fn add_removals(
     Ok(())
 }
 
-// Runs the programs before a reference moves, so that a failing one
-// leaves everything as it was. NGG-4444.
+// Runs the programs before a reference moves, so that a failing one leaves
+// everything as it was.
 pub(crate) fn require_working_filters(repo: &Repository, from: Oid, to: Oid) -> Result<(), Error> {
     let failed = |error| git_err(OPERATION, error);
     if crate::agent_worktrees::is_managed_filter_worktree(repo)? {
@@ -431,9 +431,8 @@ fn is_gitlink_or_absent(version: Option<Version>) -> bool {
     version.is_none() || is_gitlink(version)
 }
 
-// A path backs up only when at least one side is a real file; a path that
-// is a gitlink on every side it has (or absent on the other) is a
-// submodule boundary, not plain file content to restore. See NGG-4248 (F1).
+// Back up only when a side is a real file; a gitlink on every side (or absent
+// on the other) is a submodule boundary, not file content to restore.
 fn touches_content(change: &Change) -> bool {
     !(is_gitlink_or_absent(change.old) && is_gitlink_or_absent(change.new))
 }
@@ -964,8 +963,8 @@ pub(crate) fn refresh_index(
     commit_index(repo, environment, lock)
 }
 
-// A clean program may answer differently each time, so an index written in
-// the same tick as its files must not send them through it again. NGG-4444.
+// A clean program may answer differently each time, so an index written in the
+// same tick as its files must not send them through it again.
 pub(crate) fn settle_file_timestamps() {
     thread::sleep(FILE_TIMESTAMP_TICK);
 }

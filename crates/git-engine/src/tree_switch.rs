@@ -61,9 +61,8 @@ pub(crate) fn switch_tree(
     switch_tree_forcing(repo, policy, from, to, ignored, &[])
 }
 
-// A conflicted path outside the sparse cone is still written for the user.
-// The stages go in with the files, so MERGE_HEAD never meets an index
-// without them. NGG-4248 (review B M5).
+// A conflicted path outside the sparse cone is still written for the user. The
+// stages go in with the files, so MERGE_HEAD never meets an index without them.
 pub(crate) fn switch_tree_forcing(
     repo: &Repository,
     policy: GitEnvironmentPolicy,
@@ -109,8 +108,8 @@ fn write_switched_tree(
     {
         refuse_index_divergence(repo, from_tree.as_ref(), to_tree, &touched)?;
         refuse_ignored_collisions(repo, to_tree, &touched, ignored)?;
-        // Deletion is update_worktree's job, after its own refusals and
-        // under its lock; see F4(b) (NGG-4248).
+        // Deletion is update_worktree's job, after its own refusals and under
+        // its lock.
         materialize_from(
             repo,
             from_tree.as_ref(),
@@ -154,10 +153,8 @@ fn write_switched_tree(
     with_restoring_locked_index(repo, written, restore_files).map(|(_, skipped, _)| skipped)
 }
 
-// Every occupant under the path the target tree turns into a file must be
-// checked, not only the first one a directory listing happens to return;
-// an ignored occupant never hides a real one behind it. Deletion is left to
-// the caller, after the last refusal and under the lock. NGG-4248 (M M2, F4).
+// Every occupant under a path the target turns into a file is checked; an
+// ignored one never hides a real one. The caller deletes, under lock.
 fn scan_added_path_occupants(
     repo: &Repository,
     to_tree: &Tree<'_>,
@@ -171,8 +168,8 @@ fn scan_added_path_occupants(
     let mut removable = BTreeSet::new();
     for occupant in occupants {
         let native = Path::new(OsStr::from_bytes(&occupant));
-        // A tracked occupant is the ordinary checkout's own job to remove;
-        // only an untracked one can be a genuine collision. NGG-4248 (M M2).
+        // A tracked occupant is the ordinary checkout's own job to remove; only
+        // an untracked one can be a genuine collision.
         if index.get_path(native, 0).is_some() {
             continue;
         }
@@ -204,7 +201,7 @@ fn added_path_root(to_tree: &Tree<'_>, leaf: &Path) -> Result<PathBuf, Error> {
 }
 
 // Files change only under the index lock, so a held lock leaves both the
-// worktree and the index as they were. See NGG-4248.
+// worktree and the index as they were.
 fn with_locked_index<T>(
     repo: &Repository,
     run: impl FnMut(&mut Index) -> Result<T, Error>,
@@ -235,7 +232,7 @@ fn with_restoring_locked_index<T>(
 }
 
 // libgit2's ignore_case index flag folds two exact names onto one entry and
-// drops a side; git compares tracked names exactly. See NGG-4248 (B/D H5).
+// drops a side; git compares tracked names exactly.
 pub(crate) fn with_exact_names<T>(
     repo: &Repository,
     run: impl FnOnce() -> Result<T, Error>,
@@ -259,7 +256,7 @@ pub(crate) fn with_exact_names<T>(
 }
 
 // On a disk that folds case, exact names would take an untracked Foo for a
-// stranger to foo. Two tracked files prove the disk apart. See NGG-4248.
+// stranger to foo. Two tracked files prove the disk apart.
 pub(crate) fn with_names_as_on_disk<T>(
     repo: &Repository,
     run: impl FnOnce() -> Result<T, Error>,
@@ -299,7 +296,7 @@ fn file_identity(metadata: &std::fs::Metadata) -> (u64, u64) {
 }
 
 // An index owned by the repository applies the .git, traversal and
-// protectNTFS/protectHFS checks before any file changes. See NGG-4248.
+// protectNTFS/protectHFS checks before any file changes.
 pub(crate) fn require_valid_paths<'a>(
     repo: &Repository,
     paths: impl Iterator<Item = &'a Vec<u8>>,
@@ -348,11 +345,8 @@ pub(crate) fn reset_worktree_to(
     let target_tree = find_tree(repo, tree)?;
     prepare_checkout(repo, policy, &target_tree)?;
     let change = OpenChange::begin(OPERATION)?;
-    // A filtered write goes through the same checkout-filter session a
-    // plain switch uses, LFS fetched before the index lock; see F1
-    // (NGG-4248). Only the LFS fetch runs ahead of the lock: the touched
-    // set itself depends on live index/workdir state and is recomputed
-    // once the lock is held, same as the unfiltered path below.
+    // A filtered write uses the same checkout-filter session as a switch, LFS
+    // fetched before the index lock; the touched set is recomputed under it.
     let mut fetches = if requires_filters(repo, target_tree.as_object())? {
         Some(crate::worktree_update::fetch_missing_lfs_objects(repo, policy, &[&target_tree])?)
     } else {
@@ -363,8 +357,8 @@ pub(crate) fn reset_worktree_to(
         let touched = hard_reset_touched_paths(repo, policy, &target_tree, index, assumed)?;
         if let Some(fetches) = fetches.take() {
             // A hard reset forces only a path that is, or was, conflicted;
-            // every other touched path outside the cone stays unwritten,
-            // the same as the unfiltered branch below. NGG-4248 (F1).
+            // every other touched path outside the cone stays unwritten, the
+            // same as the unfiltered branch below.
             let forced = conflicted_index_paths(index);
             return crate::worktree_update::force_write_paths(
                 repo,
@@ -420,7 +414,7 @@ pub(crate) fn reset_merge_over(
     })?;
     notify_index_changed(repo, policy, true, skip_worktree_changed)?;
     // reset_to, the only caller, clears rerere once after every reset kind
-    // completes; see NGG-4248 (review B new L4, rerere::clear ran twice).
+    // completes.
     change.complete();
     Ok(())
 }
@@ -442,14 +436,12 @@ fn write_merge_reset(
     let forced = conflicts.union(saved).cloned().collect();
     let sparse = SparsePatterns::read(repo, index)?;
     let (included, excluded) = sparse_split(&sparse, target, &touched, &conflicts)?;
-    // git's own `reset --merge` refuses an untracked file in the way of a
-    // path it must write and overwrites an ignored one; see NGG-4248
-    // (review D new L2), proof in exp-fixB2/reset_merge_untracked.
+    // git's own `reset --merge` refuses an untracked file in the way of a path
+    // it must write and overwrites an ignored one.
     refuse_untracked_collisions(repo, index, target, &included)?;
     if let Some(fetches) = fetches {
-        // A merge abort forces only conflicts, same as sparse_split above;
-        // an unconflicted path outside the cone stays unwritten. NGG-4248
-        // (F1).
+        // A merge abort forces only conflicts, same as sparse_split above; an
+        // unconflicted path outside the cone stays unwritten.
         return crate::worktree_update::force_write_paths(
             repo, policy, target, index, &touched, &forced, fetches,
         );
@@ -540,9 +532,8 @@ pub(crate) fn require_index_matches(repo: &Repository, tree: Oid) -> Result<(), 
     Ok(())
 }
 
-// A tree lookup error other than NotFound (a corrupt or unreadable object)
-// must propagate, never collapse into "path absent"; see NGG-4248 (review
-// B/D old L2).
+// A tree lookup error other than NotFound (a corrupt or unreadable object) must
+// propagate, never collapse into "path absent".
 pub(crate) fn optional_tree_entry(
     tree: &Tree<'_>,
     path: &Path,
@@ -655,9 +646,8 @@ fn hard_reset_touched_paths(
     let mut touched = index_diff_paths(repo, target, index)?;
     let mut options = git2::DiffOptions::new();
     options.update_index(false);
-    // A workdir diff runs inside a clean-filter session so a touched LFS
-    // file compares its pointer, not its smudged content, same as
-    // discard::changed_from already does. See F10 (NGG-4248).
+    // A workdir diff runs inside a clean-filter session so a touched LFS file
+    // compares its pointer, not its smudged content.
     let dirty = crate::external_filter::comparing_edits(repo, environment, || {
         repo.diff_index_to_workdir(Some(index), Some(&mut options))
             .map_err(|error| git_err(OPERATION, error))
@@ -711,9 +701,8 @@ fn refuse_unstaged_edit_within(
     for path in touched {
         options.pathspec(path.as_slice()).map_err(|error| git_err(OPERATION, error))?;
     }
-    // See F10 (NGG-4248): without a clean-filter session a touched LFS
-    // file's smudged content never matches the index's pointer oid, a
-    // false "unstaged changes" refusal libgit2's own diff cannot avoid.
+    // Without a clean-filter session a touched LFS file's smudged content never
+    // matches the index pointer: a false "unstaged changes" refusal.
     let dirty = crate::external_filter::comparing_edits(repo, environment, || {
         let diff = repo
             .diff_index_to_workdir(Some(&index), Some(&mut options))
@@ -735,8 +724,8 @@ fn refuse_untracked_collisions(
         return Ok(());
     };
     let tracked: BTreeSet<Vec<u8>> = index.iter().map(|entry| entry.path).collect();
-    // On a disk that folds case, lstat finds a tracked file under its old
-    // name too; that is no untracked file. See NGG-4248.
+    // On a disk that folds case, lstat finds a tracked file under its old name
+    // too; that is no untracked file.
     let mut tracked_files = BTreeSet::new();
     for path in included.iter().filter(|path| tracked.contains(*path)) {
         if let Some(metadata) = present(&workdir.join(OsStr::from_bytes(path)))? {
@@ -908,7 +897,7 @@ pub(crate) fn run_safe_checkout(
 }
 
 // A file that is there but not in the baseline may be an ignored one of the
-// person. NGG-4426.
+// person.
 fn restorable_paths(
     repo: &Repository,
     baseline: &Tree<'_>,
@@ -943,9 +932,8 @@ fn put_back_paths(
         .map_err(|error| git_err(OPERATION, error))
 }
 
-// Runs with exact names. On a disk that folds case, removing the old name
-// can take the new one with it, so what is gone is written again. Two
-// tracked names that differ only in case stay apart. NGG-4248 (B/D H5).
+// Runs with exact names. On a case-folding disk, removing the old name can take
+// the new one, so what is gone is written again.
 fn run_forced_checkout(
     repo: &Repository,
     target: &Tree<'_>,
@@ -1012,9 +1000,9 @@ pub(crate) fn sparse_split(
                     excluded.push((path.clone(), found.id(), found.filemode() as u32));
                 }
             }
-            // A file/symlink becoming a directory must still reach checkout
-            // to clear the stale entry, or it blocks the new directory's
-            // own paths. NGG-4248 (review B/D Low2).
+            // A file/symlink becoming a directory must still reach checkout to
+            // clear the stale entry, or it blocks the new directory's own
+            // paths.
             Ok(_) => included.push(path.clone()),
             Err(error) if error.code() == ErrorCode::NotFound => included.push(path.clone()),
             Err(error) => return Err(git_err(OPERATION, error)),
@@ -1126,9 +1114,8 @@ pub(crate) fn write_outside_cone(
         }
         refuse_if_any(occupied)?;
         if let Some(fetches) = fetches.take() {
-            // Every absent outside-cone path here is being materialized on
-            // purpose (an autostashed edit outside the cone); unlike reset,
-            // none of it stays unwritten. NGG-4248 (F1).
+            // Every absent outside-cone path here is materialized on purpose
+            // (an autostashed edit); unlike reset, none of it stays unwritten.
             crate::worktree_update::force_write_paths(
                 repo, policy, &target, index, &paths, &paths, fetches,
             )?;
@@ -1179,8 +1166,8 @@ pub(crate) fn refuse_dirty_sparse_exclusions(
 
 const SKIP_WORKTREE_FLAG: u16 = 0x4000;
 
-// libgit2 calls every SKIP_WORKTREE entry unmodified, git only an absent
-// one of a sparse checkout: it drops the mark in memory. See NGG-4248.
+// libgit2 calls every SKIP_WORKTREE entry unmodified, git only an absent one of
+// a sparse checkout: it drops the mark in memory.
 pub(crate) fn index_of_present_files(repo: &Repository) -> Result<Index, Error> {
     let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
     let marked: Vec<IndexEntry> =
@@ -1193,9 +1180,8 @@ pub(crate) fn index_of_present_files(repo: &Repository) -> Result<Index, Error> 
     for mut entry in marked {
         let relative = Path::new(OsStr::from_bytes(&entry.path));
         let present = present(&workdir.join(relative))?.is_some();
-        // A path reached only through an untracked symlink outside the cone
-        // is not present for sparse purposes; git keeps its skip-worktree
-        // mark and never follows the symlink. See NGG-4248 (F1 review).
+        // A path reached only through an untracked symlink outside the cone is
+        // not present: git keeps skip-worktree and never follows it.
         if present && !is_below_symlink(workdir, relative)? {
             entry.flags_extended &= !SKIP_WORKTREE_FLAG;
             index.add(&entry).map_err(|error| git_err(OPERATION, error))?;
@@ -1300,7 +1286,7 @@ fn move_head_reference(
     }
     if current == Some(target) {
         // Real git logs a same-value reset only under "HEAD" itself, never
-        // under the branch ref it resolves to; see NGG-4248.
+        // under the branch ref it resolves to.
         let head_name = if name == DETACHED_HEAD_NAME {
             name
         } else {

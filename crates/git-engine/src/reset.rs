@@ -188,9 +188,9 @@ fn require_expected_tip_and_clean_tree(
         .peel_to_commit()
         .map_err(|err| git_err(RESET, err))?;
     if tip.id() != expected {
-        // The same CAS semantics as tree_switch::reset_to's own late check,
-        // not ResetRefused/STALE_TIP; a caller handling one mismatch type
-        // handles both. See NGG-4248 (review B/D new Low 6).
+        // Same CAS semantics as tree_switch::reset_to's late check, not
+        // ResetRefused/STALE_TIP; a caller handling one mismatch type handles
+        // both.
         return Err(Error::RefOldValueMismatch {
             ref_name: format!("refs/heads/{}", request.branch_name),
             expected: expected.to_string(),
@@ -264,8 +264,8 @@ pub(crate) fn reset_hard_affected_paths(
             .diff_tree_to_index(Some(head_tree), Some(&index), None)
             .map_err(|err| git_err(RESET, err))?,
     );
-    // Read-only path computation; libgit2 otherwise best-effort refreshes
-    // and writes the on-disk index stat cache here. See NGG-4248.
+    // Read-only path computation; libgit2 otherwise best-effort refreshes and
+    // writes the on-disk index stat cache here.
     let mut no_write = DiffOptions::new();
     no_write.update_index(false);
     let mut dirty =

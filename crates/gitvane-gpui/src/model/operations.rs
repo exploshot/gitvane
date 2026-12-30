@@ -669,7 +669,7 @@ pub fn submit_plan(conflicts: &ConflictsModel) -> Result<OperationPlan, Operatio
                     request: session.request.clone(),
                 },
             };
-            // see NGG-4439: a refused signature leaves only Continue to do.
+            // a refused signature leaves only Continue to do.
             if session.pause.is_some() && conflicts.files().is_empty() {
                 vec![resume]
             } else {

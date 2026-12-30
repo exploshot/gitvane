@@ -23,7 +23,7 @@ const OBJECTS_DIRECTORY: &str = "objects";
 const OBJECT_FOLDER_LENGTH: usize = 2;
 const MAIN_WORKTREE: &str = "main";
 
-// NGG-4364: discard/undo refs only protect objects from gc, never reachable.
+// discard/undo refs only protect objects from gc, never reachable.
 pub(crate) fn is_recovery_ref(name: &str) -> bool {
     is_recovery_ref_bytes(name.as_bytes())
 }
@@ -168,8 +168,8 @@ pub(crate) fn recency_order<T>(
     });
 }
 
-// NGG-4364: returns what a step/day budgeted ledger evicts, oldest first;
-// kept_always ids are never evicted regardless of age or count.
+// Returns what a step/day budgeted ledger evicts, oldest first; kept_always ids
+// are never evicted regardless of age or count.
 pub(crate) fn recency_budget<T>(
     mut entries: Vec<(i64, T)>,
     retention_seconds: i64,

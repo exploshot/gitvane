@@ -685,7 +685,6 @@ fn chosen_agents(settings: &[(&str, &str)]) -> (Option<String>, Vec<String>) {
     })
 }
 
-// see NGG-4248
 #[test]
 fn transfer_programs_are_chosen_like_git_lfs_chooses_them() {
     type Setting<'a> = (&'a str, &'a str);
@@ -774,7 +773,6 @@ const UPPER: (&str, &str) = ("upper.clean", "tr [:lower:] [:upper:]");
 const CLEANED: &str = "oid sha256:6cce194f0b0896140660d06c906e6f66c36a267a15a76b52243678f03ed88555\n\
     size 10\n";
 
-// see NGG-4248
 #[test]
 fn extensions_run_in_the_order_git_lfs_runs_them() {
     let dash_first = format!(
@@ -826,7 +824,6 @@ fn extensions_run_in_the_order_git_lfs_runs_them() {
     }
 }
 
-// see NGG-4248
 #[test]
 fn a_skipped_download_leaves_even_stored_objects_as_pointers() {
     const PROCESS: &str = "git-lfs filter-process";

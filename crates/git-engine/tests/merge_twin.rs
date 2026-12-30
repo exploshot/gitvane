@@ -448,8 +448,8 @@ fn merge_table_matches_stock_git() {
     } else {
         let git_head = real_git(&twin.git_path, &["rev-parse", "HEAD"]);
         if git_head == before {
-            // A merge of an ancestor is a no-op: "Already up to date." moves
-            // no ref on either side. See NGG-4248 (review B H1).
+            // A merge of an ancestor is a no-op: "Already up to date." moves no
+            // ref on either side.
             assert_eq!(
                 outcome.head_oid, before,
                 "{case}: real git made no new commit but gitvane moved HEAD"

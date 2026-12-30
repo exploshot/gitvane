@@ -10,7 +10,6 @@ pub struct SwitchMutationContext {
     pub pull_rebase: Option<bool>,
 }
 
-// see NGG-4366
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum SwitchMutationRefusal {

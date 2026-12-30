@@ -98,7 +98,7 @@ pub(super) fn assert_results_match(twin: &TwinRepos) {
 }
 
 // Older git calls a replayed merge "(pick)" in the reflog and counts other
-// lines in rebase-merge/end; the commits are the same. See NGG-4248.
+// lines in rebase-merge/end; the commits are the same.
 pub(super) fn assert_replayed_merges_match(twin: &TwinRepos) {
     if running_git_version() < MERGE_STEPS_NAMED_AS_NOW {
         eprintln!("comparing the results only: this git names merge steps differently");
@@ -550,9 +550,8 @@ const COUSIN_CASES: &[&str] = &[
     "cousin-onto-rebase-cousins",
 ];
 
-// NGG-4248: rebase.rebaseMerges is newer than the engine's git 2.39, which
-// silently ignores the config, so the control side pins the mode via the
-// CLI flag instead; GitVane keeps reading the config.
+// rebase.rebaseMerges is newer than the engine's git 2.39, which ignores it, so
+// the control side pins the mode with the CLI flag.
 #[test]
 fn rebase_merges_keeps_a_cousin_parent_unless_rebase_cousins_is_set() {
     let Ok(label) = std::env::var(COUSIN_CHILD) else {

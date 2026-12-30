@@ -285,9 +285,8 @@ pub(crate) fn start(
         return Err(error);
     }
     write_worktree_ref(repo, policy, WorktreeRef::OrigHead, original)?;
-    // NGG-4248 F5: a refused start checkout must leave no rebase state behind
-    // (git leaves none either), so a later abort cannot discard edits made
-    // after the refusal instead of reporting "no rebase in progress".
+    // A refused start checkout must leave no rebase state behind, so a later
+    // abort cannot discard edits made after the refusal.
     if let Err(error) =
         tree_switch::switch_tree(repo, policy, Some(original), request.onto, IgnoredFiles::Keep)
     {
@@ -370,9 +369,8 @@ pub(crate) fn abort(
         return finish_cleanup(repo, policy, directory, from);
     }
     if head_name(repo)? == name && head(repo)? == original && files.read("autostash")?.is_none() {
-        // NGG-4248 review C L5: a failed exec can dirty the tree before any
-        // commit moves HEAD; discard it the same way the general abort path
-        // below does, instead of refusing the abort over it.
+        // A failed exec can dirty the tree before any commit moves HEAD;
+        // discard it like the abort path below instead of refusing the abort.
         let change = OpenChange::begin(OPERATION)?;
         reset_hard(repo, policy, original, tree_switch::AssumedUnchanged::Restore)?;
         files.remove_all()?;
@@ -415,7 +413,7 @@ fn import_apply_session(repo: &Repository, policy: GitEnvironmentPolicy) -> Resu
     if target.exists() {
         // A crash between finishing this import and removing the source can
         // leave both directories; if the target is fully written, finish the
-        // removal instead of refusing forever. See NGG-4248.
+        // removal instead of refusing forever.
         let stopped = target.read("stopped-sha")?;
         let ref_target = worktree_ref_target(repo, WorktreeRef::RebaseHead)?;
         let finished = match (target.read(APPLY_ORIGIN)?, stopped, ref_target) {
@@ -541,9 +539,8 @@ fn drive(repo: &mut Repository, policy: GitEnvironmentPolicy, action: &str) -> R
             return Ok(());
         };
         let pause = session.with_options(|| session.execute(line))?;
-        // NGG-4248 review C M1: re-read the todo after the step, so an exec
-        // script or hook that appended to it is not overwritten by the
-        // bytes read before the step ran.
+        // Re-read the todo after the step, so an exec script or hook that
+        // appended to it is not overwritten by the bytes read before.
         let refreshed = required(&session.files, TODO)?;
         let remaining = refreshed
             .strip_prefix(line.raw.as_slice())
@@ -727,9 +724,9 @@ impl Session<'_> {
             Command::Label(label) => self.label(label)?,
             Command::Reset(label) => {
                 let target = self.resolve_label(label)?;
-                // NGG-4248 F2: a sequencer reset moves HEAD within the same
-                // rebase, unlike --abort/--skip returning to the caller; keep
-                // assume-unchanged edits the way git does for this step.
+                // A sequencer reset moves HEAD within the same rebase, unlike
+                // --abort/--skip; keep assume-unchanged edits the way git does
+                // for this step.
                 reset_hard(self.repo, self.policy, target, tree_switch::AssumedUnchanged::Keep)?;
                 self.detach(target, &format!("{} (reset): '{label}'", self.action))?;
             }
@@ -773,7 +770,7 @@ impl Session<'_> {
                 options: self.merge_options()?,
             };
             let merged = merge_trees(self.repo, self.policy, &request, &|| Ok(()))?;
-            // NGG-4248: stop state before the worktree gets conflict markers.
+            // Stop state before the worktree gets conflict markers.
             if !merged.conflicts.is_empty() {
                 self.prepare_stop(oid)?;
             }
@@ -831,8 +828,8 @@ impl Session<'_> {
                 self.rewritten(oid, current)?;
             }
             StepResult::Conflict { oid, paths } => {
-                // NGG-4248: stop state is already written, before the
-                // worktree merge, by run_step's on_stop_known callback.
+                // Stop state is already written, before the worktree merge, by
+                // run_step's on_stop_known callback.
                 self.pass_step()?;
                 return Err(conflict(self.repo, oid, paths)?);
             }
@@ -959,16 +956,14 @@ impl Session<'_> {
         let merge = MergeState::read(self.repo)?;
         let head_before =
             self.files.read(HEAD_BEFORE)?.map(|value| parse_oid(&value)).transpose()?;
-        // NGG-4248 review C H1: a merge step can write state before the
-        // worktree is switched; redo it when nothing landed since, rather
-        // than committing HEAD's own tree as a false merge of the side.
+        // A merge step can write state before the worktree is switched; redo it
+        // when nothing landed, not commit HEAD's tree as a false merge.
         if merge.is_some() && !staged && head_before == Some(current) {
             return self.clear_stop();
         }
         let amend = self.files.read("amend")?.map(|value| parse_oid(&value)).transpose()?;
-        // NGG-4248 review C M2: an external merge started during an edit
-        // stop must not be silently folded into the edited commit, which
-        // would drop the merge's second parent without notice.
+        // An external merge started during an edit stop must not be folded into
+        // the edited commit, which would drop its second parent.
         if amend == Some(current) && merge.is_some() {
             return Err(failure(AMEND_DURING_MERGE));
         }
@@ -985,9 +980,8 @@ impl Session<'_> {
                 return self.clear_stop();
             }
         }
-        // NGG-4248 review C L3: HEAD moved past the recorded stop through
-        // the user's own commit; do not restamp more staged work with the
-        // stale saved message and author.
+        // HEAD moved past the recorded stop through the user's own commit; do
+        // not restamp more staged work with the stale message and author.
         if changed && amend.is_some() && amend != Some(current) && merge.is_none() {
             return Err(failure(STAGED_AFTER_OWN_COMMIT));
         }
@@ -1014,7 +1008,7 @@ impl Session<'_> {
                 self.commit(message, Some(author), parents, "pick", clean_up)?
             } else {
                 // git writes this one commit in a process of its own, and only
-                // its hooks see these variables. See NGG-4248.
+                // its hooks see these variables.
                 let action = format!("{} (continue)", self.action).into();
                 let _author = commit_hook_environment(&author, None);
                 let _action = HookEnvironment::add([(GIT_REFLOG_ACTION_ENV, action)]);
@@ -1076,9 +1070,8 @@ impl Session<'_> {
 
     fn fold(&self, oid: Oid, squash: bool, replace_message: bool) -> Result<(), Error> {
         let current = head(self.repo)?;
-        // NGG-4248 review C L4: mirrors pick()'s own guard so a crash after
-        // the squash/fixup commit but before consume() does not fold the
-        // same commit's message in twice on retry.
+        // Mirrors pick()'s own guard so a crash after the squash/fixup commit
+        // but before consume() does not fold the same message in twice.
         if self.was_rewritten(oid, current)? {
             return Ok(());
         }
@@ -1118,7 +1111,7 @@ impl Session<'_> {
                 allow_empty_message: false,
             },
             &|| Ok(()),
-            // NGG-4248: fold already wrote stop state above, unconditionally.
+            // fold already wrote stop state above, unconditionally.
             &no_stop,
         )?;
         remove_worktree_ref(self.repo, self.policy, WorktreeRef::CherryPickHead)?;
@@ -1418,8 +1411,8 @@ impl Session<'_> {
             }
             tree = merged.tree;
         }
-        // NGG-4248 review C H1: git overwrites an ignored file in the way
-        // of a rebase merge step rather than stopping for it.
+        // git overwrites an ignored file in the way of a rebase merge step
+        // rather than stopping for it.
         tree_switch::switch_tree(
             self.repo,
             self.policy,
@@ -1501,7 +1494,7 @@ impl Session<'_> {
     }
 
     // Drops REBASE_HEAD after a step that wrote it itself finishes clean;
-    // complete_stop/skip never call this (NGG-4248).
+    // complete_stop/skip never call this.
     fn clear_pick_stop(&self) -> Result<(), Error> {
         remove_worktree_ref(self.repo, self.policy, WorktreeRef::RebaseHead)?;
         self.clear_stop()
@@ -1560,8 +1553,8 @@ impl Session<'_> {
             )?;
         }
         self.cleanup_labels()?;
-        // The apply backend drops REBASE_HEAD at finish even with nothing
-        // left to replay; the merge backend never does (NGG-4248).
+        // The apply backend drops REBASE_HEAD at finish even with nothing left
+        // to replay; the merge backend never does.
         if self.files.read(APPLY_ORIGIN)?.is_some() {
             remove_worktree_ref(self.repo, self.policy, WorktreeRef::RebaseHead)?;
         }
@@ -1703,9 +1696,8 @@ fn commit_change(repo: &Repository, oid: Oid) -> Result<Option<ChangeId>, Error>
     commit_change_id(repo, &repo.find_commit(oid).map_err(git_failure)?)
 }
 
-// NGG-4248 / NGG-4423: shared tail for a normal finish and for resuming
-// after a crash between writing FINISHED_MARKER and this call running;
-// apply_autostash no-ops once its own state file is gone, never twice.
+// Shared tail for a normal finish and for resuming after a crash past
+// FINISHED_MARKER; apply_autostash never applies twice.
 fn finish_cleanup(
     repo: &mut Repository,
     policy: GitEnvironmentPolicy,
@@ -1783,9 +1775,8 @@ fn resolve_rewritten_chain(bytes: &[u8]) -> Result<Vec<(Oid, Oid)>, Error> {
     let text = std::str::from_utf8(bytes).map_err(|error| failure(&error.to_string()))?;
     let mut entries: Vec<(Oid, Oid)> = Vec::new();
     let mut by_source: HashMap<Oid, usize> = HashMap::new();
-    // NGG-4248 review C M4: a target can be shared by several still-open
-    // entries at once (pick A, fixup X, fixup Y all land on one commit in
-    // turn), so a single index per target silently dropped the others.
+    // Several open entries can share one target (pick A, fixup X, fixup Y), so
+    // one index per target would silently drop the others.
     let mut by_target: HashMap<Oid, Vec<usize>> = HashMap::new();
     for line in text.lines() {
         let (source, target) =

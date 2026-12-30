@@ -78,8 +78,8 @@ impl HookName {
         )
     }
 
-    // see NGG-4248: PrePush/ReferenceTransaction bound stdout and stderr
-    // separately (pre_push_hook::run_hook), so merging would hide one tail.
+    // PrePush and ReferenceTransaction bound stdout and stderr separately
+    // (pre_push_hook::run_hook), so merging would hide one tail.
     fn merges_stdout_into_stderr(self) -> bool {
         !matches!(self, Self::PrePush | Self::ReferenceTransaction)
     }

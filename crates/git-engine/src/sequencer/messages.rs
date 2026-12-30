@@ -83,7 +83,7 @@ pub(super) fn encode_for_commit(repo: &Repository, decoded: Vec<u8>) -> Result<V
     }
 }
 
-// NGG-4248: git reads undeclared bytes that are not UTF-8 as Latin-1.
+// git reads undeclared bytes that are not UTF-8 as Latin-1.
 fn decoded(bytes: &[u8], encoding: Option<&str>) -> Vec<u8> {
     let encoding = match encoding {
         None if std::str::from_utf8(bytes).is_err() => Some(UNDECLARED_ENCODING),

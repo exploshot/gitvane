@@ -406,7 +406,6 @@ pub fn pop_stash(
     crate::stash::list_stashes(repo_path)
 }
 
-// see NGG-4366
 pub(crate) fn pop_stash_reporting_removal(
     repo_path: &str,
     request: &StashPopRequest,

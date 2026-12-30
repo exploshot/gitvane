@@ -140,7 +140,6 @@ fn picked_commit(repo: &Repository) -> Result<Option<git2::Commit<'_>>, Error> {
     }
 }
 
-// see NGG-4248
 fn refuse_amend_during_operation(repo: &Repository) -> Result<(), Error> {
     let rebasing = state_exists(repo, REBASE_MERGE_DIRECTORY)?;
     let operation = if state_exists(repo, MERGE_HEAD)? {

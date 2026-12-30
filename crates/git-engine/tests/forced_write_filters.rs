@@ -12,11 +12,8 @@ fn signature() -> Signature<'static> {
     Signature::now("Forced write filters", "forced@example.test").expect("signature")
 }
 
-// F1 (NGG-4248): reset_worktree_to had no filter path at all, so a hard
-// reset over a path a smudge/clean filter governs (LFS among them) always
-// returned CheckoutFilterUnavailable, where real git's reset --hard works.
-// The fix routes a filtered forced write through the same filter session
-// an ordinary switch uses.
+// A hard reset over a path under a smudge/clean filter (LFS among them) must
+// work like git's: the forced write uses the switch's filter session.
 #[test]
 fn hard_reset_writes_a_filtered_path_instead_of_refusing() {
     test_support::isolate_ambient_git_config();
@@ -78,10 +75,8 @@ fn hard_reset_writes_a_filtered_path_instead_of_refusing() {
     );
 }
 
-// Point 5 (NGG-4248): a forced write's filter session fails under the same
-// restoring_on_failure rollback an ordinary checkout uses; a missing LFS
-// object (the smudge failing) must leave the worktree exactly as it was,
-// never half written.
+// A forced write's filter session rolls back like an ordinary checkout: a
+// missing LFS object must leave the worktree as it was.
 #[test]
 fn a_missing_lfs_object_during_a_hard_reset_leaves_the_worktree_unchanged() {
     test_support::isolate_ambient_git_config();
@@ -142,9 +137,8 @@ fn a_missing_lfs_object_during_a_hard_reset_leaves_the_worktree_unchanged() {
     );
 }
 
-// Point 1 (NGG-4248): force_write_paths derived forced from conflicted
-// index paths alone, so a filtered write_outside_cone path was silently
-// skipped and then lost with the state file create_autostash removed.
+// A filtered path written outside the cone must be forced too, or it is skipped
+// and lost with the removed state file.
 #[test]
 fn merge_autostash_materializes_a_filtered_edit_outside_the_sparse_cone() {
     test_support::isolate_ambient_git_config();

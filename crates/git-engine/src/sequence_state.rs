@@ -117,7 +117,7 @@ pub(crate) fn changes_in_the_way(
 }
 
 // Resolutions GitVane wrote itself join AUTO_MERGE, so they do not count as
-// changed by hand. NGG-4427.
+// changed by hand.
 pub(crate) fn record_automatic_resolutions(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
@@ -176,7 +176,7 @@ fn write_automatic_resolutions(
 }
 
 // What an abort would lose: files that no longer hold what the merge or the
-// picked commit left there. See NGG-4427.
+// picked commit left there.
 pub(crate) fn changed_by_hand(
     repo: &mut Repository,
     environment: GitEnvironmentPolicy,

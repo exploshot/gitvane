@@ -16,10 +16,8 @@ fn prepare_repository(path: &Path) {
     real_git(path, &["config", "core.logAllRefUpdates", "true"]);
 }
 
-// A fast-forward that turns a tracked directory into a file must clear
-// every occupant first, not stop at the first one a listing happens to
-// return; an ignored occupant is removed the same way git removes it, not
-// left to hide a real one behind it. NGG-4248 (review M M2).
+// A fast-forward turning a tracked directory into a file must clear every
+// occupant; an ignored one is removed as git removes it.
 #[test]
 fn fast_forward_turning_a_directory_into_a_file_clears_every_occupant() {
     let twin = TwinRepos::init("ff-directory-to-file-occupants");
@@ -62,10 +60,8 @@ fn fast_forward_turning_a_directory_into_a_file_clears_every_occupant() {
     assert_worktree_matches(&twin);
 }
 
-// Two directories turning into files in the same fast-forward are two
-// separate collision roots; checking only the first (the old
-// added_path_collision) leaves the second to reach libgit2's own checkout
-// mid-way, with its own ignored occupant never cleared. NGG-4248 (F4a).
+// Two directories turning into files are two collision roots; both must be
+// checked, or libgit2 reaches the second one mid-way.
 #[test]
 fn fast_forward_clears_occupants_under_every_directory_that_becomes_a_file() {
     let twin = TwinRepos::init("ff-two-directories-to-files-occupants");
@@ -114,10 +110,8 @@ fn fast_forward_clears_occupants_under_every_directory_that_becomes_a_file() {
     assert_worktree_matches(&twin);
 }
 
-// Deleting an ignored occupant is only safe once every other refusal for
-// the same switch has already passed; a later refusal (here, a path staged
-// differently from HEAD) must find the occupant exactly as the user left
-// it, not already removed. NGG-4248 (F4b).
+// An ignored occupant is deleted only after every other refusal passed; a later
+// refusal must find it exactly as the user left it.
 #[test]
 fn a_refused_fast_forward_never_deletes_an_ignored_occupant_first() {
     for staged in [true, false] {
@@ -169,10 +163,8 @@ fn refused_fast_forward_keeps_an_ignored_occupant(staged: bool) {
     );
 }
 
-// A failing filter clears an occupant out of the way, the same as a
-// successful write would, but must never cost it: the write's own rollback
-// puts the collision root back, and the occupant is restored with it.
-// NGG-4248 (F4b, point 4).
+// A failing filter must never cost the occupant it cleared: the rollback puts
+// the collision root and the occupant back.
 #[test]
 fn a_failing_filter_during_a_fast_forward_restores_a_cleared_ignored_occupant() {
     let twin = TwinRepos::init("ff-directory-to-file-filter-failure-keeps-occupant");

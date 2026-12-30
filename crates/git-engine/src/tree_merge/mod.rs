@@ -55,8 +55,8 @@ pub(crate) struct MergeRequest {
     pub(crate) options: crate::merge_options::MergeOptions,
 }
 
-// A conflict without any stage stops the merge like every other one, but
-// git keeps its path clean in the index. See NGG-4248.
+// A conflict without any stage stops the merge like every other one, but git
+// keeps its path clean in the index.
 pub(crate) struct ConflictStages {
     pub(crate) path: Vec<u8>,
     pub(crate) entries: [Option<(u32, Oid)>; 3],
@@ -76,7 +76,7 @@ pub(crate) struct TreeMerge {
 
 impl TreeMerge {
     // git lists conflicts in pathname order, whatever order the merge found
-    // them in; see NGG-4248.
+    // them in.
     pub(crate) fn staged_conflict_paths(&self) -> Vec<Vec<u8>> {
         let staged = self.conflicts.iter().filter(|conflict| conflict.is_staged());
         let mut paths: Vec<Vec<u8>> = staged.map(|conflict| conflict.path.clone()).collect();
@@ -106,8 +106,8 @@ impl MergeContext<'_> {
         self.depth == 0
     }
 
-    // git builds a virtual base from the original wherever the two sides
-    // could not be merged, never from one side. See NGG-4248.
+    // git builds a virtual base from the original wherever the two sides could
+    // not be merged, never from one side.
     fn kept(&self, entries: &PathEntries, kept: Entry) -> Option<Entry> {
         if self.recording() { Some(kept) } else { entries.base }
     }
@@ -206,9 +206,8 @@ fn merge_trees_at_depth(
     let ours_tree = find_tree(repo, request.ours.tree)?;
     let theirs_tree = find_tree(repo, request.theirs.tree)?;
     let style = conflict_style_from_config(repo)?;
-    // Subtree-shift guessing needs every path on both sides to score the
-    // best prefix, so only that rare, explicit option pays for a full
-    // walk; an ordinary merge costs by the touched paths. NGG-4248.
+    // Subtree-shift guessing scores every path on both sides, so only that
+    // rare, explicit option pays for a full walk.
     let use_overlay = !(depth == 0 && request.options.subtree_shift.is_some());
     let (base_entries, mut ours_entries, mut theirs_entries) = if use_overlay {
         let touched = diff_touched_entries(repo, &base_tree, &ours_tree, &theirs_tree)?;
@@ -252,8 +251,7 @@ fn merge_trees_at_depth(
     let trees = if use_overlay { [Some(&ours_tree), Some(&theirs_tree)] } else { [None, None] };
     let mut renamed = renames::detect(&ctx, &base_entries, &ours_entries, &theirs_entries)?;
     // git only infers a directory rename for the merge itself, never while
-    // recursively synthesizing a virtual base out of criss-cross merge
-    // bases. NGG-4248 (review M L1).
+    // recursively synthesizing a virtual base out of criss-cross merge bases.
     if ctx.recording() {
         renames::relocate(
             &ctx,
@@ -315,8 +313,8 @@ pub(crate) fn apply_merge(
     reuse_recorded_resolutions(repo, policy, merge)
 }
 
-// Split out so MERGE_HEAD is written only once the worktree update
-// succeeds, matching git's no-state-on-early-refusal. NGG-4248 (B/D H2).
+// Split out so MERGE_HEAD is written only once the worktree update succeeds,
+// matching git's no-state-on-early-refusal.
 pub(crate) fn apply_merge_worktree(
     repo: &Repository,
     policy: GitEnvironmentPolicy,
@@ -330,8 +328,7 @@ pub(crate) fn apply_merge_worktree(
         return Ok(());
     }
     // git writes AUTO_MERGE for a conflicted ort-strategy merge only, never a
-    // clean one; see NGG-4248 (review B/D new Low 3), proof in
-    // exp-fixB3/repo6 (clean merge leaves no AUTO_MERGE file).
+    // clean one.
     crate::operation_state::write_worktree_ref(
         repo,
         policy,
@@ -361,8 +358,8 @@ pub(crate) fn reuse_recorded_resolutions(
 }
 
 // ignore_case folds two paths that differ only in case onto one entry per
-// stage, dropping a conflict side on a case-sensitive disk; git itself
-// keeps both. See NGG-4248.
+// stage, dropping a conflict side on a case-sensitive disk; git itself keeps
+// both.
 pub(crate) fn stage_conflicts(
     index: &mut Index,
     conflicts: &[ConflictStages],
@@ -519,9 +516,8 @@ struct TouchedEntries {
     theirs: FlatEntries,
 }
 
-// Costs by the size of the change: diff_tree_to_tree already skips any
-// subtree whose oid matches on both sides, so only touched paths are
-// read. NGG-4248.
+// Costs by the size of the change: diff_tree_to_tree already skips any subtree
+// whose oid matches on both sides, so only touched paths are read.
 fn diff_touched_entries(
     repo: &Repository,
     base_tree: &Tree<'_>,
@@ -595,10 +591,8 @@ fn collect_delta(repo: &Repository, old: &Tree<'_>, new: &Tree<'_>) -> Result<De
     Ok(deltas)
 }
 
-// A delta's own mode is git2's DiffFile::mode, which panics on any raw
-// mode outside its known set; git normalises a regular file's mode (a
-// repository can still hold literal 100664/100600/100775) and never
-// rejects it. Reading the tree entry instead matches git. NGG-4248 (M M3).
+// DiffFile::mode panics on a raw mode outside git2's known set; git normalises
+// such modes (100664, 100600), so read the tree entry instead.
 fn tree_entry_mode(tree: &Tree<'_>, path: &[u8]) -> Result<Option<i32>, Error> {
     match tree.get_path(Path::new(OsStr::from_bytes(path))) {
         Ok(entry) => Ok(Some(entry.filemode())),
@@ -607,8 +601,8 @@ fn tree_entry_mode(tree: &Tree<'_>, path: &[u8]) -> Result<Option<i32>, Error> {
     }
 }
 
-// Builds only the directories a touched path runs through; a sibling
-// subtree keeps its baseline oid without being read. NGG-4248.
+// Builds only the directories a touched path runs through; a sibling subtree
+// keeps its baseline oid without being read.
 fn build_overlay_tree(
     repo: &Repository,
     baseline: &Tree<'_>,
@@ -622,8 +616,8 @@ fn build_overlay_tree(
     }
 }
 
-// A hostile tree can nest a path thousands of directories deep; recursing
-// once per level without a cap can exhaust the stack. NGG-4248 (M L3).
+// A hostile tree can nest a path thousands of directories deep; recursing once
+// per level without a cap can exhaust the stack.
 fn overlay_level(
     repo: &Repository,
     baseline: Option<&Tree<'_>>,
@@ -804,9 +798,8 @@ fn guessed_subtree_shift(ours: &FlatEntries, theirs: &FlatEntries) -> Option<Sub
     best.map(|(_, shift)| shift)
 }
 
-// NGG-4248: approximates git's undocumented shift-guessing heuristic by
-// picking the single top-level rename that maximizes path overlap; git's own
-// guess may pick a different depth or direction on ambiguous trees.
+// Approximates git's undocumented shift guess by the single top-level rename
+// with the most path overlap; git may differ on ambiguous trees.
 fn resolve_subtree_shift(
     ours: &FlatEntries,
     theirs: &FlatEntries,
@@ -955,12 +948,11 @@ fn merge_file(
     sources: &Sources<'_>,
 ) -> Result<FileMerge, Error> {
     let base = base.filter(|(_, mode)| is_regular_mode(*mode));
-    // Mode and content changes resolve independently; one never blocks
-    // the other. NGG-4248 (review B H6).
+    // Mode and content changes resolve independently; one never blocks the
+    // other.
     let merged_mode = resolve_regular_mode(base, ours.1, theirs.1);
-    // Content unmodified on one side never reaches a merge driver, even
-    // when the other side only changed mode; git takes the other side's
-    // content outright. NGG-4248 (review C merge_mode_and_content).
+    // Content unmodified on one side never reaches a merge driver, even if the
+    // other side only changed mode; git takes the other side's content.
     let base_oid = base.map(|(oid, _)| oid);
     if ours.0 == theirs.0 {
         let merged = (ours.0, merged_mode);
@@ -1095,8 +1087,8 @@ fn submodule_descendant(
     ours: Oid,
     theirs: Oid,
 ) -> Result<Option<Oid>, Error> {
-    // A non-UTF-8 gitlink path cannot be a submodule.* config key; there is
-    // no fast-path descendant check to make. See NGG-4248 (review B L2).
+    // A non-UTF-8 gitlink path cannot be a submodule.* config key; there is no
+    // fast-path descendant check to make.
     let Ok(name) = std::str::from_utf8(path) else {
         return Ok(None);
     };
@@ -1166,9 +1158,8 @@ fn stage_entry(entry: Option<(Oid, i32)>) -> Option<(u32, Oid)> {
     entry.map(|(oid, mode)| (mode as u32, oid))
 }
 
-// A regular file's raw mode can carry any permission bits a filesystem or
-// an old repository wrote (100664, 100600, ...); git treats every one of
-// them as a blob, never only the two canonical values. NGG-4248 (M M3).
+// A regular file's raw mode can carry any permission bits (100664, 100600,
+// ...); git treats every one of them as a blob.
 fn is_regular_mode(mode: i32) -> bool {
     mode & FILE_TYPE_MASK == MODE_BLOB & FILE_TYPE_MASK
 }
@@ -1226,7 +1217,6 @@ fn settle_directory_clashes(
         acc.result.remove(&path);
         // The file is staged at the aside path, single-sided: `path` is a
         // directory in the result and cannot also carry an index entry.
-        // See NGG-4248 (review B M12).
         let is_ours = sides[0].entries.contains_key(&path);
         let label = if is_ours { ctx.our_label } else { ctx.their_label };
         let aside = aside_path(&path, label, sides, &acc.result)?;

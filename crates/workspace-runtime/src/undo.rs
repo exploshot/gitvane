@@ -49,7 +49,7 @@ pub(crate) fn journalled<T>(
 
 pub(crate) type Journalled = (MutationResult, Option<UndoRejection>);
 
-// NGG-4364: a branch deletion needs a recorded undo step.
+// a branch deletion needs a recorded undo step.
 pub(crate) fn journalled_mutation(
     path: &str,
     scope: Option<UndoScope>,

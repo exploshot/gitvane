@@ -244,7 +244,7 @@ fn write_signed_by(
         .map_err(|error| git_err(OPERATION, error))
 }
 
-// see NGG-4439: source configures signing, target receives the object.
+// source configures signing, target receives the object.
 pub(crate) fn rewrite_commit(
     source: &Repository,
     target: &Repository,
@@ -577,7 +577,7 @@ fn move_head(
     Ok(())
 }
 
-// see NGG-4409: libgit2 takes an entry's old id from the entry before it
+// libgit2 takes an entry's old id from the entry before it
 fn moved_log<'repo>(
     repo: &'repo Repository,
     name: &str,
@@ -606,9 +606,8 @@ pub(crate) struct CommitRequestDraft<'a> {
     pub allow_empty: bool,
     pub allow_empty_message: bool,
     pub reflog: Vec<u8>,
-    // A true merge of an annotated tag carries its tag object's own raw
-    // headers (mergetag) forward onto the new commit; every other caller
-    // leaves this empty. See NGG-4248 (review B new M5).
+    // A true merge of an annotated tag carries the tag's raw headers (mergetag)
+    // onto the new commit; every other caller leaves this empty.
     pub extra_headers: Vec<(String, Vec<u8>)>,
 }
 

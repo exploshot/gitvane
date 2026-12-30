@@ -430,8 +430,8 @@ pub(super) fn preflight_rebase_checkout(
     checkout_rebase_tree(source, &tree, None, session.publication_only, true)
 }
 
-// Restricted to the sparse cone, or a sparse checkout gains every path
-// of the target tree. See NGG-4426.
+// Restricted to the sparse cone, or a sparse checkout gains every path of the
+// target tree.
 fn checkout_rebase_tree(
     source: &Repository,
     tree: &git2::Tree<'_>,

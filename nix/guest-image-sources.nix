@@ -2,7 +2,7 @@
 
 let
   lib = pkgs.lib;
-  # the package set holds a copy without its source, see NGG-4451
+  # the package set holds a copy without its source
   libidn2Of = set: set.callPackage "${set.path}/pkgs/development/libraries/libidn2" { };
   # sources and licence texts go out with the image
   copyleft = (with pkgs; [

@@ -121,7 +121,7 @@ fn parse_search_nodes(
     Ok(items)
 }
 
-// Search lag can return archived or closed PRs; D6 lists neither.
+// Search lag can return archived or closed PRs; neither is listed.
 fn parse_search_node(
     node: SearchNode,
     bucket: PrInboxBucket,

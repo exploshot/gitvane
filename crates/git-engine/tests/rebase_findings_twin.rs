@@ -878,9 +878,8 @@ fn continue_hook_environment(twin: &TwinRepos) {
     assert_results_match(twin);
 }
 
-// NGG-4248 review C H1: a merge step that fails between writing its state
-// and finishing the worktree switch must redo the merge on continue, not
-// silently commit HEAD's own tree as a false merge of the side branch.
+// A merge step that fails between writing state and switching must redo the
+// merge on continue, not commit HEAD's tree as a false merge.
 fn merge_step_untracked_redo(twin: &TwinRepos) {
     both(twin, |path| {
         prepare_repository(path);
@@ -920,8 +919,8 @@ fn merge_step_untracked_redo(twin: &TwinRepos) {
     assert_replayed_merges_match(twin);
 }
 
-// NGG-4248 review C M1: an exec script that appends to the todo must not be
-// silently dropped by a stale, pre-step copy of the todo bytes.
+// An exec script that appends to the todo must not be silently dropped by a
+// stale, pre-step copy of the todo.
 fn exec_appended_pick_is_not_dropped(twin: &TwinRepos) {
     both(twin, |path| {
         prepare_repository(path);
@@ -944,8 +943,8 @@ fn exec_appended_pick_is_not_dropped(twin: &TwinRepos) {
     assert_results_match(twin);
 }
 
-// NGG-4248 review C M2: a merge started by hand during an edit stop must
-// refuse continue rather than silently amend away its second parent.
+// A merge started by hand during an edit stop must refuse continue rather than
+// silently amend away its second parent.
 fn edit_stop_merge_refuses_amend(twin: &TwinRepos) {
     both(twin, |path| {
         prepare_repository(path);
@@ -971,8 +970,8 @@ fn edit_stop_merge_refuses_amend(twin: &TwinRepos) {
     assert_results_match(twin);
 }
 
-// NGG-4248 review C M3: a hook refusal on a clean pick must still leave
-// MERGE_MSG so a later continue can finish the commit (cherry_pick.rs:97).
+// A hook refusal on a clean pick must still leave MERGE_MSG so a later continue
+// can finish the commit.
 fn cherry_pick_hook_refusal_keeps_merge_message(twin: &TwinRepos) {
     both(twin, |path| {
         prepare_repository(path);
@@ -1006,8 +1005,8 @@ fn cherry_pick_hook_refusal_keeps_merge_message(twin: &TwinRepos) {
     assert_results_match(twin);
 }
 
-// NGG-4248 review C M4: a chain of fixups must rewrite every source commit
-// to the final oid, not silently drop a sibling sharing the same target.
+// A chain of fixups must rewrite every source commit to the final oid, not drop
+// a sibling sharing the same target.
 fn fixup_chain_rewrites_every_source(twin: &TwinRepos) {
     both(twin, |path| {
         prepare_repository(path);
@@ -1043,9 +1042,8 @@ fn fixup_chain_rewrites_every_source(twin: &TwinRepos) {
     assert_results_match(twin);
 }
 
-// NGG-4248 review C L3: once the user's own commit moves HEAD past the
-// recorded edit stop, further staged changes must refuse continue rather
-// than restamp them with the stale saved author and message.
+// Once the user's own commit moves HEAD past the edit stop, staged changes must
+// refuse continue, not get the stale author and message.
 fn edit_stop_extra_staged_change_refuses_continue(twin: &TwinRepos) {
     both(twin, |path| {
         prepare_repository(path);
@@ -1066,8 +1064,8 @@ fn edit_stop_extra_staged_change_refuses_continue(twin: &TwinRepos) {
     assert_results_match(twin);
 }
 
-// NGG-4248 review C L4: redoing a squash that was already folded in must be
-// a no-op, not a second concatenation of the replayed message.
+// Redoing a squash that was already folded in must be a no-op, not a second
+// concatenation of the replayed message.
 fn fold_redo_does_not_double_the_message(twin: &TwinRepos) {
     both(twin, |path| {
         prepare_repository(path);
@@ -1099,8 +1097,8 @@ fn fold_redo_does_not_double_the_message(twin: &TwinRepos) {
     assert_results_match(twin);
 }
 
-// NGG-4248 review C L5: a dirty tree left before any pick ever ran must not
-// block an abort back to the original, unmoved HEAD.
+// A dirty tree left before any pick ran must not block an abort back to the
+// original, unmoved HEAD.
 fn detached_abort_discards_a_dirty_tree_before_any_pick(twin: &TwinRepos) {
     both(twin, |path| {
         prepare_repository(path);
@@ -1135,9 +1133,8 @@ fn detached_abort_discards_a_dirty_tree_before_any_pick(twin: &TwinRepos) {
     assert_results_match(twin);
 }
 
-// NGG-4248 F2: a sequencer "reset" step inside a rebase with merges must
-// keep an assume-unchanged edit the way git does, not restore it from the
-// commit the reset lands on.
+// A "reset" step in a rebase with merges must keep an assume-unchanged edit, as
+// git does, not restore it from the target commit.
 fn reset_keeps_assume_unchanged_edit(twin: &TwinRepos) {
     both(twin, |path| {
         prepare_repository(path);
@@ -1165,8 +1162,8 @@ fn reset_keeps_assume_unchanged_edit(twin: &TwinRepos) {
     );
 }
 
-// NGG-4248 F7: an exec script that shortens git-rebase-todo below the
-// length of its own line and exits non-zero must fail cleanly, not panic.
+// An exec script that shortens git-rebase-todo below its own line and exits
+// non-zero must fail cleanly, not panic.
 fn exec_shortens_todo_without_panicking(twin: &TwinRepos) {
     let path = &twin.gitvane_path;
     prepare_repository(path);
@@ -1182,7 +1179,6 @@ fn exec_shortens_todo_without_panicking(twin: &TwinRepos) {
     assert!(matches!(error, Error::Git { .. }), "{error:?}");
 }
 
-// see NGG-4248
 fn filtered_abort(twin: &TwinRepos, operation: &str) {
     both(twin, |path| {
         prepare_repository(path);
@@ -1235,7 +1231,6 @@ fn filtered_abort(twin: &TwinRepos, operation: &str) {
     assert_results_match(twin);
 }
 
-// see NGG-4248
 fn sparse_outside_change(twin: &TwinRepos, operation: &str) {
     both(twin, |path| {
         prepare_repository(path);

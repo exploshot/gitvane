@@ -303,7 +303,7 @@ fn mark(
     if log_command {
         log.extend(format!("git bisect {term} {oid}\n").as_bytes());
     }
-    // NGG-4248 Low 3: validated before the ref write, not after.
+    // Validated before the ref write, not after.
     let prepared = prepared_log(repo, &log)?;
     set_ref(repo, &name, oid, environment)?;
     write(repo, LOG, &prepared)
@@ -345,7 +345,7 @@ fn switch_head(
             .ok_or_else(|| invalid("HEAD is not a local branch"))?
             .to_owned()
     };
-    // NGG-4248 Low 1: locked and compared before switch_tree writes.
+    // Locked and compared before switch_tree writes.
     let mut transaction = crate::ref_transaction::transaction(repo, environment, OPERATION)?;
     transaction.lock_ref("HEAD")?;
     let locked = repo.refname_to_id("HEAD").map_err(|error| git_err(OPERATION, error))?;
@@ -435,7 +435,7 @@ fn return_to(
     environment: GitEnvironmentPolicy,
 ) -> Result<(), Error> {
     let name = format!("{BRANCH_PREFIX}{target}");
-    // NGG-4248 Medium 3: branch before tag, matching git checkout.
+    // Branch before tag, matching git checkout.
     let (oid, branch) = if target != "HEAD" {
         match repo.find_reference(&name) {
             Ok(reference) => {

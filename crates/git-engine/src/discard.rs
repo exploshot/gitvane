@@ -699,7 +699,7 @@ fn confirmed_mismatch(request: &DiscardRequest, lost: &[String]) -> bool {
     !confirmed.is_empty() && confirmed != actual
 }
 
-// NGG-4365: the whole entry is saved under a private ref before the action runs.
+// The whole entry is saved under a private ref before the action runs.
 pub(crate) fn capture_around<T>(
     repo: &Repository,
     request: DiscardRequest,
@@ -1006,7 +1006,7 @@ pub fn expire_discards(repo_path: &str, environment: GitEnvironmentPolicy) -> Re
     cleanup(&repo, None, environment, &mut 0)
 }
 
-// NGG-4365: oldest evicted first; a blob shared by entries counts once.
+// Oldest evicted first; a blob shared by entries counts once.
 fn cleanup(
     repo: &Repository,
     kept: Option<&str>,

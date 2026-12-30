@@ -377,7 +377,6 @@ where
     Ok((scope, commits, truncated))
 }
 
-// see NGG-4382
 pub async fn explain_basis<E, F, Fut>(
     path: PathBuf,
     request: ExplainMaterialRequest,

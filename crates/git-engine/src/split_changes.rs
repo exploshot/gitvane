@@ -991,7 +991,7 @@ fn head_matches(repo: &Repository, snapshot: &Snapshot, expected: Oid) -> Result
         && repo.refname_to_id(HEAD_REF).map_err(failed)? == expected)
 }
 
-// NGG-4381: written only over the state last read, under index.lock.
+// Written only over the state last read, under index.lock.
 fn publish_index(
     repo: &Repository,
     environment: GitEnvironmentPolicy,

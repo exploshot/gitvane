@@ -4091,7 +4091,6 @@ fn subtree_restack_preserves_the_parent_and_sibling_and_replays_descendants() {
 const ADVANCED_PARENT_FILE: &str = "advanced-parent.txt";
 const ADVANCED_PARENT_CONTENT: &str = "advanced parent\n";
 
-// see NGG-4439
 #[test]
 fn a_restack_signs_every_rewritten_commit_and_stacks_on_the_signed_ids() {
     let scenario = linear_scenario("restack-signed");

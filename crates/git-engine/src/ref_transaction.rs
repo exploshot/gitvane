@@ -125,7 +125,6 @@ impl<'repo> RefTransaction<'repo> {
         Ok(())
     }
 
-    // see NGG-4248
     fn hook(
         &self,
         preparing: bool,

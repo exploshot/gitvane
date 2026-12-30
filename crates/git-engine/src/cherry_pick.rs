@@ -92,7 +92,7 @@ fn continue_with_resolution_commit(
 ) -> Result<CherryPickOutcome, Error> {
     let sequencer_options = crate::sequencer::read_sequencer_options(repo)?;
     if sequencer_options.no_commit {
-        // NGG-4248: -n leaves nothing marking this step done.
+        // -n leaves nothing marking this step done.
         return Err(validation_error(NO_COMMIT_CONTINUE_UNSUPPORTED));
     }
     let remaining = pending_remaining(repo)?;
@@ -105,9 +105,9 @@ fn continue_with_resolution_commit(
         committer: None,
         committer_date: None,
         message,
-        // NGG-4248: no -m escape hatch here.
+        // no -m escape hatch here.
         clean_up: CleanUp::Strip,
-        // NGG-4248 review D6: hooks differ from a conflict-free pick.
+        // Hooks differ from a conflict-free pick.
         hooks: HookPolicy {
             pre: Some(HookName::PreCommit),
             prepare: Some(PrepareSource::Merge),
@@ -131,7 +131,7 @@ fn continue_resumed_sequence(
     if SequencerFiles::read(repo)?.is_none() {
         return Err(validation_error(NO_ACTIVE_CHERRY_PICK));
     }
-    // NGG-4248: git also refuses here.
+    // git also refuses here.
     if crate::sequencer::read_sequencer_options(repo)?.no_commit {
         return Err(validation_error(NO_COMMIT_CONTINUE_UNSUPPORTED));
     }
@@ -165,7 +165,7 @@ pub fn abort_cherry_pick(
         Some(oid) => oid,
         None => head_oid(&repo)?,
     };
-    // NGG-4248: ORIG_HEAD/reflog written even when HEAD does not move.
+    // ORIG_HEAD/reflog are written even when HEAD does not move.
     crate::native_rebase::refuse_untracked_in_the_way(&repo, restore_to)?;
     crate::tree_switch::reset_to(
         &repo,
@@ -233,7 +233,7 @@ fn run_sequence(
     pending: Vec<Oid>,
     multi: bool,
 ) -> Result<CherryPickOutcome, Error> {
-    // NGG-4248 review D5: read once per call.
+    // Read once per call.
     let sequencer_options = crate::sequencer::read_sequencer_options(repo)?;
     let action = StepAction::Pick { mainline: sequencer_options.mainline };
     let progress = crate::sequencer::drive_sequence(

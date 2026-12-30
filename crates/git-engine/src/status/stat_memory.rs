@@ -29,7 +29,7 @@ pub(super) struct Refreshed {
     pub(super) stat: Stat,
 }
 
-// Reads never write the index: see NGG-3276, NGG-3278, NGG-4263
+// Reads never write the index.
 static REFRESHED: LazyLock<Mutex<HashMap<PathBuf, Arc<RefreshedStats>>>> =
     LazyLock::new(Mutex::default);
 

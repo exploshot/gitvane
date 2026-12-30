@@ -31,7 +31,6 @@ impl AiHelpFunction {
     }
 }
 
-// see NGG-4382
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AiHelpConsentScope {

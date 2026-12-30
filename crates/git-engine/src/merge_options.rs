@@ -107,9 +107,8 @@ pub(crate) fn parse_strategy_options(raw: &[u8]) -> Result<MergeOptions, Error> 
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
     let mut options = MergeOptions::default();
     for raw_token in tokenize(text)? {
-        // strategy_opts holds a quoted bare name on this engine's git and
-        // an unquoted "--option" token on another; both name one option
-        // (NGG-4248 join16, exp-join16/seq/t4).
+        // strategy_opts holds a quoted bare name on one git and an unquoted
+        // "--option" token on another; both name one option.
         let token = match raw_token.strip_prefix("--") {
             Some(rest) => rest.to_owned(),
             None => raw_token,

@@ -1156,7 +1156,6 @@ const CONFIG_HOOK_CASES: [ConfigHookCase; 11] = [
     },
 ];
 
-// see NGG-4248
 #[test]
 fn hooks_from_the_configuration_run_like_git() {
     if child() {
@@ -1194,7 +1193,6 @@ fn hooks_from_the_configuration_run_like_git() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-// see NGG-4248
 #[test]
 fn a_configured_reference_transaction_hook_can_refuse_a_commit() {
     if child() {
@@ -1248,7 +1246,6 @@ pub(crate) fn resolved_operation(path: &Path, start: &[&str], conflicts: bool) {
     }
 }
 
-// see NGG-4248
 #[test]
 fn an_amend_during_an_operation_keeps_the_operation() {
     if child() {
@@ -1284,7 +1281,6 @@ fn an_amend_during_an_operation_keeps_the_operation() {
     }
 }
 
-// see NGG-4248
 #[test]
 fn a_commit_during_a_pick_or_revert_has_the_author_git_gives_it() {
     if child() {
@@ -1311,7 +1307,6 @@ fn a_commit_during_a_pick_or_revert_has_the_author_git_gives_it() {
     }
 }
 
-// see NGG-4248
 #[test]
 fn an_amend_that_would_empty_the_commit_is_refused() {
     if child() {

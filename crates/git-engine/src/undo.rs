@@ -110,7 +110,6 @@ struct ResolvedRef {
     value: Option<RefValueRecord>,
 }
 
-// NGG-4364
 pub struct UndoScope {
     pub kind: UndoKind,
     pub label: String,
@@ -121,7 +120,6 @@ pub struct UndoScope {
     pub continuation: bool,
 }
 
-// NGG-4364
 pub struct PendingUndo {
     discard_id: Option<String>,
     discard_lost: bool,
@@ -608,7 +606,7 @@ fn tidy_and_evict(
     }
 }
 
-// NGG-4364: Ok(None) tracks nothing; caller still runs the operation.
+// Ok(None) tracks nothing; caller still runs the operation.
 pub fn begin_undo(
     repo_path: &str,
     scope: UndoScope,
@@ -733,7 +731,7 @@ fn begin_undo_with_split(
     }))
 }
 
-// NGG-4364: a failure here never changes the mutation's own result.
+// a failure here never changes the mutation's own result.
 pub fn finish_undo(
     repo_path: &str,
     mut pending: PendingUndo,

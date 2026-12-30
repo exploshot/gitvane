@@ -87,7 +87,6 @@ pub(crate) fn scrub_repository_location_for_exec(
     command.env_remove(GIT_REFLOG_ACTION_ENV);
 }
 
-// see NGG-4248
 pub(crate) fn select_program_location(
     command: &mut Command,
     repository: &Repository,

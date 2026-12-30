@@ -377,7 +377,6 @@ fn session_conflict_submit_resolves_then_continues_the_matching_flow() {
     );
 }
 
-// see NGG-4439
 #[test]
 fn a_solved_session_rebase_submits_only_the_continue() {
     let solved = session(
@@ -397,7 +396,6 @@ fn a_solved_session_rebase_submits_only_the_continue() {
     ));
 }
 
-// see NGG-4439
 #[test]
 fn a_recovered_session_aborts_its_own_kind_of_integration() {
     let sessions = [
@@ -506,7 +504,6 @@ fn merge_result(status: MergeStatus) -> MutationResult {
     })
 }
 
-// see NGG-4248
 #[test]
 fn every_way_to_end_a_merge_tells_about_the_saved_changes() {
     let mut told = 0;

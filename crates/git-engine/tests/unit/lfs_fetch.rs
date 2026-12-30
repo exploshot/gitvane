@@ -34,7 +34,6 @@ const IN_ANY_IMAGES: [&str; 5] = [
 ];
 const EVERY_A: [&str; 3] = ["images/a.bin", "images/deep/a.bin", "src/images/a.bin"];
 
-// see NGG-4248
 const INCLUDED: [(&str, &[&str]); 47] = [
     ("", &FILES),
     (" ", &FILES),

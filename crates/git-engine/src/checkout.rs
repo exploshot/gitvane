@@ -792,7 +792,6 @@ pub(crate) fn resolve_branch<'repo>(
     Ok(Some((branch, Some((local.to_string(), remote_name.to_string())))))
 }
 
-// see NGG-4366
 pub(crate) fn other_worktree_for_branch(
     repo: &Repository,
     repo_path: &str,

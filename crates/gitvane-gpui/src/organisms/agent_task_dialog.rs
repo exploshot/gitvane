@@ -22,7 +22,8 @@ use crate::model::{
     TASK_FIELD_COUNT, TASK_KINDS, TaskField, TaskKind, TaskKindOption, account_name,
 };
 use crate::molecules::{
-    SelectState, explained_heading, inspector_field_row, labeled_input, radio_row, select_row,
+    SelectState, branch_select, explained_heading, inspector_field_row, labeled_input, radio_row,
+    select_row,
 };
 use crate::organisms::{ModalSections, ModalShell, modal_bar, modal_footer, modal_shell};
 use crate::theme;
@@ -101,22 +102,13 @@ fn review_target_picker(
 }
 
 fn base_branch_select(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentRunAction>) -> Div {
-    let enabled = !draft.branches().is_empty();
-    let value = match draft.base_branch() {
-        Some(branch) => branch,
-        None => copy::AGENT_TASK_BASE_BRANCH_DETACHED,
-    };
-    select_row(
+    branch_select(
         AGENT_TASK_BASE_BRANCH_ID,
         copy::AGENT_TASK_BASE_BRANCH_LABEL,
-        value.to_owned(),
-        SelectState { open: draft.branch_menu(), enabled },
-        AgentRunAction::SetTaskBranchMenu,
-        draft
-            .branches()
-            .iter()
-            .map(|branch| (branch.clone(), AgentRunAction::PickTaskBranch(branch.clone())))
-            .collect(),
+        draft.base_branch(),
+        draft.branches(),
+        draft.branch_menu(),
+        (AgentRunAction::SetTaskBranchMenu, AgentRunAction::PickTaskBranch),
         on_action,
     )
 }

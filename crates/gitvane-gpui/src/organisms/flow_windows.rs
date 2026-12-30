@@ -27,7 +27,7 @@ use crate::model::{
 };
 use crate::molecules::content_layout as layout;
 use crate::molecules::{
-    SelectState, flow_stepper_row, inspector_field_row, labeled_input, select_row,
+    SelectState, branch_select, flow_stepper_row, inspector_field_row, labeled_input, select_row,
 };
 use crate::organisms::{ModalSections, ModalShell, modal_bar, modal_shell, modal_title_bar};
 use crate::theme;
@@ -467,6 +467,20 @@ fn details(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> O
     Some(sheet(copy::FLOW_DETAILS_TITLE, body, footer(copy::FLOW_STEP_CLOSE, None, on_action)))
 }
 
+fn run_branch(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div {
+    let run = model.run();
+    let chosen = run.text(RunField::TargetBranch);
+    branch_select(
+        FLOW_RUN_BRANCH_ID,
+        copy::FLOW_RUN_BRANCH_LABEL,
+        (!chosen.is_empty()).then_some(chosen),
+        run.branches(),
+        run.branch_menu(),
+        (FlowAction::SetRunBranchMenu, FlowAction::PickRunBranch),
+        on_action,
+    )
+}
+
 fn run_field(
     item: RunField,
     model: &FlowLibraryModel,
@@ -482,9 +496,7 @@ fn run_field(
             copy::FLOW_RUN_BRIEF_PLACEHOLDER,
             Some(theme::FLOW_RUN_BRIEF_MIN_HEIGHT_PX),
         ),
-        RunField::TargetBranch => {
-            (FLOW_RUN_BRANCH_ID, copy::FLOW_RUN_BRANCH_LABEL, copy::FLOW_RUN_BRANCH_LABEL, None)
-        }
+        RunField::TargetBranch => return run_branch(model, on_action),
         RunField::Plan => (
             FLOW_RUN_PLAN_ID,
             copy::FLOW_RUN_PLAN_LABEL,

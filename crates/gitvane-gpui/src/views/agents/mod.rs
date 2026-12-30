@@ -1362,7 +1362,21 @@ impl AgentsView {
         );
     }
 
+    fn load_run_branches(&mut self, cx: &mut Context<Self>) {
+        let Some(repository) = self.model.run_branches_wanted() else {
+            return;
+        };
+        let work = self.runs_backend.branches(repository.clone());
+        self.runs_job(
+            RunsJob::load(Some(copy::JOB_LOADING_TASK_BRANCHES)),
+            work,
+            move |view, branches, _| view.model.set_run_branches(&repository, &branches),
+            cx,
+        );
+    }
+
     fn sync_preflight(&mut self, cx: &mut Context<Self>) {
+        self.load_run_branches(cx);
         let Some((path, definition)) = self.model.preflight_request() else {
             return;
         };
@@ -1759,6 +1773,8 @@ impl AgentsView {
             FlowAction::HideRun => self.model.close_run(),
             FlowAction::CloseRun => self.model.discard_run(),
             FlowAction::SelectRepository(index) => self.model.select_repository(index),
+            FlowAction::SetRunBranchMenu(open) => self.model.set_run_branch_menu(open),
+            FlowAction::PickRunBranch(branch) => self.model.pick_run_branch(branch),
             FlowAction::StartRun => self.start_run(cx),
             FlowAction::SelectTab(tab) => {
                 self.model.select_tab(tab);

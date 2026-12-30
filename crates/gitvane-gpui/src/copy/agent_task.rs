@@ -8,7 +8,6 @@ pub const AGENT_TASK_INSTRUCTIONS_PLACEHOLDER: &str = "What should it do?";
 pub const AGENT_TASK_START: &str = "Start agent";
 pub const AGENT_TASK_NEEDS_TITLE: &str = "Enter a title first";
 pub const AGENT_TASK_NEEDS_INSTRUCTIONS: &str = "Enter a task first";
-pub const AGENT_TASK_KIND_FEATURE: &str = "Feature";
 pub const AGENT_TASK_TARGET_LABEL: &str = "Review target";
 pub const AGENT_TASK_TARGET_BRANCH: &str = "Local branch";
 pub const AGENT_TASK_TARGET_RANGE: &str = "Commit range";
@@ -24,7 +23,7 @@ pub const AGENT_TASK_OID_PLACEHOLDER: &str = "Full 40-character commit id";
 pub const AGENT_TASK_NEEDS_TARGET: &str = "Enter a valid review target first";
 pub const AGENT_TASK_ROLE_LABEL: &str = "Role";
 pub const AGENT_TASK_ROLE_ABOUT: About = [
-    "Feature implements a change.",
+    "Author implements a change.",
     "Reviewer reviews a local branch or commit range.",
-    "Either agent works in its own worktree. Feature is the default.",
+    "Either agent works in its own worktree. Author is the default.",
 ];

@@ -21,6 +21,7 @@ use super::node_canvas::Point2;
 use super::release_start::{ReleaseAsk, ReleaseStartAction, ReleaseStartModel, ReleaseSubject};
 use super::run_account::RunAccount;
 use crate::copy;
+use shared_types::BranchRef;
 use shared_types::release_flow::ReleasePreview;
 
 const FLOW_HISTORY_LIMIT: usize = 100;
@@ -88,6 +89,8 @@ pub enum FlowAction {
     HideRun,
     CloseRun,
     SelectRepository(usize),
+    SetRunBranchMenu(bool),
+    PickRunBranch(String),
     StartRun,
     Release(ReleaseStartAction),
     StartEditing,
@@ -1189,6 +1192,22 @@ impl FlowLibraryModel {
             self.run.select_repository(choice.path.clone());
             self.release.set_path(choice.path.to_string_lossy().into_owned());
         }
+    }
+
+    pub fn run_branches_wanted(&mut self) -> Option<PathBuf> {
+        self.run.branches_wanted()
+    }
+
+    pub fn set_run_branches(&mut self, repository: &Path, branches: &[BranchRef]) {
+        self.run.set_branches(repository, branches);
+    }
+
+    pub fn set_run_branch_menu(&mut self, open: bool) {
+        self.run.set_branch_menu(open);
+    }
+
+    pub fn pick_run_branch(&mut self, branch: String) {
+        self.run.pick_branch(branch);
     }
 
     pub fn release(&self) -> &ReleaseStartModel {

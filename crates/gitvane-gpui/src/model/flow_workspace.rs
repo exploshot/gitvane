@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use shared_errors::{Error, Result};
 use shared_types::flow::{FlowDefinition, FlowNode, FlowNodeType, FlowPackage};
 use shared_types::release_flow::FlowReleaseSettings;
+use shared_types::{BranchRef, RefKind};
 
 use super::run_account::{RunAccount, agent_name};
 use crate::copy;
@@ -37,6 +38,9 @@ pub struct FlowRunForm {
     plan: String,
     repository: Option<PathBuf>,
     typed: bool,
+    branches: Vec<String>,
+    branches_of: Option<PathBuf>,
+    branch_menu: bool,
 }
 
 impl FlowRunForm {
@@ -59,6 +63,46 @@ impl FlowRunForm {
 
     pub fn open(&mut self) {
         self.open = true;
+        self.branches_of = None;
+    }
+
+    pub fn branches(&self) -> &[String] {
+        &self.branches
+    }
+
+    pub fn branch_menu(&self) -> bool {
+        self.branch_menu
+    }
+
+    pub fn set_branch_menu(&mut self, open: bool) {
+        self.branch_menu = open;
+    }
+
+    pub fn pick_branch(&mut self, branch: String) {
+        self.set_text(RunField::TargetBranch, branch);
+        self.branch_menu = false;
+    }
+
+    pub fn branches_wanted(&mut self) -> Option<PathBuf> {
+        let repository = self.repository.as_ref().filter(|_| self.open)?;
+        if self.branches_of.as_ref() == Some(repository) {
+            return None;
+        }
+        self.branches_of = Some(repository.clone());
+        self.branches.clear();
+        Some(repository.clone())
+    }
+
+    pub fn set_branches(&mut self, repository: &Path, branches: &[BranchRef]) {
+        if self.repository.as_deref() != Some(repository) {
+            return;
+        }
+        let local = || branches.iter().filter(|branch| matches!(branch.kind, RefKind::LocalBranch));
+        self.branches = local().map(|branch| branch.name.clone()).collect();
+        if !self.branches.contains(&self.target_branch) {
+            self.target_branch =
+                local().filter(|branch| branch.is_head).map(|branch| branch.name.clone()).collect();
+        }
     }
 
     pub fn apply_draft(&mut self, draft: RunDraft) {
@@ -70,6 +114,7 @@ impl FlowRunForm {
         self.repository = Some(draft.repository);
         self.open = true;
         self.typed = false;
+        self.branches_of = None;
     }
 
     pub fn close(&mut self) {

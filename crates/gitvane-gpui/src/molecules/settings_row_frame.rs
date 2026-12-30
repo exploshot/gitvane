@@ -17,7 +17,7 @@ use crate::atoms::{
 use crate::copy::About;
 use crate::element_ids::{KEY_ENTER, KEY_SPACE, choice_id, select_trigger_selector};
 use crate::model::{HighlightStep, MenuHighlight};
-use crate::theme;
+use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
 const LIST_FOCUS_SUFFIX: &str = "list-focus";
@@ -275,6 +275,12 @@ pub fn select_control<A: Clone + 'static>(
         (IconName::ChevronDown, IconSize::Chip, false),
         press_if(enabled, action_click(on_action, set_open(!open))),
     )
+    .justify_between()
+    .px_2()
+    .py_1()
+    .radius_md()
+    .border_1()
+    .border_color(rgb(theme::palette().border))
     .debug_selector(move || trigger_selector);
     let opener = action_click(on_action, set_open(true));
     let trigger = trigger.when(enabled, |trigger| open_on_arrows(trigger, open, opener));

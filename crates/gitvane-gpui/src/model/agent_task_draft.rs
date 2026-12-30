@@ -63,11 +63,7 @@ pub struct TaskKindOption {
 }
 
 pub const TASK_KINDS: [TaskKindOption; 2] = [
-    TaskKindOption {
-        kind: TaskKind::Feature,
-        slug: "feature",
-        label: copy::AGENT_TASK_KIND_FEATURE,
-    },
+    TaskKindOption { kind: TaskKind::Feature, slug: "feature", label: copy::AGENT_RUN_KIND_AUTHOR },
     TaskKindOption {
         kind: TaskKind::Reviewer(ReviewTargetKind::Branch),
         slug: "reviewer",

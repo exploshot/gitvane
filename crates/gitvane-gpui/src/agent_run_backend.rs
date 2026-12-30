@@ -55,6 +55,7 @@ use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::flow_service;
 use workspace_runtime::operational_settings::{app_settings, cli_for_role};
 use workspace_runtime::reads::ReadOperation;
+use workspace_runtime::vm_sign_ins::queued_sign_in_demand;
 
 use crate::model::{
     AccountPreferenceQuestion, ExtraBusPages, ModelSignIn, RunAccount, RunBusSnapshot,
@@ -164,8 +165,9 @@ impl AgentRunBackend {
         let accounts = self.model_accounts();
         let store = Arc::clone(&self.store);
         run_on(&self.handle, async move {
-            let mut tools = Vec::with_capacity(queued.len());
-            for run_id in queued {
+            let demand = queued_sign_in_demand(Arc::clone(&store), &queued).await?;
+            let mut tools = Vec::with_capacity(demand.waiting.len());
+            for run_id in demand.waiting {
                 let record = store.get_agent_run(run_id).await?;
                 let selected = record.input.as_ref().and_then(AgentRunInput::selected_cli);
                 let cli = match selected {
@@ -174,7 +176,7 @@ impl AgentRunBackend {
                 };
                 tools.push(tool_for_cli(cli));
             }
-            Ok(ModelSignIn::beside_full(&accounts.await?, &tools))
+            Ok(ModelSignIn::beside_full(&accounts.await?, &tools, &demand.held))
         })
     }
 

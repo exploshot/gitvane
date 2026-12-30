@@ -305,6 +305,17 @@ impl AccountPool {
         })
     }
 
+    pub fn sign_in_holders(&self) -> Result<Vec<(AccountId, AgentRunId)>> {
+        self.change(|state| {
+            Ok(state
+                .leases
+                .values()
+                .filter(|lease| state.sign_in_leases.contains(&lease.run_id))
+                .map(|lease| (lease.account_id.clone(), lease.run_id))
+                .collect())
+        })
+    }
+
     pub fn new(
         registry: &AccountRegistry,
         accounts: Vec<ModelAccount>,

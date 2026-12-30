@@ -1,6 +1,8 @@
 use shared_errors::{Error, TerminalError};
-use shared_types::agent_runtime::{IsolationClass, RunState};
+use shared_types::account_registry::AccountId;
+use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunState};
 use workspace_runtime::agent_runs::vm_terminal_availability;
+use workspace_runtime::vm_sign_ins::sign_in_demand;
 
 const STATES: [RunState; 12] = [
     RunState::Queued,
@@ -47,4 +49,25 @@ fn a_run_on_this_computer_has_no_terminal_in_a_virtual_machine() {
     for isolation in [None, Some(IsolationClass::Host)] {
         assert_eq!(refusal(RunState::Running, isolation), Some(TerminalError::NoMicroVm));
     }
+}
+
+#[test]
+fn a_sign_in_is_busy_only_while_another_run_really_works_with_it() {
+    let account = AccountId::try_from("work".to_owned()).expect("account");
+    let queued = AgentRunId::generate().expect("run");
+    let other = AgentRunId::generate().expect("run");
+    let demand = |holder: AgentRunId, state: RunState| {
+        sign_in_demand(&[queued], &[(account.clone(), holder, state)])
+    };
+
+    let own = demand(queued, RunState::Queued);
+    assert!(own.waiting.is_empty());
+
+    let ended = demand(other, RunState::Completed);
+    assert_eq!(ended.waiting, [queued]);
+    assert!(ended.held.is_empty());
+
+    let busy = demand(other, RunState::Running);
+    assert_eq!(busy.waiting, [queued]);
+    assert_eq!(busy.held.get(&account), Some(&1));
 }

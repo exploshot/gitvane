@@ -4,7 +4,7 @@ use std::time::Instant;
 use gitvane_core::model_providers::{ModelProviderAccount, ModelProviderLoginStatus, SignInPlace};
 use gitvane_core::vm_sign_in::{SIGN_IN_CODE_WAIT, checked_code, takes_pasted_code};
 use shared_errors::{AgentRunError, Error};
-use shared_types::account_registry::AccountToolKind;
+use shared_types::account_registry::{AccountId, AccountToolKind};
 
 use crate::copy;
 use crate::model::{KeyText, ManagedCommand};
@@ -36,15 +36,17 @@ impl ModelSignIn {
 
     pub fn beside_full(
         accounts: &[ModelProviderAccount],
-        queued: &[AccountToolKind],
+        waiting: &[AccountToolKind],
+        held: &HashMap<AccountId, usize>,
     ) -> Option<(Self, String)> {
         let full = accounts.iter().find(|account| {
             account.enabled
                 && account.tool != AccountToolKind::Antigravity
-                && queued.contains(&account.tool)
-                && account
-                    .vm_sign_ins
-                    .is_some_and(|count| count > 0 && account.vm_sign_ins_in_use >= count)
+                && waiting.contains(&account.tool)
+                && account.vm_sign_ins.is_some_and(|count| {
+                    count > 0
+                        && held.iter().any(|(id, held)| id.as_str() == account.id && *held >= count)
+                })
         })?;
         let request = Self { account: full.id.clone(), tool: full.tool, another: true };
         Some((request, full.label.clone()))

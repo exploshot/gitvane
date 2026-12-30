@@ -32,8 +32,8 @@ use crate::molecules::{
     copy_button, inspector_field_row, inspector_mono_field_row, labelled_row, selectable_tab,
 };
 use crate::organisms::{
-    FoldHandler, ModalSections, ModalShell, log_find, log_line_count, log_toggle, log_view,
-    modal_bar, modal_empty, modal_footer, modal_shell, modal_title_bar,
+    FoldHandler, ModalShell, TitleClose, closing_shell, log_find, log_line_count, log_toggle,
+    log_view, modal_bar, modal_empty, modal_footer,
 };
 use crate::theme::{self, ThemeStyle};
 
@@ -69,24 +69,17 @@ pub fn agent_window(
     on_action: &Handler,
 ) -> AnyElement {
     let (width_px, height_px) = window_size(window);
-    let close = action_click(on_action, AgentRunAction::CloseWindow);
-    let header = modal_title_bar(
-        window_title(window),
-        None::<Div>,
-        AGENT_WINDOW_CLOSE_ID,
-        copy::AGENT_PAGE_CLOSE,
-        press(close),
-    );
-    let escape = Rc::clone(on_action);
-    modal_shell(
+    closing_shell(
         &ModalShell { selector: AGENT_WINDOW_SELECTOR, width_px, height_px, focus },
-        ModalSections {
-            header,
-            toolbar: div(),
-            body: v_flex().flex_1().min_h_0().child(body),
-            footer: div(),
+        TitleClose {
+            title: window_title(window).into(),
+            id: AGENT_WINDOW_CLOSE_ID,
+            label: copy::AGENT_PAGE_CLOSE,
+            action: AgentRunAction::CloseWindow,
         },
-        move |_, _, cx| escape(AgentRunAction::CloseWindow, cx),
+        None::<Div>,
+        [div(), v_flex().flex_1().min_h_0().child(body), div()],
+        on_action,
     )
 }
 

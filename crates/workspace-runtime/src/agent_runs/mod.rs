@@ -108,6 +108,7 @@ mod isolation;
 mod kept;
 mod live_log;
 mod output;
+mod overview;
 mod queries;
 mod reconcile;
 mod submit;
@@ -132,6 +133,7 @@ pub use kept::KeptRow;
 pub use live_log::output_tail_start;
 use live_log::{LiveLog, LiveLogs, LogStream};
 pub use output::*;
+pub use overview::{AgentRunOverview, AgentRunRepository, repository_folder};
 pub use vm_terminal::{TERMINAL_USE_ARTIFACT_KIND, vm_terminal_availability};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

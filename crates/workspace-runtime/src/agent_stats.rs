@@ -44,6 +44,34 @@ fn add(value: &mut u64, increment: u64) -> Result<()> {
     Ok(())
 }
 
+pub fn merge_agent_type_stats<'a>(
+    rows: impl IntoIterator<Item = &'a AgentTypeRunStats>,
+) -> Result<Vec<AgentTypeRunStats>> {
+    let mut merged: Vec<AgentTypeRunStats> = Vec::new();
+    for row in rows {
+        let Some(total) = merged.iter_mut().find(|total| total.kind == row.kind) else {
+            merged.push(row.clone());
+            continue;
+        };
+        add(&mut total.run_count, row.run_count)?;
+        add(&mut total.completed_count, row.completed_count)?;
+        add(&mut total.failed_count, row.failed_count)?;
+        add(&mut total.cancelled_count, row.cancelled_count)?;
+        add(&mut total.active_count, row.active_count)?;
+        add(&mut total.total_duration_ms, row.total_duration_ms)?;
+        add(&mut total.measured_duration_count, row.measured_duration_count)?;
+        add_reported(&mut total.input_tokens, row.input_tokens)?;
+        add_reported(&mut total.output_tokens, row.output_tokens)?;
+        add_reported(&mut total.cached_input_tokens, row.cached_input_tokens)?;
+        add_reported(&mut total.cache_creation_input_tokens, row.cache_creation_input_tokens)?;
+        add(&mut total.measured_usage_count, row.measured_usage_count)?;
+        add_reported(&mut total.cost_micros_usd, row.cost_micros_usd)?;
+        add(&mut total.measured_cost_count, row.measured_cost_count)?;
+        add(&mut total.subscription_run_count, row.subscription_run_count)?;
+    }
+    Ok(merged)
+}
+
 fn add_reported(value: &mut Option<u64>, increment: Option<u64>) -> Result<()> {
     *value = match (*value, increment) {
         (Some(total), Some(increment)) => {

@@ -746,3 +746,27 @@ fn agent_run_rejects_illegal_state_and_terminal_mutation() {
     assert_eq!(steps.len(), 3);
     assert_eq!(steps[2].kind, RunStepKind::Stop);
 }
+
+#[tokio::test]
+async fn runs_of_all_repositories_page_newest_first_and_replay_together() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let older = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    let newer = record(SECOND_MIGRATION_RUN_SEED, OTHER_REPOSITORY, SECOND_MIGRATION_CREATED_AT_MS);
+    store.insert_agent_run(older.clone()).await.expect("older run");
+    store.insert_agent_run(newer.clone()).await.expect("newer run");
+
+    let first = store.list_all_agent_runs(None, 1).await.expect("first page");
+    let (first_rows, cursor) = first.into_parts();
+    assert_eq!(first_rows, vec![newer.run.clone()]);
+    let second = store.list_all_agent_runs(cursor, 1).await.expect("second page");
+    let (second_rows, end) = second.into_parts();
+    assert_eq!(second_rows, vec![older.run.clone()]);
+    assert_eq!(end, None);
+
+    let events =
+        store.all_agent_run_events_since(0, store::AGENT_RUN_PAGE_LIMIT).await.expect("events");
+    let mut replayed: Vec<AgentRunId> = events.iter().map(|event| event.run_id).collect();
+    replayed.sort_by_key(|run_id| run_id.to_hex());
+    assert_eq!(replayed, vec![older.run.run_id, newer.run.run_id]);
+}

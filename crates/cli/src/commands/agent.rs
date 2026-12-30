@@ -28,7 +28,7 @@ use shared_types::agent_tooling::ModelField;
 use shared_types::microvm::SessionDescription;
 use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::repository_insights::{AgentToolRunStats, RepositoryAgentRunStatsOutcome};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use store::{AccountRegistryMutation, SqlStore};
@@ -417,6 +417,8 @@ pub enum RunCommand {
         cursor: Option<String>,
         #[arg(long, default_value_t = PAGE_LIMIT, help = "Maximum number of entries to return")]
         limit: u32,
+        #[arg(long, help = "List the runs of all repositories on this computer")]
+        all_repositories: bool,
     },
     #[command(about = REPLAY_ABOUT)]
     Replay {
@@ -616,7 +618,7 @@ async fn reads_lost_run(
             let (run_id, _) = admit_run(local, store, run_id.clone()).await?;
             Ok(services.owner_lost(run_id).await?)
         }
-        RunCommand::List { cursor, limit } => {
+        RunCommand::List { cursor, limit, .. } => {
             let repository = local.repository_path()?.to_owned();
             for run in services.list(repository, cursor.clone(), *limit).await?.rows() {
                 if services.owner_lost(run.run_id).await? {
@@ -647,6 +649,9 @@ async fn run_local(
             | RunCommand::Artifact { .. }
             | RunCommand::Stats
     );
+    if let RunCommand::List { cursor, limit, all_repositories: true } = &command {
+        return list_all_repositories(local, cursor.clone(), *limit).await;
+    }
     let discovered = match Remote::discover_for_repository(local.path(), wait).await {
         Ok(Some(remote)) => Ok(Some(remote)),
         Ok(None) => Remote::run_host(local.common_directory()).await,
@@ -712,25 +717,7 @@ async fn run_local(
         }
         _ => None,
     };
-    let registry = store.load_configured_account_registry()?;
-    let leases =
-        agents::LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
-            .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
-    let launch = RunLaunchConfig::from_store_and_host_environment(store.as_ref())?;
-    let initialize_services = if registry.accounts().is_empty() {
-        RunServices::new_isolated_no_accounts
-    } else {
-        RunServices::new_isolated
-    };
-    let services = initialize_services(
-        local.scope(),
-        Arc::clone(&store),
-        GitScheduler::new(Default::default())?,
-        Arc::new(leases),
-        DEFAULT_RUN_CAPACITY,
-        launch,
-    )?
-    .with_history_root(root);
+    let services = headless_services(local, &store, root)?;
     if let (Some(record), RunCommand::Cancel { revision, .. }) = (queued_cancel, &command) {
         let run = cancel_headless_queued(record, store.as_ref(), &services, *revision).await?;
         return run_output(CANCEL_COMMAND, &run);
@@ -748,6 +735,43 @@ async fn run_local(
         }
     }
     run_with_services(command, local, store, &services, json).await
+}
+
+fn headless_services(
+    local: &Local,
+    store: &Arc<SqlStore>,
+    root: PathBuf,
+) -> Result<RunServices, Failure> {
+    let registry = store.load_configured_account_registry()?;
+    let leases =
+        agents::LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
+            .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
+    let launch = RunLaunchConfig::from_store_and_host_environment(store.as_ref())?;
+    let initialize_services = if registry.accounts().is_empty() {
+        RunServices::new_isolated_no_accounts
+    } else {
+        RunServices::new_isolated
+    };
+    Ok(initialize_services(
+        local.scope(),
+        Arc::clone(store),
+        GitScheduler::new(Default::default())?,
+        Arc::new(leases),
+        DEFAULT_RUN_CAPACITY,
+        launch,
+    )?
+    .with_history_root(root))
+}
+
+async fn list_all_repositories(
+    local: &Local,
+    cursor: Option<String>,
+    limit: u32,
+) -> Result<Output, Failure> {
+    let root = data_dir::app_data_dir()?;
+    let store = Arc::new(store::open_peer_sql_store(&root)?);
+    let services = headless_services(local, &store, root)?;
+    list_output(services.list_all(cursor, limit).await?, None)
 }
 
 pub(crate) fn parse_run_request(
@@ -804,7 +828,8 @@ async fn run_remote(
         RunCommand::Changes { run_id } => {
             (CHANGES_COMMAND, AgentRunOperation::Changes { run_id: run_id_value(run_id)? })
         }
-        RunCommand::List { cursor, limit } => {
+        RunCommand::List { all_repositories: true, .. } => return Err(command_unsupported()),
+        RunCommand::List { cursor, limit, .. } => {
             (LIST_COMMAND, AgentRunOperation::List { cursor, limit })
         }
         RunCommand::Stats => (STATS_COMMAND, AgentRunOperation::Stats),
@@ -1331,7 +1356,7 @@ pub async fn run_with_services(
             admit_run(local, store.as_ref(), run_id.clone()).await?;
             attach(RunSource::Store(services), run_id, after_step_sequence).await
         }
-        RunCommand::List { cursor, limit } => {
+        RunCommand::List { cursor, limit, .. } => {
             let repository_choice = services.repository_choice(&repository)?;
             let page = services.list(repository, cursor, limit).await?;
             list_output(page, Some(repository_choice))

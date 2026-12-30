@@ -919,6 +919,11 @@ fn list_runs(
     AgentRunPage::new(page.rows.into_iter().map(|record| record.run).collect(), page.next_cursor)
 }
 
+fn list_all(snapshot: &Snapshot, cursor: Option<&str>, limit: u32) -> Result<AgentRunPage> {
+    let page = select_page(all_runs(snapshot)?, cursor, limit)?;
+    AgentRunPage::new(page.rows.into_iter().map(|record| record.run).collect(), page.next_cursor)
+}
+
 fn list_open(
     snapshot: &Snapshot,
     ended_since_ms: Option<i64>,
@@ -988,11 +993,11 @@ pub(crate) fn steps_since(
 
 fn events_since(
     snapshot: &Snapshot,
-    repository_id: &str,
+    repository_id: Option<&str>,
     sequence: u64,
     limit: u32,
 ) -> Result<Vec<AgentRunEvent>> {
-    validate_repository_id(repository_id)?;
+    repository_id.map(validate_repository_id).transpose()?;
     let size = page_size(limit)?;
     let mut events = Vec::new();
     let mut in_repository: HashMap<String, bool> = HashMap::new();
@@ -1008,9 +1013,10 @@ fn events_since(
         let next_from = positive_u64(last.value.event_sequence)?.checked_add(1);
         for (_, record) in &chunk {
             let step = &record.value;
-            let belongs = match in_repository.get(&step.run_id) {
-                Some(belongs) => *belongs,
-                None => {
+            let belongs = match (repository_id, in_repository.get(&step.run_id)) {
+                (None, _) => true,
+                (Some(_), Some(belongs)) => *belongs,
+                (Some(repository_id), None) => {
                     let belongs = snapshot
                         .get(&AGENT_RUNS, &run_key(&step.run_id))?
                         .is_some_and(|run| run.value.repository_id == repository_id);
@@ -1280,6 +1286,14 @@ impl SqlStore {
         .await
     }
 
+    pub async fn list_all_agent_runs(
+        &self,
+        cursor: Option<String>,
+        limit: u32,
+    ) -> Result<AgentRunPage> {
+        self.read_runs(move |snapshot| list_all(snapshot, cursor.as_deref(), limit)).await
+    }
+
     pub async fn list_agent_runs_for_reconcile(
         &self,
         cursor: Option<String>,
@@ -1339,7 +1353,17 @@ impl SqlStore {
         sequence: u64,
         limit: u32,
     ) -> Result<Vec<AgentRunEvent>> {
-        self.read_runs(move |snapshot| events_since(snapshot, &repository_id, sequence, limit))
-            .await
+        self.read_runs(move |snapshot| {
+            events_since(snapshot, Some(&repository_id), sequence, limit)
+        })
+        .await
+    }
+
+    pub async fn all_agent_run_events_since(
+        &self,
+        sequence: u64,
+        limit: u32,
+    ) -> Result<Vec<AgentRunEvent>> {
+        self.read_runs(move |snapshot| events_since(snapshot, None, sequence, limit)).await
     }
 }

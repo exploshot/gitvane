@@ -7,6 +7,8 @@ use std::os::unix::fs::PermissionsExt;
 mod flow_local_tasks;
 #[path = "agent_runs/guest_binding.rs"]
 mod guest_binding;
+#[path = "agent_runs/overview.rs"]
+mod overview;
 #[path = "agent_runs/run_guards.rs"]
 mod run_guards;
 

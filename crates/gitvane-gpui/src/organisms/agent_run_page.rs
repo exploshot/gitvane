@@ -23,8 +23,7 @@ use crate::messages::escape_control;
 use crate::model::times::MILLIS_PER_SECOND;
 use crate::model::{
     ActivityKind, ActivityRow, AgentRunAction, AgentRunsModel, AgentWindow, RunAccount, RunControl,
-    pool_account, run_controls, run_kind_label, run_state_label, run_state_tone, run_title,
-    tool_call_deadline,
+    pool_account, run_kind_label, run_state_label, run_state_tone, run_title, tool_call_deadline,
 };
 use crate::molecules::{agent_no_repository, centred_empty_state, inspector_field_row};
 use crate::organisms::{discard_confirmation, scrim_modal};
@@ -47,7 +46,7 @@ fn idle_state(model: &AgentRunsModel) -> Div {
     if !model.loaded() {
         return div();
     }
-    if !model.runs().is_empty() {
+    if !model.scope_is_empty() {
         return centred_empty_state(
             IconName::Info,
             copy::AGENT_RUNS_SELECTION_MISSING,
@@ -82,8 +81,9 @@ fn agent_access_action(
     model: &AgentRunsModel,
     on_action: &Handler,
 ) -> Option<AnyElement> {
-    let show = run.failure == Some(RunFailure::IsolationUnavailable)
-        || (run.state == RunState::Queued && model.repository_choice_unset(run.state));
+    let show = !model.folder_missing(run)
+        && (run.failure == Some(RunFailure::IsolationUnavailable)
+            || (run.state == RunState::Queued && model.repository_choice_unset(run)));
     show.then(|| {
         button(
             ButtonKind::Secondary,
@@ -106,6 +106,7 @@ fn summary(run: &AgentRun, page: &RunPage) -> String {
     let RunPage { model, now_seconds, accounts, .. } = *page;
     let account = model.selected_model_pool().and_then(|pool| pool_account(pool, accounts));
     [
+        model.repository_label(run),
         Some(run_kind_label(run.kind).to_owned()),
         account.or_else(|| run.provider.as_deref().map(escape_control)),
         model.duration_label(now_seconds),
@@ -124,7 +125,7 @@ fn summary(run: &AgentRun, page: &RunPage) -> String {
 fn head(run: &AgentRun, page: &RunPage, on_action: &Handler) -> Div {
     let id = run.run_id;
     let model = page.model;
-    let controls = run_controls(run.state, run.kind).into_iter().map(|control| {
+    let controls = model.controls_of(run).into_iter().map(|control| {
         button(
             if control.destructive() { ButtonKind::Danger } else { ButtonKind::Secondary },
             agent_run_toolbar_id(&id, control),
@@ -142,6 +143,11 @@ fn head(run: &AgentRun, page: &RunPage, on_action: &Handler) -> Div {
         .child(
             layout::inline(layout::NORMAL)
                 .child(badge(run_state_label(run.state), run_state_tone(run.state)))
+                .children(
+                    model
+                        .folder_missing(run)
+                        .then(|| badge(copy::AGENT_RUN_FOLDER_MISSING, BadgeTone::Danger)),
+                )
                 .children(reason(run, model).map(meta_text)),
         )
         .child(meta_text(summary(run, page)))

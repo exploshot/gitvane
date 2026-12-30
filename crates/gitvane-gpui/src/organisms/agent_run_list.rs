@@ -73,6 +73,7 @@ fn entry_row(
             run,
             run_started_label(run.updated_at_ms, now_seconds),
             selected == Some(run.run_id),
+            repository_line(model, run),
             action_click(on_action, AgentRunAction::Select(run.run_id)),
             press_if(
                 model.waits_for_sign_in(run),
@@ -81,6 +82,14 @@ fn entry_row(
         )
         .into_any_element(),
     }
+}
+
+fn repository_line(model: &AgentRunsModel, run: &AgentRun) -> Option<String> {
+    let name = model.repository_label(run)?;
+    Some(match model.folder_missing(run) {
+        true => [name.as_str(), copy::AGENT_RUN_FOLDER_MISSING].join(copy::DOT_SEPARATOR),
+        false => name,
+    })
 }
 
 fn skeleton() -> Div {
@@ -105,7 +114,7 @@ fn body(
     if !model.loaded() {
         return static_body(vec![skeleton().into_any_element()]);
     }
-    if model.runs().is_empty() {
+    if model.scope_is_empty() {
         return static_body(vec![
             empty_state(copy::AGENT_RUNS_EMPTY_TITLE, None, AGENT_RUNS_RAIL_EMPTY_SELECTOR)
                 .px(px(theme::SPACE_14_PX))

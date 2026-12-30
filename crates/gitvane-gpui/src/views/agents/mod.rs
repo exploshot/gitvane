@@ -2,7 +2,6 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 use gitvane_terminal::{GridSize, Session};
@@ -19,12 +18,14 @@ use super::external_browser::open_external;
 use super::settings::report_to;
 use crate::atoms::{ActionHandler, SearchInput, search_state, split_gutter, split_pane_handle};
 use gitvane_core::agent_run_choice_copy::AGENTS_DOCS_URL;
-use gitvane_core::run_host::RunOwner;
+use workspace_runtime::agent_runs::repository_unavailable_reason;
 use workspace_runtime::flows;
 
-use crate::agent_run_backend::AgentRunBackend;
+use crate::agent_run_backend::{AgentRunBackend, RunOwnerSet};
 use crate::copy;
-use crate::element_ids::{AGENTS_VIEW_SELECTOR, KEY_ESCAPE, SPLIT_HANDLE_ID};
+use crate::element_ids::{
+    AGENTS_VIEW_SELECTOR, KEY_ESCAPE, SPLIT_HANDLE_ID, agent_new_run_repository_id,
+};
 use crate::flow_backend::FlowBackend;
 use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with, track};
 use crate::messages::{
@@ -34,14 +35,14 @@ use crate::messages::{
 use crate::model::times::epoch_seconds;
 use crate::model::{
     AgentChannelsModel, AgentEnvironmentModel, AgentFolder, AgentRunAction, AgentRunsModel,
-    AgentSetupModel, AgentStartQuestionModel, AgentTaskDraft, AgentWindow, AgentsMode,
+    AgentSetupModel, AgentStartQuestionModel, AgentTaskDraft, AgentWindow, AgentsMode, AgentsScope,
     CanvasBounds, ChangesTarget, ControlRequest, DecisionGate, DecisionRequest, DragOutcome,
     FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, FlowWindow,
     ManagedPage, ModelSignIn, Rect, ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow,
     Selection, SourceState, SplitSide, TaskBase, TaskDrafts, Worktrees, canvas_centre,
     is_included_flow, output_note, publish_notice, run_title, step_target,
 };
-use crate::molecules::DialogFocus;
+use crate::molecules::{DialogFocus, PickerRow};
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, FlowPage, RunPage, agent_changed_files,
     agent_details_body, agent_log_body, agent_mode_header, agent_refused_body,
@@ -116,12 +117,16 @@ pub struct AgentsView {
     release_focus: DialogFocus,
     published_attention: Option<String>,
     limit_offered: bool,
-    run_owner: Option<Arc<RunOwner>>,
+    run_owners: RunOwnerSet,
     calls_in_flight: bool,
     console_list: ListState,
     flow_runs_scroll: ScrollHandle,
     runs_scroll: ScrollHandle,
     repository: Option<PathBuf>,
+    task_repository: Option<PathBuf>,
+    open_repositories: Vec<RepositoryChoice>,
+    recent_repositories: Vec<RepositoryChoice>,
+    repository_picker: bool,
     shown: bool,
     poll_in_flight: bool,
     changes_read: Option<AgentRunId>,
@@ -165,7 +170,7 @@ impl AgentsView {
         let mut runs = AgentRunsModel::default();
         runs.set_repository(None);
         Self::watch_store(cx);
-        Self {
+        let mut view = Self {
             backend,
             runs_backend,
             runs,
@@ -177,12 +182,16 @@ impl AgentsView {
             release_focus: DialogFocus::new(cx),
             published_attention: None,
             limit_offered: false,
-            run_owner: None,
+            run_owners: RunOwnerSet::new(),
             calls_in_flight: false,
             console_list: ListState::new(0, ListAlignment::Top, px(theme::LIST_OVERDRAW_PX)),
             flow_runs_scroll: ScrollHandle::new(),
             runs_scroll: ScrollHandle::new(),
             repository: None,
+            task_repository: None,
+            open_repositories: Vec::new(),
+            recent_repositories: Vec::new(),
+            repository_picker: false,
             shown: false,
             poll_in_flight: false,
             changes_read: None,
@@ -207,7 +216,76 @@ impl AgentsView {
             setup: AgentSetupModel::default(),
             worktrees: Worktrees::default(),
             window_focus: DialogFocus::new(cx),
+        };
+        view.reload_runs(cx);
+        view
+    }
+
+    pub fn set_scope(&mut self, scope: AgentsScope, cx: &mut Context<Self>) {
+        if self.runs.scope() == scope {
+            return;
         }
+        let before = self.selected_run_id();
+        self.repository_picker = false;
+        self.runs.set_scope(scope);
+        self.follow_selection(before, cx);
+        cx.notify();
+    }
+
+    fn follow_selection(&mut self, before: Option<AgentRunId>, cx: &mut Context<Self>) {
+        if let Some(run_id) = self.selected_run_id().filter(|run_id| before != Some(*run_id)) {
+            self.load_detail(run_id, false, cx);
+        }
+    }
+
+    pub fn set_recent_repositories(
+        &mut self,
+        recent: Vec<RepositoryChoice>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.recent_repositories != recent {
+            self.recent_repositories = recent;
+            cx.notify();
+        }
+    }
+
+    pub fn needs_you_count(&self) -> usize {
+        self.runs.needs_you_count()
+    }
+
+    pub fn repository_needs_you_count(&self) -> usize {
+        self.runs.home_needs_you_count()
+    }
+
+    fn pickable_repositories(&self) -> Vec<&RepositoryChoice> {
+        let mut seen = HashSet::new();
+        self.open_repositories
+            .iter()
+            .chain(&self.recent_repositories)
+            .filter(|choice| seen.insert(choice.path.as_path()))
+            .collect()
+    }
+
+    fn open_task(&mut self, repository: PathBuf, cx: &mut Context<Self>) {
+        self.repository_picker = false;
+        self.runs.set_mode(AgentsMode::Runs);
+        self.runs.close_window();
+        self.task = self.task_drafts.resume(Some(&repository));
+        self.task_repository = Some(repository);
+        self.load_task_branches(cx);
+        self.load_accounts(cx);
+    }
+
+    fn home_path(&self) -> Option<String> {
+        let path = self.repository.as_deref()?;
+        repository_unavailable_reason(Some(path))
+            .is_none()
+            .then(|| path.to_str().map(str::to_owned))
+            .flatten()
+    }
+
+    fn selected_folder(&self) -> Option<PathBuf> {
+        self.runs.folder_of(self.selected_run_id()?)
     }
 
     pub fn active_run_ids(&self) -> HashSet<AgentRunId> {
@@ -215,7 +293,7 @@ impl AgentsView {
     }
 
     pub fn running_agents(&self) -> Option<(PathBuf, usize)> {
-        let running = self.runs.running_count();
+        let running = self.runs.home_running_count();
         self.repository.clone().filter(|_| running > 0).map(|path| (path, running))
     }
 
@@ -230,7 +308,7 @@ impl AgentsView {
     pub fn run_rows(&self) -> SourceState<Vec<RunRow>> {
         if self.runs.loaded() {
             SourceState::Ready(self.runs.rows(epoch_seconds(SystemTime::now())))
-        } else if self.repository.is_none() {
+        } else if !self.runs_backend.has_engine() {
             SourceState::Idle
         } else if self.reload.in_flight() {
             SourceState::Loading
@@ -249,23 +327,21 @@ impl AgentsView {
         active: Option<&Path>,
         cx: &mut Context<Self>,
     ) {
+        self.open_repositories = choices.clone();
         self.model.set_repositories(choices, active);
         self.sync_preflight(cx);
         if self.repository.as_deref() != active {
-            self.task_drafts.keep(self.repository.as_deref(), self.task.take());
+            self.task_drafts.keep(self.task_repository.as_deref(), self.task.take());
+            self.repository_picker = false;
             self.repository = active.map(Path::to_path_buf);
             self.start_question.cancel();
             self.dismiss_run_load_failures(cx);
-            self.messages.update(cx, |messages, cx| {
-                messages.dismiss_group(copy::AGENT_TOOL_CALLS_GROUP, cx);
-            });
             self.epoch += 1;
-            self.run_owner = None;
             self.calls_in_flight = false;
             self.poll_in_flight = false;
             self.rerun_pending = false;
             self.reload = ReloadState::default();
-            self.runs.reset();
+            let before = self.selected_run_id();
             self.runs.set_repository(self.repository.as_deref());
             self.environment = AgentEnvironmentModel::default();
             self.channels.model = AgentChannelsModel::default();
@@ -273,6 +349,7 @@ impl AgentsView {
             self.worktrees = Worktrees::default();
             self.reload_runs(cx);
             self.reload_repository_choice(cx);
+            self.follow_selection(before, cx);
         }
         cx.notify();
     }
@@ -354,13 +431,6 @@ impl AgentsView {
             self.load_latest_output(cx);
             cx.notify();
         }
-    }
-
-    fn repository_key(&self) -> Option<String> {
-        if self.runs.unavailable() {
-            return None;
-        }
-        self.repository.as_deref().and_then(Path::to_str).map(str::to_owned)
     }
 
     pub fn shown_run(&self) -> Option<AgentRunId> {
@@ -480,34 +550,28 @@ impl AgentsView {
     }
 
     fn reload_runs(&mut self, cx: &mut Context<Self>) {
-        let Some(key) = self.repository_key() else {
-            return;
-        };
-        let path = PathBuf::from(&key);
-        if self.reload.in_flight() {
+        if self.reload.in_flight() || !self.runs_backend.has_engine() {
             return;
         }
         let ticket = self.runs.next_metrics_ticket();
         let backend = self.runs_backend.clone();
+        let home = self.home_path();
         let work: RuntimeFuture<_> = Box::pin(async move {
-            let page = backend.list(key.clone()).await?;
-            let run_ids = page.rows().iter().map(|run| run.run_id).collect();
-            let metrics = backend.metrics(key.clone(), run_ids).await?;
-            let leases = backend.leases(path).await?;
-            let stats = backend.stats(key).await?;
-            Ok((page, metrics, leases, stats))
+            let overview = backend.overview(home).await?;
+            let run_ids = overview.runs.iter().map(|run| run.run_id).collect();
+            let metrics = backend.metrics(run_ids).await?;
+            Ok((overview, metrics))
         });
         self.runs_job(
             RunsJob { reload: true, ..RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUNS)) },
             work,
-            move |view, (page, metrics, leases, stats), cx| {
+            move |view, (overview, metrics), cx| {
                 view.dismiss_run_load_failures(cx);
-                view.runs.apply_page(page);
+                view.runs.apply_overview(overview);
                 view.runs.apply_metrics(ticket, metrics);
-                view.runs.apply_leases(leases);
-                view.runs.apply_stats(stats);
                 view.publish_attention(cx);
                 view.follow_waiting_runs(cx);
+                view.load_stats(cx);
                 if view.runs.window() == Some(AgentWindow::Setup) {
                     view.load_worktrees(None, cx);
                 }
@@ -519,14 +583,38 @@ impl AgentsView {
         );
     }
 
-    fn refresh_metrics(&mut self, run_ids: Vec<AgentRunId>, cx: &mut Context<Self>) {
-        let Some(key) = self.repository_key() else {
+    fn load_stats(&mut self, cx: &mut Context<Self>) {
+        let work = self.runs_backend.stats(self.runs.run_folders_of_repositories());
+        self.runs_job(
+            RunsJob::new(None, copy::AGENT_RUNS_LOAD_FAILED, copy::AGENT_RUNS_METRICS_GROUP),
+            work,
+            |view, stats, _| view.runs.apply_stats(stats),
+            cx,
+        );
+    }
+
+    fn load_leases(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
+        let Some(folder) = self.runs.folder_of(run_id) else {
             return;
         };
+        let work = self.runs_backend.leases(folder);
+        self.runs_job(
+            RunsJob::load(None),
+            work,
+            move |view, leases, _| {
+                if view.selected_run_id() == Some(run_id) {
+                    view.runs.apply_leases(leases);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn refresh_metrics(&mut self, run_ids: Vec<AgentRunId>, cx: &mut Context<Self>) {
         if run_ids.is_empty() {
             return;
         }
-        let work = self.runs_backend.metrics(key, run_ids);
+        let work = self.runs_backend.metrics(run_ids);
         let ticket = self.runs.next_metrics_ticket();
         self.runs_job(
             RunsJob::new(None, copy::AGENT_RUNS_LOAD_FAILED, copy::AGENT_RUNS_METRICS_GROUP),
@@ -569,15 +657,14 @@ impl AgentsView {
     }
 
     fn refresh_waiting_calls(&mut self, cx: &mut Context<Self>) {
-        let Some(key) = self.repository_key() else {
-            return;
-        };
         let asked = self.runs.running_count() > 0 || !self.runs.waiting_calls().is_empty();
         if self.calls_in_flight || !asked {
             return;
         }
         self.calls_in_flight = true;
-        let work = self.runs_backend.waiting_tool_calls(PathBuf::from(key), self.run_owner.clone());
+        let work = self
+            .runs_backend
+            .waiting_tool_calls(self.runs.live_repositories(), self.run_owners.clone());
         self.runs_job(
             RunsJob::new(
                 None,
@@ -586,9 +673,9 @@ impl AgentsView {
             )
             .failing(|view| view.calls_in_flight = false),
             work,
-            |view, (owner, waiting), cx| {
+            |view, (owners, waiting), cx| {
                 view.calls_in_flight = false;
-                view.run_owner = Some(owner);
+                view.run_owners = owners;
                 view.show_waiting_calls(waiting.into_iter().map(|held| held.call).collect(), cx);
             },
             cx,
@@ -622,21 +709,20 @@ impl AgentsView {
     }
 
     fn answer_tool_call(&mut self, call_id: &str, approve: bool, cx: &mut Context<Self>) {
-        let (Some(key), Some(call)) = (self.repository_key(), self.runs.take_waiting_call(call_id))
-        else {
+        let Some(call) = self.runs.take_waiting_call(call_id) else {
             return;
         };
+        let Some(run) = self.runs.run(call.run_id) else {
+            return;
+        };
+        let common = PathBuf::from(&run.repository_id);
         let waiting = self.runs.waiting_calls().iter().map(|call| call.call_id.as_str());
         let codes = waiting.collect::<Vec<_>>();
         self.messages.update(cx, |messages, cx| {
             messages.dismiss_group_except(copy::AGENT_TOOL_CALLS_GROUP, &codes, cx);
         });
-        let work = self.runs_backend.answer_tool_call(
-            PathBuf::from(key),
-            self.run_owner.clone(),
-            call,
-            approve,
-        );
+        let work =
+            self.runs_backend.answer_tool_call(common, self.run_owners.clone(), call, approve);
         self.runs_job(
             RunsJob::new(
                 Some(copy::JOB_ANSWERING_TOOL_CALL),
@@ -650,9 +736,13 @@ impl AgentsView {
     }
 
     fn load_detail(&mut self, run_id: AgentRunId, tracked: bool, cx: &mut Context<Self>) {
+        if self.runs.run(run_id).is_some_and(|run| self.runs.folder_missing(run)) {
+            return;
+        }
         self.load_flow_link(run_id, cx);
         self.load_model_pool(run_id, cx);
         self.load_changes(run_id, cx);
+        self.load_leases(run_id, cx);
         if self.channels.model.run != Some(run_id) {
             self.channel_tab_opened(cx);
         }
@@ -686,10 +776,10 @@ impl AgentsView {
     }
 
     fn publish(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
-        let Some(key) = self.repository_key() else {
+        let Some(folder) = self.runs.folder_of(run_id) else {
             return;
         };
-        let work = self.runs_backend.publish(PathBuf::from(key), run_id);
+        let work = self.runs_backend.publish(folder, run_id);
         self.runs_job(
             RunsJob::new(
                 Some(copy::JOB_PUBLISHING_AGENT_RUN),
@@ -775,8 +865,7 @@ impl AgentsView {
     }
 
     fn open_changes(&mut self, cx: &mut Context<Self>) {
-        let (Some(repository), Some(target)) =
-            (self.repository.clone(), self.runs.changes_target())
+        let (Some(repository), Some(target)) = (self.selected_folder(), self.runs.changes_target())
         else {
             return;
         };
@@ -840,9 +929,6 @@ impl AgentsView {
     }
 
     fn refresh_changed_runs(&mut self, cx: &mut Context<Self>) {
-        let Some(key) = self.repository_key() else {
-            return;
-        };
         if self.poll_in_flight || !self.reload.due(Instant::now()) {
             return;
         }
@@ -852,7 +938,7 @@ impl AgentsView {
         }
         self.poll_in_flight = true;
         self.store_changed = false;
-        let work = self.runs_backend.replay(key, self.runs.last_sequence());
+        let work = self.runs_backend.replay(self.runs.last_sequence());
         self.runs_job(
             RunsJob::new(None, copy::AGENT_RUNS_LOAD_FAILED, copy::AGENT_RUNS_POLL_GROUP).failing(
                 |view| {
@@ -1027,19 +1113,25 @@ impl AgentsView {
                 self.runs.close_window();
                 if let Some((run_id, name)) = self.runs.machine_terminal() {
                     self.open_machine_terminal(run_id, name, cx);
-                } else if let Some(repository) = self.repository.clone()
+                } else if let Some(repository) = self.selected_folder()
                     && let Some((directory, name)) = self.runs.terminal_place()
                 {
                     cx.emit(AgentTerminalRequested { repository, directory, name });
                 }
             }
             AgentRunAction::NewTask => {
-                if !self.runs.unavailable() && !self.task_pending() {
-                    self.runs.set_mode(AgentsMode::Runs);
-                    self.runs.close_window();
-                    self.task = self.task_drafts.resume(self.repository.as_deref());
-                    self.load_task_branches(cx);
-                    self.load_accounts(cx);
+                if !self.runs.unavailable()
+                    && !self.task_pending()
+                    && let Some(repository) = self.repository.clone()
+                {
+                    self.open_task(repository, cx);
+                }
+            }
+            AgentRunAction::SetRepositoryPicker(open) => self.repository_picker = open,
+            AgentRunAction::PickTaskRepository(index) => {
+                let picked = self.pickable_repositories().get(index).map(|pick| pick.path.clone());
+                if let Some(repository) = picked.filter(|_| !self.task_pending()) {
+                    self.open_task(repository, cx);
                 }
             }
             AgentRunAction::EditTask(field, text) => {
@@ -1065,7 +1157,7 @@ impl AgentsView {
             AgentRunAction::SubmitTask => self.submit_task(cx),
             AgentRunAction::CloseTask => {
                 if !self.task_pending() {
-                    self.task_drafts.keep(self.repository.as_deref(), self.task.take());
+                    self.task_drafts.keep(self.task_repository.as_deref(), self.task.take());
                 }
             }
             AgentRunAction::PickStartAnswer(answer) => self.start_question.pick(answer),
@@ -1079,7 +1171,7 @@ impl AgentsView {
                 cx,
             ),
             AgentRunAction::OpenAgentAccessQuestion => {
-                if let Some(path) = self.repository.clone() {
+                if let Some(path) = self.selected_folder() {
                     self.start_question.open_choice(path);
                 }
             }
@@ -1150,7 +1242,8 @@ impl AgentsView {
     pub fn prepare_task(&mut self, base: TaskBase, cx: &mut Context<Self>) {
         if !self.task_pending() {
             if self.task.is_none() {
-                self.task = self.task_drafts.resume(self.repository.as_deref());
+                self.task_repository = self.repository.clone();
+                self.task = self.task_drafts.resume(self.task_repository.as_deref());
             }
             self.update_task(|draft| draft.set_base(base));
             self.load_task_branches(cx);
@@ -1891,10 +1984,19 @@ impl Render for AgentsView {
         let repository = self
             .repository
             .as_deref()
+            .filter(|_| self.runs.scope() == AgentsScope::Repository)
             .and_then(Path::file_name)
             .map(|name| SharedString::from(escape_control(&name.to_string_lossy())));
+        let picker = self.repository_picker.then(|| {
+            let rows = self.pickable_repositories().into_iter().enumerate();
+            rows.map(|(index, choice)| PickerRow {
+                id: agent_new_run_repository_id(index),
+                label: escape_control(&choice.label).into(),
+            })
+            .collect()
+        });
         let header = (self.runs.mode() == AgentsMode::Runs)
-            .then(|| agent_mode_header(&self.runs, repository.clone(), &on_run_action));
+            .then(|| agent_mode_header(&self.runs, repository.clone(), picker, &on_run_action));
         let body = match self.runs.mode() {
             AgentsMode::Runs => {
                 let width = self.model.panes().rail().rendered_width();
@@ -1934,7 +2036,7 @@ impl Render for AgentsView {
                     .children(shown)
                     .children(agent_run_confirmation(&self.runs, &on_run_action))
                     .children(agent_task_dialog(
-                        self.task.as_ref().zip(self.repository.as_deref()),
+                        self.task.as_ref().zip(self.task_repository.as_deref()),
                         self.model.accounts(),
                         &self.task_focus,
                         &on_run_action,

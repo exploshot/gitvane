@@ -25,6 +25,7 @@ pub fn agent_run_row(
     run: &AgentRun,
     age: String,
     selected: bool,
+    repository: Option<String>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     add_sign_in: Option<ClickHandler>,
 ) -> Stateful<Div> {
@@ -37,6 +38,10 @@ pub fn agent_run_row(
         RunState::Queued if add_sign_in.is_some() => copy::RUN_SIGN_INS_IN_USE.to_owned(),
         RunState::Queued => copy::agent_run_queued_line(kind),
         _ => kind.to_owned(),
+    };
+    let meta = match repository {
+        Some(repository) => [repository, meta].join(copy::DOT_SEPARATOR),
+        None => meta,
     };
     let trailing = match add_sign_in {
         Some(add) => {

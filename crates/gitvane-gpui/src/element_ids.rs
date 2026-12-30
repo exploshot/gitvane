@@ -1693,6 +1693,7 @@ pub const REPOSITORY_SUBVIEW_ID: &str = "repository-subview";
 pub const REPOSITORY_OVERLAY_ID: &str = "repository-overlay";
 pub const SCRIM_MODAL_FOCUS_ID: &str = "scrim-modal-focus";
 pub const PANEL_MODAL_SCROLL_ID: &str = "panel-modal-scroll";
+pub const AGENTS_OPEN_ID: &str = "agents-open";
 pub const INSIGHTS_OPEN_ID: &str = "insights-open";
 pub const DEPENDENCIES_OPEN_ID: &str = "dependencies-open";
 pub const INSIGHTS_REFRESH_ID: &str = "insights-refresh";
@@ -2773,6 +2774,11 @@ pub const AGENT_RUN_CONSOLE_SELECTOR: &str = "agent-run-console";
 pub const AGENT_RUN_FOLLOW_ID: &str = "agent-run-follow";
 pub const AGENT_MODE_FLOWS_ID: &str = "agent-mode-flows";
 pub const AGENT_RUNS_NEW_ID: &str = "agent-runs-new";
+prefixed_id!(
+    agent_new_run_repository_id,
+    AGENT_NEW_RUN_REPOSITORY_PREFIX = "agent-new-run-repository-",
+    usize
+);
 pub const AGENT_SETUP_REOPEN_ID: &str = "agent-setup-reopen";
 pub const AGENT_SETUP_CHECK_ID: &str = "agent-setup-check";
 pub const AGENT_SETUP_PROVIDERS_ID: &str = "agent-setup-providers";

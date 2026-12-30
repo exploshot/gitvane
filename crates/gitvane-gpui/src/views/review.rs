@@ -151,19 +151,9 @@ pub enum ReviewEvent {
     OpenRepository,
     OpenReview(ReviewTarget),
     StepReview(ReviewTarget),
-    OpenPreview {
-        common: PathBuf,
-        number: u64,
-    },
-    OpenAgentRun {
-        common: PathBuf,
-        run: AgentRunId,
-        thread: Option<shared_types::agent_bus::BusThreadId>,
-    },
-    Submitted {
-        target: ReviewTarget,
-        verdict: ReviewVerdict,
-    },
+    OpenPreview { common: PathBuf, number: u64 },
+    OpenAgentRun { run: AgentRunId, thread: Option<shared_types::agent_bus::BusThreadId> },
+    Submitted { target: ReviewTarget, verdict: ReviewVerdict },
     OfflineStateChanged,
     ShowRepository(Entity<RepositoryView>),
 }
@@ -1384,8 +1374,7 @@ impl ReviewView {
                             Some((bridge, bridge.receiving_run?, self.linked.as_ref()?))
                         });
                     match destination {
-                        Some((bridge, run, linked)) => cx.emit(ReviewEvent::OpenAgentRun {
-                            common: linked.common.clone(),
+                        Some((bridge, run, _)) => cx.emit(ReviewEvent::OpenAgentRun {
                             run,
                             thread: Some(bridge.thread_id.clone()),
                         }),
@@ -1820,13 +1809,9 @@ impl ReviewView {
             ReviewAction::Back => cx.emit(ReviewEvent::Closed),
             ReviewAction::Runs(intent) => {
                 if let Some(run) = self.agent_runs.apply(intent)
-                    && let Some(linked) = &self.linked
+                    && self.linked.is_some()
                 {
-                    cx.emit(ReviewEvent::OpenAgentRun {
-                        common: linked.common.clone(),
-                        run,
-                        thread: None,
-                    });
+                    cx.emit(ReviewEvent::OpenAgentRun { run, thread: None });
                 }
                 cx.notify();
             }

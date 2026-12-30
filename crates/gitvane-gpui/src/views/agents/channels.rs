@@ -27,6 +27,10 @@ fn load_job(label: Option<&'static str>) -> RunsJob {
 }
 
 impl AgentsView {
+    fn folder_text(&self, run: AgentRunId) -> Option<String> {
+        self.runs.folder_of(run)?.to_str().map(str::to_owned)
+    }
+
     pub fn show_thread(
         &mut self,
         run: AgentRunId,
@@ -114,7 +118,7 @@ impl AgentsView {
 
     fn load_tooling(&mut self, run: AgentRunId, cx: &mut Context<Self>) {
         self.load_saved(cx);
-        let Some(path) = self.repository_key() else {
+        let Some(path) = self.folder_text(run) else {
             return;
         };
         let live =
@@ -174,7 +178,10 @@ impl AgentsView {
                 }
             },
         };
-        let (Some(run), Some(path)) = (self.channels.model.run, self.repository_key()) else {
+        let Some(run) = self.channels.model.run else {
+            return;
+        };
+        let Some(path) = self.folder_text(run) else {
             return;
         };
         match action {

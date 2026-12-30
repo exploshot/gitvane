@@ -42,7 +42,7 @@ fn foreign_record(run_id: AgentRunId, repository_id: &str) -> AgentRunRecord {
             worktree_id: None,
             worktree_path: None,
             kind: RunKind::LocalTask,
-            state: RunState::Completed,
+            state: RunState::Queued,
             required_isolation: IsolationClass::MicroVm,
             actual_isolation: None,
             attempt: RunAttempt::new(0),
@@ -61,6 +61,6 @@ fn foreign_record(run_id: AgentRunId, repository_id: &str) -> AgentRunRecord {
         lease_id: None,
         lease_fence: None,
         owner_instance_id: None,
-        ended_at_ms: Some(1),
+        ended_at_ms: None,
     }
 }

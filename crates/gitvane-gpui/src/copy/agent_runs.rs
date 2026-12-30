@@ -381,6 +381,14 @@ pub const AGENT_RUN_FAILURE_PERSISTENCE: &str = "GitVane could not read or save 
     this run. Choose Run again.";
 
 pub const AGENT_RUNS_TITLE: &str = "Agents";
+pub const AGENT_RUN_FOLDER_MISSING: &str = "Repository folder missing";
+
+pub fn agents_tab(needs_you: usize) -> String {
+    match needs_you {
+        0 => AGENT_RUNS_TITLE.to_owned(),
+        count => format!("{AGENT_RUNS_TITLE} ({count})"),
+    }
+}
 pub const AGENT_RUNS_LOAD_MORE: &str = "Load more";
 pub const AGENT_RUNS_ARTIFACT_PICK: &str = "Select an artifact to read it.";
 pub const AGENT_RUNS_FLOW_DECISION_WARNING: &str = "This decision cannot be undone.";

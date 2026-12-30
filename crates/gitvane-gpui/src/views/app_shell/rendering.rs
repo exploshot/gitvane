@@ -58,6 +58,8 @@ impl Render for AppShell {
                 },
                 _ => self.dashboard.clone().into_any_element(),
             };
+        let agents_needing =
+            self.agents.iter().map(|agents| agents.read(cx).needs_you_count()).sum();
         if self.focus_source && self.source_dialog.is_some() {
             window.focus(&self.source_focus, cx);
         }
@@ -479,6 +481,7 @@ impl Render for AppShell {
                         !self.tabs.is_empty(),
                         self.account_menu_open,
                         &account_lines,
+                        agents_needing,
                         &on_page,
                         &on_chrome,
                     ))

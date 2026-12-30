@@ -12,6 +12,8 @@ mod agent_runs_host_running;
 mod agent_start_question;
 #[path = "../agent_threads.rs"]
 mod agent_threads;
+#[path = "../agents_all_repositories.rs"]
+mod agents_all_repositories;
 #[path = "../ai_help.rs"]
 mod ai_help;
 #[path = "../ai_help_form.rs"]

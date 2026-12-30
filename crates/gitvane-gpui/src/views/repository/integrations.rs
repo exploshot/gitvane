@@ -18,6 +18,7 @@ use crate::model::{
 use crate::molecules::DialogFocus;
 use crate::organisms::{account_connect, account_dialog, tracker_connect, tracker_group};
 use crate::runtime::RuntimeFuture;
+use crate::views::agents::AgentsView;
 use crate::views::{PullRequestPanel, SpacesView};
 use gpui_base::v_flex;
 
@@ -60,6 +61,19 @@ impl IntegrationsState {
 }
 
 impl RepositoryView {
+    pub fn attach_agents(&mut self, agents: Entity<AgentsView>, cx: &mut Context<Self>) {
+        let mut counted = agents.read(cx).repository_needs_you_count();
+        cx.observe(&agents, move |_, agents, cx| {
+            let needs_you = agents.read(cx).repository_needs_you_count();
+            if needs_you != counted {
+                counted = needs_you;
+                cx.notify();
+            }
+        })
+        .detach();
+        self.agents = Some(agents);
+    }
+
     pub fn attach_saved_views(&mut self, panel: Entity<PullRequestPanel>, cx: &mut Context<Self>) {
         self.saved_views = panel.read(cx).saved_view_rows();
         cx.observe(&panel, |view, panel, cx| {

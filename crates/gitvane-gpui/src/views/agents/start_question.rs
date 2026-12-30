@@ -136,6 +136,7 @@ impl AgentsView {
             self.start_question.cancel();
             return;
         };
+        let at_home = self.repository.as_deref() == Some(path.as_path());
         let work = self.runs_backend.set_repository_choice(path, choice);
         self.runs_job(
             RunsJob::new(
@@ -145,7 +146,9 @@ impl AgentsView {
             ),
             work,
             move |view, (), cx| {
-                if view.runs.set_repository_choice(Some(choice)) {
+                if !at_home {
+                    view.reload_runs(cx);
+                } else if view.runs.set_repository_choice(Some(choice)) {
                     view.repository_choice_changed(cx);
                 }
                 view.retry_pending_start(cx);

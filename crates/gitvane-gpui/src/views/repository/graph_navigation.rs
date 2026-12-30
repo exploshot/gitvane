@@ -243,7 +243,8 @@ impl RepositoryView {
             RepositorySubview::Stacks
             | RepositorySubview::Issues
             | RepositorySubview::Insights
-            | RepositorySubview::Ci => {}
+            | RepositorySubview::Ci
+            | RepositorySubview::Agents => {}
         }
     }
 

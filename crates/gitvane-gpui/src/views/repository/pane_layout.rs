@@ -438,14 +438,16 @@ impl RepositoryView {
             }
             RepositorySubview::Ci => self.show_ci(cx),
             RepositorySubview::Dependencies => self.load_dependency_inventory(cx),
+            RepositorySubview::Agents => {}
         }
+        cx.emit(RepositoryEvent::SubviewChanged);
         cx.notify();
     }
 
     fn segment(
         &self,
         id: &'static str,
-        label: &'static str,
+        label: impl Into<SharedString>,
         active: bool,
         on_click: ClickHandler,
         cx: &mut Context<Self>,
@@ -462,7 +464,7 @@ impl RepositoryView {
     fn subview_segment(
         &self,
         id: &'static str,
-        label: &'static str,
+        label: impl Into<SharedString>,
         subview: RepositorySubview,
         cx: &mut Context<Self>,
     ) -> Segment {
@@ -479,7 +481,12 @@ impl RepositoryView {
     }
 
     fn view_segments(&self, cx: &mut Context<Self>) -> Vec<Segment> {
-        vec![
+        let agents = self.agents.as_ref().map(|agents| {
+            let needs_you = agents.read(cx).repository_needs_you_count();
+            let label = copy::agents_tab(needs_you);
+            self.subview_segment(AGENTS_OPEN_ID, label, RepositorySubview::Agents, cx)
+        });
+        let mut segments = vec![
             self.subview_segment(
                 VIEW_HISTORY_ID,
                 copy::VIEW_HISTORY,
@@ -517,7 +524,9 @@ impl RepositoryView {
                 RepositorySubview::Dependencies,
                 cx,
             ),
-        ]
+        ];
+        segments.extend(agents);
+        segments
     }
 
     fn toggle_row_menu(&mut self, id: &'static str, cx: &mut Context<Self>) {
@@ -1180,6 +1189,9 @@ impl RepositoryView {
                 }
                 RepositorySubview::Dependencies => {
                     self.history_scopes.dependencies.clone().cached(fill_style()).into_any_element()
+                }
+                RepositorySubview::Agents => {
+                    v_flex().flex_1().min_h_0().children(self.agents.clone()).into_any_element()
                 }
             },
         };

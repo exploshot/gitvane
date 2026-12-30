@@ -5,8 +5,8 @@ use gpui::{Div, Role, div, px, rgb};
 use shared_types::provider::ProviderKind;
 
 use crate::atoms::{
-    ActionHandler, IconName, TooltipExt, action_click, avatar, control_chrome, press, pressable,
-    provider_icon, rail_item, tab_reachable,
+    ActionHandler, IconName, TooltipExt, action_click, avatar, control_chrome, counted_rail_item,
+    press, pressable, provider_icon, rail_item, tab_reachable,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -76,6 +76,7 @@ pub fn icon_rail(
     repository_open: bool,
     account_menu_open: bool,
     accounts: &[(ProviderKind, String)],
+    agents_needing: usize,
     on_select: &ActionHandler<ShellPage>,
     on_chrome: &ActionHandler<ChromeAction>,
 ) -> Div {
@@ -122,7 +123,10 @@ pub fn icon_rail(
         )
         .hint(copy::PR_CARD_TITLE),
     )
-    .child(item(ShellPage::Agents, RAIL_AGENTS_ID, IconName::Bot, active == ShellPage::Agents))
+    .child(counted_rail_item(
+        item(ShellPage::Agents, RAIL_AGENTS_ID, IconName::Bot, active == ShellPage::Agents),
+        agents_needing,
+    ))
     .child(
         rail_item(RAIL_FEEDBACK_ID, IconName::MessageSquarePlus, false)
             .mt_auto()

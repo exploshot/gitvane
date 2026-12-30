@@ -3,17 +3,17 @@ use std::path::Path;
 use std::rc::Rc;
 
 use gitvane_gpui::element_ids::{
-    BISECT_BAD_BUTTON_ID, BISECT_BAR_SELECTOR, BISECT_GOOD_BUTTON_ID, BRANCH_SWITCHER_ID,
-    CI_OPEN_ID, CONFLICT_LINE_PICKER_SECTION_SELECTOR, CONFLICT_OURS_ID, CONFLICT_PANE_OURS_SLUG,
-    CONFLICT_PANE_THEIRS_SLUG, CONFLICTS_LEAVE_MODAL_SELECTOR, CONFLICTS_PANEL_SELECTOR,
-    CONFLICTS_SUBMIT_ID, DEPENDENCIES_OPEN_ID, DISCARD_CANCEL_ID, DISCARD_CONFIRM_ID,
-    INSIGHTS_OPEN_ID, ISSUES_BUTTON_ID, OPERATION_CONFLICTS_SLUG, OPERATION_CONTINUE_SLUG,
-    REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPOSITORY_REDO_ID, REPOSITORY_SWITCHER_ID,
-    REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNDO_ID, SLUG_BRANCH_MENU, SLUG_BRANCHES, SLUG_COMMIT,
-    SLUG_NETWORK_MENU, SLUG_REFRESH, SLUG_SETTINGS, STACK_TOGGLE_ID, STATE_MENU_ID,
-    TERMINAL_CLOSE_TAB_CONFIRMATION, TERMINAL_FOOTER_TOGGLE_ID, VIEW_HISTORY_ID, VIEW_MENU_ID,
-    command_options_id, command_run_id, conflict_hunk_line_id, conflict_pick_lines_selector,
-    operation_button_id, toolbar_action_id,
+    AGENTS_OPEN_ID, BISECT_BAD_BUTTON_ID, BISECT_BAR_SELECTOR, BISECT_GOOD_BUTTON_ID,
+    BRANCH_SWITCHER_ID, CI_OPEN_ID, CONFLICT_LINE_PICKER_SECTION_SELECTOR, CONFLICT_OURS_ID,
+    CONFLICT_PANE_OURS_SLUG, CONFLICT_PANE_THEIRS_SLUG, CONFLICTS_LEAVE_MODAL_SELECTOR,
+    CONFLICTS_PANEL_SELECTOR, CONFLICTS_SUBMIT_ID, DEPENDENCIES_OPEN_ID, DISCARD_CANCEL_ID,
+    DISCARD_CONFIRM_ID, INSIGHTS_OPEN_ID, ISSUES_BUTTON_ID, OPERATION_CONFLICTS_SLUG,
+    OPERATION_CONTINUE_SLUG, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPOSITORY_REDO_ID,
+    REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNDO_ID, SLUG_BRANCH_MENU,
+    SLUG_BRANCHES, SLUG_COMMIT, SLUG_NETWORK_MENU, SLUG_REFRESH, SLUG_SETTINGS, STACK_TOGGLE_ID,
+    STATE_MENU_ID, TERMINAL_CLOSE_TAB_CONFIRMATION, TERMINAL_FOOTER_TOGGLE_ID, VIEW_HISTORY_ID,
+    VIEW_MENU_ID, command_options_id, command_run_id, conflict_hunk_line_id,
+    conflict_pick_lines_selector, operation_button_id, toolbar_action_id,
 };
 use gitvane_gpui::model::{
     CommandKind, ConflictScope, ConflictSide, ConflictsModel, HunkChoice, OperationRefusal,
@@ -415,7 +415,8 @@ enum Halted {
 #[test]
 fn every_toolbar_control_stays_inside_the_window_beside_long_names() {
     const HEIGHT_PX: f32 = 900.0;
-    const TABS_FROM_WIDTH_PX: f32 = 1400.0;
+    const TABS_FROM_WIDTH_PX: f32 = 1430.0;
+    const TABS_BESIDE_STATE_FROM_WIDTH_PX: f32 = 1510.0;
     const SMALL_WIDTH_PX: f32 = 1000.0;
     const MIDDLE_WIDTH_PX: f32 = 1280.0;
     const WIDE_WIDTH_PX: f32 = 1890.0;
@@ -428,6 +429,7 @@ fn every_toolbar_control_stays_inside_the_window_beside_long_names() {
         SMALL_WIDTH_PX,
         MIDDLE_WIDTH_PX,
         TABS_FROM_WIDTH_PX,
+        TABS_BESIDE_STATE_FROM_WIDTH_PX,
         WIDE_WIDTH_PX,
         FULL_HD_WIDTH_PX,
     ];
@@ -467,9 +469,14 @@ fn every_toolbar_control_stays_inside_the_window_beside_long_names() {
             support::redraw(window);
             let row = support::bounds(window, REPOSITORY_TOOLBAR_SELECTOR.to_owned()).expect("row");
             assert_eq!(row.size.height, px(CONTROL_H_LG_PX), "height at {width}");
-            let full = width >= TABS_FROM_WIDTH_PX;
+            let tabs_from = match halted {
+                Halted::Nothing => TABS_FROM_WIDTH_PX,
+                Halted::Merge | Halted::Bisect => TABS_BESIDE_STATE_FROM_WIDTH_PX,
+            };
+            let full = width >= tabs_from;
             let history_folded = halted != Halted::Nothing
-                && [WINDOW_MIN_WIDTH_PX, SMALL_WIDTH_PX, TABS_FROM_WIDTH_PX].contains(&width);
+                && [WINDOW_MIN_WIDTH_PX, SMALL_WIDTH_PX, TABS_BESIDE_STATE_FROM_WIDTH_PX]
+                    .contains(&width);
             let shown: Vec<_> = toolbar_controls(full, halted, history_folded)
                 .into_iter()
                 .map(|id| {
@@ -492,9 +499,9 @@ fn every_toolbar_control_stays_inside_the_window_beside_long_names() {
             checked += shown.len();
         }
     }
-    let without_state = 14 + 14 + 14 + 23 + 23 + 23;
-    let beside_merge = 14 + 14 + 16 + 23 + 25 + 25;
-    let beside_bisect = 15 + 15 + 17 + 24 + 26 + 26;
+    let without_state = 14 + 14 + 14 + 24 + 24 + 24 + 24;
+    let beside_merge = 14 + 14 + 16 + 16 + 24 + 26 + 26;
+    let beside_bisect = 15 + 15 + 17 + 17 + 25 + 27 + 27;
     assert_eq!(checked, without_state + beside_merge + beside_bisect);
 }
 
@@ -513,6 +520,7 @@ fn toolbar_controls(full: bool, halted: Halted, history_folded: bool) -> Vec<Str
             ISSUES_BUTTON_ID,
             INSIGHTS_OPEN_ID,
             DEPENDENCIES_OPEN_ID,
+            AGENTS_OPEN_ID,
         ];
         ids.extend(views.map(str::to_owned));
         for kind in CommandKind::ALL {

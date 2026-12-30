@@ -9,7 +9,7 @@ use crate::model::{AgentRunAction, AgentsMode, FlowAction};
 
 impl AgentsView {
     pub(super) fn load_worktrees(&mut self, label: Option<&'static str>, cx: &mut Context<Self>) {
-        let Some(key) = self.repository_key() else {
+        let Some(key) = self.home_path() else {
             return;
         };
         let work = self.runs_backend.ownership(key);

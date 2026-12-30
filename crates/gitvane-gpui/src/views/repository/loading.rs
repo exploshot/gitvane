@@ -848,6 +848,7 @@ impl RepositoryView {
         self.close_subviews();
         self.repository_pull_requests.close();
         self.subview = RepositorySubview::History;
+        cx.emit(RepositoryEvent::SubviewChanged);
         self.working.mark_unavailable(reason);
         self.data_revision += 1;
         self.state = RepositoryState::Unavailable(reason);

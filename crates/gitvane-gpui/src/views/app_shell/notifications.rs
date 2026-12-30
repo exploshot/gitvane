@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -13,7 +13,6 @@ use gitvane_core::notifications::{
 use gitvane_core::pull_request_inbox::{
     MIN_PR_INBOX_POLL_SECONDS, PR_INBOX_FALLBACK_SWEEP_SECONDS,
 };
-use gitvane_core::run_host::RunOwner;
 use gpui::prelude::*;
 use gpui::{App, AsyncApp, Context, Entity, WeakEntity, Window};
 use shared_errors::{Error, Result};
@@ -23,7 +22,7 @@ use tokio::sync::mpsc::Receiver;
 use workspace_runtime::operational_settings::app_settings;
 
 use super::AppShell;
-use crate::agent_run_backend::AgentRunBackend;
+use crate::agent_run_backend::{AgentRunBackend, RunOwnerSet};
 use crate::copy;
 use crate::messages::{MessageSeverity, failure_detail};
 use crate::model::ShellPage;
@@ -66,7 +65,7 @@ pub(super) struct NoticeState {
     run_scans: Cadence,
     head_reads: Cadence,
     reading_heads: bool,
-    owners: HashMap<PathBuf, Arc<RunOwner>>,
+    owners: RunOwnerSet,
     night_builds: Option<Entity<NightBuildTally>>,
     lock: Option<NotifierLock>,
     reported: HashSet<String>,
@@ -218,10 +217,11 @@ impl AppShell {
         if !self.notices.window_in_front {
             return front;
         }
+        if self.agents_scope_shown(cx).is_some() {
+            front.run = self.agents.as_ref().and_then(|agents| agents.read(cx).shown_run());
+        }
         match self.navigation.page() {
-            ShellPage::Agents => {
-                front.run = self.agents.as_ref().and_then(|agents| agents.read(cx).shown_run());
-            }
+            ShellPage::Agents => {}
             ShellPage::PullRequests => {
                 if let Some(panel) = self.dashboard.read(cx).pull_request_panel() {
                     let panel = panel.read(cx);
@@ -320,17 +320,7 @@ impl AppShell {
             NotificationTarget::PullRequest { identity } => {
                 self.update_pull_requests(cx, |panel, cx| panel.open_notified_review(identity, cx));
             }
-            NotificationTarget::AgentRun { repository, run_id } => {
-                let repository = PathBuf::from(repository);
-                if self.tabs.index_of_path(&repository).is_some() {
-                    self.open_agent_run(&repository, run_id, None, cx);
-                } else {
-                    let opened = repository.clone();
-                    self.open_checked_repository(repository, cx, move |shell, cx| {
-                        shell.open_agent_run(&opened, run_id, None, cx)
-                    });
-                }
-            }
+            NotificationTarget::AgentRun { run_id, .. } => self.show_agent_run(run_id, None, cx),
             NotificationTarget::Programme { multiplan_id } => {
                 self.update_pull_requests(cx, |panel, cx| panel.open_programme(&multiplan_id, cx));
             }
@@ -560,9 +550,13 @@ async fn scan_waiting_calls(
     };
     let mut elsewhere = Vec::new();
     for repository in tabs {
-        let owner = shell.read_with(cx, |shell, _| shell.notices.owners.get(&repository).cloned());
-        match backend.waiting_tool_calls(repository.clone(), owner).await {
-            Ok((owner, waiting)) => {
+        let owners = shell.read_with(cx, |shell, _| shell.notices.owners.clone());
+        let asked = match backend.common_directory(repository).await {
+            Ok(common) => backend.waiting_tool_calls(vec![common], owners).await,
+            Err(error) => Err(error),
+        };
+        match asked {
+            Ok((owners, waiting)) => {
                 for held in waiting {
                     if held.hosted_here() {
                         here.push(held.call);
@@ -570,7 +564,7 @@ async fn scan_waiting_calls(
                         elsewhere.push(held.call);
                     }
                 }
-                shell.update(cx, |shell, _| shell.notices.owners.insert(repository, owner));
+                shell.update(cx, |shell, _| shell.notices.owners = owners);
             }
             Err(error) => {
                 shell.update(cx, |shell, cx| shell.report_notification_source(&error, cx));

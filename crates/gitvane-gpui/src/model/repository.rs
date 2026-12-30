@@ -1339,6 +1339,7 @@ pub enum RepositorySubview {
     Insights,
     Dependencies,
     Ci,
+    Agents,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

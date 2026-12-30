@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -29,8 +30,8 @@ use shared_types::agent_tooling::{
 };
 use shared_types::flow::FlowExecution;
 use shared_types::model_pool_history::ModelPoolObservability;
-use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
-use shared_types::{AgentRun, AgentRunId, AgentRunPage, AgentWorktreeLease, BranchRef};
+use shared_types::repository_insights::{RepositoryAgentRunStats, RepositoryAgentRunStatsOutcome};
+use shared_types::{AgentRun, AgentRunId, AgentWorktreeLease, BranchRef, RepositoryAgentChoice};
 use store::ProfileChangeFeed;
 use tokio::runtime::Handle;
 use workspace_runtime::agent_author::{AuthorPublishOutcome, RunBrief};
@@ -41,7 +42,9 @@ use workspace_runtime::agent_environment::{
     rebuild_environment,
 };
 use workspace_runtime::agent_run_accounts::{account_usable, tool_for_cli};
-use workspace_runtime::agent_runs::{AGENT_ARTIFACT_CHUNK_BYTES, RunOutputRead, RunServices};
+use workspace_runtime::agent_runs::{
+    AGENT_ARTIFACT_CHUNK_BYTES, AgentRunOverview, RunOutputRead, RunServices,
+};
 use workspace_runtime::agent_stats::repository_agent_run_stats;
 use workspace_runtime::agent_tooling::TakeBack;
 use workspace_runtime::app_data::app_data_dir;
@@ -56,6 +59,8 @@ use crate::model::{
     RunToolingSnapshot, TaskSubmission, run_accounts, throughput_window_start_ms,
 };
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on, run_read_on};
+
+pub type RunOwnerSet = HashMap<PathBuf, Arc<RunOwner>>;
 
 #[derive(Clone)]
 pub struct AgentRunBackend {
@@ -196,6 +201,10 @@ impl AgentRunBackend {
         run_on(&self.handle, async move { operation(engine.ok_or_else(host_unavailable)?).await })
     }
 
+    pub fn has_engine(&self) -> bool {
+        self.engine.is_some()
+    }
+
     fn with_services<T, Operation, Pending>(&self, operation: Operation) -> RuntimeFuture<T>
     where
         T: Send + 'static,
@@ -205,20 +214,15 @@ impl AgentRunBackend {
         self.with_engine(move |engine| async move { operation(engine.agent_run_services()?).await })
     }
 
-    pub fn list(&self, repository: String) -> RuntimeFuture<AgentRunPage> {
-        self.with_services(move |services| async move {
-            services.list(repository, None, store::AGENT_RUN_PAGE_LIMIT).await
-        })
+    pub fn overview(&self, home: Option<String>) -> RuntimeFuture<AgentRunOverview> {
+        self.with_services(move |services| async move { services.overview(home).await })
     }
 
     pub fn metrics(
         &self,
-        repository: String,
         run_ids: Vec<AgentRunId>,
     ) -> RuntimeFuture<Vec<(AgentRunId, AgentRunMetrics)>> {
-        self.with_services(
-            move |services| async move { services.metrics(repository, run_ids).await },
-        )
+        self.with_services(move |services| async move { services.metrics_across(run_ids).await })
     }
 
     pub fn branches(&self, path: PathBuf) -> RuntimeFuture<Vec<BranchRef>> {
@@ -231,6 +235,20 @@ impl AgentRunBackend {
         self.with_blocking(|store, data_dir| {
             let registry = store.load_configured_account_registry()?;
             run_accounts(&registry, antigravity::availability(data_dir)?)
+        })
+    }
+
+    pub fn account_preference_question_for(
+        &self,
+        path: PathBuf,
+    ) -> RuntimeFuture<Option<AccountPreferenceQuestion>> {
+        let choice = self.repository_choice(path);
+        let question = self.account_preference_question();
+        run_on(&self.handle, async move {
+            match choice.await? {
+                Some(choice) if choice != RepositoryAgentChoice::NotAllowed => question.await,
+                Some(_) | None => Ok(None),
+            }
         })
     }
 
@@ -314,9 +332,9 @@ impl AgentRunBackend {
         })
     }
 
-    pub fn replay(&self, repository: String, sequence: u64) -> RuntimeFuture<AgentRunReplay> {
+    pub fn replay(&self, sequence: u64) -> RuntimeFuture<AgentRunReplay> {
         self.with_services(move |services| async move {
-            services.replay_events_since(repository, sequence).await
+            services.replay_all_events_since(sequence).await
         })
     }
 
@@ -463,33 +481,42 @@ impl AgentRunBackend {
         })
     }
 
+    pub fn common_directory(&self, path: PathBuf) -> RuntimeFuture<PathBuf> {
+        self.with_engine(move |engine| async move { engine.session.granted_common(&path) })
+    }
+
     pub fn waiting_tool_calls(
         &self,
-        path: PathBuf,
-        owner: Option<Arc<RunOwner>>,
-    ) -> RuntimeFuture<(Arc<RunOwner>, Vec<HostedToolCall>)> {
+        commons: Vec<PathBuf>,
+        mut owners: RunOwnerSet,
+    ) -> RuntimeFuture<(RunOwnerSet, Vec<HostedToolCall>)> {
         self.with_engine(move |engine| async move {
-            let common = engine.session.granted_common(&path)?;
-            let owner = match owner {
-                Some(owner) => owner,
-                None => RunOwners::default().shared(&common).await,
-            };
+            let known = RunOwners::default();
+            let mut asked = Vec::with_capacity(commons.len());
+            for common in commons {
+                let owner = match owners.get(&common) {
+                    Some(owner) => Arc::clone(owner),
+                    None => known.shared(&common).await,
+                };
+                asked.push(Arc::clone(&owner));
+                owners.insert(common, owner);
+            }
             let mut waiting = calls_waiting_here(&engine.agent_run_services()?)?;
-            waiting.extend(calls_waiting_elsewhere(std::slice::from_ref(&owner)).await);
-            Ok((owner, waiting))
+            waiting.extend(calls_waiting_elsewhere(&asked).await);
+            Ok((owners, waiting))
         })
     }
 
     pub fn answer_tool_call(
         &self,
-        path: PathBuf,
-        owner: Option<Arc<RunOwner>>,
+        common: PathBuf,
+        owners: RunOwnerSet,
         call: WaitingToolCall,
         approve: bool,
     ) -> RuntimeFuture<()> {
         let backend = self.clone();
         run_on(&self.handle, async move {
-            let (_, waiting) = backend.waiting_tool_calls(path, owner).await?;
+            let (_, waiting) = backend.waiting_tool_calls(vec![common], owners).await?;
             let shown = shown_call(waiting, &call.call_id, &call.argument_sha256)?;
             shown.answer(approve, ToolCallAnswerer::App).await
         })
@@ -618,10 +645,17 @@ impl AgentRunBackend {
         })
     }
 
-    pub fn stats(&self, repository: String) -> RuntimeFuture<RepositoryAgentRunStatsOutcome> {
+    pub fn stats(&self, folders: Vec<String>) -> RuntimeFuture<Vec<RepositoryAgentRunStats>> {
         self.with_services(move |services| async move {
             let since = throughput_window_start_ms()?;
-            repository_agent_run_stats(&services, repository, Some(since)).await
+            let mut stats = Vec::with_capacity(folders.len());
+            for folder in folders {
+                match repository_agent_run_stats(&services, folder, Some(since)).await? {
+                    RepositoryAgentRunStatsOutcome::Ready(ready) => stats.push(ready),
+                    RepositoryAgentRunStatsOutcome::RepositoryUnavailable => {}
+                }
+            }
+            Ok(stats)
         })
     }
 

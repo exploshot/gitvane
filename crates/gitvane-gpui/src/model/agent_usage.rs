@@ -3,7 +3,8 @@ use gitvane_core::agent_run_setup::ACCOUNT_DEFAULT_MODEL;
 use shared_errors::{AgentHistoryRejection, Error, Result};
 use shared_types::AgentRun;
 use shared_types::model_pool_history::{ModelPoolBinding, ModelPoolObservability};
-use shared_types::repository_insights::{AgentTypeRunStats, RepositoryAgentRunStatsOutcome};
+use shared_types::repository_insights::AgentTypeRunStats;
+use workspace_runtime::agent_stats::merge_agent_type_stats;
 
 use super::agent_runs::{AgentRunsModel, cost_label, run_kind_label, sum_reported, usage_totals};
 use super::flow_runs::{MILLIS_PER_SECOND, elapsed_label};
@@ -92,7 +93,7 @@ pub fn throughput_window_start_ms() -> Result<i64> {
         .ok_or_else(invalid_window)
 }
 
-fn days(runs: &[AgentRun], today: NaiveDate) -> Vec<UsageDay> {
+fn days(model: &AgentRunsModel, today: NaiveDate) -> Vec<UsageDay> {
     let mut window: Vec<NaiveDate> = std::iter::successors(Some(today), NaiveDate::pred_opt)
         .take(theme::AGENT_USAGE_DAYS)
         .collect();
@@ -100,7 +101,10 @@ fn days(runs: &[AgentRun], today: NaiveDate) -> Vec<UsageDay> {
     window
         .into_iter()
         .map(|day| {
-            let started = || runs.iter().filter(move |run| day_of(run) == Some(day));
+            let started = || {
+                let scoped = model.runs().iter().filter(|run| model.in_scope(run));
+                scoped.filter(move |run| day_of(run) == Some(day))
+            };
             UsageDay {
                 label: day.format(copy::AGENT_USAGE_DAY_FORMAT).to_string(),
                 runs: started().map(|_| 1).sum(),
@@ -110,10 +114,15 @@ fn days(runs: &[AgentRun], today: NaiveDate) -> Vec<UsageDay> {
 }
 
 pub fn usage_view(model: &AgentRunsModel) -> Option<UsageView> {
-    let Some(RepositoryAgentRunStatsOutcome::Ready(stats)) = model.stats() else {
-        return None;
+    let merged =
+        merge_agent_type_stats(model.scoped_stats().flat_map(|stats| &stats.by_agent_type));
+    let rows = &match merged {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::warn!(%error, "the agent usage cannot be added up");
+            return None;
+        }
     };
-    let rows = &stats.by_agent_type;
     let runs: u64 = rows.iter().map(|row| row.run_count).sum();
     if runs == 0 {
         return None;
@@ -123,7 +132,7 @@ pub fn usage_view(model: &AgentRunsModel) -> Option<UsageView> {
     Some(UsageView {
         summary: copy::agent_usage_summary(runs, tokens, cost_label(cost, rows), failed),
         runs,
-        days: days(model.runs(), Local::now().date_naive()),
+        days: days(model, Local::now().date_naive()),
         kinds: rows.iter().map(kind_row).collect(),
     })
 }

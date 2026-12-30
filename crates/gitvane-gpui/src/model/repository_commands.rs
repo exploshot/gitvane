@@ -40,7 +40,8 @@ impl ToolbarSpace {
     }
 
     pub fn compact(self) -> bool {
-        self.width_px < theme::TOOLBAR_COMPACT_BELOW_PX
+        let reserve = if self.stopped { theme::TOOLBAR_TABS_STATE_RESERVE_PX } else { 0.0 };
+        self.width_px < theme::TOOLBAR_COMPACT_BELOW_PX + reserve
     }
 
     pub fn action_text(self) -> bool {

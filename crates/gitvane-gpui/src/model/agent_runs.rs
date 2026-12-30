@@ -18,7 +18,7 @@ use shared_types::agent_tooling::WaitingToolCall;
 use shared_types::flow::FlowExecution;
 use shared_types::microvm::EgressDenyReason;
 use shared_types::model_pool_history::ModelPoolObservability;
-use shared_types::repository_insights::{AgentTypeRunStats, RepositoryAgentRunStatsOutcome};
+use shared_types::repository_insights::{AgentTypeRunStats, RepositoryAgentRunStats};
 use shared_types::text_safety::bounded_line;
 use shared_types::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, RepositoryAgentChoice,
@@ -28,10 +28,10 @@ use workspace_runtime::agent_author::{
     AuthorArtifactUnavailableReason, AuthorPublishOutcome, AuthorPublishRefusal,
 };
 use workspace_runtime::agent_runs::{
-    AgentRunsUnavailableReason, CLI_STDERR_ARTIFACT_KIND, GUEST_OUTPUT_CAUSE_ARTIFACT_KIND,
-    GUEST_SERIAL_ARTIFACT_KIND, RELAY_TRANSPORT_ARTIFACT_KIND, RUN_OUTPUT_ARTIFACT_KIND,
-    RunOutputRead, TERMINAL_USE_ARTIFACT_KIND, repository_unavailable_reason,
-    vm_terminal_availability,
+    AgentRunOverview, AgentRunRepository, AgentRunsUnavailableReason, CLI_STDERR_ARTIFACT_KIND,
+    GUEST_OUTPUT_CAUSE_ARTIFACT_KIND, GUEST_SERIAL_ARTIFACT_KIND, RELAY_TRANSPORT_ARTIFACT_KIND,
+    RUN_OUTPUT_ARTIFACT_KIND, RunOutputRead, TERMINAL_USE_ARTIFACT_KIND,
+    repository_unavailable_reason, vm_terminal_availability,
 };
 
 use super::agent_activity::{ActivityRow, activity_rows};
@@ -51,6 +51,15 @@ use shared_types::agent_tooling::ToolCallRecord;
 
 pub const CONSOLE_MAX_LINES: usize = 2000;
 const SHORT_RUN_ID_CHARS: usize = 8;
+
+const GIT_DIRECTORY: &str = ".git";
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AgentsScope {
+    #[default]
+    AllRepositories,
+    Repository,
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum AgentsMode {
@@ -545,6 +554,8 @@ pub enum AgentRunAction {
     OpenChanges,
     OpenTerminal,
     NewTask,
+    SetRepositoryPicker(bool),
+    PickTaskRepository(usize),
     EditTask(TaskField, String),
     SetTaskKind(TaskKind),
     SubmitTask,
@@ -680,6 +691,9 @@ pub struct AgentRunsModel {
     changes: Option<(AgentRunId, AgentRunChanges)>,
     output_tail: Option<(AgentRunId, bool, Vec<String>)>,
     mode: AgentsMode,
+    scope: AgentsScope,
+    home: Option<String>,
+    repositories: Vec<AgentRunRepository>,
     earlier_runs: HashMap<AgentRunId, AgentRunId>,
     runs: Vec<AgentRun>,
     selected: Option<AgentRunId>,
@@ -692,7 +706,7 @@ pub struct AgentRunsModel {
     confirm: Option<(AgentRunId, RunControl)>,
     waiting_calls: Vec<WaitingToolCall>,
     leases: Vec<AgentWorktreeLease>,
-    stats: Option<RepositoryAgentRunStatsOutcome>,
+    stats: Vec<RepositoryAgentRunStats>,
     metrics: HashMap<AgentRunId, (u64, AgentRunMetrics)>,
     metrics_ticket: u64,
     loaded: bool,
@@ -714,6 +728,9 @@ impl Default for AgentRunsModel {
             changes: None,
             output_tail: None,
             mode: AgentsMode::default(),
+            scope: AgentsScope::default(),
+            home: None,
+            repositories: Vec::new(),
             earlier_runs: HashMap::new(),
             runs: Vec::new(),
             selected: None,
@@ -726,7 +743,7 @@ impl Default for AgentRunsModel {
             confirm: None,
             waiting_calls: Vec::new(),
             leases: Vec::new(),
-            stats: None,
+            stats: Vec::new(),
             metrics: HashMap::new(),
             metrics_ticket: 0,
             loaded: false,
@@ -812,15 +829,156 @@ impl AgentRunsModel {
     }
 
     pub fn unavailable(&self) -> bool {
-        self.unavailable.is_some()
+        self.unavailable_reason().is_some()
     }
 
     pub fn unavailable_reason(&self) -> Option<AgentRunsUnavailableReason> {
-        self.unavailable
+        self.unavailable.filter(|_| self.scope == AgentsScope::Repository)
     }
 
-    pub fn set_repository(&mut self, repository: Option<&std::path::Path>) {
+    pub fn set_repository(&mut self, repository: Option<&Path>) {
         self.unavailable = repository_unavailable_reason(repository);
+        self.home = self
+            .repositories
+            .iter()
+            .find(|known| repository.is_some() && known.folder.as_deref() == repository)
+            .map(|known| known.id.clone());
+        self.leases.clear();
+        self.repository_choice = None;
+        self.repository_choice_load = ChoiceLoad::Loading;
+        self.window = None;
+        self.visible_fresh.set(false);
+        self.keep_selection_shown();
+    }
+
+    pub fn scope(&self) -> AgentsScope {
+        self.scope
+    }
+
+    pub fn set_scope(&mut self, scope: AgentsScope) {
+        if self.scope == scope {
+            return;
+        }
+        self.scope = scope;
+        self.window = None;
+        self.confirm = None;
+        self.visible_fresh.set(false);
+        self.keep_selection_shown();
+    }
+
+    fn keep_selection_shown(&mut self) {
+        if self.selected_run().is_none_or(|run| self.in_scope(run)) {
+            return;
+        }
+        self.selected = None;
+        self.pinned = None;
+        self.detail = None;
+        self.console.reset_content();
+        self.select_first();
+    }
+
+    fn select_first(&mut self) {
+        let first = self
+            .visible_groups()
+            .into_iter()
+            .find(|(group, _)| !self.is_folded(*group))
+            .and_then(|(_, runs)| runs.first().map(|run| run.run_id));
+        if let Some(first) = first {
+            self.select(first);
+        }
+    }
+
+    fn at_home(&self, run: &AgentRun) -> bool {
+        self.repositories.is_empty() || self.home.as_ref() == Some(&run.repository_id)
+    }
+
+    pub fn in_scope(&self, run: &AgentRun) -> bool {
+        self.scope == AgentsScope::AllRepositories || self.home.as_ref() == Some(&run.repository_id)
+    }
+
+    pub fn scope_is_empty(&self) -> bool {
+        !self.runs.iter().any(|run| self.in_scope(run))
+    }
+
+    pub fn apply_overview(&mut self, overview: AgentRunOverview) {
+        self.home = overview.home;
+        self.repositories = overview.repositories;
+        self.apply_runs(overview.runs);
+    }
+
+    fn repository_of(&self, run: &AgentRun) -> Option<&AgentRunRepository> {
+        self.repositories.iter().find(|known| known.id == run.repository_id)
+    }
+
+    pub fn folder_of(&self, run_id: AgentRunId) -> Option<PathBuf> {
+        self.repository_of(self.run(run_id)?)?.folder.clone()
+    }
+
+    pub fn folder_missing(&self, run: &AgentRun) -> bool {
+        self.repository_of(run).is_some_and(|known| known.folder.is_none())
+    }
+
+    pub fn repository_label(&self, run: &AgentRun) -> Option<String> {
+        if self.scope == AgentsScope::Repository {
+            return None;
+        }
+        let common = Path::new(&run.repository_id);
+        let folder = match common.file_name() {
+            Some(name) if name == GIT_DIRECTORY => common.parent()?,
+            _ => common,
+        };
+        folder.file_name().map(|name| escape_control(&name.to_string_lossy()))
+    }
+
+    pub fn needs_you_count(&self) -> usize {
+        self.runs.iter().filter(|run| self.group_of(run) == RunGroup::NeedsYou).count()
+    }
+
+    pub fn home_needs_you_count(&self) -> usize {
+        let home = self.home.as_ref();
+        self.runs
+            .iter()
+            .filter(|run| home == Some(&run.repository_id))
+            .filter(|run| self.group_of(run) == RunGroup::NeedsYou)
+            .count()
+    }
+
+    pub fn home_running_count(&self) -> usize {
+        self.runs
+            .iter()
+            .filter(|run| self.at_home(run) && RunGroup::of(run.state) == RunGroup::Active)
+            .count()
+    }
+
+    pub fn live_repositories(&self) -> Vec<PathBuf> {
+        let mut ids: Vec<&str> = self
+            .runs
+            .iter()
+            .filter(|run| {
+                RunGroup::of(run.state) == RunGroup::Active
+                    || self.calls_of(run.run_id).next().is_some()
+            })
+            .map(|run| run.repository_id.as_str())
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids.into_iter().map(PathBuf::from).collect()
+    }
+
+    pub fn run_folders_of_repositories(&self) -> Vec<String> {
+        self.repositories
+            .iter()
+            .filter_map(|known| known.folder.as_deref().and_then(Path::to_str))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    pub fn controls_of(&self, run: &AgentRun) -> Vec<RunControl> {
+        let mut controls = run_controls(run.state, run.kind);
+        if self.folder_missing(run) {
+            controls.retain(|control| *control == RunControl::Cancel);
+        }
+        controls
     }
 
     pub fn set_repository_choice(&mut self, choice: Option<RepositoryAgentChoice>) -> bool {
@@ -854,26 +1012,15 @@ impl AgentRunsModel {
         self.repository_choice_load == ChoiceLoad::Loaded
     }
 
-    pub fn agents_allowed(&self) -> bool {
-        self.repository_choice.is_some_and(|choice| choice != RepositoryAgentChoice::NotAllowed)
-    }
-
-    pub fn repository_choice_unset(&self, state: RunState) -> bool {
-        self.repository_choice_loaded()
-            && workspace_runtime::agent_runs::is_queued_waiting_for_choice(
-                state,
-                self.repository_choice,
-            )
-    }
-
-    pub fn reset(&mut self) {
-        let mode = self.mode;
-        let query = std::mem::take(&mut self.query);
-        let needle = std::mem::take(&mut self.console.needle);
-        *self = Self::default();
-        self.set_log_filter(&needle);
-        self.mode = mode;
-        self.query = query;
+    pub fn repository_choice_unset(&self, run: &AgentRun) -> bool {
+        let waiting =
+            |choice| workspace_runtime::agent_runs::is_queued_waiting_for_choice(run.state, choice);
+        match self.repository_of(run) {
+            Some(known) if self.home.as_ref() != Some(&known.id) => {
+                known.folder.is_some() && waiting(known.choice)
+            }
+            Some(_) | None => self.repository_choice_loaded() && waiting(self.repository_choice),
+        }
     }
 
     pub fn query(&self) -> &str {
@@ -927,7 +1074,7 @@ impl AgentRunsModel {
         let run = self.selected_run()?;
         match run.state {
             RunState::Cancelled => Some((copy::AGENT_RUN_TAIL_STOPPED.into(), BadgeTone::Neutral)),
-            RunState::Queued if self.repository_choice_unset(run.state) => {
+            RunState::Queued if self.repository_choice_unset(run) => {
                 Some((copy::AGENT_ACCESS_WAITING_FOR_CHOICE.into(), BadgeTone::Warning))
             }
             RunState::Queued | RunState::WaitingForAccount => {
@@ -943,7 +1090,7 @@ impl AgentRunsModel {
 
     pub fn attention(&self) -> Option<String> {
         let run = self.selected_run()?;
-        if run.state == RunState::Queued && self.repository_choice_unset(run.state) {
+        if run.state == RunState::Queued && self.repository_choice_unset(run) {
             return Some(copy::AGENT_ACCESS_WAITING_FOR_CHOICE.to_owned());
         }
         let flagged = run.failure.is_some() || RunGroup::of(run.state) == RunGroup::NeedsYou;
@@ -970,7 +1117,7 @@ impl AgentRunsModel {
     fn queued_for_machine(&self, run: &AgentRun) -> bool {
         run.state == RunState::Queued
             && run.required_isolation == IsolationClass::MicroVm
-            && !self.repository_choice_unset(run.state)
+            && !self.repository_choice_unset(run)
     }
 
     pub fn waits_at_limit(&self) -> bool {
@@ -1137,7 +1284,11 @@ impl AgentRunsModel {
     }
 
     pub fn apply_page(&mut self, page: AgentRunPage) {
-        self.runs = page.into_parts().0;
+        self.apply_runs(page.into_parts().0);
+    }
+
+    fn apply_runs(&mut self, runs: Vec<AgentRun>) {
+        self.runs = runs;
         let kept = self
             .detail
             .as_ref()
@@ -1146,19 +1297,10 @@ impl AgentRunsModel {
         self.runs.extend(kept);
         self.sort();
         self.loaded = true;
-        self.unavailable = None;
-        let listed = self.selected.is_some_and(|run_id| self.run(run_id).is_some());
-        let first = self
-            .visible_groups()
-            .into_iter()
-            .find(|(group, _)| !self.is_folded(*group))
-            .and_then(|(_, runs)| runs.first().map(|run| run.run_id));
+        let listed = self.selected_run().is_some_and(|run| self.in_scope(run));
         let awaited = self.selected.is_some() && self.selected == self.pinned;
-        if !listed
-            && !awaited
-            && let Some(first) = first
-        {
-            self.select(first);
+        if !listed && !awaited {
+            self.select_first();
         }
         if let Some(cursor) = self.reload_cursor.take() {
             self.last_sequence = self.last_sequence.max(cursor);
@@ -1372,7 +1514,8 @@ impl AgentRunsModel {
 
     pub fn host_running(&self) -> bool {
         self.runs.iter().any(|run| {
-            run.actual_isolation == Some(IsolationClass::Host)
+            self.at_home(run)
+                && run.actual_isolation == Some(IsolationClass::Host)
                 && RunGroup::of(run.state) == RunGroup::Active
         })
     }
@@ -1405,11 +1548,7 @@ impl AgentRunsModel {
 
     fn control_request(&self, run_id: AgentRunId, control: RunControl) -> Option<ControlRequest> {
         let run = self.run(run_id)?;
-        run_controls(run.state, run.kind).contains(&control).then_some((
-            run_id,
-            run.revision,
-            control,
-        ))
+        self.controls_of(run).contains(&control).then_some((run_id, run.revision, control))
     }
 
     pub fn request(&mut self, run_id: AgentRunId, control: RunControl) -> Option<ControlRequest> {
@@ -1439,12 +1578,15 @@ impl AgentRunsModel {
         self.leases = leases;
     }
 
-    pub fn stats(&self) -> Option<&RepositoryAgentRunStatsOutcome> {
-        self.stats.as_ref()
+    pub fn scoped_stats(&self) -> impl Iterator<Item = &RepositoryAgentRunStats> {
+        self.stats.iter().filter(|stats| {
+            self.scope == AgentsScope::AllRepositories
+                || self.home.as_ref() == Some(&stats.repository_id)
+        })
     }
 
-    pub fn apply_stats(&mut self, stats: RepositoryAgentRunStatsOutcome) {
-        self.stats = Some(stats);
+    pub fn apply_stats(&mut self, stats: Vec<RepositoryAgentRunStats>) {
+        self.stats = stats;
     }
 
     fn is_selected(&self, run_id: AgentRunId) -> bool {
@@ -1578,7 +1720,9 @@ impl AgentRunsModel {
                     let indices = (0..self.runs.len())
                         .filter(|index| {
                             let run = &self.runs[*index];
-                            self.group_of(run).listed() == group && matches_query(run, &needle)
+                            self.in_scope(run)
+                                && self.group_of(run).listed() == group
+                                && matches_query(run, &needle)
                         })
                         .collect::<Vec<_>>();
                     (group, indices)

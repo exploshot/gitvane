@@ -46,18 +46,18 @@ use crate::messages::{
     deliver_from_task,
 };
 use crate::model::{
-    AgentFolders, ChangesTarget, ChromeAction, CloneTarget, CommandKind, CommandPalette,
-    CommitDrafts, FirstRun, HighlightStep, HostLookupReports, LocalPullRequestGroup, ManagedPage,
-    MergeShortcutKind, PaletteAction, RemoteHealth, RemoteHealthBoard, RemoteStep,
-    RepositoryAction, RepositoryChoice, RepositoryDisplay, RepositoryShortcut, RepositoryTarget,
-    ReviewKey, ReviewMode, ReviewPanes, ReviewSideTab, ReviewTarget, ReviewVerdict, RunDraft,
-    SavedAction, SavedKind, SettingsDestination, ShellHistory, ShellNavigation, ShellPage,
-    SourceDialogAction, SourceField, SourceForm, SourceKind, SourceState, SplitDrag, SplitSide,
-    TabDrag, TabEntry, TabKey, TabModel, TabRect, TabStatus, TaskBase, TerminalEndReason,
-    TerminalFolder, TerminalOpenRequest, TerminalPanelAction, TerminalTab, TerminalTabId,
-    TerminalTabStatus, TerminalTabs, UnsavedWork, WizardStep, default_clone_folder, is_browsable,
-    local_listing_error, repository_display, terminal_palette_colors, unavailable_line,
-    unavailable_reason, without_credentials,
+    AgentFolders, AgentsScope, ChangesTarget, ChromeAction, CloneTarget, CommandKind,
+    CommandPalette, CommitDrafts, FirstRun, HighlightStep, HostLookupReports,
+    LocalPullRequestGroup, ManagedPage, MergeShortcutKind, PaletteAction, RemoteHealth,
+    RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice, RepositoryDisplay,
+    RepositoryShortcut, RepositorySubview, RepositoryTarget, ReviewKey, ReviewMode, ReviewPanes,
+    ReviewSideTab, ReviewTarget, ReviewVerdict, RunDraft, SavedAction, SavedKind,
+    SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField,
+    SourceForm, SourceKind, SourceState, SplitDrag, SplitSide, TabDrag, TabEntry, TabKey, TabModel,
+    TabRect, TabStatus, TaskBase, TerminalEndReason, TerminalFolder, TerminalOpenRequest,
+    TerminalPanelAction, TerminalTab, TerminalTabId, TerminalTabStatus, TerminalTabs, UnsavedWork,
+    WizardStep, default_clone_folder, is_browsable, local_listing_error, repository_display,
+    terminal_palette_colors, unavailable_line, unavailable_reason, without_credentials,
 };
 use crate::molecules::{
     DialogFocus, FocusTrap, IssueClick, WindowControlHandler, backdrop, dismissable_overlay,
@@ -903,7 +903,7 @@ impl AppShell {
             if let Some(agents) = this.agents.clone() {
                 agents.update(cx, |agents, cx| agents.open_setup(cx));
             }
-            this.select_page(ShellPage::Agents, cx);
+            this.select_repository_agents(cx);
         })
         .detach();
         cx.subscribe(&settings, |this, _, _: &ForgeWizardRequested, cx| {
@@ -959,7 +959,13 @@ impl AppShell {
         })
         .detach();
         self.settings = Some(settings);
+        for view in self.open_repository_views() {
+            view.update(cx, |view, cx| view.attach_agents(agents.clone(), cx));
+        }
         self.agents = Some(agents);
+        cx.observe(&self.dashboard, |this, _, cx| this.sync_recent_repositories(cx)).detach();
+        self.sync_agent_repositories(cx);
+        self.sync_recent_repositories(cx);
         self.store = Some(store_handle);
         Self::ask_before_termination(cx);
         cx.on_app_quit(|shell, _| {
@@ -1026,21 +1032,6 @@ impl AppShell {
             });
         }
         self.select_page(ShellPage::Agents, cx);
-    }
-
-    fn open_agent_run(
-        &mut self,
-        repository: &Path,
-        run: AgentRunId,
-        thread: Option<shared_types::agent_bus::BusThreadId>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.tabs.index_of_path(repository).is_none() {
-            return self.report_run_repository_closed(cx);
-        }
-        self.last_repository = Some(repository.to_path_buf());
-        self.sync_agent_repositories(cx);
-        self.show_agent_run(run, thread, cx);
     }
 
     fn close_review(&mut self, key: &TabKey, cx: &mut Context<Self>) {
@@ -1404,8 +1395,8 @@ impl AppShell {
             ReviewEvent::ShowRepository(repository) => this.show_repository(repository, cx),
             ReviewEvent::OpenReview(target) => this.open_review(target.clone(), cx),
             ReviewEvent::StepReview(target) => this.step_review(&event_key, target.clone(), cx),
-            ReviewEvent::OpenAgentRun { common, run, thread } => {
-                this.open_review_run(common.clone(), *run, thread.clone(), cx)
+            ReviewEvent::OpenAgentRun { run, thread } => {
+                this.show_agent_run(*run, thread.clone(), cx)
             }
             ReviewEvent::OpenPreview { common, number } => {
                 this.preview_review(common.clone(), *number, review.clone(), cx)
@@ -1539,29 +1530,6 @@ impl AppShell {
         .detach();
     }
 
-    fn open_review_run(
-        &mut self,
-        common: PathBuf,
-        run: AgentRunId,
-        thread: Option<shared_types::agent_bus::BusThreadId>,
-        cx: &mut Context<Self>,
-    ) {
-        self.resolve_repository_tab(
-            common,
-            copy::REVIEW_RUN_OPEN_FAILED,
-            move |shell, tab, cx| match tab {
-                Some(tab) => shell.open_agent_run(&tab, run, thread, cx),
-                None => shell.report_run_repository_closed(cx),
-            },
-            cx,
-        );
-    }
-
-    fn report_run_repository_closed(&self, cx: &mut Context<Self>) {
-        let error = Error::Validation { reason: copy::REVIEW_RUN_REPOSITORY_CLOSED.to_owned() };
-        self.report(copy::REVIEW_RUN_OPEN_FAILED, error, cx);
-    }
-
     fn open_preview_tab(
         &mut self,
         tab: Option<PathBuf>,
@@ -1605,14 +1573,14 @@ impl AppShell {
         if let Some(agents) = &self.agents {
             agents.update(cx, |view, cx| view.prepare_task(base, cx));
         }
-        self.select_page(ShellPage::Agents, cx);
+        self.select_repository_agents(cx);
     }
 
     fn prepare_agent_flow(&mut self, draft: RunDraft, cx: &mut Context<Self>) {
         if let Some(agents) = &self.agents {
             agents.update(cx, |view, cx| view.prepare_run(draft, cx));
         }
-        self.select_page(ShellPage::Agents, cx);
+        self.select_repository_agents(cx);
     }
 
     fn update_pull_requests(
@@ -1956,12 +1924,55 @@ impl AppShell {
             review.update(cx, |review, cx| review.load_waiting(cx));
         }
         self.focus_settings = self.navigation.page() == ShellPage::Settings;
-        self.focus_agents = self.navigation.page() == ShellPage::Agents;
+        self.sync_agents_surface(cx);
+    }
+
+    fn agents_scope_shown(&self, cx: &App) -> Option<AgentsScope> {
+        match self.shown_page() {
+            ShellPage::Agents => Some(AgentsScope::AllRepositories),
+            ShellPage::Workspace => self
+                .repository_view()
+                .filter(|view| view.read(cx).subview() == RepositorySubview::Agents)
+                .map(|_| AgentsScope::Repository),
+            ShellPage::Dashboard | ShellPage::PullRequests | ShellPage::Settings => None,
+        }
+    }
+
+    fn sync_agents_surface(&mut self, cx: &mut Context<Self>) {
+        let scope = self.agents_scope_shown(cx);
+        self.focus_agents = scope.is_some();
         if let Some(agents) = &self.agents {
-            let shown = self.focus_agents;
-            agents.update(cx, |view, cx| view.set_shown(shown, cx));
+            agents.update(cx, |view, cx| {
+                if let Some(scope) = scope {
+                    view.set_scope(scope, cx);
+                }
+                view.set_shown(scope.is_some(), cx);
+            });
         }
         cx.notify();
+    }
+
+    fn sync_recent_repositories(&mut self, cx: &mut Context<Self>) {
+        let Some(agents) = &self.agents else {
+            return;
+        };
+        let recent = self
+            .dashboard
+            .read(cx)
+            .every_recent()
+            .into_iter()
+            .filter(|row| !is_remote_endpoint(&row.path))
+            .map(|row| RepositoryChoice { path: PathBuf::from(row.path), label: row.title })
+            .collect();
+        agents.update(cx, |view, cx| view.set_recent_repositories(recent, cx));
+    }
+
+    fn select_repository_agents(&mut self, cx: &mut Context<Self>) {
+        let Some(view) = self.repository_view().cloned() else {
+            return self.select_page(ShellPage::Agents, cx);
+        };
+        view.update(cx, |view, cx| view.show_subview(RepositorySubview::Agents, cx));
+        self.select_page(ShellPage::Workspace, cx);
     }
 
     fn build_view(
@@ -1987,6 +1998,9 @@ impl AppShell {
         }
         if let Some(spaces) = self.spaces.clone() {
             view.update(cx, |view, cx| view.attach_spaces(spaces, cx));
+        }
+        if let Some(agents) = self.agents.clone() {
+            view.update(cx, |view, cx| view.attach_agents(agents, cx));
         }
         if self.store.is_some()
             && let Some(scope) = self.stored_diff_scope(cx)
@@ -2018,7 +2032,8 @@ impl AppShell {
             }
             RepositoryEvent::OpenReview(target) => this.open_review(target.clone(), cx),
             RepositoryEvent::OpenChecks(target) => this.open_checks(target.clone(), cx),
-            RepositoryEvent::OpenAgentRun(run) => this.open_agent_run(&watched, *run, None, cx),
+            RepositoryEvent::OpenAgentRun(run) => this.show_agent_run(*run, None, cx),
+            RepositoryEvent::SubviewChanged => this.sync_agents_surface(cx),
             RepositoryEvent::RunAgentOnWorktree(base) => {
                 this.prepare_worktree_run(base.clone(), cx)
             }
@@ -2269,8 +2284,10 @@ impl AppShell {
                     panel.update(cx, |panel, cx| panel.focus_search(window, cx));
                 }
             }
-            ShellPage::Workspace => self.repository_shortcut(RepositoryShortcut::FocusSearch, cx),
-            ShellPage::Agents => {
+            ShellPage::Workspace if self.agents_scope_shown(cx).is_none() => {
+                self.repository_shortcut(RepositoryShortcut::FocusSearch, cx)
+            }
+            ShellPage::Workspace | ShellPage::Agents => {
                 if let Some(agents) = self.agents.clone() {
                     agents.update(cx, |agents, cx| agents.focus_search(window, cx));
                 }

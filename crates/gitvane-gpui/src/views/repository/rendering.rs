@@ -36,7 +36,7 @@ impl Render for RepositoryView {
             }
         }
         let width = f32::from(window.viewport_size().width);
-        let compact = ToolbarSpace::new(width, false).compact();
+        let compact = ToolbarSpace::new(width, true).compact();
         self.open_row_menu = self.open_row_menu.filter(|id| compact || *id != VIEW_MENU_ID);
         let body = match &self.state {
             RepositoryState::Ready(_) => self.ready(window, cx),

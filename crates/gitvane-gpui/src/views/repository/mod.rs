@@ -49,7 +49,7 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    BACK_TO_PARENT_ID, BRANCH_SWITCHER_ID, CI_OPEN_ID, CODE_SEARCH_FILES_SCOPE_ID,
+    AGENTS_OPEN_ID, BACK_TO_PARENT_ID, BRANCH_SWITCHER_ID, CI_OPEN_ID, CODE_SEARCH_FILES_SCOPE_ID,
     CODE_SEARCH_SCOPE_ID, COMMIT_FILTER_SCOPE_ID, COMMIT_SEARCH_SCOPE_ID, COMPARE_FILES_ID,
     COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID, COMPARE_PATH_INPUT_ID, COMPOSER_AUTHOR_EMAIL_ID,
     COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID, COMPOSER_STEP_MESSAGE_ID,
@@ -161,6 +161,7 @@ use crate::shortcuts::{
 };
 use crate::theme;
 use crate::views::BlameHost;
+use crate::views::agents::AgentsView;
 use crate::views::diff_images::DiffMediaHost;
 use crate::views::scoped_view::ScopedView;
 use gpui_base::v_flex;
@@ -292,6 +293,7 @@ pub enum RepositoryEvent {
     OpenAccountSettings,
     OpenAiHelpSettings,
     PrepareAgentFlow(RunDraft),
+    SubviewChanged,
     OpenReview(ReviewTarget),
     OpenChecks(ReviewTarget),
     OpenAgentRun(AgentRunId),
@@ -656,6 +658,7 @@ pub struct RepositoryView {
     saved_views: Vec<SavedRow>,
     settings: RepositorySettingsModel,
     integrations: integrations::IntegrationsState,
+    agents: Option<Entity<AgentsView>>,
     pub(super) repository_pull_requests: RepositoryPullRequestsModel,
     pub(super) preview_host: Entity<super::pull_request_preview::PullRequestPreviewHost>,
     outbox: OutboxList,
@@ -1005,6 +1008,7 @@ impl RepositoryView {
             saved_views: Vec::new(),
             settings: RepositorySettingsModel::default(),
             integrations: integrations::IntegrationsState::new(cx),
+            agents: None,
             repository_pull_requests: RepositoryPullRequestsModel::default(),
             preview_host,
             outbox: OutboxList::default(),

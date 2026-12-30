@@ -17,7 +17,7 @@ use gpui::{App, Context, ListAlignment, ListState, ScrollHandle, TestAppContext,
 use shared_types::DiffSide;
 
 #[path = "../../store/tests/support/bus_seed.rs"]
-mod bus_seed;
+pub(crate) mod bus_seed;
 
 const LONG_REVIEW: usize = 200;
 
@@ -295,7 +295,6 @@ fn resolved_lfs_lines_have_no_anchors_marks_or_inline_threads() {
 struct ReviewNavigation {
     shell: gpui::Entity<gitvane_gpui::views::AppShell>,
     review: gpui::Entity<gitvane_gpui::views::ReviewView>,
-    common: std::path::PathBuf,
 }
 
 struct AgentThreadHost {
@@ -329,7 +328,6 @@ impl Render for AgentThreadHost {
             {
                 navigation.review.update(cx, |_, cx| {
                     cx.emit(gitvane_gpui::views::ReviewEvent::OpenAgentRun {
-                        common: navigation.common.clone(),
                         run: *run,
                         thread: Some(thread.clone()),
                     })
@@ -572,7 +570,7 @@ fn open_agent_thread_shows_agents_on_the_filtered_bus_panel() {
     });
     let review = review_slot.borrow_mut().take().expect("review view");
     host.update(window, |host, cx| {
-        host.navigation = Some(ReviewNavigation { shell, review, common });
+        host.navigation = Some(ReviewNavigation { shell, review });
         cx.notify();
     });
     crate::repository_mount::wait_until(window, "agent runs did not load", |window| {

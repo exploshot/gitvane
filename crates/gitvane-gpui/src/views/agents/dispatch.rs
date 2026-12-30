@@ -27,7 +27,8 @@ impl AgentsView {
 
     pub(super) fn perform_rerun(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
         let work = self.runs_backend.rerun(run_id);
-        let start = self.repository.clone().map(|path| PendingAgentStart::Rerun { path, run_id });
+        let folder = self.runs.folder_of(run_id);
+        let start = folder.map(|path| PendingAgentStart::Rerun { path, run_id });
         self.begin_agent_run(
             work,
             start,
@@ -48,7 +49,7 @@ impl AgentsView {
     }
 
     pub(super) fn load_task_branches(&mut self, cx: &mut Context<Self>) {
-        let Some(repository) = self.repository.as_ref() else {
+        let Some(repository) = self.task_repository.as_ref() else {
             return;
         };
         let path = match self.task.as_ref().and_then(AgentTaskDraft::base) {
@@ -79,7 +80,8 @@ impl AgentsView {
     }
 
     pub(super) fn submit_task(&mut self, cx: &mut Context<Self>) {
-        let (Some(repository), Some(draft)) = (self.repository.as_ref(), self.task.as_mut()) else {
+        let (Some(repository), Some(draft)) = (self.task_repository.as_ref(), self.task.as_mut())
+        else {
             return;
         };
         let path = match draft.base() {
@@ -100,7 +102,7 @@ impl AgentsView {
         submission: TaskSubmission,
         cx: &mut Context<Self>,
     ) {
-        if submission.account.is_some() || !self.runs.agents_allowed() {
+        if submission.account.is_some() {
             self.perform_submit(path, submission, cx);
         } else {
             self.check_account_preference(path, submission, cx);
@@ -113,7 +115,7 @@ impl AgentsView {
         submission: TaskSubmission,
         cx: &mut Context<Self>,
     ) {
-        let work = self.runs_backend.account_preference_question();
+        let work = self.runs_backend.account_preference_question_for(path.clone());
         self.runs_job(
             RunsJob::new(None, copy::AGENT_RUNS_START_FAILED, copy::AGENT_RUNS_START_GROUP)
                 .failing(Self::release_task),

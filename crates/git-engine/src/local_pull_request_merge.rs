@@ -1,5 +1,5 @@
 use crate::ref_transaction::transaction;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use git2::{ErrorCode, Oid, Repository};
 use shared_errors::Error;

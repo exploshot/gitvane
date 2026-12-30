@@ -241,6 +241,9 @@ pub fn worktree_tooltip(path: &str, reason: &str) -> String {
 pub fn worktree_name_branch(name: &str, branch: &str) -> String {
     format!("{name}{DETAIL_SEPARATOR}{branch}")
 }
+pub fn agent_run_worktree(short_id: &str) -> String {
+    format!("Agent run {short_id}")
+}
 pub const WORKTREE_ROW_UNAVAILABLE: &str = "Unavailable";
 pub fn worktree_overlap_partner_line(
     partner: &str,

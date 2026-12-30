@@ -5,6 +5,8 @@ use crate::element_ids::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+
+use git_engine::AGENT_WORKTREE_DIRECTORY;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -16,6 +18,7 @@ use shared_types::{
     SubmoduleListing, SubmoduleMetadata, SubtreeListing, Worktree,
 };
 
+use super::agent_runs::SHORT_RUN_ID_CHARS;
 use super::context_menu::{FolderDeletion, Inspection, remote_delete_request};
 use super::ref_folders::{folder_scope, folder_subtree};
 use super::repository_pull_requests::OpenCount;
@@ -1250,8 +1253,10 @@ pub fn with_worktree_readouts(
 
 fn agent_run_of(path: &str) -> Option<&str> {
     let checkout = Path::new(path);
-    let run = checkout.parent()?.file_name()?.to_str()?;
-    checkout.file_name().is_some_and(|leaf| leaf == AGENT_CHECKOUT_LEAF).then_some(run)
+    let run = checkout.parent()?;
+    let owned = checkout.file_name()? == AGENT_CHECKOUT_LEAF
+        && run.parent()?.file_name()? == AGENT_WORKTREE_DIRECTORY;
+    run.file_name()?.to_str().filter(|_| owned)
 }
 
 pub fn with_run_titles(
@@ -1261,8 +1266,13 @@ pub fn with_run_titles(
     let rows = sections.iter_mut().flat_map(|section| section.groups.iter_mut());
     for row in rows.flat_map(|group| group.rows.iter_mut()) {
         let run = row.id.strip_prefix(WORKTREE_ID_PREFIX).and_then(agent_run_of);
-        if let Some(title) = run.and_then(|run| titles.get(run)) {
-            row.label.clone_from(title);
+        if let Some(run) = run {
+            row.label = match titles.get(run) {
+                Some(title) => title.clone(),
+                None => copy::agent_run_worktree(
+                    &run.chars().take(SHORT_RUN_ID_CHARS).collect::<String>(),
+                ),
+            };
         }
     }
     sections

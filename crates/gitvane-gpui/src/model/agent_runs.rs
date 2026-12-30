@@ -57,7 +57,7 @@ use shared_types::agent_bus::BusConversationEntry;
 use shared_types::agent_tooling::ToolCallRecord;
 
 pub const CONSOLE_MAX_LINES: usize = 2000;
-const SHORT_RUN_ID_CHARS: usize = 8;
+pub(super) const SHORT_RUN_ID_CHARS: usize = 8;
 const VERDICT_SEPARATOR: &str = ": ";
 
 const GIT_DIRECTORY: &str = ".git";

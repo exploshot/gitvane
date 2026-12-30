@@ -5,7 +5,7 @@ use git_engine::OpenSequence;
 use gitvane_gpui::model::{
     Listing, LoadEffect, LoadGate, OperationAction, OperationKind, RefRowKind, RefSectionKind,
     RepositoryData, ShellHistory, ShellPage, coupling_notices, sidebar_sections,
-    unavailable_reason, watch_start_effect,
+    unavailable_reason, watch_start_effect, with_run_titles,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::repository_insights::{CouplingRelation, CouplingReport};
@@ -487,4 +487,29 @@ fn reconnect_remaps_every_repository_of_the_old_host_by_its_catalog_label() {
         .unwrap(),
         None
     );
+}
+
+#[test]
+fn the_folder_of_an_agent_run_is_listed_under_the_name_of_the_run() {
+    let folder = |run: &str| format!("/work/repo/.git/gitvane-agent-worktrees/{run}/checkout");
+    let named = "1".repeat(32);
+    let unknown = "abcdef01".repeat(4);
+    let data = RepositoryData {
+        worktrees: Listing::Listed(vec![
+            worktree(&folder(&named), Some("a")),
+            worktree(&folder(&unknown), Some("b")),
+        ]),
+        ..data()
+    };
+    let titles = [(named, "Add subtract".to_owned())].into_iter().collect();
+
+    let shown: Vec<String> = with_run_titles(sidebar_sections(&data, ""), &titles)
+        .into_iter()
+        .filter(|section| section.kind == RefSectionKind::Worktrees)
+        .flat_map(|section| section.groups)
+        .flat_map(|group| group.rows)
+        .map(|row| row.label)
+        .collect();
+
+    assert_eq!(shown, ["Add subtract".to_owned(), copy::agent_run_worktree("abcdef01")]);
 }

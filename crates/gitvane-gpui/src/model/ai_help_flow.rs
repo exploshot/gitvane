@@ -20,6 +20,12 @@ pub enum AskStep {
     Send,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum ConsentAnswer {
+    Allow,
+    NotNow,
+}
+
 pub enum AskDecision {
     Confirm,
     Send,

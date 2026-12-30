@@ -10,15 +10,9 @@ use tokio::sync::watch;
 
 use super::*;
 use crate::model::{
-    AskRun, AskStep, CommitSuggestionAvailability, CommitSuggestionOutcome,
+    AskRun, AskStep, CommitSuggestionAvailability, CommitSuggestionOutcome, ConsentAnswer,
     commit_suggestion_availability,
 };
-
-#[derive(Debug, Clone, Copy)]
-enum CommitSuggestionConsentAction {
-    Allow,
-    NotNow,
-}
 
 impl RepositoryView {
     pub(crate) fn load_ai_help_off(&mut self, cx: &mut Context<Self>) {
@@ -198,14 +192,10 @@ impl RepositoryView {
         }
     }
 
-    fn commit_suggestion_consent_action(
-        &mut self,
-        action: CommitSuggestionConsentAction,
-        cx: &mut Context<Self>,
-    ) {
+    fn commit_suggestion_consent_action(&mut self, action: ConsentAnswer, cx: &mut Context<Self>) {
         match action {
-            CommitSuggestionConsentAction::Allow => self.confirm_commit_suggestion(cx),
-            CommitSuggestionConsentAction::NotNow => self.cancel_commit_suggestion(cx),
+            ConsentAnswer::Allow => self.confirm_commit_suggestion(cx),
+            ConsentAnswer::NotNow => self.cancel_commit_suggestion(cx),
         }
     }
 
@@ -357,8 +347,8 @@ impl RepositoryView {
             &self.commit_suggestion_focus,
             &self.commit_suggestion_file_scroll,
             &on_action,
-            CommitSuggestionConsentAction::Allow,
-            CommitSuggestionConsentAction::NotNow,
+            ConsentAnswer::Allow,
+            ConsentAnswer::NotNow,
         ))
     }
 }

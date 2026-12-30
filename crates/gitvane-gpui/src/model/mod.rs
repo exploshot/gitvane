@@ -276,7 +276,7 @@ pub use agent_usage::{
     usage_view,
 };
 pub use agent_worktrees::{OwnedWorktree, Worktrees};
-pub use ai_help_flow::{AskFlow, AskPhase, AskRun, AskStep, decide_step};
+pub use ai_help_flow::{AskFlow, AskPhase, AskRun, AskStep, ConsentAnswer, decide_step};
 pub use ai_help_form::{
     AiHelpAccountState, AiHelpAction, AiHelpDiscovery, AiHelpForm, AiHelpFormField,
     AiHelpFormRefusal, AiHelpLoad, AiHelpServiceChoice,

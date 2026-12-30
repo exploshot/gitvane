@@ -12,13 +12,7 @@ use super::*;
 use crate::clipboard::copy_to_clipboard;
 use crate::jobs::{JobCanceller, track_cancellable};
 use crate::managed::ManagedBackend;
-use crate::model::AskRun;
-
-#[derive(Debug, Clone, Copy)]
-enum ExplainConsentAction {
-    Allow,
-    NotNow,
-}
+use crate::model::{AskRun, ConsentAnswer};
 
 struct GatheredExplain {
     basis: ExplainBasis,
@@ -225,10 +219,10 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn explain_consent_action(&mut self, action: ExplainConsentAction, cx: &mut Context<Self>) {
+    fn explain_consent_action(&mut self, action: ConsentAnswer, cx: &mut Context<Self>) {
         match action {
-            ExplainConsentAction::Allow => self.confirm_explain(cx),
-            ExplainConsentAction::NotNow => self.cancel_explain(cx),
+            ConsentAnswer::Allow => self.confirm_explain(cx),
+            ConsentAnswer::NotNow => self.cancel_explain(cx),
         }
     }
 
@@ -352,8 +346,8 @@ impl RepositoryView {
             &self.explain_focus,
             &self.explain_file_scroll,
             &on_action,
-            ExplainConsentAction::Allow,
-            ExplainConsentAction::NotNow,
+            ConsentAnswer::Allow,
+            ConsentAnswer::NotNow,
         ))
     }
 

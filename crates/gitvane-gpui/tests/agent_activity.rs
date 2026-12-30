@@ -292,3 +292,17 @@ fn changes_open_in_the_copy_of_the_run_or_between_commits_once_it_is_gone() {
         Some(ChangesTarget::Commits { old: "start".to_owned(), new: "head".to_owned() })
     );
 }
+
+#[test]
+fn the_preparation_stands_before_tool_rows_that_have_no_time() {
+    let steps = [RunStepKind::Admission, RunStepKind::RunnerStart];
+    let detail = detail(RunState::Running, &steps, &[]);
+    let calls = [call(1, ToolDecision::Denied { source: ToolDecisionSource::Role })];
+
+    let kinds: Vec<ActivityKind> = activity_rows(&detail, &calls, [], &AgentWork::default())
+        .into_iter()
+        .map(|row| row.kind)
+        .collect();
+
+    assert_eq!(kinds, [ActivityKind::Prepared, ActivityKind::ToolCall { refused: true }]);
+}

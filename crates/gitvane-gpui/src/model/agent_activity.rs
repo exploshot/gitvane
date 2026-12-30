@@ -210,7 +210,9 @@ pub fn activity_rows<'a>(
         text: copy::agent_activity_commit(&commit.short_id, &commit.subject),
     });
     let mut rows: Vec<ActivityRow> = Vec::new();
-    for row in prepared_row(detail)
+    let prepared = prepared_row(detail);
+    let untimed_at = working.or(prepared.as_ref().and_then(|row| row.at_ms));
+    for row in prepared
         .into_iter()
         .chain(refused_row(detail))
         .chain(tool_rows(calls, working))
@@ -224,7 +226,7 @@ pub fn activity_rows<'a>(
             rows.push(row);
         }
     }
-    rows.sort_by_key(|row| row.at_ms.or(working));
+    rows.sort_by_key(|row| row.at_ms.or(untimed_at));
     rows.extend(end_row(detail));
     rows
 }

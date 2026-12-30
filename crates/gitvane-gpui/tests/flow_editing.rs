@@ -1,7 +1,8 @@
 use std::path::PathBuf;
 
 use gitvane_gpui::model::{
-    FlowAction, FlowField, FlowLibraryModel, FlowListing, RepositoryChoice, RunField,
+    FlowAction, FlowField, FlowLibraryModel, FlowListing, Rect, RepositoryChoice, RunField,
+    place_labels,
 };
 use shared_types::IsolationClass;
 use shared_types::flow::{FlowNodeType, FlowRecord, FlowSummary, FlowVersion};
@@ -104,4 +105,20 @@ fn a_run_cannot_start_until_isolation_is_ready() {
     let backend = Some(IsolationClass::MicroVm);
     model.apply_preflight(&path, IsolationPreflight { backend, ..refused });
     assert!(model.can_start() && !model.needs_guest());
+}
+
+#[test]
+fn an_edge_label_stays_at_its_own_line_or_is_left_out() {
+    let card = |x: f32, y: f32, width: f32| Rect::new(x, y, width, 100.0);
+    let port = |x: f32, width: f32| Rect::new(x, 292.0, width, 16.0);
+    let place = |end: f32, width: f32, ports: [Rect; 2]| {
+        let route = [(100.0, 300.0), (end, 300.0)];
+        let cards = [card(0.0, 250.0, 100.0), card(end, 250.0, 100.0), card(0.0, 100.0, 224.0)];
+        let obstacles: Vec<Rect> = cards.iter().copied().chain(ports).collect();
+        place_labels(&[(&route[..], width, true)], &obstacles, &cards, &[], 16.0, true)
+    };
+    let crowded = place(124.0, 60.0, [port(96.0, 8.0), port(120.0, 8.0)]);
+    assert_eq!(crowded, vec![None]);
+    let covered = place(200.0, 80.0, [port(96.0, 40.0), port(164.0, 40.0)]);
+    assert_eq!(covered, vec![Some((150.0, 300.0))]);
 }

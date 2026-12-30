@@ -16,7 +16,6 @@ const MERGE_EPSILON_PX: f32 = 0.5;
 const LABEL_POSITIONS: [f32; 5] = [0.5, 0.35, 0.65, 0.2, 0.8];
 const LABEL_LIFT_SIDES: [f32; 2] = [-1.0, 1.0];
 const LABEL_AVOID_WIRES: [bool; 2] = [true, false];
-const LABEL_SETTLE_GAP_PX: f32 = 0.0;
 const STEPS: [(i32, i32); HEADINGS] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -521,6 +520,7 @@ fn label_candidates(route: &[Point2], size: Point2, gap: f32, strict: bool) -> V
 pub fn place_labels(
     routes: &[(&[Point2], f32, bool)],
     obstacles: &[Rect],
+    cards: &[Rect],
     arrows: &[Rect],
     height: f32,
     strict: bool,
@@ -538,29 +538,36 @@ pub fn place_labels(
     let mut chosen: Vec<(usize, Option<Point2>)> = ranked
         .into_iter()
         .map(|(index, (route, width, _))| {
-            let pill = |at: Point2| {
+            let pill = |at: Point2, gap: f32| {
                 Rect::new(at.0 - width * HALF, at.1 - height * HALF, *width, height).inflated(gap)
             };
             let crossed = wires.iter().filter(|(owner, _)| *owner != index).map(|(_, wire)| wire);
             let candidates = label_candidates(route, (*width, height), gap, strict);
             let hard = || obstacles.iter().chain(placed.iter()).chain(arrows);
+            let free = |blockers: &[&[Rect]]| {
+                candidates.iter().copied().find(|at| {
+                    let rect = pill(*at, 0.0);
+                    !blockers.iter().copied().flatten().any(|other| other.intersects(&rect))
+                })
+            };
             let at = LABEL_AVOID_WIRES
                 .iter()
                 .filter(|avoid| **avoid || strict)
                 .find_map(|avoid| {
                     candidates.iter().copied().find(|at| {
-                        let rect = pill(*at);
+                        let rect = pill(*at, gap);
                         !hard()
                             .chain(crossed.clone().filter(|_| *avoid))
                             .any(|other| other.intersects(&rect))
                     })
                 })
                 .or_else(|| {
-                    let start = candidates.first().filter(|_| strict)?;
-                    Some(settle(hard(), pill(*start), LABEL_SETTLE_GAP_PX, false).center())
+                    free(&[obstacles, &placed, arrows])
+                        .or_else(|| free(&[cards, &placed]))
+                        .filter(|_| strict)
                 });
             if let Some(at) = at {
-                placed.push(pill(at));
+                placed.push(pill(at, gap));
             }
             (index, at)
         })

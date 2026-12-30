@@ -533,8 +533,14 @@ pub fn canvas_layers(
         .iter()
         .map(|(route, label, primary)| (route.as_slice(), label_width(label), *primary))
         .collect();
-    let placements =
-        place_labels(&widths, &obstacles, &arrow_obstacles, theme::CANVAS_LABEL_HEIGHT_PX, strict);
+    let placements = place_labels(
+        &widths,
+        &obstacles,
+        &obstacles[..scene.nodes.len()],
+        &arrow_obstacles,
+        theme::CANVAS_LABEL_HEIGHT_PX,
+        strict,
+    );
     let labels: Vec<Div> = routed
         .iter()
         .zip(placements)

@@ -22,7 +22,7 @@ use super::external_browser::open_external;
 use super::settings::report_to;
 use crate::atoms::{ActionHandler, SearchInput, search_state, split_gutter, split_pane_handle};
 use gitvane_core::agent_run_choice_copy::AGENTS_DOCS_URL;
-use workspace_runtime::agent_runs::repository_unavailable_reason;
+use workspace_runtime::agent_runs::{RunOutputRead, repository_unavailable_reason};
 use workspace_runtime::flows;
 
 use crate::agent_run_backend::{AgentRunBackend, RunOwnerSet};
@@ -107,6 +107,12 @@ pub struct AgentMachineTerminalOpened {
 
 impl EventEmitter<AgentMachineTerminalOpened> for AgentsView {}
 
+enum LoadedOutput {
+    Read(RunOutputRead),
+    Stored(String),
+    Note(&'static str),
+}
+
 pub struct AgentsView {
     backend: FlowBackend,
     runs_backend: AgentRunBackend,
@@ -117,7 +123,7 @@ pub struct AgentsView {
     start_question: AgentStartQuestionModel,
     question_focus: DialogFocus,
     release_focus: DialogFocus,
-    published_attention: Option<String>,
+    published_attention: Option<(String, Option<String>)>,
     limit_offered: bool,
     run_owners: RunOwnerSet,
     calls_in_flight: bool,
@@ -634,12 +640,12 @@ impl AgentsView {
 
     fn publish_attention(&mut self, cx: &mut Context<Self>) {
         let attention = match self.runs.attention() {
-            Some(text) => {
+            Some(notice) => {
                 let need = match self.runs.refused_sign_in_run() {
                     Some(run_id) => Attention::SignIn(Some(run_id)),
                     None => Attention::Plain,
                 };
-                Some((text, need))
+                Some((notice, need))
             }
             None => self.model.waiting_for_sign_in().map(|(text, run)| {
                 let run = run.and_then(|run| match AgentRunId::try_from(run) {
@@ -649,17 +655,17 @@ impl AgentsView {
                         None
                     }
                 });
-                (text, Attention::SignIn(run))
+                ((text, None), Attention::SignIn(run))
             }),
         };
-        let text = attention.as_ref().map(|(text, _)| text);
-        if text == self.published_attention.as_ref() {
+        let notice = attention.as_ref().map(|(notice, _)| notice);
+        if notice == self.published_attention.as_ref() {
             return;
         }
-        self.published_attention = text.cloned();
+        self.published_attention = notice.cloned();
         dismiss_group(&self.messages, copy::AGENT_RUN_ATTENTION_GROUP, cx);
-        if let Some((text, need)) = attention {
-            self.publish_attention_message(text, need, cx);
+        if let Some((notice, need)) = attention {
+            self.publish_attention_message(notice, need, cx);
         }
     }
 
@@ -808,19 +814,31 @@ impl AgentsView {
         let Some(run_id) = self.runs.output_wanted() else {
             return;
         };
+        let backend = self.runs_backend.clone();
         let read = self.runs_backend.current_output(run_id);
         let work: RuntimeFuture<_> = Box::pin(async move {
             match read.await {
-                Ok(read) => Ok(Ok(read)),
-                Err(error) => output_note(&error).map(Err).ok_or(error),
+                Ok(read) => Ok(LoadedOutput::Read(read)),
+                Err(error) => {
+                    let note = output_note(&error).ok_or(error)?;
+                    let stored = backend.stored_output(run_id).await?;
+                    Ok(stored.map_or(LoadedOutput::Note(note), LoadedOutput::Stored))
+                }
             }
         });
-        self.runs_job(
-            RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUN_OUTPUT)),
+        self.runs_job_settling(
+            RunsJob::new(
+                Some(copy::JOB_LOADING_AGENT_RUN_OUTPUT),
+                copy::AGENT_OUTPUT_LOAD_FAILED,
+                copy::AGENT_OUTPUT_LOAD_GROUP,
+            ),
+            JobTracking::finished(),
             work,
-            move |view, read, _| match read {
-                Ok(read) => view.runs.apply_current_output(run_id, &read),
-                Err(note) => view.runs.apply_output_note(run_id, note),
+            move |view| view.runs.settle_output(run_id),
+            move |view, loaded, _| match loaded {
+                LoadedOutput::Read(read) => view.runs.apply_current_output(run_id, &read),
+                LoadedOutput::Stored(text) => view.runs.apply_output_text(run_id, &text),
+                LoadedOutput::Note(note) => view.runs.apply_output_note(run_id, note),
             },
             cx,
         );

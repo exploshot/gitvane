@@ -37,18 +37,19 @@ impl AgentsView {
 
     pub(super) fn publish_attention_message(
         &mut self,
-        text: String,
+        notice: (String, Option<String>),
         attention: Attention,
         cx: &mut Context<Self>,
     ) {
         match attention {
             Attention::Plain => {
+                let (text, detail) = notice;
                 let key = attention_key(&text);
                 self.messages.update(cx, |messages, cx| {
-                    messages.push_keyed_severity(key, MessageSeverity::Warning, text, None, cx)
+                    messages.push_keyed_severity(key, MessageSeverity::Warning, text, detail, cx)
                 });
             }
-            Attention::SignIn(None) => self.offer_sign_in(text, None, cx),
+            Attention::SignIn(None) => self.offer_sign_in(notice, None, cx),
             Attention::SignIn(Some(run_id)) => {
                 let work = self.runs_backend.refused_sign_in(run_id);
                 let job =
@@ -58,8 +59,8 @@ impl AgentsView {
                     job,
                     work,
                     move |view, request, cx| {
-                        if view.published_attention.as_ref() == Some(&text) {
-                            view.offer_sign_in(text, request, cx);
+                        if view.published_attention.as_ref() == Some(&notice) {
+                            view.offer_sign_in(notice, request, cx);
                         }
                     },
                     cx,
@@ -70,14 +71,14 @@ impl AgentsView {
 
     fn offer_sign_in(
         &mut self,
-        text: String,
+        (text, detail): (String, Option<String>),
         request: Option<ModelSignIn>,
         cx: &mut Context<Self>,
     ) {
         let key = attention_key(&text);
         let action = Self::sign_in_action(copy::MODEL_ACTION_SIGN_IN, request, cx);
         self.messages.update(cx, |messages, cx| {
-            messages.push_keyed_with_action(key, text, None, action, cx)
+            messages.push_keyed_with_action(key, text, detail, action, cx)
         });
     }
 

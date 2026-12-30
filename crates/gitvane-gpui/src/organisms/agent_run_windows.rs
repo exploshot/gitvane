@@ -282,7 +282,7 @@ fn log_sources(model: &AgentRunsModel, on_action: &Handler) -> impl IntoElement 
     let files = model.log_files().into_iter().map(|file| {
         selectable_tab(
             agent_run_artifact_id(&file.id),
-            copy::agent_runs_log_file(&artifact_name(&file.kind), file.size_bytes),
+            model.log_file_label(file),
             shown.is_some_and(|cursor| cursor.artifact_id == file.id),
             action_click(on_action, AgentRunAction::OpenArtifact(file.id.clone())),
         )
@@ -346,7 +346,9 @@ pub fn agent_log_body(
     };
     let footer = modal_footer()
         .child(log_line_count(view.log, content.dropped > 0))
-        .children((content.dropped > 0).then(|| copy::agent_runs_dropped_lines(content.dropped)));
+        .children((content.dropped > 0).then(|| copy::agent_runs_dropped_lines(content.dropped)))
+        .child(div().flex_1())
+        .children(more);
     let outline = div()
         .flex_none()
         .w(px(theme::AGENT_LOG_TABS_WIDTH_PX))
@@ -360,7 +362,6 @@ pub fn agent_log_body(
         .h_full()
         .child(log_tools(model, view, on_action))
         .children(history_more(model, on_action))
-        .children(more)
         .child(lines)
         .child(footer);
     h_flex().size_full().items_start().child(outline).child(body).into_any_element()

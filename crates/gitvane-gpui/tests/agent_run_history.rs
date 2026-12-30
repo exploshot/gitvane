@@ -1,5 +1,5 @@
 use gitvane_gpui::copy;
-use gitvane_gpui::model::AgentRunsModel;
+use gitvane_gpui::model::{AgentRunsModel, RunAnswer};
 use shared_types::agent_history::{AgentHistoryWorktreeAvailability, AgentRunDetail};
 use shared_types::agent_run_metrics::{AgentRunMetrics, RunProgress, RunTokenUsage};
 use shared_types::agent_runtime::{
@@ -98,4 +98,22 @@ fn a_history_page_for_outdated_cursors_is_not_appended() {
     model.apply_history(&request, page(&[3], Some(3)));
 
     assert_eq!(model.history_notices(), [copy::agent_runs_partial_steps(3)]);
+}
+
+#[test]
+fn a_run_with_stored_output_only_shows_its_answer() {
+    let mut model = AgentRunsModel::default();
+    model.select(run_id());
+    let mut detail = page(&[1], None);
+    detail.run.state = RunState::Idle;
+    model.apply_detail(detail);
+    assert!(model.answer_pending());
+
+    model.apply_output_text(run_id(), "The sum is correct now.");
+
+    assert!(!model.answer_pending());
+    let answer = RunAnswer::Text("The sum is correct now.".to_owned());
+    assert_eq!(model.answer(), Some(&answer));
+    let shown = model.log_content().lines;
+    assert!(shown.iter().any(|line| line.as_ref() == "The sum is correct now."), "{shown:?}");
 }

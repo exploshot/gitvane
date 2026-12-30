@@ -244,6 +244,11 @@ fn result_card(run: &AgentRun, model: &AgentRunsModel, on_action: &Handler) -> O
                     )))
             })
         }
+        RunState::Completed | RunState::Idle if model.answer_pending() => Some(
+            card(BadgeTone::Neutral)
+                .child(section_title(copy::AGENT_PAGE_RESULT))
+                .child(muted_text(copy::JOB_LOADING_AGENT_RUN_OUTPUT)),
+        ),
         RunState::Completed | RunState::Idle => model.answer().map(|answer| {
             card(BadgeTone::Success)
                 .child(section_title(copy::AGENT_PAGE_RESULT))

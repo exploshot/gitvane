@@ -308,6 +308,13 @@ pub fn output_note(error: &Error) -> Option<&'static str> {
     }
 }
 
+const FINAL_OUTPUT_SUFFIX: &str = "-final";
+
+fn output_attempt(kind: &str) -> Option<u64> {
+    let rest = kind.strip_prefix(RUN_OUTPUT_ARTIFACT_KIND)?.strip_prefix('-')?;
+    rest.split('-').next()?.parse().ok()
+}
+
 pub fn artifact_name(kind: &str) -> String {
     artifact_rank(kind)
         .and_then(|rank| ARTIFACT_NAMES.get(rank))
@@ -472,6 +479,7 @@ pub struct LogContent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArtifactCursor {
     pub artifact_id: String,
+    pub agent_output: bool,
     pub next_offset: u64,
     pub eof: bool,
 }
@@ -485,6 +493,7 @@ pub struct ConsoleState {
     pub commands: Vec<ReadableLine>,
     pub output_read: bool,
     pub artifact_text: LineBuffer,
+    artifact_source: String,
     pub output_loaded_for: Option<AgentRunId>,
     pub artifact: Option<ArtifactCursor>,
 }
@@ -499,6 +508,7 @@ impl Default for ConsoleState {
             commands: Vec::new(),
             output_read: false,
             artifact_text: LineBuffer::default(),
+            artifact_source: String::new(),
             output_loaded_for: None,
             artifact: None,
         }
@@ -511,9 +521,14 @@ impl ConsoleState {
         self.readable.clear();
         self.commands.clear();
         self.output_read = false;
-        self.artifact_text.clear();
+        self.clear_artifact_text();
         self.output_loaded_for = None;
         self.artifact = None;
+    }
+
+    fn clear_artifact_text(&mut self) {
+        self.artifact_text.clear();
+        self.artifact_source.clear();
     }
 }
 
@@ -786,11 +801,11 @@ pub(super) fn named_run_title(name: Option<&str>, kind: RunKind, run_id: AgentRu
         None => {
             let label = match kind {
                 RunKind::Reviewer => copy::AGENT_RUN_TITLE_REVIEW,
+                RunKind::AccountSignIn => return run_kind_label(kind).to_owned(),
                 RunKind::LocalTask
                 | RunKind::Author
                 | RunKind::Conflict
-                | RunKind::UserLayerBuild
-                | RunKind::AccountSignIn => run_kind_label(kind),
+                | RunKind::UserLayerBuild => run_kind_label(kind),
             };
             copy::agent_runs_short_title(label, &short_id(run_id))
         }
@@ -1116,13 +1131,16 @@ impl AgentRunsModel {
         }
     }
 
-    pub fn attention(&self) -> Option<String> {
+    pub fn attention(&self) -> Option<(String, Option<String>)> {
         let run = self.selected_run()?;
         if run.state == RunState::Queued && self.repository_choice_unset(run) {
-            return Some(copy::AGENT_ACCESS_WAITING_FOR_CHOICE.to_owned());
+            return Some((copy::AGENT_ACCESS_WAITING_FOR_CHOICE.to_owned(), None));
         }
         let flagged = run.failure.is_some() || RunGroup::of(run.state) == RunGroup::NeedsYou;
-        flagged.then(|| state_reason(run))
+        flagged.then(|| {
+            let summary = copy::agent_run_event(&run_title(run), run_state_label(run.state));
+            (summary, run.failure.as_ref().map(failure_line))
+        })
     }
 
     pub fn refused_sign_in_run(&self) -> Option<AgentRunId> {
@@ -1180,6 +1198,20 @@ impl AgentRunsModel {
 
     pub fn output_pending(&self) -> bool {
         self.selected_run().is_some_and(|run| !ended(run.state))
+    }
+
+    pub fn answer_pending(&self) -> bool {
+        self.selected_run().is_some_and(|run| {
+            matches!(run.state, RunState::Completed | RunState::Idle)
+                && !self.folder_missing(run)
+                && self.answer.as_ref().is_none_or(|held| held.0 != run.run_id)
+        })
+    }
+
+    pub fn settle_output(&mut self, run_id: AgentRunId) {
+        if self.is_selected(run_id) && self.answer.as_ref().is_none_or(|held| held.0 != run_id) {
+            self.answer = Some((run_id, None));
+        }
     }
 
     pub fn apply_output_note(&mut self, run_id: AgentRunId, note: &str) {
@@ -1486,11 +1518,19 @@ impl AgentRunsModel {
     }
 
     pub fn log_files(&self) -> Vec<&AgentArtifact> {
+        let current = self.selected_run().map(|run| run.attempt.value());
+        let superseded = |kind: &str| {
+            let last = format!("{kind}{FINAL_OUTPUT_SUFFIX}");
+            self.artifacts().iter().any(|other| other.kind == last)
+        };
         let mut files: Vec<&AgentArtifact> = self
             .artifacts()
             .iter()
             .filter(|file| {
-                !self.console.output_read || artifact_rank(&file.kind) != Some(RUN_OUTPUT_RANK)
+                let shown_first = self.console.output_read
+                    && artifact_rank(&file.kind) == Some(RUN_OUTPUT_RANK)
+                    && output_attempt(&file.kind).is_none_or(|attempt| Some(attempt) == current);
+                !shown_first && !superseded(&file.kind)
             })
             .collect();
         files.sort_by_key(|file| {
@@ -1498,6 +1538,15 @@ impl AgentRunsModel {
             (rank.is_none(), rank)
         });
         files
+    }
+
+    pub fn log_file_label(&self, file: &AgentArtifact) -> String {
+        let attempts: HashSet<u64> =
+            self.artifacts().iter().filter_map(|other| output_attempt(&other.kind)).collect();
+        match output_attempt(&file.kind) {
+            Some(attempt) if attempts.len() > 1 => copy::agent_runs_log_attempt(attempt),
+            _ => copy::agent_runs_log_file(&artifact_name(&file.kind), file.size_bytes),
+        }
     }
 
     pub fn history_notices(&self) -> Vec<String> {
@@ -1755,22 +1804,29 @@ impl AgentRunsModel {
     }
 
     pub fn apply_output(&mut self, run_id: AgentRunId, output: &AgentRunOutput) {
+        self.apply_output_text(run_id, output.text().as_str());
+    }
+
+    pub fn apply_output_text(&mut self, run_id: AgentRunId, text: &str) {
         if !self.is_selected(run_id) {
             return;
         }
-        let text = output.text();
         if self.selected_run().is_some_and(|run| run.state != RunState::Idle) {
             self.console.output_loaded_for = Some(run_id);
         }
-        self.show_output(text.as_str(), !text.as_str().is_empty());
+        self.show_output(text, !text.is_empty());
         let reviewer = self.selected_run().is_some_and(|run| run.kind == RunKind::Reviewer);
-        self.answer = Some((run_id, run_answer(reviewer, text.as_str())));
+        self.answer = Some((run_id, run_answer(reviewer, text)));
     }
 
     pub fn begin_artifact(&mut self, artifact_id: String) {
+        let agent_output = self.artifacts().iter().any(|file| {
+            file.id == artifact_id && artifact_rank(&file.kind) == Some(RUN_OUTPUT_RANK)
+        });
         self.console.tab = ConsoleTab::Artifacts;
-        self.console.artifact_text.clear();
-        self.console.artifact = Some(ArtifactCursor { artifact_id, next_offset: 0, eof: false });
+        self.console.clear_artifact_text();
+        self.console.artifact =
+            Some(ArtifactCursor { artifact_id, agent_output, next_offset: 0, eof: false });
     }
 
     pub fn next_artifact_request(&self) -> Option<(String, u64)> {
@@ -1793,7 +1849,15 @@ impl AgentRunsModel {
         let length = u64::try_from(chunk.bytes.len()).map_err(|_| stale())?;
         cursor.next_offset = cursor.next_offset.saturating_add(length);
         cursor.eof = chunk.eof;
-        self.console.artifact_text.push_text(text);
+        if !cursor.agent_output {
+            self.console.artifact_text.push_text(text);
+            return Ok(());
+        }
+        self.console.artifact_source.push_str(text);
+        self.console.artifact_text.clear();
+        for line in readable_output(&self.console.artifact_source) {
+            self.console.artifact_text.push_text(&line.text);
+        }
         Ok(())
     }
 

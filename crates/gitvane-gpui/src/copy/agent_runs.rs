@@ -35,6 +35,14 @@ pub fn agent_tool_call_deadline(left: &str) -> String {
 
 pub const AGENT_RUN_TITLE_REVIEW: &str = "Review";
 
+pub fn agent_run_event(title: &str, state: &str) -> String {
+    format!("{title}: {}", state.to_lowercase())
+}
+
+pub fn agent_runs_log_attempt(attempt: u64) -> String {
+    format!("Attempt {attempt}")
+}
+
 pub fn agent_runs_short_title(kind: &str, short_id: &str) -> String {
     format!("{kind} {short_id}")
 }
@@ -79,7 +87,7 @@ pub const AGENT_RUN_STATE_QUEUED: &str = "Queued";
 pub const AGENT_RUN_STATE_WAITING_FOR_ACCOUNT: &str = "Waiting for account";
 pub const AGENT_RUN_STATE_PREPARING: &str = "Preparing";
 pub const AGENT_RUN_STATE_RUNNING: &str = "Running";
-pub const AGENT_RUN_STATE_IDLE: &str = "Idle";
+pub const AGENT_RUN_STATE_IDLE: &str = "Waiting for you";
 pub const AGENT_RUN_STATE_PAUSING: &str = "Pausing";
 pub const AGENT_RUN_STATE_PAUSED: &str = "Paused";
 pub const AGENT_RUN_STATE_CANCELLING: &str = "Cancelling";

@@ -42,6 +42,7 @@ use workspace_runtime::agent_environment::{
     environment_host_approval, environment_status, environment_target, prune_environment,
     rebuild_environment,
 };
+use workspace_runtime::agent_history::AgentHistoryService;
 use workspace_runtime::agent_run_accounts::{account_usable, tool_for_cli};
 use workspace_runtime::agent_runs::{
     AGENT_ARTIFACT_CHUNK_BYTES, AgentRunOverview, RunOutputRead, RunServices,
@@ -614,6 +615,13 @@ impl AgentRunBackend {
     pub fn current_output(&self, run_id: AgentRunId) -> RuntimeFuture<RunOutputRead> {
         self.with_services(move |services| async move {
             run_host::current_output(&services, run_id).await
+        })
+    }
+
+    pub fn stored_output(&self, run_id: AgentRunId) -> RuntimeFuture<Option<String>> {
+        let store = Arc::clone(&self.store);
+        run_on(&self.handle, async move {
+            AgentHistoryService::new(store, app_data_dir()?).run_output_text(run_id).await
         })
     }
 

@@ -39,18 +39,25 @@ impl FlowBackend {
         Self { handle, store, engine }
     }
 
+    fn with_engine<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&RepositoryRuntime) -> RuntimeFuture<T>,
+    ) -> RuntimeFuture<T> {
+        match &self.engine {
+            Some(engine) => operation(engine),
+            None => run_on(&self.handle, async {
+                Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
+            }),
+        }
+    }
+
     pub fn start(
         &self,
         flow_id: String,
         version: u32,
         package: FlowPackage,
     ) -> RuntimeFuture<FlowExecution> {
-        match &self.engine {
-            Some(engine) => engine.start_flow(flow_id, version, package),
-            None => run_on(&self.handle, async {
-                Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
-            }),
-        }
+        self.with_engine(|engine| engine.start_flow(flow_id, version, package))
     }
 
     pub fn release_preview(
@@ -59,12 +66,7 @@ impl FlowBackend {
         path: String,
         tag_name: Option<String>,
     ) -> RuntimeFuture<(ReleasePreview, String)> {
-        match &self.engine {
-            Some(engine) => engine.release_preview(subject, path, tag_name),
-            None => run_on(&self.handle, async {
-                Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
-            }),
-        }
+        self.with_engine(|engine| engine.release_preview(subject, path, tag_name))
     }
 
     pub fn release_approve(
@@ -75,21 +77,11 @@ impl FlowBackend {
         digest: String,
         commands: Vec<String>,
     ) -> RuntimeFuture<FlowExecution> {
-        match &self.engine {
-            Some(engine) => engine.release_approve(subject, path, tag_name, digest, commands),
-            None => run_on(&self.handle, async {
-                Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
-            }),
-        }
+        self.with_engine(|engine| engine.release_approve(subject, path, tag_name, digest, commands))
     }
 
     pub fn release_close(&self, request: ReleaseStopRequest) -> RuntimeFuture<FlowExecution> {
-        match &self.engine {
-            Some(engine) => engine.release_close(request),
-            None => run_on(&self.handle, async {
-                Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
-            }),
-        }
+        self.with_engine(|engine| engine.release_close(request))
     }
 
     pub fn isolation(
@@ -97,12 +89,7 @@ impl FlowBackend {
         path: PathBuf,
         definition: FlowDefinition,
     ) -> RuntimeFuture<IsolationPreflight> {
-        match &self.engine {
-            Some(engine) => engine.flow_isolation(path, definition),
-            None => run_on(&self.handle, async {
-                Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
-            }),
-        }
+        self.with_engine(|engine| engine.flow_isolation(path, definition))
     }
 
     pub fn decide(
@@ -111,12 +98,7 @@ impl FlowBackend {
         revision: u64,
         decision: FlowDecision,
     ) -> RuntimeFuture<FlowExecution> {
-        match &self.engine {
-            Some(engine) => engine.decide_flow(id, revision, decision),
-            None => run_on(&self.handle, async {
-                Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
-            }),
-        }
+        self.with_engine(|engine| engine.decide_flow(id, revision, decision))
     }
 
     pub fn executions(

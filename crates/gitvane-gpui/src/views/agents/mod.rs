@@ -944,6 +944,9 @@ impl AgentsView {
                         if !ids.is_empty() && view.runs.window() == Some(AgentWindow::Setup) {
                             view.load_worktrees(None, cx);
                         }
+                        if !ids.is_empty() && view.runs.window() == Some(AgentWindow::Usage) {
+                            view.load_stats(cx);
+                        }
                         view.refresh_metrics(ids, cx);
                         if let Some(run_id) = selected {
                             view.load_detail(run_id, false, cx);
@@ -1182,7 +1185,8 @@ impl AgentsView {
                 self.run_log.refresh();
             }
             AgentWindow::Details | AgentWindow::Messages => self.channel_tab_opened(cx),
-            AgentWindow::Refused | AgentWindow::Usage => {}
+            AgentWindow::Usage => self.load_stats(cx),
+            AgentWindow::Refused => {}
         }
     }
 

@@ -2,7 +2,7 @@ use super::DOT_SEPARATOR;
 use crate::model::RunAccount;
 use workspace_runtime::tool_permissions::{ToolGroup, ToolPermission};
 
-pub const AGENT_RUNS_COST_INCLUDED: &str = "Included in the subscription";
+pub const AGENT_RUNS_COST_INCLUDED: &str = "Subscription";
 pub const AGENT_RUNS_MODE_FLOWS: &str = "Flows";
 
 pub fn agent_runs_tokens(tokens: u64) -> String {

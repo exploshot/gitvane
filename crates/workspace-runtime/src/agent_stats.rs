@@ -96,6 +96,13 @@ fn elapsed_ms(run: &AgentRun) -> Result<u64> {
     u64::try_from(elapsed).map_err(|_| invalid_stats())
 }
 
+pub fn counted_state(state: RunState, delivered: bool) -> RunState {
+    match state {
+        RunState::Cancelled if delivered => RunState::Completed,
+        state => state,
+    }
+}
+
 pub(crate) fn tally(
     rows: &mut Vec<AgentToolRunStats>,
     tool: AgentRunTool,
@@ -113,9 +120,10 @@ pub(crate) fn tally(
     };
     let row = &mut rows[index];
     add(&mut row.run_count, 1)?;
-    if matches!(run.state, RunState::Completed | RunState::Failed | RunState::Cancelled) {
+    let state = counted_state(run.state, delivery.is_some());
+    if matches!(state, RunState::Completed | RunState::Failed | RunState::Cancelled) {
         add(&mut row.finished_count, 1)?;
-        add(&mut row.completed_count, u64::from(run.state == RunState::Completed))?;
+        add(&mut row.completed_count, u64::from(state == RunState::Completed))?;
         add(&mut row.total_duration_ms, elapsed_ms(run)?)?;
     }
     if let Some(delivery) = delivery {
@@ -141,6 +149,14 @@ async fn runs_by_agent(
         deliveries.iter().map(|delivery| (delivery.run_id.as_str(), delivery)).collect();
     let mut rows = Vec::new();
     for run in runs {
+        let delivery = deliveries.get(run.run_id.to_hex().as_str()).copied();
+        if counted_state(run.state, delivery.is_some()) != run.state {
+            for kind in kinds.iter_mut().filter(|stats| stats.kind == run.kind) {
+                kind.cancelled_count =
+                    kind.cancelled_count.checked_sub(1).ok_or_else(invalid_stats)?;
+                add(&mut kind.completed_count, 1)?;
+            }
+        }
         let Some(mut tool) = tools.remove(&run.run_id) else {
             continue;
         };
@@ -151,7 +167,6 @@ async fn runs_by_agent(
         }
         let implied = tool.cli.map(|cli| subscription_provider(cli).to_owned());
         tool.provider = tool.provider.or(implied);
-        let delivery = deliveries.get(run.run_id.to_hex().as_str()).copied();
         tally(&mut rows, tool, run, delivery)?;
     }
     rows.sort_by(|left, right| {

@@ -1,6 +1,7 @@
 use crate::record_seed::SeedStore;
 use git_fixtures::commit_blobs;
 use git2::{Oid, Repository};
+use shared_types::RunState;
 use store::{
     CommitOid, CredentialReference, LocalDirectoryPath, ProviderAccountRecord, ProviderHost,
     ProviderRepositoryRecord, PullRequestFacts, PullRequestRecord, PullRequestState, RecordId,
@@ -8,6 +9,7 @@ use store::{
     StoredDeliveredCommits, StoredDeployment, StoredProviderKind,
 };
 use workspace_runtime::agent_deliveries::settle_linked_deliveries;
+use workspace_runtime::agent_stats::counted_state;
 use workspace_runtime::multiplan::now_ms;
 
 fn commit(repository: &Repository, parent: Option<Oid>, content: &str) -> Oid {
@@ -156,4 +158,12 @@ async fn squash_merged_runs_of_two_clones_keep_their_pull_request_and_tell_later
         })
         .collect();
     assert_eq!(ends, [("a1", Some(7), Some(true)), ("b2", Some(8), Some(false))]);
+}
+
+#[test]
+fn a_stopped_run_that_delivered_counts_as_successful() {
+    assert_eq!(counted_state(RunState::Cancelled, true), RunState::Completed);
+    assert_eq!(counted_state(RunState::Cancelled, false), RunState::Cancelled);
+    assert_eq!(counted_state(RunState::Failed, true), RunState::Failed);
+    assert_eq!(counted_state(RunState::Idle, true), RunState::Idle);
 }

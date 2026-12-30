@@ -5,6 +5,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 const DEADLINE: Duration = Duration::from_secs(10);
+const CLAIM_RETRY: Duration = Duration::from_millis(5);
 const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 const PRIVATE_FILE_MODE: u32 = 0o600;
 const TOKEN_LENGTH: usize = 32;
@@ -44,6 +45,21 @@ fn next_claim_succeeds_after_vm_data_is_written_outside_owned_runtime() {
         assert!(!runtime.exists());
     }
 }
+
+fn claim_after_forked_children(path: &std::path::Path) -> owned_runtime::Runtime {
+    let deadline = std::time::Instant::now() + DEADLINE;
+    loop {
+        match owned_runtime::Runtime::claim(path, true) {
+            Err(shared_errors::DaemonBootstrapError::Conflict)
+                if std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(CLAIM_RETRY);
+            }
+            claimed => return claimed.unwrap(),
+        }
+    }
+}
+
 struct ShutdownStarted(mpsc::Sender<()>);
 impl Drop for ShutdownStarted {
     fn drop(&mut self) {
@@ -113,7 +129,6 @@ fn uncertain_drain_retains_runtime_lock_until_executor_workers_exit() {
         other => panic!("unexpected retained-runtime result: {other:?}"),
     }
     assert_eq!(fs::read_dir(&path).unwrap().count(), 2);
-    let reclaimed = owned_runtime::Runtime::claim(&path, true).unwrap();
-    reclaimed.finish(Ok(())).unwrap();
+    claim_after_forked_children(&path).finish(Ok(())).unwrap();
     assert!(!path.exists());
 }

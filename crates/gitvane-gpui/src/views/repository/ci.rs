@@ -2,7 +2,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gitvane_core::ci_runs::CiRunRead;
-use gitvane_core::stored_reads::sign_in_needed;
+use gitvane_core::stored_reads::{Stored, sign_in_needed};
 use gpui::{
     AnyElement, App, AsyncApp, Context, Div, Entity, FocusHandle, ScrollHandle, SharedString, Task,
     WeakEntity, Window,
@@ -212,22 +212,8 @@ impl RepositoryView {
         let Some(repository) = self.repository_pull_requests.repository().cloned() else {
             return;
         };
-        let generation = self.ci.model.generation();
         let loading = self.runtime.stored_ci_runs(repository, self.ci.model.applied.clone());
-        self.spawn_restore(loading, cx, move |view, outcome, cx| {
-            match outcome {
-                Ok(Some(stored)) => view.ci.model.apply_stored_page(
-                    generation,
-                    stored.value,
-                    stored.fetched_at_millis,
-                ),
-                Ok(None) => {}
-                Err(error) => {
-                    view.report_operation_error(copy::STORED_COPY_READ_FAILED, &error, cx)
-                }
-            }
-            cx.notify();
-        });
+        self.restore_stored_ci(loading, CiRunsModel::apply_stored_page, |_, _| {}, cx);
     }
 
     fn open_ci_run(&mut self, id: String, cx: &mut Context<Self>) {
@@ -235,21 +221,31 @@ impl RepositoryView {
             self.load_ci_run(false, cx);
             return;
         };
-        let generation = self.ci.model.generation();
         let loading = self.runtime.stored_ci_run(repository, id);
+        let then = |view: &mut Self, cx: &mut Context<Self>| view.load_ci_run(false, cx);
+        self.restore_stored_ci(loading, CiRunsModel::apply_stored_run, then, cx);
+    }
+
+    fn restore_stored_ci<T: 'static>(
+        &mut self,
+        loading: RuntimeFuture<Option<Stored<T>>>,
+        apply: fn(&mut CiRunsModel, u64, T, i64),
+        then: fn(&mut Self, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self.ci.model.generation();
         self.spawn_restore(loading, cx, move |view, outcome, cx| {
             match outcome {
-                Ok(Some(stored)) => view.ci.model.apply_stored_run(
-                    generation,
-                    stored.value,
-                    stored.fetched_at_millis,
-                ),
+                Ok(Some(stored)) => {
+                    let fetched = stored.fetched_at_millis;
+                    apply(&mut view.ci.model, generation, stored.value, fetched)
+                }
                 Ok(None) => {}
                 Err(error) => {
                     view.report_operation_error(copy::STORED_COPY_READ_FAILED, &error, cx)
                 }
             }
-            view.load_ci_run(false, cx);
+            then(view, cx);
             cx.notify();
         });
     }

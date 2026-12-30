@@ -17,9 +17,7 @@ use crate::element_ids::{
 use crate::messages::escape_control;
 use crate::model::{AgentRunAction, ChecksAction, ChecksField, ChecksForm, check_line};
 use crate::molecules::content_layout as layout;
-use crate::molecules::{
-    RowHeading, explained_group, explained_input, settings_row_frame, settings_rows,
-};
+use crate::molecules::{RowHeading, explained_input, settings_row_frame, settings_rows};
 use crate::theme;
 
 type Handler = ActionHandler<ChecksAction>;
@@ -108,16 +106,12 @@ fn check_form(form: &ChecksForm, on_action: &Handler) -> Div {
 
 pub fn checks_modal(form: &ChecksForm, focus: &FocusHandle, on_action: &Handler) -> AnyElement {
     let about = info_hint(CHECKS_ABOUT_ID, copy::CHECKS_TITLE, &copy::CHECKS_ABOUT);
-    let list = scroll_column(CHECKS_LIST_ID).child(explained_group(
-        copy::CHECKS_TITLE,
-        Some(about.into_any_element()),
-        None,
-        check_rows(form, on_action),
-    ));
+    let list = scroll_column(CHECKS_LIST_ID).child(settings_rows(check_rows(form, on_action)));
     let body = v_flex().flex_1().min_h_0().gap_4().child(list).child(check_form(form, on_action));
     modal(CHECKS_DIALOG_SELECTOR, focus)
         .size(theme::AGENT_WINDOW_WIDTH_PX, theme::AGENT_WINDOW_HEIGHT_PX)
         .title(copy::CHECKS_TITLE)
+        .header_extra([about])
         .close(on_action, [CHECKS_CLOSE_ID, copy::CHECKS_CLOSE], ChecksAction::Close)
         .body(body)
         .show()

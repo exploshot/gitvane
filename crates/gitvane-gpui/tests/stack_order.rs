@@ -3,6 +3,7 @@ use gitvane_core::stack_panel::StackPanelData;
 use gitvane_gpui::model::{StackBody, StackModel, StackSections};
 use shared_types::{
     STACK_SCHEMA_VERSION, Stack, StackDiscoveryState, StackEdge, StackId, StackListing, StackNode,
+    StackNodePreview, StackNodePreviewVerdict, StackOperationKind, StackPreview, StackPreviewEdge,
     StackProvenance,
 };
 use workspace_runtime::graph_rows::RailLevel;
@@ -145,5 +146,59 @@ fn folding_a_fork_preserves_every_visible_layer_number() {
             .find(|original| original.branch == row.branch)
             .expect("visible layer in full stack");
         assert_eq!(row.number, original.number, "{}", row.branch);
+    }
+}
+
+#[test]
+fn a_restack_preview_counts_only_the_branch_that_stops_as_a_conflict() {
+    let mut model = model(stack(
+        vec![node("a"), node("b"), node("c")],
+        vec![edge("a", TRUNK), edge("b", "a"), edge("c", "b")],
+    ));
+    model.set_preview(preview(&[
+        ("a", StackNodePreviewVerdict::NeedsResolution),
+        ("b", StackNodePreviewVerdict::BlockedByUpstreamConflict),
+        ("c", StackNodePreviewVerdict::BlockedByUpstreamConflict),
+    ]));
+    let StackBody::Sections(sections) = model.body(0, &[], false, Some(TRUNK)) else {
+        panic!("stack sections");
+    };
+    let bar = sections.preview_bar.expect("preview bar");
+    assert_eq!(bar.result, "1 conflict, 2 branches wait for it");
+    let cells: Vec<String> =
+        sections.table.into_iter().filter_map(|row| Some(row.preview?.cell)).collect();
+    assert_eq!(cells, ["Waits for a", "Waits for a", "Conflict"]);
+}
+
+fn preview(verdicts: &[(&str, StackNodePreviewVerdict)]) -> StackPreview {
+    let nodes = verdicts
+        .iter()
+        .map(|(branch, verdict)| StackNodePreview {
+            branch_name: (*branch).to_owned(),
+            verdict: *verdict,
+            merge_base_collapse: None,
+            conflicted_paths: Vec::new(),
+            more_conflicted_paths: 0,
+        })
+        .collect();
+    let after_edges = verdicts
+        .windows(2)
+        .map(|pair| StackPreviewEdge {
+            child_branch: pair[1].0.to_owned(),
+            parent_branch: pair[0].0.to_owned(),
+            primary: true,
+            child_oid: None,
+        })
+        .collect();
+    StackPreview {
+        root_branch: None,
+        stack_id: StackId::new("stack".to_owned()),
+        operation_kind: StackOperationKind::Restack,
+        affected_refs: Vec::new(),
+        nodes,
+        before_edges: Vec::new(),
+        after_edges,
+        leaving_branches: Vec::new(),
+        signatures: Default::default(),
     }
 }

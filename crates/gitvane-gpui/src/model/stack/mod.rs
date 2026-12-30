@@ -22,13 +22,13 @@ use shared_types::{
     PrReviewDecision, RepositoryUnavailableReason, Stack, StackAffectedRef, StackBranchPullRequest,
     StackBranchSummary, StackBranchUnavailable, StackEdge, StackId, StackImportOutcome,
     StackImportPreview, StackMembershipChoice, StackMembershipKeep, StackMergeDetection,
-    StackMergeKind, StackMergePatchPairing, StackNode, StackNodeOutcome, StackNodePreviewVerdict,
-    StackOperation, StackOperationKind, StackOperationState, StackPause, StackPauseReason,
-    StackPreview, StackPreviewEdge, StackProjectedChain, StackProvenance, StackResolutionTier,
-    StackRestorePoint, StackRestorePointRefusal, StackRestorePointStatus, StackStepAction,
-    StackStepState, StackSubmissionAction, StackSubmissionOutcome, StackSubmissionPreview,
-    StackSubmissionReceipt, StackSubmissionRejection, StackSubmissionRemoteTip,
-    StackSyntheticAnchorVerdict,
+    StackMergeKind, StackMergePatchPairing, StackNode, StackNodeOutcome, StackNodePreview,
+    StackNodePreviewVerdict, StackOperation, StackOperationKind, StackOperationState, StackPause,
+    StackPauseReason, StackPreview, StackPreviewEdge, StackProjectedChain, StackProvenance,
+    StackResolutionTier, StackRestorePoint, StackRestorePointRefusal, StackRestorePointStatus,
+    StackStepAction, StackStepState, StackSubmissionAction, StackSubmissionOutcome,
+    StackSubmissionPreview, StackSubmissionReceipt, StackSubmissionRejection,
+    StackSubmissionRemoteTip, StackSyntheticAnchorVerdict,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use workspace_runtime::graph_rows::RowRail;
@@ -436,6 +436,7 @@ pub enum StackRowChange {
     Stays,
     Moves,
     Conflicts,
+    Waits,
     Leaves,
 }
 
@@ -451,6 +452,7 @@ pub struct StackPreviewBar {
     pub result: String,
     pub detail: String,
     pub conflicted: bool,
+    pub apply: &'static str,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1633,13 +1635,35 @@ fn upstream_entry(
     StackEntry { label, detail, actions }
 }
 
-fn conflicting(verdict: StackNodePreviewVerdict) -> bool {
+fn stops(verdict: StackNodePreviewVerdict) -> bool {
     matches!(
         verdict,
-        StackNodePreviewVerdict::NeedsResolution
-            | StackNodePreviewVerdict::JoinTreeDiverged
-            | StackNodePreviewVerdict::BlockedByUpstreamConflict
+        StackNodePreviewVerdict::NeedsResolution | StackNodePreviewVerdict::JoinTreeDiverged
     )
+}
+
+fn blocking_branch<'a>(preview: &'a StackPreview, branch: &str) -> Option<&'a str> {
+    let mut pending = vec![branch];
+    let mut seen = BTreeSet::new();
+    while let Some(child) = pending.pop() {
+        for edge in preview.after_edges.iter().filter(|edge| edge.child_branch == child) {
+            let parent = edge.parent_branch.as_str();
+            if preview.nodes.iter().any(|node| node.branch_name == parent && stops(node.verdict)) {
+                return Some(parent);
+            }
+            if seen.insert(parent) {
+                pending.push(parent);
+            }
+        }
+    }
+    None
+}
+
+fn apply_label(preview: &StackPreview) -> &'static str {
+    match preview.nodes.iter().any(|node| stops(node.verdict)) {
+        true => copy::STACK_ACTION_START,
+        false => copy::STACK_ACTION_APPLY,
+    }
 }
 
 fn moved_oid(reference: &StackAffectedRef) -> Option<&str> {
@@ -1752,38 +1776,15 @@ fn row_preview(preview: &StackPreview, stack: &Stack, branch: &str) -> StackRowP
     let moved = affected_ref(preview, branch).and_then(|reference| {
         moved_oid(reference).map(|new| (short_oid(&reference.current_oid), short_oid(new)))
     });
-    let change = if conflicting(node.verdict) {
-        StackRowChange::Conflicts
-    } else if moved.is_some() {
-        StackRowChange::Moves
-    } else {
-        StackRowChange::Stays
+    let change = match node.verdict {
+        StackNodePreviewVerdict::NeedsResolution | StackNodePreviewVerdict::JoinTreeDiverged => {
+            StackRowChange::Conflicts
+        }
+        StackNodePreviewVerdict::BlockedByUpstreamConflict => StackRowChange::Waits,
+        _ if moved.is_some() => StackRowChange::Moves,
+        _ => StackRowChange::Stays,
     };
-    let mut parts = Vec::new();
-    let parents = primary_parent(stack, branch)
-        .map(|edge| edge.parent_branch.as_str())
-        .zip(edge_parent(&preview.after_edges, branch));
-    if let Some((old, new)) = parents.filter(|(old, new)| old != new) {
-        parts.push(copy::stack_replaced(old, new));
-    }
-    match moved {
-        Some((old, new)) => {
-            let new = match node.verdict {
-                StackNodePreviewVerdict::BlockedByUpstreamConflict => {
-                    copy::stack_provisional_oid(&new)
-                }
-                _ => new,
-            };
-            parts.push(copy::stack_replaced(&old, &new));
-            parts.push(verdict_label(node.verdict).to_owned());
-        }
-        None if change == StackRowChange::Conflicts => {
-            parts.push(verdict_label(node.verdict).to_owned());
-        }
-        None => parts.push(copy::STACK_PREVIEW_STAYS.to_owned()),
-    }
     let mut details = Vec::from_iter(node.merge_base_collapse.as_ref().map(|collapse| {
-        parts.push(collapse_badge(collapse.anchor_verdict).to_owned());
         let recovered = collapse.recovered_anchor_oid.as_deref().map(short_oid);
         copy::stack_collapse_explainer(
             collapse.anchor_verdict,
@@ -1795,20 +1796,52 @@ fn row_preview(preview: &StackPreview, stack: &Stack, branch: &str) -> StackRowP
     if node.more_conflicted_paths > 0 {
         details.push(copy::stack_more_conflicts(node.more_conflicted_paths));
     }
-    let incoming: Vec<&StackPreviewEdge> =
-        preview.after_edges.iter().filter(|edge| edge.child_branch == branch).collect();
-    if !incoming.is_empty() && incoming.iter().all(|edge| edge.child_oid.is_none()) {
-        parts.push(copy::STACK_PREVIEW_UNRESOLVED.to_owned());
+    let cell = match change {
+        StackRowChange::Conflicts => copy::STACK_PREVIEW_CONFLICT.to_owned(),
+        StackRowChange::Waits => match blocking_branch(preview, branch) {
+            Some(blocker) => copy::stack_preview_waits(blocker),
+            None => verdict_label(node.verdict).to_owned(),
+        },
+        StackRowChange::Stays | StackRowChange::Moves | StackRowChange::Leaves => {
+            settled_cell(preview, stack, node, moved)
+        }
+    };
+    StackRowPreview { cell, change, details }
+}
+
+fn settled_cell(
+    preview: &StackPreview,
+    stack: &Stack,
+    node: &StackNodePreview,
+    moved: Option<(String, String)>,
+) -> String {
+    let branch = node.branch_name.as_str();
+    let mut parts = Vec::new();
+    let parents = primary_parent(stack, branch)
+        .map(|edge| edge.parent_branch.as_str())
+        .zip(edge_parent(&preview.after_edges, branch));
+    if let Some((old, new)) = parents.filter(|(old, new)| old != new) {
+        parts.push(copy::stack_replaced(old, new));
     }
-    let joins: Vec<&str> = incoming
+    match moved {
+        Some((old, new)) => {
+            parts.push(copy::stack_replaced(&old, &new));
+            parts.push(verdict_label(node.verdict).to_owned());
+        }
+        None => parts.push(copy::STACK_PREVIEW_STAYS.to_owned()),
+    }
+    let collapse = node.merge_base_collapse.as_ref();
+    parts.extend(collapse.map(|collapse| collapse_badge(collapse.anchor_verdict).to_owned()));
+    let joins: Vec<&str> = preview
+        .after_edges
         .iter()
-        .filter(|edge| !edge.primary)
+        .filter(|edge| edge.child_branch == branch && !edge.primary)
         .map(|edge| edge.parent_branch.as_str())
         .collect();
     if !joins.is_empty() {
         parts.push(copy::stack_also_merges(&joins));
     }
-    StackRowPreview { cell: joined(parts), change, details }
+    joined(parts)
 }
 
 fn settled_move(preview: &StackPreview, branch: &str) -> bool {
@@ -1828,7 +1861,11 @@ fn preview_bar(preview: &StackPreview, stack: &Stack) -> StackPreviewBar {
     let conflicts = count(StackRowChange::Conflicts);
     let result = match preview.nodes.is_empty() {
         true => copy::STACK_PREVIEW_NOTHING.to_owned(),
-        false => copy::stack_preview_result(count(StackRowChange::Moves), conflicts),
+        false => copy::stack_preview_result(
+            count(StackRowChange::Moves),
+            conflicts,
+            count(StackRowChange::Waits),
+        ),
     };
     let bound = |branch: &str| {
         stack
@@ -1862,7 +1899,12 @@ fn preview_bar(preview: &StackPreview, stack: &Stack) -> StackPreviewBar {
         .chain(preview.signatures.sentence())
         .chain(preview.leaving_branches.iter().map(|branch| copy::stack_preview_leaving(branch)))
         .collect();
-    StackPreviewBar { result, detail: detail.join(" "), conflicted: conflicts > 0 }
+    StackPreviewBar {
+        result,
+        detail: detail.join(" "),
+        conflicted: conflicts > 0,
+        apply: apply_label(preview),
+    }
 }
 
 fn remote_tip_cell(tip: Option<&StackSubmissionRemoteTip>) -> String {

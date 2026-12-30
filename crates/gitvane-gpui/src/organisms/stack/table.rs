@@ -164,6 +164,7 @@ fn preview_tint(preview: &StackRowPreview) -> Option<Tint> {
     match preview.change {
         StackRowChange::Moves => Some(palette.passed_bg),
         StackRowChange::Conflicts => Some(palette.failed_bg),
+        StackRowChange::Waits => Some(palette.running_bg),
         StackRowChange::Stays | StackRowChange::Leaves => None,
     }
 }
@@ -183,6 +184,7 @@ fn detail_block(lane_px: f32, rail: DisplayRail, lines: &[String]) -> Div {
             gpui_base::v_flex()
                 .flex_1()
                 .min_w_0()
+                .pl_8()
                 .children(lines.iter().map(|line| meta_text(line.clone()).truncate())),
         )
 }
@@ -199,12 +201,11 @@ fn table_row(
         let id = stack_table_cell_id(index, column);
         element.debug_selector(move || id)
     };
+    let conflicts =
+        row.preview.as_ref().is_some_and(|preview| preview.change == StackRowChange::Conflicts);
     let body = row_frame()
         .when(row.paused, |element| element.bg(palette.running_bg.rgba()))
-        .when_some(row.preview.as_ref().and_then(preview_tint), |element, tint| {
-            element.bg(tint.rgba())
-        })
-        .when(row.focused, |element| element.bg(palette.accent_bg.rgba()))
+        .when(row.focused && !conflicts, |element| element.bg(palette.accent_bg.rgba()))
         .child(marked("number", cell(theme::STACK_NUMBER_COLUMN_PX)).child(row.number.clone()))
         .child(marked("lane", lane_cell(lane_px, row.rail.clone(), index)))
         .child(wrapping_columns(
@@ -225,7 +226,13 @@ fn table_row(
         .as_ref()
         .filter(|preview| !preview.details.is_empty())
         .map(|preview| detail_block(lane_px, row.rail.clone(), &preview.details));
-    div().debug_selector(move || selector).child(focus_ring(pressed, &row_focus)).children(details)
+    div()
+        .debug_selector(move || selector)
+        .when_some(row.preview.as_ref().and_then(preview_tint), |element, tint| {
+            element.bg(tint.rgba())
+        })
+        .child(focus_ring(pressed, &row_focus))
+        .children(details)
 }
 
 fn trunk_row(trunk: &StackTrunkRow, index: usize, lane_px: f32) -> Div {

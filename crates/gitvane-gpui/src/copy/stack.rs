@@ -39,6 +39,7 @@ pub const STACK_RESTORE_POINTS_TITLE: &str = "Restore points";
 
 pub const STACK_ACTION_PREVIEW: &str = "Preview restack";
 pub const STACK_ACTION_APPLY: &str = "Apply restack";
+pub const STACK_ACTION_START: &str = "Start restack";
 pub const STACK_ACTION_CHECK_UPSTREAM: &str = "Check upstream merges";
 pub const STACK_ACTION_SUBMIT_SUBTREE: &str = "Preview subtree submission";
 pub const STACK_ACTION_SUBMIT: &str = "Submit";
@@ -717,7 +718,7 @@ pub const GIT_LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 pub const STACK_VALUE_MISSING: &str = "\u{2014}";
 pub const STACK_PREVIEW_STAYS: &str = "Stays";
 pub const STACK_PREVIEW_LEAVES: &str = "Leaves the stack";
-pub const STACK_PREVIEW_UNRESOLVED: &str = "No resolved position";
+pub const STACK_PREVIEW_CONFLICT: &str = "Conflict";
 pub const STACK_PREVIEW_NOTHING: &str = "Nothing to restack: the stack already matches its bases";
 pub const STACK_REMOTE_ABSENT: &str = "Absent on remote";
 pub const STACK_REMOTE_UNAVAILABLE: &str = "Remote tip unavailable";
@@ -734,8 +735,8 @@ pub const STACK_SUBMISSION_COLUMNS: &[&str] = &[
     "PR base",
 ];
 
-pub fn stack_provisional_oid(oid: &str) -> String {
-    format!("{oid} (provisional, holds conflict markers)")
+pub fn stack_preview_waits(branch: &str) -> String {
+    format!("Waits for {branch}")
 }
 
 pub fn stack_preview_leaving(branch: &str) -> String {
@@ -754,15 +755,24 @@ pub fn stack_also_merges(parents: &[&str]) -> String {
     format!("also merges {}", parents.join(", "))
 }
 
-pub fn stack_preview_result(moving: usize, conflicts: usize) -> String {
+pub fn stack_preview_result(moving: usize, conflicts: usize, waiting: usize) -> String {
     let moves = match moving {
         1 => "1 branch moves".to_owned(),
         _ => format!("{moving} branches move"),
     };
-    match conflicts {
-        0 => format!("{moves}, no conflicts"),
-        _ => format!("{moves}, {conflicts} with conflicts"),
-    }
+    let (stopped, them) = match conflicts {
+        0 => return format!("{moves}, no conflicts"),
+        1 => ("1 conflict".to_owned(), "it"),
+        _ => (format!("{conflicts} conflicts"), "them"),
+    };
+    let waits = match waiting {
+        0 => None,
+        1 => Some(format!("1 branch waits for {them}")),
+        _ => Some(format!("{waiting} branches wait for {them}")),
+    };
+    let parts: Vec<String> =
+        (moving > 0).then_some(moves).into_iter().chain([stopped]).chain(waits).collect();
+    parts.join(", ")
 }
 
 pub fn stack_preview_stays(count: usize) -> String {

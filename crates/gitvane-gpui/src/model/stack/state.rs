@@ -1186,10 +1186,10 @@ impl StackModel {
 
     pub fn confirmation(&self) -> Option<ManagementConfirmation> {
         match self.pending.as_ref()? {
-            Pending::Apply(stack, _) => Some(ManagementConfirmation {
+            Pending::Apply(stack, preview) => Some(ManagementConfirmation {
                 title: copy::STACK_CONFIRM_APPLY_TITLE,
                 warning: copy::STACK_CONFIRM_APPLY_WARNING,
-                confirm: copy::STACK_ACTION_APPLY,
+                confirm: apply_label(preview),
                 subject: stack_label(stack),
             }),
             Pending::Abort(id) => Some(ManagementConfirmation {

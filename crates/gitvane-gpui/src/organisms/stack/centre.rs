@@ -251,7 +251,7 @@ fn restack_bar(sections: &StackSections, on_action: &StackHandler) -> Option<Div
         return Some(notice.child(discard_button(on_action)).child(kind_button(
             ButtonKind::Primary,
             STACK_APPLY_ID,
-            copy::STACK_ACTION_APPLY,
+            bar.apply,
             action_press(on_action, StackAction::Apply),
         )));
     }

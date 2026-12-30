@@ -218,6 +218,7 @@ async fn account_sign_in_run_is_prepared_up_to_the_guest_start() {
         &store,
         RunKind::AccountSignIn,
         "account:sign-in-test".to_owned(),
+        None,
     )
     .await
     .expect("service run prepared");

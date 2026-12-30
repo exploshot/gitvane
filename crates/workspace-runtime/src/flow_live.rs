@@ -21,7 +21,6 @@ use shared_types::flow::{
     FlowExecution, FlowExecutionState, FlowNode, FlowNodeRunRole, FlowNodeState, FlowNodeType,
 };
 use shared_types::local_agent_review::{LocalAgentReviewOutcome, StartLocalAgentReviewRequest};
-use shared_types::text_safety::bounded_line;
 use shared_types::{
     LocalCheckResult, LocalCheckStatus, LocalCheckVerdict, LocalCommitOid, LocalMergeStrategy,
     LocalPullRequestId, LocalPullRequestRevisionOid, MergeLocalPullRequestOutcome,
@@ -36,7 +35,7 @@ use crate::agent_author::{
 };
 use crate::agent_deliveries::record_delivery;
 use crate::agent_runs::{
-    RunServices, admit_agent_commit, confirm_fork_commit, is_commit_confirmed_or_own,
+    RunServices, admit_agent_commit, confirm_fork_commit, is_commit_confirmed_or_own, run_name,
 };
 use crate::flow_execution::{
     FlowNodeResult, FlowNodeRunner, FlowProgress, OUTCOME_ACCEPTED, OUTCOME_CHANGES_NEEDED,
@@ -59,8 +58,6 @@ const ROLE_LABEL: &str = "\nRole: ";
 const TASK_LABEL: &str = "\nTask: ";
 const FEEDBACK_LABEL: &str = "\nReview feedback: ";
 const MULTIPLAN_FLOW_TASK_COUNT: usize = 1;
-const RUN_NAME_SEPARATOR: &str = " \u{b7} ";
-const MAX_RUN_NAME_CHARS: usize = 64;
 const REVIEW_ATTEMPTS: u32 = 2;
 const RUN_POLL: Duration = Duration::from_millis(500);
 pub(crate) const RUN_WAIT: Duration =
@@ -155,8 +152,7 @@ struct AuthorRound {
 fn flow_run_name(execution: &FlowExecution) -> Option<String> {
     let step =
         execution.definition.nodes.iter().find(|node| node.id == execution.current_node_id)?;
-    let name = format!("{}{RUN_NAME_SEPARATOR}{}", execution.package.title, step.label);
-    Some(bounded_line(&name, MAX_RUN_NAME_CHARS))
+    Some(run_name(&execution.package.title, &step.label))
 }
 
 fn author_round(execution: &FlowExecution, node_id: &str) -> Result<AuthorRound> {

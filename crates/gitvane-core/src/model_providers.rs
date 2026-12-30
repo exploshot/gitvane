@@ -1307,12 +1307,16 @@ fn next_account_id() -> Result<AccountId> {
     AccountId::try_from(id).map_err(|reason| Error::AccountRegistry { reason })
 }
 
-fn default_label(registry: &AccountRegistry, tool: AccountToolKind) -> String {
-    let base = match tool {
+pub(crate) fn tool_label(tool: AccountToolKind) -> &'static str {
+    match tool {
         AccountToolKind::ClaudeCode => DEFAULT_CLAUDE_LABEL,
         AccountToolKind::Codex => DEFAULT_CODEX_LABEL,
         AccountToolKind::Antigravity => DEFAULT_ANTIGRAVITY_LABEL,
-    };
+    }
+}
+
+fn default_label(registry: &AccountRegistry, tool: AccountToolKind) -> String {
+    let base = tool_label(tool);
     if !registry.accounts().iter().any(|profile| profile.label == base) {
         return base.to_owned();
     }

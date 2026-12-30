@@ -18,6 +18,7 @@ use store::SqlStore;
 use store::account_disk::{AccountDisk, renewal_number, stored_numbers, unused_number};
 use tokio::sync::{mpsc, oneshot, watch};
 use workspace_runtime::agent_run_microvm::{AccountSession, MicroVmBundle, keep_first};
+use workspace_runtime::agent_runs::run_name;
 use workspace_runtime::guest_layers::{
     ANTIGRAVITY_LAYER_NAME, CLAUDE_CODE_LAYER_NAME, CODEX_LAYER_NAME, fetch, verified_layer_disk,
 };
@@ -25,8 +26,9 @@ use workspace_runtime::vm_sign_ins::account_disks;
 
 use crate::agent_run_egress::ProviderSessionGateway;
 use crate::agent_run_setup::discover_packaged_resource_directory;
-use crate::model_providers::shown_words;
+use crate::model_providers::{shown_words, tool_label};
 
+const SIGN_IN_RUN_NAME_LEAD: &str = "Sign-in";
 const SUCCESS_CODE: i32 = 0;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(900);
 pub const SIGN_IN_STEP_LIMIT: Duration = Duration::from_secs(60);
@@ -471,7 +473,8 @@ async fn open_session(
     .map_err(|_| Error::ModelProviderLoginFailed)??;
     let gateway =
         Arc::new(ProviderSessionGateway::configured(Arc::clone(&store)).for_vendor_sign_in(tool));
-    bundle.open_account_session(store, gateway, account, launcher, disks).await
+    let name = run_name(SIGN_IN_RUN_NAME_LEAD, tool_label(tool));
+    bundle.open_account_session(store, gateway, account, launcher, disks, name).await
 }
 
 async fn log_in(

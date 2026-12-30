@@ -1,4 +1,4 @@
-use crate::agent_runs::RunServices;
+use crate::agent_runs::{RunServices, run_name};
 use crate::flow_live::RUN_WAIT;
 use crate::local_review_threads::ReviewThreads;
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
@@ -26,6 +26,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+const REVIEW_RUN_NAME_LEAD: &str = "Review";
 const MAX_SUGGESTIONS: usize = 64;
 const MAX_AUDIT_BYTES: usize = 4096;
 const MAX_PATH_BYTES: usize = 4096;
@@ -486,7 +487,8 @@ pub fn prepare_local_agent_review(
         format!("review:{}:{}", record.id.as_str(), record.revision_oid),
         IsolationClass::MicroVm,
         input,
-    )?;
+    )?
+    .with_origin(Some(run_name(REVIEW_RUN_NAME_LEAD, &record.title)), None, None)?;
     Ok(Ok(PreparedLocalAgentReview { request, files, run_request }))
 }
 

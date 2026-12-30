@@ -224,6 +224,7 @@ impl MicroVmBundle {
         account: AccountId,
         launcher: GuestLayerDisk,
         disks: AccountDisks,
+        run_name: String,
     ) -> Result<AccountSession> {
         let task_ref = format!("{ACCOUNT_TASK_REF_PREFIX}{}", account.as_str());
         let ServiceRun { root, checkout, worktree, mut record, lease: run_lease } =
@@ -232,6 +233,7 @@ impl MicroVmBundle {
                 store.as_ref(),
                 RunKind::AccountSignIn,
                 task_ref,
+                Some(run_name),
             )
             .await?;
         let lease = Arc::clone(&root);
@@ -328,6 +330,7 @@ impl MicroVmBundle {
                 store.as_ref(),
                 RunKind::UserLayerBuild,
                 task_ref,
+                None,
             )
             .await?;
         let layer = worktree.canonical_path.join(BUILDER_LAYER_FILE);
@@ -697,6 +700,7 @@ pub async fn prepare_service_run(
     store: &SqlStore,
     kind: RunKind,
     task_ref: String,
+    display_name: Option<String>,
 ) -> Result<ServiceRun> {
     let root = Arc::new(
         tempfile::tempdir_in(app_data_dir)
@@ -711,6 +715,7 @@ pub async fn prepare_service_run(
     let run_folder = git_engine::agent_worktree_path(checkout_path, run_id)?;
     let lease = hold_service_run_lease(&checkout, &run_folder)?;
     let mut record = builder_run_record(run_id, &checkout, &worktree, kind, task_ref)?;
+    record.run.display_name = display_name;
     store.insert_agent_run(record.clone()).await?;
     advance_builder_run(store, &mut record, RunState::Preparing, RunStepKind::Admission, None)
         .await?;

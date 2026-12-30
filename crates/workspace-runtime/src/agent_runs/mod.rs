@@ -73,6 +73,7 @@ use shared_types::microvm::MicroVmState;
 use shared_types::microvm::SessionDescription;
 use shared_types::microvm::{EGRESS_HTTPS_PORT, EgressDenyReason, EgressHost, GuestExit};
 use shared_types::repository_configuration::{EffectiveConfiguration, ResolutionContext};
+use shared_types::text_safety::bounded_line;
 use std::collections::{HashMap, HashSet, VecDeque, hash_map::Entry};
 use std::fs::File;
 use std::future::Future;
@@ -173,6 +174,13 @@ const FIRST_ATTEMPT: u64 = 0;
 const INBOX_DOORBELL_ATTEMPTS_START: u64 = 0;
 
 const RUN_OWNER_PREFIX: &str = "agent-run-";
+
+const RUN_NAME_SEPARATOR: &str = " \u{b7} ";
+const MAX_RUN_NAME_CHARS: usize = 64;
+
+pub fn run_name(lead: &str, detail: &str) -> String {
+    bounded_line(&format!("{lead}{RUN_NAME_SEPARATOR}{detail}"), MAX_RUN_NAME_CHARS)
+}
 
 pub const RUN_OUTPUT_ARTIFACT_KIND: &str = "run-output";
 

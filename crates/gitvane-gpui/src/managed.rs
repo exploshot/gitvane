@@ -1206,7 +1206,7 @@ impl ManagedBackend {
                 | ManagedCommand::OpenLink(_)
                 | ManagedCommand::BeginAddModelKey
                 | ManagedCommand::SetModelMenu(_)
-                | ManagedCommand::CopyText(_) => {
+                | ManagedCommand::CopyText(..) => {
                     Err(Error::Validation { reason: copy::MANAGED_COMMAND_VIEW_ONLY.to_owned() })
                 }
                 ManagedCommand::SubmitModelCode { account, code } => {

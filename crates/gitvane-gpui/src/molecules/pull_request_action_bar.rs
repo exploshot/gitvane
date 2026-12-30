@@ -51,12 +51,12 @@ fn overflow_groups(
         )
     });
     let copies = [
-        row.web_url.clone().map(|url| (copy::REPO_PR_COPY_LINK, url)),
-        Some((copy::REPO_PR_COPY_REFERENCE, row.reference.clone())),
+        row.web_url.clone().map(|url| (copy::REPO_PR_COPY_LINK, url, copy::COPIED_LINK)),
+        Some((copy::REPO_PR_COPY_REFERENCE, row.reference.clone(), copy::COPIED_REFERENCE)),
     ]
     .into_iter()
     .flatten()
-    .map(|(label, text)| (label, PullRequestBarAction::Copy(text), None));
+    .map(|(label, text, line)| (label, PullRequestBarAction::Copy(text, line), None));
     let stack = (view.local_repository_open && row.is_open()).then_some((
         copy::PR_START_STACK,
         PullRequestBarAction::StartStack,

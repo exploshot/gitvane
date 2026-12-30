@@ -1133,7 +1133,7 @@ pub const fn menu_about(command: &ManagedCommand) -> &'static About {
         | ManagedCommand::BeginAntigravityTerms { account: Some(_) } => &ABOUT_MENU_SIGN_IN,
         ManagedCommand::SignOutModel(_) => &ABOUT_MENU_SIGN_OUT,
         ManagedCommand::OpenLink(_) => &ABOUT_MENU_OPEN_LINK,
-        ManagedCommand::CopyText(_) => &ABOUT_MENU_COPY,
+        ManagedCommand::CopyText(..) => &ABOUT_MENU_COPY,
         ManagedCommand::TestModelKey(_) => &ABOUT_MENU_TEST_KEY,
         ManagedCommand::BeginReplaceModelKey(_) => &ABOUT_MENU_REPLACE_KEY,
         ManagedCommand::SetModelAutomatic { .. } => &ABOUT_MENU_AUTOMATIC,

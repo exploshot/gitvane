@@ -1,3 +1,4 @@
+use crate::clipboard::copy_to_clipboard;
 use crate::molecules::content_layout as layout;
 use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
@@ -11,25 +12,22 @@ use crate::copy;
 use crate::element_ids::{
     COMMIT_CARD_BODY_ID, COMMIT_CARD_ID, COMMIT_CARD_ISSUE_COPY_SELECTOR,
     COMMIT_CARD_ISSUE_OPEN_ID, COMMIT_CARD_ISSUE_SELECTOR, COMMIT_CARD_PIN_SELECTOR,
-    COMMIT_CARD_ROOT_SELECTOR, COMMIT_CARD_STATUS_SELECTOR, commit_card_copy_selector,
-    commit_card_ref_selector,
+    COMMIT_CARD_ROOT_SELECTOR, commit_card_copy_selector, commit_card_ref_selector,
 };
 use crate::model::{CommitCardView, issue_ranges};
 use crate::molecules::{
-    HashAction, IssueHover, IssueOpen, copy_button, hash_copy_button, hovercard_field,
-    hovercard_frame, hovercard_header, issue_click,
+    IssueHover, IssueOpen, copy_button, hash_copy_button, hovercard_field, hovercard_frame,
+    hovercard_header, issue_click,
 };
 use crate::theme;
 use gpui_base::v_flex;
 
-pub type HovercardActions = (HashAction, IssueOpen, IssueHover);
+pub type HovercardActions = (IssueOpen, IssueHover);
 
 pub struct CommitHovercard<'a> {
     pub card: &'a CommitCardView,
     pub pinned: bool,
-    pub copied: bool,
     pub issue_binding: ReferenceBinding<'a>,
-    pub on_copy: &'a HashAction,
     pub on_issue: &'a IssueOpen,
     pub on_issue_hover: &'a IssueHover,
 }
@@ -53,10 +51,11 @@ pub fn identity(
         .child(person(name, detail))
 }
 
-pub fn copy_target(selector: String, text: &str, on_copy: &HashAction) -> impl IntoElement {
-    let action = std::rc::Rc::clone(on_copy);
-    let target = text.to_owned();
-    hash_copy_button(selector.into(), text, IconName::Copy, move |_, _, cx| action(&target, cx))
+pub fn copy_target(selector: String, sha: &str) -> impl IntoElement {
+    let target = sha.to_owned();
+    hash_copy_button(selector.into(), sha, IconName::Copy, move |_, _, cx| {
+        copy_to_clipboard(target.clone(), copy::COPIED_COMMIT_ID, cx)
+    })
 }
 
 pub fn issue_key(summary: &str, binding: ReferenceBinding) -> Option<SharedString> {
@@ -64,13 +63,7 @@ pub fn issue_key(summary: &str, binding: ReferenceBinding) -> Option<SharedStrin
     summary.get(range).map(|key| SharedString::from(key.to_owned()))
 }
 
-pub fn issue_pill(
-    key: SharedString,
-    on_copy: &HashAction,
-    on_issue: &IssueOpen,
-    on_hover: &IssueHover,
-) -> Div {
-    let action = std::rc::Rc::clone(on_copy);
+pub fn issue_pill(key: SharedString, on_issue: &IssueOpen, on_hover: &IssueHover) -> Div {
     let open = std::rc::Rc::clone(on_issue);
     let target = key.to_string();
     let opened = key.clone();
@@ -96,33 +89,32 @@ pub fn issue_pill(
             SharedString::from(COMMIT_CARD_ISSUE_COPY_SELECTOR),
             copy::COMMIT_CARD_COPY_ISSUE.to_owned(),
             IconName::Copy,
-            move |_, _, cx| action(&target, cx),
+            move |_, _, cx| copy_to_clipboard(target.clone(), copy::COPIED_ISSUE_KEY, cx),
         ))
 }
 
-fn oid_line(sha: &str, on_copy: &HashAction) -> Div {
+fn oid_line(sha: &str) -> Div {
     layout::inline(px(theme::SPACE_4_PX))
         .font_family(theme::MONO_FONT_FAMILY)
         .child(div().min_w_0().child(SharedString::from(sha.to_owned())))
-        .child(copy_target(commit_card_copy_selector(sha), sha, on_copy))
+        .child(copy_target(commit_card_copy_selector(sha), sha))
 }
 
-fn parents(card: &CommitCardView, on_copy: &HashAction) -> Div {
+fn parents(card: &CommitCardView) -> Div {
     let palette = theme::palette();
     let lines = if card.parents.is_empty() {
         div().text_color(rgb(palette.text_secondary)).child(copy::COMMIT_CARD_ROOT)
     } else {
         layout::column(px(theme::SPACE_HAIRLINE_PX))
-            .children(card.parents.iter().map(|parent| oid_line(parent, on_copy)))
+            .children(card.parents.iter().map(|parent| oid_line(parent)))
     };
     hovercard_field(copy::COMMIT_CARD_PARENTS).child(lines)
 }
 
-fn refs(card: &CommitCardView, on_copy: &HashAction) -> Option<Div> {
+fn refs(card: &CommitCardView) -> Option<Div> {
     (!card.refs.is_empty()).then(|| {
         hovercard_field(copy::COMMIT_CARD_REFS).child(
             layout::wrap(px(theme::CHIP_GAP_PX)).children(card.refs.iter().map(|entry| {
-                let action = std::rc::Rc::clone(on_copy);
                 let target = entry.id.clone();
                 let selector = commit_card_ref_selector(&entry.id);
                 pressable(
@@ -137,7 +129,9 @@ fn refs(card: &CommitCardView, on_copy: &HashAction) -> Option<Div> {
                             entry.kind,
                         )),
                     SharedString::from(selector),
-                    press(move |_, _, cx| action(&target, cx)),
+                    press(move |_, _, cx| {
+                        copy_to_clipboard(target.clone(), copy::COPIED_REF_NAME, cx)
+                    }),
                 )
             })),
         )
@@ -145,8 +139,7 @@ fn refs(card: &CommitCardView, on_copy: &HashAction) -> Option<Div> {
 }
 
 pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
-    let CommitHovercard { card, pinned, copied, issue_binding, on_copy, on_issue, on_issue_hover } =
-        props;
+    let CommitHovercard { card, pinned, issue_binding, on_issue, on_issue_hover } = props;
     let palette = theme::palette();
     let header = hovercard_header()
         .flex()
@@ -160,7 +153,7 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
         }))
         .children(
             issue_key(&card.summary, issue_binding)
-                .map(|key| issue_pill(key, on_copy, on_issue, on_issue_hover)),
+                .map(|key| issue_pill(key, on_issue, on_issue_hover)),
         );
     let body = card.body.as_ref().map(|body| {
         div()
@@ -181,29 +174,17 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
     let identities = layout::row(px(theme::SPACE_8_PX))
         .child(layout::flexible().child(author))
         .child(layout::flexible().child(committer));
-    let status = copied.then(|| {
-        div()
-            .debug_selector(|| COMMIT_CARD_STATUS_SELECTOR.to_owned())
-            .text_size(px(theme::sized(theme::TEXT_10_PX)))
-            .text_color(rgb(palette.text_secondary))
-            .child(copy::COMMIT_CARD_COPIED)
-    });
-    let content = v_flex()
-        .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
-        .children(body)
-        .child(
+    let content =
+        v_flex().text_size(px(theme::sized(theme::TYPE_CAPTION_PX))).children(body).child(
             layout::column(px(theme::SPACE_8_PX))
                 .child(identities)
                 .child(
                     hovercard_field(copy::COMMIT_CARD_DATE).child(div().child(card.when.clone())),
                 )
-                .child(
-                    hovercard_field(copy::COMMIT_CARD_COMMIT).child(oid_line(&card.sha, on_copy)),
-                )
-                .child(parents(card, on_copy))
-                .children(refs(card, on_copy)),
-        )
-        .children(status);
+                .child(hovercard_field(copy::COMMIT_CARD_COMMIT).child(oid_line(&card.sha)))
+                .child(parents(card))
+                .children(refs(card)),
+        );
     div().debug_selector(|| COMMIT_CARD_ROOT_SELECTOR.to_owned()).child(hovercard_frame(
         COMMIT_CARD_ID,
         header,

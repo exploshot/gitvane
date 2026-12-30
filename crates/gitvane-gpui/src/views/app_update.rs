@@ -19,8 +19,8 @@ use gitvane_core::cli_link::{
 };
 use gpui::prelude::*;
 use gpui::{
-    AnyWindowHandle, App, AsyncApp, ClipboardItem, Context, Div, Entity, Global, Render,
-    SharedString, WeakEntity, Window, div,
+    AnyWindowHandle, App, AsyncApp, Context, Div, Entity, Global, Render, SharedString, WeakEntity,
+    Window, div,
 };
 use providers::app_releases::ReleaseSource;
 use shared_errors::{Error, Result};
@@ -32,6 +32,7 @@ use workspace_runtime::blocking::run_blocking;
 
 use super::external_browser::open_external;
 use crate::atoms::ActionHandler;
+use crate::clipboard::copy_to_clipboard;
 use crate::copy;
 use crate::jobs::{BackgroundJobs, JobCanceller, JobTracking, is_cancelled, spawn_tracked_with};
 use crate::messages::{MessageCentre, MessageSeverity, failure_detail};
@@ -478,7 +479,7 @@ impl AppUpdates {
             }
             UpdateAction::Open(address) => self.open_address(&address, cx),
             UpdateAction::CopyCommand(command) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(command))
+                copy_to_clipboard(command, copy::COPIED_COMMAND, cx)
             }
             UpdateAction::SetUpCli => {
                 let set_up =

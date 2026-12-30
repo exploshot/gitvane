@@ -1,16 +1,15 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 
-use gpui::{
-    App, AsyncApp, ClipboardItem, Context, Entity, ScrollHandle, Task, WeakEntity, Window, px,
-};
+use gpui::{App, AsyncApp, Context, Entity, ScrollHandle, Task, WeakEntity, Window, px};
 use shared_errors::{Error, Result};
 use shared_types::CiInsights;
 
 use crate::atoms::{flow_width_px, jump_to_row, keep_top};
+use crate::clipboard::copy_to_clipboard;
 use crate::copy;
 use crate::jobs::{BackgroundJobs, track_classified};
-use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
+use crate::messages::{MessageCentre, deliver_from_task};
 use crate::model::{CheckLog, CiInsightsBody, ci_job_outcome};
 use crate::theme;
 
@@ -84,24 +83,12 @@ pub fn load_when_settled<V: 'static>(
     *slot(view) = Some(settling);
 }
 
-pub fn copy_log_to_clipboard(
-    log: Option<&CheckLog>,
-    messages: &Entity<MessageCentre>,
-    cx: &mut App,
-) -> Result<()> {
+pub fn copy_log_to_clipboard(log: Option<&CheckLog>, cx: &mut App) -> Result<()> {
     let log = log.ok_or_else(|| Error::Validation {
         reason: copy::REVIEW_CHECK_LOG_COPY_UNAVAILABLE.to_owned(),
     })?;
-    let text = log.copyable_text()?;
-    let announcement = if log.truncated() {
-        copy::REVIEW_CHECK_LOG_COPIED_TRUNCATED
-    } else {
-        copy::REVIEW_CHECK_LOG_COPIED
-    };
-    cx.write_to_clipboard(ClipboardItem::new_string(text));
-    messages.update(cx, |messages, cx| {
-        messages.push_severity(MessageSeverity::Info, announcement, None, None, cx)
-    });
+    let line = if log.truncated() { copy::COPIED_LOG_FETCHED_PART } else { copy::COPIED_LOG };
+    copy_to_clipboard(log.copyable_text()?, line, cx);
     Ok(())
 }
 

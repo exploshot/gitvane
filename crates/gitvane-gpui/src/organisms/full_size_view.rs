@@ -2,14 +2,15 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClipboardItem, ElementId, Entity, FocusHandle, IntoElement, MouseButton,
-    RenderOnce, SharedString, Window, div, px, rgb,
+    AnyElement, App, ElementId, Entity, FocusHandle, IntoElement, MouseButton, RenderOnce,
+    SharedString, Window, div, px, rgb,
 };
 
 use crate::atoms::{
     ButtonKind, IconButtonKind, IconName, button, canvas_background, icon_button, press,
     secondary_button,
 };
+use crate::clipboard::copy_to_clipboard;
 use crate::copy;
 use crate::element_ids::{KEY_EQUALS, KEY_MINUS, KEY_PLUS};
 use crate::model::{CanvasBounds, Point2, Rect, Viewport, ZOOM_STEP_FACTOR};
@@ -201,7 +202,7 @@ impl RenderOnce for FullSizeView {
                 copy::FULL_SIZE_COPY,
                 self.source.and_then(|source| {
                     press(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(source.to_string()))
+                        copy_to_clipboard(source.to_string(), copy::COPIED_SOURCE, cx)
                     })
                 }),
             ))

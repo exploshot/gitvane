@@ -4,8 +4,8 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AsyncApp, ClipboardItem, Context, FocusHandle, KeyDownEvent, Pixels, Point,
-    SharedString, Size, WeakEntity, Window,
+    AnyElement, AsyncApp, Context, FocusHandle, KeyDownEvent, Pixels, Point, SharedString, Size,
+    WeakEntity, Window,
 };
 
 use workspace_runtime::workdir_files::WorkdirFileAction;
@@ -25,6 +25,7 @@ use super::{
     WorkdirCompare,
 };
 use crate::atoms::{muted_text, name_input_field, text_input};
+use crate::clipboard::copy_to_clipboard;
 use crate::copy;
 use crate::element_ids::{CONTEXT_PROMPT_ID, CONTEXT_SIGN_TAG_ID, KEY_ENTER};
 use crate::jobs::{JobOutcome, track, track_classified};
@@ -361,8 +362,7 @@ impl RepositoryView {
             cx,
             |view, outcome, cx| match outcome {
                 Ok(patch) => {
-                    cx.write_to_clipboard(ClipboardItem::new_string(patch));
-                    view.announce(copy::PATCH_COPIED, cx);
+                    copy_to_clipboard(patch, copy::COPIED_PATCH, cx);
                 }
                 Err(error) => view.report_operation_error(copy::PATCH_CREATE_FAILED, &error, cx),
             },
@@ -932,7 +932,7 @@ impl RepositoryView {
             ContextEffect::Plan(plan) => self.spawn_plan(plan, cx),
             ContextEffect::WorkingPlan { checkout, plan } => self.spawn_plan_at(checkout, plan, cx),
             ContextEffect::Switch(target) => self.spawn_switch(target, None, cx),
-            ContextEffect::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            ContextEffect::Copy(text, line) => copy_to_clipboard(text, line, cx),
             ContextEffect::OpenFile(index) => self.select_file(index, cx),
             ContextEffect::Rebase { upstream, head } => {
                 let ready = self.operations.rebase.is_some() || self.close_panels(cx);

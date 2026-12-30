@@ -1,5 +1,3 @@
-use std::rc::Rc;
-
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{Before, BlameCommit, BlameModel, CommitCard, InspectionRequest};
 use gitvane_gpui::views::{BlameCardParts, BlameHost};
@@ -35,7 +33,7 @@ impl BlameHost for Host {
         self.started.push(request);
     }
     fn blame_card_parts(&self, _: &BlameCommit, _: &mut Context<Self>) -> BlameCardParts<'_> {
-        BlameCardParts::without_issues(None, Rc::new(|_, _| {}))
+        BlameCardParts::without_issues(None)
     }
 }
 

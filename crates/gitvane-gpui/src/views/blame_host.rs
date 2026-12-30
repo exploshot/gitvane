@@ -16,8 +16,7 @@ use crate::model::{
     Before, BlameCommit, BlameModel, CommitCard, InspectionEffect, InspectionRequest,
 };
 use crate::molecules::{
-    HashAction, HovercardActions, IssueHover, IssueOpen, blame_hovercard, hovercard_host,
-    keyed_hover,
+    HovercardActions, IssueHover, IssueOpen, blame_hovercard, hovercard_host, keyed_hover,
 };
 use crate::theme;
 
@@ -30,13 +29,13 @@ pub struct BlameCardParts<'a> {
 }
 
 impl BlameCardParts<'_> {
-    pub fn without_issues(picture: Option<AvatarSource>, on_copy: HashAction) -> Self {
+    pub fn without_issues(picture: Option<AvatarSource>) -> Self {
         let on_issue: IssueOpen = Rc::new(|_, _, _, _| {});
         let on_issue_hover: IssueHover = Rc::new(|_, _, _, _| {});
         Self {
             picture,
             binding: ReferenceBinding { prefixes: &[], provider_path: None },
-            actions: (on_copy, on_issue, on_issue_hover),
+            actions: (on_issue, on_issue_hover),
             on_show: None,
             on_before: None,
         }

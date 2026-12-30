@@ -13,10 +13,10 @@ use git_engine::{RepositoryWatchImpact, StagePathspecWarning};
 use gitvane_terminal::TerminalLinkKind;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Empty, Entity,
-    EventEmitter, FocusHandle, KeyContext, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString,
-    Stateful, StyleRefinement, Subscription, Task, WeakEntity, Window, div, px, rgb,
+    AnyElement, AnyView, App, AsyncApp, ClickEvent, Context, Div, Empty, Entity, EventEmitter,
+    FocusHandle, KeyContext, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString, Stateful,
+    StyleRefinement, Subscription, Task, WeakEntity, Window, div, px, rgb,
 };
 use gpui_component::input::{MoveDown, MoveEnd, MoveHome, MoveUp};
 use shared_errors::{Error, Result};

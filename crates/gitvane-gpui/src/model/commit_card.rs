@@ -136,7 +136,6 @@ pub struct CommitCard {
     epoch: u64,
     cursor: Option<String>,
     hovering: Option<String>,
-    copied: bool,
     pointer: Point<Pixels>,
     moved_at: Option<Instant>,
     anchor: Point<Pixels>,
@@ -163,10 +162,6 @@ impl CommitCard {
         self.pinned
     }
 
-    pub fn copied(&self) -> bool {
-        self.copied
-    }
-
     pub fn cursor(&self) -> Option<&str> {
         self.cursor.as_deref()
     }
@@ -190,10 +185,6 @@ impl CommitCard {
         }
         let rested = self.moved_at?.elapsed();
         Duration::from_millis(timer.delay_ms).checked_sub(rested).filter(|left| !left.is_zero())
-    }
-
-    pub fn mark_copied(&mut self) {
-        self.copied = true;
     }
 
     pub fn hover(&mut self, sha: &str, entered: bool) -> Option<CardTimer> {
@@ -245,7 +236,6 @@ impl CommitCard {
         if timer.epoch != self.epoch {
             return;
         }
-        self.copied = false;
         self.pinned = false;
         self.anchor = self.pointer;
         self.open = timer.show.then_some(sha);
@@ -253,7 +243,6 @@ impl CommitCard {
 
     pub fn open_pinned(&mut self, sha: String) {
         self.epoch += 1;
-        self.copied = false;
         self.anchor = self.pointer;
         self.open = Some(sha);
         self.pinned = true;
@@ -262,7 +251,6 @@ impl CommitCard {
     pub fn close(&mut self) {
         self.open = None;
         self.pinned = false;
-        self.copied = false;
     }
 
     pub fn dismiss(&mut self) -> bool {
@@ -270,7 +258,6 @@ impl CommitCard {
         self.hovering = None;
         self.epoch += 1;
         self.pinned = false;
-        self.copied = false;
         was_open
     }
 }

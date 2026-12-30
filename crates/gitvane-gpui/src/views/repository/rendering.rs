@@ -133,7 +133,7 @@ impl Render for RepositoryView {
             })
         });
         let entity = cx.entity();
-        let (_, on_issue, _) = self.card_actions(&entity);
+        let (on_issue, _) = self.card_actions(&entity);
         let issue_card = self.issue_card_host(&entity, &on_issue);
         let account_modal = self.account_modal(window, cx);
         let lfs_consent = self.lfs_consent.as_mut().map(|question| question.render(window, cx));

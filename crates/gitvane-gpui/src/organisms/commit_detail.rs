@@ -36,7 +36,6 @@ pub type FileAction = Rc<dyn Fn(usize, &mut App)>;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DetailIntent {
     Navigate(String),
-    CopyHash(String),
     Explain(String),
     ExplainFile { sha: String, path: String },
     ToggleTree,
@@ -234,9 +233,7 @@ pub fn commit_detail(props: &CommitDetail, actions: &DetailActions) -> Div {
                     commit_header(&CommitHeaderProps {
                         header,
                         now: props.now,
-                        copied: props.model.copied(),
                         on_reveal: &hash_action(&actions.on_intent, DetailIntent::Navigate),
-                        on_copy: &hash_action(&actions.on_intent, DetailIntent::CopyHash),
                         on_explain: &hash_action(&actions.on_intent, DetailIntent::Explain),
                         issue_binding: props.issue_binding,
                         on_issue: &actions.on_issue,

@@ -7,7 +7,7 @@ use gitvane_core::model_providers::{
 };
 use gitvane_core::vm_sign_in::takes_pasted_code;
 use gpui::prelude::*;
-use gpui::{AnyElement, AsyncApp, ClipboardItem, Context, Div, WeakEntity, Window};
+use gpui::{AnyElement, AsyncApp, Context, Div, WeakEntity, Window};
 use shared_errors::Error;
 use shared_types::AgentRunId;
 use shared_types::account_registry::AccountToolKind;
@@ -15,6 +15,7 @@ use shared_types::settings_schema::SettingScope;
 
 use super::{SettingsView, report_row_failures, report_to};
 use crate::atoms::ActionHandler;
+use crate::clipboard::copy_to_clipboard;
 use crate::copy;
 use crate::jobs::JobOutcome;
 use crate::managed::ManagedBackend;
@@ -175,9 +176,7 @@ impl SettingsView {
             ManagedCommand::BeginRenameModel { account, label, revision } => {
                 self.models.form.open_rename(account.clone(), label.clone(), revision.clone());
             }
-            ManagedCommand::CopyText(text) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
-            }
+            ManagedCommand::CopyText(text, line) => copy_to_clipboard(text.clone(), line, cx),
             ManagedCommand::BeginRemoveModel { account, label, revision } => {
                 self.models.form.open_remove(account.clone(), label.clone(), revision.clone());
             }

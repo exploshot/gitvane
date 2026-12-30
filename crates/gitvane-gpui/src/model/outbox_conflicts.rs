@@ -1,10 +1,11 @@
-use gpui::{App, ClipboardItem};
+use gpui::App;
 use shared_types::outbox::{
     OutboxAnchorResolution, OutboxConflictReason, OutboxEntry, OutboxOperation, OutboxState,
 };
 use shared_types::provider::ProviderReviewAction;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 
+use crate::clipboard::copy_to_clipboard;
 use crate::copy;
 use crate::model::PullRequestRowView;
 
@@ -88,7 +89,7 @@ impl OutboxList {
     ) -> Option<PullRequestSnapshotOperation> {
         let (asking, operation) = match intent {
             OutboxIntent::Copy(text) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                copy_to_clipboard(text, copy::COPIED_TEXT, cx);
                 return None;
             }
             OutboxIntent::Run(operation) => (None, Some(operation)),

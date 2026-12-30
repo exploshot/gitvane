@@ -1,3 +1,4 @@
+use crate::clipboard::copy_to_clipboard;
 use shared_types::ci_runs::CiStep;
 
 use super::*;
@@ -159,9 +160,7 @@ impl ReviewView {
                     }
                 }
             }
-            PullRequestBarEffect::Copy(text) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(text))
-            }
+            PullRequestBarEffect::Copy(text, line) => copy_to_clipboard(text, line, cx),
             PullRequestBarEffect::Run(command) => self.run_pull_request_command(command, cx),
             PullRequestBarEffect::SearchReviewers(query) => {
                 let pool = match self.repository.as_ref().and_then(WeakEntity::upgrade) {

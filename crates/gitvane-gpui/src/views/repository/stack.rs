@@ -3,8 +3,8 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Deferred, Div, Entity, IntoElement, KeyDownEvent,
-    Pixels, Point, Stateful,
+    AnyElement, App, Context, Deferred, Div, Entity, IntoElement, KeyDownEvent, Pixels, Point,
+    Stateful,
 };
 
 use gitvane_core::remote_stacks::RemoteStackGap;
@@ -15,6 +15,7 @@ use workspace_runtime::mutations::MutationOperation;
 
 use super::lfs_push::LfsResend;
 use super::{LoadKind, RepositoryState, RepositorySubview, RepositoryView};
+use crate::clipboard::copy_to_clipboard;
 use crate::copy;
 use crate::element_ids::{INSPECTOR_SPLIT_HANDLE_ID, STACK_INPUT_ID};
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
@@ -179,7 +180,7 @@ impl RepositoryView {
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
             StackAction::CopyName(index) => match self.stack.branch_name(index) {
-                Ok(name) => cx.write_to_clipboard(ClipboardItem::new_string(name)),
+                Ok(name) => copy_to_clipboard(name, copy::COPIED_BRANCH_NAME, cx),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
             StackAction::OpenPlan => self.open_stack_plan(cx),

@@ -2,6 +2,7 @@ use shared_types::RevertRequest;
 use shared_types::bisect::{BisectOrigin, BisectPhase, BisectState, BisectVerdict};
 use workspace_runtime::bisect_run::BisectRunEnd;
 
+use crate::clipboard::copy_to_clipboard;
 use crate::element_ids::BISECT_STOP_CONFIRMATION;
 use crate::model::{
     BisectRunAction, BisectRunStage, OperationPlan, OperationRefusal, PossibleBisectQuery,
@@ -607,8 +608,7 @@ impl RepositoryView {
             return;
         };
         let report = copy::bisect_report(good, bad, &first_bad, &tested);
-        cx.write_to_clipboard(ClipboardItem::new_string(report));
-        self.announce(copy::BISECT_RESULT_COPIED, cx);
+        copy_to_clipboard(report, copy::COPIED_REPORT, cx);
         cx.notify();
     }
 

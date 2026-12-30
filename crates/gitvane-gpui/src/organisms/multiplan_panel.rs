@@ -1,6 +1,7 @@
+use crate::clipboard::copy_to_clipboard;
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ClickEvent, ClipboardItem, Div, SharedString, Window, div, px};
+use gpui::{AnyElement, App, ClickEvent, Div, SharedString, Window, div, px};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, ClickHandler, IconButtonKind, IconName, TextEditHandler, badge,
@@ -42,7 +43,6 @@ pub struct PanelHandlers<'a> {
     pub on_open_pr: ClickHandler,
     pub draft_pr: bool,
     pub on_toggle_draft_pr: ClickHandler,
-    pub on_copy_hash: ClickHandler,
 }
 
 pub struct MultiplanDetailHandlers<'a> {
@@ -181,11 +181,10 @@ fn agent_questions_toggle(panel: &MultiplanPanelView, on_toggle: ClickHandler) -
     )
 }
 
-fn content_hash(hash: &str, copied: bool, on_copy: ClickHandler) -> Div {
+fn content_hash(hash: &str) -> Div {
     let full = hash.to_owned();
-    let copy_hash = move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
-        cx.write_to_clipboard(ClipboardItem::new_string(full.clone()));
-        on_copy(event, window, cx);
+    let copy_hash = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+        copy_to_clipboard(full.clone(), copy::COPIED_HASH, cx);
     };
     let short: String = hash.chars().take(theme::CONTENT_HASH_LEN).collect();
     inline_row()
@@ -194,12 +193,12 @@ fn content_hash(hash: &str, copied: bool, on_copy: ClickHandler) -> Div {
         .child(copy_button(
             SharedString::from(detail_hash_copy_selector(hash)),
             copy::MULTIPLAN_CONTENT_HASH_COPY.to_owned(),
-            if copied { IconName::Check } else { IconName::Copy },
+            IconName::Copy,
             copy_hash,
         ))
 }
 
-fn summary(view: &MultiplanSummaryView, copied: bool, on_copy: ClickHandler) -> Div {
+fn summary(view: &MultiplanSummaryView) -> Div {
     div()
         .debug_selector(|| MULTIPLAN_SUMMARY_SELECTOR.to_owned())
         .flex()
@@ -207,7 +206,7 @@ fn summary(view: &MultiplanSummaryView, copied: bool, on_copy: ClickHandler) -> 
         .gap_1()
         .child(inline_row().child(badge(view.pill.label.clone(), view.pill.tone)))
         .child(muted_text(format!("{} {}", copy::MULTIPLAN_REVISION, view.revision)))
-        .child(content_hash(&view.content_hash, copied, on_copy))
+        .child(content_hash(&view.content_hash))
         .child(meta_text(copy::MULTIPLAN_DECISION_SUMMARY))
         .children(view.decisions.is_empty().then(|| muted_text(copy::MULTIPLAN_NO_DECISIONS)))
         .children(view.decisions.iter().map(|decision| {
@@ -258,7 +257,6 @@ fn state_body(
         on_open_pr,
         draft_pr,
         on_toggle_draft_pr,
-        on_copy_hash,
     } = handlers;
     let state = panel.state;
     let column = layout::column(layout::NORMAL);
@@ -268,12 +266,7 @@ fn state_body(
         }
         MultiplanDetailState::Approval => column
             .debug_selector(|| MULTIPLAN_APPROVAL_SELECTOR.to_owned())
-            .children(
-                approval
-                    .summary
-                    .as_ref()
-                    .map(|view| summary(view, panel.hash_copied, on_copy_hash)),
-            )
+            .children(approval.summary.as_ref().map(summary))
             .child(
                 inline_row()
                     .child(toggle(

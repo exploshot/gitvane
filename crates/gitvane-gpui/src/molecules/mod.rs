@@ -307,7 +307,7 @@ pub use syntax_colors_editor::{
 };
 pub use table_row::table_row;
 pub use titled_section::{ruled_section, titled_section};
-pub use toast_card::{ToastCardProps, ToastKind, toast_card, toast_overflow};
+pub use toast_card::{ToastCardProps, ToastKind, copy_notice, toast_card, toast_overflow};
 pub use uncommitted_row::{UncommittedRowHandlers, UncommittedRowState, uncommitted_row};
 pub use window_controls::{
     ControlSpec, WindowControlHandler, control_specs, perform_window_control, title_bar_press,

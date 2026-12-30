@@ -22,9 +22,7 @@ use crate::theme::{self, ThemeStyle};
 pub struct CommitHeaderProps<'a> {
     pub header: &'a CommitHeader,
     pub now: i64,
-    pub copied: Option<&'a str>,
     pub on_reveal: &'a HashAction,
-    pub on_copy: &'a HashAction,
     pub on_explain: &'a HashAction,
     pub issue_binding: ReferenceBinding<'a>,
     pub on_issue: &'a IssueOpen,
@@ -51,13 +49,7 @@ fn row(selector: &'static str) -> Div {
 }
 
 fn hash(props: &CommitHeaderProps, sha: &str, explanation: Option<&'static str>) -> Div {
-    commit_hash(&CommitHash {
-        sha,
-        explanation,
-        copied: props.copied == Some(sha),
-        on_reveal: props.on_reveal,
-        on_copy: props.on_copy,
-    })
+    commit_hash(&CommitHash { sha, explanation, on_reveal: props.on_reveal })
 }
 
 fn explain_button(props: &CommitHeaderProps) -> Stateful<Div> {

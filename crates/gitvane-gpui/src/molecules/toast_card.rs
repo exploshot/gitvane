@@ -1,14 +1,17 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ClickEvent, Div, FontWeight, SharedString, Stateful, Window, px, rgb};
+use gpui::{
+    AnyElement, App, ClickEvent, Div, FontWeight, SharedString, Stateful, Window, deferred, px, rgb,
+};
 
 use crate::atoms::{
     IconName, IconSize, ScrollRegion, icon_sized, press, pressable, secondary_button,
 };
 use crate::copy;
 use crate::element_ids::{
-    MESSAGE_TOAST_SELECTOR, TOAST_DETAILS_TEXT_ID, TOAST_MORE_ID, toast_card_id, toast_details_id,
-    toast_details_selector, toast_dismiss_id, toast_dismiss_selector,
+    COPY_NOTICE_SELECTOR, MESSAGE_TOAST_SELECTOR, TOAST_DETAILS_TEXT_ID, TOAST_MORE_ID,
+    toast_card_id, toast_details_id, toast_details_selector, toast_dismiss_id,
+    toast_dismiss_selector,
 };
 use crate::molecules::{
     MessageCardProps, message_card, message_detail, message_dismiss, message_text, repeat_badge,
@@ -75,7 +78,6 @@ pub fn toast_card(
     on_dismiss: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_toggle_details: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let palette = theme::palette();
     let note = props.note.clone().map(|note| message_text(note).into_any_element());
     let details = props.details.clone().map(|text| {
         if props.detail_in_body {
@@ -106,7 +108,7 @@ pub fn toast_card(
         .into_iter()
         .chain(actions)
         .collect();
-    message_card(MessageCardProps {
+    let card = message_card(MessageCardProps {
         severity_color: props.kind.border(),
         icon: props.kind.icon(),
         headline: props.summary,
@@ -123,15 +125,32 @@ pub fn toast_card(
     })
     .id(toast_card_id(props.id))
     .debug_selector(|| MESSAGE_TOAST_SELECTOR.to_owned())
-    .flex_none()
-    .p(px(theme::SPACE_12_PX))
-    .rounded(px(theme::RADIUS_MD_PX))
-    .border_1()
-    .border_color(rgb(props.kind.border()))
-    .bg(rgb(palette.panel_background))
-    .shadow(theme::shadow_lg())
-    .text_size(px(theme::sized(theme::TYPE_ROW_PRIMARY_PX)))
-    .text_color(rgb(palette.text))
+    .flex_none();
+    toast_surface(card, props.kind)
+}
+
+fn toast_surface<E: Styled>(surface: E, kind: ToastKind) -> E {
+    let palette = theme::palette();
+    surface
+        .p(px(theme::SPACE_12_PX))
+        .rounded(px(theme::RADIUS_MD_PX))
+        .border_1()
+        .border_color(rgb(kind.border()))
+        .bg(rgb(palette.panel_background))
+        .shadow(theme::shadow_lg())
+        .text_size(px(theme::sized(theme::TYPE_ROW_PRIMARY_PX)))
+        .text_color(rgb(palette.text))
+}
+
+pub fn copy_notice(line: &'static str) -> AnyElement {
+    let kind = ToastKind::Success;
+    let notice = toast_surface(layout::inline(px(theme::SPACE_8_PX)), kind)
+        .debug_selector(|| COPY_NOTICE_SELECTOR.to_owned())
+        .child(icon_sized(kind.icon(), IconSize::Tiny, kind.border()))
+        .child(line);
+    let row =
+        layout::inline(px(theme::SPACE_8_PX)).justify_end().mb(px(theme::SPACE_8_PX)).child(notice);
+    deferred(row).with_priority(theme::COPY_NOTICE_PRIORITY).into_any_element()
 }
 
 pub fn toast_overflow(

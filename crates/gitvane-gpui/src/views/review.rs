@@ -8,6 +8,7 @@ mod rendering;
 
 use super::pull_request_preview::PreviewPreflightRefreshed;
 use super::pull_request_text::{PullRequestTextEditor, PullRequestTextHost};
+use crate::clipboard::copy_to_clipboard;
 use crate::molecules::content_layout as layout;
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -21,10 +22,10 @@ use gitvane_core::issue_intake::{IssueCursor, IssueScope};
 use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, ClickEvent, ClipboardItem, Context, Deferred, DispatchPhase, Entity,
-    EventEmitter, FocusHandle, KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle,
-    SharedString, Subscription, WeakEntity, Window, canvas, div, point, px,
+    App, AsyncApp, ClickEvent, Context, Deferred, DispatchPhase, Entity, EventEmitter, FocusHandle,
+    KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString,
+    Subscription, WeakEntity, Window, canvas, div, point, px,
 };
 
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
@@ -76,8 +77,8 @@ use crate::model::{
 };
 use crate::model::{NoteAction, announce_review_change, note_markers};
 use crate::molecules::{
-    DialogFocus, DraftEditor, DraftEditorExtra, GapAction, HashAction, IssueClick, IssueOpen,
-    TicketLinks, TitleLinks, draft_editor, hovercard_host, keyed_hover, preview_runtime_hovercard,
+    DialogFocus, DraftEditor, DraftEditorExtra, GapAction, IssueClick, IssueOpen, TicketLinks,
+    TitleLinks, draft_editor, hovercard_host, keyed_hover, preview_runtime_hovercard,
 };
 use crate::organisms::{AgentMarkers, CardReview, ReviewNotes, ThreadAction, ThreadIntent};
 use crate::organisms::{
@@ -300,10 +301,7 @@ impl BlameHost for ReviewView {
     }
 
     fn blame_card_parts(&self, commit: &BlameCommit, _: &mut Context<Self>) -> BlameCardParts<'_> {
-        let on_copy: HashAction = Rc::new(|text: &str, cx: &mut App| {
-            cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()))
-        });
-        BlameCardParts::without_issues(self.model.picture_of(&commit.email), on_copy)
+        BlameCardParts::without_issues(self.model.picture_of(&commit.email))
     }
 }
 
@@ -1840,12 +1838,12 @@ impl ReviewView {
             }
             ReviewAction::CopyOid => {
                 if let Some(request) = self.model.request() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(request.head_oid.clone()));
+                    copy_to_clipboard(request.head_oid.clone(), copy::COPIED_COMMIT_ID, cx);
                 }
             }
             ReviewAction::CopyLink => {
                 if let Some(request) = self.model.request() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(request.web_url.clone()));
+                    copy_to_clipboard(request.web_url.clone(), copy::COPIED_LINK, cx);
                 }
             }
             ReviewAction::LinkRepository => cx.emit(ReviewEvent::OpenRepository),

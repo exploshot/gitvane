@@ -238,7 +238,7 @@ impl RepositoryView {
             view.local_review_action(LocalReviewAction::SelectTab(LocalReviewTab::Agent), cx)
         });
         let dependency_card = self.dependency_card_host(cx);
-        let (_, on_issue, _) = self.card_actions(&entity);
+        let (on_issue, _) = self.card_actions(&entity);
         let on_ticket = Self::ticket_hover(&entity);
         let on_hunk_step: HunkStepAction = Self::bind(&entity, Self::step_diff_hunk);
         let on_notes: ChoiceAction<String> = {
@@ -968,7 +968,7 @@ impl RepositoryView {
         };
         let card = self.commit_card_view();
         let branch = self.branch_card_view();
-        let (on_card_copy, on_issue, on_issue_hover) = self.card_actions(&entity);
+        let (on_issue, on_issue_hover) = self.card_actions(&entity);
         let on_card_hover: CardHover = Self::hover_action(&entity, Self::hover_commit_card);
         let on_card_dismiss: DismissHandler = Self::view_action(&entity, Self::dismiss_commit_card);
         let branch_edit = self.draft_edit_handler(cx);
@@ -1008,7 +1008,6 @@ impl RepositoryView {
                 branch_anchor: self.branch_card.anchor(),
                 card_anchor: self.card.anchor(),
                 card_pinned: self.card.pinned(),
-                card_copied: self.card.copied(),
                 issue_card_open: self.pill_card.open().is_some(),
                 cursor: self.rows_focus.is_focused(window).then(|| self.card.cursor()).flatten(),
                 uncommitted_selected: self.selected_worktree(),
@@ -1041,7 +1040,6 @@ impl RepositoryView {
                 on_branch: &on_branch_hover,
                 on_card: &on_card_hover,
                 on_card_dismiss: &on_card_dismiss,
-                on_copy: &on_card_copy,
                 on_issue: &on_issue,
                 on_issue_hover: &on_issue_hover,
                 on_act: &on_ref_act,

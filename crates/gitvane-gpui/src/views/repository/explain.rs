@@ -9,6 +9,7 @@ use shared_types::explain::{ExplainSpan, StoredExplainAnswer};
 use tokio::sync::watch;
 
 use super::*;
+use crate::clipboard::copy_to_clipboard;
 use crate::jobs::{JobCanceller, track_cancellable};
 use crate::managed::ManagedBackend;
 use crate::model::AskRun;
@@ -333,8 +334,7 @@ impl RepositoryView {
             return;
         };
         let text: String = answer.spans.iter().map(ExplainSpan::text).collect();
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.announce(copy::EXPLAIN_COPIED, cx);
+        copy_to_clipboard(text, copy::COPIED_ANSWER, cx);
     }
 
     fn ask_explain_again(&mut self, cx: &mut Context<Self>) {

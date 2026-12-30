@@ -16,7 +16,6 @@ pub const RELEASE_TAG_GONE: &str = "That tag no longer exists in this repository
 pub const RELEASE_SELECT_DIFFERENT: &str = "Choose two different tags.";
 pub const RELEASE_UNAVAILABLE: &str =
     "Release notes are unavailable for this repository or tag pair.";
-pub const RELEASE_COPIED: &str = "Release notes copied to the clipboard.";
 pub const RELEASE_EXPORTED: &str = "Release notes exported.";
 pub const RELEASE_EXPORT_FAILED: &str = "Could not export release notes";
 pub const JOB_EXPORTING_RELEASE: &str = "Exporting release notes";

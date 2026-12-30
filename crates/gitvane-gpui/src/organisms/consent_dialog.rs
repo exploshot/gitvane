@@ -1,6 +1,7 @@
+use crate::clipboard::copy_to_clipboard;
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{App, ClipboardItem, Div, SharedString, div, px};
+use gpui::{App, Div, SharedString, div, px};
 use shared_types::remote_consent::RemoteDeploymentConsentRequest;
 
 use crate::atoms::ClickHandler;
@@ -92,7 +93,7 @@ fn digest_detail(id: (&'static str, usize), sha256: &str) -> Div {
             id,
             copy::CONSENT_COPY_DIGEST,
             press(move |_, _, cx: &mut App| {
-                cx.write_to_clipboard(ClipboardItem::new_string(digest.clone()))
+                copy_to_clipboard(digest.clone(), copy::COPIED_DIGEST, cx)
             }),
         )
         .flex_none(),

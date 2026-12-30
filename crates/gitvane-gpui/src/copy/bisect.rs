@@ -114,7 +114,6 @@ pub const BISECT_RESULT_OPEN: &str = "Open";
 pub const BISECT_RESULT_COPY_REPORT: &str = "Copy report";
 pub const BISECT_RESULT_STOP: &str = "Stop and clean up";
 pub const BISECT_RESULT_CLOSE: &str = "Close";
-pub const BISECT_RESULT_COPIED: &str = "Report copied";
 
 pub fn bisect_report(
     good: &str,

@@ -6,6 +6,7 @@ use gitvane_core::vm_sign_in::{SIGN_IN_CODE_WAIT, checked_code, takes_pasted_cod
 use shared_errors::{AgentRunError, Error};
 use shared_types::account_registry::AccountToolKind;
 
+use crate::copy;
 use crate::model::{KeyText, ManagedCommand};
 
 const SECONDS_PER_MINUTE: u64 = 60;
@@ -217,7 +218,10 @@ impl SignInPrompt {
                 }
                 Some(ManagedCommand::SubmitModelCode { account: asked.account.clone(), code })
             }
-            SignInAction::CopyCode => asked.device_code.clone().map(ManagedCommand::CopyText),
+            SignInAction::CopyCode => asked
+                .device_code
+                .clone()
+                .map(|code| ManagedCommand::CopyText(code, copy::COPIED_CODE)),
             SignInAction::Reopen => Some(ManagedCommand::OpenLink(asked.url.clone())),
             SignInAction::Restart => self.asked.take().map(|asked| asked.restart),
             SignInAction::Close => {

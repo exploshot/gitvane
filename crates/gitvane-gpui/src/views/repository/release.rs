@@ -1,9 +1,10 @@
-use gpui::{AsyncApp, ClipboardItem, Context, Stateful, WeakEntity};
+use gpui::{AsyncApp, Context, Stateful, WeakEntity};
 use shared_errors::Result;
 use shared_types::ChangelogReport;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use super::{RepositoryState, RepositoryView};
+use crate::clipboard::copy_to_clipboard;
 use crate::copy;
 use crate::jobs::track;
 use crate::model::{ReleaseAction, link_references};
@@ -27,8 +28,7 @@ impl RepositoryView {
             }
             ReleaseAction::Copy => {
                 if let Some(markdown) = self.release_markdown() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(markdown));
-                    self.announce(copy::RELEASE_COPIED, cx);
+                    copy_to_clipboard(markdown, copy::COPIED_RELEASE_NOTES, cx);
                 }
             }
         }

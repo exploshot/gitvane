@@ -112,7 +112,7 @@ pub enum ManagedCommand {
     SignOutModel(String),
     DownloadAntigravity,
     SetModelMenu(Option<String>),
-    CopyText(String),
+    CopyText(String, &'static str),
     ActivateLayer(String),
     RemoveLayer(String),
     BuildLayer { name: String, packages: Vec<String>, flake_ref: Option<String> },
@@ -627,7 +627,7 @@ fn missing_tool(
     let label = copy::model_install_action(copy::tool_name(tool));
     (
         copy::MODEL_CLI_MISSING.to_owned(),
-        vec![action(label, ManagedCommand::CopyText(install.to_owned()))],
+        vec![action(label, ManagedCommand::CopyText(install.to_owned(), copy::COPIED_COMMAND))],
     )
 }
 
@@ -656,7 +656,10 @@ fn copy_login_action(account: &ModelProviderAccount) -> Option<ManagedAction> {
         return None;
     }
     let command = account.login_command.as_ref()?;
-    Some(action(copy::MODEL_ACTION_COPY_LOGIN, ManagedCommand::CopyText(command.clone())))
+    Some(action(
+        copy::MODEL_ACTION_COPY_LOGIN,
+        ManagedCommand::CopyText(command.clone(), copy::COPIED_COMMAND),
+    ))
 }
 
 fn login_actions(snapshot: &ModelProviderSnapshot, login: &ModelLogin) -> Vec<ManagedAction> {

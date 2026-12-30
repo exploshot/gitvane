@@ -123,8 +123,8 @@ fn reach(endpoint: Option<&EndpointStatus>) -> (&'static str, &'static copy::Abo
     }
 }
 
-fn detail_row(label: &str, value: String) -> ManagedRow {
-    let copied = action(copy::COMPANION_COPY, ManagedCommand::CopyText(value.clone()));
+fn detail_row(label: &str, value: String, line: &'static str) -> ManagedRow {
+    let copied = action(copy::COMPANION_COPY, ManagedCommand::CopyText(value.clone(), line));
     row(
         format!("{ENDPOINT_ROW_ID}-{label}"),
         label,
@@ -135,7 +135,10 @@ fn detail_row(label: &str, value: String) -> ManagedRow {
 }
 
 fn fingerprint_detail_row(fingerprint: &str) -> ManagedRow {
-    let copied = action(copy::COMPANION_COPY, ManagedCommand::CopyText(fingerprint.to_owned()));
+    let copied = action(
+        copy::COMPANION_COPY,
+        ManagedCommand::CopyText(fingerprint.to_owned(), copy::COPIED_FINGERPRINT),
+    );
     row(
         format!("{ENDPOINT_ROW_ID}-{}", copy::COMPANION_FINGERPRINT),
         copy::COMPANION_FINGERPRINT,
@@ -158,7 +161,8 @@ fn relay_detail_row(relays: &[(String, bool)]) -> ManagedRow {
     }
     let shown = relays.iter().map(|(url, connected)| copy::companion_relay(url, *connected));
     let raw = relays.iter().map(|(url, _)| url.as_str()).collect::<Vec<_>>();
-    let copied = ManagedCommand::CopyText(raw.join(copy::COMPANION_LIST_SEPARATOR));
+    let copied =
+        ManagedCommand::CopyText(raw.join(copy::COMPANION_LIST_SEPARATOR), copy::COPIED_RELAY);
     row(
         id,
         copy::COMPANION_RELAY,
@@ -172,7 +176,11 @@ fn endpoint_details(endpoint: &EndpointStatus) -> Vec<ManagedRow> {
     let addresses = endpoint.addresses.iter().map(ToString::to_string).collect::<Vec<_>>();
     vec![
         fingerprint_detail_row(&endpoint.fingerprint),
-        detail_row(copy::COMPANION_ADDRESSES, addresses.join(copy::COMPANION_LIST_SEPARATOR)),
+        detail_row(
+            copy::COMPANION_ADDRESSES,
+            addresses.join(copy::COMPANION_LIST_SEPARATOR),
+            copy::COPIED_ADDRESSES,
+        ),
         relay_detail_row(&endpoint.relays),
     ]
 }

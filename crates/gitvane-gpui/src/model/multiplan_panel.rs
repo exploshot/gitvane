@@ -56,7 +56,6 @@ struct AnswerDraft {
 pub struct MultiplanPanelInput {
     answers: HashMap<String, AnswerDraft>,
     ask: AskDraft,
-    copied: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,7 +136,6 @@ pub struct MultiplanPanelView {
     pub can_ask: bool,
     pub agent_questions_enabled: bool,
     pub can_toggle_agent_questions: bool,
-    pub hash_copied: bool,
     pub depends_on: Vec<(String, String)>,
     pub unblocks: Vec<(String, String)>,
 }
@@ -352,7 +350,6 @@ impl MultiplanTab {
             can_ask: !locked,
             agent_questions_enabled: snapshot.multiplan.agent_questions_enabled,
             can_toggle_agent_questions: !locked,
-            hash_copied: self.panel.copied,
             depends_on: links(snapshot, pr, true),
             unblocks: links(snapshot, pr, false),
         })
@@ -420,10 +417,6 @@ impl MultiplanTab {
         self.panel.answers.entry(question.to_owned()).or_default().note = note;
     }
 
-    pub fn mark_hash_copied(&mut self) {
-        self.panel.copied = true;
-    }
-
     pub(super) fn retain_open_drafts(&mut self, snapshot: &MultiplanSnapshot, advanced: bool) {
         let open = |id: &String| {
             snapshot.questions.iter().any(|question| {
@@ -431,7 +424,6 @@ impl MultiplanTab {
             })
         };
         self.panel.answers.retain(|id, _| open(id));
-        self.panel.copied = false;
         if advanced {
             self.panel.ask = AskDraft::default();
         }

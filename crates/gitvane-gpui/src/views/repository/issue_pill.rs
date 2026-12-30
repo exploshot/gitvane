@@ -201,7 +201,7 @@ impl RepositoryView {
 
     pub(crate) fn title_links(&self, entity: &Entity<Self>) -> TitleLinks {
         let (prefixes, provider_path) = self.settings.shared_issue_binding();
-        let (_, on_open, on_hover) = self.card_actions(entity);
+        let (on_open, on_hover) = self.card_actions(entity);
         TitleLinks { prefixes, provider_path, on_open, on_hover }
     }
 

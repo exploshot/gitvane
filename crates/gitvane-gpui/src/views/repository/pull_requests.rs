@@ -5,8 +5,8 @@ use std::time::SystemTime;
 use gitvane_core::pull_request_sync::SyncProgress;
 use gitvane_core::repository_pull_requests::{FIRST_PAGE, candidate_not_visible};
 use gpui::{
-    AnyElement, App, AsyncApp, ClipboardItem, Context, Div, Focusable, InteractiveElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, WeakEntity, Window,
+    AnyElement, App, AsyncApp, Context, Div, Focusable, InteractiveElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, WeakEntity, Window,
 };
 use shared_errors::Error;
 use shared_types::provider::{ProviderPullRequestAction, ProviderRepository};
@@ -18,6 +18,7 @@ use super::{RepositoryEvent, RepositoryView};
 use crate::atoms::{
     ActionHandler, SearchKey, reveal_row, scrolled_rows, search_key, typing_in_field, viewport_rows,
 };
+use crate::clipboard::copy_to_clipboard;
 use crate::copy;
 use crate::element_ids::{
     KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP, REPO_PR_FACET_FILTER_ID, REPO_PR_SEARCH_ID,
@@ -1469,9 +1470,7 @@ impl RepositoryView {
             PullRequestBarEffect::OpenReview(_) => self.open_selected_review(cx),
             PullRequestBarEffect::OpenInBrowser(target) => self.open_review_in_browser(target, cx),
             PullRequestBarEffect::StartStack(seed) => self.start_stack(seed, cx),
-            PullRequestBarEffect::Copy(text) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(text))
-            }
+            PullRequestBarEffect::Copy(text, line) => copy_to_clipboard(text, line, cx),
             PullRequestBarEffect::Run(command) => self.run_pull_request_command(command, cx),
             PullRequestBarEffect::SearchReviewers(query) => {
                 let pool = self.repository_pull_requests.reviewer_pool(&row);

@@ -25,8 +25,8 @@ use crate::model::{
 use crate::molecules::content_layout as layout;
 use crate::molecules::{
     BranchDropWiring, BranchNameDraft, ColumnGestureHandler, CommitHovercard, CommitRowHandlers,
-    CommitRowState, ContextRequest, DismissHandler, HashAction, InsightsToggle, IssueHover,
-    IssueOpen, UncommittedRowHandlers, UncommittedRowState, branch_hovercard, branch_name_field,
+    CommitRowState, ContextRequest, DismissHandler, InsightsToggle, IssueHover, IssueOpen,
+    UncommittedRowHandlers, UncommittedRowState, branch_hovercard, branch_name_field,
     commit_hovercard, commit_row, empty_state, graph_column_header, hovercard_host, keyed_hover,
     ref_menu_row, uncommitted_row,
 };
@@ -64,7 +64,6 @@ pub struct CommitGraph<'a> {
     pub branch_anchor: Point<Pixels>,
     pub card_anchor: Point<Pixels>,
     pub card_pinned: bool,
-    pub card_copied: bool,
     pub issue_card_open: bool,
     pub cursor: Option<&'a str>,
     pub uncommitted_selected: Option<&'a str>,
@@ -90,7 +89,6 @@ pub struct CommitGraphHandlers<'a> {
     pub on_card: &'a CardHover,
     pub on_card_dismiss: &'a DismissHandler,
     pub on_branch: &'a CardHover,
-    pub on_copy: &'a HashAction,
     pub on_issue: &'a IssueOpen,
     pub on_issue_hover: &'a IssueHover,
     pub on_act: &'a RefAct,
@@ -131,9 +129,7 @@ fn card_panel(
     let panel = commit_hovercard(CommitHovercard {
         card,
         pinned: props.card_pinned,
-        copied: props.card_copied,
         issue_binding: props.issue_binding,
-        on_copy: handlers.on_copy,
         on_issue: handlers.on_issue,
         on_issue_hover: handlers.on_issue_hover,
     });

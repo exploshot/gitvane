@@ -2,8 +2,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, AsyncApp, ClickEvent, ClipboardItem, Context, Div, IntoElement, ParentElement,
-    Styled, WeakEntity, Window, div,
+    AnyElement, AsyncApp, ClickEvent, Context, Div, IntoElement, ParentElement, Styled, WeakEntity,
+    Window, div,
 };
 use shared_errors::Error;
 use shared_types::TrackerConnection;
@@ -14,6 +14,7 @@ use shared_types::provider::{ProviderKind, ProviderSignInState, ProviderSignInSt
 
 use super::{ForgeWizardRequested, ProviderAccountsChanged, SettingsView, report_to};
 use crate::atoms::{ActionHandler, secondary_button};
+use crate::clipboard::copy_to_clipboard;
 use crate::copy;
 use crate::element_ids::SETTINGS_WIZARD_ID;
 use crate::jobs::{JobOutcome, tracked_view};
@@ -236,7 +237,7 @@ impl SettingsView {
                 if let Some(progress) = &self.accounts.sign_in
                     && let Some(code) = &progress.status.user_code
                 {
-                    cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
+                    copy_to_clipboard(code.clone(), copy::COPIED_CODE, cx);
                 }
             }
             AccountAction::ConnectGitVane => self.begin_gitvane(cx),
@@ -251,7 +252,7 @@ impl SettingsView {
             ),
             AccountAction::CopyGitVaneCode => {
                 if let Some(enrollment) = self.gitvane_enrollment() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(enrollment.user_code.clone()));
+                    copy_to_clipboard(enrollment.user_code.clone(), copy::COPIED_CODE, cx);
                 }
             }
             AccountAction::SetMenu(menu) => self.accounts.form.set_menu(menu),

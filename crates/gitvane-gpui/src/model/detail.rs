@@ -137,7 +137,7 @@ super::enum_metadata! {
         Modified => (copy::STATUS_MODIFIED, copy::STATUS_LETTER_MODIFIED),
         Deleted => (copy::STATUS_DELETED, copy::STATUS_LETTER_DELETED),
         Renamed => (copy::STATUS_RENAMED, copy::STATUS_LETTER_RENAMED),
-        Copied => (copy::COMMIT_CARD_COPIED, copy::STATUS_LETTER_COPIED),
+        Copied => (copy::STATUS_COPIED, copy::STATUS_LETTER_COPIED),
         Untracked => (copy::GROUP_UNTRACKED, copy::STATUS_LETTER_UNTRACKED),
         Conflicted => (copy::STATUS_CONFLICTED, copy::STATUS_LETTER_CONFLICTED),
     }
@@ -263,7 +263,6 @@ pub struct DetailModel {
     status: DetailStatus,
     header: Option<CommitHeader>,
     missing: Option<String>,
-    copied: Option<String>,
     files: Rc<Vec<FileEntry>>,
     paths: Rc<[TreePath]>,
     selected: Option<usize>,
@@ -300,7 +299,6 @@ impl DetailModel {
         self.status = DetailStatus::Loading;
         self.header = Some(header);
         self.missing = None;
-        self.copied = None;
         self.clear_files();
         self.gate.begin()
     }
@@ -314,14 +312,6 @@ impl DetailModel {
         self.missing.as_deref()
     }
 
-    pub fn mark_copied(&mut self, sha: &str) {
-        self.copied = Some(sha.to_owned());
-    }
-
-    pub fn copied(&self) -> Option<&str> {
-        self.copied.as_deref()
-    }
-
     pub fn reset(&mut self) {
         self.clear(DetailStatus::Idle);
     }
@@ -331,7 +321,6 @@ impl DetailModel {
         self.status = status;
         self.header = None;
         self.missing = None;
-        self.copied = None;
         self.clear_files();
     }
 

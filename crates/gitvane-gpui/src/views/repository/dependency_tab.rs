@@ -4,8 +4,8 @@ use std::time::SystemTime;
 
 use gitvane_core::dependency_local::{MatchedInventory, ReleaseFetch, ReleaseScan};
 use gpui::{
-    App, ClipboardItem, Context, Div, InteractiveElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, Stateful, div, point, px,
+    App, Context, Div, InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent, Stateful,
+    div, point, px,
 };
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -14,6 +14,7 @@ use shared_types::{
 
 use super::{DiffSlot, LoadKind, RepositoryState, RepositoryView};
 use crate::atoms::{scrolled_rows, scrolled_top, viewport_rows};
+use crate::clipboard::copy_to_clipboard;
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_REF_FILTER_ID, DEPENDENCIES_SEARCH_ID, DEPENDENCIES_TABLE_ID,
@@ -700,7 +701,7 @@ impl RepositoryView {
                 let model = self.history_deps_mut();
                 model.close_menu();
                 if let Some(url) = model.package_url(key) {
-                    cx.write_to_clipboard(ClipboardItem::new_string(url));
+                    copy_to_clipboard(url, copy::COPIED_PACKAGE_URL, cx);
                 }
             }
             DependencyAction::SelectRow(key) => {

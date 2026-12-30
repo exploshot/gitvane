@@ -261,7 +261,7 @@ pub enum PullRequestBarEffect {
     OpenReview(ReviewTarget),
     OpenInBrowser(ReviewTarget),
     StartStack(PlanSeed),
-    Copy(String),
+    Copy(String, &'static str),
     Run(PullRequestCommand),
     SearchReviewers(String),
     CountDrafts(u64, Box<ReviewCommand>),
@@ -714,9 +714,9 @@ impl PullRequestBarState {
                 self.merge_menu_open = open;
                 PullRequestBarEffect::None
             }
-            PullRequestBarAction::Copy(text) => {
+            PullRequestBarAction::Copy(text, line) => {
                 self.overflow_open = false;
-                PullRequestBarEffect::Copy(text)
+                PullRequestBarEffect::Copy(text, line)
             }
             PullRequestBarAction::Cancel => {
                 self.pending = None;

@@ -2,6 +2,7 @@ pub mod agent_run_backend;
 pub mod atoms;
 pub mod automatic_reviews;
 pub mod avatar_images;
+pub mod clipboard;
 pub mod copy;
 pub mod description_images;
 pub mod due_builds;

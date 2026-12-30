@@ -208,7 +208,6 @@ pub const JOB_CREATING_PATCH: &str = "Creating patch";
 pub const PATCH_APPLY_FAILED: &str = "Could not apply the patch";
 pub const PATCH_CREATE_FAILED: &str = "Could not create the patch";
 pub const PATCH_READ_FAILED: &str = "Could not read the patch file";
-pub const PATCH_COPIED: &str = "Patch copied to the clipboard";
 
 pub fn workdir_compare_subject(sha: &str) -> String {
     format!("{sha}..{WORKDIR_COMPARE_LABEL}")

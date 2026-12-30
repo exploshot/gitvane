@@ -20,18 +20,18 @@ pub fn blame_hovercard(
     commit: &BlameCommit,
     picture: Option<AvatarSource>,
     issue_binding: ReferenceBinding,
-    (on_copy, on_issue, on_issue_hover): &HovercardActions,
+    (on_issue, on_issue_hover): &HovercardActions,
     on_show: Option<ClickHandler>,
     on_before: Option<ClickHandler>,
 ) -> impl IntoElement {
     let header = hovercard_header().child(div().min_w_0().child(commit.summary.clone())).children(
         issue_key(&commit.summary, issue_binding)
-            .map(|key| issue_pill(key, on_copy, on_issue, on_issue_hover)),
+            .map(|key| issue_pill(key, on_issue, on_issue_hover)),
     );
     let sha_line = layout::inline(px(theme::SPACE_4_PX))
         .font_family(theme::MONO_FONT_FAMILY)
         .child(commit.short.clone())
-        .child(copy_target(BLAME_CARD_COPY_SELECTOR.to_owned(), &commit.sha, on_copy));
+        .child(copy_target(BLAME_CARD_COPY_SELECTOR.to_owned(), &commit.sha));
     hovercard_frame(
         BLAME_CARD_ID,
         header,

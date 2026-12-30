@@ -339,7 +339,7 @@ pub(super) trait CheckLogHost: Sized + 'static {
         match action {
             ReviewAction::CloseCheckLog => pane.close(),
             ReviewAction::CopyCheckLog => {
-                if let Err(error) = copy_log_to_clipboard(pane.detail.log(), &messages, cx) {
+                if let Err(error) = copy_log_to_clipboard(pane.detail.log(), cx) {
                     self.report_check_log(copy::REVIEW_CHECK_LOG_COPY_FAILED, &error, cx);
                 }
             }

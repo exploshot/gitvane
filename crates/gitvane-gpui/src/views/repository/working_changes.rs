@@ -1,3 +1,4 @@
+use crate::clipboard::copy_to_clipboard;
 use crate::jobs::{JobTracking, is_user_cancelled, spawn_tracked_with};
 use gitvane_core::remote_routing::is_outcome_unknown;
 use gpui::App;
@@ -175,9 +176,12 @@ impl RepositoryView {
                 cx.notify();
             }
             KEY_C => {
-                let paths = self.shown().selection_paths().join("\n");
+                let selected = self.shown().selection_paths();
+                let paths = selected.join("\n");
                 if !paths.is_empty() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(paths));
+                    let line =
+                        if selected.len() > 1 { copy::COPIED_PATHS } else { copy::COPIED_PATH };
+                    copy_to_clipboard(paths, line, cx);
                 }
             }
             _ => return false,

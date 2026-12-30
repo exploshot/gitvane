@@ -155,6 +155,8 @@ mod network_startup;
 #[path = "../pr_commits_model.rs"]
 mod pr_commits_model;
 const NETWORK_STARTUP_BINARY: &str = env!("CARGO_BIN_EXE_gitvane-gpui");
+#[path = "../copy_notice.rs"]
+mod copy_notice;
 #[path = "../new_pull_request_scroll.rs"]
 mod new_pull_request_scroll;
 #[path = "../operations.rs"]

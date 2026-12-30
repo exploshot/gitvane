@@ -13,10 +13,10 @@ use gitvane_core::pull_request_deferrals::PullRequestDeferral;
 use gitvane_core::pull_request_teams::ConnectionViewerTeams;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, App, AsyncApp, ClickEvent, ClipboardItem, Context, Empty, Entity,
-    EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString,
-    StyleRefinement, Task, WeakEntity, Window, div,
+    AnyElement, AnyView, App, AsyncApp, ClickEvent, Context, Empty, Entity, EventEmitter,
+    FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString, StyleRefinement, Task,
+    WeakEntity, Window, div,
 };
 use shared_errors::{Error, Result};
 use shared_types::ViewerTeams;
@@ -33,6 +33,7 @@ use crate::atoms::{
     ActionHandler, ClickHandler, SearchInput, SearchKey, TextEditHandler, search_key, search_state,
     split_gutter, split_pane_handle, typing_in_field,
 };
+use crate::clipboard::copy_to_clipboard;
 use crate::copy;
 use crate::element_ids::{PR_DETAIL_SPLIT_HANDLE_ID, PR_NAV_SPLIT_HANDLE_ID};
 use crate::jobs::{BackgroundJobs, track};
@@ -1285,9 +1286,7 @@ impl PullRequestPanel {
             PullRequestBarEffect::StartStack(_) => self.messages.update(cx, |messages, cx| {
                 messages.push_warning(copy::PR_START_STACK_REPOSITORY_CLOSED, cx)
             }),
-            PullRequestBarEffect::Copy(text) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(text))
-            }
+            PullRequestBarEffect::Copy(text, line) => copy_to_clipboard(text, line, cx),
             PullRequestBarEffect::Run(command) => self.run_command(command, cx),
             PullRequestBarEffect::SearchReviewers(query) => {
                 let pool = ReviewerPool::of(self.row_refs(), &row);
@@ -1659,7 +1658,6 @@ impl PullRequestPanel {
                         on_open_pr: on_panel(Self::open_multiplan_pull_request),
                         draft_pr: self.multiplan.draft_pr(),
                         on_toggle_draft_pr: on_tab(MultiplanTab::toggle_draft_pr),
-                        on_copy_hash: on_tab(MultiplanTab::mark_hash_copied),
                     },
                 },
                 |path, branch| RepositoryView::branch_color(path, branch, cx),

@@ -1,3 +1,4 @@
+use crate::clipboard::copy_to_clipboard;
 use crate::molecules::content_layout as layout;
 use std::rc::Rc;
 
@@ -6,9 +7,7 @@ use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{IconName, TooltipExt, icon, press, pressable};
 use crate::copy;
-use crate::element_ids::{
-    DETAIL_HASH_COPIED_SELECTOR, detail_hash_copy_selector, detail_hash_reveal_selector,
-};
+use crate::element_ids::{detail_hash_copy_selector, detail_hash_reveal_selector};
 use crate::model::short_oid;
 use crate::theme;
 
@@ -17,9 +16,7 @@ pub type HashAction = Rc<dyn Fn(&str, &mut App)>;
 pub struct CommitHash<'a> {
     pub sha: &'a str,
     pub explanation: Option<&'static str>,
-    pub copied: bool,
     pub on_reveal: &'a HashAction,
-    pub on_copy: &'a HashAction,
 }
 
 pub fn hash_copy_button(
@@ -61,11 +58,11 @@ pub fn commit_hash(props: &CommitHash) -> Div {
         move |_: &ClickEvent, _: &mut Window, cx: &mut App| action(&sha, cx)
     };
     let copy_hash = {
-        let action = Rc::clone(props.on_copy);
         let sha = props.sha.to_owned();
-        move |_: &ClickEvent, _: &mut Window, cx: &mut App| action(&sha, cx)
+        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            copy_to_clipboard(sha.clone(), copy::COPIED_COMMIT_ID, cx)
+        }
     };
-    let glyph = if props.copied { IconName::Check } else { IconName::Copy };
     layout::inline(px(theme::SPACE_4_PX))
         .flex_wrap()
         .child(
@@ -85,11 +82,10 @@ pub fn commit_hash(props: &CommitHash) -> Div {
             )
             .hint(copy::hash_reveal_tooltip(props.explanation, props.sha)),
         )
-        .child(hash_copy_button(SharedString::from(copy_selector), props.sha, glyph, copy_hash))
-        .children(props.copied.then(|| {
-            div()
-                .debug_selector(|| DETAIL_HASH_COPIED_SELECTOR.to_owned())
-                .text_color(rgb(palette.success))
-                .child(copy::COMMIT_CARD_COPIED)
-        }))
+        .child(hash_copy_button(
+            SharedString::from(copy_selector),
+            props.sha,
+            IconName::Copy,
+            copy_hash,
+        ))
 }

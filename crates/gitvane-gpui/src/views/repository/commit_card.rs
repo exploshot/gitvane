@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{App, ClipboardItem, Context, Entity, KeyDownEvent, Pixels, Point, point, px};
+use gpui::{App, Context, Entity, KeyDownEvent, Pixels, Point, point, px};
 
 use super::{RepositorySubview, RepositoryView};
 use crate::atoms::{flow_leading_px, reveal_row, reveal_row_after};
@@ -148,23 +148,13 @@ impl RepositoryView {
     }
 
     pub(super) fn card_actions(&self, entity: &Entity<Self>) -> HovercardActions {
-        let copy_entity = entity.clone();
         let open_entity = entity.clone();
         (
-            Rc::new(move |text: &str, cx: &mut App| {
-                copy_entity.update(cx, |view, cx| view.copy_card_text(text, cx));
-            }),
             Rc::new(move |key: &str, click: IssueClick, pointer: Point<Pixels>, cx: &mut App| {
                 open_entity.update(cx, |view, cx| view.open_issue(key, click, pointer, cx));
             }),
             Self::hover_action(entity, Self::hover_pill_card),
         )
-    }
-
-    pub(super) fn copy_card_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
-        self.card.mark_copied();
-        cx.notify();
     }
 
     fn cursor_row(&self) -> Option<usize> {

@@ -57,7 +57,7 @@ fn control(cards: &ProviderCards, row: &ManagedRow, action: &ManagedAction) -> A
             click,
         )
         .into_any_element(),
-        ManagedCommand::CopyText(_) => {
+        ManagedCommand::CopyText(..) => {
             let label = copy::MODEL_ACTION_COPY_LOGIN;
             let hint: Vec<&str> =
                 [Some(label), row.hint.as_deref()].into_iter().flatten().collect();

@@ -85,11 +85,6 @@ impl RepositoryView {
                     cx.notify();
                 }
             },
-            DetailIntent::CopyHash(sha) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(sha.clone()));
-                self.detail_mut().mark_copied(&sha);
-                cx.notify();
-            }
             DetailIntent::Explain(sha) => self.explain_commit(&sha, cx),
             DetailIntent::ExplainFile { sha, path } => {
                 self.explain_file_history_entry(sha, path, cx);

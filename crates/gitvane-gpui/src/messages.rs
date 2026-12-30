@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::runtime::keychain_still_waiting;
 use gpui::{
-    AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Global,
+    AnyElement, App, AsyncApp, ClickEvent, Context, Entity, FocusHandle, Global,
     InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
@@ -23,6 +23,7 @@ use shared_types::companion::{CompanionActionRecord, CompanionOutcome};
 use tokio::sync::broadcast;
 
 use crate::atoms::{ScrollRegion, press_if, text_action};
+use crate::clipboard::{CopyNotice, copy_to_clipboard};
 use crate::copy;
 use crate::element_ids::{
     TOAST_ACTION_ID, TOAST_BESIDE_ACTION_ID, TOAST_HOST_ID, TOAST_SCROLL_ID, toast_action_selector,
@@ -31,7 +32,7 @@ use crate::jobs::{BackgroundJobs, is_endpoint_unsupported, is_superseded};
 use crate::model::{
     SyntaxFailure, WorktreeFailure, companion_action_line, middle_ellipsis, take_syntax_failures,
 };
-use crate::molecules::{ToastCardProps, ToastKind, toast_card, toast_overflow};
+use crate::molecules::{ToastCardProps, ToastKind, copy_notice, toast_card, toast_overflow};
 use crate::theme;
 
 gpui::actions!(gitvane, [OpenSandboxingSettings]);
@@ -1469,7 +1470,7 @@ impl MessageCentre {
             });
         match text {
             Some(text) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+                copy_to_clipboard(text.to_string(), copy::COPIED_MESSAGE, cx);
                 self.dismiss_group(CLIPBOARD_GROUP, cx);
             }
             None => self.push_keyed(key, copy::COPY_UNAVAILABLE, None, cx),
@@ -1584,6 +1585,7 @@ impl Render for MessageCentre {
             .debug_selector(|| TOAST_HOST_ID.to_owned())
             .w(px(width))
             .when(!toasts.is_empty(), InteractiveElement::occlude)
+            .children(cx.try_global::<CopyNotice>().map(|notice| copy_notice(notice.line)))
             .child(
                 gpui_base::v_flex()
                     .gap(px(theme::SPACE_8_PX))

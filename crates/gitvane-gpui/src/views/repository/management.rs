@@ -3,7 +3,7 @@ use std::rc::Rc;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ClipboardItem, Context, Div, div};
+use gpui::{AnyElement, App, Context, Div, div};
 use shared_errors::Result;
 use shared_types::{AgentWorktreeLease, MergeCleanupRecoveryOutcome, StagedPathStatus, StashEntry};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -13,6 +13,7 @@ use workspace_runtime::transport::TransportOperation;
 use super::lfs_push::LfsResend;
 use super::{LEASES_MESSAGE_GROUP, LoadKind, RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::ActionHandler;
+use crate::clipboard::copy_to_clipboard;
 use crate::copy;
 use crate::messages::{MessageKind, MessageSeverity, failure_detail};
 use crate::model::{
@@ -173,7 +174,7 @@ impl RepositoryView {
             ManagementAction::CloseInspection => self.management.close_inspection(),
             ManagementAction::CopyOid(field) => {
                 if let Some(oid) = self.management.inspector_copy(field) {
-                    cx.write_to_clipboard(ClipboardItem::new_string(oid));
+                    copy_to_clipboard(oid, copy::COPIED_COMMIT_ID, cx);
                 }
             }
             ManagementAction::PullSubtree(index) => {
@@ -273,7 +274,7 @@ impl RepositoryView {
 
     fn copy_subtree_oid(&mut self, index: usize, last_sync: bool, cx: &mut Context<Self>) {
         match self.management.subtree_oid(index, last_sync) {
-            Ok(oid) => cx.write_to_clipboard(ClipboardItem::new_string(oid)),
+            Ok(oid) => copy_to_clipboard(oid, copy::COPIED_COMMIT_ID, cx),
             Err(refusal) => self.refuse_management(refusal.line(), cx),
         }
     }

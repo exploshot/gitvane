@@ -1249,6 +1249,9 @@ formatted_id!(setting_control_id(key: &str, option: &str) -> SharedString, "{SET
 prefixed_id!(setting_reset_id, SETTING_RESET_PREFIX = "setting-reset-", &str);
 pub const ISSUES_BUTTON_ID: &str = "issues-button";
 pub const ISSUES_PANEL_SELECTOR: &str = "issues-panel";
+pub const TRIAGE_QUEUE_EMPTY_SELECTOR: &str = "triage-queue-empty";
+pub const TRIAGE_VIEW_EMPTY_SELECTOR: &str = "triage-view-empty";
+pub const TRIAGE_ROWS_EMPTY_SELECTOR: &str = "triage-rows-empty";
 pub const TRIAGE_INPUT_ID: &str = "triage-input";
 pub const ISSUES_INPUT_ID: &str = "issues-input";
 pub const ISSUES_PREFIX_INPUT_ID: &str = "issues-prefix-input";

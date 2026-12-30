@@ -9,6 +9,8 @@ use shared_types::outbox::{OutboxConflictReason, OutboxState};
 
 use super::{Editor, RepositoryView};
 use crate::atoms::{ScrollRegion, muted_text, secondary_button};
+use crate::element_ids::TRIAGE_QUEUE_EMPTY_SELECTOR;
+use crate::molecules::empty_state;
 use crate::{copy, theme};
 
 fn attention(entry: &JiraEntry) -> bool {
@@ -194,7 +196,7 @@ impl RepositoryView {
     pub(super) fn outbox_panel(&self, cx: &mut Context<Self>) -> Div {
         let entries = &self.triage.inbox.queue.entries;
         if entries.is_empty() {
-            return muted_text(copy::JIRA_QUEUE_EMPTY);
+            return empty_state(copy::JIRA_QUEUE_EMPTY, None, TRIAGE_QUEUE_EMPTY_SELECTOR);
         }
         let rows = entries.iter().map(|entry| {
             let id = entry.id;

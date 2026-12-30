@@ -9,7 +9,7 @@ use crate::atoms::{
 };
 use crate::element_ids::{
     KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_J, KEY_K, KEY_SLASH, KEY_SPACE, KEY_UP, TRIAGE_INPUT_ID,
-    TRIAGE_KEYS_ID,
+    TRIAGE_KEYS_ID, TRIAGE_ROWS_EMPTY_SELECTOR, TRIAGE_VIEW_EMPTY_SELECTOR,
 };
 use crate::model::{
     ReviewTarget,
@@ -20,8 +20,8 @@ use crate::model::{
     triage::{Inbox, reviewed},
 };
 use crate::molecules::{
-    DropdownAlign, dropdown_host, issue_cells, issue_icon, menu_list, menu_row, open_on_arrows,
-    section_frame,
+    DropdownAlign, dropdown_host, empty_state, issue_cells, issue_icon, menu_list, menu_row,
+    open_on_arrows, section_frame,
 };
 use crate::views::open_external;
 use crate::{copy, theme};
@@ -728,7 +728,7 @@ impl RepositoryView {
             }));
         let Some(view) = inbox.views.first() else {
             return panel.child(body.when(!state.connections.is_empty(), |el| {
-                el.child(muted_text(copy::TRIAGE_EMPTY))
+                el.child(empty_state(copy::TRIAGE_EMPTY, None, TRIAGE_VIEW_EMPTY_SELECTOR))
             }));
         };
         let mut limits = layout::wrap(layout::NORMAL).items_center();
@@ -787,7 +787,13 @@ impl RepositoryView {
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
-                .when(inbox.rows.is_empty(), |list| list.child(muted_text(copy::ISSUES_NO_RESULTS)))
+                .when(inbox.rows.is_empty(), |list| {
+                    list.child(empty_state(
+                        copy::ISSUES_NO_RESULTS,
+                        None,
+                        TRIAGE_ROWS_EMPTY_SELECTOR,
+                    ))
+                })
                 .child(virtual_list(
                     "triage-rows",
                     &state.scroll,

@@ -298,7 +298,6 @@ fn view_editor(
             )
             .child(query),
     );
-    let close = Rc::clone(on_action);
     modal(SAVED_EDITOR_SELECTOR, focus)
         .size(theme::SAVED_EDITOR_WIDTH_PX, theme::SAVED_EDITOR_HEIGHT_PX)
         .title(title)
@@ -326,7 +325,7 @@ fn view_editor(
                     ),
                 ])),
         )
-        .on_escape(move |_, _, cx| close(SavedAction::CancelEditor, cx))
+        .escape(on_action, SavedAction::CancelEditor)
         .show()
 }
 

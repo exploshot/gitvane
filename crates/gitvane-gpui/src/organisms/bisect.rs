@@ -2,7 +2,7 @@ use crate::organisms::modal;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FocusHandle, KeyDownEvent, ScrollHandle, SharedString, div, px, rgb};
+use gpui::{AnyElement, Div, FocusHandle, ScrollHandle, SharedString, div, px, rgb};
 
 use super::{StateAction, modal_footer};
 use crate::atoms::{
@@ -203,12 +203,11 @@ pub fn bisect_preview_modal(
             copy::BISECT_CANCEL,
             press(action_click(on_action, BisectPreviewAction::Cancel)),
         ));
-    let escape = Rc::clone(on_action);
     modal(BISECT_PREVIEW_SELECTOR, focus)
         .size(theme::FORM_DIALOG_WIDTH_PX, theme::BISECT_PREVIEW_HEIGHT_PX)
         .body(body)
         .footer(footer)
-        .on_escape(move |_: &KeyDownEvent, _, cx| escape(BisectPreviewAction::Cancel, cx))
+        .escape(on_action, BisectPreviewAction::Cancel)
         .show()
 }
 
@@ -448,12 +447,11 @@ pub fn bisect_result_modal(
         props.tested_scroll,
     ));
     let footer = result_footer(props, on_action);
-    let escape = Rc::clone(on_action);
     modal(BISECT_RESULT_SELECTOR, props.focus)
         .size(theme::FORM_DIALOG_WIDTH_PX, theme::BISECT_RESULT_HEIGHT_PX)
         .body(body)
         .footer(footer)
-        .on_escape(move |_: &KeyDownEvent, _, cx| escape(BisectResultAction::Close, cx))
+        .escape(on_action, BisectResultAction::Close)
         .show()
 }
 

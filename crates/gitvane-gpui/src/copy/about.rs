@@ -1485,6 +1485,11 @@ pub const ABOUT_ROW_AGENT_IMAGE: About = [
     NO_DEFAULT,
     NEXT_RUN,
 ];
+pub const ABOUT_ROW_AGENT_MAILBOX: About = [
+    "Accept: a new message is handed to the recipient as soon as it arrives.",
+    "Hold: a new message waits under Held until you release it.",
+    "Refuse: a new message is not delivered, and its sender is told so.",
+];
 pub const ABOUT_ROW_AGENT_PROGRAM: About = [
     "Agents on this computer run as the Codex or Claude Code command line tool.",
     "Install at least one of them so GitVane can find it.",

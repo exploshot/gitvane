@@ -14,14 +14,14 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     AGENT_BUS_HELD_MORE_ID, AGENT_BUS_OLDER_ID, AGENT_BUS_PANEL_SELECTOR, AGENT_BUS_STEER_SEND_ID,
-    AGENT_BUS_UNAVAILABLE_SELECTOR, agent_bus_mode_id, agent_bus_release_id,
+    AGENT_BUS_UNAVAILABLE_SELECTOR, agent_bus_mailbox_id, agent_bus_mode_id, agent_bus_release_id,
 };
 use crate::messages::escape_control;
 use crate::model::{
     AgentChannelsModel, BusList, ChannelAction, ConversationThread, MAILBOX_MODES, bus_sender,
 };
 use crate::molecules::{
-    Segment, centred_empty_state, option_row, segmented_control, titled_section,
+    Segment, centred_empty_state, label_actions_row, option_row, segmented_control, titled_section,
 };
 use crate::theme::ThemeStyle;
 
@@ -87,7 +87,12 @@ fn mailbox_row(mailbox: &BusMailbox, on_action: &Handler) -> Div {
             on_click: action_press(on_action, ChannelAction::SetMode(principal.clone(), mode)),
         })
         .collect();
-    option_row(copy::bus_mailbox_name(mailbox.kind), segmented_control(segments))
+    label_actions_row(
+        agent_bus_mailbox_id(&principal.0),
+        copy::bus_mailbox_name(mailbox.kind),
+        &copy::ABOUT_ROW_AGENT_MAILBOX,
+        [segmented_control(segments).into_any_element()],
+    )
 }
 
 fn held_row(

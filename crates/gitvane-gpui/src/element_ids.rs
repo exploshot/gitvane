@@ -2493,6 +2493,7 @@ pub const AGENT_TOOLING_CONFIRMATION: ConfirmationIds = ConfirmationIds {
 };
 
 formatted_id!(agent_bus_mode_id(principal: &str, mode: &str) -> SharedString, "agent-bus-mode-{mode}-{principal}");
+formatted_id!(agent_bus_mailbox_id(principal: &str) -> SharedString, "agent-bus-mailbox-{principal}");
 prefixed_id!(agent_changed_file_id, AGENT_CHANGED_FILE_PREFIX = "agent-changed-file-", usize);
 prefixed_id!(agent_bus_release_id, AGENT_CHANNEL_RELEASE_PREFIX = "agent-bus-release-", &str);
 prefixed_id!(agent_tooling_scope_id, AGENT_TOOLING_SCOPE_PREFIX = "agent-tooling-scope-", &str);

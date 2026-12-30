@@ -200,22 +200,22 @@ pub struct FlowLibraryModel {
     edit_when_opened: bool,
     archived_view: bool,
     loaded: bool,
-    pending: bool,
+    pub pending: bool,
     focus: Option<FlowField>,
     selected: Option<String>,
     record: Option<FlowRecord>,
     run: FlowRunForm,
     prepared: Option<RunDraft>,
     runs: FlowRunsModel,
-    panes: FlowPanes,
+    pub panes: FlowPanes,
     step: Option<String>,
-    agent_menu: bool,
-    accounts: Vec<RunAccount>,
+    pub agent_menu: bool,
+    pub accounts: Vec<RunAccount>,
     repositories: Vec<RepositoryChoice>,
     draft: Option<FlowDefinition>,
     node_label: String,
     release_texts: [String; ReleaseField::ALL.len()],
-    release: ReleaseStartModel,
+    pub release: ReleaseStartModel,
     node_role: String,
     undo: Vec<FlowDefinition>,
     redo: Vec<FlowDefinition>,
@@ -452,14 +452,6 @@ impl FlowLibraryModel {
 
     pub fn show_all_runs(&mut self) {
         self.runs.close();
-    }
-
-    pub fn panes(&self) -> &FlowPanes {
-        &self.panes
-    }
-
-    pub fn panes_mut(&mut self) -> &mut FlowPanes {
-        &mut self.panes
     }
 
     pub fn step_slot(&self) -> Option<usize> {
@@ -932,22 +924,6 @@ impl FlowLibraryModel {
         self.edit(|definition| flow_edits::set_provider(definition, &id, provider))
     }
 
-    pub fn agent_menu(&self) -> bool {
-        self.agent_menu
-    }
-
-    pub fn set_agent_menu(&mut self, open: bool) {
-        self.agent_menu = open;
-    }
-
-    pub fn accounts(&self) -> &[RunAccount] {
-        &self.accounts
-    }
-
-    pub fn set_accounts(&mut self, accounts: Vec<RunAccount>) {
-        self.accounts = accounts;
-    }
-
     pub fn adjust(&mut self, stepper: FlowStepper, increase: bool) -> Result<()> {
         let id = self.step.clone();
         self.edit(|definition| flow_edits::adjust(definition, id.as_deref(), stepper, increase))
@@ -991,7 +967,7 @@ impl FlowLibraryModel {
     }
 
     pub fn set_run_filter(&mut self, filter: RunFilter) {
-        self.runs.set_filter(filter);
+        self.runs.filter = filter;
     }
 
     pub fn apply_starters(&mut self, starters: HashMap<String, String>) {
@@ -1203,19 +1179,11 @@ impl FlowLibraryModel {
     }
 
     pub fn set_run_branch_menu(&mut self, open: bool) {
-        self.run.set_branch_menu(open);
+        self.run.branch_menu = open;
     }
 
     pub fn pick_run_branch(&mut self, branch: String) {
         self.run.pick_branch(branch);
-    }
-
-    pub fn release(&self) -> &ReleaseStartModel {
-        &self.release
-    }
-
-    pub fn release_mut(&mut self) -> &mut ReleaseStartModel {
-        &mut self.release
     }
 
     pub fn release_version(&self) -> Option<ReleaseSubject> {
@@ -1294,14 +1262,6 @@ impl FlowLibraryModel {
 
     pub fn creating(&self) -> bool {
         self.window == Some(FlowWindow::NewFlow)
-    }
-
-    pub fn pending(&self) -> bool {
-        self.pending
-    }
-
-    pub fn set_pending(&mut self, pending: bool) {
-        self.pending = pending;
     }
 
     pub fn can_create(&self) -> bool {

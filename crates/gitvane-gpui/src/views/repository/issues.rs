@@ -85,7 +85,7 @@ fn local_branch_names(branches: &[BranchRef]) -> Vec<String> {
 
 impl RepositoryView {
     pub fn issues_action(&mut self, action: IssuesAction, cx: &mut Context<Self>) {
-        if action.writes() && self.issues.write_busy() {
+        if action.writes() && self.issues.write_busy {
             let closing_menu = matches!(action, IssuesAction::OpenStatusMenu(index)
                 if self.issues.status_menu_open() && self.issues.selected_index() == Some(index));
             if closing_menu {
@@ -931,9 +931,9 @@ impl RepositoryView {
         on_done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        self.issues.set_write_busy(true);
+        self.issues.write_busy = true;
         self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
-            view.issues.set_write_busy(false);
+            view.issues.write_busy = false;
             match outcome {
                 Ok(value) => on_done(view, value, cx),
                 Err(error) => {
@@ -1266,7 +1266,7 @@ impl RepositoryView {
                     (view.jira || self.issues.provider_target(*index).is_some()).then(|| {
                         issue_comment_box(
                             self.issue_comment_field(cx),
-                            !self.issues.write_busy() && self.issues.comment_body().is_some(),
+                            !self.issues.write_busy && self.issues.comment_body().is_some(),
                             &self.issues_handler(cx),
                         )
                     });
@@ -1441,7 +1441,7 @@ impl RepositoryView {
     fn issue_jira_inputs(&self) -> JiraInputs {
         JiraInputs {
             pull_request_url: self.search_field(JIRA_PR_URL_INPUT_ID),
-            busy: self.issues.write_busy(),
+            busy: self.issues.write_busy,
             can_link: self.issues.pull_request_link().is_some(),
             pull_request_title: self.search_field(JIRA_PR_TITLE_INPUT_ID),
         }

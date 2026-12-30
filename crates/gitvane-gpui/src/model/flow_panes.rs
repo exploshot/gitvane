@@ -25,13 +25,13 @@ impl FlowPanes {
     }
 
     pub fn begin(&mut self, pointer: f32) {
-        let size = self.rail.width();
+        let size = self.rail.width;
         self.drag = Some(SplitDrag::begin(SplitSide::Sidebar, pointer, size));
     }
 
     pub fn drag_to(&mut self, pointer: f32) {
         if let Some(drag) = self.drag {
-            self.rail.set_width(drag.size_at(pointer));
+            self.rail.width = drag.size_at(pointer);
         }
     }
 

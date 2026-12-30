@@ -121,15 +121,15 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let size = match side {
-            SplitSide::Sidebar => self.sidebar.width(),
-            SplitSide::Inspector => self.inspector.width(),
-            SplitSide::PullRequest => self.pull_request_detail.width(),
+            SplitSide::Sidebar => self.sidebar.width,
+            SplitSide::Inspector => self.inspector.width,
+            SplitSide::PullRequest => self.pull_request_detail.width,
             SplitSide::Diff => self.diff_height,
             SplitSide::ReviewSide => {
                 self.review_panes.side_width(crate::views::stage_width(window))
             }
             SplitSide::ReviewTree | SplitSide::ReviewPreview => {
-                self.review_panes.layout(side).width()
+                self.review_panes.layout(side).width
             }
             SplitSide::Terminal => side.default_size(),
         };
@@ -166,13 +166,13 @@ impl RepositoryView {
         if event.pressed_button == Some(MouseButton::Left) {
             let size = drag.size_at(drag.side().pointer(event.position));
             match drag.side() {
-                SplitSide::Sidebar => self.sidebar.set_width(size),
-                SplitSide::Inspector => self.inspector.set_width(size),
-                SplitSide::PullRequest => self.pull_request_detail.set_width(size),
+                SplitSide::Sidebar => self.sidebar.width = size,
+                SplitSide::Inspector => self.inspector.width = size,
+                SplitSide::PullRequest => self.pull_request_detail.width = size,
                 SplitSide::Diff => self.diff_height = size,
                 side @ (SplitSide::ReviewTree
                 | SplitSide::ReviewSide
-                | SplitSide::ReviewPreview) => self.review_panes.layout_mut(side).set_width(size),
+                | SplitSide::ReviewPreview) => self.review_panes.layout_mut(side).width = size,
                 SplitSide::Terminal => {}
             }
             self.diff_pane_touched = true;
@@ -272,7 +272,7 @@ impl RepositoryView {
                     file: FileText { path, content: &self.file_content },
                     on_mode: &on_mode,
                     on_history: &on_history,
-                    inspection: self.detail.inspection(),
+                    inspection: &self.detail.inspection,
                     inspection_scroll: &self.inspection_scroll,
                     on_navigate: &on_navigate,
                     on_whitespace: &on_whitespace,
@@ -283,7 +283,7 @@ impl RepositoryView {
                 on_blame: Some(&on_blame),
                 on_blame_hover: &on_blame_hover,
                 blame_highlight: self.blame_card.hovered(),
-                blame: self.detail.blame(),
+                blame: &self.detail.blame,
                 picture_of: &picture_of,
             }),
             on_context: &on_context,
@@ -1018,7 +1018,11 @@ impl RepositoryView {
                 card_anchor: self.card.anchor(),
                 card_pinned: self.card.pinned(),
                 issue_card_open: self.pill_card.open().is_some(),
-                cursor: self.rows_focus.is_focused(window).then(|| self.card.cursor()).flatten(),
+                cursor: self
+                    .rows_focus
+                    .is_focused(window)
+                    .then(|| self.card.cursor.as_deref())
+                    .flatten(),
                 uncommitted_selected: self.selected_worktree(),
                 open_pending: self.ref_actions_pending(),
                 issue_binding: self.settings.issue_binding(),

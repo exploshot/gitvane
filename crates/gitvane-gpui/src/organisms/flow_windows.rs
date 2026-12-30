@@ -241,14 +241,14 @@ fn settings(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> 
     let node = definition.nodes.iter().find(|node| node.id == step)?;
     let runs_agents = node.kind == FlowNodeType::AgentsRun;
     let provider = match node.settings.provider.as_deref() {
-        Some(provider) => agent_name(provider, model.accounts()),
+        Some(provider) => agent_name(provider, &model.accounts),
         None => copy::FLOW_INSPECTOR_PROVIDER_NONE,
     };
     let agent = runs_agents.then(|| {
         let agents = FLOW_AGENT_CHOICES.iter().map(|agent| {
             (copy::flow_agent_label(agent).to_owned(), FlowAction::PickAgent((*agent).to_owned()))
         });
-        let accounts = model.accounts().iter().map(|account| {
+        let accounts = model.accounts.iter().map(|account| {
             let value = FlowAgent::account_value(&account.id);
             (account.name.clone(), FlowAction::PickAgent(value))
         });
@@ -256,7 +256,7 @@ fn settings(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> 
             FLOW_PROVIDER_ID,
             copy::FLOW_INSPECTOR_PROVIDER,
             provider.to_owned(),
-            SelectState { open: model.agent_menu(), enabled: true },
+            SelectState { open: model.agent_menu, enabled: true },
             FlowAction::SetAgentMenu,
             agents.chain(accounts).collect(),
             on_action,
@@ -372,7 +372,7 @@ fn import(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Sh
         ButtonKind::Secondary,
         FLOW_IMPORT_FILE_ID,
         copy::FLOWS_IMPORT_FILE,
-        action_press_if(!model.pending(), on_action, FlowAction::PickImportFile),
+        action_press_if(!model.pending, on_action, FlowAction::PickImportFile),
     );
     let submit = primary(
         FLOW_IMPORT_SUBMIT_ID,
@@ -459,7 +459,7 @@ fn run_branch(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -
         (FLOW_RUN_BRANCH_ID, Some(copy::FLOW_RUN_BRANCH_LABEL)),
         (Some(chosen), Some(copy::AGENT_TASK_BASE_BRANCH_DETACHED)),
         run.branches(),
-        SelectState { open: run.branch_menu(), enabled: true },
+        SelectState { open: run.branch_menu, enabled: true },
         (FlowAction::SetRunBranchMenu, FlowAction::PickRunBranch),
         on_action,
     )

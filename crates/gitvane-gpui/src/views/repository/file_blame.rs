@@ -22,8 +22,8 @@ fn missing_history(request: &InspectionRequest) -> MissingContents {
 
 impl RepositoryView {
     pub(super) fn toggle_history(&mut self, cx: &mut Context<Self>) {
-        if self.detail.inspection().is_open() {
-            self.detail_mut().inspection_mut().close();
+        if self.detail.inspection.is_open() {
+            self.detail_mut().inspection.close();
             cx.notify();
             return;
         }
@@ -34,7 +34,7 @@ impl RepositoryView {
     }
 
     pub(super) fn reload_file_history(&mut self, cx: &mut Context<Self>) {
-        if self.detail.inspection().is_open()
+        if self.detail.inspection.is_open()
             && let Some((path, revision)) = self.revision_file()
         {
             self.load_history(path, revision, cx);
@@ -42,7 +42,7 @@ impl RepositoryView {
     }
 
     fn load_history(&mut self, path: String, revision: String, cx: &mut Context<Self>) {
-        let request = self.detail_mut().inspection_mut().begin(path, revision);
+        let request = self.detail_mut().inspection.begin(path, revision);
         self.inspection_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let generation = request.generation;
         let contents = missing_history(&request);
@@ -65,7 +65,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let missing = matches!(outcome, Err(Error::ContentNotCloned));
-        let effect = self.detail_mut().inspection_mut().apply(generation, outcome);
+        let effect = self.detail_mut().inspection.apply(generation, outcome);
         if missing && effect != InspectionEffect::Stale {
             self.report_missing_files(copy::INSPECTION_FAILED, contents, cx);
             cx.notify();
@@ -75,8 +75,8 @@ impl RepositoryView {
     }
 
     pub(super) fn toggle_blame(&mut self, cx: &mut Context<Self>) {
-        if !self.detail.blame().enabled() {
-            self.detail_mut().inspection_mut().close();
+        if !self.detail.blame.enabled() {
+            self.detail_mut().inspection.close();
         }
         let target = self.blame_target();
         self.flip_blame(target, cx);
@@ -88,7 +88,7 @@ impl RepositoryView {
     }
 
     pub(super) fn retry_blame(&mut self, cx: &mut Context<Self>) {
-        if let Some(target) = self.detail.blame().target().cloned() {
+        if let Some(target) = self.detail.blame.target().cloned() {
             self.begin_blame(target, cx);
         }
     }
@@ -98,8 +98,8 @@ impl RepositoryView {
     }
 
     fn blame_before(&mut self, before: Before, cx: &mut Context<Self>) {
-        let was_file = self.diff.mode() == DiffMode::File;
-        self.diff.set_mode(DiffMode::File);
+        let was_file = self.diff.mode == DiffMode::File;
+        self.diff.mode = DiffMode::File;
         if let Some((path, revision)) = self.revision_file().filter(|_| !was_file) {
             self.load_file_view(path, revision, cx);
         }
@@ -109,11 +109,11 @@ impl RepositoryView {
 
 impl BlameHost for RepositoryView {
     fn blame_model(&self) -> &BlameModel {
-        self.detail.blame()
+        &self.detail.blame
     }
 
     fn blame_model_mut(&mut self) -> &mut BlameModel {
-        self.detail_mut().blame_mut()
+        &mut self.detail_mut().blame
     }
 
     fn blame_card(&self) -> &CommitCard {

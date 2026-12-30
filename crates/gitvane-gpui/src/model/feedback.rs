@@ -82,7 +82,7 @@ pub struct FeedbackForm {
     thumbnails: Vec<Option<Arc<RenderImage>>>,
     retired_thumbnails: Vec<Arc<RenderImage>>,
     log_lines: Vec<String>,
-    pending: FeedbackPending,
+    pub pending: FeedbackPending,
     uncertain: bool,
 }
 
@@ -296,14 +296,6 @@ impl FeedbackForm {
 
     pub fn remove_logs(&mut self) {
         self.remove_kind(FeedbackAttachmentKind::Logs);
-    }
-
-    pub fn pending(&self) -> FeedbackPending {
-        self.pending
-    }
-
-    pub fn set_pending(&mut self, pending: FeedbackPending) {
-        self.pending = pending;
     }
 
     pub fn locked(&self) -> bool {

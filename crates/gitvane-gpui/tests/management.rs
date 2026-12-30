@@ -678,7 +678,7 @@ fn history_node(sha: &str) -> shared_types::CommitNode {
 fn submodule_checkout_targets_the_selected_commit_after_confirmation() {
     let mut model = submodule_model(SubmodulePresence::Present);
     model.set_inspection(available_inspection());
-    model.history_mut().set(SubmodulePage {
+    model.history.set(SubmodulePage {
         nodes: vec![history_node(OID), history_node(OTHER_OID)],
         more: false,
         refs: Listing::Listed(Vec::new()),
@@ -686,9 +686,9 @@ fn submodule_checkout_targets_the_selected_commit_after_confirmation() {
     assert!(!model.can_checkout(0));
     model.request_submodule_checkout(0);
     assert!(model.confirmation(&[]).is_none());
-    assert!(model.history_mut().select(0));
+    assert!(model.history.select(0));
     assert!(!model.can_checkout(0));
-    assert!(model.history_mut().select(1));
+    assert!(model.history.select(1));
     assert!(model.can_checkout(0));
     model.request_submodule_checkout(0);
     assert_eq!(

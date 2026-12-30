@@ -94,7 +94,7 @@ fn kind_row(form: &FeedbackForm, props: &FeedbackDialogProps, cx: &App) -> Div {
                     FEEDBACK_RELOAD_ID,
                     copy::FEEDBACK_RELOAD,
                     action_press_if(
-                        form.pending() == FeedbackPending::Idle,
+                        form.pending == FeedbackPending::Idle,
                         props.on_action,
                         FeedbackAction::Reload,
                     ),
@@ -166,7 +166,7 @@ fn log_preview(form: &FeedbackForm, props: &FeedbackDialogProps) -> Div {
 }
 
 fn attachments_section(form: &FeedbackForm, props: &FeedbackDialogProps) -> Div {
-    let idle = form.pending() == FeedbackPending::Idle;
+    let idle = form.pending == FeedbackPending::Idle;
     let can_add = idle && form.attachment_slots() > 0;
     layout::column(layout::NORMAL)
         .child(section_title(copy::FEEDBACK_ATTACHMENTS))
@@ -197,7 +197,7 @@ fn attachments_section(form: &FeedbackForm, props: &FeedbackDialogProps) -> Div 
 }
 
 fn send_label(form: &FeedbackForm) -> &'static str {
-    match (form.pending(), form.uncertain()) {
+    match (form.pending, form.uncertain()) {
         (FeedbackPending::Sending, _) => copy::FEEDBACK_SENDING,
         (_, true) => copy::FEEDBACK_SEND_AGAIN,
         (_, false) => copy::FEEDBACK_SEND,

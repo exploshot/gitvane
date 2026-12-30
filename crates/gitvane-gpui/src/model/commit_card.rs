@@ -134,7 +134,7 @@ pub struct CommitCard {
     open: Option<String>,
     pinned: bool,
     epoch: u64,
-    cursor: Option<String>,
+    pub cursor: Option<String>,
     hovering: Option<String>,
     pointer: Point<Pixels>,
     moved_at: Option<Instant>,
@@ -160,14 +160,6 @@ impl CommitCard {
 
     pub fn pinned(&self) -> bool {
         self.pinned
-    }
-
-    pub fn cursor(&self) -> Option<&str> {
-        self.cursor.as_deref()
-    }
-
-    pub fn set_cursor(&mut self, sha: Option<String>) {
-        self.cursor = sha;
     }
 
     pub fn anchor(&self) -> Point<Pixels> {

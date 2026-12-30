@@ -108,10 +108,10 @@ pub struct AiHelpForm {
     message_model: String,
     explain_model: String,
     split_model: String,
-    service_menu: bool,
-    account_menu: bool,
-    assignment_menu: bool,
-    model_menu: Option<AiHelpFormField>,
+    pub service_menu: bool,
+    pub account_menu: bool,
+    pub assignment_menu: bool,
+    pub model_menu: Option<AiHelpFormField>,
     pub saved_changed: bool,
     pub test_line: Option<String>,
     pub test_failed: bool,
@@ -209,38 +209,6 @@ impl AiHelpForm {
 
     pub fn mark_saved(&mut self) {
         self.saved_changed = false;
-    }
-
-    pub fn model_menu(&self) -> Option<AiHelpFormField> {
-        self.model_menu
-    }
-
-    pub fn set_model_menu(&mut self, field: Option<AiHelpFormField>) {
-        self.model_menu = field;
-    }
-
-    pub fn service_menu(&self) -> bool {
-        self.service_menu
-    }
-
-    pub fn set_service_menu(&mut self, open: bool) {
-        self.service_menu = open;
-    }
-
-    pub fn account_menu(&self) -> bool {
-        self.account_menu
-    }
-
-    pub fn set_account_menu(&mut self, open: bool) {
-        self.account_menu = open;
-    }
-
-    pub fn assignment_menu(&self) -> bool {
-        self.assignment_menu
-    }
-
-    pub fn set_assignment_menu(&mut self, open: bool) {
-        self.assignment_menu = open;
     }
 
     pub fn matches_settings(&self, settings: &AiHelpSettings) -> bool {

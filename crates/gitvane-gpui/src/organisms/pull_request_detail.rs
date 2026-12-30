@@ -546,7 +546,7 @@ fn verdict_dialog(
             type_text: |text| {
                 RepositoryPullRequestsAction::bar(PullRequestBarAction::TypeVerdictBody(text))
             },
-            body: bar.verdict.body(),
+            body: &bar.verdict.body,
             submitting: bar.busy,
             blocked: bar.verdict.block(),
         },

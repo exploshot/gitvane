@@ -236,7 +236,7 @@ pub struct AccountForm {
     label: String,
     prefixes: String,
     editing: Option<String>,
-    menu: Option<AccountMenu>,
+    pub menu: Option<AccountMenu>,
     tab: AccountTab,
 }
 
@@ -348,14 +348,6 @@ impl AccountForm {
         self.kind.fields().iter().copied().filter(move |field| {
             !(hosted && matches!(field, AccountField::ApiOrigin | AccountField::WebOrigin))
         })
-    }
-
-    pub fn menu(&self) -> Option<AccountMenu> {
-        self.menu
-    }
-
-    pub fn set_menu(&mut self, menu: Option<AccountMenu>) {
-        self.menu = menu;
     }
 
     pub fn kind_label(&self) -> &'static str {

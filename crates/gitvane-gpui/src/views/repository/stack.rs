@@ -129,7 +129,7 @@ impl RepositoryView {
             StackAction::DismissUpstream => self.stack.dismiss_upstream(),
             StackAction::SetMode(mode) => {
                 self.stack_pr_card.dismiss();
-                self.stack.set_mode(mode)
+                self.stack.mode = mode
             }
             StackAction::SelectBranch(index) => match self.stack.focus_branch(index) {
                 Ok(()) => self.select_focused_stack_pull_request(cx),

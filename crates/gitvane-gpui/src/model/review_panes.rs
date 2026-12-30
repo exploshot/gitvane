@@ -24,11 +24,11 @@ impl Default for ReviewPanes {
 impl ReviewPanes {
     pub fn restore(&mut self, saved: store::SavedPaneWidths) {
         if !self.tree_width_known {
-            self.tree.set_width(SplitLayout::restored(SplitSide::ReviewTree, saved.nav).width());
+            self.tree.width = SplitLayout::restored(SplitSide::ReviewTree, saved.nav).width;
             self.tree_width_known = true;
         }
         if !self.side_width_known {
-            self.side.set_width(SplitLayout::restored(SplitSide::ReviewSide, saved.detail).width());
+            self.side.width = SplitLayout::restored(SplitSide::ReviewSide, saved.detail).width;
             self.side_width_known = true;
         }
     }

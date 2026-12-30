@@ -223,7 +223,7 @@ impl RepositoryView {
         self.shown_stash = None;
         self.close_ref_menu(cx);
         self.card.dismiss();
-        self.card.set_cursor(Some(sha.to_owned()));
+        self.card.cursor = Some(sha.to_owned());
         match gesture {
             SelectionGesture::Replace => self.graph_members.replace(sha),
             SelectionGesture::Toggle => self.graph_members.toggle(sha),

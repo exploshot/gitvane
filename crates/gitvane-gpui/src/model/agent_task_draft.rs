@@ -115,7 +115,7 @@ pub const TASK_FIELD_COUNT: usize = TaskField::ReviewHead as usize + 1;
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AgentTaskDraft {
     fields: [String; TASK_FIELD_COUNT],
-    kind: TaskKind,
+    pub kind: TaskKind,
     pending: bool,
     base: Option<TaskBase>,
     branches: Vec<String>,
@@ -123,7 +123,7 @@ pub struct AgentTaskDraft {
     review_branch: Option<String>,
     branch_menu: Option<BranchSlot>,
     account: Option<AccountId>,
-    account_menu: bool,
+    pub account_menu: bool,
 }
 
 impl AgentTaskDraft {
@@ -187,22 +187,6 @@ impl AgentTaskDraft {
     pub fn pick_account(&mut self, account: Option<AccountId>) {
         self.account = account;
         self.account_menu = false;
-    }
-
-    pub fn account_menu(&self) -> bool {
-        self.account_menu
-    }
-
-    pub fn set_account_menu(&mut self, open: bool) {
-        self.account_menu = open;
-    }
-
-    pub fn kind(&self) -> TaskKind {
-        self.kind
-    }
-
-    pub fn set_kind(&mut self, kind: TaskKind) {
-        self.kind = kind;
     }
 
     pub fn set_pending(&mut self, pending: bool) {

@@ -428,14 +428,6 @@ impl StackModel {
         Some(selected.id.as_str().to_owned())
     }
 
-    pub fn name_draft(&self) -> &str {
-        &self.name_draft
-    }
-
-    pub fn set_name_draft(&mut self, draft: String) {
-        self.name_draft = draft;
-    }
-
     pub fn renaming(&self) -> bool {
         self.renaming.is_some()
     }
@@ -502,14 +494,6 @@ impl StackModel {
 
     pub fn toggle_upstream_review(&mut self) {
         self.upstream_review = !self.upstream_review;
-    }
-
-    pub fn mode(&self) -> StackMode {
-        self.mode
-    }
-
-    pub fn set_mode(&mut self, mode: StackMode) {
-        self.mode = mode;
     }
 
     fn focused_index(&self, stack: &Stack) -> Option<usize> {

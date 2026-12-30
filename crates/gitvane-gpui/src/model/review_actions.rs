@@ -88,11 +88,11 @@ pub fn body_block(verdict: ReviewVerdict, body: &str) -> Option<&'static str> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReviewForm {
     verdict: Option<ReviewVerdict>,
-    body: String,
+    pub body: String,
     summary_optional: bool,
     approval_without_body: bool,
     sent_drafts: Vec<PendingRow>,
-    waiting: bool,
+    pub waiting: bool,
 }
 
 pub fn approval_rejects_body(kind: Option<ProviderKind>) -> bool {
@@ -107,14 +107,6 @@ impl ReviewForm {
     pub fn open(&mut self, verdict: ReviewVerdict) {
         self.verdict = Some(verdict);
         self.sent_drafts.clear();
-    }
-
-    pub fn set_waiting(&mut self, waiting: bool) {
-        self.waiting = waiting;
-    }
-
-    pub fn waiting(&self) -> bool {
-        self.waiting
     }
 
     pub fn give_back(&mut self, verdict: ReviewVerdict, body: String) {
@@ -148,14 +140,6 @@ impl ReviewForm {
 
     pub fn verdict(&self) -> Option<ReviewVerdict> {
         self.verdict
-    }
-
-    pub fn body(&self) -> &str {
-        &self.body
-    }
-
-    pub fn set_body(&mut self, body: String) {
-        self.body = body;
     }
 
     pub fn set_summary_optional(&mut self, optional: bool) {

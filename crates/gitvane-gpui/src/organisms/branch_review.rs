@@ -120,7 +120,7 @@ pub fn branch_review_panel(
             (BRANCH_REVIEW_BRANCH_ID, Some(copy::BRANCH_REVIEW_BRANCH)),
             (Some(model.text(BranchReviewField::Branch)), None),
             branches,
-            SelectState { open: model.menu(), enabled: true },
+            SelectState { open: model.menu, enabled: true },
             (BranchReviewAction::Menu, |branch| {
                 BranchReviewAction::Edit(BranchReviewField::Branch, branch)
             }),

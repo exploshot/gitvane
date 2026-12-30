@@ -35,7 +35,7 @@ impl RepositoryView {
                 return;
             }
             BranchReviewAction::Menu(open) => {
-                self.branch_review.set_menu(open);
+                self.branch_review.menu = open;
                 cx.notify();
                 return;
             }

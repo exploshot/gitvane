@@ -167,7 +167,7 @@ fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
                 (WORKTREES_CREATE_BRANCH_ID, None),
                 (Some(branch), None),
                 props.branches,
-                SelectState { open: props.model.branch_menu(), enabled: true },
+                SelectState { open: props.model.branch_menu, enabled: true },
                 (WorktreeModalAction::BranchMenu, WorktreeModalAction::CreateBranch),
                 on_action,
             )

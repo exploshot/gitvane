@@ -34,8 +34,8 @@ fn kind_row(
     draft: &AgentTaskDraft,
     on_action: &ActionHandler<AgentRunAction>,
 ) -> gpui::Stateful<Div> {
-    let selected = draft.kind().same_row(option.kind);
-    let kind = if selected { draft.kind() } else { option.kind };
+    let selected = draft.kind.same_row(option.kind);
+    let kind = if selected { draft.kind } else { option.kind };
     radio_row(
         agent_task_kind_id(option.slug),
         option.label,
@@ -191,7 +191,7 @@ fn account_select(
         AGENT_TASK_ACCOUNT_ID,
         copy::RUN_ACCOUNT_LABEL,
         value.to_owned(),
-        SelectState { open: draft.account_menu(), enabled: true },
+        SelectState { open: draft.account_menu, enabled: true },
         AgentRunAction::SetTaskAccountMenu,
         std::iter::once(automatic).chain(choices).collect(),
         on_action,
@@ -233,7 +233,7 @@ fn task_body(
             &copy::AGENT_TASK_ROLE_ABOUT,
         ))
         .children(TASK_KINDS.iter().map(|option| kind_row(option, draft, on_action)))
-        .children(match draft.kind() {
+        .children(match draft.kind {
             TaskKind::Reviewer(target) => Some(review_target_picker(draft, target, on_action)),
             TaskKind::Feature => None,
         });

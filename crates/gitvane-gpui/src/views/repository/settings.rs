@@ -438,7 +438,7 @@ impl RepositoryView {
                     Ok(()) => {
                         view.report_lookup_failures(cx);
                         let prefixes = view.settings.shared_issue_binding().0;
-                        view.repository_pull_requests.linked_issues_mut().bind(&prefixes);
+                        view.repository_pull_requests.linked_issues.bind(&prefixes);
                     }
                     Err(error) => view.report_operation_error(failure, &error, cx),
                 },

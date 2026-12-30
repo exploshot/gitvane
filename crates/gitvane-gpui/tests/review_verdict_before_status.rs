@@ -165,7 +165,7 @@ fn thread_stepping_skips_threads_hidden_by_a_filter() {
     model.apply_comments(generation, Ok(page)).unwrap();
     assert_eq!(model.adjacent_unresolved(true), Some(0));
 
-    model.diff_mut().list_threads(ThreadListIntent::Filter(ThreadFilter::Bots));
+    model.diff.list_threads(ThreadListIntent::Filter(ThreadFilter::Bots));
 
     assert_eq!(model.adjacent_unresolved(true), Some(1));
     assert_eq!(model.adjacent_unresolved(false), Some(1));
@@ -325,14 +325,14 @@ fn ordinary_review_requests_lfs_text_locally_and_again_after_a_download() {
         new_blob: blob("new-blob"),
         ..crate::diff_support::file(path, Vec::new())
     };
-    let generation = model.diff().generation();
+    let generation = model.diff.generation();
     model.apply_local_diff(generation, Ok(Some(missing))).unwrap();
-    assert!(model.diff().has_hunks(), "keep the provider pointer patch");
-    assert!(model.diff().visible(0..model.diff().len()).iter().any(|row| matches!(
+    assert!(model.diff.has_hunks(), "keep the provider pointer patch");
+    assert!(model.diff.visible(0..model.diff.len()).iter().any(|row| matches!(
         row,
         gitvane_gpui::model::DiffRow::Binary { notice, .. }
             if notice.old.is_some() && notice.new.is_some()
     )));
-    assert!(model.diff_mut().mark_lfs_found("new-blob", 16));
+    assert!(model.diff.mark_lfs_found("new-blob", 16));
     assert_eq!(model.local_diff_request(), expected);
 }

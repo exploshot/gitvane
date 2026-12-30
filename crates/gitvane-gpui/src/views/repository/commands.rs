@@ -231,7 +231,7 @@ impl RepositoryView {
                 }
             }
             CommandAction::CancelPull => {
-                if let Some(job) = self.commands.pull_job() {
+                if let Some(job) = self.commands.pull_job {
                     self.jobs.update(cx, |jobs, cx| jobs.cancel(job, cx));
                 }
             }
@@ -387,7 +387,7 @@ impl RepositoryView {
             );
             self.jobs.update(cx, |jobs, cx| jobs.start_cancellable(kind.job(), canceller, cx))
         });
-        self.commands.set_pull_job(pull_job.filter(|_| cancellable == Some(CommandKind::Pull)));
+        self.commands.pull_job = pull_job.filter(|_| cancellable == Some(CommandKind::Pull));
         let before = self.checked_out_tip(&path);
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();

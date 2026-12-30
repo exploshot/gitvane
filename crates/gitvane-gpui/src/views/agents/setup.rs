@@ -12,7 +12,7 @@ use crate::views::open_external;
 
 impl AgentsView {
     pub fn open_setup(&mut self, cx: &mut Context<Self>) {
-        self.runs.set_mode(AgentsMode::Runs);
+        self.runs.mode = AgentsMode::Runs;
         self.runs.open_window(AgentWindow::Setup);
         self.load_setup(cx);
         self.sync_environment(cx);

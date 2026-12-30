@@ -21,7 +21,7 @@ pub struct LocalPullRequestDraft {
 pub struct LocalPullRequestForm {
     open: bool,
     creating: bool,
-    menu: Option<LocalPullRequestField>,
+    pub menu: Option<LocalPullRequestField>,
     base: String,
     head: String,
     title: String,
@@ -53,14 +53,6 @@ impl LocalPullRequestForm {
 
     pub fn holds_text(&self) -> bool {
         !self.title.trim().is_empty()
-    }
-
-    pub fn menu(&self) -> Option<LocalPullRequestField> {
-        self.menu
-    }
-
-    pub fn set_menu(&mut self, menu: Option<LocalPullRequestField>) {
-        self.menu = menu;
     }
 
     pub fn pick(&mut self, field: LocalPullRequestField, branch: String) {

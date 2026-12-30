@@ -63,12 +63,10 @@ impl RepositoryView {
                 self.worktrees_modal.model.edit_create(|draft| draft.existing = existing)
             }
             WorktreeModalAction::CreateBranch(branch) => {
-                self.worktrees_modal.model.set_branch_menu(false);
+                self.worktrees_modal.model.branch_menu = false;
                 self.worktrees_modal.model.edit_create(|draft| draft.branch = branch)
             }
-            WorktreeModalAction::BranchMenu(open) => {
-                self.worktrees_modal.model.set_branch_menu(open)
-            }
+            WorktreeModalAction::BranchMenu(open) => self.worktrees_modal.model.branch_menu = open,
             WorktreeModalAction::CreateFrom(from) => {
                 self.worktrees_modal.model.edit_create(|draft| draft.from = from)
             }

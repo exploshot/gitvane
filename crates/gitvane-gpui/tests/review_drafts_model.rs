@@ -127,7 +127,7 @@ fn invalid_saved_location_fails_the_draft_without_a_retryable_composer() {
         ComposerSurface::Diff,
         "head".into(),
     );
-    drafts.composer_mut().unwrap().set_body("keep me".into());
+    drafts.composer_mut().unwrap().body = "keep me".into();
     drafts.begin_save(None, "head".into()).unwrap();
     assert!(drafts.finish_save(Ok(saved_draft(-1))).is_err());
     assert!(drafts.composer().is_none());
@@ -202,16 +202,16 @@ fn a_failed_save_keeps_the_composer_that_was_locked_while_saving() {
         ComposerSurface::Diff,
         "head".into(),
     );
-    drafts.composer_mut().unwrap().set_body("keep me".into());
+    drafts.composer_mut().unwrap().body = "keep me".into();
     drafts.begin_save(None, "head".into()).unwrap();
     assert!(drafts.composer().unwrap().saving());
     assert!(drafts.begin_save(None, "head".into()).is_err());
     drafts.close_composer();
-    assert_eq!(drafts.diff_composer().unwrap().body(), "keep me");
+    assert_eq!(drafts.diff_composer().unwrap().body, "keep me");
     let failed = shared_errors::Error::Validation { reason: "save failed".into() };
     assert!(drafts.finish_save(Err(failed)).is_err());
     let composer = drafts.diff_composer().expect("composer survives a failed save");
-    assert_eq!(composer.body(), "keep me");
+    assert_eq!(composer.body, "keep me");
     assert!(!composer.saving());
     assert_eq!(drafts.phase(), DraftPhase::Ready);
 }
@@ -299,7 +299,7 @@ fn typed_text_of_a_new_comment_or_an_edit_counts_as_unsent() {
         "head".into(),
     );
     assert!(!drafts.unsaved_text() && !drafts.unsent_comment());
-    drafts.composer_mut().unwrap().set_body("keep me".into());
+    drafts.composer_mut().unwrap().body = "keep me".into();
     assert!(drafts.unsaved_text() && drafts.unsent_comment());
 }
 
@@ -321,7 +321,7 @@ fn saveable_text_is_stored_before_a_close_and_nothing_is_left_to_ask_about() {
         ComposerSurface::Diff,
         "head".into(),
     );
-    drafts.composer_mut().unwrap().set_body("keep me".into());
+    drafts.composer_mut().unwrap().body = "keep me".into();
     assert!(drafts.unsaved_text() && !drafts.unkeepable_text());
     drafts.begin_save(None, "head".into()).unwrap();
     drafts.finish_save(Ok(saved_draft(1))).unwrap();
@@ -363,7 +363,7 @@ fn a_typed_review_summary_and_pull_request_comment_count_as_unsent() {
     let work = |form: &ReviewForm| UnsavedWork::of_review(&ready(), true, None, form, &bar);
     assert!(work(&form).is_empty());
     form.open(ReviewVerdict::Comment);
-    form.set_body("half a summary".into());
+    form.body = "half a summary".into();
     assert_eq!(work(&form).names(), gitvane_gpui::copy::REVIEW_UNSENT_SUMMARY);
 }
 
@@ -383,7 +383,7 @@ fn a_saveable_comment_is_saved_before_the_rest_is_asked_about() {
         ComposerSurface::Diff,
         "head".into(),
     );
-    drafts.composer_mut().unwrap().set_body("keep me".into());
+    drafts.composer_mut().unwrap().body = "keep me".into();
     let work = UnsavedWork::of_review(&drafts, true, Some(&reply), &form, &bar);
     assert!(work.saveable() && !work.is_empty());
     let save = drafts.begin_save(None, "moved".into()).unwrap();
@@ -412,11 +412,11 @@ fn a_comment_left_with_escape_comes_back_and_counts_as_unsent() {
         CommentTarget { path: "a.rs".into(), side: shared_types::DiffSide::New, first: 1, line: 2 };
     let mut drafts = ready();
     drafts.compose(target.clone(), ComposerSurface::Diff, "head".into());
-    drafts.composer_mut().unwrap().set_body("half a line comment".into());
+    drafts.composer_mut().unwrap().body = "half a line comment".into();
     drafts.hold_composer();
     assert!(drafts.composer().is_none() && drafts.held_text());
     drafts.compose(target, ComposerSurface::Diff, "head".into());
-    assert_eq!(drafts.composer().unwrap().body(), "half a line comment");
+    assert_eq!(drafts.composer().unwrap().body, "half a line comment");
 }
 
 #[test]
@@ -479,7 +479,7 @@ fn placing_drafts_on_a_newer_head_keeps_the_text_being_typed() {
         ComposerSurface::Diff,
         "head".into(),
     );
-    drafts.composer_mut().unwrap().set_body("half typed".into());
+    drafts.composer_mut().unwrap().body = "half typed".into();
     let mut moved = saved_draft(1);
     moved.head_oid = "newer".into();
     let generation = drafts.begin_load().expect("idle drafts admit a load");
@@ -491,5 +491,5 @@ fn placing_drafts_on_a_newer_head_keeps_the_text_being_typed() {
     let snapshot = DraftSnapshot { binding: Some(binding), draft: Some(moved), unsettled: None };
     drafts.apply(generation, snapshot).unwrap();
     assert!(drafts.needs_placing("head"));
-    assert_eq!(drafts.composer().map(|composer| composer.body()), Some("half typed"));
+    assert_eq!(drafts.composer().map(|composer| composer.body.as_str()), Some("half typed"));
 }

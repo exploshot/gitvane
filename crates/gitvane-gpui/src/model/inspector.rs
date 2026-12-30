@@ -93,7 +93,7 @@ impl SplitDrag {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SplitLayout {
-    width: f32,
+    pub width: f32,
     collapsed: bool,
 }
 
@@ -105,10 +105,6 @@ impl SplitLayout {
     pub fn restored(side: SplitSide, width: f32) -> Self {
         let (min, max) = side.bounds();
         Self { width: width.clamp(min, max), collapsed: false }
-    }
-
-    pub fn width(&self) -> f32 {
-        self.width
     }
 
     pub fn fit(&self, side: SplitSide, other_pane: f32, available_width: f32) -> f32 {
@@ -127,9 +123,5 @@ impl SplitLayout {
 
     pub fn toggle(&mut self) {
         self.collapsed = !self.collapsed;
-    }
-
-    pub fn set_width(&mut self, width: f32) {
-        self.width = width;
     }
 }

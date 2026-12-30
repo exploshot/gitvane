@@ -107,8 +107,8 @@ impl RepositoryView {
                 }
             }
             RepositoryPullRequestsAction::EditLocal(field, text) => {
-                let form = self.repository_pull_requests.local_form_mut();
-                form.set_menu(None);
+                let form = &mut self.repository_pull_requests.local_form;
+                form.menu = None;
                 form.set_text(field, text);
             }
             RepositoryPullRequestsAction::SetStateFilter(state) => {
@@ -165,13 +165,13 @@ impl RepositoryView {
                 }
             }
             RepositoryPullRequestsAction::AskReleaseRepositoryOffline => {
-                self.repository_pull_requests.set_release_confirming(true);
+                self.repository_pull_requests.release_confirming = true;
             }
             RepositoryPullRequestsAction::CancelReleaseRepositoryOffline => {
-                self.repository_pull_requests.set_release_confirming(false);
+                self.repository_pull_requests.release_confirming = false;
             }
             RepositoryPullRequestsAction::ReleaseRepositoryOffline => {
-                self.repository_pull_requests.set_release_confirming(false);
+                self.repository_pull_requests.release_confirming = false;
                 match self.repository_pull_requests.repository().cloned() {
                     Some(repository) => {
                         self.release_offline(Ok(OfflineSet::Repository(repository)), cx)
@@ -186,21 +186,21 @@ impl RepositoryView {
                 }
             }
             RepositoryPullRequestsAction::StartLocal => {
-                self.repository_pull_requests.local_form_mut().open();
+                self.repository_pull_requests.local_form.open();
                 self.local_pull_request_modal.open();
             }
             RepositoryPullRequestsAction::EscapeLocal => {
-                self.repository_pull_requests.local_form_mut().escape();
+                self.repository_pull_requests.local_form.escape();
             }
             RepositoryPullRequestsAction::CreateLocal => self.create_local_pull_request(cx),
             RepositoryPullRequestsAction::CancelLocal => {
-                self.repository_pull_requests.local_form_mut().close();
+                self.repository_pull_requests.local_form.close();
             }
             RepositoryPullRequestsAction::SetLocalMenu(menu) => {
-                self.repository_pull_requests.local_form_mut().set_menu(menu);
+                self.repository_pull_requests.local_form.menu = menu;
             }
             RepositoryPullRequestsAction::PickLocal(field, branch) => {
-                self.repository_pull_requests.local_form_mut().pick(field, branch);
+                self.repository_pull_requests.local_form.pick(field, branch);
             }
             RepositoryPullRequestsAction::Bar(action) => self.pull_request_bar_action(*action, cx),
             RepositoryPullRequestsAction::OpenLocal(id) => self.open_local_review(id, cx),
@@ -1023,7 +1023,7 @@ impl RepositoryView {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let form = self.repository_pull_requests.local_form();
+        let form = &self.repository_pull_requests.local_form;
         if !form.is_open() {
             return None;
         }
@@ -1038,7 +1038,7 @@ impl RepositoryView {
     }
 
     fn create_local_pull_request(&mut self, cx: &mut Context<Self>) {
-        let draft = match self.repository_pull_requests.local_form_mut().begin_create() {
+        let draft = match self.repository_pull_requests.local_form.begin_create() {
             Ok(Some(draft)) => draft,
             Ok(None) => return,
             Err(error) => {
@@ -1048,10 +1048,10 @@ impl RepositoryView {
         };
         let creating = self.runtime.create_local_pull_request(self.path.clone(), draft);
         self.spawn_tracked(copy::JOB_CREATING_LOCAL_PR, creating, cx, move |view, outcome, cx| {
-            view.repository_pull_requests.local_form_mut().finish_create();
+            view.repository_pull_requests.local_form.finish_create();
             match outcome {
                 Ok(()) => {
-                    view.repository_pull_requests.local_form_mut().close();
+                    view.repository_pull_requests.local_form.close();
                     view.load_repository_pull_requests(false, cx);
                 }
                 Err(error) => {
@@ -1176,8 +1176,7 @@ impl RepositoryView {
 
     fn refresh_merge_options(&mut self, force: bool, cx: &mut Context<Self>) {
         let Some(row) = self.repository_pull_requests.selected_row().cloned() else { return };
-        let Some(revision) =
-            self.repository_pull_requests.bar_mut().begin_merge_options(&row, force)
+        let Some(revision) = self.repository_pull_requests.bar.begin_merge_options(&row, force)
         else {
             return;
         };
@@ -1185,7 +1184,7 @@ impl RepositoryView {
             revision,
             Ok(self.runtime.merge_options(&row)),
             self.messages.clone(),
-            |view: &mut Self| view.repository_pull_requests.bar_mut(),
+            |view: &mut Self| &mut view.repository_pull_requests.bar,
             cx,
         );
     }
@@ -1213,7 +1212,7 @@ impl RepositoryView {
 
     fn load_linked_issues(&mut self, cx: &mut Context<Self>) {
         let Some(row) = self.repository_pull_requests.selected_row().cloned() else { return };
-        *self.repository_pull_requests.linked_issues_mut() =
+        self.repository_pull_requests.linked_issues =
             LinkedIssueKeys::of(&row, &self.settings.shared_issue_binding().0);
         let loading = self.runtime.pull_request_issues(ReviewTarget::from_row(&row));
         self.spawn_tracked(
@@ -1222,7 +1221,7 @@ impl RepositoryView {
             cx,
             move |view, outcome, cx| match outcome {
                 Ok(stored) => {
-                    view.repository_pull_requests.linked_issues_mut().add_stored(&row.key, stored)
+                    view.repository_pull_requests.linked_issues.add_stored(&row.key, stored)
                 }
                 Err(error) => {
                     view.report_operation_error(copy::REVIEW_ISSUES_LOAD_FAILED, &error, cx)
@@ -1371,7 +1370,7 @@ impl RepositoryView {
             return;
         }
         let local_open = true;
-        match self.repository_pull_requests.bar_mut().apply(action, &row, local_open) {
+        match self.repository_pull_requests.bar.apply(action, &row, local_open) {
             PullRequestBarEffect::None => {}
             PullRequestBarEffect::OpenReview(_) => self.open_selected_review(cx),
             PullRequestBarEffect::OpenInBrowser(target) => self.open_review_in_browser(target, cx),
@@ -1380,13 +1379,13 @@ impl RepositoryView {
             PullRequestBarEffect::Run(command) => self.run_pull_request_command(command, cx),
             PullRequestBarEffect::SearchReviewers(query) => {
                 let pool = self.repository_pull_requests.reviewer_pool(&row);
-                let revision = self.repository_pull_requests.bar_mut().begin_reviewer_search(pool);
+                let revision = self.repository_pull_requests.bar.begin_reviewer_search(pool);
                 let runtime = self.runtime.clone();
                 spawn_reviewer_search(
                     revision,
                     move || Ok(runtime.reviewer_candidates(&row, query)),
                     self.messages.clone(),
-                    |view: &mut Self| view.repository_pull_requests.bar_mut(),
+                    |view: &mut Self| &mut view.repository_pull_requests.bar,
                     Self::pull_request_bar_action,
                     cx,
                 );
@@ -1396,7 +1395,7 @@ impl RepositoryView {
                 *command,
                 &self.runtime,
                 self.messages.clone(),
-                |view: &mut Self| view.repository_pull_requests.bar_mut(),
+                |view: &mut Self| &mut view.repository_pull_requests.bar,
                 cx,
             ),
             PullRequestBarEffect::Refused(reason) => {
@@ -1423,7 +1422,7 @@ impl RepositoryView {
                 &command,
                 work,
                 (self.jobs.clone(), self.messages.clone()),
-                |view: &mut Self| view.repository_pull_requests.bar_mut(),
+                |view: &mut Self| &mut view.repository_pull_requests.bar,
                 move |view: &mut Self, error: &Error, cx: &mut Context<Self>| {
                     if is_checkout && head_moved(error) {
                         view.reload_repository_pull_requests(cx);
@@ -1431,7 +1430,7 @@ impl RepositoryView {
                     is_checkout && view.switch_blocked(None, error, cx)
                 },
                 move |view: &mut Self, delivered, cx| {
-                    let bar = view.repository_pull_requests.bar_mut();
+                    let bar = &mut view.repository_pull_requests.bar;
                     let posted = bar.finish(delivered, posted_comment.as_ref());
                     view.refresh_merge_options(true, cx);
                     if delivered {
@@ -1445,7 +1444,7 @@ impl RepositoryView {
             ),
             Err(error) => {
                 let posted_comment = command.posted_comment();
-                self.repository_pull_requests.bar_mut().finish(false, posted_comment.as_ref());
+                self.repository_pull_requests.bar.finish(false, posted_comment.as_ref());
                 push_failure(&self.messages, command.failure_summary(), &error, cx);
             }
         }
@@ -1453,7 +1452,7 @@ impl RepositoryView {
 
     pub(super) fn pull_request_detail_surface(&self, cx: &mut Context<Self>) -> Div {
         pull_request_detail_pane(
-            self.pull_request_detail.width(),
+            self.pull_request_detail.width,
             self.pull_request_detail_body(DetailPlacement::Pane, cx),
         )
     }
@@ -1489,12 +1488,12 @@ impl RepositoryView {
                     preview: preview.as_ref(),
                     comparison: comparison.as_ref(),
                     conversation: model.conversation(),
-                    issues: model.linked_issues().keys_of(row),
+                    issues: model.linked_issues.keys_of(row),
                     on_issue: Some(&links.on_open),
                     links: Some(&links),
                     on_edit_text: on_edit_text.as_ref(),
-                    bar: model.bar().view_for(row, true),
-                    confirmation: model.bar().confirmation(row),
+                    bar: model.bar.view_for(row, true),
+                    confirmation: model.bar.confirmation(row),
                     outbox: Some(OutboxConflicts {
                         views: self.outbox.views(),
                         on_action: &on_outbox,

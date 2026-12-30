@@ -93,13 +93,13 @@ impl AgentsView {
                 window,
                 cx,
                 |view: &mut Self, query, _, cx| {
-                    view.run_log.log.find_mut().set_query(query);
+                    view.run_log.log.find.set_query(query);
                     cx.notify();
                 },
                 |view: &mut Self, forward, cx| view.find_in_run_log(forward, cx),
             )
         });
-        find.sync(self.run_log.log.find().query(), window, cx);
+        find.sync(self.run_log.log.find.query(), window, cx);
         let state = find.state().clone();
         apply_log_reveal(&mut self.run_log.log, &self.run_log.scroll, window);
         state

@@ -561,7 +561,7 @@ pub enum OpenPullRequest {
 #[derive(Default)]
 pub struct RepositoryPullRequestsModel {
     offline: OfflineMarks,
-    release_confirming: bool,
+    pub release_confirming: bool,
     offline_owner: Option<(String, String)>,
     gate: LoadGate,
     loading: bool,
@@ -583,9 +583,9 @@ pub struct RepositoryPullRequestsModel {
     stacks: StackLeads,
     ci: Option<CiInsightsBody>,
     conversation: Option<Vec<ConversationComment>>,
-    linked_issues: LinkedIssueKeys,
-    bar: PullRequestBarState,
-    local_form: LocalPullRequestForm,
+    pub linked_issues: LinkedIssueKeys,
+    pub bar: PullRequestBarState,
+    pub local_form: LocalPullRequestForm,
     preview_inputs: super::pull_request_preview::PreviewInputs,
     filter: PullRequestFilter,
     visible_order: Vec<usize>,
@@ -609,14 +609,6 @@ pub struct RepositoryPullRequestsModel {
 }
 
 impl RepositoryPullRequestsModel {
-    pub fn local_form(&self) -> &LocalPullRequestForm {
-        &self.local_form
-    }
-
-    pub fn local_form_mut(&mut self) -> &mut LocalPullRequestForm {
-        &mut self.local_form
-    }
-
     pub fn filter(&self) -> &PullRequestFilter {
         &self.filter
     }
@@ -1027,14 +1019,6 @@ impl RepositoryPullRequestsModel {
         self.ci = None;
         self.conversation = None;
         self.bar.reset();
-    }
-
-    pub fn bar(&self) -> &PullRequestBarState {
-        &self.bar
-    }
-
-    pub fn bar_mut(&mut self) -> &mut PullRequestBarState {
-        &mut self.bar
     }
 
     pub fn preview_inputs(&self) -> Option<super::pull_request_preview::PreviewInputs> {
@@ -1509,14 +1493,6 @@ impl RepositoryPullRequestsModel {
         open_offline_synced_at(&self.offline, self.complete_open_numbers.iter().copied())
     }
 
-    pub fn release_confirming(&self) -> bool {
-        self.release_confirming
-    }
-
-    pub fn set_release_confirming(&mut self, confirming: bool) {
-        self.release_confirming = confirming;
-    }
-
     pub fn offline(&self) -> &OfflineMarks {
         &self.offline
     }
@@ -1732,14 +1708,6 @@ impl RepositoryPullRequestsModel {
         if self.selected == Some(number) {
             self.ci = Some(body);
         }
-    }
-
-    pub fn linked_issues_mut(&mut self) -> &mut LinkedIssueKeys {
-        &mut self.linked_issues
-    }
-
-    pub fn linked_issues(&self) -> &LinkedIssueKeys {
-        &self.linked_issues
     }
 
     pub fn conversation(&self) -> Option<&[ConversationComment]> {

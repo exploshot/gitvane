@@ -192,7 +192,7 @@ pub struct WorktreeModalModel {
     dismissed: Option<WorktreeCreateDraft>,
     refusal: Option<String>,
     adding: bool,
-    branch_menu: bool,
+    pub branch_menu: bool,
     selected: Option<String>,
     defaults: WorktreeSettings,
 }
@@ -264,14 +264,6 @@ impl WorktreeModalModel {
     pub fn set_filter(&mut self, filter: Option<WorktreeGroup>) {
         self.filter = filter;
         self.selected = None;
-    }
-
-    pub fn branch_menu(&self) -> bool {
-        self.branch_menu
-    }
-
-    pub fn set_branch_menu(&mut self, open: bool) {
-        self.branch_menu = open;
     }
 
     pub fn create(&self) -> Option<&WorktreeCreateDraft> {

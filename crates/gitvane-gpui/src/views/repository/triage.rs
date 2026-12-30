@@ -1144,7 +1144,7 @@ impl RepositoryView {
                             "jira-start",
                             copy::ISSUE_START_WORK,
                             cx.listener(|this, _, _, cx| {
-                                if this.issues.write_busy() {
+                                if this.issues.write_busy {
                                     return;
                                 }
                                 let Some(issue) = this.triage.inbox.current() else { return };

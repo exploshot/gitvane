@@ -52,7 +52,7 @@ fn service_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Di
     let control = select_control(
         AI_HELP_SERVICE_MENU_ID,
         if loading { copy::JOB_LOADING_AI_HELP } else { form.choice.label() },
-        SelectState { open: form.service_menu(), enabled: !loading },
+        SelectState { open: form.service_menu, enabled: !loading },
         AiHelpAction::SetServiceMenu,
         AiHelpServiceChoice::ALL
             .into_iter()
@@ -119,7 +119,7 @@ fn account_row(
         AI_HELP_ACCOUNT_MENU_ID,
         RowHeading::new(copy::AI_HELP_ACCOUNT_LABEL, &copy::ABOUT_AI_ACCOUNT),
         selected,
-        SelectState { open: form.account_menu(), enabled: !view.accounts.is_empty() },
+        SelectState { open: form.account_menu, enabled: !view.accounts.is_empty() },
         AiHelpAction::SetAccountMenu,
         view.accounts
             .iter()
@@ -148,7 +148,7 @@ fn assignment_row(form: &AiHelpForm, on_action: &ActionHandler<AiHelpAction>) ->
         } else {
             copy::AI_HELP_ASSIGNMENT_SHARED
         },
-        SelectState { open: form.assignment_menu(), enabled: true },
+        SelectState { open: form.assignment_menu, enabled: true },
         AiHelpAction::SetAssignmentMenu,
         vec![
             (copy::AI_HELP_ASSIGNMENT_SHARED, AiHelpAction::SetPerFunction(false)),
@@ -189,7 +189,7 @@ fn model_field(
         menu_id,
         copy::AI_HELP_MODEL_PICK,
         SelectState {
-            open: form.model_menu() == Some(field),
+            open: form.model_menu == Some(field),
             enabled: !view.discovered_models.is_empty(),
         },
         move |open| AiHelpAction::SetModelMenu(open.then_some(field)),

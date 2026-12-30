@@ -37,7 +37,7 @@ impl AgentsView {
                     );
                 }
             }
-            ReleaseStartAction::KeepOpen => self.model.release_mut().keep_open(),
+            ReleaseStartAction::KeepOpen => self.model.release.keep_open(),
             ReleaseStartAction::Stop { put_back } => self.stop_release(put_back, cx),
             ReleaseStartAction::Continue(id) => {
                 self.model.continue_release(&id);
@@ -63,7 +63,7 @@ impl AgentsView {
     }
 
     pub(super) fn preview_release(&mut self, cx: &mut Context<Self>) {
-        let Some(asked) = self.model.release_mut().begin_load() else {
+        let Some(asked) = self.model.release.begin_load() else {
             return;
         };
         let work = self.backend.release_preview(
@@ -76,7 +76,7 @@ impl AgentsView {
             copy::RELEASE_PREVIEW_FAILED,
             copy::FLOWS_START_GROUP,
         )
-        .failing(|view| view.model.release_mut().finish_load());
+        .failing(|view| view.model.release.finish_load());
         self.runs_job(
             job,
             work,
@@ -90,7 +90,7 @@ impl AgentsView {
     }
 
     fn approve_release(&mut self, cx: &mut Context<Self>) {
-        let Some((asked, digest, commands)) = self.model.release_mut().begin_approval() else {
+        let Some((asked, digest, commands)) = self.model.release.begin_approval() else {
             return;
         };
         let ReleaseAsk { subject, path, tag_name } = asked;
@@ -100,7 +100,7 @@ impl AgentsView {
             copy::RELEASE_RUN_FAILED,
             copy::FLOWS_START_GROUP,
         )
-        .failing(|view| view.model.release_mut().finish_load());
+        .failing(|view| view.model.release.finish_load());
         self.runs_job(
             job,
             work,
@@ -117,7 +117,7 @@ impl AgentsView {
     }
 
     fn stop_release(&mut self, put_back: bool, cx: &mut Context<Self>) {
-        let Some(request) = self.model.release_mut().begin_stop(put_back) else {
+        let Some(request) = self.model.release.begin_stop(put_back) else {
             return;
         };
         let work = self.backend.release_close(request);

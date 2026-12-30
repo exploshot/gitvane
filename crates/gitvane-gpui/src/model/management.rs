@@ -549,7 +549,7 @@ pub struct ManagementModel {
     bisecting: HashSet<String>,
     submodules: Option<Listing<SubmoduleListing>>,
     inspection: Option<SubmoduleInspection>,
-    history: SubmoduleHistory,
+    pub history: SubmoduleHistory,
     subtrees: Option<Listing<SubtreeListing>>,
     hygiene: Option<BranchHygieneReport>,
     health: HealthControls,
@@ -860,14 +860,6 @@ impl ManagementModel {
         if orphaned {
             self.cancel();
         }
-    }
-
-    pub fn history(&self) -> &SubmoduleHistory {
-        &self.history
-    }
-
-    pub fn history_mut(&mut self) -> &mut SubmoduleHistory {
-        &mut self.history
     }
 
     pub fn submodule_history_head(&self) -> Option<String> {

@@ -135,7 +135,7 @@ pub struct DraftComposer {
     title: String,
     target: CommentTarget,
     head: String,
-    body: String,
+    pub body: String,
     saving: bool,
 }
 
@@ -166,14 +166,6 @@ impl DraftComposer {
 
     pub fn thread_kind(&self) -> ThreadComposeKind {
         self.target.thread_kind()
-    }
-
-    pub fn body(&self) -> &str {
-        &self.body
-    }
-
-    pub fn set_body(&mut self, body: String) {
-        self.body = body;
     }
 
     pub fn target(&self) -> &CommentTarget {

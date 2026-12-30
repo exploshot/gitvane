@@ -136,7 +136,7 @@ fn sign_in_panel(
                 ACCOUNT_SCOPE_ID,
                 RowHeading::new(copy::ACCOUNT_SCOPE, &copy::ABOUT_ACCOUNT_SCOPE),
                 form.scope_label(),
-                SelectState { open: form.menu() == Some(AccountMenu::Scope), enabled: true },
+                SelectState { open: form.menu == Some(AccountMenu::Scope), enabled: true },
                 |open| menu_action(open, AccountMenu::Scope),
                 SCOPES
                     .iter()
@@ -182,7 +182,7 @@ fn connection_form(
                 &copy::ABOUT_ACCOUNT_KIND,
             ),
             form.kind_label(),
-            SelectState { open: form.menu() == Some(AccountMenu::Kind), enabled: true },
+            SelectState { open: form.menu == Some(AccountMenu::Kind), enabled: true },
             |open| menu_action(open, AccountMenu::Kind),
             IntegrationKind::ALL
                 .iter()
@@ -197,7 +197,7 @@ fn connection_form(
             ACCOUNT_DEPLOYMENT_ID,
             RowHeading::new(copy::ACCOUNT_HOSTING, &copy::ABOUT_ACCOUNT_HOSTING),
             form.deployment_label(),
-            SelectState { open: form.menu() == Some(AccountMenu::Deployment), enabled: true },
+            SelectState { open: form.menu == Some(AccountMenu::Deployment), enabled: true },
             |open| menu_action(open, AccountMenu::Deployment),
             DEPLOYMENTS
                 .iter()
@@ -213,7 +213,7 @@ fn connection_form(
             ACCOUNT_TOKEN_KIND_ID,
             RowHeading::new(copy::ACCOUNT_TOKEN_KIND, &copy::ABOUT_ACCOUNT_TOKEN_KIND),
             form.token_kind_label(),
-            SelectState { open: form.menu() == Some(AccountMenu::TokenKind), enabled: true },
+            SelectState { open: form.menu == Some(AccountMenu::TokenKind), enabled: true },
             |open| menu_action(open, AccountMenu::TokenKind),
             TOKEN_KINDS
                 .iter()

@@ -1143,7 +1143,7 @@ fn line_hunk(
 pub struct DiffModel {
     gate: LoadGate,
     layout: DiffLayout,
-    mode: DiffMode,
+    pub mode: DiffMode,
     ignore_whitespace: bool,
     anchoring: Anchoring,
     status: DiffStatus,
@@ -1705,14 +1705,6 @@ impl DiffModel {
     pub fn set_layout(&mut self, layout: DiffLayout) {
         self.layout = layout;
         self.reflow();
-    }
-
-    pub fn mode(&self) -> DiffMode {
-        self.mode
-    }
-
-    pub fn set_mode(&mut self, mode: DiffMode) {
-        self.mode = mode;
     }
 
     pub fn ignore_whitespace(&self) -> bool {

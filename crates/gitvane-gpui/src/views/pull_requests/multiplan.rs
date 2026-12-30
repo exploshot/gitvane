@@ -43,8 +43,8 @@ impl PullRequestPanel {
             MultiplanAction::Create => return self.create_multiplan(cx),
             MultiplanAction::StackOpen => return self.open_multiplan_stack_pick(cx),
             MultiplanAction::Refresh => return self.refresh_multiplan_builds(cx),
-            MultiplanAction::AskDelete => self.multiplan.set_deleting(true),
-            MultiplanAction::CancelDelete => self.multiplan.set_deleting(false),
+            MultiplanAction::AskDelete => self.multiplan.deleting = true,
+            MultiplanAction::CancelDelete => self.multiplan.deleting = false,
             MultiplanAction::ConfirmDelete => return self.delete_multiplan(cx),
             MultiplanAction::ApplyGoal => return self.change_multiplan_goal(cx),
             MultiplanAction::ShowPointer(show) => return self.answer_pointer(show, cx),
@@ -71,7 +71,7 @@ impl PullRequestPanel {
             MultiplanAction::StackCancel => self.multiplan.close_stack_pick(),
             MultiplanAction::ToggleGoal => self.multiplan.toggle_goal_editor(),
             MultiplanAction::EditGoal(text) => {
-                self.multiplan.set_goal(text);
+                self.multiplan.goal = text;
                 self.share_typing(None, cx);
             }
             MultiplanAction::Popover(kind) => {
@@ -86,7 +86,7 @@ impl PullRequestPanel {
             MultiplanAction::WindowDay(day) => self.multiplan.toggle_window_day(day),
             MultiplanAction::WindowEnabled => self.multiplan.toggle_window_enabled(),
             MultiplanAction::ToggleQueue => self.multiplan.toggle_queue(),
-            MultiplanAction::EditQueue(text) => self.multiplan.set_queue_query(text),
+            MultiplanAction::EditQueue(text) => self.multiplan.queue_query = text,
             MultiplanAction::QueueFocus(id) => {
                 if let Err(error) = self.multiplan.focus_graph(&id) {
                     self.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
@@ -1030,7 +1030,7 @@ impl PullRequestPanel {
     }
 
     fn delete_multiplan(&mut self, cx: &mut Context<Self>) {
-        self.multiplan.set_deleting(false);
+        self.multiplan.deleting = false;
         let Some(id) = self.multiplan.current().map(str::to_owned) else {
             return;
         };

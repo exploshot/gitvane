@@ -159,8 +159,8 @@ pub(super) trait CheckLogHost: Sized + 'static {
         let Some(log) = pane.detail.log_mut() else {
             return;
         };
-        let changed = log.running() != running;
-        log.set_running(running);
+        let changed = log.running != running;
+        log.running = running;
         if changed {
             let searched = log.searched().map(str::to_owned);
             self.reload_check_log(searched, None, cx);
@@ -189,7 +189,7 @@ pub(super) trait CheckLogHost: Sized + 'static {
             return;
         };
         log.reload();
-        let running = log.running();
+        let running = log.running;
         let loading = async move {
             match fetching.await {
                 Err(Error::ProviderJobLogUnavailable) if running => Ok(None),
@@ -238,7 +238,7 @@ pub(super) trait CheckLogHost: Sized + 'static {
                 }
             }
         }
-        let live = pane.detail.log().is_some_and(CheckLog::running);
+        let live = pane.detail.log().is_some_and(|log| log.running);
         if let Some(error) = failure {
             self.report_check_log(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
         }
@@ -259,7 +259,7 @@ pub(super) trait CheckLogHost: Sized + 'static {
             };
             view.update(cx, |view, cx| {
                 let pane = view.log_pane();
-                let log = pane.detail.log().filter(|log| log.running());
+                let log = pane.detail.log().filter(|log| log.running);
                 if pane.generation == generation
                     && let Some(searched) = log.map(|log| log.searched().map(str::to_owned))
                 {
@@ -303,7 +303,7 @@ pub(super) trait CheckLogHost: Sized + 'static {
                 window,
                 cx,
                 |view: &mut Self, query, _, cx| {
-                    view.log_pane().with_log(|log| log.find_mut().set_query(query));
+                    view.log_pane().with_log(|log| log.find.set_query(query));
                     cx.notify();
                 },
                 |view: &mut Self, forward, cx| {
@@ -313,7 +313,7 @@ pub(super) trait CheckLogHost: Sized + 'static {
             )
         });
         if let Some(log) = pane.detail.log() {
-            find.sync(log.find().query(), window, cx);
+            find.sync(log.find.query(), window, cx);
         }
         if std::mem::take(&mut pane.focus_pending) {
             window.focus(&pane.focus, cx);

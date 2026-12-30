@@ -487,7 +487,7 @@ impl RepositoryView {
             LocalReviewWorkspace {
                 view: view.as_ref(),
                 availability: self.local_review.availability(),
-                tree_width: self.review_panes.tree().width(),
+                tree_width: self.review_panes.tree().width,
                 side_width: self.review_panes.side_width(available_width),
                 diff,
             },
@@ -519,7 +519,7 @@ impl RepositoryView {
             return layout;
         }
         let handle = self.split_handle(REPO_PR_DETAIL_SPLIT_HANDLE_ID, SplitSide::PullRequest, cx);
-        let width = self.pull_request_detail.width();
+        let width = self.pull_request_detail.width;
         layout
             .child(split_gutter(Some(handle)))
             .child(self.history_scopes.pull_request_detail.clone().cached(Self::pane_style(width)))

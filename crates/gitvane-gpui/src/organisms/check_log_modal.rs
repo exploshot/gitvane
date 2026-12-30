@@ -44,7 +44,7 @@ pub struct CheckLogModal<'a> {
 
 pub fn check_log_modal(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> AnyElement {
     let close = Rc::clone(on_action);
-    let query_empty = props.log.is_none_or(|log| log.find().query().is_empty());
+    let query_empty = props.log.is_none_or(|log| log.find.query().is_empty());
     let confirming =
         props.subject.job_id.as_deref().is_some_and(|id| props.rerun.confirming == Some(id));
     modal(REVIEW_CHECK_LOG_MODAL_SELECTOR, props.focus)

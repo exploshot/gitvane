@@ -16,7 +16,7 @@ impl ReviewView {
             }
             return;
         };
-        let generation = self.model.diff().generation();
+        let generation = self.model.diff.generation();
         let loading = self.runtime.review_file_diff(path.clone(), base, head, file, previous);
         self.spawn_tracked(copy::JOB_LOADING_REVIEW_DIFF, loading, cx, move |view, outcome, cx| {
             match view.model.apply_local_diff(generation, outcome) {

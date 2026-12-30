@@ -51,7 +51,7 @@ impl LayerSource {
 pub struct LayerForm {
     shown: bool,
     source: LayerSource,
-    source_menu: bool,
+    pub source_menu: bool,
     name: String,
     packages: String,
     flake: String,
@@ -80,14 +80,6 @@ impl LayerForm {
     pub fn close(&mut self) {
         self.shown = false;
         self.source_menu = false;
-    }
-
-    pub fn source_menu(&self) -> bool {
-        self.source_menu
-    }
-
-    pub fn set_source_menu(&mut self, open: bool) {
-        self.source_menu = open;
     }
 
     pub fn pick_source(&mut self, source: LayerSource) {

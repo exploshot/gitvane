@@ -31,7 +31,7 @@ impl UnsavedWork {
         if let Some(thread) = thread.filter(|thread| thread.unsaved()) {
             work.lost.push(thread.title());
         }
-        if !form.body().trim().is_empty() {
+        if !form.body.trim().is_empty() {
             work.lost.push(copy::REVIEW_UNSENT_SUMMARY);
         }
         if drafts.unsaved_text() {

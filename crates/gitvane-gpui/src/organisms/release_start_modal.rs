@@ -33,7 +33,7 @@ pub fn release_start_modal(
     focus: &FocusHandle,
     on_action: &ActionHandler<FlowAction>,
 ) -> Option<AnyElement> {
-    let release = model.release();
+    let release = &model.release;
     if !release.is_open() {
         return None;
     }

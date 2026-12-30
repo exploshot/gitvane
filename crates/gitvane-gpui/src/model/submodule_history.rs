@@ -31,7 +31,7 @@ pub enum SubmoduleModalAction {
 pub struct SubmoduleHistory {
     listing: Listing<(Vec<CommitNode>, bool)>,
     refs: HashMap<String, String>,
-    query: String,
+    pub query: String,
     selected: Option<String>,
     limit: u32,
     growing: bool,
@@ -100,14 +100,6 @@ impl SubmoduleHistory {
 
     pub fn nodes(&self) -> &[CommitNode] {
         self.listing.listed().map_or(&[], |(nodes, _)| nodes.as_slice())
-    }
-
-    pub fn query(&self) -> &str {
-        &self.query
-    }
-
-    pub fn set_query(&mut self, query: String) {
-        self.query = query;
     }
 
     pub fn select(&mut self, index: usize) -> bool {

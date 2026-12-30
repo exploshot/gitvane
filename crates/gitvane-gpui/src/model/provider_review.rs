@@ -573,7 +573,7 @@ pub struct ProviderReviewModel {
     issue_options: Vec<IssueOption>,
     issue_options_loaded: bool,
     offered: Option<Vec<ProviderReviewAction>>,
-    form: ReviewForm,
+    pub form: ReviewForm,
     files: Vec<ProviderChangedFile>,
     files_cursor: Option<String>,
     files_capped: bool,
@@ -587,8 +587,8 @@ pub struct ProviderReviewModel {
     tree: FileTree,
     parsed: RecencyCache<String, Arc<DiffFile>>,
     rows: Vec<ReviewRow>,
-    diff: DiffModel,
-    side_tab: ReviewSideTab,
+    pub diff: DiffModel,
+    pub side_tab: ReviewSideTab,
     threads: Vec<Arc<ReviewThread>>,
     pending_review: Option<ProviderPendingReview>,
     unresolved: HashMap<String, usize>,
@@ -652,14 +652,6 @@ impl ProviderReviewModel {
             rerunning_jobs: HashMap::new(),
             confirming_rerun: None,
         }
-    }
-
-    pub fn side_tab(&self) -> ReviewSideTab {
-        self.side_tab
-    }
-
-    pub fn set_side_tab(&mut self, tab: ReviewSideTab) {
-        self.side_tab = tab;
     }
 
     fn thread_at(&self, index: usize) -> Result<&Arc<ReviewThread>> {
@@ -1155,14 +1147,6 @@ impl ProviderReviewModel {
         self.request.as_ref()
     }
 
-    pub fn form(&self) -> &ReviewForm {
-        &self.form
-    }
-
-    pub fn form_mut(&mut self) -> &mut ReviewForm {
-        &mut self.form
-    }
-
     pub fn verdict_block(&self, verdict: ReviewVerdict) -> Option<&'static str> {
         match &self.request {
             None => Some(copy::REVIEW_VERDICT_LOADING),
@@ -1328,20 +1312,12 @@ impl ProviderReviewModel {
             .then(|| copy::review_local_comments_refused(&outside.into_iter().collect::<Vec<_>>()))
     }
 
-    pub fn diff(&self) -> &DiffModel {
-        &self.diff
-    }
-
     pub fn set_viewer(&mut self, accounts: &[ProviderAccount]) {
         let login = accounts
             .iter()
             .find(|account| account.connection_id == self.target.connection_id)
             .map(|account| account.login.clone());
         self.diff.set_viewer(login);
-    }
-
-    pub fn diff_mut(&mut self) -> &mut DiffModel {
-        &mut self.diff
     }
 
     pub fn selected(&self) -> Option<usize> {

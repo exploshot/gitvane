@@ -266,7 +266,7 @@ impl RepositoryView {
     fn integration_action(&mut self, action: AccountAction, cx: &mut Context<Self>) {
         let form = &mut self.integrations.form;
         match action {
-            AccountAction::SetMenu(menu) => form.set_menu(menu),
+            AccountAction::SetMenu(menu) => form.menu = menu,
             AccountAction::PickKind(kind) => form.select_kind(kind),
             AccountAction::PickDeployment(deployment) => form.pick_deployment(deployment),
             AccountAction::PickTokenKind(kind) => form.pick_token_kind(kind),

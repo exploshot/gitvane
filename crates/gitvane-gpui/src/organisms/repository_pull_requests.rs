@@ -170,7 +170,7 @@ fn branch_field(
         (selector, Some(label)),
         (Some(form.text(field)), None),
         branches,
-        SelectState { open: form.menu() == Some(field), enabled: !form.creating() },
+        SelectState { open: form.menu == Some(field), enabled: !form.creating() },
         (
             move |open: bool| RepositoryPullRequestsAction::SetLocalMenu(open.then_some(field)),
             move |branch| RepositoryPullRequestsAction::PickLocal(field, branch),

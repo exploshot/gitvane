@@ -331,7 +331,7 @@ fn a_thread_hunk_recolors_once_its_file_source_loads() {
     const SOURCE: &str = "const q = `\nfrom\n`;\n\tconst done = true;\nconst r = `\n`;\n";
     let key = "typescript:head-0:src/a.ts".to_owned();
     let parsed = vec![(key, Ok(SourceSyntax::parse(language, SOURCE)))];
-    assert_eq!(model.diff_mut().apply_sources(Ok(parsed)), DiffEffect::Applied);
+    assert_eq!(model.diff.apply_sources(Ok(parsed)), DiffEffect::Applied);
 
     assert!(model.recolor_threads(), "the matching thread should recolor");
     assert_eq!(

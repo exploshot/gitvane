@@ -792,14 +792,14 @@ fn layout_segment(
 fn view_switch(props: &DiffViewer, layout: DiffLayout, on_layout: &LayoutAction) -> Div {
     let model = props.model;
     let inspecting = props.tools.is_some_and(|tools| tools.inspection.is_open());
-    let diff_active = !inspecting && model.mode() == DiffMode::Diff;
+    let diff_active = !inspecting && model.mode == DiffMode::Diff;
     let on_mode = props.tools.map(|tools| tools.on_mode).filter(|_| !diff_active);
     let file_segment = props.tools.map(|tools| {
         let on_mode = Rc::clone(tools.on_mode);
         view_segment(
             DIFF_MODE_FILE_ID,
             copy::DIFF_MODE_FILE,
-            !inspecting && model.mode() == DiffMode::File,
+            !inspecting && model.mode == DiffMode::File,
             move |_, _, cx| on_mode(DiffMode::File, cx),
         )
     });
@@ -1060,9 +1060,8 @@ fn diff_header(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div 
     let model = props.model;
     let focus = Rc::clone(props.on_focus);
     let close = Rc::clone(props.on_close);
-    let diff_mode = props
-        .tools
-        .is_none_or(|tools| model.mode() == DiffMode::Diff && !tools.inspection.is_open());
+    let diff_mode =
+        props.tools.is_none_or(|tools| model.mode == DiffMode::Diff && !tools.inspection.is_open());
     let (focus_glyph, focus_label) = match props.focused {
         true => (IconName::Minimize2, copy::DIFF_RESTORE),
         false => (IconName::Maximize2, copy::DIFF_FOCUS),
@@ -1311,7 +1310,7 @@ pub fn diff_viewer(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
     });
     let heights = props.model.row_heights(flow_width_px(props.scroll));
     let top = flow_top(props.scroll, &heights);
-    let file_mode = props.model.mode() == DiffMode::File;
+    let file_mode = props.model.mode == DiffMode::File;
     let body = match (props.tools, active_blame(props)) {
         (Some(tools), _) if tools.inspection.is_open() => inspection_body(tools),
         (Some(tools), Some(blame)) if file_mode => blame_file_body(blame, tools.inspection_scroll),

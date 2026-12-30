@@ -12,19 +12,15 @@ impl RepositoryView {
         self.spawn_restore(loading, cx, |view, outcome, cx| match outcome {
             Ok(Some(layout)) if !view.diff_pane_touched => {
                 view.diff_pane.set_closed(layout.diff_closed);
-                view.sidebar.set_width(
-                    (layout.explorer_width as f32)
-                        .clamp(theme::PANE_NAV_MIN_PX, theme::PANE_NAV_MAX_PX),
-                );
-                view.inspector.set_width(
-                    (layout.inspector_width as f32)
-                        .clamp(theme::PANE_ASIDE_MIN_PX, theme::PANE_ASIDE_MAX_PX),
-                );
+                view.sidebar.width = (layout.explorer_width as f32)
+                    .clamp(theme::PANE_NAV_MIN_PX, theme::PANE_NAV_MAX_PX);
+                view.inspector.width = (layout.inspector_width as f32)
+                    .clamp(theme::PANE_ASIDE_MIN_PX, theme::PANE_ASIDE_MAX_PX);
                 view.diff_height = (layout.diff_height as f32)
                     .clamp(theme::DIFF_MIN_HEIGHT_PX, theme::DIFF_MAX_HEIGHT_PX);
                 view.diff_height_saved = view.diff_height;
-                view.sidebar_width_saved = view.sidebar.width();
-                view.inspector_width_saved = view.inspector.width();
+                view.sidebar_width_saved = view.sidebar.width;
+                view.inspector_width_saved = view.inspector.width;
                 cx.notify();
             }
             Ok(_) => {}
@@ -39,19 +35,19 @@ impl RepositoryView {
 
     pub(super) fn pane_layout_changed(&self) -> bool {
         self.diff_height != self.diff_height_saved
-            || self.sidebar.width() != self.sidebar_width_saved
-            || self.inspector.width() != self.inspector_width_saved
+            || self.sidebar.width != self.sidebar_width_saved
+            || self.inspector.width != self.inspector_width_saved
     }
 
     pub(super) fn persist_pane_layout(&mut self, cx: &mut Context<Self>) {
         self.diff_height_saved = self.diff_height;
-        self.sidebar_width_saved = self.sidebar.width();
-        self.inspector_width_saved = self.inspector.width();
+        self.sidebar_width_saved = self.sidebar.width;
+        self.inspector_width_saved = self.inspector.width;
         let runtime = self.runtime.clone();
         let path = self.path.clone();
         let layout = RepositoryPaneLayout {
-            explorer_width: self.sidebar.width().round() as u32,
-            inspector_width: self.inspector.width().round() as u32,
+            explorer_width: self.sidebar.width.round() as u32,
+            inspector_width: self.inspector.width.round() as u32,
             diff_height: self.diff_height.round() as u32,
             diff_closed: self.diff_pane.is_closed(),
             ..Default::default()

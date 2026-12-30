@@ -114,7 +114,7 @@ fn goal_line(tab: &MultiplanTab, on: &Act) -> Div {
     }
     row.child(layout::flexible().child(text_input(
         MULTIPLAN_GOAL_ID,
-        tab.goal(),
+        &tab.goal,
         copy::MULTIPLAN_GOAL_PLACEHOLDER,
         edit(on, MultiplanAction::EditGoal),
     )))
@@ -244,7 +244,7 @@ fn programme_page(
             )
         }))
         .children(link_offer);
-    let confirmation = tab.deleting().then(|| {
+    let confirmation = tab.deleting.then(|| {
         modal_around(discard_confirmation(
             MULTIPLAN_DELETE_CONFIRMATION,
             copy::MULTIPLAN_DELETE_TITLE,
@@ -540,7 +540,7 @@ fn work_queue(view: &MultiplanAnalysisView, tab: &MultiplanTab, on: &Act) -> Div
     if tab.queue_collapsed() {
         return div().child(toggle(IconName::PanelRightOpen, copy::MULTIPLAN_QUEUE_SHOW));
     }
-    let queue = view.queue(tab.queue_query());
+    let queue = view.queue(&tab.queue_query);
     let focus = tab.graph_focus();
     surface(SurfaceVariant::Standard)
         .w(px(theme::MULTIPLAN_QUEUE_WIDTH_PX))
@@ -556,12 +556,12 @@ fn work_queue(view: &MultiplanAnalysisView, tab: &MultiplanTab, on: &Act) -> Div
         )
         .child(text_input(
             MULTIPLAN_QUEUE_SEARCH_ID,
-            tab.queue_query(),
+            &tab.queue_query,
             copy::MULTIPLAN_QUEUE_SEARCH_PLACEHOLDER,
             edit(on, MultiplanAction::EditQueue),
         ))
         .children((queue.matching == 0).then(|| {
-            muted_text(if tab.queue_query().is_empty() {
+            muted_text(if tab.queue_query.is_empty() {
                 copy::MULTIPLAN_QUEUE_EMPTY
             } else {
                 copy::MULTIPLAN_NO_MATCH

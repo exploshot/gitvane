@@ -1417,9 +1417,9 @@ impl Render for LinkedLocalHost {
                 div(),
                 &handler,
             ))
-            .children(self.model.local_form().is_open().then(|| {
+            .children(self.model.local_form.is_open().then(|| {
                 local_pull_request_modal(
-                    self.model.local_form(),
+                    &self.model.local_form,
                     &["main", "feature"],
                     &self.modal_focus,
                     &self.modal_scroll,
@@ -1464,10 +1464,10 @@ fn linked_repository_keeps_local_pull_requests() {
     });
     support::redraw(window);
     assert!(support::bounds(window, REPO_PR_LOCAL_SELECTOR.into()).is_some());
-    host.update(window, |host, _| host.model.local_form_mut().open());
+    host.update(window, |host, _| host.model.local_form.open());
     support::redraw(window);
     assert!(support::bounds(window, REPO_PR_LOCAL_FORM_SELECTOR.into()).is_some());
-    host.update(window, |host, _| host.model.local_form_mut().close());
+    host.update(window, |host, _| host.model.local_form.close());
     support::redraw(window);
     assert!(support::bounds(window, local_pull_request_row_id(0).to_string()).is_some());
     for (state, shown) in
@@ -1526,10 +1526,10 @@ fn empty_local_section_requires_an_unlinked_repository() {
     assert!(
         support::bounds(window, gitvane_gpui::element_ids::REPO_PR_LOCAL_OPEN_ID.into()).is_some()
     );
-    host.update(window, |host, _| host.model.local_form_mut().open());
+    host.update(window, |host, _| host.model.local_form.open());
     support::redraw(window);
     assert!(support::bounds(window, REPO_PR_LOCAL_FORM_SELECTOR.into()).is_some());
-    host.update(window, |host, _| host.model.local_form_mut().close());
+    host.update(window, |host, _| host.model.local_form.close());
     host.update(window, |host, _| load(&mut host.model, &linked(false, false)));
     support::redraw(window);
     assert!(support::bounds(window, REPO_PR_LOCAL_SELECTOR.into()).is_none());
@@ -1587,7 +1587,7 @@ fn crowded_local_section_opens_create_modal_without_hiding_remote_rows() {
         assert_eq!(host.model.visible_rows().len(), 1);
         assert!(host.scroll.bounds().size.height > gpui::px(0.0));
     });
-    host.update(window, |host, _| host.model.local_form_mut().open());
+    host.update(window, |host, _| host.model.local_form.open());
     support::redraw(window);
     let form =
         support::bounds(window, gitvane_gpui::element_ids::REPO_PR_LOCAL_FORM_SELECTOR.into())

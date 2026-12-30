@@ -345,7 +345,7 @@ impl SettingsView {
                     view.messages.update(cx, |messages, cx| {
                         messages.dismiss_group(copy::SIGNING_LOAD_GROUP, cx)
                     });
-                    view.model.set_signing(rows);
+                    view.model.signing = rows;
                 }
                 Err(error) => report_to(
                     &view.messages,
@@ -830,7 +830,7 @@ impl SettingsView {
                 self.companion.close();
                 return self.execute_managed(command, cx);
             }
-            ManagedCommand::SetModelMenu(row) => self.models.set_menu(row.clone()),
+            ManagedCommand::SetModelMenu(row) => self.models.menu = row.clone(),
             _ => return self.execute_managed(command, cx),
         }
         cx.notify();
@@ -844,7 +844,7 @@ impl SettingsView {
             return;
         };
         self.models.busy.begin(&command);
-        self.models.set_menu(None);
+        self.models.menu = None;
         let (job, running) =
             (command.job(), backend.run(command.clone(), self.repository.as_deref()));
         self.spawn_tracked(job, running, cx, move |view, outcome, cx| {
@@ -1476,8 +1476,8 @@ impl SettingsView {
     }
 
     fn close_open_dropdown(&mut self) -> bool {
-        let models_open = self.models.menu().is_some();
-        self.models.set_menu(None);
+        let models_open = self.models.menu.is_some();
+        self.models.menu = None;
         self.accounts.close_menu() || models_open
     }
 
@@ -2096,7 +2096,7 @@ impl SettingsView {
                     )
                     .into_any_element()
                 });
-                let openpgp = self.model.signing().iter().any(|row| {
+                let openpgp = self.model.signing.iter().any(|row| {
                     matches!(
                         &row.display,
                         SettingDisplay::Choice { current, .. }

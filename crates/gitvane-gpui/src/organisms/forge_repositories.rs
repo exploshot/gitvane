@@ -203,7 +203,7 @@ pub fn forge_repositories(
         .child(
             text_input(
                 FORGE_SEARCH_ID,
-                browser.search(),
+                &browser.search,
                 copy::FORGE_SEARCH_PLACEHOLDER,
                 edit_action(on_action, ForgeAction::Search),
             )

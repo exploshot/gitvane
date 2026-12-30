@@ -237,7 +237,7 @@ impl ForgeCloneView {
                 self.query(false, cx);
             }
             ForgeAction::Search(text) => {
-                self.browser.set_search(text);
+                self.browser.search = text;
                 self.debounced_query(cx);
             }
             ForgeAction::SelectOwner(owner) => {

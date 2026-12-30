@@ -61,7 +61,7 @@ pub fn layer_dialog(
         LAYER_SOURCE_ID,
         RowHeading::new(copy::LAYER_SOURCE, &copy::ABOUT_LAYER_SOURCE),
         form.source_label(),
-        SelectState { open: form.source_menu(), enabled: true },
+        SelectState { open: form.source_menu, enabled: true },
         LayerAction::SetSourceMenu,
         LayerSource::ALL
             .iter()

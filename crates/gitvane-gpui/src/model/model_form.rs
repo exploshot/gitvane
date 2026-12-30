@@ -150,7 +150,7 @@ fn limit_help(limit: RunSpendingLimit) -> &'static str {
 pub struct ModelForm {
     mode: Mode,
     lane: ModelLane,
-    lane_menu: bool,
+    pub lane_menu: bool,
     openai_keys: bool,
     label: String,
     url: String,
@@ -239,14 +239,6 @@ impl ModelForm {
 
     pub fn lane(&self) -> ModelLane {
         self.lane
-    }
-
-    pub fn lane_menu(&self) -> bool {
-        self.lane_menu
-    }
-
-    pub fn set_lane_menu(&mut self, open: bool) {
-        self.lane_menu = open;
     }
 
     pub fn openai_keys(&self) -> bool {

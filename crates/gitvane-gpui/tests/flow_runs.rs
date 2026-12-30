@@ -118,13 +118,13 @@ fn stopping_an_open_release_names_what_was_done_and_offers_the_local_part_back()
     ])]);
     model.continue_release("1");
     model.ask_release_stop().expect("stop");
-    let stop = model.release().stopping().expect("asked");
+    let stop = model.release.stopping().expect("asked");
     assert_eq!(stop.done.len(), 3);
     assert_eq!(stop.put_back, vec!["Remove the local tag v1".to_owned()]);
     assert!(stop.pushed);
-    let request = model.release_mut().begin_stop(true).expect("request");
+    let request = model.release.begin_stop(true).expect("request");
     assert_eq!((request.id.as_str(), request.put_back), ("1", true));
-    assert!(model.release().is_open());
+    assert!(model.release.is_open());
 }
 
 #[test]
@@ -133,9 +133,9 @@ fn a_preview_of_another_tag_is_dropped_and_asked_again() {
     let path = PathBuf::from("/workspace/repository");
     model.set_repositories(vec![RepositoryChoice { path, label: "repository".to_owned() }], None);
     model.open_release(ReleaseSubject::New { flow_id: FLOW_ID.to_owned(), version: 1 });
-    model.release_mut().set_tag("v1".to_owned());
-    let asked = model.release_mut().begin_load().expect("asked");
-    model.release_mut().set_tag("v2".to_owned());
+    model.release.set_tag("v1".to_owned());
+    let asked = model.release.begin_load().expect("asked");
+    model.release.set_tag("v2".to_owned());
     let preview = ReleasePreview {
         plan: ReleasePlan { steps: Vec::new() },
         blocks: Vec::new(),
@@ -144,8 +144,8 @@ fn a_preview_of_another_tag_is_dropped_and_asked_again() {
         suggested_tag: None,
     };
     assert!(model.receive_release_preview(&asked, preview, "digest".to_owned()));
-    assert!(!model.release().can_approve());
-    let again = model.release_mut().begin_load().expect("asked again");
+    assert!(!model.release.can_approve());
+    let again = model.release.begin_load().expect("asked again");
     assert_eq!(again.tag_name.as_deref(), Some("v2"));
 }
 
@@ -153,9 +153,9 @@ fn a_preview_of_another_tag_is_dropped_and_asked_again() {
 fn a_release_without_a_repository_asks_for_one() {
     let mut model = FlowLibraryModel::default();
     model.open_release(ReleaseSubject::New { flow_id: FLOW_ID.to_owned(), version: 1 });
-    assert!(model.release().is_open());
-    assert_eq!(model.release().path(), None);
-    assert!(model.release_mut().begin_load().is_none());
+    assert!(model.release.is_open());
+    assert_eq!(model.release.path(), None);
+    assert!(model.release.begin_load().is_none());
 }
 
 #[test]

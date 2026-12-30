@@ -160,7 +160,8 @@ impl RepositoryView {
     fn cursor_row(&self) -> Option<usize> {
         let id = self
             .card
-            .cursor()
+            .cursor
+            .as_deref()
             .or(self.graph_selected.as_deref())
             .or_else(|| self.selected_worktree())?;
         self.graph.row_display(id)
@@ -180,7 +181,7 @@ impl RepositoryView {
             return;
         };
         self.card.dismiss();
-        self.card.set_cursor(Some(key.id().to_owned()));
+        self.card.cursor = Some(key.id().to_owned());
         reveal_row(&self.graph_scroll, target, theme::sized(theme::COMMIT_ROW_HEIGHT_PX));
         cx.notify();
     }

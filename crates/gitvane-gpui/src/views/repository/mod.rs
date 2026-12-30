@@ -1080,9 +1080,9 @@ impl RepositoryView {
     }
 
     fn unsent_work(&self) -> UnsavedWork {
-        let mut work = UnsavedWork::of_bar(self.repository_pull_requests.bar());
+        let mut work = UnsavedWork::of_bar(&self.repository_pull_requests.bar);
         let comment = self.triage.holds_comment().then_some(copy::REVIEW_UNSENT_ISSUE_COMMENT);
-        let form = self.repository_pull_requests.local_form().holds_text()
+        let form = self.repository_pull_requests.local_form.holds_text()
             || self.new_pull_request.holds_text();
         let pull_request = form.then_some(copy::REVIEW_UNSENT_NEW_PULL_REQUEST);
         let prompts = self.context.typed_commands().map(|command| {
@@ -1103,7 +1103,7 @@ impl RepositoryView {
 
     fn discard_form_text(&mut self) {
         self.triage.discard_comments();
-        self.repository_pull_requests.local_form_mut().close();
+        self.repository_pull_requests.local_form.close();
         self.context.discard_typed();
         self.new_pull_request.discard();
         self.pull_request_after_push = None;
@@ -1132,7 +1132,7 @@ impl RepositoryView {
     }
 
     pub fn discard_bar_text(&mut self) {
-        self.repository_pull_requests.bar_mut().discard_unsent_text();
+        self.repository_pull_requests.bar.discard_unsent_text();
         self.discard_form_text();
     }
 
@@ -1355,7 +1355,7 @@ impl RepositoryView {
             || self.revision_browser_open()
             || self.rejected_push.pending.is_some()
             || self.operations.dialog.is_some()
-            || self.repository_pull_requests.local_form().is_open()
+            || self.repository_pull_requests.local_form.is_open()
             || self.new_pull_request.shown().is_some()
             || self.pull_request_text.shown()
             || self.bisect.preview.open

@@ -267,8 +267,8 @@ pub struct DetailModel {
     selected: Option<usize>,
     cursor: Option<usize>,
     truncation: Option<StatsTruncation>,
-    inspection: InspectionModel,
-    blame: BlameModel,
+    pub inspection: InspectionModel,
+    pub blame: BlameModel,
     tree: bool,
     collapsed: HashSet<String>,
     rows: Rc<[DetailRow]>,
@@ -404,22 +404,6 @@ impl DetailModel {
 
     pub fn truncation(&self) -> Option<StatsTruncation> {
         self.truncation
-    }
-
-    pub fn inspection(&self) -> &InspectionModel {
-        &self.inspection
-    }
-
-    pub fn inspection_mut(&mut self) -> &mut InspectionModel {
-        &mut self.inspection
-    }
-
-    pub fn blame(&self) -> &BlameModel {
-        &self.blame
-    }
-
-    pub fn blame_mut(&mut self) -> &mut BlameModel {
-        &mut self.blame
     }
 
     pub fn status(&self) -> DetailStatus {

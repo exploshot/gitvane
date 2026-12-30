@@ -339,7 +339,7 @@ pub enum DecisionGate {
 #[derive(Default)]
 pub struct FlowRunsModel {
     tab: FlowTab,
-    filter: RunFilter,
+    pub filter: RunFilter,
     executions: Vec<FlowExecution>,
     selected: Option<String>,
     open: bool,
@@ -362,14 +362,6 @@ impl FlowRunsModel {
 
     pub fn select_tab(&mut self, tab: FlowTab) {
         self.tab = tab;
-    }
-
-    pub fn filter(&self) -> RunFilter {
-        self.filter
-    }
-
-    pub fn set_filter(&mut self, filter: RunFilter) {
-        self.filter = filter;
     }
 
     pub fn loaded(&self) -> bool {

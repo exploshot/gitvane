@@ -40,7 +40,7 @@ pub struct FlowRunForm {
     typed: bool,
     branches: Vec<String>,
     branches_of: Option<PathBuf>,
-    branch_menu: bool,
+    pub branch_menu: bool,
 }
 
 impl FlowRunForm {
@@ -68,14 +68,6 @@ impl FlowRunForm {
 
     pub fn branches(&self) -> &[String] {
         &self.branches
-    }
-
-    pub fn branch_menu(&self) -> bool {
-        self.branch_menu
-    }
-
-    pub fn set_branch_menu(&mut self, open: bool) {
-        self.branch_menu = open;
     }
 
     pub fn pick_branch(&mut self, branch: String) {

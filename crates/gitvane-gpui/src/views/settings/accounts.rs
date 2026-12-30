@@ -88,8 +88,8 @@ pub(super) struct AccountsState {
 
 impl AccountsState {
     pub(super) fn close_menu(&mut self) -> bool {
-        let was_open = self.form.menu().is_some();
-        self.form.set_menu(None);
+        let was_open = self.form.menu.is_some();
+        self.form.menu = None;
         was_open
     }
 
@@ -251,7 +251,7 @@ impl SettingsView {
                     copy_to_clipboard(enrollment.user_code.clone(), copy::COPIED_CODE, cx);
                 }
             }
-            AccountAction::SetMenu(menu) => self.accounts.form.set_menu(menu),
+            AccountAction::SetMenu(menu) => self.accounts.form.menu = menu,
             AccountAction::PickTab(tab) => self.accounts.form.pick_tab(tab),
             AccountAction::PickKind(kind) => self.accounts.form.select_kind(kind),
             AccountAction::PickDeployment(deployment) => {

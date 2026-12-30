@@ -81,7 +81,7 @@ impl RepositoryView {
                     self.choose_commit(&sha, parents, SelectionGesture::Replace, cx);
                 }
                 None => {
-                    self.detail_mut().inspection_mut().mark_outside_window();
+                    self.detail_mut().inspection.mark_outside_window();
                     cx.notify();
                 }
             },
@@ -186,7 +186,7 @@ impl RepositoryView {
         };
         let parents = node.parents.clone();
         let short = short_oid(&sha);
-        if self.diff.mode() == DiffMode::File && self.revision_file().is_some() {
+        if self.diff.mode == DiffMode::File && self.revision_file().is_some() {
             self.load_file_view(path.clone(), sha.clone(), cx);
         }
         let reading =
@@ -219,8 +219,8 @@ impl RepositoryView {
     }
 
     pub(super) fn set_diff_mode(&mut self, mode: DiffMode, cx: &mut Context<Self>) {
-        self.detail_mut().inspection_mut().close();
-        self.diff.set_mode(mode);
+        self.detail_mut().inspection.close();
+        self.diff.mode = mode;
         self.sync_blame(cx);
         match (mode, self.revision_file()) {
             (DiffMode::File, Some((path, revision))) => self.load_file_view(path, revision, cx),
@@ -255,7 +255,7 @@ impl RepositoryView {
             return;
         };
         let path = file.path.clone();
-        self.detail_mut().inspection_mut().close();
+        self.detail_mut().inspection.close();
         self.dismiss_blame_card();
         self.dismiss_issue_card();
         self.sync_blame(cx);

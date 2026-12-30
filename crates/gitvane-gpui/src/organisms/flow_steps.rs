@@ -262,7 +262,7 @@ fn step(
         .child(
             section(copy::FLOW_STEP)
                 .child(section_title(node.label.clone()))
-                .child(muted_text(step_summary(node, model.accounts())))
+                .child(muted_text(step_summary(node, &model.accounts)))
                 .children(fact(copy::FLOW_INSPECTOR_ROLE, settings.role.clone()))
                 .children(fact(copy::FLOW_DETAIL_ISOLATION, settings.workspace.clone()))
                 .children(fact(

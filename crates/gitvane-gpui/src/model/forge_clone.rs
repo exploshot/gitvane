@@ -64,7 +64,7 @@ pub struct ForgeBrowser {
     blocked: Option<CredentialStoreUnavailableReason>,
     accounts: Vec<ProviderAccount>,
     account: usize,
-    search: String,
+    pub search: String,
     owner: Option<String>,
     owners: BTreeSet<String>,
     rows: Vec<ForgeRepository>,
@@ -86,10 +86,6 @@ impl ForgeBrowser {
 
     pub fn account(&self) -> usize {
         self.account
-    }
-
-    pub fn search(&self) -> &str {
-        &self.search
     }
 
     pub fn owner(&self) -> Option<&str> {
@@ -169,10 +165,6 @@ impl ForgeBrowser {
             self.clear_owners();
             self.reset_results();
         }
-    }
-
-    pub fn set_search(&mut self, search: String) {
-        self.search = search;
     }
 
     pub fn select_owner(&mut self, owner: Option<String>) {

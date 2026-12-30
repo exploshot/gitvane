@@ -22,14 +22,14 @@ impl RepositoryView {
     ) {
         match action {
             SubmoduleModalAction::Query(query) => {
-                self.management.history_mut().set_query(query);
+                self.management.history.query = query;
                 self.submodule_modal.rewind();
             }
             SubmoduleModalAction::Select(index) => {
-                self.management.history_mut().select(index);
+                self.management.history.select(index);
             }
             SubmoduleModalAction::LoadMore => {
-                if self.management.history_mut().grow() {
+                if self.management.history.grow() {
                     self.load_submodule_history(cx);
                 }
             }
@@ -48,7 +48,7 @@ impl RepositoryView {
                 .apply_history(&path, SubmodulePage { nodes: Vec::new(), more: false, refs });
             return;
         };
-        let limit = self.management.history().limit();
+        let limit = self.management.history.limit();
         let reading = self.runtime.submodule_history(self.path.clone(), path.clone(), head, limit);
         self.spawn_tracked(
             copy::JOB_LOADING_SUBMODULE_HISTORY,
@@ -86,7 +86,7 @@ impl RepositoryView {
             &SubmoduleModal {
                 can_checkout: self.management.can_checkout(view.checkout_index),
                 view: &view,
-                history: self.management.history(),
+                history: &self.management.history,
                 picture: &|email| self.graph.picture_of(email),
                 confirmation: self.management.confirmation(stashes),
                 consequence: &self.management.consequence_view(),

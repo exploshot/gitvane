@@ -49,7 +49,7 @@ super::enum_metadata! {
 #[derive(Debug, Default)]
 pub struct BranchReviewModel {
     open: bool,
-    menu: bool,
+    pub menu: bool,
     branch: String,
     path: String,
     line: String,
@@ -81,14 +81,6 @@ impl BranchReviewModel {
     fn unload(&mut self) {
         self.snapshot = None;
         self.selected = None;
-    }
-
-    pub fn menu(&self) -> bool {
-        self.menu
-    }
-
-    pub fn set_menu(&mut self, open: bool) {
-        self.menu = open;
     }
 
     pub fn text(&self, field: BranchReviewField) -> &str {

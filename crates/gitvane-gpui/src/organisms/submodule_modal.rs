@@ -114,7 +114,7 @@ fn toolbar(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div
     v_flex()
         .child(modal_find_bar(
             SUBMODULE_MODAL_FIND_ID,
-            props.history.query(),
+            &props.history.query,
             copy::SUBMODULE_MODAL_FIND_PLACEHOLDER,
             edit_action(on_action, SubmoduleModalAction::Query),
         ))

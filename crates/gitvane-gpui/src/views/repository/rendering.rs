@@ -91,7 +91,7 @@ impl Render for RepositoryView {
             cx,
         );
         self.local_pull_request_modal.take_focus(window, cx);
-        if !self.repository_pull_requests.local_form().is_open()
+        if !self.repository_pull_requests.local_form.is_open()
             && self.local_pull_request_modal.focus.contains_focused(window, cx)
         {
             window.focus(&self.pull_requests_focus, cx);

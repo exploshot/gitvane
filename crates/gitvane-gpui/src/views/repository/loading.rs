@@ -837,8 +837,8 @@ impl RepositoryView {
         self.divergence_requested.clear();
         self.diff.reset();
         self.review_diff.reset();
-        self.detail_mut().inspection_mut().close();
-        self.detail_mut().blame_mut().disable();
+        self.detail_mut().inspection.close();
+        self.detail_mut().blame.disable();
         let kept_conflict_choices =
             self.operations.conflicts.as_ref().is_some_and(ConflictsModel::has_choices);
         self.close_panels_keeping_conflicts();

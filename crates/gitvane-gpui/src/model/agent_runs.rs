@@ -702,7 +702,7 @@ pub struct AgentRunsModel {
     changes: Option<(AgentRunId, AgentRunChanges)>,
     output_tail: Option<(AgentRunId, Vec<String>)>,
     answer: Option<(AgentRunId, Option<RunAnswer>)>,
-    mode: AgentsMode,
+    pub mode: AgentsMode,
     scope: AgentsScope,
     home: Option<String>,
     repositories: Vec<AgentRunRepository>,
@@ -839,14 +839,6 @@ pub(super) fn usage_totals(rows: &[AgentTypeRunStats]) -> (Option<u64>, Option<u
 }
 
 impl AgentRunsModel {
-    pub fn mode(&self) -> AgentsMode {
-        self.mode
-    }
-
-    pub fn set_mode(&mut self, mode: AgentsMode) {
-        self.mode = mode;
-    }
-
     pub fn loaded(&self) -> bool {
         self.loaded
     }

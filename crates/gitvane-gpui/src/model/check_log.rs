@@ -60,7 +60,7 @@ pub struct LogOutlineEntry {
 pub struct CheckLog {
     job_id: String,
     local: bool,
-    running: bool,
+    pub running: bool,
     phase: CheckLogPhase,
     parsed: ParsedCheckLog,
     raw: String,
@@ -71,7 +71,7 @@ pub struct CheckLog {
     picked: Option<usize>,
     visible: Vec<CheckLogRow>,
     truncated: bool,
-    find: FindState,
+    pub find: FindState,
     searched: Option<String>,
     hits: Vec<u64>,
     hit_rows: Vec<usize>,
@@ -551,14 +551,6 @@ impl CheckLog {
         self.truncated
     }
 
-    pub fn find(&self) -> &FindState {
-        &self.find
-    }
-
-    pub fn find_mut(&mut self) -> &mut FindState {
-        &mut self.find
-    }
-
     pub fn query_pending(&self) -> bool {
         let query = self.find.query();
         self.searched.as_deref() != (!query.is_empty()).then_some(query)
@@ -580,14 +572,6 @@ impl CheckLog {
 
     pub fn position(&self) -> Option<usize> {
         self.position
-    }
-
-    pub fn running(&self) -> bool {
-        self.running
-    }
-
-    pub fn set_running(&mut self, running: bool) {
-        self.running = running;
     }
 
     pub fn searched(&self) -> Option<&str> {

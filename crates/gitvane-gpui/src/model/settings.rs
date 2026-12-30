@@ -170,7 +170,7 @@ pub struct SettingsModel {
     matching: Vec<&'static SettingDescriptor>,
     state: SettingsState,
     target: RepositoryTarget,
-    signing: Vec<SigningRow>,
+    pub signing: Vec<SigningRow>,
 }
 
 static SEARCH_TEXT: OnceLock<Vec<String>> = OnceLock::new();
@@ -269,14 +269,6 @@ impl SettingsModel {
 
     pub fn select(&mut self, category: SettingCategory) {
         self.category = Some(category);
-    }
-
-    pub fn set_signing(&mut self, signing: Vec<SigningRow>) {
-        self.signing = signing;
-    }
-
-    pub fn signing(&self) -> &[SigningRow] {
-        &self.signing
     }
 
     pub fn display(&self, key: &str) -> Option<&SettingDisplay> {

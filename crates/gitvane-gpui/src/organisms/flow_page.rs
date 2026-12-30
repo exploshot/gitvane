@@ -57,7 +57,7 @@ fn header(page: &FlowPage<'_>) -> Div {
         copy::AGENT_PAGE_BACK_TO_RUNS,
         action_press_if(true, page.on_page, AgentRunAction::SetMode(AgentsMode::Runs)),
     );
-    let idle = !page.model.pending();
+    let idle = !page.model.pending;
     layout::inline(layout::NORMAL)
         .flex_none()
         .px(px(theme::SPACE_14_PX))
@@ -167,7 +167,7 @@ fn list(page: &FlowPage<'_>) -> Div {
     surface(SurfaceVariant::Island)
         .flex_none()
         .h_full()
-        .w(px(model.panes().rail().rendered_width()))
+        .w(px(model.panes.rail().rendered_width()))
         .child(
             div().flex_none().p(px(theme::SPACE_8_PX)).child(
                 input_field(page.search)
@@ -242,7 +242,7 @@ fn actions(
     summary: &FlowSummary,
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
-    let idle = !model.pending();
+    let idle = !model.pending;
     let id = summary.id.clone();
     let button = |kind, key, label, enabled, taken| {
         action(kind, key, label, enabled && idle, taken, on_action)

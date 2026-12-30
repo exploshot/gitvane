@@ -113,7 +113,7 @@ impl Render for ReviewView {
         let composer: Option<ComposerBuilder> = self.drafts.diff_composer().map(|composer| {
             let on_action = on_action.clone();
             let title = composer.title().to_owned();
-            let body = composer.body().to_owned();
+            let body = composer.body.to_owned();
             let blocked = composer.block();
             let busy = composer.saving();
             let new_side = composer.target().side == DiffSide::New;
@@ -212,7 +212,7 @@ impl Render for ReviewView {
             let entity = entity.clone();
             Rc::new(move |cx: &mut App| {
                 entity.update(cx, |view, cx| {
-                    view.model.set_side_tab(ReviewSideTab::Analysis);
+                    view.model.side_tab = ReviewSideTab::Analysis;
                     cx.notify();
                 })
             })
@@ -292,7 +292,7 @@ impl Render for ReviewView {
             .map(|path| self.model.group_file(path))
             .collect();
         let pending_rows = self.drafts.rows();
-        let form = self.model.form();
+        let form = &self.model.form;
         let dialog_composer = self.drafts.dialog_composer();
         let dialog_props = match (&self.thread_compose, dialog_composer, form.verdict()) {
             (Some(compose), _, _) => Some(ReviewSubmitDialog {
@@ -318,7 +318,7 @@ impl Render for ReviewView {
                 cancel: ReviewAction::CancelDraftComment,
                 dismiss: ReviewAction::DismissReviewDialog,
                 type_text: ReviewAction::TypeBody,
-                body: composer.body(),
+                body: &composer.body,
                 submitting: composer.saving(),
                 blocked: composer.block(),
                 note: None,
@@ -326,7 +326,7 @@ impl Render for ReviewView {
             (None, None, Some(verdict)) => Some(ReviewSubmitDialog {
                 title: verdict.dialog_title(),
                 placeholder: copy::REVIEW_BODY_PLACEHOLDER,
-                confirm_label: if form.waiting() {
+                confirm_label: if form.waiting {
                     copy::REVIEW_SUBMIT_SECOND
                 } else {
                     copy::REVIEW_SUBMIT_CONFIRM
@@ -336,10 +336,10 @@ impl Render for ReviewView {
                 cancel: ReviewAction::CancelSubmit,
                 dismiss: ReviewAction::DismissReviewDialog,
                 type_text: ReviewAction::TypeBody,
-                body: form.body(),
+                body: &form.body,
                 submitting: false,
                 blocked: form.block().or_else(|| self.model.verdict_block(verdict)),
-                note: form.waiting().then_some(copy::REVIEW_WAITING),
+                note: form.waiting.then_some(copy::REVIEW_WAITING),
             }),
             (None, None, None) => None,
         };
@@ -518,7 +518,7 @@ impl Render for ReviewView {
         };
         let (level, selected) = (self.constellation.level(), self.constellation.selected());
         let mut held = std::mem::take(&mut self.card_hunks);
-        let source_revision = self.model.diff().source_revision();
+        let source_revision = self.model.diff.source_revision();
         let (card_rows, hunks): (HashMap<usize, CardRows>, HashMap<usize, CardHunk>) = self
             .constellation
             .constellation()
@@ -555,7 +555,7 @@ impl Render for ReviewView {
                             {
                                 hunk
                             }
-                            _ => CardHunk::new(&node.path, lines, self.model.diff()),
+                            _ => CardHunk::new(&node.path, lines, &self.model.diff),
                         };
                         Some(((unit, rows), (unit, hunk)))
                     })
@@ -679,9 +679,9 @@ impl Render for ReviewView {
                 analysis_busy: self.constellation.loading(),
                 verdicts: &verdicts,
                 side: ReviewSide {
-                    tab: self.model.side_tab(),
+                    tab: self.model.side_tab,
                     threads: self.model.threads(),
-                    thread_ui: self.model.diff().thread_ui(),
+                    thread_ui: self.model.diff.thread_ui(),
                     list: &self.side_list,
                     threads_status: self.model.threads_status(),
                     pending_review: self.model.pending_review(),

@@ -15,12 +15,12 @@ fn pane_widths_and_collapse_survive_stepping_to_the_next_pull_request() {
         let drag =
             SplitDrag::begin(SplitSide::ReviewSide, 0.0, theme::REVIEW_SIDE_DEFAULT_WIDTH_PX);
         workspace.update(app, |panes, _| {
-            panes.layout_mut(SplitSide::ReviewSide).set_width(drag.size_at(-DRAG_PX));
+            panes.layout_mut(SplitSide::ReviewSide).width = drag.size_at(-DRAG_PX);
             panes.toggle_tree();
         });
         let stepped = workspace.clone();
         let panes = stepped.read(app);
-        (panes.side().width(), panes.tree().is_collapsed(), panes.side_width(WIDE_WINDOW_PX))
+        (panes.side().width, panes.tree().is_collapsed(), panes.side_width(WIDE_WINDOW_PX))
     });
 
     let floor = theme::REVIEW_SIDE_DEFAULT_WIDTH_PX * OLD_HALF_WINDOW_MULTIPLE;
@@ -32,7 +32,7 @@ fn pane_widths_and_collapse_survive_stepping_to_the_next_pull_request() {
 #[test]
 fn a_wide_side_pane_leaves_the_centre_its_minimum_inside_the_stage() {
     let mut panes = ReviewPanes::default();
-    panes.layout_mut(SplitSide::ReviewSide).set_width(DRAG_PX);
+    panes.layout_mut(SplitSide::ReviewSide).width = DRAG_PX;
     let used = panes.tree().rendered_width()
         + theme::PANE_CENTRE_MIN_PX
         + 2.0 * theme::SPLIT_HIT_PX

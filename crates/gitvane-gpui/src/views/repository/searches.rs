@@ -118,9 +118,9 @@ pub(super) const SEARCHES: [SearchSpec; 20] = [
     SearchSpec {
         id: ISSUES_PREFIX_INPUT_ID,
         placeholder: Some(copy::ISSUES_PREFIX_PLACEHOLDER),
-        read: |view| view.issues.prefix(),
+        read: |view| &view.issues.prefix,
         write: |view, text, _, cx| {
-            view.issues.set_prefix(text);
+            view.issues.prefix = text;
             cx.notify();
         },
     },
@@ -136,27 +136,27 @@ pub(super) const SEARCHES: [SearchSpec; 20] = [
     SearchSpec {
         id: JIRA_PR_URL_INPUT_ID,
         placeholder: Some(copy::JIRA_PR_URL_PLACEHOLDER),
-        read: |view| view.issues.pull_request_url(),
+        read: |view| &view.issues.pull_request_url,
         write: |view, text, _, cx| {
-            view.issues.set_pull_request_url(text);
+            view.issues.pull_request_url = text;
             cx.notify();
         },
     },
     SearchSpec {
         id: JIRA_PR_TITLE_INPUT_ID,
         placeholder: Some(copy::JIRA_PR_TITLE_PLACEHOLDER),
-        read: |view| view.issues.pull_request_title(),
+        read: |view| &view.issues.pull_request_title,
         write: |view, text, _, cx| {
-            view.issues.set_pull_request_title(text);
+            view.issues.pull_request_title = text;
             cx.notify();
         },
     },
     SearchSpec {
         id: STACK_INPUT_ID,
         placeholder: Some(copy::STACK_NAME_PLACEHOLDER),
-        read: |view| view.stack.name_draft(),
+        read: |view| &view.stack.name_draft,
         write: |view, text, _, cx| {
-            view.stack.set_name_draft(text);
+            view.stack.name_draft = text;
             cx.notify();
         },
     },

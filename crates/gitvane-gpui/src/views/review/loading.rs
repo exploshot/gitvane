@@ -168,7 +168,7 @@ impl ReviewView {
         );
         self.spawn_tracked(None, listing, cx, |view, outcome, cx| match outcome {
             Ok(entries) => {
-                view.model.form_mut().set_waiting(review_waits(&entries));
+                view.model.form.waiting = review_waits(&entries);
                 cx.notify();
             }
             Err(Error::RecordNotFound { .. }) => {}

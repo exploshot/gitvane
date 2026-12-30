@@ -177,7 +177,7 @@ impl FeedbackView {
 
     pub fn show(&mut self, cx: &mut Context<Self>) {
         let capture =
-            !self.open && self.form.pending() == FeedbackPending::Idle && !self.form.has_view();
+            !self.open && self.form.pending == FeedbackPending::Idle && !self.form.has_view();
         self.open = true;
         self.focus_pending = true;
         self.capture_pending = false;
@@ -211,16 +211,16 @@ impl FeedbackView {
     }
 
     fn load_kinds(&mut self, cx: &mut Context<Self>) {
-        if self.form.pending() != FeedbackPending::Idle {
+        if self.form.pending != FeedbackPending::Idle {
             return;
         }
-        self.form.set_pending(FeedbackPending::Loading);
+        self.form.pending = FeedbackPending::Loading;
         let work = run_on(&self.handle, feedback::kinds());
         self.spawn_tracked(copy::FEEDBACK_JOB_LOAD, work, cx, Self::kinds_loaded);
     }
 
     fn attach_view(&mut self, capture: Result<ViewCapture, Error>, cx: &mut Context<Self>) {
-        self.form.set_pending(FeedbackPending::Attaching);
+        self.form.pending = FeedbackPending::Attaching;
         let (messages, jobs, handle) =
             (self.messages.clone(), self.jobs.clone(), self.handle.clone());
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -256,7 +256,7 @@ impl FeedbackView {
     }
 
     fn view_attached(&mut self, loaded: Result<AttachedImage, Error>, cx: &mut Context<Self>) {
-        self.form.set_pending(FeedbackPending::Idle);
+        self.form.pending = FeedbackPending::Idle;
         if let Ok(image) = loaded
             && let Err(error) = self.form.add_image(image)
         {
@@ -274,7 +274,7 @@ impl FeedbackView {
     }
 
     fn kinds_loaded(&mut self, outcome: Result<Vec<FeedbackKind>, Error>, cx: &mut Context<Self>) {
-        self.form.set_pending(FeedbackPending::Idle);
+        self.form.pending = FeedbackPending::Idle;
         match outcome {
             Ok(kinds) => self.form.set_kinds(kinds),
             Err(error) => self.push(
@@ -294,14 +294,14 @@ impl FeedbackView {
         let Some(draft) = self.form.draft() else {
             return;
         };
-        self.form.set_pending(FeedbackPending::Sending);
+        self.form.pending = FeedbackPending::Sending;
         let work = run_on(&self.handle, feedback::submit(draft));
         self.spawn_tracked(copy::FEEDBACK_JOB_SUBMIT, work, cx, Self::submitted);
         cx.notify();
     }
 
     fn submitted(&mut self, outcome: Result<FeedbackReceipt, Error>, cx: &mut Context<Self>) {
-        self.form.set_pending(FeedbackPending::Idle);
+        self.form.pending = FeedbackPending::Idle;
         match outcome {
             Ok(receipt) => {
                 if let Some(email) = self.form.sent_email().map(str::to_owned) {
@@ -337,14 +337,14 @@ impl FeedbackView {
     }
 
     fn add_images(&mut self, cx: &mut Context<Self>) {
-        if self.form.pending() != FeedbackPending::Idle || self.form.attachment_slots() == 0 {
+        if self.form.pending != FeedbackPending::Idle || self.form.attachment_slots() == 0 {
             return;
         }
         let picked = cx.prompt_for_paths(file_options(copy::FEEDBACK_IMAGE_PROMPT, true));
         let slots = self.form.attachment_slots();
         let (messages, jobs, handle) =
             (self.messages.clone(), self.jobs.clone(), self.handle.clone());
-        self.form.set_pending(FeedbackPending::Attaching);
+        self.form.pending = FeedbackPending::Attaching;
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let paths: Vec<PathBuf> =
                 picked_paths(picked, &messages, cx).await.into_iter().take(slots).collect();
@@ -379,7 +379,7 @@ impl FeedbackView {
     }
 
     fn images_loaded(&mut self, loaded: Result<Vec<AttachedImage>, Error>, cx: &mut Context<Self>) {
-        self.form.set_pending(FeedbackPending::Idle);
+        self.form.pending = FeedbackPending::Idle;
         for image in loaded.into_iter().flatten() {
             if let Err(error) = self.form.add_image(image) {
                 self.push(
@@ -399,17 +399,17 @@ impl FeedbackView {
             cx.notify();
             return;
         }
-        if self.form.pending() != FeedbackPending::Idle {
+        if self.form.pending != FeedbackPending::Idle {
             return;
         }
-        self.form.set_pending(FeedbackPending::Attaching);
+        self.form.pending = FeedbackPending::Attaching;
         let work = run_on(&self.handle, async { feedback::log_preview() });
         self.spawn_tracked(copy::FEEDBACK_JOB_LOGS, work, cx, Self::logs_loaded);
         cx.notify();
     }
 
     fn logs_loaded(&mut self, loaded: Result<FeedbackLogPreview, Error>, cx: &mut Context<Self>) {
-        self.form.set_pending(FeedbackPending::Idle);
+        self.form.pending = FeedbackPending::Idle;
         if let Err(error) =
             loaded.and_then(|preview| self.form.add_logs(preview.text, preview.attachment))
         {

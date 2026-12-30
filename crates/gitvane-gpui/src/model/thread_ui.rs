@@ -364,12 +364,12 @@ impl HeldComposes {
     }
 
     pub fn refill(&mut self, composer: Option<&mut DraftComposer>) {
-        let Some(composer) = composer.filter(|composer| composer.body().is_empty()) else {
+        let Some(composer) = composer.filter(|composer| composer.body.is_empty()) else {
             return;
         };
         let kind = composer.thread_kind();
         if let Some(index) = self.0.iter().position(|held| held.kind == kind) {
-            composer.set_body(self.0.remove(index).body);
+            composer.body = self.0.remove(index).body;
         }
     }
 

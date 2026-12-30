@@ -138,7 +138,7 @@ impl SettingsView {
                         || discovery_address != view.ai_help.form.address.trim()
                     {
                         view.ai_help.discovered_models.clear();
-                        view.ai_help.form.set_model_menu(None);
+                        view.ai_help.form.model_menu = None;
                     }
                     view.ai_help.saved = overview.status.settings;
                     view.ai_help.accounts = overview.accounts;
@@ -214,22 +214,22 @@ impl SettingsView {
                 | AiHelpAction::Edit(crate::model::AiHelpFormField::Address, _)
         ) {
             self.ai_help.discovered_models.clear();
-            self.ai_help.form.set_model_menu(None);
+            self.ai_help.form.model_menu = None;
         }
         match action {
             AiHelpAction::SetChoice(choice) => self.ai_help.form.set_choice(choice),
-            AiHelpAction::SetServiceMenu(open) => self.ai_help.form.set_service_menu(open),
+            AiHelpAction::SetServiceMenu(open) => self.ai_help.form.service_menu = open,
             AiHelpAction::SetAccount(account) => self.ai_help.form.set_account(account),
-            AiHelpAction::SetAccountMenu(open) => self.ai_help.form.set_account_menu(open),
+            AiHelpAction::SetAccountMenu(open) => self.ai_help.form.account_menu = open,
             AiHelpAction::SetPerFunction(per_function) => {
                 self.ai_help.form.set_per_function(per_function)
             }
-            AiHelpAction::SetAssignmentMenu(open) => self.ai_help.form.set_assignment_menu(open),
+            AiHelpAction::SetAssignmentMenu(open) => self.ai_help.form.assignment_menu = open,
             AiHelpAction::Edit(field, text) => self.ai_help.form.set_text(field, text),
-            AiHelpAction::SetModelMenu(field) => self.ai_help.form.set_model_menu(field),
+            AiHelpAction::SetModelMenu(field) => self.ai_help.form.model_menu = field,
             AiHelpAction::PickDiscoveredModel(field, model) => {
                 self.ai_help.form.set_text(field, model);
-                self.ai_help.form.set_model_menu(None);
+                self.ai_help.form.model_menu = None;
             }
             AiHelpAction::CheckAddress | AiHelpAction::Find => return self.find_local_ai_help(cx),
             AiHelpAction::Test => return self.test_ai_help(cx),

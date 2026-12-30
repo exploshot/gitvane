@@ -336,11 +336,11 @@ fn following_the_cursor_preserves_unsent_drafts() {
     let mut model = loaded(true);
     let _ = model.select(0);
     model.set_comment("keep".to_owned());
-    model.set_pull_request_url("https://example.org".to_owned());
+    model.pull_request_url = "https://example.org".to_owned();
     assert!(!model.can_follow_cursor());
     let _ = model.select(0);
     assert_eq!(model.comment(), "keep");
-    assert_eq!(model.pull_request_url(), "https://example.org");
+    assert_eq!(model.pull_request_url, "https://example.org");
     let target = model.selected().expect("selected").clone();
     model.settle_comment(&target, "posted earlier");
     let _ = model.select(1);

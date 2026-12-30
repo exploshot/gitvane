@@ -545,7 +545,7 @@ impl PullRequestBarState {
     }
 
     pub fn unsent_text(&self) -> Vec<&'static str> {
-        let verdict = (!self.verdict.body().trim().is_empty() || !self.held_summaries.is_empty())
+        let verdict = (!self.verdict.body.trim().is_empty() || !self.held_summaries.is_empty())
             .then_some(copy::REVIEW_UNSENT_QUICK_REVIEW);
         let comment = self
             .comment_drafts
@@ -557,7 +557,7 @@ impl PullRequestBarState {
 
     pub fn typed_texts(&self) -> impl Iterator<Item = &str> {
         let summaries = self.held_summaries.values().chain(self.comment_drafts.values());
-        std::iter::once(self.verdict.body()).chain(summaries.map(String::as_str))
+        std::iter::once(self.verdict.body.as_str()).chain(summaries.map(String::as_str))
     }
 
     pub fn discard_unsent_text(&mut self) {
@@ -837,7 +837,7 @@ impl PullRequestBarState {
                     None => {
                         self.verdict.open(verdict);
                         if let Some(body) = self.held_summaries.remove(&CommentDraftKey::of(row)) {
-                            self.verdict.set_body(body);
+                            self.verdict.body = body;
                         }
                         self.verdict
                             .set_approval_without_body(approval_rejects_body(row.provider_kind));
@@ -853,7 +853,7 @@ impl PullRequestBarState {
                 }
             }
             PullRequestBarAction::TypeVerdictBody(body) => {
-                self.verdict.set_body(body);
+                self.verdict.body = body;
                 PullRequestBarEffect::None
             }
             PullRequestBarAction::CancelVerdict => {
@@ -861,8 +861,8 @@ impl PullRequestBarState {
                 PullRequestBarEffect::None
             }
             PullRequestBarAction::DismissVerdict => {
-                if !self.verdict.body().trim().is_empty() {
-                    let body = self.verdict.body().to_owned();
+                if !self.verdict.body.trim().is_empty() {
+                    let body = self.verdict.body.to_owned();
                     self.held_summaries.insert(CommentDraftKey::of(row), body);
                 }
                 self.verdict.close();

@@ -111,7 +111,7 @@ pub fn model_provider_dialog(
             MODEL_LANE_ID,
             RowHeading::new(copy::MODEL_FIELD_LANE, form.lane().about()),
             form.lane().label(),
-            SelectState { open: form.lane_menu(), enabled: true },
+            SelectState { open: form.lane_menu, enabled: true },
             ModelFormAction::SetLaneMenu,
             ModelLane::choices(form.openai_keys())
                 .into_iter()

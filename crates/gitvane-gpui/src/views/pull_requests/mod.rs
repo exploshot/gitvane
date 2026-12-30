@@ -1461,7 +1461,7 @@ impl PullRequestPanel {
 
     fn save_panes(&mut self, cx: &mut Context<Self>) {
         self.pane_persistence
-            .save(SavedPaneWidths { nav: self.nav.width(), detail: self.detail.width() }, cx);
+            .save(SavedPaneWidths { nav: self.nav.width, detail: self.detail.width }, cx);
     }
 
     fn reset_split(&mut self, side: SplitSide, cx: &mut Context<Self>) {
@@ -1479,7 +1479,7 @@ impl PullRequestPanel {
     }
 
     fn set_split_width(&mut self, side: SplitSide, width: f32, _: &mut Context<Self>) {
-        self.layout(side).set_width(width);
+        self.layout(side).width = width;
     }
 }
 

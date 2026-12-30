@@ -34,7 +34,7 @@ impl SettingsView {
         match action {
             LayerAction::Open => self.layers.open(),
             LayerAction::Cancel => self.layers.close(),
-            LayerAction::SetSourceMenu(open) => self.layers.set_source_menu(open),
+            LayerAction::SetSourceMenu(open) => self.layers.source_menu = open,
             LayerAction::PickSource(source) => self.layers.pick_source(source),
             LayerAction::Edit(field, text) => self.layers.set_text(field, text),
             LayerAction::Build => {

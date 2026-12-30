@@ -303,7 +303,7 @@ fn release_confirmation(
     model: &RepositoryPullRequestsModel,
     on_action: &Handler,
 ) -> Option<AnyElement> {
-    let repository = model.repository().filter(|_| model.release_confirming())?;
+    let repository = model.repository().filter(|_| model.release_confirming)?;
     let card = discard_confirmation(
         REPO_PR_RELEASE_CONFIRMATION,
         copy::PR_RELEASE_REPOSITORY_OFFLINE,

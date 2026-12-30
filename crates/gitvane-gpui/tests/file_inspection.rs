@@ -68,36 +68,36 @@ fn ready_detail(paths: &[&str]) -> (DetailModel, u64) {
 #[test]
 fn a_stale_inspection_is_discarded_and_close_resets() {
     let mut detail = ready_detail(&[PATH]).0;
-    let first = detail.inspection_mut().begin(PATH.to_owned(), REVISION.to_owned());
-    let second = detail.inspection_mut().begin(PATH.to_owned(), REVISION.to_owned());
+    let first = detail.inspection.begin(PATH.to_owned(), REVISION.to_owned());
+    let second = detail.inspection.begin(PATH.to_owned(), REVISION.to_owned());
     assert_ne!(first.generation, second.generation);
-    let stale = detail.inspection_mut().apply(first.generation, Ok(history(HISTORY_ENTRIES)));
+    let stale = detail.inspection.apply(first.generation, Ok(history(HISTORY_ENTRIES)));
     assert_eq!(stale, InspectionEffect::Stale);
-    assert_eq!(detail.inspection().status(), InspectionStatus::Loading);
-    detail.inspection_mut().close();
-    assert_eq!(detail.inspection().status(), InspectionStatus::Closed);
-    assert!(!detail.inspection().is_open());
-    assert_eq!(detail.inspection().len(), 0);
+    assert_eq!(detail.inspection.status(), InspectionStatus::Loading);
+    detail.inspection.close();
+    assert_eq!(detail.inspection.status(), InspectionStatus::Closed);
+    assert!(!detail.inspection.is_open());
+    assert_eq!(detail.inspection.len(), 0);
 }
 
 #[test]
 fn a_vanished_repository_is_a_typed_unavailable_state() {
     let mut detail = ready_detail(&[PATH]).0;
-    let request = detail.inspection_mut().begin(PATH.to_owned(), REVISION.to_owned());
+    let request = detail.inspection.begin(PATH.to_owned(), REVISION.to_owned());
     let effect = detail
-        .inspection_mut()
+        .inspection
         .apply(request.generation, Err(Error::RepositoryNotFound { path: PathBuf::from("gone") }));
     assert_eq!(effect, InspectionEffect::Unavailable);
     assert_eq!(
-        detail.inspection().status(),
+        detail.inspection.status(),
         InspectionStatus::Unavailable(Unavailable::Repository(
             RepositoryUnavailableReason::Missing
         ))
     );
-    let request = detail.inspection_mut().begin(PATH.to_owned(), REVISION.to_owned());
+    let request = detail.inspection.begin(PATH.to_owned(), REVISION.to_owned());
     let failed = detail
-        .inspection_mut()
+        .inspection
         .apply(request.generation, Err(Error::Ipc { detail: "closed".to_owned() }));
     assert!(matches!(failed, InspectionEffect::Failed(_)));
-    assert_eq!(detail.inspection().status(), InspectionStatus::Failed);
+    assert_eq!(detail.inspection.status(), InspectionStatus::Failed);
 }

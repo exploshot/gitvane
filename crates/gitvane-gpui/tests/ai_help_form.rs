@@ -105,17 +105,17 @@ fn off_needs_no_model_even_when_fields_are_empty() {
 #[test]
 fn setting_choice_account_or_per_function_closes_their_own_menu() {
     let mut form = AiHelpForm::default();
-    form.set_service_menu(true);
+    form.service_menu = true;
     form.set_choice(AiHelpServiceChoice::Account);
-    assert!(!form.service_menu());
+    assert!(!form.service_menu);
 
-    form.set_account_menu(true);
+    form.account_menu = true;
     form.set_account(account(ACCOUNT_ID));
-    assert!(!form.account_menu());
+    assert!(!form.account_menu);
 
-    form.set_assignment_menu(true);
+    form.assignment_menu = true;
     form.set_per_function(true);
-    assert!(!form.assignment_menu());
+    assert!(!form.assignment_menu);
 }
 
 #[test]
@@ -201,10 +201,10 @@ fn unchanged_reload_preserves_test_results_and_open_menus() {
     let mut form = AiHelpForm::from_settings(&settings);
     for failed in [false, true] {
         assert!(form.accept_test(&settings, Some("Test result".to_owned()), failed));
-        form.set_service_menu(true);
-        form.set_account_menu(true);
-        form.set_assignment_menu(true);
-        form.set_model_menu(Some(AiHelpFormField::SharedModel));
+        form.service_menu = true;
+        form.account_menu = true;
+        form.assignment_menu = true;
+        form.model_menu = Some(AiHelpFormField::SharedModel);
         let before = form.clone();
         form.reload(&settings, &settings);
         assert_eq!(form, before);

@@ -15,7 +15,7 @@ impl ReviewView {
             self.keep_draft_composer(cx);
             cx.notify();
         } else {
-            let target = self.model.diff_mut().range_gesture(gesture);
+            let target = self.model.diff.range_gesture(gesture);
             self.compose(target, ComposerSurface::Diff, cx);
         }
         self.sync_escape_watch(cx);
@@ -32,7 +32,7 @@ impl ReviewView {
     }
 
     pub(super) fn range_held(&self) -> bool {
-        self.model.diff().range_held() || self.card_range.held()
+        self.model.diff.range_held() || self.card_range.held()
     }
 
     pub(super) fn draft_saving(&self) -> bool {
@@ -65,7 +65,7 @@ impl ReviewView {
         if let (Some(target), Some(head)) = (target, self.current_head()) {
             self.drafts.compose(target, surface, head);
             self.held_composes.refill(self.drafts.composer_mut());
-            self.model.form_mut().dismiss();
+            self.model.form.dismiss();
             self.drafts_changed();
         }
         cx.notify();
@@ -113,7 +113,7 @@ impl ReviewView {
         };
         let operation = self
             .revert_target()
-            .and_then(|target| self.model.diff().revert_change_operation(&target, file, hunk));
+            .and_then(|target| self.model.diff.revert_change_operation(&target, file, hunk));
         let Some(operation) = operation else {
             return;
         };
@@ -187,7 +187,7 @@ impl ReviewView {
                         });
                     }
                     if added {
-                        view.model.diff_mut().clear_range();
+                        view.model.diff.clear_range();
                         view.card_range.clear();
                     }
                     view.drafts.inline_open()
@@ -268,16 +268,16 @@ impl ReviewView {
 
     pub(super) fn drafts_changed(&mut self) {
         let optional = self.drafts.count() > 0;
-        self.model.form_mut().set_summary_optional(optional);
-        self.model.diff_mut().set_draft_marks(self.drafts.draft_marks());
+        self.model.form.set_summary_optional(optional);
+        self.model.diff.set_draft_marks(self.drafts.draft_marks());
         let anchor = self.drafts.diff_composer().map(DraftComposer::anchor);
-        self.model.diff_mut().set_composer(anchor);
+        self.model.diff.set_composer(anchor);
     }
 
     pub(super) fn cancel_draft_composer(&mut self, cx: &mut Context<Self>) {
         self.drafts.close_composer();
         if self.drafts.composer().is_none() {
-            self.model.diff_mut().clear_range();
+            self.model.diff.clear_range();
             self.card_range.clear();
         }
         self.drafts_changed();
@@ -297,7 +297,7 @@ impl ReviewView {
             &self.drafts,
             self.current_head().is_some(),
             self.thread_compose.as_ref(),
-            self.model.form(),
+            &self.model.form,
             &self.bar,
         );
         work.hold(self.held_composes.titles());
@@ -312,7 +312,7 @@ impl ReviewView {
             .typed_texts()
             .chain(self.thread_compose.iter().map(ThreadCompose::body))
             .chain(self.held_composes.bodies())
-            .chain([self.model.form().body()])
+            .chain([self.model.form.body.as_str()])
             .chain(self.bar.typed_texts())
             .chain(self.text_editor.typed_texts())
             .map(str::to_owned)
@@ -342,14 +342,14 @@ impl ReviewView {
         self.thread_compose = None;
         self.text_editor.discard();
         self.held_composes.clear();
-        self.model.form_mut().close();
+        self.model.form.close();
         self.bar.discard_unsent_text();
         self.drafts.drop_unsaved_text();
         self.cancel_draft_composer(cx);
     }
 
     pub(super) fn submit(&mut self, cx: &mut Context<Self>) {
-        let Some(verdict) = self.model.form().verdict() else {
+        let Some(verdict) = self.model.form.verdict() else {
             return self.report(
                 copy::REVIEW_SUBMIT_FAILED,
                 &refused(copy::REVIEW_VERDICT_REQUIRED),
@@ -502,7 +502,7 @@ impl ReviewView {
     }
 
     fn restore_review(&mut self, unsent: UnsentReview) {
-        self.model.form_mut().give_back(unsent.verdict, unsent.body);
+        self.model.form.give_back(unsent.verdict, unsent.body);
     }
 
     pub(super) fn submit_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -524,7 +524,7 @@ impl ReviewView {
         } else if self.drafts.dialog_composer().is_some() {
             self.dismiss_draft_composer(cx);
         } else {
-            self.model.form_mut().dismiss();
+            self.model.form.dismiss();
         }
     }
 
@@ -538,10 +538,10 @@ impl ReviewView {
             compose.set_body(body);
         } else if let Some(composer) = self.drafts.composer_mut() {
             if !composer.saving() {
-                composer.set_body(body);
+                composer.body = body;
             }
         } else {
-            self.model.form_mut().set_body(body);
+            self.model.form.body = body;
         }
     }
 
@@ -551,7 +551,7 @@ impl ReviewView {
             return;
         };
         let lines = (target.side == DiffSide::New)
-            .then(|| self.model.diff().new_side_lines(&target.path, target.first, target.line))
+            .then(|| self.model.diff.new_side_lines(&target.path, target.first, target.line))
             .flatten();
         match (lines, self.drafts.composer_mut()) {
             (Some(lines), Some(composer)) => composer.append_suggestion(&lines),
@@ -618,7 +618,7 @@ impl ReviewView {
             return;
         }
         let mut compose = ThreadCompose::new(composer.thread_kind(), String::new());
-        compose.set_body(composer.body().to_owned());
+        compose.set_body(composer.body.to_owned());
         self.cancel_draft_composer(cx);
         compose.begin_saving();
         let write = compose.write();
@@ -666,7 +666,7 @@ impl ReviewView {
                 return;
             }
         };
-        self.model.diff_mut().dismiss_prompt();
+        self.model.diff.dismiss_prompt();
         self.threads_writing.extend(key.clone());
         let writing = self.runtime.write_provider_review_comment(request);
         self.spawn_tracked(
@@ -728,7 +728,7 @@ impl ReviewView {
                         (status, _) => status.text().to_owned(),
                     };
                     if view.model.target().key() == key {
-                        view.model.diff_mut().bridge_comment(comment_id, bridge);
+                        view.model.diff.bridge_comment(comment_id, bridge);
                     }
                     view.messages.update(cx, |messages, cx| {
                         messages.push_severity(MessageSeverity::Info, text, None, None, cx)

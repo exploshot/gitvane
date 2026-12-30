@@ -40,7 +40,7 @@ fn run_button(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -
 }
 
 fn toolbar(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div {
-    let active = model.runs().filter();
+    let active = model.runs().filter;
     let filters = RunFilter::EVERY.into_iter().map(|filter| {
         selectable_tab(
             flow_run_filter_id(filter.label()),

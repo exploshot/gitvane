@@ -51,14 +51,14 @@ impl ReviewView {
 
     pub(super) fn slot_diff(&self, slot: DiffSlot) -> &DiffModel {
         match slot {
-            DiffSlot::Request => self.model.diff(),
+            DiffSlot::Request => &self.model.diff,
             DiffSlot::Commit => &self.commits.diff,
         }
     }
 
     pub(super) fn slot_diff_mut(&mut self, slot: DiffSlot) -> &mut DiffModel {
         match slot {
-            DiffSlot::Request => self.model.diff_mut(),
+            DiffSlot::Request => &mut self.model.diff,
             DiffSlot::Commit => &mut self.commits.diff,
         }
     }
@@ -88,7 +88,7 @@ impl ReviewView {
     }
 
     pub(super) fn load_commits(&mut self, cx: &mut Context<Self>) {
-        if self.model.side_tab() != ReviewSideTab::Commits {
+        if self.model.side_tab != ReviewSideTab::Commits {
             return;
         }
         let (Some(key), Some(head)) = (self.snapshot_key.clone(), self.current_head()) else {
@@ -176,7 +176,7 @@ impl ReviewView {
                     Ok(true) => {
                         view.before_commit = place.or_else(|| view.before_commit.take());
                         view.pending_jump = None;
-                        let layout = view.model.diff().layout();
+                        let layout = view.model.diff.layout();
                         view.shown_diff_mut().set_layout(layout);
                         view.select_commit_file(0, cx);
                     }
@@ -199,8 +199,8 @@ impl ReviewView {
     }
 
     pub(super) fn step_commit(&mut self, delta: isize, cx: &mut Context<Self>) {
-        if self.model.side_tab() != ReviewSideTab::Commits {
-            self.model.set_side_tab(ReviewSideTab::Commits);
+        if self.model.side_tab != ReviewSideTab::Commits {
+            self.model.side_tab = ReviewSideTab::Commits;
             self.load_commits(cx);
         }
         if let Some(index) = self.commits.neighbour(delta) {

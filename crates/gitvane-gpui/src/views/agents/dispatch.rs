@@ -70,7 +70,7 @@ impl AgentsView {
         self.runs_job(
             RunsJob::load(None),
             work,
-            |view, accounts, _| view.model.set_accounts(accounts),
+            |view, accounts, _| view.model.accounts = accounts,
             cx,
         );
     }

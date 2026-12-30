@@ -627,7 +627,7 @@ pub struct CommandsModel {
     draft: RepositoryCommandOptions,
     open: Option<CommandKind>,
     running: Option<CommandKind>,
-    pull_job: Option<u64>,
+    pub pull_job: Option<u64>,
     pull_outcome: Option<(String, Vec<SharedString>)>,
     push_no_verify: bool,
     push_remote_picked: bool,
@@ -737,10 +737,6 @@ impl CommandsModel {
         self.running
     }
 
-    pub fn pull_job(&self) -> Option<u64> {
-        self.pull_job
-    }
-
     pub fn pull_outcome_for(&self, branch: Option<&str>) -> &[SharedString] {
         match (&self.pull_outcome, branch) {
             (Some((recorded, lines)), Some(current)) if recorded == current => lines,
@@ -774,10 +770,6 @@ impl CommandsModel {
         let plan = plan.overwrite(report, protected)?;
         self.running = Some(plan.kind);
         Some(plan)
-    }
-
-    pub fn set_pull_job(&mut self, job: Option<u64>) {
-        self.pull_job = job;
     }
 
     pub fn finish(&mut self) {

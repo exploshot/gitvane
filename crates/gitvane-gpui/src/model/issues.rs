@@ -517,7 +517,7 @@ pub struct IssuesModel {
     pub cached_provider: bool,
     provider_refresh: bool,
     draft: String,
-    prefix: String,
+    pub prefix: String,
     state: IssueStateFilter,
     sort: IssueSort,
     source: Option<IssueOrigin>,
@@ -546,9 +546,9 @@ pub struct IssuesModel {
     status_menu: bool,
     detail_expanded: bool,
     comments: BTreeMap<IssueTarget, String>,
-    pull_request_url: String,
-    pull_request_title: String,
-    write_busy: bool,
+    pub pull_request_url: String,
+    pub pull_request_title: String,
+    pub write_busy: bool,
     tracker_paging: Paging,
     listing: Option<IssueListing>,
     toggles: IssueDetailToggles,
@@ -723,14 +723,6 @@ impl IssuesModel {
         self.draft = draft;
         self.stale();
         self.unlatch();
-    }
-
-    pub fn prefix(&self) -> &str {
-        &self.prefix
-    }
-
-    pub fn set_prefix(&mut self, prefix: String) {
-        self.prefix = prefix;
     }
 
     pub fn clear_prefix(&mut self) {
@@ -1867,14 +1859,6 @@ impl IssuesModel {
         }
     }
 
-    pub fn write_busy(&self) -> bool {
-        self.write_busy
-    }
-
-    pub fn set_write_busy(&mut self, busy: bool) {
-        self.write_busy = busy;
-    }
-
     pub fn selected(&self) -> Option<&IssueTarget> {
         self.selected.as_ref()
     }
@@ -1942,22 +1926,6 @@ impl IssuesModel {
 
     pub fn discard_comment_drafts(&mut self) {
         self.comments.clear();
-    }
-
-    pub fn pull_request_url(&self) -> &str {
-        &self.pull_request_url
-    }
-
-    pub fn set_pull_request_url(&mut self, url: String) {
-        self.pull_request_url = url;
-    }
-
-    pub fn pull_request_title(&self) -> &str {
-        &self.pull_request_title
-    }
-
-    pub fn set_pull_request_title(&mut self, title: String) {
-        self.pull_request_title = title;
     }
 
     pub fn settle_comment(&mut self, target: &IssueTarget, posted: &str) {

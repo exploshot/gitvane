@@ -902,14 +902,14 @@ pub struct MultiplanTab {
     pub(crate) goal_editing: bool,
     reported_cycle: Option<String>,
     window: WindowDraft,
-    goal: String,
+    pub goal: String,
     stack_pick: StackPick,
     pub(crate) title: String,
     graph_focus: Option<String>,
     changed: BTreeSet<String>,
     queue_collapsed: bool,
-    queue_query: String,
-    deleting: bool,
+    pub queue_query: String,
+    pub deleting: bool,
     history: Vec<i64>,
     past: Option<PastRevision>,
     wanted: Option<i64>,
@@ -1262,24 +1262,8 @@ impl MultiplanTab {
         self.presence.own(graph, world, self.graph_focus())
     }
 
-    pub fn deleting(&self) -> bool {
-        self.deleting
-    }
-
-    pub fn set_deleting(&mut self, deleting: bool) {
-        self.deleting = deleting;
-    }
-
     pub fn toggle_queue(&mut self) {
         self.queue_collapsed = !self.queue_collapsed;
-    }
-
-    pub fn queue_query(&self) -> &str {
-        &self.queue_query
-    }
-
-    pub fn set_queue_query(&mut self, query: String) {
-        self.queue_query = query;
     }
 
     pub fn focus_graph(&mut self, id: &str) -> Result<()> {
@@ -1343,10 +1327,6 @@ impl MultiplanTab {
         }
     }
 
-    pub fn goal(&self) -> &str {
-        &self.goal
-    }
-
     pub fn saved_goal(&self) -> Option<&str> {
         self.snapshot
             .as_ref()
@@ -1377,10 +1357,6 @@ impl MultiplanTab {
         self.snapshot.as_ref().is_some_and(|snapshot| {
             snapshot.multiplan.goal.as_deref().map_or(!draft.is_empty(), |goal| goal != draft)
         })
-    }
-
-    pub fn set_goal(&mut self, text: String) {
-        self.goal = text;
     }
 
     pub fn goal_request(&self) -> Result<(String, String, i64)> {

@@ -267,7 +267,7 @@ impl AgentsView {
 
     fn open_task(&mut self, repository: PathBuf, cx: &mut Context<Self>) {
         self.repository_picker = false;
-        self.runs.set_mode(AgentsMode::Runs);
+        self.runs.mode = AgentsMode::Runs;
         self.runs.close_window();
         self.task = self.task_drafts.resume(Some(&repository));
         self.task_repository = Some(repository);
@@ -482,7 +482,7 @@ impl AgentsView {
             self.reload.begin();
         }
         if job.pending {
-            self.model.set_pending(true);
+            self.model.pending = true;
             cx.notify();
         }
         let (jobs, messages, epoch) = (self.jobs.clone(), self.messages.clone(), self.epoch);
@@ -495,7 +495,7 @@ impl AgentsView {
             cx,
             move |view, outcome, cx| {
                 if job.pending {
-                    view.model.set_pending(false);
+                    view.model.pending = false;
                 }
                 settle(view);
                 if !job.flow && view.epoch != epoch {
@@ -1028,7 +1028,7 @@ impl AgentsView {
     }
 
     fn load_model_pool(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
-        if self.model.accounts().is_empty() {
+        if self.model.accounts.is_empty() {
             self.load_accounts(cx);
         }
         let work = self.runs_backend.model_pool(run_id);
@@ -1053,7 +1053,7 @@ impl AgentsView {
     fn run_action(&mut self, action: AgentRunAction, cx: &mut Context<Self>) {
         match action {
             AgentRunAction::SetMode(mode) => {
-                self.runs.set_mode(mode);
+                self.runs.mode = mode;
                 if mode.needs_runs() && !self.runs.loaded() {
                     self.reload_runs(cx);
                 }
@@ -1143,7 +1143,7 @@ impl AgentsView {
             AgentRunAction::EditTask(field, text) => {
                 self.update_task(|draft| draft.set(field, text))
             }
-            AgentRunAction::SetTaskKind(kind) => self.update_task(|draft| draft.set_kind(kind)),
+            AgentRunAction::SetTaskKind(kind) => self.update_task(|draft| draft.kind = kind),
             AgentRunAction::ClearTaskBase => {
                 self.update_task(AgentTaskDraft::clear_base);
                 self.load_task_branches(cx);
@@ -1155,7 +1155,7 @@ impl AgentsView {
                 self.update_task(|draft| draft.pick_branch(slot, name))
             }
             AgentRunAction::SetTaskAccountMenu(open) => {
-                self.update_task(|draft| draft.set_account_menu(open))
+                self.update_task(|draft| draft.account_menu = open)
             }
             AgentRunAction::PickTaskAccount(account) => {
                 self.update_task(|draft| draft.pick_account(account))
@@ -1273,7 +1273,7 @@ impl AgentsView {
     }
 
     pub fn open_mode(&mut self, mode: AgentsMode, cx: &mut Context<Self>) {
-        self.runs.set_mode(mode);
+        self.runs.mode = mode;
         cx.notify();
     }
 
@@ -1286,7 +1286,7 @@ impl AgentsView {
         self.sync_setup(cx);
         self.model.reset_preflight();
         self.sync_preflight(cx);
-        if self.runs.mode().needs_runs() && !self.runs.loaded() {
+        if self.runs.mode.needs_runs() && !self.runs.loaded() {
             self.reload_runs(cx);
         } else if self.store_changed {
             self.refresh_changed_runs(cx);
@@ -1294,7 +1294,7 @@ impl AgentsView {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
-        if self.model.pending() {
+        if self.model.pending {
             return;
         }
         let work = self.backend.load();
@@ -1587,7 +1587,7 @@ impl AgentsView {
     }
 
     fn pick_import(&mut self, cx: &mut Context<Self>) {
-        self.model.set_pending(true);
+        self.model.pending = true;
         let picked = cx.prompt_for_paths(file_options(copy::FLOWS_IMPORT_PROMPT, false));
         let (backend, jobs, messages) =
             (self.backend.clone(), self.jobs.clone(), self.messages.clone());
@@ -1610,7 +1610,7 @@ impl AgentsView {
                 return;
             };
             view.update(cx, |view, cx| {
-                view.model.set_pending(false);
+                view.model.pending = false;
                 match outcome {
                     Some(Ok(text)) if view.model.importing() => {
                         view.model.set_text(FlowField::ImportText, text);
@@ -1675,7 +1675,7 @@ impl AgentsView {
             | FlowAction::SubmitImport
             | FlowAction::Duplicate(_)
             | FlowAction::SetArchived { .. }
-                if self.model.pending() => {}
+                if self.model.pending => {}
             FlowAction::Focus(field) => {
                 self.edit(cx, |model| model.focus(Some(field)));
             }
@@ -1724,7 +1724,7 @@ impl AgentsView {
                 self.discard_draft(cx);
             }
             FlowAction::SetAgentMenu(open) => {
-                self.model.set_agent_menu(open);
+                self.model.agent_menu = open;
                 if open {
                     self.load_accounts(cx);
                 }
@@ -1891,33 +1891,33 @@ impl AgentsView {
     fn split(&self, id: &'static str, side: SplitSide, cx: &mut Context<Self>) -> Stateful<Div> {
         split_pane_handle(
             id,
-            self.model.panes().dragging(side),
+            self.model.panes.dragging(side),
             side.axis(),
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                this.model.panes_mut().begin(side.pointer(event.position));
+                this.model.panes.begin(side.pointer(event.position));
                 cx.notify();
             }),
             cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.model.panes_mut().reset();
+                this.model.panes.reset();
                 cx.notify();
             }),
         )
     }
 
     fn drag_to(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        if !self.model.panes().is_dragging() {
+        if !self.model.panes.is_dragging() {
             return;
         }
         if event.pressed_button == Some(MouseButton::Left) {
-            self.model.panes_mut().drag_to(f32::from(event.position.x));
+            self.model.panes.drag_to(f32::from(event.position.x));
         } else {
-            self.model.panes_mut().end();
+            self.model.panes.end();
         }
         cx.notify();
     }
 
     fn end_drag(&mut self, cx: &mut Context<Self>) {
-        if self.model.panes_mut().end() {
+        if self.model.panes.end() {
             cx.notify();
         }
     }
@@ -1988,12 +1988,11 @@ impl Render for AgentsView {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             );
-        let asking =
-            self.runs.mode() == AgentsMode::Runs && self.start_question.question().is_some();
+        let asking = self.runs.mode == AgentsMode::Runs && self.start_question.question().is_some();
         self.question_focus.follow_inside(asking, window, cx);
-        let window_open = self.runs.mode() == AgentsMode::Runs && self.runs.window().is_some();
+        let window_open = self.runs.mode == AgentsMode::Runs && self.runs.window().is_some();
         self.window_focus.follow_inside(window_open, window, cx);
-        let modal_open = self.model.release().is_open()
+        let modal_open = self.model.release.is_open()
             || self.model.run().is_open()
             || self.model.window().is_some_and(|window| window != FlowWindow::Discard);
         self.release_focus.follow_inside(modal_open, window, cx);
@@ -2013,11 +2012,11 @@ impl Render for AgentsView {
             })
             .collect()
         });
-        let header = (self.runs.mode() == AgentsMode::Runs)
+        let header = (self.runs.mode == AgentsMode::Runs)
             .then(|| agent_mode_header(&self.runs, repository.clone(), picker, &on_run_action));
-        let body = match self.runs.mode() {
+        let body = match self.runs.mode {
             AgentsMode::Runs => {
-                let width = self.model.panes().rail().rendered_width();
+                let width = self.model.panes.rail().rendered_width();
                 let workspace = {
                     let model = &self.channels.model;
                     let calls = model.tooling.ready().into_iter().flat_map(|tools| &tools.calls);
@@ -2035,7 +2034,7 @@ impl Render for AgentsView {
                         now_seconds: now,
                         activity: &activity,
                         changed_files,
-                        accounts: self.model.accounts(),
+                        accounts: &self.model.accounts,
                     };
                     row()
                         .child(agent_run_list(
@@ -2055,7 +2054,7 @@ impl Render for AgentsView {
                     .children(agent_run_confirmation(&self.runs, &on_run_action))
                     .children(agent_task_dialog(
                         self.task.as_ref().zip(self.task_repository.as_deref()),
-                        self.model.accounts(),
+                        &self.model.accounts,
                         &self.task_focus,
                         &on_run_action,
                     ))

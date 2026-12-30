@@ -996,7 +996,7 @@ impl ReviewView {
             None => !log_only && (self.mode == ReviewMode::Constellation || !canvas_only),
         };
         let merge_bar_hidden = matches!(action, ReviewAction::Merge | ReviewAction::AutoMerge)
-            && (self.mode != ReviewMode::Files || self.model.side_tab() != ReviewSideTab::Overview);
+            && (self.mode != ReviewMode::Files || self.model.side_tab != ReviewSideTab::Overview);
         let loaded_only = matches!(
             action,
             ReviewAction::OpenConversationComment
@@ -1010,7 +1010,7 @@ impl ReviewView {
         self.thread_compose.is_none()
             && !mark_hidden
             && (!self.drafts.editing() || (rerun_dismissal && self.drafts.composer().is_none()))
-            && self.model.form().verdict().is_none()
+            && self.model.form.verdict().is_none()
             && permitted
             && !merge_bar_hidden
             && (!loaded_only || self.model.availability() == ReviewAvailability::Ready)
@@ -1265,18 +1265,18 @@ impl ReviewView {
     }
 
     fn show_thread_in_side_pane(&mut self, index: usize) {
-        self.model.set_side_tab(ReviewSideTab::Threads);
+        self.model.side_tab = ReviewSideTab::Threads;
         let hidden = self
             .model
             .threads()
             .get(index)
-            .is_some_and(|thread| !self.model.diff().thread_ui().shows(thread));
+            .is_some_and(|thread| !self.model.diff.thread_ui().shows(thread));
         if hidden {
-            self.model.diff_mut().list_threads(ThreadListIntent::ClearFilters);
+            self.model.diff.list_threads(ThreadListIntent::ClearFilters);
         }
         if let Some(slot) = thread_slot(
             self.model.threads(),
-            self.model.diff().thread_ui(),
+            self.model.diff.thread_ui(),
             index,
             self.model.pending_review().is_some(),
         ) {
@@ -1310,7 +1310,7 @@ impl ReviewView {
         match self.model.reveal_thread(index) {
             Ok(row) => {
                 if let Some(row) = row {
-                    let heights = self.model.diff().row_heights(flow_width_px(&self.scroll));
+                    let heights = self.model.diff.row_heights(flow_width_px(&self.scroll));
                     jump_to_row(&self.scroll, &heights, row);
                 }
                 let moved = self.model.selected() != selected;
@@ -1331,19 +1331,16 @@ impl ReviewView {
 
     fn thread_intent(&mut self, intent: ThreadIntent, cx: &mut Context<Self>) {
         match intent {
-            ThreadIntent::Toggle(id) => self.model.diff_mut().toggle_thread(id),
+            ThreadIntent::Toggle(id) => self.model.diff.toggle_thread(id),
             ThreadIntent::ShowFull(id) => {
-                self.model.diff_mut().expand_thread(id);
+                self.model.diff.expand_thread(id);
                 self.show_thread_in_side_pane(id);
             }
-            ThreadIntent::Expand(at) => {
-                self.model.diff_mut().toggle_minimized(at.thread, at.comment)
+            ThreadIntent::Expand(at) => self.model.diff.toggle_minimized(at.thread, at.comment),
+            ThreadIntent::Ask(at, kind) => {
+                self.model.diff.ask_comment(at.thread, CommentPrompt { comment: at.comment, kind })
             }
-            ThreadIntent::Ask(at, kind) => self
-                .model
-                .diff_mut()
-                .ask_comment(at.thread, CommentPrompt { comment: at.comment, kind }),
-            ThreadIntent::Dismiss => self.model.diff_mut().dismiss_prompt(),
+            ThreadIntent::Dismiss => self.model.diff.dismiss_prompt(),
             ThreadIntent::Reply(thread) => {
                 let target = self.model.reply_target(thread);
                 self.open_thread_compose(target.map(|kind| (kind, String::new())), cx);
@@ -1359,7 +1356,7 @@ impl ReviewView {
             ThreadIntent::ApplySuggestion(at) => self.apply_suggestion(at, cx),
             ThreadIntent::Resolve(thread) => self.write_thread(ThreadWrite::Resolve { thread }, cx),
             ThreadIntent::React(at, reaction) => {
-                self.model.diff_mut().dismiss_prompt();
+                self.model.diff.dismiss_prompt();
                 self.write_thread(ThreadWrite::React(at, reaction), cx)
             }
             ThreadIntent::Delete(at) => self.write_thread(ThreadWrite::Delete(at), cx),
@@ -1370,7 +1367,7 @@ impl ReviewView {
             ThreadIntent::OpenAgentThread(at) => match self.model.agent_bridge_fields(at) {
                 Ok((_, id, ..)) => {
                     let destination =
-                        self.model.diff().thread_ui().agent_thread(&id).and_then(|bridge| {
+                        self.model.diff.thread_ui().agent_thread(&id).and_then(|bridge| {
                             Some((bridge, bridge.receiving_run?, self.linked.as_ref()?))
                         });
                     match destination {
@@ -1411,16 +1408,16 @@ impl ReviewView {
     fn apply_pending_jump(&mut self) {
         let row = match &self.pending_jump {
             Some(PendingJump::Line(path, side, line)) => {
-                self.model.diff_mut().reveal_line(path, *side, *line)
+                self.model.diff.reveal_line(path, *side, *line)
             }
             Some(PendingJump::Thread(thread)) => {
                 let index = self.model.threads().iter().position(|known| known.same_thread(thread));
-                index.and_then(|index| self.model.diff().thread_row(index))
+                index.and_then(|index| self.model.diff.thread_row(index))
             }
             None => return,
         };
         if let Some(row) = row {
-            let heights = self.model.diff().row_heights(flow_width_px(&self.scroll));
+            let heights = self.model.diff.row_heights(flow_width_px(&self.scroll));
             jump_to_row(&self.scroll, &heights, row);
             self.pending_jump = None;
         }
@@ -1625,11 +1622,11 @@ impl ReviewView {
     }
 
     fn set_split_width(&mut self, side: SplitSide, width: f32, cx: &mut Context<Self>) {
-        self.panes.update(cx, |panes, _| panes.layout_mut(side).set_width(width));
+        self.panes.update(cx, |panes, _| panes.layout_mut(side).width = width);
     }
 
     fn range_row_at(&self, position: Point<Pixels>) -> usize {
-        let heights = self.model.diff().row_heights(flow_width_px(&self.scroll));
+        let heights = self.model.diff.row_heights(flow_width_px(&self.scroll));
         let from_top = f32::from(position.y - self.scroll.bounds().origin.y);
         heights.index_at(from_top - f32::from(self.scroll.offset().y))
     }
@@ -1643,12 +1640,12 @@ impl ReviewView {
     }
 
     fn extend_to_pointer(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        if !self.model.diff().range_held() {
+        if !self.model.diff.range_held() {
             return;
         }
         let scrolled = self.autoscroll_range(position);
         let row = self.range_row_at(position);
-        if self.model.diff_mut().extend_range_to_row(row) || scrolled {
+        if self.model.diff.extend_range_to_row(row) || scrolled {
             cx.notify();
         }
     }
@@ -1688,7 +1685,7 @@ impl ReviewView {
 
     fn end_gesture(&mut self, cx: &mut Context<Self>) {
         self.autoscroll_at = None;
-        self.model.diff_mut().abandon_range();
+        self.model.diff.abandon_range();
         self.card_range.abandon();
         self.sync_escape_watch(cx);
         cx.notify();
@@ -1714,7 +1711,7 @@ impl ReviewView {
         };
         let step = direction * theme::DIFF_AUTOSCROLL_PX_PER_SECOND * elapsed;
         let deepest =
-            self.model.diff().row_heights(flow_width_px(&self.scroll)).deepest_offset(viewport);
+            self.model.diff.row_heights(flow_width_px(&self.scroll)).deepest_offset(viewport);
         let offset = self.scroll.offset();
         let next = (f32::from(offset.y) + step).clamp(-deepest, 0.0);
         self.scroll.set_offset(point(offset.x, px(next)));
@@ -1722,11 +1719,11 @@ impl ReviewView {
     }
 
     fn finish_pointer(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        if self.model.diff().range_held() {
+        if self.model.diff.range_held() {
             self.autoscroll_at = None;
             let row = self.range_row_at(position);
-            let target = self.model.diff_mut().finish_range_at_row(row);
-            self.model.diff_mut().abandon_range();
+            let target = self.model.diff.finish_range_at_row(row);
+            self.model.diff.abandon_range();
             self.compose(target, ComposerSurface::Diff, cx);
         }
         if self.card_range.held() {
@@ -1767,8 +1764,7 @@ impl ReviewView {
 
     fn save_panes(&mut self, cx: &mut Context<Self>) {
         let panes = self.panes.read(cx);
-        let saved =
-            store::SavedPaneWidths { nav: panes.tree().width(), detail: panes.side().width() };
+        let saved = store::SavedPaneWidths { nav: panes.tree().width, detail: panes.side().width };
         self.pane_persistence.save(saved, cx);
     }
 
@@ -1875,7 +1871,7 @@ impl ReviewView {
                     && self.model.verdict_block(verdict).is_none()
                 {
                     self.keep_draft_composer(cx);
-                    self.model.form_mut().open(verdict);
+                    self.model.form.open(verdict);
                     self.load_drafts(cx);
                 }
             }
@@ -1889,18 +1885,18 @@ impl ReviewView {
                     }
                 }
             }
-            ReviewAction::CancelSubmit => self.model.form_mut().close(),
+            ReviewAction::CancelSubmit => self.model.form.close(),
             ReviewAction::DismissReviewDialog => self.dismiss_review_dialog(cx),
             ReviewAction::DismissDraftComment => self.dismiss_draft_composer(cx),
             ReviewAction::DismissDraftEdit => self.drafts.hold_inline_edit(),
             ReviewAction::TypeBody(body) => self.type_body(body),
             ReviewAction::InsertSuggestion => self.insert_suggestion(cx),
             ReviewAction::Thread(intent) => self.thread_intent(intent, cx),
-            ReviewAction::ThreadList(intent) => self.model.diff_mut().list_threads(intent),
+            ReviewAction::ThreadList(intent) => self.model.diff.list_threads(intent),
             ReviewAction::SubmitThreadCompose => self.submit_thread_compose(cx),
             ReviewAction::CancelThreadCompose => self.cancel_thread_compose(),
             ReviewAction::SelectSideTab(tab) => {
-                self.model.set_side_tab(tab);
+                self.model.side_tab = tab;
                 if tab == ReviewSideTab::Checks {
                     self.load_ci(cx);
                 }

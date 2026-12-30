@@ -75,17 +75,7 @@ pub(super) struct ModelProvidersState {
     generation: u64,
     active_runs: HashSet<AgentRunId>,
     pub(super) busy: ModelBusy,
-    menu: Option<String>,
-}
-
-impl ModelProvidersState {
-    pub(super) fn menu(&self) -> Option<&str> {
-        self.menu.as_deref()
-    }
-
-    pub(super) fn set_menu(&mut self, row: Option<String>) {
-        self.menu = row;
-    }
+    pub menu: Option<String>,
 }
 
 impl SettingsView {
@@ -116,7 +106,12 @@ impl SettingsView {
         rows: &'a [ManagedRow],
         on_command: &'a ActionHandler<ManagedCommand>,
     ) -> ProviderCards<'a> {
-        ProviderCards { rows, busy: &self.models.busy, menu: self.models.menu(), on_command }
+        ProviderCards {
+            rows,
+            busy: &self.models.busy,
+            menu: self.models.menu.as_deref(),
+            on_command,
+        }
     }
 
     pub(super) fn model_modal(
@@ -137,7 +132,7 @@ impl SettingsView {
         match action {
             ModelFormAction::OpenAdd => form.open_add(openai_keys_enabled()),
             ModelFormAction::Edit(field, text) => form.set_text(field, text),
-            ModelFormAction::SetLaneMenu(open) => form.set_lane_menu(open),
+            ModelFormAction::SetLaneMenu(open) => form.lane_menu = open,
             ModelFormAction::PickLane(lane) => form.pick_lane(lane),
             ModelFormAction::FewerRuns => form.fewer_runs(),
             ModelFormAction::MoreRuns => form.more_runs(),

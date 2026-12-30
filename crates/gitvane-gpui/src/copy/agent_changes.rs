@@ -14,7 +14,6 @@ pub const AGENT_CHANGES_NOT_READ: &str = "The changes could not be read in time.
 pub const AGENT_CHANGES_STARTED_FROM: &str = "Started from";
 pub const AGENT_OUTPUT_LATEST: &str = "Latest output";
 pub const AGENT_OUTPUT_NONE_YET: &str = "No output yet.";
-pub const JOB_LOADING_AGENT_CHANGES: &str = "Reading the changed files";
 pub const AGENT_CHANGES_LOAD_FAILED: &str = "Could not read the changed files of the run";
 pub const AGENT_CHANGES_LOAD_GROUP: &str = "agent-changes-load";
 pub const AGENT_OUTPUT_LOAD_FAILED: &str = "Could not read the latest output of the run";

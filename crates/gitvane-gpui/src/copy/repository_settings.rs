@@ -49,8 +49,6 @@ pub const JOB_SAVING_REPOSITORY_SETTING: &str = "Saving repository setting";
 pub const REPO_SETTINGS_AUTHORIZE: &str = "Choose folder to authorize";
 pub const REPO_SETTINGS_AUTHORIZING: &str = "Choosing folder\u{2026}";
 pub const REPO_SETTINGS_GROUP_ACCESS_ALL: &str = "Repositories with access";
-pub const REPO_SETTINGS_ACCESS_REMOTE: &str =
-    "Access to a remote repository is decided on the remote computer.";
 pub const REPO_SETTINGS_GRANT_MISSING: &str = "No access";
 pub const REPO_SETTINGS_AUTHORIZE_PROMPT: &str = "Authorize";
 pub const JOB_AUTHORIZING_GRANT: &str = "Authorizing repository access";

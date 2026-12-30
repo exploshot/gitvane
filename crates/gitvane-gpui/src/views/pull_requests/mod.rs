@@ -1734,7 +1734,8 @@ impl Render for PullRequestPanel {
             }))
         };
         let local_body = self.local_selected.then(|| {
-            local_pull_requests_list(&self.local_groups, &on_local_row).into_any_element()
+            local_pull_requests_list(&self.local_groups, self.sort, &on_local_row)
+                .into_any_element()
         });
         let handlers = PullRequestCentreHandlers {
             on_action: &on_action,

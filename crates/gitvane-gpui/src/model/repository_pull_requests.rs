@@ -272,6 +272,7 @@ fn local_row(record: &LocalPullRequest, now_seconds: i64) -> LocalRowView {
             .chain([state.to_owned()])
             .collect::<Vec<_>>()
             .join(copy::DOT_SEPARATOR),
+        committed_at: record.head_committed_at,
     }
 }
 
@@ -281,6 +282,7 @@ pub struct LocalRowView {
     pub id: String,
     pub title: String,
     pub reference: String,
+    pub committed_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

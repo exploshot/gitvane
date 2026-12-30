@@ -1,8 +1,10 @@
+use std::cmp::Reverse;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
 use gitvane_core::repository_pull_requests::{LocalListing, RepositoryPullRequests};
 
+use super::pr_list_query::PrListSort;
 use super::repository_pull_requests::{LocalRowView, local_rows};
 use super::times::epoch_seconds;
 
@@ -28,6 +30,17 @@ impl LocalPullRequestGroup {
             },
             _ => None,
         }
+    }
+
+    pub fn sorted(&self, sort: PrListSort) -> Vec<&LocalRowView> {
+        let mut rows: Vec<_> = self.rows.iter().collect();
+        match sort {
+            PrListSort::Oldest => rows.sort_by_key(|row| row.committed_at),
+            PrListSort::Newest | PrListSort::Updated | PrListSort::Comments | PrListSort::Size => {
+                rows.sort_by_key(|row| Reverse(row.committed_at))
+            }
+        }
+        rows
     }
 }
 

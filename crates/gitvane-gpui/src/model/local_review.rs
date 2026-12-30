@@ -563,12 +563,7 @@ impl LocalReviewModel {
         Some(LocalReviewView {
             runs: &self.runs,
             sendable: self.sendable(),
-            header: format!(
-                "{}{}{}",
-                snapshot.record.title,
-                copy::DOT_SEPARATOR,
-                snapshot.record.id.as_str()
-            ),
+            header: snapshot.record.title.clone(),
             meta: LocalReviewMeta {
                 base: short_oid(snapshot.record.base_oid.as_str()),
                 head: short_oid(snapshot.record.head_oid.as_str()),

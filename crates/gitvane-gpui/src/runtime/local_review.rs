@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use git_engine::GitEnvironmentPolicy;
 use gitvane_core::stack_journal::block_on;
-use shared_errors::{Error, Result};
+use shared_errors::{AgentRunError, Error, Result};
 use shared_types::endpoint::is_remote_endpoint;
 use shared_types::local_agent_review::{
     LocalAgentReviewAvailability, LocalAgentReviewListOutcome, LocalAgentReviewOutcome,
@@ -11,7 +11,7 @@ use shared_types::local_agent_review::{
     SettleLocalAgentSuggestionRequest, StartLocalAgentReviewRequest,
 };
 use shared_types::{
-    AdvanceLocalPullRequestHeadRequest, AgentRunId, DiffFile, DiffSide,
+    AdvanceLocalPullRequestHeadRequest, AgentRun, AgentRunId, DiffFile, DiffSide,
     GetLatestLocalCheckRunRequest, LocalCheckRunRefusal, LocalMergeRefusal, LocalMergeStrategy,
     LocalPullRequestAdvanceOutcome, LocalPullRequestAdvanceRefusal, LocalPullRequestDiffRefusal,
     LocalPullRequestId, LocalPullRequestRecord, LocalPullRequestSource, LocalReviewAuthor,
@@ -33,11 +33,12 @@ use workspace_runtime::local_review_quality::{self, LocalReviewSnapshotRead};
 
 use super::{RepositoryRuntime, RuntimeFuture, agent_bus_unavailable, repository_text, run_on};
 use crate::copy;
+use crate::messages::escape_control;
+use crate::model::times::absolute_label;
 use crate::model::{AgentReviewDigest, AgentSuggestionRow, LocalReviewSnapshot, MergeChoice};
 use crate::pull_requests::now_seconds;
 use shared_types::agent_bus::BusReviewBridge;
 
-const HISTORY_ID_CHARS: usize = 8;
 const LOCAL_REVIEW_STORE_OPERATION: &str = "local_review_store_read";
 
 fn refused(reason: &'static str) -> Error {
@@ -132,27 +133,19 @@ fn availability_text(reason: &LocalAgentReviewAvailability) -> &'static str {
     }
 }
 
-fn agent_history(reports: &[LocalAgentReviewReport]) -> Vec<String> {
-    reports
-        .iter()
-        .map(|report| {
-            [
-                report.run_id.to_hex().chars().take(HISTORY_ID_CHARS).collect::<String>(),
-                report
-                    .source_revision_oid
-                    .as_str()
-                    .chars()
-                    .take(HISTORY_ID_CHARS)
-                    .collect::<String>(),
-                format!(
-                    "{}{}",
-                    report.suggestions.len(),
-                    copy::LOCAL_REVIEW_AGENT_HISTORY_SUGGESTIONS_SUFFIX
-                ),
-            ]
-            .join(copy::DOT_SEPARATOR)
-        })
-        .collect()
+fn history_row(report: &LocalAgentReviewReport, run: Option<&AgentRun>) -> String {
+    let started = run.and_then(|run| absolute_label(run.created_at_ms));
+    let agent = run.and_then(|run| run.provider.as_deref()).map(escape_control);
+    let suggestions = format!(
+        "{}{}",
+        report.suggestions.len(),
+        copy::LOCAL_REVIEW_AGENT_HISTORY_SUGGESTIONS_SUFFIX
+    );
+    [started, agent, Some(suggestions)]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(copy::DOT_SEPARATOR)
 }
 
 fn agent_digest(
@@ -275,7 +268,7 @@ impl RepositoryRuntime {
                 }
             };
             let head_oid = record.head_oid.clone();
-            let (check, reports) = run_blocking(LOCAL_REVIEW_STORE_OPERATION, move || {
+            let (check, reports, history) = run_blocking(LOCAL_REVIEW_STORE_OPERATION, move || {
                 block_on(async {
                     let repository = repository_text(&canonical)?;
                     let check = local_review_quality::latest_check(
@@ -300,11 +293,19 @@ impl RepositoryRuntime {
                             return Err(refused(availability_text(&reason)));
                         }
                     };
-                    Ok((check, reports))
+                    let mut history = Vec::with_capacity(reports.len());
+                    for report in &reports {
+                        let run = match store.get_agent_run(report.run_id).await {
+                            Ok(record) => Some(record.run),
+                            Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => None,
+                            Err(error) => return Err(error),
+                        };
+                        history.push(history_row(report, run.as_ref()));
+                    }
+                    Ok((check, reports, history))
                 })
             })
             .await?;
-            let history = agent_history(&reports);
             let agent = agent_digest(reports, &record);
             Ok(LocalReviewSnapshot { record, threads, check, agent, history })
         })

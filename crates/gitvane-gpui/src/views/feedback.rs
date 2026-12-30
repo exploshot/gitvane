@@ -23,7 +23,7 @@ use workspace_runtime::operational_settings::{
 
 use crate::atoms::{ActionHandler, FocusRing};
 use crate::copy;
-use crate::jobs::{BackgroundJobs, track};
+use crate::jobs::{BackgroundJobs, track, tracked_view};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task, failure_detail};
 use crate::model::{AttachedImage, FeedbackAction, FeedbackForm, FeedbackPending};
 use crate::organisms::{FeedbackDialogProps, feedback_dialog};
@@ -47,6 +47,8 @@ struct ViewCapture {
     pixels: Vec<u8>,
     scale_factor: f32,
 }
+
+tracked_view!(FeedbackView);
 
 pub struct FeedbackView {
     form: FeedbackForm,
@@ -214,22 +216,7 @@ impl FeedbackView {
         }
         self.form.set_pending(FeedbackPending::Loading);
         let work = run_on(&self.handle, feedback::kinds());
-        let (messages, jobs) = (self.messages.clone(), self.jobs.clone());
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::FEEDBACK_JOB_LOAD, work, cx).await;
-            if let Err(error) = &outcome {
-                deliver_from_task(
-                    &messages,
-                    copy::FEEDBACK_LOAD_FAILED,
-                    Some(failure_detail(error)),
-                    cx,
-                );
-            }
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.kinds_loaded(outcome, cx));
-            }
-        })
-        .detach();
+        self.spawn_tracked(copy::FEEDBACK_JOB_LOAD, work, cx, Self::kinds_loaded);
     }
 
     fn attach_view(&mut self, capture: Result<ViewCapture, Error>, cx: &mut Context<Self>) {
@@ -288,8 +275,14 @@ impl FeedbackView {
 
     fn kinds_loaded(&mut self, outcome: Result<Vec<FeedbackKind>, Error>, cx: &mut Context<Self>) {
         self.form.set_pending(FeedbackPending::Idle);
-        if let Ok(kinds) = outcome {
-            self.form.set_kinds(kinds);
+        match outcome {
+            Ok(kinds) => self.form.set_kinds(kinds),
+            Err(error) => self.push(
+                MessageSeverity::Error,
+                copy::FEEDBACK_LOAD_FAILED,
+                Some(failure_detail(&error)),
+                cx,
+            ),
         }
         cx.notify();
     }
@@ -303,14 +296,7 @@ impl FeedbackView {
         };
         self.form.set_pending(FeedbackPending::Sending);
         let work = run_on(&self.handle, feedback::submit(draft));
-        let (messages, jobs) = (self.messages.clone(), self.jobs.clone());
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::FEEDBACK_JOB_SUBMIT, work, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.submitted(outcome, cx));
-            }
-        })
-        .detach();
+        self.spawn_tracked(copy::FEEDBACK_JOB_SUBMIT, work, cx, Self::submitted);
         cx.notify();
     }
 
@@ -418,29 +404,14 @@ impl FeedbackView {
         }
         self.form.set_pending(FeedbackPending::Attaching);
         let work = run_on(&self.handle, async { feedback::log_preview() });
-        let (messages, jobs) = (self.messages.clone(), self.jobs.clone());
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let loaded = track(&jobs, &messages, copy::FEEDBACK_JOB_LOGS, work, cx).await;
-            if let Err(error) = &loaded {
-                deliver_from_task(
-                    &messages,
-                    copy::FEEDBACK_LOGS_FAILED,
-                    Some(failure_detail(error)),
-                    cx,
-                );
-            }
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.logs_loaded(loaded, cx));
-            }
-        })
-        .detach();
+        self.spawn_tracked(copy::FEEDBACK_JOB_LOGS, work, cx, Self::logs_loaded);
         cx.notify();
     }
 
     fn logs_loaded(&mut self, loaded: Result<FeedbackLogPreview, Error>, cx: &mut Context<Self>) {
         self.form.set_pending(FeedbackPending::Idle);
-        if let Ok(preview) = loaded
-            && let Err(error) = self.form.add_logs(preview.text, preview.attachment)
+        if let Err(error) =
+            loaded.and_then(|preview| self.form.add_logs(preview.text, preview.attachment))
         {
             self.push(
                 MessageSeverity::Error,

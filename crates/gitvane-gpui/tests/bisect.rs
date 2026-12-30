@@ -4,12 +4,12 @@ use gitvane_gpui::element_ids::{
     BISECT_AUTOMATIC_BUTTON_ID, BISECT_BAR_SELECTOR, BISECT_GOOD_INPUT_ID, BISECT_PREVIEW_SELECTOR,
     BISECT_RESULT_CLOSE_ID, BISECT_RESULT_SELECTOR, BISECT_RUN_ACCESS_HOST_ID,
     BISECT_RUN_COMMAND_INPUT_ID, BISECT_RUN_CONFIRM_ID, BISECT_RUN_RUN_ID, BISECT_START_ID,
-    BISECT_STOP_BUTTON_ID, BISECT_STOP_CONFIRMATION, CONTEXT_MENU_ID, CONTEXT_SLUG_BISECT,
-    GRAPH_LIST_ID, HISTORY_ACTIONS_ID, HISTORY_BISECT_MENU_ID, PALETTE_FILTER_ID, STATE_MENU_ID,
+    BISECT_STOP_BUTTON_ID, BISECT_STOP_CONFIRMATION, CONTEXT_MENU_ID, GRAPH_LIST_ID,
+    HISTORY_ACTIONS_ID, HISTORY_BISECT_MENU_ID, PALETTE_FILTER_ID, STATE_MENU_ID,
     commit_bisect_mark_selector, commit_row_selector, context_item_id, palette_row_selector,
 };
 use gitvane_gpui::model::{
-    BisectRunLocation, BisectRunModel, BisectRunStage, CommitPullRequestsOutcome,
+    BisectRunLocation, BisectRunModel, BisectRunStage, CommitPullRequestsOutcome, ContextCommand,
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::shortcuts::OpenCommandPalette;
@@ -98,7 +98,7 @@ fn starting_a_bisect_from_the_commit_menu_prefills_the_bad_commit() {
     repository_mount::wait_until(window, "the context menu never opened", |window| {
         support::bounds(window, CONTEXT_MENU_ID.to_owned()).is_some()
     });
-    click_support::click(window, context_item_id(CONTEXT_SLUG_BISECT).to_string());
+    click_support::click(window, context_item_id(ContextCommand::Bisect.slug()).to_string());
 
     repository_mount::wait_until(window, "the bisect preview never opened", |window| {
         support::bounds(window, BISECT_PREVIEW_SELECTOR.to_owned()).is_some()

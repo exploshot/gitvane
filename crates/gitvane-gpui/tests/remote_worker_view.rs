@@ -16,12 +16,12 @@ use gitvane_core::remote_workers::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    GRAPH_BRANCH_NAME_ID, REPOSITORY_SIDEBAR_SELECTOR, SLUG_BRANCHES, WORKER_INPUT_SELECTOR,
-    WORKER_LAUNCH_ID, commit_row_selector, toolbar_action_id, uncommitted_row_selector,
+    GRAPH_BRANCH_NAME_ID, REPOSITORY_SIDEBAR_SELECTOR, WORKER_INPUT_SELECTOR, WORKER_LAUNCH_ID,
+    commit_row_selector, toolbar_action_id, uncommitted_row_selector,
 };
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::MessageCentre;
-use gitvane_gpui::model::{CommitDrafts, RowBody, RowView, StatusTone};
+use gitvane_gpui::model::{CommitDrafts, RowBody, RowView, StatusTone, ToolbarAction};
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::shortcuts::APP_SHELL_CONTEXT;
@@ -429,7 +429,7 @@ fn the_create_branch_arm_starts_the_branch_at_the_selected_graph_commit() {
             && support::bounds(cx, commit_row_selector(&second)).is_some()
     });
     click_support::click(window, commit_row_selector(&first));
-    click_support::click(window, toolbar_action_id(SLUG_BRANCHES).to_string());
+    click_support::click(window, toolbar_action_id(ToolbarAction::Branch.slug()).to_string());
     settle(window, |cx| support::bounds(cx, GRAPH_BRANCH_NAME_ID.to_owned()).is_some());
     click_support::click(window, GRAPH_BRANCH_NAME_ID.to_owned());
     window.simulate_input(BRANCH_TOPIC);

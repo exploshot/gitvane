@@ -21,7 +21,6 @@ use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryG
 use workspace_runtime::tool_permissions::{AgentToolSettings, ToolGroup, ToolPermission};
 
 use crate::copy;
-use crate::element_ids;
 
 use super::issues::lookup_failure_detail;
 use super::managed::tracker_detail;
@@ -45,27 +44,27 @@ super::enum_metadata! {
         General => (
             copy::REPO_SETTINGS_TAB_GENERAL,
             copy::REPO_SETTINGS_GROUP_OVERVIEW,
-            element_ids::REPO_SETTINGS_SLUG_GENERAL,
+            "general",
         ),
         Integrations => (
             copy::REPO_SETTINGS_TAB_INTEGRATIONS,
             copy::REPO_SETTINGS_GROUP_REMOTES,
-            element_ids::REPO_SETTINGS_SLUG_INTEGRATIONS,
+            "integrations",
         ),
         Rules => (
             copy::REPO_SETTINGS_TAB_RULES,
             copy::REPO_SETTINGS_TAB_RULES,
-            element_ids::REPO_SETTINGS_SLUG_RULES,
+            "rules",
         ),
         Access => (
             copy::REPO_SETTINGS_TAB_ACCESS,
             copy::REPO_SETTINGS_GROUP_GRANTS,
-            element_ids::REPO_SETTINGS_SLUG_ACCESS,
+            "access",
         ),
         Agents => (
             copy::REPO_SETTINGS_TAB_AGENTS,
             copy::REPO_SETTINGS_GROUP_AGENTS,
-            element_ids::REPO_SETTINGS_SLUG_AGENTS,
+            "agents",
         ),
     }
     label: &'static str = 0;

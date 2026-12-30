@@ -113,17 +113,17 @@ super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum ToolbarAction {
         Refresh => (
-            element_ids::SLUG_REFRESH,
+            "refresh",
             copy::REPOSITORY_REFRESH,
             Some(shortcuts::REFRESH_REPOSITORY_ID),
         ),
         Commit => (
-            element_ids::SLUG_COMMIT,
+            "commit",
             copy::TOOLBAR_COMMIT,
             Some(shortcuts::COMMIT_STAGED_ID),
         ),
-        Branch => (element_ids::SLUG_BRANCHES, copy::MANAGE_BRANCHES, None),
-        Settings => (element_ids::SLUG_SETTINGS, copy::REPOSITORY_SETTINGS, None),
+        Branch => ("branches", copy::MANAGE_BRANCHES, None),
+        Settings => ("settings", copy::REPOSITORY_SETTINGS, None),
     }
     slug: &'static str = 0;
     label: &'static str = 1;
@@ -152,8 +152,8 @@ impl ToolbarAction {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum ToolbarMenu {
-        Branch => (element_ids::SLUG_BRANCH_MENU, copy::BRANCH_MENU),
-        Network => (element_ids::SLUG_NETWORK_MENU, copy::NETWORK_MENU),
+        Branch => ("branch-menu", copy::BRANCH_MENU),
+        Network => ("overflow", copy::NETWORK_MENU),
     }
     slug: &'static str = 0;
     label: &'static str = 1;

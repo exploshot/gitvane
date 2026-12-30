@@ -29,7 +29,6 @@ use super::rebase::short_oid;
 use super::repository::stash_row_label;
 use super::submodule_history::{SubmoduleHistory, SubmodulePage};
 use crate::copy;
-use crate::element_ids;
 use crate::messages::escape_control;
 use crate::model::{AgentFolders, TerminalFolder};
 
@@ -57,13 +56,13 @@ const TERTIARY_FIELD: usize = 2;
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum ManagementTab {
-        Worktrees => (copy::MANAGE_WORKTREES, element_ids::SLUG_WORKTREES),
-        Stashes => (copy::MANAGE_STASHES, element_ids::SLUG_STASHES),
-        Submodules => (copy::MANAGE_SUBMODULES, element_ids::SLUG_SUBMODULES),
-        Subtrees => (copy::MANAGE_SUBTREES, element_ids::SLUG_SUBTREES),
-        BranchHealth => (copy::MANAGE_BRANCH_HEALTH, element_ids::SLUG_BRANCH_HEALTH),
-        Remotes => (copy::MANAGE_REMOTES, element_ids::SLUG_REMOTES),
-        TeamDocuments => (copy::MANAGE_TEAM_DOCUMENTS, element_ids::SLUG_TEAM_DOCUMENTS),
+        Worktrees => (copy::MANAGE_WORKTREES, "worktrees"),
+        Stashes => (copy::MANAGE_STASHES, "stashes"),
+        Submodules => (copy::MANAGE_SUBMODULES, "submodules"),
+        Subtrees => (copy::MANAGE_SUBTREES, "subtrees"),
+        BranchHealth => (copy::MANAGE_BRANCH_HEALTH, "branch-health"),
+        Remotes => (copy::MANAGE_REMOTES, "remotes"),
+        TeamDocuments => (copy::MANAGE_TEAM_DOCUMENTS, "team-documents"),
     }
     label: &'static str = 0;
     slug: &'static str = 1;

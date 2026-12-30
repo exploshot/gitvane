@@ -12,7 +12,6 @@ use super::{
     WorktreeReadout, WorktreeRowView, describe_worktree,
 };
 use crate::copy;
-use crate::element_ids;
 use crate::theme;
 
 const WORKTREE_START_DEFAULT: &str = "HEAD";
@@ -24,11 +23,11 @@ const BRANCH_PATH_REPLACEMENT: &str = "-";
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     pub enum WorktreeGroup {
-        Current => (copy::WORKTREE_GROUP_CURRENT, element_ids::SLUG_WORKTREE_CURRENT),
-        Changes => (copy::WORKTREE_GROUP_CHANGES, element_ids::SLUG_WORKTREE_CHANGES),
-        Clean => (copy::WORKTREE_GROUP_CLEAN, element_ids::SLUG_WORKTREE_CLEAN),
-        Locked => (copy::WORKTREE_GROUP_LOCKED, element_ids::SLUG_WORKTREE_LOCKED),
-        Stale => (copy::WORKTREE_GROUP_STALE, element_ids::SLUG_WORKTREE_STALE),
+        Current => (copy::WORKTREE_GROUP_CURRENT, "worktree-current"),
+        Changes => (copy::WORKTREE_GROUP_CHANGES, "worktree-changes"),
+        Clean => (copy::WORKTREE_GROUP_CLEAN, "worktree-clean"),
+        Locked => (copy::WORKTREE_GROUP_LOCKED, "worktree-locked"),
+        Stale => (copy::WORKTREE_GROUP_STALE, "worktree-stale"),
     }
     label: &'static str = 0;
     slug: &'static str = 1;

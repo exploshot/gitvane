@@ -1,23 +1,18 @@
 use shared_types::{DiffTarget, StashEntry};
 
 use crate::copy;
-use crate::element_ids::{
-    STASH_APPLY_ID, STASH_ASK_DROP_ID, STASH_CANCEL_DROP_ID, STASH_CONFIRM_DROP_ID,
-    STASH_COPY_PATCH_ID, STASH_PART_TRACKED_ID, STASH_PART_UNTRACKED_ID, STASH_POP_ID,
-    STASH_SHOW_BASE_ID,
-};
 use crate::model::repository::stash_meta;
 
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum StashCommand {
-        Apply => (STASH_APPLY_ID, copy::STASH_APPLY),
-        Pop => (STASH_POP_ID, copy::STASH_POP),
-        CopyPatch => (STASH_COPY_PATCH_ID, copy::STASH_COPY_PATCH),
-        AskDrop => (STASH_ASK_DROP_ID, copy::STASH_ASK_DROP),
-        ConfirmDrop => (STASH_CONFIRM_DROP_ID, copy::STASH_CONFIRM_DROP),
-        CancelDrop => (STASH_CANCEL_DROP_ID, copy::CANCEL),
-        ShowBase => (STASH_SHOW_BASE_ID, copy::STASH_SHOW_BASE),
+        Apply => ("stash-page-apply", copy::STASH_APPLY),
+        Pop => ("stash-page-pop", copy::STASH_POP),
+        CopyPatch => ("stash-page-copy-patch", copy::STASH_COPY_PATCH),
+        AskDrop => ("stash-page-drop", copy::STASH_ASK_DROP),
+        ConfirmDrop => ("stash-page-drop-confirm", copy::STASH_CONFIRM_DROP),
+        CancelDrop => ("stash-page-drop-cancel", copy::CANCEL),
+        ShowBase => ("stash-page-show-base", copy::STASH_SHOW_BASE),
     }
     id: &'static str = 0;
     label: &'static str = 1;
@@ -27,8 +22,8 @@ super::enum_metadata! {
     #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
     pub enum StashPart {
         #[default]
-        Tracked => (STASH_PART_TRACKED_ID, copy::STASH_PART_TRACKED),
-        Untracked => (STASH_PART_UNTRACKED_ID, copy::STASH_PART_UNTRACKED),
+        Tracked => ("stash-part-tracked", copy::STASH_PART_TRACKED),
+        Untracked => ("stash-part-untracked", copy::STASH_PART_UNTRACKED),
     }
     id: &'static str = 0;
     label: &'static str = 1;

@@ -1,3 +1,4 @@
+use gitvane_gpui::model::ContextCommand;
 use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -7,9 +8,9 @@ use std::time::Duration;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    CODE_NOTES_MODAL_SELECTOR, CONTEXT_SLUG_ADD_NOTE, CONTEXT_SLUG_COMPARE_WORKTREE,
-    DIFF_HEADER_SELECTOR, DIFF_HUNK_SELECTOR, UASSET_TABLE_SELECTOR, WORKING_TITLE_SELECTOR,
-    context_item_id, ref_row_selector, uncommitted_row_selector, working_row_selector,
+    CODE_NOTES_MODAL_SELECTOR, DIFF_HEADER_SELECTOR, DIFF_HUNK_SELECTOR, UASSET_TABLE_SELECTOR,
+    WORKING_TITLE_SELECTOR, context_item_id, ref_row_selector, uncommitted_row_selector,
+    working_row_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::messages::MessageCentre;
@@ -415,8 +416,10 @@ fn a_vanished_inspected_worktree_clears_its_file_rows() {
     let displaced = fixture.root.path().join("vanished");
     fs::rename(&fixture.linked, &displaced).expect("move worktree");
     mounted.click(
-        gitvane_gpui::element_ids::toolbar_action_id(gitvane_gpui::element_ids::SLUG_REFRESH)
-            .as_ref(),
+        gitvane_gpui::element_ids::toolbar_action_id(
+            gitvane_gpui::model::ToolbarAction::Refresh.slug(),
+        )
+        .as_ref(),
     );
     for _ in 0..POLLS {
         mounted.redraw();
@@ -516,7 +519,7 @@ fn a_note_on_a_compared_line_is_filed_in_the_compared_worktree() {
     mounted.wait_for(&row);
     let row = support::bounds(mounted.cx, row).expect("worktree row");
     mounted.right_click_at(row.center());
-    let compare = context_item_id(CONTEXT_SLUG_COMPARE_WORKTREE);
+    let compare = context_item_id(ContextCommand::CompareWorktree.slug());
     mounted.wait_for(compare.as_ref());
     mounted.click(compare.as_ref());
     mounted.cx.simulate_input("HEAD");
@@ -525,7 +528,7 @@ fn a_note_on_a_compared_line_is_filed_in_the_compared_worktree() {
     let hunk = support::bounds(mounted.cx, DIFF_HUNK_SELECTOR.to_owned()).expect("hunk");
     let below = px(HUNK_ROWS_TO_ADDED_LINE * theme::sized(theme::ROW_H_DENSE_PX));
     mounted.right_click_at(point(hunk.center().x, hunk.top() + below));
-    let add = context_item_id(CONTEXT_SLUG_ADD_NOTE);
+    let add = context_item_id(ContextCommand::AddNote.slug());
     mounted.wait_for(add.as_ref());
     mounted.click(add.as_ref());
     mounted.wait_for(CODE_NOTES_MODAL_SELECTOR);

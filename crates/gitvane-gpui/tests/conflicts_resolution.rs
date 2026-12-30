@@ -9,15 +9,14 @@ use gitvane_gpui::element_ids::{
     CONFLICTS_PANEL_SELECTOR, CONFLICTS_SUBMIT_ID, DEPENDENCIES_OPEN_ID, DISCARD_CANCEL_ID,
     DISCARD_CONFIRM_ID, INSIGHTS_OPEN_ID, ISSUES_BUTTON_ID, OPERATION_CONFLICTS_SLUG,
     OPERATION_CONTINUE_SLUG, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPOSITORY_REDO_ID,
-    REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNDO_ID, SLUG_BRANCH_MENU,
-    SLUG_BRANCHES, SLUG_COMMIT, SLUG_NETWORK_MENU, SLUG_REFRESH, SLUG_SETTINGS, STACK_TOGGLE_ID,
+    REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNDO_ID, STACK_TOGGLE_ID,
     STATE_MENU_ID, TERMINAL_CLOSE_TAB_CONFIRMATION, TERMINAL_FOOTER_TOGGLE_ID, VIEW_HISTORY_ID,
     VIEW_MENU_ID, command_options_id, command_run_id, conflict_hunk_line_id,
     conflict_pick_lines_selector, operation_button_id, toolbar_action_id,
 };
 use gitvane_gpui::model::{
     CommandKind, ConflictScope, ConflictSide, ConflictsModel, HunkChoice, OperationRefusal,
-    PaneText,
+    PaneText, ToolbarAction, ToolbarMenu,
 };
 use gitvane_gpui::quit::QuitApplication;
 use gitvane_gpui::shortcuts::CloseTab;
@@ -509,7 +508,13 @@ fn toolbar_controls(full: bool, halted: Halted, history_folded: bool) -> Vec<Str
     let mut ids: Vec<String> = [REPOSITORY_SWITCHER_ID, BRANCH_SWITCHER_ID, REMOTES_SWITCHER_ID]
         .map(str::to_owned)
         .to_vec();
-    let actions = [SLUG_REFRESH, SLUG_COMMIT, SLUG_BRANCHES, SLUG_BRANCH_MENU, SLUG_SETTINGS];
+    let actions = [
+        ToolbarAction::Refresh.slug(),
+        ToolbarAction::Commit.slug(),
+        ToolbarAction::Branch.slug(),
+        ToolbarMenu::Branch.slug(),
+        ToolbarAction::Settings.slug(),
+    ];
     ids.extend(actions.map(|slug| toolbar_action_id(slug).to_string()));
     if full {
         let views = [
@@ -530,7 +535,7 @@ fn toolbar_controls(full: bool, halted: Halted, history_folded: bool) -> Vec<Str
     } else {
         ids.extend([VIEW_HISTORY_ID, VIEW_MENU_ID].map(str::to_owned));
         ids.push(command_run_id(CommandKind::Fetch.slug()).to_string());
-        ids.push(toolbar_action_id(SLUG_NETWORK_MENU).to_string());
+        ids.push(toolbar_action_id(ToolbarMenu::Network.slug()).to_string());
     }
     if !history_folded {
         ids.extend([REPOSITORY_UNDO_ID, REPOSITORY_REDO_ID].map(str::to_owned));

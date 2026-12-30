@@ -423,8 +423,10 @@ fn clearing_selection_for_the_composer_supersedes_a_pending_reveal() {
     click_support::click(mounted.cx, ref_row_selector(&id));
     click_support::click(
         mounted.cx,
-        gitvane_gpui::element_ids::toolbar_action_id(gitvane_gpui::element_ids::SLUG_COMMIT)
-            .to_string(),
+        gitvane_gpui::element_ids::toolbar_action_id(
+            gitvane_gpui::model::ToolbarAction::Commit.slug(),
+        )
+        .to_string(),
     );
     mounted.wait_until(
         |mounted| !mounted.running(copy::JOB_REVEALING_COMMIT),

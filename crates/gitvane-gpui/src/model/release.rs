@@ -4,7 +4,6 @@ use shared_types::ChangelogReport;
 
 use super::{Listing, LoadGate};
 use crate::copy;
-use crate::element_ids::{RELEASE_SLUG_FROM, RELEASE_SLUG_TO};
 
 const MISSING_VERSION_PART: u64 = 0;
 const VERSION_PREFIX: char = 'v';
@@ -16,8 +15,8 @@ pub const RELEASE_MINIMUM_TAGS: usize = 2;
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum ReleaseEnd {
-        From => (RELEASE_SLUG_FROM,),
-        To => (RELEASE_SLUG_TO,),
+        From => ("from",),
+        To => ("to",),
     }
     slug: &'static str = 0;
 }

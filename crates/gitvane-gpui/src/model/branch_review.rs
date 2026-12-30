@@ -2,18 +2,14 @@ use workspace_runtime::branch_review::{BranchReviewSnapshot, ReviewVerdict as St
 
 use super::ReviewVerdict;
 use crate::copy;
-use crate::element_ids::{
-    BRANCH_REVIEW_SLUG_BODY, BRANCH_REVIEW_SLUG_BRANCH, BRANCH_REVIEW_SLUG_LINE,
-    BRANCH_REVIEW_SLUG_PATH,
-};
 
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum BranchReviewField {
-        Branch => (BRANCH_REVIEW_SLUG_BRANCH,),
-        Path => (BRANCH_REVIEW_SLUG_PATH,),
-        Line => (BRANCH_REVIEW_SLUG_LINE,),
-        Body => (BRANCH_REVIEW_SLUG_BODY,),
+        Branch => ("branch",),
+        Path => ("path",),
+        Line => ("line",),
+        Body => ("body",),
     }
     slug: &'static str = 0;
 }

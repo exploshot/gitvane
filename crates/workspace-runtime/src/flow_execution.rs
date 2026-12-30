@@ -43,6 +43,10 @@ pub(crate) fn now_ms() -> Result<i64> {
     crate::unix_millis::now().map_err(|_| rejected(FlowRejection::ExecutionUnavailable))
 }
 
+fn transition_ms(not_before_ms: i64) -> Result<i64> {
+    Ok(now_ms()?.max(not_before_ms))
+}
+
 pub struct FlowNodeResult {
     pub outcome: String,
     pub plan: Option<Vec<String>>,
@@ -572,7 +576,7 @@ pub async fn drive_with_progress(
             >= execution.definition.limits.max_steps as usize
         {
             execution.state = FlowExecutionState::NeedsAttention;
-            change_node(execution, FlowNodeState::NeedsAttention, None, now_ms)?;
+            change_node(execution, FlowNodeState::NeedsAttention, None, transition_ms(now_ms)?)?;
             progress.persist(execution).await?;
             break;
         }
@@ -582,13 +586,15 @@ pub async fn drive_with_progress(
             .last()
             .is_some_and(|event| event.outcome.as_deref() == Some(OUTCOME_INTERRUPTED))
         {
-            restart_node(execution, now_ms)?;
+            restart_node(execution, transition_ms(now_ms)?)?;
         } else {
-            change_node(execution, FlowNodeState::Running, None, now_ms)?;
+            change_node(execution, FlowNodeState::Running, None, transition_ms(now_ms)?)?;
         }
         progress.persist(execution).await?;
         match node.kind {
-            FlowNodeType::PackageReceived => follow(execution, OUTCOME_RECEIVED, now_ms)?,
+            FlowNodeType::PackageReceived => {
+                follow(execution, OUTCOME_RECEIVED, transition_ms(now_ms)?)?
+            }
             FlowNodeType::ControlRetry => {
                 let attempts = execution
                     .nodes
@@ -601,12 +607,17 @@ pub async fn drive_with_progress(
                 follow(
                     execution,
                     if attempts <= limit { OUTCOME_RETRY } else { OUTCOME_EXHAUSTED },
-                    now_ms,
+                    transition_ms(now_ms)?,
                 )?;
             }
             FlowNodeType::ControlAttention => {
                 execution.state = FlowExecutionState::NeedsAttention;
-                change_node(execution, FlowNodeState::NeedsAttention, None, now_ms)?;
+                change_node(
+                    execution,
+                    FlowNodeState::NeedsAttention,
+                    None,
+                    transition_ms(now_ms)?,
+                )?;
             }
             FlowNodeType::DeliveryCleanup => {
                 let result = runner.execute(&node, execution, progress).await;
@@ -614,10 +625,15 @@ pub async fn drive_with_progress(
                 match result {
                     Ok(_) => {
                         execution.state = FlowExecutionState::Completed;
-                        change_node(execution, FlowNodeState::Completed, None, now_ms)?;
+                        change_node(
+                            execution,
+                            FlowNodeState::Completed,
+                            None,
+                            transition_ms(now_ms)?,
+                        )?;
                     }
                     Err(error) => {
-                        fail_node(execution, &error, now_ms)?;
+                        fail_node(execution, &error, transition_ms(now_ms)?)?;
                     }
                 }
             }
@@ -627,7 +643,7 @@ pub async fn drive_with_progress(
                 let result = match attempted {
                     Ok(result) => result,
                     Err(error) => {
-                        fail_node(execution, &error, now_ms)?;
+                        fail_node(execution, &error, transition_ms(now_ms)?)?;
                         progress.persist(execution).await?;
                         break;
                     }
@@ -660,20 +676,30 @@ pub async fn drive_with_progress(
                 }
                 let attempt = entry.attempts;
                 if let Some(failure) = result.failure {
-                    record_failure(execution, &failure, attempt, now_ms)?;
+                    record_failure(execution, &failure, attempt, transition_ms(now_ms)?)?;
                 }
                 if node.kind == FlowNodeType::AgentsReview && result.outcome == OUTCOME_ACCEPTED {
                     execution.state = FlowExecutionState::WaitingReview;
-                    change_node(execution, FlowNodeState::Waiting, Some(OUTCOME_ACCEPTED), now_ms)?;
+                    change_node(
+                        execution,
+                        FlowNodeState::Waiting,
+                        Some(OUTCOME_ACCEPTED),
+                        transition_ms(now_ms)?,
+                    )?;
                 } else if node.kind == FlowNodeType::DeliveryIntegrate {
                     execution.state = if result.outcome == OUTCOME_PASSED {
                         FlowExecutionState::WaitingDelivery
                     } else {
                         FlowExecutionState::WaitingGateRetry
                     };
-                    change_node(execution, FlowNodeState::Waiting, Some(&result.outcome), now_ms)?;
+                    change_node(
+                        execution,
+                        FlowNodeState::Waiting,
+                        Some(&result.outcome),
+                        transition_ms(now_ms)?,
+                    )?;
                 } else {
-                    follow(execution, &result.outcome, now_ms)?;
+                    follow(execution, &result.outcome, transition_ms(now_ms)?)?;
                 }
             }
         }
@@ -698,7 +724,7 @@ pub async fn approve_with_progress(
 ) -> Result<()> {
     match execution.state {
         FlowExecutionState::WaitingReview => {
-            decide_review(execution, true, now_ms)?;
+            decide_review(execution, true, transition_ms(now_ms)?)?;
             progress.persist(execution).await?;
             drive_with_progress(runner, progress, execution, now_ms).await
         }
@@ -708,7 +734,7 @@ pub async fn approve_with_progress(
                 return Err(rejected(FlowRejection::Checkpoint));
             }
             if !delivery_approved(execution) {
-                record_delivery_approval(execution, now_ms)?;
+                record_delivery_approval(execution, transition_ms(now_ms)?)?;
                 progress.persist(execution).await?;
             }
             if !delivery_approved(execution) {
@@ -717,11 +743,11 @@ pub async fn approve_with_progress(
             let integrated = runner.integrate(execution, progress).await;
             active_result!(progress, integrated);
             if let Err(error) = integrated {
-                fail_node(execution, &error, now_ms)?;
+                fail_node(execution, &error, transition_ms(now_ms)?)?;
                 progress.persist(execution).await?;
                 return Ok(());
             }
-            follow(execution, OUTCOME_PASSED, now_ms)?;
+            follow(execution, OUTCOME_PASSED, transition_ms(now_ms)?)?;
             execution.state = FlowExecutionState::Running;
             progress.persist(execution).await?;
             drive_with_progress(runner, progress, execution, now_ms).await
@@ -750,12 +776,12 @@ pub async fn reject_with_progress(
 ) -> Result<()> {
     match execution.state {
         FlowExecutionState::WaitingReview => {
-            decide_review(execution, false, now_ms)?;
+            decide_review(execution, false, transition_ms(now_ms)?)?;
             progress.persist(execution).await?;
             drive_with_progress(runner, progress, execution, now_ms).await
         }
         FlowExecutionState::WaitingDelivery | FlowExecutionState::WaitingGateRetry => {
-            reject_delivery(execution, now_ms)?;
+            reject_delivery(execution, transition_ms(now_ms)?)?;
             progress.persist(execution).await
         }
         _ => Err(rejected(FlowRejection::Checkpoint)),
@@ -870,18 +896,18 @@ pub async fn resume_with_progress(
         .revision
         .checked_add(1)
         .ok_or_else(|| rejected(FlowRejection::SimulationLimit))?;
-    execution.updated_at_ms = now_ms;
+    execution.updated_at_ms = transition_ms(now_ms)?;
     progress.persist(execution).await?;
     if approved_delivery {
         progress.ensure_active()?;
         let integrated = runner.integrate(execution, progress).await;
         active_result!(progress, integrated);
         if let Err(error) = integrated {
-            fail_node(execution, &error, now_ms)?;
+            fail_node(execution, &error, transition_ms(now_ms)?)?;
             progress.persist(execution).await?;
             return Ok(());
         }
-        follow(execution, OUTCOME_PASSED, now_ms)?;
+        follow(execution, OUTCOME_PASSED, transition_ms(now_ms)?)?;
         progress.persist(execution).await?;
     }
     drive_with_progress(runner, progress, execution, now_ms).await

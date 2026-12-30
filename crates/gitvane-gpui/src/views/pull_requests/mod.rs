@@ -78,11 +78,11 @@ use crate::views::{
     spawn_reviewer_search, spawn_sent_drafts,
 };
 use gpui_base::v_flex;
-use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 
 mod defer;
 mod local;
 mod multiplan;
+pub(crate) mod offline_host;
 mod saved;
 
 pub use local::LocalPullRequestRequested;
@@ -790,55 +790,14 @@ impl PullRequestPanel {
         });
     }
 
-    fn load_outbox(&mut self, cx: &mut Context<Self>) {
-        let Some(row) = self.selected_row().filter(|row| row_has_outbox(&self.offline, row)) else {
-            self.outbox.clear();
-            return;
-        };
-        let generation = self.outbox.begin(OutboxKey::of(&row));
-        let work = self.runtime.outbox_entries(
-            row.connection_id.clone(),
-            row.repository_remote_id.clone(),
-            row.number,
-        );
-        self.spawn_tracked(None, work, cx, move |panel, outcome, cx| {
-            if !panel.outbox.admits(generation) {
-                return;
-            }
-            match outcome {
-                Ok(entries) => panel.outbox.set(&entries),
-                Err(error) => panel.report_error(copy::OUTBOX_LOAD_FAILED, &error, cx),
-            }
-        });
+    fn selected_outbox(&self) -> Option<(OutboxKey, bool)> {
+        let row = self.selected_row()?;
+        Some((OutboxKey::of(&row), row_has_outbox(&self.offline, &row)))
     }
 
-    fn outbox_intent(&mut self, intent: OutboxIntent, cx: &mut Context<Self>) {
-        if let Some(operation) = self.outbox.apply(intent, cx) {
-            self.resolve_outbox(operation, cx);
-        }
-        cx.notify();
-    }
-
-    fn resolve_outbox(&mut self, operation: PullRequestSnapshotOperation, cx: &mut Context<Self>) {
-        let Some(row) = self.selected_row() else {
-            return;
-        };
-        let key = OutboxKey::of(&row);
-        if !self.outbox.holds(&key) {
-            return;
-        }
-        let work = self.runtime.resolve_outbox(
-            row.connection_id.clone(),
-            row.repository_remote_id.clone(),
-            operation,
-        );
-        self.spawn_tracked(copy::JOB_RESOLVING_OUTBOX, work, cx, |panel, outcome, cx| {
-            if let Err(error) = outcome {
-                panel.report_error(copy::OUTBOX_RESOLVE_FAILED, &error, cx);
-            }
-            panel.refresh_offline_marks(cx);
-            cx.emit(OfflineStateChanged);
-        });
+    fn offline_changed(&mut self, cx: &mut Context<Self>) {
+        self.refresh_offline_marks(cx);
+        cx.emit(OfflineStateChanged);
     }
 
     fn mark_unavailable(&mut self, cx: &mut Context<Self>) {
@@ -1554,6 +1513,8 @@ impl PullRequestPanel {
         }
     }
 }
+
+offline_host::offline_host!(PullRequestPanel, report = report_error, changed = offline_changed);
 
 impl EventEmitter<AccountsRestored> for PullRequestPanel {}
 impl EventEmitter<PullRequestsSynced> for PullRequestPanel {}

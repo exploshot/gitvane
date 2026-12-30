@@ -47,13 +47,13 @@ use crate::pull_requests::{OfflineSet, ProviderRequestMode};
 use crate::shortcuts::{PULL_REQUESTS_LIST_CONTEXT, PullRequestApprove};
 use crate::theme;
 use crate::views::pull_request_text::edit_text_click;
+use crate::views::pull_requests::offline_host::offline_host;
 use crate::views::{
     load_when_settled, pull_request_command_work, spawn_ci_insights, spawn_conversation,
     spawn_merge_options, spawn_pull_request_command, spawn_reviewer_search, spawn_sent_drafts,
 };
 use providers::avatar::AvatarOrigin;
 use workspace_runtime::pull_request_checkout::PULL_REQUEST_HEAD_MOVED;
-use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 
 const STORED_LIST_UNREAD: &str = "the stored pull requests could not be read";
 const STORED_VIEWERS_UNREAD: &str = "the provider accounts could not be read";
@@ -1209,58 +1209,11 @@ impl RepositoryView {
         cx.notify();
     }
 
-    pub(super) fn load_outbox(&mut self, cx: &mut Context<Self>) {
+    fn selected_outbox(&self) -> Option<(OutboxKey, bool)> {
         let model = &self.repository_pull_requests;
-        let Some(row) = model
-            .selected_row()
-            .filter(|row| model.offline().get(&row.number).is_some_and(|mark| mark.has_outbox()))
-        else {
-            self.outbox.clear();
-            return;
-        };
-        let generation = self.outbox.begin(OutboxKey::of(row));
-        let work = self.runtime.outbox_entries(
-            row.connection_id.clone(),
-            row.repository_remote_id.clone(),
-            row.number,
-        );
-        self.spawn_tracked(None, work, cx, move |view, outcome, cx| {
-            if !view.outbox.admits(generation) {
-                return;
-            }
-            match outcome {
-                Ok(entries) => view.outbox.set(&entries),
-                Err(error) => view.report_operation_error(copy::OUTBOX_LOAD_FAILED, &error, cx),
-            }
-        });
-    }
-
-    fn outbox_intent(&mut self, intent: OutboxIntent, cx: &mut Context<Self>) {
-        if let Some(operation) = self.outbox.apply(intent, cx) {
-            self.resolve_outbox(operation, cx);
-        }
-        cx.notify();
-    }
-
-    fn resolve_outbox(&mut self, operation: PullRequestSnapshotOperation, cx: &mut Context<Self>) {
-        let Some(row) = self.repository_pull_requests.selected_row() else {
-            return;
-        };
-        let key = OutboxKey::of(row);
-        if !self.outbox.holds(&key) {
-            return;
-        }
-        let work = self.runtime.resolve_outbox(
-            row.connection_id.clone(),
-            row.repository_remote_id.clone(),
-            operation,
-        );
-        self.spawn_tracked(copy::JOB_RESOLVING_OUTBOX, work, cx, |view, outcome, cx| {
-            if let Err(error) = outcome {
-                view.report_operation_error(copy::OUTBOX_RESOLVE_FAILED, &error, cx);
-            }
-            view.refresh_offline_marks(cx);
-        });
+        let row = model.selected_row()?;
+        let marked = model.offline().get(&row.number).is_some_and(|mark| mark.has_outbox());
+        Some((OutboxKey::of(row), marked))
     }
 
     fn refresh_merge_options(&mut self, force: bool, cx: &mut Context<Self>) {
@@ -1599,6 +1552,8 @@ impl RepositoryView {
         Self::bind(&cx.entity(), Self::pull_requests_action)
     }
 }
+
+offline_host!(RepositoryView, report = report_operation_error, changed = refresh_offline_marks);
 
 fn head_moved(error: &Error) -> bool {
     matches!(error, Error::Validation { reason } if reason == PULL_REQUEST_HEAD_MOVED)

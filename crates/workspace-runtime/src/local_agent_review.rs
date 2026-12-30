@@ -34,6 +34,7 @@ const MAX_REPLACEMENT_BYTES: usize = 8192;
 const RETENTION_MILLIS: i64 = 30 * 24 * 60 * 60 * 1000;
 const MILLIS_PER_SECOND: i64 = 1000;
 const NO_TOKIO_RUNTIME: &str = "local agent review requires an active Tokio runtime";
+const CODE_FENCE: &str = "```";
 const REVIEW_CANCEL_KEY: &str = "local-agent-review";
 const REVIEW_CANCEL_REASON: &str = "cancelled by the user";
 pub(crate) const QUEUED_POLL: Duration = Duration::from_millis(500);
@@ -344,11 +345,22 @@ fn bounded_suggestion(item: &UntrustedSuggestion) -> bool {
         && item.replacement.as_deref().is_none_or(|value| bounded(value, MAX_REPLACEMENT_BYTES))
 }
 
+pub(crate) fn without_fence(answer: &str) -> &str {
+    let fenced = answer.trim().strip_prefix(CODE_FENCE).and_then(|rest| {
+        let (language, json) = rest.strip_suffix(CODE_FENCE)?.split_once('\n')?;
+        language.trim().chars().all(char::is_alphanumeric).then_some(json)
+    });
+    match fenced {
+        Some(json) => json,
+        None => answer,
+    }
+}
+
 pub fn read_review_report(
     raw: &str,
 ) -> std::result::Result<UntrustedReport, LocalAgentReviewAvailability> {
-    let untrusted: UntrustedReport =
-        serde_json::from_str(raw).map_err(|_| LocalAgentReviewAvailability::MalformedOutput)?;
+    let untrusted: UntrustedReport = serde_json::from_str(without_fence(raw))
+        .map_err(|_| LocalAgentReviewAvailability::MalformedOutput)?;
     if untrusted.suggestions.len() > MAX_SUGGESTIONS
         || !bounded(&untrusted.dependency_audit, MAX_AUDIT_BYTES)
         || !bounded(&untrusted.api_audit, MAX_AUDIT_BYTES)

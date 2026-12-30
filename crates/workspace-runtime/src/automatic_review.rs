@@ -32,7 +32,7 @@ use crate::agent_tooling::HOST_TOOL_SERVER;
 use crate::blocking::run_blocking;
 use crate::flow_live::RUN_WAIT;
 use crate::local_agent_review::{
-    QUEUED_POLL, await_review_output, cancel_review_run, diff_line, review_cancelled,
+    QUEUED_POLL, await_review_output, cancel_review_run, diff_line, review_cancelled, without_fence,
 };
 use crate::repository_scope::repository_identity_from_directory;
 use crate::tool_patch::file_patch;
@@ -41,7 +41,6 @@ const REVIEW_OPERATION: &str = "automatic_review";
 const WAIT_LIMIT: Duration = Duration::from_secs(6 * 60 * 60);
 const STANDING_POLL: Duration = Duration::from_secs(60);
 const OUTPUT_GRACE: Duration = Duration::from_secs(10);
-const CODE_FENCE: &str = "```";
 const MAX_TITLE_BYTES: usize = 200;
 const MAX_FAILURE_CASE_BYTES: usize = 1000;
 const MAX_DESCRIPTION_BYTES: usize = 4096;
@@ -677,17 +676,6 @@ struct Verdict {
     index: usize,
     stands: bool,
     certainty: FindingCertainty,
-}
-
-fn without_fence(answer: &str) -> &str {
-    let fenced = answer.trim().strip_prefix(CODE_FENCE).and_then(|rest| {
-        let (language, json) = rest.strip_suffix(CODE_FENCE)?.split_once('\n')?;
-        language.trim().chars().all(char::is_alphanumeric).then_some(json)
-    });
-    match fenced {
-        Some(json) => json,
-        None => answer,
-    }
 }
 
 fn parsed<T: DeserializeOwned>(answer: &str) -> Result<T> {

@@ -490,3 +490,11 @@ fn review_report_is_read_without_a_diff_within_the_byte_limits() {
         Err(LocalAgentReviewAvailability::MalformedOutput)
     ));
 }
+
+#[test]
+fn a_reply_inside_one_code_fence_is_read() {
+    for reply in [format!("```json\n{GOOD_OUTPUT}\n```"), format!(" ```\n{GOOD_OUTPUT}\n```\n")] {
+        read_review_report(&reply).expect("fenced report");
+    }
+    assert!(read_review_report(&format!("Here it is\n```json\n{GOOD_OUTPUT}\n```")).is_err());
+}

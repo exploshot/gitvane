@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use gitvane_gpui::copy::{self, HISTORY_LOAD_FAILED};
 use gitvane_gpui::element_ids::{
-    COMPOSER_OPTIONS_ID, COMPOSER_PUSH_AFTER_ID, COMPOSER_SELECTOR, GRAPH_LIST_SELECTOR,
+    COMPOSER_OPTIONS_ID, COMPOSER_PUSH_AFTER_ID, COMPOSER_SELECTOR, GRAPH_LIST_ID,
     OPERATIONS_BAR_SELECTOR, TOAST_HOST_ID, commit_row_selector, detail_hash_copy_selector,
     uncommitted_count_selector,
 };
@@ -219,7 +219,7 @@ impl Mounted<'_> {
     }
 
     fn scroll_by(&mut self, pixels: f32) {
-        let list = support::bounds(self.cx, GRAPH_LIST_SELECTOR.to_owned()).expect("graph list");
+        let list = support::bounds(self.cx, GRAPH_LIST_ID.to_owned()).expect("graph list");
         self.cx.simulate_event(ScrollEvent {
             position: list.center(),
             delta: ScrollDelta::Pixels(point(px(0.0), px(pixels))),
@@ -260,7 +260,7 @@ impl Mounted<'_> {
 
     fn select_after_scrolling(&mut self, sha: &str) {
         self.wait_until(
-            |mounted| mounted.present(GRAPH_LIST_SELECTOR.to_owned()),
+            |mounted| mounted.present(GRAPH_LIST_ID.to_owned()),
             "graph list never mounted",
         );
         self.scroll_by(SCROLL_PIXELS);

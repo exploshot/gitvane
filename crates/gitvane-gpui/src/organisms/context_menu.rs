@@ -15,9 +15,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    CONTEXT_CONFIRMATION, CONTEXT_MENU_ID, CONTEXT_MENU_SCROLL_ID, CONTEXT_MENU_SELECTOR,
-    CONTEXT_PROMPT_CANCEL_ID, CONTEXT_PROMPT_SELECTOR, CONTEXT_PROMPT_SUBMIT_ID, KEY_ENTER,
-    KEY_ESCAPE, context_item_id, context_mainline_id,
+    CONTEXT_CONFIRMATION, CONTEXT_MENU_ID, CONTEXT_MENU_SCROLL_ID, CONTEXT_PROMPT_CANCEL_ID,
+    CONTEXT_PROMPT_ID, CONTEXT_PROMPT_SUBMIT_ID, KEY_ENTER, KEY_ESCAPE, context_item_id,
+    context_mainline_id,
 };
 use crate::model::{
     ConsequenceView, ContextAction, ContextCommand, ContextItem, ContextMenu, ContextTarget,
@@ -166,7 +166,7 @@ fn picker_rows(picker: Picker, highlight: Option<usize>, on_action: &ContextHand
 
 fn prompt(field: AnyElement, on_action: &ContextHandler) -> Div {
     layout::column(layout::NORMAL)
-        .debug_selector(|| CONTEXT_PROMPT_SELECTOR.to_owned())
+        .debug_selector(|| CONTEXT_PROMPT_ID.to_owned())
         .p_2()
         .child(field)
         .child(prompt_actions(on_action))
@@ -206,7 +206,7 @@ pub fn context_menu(
         anchored().position(host.position).anchor(Anchor::TopLeft).switch_vertically().child(
             surface(SurfaceVariant::Menu)
                 .id(CONTEXT_MENU_ID)
-                .debug_selector(|| CONTEXT_MENU_SELECTOR.to_owned())
+                .debug_selector(|| CONTEXT_MENU_ID.to_owned())
                 .occlude()
                 .w(px(theme::CONTEXT_MENU_WIDTH_PX))
                 .on_mouse_down_out(move |_, _, cx| dismiss(ContextAction::Dismiss, cx))
@@ -246,7 +246,7 @@ pub fn reword_modal(
     on_action: &ContextHandler,
 ) -> AnyElement {
     let warning = super::discard_confirmation::warning_slot(
-        CONTEXT_PROMPT_SELECTOR,
+        CONTEXT_PROMPT_ID,
         consequence.lines.iter().cloned().map(|line| muted_text(line).into_any_element()),
     );
     let actions = prompt_actions(on_action)
@@ -255,7 +255,7 @@ pub fn reword_modal(
         .child(div().flex_1())
         .children(consequence.prefer_revert.then(|| revert_action(on_action)));
     let form = layout::column(layout::NORMAL)
-        .debug_selector(|| CONTEXT_PROMPT_SELECTOR.to_owned())
+        .debug_selector(|| CONTEXT_PROMPT_ID.to_owned())
         .p_2()
         .child(field)
         .child(warning)

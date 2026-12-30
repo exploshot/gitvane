@@ -15,8 +15,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    PALETTE_BODY_ID, PALETTE_EMPTY_SELECTOR, PALETTE_FILTER_ID, PALETTE_FILTER_SELECTOR,
-    PALETTE_LIST_ID, PALETTE_SELECTOR, palette_row_selector,
+    PALETTE_BODY_ID, PALETTE_EMPTY_SELECTOR, PALETTE_FILTER_ID, PALETTE_LIST_ID, PALETTE_SELECTOR,
+    palette_row_selector,
 };
 use crate::model::{CommandPalette, PaletteEntry, PaletteTarget};
 use crate::molecules::{disabled_reason, empty_state};
@@ -134,7 +134,7 @@ pub fn command_palette(
         .border_1()
         .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().surface_raised))
-        .child(div().debug_selector(|| PALETTE_FILTER_SELECTOR.to_owned()).child(named(
+        .child(div().debug_selector(|| PALETTE_FILTER_ID.to_owned()).child(named(
             div().id(PALETTE_FILTER_ID).child(input_field(filter)),
             Role::SearchInput,
             copy::PALETTE_PLACEHOLDER,

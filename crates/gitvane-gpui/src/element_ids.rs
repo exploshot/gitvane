@@ -81,7 +81,6 @@ pub const QUEUE_FOOTER_ID: &str = "queue-footer";
 pub const QUEUE_CONNECT_ID: &str = "queue-connect";
 pub const QUEUE_TAKE_OFFLINE_ID: &str = "queue-take-offline";
 pub const QUEUE_RELEASE_OFFLINE_ID: &str = "queue-release-offline";
-pub const QUEUE_FOOTER_SELECTOR: &str = "queue-footer";
 pub const QUEUE_EMPTY_SELECTOR: &str = "queue-empty";
 pub const SOURCE_FORGE_ID: &str = "source-forge";
 pub const SOURCE_MENU_FORGE_ID: &str = "source-menu-forge";
@@ -127,9 +126,7 @@ pub const TOAST_HOST_ID: &str = "toast-host";
 pub const TOAST_MORE_ID: &str = "toast-more";
 pub const TOAST_DETAILS_TEXT_ID: &str = "toast-details-text";
 pub const FOOTER_MESSAGES_ID: &str = "footer-messages";
-pub const FOOTER_MESSAGES_SELECTOR: &str = "footer-messages";
 pub const FOOTER_SHORTCUTS_ID: &str = "footer-shortcuts";
-pub const FOOTER_SHORTCUTS_SELECTOR: &str = "footer-shortcuts";
 pub const KEY_ESCAPE: &str = "escape";
 pub const FOOTER_UPDATE_ID: &str = "footer-update";
 pub const UPDATE_DIALOG_SELECTOR: &str = "update-dialog";
@@ -506,22 +503,18 @@ formatted_id!(pull_request_ci_badge_id(key: &str) -> SharedString, "{PR_BADGE_PR
 formatted_id!(pull_request_ci_id(key: &str) -> SharedString, "{PR_ROW_PREFIX}{key}{PR_CI_SUFFIX}");
 
 pub const FOOTER_JOBS_ID: &str = "footer-jobs";
-pub const FOOTER_JOBS_SELECTOR: &str = "footer-jobs";
 pub const JOBS_PANEL_SELECTOR: &str = "jobs-panel";
 pub const FOOTER_PROFILE_WRITER_SELECTOR: &str = "footer-profile-writer";
 pub const FOOTER_ENGINE_METRICS_SELECTOR: &str = "footer-engine-metrics";
 pub const SHORTCUTS_MODAL_SELECTOR: &str = "shortcuts-modal";
 pub const SHORTCUTS_BODY_ID: &str = "shortcuts-body";
-pub const SHORTCUTS_BODY_SELECTOR: &str = "shortcuts-body";
 pub const SHORTCUTS_CLOSE_ID: &str = "shortcuts-close";
-pub const SHORTCUTS_CLOSE_SELECTOR: &str = "shortcuts-close";
 pub const SHORTCUTS_FILTER_SELECTOR: &str = "shortcuts-filter";
 pub const SHORTCUTS_EMPTY_SELECTOR: &str = "shortcuts-empty";
 pub const PALETTE_SELECTOR: &str = "command-palette";
 pub const PALETTE_LIST_ID: &str = "command-palette-list";
 pub const PALETTE_BODY_ID: &str = "command-palette-body";
 pub const PALETTE_FILTER_ID: &str = "command-palette-filter";
-pub const PALETTE_FILTER_SELECTOR: &str = "command-palette-filter";
 pub const PALETTE_EMPTY_SELECTOR: &str = "command-palette-empty";
 const PALETTE_ROW_PREFIX: &str = "command-palette-row-";
 const JOB_ROW_PREFIX: &str = "job-row-";
@@ -563,7 +556,6 @@ pub const SIDEBAR_HEADER_SELECTOR: &str = "sidebar-header";
 pub const SIDEBAR_SECTION_PREFIX: &str = "sidebar-section";
 pub const SIDEBAR_STICKY_SECTION_PREFIX: &str = "sidebar-sticky-section";
 pub const SIDEBAR_FILTER_ID: &str = "sidebar-filter";
-pub const SIDEBAR_FILTER_SELECTOR: &str = "sidebar-filter";
 pub const SIDEBAR_EMPTY_SELECTOR: &str = "sidebar-empty";
 pub const SPLIT_HANDLE_ID: &str = "sidebar-split-handle";
 pub const DIFF_RESIZE_HANDLE_ID: &str = "diff-resize-handle";
@@ -627,9 +619,7 @@ pub const COMPARE_PATH_INPUT_ID: &str = "compare-path-input";
 pub const COMPARE_CLOSE_ID: &str = "compare-close";
 pub const COMPARE_LOAD_ID: &str = "compare-load";
 pub const GRAPH_LIST_ID: &str = "graph-list";
-pub const GRAPH_LIST_SELECTOR: &str = "graph-list";
 pub const GRAPH_MENU_ID: &str = "graph-ref-menu";
-pub const GRAPH_MENU_SELECTOR: &str = "graph-ref-menu";
 pub const GRAPH_EMPTY_SELECTOR: &str = "graph-empty";
 pub const GRAPH_INSIGHTS_TOGGLE_ID: &str = "graph-insights-toggle";
 pub const GRAPH_INSIGHTS_CLEAR_ID: &str = "graph-insights-clear";
@@ -741,7 +731,6 @@ prefixed_id!(blame_cell_id, BLAME_CELL_PREFIX = "blame-cell-", usize);
 pub const WORKING_LIST_ID: &str = "working-list";
 pub const OWNERSHIP_PANEL_SELECTOR: &str = "ownership-gaps-panel";
 pub const OWNERSHIP_LIST_ID: &str = "ownership-gaps-list";
-pub const WORKING_LIST_SELECTOR: &str = WORKING_LIST_ID;
 pub const WORKING_TITLE_SELECTOR: &str = "working-title";
 pub const WORKING_PANEL_SELECTOR: &str = "working-panel";
 const WORKING_ROW_PREFIX: &str = "working-row-";
@@ -1518,9 +1507,7 @@ formatted_id!(setting_entry_row_id(id: &str) -> SharedString, "setting-entry-{id
 prefixed_id!(model_field_id, MODEL_FIELD_PREFIX = "model-field-", &str);
 
 pub const CONTEXT_MENU_ID: &str = "context-menu";
-pub const CONTEXT_MENU_SELECTOR: &str = "context-menu";
 pub const CONTEXT_PROMPT_ID: &str = "context-menu-prompt";
-pub const CONTEXT_PROMPT_SELECTOR: &str = "context-menu-prompt";
 pub const CONTEXT_PROMPT_SUBMIT_ID: &str = "context-menu-submit";
 pub const CONTEXT_PROMPT_CANCEL_ID: &str = "context-menu-cancel";
 pub const CONTEXT_CONFIRM_SELECTOR: &str = "context-menu-confirmation";
@@ -2651,7 +2638,6 @@ prefixed_id!(
 );
 prefixed_id!(agent_tool_call_deny_id, AGENT_TOOL_CALL_DENY_PREFIX = "agent-tool-call-deny-", &str);
 pub const AGENT_RUN_CONSOLE_ID: &str = "agent-run-console";
-pub const AGENT_RUN_CONSOLE_SELECTOR: &str = "agent-run-console";
 pub const AGENT_RUN_FOLLOW_ID: &str = "agent-run-follow";
 pub const AGENT_RUN_LOG_COPY_ID: &str = "agent-run-log-copy";
 pub const AGENT_RUN_LOG_WRAP_ID: &str = "agent-run-log-wrap";
@@ -2976,11 +2962,10 @@ pub const TERMINAL_RESIZE_HANDLE_ID: &str = "terminal-resize-handle";
 pub const TERMINAL_TAB_LIST_ID: &str = "terminal-tab-list";
 pub const TERMINAL_QUIT_CONFIRM_ID: &str = "terminal-quit-confirm";
 pub const TERMINAL_QUIT_CANCEL_ID: &str = "terminal-quit-cancel";
-pub const TERMINAL_QUIT_SELECTOR: &str = "terminal-quit-confirm";
 pub const TERMINAL_QUIT_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     confirm_id: TERMINAL_QUIT_CONFIRM_ID,
     cancel_id: TERMINAL_QUIT_CANCEL_ID,
-    selector: TERMINAL_QUIT_SELECTOR,
+    selector: TERMINAL_QUIT_CONFIRM_ID,
 };
 
 pub const COMPARE_BASIS_ID: &str = "compare-basis";

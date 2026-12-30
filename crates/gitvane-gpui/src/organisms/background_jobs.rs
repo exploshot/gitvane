@@ -14,8 +14,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    FOOTER_JOBS_ID, FOOTER_JOBS_SELECTOR, JOBS_PANEL_SELECTOR, job_action_id, job_action_selector,
-    job_cancel_id, job_cancel_selector, job_open_id, job_open_selector, job_row_selector,
+    FOOTER_JOBS_ID, JOBS_PANEL_SELECTOR, job_action_id, job_action_selector, job_cancel_id,
+    job_cancel_selector, job_open_id, job_open_selector, job_row_selector,
 };
 use crate::jobs::{
     ActiveJob, BackgroundJobs, FinishedJob, JobCanceller, JobOpener, JobOutcome, JobStage,
@@ -75,7 +75,7 @@ pub fn jobs_trigger(
             .child(copy::JOBS_DONE_MARK),
     };
     let trigger = pressable(
-        div().debug_selector(|| FOOTER_JOBS_SELECTOR.to_owned()).min_w_0().flex_shrink_1(),
+        div().debug_selector(|| FOOTER_JOBS_ID.to_owned()).min_w_0().flex_shrink_1(),
         FOOTER_JOBS_ID,
         press(toggle),
     )

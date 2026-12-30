@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gitvane_gpui::element_ids::{GRAPH_LIST_SELECTOR, commit_row_selector};
+use gitvane_gpui::element_ids::{GRAPH_LIST_ID, commit_row_selector};
 use gitvane_gpui::views::DashboardView;
 use gpui::{
     Entity, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px,
@@ -23,7 +23,7 @@ fn wait_until_listed_and_settled(
     dashboard: &Entity<DashboardView>,
 ) {
     repository_mount::wait_until(window, "history never settled", |window| {
-        support::bounds(window, GRAPH_LIST_SELECTOR.to_owned()).is_some()
+        support::bounds(window, GRAPH_LIST_ID.to_owned()).is_some()
             && dashboard
                 .read_with(&*window, |dashboard, cx| dashboard.jobs().read(cx).active_count() == 0)
     });
@@ -59,7 +59,7 @@ fn scrolling_the_history_list_does_not_notify_the_repository_view() {
         support::bounds(window, commit_row_selector(&oldest)).is_none(),
         "the oldest commit is already inside the first window"
     );
-    let list = support::bounds(window, GRAPH_LIST_SELECTOR.to_owned()).expect("graph list");
+    let list = support::bounds(window, GRAPH_LIST_ID.to_owned()).expect("graph list");
     window.simulate_mouse_move(list.center(), None, Modifiers::none());
     wait_until_listed_and_settled(window, &dashboard);
     let notifications = Rc::new(Cell::new(0usize));

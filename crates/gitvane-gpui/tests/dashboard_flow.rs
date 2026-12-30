@@ -14,7 +14,7 @@ use crate::git_fixture::git;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_QUEUE_COLUMN_SELECTOR, FOOTER_MESSAGES_SELECTOR,
+    DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_QUEUE_COLUMN_SELECTOR, FOOTER_MESSAGES_ID,
     MESSAGE_TOAST_SELECTOR, PR_NAV_SELECTOR, QUEUE_CONNECT_ID, QUEUE_FOOTER_ID, RAIL_DASHBOARD_ID,
     TAB_UNAVAILABLE_BODY_ID, message_entry_selector, repository_action_selector, tab_close_id,
     tab_local_selector, tab_remote_host_selector, tab_repository_id, tab_unavailable_selector,
@@ -333,7 +333,7 @@ fn open_failure_goes_to_the_message_surface_not_inline() {
     assert_eq!(entries[0].summary.as_ref(), copy::OPEN_FAILED);
     assert!(mounted.bounds(MESSAGE_TOAST_SELECTOR.to_owned()).is_some());
     assert!(mounted.bounds(message_entry_selector(entries[0].id)).is_none());
-    mounted.click(FOOTER_MESSAGES_SELECTOR.to_owned());
+    mounted.click(FOOTER_MESSAGES_ID.to_owned());
     assert!(mounted.bounds(message_entry_selector(entries[0].id)).is_some());
     let inline_failure =
         mounted.dashboard.read_with(&*mounted.cx, |view, _| view.model().recent_failure.clone());

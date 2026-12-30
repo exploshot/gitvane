@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use gitvane_gpui::copy::GROUP_UNTRACKED;
 use gitvane_gpui::element_ids::{
-    COMPOSER_AMEND_ID, COMPOSER_COMMIT_ID, COMPOSER_SELECTOR, WORKING_LIST_SELECTOR,
+    COMPOSER_AMEND_ID, COMPOSER_COMMIT_ID, COMPOSER_SELECTOR, WORKING_LIST_ID,
     WORKING_PANEL_SELECTOR, working_group_selector, working_row_selector,
 };
 use gpui::{Modifiers, ScrollDelta, ScrollEvent, TestAppContext, point, px, size};
@@ -69,7 +69,7 @@ fn every_changed_file_of_a_small_window_can_be_scrolled_above_the_commit_form() 
     let mut reached = BTreeSet::new();
     for _ in 0..WHEEL_STEPS {
         support::redraw(window);
-        let list = support::bounds(window, WORKING_LIST_SELECTOR.to_owned()).expect("file list");
+        let list = support::bounds(window, WORKING_LIST_ID.to_owned()).expect("file list");
         let form = support::bounds(window, COMPOSER_SELECTOR.to_owned()).expect("commit form");
         assert!(list.bottom() <= form.top(), "list {list:?} under the form {form:?}");
         reached.extend((0..UNTRACKED_FILES).filter(|index| {
@@ -105,7 +105,7 @@ fn wheeling_over_the_untracked_heading_scrolls_the_list_to_its_last_file() {
     let mut reached_last = false;
     for _ in 0..WHEEL_STEPS {
         support::redraw(window);
-        let list = support::bounds(window, WORKING_LIST_SELECTOR.to_owned()).expect("file list");
+        let list = support::bounds(window, WORKING_LIST_ID.to_owned()).expect("file list");
         if support::bounds(window, working_row_selector(last))
             .is_some_and(|row| row.top() >= list.top() && row.bottom() <= list.bottom())
         {
@@ -150,7 +150,7 @@ fn wheeling_over_the_overlay_scrollbar_track_scrolls_the_list_to_its_last_file()
     let mut reached_last = false;
     for _ in 0..WHEEL_STEPS {
         support::redraw(window);
-        let list = support::bounds(window, WORKING_LIST_SELECTOR.to_owned()).expect("file list");
+        let list = support::bounds(window, WORKING_LIST_ID.to_owned()).expect("file list");
         if support::bounds(window, working_row_selector(last))
             .is_some_and(|row| row.top() >= list.top() && row.bottom() <= list.bottom())
         {
@@ -196,7 +196,7 @@ fn a_long_list_stays_inside_the_panel_and_draws_only_its_window() {
         support::bounds(window, selector.to_owned()).expect("element never rendered")
     };
     let panel = bounds(WORKING_PANEL_SELECTOR);
-    let list = bounds(WORKING_LIST_SELECTOR);
+    let list = bounds(WORKING_LIST_ID);
     let composer = bounds(COMPOSER_SELECTOR);
     assert!(f32::from(panel.bottom()) <= WINDOW_HEIGHT_PX, "panel {panel:?}");
     assert!(list.bottom() <= composer.top(), "list {list:?} under the form {composer:?}");

@@ -1,5 +1,5 @@
 use crate::support;
-use gitvane_gpui::element_ids::{FOOTER_JOBS_SELECTOR, FOOTER_SYNC_SELECTOR};
+use gitvane_gpui::element_ids::{FOOTER_JOBS_ID, FOOTER_SYNC_SELECTOR};
 use gitvane_gpui::model::{FooterBranch, FooterHead};
 use gitvane_gpui::organisms::{FooterWidgets, StatusBarState, status_bar};
 use gpui::prelude::*;
@@ -28,7 +28,7 @@ impl Render for StatusHost {
             FooterWidgets {
                 jobs: Some(
                     div()
-                        .debug_selector(|| FOOTER_JOBS_SELECTOR.to_owned())
+                        .debug_selector(|| FOOTER_JOBS_ID.to_owned())
                         .w(px(400.))
                         .flex_none()
                         .child("Loading repository history 00:12"),
@@ -54,7 +54,7 @@ fn branch_details_do_not_overlap_a_job_in_small_or_large_windows(cx: &mut TestAp
         support::redraw(window);
         let location =
             support::bounds(window, FOOTER_SYNC_SELECTOR.to_owned()).expect("branch details");
-        let job = support::bounds(window, FOOTER_JOBS_SELECTOR.to_owned()).expect("running job");
+        let job = support::bounds(window, FOOTER_JOBS_ID.to_owned()).expect("running job");
         assert!(location.right() <= job.left(), "overlap at {width}x{height}");
         assert_eq!(job.size.width, px(400.));
     }

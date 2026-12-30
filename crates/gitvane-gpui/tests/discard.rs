@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    CONTEXT_CONFIRM_ID, CONTEXT_MENU_SELECTOR, CONTEXT_SLUG_RESTORE_FILE, DIFF_HUNK_SELECTOR,
+    CONTEXT_CONFIRM_ID, CONTEXT_MENU_ID, CONTEXT_SLUG_RESTORE_FILE, DIFF_HUNK_SELECTOR,
     DISCARD_ACTION_DELETE, DISCARD_ACTION_RESTORE, DISCARD_SAVE_REQUIRED_CONFIRM_ID,
     DISCARD_SAVE_REQUIRED_CONFIRM_SELECTOR, DISCARDS_DELETE_CONFIRM_ID,
     DISCARDS_DELETE_CONFIRM_SELECTOR, DISCARDS_LIST_ID, DISCARDS_MODAL_SELECTOR,
@@ -171,7 +171,7 @@ fn the_discards_modal_restores_and_deletes_an_entry() {
     let mut mounted = mount(&mut cx, &fixture);
     mounted.wait_for(&working_row_selector(0));
     mounted.right_click(&working_row_selector(0));
-    mounted.wait_for(CONTEXT_MENU_SELECTOR);
+    mounted.wait_for(CONTEXT_MENU_ID);
     mounted.click(context_item_id(CONTEXT_SLUG_RESTORE_FILE).as_ref());
     mounted.wait_for(CONTEXT_CONFIRM_ID);
     mounted.jobs_idle();
@@ -212,7 +212,7 @@ fn a_file_too_large_to_back_up_asks_before_discarding_without_one() {
     let mut mounted = mount(&mut cx, &fixture);
     mounted.wait_for(&working_row_selector(0));
     mounted.right_click(&working_row_selector(0));
-    mounted.wait_for(CONTEXT_MENU_SELECTOR);
+    mounted.wait_for(CONTEXT_MENU_ID);
     mounted.click(context_item_id(CONTEXT_SLUG_RESTORE_FILE).as_ref());
     mounted.wait_for(CONTEXT_CONFIRM_ID);
     mounted.jobs_idle();

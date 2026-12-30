@@ -1,5 +1,5 @@
 use gitvane_gpui::element_ids::{
-    GRAPH_LIST_SELECTOR, KEY_ESCAPE, STASH_PAGE_SELECTOR, VIEW_HISTORY_ID, compare_file_id,
+    GRAPH_LIST_ID, KEY_ESCAPE, STASH_PAGE_SELECTOR, VIEW_HISTORY_ID, compare_file_id,
     ref_row_selector,
 };
 use gitvane_gpui::model::CompareBasis;
@@ -182,7 +182,7 @@ fn history_tab_and_escape_return_from_stash_to_graph() {
         }
         repository_mount::wait_until(window, "stash page did not return to graph", |window| {
             support::bounds(window, STASH_PAGE_SELECTOR.to_owned()).is_none()
-                && support::bounds(window, GRAPH_LIST_SELECTOR.to_owned()).is_some()
+                && support::bounds(window, GRAPH_LIST_ID.to_owned()).is_some()
         });
         assert!(view.read_with(&*window, |view, _| view.diff_paths().is_empty()));
     }

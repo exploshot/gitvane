@@ -17,7 +17,7 @@ use gitvane_core::repository_pull_requests::{
     LinkedPullRequests, LocalListing, RepositoryPullRequests,
 };
 use gitvane_gpui::element_ids::{
-    SCROLLBAR_OVERLAY_SELECTOR, SHORTCUTS_BODY_SELECTOR, SHORTCUTS_MODAL_SELECTOR,
+    SCROLLBAR_OVERLAY_SELECTOR, SHORTCUTS_BODY_ID, SHORTCUTS_MODAL_SELECTOR,
     pull_request_row_selector, review_fixed_row_id, shortcut_row_selector,
 };
 use gitvane_gpui::managed::ManagedBackend;
@@ -249,7 +249,7 @@ fn shortcuts_modal_taller_than_the_window_scrolls_to_its_last_row() {
     window.dispatch_action(OpenShortcuts);
     support::redraw(window);
     let modal = support::bounds(window, SHORTCUTS_MODAL_SELECTOR.to_owned()).expect("modal");
-    let body = support::bounds(window, SHORTCUTS_BODY_SELECTOR.to_owned()).expect("body");
+    let body = support::bounds(window, SHORTCUTS_BODY_ID.to_owned()).expect("body");
     assert!(body.size.height > modal.size.height);
     assert!(wheel_until_visible(
         window,

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::copy;
-use gitvane_gpui::element_ids::{GRAPH_LIST_SELECTOR, commit_row_selector, ref_row_selector};
+use gitvane_gpui::element_ids::{GRAPH_LIST_ID, commit_row_selector, ref_row_selector};
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::MessageCentre;
@@ -220,7 +220,7 @@ impl Mounted<'_> {
     }
 
     fn scroll(&mut self, pixels: f32) {
-        let list = support::bounds(self.cx, GRAPH_LIST_SELECTOR.to_owned()).expect("graph list");
+        let list = support::bounds(self.cx, GRAPH_LIST_ID.to_owned()).expect("graph list");
         self.cx.simulate_event(ScrollEvent {
             position: list.center(),
             delta: ScrollDelta::Pixels(point(px(0.0), px(pixels))),
@@ -230,7 +230,7 @@ impl Mounted<'_> {
     }
 
     fn visible(&mut self, sha: &str) -> bool {
-        let list = support::bounds(self.cx, GRAPH_LIST_SELECTOR.to_owned()).expect("graph list");
+        let list = support::bounds(self.cx, GRAPH_LIST_ID.to_owned()).expect("graph list");
         support::bounds(self.cx, commit_row_selector(sha))
             .is_some_and(|row| list.contains(&row.center()))
     }
@@ -314,7 +314,7 @@ fn mount<'a>(
         let ready = mounted.shell.read_with(&*mounted.cx, |shell, cx| {
             shell.repository_view().is_some_and(|view| !view.read(cx).palette_refs().is_empty())
         });
-        if ready && support::bounds(mounted.cx, GRAPH_LIST_SELECTOR.to_owned()).is_some() {
+        if ready && support::bounds(mounted.cx, GRAPH_LIST_ID.to_owned()).is_some() {
             return mounted;
         }
         sleep(READY_POLL_INTERVAL);

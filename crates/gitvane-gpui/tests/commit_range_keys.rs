@@ -1,4 +1,4 @@
-use gitvane_gpui::element_ids::{CONTEXT_MENU_SELECTOR, HISTORY_COMPARE_ID, commit_row_selector};
+use gitvane_gpui::element_ids::{CONTEXT_MENU_ID, HISTORY_COMPARE_ID, commit_row_selector};
 use gpui::{TestAppContext, VisualTestContext};
 use tokio::runtime::Runtime;
 
@@ -49,6 +49,6 @@ fn a_commit_range_is_chosen_from_the_keyboard() {
     assert!(comparing_after(window, "shift-end"));
     window.simulate_keystrokes("shift-f10");
     repository_mount::wait_until(window, "the commit menu never opened", |window| {
-        support::bounds(window, CONTEXT_MENU_SELECTOR.to_owned()).is_some()
+        support::bounds(window, CONTEXT_MENU_ID.to_owned()).is_some()
     });
 }

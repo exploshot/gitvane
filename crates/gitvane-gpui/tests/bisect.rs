@@ -4,10 +4,9 @@ use gitvane_gpui::element_ids::{
     BISECT_AUTOMATIC_BUTTON_ID, BISECT_BAR_SELECTOR, BISECT_GOOD_INPUT_ID, BISECT_PREVIEW_SELECTOR,
     BISECT_RESULT_CLOSE_ID, BISECT_RESULT_SELECTOR, BISECT_RUN_ACCESS_HOST_ID,
     BISECT_RUN_COMMAND_INPUT_ID, BISECT_RUN_CONFIRM_ID, BISECT_RUN_RUN_ID, BISECT_START_ID,
-    BISECT_STOP_BUTTON_ID, BISECT_STOP_CONFIRMATION, CONTEXT_MENU_SELECTOR, CONTEXT_SLUG_BISECT,
-    GRAPH_LIST_SELECTOR, HISTORY_ACTIONS_ID, HISTORY_BISECT_MENU_ID, PALETTE_FILTER_ID,
-    STATE_MENU_ID, commit_bisect_mark_selector, commit_row_selector, context_item_id,
-    palette_row_selector,
+    BISECT_STOP_BUTTON_ID, BISECT_STOP_CONFIRMATION, CONTEXT_MENU_ID, CONTEXT_SLUG_BISECT,
+    GRAPH_LIST_ID, HISTORY_ACTIONS_ID, HISTORY_BISECT_MENU_ID, PALETTE_FILTER_ID, STATE_MENU_ID,
+    commit_bisect_mark_selector, commit_row_selector, context_item_id, palette_row_selector,
 };
 use gitvane_gpui::model::{
     BisectRunLocation, BisectRunModel, BisectRunStage, CommitPullRequestsOutcome,
@@ -97,7 +96,7 @@ fn starting_a_bisect_from_the_commit_menu_prefills_the_bad_commit() {
     window.simulate_mouse_down(center, MouseButton::Right, Modifiers::none());
     support::redraw(window);
     repository_mount::wait_until(window, "the context menu never opened", |window| {
-        support::bounds(window, CONTEXT_MENU_SELECTOR.to_owned()).is_some()
+        support::bounds(window, CONTEXT_MENU_ID.to_owned()).is_some()
     });
     click_support::click(window, context_item_id(CONTEXT_SLUG_BISECT).to_string());
 
@@ -177,7 +176,7 @@ fn bisect_bar_appearing_and_disappearing_keeps_the_graph_in_place() {
             && dashboard
                 .read_with(&*window, |dashboard, cx| dashboard.jobs().read(cx).active_count() == 0)
     });
-    let list = support::bounds(window, GRAPH_LIST_SELECTOR.to_owned()).expect("graph list");
+    let list = support::bounds(window, GRAPH_LIST_ID.to_owned()).expect("graph list");
     window.simulate_event(ScrollEvent {
         position: list.center(),
         delta: ScrollDelta::Pixels(point(px(0.0), px(-SCROLLED_PIXELS))),

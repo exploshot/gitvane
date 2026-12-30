@@ -14,8 +14,7 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    GRAPH_EMPTY_SELECTOR, GRAPH_LIST_ID, GRAPH_LIST_SELECTOR, GRAPH_MENU_ID, GRAPH_MENU_SELECTOR,
-    HISTORY_CUT_UNSHALLOW_ID,
+    GRAPH_EMPTY_SELECTOR, GRAPH_LIST_ID, GRAPH_MENU_ID, HISTORY_CUT_UNSHALLOW_ID,
 };
 use crate::model::{
     AgentMarks, BisectMarks, BranchCardView, CommandAction, CommitCardView, CommitRowView,
@@ -110,7 +109,7 @@ fn ref_menu(
         ref_menu_row(entry, props.open_pending, props.menu_highlight == Some(index), handler)
     });
     v_flex()
-        .debug_selector(|| GRAPH_MENU_SELECTOR.to_owned())
+        .debug_selector(|| GRAPH_MENU_ID.to_owned())
         .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
         .scroll_y_fit(GRAPH_MENU_ID)
         .children(rows)
@@ -287,7 +286,7 @@ fn list(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Stateful<Div> {
     )
     .role(Role::ListBox)
     .aria_label(copy::COMMIT_LIST_LABEL)
-    .debug_selector(|| GRAPH_LIST_SELECTOR.to_owned())
+    .debug_selector(|| GRAPH_LIST_ID.to_owned())
 }
 
 pub fn commit_graph(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Div {

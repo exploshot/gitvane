@@ -6,10 +6,7 @@ use gpui::{AnyElement, App, Bounds, ClickEvent, Div, FocusHandle, Pixels, Window
 
 use crate::atoms::{BadgeTone, IconName, IconSize, badge, icon_sized, press, pressable};
 use crate::copy;
-use crate::element_ids::{
-    FOOTER_MESSAGES_ID, FOOTER_MESSAGES_SELECTOR, FOOTER_WARNING_ICON_SELECTOR,
-    footer_badge_selector,
-};
+use crate::element_ids::{FOOTER_MESSAGES_ID, FOOTER_WARNING_ICON_SELECTOR, footer_badge_selector};
 use crate::messages::MessageSeverity;
 use crate::molecules::popover_host;
 use crate::theme;
@@ -38,7 +35,7 @@ pub fn messages_trigger(
     let bounds = props.bounds;
     let trigger =
         pressable(div().flex().items_center().gap_1(), FOOTER_MESSAGES_ID, press(on_toggle))
-            .debug_selector(|| FOOTER_MESSAGES_SELECTOR.to_owned())
+            .debug_selector(|| FOOTER_MESSAGES_ID.to_owned())
             .track_focus(&props.focus)
             .child(div().debug_selector(|| FOOTER_WARNING_ICON_SELECTOR.to_owned()).child(
                 icon_sized(IconName::TriangleAlert, IconSize::Tiny, theme::palette().text_muted),

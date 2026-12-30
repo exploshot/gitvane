@@ -9,7 +9,7 @@ use gpui::{
 use gpui_component::input::InputState;
 
 use crate::atoms::input_field;
-use crate::element_ids::{KEY_ESCAPE, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR};
+use crate::element_ids::{KEY_ESCAPE, SIDEBAR_FILTER_ID};
 use crate::model::{
     HeadChip, ManagementAction, RefSection, RefSectionKind, SectionStates, SidebarRow,
     SidebarTarget, SplitLayout, StashDropPrompt, StashDropStep, sidebar_rows,
@@ -92,7 +92,7 @@ impl Render for HistorySidebar {
         let entity = cx.entity();
         let field = input_field(&props.filter).debug_selector(|| SIDEBAR_FILTER_ID.to_owned());
         let filter = div()
-            .debug_selector(|| SIDEBAR_FILTER_SELECTOR.to_owned())
+            .debug_selector(|| SIDEBAR_FILTER_ID.to_owned())
             .child(field)
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == KEY_ESCAPE {

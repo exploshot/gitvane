@@ -16,14 +16,13 @@ use crate::atoms::{
 use crate::clipboard::copy_to_clipboard;
 use crate::copy;
 use crate::element_ids::{
-    AGENT_LOG_FILES_ID, AGENT_RUN_ARTIFACT_LOAD_MORE_ID, AGENT_RUN_CONSOLE_ID,
-    AGENT_RUN_CONSOLE_SELECTOR, AGENT_RUN_COPY_ID, AGENT_RUN_COPY_REPOSITORY_ID,
-    AGENT_RUN_COPY_WORKTREE_ID, AGENT_RUN_EARLIER_ID, AGENT_RUN_FOLLOW_ID,
-    AGENT_RUN_HISTORY_LOAD_MORE_ID, AGENT_RUN_LOG_COPY_ID, AGENT_RUN_LOG_WRAP_ID,
-    AGENT_RUN_OPEN_FLOW_ID, AGENT_RUN_OPEN_TERMINAL_ID, AGENT_RUN_OPEN_WORKTREE_ID,
-    AGENT_RUN_REPOSITORY_ID, AGENT_RUN_USER_LAYER_ID, AGENT_SETUP_LAYER_HINT_ID,
-    AGENT_WINDOW_BODY_ID, AGENT_WINDOW_CLOSE_ID, AGENT_WINDOW_SELECTOR, AGENT_WORKTREE_ROW_PREFIX,
-    agent_run_artifact_id, agent_run_console_tab_id, prefixed_id,
+    AGENT_LOG_FILES_ID, AGENT_RUN_ARTIFACT_LOAD_MORE_ID, AGENT_RUN_CONSOLE_ID, AGENT_RUN_COPY_ID,
+    AGENT_RUN_COPY_REPOSITORY_ID, AGENT_RUN_COPY_WORKTREE_ID, AGENT_RUN_EARLIER_ID,
+    AGENT_RUN_FOLLOW_ID, AGENT_RUN_HISTORY_LOAD_MORE_ID, AGENT_RUN_LOG_COPY_ID,
+    AGENT_RUN_LOG_WRAP_ID, AGENT_RUN_OPEN_FLOW_ID, AGENT_RUN_OPEN_TERMINAL_ID,
+    AGENT_RUN_OPEN_WORKTREE_ID, AGENT_RUN_REPOSITORY_ID, AGENT_RUN_USER_LAYER_ID,
+    AGENT_SETUP_LAYER_HINT_ID, AGENT_WINDOW_BODY_ID, AGENT_WINDOW_CLOSE_ID, AGENT_WINDOW_SELECTOR,
+    AGENT_WORKTREE_ROW_PREFIX, agent_run_artifact_id, agent_run_console_tab_id, prefixed_id,
 };
 use crate::messages::escape_control;
 use crate::model::{
@@ -339,7 +338,7 @@ pub fn agent_log_body(
         )
     });
     let lines = if view.log.line_count() == 0 {
-        modal_empty(content.empty, AGENT_RUN_CONSOLE_SELECTOR)
+        modal_empty(content.empty, AGENT_RUN_CONSOLE_ID)
     } else {
         let folds = Rc::clone(on_action);
         let folds: FoldHandler = Rc::new(move |fold, cx| folds(AgentRunAction::FoldLog(fold), cx));

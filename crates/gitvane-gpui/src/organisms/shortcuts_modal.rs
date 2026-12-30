@@ -5,9 +5,8 @@ use gpui_component::input::InputState;
 use crate::atoms::{chord_badges, input_field, scroll_column, secondary_button, section_title};
 use crate::copy;
 use crate::element_ids::{
-    SHORTCUTS_BODY_ID, SHORTCUTS_BODY_SELECTOR, SHORTCUTS_CLOSE_ID, SHORTCUTS_CLOSE_SELECTOR,
-    SHORTCUTS_EMPTY_SELECTOR, SHORTCUTS_FILTER_SELECTOR, SHORTCUTS_MODAL_SELECTOR,
-    review_fixed_row_id, shortcut_group_selector, shortcut_row_selector,
+    SHORTCUTS_BODY_ID, SHORTCUTS_CLOSE_ID, SHORTCUTS_EMPTY_SELECTOR, SHORTCUTS_FILTER_SELECTOR,
+    SHORTCUTS_MODAL_SELECTOR, review_fixed_row_id, shortcut_group_selector, shortcut_row_selector,
 };
 use crate::molecules::content_layout as layout;
 use crate::molecules::{empty_state, outlined_card, section_frame};
@@ -72,7 +71,7 @@ pub fn shortcuts_modal(
                 .child(div().child(copy::SHORTCUTS_TITLE))
                 .child(
                     secondary_button(SHORTCUTS_CLOSE_ID, copy::SHORTCUTS_CLOSE, close)
-                        .debug_selector(|| SHORTCUTS_CLOSE_SELECTOR.to_owned()),
+                        .debug_selector(|| SHORTCUTS_CLOSE_ID.to_owned()),
                 ),
         )
         .child(
@@ -82,7 +81,7 @@ pub fn shortcuts_modal(
         )
         .child(
             scroll_column(SHORTCUTS_BODY_ID)
-                .debug_selector(|| SHORTCUTS_BODY_SELECTOR.to_owned())
+                .debug_selector(|| SHORTCUTS_BODY_ID.to_owned())
                 .gap_2()
                 .children(empty)
                 .children(sections.into_iter().map(|(group, rows)| {

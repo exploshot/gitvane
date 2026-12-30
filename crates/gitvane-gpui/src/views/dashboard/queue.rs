@@ -13,8 +13,8 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     DASHBOARD_QUEUE_SCROLL_ID, QUEUE_CONNECT_ID, QUEUE_EMPTY_SELECTOR, QUEUE_FOOTER_ID,
-    QUEUE_FOOTER_SELECTOR, QUEUE_RELEASE_OFFLINE_ID, QUEUE_TAKE_OFFLINE_ID, queue_action_selector,
-    queue_filter_selector, queue_row_selector,
+    QUEUE_RELEASE_OFFLINE_ID, QUEUE_TAKE_OFFLINE_ID, queue_action_selector, queue_filter_selector,
+    queue_row_selector,
 };
 use crate::model::{
     MultiplanChoice, PullRequestKey, PullRequestSummaryState, QueueGroup, QueueItem, SourceState,
@@ -230,7 +230,7 @@ impl DashboardView {
         };
         let inbox_empty = unconnected && self.without_repositories();
         div()
-            .debug_selector(|| QUEUE_FOOTER_SELECTOR.to_owned())
+            .debug_selector(|| QUEUE_FOOTER_ID.to_owned())
             .flex()
             .items_center()
             .justify_between()

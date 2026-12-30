@@ -6,8 +6,7 @@ use crate::atoms::{ClickHandler, pressable};
 use crate::copy;
 use crate::element_ids::{
     FOOTER_BRANCH_SELECTOR, FOOTER_CHANGES_SELECTOR, FOOTER_DETACHED_SELECTOR,
-    FOOTER_REVIEW_SELECTOR, FOOTER_SHORTCUTS_ID, FOOTER_SHORTCUTS_SELECTOR,
-    FOOTER_UNAVAILABLE_SELECTOR,
+    FOOTER_REVIEW_SELECTOR, FOOTER_SHORTCUTS_ID, FOOTER_UNAVAILABLE_SELECTOR,
 };
 use crate::model::{FooterBranch, FooterHead};
 use crate::molecules::{ahead_behind, identified_branch_chip};
@@ -82,7 +81,7 @@ pub fn status_bar(state: StatusBarState, widgets: FooterWidgets) -> Div {
         }
     };
     let shortcuts = pressable(
-        div().debug_selector(|| FOOTER_SHORTCUTS_SELECTOR.to_owned()).flex_none(),
+        div().debug_selector(|| FOOTER_SHORTCUTS_ID.to_owned()).flex_none(),
         FOOTER_SHORTCUTS_ID,
         Some(widgets.open_shortcuts),
     )

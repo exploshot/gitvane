@@ -581,38 +581,17 @@ impl AgentRunBackend {
     pub fn set_repository_choice(
         &self,
         path: PathBuf,
-        choice: shared_types::RepositoryAgentChoice,
+        choice: RepositoryAgentChoice,
     ) -> RuntimeFuture<()> {
-        self.with_services(move |services| async move {
-            let path = path
-                .to_str()
-                .map(str::to_owned)
-                .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
-            services.set_repository_choice(&path, choice)
-        })
+        self.with_engine(move |engine| engine.set_repository_agent_choice(path, choice))
     }
 
-    pub fn repository_choice(
-        &self,
-        path: PathBuf,
-    ) -> RuntimeFuture<Option<shared_types::RepositoryAgentChoice>> {
-        self.with_services(move |services| async move {
-            let path = path
-                .to_str()
-                .map(str::to_owned)
-                .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
-            services.repository_choice(&path)
-        })
+    pub fn repository_choice(&self, path: PathBuf) -> RuntimeFuture<Option<RepositoryAgentChoice>> {
+        self.with_engine(move |engine| engine.repository_agent_choice(path))
     }
 
     pub fn confirm_fork_run(&self, path: PathBuf, head_commit: String) -> RuntimeFuture<()> {
-        self.with_services(move |services| async move {
-            let path = path
-                .to_str()
-                .map(str::to_owned)
-                .ok_or_else(|| Error::RepositoryPathUnavailable { path: path.clone() })?;
-            services.confirm_fork_run(&path, &head_commit)
-        })
+        self.with_engine(move |engine| engine.confirm_fork_run(path, head_commit))
     }
 
     pub fn cancel(&self, run_id: AgentRunId, revision: u64) -> RuntimeFuture<AgentRun> {

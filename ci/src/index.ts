@@ -1774,9 +1774,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const buildAndInstall = [
       `cargo zigbuild --locked --profile ${profile} -p ${DAEMON_PACKAGE} --bin ${DAEMON_BINARY} --target ${DAEMON_MACOS_TARGET}`,
       `file ${binary} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`,
-      `cargo build --locked --profile ${profile} -p ${DAEMON_PACKAGE} --bin ${DAEMON_BINARY} --bin verify_daemon_bundle`,
+      `cargo build --locked --profile ${DAEMON_DEV_PROFILE} -p ${DAEMON_PACKAGE} --bin ${DAEMON_BINARY} --bin verify_daemon_bundle`,
       `install -D ${binary} ${DAEMON_MACOS_OUTPUT}/${DAEMON_BINARY}`,
-      `python3 /src/tools/ci/daemon_bundle.py ${DAEMON_MACOS_OUTPUT} ${DAEMON_MACOS_TARGET} /src/Cargo.toml target/${output}/verify_daemon_bundle target/${output}/${DAEMON_BINARY}`,
+      `python3 /src/tools/ci/daemon_bundle.py ${DAEMON_MACOS_OUTPUT} ${DAEMON_MACOS_TARGET} /src/Cargo.toml target/${DAEMON_DEV_OUTPUT}/verify_daemon_bundle target/${DAEMON_DEV_OUTPUT}/${DAEMON_BINARY}`,
     ].join('\n')
     const base = this.macosReleaseContainer(source, macosSdk, (await this.probedReleaseSizing(source)).cargoJobs)
     const builder = this.withCargoTargetCache(base, release ? MACOS_RELEASE_VOLUME : `${CARGO_MACOS_BUILD_VOLUME_PREFIX}-daemon-${profile}`)

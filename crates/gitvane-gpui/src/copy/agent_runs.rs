@@ -342,6 +342,8 @@ pub const AGENT_RUNS_RERUN_FLOW_OWNED: &str =
 pub const AGENT_RUNS_FLOW_DECISION_FAILED: &str = "Flow decision failed";
 
 pub const FLOW_DECISION_APPROVE: &str = "Approve";
+pub const FLOW_DECISION_MERGE: &str = "Merge the changes";
+pub const FLOW_DECISION_RETRY_CHECKS: &str = "Run the checks again";
 pub const FLOW_DECISION_REJECT: &str = "Reject";
 pub const FLOW_DECISION_RESUME: &str = "Resume";
 pub const FLOW_DECISION_STOP: &str = "Stop";

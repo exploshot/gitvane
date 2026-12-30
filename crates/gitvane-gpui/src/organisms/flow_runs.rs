@@ -121,7 +121,7 @@ fn decision_button(
     button(
         kind,
         flow_decision_id(&execution.id, decision),
-        decision.label(),
+        decision.label_in(execution.state),
         action_press(on_action, taken),
     )
 }

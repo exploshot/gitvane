@@ -39,7 +39,12 @@ super::enum_metadata! {
 pub fn allowed_flow_decisions(execution: &FlowExecution) -> Vec<FlowDecision> {
     let state = execution.state;
     let mut decisions = Vec::new();
-    if state == FlowExecutionState::WaitingReview {
+    if matches!(
+        state,
+        FlowExecutionState::WaitingReview
+            | FlowExecutionState::WaitingDelivery
+            | FlowExecutionState::WaitingGateRetry
+    ) {
         decisions.extend([FlowDecision::Approve, FlowDecision::Reject]);
     }
     if resumable(execution) && execution.release.is_none() {
@@ -57,6 +62,18 @@ pub fn allowed_flow_decisions(execution: &FlowExecution) -> Vec<FlowDecision> {
         decisions.push(FlowDecision::Stop);
     }
     decisions
+}
+
+impl FlowDecision {
+    pub fn label_in(self, state: FlowExecutionState) -> &'static str {
+        match (self, state) {
+            (Self::Approve, FlowExecutionState::WaitingDelivery) => copy::FLOW_DECISION_MERGE,
+            (Self::Approve, FlowExecutionState::WaitingGateRetry) => {
+                copy::FLOW_DECISION_RETRY_CHECKS
+            }
+            _ => self.label(),
+        }
+    }
 }
 
 super::enum_metadata! {

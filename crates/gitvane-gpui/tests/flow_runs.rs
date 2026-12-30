@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     DecisionGate, DecisionRequest, FlowDecision, FlowLibraryModel, ReleaseSubject,
     RepositoryChoice, allowed_flow_decisions, run_events,
@@ -176,4 +177,18 @@ fn a_step_is_one_row_with_its_final_state() {
         .collect();
     assert_eq!(run_events(&run).len(), 1);
     assert!(!allowed_flow_decisions(&run).contains(&FlowDecision::Stop));
+}
+
+#[test]
+fn a_flow_waiting_after_its_checks_offers_a_decision_that_says_what_happens() {
+    let cases = [
+        (FlowExecutionState::WaitingDelivery, copy::FLOW_DECISION_MERGE),
+        (FlowExecutionState::WaitingGateRetry, copy::FLOW_DECISION_RETRY_CHECKS),
+    ];
+    for (state, label) in cases {
+        let decisions = allowed_flow_decisions(&execution("run", FLOW_ID, state));
+        assert!(decisions.contains(&FlowDecision::Approve));
+        assert!(decisions.contains(&FlowDecision::Reject));
+        assert_eq!(FlowDecision::Approve.label_in(state), label);
+    }
 }

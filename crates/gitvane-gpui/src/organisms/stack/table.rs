@@ -90,6 +90,13 @@ fn fold_toggle(index: usize, fold: &StackFold, on_action: &StackHandler) -> impl
     )
 }
 
+fn fold_slot(index: usize, fold: Option<&StackFold>, on_action: &StackHandler) -> Div {
+    div()
+        .flex_none()
+        .w(px(theme::sized(theme::CONTROL_H_SM_PX)))
+        .children(fold.map(|fold| fold_toggle(index, fold, on_action)))
+}
+
 fn layer_cell(
     index: usize,
     row: &StackTableRow,
@@ -100,7 +107,7 @@ fn layer_cell(
         .flex()
         .items_center()
         .gap_2()
-        .children(row.fold.as_ref().map(|fold| fold_toggle(index, fold, on_action)))
+        .child(fold_slot(index, row.fold.as_ref(), on_action))
         .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(linked_title(
             (TITLE_ISSUES_ID, index),
             row.title.clone(),

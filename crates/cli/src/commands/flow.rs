@@ -542,6 +542,7 @@ async fn live_runner(
         let local = target.local()?;
         let runs = review_local::services(local, Arc::clone(&store), None)
             .map_err(|_| flow_error(FlowRejection::ExecutionUnavailable))?;
+        runs.reconcile().await?;
         let guest = gitvane_core::flow_start::installed_check_guest(runs.as_ref(), repository_path)
             .map_err(|_| flow_error(FlowRejection::ExecutionUnavailable))?;
         Ok(gitvane_core::flow_start::live_flow_runner(runs, store, guest, local.scope()))

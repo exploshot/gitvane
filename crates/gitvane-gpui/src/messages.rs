@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::runtime::keychain_still_waiting;
 use gpui::{
-    AnyElement, App, AsyncApp, ClickEvent, Context, Entity, FocusHandle, Global,
+    AnyElement, App, AppContext, AsyncApp, ClickEvent, Context, Entity, FocusHandle, Global,
     InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,

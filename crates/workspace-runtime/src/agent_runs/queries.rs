@@ -791,7 +791,8 @@ impl RunServices {
         let run = self.store.get_agent_run(run_id).await?.run;
         if !matches!(
             run.state,
-            RunState::Completed
+            RunState::Idle
+                | RunState::Completed
                 | RunState::Failed
                 | RunState::Cancelled
                 | RunState::RecoveryBlocked
@@ -844,7 +845,7 @@ impl RunServices {
         }
         let output = bounded_failed_output(run_id, text.as_bytes(), &[], 0, true, false, false)?;
         let terminal = match run.state {
-            RunState::Completed => RunTerminal::Completed,
+            RunState::Idle | RunState::Completed => RunTerminal::Completed,
             RunState::Cancelled => RunTerminal::Cancelled,
             RunState::Failed | RunState::RecoveryBlocked => RunTerminal::Failed,
             _ => return Err(persistence()),

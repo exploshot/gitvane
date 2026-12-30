@@ -342,7 +342,10 @@ async fn connect_retiring(common: &Path) -> Result<Option<RunHost>> {
 pub async fn find(common: &Path) -> Result<Option<RunHost>> {
     match configured_host(common).await? {
         Some(host) => Ok(Some(host)),
-        None => connect_retiring(common).await,
+        None => match connect_retiring(common).await? {
+            Some(host) => host.ready(Instant::now() + START_TIMEOUT).await.map(Some),
+            None => Ok(None),
+        },
     }
 }
 

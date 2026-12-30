@@ -630,78 +630,52 @@ fn bisect_run_footer(
     model: &BisectRunModel,
     on_action: &ActionHandler<BisectRunAction>,
 ) -> Div {
-    match stage {
-        BisectRunStage::Resolving => modal_footer().child(text_action(
-            BISECT_RUN_CANCEL_ID,
-            copy::BISECT_CANCEL,
-            press(action_click(on_action, BisectRunAction::Dismiss)),
-        )),
-        BisectRunStage::Blocked(_) => modal_footer().child(text_action(
-            BISECT_RUN_CANCEL_ID,
-            copy::BISECT_RESULT_CLOSE,
-            press(action_click(on_action, BisectRunAction::Dismiss)),
-        )),
+    let primary = |id: &'static str, label: &'static str, on_click| {
+        button(ButtonKind::Primary, id, label, on_click)
+    };
+    let (lead, dismiss) = match stage {
+        BisectRunStage::Resolving => (None, Some(copy::BISECT_CANCEL)),
+        BisectRunStage::Blocked(_) => (None, Some(copy::BISECT_RESULT_CLOSE)),
         BisectRunStage::AskAccess => {
             let can_confirm = model.picked_access().is_some();
-            modal_footer()
-                .child(button(
-                    ButtonKind::Primary,
-                    BISECT_RUN_CONFIRM_ID,
-                    copy::AGENT_ACCESS_SAVE,
-                    action_press_if(can_confirm, on_action, BisectRunAction::ConfirmAccess),
-                ))
-                .child(text_action(
-                    BISECT_RUN_CANCEL_ID,
-                    copy::BISECT_CANCEL,
-                    press(action_click(on_action, BisectRunAction::Dismiss)),
-                ))
+            let on_click = action_press_if(can_confirm, on_action, BisectRunAction::ConfirmAccess);
+            let save = primary(BISECT_RUN_CONFIRM_ID, copy::AGENT_ACCESS_SAVE, on_click);
+            (Some(save), Some(copy::BISECT_CANCEL))
         }
         BisectRunStage::Ready(_) => {
-            let can_start = model.can_start();
-            modal_footer()
-                .child(button(
-                    ButtonKind::Primary,
-                    BISECT_RUN_RUN_ID,
-                    copy::BISECT_RUN_RUN,
-                    action_press_if(can_start, on_action, BisectRunAction::Start),
-                ))
-                .child(text_action(
-                    BISECT_RUN_CANCEL_ID,
-                    copy::BISECT_CANCEL,
-                    press(action_click(on_action, BisectRunAction::Dismiss)),
-                ))
+            let on_click = action_press_if(model.can_start(), on_action, BisectRunAction::Start);
+            let run = primary(BISECT_RUN_RUN_ID, copy::BISECT_RUN_RUN, on_click);
+            (Some(run), Some(copy::BISECT_CANCEL))
         }
-        BisectRunStage::Paused { .. } => modal_footer()
-            .child(button(
-                ButtonKind::Primary,
-                BISECT_RUN_CONFIRM_ID,
-                copy::BISECT_RUN_CONFIRM,
-                action_press(on_action, BisectRunAction::ConfirmPause),
-            ))
-            .child(text_action(
-                BISECT_RUN_CANCEL_ID,
-                copy::BISECT_CANCEL,
-                press(action_click(on_action, BisectRunAction::Dismiss)),
-            )),
+        BisectRunStage::Paused { .. } => {
+            let on_click = action_press(on_action, BisectRunAction::ConfirmPause);
+            let confirm = primary(BISECT_RUN_CONFIRM_ID, copy::BISECT_RUN_CONFIRM, on_click);
+            (Some(confirm), Some(copy::BISECT_CANCEL))
+        }
         BisectRunStage::Running | BisectRunStage::Stopping => {
             let stopping = matches!(stage, BisectRunStage::Stopping);
-            modal_footer().child(button(
+            let stop = button(
                 ButtonKind::Danger,
                 BISECT_RUN_STOP_ID,
                 if stopping { copy::BISECT_RUN_STOPPING } else { copy::BISECT_RUN_STOP },
                 action_press_if(!stopping, on_action, BisectRunAction::Stop),
-            ))
+            );
+            (Some(stop), None)
         }
-        BisectRunStage::Stopped { .. } => modal_footer()
-            .child(secondary_button(
+        BisectRunStage::Stopped { .. } => {
+            let back = secondary_button(
                 BISECT_RUN_BACK_ID,
                 copy::BISECT_RUN_BACK,
                 action_click(on_action, BisectRunAction::Back),
-            ))
-            .child(text_action(
-                BISECT_RUN_CANCEL_ID,
-                copy::BISECT_RESULT_CLOSE,
-                press(action_click(on_action, BisectRunAction::Dismiss)),
-            )),
-    }
+            );
+            (Some(back), Some(copy::BISECT_RESULT_CLOSE))
+        }
+    };
+    modal_footer().children(lead).children(dismiss.map(|label| {
+        text_action(
+            BISECT_RUN_CANCEL_ID,
+            label,
+            press(action_click(on_action, BisectRunAction::Dismiss)),
+        )
+    }))
 }

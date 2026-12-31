@@ -72,6 +72,8 @@ impl Render for AiHelpHost {
         let on_action: ActionHandler<AiHelpAction> =
             Rc::new(move |action, _cx| actions.borrow_mut().push(action));
         let view = AiHelpView {
+            meaning: None,
+            meaning_busy: false,
             form: &self.form,
             accounts: &[] as &[AccountProfile],
             load: self.load,

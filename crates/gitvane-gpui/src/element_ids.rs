@@ -1412,6 +1412,8 @@ pub const AI_HELP_EXPLAIN_MODEL_ID: &str = "ai-help-explain-model";
 pub const AI_HELP_SPLIT_MODEL_ID: &str = "ai-help-split-model";
 pub const AI_HELP_TEST_ID: &str = "ai-help-test";
 pub const AI_HELP_SAVE_ID: &str = "ai-help-save";
+pub const CODE_MEANING_ROW_ID: &str = "code-meaning-row";
+pub const CODE_MEANING_SWITCH_ID: &str = "code-meaning-switch";
 pub const AI_HELP_ACCOUNTS_LINK_ID: &str = "ai-help-accounts-link";
 formatted_id!(ai_help_consent_revoke_id(id: &str) -> SharedString, "ai-help-consent-{id}");
 formatted_id!(ai_help_consent_row_id(id: &str) -> SharedString, "ai-help-choice-{id}");

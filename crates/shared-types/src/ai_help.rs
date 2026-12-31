@@ -132,6 +132,14 @@ pub struct AiHelpSettings {
     pub models: AiHelpModelAssignment,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeMeaningChoice {
+    pub service: AiHelpService,
+    pub model: String,
+    pub dimensions: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiHelpAccountIdentity {

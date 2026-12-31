@@ -79,6 +79,22 @@ impl CodeIndexService {
         checkpoint: &dyn Fn() -> Result<()>,
         progress: &dyn Fn(u32, Option<u32>) -> Result<()>,
     ) -> Result<CodeIndexReport> {
+        let mut report = self.build_words(repo_path, common_directory, checkpoint, progress)?;
+        if report.remaining == 0 {
+            let vectors = self.add_meaning(repo_path, common_directory, checkpoint)?;
+            report.indexed = report.indexed.saturating_add(vectors.added);
+            report.remaining = vectors.pending;
+        }
+        Ok(report)
+    }
+
+    fn build_words(
+        &self,
+        repo_path: &str,
+        common_directory: &Path,
+        checkpoint: &dyn Fn() -> Result<()>,
+        progress: &dyn Fn(u32, Option<u32>) -> Result<()>,
+    ) -> Result<CodeIndexReport> {
         let store = self.store()?;
         let namespace = namespace(common_directory);
         let reader = CodeIndexReader::open(repo_path)?;

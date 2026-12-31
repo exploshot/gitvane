@@ -6,7 +6,7 @@ use shared_types::ai_help::AiHelpProblem;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, action_press, action_press_if, button, edit_action, muted_text,
-    text_action, text_input,
+    text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -22,7 +22,8 @@ use crate::model::{
 };
 use crate::molecules::{
     DropdownAlign, RowHeading, SelectState, described_group, explained_input, explained_select_row,
-    muted_row, select_control, settings_group, settings_groups, settings_row_frame,
+    label_actions_row, muted_row, select_control, settings_group, settings_groups,
+    settings_row_frame,
 };
 use crate::organisms::skeleton_rows;
 use crate::theme;
@@ -38,7 +39,28 @@ pub struct AiHelpView<'a> {
     pub test_line: Option<&'a str>,
     pub test_failed: bool,
     pub consents: Option<&'a AiHelpConsents>,
+    pub meaning: Option<&'a str>,
+    pub meaning_busy: bool,
     pub dirty: bool,
+}
+
+fn meaning_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
+    let on = view.meaning.is_some();
+    let click = (!view.meaning_busy && view.load == AiHelpLoad::Loaded)
+        .then(|| action_press(on_action, AiHelpAction::SwitchCodeMeaning(!on)))
+        .flatten();
+    let state = match view.meaning {
+        _ if view.meaning_busy => copy::CODE_MEANING_CHECKING.to_owned(),
+        Some(model) => copy::code_meaning_on(model),
+        None => copy::CODE_MEANING_OFF.to_owned(),
+    };
+    let control = toggle(CODE_MEANING_SWITCH_ID, on, click);
+    label_actions_row(
+        CODE_MEANING_ROW_ID.into(),
+        copy::CODE_MEANING_LABEL,
+        &copy::ABOUT_CODE_MEANING,
+        [muted_text(state).into_any_element(), control.into_any_element()],
+    )
 }
 
 fn service_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
@@ -134,6 +156,8 @@ fn account_row(
     );
     div().flex().flex_col().gap_2().child(row).child(text_action(
         AI_HELP_ACCOUNTS_LINK_ID,
+        CODE_MEANING_ROW_ID,
+        CODE_MEANING_SWITCH_ID,
         copy::AI_HELP_ACCOUNT_OPEN_PROVIDERS,
         action_press(on_action, AiHelpAction::OpenModelProviders),
     ))
@@ -448,6 +472,12 @@ pub fn ai_help_section(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction
     settings_groups([
         settings_group(copy::AI_HELP_SERVICE_LABEL, None, [service.into_any_element()])
             .into_any_element(),
+        settings_group(
+            copy::CODE_MEANING_GROUP,
+            None,
+            [meaning_row(view, on_action).into_any_element()],
+        )
+        .into_any_element(),
         consent_group(view, on_action).into_any_element(),
     ])
 }

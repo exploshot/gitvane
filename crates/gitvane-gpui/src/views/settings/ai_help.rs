@@ -37,6 +37,8 @@ pub(super) struct AiHelpState {
     discovered_models: Vec<String>,
     finding: bool,
     testing: bool,
+    meaning: Option<shared_types::CodeMeaningChoice>,
+    meaning_busy: bool,
 }
 
 fn report_search(
@@ -136,6 +138,7 @@ impl SettingsView {
                     view.ai_help.saved = overview.status.settings;
                     view.ai_help.accounts = overview.accounts;
                     view.ai_help.consents = Some(overview.consents);
+                    view.ai_help.meaning = overview.meaning;
                     view.ai_help.problem = overview.status.problem;
                     view.ai_help.load = AiHelpLoad::Loaded;
                 }
@@ -188,6 +191,8 @@ impl SettingsView {
             test_line: state.form.test_line.as_deref(),
             test_failed: state.form.test_failed,
             consents: state.consents.as_ref(),
+            meaning: state.meaning.as_ref().map(|choice| choice.model.as_str()),
+            meaning_busy: state.meaning_busy,
             dirty: state.load == AiHelpLoad::Failed || !state.form.matches_settings(&state.saved),
         }
     }
@@ -218,6 +223,7 @@ impl SettingsView {
             }
             AiHelpAction::CheckAddress | AiHelpAction::Find => return self.find_local_ai_help(cx),
             AiHelpAction::Test => return self.test_ai_help(cx),
+            AiHelpAction::SwitchCodeMeaning(on) => return self.switch_code_meaning(on, cx),
             AiHelpAction::Save => return self.save_ai_help(cx),
             AiHelpAction::BeginRevoke { id, subject } => self.engine.begin_revoke(
                 ManagementConfirmation::revoke_ai_help_consent(subject),
@@ -228,6 +234,30 @@ impl SettingsView {
             }
         }
         cx.notify();
+    }
+
+    fn switch_code_meaning(&mut self, on: bool, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        self.ai_help.meaning_busy = true;
+        cx.notify();
+        let switching = backend.switch_code_meaning(on);
+        self.spawn_tracked(copy::JOB_SWITCHING_CODE_MEANING, switching, cx, |view, outcome, cx| {
+            view.ai_help.meaning_busy = false;
+            match outcome {
+                Ok(choice) => view.ai_help.meaning = choice,
+                Err(error) => report_settings_failure(
+                    &view.messages,
+                    element_ids::AI_HELP_LOAD_GROUP,
+                    None,
+                    copy::CODE_MEANING_FAILED,
+                    error.to_string(),
+                    cx,
+                ),
+            }
+            cx.notify();
+        });
     }
 
     fn save_ai_help(&mut self, cx: &mut Context<Self>) {

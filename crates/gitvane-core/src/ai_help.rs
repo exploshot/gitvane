@@ -240,12 +240,12 @@ pub fn validate_ai_help_local_address(address: &str) -> Result<()> {
     Ok(())
 }
 
-struct Connection {
-    service: AiHelpServiceIdentity,
-    handle: Option<String>,
+pub(crate) struct Connection {
+    pub(crate) service: AiHelpServiceIdentity,
+    pub(crate) handle: Option<String>,
 }
 
-fn connection(store: &SqlStore, settings: &AiHelpSettings) -> Result<Connection> {
+pub(crate) fn connection(store: &SqlStore, settings: &AiHelpSettings) -> Result<Connection> {
     let unusable = || refused(AiHelpRefusal::AccountUnavailable);
     let (address, account, handle) = match &settings.service {
         AiHelpService::Off => return Err(refused(AiHelpRefusal::Off)),
@@ -350,7 +350,7 @@ pub async fn find_local_ai_help_service(
     Ok(search)
 }
 
-fn stored_key(handle: Option<&str>) -> Result<Option<ModelSecret>> {
+pub(crate) fn stored_key(handle: Option<&str>) -> Result<Option<ModelSecret>> {
     handle.map(|handle| OsModelKeychain.read(handle)).transpose()
 }
 
@@ -771,13 +771,15 @@ pub struct AiHelpOverview {
     pub status: AiHelpStatus,
     pub accounts: Vec<AccountProfile>,
     pub consents: AiHelpConsents,
+    pub meaning: Option<shared_types::CodeMeaningChoice>,
 }
 
 pub async fn ai_help_overview(store: Arc<SqlStore>) -> Result<AiHelpOverview> {
     let status = ai_help_status(Arc::clone(&store)).await?;
     let accounts = list_ai_help_accounts(Arc::clone(&store)).await?;
-    let consents = list_ai_help_consents(store).await?;
-    Ok(AiHelpOverview { status, accounts, consents })
+    let consents = list_ai_help_consents(Arc::clone(&store)).await?;
+    let meaning = crate::code_meaning::code_meaning_choice(store).await?;
+    Ok(AiHelpOverview { status, accounts, consents, meaning })
 }
 
 #[derive(Debug, Clone)]

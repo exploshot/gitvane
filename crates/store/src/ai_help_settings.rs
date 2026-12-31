@@ -1,9 +1,11 @@
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
-use shared_types::{AiHelpSettings, StoredAiHelpConsent};
+use shared_types::{AiHelpSettings, CodeMeaningChoice, StoredAiHelpConsent};
 
 use crate::SqlStore;
-use crate::engine::{AI_HELP_CONSENT, AI_HELP_PAID_USE, AI_HELP_SETTINGS, RecordKey, WriteSet};
+use crate::engine::{
+    AI_HELP_CONSENT, AI_HELP_PAID_USE, AI_HELP_SETTINGS, CODE_MEANING_CHOICE, RecordKey, WriteSet,
+};
 
 fn settings_key() -> RecordKey {
     RecordKey::new()
@@ -25,6 +27,32 @@ pub fn set_ai_help_settings(store: &SqlStore, settings: &AiHelpSettings) -> Resu
     let encoded = serde_json::to_string(settings)
         .map_err(|error| Error::Validation { reason: error.to_string() })?;
     store.durable().put(&AI_HELP_SETTINGS, &settings_key(), &encoded)
+}
+
+pub fn get_code_meaning_choice(store: &SqlStore) -> Result<Option<CodeMeaningChoice>> {
+    store
+        .durable()
+        .get(&CODE_MEANING_CHOICE, &settings_key())?
+        .map(|record| {
+            serde_json::from_str(&record.value)
+                .map_err(|error| Error::Validation { reason: error.to_string() })
+        })
+        .transpose()
+}
+
+pub fn set_code_meaning_choice(store: &SqlStore, choice: Option<&CodeMeaningChoice>) -> Result<()> {
+    let encoded = choice
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|error| Error::Validation { reason: error.to_string() })?;
+    store.durable().commit_optimistic(|_| {
+        let mut writes = WriteSet::new();
+        match &encoded {
+            Some(encoded) => writes.put(&CODE_MEANING_CHOICE, &settings_key(), encoded)?,
+            None => writes.delete(&CODE_MEANING_CHOICE, &settings_key())?,
+        }
+        Ok((writes, ()))
+    })
 }
 
 pub fn get_ai_help_consent(

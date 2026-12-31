@@ -20,6 +20,8 @@ const MAX_QUERY_TERMS: usize = 16;
 const CANDIDATES_PER_HIT: usize = 4;
 const TERM_SATURATION: f64 = 1.2;
 const LENGTH_WEIGHT: f64 = 0.75;
+const RANK_OFFSET: f64 = 60.0;
+const MEANING_UNAVAILABLE: &str = "search by meaning is unavailable, words only";
 const INDEX_READ: &str = "read";
 const INDEX_SUBJECT: &str = "code_index";
 const POSTING_OUT_OF_RANGE: &str = "code index posting names an unknown chunk";
@@ -41,10 +43,25 @@ pub(super) struct SearchView {
     complete: bool,
 }
 
-struct Candidate {
+pub(super) struct Candidate {
     segment: usize,
     chunk: usize,
     score: f64,
+}
+
+pub(super) struct LiveChunk<'a> {
+    pub(super) blob_oid: &'a str,
+    pub(super) path: &'a str,
+    pub(super) first_line: u32,
+    pub(super) last_line: u32,
+    segment: usize,
+    chunk: usize,
+}
+
+impl LiveChunk<'_> {
+    pub(super) fn scored(&self, score: f64) -> Candidate {
+        Candidate { segment: self.segment, chunk: self.chunk, score }
+    }
 }
 
 impl CodeIndexService {
@@ -91,6 +108,11 @@ impl CodeIndexService {
             candidates.truncate(kept);
         }
         candidates.sort_unstable_by(by_score);
+        match self.closest(store, &view, query, kept) {
+            Ok(Some(closest)) => candidates = fused(candidates, closest),
+            Ok(None) => {}
+            Err(error) => tracing::warn!(%error, "{MEANING_UNAVAILABLE}"),
+        }
         for candidate in &candidates {
             if report.hits.len() == limit {
                 report.truncated = true;
@@ -104,7 +126,7 @@ impl CodeIndexService {
         Ok(report)
     }
 
-    fn search_view(
+    pub(super) fn search_view(
         &self,
         store: &CodeIndexStore,
         reader: &CodeIndexReader,
@@ -140,6 +162,29 @@ impl CodeIndexService {
 }
 
 impl SearchView {
+    pub(super) fn namespace(&self) -> CodeIndexNamespace {
+        self.namespace
+    }
+
+    pub(super) fn live_chunks(&self) -> impl Iterator<Item = LiveChunk<'_>> {
+        self.segments.iter().enumerate().flat_map(move |(segment, held)| {
+            held.data.chunks.iter().zip(&held.live).enumerate().filter_map(
+                move |(chunk, (stored, live))| {
+                    let blob_oid = held.data.blobs.get(stored.blob as usize)?;
+                    let path = self.paths.get(blob_oid)?;
+                    live.then_some(LiveChunk {
+                        blob_oid,
+                        path,
+                        first_line: stored.first_line,
+                        last_line: stored.last_line,
+                        segment,
+                        chunk,
+                    })
+                },
+            )
+        })
+    }
+
     fn load(
         store: &CodeIndexStore,
         reader: &CodeIndexReader,
@@ -263,7 +308,23 @@ fn ranked(
         .collect())
 }
 
-fn by_score(left: &Candidate, right: &Candidate) -> std::cmp::Ordering {
+fn fused(words: Vec<Candidate>, meaning: Vec<Candidate>) -> Vec<Candidate> {
+    let mut merged: HashMap<(usize, usize), f64> = HashMap::new();
+    for ranking in [words, meaning] {
+        for (rank, candidate) in (0_u32..).zip(ranking) {
+            *merged.entry((candidate.segment, candidate.chunk)).or_default() +=
+                1.0 / (RANK_OFFSET + f64::from(rank));
+        }
+    }
+    let mut candidates: Vec<Candidate> = merged
+        .into_iter()
+        .map(|((segment, chunk), score)| Candidate { segment, chunk, score })
+        .collect();
+    candidates.sort_unstable_by(by_score);
+    candidates
+}
+
+pub(super) fn by_score(left: &Candidate, right: &Candidate) -> std::cmp::Ordering {
     right
         .score
         .total_cmp(&left.score)

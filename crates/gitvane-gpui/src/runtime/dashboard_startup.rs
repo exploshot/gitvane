@@ -1,3 +1,4 @@
+use gitvane_core::code_meaning::ChosenCodeMeaning;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -25,9 +26,11 @@ pub fn open_dashboard_session(
         Some(engine) => ExplainAnswers::Open(Arc::clone(engine)),
         None => ExplainAnswers::File(data_dir.to_path_buf()),
     };
+    let meaning = Arc::new(ChosenCodeMeaning::new(Arc::clone(&store)));
+    let code_index = CodeIndexService::new(data_dir.to_path_buf()).with_meaning(meaning);
     let session =
         DashboardSession::open_with_cache(store, profile, reopener, sessions, cache, engine)?
             .with_explain_answers(answers)
-            .with_code_index(Arc::new(CodeIndexService::new(data_dir.to_path_buf())));
+            .with_code_index(Arc::new(code_index));
     Ok((session, failure))
 }

@@ -42,6 +42,7 @@ enum_metadata! {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AiHelpAction {
     SetChoice(AiHelpServiceChoice),
+    SwitchCodeMeaning(bool),
     SetServiceMenu(bool),
     SetAccount(AccountId),
     SetAccountMenu(bool),

@@ -120,6 +120,16 @@ impl CodeIndexStore {
         })
     }
 
+    pub fn model_embeddings(
+        &self,
+        namespace: CodeIndexNamespace,
+        model: &EmbeddingModel,
+    ) -> Result<Vec<CodeEmbedding>> {
+        let stored =
+            self.engine.snapshot()?.scan_prefix(&CODE_EMBEDDINGS, &model_key(namespace, model))?;
+        Ok(stored.into_iter().flat_map(|(_, record)| decoded(model, record.value)).collect())
+    }
+
     pub fn embeddings(
         &self,
         namespace: CodeIndexNamespace,
@@ -130,23 +140,27 @@ impl CodeIndexStore {
         let Some(stored) = self.engine.snapshot()?.get(&CODE_EMBEDDINGS, &key)? else {
             return Ok(Vec::new());
         };
-        Ok(stored
-            .value
-            .into_iter()
-            .filter(|((blob, _), _)| blob == blob_oid)
-            .map(|((blob_oid, chunk), bytes)| CodeEmbedding {
-                model: model.clone(),
-                blob_oid,
-                chunk,
-                vector: bytes
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|pair| f16::from_le_bytes(*pair).to_f32())
-                    .collect(),
-            })
-            .collect())
+        let mut found = decoded(model, stored.value);
+        found.retain(|embedding| embedding.blob_oid == blob_oid);
+        Ok(found)
     }
+}
+
+fn decoded(model: &EmbeddingModel, shard: StoredEmbeddingShard) -> Vec<CodeEmbedding> {
+    shard
+        .into_iter()
+        .map(|((blob_oid, chunk), bytes)| CodeEmbedding {
+            model: model.clone(),
+            blob_oid,
+            chunk,
+            vector: bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| f16::from_le_bytes(*pair).to_f32())
+                .collect(),
+        })
+        .collect()
 }
 
 pub(crate) fn embedding_bytes(snapshot: &Snapshot, repository: &RecordKey) -> Result<u64> {

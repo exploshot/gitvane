@@ -36,8 +36,8 @@ mod agent_run_choice;
 mod ai_help_settings;
 pub use ai_help_settings::{
     SavedAiHelpConsent, ai_help_paid_use_recorded, forget_ai_help_consent, get_ai_help_consent,
-    get_ai_help_settings, list_ai_help_consents, record_ai_help_paid_use, set_ai_help_consent,
-    set_ai_help_settings,
+    get_ai_help_settings, get_code_meaning_choice, list_ai_help_consents, record_ai_help_paid_use,
+    set_ai_help_consent, set_ai_help_settings, set_code_meaning_choice,
 };
 mod agent_run_process_identity;
 mod authorized_repository;

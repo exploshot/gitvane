@@ -1,9 +1,11 @@
 mod build;
 mod generated;
+mod meaning;
 mod search;
 pub(crate) mod secrets;
 mod text;
 
+pub use meaning::CodeMeaning;
 pub use secrets::{holds_config_secret, is_secret_path, secret_lines};
 
 use std::collections::HashSet;
@@ -68,6 +70,7 @@ pub struct CodeIndexService {
     store: OnceLock<CodeIndexStore>,
     views: Mutex<Vec<Arc<SearchView>>>,
     indexed: Mutex<Vec<IndexedTree>>,
+    meaning: Option<Arc<dyn CodeMeaning>>,
 }
 
 impl CodeIndexService {
@@ -77,7 +80,13 @@ impl CodeIndexService {
             store: OnceLock::new(),
             views: Mutex::default(),
             indexed: Mutex::default(),
+            meaning: None,
         }
+    }
+
+    pub fn with_meaning(mut self, meaning: Arc<dyn CodeMeaning>) -> Self {
+        self.meaning = Some(meaning);
+        self
     }
 
     fn store(&self) -> Result<&CodeIndexStore> {

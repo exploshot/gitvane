@@ -20,6 +20,9 @@ const HTTP_SCHEME: &str = "http";
 const LOOPBACK_HOST: &str = "localhost";
 const MODELS_RESOURCE: &str = "models";
 const CHAT_COMPLETIONS_RESOURCE: &str = "chat/completions";
+const EMBEDDINGS_RESOURCE: &str = "embeddings";
+const MAX_EMBEDDINGS_RESPONSE_BYTES: usize = 16 * 1_024 * 1_024;
+pub const MAX_EMBEDDING_DIMENSIONS: usize = 8192;
 const MAX_ANSWER_RESPONSE_BYTES: usize = 64 * 1_024;
 const MAX_MODEL_LIST_BYTES: usize = 8 * 1_024 * 1_024;
 const MAX_LISTED_MODELS: usize = 2_000;
@@ -302,6 +305,70 @@ pub async fn list_models(
             .filter(|entry| entry.id.len() <= MAX_MODEL_NAME_BYTES)
             .map(|entry| clean_line(&entry.id, key))
             .collect())
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct EmbeddingsBody {
+    data: Vec<EmbeddingEntry>,
+}
+
+#[derive(Deserialize)]
+struct EmbeddingEntry {
+    index: usize,
+    embedding: Vec<f32>,
+}
+
+fn ordered_vectors(mut body: EmbeddingsBody, inputs: usize) -> Result<Vec<Vec<f32>>> {
+    body.data.sort_by_key(|entry| entry.index);
+    let dimensions = body.data.first().map(|entry| entry.embedding.len());
+    let fits = body.data.len() == inputs
+        && body.data.iter().enumerate().all(|(position, entry)| {
+            entry.index == position
+                && Some(entry.embedding.len()) == dimensions
+                && !entry.embedding.is_empty()
+                && entry.embedding.len() <= MAX_EMBEDDING_DIMENSIONS
+                && entry.embedding.iter().all(|value| value.is_finite())
+        });
+    if !fits {
+        return Err(refused(AiHelpRefusal::FormatNotUnderstood));
+    }
+    Ok(body.data.into_iter().map(|entry| entry.embedding).collect())
+}
+
+pub async fn embed(
+    address: &str,
+    key: Option<&ModelSecret>,
+    model: &str,
+    inputs: &[String],
+    cancel: &mut watch::Receiver<bool>,
+) -> Result<Vec<Vec<f32>>> {
+    if !address_allowed(address) {
+        return Err(refused(AiHelpRefusal::AddressNotAllowed));
+    }
+    with_bounds(cancel, async {
+        let client = client()?;
+        let authorization = authorization_header(key)?;
+        let url = format!("{}/{EMBEDDINGS_RESOURCE}", normalized_address(address));
+        let mut builder = client.post(&url).json(&json!({"model": model, "input": inputs}));
+        if let Some(header) = authorization {
+            builder = builder.header(reqwest::header::AUTHORIZATION, header);
+        }
+        let response = builder.send().await.map_err(|error| refused(send_refusal(&error)))?;
+        let status = response.status();
+        let body = collect_bounded_body(
+            response,
+            MAX_EMBEDDINGS_RESPONSE_BYTES,
+            AiHelpRefusal::AnswerCutOff,
+        )
+        .await?;
+        if let Some(error) = status_error(status, &body, key, ServiceMessage::CodeOnly) {
+            return Err(error);
+        }
+        let parsed = serde_json::from_slice(&body)
+            .map_err(|_| refused(AiHelpRefusal::FormatNotUnderstood))?;
+        ordered_vectors(parsed, inputs.len())
     })
     .await
 }

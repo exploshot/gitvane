@@ -10,6 +10,7 @@ use gitvane_core::ai_help::{
 };
 use gitvane_core::antigravity;
 use gitvane_core::app_update::RELEASE_TAG;
+use gitvane_core::code_meaning;
 use gitvane_core::commit_suggestion::{self, CommitSuggestionMaterial};
 use gitvane_core::companion::{PairingStage, allow_companion};
 use gitvane_core::explain::{self, ExplainMaterial, PreparedExplainRequest};
@@ -36,6 +37,7 @@ use gitvane_core::team_document_endpoint::local_key_vault;
 use gitvane_core::vm_sign_in;
 use providers::oauth::attempt::{ConnectFuture, SignInCompletion, SignInRegistry, SignInSink};
 use shared_errors::{Error, Result};
+use shared_types::CodeMeaningChoice;
 use shared_types::account_registry::{AccountId, AccountToolKind, KeyAccountUse};
 use shared_types::commit_suggestion::SuggestedCommitMessage;
 use shared_types::companion::CompanionActionRecord;
@@ -453,6 +455,10 @@ impl ManagedBackend {
 
     pub fn ai_help_overview(&self) -> RuntimeFuture<AiHelpOverview> {
         run_on(&self.handle, ai_help::ai_help_overview(Arc::clone(&self.store)))
+    }
+
+    pub fn switch_code_meaning(&self, on: bool) -> RuntimeFuture<Option<CodeMeaningChoice>> {
+        run_on(&self.handle, code_meaning::switch_code_meaning(Arc::clone(&self.store), on))
     }
 
     pub fn ai_help_find_local(

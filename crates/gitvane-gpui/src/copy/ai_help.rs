@@ -248,3 +248,13 @@ pub fn ai_help_answer_note(facts: &AiHelpAnswerFacts) -> Option<(String, String)
 }
 pub const AI_HELP_OFF_DETAIL: &str = "AI help is off. Turn it on in Settings > AI help.";
 pub const AI_HELP_CONSENT_DETAIL: &str = "This address, model and account need your consent for this repository. Start again to be asked.";
+pub const CODE_MEANING_GROUP: &str = "Code search";
+pub const CODE_MEANING_LABEL: &str = "Search code by meaning";
+pub const CODE_MEANING_OFF: &str = "Off";
+pub const CODE_MEANING_CHECKING: &str = "Checking";
+pub const JOB_SWITCHING_CODE_MEANING: &str = "Setting up search by meaning";
+pub const CODE_MEANING_FAILED: &str = "Search by meaning could not be switched";
+
+pub fn code_meaning_on(model: &str) -> String {
+    format!("On: {model}")
+}

@@ -25,6 +25,7 @@ pub mod ci_insights;
 pub mod ci_runs;
 pub mod cli_link;
 pub mod cli_provider;
+pub mod code_meaning;
 pub mod commit_pull_requests;
 pub mod commit_suggestion;
 pub mod companion;

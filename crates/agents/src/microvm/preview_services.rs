@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -21,6 +23,9 @@ const POLL: Duration = Duration::from_millis(200);
 const BUSY_WAIT: Duration = Duration::from_secs(10);
 const FIRST_REPLY_WAIT: Duration = Duration::from_secs(60);
 const START_WAIT: Duration = Duration::from_secs(15 * 60);
+const FROZEN_LIMIT: Duration = Duration::from_secs(240);
+const FREEZE_REQUEST: &[u8] = br#"{"action":"freeze"}"#;
+const THAW_REQUEST: &[u8] = br#"{"action":"thaw"}"#;
 const STATUS_PREFIX: &str = "gitvane: ";
 
 #[derive(Clone)]
@@ -30,6 +35,13 @@ pub struct PreviewServicesLaunch {
     pub names: Vec<String>,
     pub directory: String,
     pub ports: Vec<PreviewServicePort>,
+    pub state: Option<PreviewStateSlot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewStateSlot {
+    pub app_data: PathBuf,
+    pub key: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,6 +67,7 @@ enum State {
     Failed,
     Stopped,
     LogEnded,
+    Frozen,
 }
 
 #[derive(Deserialize)]
@@ -74,6 +87,7 @@ struct Message {
 pub enum PreviewServicesProgress {
     Waiting,
     Ready,
+    Frozen,
     Failed(String),
 }
 
@@ -81,6 +95,7 @@ pub struct PreviewServiceBoard {
     states: BTreeMap<String, Option<State>>,
     failed: Option<String>,
     open_line: Option<String>,
+    frozen: bool,
 }
 
 impl PreviewServiceBoard {
@@ -89,12 +104,16 @@ impl PreviewServiceBoard {
             states: names.iter().map(|name| (name.clone(), None)).collect(),
             failed: None,
             open_line: None,
+            frozen: false,
         }
     }
 
     pub fn progress(&self) -> PreviewServicesProgress {
         if let Some(name) = &self.failed {
             return PreviewServicesProgress::Failed(name.clone());
+        }
+        if self.frozen {
+            return PreviewServicesProgress::Frozen;
         }
         match self.waiting().next() {
             Some(_) => PreviewServicesProgress::Waiting,
@@ -121,6 +140,7 @@ impl PreviewServiceBoard {
         let message: Message = serde_json::from_slice(frame).map_err(|_| invalid())?;
         let detail = message.detail.as_deref().map(shown);
         let Some(name) = message.service else {
+            self.frozen |= message.state == Some(State::Frozen);
             if message.state != Some(State::Failed) {
                 return Ok(Vec::new());
             }
@@ -207,6 +227,47 @@ fn shown(detail: &str) -> String {
 
 pub struct PreviewServicesWatch {
     open: Arc<AtomicBool>,
+    control: Mutex<(Box<dyn VmStream>, Receiver<ProgressReport>)>,
+}
+
+impl PreviewServicesWatch {
+    fn report(&self) -> Result<std::result::Result<ProgressReport, RecvTimeoutError>> {
+        Ok(self.control.lock().map_err(|_| closed())?.1.recv_timeout(POLL))
+    }
+
+    pub fn while_frozen(
+        &self,
+        stopped: &dyn Fn() -> bool,
+        keep: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        let mut control = self.control.lock().map_err(|_| closed())?;
+        let (stream, reports) = &mut *control;
+        send_action(&mut **stream, FREEZE_REQUEST)?;
+        let asked = Instant::now();
+        loop {
+            if stopped() || asked.elapsed() >= FIRST_REPLY_WAIT {
+                return Err(closed());
+            }
+            match reports.recv_timeout(POLL) {
+                Ok((PreviewServicesProgress::Frozen, _)) => break,
+                Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Err(closed()),
+            }
+        }
+        let frozen = Instant::now();
+        let kept = keep();
+        send_action(&mut **stream, THAW_REQUEST)?;
+        kept?;
+        if frozen.elapsed() >= FROZEN_LIMIT {
+            return Err(closed());
+        }
+        Ok(())
+    }
+}
+
+fn send_action(stream: &mut dyn VmStream, action: &[u8]) -> Result<()> {
+    let prefix = u32::try_from(action.len()).map_err(|_| invalid())?.to_be_bytes();
+    stream.write_all(&[&prefix[..], action].concat()).map_err(|_| closed())
 }
 
 impl Drop for PreviewServicesWatch {
@@ -304,12 +365,14 @@ pub fn start_preview_services(
     let every_name = board.every_name();
     let mut waiting = every_name.clone();
     let open = Arc::new(AtomicBool::new(true));
-    let watch = PreviewServicesWatch { open: Arc::clone(&open) };
+    let writer = stream.try_clone_stream().map_err(|_| closed())?;
     let (report, reports) = mpsc::channel();
+    let follower = Arc::clone(&open);
     std::thread::Builder::new()
         .name("gitvane-preview-services".to_owned())
-        .spawn(move || follow(stream, first, board, &open, &*lines, &report))
+        .spawn(move || follow(stream, first, board, &follower, &*lines, &report))
         .map_err(|_| closed())?;
+    let watch = PreviewServicesWatch { open, control: Mutex::new((writer, reports)) };
     let deadline = Instant::now() + START_WAIT;
     loop {
         if stopped() {
@@ -317,8 +380,10 @@ pub fn start_preview_services(
         }
         tick();
         let failed = |service: String| Error::PreviewServiceFailed { service };
-        match reports.recv_timeout(POLL) {
-            Ok((PreviewServicesProgress::Ready, _)) => return Ok(watch),
+        match watch.report()? {
+            Ok((PreviewServicesProgress::Ready | PreviewServicesProgress::Frozen, _)) => {
+                return Ok(watch);
+            }
             Ok((PreviewServicesProgress::Failed(name), _)) => return Err(failed(name)),
             Ok((PreviewServicesProgress::Waiting, next)) => waiting = next,
             Err(RecvTimeoutError::Disconnected) => return Err(failed(every_name)),

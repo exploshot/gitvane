@@ -3,11 +3,15 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
-use agents::microvm::preview_services::{PreviewServicePort, PreviewServicesLaunch};
+use agents::microvm::preview_services::{
+    PreviewServicePort, PreviewServicesLaunch, PreviewStateSlot,
+};
 use agents::microvm::session::InstallGatewayFactory;
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use shared_errors::{Error, PreviewImageRefusal, Result};
 use shared_types::preview::PreviewUnavailable;
+use shared_types::preview_services::PREVIEW_SERVICES_VM_DISK_BYTES;
 use shared_types::preview_services::{
     PREVIEW_SERVICES_MAX_RESTARTS, PreviewDependencyCondition, PreviewPlanHealthcheck,
     PreviewPlanService, PreviewPlanSource, PreviewPlanValue,
@@ -20,6 +24,7 @@ use crate::blocking::run_blocking;
 use crate::preview_images::{PreviewImagePlan, image_architecture};
 use crate::preview_service_disk::{ServiceDiskHost, ServiceImage, image_document};
 
+const STATE_KEY_DOMAIN: &[u8] = b"gitvane-preview-state-1";
 const PREPARE_OPERATION: &str = "preview-service-start";
 const PREVIEW_SERVICES_CONTRACT: u32 = 1;
 const PLAN_VERSION: u32 = 1;
@@ -141,9 +146,39 @@ impl PreviewServiceStarter for NativeServiceStarter {
                 gateway: (self.install_gateways)(&[])?,
             };
             let disk = host.service_disk(images, stopped).await?;
-            Ok(Ok(PreviewServicesLaunch { disk, plan: guest_plan, names, directory, ports }))
+            let versions: Vec<_> = std::iter::once(manifest.rootfs_sha256())
+                .chain(manifest.layers().iter().map(|layer| layer.sha256()))
+                .collect();
+            let machine = (versions.join(":"), &disk.sha256);
+            let state = Some(PreviewStateSlot {
+                app_data: self.data_dir.clone(),
+                key: preview_state_key(plan, machine, &guest_plan),
+            });
+            Ok(Ok(PreviewServicesLaunch { disk, plan: guest_plan, names, directory, ports, state }))
         })
     }
+}
+
+pub fn preview_state_key(
+    plan: &PreviewImagePlan,
+    (versions, disk): (String, &[u8]),
+    guest_plan: &[u8],
+) -> String {
+    let size = PREVIEW_SERVICES_VM_DISK_BYTES.to_be_bytes();
+    let mut digest = Sha256::new();
+    for part in [
+        STATE_KEY_DOMAIN,
+        plan.key.as_bytes(),
+        plan.proposal_sha256.as_bytes(),
+        versions.as_bytes(),
+        disk,
+        guest_plan,
+        &size,
+    ] {
+        digest.update((part.len() as u64).to_be_bytes());
+        digest.update(part);
+    }
+    format!("{:x}", digest.finalize())
 }
 
 fn published_ports(services: &[PreviewPlanService]) -> Vec<PreviewServicePort> {

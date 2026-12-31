@@ -1,9 +1,12 @@
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
 use shared_types::preview_services::{
     PreviewDependencyCondition, PreviewPlanDependency, PreviewPlanHealthcheck, PreviewPlanMount,
     PreviewPlanPort, PreviewPlanService, PreviewPlanSource, PreviewPlanValue,
 };
-use workspace_runtime::preview_service_start::guest_service_plan;
+use workspace_runtime::preview_images::PreviewImagePlan;
+use workspace_runtime::preview_service_start::{guest_service_plan, preview_state_key};
 
 fn value(text: &str) -> PreviewPlanValue {
     PreviewPlanValue::new(text.to_owned())
@@ -63,4 +66,23 @@ fn the_image_fills_what_the_compose_file_leaves_open() {
     assert_eq!(planned["after"], json!([]));
     assert_eq!(planned["mounts"][0]["kind"], "workspace");
     assert_eq!(planned["mounts"][0]["writable"], false);
+}
+
+#[test]
+fn kept_state_is_reused_only_for_exactly_what_shaped_it() {
+    let plan = |revision: &str| PreviewImagePlan {
+        key: format!("repository/provider/1/{revision}"),
+        proposal_sha256: "a".repeat(64),
+        configuration_approved: true,
+        images: BTreeMap::new(),
+        services: Vec::new(),
+    };
+    let key = |plan: &PreviewImagePlan, versions: &str, guest: &[u8]| {
+        preview_state_key(plan, (versions.to_owned(), &[1_u8; 32]), guest)
+    };
+    let first = key(&plan("one"), "base", b"plan");
+    assert_eq!(first, key(&plan("one"), "base", b"plan"));
+    assert_ne!(first, key(&plan("changed-migration"), "base", b"plan"));
+    assert_ne!(first, key(&plan("one"), "newer-base", b"plan"));
+    assert_ne!(first, key(&plan("one"), "base", b"other"));
 }

@@ -32,7 +32,8 @@ use super::overlay::{ScratchLayer, ScratchQuota, ScratchRoot, require_space};
 use super::preview_forward::{Gated, set_guest_read_timeout};
 pub use super::preview_forward::{PreviewExposure, PreviewForwarder, PreviewForwarders};
 use super::preview_services::{
-    PreviewServiceLine, PreviewServicesLaunch, PreviewServicesWatch, start_preview_services,
+    PreviewServiceLine, PreviewServicesLaunch, PreviewServicesWatch, PreviewStateSlot,
+    start_preview_services,
 };
 use super::session::{
     BaseViewLeaseLoader, DevicePlanRequest, InstallEgress, InstallGatewayFactory, SessionArtifacts,
@@ -43,6 +44,7 @@ use super::task_protocol::{
     FRAME_DRAIN, GuestTaskProtocol, MAX_OUTPUT_BYTES, MAX_PROCESS_CAP, supported_preview_command,
     write_request,
 };
+use store::agent_environment_cache::AgentEnvironmentCache;
 
 const TASK_RUNTIME: Duration = Duration::from_secs(60 * 60);
 const STOP_POLL: Duration = Duration::from_millis(200);
@@ -50,6 +52,8 @@ const DEFAULT_STOP_GRACE: Duration = Duration::from_secs(5);
 const PREVIEW_COMMAND_COUNT: usize = 2;
 const LOG_CAPACITY_BYTES: usize = PREVIEW_COMMAND_COUNT * MAX_OUTPUT_BYTES;
 const SINGLE_LINK: u64 = 1;
+const STATE_REUSED: &str = "gitvane: the prepared state is reused, the install step is skipped\n";
+const STATE_NOT_KEPT: &str = "gitvane: the prepared state was not kept: ";
 const PREVIEW_SHARE_PREFIX: &str = "gitvane-preview-";
 const PREVIEW_DIRECTORY_VARIABLE: &str = "GITVANE_PREVIEW_DIRECTORY";
 const USER_LAYER_LEFT_OUT: &str =
@@ -435,7 +439,11 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             Some(services) => config.artifacts.clone().with_service_disk(services.disk.clone()),
             None => config.artifacts.clone(),
         };
+        let slot = services.and_then(|services| services.state.as_ref());
+        let mut reused = false;
         let prepared = (|| {
+            let restored = restore_state(&scratch, slot)?;
+            reused = restored.is_some();
             #[cfg(target_os = "macos")]
             let launch_started = Instant::now();
             let plan = artifacts.device_plan(DevicePlanRequest {
@@ -445,8 +453,8 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
                 share: share.clone(),
                 resources,
                 held_share: Some(&copied),
-                restored_source: None,
-                fresh_scratch: Some(&scratch),
+                restored_source: restored.as_ref(),
+                fresh_scratch: restored.is_none().then_some(&scratch),
                 read_only_share: true,
             })?;
             #[cfg(target_os = "linux")]
@@ -502,17 +510,24 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
         if services.is_some() && config.artifacts.has_user_layer() {
             locked(&state).push_host_line(USER_LAYER_LEFT_OUT);
         }
-        let launched =
-            self.open_install_egress(&backend, &id, egress_hosts, &state).and_then(|egress| {
-                launch_tasks(
-                    &backend,
-                    &id,
-                    TaskPlan { install, start, test_backend, services, max_processes },
-                    &state,
-                    egress,
-                    (stopped, output),
-                )
-            });
+        if reused {
+            locked(&state).push_host_line(STATE_REUSED);
+        }
+        let egress = match reused {
+            true => Ok(None),
+            false => self.open_install_egress(&backend, &id, egress_hosts, &state),
+        };
+        let launched = egress.and_then(|egress| {
+            let kept = (&scratch, reused);
+            launch_tasks(
+                &backend,
+                &id,
+                TaskPlan { install, start, test_backend, services, max_processes, kept },
+                &state,
+                egress,
+                (stopped, output),
+            )
+        });
         let (reader, services_watch) = match launched {
             Ok(launched) => launched,
             Err(error) => {
@@ -784,23 +799,29 @@ struct TaskPlan<'a> {
     test_backend: Option<&'a PreviewBackend>,
     services: Option<&'a PreviewServicesLaunch>,
     max_processes: u16,
+    kept: (&'a ScratchLayer, bool),
 }
 
-fn launch_tasks(
+struct InstallRun<'a> {
+    command: &'a PreviewCommand,
+    max_processes: u16,
+    directory: Option<&'a str>,
+    registry: bool,
+}
+
+fn run_install(
     backend: &Arc<BackendHandle>,
     id: &MicroVmSessionId,
-    plan: TaskPlan<'_>,
+    install: InstallRun<'_>,
     state: &Arc<Mutex<PreviewTaskState>>,
-    egress: Option<InstallEgress>,
-    (stopped, output): (&dyn Fn() -> bool, &dyn Fn(Vec<u8>)),
-) -> Result<(JoinHandle<()>, Option<PreviewServicesWatch>)> {
-    let TaskPlan { install, start, test_backend, services, max_processes } = plan;
-    let directory = services.map(|services| services.directory.as_str());
-    let install_environment: Vec<_> = match &egress {
-        Some(_) => registry_environment().collect(),
-        None => Vec::new(),
+    stopped: &dyn Fn() -> bool,
+) -> Result<()> {
+    let InstallRun { command, max_processes, directory, registry } = install;
+    let install_environment: Vec<_> = match registry {
+        true => registry_environment().collect(),
+        false => Vec::new(),
     };
-    let install_task = task(install, max_processes, install_environment, directory)?;
+    let install_task = task(command, max_processes, install_environment, directory)?;
     let mut install_stream = connect_worker_stream(backend, id)?;
     write_request(&mut install_stream, &install_task)?;
     let mut protocol = GuestTaskProtocol::with_output_updates(MAX_WORKER_OUTPUT_UPDATES)?;
@@ -833,6 +854,51 @@ fn launch_tasks(
         }
     }
     await_guest_task_close_bounded(&mut *install_stream, id, Instant::now() + DEFAULT_STOP_GRACE)?;
+    Ok(())
+}
+
+fn restore_state(scratch: &ScratchLayer, slot: Option<&PreviewStateSlot>) -> Result<Option<File>> {
+    let Some(slot) = slot else { return Ok(None) };
+    let cache = AgentEnvironmentCache::open(&slot.app_data)?;
+    match cache.select_setup_snapshot(&slot.key)? {
+        Some(selected) => scratch.restore_environment(&cache, &selected),
+        None => Ok(None),
+    }
+}
+
+fn keep_state(
+    watch: &PreviewServicesWatch,
+    scratch: &ScratchLayer,
+    slot: &PreviewStateSlot,
+    stopped: &dyn Fn() -> bool,
+) -> Result<()> {
+    let cache = AgentEnvironmentCache::open(&slot.app_data)?;
+    let kept = watch.while_frozen(stopped, || {
+        scratch.publish_environment(&cache, &slot.key)?;
+        cache.record_setup(&slot.key)
+    });
+    if kept.is_err() {
+        cache.rebuild(&slot.key)?;
+    }
+    kept
+}
+
+fn launch_tasks(
+    backend: &Arc<BackendHandle>,
+    id: &MicroVmSessionId,
+    plan: TaskPlan<'_>,
+    state: &Arc<Mutex<PreviewTaskState>>,
+    egress: Option<InstallEgress>,
+    (stopped, output): (&dyn Fn() -> bool, &dyn Fn(Vec<u8>)),
+) -> Result<(JoinHandle<()>, Option<PreviewServicesWatch>)> {
+    let TaskPlan { install, start, test_backend, services, max_processes, kept } = plan;
+    let (scratch, reused) = kept;
+    let directory = services.map(|services| services.directory.as_str());
+    if !reused {
+        let registry = egress.is_some();
+        let task = InstallRun { command: install, max_processes, directory, registry };
+        run_install(backend, id, task, state, stopped)?;
+    }
     if let Some(egress) = egress {
         egress.finish()?;
     }
@@ -856,6 +922,12 @@ fn launch_tasks(
         }
         None => None,
     };
+    let slot = services.and_then(|services| services.state.as_ref()).filter(|_| !reused);
+    if let (Some(watch), Some(slot)) = (&services_watch, slot)
+        && let Err(error) = keep_state(watch, scratch, slot, stopped)
+    {
+        locked(state).push_host_line(&format!("{STATE_NOT_KEPT}{error}\n"));
+    }
     let start_environment = START_ENVIRONMENT
         .into_iter()
         .map(|(name, value)| (OsString::from(name), OsString::from(value)))

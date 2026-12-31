@@ -15,6 +15,7 @@ use shared_errors::{
     AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, TeardownResidue,
     microvm::ResidueKind,
 };
+use store::agent_environment_cache::write_sparse;
 use store::guest_layer_cache::{GUEST_DISK_FILE_MODE, guest_disk_is_read_only};
 use store::{AgentEnvironmentCache, SelectedAgentEnvironmentSnapshot};
 
@@ -386,9 +387,11 @@ impl ScratchLayer {
             if count == 0 {
                 return Err(failed(MicroVmStage::Stream));
             }
-            snapshot.write_all(&buffer[..count]).map_err(|_| failed(MicroVmStage::Stream))?;
+            write_sparse(snapshot.as_file_mut(), &buffer[..count])
+                .map_err(|_| failed(MicroVmStage::Stream))?;
             offset += count as u64;
         }
+        snapshot.as_file().set_len(length).map_err(|_| failed(MicroVmStage::Stream))?;
         snapshot.as_file().sync_all().map_err(|_| failed(MicroVmStage::Stream))?;
         cache.publish(key, snapshot.path())
     }

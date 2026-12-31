@@ -30,6 +30,7 @@ const PRIVATE_FILE_MODE: Mode = Mode::RUSR.union(Mode::WUSR);
 const MAX_RECORD_BYTES: u64 = 1024;
 const MAX_RECORD_READ_BYTES: u64 = MAX_RECORD_BYTES + 1;
 const COPY_BUFFER_BYTES: usize = 64 * 1024;
+const STAT_BLOCK_BYTES: u64 = 512;
 const MAX_SETUP_RECORDS: usize = 4096;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -205,7 +206,8 @@ impl AgentEnvironmentCache {
             let file = private_file(&item.path())?;
             let metadata = file.metadata().map_err(|error| failure("entry_metadata", error))?;
             let modified = metadata.modified().map_err(|error| failure("entry_modified", error))?;
-            entries.push((key.to_owned(), metadata.len(), modified));
+            let held = metadata.len().min(metadata.blocks().saturating_mul(STAT_BLOCK_BYTES));
+            entries.push((key.to_owned(), held, modified));
         }
         Ok(entries)
     }
@@ -482,8 +484,10 @@ impl AgentEnvironmentCache {
                 .checked_add(count as u64)
                 .ok_or_else(|| failure("copy", "snapshot length overflows"))?;
             hasher.update(&buffer[..count]);
-            image.write_all(&buffer[..count]).map_err(|error| failure("write", error))?;
+            write_sparse(image.as_file_mut(), &buffer[..count])
+                .map_err(|error| failure("write", error))?;
         }
+        image.as_file().set_len(copied).map_err(|error| failure("write", error))?;
         if copied != bytes {
             return Err(failure("copy", "snapshot changed during publication"));
         }
@@ -570,6 +574,15 @@ impl AgentEnvironmentCache {
             }
         }
         Ok(count)
+    }
+}
+
+pub fn write_sparse(destination: &mut File, chunk: &[u8]) -> std::io::Result<()> {
+    if chunk.iter().all(|byte| *byte == 0) {
+        let gap = i64::try_from(chunk.len()).map_err(std::io::Error::other)?;
+        destination.seek(SeekFrom::Current(gap)).map(|_| ())
+    } else {
+        destination.write_all(chunk)
     }
 }
 

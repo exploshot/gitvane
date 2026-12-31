@@ -10,7 +10,9 @@ use shared_types::repository_configuration::ResolutionContext;
 use store::{PREVIEW_SETUP_LIMIT, StoredPreviewSetup, open_app_sql_store};
 use workspace_runtime::preview::forget_preview_places;
 use workspace_runtime::preview_configuration::preview_configuration;
-use workspace_runtime::preview_setup::{PreviewSetupChoices, PreviewValueStore, creatable_value};
+use workspace_runtime::preview_setup::{
+    PreviewSetupChoices, PreviewValueStore, creatable_value, secret_value,
+};
 use workspace_runtime::repository_scope::repository_identity_from_directory;
 
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -73,6 +75,9 @@ fn only_passwords_secrets_and_salts_are_created() {
     let asked = ["OAUTH_CLIENT_SECRET", "MAIL_API_KEY", "JWT_SIGNING_KEY", "PUBLIC_SALT", "HOST"];
     assert!(created.iter().all(|name| creatable_value(name)));
     assert!(!asked.iter().any(|name| creatable_value(name)));
+    let hidden = ["ACCESS_TOKEN", "AWS_ACCESS_KEY", "DB_PASSWD", "GOOGLE_CREDENTIALS_JSON"];
+    assert!(created.iter().chain(&hidden).all(|name| secret_value(name)));
+    assert!(!["KEYCLOAK_URL", "DB_HOST"].iter().any(|name| secret_value(name)));
 }
 
 #[test]

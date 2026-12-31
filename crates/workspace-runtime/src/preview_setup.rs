@@ -26,6 +26,8 @@ use crate::random_hex::random_hex;
 const CREATED_SUFFIXES: [&str; 5] = ["_PASSWORD", "_PASS", "_SECRET", "_SECRET_KEY", "_SALT"];
 const ASKED_WORDS: [&str; 6] =
     ["CLIENT_SECRET", "API_KEY", "PRIVATE", "PUBLIC", "SIGNING", "ENCRYPTION"];
+const SECRET_WORDS: [&str; 5] = ["SECRET", "TOKEN", "PASSWORD", "PASSWD", "CREDENTIAL"];
+const SECRET_SUFFIX: &str = "_KEY";
 const CREATED_VALUE_BYTES: usize = 32;
 const UNKNOWN_COMPOSE: &str = "the pull request has no such compose file";
 const UNKNOWN_SCRIPT: &str = "the pull request has no such start script";
@@ -129,7 +131,11 @@ pub fn creatable_value(name: &str) -> bool {
 }
 
 pub fn secret_value(name: &str) -> bool {
-    asked_value(name) || password_value(name)
+    let upper = name.to_ascii_uppercase();
+    asked_value(name)
+        || password_value(name)
+        || upper.ends_with(SECRET_SUFFIX)
+        || SECRET_WORDS.iter().any(|word| upper.contains(word))
 }
 
 fn refused(reason: &str) -> Error {

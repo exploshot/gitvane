@@ -1,6 +1,6 @@
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    CardTarget, OpenFolder, PendingChange, RepositoryGrantRow, RepositoryHead,
+    CardTarget, OpenFolder, PendingChange, RepositoryGrantRow, RepositoryHead, RepositoryKind,
     RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsContext,
     RepositorySettingsModel, RepositorySettingsTab, RevokeRefusal,
 };
@@ -34,7 +34,13 @@ fn context<'a>(
     remotes: &'a [RemoteEntry],
     head: RepositoryHead<'a>,
 ) -> RepositorySettingsContext<'a> {
-    RepositorySettingsContext { path: PATH, remote: false, head, remotes }
+    RepositorySettingsContext {
+        kind: RepositoryKind::Git,
+        path: PATH,
+        remote: false,
+        head,
+        remotes,
+    }
 }
 
 #[test]

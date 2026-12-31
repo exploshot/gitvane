@@ -1,3 +1,4 @@
+use crate::model::RepositoryKind;
 use crate::molecules::content_layout as layout;
 use crate::symbols;
 use std::rc::Rc;
@@ -65,11 +66,19 @@ pub struct ToolbarState<'a> {
     pub shortcuts: &'a ShortcutRegistry,
     pub focus: &'a FocusRing,
     pub cx: &'a App,
+    pub kind: RepositoryKind,
 }
 
 impl ToolbarState<'_> {
     fn idle_with_options(&self) -> bool {
         self.readiness.idle() && self.command_options_ready
+    }
+
+    fn gated(&self, writes: bool, tooltip: SharedString, enabled: bool) -> (SharedString, bool) {
+        match self.kind.write_refusal().filter(|_| writes) {
+            Some(reason) => (reason.into(), false),
+            None => (tooltip, enabled),
+        }
     }
 
     fn focusable(&self, button: Stateful<Div>, id: impl Into<SharedString>) -> Stateful<Div> {
@@ -129,12 +138,17 @@ fn toolbar_button(
     on_action: &ToolbarHandler,
 ) -> Stateful<Div> {
     let label = action.label();
+    let (hint, enabled) = state.gated(
+        action.writes(),
+        tooltip(label, action.shortcut_id(), state),
+        action.enabled(state.readiness),
+    );
     state.control(
         toolbar_action_id(action.slug()),
         toolbar_glyph(action),
         action.labelled(state.space).then(|| SharedString::from(label)),
-        tooltip(label, action.shortcut_id(), state),
-        action.enabled(state.readiness),
+        hint,
+        enabled,
         action_click(on_action, action),
     )
 }
@@ -150,26 +164,33 @@ fn command_run_button(
     } else {
         command_glyph(kind)
     };
+    let shown = match state.push_hint.as_deref().filter(|_| kind == CommandKind::Push) {
+        Some(hint) => tooltip(&copy::with_hint(label, hint), Some(kind.shortcut_id()), state),
+        None => tooltip(label, Some(kind.shortcut_id()), state),
+    };
+    let (hint, enabled) = state.gated(kind == CommandKind::Pull, shown, state.idle_with_options());
     state.control(
         command_run_id(kind.slug()),
         glyph,
         state.space.command_text().then(|| SharedString::from(label)),
-        match state.push_hint.as_deref().filter(|_| kind == CommandKind::Push) {
-            Some(hint) => tooltip(&copy::with_hint(label, hint), Some(kind.shortcut_id()), state),
-            None => tooltip(label, Some(kind.shortcut_id()), state),
-        },
-        state.idle_with_options(),
+        hint,
+        enabled,
         action_click(on_action, CommandAction::Run(kind)),
     )
 }
 
 fn command_button(kind: CommandKind, state: &ToolbarState, handlers: &ToolbarHandlers) -> Div {
+    let (hint, enabled) = state.gated(
+        kind == CommandKind::Pull,
+        copy::command_options_of(kind.label()).into(),
+        state.idle_with_options(),
+    );
     let options = state.control(
         command_options_id(kind.slug()),
         IconName::ChevronDown,
         None,
-        SharedString::from(copy::command_options_of(kind.label())),
-        state.idle_with_options(),
+        hint,
+        enabled,
         action_click(handlers.command, CommandAction::Options(kind)),
     );
     command_host(
@@ -181,7 +202,7 @@ fn command_button(kind: CommandKind, state: &ToolbarState, handlers: &ToolbarHan
     )
 }
 
-fn menu_panel(menu: ToolbarMenu, on_menu: &MenuHandler) -> AnyElement {
+fn menu_panel(menu: ToolbarMenu, kind: RepositoryKind, on_menu: &MenuHandler) -> AnyElement {
     v_flex()
         .p(px(theme::MENU_PADDING_PX))
         .children(menu.items().into_iter().map(|item| {
@@ -194,7 +215,7 @@ fn menu_panel(menu: ToolbarMenu, on_menu: &MenuHandler) -> AnyElement {
                 .child(reason_menu_row(
                     id,
                     item.label,
-                    None,
+                    kind.write_refusal().filter(|_| item.choice.writes()).map(Into::into),
                     None,
                     item.destructive,
                     action_click(on_menu, MenuAction::Pick(item.choice)),
@@ -234,7 +255,7 @@ fn menu_split(
     let opener = action_click(on_menu, MenuAction::Toggle(menu));
     let chevron = chevron
         .when(menu.enabled(state.readiness), |chevron| open_on_arrows(chevron, open, opener));
-    let panel = open.then(|| menu_panel(menu, on_menu));
+    let panel = open.then(|| menu_panel(menu, state.kind, on_menu));
     let dismiss = Rc::clone(on_menu);
     dropdown_host(
         toolbar_action_id(menu.slug()),
@@ -288,18 +309,20 @@ pub fn repository_toolbar_actions(
                 )
         }))
         .child(toolbar_button(ToolbarAction::Refresh, state, handlers.toolbar))
-        .child(toolbar_button(ToolbarAction::Commit, state, handlers.toolbar))
-        .child(menu_split(
-            ToolbarMenu::Branch,
-            toolbar_button(ToolbarAction::Branch, state, handlers.toolbar)
-                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default()),
-            state,
-            handlers.menu,
-        ))
-        .child(toolbar_divider())
-        .children(network)
-        .children(cancel_pull_button(state, handlers))
-        .child(remotes)
+        .when(!state.kind.history_only(), |bar| {
+            bar.child(toolbar_button(ToolbarAction::Commit, state, handlers.toolbar))
+                .child(menu_split(
+                    ToolbarMenu::Branch,
+                    toolbar_button(ToolbarAction::Branch, state, handlers.toolbar)
+                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default()),
+                    state,
+                    handlers.menu,
+                ))
+                .child(toolbar_divider())
+                .children(network)
+                .children(cancel_pull_button(state, handlers))
+                .child(remotes)
+        })
         .child(toolbar_button(ToolbarAction::Settings, state, handlers.toolbar))
 }
 

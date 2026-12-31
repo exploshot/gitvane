@@ -10,6 +10,8 @@ pub const REMOVE_RECENT: &str = "Remove from recents";
 pub const UNDO_REMOVE: &str = "Undo";
 pub const DETACHED_HEAD: &str = "Detached HEAD";
 pub const JUJUTSU_HEAD: &str = "Jujutsu, read only";
+pub const JUJUTSU_REFUSAL: &str =
+    "this repository is managed by Jujutsu and GitVane only reads it; use jj";
 pub const LORE_HEAD: &str = "Lore, read only";
 pub const NO_UPSTREAM: &str = "No upstream";
 pub const SYNCHRONIZED: &str = "Synchronized";

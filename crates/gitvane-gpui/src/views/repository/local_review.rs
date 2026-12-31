@@ -1,4 +1,5 @@
 use crate::messages::{MessageSeverity, push_severity};
+use crate::model::RepositoryKind;
 use crate::views::bind;
 use std::rc::Rc;
 use texts::Caption;
@@ -51,11 +52,10 @@ impl RepositoryView {
             HeadChip::of(data, self.working.unborn_branch(), Some(changes)),
             changes,
         );
-        if self.working.jujutsu() {
-            branch.head = FooterHead::Jujutsu;
-        }
-        if self.lore {
-            branch.head = FooterHead::Lore;
+        match self.kind() {
+            RepositoryKind::Git => {}
+            RepositoryKind::Jujutsu => branch.head = FooterHead::Jujutsu,
+            RepositoryKind::Lore => branch.head = FooterHead::Lore,
         }
         let status = data.fetch_status.listed();
         branch.fetch_age = match status {

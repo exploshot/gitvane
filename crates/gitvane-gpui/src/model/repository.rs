@@ -1391,6 +1391,24 @@ impl RepositorySurfaces<'_> {
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum RepositoryKind {
+    #[default]
+    Git,
+    Jujutsu,
+    Lore,
+}
+
+impl RepositoryKind {
+    pub fn history_only(self) -> bool {
+        self == Self::Lore
+    }
+
+    pub fn write_refusal(self) -> Option<&'static str> {
+        (self == Self::Jujutsu).then_some(copy::JUJUTSU_REFUSAL)
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum RepositorySubview {
     #[default]
     History,

@@ -1,3 +1,4 @@
+use super::RepositoryKind;
 use std::path::{Path, PathBuf};
 
 use shared_types::{
@@ -1059,15 +1060,85 @@ fn acted_count(target: &ContextTarget, command: ContextCommand) -> Option<usize>
 }
 
 pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextItem> {
+    items_in(RepositoryKind::Git, target, head)
+}
+
+fn offered(kind: RepositoryKind, command: ContextCommand) -> bool {
+    !kind.history_only()
+        || matches!(command, C::SelectCommit | C::CopySha | C::CopyPath | C::OpenDiff)
+        || command == C::OpenSettings
+}
+
+fn writes_git(command: ContextCommand) -> bool {
+    matches!(
+        command,
+        C::Checkout
+            | C::CheckoutCommit
+            | C::Merge
+            | C::MergeFastForwardOnly
+            | C::Rebase
+            | C::Rename
+            | C::Delete
+            | C::DeleteTag
+            | C::SetUpstream
+            | C::Pull
+            | C::CreateTag
+            | C::CreateAnnotatedTag
+            | C::CreateWorktree
+            | C::CreateBranch
+            | C::EditMessage
+            | C::DropCommit
+            | C::MoveDown
+            | C::MoveUp
+            | C::Revert
+            | C::CherryPick
+            | C::RebaseFromHere
+            | C::ResetCurrent
+            | C::ResetSoft
+            | C::ResetMixed
+            | C::ResetHard
+            | C::ApplyStash
+            | C::PopStash
+            | C::DropStash
+            | C::PurgeHistory
+            | C::StartWork
+            | C::GiveToAgent
+            | C::RunAgentHere
+            | C::Bisect
+            | C::ApplyPatch
+            | C::PastePatch
+            | C::RemoveWorktree
+            | C::RemoveWorktreeWithBranch
+            | C::LockWorktree
+            | C::UnlockWorktree
+            | C::StageFile
+            | C::UnstageFile
+            | C::RestoreFile
+            | C::StashFiles
+            | C::StashUntrackedFiles
+            | C::DeleteFolderBranches
+            | C::EditRemote
+            | C::RemoveRemote
+    )
+}
+
+pub fn items_in(
+    kind: RepositoryKind,
+    target: &ContextTarget,
+    head: Option<&BranchRef>,
+) -> Vec<ContextItem> {
     layout(target)
         .iter()
         .flat_map(|part| part.iter())
         .map(|commands| {
             commands
                 .iter()
-                .filter(|command| !hidden(target, **command))
+                .filter(|command| offered(kind, **command) && !hidden(target, **command))
                 .map(|command| {
-                    let reason = blocked(target, *command, head);
+                    let reason = kind
+                        .write_refusal()
+                        .filter(|_| writes_git(*command))
+                        .or_else(|| blocked(target, *command, head));
                     ContextItem {
                         command: *command,
                         enabled: reason.is_none(),

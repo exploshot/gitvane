@@ -13,7 +13,7 @@ use crate::model::{Listing, UndoConfirmation, undo_request};
 
 impl RepositoryView {
     pub(super) fn load_undo_steps(&mut self, cx: &mut Context<Self>) {
-        if self.lore {
+        if self.kind().history_only() {
             return;
         }
         if self.undo.loading {
@@ -54,6 +54,8 @@ impl RepositoryView {
     pub(super) fn undo_unavailable_reason(&self) -> Option<&'static str> {
         if !matches!(self.state, RepositoryState::Ready(_)) {
             Some(copy::UNDO_UNAVAILABLE)
+        } else if let Some(reason) = self.kind().write_refusal() {
+            Some(reason)
         } else if matches!(&self.state, RepositoryState::Ready(data) if data.operation().is_some())
         {
             Some(copy::UNDO_OPERATION_IN_PROGRESS)

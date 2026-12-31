@@ -2,6 +2,7 @@ use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task, push_failure,
     push_note, report_syntax_failures,
 };
+use crate::model::RepositoryKind;
 use crate::molecules::content_layout as layout;
 use crate::organisms::{Modal, modal, modal_around};
 use crate::views::bind;
@@ -133,8 +134,9 @@ use crate::molecules::{
     DialogFocus, DismissHandler, DropdownAlign, FindBarHandlers, FindKey, GapAction,
     InsightsToggleAction, OverflowItem, OverflowMenu, Segment, Switcher, SwitcherChoice,
     SwitcherPanel, TicketLinks, centre_bar, centre_tab, choice_row, dropdown_host, find_bar,
-    find_key, hunk_actions, menu_row, mode_pill, open_on_arrows, overflow_menu, segmented_control,
-    switcher_button, switcher_dropdown, switcher_item_id, tab_track, windowed_file_selector,
+    find_key, hunk_actions, menu_row, mode_pill, open_on_arrows, overflow_menu, reason_menu_row,
+    segmented_control, switcher_button, switcher_dropdown, switcher_item_id, tab_track,
+    windowed_file_selector,
 };
 use crate::organisms::unsent_confirmation;
 use crate::organisms::{
@@ -1492,6 +1494,16 @@ impl RepositoryView {
         cx.notify();
     }
 
+    pub fn kind(&self) -> RepositoryKind {
+        if self.lore {
+            RepositoryKind::Lore
+        } else if self.working.jujutsu() {
+            RepositoryKind::Jujutsu
+        } else {
+            RepositoryKind::Git
+        }
+    }
+
     pub(super) fn sidebar_sections(&self, data: &RepositoryData) -> Vec<RefSection> {
         let current = data
             .worktrees
@@ -1504,7 +1516,7 @@ impl RepositoryView {
             self.branch_contains.restrict(self.base_sections(data, text_query)),
             &self.run_titles,
         );
-        self.sidebar_layout.arrange(with_saved_views(
+        let mut arranged = self.sidebar_layout.arrange(with_saved_views(
             with_worktree_overlaps(
                 with_worktree_readouts(sections, &self.worktree_counts, current),
                 &self.worktree_overlaps,
@@ -1513,7 +1525,11 @@ impl RepositoryView {
             &self.repository_pull_requests.view_chips(),
             self.repository_pull_requests.open_count(),
             &self.filter,
-        ))
+        ));
+        if self.kind().history_only() {
+            arranged.retain(|section| section.row_count() > 0);
+        }
+        arranged
     }
 
     fn base_sections(&self, data: &RepositoryData, query: &str) -> Vec<RefSection> {
@@ -1684,6 +1700,7 @@ impl RepositoryView {
                 shortcuts: app.global::<ShortcutRegistry>(),
                 focus: &self.toolbar_focus,
                 cx: app,
+                kind: self.kind(),
             },
             &ToolbarHandlers { toolbar: &toolbar, command: &command, remote: &remote, menu: &menu },
             remotes,
@@ -1691,7 +1708,13 @@ impl RepositoryView {
     }
 
     pub fn shortcut(&mut self, shortcut: RepositoryShortcut, cx: &mut Context<Self>) {
-        if !matches!(self.state, RepositoryState::Ready(_)) {
+        let reads = matches!(
+            shortcut,
+            RepositoryShortcut::FocusSearch | RepositoryShortcut::DiffHunk { .. }
+        );
+        if !matches!(self.state, RepositoryState::Ready(_))
+            || (self.kind().history_only() && !reads)
+        {
             return;
         }
         match shortcut {
@@ -1717,7 +1740,9 @@ impl RepositoryView {
     }
 
     pub fn open_surface(&mut self, surface: RepositorySurface, cx: &mut Context<Self>) {
-        if !matches!(self.state, RepositoryState::Ready(_)) {
+        if !matches!(self.state, RepositoryState::Ready(_))
+            || (self.kind().history_only() && surface != RepositorySurface::Settings)
+        {
             return;
         }
         match surface {

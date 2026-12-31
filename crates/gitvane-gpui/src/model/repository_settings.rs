@@ -1,3 +1,4 @@
+use super::RepositoryKind;
 use crate::symbols;
 use std::path::PathBuf;
 
@@ -76,6 +77,13 @@ super::enum_metadata! {
 impl RepositorySettingsTab {
     pub const ALL: [Self; 5] =
         [Self::General, Self::Integrations, Self::Rules, Self::Access, Self::Agents];
+
+    pub fn offered(kind: RepositoryKind) -> &'static [Self] {
+        match kind.history_only() {
+            true => &[Self::General],
+            false => &Self::ALL,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -236,6 +244,7 @@ impl<'a> RepositoryHead<'a> {
 
 #[derive(Debug, Clone, Copy)]
 pub struct RepositorySettingsContext<'a> {
+    pub kind: RepositoryKind,
     pub path: &'a str,
     pub remote: bool,
     pub head: RepositoryHead<'a>,
@@ -760,6 +769,14 @@ impl RepositorySettingsModel {
     }
 
     fn general(&self, context: RepositorySettingsContext<'_>) -> Option<RepositorySettingsBody> {
+        let path = RepositorySettingsRow::plain(
+            &copy::ABOUT_REPOSITORY_PATH,
+            copy::REPO_SETTINGS_PATH,
+            context.path,
+        );
+        if context.kind.history_only() {
+            return Some(RepositorySettingsBody::Rows(vec![path]));
+        }
         let Some(settings) = self.settings else {
             return self.unavailable_notice();
         };
@@ -775,11 +792,7 @@ impl RepositorySettingsModel {
         };
         let enabled = settings.structural_merge();
         Some(RepositorySettingsBody::Rows(vec![
-            RepositorySettingsRow::plain(
-                &copy::ABOUT_REPOSITORY_PATH,
-                copy::REPO_SETTINGS_PATH,
-                context.path,
-            ),
+            path,
             RepositorySettingsRow::plain(
                 &copy::ABOUT_REPOSITORY_BRANCH,
                 copy::REPO_SETTINGS_BRANCH,

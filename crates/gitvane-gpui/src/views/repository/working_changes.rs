@@ -969,7 +969,9 @@ impl RepositoryView {
                 kind == OperationKind::Merge || step.is_some(),
             ))
         });
-        let commit_blocked = self.shown().mutating()
+        let refused = self.kind().write_refusal();
+        let commit_blocked = refused.is_some()
+            || self.shown().mutating()
             || self.shown().stored_at().is_some()
             || (unfinished.is_none() && refusal.is_some());
         let remote_warning =
@@ -997,6 +999,7 @@ impl RepositoryView {
                 staged,
                 committing,
                 commit_blocked,
+                refusal: refused,
                 unfinished,
                 identity_absent: self.identity_absent,
                 split_available,

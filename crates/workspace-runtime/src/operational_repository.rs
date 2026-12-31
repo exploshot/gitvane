@@ -1,3 +1,4 @@
+use crate::lore::LoreRepository;
 use crate::repository_scope::{
     GrantSource, RepositoryScope, RestoredGrant, ScopeSnapshot, repository_identity_from_directory,
 };
@@ -101,6 +102,10 @@ pub fn open_repository_tracked(
         path: Some(path.to_path_buf()),
         detail: error.to_string(),
     })?;
+    let canonical = match LoreRepository::containing(&canonical) {
+        Some(lore) => lore.root().to_path_buf(),
+        None => canonical,
+    };
     let identity = repository_identity_from_directory(&canonical)?;
     let text =
         canonical.to_str().ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;

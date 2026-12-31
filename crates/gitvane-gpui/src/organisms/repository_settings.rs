@@ -1,3 +1,4 @@
+use crate::model::RepositoryKind;
 use crate::molecules::content_layout as layout;
 use crate::organisms::modal_around;
 use crate::symbols;
@@ -39,8 +40,12 @@ use crate::theme;
 
 pub type RepositorySettingsHandler = ActionHandler<RepositorySettingsAction>;
 
-fn tree(active: RepositorySettingsTab, on_action: &RepositorySettingsHandler) -> Div {
-    let rows = RepositorySettingsTab::ALL.map(|tab| {
+fn tree(
+    active: RepositorySettingsTab,
+    kind: RepositoryKind,
+    on_action: &RepositorySettingsHandler,
+) -> Div {
+    let rows = RepositorySettingsTab::offered(kind).iter().map(|&tab| {
         let row = settings_tree_row(
             repo_settings_tab_id(tab.slug()),
             tab.label(),
@@ -51,7 +56,7 @@ fn tree(active: RepositorySettingsTab, on_action: &RepositorySettingsHandler) ->
         (active == tab, row.into_any_element())
     });
     settings_tree_frame()
-        .child(settings_nav_list([(copy::REPO_SETTINGS_NAV_CAPTION, rows.into_iter().collect())]))
+        .child(settings_nav_list([(copy::REPO_SETTINGS_NAV_CAPTION, rows.collect())]))
 }
 
 fn row(index: usize, entry: &RepositorySettingsRow, on_action: &RepositorySettingsHandler) -> Div {
@@ -364,7 +369,7 @@ pub fn agent_kept_group(
 }
 
 pub fn repository_settings_panel(
-    tab: RepositorySettingsTab,
+    (tab, kind): (RepositorySettingsTab, RepositoryKind),
     name: Option<SharedString>,
     body: Option<&RepositorySettingsBody>,
     confirmation: Option<ManagementConfirmation>,
@@ -402,7 +407,7 @@ pub fn repository_settings_panel(
             copy::REPO_SETTINGS_CLOSE,
             action_press(on_action, RepositorySettingsAction::Close),
         ),
-        tree(tab, on_action),
+        tree(tab, kind, on_action),
         settings_page(Some(header), groups, None),
     )
     .debug_selector(|| REPO_SETTINGS_PANEL_SELECTOR.to_owned())

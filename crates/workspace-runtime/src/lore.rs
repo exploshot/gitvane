@@ -26,12 +26,18 @@ pub struct LoreRepository {
 
 impl LoreRepository {
     pub fn at(path: &Path) -> Option<Self> {
-        if path.join(GIT_DIRECTORY).exists() {
-            return None;
-        }
+        Self::containing(path).filter(|found| found.root == path)
+    }
+
+    pub fn containing(path: &Path) -> Option<Self> {
         let missing = Error::RepositoryNotFound { path: path.to_path_buf() };
-        Self::named_by(&git_engine::explain_missing_repository(missing))
-            .filter(|found| found.root == path)
+        let found = Self::named_by(&git_engine::explain_missing_repository(missing))?;
+        let inside_git = path.ancestors().any(|folder| folder.join(GIT_DIRECTORY).exists());
+        (!inside_git).then_some(found)
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 
     pub fn named_by(error: &Error) -> Option<Self> {

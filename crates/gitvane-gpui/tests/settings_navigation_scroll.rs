@@ -1,3 +1,4 @@
+use gitvane_gpui::model::RepositoryKind;
 use std::rc::Rc;
 
 use gitvane_gpui::atoms::ActionHandler;
@@ -46,7 +47,10 @@ impl Render for Navigation {
             )
             .into_any_element(),
             Surface::Repository => repository_settings_panel(
-                RepositorySettingsTab::ALL[RepositorySettingsTab::ALL.len() - 1],
+                (
+                    RepositorySettingsTab::ALL[RepositorySettingsTab::ALL.len() - 1],
+                    RepositoryKind::Git,
+                ),
                 None,
                 None,
                 None,

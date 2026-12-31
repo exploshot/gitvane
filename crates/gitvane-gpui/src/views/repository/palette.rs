@@ -8,6 +8,7 @@ impl RepositoryView {
     pub fn palette_repository(&self) -> Option<PaletteRepository> {
         match &self.state {
             RepositoryState::Loading => Some(PaletteRepository::Loading),
+            RepositoryState::Ready(_) if self.kind().history_only() => None,
             RepositoryState::Ready(data) => Some(PaletteRepository::Ready {
                 remote: !data.remotes.is_empty(),
                 branch: data.current_branch().is_some(),

@@ -10,6 +10,7 @@ use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
+use gitvane_gpui::model::RepositoryKind;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
@@ -224,7 +225,11 @@ fn mount_inner<'a>(
     dashboard.update(window, |dashboard, cx| dashboard.open_path(canonical, cx));
     wait_until(window, "repository never became ready", |window| {
         shell.read_with(&*window, |shell, cx| {
-            shell.repository_view().is_some_and(|view| !view.read(cx).palette_refs().is_empty())
+            shell.repository_view().is_some_and(|view| {
+                let view = view.read(cx);
+                !view.palette_refs().is_empty()
+                    || (view.kind() == RepositoryKind::Lore && view.footer_branch(cx).is_some())
+            })
         })
     });
     (shell, dashboard, window, messages, kept)

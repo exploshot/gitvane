@@ -133,6 +133,10 @@ super::enum_metadata! {
 impl ToolbarAction {
     pub const ALL: [Self; 4] = [Self::Refresh, Self::Commit, Self::Branch, Self::Settings];
 
+    pub fn writes(self) -> bool {
+        matches!(self, Self::Commit | Self::Branch)
+    }
+
     pub fn enabled(self, readiness: ToolbarReadiness) -> bool {
         match self {
             Self::Refresh | Self::Settings => readiness.ready,
@@ -193,6 +197,18 @@ pub enum MenuChoice {
     Command(CommandAction),
     BranchForm,
     CompareWithCurrent,
+}
+
+impl MenuChoice {
+    pub fn writes(self) -> bool {
+        match self {
+            Self::BranchForm | Self::Operation(_) => true,
+            Self::Command(CommandAction::Run(kind) | CommandAction::Options(kind)) => {
+                kind == CommandKind::Pull
+            }
+            Self::Command(_) | Self::CompareWithCurrent => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

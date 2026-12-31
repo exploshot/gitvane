@@ -132,6 +132,8 @@ mod keyboard_reach;
 mod lfs_download_attribution;
 #[path = "../local_review_send_model.rs"]
 mod local_review_send_model;
+#[path = "../lore_repository.rs"]
+mod lore_repository;
 #[path = "../lru.rs"]
 mod lru;
 #[path = "../managed_settings.rs"]

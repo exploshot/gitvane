@@ -152,6 +152,7 @@ pub struct CommitComposer {
     pub staged: usize,
     pub committing: bool,
     pub commit_blocked: bool,
+    pub refusal: Option<&'static str>,
     pub unfinished: Option<SharedString>,
     pub identity_absent: bool,
     pub split_available: bool,
@@ -383,12 +384,10 @@ pub fn commit_composer(
             .children(needed_fields)
             .children(props.identity_absent.then(|| muted_text(copy::COMPOSER_IDENTITY_MISSING)))
             .children(props.unfinished.clone().map(muted_text))
-            .child(primary_action(
-                COMPOSER_COMMIT_ID,
-                commit_label,
-                !props.commit_blocked,
-                on_commit,
-            ))
+            .child(
+                primary_action(COMPOSER_COMMIT_ID, commit_label, !props.commit_blocked, on_commit)
+                    .when_some(props.refusal, |button, reason| button.hint(reason)),
+            )
             .children(props.split_available.then(|| {
                 text_action(
                     COMPOSER_SPLIT_ID,

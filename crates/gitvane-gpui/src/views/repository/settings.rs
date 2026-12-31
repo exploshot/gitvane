@@ -150,6 +150,7 @@ impl RepositoryView {
         }
         self.settings.open(tab);
         match tab {
+            RepositorySettingsTab::General if self.kind().history_only() => {}
             RepositorySettingsTab::General => {
                 self.load_lfs_address(cx);
                 let reading = self.runtime.repository_settings(self.path.clone());
@@ -475,6 +476,7 @@ impl RepositoryView {
         let tab = self.settings.tab()?;
         let path = self.path.display().to_string();
         let context = RepositorySettingsContext {
+            kind: self.kind(),
             path: &path,
             remote: is_remote_path(&self.path),
             head: match data.current_branch() {
@@ -520,7 +522,7 @@ impl RepositoryView {
             body.as_ref().and_then(|body| self.integrations_sections(body.row_count(), cx))
         };
         Some(repository_settings_panel(
-            tab,
+            (tab, self.kind()),
             repository_name(&self.path).map(SharedString::from),
             body.as_ref(),
             self.settings.confirmation(),

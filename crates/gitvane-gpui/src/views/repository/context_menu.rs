@@ -35,7 +35,7 @@ use crate::model::{
     CommandAction, ContextAction, ContextCommand, ContextEffect, ContextItem, ContextMenu,
     ContextTarget, Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab,
     NoteLine, OperationRefusal, Picks, ReviewTarget, TAG_REF_PREFIX, TagSigning, TipCommit,
-    apply_patch_plan, items as context_items, mutation_unavailable_reason, names_folder,
+    apply_patch_plan, items_in as context_items, mutation_unavailable_reason, names_folder,
     names_remote, push_warning_lines, saved_view_id, short_oid,
 };
 use crate::molecules::mode_pill;
@@ -161,7 +161,7 @@ impl RepositoryView {
             });
         let opened = target.is_ok();
         self.open_context_menu(target, position, cx);
-        if opened {
+        if opened && !self.kind().history_only() {
             self.inspect_commit_target(sha.to_owned(), cx);
         }
     }
@@ -881,7 +881,7 @@ impl RepositoryView {
         match (self.context.target(), &self.state) {
             (Some(target), RepositoryState::Ready(data)) => enabled_flags(
                 self.context.picker().map(|picker| picker.entry_count()),
-                &context_items(target, data.head_branch()),
+                &context_items(self.kind(), target, data.head_branch()),
             ),
             _ => Vec::new(),
         }
@@ -1067,7 +1067,7 @@ impl RepositoryView {
         let RepositoryState::Ready(data) = &self.state else {
             return None;
         };
-        let items = context_items(target, data.head_branch());
+        let items = context_items(self.kind(), target, data.head_branch());
         let enabled =
             enabled_flags(self.context.picker().map(|picker| picker.entry_count()), &items);
         self.context.seed_highlight(&enabled);

@@ -368,7 +368,7 @@ pub use constellation::{
 pub use context_menu::{
     BranchContext, BranchWorktree, ContextAction, ContextCommand, ContextEffect, ContextItem,
     ContextMenu, ContextTarget, FolderDeletion, Inspection, Picker, PrimaryRef, RefView,
-    TagSigning, TipCommit, apply_patch_plan, effect, items, submit,
+    TagSigning, TipCommit, apply_patch_plan, effect, items, items_in, submit,
 };
 pub use conversation::{ConversationComment, conversation_comments};
 pub use coupling::{Notice, coupling_notices};
@@ -683,7 +683,7 @@ pub use remote_workers::{
 };
 pub use repository::{
     BranchDrag, DivergenceKey, DropPlan, HeadChip, Listing, LoadEffect, LoadGate, OperationKind,
-    RefGroup, RefRowKind, RefRowView, RefSection, RefSectionKind, RepositoryData,
+    RefGroup, RefRowKind, RefRowView, RefSection, RefSectionKind, RepositoryData, RepositoryKind,
     RepositorySubview, RepositorySurface, RepositorySurfaces, SectionStates, StashDropStep,
     StashRowAction, StickySection, WatchStartEffect, local_branch_row_id,
     mutation_unavailable_reason, names_remote, remote_branch_row_id, remote_name_row_id,

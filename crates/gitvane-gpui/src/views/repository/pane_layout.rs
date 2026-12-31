@@ -23,21 +23,26 @@ impl RepositoryView {
                     ),
                 )
             });
-        let purge = menu_row(
+        let refused = self.kind().write_refusal().map(SharedString::from);
+        let purge = reason_menu_row(
             HISTORY_PURGE_MENU_ID,
             copy::HISTORY_PURGE_TITLE,
+            refused.clone(),
+            None,
             false,
-            press(cx.listener(|this, _: &ClickEvent, _, cx| {
+            cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.history_menu_open = false;
                 this.open_history_purge(None, cx);
                 cx.notify();
-            })),
+            }),
         );
-        let bisect = menu_row(
+        let bisect = reason_menu_row(
             HISTORY_BISECT_MENU_ID,
             copy::BISECT_HISTORY_MENU_ACTION,
+            refused,
+            None,
             false,
-            press(cx.listener(|this, _: &ClickEvent, _, cx| this.open_bisect_from_history(cx))),
+            cx.listener(|this, _: &ClickEvent, _, cx| this.open_bisect_from_history(cx)),
         );
         let panel = self.history_menu_open.then(|| {
             v_flex()
@@ -73,7 +78,10 @@ impl RepositoryView {
             )
             .into_any_element()
         });
-        let actions = [menu.into_any_element()].into_iter().chain(compare).collect();
+        let actions = match self.kind().history_only() {
+            true => Vec::new(),
+            false => [menu.into_any_element()].into_iter().chain(compare).collect(),
+        };
         centre_bar(vec![find_panel.flex_1().min_w_0().into_any_element()], actions)
     }
 
@@ -381,7 +389,7 @@ impl RepositoryView {
     }
 
     pub(super) fn shows_working_column(&self) -> bool {
-        self.graph_selected.is_none() && self.shown_stash.is_none()
+        self.graph_selected.is_none() && self.shown_stash.is_none() && !self.kind().history_only()
     }
 
     pub fn right_controls_width_px(&self) -> f32 {
@@ -419,7 +427,8 @@ impl RepositoryView {
             }
             return;
         }
-        if !self.close_panels(cx) {
+        let refused = self.kind().history_only() && subview != RepositorySubview::History;
+        if refused || !self.close_panels(cx) {
             return;
         }
         self.close_subviews();
@@ -528,6 +537,9 @@ impl RepositoryView {
             ),
         ];
         segments.extend(agents);
+        if self.kind().history_only() {
+            segments.truncate(1);
+        }
         segments
     }
 
@@ -572,7 +584,7 @@ impl RepositoryView {
 
     fn view_tabs(&self, compact: bool, cx: &mut Context<Self>) -> Div {
         let segments = self.view_segments(cx);
-        if !compact {
+        if !compact || self.kind().history_only() {
             return segmented_control(segments);
         }
         let (active, rest) = segments.into_iter().partition::<Vec<_>, _>(|segment| segment.active);
@@ -627,6 +639,8 @@ impl RepositoryView {
         let repository_panel = self
             .switcher_open(SwitcherMenu::Repository)
             .then(|| self.switcher_panel(SwitcherMenu::Repository, cx));
+        let history_only = self.kind().history_only();
+        let refused = self.kind().write_refusal();
         let repository = self.switcher_trigger(
             (SwitcherMenu::Repository, true),
             Switcher {
@@ -668,12 +682,15 @@ impl RepositoryView {
             .switcher_open(SwitcherMenu::Branch)
             .then(|| self.switcher_panel(SwitcherMenu::Branch, cx));
         let branch = self.switcher_trigger(
-            (SwitcherMenu::Branch, enabled && !self.ref_actions_pending()),
+            (SwitcherMenu::Branch, enabled && refused.is_none() && !self.ref_actions_pending()),
             Switcher {
                 id: BRANCH_SWITCHER_ID.into(),
                 glyph: Some(IconName::GitBranch),
                 label: Some(branch_label),
-                tooltip: branch_tooltip.into(),
+                tooltip: match refused {
+                    Some(reason) => reason.into(),
+                    None => branch_tooltip.into(),
+                },
                 accent: true,
                 badge: None,
             },
@@ -682,7 +699,7 @@ impl RepositoryView {
             theme::GRAPH_MENU_WIDTH_PX,
             cx,
         );
-        let undo = (state.is_none() || space.command_text()).then(|| {
+        let undo = (!history_only && (state.is_none() || space.command_text())).then(|| {
             crate::organisms::undo_controls(
                 &self.undo,
                 self.undo_unavailable_reason(),
@@ -697,7 +714,7 @@ impl RepositoryView {
             .min_w_0()
             .children(self.parent_link(cx))
             .child(shrinking(repository, &self.repository_label, space))
-            .child(shrinking(branch, &branch_name, space))
+            .children((!history_only).then(|| shrinking(branch, &branch_name, space)))
             .child(toolbar_divider())
             .child(self.view_tabs(space.compact(), cx).flex_shrink_0())
             .children(undo)
@@ -783,39 +800,42 @@ impl RepositoryView {
                         )
                         .hint(copy::HISTORY_FIND_PLACEHOLDER),
                     )
-                    .child(
-                        mode_pill(
-                            CODE_SEARCH_FILES_SCOPE_ID,
-                            copy::CODE_SEARCH_FILES_SCOPE,
-                            scope == FindScope::Files,
-                            cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.select_find_scope(FindScope::Files, cx)
-                            }),
-                        )
-                        .hint(copy::CODE_SEARCH_FILES_PLACEHOLDER),
-                    )
-                    .child(
-                        mode_pill(
-                            CODE_SEARCH_SCOPE_ID,
-                            copy::CODE_SEARCH_SCOPE,
-                            scope == FindScope::History,
-                            cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.select_find_scope(FindScope::History, cx)
-                            }),
-                        )
-                        .hint(copy::CODE_SEARCH_PLACEHOLDER),
-                    )
-                    .child(
-                        mode_pill(
-                            COMMIT_FILTER_SCOPE_ID,
-                            copy::COMMIT_FILTER_SCOPE,
-                            scope == FindScope::Filtered,
-                            cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.select_find_scope(FindScope::Filtered, cx)
-                            }),
-                        )
-                        .hint(copy::FILTER_SEARCH_PLACEHOLDER),
-                    ),
+                    .when(!self.kind().history_only(), |pills| {
+                        pills
+                            .child(
+                                mode_pill(
+                                    CODE_SEARCH_FILES_SCOPE_ID,
+                                    copy::CODE_SEARCH_FILES_SCOPE,
+                                    scope == FindScope::Files,
+                                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.select_find_scope(FindScope::Files, cx)
+                                    }),
+                                )
+                                .hint(copy::CODE_SEARCH_FILES_PLACEHOLDER),
+                            )
+                            .child(
+                                mode_pill(
+                                    CODE_SEARCH_SCOPE_ID,
+                                    copy::CODE_SEARCH_SCOPE,
+                                    scope == FindScope::History,
+                                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.select_find_scope(FindScope::History, cx)
+                                    }),
+                                )
+                                .hint(copy::CODE_SEARCH_PLACEHOLDER),
+                            )
+                            .child(
+                                mode_pill(
+                                    COMMIT_FILTER_SCOPE_ID,
+                                    copy::COMMIT_FILTER_SCOPE,
+                                    scope == FindScope::Filtered,
+                                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.select_find_scope(FindScope::Filtered, cx)
+                                    }),
+                                )
+                                .hint(copy::FILTER_SEARCH_PLACEHOLDER),
+                            )
+                    }),
                 find_counter,
                 stepping,
                 FindBarHandlers {

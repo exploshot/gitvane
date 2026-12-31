@@ -289,6 +289,14 @@ class LeaseSizingTests(unittest.TestCase):
         self.assertIn('sizeRustcTokens(capacity, sizing, SIDE_BY_SIDE_CARGO_PROCESSES)', body)
         self.assertIn("'--exclude', 'gitvane-gpui'", source)
 
+    def test_full_check_builds_the_guest_pins_beside_the_volume_chain(self):
+        source = (ROOT / 'ci/src/index.ts').read_text()
+        body = method_body(source, 'verifyBody')
+        self.assertIn('(tests || macosSdk !== undefined) ? sizeRustcTokens(capacity, sizing, SIDE_BY_SIDE_CARGO_PROCESSES)', body)
+        self.assertIn('sharesTokens && sideBySideTokens === undefined ? GUEST_PINS_CONCURRENT_BUILDS : 1', body)
+        self.assertIn("volumeLanes.filter(({ name }) => name === 'guestPinsBoth')", body)
+        self.assertIn('maxConcurrent: rustTasks.length', body)
+
     def test_leased_engine_requires_memory_before_any_engine_call(self):
         gate = load('lease_required_gate', 'tools/ci/gate.py')
         command = ['dagger', 'call', '--progress', 'plain', '-m', 'ci', '--cache-slot=0', 'verify', '--source=.']

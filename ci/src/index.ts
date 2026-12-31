@@ -1588,7 +1588,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const concurrentRustProcesses = new Map([[RUST_LANE, Number(tests || cargoLaneGates.length > 0)]])
     const sizing = sizeGate(capacity, cargoJobs, laneConcurrency, laneNames, CARGO_LANE_NAMES, concurrentRustProcesses)
     const sharesCompiler = tests ? laneNames.every(name => name === RUST_LANE || !CARGO_LANE_NAMES.has(name)) : cargoLaneGates.length > 0
-    const sideBySideTokens = sharesCompiler && !tests && !outside && macosSdk !== undefined ? sizeRustcTokens(capacity, sizing, SIDE_BY_SIDE_CARGO_PROCESSES) : undefined
+    const sideBySideTokens = sharesCompiler && !outside && (tests || macosSdk !== undefined) ? sizeRustcTokens(capacity, sizing, SIDE_BY_SIDE_CARGO_PROCESSES) : undefined
     const rustcTokens = sideBySideTokens ?? (sharesCompiler ? sizeRustcTokens(capacity, sizing) : undefined)
     const sharesTokens = rustcTokens !== undefined
     const runCargo = limitConcurrency(sizing.cargoConcurrency)
@@ -1649,7 +1649,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const guestPinsBoth = (): Promise<string> => verifyLanes(timedTasks([
       { name: 'guestPins', run: () => guestPinsTest(gateRust(CARGO_GUEST_PINS_VOLUME), 'dev_guest_image_pins.txt', 'debug_override_embeds_and_fetches_dev_pins') },
       { name: 'guestPinsRelease', run: guestPinsRelease },
-    ]), { maxConcurrent: sharesTokens ? GUEST_PINS_CONCURRENT_BUILDS : 1, reportAll: true, timeoutMs })
+    ]), { maxConcurrent: sharesTokens && sideBySideTokens === undefined ? GUEST_PINS_CONCURRENT_BUILDS : 1, reportAll: true, timeoutMs })
     const runRust = async (): Promise<string> => {
       if (!tests) return clippyWithPackageTests()
       const cargoRealRunId = runId.length === 0 ? 'full-verify' : `full-verify-${runId}`
@@ -1659,11 +1659,15 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         { name: 'workspace', run: workspaceRust },
         { name: 'acceptance', run: () => rust.withEnvVariable('CARGO_BUILD_JOBS', CARGO_REAL_ACCEPTANCE_JOBS).withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1').withEnvVariable('NGG_CARGO_REAL_RUN_ID', cargoRealRunId).withExec(['python3', CARGO_REAL_ACCEPTANCE]).stdout() },
       ]
-      return verifyLanes([
+      const besideLanes = sideBySideTokens === undefined ? [] : volumeLanes.filter(({ name }) => name === 'guestPinsBoth')
+      const inTurn = (lanes: typeof volumeLanes) => () => verifyLanes(timedTasks(lanes.map(({ name, run }) => ({ name, run: () => runLint(run) }))), { maxConcurrent: 1, reportAll: true, timeoutMs })
+      const rustTasks = [
         { name: 'shards', run: () => this.runPreparedTestShards(prepared, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs, timeoutMs, runShards, shardConcurrency) },
-        { name: 'volume', run: () => verifyLanes(timedTasks(volumeLanes.map(({ name, run }) => ({ name, run: () => runLint(run) }))), { maxConcurrent: 1, reportAll: true, timeoutMs }) },
+        { name: 'volume', run: inTurn(volumeLanes.filter(lane => !besideLanes.includes(lane))) },
+        ...(besideLanes.length > 0 ? [{ name: 'besideVolume', run: inTurn(besideLanes) }] : []),
         ...nixTasks,
-      ], { maxConcurrent: 2 + nixTasks.length, reportAll: true, timeoutMs })
+      ]
+      return verifyLanes(rustTasks, { maxConcurrent: rustTasks.length, reportAll: true, timeoutMs })
     }
 
     const rustSubLanes = [

@@ -403,6 +403,9 @@ impl DashboardSession {
         let scope = Arc::clone(&self.scope);
         let gate = Arc::clone(&self.gate);
         run_blocking(SESSION_OPERATION, move || {
+            if scope.lore_repository(&path)?.is_some() {
+                return Ok(0);
+            }
             let admission = Arc::new(scope.admit(&path)?);
             let guard = match gate.try_acquire_shared(Arc::clone(&admission)) {
                 Ok(guard) => guard,
@@ -468,7 +471,7 @@ impl DashboardSession {
         previous: RepositoryStatus,
         paths: BTreeSet<PathBuf>,
     ) -> Result<(RepositoryStatus, bool)> {
-        if remote_endpoint(&path).is_none() {
+        if remote_endpoint(&path).is_none() && self.scope.lore_repository(&path)?.is_none() {
             let scope = Arc::clone(&self.scope);
             let repository = path.clone();
             let named = run_blocking(NAMED_STATUS_OPERATION, move || {

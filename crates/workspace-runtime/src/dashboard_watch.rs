@@ -80,6 +80,7 @@ impl Inner {
                     }
                     _ => false,
                 })
+                .filter(|row| !row.state.report().is_some_and(|report| report.status.lore))
                 .take(DASHBOARD_WATCH_LIMIT)
                 .map(|row| row.path().to_owned())
                 .collect()

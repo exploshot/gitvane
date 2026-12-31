@@ -263,7 +263,10 @@ pub fn set_web_view_opener(cx: &mut App, opener: Rc<dyn WebViewOpener>) {
 
 /// Whether `url`, in serialized form, is a web address of another computer.
 pub fn is_remote_url(url: &str) -> bool {
-    let Some(rest) = REMOTE_SCHEMES.iter().find_map(|scheme| url.strip_prefix(scheme)) else {
+    let Some(rest) = REMOTE_SCHEMES
+        .iter()
+        .find_map(|scheme| url.strip_prefix(scheme))
+    else {
         return false;
     };
     let Some(server) = rest.split(URL_PORT_ENDS).next() else {
@@ -283,7 +286,9 @@ pub fn is_remote_url(url: &str) -> bool {
     !host.is_empty()
         && !LOCAL_HOSTS.contains(&host)
         && !host.starts_with(LOCAL_HOST_PREFIX)
-        && !LOCAL_MAPPED_PREFIXES.iter().any(|prefix| host.starts_with(prefix))
+        && !LOCAL_MAPPED_PREFIXES
+            .iter()
+            .any(|prefix| host.starts_with(prefix))
         && !host.ends_with(LOCAL_HOST_SUFFIX)
 }
 
@@ -299,13 +304,21 @@ pub fn loopback_route(port: u16, url: &str) -> Option<&str> {
     if !is_loopback_url(port, url) {
         return None;
     }
-    let rest = url.strip_prefix(LOOPBACK_PREFIX)?.strip_prefix(port.to_string().as_str())?;
-    rest.split(['?', '#']).next().filter(|route| route.starts_with('/'))
+    let rest = url
+        .strip_prefix(LOOPBACK_PREFIX)?
+        .strip_prefix(port.to_string().as_str())?;
+    rest.split(['?', '#'])
+        .next()
+        .filter(|route| route.starts_with('/'))
 }
 
 fn loopback_port(url: &str) -> Option<u16> {
-    let port =
-        url.strip_prefix(LOOPBACK_PREFIX)?.split(URL_PORT_ENDS).next()?.parse::<u16>().ok()?;
+    let port = url
+        .strip_prefix(LOOPBACK_PREFIX)?
+        .split(URL_PORT_ENDS)
+        .next()?
+        .parse::<u16>()
+        .ok()?;
     is_loopback_url(port, url).then_some(port)
 }
 
@@ -335,7 +348,10 @@ impl WebViewHandle {
         let port = loopback_port(url)?;
         let (events, receiver) = mpsc::unbounded();
         let mailbox = Rc::new(RefCell::new(WebViewMailbox::default()));
-        let receiver = WebViewEvents { events: receiver, mailbox: mailbox.clone() };
+        let receiver = WebViewEvents {
+            events: receiver,
+            mailbox: mailbox.clone(),
+        };
         let state = WebViewState {
             port,
             script,
@@ -350,7 +366,10 @@ impl WebViewHandle {
     /// The focus handle this view's element registers every frame, lazily created on first use.
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         let mut state = self.0.borrow_mut();
-        state.focus_handle.get_or_insert_with(|| cx.focus_handle()).clone()
+        state
+            .focus_handle
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone()
     }
 
     /// Moves through the history of the page.
@@ -386,7 +405,9 @@ impl WebViewHandle {
             return;
         };
         let (focus, mut focused) = mpsc::unbounded();
-        let opener = cx.try_global::<WebViewOpenerGlobal>().map(|global| global.0.clone());
+        let opener = cx
+            .try_global::<WebViewOpenerGlobal>()
+            .map(|global| global.0.clone());
         let opened = match opener {
             Some(opener) => opener.open(
                 window,
@@ -427,7 +448,10 @@ impl WebViewHandle {
     fn arrive(&self) -> WebViewPresence {
         let mut state = self.0.borrow_mut();
         state.presence += 1;
-        WebViewPresence { handle: self.clone(), presence: state.presence }
+        WebViewPresence {
+            handle: self.clone(),
+            presence: state.presence,
+        }
     }
 
     fn with_view(&self, run: impl FnOnce(&dyn PlatformWebView)) {
@@ -478,7 +502,10 @@ pub struct WebView {
 
 /// Creates an element for `handle`. A handle may be in the tree once per frame.
 pub fn web_view(handle: &WebViewHandle) -> WebView {
-    WebView { handle: handle.clone(), style: StyleRefinement::default() }
+    WebView {
+        handle: handle.clone(),
+        style: StyleRefinement::default(),
+    }
 }
 
 impl Element for WebView {
@@ -548,7 +575,15 @@ impl Element for WebView {
         } else {
             let focus_handle = self.handle.focus_handle(cx);
             self.handle.with_view(|view| {
-                view.place(bounds, visible, scale_factor, &*hitbox, &focus_handle, window, cx);
+                view.place(
+                    bounds,
+                    visible,
+                    scale_factor,
+                    &*hitbox,
+                    &focus_handle,
+                    window,
+                    cx,
+                );
             });
         }
         if !covered && let Some(image) = self.handle.image() {

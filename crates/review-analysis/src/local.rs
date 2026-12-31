@@ -19,6 +19,7 @@ const HOTSPOTS_UNREAD: &str = "history is not read for local changes";
 
 #[derive(Debug, Clone, Default)]
 pub struct LocalAnalysis {
+    pub base_oid: String,
     pub head_oid: String,
     pub pages: Vec<ReviewAnalysisPage>,
     pub texts: HashMap<String, String>,
@@ -29,7 +30,11 @@ pub fn analyze_local_changes(
     base_oid: &str,
     head_oid: &str,
 ) -> Result<LocalAnalysis> {
-    let mut found = LocalAnalysis { head_oid: head_oid.to_owned(), ..LocalAnalysis::default() };
+    let mut found = LocalAnalysis {
+        base_oid: base_oid.to_owned(),
+        head_oid: head_oid.to_owned(),
+        ..LocalAnalysis::default()
+    };
     let evidence = exact_tree_to_tree_review_evidence(repo_path, base_oid, head_oid)?;
     if evidence.is_empty() {
         return Ok(found);

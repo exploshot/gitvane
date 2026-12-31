@@ -239,6 +239,7 @@ impl Render for RepositoryView {
             .children(self.discards_delete_modal(cx))
             .children(self.code_notes_modal(cx))
             .children(self.local_fit_modal(cx))
+            .children(self.local_fit_consent_modal(cx))
             .children(self.code_note_confirmation_modal(cx))
             .children(self.issue_branch_modal(cx))
             .children(self.discard_prompt_modal(cx))

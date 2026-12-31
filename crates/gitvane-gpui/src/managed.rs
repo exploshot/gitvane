@@ -13,6 +13,9 @@ use gitvane_core::app_update::RELEASE_TAG;
 use gitvane_core::commit_suggestion::{self, CommitSuggestionMaterial};
 use gitvane_core::companion::{PairingStage, allow_companion};
 use gitvane_core::explain::{self, ExplainMaterial, PreparedExplainRequest};
+use gitvane_core::fit_suggestions::{
+    CheckedSuggestions, PreparedFitRequest, prepare_fit_suggestions, send_fit_suggestions,
+};
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use gitvane_core::issue_trackers::{
     TrackerPersistence, TrackerService, bindings_from_sources, connect_impl, connect_jira_impl,
@@ -542,6 +545,27 @@ impl ManagedBackend {
             &self.handle,
             split_suggestion::send_split_suggestion(Arc::clone(&self.store), prepared, cancel),
         )
+    }
+
+    pub fn fit_suggestions_prepare(
+        &self,
+        collected_from: RepositoryClone,
+        repository: PathBuf,
+        base_oid: String,
+        head_oid: String,
+    ) -> RuntimeFuture<PreparedFitRequest> {
+        let store = Arc::clone(&self.store);
+        let preparing =
+            prepare_fit_suggestions(store, collected_from, repository, base_oid, head_oid);
+        run_on(&self.handle, preparing)
+    }
+
+    pub fn fit_suggestions_send(
+        &self,
+        prepared: PreparedFitRequest,
+        cancel: watch::Receiver<bool>,
+    ) -> RuntimeFuture<(CheckedSuggestions, AiHelpAskResponse)> {
+        run_on(&self.handle, send_fit_suggestions(Arc::clone(&self.store), prepared, cancel))
     }
 
     pub fn explain_prepare(

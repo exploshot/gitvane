@@ -134,3 +134,23 @@ pub const FIT_LOADING: &str = "Reading how the changes fit together";
 pub const FIT_NO_CHANGES: &str = "No changes to show";
 pub const FIT_CLOSE: &str = "Close";
 pub const FIT_FAILED: &str = "Could not show how the changes fit together";
+pub const FIT_ASK: &str = "Ask the AI help";
+pub const FIT_ASKING: &str = "Asking the AI help what else belongs together";
+pub const FIT_ASK_FAILED: &str = "Could not get suggestions";
+pub const FIT_CONFIRM: &str = "Confirm";
+pub const FIT_REMOVE: &str = "Remove";
+pub const FIT_OPEN_FIRST: &str = "Open first place";
+pub const FIT_OPEN_SECOND: &str = "Open second place";
+pub const FIT_SAID_BY_AGENT: &str = "said by the agent";
+pub const FIT_CONFIRMED: &str = "said by the agent, confirmed by you";
+pub const FIT_NONE_SUGGESTED: &str = "No suggestion held";
+
+pub fn fit_suggestion(confirmed: bool, from: &str, to: &str, agreement: &str) -> String {
+    let source = if confirmed { FIT_CONFIRMED } else { FIT_SAID_BY_AGENT };
+    format!("{from} \u{2194} {to} \u{b7} {agreement} \u{b7} {source}")
+}
+
+pub fn fit_dropped(count: usize) -> String {
+    let suggestions = super::plural(count, "suggestion", "suggestions");
+    format!("{suggestions} not shown: place or text not found")
+}

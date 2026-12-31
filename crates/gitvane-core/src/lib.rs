@@ -41,6 +41,7 @@ pub mod description_images;
 pub mod explain;
 pub mod feedback;
 pub mod feedback_log;
+pub mod fit_suggestions;
 pub mod flow_start;
 pub mod forge_repositories;
 pub mod gitvane_account;

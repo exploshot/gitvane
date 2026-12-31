@@ -1,3 +1,4 @@
+use git_engine::RevisionBlobSource;
 use git_fixtures::repository as fixture;
 use git_fixtures::{commit_files, signature};
 use git2::Repository;
@@ -7,6 +8,7 @@ use shared_types::preview::{
     PreviewRejection, PreviewUnavailable,
 };
 use shared_types::preview_recipe::PreviewRecipeSource;
+use shared_types::preview_services::{PreviewServicePlan, PreviewServiceRefusal};
 use shared_types::repository_configuration::ResolutionContext;
 use std::path::Path;
 use workspace_runtime::preview_configuration::{
@@ -14,6 +16,7 @@ use workspace_runtime::preview_configuration::{
 };
 use workspace_runtime::preview_guest_layers::required_layers;
 use workspace_runtime::preview_routes::RouteIndex;
+use workspace_runtime::preview_services::service_plan;
 
 const GUEST_COMMANDS: &str = include_str!("../../../nix/guest-commands.json");
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -369,4 +372,80 @@ fn a_setup_command_the_image_cannot_run_keeps_the_detected_install() {
     let proposal =
         detected(&[(".devcontainer/devcontainer.json", devcontainer), ("package.json", VITE)]);
     assert_eq!(proposal.install.line(), "npm install");
+}
+
+fn planned(compose: &str, extra: &[(&str, &str)]) -> PreviewServicePlan {
+    let (directory, repository) = fixture();
+    let mut files = vec![("compose.yaml", compose)];
+    files.extend_from_slice(extra);
+    let revision = commit(&repository, &files);
+    let source = RevisionBlobSource::open(directory.path().to_str().unwrap()).expect("source");
+    let reader = source.revision(&revision).expect("revision");
+    service_plan(&reader, ".", compose).expect("read").expect("plan").plan
+}
+
+#[test]
+fn a_service_plan_orders_services_and_takes_values_from_the_revision() {
+    let compose = "services:\n  api:\n    image: api:${TAG:-1}\n    command: serve --password ${PASSWORD}\n    env_file: api.env\n    depends_on: {db: {condition: service_healthy}}\n  db:\n    image: postgres:16\n    mem_limit: 512m\n    healthcheck: {test: pg_isready, interval: 1m30s}\n    volumes: [\"data:/var/lib/data\", \"./seed:/seed:ro\"]\nvolumes:\n  data:\n";
+    let plan = planned(compose, &[(".env", "PASSWORD=hidden-value\n"), ("api.env", "KEY=other\n")]);
+    assert!(plan.refused.is_empty(), "{:?}", plan.refused);
+    let names: Vec<_> = plan.services.iter().map(|service| service.name.as_str()).collect();
+    assert_eq!(names, ["db", "api"]);
+    let api = &plan.services[1];
+    assert_eq!(api.image, "api:1");
+    let command = api.command.as_ref().expect("command");
+    assert_eq!(command[2].expose(), "hidden-value");
+    assert_eq!(api.environment[0].1.expose(), "other");
+    let check = plan.services[0].healthcheck.as_ref().expect("healthcheck");
+    assert_eq!(check.interval_millis, Some(90_000));
+    let shown = format!("{plan:?}");
+    assert!(!shown.contains("hidden-value") && !shown.contains("other"));
+}
+
+#[test]
+fn a_service_plan_refuses_what_the_preview_cannot_run() {
+    let cases = [
+        ("privileged: true", PreviewServiceRefusal::Privileged),
+        ("network_mode: host", PreviewServiceRefusal::HostNamespace),
+        ("pid: host", PreviewServiceRefusal::HostNamespace),
+        ("devices: [\"/dev/kvm\"]", PreviewServiceRefusal::Devices),
+        (
+            "volumes: [\"/var/run/docker.sock:/var/run/docker.sock\"]",
+            PreviewServiceRefusal::ContainerSocket,
+        ),
+        ("volumes: [\"../outside:/data\"]", PreviewServiceRefusal::OutsideRepository),
+        ("env_file: ../secrets.env", PreviewServiceRefusal::OutsideRepository),
+        ("platform: windows/amd64", PreviewServiceRefusal::Platform),
+        ("deploy: {replicas: 3}", PreviewServiceRefusal::Swarm),
+        ("extends: {service: base}", PreviewServiceRefusal::Extends),
+        ("build: .", PreviewServiceRefusal::BuiltFromSource),
+        ("profiles: [debug]", PreviewServiceRefusal::Profile),
+        ("mem_limit: 64g", PreviewServiceRefusal::OverLimit),
+        ("depends_on: [absent]", PreviewServiceRefusal::DependencyUnavailable),
+        ("depends_on: [service]", PreviewServiceRefusal::DependencyCycle),
+        ("user: ${NOBODY}", PreviewServiceRefusal::MissingVariable("NOBODY".to_owned())),
+        ("cap_add: [SYS_ADMIN]", PreviewServiceRefusal::UnsupportedSetting("cap_add".to_owned())),
+    ];
+    let mut refused = 0;
+    for (setting, expected) in cases {
+        let compose = format!("services:\n  service:\n    image: redis:7\n    {setting}\n");
+        let plan = planned(&compose, &[]);
+        assert!(plan.services.is_empty(), "{setting}");
+        assert_eq!(plan.refused, [("service".to_owned(), vec![expected])], "{setting}");
+        refused += 1;
+    }
+    assert_eq!(refused, 17);
+}
+
+#[test]
+fn a_proposal_names_why_a_service_cannot_start() {
+    let compose = "services:\n  db:\n    image: postgres:16\n  agent:\n    image: agent:1\n    privileged: true\n";
+    let recipe =
+        detected(&[("compose.yaml", compose), ("package.json", VITE)]).recipe.expect("recipe");
+    assert_eq!(recipe.services[0].refusals, [PreviewServiceRefusal::Privileged]);
+    assert_eq!(recipe.services[1].name, "db");
+    assert!(recipe.services[1].refusals.is_empty());
+    let lines = recipe.summary().join("\n");
+    assert!(lines.contains("cannot start: privileged containers are not allowed"));
+    assert!(lines.contains("can start"));
 }

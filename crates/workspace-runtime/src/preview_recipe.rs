@@ -14,6 +14,7 @@ use shared_types::preview_recipe::{
 };
 
 use crate::bounded_yaml::{YamlLimits, bounded_options};
+use crate::preview_services;
 
 const COMPOSE_NAMES: [&str; 4] =
     ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
@@ -62,15 +63,15 @@ struct Parsed {
     referenced: Vec<PreviewRecipeFile>,
 }
 
-fn join(directory: &str, name: &str) -> String {
+pub(crate) fn join(directory: &str, name: &str) -> String {
     if directory == "." { name.to_owned() } else { format!("{directory}/{name}") }
 }
 
-fn parent(directory: &str) -> &str {
+pub(crate) fn parent(directory: &str) -> &str {
     directory.rsplit_once('/').map_or(".", |(parent, _)| parent)
 }
 
-fn within(directory: &str, relative: &str) -> Option<String> {
+pub(crate) fn within(directory: &str, relative: &str) -> Option<String> {
     if relative.starts_with('/') {
         return None;
     }
@@ -87,14 +88,17 @@ fn within(directory: &str, relative: &str) -> Option<String> {
     Some(if parts.is_empty() { ".".to_owned() } else { parts.join("/") })
 }
 
-fn fingerprint(path: &str, text: &str) -> PreviewRecipeFile {
+pub(crate) fn fingerprint(path: &str, text: &str) -> PreviewRecipeFile {
     PreviewRecipeFile {
         path: path.to_owned(),
         sha256: format!("{:x}", Sha256::digest(text.as_bytes())),
     }
 }
 
-fn read(reader: &RevisionBlobReader<'_>, path: &str) -> Result<Option<String>, PreviewRejection> {
+pub(crate) fn read(
+    reader: &RevisionBlobReader<'_>,
+    path: &str,
+) -> Result<Option<String>, PreviewRejection> {
     match reader.read_blob_text_bounded(path, MAX_PREVIEW_CONFIG_BYTES) {
         Ok(text) => Ok(text.filter(|text| !text.contains(char::REPLACEMENT_CHARACTER))),
         Err(Error::CodeIndexSkipped { reason: CodeIndexSkip::Oversize { .. } }) => Ok(None),
@@ -129,7 +133,7 @@ fn variable_names(value: Option<&Value>) -> Option<Vec<String>> {
     }
 }
 
-fn container_port(value: &Value) -> Option<u16> {
+pub(crate) fn container_port(value: &Value) -> Option<u16> {
     let port = match value {
         Value::Number(number) => u16::try_from(number.as_u64()?).ok(),
         Value::String(text) => {
@@ -204,10 +208,11 @@ fn compose_service(directory: &str, key: &str, body: &Value) -> Option<PreviewRe
         depends_on,
         healthcheck,
         volumes,
+        refusals: Vec::new(),
     })
 }
 
-fn compose_services(directory: &str, text: &str) -> Option<Vec<PreviewRecipeService>> {
+pub(crate) fn compose_document(text: &str) -> Option<Value> {
     let limits = YamlLimits {
         bytes: MAX_PREVIEW_CONFIG_BYTES,
         depth: YAML_DEPTH,
@@ -216,8 +221,10 @@ fn compose_services(directory: &str, text: &str) -> Option<Vec<PreviewRecipeServ
         anchors: YAML_ANCHORS,
         aliases: YAML_ALIASES,
     };
-    let document: Value =
-        serde_saphyr::from_str_with_options(text, bounded_options(limits)).ok()?;
+    serde_saphyr::from_str_with_options(text, bounded_options(limits)).ok()
+}
+
+fn compose_services(directory: &str, document: &Value) -> Option<Vec<PreviewRecipeService>> {
     let services = document.get("services")?.as_object()?;
     if services.len() > MAX_PREVIEW_SERVICES {
         return None;
@@ -228,6 +235,30 @@ fn compose_services(directory: &str, text: &str) -> Option<Vec<PreviewRecipeServ
         .collect::<Option<Vec<_>>>()?;
     services.sort_by(|left, right| left.name.cmp(&right.name));
     Some(services)
+}
+
+fn planned_compose(
+    reader: &RevisionBlobReader<'_>,
+    directory: &str,
+    text: &str,
+    referenced: &mut Vec<PreviewRecipeFile>,
+) -> Result<Option<Vec<PreviewRecipeService>>, PreviewRejection> {
+    let Some(document) = compose_document(text) else { return Ok(None) };
+    let Some(mut services) = compose_services(directory, &document) else { return Ok(None) };
+    let Some(planned) = preview_services::service_plan(reader, directory, text)? else {
+        return Ok(None);
+    };
+    for (name, refusals) in planned.plan.refused {
+        if let Some(service) = services.iter_mut().find(|service| service.name == name) {
+            service.refusals = refusals;
+        }
+    }
+    for file in planned.files {
+        if !referenced.contains(&file) {
+            referenced.push(file);
+        }
+    }
+    Ok(Some(services))
 }
 
 fn setup_command(value: Option<&Value>) -> Option<PreviewCommand> {
@@ -291,7 +322,8 @@ fn devcontainer(
             .filter(|path| path != "." && validate_preview_path(path).is_ok());
         let Some(path) = path else { return Ok(None) };
         let Some(text) = read(reader, &path)? else { return Ok(None) };
-        let Some(found) = compose_services(parent(&path), &text) else { return Ok(None) };
+        let found = planned_compose(reader, parent(&path), &text, &mut referenced)?;
+        let Some(found) = found else { return Ok(None) };
         for service in found {
             if !services.iter().any(|held| held.name == service.name) {
                 services.push(service);
@@ -494,7 +526,12 @@ fn parse(
     };
     Ok(match source {
         PreviewRecipeSource::Compose => {
-            compose_services(directory, text).map(|services| Parsed { services, ..empty })
+            let mut referenced = Vec::new();
+            planned_compose(reader, directory, text, &mut referenced)?.map(|services| Parsed {
+                services,
+                referenced,
+                ..empty
+            })
         }
         PreviewRecipeSource::DevContainer => devcontainer(reader, directory, text)?,
         PreviewRecipeSource::Flake => Some(Parsed { entries: flake_entries(text), ..empty }),

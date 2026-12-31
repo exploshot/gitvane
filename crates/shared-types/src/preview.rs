@@ -363,31 +363,33 @@ fn command_word(word: &str) -> String {
     if word.is_empty() || word.contains(quoted) { format!("\"{escaped}\"") } else { escaped }
 }
 
+pub fn command_words(line: &str) -> Option<Vec<String>> {
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut quote: Option<char> = None;
+    let mut characters = line.chars();
+    while let Some(character) = characters.next() {
+        match (quote, character) {
+            (Some(open), character) if open == character => quote = None,
+            (None, '"' | '\'') => {
+                quote = Some(character);
+                word.get_or_insert_default();
+            }
+            (None | Some('"'), '\\') => {
+                let escaped = characters.next()?;
+                word.get_or_insert_default().push(escaped);
+            }
+            (None, space) if space.is_whitespace() => words.extend(word.take()),
+            (_, character) => word.get_or_insert_default().push(character),
+        }
+    }
+    words.extend(word);
+    quote.is_none().then_some(words)
+}
+
 impl PreviewCommand {
     pub fn parse_line(line: &str) -> Result<Self, PreviewRejection> {
-        let mut words = Vec::new();
-        let mut word: Option<String> = None;
-        let mut quote: Option<char> = None;
-        let mut characters = line.chars();
-        while let Some(character) = characters.next() {
-            match (quote, character) {
-                (Some(open), character) if open == character => quote = None,
-                (None, '"' | '\'') => {
-                    quote = Some(character);
-                    word.get_or_insert_default();
-                }
-                (None | Some('"'), '\\') => {
-                    let escaped = characters.next().ok_or(PreviewRejection::InvalidCommand)?;
-                    word.get_or_insert_default().push(escaped);
-                }
-                (None, space) if space.is_whitespace() => words.extend(word.take()),
-                (_, character) => word.get_or_insert_default().push(character),
-            }
-        }
-        if quote.is_some() {
-            return Err(PreviewRejection::InvalidCommand);
-        }
-        let mut words = words.into_iter().chain(word);
+        let mut words = command_words(line).ok_or(PreviewRejection::InvalidCommand)?.into_iter();
         let executable = words.next().ok_or(PreviewRejection::InvalidCommand)?;
         let command = Self { executable, args: words.collect() };
         command.validate()?;

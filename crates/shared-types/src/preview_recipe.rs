@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::preview::{MAX_PREVIEW_PATH_BYTES, PREVIEW_SHA256_HEX_BYTES, validate_preview_path};
+use crate::preview_services::PreviewServiceRefusal;
 
 pub const MAX_PREVIEW_RECIPE_BYTES: usize = 16 * 1024;
-pub const MAX_PREVIEW_RECIPE_FILES: usize = 8;
+pub const MAX_PREVIEW_RECIPE_FILES: usize = 16;
 const MAX_PREVIEW_UNREADABLE_FILES: usize = 2 * MAX_PREVIEW_RECIPE_FILES;
 pub const MAX_PREVIEW_SERVICES: usize = 32;
 pub const MAX_PREVIEW_SERVICE_VALUES: usize = 64;
@@ -22,6 +23,8 @@ const DEPENDS_PREFIX: &str = "needs ";
 const ENVIRONMENT_PREFIX: &str = "variables ";
 const VOLUMES_PREFIX: &str = "volumes ";
 const HEALTHCHECK: &str = "health check";
+const STARTABLE: &str = "can start";
+const REFUSED_PREFIX: &str = "cannot start: ";
 pub const PREVIEW_SERVICES_NOT_STARTED: &str =
     "Backend services are found but not started yet. A test backend can be set instead.";
 
@@ -64,6 +67,8 @@ pub struct PreviewRecipeService {
     pub depends_on: Vec<String>,
     pub healthcheck: bool,
     pub volumes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refusals: Vec<PreviewServiceRefusal>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,9 +107,15 @@ impl PreviewRecipeService {
             })
             && self.volumes.len() <= MAX_PREVIEW_SERVICE_VALUES
             && self.volumes.iter().all(|volume| preview_recipe_reference(volume))
+            && self.refusals.len() <= MAX_PREVIEW_SERVICE_VALUES
+            && self.refusals.iter().all(|refusal| match refusal {
+                PreviewServiceRefusal::MissingVariable(name)
+                | PreviewServiceRefusal::UnsupportedSetting(name) => preview_recipe_name(name),
+                _ => true,
+            })
     }
 
-    fn line(&self) -> String {
+    fn line(&self, planned: bool) -> String {
         let ports = self.ports.iter().map(u16::to_string).collect::<Vec<_>>();
         let list = |prefix: &str, values: &[String]| {
             (!values.is_empty()).then(|| format!("{prefix}{}", values.join(", ")))
@@ -118,6 +129,13 @@ impl PreviewRecipeService {
             list(ENVIRONMENT_PREFIX, &self.environment),
             list(VOLUMES_PREFIX, &self.volumes),
             self.healthcheck.then(|| HEALTHCHECK.to_owned()),
+            (planned && !self.frontend).then(|| match self.refusals.is_empty() {
+                true => STARTABLE.to_owned(),
+                false => {
+                    let reasons = self.refusals.iter().map(PreviewServiceRefusal::to_string);
+                    format!("{REFUSED_PREFIX}{}", reasons.collect::<Vec<_>>().join(", "))
+                }
+            }),
         ];
         let details = details.into_iter().flatten().collect::<Vec<_>>().join("; ");
         format!("{SERVICE_PREFIX}{}: {details}", self.name)
@@ -150,7 +168,9 @@ impl PreviewRecipe {
             true => format!("{RECIPE_PREFIX}{}", self.source),
             false => format!("{RECIPE_PREFIX}{} ({})", self.source, files.join(", ")),
         }];
-        lines.extend(self.services.iter().map(PreviewRecipeService::line));
+        let planned =
+            matches!(self.source, PreviewRecipeSource::Compose | PreviewRecipeSource::DevContainer);
+        lines.extend(self.services.iter().map(|service| service.line(planned)));
         if !self.entries.is_empty() {
             lines.push(format!("{ENTRIES_PREFIX}{}", self.entries.join(", ")));
         }

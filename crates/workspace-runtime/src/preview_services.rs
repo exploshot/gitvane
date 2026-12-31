@@ -1,0 +1,811 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use git_engine::RevisionBlobReader;
+use serde_json::{Map, Value};
+use shared_types::microvm::{GuestArchitecture, host_guest_architecture};
+use shared_types::preview::{PreviewRejection, command_words, validate_preview_path};
+use shared_types::preview_recipe::{PreviewRecipeFile, preview_recipe_name};
+use shared_types::preview_services::{
+    MAX_PREVIEW_PLAN_ENTRIES, MAX_PREVIEW_PLAN_VALUE_BYTES, PreviewDependencyCondition,
+    PreviewPlanDependency, PreviewPlanHealthcheck, PreviewPlanMount, PreviewPlanPort,
+    PreviewPlanService, PreviewPlanSource, PreviewPlanValue, PreviewServiceLimits,
+    PreviewServicePlan, PreviewServiceRefusal as Refusal,
+};
+
+use crate::preview_recipe::{compose_document, container_port, fingerprint, join, read, within};
+
+const DOTENV: &str = ".env";
+const EXTENSION_PREFIX: &str = "x-";
+const CONTAINER_SOCKETS: [&str; 3] = ["docker.sock", "podman.sock", "containerd.sock"];
+const DEVICE_SETTINGS: [&str; 4] = ["devices", "gpus", "device_cgroup_rules", "runtime"];
+const NAMESPACE_SETTINGS: [&str; 5] = ["pid", "ipc", "uts", "userns_mode", "cgroup"];
+const OWN_NAMESPACES: [&str; 2] = ["private", "shareable"];
+const OWN_NETWORKS: [&str; 3] = ["bridge", "default", "none"];
+const UNDERSTOOD_SETTINGS: [&str; 38] = [
+    "annotations",
+    "build",
+    "cap_drop",
+    "command",
+    "container_name",
+    "cpu_shares",
+    "cpus",
+    "deploy",
+    "depends_on",
+    "entrypoint",
+    "env_file",
+    "environment",
+    "expose",
+    "healthcheck",
+    "hostname",
+    "image",
+    "init",
+    "labels",
+    "logging",
+    "mem_limit",
+    "mem_reservation",
+    "networks",
+    "pids_limit",
+    "platform",
+    "ports",
+    "pull_policy",
+    "read_only",
+    "restart",
+    "shm_size",
+    "stdin_open",
+    "stop_grace_period",
+    "stop_signal",
+    "tmpfs",
+    "tty",
+    "ulimits",
+    "user",
+    "volumes",
+    "working_dir",
+];
+const DURATION_UNITS: [(&str, u64); 4] = [("ms", 1), ("s", 1000), ("m", 60_000), ("h", 3_600_000)];
+const SIZE_UNITS: [(&str, u64); 7] = [
+    ("kb", 1 << 10),
+    ("mb", 1 << 20),
+    ("gb", 1 << 30),
+    ("k", 1 << 10),
+    ("m", 1 << 20),
+    ("g", 1 << 30),
+    ("b", 1),
+];
+
+pub struct ServicePlanning {
+    pub plan: PreviewServicePlan,
+    pub files: Vec<PreviewRecipeFile>,
+}
+
+#[derive(Default)]
+struct Refusals(Vec<Refusal>);
+
+impl Refusals {
+    fn add(&mut self, refusal: Refusal) {
+        if !self.0.contains(&refusal) {
+            self.0.push(refusal);
+        }
+    }
+
+    fn readable<T>(&mut self, value: Option<T>) -> Option<T> {
+        if value.is_none() {
+            self.add(Refusal::Unreadable);
+        }
+        value
+    }
+}
+
+struct Declared<'document> {
+    volumes: Option<&'document Map<String, Value>>,
+    networks: Option<&'document Map<String, Value>>,
+}
+
+impl Declared<'_> {
+    fn check(
+        declared: Option<&Map<String, Value>>,
+        name: &str,
+        refusals: &mut Refusals,
+    ) -> Option<()> {
+        let body = declared?.get(name)?;
+        let set = |key: &str| body.get(key).is_some_and(|value| !is_unset(value));
+        if set("external") {
+            refusals.add(Refusal::External);
+        }
+        if set("driver_opts") {
+            refusals.add(Refusal::UnsupportedSetting("driver_opts".to_owned()));
+        }
+        if body.get("driver").and_then(Value::as_str) == Some("host") {
+            refusals.add(Refusal::HostNamespace);
+        }
+        Some(())
+    }
+}
+
+struct Source<'reader, 'repository> {
+    reader: &'reader RevisionBlobReader<'repository>,
+    directory: &'reader str,
+    variables: BTreeMap<String, String>,
+    files: Vec<PreviewRecipeFile>,
+}
+
+impl Source<'_, '_> {
+    fn environment_file(&mut self, path: &str) -> Result<Option<String>, PreviewRejection> {
+        let text = read(self.reader, path)?;
+        if let Some(text) = &text {
+            let file = fingerprint(path, text);
+            if !self.files.contains(&file) {
+                self.files.push(file);
+            }
+        }
+        Ok(text)
+    }
+}
+
+fn is_unset(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(false) => true,
+        Value::Array(list) => list.is_empty(),
+        Value::Object(map) => map.is_empty(),
+        _ => false,
+    }
+}
+
+fn assignments(text: &str) -> impl Iterator<Item = (String, String)> + '_ {
+    text.lines().filter_map(|line| {
+        let line = line.trim();
+        let line = line.strip_prefix("export ").map_or(line, str::trim_start);
+        let (name, value) = line.split_once('=').filter(|_| !line.starts_with('#'))?;
+        let value = value.trim();
+        let quoted = ['"', '\''].into_iter().find_map(|quote| {
+            value.strip_prefix(quote)?.split_once(quote).map(|(inside, _)| inside)
+        });
+        let plain = value.split_once(" #").map_or(value, |(before, _)| before.trim_end());
+        Some((name.trim().to_owned(), quoted.map_or(plain, |inside| inside).to_owned()))
+    })
+}
+
+fn variable_byte(character: &char) -> bool {
+    character.is_ascii_alphanumeric() || *character == '_'
+}
+
+fn interpolate(
+    text: &str,
+    variables: &BTreeMap<String, String>,
+    missing: &mut BTreeSet<String>,
+) -> Option<String> {
+    let mut output = String::new();
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('$') {
+        output.push_str(before);
+        if let Some(after) = after.strip_prefix('$') {
+            output.push('$');
+            rest = after;
+            continue;
+        }
+        let (expression, braced) = match after.strip_prefix('{') {
+            Some(braced) => {
+                let (inside, after) = braced.split_once('}')?;
+                if inside.contains('{') {
+                    return None;
+                }
+                rest = after;
+                (inside, true)
+            }
+            None => {
+                let (name, after) = after.split_at(after.chars().take_while(variable_byte).count());
+                rest = after;
+                (name, false)
+            }
+        };
+        let (name, operator) =
+            expression.split_at(expression.chars().take_while(variable_byte).count());
+        if name.is_empty() {
+            if braced {
+                return None;
+            }
+            output.push('$');
+            continue;
+        }
+        let set = variables.get(name);
+        let filled = set.filter(|value| !value.is_empty());
+        let (value, fallback) = if operator.is_empty() {
+            (set, None)
+        } else if let Some(argument) = operator.strip_prefix(":-") {
+            (filled, Some(argument))
+        } else if let Some(argument) = operator.strip_prefix('-') {
+            (set, Some(argument))
+        } else if operator.starts_with(":?") {
+            (filled, None)
+        } else if operator.starts_with('?') {
+            (set, None)
+        } else if let Some(argument) = operator.strip_prefix(":+") {
+            output.push_str(filled.map_or("", |_| argument));
+            continue;
+        } else if let Some(argument) = operator.strip_prefix('+') {
+            output.push_str(set.map_or("", |_| argument));
+            continue;
+        } else {
+            return None;
+        };
+        match value.map(String::as_str).or(fallback) {
+            Some(value) => output.push_str(value),
+            None => {
+                missing.insert(name.to_owned());
+            }
+        }
+    }
+    output.push_str(rest);
+    Some(output)
+}
+
+fn interpolate_values(
+    value: &mut Value,
+    variables: &BTreeMap<String, String>,
+    missing: &mut BTreeSet<String>,
+) -> Option<()> {
+    match value {
+        Value::String(text) => *text = interpolate(text, variables, missing)?,
+        Value::Array(list) => {
+            for entry in list {
+                interpolate_values(entry, variables, missing)?;
+            }
+        }
+        Value::Object(map) => {
+            for entry in map.values_mut() {
+                interpolate_values(entry, variables, missing)?;
+            }
+        }
+        _ => {}
+    }
+    Some(())
+}
+
+fn scalar(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text.clone()),
+        Value::Number(number) => Some(number.to_string()),
+        Value::Bool(flag) => Some(flag.to_string()),
+        _ => None,
+    }
+}
+
+fn quantity(value: &Value, units: &[(&str, u64)]) -> Option<u64> {
+    if let Some(number) = value.as_u64() {
+        return Some(number);
+    }
+    let mut rest = value.as_str()?.trim().to_ascii_lowercase();
+    let mut total = 0u64;
+    while !rest.is_empty() {
+        let digits = rest.chars().take_while(char::is_ascii_digit).count();
+        let number: u64 = rest.get(..digits)?.parse().ok()?;
+        let tail = rest.get(digits..)?;
+        let (unit, factor) = units
+            .iter()
+            .filter(|(unit, _)| tail.starts_with(unit))
+            .max_by_key(|(unit, _)| unit.len())?;
+        total = total.checked_add(number.checked_mul(*factor)?)?;
+        rest = tail.get(unit.len()..)?.to_owned();
+    }
+    Some(total)
+}
+
+fn words(value: &Value) -> Option<Vec<PreviewPlanValue>> {
+    let words = match value {
+        Value::String(line) => command_words(line)?,
+        Value::Array(list) => list.iter().map(scalar).collect::<Option<_>>()?,
+        _ => return None,
+    };
+    let bounded = words.len() <= MAX_PREVIEW_PLAN_ENTRIES
+        && words.iter().all(|word| word.len() <= MAX_PREVIEW_PLAN_VALUE_BYTES);
+    bounded.then(|| words.into_iter().map(PreviewPlanValue::new).collect())
+}
+
+fn refuse_settings(body: &Map<String, Value>, refusals: &mut Refusals) {
+    for (key, value) in body.iter().filter(|(_, value)| !is_unset(value)) {
+        let key = key.as_str();
+        if DEVICE_SETTINGS.contains(&key) {
+            refusals.add(Refusal::Devices);
+        } else if key == "extends" {
+            refusals.add(Refusal::Extends);
+        } else if key == "privileged" {
+            refusals.add(Refusal::Privileged);
+        } else if key == "profiles" {
+            refusals.add(Refusal::Profile);
+        } else if NAMESPACE_SETTINGS.contains(&key) {
+            if !value.as_str().is_some_and(|value| OWN_NAMESPACES.contains(&value)) {
+                refusals.add(Refusal::HostNamespace);
+            }
+        } else if key == "network_mode" {
+            match value.as_str() {
+                Some(mode) if OWN_NETWORKS.contains(&mode) => {}
+                _ => refusals.add(Refusal::HostNamespace),
+            }
+        } else if !UNDERSTOOD_SETTINGS.contains(&key) && !key.starts_with(EXTENSION_PREFIX) {
+            refusals.add(match preview_recipe_name(key) {
+                true => Refusal::UnsupportedSetting(key.to_owned()),
+                false => Refusal::Unreadable,
+            });
+        }
+    }
+}
+
+fn platform_fits(platform: &str) -> bool {
+    match host_guest_architecture() {
+        Some(GuestArchitecture::Aarch64) => ["linux/arm64", "linux/arm64/v8"].contains(&platform),
+        Some(GuestArchitecture::X86_64) => platform == "linux/amd64",
+        None => false,
+    }
+}
+
+fn image(body: &Map<String, Value>, refusals: &mut Refusals) -> Option<String> {
+    if body.get("platform").and_then(Value::as_str).is_some_and(|value| !platform_fits(value)) {
+        refusals.add(Refusal::Platform);
+    }
+    if let Some(build) = body.get("build").filter(|build| !is_unset(build)) {
+        let context = build.as_str().or_else(|| build.get("context").and_then(Value::as_str));
+        let remote =
+            context.is_some_and(|context| context.contains("://") || context.starts_with("git@"));
+        refusals.add(match remote {
+            true => Refusal::RemoteBuild,
+            false => Refusal::BuiltFromSource,
+        });
+        return None;
+    }
+    let image = body.get("image").and_then(Value::as_str).filter(|image| !image.is_empty());
+    if image.is_none() {
+        refusals.add(Refusal::NoImage);
+    }
+    image.map(str::to_owned)
+}
+
+fn memory(body: &Map<String, Value>, refusals: &mut Refusals) -> Option<u64> {
+    let mut limit = body.get("mem_limit");
+    if let Some(deploy) = body.get("deploy").and_then(Value::as_object) {
+        for (key, value) in deploy {
+            let single = key == "replicas" && value.as_u64() == Some(1);
+            if key != "resources" && !single {
+                refusals.add(Refusal::Swarm);
+            }
+        }
+        let resources = deploy.get("resources");
+        if resources.and_then(|found| found.get("reservations")?.get("devices")).is_some() {
+            refusals.add(Refusal::Devices);
+        }
+        limit = resources.and_then(|found| found.get("limits")?.get("memory")).or(limit);
+    }
+    refusals.readable(quantity(limit?, &SIZE_UNITS))
+}
+
+fn environment(
+    source: &mut Source<'_, '_>,
+    body: &Map<String, Value>,
+    refusals: &mut Refusals,
+) -> Result<Vec<(String, PreviewPlanValue)>, PreviewRejection> {
+    let mut variables = BTreeMap::new();
+    let files = match body.get("env_file") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(list)) => list.iter().collect(),
+        Some(file) => vec![file],
+    };
+    for file in files {
+        let path = file.as_str().or_else(|| file.get("path").and_then(Value::as_str));
+        let required = file.get("required").and_then(Value::as_bool) != Some(false);
+        let Some(path) = refusals.readable(path) else { continue };
+        let Some(path) = within(source.directory, path) else {
+            refusals.add(Refusal::OutsideRepository);
+            continue;
+        };
+        if path == "." || validate_preview_path(&path).is_err() {
+            refusals.add(Refusal::Unreadable);
+            continue;
+        }
+        match source.environment_file(&path)? {
+            Some(text) => variables.extend(assignments(&text)),
+            None if required => refusals.add(Refusal::MissingEnvironmentFile),
+            None => {}
+        }
+    }
+    let entries: Vec<(String, Option<String>)> = match body.get("environment") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Object(map)) => {
+            map.iter().map(|(name, value)| (name.clone(), scalar(value))).collect()
+        }
+        Some(Value::Array(list)) => list
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|entry| match entry.split_once('=') {
+                Some((name, value)) => (name.to_owned(), Some(value.to_owned())),
+                None => (entry.to_owned(), None),
+            })
+            .collect(),
+        Some(_) => {
+            refusals.add(Refusal::Unreadable);
+            Vec::new()
+        }
+    };
+    for (name, value) in entries {
+        match value.or_else(|| source.variables.get(&name).cloned()) {
+            Some(value) => {
+                variables.insert(name, value);
+            }
+            None if preview_recipe_name(&name) => refusals.add(Refusal::MissingVariable(name)),
+            None => refusals.add(Refusal::Unreadable),
+        }
+    }
+    let bounded = variables.len() <= MAX_PREVIEW_PLAN_ENTRIES
+        && variables.values().all(|value| value.len() <= MAX_PREVIEW_PLAN_VALUE_BYTES);
+    if !bounded {
+        refusals.add(Refusal::OverLimit);
+    }
+    Ok(variables.into_iter().map(|(name, value)| (name, PreviewPlanValue::new(value))).collect())
+}
+
+fn dependencies(
+    body: &Map<String, Value>,
+    services: &Map<String, Value>,
+    refusals: &mut Refusals,
+) -> Vec<PreviewPlanDependency> {
+    let entries: Vec<(&str, Option<&Value>)> = match body.get("depends_on") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Object(map)) => {
+            map.iter().map(|(name, value)| (name.as_str(), Some(value))).collect()
+        }
+        Some(Value::Array(list)) => {
+            list.iter().filter_map(Value::as_str).map(|name| (name, None)).collect()
+        }
+        Some(_) => {
+            refusals.add(Refusal::Unreadable);
+            Vec::new()
+        }
+    };
+    let mut dependencies = Vec::new();
+    for (service, settings) in entries {
+        let optional = settings
+            .is_some_and(|found| found.get("required").and_then(Value::as_bool) == Some(false));
+        if optional && !services.contains_key(service) {
+            continue;
+        }
+        let condition = match settings.and_then(|found| found.get("condition")?.as_str()) {
+            None | Some("service_started") => PreviewDependencyCondition::Started,
+            Some("service_healthy") => PreviewDependencyCondition::Healthy,
+            Some("service_completed_successfully") => PreviewDependencyCondition::Completed,
+            Some(_) => {
+                refusals.add(Refusal::Unreadable);
+                continue;
+            }
+        };
+        dependencies.push(PreviewPlanDependency { service: service.to_owned(), condition });
+    }
+    dependencies
+}
+
+fn healthcheck(
+    body: &Map<String, Value>,
+    refusals: &mut Refusals,
+) -> Option<PreviewPlanHealthcheck> {
+    let check = body.get("healthcheck")?;
+    if check.get("disable").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    let test = match check.get("test")? {
+        Value::String(line) => Some(vec![
+            PreviewPlanValue::new("CMD-SHELL".to_owned()),
+            PreviewPlanValue::new(line.clone()),
+        ]),
+        test => words(test),
+    };
+    let test = refusals.readable(test)?;
+    if test.first().is_some_and(|word| word.expose() == "NONE") {
+        return None;
+    }
+    let mut duration = |key: &str| {
+        let value = check.get(key)?;
+        refusals.readable(quantity(value, &DURATION_UNITS))
+    };
+    let interval_millis = duration("interval");
+    let timeout_millis = duration("timeout");
+    let start_period_millis = duration("start_period");
+    let retries =
+        check.get("retries").and_then(Value::as_u64).and_then(|count| u32::try_from(count).ok());
+    Some(PreviewPlanHealthcheck {
+        test,
+        interval_millis,
+        timeout_millis,
+        start_period_millis,
+        retries,
+    })
+}
+
+fn port(value: &Value) -> Option<PreviewPlanPort> {
+    let container = container_port(value)?;
+    let published = match value {
+        Value::String(text) => {
+            let text = text.split_once('/').map_or(text.as_str(), |(port, _)| port);
+            let host = text.rsplit_once(':').map(|(host, _)| host);
+            host.and_then(|host| host.rsplit(':').next()?.parse().ok())
+        }
+        Value::Object(map) => map.get("published").and_then(|port| scalar(port)?.parse().ok()),
+        _ => None,
+    };
+    Some(PreviewPlanPort { container, published })
+}
+
+fn ports(body: &Map<String, Value>, refusals: &mut Refusals) -> Vec<PreviewPlanPort> {
+    let mut ports = Vec::new();
+    for key in ["ports", "expose"] {
+        let entries = body.get(key).and_then(Value::as_array).into_iter().flatten();
+        for value in entries.take(MAX_PREVIEW_PLAN_ENTRIES) {
+            let udp = value.as_str().is_some_and(|text| text.ends_with("/udp"));
+            match port(value).filter(|_| !udp) {
+                Some(found) if key == "ports" => ports.push(found),
+                Some(found) => ports.push(PreviewPlanPort { published: None, ..found }),
+                None => refusals.add(Refusal::UnsupportedSetting(key.to_owned())),
+            }
+        }
+    }
+    ports
+}
+
+fn inside_container(target: &str) -> bool {
+    target.starts_with('/') && !target.split('/').any(|part| part == "..")
+}
+
+fn mount(
+    source: &Source<'_, '_>,
+    declared: &Declared<'_>,
+    value: &Value,
+    refusals: &mut Refusals,
+) -> Option<PreviewPlanMount> {
+    let (from, target, read_only, bind) = match value {
+        Value::String(text) => {
+            let parts = text.split(':').collect::<Vec<_>>();
+            match parts.as_slice() {
+                [target] => (None, *target, false, false),
+                [from, target] => (Some(*from), *target, false, from.starts_with(['.', '/', '~'])),
+                [from, target, mode] => (
+                    Some(*from),
+                    *target,
+                    mode.split(',').any(|flag| flag == "ro"),
+                    from.starts_with(['.', '/', '~']),
+                ),
+                _ => return refusals.readable(None),
+            }
+        }
+        Value::Object(map) => {
+            let kind = map.get("type").and_then(Value::as_str);
+            let from = map.get("source").and_then(Value::as_str);
+            let target = refusals.readable(map.get("target").and_then(Value::as_str))?;
+            let read_only = map.get("read_only").and_then(Value::as_bool) == Some(true);
+            match kind {
+                Some("bind") => (from, target, read_only, true),
+                Some("volume") => (from, target, read_only, false),
+                Some("tmpfs") => {
+                    return inside_container(target).then(|| PreviewPlanMount {
+                        source: PreviewPlanSource::Memory,
+                        target: target.to_owned(),
+                        read_only,
+                    });
+                }
+                _ => return refusals.readable(None),
+            }
+        }
+        _ => return refusals.readable(None),
+    };
+    let socket = |path: &str| CONTAINER_SOCKETS.iter().any(|socket| path.ends_with(socket));
+    if from.is_some_and(socket) || socket(target) {
+        refusals.add(Refusal::ContainerSocket);
+        return None;
+    }
+    if !inside_container(target) {
+        return refusals.readable(None);
+    }
+    let from = match from {
+        None => PreviewPlanSource::Anonymous,
+        Some(path) if bind => {
+            let inside = within(source.directory, path).filter(|_| !path.starts_with('~'));
+            let Some(inside) = inside else {
+                refusals.add(Refusal::OutsideRepository);
+                return None;
+            };
+            PreviewPlanSource::Repository(inside)
+        }
+        Some(volume) => {
+            if Declared::check(declared.volumes, volume, refusals).is_none() {
+                refusals.add(Refusal::UnsupportedSetting("volumes".to_owned()));
+            }
+            PreviewPlanSource::Volume(volume.to_owned())
+        }
+    };
+    Some(PreviewPlanMount { source: from, target: target.to_owned(), read_only })
+}
+
+fn mounts(
+    source: &Source<'_, '_>,
+    declared: &Declared<'_>,
+    body: &Map<String, Value>,
+    refusals: &mut Refusals,
+) -> Vec<PreviewPlanMount> {
+    let entries = body.get("volumes").and_then(Value::as_array).into_iter().flatten();
+    let mut mounts = entries
+        .take(MAX_PREVIEW_PLAN_ENTRIES)
+        .filter_map(|value| mount(source, declared, value, refusals))
+        .collect::<Vec<_>>();
+    let memory = match body.get("tmpfs") {
+        Some(Value::Array(list)) => list.iter().filter_map(Value::as_str).collect(),
+        Some(Value::String(target)) => vec![target.as_str()],
+        _ => Vec::new(),
+    };
+    mounts.extend(memory.into_iter().filter(|target| inside_container(target)).map(|target| {
+        PreviewPlanMount {
+            source: PreviewPlanSource::Memory,
+            target: target.to_owned(),
+            read_only: false,
+        }
+    }));
+    mounts
+}
+
+fn networks(
+    declared: &Declared<'_>,
+    body: &Map<String, Value>,
+    aliases: &mut Vec<String>,
+    refusals: &mut Refusals,
+) -> Vec<String> {
+    let names: Vec<&str> = match body.get("networks") {
+        Some(Value::Array(list)) => list.iter().filter_map(Value::as_str).collect(),
+        Some(Value::Object(map)) => {
+            for settings in map.values() {
+                let listed = settings.get("aliases").and_then(Value::as_array);
+                aliases.extend(
+                    listed.into_iter().flatten().filter_map(Value::as_str).map(str::to_owned),
+                );
+            }
+            map.keys().map(String::as_str).collect()
+        }
+        _ => Vec::new(),
+    };
+    for name in &names {
+        Declared::check(declared.networks, name, refusals);
+    }
+    names.into_iter().map(str::to_owned).collect()
+}
+
+fn planned_service(
+    source: &mut Source<'_, '_>,
+    declared: &Declared<'_>,
+    services: &Map<String, Value>,
+    name: &str,
+    body: &Value,
+    refusals: &mut Refusals,
+) -> Result<Option<PreviewPlanService>, PreviewRejection> {
+    let mut body = body.clone();
+    let mut missing = BTreeSet::new();
+    let interpolated = interpolate_values(&mut body, &source.variables, &mut missing);
+    if refusals.readable(interpolated).is_none() {
+        return Ok(None);
+    }
+    for variable in missing {
+        refusals.add(Refusal::MissingVariable(variable));
+    }
+    let Some(body) = refusals.readable(body.as_object()) else { return Ok(None) };
+    refuse_settings(body, refusals);
+    let mut aliases = ["hostname", "container_name"]
+        .into_iter()
+        .filter_map(|key| body.get(key)?.as_str().map(str::to_owned))
+        .collect::<Vec<_>>();
+    let networks = networks(declared, body, &mut aliases, refusals);
+    if !aliases.iter().chain(&networks).all(|name| preview_recipe_name(name)) {
+        refusals.add(Refusal::Unreadable);
+    }
+    let mut command = |key: &str| {
+        let value = body.get(key).filter(|value| !value.is_null())?;
+        refusals.readable(words(value))
+    };
+    let entrypoint = command("entrypoint");
+    let command = command("command");
+    let text = |key: &str| body.get(key).and_then(scalar);
+    let environment = environment(source, body, refusals)?;
+    let depends_on = dependencies(body, services, refusals);
+    let healthcheck = healthcheck(body, refusals);
+    let ports = ports(body, refusals);
+    let mounts = mounts(source, declared, body, refusals);
+    let memory_bytes = memory(body, refusals);
+    Ok(image(body, refusals).map(|image| PreviewPlanService {
+        name: name.to_owned(),
+        aliases,
+        image,
+        entrypoint,
+        command,
+        environment,
+        working_directory: text("working_dir"),
+        user: text("user"),
+        depends_on,
+        healthcheck,
+        ports,
+        mounts,
+        networks,
+        memory_bytes,
+    }))
+}
+
+fn start_order(
+    mut pending: BTreeMap<String, PreviewPlanService>,
+    refused: &mut Vec<(String, Vec<Refusal>)>,
+    limits: PreviewServiceLimits,
+) -> Vec<PreviewPlanService> {
+    let mut started: Vec<PreviewPlanService> = Vec::new();
+    let mut memory = 0u64;
+    loop {
+        let runs = |name: &str| started.iter().any(|service| service.name == name);
+        let ready = pending
+            .values()
+            .find(|service| service.depends_on.iter().all(|dependency| runs(&dependency.service)));
+        let (name, refusal) = match ready {
+            Some(service) => (service.name.clone(), None),
+            None => {
+                let broken = pending.values().find(|service| {
+                    service.depends_on.iter().any(|dependency| {
+                        !runs(&dependency.service) && !pending.contains_key(&dependency.service)
+                    })
+                });
+                match broken {
+                    Some(service) => (service.name.clone(), Some(Refusal::DependencyUnavailable)),
+                    None => break,
+                }
+            }
+        };
+        let Some(service) = pending.remove(&name) else { break };
+        let total = service.memory_bytes.map_or(Some(memory), |bytes| memory.checked_add(bytes));
+        match (refusal, total.filter(|total| *total <= limits.services_memory_bytes)) {
+            (Some(refusal), _) => refused.push((name, vec![refusal])),
+            (None, None) => refused.push((name, vec![Refusal::OverLimit])),
+            (None, Some(total)) => {
+                memory = total;
+                started.push(service);
+            }
+        }
+    }
+    refused.extend(pending.into_keys().map(|name| (name, vec![Refusal::DependencyCycle])));
+    started
+}
+
+pub fn service_plan(
+    reader: &RevisionBlobReader<'_>,
+    directory: &str,
+    text: &str,
+) -> Result<Option<ServicePlanning>, PreviewRejection> {
+    let Some(document) = compose_document(text) else { return Ok(None) };
+    let Some(services) = document.get("services").and_then(Value::as_object) else {
+        return Ok(None);
+    };
+    let mut source = Source { reader, directory, variables: BTreeMap::new(), files: Vec::new() };
+    if let Some(text) = source.environment_file(&join(directory, DOTENV))? {
+        source.variables.extend(assignments(&text));
+    }
+    let declared = Declared {
+        volumes: document.get("volumes").and_then(Value::as_object),
+        networks: document.get("networks").and_then(Value::as_object),
+    };
+    let included = document.get("include").is_some_and(|include| !is_unset(include));
+    let mut pending = BTreeMap::new();
+    let mut refused = Vec::new();
+    for (name, body) in services {
+        let mut refusals = Refusals::default();
+        if included {
+            refusals.add(Refusal::Include);
+        }
+        let service = planned_service(&mut source, &declared, services, name, body, &mut refusals)?;
+        match service {
+            Some(service) if refusals.0.is_empty() => {
+                pending.insert(name.clone(), service);
+            }
+            _ => refused.push((name.clone(), refusals.0)),
+        }
+    }
+    let limits = PreviewServiceLimits::default();
+    let services = start_order(pending, &mut refused, limits);
+    Ok(Some(ServicePlanning {
+        plan: PreviewServicePlan { services, refused, limits },
+        files: source.files,
+    }))
+}

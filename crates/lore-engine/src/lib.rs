@@ -8,7 +8,7 @@ use std::path::Path;
 
 use shared_errors::Error;
 
-use crate::read::{Budget, unreadable};
+use crate::read::{Budget, too_large, unreadable};
 use crate::repository::Repository;
 use crate::revision::{FileNode, Files, State};
 use crate::store::{Hash, Id};
@@ -131,7 +131,10 @@ pub fn file_contents(root: &Path, revision: &str, path: &str) -> Result<LoreFile
     let change = changes_of(&repository, revision)?
         .remove(path)
         .ok_or_else(|| unreadable(format!("the revision does not change '{path}'")))?;
-    contents(&repository, change.before, change.after)
+    let side = |node: Option<FileNode>| {
+        node.map(|node| repository.store.content(&node.content, MAX_FILE_BYTES)).transpose()
+    };
+    Ok(LoreFileContents { before: side(change.before)?, after: side(change.after)? })
 }
 
 pub fn file_changes(root: &Path, revision: &str) -> Result<LoreFileChanges, Error> {
@@ -139,19 +142,21 @@ pub fn file_changes(root: &Path, revision: &str) -> Result<LoreFileChanges, Erro
     let changes = changes_of(&repository, revision)?;
     let more = changes.len() > MAX_CHANGED_FILES;
     let mut held = 0_u64;
+    let mut side = |node: Option<FileNode>| {
+        let Some(node) = node else { return Ok(None) };
+        if held >= MAX_REVISION_BYTES {
+            return Err(too_large("the revision holds more content than is shown at once"));
+        }
+        let content = repository.store.content(&node.content, MAX_FILE_BYTES)?;
+        held = held.saturating_add(content.len() as u64);
+        Ok(Some(content))
+    };
     let files = changes
         .into_values()
         .take(MAX_CHANGED_FILES)
         .map(|Change { file, before, after }| {
-            let contents = if held < MAX_REVISION_BYTES {
-                contents(&repository, before, after)
-            } else {
-                Err(read::too_large("the revision holds more content than is shown at once"))
-            };
-            if let Ok(found) = &contents {
-                let bytes = found.before.iter().chain(&found.after).map(Vec::len).sum::<usize>();
-                held = held.saturating_add(bytes as u64);
-            }
+            let contents = side(before)
+                .and_then(|before| Ok(LoreFileContents { before, after: side(after)? }));
             LoreFileChange { file, contents }
         })
         .collect();
@@ -166,17 +171,6 @@ pub fn file_at(root: &Path, revision: &str, path: &str) -> Result<Vec<u8>, Error
         .remove(path)
         .ok_or_else(|| unreadable(format!("the revision has no file '{path}'")))?;
     repository.store.content(&node.content, MAX_FILE_BYTES)
-}
-
-fn contents(
-    repository: &Repository,
-    before: Option<FileNode>,
-    after: Option<FileNode>,
-) -> Result<LoreFileContents, Error> {
-    let content = |node: Option<FileNode>| {
-        node.map(|node| repository.store.content(&node.content, MAX_FILE_BYTES)).transpose()
-    };
-    Ok(LoreFileContents { before: content(before)?, after: content(after)? })
 }
 
 fn revision_hash(revision: &str) -> Result<Hash, Error> {

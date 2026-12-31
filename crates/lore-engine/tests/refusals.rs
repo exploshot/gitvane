@@ -210,3 +210,24 @@ fn metadata_above_its_limit_is_too_large() {
 
     assert_eq!(refusal_of(fixture.root()), LoreRefusal::TooLarge);
 }
+
+#[test]
+fn old_sides_beside_unreadable_new_ones_use_up_the_limit() {
+    let mut fixture = Fixture::new();
+    let limit = usize::try_from(lore_engine::MAX_FILE_BYTES).unwrap();
+    let large = fixture.list(&[(HOLE, 0)], limit);
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+    let metadata = fixture.metadata(b"sides");
+    let old = fixture.tree(&names.map(|name| (name, large)));
+    let new = fixture.tree(&names.map(|name| (name, [7; 32])));
+    let parent = fixture.state(1, [0; 32], old, metadata);
+    let revision = fixture.state(2, parent, new, metadata);
+
+    let changes = lore_engine::file_changes(fixture.root(), &name_of(&revision)).unwrap();
+    let refusals: Vec<_> =
+        changes.files.into_iter().map(|change| refusal(change.contents)).collect();
+    let read = usize::try_from(lore_engine::MAX_REVISION_BYTES).unwrap() / limit;
+    assert!(read < names.len());
+    assert!(refusals[..read].iter().all(|found| *found == LoreRefusal::NotOnThisComputer));
+    assert!(refusals[read..].iter().all(|found| *found == LoreRefusal::TooLarge));
+}

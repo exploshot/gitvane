@@ -55,7 +55,7 @@ fn metadata_ends() -> Error {
 }
 
 impl State {
-    pub(crate) fn load(store: &Store, revision: &Hash) -> Result<Self, Error> {
+    pub(crate) fn load(store: &Store<'_>, revision: &Hash) -> Result<Self, Error> {
         let bytes = store.content(revision, MAX_HEADER_BYTES)?;
         if bytes.len() < STATE_BYTES || u32_at(&bytes, 0)? != STATE_MAGIC {
             return Err(unreadable("this is not a revision"));
@@ -72,7 +72,7 @@ impl State {
         })
     }
 
-    pub(crate) fn metadata(&self, store: &Store) -> Result<HashMap<Vec<u8>, Vec<u8>>, Error> {
+    pub(crate) fn metadata(&self, store: &Store<'_>) -> Result<HashMap<Vec<u8>, Vec<u8>>, Error> {
         let mut values = HashMap::new();
         let bytes = store.content(&self.metadata, MAX_METADATA_BYTES)?;
         if bytes.is_empty() {
@@ -94,7 +94,7 @@ impl State {
         Ok(values)
     }
 
-    pub(crate) fn files(&self, store: &Store) -> Result<Files, Error> {
+    pub(crate) fn files(&self, store: &Store<'_>) -> Result<Files, Error> {
         let mut files = Files::new();
         if self.tree == Hash::default() {
             return Ok(files);
@@ -138,7 +138,7 @@ struct Block {
 }
 
 struct Tree<'a> {
-    store: &'a Store,
+    store: &'a Store<'a>,
     addresses: Vec<u8>,
     blocks: HashMap<usize, Block>,
     budget: Budget,
@@ -153,7 +153,7 @@ struct Node {
 }
 
 impl<'a> Tree<'a> {
-    fn load(store: &'a Store, hash: &Hash) -> Result<Self, Error> {
+    fn load(store: &'a Store<'a>, hash: &Hash) -> Result<Self, Error> {
         let bytes = store.content(hash, MAX_HEADER_BYTES)?;
         if bytes.len() < TREE_BYTES
             || u32_at(&bytes, 0)? != TREE_MAGIC

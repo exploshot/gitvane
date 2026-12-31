@@ -38,18 +38,16 @@ use shared_types::{
     WorkingFileRead,
 };
 
-use crate::blocking::run_blocking;
 use crate::code_index::{CodeIndexReport, CodeIndexService, CodeSearchReport};
 use crate::dependency_reads::DependencyIndex;
 use crate::diff_stats_cache::DiffStatsCache;
 use crate::graph_cache::GraphCacheService;
 use crate::history_index::{HistoryAdmission, HistoryIndexService, HistoryOwner};
-use crate::jobs::{GitOperationKind, GitScheduler, JobLane, named_job_for_request};
+use crate::jobs::{GitOperationKind, GitScheduler, JobContext, JobLane, named_job_for_request};
 use crate::message_insights::{MessageInsightsSample, analyze_sample};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use shared_types::MessageInsights;
 
-const LORE_READ_OPERATION: &str = "read_lore_repository";
 const STARTUP_TARGET: &str = "gitvane::startup";
 const RANGE_READ_EVENT: &str = "history_range_read";
 const MILLIS_PER_SECOND: f64 = 1000.0;
@@ -1336,14 +1334,23 @@ pub async fn execute_read_in_lane(
 ) -> Result<ReadResult, Error> {
     let issued_at = Instant::now();
     let LaneReadRequest { operation, job, environment, lane } = request;
-    if let Some(lore) = scope.lore_repository(&path)? {
-        return run_blocking(LORE_READ_OPERATION, move || lore.read(&operation)).await;
-    }
     let lane = if operation.lane() == JobLane::Background { JobLane::Background } else { lane };
     let job = Some(match job {
         Some(job) => job,
         None => named_job_for_request(operation.command_name(), &path, &operation)?,
     });
+    if let Some(lore) = scope.lore_repository(&path)? {
+        let kind = operation.kind();
+        let read = move |context: JobContext| -> Result<ReadResult, Error> {
+            context.checkpoint()?;
+            let result = lore.read(&operation, &|| context.checkpoint())?;
+            context.checkpoint()?;
+            Ok(result)
+        };
+        return scheduler
+            .run_read_in_lane_started(kind, lane, Some(path), job, issued_at, read)
+            .await;
+    }
     operation.validate_indexed_history()?;
     let automatic_refresh = matches!(
         &operation,

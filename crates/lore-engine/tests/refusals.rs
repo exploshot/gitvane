@@ -23,7 +23,7 @@ fn refusal<T: Debug>(outcome: Result<T, Error>) -> LoreRefusal {
 }
 
 fn refusal_of(root: &Path) -> LoreRefusal {
-    refusal(lore_engine::history(root, 1))
+    refusal(lore_engine::history(root, 1, &|| Ok(())))
 }
 
 fn name_of(hash: &[u8; 32]) -> String {
@@ -108,9 +108,9 @@ fn content_cut_into_single_bytes_is_too_large() {
     let few = file_in_single_bytes(&mut fixture, letter, 4096);
     let many = file_in_single_bytes(&mut fixture, letter, 4097);
 
-    let read = lore_engine::file_at(fixture.root(), &few, "a").unwrap();
+    let read = lore_engine::file_at(fixture.root(), &few, "a", &|| Ok(())).unwrap();
     assert_eq!(read, vec![b'x'; 4096]);
-    let refused = lore_engine::file_at(fixture.root(), &many, "a");
+    let refused = lore_engine::file_at(fixture.root(), &many, "a", &|| Ok(()));
     assert_eq!(refusal(refused), LoreRefusal::TooLarge);
 }
 
@@ -119,13 +119,13 @@ fn fragments_that_each_need_a_huge_bucket_are_too_large() {
     let mut fixture = Fixture::new();
     let letter = fixture.store(b"x");
     let revision = file_in_single_bytes(&mut fixture, letter, 100);
-    assert!(lore_engine::file_at(fixture.root(), &revision, "a").is_ok());
+    assert!(lore_engine::file_at(fixture.root(), &revision, "a", &|| Ok(())).is_ok());
     let bucket = fixture.root().join(bucket_path(&letter));
     let bucket = std::fs::OpenOptions::new().write(true).open(bucket).unwrap();
     bucket.set_len(BUCKET_LIMIT).unwrap();
 
     assert!(bytes_on_disk(fixture.root()) < SMALL_ON_DISK);
-    let refused = lore_engine::file_at(fixture.root(), &revision, "a");
+    let refused = lore_engine::file_at(fixture.root(), &revision, "a", &|| Ok(()));
     assert_eq!(refusal(refused), LoreRefusal::TooLarge);
 }
 
@@ -141,7 +141,7 @@ fn assert_tree_is_too_large(
     let revision = name_of(&fixture.state(1, [0; 32], tree, metadata));
 
     assert!(bytes_on_disk(fixture.root()) < SMALL_ON_DISK);
-    let refused = lore_engine::changed_files(fixture.root(), &revision);
+    let refused = lore_engine::changed_files(fixture.root(), &revision, &|| Ok(()));
     assert_eq!(refusal(refused), LoreRefusal::TooLarge);
 }
 
@@ -196,8 +196,9 @@ fn a_long_message_shared_by_many_revisions_is_too_large() {
     fixture.commit(&revision);
 
     assert!(bytes_on_disk(fixture.root()) < SMALL_ON_DISK);
-    assert!(lore_engine::history(fixture.root(), 1).is_ok());
-    let refused = lore_engine::history(fixture.root(), lore_engine::MAX_HISTORY_REVISIONS);
+    assert!(lore_engine::history(fixture.root(), 1, &|| Ok(())).is_ok());
+    let refused =
+        lore_engine::history(fixture.root(), lore_engine::MAX_HISTORY_REVISIONS, &|| Ok(()));
     assert_eq!(refusal(refused), LoreRefusal::TooLarge);
 }
 
@@ -223,11 +224,22 @@ fn old_sides_beside_unreadable_new_ones_use_up_the_limit() {
     let parent = fixture.state(1, [0; 32], old, metadata);
     let revision = fixture.state(2, parent, new, metadata);
 
-    let changes = lore_engine::file_changes(fixture.root(), &name_of(&revision)).unwrap();
+    let changes =
+        lore_engine::file_changes(fixture.root(), &name_of(&revision), &|| Ok(())).unwrap();
     let refusals: Vec<_> =
         changes.files.into_iter().map(|change| refusal(change.contents)).collect();
     let read = usize::try_from(lore_engine::MAX_REVISION_BYTES).unwrap() / limit;
     assert!(read < names.len());
     assert!(refusals[..read].iter().all(|found| *found == LoreRefusal::NotOnThisComputer));
     assert!(refusals[read..].iter().all(|found| *found == LoreRefusal::TooLarge));
+}
+
+#[test]
+fn a_cancelled_read_stops() {
+    let mut fixture = Fixture::new();
+    let revision = fixture.revision(1, [0; 32], &[("a.txt", b"one".as_slice())]);
+    let cancelled = || Err(Error::HistoryIndexCancelled);
+
+    let stopped = lore_engine::file_changes(fixture.root(), &name_of(&revision), &cancelled);
+    assert!(matches!(stopped, Err(Error::HistoryIndexCancelled)));
 }

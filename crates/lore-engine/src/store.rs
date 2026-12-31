@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use shared_errors::Error;
 
+use crate::Checkpoint;
 use crate::read::{self, Budget, absent, array, too_large, u32_at, u64_at, unreadable};
 
 pub(crate) type Hash = [u8; 32];
@@ -31,9 +32,10 @@ const ZSTD: u32 = 0b1000;
 const COMPRESSED: u32 = 0b1111_1110;
 const OBLITERATION: u32 = 0b11_0000_0000;
 
-pub(crate) struct Store {
+pub(crate) struct Store<'a> {
     control: PathBuf,
     partition: Id,
+    checkpoint: Checkpoint<'a>,
     reads: RefCell<Budget>,
     bucket: Cell<Option<(PathBuf, Vec<u8>)>>,
 }
@@ -90,13 +92,14 @@ fn entries(bucket: &[u8], versions: [u32; 2], size: usize) -> Result<&[u8], Erro
         .ok_or_else(|| unreadable("a store bucket ends early"))
 }
 
-impl Store {
-    pub(crate) fn new(control: PathBuf, partition: Id) -> Self {
+impl<'a> Store<'a> {
+    pub(crate) fn new(control: PathBuf, partition: Id, checkpoint: Checkpoint<'a>) -> Self {
         let reads = Budget::new(MAX_READ_BYTES, "too much of the local store has to be read");
-        Self { control, partition, reads: RefCell::new(reads), bucket: Cell::default() }
+        Self { control, partition, checkpoint, reads: RefCell::new(reads), bucket: Cell::default() }
     }
 
     fn spend(&self, bytes: usize) -> Result<(), Error> {
+        (self.checkpoint)()?;
         self.reads.borrow_mut().take(bytes)
     }
 

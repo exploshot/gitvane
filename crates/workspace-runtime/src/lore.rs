@@ -1,9 +1,10 @@
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
-use lore_engine::{LoreChangedFile, LoreFileAction, LoreFileContents, LoreRevision};
+use lore_engine::{Checkpoint, LoreChangedFile, LoreFileAction, LoreFileContents, LoreRevision};
 use shared_errors::{Error, ForeignRepositoryKind};
 use shared_types::{
-    CommitNode, DiffFile, DiffFileStats, DiffFileStatus, DiffFileSummary, DiffLineOrigin,
+    CommitNode, DiffFile, DiffFileStats, DiffFileStatus, DiffFileSummary, DiffLine, DiffLineOrigin,
     DiffTarget, GraphCursor, GraphPage, GraphPageRequest, GraphTruncation, RepositoryStatus,
     Signature,
 };
@@ -16,6 +17,9 @@ const UNKNOWN_AUTHOR: &str = "Unknown author";
 const NO_MESSAGE: &str = "No message";
 const UNRECORDED_TIME: i64 = 0;
 const MILLIS_PER_SECOND: u64 = 1_000;
+const LINE_BREAK: u8 = b'\n';
+const DIFF_OPERATION: &str = "read_lore_diff";
+const MAX_DIFF_LINE_BYTES: usize = 128 * 1024 * 1024;
 const NOT_A_PARENT: &str = "a Lore revision is only compared with its parent";
 const MALFORMED_CURSOR: &str = "the history position is not a number";
 
@@ -53,16 +57,20 @@ impl LoreRepository {
         Error::UnsupportedRepository { path: self.root.clone(), kind: ForeignRepositoryKind::Lore }
     }
 
-    pub fn read(&self, operation: &ReadOperation) -> Result<ReadResult, Error> {
+    pub fn read(
+        &self,
+        operation: &ReadOperation,
+        checkpoint: Checkpoint<'_>,
+    ) -> Result<ReadResult, Error> {
         match operation {
             ReadOperation::GraphPage { request } => {
-                self.graph_page(request).map(ReadResult::GraphPage)
+                self.graph_page(request, checkpoint).map(ReadResult::GraphPage)
             }
             ReadOperation::ResolveRevision { revision } => {
-                Ok(ReadResult::ResolveRevision(self.commit(revision)?.sha))
+                Ok(ReadResult::ResolveRevision(self.commit(revision, checkpoint)?.sha))
             }
             ReadOperation::Status {} | ReadOperation::RefreshedStatus {} => {
-                self.status().map(ReadResult::Status)
+                self.status(checkpoint).map(ReadResult::Status)
             }
             ReadOperation::Branches {} | ReadOperation::BranchRefs {} => {
                 Ok(ReadResult::Branches(Vec::new()))
@@ -72,34 +80,36 @@ impl LoreRepository {
             ReadOperation::InProgressOperations {} => {
                 Ok(ReadResult::InProgressOperations(Default::default()))
             }
-            ReadOperation::Diff { target } => self.diff(target).map(ReadResult::Diff),
+            ReadOperation::Diff { target } => self.diff(target, checkpoint).map(ReadResult::Diff),
             ReadOperation::DiffFiles { target, .. } => {
-                self.summaries(target).map(ReadResult::DiffFiles)
+                self.summaries(target, checkpoint).map(ReadResult::DiffFiles)
             }
             ReadOperation::DiffFile { target, path } => {
-                self.diff_file(target, path).map(ReadResult::DiffFile)
+                self.diff_file(target, path, checkpoint).map(ReadResult::DiffFile)
             }
-            ReadOperation::DiffPath { target, path, .. } => {
-                self.diff_file(target, path).map(|file| ReadResult::DiffPath(vec![file]))
-            }
+            ReadOperation::DiffPath { target, path, .. } => self
+                .diff_file(target, path, checkpoint)
+                .map(|file| ReadResult::DiffPath(vec![file])),
             ReadOperation::DiffStats { target, paths, .. } => {
-                self.stats(target, paths).map(ReadResult::DiffStats)
+                self.stats(target, paths, checkpoint).map(ReadResult::DiffStats)
             }
             ReadOperation::FileAtRevision { path, revision } => {
-                let revision = self.commit(revision)?.sha;
-                lore_engine::file_at(&self.root, &revision, path).map(ReadResult::FileAtRevision)
+                let revision = self.commit(revision, checkpoint)?.sha;
+                lore_engine::file_at(&self.root, &revision, path, checkpoint)
+                    .map(ReadResult::FileAtRevision)
             }
             _ => Err(self.refusal()),
         }
     }
 
-    fn history(&self) -> Result<(Vec<CommitNode>, bool), Error> {
-        let history = lore_engine::history(&self.root, lore_engine::MAX_HISTORY_REVISIONS)?;
+    fn history(&self, checkpoint: Checkpoint<'_>) -> Result<(Vec<CommitNode>, bool), Error> {
+        let history =
+            lore_engine::history(&self.root, lore_engine::MAX_HISTORY_REVISIONS, checkpoint)?;
         Ok((history.revisions.into_iter().map(commit_node).collect(), history.more))
     }
 
-    pub fn commit(&self, revision: &str) -> Result<CommitNode, Error> {
-        let (nodes, _) = self.history()?;
+    pub fn commit(&self, revision: &str, checkpoint: Checkpoint<'_>) -> Result<CommitNode, Error> {
+        let (nodes, _) = self.history(checkpoint)?;
         let wanted = revision.to_ascii_lowercase();
         let mut found = nodes.into_iter().enumerate().filter(|(position, node)| {
             (*position == 0 && revision == HEAD_REVISION) || node.sha.starts_with(&wanted)
@@ -110,8 +120,12 @@ impl LoreRepository {
         }
     }
 
-    fn graph_page(&self, request: &GraphPageRequest) -> Result<GraphPage, Error> {
-        let (nodes, more) = self.history()?;
+    fn graph_page(
+        &self,
+        request: &GraphPageRequest,
+        checkpoint: Checkpoint<'_>,
+    ) -> Result<GraphPage, Error> {
+        let (nodes, more) = self.history(checkpoint)?;
         let snapshot_id = match nodes.first() {
             Some(node) => node.sha.clone(),
             None => String::new(),
@@ -147,8 +161,8 @@ impl LoreRepository {
         })
     }
 
-    fn status(&self) -> Result<RepositoryStatus, Error> {
-        let history = lore_engine::history(&self.root, 1)?;
+    fn status(&self, checkpoint: Checkpoint<'_>) -> Result<RepositoryStatus, Error> {
+        let history = lore_engine::history(&self.root, 1, checkpoint)?;
         Ok(RepositoryStatus {
             head: None,
             head_sha: history.revisions.into_iter().next().map(|revision| revision.id),
@@ -160,30 +174,51 @@ impl LoreRepository {
         })
     }
 
-    fn compared_revision<'a>(&self, target: &'a DiffTarget) -> Result<&'a str, Error> {
+    fn compared_revision<'a>(
+        &self,
+        target: &'a DiffTarget,
+        checkpoint: Checkpoint<'_>,
+    ) -> Result<&'a str, Error> {
         let (parent, revision) = match target {
             DiffTarget::EmptyTreeToTree { new_sha } => (None, new_sha),
             DiffTarget::TreeToTree { old_sha, new_sha } => (Some(old_sha), new_sha),
             _ => return Err(self.refusal()),
         };
-        if lore_engine::revision(&self.root, revision)?.parents.first() != parent {
+        if lore_engine::revision(&self.root, revision, checkpoint)?.parents.first() != parent {
             return Err(Error::Validation { reason: NOT_A_PARENT.to_owned() });
         }
         Ok(revision)
     }
 
-    fn summaries(&self, target: &DiffTarget) -> Result<Vec<DiffFileSummary>, Error> {
-        let changed = lore_engine::changed_files(&self.root, self.compared_revision(target)?)?;
+    fn summaries(
+        &self,
+        target: &DiffTarget,
+        checkpoint: Checkpoint<'_>,
+    ) -> Result<Vec<DiffFileSummary>, Error> {
+        let changed = lore_engine::changed_files(
+            &self.root,
+            self.compared_revision(target, checkpoint)?,
+            checkpoint,
+        )?;
         Ok(changed.files.into_iter().map(summary).collect())
     }
 
-    fn diff(&self, target: &DiffTarget) -> Result<Vec<DiffFile>, Error> {
-        let changes = lore_engine::file_changes(&self.root, self.compared_revision(target)?)?;
+    fn diff(
+        &self,
+        target: &DiffTarget,
+        checkpoint: Checkpoint<'_>,
+    ) -> Result<Vec<DiffFile>, Error> {
+        let changes = lore_engine::file_changes(
+            &self.root,
+            self.compared_revision(target, checkpoint)?,
+            checkpoint,
+        )?;
+        let budget = DiffBudget::new(checkpoint);
         changes
             .files
             .into_iter()
             .map(|change| match change.contents {
-                Ok(contents) => diff_file(change.file, &contents),
+                Ok(contents) => diff_file(change.file, &contents, &budget),
                 Err(error) => {
                     let mut file = empty_diff_file(change.file);
                     file.context_unavailable_reason = Some(error.to_string());
@@ -193,27 +228,69 @@ impl LoreRepository {
             .collect()
     }
 
-    fn stats(&self, target: &DiffTarget, paths: &[String]) -> Result<Vec<DiffFileStats>, Error> {
+    fn stats(
+        &self,
+        target: &DiffTarget,
+        paths: &[String],
+        checkpoint: Checkpoint<'_>,
+    ) -> Result<Vec<DiffFileStats>, Error> {
         if matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead) {
             return Ok(Vec::new());
         }
-        let changes = lore_engine::file_changes(&self.root, self.compared_revision(target)?)?;
+        let changes = lore_engine::file_changes(
+            &self.root,
+            self.compared_revision(target, checkpoint)?,
+            checkpoint,
+        )?;
         changes
             .files
             .into_iter()
             .filter(|change| paths.is_empty() || paths.contains(&change.file.path))
-            .map(|change| stats_of(change.file, change.contents))
+            .map(|change| stats_of(change.file, change.contents, checkpoint))
             .collect()
     }
 
-    fn diff_file(&self, target: &DiffTarget, path: &str) -> Result<DiffFile, Error> {
-        let revision = self.compared_revision(target)?;
-        let file = lore_engine::changed_files(&self.root, revision)?
+    fn diff_file(
+        &self,
+        target: &DiffTarget,
+        path: &str,
+        checkpoint: Checkpoint<'_>,
+    ) -> Result<DiffFile, Error> {
+        let revision = self.compared_revision(target, checkpoint)?;
+        let file = lore_engine::changed_files(&self.root, revision, checkpoint)?
             .files
             .into_iter()
             .find(|file| file.path == path)
             .ok_or_else(|| Error::RevisionNotFound { revision: revision.to_owned() })?;
-        diff_file(file, &lore_engine::file_contents(&self.root, revision, path)?)
+        let contents = lore_engine::file_contents(&self.root, revision, path, checkpoint)?;
+        diff_file(file, &contents, &DiffBudget::new(checkpoint))
+    }
+}
+
+struct DiffBudget<'a> {
+    checkpoint: Checkpoint<'a>,
+    held: Cell<usize>,
+}
+
+impl<'a> DiffBudget<'a> {
+    fn new(checkpoint: Checkpoint<'a>) -> Self {
+        Self { checkpoint, held: Cell::new(0) }
+    }
+
+    fn room_for(&self, lines: usize) -> Result<usize, Error> {
+        let bytes = lines.saturating_mul(size_of::<DiffLine>()).saturating_add(self.held.get());
+        if bytes > MAX_DIFF_LINE_BYTES {
+            return Err(Error::OutputLimitExceeded {
+                operation: DIFF_OPERATION,
+                limit: MAX_DIFF_LINE_BYTES,
+            });
+        }
+        Ok(bytes)
+    }
+
+    fn line(&self) -> Result<(), Error> {
+        self.held.set(self.room_for(1)?);
+        (self.checkpoint)()
     }
 }
 
@@ -291,18 +368,24 @@ fn empty_diff_file(file: LoreChangedFile) -> DiffFile {
     }
 }
 
-fn diff_file(change: LoreChangedFile, contents: &LoreFileContents) -> Result<DiffFile, Error> {
+fn diff_file(
+    change: LoreChangedFile,
+    contents: &LoreFileContents,
+    budget: &DiffBudget<'_>,
+) -> Result<DiffFile, Error> {
     let mut file = empty_diff_file(change);
     file.content_unchanged = contents.before == contents.after;
     if file.content_unchanged {
         return Ok(file);
     }
+    let sides = [side(&contents.before), side(&contents.after)];
+    budget.room_for(sides.into_iter().flatten().filter(|byte| **byte == LINE_BREAK).count())?;
     let old_path = file.old_path.as_deref().map(Path::new);
     let new_path = file.new_path.as_deref().map(Path::new);
     let hunks = git_engine::buffer_hunks(
         (old_path, side(&contents.before)),
         (new_path, side(&contents.after)),
-        &|| Ok(()),
+        &|| budget.line(),
     )?;
     match hunks {
         Some(hunks) => file.hunks = hunks,
@@ -314,15 +397,19 @@ fn diff_file(change: LoreChangedFile, contents: &LoreFileContents) -> Result<Dif
 fn stats_of(
     change: LoreChangedFile,
     contents: Result<LoreFileContents, Error>,
+    checkpoint: Checkpoint<'_>,
 ) -> Result<DiffFileStats, Error> {
     let path = change.path.clone();
+    let unavailable =
+        |path, error: Error| Ok(DiffFileStats::Unavailable { path, reason: error.to_string() });
     let contents = match contents {
         Ok(contents) => contents,
-        Err(error) => {
-            return Ok(DiffFileStats::Unavailable { path, reason: error.to_string() });
-        }
+        Err(error) => return unavailable(path, error),
     };
-    let file = diff_file(change, &contents)?;
+    let file = match diff_file(change, &contents, &DiffBudget::new(checkpoint)) {
+        Err(error @ Error::OutputLimitExceeded { .. }) => return unavailable(path, error),
+        file => file?,
+    };
     let count = |origin: DiffLineOrigin| {
         file.hunks.iter().flat_map(|hunk| &hunk.lines).filter(|line| line.origin == origin).count()
             as u32

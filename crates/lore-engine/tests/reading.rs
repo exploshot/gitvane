@@ -13,19 +13,19 @@ fn history_changes_and_contents_come_from_the_local_store() {
         fixture.revision(2, first, &[("keep", b"same".as_slice()), ("new", large.as_slice())]);
     fixture.commit(&second);
 
-    let listed = history(fixture.root(), 10).unwrap();
+    let listed = history(fixture.root(), 10, &|| Ok(())).unwrap();
     let numbers: Vec<u64> = listed.revisions.iter().map(|found| found.number).collect();
     assert_eq!(numbers, [2, 1]);
     assert_eq!(listed.revisions[0].message.as_deref(), Some("revision 2"));
     assert!(!listed.more);
 
     let id = &listed.revisions[0].id;
-    let changes = changed_files(fixture.root(), id).unwrap();
+    let changes = changed_files(fixture.root(), id, &|| Ok(())).unwrap();
     let actions: Vec<_> =
         changes.files.iter().map(|file| (file.path.as_str(), file.action)).collect();
     assert_eq!(actions, [("new", LoreFileAction::Added), ("old", LoreFileAction::Deleted)]);
 
-    let contents = file_contents(fixture.root(), id, "new").unwrap();
+    let contents = file_contents(fixture.root(), id, "new", &|| Ok(())).unwrap();
     assert_eq!(contents.before, None);
     assert_eq!(contents.after, Some(large));
 }

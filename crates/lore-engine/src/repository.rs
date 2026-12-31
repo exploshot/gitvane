@@ -2,6 +2,7 @@ use std::path::Path;
 
 use shared_errors::{Error, LoreRefusal};
 
+use crate::Checkpoint;
 use crate::read::{self, absent, array, refused, unreadable};
 use crate::store::{Hash, Id, Store};
 
@@ -16,8 +17,8 @@ const KEY_TYPE_BYTE: usize = 2;
 const MAX_CONFIG_BYTES: u64 = 64 * 1024;
 const ID_BYTES: u64 = 16;
 
-pub(crate) struct Repository {
-    pub(crate) store: Store,
+pub(crate) struct Repository<'a> {
+    pub(crate) store: Store<'a>,
     instance: Option<Id>,
 }
 
@@ -35,8 +36,8 @@ fn uses_shared_store(config: &[u8]) -> Result<bool, Error> {
     }))
 }
 
-impl Repository {
-    pub(crate) fn open(root: &Path) -> Result<Self, Error> {
+impl<'a> Repository<'a> {
+    pub(crate) fn open(root: &Path, checkpoint: Checkpoint<'a>) -> Result<Self, Error> {
         let control = CONTROL_DIRECTORIES
             .iter()
             .map(|name| root.join(name))
@@ -53,7 +54,7 @@ impl Repository {
             return Err(absent("its local store is missing"));
         }
         let instance = id(&control.join("instance"))?;
-        Ok(Self { store: Store::new(control, partition), instance })
+        Ok(Self { store: Store::new(control, partition, checkpoint), instance })
     }
 
     pub(crate) fn current(&self) -> Result<Option<Hash>, Error> {

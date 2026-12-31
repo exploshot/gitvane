@@ -23,6 +23,8 @@ const MESSAGE: &[u8] = b"message";
 const CREATED_BY: &[u8] = b"created-by";
 const TIMESTAMP: &[u8] = b"timestamp";
 
+pub type Checkpoint<'a> = &'a dyn Fn() -> Result<(), Error>;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoreRevision {
     pub id: String,
@@ -95,8 +97,12 @@ impl Change {
     }
 }
 
-pub fn history(root: &Path, limit: usize) -> Result<LoreHistory, Error> {
-    let repository = Repository::open(root)?;
+pub fn history(
+    root: &Path,
+    limit: usize,
+    checkpoint: Checkpoint<'_>,
+) -> Result<LoreHistory, Error> {
+    let repository = Repository::open(root, checkpoint)?;
     let limit = limit.min(MAX_HISTORY_REVISIONS);
     let mut texts = Budget::new(MAX_HISTORY_TEXT_BYTES, "the history holds too much text");
     let mut next = repository.current()?;
@@ -113,21 +119,34 @@ pub fn history(root: &Path, limit: usize) -> Result<LoreHistory, Error> {
     Ok(LoreHistory { revisions, more: next.is_some() })
 }
 
-pub fn revision(root: &Path, revision: &str) -> Result<LoreRevision, Error> {
-    let repository = Repository::open(root)?;
+pub fn revision(
+    root: &Path,
+    revision: &str,
+    checkpoint: Checkpoint<'_>,
+) -> Result<LoreRevision, Error> {
+    let repository = Repository::open(root, checkpoint)?;
     let hash = revision_hash(revision)?;
     describe(&repository, &hash, &State::load(&repository.store, &hash)?)
 }
 
-pub fn changed_files(root: &Path, revision: &str) -> Result<LoreChangedFiles, Error> {
-    let changes = changes_of(&Repository::open(root)?, revision)?;
+pub fn changed_files(
+    root: &Path,
+    revision: &str,
+    checkpoint: Checkpoint<'_>,
+) -> Result<LoreChangedFiles, Error> {
+    let changes = changes_of(&Repository::open(root, checkpoint)?, revision)?;
     let more = changes.len() > MAX_CHANGED_FILES;
     let files = changes.into_values().take(MAX_CHANGED_FILES).map(|change| change.file).collect();
     Ok(LoreChangedFiles { files, more })
 }
 
-pub fn file_contents(root: &Path, revision: &str, path: &str) -> Result<LoreFileContents, Error> {
-    let repository = Repository::open(root)?;
+pub fn file_contents(
+    root: &Path,
+    revision: &str,
+    path: &str,
+    checkpoint: Checkpoint<'_>,
+) -> Result<LoreFileContents, Error> {
+    let repository = Repository::open(root, checkpoint)?;
     let change = changes_of(&repository, revision)?
         .remove(path)
         .ok_or_else(|| unreadable(format!("the revision does not change '{path}'")))?;
@@ -137,8 +156,12 @@ pub fn file_contents(root: &Path, revision: &str, path: &str) -> Result<LoreFile
     Ok(LoreFileContents { before: side(change.before)?, after: side(change.after)? })
 }
 
-pub fn file_changes(root: &Path, revision: &str) -> Result<LoreFileChanges, Error> {
-    let repository = Repository::open(root)?;
+pub fn file_changes(
+    root: &Path,
+    revision: &str,
+    checkpoint: Checkpoint<'_>,
+) -> Result<LoreFileChanges, Error> {
+    let repository = Repository::open(root, checkpoint)?;
     let changes = changes_of(&repository, revision)?;
     let more = changes.len() > MAX_CHANGED_FILES;
     let mut held = 0_u64;
@@ -155,16 +178,22 @@ pub fn file_changes(root: &Path, revision: &str) -> Result<LoreFileChanges, Erro
         .into_values()
         .take(MAX_CHANGED_FILES)
         .map(|Change { file, before, after }| {
+            checkpoint()?;
             let contents = side(before)
                 .and_then(|before| Ok(LoreFileContents { before, after: side(after)? }));
-            LoreFileChange { file, contents }
+            Ok(LoreFileChange { file, contents })
         })
-        .collect();
+        .collect::<Result<Vec<_>, Error>>()?;
     Ok(LoreFileChanges { files, more })
 }
 
-pub fn file_at(root: &Path, revision: &str, path: &str) -> Result<Vec<u8>, Error> {
-    let repository = Repository::open(root)?;
+pub fn file_at(
+    root: &Path,
+    revision: &str,
+    path: &str,
+    checkpoint: Checkpoint<'_>,
+) -> Result<Vec<u8>, Error> {
+    let repository = Repository::open(root, checkpoint)?;
     let state = State::load(&repository.store, &revision_hash(revision)?)?;
     let node = state
         .files(&repository.store)?
@@ -184,7 +213,7 @@ fn hex(hash: &Hash) -> String {
 }
 
 fn describe(
-    repository: &Repository,
+    repository: &Repository<'_>,
     revision: &Hash,
     state: &State,
 ) -> Result<LoreRevision, Error> {
@@ -207,7 +236,10 @@ fn describe(
     })
 }
 
-fn changes_of(repository: &Repository, revision: &str) -> Result<BTreeMap<String, Change>, Error> {
+fn changes_of(
+    repository: &Repository<'_>,
+    revision: &str,
+) -> Result<BTreeMap<String, Change>, Error> {
     let after = State::load(&repository.store, &revision_hash(revision)?)?;
     let parent = after.parents[0];
     let before = if parent == Hash::default() {

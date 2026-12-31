@@ -35,7 +35,8 @@ fn a_lore_repository_shows_history_and_no_writing_entry(cx: &mut TestAppContext)
     let view =
         shell.read_with(&*window, |shell, _| shell.repository_view().cloned()).expect("view");
     assert_eq!(view.read_with(&*window, |view, _| view.kind()), RepositoryKind::Lore);
-    let head = LoreRepository::at(&root).expect("lore").commit("HEAD").expect("head").sha;
+    let head =
+        LoreRepository::at(&root).expect("lore").commit("HEAD", &|| Ok(())).expect("head").sha;
     let history = commit_row_selector(&head);
     repository_mount::wait_until(window, "the history is not listed", |window| {
         support::bounds(window, history.clone()).is_some()

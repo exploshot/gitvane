@@ -81,7 +81,7 @@ fn refused(reason: &str) -> Failure {
 }
 
 fn log(lore: &LoreRepository, request: GraphPageRequest) -> Result<Output, Failure> {
-    let result = lore.read(&ReadOperation::GraphPage { request })?;
+    let result = lore.read(&ReadOperation::GraphPage { request }, &|| Ok(()))?;
     expect_read!(&result, GraphPage(page), LOG_COMMAND);
     let text = views::log(page, &HashMap::new(), page.has_more);
     Output::new(LOG_COMMAND, &result, text)
@@ -96,16 +96,16 @@ fn show(
     if let Some((revision, path)) = revision.split_once(':') {
         let read =
             ReadOperation::FileAtRevision { path: path.to_owned(), revision: revision.to_owned() };
-        let result = lore.read(&read)?;
+        let result = lore.read(&read, &|| Ok(()))?;
         expect_read!(&result, FileAtRevision(bytes), SHOW_COMMAND);
         let content = views::sanitize(&String::from_utf8_lossy(bytes));
         return Output::new(SHOW_COMMAND, &result, content);
     }
-    let commit = lore.commit(revision)?;
+    let commit = lore.commit(revision, &|| Ok(()))?;
     if stat {
         let target = against(commit.parents.first(), commit.sha.clone());
         let read = ReadOperation::DiffStats { target, paths: Vec::new(), tracked_only: false };
-        let result = lore.read(&read)?;
+        let result = lore.read(&read, &|| Ok(()))?;
         expect_read!(result, DiffStats(stats), SHOW_COMMAND);
         let text = format!("{}\n\n{}", header(&commit), views::diff_stats(&stats));
         let data = ShowResult { commit, files: Vec::new(), stats };
@@ -135,7 +135,7 @@ fn changes(
     commit: &shared_types::CommitNode,
 ) -> Result<Vec<DiffFile>, Failure> {
     let target = against(commit.parents.first(), commit.sha.clone());
-    let result = lore.read(&ReadOperation::Diff { target })?;
+    let result = lore.read(&ReadOperation::Diff { target }, &|| Ok(()))?;
     expect_read!(result, Diff(mut files), SHOW_COMMAND);
     files
         .iter_mut()
@@ -146,7 +146,7 @@ fn changes(
 }
 
 fn status(lore: &LoreRepository) -> Result<Output, Failure> {
-    let result = lore.read(&ReadOperation::Status {})?;
+    let result = lore.read(&ReadOperation::Status {}, &|| Ok(()))?;
     expect_read!(&result, Status(status), STATUS_COMMAND);
     Output::new(STATUS_COMMAND, &result, status_text(status))
 }

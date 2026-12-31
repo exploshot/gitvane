@@ -37,7 +37,7 @@ use gitvane_core::team_document_endpoint::local_key_vault;
 use gitvane_core::vm_sign_in;
 use providers::oauth::attempt::{ConnectFuture, SignInCompletion, SignInRegistry, SignInSink};
 use shared_errors::{Error, Result};
-use shared_types::CodeMeaningChoice;
+use shared_types::{CodeMeaningChoice, FitTarget};
 use shared_types::account_registry::{AccountId, AccountToolKind, KeyAccountUse};
 use shared_types::commit_suggestion::SuggestedCommitMessage;
 use shared_types::companion::CompanionActionRecord;
@@ -564,12 +564,10 @@ impl ManagedBackend {
         &self,
         collected_from: RepositoryClone,
         repository: PathBuf,
-        base_oid: String,
-        head_oid: String,
+        target: FitTarget,
     ) -> RuntimeFuture<PreparedFitRequest> {
         let store = Arc::clone(&self.store);
-        let preparing =
-            prepare_fit_suggestions(store, collected_from, repository, base_oid, head_oid);
+        let preparing = prepare_fit_suggestions(store, collected_from, repository, target);
         run_on(&self.handle, preparing)
     }
 

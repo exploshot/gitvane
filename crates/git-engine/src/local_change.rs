@@ -1,7 +1,8 @@
-use git2::{IndexAddOption, Oid, Repository, Signature};
+use git2::{IndexAddOption, Oid, Repository, Signature, Time};
 use shared_errors::{Error, Result};
-use shared_types::LocalChange;
+use shared_types::{FitTarget, LocalChange};
 
+use crate::anchor_source::RevisionBlobSource;
 use crate::branches::default_branch_names;
 use crate::repository::{git_err, open_repository};
 
@@ -11,15 +12,35 @@ const SNAPSHOT_NAME: &str = "GitVane";
 const SNAPSHOT_EMAIL: &str = "snapshot@gitvane.invalid";
 const SNAPSHOT_MESSAGE: &str = "unfinished work snapshot";
 const REMOTE_PREFIX: &str = "origin/";
+const MEMORY_BACKEND_PRIORITY: i32 = 1_000;
+const SNAPSHOT_EPOCH_SECONDS: i64 = 0;
 
-pub fn local_change_range(repo_path: &str, change: LocalChange) -> Result<(String, String)> {
+pub struct ChangeSource {
+    pub source: RevisionBlobSource,
+    pub base_oid: String,
+    pub head_oid: String,
+}
+
+pub fn open_change_source(repo_path: &str, target: &FitTarget) -> Result<ChangeSource> {
     let repo = open_repository(repo_path)?;
+    let (base_oid, head_oid) = match target {
+        FitTarget::Commits { base, head } => (base.clone(), head.clone()),
+        FitTarget::Local(change) => local_range(&repo, *change)?,
+    };
+    Ok(ChangeSource { source: RevisionBlobSource::of(repo), base_oid, head_oid })
+}
+
+fn local_range(repo: &Repository, change: LocalChange) -> Result<(String, String)> {
     let failed = |error| git_err(OPERATION, error);
     let head = repo.head().and_then(|head| head.peel_to_commit()).map_err(failed)?;
     let (base, tip) = match change {
-        LocalChange::Unfinished => (head.id(), snapshot(&repo, &head)?),
+        LocalChange::Unfinished => {
+            let objects = repo.odb().map_err(failed)?;
+            objects.add_new_mempack_backend(MEMORY_BACKEND_PRIORITY).map_err(failed)?;
+            (head.id(), snapshot(repo, &head)?)
+        }
         LocalChange::Branch => {
-            let base = default_tip(&repo)?;
+            let base = default_tip(repo)?;
             (repo.merge_base(base, head.id()).map_err(failed)?, head.id())
         }
     };
@@ -32,7 +53,8 @@ fn snapshot(repo: &Repository, head: &git2::Commit<'_>) -> Result<Oid> {
     index.add_all(EVERY_PATH, IndexAddOption::DEFAULT, None).map_err(failed)?;
     index.update_all(EVERY_PATH, None).map_err(failed)?;
     let tree = repo.find_tree(index.write_tree().map_err(failed)?).map_err(failed)?;
-    let author = Signature::now(SNAPSHOT_NAME, SNAPSHOT_EMAIL).map_err(failed)?;
+    let epoch = Time::new(SNAPSHOT_EPOCH_SECONDS, 0);
+    let author = Signature::new(SNAPSHOT_NAME, SNAPSHOT_EMAIL, &epoch).map_err(failed)?;
     repo.commit(None, &author, &author, SNAPSHOT_MESSAGE, &tree, &[head]).map_err(failed)
 }
 

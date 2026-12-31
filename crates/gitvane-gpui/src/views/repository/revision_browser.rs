@@ -3,7 +3,7 @@ use gpui::{AnyElement, Context};
 use super::modal_focus::ModalFocus;
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
-use crate::model::{BrowserRow, RevisionBrowserAction, RevisionBrowserModel, short_oid};
+use crate::model::{BrowserRow, FileState, RevisionBrowserAction, RevisionBrowserModel, short_oid};
 use crate::organisms::{RevisionBrowser, RevisionBrowserHandler, revision_browser};
 use crate::views::bind;
 
@@ -67,6 +67,24 @@ impl RepositoryView {
         self.open_revision_at(revision.clone(), cx);
         let row = BrowserRow { path, line, text: None };
         self.load_revision_file(row, revision, cx);
+    }
+
+    pub(super) fn open_held_file(
+        &mut self,
+        source: &'static str,
+        path: String,
+        line: Option<usize>,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        let listing = self.revision_browser.model.open(source.to_owned());
+        self.revision_browser.modal.open();
+        self.revision_browser.model.apply_tree(listing, Ok(Vec::new()));
+        let state = FileState::read(&path, text.into_bytes());
+        let row = BrowserRow { path, line, text: None };
+        let generation = self.revision_browser.model.open_file(&row);
+        self.revision_browser.model.apply_file(generation, Ok(state));
+        cx.notify();
     }
 
     fn revision_browser_action(&mut self, action: RevisionBrowserAction, cx: &mut Context<Self>) {

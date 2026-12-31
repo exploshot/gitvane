@@ -363,8 +363,15 @@ pub fn exact_tree_to_tree_review_evidence(
     old_sha: &str,
     new_sha: &str,
 ) -> Result<Vec<ReviewDiffFileEvidence>, Error> {
-    let repository = open_repository(repo_path)?;
-    let diff = review_tree_to_tree_diff(&repository, old_sha, new_sha)?;
+    evidence_in(&open_repository(repo_path)?, old_sha, new_sha)
+}
+
+pub(crate) fn evidence_in(
+    repository: &Repository,
+    old_sha: &str,
+    new_sha: &str,
+) -> Result<Vec<ReviewDiffFileEvidence>, Error> {
+    let diff = review_tree_to_tree_diff(repository, old_sha, new_sha)?;
     collect_review_diff_files(&diff, ReviewDiffRetention::AllFiles, &|| Ok(()))
         .map(|result| result.0)
 }

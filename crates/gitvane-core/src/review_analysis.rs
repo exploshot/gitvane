@@ -624,8 +624,7 @@ pub async fn get_review_analysis_page(
 }
 
 pub fn local_fit(repo_path: &str, change: LocalChange) -> Result<LocalAnalysis, Error> {
-    let (base, head) = git_engine::local_change_range(repo_path, change)?;
-    review_analysis::analyze_local_changes(repo_path, &base, &head)
+    review_analysis::analyze_local_changes(repo_path, change)
 }
 
 pub async fn get_review_fit(

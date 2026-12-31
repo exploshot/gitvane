@@ -321,7 +321,7 @@ pub use lfs_pointer::{
 };
 pub use lfs_server::{LfsAddress, LfsHop, LfsPermission, LfsServer, TransferAgent, lfs_origin};
 pub use lfs_upload::{abandon_lfs_upload, receive_lfs_part, retire_lfs_uploads};
-pub use local_change::local_change_range;
+pub use local_change::{ChangeSource, open_change_source};
 pub use local_check_worktree::{
     LOCAL_CHECK_WORKTREE_ROOT_PREFIX, LocalCheckWorktree, create_local_check_worktree,
     preview_source_context, recover_local_check_worktree,

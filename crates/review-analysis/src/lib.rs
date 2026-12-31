@@ -1369,6 +1369,18 @@ pub fn analyze_pull_request_with_rules_and_hotspots(
     local_evidence: Vec<ReviewDiffFileEvidence>,
     callbacks: ReviewAnalysisCallbacks<'_>,
 ) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
+    let source = RevisionBlobSource::open(repo_path)?;
+    analyze_source(&source, inventory, rules, hotspots, local_evidence, callbacks)
+}
+
+pub(crate) fn analyze_source(
+    source: &RevisionBlobSource,
+    inventory: &ReviewAnalysisInventory,
+    rules: ReviewOrderRuleInput<'_>,
+    hotspots: &ReviewHotspotInput,
+    local_evidence: Vec<ReviewDiffFileEvidence>,
+    callbacks: ReviewAnalysisCallbacks<'_>,
+) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
     let ReviewAnalysisCallbacks { progress, begin, publish } = callbacks;
     let empty_scores = BTreeMap::new();
     let (hotspot_scores, hotspot_unavailable_reason) = match hotspots {
@@ -1378,7 +1390,6 @@ pub fn analyze_pull_request_with_rules_and_hotspots(
     let setup_phase = PhaseTimer::start();
     validate_inventory_fence(inventory)?;
     let rule_table = rules.table.validated(rules.source)?;
-    let source = RevisionBlobSource::open(repo_path)?;
     let base_reader = source.revision(&inventory.scope.base_oid)?;
     let head_reader = source.revision(&inventory.scope.head_oid)?;
     let setup_duration = setup_phase.finish(SETUP_PHASE, inventory.files.len());

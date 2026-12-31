@@ -5,7 +5,7 @@ use gitvane_core::fit_suggestions::{CheckedSuggestions, PreparedFitRequest};
 use gpui::{AnyElement, App, Context, FocusHandle, ScrollHandle};
 use review_analysis::line_naming;
 use shared_errors::{AiHelpRefusal, Error, Result};
-use shared_types::LocalChange;
+use shared_types::{FitTarget, LocalChange};
 use tokio::sync::watch;
 
 use super::RepositoryView;
@@ -130,10 +130,26 @@ impl RepositoryView {
             line_naming(numbered.filter(|(line, _)| (first..=last).contains(line)), &name)
         });
         let line = used.or(node.lines.map(|(first, _)| first));
-        let (revision, path) = (found.head_oid.clone(), node.path.clone());
-        self.local_fit.shown = None;
+        let path = node.path.clone();
+        self.open_fit_place(path, line, cx);
+    }
+
+    fn open_fit_place(&mut self, path: String, line: Option<u32>, cx: &mut Context<Self>) {
+        let Some(shown) = self.local_fit.shown.take() else {
+            return;
+        };
+        let Some(mut found) = shown.found else {
+            return;
+        };
         let line = line.and_then(|line| usize::try_from(line).ok());
-        self.open_revision_file_at_line(revision, path, line, cx);
+        let committed = match shown.change {
+            LocalChange::Unfinished => found.base_oid,
+            LocalChange::Branch => found.head_oid,
+        };
+        match found.texts.remove(&path).filter(|_| shown.change == LocalChange::Unfinished) {
+            Some(text) => self.open_held_file(copy::FIT_WORKING_FOLDER, path, line, text, cx),
+            None => self.open_revision_file_at_line(committed, path, line, cx),
+        }
     }
 
     fn local_fit_action(&mut self, action: LocalFitAction, cx: &mut Context<Self>) {
@@ -175,16 +191,12 @@ impl RepositoryView {
         let Some(shown) = &self.local_fit.shown else {
             return;
         };
-        let (Some(found), Some(one)) =
-            (&shown.found, shown.ask.answered.as_ref().and_then(|(all, _)| all.get(index)))
-        else {
+        let Some(one) = shown.ask.answered.as_ref().and_then(|(all, _)| all.get(index)) else {
             return;
         };
         let place = if second { &one.suggestion.to } else { &one.suggestion.from };
-        let (revision, path) = (found.head_oid.clone(), place.path.clone());
-        let line = usize::try_from(place.line).ok();
-        self.local_fit.shown = None;
-        self.open_revision_file_at_line(revision, path, line, cx);
+        let (path, line) = (place.path.clone(), place.line);
+        self.open_fit_place(path, Some(line), cx);
     }
 
     fn ask_fit_suggestions(&mut self, cx: &mut Context<Self>) {
@@ -202,13 +214,13 @@ impl RepositoryView {
         if shown.ask.flow.phase() != AskPhase::Idle {
             return;
         }
-        let (base, head) = (found.base_oid.clone(), found.head_oid.clone());
+        let target = FitTarget::Local(shown.change);
         let run = shown.ask.flow.start();
         let generation = self.local_fit.generation;
         let collected_from = backend.repository_clone(path.clone());
         let preparing = async move {
             let collected_from = collected_from.await?;
-            backend.fit_suggestions_prepare(collected_from, path, base, head).await
+            backend.fit_suggestions_prepare(collected_from, path, target).await
         };
         self.spawn_tracked(copy::FIT_ASKING, preparing, cx, move |view, outcome, cx| {
             view.fit_suggestions_prepared(generation, run, outcome, cx)

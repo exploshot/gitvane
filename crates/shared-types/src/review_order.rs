@@ -645,3 +645,9 @@ pub enum LocalChange {
     Unfinished,
     Branch,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FitTarget {
+    Local(LocalChange),
+    Commits { base: String, head: String },
+}

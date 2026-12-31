@@ -1,17 +1,17 @@
 use std::collections::{BTreeMap, HashMap};
 
-use git_engine::{RevisionBlobSource, exact_tree_to_tree_review_evidence};
+use git_engine::{ChangeSource, open_change_source};
 use shared_errors::{Result, ReviewOrderRuleSource};
 use shared_types::provider::ProviderKind;
 use shared_types::{
-    ReviewAnalysisInventory, ReviewAnalysisPage, ReviewAnalysisScope, ReviewInventoryCompleteness,
-    ReviewInventoryFile, ReviewOrderRuleTable,
+    FitTarget, LocalChange, ReviewAnalysisInventory, ReviewAnalysisPage, ReviewAnalysisScope,
+    ReviewInventoryCompleteness, ReviewInventoryFile, ReviewOrderRuleTable,
 };
 
 use crate::reconciliation::local_line_coverage;
 use crate::{
-    ReviewAnalysisCallbacks, ReviewHotspotInput, ReviewOrderRuleInput,
-    analyze_pull_request_with_rules_and_hotspots, evidence_current_path, evidence_previous_path,
+    ReviewAnalysisCallbacks, ReviewHotspotInput, ReviewOrderRuleInput, analyze_source,
+    evidence_current_path, evidence_previous_path,
 };
 
 const LOCAL_SCOPE: &str = "local";
@@ -25,17 +25,16 @@ pub struct LocalAnalysis {
     pub texts: HashMap<String, String>,
 }
 
-pub fn analyze_local_changes(
-    repo_path: &str,
-    base_oid: &str,
-    head_oid: &str,
-) -> Result<LocalAnalysis> {
+pub fn analyze_local_changes(repo_path: &str, change: LocalChange) -> Result<LocalAnalysis> {
+    let ChangeSource { source, base_oid, head_oid } =
+        open_change_source(repo_path, &FitTarget::Local(change))?;
+    let (base_oid, head_oid) = (base_oid.as_str(), head_oid.as_str());
     let mut found = LocalAnalysis {
         base_oid: base_oid.to_owned(),
         head_oid: head_oid.to_owned(),
         ..LocalAnalysis::default()
     };
-    let evidence = exact_tree_to_tree_review_evidence(repo_path, base_oid, head_oid)?;
+    let evidence = source.review_evidence(base_oid, head_oid)?;
     if evidence.is_empty() {
         return Ok(found);
     }
@@ -64,8 +63,8 @@ pub fn analyze_local_changes(
         files,
     };
     let mut pages = BTreeMap::new();
-    analyze_pull_request_with_rules_and_hotspots(
-        repo_path,
+    analyze_source(
+        &source,
         &inventory,
         ReviewOrderRuleInput {
             table: &ReviewOrderRuleTable::default(),
@@ -83,7 +82,6 @@ pub fn analyze_local_changes(
         },
     )?;
     found.pages = pages.into_values().collect();
-    let source = RevisionBlobSource::open(repo_path)?;
     let head = source.revision(head_oid)?;
     for file in &inventory.files {
         if let Some(text) = head.read_blob_text(&file.path)? {

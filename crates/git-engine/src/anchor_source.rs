@@ -131,6 +131,18 @@ impl RevisionBlobSource {
         Ok(Self { repository: open_repository(repo_path)? })
     }
 
+    pub(crate) fn of(repository: Repository) -> Self {
+        Self { repository }
+    }
+
+    pub fn review_evidence(
+        &self,
+        old_oid: &str,
+        new_oid: &str,
+    ) -> Result<Vec<crate::review_diff::ReviewDiffFileEvidence>, Error> {
+        crate::review_diff::evidence_in(&self.repository, old_oid, new_oid)
+    }
+
     pub fn revision(&self, commit_oid: &str) -> Result<RevisionBlobReader<'_>, Error> {
         let tree = resolve_tree(&self.repository, commit_oid)?;
         Ok(RevisionBlobReader { repository: &self.repository, tree })

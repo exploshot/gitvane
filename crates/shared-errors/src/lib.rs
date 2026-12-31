@@ -4,6 +4,8 @@ mod credential_helper;
 pub use credential_helper::{AccessRefusal, CredentialHelperFailure, HelperAnswer};
 mod foreign_repository;
 pub use foreign_repository::ForeignRepositoryKind;
+mod lore;
+pub use lore::LoreRefusal;
 mod revert_file;
 pub use revert_file::RevertFileRefusal;
 mod undo;
@@ -946,6 +948,9 @@ pub enum Error {
 
     #[error("no git repository found at or above '{}'", path.display())]
     RepositoryNotFound { path: PathBuf },
+
+    #[error("{refusal}: {detail}")]
+    Lore { refusal: LoreRefusal, detail: String },
 
     #[error("{}", kind.refusal(path))]
     UnsupportedRepository { path: PathBuf, kind: ForeignRepositoryKind },

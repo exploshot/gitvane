@@ -1,0 +1,17 @@
+[package]
+name = "lore-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "lore_engine"
+path = "src/lib.rs"
+
+[dependencies]
+lore-base = { workspace = true }
+lore-revision = { workspace = true }
+shared-errors = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

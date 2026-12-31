@@ -1,7 +1,7 @@
 use crate::{
     AgentBusRejection, AgentHistoryRejection, AgentRunError, AgentToolingRejection,
     AutomaticReviewRejection, CommitCause, CompanionRejection, DiscardRejection, Error,
-    FlowRejection, HistoryIndexRetry, LfsDownloadRefusal, MultiplanRejection,
+    FlowRejection, HistoryIndexRetry, LfsDownloadRefusal, LoreRefusal, MultiplanRejection,
     NotificationRejection, RateLimitKind, RebaseCause, RelayRefusal, RelaySpaceError,
     RelayWatchError, RemoteCloneRefusal, SettingsEditRejection, TeamDocumentRejection,
     TerminalError, TransportCause,
@@ -751,6 +751,9 @@ define_error_codes! {
     Error::ExplainAnswersKept { .. } => "explain_answers_kept", Internal,
     Error::RepositoryNotFound { .. } => REPOSITORY_NOT_FOUND_CODE, NotFound,
     Error::UnsupportedRepository { .. } => "repository_unsupported_kind", Refused,
+    Error::Lore { refusal: LoreRefusal::NotOnThisComputer, .. } => "lore_not_on_this_computer", NotFound,
+    Error::Lore { refusal: LoreRefusal::TooLarge, .. } => "lore_too_large", Refused,
+    Error::Lore { refusal: LoreRefusal::Unreadable, .. } => "lore_unreadable", Internal,
     Error::RepositoryForeignOwner { .. } => "repository_foreign_owner", Refused,
     Error::RepositoryAlreadyExists { .. } => "repository_already_exists", Refused,
     Error::MergeCleanupValidation { .. } => "merge_cleanup_validation", Refused,

@@ -53,6 +53,9 @@ impl RepositoryView {
     }
 
     pub fn refresh_fetch_status(&mut self, cx: &mut Context<Self>) {
+        if self.kind().history_only() {
+            return;
+        }
         let reading = self.runtime.read_operation(
             self.path.clone(),
             workspace_runtime::reads::ReadOperation::AutomaticFetchStatus {},

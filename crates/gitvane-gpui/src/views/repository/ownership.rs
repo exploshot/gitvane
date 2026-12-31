@@ -10,6 +10,9 @@ use crate::model::{OwnershipEffect, OwnershipInputs, ownership_window_start};
 
 impl RepositoryView {
     pub(super) fn load_ownership_gaps(&mut self, cx: &mut Context<Self>) {
+        if self.kind().history_only() {
+            return;
+        }
         let inputs = OwnershipInputs::new(self.working.head_sha(), self.working.row_paths());
         self.start_ownership_gaps(inputs, cx);
     }

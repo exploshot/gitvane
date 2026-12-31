@@ -242,14 +242,20 @@ impl RunServices {
     }
 
     pub fn local_reviewer_available(&self, path: &str) -> Result<bool> {
-        let account_pool_available =
-            !self.require_account_pool || self.current_account_pool()?.is_some();
+        Ok(self.local_reviewer_refusal(path)?.is_none())
+    }
+
+    pub fn local_reviewer_refusal(&self, path: &str) -> Result<Option<Error>> {
+        let account_pool_missing =
+            self.require_account_pool && self.current_account_pool()?.is_none();
         match self.effective_isolation_for(RunKind::Reviewer, None, path) {
-            Ok(_) => Ok(self.mcp_host.is_some() && account_pool_available),
+            Ok(_) if account_pool_missing => Ok(Some(run_error(AgentRunError::PoolNoAccounts))),
+            Ok(_) if self.mcp_host.is_none() => Ok(Some(isolation_unavailable())),
+            Ok(_) => Ok(None),
             Err(
-                Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }
-                | Error::MicroVmRefused { .. },
-            ) => Ok(false),
+                refusal @ (Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }
+                | Error::MicroVmRefused { .. }),
+            ) => Ok(Some(refusal)),
             Err(error) => Err(error),
         }
     }

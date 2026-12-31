@@ -26,7 +26,6 @@ const CREATE: &str = "split.create";
 const SUGGEST: &str = "split.suggest";
 pub(crate) const SUGGEST_HELP: &str = "Ask the AI help to group the changes into commits; prints a plan and commits nothing. Never offered to agents";
 const PLAN_BYTES: usize = shared_types::remote_protocol::MAX_REQUEST_BYTES;
-const NO_IDENTITY: &str = "no commit identity is configured for this repository";
 const PLAN_UNREADABLE: &str = "cannot read the split plan";
 const HEADER: &str = "BLOCK  KIND        OLD    NEW  +LINES  -LINES  PATH\n";
 
@@ -132,7 +131,7 @@ async fn create(source: &str, no_verify: bool, target: &Target) -> Result<Output
         .read(ReadOperation::CommitIdentity {})
         .await?
         .into_get_commit_identity()?
-        .ok_or_else(|| Error::Validation { reason: NO_IDENTITY.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: super::commit::NO_IDENTITY.to_owned() })?;
     let author = git_engine::current_author_signature(
         super::commit::identity_override(super::commit::AUTHOR_NAME_ENV, identity.name)?,
         super::commit::identity_override(super::commit::AUTHOR_EMAIL_ENV, identity.email)?,

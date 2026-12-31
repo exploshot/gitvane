@@ -130,6 +130,27 @@ fn output<T: Serialize>(
 }
 
 #[derive(Serialize)]
+struct CapabilityReport {
+    operation: &'static str,
+    data: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+}
+
+fn output_capability(refusal: Option<Error>) -> Result<Output, Failure> {
+    let report = CapabilityReport {
+        operation: "agentCapability",
+        data: refusal.is_none(),
+        reason: refusal.map(|refusal| refusal.to_string()),
+    };
+    let text = match &report.reason {
+        Some(reason) => format!("{}\n{reason}", report.data),
+        None => report.data.to_string(),
+    };
+    Output::new(AGENT_CAPABILITY_COMMAND, &report, views::bounded_report(&text, HUMAN_OUTPUT_BYTES))
+}
+
+#[derive(Serialize)]
 #[serde(tag = "kind", content = "data", rename_all = "camelCase")]
 enum UnavailableOutcome {
     Unavailable(LocalAgentReviewAvailability),
@@ -456,9 +477,9 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
         }
         LocalCommand::Agent { command: AgentReviewCommand::Capability { resource_dir } } => {
             let sql = sql()?;
-            let result = services(local, sql, resource_dir)?
-                .local_reviewer_available(local.repository_path()?)?;
-            output(AGENT_CAPABILITY_COMMAND, "agentCapability", &result)
+            let refusal = services(local, sql, resource_dir)?
+                .local_reviewer_refusal(local.repository_path()?)?;
+            output_capability(refusal)
         }
         LocalCommand::Agent { command: AgentReviewCommand::Start { request, resource_dir } } => {
             let request: StartLocalAgentReviewRequest = parse(&request)?;

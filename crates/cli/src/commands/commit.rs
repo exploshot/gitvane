@@ -27,7 +27,8 @@ const CONTINUE_REVERT: &str = "gv revert --continue";
 const CONTINUE_MERGE: &str = "gv merge continue";
 const AUTHOR_DATE_HELP: &str = "Override the author date";
 const COMMITTER_DATE_HELP: &str = "Override the committer date";
-const NO_IDENTITY: &str = "no commit identity is configured for this repository";
+pub(super) const NO_IDENTITY: &str = "no commit identity is configured for this repository; set it with \
+    `gv config set user.name \"Your Name\"` and `gv config set user.email you@example.com`";
 const AUTHOR_DATE_ENV: &str = "GIT_AUTHOR_DATE";
 const COMMITTER_DATE_ENV: &str = "GIT_COMMITTER_DATE";
 const INVALID_DATE_ENV: &str = "commit date environment value is not UTF-8";

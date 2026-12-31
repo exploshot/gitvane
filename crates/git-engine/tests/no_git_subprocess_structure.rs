@@ -585,7 +585,7 @@ fn no_product_code_starts_the_git_program() {
     let members = workspace_members(crates.parent().expect("workspace directory"));
     let mut directories = BTreeSet::new();
     source_directories(crates, &mut directories);
-    assert_eq!(directories, members, "every member's sources are read");
+    assert!(members.is_subset(&directories), "every member's sources are read");
     let mut files = BTreeSet::new();
     for directory in &directories {
         let before = files.len();

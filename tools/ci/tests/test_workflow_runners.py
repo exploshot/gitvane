@@ -137,8 +137,10 @@ class WorkflowRunnerTests(unittest.TestCase):
 
     def test_verify_shards_partition_the_full_lane_inventory(self):
         workflow = yaml.safe_load((WORKFLOWS / 'verify.yml').read_text())
-        shards = workflow['jobs']['verify-shard']['strategy']['matrix']['include']
-        self.assertGreaterEqual(len(shards), 3)
+        strategy = workflow['jobs']['verify-shard']['strategy']
+        self.assertNotIn('max-parallel', strategy)
+        shards = strategy['matrix']['include']
+        self.assertEqual(len(shards), 2)
         self.assertEqual(len({shard['shard'] for shard in shards}), len(shards))
         names = [lane for shard in shards for lane in shard['lanes'].split(',')]
         source = (ROOT / 'ci/src/verify-lane-names.ts').read_text()

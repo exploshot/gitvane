@@ -101,7 +101,7 @@ pub fn mount_with_store<'a>(
     root: &Path,
 ) -> (Entity<AppShell>, Entity<DashboardView>, &'a mut VisualTestContext, Arc<SqlStore>) {
     let (shell, dashboard, window, _, database) =
-        mount_inner(cx, tokio, root, (REPOSITORY_DIRECTORY, None));
+        mount_inner(cx, tokio, root, (REPOSITORY_DIRECTORY, None, false));
     (shell, dashboard, window, database)
 }
 
@@ -111,8 +111,18 @@ pub fn mount_with_messages<'a>(
     root: &Path,
 ) -> (Entity<AppShell>, Entity<DashboardView>, &'a mut VisualTestContext, Entity<MessageCentre>) {
     let (shell, dashboard, window, messages, _) =
-        mount_inner(cx, tokio, root, (REPOSITORY_DIRECTORY, None));
+        mount_inner(cx, tokio, root, (REPOSITORY_DIRECTORY, None, false));
     (shell, dashboard, window, messages)
+}
+
+pub fn mount_with_engine<'a>(
+    cx: &'a mut TestAppContext,
+    tokio: &Runtime,
+    root: &Path,
+) -> (Entity<AppShell>, &'a mut VisualTestContext, Entity<MessageCentre>, Arc<SqlStore>) {
+    let (shell, _, window, messages, database) =
+        mount_inner(cx, tokio, root, (REPOSITORY_DIRECTORY, None, true));
+    (shell, window, messages, database)
 }
 
 pub fn mount_directory<'a>(
@@ -121,7 +131,7 @@ pub fn mount_directory<'a>(
     root: &Path,
     directory: &str,
 ) -> (Entity<AppShell>, &'a mut VisualTestContext) {
-    let (shell, _, window, ..) = mount_inner(cx, tokio, root, (directory, None));
+    let (shell, _, window, ..) = mount_inner(cx, tokio, root, (directory, None, false));
     (shell, window)
 }
 
@@ -145,7 +155,7 @@ pub fn mount_with_terminal_sessions<'a>(
     tracker: Rc<RefCell<Vec<gitvane_terminal::Session>>>,
 ) -> (Entity<AppShell>, Entity<DashboardView>, &'a mut VisualTestContext) {
     let (shell, dashboard, window, ..) =
-        mount_inner(cx, tokio, root, (REPOSITORY_DIRECTORY, Some(tracker)));
+        mount_inner(cx, tokio, root, (REPOSITORY_DIRECTORY, Some(tracker), false));
     (shell, dashboard, window)
 }
 
@@ -153,7 +163,11 @@ fn mount_inner<'a>(
     cx: &'a mut TestAppContext,
     tokio: &Runtime,
     root: &Path,
-    (directory, terminal_sessions): (&str, Option<Rc<RefCell<Vec<gitvane_terminal::Session>>>>),
+    (directory, terminal_sessions, engine): (
+        &str,
+        Option<Rc<RefCell<Vec<gitvane_terminal::Session>>>>,
+        bool,
+    ),
 ) -> (
     Entity<AppShell>,
     Entity<DashboardView>,
@@ -165,9 +179,10 @@ fn mount_inner<'a>(
     let (database, session, canonical) = open_store_session_in(tokio, root, directory);
     let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session))
         .with_dependency_insights(Arc::clone(&database), data.clone());
-    let runtime = match terminal_sessions {
-        Some(_) => with_providers(runtime, &database, &data),
-        None => runtime,
+    let runtime = if engine || terminal_sessions.is_some() {
+        with_providers(runtime, &database, &data)
+    } else {
+        runtime
     };
     let backend = ManagedBackend::new(
         tokio.handle().clone(),
@@ -179,6 +194,7 @@ fn mount_inner<'a>(
         ),
         data,
     );
+    let backend = if engine { backend.with_engine(runtime.clone()) } else { backend };
     let dashboard_runtime = DashboardRuntime::from_session(tokio.handle().clone(), session);
     let messages = cx.new(|_| MessageCentre::new());
     let probe = FirstFrameProbe::new(StartupClock::start(), Rc::new(|_| {}));

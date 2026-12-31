@@ -145,7 +145,11 @@ fn a_repository_not_opened_in_this_session_is_listed_without_a_message() {
     let root = directory.path().canonicalize().expect("root");
     let repositories = [REPOSITORY_DIRECTORY, "unopened"]
         .map(|name| repository_mount::init_repository_named(&root, name));
-    let (_shell, _, window, messages) = repository_mount::mount_with_messages(cx, &tokio, &root);
+    for repository in &repositories {
+        let files = [("file.txt".to_owned(), "content\n".to_owned())];
+        repository_mount::commit_files(repository, &files, "initial");
+    }
+    let (_shell, window, messages, _) = repository_mount::mount_with_engine(cx, &tokio, &root);
     support::install_shortcuts(window);
     let seed = bus_seed::BusSeed::open(&root.join(STATE_DIRECTORY)).expect("seed");
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("clock");

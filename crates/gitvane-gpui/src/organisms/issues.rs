@@ -200,7 +200,6 @@ pub fn issue_comment_box(field: TextInput, ready: bool, on_action: &IssuesHandle
 }
 
 fn jira_section(
-    index: usize,
     transitions: &[IssueTransition],
     chosen: usize,
     inputs: JiraInputs,
@@ -351,7 +350,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler, on_context: &Iss
         (scroll_id.clone(), SCROLL_FRAME_SUFFIX),
         detail_scroll,
         div().id(scroll_id).child(rich).children(
-            view.jira.then(|| jira_section(index, transitions, chosen_transition, jira, on_action)),
+            view.jira.then(|| jira_section(transitions, chosen_transition, jira, on_action)),
         ),
     );
     v_flex()

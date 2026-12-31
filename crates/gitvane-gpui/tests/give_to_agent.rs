@@ -77,7 +77,7 @@ fn give_to_agent_opens_the_filled_form_and_start_asks_for_the_agent_choice() {
     let directory = tempfile::tempdir().expect("directory");
     let root = directory.path().canonicalize().expect("root");
     let repository = committed_repository(&root);
-    let (shell, _, window, store) = repository_mount::mount_with_store(cx, &tokio, &root);
+    let (shell, window, _, store) = repository_mount::mount_with_engine(cx, &tokio, &root);
     let connection = TrackerConnection {
         connection_id: CONNECTION.to_owned(),
         base_url: "https://tracker.example.com/".to_owned(),
@@ -128,7 +128,7 @@ fn run_flow_without_an_agent_choice_opens_quietly() {
     let directory = tempfile::tempdir().expect("directory");
     let root = directory.path().canonicalize().expect("root");
     committed_repository(&root);
-    let (_shell, _, window, messages) = repository_mount::mount_with_messages(cx, &tokio, &root);
+    let (_shell, window, messages, _) = repository_mount::mount_with_engine(cx, &tokio, &root);
     support::install_shortcuts(window);
 
     click(window, RAIL_AGENTS_ID.to_owned());
@@ -138,5 +138,8 @@ fn run_flow_without_an_agent_choice_opens_quietly() {
     let reported = repository_mount::polled(window, |window| {
         messages.read_with(window, |messages, _| !messages.entries().is_empty())
     });
-    assert!(!reported);
+    let summaries: Vec<_> = messages.read_with(window, |messages, _| {
+        messages.entries().iter().map(|entry| entry.summary.clone()).collect()
+    });
+    assert!(!reported, "{summaries:?}");
 }

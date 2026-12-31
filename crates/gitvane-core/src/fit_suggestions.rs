@@ -38,7 +38,7 @@ the new file, text is the exact text on that line. Answer [] when there is none.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CheckedSuggestions {
     pub kept: Vec<FitSuggestion>,
-    pub dropped: usize,
+    pub dropped: u32,
 }
 
 pub use shared_types::{FitPlace, FitSuggestion};
@@ -57,8 +57,7 @@ pub fn merge_fit_suggestions(
             found.push(FitSuggested { suggestion, verdict: FitVerdict::Open });
         }
     }
-    let dropped = u32::try_from(checked.dropped).map_or(u32::MAX, |dropped| dropped);
-    StoredFitSuggestions { found, dropped, saved_at_ms: 0 }
+    StoredFitSuggestions { found, dropped: checked.dropped, saved_at_ms: 0 }
 }
 
 pub async fn saved_fit_suggestions(

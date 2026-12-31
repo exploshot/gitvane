@@ -103,6 +103,7 @@ pub enum PageEvent {
     // the app adopts this number and route instead of counting
     // its own paced notifications, which a batched interval can undercount.
     Document { number: u64, route: PageRoute },
+    Routed { route: PageRoute },
     Finished,
     Failed,
     Refused,

@@ -459,7 +459,7 @@ verify:
 		test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { printf '%s\n' 'GATE RED' 'verify: MACOS_SDK does not point to a complete macOS SDK directory' > .gate.log; echo 'verify: MACOS_SDK does not point to a complete macOS SDK directory' >&2; exit 1; }; \
 		set -- "--macos-sdk=$$sdk"; \
 	fi; \
-	python3 tools/ci/gate.py verify --managed --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --stream --log "$(GATE_LOG)" --stamp "$(GATE_SHA)" --raw "$(GATE_RAW_LOG)" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- $(GATE_DAGGER_RUN) verify --source=. --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) $(GATE_REPORT_ALL_ARG) "$$@"
+	python3 tools/ci/gate.py verify --managed --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --stream --log "$(GATE_LOG)" --stamp "$(GATE_SHA)" --raw "$(GATE_RAW_LOG)" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- $(GATE_DAGGER_RUN) verify --source=. --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) $(NIX_CACHE_ARG) $(GATE_REPORT_ALL_ARG) "$$@"
 
 .PHONY: test-nix
 test-nix:

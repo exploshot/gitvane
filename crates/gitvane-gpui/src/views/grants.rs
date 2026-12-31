@@ -162,8 +162,8 @@ fn report_notes<V: 'static>(
                 key,
                 MessageSeverity::Warning,
                 None,
-                copy::GRANTS_IDENTITY_CHANGED,
-                &paths,
+                (copy::GRANTS_IDENTITY_CHANGED, &paths),
+                None,
                 cx,
             )
         });

@@ -111,6 +111,7 @@ pub fn show(
             (c"load-changed", on_load_changed as *const ()),
             (c"load-failed", on_load_failed as *const ()),
             (c"web-process-terminated", on_page_process_ended as *const ()),
+            (c"notify::uri", on_address_changed as *const ()),
             (c"mouse-target-changed", on_mouse_target_changed as *const ()),
         ];
         for (signal, handler) in page_signals {
@@ -471,6 +472,16 @@ impl Page<'_> {
         }
     }
 
+    fn address_changed(&self) -> Result<()> {
+        match self.own_url() {
+            Some(url) if self.stage.get() == Stage::Showing => {
+                let route = policy::page_route(self.port, url)?;
+                self.report(PageEvent::Routed { route })
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn load_ended_early(&self, error: *const sys::GError) -> Result<()> {
         match self.stage.get() {
             Stage::Crashed | Stage::Closed => Ok(()),
@@ -646,6 +657,14 @@ unsafe extern "C" fn on_page_process_ended(
     data: *mut c_void,
 ) {
     unsafe { settle(data, |page| page.page_process_ended()) };
+}
+
+unsafe extern "C" fn on_address_changed(
+    _: *mut sys::WebKitWebView,
+    _: *mut c_void,
+    data: *mut c_void,
+) {
+    unsafe { settle(data, |page| page.address_changed()) };
 }
 
 unsafe extern "C" fn on_buffer_rendered(

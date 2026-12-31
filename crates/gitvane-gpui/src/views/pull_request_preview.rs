@@ -816,7 +816,17 @@ impl PullRequestPreviewHost {
                     continue;
                 }
                 if event != WebViewEvent::Document {
-                    view.update(cx, |view, cx| view.preview_page_event(side, &key, event, cx));
+                    let failure = match event {
+                        WebViewEvent::Crashed | WebViewEvent::Unavailable(_) => {
+                            events.take_failure()
+                        }
+                        _ => None,
+                    };
+                    let details = failure.iter().flat_map(|text| text.lines()).map(str::to_owned);
+                    let details = details.collect();
+                    view.update(cx, |view, cx| {
+                        view.preview_page_event(side, &key, event, details, cx);
+                    });
                     continue;
                 }
                 let document = events.take_document();
@@ -945,6 +955,7 @@ impl PullRequestPreviewHost {
         side: PreviewSide,
         key: &PageKey,
         event: WebViewEvent,
+        details: Vec<String>,
         cx: &mut Context<Self>,
     ) {
         if event == WebViewEvent::Finished {
@@ -952,6 +963,12 @@ impl PullRequestPreviewHost {
         }
         let Some(page) = self.preview_pages.current(side, key) else {
             return;
+        };
+        let event = match event {
+            WebViewEvent::Crashed if !page.started => {
+                WebViewEvent::Unavailable(WebViewUnavailable::Missing)
+            }
+            event => event,
         };
         page.halted |= halts_preview_page(event, page.documented);
         let line: Option<(&'static str, Option<ToastAction>)> = match event {
@@ -995,7 +1012,7 @@ impl PullRequestPreviewHost {
                 }
             }
         };
-        let line = line.map(|(line, action)| (line, Vec::new(), action));
+        let line = line.map(|(line, action)| (line, details, action));
         self.sync_preview_line(element_ids::PREVIEW_PAGE_GROUP, side, line, cx);
     }
 
@@ -1153,7 +1170,8 @@ impl PullRequestPreviewHost {
                 let key =
                     MessageKey { group, kind: MessageKind::PreviewUnavailable, code: Some(code) };
                 let severity = MessageSeverity::Error;
-                messages.push_keyed_lines_in_with_action(key, severity, line, &details, action, cx);
+                let text = (line, details.as_slice());
+                messages.push_keyed_lines_in(key, severity, None, text, action, cx);
             }
             None => messages.dismiss_group(&group, cx),
         });

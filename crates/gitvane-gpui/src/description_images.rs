@@ -156,8 +156,8 @@ impl DescriptionImages {
                     key,
                     MessageSeverity::Error,
                     None,
-                    copy::DESCRIPTION_IMAGES_FAILED,
-                    &details,
+                    (copy::DESCRIPTION_IMAGES_FAILED, &details),
+                    None,
                     cx,
                 )
             });

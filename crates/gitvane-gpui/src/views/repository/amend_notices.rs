@@ -64,8 +64,8 @@ impl RepositoryView {
                     key,
                     notice.severity,
                     repository.clone(),
-                    notice.summary.clone(),
-                    &notice.detail,
+                    (notice.summary.clone(), &notice.detail),
+                    None,
                     cx,
                 );
             }

@@ -603,8 +603,8 @@ impl ReviewView {
                     key,
                     MessageSeverity::Warning,
                     None,
-                    summary,
-                    lines,
+                    (summary, lines),
+                    None,
                     cx,
                 );
             }
@@ -622,8 +622,8 @@ impl ReviewView {
                     MessageKey::bare(group, MessageKind::PullRequestLoadFailed),
                     MessageSeverity::Error,
                     None,
-                    copy::REVIEW_CHECKS_LOAD_FAILED,
-                    lines,
+                    (copy::REVIEW_CHECKS_LOAD_FAILED, lines),
+                    None,
                     cx,
                 );
             }

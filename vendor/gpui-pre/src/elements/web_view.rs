@@ -101,6 +101,7 @@ struct WebViewMailbox {
     document: WebViewDocument,
     announced: bool,
     link: Option<String>,
+    failure: Option<String>,
 }
 
 /// Reports events from the platform to the owner of a [`WebViewHandle`]. Only the newest message
@@ -137,6 +138,11 @@ impl WebViewEventSender {
         }
     }
 
+    /// Keeps why the view failed, for the event that follows.
+    pub fn fail(&self, failure: String) {
+        self.mailbox.borrow_mut().failure = Some(failure);
+    }
+
     fn change(&self, change: impl FnOnce(&mut WebViewDocument)) {
         let mut mailbox = self.mailbox.borrow_mut();
         change(&mut mailbox.document);
@@ -165,6 +171,11 @@ impl WebViewEvents {
     /// Takes the newest link to another site. Untrusted.
     pub fn take_link(&self) -> Option<String> {
         self.mailbox.borrow_mut().link.take()
+    }
+
+    /// Takes the reason of the newest failure. Untrusted.
+    pub fn take_failure(&self) -> Option<String> {
+        self.mailbox.borrow_mut().failure.take()
     }
 
     /// Takes the newest message together with the number of the document that posted it.

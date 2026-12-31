@@ -46,6 +46,8 @@ const HELPER_CHANNEL_CAPACITY: usize = 32;
 const MESSAGE_YIELD_INTERVAL: usize = 64;
 const TERMINATE_GRACE: Duration = Duration::from_secs(2);
 const TERMINATE_POLL: Duration = Duration::from_millis(20);
+const UNSEALED_MEMORY: &str = "the frame memory could not be sealed";
+const PAGE_EDIT_KEYS: [&str; 6] = ["a", "c", "v", "x", "y", "z"];
 const NAMED_KEYSYMS: [(&str, u32); 15] = [
     ("enter", 0xff0d),
     ("tab", 0xff09),
@@ -80,15 +82,19 @@ impl WebViewOpener for LinuxWebViewOpener {
         events: WebViewEventSender,
         _focused: WebViewFocusSender,
     ) -> Result<Box<dyn PlatformWebView>, WebViewUnavailable> {
-        let script = match script.map(convert_script).transpose() {
-            Ok(script) => script,
-            Err(_) => return Err(WebViewUnavailable::Missing),
+        let failed = |failure: String| {
+            tracing::warn!(%failure, "the page helper did not start");
+            events.fail(failure);
+            WebViewUnavailable::Missing
         };
+        let script =
+            script.map(convert_script).transpose().map_err(|error| failed(error.to_string()))?;
         let port = NonZeroU16::new(port).ok_or(WebViewUnavailable::Missing)?;
         let helper = helper_path().ok_or(WebViewUnavailable::Missing)?;
         let (control_tx, control_rx) = mpsc::unbounded_channel::<()>();
         let (helper_tx, helper_rx) = mpsc::channel::<FromHelper>(HELPER_CHANNEL_CAPACITY);
-        let launch = spawn_helper_process(&helper, helper_tx).ok_or(WebViewUnavailable::Missing)?;
+        let launch =
+            spawn_helper_process(&helper, helper_tx).map_err(|error| failed(error.to_string()))?;
 
         let shared = Rc::new(Shared::new(port, control_tx, events, script, launch));
         let foreground = shared.clone();
@@ -99,6 +105,7 @@ impl WebViewOpener for LinuxWebViewOpener {
                 let mut processed: usize = 0;
                 loop {
                     tokio::select! {
+                        biased;
                         _ = control.recv() => {
                             foreground.terminate_current_child();
                             let _ = cx.update(|window, _| {
@@ -226,6 +233,7 @@ impl PlatformWebView for LinuxWebView {
 
 impl Drop for LinuxWebView {
     fn drop(&mut self) {
+        self.shared.reported_terminal.set(true);
         self.shared.terminate_current_child();
         let _ = self.shared.control.send(());
     }
@@ -526,13 +534,10 @@ impl Shared {
             return;
         };
         self.url.replace(Some(url.to_owned()));
+        self.route.replace(Some(route.clone()));
         if self.opened.get() {
-            if self.route.borrow().as_ref() != Some(&route) {
-                self.route.replace(Some(route.clone()));
-                self.enqueue(AppToHelper::Load { route });
-            }
+            self.enqueue(AppToHelper::Load { route });
         } else {
-            self.route.replace(Some(route));
             self.try_open();
         }
     }
@@ -542,6 +547,12 @@ impl Shared {
         if !scale.is_finite() || !(0.0..=f64::from(u32::MAX)).contains(&scale) {
             return;
         }
+        let fit = |limit: u32, length: u32| {
+            u64::from(limit) * u64::from(webview_wire::SCALE_UNIT) / u64::from(length.max(1))
+        };
+        let scale = (scale as u64)
+            .min(fit(webview_wire::MAX_FRAME_WIDTH, width))
+            .min(fit(webview_wire::MAX_FRAME_HEIGHT, height));
         let Ok(size) = PageSize::checked(width, height, scale as u32) else {
             return;
         };
@@ -576,6 +587,10 @@ impl Shared {
                         self.url.replace(Some(self.route_url(&route)));
                         self.route.replace(Some(route));
                         self.events.begin_document();
+                    }
+                    PageEvent::Routed { route } => {
+                        self.url.replace(Some(self.route_url(&route)));
+                        self.route.replace(Some(route));
                     }
                     PageEvent::Started => {
                         self.reported_terminal.set(false);
@@ -629,7 +644,10 @@ impl Shared {
                 }
                 (Handled::Nothing, None)
             }
-            FromHelper::Ended => {
+            FromHelper::Ended { diagnostics } => {
+                if let Some(diagnostics) = diagnostics.filter(|text| !text.is_empty()) {
+                    self.events.fail(diagnostics);
+                }
                 self.end_session();
                 (Handled::Nothing, None)
             }
@@ -644,7 +662,7 @@ enum FromHelper {
     Frame { slot: SlotId, image: Arc<RenderImage> },
     Cursor { cursor: PageCursor },
     Script { message: PageScriptMessage },
-    Ended,
+    Ended { diagnostics: Option<String> },
 }
 
 fn helper_path() -> Option<PathBuf> {
@@ -717,7 +735,7 @@ fn register_input(
         shared.send_focus(focused);
     }
 
-    let bounds = hitbox.bounds;
+    let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
 
     let moved = shared.clone();
     window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, _| {
@@ -783,7 +801,20 @@ fn ensure_shortcut_guard(shared: &Rc<Shared>, focus: &FocusHandle, cx: &mut App)
             return;
         };
         let is_escape = event.keystroke.key == crate::element_ids::KEY_ESCAPE;
-        if is_escape || !guarded_shared.visible.get() || !guarded_focus.is_focused(window) {
+        let modifiers = event.keystroke.modifiers;
+        let app_shortcut = (modifiers.control || modifiers.platform)
+            && !PAGE_EDIT_KEYS.contains(&event.keystroke.key.as_str())
+            && !cx
+                .key_bindings()
+                .borrow()
+                .bindings_for_input(std::slice::from_ref(&event.keystroke), &window.context_stack())
+                .0
+                .is_empty();
+        if is_escape
+            || app_shortcut
+            || !guarded_shared.visible.get()
+            || !guarded_focus.is_focused(window)
+        {
             return;
         }
         guarded_shared.key_changed(true, &event.keystroke);
@@ -797,18 +828,17 @@ struct FrameMemory {
     for_helper: std::fs::File,
 }
 
-fn open_frame_memory() -> Option<FrameMemory> {
+fn open_frame_memory() -> std::io::Result<FrameMemory> {
     let flags = MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING;
-    let memfd = memfd_create(MEMFD_NAME, flags).ok()?;
+    let memfd = memfd_create(MEMFD_NAME, flags)?;
     let memfd = std::fs::File::from(memfd);
-    memfd.set_len(webview_wire::FRAME_MEMORY_BYTES).ok()?;
-    fcntl_add_seals(&memfd, SealFlags::SHRINK | SealFlags::GROW).ok()?;
-    let seals = fcntl_get_seals(&memfd).ok()?;
-    if !seals.contains(SealFlags::SHRINK | SealFlags::GROW) {
-        return None;
+    memfd.set_len(webview_wire::FRAME_MEMORY_BYTES)?;
+    fcntl_add_seals(&memfd, SealFlags::SHRINK | SealFlags::GROW)?;
+    if !fcntl_get_seals(&memfd)?.contains(SealFlags::SHRINK | SealFlags::GROW) {
+        return Err(std::io::Error::other(UNSEALED_MEMORY));
     }
-    let for_helper = memfd.try_clone().ok()?;
-    Some(FrameMemory { for_app: memfd, for_helper })
+    let for_helper = memfd.try_clone()?;
+    Ok(FrameMemory { for_app: memfd, for_helper })
 }
 
 struct HelperLaunch {
@@ -821,9 +851,9 @@ struct HelperLaunch {
 fn spawn_helper_process(
     helper: &Path,
     helper_tx: mpsc::Sender<FromHelper>,
-) -> Option<HelperLaunch> {
+) -> std::io::Result<HelperLaunch> {
     let memory = open_frame_memory()?;
-    let (app_side, helper_side) = UnixStream::pair().ok()?;
+    let (app_side, helper_side) = UnixStream::pair()?;
 
     let mut command = shared_types::child_environment::command(helper);
     // a cleared environment with only the few variables the
@@ -846,28 +876,33 @@ fn spawn_helper_process(
             set_parent_process_death_signal(Some(Signal::TERM)).map_err(std::io::Error::from)
         });
     }
-    let mut child = command.spawn().ok()?;
-    let Some(stderr) = child.stderr.take() else {
-        kill_now(child);
-        return None;
-    };
-    let Ok(writer_stream) = app_side.try_clone() else {
-        kill_now(child);
-        return None;
-    };
-    let Ok(shutdown_socket) = app_side.try_clone() else {
-        kill_now(child);
-        return None;
+    let mut child = command.spawn()?;
+    let streams = child
+        .stderr
+        .take()
+        .ok_or(std::io::Error::from(ErrorKind::BrokenPipe))
+        .and_then(|stderr| Ok((stderr, app_side.try_clone()?, app_side.try_clone()?)));
+    let (stderr, writer_stream, shutdown_socket) = match streams {
+        Ok(streams) => streams,
+        Err(error) => {
+            kill_now(child);
+            return Err(error);
+        }
     };
 
-    thread::spawn(move || drain_stderr(stderr));
+    let (diagnostics_tx, diagnostics) = std_mpsc::channel::<String>();
+    thread::spawn(move || drain_stderr(stderr, diagnostics_tx));
     let (to_helper_tx, to_helper_rx) = std_mpsc::channel::<AppToHelper>();
     thread::spawn(move || write_loop(writer_stream, to_helper_rx));
     let pending_frame = Arc::new(AtomicBool::new(false));
     let read_pending_frame = pending_frame.clone();
-    thread::spawn(move || read_loop(app_side, memory.for_app, helper_tx, read_pending_frame));
+    thread::spawn(move || {
+        read_loop(app_side, memory.for_app, &helper_tx, read_pending_frame);
+        let diagnostics = diagnostics.recv_timeout(TERMINATE_GRACE).ok();
+        let _ = helper_tx.blocking_send(FromHelper::Ended { diagnostics });
+    });
 
-    Some(HelperLaunch { child, to_helper: to_helper_tx, socket: shutdown_socket, pending_frame })
+    Ok(HelperLaunch { child, to_helper: to_helper_tx, socket: shutdown_socket, pending_frame })
 }
 
 fn write_loop(mut stream: UnixStream, messages: std_mpsc::Receiver<AppToHelper>) {
@@ -884,7 +919,7 @@ fn write_loop(mut stream: UnixStream, messages: std_mpsc::Receiver<AppToHelper>)
 fn read_loop(
     mut stream: UnixStream,
     memory: std::fs::File,
-    helper_tx: mpsc::Sender<FromHelper>,
+    helper_tx: &mpsc::Sender<FromHelper>,
     pending_frame: Arc<AtomicBool>,
 ) {
     let mut pending = Vec::new();
@@ -927,7 +962,7 @@ fn read_loop(
             Err(_) => break,
         }
     }
-    let _ = helper_tx.blocking_send(FromHelper::Ended);
+    let _ = stream.shutdown(std::net::Shutdown::Both);
 }
 
 fn read_frame(memory: &std::fs::File, descriptor: FrameDescriptor) -> Option<Arc<RenderImage>> {
@@ -953,25 +988,26 @@ fn read_frame(memory: &std::fs::File, descriptor: FrameDescriptor) -> Option<Arc
     Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])))
 }
 
-fn drain_stderr(mut stderr: ChildStderr) {
-    let mut total = 0usize;
-    let mut warned = false;
+fn drain_stderr(mut stderr: ChildStderr, diagnostics: std_mpsc::Sender<String>) {
+    let mut tail = Vec::new();
     let mut chunk = [0u8; 4096];
     loop {
         match stderr.read(&mut chunk) {
-            Ok(0) => return,
+            Ok(0) => break,
             Ok(read) => {
-                total += read;
-                if total > STDERR_BYTE_LIMIT && !warned {
-                    warned = true;
-                    tracing::warn!(
-                        bytes = total,
-                        "the page helper's diagnostics exceeded the limit"
-                    );
-                }
+                tail.extend_from_slice(&chunk[..read]);
+                tail.drain(..tail.len().saturating_sub(STDERR_BYTE_LIMIT));
             }
             Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-            Err(_) => return,
+            Err(error) => {
+                tail.extend_from_slice(error.to_string().as_bytes());
+                break;
+            }
         }
     }
+    let tail = String::from_utf8_lossy(&tail).trim().to_owned();
+    if !tail.is_empty() {
+        tracing::warn!(%tail, "the page helper reported diagnostics");
+    }
+    let _ = diagnostics.send(tail);
 }

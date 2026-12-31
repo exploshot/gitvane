@@ -10,7 +10,10 @@ pub struct EventPacer {
 
 impl EventPacer {
     pub fn starts_interval(&mut self, event: PageEvent) -> bool {
-        self.pending.retain(|known| *known != event);
+        self.pending.retain(|known| {
+            *known != event
+                && !matches!((known, &event), (PageEvent::Routed { .. }, PageEvent::Routed { .. }))
+        });
         self.pending.push(event);
         !mem::replace(&mut self.waiting, true)
     }

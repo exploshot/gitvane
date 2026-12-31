@@ -1,6 +1,6 @@
 // Document's wire shape gained fields, so a stale helper or
 // app from before must fail the handshake instead of misreading the frame.
-pub const PROTOCOL_VERSION: u16 = 3;
+pub const PROTOCOL_VERSION: u16 = 4;
 
 pub const MESSAGE_LENGTH_PREFIX_BYTES: usize = size_of::<u32>();
 // Covers a MAX_SCRIPT_MESSAGE_UTF16_UNITS page message escaped worst case

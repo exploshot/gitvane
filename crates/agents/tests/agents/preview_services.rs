@@ -73,6 +73,10 @@ fn the_disk_is_held_still_only_while_the_state_is_kept() {
     let supervisor = std::thread::spawn(move || {
         read_message(&mut guest);
         send_message(&mut guest, br#"{"service":"db","state":"ready","seconds":1.0}"#);
+        for state in ["running", "ready"].repeat(64) {
+            let change = serde_json::json!({"service": "db", "state": state, "seconds": 1.0});
+            send_message(&mut guest, change.to_string().as_bytes());
+        }
         let freeze = read_message(&mut guest);
         asked.lock().expect("asked").push(freeze);
         send_message(&mut guest, br#"{"state":"frozen"}"#);

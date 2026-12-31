@@ -18,8 +18,8 @@ assert SPEC.loader is not None
 module = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(module)
 ROOT = MODULE_PATH.parents[2]
-AARCH64_LINUX_AGENT_TEST_COUNT = 227
-AARCH64_LINUX_AGENT_NAME_DIGEST = '5b64ddeefc5c1afd48e7dc45a8e1bd74a1a5f7c6561c35bba775a8bb4175bf69'
+AARCH64_LINUX_AGENT_TEST_COUNT = 228
+AARCH64_LINUX_AGENT_NAME_DIGEST = '404743fd0dbef49bd009b10310ec9349e685c0fc48e54de0eddda6cd76971a31'
 
 
 def repin_module():

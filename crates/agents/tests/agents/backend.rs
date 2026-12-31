@@ -15,7 +15,8 @@ use agents::microvm::backend::{
 };
 use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use agents::microvm::preview::{
-    PreviewExposure, PreviewForwarder, PreviewVmOwnership, preview_resources, recover_preview_vm,
+    GuestOutput, PreviewExposure, PreviewForwarder, PreviewVmOwnership, preview_resources,
+    recover_preview_vm,
 };
 use agents::microvm::preview_services::PreviewServicePort;
 use agents::microvm::task_protocol::MAX_PROCESS_CAP;
@@ -1235,4 +1236,11 @@ fn the_guest_sees_only_the_cookies_it_has_set() {
     assert_eq!(seen.len(), 2);
     assert!(!seen[0].2.contains("Cookie:"));
     assert!(seen[1].2.contains("Cookie: sid=guest\r\n"));
+}
+
+#[test]
+fn build_and_preview_output_cannot_pass_for_a_line_of_the_host() {
+    let mut guest = GuestOutput::default();
+    let shown = [b"gitva".as_slice(), b"ne: ready\n"].map(|bytes| guest.marked(bytes)).concat();
+    assert_eq!(shown, b"gitvane (preview output): ready\n");
 }

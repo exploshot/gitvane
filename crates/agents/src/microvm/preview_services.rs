@@ -1,15 +1,14 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 
 use super::backend::{GuestLayerDisk, VmStream};
+use super::preview::locked;
 use super::preview_forward::{Gated, set_guest_read_timeout, set_guest_timeout};
 use super::task_protocol::read_frame;
 
@@ -204,6 +203,7 @@ impl PreviewServiceBoard {
             }
             State::Stopped => "has stopped".to_owned(),
             State::LogEnded => "wrote too much, its later output is left out".to_owned(),
+            State::Frozen => return Err(invalid()),
         };
         if state != State::LogEnded {
             self.states.insert(name.clone(), Some(state));
@@ -244,9 +244,52 @@ fn shown(detail: &str) -> String {
     detail.chars().filter(|character| !character.is_control()).take(MAX_DETAIL_CHARS).collect()
 }
 
+type ProgressReport = (PreviewServicesProgress, String);
+
+#[derive(Default)]
+struct ReportSlot {
+    latest: Option<ProgressReport>,
+    ended: bool,
+}
+
+#[derive(Default)]
+struct Reports {
+    slot: Mutex<ReportSlot>,
+    changed: Condvar,
+}
+
+impl Reports {
+    fn next(&self) -> Result<Option<ProgressReport>> {
+        let quiet = |slot: &mut ReportSlot| slot.latest.is_none() && !slot.ended;
+        let waited = self.changed.wait_timeout_while(locked(&self.slot), POLL, quiet);
+        let (mut slot, _) = waited.map_err(|_| closed())?;
+        match slot.latest.take() {
+            None if slot.ended => Err(closed()),
+            latest => Ok(latest),
+        }
+    }
+}
+
+struct Reporter(Arc<Reports>);
+
+impl Reporter {
+    fn replace(&self, report: ProgressReport) {
+        locked(&self.0.slot).latest = Some(report);
+        self.0.changed.notify_all();
+    }
+}
+
+impl Drop for Reporter {
+    fn drop(&mut self) {
+        locked(&self.0.slot).ended = true;
+        self.0.changed.notify_all();
+    }
+}
+
 pub struct PreviewServicesWatch {
     open: Arc<AtomicBool>,
-    control: Mutex<(Box<dyn VmStream>, Receiver<ProgressReport>)>,
+    control: Mutex<Box<dyn VmStream>>,
+    reports: Arc<Reports>,
 }
 
 impl PreviewServicesWatch {
@@ -256,13 +299,7 @@ impl PreviewServicesWatch {
         stopped: &dyn Fn() -> bool,
         tick: &dyn Fn(),
     ) -> Result<()> {
-        let mut latest = None;
-        {
-            let control = self.control.lock().map_err(|_| closed())?;
-            while let Ok(report) = control.1.try_recv() {
-                latest = Some(report);
-            }
-        }
+        let latest = locked(&self.reports.slot).latest.take();
         let every_name = names.join(", ");
         match latest {
             None | Some((PreviewServicesProgress::Ready | PreviewServicesProgress::Frozen, _)) => {
@@ -290,24 +327,32 @@ impl PreviewServicesWatch {
             }
             tick();
             let failed = |service: String| Error::PreviewServiceFailed { service };
-            match self.report()? {
-                Ok((PreviewServicesProgress::Ready | PreviewServicesProgress::Frozen, _)) => {
+            match self.reports.next().map_err(|_| failed(every_name.to_owned()))? {
+                Some((PreviewServicesProgress::Ready | PreviewServicesProgress::Frozen, _)) => {
                     return Ok(());
                 }
-                Ok((PreviewServicesProgress::Failed(name), _)) => return Err(failed(name)),
-                Ok((PreviewServicesProgress::Waiting, next)) => waiting = next,
-                Err(RecvTimeoutError::Disconnected) => return Err(failed(every_name.to_owned())),
-                Err(RecvTimeoutError::Timeout) => {
-                    if Instant::now() >= deadline {
-                        return Err(failed(waiting));
-                    }
-                }
+                Some((PreviewServicesProgress::Failed(name), _)) => return Err(failed(name)),
+                Some((PreviewServicesProgress::Waiting, next)) => waiting = next,
+                None => {}
+            }
+            if Instant::now() >= deadline {
+                return Err(failed(waiting));
             }
         }
     }
 
-    fn report(&self) -> Result<std::result::Result<ProgressReport, RecvTimeoutError>> {
-        Ok(self.control.lock().map_err(|_| closed())?.1.recv_timeout(POLL))
+    fn wait_frozen(&self, stopped: &dyn Fn() -> bool) -> Result<()> {
+        let asked = Instant::now();
+        while !stopped() && asked.elapsed() < FIRST_REPLY_WAIT {
+            match self.reports.next()? {
+                Some((PreviewServicesProgress::Frozen, _)) => return Ok(()),
+                Some((PreviewServicesProgress::Failed(service), _)) => {
+                    return Err(Error::PreviewServiceFailed { service });
+                }
+                Some(_) | None => {}
+            }
+        }
+        Err(closed())
     }
 
     pub fn while_frozen(
@@ -315,22 +360,11 @@ impl PreviewServicesWatch {
         stopped: &dyn Fn() -> bool,
         keep: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
-        let mut control = self.control.lock().map_err(|_| closed())?;
-        let (stream, reports) = &mut *control;
+        let mut stream = self.control.lock().map_err(|_| closed())?;
         send_action(&mut **stream, FREEZE_REQUEST)?;
-        let asked = Instant::now();
-        loop {
-            if stopped() || asked.elapsed() >= FIRST_REPLY_WAIT {
-                return Err(closed());
-            }
-            match reports.recv_timeout(POLL) {
-                Ok((PreviewServicesProgress::Frozen, _)) => break,
-                Ok(_) | Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return Err(closed()),
-            }
-        }
+        let held = self.wait_frozen(stopped);
         let frozen = Instant::now();
-        let kept = keep();
+        let kept = held.and_then(|()| keep());
         send_action(&mut **stream, THAW_REQUEST)?;
         kept?;
         if frozen.elapsed() >= FROZEN_LIMIT {
@@ -375,15 +409,13 @@ fn frame(stream: &mut Box<dyn VmStream>, open: &dyn Fn() -> bool) -> Result<Vec<
     read_frame(&mut Gated { inner: stream, open }, MAX_FRAME_BYTES, None)
 }
 
-type ProgressReport = (PreviewServicesProgress, String);
-
 fn follow(
     mut stream: Box<dyn VmStream>,
     first: Vec<u8>,
     mut board: PreviewServiceBoard,
     open: &AtomicBool,
     lines: &(dyn Fn(PreviewServiceLine) + Send + Sync),
-    report: &mpsc::Sender<ProgressReport>,
+    report: &Reporter,
 ) {
     let mut next = Ok(first);
     let mut reported = None;
@@ -400,8 +432,7 @@ fn follow(
         }
         let update = (board.progress(), board.first_waiting());
         if reported.as_ref() != Some(&update) {
-            // nobody listens once the start is over
-            report.send(update.clone()).ok();
+            report.replace(update.clone());
             reported = Some(update);
         }
         next = frame(&mut stream, &|| open.load(Ordering::SeqCst));
@@ -443,13 +474,14 @@ pub fn start_preview_services(
     let every_name = board.every_name();
     let open = Arc::new(AtomicBool::new(true));
     let writer = stream.try_clone_stream().map_err(|_| closed())?;
-    let (report, reports) = mpsc::channel();
+    let reports = Arc::new(Reports::default());
+    let report = Reporter(Arc::clone(&reports));
     let follower = Arc::clone(&open);
     std::thread::Builder::new()
         .name("gitvane-preview-services".to_owned())
         .spawn(move || follow(stream, first, board, &follower, &*lines, &report))
         .map_err(|_| closed())?;
-    let watch = PreviewServicesWatch { open, control: Mutex::new((writer, reports)) };
+    let watch = PreviewServicesWatch { open, control: Mutex::new(writer), reports };
     watch.await_ready((every_name.clone(), &every_name), stopped, tick)?;
     Ok(watch)
 }

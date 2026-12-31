@@ -5,7 +5,7 @@ use crate::repository_scope::{GrantSource, RepositoryScope, repository_identity_
 use agents::ContainedWorkerBackend;
 use agents::microvm::backend::{AccountDisks, GuestLayerDisk};
 use agents::microvm::overlay::ScratchRoot;
-use agents::microvm::preview::MicroVmPreviewLauncher;
+use agents::microvm::preview::{GuestOutput, MicroVmPreviewLauncher};
 use agents::microvm::session::{
     GuestTransport, MicroVmRunner, MicroVmSession, MicroVmWorkerBackend, NativeGuestTransport,
     NativeSessionBackend, ResourceLimits, SessionArtifactFiles, SessionArtifacts, SessionCapacity,
@@ -545,6 +545,7 @@ impl MicroVmBundle {
             let run = session.run_guest_task(&task);
             tokio::pin!(run);
             let mut events_open = true;
+            let mut guest = GuestOutput::default();
             let mut checks = tokio::time::interval(BUILDER_CHECK_INTERVAL);
             loop {
                 tokio::select! {
@@ -559,7 +560,7 @@ impl MicroVmBundle {
                             SessionEvent::Stdout { bytes, .. }
                             | SessionEvent::Stderr { bytes, .. },
                         ) => {
-                            output(bytes.as_slice());
+                            output(&guest.marked(bytes.as_slice()));
                             progress(UserLayerBuildStage::Building)?;
                         }
                         Some(SessionEvent::EgressDenied { host, reason, .. }) => {

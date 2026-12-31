@@ -615,17 +615,41 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
     }
 }
 
-fn locked(state: &Mutex<PreviewTaskState>) -> MutexGuard<'_, PreviewTaskState> {
+pub(super) fn locked<T>(state: &Mutex<T>) -> MutexGuard<'_, T> {
     match state.lock() {
         Ok(state) => state,
         Err(poisoned) => poisoned.into_inner(),
     }
 }
 
+#[derive(Default)]
+pub struct GuestOutput {
+    mark_bytes: usize,
+}
+
+impl GuestOutput {
+    pub fn marked(&mut self, bytes: &[u8]) -> Vec<u8> {
+        let mut shown = Vec::with_capacity(bytes.len());
+        for byte in bytes {
+            if *byte == HOST_LINE_MARK[self.mark_bytes] {
+                self.mark_bytes += 1;
+            } else {
+                self.mark_bytes = usize::from(*byte == HOST_LINE_MARK[0]);
+            }
+            if self.mark_bytes == HOST_LINE_MARK.len() {
+                self.mark_bytes = 0;
+                shown.extend_from_slice(GUEST_LINE_MARK);
+            }
+            shown.push(*byte);
+        }
+        shown
+    }
+}
+
 struct PreviewTaskState {
     logs: VecDeque<u8>,
     received: u64,
-    mark_bytes: usize,
+    guest: GuestOutput,
     terminal: Option<bool>,
     time_limit: bool,
 }
@@ -635,7 +659,7 @@ impl PreviewTaskState {
         Self {
             logs: VecDeque::new(),
             received: 0,
-            mark_bytes: 0,
+            guest: GuestOutput::default(),
             terminal: None,
             time_limit: false,
         }
@@ -653,19 +677,7 @@ impl PreviewTaskState {
     }
 
     fn push_guest(&mut self, bytes: &[u8]) {
-        let mut shown = Vec::with_capacity(bytes.len());
-        for byte in bytes {
-            if *byte == HOST_LINE_MARK[self.mark_bytes] {
-                self.mark_bytes += 1;
-            } else {
-                self.mark_bytes = usize::from(*byte == HOST_LINE_MARK[0]);
-            }
-            if self.mark_bytes == HOST_LINE_MARK.len() {
-                self.mark_bytes = 0;
-                shown.extend_from_slice(GUEST_LINE_MARK);
-            }
-            shown.push(*byte);
-        }
+        let shown = self.guest.marked(bytes);
         self.push(&shown);
     }
 

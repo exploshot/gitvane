@@ -593,7 +593,7 @@ pub struct RepositoryPullRequestsModel {
     stacks: StackLeads,
     ci: Option<CiInsightsBody>,
     deployed: Option<DeployedPreview>,
-    looked_up_deployments: HashMap<DeploymentLookup, Option<DeployedPreview>>,
+    looked_up_deployments: HashMap<DeploymentLookup, DeployedPreview>,
     conversation: Option<Vec<ConversationComment>>,
     pub linked_issues: LinkedIssueKeys,
     pub bar: PullRequestBarState,
@@ -1059,7 +1059,7 @@ impl RepositoryPullRequestsModel {
 
     pub fn recall_deployed_preview(&mut self, lookup: &DeploymentLookup) -> bool {
         let Some(found) = self.looked_up_deployments.get(lookup) else { return false };
-        self.deployed.clone_from(found);
+        self.deployed = Some(found.clone());
         true
     }
 
@@ -1070,7 +1070,7 @@ impl RepositoryPullRequestsModel {
         lookup: Option<DeploymentLookup>,
         found: Option<DeployedPreview>,
     ) {
-        if let Some(lookup) = lookup {
+        if let (Some(lookup), Some(found)) = (lookup, &found) {
             self.looked_up_deployments.insert(lookup, found.clone());
         }
         if self.selected == Some(number) && self.repository.as_ref() == Some(repository) {

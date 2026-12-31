@@ -20,7 +20,7 @@ use crate::preview_image_source::{
 };
 use crate::preview_services::{self, ServiceInputs};
 use crate::preview_setup::PreviewSetupChoices;
-use crate::preview_start_script::start_script;
+use crate::preview_start_script::{chosen_script, start_scripts};
 
 const HELD_VALUE: &str = "held";
 const DEVCONTAINER_DIRECTORY: &str = ".devcontainer";
@@ -275,7 +275,7 @@ fn planned_compose(
     let Some(mut services) = compose_services(directory, &document) else { return Ok(None) };
     let script = match chosen {
         Some(_) => None,
-        None => start_script(reader, path, inputs.script.as_deref())?,
+        None => chosen_script(start_scripts(reader, path)?, inputs.script.as_deref()),
     };
     let scripted = chosen.is_some() || script.is_some();
     let planned = preview_services::service_plan(reader, directory, text, (inputs, scripted))?;
@@ -681,7 +681,8 @@ impl Recipes {
         };
         let values =
             choices.held.iter().map(|name| (name.clone(), HELD_VALUE.to_owned())).collect();
-        let inputs = ServiceInputs { builds, values, script: None };
+        let script = choices.start_script.clone();
+        let inputs = ServiceInputs { builds, values, script };
         candidates
             .into_iter()
             .map(|(source, owner, path)| found(reader, source, owner, (path, &inputs)))

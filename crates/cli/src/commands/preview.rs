@@ -82,6 +82,8 @@ const INVALID_COMMAND_LINE: &str = "the command is empty, too long or has an ope
 const INVALID_ROUTE: &str = "invalid preview route";
 const HOSTS_NOT_ALLOWED: &str = "The preview cannot start yet. Install hosts outside the known registries need their own approval (--hosts), because code from the pull request could send your source code there: ";
 const SETUP: &str = "preview.setup";
+const NO_START_SCRIPT: &str = "none";
+const SETUP_SCRIPT_HELP: &str = "Start script of the project to run, or none";
 const SETUP_ABOUT: &str = "Show and set what a pull request preview needs to start its backend";
 const SETUP_DOCKERFILE_HELP: &str =
     "Dockerfile that builds an image without a registry; an empty path takes it from a registry";
@@ -413,6 +415,8 @@ pub enum PreviewCommand {
         compose: Option<String>,
         #[arg(long = "dockerfile", value_name = "IMAGE=PATH", value_parser = parse_image_dockerfile, help = SETUP_DOCKERFILE_HELP)]
         dockerfiles: Vec<(String, String)>,
+        #[arg(long, value_name = "PATH", value_parser = crate::parse_text, help = SETUP_SCRIPT_HELP)]
+        start_script: Option<String>,
         #[arg(long, help = "Create the missing passwords, secrets and salts")]
         create: bool,
         #[arg(long, value_name = "PATH", value_parser = crate::parse_path, help = SETUP_VALUES_HELP)]
@@ -996,10 +1000,22 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
         PreviewCommand::Images { pr, approve, fetch } => {
             return run_images(global, pr, approve.as_deref(), *fetch).await;
         }
-        PreviewCommand::Setup { pr, compose, dockerfiles, create, values_file, save } => {
+        PreviewCommand::Setup {
+            pr,
+            compose,
+            dockerfiles,
+            start_script,
+            create,
+            values_file,
+            save,
+        } => {
             let change = PreviewSetupChange {
                 compose_file: compose.clone(),
                 dockerfiles: dockerfiles.clone(),
+                start_script: start_script.as_ref().map(|script| match script.as_str() {
+                    NO_START_SCRIPT => String::new(),
+                    _ => script.clone(),
+                }),
                 create_values: *create,
                 values_file: values_file.clone(),
                 release: *save,
@@ -1008,6 +1024,7 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
                 || *create
                 || compose.is_some()
                 || !dockerfiles.is_empty()
+                || start_script.is_some()
                 || values_file.is_some();
             return run_setup(global, pr, changes.then_some(change)).await;
         }
@@ -1428,6 +1445,7 @@ fn setup_text(setup: &PreviewSetup) -> String {
             .iter()
             .map(|image| format!("image {}: {}", image.image, shown(&image.dockerfile))),
     );
+    lines.push(format!("start script: {}", shown(&setup.start_script)));
     lines.extend(
         setup.values.iter().map(|value| format!("value {}: {:?}", value.name, value.state)),
     );

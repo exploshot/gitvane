@@ -14,6 +14,8 @@ pub struct StoredPreviewSetup {
     pub repository_identity: String,
     pub compose_file: Option<String>,
     pub dockerfiles: BTreeMap<String, String>,
+    #[serde(default)]
+    pub start_script: Option<String>,
     pub created_values: BTreeSet<String>,
     pub taken_values: BTreeSet<String>,
     pub released_to: BTreeSet<String>,

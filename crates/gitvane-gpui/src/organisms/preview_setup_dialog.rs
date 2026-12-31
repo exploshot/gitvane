@@ -8,7 +8,8 @@ use crate::copy;
 use crate::element_ids::{
     PR_PREVIEW_SETUP_BODY_ID, PR_PREVIEW_SETUP_CLOSE_ID, PR_PREVIEW_SETUP_COMPOSE_ID,
     PR_PREVIEW_SETUP_CREATE_ID, PR_PREVIEW_SETUP_FILE_ID, PR_PREVIEW_SETUP_IMAGE_IDS,
-    PR_PREVIEW_SETUP_SAVE_ID, PR_PREVIEW_SETUP_SELECTOR, PR_PREVIEW_SETUP_VALUES_ID,
+    PR_PREVIEW_SETUP_SAVE_ID, PR_PREVIEW_SETUP_SCRIPT_ID, PR_PREVIEW_SETUP_SELECTOR,
+    PR_PREVIEW_SETUP_VALUES_ID,
 };
 use crate::model::{
     PreviewAction, PreviewSetupAction, PreviewSetupForm, PreviewSetupMenu, PreviewSide,
@@ -28,6 +29,36 @@ fn row(
     control: impl IntoElement,
 ) -> Div {
     label_actions_row(selector.into(), label, about, [control.into_any_element()])
+}
+
+fn start_script_row(
+    view: &PreviewSetup,
+    state: SelectState,
+    send: &crate::atoms::ActionHandler<PreviewSetupAction>,
+) -> Div {
+    let choose = |script: &str| PreviewSetupAction::ChooseStartScript(script.to_owned());
+    let choices = std::iter::once((copy::PREVIEW_SETUP_NO_SCRIPT.to_owned(), choose("")))
+        .chain(view.start_scripts.iter().map(|script| (script.clone(), choose(script))))
+        .collect();
+    let shown = match &view.start_script {
+        Some(script) => script.clone(),
+        None => copy::PREVIEW_SETUP_NO_SCRIPT.to_owned(),
+    };
+    let control = select_control(
+        PR_PREVIEW_SETUP_SCRIPT_ID,
+        shown,
+        state,
+        |open: bool| PreviewSetupAction::Menu(open.then_some(PreviewSetupMenu::StartScript)),
+        choices,
+        DropdownAlign::End,
+        send,
+    );
+    row(
+        PR_PREVIEW_SETUP_SCRIPT_ID,
+        copy::PREVIEW_SETUP_SCRIPT,
+        &copy::ABOUT_PREVIEW_START_SCRIPT,
+        control,
+    )
 }
 
 fn rows(
@@ -94,6 +125,9 @@ fn rows(
                 )
                 .child(control),
         ));
+    }
+    if view.compose_file.is_some() {
+        rows.push(start_script_row(view, state(PreviewSetupMenu::StartScript), send));
     }
     rows.extend(view.values.iter().map(|value| {
         let shown = match value.state {

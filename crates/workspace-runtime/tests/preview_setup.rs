@@ -10,6 +10,7 @@ use workspace_runtime::preview_setup::{PreviewSetupChoices, creatable_value};
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const COMPOSE: &str = "services:\n  db:\n    image: postgres:18\n  api:\n    image: shop-local:latest\n    environment:\n      KEY: ${SIGNING_KEY:?set it}\n";
 const MAKEFILE: &str = "build:\n\tdocker build -f backend/Dockerfile.local \\\n\t\t-t shop-local:latest backend\nweb:\n\tcd web && API_URL=http://localhost:8081 pnpm dev\n";
+const SCRIPT: &str = "docker compose -f docker-compose.local.yml up -d\n";
 const FILES: [(&str, &str); 4] = [
     ("web/package.json", r#"{"scripts":{"dev":"vite"}}"#),
     ("backend/docker-compose.local.yml", COMPOSE),
@@ -18,13 +19,14 @@ const FILES: [(&str, &str); 4] = [
 ];
 
 fn detected(held: &[&str]) -> PreviewRecipe {
+    let held = held.iter().map(|name| (*name).to_owned()).collect();
+    proposed(&FILES, PreviewSetupChoices { held, ..PreviewSetupChoices::default() })
+}
+
+fn proposed(files: &[(&str, &str)], choices: PreviewSetupChoices) -> PreviewRecipe {
     let (directory, repository) = fixture();
     let revision =
-        commit_files(&repository, &FILES, &signature("Preview Fixture", "preview@example.test"));
-    let choices = PreviewSetupChoices {
-        held: held.iter().map(|name| (*name).to_owned()).collect(),
-        ..PreviewSetupChoices::default()
-    };
+        commit_files(&repository, files, &signature("Preview Fixture", "preview@example.test"));
     let outcome = preview_configuration(
         directory.path().to_str().expect("path"),
         &revision,
@@ -65,4 +67,14 @@ fn only_passwords_secrets_and_salts_are_created() {
     let asked = ["OAUTH_CLIENT_SECRET", "MAIL_API_KEY", "JWT_SIGNING_KEY", "PUBLIC_SALT", "HOST"];
     assert!(created.iter().all(|name| creatable_value(name)));
     assert!(!asked.iter().any(|name| creatable_value(name)));
+}
+
+#[test]
+fn a_single_start_script_is_chosen_unless_none_is_kept() {
+    let files: Vec<_> = FILES.into_iter().chain([("backend/up.sh", SCRIPT)]).collect();
+    let chosen = proposed(&files, PreviewSetupChoices::default());
+    assert_eq!(chosen.start_script.as_deref(), Some("backend/up.sh"));
+    let none =
+        PreviewSetupChoices { start_script: Some(String::new()), ..PreviewSetupChoices::default() };
+    assert_eq!(proposed(&files, none).start_script, None);
 }

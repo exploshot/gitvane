@@ -1560,6 +1560,11 @@ pub const ABOUT_PREVIEW_DOCKERFILE: About = [
     "A build command in the project that names this image is used by itself.",
     "From a registry downloads the image instead.",
 ];
+pub const ABOUT_PREVIEW_START_SCRIPT: About = [
+    "A script of the project that starts the backend services and fills them with data.",
+    "It runs inside the preview machine, and only after you approve the preview.",
+    "A single matching script is chosen by itself. None starts the services without one.",
+];
 pub const ABOUT_PREVIEW_VALUES: About = [
     "Variables the compose file needs that the repository does not set.",
     "Create makes random passwords, secrets and salts; a file supplies the rest.",

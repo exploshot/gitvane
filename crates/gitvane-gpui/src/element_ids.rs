@@ -2153,6 +2153,7 @@ pub const PR_PREVIEW_FORM_SETUP_ID: &str = "pr-preview-form-setup";
 pub const PR_PREVIEW_SETUP_SELECTOR: &str = "pr-preview-setup";
 pub const PR_PREVIEW_SETUP_BODY_ID: &str = "pr-preview-setup-body";
 pub const PR_PREVIEW_SETUP_COMPOSE_ID: &str = "pr-preview-setup-compose";
+pub const PR_PREVIEW_SETUP_SCRIPT_ID: &str = "pr-preview-setup-script";
 pub const PR_PREVIEW_SETUP_VALUES_ID: &str = "pr-preview-setup-values";
 pub const PR_PREVIEW_SETUP_CREATE_ID: &str = "pr-preview-setup-create";
 pub const PR_PREVIEW_SETUP_FILE_ID: &str = "pr-preview-setup-file";

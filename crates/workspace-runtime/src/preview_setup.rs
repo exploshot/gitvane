@@ -18,6 +18,7 @@ use crate::preview_image_source::{
 };
 use crate::preview_recipe::{compose_document, join, parent, read};
 use crate::preview_services::{ServiceInputs, assignments, service_plan};
+use crate::preview_start_script::{chosen_script, start_scripts};
 use crate::random_hex::random_hex;
 
 const CREATED_SUFFIXES: [&str; 5] = ["_PASSWORD", "_PASS", "_SECRET", "_SECRET_KEY", "_SALT"];
@@ -25,6 +26,7 @@ const ASKED_WORDS: [&str; 6] =
     ["CLIENT_SECRET", "API_KEY", "PRIVATE", "PUBLIC", "SIGNING", "ENCRYPTION"];
 const CREATED_VALUE_BYTES: usize = 32;
 const UNKNOWN_COMPOSE: &str = "the pull request has no such compose file";
+const UNKNOWN_SCRIPT: &str = "the pull request has no such start script";
 const UNKNOWN_DOCKERFILE: &str = "the pull request has no such Dockerfile or image";
 const UNREADABLE_VALUES_FILE: &str = "the file with values cannot be read";
 const UNREADABLE_VALUES: &str = "the kept preview values cannot be read";
@@ -53,6 +55,7 @@ impl PreviewValueStore for UnavailableValueStore {
 pub struct PreviewSetupChoices {
     pub compose_file: Option<String>,
     pub dockerfiles: BTreeMap<String, String>,
+    pub start_script: Option<String>,
     pub held: BTreeSet<String>,
 }
 
@@ -86,6 +89,8 @@ pub struct PreviewSetup {
     pub compose_file: Option<String>,
     pub compose_files: Vec<String>,
     pub dockerfiles: Vec<String>,
+    pub start_script: Option<String>,
+    pub start_scripts: Vec<String>,
     pub images: Vec<PreviewSetupImage>,
     pub values: Vec<PreviewSetupValue>,
     pub released: bool,
@@ -95,6 +100,7 @@ pub struct PreviewSetup {
 pub struct PreviewSetupChange {
     pub compose_file: Option<String>,
     pub dockerfiles: Vec<(String, String)>,
+    pub start_script: Option<String>,
     pub create_values: bool,
     pub values_file: Option<PathBuf>,
     pub release: bool,
@@ -171,8 +177,13 @@ fn named(repository_path: &str, revision: &str, stored: &StoredPreviewSetup) -> 
             }
         })
         .collect();
+    let scripts = start_scripts(&reader, &path).map_err(rejected)?;
+    view.start_scripts = scripts.iter().map(|script| script.path.clone()).collect();
+    view.start_script =
+        chosen_script(scripts, stored.start_script.as_deref()).map(|script| script.path);
     let inputs = ServiceInputs { builds, ..ServiceInputs::default() };
-    let planned = service_plan(&reader, parent(&path), &text, (&inputs, false));
+    let scripted = view.start_script.is_some();
+    let planned = service_plan(&reader, parent(&path), &text, (&inputs, scripted));
     if let Some(planned) = planned.map_err(rejected)? {
         missing = planned
             .plan
@@ -223,6 +234,7 @@ impl PreviewService {
         Ok(PreviewSetupChoices {
             compose_file: stored.compose_file,
             dockerfiles: stored.dockerfiles,
+            start_script: stored.start_script,
             held,
         })
     }
@@ -302,9 +314,16 @@ impl PreviewService {
             stored.compose_file = Some(compose_file);
         }
         stored.dockerfiles.extend(change.dockerfiles.iter().cloned());
+        if let Some(start_script) = &change.start_script {
+            stored.start_script = Some(start_script.clone());
+        }
         let (view, missing) = self.named_setup(repository_path, identity, stored.clone()).await?;
         if stored.compose_file.as_ref().is_some_and(|file| !view.compose_files.contains(file)) {
             return Err(refused(UNKNOWN_COMPOSE));
+        }
+        let unknown = |script: &String| !script.is_empty() && !view.start_scripts.contains(script);
+        if change.start_script.as_ref().is_some_and(unknown) {
+            return Err(refused(UNKNOWN_SCRIPT));
         }
         let known = |(image, dockerfile): &(String, String)| {
             view.images.iter().any(|held| held.image == *image)

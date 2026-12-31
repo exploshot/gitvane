@@ -39,17 +39,15 @@ pub fn start_scripts(
     Ok(scripts)
 }
 
-pub fn start_script(
-    reader: &RevisionBlobReader<'_>,
-    compose_file: &str,
+pub fn chosen_script(
+    scripts: Vec<PreviewRecipeFile>,
     kept: Option<&str>,
-) -> Result<Option<PreviewRecipeFile>, PreviewRejection> {
-    let scripts = start_scripts(reader, compose_file)?;
-    Ok(match kept {
+) -> Option<PreviewRecipeFile> {
+    match kept {
         Some(kept) => scripts.into_iter().find(|script| script.path == kept),
         None => match scripts.as_slice() {
             [only] => Some(only.clone()),
             _ => None,
         },
-    })
+    }
 }

@@ -7,6 +7,7 @@ use super::pull_request_preview::PreviewModel;
 pub enum PreviewSetupMenu {
     Compose,
     Image(usize),
+    StartScript,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +16,7 @@ pub enum PreviewSetupAction {
     Menu(Option<PreviewSetupMenu>),
     ChooseCompose(String),
     ChooseDockerfile(String, String),
+    ChooseStartScript(String),
     CreateValues,
     TakeFile,
     Save,

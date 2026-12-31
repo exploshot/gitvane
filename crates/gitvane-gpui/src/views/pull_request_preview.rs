@@ -1214,6 +1214,9 @@ impl PullRequestPreviewHost {
                 dockerfiles: vec![(image, dockerfile)],
                 ..PreviewSetupChange::default()
             },
+            PreviewSetupAction::ChooseStartScript(script) => {
+                PreviewSetupChange { start_script: Some(script), ..PreviewSetupChange::default() }
+            }
             PreviewSetupAction::CreateValues => PreviewSetupChange {
                 create_values: true,
                 release: true,

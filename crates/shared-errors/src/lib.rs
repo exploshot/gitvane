@@ -945,11 +945,7 @@ pub enum Error {
     #[error("no git repository found at or above '{}'", path.display())]
     RepositoryNotFound { path: PathBuf },
 
-    #[error(
-        "'{}' is a {kind} repository. GitVane recognises {kind} repositories but cannot read \
-         them yet: it opens Git repositories only",
-        path.display()
-    )]
+    #[error("{}", kind.refusal(path))]
     UnsupportedRepository { path: PathBuf, kind: ForeignRepositoryKind },
 
     #[error(

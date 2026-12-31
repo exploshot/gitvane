@@ -1,5 +1,5 @@
 use git_engine::{jujutsu_manages, require_without_jujutsu};
-use shared_errors::Error;
+use shared_errors::{Error, ForeignRepositoryKind};
 
 #[test]
 fn a_jujutsu_store_beside_git_marks_the_repository_and_its_linked_worktrees() {
@@ -16,5 +16,20 @@ fn a_jujutsu_store_beside_git_marks_the_repository_and_its_linked_worktrees() {
     assert!(matches!(
         require_without_jujutsu(root, repo.commondir()),
         Err(Error::JujutsuRepository)
+    ));
+}
+
+#[test]
+fn a_jujutsu_folder_without_git_is_named_instead_of_reported_as_missing() {
+    let fixture = tempfile::tempdir().unwrap();
+    let workspace = fixture.path().canonicalize().unwrap();
+    std::fs::create_dir(workspace.join(".jj")).unwrap();
+
+    let missing = Error::RepositoryNotFound { path: workspace.clone() };
+
+    assert!(matches!(
+        git_engine::explain_missing_repository(missing),
+        Error::UnsupportedRepository { path, kind: ForeignRepositoryKind::Jujutsu }
+            if path == workspace
     ));
 }

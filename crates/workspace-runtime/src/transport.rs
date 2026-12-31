@@ -67,7 +67,7 @@ impl shared_types::remote_protocol::RpcOperation for TransportOperation {
     }
 }
 impl TransportOperation {
-    fn keeps_jujutsu_state(&self) -> Result<bool, Error> {
+    pub fn keeps_jujutsu_state(&self) -> Result<bool, Error> {
         Ok(match self {
             Self::Fetch { request } | Self::Unshallow { request } => {
                 git_engine::fetch_preserves_local_branches(&request.refspecs)?

@@ -3,7 +3,7 @@ use std::path::Path;
 
 use shared_errors::Error;
 
-const JUJUTSU_DIRECTORY: &str = ".jj";
+pub(crate) const JUJUTSU_DIRECTORY: &str = ".jj";
 const JUJUTSU_STORE: &str = "repo";
 const GIT_DIRECTORY: &str = ".git";
 const DETECT_OPERATION: &str = "detect_jujutsu";

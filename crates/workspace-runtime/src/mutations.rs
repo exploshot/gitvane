@@ -657,7 +657,7 @@ impl MutationOperation {
         }
     }
 
-    pub(crate) fn keeps_jujutsu_state(&self) -> bool {
+    pub fn keeps_jujutsu_state(&self) -> bool {
         matches!(
             self,
             Self::SaveWorkingFile { .. }

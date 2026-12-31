@@ -3,8 +3,13 @@ use std::path::Path;
 use shared_errors::{Error, ForeignRepositoryKind};
 use shared_types::RepositoryUnavailableReason;
 
-const FOREIGN_CONTROL_DIRECTORIES: [(&str, ForeignRepositoryKind); 2] =
-    [(".lore", ForeignRepositoryKind::Lore), (".urc", ForeignRepositoryKind::Lore)];
+use crate::jujutsu::JUJUTSU_DIRECTORY;
+
+const FOREIGN_CONTROL_DIRECTORIES: [(&str, ForeignRepositoryKind); 3] = [
+    (".lore", ForeignRepositoryKind::Lore),
+    (".urc", ForeignRepositoryKind::Lore),
+    (JUJUTSU_DIRECTORY, ForeignRepositoryKind::Jujutsu),
+];
 const GIT_DIRECTORY: &str = ".git";
 const GIT_DIRECTORY_POINTER_PREFIX: &str = "gitdir:";
 const HEAD_FILE: &str = "HEAD";

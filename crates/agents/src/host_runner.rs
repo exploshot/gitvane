@@ -269,6 +269,7 @@ struct SupervisedHost {
     child: tokio::process::Child,
     host_key: Option<HostKeyRunCredential>,
     conflict_bundle: Option<tempfile::TempDir>,
+    _lifeline: Option<std::io::PipeWriter>,
 }
 
 impl SupervisedHost {
@@ -342,7 +343,7 @@ impl HostSession {
         conflict_bundle: Option<tempfile::TempDir>,
     ) -> Arc<Self> {
         let GuardedHostProcess { guard, io } = spawned;
-        let HostProcessIo { child, input, stdout, stderr } = io;
+        let HostProcessIo { child, input, stdout, stderr, lifeline } = io;
         let redactor = match &host_relay {
             Some(relay) => relay.redactor.clone(),
             None => RunValueRedactor::default(),
@@ -355,7 +356,8 @@ impl HostSession {
         let clock = Arc::<RunClock>::default();
         let run_clock = Arc::clone(&clock);
         let id = session_id.clone();
-        let mut supervised = SupervisedHost { guard, child, host_key, conflict_bundle };
+        let mut supervised =
+            SupervisedHost { guard, child, host_key, conflict_bundle, _lifeline: lifeline };
         let started = tokio::time::Instant::now();
         let handle = tokio::spawn(async move {
             let progress = Arc::new(OutputProgress::default());

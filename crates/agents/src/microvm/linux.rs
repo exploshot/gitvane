@@ -90,7 +90,6 @@ const UNTRUSTED_MODE_BITS: u32 = 0o077;
 const ROOT_UID: u32 = 0;
 const SINGLE_LINK: u64 = 1;
 const FIRST_NON_STD_FD: u32 = 3;
-const F_SETSIG: libc::c_int = 10;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_STOP_GRACE: Duration = Duration::from_secs(60);
@@ -1862,19 +1861,13 @@ pub fn prepare_child(
     files: &[&File],
     working_directory: Option<&File>,
 ) -> io::Result<io::PipeWriter> {
-    let (parent_end, lifeline) = io::pipe()?;
     command.env_clear().env("PATH", CHILD_PATH);
     let descriptors: Vec<i32> = files.iter().map(|file| file.as_raw_fd()).collect();
     let directory_descriptor = working_directory.map(|file| file.as_raw_fd());
     unsafe {
         command.pre_exec(move || {
-            let parent_end = parent_end.as_raw_fd();
             let setup = || -> io::Result<()> {
-                if libc::setpgid(0, 0) != 0
-                    || libc::fcntl(parent_end, libc::F_SETOWN, -libc::getpid()) != 0
-                    || libc::fcntl(parent_end, F_SETSIG, libc::SIGKILL) != 0
-                    || libc::fcntl(parent_end, libc::F_SETFL, libc::O_ASYNC) != 0
-                {
+                if libc::setpgid(0, 0) != 0 {
                     return Err(io::Error::last_os_error());
                 }
                 if libc::syscall(
@@ -1886,7 +1879,7 @@ pub fn prepare_child(
                 {
                     return Err(io::Error::last_os_error());
                 }
-                for descriptor in descriptors.iter().chain([&parent_end]) {
+                for descriptor in &descriptors {
                     if libc::fcntl(*descriptor, libc::F_SETFD, 0) != 0 {
                         return Err(io::Error::last_os_error());
                     }
@@ -1901,7 +1894,7 @@ pub fn prepare_child(
             setup().map_err(|_| io::Error::from_raw_os_error(CHILD_ISOLATION_FAILURE_ERRNO))
         });
     }
-    Ok(lifeline)
+    crate::process::end_with_this_program(command)
 }
 
 fn wait_readable(descriptor: &impl std::os::fd::AsFd, deadline: Instant) -> io::Result<bool> {

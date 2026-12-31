@@ -543,7 +543,7 @@ fn host_run_outlives_its_starting_thread_and_ends_with_the_program() {
         let script = write_script(
             &directory,
             "run.sh",
-            "#!/bin/sh\necho $$ > pid.part\nmv pid.part pid\nexec sleep 60\n",
+            "#!/bin/sh\necho $$ > pid.part\nmv pid.part pid\nexec setpriv --pdeathsig clear sleep 60\n",
         );
         let mut context = host_context(&directory, &script);
         context.launch.limits.max_runtime = Duration::from_secs(60);

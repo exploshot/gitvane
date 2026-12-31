@@ -21,7 +21,10 @@ use std::future::Future;
 use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
 #[cfg(target_os = "linux")]
-use std::os::unix::fs::MetadataExt;
+use std::os::{
+    fd::AsRawFd,
+    unix::{fs::MetadataExt, process::CommandExt},
+};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
@@ -55,6 +58,8 @@ const OUTPUT_UNRESERVED: &str = "worker output terminal slots are unavailable";
 const LEADER_UNREAPED: &str = "worker process leader exit status was not collected";
 pub const PROCESS_IDENTITY_JSON_MAX_BYTES: usize = 512;
 const EXECUTABLE_UUID_BYTES: usize = 16;
+#[cfg(target_os = "linux")]
+const F_SETSIG: libc::c_int = 10;
 #[cfg(target_os = "linux")]
 const PROCESS_START_FIELD_INDEX: usize = 19;
 #[cfg(target_os = "macos")]
@@ -263,6 +268,27 @@ pub(crate) fn process_identity_with_executable(pid: u32) -> WorkerResult<Process
         return Err(leader_unreaped());
     }
     Ok(identity)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn end_with_this_program(
+    command: &mut std::process::Command,
+) -> std::io::Result<std::io::PipeWriter> {
+    let (parent_end, lifeline) = std::io::pipe()?;
+    unsafe {
+        command.pre_exec(move || {
+            let parent_end = parent_end.as_raw_fd();
+            if libc::fcntl(parent_end, libc::F_SETOWN, -libc::getpid()) != 0
+                || libc::fcntl(parent_end, F_SETSIG, libc::SIGKILL) != 0
+                || libc::fcntl(parent_end, libc::F_SETFL, libc::O_ASYNC) != 0
+                || libc::fcntl(parent_end, libc::F_SETFD, 0) != 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    Ok(lifeline)
 }
 
 pub(crate) fn child_identity_json(child: &tokio::process::Child) -> WorkerResult<String> {

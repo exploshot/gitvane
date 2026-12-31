@@ -208,8 +208,6 @@ fn a_child_that_fails_its_isolation_setup_is_a_typed_refusal() {
 #[test]
 fn a_helper_that_lost_its_death_signal_still_ends_with_its_parent() {
     const PARENT: &str = "GITVANE_TEST_HELPER_PARENT";
-    const NAME: &str =
-        "linux_backend::a_helper_that_lost_its_death_signal_still_ends_with_its_parent";
     const READY: &str = "helper runs";
     const BOUND: Duration = Duration::from_secs(10);
     if std::env::var_os(PARENT).is_some() {
@@ -224,8 +222,8 @@ fn a_helper_that_lost_its_death_signal_still_ends_with_its_parent() {
         helper.wait().expect("helper exit");
         return;
     }
-    let mut parent = Command::new(std::env::current_exe().expect("test program"))
-        .args(["--exact", NAME, "--nocapture"])
+    let mut parent = git_fixtures::test_process(&git_fixtures::this_test())
+        .arg("--nocapture")
         .env(PARENT, "1")
         .stdout(Stdio::piped())
         .spawn()

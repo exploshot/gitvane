@@ -129,3 +129,8 @@ pub fn fit_gap(gap: FitGap) -> &'static str {
         FitGap::Untested => "Nothing found that tests this part",
     }
 }
+
+pub const FIT_LOADING: &str = "Reading how the changes fit together";
+pub const FIT_NO_CHANGES: &str = "No changes to show";
+pub const FIT_CLOSE: &str = "Close";
+pub const FIT_FAILED: &str = "Could not show how the changes fit together";

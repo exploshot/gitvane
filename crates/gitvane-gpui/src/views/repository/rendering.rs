@@ -74,6 +74,7 @@ impl Render for RepositoryView {
             self.sync_agent_marks(cx);
         }
         self.code_notes.modal.take_focus(window, cx);
+        self.local_fit.modal.take_focus(window, cx);
         self.discard_prompt_modal.take_focus(window, cx);
         self.conflicts_leave.take_focus(window, cx);
         self.submodule_modal.take_focus(window, cx);
@@ -237,6 +238,7 @@ impl Render for RepositoryView {
             .children(self.local_review_send_dialog(cx))
             .children(self.discards_delete_modal(cx))
             .children(self.code_notes_modal(cx))
+            .children(self.local_fit_modal(cx))
             .children(self.code_note_confirmation_modal(cx))
             .children(self.issue_branch_modal(cx))
             .children(self.discard_prompt_modal(cx))

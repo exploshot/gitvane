@@ -321,15 +321,16 @@ pub use review_anchor::{
 };
 pub use review_order::{
     DEFAULT_MAX_STACK_FILES, DEFAULT_MAX_SYMBOL_FANOUT, DEFAULT_MIN_STACK_FILES,
-    DEFAULT_PRIMARY_SCORE_FLOOR, DEFAULT_SECONDARY_SCORE_FLOOR, MAX_REVIEW_DERIVATION_RULES,
-    MAX_REVIEW_GLOB_BYTES, MAX_REVIEW_GLOB_WILDCARDS, MAX_REVIEW_ORDER_RULE_OVERRIDES,
-    MAX_REVIEW_RELATION_WEIGHT, MAX_REVIEW_REPOSITORY_ID_BYTES, MAX_REVIEW_SIGNAL_WEIGHT_MAGNITUDE,
-    MAX_REVIEW_SYMBOL_BYTES, REVIEW_ORDER_RULE_TABLE_VERSION, REVIEW_RELATION_KIND_COUNT,
-    REVIEW_RELATION_KINDS, REVIEW_SIGNAL_COUNT, REVIEW_SIGNALS, ReviewDerivationRule,
-    ReviewNodeRanking, ReviewOrderReason, ReviewOrderRuleOverride, ReviewOrderRuleTable,
-    ReviewOrderRules, ReviewRelation, ReviewRelationEvidence, ReviewRelationKind,
-    ReviewRelationWeight, ReviewRole, ReviewScoreComponent, ReviewSignal, ReviewSignalValue,
-    ReviewSignalWeight, ReviewStackCohesion, UNRELATED_STACK_ID, UNRELATED_STACK_TITLE,
+    DEFAULT_PRIMARY_SCORE_FLOOR, DEFAULT_SECONDARY_SCORE_FLOOR, LocalChange,
+    MAX_REVIEW_DERIVATION_RULES, MAX_REVIEW_GLOB_BYTES, MAX_REVIEW_GLOB_WILDCARDS,
+    MAX_REVIEW_ORDER_RULE_OVERRIDES, MAX_REVIEW_RELATION_WEIGHT, MAX_REVIEW_REPOSITORY_ID_BYTES,
+    MAX_REVIEW_SIGNAL_WEIGHT_MAGNITUDE, MAX_REVIEW_SYMBOL_BYTES, REVIEW_ORDER_RULE_TABLE_VERSION,
+    REVIEW_RELATION_KIND_COUNT, REVIEW_RELATION_KINDS, REVIEW_SIGNAL_COUNT, REVIEW_SIGNALS,
+    ReviewDerivationRule, ReviewNodeRanking, ReviewOrderReason, ReviewOrderRuleOverride,
+    ReviewOrderRuleTable, ReviewOrderRules, ReviewRelation, ReviewRelationEvidence,
+    ReviewRelationKind, ReviewRelationWeight, ReviewRole, ReviewScoreComponent, ReviewSignal,
+    ReviewSignalValue, ReviewSignalWeight, ReviewStackCohesion, UNRELATED_STACK_ID,
+    UNRELATED_STACK_TITLE,
 };
 
 pub mod branch_hygiene;

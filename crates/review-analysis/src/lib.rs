@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 mod fit;
 mod graph;
 mod hunk_walk;
+mod local;
 mod ordering;
 mod patch_header;
 mod phase;
@@ -15,6 +16,7 @@ mod titles;
 mod tokens;
 pub use fit::{FIT_LINKS_PER_PART, FitGap, FitLink, FitPart, FitReport, FitStep, line_naming};
 pub use hunk_walk::{HunkWalk, WALK_EDGE_CAP, WalkEdge, WalkStack, WalkUnit};
+pub use local::{LocalAnalysis, analyze_local_changes};
 pub use patch_header::parse_hunk_header;
 pub use reconciliation::{
     ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,

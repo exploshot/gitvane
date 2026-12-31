@@ -143,3 +143,5 @@ pub const SHORTCUT_ISSUE_START_WORK_LABEL: &str = "Start work on the selected is
 pub const SHORTCUT_ISSUE_GIVE_TO_AGENT_LABEL: &str = "Give the selected issue to an agent";
 pub const SHORTCUT_ISSUE_OPEN_LABEL: &str = "Open the selected issue";
 pub const PALETTE_ACTION_BRANCH_REVIEW: &str = "Review branch";
+pub const PALETTE_ACTION_FIT_UNFINISHED: &str = "How the unfinished work fits together";
+pub const PALETTE_ACTION_FIT_BRANCH: &str = "How this branch fits together";

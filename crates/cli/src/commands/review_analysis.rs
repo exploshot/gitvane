@@ -3,12 +3,12 @@ use std::sync::Arc;
 
 use clap::Subcommand;
 use gitvane_core::review_analysis::{
-    FitGap, FitReport, get_review_analysis_manifest, get_review_analysis_page,
-    get_review_file_diff_for_review, get_review_fit, rank_pull_request_inbox,
+    FitGap, FitReport, HunkWalk, get_review_analysis_manifest, get_review_analysis_page,
+    get_review_file_diff_for_review, get_review_fit, local_fit, rank_pull_request_inbox,
     resolve_review_pull_request_id,
 };
 use shared_errors::Error;
-use shared_types::{ReviewAnalysisScope, WorkspaceReview};
+use shared_types::{LocalChange, ReviewAnalysisScope, WorkspaceReview};
 use workspace_runtime::repository_scope::RepositoryScope;
 
 use crate::GlobalArgs;
@@ -19,6 +19,7 @@ use crate::views;
 
 use super::review::parse_payload;
 
+const REMOTE_SCHEME: &str = "remote";
 const INVALID_REVIEW: &str = "review identity is invalid";
 const INVALID_SCOPE: &str = "review analysis scope is invalid";
 const DIFF_UNAVAILABLE: &str = "review diff is unavailable\n";
@@ -92,9 +93,14 @@ pub enum AnalysisCommand {
         ordinal: u32,
     },
     #[command(about = "Show how the changed parts of a review fit together")]
+    #[command(group = clap::ArgGroup::new("change").required(true))]
     Fit {
-        #[arg(long, value_parser = crate::parse_text, help = "JSON review selection")]
-        review: String,
+        #[arg(long, group = "change", value_parser = crate::parse_text, help = "JSON review selection")]
+        review: Option<String>,
+        #[arg(long, group = "change", help = "Uncommitted changes of this repository")]
+        unfinished: bool,
+        #[arg(long, group = "change", help = "This branch against the default branch")]
+        branch: bool,
     },
     #[command(about = "Rank review analysis findings")]
     Rank,
@@ -118,6 +124,34 @@ impl AnalysisCommand {
     pub fn detached(&self) -> bool {
         true
     }
+}
+
+fn repository_scope_path(chosen: Option<&std::path::Path>) -> Result<String, Failure> {
+    let start = match chosen {
+        Some(path) => path.to_path_buf(),
+        None => std::env::current_dir().map_err(|error| Error::Repo {
+            operation: CURRENT_DIRECTORY_OPERATION,
+            path: None,
+            detail: error.to_string(),
+        })?,
+    };
+    let root = git_engine::discover_repository_root(&start, true)?;
+    Ok(root.to_string_lossy().into_owned())
+}
+
+fn fit_output(walk: &HunkWalk) -> Result<Output, Failure> {
+    let report = FitReport { steps: walk.fit(), units: &walk.units };
+    let text = fit_text(&report);
+    Output::new("review.analysis.fit", &report, text)
+}
+
+fn local_fit_output(path: &str, unfinished: bool) -> Result<Output, Failure> {
+    let change = if unfinished { LocalChange::Unfinished } else { LocalChange::Branch };
+    let mut walk = HunkWalk::default();
+    for page in &local_fit(path, change)?.pages {
+        walk.extend(page);
+    }
+    fit_output(&walk)
 }
 
 async fn repository_scope(global: &GlobalArgs) -> Result<Arc<RepositoryScope>, Failure> {
@@ -145,6 +179,12 @@ async fn repository_scope(global: &GlobalArgs) -> Result<Arc<RepositoryScope>, F
 }
 
 pub async fn run_global(command: AnalysisCommand, global: &GlobalArgs) -> Result<Output, Failure> {
+    if let AnalysisCommand::Fit { review: None, unfinished, .. } = command {
+        if global.remote.is_some() {
+            return Err(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME }.into());
+        }
+        return local_fit_output(&repository_scope_path(global.repo.as_deref())?, unfinished);
+    }
     let app_data_dir = data_dir::app_data_dir()?;
     let sql = Arc::new(store::open_peer_sql_store(&app_data_dir)?);
     let service = super::pr::provider_service(&sql)?;
@@ -213,13 +253,13 @@ pub async fn run_with_context(
                 .join("\n");
             Output::new("review.analysis.page", &page, text)
         }
-        AnalysisCommand::Fit { review } => {
-            let review: WorkspaceReview = parse_payload(&review, INVALID_REVIEW)?;
-            let walk = get_review_fit(&review, sql, service).await?;
-            let report = FitReport { steps: walk.fit(), units: &walk.units };
-            let text = fit_text(&report);
-            Output::new("review.analysis.fit", &report, text)
-        }
+        AnalysisCommand::Fit { review, unfinished, .. } => match review {
+            Some(review) => {
+                let review: WorkspaceReview = parse_payload(&review, INVALID_REVIEW)?;
+                fit_output(&get_review_fit(&review, sql, service).await?)
+            }
+            None => local_fit_output(&repository_scope_path(None)?, unfinished),
+        },
         AnalysisCommand::Rank => {
             let ranking = rank_pull_request_inbox(sql, service).await?;
             let text = ranking

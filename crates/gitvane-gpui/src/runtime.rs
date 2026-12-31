@@ -3,6 +3,7 @@ mod ci_runs;
 mod code_notes;
 mod dependency_insights;
 mod issue_intake;
+mod local_fit;
 mod pull_request_text;
 pub use pull_request_text::PullRequestTextAccess;
 mod palette_search;

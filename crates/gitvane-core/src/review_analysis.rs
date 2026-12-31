@@ -6,15 +6,16 @@ use providers::contract::{
     identity,
     time::{Clock, SystemClock},
 };
-pub use review_analysis::{FitGap, FitReport};
+pub use review_analysis::HunkWalk;
+pub use review_analysis::{FitGap, FitReport, LocalAnalysis};
 use review_analysis::{
-    HunkWalk, InboxRankingContext, InboxRankingInput, InboxRankingWeights,
+    InboxRankingContext, InboxRankingInput, InboxRankingWeights,
     rank_pull_request_inbox as rank_cached_pull_request_inbox,
 };
 use shared_errors::Error;
 use shared_types::{
-    DiffFile, InboxRanking, PR_INBOX_LIST_LIMIT, PrInboxBucket, PrInboxRow, PrQueryState,
-    ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnalysisScope, ReviewFile,
+    DiffFile, InboxRanking, LocalChange, PR_INBOX_LIST_LIMIT, PrInboxBucket, PrInboxRow,
+    PrQueryState, ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnalysisScope, ReviewFile,
     ReviewFileLineCoverage, ReviewNodeId, ReviewOrderRules, ReviewRepositoryProgress,
     WorkspaceReview,
 };
@@ -620,6 +621,11 @@ pub async fn get_review_analysis_page(
 ) -> Result<ReviewAnalysisPage, Error> {
     let scope = current_review_analysis_scope(review, store, provider).await?;
     store.get_review_analysis_page(scope, ordinal).await?.ok_or_else(missing)
+}
+
+pub fn local_fit(repo_path: &str, change: LocalChange) -> Result<LocalAnalysis, Error> {
+    let (base, head) = git_engine::local_change_range(repo_path, change)?;
+    review_analysis::analyze_local_changes(repo_path, &base, &head)
 }
 
 pub async fn get_review_fit(

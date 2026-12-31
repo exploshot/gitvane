@@ -1382,6 +1382,7 @@ pub enum RepositorySurface {
     HistoryPurge,
     Releases,
     BranchReview,
+    Fit(shared_types::LocalChange),
     Settings,
     Management(ManagementTab),
     Discards,

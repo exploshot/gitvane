@@ -1,3 +1,4 @@
+use shared_types::LocalChange;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -381,6 +382,18 @@ const ACTIONS: [ActionSpec; 26] = [
         PaletteAction::LaunchWorker,
         "action-launch-worker",
         copy::PALETTE_ACTION_LAUNCH_WORKER,
+        PaletteNeed::Repository,
+    ),
+    action(
+        PaletteAction::Surface(RepositorySurface::Fit(LocalChange::Unfinished)),
+        "action-fit-unfinished",
+        copy::PALETTE_ACTION_FIT_UNFINISHED,
+        PaletteNeed::Repository,
+    ),
+    action(
+        PaletteAction::Surface(RepositorySurface::Fit(LocalChange::Branch)),
+        "action-fit-branch",
+        copy::PALETTE_ACTION_FIT_BRANCH,
         PaletteNeed::Repository,
     ),
     action(

@@ -639,3 +639,9 @@ impl ReviewOrderRules {
         }
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalChange {
+    Unfinished,
+    Branch,
+}

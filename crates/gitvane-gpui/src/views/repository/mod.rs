@@ -194,6 +194,7 @@ mod commit_suggestion;
 mod comparison;
 mod context_menu;
 mod diff_loading;
+mod local_fit;
 use diff_loading::DiffReading;
 mod graph_navigation;
 mod loading;
@@ -672,6 +673,7 @@ pub struct RepositoryView {
     discards_modal: discards_modal::DiscardsModalState,
     split: split_changes::SplitDialog,
     code_notes: code_notes::CodeNotesState,
+    local_fit: local_fit::LocalFitState,
     issue_branch: Option<(workspace_runtime::mutations::MutationOperation, FocusHandle)>,
     submodule_modal: modal_focus::ModalFocus,
     page_focus: DialogFocus,
@@ -1023,6 +1025,7 @@ impl RepositoryView {
             discards_modal: discards_modal::DiscardsModalState::new(cx),
             split: split_changes::SplitDialog::new(cx),
             code_notes: code_notes::CodeNotesState::new(cx),
+            local_fit: local_fit::LocalFitState::new(cx),
             issue_branch: None,
             submodule_modal: modal_focus::ModalFocus::new(cx),
             page_focus: DialogFocus::new(cx),
@@ -1352,6 +1355,7 @@ impl RepositoryView {
             || self.split_modal_open()
             || self.local_review.sending().is_some()
             || self.code_notes_open()
+            || self.local_fit_open()
             || self.discard_prompt.is_some()
             || self.revision_browser_open()
             || self.rejected_push.pending.is_some()
@@ -1714,6 +1718,7 @@ impl RepositoryView {
             RepositorySurface::Issues => self.show_subview(RepositorySubview::Issues, cx),
             RepositorySurface::Stack => self.show_subview(RepositorySubview::Stacks, cx),
             RepositorySurface::HistoryPurge => self.purge_action(PurgeAction::Open, cx),
+            RepositorySurface::Fit(change) => self.open_local_fit(change, cx),
             RepositorySurface::BranchReview => {
                 self.open_branch_review(cx);
                 cx.notify();

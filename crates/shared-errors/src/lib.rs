@@ -88,9 +88,9 @@ pub mod microvm;
 pub mod sidecar_manifest;
 pub use microvm::{
     GuestBootEvent, GuestBootStage, GuestFetchFailure, GuestImageProbeFailure, HostFailureCause,
-    HostFailureSource, HostFileType, HostLayer, HostMetadata, HostOperation, HostPredicate, HostProgramKind,
-    MicroVmFailureCause, MicroVmRefusal, MicroVmSessionId, MicroVmStage, ProgramDownloadFailure,
-    TeardownResidue, VzErrorDomain, VzOperation,
+    HostFailureSource, HostFileType, HostLayer, HostMetadata, HostOperation, HostPredicate,
+    HostProgramKind, MicroVmFailureCause, MicroVmRefusal, MicroVmSessionId, MicroVmStage,
+    ProgramDownloadFailure, TeardownResidue, VzErrorDomain, VzOperation,
 };
 pub use sidecar_manifest::SidecarManifestError;
 pub mod branch_hygiene;

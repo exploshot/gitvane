@@ -208,6 +208,7 @@ fn transport_rows(result: &TransportResult) -> Result<Vec<ManagedRow>> {
         | TransportResult::PullSubtree(_)
         | TransportResult::DeleteRemoteBranch(_)
         | TransportResult::RemoteTip(_)
+        | TransportResult::RemoteRefs(_)
         | TransportResult::TeamDocumentSync(_) => {
             Err(Error::Validation { reason: copy::COMMAND_OUTCOME_INVALID.to_owned() })
         }

@@ -257,7 +257,9 @@ fn announce_reach(operation: &TransportOperation) {
         | TransportOperation::AddSubtree { .. }
         | TransportOperation::UpdateSubmodule { .. }
         | TransportOperation::AddSubmodule { .. } => interrupted::reaching(interrupted::FETCH),
-        TransportOperation::RemoteTip { .. } | TransportOperation::TeamDocumentSync { .. } => {}
+        TransportOperation::RemoteTip { .. }
+        | TransportOperation::RemoteRefs { .. }
+        | TransportOperation::TeamDocumentSync { .. } => {}
     }
 }
 
@@ -1803,6 +1805,9 @@ impl Local {
             }
             TransportOperation::RemoteTip { remote_name, .. } => {
                 (Some(remote_name.clone()), git_engine::RemoteIntent::Push)
+            }
+            TransportOperation::RemoteRefs { remote_name, .. } => {
+                (Some(remote_name.clone()), git_engine::RemoteIntent::Fetch)
             }
             TransportOperation::TeamDocumentSync { request } => {
                 (Some(request.remote_name.clone()), git_engine::RemoteIntent::Push)

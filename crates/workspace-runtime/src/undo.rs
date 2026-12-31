@@ -432,6 +432,7 @@ fn try_transport_undo_scope(
         | TransportOperation::PullSubtree { .. }
         | TransportOperation::DeleteRemoteBranch { .. }
         | TransportOperation::RemoteTip { .. }
+        | TransportOperation::RemoteRefs { .. }
         | TransportOperation::TeamDocumentSync { .. } => None,
     })
 }

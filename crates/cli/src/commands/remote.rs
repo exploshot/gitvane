@@ -23,6 +23,7 @@ const WORKER_COMMAND: &str = "remote.worker";
 const WORKER_ABOUT: &str = "List, launch and follow workers on a connected host";
 const TIP_ABOUT: &str = "Print the object ID a remote branch currently advertises";
 const TIP_COMMAND: &str = "remote.tip";
+const LS_REMOTE_COMMAND: &str = "ls-remote";
 const ADD_ABOUT: &str = "Add a remote";
 const REMOVE_ABOUT: &str = "Remove a remote";
 const RENAME_ABOUT: &str = "Rename a remote";
@@ -255,6 +256,23 @@ async fn list(target: &Target) -> Result<Output, Failure> {
     let result = target.read(ReadOperation::Remotes {}).await?;
     expect_read!(&result, Remotes(remotes), LIST_COMMAND);
     Output::new(LIST_COMMAND, &result, views::remotes(remotes))
+}
+
+pub async fn ls_remote(
+    target: &Target,
+    remote_name: String,
+    pattern: Option<String>,
+    token: &TokenArgs,
+) -> Result<Output, Failure> {
+    let operation = TransportOperation::RemoteRefs { remote_name, pattern };
+    let response = target.transport(operation, token).await?;
+    let result = &response.result;
+    expect_variant!(result, TransportResult::RemoteRefs(refs), LS_REMOTE_COMMAND);
+    let text = refs
+        .iter()
+        .map(|entry| format!("{}\t{}\n", views::sanitize(&entry.oid), views::sanitize(&entry.name)))
+        .collect::<String>();
+    Ok(Output::new(LS_REMOTE_COMMAND, result, text)?.with_warning(response.warning))
 }
 
 async fn tip(

@@ -204,3 +204,18 @@ fn diff_above_the_result_limit_is_read_file_by_file() {
         assert!(text.contains(&format!("diff --git a/{name}")), "{name}");
     }
 }
+
+#[test]
+fn ls_remote_lists_advertised_refs_matching_the_pattern() {
+    let fixture = common::repository();
+    let url = fixture.path.to_str().unwrap();
+    fixture.repo.remote("origin", url).unwrap();
+    let head = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("topic/one", &head, false).unwrap();
+
+    let output = gv_in(&fixture.path, ["ls-remote", "origin", "one"]);
+
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let expected = format!("{}\trefs/heads/topic/one\n", fixture.head);
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+}

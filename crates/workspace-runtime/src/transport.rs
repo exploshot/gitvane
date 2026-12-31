@@ -7,10 +7,10 @@ use crate::team_document_sync::{TeamDocumentSyncOutcome, TeamDocumentSyncRequest
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{
-    DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, JobId,
-    MissingContents, PullOutcome, PullRequest, PullStatus, PushOutcome, PushRequest,
-    SubmoduleAddRequest, SubtreeAddRequest, SubtreeEntry, SubtreePullRequest, SubtreePushOutcome,
-    SubtreePushRequest,
+    AdvertisedRef, DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome,
+    FetchRequest, JobId, MissingContents, PullOutcome, PullRequest, PullStatus, PushOutcome,
+    PushRequest, SubmoduleAddRequest, SubtreeAddRequest, SubtreeEntry, SubtreePullRequest,
+    SubtreePushOutcome, SubtreePushRequest,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -40,6 +40,7 @@ pub enum TransportOperation {
     PullSubtree { request: SubtreePullRequest },
     DeleteRemoteBranch { request: DeleteRemoteBranchRequest },
     RemoteTip { remote_name: String, branch_name: String },
+    RemoteRefs { remote_name: String, pattern: Option<String> },
     TeamDocumentSync { request: TeamDocumentSyncRequest },
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,6 +58,7 @@ pub enum TransportResult {
     PullSubtree(SubtreeEntry),
     DeleteRemoteBranch(DeleteRemoteBranchOutcome),
     RemoteTip(String),
+    RemoteRefs(Vec<AdvertisedRef>),
     TeamDocumentSync(TeamDocumentSyncOutcome),
 }
 impl shared_types::remote_protocol::RpcOperation for TransportOperation {
@@ -82,6 +84,7 @@ impl TransportOperation {
             Self::PullSubtree { .. } => "pull_subtree",
             Self::DeleteRemoteBranch { .. } => "delete_remote_branch",
             Self::RemoteTip { .. } => "remote_tip",
+            Self::RemoteRefs { .. } => "remote_refs",
             Self::TeamDocumentSync { .. } => "team_document_sync",
         }
     }
@@ -100,6 +103,7 @@ impl TransportResult {
         into_add_subtree => AddSubtree: SubtreeEntry,
         into_pull_subtree => PullSubtree: SubtreeEntry,
         into_remote_tip => RemoteTip: String,
+        into_remote_refs => RemoteRefs: Vec<AdvertisedRef>,
         into_team_document_sync => TeamDocumentSync: TeamDocumentSyncOutcome,
     );
     pub fn matches(&self, operation: &TransportOperation) -> bool {
@@ -120,6 +124,7 @@ impl TransportResult {
                 | (Self::PullSubtree(_), TransportOperation::PullSubtree { .. })
                 | (Self::DeleteRemoteBranch(_), TransportOperation::DeleteRemoteBranch { .. })
                 | (Self::RemoteTip(_), TransportOperation::RemoteTip { .. })
+                | (Self::RemoteRefs(_), TransportOperation::RemoteRefs { .. })
                 | (Self::TeamDocumentSync(_), TransportOperation::TeamDocumentSync { .. })
         )
     }
@@ -539,6 +544,14 @@ fn dispatch_transport(
             git_engine::remote_tip(path, &remote_name, &branch_name, credentials, environment)
                 .map(TransportResult::RemoteTip)
         }
+        TransportOperation::RemoteRefs { remote_name, pattern } => git_engine::remote_refs(
+            path,
+            &remote_name,
+            pattern.as_deref(),
+            credentials,
+            environment,
+        )
+        .map(TransportResult::RemoteRefs),
         TransportOperation::TeamDocumentSync { request } => {
             let TeamPeer { peer, common } = team_peer
                 .ok_or_else(|| Error::Validation { reason: PEER_UNRESOLVED.to_owned() })?;

@@ -24,6 +24,7 @@ use shared_types::{
 use crate::partial_history::complete_from_local;
 use crate::promisor::{PushContents, fetch_for_push, is_partial};
 use crate::pull_request_branch::PULL_REQUEST_REMOTE_KEY;
+use crate::wildmatch::{WildOptions, wildmatch};
 use crate::{
     GitEnvironmentPolicy,
     credentials::{CredentialSource, RemoteIdentity, RemoteIntent, RemoteScheme},
@@ -60,6 +61,7 @@ pub use ssh_identity::ssh_login_user;
 use ssh_session::SshSession;
 pub(crate) use ssh_session::{SshContext, run_over_ssh};
 
+const REF_SEPARATOR: char = '/';
 const NON_UTF8_REPOSITORY_PATH: &str = "the repository path is not valid UTF-8";
 const UNSHALLOW_DEPTH: i32 = i32::MAX;
 const UNSHALLOW_CANCELLED: &str = "the fetch of the full history was cancelled";
@@ -2969,6 +2971,49 @@ pub fn remote_tip(
     advertised_oid
         .map(|oid| oid.to_string())
         .ok_or(Error::GitRefNotFound { operation: OP_LIST_REMOTE_HEADS, git_ref: branch_ref })
+}
+
+pub fn remote_refs(
+    repo_path: &str,
+    remote_name: &str,
+    pattern: Option<&str>,
+    source: &dyn CredentialSource,
+    environment: GitEnvironmentPolicy,
+) -> Result<Vec<shared_types::AdvertisedRef>, Error> {
+    let repo = crate::caller_config::open(repo_path, environment)?;
+    let remote_name = validated_remote_name(remote_name)?;
+    let effective_url =
+        effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Fetch)?;
+    let context =
+        SshContext { remote_name: Some(&remote_name), ..SshContext::new(&repo, environment) };
+    let mut remote = repo
+        .remote_anonymous_effective(&effective_url)
+        .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?;
+    let session = RemoteSession::open(push_url(&remote)?, source, RemoteIntent::Fetch, context)?;
+    let tail = pattern.map(|pattern| format!("{REF_SEPARATOR}{pattern}"));
+    let advertised = {
+        let connection = session.connect(&mut remote, RemoteIntent::Fetch, || true)?;
+        let heads = connection.list().map_err(|err| session.error(OP_LIST_REMOTE_HEADS, err))?;
+        let mut advertised = Vec::new();
+        for head in heads {
+            let name = advertised_head_name(head)?;
+            if tail.as_deref().is_none_or(|tail| matches_ref_tail(tail, name)) {
+                advertised.push(shared_types::AdvertisedRef {
+                    name: name.to_owned(),
+                    oid: head.oid().to_string(),
+                });
+            }
+        }
+        advertised
+    };
+    session.authenticated()?;
+    Ok(advertised)
+}
+
+fn matches_ref_tail(tail: &str, name: &str) -> bool {
+    let options = WildOptions { path_name: false, fold_case: false };
+    let candidate = format!("{REF_SEPARATOR}{name}");
+    wildmatch(format!("*{tail}").as_bytes(), candidate.as_bytes(), options)
 }
 
 pub fn delete_remote_branch(

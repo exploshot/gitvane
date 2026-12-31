@@ -30,6 +30,7 @@ enum WireOperation {
     PullSubtree { request: SubtreePullRequest },
     DeleteRemoteBranch { request: DeleteRemoteBranchRequest },
     RemoteTip { remote_name: String, branch_name: String },
+    RemoteRefs { remote_name: String, pattern: Option<String> },
     TeamDocumentSync { request: TeamDocumentSyncRequest },
 }
 
@@ -98,6 +99,10 @@ pub(super) fn validate(operation: &TransportOperation) -> Result<(), Error> {
         }
         TransportOperation::RemoteTip { remote_name, branch_name } => {
             text_valid(remote_name, MAX_NAME_BYTES) && text_valid(branch_name, MAX_NAME_BYTES)
+        }
+        TransportOperation::RemoteRefs { remote_name, pattern } => {
+            text_valid(remote_name, MAX_NAME_BYTES)
+                && pattern.as_deref().is_none_or(|pattern| text_valid(pattern, MAX_NAME_BYTES))
         }
         TransportOperation::TeamDocumentSync { request } => {
             text_valid(&request.remote_name, MAX_NAME_BYTES)
@@ -185,6 +190,9 @@ impl From<&TransportOperation> for WireOperation {
                 remote_name: remote_name.clone(),
                 branch_name: branch_name.clone(),
             },
+            TransportOperation::RemoteRefs { remote_name, pattern } => {
+                Self::RemoteRefs { remote_name: remote_name.clone(), pattern: pattern.clone() }
+            }
             TransportOperation::TeamDocumentSync { request } => {
                 Self::TeamDocumentSync { request: request.clone() }
             }
@@ -224,6 +232,9 @@ impl<'de> Deserialize<'de> for TransportOperation {
             WireOperation::DeleteRemoteBranch { request } => Self::DeleteRemoteBranch { request },
             WireOperation::RemoteTip { remote_name, branch_name } => {
                 Self::RemoteTip { remote_name, branch_name }
+            }
+            WireOperation::RemoteRefs { remote_name, pattern } => {
+                Self::RemoteRefs { remote_name, pattern }
             }
             WireOperation::TeamDocumentSync { request } => Self::TeamDocumentSync { request },
         };

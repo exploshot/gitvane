@@ -146,6 +146,10 @@ const LOG_PICKAXE_REGEX_HELP: &str = "Select commits with added or removed lines
 const BLAME_ABOUT: &str = "Show the commit responsible for each file line";
 const BLAME_PATH_HELP: &str = "File path relative to the repository root";
 const BLAME_REV_HELP: &str = "Revision to blame instead of the current commit";
+const LS_REMOTE_ABOUT: &str = "List the refs a remote advertises";
+const LS_REMOTE_REMOTE_HELP: &str = "Remote to query";
+const LS_REMOTE_PATTERN_HELP: &str = "Show only refs whose trailing path matches this glob";
+const DEFAULT_LS_REMOTE: &str = "origin";
 const LS_FILES_ABOUT: &str = "List tracked paths in the index or a revision";
 const LS_FILES_REV_HELP: &str = "List the tree of this revision instead of the index";
 const LS_FILES_NUL_HELP: &str = "Separate paths with NUL instead of newline";
@@ -522,6 +526,15 @@ pub enum Command {
         path: String,
         #[arg(long, value_name = "REV", help = BLAME_REV_HELP, value_parser = crate::parse_text)]
         rev: Option<String>,
+    },
+    #[command(about = LS_REMOTE_ABOUT)]
+    LsRemote {
+        #[arg(value_name = REMOTE_VALUE, default_value = DEFAULT_LS_REMOTE, help = LS_REMOTE_REMOTE_HELP, value_parser = crate::parse_text)]
+        remote_name: String,
+        #[arg(value_name = "PATTERN", help = LS_REMOTE_PATTERN_HELP, value_parser = crate::parse_text)]
+        pattern: Option<String>,
+        #[command(flatten)]
+        token: transport::TokenArgs,
     },
     #[command(about = LS_FILES_ABOUT)]
     LsFiles {
@@ -1348,6 +1361,9 @@ async fn dispatch(
             Box::pin(explain::run(target, &revision, path.as_deref())).await
         }
         Command::Blame { path, rev } => Box::pin(log::blame(target, &path, rev.as_deref())).await,
+        Command::LsRemote { remote_name, pattern, token } => {
+            Box::pin(remote::ls_remote(target, remote_name, pattern, &token)).await
+        }
         Command::LsFiles { rev, nul, pathspecs } => {
             Box::pin(ls_files::run(target, rev, pathspecs, nul)).await
         }

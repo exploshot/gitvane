@@ -30,11 +30,21 @@ let
       TAGS = "seccomp containers_image_openpgp exclude_graphdriver_btrfs";
     };
   });
+  # Buildah insists on a netavark file even to unpack an image; it never runs it.
+  noNetworkHelpers = pkgs.runCommand "gitvane-no-network-helpers" { } ''
+    mkdir "$out"
+    ln -s ${busybox}/bin/false "$out/netavark"
+  '';
+  containersConfig = pkgs.writeText "gitvane-containers.conf" ''
+    [engine]
+    helper_binaries_dir = ["${noNetworkHelpers}"]
+  '';
   guestLayerBuildScript = pkgs.writeTextDir "guest-layer-build.py" (builtins.readFile ./guest-layer-build.py);
   guestLayerBuild = pkgs.writeShellScriptBin "gitvane-layer-build" ''
     export GITVANE_NIXPKGS_SOURCE=${pkgs.path}
     export GITVANE_NIXPKGS_REVISION=${nixpkgsRevision}
     export GITVANE_BUILDAH=${buildah}/bin/buildah
+    export CONTAINERS_CONF=${containersConfig}
     export NIX_CONFIG="experimental-features = nix-command flakes
     sandbox = false
     substituters = http://127.0.0.1:43175/package/cache.nixos.org"
@@ -617,6 +627,8 @@ INITTAB
     mkdir -p root/usr/bin
     ln -s ${busybox}/bin/env root/usr/bin/env
     printf '127.0.0.1 localhost\n' > root/etc/hosts
+    printf 'root:x:0:0::/root:/bin/sh\n' > root/etc/passwd
+    printf 'root:x:0:\n' > root/etc/group
     ${lib.concatMapStringsSep "\n    " (command:
       if command.layer == "base" then
         "ln -s ${commandPackages.${command.package}}/${command.target} root${command.path}"

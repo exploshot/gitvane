@@ -33,7 +33,6 @@ const MILLIS_PER_SECOND: f64 = 1000.0;
 #[derive(Debug, Clone)]
 pub struct CommitHistorySnapshot {
     selected: CommitGraphRefSnapshot,
-    all_refs: CommitGraphRefSnapshot,
     identity: String,
 }
 impl CommitHistorySnapshot {
@@ -194,7 +193,7 @@ where
         let identity = snapshot_identity(&before, &selected, filter)?;
         if !selected_drifted && already_stable(selected.repository_id(), &identity)? {
             checkpoint()?;
-            return Ok(CommitHistorySnapshot { selected, all_refs: before, identity });
+            return Ok(CommitHistorySnapshot { selected, identity });
         }
         checkpoint()?;
         let after = capture_commit_graph_refs_filtered(repo_path, None)?;
@@ -207,7 +206,7 @@ where
             continue;
         }
         checkpoint()?;
-        return Ok(CommitHistorySnapshot { selected, all_refs: before, identity });
+        return Ok(CommitHistorySnapshot { selected, identity });
     }
     Err(Error::HistoryIndexRetry { reason: HistoryIndexRetry::ReferencesChanged })
 }

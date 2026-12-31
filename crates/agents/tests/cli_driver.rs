@@ -1259,7 +1259,7 @@ fn every_codex_0_157_limit_form_with_a_time_states_its_reset() -> Result<()> {
          or try again at 5:23 AM.",
         "You’ve hit your usage limit. Try again at Jan 1st, 2027 5:23 AM.",
     ];
-    assert!(!messages.is_empty());
+    assert!(messages.len() >= 7);
     for zone in [TimeZone::UTC, TimeZone::fixed(offset(CODEX_HOST_OFFSET_HOURS))] {
         let now = codex_now(date(2026, 12, 31).at(23, 50, 0, 0), &zone);
         let expected = stated(date(2027, 1, 1).at(5, 24, 0, 0), &zone)?;
@@ -1296,7 +1296,7 @@ fn unknown_codex_limit_forms_stay_a_plain_failure() -> Result<()> {
         "You’ve hit your usage limit or try again at 5:23 AM.",
         "stream disconnected: You’ve hit your usage limit. Try again at 5:23 AM.",
     ];
-    assert!(!messages.is_empty());
+    assert!(messages.len() >= 11);
     for message in messages {
         assert_eq!(codex_reset(&codex_limit_record(message), &now)?, None, "{message}");
     }

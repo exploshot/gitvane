@@ -27,7 +27,7 @@ Packages are on the [releases page](https://github.com/exploshot/gitvane/release
 Every release has a `SHA256SUMS` file. Check the download before you open it, in the folder where you saved it:
 
 ```sh
-sha256sum -c --ignore-missing SHA256SUMS      # Linux
+grep <file name> SHA256SUMS | sha256sum -c -  # Linux
 shasum -a 256 -c --ignore-missing SHA256SUMS  # macOS
 ```
 
@@ -56,17 +56,17 @@ The `.deb` and the app archive bring `cloud-hypervisor` and `virtiofsd`, the `gv
 #### Debian and Ubuntu
 
 ```sh
-sha256sum -c --ignore-missing SHA256SUMS
+grep amd64.deb SHA256SUMS | sha256sum -c -
 sudo apt install ./gitvane_*_amd64.deb
 ```
 
-The package installs the app and `gv`. Add `--reinstall` if `apt` says that the same version is already installed. It conflicts with the package `gv`, a PostScript viewer, which `apt` removes; use the archive below to keep the viewer. Tested on Ubuntu 24.04.
+The package installs the app and `gv`. Installing a newer file the same way upgrades it. It conflicts with the package `gv`, a PostScript viewer, which `apt` removes; use the archive below to keep the viewer. Tested on Ubuntu 24.04.
 
 #### Arch
 
 ```sh
-sudo pacman -Syu --needed ca-certificates openssh xdg-utils fontconfig freetype2 libxkbcommon libxkbcommon-x11 wayland vulkan-icd-loader libx11 libxcb libglvnd
-sha256sum -c --ignore-missing SHA256SUMS
+sudo pacman -Syu --needed ca-certificates openssh xdg-utils fontconfig freetype2 alsa-lib openssl zlib libxkbcommon libxkbcommon-x11 wayland vulkan-icd-loader libx11 libxcb libglvnd
+grep gitvane-linux-x86_64 SHA256SUMS | sha256sum -c -
 mkdir -p ~/.local && tar -xzf gitvane-linux-x86_64.tar.gz -C ~/.local
 ```
 
@@ -75,33 +75,50 @@ mkdir -p ~/.local && tar -xzf gitvane-linux-x86_64.tar.gz -C ~/.local
 Fedora:
 
 ```sh
-sudo dnf install ca-certificates openssh-clients xdg-utils fontconfig freetype libxkbcommon libxkbcommon-x11 libwayland-client vulkan-loader libX11-xcb libxcb libglvnd-egl libglvnd-glx
+sudo dnf install ca-certificates openssh-clients xdg-utils fontconfig freetype alsa-lib libxkbcommon libxkbcommon-x11 libwayland-client vulkan-loader libX11-xcb libxcb libglvnd-egl libglvnd-glx
 ```
+
+Fedora 45 and newer ship OpenSSL 4; the app also needs `sudo dnf install openssl3-libs` there.
 
 openSUSE (these package names are not tested):
 
 ```sh
-sudo zypper install ca-certificates openssh-clients xdg-utils fontconfig libfreetype6 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libvulkan1 libX11-xcb1 libxcb1 libglvnd
+sudo zypper install ca-certificates openssh-clients xdg-utils fontconfig libfreetype6 libasound2 libopenssl3 libz1 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libvulkan1 libX11-xcb1 libxcb1 libglvnd
 ```
 
 Then:
 
 ```sh
-sha256sum -c --ignore-missing SHA256SUMS
+grep gitvane-linux-x86_64 SHA256SUMS | sha256sum -c -
 mkdir -p ~/.local && tar -xzf gitvane-linux-x86_64.tar.gz -C ~/.local
 ```
 
-The archive holds `bin/`, `lib/` and `share/`; GitVane uses the programs in `lib/` only when root owns them. For all users, unpack it with `sudo tar -xzf gitvane-linux-x86_64.tar.gz -C /usr/local`. `~/.local/bin` has to be on your `PATH`. A Vulkan driver for your graphics card is needed.
+The archive holds `bin/`, `lib/` and `share/`; GitVane uses the programs in `lib/` only when you or root own them and the folders above them, and no one else can write there. For all users, unpack it with `sudo tar -xzf gitvane-linux-x86_64.tar.gz -C /usr/local`. `~/.local/bin` has to be on your `PATH`. A Vulkan driver for your graphics card is needed.
 
 #### Only `gv`
 
 ```sh
-sha256sum -c --ignore-missing SHA256SUMS
+grep gitvane-cli-linux-x86_64 SHA256SUMS | sha256sum -c -
 mkdir -p ~/.local && tar -xzf gitvane-cli-linux-x86_64.tar.gz -C ~/.local
 gv --version
 ```
 
 `gv` is statically linked and needs no packages.
+
+#### Uninstall
+
+- `.deb`: `sudo apt remove gitvane`; `sudo apt purge gitvane` also removes the AppArmor profile file.
+- App archive, with the downloaded file at hand:
+
+  ```sh
+  tar -tzf gitvane-linux-x86_64.tar.gz | (cd ~/.local && xargs rm -f --)
+  rm -r ~/.local/lib/GitVane ~/.local/share/doc/gitvane
+  ```
+
+- `gv` archive: the same with `gitvane-cli-linux-x86_64.tar.gz`, without `lib/GitVane`.
+- Nix profile: `nix profile remove gitvane-gpui`.
+
+For `/usr/local`, use that folder instead of `~/.local`, with `sudo`. Your settings and records stay in `~/.local/share/dev.gitvane.app`.
 
 ### NixOS and Nix
 

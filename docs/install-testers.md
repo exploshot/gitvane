@@ -33,18 +33,20 @@ filters and credential helpers may.
 Check the download first, in the folder where you saved it and `SHA256SUMS`:
 
 ```sh
-sha256sum -c --ignore-missing SHA256SUMS
+grep <file name> SHA256SUMS | sha256sum -c -
 ```
 
 Packages for the archive with the app:
 
 ```sh
 # Arch
-sudo pacman -Syu --needed ca-certificates openssh xdg-utils fontconfig freetype2 alsa-lib libxkbcommon libxkbcommon-x11 wayland vulkan-icd-loader libx11 libxcb libglvnd
+sudo pacman -Syu --needed ca-certificates openssh xdg-utils fontconfig freetype2 alsa-lib libxkbcommon libxkbcommon-x11 wayland openssl zlib vulkan-icd-loader libx11 libxcb libglvnd
 # Fedora
 sudo dnf install ca-certificates openssh-clients xdg-utils fontconfig freetype alsa-lib libxkbcommon libxkbcommon-x11 libwayland-client vulkan-loader libX11-xcb libxcb libglvnd-egl libglvnd-glx
+# Fedora 45 and newer, which ship OpenSSL 4, in addition
+sudo dnf install openssl3-libs
 # openSUSE, names not tested
-sudo zypper install ca-certificates openssh-clients xdg-utils fontconfig libfreetype6 libasound2 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libvulkan1 libX11-xcb1 libxcb1 libglvnd
+sudo zypper install ca-certificates openssh-clients xdg-utils fontconfig libfreetype6 libasound2 libopenssl3 libz1 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libvulkan1 libX11-xcb1 libxcb1 libglvnd
 ```
 
 The app is built on Debian 12, so it needs glibc 2.36 or newer;
@@ -52,9 +54,10 @@ The app is built on Debian 12, so it needs glibc 2.36 or newer;
 version and the linked libraries of that build. `gv` is statically linked.
 
 The `.deb` is built and its installation checked in Ubuntu 24.04, the app
-archive in Fedora and the `gv` archive in Alpine. All test versions of `0.1.0`
-carry the package version `0.1.0`. If `apt` says that the newest version is
-already installed, add `--reinstall`. The package conflicts with the Debian
+archive in Fedora and the `gv` archive in Alpine. The package version follows
+the release tag (`1:0.1.0~beta.12` for `v0.1.0-beta.12`), so installing a newer
+file upgrades; the file name carries the tag without the `v`. A build without a
+tag is `1:0~dev`, below every release. The package conflicts with the Debian
 package `gv`, a PostScript viewer; `apt` removes it when you install.
 
 A graphical X11 or Wayland session is needed. Provider tokens use the `keyring`
@@ -64,8 +67,8 @@ has to be checked on the target machine.
 
 The package installs the app, `gv`, `gitvane-structural-helper`, desktop entry,
 icons and the AppArmor profile from `packaging/linux/`. Its post-install script
-attempts to load the profile when AppArmor is enabled and `apparmor_parser` is
-available, and removing the package unloads it. The profile is a conffile: your
+attempts to load the profile when AppArmor 4 or newer is enabled and
+`apparmor_parser` is available, and removing the package unloads it. The profile is a conffile: your
 changes are asked about on upgrade, and a file that was there before the package
 owned it is kept as `gitvane.dpkg-old`. A profile load failure does not abort installation. The file confines
 `cloud-hypervisor` and `virtiofsd` in `/usr/lib/GitVane/sidecars`, and neither
@@ -92,6 +95,12 @@ A run in a virtual machine starts only when one of these holds:
 
 In both cases `virtiofsd` has to be in its own namespaces with seccomp, and the
 app must not run as root.
+
+To uninstall: `sudo apt remove gitvane` (`purge` also removes the profile
+file); for an archive, `tar -tzf <archive> | (cd ~/.local && xargs rm -f --)`
+and then remove the empty `lib/GitVane` and `share/doc/gitvane` folders;
+`nix profile remove gitvane-gpui` for Nix. Settings and records stay in
+`~/.local/share/dev.gitvane.app`.
 
 ### macOS
 

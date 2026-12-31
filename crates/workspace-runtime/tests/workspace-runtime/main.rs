@@ -138,8 +138,6 @@ mod lease_gate;
 mod lease_repair;
 #[path = "../lfs_files.rs"]
 mod lfs_files;
-#[path = "../lore_repository.rs"]
-mod lore_repository;
 #[path = "../linked_worktree_refresh.rs"]
 mod linked_worktree_refresh;
 #[path = "../live_control.rs"]
@@ -156,6 +154,8 @@ mod local_clone;
 mod local_review_merge_gate;
 #[path = "../local_review_reanchor.rs"]
 mod local_review_reanchor;
+#[path = "../lore_repository.rs"]
+mod lore_repository;
 #[path = "../common/memory_key_vault.rs"]
 mod memory_key_vault;
 #[path = "../merge_recovery_protocol.rs"]

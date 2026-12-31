@@ -2,6 +2,7 @@ mod branch;
 mod checkout;
 mod commit;
 mod conflicts;
+pub mod dependency;
 mod diff;
 mod discard;
 mod graph;

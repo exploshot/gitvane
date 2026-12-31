@@ -54,7 +54,16 @@ fn output<T: Serialize>(
     operation: &'static str,
     value: &T,
 ) -> Result<Output, Failure> {
-    Output::new(command, &OperationResult { operation, data: value }, text(value)?)
+    report(command, operation, value, text(value)?)
+}
+
+fn report<T: Serialize>(
+    command: &'static str,
+    operation: &'static str,
+    value: &T,
+    text: String,
+) -> Result<Output, Failure> {
+    Output::new(command, &OperationResult { operation, data: value }, text)
 }
 
 crate::value_enum! { pub enum EcosystemArg => Ecosystem { Npm, CratesIo, #[value(name = "nuget")] NuGet, #[value(name = "pypi")] PyPi, Go, Maven, Conan, Vcpkg, Other, } }
@@ -386,7 +395,13 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
                 truncated,
                 skipped: notices.into_iter().filter(|it| it.skipped_file().is_some()).collect(),
             };
-            output(LIST_COMMAND, "list", &listing)
+            let text = views::dependency::list(
+                &listing.dependencies,
+                &listing.transitive,
+                &listing.skipped,
+                listing.truncated,
+            );
+            report(LIST_COMMAND, "list", &listing, text)
         }
         DependencyCommand::Diff { base, head } => {
             let scope = gitvane_core::dependency_local::diff_scope(&head, Some(&base), &configured);
@@ -409,7 +424,8 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
             if count > FINDINGS_LIMIT {
                 return Err(Error::Validation { reason: TOO_MANY_FINDINGS.to_owned() }.into());
             }
-            output(DIFF_COMMAND, "diff", &Compared { comparison: result, skipped })
+            let text = views::dependency::comparison(&result, &skipped);
+            report(DIFF_COMMAND, "diff", &Compared { comparison: result, skipped }, text)
         }
         DependencyCommand::Origin(package) => {
             let (identity, revision, rev) = resolve(package).await?;
@@ -435,7 +451,8 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
             .await
             .map_err(|error| settled(&failed, &rev, error))?;
             recheck()?;
-            output(TREE_COMMAND, "tree", &tree)
+            let text = views::dependency::tree(&tree)?;
+            report(TREE_COMMAND, "tree", &tree, text)
         }
         DependencyCommand::Why(package) => {
             let PackageArgs { name, manifest, resolved, rev } = package;
@@ -464,15 +481,19 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
                 versions.push(ExplainedVersion { identity, paths, locations });
             }
             recheck()?;
-            output(WHY_COMMAND, "why", &versions)
+            let text = views::dependency::why(
+                versions.iter().map(|it| (&it.identity, it.paths.as_slice(), &it.locations)),
+            );
+            report(WHY_COMMAND, "why", &versions, text)
         }
         DependencyCommand::Locate(package) => {
             let (identity, revision, rev) = resolve(package).await?;
-            let locations = fetch_dependency_locations(&read, revision, identity)
+            let locations = fetch_dependency_locations(&read, revision, identity.clone())
                 .await
                 .map_err(|error| settled(&failed, &rev, error))?;
             recheck()?;
-            output(LOCATE_COMMAND, "locate", &locations)
+            let text = views::dependency::locations(&identity, &locations);
+            report(LOCATE_COMMAND, "locate", &locations, text)
         }
         DependencyCommand::Usages(package) => {
             let (identity, _, rev) = resolve(package).await?;
@@ -482,7 +503,8 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
                 .await
                 .map_err(|error| settled(&failed, &rev, error))?;
             recheck()?;
-            output(USAGES_COMMAND, "usages", &usages)
+            let text = views::dependency::usages(&usages);
+            report(USAGES_COMMAND, "usages", &usages, text)
         }
         DependencyCommand::Bump { package, to, wanted, apply } => {
             let (identity, revision, rev) = resolve(package).await?;

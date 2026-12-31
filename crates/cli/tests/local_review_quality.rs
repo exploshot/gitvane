@@ -1097,6 +1097,20 @@ fn dependency_tree_why_locate_usages_and_bump_answer_with_checked_facts() {
     let usages = ask(&["usages", "unicode-width"], "usages");
     assert_eq!(usages["usages"].as_array().expect("usages").len(), 1, "{usages}");
     assert_eq!(usages["usages"][0]["path"], "src/lib.rs");
+    let reports: [(&[&str], &str); 4] = [
+        (&["tree", "Cargo.toml"], "Dependency tree"),
+        (&["why", "unicode-width"], "Locked versions"),
+        (&["locate", "unicode-width"], "Dependency locations"),
+        (&["usages", "unicode-width"], "Dependency usages"),
+    ];
+    for (args, title) in reports {
+        let args = [&["dependency"][..], args].concat();
+        let human = command(&fixture.path, &data, &args, false);
+        assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
+        let shown = String::from_utf8_lossy(&human.stdout);
+        assert_eq!(shown.lines().next(), Some(title), "{shown}");
+        assert!(shown.lines().count() >= 3, "{shown}");
+    }
     let bump = ["bump", "unicode-width", "--to", "0.4.0"];
     let preview = ask(&bump, "preview");
     assert_eq!(preview["to"], "0.4.0");
@@ -1145,7 +1159,12 @@ fn dependency_list_diff_corpus_and_online_refusal_have_typed_json_and_human_repo
     assert_eq!(scheduled["result"]["data"]["kind"], "unavailable");
     let human = command(&fixture.path, &data, &["dependency", "list", "--rev", &head], false);
     assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
-    assert!(String::from_utf8_lossy(&human.stdout).contains("unicode-width"));
+    let shown = String::from_utf8_lossy(&human.stdout);
+    let rows: Vec<Vec<&str>> =
+        shown.lines().map(|line| line.split_whitespace().collect()).collect();
+    assert_eq!(rows[1], ["NAME", "VERSION", "ECOSYSTEM", "FILE"], "{shown}");
+    assert_eq!(rows[2], ["unicode-width", FIXTURE_FIXED_VERSION, "cratesIo", "Cargo.toml"]);
+    assert_eq!(rows[3], ["Total:", "1", "(cratesIo", "1)"], "{shown}");
 }
 
 async fn review_fixture(

@@ -31,9 +31,12 @@ impl Budget {
     }
 
     pub(crate) fn take(&mut self, amount: usize) -> Result<(), Error> {
-        let left = self.left.checked_sub(amount as u64);
-        self.left = left.into_iter().sum();
-        left.map(|_| ()).ok_or_else(|| too_large(self.refusal))
+        let Some(left) = self.left.checked_sub(amount as u64) else {
+            self.left = 0;
+            return Err(too_large(self.refusal));
+        };
+        self.left = left;
+        Ok(())
     }
 }
 

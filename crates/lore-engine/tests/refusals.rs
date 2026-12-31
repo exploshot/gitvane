@@ -4,12 +4,16 @@ use std::fmt::Debug;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-use fixture::{Fixture, bucket_path};
+use fixture::{Fixture, Node, bucket_path};
 use shared_errors::{Error, LoreRefusal};
 
 const DISK_BLOCK_BYTES: u64 = 512;
 const SMALL_ON_DISK: u64 = 4 * 1024 * 1024;
 const BUCKET_LIMIT: u64 = 64 * 1024 * 1024;
+const NAME_TABLE_LIMIT: usize = 4 * 1024 * 1024;
+const NAME_LIMIT: u32 = 1000;
+const BLOCK_NODES: u32 = 512;
+const HOLE: [u8; 32] = [0; 32];
 
 fn refusal<T: Debug>(outcome: Result<T, Error>) -> LoreRefusal {
     match outcome {
@@ -123,4 +127,62 @@ fn fragments_that_each_need_a_huge_bucket_are_too_large() {
     assert!(bytes_on_disk(fixture.root()) < SMALL_ON_DISK);
     let refused = lore_engine::file_at(fixture.root(), &revision, "a");
     assert_eq!(refusal(refused), LoreRefusal::TooLarge);
+}
+
+fn assert_tree_is_too_large(
+    fixture: &mut Fixture,
+    nodes: &[Node],
+    names: &[u8; 32],
+    blocks: usize,
+) {
+    let block = fixture.block(nodes, names);
+    let tree = fixture.tree_of(&vec![block; blocks]);
+    let metadata = fixture.metadata(b"tree");
+    let revision = name_of(&fixture.state(1, [0; 32], tree, metadata));
+
+    assert!(bytes_on_disk(fixture.root()) < SMALL_ON_DISK);
+    let refused = lore_engine::changed_files(fixture.root(), &revision);
+    assert_eq!(refusal(refused), LoreRefusal::TooLarge);
+}
+
+#[test]
+fn a_name_table_shared_by_many_blocks_is_too_large() {
+    let mut fixture = Fixture::new();
+    let content = fixture.store(b"x");
+    let name = fixture.store(b"name");
+    let names = fixture.list(&[(name, 0), (HOLE, 4)], NAME_TABLE_LIMIT);
+    let blocks = 32;
+    let nodes: Vec<Node> = (0..blocks)
+        .map(|slot| {
+            let next = if slot + 1 < blocks { (slot + 1) * (BLOCK_NODES + 1) } else { 0 };
+            let (child, sibling) = if slot == 0 { (next, 0) } else { (0, next) };
+            Node { file: slot > 0, child, sibling, name: [0, 4], content, id: [0; 16] }
+        })
+        .collect();
+
+    assert_tree_is_too_large(&mut fixture, &nodes, &names, blocks as usize);
+}
+
+#[test]
+fn long_paths_in_a_deep_tree_are_too_large() {
+    let mut fixture = Fixture::new();
+    let content = fixture.store(b"x");
+    let names = fixture.store(&[b'n'; NAME_LIMIT as usize]);
+    let folders = 200;
+    let nodes: Vec<Node> = (0..BLOCK_NODES)
+        .map(|slot| {
+            let next = if slot + 1 < BLOCK_NODES { slot + 1 } else { 0 };
+            let (child, sibling) = if slot < folders { (next, 0) } else { (0, next) };
+            Node {
+                file: slot >= folders,
+                child,
+                sibling,
+                name: [0, NAME_LIMIT],
+                content,
+                id: [0; 16],
+            }
+        })
+        .collect();
+
+    assert_tree_is_too_large(&mut fixture, &nodes, &names, 1);
 }

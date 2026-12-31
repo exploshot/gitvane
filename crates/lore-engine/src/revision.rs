@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use shared_errors::Error;
 
-use crate::read::{array, too_large, u16_at, u32_at, u64_at, unreadable};
+use crate::read::{Budget, array, too_large, u16_at, u32_at, u64_at, unreadable};
 use crate::store::{Hash, Id, Store};
 
 const STATE_MAGIC: u32 = 0xD37A_208E;
@@ -20,6 +20,7 @@ const MAX_HEADER_BYTES: u64 = 4096;
 const HASH_BYTES: usize = 32;
 const MAX_TREE_BLOCKS: usize = 4096;
 const MAX_TREE_NODES: usize = 200_000;
+const MAX_TREE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_PATH_DEPTH: usize = 256;
 const MAX_NAME_BYTES: usize = 1000;
 const MAX_NAME_TABLE_BYTES: u64 = 4 * 1024 * 1024;
@@ -115,6 +116,7 @@ impl State {
                 }
                 let node = tree.node(next)?.ok_or_else(|| unreadable("a tree entry is missing"))?;
                 let path = format!("{prefix}{}", node.name);
+                tree.budget.take(path.len())?;
                 if node.flags & FILE_NODE != 0 {
                     files.insert(path, node.file);
                 } else if node.flags & LINK_NODE == 0 {
@@ -139,6 +141,7 @@ struct Tree<'a> {
     store: &'a Store,
     addresses: Vec<u8>,
     blocks: HashMap<usize, Block>,
+    budget: Budget,
 }
 
 struct Node {
@@ -163,7 +166,8 @@ impl<'a> Tree<'a> {
         }
         let limit = (MAX_TREE_BLOCKS * HASH_BYTES) as u64;
         let addresses = store.content(&array(&bytes, 64)?, limit)?;
-        Ok(Self { store, addresses, blocks: HashMap::new() })
+        let budget = Budget::new(MAX_TREE_BYTES, "the tree needs too much memory");
+        Ok(Self { store, addresses, blocks: HashMap::new(), budget })
     }
 
     fn block(&self, index: usize) -> Result<Option<Block>, Error> {
@@ -187,6 +191,7 @@ impl<'a> Tree<'a> {
         if !self.blocks.contains_key(&index)
             && let Some(block) = self.block(index)?
         {
+            self.budget.take(block.nodes.len() + block.names.len())?;
             self.blocks.insert(index, block);
         }
         let Some(block) = self.blocks.get(&index) else {

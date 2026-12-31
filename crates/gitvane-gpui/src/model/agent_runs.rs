@@ -1359,6 +1359,12 @@ impl AgentRunsModel {
             .map(|(_, pool)| pool)
     }
 
+    pub fn ticket_runs<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a AgentRun> {
+        self.runs
+            .iter()
+            .filter(move |run| run.ticket_ref.as_deref() == Some(key) && self.at_home(run))
+    }
+
     pub fn runs(&self) -> &[AgentRun] {
         &self.runs
     }

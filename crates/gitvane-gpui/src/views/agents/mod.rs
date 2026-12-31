@@ -281,6 +281,10 @@ impl AgentsView {
         }
     }
 
+    pub fn ticket_runs<'a>(&'a self, key: &'a str) -> impl Iterator<Item = (&'a AgentRun, String)> {
+        self.runs.ticket_runs(key).map(|run| (run, self.runs.row_detail(run)))
+    }
+
     pub fn needs_you_count(&self) -> usize {
         self.runs.needs_you_count()
     }

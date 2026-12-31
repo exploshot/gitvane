@@ -63,6 +63,7 @@ pub struct IssueDetail<'a> {
     pub chosen_transition: usize,
     pub jira: JiraInputs,
     pub rich: Div,
+    pub runs: Vec<Stateful<Div>>,
     pub detail_scroll: &'a ScrollHandle,
     pub expanded: bool,
     pub back_to: Option<SharedString>,
@@ -255,6 +256,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler, on_context: &Iss
         chosen_transition,
         jira,
         rich,
+        runs,
         detail_scroll,
         expanded,
         back_to,
@@ -351,9 +353,16 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler, on_context: &Iss
     let content = scrollbar_frame(
         (scroll_id.clone(), SCROLL_FRAME_SUFFIX),
         detail_scroll,
-        div().id(scroll_id).child(rich).children(
-            view.jira.then(|| jira_section(transitions, chosen_transition, jira, on_action)),
-        ),
+        div()
+            .id(scroll_id)
+            .children(
+                (!runs.is_empty())
+                    .then(|| v_flex().child(section_title(copy::AGENT_RUNS_TITLE)).children(runs)),
+            )
+            .child(rich)
+            .children(
+                view.jira.then(|| jira_section(transitions, chosen_transition, jira, on_action)),
+            ),
     );
     v_flex()
         .when(expanded, |pane| pane.flex_1().min_w_0())

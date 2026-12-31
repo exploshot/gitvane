@@ -39,6 +39,7 @@ use shared_types::{
 };
 use store::ProfileChangeFeed;
 use tokio::runtime::Handle;
+use tokio::sync::oneshot;
 use workspace_runtime::agent_author::{AuthorPublishOutcome, RunBrief};
 use workspace_runtime::agent_bus::{BUS_MAX_PAGE, BusService};
 use workspace_runtime::agent_environment::{
@@ -310,7 +311,12 @@ impl AgentRunBackend {
         })
     }
 
-    pub fn submit(&self, path: PathBuf, submission: TaskSubmission) -> RuntimeFuture<AgentRun> {
+    pub fn submit(
+        &self,
+        path: PathBuf,
+        submission: TaskSubmission,
+        admitted: oneshot::Sender<AgentRun>,
+    ) -> RuntimeFuture<AgentRun> {
         self.with_engine(move |engine| async move {
             let TaskSubmission { title, instructions, review, base_branch, account, flow: _ } =
                 submission;
@@ -333,7 +339,8 @@ impl AgentRunBackend {
                 brief,
             };
             let request = agent_task_request(&engine.session, &services, task).await?;
-            submit_agent_run(&services, request).await
+            let announce = |run: &AgentRun| drop(admitted.send(run.clone()));
+            services.submit_announced(request, announce).await
         })
     }
 

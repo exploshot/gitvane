@@ -6,9 +6,18 @@ use super::*;
 
 impl RunServices {
     pub async fn submit(&self, request: AgentRunRequest) -> Result<AgentRun> {
+        self.submit_announced(request, |_| {}).await
+    }
+
+    pub async fn submit_announced(
+        &self,
+        request: AgentRunRequest,
+        admitted: impl FnOnce(&AgentRun) + Send,
+    ) -> Result<AgentRun> {
         self.ensure_reconciled().await?;
         let dispatch = Arc::clone(&self.dispatch_lock).lock_owned().await;
         let run = Box::pin(self.admit_submission(request)).await?;
+        admitted(&run);
         if run.state != RunState::Queued {
             return Ok(run);
         }

@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gpui::Context;
+use gpui::{AsyncApp, Context, WeakEntity};
 
 use super::AgentsView;
 use super::reload_state::RunsJob;
@@ -15,6 +15,7 @@ use crate::model::{AgentTaskDraft, PendingAgentStart, TaskSubmission, flow_packa
 use crate::runtime::RuntimeFuture;
 use shared_errors::Error;
 use shared_types::{AgentRun, AgentRunId};
+use tokio::sync::oneshot;
 
 impl AgentsView {
     pub(super) fn rerun(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
@@ -154,9 +155,28 @@ impl AgentsView {
             }
             return;
         }
-        let work = self.runs_backend.submit(path.clone(), submission.clone());
+        let (admitted, run_exists) = oneshot::channel();
+        let work = self.runs_backend.submit(path.clone(), submission.clone(), admitted);
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let Ok(run) = run_exists.await else { return };
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| view.task_started(run, cx));
+            }
+        })
+        .detach();
         let start = Some(PendingAgentStart::Submit { path, submission });
-        self.begin_agent_run(work, start, |view| view.task = None, Self::release_task, cx);
+        self.begin_agent_run(work, start, |_| {}, Self::release_task, cx);
+    }
+
+    fn task_started(&mut self, run: AgentRun, cx: &mut Context<Self>) {
+        if self.task_pending() {
+            self.task = None;
+        }
+        let run_id = run.run_id;
+        self.runs.apply_run(run);
+        self.runs.select(run_id);
+        self.load_detail(run_id, false, cx);
+        cx.notify();
     }
 
     fn begin_agent_run(

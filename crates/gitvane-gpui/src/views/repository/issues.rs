@@ -9,8 +9,8 @@ use gitvane_core::issue_trackers::JiraIssueAction;
 use gitvane_core::stored_reads::sign_in_needed;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AsyncApp, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point,
-    Stateful, WeakEntity, Window, div,
+    AnyElement, AsyncApp, ClickEvent, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent,
+    Pixels, Point, Stateful, WeakEntity, Window, div,
 };
 use shared_errors::Error;
 use shared_types::provider::{
@@ -37,8 +37,9 @@ use crate::jobs::{is_endpoint_unsupported, is_user_cancelled, retry_superseded};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     CardKey, CardMove, IssueTarget, IssuesAction, IssuesBody, IssuesModel, ManagementConfirmation,
-    ProviderReference, failure_detail, full_description, near_end,
+    ProviderReference, failure_detail, full_description, near_end, run_started_label,
 };
+use crate::molecules::agent_run_row;
 use crate::organisms::{
     CardHover, IssueCard, IssueContext, IssueDetail, IssuesPanel, JiraInputs, issue_branch_panel,
     issue_comment_box, issue_sources, issues_panel,
@@ -1303,6 +1304,7 @@ impl RepositoryView {
                     chosen_transition: self.issues.transition_choice(),
                     expanded,
                     rich,
+                    runs: self.issue_runs(&issue.issue_id, cx),
                     detail_scroll: &self.issue_detail_scroll,
                     back_to: self
                         .issues
@@ -1326,6 +1328,21 @@ impl RepositoryView {
             entity.update(cx, |view, cx| view.open_issue_menu(index, position, cx))
         });
         issues_panel(props, &bind(&cx.entity(), Self::issues_action), &on_hover, &on_context)
+    }
+
+    fn issue_runs(&self, key: &str, cx: &Context<Self>) -> Vec<Stateful<Div>> {
+        let Some(agents) = &self.agents else { return Vec::new() };
+        let now = epoch_seconds(SystemTime::now());
+        let runs = agents.read(cx).ticket_runs(key);
+        runs.map(|(run, detail)| {
+            let run_id = run.run_id;
+            let open = cx.listener(move |_, _: &ClickEvent, _, cx| {
+                cx.emit(RepositoryEvent::OpenAgentRun(run_id))
+            });
+            let age = run_started_label(run.updated_at_ms, now);
+            agent_run_row(run, age, false, None, detail, open, None)
+        })
+        .collect()
     }
 
     fn review_issue(&mut self, done: bool, cx: &mut Context<Self>) {

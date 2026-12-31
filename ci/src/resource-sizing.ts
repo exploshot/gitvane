@@ -117,10 +117,11 @@ export function sizeRustcTokens(capacity: EngineCapacity, sizing: GateSizing, ca
 
 export type ReleaseSizing = { cargoJobs: number, linkJobs: number }
 
-export function sizeReleaseBuild(capacity: EngineCapacity): ReleaseSizing {
+export function sizeReleaseBuild(capacity: EngineCapacity, requestedJobs: number = AUTO_SIZING): ReleaseSizing {
   const { cpu_count: availableCpus, memory_bytes: availableMemory } = leaseBudget(capacity)
   const jobsWithin = (budget: number): number => Math.min(Math.floor((availableMemory - VERIFY_LANE_PROCESS_RESERVE_BYTES) / budget), availableCpus)
-  const cargoJobs = jobsWithin(RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES)
+  const fittingJobs = jobsWithin(RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES)
+  const cargoJobs = requestedJobs === AUTO_SIZING ? fittingJobs : Math.min(positiveSafeInteger(requestedJobs, 'Cargo jobs override'), fittingJobs)
   if (cargoJobs < 1) {
     throw new Error('Engine CPU or memory budget cannot fit the requested release build jobs')
   }

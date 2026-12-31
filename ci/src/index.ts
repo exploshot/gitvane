@@ -614,8 +614,8 @@ export class Ci {
     return sizeGate(await this.engineCapacity(source), override).cargoJobs
   }
 
-  private async probedReleaseSizing(source: Directory): Promise<ReleaseSizing> {
-    return sizeReleaseBuild(await this.engineCapacity(source))
+  private async probedReleaseSizing(source: Directory, requestedJobs: number = 0): Promise<ReleaseSizing> {
+    return sizeReleaseBuild(await this.engineCapacity(source), requestedJobs)
   }
 
   private async fetchCargoRegistry(source: Directory): Promise<void> {
@@ -1966,9 +1966,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     sourceRevision: string,
     accountRelayUrl: string = '',
     releaseTag: string = '',
+    cargoJobs: number = 0,
   ): Promise<Directory> {
     await this.fetchCargoRegistry(source)
-    return this.gpuiMacosAppBody(source, macosSdk, sourceRevision, accountRelayUrl, releaseTag)
+    return this.gpuiMacosAppBody(source, macosSdk, sourceRevision, accountRelayUrl, releaseTag, cargoJobs)
   }
 
   private async gpuiMacosAppBody(
@@ -1977,9 +1978,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     sourceRevision: string,
     accountRelayUrl: string,
     releaseTag: string,
+    requestedJobs: number = 0,
   ): Promise<Directory> {
     this.requireSourceRevision(sourceRevision)
-    const { cargoJobs, linkJobs } = await this.probedReleaseSizing(source)
+    const { cargoJobs, linkJobs } = await this.probedReleaseSizing(source, requestedJobs)
     const target = MACOS_EXPERIMENTAL_TARGET
     const architecture = MACOS_ARCHITECTURES[target]
     if (architecture === undefined) throw new Error(MACOS_TARGET_UNSUPPORTED)

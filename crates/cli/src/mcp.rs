@@ -346,7 +346,10 @@ const EXCLUDED_REPOSITORY_TOOLS: [&str; 11] = [
     "repo.settings.set",
     "remote.auto-fetch",
 ];
-const EXCLUDED_OPERATOR_TOOLS: [&str; 20] = [
+const EXCLUDED_OPERATOR_TOOLS: [&str; 23] = [
+    "config.get",
+    "config.set",
+    "config.unset",
     "stash.unmark",
     "flow.run.release",
     "account.model",

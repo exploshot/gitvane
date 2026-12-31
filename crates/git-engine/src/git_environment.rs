@@ -9,7 +9,7 @@ use std::time::Duration;
 
 const NO_PROMPTS: [(&str, &str); 3] =
     [("GIT_TERMINAL_PROMPT", "0"), ("GIT_ASKPASS", ""), ("SSH_ASKPASS", "")];
-const LOCAL_CONFIG_FILE: &str = "config";
+pub(crate) const LOCAL_CONFIG_FILE: &str = "config";
 const WORKTREE_CONFIG_FILE: &str = "config.worktree";
 
 const REPOSITORY_LOCATION_VARIABLES: [&str; 11] = [

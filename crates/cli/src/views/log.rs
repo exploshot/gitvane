@@ -3,13 +3,13 @@ use shared_types::{CommitNode, GraphPage};
 use std::collections::HashMap;
 
 const NO_COMMITS: &str = "No commits.\n";
-const NEXT_PREFIX: &str = "next ";
+pub const MORE_COMMITS: &str = "More commits exist; --json gives the cursor for --cursor.\n";
 const LABEL_SEPARATOR: &str = ", ";
 
 pub fn render(
     page: &GraphPage,
     decorations: &HashMap<String, Vec<String>>,
-    next_cursor: Option<&str>,
+    has_more: bool,
 ) -> String {
     if page.nodes.is_empty() {
         return NO_COMMITS.to_owned();
@@ -18,8 +18,8 @@ pub fn render(
     for node in &page.nodes {
         output.push_str(&line(node, decorations));
     }
-    if let Some(cursor) = next_cursor {
-        output.push_str(&format!("{NEXT_PREFIX}{}\n", sanitize(cursor)));
+    if has_more {
+        output.push_str(MORE_COMMITS);
     }
     output
 }

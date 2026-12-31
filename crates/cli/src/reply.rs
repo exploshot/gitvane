@@ -32,6 +32,7 @@ pub const EXIT_PARTIAL_BUSY: u8 = 10;
 pub const EXIT_GIT_PATHSPEC_UNMATCHED: u8 = 128;
 pub const EXIT_GIT_MAINLINE_REQUIRED: u8 = 128;
 pub const EXIT_GIT_NOT_ANCESTOR: u8 = 1;
+pub const EXIT_GIT_CONFIG_UNSET: u8 = 1;
 const SERIALIZE_OPERATION: &str = "cli_json_serialize";
 const RESULT_MISMATCH_OPERATION: &str = "cli_result_mismatch";
 const CLAP_CONTEXT_OPERATION: &str = "cli_clap_error_context";

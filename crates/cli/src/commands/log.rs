@@ -80,7 +80,6 @@ const LIMIT_OUT_OF_RANGE: &str = "limit must be between 1 and the page bound";
 const MALFORMED_CURSOR: &str = "cursor must be formatted as SNAPSHOT:POSITION";
 const EMPTY_HIDDEN_REF: &str = "hidden ref filter must not be empty after '^'";
 const MALFORMED_SELECTION: &str = "malformed log selection";
-const NEXT_PREFIX: &str = "next ";
 const TRUNCATED_PREFIX: &str = "truncated: ";
 const SEARCH_TRUNCATED: &str = "search stopped at its commit or hit bound\n";
 const PATH_CURSOR_KIND: &str = "path-history";
@@ -277,12 +276,12 @@ pub async fn run(target: &Target, request: LogRequest) -> Result<Output, Failure
     {
         path_history(target, Some(1), None, oneline, refs, paths).await?;
     }
-    let cursor_line = page.next_cursor.as_ref().map(cursor_line);
+    let has_more = page.next_cursor.is_some();
     let output = Output::new(COMMAND, &ReadResult::GraphPage(page), text)?;
-    match cursor_line {
-        Some(line) if (graph || oneline) && !complete_history => Ok(output.with_stderr(line)),
-        _ => Ok(output),
+    if has_more && (graph || oneline) && !complete_history {
+        return Ok(output.with_stderr(views::MORE_LOG_COMMITS.to_owned()));
     }
+    Ok(output)
 }
 
 async fn path_history(
@@ -398,7 +397,7 @@ async fn path_history(
         .iter()
         .map(|entry| views::sanitized_line([&commit_sha(&entry.sha, oneline), &entry.summary]))
         .collect::<String>();
-    let cursor_line = next_cursor.as_ref().map(cursor_line);
+    let has_more = next_cursor.is_some();
     let output = Output::new(
         COMMAND,
         &OperationResult {
@@ -411,14 +410,10 @@ async fn path_history(
         },
         text,
     )?;
-    match cursor_line {
-        Some(line) => Ok(output.with_stderr(line)),
-        None => Ok(output),
+    if has_more {
+        return Ok(output.with_stderr(views::MORE_LOG_COMMITS.to_owned()));
     }
-}
-
-fn cursor_line(cursor: &GraphCursor) -> String {
-    format!("{NEXT_PREFIX}{}\n", views::sanitize(&cursor_hint(cursor)))
+    Ok(output)
 }
 
 async fn histories_of(
@@ -582,12 +577,8 @@ async fn walk(
                 );
             } else {
                 let decorations = decorations.as_ref().ok_or_else(|| result_mismatch(COMMAND))?;
-                let hint = page
-                    .next_cursor
-                    .as_ref()
-                    .filter(|_| !complete_history && !limit_requested)
-                    .map(cursor_hint);
-                text.push_str(&views::log(&page, decorations, hint.as_deref()));
+                let has_more = page.next_cursor.is_some() && !complete_history && !limit_requested;
+                text.push_str(&views::log(&page, decorations, has_more));
             }
             if page.nodes.iter().any(|node| cut.contains(&node.sha)) {
                 text.push_str(HISTORY_CUT_LINE);

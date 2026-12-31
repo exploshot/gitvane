@@ -22,6 +22,7 @@ pub mod code_note;
 pub mod commit;
 pub mod commit_suggest;
 pub mod companion;
+pub mod config;
 pub mod conflicts;
 pub mod dependency;
 pub mod device;
@@ -258,6 +259,7 @@ const LAYER_ABOUT: &str = "Inspect, fetch, build and manage guest layers";
 const DEPENDENCY_ABOUT: &str = "Inspect dependencies and the advisory corpus";
 const LFS_ABOUT: &str = "Download Git LFS files";
 const CHECKS_ABOUT: &str = "Configure repository local checks";
+const CONFIG_ABOUT: &str = "Read and change values in the repository's config file";
 const CI_ABOUT: &str = "List, inspect, start, cancel and rerun CI runs";
 const FLOW_ABOUT: &str = "Manage orchestration flow definitions";
 const MULTIPLAN_ABOUT: &str = "Manage multiplan questions, decisions and PR approvals";
@@ -446,6 +448,11 @@ pub enum Command {
         #[command(subcommand)]
         command: team_document::TeamDocumentCommand,
     },
+    #[command(about = CONFIG_ABOUT)]
+    Config {
+        #[command(subcommand)]
+        command: config::ConfigCommand,
+    },
     #[command(about = LOG_ABOUT)]
     Log {
         #[arg(short = 'S', value_name = "STRING", help = LOG_PICKAXE_STRING_HELP, conflicts_with = "pickaxe_regex", value_parser = crate::parse_text)]
@@ -562,8 +569,8 @@ pub enum Command {
     },
     #[command(about = REV_PARSE_ABOUT)]
     RevParse {
-        #[arg(help = "Revision to resolve", value_parser = crate::parse_text)]
-        revision: String,
+        #[command(flatten)]
+        args: revision::RevParseArgs,
     },
     #[command(about = MERGE_BASE_ABOUT)]
     MergeBase {
@@ -1231,6 +1238,7 @@ async fn dispatch(
         Command::Review { command } => Box::pin(review::run(command, target, global, mcp)).await,
         Command::Git { command } => Box::pin(git::run(command, target, mcp)).await,
         Command::Schema => schema::run(),
+        Command::Config { command } => config::run(command, target),
         Command::Status { short } => Box::pin(status::run(target, short)).await,
         Command::Bisect { command } => Box::pin(bisect::run(command, target, mcp)).await,
         Command::Worktree { command } => Box::pin(worktree::run(command, target, placement)).await,
@@ -1341,7 +1349,7 @@ async fn dispatch(
             Box::pin(grep::run(target, pattern, rev, pathspecs)).await
         }
         Command::Code { command } => Box::pin(code::run(command, target)).await,
-        Command::RevParse { revision } => Box::pin(revision::rev_parse(target, &revision)).await,
+        Command::RevParse { args } => Box::pin(revision::rev_parse(target, args)).await,
         Command::MergeBase { ancestor, descendant, .. } => {
             Box::pin(revision::is_ancestor(target, &ancestor, &descendant)).await
         }

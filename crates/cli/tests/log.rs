@@ -26,6 +26,7 @@ const PATH_LOG_CURSOR_FIELD: &str = "nextCursor";
 const PATH_LOG_TIME_STEP: i64 = 10;
 const BROKEN_PIPE_HISTORY_COMMITS: usize = 2_048;
 const PICKAXE_RENAME_CONTEXT_LINES: usize = 20;
+const MORE_COMMITS: &str = "More commits exist; --json gives the cursor for --cursor.\n";
 
 #[test]
 fn path_log_filters_history_and_pages_with_json_request_echo() {
@@ -94,7 +95,7 @@ fn path_log_filters_history_and_pages_with_json_request_echo() {
     let human =
         gv_in(&fixture.path, ["log", "--oneline", "--limit", PATH_LOG_LIMIT, "--", TRACKED]);
     assert!(human.status.success());
-    assert_eq!(String::from_utf8(human.stderr.clone()).unwrap(), format!("next {cursor}\n"));
+    assert_eq!(String::from_utf8(human.stderr.clone()).unwrap(), MORE_COMMITS);
     let human = String::from_utf8(human.stdout).unwrap();
     assert_eq!(human.lines().count(), commits.len());
     assert!(!human.contains("next "));
@@ -827,14 +828,11 @@ fn paged_graph_and_oneline_logs_concatenate_to_the_unpaged_git_log() {
                 assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
                 let rendered = String::from_utf8(output.stdout).unwrap();
                 let diagnostics = String::from_utf8(output.stderr).unwrap();
-                cursor = None;
+                let (exit, reply) = json_in(&fixture.path, &args);
+                assert_eq!(exit, 0, "{reply}");
+                cursor = next_cursor(&reply["result"]["data"]);
                 assert!(!rendered.lines().any(|line| line.starts_with(NEXT_LINE_PREFIX)));
-                text.push_str(&rendered);
-                for line in diagnostics.split_inclusive('\n') {
-                    if let Some(value) = line.strip_prefix(NEXT_LINE_PREFIX) {
-                        cursor = Some(value.trim_end().to_owned());
-                    }
-                }
+                text.push_str(&oneline_page_text(&rendered, &diagnostics, cursor.as_deref()));
                 pages += 1;
                 assert!(pages <= commits, "{selection:?}");
                 if cursor.is_none() {
@@ -883,7 +881,7 @@ fn next_cursor(page: &serde_json::Value) -> Option<String> {
 }
 
 fn oneline_page_text(rendered: &str, diagnostics: &str, cursor: Option<&str>) -> String {
-    let expected = cursor.map(|cursor| format!("next {cursor}\n")).unwrap_or_default();
+    let expected = if cursor.is_some() { MORE_COMMITS } else { "" };
     assert_eq!(diagnostics, expected);
     assert!(!rendered.lines().any(|line| line.starts_with("next ")));
     rendered.to_owned()

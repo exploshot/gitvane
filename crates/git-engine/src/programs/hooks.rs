@@ -163,7 +163,10 @@ impl Drop for HookEnvironment {
     }
 }
 
-fn hooks_directory(repo: &Repository, config: &Config) -> Result<Option<PathBuf>, Error> {
+pub(crate) fn hooks_directory(
+    repo: &Repository,
+    config: &Config,
+) -> Result<Option<PathBuf>, Error> {
     Ok(match optional_config(config.get_path(HOOKS_PATH_CONFIG), CONFIG_OPERATION)? {
         Some(path) if path.as_os_str().is_empty() => None,
         Some(path) if path.is_absolute() => Some(path),

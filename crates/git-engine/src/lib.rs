@@ -77,6 +77,7 @@ mod lfs_server;
 mod lfs_upload;
 mod local_check_git_cache;
 mod local_check_worktree;
+mod local_config;
 mod local_pull_request;
 mod local_pull_request_merge;
 mod log_text;
@@ -137,6 +138,7 @@ mod tree_switch;
 pub use init::{INIT_OPERATION, InitRepositoryOptions, RepositoryObjectFormat, init_repository};
 mod repository_insights;
 mod repository_instance;
+mod repository_paths;
 mod repository_unavailable;
 mod reset;
 mod revert;
@@ -321,6 +323,7 @@ pub use local_check_worktree::{
     LOCAL_CHECK_WORKTREE_ROOT_PREFIX, LocalCheckWorktree, create_local_check_worktree,
     preview_source_context, recover_local_check_worktree,
 };
+pub use local_config::{local_config_value, set_local_config_value, unset_local_config_value};
 pub use local_pull_request::{
     AdvanceLocalPullRequestHeadOutcome, AdvanceLocalPullRequestHeadRequest,
     CreateLocalPullRequestOutcome, CreateLocalPullRequestRequest, LOCAL_PULL_REQUEST_REF_PREFIX,
@@ -439,6 +442,7 @@ pub use repository_insights::{
     COUPLING_FILE_CAP, COUPLING_WINDOW, CouplingWalk, coupling_commits, coupling_head,
 };
 pub use repository_instance::repository_instance_id;
+pub use repository_paths::{RepositoryPathQuery, repository_path_of};
 pub use repository_unavailable::{git_directory_unavailable_reason, repository_unavailable_reason};
 pub use reset::{reset_branch, reset_hard_consequence, reset_holder};
 pub use revert::{

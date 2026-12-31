@@ -263,7 +263,7 @@ pub async fn run(command: SubmoduleCommand, target: &Target, mcp: bool) -> Resul
                 ReadOperation::SubmoduleHistory { submodule_path, head: head.clone(), limit };
             let result = target.read(operation).await?;
             expect_variant!(&result, ReadResult::LogPage { page, .. }, LOG_COMMAND);
-            let mut text = views::log(page, &HashMap::new(), None);
+            let mut text = views::log(page, &HashMap::new(), false);
             if page.has_more || page.truncation.is_some() {
                 text.push_str(MORE_HISTORY);
             }

@@ -35,6 +35,7 @@ KERNEL_COMMON_OPTIONS = {
     'SYSFS', 'SYSVIPC', 'TIMERFD', 'TMPFS', 'TTY', 'UNIX', 'UNIX98_PTYS', 'USER_NS', 'UTS_NS',
     'VIRTIO', 'VIRTIO_BLK', 'VIRTIO_CONSOLE', 'VIRTIO_FS', 'VIRTIO_MENU', 'VIRTIO_MMIO',
     'VIRTIO_PCI', 'VSOCKETS', 'VIRTIO_VSOCKETS',
+    'NET_CORE', 'VETH', 'BRIDGE', 'SQUASHFS_ZSTD',
 }
 KERNEL_ARCH_OPTIONS = {
     'x86_64-linux': {'HYPERVISOR_GUEST', 'PARAVIRT', 'KVM_GUEST', 'PVH', 'ACPI',
@@ -52,6 +53,7 @@ LAYER_DEVICES = {'codex': '/dev/vdc', 'claude-code': '/dev/vdd', 'rust-toolchain
                  'nix-builder': '/dev/vdf', 'antigravity': '/dev/vdh'}
 USER_LAYER_DEVICE = {'name': 'user', 'device': '/dev/vdg',
                      'mountPoint': '/run/gitvane/layers/user'}
+PREVIEW_SERVICES_CONTRACT = 1
 
 
 def positive_integer(document, field):
@@ -139,6 +141,8 @@ def validate(image, architecture):
         raise ValueError('guest layer device contract mismatch')
     if manifest.get('userLayerDevice') != USER_LAYER_DEVICE:
         raise ValueError('guest user layer device contract mismatch')
+    if manifest.get('previewServices') != PREVIEW_SERVICES_CONTRACT:
+        raise ValueError('guest preview services contract mismatch')
     if set(LAYER_CEILINGS) | UNBOUNDED_LAYERS != expected:
         raise ValueError('guest layer size policy mismatch')
     for layer in layers:

@@ -18,10 +18,23 @@ let
   };
   nix = pkgs.nix;
   squashfsTools = pkgs.squashfsTools;
+  crun = (pkgs.crun.override { withLibkrun = false; }).overrideAttrs (previous: {
+    buildInputs = [ pkgs.libcap pkgs.libseccomp pkgs.yajl ];
+    configureFlags = [ "--disable-systemd" "--disable-criu" "--disable-bpf" ];
+    env = removeAttrs previous.env [ "NIX_LDFLAGS" ];
+    doCheck = false;
+  });
+  buildah = pkgs.buildah-unwrapped.overrideAttrs (previous: {
+    buildInputs = [ pkgs.libseccomp ];
+    env = (previous.env or { }) // {
+      TAGS = "seccomp containers_image_openpgp exclude_graphdriver_btrfs";
+    };
+  });
   guestLayerBuildScript = pkgs.writeTextDir "guest-layer-build.py" (builtins.readFile ./guest-layer-build.py);
   guestLayerBuild = pkgs.writeShellScriptBin "gitvane-layer-build" ''
     export GITVANE_NIXPKGS_SOURCE=${pkgs.path}
     export GITVANE_NIXPKGS_REVISION=${nixpkgsRevision}
+    export GITVANE_BUILDAH=${buildah}/bin/buildah
     export NIX_CONFIG="experimental-features = nix-command flakes
     sandbox = false
     substituters = http://127.0.0.1:43175/package/cache.nixos.org"
@@ -41,6 +54,7 @@ let
   codex = pkgsUnstable.codex;
   accountDiskContract = 1;
   keyedProgramsContract = 1;
+  previewServicesContract = 1;
   accountHomes = [ "/run/gitvane/claude" "/run/gitvane/codex" "/run/gitvane/antigravity-home" ];
   antigravityHome = lib.last accountHomes;
   # Google's terms forbid shipping agy, the host supplies it
@@ -101,7 +115,7 @@ let
     version = "1";
     dontUnpack = true;
     buildPhase = ''
-      $CC -O2 -Wall -Wextra -Werror -static -D_GNU_SOURCE -include ${commandHeader} -include ${./guest-input.h} -include ${./guest-inbox.h} -include ${./guest-mcp-channel.h} -include ${./guest-sha256.h} -include ${./guest-profile-control.h} -include ${./guest-shell.h} ${./guest-task-service.c} -o gitvane-task-service
+      $CC -O2 -Wall -Wextra -Werror -static -D_GNU_SOURCE -include ${commandHeader} -include ${./guest-input.h} -include ${./guest-inbox.h} -include ${./guest-mcp-channel.h} -include ${./guest-sha256.h} -include ${./guest-profile-control.h} -include ${./guest-shell.h} -include ${./guest-services.h} ${./guest-task-service.c} -o gitvane-task-service
       $CC -O2 -Wall -Wextra -Werror -static ${./guest-preview-proxy.c} -o gitvane-preview-proxy
     '';
     installPhase = ''
@@ -147,6 +161,7 @@ let
     CONFIG_MISC_FILESYSTEMS=y
     CONFIG_SQUASHFS=y
     CONFIG_SQUASHFS_XZ=y
+    CONFIG_SQUASHFS_ZSTD=y
     CONFIG_OVERLAY_FS=y
     CONFIG_DEVTMPFS=y
     CONFIG_PROC_FS=y
@@ -186,6 +201,9 @@ let
     CONFIG_UNIX=y
     CONFIG_INET=y
     CONFIG_NETDEVICES=y
+    CONFIG_NET_CORE=y
+    CONFIG_VETH=y
+    CONFIG_BRIDGE=y
     CONFIG_FUTEX=y
     CONFIG_EPOLL=y
     CONFIG_EVENTFD=y
@@ -293,6 +311,7 @@ let
     { name = "gitvane-mcp-relay"; package = mcpRelay; }
     { name = "gitvane-task-service"; package = taskService; }
     { name = "gitvane-egress"; package = egressClient; version = "1"; }
+    { name = "crun"; package = crun; }
   ];
   layerRuntimes = [
     { name = "codex"; package = codex; device = "/dev/vdc"; }
@@ -308,6 +327,7 @@ let
     format = "squashfs";
     accountDisk = accountDiskContract;
     keyedPrograms = keyedProgramsContract;
+    previewServices = previewServicesContract;
     kernel = {
       version = kernel.version;
       storePath = toString kernel;
@@ -329,7 +349,7 @@ let
     };
   });
   baseClosure = pkgs.buildPackages.closureInfo {
-    rootPaths = map (runtime: runtime.package) baseRuntimes ++ [ init runtimeMount startService pkgs.cacert ];
+    rootPaths = map (runtime: runtime.package) baseRuntimes ++ [ init runtimeMount workspaceMount startService pkgs.cacert ];
   };
   layerClosures = map (runtime: {
     inherit (runtime) name;
@@ -425,6 +445,27 @@ let
     fi
     step ready
     ${busybox}/bin/touch /run/gitvane/runtime-ready
+  '';
+  workspaceMount = pkgs.writeScript "gitvane-workspace-mount" ''
+    #!${busybox}/bin/sh
+    set -eu
+    export PATH=${busybox}/bin
+    source=/scratch/preview-source
+    upper=/scratch/preview-upper
+    work=/scratch/preview-work
+    rm -rf "$source" "$work"
+    for directory in "$source" "$upper" "$work"; do
+      [ ! -L "$directory" ]
+      mkdir -p "$directory"
+    done
+    cp -a /worktree/. "$source"
+    # services run as other users and read mounted files
+    chmod -R go+rX "$source"
+    chown -R ${toString previewUid}:${toString previewGid} "$source"
+    chown ${toString previewUid}:${toString previewGid} "$upper"
+    mkdir -p /run/gitvane/workspace
+    mount -t overlay overlay -o nosuid,nodev,lowerdir="$source",upperdir="$upper",workdir="$work" /run/gitvane/workspace
+    touch /run/gitvane/workspace-ready
   '';
   init = pkgs.writeScript "gitvane-guest-init" ''
     #!${busybox}/bin/sh
@@ -528,7 +569,9 @@ pkgs.stdenvNoCC.mkDerivation {
     test ! -e root${cc}
     test ! -e root${nix}
     test ! -e root${squashfsTools}
+    test ! -e root${buildah}
     cp ${./guest-egress.py} root/etc/gitvane/egress.py
+    cp ${./guest-services.py} root/etc/gitvane/services.py
     cp ${./guest-account-launch.py} root/etc/gitvane/account-launch.py
     chmod 0444 root/etc/gitvane/account-launch.py
     ln -s ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt root/etc/gitvane/ca-bundle.crt
@@ -542,6 +585,8 @@ pkgs.stdenvNoCC.mkDerivation {
     chmod 0555 root/init
     cp ${runtimeMount} root/etc/gitvane/runtime-mount
     chmod 0555 root/etc/gitvane/runtime-mount
+    cp ${workspaceMount} root/etc/gitvane/workspace-mount
+    chmod 0555 root/etc/gitvane/workspace-mount
     cp ${startService} root/etc/gitvane/start-service
     chmod 0555 root/etc/gitvane/start-service
     cat > root/etc/inittab <<'INITTAB'
@@ -549,7 +594,7 @@ pkgs.stdenvNoCC.mkDerivation {
 ::once:/etc/gitvane/start-service task /bin/gitvane-task-service
 ::once:/etc/gitvane/start-service preview /bin/gitvane-preview-proxy
 INITTAB
-    references=$(grep -Eoh '/nix/store/[a-z0-9]{32}-[A-Za-z0-9+._?=-]+' root/init root/etc/gitvane/runtime-mount root/etc/gitvane/start-service root/etc/inittab | LC_ALL=C sort -u)
+    references=$(grep -Eoh '/nix/store/[a-z0-9]{32}-[A-Za-z0-9+._?=-]+' root/init root/etc/gitvane/runtime-mount root/etc/gitvane/workspace-mount root/etc/gitvane/start-service root/etc/inittab | LC_ALL=C sort -u)
     referenceCount=$(printf '%s\n' "$references" | sed '/^$/d' | wc -l)
     if [ "$referenceCount" -lt 4 ]; then
       printf 'expected at least 4 guest script store references; found %s\n' "$referenceCount" >&2
@@ -568,6 +613,7 @@ INITTAB
     grep -Fqx ${pkgs.glibc} ${baseClosure}/store-paths
     ln -s ${pkgs.glibc}/lib/${glibcLoader.name} root/${glibcLoader.directory}/${glibcLoader.name}
     ln -s ${busybox}/bin/chown root/bin/chown
+    ln -s ${crun}/bin/crun root/bin/crun
     mkdir -p root/usr/bin
     ln -s ${busybox}/bin/env root/usr/bin/env
     printf '127.0.0.1 localhost\n' > root/etc/hosts

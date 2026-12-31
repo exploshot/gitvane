@@ -24,6 +24,7 @@ class GuestLayerBuildTests(unittest.TestCase):
             ['--nixpkgs-revision', 'b' * 40, '--packages', 'jq'],
             ['--nixpkgs-revision', REVISION, '--flake-ref', 'github:other/tool'],
             ['--nixpkgs-revision', REVISION, '--packages', 'jq;touch /tmp/unsafe'],
+            ['--nixpkgs-revision', REVISION, '--images', '../outside'],
         )
         self.assertGreater(len(cases), 0)
         for source in cases:
@@ -58,7 +59,7 @@ class GuestLayerBuildTests(unittest.TestCase):
                 return str(package) + '\n'
 
             arguments = SimpleNamespace(name='tools', nixpkgs_revision=REVISION,
-                                        packages='tool', flake_ref=None)
+                                        packages='tool', flake_ref=None, images=None)
             with mock.patch.dict(os.environ, {builder.NIXPKGS_SOURCE_ENV: str(source)}), \
                     mock.patch.object(builder, 'GUEST_STORE', store), \
                     mock.patch.object(builder, 'BUILD_DIRECTORY', build), \

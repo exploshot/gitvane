@@ -119,6 +119,28 @@ static int shell_write_text(const char *path, const char *text)
     return written == 0 && closed == 0 ? 0 : -1;
 }
 
+static int guest_memory(uint64_t *ceiling, uint64_t *reserve)
+{
+    struct sysinfo memory;
+    if (sysinfo(&memory) != 0
+        || task_memory_ceiling(memory.totalram, memory.mem_unit, ceiling) != 0) { return -1; }
+    *reserve = (uint64_t)memory.totalram * memory.mem_unit - *ceiling;
+    return 0;
+}
+
+static int limit_cgroup(const char *cgroup, const char *pids, uint64_t memory)
+{
+    char path[SHELL_PATH_BYTES];
+    int length = snprintf(path, sizeof(path), "%s/pids.max", cgroup);
+    if (length <= 0 || (size_t)length >= sizeof(path)
+        || shell_write_text(path, pids) != 0) { return -1; }
+    length = snprintf(path, sizeof(path), "%s/memory.max", cgroup);
+    if (length <= 0 || (size_t)length >= sizeof(path)) { return -1; }
+    char value[32];
+    length = snprintf(value, sizeof(value), "%llu", (unsigned long long)memory);
+    return length > 0 && (size_t)length < sizeof(value) ? shell_write_text(path, value) : -1;
+}
+
 static void shell_window(const uint8_t *bytes, struct winsize *size)
 {
     unsigned int rows = ((unsigned int)bytes[0] << 8) | bytes[1];
@@ -164,18 +186,10 @@ static int open_run_shell_gate(void)
 
 static int shell_prepare_cgroup(void)
 {
+    uint64_t ceiling, reserve;
     if (mkdir(SHELL_CGROUP, 0700) != 0 && errno != EEXIST) { return -1; }
-    struct sysinfo memory;
-    uint64_t ceiling;
-    if (sysinfo(&memory) != 0
-        || task_memory_ceiling(memory.totalram, memory.mem_unit, &ceiling) != 0) { return -1; }
-    uint64_t reserve = (uint64_t)memory.totalram * memory.mem_unit - ceiling;
-    char value[32];
-    int length = snprintf(value, sizeof(value), "%llu",
-        (unsigned long long)(reserve / SHELL_RESERVE_SHARE_DIVISOR));
-    if (length <= 0 || (size_t)length >= sizeof(value)) { return -1; }
-    if (shell_write_text(SHELL_CGROUP "/pids.max", SHELL_PIDS_MAX) != 0) { return -1; }
-    return shell_write_text(SHELL_CGROUP "/memory.max", value);
+    return guest_memory(&ceiling, &reserve) == 0
+        ? limit_cgroup(SHELL_CGROUP, SHELL_PIDS_MAX, reserve / SHELL_RESERVE_SHARE_DIVISOR) : -1;
 }
 
 static pid_t shell_parent_of(long process)

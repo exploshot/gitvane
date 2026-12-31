@@ -29,4 +29,16 @@ The attachment contract requires the host to verify each digest and map each dis
 
 The base manifest lists `nix-builder` in `layerDevices` and declares `/dev/vdg` separately as `userLayerDevice`. A user layer is local, unverified, and excluded from the signed artifact set. The host checks its local digest before every attach. Init mounts it read-only with `nosuid,nodev`, exposes store entries only when no base or signed layer entry exists, and searches `/bin` before its command links.
 
+## Services beside a preview
+
+`previewServices` in the base manifest is the version of this contract. Nothing of it runs until the host asks.
+
+`/bin/gitvane-layer-build --name NAME --nixpkgs-revision REVISION --images A,B` unpacks the OCI layouts `/worktree/images/A` and `/worktree/images/B` with Buildah into one `layer.squashfs` that holds `services/A/rootfs` and `services/B/rootfs`. The builder downloads nothing; the host supplies the layouts and checks their digests. Every owner is shifted by 100000, so no file belongs to a user of the guest. The host attaches the result as `/dev/vdg` in place of the user layer.
+
+The host connects to the task port between two tasks and sends one frame: `GVS1` followed by the plan as JSON. The task service answers `BUS1` while a task or another set of services runs and `LCH1` when it cannot start. Otherwise it starts `/etc/gitvane/services.py` in the group `gitvane-services`, whose process and memory limits hold for all services together. One set of services runs per boot. The supervisor then sends JSON frames: `{"service","state"}` with `starting`, `running`, `ready`, `completed`, `restarting`, `failed` or `stopped`, and `{"service","log"}`. The frame `{"action":"stop"}` stops the services in reverse order, writes their data to disk and is answered with `{"state":"stopped"}`. A lost connection ends them at once.
+
+Each service runs under crun with its own network, process, mount, IPC and host name spaces. Its users are mapped to 100000 and above, it gains no privileges, and it cannot open vsock connections, mount or create user namespaces. A bridge without a way out connects the services; published ports are relayed to `127.0.0.1` of the guest. Named volumes stay in `/scratch/services`, the other files of a container do not outlive its start.
+
+A task with workspace flag 5 is a preview task on an overlay: `/run/gitvane/workspace` shows the shared files, copied afresh at every boot, below the changes kept in `/scratch/preview-upper`. `GITVANE_PREVIEW_DIRECTORY` names the folder the task starts in. Flag 1 keeps the copy in `/scratch`.
+
 `/bin/gitvane-layer-build --name NAME --nixpkgs-revision REVISION --packages ATTR,ATTR` builds package attributes from the base-pinned nixpkgs source. `--flake-ref nixpkgs#ATTR` is accepted in place of `--packages`. The builder writes `layer.squashfs` and `manifest.json` to a private `/worktree` share supplied by the host. The manifest records its digest, byte sizes, package paths, and `nixpkgsRevision`; the layer remains unverified. The builder uses the guest's allowlisted cache proxy for `cache.nixos.org` and can fail when a cache object exceeds the egress response limit.

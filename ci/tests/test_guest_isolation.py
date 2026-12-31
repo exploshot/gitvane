@@ -18,7 +18,7 @@ class GuestIsolationTests(unittest.TestCase):
         self.assertIn('setresuid(PREVIEW_UID, PREVIEW_UID, PREVIEW_UID)', task)
         self.assertIn('prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)', task)
         self.assertIn('"-R", PREVIEW_OWNER', task)
-        self.assertLess(task.index('prepare_preview_workspace()'), task.index('setresuid(PREVIEW_UID'))
+        self.assertLess(task.index('prepare_preview_workspace(task->'), task.index('setresuid(PREVIEW_UID'))
         self.assertLess(task.index('setresuid(PREVIEW_UID'), task.index('chdir(task->preview'))
         self.assertIn('previewUid = 1000;', image)
         self.assertIn('previewGid = 1000;', image)

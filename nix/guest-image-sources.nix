@@ -9,6 +9,7 @@ let
     linux busybox coreutils e2fsprogs gitMinimal glibc bashNonInteractive gdbm gnugrep gnused readline acl attr
     gettext xz keyutils util-linuxMinimal gmp libunistring stdenv.cc.cc binutils-unwrapped
     mpfr libmpc isl_0_20 linuxHeaders nix squashfsTools libgit2 lzo lz4 libseccomp
+    crun buildah-unwrapped
   ]) ++ (with pkgsUnstable; [
     bubblewrap libselinux glibc stdenv.cc.cc libunistring
   ]) ++ map libidn2Of [ pkgs pkgsUnstable ];
@@ -18,7 +19,7 @@ let
     brotli bzip2 c-ares curl expat icu76 icu78 krb5 libarchive libev libffi libpsl libssh2 libuv
     libxml2 llhttp mpdecimal musl ncurses nghttp2 nghttp3 ngtcp2 pcre2 simdjson simdutf sqlite uvwasi
     zlib zlib-ng zstd libcap editline boehmgc hwloc boost libsodium libblake3 libcpuid lowdown onetbb
-    s2n-tls aws-c-auth aws-c-cal aws-c-common aws-c-compression aws-c-event-stream aws-c-http
+    yajl iana-etc buildah-unwrapped.go s2n-tls aws-c-auth aws-c-cal aws-c-common aws-c-compression aws-c-event-stream aws-c-http
     aws-c-io aws-c-mqtt aws-c-s3 aws-c-sdkutils aws-checksums aws-crt-cpp
   ]) ++ (with pkgsUnstable; [
     codex ripgrep bubblewrap libcap openssl zlib zstd xz bzip2
@@ -43,6 +44,10 @@ let
     nss-cacert = {
       ids = [ "MPL-2.0" ];
       note = "The notice heads certdata.txt: https://www.mozilla.org/projects/security/certs/";
+    };
+    iana-etc = {
+      ids = [ "MIT" ];
+      note = "Lists of the Internet Assigned Numbers Authority: https://github.com/Mic92/iana-etc";
     };
     publicsuffix-list = {
       ids = [ "MPL-2.0" ];

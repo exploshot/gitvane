@@ -15,7 +15,7 @@ const NIX_CONFIG = [
   'require-sigs = false',
 ].join('\n')
 const CLOSURE_TOP_COUNT = 20
-const EXPECTED_BASE_PACKAGES = 11
+const EXPECTED_BASE_PACKAGES = 12
 const EXPECTED_LAYERS = 5
 const SOURCES_PLATFORM = 'linux/amd64' as Platform
 

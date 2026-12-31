@@ -191,8 +191,13 @@
 #define WORKSPACE_SETUP 2
 #define WORKSPACE_AGENT_OVERLAY 3
 #define WORKSPACE_AGENT_GIT 4
+#define WORKSPACE_PREVIEW_OVERLAY 5
 #define PREVIEW_ROOT "/scratch"
 #define PREVIEW_MARKER "/run/gitvane/preview-initialized"
+#define PREVIEW_WORKSPACE "/run/gitvane/workspace"
+#define PREVIEW_WORKSPACE_PROGRAM "/etc/gitvane/workspace-mount"
+#define PREVIEW_WORKSPACE_MARKER "/run/gitvane/workspace-ready"
+#define PREVIEW_DIRECTORY_NAME "GITVANE_PREVIEW_DIRECTORY"
 #define PREVIEW_COPY_PROGRAM "/bin/cp"
 #define PREVIEW_CHOWN_PROGRAM "/bin/chown"
 #define TASK_CGROUP_PREFIX "/sys/fs/cgroup/gitvane-task-"
@@ -237,6 +242,7 @@ struct task {
     uint16_t output_updates;
     uint16_t max_processes;
     uint8_t preview;
+    uint8_t preview_overlay;
     uint8_t setup;
     uint8_t agent_overlay;
     uint8_t agent_setup_overlay;
@@ -706,7 +712,8 @@ static int parse_task(uint8_t *bytes, uint32_t length, struct task *task)
     task->runtime_ms = number32(bytes + 11);
     task->output_updates = number16(bytes + 15);
     task->max_processes = number16(bytes + PROCESS_CAP_OFFSET);
-    task->preview = bytes[PREVIEW_FLAG_OFFSET] == WORKSPACE_PREVIEW;
+    task->preview_overlay = bytes[PREVIEW_FLAG_OFFSET] == WORKSPACE_PREVIEW_OVERLAY;
+    task->preview = task->preview_overlay || bytes[PREVIEW_FLAG_OFFSET] == WORKSPACE_PREVIEW;
     task->setup = bytes[PREVIEW_FLAG_OFFSET] == WORKSPACE_SETUP;
     task->agent_setup_overlay = bytes[PREVIEW_FLAG_OFFSET] == WORKSPACE_AGENT_OVERLAY;
     task->agent_overlay = task->agent_setup_overlay
@@ -716,7 +723,7 @@ static int parse_task(uint8_t *bytes, uint32_t length, struct task *task)
         || task->output_updates < MIN_OUTPUT_UPDATES
         || task->output_updates > MAX_OUTPUT_UPDATES
         || task->max_processes == 0 || task->max_processes > MAX_PROCESS_CAP
-        || bytes[PREVIEW_FLAG_OFFSET] > WORKSPACE_AGENT_GIT
+        || bytes[PREVIEW_FLAG_OFFSET] > WORKSPACE_PREVIEW_OVERLAY
         || (bundle && !task->agent_overlay)
         || (cli && bytes[PREVIEW_FLAG_OFFSET] != 0 && !task->agent_overlay)) {
         return -1;
@@ -913,8 +920,11 @@ static int process_cap_exceeded(const char *cgroup)
     return read == 1 ? count > 0 : -1;
 }
 
-static int prepare_preview_workspace(void)
+static int run_mount_program(const char *program, const char *marker);
+
+static int prepare_preview_workspace(int overlay)
 {
+    if (overlay) { return run_mount_program(PREVIEW_WORKSPACE_PROGRAM, PREVIEW_WORKSPACE_MARKER); }
     if (access(PREVIEW_MARKER, F_OK) == 0) { return 0; }
     if (errno != ENOENT) { return -1; }
     pid_t copy = fork();
@@ -2581,33 +2591,12 @@ static int execute(int channel, const struct task *task, int input_channel)
         TASK_CGROUP_PREFIX "%ld", (long)getpid());
     if (cgroup_length < 0 || (size_t)cgroup_length >= sizeof(cgroup)
         || mkdir(cgroup, 0700) != 0) { return -1; }
-    char pids_max[TASK_CGROUP_PATH_BYTES];
-    int pids_length = snprintf(pids_max, sizeof(pids_max), "%s/pids.max", cgroup);
-    if (pids_length < 0 || (size_t)pids_length >= sizeof(pids_max)) { return -1; }
-    int cap = open(pids_max, O_WRONLY | O_CLOEXEC);
-    if (cap < 0) { return -1; }
-    char cap_value[16];
-    int cap_length = snprintf(cap_value, sizeof(cap_value), "%u", task->max_processes);
-    int capped = cap_length > 0 && (size_t)cap_length < sizeof(cap_value)
-        && write(cap, cap_value, (size_t)cap_length) == cap_length;
-    close(cap);
-    if (!capped) { return -1; }
-    struct sysinfo memory;
-    uint64_t ceiling;
-    if (sysinfo(&memory) != 0
-        || task_memory_ceiling(memory.totalram, memory.mem_unit, &ceiling) != 0) { return -1; }
-    char memory_max[TASK_CGROUP_PATH_BYTES];
-    int memory_length = snprintf(memory_max, sizeof(memory_max), "%s/memory.max", cgroup);
-    if (memory_length < 0 || (size_t)memory_length >= sizeof(memory_max)) { return -1; }
-    int memory_cap = open(memory_max, O_WRONLY | O_CLOEXEC);
-    if (memory_cap < 0) { return -1; }
-    char memory_value[32];
-    int value_length = snprintf(memory_value, sizeof(memory_value), "%llu",
-        (unsigned long long)ceiling);
-    int memory_capped = value_length > 0 && (size_t)value_length < sizeof(memory_value)
-        && write(memory_cap, memory_value, (size_t)value_length) == value_length;
-    close(memory_cap);
-    if (!memory_capped) { return -1; }
+    char cap[16];
+    int cap_length = snprintf(cap, sizeof(cap), "%u", task->max_processes);
+    uint64_t ceiling, reserve;
+    if (cap_length <= 0 || (size_t)cap_length >= sizeof(cap)
+        || guest_memory(&ceiling, &reserve) != 0
+        || limit_cgroup(cgroup, cap, ceiling) != 0) { return -1; }
     int input[2], standard[2], error[2];
     if (pipe(input) != 0) {
         return -1;
@@ -2707,7 +2696,7 @@ static int execute(int channel, const struct task *task, int input_channel)
             }
             _exit(126);
         }
-        if (task->preview && prepare_preview_workspace() != 0) { _exit(126); }
+        if (task->preview && prepare_preview_workspace(task->preview_overlay) != 0) { _exit(126); }
         if (task->setup && prepare_setup_workspace(task) != 0) { _exit(126); }
         if (task->preview || task->setup) {
             if (setgroups(0, NULL) != 0) {
@@ -2727,7 +2716,8 @@ static int execute(int channel, const struct task *task, int input_channel)
                 _exit(126);
             }
         }
-        if (chdir(task->preview ? PREVIEW_ROOT : TASK_ROOT) != 0) {
+        if (chdir(task->preview_overlay ? PREVIEW_WORKSPACE
+                : task->preview ? PREVIEW_ROOT : TASK_ROOT) != 0) {
             dprintf(diagnostic, "gitvane-service: task working directory errno %d\n", errno);
             _exit(126);
         }
@@ -2754,6 +2744,8 @@ static int execute(int channel, const struct task *task, int input_channel)
                 _exit(126);
             }
         }
+        const char *directory = task->preview_overlay ? getenv(PREVIEW_DIRECTORY_NAME) : NULL;
+        if (directory != NULL && chdir(directory) != 0) { _exit(126); }
         if (task->agent_overlay) {
             const char *git_redirects[] = {
                 "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
@@ -3030,20 +3022,25 @@ static int send_inbox_doorbell(const char *value)
     return result == 0 ? 0 : 1;
 }
 
-static int prepare_runtime_mount(void)
+static int run_mount_program(const char *program, const char *marker)
 {
-    if (access(RUNTIME_MOUNT_MARKER, F_OK) == 0) { return 0; }
+    if (access(marker, F_OK) == 0) { return 0; }
     pid_t child = fork();
     if (child == 0) {
-        execl(RUNTIME_MOUNT_PROGRAM, RUNTIME_MOUNT_PROGRAM, (char *)NULL);
+        execl(program, program, (char *)NULL);
         _exit(126);
     }
     if (child < 0) { return -1; }
     int status;
     if (waitpid(child, &status, 0) != child || !WIFEXITED(status)
         || WEXITSTATUS(status) != 0
-        || access(RUNTIME_MOUNT_MARKER, F_OK) != 0) { return -1; }
+        || access(marker, F_OK) != 0) { return -1; }
     return 0;
+}
+
+static int prepare_runtime_mount(void)
+{
+    return run_mount_program(RUNTIME_MOUNT_PROGRAM, RUNTIME_MOUNT_MARKER);
 }
 
 static int serve_inbox_doorbell(int channel, const struct task *task)
@@ -3437,7 +3434,13 @@ static int serve_listener(int listener, int mcp_listener)
     int pending_closed = 0;
     struct profile_state profile = { 0 };
     pid_t shell_bridge_process = 0;
+    pid_t services_process = 0;
     for (;;) {
+        if (services_process != 0) {
+            pid_t reaped = waitpid(services_process, NULL, WNOHANG);
+            if (reaped == services_process) { services_process = 0; }
+            else if (reaped < 0 && errno != EINTR) { close(listener); return 1; }
+        }
         if (shell_bridge_process != 0) {
             pid_t reaped = waitpid(shell_bridge_process, NULL, WNOHANG);
             if (reaped == shell_bridge_process) { shell_bridge_process = 0; }
@@ -3576,6 +3579,8 @@ static int serve_listener(int listener, int mcp_listener)
         int is_shell = result == 0 && length >= PROFILE_FRAME_METADATA_BYTES
             && bytes[0] == PROFILE_FRAME_VERSION
             && bytes[1] == SHELL_FRAME_CHANNEL;
+        int is_services = result == 0 && services_request(bytes, length);
+        int is_task = !is_control && !is_output && !is_mcp && !is_shell && !is_services;
         if (is_control && !is_output) {
             result = control_channel < 0
                 ? session_control(channel, bytes, length, &profile, read_deadline_ms) : -1;
@@ -3616,14 +3621,22 @@ static int serve_listener(int listener, int mcp_listener)
             if (started > 0) { shell_bridge_process = started; }
             result = started >= 0 ? 0 : -1;
             if (result != 0) { report_step("shell frame refused"); }
+        } else if (is_services) {
+            const int inherited[] = { listener, mcp_listener, control_channel,
+                output_channel, active_channel, input_channel };
+            pid_t started = start_services(channel, bytes, length,
+                active != 0 || services_process != 0,
+                inherited, sizeof(inherited) / sizeof(inherited[0]));
+            if (started > 0) { services_process = started; }
+            result = started >= 0 ? 0 : -1;
         } else if (result == 0) {
             result = parse_task(bytes, length, &task);
             report_step(result == 0 ? "request decoded" : "request rejected");
         }
-        if (!is_control && !is_output && !is_mcp && !is_shell && result == 0
+        if (is_task && result == 0
             && strcmp(task.program, INBOX_DOORBELL_PROGRAM) == 0) {
             result = serve_inbox_doorbell(channel, &task);
-        } else if (!is_control && !is_output && !is_mcp && !is_shell && result == 0 && active == 0) {
+        } else if (is_task && result == 0 && active == 0) {
             if (open_run_shell_gate() != 0) { report_step("run shell gate not opened"); }
             uint64_t launch_started_ms;
             if (monotonic_ms(&launch_started_ms) != 0) {
@@ -3692,7 +3705,7 @@ static int serve_listener(int listener, int mcp_listener)
                     }
                 }
             }
-        } else if (!is_control && !is_output && !is_mcp && !is_shell && result == 0) {
+        } else if (is_task && result == 0) {
             report_step("busy request refused");
             result = send_busy(channel);
         }

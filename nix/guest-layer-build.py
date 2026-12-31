@@ -14,6 +14,7 @@ ATTRIBUTE_PATTERN = re.compile(r'[a-zA-Z_][a-zA-Z0-9_.-]*')
 FLAKE_PREFIX = 'nixpkgs#'
 NIXPKGS_SOURCE_ENV = 'GITVANE_NIXPKGS_SOURCE'
 NIXPKGS_REVISION_ENV = 'GITVANE_NIXPKGS_REVISION'
+BUILDAH_ENV = 'GITVANE_BUILDAH'
 GUEST_STORE = pathlib.Path('/nix/store')
 OUTPUT_DIRECTORY = pathlib.Path('/worktree')
 BUILD_DIRECTORY = pathlib.Path('/scratch/layer-build')
@@ -22,6 +23,11 @@ DEVICE = '/dev/vdg'
 IMAGE_NAME = 'layer.squashfs'
 MANIFEST_NAME = 'manifest.json'
 SQUASHFS_TIME = '1'
+IMAGE_PATTERN = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,62}')
+# first owner inside every service, unmapped everywhere else in the guest
+SERVICE_OWNER_OFFSET = '100000'
+PACKAGE_OPTIONS = ('-comp', 'xz', '-all-root')
+SERVICE_OPTIONS = ('-comp', 'zstd', '-uid-gid-offset', SERVICE_OWNER_OFFSET)
 
 
 def parse_arguments():
@@ -31,6 +37,7 @@ def parse_arguments():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument('--packages')
     source.add_argument('--flake-ref')
+    source.add_argument('--images')
     arguments = parser.parse_args()
     if NAME_PATTERN.fullmatch(arguments.name) is None:
         parser.error('invalid layer name')
@@ -38,7 +45,12 @@ def parse_arguments():
         parser.error('invalid nixpkgs revision')
     if arguments.nixpkgs_revision != os.environ.get(NIXPKGS_REVISION_ENV):
         parser.error('nixpkgs revision does not match the base image')
-    if arguments.packages is not None:
+    if arguments.images is not None:
+        images = arguments.images.split(',')
+        if len(set(images)) != len(images) \
+                or any(IMAGE_PATTERN.fullmatch(value) is None for value in images):
+            parser.error('invalid image name')
+    elif arguments.packages is not None:
         packages = arguments.packages.split(',')
         if not packages or any(ATTRIBUTE_PATTERN.fullmatch(value) is None for value in packages):
             parser.error('invalid package attribute')
@@ -52,7 +64,34 @@ def run(*command):
     return subprocess.run(command, check=True, text=True, stdout=subprocess.PIPE).stdout
 
 
+def reset_build_directory():
+    if BUILD_DIRECTORY.exists():
+        shutil.rmtree(BUILD_DIRECTORY)
+
+
+def unpack_images(images):
+    reset_build_directory()
+    storage = BUILD_DIRECTORY / 'storage'
+    storage.mkdir(parents=True)
+    policy = BUILD_DIRECTORY / 'policy.json'
+    policy.write_text(json.dumps({'default': [{'type': 'insecureAcceptAnything'}]}))
+    os.environ['TMPDIR'] = str(storage)
+    buildah = (os.environ[BUILDAH_ENV], '--storage-driver', 'overlay',
+               '--root', str(storage / 'root'), '--runroot', str(storage / 'run'))
+    for name in images:
+        container = run(*buildah, 'from', '--signature-policy', str(policy),
+                        f'oci:{OUTPUT_DIRECTORY}/images/{name}').strip()
+        target = BUILD_DIRECTORY / 'root/services' / name / 'rootfs'
+        target.mkdir(parents=True)
+        run('mount', '--bind', run(*buildah, 'mount', container).strip(), str(target))
+
+
 def build(arguments):
+    if arguments.images is not None:
+        images = arguments.images.split(',')
+        unpack_images(images)
+        publish(arguments, images, SERVICE_OPTIONS)
+        return
     attrs = arguments.packages.split(',') if arguments.packages is not None else [
         arguments.flake_ref[len(FLAKE_PREFIX):]]
     source_value = os.environ.get(NIXPKGS_SOURCE_ENV)
@@ -75,8 +114,7 @@ def build(arguments):
     closure = run('/bin/nix-store', '--query', '--requisites', *roots).splitlines()
     if not closure or any(not value.startswith(str(GUEST_STORE) + '/') for value in closure):
         raise ValueError('invalid nix closure')
-    if BUILD_DIRECTORY.exists():
-        shutil.rmtree(BUILD_DIRECTORY)
+    reset_build_directory()
     store = BUILD_DIRECTORY / 'root/nix/store'
     commands = BUILD_DIRECTORY / 'root/bin'
     store.mkdir(parents=True)
@@ -102,6 +140,10 @@ def build(arguments):
                 continue
             if binary.is_file() or binary.is_symlink():
                 destination.symlink_to(binary)
+    publish(arguments, roots, PACKAGE_OPTIONS)
+
+
+def publish(arguments, contents, options):
     if OUTPUT_DIRECTORY.is_symlink():
         raise ValueError('output directory is a symbolic link')
     OUTPUT_DIRECTORY.mkdir(parents=True, exist_ok=True)
@@ -111,7 +153,7 @@ def build(arguments):
         if candidate.exists() or candidate.is_symlink():
             raise ValueError('output artifact already exists')
     run('/bin/mksquashfs', str(BUILD_DIRECTORY / 'root'), str(temporary_image),
-        '-noappend', '-comp', 'xz', '-all-root', '-no-xattrs', '-all-time', SQUASHFS_TIME,
+        '-noappend', *options, '-no-xattrs', '-all-time', SQUASHFS_TIME,
         '-mkfs-time', SQUASHFS_TIME, '-quiet')
     image = OUTPUT_DIRECTORY / IMAGE_NAME
     temporary_image.replace(image)
@@ -124,7 +166,7 @@ def build(arguments):
         'shippedBytes': image.stat().st_size,
         'uncompressedBytes': sum(path.stat().st_size for path in (BUILD_DIRECTORY / 'root').rglob('*')
                                  if path.is_file() and not path.is_symlink()),
-        'packages': roots,
+        'packages': contents,
         'format': 'squashfs',
         'device': DEVICE,
         'mountPoint': MOUNT_POINT,

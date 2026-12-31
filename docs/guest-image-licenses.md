@@ -37,6 +37,7 @@ in `nix/` of https://github.com/exploshot/gitvane.
 | npm | with Node.js 22.23.3 | Artistic-2.0 | the Node.js source |
 | Python | 3.13.15 | Python-2.0 | https://www.python.org/ftp/python/3.13.15/Python-3.13.15.tar.xz |
 | pip | 25.3 | MIT | https://github.com/pypa/pip/archive/refs/tags/25.3.tar.gz |
+| crun | 1.27.1 | GPL-2.0-or-later, its library LGPL-2.1-or-later | https://github.com/containers/crun, without systemd, CRIU and eBPF |
 | GitVane guest programs | 1 | Apache-2.0 | `nix/` |
 
 Libraries these pull in:
@@ -49,6 +50,8 @@ Libraries these pull in:
 - GPL-3.0 with the GCC Runtime Library Exception: libgcc, libstdc++ 15.3.0
 - LGPL-3.0-or-later: libunistring 1.4.2
 - Apache-2.0: ada 3.4.4, simdjson 4.6.4, simdutf 6.5.0 and 9.0.0 (also MIT)
+- LGPL-2.1: libseccomp 2.6.1, for crun
+- ISC: yajl 2.1.0; BSD-3-Clause: libcap 2.77, both for crun
 - MPL-2.0: CA certificates 3.126, publicsuffix-list
 - MIT, BSD, zlib, curl, public domain and similar permissive licences: brotli,
   bzip2, c-ares, curl, expat, icu (Unicode-3.0), krb5, libarchive, libev,
@@ -72,6 +75,8 @@ A layer holds only what the base image does not have.
 | rust-toolchain | Linux headers | 6.18.7 | GPL-2.0 with syscall exception |
 | nix-builder | Nix | 2.34.8 | LGPL-2.1-or-later |
 | nix-builder | squashfs-tools | 4.7.5 | GPL-2.0-or-later |
+| nix-builder | Buildah, https://github.com/containers/buildah, with OpenPGP in Go and without btrfs | 1.43.1 | Apache-2.0, modules under BSD, MIT, ISC and MPL-2.0 |
+| nix-builder | Go runtime, iana-etc | 1.26.7, 20251215 | BSD-3-Clause, MIT |
 | nix-builder | libgit2 | 1.9.7 | GPL-2.0 with linking exception |
 | nix-builder | lzo, lz4 | 2.10, 1.10.0 | GPL-2.0-or-later, BSD-2-Clause |
 | nix-builder | libseccomp, editline, boehm-gc, hwloc, boost | | LGPL-2.1, BSD, Boehm-GC, BSD-3-Clause, BSL-1.0 |
@@ -90,7 +95,7 @@ names the components. A missing text stops the publishing run.
 
 The same package holds the artifact `sources`, file
 `gitvane-guest-sources.tar` (about 0.8 GB): the exact source archives and
-patches of the GPL and LGPL components, as the pinned nixpkgs revisions fetch
+patches of the GPL and LGPL components and of Buildah with its modules, as the pinned nixpkgs revisions fetch
 them by hash, both nixpkgs trees, GitVane's `nix/` recipe and the same licence
 texts, and the sources of crates whose licence asks for them. It is what
 `nix/guest-image-sources.nix` builds. `sources` is that of the newest image;

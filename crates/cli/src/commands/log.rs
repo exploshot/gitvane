@@ -1,4 +1,5 @@
 use crate::commands::revision::resolve_revision;
+use crate::commands::show;
 use crate::reply::{
     Failure, OperationResult, Output, expect_read, expect_variant, result_mismatch,
 };
@@ -9,13 +10,18 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{
-    BranchRef, GraphCursor, GraphPage, GraphPageRequest, GraphSeedFilter, GraphTruncation, RefKind,
+    BranchRef, CommitNode, DiffFile, GraphCursor, GraphPage, GraphPageRequest, GraphSeedFilter,
+    GraphTruncation, RefKind,
 };
 use std::collections::HashMap;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::repository_operation::RepositoryOperation;
 
 const COMMAND: &str = "log";
+const PATCH_OPERATION: &str = "logPatch";
+const MAX_PATCH_COMMITS: usize = 500;
+const PATCH_SELECTION: &str = "-p cannot be combined with --graph or paths";
+const PATCH_BOUND: &str = "-p shows at most 500 commits; narrow with -n or a range";
 pub const DEFAULT_LIMIT: u32 = 50;
 const BLAME_COMMAND: &str = "blame";
 const HISTORY_CUT_LINE: &str =
@@ -232,6 +238,81 @@ pub struct LogRequest {
     pub oneline: bool,
     pub refs: Vec<String>,
     pub paths: Vec<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PatchLogEntry {
+    commit: CommitNode,
+    parent: Option<String>,
+    files: Vec<DiffFile>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PatchLogData {
+    entries: Vec<PatchLogEntry>,
+    next_cursor: Option<GraphCursor>,
+}
+
+pub async fn patches(
+    target: &Target,
+    request: LogRequest,
+    every_parent: bool,
+) -> Result<Output, Failure> {
+    let LogRequest { limit, cursor, graph, filter, oneline, refs, paths } = request;
+    if graph || !paths.is_empty() {
+        return Err(validation(PATCH_SELECTION).into());
+    }
+    let mut commits = Vec::new();
+    let mut next_cursor = None;
+    let options = WalkOptions { limit, cursor, graph, filter, oneline, refs, render_text: false };
+    walk(target, options, |page, _| {
+        if commits.len() + page.nodes.len() > MAX_PATCH_COMMITS {
+            return Err(validation(PATCH_BOUND).into());
+        }
+        commits.extend(page.nodes);
+        next_cursor = page.next_cursor;
+        Ok(())
+    })
+    .await?;
+    let complete_history = limit.is_none() && next_cursor.is_none();
+    let mut entries = Vec::new();
+    let mut text = String::new();
+    for commit in commits {
+        let merge = commit.parents.len() > 1;
+        let shown = if every_parent { commit.parents.len().max(1) } else { 1 };
+        for index in 0..shown {
+            let parent = commit.parents.get(index).cloned();
+            let (files, patch) = if merge && !every_parent {
+                (Vec::new(), String::new())
+            } else {
+                let diff_target = show::against(parent.as_ref(), commit.sha.clone());
+                show::commit_patch(target, COMMAND, diff_target).await?
+            };
+            if oneline {
+                text.push_str(&views::sanitized_line([&short_sha(&commit.sha), &commit.summary]));
+            } else {
+                text.push_str(&show::header(&commit));
+                text.push_str("\n\n");
+            }
+            text.push_str(&patch);
+            entries.push(PatchLogEntry { commit: commit.clone(), parent, files });
+        }
+    }
+    let more = !complete_history && next_cursor.is_some();
+    let output = Output::new(
+        COMMAND,
+        &OperationResult {
+            operation: PATCH_OPERATION,
+            data: PatchLogData { entries, next_cursor },
+        },
+        text,
+    )?;
+    if more {
+        return Ok(output.with_stderr(views::MORE_LOG_COMMITS.to_owned()));
+    }
+    Ok(output)
 }
 
 pub async fn run(target: &Target, request: LogRequest) -> Result<Output, Failure> {

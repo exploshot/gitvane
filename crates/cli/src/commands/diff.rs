@@ -11,6 +11,7 @@ use workspace_runtime::hunk_id::list_hunks;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const COMMAND: &str = "diff";
+const OUTPUT_LIMIT_CODE: &str = "output_limit_exceeded";
 const REVISION_PAIR_LEN: usize = 2;
 const RANGE_SEPARATOR: &str = "..";
 const THREE_DOT_SEPARATOR: &str = "...";
@@ -336,9 +337,7 @@ async fn full(
     diff_target: DiffTarget,
     show_empty_message: bool,
 ) -> Result<Output, Failure> {
-    let result =
-        target.read_diff_with_progress(ReadOperation::Diff { target: diff_target.clone() }).await?;
-    expect_read!(result, Diff(mut files), COMMAND);
+    let mut files = all_files(target, COMMAND, diff_target.clone()).await?;
     if !show_empty_message {
         let tracked = tracked_paths(target, diff_target).await?;
         retain_tracked(&mut files, &tracked);
@@ -349,6 +348,28 @@ async fn full(
         views::diff_patch(&files, true)
     };
     Output::new(COMMAND, &ReadResult::Diff(files), text)
+}
+
+pub(crate) async fn all_files(
+    target: &Target,
+    command: &'static str,
+    diff_target: DiffTarget,
+) -> Result<Vec<DiffFile>, Failure> {
+    let operation = ReadOperation::Diff { target: diff_target.clone() };
+    match target.read_diff_with_progress(operation).await {
+        Ok(ReadResult::Diff(files)) => Ok(files),
+        Ok(_) => Err(result_mismatch(command)),
+        Err(failure) if failure.code() == OUTPUT_LIMIT_CODE => {
+            let listed = target
+                .read(ReadOperation::DiffFiles { target: diff_target.clone(), tracked_only: true })
+                .await?;
+            expect_read!(listed, DiffFiles(summaries), command);
+            let paths =
+                summaries.into_iter().filter_map(|file| file.new_path.or(file.old_path)).collect();
+            selected_files_for_paths(target, diff_target, paths).await
+        }
+        Err(failure) => Err(failure),
+    }
 }
 
 async fn single_file(

@@ -136,6 +136,8 @@ const LOG_AUTHOR_HELP: &str = "Select commits whose author matches this Git patt
 const LOG_SINCE_HELP: &str = "Select commits newer than this Git date";
 const LOG_UNTIL_HELP: &str = "Select commits older than this Git date";
 const LOG_ONELINE_HELP: &str = "Show abbreviated commit ids and subjects";
+const LOG_PATCH_HELP: &str = "Show each commit's patch; merges show none without -m";
+const LOG_EVERY_PARENT_HELP: &str = "With -p, show a merge's patch against every parent";
 const LOG_FOLLOW_HELP: &str = "Show commits affecting a file across renames";
 const LOG_PATH_HELP: &str = "Follow a file, or filter -S and -G search to this file or directory";
 const LOG_PATHS_HELP: &str = "Show commits that changed these paths";
@@ -486,6 +488,15 @@ pub enum Command {
         until: Option<String>,
         #[arg(long, help = LOG_ONELINE_HELP)]
         oneline: bool,
+        #[arg(
+            short = 'p',
+            long,
+            help = LOG_PATCH_HELP,
+            conflicts_with_all = ["graph", "follow", "path", "paths", "pickaxe_string", "pickaxe_regex"]
+        )]
+        patch: bool,
+        #[arg(short = 'm', help = LOG_EVERY_PARENT_HELP, requires = "patch")]
+        every_parent: bool,
         #[arg(long, value_name = "PATH", help = LOG_FOLLOW_HELP, value_parser = crate::parse_text)]
         follow: Option<String>,
         #[arg(value_name = "REF", help = LOG_REF_HELP)]
@@ -881,6 +892,8 @@ fn log_stream_arguments(command: Command) -> Result<LogStreamArguments, Failure>
         since,
         until,
         oneline,
+        patch: false,
+        every_parent: false,
         follow: None,
         refs,
         pickaxe_string: None,
@@ -1255,6 +1268,8 @@ async fn dispatch(
             since,
             until,
             oneline,
+            patch,
+            every_parent,
             follow,
             refs,
             pickaxe_string,
@@ -1309,24 +1324,24 @@ async fn dispatch(
                 }
                 return Box::pin(log::follow(target, &path)).await;
             }
-            log::run(
-                target,
-                log::LogRequest {
-                    limit,
-                    cursor,
-                    graph,
-                    filter: git_engine::LogFilter {
-                        author,
-                        since,
-                        until,
-                        ..git_engine::LogFilter::default()
-                    },
-                    oneline,
-                    refs,
-                    paths,
+            let request = log::LogRequest {
+                limit,
+                cursor,
+                graph,
+                filter: git_engine::LogFilter {
+                    author,
+                    since,
+                    until,
+                    ..git_engine::LogFilter::default()
                 },
-            )
-            .await
+                oneline,
+                refs,
+                paths,
+            };
+            if patch {
+                return Box::pin(log::patches(target, request, every_parent)).await;
+            }
+            log::run(target, request).await
         }
         Command::Changelog { range } => Box::pin(changelog::run(target, &range)).await,
         Command::Explain { revision, path } => {

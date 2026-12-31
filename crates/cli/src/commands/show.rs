@@ -1,4 +1,4 @@
-use crate::commands::diff::stat_entries;
+use crate::commands::diff::{all_files, stat_entries};
 use crate::commands::revision::resolve_revision;
 use crate::reply::{Failure, OperationResult, Output, expect_read};
 use crate::target::Target;
@@ -61,10 +61,7 @@ pub async fn run(
             text,
         );
     }
-    let diff_target = match commit.parents.first() {
-        Some(parent) => DiffTarget::TreeToTree { old_sha: parent.clone(), new_sha: sha },
-        None => DiffTarget::EmptyTreeToTree { new_sha: sha },
-    };
+    let diff_target = against(commit.parents.first(), sha);
     if stat {
         let stats = stat_entries(target, COMMAND, diff_target, Vec::new(), false).await?;
         let text = format!("{}\n\n{}", header(&commit), views::diff_stats(&stats));
@@ -77,15 +74,8 @@ pub async fn run(
             text,
         );
     }
-    let result =
-        target.read_diff_with_progress(ReadOperation::Diff { target: diff_target }).await?;
-    expect_read!(result, Diff(mut files), COMMAND);
-    let text = format!("{}\n\n{}", header(&commit), views::diff_patch(&files, false));
-    files
-        .iter_mut()
-        .flat_map(|file| file.hunks.iter_mut())
-        .flat_map(|hunk| hunk.lines.iter_mut())
-        .for_each(|line| line.raw_content.clear());
+    let (files, patch) = commit_patch(target, COMMAND, diff_target).await?;
+    let text = format!("{}\n\n{patch}", header(&commit));
     Output::new(
         COMMAND,
         &OperationResult {
@@ -96,7 +86,29 @@ pub async fn run(
     )
 }
 
-fn header(commit: &CommitNode) -> String {
+pub(crate) fn against(parent: Option<&String>, sha: String) -> DiffTarget {
+    match parent {
+        Some(parent) => DiffTarget::TreeToTree { old_sha: parent.clone(), new_sha: sha },
+        None => DiffTarget::EmptyTreeToTree { new_sha: sha },
+    }
+}
+
+pub(crate) async fn commit_patch(
+    target: &Target,
+    command: &'static str,
+    diff_target: DiffTarget,
+) -> Result<(Vec<DiffFile>, String), Failure> {
+    let mut files = all_files(target, command, diff_target).await?;
+    let patch = views::diff_patch(&files, false);
+    files
+        .iter_mut()
+        .flat_map(|file| file.hunks.iter_mut())
+        .flat_map(|hunk| hunk.lines.iter_mut())
+        .for_each(|line| line.raw_content.clear());
+    Ok((files, patch))
+}
+
+pub(crate) fn header(commit: &CommitNode) -> String {
     format!("{COMMIT_PREFIX}{}\n{}", views::sanitize(&commit.sha), views::sanitize(&commit.summary))
 }
 

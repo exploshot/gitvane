@@ -159,3 +159,48 @@ fn settings_unset_restores_the_default() {
     assert!(unset.status.success(), "{}", String::from_utf8_lossy(&unset.stderr));
     assert_eq!(read(), default);
 }
+
+#[test]
+fn log_patch_shows_merge_patches_only_with_every_parent() {
+    let fixture = common::repository();
+    common::configure_committer(&fixture.repo);
+    assert!(gv_in(&fixture.path, ["switch", "-c", "side"]).status.success());
+    common::commit_path(&fixture.repo, "side.txt", "side\n", "side change");
+    let side = fixture.repo.head().unwrap().peel_to_commit().unwrap().id();
+    let base = fixture.repo.find_commit(fixture.head).unwrap();
+    let signature = common::signature();
+    let tree = fixture.repo.find_commit(side).unwrap().tree().unwrap();
+    let parents = [&base, &fixture.repo.find_commit(side).unwrap()];
+    let merge =
+        fixture.repo.commit(None, &signature, &signature, "merge", &tree, &parents).unwrap();
+    let revision = merge.to_string();
+
+    let plain = gv_in(&fixture.path, ["log", "-p", "-n", "1", &revision]);
+    let each = gv_in(&fixture.path, ["log", "-p", "-m", "-n", "1", &revision]);
+
+    assert!(plain.status.success(), "{}", String::from_utf8_lossy(&plain.stderr));
+    assert!(!String::from_utf8(plain.stdout).unwrap().contains("diff --git"));
+    assert!(each.status.success(), "{}", String::from_utf8_lossy(&each.stderr));
+    assert!(String::from_utf8(each.stdout).unwrap().contains("diff --git a/side.txt"));
+}
+
+#[test]
+fn diff_above_the_result_limit_is_read_file_by_file() {
+    let fixture = common::repository();
+    let names = ["one.txt", "two.txt", "three.txt", "four.txt"];
+    for name in names {
+        common::commit_path(&fixture.repo, name, "old\n", "large file");
+    }
+    let content = format!("{}\n", "x".repeat(100)).repeat(20_000);
+    for name in names {
+        std::fs::write(fixture.path.join(name), &content).unwrap();
+    }
+
+    let output = gv_in(&fixture.path, ["diff"]);
+
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let text = String::from_utf8(output.stdout).unwrap();
+    for name in names {
+        assert!(text.contains(&format!("diff --git a/{name}")), "{name}");
+    }
+}

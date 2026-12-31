@@ -35,6 +35,13 @@ def inventory(lockfile: Path, metadata_file: Path) -> str:
                   "Lucide icons, bundled by gpui-kit-assets, are ISC licensed, those derived from",
                   "Feather MIT licensed. Both texts are in LICENSE-LUCIDE",
                   "(vendor/gpui-kit-assets/LICENSE-LUCIDE in the source tree).",
+                  "",
+                  "The Linux .deb and app archive contain cloud-hypervisor and virtiofsd",
+                  "(Apache-2.0 and BSD-3-Clause), statically linked and built from the",
+                  "nixpkgs revision in flake.lock. Their license texts are in",
+                  "share/doc/gitvane/sidecar-licenses. virtiofsd links libseccomp",
+                  "(LGPL-2.1) and libcap-ng (LGPL-2.1-or-later), whose sources that",
+                  "revision names.",
                   ""])
     return "\n".join(lines)
 

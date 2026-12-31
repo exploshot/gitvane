@@ -67,6 +67,17 @@ const GPUI_DEB_CONFLICTS = 'gv'
 const CLI_LINUX_ARCHIVE = 'gitvane-cli-linux-x86_64.tar.gz'
 const APP_LINUX_ARCHIVE = 'gitvane-linux-x86_64.tar.gz'
 const STATIC_CLI_STEP = 'static-cli'
+const SIDECAR_STEP = 'sidecars'
+const SIDECAR_ARCHITECTURE = 'x86_64-linux'
+const SIDECAR_PROGRAMS = ['cloud-hypervisor', 'virtiofsd']
+const SIDECAR_PART = 'sidecars'
+const SIDECAR_INSTALL_DIRECTORY = 'lib/GitVane/sidecars'
+const sidecarSmoke = (prefix: string): string => [
+  `cd ${prefix}/${SIDECAR_INSTALL_DIRECTORY}`,
+  `test "$(stat -c %u:%a . manifest.json ${SIDECAR_PROGRAMS.join(' ')} | tr '\\n' ' ')" = '0:755 0:644 0:755 0:755 '`,
+  `for name in ${SIDECAR_PROGRAMS.join(' ')}; do grep -F "$(sha256sum $name | cut -d ' ' -f 1)" manifest.json; ./$name --version; done`,
+  `cd /`,
+].join('\n')
 const APP_SMOKE_IMAGE = 'fedora:44'
 const APP_SMOKE_PACKAGES = ['ca-certificates', 'openssh-clients', 'xdg-utils', 'fontconfig', 'freetype', 'libxkbcommon', 'libxkbcommon-x11', 'libwayland-client', 'vulkan-loader', 'libX11-xcb', 'libxcb', 'libglvnd-egl', 'libglvnd-glx']
 const CLI_SMOKE_FILE = 'probe.txt'
@@ -2037,9 +2048,13 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   private async gpuiLinuxCliBody(source: Directory, sourceRevision: string, accountRelayUrl: string, releaseTag: string, sizing: ReleaseSizing): Promise<Directory> {
-    const built = await this.cliBuildLinuxBody(source, MUSL_TARGET_X86_64, sourceRevision, undefined, accountRelayUrl, { ...sizing, releaseTag })
-    await timedStep(STATIC_CLI_STEP, () => built.sync())
-    return built.withNewFile(MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
+    const sidecars = await sidecarBundle(source, SIDECAR_ARCHITECTURE, false)
+    const [built] = await Promise.all([
+      this.cliBuildLinuxBody(source, MUSL_TARGET_X86_64, sourceRevision, undefined, accountRelayUrl, { ...sizing, releaseTag })
+        .then(async (cli) => { await timedStep(STATIC_CLI_STEP, () => cli.sync()); return cli }),
+      timedStep(SIDECAR_STEP, () => sidecars.sync()),
+    ])
+    return built.withDirectory(SIDECAR_PART, sidecars).withNewFile(MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
   }
 
   private async requirePartRevisions(parts: Directory[], sourceRevision: string, mismatch: string): Promise<void> {
@@ -2087,14 +2102,17 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       `cp -r /release/${LINUX_SHARE_DIRECTORY} /full/share`,
       `install -D -m 0644 /system-requirements.txt /full/share/doc/gitvane/system-requirements.txt`,
       `mkdir -p /cli/share/doc /deb/usr`,
+      ...SIDECAR_PROGRAMS.map((name) => `install -D -m 0755 /cli-build/${SIDECAR_PART}/${name} /full/${SIDECAR_INSTALL_DIRECTORY}/${name}`),
+      `install -m 0644 /cli-build/${SIDECAR_PART}/manifest.json /full/${SIDECAR_INSTALL_DIRECTORY}/manifest.json`,
+      `cp -r /cli-build/${SIDECAR_PART}/licenses /full/share/doc/gitvane/sidecar-licenses`,
       `cp -r /release/${LINUX_SHARE_DIRECTORY}/doc/gitvane /cli/share/doc/gitvane`,
-      `cp -r /full/bin /full/share /deb/usr/`,
+      `cp -r /full/bin /full/lib /full/share /deb/usr/`,
       `install -D -m 0644 /packaging/linux/apparmor/gitvane /full/share/gitvane/apparmor/gitvane`,
       `install -D -m 0644 /packaging/linux/apparmor/gitvane /deb/etc/apparmor.d/gitvane`,
       `install -D -m 0755 /packaging/linux/apparmor/postinst /deb/DEBIAN/postinst`,
       `mkdir -p /out`,
       `dpkg-deb --build --root-owner-group /deb /out/gitvane_${version}_${GPUI_DEB_ARCHITECTURE}.deb`,
-      ...[['/full', APP_LINUX_ARCHIVE], ['/cli', CLI_LINUX_ARCHIVE]].map(([root, archive]) => `(cd ${root} && find bin share -type f | LC_ALL=C sort | tar --owner=0 --group=0 --numeric-owner -czf /out/${archive} -T -)`),
+      ...[['/full', APP_LINUX_ARCHIVE, 'bin lib share'], ['/cli', CLI_LINUX_ARCHIVE, 'bin share']].map(([root, archive, tops]) => `(cd ${root} && find ${tops} -type f | LC_ALL=C sort | tar --owner=0 --group=0 --numeric-owner -czf /out/${archive} -T -)`),
       `cd /out && sha256sum -- *.deb *.tar.gz > SHA256SUMS`,
     ].join('\n')
     const packaged = dag.container().from(DEB_IMAGE)
@@ -2116,6 +2134,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       `for file in ${Object.keys(LINUX_ICON_SIZES).map((size) => `/usr/share/icons/hicolor/${size}/apps/${APP_ID}.png`).join(' ')}; do test -f $file; done`,
       `test -f /etc/apparmor.d/gitvane`,
       `if ldd /usr/bin/${GPUI_PACKAGE} | grep 'not found'; then exit 1; fi`,
+      sidecarSmoke('/usr'),
       APP_SMOKE,
       CLI_SMOKE,
     ].join('\n')
@@ -2128,7 +2147,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const appSmoke = dag.container().from(APP_SMOKE_IMAGE)
       .withExec(['dnf', 'install', '-y', '--setopt=install_weak_deps=False', 'tar', 'gzip', ...APP_SMOKE_PACKAGES])
       .withFile(`/dist/${APP_LINUX_ARCHIVE}`, output.file(APP_LINUX_ARCHIVE))
-      .withExec(['sh', '-ec', [`tar -xzf /dist/${APP_LINUX_ARCHIVE} -C /usr/local`, `if ldd /usr/local/bin/${GPUI_PACKAGE} | grep 'not found'; then exit 1; fi`, APP_SMOKE, CLI_SMOKE].join('\n')])
+      .withExec(['sh', '-ec', [`tar -xzf /dist/${APP_LINUX_ARCHIVE} -C /usr/local`, `if ldd /usr/local/bin/${GPUI_PACKAGE} | grep 'not found'; then exit 1; fi`, sidecarSmoke('/usr/local'), APP_SMOKE, CLI_SMOKE].join('\n')])
     await Promise.all([debSmoke, cliSmoke, appSmoke].map((check) => check.sync()))
     return dag.directory()
       .withDirectory('/', output)

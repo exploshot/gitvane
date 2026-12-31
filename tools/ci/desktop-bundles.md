@@ -24,8 +24,9 @@ only such a build asks for newer releases.
 
 - linux: `Ci.gpuiLinuxDeb` takes the app and a static musl `gv` with
   `gitvane-structural-helper`, then writes three files: the `.deb` (app,
-  `gv`, helper, desktop entry, icons, AppArmor profile),
-  `gitvane-linux-x86_64.tar.gz` (`bin/` and `share/`) and
+  `gv`, helper, `cloud-hypervisor` and `virtiofsd`, desktop entry, icons,
+  AppArmor profile),
+  `gitvane-linux-x86_64.tar.gz` (`bin/`, `lib/` and `share/`) and
   `gitvane-cli-linux-x86_64.tar.gz` (`gv`, helper, licences). The `.deb` is
   installed in a clean `ubuntu:24.04`, the app archive in Fedora, the `gv`
   archive in Alpine; the app has to survive a 15 s headless launch (timeout exit

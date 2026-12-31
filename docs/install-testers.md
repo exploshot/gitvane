@@ -68,8 +68,11 @@ attempts to load the profile when AppArmor is enabled and `apparmor_parser` is
 available. A profile load failure does not abort installation. The profile is
 attached to no program, so it confines neither the app nor `gv`.
 
-The `.deb` and the archives do not bring the virtual machine programs yet, so
-agents in a virtual machine do not run from them.
+The `.deb` and the app archive bring `cloud-hypervisor` and `virtiofsd` in
+`lib/GitVane/sidecars`; the `gv` archive does not. GitVane uses them only when
+root owns them. Agents in a virtual machine still do not run from these
+downloads: a run requires the GitVane AppArmor profile, which is attached to no
+program.
 
 ### macOS
 

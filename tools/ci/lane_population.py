@@ -176,8 +176,8 @@ ADDITIONAL_TESTS = (
     ('companion-client', 'host_session', 9),
     ('gitvane-gpui', 'language', 4),
 )
-TOOLS_CI_TEST_COUNT = 715
-TOOLS_CI_TEST_DIGEST = '3b41a1b3e3504d5e1a19dafe90f53dee5b2657e6ea37ff6ed5409307c7b2658c'
+TOOLS_CI_TEST_COUNT = 722
+TOOLS_CI_TEST_DIGEST = '40cfe6765fadc3de5fd54eb39b50f5cd9c07d39be4ec58b77983ba86da0b7d68'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_commit_ignores_a_branch_named_like_the_oid',

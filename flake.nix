@@ -101,6 +101,7 @@
               nixpkgsRevision = nixpkgs.rev;
             };
             guest-image-report-python = pkgs.python3;
+            guest-image-squashfs-tools = pkgs.squashfsTools;
             guest-image-sources = import ./nix/guest-image-sources.nix {
               inherit pkgs pkgsUnstable rustToolchain;
             };

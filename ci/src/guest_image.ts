@@ -2,7 +2,7 @@ import { CacheSharingMode, Directory, type Platform, dag } from '@dagger.io/dagg
 import { GUEST_ARCHITECTURES, NATIVE_GUEST_IMAGE_PACKAGE, selectNativeGuestArchitecture } from './guest_arch.js'
 import { NIX_IMAGE } from './sidecar_bundle.js'
 
-const GUEST_SOURCE = ['flake.nix', 'flake.lock', 'rust-toolchain.toml', 'nix/**', 'docs/guest-image-licenses.md', 'tools/ci/guest_licence_coverage.py']
+const GUEST_SOURCE = ['flake.nix', 'flake.lock', 'rust-toolchain.toml', 'nix/**', 'docs/guest-image-licenses.md', 'tools/ci/guest_licence_coverage.py', 'tools/ci/validate_guest_image.py', 'crates/shared-types/src/host_program.rs']
 const NIX_CACHE_PATH = '/nix-binary-cache'
 const NIX_CACHE_VOLUME = 'ngg-guest-image-nix-binary-cache'
 const NIX_CACHE_STORE = `file://${NIX_CACHE_PATH}?compression=zstd`
@@ -63,10 +63,6 @@ limit = int(sys.argv[2])
 expected_base = int(sys.argv[3])
 expected_layers = int(sys.argv[4])
 base = image / 'base'
-sys.path.insert(0, '/src')
-from tools.ci.guest_licence_coverage import uncovered
-components = pathlib.Path('/tmp/guest-components').read_text().split()
-store_names = set()
 manifest = json.loads((base / 'manifest.json').read_text())
 layers = sorted((image / 'layers').iterdir())
 if len(manifest['packages']) != expected_base or len(layers) != expected_layers:
@@ -86,15 +82,13 @@ for directory in [base, *layers]:
                for path, details in json.loads(result.stdout).items()]
     if not members:
         raise SystemExit('empty guest closure')
-    store_names.update(member['storePath'].split('-', 1)[1] for member in members)
     report = json.loads((directory / 'size-report.json').read_text()) if directory == base else {
         'uncompressedBytes': entry['uncompressedBytes'], 'shippedBytes': entry['shippedBytes']}
     report['arch'] = manifest['arch']
     report['topContributors'] = sorted(members, key=lambda member: member['narBytes'], reverse=True)[:limit]
     (directory / 'size-report.json').write_text(json.dumps(report, sort_keys=True, indent=2) + '\\n')
-missing = uncovered(store_names, components)
-if missing:
-    raise SystemExit('no licence text collected for: ' + ', '.join(missing))
-PY`])
+PY
+      squashfs=$(nix build -L --no-link --print-out-paths .#packages.${arch}.guest-image-squashfs-tools)
+      PATH="$squashfs/bin:$PATH" "$python/bin/python3" tools/ci/validate_guest_image.py ${arch} /guest-image /tmp/guest-components`])
     .directory('/guest-image')
 }

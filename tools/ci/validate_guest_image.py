@@ -2,7 +2,15 @@ import hashlib
 import json
 import os
 import re
+import stat
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
+
+REPOSITORY = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPOSITORY))
+from tools.ci.guest_licence_coverage import uncovered
 
 
 BASE_ROOTFS_BYTES_CEILING = 1024 * 1024 * 1024
@@ -54,6 +62,30 @@ LAYER_DEVICES = {'codex': '/dev/vdc', 'claude-code': '/dev/vdd', 'rust-toolchain
 USER_LAYER_DEVICE = {'name': 'user', 'device': '/dev/vdg',
                      'mountPoint': '/run/gitvane/layers/user'}
 PREVIEW_SERVICES_CONTRACT = 1
+BASE_IMAGE_NAME = 'base'
+STORE_PARTS = ('nix', 'store')
+STORE_ENTRY_PATTERN = re.compile(r'[0-9a-z]{32}-(.+)')
+REFUSED_STORE_NAMES = re.compile(r'(claude-code|antigravity)(-|$)')
+PROGRAM_FILE_NAMES = {'claude', 'claude.exe', 'agy', 'antigravity'}
+LAUNCHER_BYTES_CEILING = 16 * 1024
+HOST_PROGRAM_PINS = REPOSITORY / 'crates/shared-types/src/host_program.rs'
+PROGRAM_DIGEST_PATTERN = re.compile(r'"([0-9a-f]{64}|[0-9a-f]{128})"')
+PROGRAM_DIGEST_COUNT = 4
+STORE_REGISTRATION = 'etc/gitvane/store-registration'
+DECLARED_COPIES = {
+    BASE_IMAGE_NAME: {
+        'init', 'etc/inittab', 'etc/hosts', 'etc/passwd', 'etc/group', STORE_REGISTRATION,
+        *(f'etc/gitvane/{name}' for name in (
+            'egress.py', 'services.py', 'account-launch.py', 'conflict-bundle-reader.py',
+            'egress-timeouts.json', 'egress-openssl.cnf', 'runtime-mount', 'workspace-mount',
+            'start-service', 'guest-manifest.json')),
+    },
+    'codex': {STORE_REGISTRATION},
+    'claude-code': {'bin/claude', 'etc/gitvane/LICENSES.md'},
+    'rust-toolchain': {STORE_REGISTRATION},
+    'nix-builder': {STORE_REGISTRATION},
+    'antigravity': {STORE_REGISTRATION},
+}
 
 
 def positive_integer(document, field):
@@ -92,6 +124,92 @@ def validate_image(path, expected_digest, expected_bytes):
         raise ValueError(f'{path.name} size mismatch')
 
 
+def program_digests():
+    digests = set(PROGRAM_DIGEST_PATTERN.findall(HOST_PROGRAM_PINS.read_text()))
+    if len(digests) != PROGRAM_DIGEST_COUNT:
+        raise ValueError('host program pins could not be read')
+    return digests
+
+
+def extract(image, destination):
+    subprocess.run(['unsquashfs', '-no-progress', '-no-xattrs', '-d', str(destination), str(image)],
+                   check=True, stdout=subprocess.DEVNULL)
+
+
+def is_launcher(path):
+    if path.stat().st_size > LAUNCHER_BYTES_CEILING:
+        return False
+    with path.open('rb') as program:
+        return program.read(2) == b'#!'
+
+
+def is_refused_program(path, refused):
+    for algorithm in ('sha256', 'sha512'):
+        with path.open('rb') as program:
+            if hashlib.file_digest(program, algorithm).hexdigest() in refused:
+                return True
+    return False
+
+
+def inspect_tree(image_name, root, refused):
+    store_names = set()
+    copies = set()
+    problems = []
+    for directory, directories, files in os.walk(root):
+        for name in directories + files:
+            path = Path(directory, name)
+            relative = path.relative_to(root)
+            stored = relative.parts[:2] == STORE_PARTS
+            where = f'{image_name}: {relative.as_posix()}'
+            if stored and len(relative.parts) == 3:
+                entry = STORE_ENTRY_PATTERN.fullmatch(name)
+                if entry is None:
+                    problems.append(f'{where} is not a store path')
+                else:
+                    store_names.add(entry[1])
+                    if REFUSED_STORE_NAMES.match(entry[1]):
+                        problems.append(f'{where} is a refused program')
+            mode = path.lstat().st_mode
+            if stat.S_ISDIR(mode):
+                continue
+            if stat.S_ISLNK(mode):
+                if not stored:
+                    copies.add(relative.as_posix())
+                continue
+            if not stat.S_ISREG(mode):
+                problems.append(f'{where} is a special file')
+                continue
+            if not stored:
+                copies.add(relative.as_posix())
+                if relative.as_posix() not in DECLARED_COPIES[image_name]:
+                    problems.append(f'{where} was copied in without a store path')
+            if name in PROGRAM_FILE_NAMES and not is_launcher(path):
+                problems.append(f'{where} is a refused program by name')
+            if is_refused_program(path, refused):
+                problems.append(f'{where} is a refused program by hash')
+    problems.extend(f'{image_name}: {missing} is declared but missing'
+                    for missing in sorted(DECLARED_COPIES[image_name] - copies))
+    return store_names, problems
+
+
+def validate_contents(images, components):
+    refused = program_digests()
+    store_names = set()
+    problems = []
+    for name, image in images.items():
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / 'root'
+            extract(image, root)
+            names, found = inspect_tree(name, root, refused)
+        store_names |= names
+        problems += found
+    missing = uncovered(store_names, components)
+    if missing:
+        problems.append('no licence text collected for: ' + ', '.join(missing))
+    if problems:
+        raise ValueError('; '.join(problems))
+
+
 def validate_kernel_config(path, architecture):
     lines = set(path.read_text().splitlines())
     required = KERNEL_COMMON_OPTIONS | KERNEL_ARCH_OPTIONS[architecture]
@@ -103,7 +221,7 @@ def validate_kernel_config(path, architecture):
         raise ValueError('kernel config enables modules')
 
 
-def validate(image, architecture):
+def validate(image, architecture, components):
     if architecture not in ARCHITECTURES:
         raise ValueError(f'unsupported guest architecture: {architecture}')
     if {entry.name for entry in image.iterdir()} != {'base', 'layers'}:
@@ -174,14 +292,17 @@ def validate(image, architecture):
             uncompressed_ceiling, shipped_ceiling = LAYER_CEILINGS[name]
             if uncompressed > uncompressed_ceiling or layer_shipped > shipped_ceiling:
                 raise ValueError(f'{name} size exceeds ceiling')
+    validate_contents({BASE_IMAGE_NAME: base / 'rootfs.squashfs',
+                       **{name: image / 'layers' / name / 'layer.squashfs' for name in names}},
+                      components)
     print(f'{architecture}: base {base_bytes}/{shipped} bytes; '
           + ', '.join(f'{layer["name"]} {layer["uncompressedBytes"]}/{layer["shippedBytes"]} bytes'
                       for layer in layers))
 
 
 if __name__ == '__main__':
-    architecture = os.environ['GUEST_IMAGE_ARCH']
+    architecture, directory, components = sys.argv[1:]
     try:
-        validate(Path('dist/guest-images') / architecture, architecture)
-    except (OSError, ValueError, KeyError, TypeError) as error:
+        validate(Path(directory), architecture, Path(components).read_text().split())
+    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
         raise SystemExit(f'guest image validation failed: {error}') from error

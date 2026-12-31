@@ -2,9 +2,11 @@ import hashlib
 import importlib.util
 import json
 import re
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / 'validate_guest_image.py'
@@ -17,6 +19,8 @@ KERNEL = b'kernel'
 BASE_IMAGE = b'hsqsbase'
 LAYER_IMAGE = b'hsqslayer'
 REVISION = 'a' * 40
+COMPONENTS = ['bash-5', 'musl-1']
+STORE = 'nix/store/' + 'a' * 32
 EXPECTED_LAYERS = {'codex', 'claude-code', 'rust-toolchain', 'nix-builder', 'antigravity'}
 KERNEL_CONFIG = {
     architecture: '\n'.join(
@@ -37,6 +41,17 @@ class GuestImageValidationTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.image = Path(temporary.name)
         self.architecture = 'aarch64-linux'
+        trees = tempfile.TemporaryDirectory()
+        self.addCleanup(trees.cleanup)
+        self.trees = Path(trees.name)
+        for name, copies in validator.DECLARED_COPIES.items():
+            for copy in copies:
+                self.put(name, copy, '#!/bin/sh\n')
+        self.put('base', f'{STORE}-bash-5/bin/bash', 'bash')
+        patched = mock.patch.object(validator, 'extract', lambda image, destination: shutil.copytree(
+            self.trees / (image.parent.name), destination, symlinks=True))
+        patched.start()
+        self.addCleanup(patched.stop)
         base = self.image / 'base'
         base.mkdir()
         (base / 'kernel').write_bytes(KERNEL)
@@ -67,6 +82,16 @@ class GuestImageValidationTests(unittest.TestCase):
                                            'mountPoint': f'/run/gitvane/layers/{name}'}
                                           for name, device in validator.LAYER_DEVICES.items()]}
 
+    def put(self, image, relative, content):
+        path = self.trees / image / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+
+    def assert_refuses(self, image, relative, content, message):
+        self.put(image, relative, content)
+        with self.assertRaisesRegex(ValueError, message):
+            self.validate()
+
     def write_reports(self):
         base = self.image / 'base'
         self.manifest['arch'] = self.architecture
@@ -85,7 +110,7 @@ class GuestImageValidationTests(unittest.TestCase):
 
     def validate(self):
         self.write_reports()
-        validator.validate(self.image, self.architecture)
+        validator.validate(self.image, self.architecture, COMPONENTS)
 
     def test_the_image_check_expects_every_base_package(self):
         root = MODULE_PATH.parents[2]
@@ -117,6 +142,33 @@ class GuestImageValidationTests(unittest.TestCase):
                     self.validate()
                 layer['uncompressedBytes'] = size
                 self.rewrite_manifest(layer)
+
+    def test_rejects_a_store_path_without_a_licence(self):
+        self.assert_refuses('codex', f'{STORE}-closed-2.0/bin/closed', 'x',
+                            'no licence text collected for: closed-2.0')
+
+    def test_rejects_a_file_copied_in_without_a_store_path(self):
+        self.assert_refuses('codex', 'bin/extra', 'x', 'codex: bin/extra was copied in')
+
+    def test_rejects_a_refused_program_by_store_name(self):
+        self.assert_refuses('base', f'{STORE}-claude-code-2.1/cli.js', 'x', 'is a refused program')
+
+    def test_rejects_a_refused_program_by_file_name(self):
+        self.assert_refuses('claude-code', 'bin/claude', 'ELF', 'bin/claude is a refused program by name')
+
+    def test_rejects_a_refused_program_by_hash(self):
+        with mock.patch.object(validator, 'program_digests', lambda: {digest(b'vendor')}):
+            self.assert_refuses('base', f'{STORE}-bash-5/bin/renamed', 'vendor', 'by hash')
+
+    def test_reads_every_pinned_program_digest(self):
+        self.assertEqual(len(validator.program_digests()), validator.PROGRAM_DIGEST_COUNT)
+
+    def test_every_file_the_recipe_copies_in_is_declared(self):
+        recipe = (MODULE_PATH.parents[2] / 'nix' / 'agent-guest-image.nix').read_text()
+        copied = set(re.findall(r'^ +(?:cp|printf|cat)\b[^\n]*?[ >]root/([^$\s\']*[^$\s\'/])(?: <<\S+)?$',
+                                recipe, re.MULTILINE))
+        self.assertGreaterEqual(len(copied), 12)
+        self.assertEqual(copied - validator.DECLARED_COPIES['base'], set())
 
     def test_rejects_a_layer_larger_packed_than_unpacked(self):
         self.layers[0]['uncompressedBytes'] = self.layers[0]['shippedBytes'] - 1
@@ -163,7 +215,7 @@ class GuestImageValidationTests(unittest.TestCase):
         config = self.image / 'base/kernel.config'
         config.write_text(config.read_text().replace('CONFIG_VIRTIO_FS=y\n', ''))
         with self.assertRaisesRegex(ValueError, 'VIRTIO_FS'):
-            validator.validate(self.image, self.architecture)
+            validator.validate(self.image, self.architecture, COMPONENTS)
 
     def test_rejects_enabled_kernel_modules(self):
         for setting in ('CONFIG_MODULES=y', 'CONFIG_MODULES=m'):
@@ -173,7 +225,7 @@ class GuestImageValidationTests(unittest.TestCase):
                 config.write_text(config.read_text().replace(
                     '# CONFIG_MODULES is not set', setting))
                 with self.assertRaisesRegex(ValueError, 'enables modules'):
-                    validator.validate(self.image, self.architecture)
+                    validator.validate(self.image, self.architecture, COMPONENTS)
 
 
 if __name__ == '__main__':

@@ -16,7 +16,7 @@ use shared_types::RepositoryAgentChoice;
 use shared_types::account_registry::{AccountId, AccountProfile};
 use shared_types::agent_history::AgentArtifactChunk;
 use shared_types::agent_history::{
-    AgentRunDetail, AgentRunLog, AgentRunLogCursor, PoolHistoryRetentionOutcome,
+    AgentRunDetail, AgentRunLog, AgentRunLogCursor, AgentRunQueueWait, PoolHistoryRetentionOutcome,
     PoolHistoryRetentionSettings, PoolHistoryRetentionSweepStatus,
 };
 use shared_types::agent_run_changes::AgentRunChanges;
@@ -157,6 +157,11 @@ const RETENTION_SET_ABOUT: &str = "Set model pool history retention from JSON";
 const START_COMMAND: &str = "agent.run.start";
 const SHOW_COMMAND: &str = "agent.run.show";
 const REPOSITORY_CONFLICT_LABEL: &str = "repository-conflict";
+const QUEUE_WAIT_LABEL: &str = "waiting";
+const QUEUE_WAIT_CAPACITY: &str = "for a free slot";
+const QUEUE_WAIT_REPOSITORY_BUSY: &str = "for another run in this repository";
+const QUEUE_WAIT_SIGN_INS_IN_USE: &str = "for a free sign-in";
+const QUEUE_WAIT_FORK_CONFIRMATION: &str = "for you to confirm the fork's code";
 const AGENT_CLI_EXITED_LABEL: &str = "agent-cli-exited";
 const CLI_EXIT_DIAGNOSTIC_LABEL: &str = "diagnostic";
 const CLI_STDERR_TAIL_LABEL: &str = "stderr-tail";
@@ -1878,6 +1883,15 @@ fn run_detail_line(detail: &AgentRunDetail) -> String {
     let mut line = run_line(&detail.run, None);
     if let Some(conflict) = detail.repository_conflict_run_id {
         line.push_str(&format!("\n{REPOSITORY_CONFLICT_LABEL}\t{conflict}"));
+    }
+    if let Some(wait) = detail.queue_wait {
+        let reason = match wait {
+            AgentRunQueueWait::Capacity => QUEUE_WAIT_CAPACITY,
+            AgentRunQueueWait::RepositoryBusy => QUEUE_WAIT_REPOSITORY_BUSY,
+            AgentRunQueueWait::SignInsInUse => QUEUE_WAIT_SIGN_INS_IN_USE,
+            AgentRunQueueWait::ForkConfirmation => QUEUE_WAIT_FORK_CONFIRMATION,
+        };
+        line.push_str(&format!("\n{QUEUE_WAIT_LABEL}\t{reason}"));
     }
     line
 }

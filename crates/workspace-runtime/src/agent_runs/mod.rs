@@ -50,7 +50,9 @@ use shared_types::account_registry::{AccountId, AccountProfile, AccountToolKind}
 use shared_types::agent_bus::{
     BusDeliveryId, BusMailbox, BusPage, BusPageRequest, BusPrincipalId, MailboxMode,
 };
-use shared_types::agent_history::{AgentArtifact, AgentArtifactChunk, AgentRunDetail};
+use shared_types::agent_history::{
+    AgentArtifact, AgentArtifactChunk, AgentRunDetail, AgentRunQueueWait,
+};
 use shared_types::agent_run_metrics::AgentRunMetrics;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunInput, AgentRunOutput, AgentRunOutputTruncation,
@@ -323,6 +325,7 @@ struct LiveRun {
 }
 
 struct OutputSlot {
+    opened_at: std::time::Instant,
     value: AsyncMutex<Option<Result<AgentRunOutput>>>,
     failure_output: AsyncMutex<Option<Vec<u8>>>,
     output_cause: AsyncMutex<Option<Vec<u8>>>,

@@ -1304,7 +1304,6 @@ impl RunLifecycle {
         permit: &P,
         now_ms: i64,
         capacity: usize,
-        output_capacity: usize,
     ) -> Result<AgentRunRecord> {
         let current = self.current_at_revision(run_id, revision).await?;
         if current.run.state != RunState::Queued {
@@ -1326,14 +1325,7 @@ impl RunLifecycle {
             now_ms,
         )?;
         self.store
-            .transition_agent_run_admitting(
-                run_id,
-                revision,
-                next.clone(),
-                step,
-                capacity,
-                output_capacity,
-            )
+            .transition_agent_run_admitting(run_id, revision, next.clone(), step, capacity)
             .await?;
         Ok(next)
     }

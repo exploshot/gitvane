@@ -411,7 +411,6 @@ fn a_run_holds_the_update_only_while_its_worker_lives() -> Outcome {
         preparing,
         step,
         1,
-        1,
     ))?;
     drop(store);
     let held = swap_update(&GOOD, &data, staged, std::process::id());

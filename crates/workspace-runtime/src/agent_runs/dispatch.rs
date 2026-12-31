@@ -66,25 +66,19 @@ impl RunServices {
 
         let bus = if is_automatic_review(&record.task_ref)? { None } else { self.bus.as_ref() };
         let may_idle = bus.is_some();
+        self.unload_stored_outputs().await?;
         let observed_mailboxes = if let Some(bus) = bus {
             bus.run_mailbox_revisions(&BusPrincipalId(run_id.to_hex())).await?
         } else {
             Vec::new()
         };
-        let prepared = match Box::pin(
-            lifecycle.prepare(
-                run_id,
-                run.revision,
-                permit.as_ref(),
-                now_ms()?.max(run.updated_at_ms),
-                capacity,
-                MAX_RETAINED_RUN_OUTPUTS
-                    .checked_sub(
-                        self.retained_outputs.lock().await.values().map(VecDeque::len).sum(),
-                    )
-                    .ok_or_else(|| run_error(AgentRunError::OutputRetentionCapacity))?,
-            ),
-        )
+        let prepared = match Box::pin(lifecycle.prepare(
+            run_id,
+            run.revision,
+            permit.as_ref(),
+            now_ms()?.max(run.updated_at_ms),
+            capacity,
+        ))
         .await
         {
             Ok(prepared) => prepared,
@@ -354,6 +348,7 @@ impl RunServices {
                     });
                 }
                 let slot = Arc::new(OutputSlot {
+                    opened_at: std::time::Instant::now(),
                     value: AsyncMutex::new(None),
                     failure_output: AsyncMutex::new(None),
                     output_cause: AsyncMutex::new(None),

@@ -95,7 +95,6 @@ const HISTORY_ARTIFACT_BYTES: &[u8] = b"durable artifact";
 const RECOVERY_FUTURE_MS: i64 = i64::MAX / 2;
 const ADMISSION_CAPACITY: usize = 1;
 const ADMISSION_CONTENDERS: usize = 2;
-const ADMISSION_OUTPUT_CAPACITY: usize = 4;
 const ADMISSION_OWNER: &str = "test-owner";
 const ADMISSION_LEASE: &str = "0123456789abcdef0123456789abcdef";
 const ADMISSION_FENCE: u64 = 1;
@@ -155,7 +154,6 @@ impl AgentRunRepository {
         next: &AgentRunRecord,
         step: &AgentRunStep,
         capacity: usize,
-        output_capacity: usize,
     ) -> shared_errors::Result<AgentRun> {
         conn.runtime.block_on(conn.store.transition_agent_run_admitting(
             run_id,
@@ -163,7 +161,6 @@ impl AgentRunRepository {
             next.clone(),
             step.clone(),
             capacity,
-            output_capacity,
         ))
     }
 
@@ -224,7 +221,6 @@ fn concurrent_run_admission_reserves_global_and_repository_capacity() {
                         &preparing,
                         &step,
                         capacity,
-                        ADMISSION_OUTPUT_CAPACITY,
                     )
                 })
             })
@@ -297,7 +293,6 @@ fn queued_cancel_and_admission_each_settle_in_one_conditional_transition() {
             &preparing,
             &admission_step,
             ADMISSION_CAPACITY,
-            ADMISSION_OUTPUT_CAPACITY,
         ),
         Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } })
     ));
@@ -319,7 +314,6 @@ fn queued_cancel_and_admission_each_settle_in_one_conditional_transition() {
         &admitted,
         &admitted_step,
         ADMISSION_CAPACITY,
-        ADMISSION_OUTPUT_CAPACITY,
     )
     .expect("admission wins");
     let (cancelled_second, cancel_step_second) =

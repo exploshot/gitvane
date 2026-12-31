@@ -92,6 +92,7 @@ fn detail(state: RunState, kinds: &[RunStepKind], hosts: &[&str]) -> AgentRunDet
             updated_at_ms: 0,
         },
         repository_conflict_run_id: None,
+        queue_wait: None,
         user_layer: None,
         worktree_availability: AgentHistoryWorktreeAvailability::None,
         steps: (1..).zip(kinds).map(|(sequence, kind)| step(sequence, *kind)).collect(),

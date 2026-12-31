@@ -2,7 +2,7 @@ use super::flow_local_tasks::{
     ActiveWorktreeRun, CLEANUP_DIRTY_FILE, CLEANUP_SESSION, apply_transition, seed_queued_run,
     seed_queued_run_with_input, seed_worktree, unheld_lease,
 };
-use super::guest_binding::{PINNED_ACCOUNT, seed_accounts};
+use super::guest_binding::{PINNED_ACCOUNT, seed_accounts, startable_guest};
 use super::*;
 use agents::microvm::overlay::ScratchRoot;
 use agents::microvm::protocol::{HOST_NONCE_BYTES, MANIFEST_DIGEST_HEX_BYTES};
@@ -16,14 +16,18 @@ use shared_errors::{MicroVmSessionId, Result};
 use shared_types::AgentCli;
 use shared_types::account_registry::{AccountId, AccountToolKind};
 use shared_types::agent_bus::{BusPrincipalId, MailboxMode};
+use shared_types::agent_history::AgentRunQueueWait;
 use shared_types::agent_runtime::{RunFailure, RunState, WorktreeDisposition, WorktreeId};
 use shared_types::agent_tooling::CliSessionId;
 use shared_types::automatic_review::{AutomaticReviewTask, ReviewPass};
 use shared_types::microvm::GuestArchitecture;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdout, Stdio};
+use std::time::Duration;
 use workspace_runtime::agent_bus::BusService;
+use workspace_runtime::agent_history::AgentHistoryService;
 use workspace_runtime::agent_run_microvm::configured_resource_limits;
+use workspace_runtime::agent_runs::{MAX_RETAINED_RUN_OUTPUTS, RUN_OUTPUT_ARTIFACT_KIND};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::repository_leases::RepositoryLocalLeasePermit;
 
@@ -33,6 +37,12 @@ const LEASE_CHILD_PATH: &str = "GITVANE_GUARD_LEASE_PATH";
 const LEASE_CHILD_RUN: &str = "GITVANE_GUARD_LEASE_RUN";
 const LEASE_CHILD_MARKER: &str = "guard-lease-held ";
 const WAITING_RESET_MS: i64 = i64::MAX;
+const UNREAD_RESULT: &str = "result nobody opened";
+const ADMISSION_LIMIT: usize = 1;
+const ADMISSION_POLLS: usize = 200;
+const ADMISSION_POLL_INTERVAL: Duration = Duration::from_millis(50);
+const LEASE_HELD_ELSEWHERE_FOR: Duration = Duration::from_millis(2500);
+const BACKOFF_STILL_RUNNING: Duration = Duration::from_millis(400);
 
 struct RefusingGateway;
 
@@ -117,6 +127,15 @@ fn hold_run_lease(
     path: &std::path::Path,
     run_id: AgentRunId,
 ) -> RepositoryLocalLeasePermit {
+    hold_run_lease_as(scope, path, run_id, OWNER)
+}
+
+fn hold_run_lease_as(
+    scope: &Arc<RepositoryScope>,
+    path: &std::path::Path,
+    run_id: AgentRunId,
+    owner: &str,
+) -> RepositoryLocalLeasePermit {
     let admission = Arc::new(scope.admit(path).expect("admission"));
     let worktree = git_engine::agent_worktree_path(path.to_str().expect("UTF-8 path"), run_id)
         .expect("run worktree path");
@@ -124,7 +143,7 @@ fn hold_run_lease(
         LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("lease service"),
     );
     LeaseMutationAdmission::new(Arc::clone(scope), leases)
-        .acquire_run_lease(admission, OWNER, TASK_REF, &worktree)
+        .acquire_run_lease(admission, owner, TASK_REF, &worktree)
         .expect("run lease")
 }
 
@@ -670,4 +689,113 @@ async fn a_resume_over_the_wire_is_answered_before_the_run_starts() {
         .expect("accepted resume");
 
     assert_eq!(accepted.state, RunState::Queued);
+}
+
+async fn dispatchable_run(fixture: &Fixture) -> store::AgentRunRecord {
+    let instructions = BoundedText::new("task".to_owned()).expect("instructions");
+    let input = AgentRunInput::new(instructions, Vec::new())
+        .expect("input")
+        .with_selected_cli(AgentCli::ClaudeCode);
+    let path = repository_path(fixture);
+    seed_queued_run_with_input(fixture, path, RunKind::LocalTask, TASK_REF, Some(input)).await
+}
+
+async fn was_admitted(fixture: &Fixture, run_id: AgentRunId) -> bool {
+    for _ in 0..ADMISSION_POLLS {
+        let detail = fixture
+            .store
+            .get_agent_run_detail(run_id, None, None, store::AGENT_RUN_PAGE_LIMIT)
+            .await
+            .expect("run detail");
+        if detail.steps.iter().any(|step| step.run_state == RunState::Preparing) {
+            return true;
+        }
+        tokio::time::sleep(ADMISSION_POLL_INTERVAL).await;
+    }
+    false
+}
+
+async fn idle_run_with_unread_result(fixture: &Fixture) -> AgentRunId {
+    let queued = queued_run(fixture).await;
+    let run_id = queued.run.run_id;
+    let now = queued.run.updated_at_ms;
+    let (preparing, step) =
+        agents::apply_run_transition(&queued, &unheld_lease(), now).expect("admission");
+    fixture
+        .store
+        .transition_agent_run_admitting(
+            run_id,
+            queued.run.revision,
+            preparing.clone(),
+            step,
+            ADMISSION_LIMIT,
+        )
+        .await
+        .expect("admitted run");
+    let worktree_id = WorktreeId::generate().expect("worktree id");
+    let identity = git_engine::create_agent_worktree(repository_path(fixture), run_id, worktree_id)
+        .expect("agent worktree");
+    let created = RunTransition::WorktreeCreated(identity);
+    let active = apply_transition(&fixture.store, &preparing, &created).await;
+    let started = RunTransition::Started(IsolationClass::MicroVm);
+    let running = apply_transition(&fixture.store, &active, &started).await;
+    let session_id = CliSessionId::new(CLEANUP_SESSION.to_owned()).expect("session ID");
+    let idle =
+        apply_transition(&fixture.store, &running, &RunTransition::Idle { session_id }).await;
+    AgentHistoryService::new(Arc::clone(&fixture.store), fixture._scratch.path().to_path_buf())
+        .record_artifact(
+            run_id,
+            None,
+            format!("{RUN_OUTPUT_ARTIFACT_KIND}-{}", idle.run.attempt.value()),
+            UNREAD_RESULT.as_bytes().to_vec(),
+            now,
+        )
+        .await
+        .expect("stored result");
+    run_id
+}
+
+#[tokio::test]
+async fn idle_runs_with_unread_results_never_keep_a_new_run_waiting() {
+    let (fixture, services) = startable_guest().await;
+    let mut idle = Vec::new();
+    for _ in 0..=MAX_RETAINED_RUN_OUTPUTS {
+        idle.push(idle_run_with_unread_result(&fixture).await);
+    }
+    assert!(idle.len() > MAX_RETAINED_RUN_OUTPUTS);
+    let run_id = dispatchable_run(&fixture).await.run.run_id;
+    services.reconcile().await.expect("queue started");
+    assert!(was_admitted(&fixture, run_id).await);
+    let first = services.read_validated_output(idle[0]).await.expect("first result");
+    assert!(first.text().as_str().contains(UNREAD_RESULT));
+}
+
+#[tokio::test]
+async fn a_run_another_process_is_starting_is_tried_again_only_after_a_growing_delay() {
+    let (fixture, services) = startable_guest().await;
+    let queued = dispatchable_run(&fixture).await;
+    let run_id = queued.run.run_id;
+    let owner = format!("agent-run-{run_id}");
+    let held = hold_run_lease_as(&fixture.scope, &fixture.path, run_id, &owner);
+    services.reconcile().await.expect("queue started");
+    tokio::time::sleep(LEASE_HELD_ELSEWHERE_FOR).await;
+    held.release().expect("released run lease");
+    tokio::time::sleep(BACKOFF_STILL_RUNNING).await;
+    assert_eq!(stored(&fixture, run_id).await.run, queued.run);
+    assert!(was_admitted(&fixture, run_id).await);
+}
+
+#[tokio::test]
+async fn a_queued_run_says_that_another_run_holds_its_repository() {
+    let fixture = fixture().await;
+    let holder = queued_run(&fixture).await;
+    let holder = apply_transition(&fixture.store, &holder, &unheld_lease()).await;
+    let waiting = queued_run(&fixture).await;
+    let detail = fixture
+        .services
+        .detail(waiting.run.run_id, None, None, store::AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("run detail");
+    assert_eq!(detail.queue_wait, Some(AgentRunQueueWait::RepositoryBusy));
+    assert_eq!(detail.repository_conflict_run_id, Some(holder.run.run_id));
 }

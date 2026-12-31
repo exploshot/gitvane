@@ -53,6 +53,7 @@ fn page(sequences: &[u64], next_step_sequence: Option<u64>) -> AgentRunDetail {
             updated_at_ms: 0,
         },
         repository_conflict_run_id: None,
+        queue_wait: None,
         user_layer: None,
         worktree_availability: AgentHistoryWorktreeAvailability::None,
         steps: sequences.iter().copied().map(step).collect(),

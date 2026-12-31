@@ -42,11 +42,21 @@ pub struct AgentRunLog {
     pub skipped_bytes: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentRunQueueWait {
+    Capacity,
+    RepositoryBusy,
+    SignInsInUse,
+    ForkConfirmation,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentRunDetail {
     pub run: AgentRun,
     pub repository_conflict_run_id: Option<AgentRunId>,
+    pub queue_wait: Option<AgentRunQueueWait>,
     pub user_layer: Option<UserLayerAttachment>,
     pub worktree_availability: AgentHistoryWorktreeAvailability,
     pub steps: Vec<AgentRunStep>,

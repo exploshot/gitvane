@@ -10,6 +10,7 @@ use shared_errors::{
 use shared_types::account_registry::AccountId;
 use shared_types::agent_history::{
     AgentArtifact, AgentArtifactChunk, AgentHistoryWorktreeAvailability, AgentRunDetail,
+    AgentRunQueueWait,
 };
 use shared_types::agent_run_changes::{AgentRunChangeSet, AgentRunChanges};
 use shared_types::agent_run_metrics::{AgentRunMetrics, RunProgress, RunTokenUsage};
@@ -1158,7 +1159,15 @@ impl AgentRunsModel {
                 Some((copy::AGENT_ACCESS_WAITING_FOR_CHOICE.into(), BadgeTone::Warning))
             }
             RunState::Queued | RunState::WaitingForAccount => {
-                Some((copy::AGENT_RUN_TAIL_WAITING.into(), BadgeTone::Neutral))
+                let line = match self.selected_detail().and_then(|detail| detail.queue_wait) {
+                    Some(AgentRunQueueWait::RepositoryBusy) => copy::AGENT_RUN_TAIL_REPOSITORY_BUSY,
+                    Some(AgentRunQueueWait::SignInsInUse) => copy::AGENT_RUN_TAIL_SIGN_INS_IN_USE,
+                    Some(AgentRunQueueWait::ForkConfirmation) => {
+                        copy::AGENT_RUN_TAIL_FORK_CONFIRMATION
+                    }
+                    Some(AgentRunQueueWait::Capacity) | None => copy::AGENT_RUN_TAIL_WAITING,
+                };
+                Some((line.into(), BadgeTone::Neutral))
             }
             RunState::Failed | RunState::RecoveryBlocked => {
                 Some((state_reason(run), BadgeTone::Danger))

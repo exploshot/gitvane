@@ -48,19 +48,14 @@ const NEXT_INBOX_REVISION: i64 = 1;
 
 #[derive(Clone, Copy)]
 pub(crate) struct TransitionOutputPolicy {
-    pub(crate) capacity: Option<usize>,
     pub(crate) retain_unread: bool,
     pub(crate) requeue_output: bool,
     pub(crate) admission_capacity: Option<usize>,
 }
 
 impl TransitionOutputPolicy {
-    pub(crate) const NONE: Self = Self {
-        capacity: None,
-        retain_unread: false,
-        requeue_output: false,
-        admission_capacity: None,
-    };
+    pub(crate) const NONE: Self =
+        Self { retain_unread: false, requeue_output: false, admission_capacity: None };
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -572,10 +567,6 @@ fn check_admission(snapshot: &Snapshot, next: &AgentRunRecord, limit: usize) -> 
     Ok(())
 }
 
-fn reserved_output_count(snapshot: &Snapshot) -> Result<usize> {
-    Ok(snapshot.scan_prefix(&AGENT_RUN_UNREAD_OUTPUT, &RecordKey::new())?.len())
-}
-
 fn output_unread(run_id: &str) -> Error {
     run_error(AgentRunError::OutputUnread { run_id: run_id.to_owned() })
 }
@@ -660,8 +651,7 @@ pub(crate) fn stage_transition(
     step: &AgentRunStep,
     output: TransitionOutputPolicy,
 ) -> Result<(AgentRun, AgentRunRecord)> {
-    let TransitionOutputPolicy { capacity, retain_unread, requeue_output, admission_capacity } =
-        output;
+    let TransitionOutputPolicy { retain_unread, requeue_output, admission_capacity } = output;
     let stored_next = stored_run(next)?;
     if next.run.run_id != run_id
         || step.run_id != run_id
@@ -755,16 +745,10 @@ pub(crate) fn stage_transition(
             return Err(invalid_request());
         }
         check_admission(snapshot, next, admission_limit)?;
-        let output_capacity = capacity.ok_or_else(invalid_request)?;
         match output_state.as_deref() {
             Some(OUTPUT_PENDING) => {}
             Some(_) => return Err(output_unread(&hex)),
-            None => {
-                if reserved_output_count(snapshot)? >= output_capacity {
-                    return Err(run_error(AgentRunError::OutputRetentionCapacity));
-                }
-                output_state = Some(OUTPUT_PENDING.to_owned());
-            }
+            None => output_state = Some(OUTPUT_PENDING.to_owned()),
         }
     }
     if current.run.state == RunState::Running
@@ -1197,10 +1181,8 @@ impl SqlStore {
         next: AgentRunRecord,
         step: AgentRunStep,
         capacity: usize,
-        output_capacity: usize,
     ) -> Result<AgentRun> {
-        let payload =
-            payload_bytes_of(&(&capacity, &next, &output_capacity, &revision, &run_id, &step))?;
+        let payload = payload_bytes_of(&(&capacity, &next, &revision, &run_id, &step))?;
         self.transition_run(
             payload,
             run_id,
@@ -1208,7 +1190,6 @@ impl SqlStore {
             next,
             step,
             TransitionOutputPolicy {
-                capacity: Some(output_capacity),
                 admission_capacity: Some(capacity),
                 ..TransitionOutputPolicy::NONE
             },

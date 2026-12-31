@@ -390,6 +390,7 @@ fn run_detail(
         metrics: run_metrics(snapshot, &run)?,
         run,
         repository_conflict_run_id: None,
+        queue_wait: None,
         user_layer,
         steps,
         artifacts,

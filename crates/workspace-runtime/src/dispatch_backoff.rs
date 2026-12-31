@@ -18,6 +18,7 @@ struct BackoffEntry {
 #[derive(Default)]
 pub struct DispatchBackoff {
     entries: HashMap<AgentRunId, BackoffEntry>,
+    sign_in_waits: HashSet<AgentRunId>,
 }
 
 impl DispatchBackoff {
@@ -53,7 +54,20 @@ impl DispatchBackoff {
         self.entries.remove(&run_id);
     }
 
+    pub fn set_sign_in_wait(&mut self, run_id: AgentRunId, waits: bool) {
+        if waits {
+            self.sign_in_waits.insert(run_id);
+        } else {
+            self.sign_in_waits.remove(&run_id);
+        }
+    }
+
+    pub fn waits_for_sign_in(&self, run_id: AgentRunId) -> bool {
+        self.sign_in_waits.contains(&run_id)
+    }
+
     pub fn retain_queued(&mut self, queued: &HashSet<AgentRunId>) {
+        self.sign_in_waits.retain(|run_id| queued.contains(run_id));
         self.entries.retain(|run_id, _| queued.contains(run_id));
     }
 }

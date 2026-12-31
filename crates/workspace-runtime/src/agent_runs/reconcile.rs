@@ -600,6 +600,7 @@ impl RunServices {
             let dispatched =
                 Box::pin(self.try_dispatch_locked(record.run, launch, &in_flight_admissions)).await;
             let mut held_too_long = false;
+            let in_flight_here = self.live.lock().await.contains_key(&run_id);
             match &dispatched {
                 Err(Error::StoreHeldByOtherVersion { holders }) => {
                     held_too_long = self.dispatch_backoff.lock().await.record_held(
@@ -608,22 +609,18 @@ impl RunServices {
                         holders,
                     );
                 }
-                Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { owner, .. } })
-                    if *owner != format!("{RUN_OWNER_PREFIX}{run_id}") =>
-                {
-                    self.dispatch_backoff
-                        .lock()
-                        .await
-                        .record_conflict(run_id, tokio::time::Instant::now());
+                Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } })
+                    if in_flight_here => {}
+                Err(Error::AgentRun { reason: AgentRunError::VmSignInsInUse { .. } }) => {
+                    let mut backoff = self.dispatch_backoff.lock().await;
+                    backoff.set_sign_in_wait(run_id, true);
+                    backoff.record_conflict(run_id, tokio::time::Instant::now());
                 }
                 Err(
                     Error::RepositoryLeaseBusy { .. }
                     | Error::RepositoryScopeBusy
                     | Error::AgentRun {
-                        reason:
-                            AgentRunError::Capacity
-                            | AgentRunError::OutputRetentionCapacity
-                            | AgentRunError::VmSignInsInUse { .. },
+                        reason: AgentRunError::Capacity | AgentRunError::LeaseOccupied { .. },
                     },
                 ) => {
                     self.dispatch_backoff
@@ -646,10 +643,7 @@ impl RunServices {
                     Error::RepositoryLeaseBusy { .. }
                     | Error::RepositoryScopeBusy
                     | Error::AgentRun {
-                        reason:
-                            AgentRunError::Capacity
-                            | AgentRunError::OutputRetentionCapacity
-                            | AgentRunError::VmSignInsInUse { .. },
+                        reason: AgentRunError::Capacity | AgentRunError::VmSignInsInUse { .. },
                     },
                 ) => {
                     pending = true;

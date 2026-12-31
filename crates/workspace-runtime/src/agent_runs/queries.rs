@@ -188,11 +188,43 @@ impl RunServices {
             .get_agent_run_detail(run_id, after_step_sequence, after_artifact_id, limit)
             .await?;
         if detail.run.state == RunState::Queued {
-            let (_, conflict) =
+            let (occupied, conflict) =
                 active_run_counts(self.store.as_ref(), &detail.run, &HashSet::new()).await?;
             detail.repository_conflict_run_id = conflict;
+            detail.queue_wait = self.queue_wait(run_id, occupied, conflict.is_some()).await?;
         }
         Ok(detail)
+    }
+
+    async fn queue_wait(
+        &self,
+        run_id: AgentRunId,
+        occupied: usize,
+        repository_busy: bool,
+    ) -> Result<Option<AgentRunQueueWait>> {
+        if repository_busy {
+            return Ok(Some(AgentRunQueueWait::RepositoryBusy));
+        }
+        if occupied >= self.dispatch_capacity()? {
+            return Ok(Some(AgentRunQueueWait::Capacity));
+        }
+        if self.dispatch_backoff.lock().await.waits_for_sign_in(run_id) {
+            return Ok(Some(AgentRunQueueWait::SignInsInUse));
+        }
+        let record = self.store.get_agent_run(run_id).await?;
+        let Some(source) = record.source_worktree_path.as_deref() else {
+            return Ok(None);
+        };
+        match self.admit_queued_commit(&record, source) {
+            Ok(()) => Ok(None),
+            Err(Error::AgentRun { reason: AgentRunError::ForkConfirmationRequired { .. } }) => {
+                Ok(Some(AgentRunQueueWait::ForkConfirmation))
+            }
+            Err(error) => {
+                tracing::warn!(%error, "why a queued agent run waits could not be read");
+                Ok(None)
+            }
+        }
     }
 
     pub async fn read_artifact_chunk(
@@ -781,6 +813,70 @@ impl RunServices {
             }
             return result;
         }
+    }
+
+    pub(super) async fn unload_stored_outputs(&self) -> Result<()> {
+        let mut slots: Vec<(AgentRunId, Arc<OutputSlot>, bool)> = self
+            .outputs
+            .lock()
+            .await
+            .iter()
+            .map(|(run_id, slot)| (*run_id, Arc::clone(slot), false))
+            .collect();
+        slots.extend(self.retained_outputs.lock().await.iter().flat_map(|(run_id, retained)| {
+            retained.iter().map(|slot| (*run_id, Arc::clone(slot), true))
+        }));
+        let mut excess = slots.len().saturating_sub(MAX_RETAINED_RUN_OUTPUTS);
+        slots.sort_by_key(|(_, slot, _)| slot.opened_at);
+        for (run_id, slot, earlier_attempt) in slots {
+            if excess == 0 {
+                break;
+            }
+            if !self.output_is_stored(run_id, &slot, earlier_attempt).await? {
+                continue;
+            }
+            if earlier_attempt {
+                let mut outputs = self.retained_outputs.lock().await;
+                if let Some(retained) = outputs.get_mut(&run_id) {
+                    retained.retain(|kept| !Arc::ptr_eq(kept, &slot));
+                    if retained.is_empty() {
+                        outputs.remove(&run_id);
+                    }
+                }
+            } else {
+                self.outputs.lock().await.remove(&run_id);
+            }
+            excess -= 1;
+        }
+        Ok(())
+    }
+
+    async fn output_is_stored(
+        &self,
+        run_id: AgentRunId,
+        slot: &OutputSlot,
+        earlier_attempt: bool,
+    ) -> Result<bool> {
+        if !slot.finished.load(Ordering::Acquire)
+            || slot.artifact_root.is_none()
+            || slot.artifact_capacity.load(Ordering::Acquire)
+        {
+            return Ok(false);
+        }
+        let recorded = slot.artifact_id.lock().await.is_some();
+        if earlier_attempt {
+            return Ok(recorded);
+        }
+        let state = match self.store.get_agent_run(run_id).await {
+            Ok(record) => record.run.state,
+            Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => return Ok(true),
+            Err(error) => return Err(error),
+        };
+        Ok(match state {
+            RunState::Idle | RunState::Completed | RunState::Cancelled => recorded,
+            RunState::Failed => true,
+            _ => false,
+        })
     }
 
     pub(super) async fn read_retained_output_or_reference(

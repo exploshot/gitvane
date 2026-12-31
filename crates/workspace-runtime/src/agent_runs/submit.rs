@@ -79,7 +79,6 @@ impl RunServices {
                 error,
                 Error::AgentRun {
                     reason: AgentRunError::Capacity
-                        | AgentRunError::OutputRetentionCapacity
                         | AgentRunError::LeaseOccupied { .. }
                         | AgentRunError::RevisionConflict { .. }
                         | AgentRunError::ChoiceRequired { .. }
@@ -421,6 +420,8 @@ impl RunServices {
             }
             Err(error) => return Err(self.settle_admission_error(run.run_id, error).await?),
         };
+        let waits_for_sign_in = account.is_none();
+        self.dispatch_backoff.lock().await.set_sign_in_wait(run.run_id, waits_for_sign_in);
         let Some((account_lease, mut lane_launch)) = account else {
             return Ok(run);
         };

@@ -349,7 +349,6 @@ define_error_codes! {
     Error::AgentRun { reason: AgentRunError::NoOutput { .. } } => "agent_run_no_output", NotFound,
     Error::AgentRun { reason: AgentRunError::OutputInvalid { .. } } => "agent_run_output_invalid", Refused,
     Error::AgentRun { reason: AgentRunError::OutputUnread { .. } } => "agent_run_output_unread", Refused,
-    Error::AgentRun { reason: AgentRunError::OutputRetentionCapacity } => "agent_run_output_retention_capacity", Refused,
     Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } } => "agent_run_stop_unconfirmed", Conflict,
     Error::AgentRun { reason: AgentRunError::Persistence } => "agent_run_persistence", Internal,
     Error::AgentRun { reason: AgentRunError::RandomUnavailable } => "agent_run_random_unavailable", Internal,

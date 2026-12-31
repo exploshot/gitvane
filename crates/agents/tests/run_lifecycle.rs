@@ -281,7 +281,7 @@ async fn filtered_worktree_refuses_microvm_before_launch() {
         let lease = Arc::new(permit(&common, &lease_path, FIRST_FENCE));
         let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(LostRunner));
         let prepared = lifecycle
-            .prepare(run_id(), 0, lease.as_ref(), NEXT_TIME, WORKER_CAPACITY, OUTPUT_CAPACITY)
+            .prepare(run_id(), 0, lease.as_ref(), NEXT_TIME, WORKER_CAPACITY)
             .await
             .expect("prepare");
         let created = lifecycle

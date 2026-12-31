@@ -767,11 +767,7 @@ impl RunServices {
                             lease_conflicts = 0;
                             continue;
                         }
-                        Err(Error::AgentRun {
-                            reason:
-                                AgentRunError::Capacity
-                                | AgentRunError::OutputRetentionCapacity,
-                        }) => {
+                        Err(Error::AgentRun { reason: AgentRunError::Capacity }) => {
                             lease_conflicts = 0;
                             tokio::select! {
                                 () = self.queue_notify.notified() => {}
@@ -779,9 +775,7 @@ impl RunServices {
                             }
                             continue;
                         }
-                        Err(Error::AgentRun {
-                            reason: AgentRunError::LeaseOccupied { .. },
-                        }) => {
+                        Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } }) => {
                             let delay = if lease_conflicts < INBOX_LEASE_FAST_RETRIES {
                                 lease_conflicts += 1;
                                 QUEUE_RETRY_INTERVAL

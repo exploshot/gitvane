@@ -281,6 +281,14 @@ async fn guest_fixture() -> (Fixture, RunServices, Arc<RecordingHost>) {
     guest_fixture_with(reconciled_guest().await, AccountToolKind::ClaudeCode, &swapped, None)
 }
 
+pub(super) async fn startable_guest() -> (Fixture, RunServices) {
+    let accounts = [(PINNED_ACCOUNT, PINNED_ACCOUNT)];
+    let fixture = reconciled_guest().await;
+    let (fixture, services, _) =
+        guest_fixture_with(fixture, AccountToolKind::ClaudeCode, &accounts, None);
+    (fixture, services)
+}
+
 fn guest_launch() -> RunLaunchConfig {
     RunLaunchConfig::default().with_installed_guest_image()
 }

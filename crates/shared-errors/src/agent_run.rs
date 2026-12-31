@@ -106,8 +106,6 @@ pub enum AgentRunError {
     OutputInvalid { run_id: String, cause: Box<AgentRunOutputInvalidCause> },
     #[error("agent run {run_id} has unread output")]
     OutputUnread { run_id: String },
-    #[error("agent run output retention capacity is exhausted")]
-    OutputRetentionCapacity,
     #[error("agent run {run_id} runner stop is unconfirmed")]
     StopUnconfirmed { run_id: String },
     #[error("agent run persistence failed")]

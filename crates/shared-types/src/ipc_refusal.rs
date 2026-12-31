@@ -296,7 +296,6 @@ ipc_refusal!(IpcAgentRunRefusal, AgentRunError, codes {
     NoOutput { .. } => "agent_run_no_output",
     OutputInvalid { .. } => "agent_run_output_invalid",
     OutputUnread { .. } => "agent_run_output_unread",
-    OutputRetentionCapacity => "agent_run_output_retention_capacity",
     StopUnconfirmed { .. } => "agent_run_stop_unconfirmed",
     Persistence => "agent_run_persistence",
     RandomUnavailable => "agent_run_random_unavailable",

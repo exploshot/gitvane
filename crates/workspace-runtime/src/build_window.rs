@@ -16,6 +16,9 @@ use crate::flow_live::RUN_WAIT;
 use crate::multiplan;
 use crate::repository_scope::RepositoryScope;
 
+pub const DEFAULT_LOCAL_START: &str = "23:00";
+pub const DEFAULT_DAYS: [i32; 7] = [0, 1, 2, 3, 4, 5, 6];
+
 const BUILD_WINDOW_CONCURRENCY: usize = 1;
 const RETRY_PAUSES_MS: [i64; 2] = [5 * 60 * 1000, 20 * 60 * 1000];
 const STOPPED_CANCELLED: &str = "the scheduled build was cancelled and is not restarted";

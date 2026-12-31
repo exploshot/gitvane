@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+use jiff::tz::TimeZone;
 use shared_errors::{Error, Result};
 use shared_types::multiplan::{
     Multiplan, MultiplanAnalysis, MultiplanBucket, MultiplanBuildWindow, MultiplanCiStatus,
@@ -13,7 +14,9 @@ use shared_types::multiplan::{
     MultiplanSnapshot, MultiplanStanding, MultiplanStandingState, ProviderPrIdentity,
 };
 use shared_types::stack::{Stack, StackDiscoveryState, StackListing};
+use workspace_runtime::build_window::{DEFAULT_DAYS, DEFAULT_LOCAL_START};
 use workspace_runtime::multiplan::{reached, standings};
+use workspace_runtime::multiplan_actions::NEXT_LIMIT;
 use workspace_runtime::multiplan_questions::LOCAL_DECISION_ACTOR;
 use workspace_runtime::pull_request_offline::OfflineSelection;
 use workspace_runtime::space_presence::PlanPresence;
@@ -109,7 +112,13 @@ impl WindowDraft {
                 days: window.days.clone(),
                 enabled: window.enabled,
             },
-            None => Self { enabled: true, ..Self::default() },
+            None => Self {
+                start: DEFAULT_LOCAL_START.to_owned(),
+                end: String::new(),
+                zone: TimeZone::system().iana_name().map_or_else(String::new, str::to_owned),
+                days: DEFAULT_DAYS.to_vec(),
+                enabled: true,
+            },
         }
     }
 }
@@ -519,6 +528,7 @@ fn node_view(
             .next
             .iter()
             .filter(|ranked| ranked.bucket != MultiplanBucket::Waiting)
+            .take(NEXT_LIMIT)
             .position(|ranked| ranked.pr_id == id)
             .map(|position| position + 1),
         on_path: critical.is_some_and(|path| path.pr_ids.iter().any(|held| held == id)),

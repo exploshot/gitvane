@@ -116,6 +116,17 @@ fn multiplan_json(directory: &std::path::Path, arguments: &[&str]) -> serde_json
     serde_json::from_slice(&output.stdout).expect("multiplan JSON")
 }
 
+#[test]
+fn a_deleted_multiplan_leaves_the_list() {
+    let directory = tempfile::tempdir().expect("data directory");
+    let created = multiplan_json(directory.path(), &["create", "--title", "Short lived"]);
+    let id = created["result"]["snapshot"]["multiplan"]["id"].as_str().expect("multiplan id");
+    let listed = || multiplan_json(directory.path(), &["list"])["result"].clone();
+    assert_eq!(listed().as_array().expect("multiplans").len(), 1);
+    multiplan_json(directory.path(), &["delete", id]);
+    assert_eq!(listed().as_array().expect("multiplans").len(), 0);
+}
+
 fn save_repository_multiplan(store: &SqlStore, title: &str, repository_id: &RecordId) -> String {
     let mut snapshot = workspace_runtime::multiplan_actions::create(store, title.to_owned(), 1)
         .expect("create multiplan")

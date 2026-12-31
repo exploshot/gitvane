@@ -1292,6 +1292,8 @@ fn initialize_and_list_match_the_clap_tree() {
         "multiplan.read",
         "multiplan.suggestion",
         "multiplan.agent-questions",
+        "multiplan.build",
+        "multiplan.delete",
         "multiplan.open-pr",
         "multiplan.edit.title",
         "multiplan.edit.plan",

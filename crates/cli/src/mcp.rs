@@ -219,6 +219,8 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "multiplan.read",
     "multiplan.suggestion",
     "multiplan.agent-questions",
+    "multiplan.build",
+    "multiplan.delete",
     "multiplan.open-pr",
     "multiplan.edit.title",
     "multiplan.edit.plan",

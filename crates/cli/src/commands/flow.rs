@@ -446,7 +446,10 @@ fn parse_package(value: &str) -> Result<FlowPackage, Error> {
         .map_err(|error| Error::Validation { reason: format!("{PACKAGE_INVALID}: {error}") })
 }
 
-fn execution_output(command: &'static str, execution: &FlowExecution) -> Result<Output, Failure> {
+pub(super) fn execution_output(
+    command: &'static str,
+    execution: &FlowExecution,
+) -> Result<Output, Failure> {
     let mut text = format!("{}\t{:?}\tr{}", execution.id, execution.state, execution.revision);
     if command == FLOW_RUN_STATUS
         && execution.state == FlowExecutionState::Unavailable
@@ -551,7 +554,7 @@ async fn live_runner(
     Failure::settle(result, target.close().await)
 }
 
-async fn runner_for_execution_path(
+pub(super) async fn runner_for_execution_path(
     store: Arc<store::SqlStore>,
     repository_path: &str,
 ) -> Result<Arc<dyn FlowNodeRunner>, Failure> {

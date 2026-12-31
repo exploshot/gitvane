@@ -26,15 +26,21 @@ use workspace_runtime::space_programmes::{
     ProgrammeAuthor, SharedProgramme, find_shared_programme, is_shared_programme, shared_programmes,
 };
 
+use crate::commands::flow::{execution_output, runner_for_execution_path};
 use crate::commands::multiplan_edit::{EDIT_ABOUT, MultiplanEditCommand, run_edit};
 use crate::commands::multiplan_presence;
 use crate::commands::pr_create::{PullRequestCreateWriteArgs, preview_or_create};
 use crate::data_dir;
 use crate::reply::{Failure, Output};
-use crate::target::Local;
+use crate::target::{Local, Target};
 use crate::views::sanitize;
 
 const APPROVE_COMMAND: &str = "multiplan.approve";
+const BUILD_COMMAND: &str = "multiplan.build";
+const BUILD_ABOUT: &str = "Start the approved build of one multiplan PR now";
+const DELETE_COMMAND: &str = "multiplan.delete";
+const DELETE_ABOUT: &str = "Delete a multiplan that has no active builds";
+const DELETE_SUCCESS_LABEL: &str = "Deleted";
 const APPROVE_HELP: &str = "Approve one multiplan PR for its current content";
 const OPEN_PR_COMMAND: &str = "multiplan.open-pr";
 const OPEN_PR_PREVIEW_COMMAND: &str = "multiplan.open-pr-preview";
@@ -206,6 +212,18 @@ pub enum MultiplanCommand {
         revision: i64,
         #[arg(long, help = PR_CONTENT_HASH_HELP)]
         content_hash: String,
+    },
+    #[command(about = BUILD_ABOUT)]
+    Build {
+        #[arg(help = MULTIPLAN_ID_HELP)]
+        multiplan_id: String,
+        #[arg(help = PR_KEY_HELP)]
+        pr_key: String,
+    },
+    #[command(about = DELETE_ABOUT)]
+    Delete {
+        #[arg(help = MULTIPLAN_ID_HELP)]
+        multiplan_id: String,
     },
     #[command(name = "open-pr", about = OPEN_PR_ABOUT)]
     OpenPr {
@@ -420,6 +438,37 @@ fn unreadable(error: &Error) -> String {
     format!("{SHARED_UNREADABLE}: {error}")
 }
 
+async fn build(
+    store: Arc<store::SqlStore>,
+    multiplan_id: String,
+    pr_key: String,
+) -> Result<Output, Failure> {
+    let pr_id = multiplan_questions::resolve_pr_key(&store, &multiplan_id, &pr_key)?;
+    let repository_id = store::load_multiplan(&store, &multiplan_id)?
+        .and_then(|snapshot| snapshot.prs.into_iter().find(|pr| pr.id == pr_id))
+        .map(|pr| pr.repository_id)
+        .ok_or_else(|| rejected(MultiplanRejection::PullRequestNotFound))?;
+    let path = multiplan::repository_path(&store, &repository_id).await?;
+    let runner = runner_for_execution_path(Arc::clone(&store), &path).await?;
+    let global = crate::GlobalArgs { repo: Some(path.into()), ..crate::GlobalArgs::default() };
+    let target = Target::open(&global).await?;
+    let result = async {
+        let execution = multiplan::start_approved_build(
+            store,
+            &target.local()?.scope(),
+            |_| Ok(runner),
+            &multiplan_id,
+            &pr_key,
+            &repository_id,
+            None,
+        )
+        .await?;
+        execution_output(BUILD_COMMAND, &execution)
+    }
+    .await;
+    Failure::settle(result, target.close().await)
+}
+
 pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Result<Output, Failure> {
     let store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     match command {
@@ -605,6 +654,14 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                     analysis.snapshot.multiplan.revision
                 ),
             )
+        }
+        MultiplanCommand::Build { multiplan_id, pr_key } => {
+            build(store, multiplan_id, pr_key).await
+        }
+        MultiplanCommand::Delete { multiplan_id } => {
+            multiplan::delete_multiplan(&store, &multiplan_id).await?;
+            let text = format!("{DELETE_SUCCESS_LABEL} {}\n", sanitize(&multiplan_id));
+            Output::new(DELETE_COMMAND, &multiplan_id, text)
         }
         MultiplanCommand::OpenPr { multiplan_id, pr_key, revision, content_hash, write } => {
             let request = MultiplanPullRequestRequest {

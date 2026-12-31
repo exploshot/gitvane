@@ -65,14 +65,27 @@ has to be checked on the target machine.
 The package installs the app, `gv`, `gitvane-structural-helper`, desktop entry,
 icons and the AppArmor profile from `packaging/linux/`. Its post-install script
 attempts to load the profile when AppArmor is enabled and `apparmor_parser` is
-available. A profile load failure does not abort installation. The profile is
-attached to no program, so it confines neither the app nor `gv`.
+available. A profile load failure does not abort installation. The file confines
+`cloud-hypervisor` and `virtiofsd` in `/usr/lib/GitVane/sidecars`, and neither
+the app nor `gv`.
 
 The `.deb` and the app archive bring `cloud-hypervisor` and `virtiofsd` in
 `lib/GitVane/sidecars`; the `gv` archive does not. GitVane uses them only when
-root owns them. Agents in a virtual machine still do not run from these
-downloads: a run requires the GitVane AppArmor profile, which is attached to no
-program.
+root or you own them and every folder above them, and no one else can write
+there; `chmod -R go-w` on the unpacked folder removes that permission. The
+checksums in `manifest.json` find damaged or mixed files. In your own folder they
+do not stop a program that runs as you, which could also replace the app.
+
+A run in a virtual machine starts only when one of these holds:
+
+- AppArmor is on and both programs run under their enforced GitVane profiles.
+  Only the `.deb` sets this up, and it needs AppArmor 4 or newer.
+- AppArmor is off and the kernel offers Landlock as of Linux 6.2 (Fedora, Arch,
+  NixOS). `cloud-hypervisor` then runs with Landlock and seccomp. These runs
+  always boot from the start, without a stored snapshot.
+
+In both cases `virtiofsd` has to be in its own namespaces with seccomp, and the
+app must not run as root.
 
 ### macOS
 

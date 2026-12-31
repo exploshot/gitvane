@@ -88,7 +88,7 @@ pub mod microvm;
 pub mod sidecar_manifest;
 pub use microvm::{
     GuestBootEvent, GuestBootStage, GuestFetchFailure, GuestImageProbeFailure, HostFailureCause,
-    HostFailureSource, HostFileType, HostMetadata, HostOperation, HostPredicate, HostProgramKind,
+    HostFailureSource, HostFileType, HostLayer, HostMetadata, HostOperation, HostPredicate, HostProgramKind,
     MicroVmFailureCause, MicroVmRefusal, MicroVmSessionId, MicroVmStage, ProgramDownloadFailure,
     TeardownResidue, VzErrorDomain, VzOperation,
 };

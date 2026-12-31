@@ -1004,14 +1004,15 @@ pub fn check_scratch_root(app_data_dir: &Path) -> Result<()> {
     open_scratch_root(app_data_dir).map(drop)
 }
 
-pub fn check_preview_sidecars(resource_dir: Option<&Path>) -> Result<()> {
-    let _directory = resource_dir.ok_or_else(|| artifact_error(MicroVmRefusal::MissingSidecar))?;
-    #[cfg(target_os = "linux")]
+#[cfg(target_os = "linux")]
+pub fn linux_sidecars(
+    resource_dir: Option<&Path>,
+) -> Result<agents::microvm::linux::LinuxSidecars> {
+    let directory = resource_dir.ok_or_else(|| artifact_error(MicroVmRefusal::MissingSidecar))?;
     agents::microvm::linux::LinuxSidecars::resolve(
-        &_directory.join(SIDECAR_DIRECTORY),
+        &directory.join(SIDECAR_DIRECTORY),
         host_architecture()?,
-    )?;
-    Ok(())
+    )
 }
 
 fn host_architecture() -> Result<GuestArchitecture> {

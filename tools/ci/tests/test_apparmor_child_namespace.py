@@ -6,6 +6,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 PROFILE = ROOT / 'packaging/linux/apparmor/gitvane'
 UNCONFINED_SHUTDOWN_RULE = 'signal (receive) set=(term, int) peer=unconfined,'
+UNCONFINED_KILL_RULE = 'signal (receive) set=(kill) peer=unconfined,'
+HELPERS = ('gitvane-cloud-hypervisor', 'gitvane-virtiofsd')
 
 
 class AppArmorChildNamespaceTests(unittest.TestCase):
@@ -21,12 +23,8 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
                 '/usr/lib/GitVane/sidecars/cloud-hypervisor': 'gitvane-cloud-hypervisor',
                 '/usr/lib/GitVane/sidecars/virtiofsd': 'gitvane-virtiofsd',
             },
-            'gitvane-cloud-hypervisor': {
-                '/usr/lib/GitVane/sidecars/cloud-hypervisor': 'gitvane-cloud-hypervisor',
-            },
-            'gitvane-virtiofsd': {
-                '/usr/lib/GitVane/sidecars/virtiofsd': 'gitvane-virtiofsd',
-            },
+            'gitvane-cloud-hypervisor': {},
+            'gitvane-virtiofsd': {},
         }
         self.assertEqual(set(rules), set(paths))
         for name, block in rules.items():
@@ -35,27 +33,32 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
                                re.MULTILINE)
             found = [rule for rule in found if rule[1] not in ('ix', 'Cx', 'rwlkmix')]
             self.assertEqual(len(found), len(paths[name]))
-            self.assertGreater(len(found), 0)
             for path, permission, transition in found:
                 self.assertNotRegex(path, r'[\*?\[\]{}]')
                 self.assertEqual(permission, 'Px')
                 self.assertEqual(transition.strip(), f'-> {paths[name][path]}')
             self.assertEqual({path for path, _, _ in found}, set(paths[name]))
 
-    def test_no_installed_program_is_confined_on_its_own(self):
+    def test_only_the_two_helpers_attach_to_a_program(self):
         headers = re.findall(r'^profile (.+) \{$', PROFILE.read_text(), re.MULTILINE)
         self.assertEqual(len(headers), 3)
-        self.assertEqual(headers[0], 'gitvane flags=(attach_disconnected)')
+        self.assertEqual(headers, [
+            'gitvane flags=(attach_disconnected)',
+            'gitvane-cloud-hypervisor /usr/lib/GitVane/sidecars/cloud-hypervisor'
+            ' flags=(attach_disconnected)',
+            'gitvane-virtiofsd /usr/lib/GitVane/sidecars/virtiofsd'
+            ' flags=(attach_disconnected)',
+        ])
 
     def test_spawned_programs_run_in_a_privilege_free_child(self):
         profile = PROFILE.read_text()
         blocks = dict(re.findall(r'^profile ([^ ]+) [^\n]+ \{(.*?)^\}', profile,
                                  re.MULTILINE | re.DOTALL))
         exec_rule = r'^\s*(/\S+)\s+([A-Za-z]*x)\b([^,\n]*),\s*$'
-        for name in ('gitvane-cloud-hypervisor', 'gitvane-virtiofsd'):
-            self.assertEqual(
-                [m for m in re.findall(exec_rule, blocks[name], re.MULTILINE)
-                 if m[1] in ('ix', 'Cx')], [])
+        for name in HELPERS:
+            self.assertEqual(re.findall(exec_rule, blocks[name], re.MULTILINE), [])
+            self.assertNotRegex(blocks[name], r'change_profile|\brwlk?m?[a-zA-Z]*x\b')
+        self.assertNotRegex(blocks['gitvane'], r'change_profile|userns')
         parent, child = blocks['gitvane'].split('  profile tools', 1)
         parent_exec = [m for m in re.findall(exec_rule, parent, re.MULTILINE)
                        if m[1] in ('ix', 'Cx')]
@@ -87,8 +90,9 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
             '  ptrace (read) peer=gitvane-virtiofsd,',
         ])
         self.assertEqual(profile.count(UNCONFINED_SHUTDOWN_RULE), 1)
+        self.assertEqual(profile.count(UNCONFINED_KILL_RULE), len(HELPERS))
         self.assertNotRegex(
-            profile.replace(UNCONFINED_SHUTDOWN_RULE, '', 1),
+            profile.replace(UNCONFINED_SHUTDOWN_RULE, '').replace(UNCONFINED_KILL_RULE, ''),
             r'\bpeer\s*=\s*unconfined\b')
         capabilities = {
             name: re.findall(r'^\s*capability ([a-z_]+),\s*$', block, re.MULTILINE)
@@ -120,7 +124,7 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
             '  umount /,',
         ])
 
-    def test_unconfined_signal_receive_is_limited_to_parent_term_and_int(self):
+    def test_an_unconfined_app_can_only_kill_the_helpers_and_stop_the_parent(self):
         blocks = re.findall(r'^profile ([^ ]+) [^\n]+ \{(.*?)^\}',
                             PROFILE.read_text(), re.MULTILINE | re.DOTALL)
         self.assertEqual(len(blocks), 3)
@@ -140,6 +144,8 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
                 if name == 'gitvane':
                     expected.add(UNCONFINED_SHUTDOWN_RULE)
                     expected.add('signal peer=gitvane//tools,')
+                else:
+                    expected.add(UNCONFINED_KILL_RULE)
                 self.assertEqual(len(rules), len(expected))
                 self.assertEqual(set(rules), expected)
 
@@ -149,9 +155,9 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
         rules = re.findall(
             r'^\s*(?:(?:allow|deny|audit|owner)\s+)*(?:signal|ptrace)\b[^\n]*$',
             profile, re.MULTILINE)
-        self.assertEqual(len(rules), 18)
+        self.assertEqual(len(rules), 20)
         for rule in rules:
-            if rule.strip() == UNCONFINED_SHUTDOWN_RULE:
+            if rule.strip() in (UNCONFINED_SHUTDOWN_RULE, UNCONFINED_KILL_RULE):
                 continue
             peer = re.findall(r'\bpeer=([A-Za-z0-9-]+)\b', rule)
             self.assertEqual(len(peer), 1)

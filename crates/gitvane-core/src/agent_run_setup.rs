@@ -408,8 +408,9 @@ pub(crate) fn linux_host_refusal() -> Result<Option<MicroVmRefusal>> {
         return Ok(Some(refusal));
     }
     let resources = discover_daemon_resource_directory()?;
-    match workspace_runtime::agent_run_microvm::check_preview_sidecars(resources.as_deref()) {
-        Ok(()) => Ok(None),
+    let sidecars = workspace_runtime::agent_run_microvm::linux_sidecars(resources.as_deref());
+    match sidecars.and_then(|sidecars| sidecars.check_host()) {
+        Ok(_) => Ok(None),
         Err(Error::MicroVmRefused { reason, .. }) => Ok(Some(reason)),
         Err(error) => Err(error),
     }

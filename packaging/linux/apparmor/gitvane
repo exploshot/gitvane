@@ -1,7 +1,6 @@
 abi <abi/4.0>,
 
 profile gitvane flags=(attach_disconnected) {
-  userns,
   / r,
   /** rwlkm,
   network,
@@ -14,8 +13,6 @@ profile gitvane flags=(attach_disconnected) {
   ptrace (read) peer=gitvane-cloud-hypervisor,
   ptrace (read) peer=gitvane-virtiofsd,
   capability sys_ptrace,
-  change_profile -> gitvane-cloud-hypervisor,
-  change_profile -> gitvane-virtiofsd,
   /usr/lib/GitVane/sidecars/cloud-hypervisor Px -> gitvane-cloud-hypervisor,
   /usr/lib/GitVane/sidecars/virtiofsd Px -> gitvane-virtiofsd,
   /** Cx -> tools,
@@ -38,8 +35,8 @@ profile gitvane-cloud-hypervisor /usr/lib/GitVane/sidecars/cloud-hypervisor flag
   signal peer=gitvane,
   signal peer=gitvane-cloud-hypervisor,
   signal peer=gitvane-virtiofsd,
+  signal (receive) set=(kill) peer=unconfined,
   ptrace (readby) peer=gitvane,
-  /usr/lib/GitVane/sidecars/cloud-hypervisor Px -> gitvane-cloud-hypervisor,
 }
 
 profile gitvane-virtiofsd /usr/lib/GitVane/sidecars/virtiofsd flags=(attach_disconnected) {
@@ -50,6 +47,7 @@ profile gitvane-virtiofsd /usr/lib/GitVane/sidecars/virtiofsd flags=(attach_disc
   signal peer=gitvane,
   signal peer=gitvane-cloud-hypervisor,
   signal peer=gitvane-virtiofsd,
+  signal (receive) set=(kill) peer=unconfined,
   ptrace (readby) peer=gitvane,
   capability sys_admin,
   capability setuid,
@@ -70,5 +68,4 @@ profile gitvane-virtiofsd /usr/lib/GitVane/sidecars/virtiofsd flags=(attach_disc
   mount options=(rw, rbind) /**/template-*/empty-share/ -> /**/template-*/empty-share/,
   pivot_root /**/,
   umount /,
-  /usr/lib/GitVane/sidecars/virtiofsd Px -> gitvane-virtiofsd,
 }

@@ -1,36 +1,22 @@
 #![cfg(target_os = "linux")]
 
-use agents::microvm::linux::{
-    CHILD_APPARMOR_FAILURE_ERRNO, CHILD_SIDECAR_FAILURE_ERRNO, CHILD_USER_NAMESPACE_FAILURE_ERRNO,
-    ChildSetupStep, LinuxSidecars, RealLinuxHost, check_apparmor, child_setup_steps,
-    child_spawn_error,
+use agents::microvm::linux::confinement::{
+    HostConfinement, apparmor_active, share_sandboxed, user_namespaces_allowed,
 };
+use agents::microvm::linux::{CHILD_SIDECAR_FAILURE_ERRNO, LinuxSidecars, child_spawn_error};
 use agents::microvm::session::{SessionArtifactFiles, SessionArtifacts};
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
+use shared_errors::{Error, HostLayer, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::microvm::GuestArchitecture;
+use shared_types::sidecar_manifest::SidecarName;
+use std::io;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 
-const CLOUD_CHILD_PROFILE: &[u8] = b"changeprofile gitvane-cloud-hypervisor";
-const VIRTIO_CHILD_PROFILE: &[u8] = b"changeprofile gitvane-virtiofsd";
-
 #[test]
-fn child_profile_switch_precedes_namespace_setup() {
-    let virtio = child_setup_steps(true, Some(VIRTIO_CHILD_PROFILE));
-    assert_eq!(
-        virtio,
-        [ChildSetupStep::ChangeProfile(VIRTIO_CHILD_PROFILE), ChildSetupStep::UserNamespace]
-    );
-    let cloud = child_setup_steps(false, Some(CLOUD_CHILD_PROFILE));
-    assert_eq!(cloud, [ChildSetupStep::ChangeProfile(CLOUD_CHILD_PROFILE)]);
-    let without_apparmor = child_setup_steps(true, None);
-    assert_eq!(without_apparmor, [ChildSetupStep::UserNamespace]);
-}
-
-#[test]
-fn user_owned_read_only_sidecar_is_refused() {
+fn sidecars_below_a_folder_others_can_change_are_refused() {
     const READ_ONLY_EXECUTABLE_MODE: u32 = 0o555;
+    const SHARED_MODE: u32 = 0o777;
     let fixture = tempfile::tempdir().expect("sidecar directory");
     for name in ["cloud-hypervisor", "virtiofsd"] {
         let path = fixture.path().join(name);
@@ -38,16 +24,15 @@ fn user_owned_read_only_sidecar_is_refused() {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(READ_ONLY_EXECUTABLE_MODE))
             .expect("read-only sidecar");
     }
-    let error = LinuxSidecars::resolve(fixture.path(), GuestArchitecture::X86_64)
-        .err()
-        .expect("untrusted ancestor refusal");
-    assert!(matches!(
-        error,
-        Error::MicroVmRefused {
-            stage: MicroVmStage::Artifact,
-            reason: MicroVmRefusal::SidecarDigestMismatch
-        }
-    ));
+    std::fs::set_permissions(fixture.path(), std::fs::Permissions::from_mode(SHARED_MODE))
+        .expect("shared directory");
+    let expected = if caller_can_trust_root_ownership() {
+        (MicroVmStage::Artifact, MicroVmRefusal::SidecarChangeableByOthers)
+    } else {
+        layer(HostLayer::OrdinaryUser)
+    };
+    let result = LinuxSidecars::resolve(fixture.path(), GuestArchitecture::X86_64);
+    assert_eq!(refusal(result), expected);
 }
 
 fn refusal<T>(result: Result<T>) -> (MicroVmStage, MicroVmRefusal) {
@@ -67,17 +52,17 @@ fn caller_can_trust_root_ownership() -> bool {
 #[test]
 fn missing_or_relative_sidecars_are_refused() {
     let absent = if caller_can_trust_root_ownership() {
-        MicroVmRefusal::MissingSidecar
+        (MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar)
     } else {
-        MicroVmRefusal::SidecarDigestMismatch
+        layer(HostLayer::OrdinaryUser)
     };
-    for (directory, reason) in [
-        ("sidecars", MicroVmRefusal::MissingSidecar),
+    for (directory, expected) in [
+        ("sidecars", (MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar)),
         ("/usr", absent),
         ("/usr/gitvane-missing-sidecars", absent),
     ] {
         let result = LinuxSidecars::resolve(Path::new(directory), GuestArchitecture::X86_64);
-        assert_eq!(refusal(result), (MicroVmStage::Artifact, reason), "{directory}");
+        assert_eq!(refusal(result), expected, "{directory}");
     }
 }
 
@@ -109,12 +94,90 @@ fn intact_guest_files_without_a_sidecar_directory_are_refused() {
     assert_eq!(refusal(result), (MicroVmStage::Artifact, MicroVmRefusal::MissingSidecar));
 }
 
+const FILTERED_IN_NAMESPACE: &str = "NoNewPrivs:\t1\nNSpid:\t812\t1\nSeccomp:\t2\n";
+const FILTERED: &str = "NoNewPrivs:\t1\nNSpid:\t812\nSeccomp:\t2\nSeccomp_filters:\t1\n";
+const UNPROTECTED: &str = "NoNewPrivs:\t0\nNSpid:\t812\nSeccomp:\t0\nSeccomp_filters:\t0\n";
+
+fn text(value: &str) -> io::Result<String> {
+    Ok(value.to_owned())
+}
+
+fn layer(layer: HostLayer) -> (MicroVmStage, MicroVmRefusal) {
+    (MicroVmStage::Preflight, MicroVmRefusal::HostLayerMissing(layer))
+}
+
 #[test]
-fn a_process_outside_the_enforced_parent_profile_is_refused() {
-    let refused = (MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation);
-    assert_eq!(refusal(check_apparmor(&RealLinuxHost)), refused);
-    let unknown = b"changeprofile gitvane-unknown";
-    assert_eq!(refusal(RealLinuxHost.require_apparmor_profile(unknown)), refused);
+fn a_host_is_confined_by_apparmor_or_without_it_by_landlock() {
+    assert!(apparmor_active(text("Y\n")).expect("AppArmor on"));
+    assert!(!apparmor_active(text("N\n")).expect("AppArmor off"));
+    assert!(!apparmor_active(Err(io::ErrorKind::NotFound.into())).expect("no AppArmor"));
+    for unknown in [text("?"), Err(io::ErrorKind::PermissionDenied.into())] {
+        assert_eq!(refusal(apparmor_active(unknown)), layer(HostLayer::AppArmorProfiles));
+    }
+    assert_eq!(HostConfinement::select(true, -1).expect("AppArmor"), HostConfinement::AppArmor);
+    assert_eq!(HostConfinement::select(false, 3).expect("Landlock"), HostConfinement::Landlock);
+    for abi in [-1, 2] {
+        assert_eq!(refusal(HostConfinement::select(false, abi)), layer(HostLayer::Landlock));
+    }
+}
+
+#[test]
+fn with_apparmor_each_program_runs_only_under_its_own_enforced_profile() {
+    use SidecarName::{CloudHypervisor, Virtiofsd};
+    let cloud = "gitvane-cloud-hypervisor (enforce)\n";
+    let share = "gitvane-virtiofsd (enforce)\n";
+    for (program, label) in [(CloudHypervisor, cloud), (Virtiofsd, share)] {
+        HostConfinement::AppArmor.check_label(program, label).expect("enforced profile");
+        HostConfinement::Landlock.check_label(program, "unconfined_t").expect("other system");
+    }
+    for (program, label) in [
+        (CloudHypervisor, share),
+        (Virtiofsd, cloud),
+        (Virtiofsd, "unconfined"),
+        (Virtiofsd, "gitvane (enforce)"),
+        (Virtiofsd, "gitvane-virtiofsd (complain)"),
+        (Virtiofsd, "gitvane-virtiofsd//&unconfined (enforce)"),
+    ] {
+        let result = HostConfinement::AppArmor.check_label(program, label);
+        assert_eq!(refusal(result), layer(HostLayer::AppArmorProfiles), "{label}");
+    }
+}
+
+#[test]
+fn cloud_hypervisor_counts_as_confined_only_with_its_own_protection() {
+    use HostConfinement::{AppArmor, Landlock};
+    for (confinement, leader, vmm, confined) in [
+        (AppArmor, UNPROTECTED, FILTERED, true),
+        (AppArmor, FILTERED, UNPROTECTED, false),
+        (Landlock, FILTERED, FILTERED, true),
+        (Landlock, UNPROTECTED, FILTERED, false),
+        (Landlock, FILTERED, UNPROTECTED, false),
+        (Landlock, "", "", false),
+    ] {
+        assert_eq!(confinement.vmm_confined(leader, vmm), confined, "{confinement:?} {leader}");
+    }
+}
+
+#[test]
+fn virtiofsd_counts_as_sandboxed_only_with_namespaces_seccomp_and_one_mapped_user() {
+    const USER: u32 = 1000;
+    let mapped = "         0       1000          1\n";
+    assert!(share_sandboxed(FILTERED_IN_NAMESPACE, mapped, USER));
+    assert!(!share_sandboxed(FILTERED, mapped, USER));
+    assert!(!share_sandboxed("NSpid:\t812\t1\nSeccomp:\t0\n", mapped, USER));
+    for other in ["", "0 0 4294967295", "0 1000 2", "1000 1000 1", "0 1001 1"] {
+        assert!(!share_sandboxed(FILTERED_IN_NAMESPACE, other, USER), "{other}");
+    }
+}
+
+#[test]
+fn user_namespaces_are_refused_only_when_the_system_switches_them_off() {
+    let absent = || Err(io::ErrorKind::NotFound.into());
+    assert!(user_namespaces_allowed(text("63414\n"), absent()));
+    assert!(user_namespaces_allowed(text("63414\n"), text("1\n")));
+    assert!(!user_namespaces_allowed(text("63414\n"), text("0\n")));
+    assert!(!user_namespaces_allowed(text("0\n"), absent()));
+    assert!(!user_namespaces_allowed(absent(), absent()));
 }
 
 #[test]
@@ -125,11 +188,6 @@ fn a_child_that_fails_its_isolation_setup_is_a_typed_refusal() {
         (
             CHILD_SIDECAR_FAILURE_ERRNO,
             (MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch),
-        ),
-        (CHILD_APPARMOR_FAILURE_ERRNO, isolation),
-        (
-            CHILD_USER_NAMESPACE_FAILURE_ERRNO,
-            (MicroVmStage::Preflight, MicroVmRefusal::UserNamespaceDenied),
         ),
         (libc::EACCES, isolation),
         (libc::EPERM, isolation),

@@ -178,12 +178,14 @@ pub enum MicroVmRefusal {
     InvalidSysctlSize { expected: usize, actual: usize },
     MissingSidecar,
     SidecarDigestMismatch,
+    SidecarChangeableByOthers,
     UserNamespaceDenied,
     UnsafeWorktree,
     ScratchRootInvalid,
     ScratchSpaceShort { required_bytes: u64, available_bytes: u64 },
     ShareMountMismatch,
     InsufficientIsolation,
+    HostLayerMissing(HostLayer),
     SocketPathTooLong,
     UnsupportedGuestCommand,
     InvalidGuestLaunchEnvironment,
@@ -373,6 +375,36 @@ impl fmt::Display for GuestImageProbeFailure {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HostLayer {
+    AppArmorProfiles,
+    Landlock,
+    VmmFilter,
+    ShareSandbox,
+    OrdinaryUser,
+}
+
+impl fmt::Display for HostLayer {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::AppArmorProfiles => {
+                "AppArmor is on, but cloud-hypervisor and virtiofsd do not run under the \
+                 enforced GitVane profiles, the .deb package loads them with AppArmor 4 or newer"
+            }
+            Self::Landlock => {
+                "without AppArmor GitVane needs Landlock from Linux 6.2 or newer, \
+                 this system does not offer it"
+            }
+            Self::VmmFilter => "cloud-hypervisor did not turn on its own protection",
+            Self::ShareSandbox => "virtiofsd did not turn on its own sandbox",
+            Self::OrdinaryUser => {
+                "GitVane runs as root or in a user namespace, start it as an ordinary user"
+            }
+        })
+    }
+}
+
 const BYTES_PER_MEGABYTE: u64 = 1_000_000;
 
 impl fmt::Display for MicroVmRefusal {
@@ -422,6 +454,10 @@ impl fmt::Display for MicroVmRefusal {
             Self::MissingSidecar => formatter
                 .write_str("the microVM programs cloud-hypervisor and virtiofsd are not installed"),
             Self::SidecarDigestMismatch => formatter.write_str("sidecar digest mismatch"),
+            Self::SidecarChangeableByOthers => formatter.write_str(
+                "another user can change cloud-hypervisor, virtiofsd or a folder above them, \
+                 take that permission away or install GitVane for all users",
+            ),
             Self::UserNamespaceDenied => {
                 formatter.write_str("this system does not let GitVane create a user namespace")
             }
@@ -441,6 +477,7 @@ impl fmt::Display for MicroVmRefusal {
                 formatter.write_str("share mount does not match held worktree")
             }
             Self::InsufficientIsolation => formatter.write_str("insufficient isolation"),
+            Self::HostLayerMissing(layer) => write!(formatter, "{layer}"),
             Self::SocketPathTooLong => formatter.write_str("Unix socket path too long"),
             Self::UnsupportedGuestCommand => formatter.write_str("unsupported guest command"),
             Self::InvalidGuestLaunchEnvironment => {

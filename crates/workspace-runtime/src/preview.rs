@@ -969,9 +969,9 @@ impl PreviewService {
                     PreviewUnavailable::GuestImage
                 }
                 MicroVmRefusal::InvalidGuestDigest => PreviewUnavailable::GuestImageInvalid,
-                MicroVmRefusal::MissingSidecar | MicroVmRefusal::SidecarDigestMismatch => {
-                    PreviewUnavailable::Sidecars
-                }
+                MicroVmRefusal::MissingSidecar
+                | MicroVmRefusal::SidecarDigestMismatch
+                | MicroVmRefusal::SidecarChangeableByOthers => PreviewUnavailable::Sidecars,
                 reason => return Err(Error::MicroVmRefused { stage, reason }),
             })),
             Err(error) => Err(error),

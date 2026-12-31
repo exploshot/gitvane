@@ -51,7 +51,7 @@ The app requires x86_64, glibc 2.36 or newer, a graphical session and a Secret S
 
 Download the file for your distribution and `SHA256SUMS` from the newest entry on the [releases page](https://github.com/exploshot/gitvane/releases) into one folder, then run the commands there.
 
-The `.deb` and the app archive bring `cloud-hypervisor` and `virtiofsd`, the `gv` archive does not. Agents in a virtual machine still do not run from these downloads: a run requires the GitVane AppArmor profile, which is attached to no program.
+The `.deb` and the app archive bring `cloud-hypervisor` and `virtiofsd`, the `gv` archive does not. Agents in a virtual machine need read and write access to `/dev/kvm`. Where AppArmor is on, install the `.deb`: it brings the profiles for the two programs and needs AppArmor 4 or newer. Without AppArmor the app archive works too, on Linux 6.2 or newer with Landlock.
 
 #### Debian and Ubuntu
 

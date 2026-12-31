@@ -65,7 +65,7 @@ pub const PREVIEW_PREFLIGHT_KVM: &str =
     "KVM is inaccessible; enable virtualization and grant this user read/write access to /dev/kvm.";
 pub const PREVIEW_PREFLIGHT_USERNS: &str =
     "User namespaces are blocked; allow unprivileged user namespaces for GitVane.";
-pub const PREVIEW_PREFLIGHT_APPARMOR: &str = "AppArmor isolation is unavailable; load the GitVane profiles in enforce mode and launch GitVane under its profile.";
+pub const PREVIEW_PREFLIGHT_APPARMOR: &str = "AppArmor isolation is unavailable; load the GitVane profiles in enforce mode; the .deb package does that with AppArmor 4 or newer.";
 pub const PREVIEW_PREFLIGHT_ENTITLEMENT: &str = "The virtualization signature or entitlement could not be verified; use a signed GitVane build with the virtualization entitlement.";
 pub const PREVIEW_PREFLIGHT_SCRATCH: &str =
     "The working folder for virtual machines cannot be used; change it in Settings, Sandboxing.";
@@ -75,8 +75,7 @@ pub const PREVIEW_PREFLIGHT_IMAGE_INVALID: &str =
     "The preview guest image failed verification; reinstall the guest image.";
 pub const PREVIEW_PREFLIGHT_SIDECARS: &str =
     "Packaged preview resources are missing or invalid; reinstall GitVane with its sidecars.";
-pub const PREVIEW_PREFLIGHT_ISOLATION: &str =
-    "The kernel cannot provide preview process isolation; use a kernel with pidfd support.";
+pub const PREVIEW_PREFLIGHT_ISOLATION: &str = "This system cannot isolate previews; GitVane needs pidfd, Landlock where AppArmor is off, and an ordinary user.";
 pub const PREVIEW_PREFLIGHT_HYPERVISOR: &str =
     "Hardware virtualization is unavailable; use a Mac that supports virtualization.";
 pub const PREVIEW_UNAVAILABLE_RUNNING: &str = "This preview is already running.";

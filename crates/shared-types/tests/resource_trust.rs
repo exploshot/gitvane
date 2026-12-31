@@ -26,6 +26,17 @@ fn own_read_only_file_is_accepted_and_group_or_other_writable_is_refused() {
 }
 
 #[test]
+fn foreign_owned_directory_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("foreign");
+    fs::create_dir(&path).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    let foreign = effective_uid().wrapping_add(1);
+    let trusted = unwritable_by_others_directory(&fs::metadata(path).unwrap(), foreign);
+    assert_eq!(trusted, rustix::process::geteuid().is_root());
+}
+
+#[test]
 fn foreign_owned_file_is_refused() {
     let root = tempfile::tempdir().unwrap();
     let path = file_with_mode(root.path(), "foreign", 0o755);
@@ -60,8 +71,8 @@ fn directory_writable_by_group_or_other_is_refused() {
         fs::create_dir(path).unwrap();
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
     }
-    assert!(unwritable_by_others_directory(&fs::metadata(accepted).unwrap()));
-    assert!(!unwritable_by_others_directory(&fs::metadata(group).unwrap()));
+    assert!(unwritable_by_others_directory(&fs::metadata(accepted).unwrap(), effective_uid()));
+    assert!(!unwritable_by_others_directory(&fs::metadata(group).unwrap(), effective_uid()));
 }
 
 #[test]
@@ -70,5 +81,5 @@ fn sticky_world_writable_directory_is_refused() {
     let sticky = root.path().join("sticky");
     fs::create_dir(&sticky).unwrap();
     fs::set_permissions(&sticky, fs::Permissions::from_mode(0o1777)).unwrap();
-    assert!(!unwritable_by_others_directory(&fs::metadata(sticky).unwrap()));
+    assert!(!unwritable_by_others_directory(&fs::metadata(sticky).unwrap(), effective_uid()));
 }

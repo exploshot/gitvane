@@ -1,3 +1,4 @@
+mod code_index;
 mod entry;
 mod keys;
 mod presence;

@@ -1,4 +1,5 @@
 mod code;
+mod code_index;
 mod entry;
 mod envelope;
 mod keys;
@@ -14,6 +15,7 @@ use crate::identity::{encode_hex, from_hex};
 use wire::malformed;
 
 pub use code::{AdmissionCode, DeviceCode};
+pub use code_index::{CodeIndexPart, SharedCodeBlob, SharedCodeChunk};
 pub use entry::{
     DocumentIdentity, EntryHeader, SpaceEntry, UpdateForm, UpdateOrigin, VerifiedUpdate,
 };

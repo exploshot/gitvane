@@ -13,6 +13,7 @@ const MAGIC: &[u8; 4] = b"GVS1";
 const FAMILY: &[u8] = b"GVS";
 pub(crate) const ENTRY_DOMAIN: &[u8] = b"gitvane.space-entry.v1\0";
 pub(crate) const PRESENCE_DOMAIN: &[u8] = b"gitvane.space-presence.v1\0";
+pub(crate) const CODE_INDEX_DOMAIN: &[u8] = b"gitvane.space-code-index.v1\0";
 pub(crate) const SPACE_OFFSET: usize = MAGIC.len() + 1;
 const NONCE_BYTES: usize = 24;
 const TAG_BYTES: usize = 16;

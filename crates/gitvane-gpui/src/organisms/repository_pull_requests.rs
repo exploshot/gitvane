@@ -169,7 +169,7 @@ fn branch_field(
 ) -> Div {
     let label: Caption = label.into();
     branch_select(
-        (selector, Some(label.into())),
+        (selector, Some(label)),
         (Some(form.text(field)), None),
         branches,
         SelectState { open: form.menu == Some(field), enabled: !form.creating() },

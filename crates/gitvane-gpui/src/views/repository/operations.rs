@@ -1400,7 +1400,7 @@ impl RepositoryView {
         let view = cx.entity().downgrade();
         let messages = self.messages.clone();
         JobAction {
-            label: label.into(),
+            label,
             run: Rc::new(move |cx| {
                 if view.update(cx, |view, cx| run(view, cx)).is_err() {
                     let messages = messages.clone();

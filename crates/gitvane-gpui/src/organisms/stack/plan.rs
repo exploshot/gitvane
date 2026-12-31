@@ -110,7 +110,7 @@ fn layer_header(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) ->
         true => (copy::STACK_PLAN_NEEDS_ATTENTION, BadgeTone::Warning),
     };
     layout::inline(layout::NORMAL)
-        .child(caps_title(&copy::stack_plan_layer_label(layer.number)))
+        .child(caps_title(copy::stack_plan_layer_label(layer.number)))
         .child(badge(status, tone))
         .child(div().flex_1())
         .child(icon_button(

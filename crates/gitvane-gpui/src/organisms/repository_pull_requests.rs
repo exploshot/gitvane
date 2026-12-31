@@ -3,6 +3,7 @@ use crate::organisms::modal;
 use gpui::prelude::*;
 use std::collections::BTreeSet;
 use std::rc::Rc;
+use texts::Caption;
 
 use gpui::{
     AnyElement, App, ClickEvent, Div, FocusHandle, ScrollHandle, SharedString, Stateful, Window,
@@ -160,12 +161,13 @@ fn local_rows<'a>(
 
 fn branch_field(
     selector: &'static str,
-    label: &'static str,
+    label: impl Into<Caption>,
     field: LocalPullRequestField,
     form: &LocalPullRequestForm,
     branches: &[&str],
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
+    let label: Caption = label.into();
     branch_select(
         (selector, Some(label.into())),
         (Some(form.text(field)), None),
@@ -399,10 +401,11 @@ fn body_content(
 pub(super) fn sync_control(
     freshness: Option<&FreshnessView>,
     now_seconds: i64,
-    label: &'static str,
+    label: impl Into<Caption>,
     syncing: bool,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
+    let label: Caption = label.into();
     let palette = theme::palette();
     let dot = freshness.and_then(|freshness| freshness.indicator).map(|indicator| {
         status_dot(match indicator {

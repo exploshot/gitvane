@@ -1,6 +1,7 @@
 use crate::organisms::modal;
 use crate::symbols;
 use std::rc::Rc;
+use texts::Caption;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, ScrollHandle, SharedString, div, px, rgb};
@@ -82,13 +83,15 @@ pub fn bisect_state_actions(
 }
 
 fn preview_field(
-    label: &'static str,
+    label: impl Into<Caption>,
     id: &'static str,
     value: &str,
-    placeholder: &'static str,
+    placeholder: impl Into<Caption>,
     on_action: &ActionHandler<BisectPreviewAction>,
     make: fn(String) -> BisectPreviewAction,
 ) -> Div {
+    let label: Caption = label.into();
+    let placeholder: Caption = placeholder.into();
     let handler = Rc::clone(on_action);
     let paths = id == BISECT_PATHS_INPUT_ID;
     layout::column(layout::COMPACT).child(section_title(label)).child(

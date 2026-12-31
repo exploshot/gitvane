@@ -7,6 +7,7 @@ use crate::views::bind;
 use gpui::prelude::*;
 use std::path::PathBuf;
 use std::rc::Rc;
+use texts::Caption;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -1390,10 +1391,11 @@ impl RepositoryView {
 
     pub(super) fn job_action(
         &self,
-        label: &'static str,
+        label: impl Into<Caption>,
         cx: &Context<Self>,
         run: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> JobAction {
+        let label: Caption = label.into();
         let view = cx.entity().downgrade();
         let messages = self.messages.clone();
         JobAction {

@@ -1,6 +1,7 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use std::rc::Rc;
+use texts::Caption;
 
 use gpui::{App, Div, SharedString, Stateful, Window, rgb};
 use shared_types::{PolicyKind, PolicyScope, WAIVER_MAX_DAYS};
@@ -66,10 +67,11 @@ fn field(label: &'static str, control: impl IntoElement) -> Div {
 fn policy_input(
     id: &'static str,
     text: &str,
-    placeholder: &'static str,
+    placeholder: impl Into<Caption>,
     target: PolicyField,
     typed: &PolicyTyped,
 ) -> TextInput {
+    let placeholder: Caption = placeholder.into();
     let typed = typed.clone();
     text_input(id, text, placeholder, move |text, window, cx| typed(target, text, window, cx))
 }

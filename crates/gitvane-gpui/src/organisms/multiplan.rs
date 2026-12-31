@@ -2,6 +2,7 @@ use crate::molecules::content_layout as layout;
 use crate::organisms::modal_around;
 use crate::symbols;
 use std::rc::Rc;
+use texts::Caption;
 
 use gpui::prelude::*;
 use gpui::{
@@ -333,11 +334,12 @@ fn graph_node(node: &MultiplanGraphNodeView, tab: &MultiplanTab, rect: Rect, dim
 }
 
 fn focus_links(
-    title: &'static str,
+    title: impl Into<Caption>,
     prefix: &'static str,
     links: &[(String, String)],
     on: &Act,
 ) -> Option<Div> {
+    let title: Caption = title.into();
     let hidden = links.len().saturating_sub(theme::MULTIPLAN_FOCUS_LINKS);
     (!links.is_empty()).then(|| {
         layout::column(layout::COMPACT).child(section_caption(title, Some(links.len()))).child(

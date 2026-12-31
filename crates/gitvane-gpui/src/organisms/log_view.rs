@@ -1,4 +1,5 @@
 use std::ops::Range;
+use texts::Caption;
 
 use gpui::prelude::*;
 use gpui::{
@@ -38,10 +39,11 @@ pub fn log_line_count(log: &CheckLog, cut: bool) -> String {
 
 pub fn log_toggle(
     id: &'static str,
-    label: &'static str,
+    label: impl Into<Caption>,
     pressed: bool,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> Stateful<Div> {
+    let label: Caption = label.into();
     let kind = if pressed { ButtonKind::Pressed } else { ButtonKind::Secondary };
     button(kind, id, label, press(on_click))
 }

@@ -3,6 +3,7 @@ use gpui::prelude::*;
 use gpui::{Div, ScrollHandle, SharedString, Stateful, div};
 use shared_types::history_purge::{PurgeManifest, PurgeReport};
 use shared_types::repository_insights::HistorySizeReport;
+use texts::Caption;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, action_press, action_press_if, button, edit_action, muted_text,
@@ -43,11 +44,14 @@ fn target_slug(target: PurgeTarget) -> String {
 fn labelled_field(
     model: &HistoryPurgeModel,
     field: PurgeField,
-    title: &'static str,
-    placeholder: &'static str,
-    help: &'static str,
+    title: impl Into<Caption>,
+    placeholder: impl Into<Caption>,
+    help: impl Into<Caption>,
     on_action: &PurgeHandler,
 ) -> Div {
+    let title: Caption = title.into();
+    let placeholder: Caption = placeholder.into();
+    let help: Caption = help.into();
     layout::column(layout::COMPACT)
         .child(section_title(title))
         .child(

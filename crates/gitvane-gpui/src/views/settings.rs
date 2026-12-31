@@ -6,6 +6,7 @@ use crate::messages::{
 use crate::molecules::content_layout as layout;
 use crate::organisms::modal_around;
 use crate::views::bind;
+use texts::Caption;
 mod accounts;
 mod ai_help;
 mod automatic_reviews;
@@ -86,10 +87,11 @@ pub(super) fn report_to(
     group: &'static str,
     kind: MessageKind,
     code: Option<String>,
-    summary: &'static str,
+    summary: impl Into<Caption>,
     detail: String,
     cx: &mut App,
 ) {
+    let summary: Caption = summary.into();
     let key = MessageKey { group: group.to_owned(), kind, code };
     messages.update(cx, |messages, cx| messages.push_keyed(key, summary, Some(detail), cx));
 }
@@ -98,10 +100,11 @@ pub(super) fn report_settings_failure(
     messages: &Entity<MessageCentre>,
     group: &'static str,
     code: Option<String>,
-    summary: &'static str,
+    summary: impl Into<Caption>,
     detail: String,
     cx: &mut App,
 ) {
+    let summary: Caption = summary.into();
     report_to(messages, group, MessageKind::SettingsFailed, code, summary, detail, cx);
 }
 

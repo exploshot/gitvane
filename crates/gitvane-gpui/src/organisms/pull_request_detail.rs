@@ -1,6 +1,7 @@
 use crate::molecules::content_layout as layout;
 use crate::organisms::modal_around;
 use std::rc::Rc;
+use texts::Caption;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
@@ -76,10 +77,11 @@ fn section(title: &'static str, body: impl IntoElement) -> Div {
 }
 
 fn section_with_action(
-    title: &'static str,
+    title: impl Into<Caption>,
     action: Option<AnyElement>,
     body: impl IntoElement,
 ) -> Div {
+    let title: Caption = title.into();
     let trailing = action.map(|action| div().ml_auto().child(action));
     section_frame(caps_title(title), trailing, [div().min_w_0().child(body)])
 }

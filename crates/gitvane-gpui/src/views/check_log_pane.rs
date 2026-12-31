@@ -3,6 +3,7 @@ use gpui_component::input::InputState;
 use shared_errors::{Error, Result};
 use shared_types::ci_runs::CiStep;
 use shared_types::provider::ProviderJobLog;
+use texts::Caption;
 
 use crate::atoms::SearchInput;
 use crate::copy;
@@ -127,7 +128,8 @@ pub(super) trait CheckLogHost: Sized + 'static {
         spawn_tracked_with(jobs, messages, None, JobTracking::finished(), loading, cx, apply);
     }
 
-    fn report_check_log(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
+    fn report_check_log(&self, summary: impl Into<Caption>, error: &Error, cx: &mut Context<Self>) {
+        let summary: Caption = summary.into();
         let (_, messages) = self.log_tracking();
         push_failure(&messages, summary, error, cx);
     }

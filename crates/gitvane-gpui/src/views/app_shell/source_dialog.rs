@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::{AccountAction, IntegrationKind};
+use texts::Caption;
 
 impl AppShell {
     pub(super) fn open_repository_picker(&mut self, cx: &mut Context<Self>) {
@@ -304,11 +305,12 @@ impl AppShell {
     fn spawn_remote_job<T: 'static>(
         &self,
         label: &'static str,
-        failure: &'static str,
+        failure: impl Into<Caption>,
         work: impl Future<Output = Result<T, Error>> + 'static,
         cx: &mut Context<Self>,
         apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     ) {
+        let failure: Caption = failure.into();
         let messages = self.messages.clone();
         let jobs = self.dashboard.read(cx).jobs().clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {

@@ -96,3 +96,9 @@ fn an_info_text_is_three_attributes() {
         assert!(parse(source).is_err(), "{source}");
     }
 }
+
+#[test]
+fn a_brace_is_written_as_a_quoted_placeable() {
+    let english = "brace = No ${\"{\"}name{\"}\"}.\n";
+    assert!(generate(english, english).unwrap().contains("No ${name}."));
+}

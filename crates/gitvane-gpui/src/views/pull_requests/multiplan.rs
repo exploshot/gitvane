@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
+use texts::Caption;
 
 use gpui::{AnyElement, AsyncApp, Context, Empty, IntoElement, KeyDownEvent, WeakEntity, Window};
 use shared_errors::{Error, Result};
@@ -505,10 +506,11 @@ impl PullRequestPanel {
 
     fn offer_repositories(
         &mut self,
-        failure: &'static str,
+        failure: impl Into<Caption>,
         offer: fn(&mut MultiplanTab, Vec<String>),
         cx: &mut Context<Self>,
     ) {
+        let failure: Caption = failure.into();
         match self.runtime.recent_local_paths() {
             Ok(paths) => offer(&mut self.multiplan, paths),
             Err(error) => self.report_error(failure, &error, cx),
@@ -572,11 +574,12 @@ impl PullRequestPanel {
     fn spawn_created_multiplan(
         &mut self,
         label: &'static str,
-        failure: &'static str,
+        failure: impl Into<Caption>,
         creating: impl Future<Output = Result<MultiplanAnalysis>> + 'static,
         open: Option<MultiplanPopover>,
         cx: &mut Context<Self>,
     ) {
+        let failure: Caption = failure.into();
         let generation = self.multiplan_generation;
         let latch = self.multiplan.latch_create();
         let settled = async move {
@@ -1465,12 +1468,13 @@ impl PullRequestPanel {
     fn spawn_multiplan<T: 'static>(
         &self,
         label: &'static str,
-        failure: &'static str,
+        failure: impl Into<Caption>,
         generation: u64,
         work: impl Future<Output = Result<T>> + 'static,
         cx: &mut Context<Self>,
         apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     ) {
+        let failure: Caption = failure.into();
         self.spawn_tracked(label, work, cx, move |panel, outcome, cx| {
             if panel.multiplan_generation != generation {
                 return;

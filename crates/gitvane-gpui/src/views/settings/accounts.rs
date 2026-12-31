@@ -2,6 +2,7 @@ use crate::element_ids;
 use crate::messages::{dismiss_group, failure_detail};
 use crate::views::bind;
 use std::time::Duration;
+use texts::Caption;
 
 use gpui::{
     AnyElement, AsyncApp, ClickEvent, Context, Div, IntoElement, ParentElement, Styled, WeakEntity,
@@ -269,10 +270,11 @@ impl SettingsView {
         &self,
         group: &'static str,
         code: Option<String>,
-        summary: &'static str,
+        summary: impl Into<Caption>,
         detail: String,
         cx: &mut Context<Self>,
     ) {
+        let summary: Caption = summary.into();
         report_settings_failure(&self.messages, group, code, summary, detail, cx);
     }
 
@@ -381,10 +383,11 @@ impl SettingsView {
     fn fail_sign_in(
         &mut self,
         job: u64,
-        summary: &'static str,
+        summary: impl Into<Caption>,
         error: Error,
         cx: &mut Context<Self>,
     ) {
+        let summary: Caption = summary.into();
         self.accounts.sign_in = None;
         self.finish_job(job, JobOutcome::Failed, cx);
         let detail = failure_detail(&error);

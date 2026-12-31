@@ -6,6 +6,7 @@ use crate::model::{FetchHistory, Listing, times::epoch_seconds};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
+use texts::Caption;
 
 use gitvane_core::remote_routing::is_outcome_unknown;
 use gpui::{App, AsyncApp, Context, Entity, SharedString, WeakEntity};
@@ -302,20 +303,22 @@ impl RepositoryView {
 
     pub(super) fn report_command_error(
         &mut self,
-        summary: &'static str,
+        summary: impl Into<Caption>,
         error: &Error,
         cx: &mut Context<Self>,
     ) {
+        let summary: Caption = summary.into();
         self.report_command_failure(summary, None, error, cx);
     }
 
     fn report_command_failure(
         &mut self,
-        summary: &'static str,
+        summary: impl Into<Caption>,
         remote: Option<&str>,
         error: &Error,
         cx: &mut Context<Self>,
     ) {
+        let summary: Caption = summary.into();
         if let Some(reason) = command_unavailable(error) {
             self.mark_unavailable(reason, cx);
         }
@@ -805,8 +808,9 @@ pub(super) fn transport_canceller(
     runtime: RepositoryRuntime,
     messages: Entity<MessageCentre>,
     scheduler_job: JobId,
-    failed: &'static str,
+    failed: impl Into<Caption>,
 ) -> JobCanceller {
+    let failed: Caption = failed.into();
     Rc::new(move |_, cx: &mut App| {
         let cancelling = runtime.cancel_job(scheduler_job.clone());
         let messages = messages.clone();

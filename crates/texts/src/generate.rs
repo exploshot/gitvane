@@ -161,7 +161,9 @@ fn expression(message: &[Part]) -> String {
             let mut arguments = BTreeMap::new();
             for (position, part) in parts.iter().enumerate() {
                 match part {
-                    Part::Literal(text) => pattern.push_str(text),
+                    Part::Literal(text) => {
+                        pattern.push_str(&text.replace('{', "{{").replace('}', "}}"))
+                    }
                     Part::Variable(name) => pattern.push_str(&format!("{{{name}}}")),
                     Part::Plural { variable, one, other } => {
                         let name = format!("choice_{position}");

@@ -6,6 +6,7 @@ use gpui::App;
 use shared_types::commit_suggestion::CommitSuggestionHintKind;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use texts::Caption;
 
 use super::*;
 use crate::element_ids::{KEY_A, KEY_C};
@@ -491,11 +492,12 @@ impl RepositoryView {
 
     fn fail_mutation(
         &mut self,
-        failure: &'static str,
+        failure: impl Into<Caption>,
         action: Option<ComposerAction>,
         error: Error,
         cx: &mut Context<Self>,
     ) {
+        let failure: Caption = failure.into();
         if action.is_none() {
             self.refresh_working(cx);
         }

@@ -2,6 +2,7 @@ use crate::messages::{MessageKind, MessageSeverity, failure_detail, push_severit
 use crate::views::bind;
 use std::path::PathBuf;
 use std::rc::Rc;
+use texts::Caption;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use gpui::prelude::*;
@@ -345,21 +346,24 @@ impl RepositoryView {
     fn push_management_lines(
         &mut self,
         severity: MessageSeverity,
-        summary: &'static str,
+        summary: impl Into<Caption>,
         lines: &[String],
         cx: &mut Context<Self>,
     ) {
+        let summary: Caption = summary.into();
         self.messages.update(cx, |messages, cx| messages.push_lines(severity, summary, lines, cx));
     }
 
     fn spawn_management_read<T: Send + 'static>(
         &mut self,
-        job: &'static str,
-        failure: &'static str,
+        job: impl Into<Caption>,
+        failure: impl Into<Caption>,
         reading: RuntimeFuture<T>,
         apply: fn(&mut ManagementModel, T),
         cx: &mut Context<Self>,
     ) {
+        let job: Caption = job.into();
+        let failure: Caption = failure.into();
         self.spawn_loading(job, reading, cx, move |view, outcome, cx| match outcome {
             Ok(value) => apply(&mut view.management, value),
             Err(error) => view.report_operation_error(failure, &error, cx),
@@ -624,10 +628,12 @@ impl RepositoryView {
         &mut self,
         outcome: Result<(Vec<String>, Option<String>)>,
         job: &'static str,
-        failure: &'static str,
-        skipped_title: &'static str,
+        failure: impl Into<Caption>,
+        skipped_title: impl Into<Caption>,
         cx: &mut Context<Self>,
     ) {
+        let failure: Caption = failure.into();
+        let skipped_title: Caption = skipped_title.into();
         match outcome {
             Ok((skipped, warning)) => {
                 self.announce(copy::job_finished(job), cx);

@@ -1,6 +1,7 @@
 use crate::messages::{MessageSeverity, push_severity};
 use crate::views::bind;
 use std::rc::Rc;
+use texts::Caption;
 
 use gpui::{
     AnyElement, App, AsyncApp, Context, Div, IntoElement, ParentElement, Pixels, Point,
@@ -289,10 +290,11 @@ impl RepositoryView {
         &mut self,
         draft: Result<T>,
         job: &'static str,
-        failure: &'static str,
+        failure: impl Into<Caption>,
         start: impl FnOnce(&Self, T) -> RuntimeFuture<Option<String>>,
         cx: &mut Context<Self>,
     ) -> bool {
+        let failure: Caption = failure.into();
         let draft = match draft {
             Ok(draft) => draft,
             Err(error) => {

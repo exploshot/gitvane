@@ -2,6 +2,7 @@ use crate::messages::{MessageSeverity, ToastAction, push_failure, push_severity}
 use crate::views::bind;
 use std::future::Future;
 use std::path::PathBuf;
+use texts::Caption;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use gpui::prelude::*;
@@ -253,10 +254,11 @@ impl RepositoryView {
     fn await_inspection<T: 'static>(
         &mut self,
         inspecting: RuntimeFuture<T>,
-        failure: &'static str,
+        failure: impl Into<Caption>,
         resolve: fn(&mut ContextMenu, u64, Inspection<T>),
         cx: &mut Context<Self>,
     ) {
+        let failure: Caption = failure.into();
         let generation = self.context.generation();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = inspecting.await;
@@ -541,13 +543,15 @@ impl RepositoryView {
 
     fn settle_each<T: 'static>(
         &mut self,
-        job: &'static str,
-        failure: &'static str,
+        job: impl Into<Caption>,
+        failure: impl Into<Caption>,
         names: Vec<String>,
         deleting: impl Future<Output = shared_errors::Result<Vec<shared_errors::Result<T>>>> + 'static,
         report: impl Fn(&mut Self, T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
+        let failure: Caption = failure.into();
+        let job: Caption = job.into();
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {

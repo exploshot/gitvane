@@ -1,6 +1,7 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div};
+use texts::Caption;
 
 use crate::atoms::{ClickHandler, meta_text, secondary_button, section_title};
 use crate::copy;
@@ -21,7 +22,12 @@ pub struct RecoveryNotice {
     pub detail: Option<SharedString>,
 }
 
-fn recovery_button(id: &'static str, label: &'static str, handler: ClickHandler) -> Stateful<Div> {
+fn recovery_button(
+    id: &'static str,
+    label: impl Into<Caption>,
+    handler: ClickHandler,
+) -> Stateful<Div> {
+    let label: Caption = label.into();
     secondary_button(id, label, move |event, window, cx| handler(event, window, cx))
 }
 

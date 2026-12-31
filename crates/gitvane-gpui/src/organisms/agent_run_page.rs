@@ -7,6 +7,7 @@ use gpui_base::{h_flex, v_flex};
 use shared_types::agent_runtime::RunFailure;
 use shared_types::agent_tooling::WaitingToolCall;
 use shared_types::{AgentRun, RunState};
+use texts::Caption;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconName, ScrollRegion, StatusKind, SurfaceVariant,
@@ -68,10 +69,11 @@ fn idle_state(model: &AgentRunsModel) -> Div {
 
 fn window_button(
     id: &'static str,
-    label: &'static str,
+    label: impl Into<Caption>,
     window: AgentWindow,
     on_action: &Handler,
 ) -> impl IntoElement + use<> {
+    let label: Caption = label.into();
     button(
         ButtonKind::Ghost,
         id,

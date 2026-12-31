@@ -4,6 +4,7 @@ use crate::views::bind;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
+use texts::Caption;
 
 use gpui::{
     AnyElement, App, Context, Deferred, Div, Entity, IntoElement, KeyDownEvent, Pixels, Point,
@@ -316,12 +317,13 @@ impl RepositoryView {
 
     fn spawn_stack_loading<T: 'static>(
         &mut self,
-        label: &'static str,
+        label: impl Into<Caption>,
         generation: u64,
         work: impl std::future::Future<Output = shared_errors::Result<T>> + 'static,
         cx: &mut Context<Self>,
         apply: impl FnOnce(&mut Self, shared_errors::Result<T>, &mut Context<Self>) + 'static,
     ) {
+        let label: Caption = label.into();
         self.spawn_loading(label, work, cx, move |view, outcome, cx| {
             if !view.stack.admits(generation) {
                 return;

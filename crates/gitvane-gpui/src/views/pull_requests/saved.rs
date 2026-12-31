@@ -1,4 +1,5 @@
 use std::future::Future;
+use texts::Caption;
 
 use gitvane_core::dashboard_pull_requests::dashboard_default_filter;
 use gpui::{AnyElement, Context, Entity, KeyDownEvent, Pixels, Point, Window};
@@ -422,11 +423,12 @@ impl PullRequestPanel {
     fn tracked<T: 'static>(
         &self,
         label: &'static str,
-        failure: &'static str,
+        failure: impl Into<Caption>,
         work: impl Future<Output = Result<T>> + 'static,
         apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
+        let failure: Caption = failure.into();
         self.spawn_tracked(label, work, cx, move |panel, outcome, cx| match outcome {
             Ok(value) => apply(panel, value, cx),
             Err(error) => panel.report_error(failure, &error, cx),

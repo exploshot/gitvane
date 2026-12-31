@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::time::SystemTime;
+use texts::Caption;
 
 use gitvane_core::dependency_local::{MatchedInventory, ReleaseFetch, ReleaseScan};
 use gpui::{
@@ -570,11 +571,12 @@ impl RepositoryView {
     fn settle_dependency_load<T>(
         &mut self,
         outcome: Result<T>,
-        failure: &'static str,
+        failure: impl Into<Caption>,
         apply: impl FnOnce(&mut DependencyInsightsModel, T) -> Option<Vec<String>>,
         fail: impl FnOnce(&mut DependencyInsightsModel) -> bool,
         cx: &mut Context<Self>,
     ) {
+        let failure: Caption = failure.into();
         let model = self.history_deps_mut();
         match outcome {
             Ok(value) => {

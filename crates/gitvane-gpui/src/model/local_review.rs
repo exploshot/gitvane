@@ -6,6 +6,7 @@ use shared_types::{
     UNREADABLE_PLACE,
 };
 use std::collections::BTreeSet;
+use texts::Caption;
 use workspace_runtime::local_agent_review::ReviewCancel;
 use workspace_runtime::local_review_bridge::{
     CommentKey, UnverifiedComment, local_review_message, unverified_comments,
@@ -186,7 +187,8 @@ pub struct LocalReviewModel {
     agent_run: Option<ReviewCancel>,
 }
 
-fn required(text: &str, reason: &'static str) -> Result<String> {
+fn required(text: &str, reason: impl Into<Caption>) -> Result<String> {
+    let reason: Caption = reason.into();
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return Err(Error::Validation { reason: reason.to_owned() });

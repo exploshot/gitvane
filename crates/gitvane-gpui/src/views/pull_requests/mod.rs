@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
+use texts::Caption;
 
 use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequestFilter, DashboardPullRequestRow, DashboardPullRequests, HiddenByFilter,
@@ -487,7 +488,8 @@ impl PullRequestPanel {
         cx.notify();
     }
 
-    fn report_error(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
+    fn report_error(&self, summary: impl Into<Caption>, error: &Error, cx: &mut Context<Self>) {
+        let summary: Caption = summary.into();
         let detail = failure_detail(error);
         push_note(&self.messages, summary, Some(detail), cx);
     }

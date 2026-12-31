@@ -1,5 +1,6 @@
 use crate::molecules::content_layout as layout;
 use std::rc::Rc;
+use texts::Caption;
 
 use gpui::prelude::*;
 use gpui::{App, Div, MouseButton, Pixels, Point, SharedString, Stateful, Svg, div, px, rgb};
@@ -183,11 +184,12 @@ fn saved_node(
 
 fn saved_section(
     kind: SavedKind,
-    title: &'static str,
+    title: impl Into<Caption>,
     (saved, on_top): (&SavedPullRequests, bool),
     add: Option<Stateful<Div>>,
     handlers: (&SavedHandler, &SavedMenuHandler),
 ) -> Option<Div> {
+    let title: Caption = title.into();
     let rows = saved.rows(kind);
     if rows.is_empty() && add.is_none() {
         return None;

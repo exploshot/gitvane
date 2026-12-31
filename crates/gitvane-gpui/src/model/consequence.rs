@@ -1,4 +1,5 @@
 use std::time::SystemTime;
+use texts::Caption;
 
 use gpui::SharedString;
 use shared_types::{ConsequenceBlocker, OperationConsequence, branches_above_sentence};
@@ -86,7 +87,8 @@ impl ConsequenceView {
         Self { confirmable: false, reserves_space: true, ..Self::none() }
     }
 
-    fn pending_line(line: &'static str) -> Self {
+    fn pending_line(line: impl Into<Caption>) -> Self {
+        let line: Caption = line.into();
         Self { lines: vec![line.into()], reserves_space: true, ..Self::none() }
     }
 
@@ -175,7 +177,8 @@ pub struct RemoteRewriteNote {
 }
 
 impl RemoteRewriteNote {
-    fn same(text: &'static str) -> Self {
+    fn same(text: impl Into<Caption>) -> Self {
+        let text: Caption = text.into();
         Self { summary: text.into(), full: text.into() }
     }
 

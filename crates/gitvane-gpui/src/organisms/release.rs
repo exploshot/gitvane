@@ -2,6 +2,7 @@ use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, Stateful};
 use shared_types::{ChangelogEntry, ChangelogReport};
+use texts::Caption;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconName, action_press, action_press_if, button, muted_text,
@@ -22,10 +23,11 @@ pub type ReleaseHandler = ActionHandler<ReleaseAction>;
 fn tag_picker(
     model: &ReleaseModel,
     end: ReleaseEnd,
-    title: &'static str,
+    title: impl Into<Caption>,
     tags: &[String],
     on_action: &ReleaseHandler,
 ) -> Div {
+    let title: Caption = title.into();
     layout::column(layout::COMPACT).child(section_title(title)).children(
         tags.iter().enumerate().map(|(index, tag)| {
             option_row(

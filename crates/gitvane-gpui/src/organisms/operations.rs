@@ -8,6 +8,7 @@ use gpui::{
 };
 use shared_types::RebaseAction;
 use std::rc::Rc;
+use texts::Caption;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconButtonKind, IconName, ScrollRegion,
@@ -193,7 +194,8 @@ fn moved_commits(dialog: &IntegrationDialog, on_action: &ActionHandler<Operation
         }))
 }
 
-fn recovery_panel(selector: &'static str, title: &'static str, rows: Vec<Div>) -> Div {
+fn recovery_panel(selector: &'static str, title: impl Into<Caption>, rows: Vec<Div>) -> Div {
+    let title: Caption = title.into();
     panel_frame(selector).child(section_title(title)).children(rows)
 }
 pub fn recovered_sessions(
@@ -897,10 +899,12 @@ fn bounds_field(
     draft: &RebaseDraft,
     field: BoundsField,
     id: &'static str,
-    label: &'static str,
-    placeholder: &'static str,
+    label: impl Into<Caption>,
+    placeholder: impl Into<Caption>,
     on_type: &ActionHandler<RebaseTyped>,
 ) -> Div {
+    let label: Caption = label.into();
+    let placeholder: Caption = placeholder.into();
     let input = text_input(
         id,
         draft.bounds_text(field),

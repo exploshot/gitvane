@@ -4,6 +4,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, ScrollHandle, Styled, div, px};
 use gpui_base::v_flex;
 use shared_types::provider::{ProviderDeployment, ProviderKind, ProviderSignInStatus};
+use texts::Caption;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, FocusWire, action_press, action_press_if, button, edit_action,
@@ -274,11 +275,12 @@ pub fn account_dialog(
 
 fn open_button(
     id: &'static str,
-    label: &'static str,
+    label: impl Into<Caption>,
     kind: IntegrationKind,
     (focus, cx): FocusWire,
     on_action: &ActionHandler<AccountAction>,
 ) -> AnyElement {
+    let label: Caption = label.into();
     let open = action_press(on_action, AccountAction::PickKind(kind));
     focus.wrap_static(button(ButtonKind::Primary, id, label, open), id, cx).into_any_element()
 }

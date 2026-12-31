@@ -3,6 +3,7 @@ use crate::organisms::modal_around;
 use crate::views::bind;
 use std::path::Path;
 use std::sync::Arc;
+use texts::Caption;
 
 use gitvane_core::remote_workers::{
     RemoteWorkerLaunch, RemoteWorkerOutputEvent, RemoteWorkerProfile,
@@ -65,7 +66,13 @@ impl RepositoryView {
         remote_endpoint(&self.path)
     }
 
-    fn report_worker_error(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
+    fn report_worker_error(
+        &self,
+        summary: impl Into<Caption>,
+        error: &Error,
+        cx: &mut Context<Self>,
+    ) {
+        let summary: Caption = summary.into();
         push_note(&self.messages, summary, Some(error.to_string()), cx);
     }
 

@@ -100,6 +100,10 @@ pub enum Caption {
 }
 
 impl Caption {
+    pub fn to_owned(self) -> String {
+        self.as_str().into()
+    }
+
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Key(text) => text.as_str(),

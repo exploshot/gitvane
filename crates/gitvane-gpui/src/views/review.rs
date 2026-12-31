@@ -2,6 +2,7 @@ mod checks;
 mod comments;
 mod commits;
 use commits::DiffSlot;
+use texts::Caption;
 mod file_diff;
 mod loading;
 mod rendering;
@@ -529,10 +530,11 @@ impl ReviewView {
     fn report_diagnostics(
         &self,
         prefix: &str,
-        summary: &'static str,
+        summary: impl Into<Caption>,
         lines: &[String],
         cx: &mut Context<Self>,
     ) {
+        let summary: Caption = summary.into();
         let target = self.model.target();
         let group = format!("{prefix}{}#{}", target.full_path, target.number);
         let code = lines.concat();

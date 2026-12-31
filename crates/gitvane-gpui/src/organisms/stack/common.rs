@@ -1,6 +1,7 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px};
+use texts::Caption;
 
 use std::rc::Rc;
 
@@ -64,9 +65,10 @@ pub fn kind_button(
 
 pub fn stack_button(
     id: &'static str,
-    label: &'static str,
+    label: impl Into<Caption>,
     on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
+    let label: Caption = label.into();
     kind_button(ButtonKind::Secondary, id, label, on_click)
 }
 
@@ -108,12 +110,13 @@ pub fn entry_rows(
 }
 
 pub fn entry_section(
-    title: &'static str,
+    title: impl Into<Caption>,
     entries: &[StackEntry],
     row_id: fn(usize) -> String,
     action_id: fn(usize, &str) -> SharedString,
     on_action: &StackHandler,
 ) -> Option<Div> {
+    let title: Caption = title.into();
     let rows = entry_rows(entries, row_id, action_id, on_action)?;
     Some(layout::column(layout::COMPACT).child(section_title(title)).child(rows))
 }

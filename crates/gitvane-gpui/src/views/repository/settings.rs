@@ -2,6 +2,7 @@ use crate::messages::{MessageKey, MessageKind, failure_detail, push_note};
 use crate::views::bind;
 use std::path::PathBuf;
 use std::rc::Rc;
+use texts::Caption;
 
 use gpui::{Context, Div, IntoElement, SharedString};
 use shared_errors::Result;
@@ -413,23 +414,25 @@ impl RepositoryView {
     pub(super) fn spawn_settings_read<T: Send + 'static>(
         &mut self,
         job: &'static str,
-        failure: &'static str,
+        failure: impl Into<Caption>,
         reading: RuntimeFuture<T>,
         apply: impl FnOnce(&mut RepositorySettingsModel, T) -> Result<()> + 'static,
         cx: &mut Context<Self>,
     ) {
+        let failure: Caption = failure.into();
         self.spawn_guarded_settings_read(job, failure, reading, apply, |_| false, cx);
     }
 
     pub(super) fn spawn_guarded_settings_read<T: 'static>(
         &mut self,
         job: &'static str,
-        failure: &'static str,
+        failure: impl Into<Caption>,
         reading: impl Future<Output = Result<T>> + 'static,
         apply: impl FnOnce(&mut RepositorySettingsModel, T) -> Result<()> + 'static,
         stale: impl FnOnce(&Self) -> bool + 'static,
         cx: &mut Context<Self>,
     ) {
+        let failure: Caption = failure.into();
         self.spawn_tracked(job, reading, cx, move |view, outcome, cx| {
             if stale(view) {
                 return;

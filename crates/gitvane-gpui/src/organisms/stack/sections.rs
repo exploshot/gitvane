@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use texts::Caption;
 
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, div, px, rgb};
@@ -282,6 +283,7 @@ pub fn lines_block(selector: &'static str, lines: &[String]) -> Option<Div> {
             .children(lines.iter().map(|line| muted_text(line.clone())))
     })
 }
-pub fn titled(title: &'static str, body: Option<Div>) -> Option<Div> {
+pub fn titled(title: impl Into<Caption>, body: Option<Div>) -> Option<Div> {
+    let title: Caption = title.into();
     body.map(|grid| layout::column(layout::COMPACT).child(section_title(title)).child(grid))
 }

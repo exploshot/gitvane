@@ -6,6 +6,7 @@ use gpui::{
 };
 use gpui_base::v_flex;
 use std::rc::Rc;
+use texts::Caption;
 
 use crate::atoms::{
     ActionHandler, ClickHandler, IconButtonKind, IconName, ScrollRegion, action_click,
@@ -322,9 +323,10 @@ pub fn modal_bar() -> Div {
 pub fn modal_find_bar(
     id: &'static str,
     query: &str,
-    placeholder: &'static str,
+    placeholder: impl Into<Caption>,
     on_edit: impl Fn(String, &mut Window, &mut App) + 'static,
 ) -> Div {
+    let placeholder: Caption = placeholder.into();
     modal_bar().child(div().w(px(theme::CHECK_LOG_FIND_WIDTH_PX)).flex_none().child(text_input(
         id,
         query,
@@ -348,6 +350,10 @@ pub fn modal_footer() -> Div {
         .text_color(rgb(palette.text_faint))
 }
 
-pub fn hint_footer(status: impl IntoIterator<Item = impl IntoElement>, hint: &'static str) -> Div {
+pub fn hint_footer(
+    status: impl IntoIterator<Item = impl IntoElement>,
+    hint: impl Into<Caption>,
+) -> Div {
+    let hint: Caption = hint.into();
     modal_footer().children(status).child(div().flex_1()).child(hint)
 }

@@ -1,6 +1,7 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
+use texts::Caption;
 
 use crate::atoms::{
     ButtonKind, ClickHandler, IconName, IconSize, ScrollRegion, SurfaceVariant, TextInput,
@@ -219,11 +220,12 @@ fn primary_action(
 
 fn toggle_row(
     id: &'static str,
-    label: &'static str,
+    label: impl Into<Caption>,
     on: bool,
     enabled: bool,
     on_click: ClickHandler,
 ) -> Div {
+    let label: Caption = label.into();
     option_row(
         label,
         toggle(id, on, press_if(enabled, move |event, window, cx| on_click(event, window, cx)))

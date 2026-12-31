@@ -1,5 +1,6 @@
 use std::path::Path;
 use std::rc::Rc;
+use texts::Caption;
 
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, px};
@@ -68,9 +69,10 @@ fn labelled(
 fn small(
     id: SharedString,
     icon: IconName,
-    label: &'static str,
+    label: impl Into<Caption>,
     on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
+    let label: Caption = label.into();
     icon_button(id, icon, label, IconButtonKind::Compact, on_click)
 }
 

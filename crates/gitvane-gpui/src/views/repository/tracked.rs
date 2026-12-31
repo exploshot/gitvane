@@ -1,5 +1,6 @@
 use gpui::{AsyncApp, Context, WeakEntity};
 use shared_errors::Result;
+use texts::Caption;
 
 use super::RepositoryView;
 use crate::copy;
@@ -46,11 +47,12 @@ tracked_view!(RepositoryView);
 impl RepositoryView {
     pub(super) fn spawn_loading<T: 'static>(
         &mut self,
-        label: &'static str,
+        label: impl Into<Caption>,
         work: impl Future<Output = Result<T>> + 'static,
         cx: &mut Context<Self>,
         apply: impl FnOnce(&mut Self, Result<T>, &mut Context<Self>) + 'static,
     ) {
+        let label: Caption = label.into();
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
         let id = jobs.update(cx, |jobs, cx| jobs.start_routine(label, cx));
         let task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -102,11 +104,12 @@ impl RepositoryView {
     pub(super) fn spawn_single_flight<T: 'static>(
         &mut self,
         kind: LoadKind,
-        label: &'static str,
+        label: impl Into<Caption>,
         work: impl Future<Output = Result<T>> + ReadStart + 'static,
         cx: &mut Context<Self>,
         apply: impl FnOnce(&mut Self, Result<T>, &mut Context<Self>) + 'static,
     ) {
+        let label: Caption = label.into();
         self.cancel_flight(kind, cx);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();

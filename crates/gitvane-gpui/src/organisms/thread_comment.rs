@@ -1,5 +1,6 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
+use texts::Caption;
 
 use crate::atoms::{
     BadgeTone, IconButtonKind, IconName, action_press, avatar, badge, icon, icon_button, meta_text,
@@ -107,9 +108,10 @@ impl ThreadFace<'_> {
         comment: usize,
         name: ThreadControl,
         glyph: IconName,
-        label: &'static str,
+        label: impl Into<Caption>,
         intent: ThreadIntent,
     ) -> AnyElement {
+        let label: Caption = label.into();
         icon_button(
             thread_control_id(self.side_pane, self.id, comment, name),
             glyph,

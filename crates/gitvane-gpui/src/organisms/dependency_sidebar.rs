@@ -1,5 +1,6 @@
 use crate::molecules::content_layout as layout;
 use std::rc::Rc;
+use texts::Caption;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, Entity, FocusHandle, SharedString, div, px};
@@ -60,14 +61,16 @@ fn switch(
 }
 
 fn data_row(
-    label: &'static str,
+    label: impl Into<Caption>,
     id: &'static str,
-    tooltip: &'static str,
+    tooltip: impl Into<Caption>,
     status: Option<AnyElement>,
     enabled: bool,
     action: DependencyAction,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
+    let label: Caption = label.into();
+    let tooltip: Caption = tooltip.into();
     labelled_row(
         label,
         layout::inline(layout::NORMAL).children(status).child(icon_button(
@@ -269,12 +272,13 @@ fn data_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyA
 
 fn cooldown_stepper(
     base: &'static str,
-    label: &'static str,
+    label: impl Into<Caption>,
     days: Option<u32>,
     inherited: u32,
     field: CooldownField,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
+    let label: Caption = label.into();
     let effective = match days {
         Some(days) => days,
         None => inherited,

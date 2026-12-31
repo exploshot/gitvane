@@ -1,5 +1,6 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
+use texts::Caption;
 
 use gpui::{ClickEvent, Div, SharedString, Stateful, div, px, rgb};
 use workspace_runtime::dashboard_actions::RecentAction;
@@ -112,11 +113,12 @@ fn operation_badge(row: &RowView) -> Option<Div> {
 fn row_action(
     path: &str,
     kind: RecentAction,
-    label: &'static str,
+    label: impl Into<Caption>,
     handler: ClickHandler,
     revealed: bool,
     (ring, cx): FocusWire<'_>,
 ) -> Stateful<Div> {
+    let label: Caption = label.into();
     let id = SharedString::from(repository_action_selector(path, kind));
     let action = text_action(
         id.clone(),

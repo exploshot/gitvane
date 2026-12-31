@@ -1,4 +1,5 @@
 use super::*;
+use texts::Caption;
 
 use crate::messages::dismiss_group;
 
@@ -769,11 +770,12 @@ impl RepositoryView {
 
     fn refresh_diff(
         &mut self,
-        label: &'static str,
+        label: impl Into<Caption>,
         reading: DiffReading,
         slot: DiffSlot,
         cx: &mut Context<Self>,
     ) {
+        let label: Caption = label.into();
         let DiffReading { checkout, files } = reading;
         let generation = self.slot_diff(slot).generation();
         self.spawn_single_flight(

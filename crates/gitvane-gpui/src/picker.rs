@@ -1,13 +1,15 @@
 use std::fmt::Display;
 use std::future::Future;
 use std::path::PathBuf;
+use texts::Caption;
 
 use gpui::{AsyncApp, Entity, PathPromptOptions};
 
 use crate::copy;
 use crate::messages::{MessageCentre, deliver_from_task};
 
-pub fn directory_options(prompt: &'static str) -> PathPromptOptions {
+pub fn directory_options(prompt: impl Into<Caption>) -> PathPromptOptions {
+    let prompt: Caption = prompt.into();
     PathPromptOptions {
         files: false,
         directories: true,
@@ -16,7 +18,8 @@ pub fn directory_options(prompt: &'static str) -> PathPromptOptions {
     }
 }
 
-pub fn file_options(prompt: &'static str, multiple: bool) -> PathPromptOptions {
+pub fn file_options(prompt: impl Into<Caption>, multiple: bool) -> PathPromptOptions {
+    let prompt: Caption = prompt.into();
     PathPromptOptions { files: true, directories: false, multiple, prompt: Some(prompt.into()) }
 }
 

@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use texts::Caption;
 
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
@@ -33,7 +34,8 @@ fn imports_delta(before: &[String], after: &[String]) -> (usize, usize) {
     (added, removed)
 }
 
-fn field_row(label: &'static str, value: String) -> Div {
+fn field_row(label: impl Into<Caption>, value: String) -> Div {
+    let label: Caption = label.into();
     v_flex().gap_1().child(muted_text(label)).child(layout::flexible().child(value))
 }
 

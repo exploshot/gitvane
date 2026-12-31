@@ -4,6 +4,7 @@ use shared_types::{
     ConflictAgentProposal, ConflictResolution, ConflictResolutionChoice, StackOperation,
     StackPause, StackResolutionTier, StackStepAction, StackStepState,
 };
+use texts::Caption;
 
 use crate::copy;
 use crate::model::short_oid;
@@ -111,7 +112,8 @@ pub fn pause_entries(
         .collect()
 }
 
-fn path_entry(label: &'static str, paths: &[String]) -> Option<StackEntry> {
+fn path_entry(label: impl Into<Caption>, paths: &[String]) -> Option<StackEntry> {
+    let label: Caption = label.into();
     (!paths.is_empty()).then(|| StackEntry {
         label: label.to_owned(),
         detail: paths.join(symbols::LIST_SEPARATOR),

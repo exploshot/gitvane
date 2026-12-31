@@ -5,6 +5,7 @@ use shared_errors::Error;
 pub const ATTRIBUTES: [&str; 3] = ["what", "change", "default"];
 const ONE: &str = "[one]";
 const OTHER: &str = "*[other]";
+const BRACES: [(&str, &str); 2] = [(r#""{"}"#, "{"), (r#""}"}"#, "}")];
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Part {
@@ -86,9 +87,19 @@ fn parts(source: &str) -> Result<Message, Error> {
     let mut rest = source;
     while let Some((before, after)) = rest.split_once('{') {
         literal(&mut found, before)?;
-        let (inside, behind) = closing(after)?;
-        found.push(placeable(inside.trim())?);
-        rest = behind;
+        let brace =
+            BRACES.iter().find_map(|(quoted, brace)| Some((brace, after.strip_prefix(quoted)?)));
+        rest = match brace {
+            Some((brace, behind)) => {
+                found.push(Part::Literal((*brace).into()));
+                behind
+            }
+            None => {
+                let (inside, behind) = closing(after)?;
+                found.push(placeable(inside.trim())?);
+                behind
+            }
+        };
     }
     literal(&mut found, rest)?;
     Ok(found)

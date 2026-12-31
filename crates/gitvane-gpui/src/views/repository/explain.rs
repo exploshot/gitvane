@@ -1,4 +1,5 @@
 use std::future::Future;
+use texts::Caption;
 
 use gitvane_core::explain::{
     ExplainBasis, ExplainMaterialRequest, PreparedExplainRequest, explain_basis,
@@ -199,9 +200,10 @@ impl RepositoryView {
 
     fn report_explain_storage(
         storing: impl Future<Output = Result<()>> + 'static,
-        failed: &'static str,
+        failed: impl Into<Caption>,
         cx: &mut Context<Self>,
     ) {
+        let failed: Caption = failed.into();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             if let Err(error) = storing.await
                 && let Some(view) = this.upgrade()

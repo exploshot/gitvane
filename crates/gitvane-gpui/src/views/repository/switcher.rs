@@ -2,6 +2,7 @@ use super::*;
 use crate::element_ids::DEPENDENCIES_REF_FILTER_ID;
 use crate::model::DependencyAction;
 use gpui::Focusable;
+use texts::Caption;
 
 impl RepositoryView {
     fn toggle_switcher(&mut self, menu: SwitcherMenu, cx: &mut Context<Self>) {
@@ -64,7 +65,12 @@ impl RepositoryView {
         }))
     }
 
-    fn footer_row(id: &'static str, label: &'static str, on_click: ClickHandler) -> AnyElement {
+    fn footer_row(
+        id: &'static str,
+        label: impl Into<Caption>,
+        on_click: ClickHandler,
+    ) -> AnyElement {
+        let label: Caption = label.into();
         div()
             .debug_selector(|| id.to_owned())
             .child(menu_row(id, label, false, Some(on_click)))

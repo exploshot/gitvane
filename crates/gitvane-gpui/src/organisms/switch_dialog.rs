@@ -2,6 +2,7 @@ use crate::organisms::modal;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, Stateful, div};
 use gpui_base::v_flex;
+use texts::Caption;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, ScrollRegion, action_press_if, button, section_title, toggle,
@@ -40,7 +41,12 @@ pub fn switch_dialog(
         .show()
 }
 
-fn file_section(label: &'static str, paths: &[String], hint: Option<&'static str>) -> Option<Div> {
+fn file_section(
+    label: impl Into<Caption>,
+    paths: &[String],
+    hint: Option<&'static str>,
+) -> Option<Div> {
+    let label: Caption = label.into();
     if paths.is_empty() {
         return None;
     }
@@ -134,11 +140,12 @@ fn body(state: &SwitchDialogState, on_action: &SwitchDialogHandler) -> Div {
 
 fn choice_button(
     id: &'static str,
-    label: &'static str,
+    label: impl Into<Caption>,
     choice: SwitchChangesChoice,
     state: &SwitchDialogState,
     on_action: &SwitchDialogHandler,
 ) -> Stateful<Div> {
+    let label: Caption = label.into();
     let enabled = !state.busy && state.choice_enabled(choice);
     button(
         ButtonKind::Secondary,

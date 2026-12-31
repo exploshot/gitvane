@@ -2,6 +2,7 @@ use crate::element_ids;
 use crate::messages::{MessageCentre, dismiss_group};
 use crate::views::bind;
 use std::rc::Rc;
+use texts::Caption;
 
 use gpui::{AnyElement, App, AsyncApp, Context, Div, Entity, IntoElement, Task, WeakEntity};
 use shared_types::account_registry::AccountProfile;
@@ -40,10 +41,11 @@ pub(super) struct AiHelpState {
 
 fn report_search(
     messages: &Entity<MessageCentre>,
-    summary: &'static str,
+    summary: impl Into<Caption>,
     detail: String,
     cx: &mut App,
 ) {
+    let summary: Caption = summary.into();
     report_settings_failure(messages, element_ids::AI_HELP_FIND_GROUP, None, summary, detail, cx);
 }
 

@@ -4,6 +4,7 @@ use gpui::{AnyElement, Div, SharedString, div, rgb};
 use gpui_base::v_flex;
 use shared_types::agent_runtime::MAX_AGENT_RUN_TEXT_BYTES;
 use shared_types::text_safety::{bounded_indented_line, bounded_passage};
+use texts::Caption;
 
 use crate::atoms::{caps_title, mono_text, muted_text, offline_markdown};
 use crate::copy;
@@ -56,7 +57,8 @@ fn suggestion(id: SharedString, row: ReportSuggestion) -> Div {
         .children(row.actions)
 }
 
-fn audit(id: SharedString, title: &'static str, text: &str) -> Div {
+fn audit(id: SharedString, title: impl Into<Caption>, text: &str) -> Div {
+    let title: Caption = title.into();
     layout::column(layout::COMPACT).child(caps_title(title)).child(prose(id, text))
 }
 

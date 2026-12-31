@@ -2,6 +2,7 @@ use super::*;
 use crate::organisms::{ChoiceAction, LineMenuAction, LineNotes};
 use crate::views::bind;
 use gpui_component::scroll::Scrollable;
+use texts::Caption;
 
 impl RepositoryView {
     fn centre_bar(&self, find_panel: Div, cx: &mut Context<Self>) -> Div {
@@ -547,10 +548,11 @@ impl RepositoryView {
     pub(super) fn row_menu(
         &self,
         trigger_id: &'static str,
-        tooltip: &'static str,
+        tooltip: impl Into<Caption>,
         items: Vec<OverflowItem>,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
+        let tooltip: Caption = tooltip.into();
         overflow_menu(
             OverflowMenu {
                 trigger_id,

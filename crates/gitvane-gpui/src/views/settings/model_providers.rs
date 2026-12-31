@@ -4,6 +4,7 @@ use crate::messages::{
 };
 use crate::views::bind;
 use std::collections::HashSet;
+use texts::Caption;
 
 use gitvane_core::model_providers::{
     LoginTarget, ModelProviderLoginPhase, ModelProviderLoginStatus, login_failure,
@@ -209,10 +210,11 @@ impl SettingsView {
 
     pub(super) fn report_model_login(
         &self,
-        summary: &'static str,
+        summary: impl Into<Caption>,
         detail: String,
         cx: &mut Context<Self>,
     ) {
+        let summary: Caption = summary.into();
         report_settings_failure(
             &self.messages,
             element_ids::MODEL_LOGIN_GROUP,

@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use texts::Caption;
 
 use gpui::{AnyElement, App, Context, FocusHandle};
 
@@ -171,9 +172,10 @@ impl RepositoryView {
         &mut self,
         change: CodeNoteChange,
         save: Option<u64>,
-        failure: &'static str,
+        failure: impl Into<Caption>,
         cx: &mut Context<Self>,
     ) {
+        let failure: Caption = failure.into();
         let checkout = self.code_notes.model.checkout().to_path_buf();
         let writing = self.runtime.change_code_note(checkout, change);
         self.spawn_tracked(copy::JOB_SAVING_CODE_NOTE, writing, cx, move |view, outcome, cx| {

@@ -3,6 +3,7 @@ use crate::symbols;
 use crate::views::bind;
 use std::collections::HashMap;
 use std::sync::Arc;
+use texts::Caption;
 
 use gitvane_core::space_service::{RepositoryLink, SpaceService, recovery_code_item};
 use gpui::prelude::*;
@@ -193,7 +194,8 @@ impl SpacesView {
         });
     }
 
-    fn report_error(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
+    fn report_error(&self, summary: impl Into<Caption>, error: &Error, cx: &mut Context<Self>) {
+        let summary: Caption = summary.into();
         push_failure(&self.messages, summary, error, cx);
     }
 

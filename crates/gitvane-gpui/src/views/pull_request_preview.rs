@@ -6,6 +6,7 @@ use crate::organisms::modal_around;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use texts::Caption;
 
 use gpui::{
     AnyElement, App, AsyncApp, Context, EntityId, WeakEntity, WebViewDocument, WebViewEvent,
@@ -940,7 +941,8 @@ impl PullRequestPreviewHost {
         self.sync_preview_line(element_ids::PREVIEW_PAGE_GROUP, side, line, cx);
     }
 
-    pub(super) fn refuse(&mut self, summary: &'static str, cx: &mut Context<Self>) {
+    pub(super) fn refuse(&mut self, summary: impl Into<Caption>, cx: &mut Context<Self>) {
+        let summary: Caption = summary.into();
         push_note(&self.messages, summary, None, cx);
     }
 
@@ -1102,11 +1104,12 @@ impl PullRequestPreviewHost {
         &mut self,
         run: PreviewRun,
         job: &'static str,
-        failure: &'static str,
+        failure: impl Into<Caption>,
         request: impl Future<Output = Result<T>> + 'static,
         apply: fn(&mut PreviewModel, u64, T),
         cx: &mut Context<Self>,
     ) {
+        let failure: Caption = failure.into();
         let sequence = self.preview_side(run.side).sequence();
         self.spawn_tracked(job, request, cx, move |view, outcome, cx| {
             let model = view.preview_side_mut(run.side);
@@ -1241,10 +1244,11 @@ impl PullRequestPreviewHost {
 
     fn report_operation_error(
         &self,
-        summary: &'static str,
+        summary: impl Into<Caption>,
         error: &shared_errors::Error,
         cx: &mut Context<Self>,
     ) {
+        let summary: Caption = summary.into();
         push_failure(&self.messages, summary, error, cx);
     }
 }

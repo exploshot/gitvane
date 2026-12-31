@@ -20,6 +20,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+use texts::Caption;
 
 use git_engine::RepositoryWatchImpact;
 use gitvane_core::app_update::RELEASE_TAG;
@@ -1290,7 +1291,8 @@ impl AppShell {
         push_note(&self.messages, summary, Some(detail), cx);
     }
 
-    fn report_lines(&self, summary: &'static str, lines: &[String], cx: &mut Context<Self>) {
+    fn report_lines(&self, summary: impl Into<Caption>, lines: &[String], cx: &mut Context<Self>) {
+        let summary: Caption = summary.into();
         self.messages.update(cx, |messages, cx| {
             messages.push_lines(MessageSeverity::Error, summary, lines, cx)
         });

@@ -5,6 +5,7 @@ use shared_errors::Error;
 use shared_types::endpoint::is_remote_endpoint;
 use shared_types::provider::ProviderKind;
 use shared_types::{RepositoryTrackerBinding, TrackerConnection};
+use texts::Caption;
 
 use super::settings::stored;
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
@@ -191,9 +192,10 @@ impl RepositoryView {
 
     fn integrations_backend(
         &mut self,
-        summary: &'static str,
+        summary: impl Into<Caption>,
         cx: &mut Context<Self>,
     ) -> Option<ManagedBackend> {
+        let summary: Caption = summary.into();
         let backend = self.integrations.backend.clone();
         if backend.is_none() {
             self.report_integrations_unavailable(summary, cx);
@@ -413,7 +415,12 @@ impl RepositoryView {
         );
     }
 
-    fn report_integrations_unavailable(&mut self, summary: &'static str, cx: &mut Context<Self>) {
+    fn report_integrations_unavailable(
+        &mut self,
+        summary: impl Into<Caption>,
+        cx: &mut Context<Self>,
+    ) {
+        let summary: Caption = summary.into();
         let error = Error::Validation { reason: copy::INTEGRATIONS_UNAVAILABLE.to_owned() };
         self.report_operation_error(summary, &error, cx);
     }
@@ -531,11 +538,12 @@ impl RepositoryView {
     fn spawn_integration_change<T: FollowUps + Send + 'static>(
         &mut self,
         job: &'static str,
-        failure: &'static str,
+        failure: impl Into<Caption>,
         change: RuntimeFuture<T>,
         on_success: fn(&mut AccountForm),
         cx: &mut Context<Self>,
     ) {
+        let failure: Caption = failure.into();
         self.spawn_tracked(job, change, cx, move |view, outcome, cx| {
             view.load_integrations(cx);
             match outcome {

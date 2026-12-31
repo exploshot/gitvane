@@ -1,6 +1,7 @@
 use crate::molecules::content_layout as layout;
 use crate::symbols;
 use std::rc::Rc;
+use texts::Caption;
 
 use gpui::prelude::*;
 use gpui::{
@@ -474,7 +475,8 @@ fn ref_pair(panel: &CommandPanelState) -> Option<Div> {
     )
 }
 
-fn option_group(title: &'static str, rows: impl Iterator<Item = Stateful<Div>>) -> Div {
+fn option_group(title: impl Into<Caption>, rows: impl Iterator<Item = Stateful<Div>>) -> Div {
+    let title: Caption = title.into();
     layout::column(px(theme::SPACE_4_PX)).child(caps_title(title)).children(rows)
 }
 
@@ -520,13 +522,14 @@ fn remote_group(
 }
 
 fn toggle_row(
-    label: &'static str,
+    label: impl Into<Caption>,
     id: &'static str,
     on: bool,
     action: CommandAction,
     state: &ToolbarState,
     handlers: &ToolbarHandlers,
 ) -> Div {
+    let label: Caption = label.into();
     let switch = toggle(id, on, action_press(handlers.command, action));
     option_row(label, state.focusable(switch, id))
         .justify_between()

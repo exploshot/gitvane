@@ -1,6 +1,7 @@
 use crate::molecules::content_layout as layout;
 use crate::symbols;
 use std::rc::Rc;
+use texts::Caption;
 
 use gpui::prelude::*;
 use gpui::{
@@ -212,10 +213,11 @@ fn block_reason(
 pub(super) fn action_button(
     id: impl Into<gpui::ElementId> + ToString,
     glyph: IconName,
-    label: &'static str,
+    label: impl Into<Caption>,
     (enabled, tooltip): (bool, &'static str),
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
+    let label: Caption = label.into();
     let selector = id.to_string();
     control_button(id, glyph, Some(label.into()), tooltip.into(), press_if(enabled, on_click))
         .h(px(theme::sized(theme::CONTROL_H_PX)))

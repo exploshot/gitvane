@@ -1,4 +1,5 @@
 use std::time::{Duration, SystemTime};
+use texts::Caption;
 
 use gitvane_core::ci_runs::ci_blocked_reason;
 use gpui::prelude::*;
@@ -64,10 +65,11 @@ pub(super) fn duration_text(seconds: Option<u64>) -> Option<String> {
 fn filter_field(
     id: &'static str,
     value: &str,
-    placeholder: &'static str,
+    placeholder: impl Into<Caption>,
     edit: fn(String) -> CiViewAction,
     on_action: &ActionHandler<CiViewAction>,
 ) -> Div {
+    let placeholder: Caption = placeholder.into();
     let on_action = on_action.clone();
     div().w(px(theme::CI_FILTER_WIDTH_PX)).child(text_input(
         id,

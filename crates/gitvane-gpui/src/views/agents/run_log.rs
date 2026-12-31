@@ -2,6 +2,7 @@ use gpui::{App, Context, Entity, ScrollHandle, SharedString, Window, point, px};
 use gpui_component::input::InputState;
 use shared_errors::{Error, Result};
 use shared_types::AgentRunId;
+use texts::Caption;
 
 use super::AgentsView;
 use crate::atoms::{SearchInput, flow_width_px, jump_to_row};
@@ -123,9 +124,10 @@ impl AgentsView {
     pub(super) fn report_run_log(
         &self,
         error: &Error,
-        summary: &'static str,
+        summary: impl Into<Caption>,
         cx: &mut Context<Self>,
     ) {
+        let summary: Caption = summary.into();
         push_failure(&self.messages, summary, error, cx);
     }
 }

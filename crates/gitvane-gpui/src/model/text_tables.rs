@@ -1,6 +1,7 @@
 use crate::symbols;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use texts::Caption;
 
 use git_engine::{TableCell, TableDiff, TableFormat, TableRow};
 use git_engine::{diff_table_texts, table_format};
@@ -43,7 +44,12 @@ pub fn safe_row_text(value: &str) -> String {
     truncated
 }
 
-pub fn changed_text(before: Option<&str>, after: Option<&str>, empty: &'static str) -> String {
+pub fn changed_text(
+    before: Option<&str>,
+    after: Option<&str>,
+    empty: impl Into<Caption>,
+) -> String {
+    let empty: Caption = empty.into();
     match (before, after) {
         (Some(before), Some(after)) if before != after => {
             format!("{}{}{}", safe_row_text(before), symbols::SPACED_ARROW, safe_row_text(after))

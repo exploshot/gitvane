@@ -1,6 +1,7 @@
 use crate::organisms::{modal, modal_around};
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, SharedString, div};
+use texts::Caption;
 use workspace_runtime::repository_instructions::{
     RepositoryInstructions, RepositoryRule, RepositorySkill, SwitchState,
 };
@@ -111,9 +112,10 @@ fn skill_row(skill: &RepositorySkill, on_action: &RulesHandler) -> AnyElement {
 
 pub(super) fn about(
     id: &'static str,
-    title: &'static str,
+    title: impl Into<Caption>,
     text: &'static [&'static str],
 ) -> Option<AnyElement> {
+    let title: Caption = title.into();
     Some(info_hint(id, title, text).into_any_element())
 }
 

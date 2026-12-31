@@ -3,6 +3,7 @@ use crate::symbols;
 use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
+use texts::Caption;
 
 use gpui::prelude::*;
 use gpui::{
@@ -760,10 +761,11 @@ fn breadcrumb(paths: FilePaths, compact: bool) -> Div {
 
 fn view_segment(
     id: &'static str,
-    label: &'static str,
+    label: impl Into<Caption>,
     active: bool,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Segment {
+    let label: Caption = label.into();
     Segment {
         id: SharedString::from(id),
         label: SharedString::from(label),
@@ -864,10 +866,11 @@ fn review_mark_control(control: ReviewMarkControl) -> Div {
 fn menu_item(
     menu: &Rc<Cell<bool>>,
     id: &'static str,
-    label: &'static str,
+    label: impl Into<Caption>,
     selected: bool,
     run: impl Fn(&mut Window, &mut App) + 'static,
 ) -> OverflowItem {
+    let label: Caption = label.into();
     let menu = Rc::clone(menu);
     OverflowItem {
         id: SharedString::from(id),

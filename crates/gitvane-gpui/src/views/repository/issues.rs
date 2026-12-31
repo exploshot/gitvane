@@ -2,6 +2,7 @@ use crate::messages::{MessageSeverity, ToastAction, push_severity};
 use crate::views::bind;
 use std::rc::Rc;
 use std::time::SystemTime;
+use texts::Caption;
 
 use gitvane_core::issue_intake::{IssueCursor, IssueListing};
 use gitvane_core::issue_trackers::JiraIssueAction;
@@ -427,10 +428,11 @@ impl RepositoryView {
     fn provider_read_failed(
         &mut self,
         generation: u64,
-        summary: &'static str,
+        summary: impl Into<Caption>,
         error: &Error,
         cx: &mut Context<Self>,
     ) {
+        let summary: Caption = summary.into();
         if is_endpoint_unsupported(error) {
             self.issues.mark_unavailable();
         }
@@ -944,11 +946,12 @@ impl RepositoryView {
     fn spawn_issue_write<T: 'static>(
         &mut self,
         job: &'static str,
-        failure: &'static str,
+        failure: impl Into<Caption>,
         working: RuntimeFuture<T>,
         on_done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
+        let failure: Caption = failure.into();
         self.issues.write_busy = true;
         self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
             view.issues.write_busy = false;
@@ -1077,11 +1080,12 @@ impl RepositoryView {
     fn start_jira(
         &mut self,
         job: &'static str,
-        failure: &'static str,
+        failure: impl Into<Caption>,
         written: Option<JiraWritten>,
         action: Option<JiraIssueAction>,
         cx: &mut Context<Self>,
     ) {
+        let failure: Caption = failure.into();
         let (Some(target), Some(action)) = (self.issues.selected().cloned(), action) else {
             return;
         };

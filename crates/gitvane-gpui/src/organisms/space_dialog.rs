@@ -4,6 +4,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, px};
 use gpui_base::v_flex;
 use team_docs::{DeviceId, Zeroizing};
+use texts::Caption;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, action_click, button, edit_action, meta_text, mono_text, muted_text,
@@ -19,7 +20,8 @@ use crate::model::{SpaceAction, SpaceDialog, SpaceStep};
 use crate::molecules::{radio_row, secret_field};
 use crate::theme;
 
-fn fingerprint_block(title: &'static str, device: DeviceId) -> Div {
+fn fingerprint_block(title: impl Into<Caption>, device: DeviceId) -> Div {
+    let title: Caption = title.into();
     layout::column(layout::COMPACT).child(section_title(title)).child(
         mono_text(copy::space_fingerprint(device), theme::palette().text)
             .debug_selector(|| SPACE_FINGERPRINT_SELECTOR.to_owned())

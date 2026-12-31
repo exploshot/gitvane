@@ -2,6 +2,7 @@ use crate::molecules::content_layout as layout;
 use crate::organisms::modal_around;
 use crate::symbols;
 use std::rc::Rc;
+use texts::Caption;
 
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
@@ -135,7 +136,8 @@ fn layer_header(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) ->
         ))
 }
 
-fn plan_input(label: &'static str, input: TextInput) -> Div {
+fn plan_input(label: impl Into<Caption>, input: TextInput) -> Div {
+    let label: Caption = label.into();
     labeled_input(label, input).max_w(px(theme::STACK_PLAN_MAX_WIDTH_PX))
 }
 

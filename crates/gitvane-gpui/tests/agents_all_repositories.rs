@@ -172,7 +172,7 @@ fn a_repository_not_opened_in_this_session_is_listed_without_a_message() {
         support::bounds(window, AGENT_USAGE_MORE_ID.to_owned()).is_some()
     });
     let [_, unopened] = runs;
-    crate::click_support::click(window, agent_run_row_id(unopened).to_string());
+    crate::click_support::click(window, agent_run_row_id(&unopened).to_string());
 
     let reported = repository_mount::polled(window, |window| {
         messages.read_with(window, |messages, _| !messages.entries().is_empty())

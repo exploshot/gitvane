@@ -33,6 +33,7 @@ fn status(entries: Vec<StatusEntry>) -> RepositoryStatus {
         head_sha: Some(HEAD.to_owned()),
         detached: false,
         merge_state: None,
+        jujutsu: false,
         entries,
     }
 }

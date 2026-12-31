@@ -6,6 +6,7 @@ use workspace_runtime::automatic_fetch::RemoteFetchState;
 pub enum FooterHead {
     Branch(String, usize),
     Detached,
+    Jujutsu,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

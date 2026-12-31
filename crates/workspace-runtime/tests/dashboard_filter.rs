@@ -32,6 +32,7 @@ fn report() -> RepositoryReport {
             head_sha: Some("a".repeat(40)),
             detached: false,
             merge_state: None,
+            jujutsu: false,
             entries: Vec::new(),
         },
         BranchState::Loaded(Vec::new()),

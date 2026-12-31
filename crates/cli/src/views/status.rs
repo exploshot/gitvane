@@ -10,6 +10,7 @@ const HEADERS: [&str; 3] = ["INDEX", "WORKTREE", "PATH"];
 const ON_BRANCH: &str = "On branch";
 const DETACHED: &str = "HEAD detached at";
 const UNBORN: &str = "No commits yet";
+const JUJUTSU: &str = "Jujutsu repository: GitVane only reads it\n";
 const CLEAN: &str = "Working tree clean.\n";
 const MERGE_READY: &str = "Merge in progress; commit to finish.\n";
 pub const RENAME_ARROW: &str = " -> ";
@@ -68,6 +69,9 @@ fn cause_text(cause: ProfilePeerUnknownCause) -> &'static str {
 
 pub fn render(status: &RepositoryStatus, paths: &PathDisplay) -> Result<String, Failure> {
     let mut output = format!("{}\n", head(status));
+    if status.jujutsu {
+        output.push_str(JUJUTSU);
+    }
     if let Some(merge) = &status.merge_state {
         let source = match &merge.source_ref {
             Some(reference) => branch_name(reference),

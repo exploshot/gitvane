@@ -157,6 +157,8 @@ mod index_empty_pathspec_callback;
 mod index_lock_retry;
 #[path = "../initial_commit_graph.rs"]
 mod initial_commit_graph;
+#[path = "../jujutsu.rs"]
+mod jujutsu;
 #[path = "../lfs_fetch.rs"]
 mod lfs_fetch;
 #[path = "../line_staging.rs"]

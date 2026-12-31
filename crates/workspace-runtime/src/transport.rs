@@ -67,6 +67,29 @@ impl shared_types::remote_protocol::RpcOperation for TransportOperation {
     }
 }
 impl TransportOperation {
+    fn keeps_jujutsu_state(&self) -> Result<bool, Error> {
+        Ok(match self {
+            Self::Fetch { request } | Self::Unshallow { request } => {
+                git_engine::fetch_preserves_local_branches(&request.refspecs)?
+            }
+            Self::FetchMissing { .. }
+            | Self::Push { .. }
+            | Self::PushRefspec { .. }
+            | Self::DeleteRemoteBranch { .. }
+            | Self::RemoteTip { .. }
+            | Self::RemoteRefs { .. }
+            | Self::TeamDocumentSync { .. } => true,
+            Self::UpdateSubmodule { .. }
+            | Self::AddSubmodule { .. }
+            | Self::Pull { .. }
+            | Self::PullWithChanges { .. }
+            | Self::PullAbortingConflicts { .. }
+            | Self::PushSubtree { .. }
+            | Self::AddSubtree { .. }
+            | Self::PullSubtree { .. } => false,
+        })
+    }
+
     pub fn command_name(&self) -> &'static str {
         match self {
             Self::Fetch { .. } => "fetch_remote",
@@ -269,6 +292,9 @@ where
             }
             let fetch_publication = std::cell::RefCell::new(None);
             external_checkpoint(git_engine::TransportCheckpointPhase::BeforeDispatch)?;
+            if !operation.keeps_jujutsu_state()? {
+                git_engine::require_without_jujutsu(admission.canonical(), admission.common())?;
+            }
             let path = admission
                 .canonical()
                 .to_str()

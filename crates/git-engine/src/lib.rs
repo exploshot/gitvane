@@ -68,6 +68,8 @@ mod http_settings;
 mod image_blob;
 mod incremental_graph_layout;
 mod init;
+mod jujutsu;
+pub use jujutsu::{jujutsu_manages, require_without_jujutsu};
 mod lfs_endpoint;
 mod lfs_fetch;
 mod lfs_fill;

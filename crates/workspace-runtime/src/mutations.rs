@@ -657,6 +657,17 @@ impl MutationOperation {
         }
     }
 
+    pub(crate) fn keeps_jujutsu_state(&self) -> bool {
+        matches!(
+            self,
+            Self::SaveWorkingFile { .. }
+                | Self::IgnoreFile { .. }
+                | Self::IgnorePaths { .. }
+                | Self::WriteProjectConfig { .. }
+                | Self::WriteDependencyBump { .. }
+        )
+    }
+
     pub(crate) fn lease_scope(&self) -> MutationLeaseScope {
         match self {
             Self::KeepConflictMarkers { operation } => operation.lease_scope(),

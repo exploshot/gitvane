@@ -20,8 +20,8 @@ use crate::element_ids::{
 };
 use crate::jobs::{JobCanceller, is_cancelled, track_cancellable};
 use crate::model::{
-    DiffStatus, FooterBranch, HeadChip, LocalReviewAction, LocalReviewField, MergeChoice,
-    RepositoryPullRequestsBody, SplitSide,
+    DiffStatus, FooterBranch, FooterHead, HeadChip, LocalReviewAction, LocalReviewField,
+    MergeChoice, RepositoryPullRequestsBody, SplitSide,
     times::{MILLIS_PER_SECOND, absolute_label},
 };
 use crate::molecules::RowContext;
@@ -51,6 +51,9 @@ impl RepositoryView {
             HeadChip::of(data, self.working.unborn_branch(), Some(changes)),
             changes,
         );
+        if self.working.jujutsu() {
+            branch.head = FooterHead::Jujutsu;
+        }
         let status = data.fetch_status.listed();
         branch.fetch_age = match status {
             Some(status) => copy::fetch_age(status.fetched_at),

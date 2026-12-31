@@ -38,16 +38,18 @@ pub fn repository_label(current: Option<&str>) -> SharedString {
     }
 }
 
+fn unnamed_head(label: &'static str) -> AnyElement {
+    div().debug_selector(|| FOOTER_DETACHED_SELECTOR.to_owned()).child(label).into_any_element()
+}
+
 fn branch_location(branch: &FooterBranch) -> Div {
     let head = match &branch.head {
         FooterHead::Branch(name, color) => {
             identified_branch_chip(FOOTER_BRANCH_SELECTOR.to_owned(), (name.clone(), *color))
                 .into_any_element()
         }
-        FooterHead::Detached => div()
-            .debug_selector(|| FOOTER_DETACHED_SELECTOR.to_owned())
-            .child(copy::DETACHED_HEAD)
-            .into_any_element(),
+        FooterHead::Detached => unnamed_head(copy::DETACHED_HEAD),
+        FooterHead::Jujutsu => unnamed_head(copy::JUJUTSU_HEAD),
     };
     layout::inline(px(theme::SPACE_14_PX))
         .min_w_0()

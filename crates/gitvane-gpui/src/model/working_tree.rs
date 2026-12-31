@@ -271,6 +271,7 @@ pub struct WorkingTreeModel {
     collapsed: Vec<WorkingGroup>,
     head_sha: Option<String>,
     head: Option<String>,
+    jujutsu: bool,
     listed: Option<RepositoryStatus>,
     listed_outdated: bool,
     uncounted: BTreeSet<PathBuf>,
@@ -409,6 +410,7 @@ impl WorkingTreeModel {
         self.source = rows_of(status).into_iter().map(Rc::new).collect();
         self.head_sha = status.head_sha.clone();
         self.head = status.head.clone();
+        self.jujutsu = status.jujutsu;
         self.rebuild();
         self.status = WorkingStatus::Stored(read_at_millis);
         true
@@ -451,6 +453,7 @@ impl WorkingTreeModel {
                 self.source = rows.into_iter().map(Rc::new).collect();
                 self.head_sha = status.head_sha.clone();
                 self.head = status.head.clone();
+                self.jujutsu = status.jujutsu;
                 self.listed = (!self.listed_outdated).then_some(status);
                 self.rebuild();
                 self.status = WorkingStatus::Ready;
@@ -548,6 +551,7 @@ impl WorkingTreeModel {
         self.sections = sections_of(&[], false, &[]);
         self.head_sha = None;
         self.head = None;
+        self.jujutsu = false;
         self.listed = None;
         self.uncounted.clear();
         self.count_all = false;
@@ -593,6 +597,10 @@ impl WorkingTreeModel {
     pub fn set_filter(&mut self, filter: String) {
         self.filter = filter;
         self.rebuild();
+    }
+
+    pub fn jujutsu(&self) -> bool {
+        self.jujutsu
     }
 
     pub fn unborn_branch(&self) -> Option<&str> {

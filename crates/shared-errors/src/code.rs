@@ -703,6 +703,7 @@ define_error_codes! {
     Error::RepositoryLeaseBusy { .. } => "repository_lease_busy", Busy,
     Error::RepositoryLeaseHandoffRefused => "repository_lease_handoff_refused", Refused,
     Error::RepositoryScopeBusy => "repository_scope_busy", Busy,
+    Error::JujutsuRepository => "jujutsu_repository", Refused,
     Error::AgentLeaseAdvisoryBusy => "agent_lease_advisory_busy", Busy,
     Error::AgentLeaseAdvisoryInvalidFile => "agent_lease_advisory_invalid_file", Refused,
     Error::AdvisoryCorpusSyncBusy => "advisory_corpus_sync_busy", Busy,

@@ -658,6 +658,8 @@ pub struct RepositoryStatus {
     pub detached: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub merge_state: Option<MergeState>,
+    #[serde(default)]
+    pub jujutsu: bool,
     pub entries: Vec<StatusEntry>,
 }
 

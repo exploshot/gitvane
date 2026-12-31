@@ -354,7 +354,11 @@ fn repository_status_in(
     let outside = walk_record::outside_files(repo)?;
     let entries = status_entries(repo, &untracked_mode, checkpoint)?;
     walk_record::remember(repo, outside, &entries)?;
-    Ok(RepositoryStatus { head, head_sha, detached, merge_state, entries })
+    let jujutsu = match repo.workdir() {
+        Some(workdir) => crate::jujutsu_manages(workdir, repo.commondir())?,
+        None => false,
+    };
+    Ok(RepositoryStatus { head, head_sha, detached, merge_state, jujutsu, entries })
 }
 
 pub(crate) fn worktree_ignored_path_count(

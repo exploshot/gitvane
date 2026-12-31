@@ -837,6 +837,8 @@ pub enum Error {
     RepositoryLeaseHandoffRefused,
     #[error("repository scope is busy")]
     RepositoryScopeBusy,
+    #[error("this repository is managed by Jujutsu and GitVane only reads it; use jj")]
+    JujutsuRepository,
     #[error("agent lease advisory is busy")]
     AgentLeaseAdvisoryBusy,
     #[error("agent lease advisory is not a regular file")]

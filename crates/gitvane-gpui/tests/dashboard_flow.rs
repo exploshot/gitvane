@@ -122,6 +122,7 @@ impl DashboardSource for FakeSource {
                 head_sha: Some("a".repeat(SHA_LENGTH)),
                 detached: false,
                 merge_state: None,
+                jujutsu: false,
                 entries: Vec::new(),
             })
         })

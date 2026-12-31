@@ -53,6 +53,7 @@ const MANIFEST: &str = "manifest.json";
 const CLOUD_HYPERVISOR: &str = "cloud-hypervisor";
 const VIRTIOFSD: &str = "virtiofsd";
 const VIRTIO_DIRECT_IO_FLAG: &str = "--allow-direct-io";
+const VIRTIO_LOG_LEVEL_FLAG: &str = "--log-level=error";
 const VIRTIO_SOCKET: &str = "virtiofs.sock";
 const VIRTIO_PID_LOCK_SUFFIX: &str = ".pid";
 const VSOCK_SOCKET: &str = "vsock.sock";
@@ -1283,7 +1284,8 @@ impl LinuxDriver {
             .arg(format!(":0:{}:1:", unsafe { libc::geteuid() }))
             .arg("--gid-map")
             .arg(format!(":0:{}:1:", unsafe { libc::getegid() }))
-            .arg(VIRTIO_DIRECT_IO_FLAG);
+            .arg(VIRTIO_DIRECT_IO_FLAG)
+            .arg(VIRTIO_LOG_LEVEL_FLAG);
         if plan
             .devices()
             .iter()

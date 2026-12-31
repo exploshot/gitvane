@@ -3,9 +3,11 @@ use std::collections::HashMap;
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     PreviewComponents, PreviewField, PreviewFile, PreviewModel, PreviewPlaces, PreviewSide,
-    PreviewStep, PreviewTarget, storable_route,
+    PreviewStep, PreviewTarget, halts_preview_page, reopens_preview_page, storable_route,
 };
-use gpui::{WebViewHandle, is_loopback_url, is_remote_url, loopback_route};
+use gpui::{
+    WebViewEvent, WebViewHandle, WebViewNavigation, is_loopback_url, is_remote_url, loopback_route,
+};
 use shared_types::DiffFileStatus;
 use shared_types::preview::{
     PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewConnection,
@@ -289,6 +291,20 @@ fn a_path_with_a_token_like_part_is_not_stored() {
     for ordinary in ["/cart", "/blog/my-first-post-2026", "/orders/1234567890123456789"] {
         assert!(storable_route(ordinary), "{ordinary}");
     }
+}
+
+#[test]
+fn reload_of_a_halted_page_opens_it_again_with_a_new_address() {
+    let reload = WebViewNavigation::Reload;
+    for halting in [WebViewEvent::Crashed, WebViewEvent::Left] {
+        assert!(reopens_preview_page(reload, halts_preview_page(halting, true)), "{halting:?}");
+    }
+    for open in [WebViewEvent::Refused, WebViewEvent::Failed, WebViewEvent::Finished] {
+        assert!(!reopens_preview_page(reload, halts_preview_page(open, true)), "{open:?}");
+    }
+    assert!(reopens_preview_page(reload, halts_preview_page(WebViewEvent::Failed, false)));
+    assert!(!reopens_preview_page(reload, halts_preview_page(WebViewEvent::Refused, false)));
+    assert!(!reopens_preview_page(WebViewNavigation::Back, true));
 }
 
 #[test]

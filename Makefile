@@ -15,7 +15,7 @@ override parse-silence = $(if $(filter file,$(origin GATE_SILENCE_SECONDS)),$(va
 override GATE_PRECOMMAND := python3 tools/ci/gate.py precommand --label make-recipe --silence-seconds $(call shell-quote,$(parse-silence)) --
 
 override DAGGER_ENV_FILES := .env.dagger .env.dagger.local
-override DAGGER_SETTING_NAMES := _EXPERIMENTAL_DAGGER_RUNNER_HOST DOCKER_HOST DAGGER_ENGINE_SLOTS LANE_CACHE_BUST GATE_CARGO_JOBS GATE_LANES GATE_VERIFY_MINUTES VERIFY_REPORT_ALL GITVANE_ACCOUNT_RELAY_URL_BUILD
+override DAGGER_SETTING_NAMES := _EXPERIMENTAL_DAGGER_RUNNER_HOST DOCKER_HOST DAGGER_ENGINE_SLOTS LANE_CACHE_BUST GATE_CARGO_JOBS GATE_LANES GATE_VERIFY_MINUTES VERIFY_REPORT_ALL GITVANE_ACCOUNT_RELAY_URL_BUILD GITVANE_NIX_CACHE_URL GITVANE_NIX_CACHE_KEY
 override SPACE_MARK := @SP@
 override FACT_PREFIX := FACT.
 override GATE_SETTINGS := $(shell python3 $(GATE_SCRIPT) settings --silence-seconds $(call shell-quote,$(parse-silence)) --space-mark $(SPACE_MARK) $(if $(wildcard .git $(DAGGER_ENV_FILES)),--dagger-names $(DAGGER_SETTING_NAMES)) $(if $(wildcard .git),--git-paths))
@@ -102,10 +102,14 @@ override GATE_VERIFY_MINUTES := $(if $(filter command line,$(origin GATE_VERIFY_
 override VERIFY_REPORT_ALL := $(call read-dagger-var,VERIFY_REPORT_ALL)
 override ACCOUNT_RELAY_URL := $(or $(GITVANE_ACCOUNT_RELAY_URL_BUILD),$(call read-dagger-var,GITVANE_ACCOUNT_RELAY_URL_BUILD))
 override ACCOUNT_RELAY_URL_ARG := $(if $(ACCOUNT_RELAY_URL),--account-relay-url=$(call shell-quote,$(ACCOUNT_RELAY_URL)),)
+override GITVANE_NIX_CACHE_URL := $(or $(GITVANE_NIX_CACHE_URL),$(call read-dagger-var,GITVANE_NIX_CACHE_URL))
+override GITVANE_NIX_CACHE_KEY := $(or $(GITVANE_NIX_CACHE_KEY),$(call read-dagger-var,GITVANE_NIX_CACHE_KEY))
+override NIX_CACHE := $(if $(GITVANE_NIX_CACHE_URL),$(GITVANE_NIX_CACHE_URL) $(GITVANE_NIX_CACHE_KEY),)
+override NIX_CACHE_ARG := $(if $(NIX_CACHE),--nix-cache=$(call shell-quote,$(NIX_CACHE)),)
 override RELEASE_TAG_ARG := $(if $(GITVANE_RELEASE_TAG),--release-tag=$(call shell-quote,$(GITVANE_RELEASE_TAG)),)
 override GATE_REPORT_ALL_ARG := $(if $(filter 1,$(VERIFY_REPORT_ALL)),--report-all=true,)
 override GATE_SIZING_ARGS = $(if $(GATE_CARGO_JOBS),--cargo-jobs="$(GATE_CARGO_JOBS)",) $(if $(GATE_LANES),--lane-concurrency="$(GATE_LANES)",) $(if $(GATE_VERIFY_MINUTES),--verify-minutes=$(call shell-quote,$(GATE_VERIFY_MINUTES)),)
-ifneq ($(findstring __INVALID_DAGGER_VAR__,$(DAGGER_ENGINE) $(DAGGER_DOCKER_HOST) $(GATE_CARGO_JOBS) $(GATE_LANES) $(GATE_VERIFY_MINUTES) $(LANE_CACHE_BUST) $(VERIFY_REPORT_ALL) $(ACCOUNT_RELAY_URL))$(filter-out $(addsuffix =%,$(DAGGER_SETTING_NAMES)) __MISSING_DAGGER_MAIN_WORKTREE__,$(DAGGER_SETTINGS)),)
+ifneq ($(findstring __INVALID_DAGGER_VAR__,$(DAGGER_ENGINE) $(DAGGER_DOCKER_HOST) $(GATE_CARGO_JOBS) $(GATE_LANES) $(GATE_VERIFY_MINUTES) $(LANE_CACHE_BUST) $(VERIFY_REPORT_ALL) $(ACCOUNT_RELAY_URL) $(GITVANE_NIX_CACHE_URL) $(GITVANE_NIX_CACHE_KEY))$(filter-out $(addsuffix =%,$(DAGGER_SETTING_NAMES)) __MISSING_DAGGER_MAIN_WORKTREE__,$(DAGGER_SETTINGS)),)
 $(error Invalid .env.dagger assignment)
 endif
 ifneq ($(filter __MISSING_DAGGER_MAIN_WORKTREE__,$(DAGGER_SETTINGS)),)
@@ -115,7 +119,7 @@ ifneq ($(filter-out 0 1,$(VERIFY_REPORT_ALL)),)
 $(error VERIFY_REPORT_ALL must be 0 or 1)
 endif
 
-override GATED_TARGETS := install-cli build-cli fmt lint lint-macos test generate-cargo-lockfile generate-license-notices test-store-sql lint-musl test-history-index test-package soak test-review-integration test-review-scale test-watch-recovery test-lease-contracts test-review-contracts test-daemon-lifecycle test-musl-daemon test-daemon-bootstrap-contract test-runtime-ownership test-owned-worker test-cargo-snapshot license-audit test-ci test-ci-tools guest-image guest-image-sources sidecars nix-package test-nix test-e2e-auto-fast-fixtures test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus verify-fast verify _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures gpui-macos-binary gpui-linux-binary gpui-bundle gpui-macos-dmg companion-ios-lib
+override GATED_TARGETS := install-cli build-cli fmt lint lint-macos test generate-cargo-lockfile generate-license-notices test-store-sql lint-musl test-history-index test-package soak test-review-integration test-review-scale test-watch-recovery test-lease-contracts test-review-contracts test-daemon-lifecycle test-musl-daemon test-daemon-bootstrap-contract test-runtime-ownership test-owned-worker test-cargo-snapshot license-audit test-ci test-ci-tools guest-image guest-image-sources sidecars nix-package nix-cache-fetch test-nix test-e2e-auto-fast-fixtures test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus verify-fast verify _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures gpui-macos-binary gpui-linux-binary gpui-bundle gpui-macos-dmg companion-ios-lib
 override LEASE_WRAP :=
 override GATE_WRAP :=
 override GATE_HELD :=
@@ -386,8 +390,13 @@ NIX_PACKAGE ?=
 NIX_PACKAGE_ARCH ?=
 .PHONY: nix-package
 nix-package:
-	@test -n "$(NIX_PACKAGE)" || { echo 'nix-package: set NIX_PACKAGE=<gitvane-daemon|gitvane-gpui>' >&2; exit 1; }
-	@$(DAGGER_RUN) nix-package --source=. --package-name="$(NIX_PACKAGE)" --arch="$(NIX_PACKAGE_ARCH)"
+	@test -n "$(NIX_PACKAGE)" || { echo 'nix-package: set NIX_PACKAGE=<gitvane-daemon|gitvane-gpui|webview-wpe>' >&2; exit 1; }
+	@$(DAGGER_RUN) nix-package --source=. --package-name="$(NIX_PACKAGE)" --arch="$(NIX_PACKAGE_ARCH)" $(NIX_CACHE_ARG)
+
+.PHONY: nix-cache-fetch
+nix-cache-fetch:
+	@test -n "$(GITVANE_NIX_CACHE_URL)" || { echo 'nix-cache-fetch: set GITVANE_NIX_CACHE_URL' >&2; exit 1; }
+	@$(DAGGER_RUN) nix-cache-fetch --source=. $(NIX_CACHE_ARG)
 
 .PHONY: test-e2e-auto-fast-fixtures
 test-e2e-auto-fast-fixtures:
@@ -420,6 +429,8 @@ verify-fast:
 	set --; \
 	lanes=$$(python3 tools/ci/gate.py precommand --label lane-targets --silence-seconds "$${GATE_SILENCE_SECONDS}" -- python3 tools/ci/touched_lanes.py); \
 	if [ -n "$$lanes" ]; then set -- "--lane-targets=$$lanes"; fi; \
+	nix_cache=$(call shell-quote,$(NIX_CACHE)); \
+	if [ -n "$$nix_cache" ]; then set -- "$$@" "--nix-cache=$$nix_cache"; fi; \
 	sdk="$${MACOS_SDK:-}"; \
 	if [ -z "$$sdk" ] && [ "$(GATE_HOST_OS)" = Darwin ]; then sdk=$$(python3 tools/ci/gate.py precommand --label macos-sdk --silence-seconds "$${GATE_SILENCE_SECONDS}" -- xcrun --sdk macosx --show-sdk-path); fi; \
 	if [ -n "$$sdk" ]; then \

@@ -757,7 +757,7 @@ fn preview_cookie(response: &[u8]) -> String {
         response.lines().filter_map(|line| line.strip_prefix("Set-Cookie: ")).collect();
     assert_eq!(cookies.len(), 1);
     let cookie = cookies[0].split(';').next().expect("capability cookie");
-    assert!(cookie.starts_with("__gitvane_preview_capability="));
+    assert!(cookie.starts_with("__gitvane_preview_capability_"));
     format!("Cookie: {cookie}\r\n")
 }
 
@@ -840,6 +840,27 @@ fn preview_forwarding_binds_loopback_routes_declared_port_and_tears_down() {
     forwarder.stop().expect("stop forwarder");
     assert!(!forwarder.is_available());
     assert!(TcpStream::connect(address).is_err());
+}
+
+#[test]
+fn two_previews_in_one_browser_keep_their_own_cookie() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let start = || {
+        let backend = preview_backend(Arc::clone(&seen), 200, 0, Duration::ZERO, false);
+        PreviewForwarder::start(backend, 3000).expect("forwarder")
+    };
+    let [first, second] = [start(), start()];
+    let (first_address, first_cookie) = preview_authorize(&first);
+    let (second_address, second_cookie) = preview_authorize(&second);
+    let name = |cookie: &str| cookie.split('=').next().expect("name").to_owned();
+    assert_ne!(name(&first_cookie), name(&second_cookie));
+    let both = format!("{}; {}", first_cookie.trim_end(), &second_cookie["Cookie: ".len()..]);
+    for address in [first_address, second_address] {
+        assert!(preview_request(address, "/app", &both).starts_with(b"HTTP/1.1 200"));
+    }
+    let observed = seen.lock().expect("observations");
+    assert_eq!(observed.len(), 2);
+    assert!(observed.iter().all(|entry| !entry.2.contains("__gitvane_preview_capability")));
 }
 
 #[test]

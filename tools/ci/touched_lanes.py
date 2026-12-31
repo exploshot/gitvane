@@ -13,6 +13,19 @@ DEFAULT_LOCAL = "HEAD"
 PACKAGES_OPTION = "--packages"
 CRATES_DIR = "crates"
 MANIFEST = "Cargo.toml"
+OWN_LOCKFILE = "Cargo.lock"
+NIX_LANE_DIRECTORY = "crates/webview-wpe"
+NIX_LANE_SOURCES = ("nix/webview-wpe.nix", "nix/wpewebkit.nix", "crates/webview-wire/",
+                    "crates/shared-errors/", "Cargo.toml", "rustfmt.toml", "rust-toolchain.toml")
+WORKSPACE_MANIFEST = "Cargo.toml"
+NIX_LANE_INHERITORS = ("crates/shared-errors", "crates/webview-wire")
+INHERITED_TABLES = ("dependencies", "build-dependencies")
+ERRORS_DIRECTORY = "crates/shared-errors/"
+ERRORS_ROOT = ERRORS_DIRECTORY + "src/lib.rs"
+ERRORS_FOR_NIX_LANE = (ERRORS_DIRECTORY + "Cargo.toml", ERRORS_DIRECTORY + "src/webview_helper.rs",
+                       ERRORS_DIRECTORY + "src/webview_wire.rs")
+NIX_LANE_MARKER = "ebview"
+VM_ONLY_TEST_TARGETS = {("webview-wpe", "page")}
 LIB_TARGET = "lib"
 CONSOLIDATED_SOURCE = "tools/ci/cargo_test_targets.py"
 CONSOLIDATED_REGISTRY = "PACKAGES"
@@ -47,21 +60,48 @@ def lane_crate_directory(path, directories):
     return max(owners, key=len) if owners else None
 
 
+def inherited_entries(name):
+    workspace = tomllib.loads(git("show", f"{name}:{WORKSPACE_MANIFEST}"))["workspace"]
+    used = set()
+    for directory in NIX_LANE_INHERITORS:
+        manifest = tomllib.loads(git("show", f"{name}:{directory}/{MANIFEST}"))
+        for table in INHERITED_TABLES:
+            used.update(manifest.get(table, {}))
+    return (workspace.get("package"),
+            {entry: workspace["dependencies"].get(entry) for entry in sorted(used)})
+
+
+def reaches_nix_lane(base, head, path):
+    if not path.startswith(NIX_LANE_SOURCES):
+        return False
+    if base is None:
+        return True
+    if path == WORKSPACE_MANIFEST:
+        return inherited_entries(base) != inherited_entries(head)
+    if path == ERRORS_ROOT:
+        changes = git("diff", "-U0", base, head, "--", path).splitlines()
+        return any(line.startswith(("+", "-")) and NIX_LANE_MARKER in line for line in changes)
+    return not path.startswith(ERRORS_DIRECTORY) or path in ERRORS_FOR_NIX_LANE
+
+
 def touched_crate_directories(base, head, files):
     if base is None:
         paths = files
     else:
         paths = filter(None, git("diff", "--no-renames", "-z", "--name-only", base, head,
-                                 "--", CRATES_DIR).split("\0"))
+                                 "--", CRATES_DIR, *NIX_LANE_SOURCES).split("\0"))
     directories = {path[:-len(MANIFEST) - 1] for path in files
                    if path.endswith("/" + MANIFEST)}
     touched = set()
     for path in paths:
+        if NIX_LANE_DIRECTORY in directories and reaches_nix_lane(base, head, path):
+            touched.add(NIX_LANE_DIRECTORY)
         directory = lane_crate_directory(path, directories)
         if directory is None:
             continue
         inside = path[len(directory) + 1:]
-        if inside == MANIFEST or inside.startswith(COVERED_DIRECTORIES):
+        own_workspace = f"{directory}/{OWN_LOCKFILE}" in files
+        if own_workspace or inside == MANIFEST or inside.startswith(COVERED_DIRECTORIES):
             touched.add(directory)
     return touched
 
@@ -115,7 +155,7 @@ def lane_package_targets(name, directory, manifest, files):
     targets = {LIB_TARGET} if LIB_SOURCE in inside else set()
     declared = manifest.get("test", [])
     covered = set()
-    unbuilt = (registry_entries(name, UNBUILT_REGISTRY)
+    unbuilt = (VM_ONLY_TEST_TARGETS | registry_entries(name, UNBUILT_REGISTRY)
                if any(REQUIRED_FEATURES in entry for entry in declared) else set())
     for entry in declared:
         path = entry.get("path", f"tests/{entry['name']}.rs")

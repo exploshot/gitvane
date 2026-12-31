@@ -1,0 +1,49 @@
+[workspace]
+
+[package]
+name = "webview-wpe"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Helper process that shows one preview page with WPE WebKit"
+publish = false
+build = "build.rs"
+autotests = false
+
+[lib]
+name = "webview_wpe"
+path = "src/lib.rs"
+test = false
+
+[[bin]]
+name = "gitvane-webview"
+path = "src/main.rs"
+test = false
+
+[features]
+isolated-host = []
+
+[dependencies]
+rustix = { version = "1.1.4", features = ["fs", "net", "stdio"] }
+shared-errors = { path = "../shared-errors" }
+webview-wire = { path = "../webview-wire" }
+
+[dev-dependencies]
+rustix = { version = "1.1.4", features = ["process"] }
+serde_json = "1"
+
+[build-dependencies]
+pkg-config = "0.3.34"
+
+[[test]]
+name = "rules"
+path = "tests/rules.rs"
+
+[[test]]
+name = "helper"
+path = "tests/helper.rs"
+
+[[test]]
+name = "page"
+path = "tests/page.rs"
+required-features = ["isolated-host"]

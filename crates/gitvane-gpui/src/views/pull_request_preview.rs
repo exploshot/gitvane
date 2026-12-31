@@ -1,6 +1,6 @@
 use crate::element_ids;
 use crate::messages::{
-    MessageKey, MessageKind, MessageSeverity, dismiss_group, push_failure, push_note,
+    MessageKey, MessageKind, MessageSeverity, ToastAction, dismiss_group, push_failure, push_note,
 };
 use crate::organisms::modal_around;
 use std::rc::Rc;
@@ -34,8 +34,8 @@ use crate::jobs::{
 use crate::model::{
     ComparisonAction, ComparisonView, PreviewAction, PreviewComparison, PreviewComponents,
     PreviewFile, PreviewModel, PreviewPanelView, PreviewPlaces, PreviewSide, PreviewTarget,
-    PreviewViewport, RepositoryPullRequestsAction, preview_export_result, preview_pair_refusal,
-    preview_rejection_line,
+    PreviewViewport, RepositoryPullRequestsAction, halts_preview_page, preview_export_result,
+    preview_pair_refusal, preview_rejection_line, reopens_preview_page,
 };
 use crate::organisms::{
     PreviewDock, RepositoryPullRequestsHandler, discard_confirmation, preview_configuration_dialog,
@@ -59,6 +59,11 @@ struct PreviewPage {
     loaded: bool,
     routes: Option<(String, PreviewFileRoutes)>,
     indexing: Arc<AtomicBool>,
+    halted: bool,
+    documented: bool,
+    // an app-finds-it-missing-before-anything-ran refusal
+    // opens the browser on its own; anything after a page started instead.
+    started: bool,
 }
 
 impl Drop for PreviewPage {
@@ -446,20 +451,7 @@ impl PullRequestPreviewHost {
                     );
                 }
             }
-            PreviewAction::OpenBrowser => {
-                if let Some((identity, generation)) = model.live_page() {
-                    self.spawn_tracked(
-                        copy::JOB_OPENING_PREVIEW_PAGE,
-                        runtime.preview_page_address(identity, generation),
-                        cx,
-                        |view, address, cx| {
-                            let url = address.map(|address| address.map(|(url, _)| url));
-                            let failed = copy::PREVIEW_LINK_FAILED;
-                            open_external(url, failed, &view.messages, None, cx);
-                        },
-                    );
-                }
-            }
+            PreviewAction::OpenBrowser => self.open_preview_in_browser(side, cx),
             PreviewAction::Stop => {
                 if let Some((identity, generation)) = model.begin_stop() {
                     self.finish_preview(
@@ -521,15 +513,31 @@ impl PullRequestPreviewHost {
                 }
             }
             PreviewAction::Navigate(navigation) => {
-                if let Some(view) =
-                    self.preview_pages.side(side).and_then(|page| page.view.as_ref())
-                {
+                let page = self.preview_pages.side_mut(side);
+                if page.as_ref().is_some_and(|page| reopens_preview_page(navigation, page.halted)) {
+                    *page = None;
+                } else if let Some(view) = page.as_ref().and_then(|page| page.view.as_ref()) {
                     view.navigate(navigation);
                 }
             }
         }
         self.settle_preview(side, cx);
         cx.notify();
+    }
+
+    fn open_preview_in_browser(&mut self, side: PreviewSide, cx: &mut Context<Self>) {
+        let Some((identity, generation)) = self.preview_side(side).live_page() else {
+            return;
+        };
+        self.spawn_tracked(
+            copy::JOB_OPENING_PREVIEW_PAGE,
+            self.runtime.preview_page_address(identity, generation),
+            cx,
+            |view, address, cx| {
+                let url = address.map(|address| address.map(|(url, _)| url));
+                open_external(url, copy::PREVIEW_LINK_FAILED, &view.messages, None, cx);
+            },
+        );
     }
 
     fn set_installing(&mut self, installing: bool) {
@@ -739,6 +747,9 @@ impl PullRequestPreviewHost {
             loaded: false,
             routes: None,
             indexing: Arc::default(),
+            halted: false,
+            documented: false,
+            started: false,
         });
         self.sync_preview_line(element_ids::PREVIEW_COMPONENTS_GROUP, side, None, cx);
         let Some(key) = live else {
@@ -853,7 +864,9 @@ impl PullRequestPreviewHost {
         document: WebViewDocument,
         cx: &mut Context<Self>,
     ) -> Option<RuntimeFuture<PreviewAdapterSnapshot>> {
-        let components = &mut self.preview_pages.current(side, key)?.components;
+        let page = self.preview_pages.current(side, key)?;
+        page.documented = true;
+        let components = &mut page.components;
         components.begin_document(document.number);
         cx.notify();
         let message = match document.message.filter(|_| !components.ended())? {
@@ -880,7 +893,7 @@ impl PullRequestPreviewHost {
             return;
         };
         if let Err(error) = page.components.settle(document, outcome) {
-            let failure = Some((copy::PREVIEW_COMPONENTS_FAILED, vec![error.to_string()]));
+            let failure = Some((copy::PREVIEW_COMPONENTS_FAILED, vec![error.to_string()], None));
             self.sync_preview_line(element_ids::PREVIEW_COMPONENTS_GROUP, side, failure, cx);
         }
         self.publish_preview_page(side, key, cx);
@@ -940,23 +953,49 @@ impl PullRequestPreviewHost {
         let Some(page) = self.preview_pages.current(side, key) else {
             return;
         };
-        let line = match event {
-            WebViewEvent::Started => None,
+        page.halted |= halts_preview_page(event, page.documented);
+        let line: Option<(&'static str, Option<ToastAction>)> = match event {
+            WebViewEvent::Started => {
+                page.started = true;
+                page.halted = false;
+                None
+            }
             WebViewEvent::Finished | WebViewEvent::Document | WebViewEvent::Link => return,
-            WebViewEvent::Failed => Some(copy::PREVIEW_PAGE_FAILED),
-            WebViewEvent::Refused => Some(copy::PREVIEW_PAGE_REFUSED),
-            WebViewEvent::Crashed => Some(copy::PREVIEW_PAGE_CRASHED),
+            WebViewEvent::Failed => Some((copy::PREVIEW_PAGE_FAILED, None)),
+            WebViewEvent::Refused | WebViewEvent::Left => Some((copy::PREVIEW_PAGE_REFUSED, None)),
+            WebViewEvent::Crashed => Some((copy::PREVIEW_PAGE_CRASHED, None)),
             WebViewEvent::Unavailable(reason) => {
+                let before_anything_ran = !page.started;
                 page.view = None;
                 cx.notify();
-                Some(match reason {
-                    WebViewUnavailable::Platform => copy::PREVIEW_PAGE_UNSUPPORTED,
-                    WebViewUnavailable::Outdated => copy::PREVIEW_PAGE_OUTDATED,
-                    WebViewUnavailable::Policy => copy::PREVIEW_PAGE_UNRESTRICTED,
-                })
+                let opens_browser = before_anything_ran
+                    && matches!(reason, WebViewUnavailable::Missing | WebViewUnavailable::Sandbox);
+                let line = match (reason, opens_browser) {
+                    (WebViewUnavailable::Platform, _) => copy::PREVIEW_PAGE_UNSUPPORTED,
+                    (WebViewUnavailable::Outdated, _) => copy::PREVIEW_PAGE_OUTDATED,
+                    (WebViewUnavailable::Policy, _) => copy::PREVIEW_PAGE_UNRESTRICTED,
+                    (WebViewUnavailable::Missing, true) => {
+                        copy::PREVIEW_PAGE_BUILTIN_MISSING_OPENED_BROWSER
+                    }
+                    (WebViewUnavailable::Missing, false) => copy::PREVIEW_PAGE_BUILTIN_MISSING,
+                    (WebViewUnavailable::Sandbox, true) => {
+                        copy::PREVIEW_PAGE_SANDBOX_REFUSED_OPENED_BROWSER
+                    }
+                    (WebViewUnavailable::Sandbox, false) => copy::PREVIEW_PAGE_SANDBOX_REFUSED,
+                };
+                if opens_browser {
+                    self.open_preview_in_browser(side, cx);
+                    Some((line, None))
+                } else {
+                    let view = cx.entity().downgrade();
+                    let action = ToastAction::new(copy::CI_OPEN_IN_BROWSER, move |_, cx| {
+                        let _ = view.update(cx, |view, cx| view.open_preview_in_browser(side, cx));
+                    });
+                    Some((line, Some(action)))
+                }
             }
         };
-        let line = line.map(|line| (line, Vec::new()));
+        let line = line.map(|(line, action)| (line, Vec::new(), action));
         self.sync_preview_line(element_ids::PREVIEW_PAGE_GROUP, side, line, cx);
     }
 
@@ -1087,7 +1126,8 @@ impl PullRequestPreviewHost {
 
     fn sync_preview_message(&mut self, side: PreviewSide, cx: &mut Context<Self>) {
         let model = self.preview_side(side);
-        let line = model.unavailable_message().map(|line| (line, model.unavailable_details()));
+        let line =
+            model.unavailable_message().map(|line| (line, model.unavailable_details(), None));
         self.sync_preview_line(element_ids::PREVIEW_UNAVAILABLE_GROUP, side, line, cx);
     }
 
@@ -1099,12 +1139,12 @@ impl PullRequestPreviewHost {
         &mut self,
         group: &str,
         side: PreviewSide,
-        line: Option<(&'static str, Vec<String>)>,
+        line: Option<(&'static str, Vec<String>, Option<ToastAction>)>,
         cx: &mut Context<Self>,
     ) {
         let group = self.preview_line_group(group, side, cx.entity_id());
         self.messages.update(cx, |messages, cx| match line {
-            Some((line, details)) => {
+            Some((line, details, action)) => {
                 let code = std::iter::once(line)
                     .chain(details.iter().map(String::as_str))
                     .collect::<Vec<_>>()
@@ -1113,7 +1153,7 @@ impl PullRequestPreviewHost {
                 let key =
                     MessageKey { group, kind: MessageKind::PreviewUnavailable, code: Some(code) };
                 let severity = MessageSeverity::Error;
-                messages.push_keyed_lines_in(key, severity, None, line, &details, cx);
+                messages.push_keyed_lines_in_with_action(key, severity, line, &details, action, cx);
             }
             None => messages.dismiss_group(&group, cx),
         });

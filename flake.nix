@@ -65,6 +65,11 @@
               freetype
             ];
 
+          linuxWpeDeps = pkgs.lib.optionals pkgs.stdenv.isLinux [
+            self.packages.${system}.wpewebkit
+            pkgs.libwpe
+          ];
+
           darwinDeps = with pkgs;
             lib.optionals stdenv.isDarwin [ apple-sdk_15 ];
         in
@@ -72,6 +77,10 @@
           packages = pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
             gitvane-daemon = import ./nix/gitvane-daemon.nix { inherit pkgs crane; };
             wpewebkit = import ./nix/wpewebkit.nix { inherit pkgs; };
+            webview-wpe = import ./nix/webview-wpe.nix {
+              inherit pkgs crane rustToolchain;
+              wpewebkit = self.packages.${system}.wpewebkit;
+            };
             gitvane-resources = import ./nix/gitvane-resources.nix {
               inherit pkgs;
               daemonBundle = self.packages.${system}.gitvane-daemon;
@@ -84,6 +93,7 @@
               inherit pkgs crane rustToolchain;
               resources = self.packages.${system}.gitvane-resources;
               runtimeLibraries = linuxGpuiDeps;
+              webviewWpe = self.packages.${system}.webview-wpe;
               buildCommit = self.shortRev or (pkgs.lib.removeSuffix "-dirty" (self.dirtyShortRev or ""));
             };
             agent-guest-image = import ./nix/agent-guest-image.nix {
@@ -127,35 +137,46 @@
             default = gitvane-gpui;
           };
 
-          devShells.default = pkgs.mkShell {
-            buildInputs = [
-              rustToolchain
-              daggerCli
-              pkgs.git
-              pkgs.watchexec
-              pkgs.pkg-config
-              pkgs.openssl
-              pkgs.direnv
-              pkgs.python3
-              pkgs.oras
-              pkgs.cosign
-            ] ++ linuxGpuiDeps ++ darwinDeps;
+          devShells = {
+            default = pkgs.mkShell {
+              buildInputs = [
+                rustToolchain
+                daggerCli
+                pkgs.git
+                pkgs.watchexec
+                pkgs.pkg-config
+                pkgs.openssl
+                pkgs.direnv
+                pkgs.python3
+                pkgs.oras
+                pkgs.cosign
+              ] ++ linuxGpuiDeps ++ darwinDeps;
 
-            shellHook = ''
-              export PATH="${pkgs.git}/bin:$PATH:$HOME/.local/bin"
-              export NGG_GIT_REAL_BIN="${pkgs.git}/bin/git"
-              root="$(git rev-parse --show-toplevel 2>/dev/null)"
-              if [ -n "$root" ] && cmp -s "$root/flake.nix" ${./flake.nix} \
-                && [ -f "$root/.envrc.local" ] && [ -z "$(git -C "$root" ls-files -- ':(icase).envrc.local')" ]; then
-                . "$root/.envrc.local"
-              fi
-              unset root
-            '' + pkgs.lib.optionalString pkgs.stdenv.isLinux ''
-              export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath linuxGpuiDeps}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-              export __EGL_VENDOR_LIBRARY_FILENAMES="${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json"
-              export LIBGL_DRIVERS_PATH="${pkgs.mesa}/lib/dri"
-              export GBM_BACKENDS_PATH="${pkgs.mesa}/lib/gbm"
-            '';
+              shellHook = ''
+                export PATH="${pkgs.git}/bin:$PATH:$HOME/.local/bin"
+                export NGG_GIT_REAL_BIN="${pkgs.git}/bin/git"
+                root="$(git rev-parse --show-toplevel 2>/dev/null)"
+                if [ -n "$root" ] && cmp -s "$root/flake.nix" ${./flake.nix} \
+                  && [ -f "$root/.envrc.local" ] && [ -z "$(git -C "$root" ls-files -- ':(icase).envrc.local')" ]; then
+                  . "$root/.envrc.local"
+                fi
+                unset root
+              '' + pkgs.lib.optionalString pkgs.stdenv.isLinux ''
+                export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath linuxGpuiDeps}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+                export __EGL_VENDOR_LIBRARY_FILENAMES="${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json"
+                export LIBGL_DRIVERS_PATH="${pkgs.mesa}/lib/dri"
+                export GBM_BACKENDS_PATH="${pkgs.mesa}/lib/gbm"
+              '';
+            };
+          } // pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
+            webview = pkgs.mkShell {
+              inputsFrom = [ self.devShells.${system}.default ];
+              buildInputs = linuxWpeDeps;
+              shellHook = ''
+                export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath linuxWpeDeps}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+                export GITVANE_WEBVIEW_BWRAP="${pkgs.bubblewrap}/bin/bwrap"
+              '';
+            };
           };
         });
 }

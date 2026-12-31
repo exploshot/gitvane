@@ -1201,6 +1201,19 @@ impl MessageCentre {
         self.publish(origin, severity, summary.into(), lines_detail(lines), None, cx);
     }
 
+    pub fn push_keyed_lines_in_with_action(
+        &mut self,
+        key: MessageKey,
+        severity: MessageSeverity,
+        summary: impl Into<SharedString>,
+        lines: &[String],
+        action: Option<ToastAction>,
+        cx: &mut Context<Self>,
+    ) {
+        let origin = MessageOrigin::keyed(key, None);
+        self.publish(origin, severity, summary.into(), lines_detail(lines), action, cx);
+    }
+
     pub fn dismiss_group_except(&mut self, group: &str, codes: &[&str], cx: &mut Context<Self>) {
         self.dismiss_matching(
             |key| {

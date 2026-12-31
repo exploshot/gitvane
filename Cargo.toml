@@ -4,6 +4,7 @@ exclude = ["vendor"]
 members = [
     "crates/shared-errors",
     "crates/shared-types",
+    "crates/webview-wire",
     "crates/git-engine",
     "crates/gitvane-core",
     "crates/review-analysis",
@@ -63,6 +64,7 @@ openssl = "=0.10.81"
 notify = "=7.0.0"
 shared-errors = { path = "crates/shared-errors" }
 shared-types = { path = "crates/shared-types" }
+webview-wire = { path = "crates/webview-wire" }
 git-engine = { path = "crates/git-engine" }
 lore-engine = { path = "crates/lore-engine" }
 gitvane-cli = { path = "crates/cli" }

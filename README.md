@@ -154,6 +154,8 @@ To build the test packages, follow [`docs/install-testers.md`](docs/install-test
 
 Enter the Nix development shell with `nix develop`, or run `direnv allow` once. It provides the pinned Rust toolchain and Dagger. Builds and tests run in Dagger, so Docker must be running; copy `.env.dagger.example` to `.env.dagger` to use another engine.
 
+The gate checks `crates/webview-wpe` only when `GITVANE_NIX_CACHE_URL` and `GITVANE_NIX_CACHE_KEY` (environment or `.env.dagger`) name a Nix cache that holds WPE WebKit and its public key; without it the lane is skipped. `make nix-cache-fetch` tries the cache alone. To build from source by hand, leave the setting unset and run `make nix-package NIX_PACKAGE=webview-wpe NIX_PACKAGE_ARCH=x86_64-linux`; on an Apple silicon engine leave `NIX_PACKAGE_ARCH` out.
+
 ```sh
 make gpui-macos-binary   # desktop app, into dist/gpui-macos/
 make gpui-linux-binary   # desktop app, into dist/gpui-linux/

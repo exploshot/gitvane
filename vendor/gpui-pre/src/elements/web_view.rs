@@ -1,10 +1,11 @@
 use crate::{
-    App, Bounds, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
-    IntoElement, LayoutId, MouseDownEvent, Pixels, Style, StyleRefinement, Styled, Window,
+    App, Bounds, Corners, CursorStyle, Element, ElementId, FocusHandle, Global, GlobalElementId,
+    Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId, MouseDownEvent, Pixels,
+    RenderImage, Style, StyleRefinement, Styled, Window,
 };
 use futures::{StreamExt, channel::mpsc};
 use refineable::Refineable;
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 const LOOPBACK_PREFIX: &str = "http://127.0.0.1:";
 const URL_PORT_ENDS: [char; 3] = ['/', '?', '#'];
@@ -24,6 +25,10 @@ pub enum WebViewUnavailable {
     Outdated,
     /// The network restriction could not be installed, so nothing was loaded.
     Policy,
+    /// This build of the platform has no web view of its own to show pages with.
+    Missing,
+    /// A web view process exists but could not be isolated, so nothing was loaded.
+    Sandbox,
 }
 
 /// A script that runs in the page, and the one channel through which the page can answer it.
@@ -70,6 +75,8 @@ pub enum WebViewEvent {
     Failed,
     /// A navigation, new window or download outside the policy was refused.
     Refused,
+    /// The page left its origin and the view has ended. Only a new view shows it again.
+    Left,
     /// The person followed a link to another site. See [`WebViewEvents::take_link`].
     Link,
     /// The process that renders the page ended.
@@ -179,24 +186,73 @@ pub trait PlatformWebView {
     fn navigate(&self, navigation: WebViewNavigation);
     /// Runs JavaScript in the main frame. Its result is dropped.
     fn run_script(&self, source: &str);
-    /// Shows the part of `bounds` that lies inside `visible`, in window coordinates.
-    fn place(&self, bounds: Bounds<Pixels>, visible: Bounds<Pixels>);
+    /// Shows the part of `bounds` that lies inside `visible`, in window coordinates, at the
+    /// window's current backing `scale_factor`. A platform whose native view scales its own
+    /// content (points, not device pixels) ignores `scale_factor`. `hitbox`, `window` and `cx`
+    /// let a platform without a native overlay view (see [`WebViewOpener`]) register its own
+    /// input and focus handling for the frame being painted; a platform with a native view
+    /// ignores them, since the platform delivers input to that view directly.
+    fn place(
+        &self,
+        bounds: Bounds<Pixels>,
+        visible: Bounds<Pixels>,
+        scale_factor: f32,
+        hitbox: &Hitbox,
+        focus: &FocusHandle,
+        window: &mut Window,
+        cx: &mut App,
+    );
     /// Hides the view and returns its keyboard focus to the window.
     fn hide(&self);
     /// Returns the keyboard focus to the window.
     fn release_focus(&self);
+    /// The cursor the page wants shown over it, for a platform that draws its own cursor instead
+    /// of a native view setting the system cursor itself. `None` leaves the window's cursor alone.
+    fn cursor(&self) -> Option<CursorStyle> {
+        None
+    }
     /// The address of the document in the main frame.
     fn url(&self) -> Option<String> {
         None
     }
+    /// The newest page frame ready to paint, for a platform that draws the page through GPUI's
+    /// own image path instead of a native overlay. See [`WebViewOpener`].
+    fn image(&self) -> Option<Arc<RenderImage>> {
+        None
+    }
+    /// Tells the platform its image was painted and the slot behind it may be reused.
+    fn image_taken(&self) {}
+}
+
+/// Lets a platform without a native overlay view show a [`WebViewHandle`] by drawing its frames
+/// through GPUI's own image path. Registered once with [`set_web_view_opener`]; a platform with a
+/// native view (see [`PlatformWindow::open_web_view`]) needs none of this.
+pub trait WebViewOpener: 'static {
+    /// Starts showing the page restricted to `port`. Same contract as
+    /// [`PlatformWindow::open_web_view`], with the window and app available for scheduling work.
+    fn open(
+        &self,
+        window: &Window,
+        cx: &App,
+        port: u16,
+        script: Option<&WebViewScript>,
+        events: WebViewEventSender,
+        focused: WebViewFocusSender,
+    ) -> Result<Box<dyn PlatformWebView>, WebViewUnavailable>;
+}
+
+struct WebViewOpenerGlobal(Rc<dyn WebViewOpener>);
+
+impl Global for WebViewOpenerGlobal {}
+
+/// Registers `opener` so every [`WebViewHandle`] asks it before the platform window.
+pub fn set_web_view_opener(cx: &mut App, opener: Rc<dyn WebViewOpener>) {
+    cx.set_global(WebViewOpenerGlobal(opener));
 }
 
 /// Whether `url`, in serialized form, is a web address of another computer.
 pub fn is_remote_url(url: &str) -> bool {
-    let Some(rest) = REMOTE_SCHEMES
-        .iter()
-        .find_map(|scheme| url.strip_prefix(scheme))
-    else {
+    let Some(rest) = REMOTE_SCHEMES.iter().find_map(|scheme| url.strip_prefix(scheme)) else {
         return false;
     };
     let Some(server) = rest.split(URL_PORT_ENDS).next() else {
@@ -216,9 +272,7 @@ pub fn is_remote_url(url: &str) -> bool {
     !host.is_empty()
         && !LOCAL_HOSTS.contains(&host)
         && !host.starts_with(LOCAL_HOST_PREFIX)
-        && !LOCAL_MAPPED_PREFIXES
-            .iter()
-            .any(|prefix| host.starts_with(prefix))
+        && !LOCAL_MAPPED_PREFIXES.iter().any(|prefix| host.starts_with(prefix))
         && !host.ends_with(LOCAL_HOST_SUFFIX)
 }
 
@@ -234,21 +288,13 @@ pub fn loopback_route(port: u16, url: &str) -> Option<&str> {
     if !is_loopback_url(port, url) {
         return None;
     }
-    let rest = url
-        .strip_prefix(LOOPBACK_PREFIX)?
-        .strip_prefix(port.to_string().as_str())?;
-    rest.split(['?', '#'])
-        .next()
-        .filter(|route| route.starts_with('/'))
+    let rest = url.strip_prefix(LOOPBACK_PREFIX)?.strip_prefix(port.to_string().as_str())?;
+    rest.split(['?', '#']).next().filter(|route| route.starts_with('/'))
 }
 
 fn loopback_port(url: &str) -> Option<u16> {
-    let port = url
-        .strip_prefix(LOOPBACK_PREFIX)?
-        .split(URL_PORT_ENDS)
-        .next()?
-        .parse::<u16>()
-        .ok()?;
+    let port =
+        url.strip_prefix(LOOPBACK_PREFIX)?.split(URL_PORT_ENDS).next()?.parse::<u16>().ok()?;
     is_loopback_url(port, url).then_some(port)
 }
 
@@ -264,6 +310,7 @@ struct WebViewState {
     events: WebViewEventSender,
     slot: WebViewSlot,
     presence: u64,
+    focus_handle: Option<FocusHandle>,
 }
 
 /// Owns one web view that may only show the origin of one loopback port.
@@ -277,18 +324,22 @@ impl WebViewHandle {
         let port = loopback_port(url)?;
         let (events, receiver) = mpsc::unbounded();
         let mailbox = Rc::new(RefCell::new(WebViewMailbox::default()));
-        let receiver = WebViewEvents {
-            events: receiver,
-            mailbox: mailbox.clone(),
-        };
+        let receiver = WebViewEvents { events: receiver, mailbox: mailbox.clone() };
         let state = WebViewState {
             port,
             script,
             events: WebViewEventSender { events, mailbox },
             slot: WebViewSlot::Unopened(url.to_owned()),
             presence: 0,
+            focus_handle: None,
         };
         Some((Self(Rc::new(RefCell::new(state))), receiver))
+    }
+
+    /// The focus handle this view's element registers every frame, lazily created on first use.
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        let mut state = self.0.borrow_mut();
+        state.focus_handle.get_or_insert_with(|| cx.focus_handle()).clone()
     }
 
     /// Moves through the history of the page.
@@ -324,12 +375,23 @@ impl WebViewHandle {
             return;
         };
         let (focus, mut focused) = mpsc::unbounded();
-        let opened = window.platform_window.open_web_view(
-            state.port,
-            state.script.as_ref(),
-            state.events.clone(),
-            focus,
-        );
+        let opener = cx.try_global::<WebViewOpenerGlobal>().map(|global| global.0.clone());
+        let opened = match opener {
+            Some(opener) => opener.open(
+                window,
+                cx,
+                state.port,
+                state.script.as_ref(),
+                state.events.clone(),
+                focus,
+            ),
+            None => window.platform_window.open_web_view(
+                state.port,
+                state.script.as_ref(),
+                state.events.clone(),
+                focus,
+            ),
+        };
         state.slot = match opened {
             Ok(view) => {
                 view.load(url);
@@ -354,15 +416,32 @@ impl WebViewHandle {
     fn arrive(&self) -> WebViewPresence {
         let mut state = self.0.borrow_mut();
         state.presence += 1;
-        WebViewPresence {
-            handle: self.clone(),
-            presence: state.presence,
-        }
+        WebViewPresence { handle: self.clone(), presence: state.presence }
     }
 
     fn with_view(&self, run: impl FnOnce(&dyn PlatformWebView)) {
         if let WebViewSlot::Open(view) = &self.0.borrow().slot {
             run(view.as_ref());
+        }
+    }
+
+    fn image(&self) -> Option<Arc<RenderImage>> {
+        match &self.0.borrow().slot {
+            WebViewSlot::Open(view) => view.image(),
+            WebViewSlot::Unopened(_) | WebViewSlot::Unavailable => None,
+        }
+    }
+
+    fn image_taken(&self) {
+        if let WebViewSlot::Open(view) = &self.0.borrow().slot {
+            view.image_taken();
+        }
+    }
+
+    fn cursor(&self) -> Option<CursorStyle> {
+        match &self.0.borrow().slot {
+            WebViewSlot::Open(view) => view.cursor(),
+            WebViewSlot::Unopened(_) | WebViewSlot::Unavailable => None,
         }
     }
 }
@@ -388,10 +467,7 @@ pub struct WebView {
 
 /// Creates an element for `handle`. A handle may be in the tree once per frame.
 pub fn web_view(handle: &WebViewHandle) -> WebView {
-    WebView {
-        handle: handle.clone(),
-        style: StyleRefinement::default(),
-    }
+    WebView { handle: handle.clone(), style: StyleRefinement::default() }
 }
 
 impl Element for WebView {
@@ -426,8 +502,10 @@ impl Element for WebView {
         bounds: Bounds<Pixels>,
         _request_layout: &mut Self::RequestLayoutState,
         window: &mut Window,
-        _cx: &mut App,
+        cx: &mut App,
     ) -> Self::PrepaintState {
+        let focus_handle = self.handle.focus_handle(cx);
+        window.set_focus_handle(&focus_handle, cx);
         window.insert_hitbox(bounds, HitboxBehavior::Normal)
     }
 
@@ -453,13 +531,24 @@ impl Element for WebView {
         self.handle.open(window, cx);
         let visible = bounds.intersect(&hitbox.content_mask.bounds);
         let covered = visible.is_empty() || window.is_covered(hitbox);
-        self.handle.with_view(|view| {
-            if covered {
-                view.hide();
-            } else {
-                view.place(bounds, visible);
+        let scale_factor = window.scale_factor();
+        if covered {
+            self.handle.with_view(|view| view.hide());
+        } else {
+            let focus_handle = self.handle.focus_handle(cx);
+            self.handle.with_view(|view| {
+                view.place(bounds, visible, scale_factor, &*hitbox, &focus_handle, window, cx);
+            });
+        }
+        if !covered && let Some(image) = self.handle.image() {
+            let painted = window.paint_image(visible, visible, Corners::default(), image, 0, false);
+            if painted.is_ok() {
+                self.handle.image_taken();
             }
-        });
+        }
+        if !covered && let Some(cursor) = self.handle.cursor() {
+            window.set_cursor_style(cursor, hitbox);
+        }
         let handle = self.handle.clone();
         window.on_mouse_event(move |_: &MouseDownEvent, _, _, _| {
             handle.with_view(|view| view.release_focus());

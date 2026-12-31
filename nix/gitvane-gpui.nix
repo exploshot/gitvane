@@ -1,4 +1,4 @@
-{ pkgs, crane, rustToolchain, runtimeLibraries, resources, buildCommit }:
+{ pkgs, crane, rustToolchain, runtimeLibraries, resources, webviewWpe, buildCommit }:
 
 let
   build = import ./cached-rust.nix { inherit pkgs crane rustToolchain; };
@@ -29,6 +29,7 @@ build {
     patchelf --add-rpath ${pkgs.lib.makeLibraryPath libraries} $out/bin/${package}
     addDriverRunpath $out/bin/${package}
     cp -r --no-preserve=mode,ownership ${resources}/lib $out/lib
+    install -Dm755 ${webviewWpe}/bin/gitvane-webview $out/bin/gitvane-webview
     wrapProgram $out/bin/${package} --suffix PATH : ${pkgs.lib.makeBinPath runtimeTools} --run '
       if [ ! -d ${driverRoot} ]; then
         gitvane_default() {
@@ -40,6 +41,7 @@ build {
         gitvane_default VK_DRIVER_FILES ${mesa}/share/vulkan/icd.d
         gitvane_default __EGL_VENDOR_LIBRARY_FILENAMES ${mesa}/share/glvnd/egl_vendor.d/50_mesa.json
         gitvane_default LIBGL_DRIVERS_PATH ${mesa}/lib/dri
+        gitvane_default GBM_BACKENDS_PATH ${mesa}/lib/gbm
       fi'
   '';
   meta.mainProgram = package;

@@ -159,6 +159,11 @@ pub const PREVIEW_PAGE_REFUSED: &str =
 pub const PREVIEW_PAGE_UNSUPPORTED: &str =
     "The preview runs, but GitVane cannot show its page on this system yet.";
 pub const PREVIEW_PAGE_OUTDATED: &str = "GitVane can show the preview page on macOS 13.3 or later with the latest Safari update. This Mac runs an older version.";
+pub const PREVIEW_PAGE_BUILTIN_MISSING: &str = "This build of GitVane has no built-in page view.";
+pub const PREVIEW_PAGE_BUILTIN_MISSING_OPENED_BROWSER: &str = "This build of GitVane has no built-in page view. GitVane opened the preview in the normal browser, without GitVane's network limits.";
+pub const PREVIEW_PAGE_SANDBOX_REFUSED: &str =
+    "The preview page could not be isolated, so GitVane did not show it here.";
+pub const PREVIEW_PAGE_SANDBOX_REFUSED_OPENED_BROWSER: &str = "The preview could not be isolated here and was opened in your browser, without GitVane's network limits.";
 pub const PREVIEW_COMPONENTS_FAILED: &str =
     "The preview runs, but GitVane could not read the components of its page.";
 pub const PREVIEW_MAPPING_FAILED: &str =

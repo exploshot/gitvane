@@ -4,26 +4,12 @@
 
 let
   version = "2.52.6";
-  gstreamer = pkgs.gst_all_1.gstreamer.overrideAttrs (old: {
-    postInstall = (old.postInstall or "") + ''
-      rm $out/libexec/gstreamer-1.0/gst-plugins-doc-cache-generator
-    '';
-  });
-  gst-plugins-base = pkgs.gst_all_1.gst-plugins-base.override {
-    inherit gstreamer;
-    enableDocumentation = false;
-  };
-  gst-plugins-bad = pkgs.gst_all_1.gst-plugins-bad.override {
-    inherit gstreamer gst-plugins-base;
-    enableDocumentation = false;
-  };
 in
-(pkgs.webkitgtk_6_0.override {
-  inherit gst-plugins-base gst-plugins-bad;
-}).overrideAttrs (old: {
+pkgs.webkitgtk_6_0.overrideAttrs (old: {
   pname = "wpewebkit";
   inherit version;
   name = "wpewebkit-${version}";
+  separateDebugInfo = false;
 
   src = pkgs.fetchurl {
     url = "https://wpewebkit.org/releases/wpewebkit-${version}.tar.xz";

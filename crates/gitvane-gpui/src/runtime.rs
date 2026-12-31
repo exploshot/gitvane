@@ -16,6 +16,8 @@ mod stacks;
 pub mod account_watch;
 pub mod dashboard_startup;
 pub mod index_ready;
+#[cfg(target_os = "linux")]
+pub mod web_view;
 
 pub use automatic_reviews::{load_review_settings, save_review_settings};
 pub use ci_runs::CiLogRequest;

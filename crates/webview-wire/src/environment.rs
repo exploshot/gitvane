@@ -1,0 +1,15 @@
+pub const HELPER_RUNTIME_DIRECTORY_VARIABLE: &str = "XDG_RUNTIME_DIR";
+
+pub const HELPER_PRESERVED_VARIABLES: [&str; 9] = [
+    "FONTCONFIG_FILE",
+    "FONTCONFIG_PATH",
+    "GBM_BACKENDS_PATH",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "LIBGL_DRIVERS_PATH",
+    "TZ",
+    "__EGL_VENDOR_LIBRARY_FILENAMES",
+];
+
+pub const HELPER_PRIVATE_DIRECTORY_PREFIX: &str = "gitvane-webview-";

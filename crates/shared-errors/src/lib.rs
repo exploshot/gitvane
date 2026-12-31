@@ -16,6 +16,10 @@ pub const CHANGES_BY_HAND_CODE: &str = "discard_changes_by_hand";
 pub const SAVE_REQUIRED_CODE: &str = "discard_save_required";
 mod bisect;
 pub use bisect::BisectRejection;
+mod webview_wire;
+pub use webview_wire::WebviewWireRejection;
+mod webview_helper;
+pub use webview_helper::WebviewHelperFailure;
 mod merge_cleanup;
 pub use merge_cleanup::MergeCleanupCheck;
 
@@ -812,6 +816,10 @@ pub enum Error {
     Undo { reason: UndoRejection },
     #[error("{reason}")]
     Bisect { reason: BisectRejection },
+    #[error("{reason}")]
+    WebviewWire { reason: WebviewWireRejection },
+    #[error("{reason}")]
+    WebviewHelper { reason: WebviewHelperFailure },
     #[error("{source}")]
     Dispatch {
         phase: DispatchPhase,

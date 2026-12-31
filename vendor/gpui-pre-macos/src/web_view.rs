@@ -1,8 +1,8 @@
 use block2::{DynBlock, RcBlock};
 use gpui::{
-    Bounds, Pixels, PlatformWebView, WebViewEvent, WebViewEventSender, WebViewFocusSender,
-    WebViewMessage, WebViewNavigation, WebViewScript, WebViewUnavailable, is_loopback_url,
-    is_remote_url,
+    App, Bounds, FocusHandle, Hitbox, Pixels, PlatformWebView, WebViewEvent, WebViewEventSender,
+    WebViewFocusSender, WebViewMessage, WebViewNavigation, WebViewScript, WebViewUnavailable,
+    Window, is_loopback_url, is_remote_url,
 };
 use objc2::{
     ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
@@ -197,13 +197,8 @@ impl WebViewGuard {
     // A navigation without a target frame asks for a new window.
     fn permits(&self, action: &WKNavigationAction) -> bool {
         // SAFETY: These are plain property reads of a live navigation action.
-        let (download, target, request) = unsafe {
-            (
-                action.shouldPerformDownload(),
-                action.targetFrame(),
-                action.request(),
-            )
-        };
+        let (download, target, request) =
+            unsafe { (action.shouldPerformDownload(), action.targetFrame(), action.request()) };
         let (false, Some(target)) = (download, target) else {
             return false;
         };
@@ -327,16 +322,12 @@ impl Page {
     fn restrict(&self, rules: Option<&WKContentRuleList>) {
         let Some(rules) = rules else {
             self.state.replace(PageState::Refused);
-            self.guard
-                .report(WebViewEvent::Unavailable(WebViewUnavailable::Policy));
+            self.guard.report(WebViewEvent::Unavailable(WebViewUnavailable::Policy));
             return;
         };
         // SAFETY: The configuration's controller is shared with the web view it created.
         unsafe {
-            self.view
-                .configuration()
-                .userContentController()
-                .addContentRuleList(rules);
+            self.view.configuration().userContentController().addContentRuleList(rules);
         }
         if let PageState::Preparing(Some(url)) = self.state.replace(PageState::Restricted) {
             self.load(&url);
@@ -401,7 +392,16 @@ impl PlatformWebView for MacWebView {
         }
     }
 
-    fn place(&self, bounds: Bounds<Pixels>, visible: Bounds<Pixels>) {
+    fn place(
+        &self,
+        bounds: Bounds<Pixels>,
+        visible: Bounds<Pixels>,
+        _scale_factor: f32,
+        _hitbox: &Hitbox,
+        _focus: &FocusHandle,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) {
         // SAFETY: The superview is the live GPUI view the host was added to.
         let Some(parent) = (unsafe { self.host.superview() }) else {
             return;
@@ -409,10 +409,7 @@ impl PlatformWebView for MacWebView {
         let length = |pixels: Pixels| f64::from(f32::from(pixels));
         let window_height = parent.bounds().size.height;
         let host_frame = NSRect::new(
-            NSPoint::new(
-                length(visible.origin.x),
-                window_height - length(visible.bottom()),
-            ),
+            NSPoint::new(length(visible.origin.x), window_height - length(visible.bottom())),
             NSSize::new(length(visible.size.width), length(visible.size.height)),
         );
         let page_frame = NSRect::new(
@@ -469,11 +466,7 @@ pub(crate) fn open_web_view(
     // SAFETY: `native_view` is the live GPUIView, an `NSView` subclass, of an open window.
     let parent = unsafe { native_view.cast::<NSView>().as_ref() };
     let message_limit = script.map_or(0, |script| script.message_limit);
-    let ivars = WebViewGuardIvars {
-        port,
-        message_limit,
-        events,
-    };
+    let ivars = WebViewGuardIvars { port, message_limit, events };
     let guard = WebViewGuard::new(ivars, marker);
     let host = WebViewHost::new(marker);
     // SAFETY: The configuration is complete before the web view copies it, and the delegates are
@@ -481,23 +474,19 @@ pub(crate) fn open_web_view(
     let view = unsafe {
         let configuration = WKWebViewConfiguration::new(marker);
         configuration.setWebsiteDataStore(&WKWebsiteDataStore::nonPersistentDataStore(marker));
-        configuration
-            .preferences()
-            .setJavaScriptCanOpenWindowsAutomatically(false);
+        configuration.preferences().setJavaScriptCanOpenWindowsAutomatically(false);
         configuration.setAllowsAirPlayForMediaPlayback(false);
         restrict_network(&configuration)?;
         if let Some(script) = script {
             let controller = configuration.userContentController();
             let channel = NSString::from_str(&script.channel);
             controller.addScriptMessageHandler_name(ProtocolObject::from_ref(&*guard), &channel);
-            controller.addUserScript(
-                &WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
-                    WKUserScript::alloc(marker),
-                    &NSString::from_str(&script.source),
-                    WKUserScriptInjectionTime::AtDocumentStart,
-                    true,
-                ),
-            );
+            controller.addUserScript(&WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                WKUserScript::alloc(marker),
+                &NSString::from_str(&script.source),
+                WKUserScriptInjectionTime::AtDocumentStart,
+                true,
+            ));
         }
         let view = PageView::new(&configuration, focused, marker);
         view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*guard)));
@@ -511,11 +500,7 @@ pub(crate) fn open_web_view(
     host.addSubview(&view);
     parent.addSubview(&host);
     let web_view = MacWebView {
-        page: Rc::new(Page {
-            view,
-            state: RefCell::new(PageState::Preparing(None)),
-            guard,
-        }),
+        page: Rc::new(Page { view, state: RefCell::new(PageState::Preparing(None)), guard }),
         host,
     };
     compile_rules(port, &web_view.page, marker)?;
@@ -531,9 +516,7 @@ fn restrict_network(configuration: &WKWebViewConfiguration) -> Result<(), WebVie
     let supported = configuration.respondsToSelector(sel!(_setAllowedNetworkHosts:))
         && preferences.respondsToSelector(sel!(_setPeerConnectionEnabled:))
         && preferences.respondsToSelector(sel!(_setEnabled:forFeature:))
-        && WKPreferences::class()
-            .class_method(sel!(_features))
-            .is_some();
+        && WKPreferences::class().class_method(sel!(_features)).is_some();
     if !supported {
         return Err(WebViewUnavailable::Outdated);
     }
@@ -600,9 +583,7 @@ pub(crate) fn perform_edit_shortcut(native_view: &AnyObject, event: NonNull<AnyO
     };
     let focused = native_view.downcast_ref::<NSView>().is_some_and(|view| {
         view.subviews().iter().any(|child| {
-            child
-                .downcast_ref::<WebViewHost>()
-                .is_some_and(|host| host.focused_window().is_some())
+            child.downcast_ref::<WebViewHost>().is_some_and(|host| host.focused_window().is_some())
         })
     });
     if !focused {

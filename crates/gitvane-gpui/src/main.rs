@@ -490,6 +490,8 @@ fn main() {
             messages.clone(),
             cx,
         );
+        #[cfg(target_os = "linux")]
+        gitvane_gpui::runtime::web_view::install(cx);
         capture_component_bindings(cx);
         theme::apply(&settings.appearance, cx);
         if let Err(error) = registry.bind(cx) {

@@ -1,3 +1,4 @@
+use gpui::{WebViewEvent, WebViewNavigation};
 use providers::feedback::redact_for_remote;
 use shared_types::preview::PreviewIdentity;
 use workspace_runtime::preview_routes::shared_route;
@@ -78,4 +79,13 @@ impl PreviewPlaces {
         let (pull_request, route) = self.0.as_ref()?;
         (*pull_request == identity.pull_request_id).then_some(route)
     }
+}
+
+pub fn halts_preview_page(event: WebViewEvent, documented: bool) -> bool {
+    matches!(event, WebViewEvent::Crashed | WebViewEvent::Left)
+        || event == WebViewEvent::Failed && !documented
+}
+
+pub fn reopens_preview_page(navigation: WebViewNavigation, halted: bool) -> bool {
+    halted && navigation == WebViewNavigation::Reload
 }

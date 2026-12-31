@@ -120,9 +120,11 @@ SECONDS_PER_MINUTE = 60
 VERIFY_NUMERIC_OPTIONS = ('--cargo-jobs=', '--lane-concurrency=', '--verify-minutes=')
 LANE_TARGETS_OPTION = '--lane-targets='
 FAST_LANES_RECORD = '.gate.fast.lanes'
+NIX_CACHE_OPTION = '--nix-cache='
+NIX_LANE_PACKAGE = 'webview-wpe'
 LANE_ENTRY = re.compile(r'([A-Za-z0-9_-]+):([A-Za-z0-9_]+(?:,[A-Za-z0-9_]+)*)')
 CHANGED_PATHS_OPTION = '--changed-paths='
-VERIFY_OPTIONAL_FLAGS = ('--run-id=', '--macos-sdk=', CHANGED_PATHS_OPTION, LANE_TARGETS_OPTION)
+VERIFY_OPTIONAL_FLAGS = ('--run-id=', '--macos-sdk=', CHANGED_PATHS_OPTION, LANE_TARGETS_OPTION, NIX_CACHE_OPTION)
 NIX_RECOVERY = ('sudo launchctl kickstart -k system/systems.determinate.nix-daemon'
                 if sys.platform == 'darwin' else 'sudo systemctl restart nix-daemon')
 
@@ -1732,6 +1734,8 @@ def canonical_verify_command(command, source=None, fast=False):
             remaining = remaining[1:]
     if remaining and remaining[0].startswith(LANE_TARGETS_OPTION):
         remaining = remaining[1:]
+    if remaining and remaining[0].startswith(NIX_CACHE_OPTION):
+        remaining = remaining[1:]
     if remaining[:1] == ['--report-all=true']:
         remaining = remaining[1:]
     if remaining and remaining[0].startswith('--macos-sdk='):
@@ -1754,6 +1758,8 @@ def lane_record(args, revision):
         matched = LANE_ENTRY.fullmatch(entry)
         if matched is None:
             raise ValueError(f'lane targets entry {entry!r} is not package:target[,target]')
+        if matched.group(1) == NIX_LANE_PACKAGE and not lane_option(args.command, NIX_CACHE_OPTION):
+            continue
         lines.append(f"{matched.group(1)} {matched.group(2).replace(',', ' ')}")
     return '\n'.join([revision, *lines]) + '\n'
 

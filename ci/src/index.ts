@@ -1,7 +1,8 @@
 import { CacheSharingMode, Container, Directory, File, Secret, type Platform, argument, dag, func, object } from '@dagger.io/dagger'
 import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe.js'
 import { guestImage, guestImageSources } from './guest_image.js'
-import { nixPackage, nixTests } from './nix_package.js'
+import { nixCacheFetch, nixPackage, nixTests } from './nix_package.js'
+import { NIX_CACHE_ARCHITECTURE } from './nix_package_rules.js'
 import { sidecarBundle } from './sidecar_bundle.js'
 import { AUTO_SIZING, sizeGate, sizePackageTestJobs, sizeReleaseBuild, sizeRustTestThreads, sizeRustcTokens, sizeTestWorkers, type EngineCapacity, type ReleaseSizing } from './resource-sizing.js'
 import { MACOS_CLIPPY_LANE, CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes } from './verify-lane-names.js'
@@ -216,7 +217,7 @@ const laneRootSkips = (packageName: string) => {
   return names.length === 0 ? [] : ['--', ...names]
 }
 const ROOT_ONLY_SKIP_ARGS = ROOT_ONLY_TESTS.flatMap(test => ['--skip', test.name])
-const RUST_SOURCE = ['ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/dagger-lease/dagger-lease', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-account-launch.py', 'nix/guest-conflict-bundle-reader.py', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-mcp-channel.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-shell.h', 'nix/guest-services.h', 'nix/guest-services.py', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'nix/guest-claude-layer.py', 'nix/guest-crate-licences.py', 'docs/guest-image-licenses.md', 'nix/gitvane-gpui.nix', 'flake.nix', 'flake.lock', 'nix/verify-guest-kernel.py', 'packaging/linux/apparmor/**', 'packaging/linux/gitvane.desktop', 'packaging/macos/**', 'packaging/icons/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'vendor/gpui-*/**', 'vendor/PINS.toml', 'tools/ci/**', 'tools/ci/gate_summary.py', 'tools/ci/tests/fixtures/gate/**', 'tools/macos-dev-codesign-runner.sh', 'tools/macos-entitlements.plist', 'ci/src/index.ts', 'ci/src/verify-lanes.ts', 'ci/src/sharded_cargo_paths.json', 'ci/src/guest_image.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/owner-updates-main.json', '.github/rulesets/verified-protected-branches.json', '.github/workflows/*.yml', '.envrc', 'Makefile']
+const RUST_SOURCE = ['ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/dagger-lease/dagger-lease', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-account-launch.py', 'nix/guest-conflict-bundle-reader.py', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-mcp-channel.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-shell.h', 'nix/guest-services.h', 'nix/guest-services.py', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'nix/guest-claude-layer.py', 'nix/guest-crate-licences.py', 'docs/guest-image-licenses.md', 'nix/gitvane-gpui.nix', 'flake.nix', 'flake.lock', 'nix/verify-guest-kernel.py', 'packaging/linux/apparmor/**', 'packaging/linux/gitvane.desktop', 'packaging/macos/**', 'packaging/icons/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'vendor/gpui-*/**', 'vendor/PINS.toml', 'tools/ci/**', 'tools/ci/gate_summary.py', 'tools/ci/tests/fixtures/gate/**', 'tools/macos-dev-codesign-runner.sh', 'tools/macos-entitlements.plist', 'ci/src/index.ts', 'ci/src/verify-lanes.ts', 'ci/src/sharded_cargo_paths.json', 'ci/src/guest_image.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/owner-updates-main.json', '.github/rulesets/verified-protected-branches.json', '.github/workflows/*.yml', '.envrc', 'Makefile', 'nix/webview-wpe.nix', 'nix/wpewebkit.nix']
 const NOTICE_FILES: [string, string][] = [['LICENSE', 'LICENSE'], ['NOTICE', 'NOTICE'], ['THIRD_PARTY_NOTICES.txt', 'THIRD_PARTY_NOTICES.txt'], ['vendor/libgit2-sys/libgit2/COPYING', 'LIBGIT2_COPYING'], ['vendor/gpui-kit-assets/LICENSE-LUCIDE', 'LICENSE-LUCIDE']]
 const withNotices = (output: Directory, source: Directory): Directory => NOTICE_FILES.reduce((directory, [from, to]) => directory.withFile(to, source.file(from)), output)
 const DOC_TESTS = 'docs/tests'
@@ -309,6 +310,10 @@ const SOAK_SCRIPT = 'tools/ci/soak.py'
 const MAX_SOAK_RUNS = 2_147_483_647
 const PACKAGE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 const LANE_TEST_TARGET_PATTERN = /^[A-Za-z0-9_]+$/
+const NIX_LANE_PACKAGE = 'webview-wpe'
+const NIX_LANE_TEST_TARGETS = ['rules', 'helper']
+const NIX_LANE_LIB_TARGET = 'lib'
+const NIX_LANE_SKIP_REASON = 'no Nix cache is set; build by hand with make nix-package NIX_PACKAGE=webview-wpe'
 const FAST_GATE_BUDGET_MINUTES = 15
 const FAST_GATE_BUDGET_MS = FAST_GATE_BUDGET_MINUTES * 60_000
 
@@ -485,8 +490,16 @@ export class Ci {
    * Builds one flake package for Linux in the pinned nix container and returns its output listing.
    */
   @func()
-  async nixPackage(@argument({ ignore: SOURCE_IGNORE }) source: Directory, packageName: string, arch: string = ''): Promise<string> {
-    return nixPackage(source, packageName, arch)
+  async nixPackage(@argument({ ignore: SOURCE_IGNORE }) source: Directory, packageName: string, arch: string = '', nixCache: string = ''): Promise<string> {
+    return nixPackage(source, packageName, arch, nixCache)
+  }
+
+  /**
+   * Fetches the page view engine from the Nix cache without building anything.
+   */
+  @func()
+  async nixCacheFetch(@argument({ ignore: SOURCE_IGNORE }) source: Directory, nixCache: string): Promise<string> {
+    return nixCacheFetch(source, nixCache)
   }
 
   /**
@@ -1431,7 +1444,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withWorkdir('/src'),
       runId,
     )
-      .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs', 'ci/tests/resource-sizing.test.mjs', 'ci/tests/guest-image.test.mjs', 'ci/tests/lease-memory-sizing.test.mjs'])
+      .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs', 'ci/tests/resource-sizing.test.mjs', 'ci/tests/guest-image.test.mjs', 'ci/tests/lease-memory-sizing.test.mjs', 'ci/tests/nix-package.test.mjs'])
       .withFile(CHANGED_PATHS_FILE, changedPaths ?? emptyChangedPaths())
       .withExec(['python3', PARALLEL_UNITTEST, 'run', '--start', CI_TESTS, '--jobs', String(jobs), '--fail-on-skip', '--changed-paths', CHANGED_PATHS_FILE])
       .withExec(['python3', 'tools/ci/license_inventory.py', '--check-notices', 'Cargo.lock', 'THIRD_PARTY_NOTICES.txt'])
@@ -1481,14 +1494,14 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, laneTargets: string = '', verifyMinutes: number = DEFAULT_VERIFY_MINUTES, changedPaths?: File, lanes: string = '', buildCommit: string = '', outsideMinutes: number = 0): Promise<string> {
+  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, laneTargets: string = '', verifyMinutes: number = DEFAULT_VERIFY_MINUTES, changedPaths?: File, lanes: string = '', buildCommit: string = '', outsideMinutes: number = 0, nixCache: string = ''): Promise<string> {
     const outside = outsideMinutes !== 0
     if (outside && tests) throw new Error('outside checks run with --tests=false')
     const timeoutMs = outside ? outsideTimeoutMs(outsideMinutes) : verifyTimeoutMs(verifyMinutes)
     const laneGates = this.laneGates(tests, laneTargets)
     const gate = async (): Promise<string> => {
       await this.fetchCargoRegistry(source)
-      return this.verifyBody(source, tests, runId, cargoJobs, laneConcurrency, reportAll, macosSdk, laneGates, timeoutMs, changedPaths, lanes, buildCommit, outside)
+      return this.verifyBody(source, tests, runId, cargoJobs, laneConcurrency, reportAll, macosSdk, laneGates, timeoutMs, changedPaths, lanes, buildCommit, outside, nixCache)
     }
     return tests || outside ? gate() : this.withinFastBudget(gate())
   }
@@ -1505,6 +1518,11 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       for (const target of testTargets) {
         if (!LANE_TEST_TARGET_PATTERN.test(target)) throw new Error(`lane target is not a test target: ${target}`)
         if (ROOT_ONLY_TESTS.some(test => test.package === packageName && test.target === target)) throw new Error(`lane target needs the root-only runner: ${target}`)
+      }
+      if (packageName === NIX_LANE_PACKAGE
+        && (NIX_LANE_TEST_TARGETS.some(target => !testTargets.includes(target))
+          || testTargets.some(target => !NIX_LANE_TEST_TARGETS.includes(target) && target !== NIX_LANE_LIB_TARGET))) {
+        throw new Error(`${NIX_LANE_PACKAGE} lane target must be ${NIX_LANE_PACKAGE}:${NIX_LANE_TEST_TARGETS.join(',')}`)
       }
       return { packageName, testTargets }
     })
@@ -1543,16 +1561,21 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     return verifyLanes(largestFirst.map(gate => ({ name: gate.packageName, run: () => detached.withExec(['python3', PACKAGE_TEST_RUNNER, gate.packageName, ...gate.testTargets, ...laneRootSkips(gate.packageName)]).stdout() })), { maxConcurrent: concurrentGates, reportAll: true, timeoutMs })
   }
 
-  private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, laneGates: LaneGate[] = [], timeoutMs: number = VERIFY_TIMEOUT_MS, changedPaths?: File, lanes: string = '', buildCommit: string = '', outside: boolean = false): Promise<string> {
+  private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, laneGates: LaneGate[] = [], timeoutMs: number = VERIFY_TIMEOUT_MS, changedPaths?: File, lanes: string = '', buildCommit: string = '', outside: boolean = false, nixCache: string = ''): Promise<string> {
     const capacity = await this.engineCapacity(source, runId)
+    const cargoLaneGates = laneGates.filter(gate => gate.packageName !== NIX_LANE_PACKAGE)
+    const nixLaneTouched = laneGates.some(gate => gate.packageName === NIX_LANE_PACKAGE)
+    const nixLaneRequested = nixLaneTouched && nixCache !== ''
     const baseLaneNames = selectLanes(tests || outside ? VERIFY_LANE_NAMES : FAST_VERIFY_LANE_NAMES, lanes)
     const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number] | typeof MACOS_CLIPPY_LANE> = macosSdk === undefined
       ? baseLaneNames
       : [...baseLaneNames, MACOS_CLIPPY_LANE]
     const skippedMacosClippy = macosSdk === undefined ? '\n\n[macosClippy] SKIPPED\nno macOS SDK' : ''
-    const concurrentRustProcesses = new Map([[RUST_LANE, Number(tests || laneGates.length > 0)]])
+    const skippedNixLane = nixLaneTouched && !nixLaneRequested ? `\n\n[${NIX_LANE_PACKAGE}] SKIPPED\n${NIX_LANE_SKIP_REASON}` : ''
+    const skipped = `${skippedMacosClippy}${skippedNixLane}`
+    const concurrentRustProcesses = new Map([[RUST_LANE, Number(tests || cargoLaneGates.length > 0)]])
     const sizing = sizeGate(capacity, cargoJobs, laneConcurrency, laneNames, CARGO_LANE_NAMES, concurrentRustProcesses)
-    const sharesCompiler = tests ? laneNames.every(name => name === RUST_LANE || !CARGO_LANE_NAMES.has(name)) : laneGates.length > 0
+    const sharesCompiler = tests ? laneNames.every(name => name === RUST_LANE || !CARGO_LANE_NAMES.has(name)) : cargoLaneGates.length > 0
     const rustcTokens = sharesCompiler ? sizeRustcTokens(capacity, sizing) : undefined
     const sharesTokens = rustcTokens !== undefined
     const runCargo = limitConcurrency(sizing.cargoConcurrency)
@@ -1581,12 +1604,16 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('tools/e2e/tests', pattern='test_gv_*_differential.py'); assert suite.countTestCases() >= 2, 'missing gv differential tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])
       .stdout()
     const clippyWithPackageTests = async (): Promise<string> => {
-      if (laneGates.length === 0) return clippyLane()
-      const built = this.laneGateBuild(gateRust(CARGO_SHARDED_TEST_VOLUME), laneGates)
-      return verifyLanes([
-        { name: 'clippy', run: clippyLane },
-        { name: 'packageTests', run: () => runPackageTests(() => this.laneGateRun(built, laneGates, sizePackageTestJobs(capacity), timeoutMs)) },
-      ], { maxConcurrent: 2, reportAll: true, timeoutMs })
+      if (cargoLaneGates.length === 0 && !nixLaneRequested) return clippyLane()
+      const tasks = [{ name: 'clippy', run: clippyLane }]
+      if (cargoLaneGates.length > 0) {
+        const built = this.laneGateBuild(gateRust(CARGO_SHARDED_TEST_VOLUME), cargoLaneGates)
+        tasks.push({ name: 'packageTests', run: () => runPackageTests(() => this.laneGateRun(built, cargoLaneGates, sizePackageTestJobs(capacity), timeoutMs)) })
+      }
+      if (nixLaneRequested) {
+        tasks.push({ name: NIX_LANE_PACKAGE, run: () => nixPackage(source, NIX_LANE_PACKAGE, NIX_CACHE_ARCHITECTURE, nixCache) })
+      }
+      return verifyLanes(tasks, { maxConcurrent: tasks.length, reportAll: true, timeoutMs })
     }
     const guestPinsTest = (container: Container, pins: string, name: string, profile: string[] = []): Promise<string> => container
       .withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, `/src/crates/workspace-runtime/tests/fixtures/${pins}`)
@@ -1655,13 +1682,13 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
     try {
       const output = await verifyLanes(timedTasks(laneTasks), { maxConcurrent: maxLanes, reportAll: reportAll || sharesTokens, timeoutMs, unboundedNames: LIGHT_LANE_NAMES })
-      return `${sizingReport}\n${output}${skippedMacosClippy}`
+      return `${sizingReport}\n${output}${skipped}`
     } catch (error) {
       if (error instanceof Error) {
-        error.message = `${sizingReport}\n${error.message}${skippedMacosClippy}`
+        error.message = `${sizingReport}\n${error.message}${skipped}`
         throw error
       }
-      throw new Error(`${sizingReport}${skippedMacosClippy}`, { cause: error })
+      throw new Error(`${sizingReport}${skipped}`, { cause: error })
     }
   }
 

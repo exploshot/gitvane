@@ -61,6 +61,7 @@ fn failure() -> Error {
 }
 
 struct Capability {
+    cookie_name: String,
     cookie_token: String,
     bootstrap_token: Mutex<Option<String>>,
 }
@@ -98,13 +99,17 @@ impl PreviewForwarder {
         let mut random = [0_u8; CAPABILITY_BYTES];
         getrandom::fill(&mut random).map_err(|_| failure())?;
         let cookie_token = random.iter().map(|byte| format!("{byte:02x}")).collect();
-        let capability = Arc::new(Capability { cookie_token, bootstrap_token: Mutex::new(None) });
         let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, OS_ASSIGNED_PORT))
             .map_err(|_| failure())?;
         let address = match listener.local_addr().map_err(|_| failure())? {
             std::net::SocketAddr::V4(address) if *address.ip() == Ipv4Addr::LOCALHOST => address,
             _ => return Err(failure()),
         };
+        let capability = Arc::new(Capability {
+            cookie_name: format!("{CAPABILITY_COOKIE}_{}", address.port()),
+            cookie_token,
+            bootstrap_token: Mutex::new(None),
+        });
         listener.set_nonblocking(true).map_err(|_| failure())?;
         let (wake, thread_wake) = UnixStream::pair().map_err(|_| failure())?;
         let thread_wake = Arc::new(thread_wake);
@@ -561,12 +566,12 @@ fn authorized_request(head: &str, capability: &Capability) -> Result<Option<Stri
         }
         for cookie in value.split(';').map(str::trim).filter(|value| !value.is_empty()) {
             let (cookie_name, cookie_value) = cookie.split_once('=').ok_or_else(failure)?;
-            if cookie_name == CAPABILITY_COOKIE {
+            if cookie_name == capability.cookie_name {
                 if valid || !constant_time_match(&capability.cookie_token, cookie_value) {
                     return Err(failure());
                 }
                 valid = true;
-            } else {
+            } else if !cookie_name.starts_with(CAPABILITY_COOKIE) {
                 remaining_cookies.push(cookie);
             }
         }
@@ -783,7 +788,7 @@ fn forward(
     let request_head = match authorized_request(&request_head, capability) {
         Ok(Some(head)) => head,
         Ok(None) => {
-            write!(client, "HTTP/1.1 302 Found\r\nSet-Cookie: {CAPABILITY_COOKIE}={}; HttpOnly; SameSite=Strict; Path=/\r\nLocation: /\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", capability.cookie_token)
+            write!(client, "HTTP/1.1 302 Found\r\nSet-Cookie: {}={}; HttpOnly; SameSite=Strict; Path=/\r\nLocation: /\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", capability.cookie_name, capability.cookie_token)
                 .map_err(|_| failure())?;
             return Ok(());
         }

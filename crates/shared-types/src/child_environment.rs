@@ -4,8 +4,12 @@ use std::process::Command;
 
 pub const OWN_VARIABLES_MARKER: &str = "GITVANE_DRAWING_VARIABLES";
 pub const USER_VALUE_PREFIX: &str = "GITVANE_USER_";
-pub const DRAWING_VARIABLES: [&str; 3] =
-    ["VK_DRIVER_FILES", "__EGL_VENDOR_LIBRARY_FILENAMES", "LIBGL_DRIVERS_PATH"];
+pub const DRAWING_VARIABLES: [&str; 4] = [
+    "VK_DRIVER_FILES",
+    "__EGL_VENDOR_LIBRARY_FILENAMES",
+    "LIBGL_DRIVERS_PATH",
+    "GBM_BACKENDS_PATH",
+];
 
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     let mut command = Command::new(program);

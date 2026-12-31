@@ -168,6 +168,7 @@ impl From<ModelToolArg> for AccountToolKind {
 pub enum KeyServiceArg {
     Claude,
     Openai,
+    Gemini,
     Openrouter,
     Compatible,
 }
@@ -182,6 +183,7 @@ fn key_service(
         (KeyServiceArg::Claude, None, None) => Ok(ModelKeyService::Anthropic),
         (KeyServiceArg::Openai, None, None) if openai_keys_enabled() => Ok(ModelKeyService::OpenAi),
         (KeyServiceArg::Openai, None, None) => Err(Error::OpenAiKeysDisabled),
+        (KeyServiceArg::Gemini, None, None) => Ok(ModelKeyService::Gemini),
         (KeyServiceArg::Openrouter, None, model) => Ok(ModelKeyService::Compatible {
             url: OPENROUTER_SERVICE_URL.to_owned(),
             model: match model {

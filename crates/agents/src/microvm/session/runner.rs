@@ -343,6 +343,8 @@ impl AgentRunner for MicroVmRunner {
             let mut guest_command;
             let account_disks =
                 context.host_relay.as_mut().and_then(|prepared| prepared.account_disks.take());
+            let keyed_program =
+                context.host_relay.as_mut().and_then(|prepared| prepared.keyed_program.take());
             if let Some(LaneLaunch::Subscription(command)) =
                 context.host_relay.as_ref().map(|prepared| &prepared.launch)
             {
@@ -399,8 +401,8 @@ impl AgentRunner for MicroVmRunner {
                 append_guest_environment(&mut command, &guest_environment)?;
                 guest_command = command;
             }
-            let carries_program =
-                account_disks.as_ref().is_some_and(|disks| disks.program.is_some());
+            let carries_program = keyed_program.is_some()
+                || account_disks.as_ref().is_some_and(|disks| disks.program.is_some());
             let bundle_descriptor = crate::conflict_delivery::launch_descriptor(
                 &guest_command.input,
                 &guest_command.stdin,
@@ -567,6 +569,7 @@ impl AgentRunner for MicroVmRunner {
                 spec = spec.with_restored_environment(Arc::clone(&environment.cache), selected);
             }
             spec.artifacts.account_disks = account_disks;
+            spec.artifacts.keyed_program = keyed_program;
             let attempt = context.attempt;
             spec = spec.with_launch_fence(context.launch_fence);
             let (session, events) = MicroVmSession::start(spec, services).await?;

@@ -1429,6 +1429,9 @@ static const char *account_home(const struct task *task)
 static int mount_account(const struct task *task, const char *home)
 {
     if (home == NULL) { return 0; }
+    if (strcmp(task->program, CLI_ANTIGRAVITY_PROGRAM) == 0 && access(ACCOUNT_DEVICE, F_OK) != 0) {
+        return 0;
+    }
     if (task->preview || task->setup
         || (!task->agent_overlay
             && (unshare(CLONE_NEWNS) != 0

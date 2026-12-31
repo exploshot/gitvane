@@ -40,7 +40,9 @@ let
   worktreeMountRetryDelay = "0.1";
   codex = pkgsUnstable.codex;
   accountDiskContract = 1;
-  accountHomes = [ "/run/gitvane/claude" "/run/gitvane/codex" "/run/gitvane/antigravity-home" ];
+  keyedProgramsContract = 1;
+  antigravityHome = "/run/gitvane/antigravity-home";
+  accountHomes = [ "/run/gitvane/claude" "/run/gitvane/codex" antigravityHome ];
   # Google's terms forbid shipping agy, the host supplies it
   antigravity = pkgs.writeScriptBin "agy" ''
     #!${busybox}/bin/sh
@@ -305,6 +307,7 @@ let
     arch = system;
     format = "squashfs";
     accountDisk = accountDiskContract;
+    keyedPrograms = keyedProgramsContract;
     kernel = {
       version = kernel.version;
       storePath = toString kernel;
@@ -395,6 +398,8 @@ let
       done
     fi
     step account
+    ${busybox}/bin/mkdir -p ${antigravityHome}
+    ${busybox}/bin/chmod 0700 ${antigravityHome}
     if [ -b /dev/vdj ]; then
       for home in ${lib.concatStringsSep " " accountHomes}; do
         ${busybox}/bin/mkdir -p "$home"

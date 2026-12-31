@@ -13,8 +13,8 @@ use shared_types::account_registry::{
 use shared_types::agent_tooling::{ModelField, ModelLane};
 
 use crate::cli_driver::{
-    CLAUDE_CONFIG_DIR_KEY, CLAUDE_ENV_KEY, CODEX_ENV_KEY, CODEX_HOME_KEY, GUEST_EGRESS_ACCOUNT_KEY,
-    GUEST_KEY_PLACEHOLDER, RelayTarget, chosen_model, cli_driver_for,
+    CLAUDE_CONFIG_DIR_KEY, CLAUDE_ENV_KEY, CODEX_ENV_KEY, CODEX_HOME_KEY, GEMINI_ENV_KEY,
+    GUEST_EGRESS_ACCOUNT_KEY, GUEST_KEY_PLACEHOLDER, RelayTarget, chosen_model, cli_driver_for,
 };
 use crate::{
     AccountLeaseGuard, AccountPool, AgentLaunchRequest, GuestCommandSpec, PoolAdmission,
@@ -236,9 +236,7 @@ impl ModelLaneAdapter for ApiKeyLane {
         let key = match profile.tool {
             AccountToolKind::ClaudeCode => CLAUDE_ENV_KEY,
             AccountToolKind::Codex => CODEX_ENV_KEY,
-            AccountToolKind::Antigravity => {
-                return Err(rejected(AgentToolingRejection::ModelUnavailable));
-            }
+            AccountToolKind::Antigravity => GEMINI_ENV_KEY,
         };
         let environment = vec![
             (key.to_owned(), GUEST_KEY_PLACEHOLDER.to_owned()),
@@ -252,7 +250,7 @@ impl ModelLaneAdapter for ApiKeyLane {
                     .with_relay(request.relay().clone());
                 cli_driver_for(profile.tool, &model).guest_launch(&request)?
             }
-            _ if chosen_model(model).is_none() => {
+            _ if profile.tool != AccountToolKind::Antigravity && chosen_model(model).is_none() => {
                 return Err(Error::MicroVmRefused {
                     stage: MicroVmStage::Preflight,
                     reason: MicroVmRefusal::MissingModel,

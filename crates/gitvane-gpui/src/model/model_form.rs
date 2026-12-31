@@ -68,6 +68,7 @@ super::enum_metadata! {
     pub enum ModelLane {
         #[default]
         Claude => (copy::MODEL_LANE_CLAUDE, &copy::ABOUT_MODEL_LANE_CLAUDE),
+        Gemini => (copy::MODEL_LANE_GEMINI, &copy::ABOUT_MODEL_LANE_GEMINI),
         OpenRouter => (copy::MODEL_LANE_OPENROUTER, &copy::ABOUT_MODEL_LANE_OPENROUTER),
         Compatible => (copy::MODEL_LANE_COMPATIBLE, &copy::ABOUT_MODEL_LANE_COMPATIBLE),
         OpenAi => (copy::MODEL_LANE_OPENAI, &copy::ABOUT_MODEL_LANE_OPENAI),
@@ -77,7 +78,7 @@ super::enum_metadata! {
 }
 
 impl ModelLane {
-    const CORE: [Self; 3] = [Self::Claude, Self::OpenRouter, Self::Compatible];
+    const CORE: [Self; 4] = [Self::Claude, Self::Gemini, Self::OpenRouter, Self::Compatible];
 
     pub fn choices(openai_keys: bool) -> Vec<Self> {
         let mut choices = Self::CORE.to_vec();
@@ -273,7 +274,7 @@ impl ModelForm {
 
     pub fn fields(&self) -> &'static [ModelField] {
         match (&self.mode, self.lane) {
-            (Mode::Add, ModelLane::Claude | ModelLane::OpenAi) => {
+            (Mode::Add, ModelLane::Claude | ModelLane::Gemini | ModelLane::OpenAi) => {
                 &[ModelField::Label, ModelField::Key]
             }
             (Mode::Add, ModelLane::OpenRouter) => {
@@ -360,6 +361,7 @@ impl ModelForm {
         match self.lane {
             ModelLane::Claude => Ok(ModelKeyService::Anthropic),
             ModelLane::OpenAi => Ok(ModelKeyService::OpenAi),
+            ModelLane::Gemini => Ok(ModelKeyService::Gemini),
             ModelLane::OpenRouter => {
                 Ok(ModelKeyService::Compatible { url: OPENROUTER_SERVICE_URL.to_owned(), model })
             }

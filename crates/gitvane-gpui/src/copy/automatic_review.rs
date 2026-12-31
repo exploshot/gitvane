@@ -103,7 +103,7 @@ pub const fn review_skip_line(skip: ReviewSkip) -> &'static str {
         }
         ReviewSkip::AgentNeedsIsolation => "Not prepared: this agent only runs in a microVM.",
         ReviewSkip::AntigravityNeedsPerson => {
-            "Not prepared: Antigravity needs you to start the run."
+            "Not prepared: Antigravity needs an API key for runs you do not start."
         }
         ReviewSkip::IsolationUnavailable => "Not prepared: no microVM is available here.",
         ReviewSkip::NoAccount => "Not prepared: no model account is connected.",

@@ -4,7 +4,8 @@ use agents::{
 };
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::account_registry::{
-    AccountCredentialReference, AccountProfile, AccountRegistry, AccountToolKind, KeyAccountUse,
+    AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
+    KeyAccountUse,
 };
 use shared_types::agent_runtime::AgentRunInput;
 use shared_types::durable::AgentCli;
@@ -25,6 +26,21 @@ pub fn openai_keys_enabled() -> bool {
 
 pub fn account_usable(profile: &AccountProfile) -> bool {
     !profile.uses_openai_key() || openai_keys_enabled()
+}
+
+pub fn unattended_key_account<'a>(
+    registry: &'a AccountRegistry,
+    pin: Option<&AccountId>,
+) -> Option<&'a AccountProfile> {
+    registry.accounts().iter().find(|profile| {
+        profile.enabled
+            && profile.tool == AccountToolKind::Antigravity
+            && profile.paid_by_key()
+            && match pin {
+                Some(pin) => &profile.id == pin,
+                None => !profile.needs_choice(),
+            }
+    })
 }
 
 fn account_preference(profile: &AccountProfile) -> AccountPreference {

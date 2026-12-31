@@ -335,6 +335,7 @@ async fn host_key_run_hides_its_value_and_keeps_the_address_until_the_group_ende
         ),
         server_environment: vec![("DOCS_TOKEN".into(), PASSED_VALUE.into())],
         account_disks: None,
+        keyed_program: None,
     });
     let runner = HostRunner::new(
         Arc::new(|| Ok(TEST_OUTPUT_BYTES)),

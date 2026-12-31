@@ -23,7 +23,7 @@ use shared_errors::{
     HostPredicate, MicroVmRefusal, MicroVmSessionId, MicroVmStage, ModelKeyRefusal, Result,
 };
 use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt};
-use shared_types::guest_manifest::decode_guest_manifest;
+use shared_types::guest_manifest::{GuestManifest, decode_guest_manifest};
 use shared_types::microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestExit, MAX_EGRESS_BODY_BYTES, MicroVmState,
     ScratchUsage, SessionDescription, SessionEvent, TeardownReport, TeardownResidue,
@@ -40,7 +40,8 @@ use crate::cli_driver::{
     ANTHROPIC_BASE_URL_KEY, ANTIGRAVITY_FILES_KEY, ANTIGRAVITY_FILES_READ, ANTIGRAVITY_FILES_WRITE,
     ANTIGRAVITY_MCP_KEY, ANTIGRAVITY_PROGRAM, AgentCliDriver, AgentLaunchRequest, CLAUDE_ENV_KEY,
     CODEX_ENV_KEY, CODEX_FILES_KEY, CODEX_FILES_READ, CODEX_FILES_WRITE, CODEX_STDIN_ARGUMENT,
-    ClaudeCodeDriver, CodexDriver, GUEST_EGRESS_ACCOUNT_KEY, GUEST_KEY_PLACEHOLDER, GuestStdinMode,
+    ClaudeCodeDriver, CodexDriver, GEMINI_BASE_URL_KEY, GEMINI_ENV_KEY, GUEST_EGRESS_ACCOUNT_KEY,
+    GUEST_KEY_PLACEHOLDER, GuestStdinMode,
 };
 use crate::conflict_delivery::{STAGED_CONFLICT_BUNDLE_PATH_ENV, launch_descriptor};
 use crate::guest_mcp::{GuestMcpLaunch, GuestMcpRun, GuestMcpVm, prepare_guest_servers};
@@ -141,6 +142,7 @@ const GUEST_CLIS: [(&str, &str, &str); 3] = [
 const CODEX_CA_CERTIFICATE_KEY: &str = "CODEX_CA_CERTIFICATE";
 const GUEST_CA_CERTIFICATE: &str = "/run/gitvane/egress-ca.pem";
 const ACCOUNT_DISK_IMAGE_VERSION: u32 = 1;
+const KEYED_PROGRAMS_IMAGE_VERSION: u32 = 1;
 const EGRESS_STATUS_BYTES: usize = 2;
 const EGRESS_LENGTH_BYTES: usize = 4;
 const EGRESS_REQUEST_ID_BYTES: usize = std::mem::size_of::<u64>();

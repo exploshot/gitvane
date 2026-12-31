@@ -83,6 +83,7 @@ pub struct SessionArtifacts {
     pub(super) layers: Vec<GuestLayerDisk>,
     pub(super) user_layer: Option<UserLayerAttachment>,
     pub(super) account_disks: Option<AccountDisks>,
+    pub(super) keyed_program: Option<GuestLayerDisk>,
     pub(super) _base_view_lease: Option<Arc<dyn std::any::Any + Send + Sync>>,
     pub(super) _artifact_leases: Vec<Arc<dyn std::any::Any + Send + Sync>>,
 }
@@ -234,6 +235,7 @@ impl SessionArtifacts {
             .account_disks
             .as_ref()
             .and_then(|disks| disks.program.as_ref())
+            .or(self.keyed_program.as_ref())
             .or_else(|| self.layers.iter().find_map(GuestLayerDisk::program));
         let mut spec = BackendSpec::new(
             session_id,
@@ -325,6 +327,7 @@ impl SessionArtifacts {
             layers: Vec::new(),
             user_layer: None,
             account_disks: None,
+            keyed_program: None,
             _base_view_lease: None,
             _artifact_leases: Vec::new(),
         })
@@ -351,6 +354,9 @@ impl SessionArtifacts {
         verify_session_artifacts(self, architecture, manifest_digest)?;
         if self.account_disks.is_some() {
             require_account_disk_image(&self.manifest, self.manifest_bytes)?;
+        }
+        if self.keyed_program.is_some() {
+            require_keyed_program_image(&self.manifest, self.manifest_bytes)?;
         }
         Ok(())
     }

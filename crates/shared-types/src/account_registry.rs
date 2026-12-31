@@ -12,6 +12,7 @@ pub const ANTHROPIC_SERVICE_URL: &str = "https://api.anthropic.com/v1";
 pub const OPENAI_SERVICE_URL: &str = "https://api.openai.com/v1";
 pub const OPENROUTER_SERVICE_URL: &str = "https://openrouter.ai/api/v1";
 pub const OPENROUTER_DEFAULT_MODEL: &str = "openai/gpt-5.1-codex-mini";
+pub const GEMINI_SERVICE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 pub const ACCOUNT_ID_BYTES: usize = 36;
 pub const MICRO_USD_PER_CENT: u64 = 10_000;
 pub const UNITS_PER_TOKEN: u64 = 10;
@@ -185,8 +186,8 @@ impl AccountCredentialReference {
             (Self::ApiKey { .. }, AccountToolKind::ClaudeCode) => Some(ANTHROPIC_SERVICE_URL),
             (Self::ApiKey { .. }, AccountToolKind::Codex) => Some(OPENAI_SERVICE_URL),
             (Self::OpenAiCompatible { url, .. }, _) => Some(url),
-            (Self::ApiKey { .. }, AccountToolKind::Antigravity)
-            | (Self::SubscriptionProfile | Self::Endpoint { .. }, _) => None,
+            (Self::ApiKey { .. }, AccountToolKind::Antigravity) => Some(GEMINI_SERVICE_URL),
+            (Self::SubscriptionProfile | Self::Endpoint { .. }, _) => None,
         }
     }
 }
@@ -414,8 +415,13 @@ impl AccountProfile {
         {
             return Err(Rejection::InvalidCredentialReference { field: FIELD_KEY_ACCOUNT_USE });
         }
-        let personal = self.tool == AccountToolKind::Antigravity;
-        if personal && self.credential != AccountCredentialReference::SubscriptionProfile {
+        let antigravity = self.tool == AccountToolKind::Antigravity;
+        let personal =
+            antigravity && self.credential == AccountCredentialReference::SubscriptionProfile;
+        if antigravity
+            && !personal
+            && !matches!(self.credential, AccountCredentialReference::ApiKey { .. })
+        {
             return Err(Rejection::InvalidCredentialReference { field: FIELD_KEYCHAIN_HANDLE });
         }
         if self.run_limit.is_some() {

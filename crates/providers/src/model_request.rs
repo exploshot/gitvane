@@ -13,6 +13,7 @@ use crate::egress::refused;
 
 const MAX_OBJECT_FIELDS: usize = 256;
 const MAX_TOOLS: usize = 4096;
+const DECLARED_FUNCTIONS_FIELD: &str = "functionDeclarations";
 const TYPE_FIELD: &str = "type";
 const SOURCE_FIELD: &str = "source";
 const DATA_FIELD: &str = "data";
@@ -109,6 +110,23 @@ impl<'a> Fields<'a> {
         }
         let local = to_raw_value(&local).map_err(|_| refused())?;
         *held = Cow::Owned(local);
+        Ok(())
+    }
+
+    pub(crate) fn keep_declared_functions(&mut self, name: &str) -> Result<()> {
+        let Some((_, held)) = self.0.iter_mut().find(|(field, _)| field == name) else {
+            return Ok(());
+        };
+        let Tools(tools) = serde_json::from_str(held.get()).map_err(|_| refused())?;
+        let mut declared = Vec::with_capacity(tools.len());
+        for tool in tools {
+            let fields = Fields::of(tool)?.ok_or_else(refused)?;
+            if fields.0.iter().all(|(field, _)| field == DECLARED_FUNCTIONS_FIELD) {
+                declared.push(tool);
+            }
+        }
+        let declared = to_raw_value(&declared).map_err(|_| refused())?;
+        *held = Cow::Owned(declared);
         Ok(())
     }
 

@@ -4,6 +4,15 @@ use crate::flow_spending::FlowSpending;
 use crate::flows::FlowAgent;
 
 use super::*;
+use shared_types::account_registry::KeyAccountUse;
+
+fn only_account<'a>(
+    accounts: &[&'a AccountProfile],
+    matches: impl Fn(&AccountProfile) -> bool,
+) -> Option<&'a AccountProfile> {
+    let mut matching = accounts.iter().copied().filter(|account| matches(account));
+    matching.next().filter(|_| matching.next().is_none())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IsolationPreflight {
@@ -267,18 +276,24 @@ impl RunServices {
             return Ok(input);
         }
         let registry = self.store.load_configured_account_registry()?;
-        let mut accounts = registry
+        let accounts: Vec<&AccountProfile> = registry
             .accounts()
             .iter()
-            .filter(|account| account.enabled && account.tool == AccountToolKind::Antigravity);
-        match (accounts.next(), accounts.next()) {
-            (Some(account), None) => Ok(input.with_account_pin(account.id.clone())),
-            (None, _) => Err(run_error(AgentRunError::PoolNoAccounts)),
-            (Some(_), Some(_)) => Err(Error::MicroVmRefused {
+            .filter(|account| account.enabled && account.tool == AccountToolKind::Antigravity)
+            .collect();
+        if accounts.is_empty() {
+            return Err(run_error(AgentRunError::PoolNoAccounts));
+        }
+        let chosen = only_account(&accounts, |_| true)
+            .or_else(|| {
+                only_account(&accounts, |account| account.key_account_use == KeyAccountUse::First)
+            })
+            .or_else(|| only_account(&accounts, |account| !account.paid_by_key()))
+            .ok_or(Error::MicroVmRefused {
                 stage: MicroVmStage::Preflight,
                 reason: MicroVmRefusal::AccountChoiceRequired,
-            }),
-        }
+            })?;
+        Ok(input.with_account_pin(chosen.id.clone()))
     }
 
     pub fn pin_run_cli(&self, kind: RunKind, input: AgentRunInput) -> Result<AgentRunInput> {

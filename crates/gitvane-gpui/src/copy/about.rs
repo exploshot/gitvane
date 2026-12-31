@@ -550,6 +550,11 @@ pub const ABOUT_MODEL_LANE_CLAUDE: About = [
     "Anthropic bills each run to this key.",
     "The key is kept in the system keychain, not in GitVane's settings.",
 ];
+pub const ABOUT_MODEL_LANE_GEMINI: About = [
+    "Runs Antigravity, also for runs you do not start.",
+    "Google bills each run to this key, apart from a subscription.",
+    "The key is kept in the system keychain, not in GitVane's settings.",
+];
 pub const ABOUT_MODEL_LANE_OPENROUTER: About = [
     "Runs Codex with a model you name; pick a model with tools.",
     "OpenRouter bills each run to this key.",

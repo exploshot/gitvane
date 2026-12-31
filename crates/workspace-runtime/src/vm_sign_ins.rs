@@ -88,11 +88,7 @@ pub fn claude_program_stored(data_dir: &Path) -> Result<bool> {
     Ok(host_program(data_dir, &claude_code_pin(host_architecture()?))?.is_some())
 }
 
-pub fn account_disks(
-    data_dir: &Path,
-    tool: AccountToolKind,
-    account: &Arc<AccountDisk>,
-) -> Result<AccountDisks> {
+pub fn host_program_disk(data_dir: &Path, tool: AccountToolKind) -> Result<Option<GuestLayerDisk>> {
     let pinned = match tool {
         AccountToolKind::ClaudeCode => {
             Some((HostProgramKind::ClaudeCode, claude_code_pin as fn(_) -> _))
@@ -102,7 +98,7 @@ pub fn account_disks(
         }
         AccountToolKind::Codex => None,
     };
-    let program = pinned
+    pinned
         .map(|(kind, pin)| {
             let program = verified_host_program(data_dir, &pin(host_architecture()?))?.ok_or(
                 Error::MicroVmRefused {
@@ -117,7 +113,15 @@ pub fn account_disks(
                 program.bytes,
             ))
         })
-        .transpose()?;
+        .transpose()
+}
+
+pub fn account_disks(
+    data_dir: &Path,
+    tool: AccountToolKind,
+    account: &Arc<AccountDisk>,
+) -> Result<AccountDisks> {
+    let program = host_program_disk(data_dir, tool)?;
     Ok(AccountDisks {
         program,
         account: account.path().to_path_buf(),

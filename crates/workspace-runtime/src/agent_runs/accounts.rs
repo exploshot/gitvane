@@ -233,8 +233,13 @@ impl RunServices {
                 LaneLaunch::Subscription(_) => self.lease_account_disk(lease).await?,
                 LaneLaunch::ApiKey { .. } => None,
             };
+            let keyed_program = match &launch {
+                LaneLaunch::Subscription(_) => None,
+                LaneLaunch::ApiKey { .. } => self.keyed_program(lease).await?,
+            };
             return Ok(agents::PreparedLaneLaunch {
                 account_disks,
+                keyed_program,
                 ..agents::PreparedLaneLaunch::guest(launch)
             });
         }
@@ -258,7 +263,29 @@ impl RunServices {
             host_key,
             server_environment,
             account_disks: None,
+            keyed_program: None,
         })
+    }
+
+    async fn keyed_program(
+        &self,
+        lease: &AccountLeaseGuard,
+    ) -> Result<Option<agents::microvm::backend::GuestLayerDisk>> {
+        let tool = lease.leased_account()?.tool;
+        if tool != AccountToolKind::Antigravity {
+            return Ok(None);
+        }
+        let data_dir = self
+            .history_root
+            .clone()
+            .ok_or(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable })?;
+        let store = Arc::clone(&self.store);
+        tokio::task::spawn_blocking(move || {
+            require_antigravity_terms(store.as_ref())?;
+            vm_sign_ins::host_program_disk(&data_dir, tool)
+        })
+        .await
+        .map_err(|_| persistence())?
     }
 
     async fn lease_account_disk(
@@ -283,11 +310,8 @@ impl RunServices {
                 .iter()
                 .find(|profile| profile.id == account_id)
                 .ok_or_else(persistence)?;
-            if profile.tool == AccountToolKind::Antigravity
-                && !crate::operational_settings::app_settings(store.as_ref())?
-                    .antigravity_terms_confirmed
-            {
-                return Err(run_error(AgentRunError::AntigravityTermsUnconfirmed));
+            if profile.tool == AccountToolKind::Antigravity {
+                require_antigravity_terms(store.as_ref())?;
             }
             vm_sign_ins::lease_for_run(&data_dir, &profile_root, profile, remembered)
         })
@@ -400,4 +424,11 @@ impl RunServices {
             .max_concurrent_agents as usize;
         Ok(self.capacity.min(configured).min(self.leases.capacity()))
     }
+}
+
+fn require_antigravity_terms(store: &SqlStore) -> Result<()> {
+    if crate::operational_settings::app_settings(store)?.antigravity_terms_confirmed {
+        return Ok(());
+    }
+    Err(run_error(AgentRunError::AntigravityTermsUnconfirmed))
 }

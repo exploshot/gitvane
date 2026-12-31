@@ -1,4 +1,4 @@
-use crate::agent_run_accounts::account_usable;
+use crate::agent_run_accounts::{account_usable, unattended_key_account};
 use shared_types::automatic_review::{AutomaticReviewSettings, ReviewSkip};
 use shared_types::{RepositoryAgentChoice, RepositoryIdentity};
 
@@ -128,7 +128,9 @@ impl RunServices {
         let Some(tool) = tool else {
             return Ok(Some(ReviewSkip::NoAccount));
         };
-        if tool == AccountToolKind::Antigravity {
+        if tool == AccountToolKind::Antigravity
+            && unattended_key_account(&registry, settings.account.as_ref()).is_none()
+        {
             return Ok(Some(ReviewSkip::AntigravityNeedsPerson));
         }
         if on_host && tool != AccountToolKind::ClaudeCode {
@@ -162,7 +164,17 @@ impl RunServices {
             return Ok(Err(skip));
         }
         let mut input = AgentRunInput::new(BoundedText::new(run.prompt)?, Vec::new())?;
-        if let Some(account) = settings.account {
+        let pin = match settings.account {
+            Some(account) => Some(account),
+            None if tool_for_cli(self.cli_for_run(RunKind::Reviewer, None)?)
+                == AccountToolKind::Antigravity =>
+            {
+                let registry = self.store.load_configured_account_registry()?;
+                unattended_key_account(&registry, None).map(|account| account.id.clone())
+            }
+            None => None,
+        };
+        if let Some(account) = pin {
             input = input.with_account_pin(account);
         }
         input = self.pin_run_cli(RunKind::Reviewer, input)?;

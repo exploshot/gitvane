@@ -7,7 +7,7 @@ use shared_errors::{Error, ModelKeyRefusal, Result};
 use shared_types::account_registry::{RunSpendingLimit, UNITS_PER_TOKEN};
 use store::{RunSpending, SpendingAdmission, SqlStore};
 
-use crate::egress::{MESSAGES_RESOURCE, refused};
+use crate::egress::{MESSAGES_RESOURCE, gemini_target, refused};
 use crate::model_keys::ModelPrice;
 use crate::model_request::{Content, Fields, set};
 
@@ -24,7 +24,12 @@ const MESSAGES_TOKENS_PER_IMAGE: usize = 4_784;
 const RESPONSES_TOKENS_PER_IMAGE: usize = 16_000;
 const MAX_REPLY_LINE_BYTES: usize = 4 * 1024 * 1024;
 const STREAM_DATA_PREFIX: &[u8] = b"data:";
-const USAGE_FIELD: &[u8] = b"\"usage\"";
+const USAGE_FIELDS: [&[u8]; 2] = [b"\"usage\"", b"\"usageMetadata\""];
+const GEMINI_LINKED_FIELDS: [&[u8]; 2] = [b"\"fileData\"", b"\"file_data\""];
+const GEMINI_CACHED_FIELD: &str = "cachedContent";
+const GEMINI_CONFIG_FIELD: &str = "generationConfig";
+const GEMINI_REPLY_LIMIT: &str = "maxOutputTokens";
+const GEMINI_CANDIDATES_FIELD: &str = "candidateCount";
 const MODEL_FIELD: &str = "model";
 const TOOLS_FIELD: &str = "tools";
 const PROVIDER_FIELD: &str = "provider";
@@ -67,6 +72,10 @@ fn price_per_million(price: f64) -> f64 {
     (price * TOKENS_PER_PRICE_UNIT * MICRO_USD_PER_USD).ceil() / MICRO_USD_PER_USD
 }
 
+fn contains(bytes: &[u8], field: &[u8]) -> bool {
+    bytes.windows(field.len()).any(|window| window == field)
+}
+
 struct Thinking {
     field: &'static str,
     budget_field: &'static str,
@@ -89,6 +98,7 @@ fn thinking_of(fields: &Fields<'_>) -> Result<Option<Thinking>> {
 struct CountedRequest<'a> {
     fields: Fields<'a>,
     thinking: Option<Thinking>,
+    reply_parent: Option<&'static str>,
     reply_limit: &'static str,
     reply_tokens: u64,
     input_units: u64,
@@ -106,12 +116,22 @@ impl CountedRequest<'_> {
         self.reply_tokens.min(LEAST_REPLY_TOKENS + thinking)
     }
 
+    fn limit_reply(&mut self, reply_tokens: u64) -> Result<()> {
+        let Some(parent) = self.reply_parent else {
+            return self.fields.put(self.reply_limit, &reply_tokens);
+        };
+        let held = self.fields.get(parent).ok_or_else(refused)?.to_owned();
+        let mut nested = Fields::parse(held.get().as_bytes())?;
+        nested.put(self.reply_limit, &reply_tokens)?;
+        self.fields.put(parent, &nested)
+    }
+
     fn within(mut self, units: u64) -> Result<Vec<u8>> {
         if units < self.units(self.reply_tokens) {
             let affordable = units.saturating_sub(self.input_units) as f64;
             let reply_tokens = ((affordable / self.units_per_reply_token).floor() as u64)
                 .max(self.least_reply_tokens());
-            self.fields.put(self.reply_limit, &reply_tokens)?;
+            self.limit_reply(reply_tokens)?;
             let most_thinking = reply_tokens.saturating_sub(LEAST_REPLY_TOKENS);
             if let Some(thinking) = &self.thinking
                 && thinking.budget > most_thinking
@@ -182,7 +202,48 @@ impl RunSpendMeter {
         Err(Error::ModelKeyRefused { reason })
     }
 
+    fn counted_gemini<'a>(&self, body: &'a [u8]) -> Result<CountedRequest<'a>> {
+        let mut request = Fields::parse(body)?;
+        let linked = GEMINI_LINKED_FIELDS.iter().any(|field| contains(body, field));
+        if linked || request.get(GEMINI_CACHED_FIELD).is_some_and(set) || self.price.is_some() {
+            return Err(refused());
+        }
+        request.keep_declared_functions(TOOLS_FIELD)?;
+        if request.get(GEMINI_CONFIG_FIELD).is_none() {
+            request.put(GEMINI_CONFIG_FIELD, &json!({}))?;
+        }
+        let held = request.get(GEMINI_CONFIG_FIELD).ok_or_else(refused)?.to_owned();
+        let mut config = Fields::parse(held.get().as_bytes())?;
+        if config.get(GEMINI_CANDIDATES_FIELD).is_some_and(|count| count.get() != "1") {
+            return Err(refused());
+        }
+        let reply_tokens = match config.get(GEMINI_REPLY_LIMIT) {
+            Some(tokens) if set(tokens) => {
+                serde_json::from_str(tokens.get()).map_err(|_| refused())?
+            }
+            Some(_) | None => {
+                config.put(GEMINI_REPLY_LIMIT, &DEFAULT_REPLY_TOKENS)?;
+                request.put(GEMINI_CONFIG_FIELD, &config)?;
+                DEFAULT_REPLY_TOKENS
+            }
+        };
+        let text_tokens = request.encoded_len()?.div_ceil(BYTES_PER_TEXT_TOKEN);
+        let input_tokens = u64::try_from(text_tokens).map_err(|_| refused())?;
+        Ok(CountedRequest {
+            fields: request,
+            thinking: None,
+            reply_parent: Some(GEMINI_CONFIG_FIELD),
+            reply_limit: GEMINI_REPLY_LIMIT,
+            reply_tokens,
+            input_units: input_tokens.saturating_mul(UNITS_PER_TOKEN),
+            units_per_reply_token: UNITS_PER_TOKEN as f64,
+        })
+    }
+
     fn counted<'a>(&self, url: &Url, body: &'a [u8]) -> Result<CountedRequest<'a>> {
+        if gemini_target(url.path()).is_some() {
+            return self.counted_gemini(body);
+        }
         let mut request = Fields::parse(body)?;
         let model = request.text(MODEL_FIELD)?.ok_or_else(refused)?;
         if !self.models.contains(&model) {
@@ -234,6 +295,7 @@ impl RunSpendMeter {
         Ok(CountedRequest {
             thinking: thinking_of(&request)?,
             fields: request,
+            reply_parent: None,
             reply_limit,
             reply_tokens,
             input_units,
@@ -251,6 +313,35 @@ struct Reply {
     usage: Option<Usage>,
     message: Option<Nested>,
     response: Option<Nested>,
+    #[serde(rename = "usageMetadata")]
+    usage_metadata: Option<GeminiUsage>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GeminiUsage {
+    prompt_token_count: Option<u64>,
+    candidates_token_count: Option<u64>,
+    thoughts_token_count: Option<u64>,
+    cached_content_token_count: Option<u64>,
+}
+
+impl From<GeminiUsage> for Usage {
+    fn from(usage: GeminiUsage) -> Self {
+        let replied = [usage.candidates_token_count, usage.thoughts_token_count];
+        let output_tokens = replied
+            .iter()
+            .any(Option::is_some)
+            .then(|| replied.iter().flatten().fold(0_u64, |sum, part| sum.saturating_add(*part)));
+        Self {
+            input_tokens: usage.prompt_token_count,
+            output_tokens,
+            input_tokens_details: Some(InputDetails {
+                cached_tokens: usage.cached_content_token_count,
+            }),
+            ..Self::default()
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -355,7 +446,7 @@ impl SpendReservation {
 
     fn read_line(&mut self) {
         let Some(line) = self.line.replace(Vec::new()) else { return };
-        if !line.windows(USAGE_FIELD.len()).any(|window| window == USAGE_FIELD) {
+        if !USAGE_FIELDS.iter().any(|field| contains(&line, field)) {
             return;
         }
         let payload = match line.split_at_checked(STREAM_DATA_PREFIX.len()) {
@@ -365,7 +456,11 @@ impl SpendReservation {
         match serde_json::from_slice::<Reply>(payload) {
             Ok(reply) => {
                 let started = reply.message.and_then(|message| message.usage);
-                let last = reply.response.and_then(|response| response.usage).or(reply.usage);
+                let last = reply
+                    .response
+                    .and_then(|response| response.usage)
+                    .or(reply.usage)
+                    .or(reply.usage_metadata.map(Usage::from));
                 self.reported |= last.is_some();
                 for usage in [started, last].into_iter().flatten() {
                     self.usage.merge(usage);

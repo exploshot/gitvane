@@ -11,8 +11,8 @@ use shared_types::agent_runtime::AgentRunId;
 
 use crate::egress::{
     ANTHROPIC_KEY_HEADER, AllowedHost, BEARER_PREFIX, CredentialAttachment, EgressBody,
-    EgressMethod, EgressPolicy, EgressRefusal, EgressRequest, EgressService, HttpTransport,
-    Resolver,
+    EgressMethod, EgressPolicy, EgressRefusal, EgressRequest, EgressService, GOOGLE_KEY_HEADER,
+    HttpTransport, Resolver,
 };
 
 pub(crate) const MODEL_KEYCHAIN_SERVICE: &str = "dev.gitvane.model.credentials.v1";
@@ -155,6 +155,7 @@ impl std::fmt::Display for ModelKeyCheck {
 
 #[derive(Deserialize)]
 struct ModelList<M> {
+    #[serde(alias = "models")]
     data: Vec<M>,
 }
 
@@ -213,6 +214,7 @@ impl PricedModel {
 
 #[derive(Deserialize)]
 struct ListedModel {
+    #[serde(alias = "name")]
     id: String,
     supported_parameters: Option<Vec<String>>,
 }
@@ -258,9 +260,7 @@ impl CredentialAttachment for CheckedKey {
                 (HeaderName::from_static(ANTHROPIC_KEY_HEADER), &b""[..])
             }
             AccountToolKind::Codex => (AUTHORIZATION, BEARER_PREFIX),
-            AccountToolKind::Antigravity => {
-                return Err(rejected(AgentToolingRejection::ModelUnavailable));
-            }
+            AccountToolKind::Antigravity => (HeaderName::from_static(GOOGLE_KEY_HEADER), &b""[..]),
         };
         Ok(Some((name, self.secret.header(prefix)?)))
     }
@@ -344,7 +344,14 @@ impl<R: Resolver + ?Sized, T: HttpTransport + ?Sized> KeyCheckClient<'_, R, T> {
         if credit_remaining.is_some_and(|credit| credit <= NO_CREDIT) {
             return Err(refusal(ModelKeyRefusal::NoCredit));
         }
-        let listed = self.read::<ModelList<ListedModel>>(MODELS_RESOURCE).await?.data;
+        let listed = match self.read::<ModelList<ListedModel>>(MODELS_RESOURCE).await {
+            Err(Error::ModelKeyRefused {
+                reason: ModelKeyRefusal::Refused { status: REJECTED_REQUEST_STATUS },
+            }) if self.key.tool == AccountToolKind::Antigravity => {
+                return Err(refusal(ModelKeyRefusal::InvalidKey));
+            }
+            listed => listed?.data,
+        };
         if self.key.tool == AccountToolKind::ClaudeCode
             && let Some(model) = listed.first()
         {

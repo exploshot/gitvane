@@ -52,15 +52,24 @@ pub(super) fn verify_file_hex(path: &Path, expected: &str, limit: u64, exact: bo
 }
 
 pub(super) fn require_account_disk_image(manifest: &Path, limit: u64) -> Result<()> {
-    let invalid = || refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest);
-    let mut bytes = Vec::new();
-    open_artifact(manifest)?.take(limit).read_to_end(&mut bytes).map_err(|_| invalid())?;
-    let manifest =
-        decode_guest_manifest(&bytes).map_err(|reason| refused(MicroVmStage::Artifact, reason))?;
-    if manifest.account_disk() != Some(ACCOUNT_DISK_IMAGE_VERSION) {
+    if image_contracts(manifest, limit)?.account_disk() != Some(ACCOUNT_DISK_IMAGE_VERSION) {
         return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::GuestImageOutdated));
     }
     Ok(())
+}
+
+pub(super) fn require_keyed_program_image(manifest: &Path, limit: u64) -> Result<()> {
+    if image_contracts(manifest, limit)?.keyed_programs() != Some(KEYED_PROGRAMS_IMAGE_VERSION) {
+        return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::GuestImageOutdated));
+    }
+    Ok(())
+}
+
+fn image_contracts(manifest: &Path, limit: u64) -> Result<GuestManifest> {
+    let invalid = || refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest);
+    let mut bytes = Vec::new();
+    open_artifact(manifest)?.take(limit).read_to_end(&mut bytes).map_err(|_| invalid())?;
+    decode_guest_manifest(&bytes).map_err(|reason| refused(MicroVmStage::Artifact, reason))
 }
 
 pub(super) fn open_artifact(path: &Path) -> Result<std::fs::File> {

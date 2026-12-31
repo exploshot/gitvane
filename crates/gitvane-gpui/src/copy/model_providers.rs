@@ -144,6 +144,7 @@ pub const MODEL_LANE_SUBSCRIPTION: &str = "Subscription";
 pub const MODEL_LANE_API_KEY: &str = "API key";
 pub const MODEL_LANE_LOCAL: &str = "Local, no runs";
 pub const MODEL_LANE_CLAUDE: &str = "Claude API key";
+pub const MODEL_LANE_GEMINI: &str = "Gemini API key (Antigravity)";
 pub const MODEL_LANE_OPENROUTER: &str = "OpenRouter";
 pub const MODEL_LANE_COMPATIBLE: &str = "Other OpenAI-style service";
 pub const MODEL_LANE_OPENAI: &str = "OpenAI API key (experimental)";

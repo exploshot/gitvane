@@ -1359,6 +1359,7 @@ fn key_checks() -> Result<MutexGuard<'static, BTreeMap<String, KeyCheckOutcome>>
 pub enum ModelKeyService {
     Anthropic,
     OpenAi,
+    Gemini,
     Compatible { url: String, model: String },
 }
 
@@ -1377,7 +1378,14 @@ pub async fn add_key_account(
     let profile_root = profile_root.to_path_buf();
     blocking_account_task(move || {
         let (registry, revision) = store.load_configured_account_registry_revision()?;
+        if account.service == ModelKeyService::Gemini {
+            if !antigravity::terms_confirmed(&store)? {
+                return Err(Error::AgentRun { reason: AgentRunError::AntigravityTermsUnconfirmed });
+            }
+            antigravity::require_ready(data_directory(&profile_root)?)?;
+        }
         let tool = match &account.service {
+            ModelKeyService::Gemini => AccountToolKind::Antigravity,
             ModelKeyService::Anthropic => AccountToolKind::ClaudeCode,
             ModelKeyService::OpenAi | ModelKeyService::Compatible { .. } => AccountToolKind::Codex,
         };
@@ -1386,7 +1394,7 @@ pub async fn add_key_account(
         profile.label = account.label;
         profile.concurrency_cap = account.concurrency_cap;
         profile.credential = match account.service {
-            ModelKeyService::Anthropic | ModelKeyService::OpenAi => {
+            ModelKeyService::Anthropic | ModelKeyService::OpenAi | ModelKeyService::Gemini => {
                 AccountCredentialReference::ApiKey { handle: handle.clone() }
             }
             ModelKeyService::Compatible { url, model } => {

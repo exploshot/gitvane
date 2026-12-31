@@ -248,7 +248,10 @@ def prepare_agy(home, arguments, environment):
     config.mkdir()
     write_new(config / 'mcp_config.json', servers, 0o400)
     write_new(config / 'hooks.json', '{}', 0o400)
-    write_new(state / 'settings.json', json.dumps(agy_settings(files)), 0o600)
+    settings = agy_settings(files)
+    if 'GEMINI_API_KEY' in environment:
+        settings['modelProvider'] = 'gemini'
+    write_new(state / 'settings.json', json.dumps(settings), 0o600)
     return arguments
 
 

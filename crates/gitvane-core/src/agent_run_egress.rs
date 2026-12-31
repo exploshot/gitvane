@@ -392,20 +392,20 @@ impl ProviderSessionGateway {
         let store = self.profile_store.as_ref().ok_or_else(denied)?;
         let limit = account.run_spending_limit().map_err(|_| denied())?.ok_or_else(denied)?;
         let record = store.get_agent_run(run_id).await?;
-        let model = account
-            .credential
-            .endpoint_model()
-            .or_else(|| {
-                let model = record.input.as_ref().and_then(AgentRunInput::provider_model)?;
-                model.as_str().split(MODEL_VARIANT_START).next()
-            })
-            .ok_or(Error::AgentRun { reason: AgentRunError::ModelRequired })?;
+        let chosen = account.credential.endpoint_model().or_else(|| {
+            let model = record.input.as_ref().and_then(AgentRunInput::provider_model)?;
+            model.as_str().split(MODEL_VARIANT_START).next()
+        });
+        let model_required = || Error::AgentRun { reason: AgentRunError::ModelRequired };
+        if chosen.is_none() && account.tool != AccountToolKind::Antigravity {
+            return Err(model_required());
+        }
         let price = match limit {
             RunSpendingLimit::UsdCents(_) => Some(
                 model_price(
                     &account.credential,
                     account.tool,
-                    model,
+                    chosen.ok_or_else(model_required)?,
                     &OsModelKeychain,
                     self.resolver.as_ref(),
                     self.transport.as_ref(),
@@ -414,7 +414,7 @@ impl ProviderSessionGateway {
             ),
             RunSpendingLimit::Tokens(_) => None,
         };
-        let mut models = vec![model.to_owned()];
+        let mut models: Vec<String> = chosen.map(str::to_owned).into_iter().collect();
         if account.tool == AccountToolKind::ClaudeCode {
             models.extend(CLAUDE_HELPER_MODELS.map(str::to_owned));
         }

@@ -38,8 +38,7 @@ const MODEL_HELP: &str = "Model that runs the reviews";
 const DEFAULT_HELP: &str = "Change the default for repositories without own settings";
 const REMOTE_UNSUPPORTED: &str =
     "automatic reviews are local-only; set them with gv on this computer";
-const ACCOUNT_NEEDS_PERSON: &str =
-    "Antigravity needs you to start the run; automatic reviews cannot use this account";
+const ACCOUNT_NEEDS_PERSON: &str = "Antigravity needs an API key account for runs you do not start";
 const APP_NOTE: &str = "The GitVane app starts the reviews; gv only changes the settings.";
 const COST_NOTE: &str = "Reviews use your own model account, up to two agent runs per review, \
      and the code of the pull request is sent to that model service. These settings apply to \

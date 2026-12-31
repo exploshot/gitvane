@@ -42,12 +42,14 @@ ACCOUNT_PATTERN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[
 MODEL_ORIGINS = {
     "anthropic": "api.anthropic.com",
     "openai": "api.openai.com",
+    "gemini": "generativelanguage.googleapis.com",
 }
 HTTPS_DEFAULT_PORT = 443
 PACKAGE_HOST = "cache.nixos.org"
 PACKAGE_PATH_PATTERN = re.compile(r"/[A-Za-z0-9._/-]+")
 FORWARDED_HEADERS = frozenset((
     "authorization", "x-api-key", "anthropic-version", "anthropic-beta", "accept",
+    "x-goog-api-key",
 ))
 MAX_PAYLOAD = 4 * 1024 * 1024
 HEADER_BYTES = 74

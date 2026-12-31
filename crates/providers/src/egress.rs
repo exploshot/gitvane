@@ -20,7 +20,7 @@ use serde::Deserialize;
 use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId as ModelAccountId, AccountProfile, AccountRegistry,
-    AccountToolKind, OPENAI_SERVICE_URL,
+    AccountToolKind, GEMINI_SERVICE_URL, OPENAI_SERVICE_URL,
 };
 use shared_types::microvm::MAX_EGRESS_HOST_BYTES;
 use shared_types::provider::{ProviderProfile, ProviderTokenKind};
@@ -46,6 +46,7 @@ pub use shared_types::microvm::MAX_EGRESS_BODY_BYTES;
 pub const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 const MODEL_OPENAI_HOST: &str = "api.openai.com";
 const MODEL_ANTHROPIC_HOST: &str = "api.anthropic.com";
+const MODEL_GEMINI_HOST: &str = "generativelanguage.googleapis.com";
 const MODEL_CHATGPT_HOST: &str = "chatgpt.com";
 const MODEL_CHATGPT_GOV_HOST: &str = "gov.chatgpt.com";
 const CODEX_AUTH_HOST: &str = "auth.openai.com";
@@ -95,11 +96,18 @@ fn tunnel_hosts(hosts: &[&str]) -> Result<Vec<AllowedHost>> {
     hosts.iter().map(|host| AllowedHost::new(host, vec![EgressMethod::Connect])).collect()
 }
 pub(crate) const ANTHROPIC_KEY_HEADER: &str = "x-api-key";
+pub(crate) const GOOGLE_KEY_HEADER: &str = "x-goog-api-key";
+const GEMINI_MODELS_PREFIX: &str = "models/";
+const GEMINI_VERB_SEPARATOR: char = ':';
+const GEMINI_STREAM_QUERY: &str = "alt=sse";
+const GEMINI_PAID_VERBS: [&str; 2] = ["generateContent", "streamGenerateContent"];
+const GEMINI_FREE_VERB: &str = "countTokens";
 const ANTHROPIC_VERSION_HEADER: &str = "anthropic-version";
 const ANTHROPIC_BETA_HEADER: &str = "anthropic-beta";
 const ACCEPT_HEADER: &str = "accept";
 const AUTHORIZATION_HEADER: &str = "authorization";
 pub(crate) const MESSAGES_RESOURCE: &str = "messages";
+const MODELS_PATH: &str = "models";
 const PAID_RESOURCES: [&str; 2] = ["responses", MESSAGES_RESOURCE];
 const FREE_RESOURCES: [&str; 2] = ["messages/count_tokens", "models"];
 const SUCCESS_STATUSES: std::ops::Range<u16> = 200..300;
@@ -351,6 +359,7 @@ impl HttpTransport for PinnedHttpsTransport {
                 if name != AUTHORIZATION
                     && name != HeaderName::from_static(GITLAB_PRIVATE_TOKEN_HEADER)
                     && name != HeaderName::from_static(ANTHROPIC_KEY_HEADER)
+                    && name != HeaderName::from_static(GOOGLE_KEY_HEADER)
                 {
                     return Err(refused());
                 }
@@ -364,7 +373,9 @@ impl HttpTransport for PinnedHttpsTransport {
             for (name, value) in &request.headers {
                 let name = HeaderName::try_from(name.as_str()).map_err(|_| refused())?;
                 if has_authorization
-                    && (name == AUTHORIZATION || name.as_str() == ANTHROPIC_KEY_HEADER)
+                    && (name == AUTHORIZATION
+                        || name.as_str() == ANTHROPIC_KEY_HEADER
+                        || name.as_str() == GOOGLE_KEY_HEADER)
                 {
                     continue;
                 }
@@ -574,9 +585,9 @@ pub trait CredentialAttachment: Send + Sync {
 }
 
 fn refuse_any_credential(headers: &[(String, String)]) -> std::result::Result<(), EgressRefusal> {
-    let presented = headers
-        .iter()
-        .any(|(name, _)| name == AUTHORIZATION_HEADER || name == ANTHROPIC_KEY_HEADER);
+    let presented = headers.iter().any(|(name, _)| {
+        name == AUTHORIZATION_HEADER || name == ANTHROPIC_KEY_HEADER || name == GOOGLE_KEY_HEADER
+    });
     if presented { Err(EgressRefusal::ForeignCredential) } else { Ok(()) }
 }
 
@@ -677,7 +688,31 @@ struct ModelKey {
 fn model_resource<'a>(base: &str, url: &'a Url) -> Option<&'a str> {
     let resource = url.as_str().strip_prefix(base)?.strip_prefix('/')?;
     let path = resource.split('?').next()?;
-    PAID_RESOURCES.iter().chain(&FREE_RESOURCES).any(|known| *known == path).then_some(resource)
+    let known = if base == GEMINI_SERVICE_URL {
+        url.query().is_none_or(|query| query == GEMINI_STREAM_QUERY)
+            && (path == MODELS_PATH
+                || path.starts_with(GEMINI_MODELS_PREFIX) && gemini_target(path).is_some())
+    } else {
+        PAID_RESOURCES.iter().chain(&FREE_RESOURCES).any(|known| *known == path)
+    };
+    known.then_some(resource)
+}
+
+pub(crate) fn gemini_target(path: &str) -> Option<(&str, &str)> {
+    let target = path.rsplit_once(GEMINI_MODELS_PREFIX)?.1;
+    let (model, verb) = target.split_once(GEMINI_VERB_SEPARATOR)?;
+    let named = !model.is_empty()
+        && model.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-._".contains(&byte));
+    let known = GEMINI_PAID_VERBS.contains(&verb) || verb == GEMINI_FREE_VERB;
+    (named && known).then_some((model, verb))
+}
+
+fn paid_resource(base: &str, path: &str) -> bool {
+    if base == GEMINI_SERVICE_URL {
+        gemini_target(path).is_some_and(|(_, verb)| GEMINI_PAID_VERBS.contains(&verb))
+    } else {
+        PAID_RESOURCES.contains(&path)
+    }
 }
 
 pub struct ProfileCredentials {
@@ -934,10 +969,12 @@ impl CredentialAttachment for ProfileCredentials {
             return match &entry.key {
                 Some(key) if model_resource(&key.base, url).is_some() => {
                     let secret = self.model_keychain.read(&key.handle).map_err(|_| refused())?;
-                    let (name, prefix) = if host == MODEL_ANTHROPIC_HOST {
-                        (HeaderName::from_static(ANTHROPIC_KEY_HEADER), &b""[..])
-                    } else {
-                        (AUTHORIZATION, BEARER_PREFIX)
+                    let (name, prefix) = match host {
+                        MODEL_ANTHROPIC_HOST => {
+                            (HeaderName::from_static(ANTHROPIC_KEY_HEADER), &b""[..])
+                        }
+                        MODEL_GEMINI_HOST => (HeaderName::from_static(GOOGLE_KEY_HEADER), &b""[..]),
+                        _ => (AUTHORIZATION, BEARER_PREFIX),
                     };
                     Ok(Some((name, secret.header(prefix).map_err(|_| refused())?)))
                 }
@@ -992,8 +1029,12 @@ impl CredentialAttachment for ProfileCredentials {
         self.model_entries
             .iter()
             .filter(|entry| entry.account_id == account_id)
-            .filter_map(|entry| model_resource(&entry.key.as_ref()?.base, url)?.split('?').next())
-            .any(|resource| PAID_RESOURCES.contains(&resource))
+            .filter_map(|entry| entry.key.as_ref())
+            .any(|key| {
+                model_resource(&key.base, url)
+                    .and_then(|resource| resource.split('?').next())
+                    .is_some_and(|path| paid_resource(&key.base, path))
+            })
     }
 }
 
@@ -1281,6 +1322,7 @@ impl EgressService {
                     name.as_str(),
                     "authorization"
                         | ANTHROPIC_KEY_HEADER
+                        | GOOGLE_KEY_HEADER
                         | ANTHROPIC_VERSION_HEADER
                         | ANTHROPIC_BETA_HEADER
                         | ACCEPT_HEADER
@@ -1293,7 +1335,12 @@ impl EgressService {
             || (!request.headers.is_empty()
                 && !matches!(
                     header_host.as_deref(),
-                    Some(MODEL_OPENAI_HOST | MODEL_ANTHROPIC_HOST | PACKAGE_NIX_CACHE_HOST)
+                    Some(
+                        MODEL_OPENAI_HOST
+                            | MODEL_ANTHROPIC_HOST
+                            | MODEL_GEMINI_HOST
+                            | PACKAGE_NIX_CACHE_HOST
+                    )
                 ))
         {
             proxy.record(

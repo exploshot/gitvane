@@ -41,6 +41,7 @@ struct RawGuestManifest {
     rootfs_shipped_bytes: u64,
     layers: Vec<GuestLayer>,
     account_disk: Option<u32>,
+    keyed_programs: Option<u32>,
 }
 
 pub struct GuestManifest {
@@ -96,6 +97,10 @@ impl GuestManifest {
 
     pub fn account_disk(&self) -> Option<u32> {
         self.raw.account_disk
+    }
+
+    pub fn keyed_programs(&self) -> Option<u32> {
+        self.raw.keyed_programs
     }
 
     pub fn layers(&self) -> &[GuestLayer] {

@@ -18,15 +18,28 @@ fn checked_lane_environment(command: &GuestCommandSpec, allowed: &[&str]) -> Res
     Ok(())
 }
 
+fn with_file_tools_key<'a>(command: &GuestCommandSpec, allowed: &[&'a str]) -> Vec<&'a str> {
+    let file_tools = command.program == ANTIGRAVITY_PROGRAM
+        && command.environment.iter().any(|(name, value)| {
+            name == ANTIGRAVITY_FILES_KEY
+                && [ANTIGRAVITY_FILES_READ, ANTIGRAVITY_FILES_WRITE].contains(&value.as_str())
+        });
+    allowed.iter().copied().chain(file_tools.then_some(ANTIGRAVITY_FILES_KEY)).collect()
+}
+
 pub(super) fn guest_key_command(command: &GuestCommandSpec) -> Result<GuestCommandSpec> {
     let (key, allowed): (&str, &[&str]) = match command.program {
         CODEX_PROGRAM => (CODEX_ENV_KEY, &[CODEX_ENV_KEY, GUEST_EGRESS_ACCOUNT_KEY]),
         CLAUDE_PROGRAM => {
             (CLAUDE_ENV_KEY, &[CLAUDE_ENV_KEY, GUEST_EGRESS_ACCOUNT_KEY, ANTHROPIC_BASE_URL_KEY])
         }
+        ANTIGRAVITY_PROGRAM => (
+            GEMINI_ENV_KEY,
+            &[GEMINI_ENV_KEY, GUEST_EGRESS_ACCOUNT_KEY, GEMINI_BASE_URL_KEY, ANTIGRAVITY_MCP_KEY],
+        ),
         _ => return Err(invalid_launch_environment()),
     };
-    checked_lane_environment(command, allowed)?;
+    checked_lane_environment(command, &with_file_tools_key(command, allowed))?;
     if !command
         .environment
         .iter()
@@ -51,18 +64,7 @@ pub fn guest_subscription_command(command: &GuestCommandSpec) -> Result<GuestCom
         ANTIGRAVITY_PROGRAM => &[GUEST_EGRESS_ACCOUNT_KEY, ANTIGRAVITY_MCP_KEY],
         _ => return Err(invalid_launch_environment()),
     };
-    let file_tools = command.environment.iter().any(|(name, value)| {
-        name == ANTIGRAVITY_FILES_KEY
-            && [ANTIGRAVITY_FILES_READ, ANTIGRAVITY_FILES_WRITE].contains(&value.as_str())
-    });
-    let allowed: Vec<&str> = allowed
-        .iter()
-        .copied()
-        .chain(
-            (command.program == ANTIGRAVITY_PROGRAM && file_tools).then_some(ANTIGRAVITY_FILES_KEY),
-        )
-        .collect();
-    checked_lane_environment(command, &allowed)?;
+    checked_lane_environment(command, &with_file_tools_key(command, allowed))?;
     if command.environment.iter().any(|(name, value)| {
         name == CODEX_FILES_KEY && ![CODEX_FILES_READ, CODEX_FILES_WRITE].contains(&value.as_str())
     }) {

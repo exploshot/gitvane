@@ -154,6 +154,9 @@ const TOOL_DETAIL_KEYS: [&str; 7] =
     ["command", "CommandLine", "file_path", "notebook_path", "path", "Path", "pattern"];
 pub(crate) const CLAUDE_ENV_KEY: &str = "ANTHROPIC_API_KEY";
 pub(crate) const CODEX_ENV_KEY: &str = "OPENAI_API_KEY";
+pub(crate) const GEMINI_ENV_KEY: &str = "GEMINI_API_KEY";
+pub(crate) const GEMINI_BASE_URL_KEY: &str = "GOOGLE_GEMINI_BASE_URL";
+const GUEST_GEMINI_ROUTE: &str = "gemini";
 pub(crate) const GUEST_KEY_PLACEHOLDER: &str = "gitvane-managed-key";
 pub const GUEST_EGRESS_ACCOUNT_KEY: &str = "GITVANE_EGRESS_ACCOUNT_ID";
 pub(crate) const GUEST_EGRESS_BASE_URL: &str = "http://127.0.0.1:43175";
@@ -165,6 +168,7 @@ pub const CODEX_HOME_KEY: &str = "CODEX_HOME";
 const GUEST_ENVIRONMENT_KEYS: &[&str] = &[
     CLAUDE_ENV_KEY,
     CODEX_ENV_KEY,
+    GEMINI_ENV_KEY,
     CLAUDE_CONFIG_DIR_KEY,
     CODEX_HOME_KEY,
     GUEST_EGRESS_ACCOUNT_KEY,
@@ -1867,6 +1871,7 @@ fn checked_environment(
     let config_key = match allowed_key {
         CLAUDE_ENV_KEY => CLAUDE_CONFIG_DIR_KEY,
         CODEX_ENV_KEY => CODEX_HOME_KEY,
+        GEMINI_ENV_KEY => GEMINI_ENV_KEY,
         _ => return Err(rejected(AgentToolingRejection::ProtocolRejected)),
     };
     if request
@@ -2074,7 +2079,9 @@ impl AntigravityDriver {
         session_id: Option<&CliSessionId>,
     ) -> Result<GuestCommandSpec> {
         checked_model(&self.model_id, request)?;
-        if request.environment.iter().any(|(key, _)| key != GUEST_EGRESS_ACCOUNT_KEY) {
+        let egress_account = checked_environment(request, GEMINI_ENV_KEY)?;
+        let keyed = request.environment.iter().any(|(key, _)| key == GEMINI_ENV_KEY);
+        if keyed && egress_account.is_none() {
             return Err(rejected(AgentToolingRejection::ProtocolRejected));
         }
         let stdin = guest_stdin(&request.input)?;
@@ -2086,6 +2093,12 @@ impl AntigravityDriver {
         ));
         if let Some(reference) = staged_bundle {
             environment.push((STAGED_CONFLICT_BUNDLE_PATH_ENV.to_owned(), reference.path));
+        }
+        if let Some(account) = egress_account.filter(|_| keyed) {
+            environment.push((
+                GEMINI_BASE_URL_KEY.to_owned(),
+                format!("{GUEST_EGRESS_BASE_URL}/{GUEST_GEMINI_ROUTE}/{}", account.as_str()),
+            ));
         }
         let chosen = chosen_model(&self.model_id).map(|model| ["--model", model]);
         Ok(GuestCommandSpec {

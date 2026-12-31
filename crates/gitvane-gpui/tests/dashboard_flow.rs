@@ -123,6 +123,7 @@ impl DashboardSource for FakeSource {
                 detached: false,
                 merge_state: None,
                 jujutsu: false,
+                lore: false,
                 entries: Vec::new(),
             })
         })

@@ -665,6 +665,8 @@ pub struct RepositoryStatus {
     pub merge_state: Option<MergeState>,
     #[serde(default)]
     pub jujutsu: bool,
+    #[serde(default)]
+    pub lore: bool,
     pub entries: Vec<StatusEntry>,
 }
 

@@ -38,6 +38,7 @@ use shared_types::{
     WorkingFileRead,
 };
 
+use crate::blocking::run_blocking;
 use crate::code_index::{CodeIndexReport, CodeIndexService, CodeSearchReport};
 use crate::dependency_reads::DependencyIndex;
 use crate::diff_stats_cache::DiffStatsCache;
@@ -48,6 +49,7 @@ use crate::message_insights::{MessageInsightsSample, analyze_sample};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use shared_types::MessageInsights;
 
+const LORE_READ_OPERATION: &str = "read_lore_repository";
 const STARTUP_TARGET: &str = "gitvane::startup";
 const RANGE_READ_EVENT: &str = "history_range_read";
 const MILLIS_PER_SECOND: f64 = 1000.0;
@@ -1334,6 +1336,9 @@ pub async fn execute_read_in_lane(
 ) -> Result<ReadResult, Error> {
     let issued_at = Instant::now();
     let LaneReadRequest { operation, job, environment, lane } = request;
+    if let Some(lore) = scope.lore_repository(&path)? {
+        return run_blocking(LORE_READ_OPERATION, move || lore.read(&operation)).await;
+    }
     let lane = if operation.lane() == JobLane::Background { JobLane::Background } else { lane };
     let job = Some(match job {
         Some(job) => job,

@@ -16,6 +16,7 @@ use crate::store::{Hash, Id};
 pub const MAX_HISTORY_REVISIONS: usize = 1_000;
 pub const MAX_CHANGED_FILES: usize = 5_000;
 pub const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
+pub const MAX_REVISION_BYTES: u64 = 64 * 1024 * 1024;
 
 const MESSAGE: &[u8] = b"message";
 const CREATED_BY: &[u8] = b"created-by";
@@ -64,6 +65,18 @@ pub struct LoreFileContents {
     pub after: Option<Vec<u8>>,
 }
 
+#[derive(Debug)]
+pub struct LoreFileChange {
+    pub file: LoreChangedFile,
+    pub contents: Result<LoreFileContents, Error>,
+}
+
+#[derive(Debug)]
+pub struct LoreFileChanges {
+    pub files: Vec<LoreFileChange>,
+    pub more: bool,
+}
+
 struct Change {
     file: LoreChangedFile,
     before: Option<FileNode>,
@@ -106,10 +119,58 @@ pub fn file_contents(root: &Path, revision: &str, path: &str) -> Result<LoreFile
     let change = changes_of(&repository, revision)?
         .remove(path)
         .ok_or_else(|| unreadable(format!("the revision does not change '{path}'")))?;
+    contents(&repository, change.before, change.after)
+}
+
+pub fn file_changes(root: &Path, revision: &str) -> Result<LoreFileChanges, Error> {
+    let repository = Repository::open(root)?;
+    let changes = changes_of(&repository, revision)?;
+    let more = changes.len() > MAX_CHANGED_FILES;
+    let mut held = 0_u64;
+    let files = changes
+        .into_values()
+        .take(MAX_CHANGED_FILES)
+        .map(|Change { file, before, after }| {
+            let contents = if held < MAX_REVISION_BYTES {
+                contents(&repository, before, after)
+            } else {
+                Err(read::too_large("the revision holds more content than is shown at once"))
+            };
+            if let Ok(found) = &contents {
+                let bytes = found.before.iter().chain(&found.after).map(Vec::len).sum::<usize>();
+                held = held.saturating_add(bytes as u64);
+            }
+            LoreFileChange { file, contents }
+        })
+        .collect();
+    Ok(LoreFileChanges { files, more })
+}
+
+pub fn file_at(root: &Path, revision: &str, path: &str) -> Result<Vec<u8>, Error> {
+    let repository = Repository::open(root)?;
+    let state = State::load(&repository.store, &revision_hash(revision)?)?;
+    let node = state
+        .files(&repository.store)?
+        .remove(path)
+        .ok_or_else(|| unreadable(format!("the revision has no file '{path}'")))?;
+    repository.store.content(&node.content, MAX_FILE_BYTES)
+}
+
+fn contents(
+    repository: &Repository,
+    before: Option<FileNode>,
+    after: Option<FileNode>,
+) -> Result<LoreFileContents, Error> {
     let content = |node: Option<FileNode>| {
         node.map(|node| repository.store.content(&node.content, MAX_FILE_BYTES)).transpose()
     };
-    Ok(LoreFileContents { before: content(change.before)?, after: content(change.after)? })
+    Ok(LoreFileContents { before: content(before)?, after: content(after)? })
+}
+
+fn revision_hash(revision: &str) -> Result<Hash, Error> {
+    let hash = blake3::Hash::from_hex(revision)
+        .map_err(|_| unreadable(format!("'{revision}' is not a revision")))?;
+    Ok(*hash.as_bytes())
 }
 
 fn hex(hash: &Hash) -> String {
@@ -141,9 +202,7 @@ fn describe(
 }
 
 fn changes_of(repository: &Repository, revision: &str) -> Result<BTreeMap<String, Change>, Error> {
-    let revision = blake3::Hash::from_hex(revision)
-        .map_err(|_| unreadable(format!("'{revision}' is not a revision")))?;
-    let after = State::load(&repository.store, revision.as_bytes())?;
+    let after = State::load(&repository.store, &revision_hash(revision)?)?;
     let parent = after.parents[0];
     let before = if parent == Hash::default() {
         Files::new()

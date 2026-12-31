@@ -117,6 +117,7 @@ fn status(oid: &str) -> ReadResult {
         detached: false,
         merge_state: None,
         jujutsu: false,
+        lore: false,
         entries: Vec::new(),
     })
 }

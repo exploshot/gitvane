@@ -275,7 +275,7 @@ pub use credentials::{
     SecretBytes, SecretHeader, SshTransport, UNSUPPORTED_REMOTE_SCHEME,
 };
 pub use diff::{
-    diff_tree_to_tree, get_diff, get_diff_file, get_diff_file_with_checkpoint,
+    buffer_hunks, diff_tree_to_tree, get_diff, get_diff_file, get_diff_file_with_checkpoint,
     get_diff_path_whitespace_with_checkpoint, get_diff_with_checkpoint, get_diff_with_progress,
     get_worktree_wip_diff, get_worktree_wip_diff_with_checkpoint,
     get_worktree_wip_diff_with_progress, is_lfs_pointer_change, is_lfs_text_pointer_change,

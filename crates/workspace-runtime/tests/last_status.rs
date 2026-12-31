@@ -38,6 +38,7 @@ fn a_kept_status_is_only_known_for_the_same_branch_and_commit() {
         detached: false,
         merge_state: None,
         jujutsu: false,
+        lore: false,
         entries: vec![StatusEntry {
             path: "a.rs".to_owned(),
             orig_path: None,

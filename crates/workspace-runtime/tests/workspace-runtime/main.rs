@@ -138,6 +138,8 @@ mod lease_gate;
 mod lease_repair;
 #[path = "../lfs_files.rs"]
 mod lfs_files;
+#[path = "../lore_repository.rs"]
+mod lore_repository;
 #[path = "../linked_worktree_refresh.rs"]
 mod linked_worktree_refresh;
 #[path = "../live_control.rs"]

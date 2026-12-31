@@ -242,7 +242,8 @@ async fn run(startup: &mut Option<std::fs::File>) -> Result<ExitCode, Error> {
             patch: false,
             ..
         } if paths.is_empty()
-    ) {
+    ) && commands::lore::repository(&cli.global).is_none()
+    {
         let result = if json {
             commands::stream_log_json(cli.command, &cli.global, |output| {
                 let line = json_line(&Reply::from_output(output))?;

@@ -84,6 +84,7 @@ fn status(entries: Vec<StatusEntry>) -> RepositoryStatus {
         detached: false,
         merge_state: None,
         jujutsu: false,
+        lore: false,
         entries,
     }
 }

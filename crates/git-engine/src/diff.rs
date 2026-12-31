@@ -1736,25 +1736,41 @@ fn apply_lfs_text_patch(
 ) -> Result<(), Error> {
     let old_path = file.old_path.as_deref().map(Path::new);
     let new_path = file.new_path.as_deref().map(Path::new);
+    let Some(hunks) = buffer_hunks((old_path, old_bytes), (new_path, new_bytes), checkpoint)?
+    else {
+        return Ok(());
+    };
+    file.hunks = hunks;
+    file.binary = false;
+    file.context = None;
+    file.context_unavailable_reason = Some(LFS_REWRITTEN_CONTEXT_REASON.to_owned());
+    Ok(())
+}
+
+pub fn buffer_hunks(
+    (old_path, old_bytes): (Option<&Path>, &[u8]),
+    (new_path, new_bytes): (Option<&Path>, &[u8]),
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Option<Vec<DiffHunk>>, Error> {
     let mut options = DiffOptions::new();
     let patch =
         git2::Patch::from_buffers(old_bytes, old_path, new_bytes, new_path, Some(&mut options))
-            .map_err(|error| git_err("lfs_text_patch", error))?;
+            .map_err(|error| git_err("buffer_patch", error))?;
     let delta = patch.delta();
     if delta.old_file().is_binary() || delta.new_file().is_binary() {
-        return Ok(());
+        return Ok(None);
     }
     let mut hunks = Vec::with_capacity(patch.num_hunks());
     for hunk_index in 0..patch.num_hunks() {
         checkpoint()?;
         let (hunk, line_count) =
-            patch.hunk(hunk_index).map_err(|error| git_err("lfs_text_hunk", error))?;
+            patch.hunk(hunk_index).map_err(|error| git_err("buffer_hunk", error))?;
         let mut lines = Vec::with_capacity(line_count);
         for line_index in 0..line_count {
             checkpoint()?;
             let line = patch
                 .line_in_hunk(hunk_index, line_index)
-                .map_err(|error| git_err("lfs_text_line", error))?;
+                .map_err(|error| git_err("buffer_line", error))?;
             if let Some(origin) = line_origin(line.origin()) {
                 lines.push(DiffLine {
                     origin,
@@ -1775,11 +1791,7 @@ fn apply_lfs_text_patch(
             lines,
         });
     }
-    file.hunks = hunks;
-    file.binary = false;
-    file.context = None;
-    file.context_unavailable_reason = Some(LFS_REWRITTEN_CONTEXT_REASON.to_owned());
-    Ok(())
+    Ok(Some(hunks))
 }
 
 fn committed_lfs_pointer(

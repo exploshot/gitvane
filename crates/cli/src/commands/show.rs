@@ -18,10 +18,10 @@ const STAT_REQUIRES_REVISION: &str = "--stat cannot be combined with REV:PATH";
 const INVALID_TREE_PATH: &str = "revision path must be relative and contain no '..' or NUL";
 
 #[derive(Serialize)]
-struct ShowResult {
-    commit: CommitNode,
-    files: Vec<DiffFile>,
-    stats: Vec<DiffFileStats>,
+pub(crate) struct ShowResult {
+    pub(crate) commit: CommitNode,
+    pub(crate) files: Vec<DiffFile>,
+    pub(crate) stats: Vec<DiffFileStats>,
 }
 
 pub async fn run(

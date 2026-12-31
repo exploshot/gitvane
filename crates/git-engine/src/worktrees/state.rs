@@ -455,6 +455,7 @@ fn unavailable_status() -> shared_types::RepositoryStatus {
         detached: false,
         merge_state: None,
         jujutsu: false,
+        lore: false,
         entries: Vec::new(),
     }
 }

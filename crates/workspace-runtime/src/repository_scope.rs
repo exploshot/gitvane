@@ -1,4 +1,5 @@
 use crate::jobs::{GitOperationKind, GitScheduler};
+use crate::lore::LoreRepository;
 use shared_types::endpoint::parse_repository_endpoint;
 use shared_types::{
     RebaseRecoveryEntry, RepositoryEndpoint, RepositoryIdentity, RepositoryIdentityError,
@@ -559,12 +560,30 @@ impl RepositoryScope {
             reason: REPOSITORY_PATH_NOT_UTF8.to_string(),
         })?;
         let endpoint = parse_repository_endpoint(text)?;
-        let granted_common = git_engine::repository_identity(text)?;
+        let granted_common = match git_engine::repository_identity(text)
+            .map_err(git_engine::explain_missing_repository)
+        {
+            Ok(common) => Some(common),
+            Err(shared_errors::Error::UnsupportedRepository {
+                path,
+                kind: shared_errors::ForeignRepositoryKind::Lore,
+            }) if path == canonical => None,
+            Err(error) => return Err(error),
+        };
         if granted == GrantSource::LinkedWorktree {
             return Err(refuse_repository(canonical));
         }
         let entry = ScopeEntry { endpoint, canonical: canonical.to_path_buf(), granted };
-        Self::prepare_entry(identity, entry, Some(granted_common))
+        Self::prepare_entry(identity, entry, granted_common)
+    }
+
+    pub fn lore_repository(&self, path: &Path) -> shared_errors::Result<Option<LoreRepository>> {
+        let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
+        let granted = entries
+            .entries
+            .values()
+            .any(|grant| grant.granted_common.is_none() && grant.entry.canonical == path);
+        Ok(if granted { LoreRepository::at(path) } else { None })
     }
 
     pub fn grant_repository_identity(
@@ -1304,6 +1323,7 @@ impl RepositoryScope {
                 pinned.clone()
             }
             _ => git_engine::repository_metadata(text)
+                .map_err(git_engine::explain_missing_repository)
                 .map_err(|error| unavailable_at(error, path))?,
         };
         #[cfg(unix)]

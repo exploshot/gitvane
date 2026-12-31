@@ -9,8 +9,7 @@ impl ForeignRepositoryKind {
         let folder = path.display();
         match self {
             Self::Lore => format!(
-                "'{folder}' is a {self} repository. GitVane recognises {self} repositories but \
-                 cannot read them yet: it opens Git repositories only"
+                "'{folder}' is a {self} repository: GitVane only reads its history and files"
             ),
             Self::Jujutsu => format!(
                 "'{folder}' is a {self} repository without Git storage beside it: GitVane reads \

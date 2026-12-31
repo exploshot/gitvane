@@ -80,6 +80,7 @@ pub mod local_review_bridge;
 pub mod local_review_import;
 pub mod local_review_quality;
 pub mod local_review_threads;
+pub mod lore;
 pub mod message_insights;
 pub mod multiplan;
 pub mod multiplan_actions;

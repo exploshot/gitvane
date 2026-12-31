@@ -358,7 +358,7 @@ fn repository_status_in(
         Some(workdir) => crate::jujutsu_manages(workdir, repo.commondir())?,
         None => false,
     };
-    Ok(RepositoryStatus { head, head_sha, detached, merge_state, jujutsu, entries })
+    Ok(RepositoryStatus { head, head_sha, detached, merge_state, jujutsu, lore: false, entries })
 }
 
 pub(crate) fn worktree_ignored_path_count(

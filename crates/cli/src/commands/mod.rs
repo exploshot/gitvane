@@ -46,6 +46,7 @@ pub mod layer;
 pub mod lease;
 pub mod lfs;
 pub mod log;
+pub mod lore;
 pub mod ls_files;
 pub mod ls_tree;
 pub mod merge;
@@ -1147,6 +1148,9 @@ where
         Command::Graph { command: Some(command), .. } => graph::insight_kind(command),
         _ => None,
     };
+    if let Some(output) = lore::run(&command, global)? {
+        return Ok(output);
+    }
     let target = match Target::open_leased(global, lease).await {
         Ok(target) => target,
         Err(error) => {

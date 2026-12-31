@@ -64,6 +64,7 @@ notify = "=7.0.0"
 shared-errors = { path = "crates/shared-errors" }
 shared-types = { path = "crates/shared-types" }
 git-engine = { path = "crates/git-engine" }
+lore-engine = { path = "crates/lore-engine" }
 gitvane-cli = { path = "crates/cli" }
 gitvane-core = { path = "crates/gitvane-core" }
 review-analysis = { path = "crates/review-analysis" }

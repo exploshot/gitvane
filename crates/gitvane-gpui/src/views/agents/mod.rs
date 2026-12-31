@@ -952,7 +952,7 @@ impl AgentsView {
             TerminalTabKind::Watch => (
                 self.runs_backend.watch_output(run_id, size),
                 copy::JOB_OPENING_RUN_WATCH,
-                copy::AGENT_RUNS_WATCH_FAILED,
+                copy::AGENT_RUN_OUTPUT_FAILED,
             ),
             TerminalTabKind::Machine | TerminalTabKind::Shell => (
                 self.runs_backend.open_machine_terminal(run_id, size),

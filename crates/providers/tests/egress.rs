@@ -1315,7 +1315,7 @@ async fn key_account_count_tokens(body: &[u8]) -> EgressExchange {
         account_id: MODEL_ACCOUNT_ID.to_owned(),
         headers: Vec::new(),
     };
-    let exchange = EgressService::new(policy)
+    EgressService::new(policy)
         .execute(
             session('a'),
             request,
@@ -1325,8 +1325,7 @@ async fn key_account_count_tokens(body: &[u8]) -> EgressExchange {
             &credentials,
         )
         .await
-        .expect("exchange");
-    exchange
+        .expect("exchange")
 }
 
 #[tokio::test]

@@ -129,7 +129,7 @@ fn switch_create_from_a_remote_tracking_branch_sets_the_upstream() {
 
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let branch = fixture.repo.find_branch("made", git2::BranchType::Local).unwrap();
-    assert_eq!(branch.upstream().unwrap().name().unwrap(), Some("origin/topic"));
+    assert_eq!(branch.upstream().unwrap().name().unwrap(), "origin/topic");
 }
 
 #[test]

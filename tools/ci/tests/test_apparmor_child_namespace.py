@@ -8,6 +8,8 @@ PROFILE = ROOT / 'packaging/linux/apparmor/gitvane'
 UNCONFINED_SHUTDOWN_RULE = 'signal (receive) set=(term, int) peer=unconfined,'
 UNCONFINED_KILL_RULE = 'signal (receive) set=(kill) peer=unconfined,'
 HELPERS = ('gitvane-cloud-hypervisor', 'gitvane-virtiofsd')
+STACKED_DAEMON = 'gitvane//&unconfined'
+STACKED_TOOLS = 'gitvane//tools//&unconfined'
 
 
 class AppArmorChildNamespaceTests(unittest.TestCase):
@@ -66,6 +68,12 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
         for denied in (r'userns', r'capability', r'ptrace', r'change_profile',
                        r'dbus', r'\bpivot_root', r'\bmount\b'):
             self.assertNotRegex(child, rf'(?m)^\s*{denied}')
+        self.assertEqual(re.findall(r'^\s*(signal .*)$', child, re.MULTILINE), [
+            'signal (receive) set=(term, int, kill) peer=gitvane,',
+            f'signal (receive) set=(term, int, kill) peer={STACKED_DAEMON},',
+            'signal peer=gitvane//tools,',
+            f'signal peer={STACKED_TOOLS},',
+        ])
         self.assertNotRegex(child, r'\b[CPU]?x\b')
         self.assertEqual(
             re.findall(r'^\s*/\S+\s+\S+,$', child, re.MULTILINE),
@@ -86,6 +94,7 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
         parent_ptrace = re.findall(r'^\s*ptrace[^\n]*$', rules['gitvane'], re.MULTILINE)
         self.assertEqual(parent_ptrace, [
             '  ptrace (read, readby) peer=gitvane,',
+            f'  ptrace (read, readby) peer={STACKED_DAEMON},',
             '  ptrace (read) peer=gitvane-cloud-hypervisor,',
             '  ptrace (read) peer=gitvane-virtiofsd,',
         ])
@@ -132,7 +141,7 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
         self.assertEqual(set(profiles), {
             'gitvane', 'gitvane-cloud-hypervisor', 'gitvane-virtiofsd'
         })
-        bundled_rules = {f'signal peer={name},' for name in profiles}
+        bundled_rules = {f'signal peer={name},' for name in (*profiles, STACKED_DAEMON)}
         for name, block in profiles.items():
             with self.subTest(profile=name):
                 if name == 'gitvane':
@@ -144,6 +153,7 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
                 if name == 'gitvane':
                     expected.add(UNCONFINED_SHUTDOWN_RULE)
                     expected.add('signal peer=gitvane//tools,')
+                    expected.add(f'signal peer={STACKED_TOOLS},')
                 else:
                     expected.add(UNCONFINED_KILL_RULE)
                 self.assertEqual(len(rules), len(expected))
@@ -151,18 +161,22 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
 
     def test_signal_and_ptrace_peers_are_bundled_or_unconfined_shutdown(self):
         profile = PROFILE.read_text()
-        peers = {'gitvane', 'gitvane-cloud-hypervisor', 'gitvane-virtiofsd'}
+        peers = {'gitvane', 'gitvane//tools', *HELPERS}
         rules = re.findall(
             r'^\s*(?:(?:allow|deny|audit|owner)\s+)*(?:signal|ptrace)\b[^\n]*$',
             profile, re.MULTILINE)
-        self.assertEqual(len(rules), 20)
+        self.assertEqual(len(rules), 29)
+        stacked = [rule.replace('//&unconfined,', ',') for rule in rules
+                   if '//&unconfined,' in rule]
+        self.assertEqual(len(stacked), 9)
+        self.assertEqual(
+            stacked, [rule for rule in rules if re.search(r'peer=gitvane(//tools)?,$', rule)])
         for rule in rules:
             if rule.strip() in (UNCONFINED_SHUTDOWN_RULE, UNCONFINED_KILL_RULE):
                 continue
-            peer = re.findall(r'\bpeer=([A-Za-z0-9-]+)\b', rule)
+            peer = re.findall(r'\bpeer=(\S+),$', rule)
             self.assertEqual(len(peer), 1)
-            self.assertIn(peer[0], peers)
-            self.assertTrue(rule.rstrip().endswith(','))
+            self.assertIn(peer[0].removesuffix('//&unconfined'), peers)
 
 
 if __name__ == '__main__':

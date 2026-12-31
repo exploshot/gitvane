@@ -2,7 +2,7 @@
 
 use providers_remote::{
     DAEMON_READY_NONCE_ENV, DAEMON_READY_NONCE_HEX_BYTES, OWNED_DATA_BUSY_EXIT,
-    OWNED_DATA_BUSY_MARKER, SshDaemonLauncher, SshLauncherConfig,
+    OWNED_DATA_BUSY_MARKER, SshDaemonLauncher, SshLauncherConfig, runs_under_required_profile,
 };
 use shared_errors::{AppArmorCause, RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::daemon_bootstrap::{
@@ -357,6 +357,28 @@ async fn substituted_aa_exec_cannot_launch_unconfined_daemon() {
             cause: AppArmorCause::ProfileNotLoaded
         })
     ));
+}
+
+#[test]
+fn only_the_enforced_profile_alone_or_stacked_with_unconfined_counts_as_confined() {
+    for label in ["gitvane (enforce)\n", "gitvane//&unconfined (enforce)\n"] {
+        assert!(runs_under_required_profile(label), "{label}");
+    }
+    for label in [
+        "gitvane//&unconfined (complain)\n",
+        "gitvane//&unconfined (mixed)\n",
+        "gitvane//&unconfined\n",
+        "gitvane//tools//&unconfined (enforce)\n",
+        "gitvane-virtiofsd//&unconfined (enforce)\n",
+        "chrome//&gitvane (enforce)\n",
+        "gitvane//&unconfined//&unprivileged_userns (enforce)\n",
+        "gitvane (complain)\n",
+        "gitvane//tools (enforce)\n",
+        "unconfined\n",
+        "",
+    ] {
+        assert!(!runs_under_required_profile(label), "{label}");
+    }
 }
 
 #[tokio::test]

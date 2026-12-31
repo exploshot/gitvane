@@ -14,6 +14,7 @@ use providers_remote::{
     APPARMOR_PROFILE_LABEL, APPARMOR_REFUSAL_EXIT, APPARMOR_REFUSAL_MARKER, APPARMOR_REQUIRED_ENV,
     AuthSecret, DAEMON_READY_LINE, DAEMON_READY_NONCE_ENV, DAEMON_READY_NONCE_HEX_BYTES,
     OWNED_DATA_BUSY_EXIT, OWNED_DATA_BUSY_MARKER, RemoteServer, TransportLimits, daemon_ready_line,
+    runs_under_required_profile,
 };
 use shared_errors::{Error, Result, RunHostUnavailableReason};
 use shared_types::daemon_probe::{
@@ -199,7 +200,7 @@ fn verify_required_profile() -> std::result::Result<(), shared_errors::RemoteCon
         return Err(unavailable());
     }
     let current = std::fs::read_to_string(APPARMOR_CURRENT).map_err(|_| unavailable())?;
-    if current.trim_end() != APPARMOR_PROFILE_LABEL {
+    if !runs_under_required_profile(&current) {
         return Err(unavailable());
     }
     Ok(())

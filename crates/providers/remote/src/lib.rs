@@ -45,7 +45,7 @@ pub use ssh_launcher::{
     APPARMOR_REFUSAL_EXIT, APPARMOR_REFUSAL_MARKER, APPARMOR_REQUIRED_ENV, DAEMON_READY_LINE,
     DAEMON_READY_NONCE_ENV, DAEMON_READY_NONCE_HEX_BYTES, OWNED_DATA_BUSY_EXIT,
     OWNED_DATA_BUSY_MARKER, SshDaemonLauncher, SshLauncherConfig, SshLauncherExit,
-    SshLauncherOutput, daemon_ready_line,
+    SshLauncherOutput, daemon_ready_line, runs_under_required_profile,
 };
 
 mod ssh_staging;

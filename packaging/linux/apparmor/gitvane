@@ -7,9 +7,11 @@ profile gitvane flags=(attach_disconnected) {
   dbus,
   signal (receive) set=(term, int) peer=unconfined,
   signal peer=gitvane,
+  signal peer=gitvane//&unconfined,
   signal peer=gitvane-cloud-hypervisor,
   signal peer=gitvane-virtiofsd,
   ptrace (read, readby) peer=gitvane,
+  ptrace (read, readby) peer=gitvane//&unconfined,
   ptrace (read) peer=gitvane-cloud-hypervisor,
   ptrace (read) peer=gitvane-virtiofsd,
   capability sys_ptrace,
@@ -17,13 +19,16 @@ profile gitvane flags=(attach_disconnected) {
   /usr/lib/GitVane/sidecars/virtiofsd Px -> gitvane-virtiofsd,
   /** Cx -> tools,
   signal peer=gitvane//tools,
+  signal peer=gitvane//tools//&unconfined,
 
   profile tools flags=(attach_disconnected) {
     / r,
     /** rwlkmix,
     network,
-    signal (receive) set=(term, int) peer=gitvane,
+    signal (receive) set=(term, int, kill) peer=gitvane,
+    signal (receive) set=(term, int, kill) peer=gitvane//&unconfined,
     signal peer=gitvane//tools,
+    signal peer=gitvane//tools//&unconfined,
   }
 }
 
@@ -33,10 +38,12 @@ profile gitvane-cloud-hypervisor /usr/lib/GitVane/sidecars/cloud-hypervisor flag
   /** rwlkm,
   network,
   signal peer=gitvane,
+  signal peer=gitvane//&unconfined,
   signal peer=gitvane-cloud-hypervisor,
   signal peer=gitvane-virtiofsd,
   signal (receive) set=(kill) peer=unconfined,
   ptrace (readby) peer=gitvane,
+  ptrace (readby) peer=gitvane//&unconfined,
 }
 
 profile gitvane-virtiofsd /usr/lib/GitVane/sidecars/virtiofsd flags=(attach_disconnected) {
@@ -45,10 +52,12 @@ profile gitvane-virtiofsd /usr/lib/GitVane/sidecars/virtiofsd flags=(attach_disc
   /** rwlkm,
   network,
   signal peer=gitvane,
+  signal peer=gitvane//&unconfined,
   signal peer=gitvane-cloud-hypervisor,
   signal peer=gitvane-virtiofsd,
   signal (receive) set=(kill) peer=unconfined,
   ptrace (readby) peer=gitvane,
+  ptrace (readby) peer=gitvane//&unconfined,
   capability sys_admin,
   capability setuid,
   capability setgid,

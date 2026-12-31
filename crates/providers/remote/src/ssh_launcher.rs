@@ -41,6 +41,7 @@ const APPARMOR_PROFILES: &str = "/sys/kernel/security/apparmor/profiles";
 const APPARMOR_PROFILE: &str = "gitvane";
 pub const APPARMOR_PROFILE_LABEL: &str = "gitvane (enforce)";
 const APPARMOR_EXEC: &str = "/usr/bin/aa-exec";
+const APPARMOR_STACKED_LABEL: &str = "gitvane//&unconfined (enforce)";
 pub const APPARMOR_REQUIRED_ENV: &str = "GITVANE_REQUIRED_APPARMOR_PROFILE";
 pub const APPARMOR_REFUSAL_MARKER: &str = "GITVANE_APPARMOR_PROFILE_UNAVAILABLE";
 pub const APPARMOR_REFUSAL_EXIT: i32 = 93;
@@ -53,6 +54,10 @@ pub const DAEMON_READY_NONCE_HEX_BYTES: usize = 32;
 const DAEMON_READY_NONCE_BYTES: usize = DAEMON_READY_NONCE_HEX_BYTES / 2;
 pub const DAEMON_READY_LINE: &[u8] = b"GitVane daemon ready\n";
 type Result<T> = std::result::Result<T, Error>;
+
+pub fn runs_under_required_profile(label: &str) -> bool {
+    [APPARMOR_PROFILE_LABEL, APPARMOR_STACKED_LABEL].contains(&label.trim_end())
+}
 
 pub fn daemon_ready_line(nonce: &str) -> Vec<u8> {
     let mut line = DAEMON_READY_LINE[..DAEMON_READY_LINE.len() - 1].to_vec();

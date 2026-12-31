@@ -621,6 +621,7 @@ fn ungranted_mcp_withholds_repository_provider_tools() {
     for name in [
         "account.provider.list",
         "issue.tracker.connections",
+        "issue.tracker.projects",
         "issue.tracker.bindings",
         "issue.tracker.preview",
         "issue.tracker.previews",

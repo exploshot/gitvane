@@ -9,7 +9,7 @@ use gpui::{Pixels, Point, SharedString};
 
 use gitvane_core::issue_intake::{
     IssueCursor, IssueListing, IssueScope, IssueSource, PROVIDER_ISSUE_PREFIX, SourceFailure,
-    SourceFailureReason, WORK_BRANCH_PREFIX, key_prefix, work_branch_name,
+    SourceFailureReason, WORK_BRANCH_PREFIX, work_branch_name,
 };
 use shared_errors::Result;
 use shared_types::provider::{
@@ -156,7 +156,7 @@ pub enum IssuesAction {
     OpenInBrowser(usize),
     StartWork(usize),
     GiveToAgent(usize),
-    Link(usize),
+    ChooseProjects(usize),
     SelectIssue(usize),
     NavigateLinked(usize),
     GoBack,
@@ -520,7 +520,6 @@ pub struct IssuesModel {
     pub cached_provider: bool,
     provider_refresh: bool,
     draft: String,
-    pub prefix: String,
     state: IssueStateFilter,
     sort: IssueSort,
     source: Option<IssueOrigin>,
@@ -579,7 +578,7 @@ struct ListFilters {
     hide_reviewed: bool,
 }
 
-fn failure_line(failure: &TrackerIssueListFailure) -> String {
+pub fn failure_line(failure: &TrackerIssueListFailure) -> String {
     let label = match failure {
         TrackerIssueListFailure::SignInRequired => copy::ISSUES_FAILURE_SIGN_IN,
         TrackerIssueListFailure::PermissionDenied => copy::ISSUES_FAILURE_PERMISSION,
@@ -731,10 +730,6 @@ impl IssuesModel {
         self.draft = draft;
         self.stale();
         self.unlatch();
-    }
-
-    pub fn clear_prefix(&mut self) {
-        self.prefix.clear();
     }
 
     pub fn linked(&self) -> bool {
@@ -1479,7 +1474,10 @@ impl IssuesModel {
                         .map(|(index, connection)| IssueRow {
                             label: connection.label.clone(),
                             detail: connection.base_url.clone(),
-                            actions: vec![(IssuesAction::Link(index), copy::ISSUE_LINK)],
+                            actions: vec![(
+                                IssuesAction::ChooseProjects(index),
+                                copy::PROJECTS_CHOOSE,
+                            )],
                         })
                         .collect(),
                 );
@@ -1630,9 +1628,8 @@ impl IssuesModel {
         (ticket, pending)
     }
 
-    pub fn link_target(&self, index: usize) -> Option<Result<(String, String)>> {
-        let connection = self.listing.as_ref()?.connections.get(index)?;
-        Some(key_prefix(&self.prefix).map(|prefix| (connection.connection_id.clone(), prefix)))
+    pub fn connection_id(&self, index: usize) -> Option<&str> {
+        Some(&self.listing.as_ref()?.connections.get(index)?.connection_id)
     }
 
     pub fn can_follow_cursor(&self) -> bool {

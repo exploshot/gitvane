@@ -8,14 +8,15 @@ use std::time::Duration;
 
 use gitvane_core::issue_trackers::{
     JiraIssueAction, TrackerService, connect_impl, detected_prefixes, jira_action_admitted,
-    resolve_bindings,
+    resolve_bindings, suggested_first,
 };
 use keyring::credential::{Credential, CredentialApi, CredentialBuilderApi};
 use keyring::mock::MockCredential;
 use providers::issue_tracker::{TrackerClient, ValidatedTrackerConnection};
 use shared_errors::{CredentialStoreUnavailableReason, Error};
 use shared_types::{
-    RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure, TrackerSource,
+    RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure, TrackerProject,
+    TrackerSource,
 };
 
 #[path = "gitlab_token_scope_map.rs"]
@@ -138,6 +139,20 @@ fn detects_project_keys_in_branches_and_commit_subjects() {
     let found = detected_prefixes(subjects);
     assert!(subjects.len() >= 2);
     assert_eq!(found, vec!["PROJ".to_owned(), "ABC_2".to_owned()]);
+}
+
+#[test]
+fn projects_named_in_the_repository_are_suggested_first() {
+    let projects = ["zed", "Proj", "abc", "OTHER"].map(|key| TrackerProject {
+        key: key.to_owned(),
+        name: key.to_owned(),
+        icon: None,
+    });
+    let detected = ["PROJ".to_owned(), "UNKNOWN".to_owned(), "ZED".to_owned()];
+    let (ordered, suggested) = suggested_first(projects.to_vec(), &detected);
+    let keys: Vec<_> = ordered.iter().map(|project| project.key.as_str()).collect();
+    assert_eq!(keys, ["Proj", "zed", "abc", "OTHER"]);
+    assert_eq!(suggested, 2);
 }
 
 #[test]

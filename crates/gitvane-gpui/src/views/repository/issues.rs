@@ -29,8 +29,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    ISSUE_COMMENT_INPUT_ID, ISSUES_INPUT_ID, ISSUES_LIST_ID, ISSUES_PREFIX_INPUT_ID,
-    JIRA_PR_TITLE_INPUT_ID, JIRA_PR_URL_INPUT_ID, KEY_J, KEY_K, KEY_SPACE,
+    ISSUE_COMMENT_INPUT_ID, ISSUES_INPUT_ID, ISSUES_LIST_ID, JIRA_PR_TITLE_INPUT_ID,
+    JIRA_PR_URL_INPUT_ID, KEY_J, KEY_K, KEY_SPACE,
 };
 use crate::jobs::{is_endpoint_unsupported, is_user_cancelled, retry_superseded};
 use crate::model::times::epoch_seconds;
@@ -101,7 +101,7 @@ impl RepositoryView {
         self.sync_issue_branches();
         match action {
             IssuesAction::Refresh => self.refresh_issues(cx),
-            IssuesAction::OpenAccounts => cx.emit(RepositoryEvent::OpenAccountSettings),
+            IssuesAction::OpenAccounts => self.connect_from_issues(cx),
             IssuesAction::SetState(state) => {
                 self.issues.set_state(state);
                 if let Some((generation, cursor)) = self.issues.begin_provider() {
@@ -246,27 +246,11 @@ impl RepositoryView {
                     self.give_to_agent(&issue, cx);
                 }
             }
-            IssuesAction::Link(index) => match self.issues.link_target(index) {
-                Some(Ok((connection_id, prefix))) => {
-                    let linking =
-                        self.runtime.link_issues(self.path.clone(), connection_id, prefix);
-                    self.spawn_issue_write(
-                        copy::JOB_LINKING_ISSUES,
-                        copy::ISSUES_LINK_FAILED,
-                        linking,
-                        |view, (), cx| {
-                            view.announce(copy::ISSUES_LINKED, cx);
-                            view.issues.clear_prefix();
-                            view.refresh_issues(cx);
-                        },
-                        cx,
-                    );
+            IssuesAction::ChooseProjects(index) => {
+                if let Some(connection_id) = self.issues.connection_id(index).map(str::to_owned) {
+                    self.choose_projects(connection_id, cx);
                 }
-                Some(Err(error)) => {
-                    self.report_operation_error(copy::ISSUES_LINK_FAILED, &error, cx)
-                }
-                None => {}
-            },
+            }
         }
         cx.notify();
     }
@@ -1242,11 +1226,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> Div {
         let (body, visible) = self.issues.presentation();
-        let input = self.search_field(if matches!(body, IssuesBody::Unlinked(_)) {
-            ISSUES_PREFIX_INPUT_ID
-        } else {
-            ISSUES_INPUT_ID
-        });
+        let input = self.search_field(ISSUES_INPUT_ID);
         let names = local_branch_names(branches);
         let indexed_view = |index: usize| {
             let issue = *visible.get(index)?;

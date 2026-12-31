@@ -237,9 +237,9 @@ impl Drop for Server {
 #[tokio::test]
 async fn project_short_names_are_fetched_in_one_bounded_page() {
     let projects: Vec<_> =
-        (0..16).map(|index| json!({ "shortName": format!("A{index}") })).collect();
+        (0..16).map(|index| json!({ "shortName": format!("A{index}"), "name": "A" })).collect();
     let mut projects = projects;
-    projects.push(json!({ "shortName": "PROJ" }));
+    projects.push(json!({ "shortName": "PROJ", "name": "Project" }));
     let server = Server::new(vec![Reply::json(200, json!(projects))]);
     let found = server.client(true).list_project_short_names().await.unwrap().unwrap();
     assert_eq!(found.len(), 17);
@@ -247,6 +247,23 @@ async fn project_short_names_are_fetched_in_one_bounded_page() {
     let requests = server.captured();
     assert_eq!(requests.len(), 1);
     assert!(requests[0].contains("/youtrack/api/admin/projects?"));
+}
+
+#[tokio::test]
+async fn project_listing_follows_pages_and_keeps_names() {
+    let first: Vec<_> = (0..1_000)
+        .map(|index| json!({ "shortName": format!("A{index}"), "name": format!("Area {index}") }))
+        .collect();
+    let server = Server::new(vec![
+        Reply::json(200, json!(first)),
+        Reply::json(200, json!([{ "shortName": "PROJ", "name": "Project" }])),
+    ]);
+    let found = server.client(true).list_projects().await.unwrap().unwrap();
+    assert_eq!(found.len(), 1_001);
+    assert_eq!((found[1_000].key.as_str(), found[1_000].name.as_str()), ("PROJ", "Project"));
+    let requests = server.captured();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[1].contains("skip=1000"));
 }
 
 fn issue() -> serde_json::Value {

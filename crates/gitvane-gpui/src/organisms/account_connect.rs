@@ -11,10 +11,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    ACCOUNT_BIND_PREFIXES_ID, ACCOUNT_CANCEL_ID, ACCOUNT_CLEAR_PREFIXES_ID,
-    ACCOUNT_CONNECT_SELECTOR, ACCOUNT_CONNECT_TRACKER_ID, ACCOUNT_DEPLOYMENT_ID, ACCOUNT_KIND_ID,
-    ACCOUNT_OPEN_ID, ACCOUNT_OWN_SERVER_ID, ACCOUNT_PAGE_CONTENT_ID, ACCOUNT_PAGE_ID,
-    ACCOUNT_REMOVE_REMAINING_ID, ACCOUNT_SCOPE_ID, ACCOUNT_SIGN_IN_CANCEL_ID,
+    ACCOUNT_CANCEL_ID, ACCOUNT_CONNECT_SELECTOR, ACCOUNT_CONNECT_TRACKER_ID, ACCOUNT_DEPLOYMENT_ID,
+    ACCOUNT_KIND_ID, ACCOUNT_OPEN_ID, ACCOUNT_OWN_SERVER_ID, ACCOUNT_PAGE_CONTENT_ID,
+    ACCOUNT_PAGE_ID, ACCOUNT_REMOVE_REMAINING_ID, ACCOUNT_SCOPE_ID, ACCOUNT_SIGN_IN_CANCEL_ID,
     ACCOUNT_SIGN_IN_CODE_SELECTOR, ACCOUNT_SIGN_IN_COPY_ID, ACCOUNT_SIGN_IN_OPEN_ID,
     ACCOUNT_SIGN_IN_SELECTOR, ACCOUNT_SUBMIT_ID, ACCOUNT_TOKEN_KIND_ID,
     ACCOUNT_TRACKERS_EMPTY_SELECTOR, account_field_id, account_tab_id,
@@ -57,7 +56,7 @@ fn field_row(
     .multiline_when(field.multiline(), theme::TRUSTED_ROOT_MIN_HEIGHT_PX)
     .autofocus(initial == Some(field))
     .readonly(field == AccountField::BaseUrl && form.editing().is_some())
-    .on_enter_action(on_action, enter_action(field));
+    .on_enter_action(on_action, AccountAction::Submit);
     let about = copy::account_field_about(field, form.integration());
     let key = account_field_id(field.label());
     if field.masked() {
@@ -76,32 +75,8 @@ fn field_placeholder(form: &AccountForm, field: AccountField) -> &'static str {
     }
 }
 
-fn enter_action(field: AccountField) -> AccountAction {
-    if field == AccountField::Prefixes {
-        AccountAction::BindPrefixes
-    } else {
-        AccountAction::Submit
-    }
-}
-
 fn menu_action(open: bool, menu: AccountMenu) -> AccountAction {
     AccountAction::SetMenu(open.then_some(menu))
-}
-
-fn prefix_panel(form: &AccountForm, on_action: &ActionHandler<AccountAction>) -> Div {
-    layout::column(layout::NORMAL).child(field_row(form, AccountField::Prefixes, on_action)).child(
-        layout::row(layout::LOOSE)
-            .child(text_action(
-                ACCOUNT_BIND_PREFIXES_ID,
-                copy::ACCOUNT_BIND_PREFIXES,
-                action_press(on_action, AccountAction::BindPrefixes),
-            ))
-            .child(text_action(
-                ACCOUNT_CLEAR_PREFIXES_ID,
-                copy::ACCOUNT_CLEAR_PREFIXES,
-                action_press(on_action, AccountAction::ClearPrefixes),
-            )),
-    )
 }
 
 pub type SignInChoices = [(ProviderKind, SignInAvailability); SIGN_IN_KINDS.len()];
@@ -166,11 +141,7 @@ fn sign_in_panel(
     )
 }
 
-fn connection_form(
-    form: &AccountForm,
-    prefix_actions: bool,
-    on_action: &ActionHandler<AccountAction>,
-) -> Div {
+fn connection_form(form: &AccountForm, on_action: &ActionHandler<AccountAction>) -> Div {
     let tracker = form.integration().is_tracker();
     let provider = !tracker;
     let editing = form.editing().is_some();
@@ -222,13 +193,11 @@ fn connection_form(
             on_action,
         )
     });
-    let prefixes = (prefix_actions && form.prefix_binding()).then(|| prefix_panel(form, on_action));
     layout::column(layout::NORMAL)
         .children(kind)
         .children(hosting)
         .children(token_kind)
         .children(form.asked_fields().map(|field| field_row(form, field, on_action)))
-        .children(prefixes)
 }
 
 pub type ProviderSignIn<'a> = (Option<&'a ProviderSignInStatus>, SignInChoices, &'a ScrollHandle);
@@ -236,7 +205,6 @@ pub type ProviderSignIn<'a> = (Option<&'a ProviderSignInStatus>, SignInChoices, 
 fn provider_pages(
     form: &AccountForm,
     (status, choices, scroll): ProviderSignIn<'_>,
-    prefix_actions: bool,
     on_action: &ActionHandler<AccountAction>,
 ) -> Div {
     let tabs = filter_tabs(
@@ -251,7 +219,7 @@ fn provider_pages(
     .map(|tab| tab_reachable(tab).flex_1().justify_center());
     let page = match form.tab() {
         AccountTab::SignIn => sign_in_panel(form, status, choices, on_action),
-        AccountTab::Token => connection_form(form, prefix_actions, on_action),
+        AccountTab::Token => connection_form(form, on_action),
     };
     let scroller = div().id(ACCOUNT_PAGE_CONTENT_ID).flex().flex_col().child(page);
     v_flex().child(layout::row(layout::COMPACT).children(tabs)).child(
@@ -266,7 +234,6 @@ fn provider_pages(
 pub fn account_dialog(
     form: &AccountForm,
     sign_in: Option<ProviderSignIn<'_>>,
-    prefix_actions: bool,
     focus: &FocusHandle,
     on_action: &ActionHandler<AccountAction>,
 ) -> AnyElement {
@@ -284,8 +251,8 @@ pub fn account_dialog(
     };
     let token_page = sign_in.is_none() || form.tab() == AccountTab::Token;
     let body = match sign_in.filter(|_| !tracker) {
-        Some(sign_in) => provider_pages(form, sign_in, prefix_actions, on_action),
-        None => v_flex().child(connection_form(form, prefix_actions, on_action)),
+        Some(sign_in) => provider_pages(form, sign_in, on_action),
+        None => v_flex().child(connection_form(form, on_action)),
     };
     modal(ACCOUNT_CONNECT_SELECTOR, focus)
         .title(title)

@@ -195,6 +195,7 @@ fn tracker_rows_offer_edit_replace_and_disconnect() {
         assert_eq!(
             rows[0].actions,
             [
+                (RepositorySettingsAction::ChooseProjects("tracker".into()), copy::PROJECTS_CHOOSE),
                 (RepositorySettingsAction::EditTracker("tracker".into()), copy::REPO_SETTINGS_EDIT),
                 (RepositorySettingsAction::EditTracker("tracker".into()), "Replace token"),
                 (

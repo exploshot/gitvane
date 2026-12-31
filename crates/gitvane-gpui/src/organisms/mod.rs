@@ -82,6 +82,7 @@ mod operations;
 mod presence_overlay;
 mod preview_comparison_panel;
 mod preview_configuration_dialog;
+mod project_picker;
 mod provider_review;
 mod pull_request_browser;
 mod pull_request_centre;
@@ -261,6 +262,7 @@ pub use operations::{
 pub use presence_overlay::presence_overlay;
 pub use preview_comparison_panel::preview_comparison_panel;
 pub use preview_configuration_dialog::preview_configuration_dialog;
+pub use project_picker::project_picker;
 pub use provider_review::{
     ReviewAction, ReviewGutters, ReviewHandler, ReviewWorkspace, VerdictControl, review_workspace,
 };

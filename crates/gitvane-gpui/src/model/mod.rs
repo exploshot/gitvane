@@ -161,6 +161,7 @@ mod preview_comparison;
 mod preview_components;
 mod preview_places;
 mod preview_runtime;
+mod project_picker;
 mod provider_card;
 mod provider_review;
 mod pull_request_actions;
@@ -500,8 +501,8 @@ pub use issue_ranges::{
 pub use issues::{
     CommentOrder, IssueEntry, IssueFilter, IssueOrigin, IssueRow, IssueSort, IssueStateFilter,
     IssueTarget, IssueView, IssuesAction, IssuesBody, IssuesModel, assignee_label, failure_detail,
-    full_description, hover_key, is_parent_for_relation, is_subtask_of_relation, parent_key,
-    source_name,
+    failure_line, full_description, hover_key, is_parent_for_relation, is_subtask_of_relation,
+    parent_key, source_name,
 };
 pub use lane_geometry::{
     Dimming, DisplayRail, NodeShape, Span, Vertex, bezier, edge_dash, edge_points, lane_color,
@@ -576,6 +577,7 @@ pub use node_canvas::{
     SceneFrame, UNIT_SCALE, Viewport, ZOOM_STEP_FACTOR, canvas_centre, dashed, hit_test,
     minimap_frame, minimap_shown, route_bounds, step_target, visible_indices,
 };
+pub use project_picker::{ProjectPicker, ProjectPickerAction};
 pub use pull_request_text_form::{PullRequestTextAction, PullRequestTextForm, TextTarget};
 pub use quit_agreement::QuitAgreement;
 pub use release_start::{

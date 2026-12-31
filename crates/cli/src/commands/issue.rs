@@ -76,6 +76,7 @@ const ISSUE_PROVIDER_COMMENT_COMMAND: &str = "issue.provider.comment";
 const TRACKER_CONNECT_COMMAND: &str = "issue.tracker.connect";
 const TRACKER_UPDATE_COMMAND: &str = "issue.tracker.update";
 const TRACKER_FORGET_COMMAND: &str = "issue.tracker.forget-credentials";
+const TRACKER_PROJECTS_FAILED: &str = "tracker projects could not be listed";
 const TRACKER_EMAIL_JIRA_ONLY: &str = "only a Jira tracker has an account email";
 const TRACKER_CREDENTIALS_FORGOTTEN: &str = "Issue tracker credentials removed\n";
 
@@ -324,6 +325,11 @@ pub enum ProviderIssueCommand {
 pub enum TrackerCommand {
     #[command(about = "List configured issue tracker connections")]
     Connections,
+    #[command(about = "List the projects of a connected issue tracker")]
+    Projects {
+        #[arg(long, value_parser = crate::parse_text, help = "Issue tracker connection to read")]
+        connection_id: String,
+    },
     #[command(about = "Connect an issue tracker using a token environment variable")]
     Connect {
         #[arg(long, value_parser = crate::parse_text, help = "Provider connection to use")]
@@ -380,11 +386,11 @@ pub enum TrackerCommand {
         #[arg(long, help = "Refresh provider bindings before listing")]
         refresh: bool,
     },
-    #[command(about = "Bind issue prefixes to a tracker in this repository")]
+    #[command(about = "Set the tracker projects of this repository")]
     Bind {
         #[arg(long, value_parser = crate::parse_text, help = "Provider connection to use")]
         connection_id: String,
-        #[arg(long, value_parser = crate::parse_text, required = true, help = "Issue key prefix to bind")]
+        #[arg(long, value_parser = crate::parse_text, required = true, help = "Project key, repeat for several projects")]
         prefix: Vec<String>,
     },
     #[command(about = "Remove a repository issue tracker binding")]
@@ -904,6 +910,16 @@ async fn run_tracker(command: TrackerCommand, global: &GlobalArgs) -> Result<Out
                 .collect::<String>();
             Output::new("issue.tracker.connections", &connections, text)
         }
+        TrackerCommand::Projects { connection_id } => {
+            let projects = service.list_projects(&connection_id).await?.map_err(|reason| {
+                Error::Validation { reason: format!("{TRACKER_PROJECTS_FAILED}: {reason:?}") }
+            })?;
+            let text = projects
+                .iter()
+                .map(|project| format!("{}  {}\n", project.key, project.name))
+                .collect::<String>();
+            Output::new("issue.tracker.projects", &projects, text)
+        }
         TrackerCommand::Connect { connection_id, base_url, label, token_env } => {
             let token = tracker_token(&token_env)?;
             let connection = TrackerConnection {
@@ -1192,6 +1208,7 @@ async fn run_sourced_tracker(
         TrackerCommand::Bind { .. }
         | TrackerCommand::Unbind { .. }
         | TrackerCommand::Connections
+        | TrackerCommand::Projects { .. }
         | TrackerCommand::Connect { .. }
         | TrackerCommand::Add { .. }
         | TrackerCommand::Update { .. }

@@ -20,7 +20,8 @@ use shared_types::{
     BranchRef, IssueTransition, MAX_REPOSITORY_ISSUE_PREFIXES, NewTrackerIssue, RefKind,
     RepositoryTrackerBinding, RepositoryTrackerBindingsOutcome, TrackerConnection,
     TrackerFieldUpdate, TrackerIssueListFailure, TrackerIssueListOutcome, TrackerIssueOutcome,
-    TrackerIssuePreview, TrackerLinkType, TrackerProjectLookupFailure, TrackerSource,
+    TrackerIssuePreview, TrackerLinkType, TrackerProject, TrackerProjectLookupFailure,
+    TrackerSource,
 };
 use tokio::sync::{Mutex, watch};
 use workspace_runtime::reads::IssuePrefixSources;
@@ -889,6 +890,30 @@ impl TrackerService {
         Ok(client)
     }
 
+    pub async fn list_projects(
+        &self,
+        connection_id: &str,
+    ) -> Result<Result<Vec<TrackerProject>, TrackerIssueListFailure>, Error> {
+        let connection = self
+            .connection_for_id(connection_id)
+            .await?
+            .ok_or_else(|| invalid(CONNECTION_NOT_CONFIGURED))?;
+        if connection.source == TrackerSource::Jira {
+            let validated = ValidatedTrackerConnection::new(&connection)?;
+            return match usable(self.jira_credentials.load(&validated))? {
+                Some(credential) => {
+                    let client = JiraClient::new(validated, credential)?;
+                    Ok(Ok(client.list_projects().await?))
+                }
+                None => Ok(Err(TrackerIssueListFailure::SignInRequired)),
+            };
+        }
+        match self.client(&connection)? {
+            Some(client) => client.list_projects().await,
+            None => Ok(Err(TrackerIssueListFailure::SignInRequired)),
+        }
+    }
+
     pub async fn verify_detected_bindings(
         &self,
         repo_path: &str,
@@ -1440,13 +1465,32 @@ pub fn bindings_from_sources(
     }
     let configured = store::get_repository_tracker_bindings(store, Path::new(repo_path))?;
     let connections = store::list_tracker_connections(store)?;
+    let prefixes = source_prefixes(sources);
+    Ok(resolve_bindings(repo_path, configured, &connections, &prefixes))
+}
+
+pub fn source_prefixes(sources: &IssuePrefixSources) -> Vec<String> {
     let texts = sources
         .branches
         .iter()
         .filter_map(branch_issue_short_name)
         .chain(sources.summaries.iter().map(String::as_str));
-    let prefixes = detected_prefixes(texts);
-    Ok(resolve_bindings(repo_path, configured, &connections, &prefixes))
+    detected_prefixes(texts)
+}
+
+pub fn suggested_first(
+    mut projects: Vec<TrackerProject>,
+    detected: &[String],
+) -> (Vec<TrackerProject>, usize) {
+    let rank = |project: &TrackerProject| {
+        detected.iter().position(|prefix| prefix.eq_ignore_ascii_case(&project.key))
+    };
+    projects.sort_by_cached_key(|project| match rank(project) {
+        Some(position) => (false, position, String::new()),
+        None => (true, 0, project.key.to_ascii_lowercase()),
+    });
+    let suggested = projects.iter().filter(|project| rank(project).is_some()).count();
+    (projects, suggested)
 }
 
 pub fn branch_issue_short_name(branch: &BranchRef) -> Option<&str> {

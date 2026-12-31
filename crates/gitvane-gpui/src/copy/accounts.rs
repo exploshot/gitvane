@@ -68,10 +68,6 @@ pub const ACCOUNT_REMOVE_REMAINING: &str = "Remove remaining credentials";
 pub const ACCOUNT_EDIT_TRACKER: &str = "Edit issue tracker";
 pub const ACCOUNT_LABEL: &str = "Connection name";
 pub const ACCOUNT_LABEL_PLACEHOLDER: &str = "Site address";
-pub const ACCOUNT_PREFIXES: &str = "Project key override";
-pub const ACCOUNT_PREFIXES_PLACEHOLDER: &str = "ABC, DEF";
-pub const ACCOUNT_BIND_PREFIXES: &str = "Save override";
-pub const ACCOUNT_CLEAR_PREFIXES: &str = "Clear override";
 pub const ACCOUNT_FORM_INCOMPLETE: &str = "The connection form is incomplete";
 #[cfg(target_os = "macos")]
 pub const ACCOUNT_CREDENTIAL_WAITING: &str = "macOS is asking whether GitVane may read your saved \
@@ -201,4 +197,16 @@ pub const TOKEN_REPLACE_STEP: &str = "Create a new token and sign in again.";
 
 pub fn token_expires(day: impl std::fmt::Display) -> String {
     format!("Token expires {day}")
+}
+
+pub const PROJECTS_CHOOSE: &str = "Choose projects";
+pub const PROJECTS_SEARCH_PLACEHOLDER: &str = "Search projects";
+pub const PROJECTS_EMPTY: &str = "No projects";
+pub const PROJECTS_SUGGESTED: &str = "Suggested";
+pub const PROJECTS_SAVE: &str = "Save";
+pub const JOB_LOADING_PROJECTS: &str = "Loading tracker projects";
+pub const PROJECTS_LOAD_FAILED: &str = "Tracker projects could not be loaded";
+
+pub fn projects_chosen(count: usize) -> String {
+    format!("{count} of {} chosen", shared_types::MAX_REPOSITORY_ISSUE_PREFIXES)
 }

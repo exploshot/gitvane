@@ -230,23 +230,4 @@ impl RepositoryRuntime {
             issues.jira(repository, &connection_id, &issue_id, action, configured).await
         })
     }
-
-    pub fn link_issues(
-        &self,
-        path: PathBuf,
-        connection_id: String,
-        prefix: String,
-    ) -> RuntimeFuture<()> {
-        let issues = self.issue_intake();
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            let issues = issues?;
-            let repository = path_text(&path)?.to_owned();
-            session
-                .with_repository_lease(path, || async move {
-                    issues.link(&repository, &connection_id, &prefix).await
-                })
-                .await
-        })
-    }
 }

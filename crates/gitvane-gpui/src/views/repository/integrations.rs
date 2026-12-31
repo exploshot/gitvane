@@ -1,5 +1,6 @@
+use gitvane_core::remote_integrations::RemoteIntegrationStatus;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, Div, Entity, Window};
+use gpui::{AnyElement, App, Context, Div, Entity, ScrollHandle, Window};
 use shared_errors::Error;
 use shared_types::endpoint::is_remote_endpoint;
 use shared_types::{RepositoryTrackerBinding, TrackerConnection};
@@ -9,11 +10,13 @@ use super::{RepositoryEvent, RepositoryState, RepositoryView};
 use crate::copy;
 use crate::managed::{ManagedBackend, SetupFollowUps};
 use crate::model::{
-    AccountAction, AccountField, AccountForm, IntegrationKind, RepositorySettingsModel,
-    RepositorySettingsTab,
+    AccountAction, AccountForm, IntegrationKind, ProjectPicker, ProjectPickerAction,
+    RepositorySettingsModel, RepositorySettingsTab,
 };
 use crate::molecules::DialogFocus;
-use crate::organisms::{account_connect, account_dialog, tracker_connect, tracker_group};
+use crate::organisms::{
+    account_connect, account_dialog, project_picker, tracker_connect, tracker_group,
+};
 use crate::runtime::RuntimeFuture;
 use crate::views::agents::AgentsView;
 use crate::views::bind;
@@ -43,6 +46,8 @@ pub(super) struct IntegrationsState {
     spaces: Option<Entity<SpacesView>>,
     pub(super) remaining: Option<TrackerConnection>,
     detection_generation: u64,
+    picker: Option<ProjectPicker>,
+    picker_scroll: ScrollHandle,
 }
 
 impl IntegrationsState {
@@ -54,6 +59,8 @@ impl IntegrationsState {
             spaces: None,
             remaining: None,
             detection_generation: 0,
+            picker: None,
+            picker_scroll: ScrollHandle::new(),
         }
     }
 }
@@ -193,37 +200,128 @@ impl RepositoryView {
         backend
     }
 
-    fn editing_backend(
-        &mut self,
-        summary: &'static str,
-        cx: &mut Context<Self>,
-    ) -> Option<(ManagedBackend, String)> {
-        let backend = self.integrations_backend(summary, cx)?;
-        let editing = self.integrations.form.editing().map(str::to_owned);
-        if editing.is_none() {
-            self.report_integrations_unavailable(summary, cx);
-        }
-        editing.map(|connection_id| (backend, connection_id))
-    }
-
     pub(super) fn account_modal(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let open = self.integrations.form.is_open()
+        let open = (self.integrations.form.is_open() || self.integrations.picker.is_some())
             && !SpacesView::is_open(self.integrations.spaces.as_ref(), cx);
         self.integrations.focus.follow(open, window, cx);
-        open.then(|| {
-            let on_action = bind(&cx.entity(), Self::integration_action);
-            account_dialog(
+        open.then(|| match &self.integrations.picker {
+            Some(picker) => project_picker(
+                picker,
+                &self.integrations.picker_scroll,
+                &self.integrations.focus.trap,
+                &bind(&cx.entity(), Self::picker_action),
+            ),
+            None => account_dialog(
                 &self.integrations.form,
                 None,
-                true,
                 &self.integrations.focus.trap,
-                &on_action,
-            )
+                &bind(&cx.entity(), Self::integration_action),
+            ),
         })
+    }
+
+    pub(super) fn connect_from_issues(&mut self, cx: &mut Context<Self>) {
+        let remote_provider = match &self.state {
+            RepositoryState::Ready(data) if !self.settings.provider_linked() => {
+                self.settings.integrations(&data.remotes).map(|remotes| {
+                    remotes.into_iter().find_map(|remote| match remote.status {
+                        RemoteIntegrationStatus::NotConnected(kind)
+                        | RemoteIntegrationStatus::Unchecked(kind) => Some(kind),
+                        _ => None,
+                    })
+                })
+            }
+            _ => Ok(None),
+        };
+        match remote_provider {
+            Ok(kind) => {
+                let kind = kind.map_or(IntegrationKind::YouTrack, IntegrationKind::of_provider);
+                self.integrations.form.select_kind(kind);
+                cx.notify();
+            }
+            Err(error) => self.report_operation_error(copy::ACCOUNT_CONNECT_FAILED, &error, cx),
+        }
+    }
+
+    pub(super) fn choose_projects(&mut self, connection_id: String, cx: &mut Context<Self>) {
+        let Some(backend) = self.integrations_backend(copy::PROJECTS_LOAD_FAILED, cx) else {
+            return;
+        };
+        let chosen = self
+            .settings
+            .binding(&connection_id)
+            .map(|binding| binding.prefixes.clone())
+            .into_iter()
+            .flatten()
+            .collect();
+        self.integrations.form.close();
+        self.integrations.picker_scroll = ScrollHandle::new();
+        self.integrations.picker = Some(ProjectPicker::new(connection_id.clone(), chosen));
+        let listing = backend.tracker_projects(self.path.clone(), connection_id.clone());
+        self.spawn_tracked(copy::JOB_LOADING_PROJECTS, listing, cx, move |view, outcome, cx| {
+            let picker = view.integrations.picker.as_mut();
+            let picker = picker.filter(|picker| picker.connection_id() == connection_id);
+            match (outcome, picker) {
+                (Ok((projects, suggested)), Some(picker)) => picker.load(projects, suggested),
+                (Ok(_), None) => {}
+                (Err(error), picker) => {
+                    if let Some(picker) = picker {
+                        picker.fail();
+                    }
+                    view.report_operation_error(copy::PROJECTS_LOAD_FAILED, &error, cx);
+                }
+            }
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    fn picker_action(&mut self, action: ProjectPickerAction, cx: &mut Context<Self>) {
+        let Some(picker) = self.integrations.picker.as_mut() else {
+            return;
+        };
+        match action {
+            ProjectPickerAction::Search(query) => picker.search(query),
+            ProjectPickerAction::Toggle(key) => picker.toggle(key),
+            ProjectPickerAction::Close => self.integrations.picker = None,
+            ProjectPickerAction::Save => self.save_projects(cx),
+        }
+        cx.notify();
+    }
+
+    fn save_projects(&mut self, cx: &mut Context<Self>) {
+        let Some(picker) = self.integrations.picker.take() else {
+            return;
+        };
+        let connection_id = picker.connection_id().to_owned();
+        let prefixes = picker.chosen().to_vec();
+        let cleared = prefixes.is_empty();
+        if cleared && self.settings.binding(&connection_id).is_none() {
+            return;
+        }
+        let (job, failure) = if cleared {
+            (copy::JOB_UNBINDING_TRACKER, copy::TRACKER_UNBIND_FAILED)
+        } else {
+            (copy::JOB_BINDING_TRACKER, copy::TRACKER_BIND_FAILED)
+        };
+        let Some(backend) = self.integrations_backend(failure, cx) else {
+            return;
+        };
+        let repository_path = self.path.display().to_string();
+        let change = if cleared {
+            backend.unbind_tracker(repository_path, connection_id)
+        } else {
+            backend.bind_tracker(RepositoryTrackerBinding {
+                repository_path,
+                connection_id,
+                prefixes,
+            })
+        };
+        self.spawn_integration_change(job, failure, change, |_| {}, cx);
     }
 
     pub(super) fn integrations_sections(
@@ -262,8 +360,6 @@ impl RepositoryView {
             AccountAction::PickDeployment(deployment) => form.pick_deployment(deployment),
             AccountAction::PickTokenKind(kind) => form.pick_token_kind(kind),
             AccountAction::Close => form.close(),
-            AccountAction::BindPrefixes => self.bind_prefixes(cx),
-            AccountAction::ClearPrefixes => self.clear_prefixes(cx),
             AccountAction::Edit(field, text) => form.set_text(field, text),
             AccountAction::Submit => self.submit_integration(cx),
             AccountAction::SignIn(_)
@@ -356,7 +452,7 @@ impl RepositoryView {
         match self.settings.tracker(connection_id) {
             Some(tracker) => {
                 let tracker = tracker.clone();
-                self.integrations.form.begin_edit(&tracker, self.settings.binding(connection_id));
+                self.integrations.form.begin_edit(&tracker);
                 self.load_tracker_email(tracker, cx);
             }
             None => self.report_integrations_unavailable(copy::TRACKER_EDIT_FAILED, cx),
@@ -377,48 +473,6 @@ impl RepositoryView {
                     view.report_operation_error(copy::TRACKER_EMAIL_LOAD_FAILED, &error, cx);
                 }
             },
-        );
-    }
-
-    fn bind_prefixes(&mut self, cx: &mut Context<Self>) {
-        let Some((backend, connection_id)) = self.editing_backend(copy::TRACKER_BIND_FAILED, cx)
-        else {
-            return;
-        };
-        let prefixes = self.integrations.form.prefix_keys();
-        if prefixes.is_empty() {
-            let error = Error::Validation {
-                reason: copy::account_field_required(AccountField::Prefixes.label()),
-            };
-            return self.report_operation_error(copy::ACCOUNT_FORM_INCOMPLETE, &error, cx);
-        }
-        let binding = RepositoryTrackerBinding {
-            repository_path: self.path.display().to_string(),
-            connection_id,
-            prefixes,
-        };
-        let binding_change = backend.bind_tracker(binding);
-        self.spawn_integration_change(
-            copy::JOB_BINDING_TRACKER,
-            copy::TRACKER_BIND_FAILED,
-            binding_change,
-            |_| {},
-            cx,
-        );
-    }
-
-    fn clear_prefixes(&mut self, cx: &mut Context<Self>) {
-        let Some((backend, connection_id)) = self.editing_backend(copy::TRACKER_UNBIND_FAILED, cx)
-        else {
-            return;
-        };
-        let unbinding = backend.unbind_tracker(self.path.display().to_string(), connection_id);
-        self.spawn_integration_change(
-            copy::JOB_UNBINDING_TRACKER,
-            copy::TRACKER_UNBIND_FAILED,
-            unbinding,
-            |form| form.set_text(AccountField::Prefixes, String::new()),
-            cx,
         );
     }
 
@@ -483,6 +537,10 @@ impl RepositoryView {
                     for (summary, error) in follow_ups.reports {
                         view.report_operation_error(summary, &error, cx);
                     }
+                    if let Some(connection) = follow_ups.connected {
+                        view.choose_projects(connection.connection_id, cx);
+                    }
+                    view.refresh_issues(cx);
                 }
                 Err(error) => view.report_operation_error(failure, &error, cx),
             }

@@ -110,7 +110,7 @@ impl AccountsState {
     }
 
     pub(super) fn begin_tracker_edit(&mut self, tracker: &TrackerConnection) {
-        self.form.begin_edit(tracker, None);
+        self.form.begin_edit(tracker);
     }
 }
 
@@ -135,7 +135,6 @@ impl SettingsView {
             account_dialog(
                 &self.accounts.form,
                 Some((status, choices, &self.account_scroll)),
-                false,
                 &self.account_focus.trap,
                 &bind(&cx.entity(), Self::account_action),
             )
@@ -260,7 +259,6 @@ impl SettingsView {
                     self.run_managed(ManagedCommand::RemoveLeftoverCredentials(tracker), cx);
                 }
             }
-            AccountAction::BindPrefixes | AccountAction::ClearPrefixes => {}
             AccountAction::Edit(field, text) => self.accounts.form.set_text(field, text),
             AccountAction::Submit => self.submit_account(cx),
         }

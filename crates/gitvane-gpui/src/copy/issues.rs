@@ -18,15 +18,12 @@ pub fn issues_filtered_detail(total: usize) -> String {
         super::plural(total, "loaded issue is hidden", "loaded issues are hidden")
     )
 }
-pub const ISSUES_LINK_HINT: &str =
-    "Not linked to a tracker: enter the issue key prefix, then link a connection";
+pub const ISSUES_LINK_HINT: &str = "No projects chosen for this repository";
 pub const ISSUES_PLACEHOLDER: &str = "Search loaded issues";
-pub const ISSUES_PREFIX_PLACEHOLDER: &str = "Issue key prefix, for example PROJ";
 pub const ISSUES_STALE: &str = "Showing cached issues; the tracker could not be reached";
 pub const ISSUE_OPEN: &str = "Open";
 pub const ISSUE_START_WORK: &str = "Start work";
 pub const ISSUE_GIVE_TO_AGENT: &str = "Give to agent";
-pub const ISSUE_LINK: &str = "Link";
 pub const ISSUE_NO_STATE: &str = "state unavailable";
 pub const ISSUE_UNASSIGNED: &str = "unassigned";
 pub const ISSUE_COMMENT_NO_AUTHOR: &str = "no author";
@@ -50,7 +47,6 @@ pub const JOB_LOADING_PROVIDER_ISSUES: &str = "Loading provider issues";
 pub const JOB_LOADING_PROVIDER_ISSUE_DETAIL: &str = "Loading provider issue details";
 pub const ISSUES_PROVIDER_DETAIL_FAILED: &str = "Could not load the provider issue details";
 pub const JOB_OPENING_PROVIDER_ISSUE: &str = "Opening provider issue";
-pub const JOB_LINKING_ISSUES: &str = "Linking issue tracker";
 pub const JOB_STARTING_ISSUE_WORK: &str = "Creating issue branch";
 pub const ISSUES_LOAD_FAILED: &str = "Could not load tracker issues";
 pub const ISSUE_OPEN_FAILED: &str = "Could not open the issue";
@@ -60,7 +56,6 @@ pub const ISSUES_UNAVAILABLE: &str = "Issues are unavailable";
 pub const ISSUES_PROVIDER_CURSOR_REPEATED: &str =
     "The provider repeated a page cursor; some issues could not be loaded";
 pub const ISSUE_PROVIDER_URL_REFUSED: &str = "The provider returned an unsafe issue address";
-pub const ISSUES_LINK_FAILED: &str = "Could not link the issue tracker";
 pub const ISSUE_BRANCH_FAILED: &str = "Could not create the issue branch";
 pub const ISSUE_BRANCH_CREATED: &str = "Issue branch created.";
 pub const ISSUE_BRANCH_SWITCH: &str = "Switch to it";
@@ -87,7 +82,6 @@ pub fn issue_branch_base(branch: &str, trunk: Option<&str>, current: Option<&str
 pub fn issue_branch_created(branch: &str, repository: &str) -> String {
     format!("Branch {branch} created in {repository}.")
 }
-pub const ISSUES_LINKED: &str = "Issue tracker linked.";
 pub const ISSUES_LIST_FAILURE: &str = "Some issues could not be listed";
 pub const ISSUES_FAILURE_UNKNOWN_SOURCE: &str = "An unknown tracker connection";
 pub const ISSUES_FAILURE_SIGN_IN: &str = "Sign in to the tracker";

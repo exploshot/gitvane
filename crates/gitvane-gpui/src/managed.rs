@@ -18,7 +18,7 @@ use gitvane_core::issue_trackers::{
     TrackerPersistence, TrackerService, bindings_from_sources, connect_impl, connect_jira_impl,
     disconnect_impl, jira_email_impl, list_connections_impl, put_binding_admitted,
     put_binding_impl, remove_binding_admitted, remove_binding_impl,
-    remove_leftover_credentials_impl, update_connection_impl,
+    remove_leftover_credentials_impl, source_prefixes, suggested_first, update_connection_impl,
 };
 use gitvane_core::model_providers::{
     self, LoginTarget, ModelProviderLoginPhase, ModelProviderLoginStatus, NewKeyAccount,
@@ -47,7 +47,7 @@ use shared_types::settings_schema::SettingScope;
 use shared_types::user_guest_layer::UserLayerBuildRequest;
 use shared_types::{
     AgentSettingsStatus, RepositoryCommandOptions, RepositoryTrackerBinding, TrackerConnection,
-    TrackerSource, derive_tracker_connection,
+    TrackerProject, TrackerSource, derive_tracker_connection,
 };
 use store::{AccountRegistryMutation, ExplainAnswerKey, SqlStore, StoreHandle};
 use tokio::runtime::Handle;
@@ -70,9 +70,9 @@ use crate::instrumentation::StartupClock;
 use crate::model::{
     AccountRequest, CommandKind, CommandReport, CommandsModel, DetectedTrackerBindings,
     EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ModelLogin, TrackerRequest, about_rows,
-    companion_rows, consent_rows, fetch_outcome_rows, git_account_rows, guest_layer_rows,
-    layer_rows, model_provider_rows, note_token_expiry, push_outcome_rows, repository_engine_rows,
-    token_expiry_warning, tracker_rows,
+    companion_rows, consent_rows, failure_line, fetch_outcome_rows, git_account_rows,
+    guest_layer_rows, layer_rows, model_provider_rows, note_token_expiry, push_outcome_rows,
+    repository_engine_rows, token_expiry_warning, tracker_rows,
 };
 use crate::remote::RemoteRuntime;
 use crate::runtime::companion::CompanionRuntime;
@@ -245,11 +245,14 @@ async fn transport(
 pub struct SetupFollowUps {
     pub reports: Vec<(&'static str, Error)>,
     pub partial: Option<TrackerConnection>,
+    pub connected: Option<TrackerConnection>,
 }
 
 fn settled(persistence: TrackerPersistence) -> SetupFollowUps {
     match persistence {
-        TrackerPersistence::Connected(_) => SetupFollowUps::default(),
+        TrackerPersistence::Connected(connection) => {
+            SetupFollowUps { connected: Some(connection), ..SetupFollowUps::default() }
+        }
         TrackerPersistence::Partial {
             connection,
             previously_configured,
@@ -260,6 +263,7 @@ fn settled(persistence: TrackerPersistence) -> SetupFollowUps {
                 .chain(cleanup_error.map(|error| (copy::TRACKER_PARTIAL_CLEANUP, *error)))
                 .collect(),
             partial: (!previously_configured).then_some(connection),
+            connected: None,
         },
     }
 }
@@ -846,7 +850,9 @@ impl ManagedBackend {
                     }
                 }
             };
-            Ok(settled(persistence))
+            let mut follow_ups = settled(persistence);
+            follow_ups.connected = follow_ups.connected.filter(|_| !editing);
+            Ok(follow_ups)
         })
     }
 
@@ -857,6 +863,27 @@ impl ManagedBackend {
         let store = Arc::clone(&self.store);
         run_on(&self.handle, async move {
             blocking(move || store::get_repository_tracker_bindings(&store, &repository)).await
+        })
+    }
+
+    pub fn tracker_projects(
+        &self,
+        repository: PathBuf,
+        connection_id: String,
+    ) -> RuntimeFuture<(Vec<TrackerProject>, usize)> {
+        let service = Arc::clone(&self.trackers);
+        let engine = self.engine.clone();
+        run_on(&self.handle, async move {
+            let projects = service
+                .list_projects(&connection_id)
+                .await?
+                .map_err(|reason| Error::Validation { reason: failure_line(&reason) })?;
+            let sources = engine_runtime(engine)?
+                .session
+                .read(repository, ReadOperation::IssuePrefixSources {})
+                .await?
+                .into_issue_prefix_sources()?;
+            blocking(move || Ok(suggested_first(projects, &source_prefixes(&sources)))).await
         })
     }
 

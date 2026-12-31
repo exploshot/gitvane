@@ -6,7 +6,7 @@ use shared_types::provider::{
     ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderScopeProfile,
     ProviderSignInState, ProviderSignInStatus, ProviderTokenKind,
 };
-use shared_types::{RepositoryTrackerBinding, TrackerConnection, TrackerSource};
+use shared_types::{TrackerConnection, TrackerSource};
 use team_docs::Zeroizing;
 
 use crate::copy;
@@ -169,8 +169,6 @@ pub enum AccountAction {
     Edit(AccountField, String),
     Submit,
     Close,
-    BindPrefixes,
-    ClearPrefixes,
     RemoveRemaining,
     ConnectGitVane,
     CancelGitVane,
@@ -190,7 +188,6 @@ super::enum_metadata! {
         BaseUrl => (copy::ACCOUNT_BASE_URL, symbols::ACCOUNT_BASE_URL_PLACEHOLDER),
         Email => (copy::ACCOUNT_EMAIL, copy::ACCOUNT_EMAIL_PLACEHOLDER),
         Label => (copy::ACCOUNT_LABEL, copy::ACCOUNT_LABEL_PLACEHOLDER),
-        Prefixes => (copy::ACCOUNT_PREFIXES, copy::ACCOUNT_PREFIXES_PLACEHOLDER),
     }
     label: &'static str = 0;
     placeholder: &'static str = 1;
@@ -204,7 +201,7 @@ impl AccountField {
     const JIRA: [Self; 4] = [Self::Label, Self::BaseUrl, Self::Email, Self::Token];
 
     fn required(self, editing: bool) -> bool {
-        !matches!(self, Self::Proxy | Self::TrustedRoot | Self::Label | Self::Prefixes)
+        !matches!(self, Self::Proxy | Self::TrustedRoot | Self::Label)
             && !(editing && self.keeps_stored_when_empty())
     }
 
@@ -235,7 +232,6 @@ pub struct AccountForm {
     base_url: String,
     email: String,
     label: String,
-    prefixes: String,
     editing: Option<String>,
     pub menu: Option<AccountMenu>,
     tab: AccountTab,
@@ -257,7 +253,6 @@ impl Default for AccountForm {
             base_url: String::new(),
             email: String::new(),
             label: String::new(),
-            prefixes: String::new(),
             editing: None,
             menu: None,
             tab: AccountTab::default(),
@@ -273,14 +268,9 @@ impl AccountForm {
     fn clear_edit(&mut self) {
         self.editing = None;
         self.label.clear();
-        self.prefixes.clear();
     }
 
-    pub fn begin_edit(
-        &mut self,
-        connection: &TrackerConnection,
-        binding: Option<&RepositoryTrackerBinding>,
-    ) {
+    pub fn begin_edit(&mut self, connection: &TrackerConnection) {
         self.kind = match connection.source {
             TrackerSource::YouTrack => IntegrationKind::YouTrack,
             TrackerSource::Jira => IntegrationKind::Jira,
@@ -291,10 +281,6 @@ impl AccountForm {
         self.base_url = connection.base_url.clone();
         self.email.clear();
         self.clear_token();
-        self.prefixes.clear();
-        if let Some(binding) = binding {
-            self.prefixes = binding.prefixes.join(symbols::LIST_SEPARATOR);
-        }
         self.editing = Some(connection.connection_id.clone());
         self.menu = None;
         self.open = true;
@@ -320,19 +306,6 @@ impl AccountForm {
 
     pub fn editing(&self) -> Option<&str> {
         self.editing.as_deref()
-    }
-
-    pub fn prefix_binding(&self) -> bool {
-        self.editing.is_some()
-    }
-
-    pub fn prefix_keys(&self) -> Vec<String> {
-        self.prefixes
-            .split(',')
-            .map(str::trim)
-            .filter(|key| !key.is_empty())
-            .map(str::to_owned)
-            .collect()
     }
 
     pub fn tab(&self) -> AccountTab {
@@ -405,7 +378,6 @@ impl AccountForm {
             AccountField::BaseUrl => &self.base_url,
             AccountField::Email => &self.email,
             AccountField::Label => &self.label,
-            AccountField::Prefixes => &self.prefixes,
         }
     }
 
@@ -419,7 +391,6 @@ impl AccountForm {
             AccountField::BaseUrl => self.base_url = text,
             AccountField::Email => self.email = text,
             AccountField::Label => self.label = text,
-            AccountField::Prefixes => self.prefixes = text,
         }
     }
 

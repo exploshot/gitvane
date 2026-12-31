@@ -404,7 +404,12 @@ impl JiraClient {
     }
 
     pub async fn list_project_short_names(&self) -> Result<HashSet<String>> {
-        let mut names = HashSet::new();
+        Ok(self.list_projects().await?.into_iter().map(|project| project.key).collect())
+    }
+
+    pub async fn list_projects(&self) -> Result<Vec<TrackerProject>> {
+        let mut keys = HashSet::new();
+        let mut projects = Vec::new();
         let mut offset = 0;
         loop {
             let remaining = PROJECT_TOTAL_CAP - offset;
@@ -427,16 +432,18 @@ impl JiraClient {
             for project in rows {
                 let key = wire::text(project, "key")?;
                 validate_prefix(&key)?;
-                if !names.insert(key) {
+                if !keys.insert(key.clone()) {
                     return Err(wire::rejected("projects"));
                 }
+                let name = wire::text(project, "name")?;
+                projects.push(TrackerProject { key, name, icon: None });
             }
             let is_last = value
                 .get("isLast")
                 .and_then(Value::as_bool)
                 .ok_or_else(|| wire::rejected("isLast"))?;
             if is_last {
-                return Ok(names);
+                return Ok(projects);
             }
             if rows.is_empty() {
                 return Err(wire::rejected("projects"));

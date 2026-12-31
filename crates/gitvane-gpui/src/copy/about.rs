@@ -1053,11 +1053,6 @@ pub const fn account_field_about(field: AccountField, kind: IntegrationKind) -> 
             "It changes only what you see.",
             NO_DEFAULT,
         ],
-        AccountField::Prefixes => &[
-            "Ticket prefixes that belong to this connection in the open repository.",
-            "Keys are found in branch names and commit subjects; uppercase keys separated by commas replace that.",
-            EMPTY,
-        ],
     }
 }
 pub const fn ai_help_field_about(field: AiHelpFormField) -> &'static About {

@@ -13,8 +13,7 @@ use workspace_runtime::reads::IssuePrefixSources;
 pub use crate::issue_trackers::triage::TriageAction;
 use crate::issue_trackers::{
     JiraIssueAction, JiraQueueRun, TrackerService, jira_action_admitted, list_connections_impl,
-    list_issues_admitted, open_issue_admitted, preview_admitted, put_binding_admitted,
-    put_binding_impl,
+    list_issues_admitted, open_issue_admitted, preview_admitted,
 };
 
 mod cache;
@@ -57,7 +56,6 @@ const TRANSLITERATIONS: [(&str, &str); 22] = [
 const KEY_SEPARATOR: char = '-';
 pub const PROVIDER_ISSUE_PREFIX: char = '#';
 const INVALID_ISSUE_ID: &str = "issue id is not a tracker key";
-const INVALID_PREFIX: &str = "issue prefix is not a tracker key prefix";
 const STORAGE_TASK_FAILED: &str = "issue intake storage task failed";
 const OPEN_FAILED: &str = "could not open the issue in the browser";
 
@@ -123,15 +121,6 @@ fn valid_key_prefix(prefix: &str) -> bool {
 fn valid_key_number(number: &str) -> bool {
     number.chars().all(|character| character.is_ascii_digit())
         && number.chars().next().is_some_and(|first| first != '0')
-}
-
-pub fn key_prefix(input: &str) -> Result<String> {
-    let prefix = input.trim().to_ascii_uppercase();
-    if valid_key_prefix(&prefix) {
-        Ok(prefix)
-    } else {
-        Err(Error::Validation { reason: INVALID_PREFIX.to_owned() })
-    }
 }
 
 pub fn work_branch_name(issue_id: &str, summary: &str) -> Result<String> {
@@ -366,21 +355,6 @@ impl IssueIntake {
             action,
             move |_, _| async move { Ok::<_, Error>(configured) },
         )
-        .await
-    }
-
-    pub async fn link(&self, repo_path: &str, connection_id: &str, prefix: &str) -> Result<()> {
-        let prefix = key_prefix(prefix)?;
-        let binding = RepositoryTrackerBinding {
-            repository_path: repo_path.to_owned(),
-            connection_id: connection_id.to_owned(),
-            prefixes: vec![prefix],
-        };
-        put_binding_admitted(&self.service, binding, |store, binding| async move {
-            tokio::task::spawn_blocking(move || put_binding_impl(&store, &binding))
-                .await
-                .map_err(|_| Error::Validation { reason: STORAGE_TASK_FAILED.to_owned() })?
-        })
         .await
     }
 }

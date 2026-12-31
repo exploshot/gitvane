@@ -92,6 +92,7 @@ pub enum RepositorySettingsAction {
     DisconnectRemote(String),
     RemoveTracker(String),
     EditTracker(String),
+    ChooseProjects(String),
     SetAgentChoice(RepositoryAgentChoice),
     OpenAgentsDocs,
     Reviews(ReviewSettingsAction),
@@ -412,6 +413,10 @@ impl RepositorySettingsModel {
 
     pub fn take_lookup_report(&mut self) -> Option<String> {
         self.lookup_report.take()
+    }
+
+    pub fn provider_linked(&self) -> bool {
+        self.provider.is_some()
     }
 
     pub fn set_provider(&mut self, linked: Option<(ProviderRepository, ProviderKind)>) {
@@ -802,6 +807,10 @@ impl RepositorySettingsModel {
                 label: tracker.label.clone(),
                 detail: tracker_detail(tracker, self.binding(&tracker.connection_id)),
                 actions: vec![
+                    (
+                        RepositorySettingsAction::ChooseProjects(tracker.connection_id.clone()),
+                        copy::PROJECTS_CHOOSE,
+                    ),
                     (
                         RepositorySettingsAction::EditTracker(tracker.connection_id.clone()),
                         copy::REPO_SETTINGS_EDIT,

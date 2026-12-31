@@ -35,7 +35,7 @@ use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 use shared_types::{
     TrackerConnection, TrackerIssueListFailure, TrackerIssueOutcome, TrackerIssuePreview,
-    TrackerUnavailableReason,
+    TrackerProject, TrackerUnavailableReason,
 };
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -44,6 +44,7 @@ use tokio::sync::Semaphore;
 
 const PROVIDER: &str = "YouTrack issue tracker";
 const MAX_RESPONSE_BYTES: usize = 262_144;
+const PROJECT_FIELDS: &str = "shortName,name";
 const PROJECT_PAGE_SIZE: usize = 1_000;
 const PROJECT_TOTAL_CAP: usize = 10_000;
 const TIMEOUT_SECONDS: u64 = 15;
@@ -200,10 +201,18 @@ impl TrackerClient {
     pub async fn list_project_short_names(
         &self,
     ) -> Result<std::result::Result<HashSet<String>, TrackerIssueListFailure>> {
+        let listed = self.list_projects().await?;
+        Ok(listed.map(|projects| projects.into_iter().map(|project| project.key).collect()))
+    }
+
+    pub async fn list_projects(
+        &self,
+    ) -> Result<std::result::Result<Vec<TrackerProject>, TrackerIssueListFailure>> {
         let _permit =
             REQUEST_LIMIT.acquire().await.map_err(|_| failure(REQUEST_CAPACITY_UNAVAILABLE))?;
         let url = self.connection.endpoint("api/admin/projects")?;
-        let mut names = HashSet::new();
+        let mut keys = HashSet::new();
+        let mut projects = Vec::new();
         let mut offset = 0;
         loop {
             let page_size = PROJECT_PAGE_SIZE.min(PROJECT_TOTAL_CAP - offset + 1);
@@ -213,7 +222,11 @@ impl TrackerClient {
                 .client
                 .get(url.clone())
                 .header(AUTHORIZATION, self.token.bearer_header_value()?)
-                .query(&[("fields", "shortName"), ("$top", top.as_str()), ("$skip", skip.as_str())])
+                .query(&[
+                    ("fields", PROJECT_FIELDS),
+                    ("$top", top.as_str()),
+                    ("$skip", skip.as_str()),
+                ])
                 .send()
                 .await;
             let response = match response {
@@ -236,11 +249,13 @@ impl TrackerClient {
                     return Err(wire::rejected("projects"));
                 }
                 for row in rows {
-                    let name = wire::text(row, "shortName")?;
-                    validate_prefix(&name)?;
-                    if !names.insert(name) {
+                    let key = wire::text(row, "shortName")?;
+                    validate_prefix(&key)?;
+                    if !keys.insert(key.clone()) {
                         return Err(wire::rejected("projects"));
                     }
+                    let name = wire::text(row, "name")?;
+                    projects.push(TrackerProject { key, name, icon: None });
                 }
                 Ok::<_, Error>(rows.len())
             })();
@@ -249,7 +264,7 @@ impl TrackerClient {
                 Err(_) => return Ok(Err(TrackerIssueListFailure::InvalidResponse)),
             };
             if count < page_size {
-                return Ok(Ok(names));
+                return Ok(Ok(projects));
             }
             offset += count;
         }

@@ -397,7 +397,7 @@ impl SettingsView {
             return;
         }
         self.repository = repository;
-        if self.accounts.form.prefix_binding() {
+        if self.accounts.form.editing().is_some() {
             self.accounts.form.close();
         }
         self.outcome.clear();

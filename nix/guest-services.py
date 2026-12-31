@@ -420,6 +420,17 @@ class Supervisor:
                 os.close(source)
         return fresh.rename(place)
 
+    def hosts(self):
+        return "\n".join(["127.0.0.1 localhost"] + [
+            " ".join((self.addresses[name], name, *other["aliases"]))
+            for name, other in self.services.items()])
+
+    def name_services(self):
+        # the frontend runs beside the containers and finds them by the same names
+        names = RUNTIME / "hosts"
+        names.write_text(self.hosts() + "\n")
+        attach(names, "/etc/hosts")
+
     def mounts(self, service, bundle, root, base):
         result = []
         for index, mount in enumerate(service["mounts"]):
@@ -444,10 +455,7 @@ class Supervisor:
                     os.close(descriptor)
             result.append({"destination": target, "type": "bind", "source": source,
                            "options": ["bind", "nosuid", "nodev", "rw" if writable else "ro"]})
-        hosts = ["127.0.0.1 localhost"] + [
-            " ".join((self.addresses[name], name, *other["aliases"]))
-            for name, other in self.services.items()]
-        for name, content in (("hosts", "\n".join(hosts)), ("hostname", service["name"]),
+        for name, content in (("hosts", self.hosts()), ("hostname", service["name"]),
                               ("resolv.conf", "")):
             (bundle / name).write_text(content + "\n")
             result.append({"destination": f"/etc/{name}", "type": "bind",
@@ -596,6 +604,7 @@ class Supervisor:
         RUNTIME.mkdir()
         open_state()
         create_bridge()
+        self.name_services()
         workers = [threading.Thread(target=self.run, args=(name, index))
                    for index, name in enumerate(self.services)]
         for worker in workers:

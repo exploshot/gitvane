@@ -14,8 +14,9 @@ const REVISION: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER_REVISION: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SECRET_VALUE: &str = "example-secret-value";
-const PHASES: [PreviewPhase; 8] = [
+const PHASES: [PreviewPhase; 9] = [
     PreviewPhase::Preparing,
+    PreviewPhase::BuildingServices,
     PreviewPhase::Installing,
     PreviewPhase::Starting,
     PreviewPhase::Running,
@@ -170,6 +171,10 @@ fn checked_in_proposal_does_not_grant_local_execution_or_expose_secrets() {
 fn every_preview_phase_pair_obeys_the_transition_matrix() {
     let mut observed = 0usize;
     let legal = [
+        (PreviewPhase::Preparing, PreviewPhase::BuildingServices),
+        (PreviewPhase::BuildingServices, PreviewPhase::Starting),
+        (PreviewPhase::BuildingServices, PreviewPhase::Failed),
+        (PreviewPhase::BuildingServices, PreviewPhase::Stopping),
         (PreviewPhase::Preparing, PreviewPhase::Installing),
         (PreviewPhase::Preparing, PreviewPhase::Starting),
         (PreviewPhase::Preparing, PreviewPhase::Failed),

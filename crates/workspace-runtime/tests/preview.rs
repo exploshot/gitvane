@@ -776,6 +776,7 @@ struct FakeLauncher {
     gate: Option<Arc<LaunchGate>>,
     install_fails: bool,
     failing_service: Option<&'static str>,
+    memory_bytes: u64,
 }
 
 impl FakeLauncher {
@@ -791,6 +792,7 @@ impl FakeLauncher {
             gate: None,
             install_fails: false,
             failing_service: None,
+            memory_bytes: u64::MAX,
         }
     }
 
@@ -800,6 +802,10 @@ impl FakeLauncher {
 }
 
 impl PreviewGuestLauncher for FakeLauncher {
+    fn memory_bytes(&self) -> shared_errors::Result<Option<u64>> {
+        Ok(Some(self.memory_bytes))
+    }
+
     fn managed_image(&self, _toolchain: &str) -> shared_errors::Result<Option<String>> {
         Ok(None)
     }
@@ -1854,6 +1860,17 @@ async fn a_service_this_version_refuses_is_named() {
     assert!(
         matches!(&error, shared_errors::Error::PreviewServiceRefused { service, .. } if service == "db")
     );
+    assert!(launcher.launches.lock().expect("launches").is_empty());
+}
+
+#[tokio::test]
+async fn services_are_refused_without_the_memory_they_need() {
+    let mut fake = FakeLauncher::new();
+    fake.memory_bytes = PREVIEW_SERVICES_VM_MEMORY_BYTES - 1;
+    let launcher = Arc::new(fake);
+    let fixture = services_fixture(Arc::clone(&launcher), None);
+    let outcome = fixture.service.start(fixture.request.clone()).await.expect("start");
+    assert!(matches!(outcome, PreviewStartOutcome::Unavailable(PreviewUnavailable::ServiceMemory)));
     assert!(launcher.launches.lock().expect("launches").is_empty());
 }
 

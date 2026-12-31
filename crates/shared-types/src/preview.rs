@@ -782,6 +782,7 @@ pub enum PreviewUnavailable {
     StartCommand,
     ServiceImages,
     ServiceGuestImage,
+    ServiceMemory,
 }
 
 impl PreviewUnavailable {
@@ -925,6 +926,7 @@ impl PreviewSettings {
 #[serde(rename_all = "camelCase")]
 pub enum PreviewPhase {
     Preparing,
+    BuildingServices,
     Installing,
     Starting,
     Running,
@@ -989,7 +991,8 @@ impl PreviewSession {
         use PreviewPhase::*;
         if !matches!(
             (self.phase, next),
-            (Preparing, Installing | Starting | Failed | Stopping)
+            (Preparing, BuildingServices | Installing | Starting | Failed | Stopping)
+                | (BuildingServices, Starting | Failed | Stopping)
                 | (Installing, Starting | Failed | Stopping)
                 | (Starting, Running | Ready | Failed | Stopping)
                 | (Running, Failed | Stopping)

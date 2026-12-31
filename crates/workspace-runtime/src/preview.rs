@@ -70,6 +70,10 @@ pub const PREVIEW_COMPARISON_ON_DEMAND_SESSIONS: usize = 1;
 const PREVIEW_COMPARISON_MEMORY_FRACTION_DIVISOR: u64 = 4;
 #[cfg(target_os = "linux")]
 const PREVIEW_MEMORY_KIB_BYTES: u64 = 1024;
+#[cfg(target_os = "macos")]
+const PREVIEW_SERVICES_MEMORY_SHARE: u64 = 2;
+#[cfg(not(target_os = "macos"))]
+const PREVIEW_SERVICES_MEMORY_SHARE: u64 = 1;
 #[cfg(target_os = "linux")]
 const LINUX_AVAILABLE_MEMORY_LABEL: &str = "MemAvailable:";
 #[cfg(target_os = "linux")]
@@ -101,6 +105,10 @@ impl ReloadingPreviewLauncher {
 }
 
 impl PreviewGuestLauncher for ReloadingPreviewLauncher {
+    fn memory_bytes(&self) -> Result<Option<u64>> {
+        preview_memory_bytes()
+    }
+
     fn preflight(&self) -> Result<Vec<PreviewUnavailable>> {
         let mut failures = preview_preflight(&self.paths);
         if let Err(error) = crate::agent_run_microvm::check_preview_image(&self.paths.app_data) {
@@ -220,11 +228,22 @@ pub fn cleanup_pending(session: &PreviewSession) -> bool {
 }
 
 pub fn comparison_session_capacity() -> Result<usize> {
-    #[cfg(target_os = "macos")]
-    let memory = Some(agents::microvm::host::memory_bytes()?);
-    #[cfg(not(target_os = "macos"))]
-    let memory = available_preview_memory_bytes();
-    Ok(comparison_capacity_for_memory(memory))
+    Ok(comparison_capacity_for_memory(preview_memory_bytes()?))
+}
+
+#[cfg(target_os = "macos")]
+fn preview_memory_bytes() -> Result<Option<u64>> {
+    Ok(Some(agents::microvm::host::memory_bytes()?))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn preview_memory_bytes() -> Result<Option<u64>> {
+    Ok(available_preview_memory_bytes())
+}
+
+pub fn preview_services_memory_fits(memory: Option<u64>) -> bool {
+    let required = PREVIEW_SERVICES_VM_MEMORY_BYTES.saturating_mul(PREVIEW_SERVICES_MEMORY_SHARE);
+    memory.is_some_and(|bytes| bytes >= required)
 }
 
 fn comparison_capacity_for_memory(memory: Option<u64>) -> usize {
@@ -770,6 +789,25 @@ impl PreviewService {
         }
         live.insert(session.identity.clone(), PreviewWorkspace::Preparing { cancelled: false });
         Ok(())
+    }
+
+    fn enter_service_build(&self, session: &PreviewSession) -> Result<bool> {
+        let live = self.live.lock().map_err(|_| state_error())?;
+        let preparing = matches!(
+            live.get(&session.identity),
+            Some(PreviewWorkspace::Preparing { cancelled: false })
+        );
+        if preparing {
+            self.store.advance_preview_session(
+                session.identity.clone(),
+                session.generation,
+                PreviewPhase::BuildingServices,
+                None,
+                None,
+                false,
+            )?;
+        }
+        Ok(preparing)
     }
 
     fn fail_preparation(
@@ -1955,6 +1993,9 @@ impl PreviewService {
             if !plan.configuration_approved || plan.proposal_sha256 != approved {
                 return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Authorization));
             }
+            if !preview_services_memory_fits(self.launcher.memory_bytes()?) {
+                return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::ServiceMemory));
+            }
             self.guest_layers.ensure(&SERVICE_LAYERS).await?;
         }
         let session = {
@@ -2082,7 +2123,11 @@ impl PreviewService {
                 let halt =
                     build_stopped(Arc::clone(&self.live), stopped.clone(), &session.identity);
                 let directory = launch_proposal.project_root.clone();
-                match self.service_starter.prepare(&plan, directory, halt).await {
+                let prepared = match self.enter_service_build(&session)? {
+                    true => self.service_starter.prepare(&plan, directory, halt).await,
+                    false => Err(Error::PreviewStartStopped),
+                };
+                match prepared {
                     Ok(Ok(services)) => Some(services),
                     Ok(Err(reason)) => {
                         self.discard_preparation(session, workspace, PreviewStopReason::Cancelled)?;

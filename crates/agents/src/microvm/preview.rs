@@ -77,6 +77,10 @@ pub enum PreviewGuestStop {
 }
 
 pub trait PreviewGuestLauncher: Send + Sync {
+    fn memory_bytes(&self) -> Result<Option<u64>> {
+        Ok(None)
+    }
+
     fn preflight(&self) -> Result<Vec<shared_types::preview::PreviewUnavailable>> {
         Ok(Vec::new())
     }

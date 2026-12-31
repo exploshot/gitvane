@@ -296,6 +296,7 @@ pub fn unavailable_line(reason: PreviewUnavailable) -> &'static str {
         PreviewUnavailable::Hypervisor => copy::PREVIEW_PREFLIGHT_HYPERVISOR,
         PreviewUnavailable::ServiceImages => copy::PREVIEW_UNAVAILABLE_SERVICE_IMAGES,
         PreviewUnavailable::ServiceGuestImage => copy::PREVIEW_UNAVAILABLE_SERVICE_GUEST_IMAGE,
+        PreviewUnavailable::ServiceMemory => copy::PREVIEW_UNAVAILABLE_SERVICE_MEMORY,
     }
 }
 
@@ -309,6 +310,7 @@ pub fn preview_pair_refusal(reason: PreviewUnavailable) -> &'static str {
 fn phase_line(phase: PreviewPhase) -> &'static str {
     match phase {
         PreviewPhase::Preparing => copy::PREVIEW_PHASE_PREPARING,
+        PreviewPhase::BuildingServices => copy::PREVIEW_PHASE_BUILDING_SERVICES,
         PreviewPhase::Installing => copy::PREVIEW_PHASE_INSTALLING,
         PreviewPhase::Starting => copy::PREVIEW_PHASE_STARTING,
         PreviewPhase::Running => copy::PREVIEW_PHASE_RUNNING,

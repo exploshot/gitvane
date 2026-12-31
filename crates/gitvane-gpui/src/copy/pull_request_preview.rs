@@ -36,6 +36,7 @@ pub const PREVIEW_BROWSER_REQUIRED: &str =
 pub const PREVIEW_ENDPOINT_PREFIX: &str = "Endpoint: ";
 pub const PREVIEW_DROPPED_LOG_PREFIX: &str = "Dropped log bytes: ";
 pub const PREVIEW_PHASE_PREPARING: &str = "Preparing";
+pub const PREVIEW_PHASE_BUILDING_SERVICES: &str = "Building the backend services";
 pub const PREVIEW_PHASE_INSTALLING: &str = "Installing";
 pub const PREVIEW_PHASE_STARTING: &str = "Starting";
 pub const PREVIEW_PHASE_RUNNING: &str = "Running";
@@ -97,6 +98,8 @@ pub const PREVIEW_UNAVAILABLE_SERVICE_IMAGES: &str =
     "Download the images of the backend services first.";
 pub const PREVIEW_UNAVAILABLE_SERVICE_GUEST_IMAGE: &str =
     "The installed guest image cannot run backend services; update it in Settings.";
+pub const PREVIEW_UNAVAILABLE_SERVICE_MEMORY: &str =
+    "Not enough memory is free to start the backend services, which need 4 GB.";
 pub const PREVIEW_BUSY: &str = "A preview is already in progress";
 pub const PREVIEW_OPEN_FAILED: &str = "Could not open the preview";
 pub const PREVIEW_APPROVE_FAILED: &str = "Could not approve the preview configuration";

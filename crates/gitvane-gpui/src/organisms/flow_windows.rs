@@ -457,7 +457,7 @@ fn run_branch(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -
     let chosen = run.text(RunField::TargetBranch);
     branch_select(
         (FLOW_RUN_BRANCH_ID, Some(copy::FLOW_RUN_BRANCH_LABEL.into())),
-        (Some(chosen), Some(copy::AGENT_TASK_BASE_BRANCH_DETACHED.into())),
+        (Some(chosen), None),
         run.branches(),
         SelectState { open: run.branch_menu, enabled: true },
         (FlowAction::SetRunBranchMenu, FlowAction::PickRunBranch),
@@ -495,33 +495,34 @@ pub(super) fn repository_choices(
     model: &FlowLibraryModel,
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
-    let selected = model.run().repository();
-    let buttons = model.repositories().iter().enumerate().map(|(index, choice)| {
-        let kind = if selected == Some(choice.path.as_path()) {
-            ButtonKind::Pressed
-        } else {
-            ButtonKind::Secondary
-        };
-        button(
-            kind,
-            (FLOW_RUN_REPOSITORY_ID, index),
-            choice.label.clone(),
-            action_press(on_action, FlowAction::SelectRepository(index)),
-        )
-        .into_any_element()
+    let run = model.run();
+    let chosen =
+        model.repositories().iter().find(|choice| run.repository() == Some(choice.path.as_path()));
+    let value = match chosen {
+        Some(choice) => escape_control(&choice.label),
+        None => copy::FLOW_RUN_NEEDS_REPOSITORY.to_owned(),
+    };
+    let choices = model.repositories().iter().enumerate().map(|(index, choice)| {
+        (escape_control(&choice.label), FlowAction::SelectRepository(index))
     });
-    layout::column(layout::COMPACT)
-        .child(muted_text(copy::FLOW_RUN_REPOSITORY_LABEL))
-        .child(layout::wrap(layout::NORMAL).children(buttons))
+    select_row(
+        FLOW_RUN_REPOSITORY_ID,
+        copy::FLOW_RUN_REPOSITORY_LABEL,
+        value,
+        SelectState { open: run.repository_menu, enabled: !model.repositories().is_empty() },
+        FlowAction::SetRunRepositoryMenu,
+        choices.collect(),
+        on_action,
+    )
 }
 
 fn run_dialog(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Sheet {
     let body = layout::column(layout::NORMAL)
+        .child(repository_choices(model, on_action))
         .children(
             [RunField::Title, RunField::Brief, RunField::TargetBranch]
                 .map(|item| run_field(item, model, on_action)),
         )
-        .child(repository_choices(model, on_action))
         .child(run_field(RunField::Plan, model, on_action))
         .children(model.spending_notice().map(muted_text))
         .children(model.start_blocker().map(muted_text))

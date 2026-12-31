@@ -17,7 +17,7 @@ fn cause_text(cause: ProfilePeerUnknownCause) -> &'static str {
 pub fn profile_writer_label(state: ProfileWriterState) -> Option<&'static str> {
     match state {
         ProfileWriterState::Alone => None,
-        ProfileWriterState::DaemonPeer => Some("Daemon shares profile"),
+        ProfileWriterState::DaemonPeer => Some("Background service"),
         ProfileWriterState::Unknown { .. } => Some("Peer state unknown"),
     }
 }
@@ -25,7 +25,9 @@ pub fn profile_writer_label(state: ProfileWriterState) -> Option<&'static str> {
 pub fn profile_writer_title(state: ProfileWriterState) -> String {
     match state {
         ProfileWriterState::Alone => "This process is the only writer of the profile.".to_owned(),
-        ProfileWriterState::DaemonPeer => "A live daemon writes to the same profile.".to_owned(),
+        ProfileWriterState::DaemonPeer => {
+            "GitVane's background service uses the same data. Nothing to do.".to_owned()
+        }
         ProfileWriterState::Unknown { cause } => format!(
             "Whether another process writes to the profile is unknown: {}.",
             cause_text(cause)
@@ -33,16 +35,12 @@ pub fn profile_writer_title(state: ProfileWriterState) -> String {
     }
 }
 
-pub fn profile_writer_transition(state: ProfileWriterState) -> String {
+pub fn profile_writer_warning(state: ProfileWriterState) -> Option<String> {
     match state {
-        ProfileWriterState::Alone => {
-            "The daemon left the profile; this process is the only writer.".to_owned()
-        }
-        ProfileWriterState::DaemonPeer => {
-            "A live daemon now shares the profile with this process.".to_owned()
-        }
-        ProfileWriterState::Unknown { cause } => {
-            format!("Profile peer state is unknown: {}.", cause_text(cause))
-        }
+        ProfileWriterState::Alone | ProfileWriterState::DaemonPeer => None,
+        ProfileWriterState::Unknown { cause } => Some(format!(
+            "GitVane cannot tell whether its background service uses the same data: {}.",
+            cause_text(cause)
+        )),
     }
 }

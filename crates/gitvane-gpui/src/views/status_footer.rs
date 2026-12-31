@@ -375,21 +375,20 @@ impl StatusFooter {
                     messages.dismiss_group(PROFILE_WRITER_REFRESH_GROUP, cx);
                     if announce {
                         messages.dismiss_group(PROFILE_WRITER_STATE_GROUP, cx);
-                        let severity = match state {
-                            ProfileWriterState::Unknown { .. } => MessageSeverity::Warning,
-                            _ => MessageSeverity::Info,
-                        };
-                        messages.push_keyed_severity(
-                            MessageKey {
-                                group: PROFILE_WRITER_STATE_GROUP.to_owned(),
-                                kind: MessageKind::ProfileWriterTransition,
-                                code: None,
-                            },
-                            severity,
-                            copy::profile_writer_transition(state),
-                            None,
-                            cx,
-                        );
+                        match copy::profile_writer_warning(state) {
+                            Some(warning) => messages.push_keyed_severity(
+                                MessageKey {
+                                    group: PROFILE_WRITER_STATE_GROUP.to_owned(),
+                                    kind: MessageKind::ProfileWriterTransition,
+                                    code: None,
+                                },
+                                MessageSeverity::Warning,
+                                warning,
+                                None,
+                                cx,
+                            ),
+                            None => tracing::info!(?state, "the profile writer changed"),
+                        }
                     }
                 });
                 self.profile_writer = Some(state);

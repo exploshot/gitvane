@@ -275,6 +275,8 @@ impl AgentsView {
     ) {
         if self.recent_repositories != recent {
             self.recent_repositories = recent;
+            let active = self.repository.clone();
+            self.offer_flow_repositories(active.as_deref());
             cx.notify();
         }
     }
@@ -294,6 +296,11 @@ impl AgentsView {
             .chain(&self.recent_repositories)
             .filter(|choice| seen.insert(choice.path.as_path()))
             .collect()
+    }
+
+    fn offer_flow_repositories(&mut self, active: Option<&Path>) {
+        let choices = self.pickable_repositories().into_iter().cloned().collect();
+        self.model.set_repositories(choices, active);
     }
 
     fn open_task(&mut self, repository: PathBuf, cx: &mut Context<Self>) {
@@ -362,8 +369,8 @@ impl AgentsView {
         active: Option<&Path>,
         cx: &mut Context<Self>,
     ) {
-        self.open_repositories = choices.clone();
-        self.model.set_repositories(choices, active);
+        self.open_repositories = choices;
+        self.offer_flow_repositories(active);
         self.sync_preflight(cx);
         if self.repository.as_deref() != active {
             self.task_drafts.keep(self.task_repository.as_deref(), self.task.take());
@@ -2025,6 +2032,7 @@ impl AgentsView {
             FlowAction::HideRun => self.model.close_run(),
             FlowAction::CloseRun => self.model.discard_run(),
             FlowAction::SelectRepository(index) => self.model.select_repository(index),
+            FlowAction::SetRunRepositoryMenu(open) => self.model.set_run_repository_menu(open),
             FlowAction::SetRunBranchMenu(open) => self.model.set_run_branch_menu(open),
             FlowAction::PickRunBranch(branch) => self.model.pick_run_branch(branch),
             FlowAction::StartRun => self.start_run(cx),

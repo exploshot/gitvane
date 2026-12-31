@@ -35,6 +35,7 @@ pub struct FlowRunForm {
     branches: Vec<String>,
     branches_of: Option<PathBuf>,
     pub branch_menu: bool,
+    pub repository_menu: bool,
 }
 
 impl FlowRunForm {
@@ -120,6 +121,7 @@ impl FlowRunForm {
 
     pub fn select_repository(&mut self, path: PathBuf) {
         self.repository = Some(path);
+        self.repository_menu = false;
     }
 
     pub fn retain_repository(&mut self, choices: &[RepositoryChoice], active: Option<&Path>) {

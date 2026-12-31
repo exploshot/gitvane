@@ -91,6 +91,7 @@ pub enum FlowAction {
     HideRun,
     CloseRun,
     SelectRepository(usize),
+    SetRunRepositoryMenu(bool),
     SetRunBranchMenu(bool),
     PickRunBranch(String),
     StartRun,
@@ -1162,6 +1163,10 @@ impl FlowLibraryModel {
             self.run.select_repository(choice.path.clone());
             self.release.set_path(choice.path.to_string_lossy().into_owned());
         }
+    }
+
+    pub fn set_run_repository_menu(&mut self, open: bool) {
+        self.run.repository_menu = open;
     }
 
     pub fn run_branches_wanted(&mut self) -> Option<PathBuf> {

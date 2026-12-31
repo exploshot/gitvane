@@ -10,7 +10,7 @@ use texts::Caption;
 use texts::Label;
 
 use gitvane_core::remote_routing::is_outcome_unknown;
-use gpui::{App, AsyncApp, Context, Entity, SharedString, WeakEntity};
+use gpui::{App, AsyncApp, Context, Entity, WeakEntity};
 use shared_errors::{Error, PUSH_NAME_MISMATCH_CODE, Result, StackRejection};
 use shared_types::automatic_fetch::AutomaticFetchChoice;
 use shared_types::{

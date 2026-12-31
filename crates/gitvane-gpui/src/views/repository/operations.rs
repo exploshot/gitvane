@@ -14,7 +14,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 use gpui::{
     AnyElement, App, AsyncApp, Context, Div, InteractiveElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, Point, SharedString, WeakEntity,
+    MouseDownEvent, Point, WeakEntity,
 };
 use shared_errors::Error;
 use shared_types::{

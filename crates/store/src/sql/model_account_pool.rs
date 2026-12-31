@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -84,7 +84,9 @@ struct PoolModelAccountGuard {
 #[derive(Deserialize)]
 struct PoolStateGuard {
     accounts: Vec<PoolAccountGuard>,
-    leases: std::collections::HashMap<String, PoolLeaseGuard>,
+    leases: HashMap<String, PoolLeaseGuard>,
+    #[serde(default)]
+    sign_in_leases: HashSet<String>,
 }
 
 struct PoolTransitionPlan {
@@ -534,7 +536,7 @@ fn registry_allows(
                 && profile.enabled
                 && lease_counts
                     .get(&profile.id)
-                    .is_some_and(|count| *count <= profile.concurrency_cap)
+                    .is_none_or(|count| *count <= profile.concurrency_cap)
         })
     }))
 }
@@ -714,7 +716,9 @@ impl SqlStore {
             .map(|value| serde_json::from_str::<PoolStateGuard>(value).map_err(|_| persistence()))
             .transpose()?;
         let mut lease_counts: HashMap<AccountId, usize> = HashMap::new();
-        for lease in proposed.leases.values() {
+        let without_own_sign_in =
+            proposed.leases.iter().filter(|(run_id, _)| !proposed.sign_in_leases.contains(*run_id));
+        for (_, lease) in without_own_sign_in {
             let count = lease_counts.entry(lease.account_id.clone()).or_default();
             *count = count.checked_add(1).ok_or_else(persistence)?;
         }

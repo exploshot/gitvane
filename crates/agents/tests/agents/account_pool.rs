@@ -537,6 +537,20 @@ fn vendor_stated_reset_is_preserved_beyond_estimated_backoff() {
 }
 
 #[test]
+fn every_sign_in_of_one_account_runs_at_the_same_time() {
+    let (_scratch, store, clock, registry, accounts) = durable_fixture();
+    let sign_ins = HashMap::from([(account_id(FIRST_ACCOUNT), CAP + 1)]);
+    let pool = durable_pool(&registry, accounts, clock, store).expect("pool");
+    let in_machine =
+        |id| package(id, Some(FIRST_ACCOUNT), true).in_virtual_machine(sign_ins.clone(), true);
+    assert_eq!(RUN_IDS.len(), CAP + 2);
+    for id in &RUN_IDS[..=CAP] {
+        lease(pool.acquire(&in_machine(*id)).expect("own sign-in"));
+    }
+    assert_eq!(pool.acquire(&in_machine(RUN_IDS[CAP + 1])).expect("busy"), PoolAdmission::Queued);
+}
+
+#[test]
 fn durable_instances_admit_one_last_slot_once() {
     let (_scratch, store, clock, registry, mut accounts) = durable_fixture();
     assert_eq!(accounts.len(), ACCOUNT_COUNT);

@@ -104,8 +104,9 @@ pub enum ManagedCommand {
     ConnectModel(AccountToolKind),
     SignInModel { account: String, tool: AccountToolKind, place: SignInPlace },
     CancelModelLogin(String),
-    BeginAntigravityTerms { account: Option<String> },
+    BeginAntigravityTerms { account: Option<String>, sign_in: bool },
     ConfirmAntigravityTerms { account: Option<String> },
+    AcceptAntigravityTerms,
     OpenLink(String),
     BeginAddModelKey,
     SubmitModelCode { account: String, code: KeyText },
@@ -204,10 +205,12 @@ impl ManagedCommand {
             | Self::SignInModel { account, .. } => vec![account.clone()],
             Self::ReorderModels { order, .. } => order.clone(),
             Self::ConnectModel(tool) => vec![copy::tool_name(*tool).to_owned()],
-            Self::DownloadAntigravity => vec![copy::MODEL_ANTIGRAVITY_NAME.to_owned()],
-            Self::BeginAntigravityTerms { account: Some(account) }
+            Self::DownloadAntigravity | Self::AcceptAntigravityTerms => {
+                vec![copy::MODEL_ANTIGRAVITY_NAME.to_owned()]
+            }
+            Self::BeginAntigravityTerms { account: Some(account), .. }
             | Self::ConfirmAntigravityTerms { account: Some(account) } => vec![account.clone()],
-            Self::BeginAntigravityTerms { account: None }
+            Self::BeginAntigravityTerms { account: None, .. }
             | Self::ConfirmAntigravityTerms { account: None } => {
                 vec![copy::tool_name(AccountToolKind::Antigravity).to_owned()]
             }
@@ -595,7 +598,7 @@ fn after_terms(
     command: ManagedCommand,
 ) -> ManagedCommand {
     if tool == AccountToolKind::Antigravity && !snapshot.antigravity_terms_confirmed {
-        ManagedCommand::BeginAntigravityTerms { account }
+        ManagedCommand::BeginAntigravityTerms { account, sign_in: true }
     } else {
         command
     }
@@ -609,19 +612,13 @@ fn missing_tool(
         AccountToolKind::ClaudeCode => copy::MODEL_CLAUDE_INSTALL,
         AccountToolKind::Codex => copy::MODEL_CODEX_INSTALL,
         AccountToolKind::Antigravity => {
-            let (state, download) =
-                if snapshot.antigravity == AntigravityAvailability::LauncherRequired {
-                    (
-                        copy::MODEL_ANTIGRAVITY_LAUNCHER_REQUIRED,
-                        copy::MODEL_ANTIGRAVITY_DOWNLOAD_LAUNCHER,
-                    )
-                } else {
-                    (copy::MODEL_ANTIGRAVITY_DOWNLOAD_REQUIRED, copy::MODEL_ANTIGRAVITY_DOWNLOAD)
-                };
-            return (
-                state.to_owned(),
-                vec![action(download, ManagedCommand::DownloadAntigravity), terms_action()],
-            );
+            let (state, download) = antigravity_download(snapshot.antigravity);
+            let actions = download
+                .map(|label| action(label, ManagedCommand::DownloadAntigravity))
+                .into_iter()
+                .chain(std::iter::once(terms_action()))
+                .collect();
+            return (state.to_owned(), actions);
         }
     };
     let label = copy::model_install_action(copy::tool_name(tool));
@@ -801,6 +798,44 @@ fn lane_label(account: &ModelProviderAccount) -> &str {
     }
 }
 
+fn key_program_actions(
+    snapshot: &ModelProviderSnapshot,
+    account: &ModelProviderAccount,
+) -> Vec<ManagedAction> {
+    if account.tool != AccountToolKind::Antigravity
+        || !account.paid_by_key()
+        || matches!(account.availability, ModelProviderAvailability::ExperimentalOff)
+    {
+        return Vec::new();
+    }
+    let terms = (!snapshot.antigravity_terms_confirmed).then(|| {
+        let command = ManagedCommand::BeginAntigravityTerms {
+            account: Some(account.id.clone()),
+            sign_in: false,
+        };
+        action(copy::MODEL_ANTIGRAVITY_TERMS_ACCEPT, command)
+    });
+    let download = antigravity_download(snapshot.antigravity)
+        .1
+        .map(|label| action(label, ManagedCommand::DownloadAntigravity));
+    terms.into_iter().chain(download).collect()
+}
+
+fn antigravity_download(
+    availability: AntigravityAvailability,
+) -> (&'static str, Option<&'static str>) {
+    match availability {
+        AntigravityAvailability::Ready => (copy::MODEL_ANTIGRAVITY_READY, None),
+        AntigravityAvailability::LauncherRequired => (
+            copy::MODEL_ANTIGRAVITY_LAUNCHER_REQUIRED,
+            Some(copy::MODEL_ANTIGRAVITY_DOWNLOAD_LAUNCHER),
+        ),
+        AntigravityAvailability::DownloadRequired => {
+            (copy::MODEL_ANTIGRAVITY_DOWNLOAD_REQUIRED, Some(copy::MODEL_ANTIGRAVITY_DOWNLOAD))
+        }
+    }
+}
+
 fn account_actions(
     snapshot: &ModelProviderSnapshot,
     account: &ModelProviderAccount,
@@ -835,6 +870,7 @@ fn account_actions(
         actions.push(action(copy::MODEL_ACTION_ADD_SIGN_IN, another.command()));
     }
     actions.extend(copy_login_action(account));
+    actions.extend(key_program_actions(snapshot, account));
     if account.paid_by_key()
         && !matches!(account.availability, ModelProviderAvailability::ExperimentalOff)
     {

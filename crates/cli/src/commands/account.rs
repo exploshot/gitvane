@@ -79,7 +79,7 @@ const VIRTUAL_MACHINE_HELP: &str =
 const ANOTHER_HELP: &str =
     "Add one more sign-in in the virtual machine, so one more run can work at the same time";
 const TERMS_HELP: &str = "Accept Google's terms for Antigravity without being asked";
-const TERMS_CONFIRM_REQUIRED: &str = "the first Antigravity sign-in requires --yes";
+const TERMS_CONFIRM_REQUIRED: &str = "the first use of Antigravity requires --yes";
 const TERMS_PROMPT: &str = "Type yes to continue: ";
 const TERMS_PROMPT_OPERATION: &str = "write_antigravity_terms_confirmation";
 const SIGN_IN_PROMPT_OPERATION: &str = "write_sign_in_prompt";
@@ -257,6 +257,8 @@ pub enum ModelAccountCommand {
         model: Option<String>,
         #[arg(long, value_name = "NAME", help = "Environment variable that holds the API key")]
         key_env: Option<String>,
+        #[arg(long, help = TERMS_HELP)]
+        yes: bool,
     },
     #[command(about = "Replace the stored API key of an account")]
     ReplaceKey {
@@ -770,8 +772,11 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                 "Antigravity downloaded\n".to_owned(),
             )
         }
-        ModelAccountCommand::ApiKey { service, label, url, model, key_env } => {
+        ModelAccountCommand::ApiKey { service, label, url, model, key_env, yes } => {
             let service = key_service(service, url, model)?;
+            if service == ModelKeyService::Gemini {
+                accept_antigravity_terms(&store, AccountToolKind::Antigravity, yes)?;
+            }
             let account = NewKeyAccount {
                 service,
                 label,

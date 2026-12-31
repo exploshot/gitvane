@@ -336,6 +336,16 @@ pub const ABOUT_MENU_SIGN_IN: About = [
     "Agents can use the account once it is signed in.",
     NO_DEFAULT,
 ];
+pub const ABOUT_MENU_TERMS: About = [
+    "Shows Google's terms for Antigravity, to accept them for this computer.",
+    "Runs with this API key start only once the terms are accepted.",
+    "Not accepted until you confirm.",
+];
+pub const ABOUT_MENU_DOWNLOAD_ANTIGRAVITY: About = [
+    "Downloads Antigravity from Google, about 130 MB, and GitVane's part for the virtual machine.",
+    "Agents run Antigravity only once it is downloaded.",
+    "Nothing is downloaded until you choose this.",
+];
 pub const ABOUT_MENU_SIGN_OUT: About = [
     "Signs this account out on this computer.",
     "Agents cannot use it until you sign in again.",
@@ -1135,7 +1145,11 @@ pub const fn menu_about(command: &ManagedCommand) -> &'static About {
     match command {
         ManagedCommand::SetModelEnabled { .. } => &ABOUT_MENU_ENABLE,
         ManagedCommand::SignInModel { .. }
-        | ManagedCommand::BeginAntigravityTerms { account: Some(_) } => &ABOUT_MENU_SIGN_IN,
+        | ManagedCommand::BeginAntigravityTerms { account: Some(_), sign_in: true } => {
+            &ABOUT_MENU_SIGN_IN
+        }
+        ManagedCommand::BeginAntigravityTerms { sign_in: false, .. } => &ABOUT_MENU_TERMS,
+        ManagedCommand::DownloadAntigravity => &ABOUT_MENU_DOWNLOAD_ANTIGRAVITY,
         ManagedCommand::SignOutModel(_) => &ABOUT_MENU_SIGN_OUT,
         ManagedCommand::OpenLink(_) => &ABOUT_MENU_OPEN_LINK,
         ManagedCommand::CopyText(..) => &ABOUT_MENU_COPY,
@@ -1158,12 +1172,12 @@ pub const fn menu_about(command: &ManagedCommand) -> &'static About {
         | ManagedCommand::ReplaceModelKey { .. }
         | ManagedCommand::SetModelLimit { .. }
         | ManagedCommand::ConnectModel(_)
-        | ManagedCommand::BeginAntigravityTerms { account: None }
+        | ManagedCommand::BeginAntigravityTerms { account: None, sign_in: true }
         | ManagedCommand::ConfirmAntigravityTerms { .. }
+        | ManagedCommand::AcceptAntigravityTerms
         | ManagedCommand::CancelModelLogin(_)
         | ManagedCommand::BeginAddModelKey
         | ManagedCommand::SubmitModelCode { .. }
-        | ManagedCommand::DownloadAntigravity
         | ManagedCommand::SetModelMenu(_)
         | ManagedCommand::ActivateLayer(_)
         | ManagedCommand::RemoveLayer(_)

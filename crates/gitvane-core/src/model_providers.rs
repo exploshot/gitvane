@@ -1378,12 +1378,6 @@ pub async fn add_key_account(
     let profile_root = profile_root.to_path_buf();
     blocking_account_task(move || {
         let (registry, revision) = store.load_configured_account_registry_revision()?;
-        if account.service == ModelKeyService::Gemini {
-            if !antigravity::terms_confirmed(&store)? {
-                return Err(Error::AgentRun { reason: AgentRunError::AntigravityTermsUnconfirmed });
-            }
-            antigravity::require_ready(data_directory(&profile_root)?)?;
-        }
         let tool = match &account.service {
             ModelKeyService::Gemini => AccountToolKind::Antigravity,
             ModelKeyService::Anthropic => AccountToolKind::ClaudeCode,

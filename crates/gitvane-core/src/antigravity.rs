@@ -12,7 +12,7 @@ use workspace_runtime::guest_layers::{
 };
 use workspace_runtime::operational_settings::{app_settings, update_app_settings};
 
-pub const ANTIGRAVITY_TERMS_NOTE: &str = "Google's terms apply. Use only your own account; \
+pub const ANTIGRAVITY_TERMS_NOTE: &str = "Google's terms apply. Use only your own account or key; \
     GitVane does not belong to Google. Google may use the data to improve its products.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

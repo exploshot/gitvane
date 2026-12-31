@@ -1252,6 +1252,9 @@ impl ManagedBackend {
                 ManagedCommand::SignOutModel(id) => {
                     vm_sign_in::sign_out(store, &root, &account(id)?).await.map(|()| None)
                 }
+                ManagedCommand::AcceptAntigravityTerms => {
+                    antigravity::confirm_terms(&store).map(|()| None)
+                }
                 ManagedCommand::DownloadAntigravity => {
                     antigravity::download(store, &data_dir).await.map(|()| None)
                 }

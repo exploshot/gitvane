@@ -60,11 +60,16 @@ fn remove_confirmation(label: &str, on_action: &ActionHandler<ModelFormAction>) 
     .show()
 }
 
-fn antigravity_terms(on_action: &ActionHandler<ModelFormAction>) -> AnyElement {
+fn antigravity_terms(sign_in: bool, on_action: &ActionHandler<ModelFormAction>) -> AnyElement {
+    let confirm = if sign_in {
+        copy::MODEL_ANTIGRAVITY_TERMS_CONFIRM
+    } else {
+        copy::MODEL_ANTIGRAVITY_TERMS_ACCEPT
+    };
     let text = ManagementConfirmation {
         title: copy::MODEL_ANTIGRAVITY_TERMS_TITLE,
         warning: ANTIGRAVITY_TERMS_NOTE,
-        confirm: copy::MODEL_ANTIGRAVITY_TERMS_CONFIRM,
+        confirm,
         subject: ANTIGRAVITY_TERMS_URL.to_owned(),
     };
     modal_around(labelled_confirmation(
@@ -151,7 +156,7 @@ pub fn model_provider_dialog(
 }
 
 pub fn model_provider_form(form: &ModelForm, on_action: &ActionHandler<ModelFormAction>) -> Div {
-    div()
-        .children(form.removing().map(|label| remove_confirmation(label, on_action)))
-        .children(form.asks_antigravity_terms().then(|| antigravity_terms(on_action)))
+    div().children(form.removing().map(|label| remove_confirmation(label, on_action))).children(
+        form.antigravity_terms_sign_in().map(|sign_in| antigravity_terms(sign_in, on_action)),
+    )
 }

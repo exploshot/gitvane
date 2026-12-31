@@ -284,6 +284,8 @@ mod team_thread_mirror;
 mod tool_patch;
 #[path = "../transport.rs"]
 mod transport;
+#[path = "../unattended_key_account.rs"]
+mod unattended_key_account;
 #[path = "../vm_terminal.rs"]
 mod vm_terminal;
 #[path = "../waiting_tool_calls.rs"]

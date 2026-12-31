@@ -29,6 +29,7 @@ pub const MODEL_ANTIGRAVITY_DOWNLOAD_LAUNCHER: &str = "Download GitVane's guest 
 pub const MODEL_ANTIGRAVITY_TERMS: &str = "Read Google's terms";
 pub const MODEL_ANTIGRAVITY_TERMS_TITLE: &str = "Use Antigravity?";
 pub const MODEL_ANTIGRAVITY_TERMS_CONFIRM: &str = "Accept and sign in";
+pub const MODEL_ANTIGRAVITY_TERMS_ACCEPT: &str = "Accept Google's terms";
 pub const SIGN_IN_DEVICE_WAITING: &str = "Waiting for OpenAI";
 pub const SIGN_IN_DEVICE_PENDING: &str = "Waiting for the code…";
 pub const SIGN_IN_REOPEN: &str = "Open the page again";

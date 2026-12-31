@@ -138,6 +138,7 @@ enum Mode {
     },
     AntigravityTerms {
         account: Option<String>,
+        sign_in: bool,
     },
 }
 
@@ -187,8 +188,11 @@ impl ModelForm {
         }
     }
 
-    pub fn asks_antigravity_terms(&self) -> bool {
-        matches!(self.mode, Mode::AntigravityTerms { .. })
+    pub fn antigravity_terms_sign_in(&self) -> Option<bool> {
+        match self.mode {
+            Mode::AntigravityTerms { sign_in, .. } => Some(sign_in),
+            _ => None,
+        }
     }
 
     pub fn adding(&self) -> bool {
@@ -231,8 +235,8 @@ impl ModelForm {
         *self = Self { mode: Mode::Remove { account, label, revision }, ..Self::default() };
     }
 
-    pub fn open_antigravity_terms(&mut self, account: Option<String>) {
-        *self = Self { mode: Mode::AntigravityTerms { account }, ..Self::default() };
+    pub fn open_antigravity_terms(&mut self, account: Option<String>, sign_in: bool) {
+        *self = Self { mode: Mode::AntigravityTerms { account, sign_in }, ..Self::default() };
     }
 
     pub fn close(&mut self) {
@@ -328,8 +332,11 @@ impl ModelForm {
                 account: account.clone(),
                 revision: revision.clone(),
             }),
-            Mode::AntigravityTerms { account } => {
+            Mode::AntigravityTerms { account, sign_in: true } => {
                 Ok(ManagedCommand::ConfirmAntigravityTerms { account: account.clone() })
+            }
+            Mode::AntigravityTerms { sign_in: false, .. } => {
+                Ok(ManagedCommand::AcceptAntigravityTerms)
             }
             Mode::Rename { account, revision } => Ok(ManagedCommand::RenameModel {
                 account: account.clone(),

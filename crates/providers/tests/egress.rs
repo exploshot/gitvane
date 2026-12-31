@@ -956,7 +956,9 @@ impl HttpTransport for FakeHttpTransport {
         authorization: Option<(HeaderName, HeaderValue)>,
     ) -> HttpFuture<'a> {
         if let Some((name, _)) = &authorization {
-            assert!([AUTHORIZATION.as_str(), "x-api-key"].contains(&name.as_str()));
+            assert!(
+                [AUTHORIZATION.as_str(), "x-api-key", GEMINI_KEY_HEADER].contains(&name.as_str())
+            );
         }
         self.calls.lock().expect("calls").push(RecordedHttpCall {
             url: request.url.clone(),
@@ -1396,4 +1398,180 @@ async fn an_unlisted_tunnel_host_stays_blocked_without_failing_the_run() {
         );
         assert!(transport.calls.lock().expect("calls").is_empty(), "{url}");
     }
+}
+
+const GEMINI_HOST: &str = "generativelanguage.googleapis.com";
+const GEMINI_KEY_HEADER: &str = "x-goog-api-key";
+const GEMINI_GUEST_PLACEHOLDER: &str = "gitvane-managed-key";
+const GEMINI_GENERATE: &str = "models/gemini-test:generateContent";
+const GEMINI_TOKEN_LIMIT: u64 = 30_000;
+const GEMINI_REQUEST: &[u8] = br#"{"contents":[{"parts":[{"text":"hello"}]}],
+    "tools":[{"googleSearch":{}},{"functionDeclarations":[{"name":"read"}]}]}"#;
+
+struct GeminiRun {
+    service: EgressService,
+    credentials: ProfileCredentials,
+    resolver: FakeResolver,
+    store: Arc<store::SqlStore>,
+    run_id: AgentRunId,
+    _directory: tempfile::TempDir,
+}
+
+impl GeminiRun {
+    fn new() -> Self {
+        let mut account = model_account(MODEL_ACCOUNT_ID, AccountToolKind::Antigravity, true);
+        account.credential =
+            AccountCredentialReference::ApiKey { handle: TEST_MODEL_HANDLE.to_owned() };
+        let registry =
+            AccountRegistry::new(vec![account], Vec::new(), Vec::new()).expect("registry");
+        let (policy, credentials) = ProfileCredentials::from_configuration_with_keychain(
+            &[],
+            &registry,
+            Some(&AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("selected account")),
+            Arc::new(TestModelKeychain),
+        )
+        .expect("policy");
+        let directory = tempfile::tempdir().expect("directory");
+        Self {
+            service: EgressService::new(policy),
+            credentials,
+            resolver: FakeResolver::new(&[PUBLIC_V4]),
+            store: Arc::new(store::open_app_sql_store(directory.path()).expect("store")),
+            run_id: AgentRunId::generate().expect("run id"),
+            _directory: directory,
+        }
+    }
+
+    fn meter(&self) -> Arc<RunSpendMeter> {
+        let spending = store::RunSpending {
+            run_id: self.run_id,
+            session: "gemini".to_owned(),
+            limit: RunSpendingLimit::Tokens(GEMINI_TOKEN_LIMIT),
+            flow_limit: None,
+        };
+        let meter = RunSpendMeter::new(Arc::clone(&self.store), spending, Vec::new(), None);
+        Arc::new(meter.expect("meter"))
+    }
+
+    async fn send(
+        &self,
+        meter: Option<&Arc<RunSpendMeter>>,
+        transport: &FakeHttpTransport,
+        method: EgressMethod,
+        resource: &str,
+        body: &[u8],
+    ) -> Result<EgressResponse> {
+        let context = EgressExchangeContext {
+            session: session('a'),
+            first_reply_deadline: tokio::time::Instant::now() + EGRESS_FIRST_REPLY_TIMEOUT,
+            spend: meter.cloned(),
+        };
+        let request = EgressRequest {
+            url: format!("https://{GEMINI_HOST}/v1beta/{resource}"),
+            method,
+            account_id: MODEL_ACCOUNT_ID.to_owned(),
+            headers: vec![(GEMINI_KEY_HEADER.to_owned(), GEMINI_GUEST_PLACEHOLDER.to_owned())],
+        };
+        self.service
+            .execute_until(context, request, body, &self.resolver, transport, &self.credentials)
+            .await
+            .expect("exchange")
+            .response
+    }
+}
+
+#[tokio::test]
+async fn a_gemini_key_reaches_only_its_model_calls_and_never_the_guest() {
+    let run = GeminiRun::new();
+    let meter = run.meter();
+    let allowed = [
+        (EgressMethod::Get, "models"),
+        (EgressMethod::Post, "models/gemini-test:countTokens"),
+        (EgressMethod::Post, GEMINI_GENERATE),
+        (EgressMethod::Post, "models/gemini-test:streamGenerateContent?alt=sse"),
+    ];
+    let echo = [&b"key "[..], TEST_MODEL_SECRET, b" end"].concat();
+    let transport = FakeHttpTransport::new(allowed.iter().map(|_| complete(200, &echo)).collect());
+    for (method, resource) in allowed {
+        let reply = run.send(Some(&meter), &transport, method, resource, GEMINI_REQUEST).await;
+        let EgressBody::Complete(body) = reply.expect(resource).body else { panic!("body") };
+        assert_eq!(body, b"key [REDACTED] end");
+    }
+    let refused = [
+        "files",
+        "cachedContents",
+        "tunedModels/gemini-test:generateContent",
+        "models/gemini-test",
+        "models/gemini-test:batchGenerateContent",
+        "models/gemini-test:embedContent",
+        "models/gemini-test:generateContent?alt=json",
+        "models/gemini-test:generateContent?key=other",
+        "models/..%2Ffiles:generateContent",
+    ];
+    for resource in refused {
+        let method = EgressMethod::Post;
+        assert_denied(run.send(Some(&meter), &transport, method, resource, GEMINI_REQUEST).await);
+    }
+    let unmetered =
+        run.send(None, &transport, EgressMethod::Post, GEMINI_GENERATE, GEMINI_REQUEST).await;
+    assert_denied(unmetered);
+    let calls = transport.calls.lock().expect("calls");
+    assert_eq!(calls.len(), allowed.len());
+    let url = Url::parse(&calls[0].url).expect("sent URL");
+    let (name, value) = run
+        .credentials
+        .authorization(GEMINI_HOST, MODEL_ACCOUNT_ID, &url)
+        .expect("authorization")
+        .expect("header");
+    assert_eq!(name, HeaderName::from_static(GEMINI_KEY_HEADER));
+    assert_eq!(value.as_bytes(), TEST_MODEL_SECRET);
+    for call in calls.iter() {
+        assert_eq!(call.tls_host, GEMINI_HOST);
+        assert_eq!(call.authorization.as_ref(), Some(&value));
+    }
+}
+
+#[tokio::test]
+async fn a_gemini_key_run_counts_replies_and_thoughts_against_its_limit() {
+    let run = GeminiRun::new();
+    let meter = run.meter();
+    let transport = FakeHttpTransport::new(vec![
+        complete(
+            200,
+            br#"{"usageMetadata":{"promptTokenCount":10000,"candidatesTokenCount":4000,"thoughtsTokenCount":6000}}"#,
+        ),
+        complete(
+            200,
+            br#"{"usageMetadata":{"promptTokenCount":5000,"candidatesTokenCount":5000}}"#,
+        ),
+    ]);
+    let send = |body: &'static [u8]| {
+        run.send(Some(&meter), &transport, EgressMethod::Post, GEMINI_GENERATE, body)
+    };
+    let linked = br#"{"contents":[{"parts":[{"fileData":{"fileUri":"https://a"}}]}]}"#;
+    let cached = br#"{"cachedContent":"cachedContents/1","contents":[]}"#;
+    let twice = br#"{"generationConfig":{"candidateCount":2},"contents":[]}"#;
+    for uncounted in [&linked[..], cached, twice] {
+        assert_denied(send(uncounted).await);
+    }
+    assert!(transport.calls.lock().expect("calls").is_empty());
+
+    let settled = async || loop {
+        match send(GEMINI_REQUEST).await {
+            Err(Error::ModelKeyRefused { reason: ModelKeyRefusal::RateLimited }) => {
+                tokio::time::sleep(SETTLE_POLL).await;
+            }
+            reply => break reply,
+        }
+    };
+    let sent = |index: usize| -> serde_json::Value {
+        serde_json::from_slice(&transport.calls.lock().expect("calls")[index].body).expect("body")
+    };
+    assert_eq!(settled().await.expect("first request").status, 200);
+    assert_eq!(sent(0)["generationConfig"]["maxOutputTokens"], 16_000);
+    assert_eq!(sent(0)["tools"], serde_json::json!([{"functionDeclarations":[{"name":"read"}]}]));
+    assert_eq!(settled().await.expect("second request").status, 200);
+    let lowered = sent(1)["generationConfig"]["maxOutputTokens"].as_u64().expect("reply tokens");
+    assert!((9_000..10_000).contains(&lowered), "{lowered}");
+    assert_eq!(refusal_of(settled().await), Some(ModelKeyRefusal::SpendingLimit));
 }

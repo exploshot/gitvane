@@ -192,8 +192,8 @@ impl SettingsView {
             ManagedCommand::SignInModel { account, tool, .. } => {
                 self.begin_model_login(command, *tool, Some(account.clone()), cx)
             }
-            ManagedCommand::BeginAntigravityTerms { account } => {
-                self.models.form.open_antigravity_terms(account.clone());
+            ManagedCommand::BeginAntigravityTerms { account, sign_in } => {
+                self.models.form.open_antigravity_terms(account.clone(), *sign_in);
             }
             ManagedCommand::ConfirmAntigravityTerms { account } => {
                 let tool = AccountToolKind::Antigravity;

@@ -48,6 +48,7 @@ mod discard_confirmation;
 mod discards_modal;
 mod explain;
 mod feedback_dialog;
+mod fit_help;
 mod flow_decision_confirmation;
 mod flow_designer;
 mod flow_page;
@@ -385,12 +386,11 @@ pub use constellation_card::{
 };
 pub use conversation_comment_row::conversation_comment_row;
 pub use diagram_block::diagram_block;
+pub use fit_help::{FitAction, FitHelp, fit_help};
 pub use full_size_view::FullSizeView;
 pub use image_compare::{image_compare, image_sheet};
 pub use inline_thread::{ThreadAction, ThreadIntent, inline_thread};
-pub use local_fit_modal::{
-    FitHelp, FitSuggested, LocalFitAction, LocalFitBody, LocalFitModal, local_fit_modal,
-};
+pub use local_fit_modal::{LocalFitBody, LocalFitModal, local_fit_modal};
 pub use review_report::{ReportSuggestion, answer_body, review_report};
 pub use sound_compare::sound_compare;
 pub use table_compare::{TableView, table_head, table_line};

@@ -135,6 +135,7 @@ pub const FIT_NO_CHANGES: &str = "No changes to show";
 pub const FIT_CLOSE: &str = "Close";
 pub const FIT_FAILED: &str = "Could not show how the changes fit together";
 pub const FIT_WORKING_FOLDER: &str = "Working folder";
+pub const FIT_SAVE_FAILED: &str = "The suggestions could not be kept";
 pub const FIT_ASK: &str = "Ask the AI help";
 pub const FIT_ASKING: &str = "Asking the AI help what else belongs together";
 pub const FIT_ASK_FAILED: &str = "Could not get suggestions";

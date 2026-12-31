@@ -10,6 +10,7 @@ mod data_folder_notice;
 mod diff_images;
 mod external_browser;
 mod feedback;
+mod fit_host;
 mod forge_clone;
 mod grants;
 mod hover_card;

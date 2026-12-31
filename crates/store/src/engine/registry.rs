@@ -1,6 +1,6 @@
 use shared_types::{
     DependencyPolicyState, LocalCheckDefinition, RepositoryCommandOptions, RepositorySettings,
-    StoredAiHelpConsent,
+    StoredAiHelpConsent, StoredFitSuggestions,
     agent_tooling::ToolApprovalScope,
     automatic_fetch::AutomaticFetchChoice,
     automatic_review::{
@@ -114,6 +114,9 @@ pub const EXPLAIN_ANSWER_USES: Keyspace<i64> =
 
 pub const EXPLAIN_ANSWER_LAST_USE: Keyspace<i64> =
     Keyspace::new("cache.explain_answer_last_use", &[0x20, 0x0a], 1, DurabilityClass::Relaxed);
+
+pub const FIT_SUGGESTIONS: Keyspace<StoredFitSuggestions> =
+    Keyspace::new("cache.fit_suggestions", &[0x20, 0x0b], 1, DurabilityClass::Relaxed);
 
 pub const REPOSITORY_SETTINGS: Keyspace<RepositorySettings> =
     Keyspace::new("durable.repository_settings", &[0x30, 0x01], 3, DurabilityClass::Synced);
@@ -904,6 +907,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         EXPLAIN_ANSWERS.descriptor(),
         EXPLAIN_ANSWER_USES.descriptor(),
         EXPLAIN_ANSWER_LAST_USE.descriptor(),
+        FIT_SUGGESTIONS.descriptor(),
         AGENT_LOG.descriptor(),
         REPOSITORY_SETTINGS.descriptor(),
         REPOSITORY_COMMAND_OPTIONS.descriptor(),
@@ -1142,6 +1146,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     EXPLAIN_ANSWERS.prefix(),
     EXPLAIN_ANSWER_USES.prefix(),
     EXPLAIN_ANSWER_LAST_USE.prefix(),
+    FIT_SUGGESTIONS.prefix(),
     AGENT_LOG.prefix(),
     REPOSITORY_SETTINGS.prefix(),
     REPOSITORY_COMMAND_OPTIONS.prefix(),

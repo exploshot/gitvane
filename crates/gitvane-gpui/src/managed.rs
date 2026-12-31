@@ -15,7 +15,8 @@ use gitvane_core::commit_suggestion::{self, CommitSuggestionMaterial};
 use gitvane_core::companion::{PairingStage, allow_companion};
 use gitvane_core::explain::{self, ExplainMaterial, PreparedExplainRequest};
 use gitvane_core::fit_suggestions::{
-    CheckedSuggestions, PreparedFitRequest, prepare_fit_suggestions, send_fit_suggestions,
+    CheckedSuggestions, PreparedFitRequest, prepare_fit_suggestions, save_fit_suggestions,
+    saved_fit_suggestions, send_fit_suggestions,
 };
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
 use gitvane_core::issue_trackers::{
@@ -37,7 +38,6 @@ use gitvane_core::team_document_endpoint::local_key_vault;
 use gitvane_core::vm_sign_in;
 use providers::oauth::attempt::{ConnectFuture, SignInCompletion, SignInRegistry, SignInSink};
 use shared_errors::{Error, Result};
-use shared_types::{CodeMeaningChoice, FitTarget};
 use shared_types::account_registry::{AccountId, AccountToolKind, KeyAccountUse};
 use shared_types::commit_suggestion::SuggestedCommitMessage;
 use shared_types::companion::CompanionActionRecord;
@@ -54,6 +54,8 @@ use shared_types::{
     AgentSettingsStatus, RepositoryCommandOptions, RepositoryTrackerBinding, TrackerConnection,
     TrackerProject, TrackerSource, derive_tracker_connection,
 };
+use shared_types::{CodeMeaningChoice, FitTarget};
+use shared_types::{FitTarget, StoredFitSuggestions};
 use store::{AccountRegistryMutation, ExplainAnswerKey, SqlStore, StoreHandle};
 use tokio::runtime::Handle;
 use tokio::sync::broadcast;
@@ -577,6 +579,35 @@ impl ManagedBackend {
         cancel: watch::Receiver<bool>,
     ) -> RuntimeFuture<(CheckedSuggestions, AiHelpAskResponse)> {
         run_on(&self.handle, send_fit_suggestions(Arc::clone(&self.store), prepared, cancel))
+    }
+
+    pub fn fit_suggestions_saved(
+        &self,
+        repository: PathBuf,
+        head_oid: String,
+    ) -> RuntimeFuture<Option<StoredFitSuggestions>> {
+        let cache = self.explain_cache();
+        run_on(&self.handle, async move {
+            match cache {
+                Some(cache) => saved_fit_suggestions(cache, repository, head_oid).await,
+                None => Ok(None),
+            }
+        })
+    }
+
+    pub fn fit_suggestions_save(
+        &self,
+        repository: PathBuf,
+        head_oid: String,
+        suggestions: StoredFitSuggestions,
+    ) -> RuntimeFuture<()> {
+        let cache = self.explain_cache();
+        run_on(&self.handle, async move {
+            match cache {
+                Some(cache) => save_fit_suggestions(cache, repository, head_oid, suggestions).await,
+                None => Ok(()),
+            }
+        })
     }
 
     pub fn explain_prepare(

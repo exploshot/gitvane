@@ -6,8 +6,8 @@ use providers::contract::{
     identity,
     time::{Clock, SystemClock},
 };
-pub use review_analysis::HunkWalk;
 pub use review_analysis::{FitGap, FitReport, LocalAnalysis};
+pub use review_analysis::{HunkWalk, WalkUnit, line_naming};
 use review_analysis::{
     InboxRankingContext, InboxRankingInput, InboxRankingWeights,
     rank_pull_request_inbox as rank_cached_pull_request_inbox,

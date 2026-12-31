@@ -93,6 +93,7 @@ mod conflict_choices;
 mod dependency_inventory_cache;
 mod dependency_policy;
 mod explain_cache;
+mod fit_suggestion_cache;
 mod gitlab_review_lock;
 mod history_size_cache;
 pub mod issue_cache;
@@ -328,6 +329,7 @@ pub use explain_cache::{
     forget_saved_explain_answers, get_explain_answer, put_explain_answer,
     record_explain_answer_use,
 };
+pub use fit_suggestion_cache::{FIT_SUGGESTIONS_BUDGET, get_fit_suggestions, put_fit_suggestions};
 pub use gitlab_review_lock::{GitlabReviewLockGuard, acquire_gitlab_review_lock};
 pub use history_size_cache::{get_history_size_report, put_history_size_report};
 pub use last_status::LastStatus;

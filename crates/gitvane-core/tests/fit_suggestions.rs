@@ -36,3 +36,31 @@ fn a_suggestion_with_a_wrong_place_or_text_is_dropped_and_counted() {
 fn an_answer_without_a_list_is_an_error() {
     assert!(check_fit_suggestions("no connections", read).is_err());
 }
+
+#[test]
+fn removed_and_confirmed_suggestions_survive_asking_again() {
+    let place = |line| FitPlace { path: "a.rs".to_owned(), line, text: "name".to_owned() };
+    let suggestion = |line| FitSuggestion {
+        from: place(line),
+        to: place(line + 1),
+        agreement: "name".to_owned(),
+    };
+    let previous = StoredFitSuggestions {
+        found: vec![
+            FitSuggested { suggestion: suggestion(1), verdict: FitVerdict::Removed },
+            FitSuggested { suggestion: suggestion(2), verdict: FitVerdict::Confirmed },
+            FitSuggested { suggestion: suggestion(3), verdict: FitVerdict::Open },
+        ],
+        ..StoredFitSuggestions::default()
+    };
+    let checked =
+        CheckedSuggestions { kept: vec![suggestion(1), suggestion(2), suggestion(4)], dropped: 0 };
+
+    let merged = merge_fit_suggestions(Some(previous), checked);
+
+    let verdicts = merged.found.iter().map(|one| (one.suggestion.from.line, one.verdict));
+    assert_eq!(
+        verdicts.collect::<Vec<_>>(),
+        [(1, FitVerdict::Removed), (2, FitVerdict::Confirmed), (4, FitVerdict::Open)]
+    );
+}

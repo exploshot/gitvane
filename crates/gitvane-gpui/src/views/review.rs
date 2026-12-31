@@ -33,6 +33,7 @@ use gpui::{
     Subscription, WeakEntity, Window, canvas, div, point, px,
 };
 use review_analysis::line_naming;
+use shared_types::FitTarget;
 
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
@@ -56,6 +57,8 @@ use crate::instrumentation::{
     CONSTELLATION_FIRST_CARD_EVENT, CONSTELLATION_LOAD_STARTED_EVENT, StartupClock,
 };
 use crate::jobs::{BackgroundJobs, JobOutcome, settle, track, track_routine, tracked_view};
+use crate::managed::ManagedBackend;
+use crate::model::FitAsk;
 use crate::model::RepositoryPullRequestsAction;
 use crate::model::{
     BlameCommit, BlameModel, CanvasBounds, CardTarget, CheckLog, CiInsightsBody, CommentRef,
@@ -103,6 +106,7 @@ use crate::shortcuts::{
 use crate::theme;
 use crate::views::check_log_pane::{CheckJump, CheckLogHost, CheckLogPane};
 use crate::views::diff_images::DiffMediaHost;
+use crate::views::fit_host::FitHost;
 use crate::views::pane_persistence::{PanePersistence, split_drag_host};
 use crate::views::{
     BlameCardParts, BlameHost, RepositoryView, dependency_card_host, dependency_token_hover,
@@ -227,6 +231,9 @@ pub struct ReviewView {
     canvas_bounds: CanvasBounds,
     canvas_focus: FocusHandle,
     fit_scroll: ScrollHandle,
+    fit_ask: Option<FitAsk>,
+    fit_consent_focus: FocusHandle,
+    fit_consent_scroll: ScrollHandle,
     analysis: Option<ReviewIntent>,
     analysis_groups: ReviewGroups,
     stack: ReviewStackNav,
@@ -298,6 +305,48 @@ impl BlameHost for ReviewView {
 }
 
 impl EventEmitter<ReviewEvent> for ReviewView {}
+
+impl FitHost for ReviewView {
+    fn fit_ask(&self) -> Option<&FitAsk> {
+        self.fit_ask.as_ref()
+    }
+
+    fn fit_ask_mut(&mut self) -> Option<&mut FitAsk> {
+        self.fit_ask.as_mut()
+    }
+
+    fn fit_backend(&self, cx: &App) -> Option<ManagedBackend> {
+        self.repository.as_ref()?.upgrade()?.read(cx).managed_backend()
+    }
+
+    fn fit_change(&self) -> Option<(PathBuf, FitTarget)> {
+        let path = self.linked.as_ref()?.path.clone();
+        let base = self.model.shown_base()?.to_owned();
+        Some((path, FitTarget::Commits { base, head: self.current_head()? }))
+    }
+
+    fn fit_messages(&self) -> Entity<MessageCentre> {
+        self.messages.clone()
+    }
+
+    fn fit_spawn<T: 'static>(
+        &self,
+        label: Option<&'static str>,
+        work: impl std::future::Future<Output = shared_errors::Result<T>> + 'static,
+        cx: &mut Context<Self>,
+        apply: impl FnOnce(&mut Self, shared_errors::Result<T>, &mut Context<Self>) + 'static,
+    ) {
+        self.spawn_tracked(label, work, cx, apply);
+    }
+
+    fn fit_close(&mut self) {
+        self.fit_ask = None;
+    }
+
+    fn open_fit_place(&mut self, path: String, line: u32, cx: &mut Context<Self>) {
+        self.open_in_files(&path, Some((DiffSide::New, line)), cx);
+    }
+}
 
 tracked_view!(ReviewView);
 split_drag_host!(ReviewView);
@@ -388,6 +437,9 @@ impl ReviewView {
             canvas_bounds: Rc::new(Cell::new(Rect::default())),
             canvas_focus: cx.focus_handle(),
             fit_scroll: ScrollHandle::new(),
+            fit_ask: None,
+            fit_consent_focus: cx.focus_handle(),
+            fit_consent_scroll: ScrollHandle::new(),
             analysis: None,
             analysis_groups: ReviewGroups::default(),
             stack: ReviewStackNav::default(),
@@ -841,6 +893,7 @@ impl ReviewView {
             Some(_) => {}
             None => self.constellation_head = head,
         }
+        self.follow_fit(cx);
     }
 
     fn load_constellation(&mut self, cx: &mut Context<Self>) {
@@ -1032,7 +1085,22 @@ impl ReviewView {
         self.keep_draft_composer(cx);
         self.dismiss_ticket(cx);
         self.mode = mode;
+        self.follow_fit(cx);
         cx.notify();
+    }
+
+    fn follow_fit(&mut self, cx: &mut Context<Self>) {
+        let head = self.current_head();
+        if self.fit_ask.as_ref().is_some_and(|ask| Some(&ask.head_oid) != head.as_ref()) {
+            self.fit_ask = None;
+        }
+        if self.mode == ReviewMode::Fit
+            && self.fit_ask.is_none()
+            && let Some(head) = head
+        {
+            self.fit_ask = Some(FitAsk::new(head));
+            self.load_saved_fit(cx);
+        }
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {

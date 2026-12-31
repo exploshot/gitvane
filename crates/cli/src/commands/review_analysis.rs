@@ -2,13 +2,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::Subcommand;
+use git_engine::open_change_source;
 use gitvane_core::review_analysis::{
-    FitGap, FitReport, HunkWalk, get_review_analysis_manifest, get_review_analysis_page,
-    get_review_file_diff_for_review, get_review_fit, local_fit, rank_pull_request_inbox,
+    FitGap, FitReport, HunkWalk, WalkUnit, current_review_analysis_scope,
+    get_review_analysis_manifest, get_review_analysis_page, get_review_file_diff_for_review,
+    get_review_fit, line_naming, local_fit, rank_pull_request_inbox,
     resolve_review_pull_request_id,
 };
 use shared_errors::Error;
-use shared_types::{LocalChange, ReviewAnalysisScope, WorkspaceReview};
+use shared_types::{FitTarget, LocalChange, ReviewAnalysisScope, WorkspaceReview};
 use workspace_runtime::repository_scope::RepositoryScope;
 
 use crate::GlobalArgs;
@@ -27,6 +29,8 @@ const PROGRESS_UNAVAILABLE: &str = "review precompute progress is unavailable";
 const CURRENT_DIRECTORY_OPERATION: &str = "review_analysis_current_directory";
 
 const FIT_FOUND: &str = "found in the code";
+const FIT_WITHOUT_HEAD: &str =
+    "The exact lines need the head commit in the repository of the current folder";
 
 fn fit_gap(gap: FitGap) -> &'static str {
     match gap {
@@ -36,25 +40,43 @@ fn fit_gap(gap: FitGap) -> &'static str {
     }
 }
 
-fn fit_text(report: &FitReport<'_>) -> String {
-    let place = |unit: usize| match report.units.get(unit) {
-        Some(unit) => match unit.lines {
-            Some((first, _)) => format!("{}:{first}", views::sanitize(&unit.path)),
-            None => views::sanitize(&unit.path).to_string(),
-        },
+type HeadText<'a> = dyn Fn(&str) -> Option<String> + 'a;
+
+fn line_of(unit: &WalkUnit, name: &str, read: &HeadText<'_>) -> Option<u32> {
+    let text = read(&unit.path)?;
+    let numbered = (1..)
+        .zip(text.lines())
+        .filter(|(line, _)| unit.lines.is_none_or(|(first, last)| (first..=last).contains(line)));
+    line_naming(numbered, name)
+}
+
+fn fit_text(report: &FitReport<'_>, read: &HeadText<'_>) -> String {
+    let place = |unit: usize, name: Option<&str>| match report.units.get(unit) {
+        Some(unit) => {
+            let named = name.and_then(|name| line_of(unit, name, read));
+            match named.or(unit.lines.map(|(first, _)| first)) {
+                Some(line) => format!("{}:{line}", views::sanitize(&unit.path)),
+                None => views::sanitize(&unit.path).to_string(),
+            }
+        }
         None => String::new(),
     };
     let mut lines = Vec::new();
     for step in &report.steps {
         lines.push(views::sanitize(&step.title).to_string());
         for part in &step.parts {
-            lines.push(format!("  {}", place(part.unit)));
+            lines.push(format!("  {}", place(part.unit, None)));
             for link in &part.links {
                 let direction = if link.incoming { "from" } else { "to" };
-                let via = link.via.as_deref().map(|via| views::sanitize(via).to_string());
+                let name = link.via.as_deref();
+                let here = name
+                    .into_iter()
+                    .map(|name| format!(" at {}", place(part.unit, Some(name))))
+                    .collect::<String>();
+                let via = name.map(|name| views::sanitize(name).to_string());
                 lines.push(format!(
-                    "    {direction} {} {} {} ({FIT_FOUND})",
-                    place(link.unit),
+                    "    {direction} {} {} {}{here} ({FIT_FOUND})",
+                    place(link.unit, name),
                     link.kind.name(),
                     via.iter().map(String::as_str).collect::<String>(),
                 ));
@@ -139,19 +161,20 @@ fn repository_scope_path(chosen: Option<&std::path::Path>) -> Result<String, Fai
     Ok(root.to_string_lossy().into_owned())
 }
 
-fn fit_output(walk: &HunkWalk) -> Result<Output, Failure> {
+fn fit_output(walk: &HunkWalk, read: &HeadText<'_>) -> Result<Output, Failure> {
     let report = FitReport { steps: walk.fit(), units: &walk.units };
-    let text = fit_text(&report);
+    let text = fit_text(&report, read);
     Output::new("review.analysis.fit", &report, text)
 }
 
 fn local_fit_output(path: &str, unfinished: bool) -> Result<Output, Failure> {
     let change = if unfinished { LocalChange::Unfinished } else { LocalChange::Branch };
+    let found = local_fit(path, change)?;
     let mut walk = HunkWalk::default();
-    for page in &local_fit(path, change)?.pages {
+    for page in &found.pages {
         walk.extend(page);
     }
-    fit_output(&walk)
+    fit_output(&walk, &|path| found.texts.get(path).cloned())
 }
 
 async fn repository_scope(global: &GlobalArgs) -> Result<Arc<RepositoryScope>, Failure> {
@@ -256,7 +279,21 @@ pub async fn run_with_context(
         AnalysisCommand::Fit { review, unfinished, .. } => match review {
             Some(review) => {
                 let review: WorkspaceReview = parse_payload(&review, INVALID_REVIEW)?;
-                fit_output(&get_review_fit(&review, sql, service).await?)
+                let walk = get_review_fit(&review, sql, service).await?;
+                let scope = current_review_analysis_scope(&review, sql, service).await?;
+                let target = FitTarget::Commits { base: scope.base_oid, head: scope.head_oid };
+                let change = repository_scope_path(None)
+                    .ok()
+                    .and_then(|path| open_change_source(&path, &target).ok());
+                let head = change
+                    .as_ref()
+                    .and_then(|change| change.source.revision(&change.head_oid).ok());
+                let read = |path: &str| head.as_ref()?.read_blob_text(path).ok().flatten();
+                let mut output = fit_output(&walk, &read)?;
+                if head.is_none() {
+                    output.text = format!("{FIT_WITHOUT_HEAD}\n{}", output.text);
+                }
+                Ok(output)
             }
             None => local_fit_output(&repository_scope_path(None)?, unfinished),
         },

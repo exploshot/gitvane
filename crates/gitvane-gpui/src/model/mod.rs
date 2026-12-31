@@ -92,6 +92,7 @@ mod explain;
 mod feedback;
 mod file_tree;
 mod find;
+mod fit_ask;
 mod fit_rows;
 mod flow_canvas;
 mod flow_edits;
@@ -438,6 +439,7 @@ pub use explain::{ExplainModel, ExplainOutcome, ExplainPhase, ExplainTarget, exp
 pub use feedback::{AttachedImage, FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
 pub use file_tree::DetailRow;
 pub use find::{FindState, next_hit};
+pub use fit_ask::FitAsk;
 pub use fit_rows::FitRow;
 pub use flow_canvas::{
     DragOutcome, FlowCanvasSession, FlowPort, flow_card_height, flow_ports, flow_scene,

@@ -1,5 +1,5 @@
-use crate::messages::push_severity;
 use crate::views::bind;
+use crate::views::fit_host;
 use gitvane_core::ai_help::{AiHelpAskResponse, AiHelpPreparedRequest};
 use gitvane_core::commit_suggestion::{
     CommitSuggestionBasis, CommitSuggestionMaterialRequest, commit_suggestion_basis,
@@ -253,14 +253,7 @@ impl RepositoryView {
     }
 
     pub(super) fn warn_paid_use_unsaved(&self, detail: String, cx: &mut Context<Self>) {
-        push_severity(
-            &self.messages,
-            MessageSeverity::Warning,
-            copy::AI_HELP_PAID_USE_UNSAVED,
-            Some(detail),
-            None,
-            cx,
-        );
+        fit_host::warn_paid_use_unsaved(&self.messages, detail, cx);
     }
 
     async fn finish_commit_suggestion(

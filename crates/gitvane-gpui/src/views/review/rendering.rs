@@ -1,8 +1,10 @@
 use super::*;
 use crate::messages::push_failure;
 use crate::model::TextTarget;
+use crate::organisms::fit_help;
 use crate::organisms::modal_around;
 use crate::views::bind;
+use crate::views::fit_host::FitHost;
 use crate::views::pull_request_text::{edit_text_click, pull_request_text_view};
 use shared_types::provider::ProviderKind;
 
@@ -559,8 +561,21 @@ impl Render for ReviewView {
                     selected: self.constellation.selected(),
                     scroll: &self.fit_scroll,
                 };
-                review_fit_list(&list, &on_canvas)
+                let offered = self
+                    .repository
+                    .as_ref()
+                    .and_then(WeakEntity::upgrade)
+                    .is_some_and(|repository| repository.read(cx).ai_help_offered());
+                let help = fit_help(&self.fit_panel(offered), &bind(&entity, Self::fit_action));
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(review_fit_list(&list, &on_canvas).flex_1())
+                    .child(help)
             });
+        let fit_consent = self.fit_consent(&self.fit_consent_focus, &self.fit_consent_scroll, cx);
         let canvas = (self.mode != ReviewMode::Files && fitted.is_none()).then(|| {
             node_canvas(
                 &NodeCanvas {
@@ -744,6 +759,7 @@ impl Render for ReviewView {
         .children(preview_card)
         .children(dependency_card)
         .children(blame_card)
+        .children(fit_consent)
         .children(ticket_card)
         .children(check_log_dialog)
         .children(preview_dialogs.into_iter().flat_map(|(modal, form)| [modal, form]).flatten())

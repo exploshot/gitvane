@@ -108,7 +108,11 @@ impl RepositoryView {
         }
     }
 
-    pub(super) fn managed_backend(&self) -> Option<ManagedBackend> {
+    pub(crate) fn ai_help_offered(&self) -> bool {
+        self.ai_help_off == Some(false)
+    }
+
+    pub(crate) fn managed_backend(&self) -> Option<ManagedBackend> {
         self.integrations.backend.clone()
     }
 

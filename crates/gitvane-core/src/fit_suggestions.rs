@@ -3,18 +3,20 @@ use std::sync::Arc;
 
 use git_engine::{ChangeSource, open_change_source};
 use shared_errors::{Error, Result};
-use shared_types::FitTarget;
 use shared_types::ai_help::AiHelpFunction;
 use shared_types::endpoint::RepositoryEndpoint;
 use shared_types::text_safety::bounded_passage;
+use shared_types::{FitSuggested, FitTarget, FitVerdict, StoredFitSuggestions};
 use store::SqlStore;
+use store::engine::Engine;
 use tokio::sync::watch;
 use workspace_runtime::blocking::run_blocking;
 
 use crate::ai_help::{
     AiHelpAskRequest, AiHelpAskResponse, AiHelpConsentQuestion, AiHelpPreparedRequest,
     AiHelpRequestDetails, RepositoryClone, everything_left_out, former_paths,
-    leave_out_ignored_or_unreadable_blocking, material_from_diff, prepare_collected, send,
+    leave_out_ignored_or_unreadable_blocking, material_from_diff, prepare_collected,
+    repository_cache_identity, send,
 };
 
 pub const MAX_FIT_SUGGESTIONS: usize = 30;
@@ -22,6 +24,7 @@ const MAX_AGREEMENT_CHARS: usize = 300;
 const MAX_PLACE_TEXT_CHARS: usize = 300;
 const PREPARE_OPERATION: &str = "fit_suggestion_material";
 const CHECK_OPERATION: &str = "fit_suggestion_check";
+const CACHE_OPERATION: &str = "fit_suggestions_cache";
 const CHANGE_MOVED: &str = "the files changed while the AI help was asked; ask again";
 const NOT_A_LIST: &str = "the AI help did not answer with a list of connections";
 const NOTHING_TO_SEND: &str = "none of the changed files may be sent to the AI help";
@@ -32,24 +35,55 @@ only with a JSON array. Each item is {\"from\":{\"path\",\"line\",\"text\"},\"to
 \"line\",\"text\"},\"agreement\"}. path is relative to the repository, line is the line number in \
 the new file, text is the exact text on that line. Answer [] when there is none.";
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct FitPlace {
-    pub path: String,
-    pub line: u32,
-    pub text: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct FitSuggestion {
-    pub from: FitPlace,
-    pub to: FitPlace,
-    pub agreement: String,
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CheckedSuggestions {
     pub kept: Vec<FitSuggestion>,
     pub dropped: usize,
+}
+
+pub use shared_types::{FitPlace, FitSuggestion};
+
+pub fn merge_fit_suggestions(
+    previous: Option<StoredFitSuggestions>,
+    checked: CheckedSuggestions,
+) -> StoredFitSuggestions {
+    let mut found = previous.map(|stored| stored.found).into_iter().flatten().collect::<Vec<_>>();
+    found.retain(|one| one.verdict != FitVerdict::Open);
+    for suggestion in checked.kept {
+        let known = found.iter().any(|one| {
+            one.suggestion.from == suggestion.from && one.suggestion.to == suggestion.to
+        });
+        if !known {
+            found.push(FitSuggested { suggestion, verdict: FitVerdict::Open });
+        }
+    }
+    let dropped = u32::try_from(checked.dropped).map_or(u32::MAX, |dropped| dropped);
+    StoredFitSuggestions { found, dropped, saved_at_ms: 0 }
+}
+
+pub async fn saved_fit_suggestions(
+    cache: Arc<Engine>,
+    repository: PathBuf,
+    head_oid: String,
+) -> Result<Option<StoredFitSuggestions>> {
+    run_blocking(CACHE_OPERATION, move || {
+        let identity = repository_cache_identity(&repository)?;
+        store::get_fit_suggestions(&cache, &identity, &head_oid)
+    })
+    .await
+}
+
+pub async fn save_fit_suggestions(
+    cache: Arc<Engine>,
+    repository: PathBuf,
+    head_oid: String,
+    suggestions: StoredFitSuggestions,
+) -> Result<()> {
+    run_blocking(CACHE_OPERATION, move || {
+        let identity = repository_cache_identity(&repository)?;
+        store::put_fit_suggestions(&cache, &identity, &head_oid, &suggestions)
+    })
+    .await
 }
 
 fn holds(place: &FitPlace, read: &impl Fn(&str) -> Option<String>) -> bool {

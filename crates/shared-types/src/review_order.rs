@@ -651,3 +651,37 @@ pub enum FitTarget {
     Local(LocalChange),
     Commits { base: String, head: String },
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FitPlace {
+    pub path: String,
+    pub line: u32,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FitSuggestion {
+    pub from: FitPlace,
+    pub to: FitPlace,
+    pub agreement: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum FitVerdict {
+    Open,
+    Confirmed,
+    Removed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FitSuggested {
+    pub suggestion: FitSuggestion,
+    pub verdict: FitVerdict,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct StoredFitSuggestions {
+    pub found: Vec<FitSuggested>,
+    pub dropped: u32,
+    pub saved_at_ms: i64,
+}

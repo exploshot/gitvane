@@ -274,7 +274,7 @@ pub fn start_preview_services(
 ) -> Result<PreviewServicesWatch> {
     let request = request(&services.plan)?;
     let started = Instant::now();
-    let (mut stream, first) = loop {
+    let (stream, first) = loop {
         let mut stream = connect()?;
         set_guest_timeout(&*stream, libc::SO_SNDTIMEO, FIRST_REPLY_WAIT)?;
         stream.write_all(&request).map_err(|_| closed())?;

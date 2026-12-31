@@ -1,3 +1,4 @@
+use crate::symbols;
 use gitvane_core::model_providers::ModelKeyService;
 use providers::model_keys::ModelSecret;
 use shared_types::account_registry::{
@@ -52,7 +53,7 @@ super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum ModelField {
         Label => (copy::MODEL_FIELD_LABEL, copy::MODEL_FIELD_LABEL_PLACEHOLDER),
-        Url => (copy::MODEL_FIELD_ENDPOINT, copy::MODEL_FIELD_ENDPOINT_PLACEHOLDER),
+        Url => (copy::MODEL_FIELD_ENDPOINT, symbols::MODEL_FIELD_ENDPOINT_PLACEHOLDER),
         Model => (copy::MODEL_FIELD_MODEL, copy::MODEL_FIELD_MODEL_PLACEHOLDER),
         Key => (copy::MODEL_FIELD_KEY, copy::MODEL_FIELD_KEY_PLACEHOLDER),
         LimitUsd => (copy::MODEL_FIELD_LIMIT_USD, copy::MODEL_FIELD_LIMIT_PLACEHOLDER),

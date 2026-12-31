@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -79,7 +80,7 @@ fn tags_overflow(
     let toggle = Rc::clone(on_action);
     let dismiss = Rc::clone(on_action);
     let trigger = pressable(
-        chip_overflow(copy::ISSUE_TAGS_OVERFLOW),
+        chip_overflow(symbols::ISSUE_TAGS_OVERFLOW),
         issue_action_id(index, ISSUE_TAGS_SLUG),
         press(move |_, _, cx| {
             cx.stop_propagation();
@@ -326,7 +327,7 @@ pub fn issue_row(
     let updated = issue.updated_at_millis.map(|millis| millis / MILLIS_PER_SECOND);
     let updated_label = match updated {
         Some(seconds) => relative_short(seconds, style.now),
-        None => copy::ISSUE_NO_UPDATED.to_owned(),
+        None => symbols::ISSUE_NO_UPDATED.to_owned(),
     };
     let updated_cell = cell(theme::ISSUE_UPDATED_WIDTH_PX)
         .id(issue_action_id(index, ISSUE_UPDATED_SLUG))

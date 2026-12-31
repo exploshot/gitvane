@@ -1,5 +1,6 @@
 use crate::molecules::content_layout as layout;
 use crate::organisms::modal_around;
+use crate::symbols;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -319,7 +320,7 @@ fn graph_node(node: &MultiplanGraphNodeView, tab: &MultiplanTab, rect: Rect, dim
         selector: prefixed_id(MULTIPLAN_NODE_PREFIX, &node.id),
         kind: &kind,
         label: if far { &kind } else { &node.title },
-        meta: waits_on.into_iter().chain(facts).collect::<Vec<_>>().join(copy::DOT_SEPARATOR),
+        meta: waits_on.into_iter().chain(facts).collect::<Vec<_>>().join(symbols::DOT_SEPARATOR),
         accent: tone.color(),
         bar: true,
         rect,
@@ -678,7 +679,7 @@ fn cycle_links(edges: &[[(String, String); 2]], on: &Act) -> Option<Div> {
             edges.iter().map(|[from, to]| {
                 inline_row()
                     .child(pick(MULTIPLAN_CYCLE_FROM_PREFIX, from))
-                    .child(muted_text(copy::SPACED_ARROW))
+                    .child(muted_text(symbols::SPACED_ARROW))
                     .child(pick(MULTIPLAN_CYCLE_TO_PREFIX, to))
             }),
         )

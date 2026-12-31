@@ -1,4 +1,5 @@
 use crate::organisms::modal;
+use crate::symbols;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, div, px};
 
@@ -15,8 +16,8 @@ use crate::molecules::labeled_input;
 use crate::theme;
 
 const FIELDS: [(&str, &str, &str); 3] = [
-    (SUBMODULE_FORM_ADDRESS_ID, copy::SUBMODULE_FORM_ADDRESS, copy::REMOTE_URL_PLACEHOLDER),
-    (SUBMODULE_FORM_FOLDER_ID, copy::SUBMODULE_FORM_FOLDER, copy::SUBTREE_PREFIX_PLACEHOLDER),
+    (SUBMODULE_FORM_ADDRESS_ID, copy::SUBMODULE_FORM_ADDRESS, symbols::REMOTE_URL_PLACEHOLDER),
+    (SUBMODULE_FORM_FOLDER_ID, copy::SUBMODULE_FORM_FOLDER, symbols::SUBTREE_PREFIX_PLACEHOLDER),
     (SUBMODULE_FORM_BRANCH_ID, copy::SUBMODULE_FORM_BRANCH, copy::SUBMODULE_BRANCH_PLACEHOLDER),
 ];
 

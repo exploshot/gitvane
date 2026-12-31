@@ -1,5 +1,6 @@
 use crate::molecules::content_layout as layout;
 use crate::organisms::modal_around;
+use crate::symbols;
 use gpui::prelude::*;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
@@ -138,7 +139,7 @@ fn rows(host: &ContextHost, items: &MenuItems, on_action: &ContextHandler) -> Di
             context_item_id(item.command.slug()),
             SharedString::from(host.item_label(item)),
             item.reason.map(SharedString::from),
-            item.checked.then(|| SharedString::from(copy::MENU_CHECK_MARK)).or(shortcut.clone()),
+            item.checked.then(|| SharedString::from(symbols::MENU_CHECK_MARK)).or(shortcut.clone()),
             item.command.danger(),
             action_click(on_action, ContextAction::Activate(item.command)),
         );

@@ -1,10 +1,8 @@
+use crate::symbols::DOT_SEPARATOR;
 use shared_types::agent_runtime::IsolationClass;
-
-use super::DOT_SEPARATOR;
 
 pub const JOB_LOADING_AGENT_WORKTREES: &str = "Loading agent worktrees";
 pub const AGENT_WORKTREES_LOAD_FAILED: &str = "Could not load the agent worktrees";
-pub const AGENT_WORKTREES_LOAD_GROUP: &str = "agent-worktrees-load";
 pub const AGENT_WORKTREES_TITLE: &str = "Worktrees";
 pub const AGENT_WORKTREES_EMPTY: &str = "No agent worktrees.";
 pub const AGENT_WORKTREE_UNAVAILABLE: &str = "Unavailable";
@@ -40,7 +38,6 @@ pub const AGENT_USAGE_COST: &str = "Cost";
 pub const AGENT_USAGE_COLUMN_KIND: &str = "Kind";
 pub const AGENT_USAGE_COLUMN_DURATION: &str = "Avg time";
 pub const AGENT_USAGE_DAY_FORMAT: &str = "%b %d";
-pub const AGENT_USAGE_UNKNOWN: &str = "\u{2014}";
 
 pub const AGENT_MODEL_POOL_FAILED: &str = "Model accounts of the run could not be loaded";
 pub const AGENT_MODEL_POOL_GROUP: &str = "Agent model accounts";

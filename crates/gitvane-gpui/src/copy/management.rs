@@ -1,4 +1,5 @@
-use super::{ACTION_REMOVE, LIST_SEPARATOR};
+use super::ACTION_REMOVE;
+use crate::symbols::LIST_SEPARATOR;
 
 pub const MANAGE_WORKTREES: &str = "Worktrees";
 pub const MANAGE_STASHES: &str = "Stashes";
@@ -46,7 +47,6 @@ pub const BRANCH_CREATE_FAILED: &str = "Could not create the branch";
 
 pub const REMOTE_ADD: &str = "Add remote";
 pub const REMOTE_NAME_PLACEHOLDER: &str = "origin";
-pub const REMOTE_URL_PLACEHOLDER: &str = "https://host/repo.git";
 pub const REMOTE_EDIT: &str = "Edit";
 pub const REMOTE_EDIT_TITLE: &str = "Edit remote";
 pub const REMOTE_SAVE: &str = "Save remote";
@@ -271,7 +271,6 @@ pub const HEALTH_DIVERGED: &str = "Diverged";
 pub const HEALTH_CURRENT: &str = "Current";
 pub const HEALTH_UNKNOWN: &str = "Unknown";
 pub const HEALTH_PROTECTED: &str = "Protected";
-pub const UNKNOWN_VALUE: &str = "\u{2014}";
 
 pub const SUBTREE_EMPTY: &str = "No subtree history detected";
 pub const SUBTREE_INCOMPLETE: &str =
@@ -294,7 +293,6 @@ pub const REFUSAL_NO_SPLIT_COMMIT: &str = "This subtree has no recorded split co
 pub const REFUSAL_SUBTREE_INDEX: &str = "That subtree is no longer listed";
 pub const REFUSAL_SUBTREE_SPEC: &str = "Enter the prefix and repository, and a ref without spaces";
 pub const REFUSAL_SUBTREE_PUSH_BRANCH: &str = "Enter the branch to push the subtree to";
-pub const SUBTREE_PREFIX_PLACEHOLDER: &str = "vendor/library";
 pub const SUBTREE_REF_PLACEHOLDER: &str = "HEAD";
 pub const SUBTREE_SQUASH: &str = "Squash history";
 pub const JOB_ADDING_SUBTREE: &str = "Adding subtree";
@@ -547,7 +545,6 @@ pub fn blocker_merge_commit(oid: &str) -> String {
 }
 pub const PRUNE_WORKTREES_NEXT_STEP: &str = "Use Prune worktrees.";
 
-pub const SUBMODULES_LEFT_GROUP: &str = "submodules-left";
 pub const SUBMODULES_CHANGED: &str =
     "Submodules changed meanwhile, so not all of them were updated.";
 

@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::path::Path;
 
 use gpui::SharedString;
@@ -177,12 +178,12 @@ pub fn short_ref_label(label: &str) -> String {
         return label.to_owned();
     }
     let segment = label.rsplit_once('/').map_or(label, |(_, segment)| segment);
-    let ellipsis = copy::REF_LABEL_ELLIPSIS.chars().count();
+    let ellipsis = symbols::REF_LABEL_ELLIPSIS.chars().count();
     let room =
         theme::REF_LABEL_MAX_CHARS.saturating_sub(ellipsis + theme::REF_LABEL_MIN_PREFIX_CHARS);
     let suffix = segment.chars().count().min(room).max(1);
     let prefix = theme::REF_LABEL_MAX_CHARS.saturating_sub(ellipsis + suffix);
     let head: String = label.chars().take(prefix).collect();
     let tail: String = label.chars().skip(length.saturating_sub(suffix)).collect();
-    format!("{head}{}{tail}", copy::REF_LABEL_ELLIPSIS)
+    format!("{head}{}{tail}", symbols::REF_LABEL_ELLIPSIS)
 }

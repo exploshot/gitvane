@@ -1,4 +1,5 @@
 use crate::organisms::modal_around;
+use crate::symbols;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, SharedString};
 
@@ -46,7 +47,7 @@ fn scope_rows(chips: &[ViewChipView]) -> Vec<ScopeRow<RepositoryPullRequestsActi
             title: SharedString::from(chip.name.clone()),
             meta: chip.count.clone().map(SharedString::from),
             leading: chip.teams_unknown.then(|| {
-                muted_text(copy::PR_VIEW_TEAMS_UNKNOWN_MARK)
+                muted_text(symbols::PR_VIEW_TEAMS_UNKNOWN_MARK)
                     .id(repo_pr_view_teams_unknown_id(index))
                     .hint(copy::PR_VIEW_TEAMS_UNKNOWN_HINT)
                     .into_any_element()

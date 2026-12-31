@@ -1,3 +1,4 @@
+use crate::symbols::DOT_SEPARATOR;
 use gitvane_core::ai_help::{
     AiHelpConsentClone, AiHelpRequestDetails, AiHelpTestAnswer, AiHelpTestReport,
     LocalAiHelpProblem,
@@ -8,7 +9,6 @@ use shared_types::ai_help::{
 use shared_types::text_safety::sanitize;
 
 pub const AI_HELP_FIELD_ADDRESS: &str = "Address";
-pub const AI_HELP_ADDRESS_PLACEHOLDER: &str = "http://localhost:11434/v1";
 pub const AI_HELP_FIELD_SHARED_MODEL: &str = "Model";
 pub const AI_HELP_MODEL_PLACEHOLDER: &str = "model name";
 pub const AI_HELP_FIELD_MESSAGE_MODEL: &str = "Commit messages";
@@ -31,7 +31,6 @@ pub const AI_HELP_CHOICE_ACCOUNT: &str = "Connected account";
 pub const AI_HELP_SERVICE_LABEL: &str = "Service";
 
 pub const AI_HELP_FIND_BUTTON: &str = "Find";
-pub const AI_HELP_FIND_GROUP: &str = "ai-help-find";
 pub const JOB_FINDING_LOCAL_AI_HELP: &str = "Looking for a local model service";
 pub const AI_HELP_FIND_FAILED: &str = "A local model service could not be used";
 pub const AI_HELP_FIND_NONE_FOUND: &str = "No local model service is running";
@@ -54,7 +53,6 @@ pub const AI_HELP_ASSIGNMENT_PER_FUNCTION: &str = "One model per function";
 
 pub const AI_HELP_TEST_LABEL: &str = "Connection test";
 pub const AI_HELP_TEST_BUTTON: &str = "Test";
-pub const AI_HELP_TEST_GROUP: &str = "ai-help-test";
 pub const JOB_TESTING_AI_HELP: &str = "Testing the AI help connection";
 pub const AI_HELP_TEST_FAILED: &str = "The AI help test failed";
 pub const AI_HELP_TEST_IDLE: &str = "Not tested";
@@ -79,10 +77,9 @@ pub fn ai_help_test_result(report: &AiHelpTestReport) -> String {
     if report.paid {
         parts.push(AI_HELP_TEST_PAID_NOTE.to_owned());
     }
-    parts.join(super::DOT_SEPARATOR)
+    parts.join(DOT_SEPARATOR)
 }
 
-pub const AI_HELP_LOAD_GROUP: &str = "ai-help-load";
 pub const AI_HELP_LOAD_FAILED: &str = "AI help settings could not be read";
 pub const AI_HELP_LOAD_FAILED_LINE: &str = "Settings unreadable";
 pub const AI_HELP_CONSENT_UNREAD: &str = "Choices unreadable";

@@ -1,5 +1,6 @@
 use crate::molecules::content_layout as layout;
 use crate::organisms::modal_around;
+use crate::symbols;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -158,7 +159,7 @@ fn layer_card(layer: PlanLayerView, on_action: &PlanHandler) -> Div {
                 text_input(
                     stack_plan_layer_id(layer.id, STACK_PLAN_PART_BRANCH),
                     &layer.branch_name,
-                    copy::STACK_PLAN_BRANCH_PLACEHOLDER,
+                    symbols::STACK_PLAN_BRANCH_PLACEHOLDER,
                     edit_action(on_action, move |text| Action::SetBranchName(index, text)),
                 )
                 .invalid(layer.issue.is_some()),

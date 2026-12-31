@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::path::PathBuf;
 
 use shared_types::AgentRunId;
@@ -299,15 +300,15 @@ fn integration_line(status: &RemoteIntegrationStatus) -> String {
         RemoteIntegrationStatus::Unchecked(kind) => copy::provider_label(*kind).to_owned(),
         RemoteIntegrationStatus::NotConnected(kind) => {
             [copy::provider_label(*kind), copy::REPO_SETTINGS_NOT_CONNECTED]
-                .join(copy::DETAIL_SEPARATOR)
+                .join(symbols::DETAIL_SEPARATOR)
         }
         RemoteIntegrationStatus::Connected { kind, logins } => {
             let connected = format!(
                 "{} {}",
                 copy::REPO_SETTINGS_CONNECTED_AS,
-                logins.join(copy::LIST_SEPARATOR)
+                logins.join(symbols::LIST_SEPARATOR)
             );
-            [copy::provider_label(*kind), connected.as_str()].join(copy::DETAIL_SEPARATOR)
+            [copy::provider_label(*kind), connected.as_str()].join(symbols::DETAIL_SEPARATOR)
         }
     }
 }
@@ -764,7 +765,7 @@ impl RepositorySettingsModel {
                 .iter()
                 .map(|remote| remote.name.as_str())
                 .collect::<Vec<_>>()
-                .join(copy::LIST_SEPARATOR)
+                .join(symbols::LIST_SEPARATOR)
         };
         let enabled = settings.structural_merge();
         Some(RepositorySettingsBody::Rows(vec![

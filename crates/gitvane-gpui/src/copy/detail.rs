@@ -30,7 +30,6 @@ pub const RELATIVE_SECONDS: &str = "seconds";
 pub const RELATIVE_MINUTES: &str = "minutes";
 pub const RELATIVE_HOURS: &str = "hours";
 pub const RELATIVE_DAYS: &str = "days";
-pub const ANONYMOUS_INITIALS: &str = "?";
 pub const DETAIL_FILE_NOT_IN_DIFF: &str = "The selected file is not in the loaded diff";
 pub const JOB_LOADING_DETAIL: &str = "Loading commit details";
 
@@ -60,12 +59,8 @@ pub fn detail_files(count: usize) -> String {
 }
 pub const DETAIL_HISTORY: &str = "History";
 pub const DETAIL_BLAME: &str = "Blame";
-pub const INSPECTOR_COLLAPSE: &str = "»";
-pub const INSPECTOR_EXPAND: &str = "«";
 pub const DETAIL_VIEW_TREE: &str = "Tree";
 pub const DETAIL_VIEW_LIST: &str = "List";
-pub const DETAIL_DIRECTORY_COLLAPSED: &str = "▸";
-pub const DETAIL_DIRECTORY_EXPANDED: &str = "▾";
 pub const DETAIL_STATS_FAILED: &str = "Could not load the line counts";
 pub const INSPECTION_FAILED: &str = "Could not load the file inspection";
 pub const INSPECTION_NO_HISTORY: &str = "This file has no history";
@@ -82,8 +77,6 @@ pub const JOB_LOADING_FILE_HISTORY: &str = "Loading file history";
 pub const JOB_LOADING_BLAME: &str = "Loading file blame";
 pub const JOB_LOADING_STATS: &str = "Loading line counts";
 
-pub const STATS_UNAVAILABLE: &str = "—";
-pub const STATS_PENDING: &str = "…";
 pub const STATS_BINARY: &str = "bin";
 pub const STATS_PENDING_REASON: &str = "Counting changed lines in the background";
 pub const STATS_UNAVAILABLE_PROVIDER: &str =

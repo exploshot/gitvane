@@ -3,6 +3,7 @@ use crate::element_ids::{
     OPERATION_ABORT_SLUG, OPERATION_CONFLICTS_SLUG, OPERATION_CONTINUE_SLUG, OPERATION_FORGET_SLUG,
     OPERATION_SKIP_SLUG,
 };
+use crate::symbols;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -140,9 +141,9 @@ impl RefSection {
 
     pub fn count_label(&self) -> Option<String> {
         if self.unavailable {
-            Some(copy::SECTION_COUNT_UNAVAILABLE.to_owned())
+            Some(symbols::SECTION_COUNT_UNAVAILABLE.to_owned())
         } else if self.loading {
-            Some(copy::SECTION_COUNT_LOADING.to_owned())
+            Some(symbols::SECTION_COUNT_LOADING.to_owned())
         } else {
             match &self.count {
                 Some(count) => Some(count.clone()).filter(|count| !count.is_empty()),
@@ -217,7 +218,7 @@ impl HeadChip {
     pub fn status(&self) -> String {
         match self.changes {
             None | Some(0) if self.unborn => copy::HISTORY_EMPTY.to_owned(),
-            None => copy::SIDEBAR_COUNT_UNKNOWN.to_owned(),
+            None => symbols::SIDEBAR_COUNT_UNKNOWN.to_owned(),
             Some(0) => copy::SIDEBAR_HEAD_CLEAN.to_owned(),
             Some(count) => copy::change_count(count),
         }

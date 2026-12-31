@@ -1,3 +1,4 @@
+use crate::symbols;
 use gpui::{AsyncApp, Context, Stateful, WeakEntity};
 use shared_errors::Result;
 use shared_types::ChangelogReport;
@@ -45,7 +46,7 @@ impl RepositoryView {
         let Some(markdown) = self.release_markdown() else {
             return;
         };
-        let picked = cx.prompt_for_new_path(&self.path, Some(copy::RELEASE_EXPORT_FILENAME));
+        let picked = cx.prompt_for_new_path(&self.path, Some(symbols::RELEASE_EXPORT_FILENAME));
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();

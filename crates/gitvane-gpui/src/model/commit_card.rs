@@ -1,10 +1,10 @@
+use crate::symbols;
 use std::time::{Duration, Instant};
 
 use gpui::{Keystroke, Pixels, Point, SharedString, point, px};
 use shared_types::CommitNode;
 
 use crate::atoms::AvatarSource;
-use crate::copy;
 use crate::element_ids::KEY_SPACE;
 use crate::model::GraphRefView;
 use crate::model::detail::{initials, trimmed_body};
@@ -115,7 +115,7 @@ impl CommitCardView {
             picture: None,
             committer: SharedString::from(node.committer.name.clone()),
             committer_email: SharedString::from(node.committer.email.clone()),
-            when: SharedString::from(format!("{date}{}{relative}", copy::DOT_SEPARATOR)),
+            when: SharedString::from(format!("{date}{}{relative}", symbols::DOT_SEPARATOR)),
             parents: node.parents.clone(),
             refs,
         }

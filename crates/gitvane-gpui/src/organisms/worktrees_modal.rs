@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::symbols;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -398,7 +399,7 @@ fn entry_actions(entry: &WorktreeEntry, selected: bool, on_action: &WorktreesHan
 fn changes_cell(entry: &WorktreeEntry) -> Div {
     let palette = theme::palette();
     let (text, color) = match entry.changes {
-        None => (copy::WORKTREES_CHANGES_UNKNOWN.to_owned(), palette.text_faint),
+        None => (symbols::WORKTREES_CHANGES_UNKNOWN.to_owned(), palette.text_faint),
         Some(0) => (copy::WORKTREES_CLEAN_MARKER.to_owned(), palette.success),
         Some(count) => (copy::worktrees_changes(count), palette.warning),
     };

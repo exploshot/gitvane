@@ -15,9 +15,7 @@ pub const AGENT_CHANGES_STARTED_FROM: &str = "Started from";
 pub const AGENT_OUTPUT_LATEST: &str = "Latest output";
 pub const AGENT_OUTPUT_NONE_YET: &str = "No output yet.";
 pub const AGENT_CHANGES_LOAD_FAILED: &str = "Could not read the changed files of the run";
-pub const AGENT_CHANGES_LOAD_GROUP: &str = "agent-changes-load";
 pub const AGENT_OUTPUT_LOAD_FAILED: &str = "Could not read the latest output of the run";
-pub const AGENT_OUTPUT_LOAD_GROUP: &str = "agent-output-load";
 
 pub fn agent_changed_file(name: &str, folder: &str) -> String {
     format!("{name}  {folder}/")

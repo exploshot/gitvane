@@ -1,4 +1,4 @@
-use super::DOT_SEPARATOR;
+use crate::symbols::{DOT_SEPARATOR, SPACED_ARROW, STACK_CHAIN_SEPARATOR, STACK_COLUMN_NUMBER};
 use shared_errors::{Error, StackRejection};
 
 pub const STACK_TOGGLE: &str = "Stacks";
@@ -14,7 +14,6 @@ pub const STACK_EMPTY_IMPORTABLE_REASON: &str =
     "An importable stack was detected. Review its metadata or create a native stack.";
 pub const STACK_ACTION_DISMISS_IMPORT: &str = "Not now";
 pub const STACK_IMPORT_HANDOFF_BANNER: &str = "Import keeps the recorded branch relationships. GitVane manages the stack after import; foreign tool metadata stays unchanged.";
-pub const STACK_CHAIN_SEPARATOR: &str = " → ";
 pub const STACK_RAIL_TITLE: &str = "Stacks";
 pub const STACK_BUILT_ON: &str = "Built on";
 pub const STACK_CANDIDATES: &str = "Discovered stack candidates";
@@ -97,11 +96,7 @@ pub const STACK_CANDIDATE_MAX_ADOPT_OVERLAPS: usize = 1;
 pub const STACK_ACTION_CHECKOUT: &str = "Check out";
 pub const STACK_ACTION_CHECKOUT_REMOTE: &str = "Check out tip";
 pub const STACK_REMOTE_LOAD_FAILED: &str = "Remote stacks unavailable";
-pub const STACK_REMOTE_NOTICE_GROUP: &str = "stack-remote-notice";
 pub const STACK_REMOTE_CODE_UNLINKED: &str = "unlinked";
-pub const STACK_REMOTE_CODE_AMBIGUOUS: &str = "ambiguous-remotes";
-pub const STACK_REMOTE_CODE_NOT_SYNCED: &str = "cache-not-synced";
-pub const STACK_REMOTE_CODE_INCOMPLETE: &str = "cache-incomplete";
 pub const STACK_REMOTE_CODE_FAILED: &str = "failed";
 pub const STACK_REMOTE_AMBIGUOUS: &str =
     "Several remotes point at different provider repositories, so remote stacks are not shown.";
@@ -505,7 +500,6 @@ pub const STACK_ACTION_SUBMIT_MORE: &str = "Submit\u{2026}";
 pub const STACK_MENU_TOOLTIP: &str = "More stack actions";
 pub const STACK_NEVER_REFRESHED: &str = "Waiting for first refresh";
 pub const STACK_COLUMN_LANE: &str = "Graph";
-pub const STACK_COLUMN_NUMBER: &str = "#";
 pub const STACK_COLUMN_BRANCH: &str = "Branch";
 pub const STACK_COLUMN_LAYER: &str = "Layer";
 pub const STACK_COLUMN_PULL_REQUEST: &str = "Pull request";
@@ -623,7 +617,6 @@ pub const STACK_CONFLICT_AGENT_RUN_FAILED: &str = "The conflict agent did not fi
 pub const STACK_AGENT_ACCEPT_FAILED: &str = "Could not apply the agent proposal";
 pub const STACK_AGENT_REJECT_FAILED: &str = "Could not discard the agent proposal";
 pub const STACK_REFUSAL_NO_WORKTREE: &str = "The paused branch has no usable worktree";
-pub const STACK_PAUSE_SELECTED_MARK: &str = "› ";
 pub const STACK_PAUSE_WORKTREE: &str = "Worktree";
 pub const STACK_PAUSE_CONFLICTED: &str = "Conflicted paths";
 pub const STACK_PAUSE_DIVERGED: &str = "Rebuilding this merge would change its content";
@@ -722,7 +715,6 @@ pub fn stack_submission_action(action: &shared_types::StackSubmissionAction) -> 
 }
 
 pub const GIT_LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
-pub const STACK_VALUE_MISSING: &str = "\u{2014}";
 pub const STACK_PREVIEW_STAYS: &str = "Stays";
 pub const STACK_PREVIEW_LEAVES: &str = "Leaves the stack";
 pub const STACK_PREVIEW_CONFLICT: &str = "Conflict";
@@ -751,7 +743,7 @@ pub fn stack_preview_leaving(branch: &str) -> String {
 }
 
 pub fn stack_replaced(old: &str, new: &str) -> String {
-    format!("{old}{}{new}", super::SPACED_ARROW)
+    format!("{old}{}{new}", SPACED_ARROW)
 }
 
 pub fn stack_more_conflicts(count: usize) -> String {
@@ -914,7 +906,6 @@ pub const STACK_PLAN_BACK: &str = "Back to stacks";
 pub const STACK_PLAN_DISCARD: &str = "Discard";
 pub const STACK_PLAN_NAME_LABEL: &str = "Stack name";
 pub const STACK_PLAN_BRANCH_LABEL: &str = "Branch name";
-pub const STACK_PLAN_BRANCH_PLACEHOLDER: &str = "feature/branch-name";
 pub const STACK_PLAN_TITLE_LABEL: &str = "Pull request title";
 pub const STACK_PLAN_TITLE_PLACEHOLDER: &str = "Defaults to the branch name";
 pub const STACK_PLAN_ADD_LAYER: &str = "Add layer";

@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::symbols;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
 use shared_types::{AgentRun, RunState};
@@ -45,7 +46,7 @@ pub fn agent_run_row(
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
-        .join(copy::DOT_SEPARATOR);
+        .join(symbols::DOT_SEPARATOR);
     let add_sign_in = add_sign_in.map(|add| {
         let id = format!("{AGENT_RUN_ADD_SIGN_IN_PREFIX}{}", run.run_id.to_hex());
         let add: ClickHandler = Box::new(move |event, window, cx| {

@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::collections::HashMap;
 
 use gpui::WebViewNavigation;
@@ -87,7 +88,7 @@ impl PreviewField {
         match self {
             Self::Start => copy::PREVIEW_FIELD_START_PLACEHOLDER,
             Self::Install => copy::PREVIEW_FIELD_INSTALL_PLACEHOLDER,
-            Self::Port => copy::PREVIEW_FIELD_PORT_PLACEHOLDER,
+            Self::Port => symbols::PREVIEW_FIELD_PORT_PLACEHOLDER,
             Self::Environment => copy::PREVIEW_FIELD_ENVIRONMENT_PLACEHOLDER,
             Self::BackendAddress => copy::PREVIEW_FIELD_BACKEND_ADDRESS_PLACEHOLDER,
             Self::BackendVariable => copy::PREVIEW_FIELD_BACKEND_VARIABLE_PLACEHOLDER,

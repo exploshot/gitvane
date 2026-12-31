@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::symbols;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -124,7 +125,7 @@ fn row_frame() -> Div {
 }
 
 fn empty_cell() -> Div {
-    div().text_color(rgb(theme::palette().text_faint)).child(copy::DEPENDENCY_CELL_EMPTY)
+    div().text_color(rgb(theme::palette().text_faint)).child(symbols::DEPENDENCY_CELL_EMPTY)
 }
 
 fn version_text(text: Option<&str>, color: u32) -> Div {
@@ -294,7 +295,7 @@ pub fn dependency_tree_fold(row: &TreeRowView) -> Div {
         .flex_none()
         .w(px(IconSize::Chip.px()))
         .children(row.expandable.then(|| icon_sized(glyph, IconSize::Chip, palette.text_muted)))
-        .children(row.reference.then(|| meta_text(copy::DEPENDENCY_TREE_REFERENCE)))
+        .children(row.reference.then(|| meta_text(symbols::DEPENDENCY_TREE_REFERENCE)))
 }
 
 pub fn inventory_row(

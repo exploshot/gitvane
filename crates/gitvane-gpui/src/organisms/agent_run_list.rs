@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::symbols;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, Entity, ScrollHandle, div, px, rgb};
 use gpui_component::input::InputState;
@@ -87,7 +88,7 @@ fn entry_row(
 fn repository_line(model: &AgentRunsModel, run: &AgentRun) -> Option<String> {
     let name = model.repository_label(run)?;
     Some(match model.folder_missing(run) {
-        true => [name.as_str(), copy::AGENT_RUN_FOLDER_MISSING].join(copy::DOT_SEPARATOR),
+        true => [name.as_str(), copy::AGENT_RUN_FOLDER_MISSING].join(symbols::DOT_SEPARATOR),
         false => name,
     })
 }

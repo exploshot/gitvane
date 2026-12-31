@@ -1,3 +1,4 @@
+use crate::symbols;
 use shared_errors::{Error, Result};
 use shared_types::pr_query::{PrQuery, repository_matches_pattern};
 use shared_types::saved_pr_view_ipc::{SavedPrViewDto, SavedPrViewInput};
@@ -49,11 +50,11 @@ const BUILT_IN_VIEWS: [BuiltInView; 6] = [
     open_view(copy::PR_VIEW_REVIEW_REQUESTED_NAME, copy::PR_VIEW_REVIEW_REQUESTED_QUERY, true),
     open_view(copy::PR_VIEW_MY_TEAMS_NAME, copy::PR_VIEW_MY_TEAMS_QUERY, true),
     open_view(copy::PR_VIEW_MINE_NAME, copy::PR_VIEW_MINE_QUERY, false),
-    open_view(copy::PR_VIEW_DRAFTS_NAME, copy::PR_VIEW_DRAFTS_QUERY, false),
-    open_view(copy::PR_VIEW_FAILING_CI_NAME, copy::PR_VIEW_FAILING_CI_QUERY, false),
+    open_view(copy::PR_VIEW_DRAFTS_NAME, symbols::PR_VIEW_DRAFTS_QUERY, false),
+    open_view(copy::PR_VIEW_FAILING_CI_NAME, symbols::PR_VIEW_FAILING_CI_QUERY, false),
     BuiltInView {
         name: copy::PR_VIEW_ALL_NAME,
-        query: copy::PR_VIEW_ALL_QUERY,
+        query: symbols::PR_VIEW_ALL_QUERY,
         scope: ViewScope::KeepSegment,
         counts_teams: false,
     },

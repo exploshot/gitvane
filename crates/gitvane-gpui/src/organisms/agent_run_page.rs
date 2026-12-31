@@ -1,5 +1,6 @@
 use crate::molecules::content_layout as layout;
 use crate::organisms::modal_around;
+use crate::symbols;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 use gpui_base::{h_flex, v_flex};
@@ -125,7 +126,7 @@ fn summary(run: &AgentRun, page: &RunPage) -> String {
     .into_iter()
     .flatten()
     .collect::<Vec<_>>()
-    .join(copy::DOT_SEPARATOR)
+    .join(symbols::DOT_SEPARATOR)
 }
 
 fn head(run: &AgentRun, page: &RunPage, on_action: &Handler) -> Div {
@@ -164,7 +165,7 @@ fn head(run: &AgentRun, page: &RunPage, on_action: &Handler) -> Div {
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
-        .join(copy::DOT_SEPARATOR);
+        .join(symbols::DOT_SEPARATOR);
     layout::column(layout::COMPACT)
         .flex_none()
         .px(px(theme::SPACE_16_PX))

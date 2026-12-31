@@ -1,3 +1,5 @@
+use crate::element_ids::{SETTINGS_GLOBAL_INVALID_GROUP, SETTINGS_REPOSITORY_INVALID_GROUP};
+use crate::symbols::SETTINGS_BREADCRUMB_SEPARATOR;
 use shared_errors::SettingsEditRejection;
 use shared_types::settings_id::{SettingChoice, SettingId};
 use shared_types::settings_schema::{
@@ -72,23 +74,17 @@ pub const STEPPER_INCREASE: &str = "Increase";
 pub const SETTINGS_FILE_MISSING: &str = "The settings file does not exist yet";
 pub const SETTINGS_FILE_SUBJECT: &str = "settings file";
 pub const SETTINGS_BINDINGS_SUBJECT: &str = "keyboard bindings";
-pub const SETTINGS_LOAD_GROUP: &str = "settings-load";
-pub const SETTINGS_TARGET_GROUP: &str = "settings-target";
 pub const SETTINGS_GROUP: &str = "settings";
-pub const SETTINGS_BREADCRUMB_SEPARATOR: &str = " › ";
 pub const SETTINGS_GROUP_SIGNING: &str = "Commit signing";
 pub const SETTINGS_GROUP_OFFLINE_STORAGE: &str = "Offline storage";
 pub const SETTINGS_GROUP_AGENT_STATUS: &str = "Agent status";
 pub const SETTINGS_DANGER_ROW_LABEL: &str = "Repository overrides";
-pub const SETTINGS_GLOBAL_INVALID_GROUP: &str = "settings-invalid-global";
-pub const SETTINGS_REPOSITORY_INVALID_GROUP: &str = "settings-invalid-repository";
 pub const SETTINGS_DANGER_TITLE: &str = "Danger zone";
 pub const SETTINGS_DANGER_ACTION: &str = "Reset all repository overrides";
 pub const SETTINGS_DANGER_CONFIRM_TITLE: &str = "Reset repository overrides?";
 pub const SETTINGS_DANGER_WARNING: &str =
     "Every overridden setting returns to its inherited value. This cannot be undone.";
 pub const SETTINGS_DANGER_CONFIRM: &str = "Reset overrides";
-pub const SETTINGS_DANGER_KEY: &str = "settings-reset-all";
 pub const JOB_SAVING_SETTING: &str = "Saving setting";
 
 pub struct SettingCopy {
@@ -294,7 +290,6 @@ pub const fn page_section_title(page: ManagedPage, scope: SettingScope) -> Optio
 }
 
 pub const SIGNING_LOAD_FAILED: &str = "Commit signing settings could not be loaded";
-pub const SIGNING_LOAD_GROUP: &str = "settings-signing-load";
 pub const JOB_LOADING_SIGNING: &str = "Reading commit signing settings";
 pub const SIGNING_EFFECTIVE_GROUP: &str = "Active repository";
 pub const SIGNING_NO_REPOSITORY: &str = "No repository open";

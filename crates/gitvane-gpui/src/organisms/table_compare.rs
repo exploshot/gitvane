@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -38,10 +39,10 @@ fn visible(chars: &[usize], view: TableView) -> (Range<usize>, f32) {
 
 fn marker(row: &TableRow) -> &'static str {
     match row.origin {
-        Some(DiffLineOrigin::Addition) => copy::DIFF_MARKER_ADDITION,
-        Some(DiffLineOrigin::Deletion) => copy::DIFF_MARKER_DELETION,
-        _ if row.changed => copy::TABLE_MARKER_CHANGED,
-        _ => copy::DIFF_MARKER_CONTEXT,
+        Some(DiffLineOrigin::Addition) => symbols::DIFF_MARKER_ADDITION,
+        Some(DiffLineOrigin::Deletion) => symbols::DIFF_MARKER_DELETION,
+        _ if row.changed => symbols::TABLE_MARKER_CHANGED,
+        _ => symbols::DIFF_MARKER_CONTEXT,
     }
 }
 
@@ -82,7 +83,7 @@ pub fn table_head(file: usize, sheet: &TableSheet, view: TableView) -> Div {
             cell_body(&shown.header, sheet.chars[column], shown.origin, id)
         })
         .collect();
-    table_row(copy::DIFF_MARKER_CONTEXT, theme::palette().surface, view.x_px - lead, cells)
+    table_row(symbols::DIFF_MARKER_CONTEXT, theme::palette().surface, view.x_px - lead, cells)
 }
 
 pub fn table_line(

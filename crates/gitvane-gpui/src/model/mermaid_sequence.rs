@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::cmp::Reverse;
 
 use crate::copy;
@@ -599,7 +600,7 @@ impl SequenceDiagram {
             nodes.push(PlacedNode::boxed(label.clone(), (column(index), starts[index]), size));
             nodes.push(match destroyed[index] {
                 Some(at) => {
-                    let label = copy::DIAGRAM_DESTROY_MARK.to_owned();
+                    let label = symbols::DIAGRAM_DESTROY_MARK.to_owned();
                     PlacedNode::boxed(label, (column(index), at), (mark, mark))
                 }
                 None => PlacedNode::boxed(label.clone(), (column(index), bottom), size),

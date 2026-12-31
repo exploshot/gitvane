@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::path::{Path, PathBuf};
 
 use gpui::{AsyncApp, Context, Entity, WeakEntity};
@@ -154,7 +155,7 @@ fn report_notes<V: 'static>(
         let key = MessageKey {
             group: GRANTS_MESSAGE_GROUP.to_owned(),
             kind: MessageKind::IdentityNotice,
-            code: Some(paths.join(copy::DETAIL_SEPARATOR)),
+            code: Some(paths.join(symbols::DETAIL_SEPARATOR)),
         };
         messages.update(cx, |messages, cx| {
             messages.push_keyed_lines_in(

@@ -1,6 +1,7 @@
 use super::{confirmation_card, discard_confirmation, modal_footer};
 use crate::molecules::content_layout as layout;
 use crate::organisms::{modal, modal_around};
+use crate::symbols;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Div, ElementId, FocusHandle, ScrollHandle, SharedString, Stateful, div, px, rgb,
@@ -128,7 +129,7 @@ pub fn integration_dialog(
                 .child(text_action(
                     integration_choice_id(slug),
                     if chosen {
-                        copy::marked(copy::MARK_DONE, integration_label(option.operation))
+                        copy::marked(symbols::MARK_DONE, integration_label(option.operation))
                     } else {
                         integration_label(option.operation).to_owned()
                     },

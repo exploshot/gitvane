@@ -1,5 +1,6 @@
 mod forest;
 
+use crate::symbols;
 use forest::ForestState;
 
 use std::cell::RefCell;
@@ -1225,7 +1226,7 @@ fn release_changelog(
             .flatten()
             .chain(marks.iter().copied())
             .collect::<Vec<_>>()
-            .join(copy::DEPENDENCY_CHANGELOG_SEPARATOR);
+            .join(symbols::DEPENDENCY_CHANGELOG_SEPARATOR);
         line(text, !marks.is_empty())
     });
     (header.into_iter().chain(more).chain(releases).collect(), undated)

@@ -1,3 +1,4 @@
+use crate::element_ids;
 use gpui::Context;
 
 use super::coupling::COUPLING_MESSAGE_GROUP;
@@ -32,7 +33,7 @@ impl RepositoryView {
             COUPLING_MESSAGE_GROUP,
             MESSAGE_INSIGHTS_NOTICE_GROUP,
             REPOSITORY_UNAVAILABLE_GROUP,
-            copy::STACK_REMOTE_NOTICE_GROUP,
+            element_ids::STACK_REMOTE_NOTICE_GROUP,
         ]
         .map(|group| self.notice_group(group));
         cx.on_release(move |_, cx| {

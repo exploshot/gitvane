@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
@@ -61,7 +62,7 @@ fn search_budget(query: &PrListQuery) -> u32 {
 
 pub(super) fn count_text(count: usize, partial: bool) -> String {
     if partial {
-        format!("{count}{}", copy::REPO_PR_COUNT_PARTIAL_SUFFIX)
+        format!("{count}{}", symbols::REPO_PR_COUNT_PARTIAL_SUFFIX)
     } else {
         count.to_string()
     }
@@ -272,7 +273,7 @@ fn local_row(record: &LocalPullRequest, now_seconds: i64) -> LocalRowView {
             .chain(record.head_committed_at.map(|at| relative_short(at, now_seconds)))
             .chain([state.to_owned()])
             .collect::<Vec<_>>()
-            .join(copy::DOT_SEPARATOR),
+            .join(symbols::DOT_SEPARATOR),
         committed_at: record.head_committed_at,
     }
 }
@@ -1382,7 +1383,7 @@ impl RepositoryPullRequestsModel {
                 detail: Some(format!(
                     "{}{}",
                     copy::REPO_PR_AMBIGUOUS_PREFIX,
-                    candidates.join(copy::LIST_SEPARATOR)
+                    candidates.join(symbols::LIST_SEPARATOR)
                 )),
             },
             RepositoryPullRequests::Local(records) => {

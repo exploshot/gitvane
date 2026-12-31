@@ -60,7 +60,6 @@ pub const DISMISS_MESSAGE: &str = "Dismiss message";
 pub const COPY_DETAIL: &str = "Copy detail";
 pub const ACTION_RUNNING: &str = "Working…";
 pub const MESSAGE_TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
-pub const REPEAT_SUFFIX: &str = "×";
 pub const TOAST_UNAVAILABLE: &str = "The notification is no longer available.";
 pub const COPY_UNAVAILABLE: &str = "The message is no longer available to copy.";
 

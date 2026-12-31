@@ -1,4 +1,5 @@
 use crate::organisms::modal_around;
+use crate::symbols;
 use gpui::AnyElement;
 
 use crate::atoms::{ActionHandler, action_click};
@@ -20,7 +21,7 @@ pub fn flow_decision_confirmation(
         modal_around(discard_confirmation(
             FLOW_DECISION_CONFIRMATION,
             decision.label(),
-            &subject.join(copy::DOT_SEPARATOR),
+            &subject.join(symbols::DOT_SEPARATOR),
             copy::AGENT_RUNS_FLOW_DECISION_WARNING,
             decision.label(),
             Box::new(action_click(on_action, FlowAction::ConfirmDecision)),

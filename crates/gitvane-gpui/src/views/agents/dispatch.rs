@@ -1,3 +1,4 @@
+use crate::element_ids;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -117,7 +118,7 @@ impl AgentsView {
     ) {
         let work = self.runs_backend.account_preference_question_for(path.clone());
         self.runs_job(
-            RunsJob::new(None, copy::AGENT_RUNS_START_FAILED, copy::AGENT_RUNS_START_GROUP)
+            RunsJob::new(None, copy::AGENT_RUNS_START_FAILED, element_ids::AGENT_RUNS_START_GROUP)
                 .failing(Self::release_task),
             work,
             move |view, question, cx| match question {
@@ -177,7 +178,7 @@ impl AgentsView {
         let mut job = RunsJob::new(
             Some(copy::JOB_STARTING_AGENT_RUN),
             copy::AGENT_RUNS_START_FAILED,
-            copy::AGENT_RUNS_START_GROUP,
+            element_ids::AGENT_RUNS_START_GROUP,
         )
         .failing(on_failed);
         if let Some(start) = start {

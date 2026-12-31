@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -30,7 +31,7 @@ fn account_menu(
                 .items_center()
                 .justify_center()
                 .rounded_full()
-                .child(avatar(copy::ANONYMOUS_INITIALS, theme::ACCOUNT_AVATAR_PX)),
+                .child(avatar(symbols::ANONYMOUS_INITIALS, theme::ACCOUNT_AVATAR_PX)),
             RAIL_ACCOUNT_ID,
             press(action_click(on_chrome, ChromeAction::ToggleAccountMenu)),
         ),

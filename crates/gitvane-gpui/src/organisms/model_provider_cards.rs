@@ -1,3 +1,4 @@
+use crate::symbols;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, Role, SharedString, Stateful, div, px, rgb};
 use gpui_base::v_flex;
@@ -61,7 +62,7 @@ fn control(cards: &ProviderCards, row: &ManagedRow, action: &ManagedAction) -> A
             let label = copy::MODEL_ACTION_COPY_LOGIN;
             let hint: Vec<&str> =
                 [Some(label), row.hint.as_deref()].into_iter().flatten().collect();
-            let hint = hint.join(copy::DOT_SEPARATOR);
+            let hint = hint.join(symbols::DOT_SEPARATOR);
             hinted_icon_button(id, IconName::Copy, label, hint, IconButtonKind::Compact, click)
                 .into_any_element()
         }

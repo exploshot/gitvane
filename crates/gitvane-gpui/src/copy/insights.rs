@@ -1,4 +1,7 @@
-use super::DETAIL_SEPARATOR;
+use crate::symbols::{
+    DETAIL_SEPARATOR, INSIGHTS_LINES_ADDED_SIGN, INSIGHTS_LINES_DELETED_SIGN,
+    INSIGHTS_SELECTED_HOUR_SUFFIX,
+};
 
 pub const JOB_LOADING_INSIGHTS: &str = "Loading repository insights";
 pub const INSIGHTS_FAILED: &str = "Could not load repository insights";
@@ -7,7 +10,6 @@ pub const INSIGHTS_LESS: &str = "Less";
 pub const INSIGHTS_MORE_ACTIVITY: &str = "More";
 pub const INSIGHTS_ADDITIONS: &str = "Additions";
 pub const INSIGHTS_DELETIONS: &str = "Deletions";
-pub const INSIGHTS_LEGEND_BULLET: &str = "\u{25cf} ";
 pub const INSIGHTS_EMPTY: &str = "No commits in this range";
 pub const INSIGHTS_EMPTY_DETAIL: &str = "Pick a longer range or a custom date span.";
 pub const INSIGHTS_UNAVAILABLE_REPOSITORY: &str = "Insights are unavailable for this repository.";
@@ -50,9 +52,6 @@ pub const INSIGHTS_CI_SLOWEST: &str = "Slowest CI jobs";
 pub const INSIGHTS_DEPENDENCIES_SECTION: &str = "Dependencies";
 pub const INSIGHTS_CI_EMPTY: &str = "No CI data loaded for this branch.";
 pub const INSIGHTS_DEPENDENCIES_EMPTY: &str = "No dependency changes in the loaded history.";
-pub const INSIGHTS_SELECTED_HOUR_SUFFIX: &str = ":00";
-pub const INSIGHTS_LINES_ADDED_SIGN: &str = "+";
-pub const INSIGHTS_LINES_DELETED_SIGN: &str = "-";
 
 pub fn insights_volume_summary(count: &str) -> String {
     format!("{} in this range", super::plural(count, "commit", "commits"))

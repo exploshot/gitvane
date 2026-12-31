@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use shared_types::multiplan::{
@@ -39,7 +40,7 @@ fn truncated(text: &str) -> String {
     let mut chars = text.chars();
     let head: String = chars.by_ref().take(theme::MULTIPLAN_EDGE_LABEL_MAX_CHARS).collect();
     match chars.next() {
-        Some(_) => format!("{head}{}", copy::REF_LABEL_ELLIPSIS),
+        Some(_) => format!("{head}{}", symbols::REF_LABEL_ELLIPSIS),
         None => head,
     }
 }

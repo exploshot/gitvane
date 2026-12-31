@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::cmp::Ordering;
 use std::ops::Range;
 
@@ -272,7 +273,7 @@ fn advisory_lines(advisories: &[AdvisoryIdentifier]) -> Vec<String> {
 }
 
 fn version_lines(version: Option<&str>) -> Vec<String> {
-    vec![version.map_or_else(|| copy::DEPENDENCY_CELL_EMPTY.to_owned(), str::to_owned)]
+    vec![version.map_or_else(|| symbols::DEPENDENCY_CELL_EMPTY.to_owned(), str::to_owned)]
 }
 
 pub fn delta_detail(entry: &ClassifiedDelta) -> DependencyDeltaDetailView {

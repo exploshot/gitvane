@@ -1,3 +1,4 @@
+use crate::element_ids;
 use crate::messages::{
     MessageKey, MessageKind, MessageSeverity, ToastAction, push_failure, push_note, push_severity,
 };
@@ -740,7 +741,7 @@ impl RepositoryView {
         let alone = names(&left_in(&found, LeftBehind::LeftAlone));
         let line = copy::submodules_left(&names(&offered), &alone);
         let key = MessageKey {
-            group: copy::SUBMODULES_LEFT_GROUP.to_owned(),
+            group: element_ids::SUBMODULES_LEFT_GROUP.to_owned(),
             kind: MessageKind::RepositorySubmodulesFailed,
             code: Some(self.path.display().to_string()),
         };

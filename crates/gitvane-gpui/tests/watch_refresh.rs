@@ -1,3 +1,4 @@
+use gitvane_gpui::symbols;
 use std::io::Write;
 use std::path::Path;
 use std::process::Stdio;
@@ -374,7 +375,7 @@ fn a_conflict_refreshes_the_working_count_and_keeps_the_selection() {
     let canonical = repository.canonicalize().expect("canonical repository path");
     let count_selector = uncommitted_count_selector(
         canonical.to_str().expect("repository path"),
-        copy::GRAPH_WIP_CONFLICTED,
+        symbols::GRAPH_WIP_CONFLICTED,
     );
     assert!(!mounted.present(count_selector.clone()));
     let merge = git_command(&repository)

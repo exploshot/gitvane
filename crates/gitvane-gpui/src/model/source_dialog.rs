@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::path::Path;
 
 use shared_errors::{Error, Result};
@@ -94,13 +95,13 @@ pub enum RemoteStep {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum SourceField {
-        Url => (copy::CLONE_URL, copy::CLONE_URL_PLACEHOLDER, "url"),
+        Url => (copy::CLONE_URL, symbols::CLONE_URL_PLACEHOLDER, "url"),
         Destination => (
             copy::CLONE_DESTINATION,
             copy::CLONE_DESTINATION_PLACEHOLDER,
             "destination",
         ),
-        Host => (copy::REMOTE_HOST, copy::REMOTE_HOST_PLACEHOLDER, "host"),
+        Host => (copy::REMOTE_HOST, symbols::REMOTE_HOST_PLACEHOLDER, "host"),
         User => (copy::REMOTE_USER, copy::REMOTE_USER_PLACEHOLDER, "user"),
         Port => (copy::REMOTE_PORT, copy::REMOTE_PORT_PLACEHOLDER, "port"),
         Path => (copy::REMOTE_PATH, copy::REMOTE_PATH_PLACEHOLDER, "path"),

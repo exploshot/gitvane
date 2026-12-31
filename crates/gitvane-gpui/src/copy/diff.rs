@@ -17,9 +17,6 @@ pub const TABLE_REFUSED: &str = "the file is too large, has too many rows or col
 pub const TABLE_LOADING: &str = "Loading\u{2026}";
 pub const TABLE_BY_POSITION: &str = "Rows by position";
 pub const TABLE_DESCRIPTION_CHANGED: &str = "description changed";
-pub const TABLE_NOTE_SEPARATOR: &str = " \u{b7} ";
-pub const TABLE_LINE_BREAK: &str = "\u{23ce}";
-pub const TABLE_MARKER_CHANGED: &str = "~";
 pub const SYNTAX_UNRESOLVED_LANGUAGE: &str = "No syntax grammar for this language";
 pub const SYNTAX_THEME_UNBUILDABLE: &str = "Could not build the editor syntax theme";
 pub const SYNTAX_THEME_SUBJECT: &str = "editor";
@@ -65,7 +62,6 @@ pub const PANE_LAYOUT_SAVE_FAILED: &str = "Could not save the diff pane layout";
 pub const DIFF_RESTORE: &str = "Restore graph";
 pub const DIFF_BINARY: &str = "Binary file not shown";
 pub const DIFF_CONTENT_UNCHANGED: &str = "Content unchanged";
-pub const DIFF_AGENT_MARKER: &str = "\u{25cf}";
 pub const DIFF_AGENT_MARKER_LABEL: &str = "Agent suggestion on this line";
 pub const IMAGE_BEFORE: &str = "Before";
 pub const IMAGE_AFTER: &str = "After";
@@ -109,7 +105,6 @@ pub const DESCRIPTION_IMAGE_LIMIT: &str = "A description loads at most twelve im
 
 pub const DESCRIPTION_IMAGES_FAILED: &str = "Could not load images in this description";
 
-pub const IMAGE_KEY_SEPARATOR: &str = ":";
 pub const IMAGE_SWIPE_LABEL: &str = "Reveal after image";
 pub const IMAGE_ABSENT: &str = "No image";
 pub const STATUS_ADDED: &str = "Added";
@@ -123,10 +118,6 @@ pub const STATUS_LETTER_RENAMED: &str = "R";
 pub const STATUS_COPIED: &str = "Copied";
 pub const STATUS_LETTER_COPIED: &str = "C";
 pub const STATUS_LETTER_UNTRACKED: &str = "U";
-pub const STATUS_LETTER_CONFLICTED: &str = "!";
-pub const DIFF_MARKER_ADDITION: &str = "+";
-pub const DIFF_MARKER_DELETION: &str = "−";
-pub const DIFF_MARKER_CONTEXT: &str = " ";
 
 pub const DIFF_CONTEXT_ABOVE: &str = "Show context above";
 pub const DIFF_CONTEXT_BELOW: &str = "Show context below";

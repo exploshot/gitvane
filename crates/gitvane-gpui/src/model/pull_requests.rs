@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -198,7 +199,7 @@ impl PullRequestNotice {
             .chain(self.reason)
             .chain(self.cause.as_deref())
             .collect();
-        (!parts.is_empty()).then(|| parts.join(copy::PR_NOTICE_DETAIL_SEPARATOR))
+        (!parts.is_empty()).then(|| parts.join(symbols::PR_NOTICE_DETAIL_SEPARATOR))
     }
 
     pub fn identity(&self) -> String {

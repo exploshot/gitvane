@@ -7,7 +7,6 @@ pub const WORKTREES_REVEAL: &str = "Reveal";
 pub const WORKTREES_REMOVE: &str = "Remove";
 pub const WORKTREES_EMPTY: &str = "No worktrees match";
 pub const WORKTREES_LOADING: &str = "Reading worktrees";
-pub const WORKTREES_CHANGES_UNKNOWN: &str = "\u{2013}";
 pub const WORKTREES_CLEAN_MARKER: &str = "Clean";
 pub const WORKTREES_COLUMN_NAME: &str = "Name";
 pub const WORKTREES_COLUMN_PATH: &str = "Path";

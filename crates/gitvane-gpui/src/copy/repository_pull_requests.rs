@@ -11,8 +11,6 @@ pub const REPO_PR_SYNC_FAILED_STATUS: &str = "Pull request sync did not complete
 pub const REPO_PR_SYNC_UNSUPPORTED: &str = "This provider does not support pull request sync.";
 pub const REPO_PR_NUMBER_INVALID: &str = "provider returned a non-positive pull request number";
 pub const REPO_PR_SYNC: &str = "Sync";
-pub const REPO_PR_STALE_REMOTE_CODE: &str = "stale-remote";
-pub const REPO_PR_LOCAL_LISTING_CODE: &str = "local-listing";
 pub const REPO_PR_AMBIGUOUS: &str = "Multiple provider repositories match this checkout";
 pub const REPO_PR_AMBIGUOUS_PREFIX: &str = "Candidate repositories: ";
 pub const REPO_PR_STALE_REMOTE_PREFIX: &str = "This repository moved on the provider from ";
@@ -61,7 +59,6 @@ pub const CI_FLAKY_SUFFIX: &str = " flaky";
 pub const CI_RUN_TIME_INVALID: &str = "A CI run reports a completion time that is out of range.";
 pub const CI_NO_DURATIONS: &str = "No completed job durations are available.";
 pub const CI_NO_RUNS: &str = "No completed runs";
-pub const CI_PERCENT_SUFFIX: &str = "%";
 pub const CI_SECONDS_SUFFIX: &str = "s";
 pub const CI_MINUTES_SUFFIX: &str = "m";
 pub const CI_UNAVAILABLE_REPOSITORY: &str = "CI trends are unavailable for this repository.";
@@ -103,7 +100,6 @@ pub const PR_VIEW_GROUP_UNBALANCED: &str = "Parentheses are not balanced.";
 pub const PR_VIEW_GROUP_TOO_DEEP: &str = "Parentheses are nested too deeply.";
 pub const PR_QUERY_HINT_INVALID: &str = "is not a valid value";
 pub const PR_QUERY_HINT_DID_YOU_MEAN: &str = "— did you mean";
-pub const PR_QUERY_HINT_QUESTION: &str = "?";
 pub const PR_QUERY_HINT_IGNORED: &str = "Ignored for now; results are not blocked.";
 
 pub fn pr_query_term_limit(limit: usize) -> String {
@@ -148,7 +144,6 @@ pub const REPO_PR_NO_MATCH: &str = "No pull requests match";
 pub const REPO_PR_CLEAR_FILTERS: &str = "Clear filters";
 pub const REPO_PR_SHOW_OPEN_ONLY: &str = "Show open only";
 pub const REPO_PR_SHOW_ALL_STATES: &str = "Show all states";
-pub const REPO_PR_COUNT_PARTIAL_SUFFIX: &str = "+";
 pub const REPO_PR_VIEWER_UNAVAILABLE: &str =
     "Could not read provider accounts; review filters are unavailable";
 pub const REPO_PR_TEAMS_UNAVAILABLE: &str =
@@ -294,17 +289,13 @@ pub const PR_VIEW_REVIEW_REQUESTED_NAME: &str = "Review requested";
 pub const PR_VIEW_REVIEW_REQUESTED_QUERY: &str = "review-requested:@me";
 pub const PR_VIEW_MY_TEAMS_NAME: &str = "My teams";
 pub const PR_VIEW_MY_TEAMS_QUERY: &str = "team-review-requested:@me";
-pub const PR_VIEW_TEAMS_UNKNOWN_MARK: &str = "?";
 pub const PR_VIEW_TEAMS_UNKNOWN_HINT: &str =
     "Team review requests are not counted: this account's teams are not known";
 pub const PR_VIEW_MINE_NAME: &str = "Mine";
 pub const PR_VIEW_MINE_QUERY: &str = "author:@me";
 pub const PR_VIEW_DRAFTS_NAME: &str = "Drafts";
-pub const PR_VIEW_DRAFTS_QUERY: &str = "is:draft";
 pub const PR_VIEW_FAILING_CI_NAME: &str = "Failing CI";
-pub const PR_VIEW_FAILING_CI_QUERY: &str = "ci:failure";
 pub const PR_VIEW_ALL_NAME: &str = "No filter";
-pub const PR_VIEW_ALL_QUERY: &str = "";
 pub const PR_VIEW_SAVE: &str = "Save view";
 pub const PR_TAKE_MARKED_OFFLINE: &str = "Take selected offline";
 pub const PR_TAKE_REPOSITORY_OFFLINE: &str = "Keep pull requests available offline";
@@ -327,7 +318,6 @@ pub fn pr_counted_label(label: &str, count: Option<&str>) -> String {
 pub const PR_HEADER_MORE: &str = "More";
 pub const PR_HEADER_SCOPE_TITLE: &str = "View";
 pub const REPO_PR_SCOPE_CUSTOM: &str = "Custom";
-pub const PR_VIEW_REMOVE: &str = "\u{d7}";
 pub const PR_VIEW_EMPTY_QUERY: &str = "Enter a filter before saving a view.";
 
 pub fn pr_view_unsupported(qualifier: &str) -> String {

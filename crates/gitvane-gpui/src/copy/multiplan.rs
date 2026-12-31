@@ -1,4 +1,5 @@
-use super::{DOT_SEPARATOR, plural};
+use super::plural;
+use crate::symbols::DOT_SEPARATOR;
 
 pub const MULTIPLAN_TAB: &str = "Multiplan";
 pub const MULTIPLAN_RETRY_ACTION: &str = "Retry";

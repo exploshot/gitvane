@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::ffi::OsStr;
 use std::path::Path;
 
@@ -30,7 +31,7 @@ fn consent_row(grant: &RemoteDeploymentConsentGrant) -> ManagedRow {
         .iter()
         .map(|artifact| artifact.binary_version.as_str())
         .collect::<Vec<_>>()
-        .join(copy::LIST_SEPARATOR);
+        .join(symbols::LIST_SEPARATOR);
     let lines = [
         grant.proxy_jump.as_ref().map(|jump| copy::labelled(copy::ENGINE_CONSENT_PROXY_JUMP, jump)),
         grant

@@ -1,3 +1,4 @@
+use crate::element_ids;
 use std::path::PathBuf;
 
 use gpui::{Context, EventEmitter};
@@ -28,7 +29,7 @@ impl AgentsView {
                 if let Err(error) = self.model.ask_release_stop() {
                     report_to(
                         &self.messages,
-                        copy::FLOWS_START_GROUP,
+                        element_ids::FLOWS_START_GROUP,
                         MessageKind::FlowLibraryFailed,
                         None,
                         copy::RELEASE_STOP_FAILED,
@@ -74,7 +75,7 @@ impl AgentsView {
         let job = RunsJob::pending(
             copy::JOB_RELEASE_PREVIEW,
             copy::RELEASE_PREVIEW_FAILED,
-            copy::FLOWS_START_GROUP,
+            element_ids::FLOWS_START_GROUP,
         )
         .failing(|view| view.model.release.finish_load());
         self.runs_job(
@@ -98,7 +99,7 @@ impl AgentsView {
         let job = RunsJob::pending(
             copy::JOB_RELEASE_RUN,
             copy::RELEASE_RUN_FAILED,
-            copy::FLOWS_START_GROUP,
+            element_ids::FLOWS_START_GROUP,
         )
         .failing(|view| view.model.release.finish_load());
         self.runs_job(
@@ -124,7 +125,7 @@ impl AgentsView {
         let job = RunsJob::pending(
             copy::JOB_RELEASE_STOP,
             copy::RELEASE_STOP_FAILED,
-            copy::FLOWS_START_GROUP,
+            element_ids::FLOWS_START_GROUP,
         )
         .failing(|view| {
             view.model.close_stopped_release();

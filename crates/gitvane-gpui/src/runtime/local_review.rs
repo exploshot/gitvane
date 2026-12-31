@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -144,7 +145,7 @@ fn history_row(report: &LocalAgentReviewReport, run: Option<&AgentRun>) -> Strin
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
-        .join(copy::DOT_SEPARATOR)
+        .join(symbols::DOT_SEPARATOR)
 }
 
 fn agent_digest(

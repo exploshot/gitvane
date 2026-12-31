@@ -1,3 +1,5 @@
+use crate::element_ids;
+use crate::symbols;
 use std::path::Path;
 
 use gitvane_core::agent_run_choice_copy::agent_run_fork_confirmation_prompt;
@@ -95,7 +97,7 @@ impl AgentsView {
                 question.selector = AGENT_ACCESS_FORK_MODAL_SELECTOR;
                 question.title = copy::AGENT_ACCESS_FORK_TITLE;
                 question.body = Some(match question.body {
-                    Some(label) => format!("{label}{}{prompt}", copy::DOT_SEPARATOR),
+                    Some(label) => format!("{label}{}{prompt}", symbols::DOT_SEPARATOR),
                     None => prompt,
                 });
                 question.options = &[];
@@ -142,7 +144,7 @@ impl AgentsView {
             RunsJob::new(
                 Some(copy::JOB_SAVING_AGENT_ACCESS),
                 copy::AGENT_ACCESS_SAVE_FAILED,
-                copy::AGENT_ACCESS_GROUP,
+                element_ids::AGENT_ACCESS_GROUP,
             ),
             work,
             move |view, (), cx| {
@@ -170,7 +172,7 @@ impl AgentsView {
             RunsJob::new(
                 Some(copy::JOB_SAVING_AGENT_ACCESS),
                 copy::AGENT_ACCESS_SAVE_FAILED,
-                copy::AGENT_ACCESS_GROUP,
+                element_ids::AGENT_ACCESS_GROUP,
             ),
             work,
             |view, (), cx| view.retry_pending_start(cx),
@@ -195,7 +197,7 @@ impl AgentsView {
             RunsJob::new(
                 Some(copy::JOB_SAVING_AGENT_ACCESS),
                 copy::AGENT_ACCESS_SAVE_FAILED,
-                copy::AGENT_ACCESS_GROUP,
+                element_ids::AGENT_ACCESS_GROUP,
             ),
             work,
             |view, (), cx| view.retry_pending_start(cx),

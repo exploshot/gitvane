@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::symbols;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
@@ -72,7 +73,8 @@ pub(super) fn comparison_section(blocks: &[(&'static str, Vec<String>)]) -> Opti
 fn chain_row(hops: &[String]) -> Option<AnyElement> {
     let end = hops.len().checked_sub(1)?;
     let links = hops.iter().enumerate().flat_map(|(index, hop)| {
-        let arrow = (index > 0).then(|| meta_text(copy::DEPENDENCY_CHAIN_ARROW).into_any_element());
+        let arrow =
+            (index > 0).then(|| meta_text(symbols::DEPENDENCY_CHAIN_ARROW).into_any_element());
         let tone = if index == end { BadgeTone::Accent } else { BadgeTone::Neutral };
         let chip = outline_chip(SharedString::from(hop.clone()), tone, ChipSize::Compact);
         arrow.into_iter().chain([chip.into_any_element()])

@@ -1,4 +1,5 @@
-use super::{About, DOT_SEPARATOR};
+use super::About;
+use crate::symbols::DOT_SEPARATOR;
 
 pub const CHECKS_TITLE: &str = "Checks";
 pub const CHECKS_EMPTY: &str = "No checks.";
@@ -15,7 +16,6 @@ pub const JOB_LOADING_CHECKS: &str = "Loading checks";
 pub const JOB_SAVING_CHECK: &str = "Saving check";
 pub const JOB_REMOVING_CHECK: &str = "Removing check";
 pub const CHECKS_FAILED: &str = "Could not change or load the checks";
-pub const CHECKS_GROUP: &str = "local-checks";
 
 pub const CHECKS_ABOUT: About = [
     "Commands that run in a virtual machine on the changes of a flow.",

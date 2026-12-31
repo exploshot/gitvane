@@ -87,8 +87,6 @@ pub const REVIEW_UNKNOWN: &str =
     "It is not known whether the review arrived. It stays in the outbox.";
 pub const REVIEW_UNCONFIRMED: &str =
     "The review was not confirmed as sent. Check the outbox and the pull request.";
-pub const REVIEW_PATH_CHANGE_SEPARATOR: &str = " \u{2192} ";
-pub const REVIEW_NOTICE_SEPARATOR: &str = "  ";
 pub const REVIEW_MODE_LABEL: &str = "mode ";
 pub const REVIEW_PREVIOUS_FILE: &str = "Previous file";
 pub const REVIEW_NEXT_FILE: &str = "Next file";
@@ -191,7 +189,6 @@ pub const REVIEW_IMAGE_UNLINKED: &str = "Link a local repository to preview chan
 pub const REVIEW_LOCAL_DIFF_MISSING: &str =
     "The linked repository has no local diff for this file; showing the provider diff";
 pub const REVIEW_PATCH_NO_FILE: &str = "Select a file to download its patch";
-pub const REVIEW_PATCH_FALLBACK_NAME: &str = "file.patch";
 pub const REVIEW_PATCH_SUFFIX: &str = ".patch";
 pub const JOB_EXPORTING_PATCH: &str = "Saving patch";
 pub const REVIEW_PATCH_EXPORT_FAILED: &str = "Could not save the patch";

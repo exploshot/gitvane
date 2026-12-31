@@ -1,4 +1,5 @@
 use super::{DETACHED_HEAD, plural};
+use crate::symbols::DETAIL_SEPARATOR;
 use shared_types::text_safety::escape_control;
 
 pub const HISTORY_SCOPE_DETACHED: &str = "History list is unavailable";
@@ -32,9 +33,6 @@ pub fn open_preview_summary(branch: Option<&str>, dirty_files: usize) -> String 
 }
 
 pub const OPEN_SUMMARY_SAVE_FAILED: &str = "Could not save the repository summary";
-pub const SIDEBAR_COUNT_UNKNOWN: &str = "—";
-pub const SECTION_COUNT_UNAVAILABLE: &str = "?";
-pub const SECTION_COUNT_LOADING: &str = "…";
 pub const BRANCH_NO_UPSTREAM: &str = "No upstream configured";
 pub const UPSTREAM_GONE: &str = "upstream not on the remote";
 
@@ -221,10 +219,7 @@ pub fn relative_elapsed(amount: i64, suffix: &str) -> String {
 }
 pub const GRAPH_WIP_LABEL: &str = "WIP";
 pub const GRAPH_WIP_CURRENT: &str = "Current workspace";
-pub const GRAPH_WIP_CONFLICTED: &str = "!";
 pub const GRAPH_WIP_MODIFIED: &str = "M";
-pub const GRAPH_WIP_ADDED: &str = "+";
-pub const GRAPH_WIP_DELETED: &str = "\u{2212}";
 pub const GRAPH_WIP_OPEN_WORKTREE: &str = "Open Worktree";
 pub const GRAPH_WIP_CONFLICTED_NOUN: &str = "conflicted file";
 pub const GRAPH_WIP_MODIFIED_NOUN: &str = "modified file";
@@ -267,7 +262,6 @@ pub fn graph_wip_count(symbol: &str, count: usize) -> String {
     format!("{symbol} {count}")
 }
 
-pub const REF_LABEL_ELLIPSIS: &str = "\u{2026}";
 pub const GRAPH_REF_MENU_CURRENT: &str = "Current";
 pub const GRAPH_REF_MENU_READ_ONLY: &str = "No checkout from here";
 pub const GRAPH_REF_KIND_LOCAL: &str = "Local branch";
@@ -294,7 +288,6 @@ pub fn ref_overflow(count: usize) -> String {
 }
 pub const REPOSITORY_REFRESH: &str = "Refresh";
 pub const REPOSITORY_SETTINGS: &str = "Settings";
-pub const DETAIL_SEPARATOR: &str = " \u{b7} ";
 
 pub fn commit_count(count: u32) -> String {
     super::plural(count, "commit", "commits")

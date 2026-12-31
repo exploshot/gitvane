@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::symbols;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -683,7 +684,11 @@ fn tree_header(
 fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
     let toggle = text_action(
         REVIEW_TREE_TOGGLE_ID,
-        if props.tree_collapsed { copy::REVIEW_TREE_EXPAND } else { copy::REVIEW_TREE_COLLAPSE },
+        if props.tree_collapsed {
+            symbols::REVIEW_TREE_EXPAND
+        } else {
+            symbols::REVIEW_TREE_COLLAPSE
+        },
         action_press(on_action, ReviewAction::ToggleTree),
     );
     let frame = pane(props.tree_width);

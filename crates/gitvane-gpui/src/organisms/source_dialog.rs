@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::symbols;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, SharedString, Stateful, div, px};
 use gpui_component::scroll::Scrollable;
@@ -123,7 +124,7 @@ fn directory_rows(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
     let parent = form.parent_path().map(|_| {
         list_row(
             SharedString::from(SOURCE_PARENT_ID),
-            copy::REMOTE_PARENT_DIRECTORY,
+            symbols::REMOTE_PARENT_DIRECTORY,
             SourceDialogAction::ParentDirectory,
             on_action,
         )

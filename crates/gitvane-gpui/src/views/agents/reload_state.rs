@@ -1,3 +1,4 @@
+use crate::element_ids;
 use std::time::{Duration, Instant};
 
 use super::AgentsView;
@@ -42,7 +43,7 @@ impl RunsJob {
     }
 
     pub fn load(label: Option<&'static str>) -> Self {
-        Self::new(label, copy::AGENT_RUNS_LOAD_FAILED, copy::AGENT_RUNS_LOAD_GROUP)
+        Self::new(label, copy::AGENT_RUNS_LOAD_FAILED, element_ids::AGENT_RUNS_LOAD_GROUP)
     }
 
     pub fn failing(self, failed: fn(&mut AgentsView)) -> Self {
@@ -58,7 +59,7 @@ impl RunsJob {
     }
 
     pub fn action(label: &'static str, failure: &'static str) -> Self {
-        Self::pending(label, failure, copy::FLOWS_ACTION_GROUP)
+        Self::pending(label, failure, element_ids::FLOWS_ACTION_GROUP)
     }
 }
 

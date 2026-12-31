@@ -1,3 +1,4 @@
+use crate::element_ids;
 use crate::messages::{MessageCentre, dismiss_group};
 use crate::views::bind;
 use std::rc::Rc;
@@ -43,7 +44,7 @@ fn report_search(
     detail: String,
     cx: &mut App,
 ) {
-    report_settings_failure(messages, copy::AI_HELP_FIND_GROUP, None, summary, detail, cx);
+    report_settings_failure(messages, element_ids::AI_HELP_FIND_GROUP, None, summary, detail, cx);
 }
 
 impl SettingsView {
@@ -77,7 +78,7 @@ impl SettingsView {
                                 .update(cx, |view, cx| {
                                     report_settings_failure(
                                         &view.messages,
-                                        copy::AI_HELP_LOAD_GROUP,
+                                        element_ids::AI_HELP_LOAD_GROUP,
                                         None,
                                         copy::AI_HELP_LOAD_FAILED,
                                         error.to_string(),
@@ -120,7 +121,7 @@ impl SettingsView {
             }
             match outcome {
                 Ok(overview) => {
-                    dismiss_group(&view.messages, copy::AI_HELP_LOAD_GROUP, cx);
+                    dismiss_group(&view.messages, element_ids::AI_HELP_LOAD_GROUP, cx);
                     let discovery_address = view.ai_help.form.address.trim().to_owned();
                     let discovery_choice = view.ai_help.form.choice;
                     view.ai_help.form.reload(&view.ai_help.saved, &overview.status.settings);
@@ -142,7 +143,7 @@ impl SettingsView {
                     }
                     report_settings_failure(
                         &view.messages,
-                        copy::AI_HELP_LOAD_GROUP,
+                        element_ids::AI_HELP_LOAD_GROUP,
                         None,
                         copy::AI_HELP_LOAD_FAILED,
                         error.to_string(),
@@ -231,12 +232,12 @@ impl SettingsView {
         self.ai_help.form.invalidate_test();
         match self.ai_help.form.submit_with_accounts(&self.ai_help.accounts) {
             Ok(command) => {
-                dismiss_group(&self.messages, copy::AI_HELP_LOAD_GROUP, cx);
+                dismiss_group(&self.messages, element_ids::AI_HELP_LOAD_GROUP, cx);
                 self.run_managed(command, cx);
             }
             Err(refusal) => report_settings_failure(
                 &self.messages,
-                copy::AI_HELP_LOAD_GROUP,
+                element_ids::AI_HELP_LOAD_GROUP,
                 None,
                 refusal.summary(),
                 refusal.summary().to_owned(),
@@ -283,7 +284,7 @@ impl SettingsView {
                     Ok(AiHelpDiscovery::Found { models, problems }) => {
                         view.ai_help.discovered_models = models;
                         if problems.is_empty() {
-                            dismiss_group(&messages, copy::AI_HELP_FIND_GROUP, cx);
+                            dismiss_group(&messages, element_ids::AI_HELP_FIND_GROUP, cx);
                         } else {
                             let lines = copy::ai_help_search_lines(&[], &problems);
                             report_search(&messages, copy::AI_HELP_FIND_FAILED, lines, cx);
@@ -343,7 +344,7 @@ impl SettingsView {
                             Some(copy::ai_help_test_result(&report)),
                             false,
                         ) {
-                            dismiss_group(&view.messages, copy::AI_HELP_TEST_GROUP, cx);
+                            dismiss_group(&view.messages, element_ids::AI_HELP_TEST_GROUP, cx);
                         }
                     }
                     Err(error) if is_cancelled(&error) => {}
@@ -351,7 +352,7 @@ impl SettingsView {
                         view.ai_help.form.accept_test(&settings, None, true);
                         report_settings_failure(
                             &messages,
-                            copy::AI_HELP_TEST_GROUP,
+                            element_ids::AI_HELP_TEST_GROUP,
                             None,
                             copy::AI_HELP_TEST_FAILED,
                             error.to_string(),

@@ -1,9 +1,9 @@
 use crate::molecules::content_layout as layout;
+use crate::symbols;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{IconName, IconSize, TooltipExt, icon_sized, press, pressable, ref_chip};
-use crate::copy;
 use crate::element_ids::SIDEBAR_HEAD_CHIP_ID;
 use crate::model::{HeadChip, RefRowKind};
 use crate::theme;
@@ -39,8 +39,12 @@ pub fn head_chip(
         .child(ref_chip(chip.name.clone(), Some(chip.color), RefRowKind::LocalBranch))
         .children(chip.tracking.map(|(ahead, behind)| {
             layout::row(px(theme::SPACE_4_PX))
-                .children((ahead > 0).then(|| counter(copy::AHEAD_PREFIX, ahead, palette.success)))
-                .children((behind > 0).then(|| counter(copy::BEHIND_PREFIX, behind, palette.blue)))
+                .children(
+                    (ahead > 0).then(|| counter(symbols::AHEAD_PREFIX, ahead, palette.success)),
+                )
+                .children(
+                    (behind > 0).then(|| counter(symbols::BEHIND_PREFIX, behind, palette.blue)),
+                )
         }))
         .child(
             layout::inline(px(theme::SPACE_4_PX))

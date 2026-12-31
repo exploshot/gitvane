@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
@@ -69,7 +70,7 @@ pub fn trimmed_body(node: &CommitNode) -> Option<SharedString> {
 pub fn initials(name: &str) -> String {
     let words: Vec<&str> = name.split_whitespace().collect();
     let letters: String = match words.as_slice() {
-        [] => copy::ANONYMOUS_INITIALS.to_owned(),
+        [] => symbols::ANONYMOUS_INITIALS.to_owned(),
         [only] => only.chars().take(INITIALS_LENGTH).collect(),
         [first, .., last] => first.chars().take(1).chain(last.chars().take(1)).collect(),
     };
@@ -138,7 +139,7 @@ super::enum_metadata! {
         Renamed => (copy::STATUS_RENAMED, copy::STATUS_LETTER_RENAMED),
         Copied => (copy::STATUS_COPIED, copy::STATUS_LETTER_COPIED),
         Untracked => (copy::GROUP_UNTRACKED, copy::STATUS_LETTER_UNTRACKED),
-        Conflicted => (copy::STATUS_CONFLICTED, copy::STATUS_LETTER_CONFLICTED),
+        Conflicted => (copy::STATUS_CONFLICTED, symbols::STATUS_LETTER_CONFLICTED),
     }
     label: &'static str = 0;
     letter: &'static str = 1;

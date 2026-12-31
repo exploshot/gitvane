@@ -1,3 +1,5 @@
+use crate::element_ids;
+use crate::symbols;
 pub(crate) use shared_types::text_safety::escape_control;
 use std::collections::{BTreeMap, HashSet};
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
@@ -1205,11 +1207,14 @@ impl MessageCentre {
         cx: &mut Context<Self>,
     ) {
         let codes: Vec<&str> = notices.iter().map(|(code, _, _)| code.as_str()).collect();
-        self.dismiss_group_except(copy::SAVED_REJECTION_GROUP, &codes, cx);
+        self.dismiss_group_except(element_ids::SAVED_REJECTION_GROUP, &codes, cx);
         for (code, summary, detail) in notices {
             let key = MessageKey {
                 code: Some(code.clone()),
-                ..MessageKey::bare(copy::SAVED_REJECTION_GROUP, MessageKind::SavedFilterRejected)
+                ..MessageKey::bare(
+                    element_ids::SAVED_REJECTION_GROUP,
+                    MessageKind::SavedFilterRejected,
+                )
             };
             self.push_keyed_severity(
                 key,
@@ -1335,7 +1340,7 @@ impl MessageCentre {
         groups: &BTreeMap<&str, Vec<String>>,
         cx: &mut Context<Self>,
     ) {
-        let prefix = format!("{scope}{}", copy::DOT_SEPARATOR);
+        let prefix = format!("{scope}{}", symbols::DOT_SEPARATOR);
         self.dismiss_matching(
             |key| {
                 key.kind == MessageKind::WorktreeStatusFailed

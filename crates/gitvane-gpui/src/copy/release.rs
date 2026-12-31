@@ -5,7 +5,6 @@ pub const RELEASE_TO: &str = "To tag";
 pub const RELEASE_BUILD: &str = "Build release notes";
 pub const RELEASE_COPY: &str = "Copy Markdown";
 pub const RELEASE_EXPORT: &str = "Export Markdown";
-pub const RELEASE_EXPORT_FILENAME: &str = "gitvane-changelog.md";
 pub const RELEASE_LINKING: &str = "Loading pull requests for the links...";
 pub const RELEASE_BREAKING: &str = "Breaking changes";
 pub const RELEASE_EMPTY: &str = "There are no commits between these tags.";

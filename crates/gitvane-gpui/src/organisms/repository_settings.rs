@@ -1,5 +1,6 @@
 use crate::molecules::content_layout as layout;
 use crate::organisms::modal_around;
+use crate::symbols;
 use git_engine::AgentWorktreeHoldings;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, rgb};
@@ -312,7 +313,7 @@ fn kept_row(loaded_at: i64, row: &KeptRow, on_action: &RepositorySettingsHandler
     let name = div().min_w_0().truncate().child(path.clone()).into_any_element();
     let heading = RowHeading {
         name: Some(name),
-        note: Some(note.join(copy::DOT_SEPARATOR).into()),
+        note: Some(note.join(symbols::DOT_SEPARATOR).into()),
         ..RowHeading::new(path, &copy::ABOUT_ROW_KEPT_RUN)
     };
     let action_id = move |label| SharedString::from(format!("{key}-{label}"));

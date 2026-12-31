@@ -1,4 +1,4 @@
-use super::DOT_SEPARATOR;
+use crate::symbols::DOT_SEPARATOR;
 
 pub const WORKING_TITLE: &str = "Working tree";
 pub const JOB_LOADING_WORKING: &str = "Loading working tree";

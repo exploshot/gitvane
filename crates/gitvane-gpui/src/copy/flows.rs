@@ -1,10 +1,9 @@
+use crate::symbols::DOT_SEPARATOR;
 use shared_types::flow::FlowLimits;
 use workspace_runtime::flow_edit::FlowChange;
 use workspace_runtime::flows::{
     FLOW_AGENT_ANTIGRAVITY, FLOW_AGENT_AUTOMATIC, FLOW_AGENT_CLAUDE, FLOW_AGENT_CODEX,
 };
-
-use super::DOT_SEPARATOR;
 
 pub const FLOWS_SELECT_PROMPT: &str = "Select a flow to see its steps and runs.";
 pub const FLOWS_SEARCH_PLACEHOLDER: &str = "Search flows";
@@ -21,8 +20,6 @@ pub const FLOW_DUPLICATE: &str = "Duplicate";
 pub const FLOW_ARCHIVE: &str = "Archive";
 pub const FLOW_RESTORE: &str = "Restore";
 pub const FLOW_STATE_ARCHIVED: &str = "Archived";
-pub const FLOWS_LOAD_GROUP: &str = "flows-load";
-pub const FLOWS_ACTION_GROUP: &str = "flows-action";
 pub const FLOWS_LOAD_FAILED: &str = "Flow library unavailable";
 pub const FLOWS_CREATE_FAILED: &str = "Flow could not be created";
 pub const FLOWS_IMPORT_FAILED: &str = "Flow could not be imported";
@@ -36,7 +33,6 @@ pub const JOB_IMPORTING_FLOW: &str = "Importing flow";
 pub const JOB_DUPLICATING_FLOW: &str = "Duplicating flow";
 pub const JOB_ARCHIVING_FLOW: &str = "Archiving flow";
 pub const JOB_RESTORING_FLOW: &str = "Restoring flow";
-pub const FLOWS_OPEN_GROUP: &str = "flows-open";
 pub const FLOWS_OPEN_FAILED: &str = "Flow could not be opened";
 pub const JOB_OPENING_FLOW: &str = "Opening flow";
 pub const FLOW_RUN: &str = "Run flow";
@@ -65,7 +61,6 @@ pub const FLOW_RUN_NEEDS_BRANCH: &str = "Enter a target branch.";
 pub const FLOW_RUN_NEEDS_REPOSITORY: &str = "Open a repository to run this flow in.";
 pub const FLOW_RUN_REPOSITORY_LABEL: &str = "Repository";
 pub const JOB_STARTING_FLOW: &str = "Starting flow";
-pub const FLOWS_START_GROUP: &str = "flows-start";
 pub const FLOWS_START_FAILED: &str = "Flow could not be started";
 pub const FLOW_TAB_RUNS: &str = "Runs";
 pub const FLOW_RUNS_REFRESH: &str = "Refresh";
@@ -75,7 +70,6 @@ pub const FLOW_RUNS_FILTER_COMPLETED: &str = "Completed";
 pub const FLOW_RUNS_FILTER_FAILED: &str = "Failed";
 pub const FLOW_RUNS_EMPTY: &str = "This flow has not run yet.";
 pub const FLOW_RUNS_EMPTY_FILTERED: &str = "No runs match this filter.";
-pub const FLOW_RUNS_GROUP: &str = "flows-runs";
 pub const FLOW_RUNS_FAILED: &str = "Flow executions unavailable";
 pub const JOB_LOADING_RUNS: &str = "Loading flow executions";
 pub const FLOW_RUN_DETAIL_VERSION: &str = "Flow version";
@@ -208,13 +202,11 @@ pub fn flow_agent_label(value: &str) -> &str {
 }
 pub const FLOW_INSPECTOR_DISCONNECT: &str = "Disconnect";
 pub const FLOW_INSPECTOR_LIMITS_TITLE: &str = "Limits";
-pub const FLOW_EDIT_GROUP: &str = "flows-edit";
 pub const FLOW_EDIT_REJECTED: &str = "Flow edit rejected";
 pub const FLOW_VALIDATE_REJECTED: &str = "Flow is not valid";
 pub const FLOW_VALIDATE_PASSED: &str = "No problems found";
 pub const FLOW_SAVE_DRAFT_FAILED: &str = "Draft could not be saved";
 pub const FLOW_SAVE_VERSION_FAILED: &str = "Version could not be saved";
-pub const FLOW_SAVE_GROUP: &str = "flows-save";
 pub const JOB_SAVING_DRAFT: &str = "Saving flow draft";
 pub const JOB_SAVING_VERSION: &str = "Saving flow version";
 

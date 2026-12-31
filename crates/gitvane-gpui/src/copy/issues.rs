@@ -1,3 +1,4 @@
+use crate::symbols::DETAIL_SEPARATOR;
 use shared_types::jira_outbox::JiraEntryError;
 
 pub const ISSUES_TITLE: &str = "Issues";
@@ -26,7 +27,6 @@ pub const ISSUE_OPEN: &str = "Open";
 pub const ISSUE_START_WORK: &str = "Start work";
 pub const ISSUE_LINK: &str = "Link";
 pub const ISSUE_NO_STATE: &str = "state unavailable";
-pub const ISSUE_NO_UPDATED: &str = "\u{2014}";
 pub const ISSUE_UNASSIGNED: &str = "unassigned";
 pub const ISSUE_COMMENT_NO_AUTHOR: &str = "no author";
 
@@ -89,7 +89,6 @@ pub fn issue_branch_created(branch: &str, repository: &str) -> String {
 pub const ISSUES_LINKED: &str = "Issue tracker linked.";
 pub const ISSUES_LIST_FAILURE: &str = "Some issues could not be listed";
 pub const ISSUES_FAILURE_UNKNOWN_SOURCE: &str = "An unknown tracker connection";
-pub const ISSUES_FAILURE_SEPARATOR: &str = "; ";
 pub const ISSUES_FAILURE_SIGN_IN: &str = "Sign in to the tracker";
 pub const ISSUES_FAILURE_PERMISSION: &str = "The tracker denied access";
 pub const ISSUES_FAILURE_NETWORK: &str = "The tracker could not be reached";
@@ -124,7 +123,6 @@ pub const ISSUE_FIELD_TYPE: &str = "Type";
 pub const ISSUE_FIELD_REPORTER: &str = "Reporter";
 pub const ISSUE_FIELD_ASSIGNEES: &str = "Assignees";
 pub const ISSUE_LABELS: &str = "Labels";
-pub const ISSUE_TAGS_OVERFLOW: &str = "...";
 pub const ISSUE_ALL_TAGS: &str = "All labels";
 pub const ISSUE_MORE_NOT_SHOWN: &str = "more not shown";
 
@@ -200,19 +198,19 @@ pub const PROVIDER_CARD_NO_REVIEW: &str = "No review decision";
 
 pub fn issue_comment_line(author: Option<&str>, body: &str) -> String {
     match author {
-        Some(author) => format!("{author}{}{body}", super::DETAIL_SEPARATOR),
+        Some(author) => format!("{author}{}{body}", DETAIL_SEPARATOR),
         None => body.to_owned(),
     }
 }
 
 pub fn issue_linked_line(link_type: &str, id: &str, summary: &str) -> String {
-    format!("{link_type} {id}{}{summary}", super::DETAIL_SEPARATOR)
+    format!("{link_type} {id}{}{summary}", DETAIL_SEPARATOR)
 }
 
 pub fn issue_relation(relation: &str, count: usize) -> String {
     let mut letters = relation.chars();
     let first: String = letters.next().into_iter().flat_map(char::to_uppercase).collect();
-    format!("{first}{}{}{count}", letters.as_str(), super::DETAIL_SEPARATOR)
+    format!("{first}{}{}{count}", letters.as_str(), DETAIL_SEPARATOR)
 }
 
 pub fn provider_card_checks(
@@ -229,7 +227,7 @@ pub fn provider_card_checks(
 }
 
 pub fn issue_source_label(connection: &str, project: &str) -> String {
-    format!("{connection}{}{project}", super::DETAIL_SEPARATOR)
+    format!("{connection}{}{project}", DETAIL_SEPARATOR)
 }
 
 pub fn issue_source_chosen(label: &str) -> String {
@@ -237,7 +235,7 @@ pub fn issue_source_chosen(label: &str) -> String {
 }
 
 pub fn provider_card_link(id: &str, title: &str) -> String {
-    format!("{id}{}{title}", super::DETAIL_SEPARATOR)
+    format!("{id}{}{title}", DETAIL_SEPARATOR)
 }
 pub const JIRA_APPLY_TRANSITION: &str = "Transition";
 

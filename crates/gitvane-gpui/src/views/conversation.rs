@@ -1,3 +1,4 @@
+use crate::element_ids;
 use gpui::{AsyncApp, Context, Entity, WeakEntity};
 use shared_errors::Result;
 
@@ -27,7 +28,7 @@ pub fn spawn_conversation<V: 'static>(
                     Ok(_) => {}
                     Err(error) => messages.update(cx, |messages, cx| {
                         let key = MessageKey::bare(
-                            copy::PR_CONVERSATION_GROUP,
+                            element_ids::PR_CONVERSATION_GROUP,
                             MessageKind::PullRequestNotice,
                         );
                         let detail = Some(failure_detail(&error));

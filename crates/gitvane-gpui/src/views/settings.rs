@@ -1,3 +1,4 @@
+use crate::element_ids;
 use crate::messages::{
     MessageCentre, MessageKey, MessageKind, MessageSeverity, ToastAction, dismiss_group,
     failure_detail, guest_image_refused, push_failure, push_note, push_severity,
@@ -112,13 +113,13 @@ pub(super) fn report_row_failures(
     let failing: Vec<&str> =
         rows.iter().filter(|row| row.failure.is_some()).map(|row| row.id.as_str()).collect();
     messages.update(cx, |messages, cx| {
-        messages.dismiss_group_except(copy::MANAGED_LOAD_GROUP, &failing, cx)
+        messages.dismiss_group_except(element_ids::MANAGED_LOAD_GROUP, &failing, cx)
     });
     for (row, (summary, detail)) in rows.iter().filter_map(|row| Some((row, row.failure.as_ref()?)))
     {
         report_settings_failure(
             messages,
-            copy::MANAGED_LOAD_GROUP,
+            element_ids::MANAGED_LOAD_GROUP,
             Some(row.id.clone()),
             summary,
             detail.clone(),
@@ -135,13 +136,13 @@ fn load_state(
 ) -> SettingsState {
     match SettingsDocument::load(store, common) {
         Ok(document) => {
-            dismiss_group(messages, copy::SETTINGS_LOAD_GROUP, cx);
+            dismiss_group(messages, element_ids::SETTINGS_LOAD_GROUP, cx);
             SettingsState::Loaded(document)
         }
         Err(error) => {
             report_settings_failure(
                 messages,
-                copy::SETTINGS_LOAD_GROUP,
+                element_ids::SETTINGS_LOAD_GROUP,
                 None,
                 copy::SETTINGS_LOAD_FAILED,
                 error.to_string(),
@@ -351,12 +352,12 @@ impl SettingsView {
             }
             match outcome {
                 Ok(rows) => {
-                    dismiss_group(&view.messages, copy::SIGNING_LOAD_GROUP, cx);
+                    dismiss_group(&view.messages, element_ids::SIGNING_LOAD_GROUP, cx);
                     view.model.signing = rows;
                 }
                 Err(error) => report_settings_failure(
                     &view.messages,
-                    copy::SIGNING_LOAD_GROUP,
+                    element_ids::SIGNING_LOAD_GROUP,
                     None,
                     copy::SIGNING_LOAD_FAILED,
                     error.to_string(),
@@ -500,7 +501,7 @@ impl SettingsView {
         self.load_optional(
             (
                 copy::JOB_LOADING_AGENT_STATUS,
-                copy::AGENT_STATUS_LOAD_GROUP,
+                element_ids::AGENT_STATUS_LOAD_GROUP,
                 copy::AGENT_STATUS_LOAD_FAILED,
             ),
             |backend| backend.agent_status(common),
@@ -516,7 +517,7 @@ impl SettingsView {
         self.load_optional(
             (
                 copy::JOB_LOADING_SNAPSHOT_USAGE,
-                copy::SNAPSHOT_USAGE_LOAD_GROUP,
+                element_ids::SNAPSHOT_USAGE_LOAD_GROUP,
                 copy::SNAPSHOT_USAGE_LOAD_FAILED,
             ),
             ManagedBackend::snapshot_usage,
@@ -708,7 +709,7 @@ impl SettingsView {
                         Some(Err(error)) if view.managed_page() == Some(page) => {
                             report_settings_failure(
                                 &view.messages,
-                                copy::MANAGED_LOAD_GROUP,
+                                element_ids::MANAGED_LOAD_GROUP,
                                 Some(copy::TRACKERS_LOAD_FAILED.to_owned()),
                                 copy::TRACKERS_LOAD_FAILED,
                                 error.to_string(),
@@ -728,7 +729,7 @@ impl SettingsView {
                     {
                         report_settings_failure(
                             &view.messages,
-                            copy::MANAGED_LOAD_GROUP,
+                            element_ids::MANAGED_LOAD_GROUP,
                             Some(copy::TRACKERS_LOAD_FAILED.to_owned()),
                             copy::TRACKERS_LOAD_FAILED,
                             tracker_error.to_string(),
@@ -737,7 +738,7 @@ impl SettingsView {
                     }
                     report_settings_failure(
                         &view.messages,
-                        copy::MANAGED_LOAD_GROUP,
+                        element_ids::MANAGED_LOAD_GROUP,
                         Some(copy::page_label(page).to_owned()),
                         copy::MANAGED_LOAD_FAILED,
                         error.to_string(),
@@ -781,7 +782,7 @@ impl SettingsView {
                 if let Err(error) = view.accounts.prefill_tracker_email(&connection_id, loaded) {
                     report_settings_failure(
                         &messages,
-                        copy::MANAGED_LOAD_GROUP,
+                        element_ids::MANAGED_LOAD_GROUP,
                         Some(connection_id),
                         copy::TRACKER_EMAIL_LOAD_FAILED,
                         error.to_string(),
@@ -852,7 +853,7 @@ impl SettingsView {
             match view.report_answers_kept(outcome, cx) {
                 Ok(engine) => {
                     view.models.busy.end(&command);
-                    dismiss_group(&view.messages, copy::MANAGED_MUTATION_GROUP, cx);
+                    dismiss_group(&view.messages, element_ids::MANAGED_MUTATION_GROUP, cx);
                     if let Some(engine) = engine {
                         view.show_engine_outcome(engine, cx);
                     }
@@ -888,7 +889,7 @@ impl SettingsView {
                     }
                     report_settings_failure(
                         &view.messages,
-                        copy::MANAGED_MUTATION_GROUP,
+                        element_ids::MANAGED_MUTATION_GROUP,
                         Some(command.failure(&error).to_owned()),
                         command.failure(&error),
                         error.to_string(),
@@ -984,7 +985,7 @@ impl SettingsView {
             Err(error) => {
                 report_settings_failure(
                     &self.messages,
-                    copy::MANAGED_LOAD_GROUP,
+                    element_ids::MANAGED_LOAD_GROUP,
                     Some(copy::page_label(ManagedPage::Companion).to_owned()),
                     copy::MANAGED_LOAD_FAILED,
                     error.to_string(),
@@ -1029,7 +1030,7 @@ impl SettingsView {
             return self.clear_editing(cx);
         }
         if target != RepositoryTarget::Unresolved {
-            dismiss_group(&self.messages, copy::SETTINGS_TARGET_GROUP, cx);
+            dismiss_group(&self.messages, element_ids::SETTINGS_TARGET_GROUP, cx);
         }
         let state = load_state(&self.store, &self.messages, target.common(), cx);
         self.model.replace(state, target);
@@ -1053,7 +1054,7 @@ impl SettingsView {
         };
         report_settings_failure(
             &self.messages,
-            copy::SETTINGS_TARGET_GROUP,
+            element_ids::SETTINGS_TARGET_GROUP,
             Some(code),
             copy::SETTINGS_REPOSITORY_UNAVAILABLE,
             error.to_string(),
@@ -1261,7 +1262,7 @@ impl SettingsView {
                 tracing::warn!(%error, "the settings view is gone");
             }
         });
-        let key = MessageKey::bare(copy::LIMIT_GROUP, MessageKind::AgentRunFailed);
+        let key = MessageKey::bare(element_ids::LIMIT_GROUP, MessageKind::AgentRunFailed);
         self.messages.update(cx, |messages, cx| {
             messages.push_keyed_with_action(key, copy::LIMIT_REACHED, None, turn_on, cx)
         });
@@ -1271,7 +1272,7 @@ impl SettingsView {
         let key = SettingId::ContinueWithOtherAccountAtLimit.key();
         let change = SettingChange::Set(SettingValue::Toggle(true));
         self.apply_edits(vec![SettingEdit { key, change }], key, SettingScope::Global, cx);
-        dismiss_group(&self.messages, copy::LIMIT_GROUP, cx);
+        dismiss_group(&self.messages, element_ids::LIMIT_GROUP, cx);
     }
 
     fn request_edit(&mut self, edit: SettingEdit, cx: &mut Context<Self>) {
@@ -1952,7 +1953,7 @@ impl SettingsView {
         };
         rows.map(|mut rows| {
             if isolation_only {
-                rows.retain(|row| row.id == copy::AGENT_BACKEND_ID);
+                rows.retain(|row| row.id == element_ids::AGENT_BACKEND_ID);
             }
             let reopen = (!isolation_only).then(|| {
                 secondary_button(

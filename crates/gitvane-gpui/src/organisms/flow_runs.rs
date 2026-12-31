@@ -1,3 +1,4 @@
+use crate::symbols;
 use gpui::prelude::*;
 use gpui::{Div, ScrollHandle, SharedString, Stateful, div, px};
 use shared_types::flow::{FlowExecution, FlowExecutionState};
@@ -174,7 +175,7 @@ fn release_actions(
 fn bar(execution: &FlowExecution, on_action: &ActionHandler<FlowAction>) -> Div {
     let tone = execution_tone(execution.state);
     let state = [execution_state_label(execution.state).to_owned(), run_position(execution)]
-        .join(copy::DOT_SEPARATOR);
+        .join(symbols::DOT_SEPARATOR);
     let decisions = allowed_flow_decisions(execution)
         .into_iter()
         .filter(|decision| matches!(decision, FlowDecision::Resume | FlowDecision::Stop))

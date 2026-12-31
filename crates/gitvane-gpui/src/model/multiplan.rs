@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -480,7 +481,7 @@ fn node_facts(
     .into_iter()
     .flatten()
     .collect::<Vec<_>>()
-    .join(copy::DOT_SEPARATOR)
+    .join(symbols::DOT_SEPARATOR)
 }
 
 fn node_view(
@@ -725,7 +726,7 @@ impl MultiplanGraphView {
             .map(|path| {
                 let keys = path.pr_ids.iter().map(|id| key_of(id)).collect::<Result<Vec<_>>>()?;
                 Ok::<_, Error>(copy::multiplan_critical_path(
-                    &keys.join(copy::SPACED_ARROW),
+                    &keys.join(symbols::SPACED_ARROW),
                     path.minutes,
                 ))
             })
@@ -747,7 +748,7 @@ impl MultiplanGraphView {
         let cycle_line = graph.blocking_cycle.is_some().then(|| {
             let edges: Vec<_> = cycle
                 .iter()
-                .map(|[from, to]| format!("{}{}{}", from.1, copy::SPACED_ARROW, to.1))
+                .map(|[from, to]| format!("{}{}{}", from.1, symbols::SPACED_ARROW, to.1))
                 .collect();
             copy::multiplan_cycle(&edges.join(", "))
         });

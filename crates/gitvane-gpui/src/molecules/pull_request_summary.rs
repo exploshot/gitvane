@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::symbols;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FontWeight, SharedString, Stateful, div, px, rgb};
 use gpui_base::v_flex;
@@ -62,7 +63,7 @@ pub fn pr_person_row(row: &PullRequestRowView) -> Option<Div> {
     .into_iter()
     .flatten()
     .collect::<Vec<_>>()
-    .join(copy::DOT_SEPARATOR);
+    .join(symbols::DOT_SEPARATOR);
     Some(
         layout::inline(px(theme::INLINE_GROUP_GAP_PX))
             .child(

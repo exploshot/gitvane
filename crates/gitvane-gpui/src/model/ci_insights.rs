@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::cmp::Reverse;
 
 use chrono::DateTime;
@@ -67,7 +68,7 @@ pub fn ci_unavailable_line(reason: CiInsightsUnavailableReason) -> &'static str 
 }
 
 pub fn ci_percent(percent: u32) -> String {
-    format!("{percent}{}", copy::CI_PERCENT_SUFFIX)
+    format!("{percent}{}", symbols::CI_PERCENT_SUFFIX)
 }
 
 pub fn ci_seconds(seconds: u64) -> String {

@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -9,7 +10,6 @@ use gpui::{
 use shared_types::DiffLineOrigin;
 
 use crate::atoms::{press, pressable, wrapped_styled};
-use crate::copy;
 use crate::element_ids::DIFF_TOKEN_TEXT_ID;
 use crate::model::{
     Emphasis, LineAnchor, LineToken, RangeGesture, TokenPointer, WrappedText, text_runs,
@@ -107,9 +107,9 @@ pub fn line_bar(origin: Option<DiffLineOrigin>, selected: bool) -> Hsla {
 
 fn marker(origin: Option<DiffLineOrigin>) -> &'static str {
     match origin {
-        Some(DiffLineOrigin::Addition) => copy::DIFF_MARKER_ADDITION,
-        Some(DiffLineOrigin::Deletion) => copy::DIFF_MARKER_DELETION,
-        Some(DiffLineOrigin::Context) | None => copy::DIFF_MARKER_CONTEXT,
+        Some(DiffLineOrigin::Addition) => symbols::DIFF_MARKER_ADDITION,
+        Some(DiffLineOrigin::Deletion) => symbols::DIFF_MARKER_DELETION,
+        Some(DiffLineOrigin::Context) | None => symbols::DIFF_MARKER_CONTEXT,
     }
 }
 

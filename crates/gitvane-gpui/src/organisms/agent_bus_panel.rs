@@ -1,3 +1,4 @@
+use crate::symbols;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, Entity, div};
 use gpui_base::{h_flex, v_flex};
@@ -37,10 +38,10 @@ fn principal_name(mailboxes: &[BusMailbox], principal: &BusPrincipalId) -> Strin
 fn receipt_line(mailboxes: &[BusMailbox], receipt: &BusConversationReceipt) -> String {
     let state = copy::bus_delivery_state(receipt.state);
     let recipient = principal_name(mailboxes, &receipt.recipient);
-    let line = format!("{recipient}{}{state}", copy::AGENT_CHANNELS_SEPARATOR);
+    let line = format!("{recipient}{}{state}", symbols::AGENT_CHANNELS_SEPARATOR);
     match &receipt.refusal_reason {
         Some(reason) => {
-            format!("{line}{}{}", copy::AGENT_CHANNELS_LABEL_SEPARATOR, escape_control(reason))
+            format!("{line}{}{}", symbols::AGENT_CHANNELS_LABEL_SEPARATOR, escape_control(reason))
         }
         None => line,
     }
@@ -104,7 +105,7 @@ fn held_row(
     let sender = principal_name(mailboxes, &row.sender);
     let release = ChannelAction::Release(principal.clone(), row.id.clone());
     option_row(
-        format!("{}{}{sender}", copy::bus_kind(row.kind), copy::AGENT_CHANNELS_SEPARATOR),
+        format!("{}{}{sender}", copy::bus_kind(row.kind), symbols::AGENT_CHANNELS_SEPARATOR),
         secondary_button(
             agent_bus_release_id(&row.id.0),
             copy::AGENT_BUS_RELEASE,

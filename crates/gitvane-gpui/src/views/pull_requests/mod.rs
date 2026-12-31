@@ -1,3 +1,4 @@
+use crate::element_ids;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -138,7 +139,7 @@ fn forward<A: 'static>(
 fn notice_key(notice: &PullRequestNotice) -> MessageKey {
     MessageKey {
         code: Some(notice.identity()),
-        ..MessageKey::bare(copy::PR_NOTICE_GROUP, MessageKind::PullRequestNotice)
+        ..MessageKey::bare(element_ids::PR_NOTICE_GROUP, MessageKind::PullRequestNotice)
     }
 }
 
@@ -150,7 +151,7 @@ fn refresh_group(account: &str, repository: Option<&str>) -> String {
 }
 
 fn load_failure_key() -> MessageKey {
-    MessageKey::bare(copy::PR_LOAD_GROUP, MessageKind::PullRequestLoadFailed)
+    MessageKey::bare(element_ids::PR_LOAD_GROUP, MessageKind::PullRequestLoadFailed)
 }
 
 pub struct PullRequestPanel {
@@ -418,7 +419,8 @@ impl PullRequestPanel {
         let (health, mut polled) = unbounded_channel();
         runtime.start_polling(health);
         cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let key = MessageKey::bare(copy::PR_POLL_GROUP, MessageKind::PullRequestPollFailed);
+            let key =
+                MessageKey::bare(element_ids::PR_POLL_GROUP, MessageKind::PullRequestPollFailed);
             while let Some(event) = polled.recv().await {
                 messages.update(cx, |messages, cx| match event {
                     PollHealth::Failed(error) => messages.push_keyed(
@@ -703,7 +705,7 @@ impl PullRequestPanel {
         );
         let load_key = load_failure_key();
         let hidden_key = MessageKey::bare(
-            copy::PR_HIDDEN_COUNT_GROUP,
+            element_ids::PR_HIDDEN_COUNT_GROUP,
             MessageKind::PullRequestHiddenCountFailed,
         );
         let hidden_failure = match &loaded.hidden_by_filter {
@@ -1109,7 +1111,7 @@ impl PullRequestPanel {
     }
 
     fn report_ci_failure(&self, error: &Error, cx: &mut Context<Self>) {
-        let key = MessageKey::bare(copy::PR_CI_GROUP, MessageKind::PullRequestNotice);
+        let key = MessageKey::bare(element_ids::PR_CI_GROUP, MessageKind::PullRequestNotice);
         self.messages.update(cx, |messages, cx| {
             messages.push_keyed(key, copy::REPO_PR_CI_FAILED, Some(failure_detail(error)), cx)
         });
@@ -1150,7 +1152,7 @@ impl PullRequestPanel {
     }
 
     fn report_linked_issues_failure(&self, error: &Error, cx: &mut Context<Self>) {
-        let key = MessageKey::bare(copy::PR_ISSUES_GROUP, MessageKind::PullRequestNotice);
+        let key = MessageKey::bare(element_ids::PR_ISSUES_GROUP, MessageKind::PullRequestNotice);
         self.messages.update(cx, |messages, cx| {
             messages.push_keyed(
                 key,

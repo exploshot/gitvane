@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::path::{Path, PathBuf};
 
 use shared_errors::{Error, Result};
@@ -218,7 +219,7 @@ pub fn step_summary(node: &FlowNode, accounts: &[RunAccount]) -> String {
     let automatic =
         (first.is_none() && tries.is_none()).then(|| copy::FLOW_STEP_AUTOMATIC.to_owned());
     let parts: Vec<String> = [automatic, first, parallel, tries].into_iter().flatten().collect();
-    parts.join(copy::DOT_SEPARATOR)
+    parts.join(symbols::DOT_SEPARATOR)
 }
 
 pub fn step_cards(definition: &FlowDefinition, accounts: &[RunAccount]) -> Vec<StepCard> {

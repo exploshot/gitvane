@@ -1,3 +1,4 @@
+use crate::element_ids;
 use gpui::{Context, Div};
 
 use super::reload_state::RunsJob;
@@ -51,7 +52,7 @@ impl AgentsView {
         let job = RunsJob::new(
             Some(copy::JOB_CHECKING_AGENT_SETUP),
             copy::AGENT_SETUP_LOAD_FAILED,
-            copy::AGENT_SETUP_LOAD_GROUP,
+            element_ids::AGENT_SETUP_LOAD_GROUP,
         )
         .failing(|view| view.setup.gaps.fail(Some(view.setup_key())));
         self.runs_job(

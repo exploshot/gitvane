@@ -1,3 +1,4 @@
+use crate::element_ids;
 use crate::messages::{MessageKey, MessageKind, MessageSeverity, push_severity};
 use crate::views::bind;
 use std::path::{Path, PathBuf};
@@ -330,7 +331,7 @@ impl RepositoryView {
     }
 
     fn announce_remote_stack_gap(&self, gap: Option<RemoteStackGap>, cx: &mut Context<Self>) {
-        let group = self.notice_group(copy::STACK_REMOTE_NOTICE_GROUP);
+        let group = self.notice_group(element_ids::STACK_REMOTE_NOTICE_GROUP);
         let notice = gap.as_ref().map(remote_stack_notice);
         self.messages.update(cx, |messages, cx| match notice {
             Some(notice) => {

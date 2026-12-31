@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -527,7 +528,7 @@ impl<'a> BranchMembers<'a> {
                         )
                     })
                     .collect::<Vec<_>>()
-                    .join(copy::LIST_SEPARATOR)
+                    .join(symbols::LIST_SEPARATOR)
             }),
         }
     }

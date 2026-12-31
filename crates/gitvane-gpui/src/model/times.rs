@@ -1,3 +1,4 @@
+use crate::symbols;
 pub use gitvane_core::relative_time::{fetch_relative, relative_short};
 use std::fmt::Display;
 use std::time::SystemTime;
@@ -17,7 +18,7 @@ const RELATIVE_BUCKET_SECONDS: i64 = SECONDS_PER_MINUTE;
 pub fn stored_notice(sign_in: bool, rest: Option<String>) -> Option<String> {
     let sign_in = sign_in.then(|| copy::STORED_SIGN_IN_AGAIN.to_owned());
     let parts: Vec<String> = sign_in.into_iter().chain(rest).collect();
-    (!parts.is_empty()).then(|| parts.join(copy::STORED_SEPARATOR))
+    (!parts.is_empty()).then(|| parts.join(symbols::STORED_SEPARATOR))
 }
 
 pub fn stored_age(fetched_millis: i64, now_seconds: i64) -> String {

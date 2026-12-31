@@ -1,3 +1,4 @@
+use crate::symbols::REVIEW_FACT_SEPARATOR;
 use shared_types::provider::{
     ProviderAuthorAssociation, ProviderMinimizeClassifier, ProviderMinimizedReason,
     ProviderReaction,
@@ -67,7 +68,6 @@ pub const REVIEW_CHECK_RERUN_WARNING: &str = "Starts a new attempt of this job o
 pub const REVIEW_CHECK_RERUN_QUEUED: &str = "queued \u{b7} progress in Background jobs";
 pub const REVIEW_CHECK_OUTDATED: &str = "Outdated";
 pub const REVIEW_CHECK_OTHER_CHECKS: &str = "Other checks";
-pub const REVIEW_FACT_SEPARATOR: &str = " \u{b7} ";
 pub fn attempt_label(attempt: u32) -> String {
     format!("attempt {attempt}")
 }
@@ -265,7 +265,6 @@ pub fn diagram_numbered_label(number: usize, label: &str) -> String {
         false => format!("{number}. {label}"),
     }
 }
-pub const DIAGRAM_DESTROY_MARK: &str = "\u{2715}";
 pub const DIAGRAM_STATE_START: &str = "start";
 pub const DIAGRAM_STATE_END: &str = "end";
 pub const REVIEW_SUGGESTION_REMOVES_LINES: &str = "Removes the selected lines";
@@ -381,9 +380,6 @@ pub fn truncated_preview(head: &str) -> String {
     format!("{head}\u{2026}")
 }
 
-pub const REVIEW_TREE_COLLAPSE: &str = "«";
-pub const REVIEW_TREE_EXPAND: &str = "»";
-
 pub fn review_check_log_find_counter(
     position: Option<usize>,
     total: usize,
@@ -400,7 +396,6 @@ pub fn review_check_log_find_counter(
 
 pub const FULL_SIZE_TITLE: &str = "Diagram";
 pub const FULL_SIZE_FIT: &str = "Fit";
-pub const FULL_SIZE_ACTUAL: &str = "100 %";
 pub const FULL_SIZE_COPY: &str = "Copy source";
 
 pub fn full_size_zoom(percent: f32) -> String {

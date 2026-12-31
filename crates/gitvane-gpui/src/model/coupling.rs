@@ -1,3 +1,4 @@
+use crate::symbols;
 use shared_types::repository_insights::{CouplingReport, CouplingUnavailableReason};
 
 use crate::copy;
@@ -31,7 +32,7 @@ fn selection_limit(selected: usize, limit: usize) -> Vec<Notice> {
             "{}{selected}{}{limit}{}",
             copy::COUPLING_SELECTION_LEAD,
             copy::COUPLING_SELECTION_MID,
-            copy::COUPLING_SELECTION_TAIL
+            symbols::COUPLING_SELECTION_TAIL
         ),
     )]
 }

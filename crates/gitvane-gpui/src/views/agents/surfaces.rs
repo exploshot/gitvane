@@ -1,3 +1,4 @@
+use crate::element_ids;
 use gpui::Context;
 use shared_types::AgentRunId;
 use shared_types::flow::FlowExecution;
@@ -16,7 +17,7 @@ impl AgentsView {
         let job = RunsJob::new(
             label,
             copy::AGENT_WORKTREES_LOAD_FAILED,
-            copy::AGENT_WORKTREES_LOAD_GROUP,
+            element_ids::AGENT_WORKTREES_LOAD_GROUP,
         )
         .failing(|view| view.worktrees.load_failed());
         self.runs_job(job, work, |view, ownership, _| view.worktrees.apply(ownership), cx);

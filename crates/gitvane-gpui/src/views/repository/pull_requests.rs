@@ -1,3 +1,4 @@
+use crate::element_ids;
 use crate::messages::{
     MessageKey, MessageKind, MessageSeverity, failure_detail, push_failure, push_note,
 };
@@ -607,8 +608,8 @@ impl RepositoryView {
 
     fn announce_local_listing(&self, failure: Option<&Error>, cx: &mut Context<Self>) {
         let key = MessageKey {
-            code: Some(copy::REPO_PR_LOCAL_LISTING_CODE.to_owned()),
-            ..MessageKey::bare(copy::PR_NOTICE_GROUP, MessageKind::PullRequestNotice)
+            code: Some(element_ids::REPO_PR_LOCAL_LISTING_CODE.to_owned()),
+            ..MessageKey::bare(element_ids::PR_NOTICE_GROUP, MessageKind::PullRequestNotice)
         };
         self.messages.update(cx, |messages, cx| match failure {
             Some(error) => messages.push_keyed(
@@ -627,8 +628,8 @@ impl RepositoryView {
             _ => None,
         };
         let key = MessageKey {
-            code: Some(copy::REPO_PR_STALE_REMOTE_CODE.to_owned()),
-            ..MessageKey::bare(copy::PR_NOTICE_GROUP, MessageKind::PullRequestNotice)
+            code: Some(element_ids::REPO_PR_STALE_REMOTE_CODE.to_owned()),
+            ..MessageKey::bare(element_ids::PR_NOTICE_GROUP, MessageKind::PullRequestNotice)
         };
         self.messages.update(cx, |messages, cx| match stale {
             Some(text) => {

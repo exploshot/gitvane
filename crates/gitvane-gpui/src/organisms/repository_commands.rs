@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::symbols;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -461,7 +462,7 @@ fn ref_pair(panel: &CommandPanelState) -> Option<Div> {
             .child(ref_chip(branch.to_owned(), color(branch), RefRowKind::LocalBranch))
             .children(target.into_iter().flat_map(|target| {
                 [
-                    muted_text(copy::ARROW).into_any_element(),
+                    muted_text(symbols::ARROW).into_any_element(),
                     ref_chip(
                         target.clone(),
                         color(&format!("{}{target}", theme::REMOTE_BRANCH_PREFIX)),

@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::cell::{Cell, Ref, RefCell};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -623,7 +624,7 @@ fn source_failure_line(failure: &SourceFailure, connections: &[TrackerConnection
 fn joined_lines(lines: impl Iterator<Item = String>) -> Option<String> {
     let lines: BTreeSet<String> = lines.collect();
     (!lines.is_empty())
-        .then(|| lines.into_iter().collect::<Vec<_>>().join(copy::ISSUES_FAILURE_SEPARATOR))
+        .then(|| lines.into_iter().collect::<Vec<_>>().join(symbols::ISSUES_FAILURE_SEPARATOR))
 }
 
 pub fn failure_detail(
@@ -679,7 +680,7 @@ pub fn parent_key(issue: &TrackerIssuePreview) -> Option<String> {
     }
     let more_fields = &issue.details.as_ref()?.jira.as_ref()?.more_fields;
     let (_, value) = more_fields.iter().find(|(kind, _)| *kind == JiraFieldKind::Parent)?;
-    value.split(copy::DETAIL_SEPARATOR).next().map(str::to_owned)
+    value.split(symbols::DETAIL_SEPARATOR).next().map(str::to_owned)
 }
 
 fn mentions_provider_work_branch(branch: &str, number: &str) -> bool {

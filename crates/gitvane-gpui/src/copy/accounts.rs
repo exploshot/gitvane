@@ -1,3 +1,4 @@
+use crate::symbols::ORIGIN_DEFAULT_PORT;
 use shared_errors::CredentialStoreUnavailableReason;
 use shared_types::gitvane_account::GitVaneConnectionState;
 use shared_types::provider::{ProviderCompatibilityVerdict, ProviderSignInState};
@@ -28,14 +29,10 @@ pub const ACCOUNT_SIGN_IN_NOT_CONFIGURED: &str = "Sign-in not configured";
 pub const ACCOUNT_SCOPE: &str = "Access";
 pub const ACCOUNT_SCOPE_FULL: &str = "Full access";
 pub const ACCOUNT_SCOPE_READ_ONLY: &str = "Read only";
-pub const ACCOUNT_API_ORIGIN_PLACEHOLDER: &str = "https://api.example.com";
-pub const ACCOUNT_WEB_ORIGIN_PLACEHOLDER: &str = "https://example.com";
 pub const ACCOUNT_TOKEN_PLACEHOLDER: &str = "Paste your access token";
 pub const ACCOUNT_KEEP_STORED_PLACEHOLDER: &str = "Keep stored value";
 pub const ACCOUNT_PROXY_PLACEHOLDER: &str = "Optional proxy URL";
 pub const ACCOUNT_TRUSTED_ROOT_PLACEHOLDER: &str = "Optional PEM certificate";
-pub const ACCOUNT_SIGN_IN_GROUP: &str = "settings-account-sign-in";
-pub const ACCOUNT_CONNECT_GROUP: &str = "settings-account-connect";
 pub const JOB_SIGNING_IN: &str = "Signing in to a Git host";
 pub const JOB_CONNECTING_ACCOUNT: &str = "Connecting Git host account";
 pub const JOB_CANCELLING_SIGN_IN: &str = "Cancelling sign-in";
@@ -47,7 +44,6 @@ pub const ACCOUNT_FORGEJO: &str = "Forgejo";
 pub const ACCOUNT_YOUTRACK: &str = "YouTrack";
 pub const ACCOUNT_JIRA: &str = "Jira Cloud";
 pub const ACCOUNT_BASE_URL: &str = "Site URL";
-pub const ACCOUNT_BASE_URL_PLACEHOLDER: &str = "https://tracker.example.com";
 pub const ACCOUNT_EMAIL: &str = "Account email";
 pub const ACCOUNT_EMAIL_PLACEHOLDER: &str = "you@example.com";
 pub const ACCOUNT_HOSTING: &str = "Hosting";
@@ -77,7 +73,6 @@ pub const ACCOUNT_PREFIXES_PLACEHOLDER: &str = "ABC, DEF";
 pub const ACCOUNT_BIND_PREFIXES: &str = "Save override";
 pub const ACCOUNT_CLEAR_PREFIXES: &str = "Clear override";
 pub const ACCOUNT_FORM_INCOMPLETE: &str = "The connection form is incomplete";
-pub const ACCOUNT_FORM_GROUP: &str = "settings-account-form";
 #[cfg(target_os = "macos")]
 pub const ACCOUNT_CREDENTIAL_WAITING: &str = "macOS is asking whether GitVane may read your saved \
     sign-in. Choose Always Allow. This comes once after each update.";
@@ -113,7 +108,6 @@ pub fn sign_in_failure(state: ProviderSignInState) -> &'static str {
     }
 }
 
-pub const ACCOUNT_GITVANE_GROUP: &str = "settings-account-gitvane";
 pub const ACCOUNT_GITVANE_TITLE: &str = "GitVane account";
 pub const ACCOUNT_GITVANE_CONNECT: &str = "Connect GitVane account";
 pub const ACCOUNT_GITVANE_DISCONNECT: &str = "Disconnect";
@@ -169,7 +163,6 @@ pub fn account_expires(seconds: u32) -> String {
 }
 
 const ORIGIN_SCHEME: &str = "https://";
-const ORIGIN_DEFAULT_PORT: &str = ":443";
 
 pub fn origin_host(origin: &str) -> &str {
     origin.trim_start_matches(ORIGIN_SCHEME).trim_end_matches(ORIGIN_DEFAULT_PORT)

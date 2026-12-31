@@ -1,8 +1,8 @@
+use crate::symbols::{PART_SEPARATOR, TITLE_SEPARATOR};
 use gitvane_core::notifications::{NotificationEvent, NotificationKind};
 use shared_errors::NotificationRejection;
 
 pub const NOTIFICATION_DELIVERY_GROUP: &str = "Delivery";
-pub const NOTIFICATION_DELIVERY_ID: &str = "notification-delivery";
 pub const NOTIFICATION_DELIVERY_TITLE: &str = "System notifications";
 pub const NOTIFICATION_DELIVERY_OFF: &str = "Off";
 pub const NOTIFICATION_DELIVERY_CHECKING: &str = "Checking";
@@ -19,8 +19,6 @@ pub const NOTIFICATION_SOURCE_FAILED: &str = "Notifications could not be prepare
 pub const JOB_OPENING_NOTIFIED_REVIEW: &str = "Opening pull request";
 
 const LINE_SEPARATOR: &str = "\n";
-const PART_SEPARATOR: &str = ": ";
-const TITLE_SEPARATOR: &str = " - ";
 const NIGHT_BUILD_SUBJECT: &str = "Night build";
 const AGENT_SUBJECT: &str = "Agent run";
 

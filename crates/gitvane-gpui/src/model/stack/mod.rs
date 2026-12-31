@@ -1,6 +1,8 @@
 mod land;
 mod state;
 
+use crate::element_ids;
+use crate::symbols;
 pub use land::{StackLandDialog, StackLandLine, landing_summary};
 
 use std::path::PathBuf;
@@ -649,7 +651,7 @@ fn candidate_row(
     let (mut detail, mut actions) = match overlaps.is_empty() {
         true => (String::new(), vec![(StackAction::Adopt(index), copy::STACK_ACTION_ADOPT)]),
         false => (
-            copy::stack_candidate_overlap(&overlaps.join(copy::LIST_SEPARATOR)),
+            copy::stack_candidate_overlap(&overlaps.join(symbols::LIST_SEPARATOR)),
             match overlaps.len() <= copy::STACK_CANDIDATE_MAX_ADOPT_OVERLAPS {
                 true => vec![(StackAction::Adopt(index), copy::STACK_ACTION_ADOPT_INTO)],
                 false => Vec::new(),
@@ -711,15 +713,16 @@ pub fn remote_stack_notice(gap: &RemoteStackGap) -> RemoteStackNotice {
             format!("{}:{reason:?}", copy::STACK_REMOTE_CODE_UNLINKED),
             super::not_linked_line(*reason).to_owned(),
         ),
-        RemoteStackGap::AmbiguousRemotes => {
-            (copy::STACK_REMOTE_CODE_AMBIGUOUS.to_owned(), copy::STACK_REMOTE_AMBIGUOUS.to_owned())
-        }
+        RemoteStackGap::AmbiguousRemotes => (
+            element_ids::STACK_REMOTE_CODE_AMBIGUOUS.to_owned(),
+            copy::STACK_REMOTE_AMBIGUOUS.to_owned(),
+        ),
         RemoteStackGap::CacheNotSynced => (
-            copy::STACK_REMOTE_CODE_NOT_SYNCED.to_owned(),
+            element_ids::STACK_REMOTE_CODE_NOT_SYNCED.to_owned(),
             copy::STACK_REMOTE_NOT_SYNCED.to_owned(),
         ),
         RemoteStackGap::CacheIncomplete => (
-            copy::STACK_REMOTE_CODE_INCOMPLETE.to_owned(),
+            element_ids::STACK_REMOTE_CODE_INCOMPLETE.to_owned(),
             copy::STACK_REMOTE_INCOMPLETE.to_owned(),
         ),
         RemoteStackGap::Failed(detail) => {
@@ -744,7 +747,7 @@ fn remote_candidate_row(
     StackCandidateRow {
         title: stack.branches.last().map(|branch| branch.title.clone()),
         author: (!authors.is_empty())
-            .then(|| authors.into_iter().collect::<Vec<_>>().join(copy::LIST_SEPARATOR)),
+            .then(|| authors.into_iter().collect::<Vec<_>>().join(symbols::LIST_SEPARATOR)),
         numbers: stack
             .branches
             .iter()
@@ -841,7 +844,7 @@ pub(super) fn pause_reason_label(reason: StackPauseReason) -> &'static str {
 }
 
 fn joined(parts: Vec<String>) -> String {
-    parts.join(copy::DOT_SEPARATOR)
+    parts.join(symbols::DOT_SEPARATOR)
 }
 
 fn outcome_tone(outcome: Option<&StackNodeOutcome>) -> BadgeTone {
@@ -1129,7 +1132,12 @@ fn restore_entry(
         .branches
         .iter()
         .map(|branch| {
-            format!("{}{}{}", branch.branch_name, copy::SPACED_ARROW, short_oid(&branch.target_oid))
+            format!(
+                "{}{}{}",
+                branch.branch_name,
+                symbols::SPACED_ARROW,
+                short_oid(&branch.target_oid)
+            )
         })
         .collect();
     StackRestoreRow {
@@ -1206,7 +1214,7 @@ fn operation_entry(
                     None => (*name).to_owned(),
                 })
                 .collect::<Vec<_>>()
-                .join(copy::LIST_SEPARATOR),
+                .join(symbols::LIST_SEPARATOR),
         );
         parts.extend(restore);
     }
@@ -1692,7 +1700,7 @@ fn affected_ref<'a>(preview: &'a StackPreview, branch: &str) -> Option<&'a Stack
 fn text_cell(value: Option<String>) -> String {
     match value {
         Some(text) => text,
-        None => copy::STACK_VALUE_MISSING.to_owned(),
+        None => symbols::STACK_VALUE_MISSING.to_owned(),
     }
 }
 

@@ -1,5 +1,6 @@
 use crate::copy;
 use crate::model::ManagedCommand;
+use crate::symbols;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LayerAction {
@@ -15,7 +16,7 @@ pub enum LayerAction {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum LayerField {
-        Name => (copy::LAYER_NAME, copy::LAYER_NAME_PLACEHOLDER),
+        Name => (copy::LAYER_NAME, symbols::LAYER_NAME_PLACEHOLDER),
         Packages => (
             copy::LAYER_PACKAGES,
             copy::LAYER_PACKAGES_PLACEHOLDER,

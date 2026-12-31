@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::symbols;
 use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
@@ -200,7 +201,7 @@ fn agent_marker(
     let on_open = Rc::clone(markers.on_open);
     Some(
         pressable(
-            div().px_1().text_color(rgb(theme::palette().accent)).child(copy::DIFF_AGENT_MARKER),
+            div().px_1().text_color(rgb(theme::palette().accent)).child(symbols::DIFF_AGENT_MARKER),
             diff_agent_marker_id(&suggestion.id),
             press(move |_, _, cx| on_open(cx)),
         )
@@ -605,7 +606,7 @@ fn row(
                 .flatten()
                 .map(|picture| picture.oid.as_str())
                 .collect::<Vec<_>>()
-                .join(copy::IMAGE_KEY_SEPARATOR);
+                .join(symbols::IMAGE_KEY_SEPARATOR);
             let before_preview = model.preview(before.as_ref());
             let after_preview = model.preview(after.as_ref());
             let before_lfs = image_lfs_target(before.as_ref(), before_preview)
@@ -631,7 +632,7 @@ fn row(
                 .flatten()
                 .map(String::as_str)
                 .collect::<Vec<_>>()
-                .join(copy::IMAGE_KEY_SEPARATOR);
+                .join(symbols::IMAGE_KEY_SEPARATOR);
             let before_preview = model.uasset_preview(before.as_deref());
             let after_preview = model.uasset_preview(after.as_deref());
             let before_lfs = uasset_lfs_target(before_target.as_ref(), before_preview)

@@ -1,11 +1,11 @@
 use crate::molecules::content_layout as layout;
+use crate::symbols;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FontWeight, SharedString, Window, div, px, rgb,
 };
 
 use crate::atoms::{IconName, IconSize, TooltipExt, icon_sized, press, pressable};
-use crate::copy;
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -46,7 +46,7 @@ pub fn repeat_badge(count: usize) -> Div {
     div()
         .font_family(theme::MONO_FONT_FAMILY)
         .text_color(rgb(theme::palette().text_muted))
-        .child(SharedString::from(format!("{count}{}", copy::REPEAT_SUFFIX)))
+        .child(SharedString::from(format!("{count}{}", symbols::REPEAT_SUFFIX)))
 }
 
 pub fn message_text(text: SharedString) -> Div {

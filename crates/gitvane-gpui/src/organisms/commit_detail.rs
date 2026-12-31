@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::symbols;
 use std::rc::Rc;
 
 use gitvane_core::issue_references::ReferenceBinding;
@@ -242,7 +243,7 @@ pub fn inspector_panel(
 ) -> Div {
     let toggle = text_action(
         INSPECTOR_TOGGLE_ID,
-        if layout.is_collapsed() { copy::INSPECTOR_EXPAND } else { copy::INSPECTOR_COLLAPSE },
+        if layout.is_collapsed() { symbols::INSPECTOR_EXPAND } else { symbols::INSPECTOR_COLLAPSE },
         press(intent_handler(on_intent, DetailIntent::ToggleInspector)),
     );
     side_panel(layout, title, toggle, body)

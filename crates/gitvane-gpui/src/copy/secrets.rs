@@ -4,7 +4,6 @@ use shared_errors::PasswordManagerError;
 pub const SECRET_FIELD_SHOW: &str = "Show";
 pub const SECRET_FIELD_HIDE: &str = "Hide";
 pub const SECRET_FIELD_COPY: &str = "Copy";
-pub const SECRET_FIELD_MASK: &str = "••••••••••";
 pub const SECRET_FIELD_SAVE: &str = "Save to 1Password";
 pub const SECRET_SAVE_TEXT: &str = "GitVane adds a new item to the vault you choose. 1Password \
     asks you to confirm.";

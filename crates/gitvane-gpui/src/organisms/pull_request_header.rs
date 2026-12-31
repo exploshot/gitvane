@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::symbols;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -106,7 +107,7 @@ fn scope_row<A: Clone + 'static>(row: ScopeRow<A>, on_action: &ActionHandler<A>)
         on_click: Box::new(action_click(on_action, select)),
     });
     let remove = remove.map(|(id, action)| {
-        text_action(id, copy::PR_VIEW_REMOVE, press(action_click(on_action, action)))
+        text_action(id, symbols::PR_VIEW_REMOVE, press(action_click(on_action, action)))
     });
     h_flex().child(div().flex_1().child(choice)).children(remove).into_any_element()
 }

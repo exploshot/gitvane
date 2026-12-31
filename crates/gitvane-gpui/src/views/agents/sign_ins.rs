@@ -1,3 +1,4 @@
+use crate::element_ids;
 use gpui::{Context, EventEmitter};
 use shared_types::AgentRunId;
 
@@ -116,7 +117,7 @@ impl AgentsView {
         let notice = full.map(|(request, label)| {
             let text = copy::sign_ins_in_use(&label);
             let key = MessageKey {
-                group: copy::MODEL_SIGN_INS_FULL_GROUP.to_owned(),
+                group: element_ids::MODEL_SIGN_INS_FULL_GROUP.to_owned(),
                 kind: MessageKind::AgentRunFailed,
                 code: Some(request.account.clone()),
             };
@@ -124,7 +125,7 @@ impl AgentsView {
             (key, text, Self::sign_in_action(label, Some(request), cx))
         });
         self.messages.update(cx, |messages, cx| {
-            messages.dismiss_group(copy::MODEL_SIGN_INS_FULL_GROUP, cx);
+            messages.dismiss_group(element_ids::MODEL_SIGN_INS_FULL_GROUP, cx);
             if let Some((key, text, action)) = notice {
                 messages.push_keyed_with_action(key, text, None, action, cx);
             }
@@ -135,7 +136,7 @@ impl AgentsView {
 
 fn attention_key(text: &str) -> MessageKey {
     MessageKey {
-        group: copy::AGENT_RUN_ATTENTION_GROUP.to_owned(),
+        group: element_ids::AGENT_RUN_ATTENTION_GROUP.to_owned(),
         kind: MessageKind::AgentRunFailed,
         code: Some(text.to_owned()),
     }

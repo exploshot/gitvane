@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -30,7 +31,7 @@ impl TableRequest {
 pub fn safe_row_text(value: &str) -> String {
     let filtered: String = value
         .replace("\r\n", "\n")
-        .replace('\n', copy::TABLE_LINE_BREAK)
+        .replace('\n', symbols::TABLE_LINE_BREAK)
         .chars()
         .filter(|character| !character.is_control() && !text_safety::is_bidi_control(*character))
         .collect();
@@ -45,7 +46,7 @@ pub fn safe_row_text(value: &str) -> String {
 pub fn changed_text(before: Option<&str>, after: Option<&str>, empty: &'static str) -> String {
     match (before, after) {
         (Some(before), Some(after)) if before != after => {
-            format!("{}{}{}", safe_row_text(before), copy::SPACED_ARROW, safe_row_text(after))
+            format!("{}{}{}", safe_row_text(before), symbols::SPACED_ARROW, safe_row_text(after))
         }
         (_, Some(after)) => safe_row_text(after),
         (Some(before), None) => safe_row_text(before),
@@ -79,7 +80,7 @@ fn notes(diff: &TableDiff) -> String {
     notes.extend(count(summary.changed_columns, copy::table_changed_columns));
     notes.extend(count(summary.moved_rows, copy::table_moved_rows));
     notes.extend(summary.description_changed.then(|| copy::TABLE_DESCRIPTION_CHANGED.to_owned()));
-    notes.join(copy::TABLE_NOTE_SEPARATOR)
+    notes.join(symbols::TABLE_NOTE_SEPARATOR)
 }
 
 #[derive(Debug, PartialEq, Eq)]

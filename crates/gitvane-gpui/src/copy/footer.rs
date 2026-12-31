@@ -1,9 +1,7 @@
+use crate::symbols::REMOTE_SEPARATOR;
 pub const NO_REPOSITORY: &str = "No repository open";
 pub const ENCODING: &str = "UTF-8";
 pub const SHORTCUTS_LABEL: &str = "Shortcuts";
-pub const AHEAD_PREFIX: &str = "↑";
-pub const BEHIND_PREFIX: &str = "↓";
-pub const REMOTE_SEPARATOR: &str = "·";
 pub const CLEAN_TREE: &str = "clean";
 
 pub fn change_count(count: usize) -> String {

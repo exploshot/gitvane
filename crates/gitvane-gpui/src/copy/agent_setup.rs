@@ -31,4 +31,3 @@ pub const AGENT_SETUP_STEP_UNKNOWN: &str = "Not checked";
 
 pub const JOB_CHECKING_AGENT_SETUP: &str = "Checking agent setup";
 pub const AGENT_SETUP_LOAD_FAILED: &str = "The agent setup could not be checked";
-pub const AGENT_SETUP_LOAD_GROUP: &str = "agent-setup-load";

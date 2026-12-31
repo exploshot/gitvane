@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
@@ -2449,19 +2450,19 @@ pub(super) fn state_tone(state: ProviderRequestState) -> BadgeTone {
 fn metadata_change(file: &ProviderChangedFile) -> Option<SharedString> {
     let renamed =
         file.previous_path.as_ref().filter(|previous| **previous != file.path).map(|previous| {
-            format!("{previous}{}{}", copy::REVIEW_PATH_CHANGE_SEPARATOR, file.path)
+            format!("{previous}{}{}", symbols::REVIEW_PATH_CHANGE_SEPARATOR, file.path)
         });
     let mode = file.mode_change.as_ref().map(|change| {
         format!(
             "{}{}{}{}",
             copy::REVIEW_MODE_LABEL,
             change.old,
-            copy::REVIEW_PATH_CHANGE_SEPARATOR,
+            symbols::REVIEW_PATH_CHANGE_SEPARATOR,
             change.new
         )
     });
     let parts: Vec<String> = renamed.into_iter().chain(mode).collect();
-    (!parts.is_empty()).then(|| SharedString::from(parts.join(copy::REVIEW_NOTICE_SEPARATOR)))
+    (!parts.is_empty()).then(|| SharedString::from(parts.join(symbols::REVIEW_NOTICE_SEPARATOR)))
 }
 
 fn missing_patch_reason(file: &ProviderChangedFile) -> &'static str {
@@ -2550,7 +2551,7 @@ pub fn patch_download_name(path: &str) -> String {
     let base: String = last.chars().filter(|character| !character.is_control()).collect();
     let base = base.trim();
     match base {
-        "" | "." | ".." => copy::REVIEW_PATCH_FALLBACK_NAME.to_owned(),
+        "" | "." | ".." => symbols::REVIEW_PATCH_FALLBACK_NAME.to_owned(),
         base => format!("{base}{}", copy::REVIEW_PATCH_SUFFIX),
     }
 }

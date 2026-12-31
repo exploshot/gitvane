@@ -1,3 +1,4 @@
+use crate::symbols;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, ClipboardString, Global, SharedString,
@@ -117,7 +118,7 @@ impl RenderOnce for SecretField {
         let shown_text = match input {
             Some(input) => div().flex_1().min_w_0().child(input.masked(!shown)).into_any_element(),
             None => mono_text(
-                if shown { value } else { copy::SECRET_FIELD_MASK.into() },
+                if shown { value } else { symbols::SECRET_FIELD_MASK.into() },
                 theme::palette().text,
             )
             .debug_selector(move || format!("{selector}-{}", if shown { "value" } else { "mask" }))

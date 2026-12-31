@@ -1,4 +1,5 @@
 use crate::messages::{MessageCentre, MessageSeverity, ToastAction, push_failure, push_severity};
+use crate::symbols;
 use crate::views::bind;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -463,7 +464,7 @@ impl SpacesView {
     ) {
         let lines = copy::space_outcome_lines(outcome, |device| self.model.device_name(device));
         if !lines.is_empty() {
-            let detail = lines.join(copy::DETAIL_SEPARATOR);
+            let detail = lines.join(symbols::DETAIL_SEPARATOR);
             let offer = Self::outcome_offer(space, outcome);
             self.report(MessageSeverity::Warning, summary, detail, offer, cx);
         }
@@ -588,7 +589,7 @@ impl SpacesView {
             let share = (copy::SPACE_SHARE_PROGRAMMES, SpaceAction::AnswerProgrammes(space, true));
             news.push((copy::space_line(space, copy::SPACE_PROGRAMMES_HELD), lines, share));
         }
-        let details = |lines: &[String]| lines.join(copy::DETAIL_SEPARATOR);
+        let details = |lines: &[String]| lines.join(symbols::DETAIL_SEPARATOR);
         let told = news.iter().map(|(_, lines, _)| details(lines)).collect();
         let before = self.told.insert(space, told);
         news.retain(|(_, lines, _)| {

@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::symbols;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
@@ -507,7 +508,7 @@ pub fn issue_detail_content(
             (
                 copy::TRIAGE_POINTS,
                 jira.and_then(|jira| jira.story_points.clone())
-                    .or_else(|| shows_points.then(|| copy::STATS_UNAVAILABLE.to_owned())),
+                    .or_else(|| shows_points.then(|| symbols::STATS_UNAVAILABLE.to_owned())),
             ),
             (copy::ISSUE_LABELS, (!labels.is_empty()).then_some(labels)),
         ]

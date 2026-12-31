@@ -1,3 +1,4 @@
+use crate::element_ids;
 use gpui::{AnyElement, Context, Window};
 use shared_types::{AgentRunId, RunState};
 use workspace_runtime::agent_tooling::TakeBack;
@@ -18,11 +19,15 @@ pub(super) struct ChannelsState {
 }
 
 fn act_job(label: &'static str) -> RunsJob {
-    RunsJob::new(Some(label), copy::AGENT_CHANNELS_ACT_FAILED, copy::AGENT_CHANNELS_ACT_GROUP)
+    RunsJob::new(
+        Some(label),
+        copy::AGENT_CHANNELS_ACT_FAILED,
+        element_ids::AGENT_CHANNELS_ACT_GROUP,
+    )
 }
 
 fn load_job(label: Option<&'static str>) -> RunsJob {
-    RunsJob::new(label, copy::AGENT_CHANNELS_LOAD_FAILED, copy::AGENT_CHANNELS_LOAD_GROUP)
+    RunsJob::new(label, copy::AGENT_CHANNELS_LOAD_FAILED, element_ids::AGENT_CHANNELS_LOAD_GROUP)
         .of_listed_run()
 }
 
@@ -96,8 +101,11 @@ impl AgentsView {
             Begin::First => Some(copy::JOB_LOADING_AGENT_TOOLING),
             Begin::Refresh => None,
         };
-        let job =
-            RunsJob::new(label, copy::AGENT_TOOLING_SAVED_FAILED, copy::AGENT_TOOLING_SAVED_GROUP);
+        let job = RunsJob::new(
+            label,
+            copy::AGENT_TOOLING_SAVED_FAILED,
+            element_ids::AGENT_TOOLING_SAVED_GROUP,
+        );
         self.runs_job(
             job.failing(|view| {
                 view.channels.model.saved.reset();

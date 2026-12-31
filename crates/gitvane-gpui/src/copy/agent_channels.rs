@@ -64,8 +64,6 @@ pub const AGENT_TOOLING_RECORDED_DIGEST: &str = "Accepted definition checksum";
 pub const AGENT_TOOLING_ARGUMENT_DIGEST: &str = "Arguments checksum";
 pub const AGENT_TOOLING_RESULT_DIGEST: &str = "Result checksum";
 
-pub const AGENT_CHANNELS_LOAD_GROUP: &str = "agent-channels-load";
-pub const AGENT_CHANNELS_ACT_GROUP: &str = "agent-channels-act";
 pub const AGENT_CHANNELS_LOAD_FAILED: &str = "Run channel could not be loaded";
 pub const AGENT_CHANNELS_ACT_FAILED: &str = "Run channel change failed";
 pub const JOB_LOADING_AGENT_BUS: &str = "Loading run messages";
@@ -85,7 +83,6 @@ pub const AGENT_TOOLING_CONFIRM_SCOPE_WARNING: &str = "Changing this deletes eve
      permission of every repository. Agents that run now lose those tools at once.";
 pub const AGENT_TOOLING_SAVED: &str = "Saved permissions";
 pub const AGENT_TOOLING_SAVED_EMPTY: &str = "No tool permission is saved.";
-pub const AGENT_TOOLING_SAVED_GROUP: &str = "agent-tooling-saved";
 pub const AGENT_TOOLING_SAVED_FAILED: &str = "Saved permissions could not be read";
 pub const AGENT_TOOLING_SAVED_FAILED_DETAIL: &str = "Could not be read";
 pub const AGENT_TOOLING_TAKE_BACK: &str = "Take back";
@@ -104,9 +101,6 @@ pub const AGENT_TOOLING_CONFIRM_ACTIVATE_WARNING: &str =
 pub const AGENT_TOOLING_APPROVE_CONFIRM: &str = "Approve tools";
 pub const AGENT_TOOLING_SCOPE_CONFIRM: &str = "Change scope";
 pub const AGENT_TOOLING_ACTIVATE_CONFIRM: &str = "Activate server";
-pub const AGENT_CHANNELS_SEPARATOR: &str = " - ";
-pub const AGENT_CHANNELS_DETAIL_SEPARATOR: &str = " / ";
-pub const AGENT_CHANNELS_LABEL_SEPARATOR: &str = ": ";
 pub const AGENT_TOOLING_MS_UNIT: &str = " ms";
 
 pub fn bus_kind(kind: BusMessageKind) -> &'static str {

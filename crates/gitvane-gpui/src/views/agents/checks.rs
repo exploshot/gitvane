@@ -1,3 +1,4 @@
+use crate::element_ids;
 use gpui::{AnyElement, Context};
 use shared_types::LocalCheckDefinition;
 
@@ -55,7 +56,7 @@ impl AgentsView {
         let Some(repository) = self.checks.as_ref().map(|form| form.repository.clone()) else {
             return;
         };
-        let job = RunsJob::new(Some(label), copy::CHECKS_FAILED, copy::CHECKS_GROUP);
+        let job = RunsJob::new(Some(label), copy::CHECKS_FAILED, element_ids::CHECKS_GROUP);
         let settle = |view: &mut Self| {
             view.checks.iter_mut().for_each(|form| form.pending = false);
         };

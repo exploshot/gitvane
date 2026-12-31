@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
@@ -412,7 +413,7 @@ pub fn note_token_expiry(
             None => copy::TOKEN_EXPIRY_UNKNOWN.to_owned(),
         };
         row.hint = Some(match row.hint.take() {
-            Some(hint) => [hint, line].join(copy::DOT_SEPARATOR),
+            Some(hint) => [hint, line].join(symbols::DOT_SEPARATOR),
             None => line,
         });
         if let Some(warning) = day.and_then(|day| token_expiry_warning(day, today)) {
@@ -445,7 +446,7 @@ pub fn git_account_rows(accounts: &SavedAccounts) -> Vec<ManagedRow> {
                     copy::compatibility_verdict(found.verdict, &found.minimum_version)
                 }))
                 .collect::<Vec<_>>()
-                .join(copy::DOT_SEPARATOR);
+                .join(symbols::DOT_SEPARATOR);
         ManagedRow {
             provider: Some(account.kind),
             hint: Some(hint),
@@ -491,7 +492,7 @@ pub fn tracker_detail(
     match binding {
         Some(binding) => copy::labelled(
             copy::REPO_SETTINGS_PREFIXES,
-            binding.prefixes.join(copy::LIST_SEPARATOR),
+            binding.prefixes.join(symbols::LIST_SEPARATOR),
         ),
         None => tracker.base_url.clone(),
     }
@@ -973,7 +974,7 @@ fn account_row(
     }
     facts.extend(account.key_check.map(|check| check.to_string()));
     facts.extend(account.key_refusal.map(|refusal| refusal.to_string()));
-    let facts = facts.join(copy::DOT_SEPARATOR);
+    let facts = facts.join(symbols::DOT_SEPARATOR);
     let (detail, hint) =
         if subscription { (String::new(), Some(facts)) } else { (facts, other_name) };
     let actions = match login {
@@ -1193,7 +1194,7 @@ pub fn about_rows(
     .map(|(title, detail, about)| row(title, title, detail, Vec::new(), about))
     .collect();
     rows.push(row(
-        copy::STORAGE_REFRESH_ID,
+        element_ids::STORAGE_REFRESH_ID,
         copy::STORAGE_REFRESH_TITLE,
         String::new(),
         vec![action(copy::STORAGE_REFRESH, ManagedCommand::RefreshStorage)],
@@ -1244,7 +1245,7 @@ pub fn guest_layer_rows(layers: &[GuestLayerStatus]) -> Result<Vec<ManagedRow>> 
         })
         .collect::<Result<Vec<_>>>()?;
     rows.push(row(
-        copy::GUEST_LAYER_ALL_ID,
+        element_ids::GUEST_LAYER_ALL_ID,
         copy::GUEST_LAYER_ALL_TITLE,
         String::new(),
         vec![
@@ -1291,7 +1292,7 @@ pub fn snapshot_usage_rows(usage: &PullRequestSnapshotUsage) -> Vec<ManagedRow> 
     vec![ManagedRow {
         hint: Some(copy::snapshot_usage_split(usage)),
         ..row(
-            copy::SNAPSHOT_USAGE_ID,
+            element_ids::SNAPSHOT_USAGE_ID,
             copy::SNAPSHOT_USAGE_TITLE,
             copy::snapshot_usage_total(usage),
             Vec::new(),
@@ -1302,8 +1303,8 @@ pub fn snapshot_usage_rows(usage: &PullRequestSnapshotUsage) -> Vec<ManagedRow> 
 
 pub fn agent_status_loading_rows() -> Vec<ManagedRow> {
     [
-        (copy::AGENT_BACKEND_ID, copy::AGENT_BACKEND_TITLE, &copy::ABOUT_ROW_AGENT_BACKEND),
-        (copy::AGENT_MCP_ID, copy::AGENT_MCP_TITLE, &copy::ABOUT_ROW_AGENT_MCP),
+        (element_ids::AGENT_BACKEND_ID, copy::AGENT_BACKEND_TITLE, &copy::ABOUT_ROW_AGENT_BACKEND),
+        (element_ids::AGENT_MCP_ID, copy::AGENT_MCP_TITLE, &copy::ABOUT_ROW_AGENT_MCP),
     ]
     .map(|(id, title, about)| {
         row(id, title, copy::JOB_LOADING_AGENT_STATUS.to_owned(), Vec::new(), about)
@@ -1325,7 +1326,7 @@ pub fn agent_status_rows(status: &AgentSettingsStatus) -> Vec<ManagedRow> {
                 .filter(|_| missing.is_none())
                 .map(|reason| reason.to_string()),
             ..row(
-                copy::AGENT_BACKEND_ID,
+                element_ids::AGENT_BACKEND_ID,
                 copy::AGENT_BACKEND_TITLE,
                 match (missing, status.fallback_reason) {
                     (Some((state, _)), _) => state,
@@ -1340,7 +1341,7 @@ pub fn agent_status_rows(status: &AgentSettingsStatus) -> Vec<ManagedRow> {
             )
         },
         row(
-            copy::AGENT_MCP_ID,
+            element_ids::AGENT_MCP_ID,
             copy::AGENT_MCP_TITLE,
             endpoint,
             Vec::new(),
@@ -1364,7 +1365,7 @@ pub fn delivery_rows(state: DeliveryState) -> Vec<ManagedRow> {
         DeliveryState::Answered(Err(reason)) => copy::notification_rejection(reason),
     };
     vec![row(
-        copy::NOTIFICATION_DELIVERY_ID,
+        element_ids::NOTIFICATION_DELIVERY_ID,
         copy::NOTIFICATION_DELIVERY_TITLE,
         detail.to_owned(),
         Vec::new(),

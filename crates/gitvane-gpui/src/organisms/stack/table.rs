@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::symbols;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -59,7 +60,7 @@ fn lane_width_px(rows: &[StackTableRow]) -> f32 {
 fn table_header(lane_px: f32) -> Div {
     layout::inline(layout::NORMAL)
         .px_2()
-        .child(cell(theme::STACK_NUMBER_COLUMN_PX).child(muted_text(copy::STACK_COLUMN_NUMBER)))
+        .child(cell(theme::STACK_NUMBER_COLUMN_PX).child(muted_text(symbols::STACK_COLUMN_NUMBER)))
         .child(cell(lane_px).child(muted_text(copy::STACK_COLUMN_LANE)))
         .child(wrapping_columns(
             grow_cell().child(muted_text(copy::STACK_COLUMN_LAYER)),

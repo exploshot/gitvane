@@ -157,7 +157,6 @@ pub const CONFLICT_BLANK_LINE: &str = "(blank line)";
 pub const CONFLICT_REBASE_SIDES_SWAPPED: &str =
     "During a rebase the sides are swapped: your own work is on the right.";
 
-pub const MARK_DONE: &str = "\u{2713}";
 pub const REBASE_DROPPED_NOTE: &str = "removed";
 pub const REBASE_FOLDS_NOTE: &str = "folds into previous";
 pub const REBASE_TITLE: &str = "Rebase plan";
@@ -314,7 +313,6 @@ pub const REBASE_EDITED_ESCAPE_HINT: &str =
     "Plan has edits. Use Cancel to discard them; Escape keeps the editor open.";
 pub const CONFLICTS_UNRESOLVED: &str = "Unresolved conflicts";
 pub const STATE_MENU: &str = "More actions";
-pub const STATE_DETAIL_SEPARATOR: &str = " \u{b7} ";
 pub const PALETTE_ACTION_CONTINUE: &str = "Continue the stopped operation";
 pub const PALETTE_ACTION_SKIP: &str = "Skip the stopped step";
 pub const PALETTE_ACTION_ABORT: &str = "Abort the stopped operation";

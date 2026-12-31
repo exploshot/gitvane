@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -118,7 +119,7 @@ const STASH_FIELDS: &[ManagementField] =
     &[field(copy::FIELD_MESSAGE, copy::STASH_MESSAGE_PLACEHOLDER)];
 const REMOTE_FIELDS: &[ManagementField] = &[
     field(copy::FIELD_NAME, copy::REMOTE_NAME_PLACEHOLDER),
-    field(copy::FIELD_URL, copy::REMOTE_URL_PLACEHOLDER),
+    field(copy::FIELD_URL, symbols::REMOTE_URL_PLACEHOLDER),
 ];
 const TEAM_DOCUMENT_ACTIONS: &[(&str, ManagementAction)] = &[
     (copy::TEAM_DOCUMENT_REBIND, ManagementAction::RebindTeamDocument),
@@ -129,8 +130,8 @@ const TEAM_DOCUMENT_FIELDS: &[ManagementField] = &[
     field(copy::FIELD_REMOTE, copy::REMOTE_NAME_PLACEHOLDER),
 ];
 const SUBTREE_FIELDS: &[ManagementField] = &[
-    field(copy::FIELD_PREFIX, copy::SUBTREE_PREFIX_PLACEHOLDER),
-    field(copy::FIELD_REPOSITORY, copy::REMOTE_URL_PLACEHOLDER),
+    field(copy::FIELD_PREFIX, symbols::SUBTREE_PREFIX_PLACEHOLDER),
+    field(copy::FIELD_REPOSITORY, symbols::REMOTE_URL_PLACEHOLDER),
     field(copy::FIELD_REF, copy::SUBTREE_REF_PLACEHOLDER),
 ];
 const HEALTH_FIELDS: &[ManagementField] =
@@ -2131,7 +2132,7 @@ pub fn branch_busy_blocker(error: &Error) -> Option<String> {
 }
 
 fn join(parts: impl IntoIterator<Item = String>) -> String {
-    parts.into_iter().collect::<Vec<_>>().join(copy::DETAIL_SEPARATOR)
+    parts.into_iter().collect::<Vec<_>>().join(symbols::DETAIL_SEPARATOR)
 }
 
 pub fn worktree_unavailable_line(reason: WorktreeUnavailableReason) -> &'static str {
@@ -2680,7 +2681,7 @@ fn removal_operation(
 fn number_or_unknown(value: Option<impl ToString>) -> String {
     match value {
         Some(value) => value.to_string(),
-        None => copy::UNKNOWN_VALUE.to_owned(),
+        None => symbols::UNKNOWN_VALUE.to_owned(),
     }
 }
 
@@ -2692,13 +2693,13 @@ fn health_row(
 ) -> HealthTableRow {
     let age = match row.age_days {
         Some(days) => copy::age_days(days),
-        None => copy::UNKNOWN_VALUE.to_owned(),
+        None => symbols::UNKNOWN_VALUE.to_owned(),
     };
     let removable = removable_entry(report, row).is_some();
     let chosen = selected.contains(&row.branch_name);
     HealthTableRow {
         label: if chosen {
-            copy::marked(copy::MARK_DONE, &row.branch_name)
+            copy::marked(symbols::MARK_DONE, &row.branch_name)
         } else {
             row.branch_name.clone()
         },

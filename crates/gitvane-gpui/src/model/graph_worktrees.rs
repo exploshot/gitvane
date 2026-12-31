@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::Path;
@@ -48,7 +49,7 @@ pub fn describe_worktree(worktree: &Worktree) -> WorktreeDescription {
 
 pub fn middle_ellipsis(text: &str, max_chars: usize) -> String {
     let length = text.chars().count();
-    let ellipsis = copy::REF_LABEL_ELLIPSIS.chars().count();
+    let ellipsis = symbols::REF_LABEL_ELLIPSIS.chars().count();
     if length <= max_chars || max_chars <= ellipsis {
         return text.to_owned();
     }
@@ -56,7 +57,7 @@ pub fn middle_ellipsis(text: &str, max_chars: usize) -> String {
     let tail = kept.div_ceil(2);
     let head: String = text.chars().take(kept - tail).collect();
     let end: String = text.chars().skip(length - tail).collect();
-    format!("{head}{}{end}", copy::REF_LABEL_ELLIPSIS)
+    format!("{head}{}{end}", symbols::REF_LABEL_ELLIPSIS)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

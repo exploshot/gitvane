@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::sync::Arc;
 
 use gitvane_core::companion::PairingStage;
@@ -59,7 +60,7 @@ pub fn companion_history(device: &CompanionDevice) -> String {
         .into_iter()
         .chain([last_active_line(device)])
         .collect::<Vec<_>>()
-        .join(copy::DOT_SEPARATOR)
+        .join(symbols::DOT_SEPARATOR)
 }
 
 fn device_row(device: &CompanionDevice) -> ManagedRow {

@@ -1,3 +1,4 @@
+use crate::symbols;
 use providers::oauth::config::{OAuthClientConfig, api_origin, web_origin};
 use providers::transport::origin::{FORGEJO_REST_SUFFIX, GHES_REST_SUFFIX, GITLAB_REST_SUFFIX};
 use shared_errors::Error;
@@ -181,12 +182,12 @@ pub enum AccountAction {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum AccountField {
-        ApiOrigin => (copy::ACCOUNT_API_ORIGIN, copy::ACCOUNT_API_ORIGIN_PLACEHOLDER),
-        WebOrigin => (copy::ACCOUNT_WEB_ORIGIN, copy::ACCOUNT_WEB_ORIGIN_PLACEHOLDER),
+        ApiOrigin => (copy::ACCOUNT_API_ORIGIN, symbols::ACCOUNT_API_ORIGIN_PLACEHOLDER),
+        WebOrigin => (copy::ACCOUNT_WEB_ORIGIN, symbols::ACCOUNT_WEB_ORIGIN_PLACEHOLDER),
         Token => (copy::ACCOUNT_TOKEN, copy::ACCOUNT_TOKEN_PLACEHOLDER),
         Proxy => (copy::ACCOUNT_PROXY, copy::ACCOUNT_PROXY_PLACEHOLDER),
         TrustedRoot => (copy::ACCOUNT_TRUSTED_ROOT, copy::ACCOUNT_TRUSTED_ROOT_PLACEHOLDER),
-        BaseUrl => (copy::ACCOUNT_BASE_URL, copy::ACCOUNT_BASE_URL_PLACEHOLDER),
+        BaseUrl => (copy::ACCOUNT_BASE_URL, symbols::ACCOUNT_BASE_URL_PLACEHOLDER),
         Email => (copy::ACCOUNT_EMAIL, copy::ACCOUNT_EMAIL_PLACEHOLDER),
         Label => (copy::ACCOUNT_LABEL, copy::ACCOUNT_LABEL_PLACEHOLDER),
         Prefixes => (copy::ACCOUNT_PREFIXES, copy::ACCOUNT_PREFIXES_PLACEHOLDER),
@@ -292,7 +293,7 @@ impl AccountForm {
         self.clear_token();
         self.prefixes.clear();
         if let Some(binding) = binding {
-            self.prefixes = binding.prefixes.join(copy::LIST_SEPARATOR);
+            self.prefixes = binding.prefixes.join(symbols::LIST_SEPARATOR);
         }
         self.editing = Some(connection.connection_id.clone());
         self.menu = None;

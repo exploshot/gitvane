@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::symbols;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
@@ -30,10 +31,14 @@ pub fn ahead_behind(branch: &FooterBranch) -> Div {
         base.child(working_tree(branch.changes).truncate())
     } else {
         base.children(
-            branch.ahead.map(|count| counter(copy::AHEAD_PREFIX, count, theme::palette().success)),
+            branch
+                .ahead
+                .map(|count| counter(symbols::AHEAD_PREFIX, count, theme::palette().success)),
         )
         .children(
-            branch.behind.map(|count| counter(copy::BEHIND_PREFIX, count, theme::palette().blue)),
+            branch
+                .behind
+                .map(|count| counter(symbols::BEHIND_PREFIX, count, theme::palette().blue)),
         )
     };
     counts.child(

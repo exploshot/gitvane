@@ -1,3 +1,4 @@
+use crate::element_ids;
 use crate::messages::{
     MessageKey, MessageKind, MessageSeverity, dismiss_group, push_failure, push_note,
 };
@@ -42,8 +43,11 @@ use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
 
 const PREVIEW_SIDES: [PreviewSide; 2] = [PreviewSide::Head, PreviewSide::Base];
-const PREVIEW_LINE_GROUPS: [&str; 3] =
-    [copy::PREVIEW_COMPONENTS_GROUP, copy::PREVIEW_PAGE_GROUP, copy::PREVIEW_UNAVAILABLE_GROUP];
+const PREVIEW_LINE_GROUPS: [&str; 3] = [
+    element_ids::PREVIEW_COMPONENTS_GROUP,
+    element_ids::PREVIEW_PAGE_GROUP,
+    element_ids::PREVIEW_UNAVAILABLE_GROUP,
+];
 
 type PageKey = (PreviewIdentity, u64);
 
@@ -716,7 +720,7 @@ impl PullRequestPreviewHost {
             routes: None,
             indexing: Arc::default(),
         });
-        self.sync_preview_line(copy::PREVIEW_COMPONENTS_GROUP, side, None, cx);
+        self.sync_preview_line(element_ids::PREVIEW_COMPONENTS_GROUP, side, None, cx);
         let Some(key) = live else {
             return;
         };
@@ -857,7 +861,7 @@ impl PullRequestPreviewHost {
         };
         if let Err(error) = page.components.settle(document, outcome) {
             let failure = Some((copy::PREVIEW_COMPONENTS_FAILED, vec![error.to_string()]));
-            self.sync_preview_line(copy::PREVIEW_COMPONENTS_GROUP, side, failure, cx);
+            self.sync_preview_line(element_ids::PREVIEW_COMPONENTS_GROUP, side, failure, cx);
         }
         self.publish_preview_page(side, key, cx);
         if self.preview_pages.shown == side {
@@ -933,7 +937,7 @@ impl PullRequestPreviewHost {
             }
         };
         let line = line.map(|line| (line, Vec::new()));
-        self.sync_preview_line(copy::PREVIEW_PAGE_GROUP, side, line, cx);
+        self.sync_preview_line(element_ids::PREVIEW_PAGE_GROUP, side, line, cx);
     }
 
     pub(super) fn refuse(&mut self, summary: &'static str, cx: &mut Context<Self>) {
@@ -1063,7 +1067,7 @@ impl PullRequestPreviewHost {
     fn sync_preview_message(&mut self, side: PreviewSide, cx: &mut Context<Self>) {
         let model = self.preview_side(side);
         let line = model.unavailable_message().map(|line| (line, model.unavailable_details()));
-        self.sync_preview_line(copy::PREVIEW_UNAVAILABLE_GROUP, side, line, cx);
+        self.sync_preview_line(element_ids::PREVIEW_UNAVAILABLE_GROUP, side, line, cx);
     }
 
     fn preview_line_group(&self, group: &str, side: PreviewSide, host: EntityId) -> String {

@@ -1,3 +1,4 @@
+use crate::symbols;
 use chrono::{DateTime, Days, Local, NaiveDate};
 use gitvane_core::agent_run_setup::ACCOUNT_DEFAULT_MODEL;
 use shared_errors::{AgentHistoryRejection, Error, Result};
@@ -48,7 +49,7 @@ fn percent(part: u64, whole: u64) -> Option<u8> {
 }
 
 fn known<T>(value: Option<T>, text: impl FnOnce(T) -> String) -> String {
-    value.map_or_else(|| copy::AGENT_USAGE_UNKNOWN.to_owned(), text)
+    value.map_or_else(|| symbols::AGENT_USAGE_UNKNOWN.to_owned(), text)
 }
 
 fn success_text(completed: u64, finished: u64) -> String {

@@ -1,4 +1,5 @@
 use crate::organisms::modal;
+use crate::symbols;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -55,7 +56,7 @@ pub fn bisect_state_actions(
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
-        .join(copy::STATE_DETAIL_SEPARATOR);
+        .join(symbols::STATE_DETAIL_SEPARATOR);
     let commit = view.current.map(|commit| StateAction {
         id: BISECT_BAR_COMMIT_ID.into(),
         label: copy::bisect_bar_commit_line(&short_oid(commit.oid), commit.subject).into(),
@@ -286,7 +287,7 @@ fn candidate_list(
         .map(|sha| {
             let selected = chosen == Some(sha.as_str());
             let label = if selected {
-                copy::marked(copy::MARK_DONE, &commit_name(sha))
+                copy::marked(symbols::MARK_DONE, &commit_name(sha))
             } else {
                 commit_name(sha)
             };
@@ -569,7 +570,7 @@ fn bisect_run_form_body(
                 .child(text_input(
                     BISECT_RUN_TIMEOUT_INPUT_ID,
                     &model.timeout_secs_text,
-                    copy::BISECT_RUN_TIMEOUT_PLACEHOLDER,
+                    symbols::BISECT_RUN_TIMEOUT_PLACEHOLDER,
                     move |value, _, cx| timeout_handler(BisectRunAction::SetTimeoutSecs(value), cx),
                 )),
         )

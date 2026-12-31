@@ -1,3 +1,4 @@
+use crate::element_ids;
 use crate::messages::{
     MessageSeverity, deliver_from_task, dismiss_group, guest_image_refused, push_failure,
 };
@@ -142,13 +143,13 @@ impl SettingsView {
     fn submit_model_form(&mut self, cx: &mut Context<Self>) {
         match self.models.form.submit() {
             Ok(command) => {
-                dismiss_group(&self.messages, copy::MODEL_FORM_GROUP, cx);
+                dismiss_group(&self.messages, element_ids::MODEL_FORM_GROUP, cx);
                 self.models.form.close();
                 self.run_managed(command, cx);
             }
             Err(refusal) => report_settings_failure(
                 &self.messages,
-                copy::MODEL_FORM_GROUP,
+                element_ids::MODEL_FORM_GROUP,
                 Some(refusal.detail()),
                 refusal.summary(),
                 refusal.detail(),
@@ -214,7 +215,7 @@ impl SettingsView {
     ) {
         report_settings_failure(
             &self.messages,
-            copy::MODEL_LOGIN_GROUP,
+            element_ids::MODEL_LOGIN_GROUP,
             Some(summary.to_owned()),
             summary,
             detail,
@@ -405,7 +406,7 @@ impl SettingsView {
             }
             Some((summary, error)) => self.report_model_login(summary, error.to_string(), cx),
             None if end.outcome == JobOutcome::Finished => {
-                dismiss_group(&self.messages, copy::MODEL_LOGIN_GROUP, cx)
+                dismiss_group(&self.messages, element_ids::MODEL_LOGIN_GROUP, cx)
             }
             None => {}
         }
@@ -501,7 +502,7 @@ impl SettingsView {
             }
             Err(error) => report_settings_failure(
                 &self.messages,
-                copy::MANAGED_LOAD_GROUP,
+                element_ids::MANAGED_LOAD_GROUP,
                 Some(copy::page_label(ManagedPage::ModelProviders).to_owned()),
                 copy::MANAGED_LOAD_FAILED,
                 error.to_string(),

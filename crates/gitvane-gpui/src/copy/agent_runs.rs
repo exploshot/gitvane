@@ -1,5 +1,5 @@
-use super::DOT_SEPARATOR;
 use crate::model::RunAccount;
+use crate::symbols::DOT_SEPARATOR;
 use workspace_runtime::tool_permissions::{ToolGroup, ToolPermission};
 
 pub const AGENT_RUNS_COST_INCLUDED: &str = "Subscription";
@@ -201,13 +201,6 @@ pub const AGENT_RUNS_EGRESS_EMPTY: &str = "No network requests were recorded.";
 pub const AGENT_RUNS_ARTIFACT_STALE: &str = "Artifact chunk arrived out of order";
 pub const AGENT_RUNS_ARTIFACT_NOT_TEXT: &str = "Artifact is not valid text";
 
-pub const AGENT_RUNS_LOAD_GROUP: &str = "agent-runs-load";
-pub const AGENT_RUNS_METRICS_GROUP: &str = "agent-runs-metrics";
-pub const AGENT_RUNS_CONTROL_GROUP: &str = "agent-runs-control";
-pub const AGENT_RUNS_START_GROUP: &str = "agent-runs-start";
-pub const AGENT_RUNS_DECIDE_GROUP: &str = "agent-runs-decide";
-pub const AGENT_RUNS_POLL_GROUP: &str = "agent-runs-poll";
-pub const AGENT_RUNS_WATCH_GROUP: &str = "agent-runs-watch";
 pub const JOB_LOADING_AGENT_RUNS: &str = "Loading agent runs";
 pub const JOB_PAUSING_AGENT_RUN: &str = "Pausing run";
 pub const JOB_RESUMING_AGENT_RUN: &str = "Resuming run";
@@ -222,7 +215,6 @@ pub const JOB_LOADING_TASK_BRANCHES: &str = "Loading branches";
 pub const JOB_STARTING_AGENT_RUN: &str = "Starting agent";
 pub const JOB_DECIDING_FLOW: &str = "Applying flow decision";
 
-pub const AGENT_RUNS_FLOW_LINK_GROUP: &str = "agent-runs-flow-link";
 pub const AGENT_RUNS_FLOW_LINK_FAILED: &str = "The flow of this run could not be loaded";
 pub const AGENT_RUNS_LOAD_FAILED: &str = "Agent runs could not be loaded";
 pub const AGENT_RUNS_WATCH_FAILED: &str = "Agent runs no longer update; restart GitVane";
@@ -230,7 +222,6 @@ pub const AGENT_RUNS_CONTROL_FAILED: &str = "Run control failed";
 pub const AGENT_RUNS_CANCEL_AFTER_START_FAILED: &str = "Run started; cancel failed";
 pub const AGENT_RUNS_START_FAILED: &str = "Agent could not be started";
 
-pub const AGENT_ACCESS_GROUP: &str = "agent-runs-access";
 pub const JOB_SAVING_AGENT_ACCESS: &str = "Saving";
 pub const AGENT_ACCESS_SAVE_FAILED: &str = "The setting could not be saved";
 
@@ -414,7 +405,6 @@ pub const AGENT_RUN_USER_LAYER_ABOUT: &[&str] =
     &["User built or modified guest images are unsupported and unverified."];
 pub const AGENT_RUN_CONTROL_PUBLISH: &str = "Open local pull request";
 pub const JOB_PUBLISHING_AGENT_RUN: &str = "Opening local pull request";
-pub const AGENT_RUNS_PUBLISH_GROUP: &str = "agent-runs-publish";
 pub const AGENT_RUNS_PUBLISH_FAILED: &str = "The local pull request could not be opened";
 pub const AGENT_RUNS_PUBLISHED: &str = "Local pull request opened or revised.";
 pub const AGENT_RUNS_PUBLISH_PENDING: &str = "The pull request was updated, but it changed again during \
@@ -548,11 +538,7 @@ pub fn flow_waits_for_sign_in(title: &str) -> String {
          providers, then resume the flow."
     )
 }
-pub const AGENT_RUN_ATTENTION_GROUP: &str = "agent-run-attention";
-pub const AGENT_TOOL_CALLS_GROUP: &str = "agent-tool-calls";
-pub const AGENT_TOOL_CALLS_LOAD_GROUP: &str = "agent-tool-calls-load";
 pub const AGENT_TOOL_CALLS_LOAD_FAILED: &str = "Waiting tool calls could not be loaded";
-pub const AGENT_TOOL_CALL_ANSWER_GROUP: &str = "agent-tool-call-answer";
 pub const AGENT_TOOL_CALL_ANSWER_FAILED: &str = "The tool call was not answered";
 pub const AGENT_TOOL_CALL_ALLOW: &str = "Allow once";
 pub const AGENT_TOOL_CALL_DENY: &str = "Deny";

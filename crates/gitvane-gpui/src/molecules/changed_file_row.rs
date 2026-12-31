@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::symbols;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -29,8 +30,8 @@ pub fn file_stat_cells(stats: FileStats) -> Vec<(String, u32)> {
     let palette = theme::palette();
     match stats {
         FileStats::Absent => Vec::new(),
-        FileStats::Pending => vec![(copy::STATS_PENDING.to_owned(), palette.text_muted)],
-        FileStats::Unavailable => vec![(copy::STATS_UNAVAILABLE.to_owned(), palette.text_muted)],
+        FileStats::Pending => vec![(symbols::STATS_PENDING.to_owned(), palette.text_muted)],
+        FileStats::Unavailable => vec![(symbols::STATS_UNAVAILABLE.to_owned(), palette.text_muted)],
         FileStats::Binary => vec![(copy::STATS_BINARY.to_owned(), palette.text_muted)],
         FileStats::Lfs(status) => {
             let (size, color) = match status {

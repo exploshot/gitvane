@@ -1,3 +1,4 @@
+use crate::symbols::{AHEAD_PREFIX, BEHIND_PREFIX};
 pub const SHOW_ALL_REPOSITORIES: &str = "Show all repositories";
 pub const SHOW_FEWER: &str = "Show fewer";
 pub const RECENT_EMPTY: &str = "No recent repositories";
@@ -76,11 +77,11 @@ pub fn ahead(count: u32) -> String {
 }
 
 pub fn ahead_arrow(count: u32) -> String {
-    format!("{}{count}", super::AHEAD_PREFIX)
+    format!("{}{count}", AHEAD_PREFIX)
 }
 
 pub fn behind_arrow(count: u32) -> String {
-    format!("{}{count}", super::BEHIND_PREFIX)
+    format!("{}{count}", BEHIND_PREFIX)
 }
 
 pub const SEARCH_PLACEHOLDER: &str = "Filter by name or path";

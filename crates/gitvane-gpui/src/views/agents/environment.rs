@@ -1,3 +1,4 @@
+use crate::element_ids;
 use gpui::{AnyElement, Context};
 
 use super::AgentsView;
@@ -39,7 +40,7 @@ impl AgentsView {
         let job = RunsJob::new(
             Some(copy::JOB_LOADING_AGENT_ENV),
             copy::AGENT_ENV_LOAD_FAILED,
-            copy::AGENT_ENV_LOAD_GROUP,
+            element_ids::AGENT_ENV_LOAD_GROUP,
         )
         .failing(|view| view.environment.environment.abort());
         self.runs_job(job, work, |view, loaded, _| view.environment.environment.finish(loaded), cx);
@@ -53,7 +54,7 @@ impl AgentsView {
         let job = RunsJob::new(
             Some(copy::JOB_LOADING_AGENT_POOL),
             copy::AGENT_POOL_LOAD_FAILED,
-            copy::AGENT_POOL_LOAD_GROUP,
+            element_ids::AGENT_POOL_LOAD_GROUP,
         )
         .failing(|view| view.environment.pool.abort());
         self.runs_job(
@@ -71,9 +72,12 @@ impl AgentsView {
         cx: &mut Context<Self>,
     ) {
         self.environment.set_busy(true);
-        let job =
-            RunsJob::new(Some(label), copy::AGENT_ENV_ACTION_FAILED, copy::AGENT_ENV_ACTION_GROUP)
-                .failing(|view| view.environment.set_busy(false));
+        let job = RunsJob::new(
+            Some(label),
+            copy::AGENT_ENV_ACTION_FAILED,
+            element_ids::AGENT_ENV_ACTION_GROUP,
+        )
+        .failing(|view| view.environment.set_busy(false));
         self.runs_job(
             job,
             work,

@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::symbols;
 use gpui::prelude::*;
 use std::rc::Rc;
 
@@ -344,7 +345,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler, on_context: &Iss
             ),
             page: expanded,
         }))
-        .child(muted_text(meta.join(copy::DETAIL_SEPARATOR)));
+        .child(muted_text(meta.join(symbols::DETAIL_SEPARATOR)));
     let scroll_id = ElementId::from(ISSUE_DETAIL_SCROLL_ID);
     let content = scrollbar_frame(
         (scroll_id.clone(), SCROLL_FRAME_SUFFIX),

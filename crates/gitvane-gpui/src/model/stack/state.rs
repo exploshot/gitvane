@@ -1,4 +1,5 @@
 use super::*;
+use crate::symbols;
 use std::borrow::Cow;
 
 impl StackModel {
@@ -337,7 +338,7 @@ impl StackModel {
         let frozen = (!preview.frozen_branches.is_empty()).then(|| {
             note_entry(
                 copy::stack_import_frozen(preview.frozen_branches.len()),
-                preview.frozen_branches.join(copy::LIST_SEPARATOR),
+                preview.frozen_branches.join(symbols::LIST_SEPARATOR),
             )
         });
         let mut seen: Vec<(&str, u64)> = Vec::new();
@@ -656,7 +657,7 @@ impl StackModel {
                 .rejected
                 .iter()
                 .map(|rejection| StackEntry {
-                    label: rejection.branch_names.join(copy::LIST_SEPARATOR),
+                    label: rejection.branch_names.join(symbols::LIST_SEPARATOR),
                     detail: rejection.reason.clone(),
                     actions: Vec::new(),
                 })

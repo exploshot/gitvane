@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::symbols;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
@@ -50,7 +51,7 @@ pub fn churn_legend() -> Div {
         div()
             .type_secondary()
             .text_color(rgb(color))
-            .child(SharedString::from(format!("{}{label}", copy::INSIGHTS_LEGEND_BULLET)))
+            .child(SharedString::from(format!("{}{label}", symbols::INSIGHTS_LEGEND_BULLET)))
     };
     layout::inline(layout::NORMAL)
         .child(key(copy::INSIGHTS_ADDITIONS, theme::palette().success))
@@ -355,12 +356,12 @@ fn commit_row(
             .child(muted_text(line.byline.clone()))
             .child(div().text_color(rgb(theme::palette().success)).child(format!(
                 "{}{}",
-                copy::INSIGHTS_LINES_ADDED_SIGN,
+                symbols::INSIGHTS_LINES_ADDED_SIGN,
                 group_thousands(line.additions)
             )))
             .child(div().text_color(rgb(theme::palette().danger)).child(format!(
                 "{}{}",
-                copy::INSIGHTS_LINES_DELETED_SIGN,
+                symbols::INSIGHTS_LINES_DELETED_SIGN,
                 group_thousands(line.deletions)
             ))),
         insights_commit_id(section, &line.oid),

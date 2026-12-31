@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::symbols;
 use std::ops::Range;
 
 use gpui::prelude::*;
@@ -49,7 +50,7 @@ pub fn query_hint<A: Clone + 'static>(
                             ),
                         )),
                     ))
-                    .child(hint_text(copy::PR_QUERY_HINT_QUESTION)),
+                    .child(hint_text(symbols::PR_QUERY_HINT_QUESTION)),
             )
     });
     h_flex()

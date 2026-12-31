@@ -1,3 +1,4 @@
+use crate::symbols;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, rgb};
 use gpui_base::v_flex;
@@ -37,7 +38,7 @@ fn suggestion(id: SharedString, row: ReportSuggestion) -> Div {
     let location = format!(
         "{}{}{}",
         escape_control(row.file_path),
-        copy::LOCAL_REVIEW_LINE_SEPARATOR,
+        symbols::LOCAL_REVIEW_LINE_SEPARATOR,
         row.line
     );
     layout::inline(layout::NORMAL)

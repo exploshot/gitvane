@@ -1,3 +1,4 @@
+use crate::element_ids;
 use crate::messages::{dismiss_group, failure_detail};
 use crate::views::bind;
 use std::time::Duration;
@@ -237,7 +238,7 @@ impl SettingsView {
                 Ok(self.gitvane_enrollment().map(|enrollment| enrollment.verification_url.clone())),
                 copy::ACCOUNT_SIGN_IN_OPEN_FAILED,
                 &self.messages,
-                Some(copy::ACCOUNT_GITVANE_GROUP),
+                Some(element_ids::ACCOUNT_GITVANE_GROUP),
                 cx,
             ),
             AccountAction::CopyGitVaneCode => {
@@ -280,7 +281,7 @@ impl SettingsView {
     fn finish_job(&self, job: u64, outcome: JobOutcome, cx: &mut Context<Self>) {
         if let Err(error) = self.jobs.update(cx, |jobs, cx| jobs.finish(job, outcome, cx)) {
             self.report_account(
-                copy::ACCOUNT_SIGN_IN_GROUP,
+                element_ids::ACCOUNT_SIGN_IN_GROUP,
                 None,
                 copy::JOB_UNTRACKED,
                 failure_detail(&error),
@@ -389,7 +390,7 @@ impl SettingsView {
         self.accounts.sign_in = None;
         self.finish_job(job, JobOutcome::Failed, cx);
         let detail = failure_detail(&error);
-        self.report_account(copy::ACCOUNT_SIGN_IN_GROUP, None, summary, detail, cx);
+        self.report_account(element_ids::ACCOUNT_SIGN_IN_GROUP, None, summary, detail, cx);
         cx.notify();
     }
 
@@ -413,7 +414,7 @@ impl SettingsView {
             }
             ProviderSignInState::Cancelled => {}
             _ => self.report_account(
-                copy::ACCOUNT_SIGN_IN_GROUP,
+                element_ids::ACCOUNT_SIGN_IN_GROUP,
                 None,
                 copy::sign_in_failure(state),
                 sign_in_failure_detail(&progress.status),
@@ -425,9 +426,9 @@ impl SettingsView {
 
     fn account_connected(&mut self, cx: &mut Context<Self>) {
         self.messages.update(cx, |messages, cx| {
-            messages.dismiss_group(copy::ACCOUNT_SIGN_IN_GROUP, cx);
-            messages.dismiss_group(copy::ACCOUNT_CONNECT_GROUP, cx);
-            messages.dismiss_group(copy::ACCOUNT_FORM_GROUP, cx);
+            messages.dismiss_group(element_ids::ACCOUNT_SIGN_IN_GROUP, cx);
+            messages.dismiss_group(element_ids::ACCOUNT_CONNECT_GROUP, cx);
+            messages.dismiss_group(element_ids::ACCOUNT_FORM_GROUP, cx);
         });
         cx.emit(ProviderAccountsChanged);
         if self.managed_page() == Some(ManagedPage::GitAccounts) {
@@ -453,7 +454,7 @@ impl SettingsView {
                 }
                 Ok(_) => {}
                 Err(error) => view.report_account(
-                    copy::ACCOUNT_SIGN_IN_GROUP,
+                    element_ids::ACCOUNT_SIGN_IN_GROUP,
                     None,
                     copy::ACCOUNT_SIGN_IN_CANCEL_FAILED,
                     failure_detail(&error),
@@ -474,7 +475,7 @@ impl SettingsView {
         self.spawn_tracked(None, opening, cx, |view, outcome, cx| {
             if let Err(error) = outcome {
                 view.report_account(
-                    copy::ACCOUNT_SIGN_IN_GROUP,
+                    element_ids::ACCOUNT_SIGN_IN_GROUP,
                     None,
                     copy::ACCOUNT_SIGN_IN_OPEN_FAILED,
                     failure_detail(&error),
@@ -492,7 +493,7 @@ impl SettingsView {
             Ok(request) => request,
             Err(field) => {
                 self.report_account(
-                    copy::ACCOUNT_FORM_GROUP,
+                    element_ids::ACCOUNT_FORM_GROUP,
                     Some(field.label().to_owned()),
                     copy::ACCOUNT_FORM_INCOMPLETE,
                     copy::account_field_required(field.label()),
@@ -515,7 +516,7 @@ impl SettingsView {
                         view.accounts.remaining = follow_ups.partial;
                         for (summary, error) in follow_ups.reports {
                             view.report_account(
-                                copy::ACCOUNT_CONNECT_GROUP,
+                                element_ids::ACCOUNT_CONNECT_GROUP,
                                 None,
                                 summary,
                                 failure_detail(&error),
@@ -524,7 +525,7 @@ impl SettingsView {
                         }
                     }
                     Err(error) => view.report_account(
-                        copy::ACCOUNT_CONNECT_GROUP,
+                        element_ids::ACCOUNT_CONNECT_GROUP,
                         None,
                         failure,
                         failure_detail(&error),
@@ -557,7 +558,7 @@ impl SettingsView {
                 }
                 Ok(_) => {}
                 Err(error) => view.report_account(
-                    copy::ACCOUNT_GITVANE_GROUP,
+                    element_ids::ACCOUNT_GITVANE_GROUP,
                     None,
                     copy::ACCOUNT_GITVANE_STATUS_FAILED,
                     failure_detail(&error),
@@ -600,7 +601,7 @@ impl SettingsView {
                 self.settle_gitvane(job, JobOutcome::Failed, cx);
                 self.refresh_gitvane(cx);
                 self.report_account(
-                    copy::ACCOUNT_GITVANE_GROUP,
+                    element_ids::ACCOUNT_GITVANE_GROUP,
                     None,
                     copy::ACCOUNT_GITVANE_FAILED,
                     failure_detail(&error),
@@ -629,10 +630,10 @@ impl SettingsView {
             cx.emit(ProviderAccountsChanged);
         }
         if outcome != JobOutcome::Failed {
-            dismiss_group(&self.messages, copy::ACCOUNT_GITVANE_GROUP, cx);
+            dismiss_group(&self.messages, element_ids::ACCOUNT_GITVANE_GROUP, cx);
         } else {
             self.report_account(
-                copy::ACCOUNT_GITVANE_GROUP,
+                element_ids::ACCOUNT_GITVANE_GROUP,
                 None,
                 copy::ACCOUNT_GITVANE_FAILED,
                 copy::gitvane_failure(state).to_owned(),
@@ -673,7 +674,7 @@ impl SettingsView {
                     }
                     Ok(_) => {}
                     Err(error) => view.report_account(
-                        copy::ACCOUNT_GITVANE_GROUP,
+                        element_ids::ACCOUNT_GITVANE_GROUP,
                         None,
                         copy::ACCOUNT_SIGN_IN_CANCEL_FAILED,
                         failure_detail(&error),
@@ -704,7 +705,7 @@ impl SettingsView {
                         cx.emit(ProviderAccountsChanged);
                     }
                     Err(error) => view.report_account(
-                        copy::ACCOUNT_GITVANE_GROUP,
+                        element_ids::ACCOUNT_GITVANE_GROUP,
                         None,
                         copy::ACCOUNT_GITVANE_DISCONNECT_FAILED,
                         failure_detail(&error),

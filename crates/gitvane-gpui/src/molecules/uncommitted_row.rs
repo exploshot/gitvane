@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::symbols;
 use gpui::prelude::*;
 use gpui::{Div, ElementId, Role, SharedString, Stateful, div, px, rgb};
 
@@ -38,7 +39,7 @@ fn counts_cell(path: &str, counts: ChangeCounts) -> Div {
     let palette = theme::palette();
     let entries = [
         CountEntry {
-            symbol: copy::GRAPH_WIP_CONFLICTED,
+            symbol: symbols::GRAPH_WIP_CONFLICTED,
             noun: copy::GRAPH_WIP_CONFLICTED_NOUN,
             count: counts.conflicted,
             color: palette.danger,
@@ -52,14 +53,14 @@ fn counts_cell(path: &str, counts: ChangeCounts) -> Div {
             hidden_when_zero: false,
         },
         CountEntry {
-            symbol: copy::GRAPH_WIP_ADDED,
+            symbol: symbols::GRAPH_WIP_ADDED,
             noun: copy::GRAPH_WIP_ADDED_NOUN,
             count: counts.added,
             color: palette.success,
             hidden_when_zero: false,
         },
         CountEntry {
-            symbol: copy::GRAPH_WIP_DELETED,
+            symbol: symbols::GRAPH_WIP_DELETED,
             noun: copy::GRAPH_WIP_DELETED_NOUN,
             count: counts.deleted,
             color: palette.danger,

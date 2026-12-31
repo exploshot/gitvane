@@ -1,3 +1,4 @@
+use crate::symbols;
 use gitvane_core::ai_help::{LocalAiHelpProblem, LocalAiHelpSearch};
 use shared_types::account_registry::{AccountId, AccountProfile};
 use shared_types::ai_help::{AiHelpModelAssignment, AiHelpService, AiHelpSettings};
@@ -28,7 +29,7 @@ impl AiHelpServiceChoice {
 enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum AiHelpFormField {
-        Address => (copy::AI_HELP_FIELD_ADDRESS, copy::AI_HELP_ADDRESS_PLACEHOLDER),
+        Address => (copy::AI_HELP_FIELD_ADDRESS, symbols::AI_HELP_ADDRESS_PLACEHOLDER),
         SharedModel => (copy::AI_HELP_FIELD_SHARED_MODEL, copy::AI_HELP_MODEL_PLACEHOLDER),
         MessageModel => (copy::AI_HELP_FIELD_MESSAGE_MODEL, copy::AI_HELP_MODEL_PLACEHOLDER),
         ExplainModel => (copy::AI_HELP_FIELD_EXPLAIN_MODEL, copy::AI_HELP_MODEL_PLACEHOLDER),

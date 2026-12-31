@@ -1,5 +1,6 @@
 use crate::molecules::content_layout as layout;
 use crate::organisms::modal_around;
+use crate::symbols;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, ElementId, div, px};
 use gpui_base::v_flex;
@@ -107,7 +108,7 @@ fn server_row(server: &McpServerStatus, on_action: &Handler) -> Div {
         digest_line(owner, label, value)
     });
     let executable = executable.map(|(label, value)| {
-        let separator = copy::AGENT_CHANNELS_LABEL_SEPARATOR;
+        let separator = symbols::AGENT_CHANNELS_LABEL_SEPARATOR;
         meta_text(format!("{label}{separator}{}", escape_control(value)))
     });
     let head = layout::inline(layout::NORMAL)
@@ -126,7 +127,7 @@ fn digest_line(owner: ElementId, label: &'static str, value: &str) -> impl IntoE
 }
 
 fn saved_row(saved: &SavedToolApproval, on_action: &Handler) -> Div {
-    let sep = copy::AGENT_CHANNELS_SEPARATOR;
+    let sep = symbols::AGENT_CHANNELS_SEPARATOR;
     let repository = match &saved.repository_path {
         Some(path) => escape_control(path),
         None => escape_control(&saved.origin_repository_identity),
@@ -204,7 +205,7 @@ fn saved_section(model: &AgentChannelsModel, on_action: &Handler) -> Div {
 }
 
 fn call_row(call: &ToolCallRecord) -> Div {
-    let (sep, unit) = (copy::AGENT_CHANNELS_SEPARATOR, copy::AGENT_TOOLING_MS_UNIT);
+    let (sep, unit) = (symbols::AGENT_CHANNELS_SEPARATOR, copy::AGENT_TOOLING_MS_UNIT);
     let (server, tool) = (escape_control(call.server()), escape_control(call.tool()));
     let decision = copy::tooling_decision(call.decision());
     let headline = format!("{}{sep}{server}{sep}{tool}{sep}{decision}", call.sequence());
@@ -214,7 +215,7 @@ fn call_row(call: &ToolCallRecord) -> Div {
         copy::AGENT_TOOLING_NO_RESULT
     };
     let detail =
-        format!("{result}{}{}{unit}", copy::AGENT_CHANNELS_DETAIL_SEPARATOR, call.elapsed_ms());
+        format!("{result}{}{}{unit}", symbols::AGENT_CHANNELS_DETAIL_SEPARATOR, call.elapsed_ms());
     let owner = ElementId::from((AGENT_TOOLING_CALL_PREFIX, call.sequence()));
     let arguments =
         digest_line(owner.clone(), copy::AGENT_TOOLING_ARGUMENT_DIGEST, call.argument_sha256());

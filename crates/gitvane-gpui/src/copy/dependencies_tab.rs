@@ -1,3 +1,4 @@
+use crate::symbols::{DEPENDENCY_CELL_EMPTY, DEPENDENCY_PURL_AT};
 pub const DEPENDENCIES_OPEN: &str = "Dependencies";
 pub const JOB_LOADING_DEPENDENCY_INVENTORY: &str = "Loading dependency inventory";
 pub const JOB_MATCHING_DEPENDENCY_ADVISORIES: &str = "Checking dependencies for advisories";
@@ -268,7 +269,6 @@ pub const DEPENDENCY_TAG_MAVEN: &str = "maven";
 pub const DEPENDENCY_TAG_CONAN: &str = "conan";
 pub const DEPENDENCY_TAG_VCPKG: &str = "vcpkg";
 pub const DEPENDENCY_TAG_OTHER: &str = "other";
-pub const DEPENDENCY_CELL_EMPTY: &str = "\u{2013}";
 pub const DEPENDENCY_ROW_MENU_LABEL: &str = "Package actions";
 pub const DEPENDENCY_ROW_MENU_OPEN: &str = "Open in sidebar";
 pub const DEPENDENCY_ROW_MENU_COPY_URL: &str = "Copy package URL";
@@ -319,8 +319,6 @@ pub fn dependency_status_with_days(label: &str, days: &str) -> String {
 pub fn dependency_status_days_left(days: i64) -> String {
     format!("{days} d left")
 }
-
-pub const DEPENDENCY_PURL_AT: &str = "%40";
 
 pub fn dependency_package_url(ecosystem: &str, name: &str, version: &str) -> String {
     if ecosystem == DEPENDENCY_TAG_OTHER {
@@ -387,7 +385,6 @@ pub const DEPENDENCY_FIX_TITLE: &str = "Fix";
 pub const DEPENDENCY_FIX_PLAN: &str = "Plan update to latest";
 pub const DEPENDENCY_FIX_PLAN_WANTED: &str = "Plan update to wanted";
 pub const DEPENDENCY_FIX_APPLY: &str = "Apply update";
-pub const DEPENDENCY_CHAIN_ARROW: &str = "\u{2192}";
 pub const DEPENDENCY_LOCKFILE_ABSENT: &str =
     "No lockfile was found; run the package manager to refresh resolution after applying";
 pub const DEPENDENCY_LOCKFILE_UNSUPPORTED: &str =
@@ -433,6 +430,5 @@ pub fn dependency_project_count(packages: usize, manifests: usize) -> String {
 pub const DEPENDENCY_VIEW_TABLE: &str = "Table";
 pub const DEPENDENCY_VIEW_TREE: &str = "Tree";
 pub const DEPENDENCY_TREE_LOADING: &str = "Loading dependency tree…";
-pub const DEPENDENCY_TREE_REFERENCE: &str = "↩";
 
 pub const DEPENDENCY_COLUMN_LICENSE: &str = "Licence";

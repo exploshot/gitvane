@@ -1,4 +1,5 @@
 use crate::organisms::modal;
+use crate::symbols;
 use gitvane_core::vm_sign_in::takes_pasted_code;
 use gpui::prelude::*;
 use gpui::{AnyElement, FocusHandle, div, px};
@@ -87,7 +88,7 @@ pub fn sign_in_dialog(
 fn code_entry(view: &SignInView<'_>, on_action: &ActionHandler<SignInAction>) -> AnyElement {
     let waiting = view.phase == SignInPhase::Waiting;
     let shown =
-        if view.phase == SignInPhase::Checking { copy::SIGN_IN_HIDDEN_CODE } else { view.code };
+        if view.phase == SignInPhase::Checking { symbols::SIGN_IN_HIDDEN_CODE } else { view.code };
     layout::column(layout::NORMAL)
         .child(
             text_input(

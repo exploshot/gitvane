@@ -1,5 +1,6 @@
 use crate::molecules::content_layout as layout;
 use crate::organisms::modal_around;
+use crate::symbols;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -385,7 +386,7 @@ fn header(view: Option<&LocalReviewView<'_>>, on_action: &LocalReviewHandler) ->
                 muted_text(SharedString::from(format!(
                     "{}{}{}",
                     view.meta.base,
-                    copy::SPACED_ARROW,
+                    symbols::SPACED_ARROW,
                     view.meta.head
                 )))
             }),

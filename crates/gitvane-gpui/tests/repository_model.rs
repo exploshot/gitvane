@@ -1,4 +1,5 @@
 use gitvane_gpui::copy;
+use gitvane_gpui::symbols;
 use std::path::Path;
 
 use git_engine::OpenSequence;
@@ -285,7 +286,7 @@ fn a_failed_listing_read_marks_only_its_section_unavailable() {
                 assert!(section[0].unavailable);
                 assert_eq!(
                     section[0].count_label().as_deref(),
-                    Some(copy::SECTION_COUNT_UNAVAILABLE)
+                    Some(symbols::SECTION_COUNT_UNAVAILABLE)
                 );
             } else {
                 assert!(!section[0].unavailable);

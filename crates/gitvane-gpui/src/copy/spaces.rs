@@ -1,3 +1,4 @@
+use crate::symbols::DETAIL_SEPARATOR;
 use gitvane_core::space_service::{
     GIT_PUBLISHING_CONSEQUENCE, LINK_CONSEQUENCE, SpaceAccountName, SpaceDeletion,
 };
@@ -7,7 +8,7 @@ use team_docs::{DeviceId, RecordChange, SpaceId};
 use workspace_runtime::space_admin::{AccessCut, AdminOutcome, Removal};
 use workspace_runtime::space_replica::{PullOutcome, TakenVersion};
 
-use super::{CANCEL, DETAIL_SEPARATOR};
+use super::CANCEL;
 use crate::model::{SpaceState, SpaceStep};
 
 pub const SPACE_GROUP_DEVICE: &str = "This device";

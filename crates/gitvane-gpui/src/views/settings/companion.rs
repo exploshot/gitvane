@@ -1,3 +1,4 @@
+use crate::element_ids;
 use crate::messages::{MessageSeverity, push_severity};
 use crate::views::bind;
 use std::sync::Arc;
@@ -102,7 +103,7 @@ impl SettingsView {
                 Err(error) => {
                     report_settings_failure(
                         &self.messages,
-                        copy::MANAGED_MUTATION_GROUP,
+                        element_ids::MANAGED_MUTATION_GROUP,
                         Some(copy::COMPANION_PAIRING_FAILED.to_owned()),
                         copy::COMPANION_PAIRING_FAILED,
                         error.to_string(),
@@ -204,7 +205,7 @@ impl SettingsView {
                     Ok(rows) => view.show_managed_rows(ManagedPage::Companion, rows, cx),
                     Err(error) => report_settings_failure(
                         &view.messages,
-                        copy::MANAGED_LOAD_GROUP,
+                        element_ids::MANAGED_LOAD_GROUP,
                         Some(copy::page_label(ManagedPage::Companion).to_owned()),
                         copy::MANAGED_LOAD_FAILED,
                         error.to_string(),

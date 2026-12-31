@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::collections::HashMap;
 
 use gpui::SharedString;
@@ -95,7 +96,7 @@ pub const APPROVAL_SCOPES: [ToolApprovalScope; 3] =
     [ToolApprovalScope::PerRun, ToolApprovalScope::PerRepository, ToolApprovalScope::Global];
 
 fn labelled(label: &str, value: &str) -> SharedString {
-    format!("{label}{}{value}", copy::AGENT_CHANNELS_LABEL_SEPARATOR).into()
+    format!("{label}{}{value}", symbols::AGENT_CHANNELS_LABEL_SEPARATOR).into()
 }
 
 impl AgentChannelsModel {
@@ -317,7 +318,7 @@ impl AgentChannelsModel {
                     .iter()
                     .map(|tool| copy::tooling_tool(*tool))
                     .collect::<Vec<_>>()
-                    .join(copy::LIST_SEPARATOR),
+                    .join(symbols::LIST_SEPARATOR),
                 self.scope()
                     .map(|scope| labelled(copy::AGENT_TOOLING_SCOPE, copy::tooling_scope(scope)))
                     .into_iter()

@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -593,7 +594,7 @@ pub(super) fn path_title(old_path: &Option<String>, new_path: &Option<String>) -
             format!(
                 "{}{}{}",
                 git_engine::shown_path(old),
-                copy::SPACED_ARROW,
+                symbols::SPACED_ARROW,
                 git_engine::shown_path(new)
             )
         }

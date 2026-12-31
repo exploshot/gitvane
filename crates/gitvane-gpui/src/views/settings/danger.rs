@@ -1,3 +1,4 @@
+use crate::element_ids;
 use crate::organisms::modal_around;
 use gpui::{AnyElement, ClickEvent, Context};
 use gpui::{div, prelude::*};
@@ -74,7 +75,7 @@ impl SettingsView {
             .into_iter()
             .map(|key| SettingEdit { key, change: SettingChange::Reset })
             .collect();
-        self.apply_edits(edits, copy::SETTINGS_DANGER_KEY, SettingScope::Repository, cx);
+        self.apply_edits(edits, element_ids::SETTINGS_DANGER_KEY, SettingScope::Repository, cx);
         cx.notify();
     }
 }

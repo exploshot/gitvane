@@ -1,6 +1,3 @@
-pub const AGENT_ENV_LOAD_GROUP: &str = "agent-environment-load";
-pub const AGENT_ENV_ACTION_GROUP: &str = "agent-environment-action";
-pub const AGENT_POOL_LOAD_GROUP: &str = "agent-pool-load";
 pub const JOB_LOADING_AGENT_ENV: &str = "Loading agent environment";
 pub const JOB_REBUILDING_AGENT_ENV: &str = "Rebuilding agent environment";
 pub const JOB_PRUNING_AGENT_ENV: &str = "Pruning agent environment cache";

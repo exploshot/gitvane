@@ -164,7 +164,6 @@ pub const BISECT_AUTOMATIC: &str = "Automatic\u{2026}";
 pub const BISECT_RUN_TITLE: &str = "Run a command for each tested commit";
 pub const BISECT_RUN_COMMAND_LABEL: &str = "Command";
 pub const BISECT_RUN_COMMAND_PLACEHOLDER: &str = "Typed each time; never saved";
-pub const BISECT_RUN_TIMEOUT_PLACEHOLDER: &str = "60";
 pub const BISECT_RUN_LOCATION_HOST: &str = "On this computer, with your rights";
 pub const BISECT_RUN_RESOLVING: &str = "Checking where this can run\u{2026}";
 pub const BISECT_RUN_NOT_ALLOWED_TITLE: &str = "Not allowed";

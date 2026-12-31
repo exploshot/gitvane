@@ -1,3 +1,4 @@
+use crate::symbols;
 use std::collections::HashMap;
 
 use shared_types::endpoint::is_remote_endpoint;
@@ -273,7 +274,7 @@ pub fn run_events(execution: &FlowExecution) -> Vec<RunEvent> {
                     .into_iter()
                     .flatten()
                     .collect::<Vec<_>>()
-                    .join(copy::DOT_SEPARATOR),
+                    .join(symbols::DOT_SEPARATOR),
             }
         })
         .collect()
@@ -368,7 +369,7 @@ pub fn execution_run_links(execution: &FlowExecution) -> Vec<ExecutionRunLink> {
                 .map_or_else(|| node.node_id.clone(), str::to_owned);
             node.runs.iter().map(move |run| ExecutionRunLink {
                 run_id: run.run_id.clone(),
-                label: [step.as_str(), run_role_label(run.role)].join(copy::DOT_SEPARATOR),
+                label: [step.as_str(), run_role_label(run.role)].join(symbols::DOT_SEPARATOR),
             })
         })
         .collect()

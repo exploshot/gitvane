@@ -251,8 +251,6 @@ pub const WINDOW_CLOSE: &str = "Close window";
 pub const SOURCE_OPEN: &str = "Open";
 pub const REFRESH: &str = "Refresh";
 pub const CANCEL: &str = "Cancel";
-pub const ARROW: &str = "→";
-pub const SPACED_ARROW: &str = " → ";
 
 fn plural(count: impl std::fmt::Display, one: &str, many: &str) -> String {
     let count = count.to_string();

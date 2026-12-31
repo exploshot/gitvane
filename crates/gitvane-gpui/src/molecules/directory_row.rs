@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::symbols;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, ElementId, SharedString, Stateful, Window, px, rgb};
 
@@ -15,8 +16,11 @@ pub fn directory_row(
     collapsed: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let marker =
-        if collapsed { copy::DETAIL_DIRECTORY_COLLAPSED } else { copy::DETAIL_DIRECTORY_EXPANDED };
+    let marker = if collapsed {
+        symbols::DETAIL_DIRECTORY_COLLAPSED
+    } else {
+        symbols::DETAIL_DIRECTORY_EXPANDED
+    };
     pressable(
         layout::inline(layout::NORMAL)
             .size_full()

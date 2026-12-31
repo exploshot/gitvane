@@ -1,4 +1,4 @@
-use super::DOT_SEPARATOR;
+use crate::symbols::DOT_SEPARATOR;
 use gitvane_core::vm_sign_in::SignInStep;
 use shared_types::account_registry::{AccountProfile, AccountToolKind, RunSpendingLimit};
 
@@ -37,7 +37,6 @@ pub const SIGN_IN_RESTART: &str = "Start again";
 pub const SIGN_IN_CHECKING: &str = "Checking the code…";
 pub const SIGN_IN_ENDED: &str = "This sign-in has ended.";
 pub const SIGN_IN_CHOOSE_PLAN: &str = "Choose the plan to sign in with.";
-pub const SIGN_IN_HIDDEN_CODE: &str = "••••••••••••";
 
 pub fn sign_in_title(tool: AccountToolKind) -> String {
     format!("Sign in to {}", tool_name(tool))
@@ -104,8 +103,6 @@ pub const MODEL_VIRTUAL_MACHINE: &str = "Virtual machine";
 pub const MODEL_NOT_SIGNED_IN: &str = "Not signed in";
 pub const RUN_SIGN_INS_IN_USE: &str = "Sign-ins in use";
 pub const RUN_ADD_SIGN_IN: &str = "Add sign-in";
-pub const MODEL_SIGN_INS_FULL_GROUP: &str = "model-sign-ins-full";
-pub const LIMIT_GROUP: &str = "model-account-limit";
 pub const LIMIT_REACHED: &str = "A run is waiting at a usage limit";
 pub const LIMIT_TURN_ON: &str = "Turn on";
 
@@ -176,7 +173,6 @@ pub const JOB_ADDING_MODEL: &str = "Adding model connection";
 pub const JOB_REPLACING_MODEL_KEY: &str = "Replacing an API key";
 pub const JOB_TESTING_MODEL_KEY: &str = "Testing an API key";
 pub const MODEL_KEY_TEST_FAILED: &str = "The API key is stored, but the test failed";
-pub const MODEL_LOGIN_GROUP: &str = "settings-model-login";
 pub const MODEL_LOGIN_FAILED: &str = "Could not sign in. Try again or sign in from a terminal.";
 pub const MODEL_ANTIGRAVITY_LOGIN_FAILED: &str =
     "Could not sign in to Antigravity. Read the reason, then connect again.";
@@ -186,7 +182,6 @@ pub const MODEL_LOGIN_PAGE_NOT_OPENED: &str = "The sign-in page did not open";
 pub const MODEL_LOGIN_POLL_FAILED: &str = "Could not read the sign-in status";
 pub const MODEL_LOGIN_CANCEL_FAILED: &str = "Could not cancel the sign-in";
 pub const MODEL_LOGIN_UNAVAILABLE: &str = "The CLI for this provider is not installed";
-pub const MODEL_FORM_GROUP: &str = "settings-model-form";
 pub const MODEL_FORM_INCOMPLETE: &str = "The connection is incomplete";
 pub const MODEL_FORM_ENDPOINT_INVALID: &str = "The service address is not usable";
 pub const MODEL_ADD_TITLE: &str = "Use your own API key";
@@ -201,7 +196,6 @@ pub const MODEL_FIELD_LABEL_PLACEHOLDER: &str = "Label";
 pub const MODEL_FIELD_KEY: &str = "API key";
 pub const MODEL_FIELD_KEY_PLACEHOLDER: &str = "Paste the API key";
 pub const MODEL_FIELD_ENDPOINT: &str = "Service address";
-pub const MODEL_FIELD_ENDPOINT_PLACEHOLDER: &str = "https://api.example.com/v1";
 pub const MODEL_FIELD_MODEL: &str = "Model";
 pub const MODEL_FIELD_MODEL_PLACEHOLDER: &str = "Model name at the service";
 pub const MODEL_FIELD_LANE: &str = "Connection type";

@@ -1,4 +1,5 @@
 use crate::organisms::modal;
+use crate::symbols;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -194,7 +195,7 @@ impl RenderOnce for FullSizeView {
             ))
             .child(secondary_button(
                 (self.id.clone(), "reset"),
-                copy::FULL_SIZE_ACTUAL,
+                symbols::FULL_SIZE_ACTUAL,
                 move |_, _, cx| {
                     change(&reset, cx, |open| open.viewport.zoom_to(1.0, centre, ZOOM_RANGE))
                 },

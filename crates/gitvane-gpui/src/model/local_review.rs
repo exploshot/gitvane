@@ -1,3 +1,4 @@
+use crate::symbols;
 use shared_errors::{Error, Result};
 use shared_types::{
     AgentRunId, LocalCheckRun, LocalCheckStatus, LocalCheckVerdict, LocalPullRequestRecord,
@@ -199,7 +200,11 @@ fn check_line(check: Option<&LocalCheckRun>) -> String {
         Some(LocalCheckVerdict::NotRun) => copy::LOCAL_REVIEW_CHECK_NOT_RUN.to_owned(),
         Some(LocalCheckVerdict::Green) => copy::LOCAL_REVIEW_CHECK_GREEN.to_owned(),
         Some(LocalCheckVerdict::Red { failed }) => {
-            format!("{}{}", copy::LOCAL_REVIEW_CHECK_RED_PREFIX, failed.join(copy::LIST_SEPARATOR))
+            format!(
+                "{}{}",
+                copy::LOCAL_REVIEW_CHECK_RED_PREFIX,
+                failed.join(symbols::LIST_SEPARATOR)
+            )
         }
     }
 }
@@ -252,13 +257,13 @@ fn thread_location(thread: &LocalReviewThread) -> String {
         LocalReviewAnchorOutcome::Orphaned { .. } => format!(
             "{}{}{}",
             thread.anchor.file_path,
-            copy::LOCAL_REVIEW_OUTDATED_SEPARATOR,
+            symbols::LOCAL_REVIEW_OUTDATED_SEPARATOR,
             copy::REVIEW_THREADS_OUTDATED
         ),
         _ => format!(
             "{}{}{}",
             thread.anchor.file_path,
-            copy::LOCAL_REVIEW_LINE_SEPARATOR,
+            symbols::LOCAL_REVIEW_LINE_SEPARATOR,
             thread.anchor.line_start
         ),
     }

@@ -1,8 +1,8 @@
+use crate::symbols;
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, div, px, rgb};
 
 use crate::atoms::{CountStyle, IconName, IconSize, count_pill, icon_sized};
-use crate::copy;
 use crate::model::RefRowKind;
 use crate::theme;
 
@@ -64,13 +64,13 @@ pub fn chip_overflow(label: impl Into<SharedString>) -> Div {
 
 fn label_parts(label: &str) -> Div {
     let parts = div().flex().min_w_0().overflow_hidden();
-    match label.split_once(copy::REF_LABEL_ELLIPSIS) {
+    match label.split_once(symbols::REF_LABEL_ELLIPSIS) {
         Some((prefix, suffix)) => parts
             .child(
                 div()
                     .min_w_0()
                     .truncate()
-                    .child(SharedString::from(format!("{prefix}{}", copy::REF_LABEL_ELLIPSIS))),
+                    .child(SharedString::from(format!("{prefix}{}", symbols::REF_LABEL_ELLIPSIS))),
             )
             .child(div().flex_none().child(SharedString::from(suffix.to_owned()))),
         None => parts.child(div().min_w_0().truncate().child(SharedString::from(label.to_owned()))),

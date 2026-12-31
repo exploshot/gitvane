@@ -1,4 +1,5 @@
-use super::{ARROW, DOT_SEPARATOR, plural};
+use super::plural;
+use crate::symbols::{ARROW, DOT_SEPARATOR};
 
 pub const JOB_LOADING_DEPENDENCIES: &str = "Loading dependency analysis";
 pub const DEPENDENCY_FAILED: &str = "Dependency analysis failed";
@@ -283,7 +284,6 @@ pub const DEPENDENCY_CHANGELOG_INCOMPLETE_ABOUT: &[&str] = &[
      is looked up.",
     "Pre-releases, withdrawn releases and releases without a date are not listed.",
 ];
-pub const DEPENDENCY_CHANGELOG_SEPARATOR: &str = " \u{b7} ";
 
 pub fn dependency_changelog_security(id: &str, severity: Option<&str>) -> String {
     match severity {

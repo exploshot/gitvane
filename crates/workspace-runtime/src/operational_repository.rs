@@ -197,8 +197,7 @@ fn regrant_grant(
         canonical.to_str().ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
     let previous = scope.lookup(&identity)?;
     scope.grant_repository_identity(identity.clone(), canonical, source)?;
-    let result = scope.admit(canonical).and_then(|admission| {
-        scope.validate_repository_admission(&admission)?;
+    let result = confirm_grant(scope, canonical).and_then(|()| {
         store::rekey_authorized_repository(
             store,
             store::DurableGrantee::Gui,
@@ -229,6 +228,14 @@ pub fn record_repository_grant_for_grantee(
     Ok(())
 }
 
+fn confirm_grant(scope: &RepositoryScope, canonical: &Path) -> Result<()> {
+    if scope.lore_repository(canonical)?.is_some() {
+        return Ok(());
+    }
+    let admission = scope.admit(canonical)?;
+    scope.validate_repository_admission(&admission)
+}
+
 fn record_grant(
     ledger: &mut GrantLedger,
     store: &store::SqlStore,
@@ -243,10 +250,7 @@ fn record_grant(
     if previous.as_ref().is_some_and(|entry| {
         entry.canonical.as_path() == canonical && entry.granted == GrantSource::UserDialog
     }) {
-        let needs_regrant = match scope
-            .admit(canonical)
-            .and_then(|admission| scope.validate_repository_admission(&admission))
-        {
+        let needs_regrant = match confirm_grant(scope, canonical) {
             Ok(()) => false,
             Err(Error::RepositoryNotInSession { .. } | Error::RepositoryPathUnavailable { .. }) => {
                 true
@@ -259,8 +263,7 @@ fn record_grant(
         }
     }
     scope.grant_repository_identity(identity.clone(), canonical, GrantSource::UserDialog)?;
-    let result = scope.admit(canonical).and_then(|admission| {
-        scope.validate_repository_admission(&admission)?;
+    let result = confirm_grant(scope, canonical).and_then(|()| {
         store::record_authorized_repository(store, grantee, identity.as_str(), text)
     });
     if let Err(error) = result {

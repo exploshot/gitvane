@@ -91,7 +91,8 @@ impl Store {
             return Ok(None);
         };
         for entry in entries(&bucket, MUTABLE_VERSIONS, MUTABLE_ENTRY_BYTES)?
-            .chunks_exact(MUTABLE_ENTRY_BYTES)
+            .as_chunks::<MUTABLE_ENTRY_BYTES>()
+            .0
         {
             if array(entry, 0)? == self.partition && array(entry, 16)? == *key {
                 return array(entry, 48).map(Some);
@@ -102,7 +103,8 @@ impl Store {
 
     fn find(&self, bucket: &[u8], hash: &Hash) -> Result<Option<Stored>, Error> {
         for entry in entries(bucket, IMMUTABLE_VERSIONS, IMMUTABLE_ENTRY_BYTES)?
-            .chunks_exact(IMMUTABLE_ENTRY_BYTES)
+            .as_chunks::<IMMUTABLE_ENTRY_BYTES>()
+            .0
         {
             if array(entry, 0)? != *hash || array(entry, 48)? != self.partition {
                 continue;
@@ -169,12 +171,12 @@ impl Store {
             return Err(broken());
         }
         let level_end = (content.len() as u64).checked_add(list.size_content).ok_or_else(broken)?;
-        let mut references = list.payload.chunks_exact(REFERENCE_BYTES).peekable();
+        let mut references = list.payload.as_chunks::<REFERENCE_BYTES>().0.iter().peekable();
         while let Some(reference) = references.next() {
             let hash: Hash = array(reference, 0)?;
             let start = u64_at(reference, 32)?;
             let end = match references.peek() {
-                Some(next) => u64_at(next, 32)?,
+                Some(next) => u64_at(*next, 32)?,
                 None => level_end,
             };
             if start != content.len() as u64 || end <= start || end > level_end {

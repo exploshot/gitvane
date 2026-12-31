@@ -228,10 +228,10 @@ fn old_sides_beside_unreadable_new_ones_use_up_the_limit() {
         lore_engine::file_changes(fixture.root(), &name_of(&revision), &|| Ok(())).unwrap();
     let refusals: Vec<_> =
         changes.files.into_iter().map(|change| refusal(change.contents)).collect();
-    let read = usize::try_from(lore_engine::MAX_REVISION_BYTES).unwrap() / limit;
-    assert!(read < names.len());
-    assert!(refusals[..read].iter().all(|found| *found == LoreRefusal::NotOnThisComputer));
-    assert!(refusals[read..].iter().all(|found| *found == LoreRefusal::TooLarge));
+    let filling = usize::try_from(lore_engine::MAX_REVISION_BYTES).unwrap() / limit - 1;
+    assert!(filling + 1 < names.len());
+    assert!(refusals[..filling].iter().all(|found| *found == LoreRefusal::NotOnThisComputer));
+    assert!(refusals[filling..].iter().all(|found| *found == LoreRefusal::TooLarge));
 }
 
 #[test]

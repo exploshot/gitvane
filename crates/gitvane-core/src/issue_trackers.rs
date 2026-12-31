@@ -56,6 +56,7 @@ const ISSUE_LIST_CLOCK_FAILED: &str = "issue tracker clock is unavailable";
 const ISSUE_LIST_REQUEST_VERSION_EXHAUSTED: &str =
     "issue tracker list request version is exhausted";
 const PROJECT_FAILURE_RETRY_SECONDS: u64 = 30;
+const UNKNOWN_PROJECTS: &str = "the tracker has no such projects";
 const PROJECT_LIST_INVALIDATED: &str = "issue tracker project list request was invalidated";
 const PROJECT_LIST_RETRY_LIMIT: u32 = 1;
 const PROJECT_LIST_QUERY_KEY: &str = "issue-tracker-project-list";
@@ -1476,6 +1477,18 @@ pub fn source_prefixes(sources: &IssuePrefixSources) -> Vec<String> {
         .filter_map(branch_issue_short_name)
         .chain(sources.summaries.iter().map(String::as_str));
     detected_prefixes(texts)
+}
+
+pub fn require_known_projects(keys: &[String], projects: &[TrackerProject]) -> Result<(), Error> {
+    let unknown: Vec<&str> = keys
+        .iter()
+        .filter(|key| !projects.iter().any(|project| &project.key == *key))
+        .map(String::as_str)
+        .collect();
+    if unknown.is_empty() {
+        return Ok(());
+    }
+    Err(invalid(&format!("{UNKNOWN_PROJECTS}: {}", unknown.join(", "))))
 }
 
 pub fn suggested_first(

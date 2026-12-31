@@ -62,7 +62,7 @@ pub(super) struct Triage {
     pub(super) focus_pending: bool,
     pub(super) input: String,
     generation: u64,
-    connections: Vec<TrackerConnection>,
+    pub(super) connections: Vec<TrackerConnection>,
     filters: Filters,
     refresh_pending: bool,
     links: Option<TriageLinks>,
@@ -617,7 +617,7 @@ impl RepositoryView {
             bar = bar.child(muted_text(copy::ISSUES_NO_CONNECTION)).child(secondary_button(
                 "triage-connect",
                 copy::ISSUES_CONNECT,
-                cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::OpenAccountSettings)),
+                cx.listener(|this, _, _, cx| this.open_tracker_connect(cx)),
             ));
         }
         let mut panel = v_flex().flex_1().min_h_0().gap_2().child(bar);

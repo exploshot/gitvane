@@ -1115,6 +1115,7 @@ pub const PROJECT_PICKER_CANCEL_ID: &str = "project-picker-cancel";
 pub const PROJECT_PICKER_EMPTY_SELECTOR: &str = "project-picker-empty";
 pub const ISSUES_REFRESH_ID: &str = "issues-refresh";
 pub const ISSUES_CONNECT_ID: &str = "issues-connect";
+pub const ISSUES_CONNECT_TRACKER_ID: &str = "issues-connect-tracker";
 pub const ISSUES_LIST_ID: &str = "issues-list";
 pub const ISSUES_ROWS_ID: &str = "issues-rows";
 pub const ISSUE_DETAIL_CLOSE_ID: &str = "issue-detail-close";

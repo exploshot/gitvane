@@ -152,6 +152,7 @@ pub enum IssuesAction {
     SetSource(Option<IssueOrigin>),
     SetScope(IssueFilter),
     OpenAccounts,
+    ConnectTracker,
     OpenIssue(usize),
     OpenInBrowser(usize),
     StartWork(usize),

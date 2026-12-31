@@ -530,9 +530,7 @@ fn tracker_connections_and_bindings_use_shared_store_and_repository() {
         .env("GITVANE_DATA_DIR", &data_dir)
         .output()
         .unwrap();
-    assert_eq!(rebound.status.code(), Some(0));
-    let saved: serde_json::Value = serde_json::from_slice(&rebound.stdout).unwrap();
-    assert_eq!(saved["result"]["prefixes"], serde_json::json!(["PROJ"]));
+    assert_ne!(rebound.status.code(), Some(0), "keys are checked against a signed-in tracker");
 }
 
 #[test]

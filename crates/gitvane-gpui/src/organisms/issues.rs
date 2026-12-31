@@ -19,10 +19,11 @@ use crate::copy;
 use crate::element_ids::{
     ISSUE_COMMENT_POST_ID, ISSUE_DETAIL_AGENT_ID, ISSUE_DETAIL_BACK_ID, ISSUE_DETAIL_BROWSER_ID,
     ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_MORE_ID, ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_PARENT_ID,
-    ISSUE_DETAIL_SCROLL_ID, ISSUE_DETAIL_START_ID, ISSUES_CONNECT_ID, ISSUES_NOTICE_SELECTOR,
-    ISSUES_PANEL_SELECTOR, ISSUES_REFRESH_ID, ISSUES_ROWS_ID, JIRA_APPLY_TRANSITION_ID,
-    JIRA_LINK_PR_ID, JIRA_TRANSITIONS_ID, SCROLL_FRAME_SUFFIX, issue_action_id, issue_row_id,
-    issues_scope_id, issues_sort_id, issues_source_id, issues_state_id, jira_transition_id,
+    ISSUE_DETAIL_SCROLL_ID, ISSUE_DETAIL_START_ID, ISSUES_CONNECT_ID, ISSUES_CONNECT_TRACKER_ID,
+    ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR, ISSUES_REFRESH_ID, ISSUES_ROWS_ID,
+    JIRA_APPLY_TRANSITION_ID, JIRA_LINK_PR_ID, JIRA_TRANSITIONS_ID, SCROLL_FRAME_SUFFIX,
+    issue_action_id, issue_row_id, issues_scope_id, issues_sort_id, issues_source_id,
+    issues_state_id, jira_transition_id,
 };
 use crate::model::{
     CardView, IssueEntry, IssueFilter, IssueOrigin, IssueRow, IssueSort, IssueStateFilter,
@@ -70,6 +71,7 @@ pub struct IssueDetail<'a> {
 
 pub struct IssuesPanel<'a> {
     pub body: &'a IssuesBody,
+    pub provider_connect: bool,
     pub states: &'static [IssueStateFilter],
     pub previews: &'a [&'a TrackerIssuePreview],
     pub now: i64,
@@ -468,6 +470,7 @@ pub fn issues_panel(
         detail,
         status_menu,
         tags_card,
+        provider_connect,
         ..
     } = props;
     let selected = detail.as_ref().map(|detail| detail.index);
@@ -497,11 +500,21 @@ pub fn issues_panel(
         }
         IssuesBody::Unconnected => div()
             .child(empty_state(copy::ISSUES_NO_CONNECTION, None, ISSUES_NOTICE_SELECTOR))
-            .child(text_action(
-                ISSUES_CONNECT_ID,
-                copy::ISSUES_CONNECT,
-                press(action_click(on_action, IssuesAction::OpenAccounts)),
-            ))
+            .child(
+                layout::row(layout::LOOSE)
+                    .child(text_action(
+                        ISSUES_CONNECT_ID,
+                        copy::ISSUES_CONNECT,
+                        press(action_click(on_action, IssuesAction::OpenAccounts)),
+                    ))
+                    .children(provider_connect.then(|| {
+                        text_action(
+                            ISSUES_CONNECT_TRACKER_ID,
+                            copy::ACCOUNT_CONNECT_TRACKER,
+                            press(action_click(on_action, IssuesAction::ConnectTracker)),
+                        )
+                    })),
+            )
             .into_any_element(),
         IssuesBody::Rows(rows) => {
             let style = IssueRowStyle {

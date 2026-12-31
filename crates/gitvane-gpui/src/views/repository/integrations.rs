@@ -3,6 +3,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Div, Entity, ScrollHandle, Window};
 use shared_errors::Error;
 use shared_types::endpoint::is_remote_endpoint;
+use shared_types::provider::ProviderKind;
 use shared_types::{RepositoryTrackerBinding, TrackerConnection};
 
 use super::settings::stored;
@@ -224,27 +225,36 @@ impl RepositoryView {
         })
     }
 
-    pub(super) fn connect_from_issues(&mut self, cx: &mut Context<Self>) {
-        let remote_provider = match &self.state {
-            RepositoryState::Ready(data) if !self.settings.provider_linked() => {
-                self.settings.integrations(&data.remotes).map(|remotes| {
-                    remotes.into_iter().find_map(|remote| match remote.status {
-                        RemoteIntegrationStatus::NotConnected(kind)
-                        | RemoteIntegrationStatus::Unchecked(kind) => Some(kind),
-                        _ => None,
-                    })
-                })
-            }
-            _ => Ok(None),
+    pub(super) fn unlinked_remote_provider(&self) -> Result<Option<ProviderKind>, Error> {
+        let RepositoryState::Ready(data) = &self.state else {
+            return Ok(None);
         };
-        match remote_provider {
-            Ok(kind) => {
-                let kind = kind.map_or(IntegrationKind::YouTrack, IntegrationKind::of_provider);
-                self.integrations.form.select_kind(kind);
-                cx.notify();
-            }
+        if self.settings.provider_linked() {
+            return Ok(None);
+        }
+        let remotes = self.settings.integrations(&data.remotes)?;
+        Ok(remotes.into_iter().find_map(|remote| match remote.status {
+            RemoteIntegrationStatus::NotConnected(kind)
+            | RemoteIntegrationStatus::Unchecked(kind) => Some(kind),
+            _ => None,
+        }))
+    }
+
+    pub(super) fn connect_from_issues(&mut self, cx: &mut Context<Self>) {
+        match self.unlinked_remote_provider() {
+            Ok(Some(kind)) => self.open_connect(IntegrationKind::of_provider(kind), cx),
+            Ok(None) => self.open_tracker_connect(cx),
             Err(error) => self.report_operation_error(copy::ACCOUNT_CONNECT_FAILED, &error, cx),
         }
+    }
+
+    pub(super) fn open_tracker_connect(&mut self, cx: &mut Context<Self>) {
+        self.open_connect(IntegrationKind::YouTrack, cx);
+    }
+
+    fn open_connect(&mut self, kind: IntegrationKind, cx: &mut Context<Self>) {
+        self.integrations.form.select_kind(kind);
+        cx.notify();
     }
 
     pub(super) fn choose_projects(&mut self, connection_id: String, cx: &mut Context<Self>) {
@@ -541,6 +551,9 @@ impl RepositoryView {
                         view.choose_projects(connection.connection_id, cx);
                     }
                     view.refresh_issues(cx);
+                    if view.triage.open && view.triage.connections.is_empty() {
+                        view.open_jira(cx);
+                    }
                 }
                 Err(error) => view.report_operation_error(failure, &error, cx),
             }

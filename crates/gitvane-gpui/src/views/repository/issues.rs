@@ -102,6 +102,7 @@ impl RepositoryView {
         match action {
             IssuesAction::Refresh => self.refresh_issues(cx),
             IssuesAction::OpenAccounts => self.connect_from_issues(cx),
+            IssuesAction::ConnectTracker => self.open_tracker_connect(cx),
             IssuesAction::SetState(state) => {
                 self.issues.set_state(state);
                 if let Some((generation, cursor)) = self.issues.begin_provider() {
@@ -1253,6 +1254,7 @@ impl RepositoryView {
         let jira = self.issue_jira_inputs();
         let now = epoch_seconds(SystemTime::now());
         let props = IssuesPanel {
+            provider_connect: !matches!(self.unlinked_remote_provider(), Ok(None)),
             body: &body,
             previews: &visible,
             now,

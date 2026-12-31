@@ -21,7 +21,8 @@ use shared_types::provider::{
 use shared_types::{
     NewTrackerIssue, RepositoryEndpoint, RepositoryTrackerBinding, TrackerConnection,
     TrackerFieldUpdate, TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview,
-    TrackerLinkType, TrackerSource, parse_repository_endpoint, repository_endpoint_uri,
+    TrackerLinkType, TrackerProject, TrackerSource, parse_repository_endpoint,
+    repository_endpoint_uri,
 };
 
 use workspace_runtime::agent_author::{ticket_task, ticket_title};
@@ -894,6 +895,15 @@ where
     Output::new(command_name, &transitions, text)
 }
 
+async fn listed_projects(
+    service: &TrackerService,
+    connection_id: &str,
+) -> Result<Vec<TrackerProject>, Error> {
+    service.list_projects(connection_id).await?.map_err(|reason| Error::Validation {
+        reason: format!("{TRACKER_PROJECTS_FAILED}: {reason:?}"),
+    })
+}
+
 async fn run_tracker(command: TrackerCommand, global: &GlobalArgs) -> Result<Output, Failure> {
     let service = tracker_service()?;
     match command {
@@ -911,9 +921,7 @@ async fn run_tracker(command: TrackerCommand, global: &GlobalArgs) -> Result<Out
             Output::new("issue.tracker.connections", &connections, text)
         }
         TrackerCommand::Projects { connection_id } => {
-            let projects = service.list_projects(&connection_id).await?.map_err(|reason| {
-                Error::Validation { reason: format!("{TRACKER_PROJECTS_FAILED}: {reason:?}") }
-            })?;
+            let projects = listed_projects(&service, &connection_id).await?;
             let text = projects
                 .iter()
                 .map(|project| format!("{}  {}\n", project.key, project.name))
@@ -1033,6 +1041,8 @@ async fn run_repository_tracker(
     warn_unknown_ssh_host(&service.store(), &repo_path)?;
     match command {
         TrackerCommand::Bind { connection_id, prefix } => {
+            let projects = listed_projects(service, &connection_id).await?;
+            issue_trackers::require_known_projects(&prefix, &projects)?;
             let binding = RepositoryTrackerBinding {
                 repository_path: repo_path,
                 connection_id,

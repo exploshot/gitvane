@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use gitvane_core::issue_trackers::{
     JiraIssueAction, TrackerService, connect_impl, detected_prefixes, jira_action_admitted,
-    resolve_bindings, suggested_first,
+    require_known_projects, resolve_bindings, suggested_first,
 };
 use keyring::credential::{Credential, CredentialApi, CredentialBuilderApi};
 use keyring::mock::MockCredential;
@@ -153,6 +153,9 @@ fn projects_named_in_the_repository_are_suggested_first() {
     let keys: Vec<_> = ordered.iter().map(|project| project.key.as_str()).collect();
     assert_eq!(keys, ["Proj", "zed", "abc", "OTHER"]);
     assert_eq!(suggested, 2);
+    require_known_projects(&["abc".to_owned()], &ordered).unwrap();
+    let refused = require_known_projects(&["abc".to_owned(), "NOPE".to_owned()], &ordered);
+    assert!(matches!(refused, Err(Error::Validation { reason }) if reason.ends_with(": NOPE")));
 }
 
 #[test]

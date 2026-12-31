@@ -569,7 +569,7 @@ impl BackendDriver for PreviewProxyDriver {
                 guest.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").expect("interim response");
             }
             let final_status = if status == PREVIEW_TEST_INTERIM_STATUS { 200 } else { status };
-            write!(guest, "HTTP/1.1 {final_status} Test\r\nContent-Security-Policy: default-src 'none'\r\nContent-Length: {response_bytes}\r\n\r\n").expect("response");
+            write!(guest, "HTTP/1.1 {final_status} Test\r\nSet-Cookie: sid=guest; Path=/\r\nCache-Control: max-age=60, immutable\r\nClear-Site-Data: \"cookies\"\r\nContent-Security-Policy: default-src 'none'\r\nContent-Length: {response_bytes}\r\n\r\n").expect("response");
             if idle_response {
                 let mut byte = [0; 1];
                 while guest.read(&mut byte).is_ok_and(|read| read > 0) {}
@@ -1203,4 +1203,36 @@ fn assert_bad_gateway_response(status: u16) {
     let forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
     let (address, cookie) = preview_authorize(&forwarder);
     assert!(preview_request(address, "/invalid", &cookie).starts_with(b"HTTP/1.1 502"));
+}
+
+#[test]
+fn a_preview_leaves_nothing_in_the_browser_that_outlives_it() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let backend = preview_backend(Arc::clone(&seen), 200, 0, Duration::ZERO, false);
+    let forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
+    let (address, cookie) = preview_authorize(&forwarder);
+    let worker = format!("{cookie}Service-Worker: script\r\n");
+    assert!(preview_request(address, "/sw.js", &worker).starts_with(b"HTTP/1.1 403"));
+    assert!(seen.lock().expect("observations").is_empty());
+    let answer = String::from_utf8(preview_request(address, "/", &cookie)).expect("response");
+    assert_eq!(answer.matches("Cache-Control:").count(), 1);
+    assert!(answer.contains("Cache-Control: no-store\r\n"));
+    assert!(!answer.contains("Clear-Site-Data"));
+}
+
+#[test]
+fn the_guest_sees_only_the_cookies_it_has_set() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let backend = preview_backend(Arc::clone(&seen), 200, 0, Duration::ZERO, false);
+    let forwarder = PreviewForwarder::start(backend, 3000).expect("forwarder");
+    let (address, cookie) = preview_authorize(&forwarder);
+    let capability = cookie.trim_end();
+    let sent = format!("{capability}; sid=guest; sid=other; session=foreign; bare\r\n");
+    for _ in 0..2 {
+        assert!(preview_request(address, "/", &sent).starts_with(b"HTTP/1.1 200"));
+    }
+    let seen = seen.lock().expect("observations");
+    assert_eq!(seen.len(), 2);
+    assert!(!seen[0].2.contains("Cookie:"));
+    assert!(seen[1].2.contains("Cookie: sid=guest\r\n"));
 }

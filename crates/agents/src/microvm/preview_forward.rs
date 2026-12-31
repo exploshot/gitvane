@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
 use std::os::fd::AsRawFd;
@@ -48,6 +48,13 @@ const BOOTSTRAP_PATH: &str = "/__gitvane_preview_bootstrap/";
 const CAPABILITY_COOKIE: &str = "__gitvane_preview_capability";
 const FORBIDDEN_RESPONSE: &[u8] =
     b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+const SERVICE_WORKER_HEADER: &str = "service-worker";
+const MAX_GUEST_COOKIES: usize = 128;
+const MAX_GUEST_COOKIE_VALUES: usize = 8;
+const MAX_GUEST_COOKIE_BYTES: usize = 4096;
+// what the guest may not leave in the browser for the next server on this port
+const WITHHELD_RESPONSE_HEADERS: [&str; 4] =
+    ["content-security-policy", "cache-control", "expires", "clear-site-data"];
 const BAD_REQUEST_RESPONSE: &[u8] =
     b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 const BAD_GATEWAY_RESPONSE: &[u8] =
@@ -73,8 +80,39 @@ struct Capability {
     bootstrap_token: Mutex<Option<String>>,
 }
 
+#[derive(Default)]
+struct GuestCookies(Mutex<BTreeMap<String, VecDeque<String>>>);
+
+impl GuestCookies {
+    fn record(&self, header: &str) -> Result<()> {
+        let pair = header.split_once(';').map_or(header, |(pair, _)| pair);
+        let Some((name, value)) = pair.split_once('=') else { return Ok(()) };
+        let (name, value) = (name.trim(), value.trim());
+        if name.len() + value.len() > MAX_GUEST_COOKIE_BYTES {
+            return Ok(());
+        }
+        let mut cookies = self.0.lock().map_err(|_| failure())?;
+        if cookies.len() >= MAX_GUEST_COOKIES && !cookies.contains_key(name) {
+            return Ok(());
+        }
+        let values = cookies.entry(name.to_owned()).or_default();
+        values.retain(|held| held != value);
+        values.push_back(value.to_owned());
+        if values.len() > MAX_GUEST_COOKIE_VALUES {
+            values.pop_front();
+        }
+        Ok(())
+    }
+
+    fn holds(&self, name: &str, value: &str) -> Result<bool> {
+        let cookies = self.0.lock().map_err(|_| failure())?;
+        Ok(cookies.get(name).is_some_and(|values| values.iter().any(|held| held == value)))
+    }
+}
+
 struct PreviewAccess {
     capability: Capability,
+    cookies: GuestCookies,
     host: &'static str,
     aliases: &'static [&'static str],
     ports: Vec<u16>,
@@ -95,7 +133,8 @@ impl PreviewAccess {
             cookie_token,
             bootstrap_token: Mutex::new(None),
         };
-        Ok(Arc::new(Self { capability, host, aliases, ports }))
+        let cookies = GuestCookies::default();
+        Ok(Arc::new(Self { capability, cookies, host, aliases, ports }))
     }
 
     fn origin(&self, port: u16) -> String {
@@ -730,10 +769,13 @@ fn constant_time_match(expected: &str, candidate: &str) -> bool {
 
 fn authorized_request(
     head: &str,
-    capability: &Capability,
+    PreviewAccess { capability, cookies, .. }: &PreviewAccess,
     trusted_origin: Option<&str>,
 ) -> Result<Option<String>> {
     let (first, headers) = parse_head(head, false)?;
+    if headers.iter().any(|(name, _)| name.eq_ignore_ascii_case(SERVICE_WORKER_HEADER)) {
+        return Err(failure());
+    }
     let mut parts = first.split(' ');
     let method = parts.next().ok_or_else(failure)?;
     let route = parts.next().ok_or_else(failure)?;
@@ -764,7 +806,7 @@ fn authorized_request(
             continue;
         }
         for cookie in value.split(';').map(str::trim).filter(|value| !value.is_empty()) {
-            let (cookie_name, cookie_value) = cookie.split_once('=').ok_or_else(failure)?;
+            let Some((cookie_name, cookie_value)) = cookie.split_once('=') else { continue };
             if cookie_name == capability.cookie_name {
                 if valid {
                     return Err(failure());
@@ -773,7 +815,9 @@ fn authorized_request(
                 if !valid && !trusted {
                     return Err(failure());
                 }
-            } else if !cookie_name.starts_with(CAPABILITY_COOKIE) {
+            } else if !cookie_name.starts_with(CAPABILITY_COOKIE)
+                && cookies.holds(cookie_name, cookie_value)?
+            {
                 remaining_cookies.push(cookie);
             }
         }
@@ -983,7 +1027,7 @@ fn forward(
     };
     let request_head = match authorized_request(
         &request_head,
-        &access.capability,
+        access,
         target.trusted_origin.as_deref(),
     ) {
         Ok(Some(head)) => head,
@@ -1101,14 +1145,19 @@ fn forward(
             }
             let mut response = format!("{status_line}\r\n");
             for (name, value) in headers {
-                if !name.eq_ignore_ascii_case("content-security-policy") {
+                if name.eq_ignore_ascii_case("set-cookie") {
+                    access.cookies.record(value)?;
+                }
+                if !WITHHELD_RESPONSE_HEADERS.iter().any(|held| name.eq_ignore_ascii_case(held)) {
                     response.push_str(name);
                     response.push_str(": ");
                     response.push_str(value);
                     response.push_str("\r\n");
                 }
             }
-            response.push_str(&format!("Content-Security-Policy: {csp}\r\n\r\n"));
+            response.push_str(&format!(
+                "Content-Security-Policy: {csp}\r\nCache-Control: no-store\r\n\r\n"
+            ));
             if informational {
                 client.write_all(response.as_bytes()).map_err(|_| failure())?;
                 continue;

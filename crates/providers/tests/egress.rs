@@ -607,14 +607,15 @@ struct StandInTransport(SocketAddr);
 impl HttpTransport for StandInTransport {
     fn exchange<'a>(
         &'a self,
-        _destination: &'a PinnedDestination,
+        destination: &'a PinnedDestination,
         _request: &'a EgressRequest,
         _body: &'a [u8],
         authorization: Option<(HeaderName, HeaderValue)>,
     ) -> HttpFuture<'a> {
         Box::pin(async move {
             assert!(authorization.is_none());
-            tunnel_response(tokio::net::TcpStream::connect(self.0).await.expect("stand-in"))
+            let connection = tokio::net::TcpStream::connect(self.0).await.expect("stand-in");
+            tunnel_response(connection, destination.tls_host().to_owned())
         })
     }
 }
@@ -658,6 +659,61 @@ async fn stand_in() -> (tokio::net::TcpListener, StandInTransport) {
     (listener, transport)
 }
 
+fn sized(length_bytes: usize, content: &[u8]) -> Vec<u8> {
+    let length = content.len().to_be_bytes();
+    [&length[length.len() - length_bytes..], content].concat()
+}
+
+fn client_hello(names: &[&str]) -> Vec<u8> {
+    let extensions: Vec<u8> = names
+        .iter()
+        .flat_map(|name| {
+            let entry = [vec![0], sized(2, name.as_bytes())].concat();
+            [vec![0, 0], sized(2, &sized(2, &entry))].concat()
+        })
+        .collect();
+    let hello = [
+        vec![3; 34],
+        sized(1, &[7; 32]),
+        sized(2, &[0x13, 0x01]),
+        sized(1, &[0]),
+        sized(2, &extensions),
+    ]
+    .concat();
+    let message = [vec![1], sized(3, &hello)].concat();
+    message.chunks(40).flat_map(|part| [vec![22, 3, 1], sized(2, part)].concat()).collect()
+}
+
+#[tokio::test]
+async fn a_tunnel_opens_only_for_the_name_it_was_approved_for() {
+    use tokio::io::AsyncReadExt;
+    let host = DAILY_URL.strip_prefix("https://").expect("host");
+    let cases = [
+        client_hello(&["other.example.org"]),
+        client_hello(&[]),
+        client_hello(&[host, host]),
+        b"GET / HTTP/1.1\r\n\r\n".to_vec(),
+        [&[22, 3, 1, 0xff, 0xff, 1][..], &[0; 20 * 1024]].concat(),
+    ];
+    assert!(!cases.is_empty());
+    for refused in cases {
+        let (policy, credentials) = run_credentials(AccountToolKind::Antigravity);
+        let service = EgressService::new(policy);
+        let (listener, transport) = stand_in().await;
+        let exchange =
+            open_tunnel(&service, &credentials, &transport, EGRESS_FIRST_REPLY_TIMEOUT).await;
+        let (mut server, _) = listener.accept().await.expect("accept");
+        let EgressBody::Tunnel { sender, mut receiver } = exchange.response.expect("tunnel").body
+        else {
+            panic!("tunnel body")
+        };
+        sender.send(refused).await.expect("upload");
+        assert!(matches!(receiver.recv().await, Some(Ok(None))));
+        let mut uploaded = Vec::new();
+        assert_eq!(server.read_to_end(&mut uploaded).await.expect("closed"), 0);
+    }
+}
+
 #[tokio::test]
 async fn an_antigravity_tunnel_passes_bytes_unchanged_in_both_directions() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -673,8 +729,11 @@ async fn an_antigravity_tunnel_passes_bytes_unchanged_in_both_directions() {
     else {
         panic!("tunnel body")
     };
-    let bytes: Vec<u8> = (0..=u8::MAX).collect();
-    sender.send(bytes.clone()).await.expect("upload");
+    let hello = client_hello(&["Daily-CloudCode-pa.googleapis.com"]);
+    let bytes: Vec<u8> = hello.into_iter().chain(0..=u8::MAX).collect();
+    for part in bytes.chunks(50) {
+        sender.send(part.to_vec()).await.expect("upload");
+    }
     let mut uploaded = vec![0; bytes.len()];
     server.read_exact(&mut uploaded).await.expect("server read");
     assert_eq!(uploaded, bytes);

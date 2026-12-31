@@ -27,6 +27,7 @@ use shared_types::provider::{ProviderProfile, ProviderTokenKind};
 use tokio::net::TcpStream;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc};
 
+use crate::client_hello::hello_names;
 use crate::contract::auth::{
     ApiCredentialStore, AuthScheme, BoundCredential, GITLAB_PRIVATE_TOKEN_HEADER,
     OsApiCredentialStore,
@@ -400,10 +401,26 @@ async fn open_tunnel(destination: &PinnedDestination) -> Result<HttpResponse> {
             .await
             .map_err(|_| not_sent(&destination.session))?
             .map_err(|_| not_sent(&destination.session))?;
-    tunnel_response(connection)
+    tunnel_response(connection, destination.tls_host().to_owned())
 }
 
-pub fn tunnel_response<S>(connection: S) -> Result<HttpResponse>
+async fn named_hello(input: &mut mpsc::Receiver<Vec<u8>>, host: &str) -> Option<Vec<u8>> {
+    let mut received = Vec::new();
+    while let Some(chunk) = input.recv().await {
+        received.extend_from_slice(&chunk);
+        match hello_names(&received, host) {
+            Some(true) => return Some(received),
+            Some(false) => {
+                eprintln!("agent egress closed a tunnel that does not greet {host} by name");
+                return None;
+            }
+            None => {}
+        }
+    }
+    None
+}
+
+pub fn tunnel_response<S>(connection: S, host: String) -> Result<HttpResponse>
 where
     S: AsyncRead + AsyncWrite + Send + 'static,
 {
@@ -413,6 +430,15 @@ where
     let idle = Duration::from_secs(timeouts.tunnel_idle_seconds);
     let write_timeout = Duration::from_secs(timeouts.inter_chunk_seconds);
     tokio::spawn(async move {
+        let hello = tokio::select! {
+            biased;
+            () = output.closed() => return,
+            hello = tokio::time::timeout(idle, named_hello(&mut input, &host)) => hello,
+        };
+        let Ok(Some(mut chunk)) = hello else {
+            let _ = output.send(Ok(None)).await;
+            return;
+        };
         let (mut read, mut write) = tokio::io::split(connection);
         let activity = Notify::new();
         let download = async {
@@ -425,14 +451,13 @@ where
             }
         };
         let upload = async {
-            while let Some(chunk) = input.recv().await {
-                if !matches!(
-                    tokio::time::timeout(write_timeout, write.write_all(&chunk)).await,
-                    Ok(Ok(()))
-                ) {
-                    return;
-                }
+            while matches!(
+                tokio::time::timeout(write_timeout, write.write_all(&chunk)).await,
+                Ok(Ok(()))
+            ) {
                 activity.notify_one();
+                let Some(next) = input.recv().await else { return };
+                chunk = next;
             }
         };
         let quiet =

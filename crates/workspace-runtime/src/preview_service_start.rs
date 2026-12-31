@@ -26,7 +26,7 @@ use crate::blocking::run_blocking;
 use crate::preview_build::build_tunnel_hosts;
 use crate::preview_images::{PreviewImagePlan, image_architecture};
 use crate::preview_service_disk::{
-    ServiceBuild, ServiceDiskHost, ServiceDiskSources, ServiceImage, image_document,
+    ServiceBuild, ServiceDiskHost, ServiceDiskSources, ServiceImage, build_once, image_document,
 };
 
 const STATE_KEY_DOMAIN: &[u8] = b"gitvane-preview-state-2";
@@ -158,15 +158,18 @@ fn downloaded(
             bases.push((base.clone(), layout.clone()));
         }
         let service = service.name.clone();
-        prepared.builds.push(ServiceBuild { service, build: build.clone(), bases });
+        let build = build.clone();
+        prepared.builds.push(ServiceBuild { service, same: Vec::new(), build, bases });
     }
+    prepared.builds = build_once(std::mem::take(&mut prepared.builds));
     Ok(Ok(prepared))
 }
 
 fn tunneled(workspace: &Path, builds: &[ServiceBuild], hosts: &[String]) -> Result<Vec<String>> {
     let definitions: Vec<_> = builds.iter().map(|held| &held.build).collect();
     build_tunnel_hosts(workspace, &definitions, hosts).map_err(|reason| {
-        let service = builds.iter().map(|held| held.service.clone()).collect();
+        let service =
+            builds.iter().map(|held| held.service.as_str()).collect::<Vec<_>>().join(", ");
         Error::PreviewServiceRefused { service, reason: reason.to_owned() }
     })
 }

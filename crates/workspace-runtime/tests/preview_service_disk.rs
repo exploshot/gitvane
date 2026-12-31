@@ -1,11 +1,12 @@
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, PreviewImageRefusal};
 use shared_types::preview_images::{PreviewImageBlob, PreviewImagePin};
+use shared_types::preview_services::PreviewPlanBuild;
 use std::sync::Arc;
 use store::guest_layer_cache::GuestLayerCache;
 use workspace_runtime::agent_run_microvm::{BuilderWatch, LAYER_BUILD_DIRECTORY};
 use workspace_runtime::preview_service_disk::{
-    ServiceImage, service_disk_key, write_image_layouts,
+    ServiceBuild, ServiceImage, build_once, service_disk_key, write_image_layouts,
 };
 use workspace_runtime::user_layers::remove_unfinished_builds;
 
@@ -96,4 +97,23 @@ fn an_unfinished_build_is_removed_only_while_nothing_builds() {
     drop(running);
     remove_unfinished_builds(data.path()).expect("sweep");
     assert!(!builds.exists());
+}
+
+#[test]
+fn services_with_the_same_definition_are_built_once() {
+    let build = |service: &str, target: Option<&str>| ServiceBuild {
+        service: service.to_owned(),
+        same: Vec::new(),
+        build: PreviewPlanBuild {
+            context: ".".to_owned(),
+            dockerfile: "Dockerfile".to_owned(),
+            args: Vec::new(),
+            target: target.map(str::to_owned),
+            bases: Vec::new(),
+        },
+        bases: Vec::new(),
+    };
+    let once = build_once(vec![build("api", None), build("tool", Some("t")), build("job", None)]);
+    let named: Vec<_> = once.iter().map(|held| (held.service.as_str(), &held.same[..])).collect();
+    assert_eq!(named, [("api", &["job".to_owned()][..]), ("tool", &[][..])]);
 }

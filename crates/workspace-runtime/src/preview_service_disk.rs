@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -55,8 +55,26 @@ pub struct ServiceImage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceBuild {
     pub service: String,
+    pub same: Vec<String>,
     pub build: PreviewPlanBuild,
     pub bases: Vec<(String, String)>,
+}
+
+impl ServiceBuild {
+    fn names(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.service).chain(&self.same)
+    }
+}
+
+pub fn build_once(builds: Vec<ServiceBuild>) -> Vec<ServiceBuild> {
+    let mut once: Vec<ServiceBuild> = Vec::new();
+    for held in builds {
+        match once.iter_mut().find(|first| first.build == held.build && first.bases == held.bases) {
+            Some(first) => first.same.extend(held.names().cloned()),
+            None => once.push(held),
+        }
+    }
+    once
 }
 
 pub struct ServiceDiskSources {
@@ -176,6 +194,7 @@ fn definitions(builds: &[ServiceBuild]) -> Value {
                 .collect();
             json!({
                 "service": held.service,
+                "same": held.same,
                 "context": format!("{CONTEXTS_DIRECTORY}/{}", held.service),
                 "dockerfile": held.build.dockerfile,
                 "args": args,
@@ -276,8 +295,9 @@ fn built_configs(path: &Path, builds: &[ServiceBuild]) -> Result<BTreeMap<String
     let bytes = std::fs::read(path).map_err(|_| unread())?;
     let mut configs: BTreeMap<String, Value> =
         serde_json::from_slice(&bytes).map_err(|_| unread())?;
-    configs.retain(|service, _| builds.iter().any(|build| build.service == *service));
-    match configs.len() == builds.len() {
+    let names: BTreeSet<_> = builds.iter().flat_map(ServiceBuild::names).collect();
+    configs.retain(|service, _| names.contains(service));
+    match configs.len() == names.len() {
         true => Ok(configs),
         false => Err(unread()),
     }

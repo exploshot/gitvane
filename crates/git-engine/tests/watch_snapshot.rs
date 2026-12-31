@@ -36,6 +36,8 @@ fn the_watch_token_changes_when_a_nested_branch_moves() -> TestResult {
     let first = test_support::commit_path(&repo, "file.txt", "one\n", "first", &signature);
     let second = test_support::commit_path(&repo, "file.txt", "two\n", "second", &signature);
     repo.reference("refs/heads/topic/nested", first, false, "fixture")?;
+    let nested = std::fs::File::open(repo.path().join("refs/heads/topic"))?;
+    nested.set_modified(std::time::UNIX_EPOCH)?;
     let before = git_engine::get_watch_token(path)?;
     assert_eq!(git_engine::get_watch_token(path)?, before);
     repo.reference("refs/heads/topic/nested", second, true, "fixture")?;

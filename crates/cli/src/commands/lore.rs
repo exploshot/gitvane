@@ -1,6 +1,6 @@
 use crate::GlobalArgs;
 use crate::commands::Command;
-use crate::commands::show::{ShowResult, header};
+use crate::commands::show::{ShowResult, against, header};
 use crate::reply::{Failure, OperationResult, Output, expect_read};
 use crate::views;
 use shared_errors::Error;
@@ -17,7 +17,6 @@ const CURRENT_REVISION: &str = "Current revision";
 const NO_REVISION: &str = "No revision yet\n";
 const UNREAD_CHANGES: &str = "Changes in the working folder are not read\n";
 const LOG_SELECTION: &str = "a Lore history takes only -n, --cursor and --oneline";
-const SHOW_SELECTION: &str = "a Lore revision has no --stat";
 
 pub fn repository(global: &GlobalArgs) -> Option<LoreRepository> {
     if global.remote.is_some() {
@@ -69,9 +68,8 @@ pub fn run(command: &Command, global: &GlobalArgs) -> Result<Option<Output>, Fai
             log(&lore, request).map(Some)
         }
         Command::Log { .. } => Err(refused(LOG_SELECTION)),
-        Command::Show { stat: true, .. } => Err(refused(SHOW_SELECTION)),
-        Command::Show { revision, no_patch, stat: false } => {
-            show(&lore, revision, *no_patch).map(Some)
+        Command::Show { revision, no_patch, stat } => {
+            show(&lore, revision, *no_patch, *stat).map(Some)
         }
         Command::Status { .. } => status(&lore).map(Some),
         _ => Ok(None),
@@ -89,7 +87,12 @@ fn log(lore: &LoreRepository, request: GraphPageRequest) -> Result<Output, Failu
     Output::new(LOG_COMMAND, &result, text)
 }
 
-fn show(lore: &LoreRepository, revision: &str, no_patch: bool) -> Result<Output, Failure> {
+fn show(
+    lore: &LoreRepository,
+    revision: &str,
+    no_patch: bool,
+    stat: bool,
+) -> Result<Output, Failure> {
     if let Some((revision, path)) = revision.split_once(':') {
         let read =
             ReadOperation::FileAtRevision { path: path.to_owned(), revision: revision.to_owned() };
@@ -99,6 +102,15 @@ fn show(lore: &LoreRepository, revision: &str, no_patch: bool) -> Result<Output,
         return Output::new(SHOW_COMMAND, &result, content);
     }
     let commit = lore.commit(revision)?;
+    if stat {
+        let target = against(commit.parents.first(), commit.sha.clone());
+        let read = ReadOperation::DiffStats { target, paths: Vec::new(), tracked_only: false };
+        let result = lore.read(&read)?;
+        expect_read!(result, DiffStats(stats), SHOW_COMMAND);
+        let text = format!("{}\n\n{}", header(&commit), views::diff_stats(&stats));
+        let data = ShowResult { commit, files: Vec::new(), stats };
+        return Output::new(SHOW_COMMAND, &OperationResult { operation: SHOW_COMMAND, data }, text);
+    }
     let files = if no_patch { Vec::new() } else { changes(lore, &commit)? };
     let mut text = header(&commit);
     if !no_patch {
@@ -122,7 +134,7 @@ fn changes(
     lore: &LoreRepository,
     commit: &shared_types::CommitNode,
 ) -> Result<Vec<DiffFile>, Failure> {
-    let target = crate::commands::show::against(commit.parents.first(), commit.sha.clone());
+    let target = against(commit.parents.first(), commit.sha.clone());
     let result = lore.read(&ReadOperation::Diff { target })?;
     expect_read!(result, Diff(mut files), SHOW_COMMAND);
     files

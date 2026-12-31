@@ -7,6 +7,7 @@ pub enum FooterHead {
     Branch(String, usize),
     Detached,
     Jujutsu,
+    Lore,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

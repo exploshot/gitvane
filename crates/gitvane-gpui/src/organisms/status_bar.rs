@@ -50,6 +50,7 @@ fn branch_location(branch: &FooterBranch) -> Div {
         }
         FooterHead::Detached => unnamed_head(copy::DETACHED_HEAD),
         FooterHead::Jujutsu => unnamed_head(copy::JUJUTSU_HEAD),
+        FooterHead::Lore => unnamed_head(copy::LORE_HEAD),
     };
     layout::inline(px(theme::SPACE_14_PX))
         .min_w_0()

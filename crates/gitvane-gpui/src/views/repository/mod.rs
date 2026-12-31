@@ -35,6 +35,7 @@ use shared_types::{
 use workspace_runtime::commit_diff::commit_diff_target;
 use workspace_runtime::history_reveal::RevealOutcome;
 use workspace_runtime::jobs::JobLane;
+use workspace_runtime::lore::LoreRepository;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 use workspace_runtime::repository_watch_hub::HubSubscription;
@@ -416,6 +417,7 @@ pub struct RepositoryView {
     reorder_loads: LoadGate,
     reorder_due: bool,
     open_deferred: bool,
+    lore: bool,
     open_preview: Option<shared_types::RepositoryOpenSummary>,
     open_summary_sent: Option<shared_types::RepositoryOpenSummary>,
     open_summary_save: Rc<RefCell<WriteQueue<shared_types::RepositoryOpenSummary>>>,
@@ -726,6 +728,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> Self {
         let remote = workers::remote_endpoint(&path).is_some();
+        let lore = !remote && LoreRepository::at(&path).is_some();
         let followed = messages.clone();
         let mut composer = ComposerModel::default();
         if let Some(draft) = drafts.borrow_mut().take(&path) {
@@ -768,6 +771,7 @@ impl RepositoryView {
             reorder_loads: LoadGate::default(),
             reorder_due: false,
             open_deferred: true,
+            lore,
             open_preview: None,
             open_summary_sent: None,
             open_summary_save: Rc::default(),
@@ -878,7 +882,7 @@ impl RepositoryView {
             flights: BTreeMap::new(),
             background_loads: BTreeMap::new(),
             pending: BTreeSet::new(),
-            watch_settled: remote,
+            watch_settled: remote || lore,
             working_early: false,
             worktree_queue: VecDeque::new(),
             coupling_paths: Vec::new(),
@@ -1053,7 +1057,7 @@ impl RepositoryView {
         view.restore_pane_layout(cx);
         view.restore_sidebar_layout(cx);
         let saved = view.runtime.graph_view(view.path.clone());
-        let watching = (!remote).then(|| {
+        let watching = (!remote && !lore).then(|| {
             (view.runtime.watch_baseline(view.path.clone()), view.runtime.watch(view.path.clone()))
         });
         view._watching = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {

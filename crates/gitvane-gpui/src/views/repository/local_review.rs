@@ -54,6 +54,9 @@ impl RepositoryView {
         if self.working.jujutsu() {
             branch.head = FooterHead::Jujutsu;
         }
+        if self.lore {
+            branch.head = FooterHead::Lore;
+        }
         let status = data.fetch_status.listed();
         branch.fetch_age = match status {
             Some(status) => copy::fetch_age(status.fetched_at),

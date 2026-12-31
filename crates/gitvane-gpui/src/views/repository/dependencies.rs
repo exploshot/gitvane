@@ -80,6 +80,9 @@ impl RepositoryView {
     }
 
     pub(super) fn load_dependencies(&mut self, slot: DiffSlot, cx: &mut Context<Self>) {
+        if self.lore {
+            return;
+        }
         let changed = if let Some(range) = self.range_files().filter(|_| slot == DiffSlot::History)
         {
             range.changed_paths()

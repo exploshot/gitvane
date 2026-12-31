@@ -107,6 +107,12 @@ pub fn history(root: &Path, limit: usize) -> Result<LoreHistory, Error> {
     Ok(LoreHistory { revisions, more: next.is_some() })
 }
 
+pub fn revision(root: &Path, revision: &str) -> Result<LoreRevision, Error> {
+    let repository = Repository::open(root)?;
+    let hash = revision_hash(revision)?;
+    describe(&repository, &hash, &State::load(&repository.store, &hash)?)
+}
+
 pub fn changed_files(root: &Path, revision: &str) -> Result<LoreChangedFiles, Error> {
     let changes = changes_of(&Repository::open(root)?, revision)?;
     let more = changes.len() > MAX_CHANGED_FILES;

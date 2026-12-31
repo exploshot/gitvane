@@ -2005,6 +2005,9 @@ impl RepositoryRuntime {
         self.on_session_started(move |session| async move {
             session.invalidate_reads()?;
             clock.emit(REPOSITORY_LOAD_STARTED_EVENT);
+            if session.repository_scope().lore_repository(&path)?.is_some() {
+                return Ok(RepositoryData::history_only());
+            }
             let branches = async {
                 let branches = read_retried(
                     &session,

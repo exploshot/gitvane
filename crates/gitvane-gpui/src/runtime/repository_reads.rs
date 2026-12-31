@@ -34,15 +34,25 @@ impl RepositoryRuntime {
                     result
                 }
             };
-            let page = index_page(
-                &read,
-                &session.index_progress(),
-                request.cursor.as_ref(),
-                request.limit,
-                request.pinned_sha.as_deref(),
-                request.seed_filter.as_ref(),
-            )
-            .await?;
+            let page = if session.repository_scope().lore_repository(&path)?.is_some() {
+                let request = GraphPageRequest {
+                    seed_filter: None,
+                    pinned_sha: None,
+                    cursor: request.cursor,
+                    limit: request.limit,
+                };
+                read(ReadOperation::GraphPage { request }).await?.into_graph_page()?
+            } else {
+                index_page(
+                    &read,
+                    &session.index_progress(),
+                    request.cursor.as_ref(),
+                    request.limit,
+                    request.pinned_sha.as_deref(),
+                    request.seed_filter.as_ref(),
+                )
+                .await?
+            };
             if let Some(clock) = clock {
                 clock.emit_read(GRAPH_PAGE_DONE_OPERATION);
             }

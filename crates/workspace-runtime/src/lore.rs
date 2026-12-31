@@ -3,12 +3,14 @@ use std::path::{Path, PathBuf};
 use lore_engine::{LoreChangedFile, LoreFileAction, LoreFileContents, LoreRevision};
 use shared_errors::{Error, ForeignRepositoryKind};
 use shared_types::{
-    CommitNode, DiffFile, DiffFileStatus, DiffFileSummary, DiffTarget, GraphCursor, GraphPage,
-    GraphPageRequest, GraphTruncation, RepositoryStatus, Signature,
+    CommitNode, DiffFile, DiffFileStats, DiffFileStatus, DiffFileSummary, DiffLineOrigin,
+    DiffTarget, GraphCursor, GraphPage, GraphPageRequest, GraphTruncation, RepositoryStatus,
+    Signature,
 };
 
 use crate::reads::{ReadOperation, ReadResult};
 
+const GIT_DIRECTORY: &str = ".git";
 const HEAD_REVISION: &str = "HEAD";
 const UNKNOWN_AUTHOR: &str = "Unknown author";
 const NO_MESSAGE: &str = "No message";
@@ -24,8 +26,12 @@ pub struct LoreRepository {
 
 impl LoreRepository {
     pub fn at(path: &Path) -> Option<Self> {
+        if path.join(GIT_DIRECTORY).exists() {
+            return None;
+        }
         let missing = Error::RepositoryNotFound { path: path.to_path_buf() };
         Self::named_by(&git_engine::explain_missing_repository(missing))
+            .filter(|found| found.root == path)
     }
 
     pub fn named_by(error: &Error) -> Option<Self> {
@@ -58,6 +64,12 @@ impl LoreRepository {
             }
             ReadOperation::DiffFile { target, path } => {
                 self.diff_file(target, path).map(ReadResult::DiffFile)
+            }
+            ReadOperation::DiffPath { target, path, .. } => {
+                self.diff_file(target, path).map(|file| ReadResult::DiffPath(vec![file]))
+            }
+            ReadOperation::DiffStats { target, paths, .. } => {
+                self.stats(target, paths).map(ReadResult::DiffStats)
             }
             ReadOperation::FileAtRevision { path, revision } => {
                 let revision = self.commit(revision)?.sha;
@@ -140,7 +152,7 @@ impl LoreRepository {
             DiffTarget::TreeToTree { old_sha, new_sha } => (Some(old_sha), new_sha),
             _ => return Err(self.refusal()),
         };
-        if self.commit(revision)?.parents.first() != parent {
+        if lore_engine::revision(&self.root, revision)?.parents.first() != parent {
             return Err(Error::Validation { reason: NOT_A_PARENT.to_owned() });
         }
         Ok(revision)
@@ -164,6 +176,19 @@ impl LoreRepository {
                     Ok(file)
                 }
             })
+            .collect()
+    }
+
+    fn stats(&self, target: &DiffTarget, paths: &[String]) -> Result<Vec<DiffFileStats>, Error> {
+        if matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead) {
+            return Ok(Vec::new());
+        }
+        let changes = lore_engine::file_changes(&self.root, self.compared_revision(target)?)?;
+        changes
+            .files
+            .into_iter()
+            .filter(|change| paths.is_empty() || paths.contains(&change.file.path))
+            .map(|change| stats_of(change.file, change.contents))
             .collect()
     }
 
@@ -270,6 +295,32 @@ fn diff_file(change: LoreChangedFile, contents: &LoreFileContents) -> Result<Dif
         None => file.binary = true,
     }
     Ok(file)
+}
+
+fn stats_of(
+    change: LoreChangedFile,
+    contents: Result<LoreFileContents, Error>,
+) -> Result<DiffFileStats, Error> {
+    let path = change.path.clone();
+    let contents = match contents {
+        Ok(contents) => contents,
+        Err(error) => {
+            return Ok(DiffFileStats::Unavailable { path, reason: error.to_string() });
+        }
+    };
+    let file = diff_file(change, &contents)?;
+    let count = |origin: DiffLineOrigin| {
+        file.hunks.iter().flat_map(|hunk| &hunk.lines).filter(|line| line.origin == origin).count()
+            as u32
+    };
+    Ok(DiffFileStats::Ready {
+        path,
+        additions: count(DiffLineOrigin::Addition),
+        deletions: count(DiffLineOrigin::Deletion),
+        binary: file.binary,
+        old_bytes: side(&contents.before).len() as u64,
+        new_bytes: side(&contents.after).len() as u64,
+    })
 }
 
 fn side(content: &Option<Vec<u8>>) -> &[u8] {

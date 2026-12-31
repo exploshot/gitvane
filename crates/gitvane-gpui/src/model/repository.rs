@@ -328,6 +328,35 @@ pub struct RepositoryData {
     pub bisect_states: Vec<shared_types::bisect::BisectState>,
 }
 
+impl RepositoryData {
+    pub fn history_only() -> Self {
+        Self {
+            trunk: Listing::Pending,
+            common_directory: None,
+            branches: Vec::new(),
+            tags: Listing::Listed(Vec::new()),
+            remotes: Vec::new(),
+            fetch_status: Listing::Pending,
+            stashes: Vec::new(),
+            worktrees: Listing::Listed(Vec::new()),
+            submodules: Listing::Listed(SubmoduleListing::default()),
+            subtrees: Listing::Listed(SubtreeListing {
+                entries: Vec::new(),
+                complete: true,
+                malformed_count: 0,
+            }),
+            uncounted: HashSet::new(),
+            merging: false,
+            rebasing: false,
+            cherry_picking: false,
+            reverting: false,
+            open_sequence: None,
+            waiting_step: Listing::Listed(None),
+            bisect_states: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DivergenceKey<T> {
     branch: T,

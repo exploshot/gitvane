@@ -13,6 +13,9 @@ use crate::model::{Listing, UndoConfirmation, undo_request};
 
 impl RepositoryView {
     pub(super) fn load_undo_steps(&mut self, cx: &mut Context<Self>) {
+        if self.lore {
+            return;
+        }
         if self.undo.loading {
             self.undo.outdated = true;
             return;

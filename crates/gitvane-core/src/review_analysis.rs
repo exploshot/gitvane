@@ -629,7 +629,7 @@ pub fn local_fit(repo_path: &str, change: LocalChange) -> Result<LocalAnalysis, 
 
 pub async fn get_review_fit(
     review: &WorkspaceReview,
-    sql: &Arc<SqlStore>,
+    sql: &Arc<store::SqlStore>,
     service: &ProviderService,
 ) -> Result<HunkWalk, Error> {
     let mut walk = HunkWalk::default();

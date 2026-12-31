@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use providers::contract::dto::{ForgeRepositoryListing, ForgeRepositorySummary};
 use shared_errors::{Error, Result};
@@ -7,6 +8,7 @@ use shared_types::forge_repository::{
     normalized_remote_identity,
 };
 use workspace_runtime::blocking::run_blocking;
+use workspace_runtime::lore::LoreRepository;
 
 use crate::provider_commands::ProviderFuture;
 use crate::provider_service::ProviderService;
@@ -61,6 +63,9 @@ async fn cloned_identities(
         let mut identities = BTreeMap::new();
         let mut unavailable = Vec::new();
         for path in local_repositories {
+            if LoreRepository::containing(Path::new(&path)).is_some() {
+                continue;
+            }
             let remotes = match git_engine::list_remotes(&path) {
                 Ok(remotes) => remotes,
                 Err(

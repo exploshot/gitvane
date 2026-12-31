@@ -7,6 +7,7 @@ use gpui::{
     App, Context, Div, ElementId, Entity, ObjectFit, SharedString, Window, div, px, relative, rgb,
 };
 use gpui_base::{h_flex, v_flex};
+use shared_errors::Result;
 
 use crate::atoms::{
     ButtonKind, SliderRange, button, meta_text, muted_text, press, slider_state, sync_slider,
@@ -16,7 +17,7 @@ use crate::copy;
 use crate::element_ids::lfs_download_id;
 use crate::messages::report_view_failure;
 use crate::model::{
-    DiffLayout, PcmSound, ReadyImage, SoundNotice, SoundPreview, SoundReady, decode_sound,
+    DiffLayout, PcmSound, ReadyImage, SoundLoading, SoundPreview, SoundReady, SoundSamples,
     difference_picture, png_picture,
 };
 use crate::molecules::content_layout as layout;
@@ -41,6 +42,13 @@ struct SoundDeck {
     showing_difference: bool,
 }
 
+async fn loaded(side: Option<SoundLoading>) -> Result<Option<PcmSound>> {
+    match side {
+        Some(loading) => loading.await.map(Some),
+        None => Ok(None),
+    }
+}
+
 impl SoundDeck {
     fn playing(&self) -> bool {
         self.player.as_ref().is_some_and(SoundPlayer::is_playing)
@@ -63,7 +71,7 @@ impl SoundDeck {
         cx.notify();
     }
 
-    fn toggle(&mut self, sources: [Option<Arc<[u8]>>; 2], cx: &mut Context<Self>) {
+    fn toggle(&mut self, sources: [Option<SoundSamples>; 2], cx: &mut Context<Self>) {
         match &self.player {
             Some(player) if player.is_playing() => player.pause(),
             Some(player) => {
@@ -74,19 +82,15 @@ impl SoundDeck {
             }
             None if !self.starting => {
                 self.starting = true;
-                let decoding = cx.background_executor().spawn(async move {
-                    sources.map(|source| source.map(decode_sound).transpose())
-                });
+                let [before, after] = sources.map(|source| source.map(|samples| samples()));
                 cx.spawn(async move |deck, cx| {
-                    let [before, after] = decoding.await;
+                    let (before, after) = (loaded(before).await, loaded(after).await);
                     let Some(deck) = deck.upgrade() else {
                         return;
                     };
                     deck.update(cx, |deck, cx| match (before, after) {
                         (Ok(before), Ok(after)) => deck.start([before, after], cx),
-                        (Err(fault), _) | (_, Err(fault)) => {
-                            deck.fail(SoundNotice::Broken(fault).line().to_owned(), cx)
-                        }
+                        (Err(error), _) | (_, Err(error)) => deck.fail(error.to_string(), cx),
                     });
                 })
                 .detach();
@@ -249,7 +253,7 @@ fn controls(
         cx,
     );
     sync_slider(&slider, position, window, cx);
-    let sources = [BEFORE, AFTER].map(|side| sides[side].as_ref().map(|r| Arc::clone(&r.source)));
+    let sources = [BEFORE, AFTER].map(|side| sides[side].as_ref().map(|r| Arc::clone(&r.samples)));
     let play = deck.clone();
     let label = if playing { copy::SOUND_PAUSE } else { copy::SOUND_PLAY };
     let mut row = h_flex().gap_2().items_center().child(button(

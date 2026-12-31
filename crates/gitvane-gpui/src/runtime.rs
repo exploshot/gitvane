@@ -188,8 +188,8 @@ use shared_types::{
     OperationConsequence, ProjectFileWrite, RebaseRecoveryEntry, RepositoryCommandOptions,
     RepositorySettings, RepositoryStatus, ReviewAnalysisManifest, ReviewAnalysisPage,
     ReviewAnalysisScope, ReviewRepositoryProgress, StackListing, SuggestionApplyRequest,
-    SwitchWithChangesOutcome, SwitchWithChangesRequest, SyncAdvisoryCorpusRequest,
-    UassetSummaryRead, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
+    SwitchWithChangesOutcome, SwitchWithChangesRequest, SyncAdvisoryCorpusRequest, WorkingFileRead,
+    WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
 };
 use shared_types::{
     AgentRunId, AgentWorktreeLease, BranchRef, CiInsights, ConflictAgentProposal,
@@ -266,11 +266,12 @@ use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
     AccountViews, ConversationComment, DiffRead, ExploreData, ExploreKind, FileState, FlowDecision,
     ImageNotice, ImagePreview, InspectionRequest, Listing, LoadedImage, LocalPullRequestDraft,
-    MarkChange, PageRequest, ParsedSources, PictureId, PreviewTarget, ProviderReference,
+    MarkChange, PageRequest, ParsedSources, PcmSound, PictureId, PreviewTarget, ProviderReference,
     PullRequestCheckoutTarget, RangeSummary, RepositoryData, RepositoryOfflineMarks,
-    ReviewMarksSnapshot, ReviewTarget, RunGroup, SoundPreview, SourceOrigin, SourceRequest,
-    SourceSyntax, StackOutcome, StackPlan, SubmodulePage, TableRequest, TableSheet, commit_range,
-    conversation_comments, image_preview, sound_preview,
+    ReviewMarksSnapshot, ReviewTarget, RunGroup, SoundPreview, SoundSamples, SourceOrigin,
+    SourceRequest, SourceSyntax, StackOutcome, StackPlan, SubmodulePage, TableRequest, TableSheet,
+    UassetPreview, commit_range, conversation_comments, image_preview, sound_preview,
+    sound_samples, uasset_preview,
 };
 use crate::preview_host::{self, PreviewHost, PreviewImagesFetched};
 use crate::pull_requests::{

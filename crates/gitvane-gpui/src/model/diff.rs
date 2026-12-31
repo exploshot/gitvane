@@ -1715,15 +1715,14 @@ impl DiffModel {
         &mut self,
         generation: u64,
         oid: &str,
-        outcome: Result<UassetSummaryRead>,
-        renderer: SvgRenderer,
+        outcome: Result<(UassetPreview, Option<Error>)>,
     ) -> DiffEffect {
         apply_blob_preview(
             (&self.gate, generation),
             &mut self.uassets,
             &oid.to_owned(),
             outcome,
-            |read| uasset_preview(read, renderer),
+            |loaded| loaded,
             UassetPreview::Notice(UassetSummaryRead::Unavailable {
                 reason: UassetAbsence::ReadFailed,
             }),

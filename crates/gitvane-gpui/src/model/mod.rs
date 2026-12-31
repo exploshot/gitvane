@@ -760,8 +760,9 @@ pub use sidebar_layout::{ARRANGEABLE_SECTIONS, SectionDrag, SidebarEdit, Sidebar
 pub use sign_in_prompt::{ModelSignIn, SignInAction, SignInPhase, SignInPrompt, SignInView};
 pub use sound::{
     MAX_SOUND_CHANNELS, MAX_SOUND_FRAMES, PcmSound, SPECTRUM_BINS, SPECTRUM_COLUMNS, SoundFacts,
-    SoundFault, SoundNotice, SoundPreview, SoundReady, Spectrum, decode_sound, difference_picture,
-    png_picture, sound_preview, spectrum, spectrum_picture,
+    SoundFault, SoundLoading, SoundNotice, SoundPreview, SoundReady, SoundSamples, Spectrum,
+    decode_sound, difference_picture, png_picture, sound_preview, sound_samples, spectrum,
+    spectrum_picture,
 };
 pub use source_dialog::{
     CloneTarget, RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind,

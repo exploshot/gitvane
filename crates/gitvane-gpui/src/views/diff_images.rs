@@ -3,9 +3,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use gpui::{App, AsyncApp, Context, Entity, SvgRenderer, WeakEntity};
+use gpui::{App, AsyncApp, Context, Entity, WeakEntity};
 use shared_errors::{Error, Result};
-use shared_types::{LfsDownloadRequest, LfsPreviewUse, UassetSummaryRead};
+use shared_types::{LfsDownloadRequest, LfsPreviewUse};
 
 use crate::copy;
 use crate::jobs::{
@@ -14,6 +14,7 @@ use crate::jobs::{
 use crate::messages::{MessageCentre, MessageKey, MessageKind};
 use crate::model::{
     ContextIntent, DiffEffect, DiffModel, LfsDownloadTarget, LoadedImage, PictureId, SoundPreview,
+    UassetPreview,
 };
 use crate::organisms::LfsConsent;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
@@ -34,7 +35,7 @@ fn load_diff_blob<V: 'static, T: 'static, K: Clone + 'static>(
     copy: BlobLoadCopy,
     loads: Vec<(K, RuntimeFuture<T>)>,
     identify: impl Fn(&K) -> String + Copy + 'static,
-    apply: impl Fn(&mut DiffModel, u64, &K, Result<T>, SvgRenderer) -> DiffEffect + Copy + 'static,
+    apply: impl Fn(&mut DiffModel, u64, &K, Result<T>) -> DiffEffect + Copy + 'static,
     target: (u64, impl Fn(&mut V) -> &mut DiffModel + Copy + 'static),
     cx: &mut Context<V>,
 ) {
@@ -50,8 +51,7 @@ fn load_diff_blob<V: 'static, T: 'static, K: Clone + 'static>(
             loading,
             cx,
             move |view, outcome, cx| {
-                let renderer = cx.svg_renderer();
-                let effect = apply(diff(view), generation, &key, outcome, renderer);
+                let effect = apply(diff(view), generation, &key, outcome);
                 if let DiffEffect::Failed(detail) = effect {
                     let message_key = MessageKey::bare(
                         format!("{message_group}{}", identify(&key)),
@@ -117,9 +117,7 @@ pub(super) trait DiffMediaHost: Sized + 'static {
             },
             loads,
             |picture: &PictureId| picture.oid.clone(),
-            |diff, generation, picture, outcome, _renderer| {
-                diff.apply_image(generation, picture, outcome)
-            },
+            |diff, generation, picture, outcome| diff.apply_image(generation, picture, outcome),
             (generation, move |view: &mut Self| view.media_diff_mut(slot)),
             cx,
         );
@@ -176,7 +174,7 @@ pub(super) trait DiffMediaHost: Sized + 'static {
             },
             loads,
             String::clone,
-            |diff, generation, key, outcome, _renderer| diff.apply_sound(generation, key, outcome),
+            |diff, generation, key, outcome| diff.apply_sound(generation, key, outcome),
             (generation, move |view: &mut Self| view.media_diff_mut(slot)),
             cx,
         );
@@ -209,7 +207,7 @@ pub(super) trait DiffMediaHost: Sized + 'static {
             },
             vec![(key, loading)],
             String::clone,
-            |diff, generation, path, sheet, _renderer| diff.apply_table(generation, path, sheet),
+            |diff, generation, path, sheet| diff.apply_table(generation, path, sheet),
             (generation, move |view: &mut Self| view.media_diff_mut(slot)),
             cx,
         );
@@ -225,10 +223,15 @@ pub(super) trait DiffMediaHost: Sized + 'static {
     ) where
         I: IntoIterator<Item = (String, shared_types::DiffBlob)>,
     {
+        let renderer = cx.svg_renderer();
+        let wanted = self.media_diff(slot).wanted();
         let (runtime, jobs, messages) = self.media_services();
-        let loads: Vec<(String, RuntimeFuture<UassetSummaryRead>)> = blobs
+        let loads: Vec<(String, RuntimeFuture<(UassetPreview, Option<Error>)>)> = blobs
             .into_iter()
-            .map(|(key, source)| (key, runtime.uasset_summary(path.clone(), source)))
+            .map(|(key, source)| {
+                let (path, wanted, renderer) = (path.clone(), wanted.clone(), renderer.clone());
+                (key, runtime.uasset_summary(path, source, wanted, renderer))
+            })
             .collect();
         load_diff_blob(
             (jobs, messages),
@@ -239,9 +242,7 @@ pub(super) trait DiffMediaHost: Sized + 'static {
             },
             loads,
             |oid: &String| oid.clone(),
-            |diff, generation, oid, outcome, renderer| {
-                diff.apply_uasset(generation, oid, outcome, renderer)
-            },
+            |diff, generation, oid, outcome| diff.apply_uasset(generation, oid, outcome),
             (generation, move |view: &mut Self| view.media_diff_mut(slot)),
             cx,
         );

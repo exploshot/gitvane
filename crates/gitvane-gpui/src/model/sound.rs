@@ -1,4 +1,5 @@
 use std::io::Cursor;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use base64::Engine;
@@ -287,11 +288,14 @@ impl SoundNotice {
     }
 }
 
+pub type SoundLoading = Pin<Box<dyn Future<Output = Result<PcmSound, Error>> + Send>>;
+pub type SoundSamples = Arc<dyn Fn() -> SoundLoading + Send + Sync>;
+
 pub struct SoundReady {
     pub facts: SoundFacts,
     pub spectrum: Spectrum,
     pub picture: ReadyImage,
-    pub source: Arc<[u8]>,
+    pub samples: SoundSamples,
 }
 
 #[derive(Clone)]
@@ -301,28 +305,37 @@ pub enum SoundPreview {
     Notice(SoundNotice),
 }
 
-pub fn sound_preview(read: SoundBlobRead, renderer: SvgRenderer) -> (SoundPreview, Option<Error>) {
+fn opened_sound(read: SoundBlobRead) -> Result<PcmSound, (SoundNotice, Option<Error>)> {
     let bytes_base64 = match read {
         SoundBlobRead::Ready { bytes_base64 } => bytes_base64,
-        SoundBlobRead::Refused { refusal } => {
-            return (SoundPreview::Notice(SoundNotice::Refused(refusal)), None);
-        }
+        SoundBlobRead::Refused { refusal } => return Err((SoundNotice::Refused(refusal), None)),
     };
-    let source: Arc<[u8]> = match STANDARD.decode(bytes_base64) {
-        Ok(bytes) => bytes.into(),
-        Err(error) => {
-            let error = Error::Validation { reason: error.to_string() };
-            return (SoundPreview::Notice(SoundNotice::ReadFailed), Some(error));
-        }
-    };
-    let sound = match decode_sound(Arc::clone(&source)) {
+    let bytes = STANDARD.decode(bytes_base64).map_err(|error| {
+        (SoundNotice::ReadFailed, Some(Error::Validation { reason: error.to_string() }))
+    })?;
+    decode_sound(bytes.into()).map_err(|fault| (SoundNotice::Broken(fault), None))
+}
+
+pub fn sound_samples(read: SoundBlobRead) -> Result<PcmSound, Error> {
+    opened_sound(read).map_err(|(notice, error)| match error {
+        Some(error) => error,
+        None => Error::Validation { reason: notice.line().to_owned() },
+    })
+}
+
+pub fn sound_preview(
+    read: SoundBlobRead,
+    samples: SoundSamples,
+    renderer: SvgRenderer,
+) -> (SoundPreview, Option<Error>) {
+    let sound = match opened_sound(read) {
         Ok(sound) => sound,
-        Err(fault) => return (SoundPreview::Notice(SoundNotice::Broken(fault)), None),
+        Err((notice, error)) => return (SoundPreview::Notice(notice), error),
     };
     let spectrum = spectrum(&sound);
     match png_picture(&spectrum_picture(&spectrum), renderer) {
         Ok(picture) => {
-            let ready = SoundReady { facts: sound.facts, spectrum, picture, source };
+            let ready = SoundReady { facts: sound.facts, spectrum, picture, samples };
             (SoundPreview::Ready(Arc::new(ready)), None)
         }
         Err(error) => (SoundPreview::Notice(SoundNotice::ReadFailed), Some(error)),

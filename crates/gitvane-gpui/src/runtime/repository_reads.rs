@@ -641,6 +641,31 @@ impl RepositoryRuntime {
         })
     }
 
+    fn preview<T: Send + 'static>(
+        &self,
+        path: PathBuf,
+        operation: ReadOperation,
+        wanted: Weak<()>,
+        loading: T,
+        draw: impl FnOnce(ReadResult) -> Result<T> + Send + 'static,
+    ) -> RuntimeFuture<T> {
+        self.on_session(move |session| async move {
+            let slot = PICTURE_SLOTS
+                .acquire()
+                .await
+                .map_err(|error| Error::Validation { reason: error.to_string() })?;
+            if wanted.strong_count() == 0 {
+                return Ok(loading);
+            }
+            let read = session.load(path, operation).await?;
+            run_blocking(PICTURE_OPERATION, move || {
+                let _slot = slot;
+                draw(read)
+            })
+            .await
+        })
+    }
+
     pub fn image_blob(
         &self,
         path: PathBuf,
@@ -648,22 +673,9 @@ impl RepositoryRuntime {
         wanted: Weak<()>,
         renderer: SvgRenderer,
     ) -> RuntimeFuture<LoadedImage> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            let read = session.load(path, ReadOperation::ImageBlob { oid }).await?;
-            let blob = read.into_image_blob()?;
-            let slot = PICTURE_SLOTS
-                .acquire()
-                .await
-                .map_err(|error| Error::Validation { reason: error.to_string() })?;
-            if wanted.strong_count() == 0 {
-                return Ok((ImagePreview::Notice(ImageNotice::Loading), None));
-            }
-            run_blocking(PICTURE_OPERATION, move || {
-                let _slot = slot;
-                Ok(image_preview(blob, drawing, renderer))
-            })
-            .await
+        let loading = (ImagePreview::Notice(ImageNotice::Loading), None);
+        self.preview(path, ReadOperation::ImageBlob { oid }, wanted, loading, move |read| {
+            Ok(image_preview(read.into_image_blob()?, drawing, renderer))
         })
     }
 
@@ -671,9 +683,12 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         source: shared_types::DiffBlob,
-    ) -> RuntimeFuture<UassetSummaryRead> {
-        self.on_session(move |session| async move {
-            session.load(path, ReadOperation::UassetSummary { source }).await?.into_uasset_summary()
+        wanted: Weak<()>,
+        renderer: SvgRenderer,
+    ) -> RuntimeFuture<(UassetPreview, Option<Error>)> {
+        let loading = (UassetPreview::Loading, None);
+        self.preview(path, ReadOperation::UassetSummary { source }, wanted, loading, move |read| {
+            Ok(uasset_preview(read.into_uasset_summary()?, renderer))
         })
     }
 
@@ -684,22 +699,24 @@ impl RepositoryRuntime {
         wanted: Weak<()>,
         renderer: SvgRenderer,
     ) -> RuntimeFuture<(SoundPreview, Option<Error>)> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
+        let (runtime, file, blob) = (self.clone(), path.clone(), source.clone());
+        let samples: SoundSamples =
+            Arc::new(move || runtime.sound_samples(file.clone(), blob.clone()));
+        let loading = (SoundPreview::Loading, None);
+        self.preview(path, ReadOperation::SoundBlob { source }, wanted, loading, move |read| {
+            Ok(sound_preview(read.into_sound_blob()?, samples, renderer))
+        })
+    }
+
+    fn sound_samples(
+        &self,
+        path: PathBuf,
+        source: shared_types::DiffBlob,
+    ) -> RuntimeFuture<PcmSound> {
+        self.on_session(move |session| async move {
             let read = session.load(path, ReadOperation::SoundBlob { source }).await?;
             let blob = read.into_sound_blob()?;
-            let slot = PICTURE_SLOTS
-                .acquire()
-                .await
-                .map_err(|error| Error::Validation { reason: error.to_string() })?;
-            if wanted.strong_count() == 0 {
-                return Ok((SoundPreview::Loading, None));
-            }
-            run_blocking(PICTURE_OPERATION, move || {
-                let _slot = slot;
-                Ok(sound_preview(blob, renderer))
-            })
-            .await
+            run_blocking(PICTURE_OPERATION, move || sound_samples(blob)).await
         })
     }
 

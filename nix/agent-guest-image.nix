@@ -67,7 +67,7 @@ let
   codex = pkgsUnstable.codex;
   accountDiskContract = 1;
   keyedProgramsContract = 1;
-  previewServicesContract = 1;
+  previewServicesContract = 2;
   accountHomes = [ "/run/gitvane/claude" "/run/gitvane/codex" "/run/gitvane/antigravity-home" ];
   antigravityHome = lib.last accountHomes;
   # Google's terms forbid shipping agy, the host supplies it
@@ -593,6 +593,9 @@ pkgs.stdenvNoCC.mkDerivation {
     cp ${./guest-services.py} root/etc/gitvane/services.py
     cp ${./guest-account-launch.py} root/etc/gitvane/account-launch.py
     chmod 0444 root/etc/gitvane/account-launch.py
+    cp ${./guest-docker.py} root/bin/docker
+    chmod 0555 root/bin/docker
+    ln -s ${pkgs.openssl}/bin/openssl root/bin/openssl
     ln -s ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt root/etc/gitvane/ca-bundle.crt
     cp ${./guest-conflict-bundle-reader.py} root/etc/gitvane/conflict-bundle-reader.py
     chmod 0444 root/etc/gitvane/conflict-bundle-reader.py

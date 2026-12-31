@@ -1,11 +1,14 @@
+import base64
 import ctypes
 import graphlib
 import json
 import os
 import re
+import selectors
 import socket
 import socketserver
 import stat
+import struct
 import subprocess
 import threading
 import time
@@ -13,7 +16,7 @@ from pathlib import Path, PurePosixPath
 
 from egress import read_message, write_message
 
-CONTRACT = 1
+CONTRACT = 2
 CHANNEL_DESCRIPTOR = 3
 PLAN_DESCRIPTOR = 4
 IMAGES = Path("/run/gitvane/layers/user/services")
@@ -43,6 +46,20 @@ STARTUP_PROBE_SECONDS = 1
 PORT_SECONDS = 60
 CONNECT_SECONDS = 5
 FREEZE_SECONDS = 30
+# uid 1000 runs the project's start script; nix/agent-guest-image.nix
+TASK_UID = 1000
+REQUEST_SOCKET = Path("/run/gitvane/docker.sock")
+REQUEST_SECONDS = 30
+MAX_CONNECTIONS = 8
+MAX_ARGUMENTS = 256
+MAX_FORMAT_CHARS = 256
+MAX_ANSWER_BYTES = 4 * 1024 * 1024
+KEPT_LOG_BYTES = 64 * 1024
+UP_SECONDS = 15 * 60
+EXEC_SECONDS = 10 * 60
+MASKED_CHARS = 8
+MASK = b"***"
+IMAGE_TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./:@-]{0,254}")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}")
 SIGNAL = re.compile(r"SIG[A-Z0-9]{2,8}")
 VARIABLE = re.compile(r"[^=\0]{1,256}")
@@ -68,6 +85,8 @@ OPEN_FILES = 65536
 CONDITIONS = {"started": ("running", "ready", "completed"), "healthy": ("ready",),
               "completed": ("completed",)}
 ENDED = ("completed", "failed", "stopped")
+UP_STATES = ("running", "ready")
+FORMAT_FIELD = re.compile(r"\{\{\s*\.(\w+)\s*\}\}")
 LIBC = ctypes.CDLL(None, use_errno=True)
 
 
@@ -102,6 +121,26 @@ def validate_mount(mount):
         raise ValueError(f"path leaves the repository: {mount['source']}")
 
 
+def validate_open(value):
+    for name, parts in value.items():
+        text(name, VARIABLE)
+        for part in parts:
+            text(part) if isinstance(part, str) else text(part["name"], VARIABLE)
+
+
+def requests(plan):
+    on_request = plan.get("onRequest", False)
+    if type(on_request) is not bool:
+        raise ValueError("invalid start mode in the service plan")
+    if not on_request and any(service.get("open") for service in plan["services"]):
+        raise ValueError("open values need a start script")
+    return on_request, tuple(tagged(text(tag, IMAGE_TAG)) for tag in plan.get("tags", ()))
+
+
+def tagged(image):
+    return image if ":" in image.rsplit("/", 1)[-1] or "@" in image else f"{image}:latest"
+
+
 def validate(plan):
     if plan["version"] != CONTRACT:
         raise ValueError("unknown service plan version")
@@ -116,6 +155,7 @@ def validate(plan):
             text(value)
         for name in service["environment"]:
             text(name, VARIABLE)
+        validate_open(service.get("open", {}))
         for alias in service["aliases"]:
             text(alias, NAME)
         if not below(service["directory"]).is_absolute():
@@ -344,6 +384,77 @@ class RelayServer(socketserver.ThreadingTCPServer):
         self.destination = destination
 
 
+def peer_user(connection):
+    credentials = connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED,
+                                        struct.calcsize("3i"))
+    return struct.unpack("3i", credentials)[1]
+
+
+def words(value, limit=MAX_ARGUMENTS):
+    if not isinstance(value, list) or len(value) > limit:
+        raise ValueError("invalid list in the request")
+    return [text(word) for word in value]
+
+
+class Answer:
+    def __init__(self, connection):
+        self.connection = connection
+        self.left = MAX_ANSWER_BYTES
+
+    def send(self, **message):
+        write_message(self.connection, json.dumps(message).encode(),
+                      time.monotonic() + REQUEST_SECONDS)
+
+    def write(self, stream, data):
+        kept = data[:self.left]
+        self.left -= len(kept)
+        for start in range(0, len(kept), RELAY_CHUNK_BYTES):
+            chunk = kept[start:start + RELAY_CHUNK_BYTES]
+            self.send(**{stream: base64.b64encode(chunk).decode()})
+
+    def lines(self, lines, stream="out"):
+        self.write(stream, "".join(f"{line}\n" for line in lines).encode())
+
+
+class Request(socketserver.BaseRequestHandler):
+    def handle(self):
+        if peer_user(self.request) not in (0, TASK_UID):
+            return
+        if not self.server.free.acquire(blocking=False):
+            return
+        answer = Answer(self.request)
+        try:
+            request = json.loads(read_message(self.request, time.monotonic() + REQUEST_SECONDS))
+            code = self.server.supervisor.answer(request, answer)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError,
+                subprocess.SubprocessError) as error:
+            code = 1
+            answer.left = MAX_ANSWER_BYTES
+            try:
+                answer.lines([str(error)], "err")
+            except OSError:
+                return
+        finally:
+            self.server.free.release()
+        try:
+            answer.send(exit=code)
+        except OSError:
+            return
+
+
+class RequestServer(socketserver.ThreadingUnixStreamServer):
+    daemon_threads = True
+
+    def __init__(self, path, supervisor):
+        previous = os.umask(0o177)
+        try:
+            super().__init__(str(path), Request)
+        finally:
+            os.umask(previous)
+        self.supervisor = supervisor
+        self.free = threading.BoundedSemaphore(MAX_CONNECTIONS)
+
+
 def open_state():
     place = SCRATCH / STATE_NAME
     try:
@@ -363,12 +474,18 @@ def open_state():
 
 
 class Supervisor:
-    def __init__(self, channel, services):
+    def __init__(self, channel, services, on_request=False, tags=()):
         self.channel = channel
         self.services = services
         self.addresses = {name: f"{NETWORK}{index + FIRST_ADDRESS}"
                           for index, name in enumerate(services)}
+        self.on_request = on_request
+        self.tags = tags
         self.states = {}
+        self.codes = {}
+        self.workers = {}
+        self.tails = {}
+        self.secrets = set()
         self.processes = {}
         self.changed = threading.Condition()
         self.sending = threading.Lock()
@@ -386,6 +503,7 @@ class Supervisor:
     def enter(self, name, state, **detail):
         with self.changed:
             self.states[name] = state
+            self.codes[name] = detail.get("code", 0)
             self.changed.notify_all()
         self.send(service=name, state=state, **detail)
 
@@ -498,14 +616,32 @@ class Supervisor:
                 relay = RelayServer(port["published"], (self.addresses[name], port["container"]))
                 threading.Thread(target=relay.serve_forever, daemon=True).start()
 
+    def masked(self, data):
+        for secret in sorted(self.secrets.copy(), key=len, reverse=True):
+            data = data.replace(secret.encode(), MASK)
+        return data
+
     def forward_log(self, name, stream):
         remaining = MAX_LOG_BYTES
-        while data := os.read(stream.fileno(), LOG_CHUNK_BYTES):
-            if remaining > 0:
-                self.send(service=name, log=data[:remaining].decode(errors="replace"))
-                remaining -= len(data)
+        tail = self.tails.setdefault(name, bytearray())
+        held = b""
+        while True:
+            data = os.read(stream.fileno(), LOG_CHUNK_BYTES)
+            held += data
+            cut = len(held)
+            # a value split between two reads is only masked in a whole line
+            if data and self.secrets and len(held) <= LOG_CHUNK_BYTES:
+                cut = held.rfind(b"\n") + 1
+            shown, held = self.masked(held[:cut]), held[cut:]
+            tail += shown
+            del tail[:-KEPT_LOG_BYTES]
+            if shown and remaining > 0:
+                self.send(service=name, log=shown[:remaining].decode(errors="replace"))
+                remaining -= len(shown)
                 if remaining <= 0:
                     self.send(service=name, state="log-ended")
+            if not data:
+                return
 
     def probe(self, name, health):
         group = CGROUP / f"probe-{name}"
@@ -570,6 +706,193 @@ class Supervisor:
                 if time.monotonic() > deadline:
                     raise ValueError("the services could not be held still")
                 time.sleep(POLL_SECONDS)
+
+    def closure(self, names):
+        wanted = set()
+        pending = list(names)
+        while pending:
+            name = pending.pop()
+            if name not in wanted:
+                wanted.add(name)
+                pending.extend(item["service"] for item in self.services[name]["after"])
+        return [name for name in self.services if name in wanted]
+
+    def filled(self, name, environment):
+        service = self.services[name]
+        values, missing = {}, set()
+        for variable, parts in service.get("open", {}).items():
+            pieces = []
+            for part in parts:
+                if isinstance(part, str):
+                    pieces.append(part)
+                    continue
+                value = environment.get(part["name"])
+                if value is None:
+                    missing.add(part["name"])
+                    continue
+                if len(value) >= MASKED_CHARS:
+                    self.secrets.add(value)
+                pieces.append(value)
+            values[variable] = "".join(pieces)
+        return {**service, "environment": {**service["environment"], **values}}, missing
+
+    def launch(self, name):
+        if name not in self.workers:
+            index = list(self.services).index(name)
+            self.workers[name] = threading.Thread(target=self.run, args=(name, index))
+            self.workers[name].start()
+
+    def up(self, names, environment, wait, answer):
+        wanted = self.closure(names or self.services)
+        missing = set()
+        with self.changed:
+            if self.stopping.is_set():
+                raise ValueError("the services are stopping")
+            for name in wanted:
+                if name not in self.workers:
+                    self.services[name], unset = self.filled(name, environment)
+                    missing |= unset
+                    self.launch(name)
+        answer.lines([f"The {name} variable is not set, using a blank string"
+                      for name in sorted(missing)], "err")
+        reached = ("ready", "completed") if wait else (*UP_STATES, "completed")
+        with self.changed:
+            done = self.changed.wait_for(
+                lambda: self.stopping.is_set()
+                or all(self.states.get(name) in (*reached, *ENDED) for name in wanted),
+                UP_SECONDS)
+            failed = [f"service {name} is {self.states.get(name, 'not started')}"
+                      for name in wanted if self.states.get(name) not in reached]
+        if not done:
+            failed.insert(0, "the services did not start in time")
+        answer.lines(failed, "err")
+        return 1 if failed else 0
+
+    def health(self, name):
+        if self.services[name].get("health") is None:
+            return ""
+        return {"ready": "healthy", "running": "starting", "starting": "starting",
+                "failed": "unhealthy"}.get(self.states[name], "")
+
+    def status(self, name):
+        state, health = self.states[name], self.health(name)
+        if state == "starting":
+            return "Created"
+        if state in UP_STATES:
+            note = {"healthy": " (healthy)", "starting": " (health: starting)"}.get(health, "")
+            return f"Up{note}"
+        word = "Restarting" if state == "restarting" else "Exited"
+        return f"{word} ({self.codes.get(name, 0)})"
+
+    def listing(self, request, names):
+        with self.changed:
+            listed = [name for name in self.services
+                      if name in self.states and (not names or name in names)
+                      and (request.get("all") or self.states[name] not in (*ENDED, "starting"))]
+            if request.get("quiet"):
+                return listed
+            wanted = request.get("format")
+            if wanted is None:
+                return ["NAME\tSTATUS", *(f"{name}\t{self.status(name)}" for name in listed)]
+            wanted = text(wanted)[:MAX_FORMAT_CHARS].replace("\\t", "\t").replace("\\n", "\n")
+            if "{{" in FORMAT_FIELD.sub("", wanted):
+                raise ValueError("docker compose ps cannot show this format in a preview")
+            lines = []
+            for name in listed:
+                fields = {"Service": name, "Name": name, "Health": self.health(name),
+                          "Status": self.status(name), "State": self.states[name]}
+                unknown = set(FORMAT_FIELD.findall(wanted)) - set(fields)
+                if unknown:
+                    raise ValueError(f"docker compose ps has no {sorted(unknown)[0]} here")
+                lines.append(FORMAT_FIELD.sub(lambda match: fields[match[1]], wanted))
+            return lines
+
+    def execute(self, name, arguments, data, answer):
+        if self.states.get(name) not in UP_STATES:
+            raise ValueError(f"service {name} is not running")
+        if not arguments or not arguments[0] or arguments[0].startswith("-"):
+            raise ValueError("docker compose exec needs a command")
+        process = subprocess.Popen(
+            (*JOIN, str(CGROUP / f"service-{name}"), *CRUN, "exec", name, *arguments),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+        def feed():
+            try:
+                process.stdin.write(data)
+                process.stdin.close()
+            except (OSError, ValueError):
+                return
+
+        threading.Thread(target=feed, daemon=True).start()
+        deadline = time.monotonic() + EXEC_SECONDS
+        try:
+            with selectors.DefaultSelector() as ready:
+                ready.register(process.stdout, selectors.EVENT_READ, "out")
+                ready.register(process.stderr, selectors.EVENT_READ, "err")
+                while ready.get_map():
+                    if time.monotonic() > deadline or self.stopping.is_set():
+                        raise ValueError(f"the command in {name} did not end in time")
+                    for key, _ in ready.select(POLL_SECONDS):
+                        chunk = os.read(key.fd, LOG_CHUNK_BYTES)
+                        if chunk:
+                            answer.write(key.data, chunk)
+                        else:
+                            ready.unregister(key.fileobj)
+            return process.wait(max(0, deadline - time.monotonic()))
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            for stream in (process.stdout, process.stderr):
+                stream.close()
+
+    def answer(self, request, answer):
+        command = request["command"]
+        names = words(request.get("services", []), MAX_SERVICES)
+        unknown = [name for name in names if name not in self.services]
+        if unknown:
+            raise ValueError(f"no such service: {unknown[0]}")
+        if command == "build":
+            for tag in map(tagged, words(request["tags"])):
+                if tag not in self.tags:
+                    raise ValueError(f"this preview has no image {tag}")
+                answer.lines([f"{tag} is already built"])
+        elif command == "up":
+            environment = request.get("environment", {})
+            for name, value in environment.items():
+                text(name)
+                text(value)
+            return self.up(names, environment, bool(request.get("wait")), answer)
+        elif command == "exec":
+            if len(names) != 1:
+                raise ValueError("docker compose exec needs one service")
+            data = base64.b64decode(request.get("input", ""), validate=True)
+            return self.execute(names[0], words(request["arguments"]), data, answer)
+        elif command == "ps":
+            answer.lines(self.listing(request, names))
+        elif command == "config":
+            answer.lines(self.services)
+        elif command == "logs":
+            tail = request.get("tail")
+            if tail is not None:
+                number(tail, 0, KEPT_LOG_BYTES)
+            for name in names or self.services:
+                lines = bytes(self.tails.get(name, b"")).decode(errors="replace").splitlines()
+                if tail is not None:
+                    lines = lines[max(0, len(lines) - tail):]
+                answer.lines(f"{name}  | {line}" for line in lines)
+        elif command == "pull":
+            answer.lines(["the images are already in the preview"], "err")
+        else:
+            raise ValueError("this command is not available in a preview")
+        return 0
+
+    def accept_requests(self):
+        server = RequestServer(REQUEST_SOCKET, self)
+        os.chown(REQUEST_SOCKET, TASK_UID, 0)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.send(state="listening")
+        return server
 
     def follow(self):
         while True:
@@ -643,17 +966,22 @@ class Supervisor:
         open_state()
         create_bridge()
         self.name_services()
-        workers = [threading.Thread(target=self.run, args=(name, index))
-                   for index, name in enumerate(self.services)]
-        for worker in workers:
-            worker.start()
+        server = None
+        if self.on_request:
+            server = self.accept_requests()
+        else:
+            for name in self.services:
+                self.launch(name)
         self.follow()
         with self.changed:
             self.stopping.set()
             self.changed.notify_all()
+        if server is not None:
+            server.shutdown()
+            server.server_close()
         for name in reversed(self.services):
             self.end(name)
-        for worker in workers:
+        for worker in self.workers.values():
             worker.join()
         os.sync()
         self.send(state="stopped")
@@ -664,7 +992,8 @@ def main():
     supervisor = Supervisor(channel, {})
     try:
         with open(PLAN_DESCRIPTOR, "rb") as plan:
-            supervisor = Supervisor(channel, validate(json.load(plan)))
+            document = json.load(plan)
+            supervisor = Supervisor(channel, validate(document), *requests(document))
         supervisor.serve()
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         supervisor.send(state="failed", detail=str(error))

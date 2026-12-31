@@ -31,8 +31,8 @@ use crate::preview_service_disk::{
 
 const STATE_KEY_DOMAIN: &[u8] = b"gitvane-preview-state-2";
 const PREPARE_OPERATION: &str = "preview-service-start";
-const PREVIEW_SERVICES_CONTRACT: u32 = 1;
-const PLAN_VERSION: u32 = 1;
+const PREVIEW_SERVICES_CONTRACT: u32 = 2;
+const PLAN_VERSION: u32 = 2;
 const EXEC_TEST: &str = "CMD";
 const SHELL_TEST: &str = "CMD-SHELL";
 const NO_TEST: &str = "NONE";

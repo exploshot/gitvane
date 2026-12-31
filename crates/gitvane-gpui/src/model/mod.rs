@@ -687,8 +687,8 @@ pub use repository_commands::{
     default_remote_name, lost_unlisted, policy_hint, policy_label, push_warning_lines,
 };
 pub use repository_pull_requests::{
-    FreshnessView, LinkedView, LocalRowView, NO_COUNTS, OpenPullRequest, PrDensity,
-    PullRequestFilter, PullRequestStateFilter, RepositoryPullRequestsAction,
+    DeploymentLookup, FreshnessView, LinkedView, LocalRowView, NO_COUNTS, OpenPullRequest,
+    PrDensity, PullRequestFilter, PullRequestStateFilter, RepositoryPullRequestsAction,
     RepositoryPullRequestsBody, RepositoryPullRequestsModel, SEARCH_WALK_MAX_PAGES, StateCounts,
     SyncIndicator, SyncOutcome, local_listing_error, not_linked_line, replay_held, sync_outcome,
     unsent_review,

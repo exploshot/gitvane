@@ -1,5 +1,7 @@
 pub const PREVIEW_TITLE_PREFIX: &str = "Preview of pull request #";
 pub const PREVIEW_OPEN: &str = "Open preview";
+pub const PREVIEW_OPEN_DEPLOYED: &str = "Open deployed preview";
+pub const PREVIEW_DEPLOYED_FAILED: &str = "Could not look up the deployed preview";
 pub const PREVIEW_APPROVE: &str = "Approve configuration";
 pub const PREVIEW_ALLOW_HOSTS: &str = "Allow these hosts";
 pub const PREVIEW_EXPORT: &str = "Write preview.yaml";

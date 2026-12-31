@@ -51,6 +51,7 @@ use gitvane_core::dependency_local::{
     matched_inventory, stored_inventory, working_tree_summary,
 };
 use gitvane_core::dependency_policy::{self, PolicyChange, PolicyOutcome, read as read_policies};
+use gitvane_core::deployed_preview::deployed_preview;
 use gitvane_core::flow_start;
 use gitvane_core::forge_repositories::list_forge_repositories;
 use gitvane_core::issue_intake::{
@@ -144,6 +145,7 @@ use shared_types::history_purge::{PurgeReport, PurgeRequest};
 use shared_types::history_reorder::HistoryReorderPreflight;
 use shared_types::outbox::{OutboxEntry, ReplayReport};
 use shared_types::pr_query::PrQueryState;
+use shared_types::preview::DeployedPreview;
 use shared_types::preview::{
     PreviewAdapterSnapshot, PreviewApproval, PreviewConfigurationEdit, PreviewExportOutcome,
     PreviewIdentity, PreviewProposal, PreviewSessionOutcome,

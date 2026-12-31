@@ -6,6 +6,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::SystemTime;
 
+use gitvane_core::deployed_preview::quiet_lookup_failure;
 use gitvane_core::pull_request_sync::SyncProgress;
 use gitvane_core::repository_pull_requests::{FIRST_PAGE, candidate_not_visible};
 use gitvane_core::stack_plan::local_branch_names;
@@ -28,6 +29,7 @@ use crate::element_ids::{
     KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP, REPO_PR_FACET_FILTER_ID, REPO_PR_SEARCH_ID,
 };
 use crate::jobs::retry_superseded;
+use crate::model::DeploymentLookup;
 use crate::model::TextTarget;
 use crate::model::times::epoch_seconds;
 use crate::model::{
@@ -50,8 +52,9 @@ use crate::theme;
 use crate::views::pull_request_text::edit_text_click;
 use crate::views::pull_requests::offline_host::offline_host;
 use crate::views::{
-    load_when_settled, pull_request_command_work, spawn_ci_insights, spawn_conversation,
-    spawn_merge_options, spawn_pull_request_command, spawn_reviewer_search, spawn_sent_drafts,
+    load_when_settled, open_external, pull_request_command_work, spawn_ci_insights,
+    spawn_conversation, spawn_merge_options, spawn_pull_request_command, spawn_reviewer_search,
+    spawn_sent_drafts,
 };
 use providers::avatar::AvatarOrigin;
 use workspace_runtime::pull_request_checkout::PULL_REQUEST_HEAD_MOVED;
@@ -102,6 +105,10 @@ impl RepositoryView {
                 self.preview_action(side, action, cx)
             }
             RepositoryPullRequestsAction::Comparison(action) => self.comparison_action(action, cx),
+            RepositoryPullRequestsAction::OpenDeployedPreview(address) => {
+                let failed = copy::PREVIEW_LINK_FAILED;
+                open_external(Ok(Some(address)), failed, &self.messages, None, cx);
+            }
             RepositoryPullRequestsAction::RefreshCi => {
                 if let Some((repository, number)) = self.repository_pull_requests.refresh_ci() {
                     self.load_ci_insights(repository, number, cx);
@@ -1263,6 +1270,7 @@ impl RepositoryView {
         self.refresh_merge_options(false, cx);
         self.load_conversation(Ok(repository.clone()), number, cx);
         self.load_linked_issues(cx);
+        self.load_deployed_preview(repository.clone(), number, cx);
         let loading = self.runtime.repository_ci_insights(repository, number);
         spawn_ci_insights(
             self.jobs.clone(),
@@ -1277,6 +1285,33 @@ impl RepositoryView {
                 }
             },
         );
+    }
+
+    fn load_deployed_preview(
+        &mut self,
+        repository: ProviderRepository,
+        number: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let lookup = self.repository_pull_requests.selected_row().and_then(|row| {
+            let head = row.head.as_ref()?;
+            Some(DeploymentLookup { row_key: row.key.clone(), head_oid: head.oid.clone() })
+        });
+        let model = &mut self.repository_pull_requests;
+        if lookup.as_ref().is_some_and(|lookup| model.recall_deployed_preview(lookup)) {
+            return;
+        }
+        let loading = self.runtime.repository_deployed_preview(repository.clone(), number);
+        self.spawn_tracked(None, loading, cx, move |view, outcome, cx| match outcome {
+            Ok(found) => view.repository_pull_requests.apply_deployed_preview(
+                &repository,
+                number,
+                lookup,
+                found,
+            ),
+            Err(error) if quiet_lookup_failure(&error) => {}
+            Err(error) => view.report_operation_error(copy::PREVIEW_DEPLOYED_FAILED, &error, cx),
+        });
     }
 
     pub(super) fn pull_requests_panel(&self, cx: &mut Context<Self>) -> Div {
@@ -1484,6 +1519,7 @@ impl RepositoryView {
                     stack: &self.pr_stack,
                     row,
                     ci: model.ci(),
+                    deployed: model.deployed_preview(),
                     preview_unavailable: Some(copy::REVIEW_PREVIEW_TARGET_MISSING),
                     preview: preview.as_ref(),
                     comparison: comparison.as_ref(),

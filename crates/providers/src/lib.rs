@@ -13,6 +13,7 @@ pub mod companion_iroh;
 pub mod contract;
 mod credential_helper;
 pub mod credential_store;
+pub mod deployment;
 pub mod device_key_vault;
 pub mod egress;
 mod egress_routes;

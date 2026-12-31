@@ -451,7 +451,8 @@ impl Render for ReviewView {
                 | RepositoryPullRequestsAction::SelectView(..)
                 | RepositoryPullRequestsAction::SetFacetMenu(_)
                 | RepositoryPullRequestsAction::ToggleFacet(..)
-                | RepositoryPullRequestsAction::Preview(..) => {
+                | RepositoryPullRequestsAction::Preview(..)
+                | RepositoryPullRequestsAction::OpenDeployedPreview(_) => {
                     let error =
                         Error::Validation { reason: copy::REVIEW_ACTION_UNHANDLED.to_owned() };
                     push_failure(&messages, copy::REVIEW_ACTION_UNHANDLED, &error, cx)
@@ -475,6 +476,7 @@ impl Render for ReviewView {
                     row,
                     ci: None,
                     preview_unavailable: None,
+                    deployed: None,
                     preview: None,
                     comparison: None,
                     conversation: None,

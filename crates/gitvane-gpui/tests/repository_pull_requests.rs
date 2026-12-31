@@ -614,6 +614,7 @@ mod stack_layers_detail {
             }
             div().size_full().child(pull_request_detail(
                 &PullRequestDetail {
+                    deployed: None,
                     placement: DetailPlacement::Pane,
                     row: &self.row,
                     stack: &self.stack,

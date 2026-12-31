@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use clap::{Subcommand, ValueEnum};
 use gitvane_core::agent_run_egress::install_gateways;
+use gitvane_core::deployed_preview::deployed_preview;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::{Error, ErrorClass};
@@ -34,6 +35,7 @@ use workspace_runtime::repository_scope::{
 };
 
 use crate::GlobalArgs;
+use crate::commands::insights::{linked_for_target, provider_repository};
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 
@@ -55,6 +57,9 @@ const CONFIG_EDIT: &str = "preview.config.edit";
 const CONFIG_EXPORT: &str = "preview.export";
 const EXPORT_ABOUT: &str = "Export review preview configuration into this repository";
 const INVALID_PR: &str = "pull request id is invalid";
+const DEPLOYED: &str = "preview.deployed";
+const DEPLOYED_ABOUT: &str = "Show the address the provider deployed for a pull request";
+const NO_DEPLOYED_PREVIEW: &str = "no deployed preview\n";
 const IDENTITY: &str = "preview.identity";
 const START: &str = "preview.start";
 const STATUS: &str = "preview.status";
@@ -339,6 +344,11 @@ pub enum PreviewCommand {
         revision_root: PathBuf,
         #[arg(long = "changed-path", value_name = "PATH", help = PATH_HELP, value_parser = crate::parse_text)]
         changed_paths: Vec<String>,
+    },
+    #[command(about = DEPLOYED_ABOUT)]
+    Deployed {
+        #[arg(help = "Pull request number")]
+        number: u64,
     },
     #[command(about = "Resolve a pull request preview identity")]
     Identity {
@@ -868,11 +878,36 @@ fn session_output(
     }
 }
 
+async fn run_deployed(global: &GlobalArgs, number: u64) -> Result<Output, Failure> {
+    let target = Target::open(global).await?;
+    let output = deployed_output(&target, number).await;
+    Failure::settle(output, target.close().await)
+}
+
+async fn deployed_output(target: &Target, number: u64) -> Result<Output, Failure> {
+    let sql = Arc::new(store::open_peer_sql_store(&crate::data_dir::app_data_dir()?)?);
+    let service = crate::commands::pr::provider_service(&sql)?;
+    service.restore().await?;
+    let found = match linked_for_target(&sql, &service, target).await? {
+        Some(linked) => {
+            let repository = provider_repository(&sql, &linked).await?;
+            deployed_preview(&service, &repository, number).await?
+        }
+        None => None,
+    };
+    let text = match &found {
+        Some(preview) => format!("{}\n{}\n", preview.host, preview.address),
+        None => NO_DEPLOYED_PREVIEW.to_owned(),
+    };
+    Output::new(DEPLOYED, &found, text)
+}
+
 pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output, Failure> {
     match &command {
         PreviewCommand::Mapping => {
             return Err(Error::Validation { reason: MAPPING_ABOUT.to_owned() }.into());
         }
+        PreviewCommand::Deployed { number } => return run_deployed(global, *number).await,
         PreviewCommand::Export { pr } => {
             return run_pr_configuration(global, pr, false, None, true).await;
         }
@@ -945,6 +980,7 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
         PreviewCommand::Mapping
         | PreviewCommand::Sources { .. }
         | PreviewCommand::Identity { .. }
+        | PreviewCommand::Deployed { .. }
         | PreviewCommand::Stop { .. }
         | PreviewCommand::Logs { .. }
         | PreviewCommand::Endpoint { .. }
@@ -1054,6 +1090,7 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
         PreviewCommand::Status { .. } => session_output(name, service.session(identity)?, false),
         PreviewCommand::Sources { .. }
         | PreviewCommand::Identity { .. }
+        | PreviewCommand::Deployed { .. }
         | PreviewCommand::Stop { .. }
         | PreviewCommand::Logs { .. }
         | PreviewCommand::Endpoint { .. }

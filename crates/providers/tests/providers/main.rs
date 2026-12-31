@@ -14,6 +14,8 @@ mod credential_store;
 mod credential_store_waiters;
 #[path = "../credentials.rs"]
 mod credentials;
+#[path = "../deployment.rs"]
+mod deployment;
 #[path = "../egress.rs"]
 mod egress;
 #[path = "../feedback.rs"]

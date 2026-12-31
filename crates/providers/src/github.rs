@@ -4,6 +4,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Error, Result};
 use shared_types::forge_repository::{ForgeRepositoryQuery, ForgeVisibility};
+use shared_types::preview::DeployedPreview;
 use shared_types::provider::{ProviderIssue, ProviderMergeMethod, ProviderPullRequestAction};
 use shared_types::{
     MAX_VIEWER_TEAMS, PrInboxBucket, PrInboxStateScope, PrTeamMembershipUnavailableReason,
@@ -25,6 +26,7 @@ use crate::contract::{
     sync::{PullRequestReviewerState, PullRequestSyncPage},
     time::Timestamp,
 };
+use crate::deployment;
 use crate::gitlab_sync::{parse_actor_display, parse_people};
 use crate::probe_cache::ProbeCache;
 use crate::provider_issues::{
@@ -92,6 +94,8 @@ const MAX_HEAD_RUN_PAGES: usize = 5;
 const MAX_RUN_ENRICHMENTS: usize = 2048;
 const CHECK_OUTPUT_FIELDS: [&str; 2] = ["title", "summary"];
 const ACTIONS_RUN_FORBIDDEN_STATUS: u16 = 403;
+const DEPLOYMENT_CANDIDATES: usize = 5;
+const DEPLOYMENT_SUCCEEDED: &str = "success";
 const ACTIONS_RUN_MISSING_STATUS: u16 = 404;
 
 pub struct GithubAdapter {
@@ -949,6 +953,39 @@ impl GithubAdapter {
             self.client.page(&borrow_path(&path), &self.client.page_query(), cursor).await?;
         page.items.retain(|row| !carries_no_review(row));
         map_page(page, parse_review)
+    }
+
+    pub async fn deployed_preview(
+        &self,
+        repository: &RepositoryIdentity,
+        head_oid: &str,
+    ) -> Result<Option<DeployedPreview>> {
+        let mut path = self.repository_path(repository).await?;
+        path.push("deployments".into());
+        let query = [
+            ("sha", wire::commit_oid(head_oid, "head_oid")?),
+            ("per_page", DEPLOYMENT_CANDIDATES.to_string()),
+        ];
+        let deployments = self.client.get_with_query(&borrow_path(&path), &query).await?;
+        for deployment in
+            wire::root_list(&deployments, "deployments")?.iter().take(DEPLOYMENT_CANDIDATES)
+        {
+            let mut statuses = path.clone();
+            statuses.extend([wire::count(deployment, "id")?.to_string(), "statuses".into()]);
+            let latest = [("per_page", "1".to_owned())];
+            let statuses = self.client.get_with_query(&borrow_path(&statuses), &latest).await?;
+            let Some(status) = wire::root_list(&statuses, "deployment statuses")?.first() else {
+                continue;
+            };
+            if wire::text(status, "state")? != DEPLOYMENT_SUCCEEDED {
+                continue;
+            }
+            let address = wire::optional_text(status, "environment_url")?;
+            if let Some(preview) = address.as_deref().and_then(deployment::deployed_preview) {
+                return Ok(Some(preview));
+            }
+        }
+        Ok(None)
     }
 
     pub async fn check_runs(

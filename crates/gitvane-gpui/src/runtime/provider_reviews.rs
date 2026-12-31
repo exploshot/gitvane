@@ -985,4 +985,14 @@ impl RepositoryRuntime {
                 .await
         })
     }
+
+    pub fn repository_deployed_preview(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+    ) -> RuntimeFuture<Option<DeployedPreview>> {
+        self.on_providers(move |providers| async move {
+            deployed_preview(providers?.environment.provider(), &repository, number).await
+        })
+    }
 }

@@ -2624,6 +2624,7 @@ pub fn pr_bucket_more_id(bucket: shared_types::pull_request_inbox::PrInboxBucket
 }
 
 pub const PR_PREVIEW_DETAILS_ID: &str = "pr-preview-details";
+pub const PR_PREVIEW_DEPLOYED_ID: &str = "pr-preview-deployed";
 pub const PR_PREVIEW_MODAL_ID: &str = "pr-preview-modal";
 pub const PR_PREVIEW_MODAL_SCROLL_ID: &str = "pr-preview-modal-scroll";
 pub const PR_PREVIEW_MODAL_CLOSE_ID: &str = "pr-preview-modal-close";

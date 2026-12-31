@@ -1639,6 +1639,7 @@ impl PullRequestPanel {
                     row,
                     ci: self.ci.as_ref(),
                     preview_unavailable: Some(self.preview_hint.text()),
+                    deployed: None,
                     preview: preview.as_ref(),
                     comparison: comparison.as_ref(),
                     conversation: self.conversation.as_deref(),

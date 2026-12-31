@@ -15,6 +15,7 @@ use shared_errors::{Error, Result};
 use shared_types::durable::SurfaceDensity;
 use shared_types::outbox::ReplayReport;
 use shared_types::pr_query::PrQueryState;
+use shared_types::preview::DeployedPreview;
 use shared_types::provider::{ProviderAccount, ProviderKind, ProviderRepository};
 use shared_types::pull_request_ipc::{
     NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrStaleReason, PrSyncStatus,
@@ -431,6 +432,12 @@ pub enum RepositoryPullRequestsBody {
     Unavailable,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DeploymentLookup {
+    pub row_key: String,
+    pub head_oid: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RepositoryPullRequestsAction {
     Sync,
@@ -469,6 +476,7 @@ pub enum RepositoryPullRequestsAction {
     SetFacetMenu(Option<PrFacet>),
     ToggleFacet(FacetKey, String),
     Preview(PreviewSide, PreviewAction),
+    OpenDeployedPreview(String),
     Comparison(ComparisonAction),
 }
 
@@ -584,6 +592,8 @@ pub struct RepositoryPullRequestsModel {
     collapsed_stacks: HashSet<StackKey>,
     stacks: StackLeads,
     ci: Option<CiInsightsBody>,
+    deployed: Option<DeployedPreview>,
+    looked_up_deployments: HashMap<DeploymentLookup, Option<DeployedPreview>>,
     conversation: Option<Vec<ConversationComment>>,
     pub linked_issues: LinkedIssueKeys,
     pub bar: PullRequestBarState,
@@ -872,6 +882,7 @@ impl RepositoryPullRequestsModel {
             self.marked.clear();
             self.ci = None;
             self.conversation = None;
+            self.deployed = None;
             self.page_failed = false;
         }
         self.search_pages_left = search_budget(&self.filter.parsed);
@@ -1020,6 +1031,7 @@ impl RepositoryPullRequestsModel {
         self.selected = None;
         self.ci = None;
         self.conversation = None;
+        self.deployed = None;
         self.bar.reset();
     }
 
@@ -1039,6 +1051,31 @@ impl RepositoryPullRequestsModel {
 
     pub fn ci(&self) -> Option<&CiInsightsBody> {
         self.ci.as_ref()
+    }
+
+    pub fn deployed_preview(&self) -> Option<&DeployedPreview> {
+        self.deployed.as_ref()
+    }
+
+    pub fn recall_deployed_preview(&mut self, lookup: &DeploymentLookup) -> bool {
+        let Some(found) = self.looked_up_deployments.get(lookup) else { return false };
+        self.deployed.clone_from(found);
+        true
+    }
+
+    pub fn apply_deployed_preview(
+        &mut self,
+        repository: &ProviderRepository,
+        number: u64,
+        lookup: Option<DeploymentLookup>,
+        found: Option<DeployedPreview>,
+    ) {
+        if let Some(lookup) = lookup {
+            self.looked_up_deployments.insert(lookup, found.clone());
+        }
+        if self.selected == Some(number) && self.repository.as_ref() == Some(repository) {
+            self.deployed = found;
+        }
     }
 
     pub fn is_loading(&self) -> bool {
@@ -1622,6 +1659,7 @@ impl RepositoryPullRequestsModel {
         self.bar.reset();
         self.ci = Some(CiInsightsBody::Loading);
         self.conversation = None;
+        self.deployed = None;
         Some((repository, number))
     }
 
@@ -1682,6 +1720,7 @@ impl RepositoryPullRequestsModel {
         self.selected = None;
         self.ci = None;
         self.conversation = None;
+        self.deployed = None;
     }
 
     pub fn select_cursor(&mut self, movement: CardMove) -> Option<(ProviderRepository, u64)> {

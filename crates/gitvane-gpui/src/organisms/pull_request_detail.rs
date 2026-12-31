@@ -4,11 +4,13 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
+use shared_types::preview::DeployedPreview;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, SharedClickHandler,
-    SurfaceVariant, TooltipExt, action_press, action_press_if, badge, caps_title, edit_action,
-    icon_button, label_badge, meta_text, muted_text, surface, text_input,
+    SurfaceVariant, TooltipExt, action_click, action_press, action_press_if, badge, caps_title,
+    edit_action, icon_button, label_badge, meta_text, muted_text, secondary_button, surface,
+    text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -18,6 +20,7 @@ use crate::element_ids::{
     REPO_PR_LABEL_REMOVE_PREFIX, REPO_PR_REVIEWER_INPUT_ID, REPO_PR_REVIEWER_REMOVE_PREFIX,
     REPO_PR_REVIEWER_SUGGESTIONS_ID, TITLE_ISSUES_ID, repo_pr_reviewer_suggestion_id, verdict_id,
 };
+use crate::messages::escape_control;
 use crate::model::{
     CiInsightsBody, ComparisonView, ConversationComment, LabelView, ManagementConfirmation,
     OutboxConflictView, OutboxIntent, PreviewPanelView, PreviewSide, PullRequestBarAction,
@@ -55,6 +58,7 @@ pub struct PullRequestDetail<'a> {
     pub stack: &'a crate::model::ReviewStackNav,
     pub ci: Option<&'a CiInsightsBody>,
     pub preview_unavailable: Option<&'a str>,
+    pub deployed: Option<&'a DeployedPreview>,
     pub preview: Option<&'a PreviewPanelView>,
     pub comparison: Option<&'a ComparisonView>,
     pub conversation: Option<&'a [ConversationComment]>,
@@ -410,6 +414,20 @@ pub fn detail_frame(placement: DetailPlacement, header: Div, body: Div) -> State
         })
 }
 
+fn deployed_preview_row(
+    deployed: &DeployedPreview,
+    on_action: &RepositoryPullRequestsHandler,
+) -> Div {
+    let open = RepositoryPullRequestsAction::OpenDeployedPreview(deployed.address.clone());
+    layout::inline(layout::NORMAL)
+        .child(secondary_button(
+            crate::element_ids::PR_PREVIEW_DEPLOYED_ID,
+            copy::PREVIEW_OPEN_DEPLOYED,
+            action_click(on_action, open),
+        ))
+        .child(muted_text(SharedString::from(escape_control(&deployed.host))))
+}
+
 fn detail_overlay(placement: DetailPlacement, modal: AnyElement) -> AnyElement {
     match placement {
         DetailPlacement::Pane => modal,
@@ -451,6 +469,7 @@ pub fn pull_request_detail(
         )
         .children(detail.outbox.as_ref().and_then(outbox_section))
         .children(detail.ci.map(|ci| ci_insights_panel(ci, on_action)))
+        .children(detail.deployed.map(|deployed| deployed_preview_row(deployed, on_action)))
         .children(detail.preview_unavailable.map(|unavailable| {
             layout::inline(layout::NORMAL).child(
                 crate::atoms::button(

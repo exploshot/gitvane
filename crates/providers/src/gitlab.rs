@@ -21,6 +21,7 @@ use crate::contract::{
     identity::*,
     time::Timestamp,
 };
+use crate::deployment;
 use crate::github::{
     INTERNAL_VISIBILITY, PRIVATE_VISIBILITY, PUBLIC_VISIBILITY, borrow_path, map_page, map_write,
     page_query, positive_number, pre_send, settle_retarget,
@@ -28,6 +29,7 @@ use crate::github::{
 use crate::github_mutations::comment_body;
 use shared_types::IssueComment;
 use shared_types::forge_repository::{ForgeRepositoryQuery, ForgeVisibility};
+use shared_types::preview::DeployedPreview;
 
 use crate::provider_issues::{
     IssueReport, RowsReport, comments_of, gitlab_comment, post_issue_comment as post_comment,
@@ -53,6 +55,8 @@ pub struct GitlabPipelinePage {
     pub superseded: BTreeSet<String>,
 }
 
+const DEPLOYMENT_CANDIDATES: usize = 40;
+const DEPLOYMENT_SUCCEEDED: &str = "success";
 pub const MINIMUM_GITLAB_VERSION: [u32; 2] = [18, 0];
 pub const GITLAB_UNAVAILABLE_CAPABILITIES: [Capability; 4] = [
     Capability::ReviewSummaries,
@@ -1455,6 +1459,34 @@ impl GitlabAdapter {
             parse_job(value, expected_head)
         })
     }
+    pub async fn deployed_preview(
+        &self,
+        repository: &RepositoryIdentity,
+        head_oid: &str,
+    ) -> Result<Option<DeployedPreview>> {
+        let head = wire::commit_oid(head_oid, "head_oid")?;
+        let mut path = self.repository_path(repository)?;
+        path.push("deployments".into());
+        let query = [
+            ("status", DEPLOYMENT_SUCCEEDED.to_owned()),
+            (ORDER_BY_PARAMETER, "created_at".to_owned()),
+            ("sort", "desc".to_owned()),
+            ("per_page", DEPLOYMENT_CANDIDATES.to_string()),
+        ];
+        let deployments = self.client.get_with_query(&borrow_path(&path), &query).await?;
+        for deployment in wire::root_list(&deployments, "deployments")? {
+            if wire::text(deployment, "sha")? != head {
+                continue;
+            }
+            let environment = wire::object(deployment, "environment")?;
+            let address = wire::optional_text(environment, "external_url")?;
+            if let Some(preview) = address.as_deref().and_then(deployment::deployed_preview) {
+                return Ok(Some(preview));
+            }
+        }
+        Ok(None)
+    }
+
     pub async fn commit_statuses_if_changed(
         &self,
         repository: &RepositoryIdentity,

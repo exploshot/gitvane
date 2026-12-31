@@ -36,6 +36,7 @@ pub mod dependency_corpus;
 pub mod dependency_local;
 pub mod dependency_policy;
 pub mod dependency_requests;
+pub mod deployed_preview;
 pub mod description_images;
 pub mod explain;
 pub mod feedback;

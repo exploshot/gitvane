@@ -411,10 +411,10 @@ pub use diff::{
     Anchoring, BinaryNotice, CommentTarget, ContextLoad, DiffEffect, DiffLayout, DiffLineView,
     DiffMode, DiffModel, DiffRead, DiffRow, DiffStatus, DiscardTarget, FileHeader, FileLocation,
     FilePaths, GapRow, ImageDimensions, ImageNotice, ImagePreview, LfsDownloadTarget, LineAnchor,
-    LoadedImage, Media, PictureId, ReadyImage, TokenCache, UassetPreview, UassetReady, diff_read,
-    flatten, image_change_line, image_lfs_target, image_preview, is_uasset_path,
-    lfs_download_too_large, sound_lfs_target, uasset_lfs_target, uasset_notice_line,
-    uasset_preview,
+    LoadedImage, LoadedUasset, Media, PictureId, ReadyImage, TokenCache, UassetPreview,
+    UassetReady, diff_read, flatten, image_change_line, image_lfs_target, image_preview,
+    is_uasset_path, lfs_download_too_large, sound_lfs_target, uasset_lfs_target,
+    uasset_notice_line, uasset_preview,
 };
 pub use diff_context::{ContextDirection, ContextGap, ContextIntent, initial_gaps};
 pub use diff_pane::DiffPane;
@@ -759,10 +759,10 @@ pub use sidebar_focus::{
 pub use sidebar_layout::{ARRANGEABLE_SECTIONS, SectionDrag, SidebarEdit, SidebarLayout};
 pub use sign_in_prompt::{ModelSignIn, SignInAction, SignInPhase, SignInPrompt, SignInView};
 pub use sound::{
-    MAX_SOUND_CHANNELS, MAX_SOUND_FRAMES, PcmSound, SPECTRUM_BINS, SPECTRUM_COLUMNS, SoundFacts,
-    SoundFault, SoundLoading, SoundNotice, SoundPreview, SoundReady, SoundSamples, Spectrum,
-    decode_sound, difference_picture, png_picture, sound_preview, sound_samples, spectrum,
-    spectrum_picture,
+    LoadedSound, MAX_SOUND_CHANNELS, MAX_SOUND_FRAMES, PcmSound, SPECTRUM_BINS, SPECTRUM_COLUMNS,
+    SoundFacts, SoundFault, SoundLoading, SoundNotice, SoundPreview, SoundReady, SoundSamples,
+    Spectrum, decode_sound, difference_picture, png_picture, sound_preview, sound_samples,
+    spectrum, spectrum_picture,
 };
 pub use source_dialog::{
     CloneTarget, RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind,

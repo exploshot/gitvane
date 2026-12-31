@@ -685,7 +685,7 @@ impl RepositoryRuntime {
         source: shared_types::DiffBlob,
         wanted: Weak<()>,
         renderer: SvgRenderer,
-    ) -> RuntimeFuture<(UassetPreview, Option<Error>)> {
+    ) -> RuntimeFuture<LoadedUasset> {
         let loading = (UassetPreview::Loading, None);
         self.preview(path, ReadOperation::UassetSummary { source }, wanted, loading, move |read| {
             Ok(uasset_preview(read.into_uasset_summary()?, renderer))
@@ -698,7 +698,7 @@ impl RepositoryRuntime {
         source: shared_types::DiffBlob,
         wanted: Weak<()>,
         renderer: SvgRenderer,
-    ) -> RuntimeFuture<(SoundPreview, Option<Error>)> {
+    ) -> RuntimeFuture<LoadedSound> {
         let (runtime, file, blob) = (self.clone(), path.clone(), source.clone());
         let samples: SoundSamples =
             Arc::new(move || runtime.sound_samples(file.clone(), blob.clone()));

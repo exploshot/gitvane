@@ -13,8 +13,8 @@ use crate::jobs::{
 };
 use crate::messages::{MessageCentre, MessageKey, MessageKind};
 use crate::model::{
-    ContextIntent, DiffEffect, DiffModel, LfsDownloadTarget, LoadedImage, PictureId, SoundPreview,
-    UassetPreview,
+    ContextIntent, DiffEffect, DiffModel, LfsDownloadTarget, LoadedImage, LoadedSound,
+    LoadedUasset, PictureId,
 };
 use crate::organisms::LfsConsent;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
@@ -158,7 +158,7 @@ pub(super) trait DiffMediaHost: Sized + 'static {
         let renderer = cx.svg_renderer();
         let wanted = self.media_diff(slot).wanted();
         let (runtime, jobs, messages) = self.media_services();
-        let loads: Vec<(String, RuntimeFuture<(SoundPreview, Option<Error>)>)> = blobs
+        let loads: Vec<(String, RuntimeFuture<LoadedSound>)> = blobs
             .into_iter()
             .map(|(key, source)| {
                 let (path, wanted, renderer) = (path.clone(), wanted.clone(), renderer.clone());
@@ -226,7 +226,7 @@ pub(super) trait DiffMediaHost: Sized + 'static {
         let renderer = cx.svg_renderer();
         let wanted = self.media_diff(slot).wanted();
         let (runtime, jobs, messages) = self.media_services();
-        let loads: Vec<(String, RuntimeFuture<(UassetPreview, Option<Error>)>)> = blobs
+        let loads: Vec<(String, RuntimeFuture<LoadedUasset>)> = blobs
             .into_iter()
             .map(|(key, source)| {
                 let (path, wanted, renderer) = (path.clone(), wanted.clone(), renderer.clone());

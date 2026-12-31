@@ -323,11 +323,13 @@ pub fn sound_samples(read: SoundBlobRead) -> Result<PcmSound, Error> {
     })
 }
 
+pub type LoadedSound = (SoundPreview, Option<Error>);
+
 pub fn sound_preview(
     read: SoundBlobRead,
     samples: SoundSamples,
     renderer: SvgRenderer,
-) -> (SoundPreview, Option<Error>) {
+) -> LoadedSound {
     let sound = match opened_sound(read) {
         Ok(sound) => sound,
         Err((notice, error)) => return (SoundPreview::Notice(notice), error),

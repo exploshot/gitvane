@@ -40,7 +40,7 @@ use crate::model::{
     RowHeights, TextFlow, ThreadAnchor, ThreadBlock, ThreadComposeKind, ThreadListIntent,
     ThreadSlot, ThreadUi, anchored_lines, char_count,
 };
-use crate::model::{SoundNotice, SoundPreview};
+use crate::model::{LoadedSound, SoundNotice, SoundPreview};
 use crate::theme;
 
 const RASTER_PIXEL_BYTES: usize = 4;
@@ -605,10 +605,9 @@ pub enum UassetPreview {
     Notice(UassetSummaryRead),
 }
 
-pub fn uasset_preview(
-    read: UassetSummaryRead,
-    renderer: SvgRenderer,
-) -> (UassetPreview, Option<Error>) {
+pub type LoadedUasset = (UassetPreview, Option<Error>);
+
+pub fn uasset_preview(read: UassetSummaryRead, renderer: SvgRenderer) -> LoadedUasset {
     let UassetSummaryRead::Ready { summary } = read else {
         return (UassetPreview::Notice(read), None);
     };
@@ -1721,7 +1720,7 @@ impl DiffModel {
         &mut self,
         generation: u64,
         oid: &str,
-        outcome: Result<(UassetPreview, Option<Error>)>,
+        outcome: Result<LoadedUasset>,
     ) -> DiffEffect {
         apply_blob_preview(
             (&self.gate, generation),
@@ -1767,7 +1766,7 @@ impl DiffModel {
         &mut self,
         generation: u64,
         key: &str,
-        outcome: Result<(SoundPreview, Option<Error>)>,
+        outcome: Result<LoadedSound>,
     ) -> DiffEffect {
         apply_blob_preview(
             (&self.gate, generation),

@@ -265,13 +265,13 @@ use workspace_runtime::workdir_files::{
 use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
     AccountViews, ConversationComment, DiffRead, ExploreData, ExploreKind, FileState, FlowDecision,
-    ImageNotice, ImagePreview, InspectionRequest, Listing, LoadedImage, LocalPullRequestDraft,
-    MarkChange, PageRequest, ParsedSources, PcmSound, PictureId, PreviewTarget, ProviderReference,
-    PullRequestCheckoutTarget, RangeSummary, RepositoryData, RepositoryOfflineMarks,
-    ReviewMarksSnapshot, ReviewTarget, RunGroup, SoundPreview, SoundSamples, SourceOrigin,
-    SourceRequest, SourceSyntax, StackOutcome, StackPlan, SubmodulePage, TableRequest, TableSheet,
-    UassetPreview, commit_range, conversation_comments, image_preview, sound_preview,
-    sound_samples, uasset_preview,
+    ImageNotice, ImagePreview, InspectionRequest, Listing, LoadedImage, LoadedSound, LoadedUasset,
+    LocalPullRequestDraft, MarkChange, PageRequest, ParsedSources, PcmSound, PictureId,
+    PreviewTarget, ProviderReference, PullRequestCheckoutTarget, RangeSummary, RepositoryData,
+    RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget, RunGroup, SoundPreview,
+    SoundSamples, SourceOrigin, SourceRequest, SourceSyntax, StackOutcome, StackPlan,
+    SubmodulePage, TableRequest, TableSheet, UassetPreview, commit_range, conversation_comments,
+    image_preview, sound_preview, sound_samples, uasset_preview,
 };
 use crate::preview_host::{self, PreviewHost, PreviewImagesFetched};
 use crate::pull_requests::{

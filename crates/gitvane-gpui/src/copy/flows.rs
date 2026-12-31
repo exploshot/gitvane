@@ -81,6 +81,7 @@ pub const FLOW_RUN_STATE_INTERRUPTED: &str = "Interrupted";
 pub const FLOW_RUN_STATE_WAITING_REVIEW: &str = "Waiting for you";
 pub const FLOW_RUN_STATE_WAITING_DELIVERY: &str = "Ready to merge";
 pub const FLOW_RUN_STATE_WAITING_GATE_RETRY: &str = "Checks did not pass";
+pub const FLOW_RUN_STATE_NO_CHECKS: &str = "No checks set up";
 pub const FLOW_RUN_STATE_COMPLETED: &str = "Completed";
 pub const FLOW_RUN_STATE_REJECTED: &str = "Rejected";
 pub const FLOW_RUN_STATE_STOPPED: &str = "Stopped";

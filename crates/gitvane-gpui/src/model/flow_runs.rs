@@ -137,7 +137,7 @@ pub fn execution_state_label(execution: &FlowExecution) -> &'static str {
         FlowExecutionState::WaitingGateRetry
             if gate_reasons(execution) == [copy::FLOW_NO_CHECKS_SET_UP] =>
         {
-            copy::FLOW_NO_CHECKS_SET_UP
+            copy::FLOW_RUN_STATE_NO_CHECKS
         }
         FlowExecutionState::WaitingGateRetry => copy::FLOW_RUN_STATE_WAITING_GATE_RETRY,
         FlowExecutionState::Completed => copy::FLOW_RUN_STATE_COMPLETED,

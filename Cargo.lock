@@ -3511,6 +3511,7 @@ dependencies = [
  "providers-remote",
  "review-analysis",
  "rustfft",
+ "rustix",
  "serde",
  "serde_json",
  "shared-errors",
@@ -3525,6 +3526,7 @@ dependencies = [
  "tracing",
  "unicode-segmentation",
  "unicode-width 0.2.2",
+ "webview-wire",
  "workspace-runtime",
  "zbus 5.19.2",
 ]
@@ -5743,6 +5745,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0fae87c125b03c1d2c0150c90365d7d6bcc53fb73a9acaef207d2d065860f062"
 dependencies = [
  "imgref",
+]
+
+[[package]]
+name = "lore-engine"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "lz4_flex",
+ "ruzstd",
+ "shared-errors",
+ "tempfile",
+ "toml 0.8.23",
 ]
 
 [[package]]
@@ -9134,6 +9148,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ruzstd"
+version = "0.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7c1c839d570d835527c9a5e4db7cb2198683a988cb9d7293fc8674e6bd58fc8"
+dependencies = [
+ "twox-hash",
+]
+
+[[package]]
 name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11840,6 +11863,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "webview-wire"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "shared-errors",
+]
+
+[[package]]
 name = "weedle2"
 version = "5.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -12937,6 +12969,7 @@ version = "0.1.0"
 dependencies = [
  "agents",
  "base64 0.22.1",
+ "blake3",
  "block2 0.6.2",
  "dbus",
  "dependency-insights",
@@ -12947,6 +12980,7 @@ dependencies = [
  "glob",
  "jiff 0.2.37",
  "libc",
+ "lore-engine",
  "notify 7.0.0",
  "review-analysis",
  "rustix",

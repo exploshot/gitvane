@@ -918,7 +918,8 @@ impl PullRequestPanel {
                 | CanvasAction::Range(_)
                 | CanvasAction::Resize { .. }
                 | CanvasAction::ResetSize(_)
-                | CanvasAction::OpenFile(_),
+                | CanvasAction::OpenFile(_)
+                | CanvasAction::OpenUse { .. },
             )
             | None => {}
         }

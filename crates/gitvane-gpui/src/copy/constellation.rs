@@ -152,7 +152,7 @@ pub fn fit_suggestion(confirmed: bool, from: &str, to: &str, agreement: &str) ->
     format!("{from} \u{2194} {to} \u{b7} {agreement} \u{b7} {source}")
 }
 
-pub fn fit_dropped(count: usize) -> String {
+pub fn fit_dropped(count: u32) -> String {
     let suggestions = super::plural(count, "suggestion", "suggestions");
     format!("{suggestions} not shown: place or text not found")
 }

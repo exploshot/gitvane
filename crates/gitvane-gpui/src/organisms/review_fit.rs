@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, Role, ScrollHandle, SharedString, Stateful, div, px, rgb};
+use gpui::{Div, Role, ScrollHandle, SharedString, div, px, rgb};
 
 use crate::atoms::{action_press, control, named, scrolled_rows, text_action, virtual_list};
 use crate::copy;

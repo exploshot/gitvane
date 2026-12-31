@@ -54,8 +54,7 @@ use shared_types::{
     AgentSettingsStatus, RepositoryCommandOptions, RepositoryTrackerBinding, TrackerConnection,
     TrackerProject, TrackerSource, derive_tracker_connection,
 };
-use shared_types::{CodeMeaningChoice, FitTarget};
-use shared_types::{FitTarget, StoredFitSuggestions};
+use shared_types::{CodeMeaningChoice, FitTarget, StoredFitSuggestions};
 use store::{AccountRegistryMutation, ExplainAnswerKey, SqlStore, StoreHandle};
 use tokio::runtime::Handle;
 use tokio::sync::broadcast;

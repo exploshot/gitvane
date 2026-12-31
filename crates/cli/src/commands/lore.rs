@@ -7,7 +7,7 @@ use shared_errors::Error;
 use shared_types::{DiffFile, GraphPageRequest, RepositoryStatus};
 use std::collections::HashMap;
 use workspace_runtime::lore::LoreRepository;
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::reads::ReadOperation;
 
 const LOG_COMMAND: &str = "log";
 const SHOW_COMMAND: &str = "show";

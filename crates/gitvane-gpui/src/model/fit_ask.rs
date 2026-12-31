@@ -18,7 +18,14 @@ pub struct FitAsk {
 
 impl FitAsk {
     pub fn new(head_oid: String) -> Self {
-        Self { head_oid, ..Self::default() }
+        Self {
+            alive: Rc::default(),
+            head_oid,
+            flow: AskFlow::default(),
+            prepared: None,
+            cancel: None,
+            answered: None,
+        }
     }
 }
 

@@ -312,7 +312,7 @@ const fn operation(stopped: OperationAction, key: &'static str, label: &'static 
     action(PaletteAction::Operation(stopped), key, label, PaletteNeed::Operation(stopped))
 }
 
-const ACTIONS: [ActionSpec; 26] = [
+const ACTIONS: [ActionSpec; 28] = [
     operation(OperationAction::Continue, "action-continue", copy::PALETTE_ACTION_CONTINUE),
     operation(OperationAction::Skip, "action-skip", copy::PALETTE_ACTION_SKIP),
     operation(OperationAction::Abort, "action-abort", copy::PALETTE_ACTION_ABORT),

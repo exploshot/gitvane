@@ -141,13 +141,21 @@ pub struct MicroVmBundle {
     app_data_dir: PathBuf,
 }
 
+pub struct LayerBuild {
+    pub task_ref: String,
+    pub arguments: Vec<OsString>,
+    pub builder: GuestLayerDisk,
+    pub progress: LayerBuildProgress,
+}
+
+pub type LayerBuildProgress = Arc<dyn Fn(UserLayerBuildStage) -> Result<()> + Send + Sync>;
+
 struct BuilderSessionRun<'a> {
-    request: &'a UserLayerBuildRequest,
-    revision: &'a str,
+    arguments: Vec<OsString>,
     record: &'a mut AgentRunRecord,
     store: &'a SqlStore,
     max_runtime: Duration,
-    publish: crate::user_layers::UserLayerProgressPublisher,
+    progress: LayerBuildProgress,
 }
 
 pub struct ServiceRun {
@@ -323,7 +331,31 @@ impl MicroVmBundle {
         publish: crate::user_layers::UserLayerProgressPublisher,
     ) -> Result<BuiltUserLayerOutput> {
         request.validate()?;
-        let task_ref = format!("{BUILDER_TASK_REF_PREFIX}{}", request.name);
+        let name = request.name.clone();
+        let progress: LayerBuildProgress = Arc::new(move |stage| {
+            let units = match stage {
+                UserLayerBuildStage::Starting => BUILDER_STARTING_UNITS,
+                _ => BUILDER_BUILDING_UNITS,
+            };
+            crate::user_layers::publish_progress(&publish, &name, stage, units)
+        });
+        let build = LayerBuild {
+            task_ref: format!("{BUILDER_TASK_REF_PREFIX}{}", request.name),
+            arguments: builder_arguments(request, revision)?,
+            builder,
+            progress,
+        };
+        self.run_layer_builder(store, gateway, build, |_| Ok(())).await
+    }
+
+    pub async fn run_layer_builder(
+        self,
+        store: Arc<SqlStore>,
+        gateway: Arc<dyn SessionGateway>,
+        build: LayerBuild,
+        prepare: impl FnOnce(&Path) -> Result<()>,
+    ) -> Result<BuiltUserLayerOutput> {
+        let LayerBuild { task_ref, arguments, builder, progress } = build;
         let ServiceRun { root, checkout, worktree, mut record, lease: run_lease } =
             prepare_service_run(
                 &self.app_data_dir,
@@ -338,6 +370,7 @@ impl MicroVmBundle {
         let max_runtime = self.limits.runtime();
         let lease = Arc::clone(&root);
         let result = async {
+            prepare(&worktree.canonical_path)?;
             let (spec, services) = self.service_session(
                 &store,
                 gateway,
@@ -349,12 +382,11 @@ impl MicroVmBundle {
                 spec,
                 services,
                 BuilderSessionRun {
-                    request,
-                    revision,
+                    arguments,
                     record: &mut record,
                     store: store.as_ref(),
                     max_runtime,
-                    publish: Arc::clone(&publish),
+                    progress,
                 },
             )
             .await
@@ -372,13 +404,10 @@ impl MicroVmBundle {
         services: SessionServices,
         run: BuilderSessionRun<'_>,
     ) -> Result<()> {
-        let BuilderSessionRun { request, revision, record, store, max_runtime, publish } = run;
-        let profile = WorkerProcessProfile::new(
-            PathBuf::from(BUILDER_PROGRAM),
-            builder_arguments(request, revision)?,
-            Vec::new(),
-        )
-        .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestProtocol))?;
+        let BuilderSessionRun { arguments, record, store, max_runtime, progress } = run;
+        let profile =
+            WorkerProcessProfile::new(PathBuf::from(BUILDER_PROGRAM), arguments, Vec::new())
+                .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestProtocol))?;
         let task = GuestTask::new(WorkerProcessLaunch {
             profile: Arc::new(profile),
             input: None,
@@ -391,12 +420,7 @@ impl MicroVmBundle {
         })
         .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestProtocol))?
         .for_agent_git();
-        crate::user_layers::publish_progress(
-            &publish,
-            &request.name,
-            UserLayerBuildStage::Starting,
-            BUILDER_STARTING_UNITS,
-        )?;
+        progress(UserLayerBuildStage::Starting)?;
         let (session, mut events) = MicroVmSession::start(spec, services).await?;
         if let Err(error) =
             advance_builder_run(store, record, RunState::Running, RunStepKind::RunnerStart, None)
@@ -406,7 +430,7 @@ impl MicroVmBundle {
             return Err(error);
         }
         let result = async {
-            crate::user_layers::publish_progress(&publish, &request.name, UserLayerBuildStage::Building, BUILDER_BUILDING_UNITS)?;
+            progress(UserLayerBuildStage::Building)?;
             let run = session.run_guest_task(&task);
             tokio::pin!(run);
             let mut events_open = true;
@@ -415,14 +439,15 @@ impl MicroVmBundle {
                     result = &mut run => break result,
                     event = events.recv(), if events_open => match event {
                         Some(SessionEvent::Stdout { .. } | SessionEvent::Stderr { .. }) => {
-                            crate::user_layers::publish_progress(&publish, &request.name, UserLayerBuildStage::Building, BUILDER_BUILDING_UNITS)?;
+                            progress(UserLayerBuildStage::Building)?;
                         }
                         Some(_) => {}
                         None => events_open = false,
                     },
                 }
             }
-        }.await;
+        }
+        .await;
         let stopped = session.stop(BUILDER_STOP_GRACE).await;
         let result = match (result, stopped) {
             (_, Err(error)) => return Err(error),
@@ -475,6 +500,11 @@ impl MicroVmBundle {
 
     pub fn limits(&self) -> ResourceLimits {
         self.limits
+    }
+
+    pub fn with_capacity(mut self, memory_bytes: u64, scratch_bytes: u64) -> Result<Self> {
+        self.limits = self.limits.with_capacity(memory_bytes, scratch_bytes)?;
+        Ok(self)
     }
 
     pub fn manifest_digest(&self) -> &str {

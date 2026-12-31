@@ -51,13 +51,13 @@ pub fn publish_progress(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct BuiltUserManifest {
+pub(crate) struct BuiltUserManifest {
     name: String,
     nixpkgs_revision: String,
-    sha256: String,
-    shipped_bytes: u64,
+    pub(crate) sha256: String,
+    pub(crate) shipped_bytes: u64,
     uncompressed_bytes: u64,
-    packages: Vec<String>,
+    pub(crate) packages: Vec<String>,
     format: String,
     device: String,
     mount_point: String,
@@ -201,25 +201,8 @@ fn install_built_layer(
     revision: &str,
     output: &crate::agent_run_microvm::BuiltUserLayerOutput,
 ) -> Result<UserLayerStatus> {
-    let built = read_manifest(&output.manifest)?;
-    if built.name != request.name
-        || built.nixpkgs_revision != revision
-        || built.format != USER_DISK_FORMAT
-        || built.device != USER_DISK_DEVICE
-        || built.mount_point != USER_MOUNT_POINT
-        || built.verified
-        || built.shipped_bytes == 0
-        || built.shipped_bytes > MAX_USER_DISK_BYTES
-        || built.uncompressed_bytes < built.shipped_bytes
-        || built.packages.is_empty()
-        || built.packages.iter().any(|path| !valid_store_path(path))
-    {
-        return Err(invalid());
-    }
-    let mut file = open_output(&output.layer)?;
-    let digest = read_bounded_sha256(&mut file, built.shipped_bytes, MAX_USER_DISK_BYTES)
-        .map_err(|_| invalid())?;
-    if digest.hex_digest() != built.sha256 {
+    let built = checked_built_disk(output, &request.name, revision, MAX_USER_DISK_BYTES)?;
+    if built.packages.iter().any(|path| !valid_store_path(path)) {
         return Err(invalid());
     }
     let cache = GuestLayerCache::new(data_dir)?;
@@ -241,6 +224,35 @@ fn install_built_layer(
         bytes: Some(layer.bytes),
         unverified: true,
     })
+}
+
+pub(crate) fn checked_built_disk(
+    output: &crate::agent_run_microvm::BuiltUserLayerOutput,
+    name: &str,
+    revision: &str,
+    max_bytes: u64,
+) -> Result<BuiltUserManifest> {
+    let built = read_manifest(&output.manifest)?;
+    if built.name != name
+        || built.nixpkgs_revision != revision
+        || built.format != USER_DISK_FORMAT
+        || built.device != USER_DISK_DEVICE
+        || built.mount_point != USER_MOUNT_POINT
+        || built.verified
+        || built.shipped_bytes == 0
+        || built.shipped_bytes > max_bytes
+        || built.uncompressed_bytes < built.shipped_bytes
+        || built.packages.is_empty()
+    {
+        return Err(invalid());
+    }
+    let mut file = open_output(&output.layer)?;
+    let digest =
+        read_bounded_sha256(&mut file, built.shipped_bytes, max_bytes).map_err(|_| invalid())?;
+    if digest.hex_digest() != built.sha256 {
+        return Err(invalid());
+    }
+    Ok(built)
 }
 
 fn read_manifest(path: &Path) -> Result<BuiltUserManifest> {

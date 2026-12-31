@@ -7,6 +7,8 @@ pub const MAX_PREVIEW_IMAGE_BLOBS: usize = 128;
 pub const MAX_PREVIEW_IMAGE_BLOB_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 pub const MAX_PREVIEW_IMAGES_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 pub const PREVIEW_IMAGE_CACHE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+pub const MAX_PREVIEW_SERVICE_DISK_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+pub const PREVIEW_SERVICE_DISK_CACHE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 
 const DIGEST_PREFIX: &str = "sha256:";
 const DOCKER_HUB: &str = "docker.io";

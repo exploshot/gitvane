@@ -1,0 +1,68 @@
+use sha2::{Digest, Sha256};
+use shared_errors::{Error, PreviewImageRefusal};
+use shared_types::preview_images::{PreviewImageBlob, PreviewImagePin};
+use store::guest_layer_cache::GuestLayerCache;
+use workspace_runtime::preview_service_disk::{
+    ServiceImage, service_disk_key, write_image_layouts,
+};
+
+const MANIFEST_TYPE: &str = "application/vnd.docker.distribution.manifest.v2+json";
+
+fn held(cache: &GuestLayerCache, bytes: &[u8]) -> PreviewImageBlob {
+    let blob = PreviewImageBlob {
+        digest: format!("{:x}", Sha256::digest(bytes)),
+        bytes: bytes.len() as u64,
+    };
+    let staging = cache.staging(&blob.digest).expect("staging");
+    let source = staging.path().join("blob");
+    std::fs::write(&source, bytes).expect("download");
+    cache.install_preview_blob(&blob, &source).expect("install");
+    blob
+}
+
+#[test]
+fn downloaded_images_become_one_layout_per_service_and_changed_content_is_refused() {
+    let data = tempfile::tempdir().expect("data");
+    let cache = GuestLayerCache::new(data.path()).expect("cache");
+    let manifest = held(&cache, format!("{{\"mediaType\":\"{MANIFEST_TYPE}\"}}").as_bytes());
+    let config = held(&cache, b"{}");
+    let layer = held(&cache, b"layer content");
+    let pin = PreviewImagePin {
+        image: "postgres:16".to_owned(),
+        architecture: "arm64".to_owned(),
+        digest: manifest.digest.clone(),
+        manifest: manifest.clone(),
+        config: config.clone(),
+        layers: vec![layer.clone()],
+    };
+    let images = ["db", "replica"]
+        .map(|service| ServiceImage { service: service.to_owned(), pin: pin.clone() });
+    let root = tempfile::tempdir().expect("builder share");
+    write_image_layouts(&cache, root.path(), &images).expect("layouts");
+    for service in ["db", "replica"] {
+        let layout = root.path().join("images").join(service);
+        let index: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(layout.join("index.json")).expect("index"))
+                .expect("index JSON");
+        assert_eq!(index["manifests"][0]["mediaType"], MANIFEST_TYPE);
+        assert_eq!(index["manifests"][0]["digest"], format!("sha256:{}", manifest.digest));
+        for blob in [&manifest, &config, &layer] {
+            let copied =
+                std::fs::read(layout.join("blobs/sha256").join(&blob.digest)).expect("blob");
+            assert_eq!(format!("{:x}", Sha256::digest(copied)), blob.digest);
+        }
+    }
+    let mut reordered = images.clone();
+    reordered.reverse();
+    assert_eq!(service_disk_key(&images, "image"), service_disk_key(&reordered, "image"));
+    assert_ne!(service_disk_key(&images, "image"), service_disk_key(&images, "newer image"));
+
+    let mut forged = images[0].clone();
+    forged.pin.layers[0].bytes += 1;
+    let root = tempfile::tempdir().expect("second share");
+    let refused = write_image_layouts(&cache, root.path(), &[forged]).expect_err("wrong size");
+    assert!(matches!(
+        refused,
+        Error::PreviewImage { refusal: PreviewImageRefusal::DigestMismatch, .. }
+    ));
+}

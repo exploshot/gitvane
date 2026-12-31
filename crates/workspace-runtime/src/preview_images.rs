@@ -2,14 +2,23 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use git_engine::RevisionBlobSource;
 use shared_errors::{Error, PreviewImageRefusal, Result};
+use shared_types::microvm::GuestArchitecture;
 use shared_types::preview::{PreviewApproval, PreviewIdentity, PreviewRejection};
 use shared_types::preview_recipe::{PreviewRecipe, PreviewRecipeSource};
 
+use crate::guest_layers::host_architecture;
 use crate::preview::PreviewService;
 use crate::preview_recipe::{fingerprint, parent, read};
 use crate::preview_services::service_plan;
 
 const COMPOSE_EXTENSIONS: [&str; 2] = [".yml", ".yaml"];
+
+pub fn image_architecture() -> Result<&'static str> {
+    Ok(match host_architecture()? {
+        GuestArchitecture::Aarch64 => "arm64",
+        GuestArchitecture::X86_64 => "amd64",
+    })
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreviewImagePlan {

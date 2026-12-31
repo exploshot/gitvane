@@ -5,15 +5,13 @@ use std::time::Duration;
 use providers::oci_images::{ImageSession, OciImages, PREVIEW_IMAGE_STAGING_NAME, ResolvedImage};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, PreviewImageRefusal, Result};
-use shared_types::microvm::GuestArchitecture;
 use shared_types::preview_images::{
     MAX_PREVIEW_IMAGES_BYTES, PreviewImageBlob, PreviewImagePin, PreviewImageReference,
     PreviewImageStatus, PreviewImagesState,
 };
 use store::guest_layer_cache::{GuestLayerCache, PreviewImageRecord};
-use workspace_runtime::guest_layers::host_architecture;
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler, JobContext, named_job_for_scope};
-use workspace_runtime::preview_images::PreviewImagePlan;
+use workspace_runtime::preview_images::{PreviewImagePlan, image_architecture};
 
 const FETCH_JOB: &str = "preview-image-fetch";
 const WORKER_FAILED: &str = "preview image blocking worker failed";
@@ -21,13 +19,6 @@ const MAX_REFUSED_HOSTS: usize = 8;
 const FETCH_TIME_LIMIT: Duration = Duration::from_secs(60 * 60);
 const BYTES_PER_PROGRESS_UNIT: u64 = 1024 * 1024;
 const APPROVAL_SEPARATOR: &str = "\n";
-
-fn architecture() -> Result<&'static str> {
-    Ok(match host_architecture()? {
-        GuestArchitecture::Aarch64 => "arm64",
-        GuestArchitecture::X86_64 => "amd64",
-    })
-}
 
 #[derive(Clone)]
 pub struct PreviewImages {
@@ -84,7 +75,7 @@ impl PreviewImages {
             hosts.extend(reference.registry_hosts());
         }
         let hosts: Vec<_> = hosts.into_iter().collect();
-        let architecture = architecture()?;
+        let architecture = image_architecture()?;
         let mut images = Vec::new();
         for (image, services) in &plan.images {
             let pin = record
@@ -191,7 +182,7 @@ impl PreviewImages {
         hosts: &[String],
         context: Option<&JobContext>,
     ) -> Result<()> {
-        let architecture = architecture()?;
+        let architecture = image_architecture()?;
         let record = self.record(plan).await?;
         let mut resolved = Vec::new();
         let mut blobs = BTreeMap::new();

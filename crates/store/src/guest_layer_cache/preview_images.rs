@@ -4,7 +4,10 @@ use super::{
 use rustix::fs::{OFlags, RenameFlags};
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, MicroVmRefusal, Result};
-use shared_types::preview_images::{PREVIEW_IMAGE_CACHE_BYTES, PreviewImageBlob, PreviewImagePin};
+use shared_types::preview_images::{
+    MAX_PREVIEW_SERVICE_DISK_BYTES, PREVIEW_IMAGE_CACHE_BYTES, PREVIEW_SERVICE_DISK_CACHE_BYTES,
+    PreviewImageBlob, PreviewImagePin,
+};
 use std::collections::{BTreeMap, HashSet};
 use std::io::{Read, Write};
 use std::path::Path;
@@ -13,6 +16,7 @@ const PREVIEW_INDEX_FILE: &str = "preview-images-v1.json";
 const PREVIEW_INDEX_VERSION: u32 = 1;
 const MAX_PREVIEW_INDEX_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_PREVIEW_RECORDS: usize = 64;
+const MAX_PREVIEW_DISKS: usize = 4;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -24,11 +28,29 @@ pub struct PreviewImageRecord {
     pub pins: Vec<PreviewImagePin>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewServiceDisk {
+    pub key: String,
+    pub sha256: String,
+    pub bytes: u64,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PreviewIndex {
     version: u32,
     records: Vec<PreviewImageRecord>,
+    #[serde(default)]
+    disks: Vec<PreviewServiceDisk>,
+}
+
+impl PreviewIndex {
+    fn digests(&self) -> impl Iterator<Item = &str> {
+        digests(&self.records)
+            .map(|blob| blob.digest.as_str())
+            .chain(self.disks.iter().map(|disk| disk.sha256.as_str()))
+    }
 }
 
 fn digests(records: &[PreviewImageRecord]) -> impl Iterator<Item = &PreviewImageBlob> {
@@ -47,7 +69,7 @@ fn cached_bytes(records: &[PreviewImageRecord]) -> u64 {
 impl GuestLayerCache {
     pub fn preview_images(&self, key: &str) -> Result<Option<PreviewImageRecord>> {
         let _lock = self.shared_lock()?;
-        Ok(self.read_preview_index()?.into_iter().find(|record| record.key == key))
+        Ok(self.read_preview_index()?.records.into_iter().find(|record| record.key == key))
     }
 
     pub fn update_preview_images(
@@ -56,25 +78,61 @@ impl GuestLayerCache {
         change: impl FnOnce(&mut PreviewImageRecord),
     ) -> Result<()> {
         let _lock = self.exclusive_lock()?;
-        let mut records = self.read_preview_index()?;
-        let mut dropped: Vec<_> = digests(&records).map(|blob| blob.digest.clone()).collect();
-        let mut record = match records.iter().position(|record| record.key == key) {
-            Some(position) => records.remove(position),
-            None => PreviewImageRecord { key: key.to_owned(), ..PreviewImageRecord::default() },
-        };
-        change(&mut record);
-        records.push(record);
-        while records.len() > 1
-            && (records.len() > MAX_PREVIEW_RECORDS
-                || cached_bytes(&records) > PREVIEW_IMAGE_CACHE_BYTES)
+        self.change_preview_index(|index| {
+            let records = &mut index.records;
+            let mut record = match records.iter().position(|record| record.key == key) {
+                Some(position) => records.remove(position),
+                None => PreviewImageRecord { key: key.to_owned(), ..PreviewImageRecord::default() },
+            };
+            change(&mut record);
+            records.push(record);
+            while records.len() > 1
+                && (records.len() > MAX_PREVIEW_RECORDS
+                    || cached_bytes(records) > PREVIEW_IMAGE_CACHE_BYTES)
+            {
+                records.remove(0);
+            }
+        })
+    }
+
+    pub fn preview_disk(&self, key: &str) -> Result<Option<PreviewServiceDisk>> {
+        let _lock = self.shared_lock()?;
+        Ok(self.read_preview_index()?.disks.into_iter().find(|disk| disk.key == key))
+    }
+
+    pub fn install_preview_disk(&self, disk: PreviewServiceDisk, source: &Path) -> Result<()> {
+        if !valid_digest(&disk.sha256)
+            || !(1..=MAX_PREVIEW_SERVICE_DISK_BYTES).contains(&disk.bytes)
         {
-            records.remove(0);
+            return Err(invalid());
         }
-        let kept = self.referenced_objects(&records)?;
+        let _lock = self.exclusive_lock()?;
+        let relative = source.strip_prefix(&self.data.path).map_err(|_| invalid())?;
+        let mut input = self.data.open(relative, OFlags::RDONLY, false)?;
+        self.place_object(&disk.sha256, disk.bytes, &mut input)?;
+        self.change_preview_index(|index| {
+            let disks = &mut index.disks;
+            disks.retain(|held| held.key != disk.key);
+            disks.push(disk);
+            while disks.len() > 1
+                && (disks.len() > MAX_PREVIEW_DISKS
+                    || disks.iter().fold(0, |total: u64, disk| total.saturating_add(disk.bytes))
+                        > PREVIEW_SERVICE_DISK_CACHE_BYTES)
+            {
+                disks.remove(0);
+            }
+        })
+    }
+
+    fn change_preview_index(&self, change: impl FnOnce(&mut PreviewIndex)) -> Result<()> {
+        let mut index = self.read_preview_index()?;
+        let mut dropped: Vec<_> = index.digests().map(str::to_owned).collect();
+        change(&mut index);
+        let kept = self.referenced_objects(&index)?;
         dropped.retain(|digest| !kept.contains(digest));
         dropped.sort();
         dropped.dedup();
-        self.write_preview_index(records)?;
+        self.write_preview_index(index)?;
         for digest in dropped {
             self.remove_object(&digest)?;
             self.clear_idle_staging(&digest)?;
@@ -99,7 +157,7 @@ impl GuestLayerCache {
     }
 
     pub(super) fn preview_digests(&self) -> Result<HashSet<String>> {
-        Ok(digests(&self.read_preview_index()?).map(|blob| blob.digest.clone()).collect())
+        Ok(self.read_preview_index()?.digests().map(str::to_owned).collect())
     }
 
     pub(super) fn forget_preview_images(&self) -> Result<()> {
@@ -109,10 +167,11 @@ impl GuestLayerCache {
         Ok(())
     }
 
-    fn referenced_objects(&self, records: &[PreviewImageRecord]) -> Result<HashSet<String>> {
+    fn referenced_objects(&self, preview: &PreviewIndex) -> Result<HashSet<String>> {
         let index = self.read_index()?;
-        Ok(digests(records)
-            .map(|blob| blob.digest.clone())
+        Ok(preview
+            .digests()
+            .map(str::to_owned)
             .chain(index.layers.into_iter().chain(index.active_user).map(|layer| layer.sha256))
             .collect())
     }
@@ -126,12 +185,11 @@ impl GuestLayerCache {
         }
     }
 
-    fn read_preview_index(&self) -> Result<Vec<PreviewImageRecord>> {
+    fn read_preview_index(&self) -> Result<PreviewIndex> {
         read_index_file(&self.root)
     }
 
-    fn write_preview_index(&self, records: Vec<PreviewImageRecord>) -> Result<()> {
-        let index = PreviewIndex { version: PREVIEW_INDEX_VERSION, records };
+    fn write_preview_index(&self, index: PreviewIndex) -> Result<()> {
         let bytes = serde_json::to_vec(&index).map_err(|_| invalid())?;
         if bytes.len() as u64 > MAX_PREVIEW_INDEX_BYTES {
             return Err(invalid());
@@ -143,9 +201,10 @@ impl GuestLayerCache {
     }
 }
 
-fn read_index_file(root: &CacheRoot) -> Result<Vec<PreviewImageRecord>> {
+fn read_index_file(root: &CacheRoot) -> Result<PreviewIndex> {
     if !root.file_exists(Path::new(PREVIEW_INDEX_FILE))? {
-        return Ok(Vec::new());
+        let version = PREVIEW_INDEX_VERSION;
+        return Ok(PreviewIndex { version, records: Vec::new(), disks: Vec::new() });
     }
     let file = root.open(Path::new(PREVIEW_INDEX_FILE), OFlags::RDONLY, false)?;
     let mut bytes = Vec::new();
@@ -156,9 +215,12 @@ fn read_index_file(root: &CacheRoot) -> Result<Vec<PreviewImageRecord>> {
     let index: PreviewIndex = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
     let readable = index.version == PREVIEW_INDEX_VERSION
         && index.records.len() <= MAX_PREVIEW_RECORDS
-        && digests(&index.records).all(|blob| valid_digest(&blob.digest) && blob.bytes > 0);
+        && index.disks.len() <= MAX_PREVIEW_DISKS
+        && index.digests().all(valid_digest)
+        && digests(&index.records).all(|blob| blob.bytes > 0)
+        && index.disks.iter().all(|disk| disk.bytes > 0);
     if !readable {
         return Err(invalid());
     }
-    Ok(index.records)
+    Ok(index)
 }

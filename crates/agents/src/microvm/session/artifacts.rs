@@ -26,6 +26,16 @@ impl ResourceLimits {
         self.runtime
     }
 
+    pub fn with_capacity(&self, memory_bytes: u64, scratch_bytes: u64) -> Result<Self> {
+        Self::new(
+            self.vcpus,
+            memory_bytes.max(self.memory_bytes),
+            scratch_bytes,
+            self.output_bytes,
+            self.runtime,
+        )
+    }
+
     pub fn new(
         vcpus: u8,
         memory_bytes: u64,

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 use store::guest_layer_cache::{
-    BaseViewInstall, GUEST_DISK_FILE_MODE, GuestLayerCache, InstalledGuestLayer,
+    BaseViewInstall, GUEST_DISK_FILE_MODE, GuestLayerCache, InstalledGuestLayer, PreviewServiceDisk,
 };
 
 const LAYER_BYTES: &[u8] = b"cached guest layer";
@@ -617,4 +617,32 @@ fn cache_data_root_symlink_is_refused() {
     symlink(outside.path(), &parent_link).expect("parent symlink");
     assert!(GuestLayerCache::new(&parent_link.join("data")).is_err());
     assert_outside_unchanged(outside.path());
+}
+
+#[test]
+fn a_service_disk_is_kept_by_its_key_until_newer_disks_push_it_out() {
+    let root = tempfile::tempdir().expect("root");
+    let cache = GuestLayerCache::new(root.path()).expect("cache");
+    let install = |number: usize| {
+        let bytes = format!("service disk {number}").into_bytes();
+        let source = root.path().join(format!("disk-{number}"));
+        fs::write(&source, &bytes).expect("built disk");
+        let disk = PreviewServiceDisk {
+            key: format!("key-{number}"),
+            sha256: format!("{:x}", Sha256::digest(&bytes)),
+            bytes: bytes.len() as u64,
+        };
+        cache.install_preview_disk(disk.clone(), &source).expect("install disk");
+        disk
+    };
+    let first = install(0);
+    assert_eq!(cache.preview_disk("key-0").expect("lookup"), Some(first.clone()));
+    assert_eq!(cache.prune().expect("prune"), 0);
+    let newer: Vec<_> = (1..=4).map(install).collect();
+    assert_eq!(cache.preview_disk("key-0").expect("evicted"), None);
+    assert!(!cache.object_exists(&first.sha256).expect("evicted object"));
+    assert_eq!(newer.len(), 4);
+    for disk in newer {
+        assert!(cache.verified_object(&disk.sha256, disk.bytes).expect("kept").is_some());
+    }
 }

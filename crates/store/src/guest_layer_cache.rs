@@ -13,7 +13,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
 mod preview_images;
-pub use preview_images::PreviewImageRecord;
+pub use preview_images::{PreviewImageRecord, PreviewServiceDisk};
 
 const CACHE_DIRECTORY: &str = "guest-layers";
 const GUEST_DIRECTORY: &str = "guest-image";

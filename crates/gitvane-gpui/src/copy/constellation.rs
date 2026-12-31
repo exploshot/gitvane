@@ -26,6 +26,7 @@ pub const REVIEW_MODE_FILES: &str = "Files";
 pub const REVIEW_MODE_CONSTELLATION: &str = "Constellation";
 pub const REVIEW_MODE_FIT: &str = "How it fits together";
 pub const FIT_FOUND_IN_CODE: &str = "found in the code";
+pub const FIT_THIS_SIDE: &str = "This side";
 pub const CONSTELLATION_FIT: &str = "Fit to content";
 pub const CANVAS_ZOOM_RESET: &str = "Reset zoom to 100%";
 pub const CONSTELLATION_FIT_WIDTH: &str = "Fit";

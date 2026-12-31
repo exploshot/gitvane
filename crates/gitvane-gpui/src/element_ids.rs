@@ -1801,6 +1801,7 @@ pub const REVIEW_MODE_CONSTELLATION_ID: &str = "review-mode-constellation";
 pub const REVIEW_MODE_FIT_ID: &str = "review-mode-fit";
 pub const REVIEW_FIT_LIST_ID: &str = "review-fit-list";
 pub const REVIEW_FIT_ROW_ID: &str = "review-fit-row";
+pub const REVIEW_FIT_HERE_ID: &str = "review-fit-here";
 pub const NODE_CANVAS_FIT_ID: &str = "node-canvas-fit";
 pub const NODE_CANVAS_FIT_WIDTH_ID: &str = "node-canvas-fit-width";
 pub const NODE_CANVAS_ZOOM_IN_ID: &str = "node-canvas-zoom-in";

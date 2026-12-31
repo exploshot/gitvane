@@ -32,6 +32,7 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString,
     Subscription, WeakEntity, Window, canvas, div, point, px,
 };
+use review_analysis::line_naming;
 
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
@@ -1108,6 +1109,7 @@ impl ReviewView {
             }
             CanvasAction::ResetSize(unit) => self.constellation.reset_card_size(unit),
             CanvasAction::OpenFile(unit) => self.open_unit_file(unit, cx),
+            CanvasAction::OpenUse { unit, name } => self.open_unit_use(unit, name.as_deref(), cx),
             CanvasAction::Delete => {}
         }
         cx.notify();
@@ -1456,6 +1458,23 @@ impl ReviewView {
         if let Some((path, line)) = target {
             self.open_in_files(&path, line.map(|line| (DiffSide::New, line)), cx);
         }
+    }
+
+    fn open_unit_use(&mut self, unit: usize, name: Option<&str>, cx: &mut Context<Self>) {
+        let Some(node) =
+            self.constellation.constellation().and_then(|found| found.nodes().get(unit))
+        else {
+            return;
+        };
+        let path = node.path.clone();
+        let used = name.and_then(|name| {
+            let lines = self.model.hunk_lines(&node.path, node.lines)?;
+            let numbered =
+                lines.iter().filter_map(|line| Some((line.new_lineno?, line.content.as_str())));
+            line_naming(numbered, name)
+        });
+        let line = used.or(node.lines.map(|(first, _)| first));
+        self.open_in_files(&path, line.map(|line| (DiffSide::New, line)), cx);
     }
 
     fn scope_tree(&mut self, scope: Option<HashSet<String>>, cx: &mut Context<Self>) {

@@ -1,4 +1,4 @@
-use review_analysis::{FIT_LINKS_PER_PART, FitGap, HunkWalk};
+use review_analysis::{FIT_LINKS_PER_PART, FitGap, HunkWalk, line_naming};
 use shared_types::{
     DiffSide, ReviewAnalysisPage, ReviewAnchor, ReviewChangeKind, ReviewFile,
     ReviewFileLineCoverage, ReviewNodeId, ReviewNodeRanking, ReviewOrderReason, ReviewPriority,
@@ -210,4 +210,11 @@ fn fit_caps_the_connections_of_one_part() {
         .map(|part| (part.links.len(), part.more_links))
         .collect();
     assert_eq!(capped, vec![(FIT_LINKS_PER_PART, 3)]);
+}
+
+#[test]
+fn line_naming_finds_the_first_whole_word_use() {
+    let lines = [(3, "let summary = 1;"), (4, "let x_sum = 2;"), (9, "total = sum(values);")];
+    assert_eq!(line_naming(lines, "sum"), Some(9));
+    assert_eq!(line_naming(lines, "absent"), None);
 }

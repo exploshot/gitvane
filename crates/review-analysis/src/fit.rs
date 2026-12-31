@@ -46,6 +46,18 @@ pub struct FitReport<'a> {
     pub units: &'a [WalkUnit],
 }
 
+fn names(content: &str, name: &str) -> bool {
+    let joins = |character: char| character.is_alphanumeric() || character == '_';
+    content.match_indices(name).any(|(start, found)| {
+        !content[..start].chars().next_back().is_some_and(joins)
+            && !content[start + found.len()..].chars().next().is_some_and(joins)
+    })
+}
+
+pub fn line_naming<'a>(lines: impl IntoIterator<Item = (u32, &'a str)>, name: &str) -> Option<u32> {
+    lines.into_iter().find(|(_, content)| names(content, name)).map(|(line, _)| line)
+}
+
 fn links(walk: &HunkWalk) -> Vec<Vec<FitLink>> {
     let mut links = vec![Vec::new(); walk.units.len()];
     for edge in walk.edges.iter().chain(&walk.beyond) {

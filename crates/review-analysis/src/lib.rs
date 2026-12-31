@@ -13,7 +13,7 @@ mod script_paths;
 mod stacks;
 mod titles;
 mod tokens;
-pub use fit::{FIT_LINKS_PER_PART, FitGap, FitLink, FitPart, FitReport, FitStep};
+pub use fit::{FIT_LINKS_PER_PART, FitGap, FitLink, FitPart, FitReport, FitStep, line_naming};
 pub use hunk_walk::{HunkWalk, WALK_EDGE_CAP, WalkEdge, WalkStack, WalkUnit};
 pub use patch_header::parse_hunk_header;
 pub use reconciliation::{

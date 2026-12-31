@@ -57,6 +57,7 @@ pub enum CanvasAction {
     Resize { unit: usize, edge: CardEdge, at: Point2 },
     ResetSize(usize),
     OpenFile(usize),
+    OpenUse { unit: usize, name: Option<String> },
     Delete,
 }
 

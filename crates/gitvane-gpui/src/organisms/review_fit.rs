@@ -1,9 +1,9 @@
 use gpui::prelude::*;
 use gpui::{Div, Role, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
-use crate::atoms::{action_press, control, named, scrolled_rows, virtual_list};
+use crate::atoms::{action_press, control, named, scrolled_rows, text_action, virtual_list};
 use crate::copy;
-use crate::element_ids::{REVIEW_FIT_LIST_ID, REVIEW_FIT_ROW_ID};
+use crate::element_ids::{REVIEW_FIT_HERE_ID, REVIEW_FIT_LIST_ID, REVIEW_FIT_ROW_ID};
 use crate::model::{Constellation, FitRow};
 use crate::organisms::{CanvasAction, CanvasHandler};
 use crate::theme;
@@ -16,7 +16,8 @@ pub struct ReviewFitList<'a> {
 
 struct Line {
     text: String,
-    opens: Option<usize>,
+    opens: Option<CanvasAction>,
+    here: Option<CanvasAction>,
     indent: f32,
     muted: bool,
     selected: bool,
@@ -32,7 +33,14 @@ fn place(constellation: &Constellation, unit: usize) -> String {
 }
 
 fn line(props: &ReviewFitList<'_>, row: &FitRow) -> Line {
-    let plain = |text, indent, muted| Line { text, opens: None, indent, muted, selected: false };
+    let plain = |text, indent, muted| Line {
+        text,
+        opens: None,
+        here: None,
+        indent,
+        muted,
+        selected: false,
+    };
     let nodes = props.constellation.nodes();
     match row {
         FitRow::Step { title, parts } => plain(copy::fit_step(title, *parts), 0.0, false),
@@ -49,12 +57,13 @@ fn line(props: &ReviewFitList<'_>, row: &FitRow) -> Line {
                 })
                 .into_iter()
                 .collect(),
-            opens: Some(*unit),
+            opens: Some(CanvasAction::OpenFile(*unit)),
+            here: None,
             indent: theme::SPACE_12_PX,
             muted: false,
             selected: props.selected == Some(*unit),
         },
-        FitRow::Link(link) => Line {
+        FitRow::Link { own, link } => Line {
             text: nodes
                 .get(link.unit)
                 .map(|node| {
@@ -73,7 +82,8 @@ fn line(props: &ReviewFitList<'_>, row: &FitRow) -> Line {
                 })
                 .into_iter()
                 .collect(),
-            opens: Some(link.unit),
+            opens: Some(CanvasAction::OpenUse { unit: link.unit, name: link.via.clone() }),
+            here: Some(CanvasAction::OpenUse { unit: *own, name: link.via.clone() }),
             indent: theme::SPACE_12_PX * 2.0,
             muted: true,
             selected: false,
@@ -83,7 +93,7 @@ fn line(props: &ReviewFitList<'_>, row: &FitRow) -> Line {
     }
 }
 
-fn row(index: usize, line: Line, height: f32, on_canvas: &CanvasHandler) -> Stateful<Div> {
+fn row(index: usize, line: Line, height: f32, on_canvas: &CanvasHandler) -> Div {
     let palette = theme::palette();
     let text = SharedString::from(line.text);
     let element = div()
@@ -96,16 +106,18 @@ fn row(index: usize, line: Line, height: f32, on_canvas: &CanvasHandler) -> Stat
         .when(line.selected, |element| element.bg(palette.accent_bg.rgba()))
         .child(div().min_w_0().truncate().child(text.clone()));
     let id = (REVIEW_FIT_ROW_ID, index);
-    match line.opens {
-        Some(unit) => control(
-            element,
-            id,
-            Role::Button,
-            text,
-            action_press(on_canvas, CanvasAction::OpenFile(unit)),
-        ),
+    let main = match line.opens {
+        Some(action) => control(element, id, Role::Button, text, action_press(on_canvas, action)),
         None => named(element.id(id), Role::ListItem, text),
-    }
+    };
+    let here = line.here.map(|action| {
+        text_action(
+            (REVIEW_FIT_HERE_ID, index),
+            copy::FIT_THIS_SIDE,
+            action_press(on_canvas, action),
+        )
+    });
+    div().flex().items_center().child(main.flex_1().min_w_0()).children(here)
 }
 
 pub fn review_fit_list(props: &ReviewFitList<'_>, on_canvas: &CanvasHandler) -> Div {

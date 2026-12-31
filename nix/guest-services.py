@@ -196,11 +196,12 @@ def database(root, name):
 
 def identity(root, wanted):
     user, _, group = wanted.partition(":")
+    user = user or "0"
     users, groups = database(root, "passwd"), database(root, "group")
     entry = next((line for line in users if user in (line[0], line[2])), None)
-    if entry is None and not (user or "0").isdecimal():
+    if entry is None and not user.isdecimal():
         raise ValueError(f"the image has no user {user}")
-    uid = int(entry[2] if entry else user or "0")
+    uid = int(entry[2] if entry else user)
     gid = int(entry[3]) if entry else 0
     others = [int(line[2]) for line in groups if entry and entry[0] in line[3].split(",")]
     if group:

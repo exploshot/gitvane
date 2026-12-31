@@ -58,7 +58,7 @@ pub const ISSUE_OPEN_IN_PROVIDER_ID: &str = "issues-open-in-provider";
 pub const TOGGLE_TERMINAL_ID: &str = "workspace-toggle-terminal";
 pub const TOGGLE_TERMINAL_PANEL_ID: &str = "workspace-toggle-terminal-panel";
 
-pub const SHORTCUT_IDS: [&str; 58] = [
+pub const SHORTCUT_IDS: [&str; 59] = [
     OPEN_SHORTCUTS_ID,
     OPEN_COMMAND_PALETTE_ID,
     REFRESH_REPOSITORY_ID,

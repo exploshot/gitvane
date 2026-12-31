@@ -3,6 +3,7 @@ use crate::{GitEnvironmentPolicy, commit_writer::rewrite_commit};
 
 const REBASE_AVAILABILITY_STEP: &str = "availability";
 const SQUASH_MESSAGE_SEPARATOR: &str = "\n\n";
+const SQUASH_SUBJECT_PREFIX: &str = "squash! ";
 const LEGACY_SESSION_VERSION: u32 = 1;
 const SESSION_VERSION_DETAIL: &str = "unsupported rebase session version";
 const SESSION_REPOSITORY_DETAIL: &str = "rebase session belongs to another repository";
@@ -613,8 +614,12 @@ fn amend_cherry_pick(
     let message = match action {
         RebaseAction::Squash => {
             let previous = commit_message(&head, REBASE_AMEND_STEP)?;
-            let source = commit_message(source_commit, REBASE_AMEND_STEP)?;
-            format!("{previous}{SQUASH_MESSAGE_SEPARATOR}{source}")
+            let source = folded_message(commit_message(source_commit, REBASE_AMEND_STEP)?);
+            if source.is_empty() {
+                previous.to_string()
+            } else {
+                format!("{previous}{SQUASH_MESSAGE_SEPARATOR}{source}")
+            }
         }
         RebaseAction::Fixup => commit_message(&head, REBASE_AMEND_STEP)?.to_string(),
         RebaseAction::Pick | RebaseAction::Reword | RebaseAction::Edit | RebaseAction::Drop => {
@@ -630,6 +635,16 @@ fn amend_cherry_pick(
         tree.id(),
         head.parent_ids().collect(),
     )
+}
+
+fn folded_message(message: &str) -> &str {
+    if !message.starts_with(SQUASH_SUBJECT_PREFIX) {
+        return message;
+    }
+    match message.split_once('\n') {
+        Some((_, body)) => body.trim_start_matches('\n'),
+        None => "",
+    }
 }
 
 fn validate_step_message(step: &RebaseStep, source_subject: Option<&str>) -> Result<(), Error> {

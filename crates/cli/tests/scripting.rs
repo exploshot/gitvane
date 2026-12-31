@@ -219,3 +219,23 @@ fn ls_remote_lists_advertised_refs_matching_the_pattern() {
     let expected = format!("{}\trefs/heads/topic/one\n", fixture.head);
     assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
 }
+
+#[test]
+fn autosquash_folds_fixup_and_squash_commits_into_their_targets() {
+    let fixture = common::repository();
+    common::configure_noninteractive(&fixture.repo);
+    common::commit_path(&fixture.repo, "a.txt", "a\n", "add a");
+    common::commit_path(&fixture.repo, "b.txt", "b\n", "add b");
+    common::commit_path(&fixture.repo, "a.txt", "a2\n", "fixup! add a");
+    common::commit_path(&fixture.repo, "b.txt", "b2\n", "squash! add b\n\nmore about b");
+    let base = fixture.head.to_string();
+
+    let output = gv_in(&fixture.path, ["rebase", "run", "--autosquash", "--yes", &base]);
+
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let top = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(top.message().unwrap().trim_end(), "add b\n\nmore about b");
+    let below = top.parent(0).unwrap();
+    assert_eq!(below.message().unwrap().trim_end(), "add a");
+    assert_eq!(below.parent_id(0).unwrap(), fixture.head);
+}

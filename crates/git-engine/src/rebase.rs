@@ -75,6 +75,9 @@ use crate::{
 
 const DETACHED_HEAD_REF: &str = "HEAD";
 const REBASE_BUILD_STEP: &str = "build_plan";
+const FOLD_PREFIXES: [(&str, RebaseAction); 2] =
+    [("fixup! ", RebaseAction::Fixup), ("squash! ", RebaseAction::Squash)];
+const MIN_FOLD_OID_LENGTH: usize = 4;
 const REBASE_PARSE_STEP: &str = "parse_plan";
 const REBASE_EXECUTE_STEP: &str = "execute_plan";
 const REBASE_CHERRY_PICK_STEP: &str = "cherry_pick";
@@ -267,6 +270,48 @@ pub fn build_rebase_plan(
         .collect();
 
     Ok(RebasePlan { upstream_oid: upstream.to_string(), head_oid: head.to_string(), steps })
+}
+
+pub fn autosquash_rebase_plan(plan: RebasePlan) -> RebasePlan {
+    let RebasePlan { upstream_oid, head_oid, steps } = plan;
+    let mut groups: Vec<Vec<RebaseStep>> = Vec::with_capacity(steps.len());
+    for mut step in steps {
+        let marked = step.message.as_deref().and_then(fold_target);
+        let target = marked
+            .and_then(|(action, wanted)| fold_group(&groups, wanted).map(|group| (action, group)));
+        match target {
+            Some((action, group)) => {
+                step.action = action;
+                groups[group].push(step);
+            }
+            None => groups.push(vec![step]),
+        }
+    }
+    RebasePlan { upstream_oid, head_oid, steps: groups.into_iter().flatten().collect() }
+}
+
+fn fold_target(subject: &str) -> Option<(RebaseAction, &str)> {
+    let (action, mut wanted) = FOLD_PREFIXES
+        .iter()
+        .find_map(|(prefix, action)| subject.strip_prefix(prefix).map(|rest| (*action, rest)))?;
+    while let Some(rest) = FOLD_PREFIXES.iter().find_map(|(prefix, _)| wanted.strip_prefix(prefix))
+    {
+        wanted = rest;
+    }
+    Some((action, wanted))
+}
+
+fn fold_group(groups: &[Vec<RebaseStep>], wanted: &str) -> Option<usize> {
+    let find = |matches: &dyn Fn(&RebaseStep) -> bool| {
+        groups.iter().position(|group| group.first().is_some_and(matches))
+    };
+    let named =
+        wanted.len() >= MIN_FOLD_OID_LENGTH && wanted.bytes().all(|b| b.is_ascii_hexdigit());
+    find(&|head| head.message.as_deref() == Some(wanted))
+        .or_else(|| find(&|head| named && head.commit_oid.starts_with(wanted)))
+        .or_else(|| {
+            find(&|head| head.message.as_deref().is_some_and(|subject| subject.starts_with(wanted)))
+        })
 }
 
 pub fn parse_rebase_plan(repo_path: &str, plan: RebasePlan) -> Result<RebasePlan, Error> {

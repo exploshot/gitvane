@@ -7,13 +7,16 @@ use crate::views;
 use clap::Subcommand;
 use git_engine::InProgressOperations;
 use shared_errors::Error;
-use shared_types::{DestructiveOperation, RebasePause, RebaseRecoveryEntry, RebaseStepMessage};
+use shared_types::{
+    DestructiveOperation, RebaseAction, RebasePause, RebaseRecoveryEntry, RebaseStepMessage,
+};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
 const PLAN_ABOUT: &str = "Build a rebase plan onto an upstream";
 const AVAILABILITY_ABOUT: &str =
     "Report whether the commits above an upstream can be rebased interactively";
+const AUTOSQUASH_HELP: &str = "Fold fixup! and squash! commits into the commits they name";
 const RUN_ABOUT: &str = "Build and execute a rebase onto an upstream";
 const CONTINUE_ABOUT: &str = "Continue a paused rebase";
 const CONTINUE_MESSAGE_HELP: &str =
@@ -63,6 +66,8 @@ pub enum RebaseCommand {
         upstream: String,
         #[arg(long, value_name = "NEWBASE", help = ONTO_HELP, value_parser = parse_text)]
         onto: Option<String>,
+        #[arg(long, help = AUTOSQUASH_HELP, conflicts_with = "onto")]
+        autosquash: bool,
         #[arg(long, help = views::REWRITE_CONFIRM_HELP)]
         yes: bool,
     },
@@ -88,8 +93,12 @@ pub async fn run(command: RebaseCommand, target: &Target) -> Result<Output, Fail
     match command {
         RebaseCommand::Plan { upstream } => plan(target, &upstream).await,
         RebaseCommand::Availability { upstream } => availability(target, &upstream).await,
-        RebaseCommand::Run { upstream, onto, yes } => {
-            run_rebase(target, &upstream, onto.as_deref(), yes).await
+        RebaseCommand::Run { upstream, onto, autosquash, yes } => {
+            if autosquash {
+                autosquash_rebase(target, &upstream, yes).await
+            } else {
+                run_rebase(target, &upstream, onto.as_deref(), yes).await
+            }
         }
         RebaseCommand::Continue { message } => continue_rebase(target, message).await,
         RebaseCommand::Skip => skip_rebase(target).await,
@@ -144,6 +153,28 @@ async fn run_rebase(
         })
         .await?;
     expect_mutation!(&result, RunNativeRebase(execution), RUN_COMMAND);
+    let text = views::rebase_execution(execution);
+    Output::new(RUN_COMMAND, &result, text)
+}
+
+async fn autosquash_rebase(target: &Target, upstream: &str, yes: bool) -> Result<Output, Failure> {
+    let upstream_oid = resolve_revision(target, RUN_COMMAND, upstream).await?;
+    let head_oid = resolve_revision(target, RUN_COMMAND, HEAD_ALIAS).await?;
+    let read = ReadOperation::BuildRebase {
+        upstream_oid: upstream_oid.clone(),
+        head_oid: head_oid.clone(),
+    };
+    let result = target.read(read).await?;
+    expect_read!(result, BuildRebase(built), RUN_COMMAND);
+    let plan = git_engine::autosquash_rebase_plan(built);
+    if plan.steps.iter().all(|step| step.action == RebaseAction::Pick) {
+        return run_rebase(target, upstream, None, yes).await;
+    }
+    let operation =
+        DestructiveOperation::RewriteRange { upstream_oid: Some(upstream_oid), head_oid };
+    warn_rewrite(target, operation, yes).await?;
+    let result = target.mutate(MutationOperation::ExecuteRebase { plan }).await?;
+    expect_mutation!(&result, ExecuteRebase(execution), RUN_COMMAND);
     let text = views::rebase_execution(execution);
     Output::new(RUN_COMMAND, &result, text)
 }

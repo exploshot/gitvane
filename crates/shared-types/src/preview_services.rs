@@ -19,6 +19,7 @@ pub fn preview_services_vm_memory_bytes(host_bytes: Option<u64>) -> u64 {
 pub const PREVIEW_SERVICES_MAX_PROCESSES: u32 = 2048;
 pub const PREVIEW_SERVICES_MAX_RESTARTS: u32 = 3;
 pub const MAX_PREVIEW_PLAN_ENTRIES: usize = 256;
+pub const MAX_PREVIEW_PUBLISHED_PORTS: usize = 32;
 pub const MAX_PREVIEW_PLAN_VALUE_BYTES: usize = 8 * 1024;
 
 const HIDDEN: &str = "<hidden>";

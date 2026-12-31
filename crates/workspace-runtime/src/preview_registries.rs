@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use git_engine::RevisionBlobReader;
 use shared_errors::Error;
 use shared_types::microvm::valid_egress_host_pattern;
-use shared_types::preview::{PreviewProposal, PreviewRejection};
+use shared_types::preview::{PREVIEW_TOOLCHAIN_REGISTRIES, PreviewProposal, PreviewRejection};
 use url::Url;
 
 use crate::preview_build::dockerfile_hosts;
@@ -88,7 +88,7 @@ fn dockerfile_paths(
     proposal: &PreviewProposal,
     contexts: &BTreeSet<&String>,
 ) -> Result<BTreeSet<String>, PreviewRejection> {
-    let mut paths = BTreeSet::new();
+    let (mut paths, mut built, mut unused) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
     for file in proposal.recipe.iter().flat_map(|recipe| &recipe.files) {
         let name = match file.path.rsplit_once('/') {
             Some((_, name)) => name,
@@ -96,23 +96,25 @@ fn dockerfile_paths(
         };
         if name.to_ascii_lowercase().contains(DOCKERFILE_MARK) {
             paths.insert(file.path.clone());
-        } else if !contexts.is_empty()
-            && let Some(text) = registry_text(reader, ".", &file.path, MAX_COMPOSE_BYTES)?
-        {
-            let builds = compose_dockerfiles(parent(&file.path), &text);
-            paths.extend(
-                builds
-                    .into_iter()
-                    .filter(|(context, _)| contexts.contains(context))
-                    .map(|(_, dockerfile)| dockerfile),
-            );
+        } else if let Some(text) = registry_text(reader, ".", &file.path, MAX_COMPOSE_BYTES)? {
+            for (context, dockerfile) in compose_dockerfiles(parent(&file.path), &text) {
+                match contexts.contains(&context) {
+                    true => built.insert(dockerfile),
+                    false => unused.insert(dockerfile),
+                };
+            }
         }
     }
+    paths.retain(|path| !unused.contains(path));
+    paths.extend(built);
     Ok(paths)
 }
 
 pub(crate) fn package_registry(host: &str) -> bool {
-    DEFAULT_BUILD_REGISTRIES.iter().any(|(_, registries)| registries.contains(&host))
+    PREVIEW_TOOLCHAIN_REGISTRIES
+        .iter()
+        .chain(&DEFAULT_BUILD_REGISTRIES)
+        .any(|(_, registries)| registries.contains(&host))
 }
 
 pub(crate) fn secure_hosts(text: &str) -> impl Iterator<Item = String> + '_ {

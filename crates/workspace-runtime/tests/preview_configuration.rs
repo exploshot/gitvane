@@ -8,11 +8,13 @@ use shared_types::preview::{
     PreviewRejection, PreviewUnavailable,
 };
 use shared_types::preview_recipe::PreviewRecipeSource;
-use shared_types::preview_services::{PreviewServicePlan, PreviewServiceRefusal};
+use shared_types::preview_services::{
+    MAX_PREVIEW_PUBLISHED_PORTS, PreviewPlanBuild, PreviewServicePlan, PreviewServiceRefusal,
+};
 use shared_types::repository_configuration::ResolutionContext;
 use std::path::Path;
 use workspace_runtime::preview_build::{
-    ContextBudget, copy_build_context, dockerfile_bases, dockerfile_hosts,
+    ContextBudget, build_tunnel_hosts, copy_build_context, dockerfile_bases, dockerfile_hosts,
 };
 use workspace_runtime::preview_configuration::{
     parse_preview_yaml, preview_configuration, write_preview_configuration,
@@ -556,6 +558,53 @@ fn all_build_contexts_share_one_limit() {
     assert_eq!(copies(8, 2), [true, true]);
     assert_eq!(copies(7, 2), [true, false]);
     assert_eq!(copies(8, 1), [true, false]);
+}
+
+#[test]
+fn a_build_gets_no_tunnel_to_a_package_registry() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let text = "FROM scratch\nRUN curl https://registry.yarnpkg.com/x https://dl.example.org/y\n";
+    std::fs::write(workspace.path().join("Dockerfile"), text).expect("Dockerfile");
+    let build = PreviewPlanBuild {
+        context: ".".to_owned(),
+        dockerfile: "Dockerfile".to_owned(),
+        args: Vec::new(),
+        target: None,
+        bases: Vec::new(),
+    };
+    let approved = ["registry.yarnpkg.com", "dl.example.org"].map(str::to_owned);
+    let tunnels = build_tunnel_hosts(workspace.path(), &[&build], &approved).expect("hosts");
+    assert_eq!(tunnels, ["dl.example.org"]);
+}
+
+#[test]
+fn a_changed_build_step_needs_a_new_approval() {
+    let compose = "services:\n  api:\n    build: ./api\n";
+    let proposal = |step: &str| {
+        let dockerfile = format!("FROM scratch\nRUN {step}\n");
+        detected(&[
+            ("compose.yaml", compose),
+            ("package.json", VITE),
+            ("api/Dockerfile", &dockerfile),
+        ])
+    };
+    let first = proposal("make");
+    let files = &first.recipe.as_ref().expect("recipe").files;
+    assert!(files.iter().any(|file| file.path == "api/Dockerfile"));
+    assert_eq!(first.digest().expect("digest"), proposal("make").digest().expect("digest"));
+    assert_ne!(first.digest().expect("digest"), proposal("make all").digest().expect("digest"));
+}
+
+#[test]
+fn a_plan_publishes_a_bounded_number_of_ports() {
+    let refused = |count: usize| {
+        let ports: Vec<_> = (0..count).map(|index| format!("\"{0}:{0}\"", 9000 + index)).collect();
+        let image = "services:\n  service:\n    image: redis:7\n";
+        let plan = planned(&format!("{image}    ports: [{}]\n", ports.join(", ")), &[]);
+        plan.refused.into_iter().flat_map(|(_, refusals)| refusals).collect::<Vec<_>>()
+    };
+    assert!(refused(MAX_PREVIEW_PUBLISHED_PORTS).is_empty());
+    assert_eq!(refused(MAX_PREVIEW_PUBLISHED_PORTS + 1), [PreviewServiceRefusal::OverLimit]);
 }
 
 #[test]

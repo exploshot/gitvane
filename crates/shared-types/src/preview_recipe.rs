@@ -150,7 +150,7 @@ impl PreviewRecipe {
         let path = |path: &str| {
             path.len() <= MAX_PREVIEW_PATH_BYTES && validate_preview_path(path).is_ok()
         };
-        self.files.len() <= MAX_PREVIEW_RECIPE_FILES
+        self.files.len() <= MAX_PREVIEW_RECIPE_FILES + MAX_PREVIEW_SERVICES
             && self.files.iter().all(|file| {
                 path(&file.path)
                     && file.sha256.len() == PREVIEW_SHA256_HEX_BYTES

@@ -9,10 +9,11 @@ use shared_types::preview_recipe::{
     MAX_PREVIEW_RECIPE_FILES, PreviewRecipeFile, preview_recipe_name,
 };
 use shared_types::preview_services::{
-    MAX_PREVIEW_PLAN_ENTRIES, MAX_PREVIEW_PLAN_VALUE_BYTES, PreviewDependencyCondition,
-    PreviewPlanBuild, PreviewPlanDependency, PreviewPlanFrontend, PreviewPlanHealthcheck,
-    PreviewPlanMount, PreviewPlanPart, PreviewPlanPort, PreviewPlanService, PreviewPlanSource,
-    PreviewPlanValue, PreviewServiceLimits, PreviewServicePlan, PreviewServiceRefusal as Refusal,
+    MAX_PREVIEW_PLAN_ENTRIES, MAX_PREVIEW_PLAN_VALUE_BYTES, MAX_PREVIEW_PUBLISHED_PORTS,
+    PreviewDependencyCondition, PreviewPlanBuild, PreviewPlanDependency, PreviewPlanFrontend,
+    PreviewPlanHealthcheck, PreviewPlanMount, PreviewPlanPart, PreviewPlanPort,
+    PreviewPlanService, PreviewPlanSource, PreviewPlanValue, PreviewServiceLimits,
+    PreviewServicePlan, PreviewServiceRefusal as Refusal,
 };
 
 use crate::preview::host_total_memory_bytes;
@@ -513,7 +514,7 @@ fn build_arguments(
 }
 
 fn build(
-    source: &Source<'_, '_>,
+    source: &mut Source<'_, '_>,
     value: &Value,
     refusals: &mut Refusals,
 ) -> Result<Option<PreviewPlanBuild>, PreviewRejection> {
@@ -545,7 +546,7 @@ fn build(
         refusals.add(Refusal::OutsideRepository);
         return Ok(None);
     };
-    let Some(text) = read(source.reader, &path)? else {
+    let Some(text) = source.tracked_file(&path)? else {
         refusals.add(Refusal::MissingDockerfile(path));
         return Ok(None);
     };
@@ -569,7 +570,7 @@ fn build(
 }
 
 fn image(
-    source: &Source<'_, '_>,
+    source: &mut Source<'_, '_>,
     name: &str,
     body: &Map<String, Value>,
     refusals: &mut Refusals,
@@ -1006,6 +1007,10 @@ fn planned_service(
     }))
 }
 
+fn published_ports(service: &PreviewPlanService) -> usize {
+    service.ports.iter().filter(|port| port.published.is_some()).count()
+}
+
 fn start_order(
     mut pending: BTreeMap<String, PreviewPlanService>,
     refused: &mut Vec<(String, Vec<Refusal>)>,
@@ -1034,7 +1039,11 @@ fn start_order(
         };
         let Some(service) = pending.remove(&name) else { break };
         let total = service.memory_bytes.map_or(Some(memory), |bytes| memory.checked_add(bytes));
-        match (refusal, total.filter(|total| *total <= limits.services_memory_bytes)) {
+        let published = started.iter().chain([&service]).map(published_ports).sum::<usize>();
+        let fits = |total: &u64| {
+            *total <= limits.services_memory_bytes && published <= MAX_PREVIEW_PUBLISHED_PORTS
+        };
+        match (refusal, total.filter(fits)) {
             (Some(refusal), _) => refused.push((name, vec![refusal])),
             (None, None) => refused.push((name, vec![Refusal::OverLimit])),
             (None, Some(total)) => {

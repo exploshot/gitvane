@@ -253,13 +253,15 @@ fn data_url_payload(url: &str) -> Option<&str> {
 }
 
 fn raster(payload: &str) -> Option<(ImageFormat, u64)> {
-    let bytes = STANDARD.decode(payload).ok()?;
-    let format = image::guess_format(&bytes).ok()?;
-    if !matches!(format, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP) {
-        return None;
-    }
+    raster_pixels(&STANDARD.decode(payload).ok()?).filter(|(format, _)| {
+        matches!(format, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP)
+    })
+}
+
+pub(super) fn raster_pixels(bytes: &[u8]) -> Option<(ImageFormat, u64)> {
+    let format = image::guess_format(bytes).ok()?;
     let (width, height) =
-        ImageReader::with_format(Cursor::new(&bytes), format).into_dimensions().ok()?;
+        ImageReader::with_format(Cursor::new(bytes), format).into_dimensions().ok()?;
     Some((format, u64::from(width) * u64::from(height)))
 }
 

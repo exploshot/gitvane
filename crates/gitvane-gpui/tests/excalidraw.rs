@@ -104,6 +104,32 @@ fn oversized_empty_and_foreign_files_are_refused() {
     assert_eq!(refused(b"{\"elements\": 3}"), DrawingError::Malformed);
 }
 
+fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let named = [kind.as_slice(), data].concat();
+    let sum = named.iter().fold(u32::MAX, |sum, byte| {
+        (0..8).fold(sum ^ u32::from(*byte), |sum, _| (sum >> 1) ^ (0xEDB8_8320 * (sum & 1)))
+    });
+    let length = u32::try_from(data.len()).expect("chunk length");
+    [length.to_be_bytes().as_slice(), &named, &(!sum).to_be_bytes()].concat()
+}
+
+#[test]
+fn a_small_file_that_unpacks_to_a_huge_picture_is_not_decoded() {
+    let picture = |side: u32| {
+        let sides = [side.to_be_bytes(), side.to_be_bytes()].concat();
+        let header = png_chunk(b"IHDR", &[sides.as_slice(), &[8, 0, 0, 0, 0]].concat());
+        let bytes = [b"\x89PNG\r\n\x1a\n".as_slice(), &header, &png_chunk(b"IDAT", &[])].concat();
+        let size = bytes.len() as u64;
+        let read = ImageBlobRead::Ready { mime_type: "image/png".to_owned(), bytes, size };
+        image_preview(read, false, SvgRenderer::new(Arc::new(()))).0
+    };
+    let side = u32::try_from(theme::PICTURE_MAX_PIXELS.isqrt()).expect("side");
+    let refused = picture(side + 1);
+    assert!(matches!(refused, ImagePreview::Notice(ImageNotice::TooLarge { .. })), "{refused:?}");
+    let read = picture(1);
+    assert!(matches!(read, ImagePreview::Notice(ImageNotice::Unreadable { .. })), "{read:?}");
+}
+
 fn moved(from: &str, to: &str, oid: &str) -> DiffFile {
     let blob = DiffBlob { working: None, oid: Some(oid.to_owned()), bytes: 1, lfs: None };
     DiffFile {

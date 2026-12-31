@@ -29,7 +29,7 @@ use crate::model::diff_syntax::{
     Emphasis, SourceSyntax, SyntaxLanguage, syntax_emphases, syntax_language, word_emphasis,
 };
 use crate::model::diff_threads::{LineKey, file_path, marked_lines, weave_threads};
-use crate::model::excalidraw::drawing_preview;
+use crate::model::excalidraw::{drawing_preview, raster_pixels};
 use crate::model::file_tree::PATH_SEPARATOR;
 use crate::model::node_canvas::CanvasBounds;
 use crate::model::recency_cache::RecencyCache;
@@ -522,6 +522,12 @@ pub fn image_preview(read: ImageBlobRead, drawing: bool, renderer: SvgRenderer) 
         }
         ImageBlobRead::Ready { size, .. } if drawing => {
             notice(ImageNotice::Unsupported { bytes: size })
+        }
+        ImageBlobRead::Ready { bytes, size, .. }
+            if raster_pixels(&bytes)
+                .is_some_and(|(_, found)| found > theme::PICTURE_MAX_PIXELS) =>
+        {
+            notice(ImageNotice::TooLarge { bytes: size })
         }
         ImageBlobRead::Ready { mime_type, bytes, size } => match image_format(&mime_type) {
             Some(format) => {

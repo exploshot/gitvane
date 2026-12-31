@@ -23,6 +23,7 @@ use store::guest_layer_cache::{GuestLayerCache, PreviewImageRecord};
 
 use crate::agent_run_microvm::{LayerBuildOutput, LayerBuildStopped};
 use crate::blocking::run_blocking;
+use crate::preview_build::build_tunnel_hosts;
 use crate::preview_images::{PreviewImagePlan, image_architecture};
 use crate::preview_service_disk::{
     ServiceBuild, ServiceDiskHost, ServiceDiskSources, ServiceImage, image_document,
@@ -162,6 +163,14 @@ fn downloaded(
     Ok(Ok(prepared))
 }
 
+fn tunneled(workspace: &Path, builds: &[ServiceBuild], hosts: &[String]) -> Result<Vec<String>> {
+    let definitions: Vec<_> = builds.iter().map(|held| &held.build).collect();
+    build_tunnel_hosts(workspace, &definitions, hosts).map_err(|reason| {
+        let service = builds.iter().map(|held| held.service.clone()).collect();
+        Error::PreviewServiceRefused { service, reason: reason.to_owned() }
+    })
+}
+
 fn planned(
     services: &[PreviewPlanService],
     documents: &BTreeMap<String, Value>,
@@ -206,14 +215,19 @@ impl PreviewServiceStarter for NativeServiceStarter {
                 true => Vec::new(),
                 false => hosts,
             };
+            let (builds, workspace, hosts, tunnels) = run_blocking(PREPARE_OPERATION, move || {
+                let tunnels = tunneled(&workspace, &builds, &hosts)?;
+                Ok((builds, workspace, hosts, tunnels))
+            })
+            .await?;
             let ports = published_ports(&plan.services);
             let host = ServiceDiskHost {
                 resource_dir: self.resource_dir.clone(),
                 data_dir: self.data_dir.clone(),
                 store: Arc::clone(&self.store),
-                gateway: (self.install_gateways)(&hosts)?,
+                gateway: (self.install_gateways)(&hosts, &tunnels)?,
             };
-            let sources = ServiceDiskSources { images, bases, builds, workspace, output };
+            let sources = ServiceDiskSources { images, bases, builds, tunnels, workspace, output };
             let disk = host.service_disk(sources, stopped).await?;
             let guest_plan = planned(&plan.services, &documents, &disk.configs)?;
             let versions: Vec<_> = std::iter::once(manifest.rootfs_sha256())

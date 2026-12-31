@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agents::microvm::backend::GuestLayerDisk;
-use agents::microvm::session::{SessionGateway, registry_environment};
+use agents::microvm::session::{SessionGateway, build_environment};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, PreviewImageRefusal, Result};
@@ -63,6 +63,7 @@ pub struct ServiceDiskSources {
     pub images: Vec<ServiceImage>,
     pub bases: Vec<ServiceImage>,
     pub builds: Vec<ServiceBuild>,
+    pub tunnels: Vec<String>,
     pub workspace: PathBuf,
     pub output: LayerBuildOutput,
 }
@@ -229,12 +230,16 @@ impl ServiceDiskSources {
             copy_build_context(&self.workspace, &held.build.context, Some(&target))
                 .map_err(|reason| unbuildable(&held.service, reason))?;
         }
-        let environment: BTreeMap<_, _> = registry_environment()
+        let environment: BTreeMap<_, _> = build_environment()
             .map(|(name, value)| {
                 (name.to_string_lossy().into_owned(), value.to_string_lossy().into_owned())
             })
             .collect();
-        let document = json!({"environment": environment, "builds": definitions(&self.builds)});
+        let document = json!({
+            "environment": environment,
+            "tunnels": self.tunnels,
+            "builds": definitions(&self.builds),
+        });
         std::fs::write(root.join(BUILDS_FILE), document.to_string()).map_err(unwritten)
     }
 

@@ -184,7 +184,7 @@ pub fn install_gateways_with_components(
     resolver: Arc<dyn Resolver + Send + Sync>,
     transport: Arc<dyn HttpTransport>,
 ) -> Arc<InstallGatewayFactory> {
-    Arc::new(move |hosts: &[String]| -> Result<Arc<dyn SessionGateway>> {
+    let factory = move |hosts: &[String], tunnels: &[String]| -> Result<Arc<dyn SessionGateway>> {
         let network = workspace_runtime::operational_settings::app_settings(store.as_ref())?
             .sandboxing
             .network_policy;
@@ -192,7 +192,9 @@ pub fn install_gateways_with_components(
             AgentNetworkPolicy::Off => Vec::new(),
             AgentNetworkPolicy::Allowlist => hosts
                 .iter()
-                .map(|host| AllowedHost::new(host, vec![EgressMethod::Get]))
+                .map(|host| (host, EgressMethod::Get))
+                .chain(tunnels.iter().map(|host| (host, EgressMethod::Connect)))
+                .map(|(host, method)| AllowedHost::new(host, vec![method]))
                 .collect::<Result<Vec<_>>>()?,
         };
         Ok(Arc::new(ProviderSessionGateway::with_components(
@@ -201,7 +203,8 @@ pub fn install_gateways_with_components(
             Arc::clone(&resolver),
             Arc::clone(&transport),
         )))
-    })
+    };
+    Arc::new(factory)
 }
 
 impl Default for ProviderSessionGateway {

@@ -347,7 +347,7 @@ impl MicroVmPreviewLauncher {
             .ok_or_else(|| refused(MicroVmStage::Egress, MicroVmRefusal::EgressDenied))?;
         let state = Arc::clone(state);
         let log = Box::new(move |line: &str| locked(&state).push_host_line(line));
-        InstallEgress::start(backend, id, gateways(hosts)?, log).map(Some)
+        InstallEgress::start(backend, id, gateways(hosts, &[])?, log).map(Some)
     }
 }
 

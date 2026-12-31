@@ -44,6 +44,7 @@ const FLAKE_OUTPUTS: [&str; 2] = ["devShells", "apps"];
 const SYSTEM_SUFFIXES: [&str; 2] = ["-linux", "-darwin"];
 const INTERPOLATION: &str = "$";
 const YAML_DEPTH: usize = 16;
+const DEFAULT_DOCKERFILE: &str = "Dockerfile";
 const YAML_EVENTS: usize = 8192;
 const YAML_NODES: usize = 4096;
 const YAML_ANCHORS: usize = 32;
@@ -182,6 +183,25 @@ fn build_root(directory: &str, build: Option<&Value>) -> Option<Option<String>> 
         return Some(None);
     }
     within(directory, context).map(Some)
+}
+
+pub(crate) fn compose_dockerfiles(directory: &str, text: &str) -> Vec<(String, String)> {
+    let document = compose_document(text);
+    let services = document.as_ref().and_then(|document| document.get("services")?.as_object());
+    services
+        .into_iter()
+        .flat_map(Map::values)
+        .filter_map(|body| {
+            let build = body.get("build")?;
+            let context = build_root(directory, Some(build))??;
+            let dockerfile = match build.get("dockerfile") {
+                Some(dockerfile) => dockerfile.as_str()?,
+                None => DEFAULT_DOCKERFILE,
+            };
+            let path = within(&context, dockerfile)?;
+            Some((context, path))
+        })
+        .collect()
 }
 
 fn compose_service(directory: &str, key: &str, body: &Value) -> Option<PreviewRecipeService> {

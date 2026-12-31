@@ -11,7 +11,7 @@ use shared_types::preview_recipe::PreviewRecipeSource;
 use shared_types::preview_services::{PreviewServicePlan, PreviewServiceRefusal};
 use shared_types::repository_configuration::ResolutionContext;
 use std::path::Path;
-use workspace_runtime::preview_build::{copy_build_context, dockerfile_bases};
+use workspace_runtime::preview_build::{copy_build_context, dockerfile_bases, dockerfile_hosts};
 use workspace_runtime::preview_configuration::{
     parse_preview_yaml, preview_configuration, write_preview_configuration,
 };
@@ -537,4 +537,24 @@ fn a_build_context_is_copied_and_keyed_by_its_content() {
     std::fs::write(workspace.path().join("api/src/main.py"), "two").expect("change");
     assert_ne!(copy_build_context(workspace.path(), "api", None).expect("digest"), first);
     assert!(copy_build_context(workspace.path(), "..", None).is_err());
+}
+
+#[test]
+fn a_dockerfile_names_the_hosts_its_steps_fetch_from() {
+    let hosts = dockerfile_hosts(
+        "FROM https://base.example.com/image\nRUN apt-get update && \\\n  curl -L https://github.com/a/b/releases/x.tgz;\nADD https://dl.example.org:8443/x /x\nADD https://files.example.org/y /y\nRUN wget https://10.0.0.1/z https://$HOST/z\n",
+    );
+    assert_eq!(
+        hosts.mirrors.iter().map(String::as_str).collect::<Vec<_>>(),
+        ["deb.debian.org", "security.debian.org"]
+    );
+    assert_eq!(
+        hosts.downloads.iter().map(String::as_str).collect::<Vec<_>>(),
+        [
+            "files.example.org",
+            "github.com",
+            "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com"
+        ]
+    );
 }

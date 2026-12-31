@@ -470,6 +470,60 @@ class GuestEgressTests(unittest.TestCase):
         self.assertEqual([request['url'] for request in forwarded],
                          ['https://storage.googleapis.com'])
 
+    def test_a_build_reaches_mirrors_over_tls_and_tunnels_only_its_listed_hosts(self):
+        body = b'release'
+        forwarded = []
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            routes = Path(directory) / 'routes.json'
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                listener.bind(path)
+                listener.listen(2)
+                listener.settimeout(HTTP_FIXTURE_DEADLINE_SECONDS)
+
+                def answer():
+                    for reply in (struct.pack('>HI', HTTP_OK, len(body)) + body,
+                                  struct.pack('>HI', module.HTTP_FORBIDDEN, 0)):
+                        with listener.accept()[0] as connection:
+                            forwarded.append(json.loads(module.read_message(connection)))
+                            module.write_message(connection, reply)
+
+                def status(line):
+                    with socket.create_connection(server.server_address,
+                                                  HTTP_FIXTURE_DEADLINE_SECONDS) as client:
+                        client.sendall(f'{line} HTTP/1.1\r\n\r\n'.encode())
+                        response = http.client.HTTPResponse(client)
+                        response.begin()
+                        return response.status
+
+                host = threading.Thread(target=answer)
+                worker = threading.Thread(target=server.serve_forever)
+                worker.start()
+                try:
+                    with mock.patch.object(module, 'SOCKET_PATH', path), \
+                            mock.patch.object(module, 'BUILD_ROUTES_PATH', str(routes)):
+                        mirror = 'GET http://deb.debian.org/debian/dists/stable/Release'
+                        self.assertEqual(status(mirror), module.HTTP_FORBIDDEN)
+                        routes.write_text(json.dumps({'tunnels': [TUNNEL_HOST]}))
+                        host.start()
+                        self.assertEqual(status(mirror), HTTP_OK)
+                        for refused in ('GET http://127.0.0.1/', 'GET http://deb.debian.org:8080/',
+                                        'POST http://deb.debian.org/'):
+                            with self.subTest(request=refused):
+                                self.assertEqual(status(refused), module.HTTP_FORBIDDEN)
+                        self.assertEqual(status(f'CONNECT {TUNNEL_HOST}:443'),
+                                         module.HTTP_FORBIDDEN)
+                finally:
+                    server.shutdown()
+                    worker.join(HTTP_FIXTURE_DEADLINE_SECONDS)
+                    host.join(HTTP_FIXTURE_DEADLINE_SECONDS)
+        self.assertEqual([(request['method'], request['url']) for request in forwarded], [
+            ('GET', 'https://deb.debian.org/debian/dists/stable/Release'),
+            ('CONNECT', f'https://{TUNNEL_HOST}'),
+        ])
+
     def test_a_tunnel_above_the_limit_is_refused_without_reaching_the_host(self):
         with module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.TunnelHttpHandler) as server, \
                 mock.patch.object(module, 'TUNNEL_SLOTS', threading.Semaphore(0)), \

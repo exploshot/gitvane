@@ -5,6 +5,7 @@ import os
 import pathlib
 import re
 import shutil
+import stat
 import subprocess
 
 
@@ -25,6 +26,12 @@ MANIFEST_NAME = 'manifest.json'
 BUILDS_NAME = 'builds.json'
 CONFIGS_NAME = 'images.json'
 OUT_OF_MEMORY = (-9, 137)
+ROUTES_PATH = pathlib.Path('/run/gitvane/egress-build.json')
+PUBLIC_ROOTS_PATH = pathlib.Path('/etc/gitvane/ca-bundle.crt')
+AUTHORITY_VARIABLE = 'SSL_CERT_FILE'
+CACHE_DEVICE = '/dev/vdj'
+CACHE_DIRECTORY = pathlib.Path('/scratch/layer-cache')
+CACHE_MIN_FREE_BYTES = 8 * 1024 * 1024 * 1024
 SQUASHFS_TIME = '1'
 IMAGE_PATTERN = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,62}')
 # first owner inside every service, unmapped everywhere else in the guest
@@ -87,14 +94,14 @@ def bind_rootfs(buildah, name, container):
     run('mount', '--bind', run(*buildah, 'mount', container).strip(), str(target))
 
 
-def build_command(buildah, policy, tag, build, environment):
+def build_command(buildah, policy, tag, build, environment, trust=None):
     context = OUTPUT_DIRECTORY / build['context']
     command = [*buildah, 'build', '--signature-policy', str(policy), '--pull=never',
                '--isolation', 'chroot', '--network', 'host', '--format', 'docker',
-               '--tag', tag, '--file', str(context / build['dockerfile'])]
+               '--layers', '--tag', tag, '--file', str(context / build['dockerfile'])]
     if environment:
-        authority = environment['SSL_CERT_FILE']
-        command += ['--volume', f'{authority}:{authority}:ro']
+        authority = environment[AUTHORITY_VARIABLE]
+        command += ['--volume', f'{trust or authority}:{authority}:ro']
     for name, value in environment.items():
         command += ['--env', f'{name}={value}']
     for name, value in build['args'].items():
@@ -104,7 +111,7 @@ def build_command(buildah, policy, tag, build, environment):
     return [*command, str(context)]
 
 
-def build_service(buildah, policy, build, environment):
+def build_service(buildah, policy, build, environment, trust=None):
     name = build['service']
     if IMAGE_PATTERN.fullmatch(name) is None:
         raise ValueError('invalid image name')
@@ -114,7 +121,8 @@ def build_service(buildah, policy, build, environment):
         run(*buildah, 'tag', pulled, base['reference'])
     tag = f'gitvane-built-{name.lower()}:preview'
     print(f'gitvane: building the service {name}', flush=True)
-    status = subprocess.run(build_command(buildah, policy, tag, build, environment)).returncode
+    status = subprocess.run(
+        build_command(buildah, policy, tag, build, environment, trust)).returncode
     if status != 0:
         need = ('needs more memory than the builder has' if status in OUT_OF_MEMORY
                 else f'failed with status {status}, see the lines above')
@@ -128,23 +136,68 @@ def build_service(buildah, policy, build, environment):
     return config
 
 
+def open_cache():
+    if not stat.S_ISBLK(os.stat(CACHE_DEVICE).st_mode):
+        raise ValueError('the build cache disk is missing')
+    CACHE_DIRECTORY.mkdir(parents=True, exist_ok=True)
+    run('mount', '-t', 'ext4', '-o', 'nodev', CACHE_DEVICE, str(CACHE_DIRECTORY))
+    storage = CACHE_DIRECTORY / 'storage'
+    free = os.statvfs(CACHE_DIRECTORY)
+    if storage.exists() and free.f_bavail * free.f_frsize < CACHE_MIN_FREE_BYTES:
+        print('gitvane: the build cache is full and starts again', flush=True)
+        shutil.rmtree(storage)
+    return storage
+
+
+def allow_tunnels(tunnels, environment):
+    ROUTES_PATH.write_text(json.dumps({'tunnels': tunnels}))
+    if not tunnels or AUTHORITY_VARIABLE not in environment:
+        return None
+    # a tunnelled host shows its own certificate, so the build also trusts the public roots
+    trust = BUILD_DIRECTORY / 'authority.pem'
+    trust.write_bytes(pathlib.Path(environment[AUTHORITY_VARIABLE]).read_bytes()
+                      + PUBLIC_ROOTS_PATH.read_bytes())
+    os.environ[AUTHORITY_VARIABLE] = str(trust)
+    return trust
+
+
+def link_service(name, other):
+    if IMAGE_PATTERN.fullmatch(other) is None:
+        raise ValueError('invalid image name')
+    (BUILD_DIRECTORY / 'root/services' / other).symlink_to(name)
+
+
 def unpack_images(images, builds):
     reset_build_directory()
-    storage = BUILD_DIRECTORY / 'storage'
-    storage.mkdir(parents=True)
+    BUILD_DIRECTORY.mkdir(parents=True)
+    cached = builds.get('cache', False)
+    storage = open_cache() if cached else BUILD_DIRECTORY / 'storage'
+    storage.mkdir(parents=True, exist_ok=True)
     policy = BUILD_DIRECTORY / 'policy.json'
     policy.write_text(json.dumps({'default': [{'type': 'insecureAcceptAnything'}]}))
     os.environ['TMPDIR'] = str(storage)
     buildah = (os.environ[BUILDAH_ENV], '--storage-driver', 'overlay',
-               '--root', str(storage / 'root'), '--runroot', str(storage / 'run'))
+               '--root', str(storage / 'root'), '--runroot', str(BUILD_DIRECTORY / 'run'))
+    if cached:
+        run(*buildah, 'rm', '--all')
     for name in images:
         container = run(*buildah, 'from', '--signature-policy', str(policy),
                         f'oci:{OUTPUT_DIRECTORY}/images/{name}').strip()
         bind_rootfs(buildah, name, container)
-    configs = {entry['service']: build_service(buildah, policy, entry, builds['environment'])
-               for entry in builds['builds']}
+    configs = {}
+    if builds['builds']:
+        trust = allow_tunnels(builds.get('tunnels', []), builds['environment'])
+    for entry in builds['builds']:
+        name = entry['service']
+        configs[name] = build_service(buildah, policy, entry, builds['environment'], trust)
+        for other in entry.get('same', []):
+            link_service(name, other)
+            configs[other] = configs[name]
     if configs:
         (OUTPUT_DIRECTORY / CONFIGS_NAME).write_text(json.dumps(configs))
+    if cached:
+        os.sync()
+    return list(configs)
 
 
 def build(arguments):
@@ -153,9 +206,8 @@ def build(arguments):
         builds = {'environment': {}, 'builds': []}
         if arguments.builds:
             builds = json.loads((OUTPUT_DIRECTORY / BUILDS_NAME).read_text())
-        unpack_images(images, builds)
-        publish(arguments, images + [entry['service'] for entry in builds['builds']],
-                SERVICE_OPTIONS)
+        built = unpack_images(images, builds)
+        publish(arguments, images + built, SERVICE_OPTIONS)
         return
     attrs = arguments.packages.split(',') if arguments.packages is not None else [
         arguments.flake_ref[len(FLAKE_PREFIX):]]

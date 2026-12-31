@@ -137,7 +137,7 @@ async fn preview_install_reaches_only_the_approved_registry_and_nothing_when_net
     let session = MicroVmSessionId::try_from(SESSION_ONE.to_owned()).expect("session");
     let nonce = [7_u8; NONCE_BYTES];
     let hosts = [PACKAGE_HOST.to_owned()];
-    let gateway = gateways(&hosts).expect("gateway");
+    let gateway = gateways(&hosts, &[]).expect("gateway");
     let capability = gateway.issue(&session, &nonce, EGRESS_REVISION, None).expect("issue");
     let registry = gateway
         .request(session.clone(), nonce, EGRESS_REVISION, package_request(&capability))
@@ -163,10 +163,30 @@ async fn preview_install_reaches_only_the_approved_registry_and_nothing_when_net
         assert!(refused.response.is_err());
     }
     assert_eq!(calls.load(Ordering::Acquire), resolved);
+    let mut verdicts = Vec::new();
+    for tunnels in [&[][..], &hosts[..]] {
+        let builder = gateways(&hosts, tunnels).expect("builder gateway");
+        let capability = builder.issue(&session, &nonce, EGRESS_REVISION, None).expect("issue");
+        let mut tunnel = package_request(&capability);
+        tunnel.url = format!("https://{PACKAGE_HOST}");
+        tunnel.method = GatewayEgressMethod::Connect;
+        let outcome = builder
+            .request(session.clone(), nonce, EGRESS_REVISION, tunnel)
+            .await
+            .expect("tunnel decision");
+        verdicts.push(
+            outcome
+                .decisions
+                .iter()
+                .any(|decision| matches!(decision.verdict, GatewayEgressVerdict::Denied(_))),
+        );
+    }
+    assert_eq!(verdicts, [true, false]);
+    let resolved = calls.load(Ordering::Acquire);
     let mut settings = AppSettings::default();
     settings.sandboxing.network_policy = AgentNetworkPolicy::Off;
     store::put_app_settings(&store, &settings).expect("settings");
-    let closed = gateways(&hosts).expect("closed gateway");
+    let closed = gateways(&hosts, &[]).expect("closed gateway");
     let capability = closed.issue(&session, &nonce, EGRESS_REVISION, None).expect("issue");
     let refused = closed
         .request(session, nonce, EGRESS_REVISION, package_request(&capability))

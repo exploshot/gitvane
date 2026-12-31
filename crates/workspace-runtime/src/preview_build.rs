@@ -4,8 +4,9 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 use shared_types::preview_images::PreviewImageReference;
-use shared_types::preview_services::PreviewServiceRefusal as Refusal;
+use shared_types::preview_services::{PreviewPlanBuild, PreviewServiceRefusal as Refusal};
 
+use crate::preview_registries::{package_registry, secure_hosts};
 use crate::preview_services::interpolate;
 
 const SCRATCH_IMAGE: &str = "scratch";
@@ -16,6 +17,45 @@ const HEREDOC: &str = "<<";
 const MAX_CONTEXT_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_CONTEXT_ENTRIES: usize = 100_000;
 const COPY_BUFFER_BYTES: usize = 64 * 1024;
+const FETCHING_INSTRUCTIONS: [&str; 2] = ["RUN", "ADD"];
+const APT_COMMANDS: [&str; 2] = ["apt", "apt-get"];
+const COMMAND_ENDS: [char; 6] = [';', '&', '|', '(', '"', '\''];
+const APT_MIRRORS: [&str; 2] = ["deb.debian.org", "security.debian.org"];
+const RELEASE_HOST: &str = "github.com";
+const RELEASE_DOWNLOAD_HOSTS: [&str; 2] =
+    ["objects.githubusercontent.com", "release-assets.githubusercontent.com"];
+const MAX_DOCKERFILE_BYTES: u64 = 1024 * 1024;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DockerfileHosts {
+    pub mirrors: BTreeSet<String>,
+    pub downloads: BTreeSet<String>,
+}
+
+impl DockerfileHosts {
+    pub fn all(self) -> impl Iterator<Item = String> {
+        self.mirrors.into_iter().chain(self.downloads)
+    }
+}
+
+pub fn dockerfile_hosts(text: &str) -> DockerfileHosts {
+    let mut hosts = DockerfileHosts::default();
+    for instruction in instructions(text) {
+        let Some((keyword, rest)) = instruction.split_once(char::is_whitespace) else { continue };
+        if !FETCHING_INSTRUCTIONS.iter().any(|name| keyword.eq_ignore_ascii_case(name)) {
+            continue;
+        }
+        let mut words = rest.split(|end: char| end.is_whitespace() || COMMAND_ENDS.contains(&end));
+        if words.any(|word| APT_COMMANDS.contains(&word)) {
+            hosts.mirrors.extend(APT_MIRRORS.map(str::to_owned));
+        }
+        hosts.downloads.extend(secure_hosts(rest));
+    }
+    if hosts.downloads.contains(RELEASE_HOST) {
+        hosts.downloads.extend(RELEASE_DOWNLOAD_HOSTS.map(str::to_owned));
+    }
+    hosts
+}
 
 fn instructions(text: &str) -> Vec<String> {
     let mut instructions = Vec::new();
@@ -238,6 +278,32 @@ fn inside(workspace: &Path, context: &str) -> Copied<PathBuf> {
         true => Ok(held),
         false => Err(OUTSIDE_CONTEXT),
     }
+}
+
+pub fn build_tunnel_hosts(
+    workspace: &Path,
+    builds: &[&PreviewPlanBuild],
+    approved: &[String],
+) -> std::result::Result<Vec<String>, &'static str> {
+    let mut tunnels = BTreeSet::new();
+    for build in builds {
+        let context = inside(workspace, &build.context)?;
+        let held = context.join(&build.dockerfile).canonicalize().map_err(uncopied)?;
+        if !held.starts_with(workspace.canonicalize().map_err(uncopied)?) {
+            return Err(OUTSIDE_CONTEXT);
+        }
+        let mut text = String::new();
+        std::fs::File::open(held)
+            .and_then(|file| file.take(MAX_DOCKERFILE_BYTES).read_to_string(&mut text))
+            .map_err(uncopied)?;
+        tunnels.extend(
+            dockerfile_hosts(&text)
+                .downloads
+                .into_iter()
+                .filter(|host| !package_registry(host) && approved.contains(host)),
+        );
+    }
+    Ok(tunnels.into_iter().collect())
 }
 
 pub fn copy_build_context(

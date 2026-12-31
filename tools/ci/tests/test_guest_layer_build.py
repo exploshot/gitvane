@@ -107,6 +107,59 @@ class GuestLayerBuildTests(unittest.TestCase):
         self.assertIn('--pull=never', built[0])
         self.assertIn('PROFILE=dev', built[0])
 
+    def test_equal_services_are_built_once_and_the_cache_disk_holds_the_layers(self):
+        commands, built = [], []
+
+        def run(*command):
+            commands.append(command)
+            if 'inspect' in command:
+                return json.dumps({'Docker': {'config': {'Cmd': ['serve']}}})
+            return 'id\n'
+
+        def process(command):
+            built.append(command)
+            return SimpleNamespace(returncode=0)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            build, output, cache = root / 'build', root / 'output', root / 'cache'
+            output.mkdir()
+            routes, roots, authority = root / 'routes.json', root / 'roots', root / 'authority'
+            roots.write_bytes(b'public\n')
+            authority.write_bytes(b'gitvane\n')
+
+            def bind_rootfs(_buildah, name, _container):
+                (build / 'root/services' / name).mkdir(parents=True)
+
+            builds = {'cache': True, 'tunnels': ['dl.example.org'],
+                      'environment': {'SSL_CERT_FILE': str(authority)},
+                      'builds': [{'service': 'api', 'same': ['worker'], 'context': 'contexts/api',
+                                  'dockerfile': 'Dockerfile', 'args': {}, 'target': None,
+                                  'bases': []}]}
+            with mock.patch.object(builder, 'run', side_effect=run), \
+                    mock.patch.object(builder.subprocess, 'run', side_effect=process), \
+                    mock.patch.object(builder, 'bind_rootfs', side_effect=bind_rootfs), \
+                    mock.patch.object(builder.stat, 'S_ISBLK', return_value=True), \
+                    mock.patch.object(builder, 'CACHE_DEVICE', str(roots)), \
+                    mock.patch.object(builder, 'CACHE_DIRECTORY', cache), \
+                    mock.patch.object(builder, 'BUILD_DIRECTORY', build), \
+                    mock.patch.object(builder, 'OUTPUT_DIRECTORY', output), \
+                    mock.patch.object(builder, 'ROUTES_PATH', routes), \
+                    mock.patch.object(builder, 'PUBLIC_ROOTS_PATH', roots), \
+                    mock.patch.dict(os.environ, {builder.BUILDAH_ENV: 'buildah'}):
+                names = builder.unpack_images([], builds)
+            self.assertEqual(names, ['api', 'worker'])
+            self.assertEqual(len(built), 1)
+            self.assertIn('--layers', built[0])
+            self.assertIn(f'{build / "authority.pem"}:{authority}:ro', built[0])
+            self.assertEqual((build / 'authority.pem').read_bytes(), b'gitvane\npublic\n')
+            self.assertEqual(json.loads(routes.read_text()), {'tunnels': ['dl.example.org']})
+            self.assertEqual(os.readlink(build / 'root/services/worker'), 'api')
+            self.assertEqual(sorted(json.loads((output / builder.CONFIGS_NAME).read_text())),
+                             ['api', 'worker'])
+            self.assertTrue((cache / 'storage').is_dir())
+            self.assertIn(str(cache / 'storage/root'), built[0])
+
 
 if __name__ == '__main__':
     unittest.main()

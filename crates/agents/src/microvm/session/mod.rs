@@ -227,7 +227,7 @@ pub use handle::*;
 use helpers::*;
 pub(crate) use install_egress::InstallEgress;
 pub use install_egress::InstallGatewayFactory;
-pub use install_egress::{refused_connection, registry_environment};
+pub use install_egress::{build_environment, refused_connection, registry_environment};
 pub use launch::*;
 pub use mcp::*;
 pub use monitor::*;

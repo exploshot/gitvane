@@ -6,7 +6,9 @@ use shared_types::microvm::valid_egress_host_pattern;
 use shared_types::preview::{PreviewProposal, PreviewRejection};
 use url::Url;
 
+use crate::preview_build::dockerfile_hosts;
 use crate::preview_configuration::{NODE_TOOLCHAIN, PYTHON_TOOLCHAIN, root_path};
+use crate::preview_recipe::{compose_dockerfiles, parent};
 
 const MAX_REGISTRY_FILE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_PYTHON_MANIFEST_BYTES: usize = 1024 * 1024;
@@ -33,8 +35,11 @@ const DEFAULT_BUILD_REGISTRIES: [(&str, &[&str]); 5] = [
 ];
 const KEY_VALUE_SEPARATORS: [char; 5] = ['"', '\'', ':', '=', ' '];
 const COMMENT_PREFIXES: [char; 2] = ['#', ';'];
-const AUTHORITY_ENDS: [char; 10] = ['/', '\\', '?', '#', '"', '\'', ',', '}', ' ', '\t'];
+const AUTHORITY_ENDS: [char; 17] =
+    ['/', '\\', '?', '#', '"', '\'', ',', '}', ' ', '\t', ';', ')', '|', '&', '<', '>', '`'];
 const SECURE_URL_PREFIX: &str = "https://";
+const DOCKERFILE_MARK: &str = "dockerfile";
+const MAX_COMPOSE_BYTES: usize = 1024 * 1024;
 
 pub(crate) fn add_repository_registries(
     reader: &RevisionBlobReader<'_>,
@@ -66,11 +71,52 @@ pub(crate) fn add_repository_registries(
         .filter(|service| !service.frontend)
         .filter_map(|service| service.build.as_ref())
         .collect();
-    for context in contexts {
+    for context in &contexts {
         add_build_registries(reader, context, &mut hosts)?;
+    }
+    for path in dockerfile_paths(reader, proposal, &contexts)? {
+        if let Some(text) = registry_text(reader, ".", &path, MAX_COMPOSE_BYTES)? {
+            hosts.extend(dockerfile_hosts(&text).all());
+        }
     }
     proposal.egress_hosts = hosts.into_iter().collect();
     proposal.validate()
+}
+
+fn dockerfile_paths(
+    reader: &RevisionBlobReader<'_>,
+    proposal: &PreviewProposal,
+    contexts: &BTreeSet<&String>,
+) -> Result<BTreeSet<String>, PreviewRejection> {
+    let mut paths = BTreeSet::new();
+    for file in proposal.recipe.iter().flat_map(|recipe| &recipe.files) {
+        let name = match file.path.rsplit_once('/') {
+            Some((_, name)) => name,
+            None => &file.path,
+        };
+        if name.to_ascii_lowercase().contains(DOCKERFILE_MARK) {
+            paths.insert(file.path.clone());
+        } else if !contexts.is_empty()
+            && let Some(text) = registry_text(reader, ".", &file.path, MAX_COMPOSE_BYTES)?
+        {
+            let builds = compose_dockerfiles(parent(&file.path), &text);
+            paths.extend(
+                builds
+                    .into_iter()
+                    .filter(|(context, _)| contexts.contains(context))
+                    .map(|(_, dockerfile)| dockerfile),
+            );
+        }
+    }
+    Ok(paths)
+}
+
+pub(crate) fn package_registry(host: &str) -> bool {
+    DEFAULT_BUILD_REGISTRIES.iter().any(|(_, registries)| registries.contains(&host))
+}
+
+pub(crate) fn secure_hosts(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.match_indices(SECURE_URL_PREFIX).filter_map(|(start, _)| secure_host(&text[start..]))
 }
 
 fn add_build_registries(

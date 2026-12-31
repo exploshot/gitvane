@@ -4,6 +4,7 @@ use crate::cli_driver::GUEST_EGRESS_BASE_URL;
 const INSTALL_EGRESS_REVISION: u64 = 1;
 const MAX_INSTALL_EGRESS_REQUESTS: usize = MAX_PENDING_EGRESS_REQUESTS * 2;
 const LOOPBACK_HOSTS: &str = "localhost,127.0.0.1";
+const MIRROR_PROXY: &str = "http_proxy";
 const REGISTRY_ENVIRONMENT: [(&str, &str); 14] = [
     ("HTTPS_PROXY", GUEST_EGRESS_BASE_URL),
     ("https_proxy", GUEST_EGRESS_BASE_URL),
@@ -21,11 +22,16 @@ const REGISTRY_ENVIRONMENT: [(&str, &str); 14] = [
     ("npm_config_update_notifier", "false"),
 ];
 
-pub type InstallGatewayFactory = dyn Fn(&[String]) -> Result<Arc<dyn SessionGateway>> + Send + Sync;
+pub type InstallGatewayFactory =
+    dyn Fn(&[String], &[String]) -> Result<Arc<dyn SessionGateway>> + Send + Sync;
 pub(crate) type InstallEgressLog = dyn Fn(&str) + Send + Sync;
 
 pub fn registry_environment() -> impl Iterator<Item = (OsString, OsString)> {
     REGISTRY_ENVIRONMENT.into_iter().map(|(name, value)| (name.into(), value.into()))
+}
+
+pub fn build_environment() -> impl Iterator<Item = (OsString, OsString)> {
+    registry_environment().chain([(MIRROR_PROXY.into(), GUEST_EGRESS_BASE_URL.into())])
 }
 
 struct InstallPeer {
@@ -184,6 +190,9 @@ async fn relay_install_requests(peer: &Arc<InstallPeer>) -> Result<()> {
                     finished.map_err(|error| egress_join_error(Some(error)))?;
                 flows.remove(&request_id);
                 delivered?;
+            }
+            Some(finished) = uploads.join_next() => {
+                finished.map_err(|error| egress_join_error(Some(error)))??;
             }
             frame = peer.transport.next() => {
                 let frame = frame?;

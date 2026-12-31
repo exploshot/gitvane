@@ -13,7 +13,7 @@ import time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 PORT = 1026
 SOCKET_PATH = "/run/gitvane/egress.sock"
@@ -45,6 +45,9 @@ MODEL_ORIGINS = {
     "gemini": "generativelanguage.googleapis.com",
 }
 HTTPS_DEFAULT_PORT = 443
+# written by the layer builder only; the host policy still decides every request
+BUILD_ROUTES_PATH = "/run/gitvane/egress-build.json"
+MIRROR_SCHEME = "http"
 PACKAGE_HOST = "cache.nixos.org"
 PACKAGE_PATH_PATTERN = re.compile(r"/[A-Za-z0-9._/-]+")
 FORWARDED_HEADERS = frozenset((
@@ -255,6 +258,17 @@ def log_refusal(route, error):
     sys.stderr.write(f"{REFUSAL_LOG_PREFIX} route={route} "
                      f"error={type(error).__name__}: {refusal_detail(error)}\n")
     sys.stderr.flush()
+
+
+def build_tunnels():
+    try:
+        routes = json.loads(Path(BUILD_ROUTES_PATH).read_bytes())
+    except FileNotFoundError:
+        return None
+    tunnels = routes.get("tunnels") if isinstance(routes, dict) else None
+    if not isinstance(tunnels, list) or any(not isinstance(host, str) for host in tunnels):
+        raise ValueError("invalid build routes")
+    return frozenset(tunnels)
 
 
 def is_stream_request(body):
@@ -628,8 +642,12 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             self.send_error(HTTP_FORBIDDEN)
             return
         try:
+            tunnels = build_tunnels()
+            if tunnels is not None and host in tunnels:
+                self.open_tunnel(host)
+                return
             context = REGISTRY_CERTIFICATES.context(host)
-        except (OSError, subprocess.SubprocessError) as error:
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
             log_refusal(REFUSAL_ROUTE_REGISTRY, error)
             self.send_error(HTTP_SERVICE_UNAVAILABLE)
             return
@@ -662,8 +680,62 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                 except OSError:
                     self.close_connection = True
 
+    def open_tunnel(self, host):
+        if not TUNNEL_SLOTS.acquire(timeout=CLIENT_TIMEOUT_SECONDS):
+            self.send_error(HTTP_SERVICE_UNAVAILABLE)
+            return
+        try:
+            self.tunnel(host)
+        except (OSError, ValueError) as error:
+            log_refusal(REFUSAL_ROUTE_TUNNEL, error)
+        finally:
+            TUNNEL_SLOTS.release()
+
+    def tunnel(self, host):
+        payload = json.dumps({
+            "account_id": "", "url": f"https://{host}", "method": "CONNECT",
+            "body": [], "headers": [],
+        }, separators=(",", ":")).encode()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
+            channel.settimeout(FIRST_REPLY_TIMEOUT_SECONDS)
+            channel.connect(SOCKET_PATH)
+            write_message(channel, payload)
+            reply = read_message_while_connected(channel, self.connection)
+            if len(reply) < STATUS_BYTES + LENGTH_BYTES:
+                raise ValueError("invalid egress response")
+            status, length = struct.unpack(">HI", reply[:STATUS_BYTES + LENGTH_BYTES])
+            if status != HTTP_OK or length != TUNNEL_LENGTH:
+                self.send_error(HTTP_FORBIDDEN if status == HTTP_FORBIDDEN
+                                else HTTP_SERVICE_UNAVAILABLE)
+                return
+            channel.settimeout(None)
+            self.send_response_only(HTTP_OK)
+            self.end_headers()
+            self.forward_duplex(channel)
+
+    def forward_mirror(self, method, target):
+        if method != "GET" or len(target.netloc) > MAX_DNS_NAME_CHARS \
+                or REGISTRY_HOST_PATTERN.fullmatch(target.netloc) is None \
+                or build_tunnels() is None:
+            self.send_error(HTTP_FORBIDDEN)
+            return
+        self.registry = target.netloc
+        self.path = urlunsplit(("", "", target.path or "/", target.query, ""))
+        self.forward_queued(method)
+
+    def forward_queued(self, method):
+        if not REGISTRY_SLOTS.acquire(timeout=FIRST_REPLY_TIMEOUT_SECONDS):
+            raise TimeoutError("registry request queue is full")
+        try:
+            ModelHttpHandler.forward(self, method)
+        finally:
+            REGISTRY_SLOTS.release()
+
     def forward(self, method):
         target = urlsplit(self.path)
+        if self.registry is None and target.scheme == MIRROR_SCHEME:
+            self.forward_mirror(method, target)
+            return
         parts = target.path.split("/", 3)
         package_request = self.registry is not None \
             or (len(parts) == 4 and parts[1:3] == ["package", PACKAGE_HOST])
@@ -842,12 +914,7 @@ class RegistryHttpHandler(ModelHttpHandler):
         super().__init__(*arguments)
 
     def forward(self, method):
-        if not REGISTRY_SLOTS.acquire(timeout=FIRST_REPLY_TIMEOUT_SECONDS):
-            raise TimeoutError("registry request queue is full")
-        try:
-            super().forward(method)
-        finally:
-            REGISTRY_SLOTS.release()
+        self.forward_queued(method)
 
 
 class TunnelHttpHandler(ModelHttpHandler):
@@ -863,37 +930,7 @@ class TunnelHttpHandler(ModelHttpHandler):
                 or REGISTRY_HOST_PATTERN.fullmatch(host) is None:
             self.send_error(HTTP_FORBIDDEN)
             return
-        if not TUNNEL_SLOTS.acquire(timeout=CLIENT_TIMEOUT_SECONDS):
-            self.send_error(HTTP_SERVICE_UNAVAILABLE)
-            return
-        try:
-            self.tunnel(host)
-        except (OSError, ValueError) as error:
-            log_refusal(REFUSAL_ROUTE_TUNNEL, error)
-        finally:
-            TUNNEL_SLOTS.release()
-
-    def tunnel(self, host):
-        payload = json.dumps({
-            "account_id": "", "url": f"https://{host}", "method": "CONNECT",
-            "body": [], "headers": [],
-        }, separators=(",", ":")).encode()
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
-            channel.settimeout(FIRST_REPLY_TIMEOUT_SECONDS)
-            channel.connect(SOCKET_PATH)
-            write_message(channel, payload)
-            reply = read_message_while_connected(channel, self.connection)
-            if len(reply) < STATUS_BYTES + LENGTH_BYTES:
-                raise ValueError("invalid egress response")
-            status, length = struct.unpack(">HI", reply[:STATUS_BYTES + LENGTH_BYTES])
-            if status != HTTP_OK or length != TUNNEL_LENGTH:
-                self.send_error(HTTP_FORBIDDEN if status == HTTP_FORBIDDEN
-                                else HTTP_SERVICE_UNAVAILABLE)
-                return
-            channel.settimeout(None)
-            self.send_response_only(HTTP_OK)
-            self.end_headers()
-            self.forward_duplex(channel)
+        self.open_tunnel(host)
 
 
 def serve():

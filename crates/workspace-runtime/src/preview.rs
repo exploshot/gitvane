@@ -1063,7 +1063,8 @@ impl PreviewService {
         {
             return Err(invalid());
         }
-        let proposal = self.settings(source)?.ok_or_else(invalid)?.proposal;
+        let held = self.settings(source)?.ok_or_else(invalid)?.proposal;
+        let proposal = PreviewProposal { recipe: None, ..held };
         let prior = self.settings(target.clone())?.map(|settings| settings.proposal_sha256);
         let layer = PreviewProposalLayer { scope: ConfigurationScope::Repository, proposal };
         self.save_proposals(target, vec![layer], ResolutionContext::default(), prior).map(|_| ())

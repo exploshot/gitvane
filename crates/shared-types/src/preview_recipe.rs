@@ -4,6 +4,7 @@ use crate::preview::{MAX_PREVIEW_PATH_BYTES, PREVIEW_SHA256_HEX_BYTES, validate_
 
 pub const MAX_PREVIEW_RECIPE_BYTES: usize = 16 * 1024;
 pub const MAX_PREVIEW_RECIPE_FILES: usize = 8;
+const MAX_PREVIEW_UNREADABLE_FILES: usize = 2 * MAX_PREVIEW_RECIPE_FILES;
 pub const MAX_PREVIEW_SERVICES: usize = 32;
 pub const MAX_PREVIEW_SERVICE_VALUES: usize = 64;
 pub const MAX_PREVIEW_NAME_BYTES: usize = 128;
@@ -138,7 +139,7 @@ impl PreviewRecipe {
             && self.services.iter().all(PreviewRecipeService::valid)
             && self.entries.len() <= MAX_PREVIEW_SERVICE_VALUES
             && self.entries.iter().all(|entry| preview_recipe_name(entry))
-            && self.unreadable.len() <= MAX_PREVIEW_RECIPE_FILES
+            && self.unreadable.len() <= MAX_PREVIEW_UNREADABLE_FILES
             && self.unreadable.iter().all(|file| path(file))
             && serde_json::to_vec(self).is_ok_and(|bytes| bytes.len() <= MAX_PREVIEW_RECIPE_BYTES)
     }

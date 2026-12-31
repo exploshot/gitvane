@@ -6,7 +6,7 @@ mod preview_seed;
 
 use crate::sql_support::{
     PROVIDER_REPOSITORY_ID_SEED, PULL_REQUEST_ID_SEED, open_store, pull_request, scratch,
-    seed_chain, seeded_oid,
+    seed_chain, seeded_id, seeded_oid,
 };
 use shared_types::preview::{
     PREVIEW_SCHEMA_VERSION, PreviewApproval, PreviewCapabilities, PreviewCommand, PreviewIdentity,
@@ -668,4 +668,53 @@ fn the_backend_holds_for_the_repository_and_needs_a_new_approval() {
         assert_eq!(held.proposal.backend.as_ref(), Some(&backend));
         assert_eq!(held.local_authorization, None);
     }
+}
+
+#[tokio::test]
+async fn an_approved_recipe_holds_for_own_pull_requests_and_never_for_a_fork() {
+    let directory = scratch();
+    let store = open_store(directory.path());
+    seed_chain(&store, &seeded_oid("aa")).await;
+    let provider = seeded_id(PROVIDER_REPOSITORY_ID_SEED);
+    let mut identities = Vec::new();
+    for (number, seed, branch) in
+        [(31, "a1", Some("own")), (32, "a2", Some("next")), (33, "a3", None)]
+    {
+        let mut record = pull_request(&seeded_oid("aa"));
+        record.id = seeded_id(seed);
+        record.number = number;
+        record.remote_pull_request_id = format!("pr-{number}");
+        record.facts.presence.head_ref_name = true;
+        record.facts.head_ref_name = branch.map(str::to_owned);
+        store.upsert_pull_request(record.clone()).await.expect("pull request");
+        identities.push(identity("directory:1:2", provider.as_str(), record.id.as_str()));
+    }
+    identities.push(identity("directory:1:2", provider.as_str(), seeded_id("a4").as_str()));
+    let recipe = PreviewRecipe {
+        source: PreviewRecipeSource::Compose,
+        files: vec![PreviewRecipeFile { path: "compose.yaml".to_owned(), sha256: "a".repeat(64) }],
+        services: Vec::new(),
+        entries: Vec::new(),
+        unreadable: Vec::new(),
+    };
+    let approved = PreviewProposal { recipe: Some(recipe), ..proposal() };
+    let digest = approved.digest().expect("digest");
+    put_proposal(&store, identities[0].clone(), approved.clone()).expect("first");
+    store
+        .approve_preview_proposal(identities[0].clone(), digest, PreviewApproval::Configuration)
+        .expect("approve");
+    let held = |identity: &PreviewIdentity, proposal: &PreviewProposal| {
+        put_proposal(&store, identity.clone(), proposal.clone()).expect("settings");
+        let settings = store.get_preview_settings(identity.clone()).expect("read");
+        settings.expect("settings").local_authorization.is_some()
+    };
+    let mut changed = approved.clone();
+    changed.start.args.push("changed".to_owned());
+    let mut unreadable = approved.clone();
+    unreadable.recipe.as_mut().expect("recipe").unreadable.push("web/manage.py".to_owned());
+    assert!(!held(&identities[1], &changed));
+    assert!(!held(&identities[1], &unreadable));
+    assert!(held(&identities[1], &approved));
+    assert!(!held(&identities[2], &approved), "a fork asks again");
+    assert!(!held(&identities[3], &approved), "an unknown origin asks again");
 }

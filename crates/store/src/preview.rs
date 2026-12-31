@@ -19,6 +19,7 @@ use crate::engine::{
     RecordVersion, Snapshot, WriteSet,
 };
 use crate::error::store_failure;
+use crate::sql::StoredPullRequest;
 use crate::sql::repositories::pull_request::find_stored;
 use crate::{CommitOid, RecordId};
 
@@ -225,6 +226,31 @@ fn repository_scope(identity: &PreviewIdentity) -> RecordKey {
     repository_key(&identity.repository_identity).text(&identity.provider_repository_id)
 }
 
+fn stored_pull_request(
+    snapshot: &Snapshot,
+    identity: &PreviewIdentity,
+) -> Result<Option<StoredPullRequest>> {
+    let (pull_request_id, provider_repository_id) = match (
+        RecordId::parse(&identity.pull_request_id),
+        RecordId::parse(&identity.provider_repository_id),
+    ) {
+        (Ok(pull_request_id), Ok(provider_repository_id)) => {
+            (pull_request_id, provider_repository_id)
+        }
+        (Err(Error::Validation { .. }), _) | (_, Err(Error::Validation { .. })) => {
+            return Ok(None);
+        }
+        (Err(error), _) | (_, Err(error)) => return Err(error),
+    };
+    Ok(find_stored(snapshot, &pull_request_id)?
+        .filter(|stored| stored.provider_repository_id == provider_repository_id))
+}
+
+fn known_from_own_repository(snapshot: &Snapshot, identity: &PreviewIdentity) -> Result<bool> {
+    Ok(stored_pull_request(snapshot, identity)?
+        .is_some_and(|stored| stored.head_ref_name.is_some()))
+}
+
 fn use_backend(
     proposal: &mut PreviewProposal,
     layers: &mut [PreviewProposalLayer],
@@ -375,28 +401,14 @@ impl StoredPreviewSession {
 
 impl SqlStore {
     fn pull_request_is_current(&self, identity: &PreviewIdentity) -> Result<Option<bool>> {
-        let (pull_request_id, provider_repository_id) = match (
-            RecordId::parse(&identity.pull_request_id),
-            RecordId::parse(&identity.provider_repository_id),
-        ) {
-            (Ok(pull_request_id), Ok(provider_repository_id)) => {
-                (pull_request_id, provider_repository_id)
-            }
-            (Err(Error::Validation { .. }), _) | (_, Err(Error::Validation { .. })) => {
-                return Ok(None);
-            }
-            (Err(error), _) | (_, Err(error)) => return Err(error),
-        };
         let snapshot = self.durable().snapshot()?;
-        Ok(find_stored(&snapshot, &pull_request_id)?
-            .filter(|stored| stored.provider_repository_id == provider_repository_id)
-            .map(|stored| {
-                preview_revision_is_current(
-                    &identity.revision,
-                    stored.head_oid.as_str(),
-                    stored.base_oid.as_ref().map(CommitOid::as_str),
-                )
-            }))
+        Ok(stored_pull_request(&snapshot, identity)?.map(|stored| {
+            preview_revision_is_current(
+                &identity.revision,
+                stored.head_oid.as_str(),
+                stored.base_oid.as_ref().map(CommitOid::as_str),
+            )
+        }))
     }
 
     fn mutate_session<T>(
@@ -492,11 +504,14 @@ impl SqlStore {
                 .as_ref()
                 .filter(|loaded| loaded.settings.proposal_sha256 == proposal_sha256)
                 .and_then(|loaded| loaded.settings.local_authorization.clone());
-            if local_authorization.is_none() && proposal.recipe.is_some() {
+            if local_authorization.is_none()
+                && proposal.recipe.as_ref().is_some_and(|recipe| recipe.unreadable.is_empty())
+                && known_from_own_repository(snapshot, &identity)?
+            {
                 for (_, sibling) in &siblings {
                     let Some(held) = &sibling.value.local_authorization_json else { continue };
                     let held = decode::<PreviewLocalAuthorization>(held, PREVIEW_SETTINGS.name())?;
-                    if held.proposal_sha256 == proposal_sha256 {
+                    if held.secret_refs.is_empty() && held.validate(&proposal).is_ok() {
                         local_authorization = Some(held);
                         break;
                     }

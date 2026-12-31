@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use shared_errors::{CodeIndexSkip, Error};
 use shared_types::preview::{
     MAX_PREVIEW_CONFIG_BYTES, PreviewCommand, PreviewProposal, PreviewRejection,
+    validate_preview_path,
 };
 use shared_types::preview_recipe::{
     MAX_PREVIEW_RECIPE_FILES, MAX_PREVIEW_SERVICE_VALUES, MAX_PREVIEW_SERVICES, PreviewRecipe,
@@ -225,7 +226,12 @@ fn compose_services(directory: &str, text: &str) -> Option<Vec<PreviewRecipeServ
     if services.len() > MAX_PREVIEW_SERVICES {
         return None;
     }
-    services.iter().map(|(key, body)| compose_service(directory, key, body)).collect()
+    let mut services = services
+        .iter()
+        .map(|(key, body)| compose_service(directory, key, body))
+        .collect::<Option<Vec<_>>>()?;
+    services.sort_by(|left, right| left.name.cmp(&right.name));
+    Some(services)
 }
 
 fn setup_command(value: Option<&Value>) -> Option<PreviewCommand> {
@@ -279,13 +285,15 @@ fn devcontainer(
         },
         Some(_) => return Ok(None),
     };
-    if composes.len() >= MAX_PREVIEW_RECIPE_FILES - 1 {
+    if 1 + composes.len() + PROJECT_FILES.len() > MAX_PREVIEW_RECIPE_FILES {
         return Ok(None);
     }
     let mut services: Vec<PreviewRecipeService> = Vec::new();
     let mut referenced = Vec::new();
     for file in &composes {
-        let Some(path) = within(directory, file) else { return Ok(None) };
+        let path = within(directory, file)
+            .filter(|path| path != "." && validate_preview_path(path).is_ok());
+        let Some(path) = path else { return Ok(None) };
         let Some(text) = read(reader, &path)? else { return Ok(None) };
         let Some(found) = compose_services(parent(&path), &text) else { return Ok(None) };
         for service in found {
@@ -410,10 +418,8 @@ fn flake_entries(text: &str) -> Vec<String> {
     let tokens = nix_tokens(text);
     let system = |name: &str| SYSTEM_SUFFIXES.iter().any(|suffix| name.ends_with(suffix));
     let mut entries = BTreeSet::new();
-    for (start, output) in tokens.iter().enumerate() {
-        if !FLAKE_OUTPUTS.contains(output) {
-            continue;
-        }
+    let outputs = tokens.iter().enumerate().filter(|(_, token)| FLAKE_OUTPUTS.contains(*token));
+    for (start, output) in outputs.take(MAX_PREVIEW_SERVICE_VALUES) {
         let mut index = start + 1;
         let mut last = None;
         while tokens.get(index) == Some(&".") {
@@ -624,10 +630,13 @@ impl Recipes {
         }
         for file in PROJECT_FILES {
             let path = join(&root, file);
-            if recipe.files.len() < MAX_PREVIEW_RECIPE_FILES
-                && let Some(text) = read(reader, &path)?
-            {
+            if let Some(text) = read(reader, &path)? {
                 recipe.files.push(fingerprint(&path, &text));
+            } else if reader
+                .path_entry_exists(&path)
+                .map_err(|_| PreviewRejection::InvalidConfiguration)?
+            {
+                recipe.unreadable.push(path);
             }
         }
         if let Some(setup) = &found.setup

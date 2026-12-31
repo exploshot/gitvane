@@ -475,7 +475,7 @@ fn branches_above_note(
     let moved = moved_ref.and_then(|reference| reference.strip_prefix(LOCAL_BRANCH_PREFIX));
     let mut above = preview.branches_above.clone();
     above.retain(|name| Some(name.as_str()) != moved);
-    shared_types::branches_above_sentence(&above)
+    texts::consequence::branches_above(&above)
         .map(|sentence| format!("{sentence} {}", copy::GIT_WARNINGS_RESTACK))
 }
 
@@ -485,9 +485,7 @@ fn remote_warning(preview: &shared_types::OperationConsequence) -> Result<Option
     };
     let now =
         providers::contract::time::Clock::unix_seconds(&providers::contract::time::SystemClock)?;
-    let fetch_note = gitvane_core::relative_time::fetch_relative(warning.last_fetched_unix, now);
-    let text = warning.warning_text(fetch_note.as_deref());
-    Ok((!text.is_empty()).then_some(text))
+    Ok(texts::consequence::remote_rewrite(warning, now))
 }
 
 pub(crate) async fn loss_text(target: &Target, operation: DestructiveOperation) -> String {
@@ -496,7 +494,7 @@ pub(crate) async fn loss_text(target: &Target, operation: DestructiveOperation) 
         Err(_) => return copy::GIT_WARNINGS_LOSS_UNCHECKED.to_string(),
     };
     match preview {
-        Ok(preview) => views::sanitize(&preview.loss_sentences().join(" ")),
+        Ok(preview) => views::sanitize(&texts::consequence::losses(&preview).join(" ")),
         Err(_) => copy::GIT_WARNINGS_LOSS_UNCHECKED.to_string(),
     }
 }
@@ -514,7 +512,7 @@ pub(crate) async fn reset_note(target: &Target, branch: &str, target_oid: &str) 
     match preview.await {
         Ok(mut preview) => {
             preview.branches_above.retain(|name| name != branch);
-            shared_types::branches_above_sentence(&preview.branches_above)
+            texts::consequence::branches_above(&preview.branches_above)
                 .map(|sentence| views::sanitize(&sentence))
         }
         Err(_) => Some(copy::GIT_WARNINGS_ABOVE_UNCHECKED.to_string()),
@@ -539,7 +537,9 @@ pub(crate) async fn warn_rewrite_of(
         Ok(result) => {
             expect_read!(result, DestructivePreview(preview), HISTORY_PREVIEW);
             let above = branches_above_note(&preview, moved_ref);
-            for note in preview.signatures.sentence().into_iter().chain(above) {
+            for note in
+                texts::consequence::signature_loss(preview.signatures).into_iter().chain(above)
+            {
                 eprintln!("{}", views::sanitize(&note));
             }
             remote_warning(&preview)?

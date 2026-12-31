@@ -215,7 +215,7 @@ impl PreviewServiceStarter for NativeServiceStarter {
             }
             let script = plan.start_script.clone().filter(|_| scripted);
             if script.is_none() && plan.start_script.is_some() {
-                output(format!("{}\n", texts::errors::PREVIEW_SCRIPT_LEFT_OUT).as_bytes());
+                output(format!("{}\n", texts::copy::PREVIEW_SCRIPT_LEFT_OUT).as_bytes());
             }
             let data_dir = self.data_dir.clone();
             let held = plan.clone();

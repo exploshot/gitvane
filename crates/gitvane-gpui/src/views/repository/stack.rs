@@ -14,7 +14,7 @@ use gpui::{
 use gitvane_core::remote_stacks::RemoteStackGap;
 use gitvane_core::stack_land::{RememberedLanding, StackLandRun, StackLandState};
 use shared_errors::{Error, StackRejection};
-use shared_types::{AgentRunId, RefKind, StackDiscoveryState, branches_above_sentence};
+use shared_types::{AgentRunId, RefKind, StackDiscoveryState};
 use workspace_runtime::mutations::MutationOperation;
 
 use super::lfs_push::LfsResend;
@@ -615,7 +615,7 @@ impl RepositoryView {
                     return view.report_operation_error(copy::BRANCHES_ABOVE_FAILED, &error, cx);
                 }
             };
-            let Some(detail) = branches_above_sentence(&above) else {
+            let Some(detail) = texts::consequence::branches_above(&above) else {
                 return;
             };
             let stack = match stack {

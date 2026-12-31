@@ -157,7 +157,7 @@ pub use switch::*;
 pub use system_notifications::*;
 pub use terminal::*;
 pub use text::*;
-pub use texts::errors::*;
+pub use texts::copy::*;
 pub use undo::*;
 pub use working_tree::*;
 pub use worktrees_modal::*;

@@ -386,7 +386,7 @@ fn approvals_text(rows: &[SavedToolApproval]) -> Result<String, Error> {
             };
             Ok(match row.saved_at_seconds {
                 Some(saved) => {
-                    let relative = gitvane_core::relative_time::relative_short(saved, now);
+                    let relative = texts::age::age_short(saved, now);
                     let exact = providers::contract::time::Timestamp::from_epoch_seconds(saved)?;
                     format!("{line}\t{relative}\t{}", exact.as_str())
                 }

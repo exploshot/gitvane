@@ -316,7 +316,9 @@ fn own_rewrite_is_milder_only_outside_the_default_branch() {
     let own = preview.remote_rewrite.unwrap();
     assert_eq!(own.published_commits, 2);
     assert!(own.own_branch);
-    assert!(own.warning_text(None).contains("(2 on origin/feature, 2 on origin/anchor)"));
+    let counts = [("origin/anchor".to_owned(), 2), ("origin/feature".to_owned(), 2)];
+    assert_eq!(own.branches, std::collections::BTreeMap::from(counts));
+    assert_eq!(own.rewritten_branch.as_deref(), Some("feature"));
     assert_eq!(own.touches_default_branch, Some(false));
     repo.reference(ORIGIN_MAIN, fixture.tip, true, "fixture").unwrap();
     let preview =
@@ -326,27 +328,6 @@ fn own_rewrite_is_milder_only_outside_the_default_branch() {
     assert_eq!(default.published_commits, own.published_commits);
     assert_eq!(default.touches_default_branch, Some(true));
     assert!(!default.own_branch);
-}
-
-#[test]
-fn the_short_note_names_the_consequence_before_the_shortened_branches() {
-    let rewrite = shared_types::RemoteRewrite {
-        published_commits: 1,
-        capped: false,
-        incomplete: false,
-        branches: ["origin/feature", "origin/main", "origin/release"]
-            .map(|name| (name.to_owned(), 1))
-            .into(),
-        last_fetched_unix: None,
-        touches_default_branch: Some(true),
-        own_branch: false,
-        rewritten_branch: Some("main".to_owned()),
-    };
-    assert_eq!(
-        rewrite.summary_text(None),
-        "Rewriting needs a remote overwrite. Default branch: revert is safer, others may have \
-         this. 1 commit is already on origin/main and 2 more."
-    );
 }
 
 #[test]

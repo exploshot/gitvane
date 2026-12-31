@@ -1929,7 +1929,7 @@ fn preview_bar(preview: &StackPreview, stack: &Stack) -> StackPreviewBar {
         .into_iter()
         .chain([copy::stack_preview_pushes(pushes)])
         .chain(retargets)
-        .chain(preview.signatures.sentence())
+        .chain(texts::consequence::signature_loss(preview.signatures))
         .chain(preview.leaving_branches.iter().map(copy::stack_preview_leaving))
         .collect();
     StackPreviewBar {

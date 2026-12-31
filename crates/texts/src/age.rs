@@ -1,5 +1,6 @@
+use crate::copy;
+
 const RELATIVE_NOW_SECONDS: i64 = 45;
-const RELATIVE_NOW: &str = "now";
 const SECONDS_PER_MINUTE: i64 = 60;
 const SECONDS_PER_HOUR: i64 = 3_600;
 const SECONDS_PER_DAY: i64 = 86_400;
@@ -17,17 +18,6 @@ pub enum AgeUnit {
     Days,
 }
 
-impl AgeUnit {
-    const fn suffix(self) -> &'static str {
-        match self {
-            Self::Seconds => "s",
-            Self::Minutes => "m",
-            Self::Hours => "h",
-            Self::Days => "d",
-        }
-    }
-}
-
 pub fn relative_age(timestamp: i64, now: i64) -> Option<(i64, AgeUnit)> {
     let elapsed = now.saturating_sub(timestamp).max(0);
     if elapsed < RELATIVE_NOW_SECONDS {
@@ -41,14 +31,12 @@ pub fn relative_age(timestamp: i64, now: i64) -> Option<(i64, AgeUnit)> {
     Some((elapsed / SECONDS_PER_DAY, AgeUnit::Days))
 }
 
-pub fn fetch_relative(last_fetched_unix: Option<i64>, now: i64) -> Option<String> {
-    let timestamp = last_fetched_unix?;
-    (timestamp <= now).then(|| relative_short(timestamp, now))
-}
-
-pub fn relative_short(timestamp: i64, now: i64) -> String {
+pub fn age_short(timestamp: i64, now: i64) -> String {
     match relative_age(timestamp, now) {
-        Some((amount, unit)) => format!("{amount}{} ago", unit.suffix()),
-        None => RELATIVE_NOW.to_owned(),
+        None => copy::RELATIVE_NOW.to_owned(),
+        Some((amount, AgeUnit::Seconds)) => copy::ago_seconds(amount),
+        Some((amount, AgeUnit::Minutes)) => copy::ago_minutes(amount),
+        Some((amount, AgeUnit::Hours)) => copy::ago_hours(amount),
+        Some((amount, AgeUnit::Days)) => copy::ago_days(amount),
     }
 }

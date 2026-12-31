@@ -16,6 +16,22 @@ pub fn build(locales: &Path, output: &Path) -> Result<(), Error> {
     fs::write(output, generate(&english, &german)?).map_err(|error| file(output, &error))
 }
 
+pub fn build_table(source: &Path, output: &Path) -> Result<(), Error> {
+    let source = fs::read_to_string(source).map_err(|error| file(source, &error))?;
+    fs::write(output, table(&source)?).map_err(|error| file(output, &error))
+}
+
+fn table(source: &str) -> Result<String, Error> {
+    let mut rows = String::new();
+    for (key, message) in &parse(source)? {
+        let [Part::Literal(text)] = message.as_slice() else {
+            return Err(refused(format!("{key}: a note takes no argument")));
+        };
+        rows.push_str(&format!("({key:?}, {text:?}),\n"));
+    }
+    Ok(format!("const GERMAN_NOTES: &[(&str, &str)] = &[\n{rows}];\n"))
+}
+
 fn file(path: &Path, error: &std::io::Error) -> Error {
     refused(format!("{}: {error}", path.display()))
 }

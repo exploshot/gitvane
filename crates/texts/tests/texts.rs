@@ -1,9 +1,24 @@
 use std::fs;
 use std::path::Path;
 
+use shared_errors::{ErrorClass, canonical_error_code};
+use texts::errors::{error_note, slug};
 use texts::{Entry, Label, Language, Text, generate, parse, set_language};
 
 const LOCALE_ROOTS: [&str; 3] = ["locales", "../cli/locales", "../gitvane-gpui/locales"];
+const NOTES_FILE: &str = "locales/errors/de.ftl";
+const FEWEST_NOTES: usize = 800;
+const SENTENCE_SOURCES: [&str; 9] = [
+    "agents",
+    "cli",
+    "git-engine",
+    "gitvane-core",
+    "providers",
+    "shared-errors",
+    "shared-types",
+    "store",
+    "workspace-runtime",
+];
 const ENTRY: Entry = Entry { key: "greeting", english: "Hello", german: "Hallo" };
 
 const COUNTED: &str = "files = { $folder }: { $count ->\n    [one] { $count } file\n   *[other] { $count } files\n }\n";
@@ -117,4 +132,41 @@ fn equal_plural_forms_are_generated_without_a_choice() {
 fn a_brace_is_written_as_a_quoted_placeable() {
     let english = "brace = No ${\"{\"}name{\"}\"}.\n";
     assert!(generate(english, english).unwrap().contains("No ${name}."));
+}
+
+fn collect_sentences(folder: &Path, found: &mut String) {
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            collect_sentences(&path, found);
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            found.push_str(&slug(&fs::read_to_string(&path).unwrap()));
+            found.push('-');
+        }
+    }
+}
+
+#[test]
+fn every_german_note_belongs_to_an_error_code_or_a_sentence_in_the_source() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let notes = parse(&fs::read_to_string(root.join(NOTES_FILE)).unwrap()).unwrap();
+    assert!(notes.len() >= FEWEST_NOTES, "{}", notes.len());
+    let mut sentences = String::new();
+    for source in SENTENCE_SOURCES {
+        collect_sentences(&root.join("..").join(source).join("src"), &mut sentences);
+    }
+    let unknown: Vec<_> = notes
+        .keys()
+        .filter(|key| canonical_error_code(&key.replace('-', "_")).is_none())
+        .filter(|key| !sentences.contains(&format!("{key}-")))
+        .collect();
+    assert!(unknown.is_empty(), "{unknown:?}");
+}
+
+#[test]
+fn a_sentence_has_its_own_note_before_the_code() {
+    let refused = ErrorClass::Refused;
+    let full = error_note("validation", refused, "the disk is full");
+    assert_eq!(full, "Die Festplatte ist voll.");
+    assert_eq!(error_note("tag_exists", refused, "unknown"), "Den Tag gibt es bereits.");
 }

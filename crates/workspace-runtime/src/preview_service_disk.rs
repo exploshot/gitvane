@@ -428,13 +428,13 @@ impl ServiceDiskHost {
             .saturating_add(MAX_PREVIEW_SERVICE_DISK_BYTES);
         let disk = run_blocking(DISK_OPERATION, move || {
             if !BuildCacheDisk::has_room(&data_dir, &key, BUILD_CACHE_DISK_BYTES, beside)? {
-                return Ok(Err(texts::errors::PREVIEW_CACHE_WITHOUT_ROOM));
+                return Ok(Err(texts::copy::PREVIEW_CACHE_WITHOUT_ROOM));
             }
             let disk = BuildCacheDisk::lease(&data_dir, &key, BUILD_CACHE_DISK_BYTES)?;
-            Ok(disk.ok_or(texts::errors::PREVIEW_CACHE_IN_USE))
+            Ok(disk.ok_or(texts::copy::PREVIEW_CACHE_IN_USE))
         })
         .await?;
-        (sources.output)(format!("{}\n", texts::errors::PREVIEW_FIRST_BUILD).as_bytes());
+        (sources.output)(format!("{}\n", texts::copy::PREVIEW_FIRST_BUILD).as_bytes());
         let disk = match disk {
             Ok(disk) => disk,
             Err(line) => {

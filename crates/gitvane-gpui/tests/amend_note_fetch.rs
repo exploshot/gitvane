@@ -45,7 +45,7 @@ fn the_amend_note_names_how_long_ago_the_remotes_were_fetched() {
     let Some(note) = RemoteRewriteNote::of(&read) else {
         panic!("expected a note for a published rewrite");
     };
-    assert!(note.summary.ends_with("Fetched 2h ago."), "{}", note.summary);
+    assert!(note.summary.ends_with("Last fetch: 2h ago."), "{}", note.summary);
 }
 
 #[test]
@@ -54,7 +54,7 @@ fn the_amend_note_says_the_fetch_time_is_unknown() {
     let Some(note) = RemoteRewriteNote::of(&read) else {
         panic!("expected a note for a published rewrite");
     };
-    assert!(note.summary.ends_with(copy::AMEND_NOTE_FETCH_UNKNOWN.as_str()), "{}", note.summary);
+    assert!(note.summary.ends_with(copy::REWRITE_LAST_FETCH_UNKNOWN.as_str()), "{}", note.summary);
 }
 
 #[test]
@@ -81,7 +81,25 @@ fn a_fetch_time_in_the_future_is_unknown_in_the_note_and_the_hover() {
     let Some(note) = RemoteRewriteNote::of(&read) else {
         panic!("expected a note for a published rewrite");
     };
-    assert!(note.summary.ends_with(copy::AMEND_NOTE_FETCH_UNKNOWN.as_str()), "{}", note.summary);
+    assert!(note.summary.ends_with(copy::REWRITE_LAST_FETCH_UNKNOWN.as_str()), "{}", note.summary);
     assert!(!note.full.contains("ago"), "{}", note.full);
-    assert!(note.full.contains("not known"), "{}", note.full);
+    assert!(note.full.contains("unknown"), "{}", note.full);
+}
+
+#[test]
+fn the_short_note_names_the_consequence_before_the_shortened_branches() {
+    let mut rewrite = rewrite(None);
+    rewrite.branches =
+        ["origin/feature", "origin/main", "origin/release"].map(|name| (name.to_owned(), 1)).into();
+    rewrite.touches_default_branch = Some(true);
+    rewrite.rewritten_branch = Some("main".to_owned());
+    let Some(note) = RemoteRewriteNote::of(&ConsequenceRead::Ready(Box::new(consequence(rewrite))))
+    else {
+        panic!("expected a note for a published rewrite");
+    };
+    assert_eq!(
+        note.summary.as_ref(),
+        "Rewriting needs a remote overwrite. Default branch: revert is safer, others may have \
+         this. 1 commit is already on origin/main and 2 more. Last fetch unknown."
+    );
 }

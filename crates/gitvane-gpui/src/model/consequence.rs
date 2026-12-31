@@ -1,11 +1,14 @@
 use std::time::SystemTime;
 use texts::Caption;
+use texts::consequence::{
+    branches_above, losses, remote_rewrite, remote_rewrite_summary, signature_loss,
+};
 
 use gpui::SharedString;
-use shared_types::{ConsequenceBlocker, OperationConsequence, branches_above_sentence};
+use shared_types::{ConsequenceBlocker, OperationConsequence};
 
 use super::rebase::short_oid;
-use super::times::{epoch_seconds, fetch_relative};
+use super::times::epoch_seconds;
 use crate::copy;
 
 #[derive(Debug, Clone)]
@@ -154,12 +157,11 @@ fn consequence_lines(consequence: &OperationConsequence) -> Vec<SharedString> {
     consequence
         .remote_rewrite
         .as_ref()
-        .map(|warning| warning.warning_text(current_fetch_note(warning).as_deref()))
+        .and_then(|warning| remote_rewrite(warning, epoch_seconds(SystemTime::now())))
         .into_iter()
-        .filter(|line| !line.is_empty())
-        .chain(consequence.signatures.sentence())
-        .chain(consequence.loss_sentences())
-        .chain(branches_above_sentence(&consequence.branches_above))
+        .chain(signature_loss(consequence.signatures))
+        .chain(losses(consequence))
+        .chain(branches_above(&consequence.branches_above))
         .chain(sections.into_iter().filter(|(_, entries)| !entries.is_empty()).flat_map(
             |(label, entries)| {
                 std::iter::once(copy::consequence_heading(label.as_str(), entries.len()))
@@ -196,14 +198,12 @@ impl RemoteRewriteNote {
                 Some(Self::same(copy::REMOTE_CHECK_UNKNOWN))
             }
             ConsequenceRead::Ready(consequence) => {
+                let now = epoch_seconds(SystemTime::now());
                 let published = consequence.remote_rewrite.as_ref().and_then(|warning| {
-                    let fetch_note = current_fetch_note(warning);
-                    let full = warning.warning_text(fetch_note.as_deref());
-                    (!full.is_empty())
-                        .then(|| (amend_summary(warning, fetch_note.as_deref()), full))
+                    remote_rewrite_summary(warning, now).zip(remote_rewrite(warning, now))
                 });
-                let above = branches_above_sentence(&consequence.branches_above);
-                let lines = consequence.signatures.sentence().into_iter().chain(above);
+                let above = branches_above(&consequence.branches_above);
+                let lines = signature_loss(consequence.signatures).into_iter().chain(above);
                 let (summary, full): (Vec<_>, Vec<_>) =
                     published.into_iter().chain(lines.map(|line| (line.clone(), line))).unzip();
                 (!full.is_empty()).then(|| Self {
@@ -212,25 +212,6 @@ impl RemoteRewriteNote {
                 })
             }
         }
-    }
-}
-
-fn current_fetch_note(warning: &shared_types::RemoteRewrite) -> Option<String> {
-    let now = epoch_seconds(SystemTime::now());
-    fetch_relative(warning.last_fetched_unix, now)
-}
-
-fn amend_summary(warning: &shared_types::RemoteRewrite, fetch_note: Option<&str>) -> String {
-    if warning.published_commits == 0 {
-        return warning.summary_text(fetch_note);
-    }
-    format!("{} {}", warning.summary_text(fetch_note), fetched_clause(fetch_note))
-}
-
-fn fetched_clause(fetch_note: Option<&str>) -> String {
-    match fetch_note {
-        Some(note) => copy::amend_note_fetched(note),
-        None => copy::AMEND_NOTE_FETCH_UNKNOWN.to_owned(),
     }
 }
 

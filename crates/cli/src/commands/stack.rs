@@ -1135,7 +1135,7 @@ async fn restack(local: &Local, stack_id: String) -> Result<Output, Failure> {
     for branch_name in &preview.leaving_branches {
         eprintln!("{}", views::stack::leaving(branch_name));
     }
-    if let Some(sentence) = preview.signatures.sentence() {
+    if let Some(sentence) = texts::consequence::signature_loss(preview.signatures) {
         eprintln!("{sentence}");
     }
     let job = stack_job_id();

@@ -1,4 +1,3 @@
-pub use crate::copy::{ago_long as relative_long, ago_short as relative_short, fetch_relative};
 use crate::symbols;
 use std::fmt::Display;
 use std::time::SystemTime;
@@ -7,6 +6,8 @@ use chrono::{DateTime, Local, TimeZone, Utc};
 use shared_errors::{Error, Result};
 
 use crate::copy;
+pub use crate::copy::ago_long as relative_long;
+pub use texts::age::age_short as relative_short;
 
 pub const MILLIS_PER_SECOND: i64 = 1_000;
 pub(crate) const SECONDS_PER_MINUTE: i64 = 60;

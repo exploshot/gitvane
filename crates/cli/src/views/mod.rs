@@ -145,7 +145,7 @@ pub fn error(code: &str, class: ErrorClass, message: &str) -> String {
         Language::German => format!(
             "{} {}\n{COLUMN_GAP}{}\n",
             copy::ERROR_LEAD,
-            error_note(code, class),
+            error_note(code, class, message),
             sanitize(message)
         ),
     }

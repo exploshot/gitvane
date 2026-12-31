@@ -22,6 +22,7 @@ use shared_errors::{
 };
 use shared_types::agent_tooling::redact_tool_text_credentials;
 use shared_types::companion::{CompanionActionRecord, CompanionOutcome};
+use texts::errors::error_note;
 use texts::{Caption, Label, Language, language};
 use tokio::sync::broadcast;
 
@@ -248,7 +249,7 @@ pub fn failure_note(error: &Error) -> String {
         other => {
             let detail = failure_detail(other);
             if language() != Language::English && detail == other.to_string() {
-                copy::error_note(other.code(), other.class()).to_owned()
+                error_note(other.code(), other.class(), &detail).to_owned()
             } else {
                 plain_line(&detail)
             }

@@ -19,6 +19,7 @@ gpui = ["dep:gpui"]
 [dependencies]
 gpui = { workspace = true, optional = true }
 shared-errors = { workspace = true }
+shared-types = { workspace = true }
 
 [[test]]
 name = "texts_integration"

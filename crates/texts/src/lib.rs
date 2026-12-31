@@ -1,10 +1,16 @@
 extern crate self as texts;
 
+pub mod age;
+pub mod consequence;
 pub mod errors;
 mod generate;
 mod language;
 mod pattern;
 
-pub use generate::{build, generate};
+pub mod copy {
+    include!(concat!(env!("OUT_DIR"), "/texts.rs"));
+}
+
+pub use generate::{build, build_table, generate};
 pub use language::{Caption, Entry, Label, Language, Number, Text, language, set_language};
 pub use pattern::{ATTRIBUTES, Message, Part, parse};

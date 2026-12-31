@@ -224,12 +224,7 @@ fn preview_text(preview: &BranchIntegrationPreview, now: i64) -> String {
         let rebase = match candidate
             .remote_rewrite
             .as_ref()
-            .map(|warning| {
-                let fetch_note =
-                    gitvane_core::relative_time::fetch_relative(warning.last_fetched_unix, now);
-                warning.warning_text(fetch_note.as_deref())
-            })
-            .filter(|warning| !warning.is_empty())
+            .and_then(|warning| texts::consequence::remote_rewrite(warning, now))
         {
             Some(warning) => format!("{rebase}. {warning}"),
             None => rebase,

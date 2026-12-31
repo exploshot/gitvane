@@ -121,7 +121,6 @@ graph-column-message = Commit-Nachricht
 graph-column-author = Autor
 graph-column-when = Wann
 graph-column-sha = SHA
-relative-now = jetzt
 graph-wip-label = WIP
 graph-wip-current = Aktueller Arbeitsbereich
 graph-wip-modified = M

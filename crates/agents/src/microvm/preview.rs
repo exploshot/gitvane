@@ -525,11 +525,11 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             locked(&state).push_host_line(USER_LAYER_LEFT_OUT);
         }
         if reused {
-            locked(&state).push_host_line(&format!("{}\n", texts::errors::PREVIEW_STATE_REUSED));
+            locked(&state).push_host_line(&format!("{}\n", texts::copy::PREVIEW_STATE_REUSED));
         }
         for name in frontend.iter().flat_map(|frontend| &frontend.unset) {
             locked(&state)
-                .push_host_line(&format!("{}\n", texts::errors::preview_variable_unset(name)));
+                .push_host_line(&format!("{}\n", texts::copy::preview_variable_unset(name)));
         }
         let egress = match reused {
             true => Ok(None),
@@ -1013,8 +1013,7 @@ fn launch_tasks(
     if let (Some(watch), Some(slot)) = (&services_watch, slot)
         && let Err(error) = keep_state(watch, scratch, slot, stopped)
     {
-        locked(state)
-            .push_host_line(&format!("{}\n", texts::errors::preview_state_not_kept(error)));
+        locked(state).push_host_line(&format!("{}\n", texts::copy::preview_state_not_kept(error)));
     }
     let start_environment = frontend
         .iter()

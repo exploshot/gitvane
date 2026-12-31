@@ -1,4 +1,4 @@
-use gitvane_core::relative_time::{AgeUnit, relative_age};
+use texts::age::{AgeUnit, relative_age};
 
 const THOUSANDS_GROUP: usize = 3;
 const BYTE_UNITS: [&str; 3] = ["KiB", "MiB", "GiB"];
@@ -38,21 +38,6 @@ pub fn scaled_bytes(bytes: u128) -> String {
         }
     }
     format!("{} {BYTE_LAST_UNIT}", decimal(value / step, 1))
-}
-
-pub fn ago_short(timestamp: i64, now: i64) -> String {
-    match relative_age(timestamp, now) {
-        None => super::RELATIVE_NOW.to_owned(),
-        Some((amount, AgeUnit::Seconds)) => super::ago_seconds(amount),
-        Some((amount, AgeUnit::Minutes)) => super::ago_minutes(amount),
-        Some((amount, AgeUnit::Hours)) => super::ago_hours(amount),
-        Some((amount, AgeUnit::Days)) => super::ago_days(amount),
-    }
-}
-
-pub fn fetch_relative(last_fetched_unix: Option<i64>, now: i64) -> Option<String> {
-    let timestamp = last_fetched_unix?;
-    (timestamp <= now).then(|| ago_short(timestamp, now))
 }
 
 pub fn ago_long(now: i64, timestamp: i64) -> String {

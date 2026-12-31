@@ -1,82 +1,52 @@
+use std::borrow::Cow;
+
 use shared_errors::ErrorClass;
 
-use crate::Text;
+use crate::{Language, Text, copy, language};
 
-include!(concat!(env!("OUT_DIR"), "/texts.rs"));
+include!(concat!(env!("OUT_DIR"), "/errors.rs"));
 
-pub fn error_note(code: &str, class: ErrorClass) -> Text {
-    match code {
-        "authentication" => ERROR_AUTHENTICATION,
-        "account_refused" => ERROR_ACCOUNT_REFUSED,
-        "missing_credential" => ERROR_MISSING_CREDENTIAL,
-        "credential_helper" => ERROR_CREDENTIAL_HELPER,
-        "provider_account_mismatch" => ERROR_PROVIDER_ACCOUNT_MISMATCH,
-        "ai_help_key_required" => ERROR_AI_HELP_KEY_REQUIRED,
-        "ai_help_wrong_key" => ERROR_AI_HELP_WRONG_KEY,
-        "push_non_fast_forward" => ERROR_PUSH_NON_FAST_FORWARD,
-        "push_overwrite_refused" => ERROR_PUSH_OVERWRITE_REFUSED,
-        "merge_conflict" => ERROR_MERGE_CONFLICT,
-        "rebase_conflict" => ERROR_REBASE_CONFLICT,
-        "pull_conflict" => ERROR_PULL_CONFLICT,
-        "revert_conflict" => ERROR_REVERT_CONFLICT,
-        "patch_conflict" => ERROR_PATCH_CONFLICT,
-        "stale_hunk_selection" => ERROR_STALE_HUNK_SELECTION,
-        "working_file_stale" => ERROR_WORKING_FILE_STALE,
-        "ref_old_value_mismatch" => ERROR_REF_OLD_VALUE_MISMATCH,
-        "settings_edit_chord_conflict" => ERROR_SETTINGS_EDIT_CHORD_CONFLICT,
-        "conflict_markers" => ERROR_CONFLICT_MARKERS,
-        "checkout_refused" => ERROR_CHECKOUT_REFUSED,
-        "branch_mutation_refused" => ERROR_BRANCH_MUTATION_REFUSED,
-        "rebase_in_progress" => ERROR_REBASE_IN_PROGRESS,
-        "tag_exists" => ERROR_TAG_EXISTS,
-        "worktree_remove_dirty" => ERROR_WORKTREE_REMOVE_DIRTY,
-        "worktree_branch_checked_out" => ERROR_WORKTREE_BRANCH_CHECKED_OUT,
-        "commit_hook_rejected" => ERROR_COMMIT_HOOK_REJECTED,
-        "signing_failed" => ERROR_SIGNING_FAILED,
-        "repository_already_exists" => ERROR_REPOSITORY_ALREADY_EXISTS,
-        "repository_foreign_owner" => ERROR_REPOSITORY_FOREIGN_OWNER,
-        "provider_permission_denied" => ERROR_PROVIDER_PERMISSION_DENIED,
-        "provider_account_disconnected" => ERROR_PROVIDER_ACCOUNT_DISCONNECTED,
-        "git_contention" => ERROR_GIT_CONTENTION,
-        "store_busy" => ERROR_STORE_BUSY,
-        "repository_lease_busy" => ERROR_REPOSITORY_LEASE_BUSY,
-        "scheduler_saturated" => ERROR_SCHEDULER_SATURATED,
-        "agent_run_capacity" => ERROR_AGENT_RUN_CAPACITY,
-        "worktree_locked_by_agent" => ERROR_WORKTREE_LOCKED_BY_AGENT,
-        "git_ref_not_found" => ERROR_GIT_REF_NOT_FOUND,
-        "revision_not_found" => ERROR_REVISION_NOT_FOUND,
-        "revision_file_not_found" => ERROR_REVISION_FILE_NOT_FOUND,
-        "remote_branch_unavailable" => ERROR_REMOTE_BRANCH_UNAVAILABLE,
-        "record_not_found" => ERROR_RECORD_NOT_FOUND,
-        "job_not_found" => ERROR_JOB_NOT_FOUND,
-        "transport_dns" => ERROR_TRANSPORT_DNS,
-        "transport_unreachable" => ERROR_TRANSPORT_UNREACHABLE,
-        "transport_timeout" => ERROR_TRANSPORT_TIMEOUT,
-        "transport_connection_refused" => ERROR_TRANSPORT_CONNECTION_REFUSED,
-        "transport_connection_closed" => ERROR_TRANSPORT_CONNECTION_CLOSED,
-        "transport_host_key" => ERROR_TRANSPORT_HOST_KEY,
-        "transport_repository_not_found" => ERROR_TRANSPORT_REPOSITORY_NOT_FOUND,
-        "remote_connect" => ERROR_REMOTE_CONNECT,
-        "operation_timed_out" => ERROR_OPERATION_TIMED_OUT,
-        "guest_layer_build_failed" => ERROR_GUEST_LAYER_BUILD_FAILED,
-        "preview_service_refused" => ERROR_PREVIEW_SERVICE_REFUSED,
-        "preview_script_stopped" => ERROR_PREVIEW_SCRIPT_STOPPED,
-        "preview_start_stopped" => ERROR_PREVIEW_START_STOPPED,
-        "preview_port_unavailable" => ERROR_PREVIEW_PORT_UNAVAILABLE,
-        _ => class_note(class),
+pub fn error_note(code: &str, class: ErrorClass, message: &str) -> &'static str {
+    match german(message).or_else(|| german(code)) {
+        Some(note) => note,
+        None => class_note(class).as_str(),
     }
+}
+
+pub fn shown(sentence: &str) -> Cow<'_, str> {
+    match language() {
+        Language::English => Cow::Borrowed(sentence),
+        Language::German => german(sentence).map_or(Cow::Borrowed(sentence), Cow::Borrowed),
+    }
+}
+
+fn german(sentence: &str) -> Option<&'static str> {
+    let slug = slug(sentence);
+    let found = GERMAN_NOTES.binary_search_by_key(&slug.as_str(), |(key, _)| *key).ok()?;
+    Some(GERMAN_NOTES[found].1)
+}
+
+pub fn slug(sentence: &str) -> String {
+    let words = sentence.to_ascii_lowercase();
+    words
+        .split(|character: char| !character.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+        .trim_start_matches(|character: char| !character.is_ascii_lowercase())
+        .to_owned()
 }
 
 fn class_note(class: ErrorClass) -> Text {
     match class {
-        ErrorClass::InvalidInput => ERROR_CLASS_INVALID_INPUT,
-        ErrorClass::NotFound => ERROR_CLASS_NOT_FOUND,
-        ErrorClass::Refused => ERROR_CLASS_REFUSED,
-        ErrorClass::Conflict => ERROR_CLASS_CONFLICT,
-        ErrorClass::Busy => ERROR_CLASS_BUSY,
-        ErrorClass::Credential => ERROR_CLASS_CREDENTIAL,
-        ErrorClass::Transport => ERROR_CLASS_TRANSPORT,
-        ErrorClass::Unavailable => ERROR_CLASS_UNAVAILABLE,
-        ErrorClass::Internal => ERROR_CLASS_INTERNAL,
+        ErrorClass::InvalidInput => copy::ERROR_CLASS_INVALID_INPUT,
+        ErrorClass::NotFound => copy::ERROR_CLASS_NOT_FOUND,
+        ErrorClass::Refused => copy::ERROR_CLASS_REFUSED,
+        ErrorClass::Conflict => copy::ERROR_CLASS_CONFLICT,
+        ErrorClass::Busy => copy::ERROR_CLASS_BUSY,
+        ErrorClass::Credential => copy::ERROR_CLASS_CREDENTIAL,
+        ErrorClass::Transport => copy::ERROR_CLASS_TRANSPORT,
+        ErrorClass::Unavailable => copy::ERROR_CLASS_UNAVAILABLE,
+        ErrorClass::Internal => copy::ERROR_CLASS_INTERNAL,
     }
 }

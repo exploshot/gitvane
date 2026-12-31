@@ -11,12 +11,16 @@ const MANIFEST_VARIABLE: &str = "CARGO_MANIFEST_DIR";
 const OUTPUT_VARIABLE: &str = "OUT_DIR";
 const LOCALES_FOLDER: &str = "locales";
 const TEXTS_FILE: &str = "texts.rs";
+const ERRORS_SOURCE: &str = "errors/de.ftl";
+const ERRORS_FILE: &str = "errors.rs";
 
 fn main() -> Result<(), Error> {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed={LOCALES_FOLDER}");
     let locales = folder(MANIFEST_VARIABLE)?.join(LOCALES_FOLDER);
-    generate::build(&locales, &folder(OUTPUT_VARIABLE)?.join(TEXTS_FILE))
+    let output = folder(OUTPUT_VARIABLE)?;
+    generate::build_table(&locales.join(ERRORS_SOURCE), &output.join(ERRORS_FILE))?;
+    generate::build(&locales, &output.join(TEXTS_FILE))
 }
 
 fn folder(variable: &str) -> Result<PathBuf, Error> {

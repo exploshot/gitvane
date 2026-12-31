@@ -10,8 +10,8 @@ use shared_types::{
     BranchDivergedEvidence, BranchGoneUniqueContentEvidence, BranchHygieneEntry,
     BranchHygieneReport, BranchHygieneVerdict, BranchLandedEvidence, BranchScanLimitEvidence,
     BranchSupersededEvidence, BranchTipUnresolvedCause, BranchUnclassifiedReason,
-    BranchWorktreeBinding, BranchWorktreeCleanliness, StackMergeDetection, StackMergeKind,
-    StackMergeProviderHint,
+    BranchWorktreeBinding, BranchWorktreeCleanliness, LandedBranch, StackMergeDetection,
+    StackMergeKind, StackMergeProviderHint,
 };
 
 use crate::checkout::reason_text;
@@ -263,7 +263,7 @@ pub struct LocalBranchScan {
 pub(crate) fn landed_note(
     repository: &Repository,
     branch_name: &str,
-) -> Result<Option<String>, Error> {
+) -> Result<Option<LandedBranch>, Error> {
     let failed = |err| git_err(OPERATION, err);
     let Some(path) = repository.workdir().and_then(Path::to_str) else {
         return Ok(None);
@@ -306,9 +306,12 @@ pub(crate) fn landed_note(
         let target = base
             .trim_start_matches(LOCAL_BRANCH_REF_PREFIX)
             .trim_start_matches(REMOTE_BRANCH_REF_PREFIX);
-        return Ok(Some(format!(
-            "{branch_name} landed as {oid:.SHORT_OID_LENGTH$} on {target} \"{subject}\"."
-        )));
+        return Ok(Some(LandedBranch {
+            branch: branch_name.to_owned(),
+            commit: oid.chars().take(SHORT_OID_LENGTH).collect(),
+            target: target.to_owned(),
+            subject,
+        }));
     }
     Ok(None)
 }

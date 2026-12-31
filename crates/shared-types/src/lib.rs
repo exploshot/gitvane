@@ -2418,9 +2418,18 @@ pub struct OperationConsequence {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub branches_above: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub landed: Vec<String>,
+    pub landed: Vec<LandedBranch>,
     #[serde(default, skip_serializing_if = "SignatureLoss::is_none")]
     pub signatures: SignatureLoss,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LandedBranch {
+    pub branch: String,
+    pub commit: String,
+    pub target: String,
+    pub subject: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -2433,21 +2442,6 @@ impl SignatureLoss {
     pub fn is_none(&self) -> bool {
         self.commits == 0
     }
-
-    pub fn sentence(&self) -> Option<String> {
-        (!self.is_none())
-            .then(|| format!("{} signed commit(s) lose their signature.", self.commits))
-    }
-}
-
-pub fn branches_above_sentence(branches: &[String]) -> Option<String> {
-    let mut named = branches.iter().take(MAX_NAMED_BRANCHES).cloned().collect::<Vec<_>>();
-    if branches.len() > MAX_NAMED_BRANCHES {
-        named.push(format!("{} more", branches.len() - MAX_NAMED_BRANCHES));
-    }
-    (!named.is_empty()).then(|| {
-        format!("Branches built on rewritten commits keep the old ones: {}.", named.join(", "))
-    })
 }
 
 impl OperationConsequence {
@@ -2467,62 +2461,6 @@ impl OperationConsequence {
             landed: Vec::new(),
             signatures: SignatureLoss::default(),
         }
-    }
-
-    pub fn loss_sentences(&self) -> Vec<String> {
-        let Some(loss) = &self.loss else {
-            return self.landed.clone();
-        };
-        let at_least = if self.truncated { "At least " } else { "" };
-        let mut sentences = match loss {
-            DeletionLoss::Branches { merged, published } => vec![
-                match self.discarded_commits.len() {
-                    0 => "No commits are lost: another branch, tag or HEAD keeps them.".to_owned(),
-                    lost => {
-                        format!("{at_least}{lost} commit(s) would be reachable from nowhere else.")
-                    }
-                },
-                match merged {
-                    Some(true) => "Merged: yes.",
-                    Some(false) => "Merged: no.",
-                    None => "Merged: not known.",
-                }
-                .to_owned(),
-                if *published { "Published: yes." } else { "Published: no." }.to_owned(),
-            ],
-            DeletionLoss::Tag { commit_reachable } => vec![
-                match commit_reachable {
-                    Some(true) => "The tagged commit stays reachable without this tag.",
-                    Some(false) => "Nothing else reaches the tagged commit.",
-                    None => "Whether the tagged object stays reachable is not known.",
-                }
-                .to_owned(),
-            ],
-            DeletionLoss::Stash { files, only_copy } => vec![
-                format!("{at_least}{files} file(s) are in this stash."),
-                if *only_copy {
-                    "No branch or tag holds these changes: this is the only copy."
-                } else {
-                    "A branch or tag also holds this commit."
-                }
-                .to_owned(),
-            ],
-            DeletionLoss::Files { files, bytes, unsaved } => vec![
-                format!("{at_least}{files} file(s), {bytes} bytes on disk."),
-                match *unsaved {
-                    0 => "A copy is kept under Discarded changes.".to_owned(),
-                    lost if lost == *files => {
-                        format!("No copy can be kept: {lost} file(s) would be gone for good.")
-                    }
-                    lost => format!(
-                        "{lost} file(s) cannot be saved and would be gone for good; a copy of \
-                         the rest is kept under Discarded changes."
-                    ),
-                },
-            ],
-        };
-        sentences.extend(self.landed.iter().cloned());
-        sentences
     }
 }
 
@@ -2544,95 +2482,7 @@ pub struct RemoteRewrite {
     pub rewritten_branch: Option<String>,
 }
 
-const INCOMPLETE_CHECK_TEXT: &str =
-    "Could not check all remote branches. These commits might already be on a remote.";
-
 pub const MAX_CONSEQUENCE_ENTRIES: usize = 5_000;
-const MAX_NAMED_BRANCHES: usize = 3;
-
-impl RemoteRewrite {
-    fn sorted_branches(&self) -> Vec<(&String, &usize)> {
-        let mut branches = self.branches.iter().collect::<Vec<_>>();
-        branches.sort_by_key(|(name, _)| {
-            self.rewritten_branch.as_deref() != name.split_once('/').map(|(_, local)| local)
-        });
-        branches
-    }
-
-    fn places_text(&self) -> String {
-        let branches = self.sorted_branches();
-        let mut places = branches
-            .into_iter()
-            .take(MAX_NAMED_BRANCHES)
-            .map(|(name, count)| match self.published_commits {
-                1 => name.clone(),
-                _ => format!("{count} on {name}"),
-            })
-            .collect::<Vec<_>>();
-        if self.branches.len() > MAX_NAMED_BRANCHES {
-            places.push(format!("{} more", self.branches.len() - MAX_NAMED_BRANCHES));
-        }
-        places.join(", ")
-    }
-
-    fn places_text_short(&self) -> String {
-        let mut branches = self.sorted_branches().into_iter();
-        match branches.next() {
-            None => String::new(),
-            Some((name, _)) => match branches.count() {
-                0 => name.clone(),
-                rest => format!("{name} and {rest} more"),
-            },
-        }
-    }
-
-    fn consequence_sentence(&self) -> &'static str {
-        match (self.touches_default_branch, self.own_branch) {
-            (Some(true), _) => "Default branch: revert is safer, others may have this.",
-            (_, true) => "These are your commits.",
-            _ => "Others may have this work.",
-        }
-    }
-
-    fn published_sentence(&self, places: String) -> String {
-        match (self.published_commits, self.capped) {
-            (1, false) => format!("1 commit is already on {places}"),
-            (count, false) => format!("{count} commits are already on a remote ({places})"),
-            (count, true) => {
-                format!("At least {count} commits are already on a remote ({places})")
-            }
-        }
-    }
-
-    pub fn warning_text(&self, fetch_note: Option<&str>) -> String {
-        if self.published_commits == 0 {
-            return match (self.capped, self.incomplete) {
-                (true, _) => format!(
-                    "Only the newest {MAX_CONSEQUENCE_ENTRIES} commits were checked; none were found on a remote. Older commits might already be published."
-                ),
-                (false, true) => INCOMPLETE_CHECK_TEXT.to_owned(),
-                (false, false) => String::new(),
-            };
-        }
-        let published = self.published_sentence(self.places_text());
-        let warning = format!(
-            "{published}. {} Rewriting needs a remote overwrite.",
-            self.consequence_sentence()
-        );
-        match fetch_note {
-            Some(note) => format!("{warning} Last fetch: {note}."),
-            None => format!("{warning} The time of the last fetch is not known."),
-        }
-    }
-
-    pub fn summary_text(&self, fetch_note: Option<&str>) -> String {
-        if self.published_commits == 0 {
-            return self.warning_text(fetch_note);
-        }
-        let published = self.published_sentence(self.places_text_short());
-        format!("Rewriting needs a remote overwrite. {} {published}.", self.consequence_sentence())
-    }
-}
 
 mod feedback;
 pub use feedback::{

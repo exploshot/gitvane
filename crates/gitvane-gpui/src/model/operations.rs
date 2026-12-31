@@ -15,7 +15,7 @@ use workspace_runtime::mutations::{HeadState, MutationOperation, MutationResult}
 use super::conflicts::{ConflictScope, ConflictSide, ConflictsModel, HunkPick};
 use super::rebase::{BoundsField, PageMove, RebaseDraft, StepMove};
 use super::repository::{OperationKind, RepositoryData};
-use super::times::{epoch_seconds, fetch_relative};
+use super::times::epoch_seconds;
 use crate::copy;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -283,10 +283,7 @@ impl IntegrationDialog {
 
     pub fn rewrite_warning(&self) -> Option<String> {
         let warning = self.candidate()?.remote_rewrite.as_ref()?;
-        let now = epoch_seconds(SystemTime::now());
-        let fetch_note = fetch_relative(warning.last_fetched_unix, now);
-        let text = warning.warning_text(fetch_note.as_deref());
-        (!text.is_empty()).then_some(text)
+        texts::consequence::remote_rewrite(warning, epoch_seconds(SystemTime::now()))
     }
 
     pub fn moved_commits(&self) -> &[String] {

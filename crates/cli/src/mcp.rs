@@ -161,6 +161,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "ai.consent",
     "ai.forget",
     "settings.set",
+    "settings.unset",
     "issue.jira.transition",
     "issue.jira.comment",
     "issue.jira.link-pr",
@@ -335,7 +336,7 @@ const AUTHORIZED_CONFLICT_TOOLS: [&str; 2] = ["agent.conflict.dispatch", "agent.
 const PATH_INSPECTION_TOOLS: [&str; 2] = ["repo.path.canonicalize", "repo.path.probe"];
 const AUTHORIZED_RETENTION_TOOL: &str = "agent.model.retention.set";
 const EXECUTABLE_PARENT_TOOL: &str = "graph";
-const EXCLUDED_REPOSITORY_TOOLS: [&str; 11] = [
+const EXCLUDED_REPOSITORY_TOOLS: [&str; 12] = [
     "repo.open",
     "repo.recent.set",
     "repo.recent.remove",
@@ -346,6 +347,7 @@ const EXCLUDED_REPOSITORY_TOOLS: [&str; 11] = [
     "repo.grant",
     "repo.settings.show",
     "repo.settings.set",
+    "repo.settings.unset",
     "remote.auto-fetch",
 ];
 const EXCLUDED_OPERATOR_TOOLS: [&str; 23] = [

@@ -140,7 +140,9 @@ fn valid_program(value: &str) -> bool {
 
 pub fn set_global_signing_value(key: &str, value: &str) -> Result<(), Error> {
     let global = crate::caller_config::global_files(None, true)?;
-    let reset = matches!(key, KEY_KEY | PROGRAM_KEY | SSH_PROGRAM_KEY) && value.is_empty();
+    let reset =
+        matches!(key, FORMAT_KEY | COMMIT_KEY | TAG_KEY | KEY_KEY | PROGRAM_KEY | SSH_PROGRAM_KEY)
+            && value.is_empty();
     let mut removed = Vec::new();
     (|| loop {
         let level = match global.get_entry(key) {

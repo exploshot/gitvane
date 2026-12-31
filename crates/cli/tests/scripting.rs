@@ -143,3 +143,19 @@ fn ls_files_reads_pathspecs_from_the_current_directory() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(String::from_utf8(output.stdout).unwrap(), format!("{}\n", common::NESTED));
 }
+
+#[test]
+fn settings_unset_restores_the_default() {
+    let fixture = common::repository();
+    let key = "app.automaticFetch.prune";
+    let read = || gv_in(&fixture.path, ["settings", "get", key]).stdout;
+    let default = read();
+    let other: &str = if default == b"true\n" { "false" } else { "true" };
+
+    assert!(gv_in(&fixture.path, ["settings", "set", key, other]).status.success());
+    assert_ne!(read(), default);
+    let unset = gv_in(&fixture.path, ["settings", "unset", key]);
+
+    assert!(unset.status.success(), "{}", String::from_utf8_lossy(&unset.stderr));
+    assert_eq!(read(), default);
+}

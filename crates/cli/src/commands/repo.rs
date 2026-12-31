@@ -65,6 +65,8 @@ const GRANT_REVOKE_COMMAND: &str = "repo.grant.revoke";
 const GRANT_REGRANT_COMMAND: &str = "repo.grant.regrant";
 const SETTINGS_SHOW_COMMAND: &str = "repo.settings.show";
 const SETTINGS_SET_COMMAND: &str = "repo.settings.set";
+const SETTINGS_UNSET_COMMAND: &str = "repo.settings.unset";
+const SETTINGS_NOT_UNSETTABLE: &str = "agent settings cannot be unset; set a value instead";
 const SETTINGS_GET_COMMAND: &str = "repo.settings.get";
 const SETTINGS_PATH_COMMAND: &str = "repo.settings.path";
 const SETTINGS_PATH_ABOUT: &str = "Print the settings file path of the selected scope";
@@ -77,6 +79,7 @@ const SETTINGS_DEFAULT_VALUE: &str = "default";
 const SETTINGS_RESET_ALL_VALUE: &str = "true";
 const SETTINGS_SHOW_ABOUT: &str = "Show application and repository settings";
 const SETTINGS_SET_ABOUT: &str = "Set one application or repository setting";
+const SETTINGS_UNSET_ABOUT: &str = "Restore the default of one application or repository setting";
 const SETTINGS_GET_ABOUT: &str = "Get one application setting";
 const SETTINGS_KEY_HELP: &str = concat!(
     "Typed setting key with app. or repository. scope, agents.runs, \
@@ -196,13 +199,19 @@ pub fn validate_settings_target(
         super::Command::Repo {
             command:
                 RepoCommand::Settings {
-                    command: SettingsCommand::Get { key } | SettingsCommand::Set { key, .. },
+                    command:
+                        SettingsCommand::Get { key }
+                        | SettingsCommand::Set { key, .. }
+                        | SettingsCommand::Unset { key },
                 },
         } if is_agents_key(key) => Err(agents_runs_remote_refusal()),
         super::Command::Repo {
             command:
                 RepoCommand::Settings {
-                    command: SettingsCommand::Get { key } | SettingsCommand::Set { key, .. },
+                    command:
+                        SettingsCommand::Get { key }
+                        | SettingsCommand::Set { key, .. }
+                        | SettingsCommand::Unset { key },
                 },
         } => match SettingsKey::parse(key)?.remote_refusal() {
             Some(refusal) => Err(refusal),
@@ -384,6 +393,11 @@ pub enum SettingsCommand {
         #[arg(value_name = "VALUE", help = SETTINGS_VALUE_HELP)]
         value: String,
     },
+    #[command(about = SETTINGS_UNSET_ABOUT)]
+    Unset {
+        #[arg(value_name = "KEY", value_parser = crate::parse_text, help = SETTINGS_KEY_HELP)]
+        key: String,
+    },
 }
 
 #[derive(Serialize)]
@@ -392,7 +406,7 @@ struct AppSettingsScope {
     app: AppSettings,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SettingsScopes {
     app: AppSettings,
@@ -518,7 +532,7 @@ fn path_output(path: Result<std::path::PathBuf, Error>) -> Result<Output, Failur
 
 impl SettingsCommand {
     pub fn require_repository_scope(&self) -> Result<(), Error> {
-        let (Self::Get { key } | Self::Set { key, .. }) = self else {
+        let (Self::Get { key } | Self::Set { key, .. } | Self::Unset { key }) = self else {
             return Ok(());
         };
         if SettingsKey::parse(key)?.is_repository() {
@@ -559,6 +573,16 @@ pub fn run_app_settings(command: SettingsCommand) -> Result<Output, Failure> {
                 apply_key(&store, None, &mut settings, &key, value)?;
             }
             SETTINGS_SET_COMMAND
+        }
+        SettingsCommand::Unset { key } => {
+            let key = SettingsKey::parse_app(&key)?;
+            let value = key.unset_value(&settings)?;
+            if key.signing_config_key().is_some() {
+                key.store_signing_value(&value)?;
+            } else {
+                apply_key(&store, None, &mut settings, &key, &value)?;
+            }
+            SETTINGS_UNSET_COMMAND
         }
     };
     Output::new(
@@ -869,6 +893,27 @@ impl SettingsKey {
             .signing_config_key()
             .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })?;
         git_engine::set_global_signing_value(config_key, value)
+    }
+
+    fn unset_value(&self, settings: &SettingsScopes) -> Result<String, Error> {
+        if self.signing_config_key().is_some() {
+            return Ok(String::new());
+        }
+        let value = match self {
+            Self::KeyboardResetAll => return Ok(SETTINGS_RESET_ALL_VALUE.to_owned()),
+            Self::KeyboardBinding(_) => serde_json::Value::Null,
+            Self::Repository(_) => self.repository_value(&RepositorySettings::default())?,
+            _ => {
+                let mut defaults = settings.clone();
+                defaults.app = AppSettings::default();
+                self.value(&defaults)?
+            }
+        };
+        Ok(match value {
+            serde_json::Value::Null => SETTINGS_DEFAULT_VALUE.to_owned(),
+            serde_json::Value::String(value) => value,
+            other => other.to_string(),
+        })
     }
 
     fn checked_value<'a>(&self, value: &'a str) -> Result<&'a str, Error> {
@@ -1339,6 +1384,27 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                     }
                     SETTINGS_SET_COMMAND
                 }
+                SettingsCommand::Unset { key } if is_agents_key(&key) => {
+                    return Err(
+                        Error::Validation { reason: SETTINGS_NOT_UNSETTABLE.to_owned() }.into()
+                    );
+                }
+                SettingsCommand::Unset { key } => {
+                    let key = SettingsKey::parse(&key)?;
+                    let value = key.unset_value(&settings)?;
+                    if key.signing_config_key().is_some() {
+                        key.store_signing_value(&value)?;
+                        settings.signing = git_engine::get_signing_settings(
+                            Some(local.path().to_str().ok_or_else(|| Error::Validation {
+                                reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+                            })?),
+                            git_engine::GitEnvironmentPolicy::HonourCaller,
+                        )?;
+                    } else {
+                        apply_key(&store, Some(metadata.common()), &mut settings, &key, &value)?;
+                    }
+                    SETTINGS_UNSET_COMMAND
+                }
             };
             Output::new(command_name, &settings, settings_text(&settings))
         }
@@ -1433,7 +1499,11 @@ async fn run_remote_settings(command: SettingsCommand, target: &Target) -> Resul
             let text = repository_settings_text(&repository);
             Output::new(SETTINGS_SHOW_COMMAND, &RepositorySettingsScope { repository }, text)
         }
-        SettingsCommand::Get { key } | SettingsCommand::Set { key, .. } if is_agents_key(&key) => {
+        SettingsCommand::Get { key }
+        | SettingsCommand::Set { key, .. }
+        | SettingsCommand::Unset { key }
+            if is_agents_key(&key) =>
+        {
             Err(agents_runs_remote_refusal())
         }
         SettingsCommand::Get { key } => {
@@ -1443,17 +1513,30 @@ async fn run_remote_settings(command: SettingsCommand, target: &Target) -> Resul
         }
         SettingsCommand::Set { key, value } => {
             let key = SettingsKey::parse(&key)?;
-            let enabled = value
-                .parse()
-                .map_err(|_| Error::Validation { reason: SETTINGS_BAD_VALUE.to_owned() })?;
-            let operation = key
-                .repository_operation(enabled)
-                .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })?;
-            let repository = target.repository_settings(operation).await?;
-            let text = repository_settings_text(&repository);
-            Output::new(SETTINGS_SET_COMMAND, &RepositorySettingsScope { repository }, text)
+            set_remote_setting(target, SETTINGS_SET_COMMAND, key, &value).await
+        }
+        SettingsCommand::Unset { key } => {
+            let key = SettingsKey::parse(&key)?;
+            let value = key.repository_value(&RepositorySettings::default())?.to_string();
+            set_remote_setting(target, SETTINGS_UNSET_COMMAND, key, &value).await
         }
     }
+}
+
+async fn set_remote_setting(
+    target: &Target,
+    command: &'static str,
+    key: SettingsKey,
+    value: &str,
+) -> Result<Output, Failure> {
+    let enabled =
+        value.parse().map_err(|_| Error::Validation { reason: SETTINGS_BAD_VALUE.to_owned() })?;
+    let operation = key
+        .repository_operation(enabled)
+        .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })?;
+    let repository = target.repository_settings(operation).await?;
+    let text = repository_settings_text(&repository);
+    Output::new(command, &RepositorySettingsScope { repository }, text)
 }
 
 async fn watch(target: &Target, timeout_seconds: u64) -> Result<Output, Failure> {

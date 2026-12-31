@@ -749,6 +749,7 @@ define_error_codes! {
     Error::IssueCacheAlreadyAttached => "issue_cache_already_attached", Internal,
     Error::ExplainAnswersKept { .. } => "explain_answers_kept", Internal,
     Error::RepositoryNotFound { .. } => REPOSITORY_NOT_FOUND_CODE, NotFound,
+    Error::UnsupportedRepository { .. } => "repository_unsupported_kind", Refused,
     Error::RepositoryForeignOwner { .. } => "repository_foreign_owner", Refused,
     Error::RepositoryAlreadyExists { .. } => "repository_already_exists", Refused,
     Error::MergeCleanupValidation { .. } => "merge_cleanup_validation", Refused,

@@ -133,3 +133,34 @@ fn unreadable_git_file_is_permission_denied_not_missing() {
     );
     assert!(shared_errors::is_repository_unavailable_code(error.code()));
 }
+
+#[test]
+fn a_lore_workspace_is_named_instead_of_reported_as_missing() {
+    let fixture = tempfile::tempdir().unwrap();
+    let workspace = fixture.path().canonicalize().unwrap().join("workspace");
+    let inside = workspace.join("content");
+    std::fs::create_dir_all(&inside).unwrap();
+    for control in [".lore", ".urc"] {
+        std::fs::create_dir(workspace.join(control)).unwrap();
+
+        let missing = shared_errors::Error::RepositoryNotFound { path: inside.clone() };
+        let error = git_engine::explain_missing_repository(missing);
+
+        assert!(
+            matches!(
+                &error,
+                shared_errors::Error::UnsupportedRepository {
+                    path,
+                    kind: shared_errors::ForeignRepositoryKind::Lore,
+                } if path == &workspace
+            ),
+            "{error:?}"
+        );
+        std::fs::remove_dir(workspace.join(control)).unwrap();
+    }
+    let missing = shared_errors::Error::RepositoryNotFound { path: inside };
+    assert!(matches!(
+        git_engine::explain_missing_repository(missing),
+        shared_errors::Error::RepositoryNotFound { .. }
+    ));
+}

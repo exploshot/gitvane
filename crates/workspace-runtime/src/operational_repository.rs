@@ -122,7 +122,8 @@ pub fn open_repository_tracked(
                 identity,
                 &canonical,
                 store::DurableGrantee::Gui,
-            )?;
+            )
+            .map_err(git_engine::explain_missing_repository)?;
             (epoch, PriorDurableGrant::Recorded(prior))
         }
         [old] => {
@@ -135,7 +136,8 @@ pub fn open_repository_tracked(
                 identity,
                 &canonical,
                 GrantSource::UserDialog,
-            )?;
+            )
+            .map_err(git_engine::explain_missing_repository)?;
             let canonical_path = text.to_owned();
             (epoch, PriorDurableGrant::Rekeyed { recorded_identity, canonical_path })
         }

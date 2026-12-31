@@ -1277,11 +1277,13 @@ fn repository_directory(global: &GlobalArgs) -> Result<(PathBuf, PathBuf, PathBu
     match &global.repo {
         Some(path) => {
             let selected = canonicalized_repository_path(path, path.canonicalize())?;
-            let root = git_engine::discover_repository_root(&selected, false)?;
+            let root = git_engine::discover_repository_root(&selected, false)
+                .map_err(git_engine::explain_missing_repository)?;
             Ok((root, selected, current))
         }
         None => {
-            let root = git_engine::discover_repository_root(&current, true)?;
+            let root = git_engine::discover_repository_root(&current, true)
+                .map_err(git_engine::explain_missing_repository)?;
             let invocation =
                 if current.starts_with(&root) { current.clone() } else { root.clone() };
             Ok((root, invocation, current))

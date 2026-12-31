@@ -445,7 +445,9 @@ pub use repository_insights::{
 };
 pub use repository_instance::repository_instance_id;
 pub use repository_paths::{RepositoryPathQuery, repository_path_of};
-pub use repository_unavailable::{git_directory_unavailable_reason, repository_unavailable_reason};
+pub use repository_unavailable::{
+    explain_missing_repository, git_directory_unavailable_reason, repository_unavailable_reason,
+};
 pub use reset::{reset_branch, reset_hard_consequence, reset_holder};
 pub use revert::{
     abort_revert, continue_revert, revert_commit, revert_commit_aborting_conflicts,

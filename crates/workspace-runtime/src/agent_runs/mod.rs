@@ -32,10 +32,10 @@ use agents::{
     RunnerLiveness, RunnerOutputFrame, RunnerOutputStream, validate_guest_run_input,
 };
 use agents::{
-    AgentRunner, LeaseError, LeaseService, MAX_LIMIT_ATTEMPTS, RepositoryLeaseFence,
-    RepositoryLeasePermit, RepositoryLeaseScope, RepositoryLeaseStatus, RunContext, RunHandle,
-    RunLifecycle, RunStartFence, RunTransition, RunnerStopProof, RunnerStopReport,
-    RunnerStopVerdict, WorktreeAuthority, apply_run_transition,
+    AgentRunner, LeaseError, LeaseService, MAX_LIMIT_ATTEMPTS, RepositoryLeaseControlRecord,
+    RepositoryLeaseFence, RepositoryLeasePermit, RepositoryLeaseScope, RepositoryLeaseStatus,
+    RunContext, RunHandle, RunLifecycle, RunStartFence, RunTransition, RunnerStopProof,
+    RunnerStopReport, RunnerStopVerdict, WorktreeAuthority, apply_run_transition,
 };
 use git_engine::{
     AgentWorktreeIdentity, WorktreeBranch, agent_worktree_path, current_worktree_branch,
@@ -142,7 +142,7 @@ use live_log::{LiveLog, LiveLogs, LogStream};
 pub use live_log::{RunWatch, RunWatchStep, output_tail_start};
 pub use output::*;
 pub use overview::{AgentRunOverview, AgentRunRepository, repository_folder};
-pub use vm_terminal::{TERMINAL_USE_ARTIFACT_KIND, vm_terminal_availability};
+pub use vm_terminal::{PERSON_LEASE_OWNER, TERMINAL_USE_ARTIFACT_KIND, vm_terminal_availability};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentRunsUnavailableReason {
@@ -510,7 +510,7 @@ pub struct RunServices {
     key_lease_opener: Option<agents::HostKeyLeaseOpener>,
     program_fetching: Arc<AtomicBool>,
     program_waiters: Arc<Mutex<HashSet<AgentRunId>>>,
-    taken_over: Arc<Mutex<HashSet<AgentRunId>>>,
+    taken_over: Arc<Mutex<HashMap<AgentRunId, RepositoryLocalLeasePermit>>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

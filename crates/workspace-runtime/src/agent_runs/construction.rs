@@ -175,7 +175,7 @@ impl RunServices {
             key_lease_opener: None,
             program_fetching: Arc::new(AtomicBool::new(false)),
             program_waiters: Arc::new(Mutex::new(HashSet::new())),
-            taken_over: Arc::new(Mutex::new(HashSet::new())),
+            taken_over: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 

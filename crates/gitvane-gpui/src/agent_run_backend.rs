@@ -626,6 +626,7 @@ impl AgentRunBackend {
 
     pub fn cancel(&self, run_id: AgentRunId, revision: u64) -> RuntimeFuture<AgentRun> {
         self.with_services(move |services| async move {
+            services.give_back(run_id)?;
             run_host::cancel(&services, run_id, revision, |_| Ok(())).await
         })
     }

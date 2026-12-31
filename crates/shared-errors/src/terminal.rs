@@ -36,6 +36,6 @@ pub enum TerminalError {
     NoMicroVm,
     #[error("another process owns the run's virtual machine")]
     NotThisProcess,
-    #[error("a person has taken over the run")]
+    #[error("the run was taken over in a GitVane terminal that is still open; resume it there")]
     TakenOver,
 }

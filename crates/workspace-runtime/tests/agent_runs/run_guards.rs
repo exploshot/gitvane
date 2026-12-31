@@ -1,6 +1,6 @@
 use super::flow_local_tasks::{
-    ActiveWorktreeRun, CLEANUP_DIRTY_FILE, CLEANUP_SESSION, apply_transition, seed_queued_run,
-    seed_queued_run_with_input, seed_worktree, unheld_lease,
+    ActiveWorktreeRun, CLEANUP_DIRTY_FILE, CLEANUP_SESSION, apply_transition, queued_record,
+    seed_queued_run, seed_queued_run_with_input, seed_worktree, unheld_lease,
 };
 use super::guest_binding::{PINNED_ACCOUNT, seed_accounts, startable_guest};
 use super::*;
@@ -12,12 +12,14 @@ use agents::microvm::session::{
     SqlSessionRecords, SystemSessionClock,
 };
 use agents::{RepositoryLeaseFence, RepositoryLeasePermit, RunTransition};
-use shared_errors::{MicroVmSessionId, Result};
+use shared_errors::{MicroVmSessionId, Result, TerminalError};
 use shared_types::AgentCli;
 use shared_types::account_registry::{AccountId, AccountToolKind};
 use shared_types::agent_bus::{BusPrincipalId, MailboxMode};
 use shared_types::agent_history::AgentRunQueueWait;
-use shared_types::agent_runtime::{RunFailure, RunState, WorktreeDisposition, WorktreeId};
+use shared_types::agent_runtime::{
+    AgentRun, RunFailure, RunState, WorktreeDisposition, WorktreeId,
+};
 use shared_types::agent_tooling::CliSessionId;
 use shared_types::automatic_review::{AutomaticReviewTask, ReviewPass};
 use shared_types::microvm::GuestArchitecture;
@@ -27,7 +29,9 @@ use std::time::Duration;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_history::AgentHistoryService;
 use workspace_runtime::agent_run_microvm::configured_resource_limits;
-use workspace_runtime::agent_runs::{MAX_RETAINED_RUN_OUTPUTS, RUN_OUTPUT_ARTIFACT_KIND};
+use workspace_runtime::agent_runs::{
+    MAX_RETAINED_RUN_OUTPUTS, PERSON_LEASE_OWNER, RUN_OUTPUT_ARTIFACT_KIND,
+};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::repository_leases::RepositoryLocalLeasePermit;
 
@@ -35,6 +39,7 @@ const OWNER: &str = "guard-run-owner";
 const LEASE_CHILD_TEST: &str = "stale_active_frame_does_not_prove_owner_liveness";
 const LEASE_CHILD_PATH: &str = "GITVANE_GUARD_LEASE_PATH";
 const LEASE_CHILD_RUN: &str = "GITVANE_GUARD_LEASE_RUN";
+const LEASE_CHILD_OWNER: &str = "GITVANE_GUARD_LEASE_OWNER";
 const LEASE_CHILD_MARKER: &str = "guard-lease-held ";
 const WAITING_RESET_MS: i64 = i64::MAX;
 const UNREAD_RESULT: &str = "result nobody opened";
@@ -178,7 +183,8 @@ fn hold_lease_until_killed(path: PathBuf) {
             GrantSource::UserDialog,
         )
         .expect("repository grant");
-    let permit = hold_run_lease(&scope, &path, run_id);
+    let owner = std::env::var(LEASE_CHILD_OWNER).expect("child lease owner");
+    let permit = hold_run_lease_as(&scope, &path, run_id, &owner);
     let record = permit.grant().record();
     println!(
         "\n{LEASE_CHILD_MARKER}{} {}",
@@ -190,10 +196,19 @@ fn hold_lease_until_killed(path: PathBuf) {
 }
 
 fn spawn_lease_holder(fixture: &Fixture, run_id: AgentRunId) -> (Child, RunTransition) {
+    spawn_lease_holder_as(fixture, run_id, OWNER)
+}
+
+fn spawn_lease_holder_as(
+    fixture: &Fixture,
+    run_id: AgentRunId,
+    owner: &str,
+) -> (Child, RunTransition) {
     let mut child = git_fixtures::test_process(&git_fixtures::sibling_test(LEASE_CHILD_TEST))
         .arg("--nocapture")
         .env(LEASE_CHILD_PATH, &fixture.path)
         .env(LEASE_CHILD_RUN, run_id.to_hex())
+        .env(LEASE_CHILD_OWNER, owner)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -798,4 +813,78 @@ async fn a_queued_run_says_that_another_run_holds_its_repository() {
         .expect("run detail");
     assert_eq!(detail.queue_wait, Some(AgentRunQueueWait::RepositoryBusy));
     assert_eq!(detail.repository_conflict_run_id, Some(holder.run.run_id));
+}
+
+fn second_services(fixture: &Fixture) -> RunServices {
+    RunServices::new(
+        Arc::clone(&fixture.scope),
+        Arc::clone(&fixture.store),
+        GitScheduler::new(Default::default()).expect("scheduler"),
+        Arc::new(
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("lease service"),
+        ),
+        DEFAULT_RUN_CAPACITY,
+        RunLaunchConfig::default(),
+    )
+    .expect("second run services")
+}
+
+async fn paused_host_run(fixture: &Fixture) -> store::AgentRunRecord {
+    let mut queued =
+        queued_record(fixture, repository_path(fixture), RunKind::LocalTask, TASK_REF, None);
+    queued.run.required_isolation = IsolationClass::Host;
+    fixture.store.insert_agent_run(queued.clone()).await.expect("queued host run");
+    let ActiveWorktreeRun { mut record, .. } =
+        seed_worktree(fixture, repository_path(fixture), &queued, &unheld_lease()).await;
+    for transition in [
+        RunTransition::Started(IsolationClass::Host),
+        RunTransition::PauseRequested,
+        RunTransition::Paused,
+    ] {
+        record = apply_transition(&fixture.store, &record, &transition).await;
+    }
+    record
+}
+
+async fn assert_resume_refused_for_a_person(services: &RunServices, run: &AgentRun) {
+    let refused = services.resume(run.run_id, run.revision).await;
+    assert!(
+        matches!(refused, Err(Error::Terminal { reason: TerminalError::TakenOver })),
+        "{refused:?}"
+    );
+}
+
+async fn assert_resume_passes_the_hold(services: &RunServices, run: &AgentRun) {
+    let passed = services.resume(run.run_id, run.revision).await;
+    assert!(
+        matches!(passed, Err(Error::AgentRun { reason: AgentRunError::InputUnavailable { .. } })),
+        "{passed:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_taken_over_run_is_not_resumed_until_it_is_given_back() {
+    let fixture = fixture().await;
+    let paused = paused_host_run(&fixture).await.run;
+    let other = second_services(&fixture);
+
+    let taken = fixture.services.take_over(paused.run_id, paused.revision).await.expect("taken");
+    assert_eq!(taken.state, RunState::Paused);
+    assert_resume_refused_for_a_person(&fixture.services, &taken).await;
+    assert_resume_refused_for_a_person(&other, &taken).await;
+
+    fixture.services.give_back(taken.run_id).expect("given back");
+    assert_resume_passes_the_hold(&other, &taken).await;
+}
+
+#[tokio::test]
+async fn the_hold_of_a_killed_process_does_not_keep_the_run() {
+    let fixture = fixture().await;
+    let paused = paused_host_run(&fixture).await.run;
+
+    let (holder, _) = spawn_lease_holder_as(&fixture, paused.run_id, PERSON_LEASE_OWNER);
+    assert_resume_refused_for_a_person(&fixture.services, &paused).await;
+
+    kill(holder);
+    assert_resume_passes_the_hold(&fixture.services, &paused).await;
 }

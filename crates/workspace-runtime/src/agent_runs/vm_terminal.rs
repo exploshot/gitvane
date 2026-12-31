@@ -3,6 +3,9 @@ use shared_errors::TerminalError;
 
 pub const TERMINAL_USE_ARTIFACT_KIND: &str = "terminal-used";
 const TERMINAL_USE_NOTE: &str = "A person opened a terminal in this run's virtual machine. Changes made there are part of the run's result.\n";
+pub const PERSON_LEASE_OWNER: &str = "open GitVane terminal";
+const HOLD_ATTEMPTS: usize = 20;
+const HOLD_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
 const TAKE_OVER_NOTE: &str =
     "A person took over this run: the agent was paused and a terminal opened in its folder.\n";
 
@@ -74,15 +77,6 @@ impl RunServices {
         if record.run.actual_isolation != Some(IsolationClass::Host) {
             return Err(terminal_refusal(TerminalError::RunNotReady));
         }
-        self.taken_over.lock().map_err(|_| persistence())?.insert(run_id);
-        let paused = self.pause_for_a_person(run_id, revision).await;
-        if paused.is_err() {
-            self.give_back(run_id)?;
-        }
-        paused
-    }
-
-    async fn pause_for_a_person(&self, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
         let history = self
             .history_root
             .as_deref()
@@ -91,8 +85,44 @@ impl RunServices {
         if run.state != RunState::Paused {
             return Err(terminal_refusal(TerminalError::RunNotReady));
         }
+        self.hold_run_folder(&record).await?;
+        let recorded = self.record_take_over(history, run_id).await;
+        if recorded.is_err() {
+            self.give_back(run_id)?;
+        }
+        recorded
+    }
+
+    async fn record_take_over(&self, history: &Path, run_id: AgentRunId) -> Result<AgentRun> {
+        let run = self.store.get_agent_run(run_id).await?.run;
+        if run.state != RunState::Paused {
+            return Err(terminal_refusal(TerminalError::RunNotReady));
+        }
         self.record_person_use(history, run_id, TAKE_OVER_NOTE).await?;
         Ok(run)
+    }
+
+    async fn hold_run_folder(&self, record: &AgentRunRecord) -> Result<()> {
+        let run_id = record.run.run_id;
+        if self.taken_over.lock().map_err(|_| persistence())?.contains_key(&run_id) {
+            return Ok(());
+        }
+        let mut attempts = 1;
+        let mut permit = loop {
+            match self.acquire_run_folder(record, PERSON_LEASE_OWNER) {
+                Ok(permit) => break permit,
+                Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } })
+                    if attempts < HOLD_ATTEMPTS =>
+                {
+                    attempts += 1;
+                    tokio::time::sleep(HOLD_RETRY).await;
+                }
+                Err(error) => return Err(error),
+            }
+        };
+        permit.release_checkout_coordination().map_err(|_| persistence())?;
+        self.taken_over.lock().map_err(|_| persistence())?.insert(run_id, permit);
+        Ok(())
     }
 
     pub fn give_back(&self, run_id: AgentRunId) -> Result<()> {
@@ -100,8 +130,11 @@ impl RunServices {
         Ok(())
     }
 
-    pub(super) fn refuse_while_taken_over(&self, run_id: AgentRunId) -> Result<()> {
-        if self.taken_over.lock().map_err(|_| persistence())?.contains(&run_id) {
+    pub(super) fn refuse_while_taken_over(&self, record: &AgentRunRecord) -> Result<()> {
+        let held = self
+            .run_folder_holder(record)?
+            .is_some_and(|lease| lease.holder().owner() == PERSON_LEASE_OWNER);
+        if held {
             return Err(terminal_refusal(TerminalError::TakenOver));
         }
         Ok(())

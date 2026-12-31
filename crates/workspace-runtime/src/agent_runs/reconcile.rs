@@ -783,15 +783,22 @@ impl RunServices {
         &self,
         record: &AgentRunRecord,
     ) -> Result<RepositoryLocalLeasePermit> {
+        self.acquire_run_folder(record, &format!("{RUN_OWNER_PREFIX}{}", record.run.run_id))
+    }
+
+    pub(super) fn acquire_run_folder(
+        &self,
+        record: &AgentRunRecord,
+        owner: &str,
+    ) -> Result<RepositoryLocalLeasePermit> {
         let repository = self
             .scope
             .admitted_worktree_for_common_directory(Path::new(&record.run.repository_id))?;
         let repository_path = repository.to_str().ok_or_else(persistence)?;
         let worktree_path = agent_worktree_path(repository_path, record.run.run_id)?;
         let admission = Arc::new(self.scope.admit(&repository)?);
-        let owner = format!("{RUN_OWNER_PREFIX}{}", record.run.run_id);
         LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases))
-            .acquire_run_lease(admission, &owner, &record.task_ref, &worktree_path)
+            .acquire_run_lease(admission, owner, &record.task_ref, &worktree_path)
             .map_err(map_lease_conflict)
     }
 }

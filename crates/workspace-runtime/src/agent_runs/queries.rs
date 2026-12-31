@@ -1237,9 +1237,9 @@ impl RunServices {
     }
 
     async fn requeue_resumed(&self, run_id: AgentRunId, revision: u64) -> Result<AgentRun> {
-        self.refuse_while_taken_over(run_id)?;
         let record = self.store.get_agent_run(run_id).await?;
         self.scope.require_granted_common_directory(Path::new(&record.run.repository_id))?;
+        self.refuse_while_taken_over(&record)?;
         if record.input.is_none() {
             return Err(run_error(AgentRunError::InputUnavailable { run_id: run_id.to_hex() }));
         }

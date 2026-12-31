@@ -229,10 +229,22 @@ pub(super) async fn seed_queued_run_with_input(
     task_ref: &str,
     input: Option<AgentRunInput>,
 ) -> store::AgentRunRecord {
+    let queued = queued_record(fixture, repository_path, kind, task_ref, input);
+    fixture.store.insert_agent_run(queued.clone()).await.expect("queued run");
+    queued
+}
+
+pub(super) fn queued_record(
+    fixture: &Fixture,
+    repository_path: &str,
+    kind: RunKind,
+    task_ref: &str,
+    input: Option<AgentRunInput>,
+) -> store::AgentRunRecord {
     let run_id = AgentRunId::generate().expect("run id");
     let admission = fixture.scope.admit(&fixture.path).expect("repository admission");
     let repository_id = admission.common().to_str().expect("utf8 common directory").to_owned();
-    let queued = store::AgentRunRecord {
+    store::AgentRunRecord {
         run: AgentRun {
             run_id,
             run_group_id: RunGroupId::new(run_id.to_hex()).expect("run group"),
@@ -263,9 +275,7 @@ pub(super) async fn seed_queued_run_with_input(
         lease_fence: None,
         owner_instance_id: None,
         ended_at_ms: None,
-    };
-    fixture.store.insert_agent_run(queued.clone()).await.expect("queued run");
-    queued
+    }
 }
 
 pub(super) fn unheld_lease() -> agents::RunTransition {

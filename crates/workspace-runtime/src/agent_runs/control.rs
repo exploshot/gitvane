@@ -71,6 +71,18 @@ impl RunServices {
         else {
             return Ok(false);
         };
+        Ok(self.run_folder_holder(record)?.is_some_and(|lease| {
+            lease.holder().lease_id().to_hex() == lease_id
+                && lease.fence().get() == fence
+                && lease.holder().owner() == owner
+                && lease.status() == RepositoryLeaseStatus::Active
+        }))
+    }
+
+    pub(super) fn run_folder_holder(
+        &self,
+        record: &AgentRunRecord,
+    ) -> Result<Option<RepositoryLeaseControlRecord>> {
         let common = Path::new(&record.run.repository_id);
         let (scope, path) = match self.scope.admitted_worktree_for_common_directory(common) {
             Ok(path) => (Arc::clone(&self.scope), path),
@@ -89,7 +101,7 @@ impl RunServices {
         };
         let admission = Arc::new(scope.admit(&path)?);
         if admission.common() != common {
-            return Ok(false);
+            return Ok(None);
         }
         let repository_path = path.to_str().ok_or_else(persistence)?;
         let worktree_path = agent_worktree_path(repository_path, record.run.run_id)?;
@@ -98,13 +110,7 @@ impl RunServices {
             Arc::clone(&admission),
             &worktree_path,
         )?;
-        let lease = backend.live_record().map_err(|error| map_lease_error(&admission, error))?;
-        Ok(lease.is_some_and(|lease| {
-            lease.holder().lease_id().to_hex() == lease_id
-                && lease.fence().get() == fence
-                && lease.holder().owner() == owner
-                && lease.status() == RepositoryLeaseStatus::Active
-        }))
+        backend.live_record().map_err(|error| map_lease_error(&admission, error))
     }
 
     pub async fn owner_lost(&self, run_id: AgentRunId) -> Result<bool> {

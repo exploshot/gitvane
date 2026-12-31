@@ -1713,7 +1713,8 @@ impl AgentRunsModel {
     pub fn takeover(&self) -> Option<(AgentRunId, u64, PathBuf, String)> {
         let run = &self.selected_detail()?.run;
         let (folder, name) = self.terminal_place()?;
-        (run.state == RunState::Running).then(|| (run.run_id, run.revision, folder, name))
+        matches!(run.state, RunState::Running | RunState::Paused)
+            .then(|| (run.run_id, run.revision, folder, name))
     }
 
     pub fn user_layer_line(&self) -> Option<(String, String)> {

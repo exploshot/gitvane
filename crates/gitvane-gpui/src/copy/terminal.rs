@@ -119,6 +119,8 @@ pub const TERMINAL_VM_NONE: &str = "This run has no virtual machine";
 pub const TERMINAL_VM_OTHER_PROCESS: &str = "This run belongs to another GitVane process";
 pub const TERMINAL_WATCH_NOTICE: &str = "Read-only output of the run.";
 pub const TERMINAL_WATCH_ENDED: &str = "The run stopped writing";
+pub const TERMINAL_RUN_TAKEN_OVER: &str =
+    "The run was taken over in a GitVane terminal. Resume it there";
 pub const TERMINAL_CLOSE_BEFORE_GIVING_BACK: &str =
     "Close the terminal tabs in this run's folder, then resume";
 
@@ -144,6 +146,6 @@ pub fn terminal_error_message(error: &Error) -> &'static str {
         TerminalError::GuestShellFailed => TERMINAL_VM_SHELL_FAILED,
         TerminalError::NoMicroVm => TERMINAL_VM_NONE,
         TerminalError::NotThisProcess => TERMINAL_VM_OTHER_PROCESS,
-        TerminalError::TakenOver => TERMINAL_CLOSE_BEFORE_GIVING_BACK,
+        TerminalError::TakenOver => TERMINAL_RUN_TAKEN_OVER,
     }
 }

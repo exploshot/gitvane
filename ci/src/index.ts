@@ -147,7 +147,6 @@ const CARGO_CONTENT_FRESHNESS = '/src/tools/ci/cargo_cache_freshness.py'
 const CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`
 const CARGO_TARGET_VOLUME = `${CARGO_CACHE_PREFIX}-default`
 const CARGO_SHARDED_TEST_VOLUME = `${CARGO_CACHE_PREFIX}-sharded-tests-snapshot-v1`
-const ENGINE_SHARED_VOLUMES = new Set([CARGO_SHARDED_TEST_VOLUME])
 const CARGO_CLIPPY_VOLUME = `${CARGO_CACHE_PREFIX}-fast-clippy`
 const CARGO_GUEST_PINS_VOLUME = `${CARGO_CACHE_PREFIX}-guest-pins`
 const CARGO_CLI_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-cli-build`
@@ -453,7 +452,7 @@ export class Ci {
   }
 
   private cargoTargetVolume(name: string): string {
-    return this.cacheSlot && !ENGINE_SHARED_VOLUMES.has(name) ? `${name}-slot-${this.cacheSlot}` : name
+    return this.cacheSlot && !EXCLUSIVE_CARGO_VOLUMES.includes(name) ? `${name}-slot-${this.cacheSlot}` : name
   }
 
   @func()
@@ -1794,7 +1793,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     return this.cliBuildLinuxBody(source, target, buildCommit, devGuestPins, accountRelayUrl)
   }
 
-  private async cliBuildLinuxBody(source: Directory, target: string, buildCommit: string, devGuestPins: File | undefined, accountRelayUrl: string, release?: { releaseTag: string, cargoJobs: number }): Promise<Directory> {
+  private async cliBuildLinuxBody(source: Directory, target: string, buildCommit: string, devGuestPins: File | undefined, accountRelayUrl: string, release?: ReleaseSizing & { releaseTag: string }): Promise<Directory> {
     const architecture = CLI_LINUX_ARCHITECTURES[target]
     if (architecture === undefined) throw new Error(CLI_LINUX_TARGET_UNSUPPORTED)
     if (target === MUSL_TARGET_X86_64 || target === MUSL_TARGET_AARCH64) {
@@ -1803,12 +1802,14 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       const profile = release === undefined ? 'debug' : GPUI_PROFILE
       const cacheVolume = `${CARGO_CLI_BUILD_VOLUME_PREFIX}-${nativeTarget}-${target}${release === undefined ? '' : `-${profile}`}`
       const container = this.muslContainer(source, nativeTarget, cacheVolume, release?.cargoJobs ?? await this.probedCargoJobs(source), cross ? target : undefined)
+      const build = [...CARGO_SNAPSHOT, cross ? 'zigbuild' : 'build', '--locked', '-p', CLI_PACKAGE, '-p', 'git-engine', '--target', target, ...(release === undefined ? [] : [`--${profile}`]), ...(cross ? ['--features', CLI_MUSL_CROSS_FEATURE] : [])]
       const builder = container
         .with(withBuildCommit(buildCommit))
         .with(withAccountRelayUrl(accountRelayUrl))
         .with(release === undefined ? withProfileOverrides(devGuestPins === undefined ? CLI_PROFILE_OVERRIDES : DEV_STRIPPED_OVERRIDES) : withReleaseTag(release.releaseTag))
         .with(withDevGuestPins(devGuestPins))
-        .withExec([...CARGO_SNAPSHOT, cross ? 'zigbuild' : 'build', '--locked', '-p', CLI_PACKAGE, '-p', 'git-engine', '--bins', '--target', target, ...(release === undefined ? [] : [`--${profile}`]), ...(cross ? ['--features', CLI_MUSL_CROSS_FEATURE] : [])])
+        .with((libraries) => release === undefined ? libraries : libraries.withExec([...build, '--lib']))
+        .withExec([...build, '--bins', ...(release === undefined ? [] : ['--jobs', `${release.linkJobs}`])])
         .withExec(['sh', '-ec', `file target/${target}/${profile}/${CLI_BINARY} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}.*${CLI_MUSL_STATIC_LINK}'`])
         .withExec(['sh', '-ec', `file target/${target}/${profile}/${STRUCTURAL_HELPER} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}.*${CLI_MUSL_STATIC_LINK}'`])
         .withExec(['install', '-D', `target/${target}/${profile}/${CLI_BINARY}`, `/cli-output/${CLI_BINARY}`])
@@ -2032,12 +2033,11 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   ): Promise<Directory> {
     await this.fetchCargoRegistry(source)
     this.requireSourceRevision(sourceRevision)
-    const { cargoJobs } = await this.probedReleaseSizing(source)
-    return this.gpuiLinuxCliBody(source, sourceRevision, accountRelayUrl, releaseTag, cargoJobs)
+    return this.gpuiLinuxCliBody(source, sourceRevision, accountRelayUrl, releaseTag, await this.probedReleaseSizing(source))
   }
 
-  private async gpuiLinuxCliBody(source: Directory, sourceRevision: string, accountRelayUrl: string, releaseTag: string, cargoJobs: number): Promise<Directory> {
-    const built = await this.cliBuildLinuxBody(source, MUSL_TARGET_X86_64, sourceRevision, undefined, accountRelayUrl, { releaseTag, cargoJobs })
+  private async gpuiLinuxCliBody(source: Directory, sourceRevision: string, accountRelayUrl: string, releaseTag: string, sizing: ReleaseSizing): Promise<Directory> {
+    const built = await this.cliBuildLinuxBody(source, MUSL_TARGET_X86_64, sourceRevision, undefined, accountRelayUrl, { ...sizing, releaseTag })
     await timedStep(STATIC_CLI_STEP, () => built.sync())
     return built.withNewFile(MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
   }
@@ -2070,7 +2070,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       const cargoJobs = Math.max(1, Math.floor(await this.probedCargoJobs(source) / 2))
       ;[release, staticCli] = await Promise.all([
         this.gpuiLinuxReleaseBinary(source, sourceRevision, accountRelayUrl, releaseTag),
-        this.gpuiLinuxCliBody(source, sourceRevision, accountRelayUrl, releaseTag, cargoJobs),
+        this.gpuiLinuxCliBody(source, sourceRevision, accountRelayUrl, releaseTag, { cargoJobs, linkJobs: cargoJobs }),
       ])
     }
     const version = new RegExp('^version = "([^"]+)"', 'm').exec(await source.file('Cargo.toml').contents())?.[1]

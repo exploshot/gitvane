@@ -14,8 +14,8 @@ test('one and four broker slots divide gate and release budgets and reject inval
   assert.throws(() => sizeGate({ cpu_count: capacity.cpu_count, memory_bytes: capacity.memory_bytes }))
   assert.throws(() => sizeGate({ ...capacity, lease_slots: 4 }, 7), /budget/)
   assert.equal(sizeGate({ ...capacity, cpu_count: 2, lease_slots: 4 }).cargoJobs, 1)
-  assert.equal(sizeReleaseBuild(capacity).cargoJobs, 7)
-  assert.equal(sizeReleaseBuild({ ...capacity, lease_slots: 4 }).cargoJobs, 1)
+  assert.equal(sizeReleaseBuild(capacity).cargoJobs, 10)
+  assert.equal(sizeReleaseBuild({ ...capacity, lease_slots: 4 }).cargoJobs, 3)
   assert.equal(sizeReleaseBuild({ ...capacity, cpu_count: 2, lease_slots: 4 }).cargoJobs, 1)
   assert.throws(() => sizeReleaseBuild({ ...capacity, memory_bytes: 4 * GIB, lease_slots: 4 }), /budget/)
   for (const lease_slots of [0, -1, 1.5, Number.NaN, Infinity, null]) {
@@ -150,7 +150,7 @@ test('invalid probes and negative overrides fail closed', () => {
   assert.equal(rejected, invalid.length)
 })
 
-test('release LTO sizing fits fat-LTO link memory and fails closed', () => {
+test('release sizing gives a compile job 2 GiB and a link thread 1 GiB', () => {
   const measured = { lease_slots: 1, cpu_count: 10, memory_bytes: 12528381952 }
   const cases = [
     { capacity: measured },
@@ -158,20 +158,19 @@ test('release LTO sizing fits fat-LTO link memory and fails closed', () => {
     { capacity: { lease_slots: 1, cpu_count: 64, memory_bytes: 128 * GIB } },
     { capacity: { lease_slots: 1, cpu_count: 2, memory_bytes: 128 * GIB } },
   ]
-  const expectedJobs = [[2, 8], [1, 2], [31, 62], [1, 1]].map(([cargoJobs, linkJobs]) => ({ cargoJobs, linkJobs }))
+  const expectedJobs = [[4, 8], [2, 2], [62, 62], [1, 1]].map(([cargoJobs, linkJobs]) => ({ cargoJobs, linkJobs }))
   assert.ok(expectedJobs.length >= 3)
   const results = cases.map(({ capacity }) => sizeReleaseBuild(capacity))
   assert.equal(results.length, expectedJobs.length)
   assert.deepEqual(results, expectedJobs)
   assert.ok(results.flatMap(Object.values).every(Number.isSafeInteger))
-  assert.ok(sizeReleaseBuild(measured).cargoJobs < sizeGate(measured).cargoJobs)
 })
 
-test('release LTO sizing rejects impossible capacity', () => {
+test('release sizing rejects impossible capacity', () => {
   const measured = { lease_slots: 1, cpu_count: 10, memory_bytes: 12528381952 }
   const invalid = [
-    { lease_slots: 1, cpu_count: 8, memory_bytes: 4 * GIB },
-    { lease_slots: 1, cpu_count: 8, memory_bytes: 5 * GIB },
+    { lease_slots: 1, cpu_count: 8, memory_bytes: 2 * GIB },
+    { lease_slots: 1, cpu_count: 8, memory_bytes: 3 * GIB },
     { ...measured, cpu_count: 0 },
     { ...measured, memory_bytes: 0 },
   ]
@@ -210,7 +209,7 @@ for (const [name, capacity, concurrency, jobs] of [
     assert.equal(sizing.cargoJobs, jobs)
     assert.ok(sizing.cargoConcurrency * sizing.cargoJobs <= cpuBudget)
     assert.ok(sizing.cargoConcurrency * (2 * sizing.cargoJobs + 1) * GIB <= memoryBudget)
-    assert.ok(sizeReleaseBuild(capacity).cargoJobs * 4 * GIB + GIB <= memoryBudget)
+    assert.ok(sizeReleaseBuild(capacity).cargoJobs * 2 * GIB + GIB <= memoryBudget)
     assert.doesNotThrow(() => sizeGate(capacity, 0, 0, VERIFY_LANE_NAMES, CARGO_LANE_NAMES,
       new Map([['rust', processes - 1]])))
     assert.equal(sizeGate({ ...capacity, cpu_count: 2, lease_slots: 3 }, 0, 1,

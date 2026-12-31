@@ -42,9 +42,9 @@ jobs:
       matrix:
         include:
           - target: macos-app
-          - target: macos-daemons
-          - target: linux-app
           - target: linux-cli
+          - target: linux-app
+          - target: macos-daemons
     timeout-minutes: 30
     environment: ci
     env:

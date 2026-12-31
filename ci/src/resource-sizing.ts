@@ -3,7 +3,6 @@ import { GIT_CREDENTIAL_ATTRIBUTES_LANE, RUST_LANE } from './verify-lane-names.t
 const GIB = 1024 ** 3
 // Measured maximum RSS of one rustc is 2.15 GiB, so a job is budgeted at 2 GiB.
 const RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES = 2 * GIB
-const RELEASE_LTO_JOB_PEAK_MEMORY_BUDGET_BYTES = 4 * GIB
 const RELEASE_LINK_THREAD_MEMORY_BUDGET_BYTES = GIB
 const MAX_CONCURRENT_RUST_TESTS = 8
 const VERIFY_LANE_PROCESS_RESERVE_BYTES = GIB
@@ -121,7 +120,7 @@ export type ReleaseSizing = { cargoJobs: number, linkJobs: number }
 export function sizeReleaseBuild(capacity: EngineCapacity): ReleaseSizing {
   const { cpu_count: availableCpus, memory_bytes: availableMemory } = leaseBudget(capacity)
   const jobsWithin = (budget: number): number => Math.min(Math.floor((availableMemory - VERIFY_LANE_PROCESS_RESERVE_BYTES) / budget), availableCpus)
-  const cargoJobs = jobsWithin(RELEASE_LTO_JOB_PEAK_MEMORY_BUDGET_BYTES)
+  const cargoJobs = jobsWithin(RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES)
   if (cargoJobs < 1) {
     throw new Error('Engine CPU or memory budget cannot fit the requested release build jobs')
   }

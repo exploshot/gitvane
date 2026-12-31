@@ -308,7 +308,7 @@ pub enum AgentEnvCommand {
     Hosts,
     #[command(about = ENV_APPROVE_HOSTS_ABOUT)]
     ApproveHosts {
-        #[arg(long, help = "Digest of the reviewed setup and agent egress host sets")]
+        #[arg(long, help = "Digest of the reviewed setup commands and egress hosts")]
         digest: String,
     },
 }
@@ -325,9 +325,10 @@ fn host_approval_output(
         name,
         &approval,
         format!(
-            "approved={} digest={:?} setup_hosts={} agent_hosts={}",
+            "approved={} digest={:?} setup_commands={:?} setup_hosts={} agent_hosts={}",
             approval.approved,
-            approval.host_set_digest.as_deref(),
+            approval.approval_digest.as_deref(),
+            approval.setup_commands,
             approval.setup_hosts.join(","),
             approval.hosts.join(",")
         ),

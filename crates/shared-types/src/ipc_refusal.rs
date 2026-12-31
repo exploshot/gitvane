@@ -258,6 +258,7 @@ ipc_refusal!(IpcAgentRunRefusal, AgentRunError, codes {
     EnvironmentSetupTimedOut => "agent_environment_setup_timed_out",
     EnvironmentNetworkUnavailable => "agent_environment_network_unavailable",
     EnvironmentNetworkApprovalMismatch => "agent_environment_network_approval_mismatch",
+    EnvironmentApprovalRequired => "agent_environment_approval_required",
     EnvironmentLayerUnavailable => "agent_environment_layer_unavailable",
     EnvironmentRestoreUnavailable => "agent_environment_restore_unavailable",
     EnvironmentOverlayUnavailable => "agent_environment_overlay_unavailable",

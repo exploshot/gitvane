@@ -1436,6 +1436,9 @@ impl RunServices {
             )?,
             None => None,
         };
+        if let Some(plan) = &plan {
+            require_setup_approval(&self.store, &prepared.run.repository_id, plan)?;
+        }
         let environment = plan
             .map(|plan| -> Result<AgentEnvironmentRun> {
                 let cache = store::AgentEnvironmentCache::open(&data_dir)?;

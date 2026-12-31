@@ -4,7 +4,9 @@ use crate::agent_author::{
     prepare_reviewer_worktree, publish_author_run,
 };
 use crate::agent_bus::BusService;
-use crate::agent_environment::{runtime_environment_plan, stage_agent_environment};
+use crate::agent_environment::{
+    require_setup_approval, runtime_environment_plan, stage_agent_environment,
+};
 use crate::agent_history::AgentHistoryService;
 use crate::agent_run_accounts::{cli_for_tool, model_family, run_paid_by_key, tool_for_cli};
 use crate::agent_run_launch::RunLaunchConfig;
@@ -896,7 +898,10 @@ fn launch_error_transition(error: &Error) -> RunTransition {
             RunTransition::Failed(RunFailure::SubscriptionRefreshFailed)
         }
         Error::StoreHeldByOtherVersion { .. }
-        | Error::AgentRun { reason: AgentRunError::AntigravityTermsUnconfirmed }
+        | Error::AgentRun {
+            reason:
+                AgentRunError::AntigravityTermsUnconfirmed | AgentRunError::EnvironmentApprovalRequired,
+        }
         | Error::MicroVmRefused {
             reason:
                 MicroVmRefusal::ProgramMissing { .. } | MicroVmRefusal::ProgramDownloadFailed { .. },

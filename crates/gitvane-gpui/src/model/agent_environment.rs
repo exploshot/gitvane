@@ -25,11 +25,12 @@ pub struct AgentEnvironmentModel {
     approving: bool,
 }
 
-pub fn host_rows(approval: &AgentHostApprovalStatus) -> Vec<(&'static str, String)> {
-    let rows = |label, hosts: &[String]| {
-        hosts.iter().map(|host| (label, escape_control(host))).collect::<Vec<_>>()
+pub fn approval_rows(approval: &AgentHostApprovalStatus) -> Vec<(&'static str, String)> {
+    let rows = |label, values: &[String]| {
+        values.iter().map(|value| (label, escape_control(value))).collect::<Vec<_>>()
     };
-    let mut all = rows(copy::AGENT_ENV_HOST_SETUP, &approval.setup_hosts);
+    let mut all = rows(copy::AGENT_ENV_SETUP_COMMAND, &approval.setup_commands);
+    all.extend(rows(copy::AGENT_ENV_HOST_SETUP, &approval.setup_hosts));
     all.extend(rows(copy::AGENT_ENV_HOST_AGENT, &approval.hosts));
     all
 }
@@ -84,7 +85,7 @@ impl AgentEnvironmentModel {
 
     pub fn approval_digest(&self) -> Option<String> {
         match self.environment.ready() {
-            Some((_, approval)) if !approval.approved => approval.host_set_digest.clone(),
+            Some((_, approval)) if !approval.approved => approval.approval_digest.clone(),
             _ => None,
         }
     }
@@ -92,9 +93,9 @@ impl AgentEnvironmentModel {
     pub fn pending_approval(&self) -> Option<(ManagementConfirmation, ConsequenceView)> {
         let subject = self.approval_digest().filter(|_| self.approving)?;
         let (_, approval) = self.environment.ready()?;
-        let lines = host_rows(approval)
+        let lines = approval_rows(approval)
             .iter()
-            .map(|(label, host)| copy::agent_env_host_line(label, host).into())
+            .map(|(label, value)| copy::agent_env_approval_line(label, value).into())
             .collect();
         let text = ManagementConfirmation {
             title: copy::AGENT_ENV_APPROVE_TITLE,

@@ -9,8 +9,8 @@ use shared_errors::{AgentRunError, Error};
 use std::sync::Arc;
 use workspace_runtime::agent_environment::{
     AGENT_CONFIG_PATH, AgentEnvironmentConfig, AgentNetworkPolicy, AgentSetupCommand,
-    AgentSetupConfig, agent_environment_at_revision, parse_agent_environment, snapshot_key,
-    stage_agent_environment,
+    AgentSetupConfig, agent_environment_at_revision, environment_host_approval, environment_target,
+    parse_agent_environment, require_setup_approval, snapshot_key, stage_agent_environment,
 };
 
 const REPOSITORY_ID: &str = "repository-fixture";
@@ -42,7 +42,7 @@ fn setup_only_hosts_can_be_approved_and_changed_setup_requires_new_approval() {
     assert_eq!(proposal.setup_hosts, vec![HOST.to_owned()]);
     assert!(proposal.hosts.is_empty());
     assert!(!proposal.approved);
-    let digest = proposal.host_set_digest.expect("setup digest");
+    let digest = proposal.approval_digest.expect("setup digest");
     let approved = workspace_runtime::agent_environment::approve_agent_host_set(
         path,
         &revision,
@@ -63,7 +63,7 @@ fn setup_only_hosts_can_be_approved_and_changed_setup_requires_new_approval() {
     )
     .expect("persisted setup approval");
     assert!(persisted.approved);
-    assert_eq!(persisted.host_set_digest.as_deref(), Some(digest.as_str()));
+    assert_eq!(persisted.approval_digest.as_deref(), Some(digest.as_str()));
     let changed = commit(
         &repository,
         &[(
@@ -80,7 +80,7 @@ fn setup_only_hosts_can_be_approved_and_changed_setup_requires_new_approval() {
     )
     .expect("changed setup proposal");
     assert!(!changed_status.approved);
-    assert_ne!(changed_status.host_set_digest.as_deref(), Some(digest.as_str()));
+    assert_ne!(changed_status.approval_digest.as_deref(), Some(digest.as_str()));
     assert!(matches!(
         workspace_runtime::agent_environment::approve_agent_host_set(
             path,
@@ -327,4 +327,37 @@ fn setup_skip_requires_matching_verified_restored_snapshot() {
         staged_inputs: None,
     };
     assert!(changed.setup_required(Some(&selected)).unwrap());
+}
+
+#[test]
+fn setup_commands_need_approval_of_exactly_this_file_under_the_identity_runs_use() {
+    let (directory, repository) = fixture();
+    let revision = commit(&repository, &[(AGENT_CONFIG_PATH, CONFIG)]);
+    let data = tempfile::tempdir().expect("app data");
+    let store = store::open_app_sql_store(data.path()).expect("approval store");
+    let target = environment_target(directory.path(), Some(revision)).expect("target");
+    let common = repository.path().canonicalize().expect("common directory");
+    assert_eq!(Path::new(&target.repository_id), common.as_path());
+    let plan = agent_environment_at_revision(&target.path, &target.revision, &target.repository_id)
+        .expect("plan")
+        .expect("configured");
+    let required = |plan| require_setup_approval(&store, &target.repository_id, plan);
+    assert!(matches!(
+        required(&plan),
+        Err(Error::AgentRun { reason: AgentRunError::EnvironmentApprovalRequired })
+    ));
+    let proposal = environment_host_approval(&target, data.path(), &store, None).expect("status");
+    assert_eq!(proposal.setup_commands, vec!["npm ci --offline".to_owned()]);
+    assert!(!proposal.approved);
+    let digest = proposal.approval_digest.expect("digest");
+    environment_host_approval(&target, data.path(), &store, Some(&digest)).expect("approve");
+    required(&plan).expect("approved commands");
+    let changed = commit(&repository, &[(AGENT_CONFIG_PATH, &CONFIG.replace("ci,", "install,"))]);
+    let changed = agent_environment_at_revision(&target.path, &changed, &target.repository_id)
+        .expect("changed plan")
+        .expect("configured");
+    assert!(matches!(
+        required(&changed),
+        Err(Error::AgentRun { reason: AgentRunError::EnvironmentApprovalRequired })
+    ));
 }

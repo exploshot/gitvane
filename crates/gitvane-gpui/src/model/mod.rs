@@ -255,7 +255,7 @@ pub use agent_channels::{
     APPROVAL_SCOPES, AgentChannelsModel, BusList, ChannelAction, ConversationThread, ExtraBusPages,
     MAILBOX_MODES, RunBusSnapshot, RunToolingSnapshot,
 };
-pub use agent_environment::{AgentEnvironmentModel, EnvironmentAction, host_rows};
+pub use agent_environment::{AgentEnvironmentModel, EnvironmentAction, approval_rows};
 pub use agent_marks::{AgentMarkView, AgentMarks, MarkLoad, MarkPlan};
 pub use agent_runs::{
     AgentRunAction, AgentRunsModel, AgentWindow, AgentsMode, AgentsScope, ChoiceLoad, ConsoleTab,

@@ -1511,8 +1511,8 @@ pub const ABOUT_ROW_AGENT_CACHE: About = [
     AT_ONCE,
 ];
 pub const ABOUT_ROW_AGENT_HOSTS: About = [
-    "The network hosts the repository asks agents to be able to reach.",
-    "Nothing is reachable until you approve the list.",
+    "The setup commands and network hosts the repository asks for.",
+    "Nothing runs and nothing is reachable until you approve this exact file.",
     NEXT_RUN,
 ];
 pub const ABOUT_ROW_AGENT_POOL: About = [

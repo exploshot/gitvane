@@ -311,6 +311,7 @@ define_error_codes! {
     Error::AgentRun { reason: AgentRunError::EnvironmentSetupTimedOut } => "agent_environment_setup_timed_out", Refused,
     Error::AgentRun { reason: AgentRunError::EnvironmentNetworkUnavailable } => "agent_environment_network_unavailable", Refused,
     Error::AgentRun { reason: AgentRunError::EnvironmentNetworkApprovalMismatch } => "agent_environment_network_approval_mismatch", Conflict,
+    Error::AgentRun { reason: AgentRunError::EnvironmentApprovalRequired } => "agent_environment_approval_required", Refused,
     Error::AgentRun { reason: AgentRunError::EnvironmentLayerUnavailable } => "agent_environment_layer_unavailable", Unavailable,
     Error::AgentRun { reason: AgentRunError::EnvironmentRestoreUnavailable } => "agent_environment_restore_unavailable", Unavailable,
     Error::AgentRun { reason: AgentRunError::EnvironmentOverlayUnavailable } => "agent_environment_overlay_unavailable", Unavailable,

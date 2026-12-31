@@ -31,6 +31,7 @@ const SHA256_HEX_BYTES: usize = 64;
 const MAX_SETUP_INPUT_PATH_BYTES: usize = 4096;
 const SNAPSHOT_KEY_DOMAIN: &[u8] = b"gitvane-agent-environment-v6\0";
 const AGENT_HOST_APPROVAL_DOMAIN: &[u8] = b"gitvane-agent-host-approval-v2\0";
+const SETUP_APPROVAL_DOMAIN: &[u8] = b"gitvane-agent-setup-approval-v1\0";
 const STAGED_DIRECTORY_MODE: u32 = 0o755;
 const STAGED_FILE_MODE: u32 = 0o644;
 const SETUP_INPUT_NAMES: &[&str] = &[
@@ -315,10 +316,50 @@ pub fn agent_host_set_digest(setup_hosts: &[String], agent_hosts: &[String]) -> 
 #[serde(rename_all = "camelCase")]
 pub struct AgentHostApprovalStatus {
     pub configured: bool,
+    pub setup_commands: Vec<String>,
     pub setup_hosts: Vec<String>,
     pub hosts: Vec<String>,
-    pub host_set_digest: Option<String>,
+    pub approval_digest: Option<String>,
     pub approved: bool,
+}
+
+fn setup_approval_digest(plan: &AgentEnvironmentPlan) -> Result<String> {
+    let content = plan.setup_inputs.get(AGENT_CONFIG_PATH).ok_or_else(invalid)?;
+    let mut digest = Sha256::new();
+    digest.update(SETUP_APPROVAL_DOMAIN);
+    digest.update(content.as_bytes());
+    Ok(format!("{:x}", digest.finalize()))
+}
+
+pub fn require_setup_approval(
+    approval_store: &store::SqlStore,
+    repository_id: &str,
+    plan: &AgentEnvironmentPlan,
+) -> Result<()> {
+    if plan.config.setup.commands.is_empty()
+        || store::agent_egress_hosts_approved(
+            approval_store,
+            repository_id,
+            &setup_approval_digest(plan)?,
+        )?
+    {
+        return Ok(());
+    }
+    Err(Error::AgentRun { reason: AgentRunError::EnvironmentApprovalRequired })
+}
+
+fn command_line(command: &AgentSetupCommand) -> String {
+    std::iter::once(&command.executable)
+        .chain(&command.args)
+        .map(|word| {
+            if word.is_empty() || word.contains(|c: char| c.is_whitespace() || c == '"') {
+                format!("{word:?}")
+            } else {
+                word.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub fn agent_host_approval_status(
@@ -332,25 +373,28 @@ pub fn agent_host_approval_status(
     let Some(plan) = plan else {
         return Ok(AgentHostApprovalStatus {
             configured: false,
+            setup_commands: Vec::new(),
             setup_hosts: Vec::new(),
             hosts: Vec::new(),
-            host_set_digest: None,
+            approval_digest: None,
             approved: true,
         });
     };
-    let setup_hosts = plan.config.setup.network.allow;
-    let hosts = plan.config.network.agent;
-    let digest = agent_host_set_digest(&setup_hosts, &hosts)?;
-    let approved = if setup_hosts.is_empty() && hosts.is_empty() {
-        true
-    } else {
-        store::agent_egress_hosts_approved(approval_store, repository_id, &digest)?
+    let setup_commands: Vec<String> = plan.config.setup.commands.iter().map(command_line).collect();
+    let setup_hosts = &plan.config.setup.network.allow;
+    let hosts = &plan.config.network.agent;
+    let requested = !setup_commands.is_empty() || !setup_hosts.is_empty() || !hosts.is_empty();
+    let approval_digest = requested.then(|| setup_approval_digest(&plan)).transpose()?;
+    let approved = match approval_digest.as_deref() {
+        Some(digest) => store::agent_egress_hosts_approved(approval_store, repository_id, digest)?,
+        None => true,
     };
     Ok(AgentHostApprovalStatus {
         configured: true,
-        setup_hosts,
-        hosts,
-        host_set_digest: Some(digest),
+        setup_commands,
+        setup_hosts: plan.config.setup.network.allow,
+        hosts: plan.config.network.agent,
+        approval_digest,
         approved,
     })
 }
@@ -370,10 +414,12 @@ pub fn approve_agent_host_set(
         data_dir,
         approval_store,
     )?;
-    if (proposal.setup_hosts.is_empty() && proposal.hosts.is_empty())
-        || proposal.host_set_digest.as_deref() != Some(expected_digest)
-    {
+    if proposal.approval_digest.as_deref() != Some(expected_digest) {
         return Err(Error::AgentRun { reason: AgentRunError::EnvironmentNetworkApprovalMismatch });
+    }
+    if !proposal.setup_hosts.is_empty() || !proposal.hosts.is_empty() {
+        let hosts = agent_host_set_digest(&proposal.setup_hosts, &proposal.hosts)?;
+        store::approve_agent_egress_hosts(approval_store, repository_id, &hosts)?;
     }
     store::approve_agent_egress_hosts(approval_store, repository_id, expected_digest)?;
     Ok(AgentHostApprovalStatus { approved: true, ..proposal })
@@ -389,12 +435,24 @@ pub struct EnvironmentTarget {
 pub fn environment_target(repository: &Path, head: Option<String>) -> Result<EnvironmentTarget> {
     let path = repository.to_str().ok_or_else(unavailable)?;
     let revision = head.ok_or_else(unavailable)?;
-    let repository_id = crate::repository_scope::repository_identity_from_directory(repository)?;
+    let canonical = repository.canonicalize().map_err(|_| unavailable())?;
+    let metadata = git_engine::repository_metadata(canonical.to_str().ok_or_else(unavailable)?)?;
+    let repository_id = metadata.common().to_str().ok_or_else(unavailable)?;
     Ok(EnvironmentTarget {
         path: path.to_owned(),
         revision,
-        repository_id: repository_id.as_str().to_owned(),
+        repository_id: repository_id.to_owned(),
     })
+}
+
+fn cached_environment_key(target: &EnvironmentTarget, data_dir: &Path) -> Result<Option<String>> {
+    let plan =
+        runtime_environment_plan(&target.path, &target.revision, &target.repository_id, data_dir)?;
+    let Some(plan) = plan else {
+        return Ok(None);
+    };
+    let capacity = crate::agent_run_microvm::configured_resource_limits()?.scratch_bytes();
+    Ok(Some(agents::AgentEnvironmentRun::scratch_snapshot_key(&plan.snapshot_key, capacity)))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -410,28 +468,25 @@ pub fn environment_status(
     target: &EnvironmentTarget,
     data_dir: &Path,
 ) -> Result<AgentEnvironmentStatus> {
-    let plan =
-        runtime_environment_plan(&target.path, &target.revision, &target.repository_id, data_dir)?;
+    let key = cached_environment_key(target, data_dir)?;
     let cache = store::AgentEnvironmentCache::open(data_dir)?;
-    let cached = match plan.as_ref() {
-        Some(plan) => cache.contains(&plan.snapshot_key)?,
+    let cached = match key.as_deref() {
+        Some(key) => cache.contains(key)?,
         None => false,
     };
     Ok(AgentEnvironmentStatus {
-        configured: plan.is_some(),
-        snapshot_key: plan.map(|plan| plan.snapshot_key),
+        configured: key.is_some(),
+        snapshot_key: key,
         cached,
         cache: cache.status()?,
     })
 }
 
 pub fn rebuild_environment(target: &EnvironmentTarget, data_dir: &Path) -> Result<String> {
-    let plan =
-        runtime_environment_plan(&target.path, &target.revision, &target.repository_id, data_dir)?
-            .ok_or(Error::AgentRun { reason: AgentRunError::EnvironmentConfigurationInvalid })?;
-    let cache = store::AgentEnvironmentCache::open(data_dir)?;
-    cache.rebuild(&plan.snapshot_key)?;
-    Ok(plan.snapshot_key)
+    let key = cached_environment_key(target, data_dir)?
+        .ok_or(Error::AgentRun { reason: AgentRunError::EnvironmentConfigurationInvalid })?;
+    store::AgentEnvironmentCache::open(data_dir)?.rebuild(&key)?;
+    Ok(key)
 }
 
 pub fn prune_environment(data_dir: &Path) -> Result<usize> {

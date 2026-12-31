@@ -9,7 +9,7 @@ use crate::element_ids::{
     AGENT_ENV_PRUNE_ID, AGENT_ENV_REBUILD_ID, AGENT_ENV_REFRESH_ID, AGENT_ENV_SNAPSHOT_ID,
 };
 use crate::messages::escape_control;
-use crate::model::{AgentEnvironmentModel, EnvironmentAction as Action, host_rows};
+use crate::model::{AgentEnvironmentModel, EnvironmentAction as Action, approval_rows};
 use crate::molecules::{inspector_field_row, inspector_mono_field_row, label_actions_row};
 use crate::organisms::consequence_confirmation;
 use gpui_base::v_flex;
@@ -81,12 +81,12 @@ pub fn agent_environment_panel(model: &AgentEnvironmentModel, on_action: &Handle
                 action_button(model, prune, Action::Prune, on_action),
             ],
         );
-        let hosts = host_rows(approval);
+        let requested = approval_rows(approval);
         let approval_row = label_actions_row(
             AGENT_ENV_HOSTS_ID.into(),
             copy::AGENT_ENV_HOSTS_TITLE,
             &copy::ABOUT_ROW_AGENT_HOSTS,
-            hosts_controls(model, approval.approved, !hosts.is_empty(), on_action),
+            hosts_controls(model, approval.approved, !requested.is_empty(), on_action),
         );
         let mut facts = vec![
             (copy::AGENT_ENV_FACT_ENTRIES, status.cache.entries.to_string()),
@@ -95,7 +95,7 @@ pub fn agent_environment_panel(model: &AgentEnvironmentModel, on_action: &Handle
         if let Some(key) = &status.snapshot_key {
             facts.insert(0, (copy::AGENT_ENV_FACT_KEY, escape_control(key)));
         }
-        if let Some(digest) = &approval.host_set_digest {
+        if let Some(digest) = &approval.approval_digest {
             facts.push((copy::AGENT_ENV_FACT_DIGEST, escape_control(digest)));
         }
         v_flex()
@@ -105,7 +105,9 @@ pub fn agent_environment_panel(model: &AgentEnvironmentModel, on_action: &Handle
                 facts.into_iter().map(|(label, value)| inspector_field_row(label, value, None)),
             )
             .child(approval_row)
-            .children(hosts.into_iter().map(|(label, host)| inspector_mono_field_row(label, host)))
+            .children(
+                requested.into_iter().map(|(label, value)| inspector_mono_field_row(label, value)),
+            )
     });
     v_flex().child(snapshot_row(model, on_action)).children(body).into_any_element()
 }

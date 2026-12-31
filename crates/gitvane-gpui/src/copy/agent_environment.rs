@@ -9,11 +9,10 @@ pub const AGENT_POOL_LOAD_FAILED: &str = "The model pool could not be read";
 
 pub const AGENT_ENV_REBUILD: &str = "Rebuild";
 pub const AGENT_ENV_PRUNE: &str = "Prune";
-pub const AGENT_ENV_APPROVE_TITLE: &str = "Approve egress hosts";
-pub const AGENT_ENV_APPROVE_WARNING: &str =
-    "Agents in this repository may reach these hosts. The list comes from the repository.";
+pub const AGENT_ENV_APPROVE_TITLE: &str = "Approve environment file";
+pub const AGENT_ENV_APPROVE_WARNING: &str = "These commands run in the agent machine and these hosts become reachable. The repository asks for both.";
 
-pub const AGENT_ENV_HOSTS_TITLE: &str = "Allowed addresses";
+pub const AGENT_ENV_HOSTS_TITLE: &str = "Setup and addresses";
 pub const AGENT_ENV_FACT_SNAPSHOT: &str = "Snapshot";
 pub const AGENT_ENV_CACHED: &str = "Cached";
 pub const AGENT_ENV_NOT_CACHED: &str = "Not cached";
@@ -21,7 +20,8 @@ pub const AGENT_ENV_CACHE: &str = "Snapshot cache";
 pub const AGENT_ENV_FACT_KEY: &str = "Snapshot key";
 pub const AGENT_ENV_FACT_ENTRIES: &str = "Cache entries";
 pub const AGENT_ENV_FACT_BUDGET: &str = "Cache budget";
-pub const AGENT_ENV_FACT_DIGEST: &str = "Host digest";
+pub const AGENT_ENV_FACT_DIGEST: &str = "Approval digest";
+pub const AGENT_ENV_SETUP_COMMAND: &str = "Command";
 pub const AGENT_ENV_HOST_SETUP: &str = "Setup";
 pub const AGENT_ENV_HOST_AGENT: &str = "Agent";
 pub const AGENT_ENV_NO_HOSTS: &str = "None requested";
@@ -38,8 +38,8 @@ pub fn agent_pool_row_meta(tool: &str, cap: usize, enabled: bool) -> String {
     format!("{tool} - up to {cap} concurrent - {state}")
 }
 
-pub fn agent_env_host_line(label: &str, host: &str) -> String {
-    format!("{label}: {host}")
+pub fn agent_env_approval_line(label: &str, value: &str) -> String {
+    format!("{label}: {value}")
 }
 
 pub fn agent_env_approval(approved: bool) -> &'static str {

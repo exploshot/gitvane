@@ -21,8 +21,10 @@ pub enum AgentRunError {
     EnvironmentSetupTimedOut,
     #[error("agent environment network policy cannot be enforced")]
     EnvironmentNetworkUnavailable,
-    #[error("agent environment network approval changed before it was recorded")]
+    #[error("agent environment approval changed before it was recorded")]
     EnvironmentNetworkApprovalMismatch,
+    #[error("approve the setup commands in .gitvane/agent.yaml before starting an agent run")]
+    EnvironmentApprovalRequired,
     #[error("agent environment toolchain layer is unavailable")]
     EnvironmentLayerUnavailable,
     #[error("agent environment snapshot restore is unavailable")]

@@ -2,7 +2,7 @@ use providers::contract::identity::ProviderKind;
 use shared_errors::{Error, PROVIDER_NOT_FOUND_STATUS, Result};
 use shared_types::preview::DeployedPreview;
 use shared_types::provider::ProviderRepository;
-use shared_types::pull_request_inbox::PullRequestSyncFailure;
+use store::PullRequestSyncFailure;
 
 use crate::pr_fact_refresh::FORBIDDEN_STATUS;
 use crate::provider_adapter::Adapter;

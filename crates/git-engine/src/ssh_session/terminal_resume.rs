@@ -26,6 +26,15 @@ pub(super) type TerminalStops = Vec<Pid>;
 #[cfg(not(target_os = "macos"))]
 pub(super) type TerminalStops = bool;
 
+fn peeked_stop_signal(pid: Pid) -> Result<Option<i32>, Error> {
+    let options = WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+    match waitid(WaitId::Pid(pid), options) {
+        Ok(status) => Ok(status.and_then(|status| status.stopping_signal())),
+        Err(Errno::CHILD) => Ok(None),
+        Err(_) => Err(transport_failed()),
+    }
+}
+
 fn continue_group(pid: Pid) -> Result<(), Error> {
     match kill_process_group(pid, Signal::CONT) {
         Ok(()) | Err(Errno::SRCH) => Ok(()),
@@ -77,12 +86,7 @@ pub(super) fn handoff_process_group(
         return continue_group(pid);
     }
     if matches!(resume, ChildResume::Always | ChildResume::ObservedStop(_)) {
-        let options = WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-        let status = waitid(WaitId::Pid(pid), options).map_err(|_| transport_failed())?;
-        let terminal_stop = matches!(
-            status.and_then(|status| status.stopping_signal()),
-            Some(libc::SIGTTIN | libc::SIGTTOU)
-        );
+        let terminal_stop = matches!(peeked_stop_signal(pid)?, Some(libc::SIGTTIN | libc::SIGTTOU));
         if terminal_stop || has_terminal_stops(&terminal_stops(pid)?) {
             set_foreground()?;
             return continue_group(pid);
@@ -105,9 +109,7 @@ fn has_terminal_stops(stops: &TerminalStops) -> bool {
 
 #[cfg(not(target_os = "macos"))]
 pub(super) fn terminal_stops(pid: Pid) -> Result<TerminalStops, Error> {
-    let options = WaitIdOptions::STOPPED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-    let status = waitid(WaitId::Pid(pid), options).map_err(|_| transport_failed())?;
-    match status.and_then(|status| status.stopping_signal()) {
+    match peeked_stop_signal(pid)? {
         Some(libc::SIGTTIN | libc::SIGTTOU) => Ok(stopped_group_member(pid)?.is_some()),
         Some(_) => Ok(false),
         None => Ok(stopped_group_member(pid)? == Some(true)),

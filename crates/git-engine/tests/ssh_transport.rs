@@ -1421,7 +1421,10 @@ fn interactive_ssh_reads_a_passphrase_from_a_controlling_tty() {
         assert!(waiting_since.get().is_some());
         assert!(expired.get());
         assert!(released.get());
-        assert!(matches!(result, Err(Error::Transport { cause: TransportCause::Protocol, .. })));
+        assert!(
+            matches!(result, Err(Error::Transport { cause: TransportCause::Protocol, .. })),
+            "{result:?}"
+        );
         return;
     }
     let (temp, _environment) = isolated_environment();

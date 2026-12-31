@@ -15,7 +15,9 @@ use crate::lease_gate::{LeaseMutationAdmission, map_lease_error};
 use crate::local_checks::WorktreeDirectoryIdentity;
 use crate::repository_scope::{GrantSource, RepositoryScope, repository_identity_from_directory};
 use crate::stack_mutation::execute_guarded_stack_mutation;
-use crate::tool_permissions::{ToolPermission, effective_configuration, host_grant};
+use crate::tool_permissions::{
+    ToolPermission, effective_configuration, host_grant, show_provider_web_allowed,
+};
 use crate::waiting_tool_calls::WaitingToolCalls;
 use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::overlay::ScratchLayer;

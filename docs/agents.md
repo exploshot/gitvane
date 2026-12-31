@@ -53,6 +53,20 @@ gv repo settings set agents.tools.delivery not-allowed
 
 **These settings and your approvals protect you only in a microVM.** An agent on this computer runs as you, so it can change them and answer its own requests.
 
+## Web search by the model service
+
+A web search or a web tool of the model service runs at the service, not in the microVM, so the network rules of the run do not see it and repository content can leave that way. It is **off** unless you turn it on for the repository:
+
+```
+gv repo settings get agents.web
+gv repo settings set agents.web on
+```
+
+- **Codex signed in with a plan:** off tells Codex not to search. On lets it search. GitVane does not read this traffic, so it cannot enforce the switch against a program in the microVM that builds its own requests.
+- **Runs paid with an API key:** they never use tools of the service, whatever the switch says. GitVane reads each request and also refuses web addresses and remote MCP servers in it.
+- **Claude Code:** GitVane starts it without web tools either way. With a plan the traffic is not read.
+- **Antigravity:** the switch does not apply. GitVane neither reads nor checks its traffic.
+
 ## On this computer
 
 Choose this only for code and tasks you trust.

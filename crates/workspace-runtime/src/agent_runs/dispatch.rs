@@ -1422,6 +1422,11 @@ impl RunServices {
             }
             agents::CliFileTools::Denied => lane_launch,
         };
+        let web = !automatic && show_provider_web_allowed(&self.store, admission.common())?;
+        let lane_launch = match lane_launch {
+            Some(launch) if web => Some(launch.allowing_provider_web()),
+            other => other,
+        };
         let plan = match head.as_deref().filter(|_| !automatic) {
             Some(head) => runtime_environment_plan(
                 worktree_path,

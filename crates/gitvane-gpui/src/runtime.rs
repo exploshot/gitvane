@@ -1719,6 +1719,17 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn set_repository_provider_web(
+        &self,
+        path: PathBuf,
+        allowed: bool,
+    ) -> RuntimeFuture<AgentToolSettings> {
+        self.on_services_at(path, move |services, path| async move {
+            services.set_provider_web(&path, allowed)?;
+            services.tool_settings(&path).await
+        })
+    }
+
     pub fn confirm_fork_run(&self, path: PathBuf, head_commit: String) -> RuntimeFuture<()> {
         self.on_services_at(path, move |services, path| async move {
             services.confirm_fork_run(&path, &head_commit)

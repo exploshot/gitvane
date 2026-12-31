@@ -1625,6 +1625,17 @@ impl GuestCommandSpec {
         self.environment.iter_mut().find(|(key, _)| key == CODEX_FILES_KEY).map(|(_, files)| files)
     }
 
+    pub fn allowing_provider_web(mut self) -> Self {
+        if self.codex_files().is_some()
+            && let Some(at) =
+                self.arguments.iter().position(|argument| argument == CODEX_WEB_SEARCH_DISABLED)
+            && let Some(flag) = at.checked_sub(1)
+        {
+            self.arguments.drain(flag..=at);
+        }
+        self
+    }
+
     pub fn allowing_file_edits(mut self, isolation: IsolationClass) -> Result<Self> {
         if isolation != IsolationClass::MicroVm {
             return Err(rejected(AgentToolingRejection::Denied));
@@ -1991,6 +2002,8 @@ impl AgentCliDriver for CodexDriver {
             CODEX_APPS_DISABLED.to_owned(),
             "-c".to_owned(),
             CODEX_PLUGINS_DISABLED.to_owned(),
+            "-c".to_owned(),
+            CODEX_WEB_SEARCH_DISABLED.to_owned(),
             "-c".to_owned(),
             codex_writable_roots(Path::new(SHARE_MOUNT_POINT))?,
         ];

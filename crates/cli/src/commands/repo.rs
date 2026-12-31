@@ -39,7 +39,8 @@ use workspace_runtime::repository_watch::{
     RepositoryWatchEvent, RepositoryWatchService, RepositoryWatchSubscription,
 };
 use workspace_runtime::tool_permissions::{
-    ToolGroup, ToolPermission, ToolPermissions, set_tool_permission, show_tool_permissions,
+    ToolGroup, ToolPermission, ToolPermissions, set_provider_web_allowed, set_tool_permission,
+    show_provider_web_allowed, show_tool_permissions,
 };
 
 pub mod rules;
@@ -78,8 +79,8 @@ const SETTINGS_SHOW_ABOUT: &str = "Show application and repository settings";
 const SETTINGS_SET_ABOUT: &str = "Set one application or repository setting";
 const SETTINGS_GET_ABOUT: &str = "Get one application setting";
 const SETTINGS_KEY_HELP: &str = concat!(
-    "Typed setting key with app. or repository. scope, agents.runs or \
-    agents.tools.<read|worktree|reviews|tickets|delivery>, which counts only once agents are \
+    "Typed setting key with app. or repository. scope, agents.runs, \
+    agents.notes, agents.web or agents.tools.<read|worktree|reviews|tickets|delivery>, which counts only once agents are \
     allowed in the repository. The choices of agents.runs: ",
     gitvane_core::docs_page!("agents.md")
 );
@@ -116,6 +117,7 @@ const AGENTS_TOOLS_PREFIX: &str = "agents.tools.";
 const AGENTS_NOTES_KEY: &str = "agents.notes";
 const AGENTS_NOTES_ON: &str = "on";
 const AGENTS_NOTES_OFF: &str = "off";
+const AGENTS_WEB_KEY: &str = "agents.web";
 const AGENTS_TOOLS_CONDITION: &str =
     " (agents.tools counts only once agents are allowed in this repository)";
 const AGENTS_TOOLS_MIXED: &str = "mixed";
@@ -161,7 +163,8 @@ fn remote_settings_refusal() -> Failure {
 }
 
 fn is_agents_key(key: &str) -> bool {
-    key == AGENTS_RUNS_KEY || key == AGENTS_NOTES_KEY || key.starts_with(AGENTS_TOOLS_PREFIX)
+    [AGENTS_RUNS_KEY, AGENTS_NOTES_KEY, AGENTS_WEB_KEY].contains(&key)
+        || key.starts_with(AGENTS_TOOLS_PREFIX)
 }
 
 fn agents_tool_group(key: &str) -> Result<ToolGroup, Error> {
@@ -400,6 +403,7 @@ struct SettingsScopes {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     agents_tools: BTreeMap<&'static str, &'static str>,
     agents_notes: &'static str,
+    agents_web: &'static str,
 }
 
 fn agents_tools_display(permissions: ToolPermissions) -> BTreeMap<&'static str, &'static str> {
@@ -538,6 +542,7 @@ pub fn run_app_settings(command: SettingsCommand) -> Result<Output, Failure> {
         agents_runs: agents_runs_display(None),
         agents_tools: BTreeMap::new(),
         agents_notes: AGENTS_NOTES_OFF,
+        agents_web: AGENTS_NOTES_OFF,
     };
     let command_name = match command {
         SettingsCommand::Show => SETTINGS_SHOW_COMMAND,
@@ -1165,7 +1170,7 @@ fn settings_text(settings: &SettingsScopes) -> String {
         tools.push_str(AGENTS_TOOLS_CONDITION);
     }
     format!(
-        "{SETTINGS_APP_LABEL}: {SETTINGS_REVIEW_ORDER_LABEL} v{}, {SETTINGS_DEPENDENCY_SCAN_LABEL} {}, {SETTINGS_BRANCH_INTEGRATION_LABEL} {:?}, {SETTINGS_WORKTREES_LABEL} {:?}, {SETTINGS_SIGNING_LABEL} {:?}; {SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}, {AGENTS_RUNS_LABEL} {}{tools}, {AGENTS_NOTES_KEY} {}\n",
+        "{SETTINGS_APP_LABEL}: {SETTINGS_REVIEW_ORDER_LABEL} v{}, {SETTINGS_DEPENDENCY_SCAN_LABEL} {}, {SETTINGS_BRANCH_INTEGRATION_LABEL} {:?}, {SETTINGS_WORKTREES_LABEL} {:?}, {SETTINGS_SIGNING_LABEL} {:?}; {SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}, {AGENTS_RUNS_LABEL} {}{tools}, {AGENTS_NOTES_KEY} {}, {AGENTS_WEB_KEY} {}\n",
         settings.app.review_order.version,
         if settings.app.dependency_insights.network_mode.is_online() {
             SETTINGS_ONLINE
@@ -1178,6 +1183,7 @@ fn settings_text(settings: &SettingsScopes) -> String {
         if settings.repository.structural_merge() { SETTINGS_ENABLED } else { SETTINGS_DISABLED },
         settings.agents_runs,
         settings.agents_notes,
+        settings.agents_web,
     )
 }
 
@@ -1226,6 +1232,10 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                     &store,
                     metadata.common(),
                 )?),
+                agents_web: agents_notes_display(show_provider_web_allowed(
+                    &store,
+                    metadata.common(),
+                )?),
             };
             let command_name = match command {
                 SettingsCommand::Show => SETTINGS_SHOW_COMMAND,
@@ -1242,6 +1252,9 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                 }
                 SettingsCommand::Get { key } if key == AGENTS_NOTES_KEY => {
                     return setting_value_output(serde_json::Value::from(settings.agents_notes));
+                }
+                SettingsCommand::Get { key } if key == AGENTS_WEB_KEY => {
+                    return setting_value_output(serde_json::Value::from(settings.agents_web));
                 }
                 SettingsCommand::Get { key } if key.starts_with(AGENTS_TOOLS_PREFIX) => {
                     let group = agents_tool_group(&key)?.key();
@@ -1265,7 +1278,9 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                             .to_owned();
                     SETTINGS_SET_COMMAND
                 }
-                SettingsCommand::Set { key, value } if key == AGENTS_NOTES_KEY => {
+                SettingsCommand::Set { key, value }
+                    if key == AGENTS_NOTES_KEY || key == AGENTS_WEB_KEY =>
+                {
                     let allowed = match value.as_str() {
                         AGENTS_NOTES_ON => true,
                         AGENTS_NOTES_OFF => false,
@@ -1277,8 +1292,13 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                         }
                     };
                     super::history::require_terminal(AGENTS_TOOLS_NEED_TERMINAL)?;
-                    set_agent_notes_allowed(&store, metadata.common(), allowed)?;
-                    settings.agents_notes = agents_notes_display(allowed);
+                    if key == AGENTS_WEB_KEY {
+                        set_provider_web_allowed(&store, metadata.common(), allowed)?;
+                        settings.agents_web = agents_notes_display(allowed);
+                    } else {
+                        set_agent_notes_allowed(&store, metadata.common(), allowed)?;
+                        settings.agents_notes = agents_notes_display(allowed);
+                    }
                     SETTINGS_SET_COMMAND
                 }
                 SettingsCommand::Set { key, value } if key.starts_with(AGENTS_TOOLS_PREFIX) => {

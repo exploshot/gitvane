@@ -7,7 +7,8 @@ use crate::agent_notes::{set_agent_notes_allowed, show_agent_notes_allowed};
 use crate::automatic_review::{ReviewRun, automatic_review_settings, path_text};
 use crate::local_checks::{LocalCheckGuest, repository_check_guest};
 use crate::tool_permissions::{
-    AgentToolSettings, ToolGroup, set_tool_permission, show_tool_permissions,
+    AgentToolSettings, ToolGroup, set_provider_web_allowed, set_tool_permission,
+    show_provider_web_allowed, show_tool_permissions,
 };
 
 use super::*;
@@ -208,12 +209,18 @@ impl RunServices {
         Ok(AgentToolSettings {
             permissions: show_tool_permissions(self.store.as_ref(), common).await?,
             notes_allowed: show_agent_notes_allowed(self.store.as_ref(), common)?,
+            web_allowed: show_provider_web_allowed(self.store.as_ref(), common)?,
         })
     }
 
     pub fn set_agent_notes(&self, path: &str, allowed: bool) -> Result<()> {
         let admission = self.scope.admit(Path::new(path))?;
         set_agent_notes_allowed(self.store.as_ref(), admission.common(), allowed)
+    }
+
+    pub fn set_provider_web(&self, path: &str, allowed: bool) -> Result<()> {
+        let admission = self.scope.admit(Path::new(path))?;
+        set_provider_web_allowed(self.store.as_ref(), admission.common(), allowed)
     }
 
     pub fn set_tool_permission(

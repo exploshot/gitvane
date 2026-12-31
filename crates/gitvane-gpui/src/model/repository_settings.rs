@@ -99,6 +99,7 @@ pub enum RepositorySettingsAction {
     SetToolPermission(ToolGroup, ToolPermission),
     ForgetLfsAddress,
     SetAgentNotes(bool),
+    SetProviderWeb(bool),
     OpenKept(PathBuf),
     DiscardKept(AgentRunId),
 }

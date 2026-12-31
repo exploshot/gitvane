@@ -288,6 +288,7 @@ pub const AGENT_TOOLS_SAVE_FAILED: &str = "Could not save what agents may do";
 pub const AGENT_TOOLS_LOAD_FAILED: &str = "Could not load what agents may do";
 
 pub const AGENT_NOTES_LABEL: &str = "Add notes on code";
+pub const PROVIDER_WEB_LABEL: &str = "Web search by the model service";
 pub const AGENT_TOOLS_ABOUT: &[&str] = &[
     "Sets what agents in this repository may do through GitVane, once agents are allowed here.",
     "A change counts for new runs. Running agents lose these tools until they start again.",

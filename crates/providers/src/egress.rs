@@ -34,7 +34,7 @@ use crate::contract::auth::{
 use crate::contract::identity::{AccountId, AccountScope, ProviderInstance};
 use crate::egress_routes::path_refused;
 use crate::model_keys::{ModelKeychain, ModelSecret, OsModelKeychain};
-use crate::model_spend::{RunSpendMeter, SpendReservation};
+use crate::model_spend::{RunSpendMeter, SpendReservation, require_self_contained};
 use crate::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
 use crate::transport::origin::InstanceOrigin;
 
@@ -1408,6 +1408,8 @@ impl EgressService {
                 let (reservation, counted) = meter.begin(&url, body).await?;
                 scrubber.spend = Some(reservation);
                 counted_body = Some(counted);
+            } else if scrubber.is_some() && request.method == EgressMethod::Post {
+                require_self_contained(body)?;
             }
             let sent = match &counted_body {
                 Some(counted) => counted.as_slice(),

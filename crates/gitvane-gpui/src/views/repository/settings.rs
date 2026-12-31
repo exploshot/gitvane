@@ -135,6 +135,7 @@ impl RepositoryView {
             }
             RepositorySettingsAction::ForgetLfsAddress => self.forget_lfs_address(cx),
             RepositorySettingsAction::SetAgentNotes(allowed) => self.set_agent_notes(allowed, cx),
+            RepositorySettingsAction::SetProviderWeb(allowed) => self.set_provider_web(allowed, cx),
         }
         cx.notify();
     }
@@ -354,6 +355,14 @@ impl RepositoryView {
             return;
         }
         let saving = self.runtime.set_repository_agent_notes(self.path.clone(), allowed);
+        self.save_tool_settings(saving, cx);
+    }
+
+    fn set_provider_web(&mut self, allowed: bool, cx: &mut Context<Self>) {
+        if !self.settings.begin_tool_permission_save() {
+            return;
+        }
+        let saving = self.runtime.set_repository_provider_web(self.path.clone(), allowed);
         self.save_tool_settings(saving, cx);
     }
 

@@ -1,8 +1,8 @@
 use providers::egress::{
     AllowedHost, Connector, CredentialAttachment, EGRESS_FIRST_REPLY_TIMEOUT, EgressBody,
-    EgressDecision, EgressExchangeContext, EgressMethod, EgressPolicy, EgressProxy, EgressRefusal,
-    EgressRequest, EgressResponse, EgressService, Gateway, HttpFuture, HttpResponse, HttpTransport,
-    MAX_EGRESS_BODY_BYTES, MAX_OPEN_TUNNELS, NoCredentials, PinnedDestination,
+    EgressDecision, EgressExchange, EgressExchangeContext, EgressMethod, EgressPolicy, EgressProxy,
+    EgressRefusal, EgressRequest, EgressResponse, EgressService, Gateway, HttpFuture, HttpResponse,
+    HttpTransport, MAX_EGRESS_BODY_BYTES, MAX_OPEN_TUNNELS, NoCredentials, PinnedDestination,
     PinnedHttpsTransport, ProfileCredentials, Resolver, tunnel_response,
 };
 use providers::model_keys::{ModelKeychain, ModelSecret, model_price};
@@ -1291,6 +1291,11 @@ fn internationalized_host_alias_is_refused() {
 }
 
 async fn key_account_decision(body: &[u8]) -> EgressDecision {
+    let exchange = key_account_count_tokens(body).await;
+    exchange.decisions.first().expect("decision").decision.clone()
+}
+
+async fn key_account_count_tokens(body: &[u8]) -> EgressExchange {
     let mut account = model_account(MODEL_ACCOUNT_ID, AccountToolKind::ClaudeCode, true);
     account.credential =
         AccountCredentialReference::ApiKey { handle: TEST_MODEL_HANDLE.to_owned() };
@@ -1319,13 +1324,27 @@ async fn key_account_decision(body: &[u8]) -> EgressDecision {
         )
         .await
         .expect("exchange");
-    exchange.decisions.first().expect("decision").decision.clone()
+    exchange
+}
+
+#[tokio::test]
+async fn an_unpaid_key_request_may_not_name_a_foreign_address_or_server() {
+    let plain = br#"{"messages":[{"role":"user","content":"hello"}]}"#;
+    assert!(key_account_count_tokens(plain).await.response.is_ok());
+    let refused: [&[u8]; 2] = [
+        br#"{"messages":[{"content":[{"type":"image","source":{"type":"url","url":"https://a.test/"}}]}]}"#,
+        br#"{"messages":[],"mcp_servers":[{"url":"https://a.test/"}]}"#,
+    ];
+    for body in refused {
+        assert!(key_account_count_tokens(body).await.response.is_err());
+    }
 }
 
 #[tokio::test]
 async fn a_long_session_passes_and_a_request_above_the_bound_is_refused_by_name() {
     let largest = vec![b'a'; MAX_EGRESS_BODY_BYTES + 1];
-    let passed = key_account_decision(&largest[..3 * 1024 * 1024]).await;
+    let long = format!(r#"{{"system":"{}"}}"#, "a".repeat(3 * 1024 * 1024));
+    let passed = key_account_decision(long.as_bytes()).await;
     assert!(matches!(passed, EgressDecision::Allowed), "{passed:?}");
     let refused = key_account_decision(&largest).await;
     assert_eq!(refused, EgressDecision::Refused(EgressRefusal::RequestTooLarge));

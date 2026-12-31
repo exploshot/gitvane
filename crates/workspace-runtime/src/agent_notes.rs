@@ -4,7 +4,6 @@ use std::sync::Mutex;
 use serde::Deserialize;
 use shared_errors::{AgentToolingRejection, Error, Result, TeamDocumentRejection};
 use shared_types::AgentRunId;
-use shared_types::repository_configuration::{ConfigurationRule, RepositoryConfiguration};
 use store::SqlStore;
 use team_docs::{MAX_AGENT_BYTES, rejected};
 
@@ -12,9 +11,9 @@ use crate::code_notes::{
     AuthoredCodeNote, CodeNoteDraft, CodeNotes, KeyVault, PERSON_EDIT, cut, line_range,
 };
 use crate::repository_scope::repository_identity_from_directory;
+use crate::tool_permissions::{set_switch, switch_allowed};
 
 const SWITCH_RULE_ID: &str = "gitvane-code-notes.agent-write";
-const SWITCH_RULE_VALUE: &str = "allowed";
 const RUN_LABEL: &str = ", run ";
 const UNNAMED_AGENT: &str = "unnamed agent";
 const RUN_ID_HEX_BYTES: usize = 32;
@@ -39,11 +38,7 @@ pub enum AgentNoteRequest {
 }
 
 pub fn agent_notes_allowed(store: &SqlStore, repository_identity: &str) -> Result<bool> {
-    Ok(store::repository_configuration(store, repository_identity)?.is_some_and(|held| {
-        held.rules().iter().any(|rule| {
-            rule.enabled && rule.id == SWITCH_RULE_ID && rule.value == SWITCH_RULE_VALUE
-        })
-    }))
+    switch_allowed(store, repository_identity, SWITCH_RULE_ID)
 }
 
 pub fn show_agent_notes_allowed(store: &SqlStore, common: &Path) -> Result<bool> {
@@ -51,26 +46,7 @@ pub fn show_agent_notes_allowed(store: &SqlStore, common: &Path) -> Result<bool>
 }
 
 pub fn set_agent_notes_allowed(store: &SqlStore, common: &Path, allowed: bool) -> Result<()> {
-    let identity = repository_identity_from_directory(common)?;
-    store::update_repository_configuration(store, identity.as_str(), |current| {
-        let mut rules = current.rules().to_vec();
-        rules.retain(|rule| rule.id != SWITCH_RULE_ID);
-        if allowed {
-            rules.push(ConfigurationRule {
-                id: SWITCH_RULE_ID.to_owned(),
-                enabled: true,
-                value: SWITCH_RULE_VALUE.to_owned(),
-            });
-        }
-        RepositoryConfiguration::new_with_servers(
-            current.scope().clone(),
-            rules,
-            current.skills().to_vec(),
-            current.mcp_policy().clone(),
-            current.mcp_servers().to_vec(),
-        )
-        .map_err(|reason| Error::RepositoryConfiguration { reason })
-    })
+    set_switch(store, common, SWITCH_RULE_ID, allowed)
 }
 
 pub fn agent_mark(provider: Option<&str>, run: AgentRunId) -> String {

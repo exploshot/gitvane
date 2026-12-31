@@ -462,6 +462,8 @@ fn launch_flags_and_guest_input_are_fixed() -> Result<()> {
             "-c".to_owned(),
             "features.plugins=false".to_owned(),
             "-c".to_owned(),
+            "web_search=\"disabled\"".to_owned(),
+            "-c".to_owned(),
             format!(
                 "sandbox_workspace_write.writable_roots=[\"{}/{}\"]",
                 agents::microvm::protocol::SHARE_MOUNT_POINT,
@@ -520,6 +522,21 @@ fn a_writing_claude_launch_gets_file_tools_for_the_checkout_only() -> Result<()>
     assert!(writing.restricted_to_reading(IsolationClass::MicroVm).is_err());
     let codex = CodexDriver::new(model(CODEX_MODEL)?).guest_launch(&request(CODEX_MODEL)?)?;
     assert!(codex.clone().allowing_file_edits(IsolationClass::MicroVm)? == codex);
+    Ok(())
+}
+
+#[test]
+fn only_a_codex_signed_in_inside_can_be_given_the_provider_web_search() -> Result<()> {
+    let searches = |command: &GuestCommandSpec| {
+        !command.arguments.iter().any(|argument| argument == "web_search=\"disabled\"")
+    };
+    let driver = CodexDriver::new(model(CODEX_MODEL)?);
+    let keyed = driver.guest_launch(&request(CODEX_MODEL)?)?;
+    assert!(!searches(&keyed.allowing_provider_web()));
+    let account = vec![("GITVANE_EGRESS_ACCOUNT_ID".to_owned(), "account".to_owned())];
+    let signed_in = driver.guest_launch(&request(CODEX_MODEL)?.with_environment(account)?)?;
+    assert!(!searches(&signed_in));
+    assert!(searches(&signed_in.allowing_provider_web()));
     Ok(())
 }
 

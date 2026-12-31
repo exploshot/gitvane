@@ -46,6 +46,23 @@ const UNCOUNTED_FIELDS: [&str; 11] = [
 ];
 const CONTENT_FIELDS: [&str; 3] = ["messages", "input", "system"];
 
+fn self_contained(request: &Fields<'_>) -> Result<Content> {
+    let mut content = Content::default();
+    for value in CONTENT_FIELDS.iter().filter_map(|field| request.get(field)) {
+        content.read(value)?;
+    }
+    if UNCOUNTED_FIELDS.iter().any(|field| request.get(field).is_some_and(set))
+        || content.outside_the_request
+    {
+        return Err(refused());
+    }
+    Ok(content)
+}
+
+pub(crate) fn require_self_contained(body: &[u8]) -> Result<()> {
+    self_contained(&Fields::parse(body)?).map(drop)
+}
+
 fn price_per_million(price: f64) -> f64 {
     (price * TOKENS_PER_PRICE_UNIT * MICRO_USD_PER_USD).ceil() / MICRO_USD_PER_USD
 }
@@ -168,17 +185,10 @@ impl RunSpendMeter {
     fn counted<'a>(&self, url: &Url, body: &'a [u8]) -> Result<CountedRequest<'a>> {
         let mut request = Fields::parse(body)?;
         let model = request.text(MODEL_FIELD)?.ok_or_else(refused)?;
-        let mut content = Content::default();
-        for value in CONTENT_FIELDS.iter().filter_map(|field| request.get(field)) {
-            content.read(value)?;
-        }
-        if !self.models.contains(&model)
-            || UNCOUNTED_FIELDS.iter().any(|field| request.get(field).is_some_and(set))
-            || content.outside_the_request
-        {
+        if !self.models.contains(&model) {
             return Err(refused());
         }
-        let Content { images, picture_bytes, .. } = content;
+        let Content { images, picture_bytes, .. } = self_contained(&request)?;
         for field in SURCHARGED_FIELDS {
             request.remove(field);
         }

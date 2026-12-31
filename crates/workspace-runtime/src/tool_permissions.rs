@@ -15,6 +15,7 @@ use crate::repository_scope::repository_identity_from_directory;
 
 const RULE_PREFIX: &str = "gitvane-tool.";
 const RULE_VALUE: &str = "allowed";
+const PROVIDER_WEB_RULE_ID: &str = "gitvane-provider-web";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolPermission {
@@ -101,6 +102,47 @@ pub type ToolPermissions = Vec<(ToolGroup, Option<ToolPermission>)>;
 pub struct AgentToolSettings {
     pub permissions: ToolPermissions,
     pub notes_allowed: bool,
+    pub web_allowed: bool,
+}
+
+pub fn switch_allowed(store: &SqlStore, repository_identity: &str, switch: &str) -> Result<bool> {
+    Ok(store::repository_configuration(store, repository_identity)?.is_some_and(|held| {
+        held.rules()
+            .iter()
+            .any(|rule| rule.enabled && rule.id == switch && rule.value == RULE_VALUE)
+    }))
+}
+
+pub fn set_switch(store: &SqlStore, common: &Path, switch: &str, allowed: bool) -> Result<()> {
+    let identity = repository_identity_from_directory(common)?;
+    store::update_repository_configuration(store, identity.as_str(), |current| {
+        let mut rules = current.rules().to_vec();
+        rules.retain(|rule| rule.id != switch);
+        if allowed {
+            rules.push(ConfigurationRule {
+                id: switch.to_owned(),
+                enabled: true,
+                value: RULE_VALUE.to_owned(),
+            });
+        }
+        RepositoryConfiguration::new_with_servers(
+            current.scope().clone(),
+            rules,
+            current.skills().to_vec(),
+            current.mcp_policy().clone(),
+            current.mcp_servers().to_vec(),
+        )
+        .map_err(|reason| Error::RepositoryConfiguration { reason })
+    })
+}
+
+pub fn show_provider_web_allowed(store: &SqlStore, common: &Path) -> Result<bool> {
+    let identity = repository_identity_from_directory(common)?;
+    switch_allowed(store, identity.as_str(), PROVIDER_WEB_RULE_ID)
+}
+
+pub fn set_provider_web_allowed(store: &SqlStore, common: &Path, allowed: bool) -> Result<()> {
+    set_switch(store, common, PROVIDER_WEB_RULE_ID, allowed)
 }
 
 fn rule_id(tool: GitVaneTool) -> String {

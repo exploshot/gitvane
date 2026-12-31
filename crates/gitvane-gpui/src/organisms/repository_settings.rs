@@ -177,6 +177,7 @@ fn agent_access(body: &AgentAccessSettingsBody, on_action: &RepositorySettingsHa
 }
 
 const AGENT_NOTES_KEY: &str = "notes";
+const PROVIDER_WEB_KEY: &str = "web";
 
 fn tool_row(
     group: ToolGroup,
@@ -218,34 +219,58 @@ fn tool_row(
     )
 }
 
-fn notes_row(body: &AgentAccessSettingsBody, on_action: &RepositorySettingsHandler) -> Div {
-    let current = body.tools.as_ref().map(|tools| tools.notes_allowed);
+fn switch_row(
+    (row, label, about): (&'static str, &'static str, &'static copy::About),
+    current: Option<bool>,
+    action: fn(bool) -> RepositorySettingsAction,
+    body: &AgentAccessSettingsBody,
+    on_action: &RepositorySettingsHandler,
+) -> Div {
     let segments = [(false, "off"), (true, "on")]
         .into_iter()
         .map(|(allowed, key)| Segment {
-            id: agent_tool_permission_id(AGENT_NOTES_KEY, key),
+            id: agent_tool_permission_id(row, key),
             label: copy::agent_notes_choice(allowed).into(),
             active: current == Some(allowed),
             focus: None,
             on_click: action_press_if(
                 body.tools.is_some() && !body.tools_saving,
                 on_action,
-                RepositorySettingsAction::SetAgentNotes(allowed),
+                action(allowed),
             ),
         })
         .collect();
     setting_row_frame(
-        agent_tool_group_id(AGENT_NOTES_KEY),
-        SettingRowMeta {
-            label: copy::AGENT_NOTES_LABEL.into(),
-            about: &copy::ABOUT_AGENT_NOTES,
-            tag: None,
-            modified: false,
-            stacked: false,
-        },
+        agent_tool_group_id(row),
+        SettingRowMeta { label: label.into(), about, tag: None, modified: false, stacked: false },
         segmented_control(segments).into_any_element(),
         None,
     )
+}
+
+fn switch_rows(
+    body: &AgentAccessSettingsBody,
+    on_action: &RepositorySettingsHandler,
+) -> [AnyElement; 2] {
+    let tools = body.tools.as_ref();
+    [
+        switch_row(
+            (AGENT_NOTES_KEY, copy::AGENT_NOTES_LABEL, &copy::ABOUT_AGENT_NOTES),
+            tools.map(|tools| tools.notes_allowed),
+            RepositorySettingsAction::SetAgentNotes,
+            body,
+            on_action,
+        )
+        .into_any_element(),
+        switch_row(
+            (PROVIDER_WEB_KEY, copy::PROVIDER_WEB_LABEL, &copy::ABOUT_PROVIDER_WEB),
+            tools.map(|tools| tools.web_allowed),
+            RepositorySettingsAction::SetProviderWeb,
+            body,
+            on_action,
+        )
+        .into_any_element(),
+    ]
 }
 
 fn agent_tools(
@@ -266,7 +291,7 @@ fn agent_tools(
         ToolGroup::ALL
             .map(|group| tool_row(group, body, on_action).into_any_element())
             .into_iter()
-            .chain([notes_row(body, on_action).into_any_element()]),
+            .chain(switch_rows(body, on_action)),
     ))
 }
 

@@ -441,6 +441,11 @@ pub const ABOUT_AGENT_NOTES: About = [
     "On works once you have added a note yourself. Without a microVM the agent can act as you and write notes even when this is off.",
     OFF,
 ];
+pub const ABOUT_PROVIDER_WEB: About = [
+    "A search runs at the model service and can carry repository content out. On affects only Codex signed in with a plan; Claude and runs paid by key never search.",
+    "With a plan GitVane only tells the program not to search; it does not read the traffic. Antigravity is not covered by this switch.",
+    OFF,
+];
 pub const ABOUT_REVIEW_USE_DEFAULT: About = [
     "Uses the automatic review settings of the application for this repository.",
     "Off lets this repository have its own.",

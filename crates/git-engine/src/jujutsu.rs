@@ -1,7 +1,11 @@
+use std::collections::HashSet;
 use std::io::ErrorKind;
-use std::path::Path;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 
 use shared_errors::Error;
+
+use crate::repository::{git_err, open_for_configuration};
 
 pub(crate) const JUJUTSU_DIRECTORY: &str = ".jj";
 const JUJUTSU_STORE: &str = "repo";
@@ -26,16 +30,68 @@ pub fn require_without_jujutsu(worktree: &Path, common: &Path) -> Result<(), Err
 }
 
 fn holds_jujutsu(directory: &Path) -> Result<bool, Error> {
-    let store = directory.join(JUJUTSU_DIRECTORY).join(JUJUTSU_STORE);
+    let control = directory.join(JUJUTSU_DIRECTORY);
+    let store = control.join(JUJUTSU_STORE);
     match std::fs::symlink_metadata(&store) {
-        Ok(_) => Ok(true),
+        Ok(_) => {}
         Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-            Ok(false)
+            return Ok(false);
         }
-        Err(error) => Err(Error::Repo {
-            operation: DETECT_OPERATION,
-            path: Some(store),
-            detail: error.to_string(),
-        }),
+        Err(error) => return Err(unreadable(&store, &error)),
+    }
+    let tracked = tracked_control_paths(directory)?;
+    if tracked.is_empty() {
+        return Ok(true);
+    }
+    let start = if control.is_symlink() { control } else { store };
+    holds_untracked_file(directory, start, &tracked)
+}
+
+fn tracked_control_paths(directory: &Path) -> Result<HashSet<Vec<u8>>, Error> {
+    let Some(repository) = open_for_configuration(directory)? else {
+        return Ok(HashSet::new());
+    };
+    let index = repository.index().map_err(|error| git_err(DETECT_OPERATION, error))?;
+    let control = JUJUTSU_DIRECTORY.as_bytes();
+    Ok(index
+        .iter()
+        .map(|entry| entry.path.to_ascii_lowercase())
+        .filter(|path| path.split(|byte| *byte == b'/').next() == Some(control))
+        .collect())
+}
+
+fn holds_untracked_file(
+    directory: &Path,
+    start: PathBuf,
+    tracked: &HashSet<Vec<u8>>,
+) -> Result<bool, Error> {
+    let mut pending = vec![start];
+    while let Some(path) = pending.pop() {
+        let known = path.strip_prefix(directory).is_ok_and(|relative| {
+            tracked.contains(&relative.as_os_str().as_bytes().to_ascii_lowercase())
+        });
+        let metadata =
+            std::fs::symlink_metadata(&path).map_err(|error| unreadable(&path, &error))?;
+        if !metadata.is_dir() {
+            if !known {
+                return Ok(true);
+            }
+            continue;
+        }
+        if known && path.join(GIT_DIRECTORY).exists() {
+            continue;
+        }
+        for entry in std::fs::read_dir(&path).map_err(|error| unreadable(&path, &error))? {
+            pending.push(entry.map_err(|error| unreadable(&path, &error))?.path());
+        }
+    }
+    Ok(false)
+}
+
+fn unreadable(path: &Path, error: &std::io::Error) -> Error {
+    Error::Repo {
+        operation: DETECT_OPERATION,
+        path: Some(path.to_path_buf()),
+        detail: error.to_string(),
     }
 }

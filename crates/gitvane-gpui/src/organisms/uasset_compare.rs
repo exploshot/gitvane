@@ -3,13 +3,15 @@ use texts::Caption;
 
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{App, Div, SharedString, Window, px, rgb};
+use gpui::{AnyElement, App, Div, SharedString, Window, px, rgb};
 use shared_types::UassetSummaryRead;
 
-use crate::atoms::muted_text;
+use crate::atoms::{meta_text, muted_text, scroll_column};
 use crate::copy;
 use crate::element_ids::{UASSET_COMPARE_SELECTOR, UASSET_TABLE_SELECTOR, lfs_download_id};
-use crate::model::{DiffLayout, UassetPreview, UassetReady, changed_text, uasset_notice_line};
+use crate::model::{
+    DiffLayout, UassetPreview, UassetReady, changed_text, safe_row_text, uasset_notice_line,
+};
 use crate::molecules::{LfsDownloadState, lfs_download_row};
 use crate::organisms::image_compare;
 use crate::organisms::image_compare::comparison;
@@ -26,12 +28,52 @@ fn classify(preview: Option<&UassetPreview>) -> (Option<&UassetReady>, Option<&U
     }
 }
 
-fn imports_delta(before: &[String], after: &[String]) -> (usize, usize) {
-    let before_set: HashSet<&str> = before.iter().map(String::as_str).collect();
-    let after_set: HashSet<&str> = after.iter().map(String::as_str).collect();
-    let added = after.iter().filter(|package| !before_set.contains(package.as_str())).count();
-    let removed = before.iter().filter(|package| !after_set.contains(package.as_str())).count();
-    (added, removed)
+type NameList = fn(&UassetReady) -> Option<&[String]>;
+
+const LISTS: [(&str, NameList); 3] = [
+    (copy::UASSET_DEPENDENCIES, |ready| Some(&ready.imported_packages)),
+    (copy::UASSET_IMPORTS, |ready| ready.imports.as_deref()),
+    (copy::UASSET_EXPORTS, |ready| ready.exports.as_deref()),
+];
+
+fn names_of(ready: Option<&UassetReady>, list: NameList) -> Option<&[String]> {
+    match ready {
+        Some(ready) => list(ready),
+        None => Some(&[]),
+    }
+}
+
+fn missing_from<'a>(names: &'a [String], other: &[String]) -> Vec<&'a str> {
+    let other: HashSet<&str> = other.iter().map(String::as_str).collect();
+    names.iter().map(String::as_str).filter(|name| !other.contains(name)).collect()
+}
+
+fn changed_lines(names: &[&str], line: fn(&str) -> String) -> Vec<Div> {
+    let shown = names.iter().take(theme::DIFF_UASSET_LISTED_LINES);
+    let hidden = names.len().saturating_sub(theme::DIFF_UASSET_LISTED_LINES);
+    shown
+        .map(|name| meta_text(line(&safe_row_text(name))))
+        .chain((hidden > 0).then(|| muted_text(copy::uasset_more_lines(hidden))))
+        .collect()
+}
+
+fn list_changes(before: Option<&UassetReady>, after: Option<&UassetReady>) -> Vec<Div> {
+    LISTS
+        .into_iter()
+        .map(|(label, list)| {
+            let section = layout::column(layout::COMPACT).flex_none();
+            let (Some(before), Some(after)) = (names_of(before, list), names_of(after, list))
+            else {
+                return section.child(muted_text(copy::uasset_list_unknown(label)));
+            };
+            let added = missing_from(after, before);
+            let removed = missing_from(before, after);
+            section
+                .child(muted_text(copy::uasset_list_heading(label, added.len(), removed.len())))
+                .children(changed_lines(&added, copy::uasset_added_line))
+                .children(changed_lines(&removed, copy::uasset_removed_line))
+        })
+        .collect()
 }
 
 fn field_row(label: impl Into<Caption>, value: String) -> Div {
@@ -39,27 +81,42 @@ fn field_row(label: impl Into<Caption>, value: String) -> Div {
     v_flex().gap_1().child(muted_text(label)).child(layout::flexible().child(value))
 }
 
+impl UassetCompare {
+    fn notices(&self) -> Vec<AnyElement> {
+        let sides =
+            [(&self.before, &self.before_lfs, "before"), (&self.after, &self.after_lfs, "after")];
+        sides
+            .into_iter()
+            .flat_map(|(preview, lfs, side)| {
+                let line = classify(preview.as_ref())
+                    .1
+                    .map(|notice| muted_text(uasset_notice_line(notice)).into_any_element());
+                let download = lfs.clone().map(|state| {
+                    lfs_download_row(lfs_download_id(&format!("{}-{side}", self.key)), state)
+                        .into_any_element()
+                });
+                line.into_iter().chain(download)
+            })
+            .collect()
+    }
+
+    fn loading(&self) -> bool {
+        [&self.before, &self.after]
+            .into_iter()
+            .any(|side| matches!(side, Some(UassetPreview::Loading)))
+    }
+}
+
 impl RenderOnce for UassetCompare {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let (before_ready, before_notice) = classify(self.before.as_ref());
         let (after_ready, after_notice) = classify(self.after.as_ref());
+        let notices = self.notices();
+        let comparable = before_notice.is_none() && after_notice.is_none() && !self.loading();
         let body = match (before_ready, after_ready) {
             (None, None) => {
-                let notice = after_notice.or(before_notice);
-                let line = notice.map_or_else(|| copy::UASSET_ABSENT.into(), uasset_notice_line);
-                let before_lfs = self.before_lfs.map(|state| {
-                    lfs_download_row(lfs_download_id(&format!("{}-before", self.key)), state)
-                });
-                let after_lfs = self.after_lfs.map(|state| {
-                    lfs_download_row(lfs_download_id(&format!("{}-after", self.key)), state)
-                });
-                v_flex()
-                    .flex_1()
-                    .gap_1()
-                    .child(muted_text(line))
-                    .children(before_lfs)
-                    .children(after_lfs)
-                    .into_any_element()
+                let absent = notices.is_empty().then(|| muted_text(copy::UASSET_ABSENT));
+                v_flex().flex_1().gap_1().children(absent).children(notices).into_any_element()
             }
             _ => {
                 let before_thumbnail = before_ready.and_then(|ready| ready.thumbnail.clone());
@@ -85,24 +142,25 @@ impl RenderOnce for UassetCompare {
                     after_ready.map(|ready| ready.engine_version.as_str()),
                     "",
                 );
-                let (added, removed) = imports_delta(
-                    before_ready.map_or(&[], |ready| ready.imported_packages.as_slice()),
-                    after_ready.map_or(&[], |ready| ready.imported_packages.as_slice()),
-                );
+                let changes = comparable.then(|| {
+                    scroll_column(SharedString::from(format!("{}-changes", self.key)))
+                        .gap_1()
+                        .children(list_changes(before_ready, after_ready))
+                });
                 v_flex()
                     .flex_1()
                     .min_h_0()
                     .gap_2()
                     .child(thumbnails)
                     .children(no_thumbnail)
+                    .children(notices)
                     .child(
                         layout::row(layout::LOOSE)
                             .debug_selector(|| UASSET_TABLE_SELECTOR.to_owned())
                             .child(field_row(copy::UASSET_CLASS, class))
-                            .child(field_row(copy::UASSET_ENGINE_VERSION, engine_version))
-                            .child(field_row(copy::UASSET_IMPORTS_ADDED, added.to_string()))
-                            .child(field_row(copy::UASSET_IMPORTS_REMOVED, removed.to_string())),
+                            .child(field_row(copy::UASSET_ENGINE_VERSION, engine_version)),
                     )
+                    .children(changes)
                     .into_any_element()
             }
         };

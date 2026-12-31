@@ -98,8 +98,10 @@ pub const UASSET_TOO_LARGE: &str = "Unreal asset too large to preview";
 pub const UASSET_NO_THUMBNAIL: &str = "No thumbnail in this asset";
 pub const UASSET_CLASS: &str = "Class";
 pub const UASSET_ENGINE_VERSION: &str = "Engine version";
-pub const UASSET_IMPORTS_ADDED: &str = "Imports added";
-pub const UASSET_IMPORTS_REMOVED: &str = "Imports removed";
+pub const UASSET_DEPENDENCIES: &str = "Dependencies";
+pub const UASSET_IMPORTS: &str = "Imports";
+pub const UASSET_EXPORTS: &str = "Exports";
+pub const UASSET_NOT_LISTED: &str = "not listed, the table is too large or unreadable";
 pub const UASSET_CLASS_UNKNOWN: &str = "Unknown";
 pub const DESCRIPTION_IMAGE_LIMIT: &str = "A description loads at most twelve images";
 
@@ -268,6 +270,26 @@ pub fn lfs_consent_body(host: &str, storage: bool) -> String {
             "The repository names {host} for large files. GitVane will send that server the ID and size of this file. No sign-in is sent, including any sign-in stored for that host."
         )
     }
+}
+
+pub fn uasset_list_heading(label: &str, added: usize, removed: usize) -> String {
+    format!("{label}: {added} added, {removed} removed")
+}
+
+pub fn uasset_list_unknown(label: &str) -> String {
+    format!("{label}: {UASSET_NOT_LISTED}")
+}
+
+pub fn uasset_added_line(name: &str) -> String {
+    format!("+ {name}")
+}
+
+pub fn uasset_removed_line(name: &str) -> String {
+    format!("- {name}")
+}
+
+pub fn uasset_more_lines(count: usize) -> String {
+    format!("{count} more not shown")
 }
 
 pub fn uasset_unsupported_version(legacy: i32, object: i32, object_ue5: i32) -> String {

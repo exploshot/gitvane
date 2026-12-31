@@ -522,7 +522,7 @@ pub use tree_search::{
     GrepMatch, GrepReport, MAX_GREP_MATCHES, MAX_TREE_ENTRIES, TreeEntry, TreeScan, grep_tree,
     list_tree, scan_tree, working_blob_oid, working_line_count,
 };
-pub use uasset::{MAX_UASSET_BLOB_BYTES, read_table_blob, read_uasset_summary};
+pub use uasset::{MAX_UASSET_BLOB_BYTES, is_uasset_path, read_table_blob, read_uasset_summary};
 pub use undo::{
     PendingUndo, UndoScope, apply_redo, apply_undo, begin_undo, finish_undo, list_undo_steps,
     undo_rebase_branches,

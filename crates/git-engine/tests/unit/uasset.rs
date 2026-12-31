@@ -224,9 +224,55 @@ fn valid_ue5_package_with_thumbnail_resolves_class_imports_and_thumbnail() {
     assert_eq!(summary.asset_class.as_deref(), Some("Blueprint"));
     assert_eq!(summary.engine_version, "5.3.2");
     assert_eq!(summary.imported_packages, vec!["/Script/Engine".to_string()]);
+    assert_eq!(summary.imports, Some(vec!["/Script/Engine.StaticMesh (Class)".to_string()]));
+    assert_eq!(summary.exports, Some(vec!["/Script/CoreUObject (StaticMesh)".to_string()]));
     let thumbnail = summary.thumbnail.expect("thumbnail present");
     assert_eq!(thumbnail.mime_type, "image/png");
     assert_eq!(thumbnail.bytes, PNG_SIGNATURE);
+}
+
+#[test]
+fn exports_are_listed_with_their_outer_path_and_class() {
+    let options = PackageOptions {
+        exports: vec![
+            Export { class_index: -2, outer_index: 0, is_asset: true },
+            Export { class_index: 0, outer_index: 1, is_asset: false },
+        ],
+        ..PackageOptions::default()
+    };
+    let bytes = build_package(&options).bytes;
+    let UassetSummaryRead::Ready { summary } = uasset_summary_from_bytes(&bytes) else {
+        panic!("expected a ready summary");
+    };
+    assert_eq!(
+        summary.exports,
+        Some(vec![
+            "/Script/CoreUObject (StaticMesh)".to_string(),
+            "/Script/CoreUObject./Script/CoreUObject (Class)".to_string(),
+        ])
+    );
+}
+
+#[test]
+fn a_cycle_of_outers_leaves_the_exports_unlisted() {
+    let options = PackageOptions {
+        exports: vec![Export { class_index: -2, outer_index: 1, is_asset: true }],
+        ..PackageOptions::default()
+    };
+    let bytes = build_package(&options).bytes;
+    let UassetSummaryRead::Ready { summary } = uasset_summary_from_bytes(&bytes) else {
+        panic!("expected a ready summary");
+    };
+    assert_eq!(summary.exports, None);
+    assert!(summary.imports.is_some());
+}
+
+#[test]
+fn a_map_is_read_like_an_asset() {
+    for path in ["Content/Level.umap", "Content/Mesh.UASSET"] {
+        assert!(super::is_uasset_path(path.as_bytes()), "{path}");
+    }
+    assert!(!super::is_uasset_path(b"Content/Level.uexp"));
 }
 
 #[test]

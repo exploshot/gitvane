@@ -949,6 +949,8 @@ pub struct UassetPackageSummary {
     pub asset_class: Option<String>,
     pub engine_version: String,
     pub imported_packages: Vec<String>,
+    pub imports: Option<Vec<String>>,
+    pub exports: Option<Vec<String>>,
     pub thumbnail: Option<UassetThumbnail>,
 }
 

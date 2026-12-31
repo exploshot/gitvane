@@ -49,6 +49,9 @@ const MAX_FSTRING_UNITS: i32 = 32_768;
 const MAX_NAME_FSTRING_UNITS: i32 = 1_024;
 const MAX_THUMBNAIL_BYTES: i32 = 1024 * 1024;
 const MAX_SUMMARY_STRING_BYTES: usize = 1024 * 1024;
+const MAX_LISTED_OBJECTS: usize = 4_096;
+const MAX_OUTER_DEPTH: usize = 16;
+const ROOT_CLASS_NAME: &str = "Class";
 const CUSTOM_VERSION_ENTRY_BYTES: usize = 20;
 const SAVED_HASH_BYTES: usize = 20;
 const GUID_BYTES: usize = 16;
@@ -162,8 +165,9 @@ fn resolve_name(reference: NameRef, names: &[String], budget: &mut usize) -> Opt
 }
 
 struct ImportEntry {
+    class_name: NameRef,
     object_name: NameRef,
-    is_top_level: bool,
+    outer_index: i32,
 }
 
 #[derive(Clone, Copy)]
@@ -338,7 +342,7 @@ fn parse_summary(bytes: &[u8]) -> Option<UassetSummaryRead> {
     )?;
     let mut budget = MAX_SUMMARY_STRING_BYTES;
     let mut imported_packages = BTreeSet::new();
-    for entry in imports.iter().filter(|entry| entry.is_top_level) {
+    for entry in imports.iter().filter(|entry| entry.outer_index == 0) {
         imported_packages.insert(resolve_name(entry.object_name, &name_table, &mut budget)?);
     }
     let imported_packages = imported_packages.into_iter().collect::<Vec<_>>();
@@ -354,9 +358,24 @@ fn parse_summary(bytes: &[u8]) -> Option<UassetSummaryRead> {
     )
     .flatten();
     let asset_class = thumbnail_class.or(export_class);
+    let export_entries = usize::try_from(export_count)
+        .ok()
+        .zip(usize::try_from(export_offset).ok())
+        .and_then(|(count, offset)| read_export_list(bytes, offset, count, versions));
+    let tables =
+        Tables { imports: &imports, exports: export_entries.as_deref(), names: &name_table };
+    let imported_objects = tables.imported_objects();
+    let exported_objects = tables.exported_objects();
 
     Some(UassetSummaryRead::Ready {
-        summary: UassetPackageSummary { asset_class, engine_version, imported_packages, thumbnail },
+        summary: UassetPackageSummary {
+            asset_class,
+            engine_version,
+            imported_packages,
+            imports: imported_objects,
+            exports: exported_objects,
+            thumbnail,
+        },
     })
 }
 
@@ -387,7 +406,7 @@ fn read_import_table(
     let mut imports = Vec::with_capacity(import_count.min(4096));
     for _ in 0..import_count {
         cursor.skip_fname()?;
-        cursor.skip_fname()?;
+        let class_name = cursor.read_fname_ref()?;
         let outer_index = cursor.read_i32()?;
         let object_name = cursor.read_fname_ref()?;
         if object_version >= OBJECT_VERSION_NON_OUTER_PACKAGE_IMPORT && !filter_editor_only {
@@ -396,14 +415,15 @@ fn read_import_table(
         if object_version_ue5 >= OBJECT_VERSION_UE5_OPTIONAL_RESOURCES {
             cursor.read_i32()?;
         }
-        imports.push(ImportEntry { object_name, is_top_level: outer_index == 0 });
+        imports.push(ImportEntry { class_name, object_name, outer_index });
     }
     Some(imports)
 }
 
 struct ExportEntry {
     class_index: i32,
-    is_top_level: bool,
+    outer_index: i32,
+    object_name: NameRef,
     is_asset: bool,
 }
 
@@ -413,8 +433,8 @@ fn read_export_entry(cursor: &mut Cursor<'_>, versions: Versions) -> Option<Expo
     if versions.object >= OBJECT_VERSION_EXPORT_TEMPLATE_INDEX {
         cursor.read_i32()?;
     }
-    let is_top_level = cursor.read_i32()? == 0;
-    cursor.skip_fname()?;
+    let outer_index = cursor.read_i32()?;
+    let object_name = cursor.read_fname_ref()?;
     cursor.read_u32()?;
     cursor.take(if versions.object >= OBJECT_VERSION_64BIT_EXPORT_SIZES {
         EXPORT_SIZES_64BIT_BYTES
@@ -440,7 +460,7 @@ fn read_export_entry(cursor: &mut Cursor<'_>, versions: Versions) -> Option<Expo
     if versions.object_ue5 >= OBJECT_VERSION_UE5_SCRIPT_SERIALIZATION_OFFSETS {
         cursor.take(EXPORT_SCRIPT_OFFSET_BYTES)?;
     }
-    Some(ExportEntry { class_index, is_top_level, is_asset })
+    Some(ExportEntry { class_index, outer_index, object_name, is_asset })
 }
 
 fn resolve_export_class(
@@ -461,7 +481,7 @@ fn resolve_export_class(
             main_class = Some(export.class_index);
             break;
         }
-        if export.is_top_level {
+        if export.outer_index == 0 {
             main_class.get_or_insert(export.class_index);
         }
     }
@@ -473,6 +493,95 @@ fn resolve_export_class(
     }
     let import_index = usize::try_from(class_index.checked_neg()?.checked_sub(1)?).ok()?;
     Some(Some(resolve_name(imports.get(import_index)?.object_name, names, budget)?))
+}
+
+fn read_export_list(
+    bytes: &[u8],
+    export_offset: usize,
+    export_count: usize,
+    versions: Versions,
+) -> Option<Vec<ExportEntry>> {
+    if export_count > MAX_LISTED_OBJECTS {
+        return None;
+    }
+    let mut cursor = Cursor::new(bytes);
+    cursor.seek(export_offset)?;
+    (0..export_count).map(|_| read_export_entry(&mut cursor, versions)).collect()
+}
+
+struct Tables<'a> {
+    imports: &'a [ImportEntry],
+    exports: Option<&'a [ExportEntry]>,
+    names: &'a [String],
+}
+
+enum ObjectRef<'a> {
+    Import(&'a ImportEntry),
+    Export(&'a ExportEntry),
+}
+
+impl<'a> Tables<'a> {
+    fn object(&self, index: i32) -> Option<ObjectRef<'a>> {
+        let position = usize::try_from(index.checked_abs()?.checked_sub(1)?).ok()?;
+        if index < 0 {
+            self.imports.get(position).map(ObjectRef::Import)
+        } else {
+            self.exports?.get(position).map(ObjectRef::Export)
+        }
+    }
+
+    fn path(&self, name: NameRef, outer_index: i32, budget: &mut usize) -> Option<String> {
+        let mut parts = vec![resolve_name(name, self.names, budget)?];
+        let mut outer = outer_index;
+        while outer != 0 {
+            if parts.len() >= MAX_OUTER_DEPTH {
+                return None;
+            }
+            let (name, next) = match self.object(outer)? {
+                ObjectRef::Import(entry) => (entry.object_name, entry.outer_index),
+                ObjectRef::Export(entry) => (entry.object_name, entry.outer_index),
+            };
+            parts.push(resolve_name(name, self.names, budget)?);
+            outer = next;
+        }
+        parts.reverse();
+        Some(parts.join("."))
+    }
+
+    fn class_of(&self, export: &ExportEntry, budget: &mut usize) -> Option<String> {
+        if export.class_index == 0 {
+            return Some(ROOT_CLASS_NAME.to_string());
+        }
+        let name = match self.object(export.class_index)? {
+            ObjectRef::Import(entry) => entry.object_name,
+            ObjectRef::Export(entry) => entry.object_name,
+        };
+        resolve_name(name, self.names, budget)
+    }
+
+    fn imported_objects(&self) -> Option<Vec<String>> {
+        let objects = self.imports.iter().filter(|entry| entry.outer_index != 0);
+        if objects.clone().count() > MAX_LISTED_OBJECTS {
+            return None;
+        }
+        let mut budget = MAX_SUMMARY_STRING_BYTES;
+        let labels = objects.map(|entry| {
+            let path = self.path(entry.object_name, entry.outer_index, &mut budget)?;
+            let class = resolve_name(entry.class_name, self.names, &mut budget)?;
+            Some(format!("{path} ({class})"))
+        });
+        Some(labels.collect::<Option<BTreeSet<_>>>()?.into_iter().collect())
+    }
+
+    fn exported_objects(&self) -> Option<Vec<String>> {
+        let mut budget = MAX_SUMMARY_STRING_BYTES;
+        let labels = self.exports?.iter().map(|entry| {
+            let path = self.path(entry.object_name, entry.outer_index, &mut budget)?;
+            let class = self.class_of(entry, &mut budget)?;
+            Some(format!("{path} ({class})"))
+        });
+        Some(labels.collect::<Option<BTreeSet<_>>>()?.into_iter().collect())
+    }
 }
 
 fn read_thumbnail(
@@ -516,8 +625,8 @@ fn read_thumbnail(
     Some((Some(class), Some(UassetThumbnail { mime_type, bytes: data.to_vec() })))
 }
 
-pub(crate) fn is_uasset_path(path: &[u8]) -> bool {
-    crate::image_blob::path_has_extension(path, &[b"uasset"])
+pub fn is_uasset_path(path: &[u8]) -> bool {
+    crate::image_blob::path_has_extension(path, &[b"uasset", b"umap"])
 }
 
 fn absence(reason: WorkingFileUnavailable) -> UassetAbsence {

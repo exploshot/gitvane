@@ -42,7 +42,6 @@ use crate::model::{
 };
 use crate::theme;
 
-const UASSET_EXTENSION: &str = "uasset";
 const RASTER_PIXEL_BYTES: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -545,6 +544,8 @@ pub struct UassetReady {
     pub asset_class: Option<String>,
     pub engine_version: String,
     pub imported_packages: Vec<String>,
+    pub imports: Option<Vec<String>>,
+    pub exports: Option<Vec<String>>,
     pub thumbnail: Option<ImagePreview>,
 }
 
@@ -582,6 +583,8 @@ pub fn uasset_preview(
             asset_class: summary.asset_class,
             engine_version: summary.engine_version,
             imported_packages: summary.imported_packages,
+            imports: summary.imports,
+            exports: summary.exports,
             thumbnail,
         }),
         unreadable,
@@ -762,8 +765,7 @@ fn named(file: &DiffFile, known: fn(&[u8]) -> bool) -> bool {
 }
 
 pub fn is_uasset_path(path: &str) -> bool {
-    path.rsplit_once('.')
-        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case(UASSET_EXTENSION))
+    git_engine::is_uasset_path(path.as_bytes())
 }
 
 fn previewable_matching(file: &DiffFile, is_match: fn(&str) -> bool) -> bool {

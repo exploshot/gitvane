@@ -975,78 +975,31 @@ fn mcp_exact_stage_and_unstage_use_literal_file_operations() {
     assert!(index.get_path(std::path::Path::new(literal), 0).is_none());
 }
 
+fn parses(line: &str) -> bool {
+    Cli::try_parse_from(line.split(' ')).is_ok()
+}
+
 #[test]
-fn initialize_and_list_match_the_clap_tree() {
-    let parsed = Cli::try_parse_from([
-        "gv",
-        "ai",
-        "set",
-        "--service",
-        "local",
-        "--address",
-        "http://localhost:11434/v1",
-        "--model",
-        "local",
-    ])
-    .expect("set");
-    assert!(matches!(
-        parsed.command,
-        gitvane_cli::commands::Command::Ai {
-            command: gitvane_cli::commands::ai::AiCommand::Set(_)
-        }
-    ));
-    assert!(
-        Cli::try_parse_from([
-            "gv",
-            "ai",
-            "set",
-            "--service",
-            "compatible",
-            "--key",
-            "never-an-argument"
-        ])
-        .is_err()
-    );
-    Cli::try_parse_from([
-        "gv",
-        "ai",
-        "set",
-        "--service",
-        "account",
-        "--account",
-        "12345678-1234-4234-8234-123456789abc",
-        "--message-model",
-        "a",
-        "--explain-model",
-        "b",
-        "--split-model",
-        "c",
-    ])
-    .expect("per function");
-    Cli::try_parse_from(["gv", "ai", "models"]).expect("models");
-    let service = "https://api.example.test/v1";
-    let allow = ["gv", "ai", "consent", ".", "--allow", service, "--model", "a", "--model", "b"];
-    Cli::try_parse_from(allow).expect("allow");
-    assert!(Cli::try_parse_from(["gv", "ai", "consent", ".", "--allow", service]).is_err());
-    assert!(Cli::try_parse_from(["gv", "ai", "consent", ".", "--model", "a"]).is_err());
-    Cli::try_parse_from(["gv", "ai", "consent", ".", "--decline"]).expect("decline");
-    Cli::try_parse_from(["gv", "ai", "consent", "."]).expect("ask");
-    assert!(Cli::try_parse_from(allow.into_iter().chain(["--decline"])).is_err());
-    assert!(
-        Cli::try_parse_from([
-            "gv",
-            "ai",
-            "set",
-            "--service",
-            "local",
-            "--address",
-            "http://localhost/v1",
-            "--model",
-            "local",
-            "--key-stdin",
-        ])
-        .is_err()
-    );
+fn ai_help_arguments_name_one_service_and_never_a_key() {
+    for line in [
+        "gv ai set --service local --address http://localhost:11434/v1 --model local",
+        "gv ai set --service account --account 12345678-1234-4234-8234-123456789abc --message-model a --explain-model b --split-model c",
+        "gv ai models",
+        "gv ai consent . --allow https://api.example.test/v1 --model a --model b",
+        "gv ai consent . --decline",
+        "gv ai consent .",
+    ] {
+        assert!(parses(line), "{line}");
+    }
+    for line in [
+        "gv ai set --service compatible --key never-an-argument",
+        "gv ai consent . --allow https://api.example.test/v1",
+        "gv ai consent . --model a",
+        "gv ai consent . --allow https://api.example.test/v1 --model a --model b --decline",
+        "gv ai set --service local --address http://localhost/v1 --model local --key-stdin",
+    ] {
+        assert!(!parses(line), "{line}");
+    }
     let data = tempfile::tempdir().expect("data");
     let (exit, reply) = common::json_command(data.path(), &["ai", "off"]);
     assert_eq!(exit, 0, "{reply}");
@@ -1054,7 +1007,10 @@ fn initialize_and_list_match_the_clap_tree() {
     assert_eq!(exit, 0, "{reply}");
     let (exit, reply) = common::json_command(data.path(), &["ai", "models"]);
     assert_ne!(exit, 0, "{reply}");
+}
 
+#[test]
+fn initialize_and_list_match_the_clap_tree() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
     let initialized = server.send(&json!({

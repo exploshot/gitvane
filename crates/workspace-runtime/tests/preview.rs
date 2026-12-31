@@ -398,6 +398,10 @@ impl PreviewValueStore for UnusedValues {
     fn write(&self, _repository_identity: &str, _values: &[u8]) -> shared_errors::Result<()> {
         unreachable!()
     }
+
+    fn remove(&self, _repository_identity: &str) -> shared_errors::Result<()> {
+        unreachable!()
+    }
 }
 
 #[tokio::test]

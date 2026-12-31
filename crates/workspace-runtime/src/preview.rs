@@ -382,11 +382,18 @@ pub fn prepare_preview_workspace_recorded(
     Ok(workspace)
 }
 
-pub async fn forget_preview_places(store: Arc<SqlStore>, repository_path: String) -> Result<()> {
+pub async fn forget_preview_places(
+    store: Arc<SqlStore>,
+    values: Arc<dyn PreviewValueStore>,
+    repository_path: String,
+) -> Result<()> {
     run_blocking(PREVIEW_PLACE_OPERATION, move || {
         let identity = identity_of_present_repository(&repository_path);
         let named = identity.as_ref().ok().and_then(Option::as_deref);
         store.forget_preview_places(&repository_path, named)?;
+        for holder in store.preview_value_holders(&repository_path, named)? {
+            values.remove(&holder)?;
+        }
         store.forget_preview_setups(&repository_path, named)?;
         identity.map(|_| ())
     })

@@ -1,11 +1,15 @@
+use std::sync::{Arc, Mutex};
+
 use git_fixtures::repository as fixture;
 use git_fixtures::{commit_files, signature};
 use shared_types::preview::PreviewConfigurationOutcome;
 use shared_types::preview_recipe::PreviewRecipe;
 use shared_types::preview_services::PreviewServiceRefusal;
 use shared_types::repository_configuration::ResolutionContext;
+use store::{StoredPreviewSetup, open_app_sql_store};
+use workspace_runtime::preview::forget_preview_places;
 use workspace_runtime::preview_configuration::preview_configuration;
-use workspace_runtime::preview_setup::{PreviewSetupChoices, creatable_value};
+use workspace_runtime::preview_setup::{PreviewSetupChoices, PreviewValueStore, creatable_value};
 
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const COMPOSE: &str = "services:\n  db:\n    image: postgres:18\n  api:\n    image: shop-local:latest\n    environment:\n      KEY: ${SIGNING_KEY:?set it}\n";
@@ -77,4 +81,40 @@ fn a_single_start_script_is_chosen_unless_none_is_kept() {
     let none =
         PreviewSetupChoices { start_script: Some(String::new()), ..PreviewSetupChoices::default() };
     assert_eq!(proposed(&files, none).start_script, None);
+}
+
+#[derive(Default)]
+struct RemovedValues(Mutex<Vec<String>>);
+
+impl PreviewValueStore for RemovedValues {
+    fn read(&self, _repository_identity: &str) -> shared_errors::Result<Option<Vec<u8>>> {
+        Ok(None)
+    }
+
+    fn write(&self, _repository_identity: &str, _values: &[u8]) -> shared_errors::Result<()> {
+        Ok(())
+    }
+
+    fn remove(&self, repository_identity: &str) -> shared_errors::Result<()> {
+        self.0.lock().expect("removed").push(repository_identity.to_owned());
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn removing_a_repository_removes_its_kept_values() {
+    let data = tempfile::tempdir().expect("data");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let setup = StoredPreviewSetup {
+        repository_path: "/gone".to_owned(),
+        repository_identity: "gone".to_owned(),
+        created_values: ["DB_PASSWORD".to_owned()].into(),
+        ..StoredPreviewSetup::default()
+    };
+    store.keep_preview_setup(&setup).expect("kept");
+    let values = Arc::new(RemovedValues::default());
+    let kept: Arc<dyn PreviewValueStore> = values.clone();
+    forget_preview_places(Arc::clone(&store), kept, "/gone".to_owned()).await.expect("forgotten");
+    assert_eq!(*values.0.lock().expect("removed"), ["gone"]);
+    assert_eq!(store.preview_setup("gone").expect("read"), None);
 }

@@ -45,6 +45,7 @@ use crate::operational_repository::{
     roll_back_open,
 };
 use crate::preview::forget_preview_places;
+use crate::preview_setup::{PreviewValueStore, UnavailableValueStore};
 use crate::reads::{
     LaneReadRequest, ReadOperation, ReadResult, ReadServices, execute_read, execute_read_in_lane,
 };
@@ -135,6 +136,7 @@ pub struct DashboardSession {
     scheduler: Arc<GitScheduler>,
     services: ReadServices,
     explain_answers: Option<ExplainAnswers>,
+    preview_values: Arc<dyn PreviewValueStore>,
     gate: Arc<dyn MutationAdmission>,
     profile: RecentRepositoryProfile,
     service: DashboardService,
@@ -351,6 +353,7 @@ impl DashboardSession {
             scheduler,
             services,
             explain_answers: None,
+            preview_values: Arc::new(UnavailableValueStore),
             gate,
             profile,
             service,
@@ -371,6 +374,11 @@ impl DashboardSession {
 
     pub fn with_explain_answers(mut self, answers: ExplainAnswers) -> Self {
         self.explain_answers = Some(answers);
+        self
+    }
+
+    pub fn with_preview_values(mut self, values: Arc<dyn PreviewValueStore>) -> Self {
+        self.preview_values = values;
         self
     }
 
@@ -1059,8 +1067,9 @@ impl DashboardSession {
         run_blocking(SESSION_OPERATION, move || store.forget_status(&worktree)).await?;
         let entry = self.remove_recent_entry(path).await?;
         let answers_kept = self.forget_explain_answers(path).await.err();
+        let values = Arc::clone(&self.preview_values);
         let places_kept =
-            forget_preview_places(Arc::clone(&self.store), path.to_owned()).await.err();
+            forget_preview_places(Arc::clone(&self.store), values, path.to_owned()).await.err();
         Ok(RemovedRecent { entry, answers_kept, places_kept })
     }
 

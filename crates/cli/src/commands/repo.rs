@@ -5,6 +5,7 @@ use crate::reply::{Failure, Output, expect_read, expect_variant, result_mismatch
 use crate::target::{REPOSITORY_PATH_NOT_UTF8, Target};
 use crate::views;
 use clap::{Args, Subcommand};
+use gitvane_core::preview_values::preview_values;
 use serde::Serialize;
 use shared_errors::Error;
 use shared_types::agent_tooling::ModelField;
@@ -1108,7 +1109,7 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
                 let path = entry.path.clone();
                 let removed =
                     store.remove_recent_repository(entry.profile.into(), entry.path).await?;
-                let places = forget_preview_places(Arc::new(store), path).await;
+                let places = forget_preview_places(Arc::new(store), preview_values(), path).await;
                 let kept = data_dir::app_data_dir()
                     .and_then(|directory| ExplainAnswers::File(directory).forget(&forgotten));
                 let text = format!("{}\n", views::sanitize(&removed.path));

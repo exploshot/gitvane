@@ -31,6 +31,7 @@ pub fn open_dashboard_session(
     let session =
         DashboardSession::open_with_cache(store, profile, reopener, sessions, cache, engine)?
             .with_explain_answers(answers)
+            .with_preview_values(gitvane_core::preview_values::preview_values())
             .with_code_index(Arc::new(code_index));
     Ok((session, failure))
 }

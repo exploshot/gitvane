@@ -37,6 +37,7 @@ const NO_RANDOMNESS: &str = "no random value could be created";
 pub trait PreviewValueStore: Send + Sync {
     fn read(&self, repository_identity: &str) -> Result<Option<Vec<u8>>>;
     fn write(&self, repository_identity: &str, values: &[u8]) -> Result<()>;
+    fn remove(&self, repository_identity: &str) -> Result<()>;
 }
 
 pub(crate) struct UnavailableValueStore;
@@ -49,6 +50,10 @@ impl PreviewValueStore for UnavailableValueStore {
     }
 
     fn write(&self, repository_identity: &str, _values: &[u8]) -> Result<()> {
+        self.read(repository_identity).map(|_| ())
+    }
+
+    fn remove(&self, repository_identity: &str) -> Result<()> {
         self.read(repository_identity).map(|_| ())
     }
 }

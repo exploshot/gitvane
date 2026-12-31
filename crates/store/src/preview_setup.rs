@@ -21,6 +21,13 @@ pub struct StoredPreviewSetup {
     pub released_to: BTreeSet<String>,
 }
 
+impl StoredPreviewSetup {
+    fn belongs_to(&self, repository_path: &str, repository_identity: Option<&str>) -> bool {
+        self.repository_path == repository_path
+            || repository_identity == Some(self.repository_identity.as_str())
+    }
+}
+
 impl SqlStore {
     pub fn preview_setup(&self, repository_identity: &str) -> Result<Option<StoredPreviewSetup>> {
         let record = self.durable().get(&PREVIEW_SETUPS, &RecordKey::new())?;
@@ -37,16 +44,28 @@ impl SqlStore {
         })
     }
 
+    pub fn preview_value_holders(
+        &self,
+        repository_path: &str,
+        repository_identity: Option<&str>,
+    ) -> Result<Vec<String>> {
+        let record = self.durable().get(&PREVIEW_SETUPS, &RecordKey::new())?;
+        Ok(record
+            .into_iter()
+            .flat_map(|record| record.value)
+            .filter(|held| held.belongs_to(repository_path, repository_identity))
+            .filter(|held| !held.created_values.is_empty() || !held.taken_values.is_empty())
+            .map(|held| held.repository_identity)
+            .collect())
+    }
+
     pub fn forget_preview_setups(
         &self,
         repository_path: &str,
         repository_identity: Option<&str>,
     ) -> Result<()> {
         self.edit_preview_setups(|setups| {
-            setups.retain(|held| {
-                held.repository_path != repository_path
-                    && repository_identity != Some(held.repository_identity.as_str())
-            });
+            setups.retain(|held| !held.belongs_to(repository_path, repository_identity));
         })
     }
 

@@ -16,6 +16,10 @@ impl PreviewValueStore for KeychainPreviewValues {
     fn write(&self, repository_identity: &str, values: &[u8]) -> Result<()> {
         credential_store::write(PREVIEW_VALUES_SERVICE, repository_identity, values)
     }
+
+    fn remove(&self, repository_identity: &str) -> Result<()> {
+        credential_store::delete(PREVIEW_VALUES_SERVICE, repository_identity)
+    }
 }
 
 pub fn preview_values() -> Arc<dyn PreviewValueStore> {

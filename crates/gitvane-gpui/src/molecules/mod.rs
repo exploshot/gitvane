@@ -293,7 +293,7 @@ pub use settings_group::{
 pub use settings_row_frame::{
     RowHeading, SelectState, SettingRowMeta, choice_list, explained_select_row, field_row,
     label_actions_row, labeled_input, select_control, select_row, setting_row_frame,
-    settings_row_frame,
+    settings_row_frame, settings_select_row,
 };
 pub use shortcut_editor::{ShortcutCommand, ShortcutHandler, shortcut_editor};
 pub use sidebar_header::{SidebarHeader, sidebar_header, sidebar_rail};

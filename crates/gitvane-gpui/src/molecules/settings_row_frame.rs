@@ -80,6 +80,21 @@ pub fn settings_row_frame(
         .child(layout::inline(layout::LOOSE).ml_auto().children(controls))
 }
 
+pub fn settings_select_row<A: Clone + 'static>(
+    selector: &'static str,
+    heading: RowHeading,
+    select: (SharedString, SelectState, Vec<(SharedString, A)>),
+    set_open: impl Fn(bool) -> A,
+    details: impl IntoIterator<Item = AnyElement>,
+    on_action: &ActionHandler<A>,
+) -> Div {
+    let (value, state, choices) = select;
+    let control =
+        select_control(selector, value, state, set_open, choices, DropdownAlign::End, on_action)
+            .w(px(theme::SETTINGS_CONTROL_WIDTH_PX));
+    settings_row_frame(selector.to_owned(), heading, details, [control.into_any_element()])
+}
+
 pub struct SettingRowMeta {
     pub label: SharedString,
     pub about: &'static About,

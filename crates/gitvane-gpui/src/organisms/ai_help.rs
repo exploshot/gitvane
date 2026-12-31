@@ -22,9 +22,9 @@ use crate::model::{
     AiHelpAccountState, AiHelpAction, AiHelpForm, AiHelpFormField, AiHelpLoad, AiHelpServiceChoice,
 };
 use crate::molecules::{
-    DropdownAlign, RowHeading, SelectState, described_group, explained_input, explained_select_row,
-    label_actions_row, muted_row, select_control, settings_group, settings_groups,
-    settings_row_frame,
+    DropdownAlign, RowHeading, SelectState, described_group, explained_input, label_actions_row,
+    muted_row, select_control, settings_group, settings_groups, settings_row_frame,
+    settings_select_row,
 };
 use crate::organisms::skeleton_rows;
 use crate::theme;
@@ -91,24 +91,20 @@ fn service_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Di
         _ if form.saved_changed => copy::AI_HELP_SAVED_CHANGED.to_owned(),
         _ => destination_line(view),
     };
-    let control = select_control(
+    settings_select_row(
         AI_HELP_SERVICE_MENU_ID,
-        if loading { copy::JOB_LOADING_AI_HELP } else { form.choice.label() },
-        SelectState { open: form.service_menu, enabled: !loading },
-        AiHelpAction::SetServiceMenu,
-        AiHelpServiceChoice::ALL
-            .into_iter()
-            .map(|choice| (choice.label(), AiHelpAction::SetChoice(choice)))
-            .collect(),
-        DropdownAlign::End,
-        on_action,
-    )
-    .w(px(theme::SETTINGS_CONTROL_WIDTH_PX));
-    settings_row_frame(
-        AI_HELP_SERVICE_MENU_ID.to_owned(),
         RowHeading::new(copy::AI_HELP_SERVICE_LABEL, &copy::ABOUT_AI_SERVICE),
+        (
+            if loading { copy::JOB_LOADING_AI_HELP } else { form.choice.label() }.into(),
+            SelectState { open: form.service_menu, enabled: !loading },
+            AiHelpServiceChoice::ALL
+                .into_iter()
+                .map(|choice| (choice.label().into(), AiHelpAction::SetChoice(choice)))
+                .collect(),
+        ),
+        AiHelpAction::SetServiceMenu,
         [muted_text(status).h_5().truncate().into_any_element()],
-        [control.into_any_element()],
+        on_action,
     )
 }
 
@@ -157,45 +153,52 @@ fn account_row(
         AiHelpAccountState::Unavailable => copy::AI_HELP_ACCOUNT_UNAVAILABLE.to_owned(),
         AiHelpAccountState::Available(account) => copy::run_account_name(account, None),
     };
-    let row = explained_select_row(
-        AI_HELP_ACCOUNT_MENU_ID,
-        RowHeading::new(copy::AI_HELP_ACCOUNT_LABEL, &copy::ABOUT_AI_ACCOUNT),
-        selected,
-        SelectState { open: form.account_menu, enabled: !view.accounts.is_empty() },
-        AiHelpAction::SetAccountMenu,
-        view.accounts
-            .iter()
-            .map(|account| {
-                (
-                    copy::run_account_name(account, None),
-                    AiHelpAction::SetAccount(account.id.clone()),
-                )
-            })
-            .collect(),
-        on_action,
-    );
-    div().flex().flex_col().gap_2().child(row).child(text_action(
+    let providers = text_action(
         AI_HELP_ACCOUNTS_LINK_ID,
         copy::AI_HELP_ACCOUNT_OPEN_PROVIDERS,
         action_press(on_action, AiHelpAction::OpenModelProviders),
-    ))
+    );
+    settings_select_row(
+        AI_HELP_ACCOUNT_MENU_ID,
+        RowHeading::new(copy::AI_HELP_ACCOUNT_LABEL, &copy::ABOUT_AI_ACCOUNT),
+        (
+            selected.into(),
+            SelectState { open: form.account_menu, enabled: !view.accounts.is_empty() },
+            view.accounts
+                .iter()
+                .map(|account| {
+                    (
+                        copy::run_account_name(account, None).into(),
+                        AiHelpAction::SetAccount(account.id.clone()),
+                    )
+                })
+                .collect(),
+        ),
+        AiHelpAction::SetAccountMenu,
+        [providers.into_any_element()],
+        on_action,
+    )
 }
 
 fn assignment_row(form: &AiHelpForm, on_action: &ActionHandler<AiHelpAction>) -> Div {
-    explained_select_row(
+    let value = if form.per_function {
+        copy::AI_HELP_ASSIGNMENT_PER_FUNCTION
+    } else {
+        copy::AI_HELP_ASSIGNMENT_SHARED
+    };
+    settings_select_row(
         AI_HELP_ASSIGNMENT_MENU_ID,
         RowHeading::new(copy::AI_HELP_ASSIGNMENT_LABEL, &copy::ABOUT_AI_ASSIGNMENT),
-        if form.per_function {
-            copy::AI_HELP_ASSIGNMENT_PER_FUNCTION
-        } else {
-            copy::AI_HELP_ASSIGNMENT_SHARED
-        },
-        SelectState { open: form.assignment_menu, enabled: true },
+        (
+            value.into(),
+            SelectState { open: form.assignment_menu, enabled: true },
+            vec![
+                (copy::AI_HELP_ASSIGNMENT_SHARED.into(), AiHelpAction::SetPerFunction(false)),
+                (copy::AI_HELP_ASSIGNMENT_PER_FUNCTION.into(), AiHelpAction::SetPerFunction(true)),
+            ],
+        ),
         AiHelpAction::SetAssignmentMenu,
-        vec![
-            (copy::AI_HELP_ASSIGNMENT_SHARED, AiHelpAction::SetPerFunction(false)),
-            (copy::AI_HELP_ASSIGNMENT_PER_FUNCTION, AiHelpAction::SetPerFunction(true)),
-        ],
+        [],
         on_action,
     )
 }

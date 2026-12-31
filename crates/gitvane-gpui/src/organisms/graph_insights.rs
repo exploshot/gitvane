@@ -6,7 +6,7 @@ use gpui::{App, Div, SharedString, Stateful, div, px, relative, rgb};
 
 use shared_types::repository_insights::GraphHeatMetric;
 
-use crate::atoms::{ActionHandler, press, text_action};
+use crate::atoms::{ActionHandler, secondary_button};
 use crate::copy;
 use crate::element_ids::{GRAPH_INSIGHTS_CLEAR_ID, graph_heat_metric_id, graph_insight_bin_id};
 use crate::model::{GRAPH_HEAT_CHOICES, GraphHeat, GraphInsights, bar_fraction};
@@ -71,11 +71,9 @@ fn bar(
 fn clear_button(props: &GraphInsightsProps) -> Option<Stateful<Div>> {
     props.state.has_selection().then(|| {
         let clear = Rc::clone(props.on_clear);
-        text_action(
-            GRAPH_INSIGHTS_CLEAR_ID,
-            copy::GRAPH_INSIGHTS_CLEAR,
-            press(move |_, _, cx| clear(cx)),
-        )
+        secondary_button(GRAPH_INSIGHTS_CLEAR_ID, copy::GRAPH_INSIGHTS_CLEAR, move |_, _, cx| {
+            clear(cx)
+        })
     })
 }
 

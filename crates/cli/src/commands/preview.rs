@@ -6,6 +6,7 @@ use clap::{Subcommand, ValueEnum};
 use gitvane_core::agent_run_egress::install_gateways;
 use gitvane_core::deployed_preview::deployed_preview;
 use gitvane_core::preview_images::PreviewImages;
+use gitvane_core::preview_values::preview_values;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::{Error, ErrorClass};
@@ -35,6 +36,7 @@ use workspace_runtime::preview::{
 use workspace_runtime::preview_adapter::existing_source_paths;
 use workspace_runtime::preview_guest_layers::PreviewGuestLayers;
 use workspace_runtime::preview_images::preview_image_plan;
+use workspace_runtime::preview_setup::{PreviewSetup, PreviewSetupChange};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -79,11 +81,20 @@ const ROUTE: &str = "preview.route";
 const INVALID_COMMAND_LINE: &str = "the command is empty, too long or has an open quote";
 const INVALID_ROUTE: &str = "invalid preview route";
 const HOSTS_NOT_ALLOWED: &str = "The preview cannot start yet. Install hosts outside the known registries need their own approval (--hosts), because code from the pull request could send your source code there: ";
+const SETUP: &str = "preview.setup";
+const SETUP_ABOUT: &str = "Show and set what a pull request preview needs to start its backend";
+const SETUP_DOCKERFILE_HELP: &str =
+    "Dockerfile that builds an image without a registry; an empty path takes it from a registry";
+const SETUP_VALUES_HELP: &str = "Take the missing values from a file of NAME=value lines";
+const SETUP_SAVE_HELP: &str =
+    "Let the code of this pull request read the kept values, without changing anything else";
+const INVALID_IMAGE_DOCKERFILE: &str = "write the image and its Dockerfile as IMAGE=PATH";
 const IMAGES: &str = "preview.images";
 const IMAGES_ABOUT: &str = "Show, approve and download the images of the compose services";
 const APPROVE_IMAGES_HELP: &str =
     "Allow the listed images and registry hosts, named by the digest shown with them";
 const NO_SERVICE_IMAGES: &str = "no service images\n";
+const NOT_SET: &str = "-";
 const COMPARE_PREPARED: &str = "preview comparison prepared\n";
 const COMPARE_UNAVAILABLE: &str = "preview comparison unavailable\n";
 const STOP_PAIR_COMPLETED: &str = "preview sessions stopped\n";
@@ -394,6 +405,21 @@ pub enum PreviewCommand {
         #[arg(long, help = "Download the images from the approved registry hosts")]
         fetch: bool,
     },
+    #[command(about = SETUP_ABOUT)]
+    Setup {
+        #[arg(help = "Pull request identifier")]
+        pr: String,
+        #[arg(long, value_name = "PATH", value_parser = crate::parse_text, help = "Compose file to use")]
+        compose: Option<String>,
+        #[arg(long = "dockerfile", value_name = "IMAGE=PATH", value_parser = parse_image_dockerfile, help = SETUP_DOCKERFILE_HELP)]
+        dockerfiles: Vec<(String, String)>,
+        #[arg(long, help = "Create the missing passwords, secrets and salts")]
+        create: bool,
+        #[arg(long, value_name = "PATH", value_parser = crate::parse_path, help = SETUP_VALUES_HELP)]
+        values_file: Option<PathBuf>,
+        #[arg(long, help = SETUP_SAVE_HELP)]
+        save: bool,
+    },
     #[command(about = "Show a preview session")]
     Status {
         #[arg(value_parser = crate::parse_text, help = "Preview identity as JSON")]
@@ -513,6 +539,11 @@ pub enum PreviewConfigCommand {
     },
 }
 
+fn parse_image_dockerfile(value: &str) -> Result<(String, String), &'static str> {
+    let (image, dockerfile) = value.split_once('=').ok_or(INVALID_IMAGE_DOCKERFILE)?;
+    Ok((image.to_owned(), dockerfile.to_owned()))
+}
+
 fn parse_command_line(line: &str) -> Result<GuestCommand, &'static str> {
     GuestCommand::parse_line(line).map_err(|_| INVALID_COMMAND_LINE)
 }
@@ -528,6 +559,7 @@ fn local_service(store: &Arc<store::SqlStore>, directory: &Path) -> Result<Previ
         resource_dir().as_deref(),
         guest_layers(store, directory)?,
         install_gateways(Arc::clone(store)),
+        preview_values(),
     ))
 }
 
@@ -964,6 +996,20 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
         PreviewCommand::Images { pr, approve, fetch } => {
             return run_images(global, pr, approve.as_deref(), *fetch).await;
         }
+        PreviewCommand::Setup { pr, compose, dockerfiles, create, values_file, save } => {
+            let change = PreviewSetupChange {
+                compose_file: compose.clone(),
+                dockerfiles: dockerfiles.clone(),
+                create_values: *create,
+                values_file: values_file.clone(),
+            };
+            let changes = *save
+                || *create
+                || compose.is_some()
+                || !dockerfiles.is_empty()
+                || values_file.is_some();
+            return run_setup(global, pr, changes.then_some(change)).await;
+        }
         PreviewCommand::Export { pr } => {
             return run_pr_configuration(global, pr, false, None, true).await;
         }
@@ -1056,6 +1102,7 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
         | PreviewCommand::Identity { .. }
         | PreviewCommand::Deployed { .. }
         | PreviewCommand::Images { .. }
+        | PreviewCommand::Setup { .. }
         | PreviewCommand::Stop { .. }
         | PreviewCommand::Logs { .. }
         | PreviewCommand::Endpoint { .. }
@@ -1167,6 +1214,7 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
         | PreviewCommand::Identity { .. }
         | PreviewCommand::Deployed { .. }
         | PreviewCommand::Images { .. }
+        | PreviewCommand::Setup { .. }
         | PreviewCommand::Stop { .. }
         | PreviewCommand::Logs { .. }
         | PreviewCommand::Endpoint { .. }
@@ -1365,6 +1413,51 @@ fn unavailable_for(command: &'static str, reason: PreviewUnavailable) -> Result<
         COMPARE => unavailable(command, &PreviewComparisonOutcome::Unavailable(reason), reason),
         _ => unavailable(command, &PreviewSessionOutcome::Unavailable(reason), reason),
     }
+}
+
+fn setup_text(setup: &PreviewSetup) -> String {
+    let shown = |value: &Option<String>| match value {
+        Some(value) => value.clone(),
+        None => NOT_SET.to_owned(),
+    };
+    let mut lines = vec![format!("compose file: {}", shown(&setup.compose_file))];
+    lines.extend(
+        setup
+            .images
+            .iter()
+            .map(|image| format!("image {}: {}", image.image, shown(&image.dockerfile))),
+    );
+    lines.extend(
+        setup.values.iter().map(|value| format!("value {}: {:?}", value.name, value.state)),
+    );
+    lines.push(format!("readable by this pull request: {}", setup.released));
+    lines.into_iter().map(|line| escaped_path(&line) + "\n").collect()
+}
+
+async fn run_setup(
+    global: &GlobalArgs,
+    pr: &str,
+    change: Option<PreviewSetupChange>,
+) -> Result<Output, Failure> {
+    let (path, common) = match location_or_unavailable(
+        repository_location(global),
+        SETUP,
+        PreviewUnavailable::Repository,
+    )? {
+        Ok(location) => location,
+        Err(output) => return Ok(output),
+    };
+    let (opened, cause) = pull_request_preview(&path, &common, pr).await?;
+    let (service, identity) = match opened {
+        Ok(opened) => opened,
+        Err(reason) => return Ok(unavailable_for(SETUP, reason)?.with_warning(cause)),
+    };
+    let setup = match change {
+        Some(change) => service.save_setup(&path, &identity, change).await?,
+        None => service.setup(&path, &identity).await?,
+    };
+    let text = setup_text(&setup);
+    Output::new(SETUP, &setup, text)
 }
 
 async fn run_images(

@@ -46,6 +46,7 @@ use crate::{
         StoredPreviewMappingEntry, StoredPreviewSession, StoredPreviewSettings, StoredPreviewVm,
     },
     preview_place::StoredPreviewPlace,
+    preview_setup::StoredPreviewSetup,
     provider_profiles::StoredProviderProfile,
     pull_request_deferrals::StoredPullRequestDeferral,
     review_marks::{StoredReviewMark, StoredReviewMarkHead},
@@ -241,6 +242,9 @@ pub const PREVIEW_CAPACITY_GUARD: Keyspace<()> =
 
 pub const PREVIEW_PLACES: Keyspace<Vec<StoredPreviewPlace>> =
     Keyspace::new("durable.preview_places", &[0x36, 0x06], 1, DurabilityClass::Synced);
+
+pub const PREVIEW_SETUPS: Keyspace<Vec<StoredPreviewSetup>> =
+    Keyspace::new("durable.preview_setups", &[0x36, 0x07], 1, DurabilityClass::Synced);
 
 pub const APP_SETTINGS: Keyspace<DurableBlob> =
     Keyspace::new("durable.app_settings", &[0x3C, 0x01], 1, DurabilityClass::Synced);
@@ -950,6 +954,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         PREVIEW_VM_OWNERSHIP.descriptor(),
         PREVIEW_CAPACITY_GUARD.descriptor(),
         PREVIEW_PLACES.descriptor(),
+        PREVIEW_SETUPS.descriptor(),
         FLOW_DEFINITIONS.descriptor(),
         FLOW_VERSIONS.descriptor(),
         FLOW_SIMULATIONS.descriptor(),
@@ -1189,6 +1194,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     PREVIEW_VM_OWNERSHIP.prefix(),
     PREVIEW_CAPACITY_GUARD.prefix(),
     PREVIEW_PLACES.prefix(),
+    PREVIEW_SETUPS.prefix(),
     FLOW_DEFINITIONS.prefix(),
     FLOW_VERSIONS.prefix(),
     FLOW_SIMULATIONS.prefix(),

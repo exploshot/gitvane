@@ -17,7 +17,9 @@ use workspace_runtime::preview_configuration::{
 };
 use workspace_runtime::preview_guest_layers::required_layers;
 use workspace_runtime::preview_routes::RouteIndex;
+use workspace_runtime::preview_services::ServiceInputs;
 use workspace_runtime::preview_services::service_plan;
+use workspace_runtime::preview_setup::PreviewSetupChoices;
 use workspace_runtime::preview_state::preview_state_inputs;
 
 const GUEST_COMMANDS: &str = include_str!("../../../nix/guest-commands.json");
@@ -35,6 +37,7 @@ fn source(path: &Path, revision: &str) -> PreviewConfigurationOutcome {
         &|_| Some(IMAGE.to_owned()),
         false,
         None,
+        &PreviewSetupChoices::default(),
     )
 }
 
@@ -112,6 +115,7 @@ fn detection_prefers_the_project_a_pull_request_changes() {
             &|_| Some(IMAGE.to_owned()),
             true,
             compared,
+            &PreviewSetupChoices::default(),
         );
         let PreviewConfigurationOutcome::Draft(draft) = outcome else {
             panic!("expected a detected draft");
@@ -383,7 +387,10 @@ fn planned(compose: &str, extra: &[(&str, &str)]) -> PreviewServicePlan {
     let revision = commit(&repository, &files);
     let source = RevisionBlobSource::open(directory.path().to_str().unwrap()).expect("source");
     let reader = source.revision(&revision).expect("revision");
-    service_plan(&reader, ".", compose).expect("read").expect("plan").plan
+    service_plan(&reader, ".", compose, &ServiceInputs::default())
+        .expect("read")
+        .expect("plan")
+        .plan
 }
 
 #[test]

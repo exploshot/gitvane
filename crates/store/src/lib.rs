@@ -110,6 +110,7 @@ mod pr_flow_insights_cache;
 mod pr_inbox_filters;
 mod preview;
 mod preview_place;
+mod preview_setup;
 mod provider_profiles;
 mod pull_request_deferrals;
 mod repository_command_options;
@@ -228,6 +229,7 @@ pub use preview::{
     StoredPreviewMapping,
 };
 pub use preview_place::{PREVIEW_PLACE_LIMIT, StoredPreviewPlace};
+pub use preview_setup::{PREVIEW_SETUP_LIMIT, StoredPreviewSetup};
 pub use sql::ProfileChangeFeed;
 pub use sql::StackGroup;
 pub use sql::agent_egress_host_approvals::{

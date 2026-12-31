@@ -26,6 +26,7 @@ use super::{
     multiplan_goal_migration::append_absent_multiplan_goal,
     peer_metrics::PeerDirectory,
     preview_place_migration::introduce_preview_places,
+    preview_setup_migration::introduce_preview_setups,
     pull_request_conflict_attempts_migration::append_zero_conflict_attempts,
     pull_request_refresh_facts_migration::backfill_pull_request_refresh_facts,
     pull_request_snapshot_body_bytes_migration::backfill_pull_request_snapshot_body_bytes,
@@ -42,7 +43,7 @@ use crate::{
     sql::{PullRequestFilterView, StoredPullRequest, network_mount::is_local_filesystem},
 };
 
-pub const ENGINE_FORMAT: u32 = 31;
+pub const ENGINE_FORMAT: u32 = 32;
 pub(super) const MIN_ENGINE_FORMAT: u32 = 1;
 
 const BACKUP_SUFFIX: &str = ".bak";
@@ -89,6 +90,7 @@ pub(super) const MIGRATION_STEPS: &[MigrationStep] = &[
     introduce_confirmed_lfs_addresses,
     introduce_preview_places,
     introduce_automatic_fetch_choices,
+    introduce_preview_setups,
 ];
 
 pub fn backup_path(path: &Path) -> PathBuf {

@@ -18,12 +18,16 @@ use shared_types::repository_configuration::{ConfigurationScope, ResolutionConte
 
 use crate::bounded_yaml::{YamlLimits, bounded_options};
 use crate::preview_guest_layers::required_layers;
+use crate::preview_image_source::compose_name;
 use crate::preview_recipe::{RECIPE_MARKERS, Recipes};
 use crate::preview_registries::add_repository_registries;
+use crate::preview_setup::PreviewSetupChoices;
 
 const CONFIG_YAML: &str = ".gitvane/preview.yaml";
 const CONFIG_YML: &str = ".gitvane/preview.yml";
 const MAX_MARKER_BYTES: usize = 64 * 1024;
+const MARKER_LIMIT: usize = 4096;
+const MAX_MANAGER_VERSION_BYTES: usize = 64;
 const DEFAULT_ROUTE: &str = "/";
 const NODE_PORT: u16 = 3000;
 const VITE_PORT: u16 = 5173;
@@ -383,6 +387,22 @@ fn config_port(config: &str) -> Option<u16> {
     ports.min_by_key(|(indent, _)| *indent).map(|(_, port)| port)
 }
 
+fn pinned_manager(package: &serde_json::Value, manager: &str) -> String {
+    let declared = package.get("packageManager").and_then(serde_json::Value::as_str);
+    let version = declared.and_then(|declared| declared.strip_prefix(manager)?.strip_prefix('@'));
+    let version =
+        version.map(|version| version.split_once('+').map_or(version, |(plain, _)| plain));
+    let exact = version.filter(|version| {
+        version.len() <= MAX_MANAGER_VERSION_BYTES
+            && version.starts_with(|first: char| first.is_ascii_digit())
+            && version.chars().all(|part| part.is_ascii_alphanumeric() || ".-".contains(part))
+    });
+    match exact {
+        Some(version) => format!("{manager}@{version}"),
+        None => manager.to_owned(),
+    }
+}
+
 fn detect_project(
     reader: &RevisionBlobReader<'_>,
     root: &str,
@@ -410,17 +430,18 @@ fn detect_project(
         } else {
             "npm"
         };
+        let pinned = pinned_manager(&package, manager);
         let install = if manager == "npm" && has("package-lock.json") {
             command("npm", &["ci"])
         } else if manager == "npm" {
             command("npm", &["install"])
         } else {
-            command("npx", &["--yes", manager, "install", "--frozen-lockfile"])
+            command("npx", &["--yes", &pinned, "install", "--frozen-lockfile"])
         };
         let start = if manager == "npm" {
             command("npm", &["run", script])
         } else {
-            command("npx", &["--yes", manager, "run", script])
+            command("npx", &["--yes", &pinned, "run", script])
         };
         let vite = ["vite.config.ts", "vite.config.js", "svelte.config.js", "svelte.config.ts"]
             .into_iter()
@@ -553,12 +574,15 @@ fn detect(
     reader: &RevisionBlobReader<'_>,
     managed_image: &dyn Fn(&str) -> Option<String>,
     context: &ResolutionContext,
-    changed: &BTreeSet<Vec<u8>>,
+    (changed, choices): (&BTreeSet<Vec<u8>>, &PreviewSetupChoices),
 ) -> Result<PreviewConfigurationDraft, PreviewRejection> {
     let names =
         MARKERS.into_iter().chain(RECIPE_MARKERS).map(str::to_owned).collect::<BTreeSet<_>>();
     let listing = reader
-        .list_blob_paths_by_name(&names)
+        .list_blob_paths_matching(
+            &|name| names.contains(name) || compose_name(name).is_some(),
+            MARKER_LIMIT,
+        )
         .map_err(|_| PreviewRejection::InvalidConfiguration)?;
     if listing.truncation != RevisionTreeListingTruncation::Complete {
         return Err(PreviewRejection::ConfigurationTooLarge);
@@ -572,7 +596,7 @@ fn detect(
         roots.entry(root).or_default().insert(name);
     }
     let mut refusal = PreviewRejection::NoProjectDetected;
-    let recipes = Recipes::read(reader, &roots)?;
+    let recipes = Recipes::read(reader, &roots, choices)?;
     let counts = changed_counts(&roots, changed);
     let mut candidates: Vec<_> = roots
         .iter()
@@ -663,6 +687,7 @@ pub fn preview_configuration(
     managed_image: &dyn Fn(&str) -> Option<String>,
     detection_only: bool,
     compared: Option<[&str; 2]>,
+    choices: &PreviewSetupChoices,
 ) -> PreviewConfigurationOutcome {
     let source = match RevisionBlobSource::open(repository_path) {
         Ok(source) => source,
@@ -705,7 +730,7 @@ pub fn preview_configuration(
                 .map_err(|_| PreviewRejection::InvalidConfiguration)?,
             None => BTreeSet::new(),
         };
-        detect(&reader, managed_image, context, &changed)
+        detect(&reader, managed_image, context, (&changed, choices))
     })();
     configuration_outcome(parsed)
 }

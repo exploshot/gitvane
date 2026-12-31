@@ -146,6 +146,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "preview.config.approve",
     "preview.config.edit",
     "preview.images",
+    "preview.setup",
     "preview.compare",
     "account.provider.connect",
     "account.provider.disconnect",

@@ -28,7 +28,7 @@ use shared_types::preview::{
 use shared_types::preview_backend::PreviewBackend;
 use shared_types::preview_images::PreviewImagesState;
 use shared_types::preview_services::{
-    PREVIEW_SERVICES_VM_DISK_BYTES, PREVIEW_SERVICES_VM_MEMORY_BYTES,
+    PREVIEW_SERVICES_VM_DISK_BYTES, PREVIEW_SERVICES_VM_MEMORY_BYTES, PreviewPlanValue,
 };
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
 use store::{LocalDirectoryPath, RecordId, SqlStore, StoredPreviewPlace};
@@ -45,6 +45,7 @@ use crate::preview_routes::{PreviewFileRoutes, RouteIndex};
 use crate::preview_service_start::{
     NativeServiceStarter, PreviewServiceSources, PreviewServiceStarter, UnavailableServiceStarter,
 };
+use crate::preview_setup::{PreviewValueStore, UnavailableValueStore};
 use crate::repository_scope::{RepositoryScope, repository_identity_from_directory};
 
 const BACKEND_WHILE_RUNNING: &str =
@@ -59,6 +60,8 @@ pub const PREVIEW_LIVENESS_UNKNOWN: &str =
     "preview guest liveness cannot be proven; resources were retained";
 const PREVIEW_STATE_POISONED: &str = "preview state is unavailable";
 const PREVIEW_PROJECT_ROOT_UNAVAILABLE: &str = "preview project root is unavailable";
+const MIN_MASKED_VALUE_BYTES: usize = 4;
+const MASK: &[u8] = b"<hidden>";
 pub const PREVIEW_LOG_CAPACITY_BYTES: usize = store::PREVIEW_LOG_CAPACITY_BYTES;
 pub const PREVIEW_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const PREVIEW_MONITOR_INTERVAL: Duration = Duration::from_secs(1);
@@ -188,6 +191,28 @@ impl PreviewLogs {
         let skip = self.bytes.len() - suffix.len();
         self.bytes.iter().skip(skip).eq(suffix.iter())
     }
+}
+
+fn masked_value(bytes: Vec<u8>, value: &[u8]) -> Vec<u8> {
+    if value.len() < MIN_MASKED_VALUE_BYTES || !bytes.windows(value.len()).any(|part| part == value)
+    {
+        return bytes;
+    }
+    let mut masked = Vec::with_capacity(bytes.len());
+    let mut rest = bytes.as_slice();
+    while let Some(first) = rest.first() {
+        match rest.strip_prefix(value) {
+            Some(after) => {
+                masked.extend_from_slice(MASK);
+                rest = after;
+            }
+            None => {
+                masked.push(*first);
+                rest = &rest[1..];
+            }
+        }
+    }
+    masked
 }
 
 fn invalid() -> Error {
@@ -335,6 +360,7 @@ pub async fn forget_preview_places(store: Arc<SqlStore>, repository_path: String
         let identity = identity_of_present_repository(&repository_path);
         let named = identity.as_ref().ok().and_then(Option::as_deref);
         store.forget_preview_places(&repository_path, named)?;
+        store.forget_preview_setups(&repository_path, named)?;
         identity.map(|_| ())
     })
     .await
@@ -365,6 +391,8 @@ pub struct PreviewService {
     scheduler: Option<GitScheduler>,
     guest_layers: Arc<dyn PreviewGuestLayers>,
     service_starter: Arc<dyn PreviewServiceStarter>,
+    pub(crate) values: Arc<dyn PreviewValueStore>,
+    masks: Arc<Mutex<BTreeMap<PreviewIdentity, Vec<PreviewPlanValue>>>>,
 }
 
 type RouteIndexes = VecDeque<(RouteIndexKey, Arc<OnceCell<RouteIndex>>)>;
@@ -460,6 +488,10 @@ impl PreviewService {
         self
     }
 
+    pub(crate) fn store(&self) -> &Arc<SqlStore> {
+        &self.store
+    }
+
     pub(crate) async fn scheduled_repository<T>(
         &self,
         repository_path: &str,
@@ -493,6 +525,7 @@ impl PreviewService {
         resource_dir: Option<&Path>,
         guest_layers: Arc<dyn PreviewGuestLayers>,
         install_gateways: Arc<InstallGatewayFactory>,
+        values: Arc<dyn PreviewValueStore>,
     ) -> Self {
         if let Err(error) = crate::user_layers::remove_unfinished_builds(app_data_dir) {
             tracing::error!(%error, "unfinished disk builds were not removed");
@@ -515,6 +548,12 @@ impl PreviewService {
         });
         Self::with_launcher_and_clock(store, launcher, Arc::new(SystemPreviewClock), guest_layers)
             .with_service_starter(service_starter)
+            .with_value_store(values)
+    }
+
+    pub fn with_value_store(mut self, values: Arc<dyn PreviewValueStore>) -> Self {
+        self.values = values;
+        self
     }
 
     pub fn with_service_starter(mut self, starter: Arc<dyn PreviewServiceStarter>) -> Self {
@@ -936,6 +975,8 @@ impl PreviewService {
             scheduler: None,
             guest_layers: Arc::new(UnavailableGuestLayers),
             service_starter: Arc::new(UnavailableServiceStarter),
+            values: Arc::new(UnavailableValueStore),
+            masks: Arc::new(Mutex::new(BTreeMap::new())),
         }
     }
 
@@ -968,6 +1009,8 @@ impl PreviewService {
             scheduler: None,
             guest_layers,
             service_starter: Arc::new(UnavailableServiceStarter),
+            values: Arc::new(UnavailableValueStore),
+            masks: Arc::new(Mutex::new(BTreeMap::new())),
         }
     }
 
@@ -1033,6 +1076,7 @@ impl PreviewService {
         let compared = pull_request
             .filter(|_| by_pull_request)
             .and_then(|found| Some((found.base_oid?, found.head_oid)));
+        let choices = self.setup_choices(identity)?;
         self.scheduled_repository(repository_path, move || {
             Ok(crate::preview_configuration::preview_configuration(
                 &path,
@@ -1041,6 +1085,7 @@ impl PreviewService {
                 &|toolchain| images.get(toolchain).cloned(),
                 detection_only,
                 compared.as_ref().map(|(base, head)| [base.as_str(), head.as_str()]),
+                &choices,
             ))
         })
         .await
@@ -1757,7 +1802,7 @@ impl PreviewService {
         let persisted_dropped_log_bytes = session.dropped_log_bytes;
         let logs = self.logs.lock().map_err(|_| state_error())?;
         if let Some(logs) = logs.get(&identity) {
-            session.logs = logs.bytes.iter().copied().collect();
+            session.logs = self.masked(identity, logs.bytes.iter().copied().collect())?;
             session.dropped_log_bytes = logs.dropped;
         }
         drop(logs);
@@ -2002,6 +2047,10 @@ impl PreviewService {
                 preview_compose(self, &request.repository_path, identity).await?
             }
         };
+        self.masks
+            .lock()
+            .map_err(|_| state_error())?
+            .insert(request.identity.clone(), compose.released);
         let (frontend, planned) = (compose.frontend, compose.images);
         if let Some(plan) = &planned {
             let approved = proposal.digest().map_err(|_| invalid())?;
@@ -2617,6 +2666,14 @@ impl PreviewService {
         Ok(())
     }
 
+    fn masked(&self, identity: &PreviewIdentity, mut bytes: Vec<u8>) -> Result<Vec<u8>> {
+        let masks = self.masks.lock().map_err(|_| state_error())?;
+        for value in masks.get(identity).into_iter().flatten() {
+            bytes = masked_value(bytes, value.expose().as_bytes());
+        }
+        Ok(bytes)
+    }
+
     fn record_session_error(
         &self,
         identity: &PreviewIdentity,
@@ -2639,7 +2696,8 @@ impl PreviewService {
             } else {
                 buffer.trim_to(capacity)?;
                 buffer.push(line.as_bytes(), capacity)?;
-                Some((buffer.bytes.iter().copied().collect::<Vec<u8>>(), buffer.dropped))
+                let bytes = buffer.bytes.iter().copied().collect();
+                Some((self.masked(identity, bytes)?, buffer.dropped))
             }
         };
         match persisted {

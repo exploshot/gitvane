@@ -176,7 +176,7 @@ pub struct PreviewPlanService {
     pub memory_bytes: Option<u64>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct PreviewPlanFrontend {
     pub environment: Vec<(String, PreviewPlanValue)>,
     pub ports: Vec<PreviewPlanPort>,

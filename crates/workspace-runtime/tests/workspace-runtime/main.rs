@@ -210,6 +210,8 @@ mod preview_preflight;
 mod preview_service_disk;
 #[path = "../preview_service_start.rs"]
 mod preview_service_start;
+#[path = "../preview_setup.rs"]
+mod preview_setup;
 #[path = "../profile_writer.rs"]
 mod profile_writer;
 #[path = "../pull_request_inbox_gate.rs"]

@@ -16,9 +16,11 @@ use shared_types::preview_services::{
 };
 
 use crate::preview_build::dockerfile_bases;
+use crate::preview_image_source::{ImageBuild, image_repository};
 use crate::preview_recipe::{compose_document, container_port, fingerprint, join, read, within};
 
 const MAX_CONTAINER_NAME_BYTES: usize = 63;
+const FILLED_SETTINGS: [&str; 4] = ["environment", "command", "entrypoint", "healthcheck"];
 const DOTENV: &str = ".env";
 const DOCKERFILE: &str = "Dockerfile";
 const BUILT_IMAGE_PREFIX: &str = "gitvane-built/";
@@ -146,11 +148,12 @@ struct Source<'reader, 'repository> {
     reader: &'reader RevisionBlobReader<'repository>,
     directory: &'reader str,
     variables: BTreeMap<String, String>,
+    filled: BTreeMap<String, String>,
     files: Vec<PreviewRecipeFile>,
 }
 
 impl Source<'_, '_> {
-    fn environment_file(&mut self, path: &str) -> Result<Option<String>, PreviewRejection> {
+    fn tracked_file(&mut self, path: &str) -> Result<Option<String>, PreviewRejection> {
         let text = read(self.reader, path)?;
         if let Some(text) = &text {
             let file = fingerprint(path, text);
@@ -171,7 +174,13 @@ fn is_unset(value: &Value) -> bool {
     }
 }
 
-fn assignments(text: &str) -> impl Iterator<Item = (String, String)> + '_ {
+#[derive(Default)]
+pub struct ServiceInputs {
+    pub builds: BTreeMap<String, ImageBuild>,
+    pub values: BTreeMap<String, String>,
+}
+
+pub(crate) fn assignments(text: &str) -> impl Iterator<Item = (String, String)> + '_ {
     text.lines().filter_map(|line| {
         let line = line.trim();
         let line = line.strip_prefix("export ").map_or(line, str::trim_start);
@@ -282,6 +291,64 @@ fn interpolate_values(
         _ => {}
     }
     Some(())
+}
+
+fn interpolate_service(
+    body: &mut Value,
+    source: &Source<'_, '_>,
+    missing: &mut BTreeSet<String>,
+) -> Option<()> {
+    let Value::Object(settings) = body else {
+        return interpolate_values(body, &source.variables, missing);
+    };
+    for (key, value) in settings {
+        let variables = match FILLED_SETTINGS.contains(&key.as_str()) {
+            true => &source.filled,
+            false => &source.variables,
+        };
+        interpolate_values(value, variables, missing)?;
+    }
+    Some(())
+}
+
+fn inferred_build(
+    source: &mut Source<'_, '_>,
+    builds: &BTreeMap<String, ImageBuild>,
+    body: &Value,
+) -> Result<Value, PreviewRejection> {
+    let mut body = body.clone();
+    let Some(settings) = body.as_object_mut() else { return Ok(body) };
+    if settings.contains_key("build") {
+        return Ok(body);
+    }
+    let image = settings.get("image").and_then(Value::as_str);
+    let Some(found) = image.and_then(|image| builds.get(image_repository(image))) else {
+        return Ok(body);
+    };
+    for file in std::iter::once(&found.dockerfile).chain(&found.source) {
+        source.tracked_file(file)?;
+    }
+    let climb = |directory: &str| {
+        let depth = directory.split('/').filter(|part| *part != ".").count();
+        "../".repeat(depth)
+    };
+    let context = format!("{}{}", climb(source.directory), found.context);
+    let dockerfile = match found.dockerfile.strip_prefix(&join(&found.context, "")) {
+        Some(inside) => inside.to_owned(),
+        None => format!("{}{}", climb(&found.context), found.dockerfile),
+    };
+    let args: Map<String, Value> =
+        found.args.iter().map(|(name, value)| (name.clone(), value.clone().into())).collect();
+    let mut build = Map::from_iter([
+        ("context".to_owned(), Value::from(context)),
+        ("dockerfile".to_owned(), Value::from(dockerfile)),
+        ("args".to_owned(), Value::Object(args)),
+    ]);
+    if let Some(target) = &found.target {
+        build.insert("target".to_owned(), target.clone().into());
+    }
+    settings.insert("build".to_owned(), Value::Object(build));
+    Ok(body)
 }
 
 fn scalar(value: &Value) -> Option<String> {
@@ -523,7 +590,7 @@ fn environment(
             refusals.add(Refusal::Unreadable);
             continue;
         }
-        match source.environment_file(&path)? {
+        match source.tracked_file(&path)? {
             Some(text) => variables.extend(assignments(&text)),
             None if required => refusals.add(Refusal::MissingEnvironmentFile),
             None => {}
@@ -548,7 +615,7 @@ fn environment(
         }
     };
     for (name, value) in entries {
-        match value.or_else(|| source.variables.get(&name).cloned()) {
+        match value.or_else(|| source.filled.get(&name).cloned()) {
             Some(value) => {
                 variables.insert(name, value);
             }
@@ -821,7 +888,7 @@ fn planned_service(
 ) -> Result<Option<PreviewPlanService>, PreviewRejection> {
     let mut body = body.clone();
     let mut missing = BTreeSet::new();
-    let interpolated = interpolate_values(&mut body, &source.variables, &mut missing);
+    let interpolated = interpolate_service(&mut body, source, &mut missing);
     if refusals.readable(interpolated).is_none() {
         return Ok(None);
     }
@@ -925,14 +992,22 @@ pub fn service_plan(
     reader: &RevisionBlobReader<'_>,
     directory: &str,
     text: &str,
+    inputs: &ServiceInputs,
 ) -> Result<Option<ServicePlanning>, PreviewRejection> {
     let Some(document) = compose_document(text) else { return Ok(None) };
     let Some(services) = document.get("services").and_then(Value::as_object) else {
         return Ok(None);
     };
-    let mut source = Source { reader, directory, variables: BTreeMap::new(), files: Vec::new() };
-    if let Some(text) = source.environment_file(&join(directory, DOTENV))? {
+    let mut source = Source {
+        reader,
+        directory,
+        variables: BTreeMap::new(),
+        filled: inputs.values.clone(),
+        files: Vec::new(),
+    };
+    if let Some(text) = source.tracked_file(&join(directory, DOTENV))? {
         source.variables.extend(assignments(&text));
+        source.filled.extend(assignments(&text));
     }
     let declared = Declared {
         volumes: document.get("volumes").and_then(Value::as_object),
@@ -948,7 +1023,8 @@ pub fn service_plan(
             refusals.add(Refusal::Include);
         }
         let outcome = (&mut refusals, &mut settings);
-        let service = planned_service(&mut source, &declared, services, name, body, outcome)?;
+        let body = inferred_build(&mut source, &inputs.builds, body)?;
+        let service = planned_service(&mut source, &declared, services, name, &body, outcome)?;
         match service {
             Some(service) if refusals.0.is_empty() => {
                 pending.insert(name.clone(), service);

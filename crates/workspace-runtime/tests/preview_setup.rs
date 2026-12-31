@@ -1,0 +1,68 @@
+use git_fixtures::repository as fixture;
+use git_fixtures::{commit_files, signature};
+use shared_types::preview::PreviewConfigurationOutcome;
+use shared_types::preview_recipe::PreviewRecipe;
+use shared_types::preview_services::PreviewServiceRefusal;
+use shared_types::repository_configuration::ResolutionContext;
+use workspace_runtime::preview_configuration::preview_configuration;
+use workspace_runtime::preview_setup::{PreviewSetupChoices, creatable_value};
+
+const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const COMPOSE: &str = "services:\n  db:\n    image: postgres:18\n  api:\n    image: shop-local:latest\n    environment:\n      KEY: ${SIGNING_KEY:?set it}\n";
+const MAKEFILE: &str = "build:\n\tdocker build -f backend/Dockerfile.local \\\n\t\t-t shop-local:latest backend\nweb:\n\tcd web && API_URL=http://localhost:8081 pnpm dev\n";
+const FILES: [(&str, &str); 4] = [
+    ("web/package.json", r#"{"scripts":{"dev":"vite"}}"#),
+    ("backend/docker-compose.local.yml", COMPOSE),
+    ("backend/Dockerfile.local", "FROM debian:bookworm\n"),
+    ("Makefile", MAKEFILE),
+];
+
+fn detected(held: &[&str]) -> PreviewRecipe {
+    let (directory, repository) = fixture();
+    let revision =
+        commit_files(&repository, &FILES, &signature("Preview Fixture", "preview@example.test"));
+    let choices = PreviewSetupChoices {
+        held: held.iter().map(|name| (*name).to_owned()).collect(),
+        ..PreviewSetupChoices::default()
+    };
+    let outcome = preview_configuration(
+        directory.path().to_str().expect("path"),
+        &revision,
+        &ResolutionContext::default(),
+        &|_| Some(IMAGE.to_owned()),
+        true,
+        None,
+        &choices,
+    );
+    let PreviewConfigurationOutcome::Draft(draft) = outcome else {
+        panic!("expected a detected draft: {outcome:?}");
+    };
+    draft.proposal.recipe.expect("recipe")
+}
+
+#[test]
+fn a_local_compose_file_and_its_build_line_are_found_beside_the_frontend() {
+    let recipe = detected(&[]);
+    let paths: Vec<_> = recipe.files.iter().map(|file| file.path.as_str()).collect();
+    for wanted in ["backend/docker-compose.local.yml", "backend/Dockerfile.local", "Makefile"] {
+        assert!(paths.contains(&wanted), "{wanted} missing from {paths:?}");
+    }
+    let api = recipe.services.iter().find(|service| service.name == "api").expect("api");
+    assert_eq!(api.build.as_deref(), Some("backend"));
+    assert_eq!(api.refusals, [PreviewServiceRefusal::MissingVariable("SIGNING_KEY".to_owned())]);
+}
+
+#[test]
+fn a_released_value_lets_the_service_start() {
+    let recipe = detected(&["SIGNING_KEY"]);
+    let api = recipe.services.iter().find(|service| service.name == "api").expect("api");
+    assert!(api.refusals.is_empty(), "{:?}", api.refusals);
+}
+
+#[test]
+fn only_passwords_secrets_and_salts_are_created() {
+    let created = ["DB_PASSWORD", "REDIS_PASS", "SESSION_SECRET", "APP_SECRET_KEY", "HASH_SALT"];
+    let asked = ["OAUTH_CLIENT_SECRET", "MAIL_API_KEY", "JWT_SIGNING_KEY", "PUBLIC_SALT", "HOST"];
+    assert!(created.iter().all(|name| creatable_value(name)));
+    assert!(!asked.iter().any(|name| creatable_value(name)));
+}

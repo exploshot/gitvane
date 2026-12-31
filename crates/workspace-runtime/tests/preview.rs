@@ -5,6 +5,7 @@ mod preview_workspace_seed;
 mod preview_seed;
 
 use crate::record_seed::SeedStore;
+use workspace_runtime::preview_setup::{PreviewSetupChoices, PreviewValueStore};
 
 use agents::microvm::backend::GuestLayerDisk;
 use agents::microvm::preview_services::PreviewServicesLaunch;
@@ -386,6 +387,18 @@ fn peer_preview_reads_do_not_recover_or_stop_an_owned_session() {
     assert_eq!(persisted.generation, session.generation);
 }
 
+struct UnusedValues;
+
+impl PreviewValueStore for UnusedValues {
+    fn read(&self, _repository_identity: &str) -> shared_errors::Result<Option<Vec<u8>>> {
+        unreachable!()
+    }
+
+    fn write(&self, _repository_identity: &str, _values: &[u8]) -> shared_errors::Result<()> {
+        unreachable!()
+    }
+}
+
 #[tokio::test]
 async fn preview_open_without_resources_preserves_authorization_and_foreign_owner_refusal() {
     let (fixture, generation) =
@@ -396,6 +409,7 @@ async fn preview_open_without_resources_preserves_authorization_and_foreign_owne
         None,
         Arc::new(InstalledGuestLayers),
         Arc::new(|_| unreachable!()),
+        Arc::new(UnusedValues),
     );
     let common = git_engine::repository_metadata(&fixture.request.repository_path)
         .unwrap()
@@ -1799,6 +1813,7 @@ fn configure_services(fixture: &LaunchFixture, identity: PreviewIdentity) {
         &|_| Some(IMAGE.to_owned()),
         false,
         None,
+        &PreviewSetupChoices::default(),
     ) else {
         panic!("expected a detected draft");
     };

@@ -14,10 +14,14 @@ use shared_types::preview_recipe::{
 };
 
 use crate::bounded_yaml::{YamlLimits, bounded_options};
-use crate::preview_services;
+use crate::preview_image_source::{
+    ImageBuild, build_lines, chosen_builds, compose_name, frontend_line, image_repository,
+    preferred_compose, project_files,
+};
+use crate::preview_services::{self, ServiceInputs};
+use crate::preview_setup::PreviewSetupChoices;
 
-const COMPOSE_NAMES: [&str; 4] =
-    ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
+const HELD_VALUE: &str = "held";
 const DEVCONTAINER_DIRECTORY: &str = ".devcontainer";
 const DEVCONTAINER_NAME: &str = "devcontainer.json";
 const DEVCONTAINER_ROOT_NAME: &str = ".devcontainer.json";
@@ -241,13 +245,18 @@ fn planned_compose(
     reader: &RevisionBlobReader<'_>,
     directory: &str,
     text: &str,
-    referenced: &mut Vec<PreviewRecipeFile>,
+    (referenced, inputs): (&mut Vec<PreviewRecipeFile>, &ServiceInputs),
 ) -> Result<Option<Vec<PreviewRecipeService>>, PreviewRejection> {
     let Some(document) = compose_document(text) else { return Ok(None) };
     let Some(mut services) = compose_services(directory, &document) else { return Ok(None) };
-    let Some(planned) = preview_services::service_plan(reader, directory, text)? else {
+    let Some(planned) = preview_services::service_plan(reader, directory, text, inputs)? else {
         return Ok(None);
     };
+    for service in services.iter_mut().filter(|service| service.build.is_none()) {
+        let image = service.image.as_deref().map(image_repository);
+        service.build =
+            image.and_then(|image| inputs.builds.get(image)).map(|found| found.context.clone());
+    }
     for (name, refusals) in planned.plan.refused {
         if let Some(service) = services.iter_mut().find(|service| service.name == name) {
             service.refusals = refusals;
@@ -299,6 +308,7 @@ fn devcontainer(
     reader: &RevisionBlobReader<'_>,
     directory: &str,
     text: &str,
+    inputs: &ServiceInputs,
 ) -> Result<Option<Parsed>, PreviewRejection> {
     let Ok(Value::Object(document)) = review_analysis::jsonc::<Value>(text) else {
         return Ok(None);
@@ -322,7 +332,7 @@ fn devcontainer(
             .filter(|path| path != "." && validate_preview_path(path).is_ok());
         let Some(path) = path else { return Ok(None) };
         let Some(text) = read(reader, &path)? else { return Ok(None) };
-        let found = planned_compose(reader, parent(&path), &text, &mut referenced)?;
+        let found = planned_compose(reader, parent(&path), &text, (&mut referenced, inputs))?;
         let Some(found) = found else { return Ok(None) };
         for service in found {
             if !services.iter().any(|held| held.name == service.name) {
@@ -477,13 +487,15 @@ fn flake_entries(text: &str) -> Vec<String> {
 
 fn candidates(
     roots: &BTreeMap<String, BTreeSet<String>>,
+    chosen: Option<&String>,
 ) -> Vec<(PreviewRecipeSource, String, String)> {
     let mut candidates = Vec::new();
     for (directory, names) in roots {
         let last = directory.rsplit('/').next();
         let contained = last == Some(DEVCONTAINER_DIRECTORY);
         if !contained
-            && let Some(file) = COMPOSE_NAMES.into_iter().find(|file| names.contains(*file))
+            && chosen.is_none()
+            && let Some(file) = preferred_compose(names)
         {
             let path = join(directory, file);
             candidates.push((PreviewRecipeSource::Compose, directory.clone(), path));
@@ -503,6 +515,15 @@ fn candidates(
             candidates.push((PreviewRecipeSource::Flake, directory.clone(), path));
         }
     }
+    if let Some(path) = chosen {
+        let directory = parent(path);
+        let listed = roots.get(directory).is_some_and(|names| {
+            names.iter().any(|name| join(directory, name) == *path && compose_name(name).is_some())
+        });
+        if listed {
+            candidates.push((PreviewRecipeSource::Compose, directory.to_owned(), path.clone()));
+        }
+    }
     candidates.sort_by_key(|(source, _, path)| {
         (path.matches('/').count(), *source == PreviewRecipeSource::DevContainer, path.clone())
     });
@@ -515,6 +536,7 @@ fn parse(
     source: PreviewRecipeSource,
     path: &str,
     text: &str,
+    inputs: &ServiceInputs,
 ) -> Result<Option<Parsed>, PreviewRejection> {
     let directory = parent(path);
     let empty = Parsed {
@@ -527,13 +549,10 @@ fn parse(
     Ok(match source {
         PreviewRecipeSource::Compose => {
             let mut referenced = Vec::new();
-            planned_compose(reader, directory, text, &mut referenced)?.map(|services| Parsed {
-                services,
-                referenced,
-                ..empty
-            })
+            planned_compose(reader, directory, text, (&mut referenced, inputs))?
+                .map(|services| Parsed { services, referenced, ..empty })
         }
-        PreviewRecipeSource::DevContainer => devcontainer(reader, directory, text)?,
+        PreviewRecipeSource::DevContainer => devcontainer(reader, directory, text, inputs)?,
         PreviewRecipeSource::Flake => Some(Parsed { entries: flake_entries(text), ..empty }),
         PreviewRecipeSource::ProjectFiles => None,
     })
@@ -543,11 +562,11 @@ fn found(
     reader: &RevisionBlobReader<'_>,
     source: PreviewRecipeSource,
     owner: String,
-    path: String,
+    (path, inputs): (String, &ServiceInputs),
 ) -> Result<Found, PreviewRejection> {
     let text = read(reader, &path)?;
     let parsed = match &text {
-        Some(text) => parse(reader, source, &path, text)?,
+        Some(text) => parse(reader, source, &path, text, inputs)?,
         None => None,
     };
     let mut recipe = PreviewRecipe {
@@ -578,6 +597,25 @@ fn named(service: &PreviewRecipeService, root: &str, names: &[&str]) -> bool {
     names.iter().any(|name| service.name == *name || directory == Some(*name))
 }
 
+fn beside(found: &Found, root: &str) -> bool {
+    found.recipe.source == PreviewRecipeSource::Compose
+        && found.owner != "."
+        && covers(parent(&found.owner), root)
+}
+
+fn bare_container(found: &Found) -> bool {
+    found.recipe.source == PreviewRecipeSource::DevContainer
+        && found.recipe.services.iter().all(|service| service.name == DEVCONTAINER_SERVICE)
+}
+
+pub(crate) fn inferred_builds(
+    reader: &RevisionBlobReader<'_>,
+    dockerfiles: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, ImageBuild>, PreviewRejection> {
+    let lines = build_lines(reader, &project_files(reader)?)?;
+    Ok(chosen_builds(&lines, dockerfiles))
+}
+
 fn covers(owner: &str, root: &str) -> bool {
     owner == "."
         || root.strip_prefix(owner).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
@@ -587,10 +625,22 @@ impl Recipes {
     pub(crate) fn read(
         reader: &RevisionBlobReader<'_>,
         roots: &BTreeMap<String, BTreeSet<String>>,
+        choices: &PreviewSetupChoices,
     ) -> Result<Self, PreviewRejection> {
-        candidates(roots)
+        let candidates = candidates(roots, choices.compose_file.as_ref());
+        let composed = candidates.iter().any(|(source, ..)| {
+            matches!(source, PreviewRecipeSource::Compose | PreviewRecipeSource::DevContainer)
+        });
+        let builds = match composed {
+            true => inferred_builds(reader, &choices.dockerfiles)?,
+            false => BTreeMap::new(),
+        };
+        let values =
+            choices.held.iter().map(|name| (name.clone(), HELD_VALUE.to_owned())).collect();
+        let inputs = ServiceInputs { builds, values };
+        candidates
             .into_iter()
-            .map(|(source, owner, path)| found(reader, source, owner, path))
+            .map(|(source, owner, path)| found(reader, source, owner, (path, &inputs)))
             .collect::<Result<_, _>>()
             .map(Self)
     }
@@ -619,16 +669,19 @@ impl Recipes {
         let builds = |found: &Found| {
             found.recipe.services.iter().any(|service| service.build.as_deref() == Some(root))
         };
-        self.0.iter().filter(|found| builds(found) || covers(&found.owner, root)).min_by_key(
-            |found| {
+        self.0
+            .iter()
+            .filter(|found| builds(found) || covers(&found.owner, root) || beside(found, root))
+            .min_by_key(|found| {
                 (
                     !found.recipe.unreadable.is_empty(),
                     found.recipe.source == PreviewRecipeSource::Flake,
+                    bare_container(found),
                     !builds(found),
+                    !covers(&found.owner, root),
                     std::cmp::Reverse(found.owner.len()),
                 )
-            },
-        )
+            })
     }
 
     pub(crate) fn apply(
@@ -670,6 +723,14 @@ impl Recipes {
                 .map_err(|_| PreviewRejection::InvalidConfiguration)?
             {
                 recipe.unreadable.push(path);
+            }
+        }
+        if recipe.source == PreviewRecipeSource::Compose
+            && let Some(line) = frontend_line(reader, &root)?
+        {
+            let file = fingerprint(&line.path, &line.text);
+            if !recipe.files.contains(&file) {
+                recipe.files.push(file);
             }
         }
         if let Some(setup) = &found.setup

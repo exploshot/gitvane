@@ -67,6 +67,7 @@ pub mod outbox_replay;
 pub mod password_manager;
 pub mod pr_fact_refresh;
 pub mod preview_images;
+pub mod preview_values;
 pub mod provider_accounts;
 pub mod provider_adapter;
 pub mod provider_commands;

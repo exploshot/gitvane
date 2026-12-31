@@ -91,6 +91,7 @@ impl PreviewHost {
                     self.directory.clone(),
                 )),
                 install_gateways(Arc::clone(&self.store)),
+                gitvane_core::preview_values::preview_values(),
             )
             .with_repository_scope(dashboard.repository_scope())
             .with_scheduler(dashboard.scheduler()),

@@ -29,8 +29,8 @@ use super::backend::{
     MIN_MEMORY_BYTES, MIN_VCPUS,
 };
 use super::overlay::{ScratchLayer, ScratchQuota, ScratchRoot, require_space};
-pub use super::preview_forward::PreviewForwarder;
 use super::preview_forward::{Gated, set_guest_read_timeout};
+pub use super::preview_forward::{PreviewExposure, PreviewForwarder, PreviewForwarders};
 use super::preview_services::{
     PreviewServiceLine, PreviewServicesLaunch, PreviewServicesWatch, start_preview_services,
 };
@@ -401,6 +401,11 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             .checked_add(resources.scratch_bytes)
             .ok_or_else(|| refused(MicroVmStage::Preflight, MicroVmRefusal::DiskLimit))?;
         require_space(&config.scratch_root, required)?;
+        let exposure = match services {
+            Some(services) => PreviewExposure::expected(readiness.port, &services.ports),
+            None => PreviewExposure::private(),
+        }
+        .inspect_err(|error| output(format!("{error}\n").into_bytes()))?;
         let id = MicroVmSessionId::try_from(AgentRunId::generate()?.to_hex())?;
         let share =
             config.scratch_root.path().join(format!("{PREVIEW_SHARE_PREFIX}{}", id.as_str()));
@@ -547,16 +552,18 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             state,
             reader: Mutex::new(Some(reader)),
             forwarder: Mutex::new(None),
+            published: Mutex::new(Vec::new()),
             _services: services_watch,
         });
-        let mut forwarder =
-            match PreviewForwarder::start(Arc::clone(&guest.backend), readiness.port) {
-                Ok(forwarder) => forwarder,
+        let PreviewForwarders { frontend: mut forwarder, published } =
+            match exposure.serve(&guest.backend, readiness.port) {
+                Ok(forwarders) => forwarders,
                 Err(error) => {
                     guest.stop();
                     return Err(error);
                 }
             };
+        *guest.published.lock().map_err(|_| invalid())? = published;
         let activity = || {
             let state = guest.state.lock().ok()?;
             (!stopped() && state.terminal.is_none()).then_some(state.received)
@@ -652,6 +659,7 @@ struct MicroVmPreviewGuest {
     state: Arc<Mutex<PreviewTaskState>>,
     reader: Mutex<Option<JoinHandle<()>>>,
     forwarder: Mutex<Option<PreviewForwarder>>,
+    published: Mutex<Vec<PreviewForwarder>>,
     _services: Option<PreviewServicesWatch>,
 }
 
@@ -660,10 +668,14 @@ impl PreviewGuest for MicroVmPreviewGuest {
         let Ok(mut forwarder) = self.forwarder.lock() else {
             return PreviewGuestStop::Residue { guest_running: true };
         };
-        let forwarder_failed = match forwarder.take() {
-            Some(mut active) => active.stop().is_err(),
-            None => false,
+        let Ok(mut published) = self.published.lock() else {
+            return PreviewGuestStop::Residue { guest_running: true };
         };
+        let mut forwarder_failed = false;
+        for mut active in forwarder.take().into_iter().chain(published.drain(..)) {
+            forwarder_failed |= active.stop().is_err();
+        }
+        drop(published);
         drop(forwarder);
         if self.backend.stop(DEFAULT_STOP_GRACE).is_err() {
             let lease = match self.base_view_lease.lock() {

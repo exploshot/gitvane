@@ -36,7 +36,7 @@ const MAX_PREVIEW_JSON_BYTES: usize = 64 * 1024;
 const MAX_PREVIEW_LAYERS_JSON_BYTES: usize =
     MAX_PREVIEW_JSON_BYTES * (MAX_CONFIGURATION_LAYERS + 1);
 const INITIAL_GENERATION: u64 = 1;
-const PREVIEW_ENDPOINT_HOST: &str = "127.0.0.1";
+const PREVIEW_ENDPOINT_HOSTS: [&str; 2] = ["127.0.0.1", "localhost"];
 const MAX_MAPPING_SESSIONS: usize = 64;
 const MAPPING_QUERY_LIMIT: usize = MAX_MAPPING_SESSIONS + 1;
 
@@ -172,7 +172,7 @@ fn valid_endpoint(endpoint: &str) -> bool {
         return false;
     };
     url.scheme() == "http"
-        && url.host_str() == Some(PREVIEW_ENDPOINT_HOST)
+        && url.host_str().is_some_and(|host| PREVIEW_ENDPOINT_HOSTS.contains(&host))
         && url.port().is_some()
         && url.username().is_empty()
         && url.password().is_none()

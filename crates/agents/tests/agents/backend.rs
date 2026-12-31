@@ -15,8 +15,9 @@ use agents::microvm::backend::{
 };
 use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use agents::microvm::preview::{
-    PreviewForwarder, PreviewVmOwnership, preview_resources, recover_preview_vm,
+    PreviewExposure, PreviewForwarder, PreviewVmOwnership, preview_resources, recover_preview_vm,
 };
+use agents::microvm::preview_services::PreviewServicePort;
 use agents::microvm::task_protocol::MAX_PROCESS_CAP;
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
@@ -861,6 +862,43 @@ fn two_previews_in_one_browser_keep_their_own_cookie() {
     let observed = seen.lock().expect("observations");
     assert_eq!(observed.len(), 2);
     assert!(observed.iter().all(|entry| !entry.2.contains("__gitvane_preview_capability")));
+}
+
+#[test]
+fn preview_services_answer_on_their_own_ports_to_this_preview_only() {
+    let free = || {
+        std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .and_then(|listener| listener.local_addr())
+            .expect("free port")
+            .port()
+    };
+    let (frontend, service) = (free(), free());
+    let ports = [PreviewServicePort { service: "api".to_owned(), port: service }];
+    let held = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, service)).expect("other program");
+    assert!(matches!(
+        PreviewExposure::expected(frontend, &ports),
+        Err(Error::PreviewPortUnavailable { port, service: name })
+            if port == service && name == "api"
+    ));
+    drop(held);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let backend = preview_backend(Arc::clone(&seen), 200, 0, Duration::ZERO, false);
+    let forwarders = PreviewExposure::expected(frontend, &ports)
+        .expect("exposure")
+        .serve(&backend, frontend)
+        .expect("forwarders");
+    let origin = format!("http://localhost:{frontend}");
+    assert_eq!(forwarders.frontend.endpoint(), origin);
+    assert_eq!(forwarders.published.len(), 1);
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, service));
+    let own = preview_request(address, "/data", &format!("Origin: {origin}\r\n"));
+    assert!(own.starts_with(b"HTTP/1.1 200"));
+    let other = preview_request(address, "/data", "Origin: http://localhost:1\r\n");
+    assert!(other.starts_with(b"HTTP/1.1 403"));
+    assert!(preview_request(address, "/data", "").starts_with(b"HTTP/1.1 403"));
+    let observed = seen.lock().expect("observations");
+    assert_eq!(observed.len(), 1);
+    assert_eq!(observed[0].1, service);
 }
 
 #[test]

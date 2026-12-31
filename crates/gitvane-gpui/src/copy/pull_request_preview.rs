@@ -49,6 +49,8 @@ pub const PREVIEW_FAILURE_INSTALL: &str = "The install command failed.";
 pub const PREVIEW_FAILURE_START: &str = "The start command failed.";
 pub const PREVIEW_FAILURE_READINESS: &str = "The preview never became ready.";
 pub const PREVIEW_FAILURE_GUEST: &str = "The preview guest failed.";
+pub const PREVIEW_FAILURE_PORT: &str =
+    "A port this preview needs is already in use. The log names it.";
 pub const PREVIEW_FAILURE_SERVICE: &str = "A backend service did not start; the log names it.";
 pub const PREVIEW_FAILURE_CLEANUP: &str = "The preview could not be cleaned up.";
 pub const PREVIEW_FAILURE_UNKNOWN: &str = "The preview failed for an unknown reason.";

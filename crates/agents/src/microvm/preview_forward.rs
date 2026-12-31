@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
-use std::net::{Ipv4Addr, Shutdown, SocketAddrV4, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -13,6 +13,7 @@ use shared_types::preview::validate_preview_route;
 
 use super::backend::{BackendHandle, PREVIEW_PORT, VmStream};
 use super::preview_poll::wait_socket;
+use super::preview_services::PreviewServicePort;
 
 const MAX_CONNECTIONS: usize = 16;
 const MAX_PENDING_CONNECTIONS: usize = 1;
@@ -37,6 +38,10 @@ const HTTP_EARLY_HINTS: u16 = 103;
 const MAX_INFORMATIONAL_HEADS: usize = 8;
 const CAPABILITY_BYTES: usize = 32;
 const OS_ASSIGNED_PORT: u16 = 0;
+const PORT_CHECK_TIMEOUT: Duration = Duration::from_millis(250);
+const ADDRESS_HOST: &str = "127.0.0.1";
+const NAMED_HOST: &str = "localhost";
+const FRONTEND_NAME: &str = "the frontend";
 const BOOTSTRAP_PATH: &str = "/__gitvane_preview_bootstrap/";
 const CAPABILITY_COOKIE: &str = "__gitvane_preview_capability";
 const FORBIDDEN_RESPONSE: &[u8] =
@@ -66,6 +71,138 @@ struct Capability {
     bootstrap_token: Mutex<Option<String>>,
 }
 
+struct PreviewAccess {
+    capability: Capability,
+    host: &'static str,
+    ports: Vec<u16>,
+}
+
+impl PreviewAccess {
+    fn new(host: &'static str, ports: Vec<u16>) -> Result<Arc<Self>> {
+        let mut random = [0_u8; CAPABILITY_BYTES];
+        getrandom::fill(&mut random).map_err(|_| failure())?;
+        let cookie_token = random.iter().map(|byte| format!("{byte:02x}")).collect();
+        let frontend_port = ports.first().ok_or_else(failure)?;
+        let capability = Capability {
+            cookie_name: format!("{CAPABILITY_COOKIE}_{frontend_port}"),
+            cookie_token,
+            bootstrap_token: Mutex::new(None),
+        };
+        Ok(Arc::new(Self { capability, host, ports }))
+    }
+
+    fn origin(&self, port: u16) -> String {
+        format!("http://{}:{port}", self.host)
+    }
+
+    fn policy(&self, own: u16) -> String {
+        let origins =
+            self.ports.iter().map(|port| self.origin(*port)).collect::<Vec<_>>().join(" ");
+        let sockets = self
+            .ports
+            .iter()
+            .map(|port| format!("ws://{}:{port}", self.host))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let targets: String = self
+            .ports
+            .iter()
+            .filter(|port| **port != own)
+            .map(|port| format!(" {}", self.origin(*port)))
+            .collect();
+        format!(
+            "default-src 'self' {origins} data: blob:; connect-src 'self' {origins} {sockets} data: blob:; img-src 'self' {origins} data: blob:; script-src 'self' {origins} 'unsafe-inline' 'unsafe-eval' data: blob:; style-src 'self' {origins} 'unsafe-inline' data: blob:; font-src 'self' {origins} data: blob:; media-src 'self' {origins} data: blob:; frame-src 'self' {origins} data: blob:; worker-src 'self' {origins} data: blob:; form-action 'self'{targets}"
+        )
+    }
+}
+
+struct PreviewPort {
+    listener: TcpListener,
+    address: SocketAddrV4,
+}
+
+impl PreviewPort {
+    fn bind(port: u16) -> Result<Self> {
+        let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port))
+            .map_err(|_| failure())?;
+        let address = match listener.local_addr().map_err(|_| failure())? {
+            SocketAddr::V4(address) if *address.ip() == Ipv4Addr::LOCALHOST => address,
+            _ => return Err(failure()),
+        };
+        Ok(Self { listener, address })
+    }
+
+    fn expected(port: u16, service: &str) -> Result<Self> {
+        let taken = || Error::PreviewPortUnavailable { port, service: service.to_owned() };
+        let served = [
+            SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+            SocketAddr::from((Ipv6Addr::LOCALHOST, port)),
+        ]
+        .iter()
+        .any(|address| TcpStream::connect_timeout(address, PORT_CHECK_TIMEOUT).is_ok());
+        if served {
+            return Err(taken());
+        }
+        Self::bind(port).map_err(|_| taken())
+    }
+}
+
+pub struct PreviewExposure {
+    access: Arc<PreviewAccess>,
+    frontend: PreviewPort,
+    published: Vec<PreviewPort>,
+}
+
+pub struct PreviewForwarders {
+    pub frontend: PreviewForwarder,
+    pub published: Vec<PreviewForwarder>,
+}
+
+impl PreviewExposure {
+    pub fn private() -> Result<Self> {
+        let frontend = PreviewPort::bind(OS_ASSIGNED_PORT)?;
+        let access = PreviewAccess::new(ADDRESS_HOST, vec![frontend.address.port()])?;
+        Ok(Self { access, frontend, published: Vec::new() })
+    }
+
+    pub fn expected(frontend_port: u16, services: &[PreviewServicePort]) -> Result<Self> {
+        let frontend = PreviewPort::expected(frontend_port, FRONTEND_NAME)?;
+        let mut ports = vec![frontend_port];
+        let mut published = Vec::new();
+        for service in services {
+            if !ports.contains(&service.port) {
+                published.push(PreviewPort::expected(service.port, &service.service)?);
+                ports.push(service.port);
+            }
+        }
+        Ok(Self { access: PreviewAccess::new(NAMED_HOST, ports)?, frontend, published })
+    }
+
+    pub fn serve(self, backend: &Arc<BackendHandle>, guest_port: u16) -> Result<PreviewForwarders> {
+        let frontend_origin = self.access.origin(self.frontend.address.port());
+        let published = self
+            .published
+            .into_iter()
+            .map(|port| {
+                let target = port.address.port();
+                let trusted = Some(frontend_origin.clone());
+                let access = Arc::clone(&self.access);
+                PreviewForwarder::serve(Arc::clone(backend), port, target, (access, trusted))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let access = (Arc::clone(&self.access), None);
+        let frontend =
+            PreviewForwarder::serve(Arc::clone(backend), self.frontend, guest_port, access)?;
+        Ok(PreviewForwarders { frontend, published })
+    }
+}
+
+struct ForwardTarget {
+    guest_port: u16,
+    policy: String,
+    trusted_origin: Option<String>,
+}
+
 struct ConnectionSlot {
     stream: TcpStream,
     last_activity: Instant,
@@ -84,7 +221,7 @@ pub struct PreviewForwarder {
     address: SocketAddrV4,
     backend: Arc<BackendHandle>,
     guest_port: u16,
-    capability: Arc<Capability>,
+    access: Arc<PreviewAccess>,
     stopping: Arc<AtomicBool>,
     connections: Arc<Mutex<BTreeMap<usize, ConnectionSlot>>>,
     wake: UnixStream,
@@ -93,23 +230,22 @@ pub struct PreviewForwarder {
 
 impl PreviewForwarder {
     pub fn start(backend: Arc<BackendHandle>, guest_port: u16) -> Result<Self> {
+        let exposure = PreviewExposure::private()?;
+        Self::serve(backend, exposure.frontend, guest_port, (exposure.access, None))
+    }
+
+    fn serve(
+        backend: Arc<BackendHandle>,
+        port: PreviewPort,
+        guest_port: u16,
+        (access, trusted_origin): (Arc<PreviewAccess>, Option<String>),
+    ) -> Result<Self> {
         if guest_port == 0 {
             return Err(failure());
         }
-        let mut random = [0_u8; CAPABILITY_BYTES];
-        getrandom::fill(&mut random).map_err(|_| failure())?;
-        let cookie_token = random.iter().map(|byte| format!("{byte:02x}")).collect();
-        let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, OS_ASSIGNED_PORT))
-            .map_err(|_| failure())?;
-        let address = match listener.local_addr().map_err(|_| failure())? {
-            std::net::SocketAddr::V4(address) if *address.ip() == Ipv4Addr::LOCALHOST => address,
-            _ => return Err(failure()),
-        };
-        let capability = Arc::new(Capability {
-            cookie_name: format!("{CAPABILITY_COOKIE}_{}", address.port()),
-            cookie_token,
-            bootstrap_token: Mutex::new(None),
-        });
+        let PreviewPort { listener, address } = port;
+        let policy = access.policy(address.port());
+        let target = Arc::new(ForwardTarget { guest_port, policy, trusted_origin });
         listener.set_nonblocking(true).map_err(|_| failure())?;
         let (wake, thread_wake) = UnixStream::pair().map_err(|_| failure())?;
         let thread_wake = Arc::new(thread_wake);
@@ -119,7 +255,7 @@ impl PreviewForwarder {
         let thread_stop = Arc::clone(&stopping);
         let thread_connections = Arc::clone(&connections);
         let thread_admission = Arc::new(Mutex::new(()));
-        let thread_capability = Arc::clone(&capability);
+        let thread_access = Arc::clone(&access);
         let thread_backend = Arc::clone(&backend);
         let thread = thread::Builder::new()
             .name("gitvane-preview-forward".to_owned())
@@ -177,7 +313,8 @@ impl PreviewForwarder {
                             wake: Arc::clone(&thread_wake),
                         };
                         let connection_backend = Arc::clone(&thread_backend);
-                        let connection_capability = Arc::clone(&thread_capability);
+                        let connection_access = Arc::clone(&thread_access);
+                        let connection_target = Arc::clone(&target);
                         if thread::Builder::new()
                             .name("gitvane-preview-connection".to_owned())
                             .spawn(move || {
@@ -185,8 +322,8 @@ impl PreviewForwarder {
                                     let _ = forward(
                                         client,
                                         &connection_backend,
-                                        ForwardTarget { guest_port, address },
-                                        &connection_capability,
+                                        &connection_target,
+                                        &connection_access.capability,
                                         &slot,
                                     );
                                 }
@@ -207,7 +344,7 @@ impl PreviewForwarder {
             address,
             backend,
             guest_port,
-            capability,
+            access,
             stopping,
             connections,
             wake,
@@ -216,7 +353,7 @@ impl PreviewForwarder {
     }
 
     pub fn endpoint(&self) -> String {
-        format!("http://{}", self.address)
+        self.access.origin(self.address.port())
     }
 
     pub fn is_available(&self) -> bool {
@@ -230,7 +367,8 @@ impl PreviewForwarder {
         let mut random = [0_u8; CAPABILITY_BYTES];
         getrandom::fill(&mut random).map_err(|_| failure())?;
         let token: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-        *self.capability.bootstrap_token.lock().map_err(|_| failure())? = Some(token.clone());
+        *self.access.capability.bootstrap_token.lock().map_err(|_| failure())? =
+            Some(token.clone());
         Ok(format!("{}{BOOTSTRAP_PATH}{token}", self.endpoint()))
     }
 
@@ -546,7 +684,11 @@ fn constant_time_match(expected: &str, candidate: &str) -> bool {
     difference == 0
 }
 
-fn authorized_request(head: &str, capability: &Capability) -> Result<Option<String>> {
+fn authorized_request(
+    head: &str,
+    capability: &Capability,
+    trusted_origin: Option<&str>,
+) -> Result<Option<String>> {
     let (first, headers) = parse_head(head, false)?;
     let mut parts = first.split(' ');
     let method = parts.next().ok_or_else(failure)?;
@@ -563,6 +705,11 @@ fn authorized_request(head: &str, capability: &Capability) -> Result<Option<Stri
         }
         return Err(failure());
     }
+    let trusted = trusted_origin.is_some_and(|expected| {
+        headers
+            .iter()
+            .any(|(name, value)| name.eq_ignore_ascii_case("origin") && *value == expected)
+    });
     let mut valid = false;
     let mut remaining_cookies = Vec::new();
     let upgrade = headers.iter().any(|(name, value)| {
@@ -575,16 +722,19 @@ fn authorized_request(head: &str, capability: &Capability) -> Result<Option<Stri
         for cookie in value.split(';').map(str::trim).filter(|value| !value.is_empty()) {
             let (cookie_name, cookie_value) = cookie.split_once('=').ok_or_else(failure)?;
             if cookie_name == capability.cookie_name {
-                if valid || !constant_time_match(&capability.cookie_token, cookie_value) {
+                if valid {
                     return Err(failure());
                 }
-                valid = true;
+                valid = constant_time_match(&capability.cookie_token, cookie_value);
+                if !valid && !trusted {
+                    return Err(failure());
+                }
             } else if !cookie_name.starts_with(CAPABILITY_COOKIE) {
                 remaining_cookies.push(cookie);
             }
         }
     }
-    if !valid {
+    if !valid && !trusted {
         return Err(failure());
     }
     let mut sanitized = format!("{first}\r\n");
@@ -768,16 +918,10 @@ fn transfer_response(
     }
 }
 
-#[derive(Clone, Copy)]
-struct ForwardTarget {
-    guest_port: u16,
-    address: SocketAddrV4,
-}
-
 fn forward(
     mut client: TcpStream,
     backend: &BackendHandle,
-    target: ForwardTarget,
+    target: &ForwardTarget,
     capability: &Capability,
     admission: &RegisteredConnection,
 ) -> Result<()> {
@@ -793,7 +937,11 @@ fn forward(
             return Err(error);
         }
     };
-    let request_head = match authorized_request(&request_head, capability) {
+    let request_head = match authorized_request(
+        &request_head,
+        capability,
+        target.trusted_origin.as_deref(),
+    ) {
         Ok(Some(head)) => head,
         Ok(None) => {
             write!(client, "HTTP/1.1 302 Found\r\nSet-Cookie: {}={}; HttpOnly; SameSite=Strict; Path=/\r\nLocation: /\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", capability.cookie_name, capability.cookie_token)
@@ -869,11 +1017,7 @@ fn forward(
                 .map_err(|_| failure())?,
         );
     }
-    let origin = format!("http://{}", target.address);
-    let websocket_origin = format!("ws://{}", target.address);
-    let csp = format!(
-        "default-src 'self' {origin} data: blob:; connect-src 'self' {origin} {websocket_origin} data: blob:; img-src 'self' {origin} data: blob:; script-src 'self' {origin} 'unsafe-inline' 'unsafe-eval' data: blob:; style-src 'self' {origin} 'unsafe-inline' data: blob:; font-src 'self' {origin} data: blob:; media-src 'self' {origin} data: blob:; frame-src 'self' {origin} data: blob:; worker-src 'self' {origin} data: blob:; form-action 'self'"
-    );
+    let csp = &target.policy;
     let response_result = (|| -> Result<()> {
         let mut informational_heads = 0;
         loop {

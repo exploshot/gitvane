@@ -672,6 +672,7 @@ define_error_codes! {
     Error::PreviewServiceFailed { .. } => "preview_service_failed", Unavailable,
     Error::PreviewServiceRefused { .. } => "preview_service_refused", Refused,
     Error::PreviewStartStopped => "preview_start_stopped", Refused,
+    Error::PreviewPortUnavailable { .. } => "preview_port_unavailable", Conflict,
     Error::MultiplanRevisionStale { .. } => "multiplan_revision_stale", Conflict,
     Error::HistoryIndexRetry { reason: HistoryIndexRetry::ReferencesChanged } => "history_index_references_changed", Busy,
     Error::HistoryIndexRetry { .. } => "history_index_retry", Busy,

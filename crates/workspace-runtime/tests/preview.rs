@@ -1737,7 +1737,13 @@ impl PreviewServiceStarter for FakeServiceStarter {
                 [0; 32],
                 1,
             );
-            Ok(Ok(PreviewServicesLaunch { disk, plan: Vec::new(), names, directory }))
+            Ok(Ok(PreviewServicesLaunch {
+                disk,
+                plan: Vec::new(),
+                names,
+                directory,
+                ports: Vec::new(),
+            }))
         })
     }
 }

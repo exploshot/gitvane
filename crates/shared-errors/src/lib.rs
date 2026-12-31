@@ -1499,6 +1499,9 @@ pub enum Error {
     #[error("the preview service {service} cannot be started: {reason}")]
     PreviewServiceRefused { service: String, reason: String },
 
+    #[error("port {port} for {service} is already in use or not allowed on this computer")]
+    PreviewPortUnavailable { port: u16, service: String },
+
     #[error("the preview start was stopped")]
     PreviewStartStopped,
 

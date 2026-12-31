@@ -29,6 +29,13 @@ pub struct PreviewServicesLaunch {
     pub plan: Vec<u8>,
     pub names: Vec<String>,
     pub directory: String,
+    pub ports: Vec<PreviewServicePort>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewServicePort {
+    pub service: String,
+    pub port: u16,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

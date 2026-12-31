@@ -967,6 +967,7 @@ pub enum PreviewFailure {
     Unknown,
     TimeLimit,
     Service,
+    Port,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

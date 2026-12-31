@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
-use agents::microvm::preview_services::PreviewServicesLaunch;
+use agents::microvm::preview_services::{PreviewServicePort, PreviewServicesLaunch};
 use agents::microvm::session::InstallGatewayFactory;
 use serde_json::{Map, Value, json};
 use shared_errors::{Error, PreviewImageRefusal, Result};
@@ -133,6 +133,7 @@ impl PreviewServiceStarter for NativeServiceStarter {
                 Err(reason) => return Ok(Err(reason)),
             };
             let names = images.iter().map(|image| image.service.clone()).collect();
+            let ports = published_ports(&plan.services);
             let host = ServiceDiskHost {
                 resource_dir: self.resource_dir.clone(),
                 data_dir: self.data_dir.clone(),
@@ -140,9 +141,20 @@ impl PreviewServiceStarter for NativeServiceStarter {
                 gateway: (self.install_gateways)(&[])?,
             };
             let disk = host.service_disk(images, stopped).await?;
-            Ok(Ok(PreviewServicesLaunch { disk, plan: guest_plan, names, directory }))
+            Ok(Ok(PreviewServicesLaunch { disk, plan: guest_plan, names, directory, ports }))
         })
     }
+}
+
+fn published_ports(services: &[PreviewPlanService]) -> Vec<PreviewServicePort> {
+    services
+        .iter()
+        .flat_map(|service| {
+            service.ports.iter().filter_map(|port| {
+                Some(PreviewServicePort { service: service.name.clone(), port: port.published? })
+            })
+        })
+        .collect()
 }
 
 fn unreadable(service: &PreviewPlanService) -> Error {

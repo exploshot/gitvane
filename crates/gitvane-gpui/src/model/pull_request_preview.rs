@@ -332,6 +332,7 @@ fn failure_line(failure: PreviewFailure) -> &'static str {
         PreviewFailure::Unknown => copy::PREVIEW_FAILURE_UNKNOWN,
         PreviewFailure::TimeLimit => copy::PREVIEW_FAILURE_TIME_LIMIT,
         PreviewFailure::Service => copy::PREVIEW_FAILURE_SERVICE,
+        PreviewFailure::Port => copy::PREVIEW_FAILURE_PORT,
     }
 }
 

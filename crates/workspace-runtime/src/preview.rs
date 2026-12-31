@@ -2296,6 +2296,7 @@ impl PreviewService {
                                     ..
                                 } => PreviewFailure::Install,
                                 Error::PreviewServiceFailed { .. } => PreviewFailure::Service,
+                                Error::PreviewPortUnavailable { .. } => PreviewFailure::Port,
                                 _ => PreviewFailure::Start,
                             }
                         })

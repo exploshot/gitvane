@@ -13,13 +13,13 @@ after the other on the `linux/arm64` engine, each with its own lease. The two
 arm64 parts share a job so that neither holds a runner while it waits for that
 engine.
 
-The `macos` and `linux` jobs run on `linux/amd64`, fetch their two parts by
+The `macos` and `linux` jobs run on `linux/amd64`, fetch their parts by
 manifest digest and check their source revision. `macos` assembles and signs,
 running the daemon checks on the platform the daemon part names; signing secrets
-reach only that job. `linux` packages (`GPUI_BUNDLE_APP`, `GPUI_BUNDLE_CLI`)
-without compiling; `publish` fetches both bundles by digest. Without
-`GPUI_BUNDLE_APP` and `GPUI_BUNDLE_DAEMONS` (or `GPUI_BUNDLE_CLI`) the `macos`
-(or `linux`) target builds everything in one call.
+reach only that job. `linux` packages (`GPUI_BUNDLE_APP`, `GPUI_BUNDLE_CLI`,
+`GPUI_BUNDLE_DAEMONS`) without compiling; `publish` fetches both bundles by
+digest. Without `GPUI_BUNDLE_APP`, `GPUI_BUNDLE_DAEMONS` and, for `linux`,
+`GPUI_BUNDLE_CLI` the `macos` or `linux` target builds everything in one call.
 
 A tag build passes `GITVANE_RELEASE_TAG` (`--release-tag`) into the binaries;
 only such a build asks for newer releases.
@@ -49,7 +49,12 @@ only such a build asks for newer releases.
   `gv` and `gitvane-structural-helper` lie next to the app executable in
   `Contents/MacOS`; link `gv` from a directory on `PATH` to use it.
 - The `.deb` conflicts with the Debian package `gv` (a PostScript viewer), which
-  owns `/usr/bin/gv`. No Linux download carries the daemon bundles.
+  owns `/usr/bin/gv`. The `.deb` and the app archive carry the x86_64 musl
+  daemon in `lib/GitVane/daemon-bundles/`, taken from the `macos-daemons` part;
+  agent runs need it. `gv` looks for it at `../lib/GitVane/daemon-bundles/`
+  `x86_64-unknown-linux-musl/gitvane-daemon` and `manifest.json` beside it,
+  seen from its own folder, or under `GITVANE_RESOURCE_DIR`; the `gv` archive
+  has none.
 - The macOS artifact is `GitVane.dmg` (volume `GitVane`: the app and a link to
   `/Applications`, no background picture or icon positions, those need a
   `.DS_Store`). `gpui_macos_dmg.py` writes an HFS+ hybrid with `xorrisofs`

@@ -658,7 +658,7 @@ gpui-bundle:
 	trap '$(GATE_PRECOMMAND) rm -rf "$$temporary"' EXIT; \
 	case "$(GPUI_BUNDLE_TARGET)" in \
 	linux) \
-		if [ -n "$(GPUI_BUNDLE_APP)$(GPUI_BUNDLE_CLI)" ]; then set -- --app="$(GPUI_BUNDLE_APP)" --cli="$(GPUI_BUNDLE_CLI)"; else set --; fi; \
+		if [ -n "$(GPUI_BUNDLE_APP)$(GPUI_BUNDLE_CLI)$(GPUI_BUNDLE_DAEMONS)" ]; then set -- --app="$(GPUI_BUNDLE_APP)" --cli="$(GPUI_BUNDLE_CLI)" --daemons="$(GPUI_BUNDLE_DAEMONS)"; else set --; fi; \
 		$(DAGGER_RUN) gpui-linux-deb --source=. "$$@" --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) $(RELEASE_TAG_ARG) export --path="$$temporary/bundle";; \
 	linux-app) \
 		$(DAGGER_RUN) gpui-linux-release-binary --source=. --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) $(RELEASE_TAG_ARG) export --path="$$temporary/bundle";; \

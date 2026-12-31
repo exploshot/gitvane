@@ -214,17 +214,19 @@ jobs:
 
       - *install-dagger
 
-      - name: Fetch the app and gv parts
+      - name: Fetch the app, gv and daemon parts
         env:
           https_proxy: http://127.0.0.1:1055
           no_proxy: ''
           APP_DIGEST: ${{ needs.bundle.outputs.linux-app }}
           CLI_DIGEST: ${{ needs.bundle.outputs.linux-cli }}
+          DAEMONS_DIGEST: ${{ needs.bundle.outputs.macos-daemons }}
         run: |
           set -euo pipefail
-          test -n "$APP_DIGEST" && test -n "$CLI_DIGEST" || { echo '::error::a Linux part was not built' >&2; exit 1; }
+          test -n "$APP_DIGEST" && test -n "$CLI_DIGEST" && test -n "$DAEMONS_DIGEST" || { echo '::error::a Linux part was not built' >&2; exit 1; }
           python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --digest "$APP_DIGEST" --directory dist/gpui-bundle-linux-app
           python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --digest "$CLI_DIGEST" --directory dist/gpui-bundle-linux-cli
+          python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --digest "$DAEMONS_DIGEST" --directory dist/gpui-bundle-macos-daemons
 
       - *prepare-lease
 
@@ -234,7 +236,7 @@ jobs:
         run: |
           set -euo pipefail
           printf '%s\n' 'override DAGGER_RUN := python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --progress plain' 'override MAKE := make -f Makefile -f "$(RUNNER_TEMP)/desktop-bundles.override.mk"' > "$RUNNER_TEMP/desktop-bundles.override.mk"
-          dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}" --require -- make -f Makefile -f "$RUNNER_TEMP/desktop-bundles.override.mk" gpui-bundle GPUI_BUNDLE_TARGET=linux GPUI_BUNDLE_APP=dist/gpui-bundle-linux-app GPUI_BUNDLE_CLI=dist/gpui-bundle-linux-cli
+          dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}" --require -- make -f Makefile -f "$RUNNER_TEMP/desktop-bundles.override.mk" gpui-bundle GPUI_BUNDLE_TARGET=linux GPUI_BUNDLE_APP=dist/gpui-bundle-linux-app GPUI_BUNDLE_CLI=dist/gpui-bundle-linux-cli GPUI_BUNDLE_DAEMONS=dist/gpui-bundle-macos-daemons
           test "$(cat dist/gpui-bundle-linux/source-revision.txt)" = "$GITHUB_SHA"
           (cd dist/gpui-bundle-linux && sha256sum -c SHA256SUMS)
 

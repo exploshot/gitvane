@@ -73,6 +73,7 @@ const SIDECAR_ARCHITECTURE = 'x86_64-linux'
 const SIDECAR_PROGRAMS = ['cloud-hypervisor', 'virtiofsd']
 const SIDECAR_PART = 'sidecars'
 const SIDECAR_INSTALL_DIRECTORY = 'lib/GitVane/sidecars'
+const daemonSmoke = (prefix: string): string => `${prefix}/${LINUX_DAEMON_INSTALL_DIRECTORY}/${DAEMON_BINARY} --probe`
 const sidecarSmoke = (prefix: string): string => [
   `cd ${prefix}/${SIDECAR_INSTALL_DIRECTORY}`,
   `test "$(stat -c %u:%a . manifest.json ${SIDECAR_PROGRAMS.join(' ')} | tr '\\n' ' ')" = '0:755 0:644 0:755 0:755 '`,
@@ -255,7 +256,7 @@ const TEST_BINARY_PLATFORMS: Record<string, Platform | undefined> = { x86_64: EN
 const TEST_BINARY_ARCH_UNSUPPORTED = 'test binaries support x86_64, aarch64, or native architecture'
 const MUSL_LINT_TARGET = 'x86_64-unknown-linux-musl'
 const MACOS_PACKAGE_DAEMON_TARGETS = [DAEMON_MACOS_TARGET, MUSL_TARGET_X86_64, MUSL_TARGET_AARCH64]
-const MACOS_DAEMON_RESOURCE_DIRECTORY = 'daemon-bundles'
+const DAEMON_RESOURCE_DIRECTORY = 'daemon-bundles'
 const CARGO_FETCH_TARGETS = [MUSL_TARGET_AARCH64, MUSL_TARGET_X86_64, ...Object.keys(MACOS_ARCHITECTURES)]
 const MUSL_GATED_TEST_SOURCE = 'crates/daemon/tests/ssh_owned_process.rs'
 const MUSL_DAEMON_TESTS = ['probe', 'process', 'dependency_boundary', 'prepare_bootstrap', 'owned_process', 'ssh_owned_process']
@@ -364,7 +365,8 @@ const MACOS_DAEMON_VERIFIER = `${MACOS_DAEMON_PROBE_DIRECTORY}/verify_daemon_bun
 const MACOS_DAEMON_NATIVE_PROBE = `${MACOS_DAEMON_PROBE_DIRECTORY}/native-probe`
 const MACOS_PARTS_INCOMPLETE = 'gpui-macos-bundle needs both --app and --daemons, or neither'
 const MACOS_SDK_REQUIRED = 'gpui-macos-bundle needs --macos-sdk unless --app and --daemons are given'
-const LINUX_PARTS_INCOMPLETE = 'gpui-linux-deb needs both --app and --cli, or neither'
+const LINUX_PARTS_INCOMPLETE = 'gpui-linux-deb needs --app, --cli and --daemons, or none of them'
+const LINUX_DAEMON_INSTALL_DIRECTORY = `lib/GitVane/${DAEMON_RESOURCE_DIRECTORY}/${MUSL_TARGET_X86_64}`
 const LINUX_PART_REVISION_MISMATCH = 'gpui-linux-deb: a part was built from another source revision'
 const MACOS_PART_REVISION_MISMATCH = 'gpui-macos-bundle: a part was built from another source revision'
 
@@ -2014,7 +2016,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       const bundle = daemonTarget === DAEMON_MACOS_TARGET
         ? await this.macosDaemonBundleBody(source, app, daemons)
         : daemons.directory(daemonTarget)
-      packaged = packaged.withDirectory(`${MACOS_APP_CONTENTS}/Resources/${MACOS_DAEMON_RESOURCE_DIRECTORY}/${daemonTarget}`, bundle)
+      packaged = packaged.withDirectory(`${MACOS_APP_CONTENTS}/Resources/${DAEMON_RESOURCE_DIRECTORY}/${daemonTarget}`, bundle)
     }
     await timedStep(PACKAGE_STEP, () => packaged.sync())
     return packaged
@@ -2101,15 +2103,18 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     releaseTag: string = '',
     app?: Directory,
     cli?: Directory,
+    daemons?: Directory,
   ): Promise<Directory> {
-    if ((app === undefined) !== (cli === undefined)) throw new Error(LINUX_PARTS_INCOMPLETE)
+    if ((app === undefined) !== (cli === undefined) || (app === undefined) !== (daemons === undefined)) throw new Error(LINUX_PARTS_INCOMPLETE)
     this.requireSourceRevision(sourceRevision)
     let release: Directory
     let staticCli: Directory
-    if (app !== undefined && cli !== undefined) {
-      await this.requirePartRevisions([app, cli], sourceRevision, LINUX_PART_REVISION_MISMATCH)
+    let daemon: Directory
+    if (app !== undefined && cli !== undefined && daemons !== undefined) {
+      await this.requirePartRevisions([app, cli, daemons], sourceRevision, LINUX_PART_REVISION_MISMATCH)
       release = app
       staticCli = cli
+      daemon = daemons.directory(MUSL_TARGET_X86_64)
     } else {
       await this.fetchCargoRegistry(source)
       const cargoJobs = Math.max(1, Math.floor(await this.probedCargoJobs(source) / 2))
@@ -2117,6 +2122,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         this.gpuiLinuxReleaseBinary(source, sourceRevision, accountRelayUrl, releaseTag),
         this.gpuiLinuxCliBody(source, sourceRevision, accountRelayUrl, releaseTag, { cargoJobs, linkJobs: cargoJobs }),
       ])
+      daemon = await this.daemonBuildBody(source, MUSL_TARGET_X86_64, undefined, sourceRevision)
     }
     const version = new RegExp('^version = "([^"]+)"', 'm').exec(await source.file('Cargo.toml').contents())?.[1]
     if (version === undefined) throw new Error('Cargo.toml has no package version')
@@ -2135,6 +2141,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       ...SIDECAR_PROGRAMS.map((name) => `install -D -m 0755 /release/${SIDECAR_PART}/${name} /full/${SIDECAR_INSTALL_DIRECTORY}/${name}`),
       `install -m 0644 /release/${SIDECAR_PART}/manifest.json /full/${SIDECAR_INSTALL_DIRECTORY}/manifest.json`,
       `cp -r /release/${SIDECAR_PART}/licenses /full/share/doc/gitvane/sidecar-licenses`,
+      `install -D -m 0755 /daemon/${DAEMON_BINARY} /full/${LINUX_DAEMON_INSTALL_DIRECTORY}/${DAEMON_BINARY}`,
+      `install -m 0644 /daemon/manifest.json /full/${LINUX_DAEMON_INSTALL_DIRECTORY}/manifest.json`,
       `cp -r /release/${LINUX_SHARE_DIRECTORY}/doc/gitvane /cli/share/doc/gitvane`,
       `cp -r /full/bin /full/lib /full/share /deb/usr/`,
       `install -D -m 0644 /packaging/linux/apparmor/gitvane /full/share/gitvane/apparmor/gitvane`,
@@ -2148,6 +2156,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const packaged = dag.container().from(DEB_IMAGE)
       .withDirectory('/release', release)
       .withDirectory('/cli-build', staticCli)
+      .withDirectory('/daemon', daemon)
       .withFile('/system-requirements.txt', requirements)
       .withDirectory('/packaging', source.directory('packaging'))
       .withNewFile('/deb/DEBIAN/control', control)
@@ -2165,6 +2174,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       `test -f /etc/apparmor.d/gitvane`,
       `if ldd /usr/bin/${GPUI_PACKAGE} | grep 'not found'; then exit 1; fi`,
       sidecarSmoke('/usr'),
+      daemonSmoke('/usr'),
       APP_SMOKE,
       CLI_SMOKE,
     ].join('\n')
@@ -2177,7 +2187,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const appSmoke = dag.container().from(APP_SMOKE_IMAGE)
       .withExec(['dnf', 'install', '-y', '--setopt=install_weak_deps=False', 'tar', 'gzip', ...APP_SMOKE_PACKAGES])
       .withFile(`/dist/${APP_LINUX_ARCHIVE}`, output.file(APP_LINUX_ARCHIVE))
-      .withExec(['sh', '-ec', [`tar -xzf /dist/${APP_LINUX_ARCHIVE} -C /usr/local`, `if ldd /usr/local/bin/${GPUI_PACKAGE} | grep 'not found'; then exit 1; fi`, sidecarSmoke('/usr/local'), APP_SMOKE, CLI_SMOKE].join('\n')])
+      .withExec(['sh', '-ec', [`tar -xzf /dist/${APP_LINUX_ARCHIVE} -C /usr/local`, `if ldd /usr/local/bin/${GPUI_PACKAGE} | grep 'not found'; then exit 1; fi`, sidecarSmoke('/usr/local'), daemonSmoke('/usr/local'), APP_SMOKE, CLI_SMOKE].join('\n')])
     await Promise.all([debSmoke, cliSmoke, appSmoke].map((check) => check.sync()))
     return dag.directory()
       .withDirectory('/', output)

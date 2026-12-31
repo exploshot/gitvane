@@ -70,7 +70,11 @@ available. A profile load failure does not abort installation. The file confines
 the app nor `gv`.
 
 The `.deb` and the app archive bring `cloud-hypervisor` and `virtiofsd` in
-`lib/GitVane/sidecars`; the `gv` archive does not. GitVane uses them only when
+`lib/GitVane/sidecars`; the `gv` archive does not. Both also bring
+`gitvane-daemon`, which holds agent runs, in
+`lib/GitVane/daemon-bundles/x86_64-unknown-linux-musl`; `gv` from its own
+archive cannot start agent runs unless that folder lies beside it in
+`../lib/GitVane` or under `GITVANE_RESOURCE_DIR`. GitVane uses the programs only when
 root or you own them and every folder above them, and no one else can write
 there; `chmod -R go-w` on the unpacked folder removes that permission. The
 checksums in `manifest.json` find damaged or mixed files. In your own folder they

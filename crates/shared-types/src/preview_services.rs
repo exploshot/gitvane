@@ -170,6 +170,13 @@ pub struct PreviewPlanBuild {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PreviewPlanPart {
+    Text(PreviewPlanValue),
+    Variable(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PreviewPlanService {
     pub name: String,
@@ -179,6 +186,8 @@ pub struct PreviewPlanService {
     pub entrypoint: Option<Vec<PreviewPlanValue>>,
     pub command: Option<Vec<PreviewPlanValue>>,
     pub environment: Vec<(String, PreviewPlanValue)>,
+    #[serde(default)]
+    pub open: Vec<(String, Vec<PreviewPlanPart>)>,
     pub working_directory: Option<String>,
     pub user: Option<String>,
     pub depends_on: Vec<PreviewPlanDependency>,

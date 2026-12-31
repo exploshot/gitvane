@@ -21,6 +21,7 @@ fn database() -> PreviewPlanService {
         entrypoint: None,
         command: None,
         environment: vec![("POSTGRES_DB".to_owned(), value("app"))],
+        open: Vec::new(),
         working_directory: None,
         user: None,
         depends_on: vec![PreviewPlanDependency {
@@ -54,7 +55,7 @@ fn the_image_fills_what_the_compose_file_leaves_open() {
         "ExposedPorts": {"5432/tcp": {}},
     }});
     let service = database();
-    let plan = guest_service_plan(&[(&service, image)]).expect("plan");
+    let plan = guest_service_plan(&[(&service, image)], (2, false)).expect("plan");
     let plan: Value = serde_json::from_slice(&plan).expect("JSON");
     let planned = &plan["services"][0];
     assert_eq!(planned["arguments"], json!(["docker-entrypoint.sh", "postgres"]));
@@ -78,6 +79,7 @@ fn kept_state_is_reused_only_for_exactly_what_shaped_it() {
         configuration_approved: true,
         images: BTreeMap::new(),
         services: Vec::new(),
+        start_script: None,
     };
     let key = |plan: &PreviewImagePlan, versions: &str, guest: &[u8]| {
         preview_state_key(plan, (versions.to_owned(), &[1_u8; 32]), guest)

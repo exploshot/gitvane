@@ -14,6 +14,7 @@ pub const MAX_PREVIEW_REFERENCE_BYTES: usize = 256;
 const RECIPE_PREFIX: &str = "Start recipe: ";
 const UNREADABLE_PREFIX: &str = "Not readable, left out: ";
 const ENTRIES_PREFIX: &str = "Named in the flake: ";
+const START_SCRIPT_PREFIX: &str = "Start script: ";
 const SERVICE_PREFIX: &str = "Service ";
 const FRONTEND: &str = "frontend";
 const IMAGE_PREFIX: &str = "image ";
@@ -79,6 +80,8 @@ pub struct PreviewRecipe {
     pub services: Vec<PreviewRecipeService>,
     pub entries: Vec<String>,
     pub unreadable: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_script: Option<String>,
 }
 
 pub fn preview_recipe_name(value: &str) -> bool {
@@ -159,6 +162,7 @@ impl PreviewRecipe {
             && self.entries.iter().all(|entry| preview_recipe_name(entry))
             && self.unreadable.len() <= MAX_PREVIEW_UNREADABLE_FILES
             && self.unreadable.iter().all(|file| path(file))
+            && self.start_script.iter().all(|script| path(script))
             && serde_json::to_vec(self).is_ok_and(|bytes| bytes.len() <= MAX_PREVIEW_RECIPE_BYTES)
     }
 
@@ -174,6 +178,9 @@ impl PreviewRecipe {
         if !self.entries.is_empty() {
             lines.push(format!("{ENTRIES_PREFIX}{}", self.entries.join(", ")));
         }
+        lines.extend(
+            self.start_script.iter().map(|script| format!("{START_SCRIPT_PREFIX}{script}")),
+        );
         if self.services.iter().any(|service| !service.frontend) {
             lines.push(PREVIEW_SERVICES_START.to_owned());
         }

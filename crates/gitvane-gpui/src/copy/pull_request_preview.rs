@@ -100,6 +100,8 @@ pub const PREVIEW_UNAVAILABLE_SERVICE_IMAGES: &str =
     "Download the images of the backend services first.";
 pub const PREVIEW_UNAVAILABLE_SERVICE_GUEST_IMAGE: &str =
     "The installed guest image cannot run backend services; update it in Settings.";
+pub const PREVIEW_UNAVAILABLE_SERVICE_SCRIPT_IMAGE: &str =
+    "The installed guest image cannot run the project's start script; update it in Settings.";
 pub const PREVIEW_UNAVAILABLE_SERVICE_MEMORY: &str =
     "Not enough memory is free to start the backend services.";
 pub const PREVIEW_UNAVAILABLE_SERVICES_RUNNING: &str =

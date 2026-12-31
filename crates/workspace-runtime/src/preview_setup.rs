@@ -171,8 +171,9 @@ fn named(repository_path: &str, revision: &str, stored: &StoredPreviewSetup) -> 
             }
         })
         .collect();
-    let inputs = ServiceInputs { builds, values: BTreeMap::new() };
-    if let Some(planned) = service_plan(&reader, parent(&path), &text, &inputs).map_err(rejected)? {
+    let inputs = ServiceInputs { builds, ..ServiceInputs::default() };
+    let planned = service_plan(&reader, parent(&path), &text, (&inputs, false));
+    if let Some(planned) = planned.map_err(rejected)? {
         missing = planned
             .plan
             .refused

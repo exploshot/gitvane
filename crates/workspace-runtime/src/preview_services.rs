@@ -11,8 +11,8 @@ use shared_types::preview_recipe::{
 use shared_types::preview_services::{
     MAX_PREVIEW_PLAN_ENTRIES, MAX_PREVIEW_PLAN_VALUE_BYTES, PreviewDependencyCondition,
     PreviewPlanBuild, PreviewPlanDependency, PreviewPlanFrontend, PreviewPlanHealthcheck,
-    PreviewPlanMount, PreviewPlanPort, PreviewPlanService, PreviewPlanSource, PreviewPlanValue,
-    PreviewServiceLimits, PreviewServicePlan, PreviewServiceRefusal as Refusal,
+    PreviewPlanMount, PreviewPlanPart, PreviewPlanPort, PreviewPlanService, PreviewPlanSource,
+    PreviewPlanValue, PreviewServiceLimits, PreviewServicePlan, PreviewServiceRefusal as Refusal,
 };
 
 use crate::preview::host_total_memory_bytes;
@@ -25,6 +25,8 @@ const FILLED_SETTINGS: [&str; 4] = ["environment", "command", "entrypoint", "hea
 const DOTENV: &str = ".env";
 const DOCKERFILE: &str = "Dockerfile";
 const BUILT_IMAGE_PREFIX: &str = "gitvane-built/";
+const ENVIRONMENT: &str = "environment";
+const OPEN_MARK: char = '\0';
 const PRIVATE_BUILD_SETTINGS: [&str; 4] =
     ["secrets", "ssh", "additional_contexts", "dockerfile_inline"];
 const EXTENSION_PREFIX: &str = "x-";
@@ -151,6 +153,7 @@ struct Source<'reader, 'repository> {
     variables: BTreeMap<String, String>,
     filled: BTreeMap<String, String>,
     files: Vec<PreviewRecipeFile>,
+    scripted: bool,
 }
 
 impl Source<'_, '_> {
@@ -179,6 +182,7 @@ fn is_unset(value: &Value) -> bool {
 pub struct ServiceInputs {
     pub builds: BTreeMap<String, ImageBuild>,
     pub values: BTreeMap<String, String>,
+    pub script: Option<String>,
 }
 
 pub(crate) fn assignments(text: &str) -> impl Iterator<Item = (String, String)> + '_ {
@@ -294,22 +298,35 @@ fn interpolate_values(
     Some(())
 }
 
-fn interpolate_service(
-    body: &mut Value,
-    source: &Source<'_, '_>,
-    missing: &mut BTreeSet<String>,
-) -> Option<()> {
-    let Value::Object(settings) = body else {
-        return interpolate_values(body, &source.variables, missing);
+fn open_variable(name: &str) -> String {
+    format!("{OPEN_MARK}{name}{OPEN_MARK}")
+}
+
+fn interpolate_body(body: &mut Value, source: &Source<'_, '_>) -> Option<BTreeSet<String>> {
+    let mut missing = BTreeSet::new();
+    let Some(settings) = body.as_object_mut() else {
+        interpolate_values(body, &source.variables, &mut missing)?;
+        return Some(missing);
     };
     for (key, value) in settings {
-        let variables = match FILLED_SETTINGS.contains(&key.as_str()) {
+        let held = match FILLED_SETTINGS.contains(&key.as_str()) {
             true => &source.filled,
             false => &source.variables,
         };
-        interpolate_values(value, variables, missing)?;
+        if !source.scripted || key != ENVIRONMENT {
+            interpolate_values(value, held, &mut missing)?;
+            continue;
+        }
+        let mut open = BTreeSet::new();
+        interpolate_values(&mut value.clone(), held, &mut open)?;
+        let mut variables = held.clone();
+        variables.extend(open.into_iter().map(|name| {
+            let marked = open_variable(&name);
+            (name, marked)
+        }));
+        interpolate_values(value, &variables, &mut missing)?;
     }
-    Some(())
+    Some(missing)
 }
 
 fn inferred_build(
@@ -350,6 +367,39 @@ fn inferred_build(
     }
     settings.insert("build".to_owned(), Value::Object(build));
     Ok(body)
+}
+
+type Environment = Vec<(String, PreviewPlanValue)>;
+type OpenEnvironment = Vec<(String, Vec<PreviewPlanPart>)>;
+
+fn open_values(
+    environment: Environment,
+    refusals: &mut Refusals,
+) -> (Environment, OpenEnvironment) {
+    let (marked, set): (Vec<_>, Vec<_>) =
+        environment.into_iter().partition(|(_, value)| value.expose().contains(OPEN_MARK));
+    let open = marked
+        .into_iter()
+        .map(|(name, value)| {
+            let parts = value
+                .expose()
+                .split(OPEN_MARK)
+                .enumerate()
+                .filter(|(index, part)| index % 2 == 1 || !part.is_empty())
+                .map(|(index, part)| match index % 2 {
+                    0 => PreviewPlanPart::Text(PreviewPlanValue::new(part.to_owned())),
+                    _ => {
+                        if !preview_recipe_name(part) {
+                            refusals.add(Refusal::Unreadable);
+                        }
+                        PreviewPlanPart::Variable(part.to_owned())
+                    }
+                })
+                .collect();
+            (name, parts)
+        })
+        .collect();
+    (set, open)
 }
 
 fn scalar(value: &Value) -> Option<String> {
@@ -616,7 +666,10 @@ fn environment(
         }
     };
     for (name, value) in entries {
-        match value.or_else(|| source.filled.get(&name).cloned()) {
+        let value = value.or_else(|| source.filled.get(&name).cloned()).or_else(|| {
+            (source.scripted && preview_recipe_name(&name)).then(|| open_variable(&name))
+        });
+        match value {
             Some(value) => {
                 variables.insert(name, value);
             }
@@ -888,11 +941,8 @@ fn planned_service(
     (refusals, declared_as): (&mut Refusals, &mut BTreeMap<String, PreviewPlanFrontend>),
 ) -> Result<Option<PreviewPlanService>, PreviewRejection> {
     let mut body = body.clone();
-    let mut missing = BTreeSet::new();
-    let interpolated = interpolate_service(&mut body, source, &mut missing);
-    if refusals.readable(interpolated).is_none() {
-        return Ok(None);
-    }
+    let interpolated = interpolate_body(&mut body, source);
+    let Some(missing) = refusals.readable(interpolated) else { return Ok(None) };
     for variable in missing {
         refusals.add(Refusal::MissingVariable(variable));
     }
@@ -918,6 +968,7 @@ fn planned_service(
     let entrypoint = command("entrypoint");
     let command = command("command");
     let environment = environment(source, body, refusals)?;
+    let (environment, open) = open_values(environment, refusals);
     let depends_on = dependencies(body, services, refusals);
     let healthcheck = healthcheck(body, refusals);
     let ports = ports(body, refusals);
@@ -926,7 +977,13 @@ fn planned_service(
     let settings = PreviewPlanFrontend {
         environment: environment.clone(),
         ports: ports.clone(),
-        unset: unset_variables(refusals),
+        unset: unset_variables(refusals)
+            .into_iter()
+            .chain(open.iter().flat_map(|(_, parts)| parts).filter_map(|part| match part {
+                PreviewPlanPart::Variable(name) => Some(name.clone()),
+                PreviewPlanPart::Text(_) => None,
+            }))
+            .collect(),
     };
     declared_as.insert(name.to_owned(), settings);
     Ok(image(source, name, body, refusals)?.map(|Planned { image, build }| PreviewPlanService {
@@ -937,6 +994,7 @@ fn planned_service(
         entrypoint,
         command,
         environment,
+        open,
         working_directory,
         user: body.get("user").and_then(scalar),
         depends_on,
@@ -993,7 +1051,7 @@ pub fn service_plan(
     reader: &RevisionBlobReader<'_>,
     directory: &str,
     text: &str,
-    inputs: &ServiceInputs,
+    (inputs, scripted): (&ServiceInputs, bool),
 ) -> Result<Option<ServicePlanning>, PreviewRejection> {
     let Some(document) = compose_document(text) else { return Ok(None) };
     let Some(services) = document.get("services").and_then(Value::as_object) else {
@@ -1005,6 +1063,7 @@ pub fn service_plan(
         variables: BTreeMap::new(),
         filled: inputs.values.clone(),
         files: Vec::new(),
+        scripted,
     };
     if let Some(text) = source.tracked_file(&join(directory, DOTENV))? {
         source.variables.extend(assignments(&text));

@@ -782,6 +782,7 @@ pub enum PreviewUnavailable {
     StartCommand,
     ServiceImages,
     ServiceGuestImage,
+    ServiceScriptImage,
     ServiceMemory,
     ServicesRunning,
 }

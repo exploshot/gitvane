@@ -17,6 +17,7 @@ use workspace_runtime::preview_configuration::{
 };
 use workspace_runtime::preview_guest_layers::required_layers;
 use workspace_runtime::preview_routes::RouteIndex;
+use workspace_runtime::preview_service_start::guest_service_plan;
 use workspace_runtime::preview_services::ServiceInputs;
 use workspace_runtime::preview_services::service_plan;
 use workspace_runtime::preview_setup::PreviewSetupChoices;
@@ -387,7 +388,7 @@ fn planned(compose: &str, extra: &[(&str, &str)]) -> PreviewServicePlan {
     let revision = commit(&repository, &files);
     let source = RevisionBlobSource::open(directory.path().to_str().unwrap()).expect("source");
     let reader = source.revision(&revision).expect("revision");
-    service_plan(&reader, ".", compose, &ServiceInputs::default())
+    service_plan(&reader, ".", compose, (&ServiceInputs::default(), false))
         .expect("read")
         .expect("plan")
         .plan
@@ -556,5 +557,50 @@ fn a_dockerfile_names_the_hosts_its_steps_fetch_from() {
             "objects.githubusercontent.com",
             "release-assets.githubusercontent.com"
         ]
+    );
+}
+
+#[test]
+fn a_start_script_is_part_of_the_recipe_and_leaves_missing_values_open() {
+    let compose = "services:\n  web:\n    build: .\n  db:\n    image: postgres:16\n    environment:\n      URL: pg://app:${DB_PASSWORD}@db\n      TOKEN:\n";
+    let script = "docker compose -f compose.yaml up -d --wait db\n";
+    let proposal = detected(&[
+        ("compose.yaml", compose),
+        ("scripts/local-up.sh", script),
+        ("package.json", VITE),
+    ]);
+    let recipe = proposal.recipe.expect("recipe");
+    assert_eq!(recipe.start_script.as_deref(), Some("scripts/local-up.sh"));
+    assert!(recipe.files.iter().any(|file| file.path == "scripts/local-up.sh"));
+    let database = recipe.services.iter().find(|service| service.name == "db").expect("db");
+    assert!(database.refusals.is_empty(), "{:?}", database.refusals);
+
+    let (directory, repository) = fixture();
+    let revision = commit(&repository, &[("compose.yaml", compose)]);
+    let source = RevisionBlobSource::open(directory.path().to_str().unwrap()).expect("source");
+    let reader = source.revision(&revision).expect("revision");
+    let inputs = (&ServiceInputs::default(), true);
+    let plan = service_plan(&reader, ".", compose, inputs).expect("read").expect("plan").plan;
+    let database = plan.services.iter().find(|service| service.name == "db").expect("db");
+    assert!(database.environment.is_empty());
+    let planned = guest_service_plan(
+        &[(
+            database,
+            serde_json::json!({"config": {
+                "Cmd": ["postgres"]
+            }}),
+        )],
+        (2, true),
+        &[],
+    )
+    .expect("guest plan");
+    let planned: serde_json::Value = serde_json::from_slice(&planned).expect("JSON");
+    assert_eq!(planned["onRequest"], true);
+    assert_eq!(
+        planned["services"][0]["open"],
+        serde_json::json!({
+            "TOKEN": [{"name": "TOKEN"}],
+            "URL": ["pg://app:", {"name": "DB_PASSWORD"}, "@db"],
+        })
     );
 }

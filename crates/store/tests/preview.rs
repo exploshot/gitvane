@@ -696,6 +696,7 @@ async fn an_approved_recipe_holds_for_own_pull_requests_and_never_for_a_fork() {
         services: Vec::new(),
         entries: Vec::new(),
         unreadable: Vec::new(),
+        start_script: None,
     };
     let approved = PreviewProposal { recipe: Some(recipe), ..proposal() };
     let digest = approved.digest().expect("digest");

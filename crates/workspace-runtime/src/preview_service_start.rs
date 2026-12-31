@@ -16,7 +16,7 @@ use shared_types::preview_images::PreviewImagePin;
 use shared_types::preview_services::PREVIEW_SERVICES_VM_DISK_BYTES;
 use shared_types::preview_services::{
     PREVIEW_SERVICES_MAX_RESTARTS, PreviewDependencyCondition, PreviewPlanHealthcheck,
-    PreviewPlanService, PreviewPlanSource, PreviewPlanValue,
+    PreviewPlanPart, PreviewPlanService, PreviewPlanSource, PreviewPlanValue,
 };
 use store::SqlStore;
 use store::guest_layer_cache::{GuestLayerCache, PreviewImageRecord};
@@ -32,7 +32,9 @@ use crate::preview_service_disk::{
 const STATE_KEY_DOMAIN: &[u8] = b"gitvane-preview-state-2";
 const PREPARE_OPERATION: &str = "preview-service-start";
 const PREVIEW_SERVICES_CONTRACT: u32 = 2;
-const PLAN_VERSION: u32 = 2;
+const UNSCRIPTED_SERVICES_CONTRACT: u32 = 1;
+const SCRIPT_LEFT_OUT: &str =
+    "gitvane: this guest image cannot run start scripts, the start script is left out\n";
 const EXEC_TEST: &str = "CMD";
 const SHELL_TEST: &str = "CMD-SHELL";
 const NO_TEST: &str = "NONE";
@@ -179,6 +181,7 @@ fn planned(
     services: &[PreviewPlanService],
     documents: &BTreeMap<String, Value>,
     configs: &BTreeMap<String, Value>,
+    (contract, on_request): (u32, bool),
 ) -> Result<Vec<u8>> {
     let configured = services
         .iter()
@@ -190,7 +193,7 @@ fn planned(
             Ok((service, document))
         })
         .collect::<Result<Vec<_>>>()?;
-    guest_service_plan(&configured)
+    guest_service_plan(&configured, (contract, on_request))
 }
 
 impl PreviewServiceStarter for NativeServiceStarter {
@@ -203,8 +206,17 @@ impl PreviewServiceStarter for NativeServiceStarter {
         Box::pin(async move {
             let PreviewServiceSources { directory, cache_key, workspace, hosts, output } = sources;
             let manifest = crate::guest_layers::base_manifest(&self.data_dir)?;
-            if manifest.preview_services() != Some(PREVIEW_SERVICES_CONTRACT) {
-                return Ok(Err(PreviewUnavailable::ServiceGuestImage));
+            let contract = match manifest.preview_services() {
+                Some(held @ (UNSCRIPTED_SERVICES_CONTRACT | PREVIEW_SERVICES_CONTRACT)) => held,
+                _ => return Ok(Err(PreviewUnavailable::ServiceGuestImage)),
+            };
+            let scripted = contract == PREVIEW_SERVICES_CONTRACT;
+            if !scripted && plan.services.iter().any(|service| !service.open.is_empty()) {
+                return Ok(Err(PreviewUnavailable::ServiceScriptImage));
+            }
+            let script = plan.start_script.clone().filter(|_| scripted);
+            if script.is_none() && plan.start_script.is_some() {
+                output(SCRIPT_LEFT_OUT.as_bytes());
             }
             let data_dir = self.data_dir.clone();
             let held = plan.clone();
@@ -234,7 +246,8 @@ impl PreviewServiceStarter for NativeServiceStarter {
             let sources =
                 ServiceDiskSources { images, bases, builds, tunnels, cache_key, workspace, output };
             let disk = host.service_disk(sources, stopped).await?;
-            let guest_plan = planned(&plan.services, &documents, &disk.configs)?;
+            let start = (contract, script.is_some());
+            let guest_plan = planned(&plan.services, &documents, &disk.configs, start)?;
             let versions: Vec<_> = std::iter::once(manifest.rootfs_sha256())
                 .chain(manifest.layers().iter().map(|layer| layer.sha256()))
                 .collect();
@@ -242,7 +255,8 @@ impl PreviewServiceStarter for NativeServiceStarter {
             let state = preview_state_key(plan, machine, &guest_plan)
                 .map(|key| PreviewStateSlot { app_data: self.data_dir.clone(), key });
             let disk = disk.layer;
-            Ok(Ok(PreviewServicesLaunch { disk, plan: guest_plan, names, directory, ports, state }))
+            let plan = guest_plan;
+            Ok(Ok(PreviewServicesLaunch { disk, plan, names, directory, ports, state, script }))
         })
     }
 }
@@ -439,7 +453,22 @@ fn mounts(service: &PreviewPlanService) -> Vec<Value> {
         .collect()
 }
 
-pub fn guest_service_plan(services: &[(&PreviewPlanService, Value)]) -> Result<Vec<u8>> {
+fn open(service: &PreviewPlanService) -> Map<String, Value> {
+    let part = |part: &PreviewPlanPart| match part {
+        PreviewPlanPart::Text(text) => json!(text.expose()),
+        PreviewPlanPart::Variable(name) => json!({"name": name}),
+    };
+    service
+        .open
+        .iter()
+        .map(|(name, parts)| (name.clone(), parts.iter().map(part).collect()))
+        .collect()
+}
+
+pub fn guest_service_plan(
+    services: &[(&PreviewPlanService, Value)],
+    (contract, on_request): (u32, bool),
+) -> Result<Vec<u8>> {
     let runs = |name: &str| services.iter().any(|(service, _)| service.name == name);
     let planned = services
         .iter()
@@ -474,7 +503,7 @@ pub fn guest_service_plan(services: &[(&PreviewPlanService, Value)]) -> Result<V
             let mut aliases: Vec<_> =
                 service.aliases.iter().filter(|alias| **alias != service.name).collect();
             aliases.dedup();
-            Ok(json!({
+            let mut entry = json!({
                 "name": service.name,
                 "arguments": arguments(service, config)?,
                 "environment": environment(service, config)?,
@@ -489,8 +518,18 @@ pub fn guest_service_plan(services: &[(&PreviewPlanService, Value)]) -> Result<V
                 "stopSignal": STOP_SIGNAL,
                 "stopSeconds": STOP_SECONDS,
                 "restarts": PREVIEW_SERVICES_MAX_RESTARTS,
-            }))
+            });
+            if on_request && !service.open.is_empty() {
+                entry["open"] = open(service).into();
+            }
+            Ok(entry)
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok(json!({"version": PLAN_VERSION, "services": planned}).to_string().into_bytes())
+    let mut plan = json!({"version": contract, "services": planned});
+    if on_request {
+        let built = services.iter().filter(|(service, _)| service.build.is_some());
+        plan["onRequest"] = true.into();
+        plan["tags"] = built.map(|(service, _)| Value::from(service.image.clone())).collect();
+    }
+    Ok(plan.to_string().into_bytes())
 }

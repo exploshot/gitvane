@@ -298,6 +298,7 @@ pub fn unavailable_line(reason: PreviewUnavailable) -> &'static str {
         PreviewUnavailable::Hypervisor => copy::PREVIEW_PREFLIGHT_HYPERVISOR,
         PreviewUnavailable::ServiceImages => copy::PREVIEW_UNAVAILABLE_SERVICE_IMAGES,
         PreviewUnavailable::ServiceGuestImage => copy::PREVIEW_UNAVAILABLE_SERVICE_GUEST_IMAGE,
+        PreviewUnavailable::ServiceScriptImage => copy::PREVIEW_UNAVAILABLE_SERVICE_SCRIPT_IMAGE,
         PreviewUnavailable::ServiceMemory => copy::PREVIEW_UNAVAILABLE_SERVICE_MEMORY,
         PreviewUnavailable::ServicesRunning => copy::PREVIEW_UNAVAILABLE_SERVICES_RUNNING,
     }

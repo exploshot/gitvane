@@ -2,6 +2,7 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use agents::microvm::backend::{GuestLayerDisk, VmStream};
 use agents::microvm::preview_services::{
@@ -85,6 +86,7 @@ fn the_disk_is_held_still_only_while_the_state_is_kept() {
         directory: ".".to_owned(),
         ports: Vec::new(),
         state: None,
+        script: None,
     };
     let host = Mutex::new(Some(host));
     let connect = || -> shared_errors::Result<Box<dyn VmStream>> {
@@ -103,4 +105,57 @@ fn the_disk_is_held_still_only_while_the_state_is_kept() {
     let seen = seen.lock().expect("asked");
     assert_eq!(seen[0], br#"{"action":"freeze"}"#);
     assert_eq!(seen[1], br#"{"action":"thaw"}"#);
+}
+
+#[test]
+fn with_a_start_script_only_the_services_it_asked_for_are_awaited() {
+    let (host, mut guest) = UnixStream::pair().expect("pair");
+    let (ask, asked) = std::sync::mpsc::channel();
+    let supervisor = std::thread::spawn(move || {
+        read_message(&mut guest);
+        send_message(&mut guest, br#"{"state":"listening"}"#);
+        asked.recv().expect("script");
+        send_message(&mut guest, br#"{"service":"db","state":"running"}"#);
+        send_message(&mut guest, br#"{"service":"db","state":"failed","code":1}"#);
+        guest
+    });
+    let services = PreviewServicesLaunch {
+        disk: GuestLayerDisk::new("user".to_owned(), PathBuf::from("/unused"), [0; 32], 1),
+        plan: b"{}".to_vec(),
+        names: ["db", "unused"].map(str::to_owned).to_vec(),
+        directory: ".".to_owned(),
+        ports: Vec::new(),
+        state: None,
+        script: Some("start.sh".to_owned()),
+    };
+    let host = Mutex::new(Some(host));
+    let connect = || -> shared_errors::Result<Box<dyn VmStream>> {
+        let stream = host.lock().expect("host").take().expect("one connection");
+        Ok(Box::new(stream))
+    };
+    let (failed, shown) = std::sync::mpsc::channel();
+    let lines = move |line: PreviewServiceLine| {
+        if let PreviewServiceLine::Status(line) = line
+            && line.contains("failed")
+        {
+            failed.send(()).ok();
+        }
+    };
+    let watch = start_preview_services(&connect, &services, Arc::new(lines), &|| false, &|| {})
+        .expect("listening");
+    ask.send(()).expect("run the script");
+    let connection = supervisor.join().expect("supervisor");
+    shown.recv_timeout(Duration::from_secs(10)).expect("failure line");
+    let settled = loop {
+        let settled = watch.settle(&services.names, &|| false, &|| {});
+        if settled.is_err() {
+            break settled;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(matches!(
+        settled,
+        Err(shared_errors::Error::PreviewServiceFailed { service }) if service == "db"
+    ));
+    drop(connection);
 }

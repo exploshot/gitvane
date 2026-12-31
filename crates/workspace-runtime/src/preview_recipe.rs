@@ -20,6 +20,7 @@ use crate::preview_image_source::{
 };
 use crate::preview_services::{self, ServiceInputs};
 use crate::preview_setup::PreviewSetupChoices;
+use crate::preview_start_script::start_script;
 
 const HELD_VALUE: &str = "held";
 const DEVCONTAINER_DIRECTORY: &str = ".devcontainer";
@@ -66,6 +67,7 @@ struct Parsed {
     workspace_service: Option<String>,
     setup: Option<PreviewCommand>,
     referenced: Vec<PreviewRecipeFile>,
+    start_script: Option<String>,
 }
 
 pub(crate) fn join(directory: &str, name: &str) -> String {
@@ -263,15 +265,25 @@ fn compose_services(directory: &str, document: &Value) -> Option<Vec<PreviewReci
 
 fn planned_compose(
     reader: &RevisionBlobReader<'_>,
-    directory: &str,
+    path: &str,
     text: &str,
-    (referenced, inputs): (&mut Vec<PreviewRecipeFile>, &ServiceInputs),
+    (referenced, chosen): (&mut Vec<PreviewRecipeFile>, &mut Option<String>),
+    inputs: &ServiceInputs,
 ) -> Result<Option<Vec<PreviewRecipeService>>, PreviewRejection> {
+    let directory = parent(path);
     let Some(document) = compose_document(text) else { return Ok(None) };
     let Some(mut services) = compose_services(directory, &document) else { return Ok(None) };
-    let Some(planned) = preview_services::service_plan(reader, directory, text, inputs)? else {
-        return Ok(None);
+    let script = match chosen {
+        Some(_) => None,
+        None => start_script(reader, path, inputs.script.as_deref())?,
     };
+    let scripted = chosen.is_some() || script.is_some();
+    let planned = preview_services::service_plan(reader, directory, text, (inputs, scripted))?;
+    let Some(planned) = planned else { return Ok(None) };
+    if let Some(script) = script {
+        *chosen = Some(script.path.clone());
+        referenced.push(script);
+    }
     for service in services.iter_mut().filter(|service| service.build.is_none()) {
         let image = service.image.as_deref().map(image_repository);
         service.build =
@@ -347,12 +359,14 @@ fn devcontainer(
     }
     let mut services: Vec<PreviewRecipeService> = Vec::new();
     let mut referenced = Vec::new();
+    let mut start_script = None;
     for file in &composes {
         let path = within(directory, file)
             .filter(|path| path != "." && validate_preview_path(path).is_ok());
         let Some(path) = path else { return Ok(None) };
         let Some(text) = read(reader, &path)? else { return Ok(None) };
-        let found = planned_compose(reader, parent(&path), &text, (&mut referenced, inputs))?;
+        let chosen = (&mut referenced, &mut start_script);
+        let found = planned_compose(reader, &path, &text, chosen, inputs)?;
         let Some(found) = found else { return Ok(None) };
         for service in found {
             if !services.iter().any(|held| held.name == service.name) {
@@ -381,6 +395,7 @@ fn devcontainer(
         workspace_service,
         setup: setup_command(document.get("postCreateCommand")),
         referenced,
+        start_script,
     }))
 }
 
@@ -565,12 +580,19 @@ fn parse(
         workspace_service: None,
         setup: None,
         referenced: Vec::new(),
+        start_script: None,
     };
     Ok(match source {
         PreviewRecipeSource::Compose => {
             let mut referenced = Vec::new();
-            planned_compose(reader, directory, text, (&mut referenced, inputs))?
-                .map(|services| Parsed { services, referenced, ..empty })
+            let mut start_script = None;
+            let chosen = (&mut referenced, &mut start_script);
+            planned_compose(reader, path, text, chosen, inputs)?.map(|services| Parsed {
+                services,
+                referenced,
+                start_script,
+                ..empty
+            })
         }
         PreviewRecipeSource::DevContainer => devcontainer(reader, directory, text, inputs)?,
         PreviewRecipeSource::Flake => Some(Parsed { entries: flake_entries(text), ..empty }),
@@ -595,12 +617,14 @@ fn found(
         services: Vec::new(),
         entries: Vec::new(),
         unreadable: Vec::new(),
+        start_script: None,
     };
     let mut found = Found { owner, recipe: recipe.clone(), workspace_service: None, setup: None };
     if let Some(parsed) = parsed {
         recipe.files.extend(parsed.referenced);
         recipe.services = parsed.services;
         recipe.entries = parsed.entries;
+        recipe.start_script = parsed.start_script;
         if recipe.is_valid() {
             found.recipe = recipe;
             found.workspace_service = parsed.workspace_service;
@@ -657,7 +681,7 @@ impl Recipes {
         };
         let values =
             choices.held.iter().map(|name| (name.clone(), HELD_VALUE.to_owned())).collect();
-        let inputs = ServiceInputs { builds, values };
+        let inputs = ServiceInputs { builds, values, script: None };
         candidates
             .into_iter()
             .map(|(source, owner, path)| found(reader, source, owner, (path, &inputs)))

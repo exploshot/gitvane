@@ -48,6 +48,12 @@ use super::task_protocol::{
 use store::AgentEnvironmentCache;
 
 const TASK_RUNTIME: Duration = Duration::from_secs(60 * 60);
+const SCRIPT_RUNTIME: Duration = Duration::from_secs(20 * 60);
+const SCRIPT_SHELL: &str = "/bin/bash";
+const SCRIPT_WRAPPER: &str = r#"exec /bin/bash "$0" </dev/null"#;
+const SCRIPT_DIRECTORY: &str = ".";
+const MAX_TASK_TAIL_BYTES: usize = 4 * 1024;
+const MAX_LAST_LINE_CHARS: usize = 300;
 const STOP_POLL: Duration = Duration::from_millis(200);
 const DEFAULT_STOP_GRACE: Duration = Duration::from_secs(5);
 const PREVIEW_COMMAND_COUNT: usize = 2;
@@ -812,11 +818,24 @@ struct TaskPlan<'a> {
     kept: (&'a ScratchLayer, bool),
 }
 
-struct InstallRun<'a> {
-    command: &'a PreviewCommand,
-    max_processes: u16,
-    directory: Option<&'a str>,
-    registry: bool,
+struct TaskRun {
+    task: GuestTask,
+    runtime: Duration,
+}
+
+enum TaskEnd {
+    Succeeded,
+    Failed(String),
+}
+
+fn last_line(tail: &[u8]) -> String {
+    let text = String::from_utf8_lossy(tail);
+    let line = text.lines().rev().find(|line| !line.trim().is_empty());
+    line.into_iter()
+        .flat_map(str::chars)
+        .filter(|character| !character.is_control())
+        .take(MAX_LAST_LINE_CHARS)
+        .collect()
 }
 
 fn frontend_host_port(frontend: Option<&PreviewPlanFrontend>, guest_port: u16) -> u16 {
@@ -831,24 +850,20 @@ fn frontend_host_port(frontend: Option<&PreviewPlanFrontend>, guest_port: u16) -
     }
 }
 
-fn run_install(
+fn run_to_end(
     backend: &Arc<BackendHandle>,
     id: &MicroVmSessionId,
-    install: InstallRun<'_>,
+    run: TaskRun,
     state: &Arc<Mutex<PreviewTaskState>>,
     stopped: &dyn Fn() -> bool,
-) -> Result<()> {
-    let InstallRun { command, max_processes, directory, registry } = install;
-    let install_environment: Vec<_> = match registry {
-        true => registry_environment().collect(),
-        false => Vec::new(),
-    };
-    let install_task = task(command, max_processes, install_environment, directory)?;
+) -> Result<TaskEnd> {
+    let TaskRun { task: install_task, runtime } = run;
+    let mut tail = VecDeque::new();
     let mut install_stream = connect_worker_stream(backend, id)?;
     write_request(&mut install_stream, &install_task)?;
     let mut protocol = GuestTaskProtocol::with_output_updates(MAX_WORKER_OUTPUT_UPDATES)?;
     protocol.acknowledge(&mut install_stream)?;
-    let deadline = Instant::now() + TASK_RUNTIME + FRAME_DRAIN;
+    let deadline = Instant::now() + runtime + FRAME_DRAIN;
     set_guest_read_timeout(&*install_stream, STOP_POLL)?;
     let running = || !stopped();
     loop {
@@ -860,23 +875,47 @@ fn run_install(
         let (event, residue) = match next {
             Ok(next) => next,
             Err(error) => {
-                state.lock().map_err(|_| invalid())?.push(error.to_string().as_bytes());
-                return Err(refused(MicroVmStage::Stream, MicroVmRefusal::PreviewInstallFailed));
+                let error = error.to_string();
+                state.lock().map_err(|_| invalid())?.push(error.as_bytes());
+                return Ok(TaskEnd::Failed(error));
             }
         };
         match event {
             SessionEvent::Stdout { bytes, .. } | SessionEvent::Stderr { bytes, .. } => {
+                tail.extend(bytes.as_slice());
+                tail.drain(..tail.len().saturating_sub(MAX_TASK_TAIL_BYTES));
                 state.lock().map_err(|_| invalid())?.push_guest(bytes.as_slice());
             }
             SessionEvent::Exited { outcome: GuestExit::Code { code: 0 }, .. } if !residue => break,
             SessionEvent::Exited { .. } => {
-                return Err(refused(MicroVmStage::Stream, MicroVmRefusal::PreviewInstallFailed));
+                return Ok(TaskEnd::Failed(last_line(tail.make_contiguous())));
             }
             _ => {}
         }
     }
     await_guest_task_close_bounded(&mut *install_stream, id, Instant::now() + DEFAULT_STOP_GRACE)?;
-    Ok(())
+    Ok(TaskEnd::Succeeded)
+}
+
+fn install_task(
+    command: &PreviewCommand,
+    max_processes: u16,
+    directory: Option<&str>,
+    registry: bool,
+) -> Result<TaskRun> {
+    let environment: Vec<_> = match registry {
+        true => registry_environment().collect(),
+        false => Vec::new(),
+    };
+    let task = preview_task(command, max_processes, environment, directory)?;
+    Ok(TaskRun { task, runtime: TASK_RUNTIME })
+}
+
+fn script_task(script: &str, max_processes: u16) -> Result<TaskRun> {
+    let arguments = vec!["-c".into(), SCRIPT_WRAPPER.into(), format!("./{script}").into()];
+    let program = (SCRIPT_SHELL, arguments, SCRIPT_RUNTIME);
+    let task = task(program, max_processes, Vec::new(), Some(SCRIPT_DIRECTORY))?;
+    Ok(TaskRun { task, runtime: SCRIPT_RUNTIME })
 }
 
 fn restore_state(scratch: &ScratchLayer, slot: Option<&PreviewStateSlot>) -> Result<Option<File>> {
@@ -917,9 +956,10 @@ fn launch_tasks(
     let (scratch, reused) = kept;
     let directory = services.map(|services| services.directory.as_str());
     if !reused {
-        let registry = egress.is_some();
-        let task = InstallRun { command: install, max_processes, directory, registry };
-        run_install(backend, id, task, state, stopped)?;
+        let run = install_task(install, max_processes, directory, egress.is_some())?;
+        if let TaskEnd::Failed(_) = run_to_end(backend, id, run, state, stopped)? {
+            return Err(refused(MicroVmStage::Stream, MicroVmRefusal::PreviewInstallFailed));
+        }
     }
     if let Some(egress) = egress {
         egress.finish()?;
@@ -940,7 +980,22 @@ fn launch_tasks(
             let connect = || connect_worker_stream(backend, id);
             let watch = start_preview_services(&connect, services, lines, stopped, &drain);
             drain();
-            Some(watch?)
+            let watch = watch?;
+            if let Some(script) = &services.script {
+                let shown_stopped = || {
+                    drain();
+                    stopped()
+                };
+                let run = script_task(script, max_processes)?;
+                let ended = run_to_end(backend, id, run, state, &shown_stopped)?;
+                drain();
+                if let TaskEnd::Failed(line) = ended {
+                    return Err(Error::PreviewScriptStopped { line });
+                }
+                watch.settle(&services.names, stopped, &drain)?;
+                drain();
+            }
+            Some(watch)
         }
         None => None,
     };
@@ -964,7 +1019,7 @@ fn launch_tasks(
                 .map(|test| (OsString::from(&test.variable), OsString::from(&test.address))),
         )
         .collect();
-    let start_task = task(start, max_processes, start_environment, directory)?;
+    let start_task = preview_task(start, max_processes, start_environment, directory)?;
     let mut start_stream = connect_worker_stream(backend, id)?;
     write_request(&mut start_stream, &start_task)?;
     let mut protocol = GuestTaskProtocol::with_output_updates(MAX_WORKER_OUTPUT_UPDATES)?;
@@ -1018,27 +1073,34 @@ fn launch_tasks(
     Ok((reader, services_watch))
 }
 
-fn task(
+fn preview_task(
     command: &PreviewCommand,
+    max_processes: u16,
+    environment: Vec<(OsString, OsString)>,
+    services_directory: Option<&str>,
+) -> Result<GuestTask> {
+    let executable = supported_preview_command(command)?;
+    let arguments = command.args.iter().map(|argument| OsString::from(argument.as_str())).collect();
+    let program = (executable, arguments, TASK_RUNTIME);
+    task(program, max_processes, environment, services_directory)
+}
+
+fn task(
+    (executable, arguments, max_runtime): (&str, Vec<OsString>, Duration),
     max_processes: u16,
     mut environment: Vec<(OsString, OsString)>,
     services_directory: Option<&str>,
 ) -> Result<GuestTask> {
-    let executable = supported_preview_command(command)?;
     if let Some(directory) = services_directory {
         environment.push((PREVIEW_DIRECTORY_VARIABLE.into(), directory.into()));
     }
-    let profile = WorkerProcessProfile::new(
-        PathBuf::from(executable),
-        command.args.iter().map(|argument| OsString::from(argument.as_str())).collect(),
-        environment,
-    )
-    .map_err(|_| invalid())?;
+    let profile = WorkerProcessProfile::new(PathBuf::from(executable), arguments, environment)
+        .map_err(|_| invalid())?;
     GuestTask::new(WorkerProcessLaunch {
         profile: Arc::new(profile),
         input: None,
         limits: WorkerProcessLimits {
-            max_runtime: TASK_RUNTIME,
+            max_runtime,
             termination_grace: DEFAULT_STOP_GRACE,
             drain_deadline: DEFAULT_STOP_GRACE,
             output_updates: MAX_WORKER_OUTPUT_UPDATES,

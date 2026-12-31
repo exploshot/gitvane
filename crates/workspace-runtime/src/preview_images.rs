@@ -39,6 +39,7 @@ pub struct PreviewImagePlan {
     pub configuration_approved: bool,
     pub images: BTreeMap<String, BTreeSet<String>>,
     pub services: Vec<PreviewPlanService>,
+    pub start_script: Option<String>,
 }
 
 impl PreviewImagePlan {
@@ -75,22 +76,27 @@ fn compose_services(
     let reader = source.revision(revision)?;
     let rejected = |reason: PreviewRejection| Error::Validation { reason: reason.to_string() };
     let mut found = PlannedServices::default();
+    let scripted = recipe.start_script.is_some();
     let builds = inferred_builds(&reader, dockerfiles).map_err(rejected)?;
-    let inputs = ServiceInputs { builds, values };
+    let inputs = ServiceInputs { builds, values, script: None };
     let line = frontend_line(&reader, root).map_err(rejected)?;
     found.line = line.filter(|line| recipe.files.contains(&fingerprint(&line.path, &line.text)));
     for file in &recipe.files {
-        if ci_file(&file.path)
-            || !COMPOSE_EXTENSIONS.iter().any(|extension| file.path.ends_with(extension))
-        {
+        let script = recipe.start_script.as_ref() == Some(&file.path);
+        let composed = !ci_file(&file.path)
+            && COMPOSE_EXTENSIONS.iter().any(|extension| file.path.ends_with(extension));
+        if !script && !composed {
             continue;
         }
         let text = read(&reader, &file.path)
             .map_err(rejected)?
             .filter(|text| fingerprint(&file.path, text) == *file)
             .ok_or(Error::PreviewProposalStale)?;
-        let planned =
-            service_plan(&reader, parent(&file.path), &text, &inputs).map_err(rejected)?;
+        if script {
+            continue;
+        }
+        let planned = service_plan(&reader, parent(&file.path), &text, (&inputs, scripted))
+            .map_err(rejected)?;
         let Some(planned) = planned else { continue };
         if planned.files.iter().any(|used| !recipe.files.contains(used)) {
             return Err(Error::PreviewProposalStale);
@@ -200,6 +206,7 @@ pub async fn preview_compose(
         .filter(|held| !held.frontend && held.refusals.is_empty())
         .map(|held| held.name.clone())
         .collect();
+    let start_script = recipe.start_script.clone();
     let frontend_name =
         recipe.services.iter().find(|held| held.frontend).map(|held| held.name.clone());
     let choices = service.setup_choices(&identity)?;
@@ -255,6 +262,7 @@ pub async fn preview_compose(
         proposal_sha256: settings.proposal_sha256,
         images,
         services,
+        start_script,
     });
     Ok(PreviewCompose { released, frontend, images })
 }

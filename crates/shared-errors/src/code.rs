@@ -671,6 +671,7 @@ define_error_codes! {
     Error::PreviewImage { .. } => "preview_image_refused", Refused,
     Error::PreviewServiceFailed { .. } => "preview_service_failed", Unavailable,
     Error::PreviewServiceRefused { .. } => "preview_service_refused", Refused,
+    Error::PreviewScriptStopped { .. } => "preview_script_stopped", Unavailable,
     Error::PreviewStartStopped => "preview_start_stopped", Refused,
     Error::PreviewPortUnavailable { .. } => "preview_port_unavailable", Conflict,
     Error::MultiplanRevisionStale { .. } => "multiplan_revision_stale", Conflict,

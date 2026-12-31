@@ -114,6 +114,7 @@ pub mod preview_service_disk;
 pub mod preview_service_start;
 pub mod preview_services;
 pub mod preview_setup;
+pub mod preview_start_script;
 pub mod preview_state;
 pub mod profile_writer;
 pub mod pull_request_checkout;

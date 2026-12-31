@@ -36,6 +36,7 @@ pub struct PreviewServicesLaunch {
     pub directory: String,
     pub ports: Vec<PreviewServicePort>,
     pub state: Option<PreviewStateSlot>,
+    pub script: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +69,7 @@ enum State {
     Stopped,
     LogEnded,
     Frozen,
+    Listening,
 }
 
 #[derive(Deserialize)]
@@ -96,6 +98,8 @@ pub struct PreviewServiceBoard {
     failed: Option<String>,
     open_line: Option<String>,
     frozen: bool,
+    on_request: bool,
+    listening: bool,
 }
 
 impl PreviewServiceBoard {
@@ -105,7 +109,13 @@ impl PreviewServiceBoard {
             failed: None,
             open_line: None,
             frozen: false,
+            on_request: false,
+            listening: false,
         }
+    }
+
+    pub fn on_request(names: &[String]) -> Self {
+        Self { on_request: true, ..Self::new(names) }
     }
 
     pub fn progress(&self) -> PreviewServicesProgress {
@@ -114,6 +124,9 @@ impl PreviewServiceBoard {
         }
         if self.frozen {
             return PreviewServicesProgress::Frozen;
+        }
+        if self.on_request && !self.listening {
+            return PreviewServicesProgress::Waiting;
         }
         match self.waiting().next() {
             Some(_) => PreviewServicesProgress::Waiting,
@@ -124,7 +137,11 @@ impl PreviewServiceBoard {
     fn waiting(&self) -> impl Iterator<Item = &String> {
         self.states
             .iter()
-            .filter(|(_, state)| !matches!(state, Some(State::Ready | State::Completed)))
+            .filter(|(_, state)| match state {
+                Some(State::Ready | State::Completed) => false,
+                Some(_) => true,
+                None => !self.on_request,
+            })
             .map(|(name, _)| name)
     }
 
@@ -141,6 +158,7 @@ impl PreviewServiceBoard {
         let detail = message.detail.as_deref().map(shown);
         let Some(name) = message.service else {
             self.frozen |= message.state == Some(State::Frozen);
+            self.listening |= message.state == Some(State::Listening);
             if message.state != Some(State::Failed) {
                 return Ok(Vec::new());
             }
@@ -161,6 +179,7 @@ impl PreviewServiceBoard {
         }
         let state = message.state.ok_or_else(invalid)?;
         let line = match state {
+            State::Listening => return Err(invalid()),
             State::Starting => "is starting".to_owned(),
             State::Running => "is running".to_owned(),
             State::Ready => match (message.unanswered, message.seconds) {
@@ -231,6 +250,62 @@ pub struct PreviewServicesWatch {
 }
 
 impl PreviewServicesWatch {
+    pub fn settle(
+        &self,
+        names: &[String],
+        stopped: &dyn Fn() -> bool,
+        tick: &dyn Fn(),
+    ) -> Result<()> {
+        let mut latest = None;
+        {
+            let control = self.control.lock().map_err(|_| closed())?;
+            while let Ok(report) = control.1.try_recv() {
+                latest = Some(report);
+            }
+        }
+        let every_name = names.join(", ");
+        match latest {
+            None | Some((PreviewServicesProgress::Ready | PreviewServicesProgress::Frozen, _)) => {
+                Ok(())
+            }
+            Some((PreviewServicesProgress::Failed(service), _)) => {
+                Err(Error::PreviewServiceFailed { service })
+            }
+            Some((PreviewServicesProgress::Waiting, next)) => {
+                self.await_ready((next, &every_name), stopped, tick)
+            }
+        }
+    }
+
+    fn await_ready(
+        &self,
+        (mut waiting, every_name): (String, &str),
+        stopped: &dyn Fn() -> bool,
+        tick: &dyn Fn(),
+    ) -> Result<()> {
+        let deadline = Instant::now() + START_WAIT;
+        loop {
+            if stopped() {
+                return Err(closed());
+            }
+            tick();
+            let failed = |service: String| Error::PreviewServiceFailed { service };
+            match self.report()? {
+                Ok((PreviewServicesProgress::Ready | PreviewServicesProgress::Frozen, _)) => {
+                    return Ok(());
+                }
+                Ok((PreviewServicesProgress::Failed(name), _)) => return Err(failed(name)),
+                Ok((PreviewServicesProgress::Waiting, next)) => waiting = next,
+                Err(RecvTimeoutError::Disconnected) => return Err(failed(every_name.to_owned())),
+                Err(RecvTimeoutError::Timeout) => {
+                    if Instant::now() >= deadline {
+                        return Err(failed(waiting));
+                    }
+                }
+            }
+        }
+    }
+
     fn report(&self) -> Result<std::result::Result<ProgressReport, RecvTimeoutError>> {
         Ok(self.control.lock().map_err(|_| closed())?.1.recv_timeout(POLL))
     }
@@ -361,9 +436,11 @@ pub fn start_preview_services(
     if first == REFUSED_REPLY {
         return Err(invalid());
     }
-    let board = PreviewServiceBoard::new(&services.names);
+    let board = match services.script {
+        Some(_) => PreviewServiceBoard::on_request(&services.names),
+        None => PreviewServiceBoard::new(&services.names),
+    };
     let every_name = board.every_name();
-    let mut waiting = every_name.clone();
     let open = Arc::new(AtomicBool::new(true));
     let writer = stream.try_clone_stream().map_err(|_| closed())?;
     let (report, reports) = mpsc::channel();
@@ -373,25 +450,6 @@ pub fn start_preview_services(
         .spawn(move || follow(stream, first, board, &follower, &*lines, &report))
         .map_err(|_| closed())?;
     let watch = PreviewServicesWatch { open, control: Mutex::new((writer, reports)) };
-    let deadline = Instant::now() + START_WAIT;
-    loop {
-        if stopped() {
-            return Err(closed());
-        }
-        tick();
-        let failed = |service: String| Error::PreviewServiceFailed { service };
-        match watch.report()? {
-            Ok((PreviewServicesProgress::Ready | PreviewServicesProgress::Frozen, _)) => {
-                return Ok(watch);
-            }
-            Ok((PreviewServicesProgress::Failed(name), _)) => return Err(failed(name)),
-            Ok((PreviewServicesProgress::Waiting, next)) => waiting = next,
-            Err(RecvTimeoutError::Disconnected) => return Err(failed(every_name)),
-            Err(RecvTimeoutError::Timeout) => {
-                if Instant::now() >= deadline {
-                    return Err(failed(waiting));
-                }
-            }
-        }
-    }
+    watch.await_ready((every_name.clone(), &every_name), stopped, tick)?;
+    Ok(watch)
 }

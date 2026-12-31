@@ -1769,6 +1769,7 @@ impl PreviewServiceStarter for FakeServiceStarter {
                 directory,
                 ports: Vec::new(),
                 state: None,
+                script: None,
             }))
         })
     }

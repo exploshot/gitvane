@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use texts::Caption;
+use texts::Label;
 
 use git_engine::RepositoryWatchImpact;
 use gitvane_core::app_update::RELEASE_TAG;
@@ -1283,7 +1284,7 @@ impl AppShell {
         self.select_page(ShellPage::Workspace, cx);
     }
 
-    fn report(&self, summary: impl Into<SharedString>, error: Error, cx: &mut Context<Self>) {
+    fn report(&self, summary: impl Into<Label>, error: Error, cx: &mut Context<Self>) {
         let detail = match error.validation_reason() {
             Some(reason) => reason.to_owned(),
             None => crate::messages::failure_detail(&error),

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 use texts::Caption;
+use texts::Label;
 
 use gitvane_core::remote_routing::is_outcome_unknown;
 use gpui::{App, AsyncApp, Context, Entity, SharedString, WeakEntity};
@@ -290,7 +291,7 @@ impl RepositoryView {
 
     pub(super) fn warn(
         &self,
-        summary: impl Into<SharedString>,
+        summary: impl Into<Label>,
         detail: Option<String>,
         cx: &mut Context<Self>,
     ) {
@@ -732,7 +733,7 @@ pub(super) fn job_outcome(outcome: &Result<TransportResult>) -> JobOutcome {
 impl RepositoryView {
     pub(super) fn report_missing_files(
         &mut self,
-        summary: impl Into<SharedString>,
+        summary: impl Into<Label>,
         contents: MissingContents,
         cx: &mut Context<Self>,
     ) {

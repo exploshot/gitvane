@@ -1371,7 +1371,7 @@ impl MessageCentre {
                 self.publish(
                     MessageOrigin::keyed(key, Some(repository.clone())),
                     MessageSeverity::Error,
-                    SharedString::from((*line).to_owned()),
+                    Label::from((*line).to_owned()),
                     Some(detail),
                     None,
                     cx,

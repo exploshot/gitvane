@@ -67,12 +67,12 @@ fn idle_state(model: &AgentRunsModel) -> Div {
     )
 }
 
-fn window_button(
+fn window_button<L: Into<Caption>>(
     id: &'static str,
-    label: impl Into<Caption>,
+    label: L,
     window: AgentWindow,
     on_action: &Handler,
-) -> impl IntoElement + use<> {
+) -> impl IntoElement + use<L> {
     let label: Caption = label.into();
     button(
         ButtonKind::Ghost,

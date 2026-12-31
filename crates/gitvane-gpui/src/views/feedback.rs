@@ -5,6 +5,7 @@ use crate::organisms::modal_around;
 use crate::views::bind;
 use std::path::PathBuf;
 use std::sync::Arc;
+use texts::Label;
 
 use gitvane_core::feedback;
 use gpui::prelude::*;
@@ -330,7 +331,7 @@ impl FeedbackView {
     fn push(
         &self,
         severity: MessageSeverity,
-        summary: impl Into<gpui::SharedString>,
+        summary: impl Into<Label>,
         detail: Option<String>,
         cx: &mut Context<Self>,
     ) {

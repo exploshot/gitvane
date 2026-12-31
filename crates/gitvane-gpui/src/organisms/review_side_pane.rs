@@ -142,7 +142,7 @@ fn side_tab(
         if more_loading { copy::review_count_loading_more(count) } else { count.to_string() }
     });
     let hint = match &count {
-        Some(count) => copy::review_tab_hint(tab.label, count),
+        Some(count) => copy::review_tab_hint(&tab.label, count),
         None => tab.label.to_owned(),
     };
     pressable(

@@ -8,6 +8,7 @@ use gpui::prelude::*;
 use std::path::PathBuf;
 use std::rc::Rc;
 use texts::Caption;
+use texts::Label;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -631,7 +632,7 @@ impl RepositoryView {
 
     pub(crate) fn report_operation_error(
         &mut self,
-        summary: impl Into<SharedString>,
+        summary: impl Into<Label>,
         error: &Error,
         cx: &mut Context<Self>,
     ) {
@@ -640,7 +641,7 @@ impl RepositoryView {
 
     pub(super) fn report_read_error(
         &mut self,
-        summary: impl Into<SharedString>,
+        summary: impl Into<Label>,
         error: &Error,
         cx: &mut Context<Self>,
     ) {
@@ -651,7 +652,7 @@ impl RepositoryView {
 
     pub(super) fn report_operation_error_with_action(
         &mut self,
-        summary: impl Into<SharedString>,
+        summary: impl Into<Label>,
         error: &Error,
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
@@ -680,7 +681,7 @@ impl RepositoryView {
         })
     }
 
-    pub(super) fn announce(&mut self, line: impl Into<SharedString>, cx: &mut Context<Self>) {
+    pub(super) fn announce(&mut self, line: impl Into<Label>, cx: &mut Context<Self>) {
         push_severity(&self.messages, MessageSeverity::Info, line, None, None, cx);
     }
 

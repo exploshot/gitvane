@@ -74,7 +74,7 @@ pub fn dependency_facet_chip(
                 chip.hover(|chip| chip.bg(rgb(palette.wash_hover)))
             }
         })
-        .child(SharedString::from(label))
+        .child(label.into())
         .child(
             div()
                 .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))

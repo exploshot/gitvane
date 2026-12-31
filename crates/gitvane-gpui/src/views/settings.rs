@@ -124,7 +124,7 @@ pub(super) fn report_row_failures(
             messages,
             element_ids::MANAGED_LOAD_GROUP,
             Some(row.id.clone()),
-            summary,
+            *summary,
             detail.clone(),
             cx,
         );

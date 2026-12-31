@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -11,18 +12,21 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, PreviewImageRefusal, Result};
 use shared_types::preview::PreviewUnavailable;
+use shared_types::preview_images::PreviewImagePin;
 use shared_types::preview_services::PREVIEW_SERVICES_VM_DISK_BYTES;
 use shared_types::preview_services::{
     PREVIEW_SERVICES_MAX_RESTARTS, PreviewDependencyCondition, PreviewPlanHealthcheck,
     PreviewPlanService, PreviewPlanSource, PreviewPlanValue,
 };
 use store::SqlStore;
-use store::guest_layer_cache::GuestLayerCache;
+use store::guest_layer_cache::{GuestLayerCache, PreviewImageRecord};
 
-use crate::agent_run_microvm::LayerBuildStopped;
+use crate::agent_run_microvm::{LayerBuildOutput, LayerBuildStopped};
 use crate::blocking::run_blocking;
 use crate::preview_images::{PreviewImagePlan, image_architecture};
-use crate::preview_service_disk::{ServiceDiskHost, ServiceImage, image_document};
+use crate::preview_service_disk::{
+    ServiceBuild, ServiceDiskHost, ServiceDiskSources, ServiceImage, image_document,
+};
 
 const STATE_KEY_DOMAIN: &[u8] = b"gitvane-preview-state-2";
 const PREPARE_OPERATION: &str = "preview-service-start";
@@ -31,6 +35,7 @@ const PLAN_VERSION: u32 = 1;
 const EXEC_TEST: &str = "CMD";
 const SHELL_TEST: &str = "CMD-SHELL";
 const NO_TEST: &str = "NONE";
+const BASE_LAYOUT_PREFIX: &str = "base-";
 const SHELL: [&str; 2] = ["/bin/sh", "-c"];
 const STOP_SIGNAL: &str = "SIGTERM";
 const STOP_SECONDS: u32 = 10;
@@ -50,11 +55,18 @@ pub type PreviewServicesPreparation<'a> = Pin<
     >,
 >;
 
+pub struct PreviewServiceSources {
+    pub directory: String,
+    pub workspace: PathBuf,
+    pub hosts: Vec<String>,
+    pub output: LayerBuildOutput,
+}
+
 pub trait PreviewServiceStarter: Send + Sync {
     fn prepare<'a>(
         &'a self,
         plan: &'a PreviewImagePlan,
-        directory: String,
+        sources: PreviewServiceSources,
         stopped: LayerBuildStopped,
     ) -> PreviewServicesPreparation<'a>;
 }
@@ -65,7 +77,7 @@ impl PreviewServiceStarter for UnavailableServiceStarter {
     fn prepare<'a>(
         &'a self,
         _plan: &'a PreviewImagePlan,
-        _directory: String,
+        _sources: PreviewServiceSources,
         _stopped: LayerBuildStopped,
     ) -> PreviewServicesPreparation<'a> {
         Box::pin(async { Ok(Err(PreviewUnavailable::ServiceGuestImage)) })
@@ -81,7 +93,25 @@ pub(crate) struct NativeServiceStarter {
 
 struct Prepared {
     images: Vec<ServiceImage>,
-    plan: Vec<u8>,
+    bases: Vec<ServiceImage>,
+    builds: Vec<ServiceBuild>,
+    documents: BTreeMap<String, Value>,
+}
+
+fn fetched_pin<'a>(
+    cache: &GuestLayerCache,
+    record: &'a PreviewImageRecord,
+    (image, architecture): (&str, &str),
+) -> Result<Option<&'a PreviewImagePin>> {
+    let held =
+        record.pins.iter().find(|pin| pin.image == image && pin.architecture == architecture);
+    let Some(pin) = held else { return Ok(None) };
+    for blob in pin.blobs() {
+        if !cache.preview_blob_on_disk(blob)? {
+            return Ok(None);
+        }
+    }
+    Ok(Some(pin))
 }
 
 fn downloaded(
@@ -96,35 +126,69 @@ fn downloaded(
         return Ok(Err(PreviewUnavailable::ServiceImages));
     };
     let architecture = image_architecture()?;
-    let mut images = Vec::new();
-    let mut configured = Vec::new();
+    let fetched = |image: &str| fetched_pin(&cache, &record, (image, architecture));
+    let mut prepared = Prepared {
+        images: Vec::new(),
+        bases: Vec::new(),
+        builds: Vec::new(),
+        documents: BTreeMap::new(),
+    };
+    let mut layouts: BTreeMap<&str, String> = BTreeMap::new();
     for service in &plan.services {
-        let Some(pin) = record
-            .pins
-            .iter()
-            .find(|pin| pin.image == service.image && pin.architecture == architecture)
-        else {
-            return Ok(Err(PreviewUnavailable::ServiceImages));
-        };
-        for blob in pin.blobs() {
-            if !cache.preview_blob_on_disk(blob)? {
+        let Some(build) = &service.build else {
+            let Some(pin) = fetched(service.image.as_str())? else {
                 return Ok(Err(PreviewUnavailable::ServiceImages));
-            }
+            };
+            let document = image_document(&cache, pin, &pin.config)?;
+            prepared.documents.insert(service.name.clone(), document);
+            prepared.images.push(ServiceImage { service: service.name.clone(), pin: pin.clone() });
+            continue;
+        };
+        let mut bases = Vec::new();
+        for base in &build.bases {
+            let Some(pin) = fetched(base.as_str())? else {
+                return Ok(Err(PreviewUnavailable::ServiceImages));
+            };
+            let next = format!("{BASE_LAYOUT_PREFIX}{}", layouts.len());
+            let layout = layouts.entry(base).or_insert_with(|| {
+                prepared.bases.push(ServiceImage { service: next.clone(), pin: pin.clone() });
+                next
+            });
+            bases.push((base.clone(), layout.clone()));
         }
-        configured.push((service, image_document(&cache, pin, &pin.config)?));
-        images.push(ServiceImage { service: service.name.clone(), pin: pin.clone() });
+        let service = service.name.clone();
+        prepared.builds.push(ServiceBuild { service, build: build.clone(), bases });
     }
-    Ok(Ok(Prepared { images, plan: guest_service_plan(&configured)? }))
+    Ok(Ok(prepared))
+}
+
+fn planned(
+    services: &[PreviewPlanService],
+    documents: &BTreeMap<String, Value>,
+    configs: &BTreeMap<String, Value>,
+) -> Result<Vec<u8>> {
+    let configured = services
+        .iter()
+        .map(|service| {
+            let document = match configs.get(&service.name) {
+                Some(config) => json!({"config": config}),
+                None => documents.get(&service.name).cloned().ok_or_else(|| unreadable(service))?,
+            };
+            Ok((service, document))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    guest_service_plan(&configured)
 }
 
 impl PreviewServiceStarter for NativeServiceStarter {
     fn prepare<'a>(
         &'a self,
         plan: &'a PreviewImagePlan,
-        directory: String,
+        sources: PreviewServiceSources,
         stopped: LayerBuildStopped,
     ) -> PreviewServicesPreparation<'a> {
         Box::pin(async move {
+            let PreviewServiceSources { directory, workspace, hosts, output } = sources;
             let manifest = crate::guest_layers::base_manifest(&self.data_dir)?;
             if manifest.preview_services() != Some(PREVIEW_SERVICES_CONTRACT) {
                 return Ok(Err(PreviewUnavailable::ServiceGuestImage));
@@ -133,25 +197,32 @@ impl PreviewServiceStarter for NativeServiceStarter {
             let held = plan.clone();
             let prepared =
                 run_blocking(PREPARE_OPERATION, move || downloaded(&data_dir, &held)).await?;
-            let Prepared { images, plan: guest_plan } = match prepared {
+            let Prepared { images, bases, builds, documents } = match prepared {
                 Ok(prepared) => prepared,
                 Err(reason) => return Ok(Err(reason)),
             };
-            let names = images.iter().map(|image| image.service.clone()).collect();
+            let names = plan.services.iter().map(|service| service.name.clone()).collect();
+            let hosts = match builds.is_empty() {
+                true => Vec::new(),
+                false => hosts,
+            };
             let ports = published_ports(&plan.services);
             let host = ServiceDiskHost {
                 resource_dir: self.resource_dir.clone(),
                 data_dir: self.data_dir.clone(),
                 store: Arc::clone(&self.store),
-                gateway: (self.install_gateways)(&[])?,
+                gateway: (self.install_gateways)(&hosts)?,
             };
-            let disk = host.service_disk(images, stopped).await?;
+            let sources = ServiceDiskSources { images, bases, builds, workspace, output };
+            let disk = host.service_disk(sources, stopped).await?;
+            let guest_plan = planned(&plan.services, &documents, &disk.configs)?;
             let versions: Vec<_> = std::iter::once(manifest.rootfs_sha256())
                 .chain(manifest.layers().iter().map(|layer| layer.sha256()))
                 .collect();
-            let machine = (versions.join(":"), disk.sha256.as_slice());
+            let machine = (versions.join(":"), disk.identity.as_bytes());
             let state = preview_state_key(plan, machine, &guest_plan)
                 .map(|key| PreviewStateSlot { app_data: self.data_dir.clone(), key });
+            let disk = disk.layer;
             Ok(Ok(PreviewServicesLaunch { disk, plan: guest_plan, names, directory, ports, state }))
         })
     }

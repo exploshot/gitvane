@@ -100,6 +100,7 @@ pub mod pr_flow_insights;
 pub mod presence;
 pub mod preview;
 pub mod preview_adapter;
+pub mod preview_build;
 pub mod preview_configuration;
 pub mod preview_guest_layers;
 pub mod preview_images;

@@ -36,7 +36,9 @@ use workspace_runtime::preview_adapter::{existing_source_paths, read_report};
 use workspace_runtime::preview_configuration::preview_configuration;
 use workspace_runtime::preview_guest_layers::{GuestLayerProvision, PreviewGuestLayers};
 use workspace_runtime::preview_images::PreviewImagePlan;
-use workspace_runtime::preview_service_start::{PreviewServiceStarter, PreviewServicesPreparation};
+use workspace_runtime::preview_service_start::{
+    PreviewServiceSources, PreviewServiceStarter, PreviewServicesPreparation,
+};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -1723,7 +1725,7 @@ impl PreviewServiceStarter for FakeServiceStarter {
     fn prepare<'a>(
         &'a self,
         plan: &'a PreviewImagePlan,
-        directory: String,
+        sources: PreviewServiceSources,
         stopped: LayerBuildStopped,
     ) -> PreviewServicesPreparation<'a> {
         let names = plan.services.iter().map(|service| service.name.clone()).collect();
@@ -1737,6 +1739,8 @@ impl PreviewServiceStarter for FakeServiceStarter {
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
+            (sources.output)(b"gitvane: building the service db\n");
+            let directory = sources.directory;
             let disk = GuestLayerDisk::new(
                 "user".to_owned(),
                 PathBuf::from("/unused/services.squashfs"),
@@ -1837,6 +1841,12 @@ async fn a_preview_hands_its_backend_services_to_a_larger_machine() {
         assert_eq!(frontend.ports[0].published, Some(8080));
         assert_eq!(frontend.ports[0].container, 5173);
     }
+    let PreviewSessionOutcome::Session(running) =
+        fixture.service.session(fixture.identity.clone()).expect("session")
+    else {
+        panic!("session unavailable");
+    };
+    assert!(running.logs.starts_with(b"gitvane: building the service db\n"));
     fixture.service.stop(fixture.identity, session.generation).expect("stop");
 }
 

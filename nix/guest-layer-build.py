@@ -22,6 +22,9 @@ MOUNT_POINT = '/run/gitvane/layers/user'
 DEVICE = '/dev/vdg'
 IMAGE_NAME = 'layer.squashfs'
 MANIFEST_NAME = 'manifest.json'
+BUILDS_NAME = 'builds.json'
+CONFIGS_NAME = 'images.json'
+OUT_OF_MEMORY = (-9, 137)
 SQUASHFS_TIME = '1'
 IMAGE_PATTERN = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,62}')
 # first owner inside every service, unmapped everywhere else in the guest
@@ -34,10 +37,11 @@ def parse_arguments():
     parser = argparse.ArgumentParser()
     parser.add_argument('--name', required=True)
     parser.add_argument('--nixpkgs-revision', required=True)
-    source = parser.add_mutually_exclusive_group(required=True)
+    source = parser.add_mutually_exclusive_group()
     source.add_argument('--packages')
     source.add_argument('--flake-ref')
     source.add_argument('--images')
+    parser.add_argument('--builds', action='store_true')
     arguments = parser.parse_args()
     if NAME_PATTERN.fullmatch(arguments.name) is None:
         parser.error('invalid layer name')
@@ -45,6 +49,12 @@ def parse_arguments():
         parser.error('invalid nixpkgs revision')
     if arguments.nixpkgs_revision != os.environ.get(NIXPKGS_REVISION_ENV):
         parser.error('nixpkgs revision does not match the base image')
+    if arguments.builds:
+        if arguments.packages is not None or arguments.flake_ref is not None:
+            parser.error('builds only go with images')
+    elif all(value is None for value in (arguments.images, arguments.packages,
+                                         arguments.flake_ref)):
+        parser.error('nothing to build')
     if arguments.images is not None:
         images = arguments.images.split(',')
         if len(set(images)) != len(images) \
@@ -54,6 +64,8 @@ def parse_arguments():
         packages = arguments.packages.split(',')
         if not packages or any(ATTRIBUTE_PATTERN.fullmatch(value) is None for value in packages):
             parser.error('invalid package attribute')
+    elif arguments.flake_ref is None:
+        pass
     elif not arguments.flake_ref.startswith(FLAKE_PREFIX) or ATTRIBUTE_PATTERN.fullmatch(
             arguments.flake_ref[len(FLAKE_PREFIX):]) is None:
         parser.error('flake ref must be nixpkgs#<attribute>')
@@ -69,7 +81,54 @@ def reset_build_directory():
         shutil.rmtree(BUILD_DIRECTORY)
 
 
-def unpack_images(images):
+def bind_rootfs(buildah, name, container):
+    target = BUILD_DIRECTORY / 'root/services' / name / 'rootfs'
+    target.mkdir(parents=True)
+    run('mount', '--bind', run(*buildah, 'mount', container).strip(), str(target))
+
+
+def build_command(buildah, policy, tag, build, environment):
+    context = OUTPUT_DIRECTORY / build['context']
+    command = [*buildah, 'build', '--signature-policy', str(policy), '--pull=never',
+               '--isolation', 'chroot', '--network', 'host', '--format', 'docker',
+               '--tag', tag, '--file', str(context / build['dockerfile'])]
+    if environment:
+        authority = environment['SSL_CERT_FILE']
+        command += ['--volume', f'{authority}:{authority}:ro']
+    for name, value in environment.items():
+        command += ['--env', f'{name}={value}']
+    for name, value in build['args'].items():
+        command += ['--build-arg', f'{name}={value}']
+    if build['target'] is not None:
+        command += ['--target', build['target']]
+    return [*command, str(context)]
+
+
+def build_service(buildah, policy, build, environment):
+    name = build['service']
+    if IMAGE_PATTERN.fullmatch(name) is None:
+        raise ValueError('invalid image name')
+    for base in build['bases']:
+        pulled = run(*buildah, 'pull', '--quiet', '--signature-policy', str(policy),
+                     f'oci:{OUTPUT_DIRECTORY / base["layout"]}').strip()
+        run(*buildah, 'tag', pulled, base['reference'])
+    tag = f'gitvane-built-{name.lower()}:preview'
+    print(f'gitvane: building the service {name}', flush=True)
+    status = subprocess.run(build_command(buildah, policy, tag, build, environment)).returncode
+    if status != 0:
+        need = ('needs more memory than the builder has' if status in OUT_OF_MEMORY
+                else f'failed with status {status}, see the lines above')
+        raise ValueError(f'the build of the service {name} {need}')
+    container = run(*buildah, 'from', '--pull=never', '--signature-policy', str(policy),
+                    tag).strip()
+    bind_rootfs(buildah, name, container)
+    config = json.loads(run(*buildah, 'inspect', '--type', 'image', tag))['Docker']['config']
+    config['Env'] = [entry for entry in config.get('Env') or []
+                     if entry.partition('=')[0] not in environment]
+    return config
+
+
+def unpack_images(images, builds):
     reset_build_directory()
     storage = BUILD_DIRECTORY / 'storage'
     storage.mkdir(parents=True)
@@ -81,16 +140,22 @@ def unpack_images(images):
     for name in images:
         container = run(*buildah, 'from', '--signature-policy', str(policy),
                         f'oci:{OUTPUT_DIRECTORY}/images/{name}').strip()
-        target = BUILD_DIRECTORY / 'root/services' / name / 'rootfs'
-        target.mkdir(parents=True)
-        run('mount', '--bind', run(*buildah, 'mount', container).strip(), str(target))
+        bind_rootfs(buildah, name, container)
+    configs = {entry['service']: build_service(buildah, policy, entry, builds['environment'])
+               for entry in builds['builds']}
+    if configs:
+        (OUTPUT_DIRECTORY / CONFIGS_NAME).write_text(json.dumps(configs))
 
 
 def build(arguments):
-    if arguments.images is not None:
-        images = arguments.images.split(',')
-        unpack_images(images)
-        publish(arguments, images, SERVICE_OPTIONS)
+    if arguments.images is not None or arguments.builds:
+        images = arguments.images.split(',') if arguments.images is not None else []
+        builds = {'environment': {}, 'builds': []}
+        if arguments.builds:
+            builds = json.loads((OUTPUT_DIRECTORY / BUILDS_NAME).read_text())
+        unpack_images(images, builds)
+        publish(arguments, images + [entry['service'] for entry in builds['builds']],
+                SERVICE_OPTIONS)
         return
     attrs = arguments.packages.split(',') if arguments.packages is not None else [
         arguments.flake_ref[len(FLAKE_PREFIX):]]

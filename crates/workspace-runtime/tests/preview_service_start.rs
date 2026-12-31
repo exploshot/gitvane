@@ -17,6 +17,7 @@ fn database() -> PreviewPlanService {
         name: "db".to_owned(),
         aliases: vec!["database".to_owned()],
         image: "postgres:16".to_owned(),
+        build: None,
         entrypoint: None,
         command: None,
         environment: vec![("POSTGRES_DB".to_owned(), value("app"))],

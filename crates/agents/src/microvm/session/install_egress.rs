@@ -24,7 +24,7 @@ const REGISTRY_ENVIRONMENT: [(&str, &str); 14] = [
 pub type InstallGatewayFactory = dyn Fn(&[String]) -> Result<Arc<dyn SessionGateway>> + Send + Sync;
 pub(crate) type InstallEgressLog = dyn Fn(&str) + Send + Sync;
 
-pub(crate) fn registry_environment() -> impl Iterator<Item = (OsString, OsString)> {
+pub fn registry_environment() -> impl Iterator<Item = (OsString, OsString)> {
     REGISTRY_ENVIRONMENT.into_iter().map(|(name, value)| (name.into(), value.into()))
 }
 
@@ -84,12 +84,16 @@ impl EgressPeer for InstallPeer {
         Box::pin(async move {
             if let GatewayEgressVerdict::Denied(reason) = decision.verdict {
                 let host = decision.host.as_str();
-                let why = refusal_words(reason);
-                (self.log)(&format!("gitvane: connection to {host} refused: {why}\n"));
+                (self.log)(&refused_connection(host, reason));
             }
             Ok(true)
         })
     }
+}
+
+pub fn refused_connection(host: &str, reason: EgressDenyReason) -> String {
+    let why = refusal_words(reason);
+    format!("gitvane: connection to {host} refused: {why}\n")
 }
 
 fn refusal_words(reason: EgressDenyReason) -> &'static str {

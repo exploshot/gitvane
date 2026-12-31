@@ -10,15 +10,20 @@ use shared_types::preview_recipe::{
 };
 use shared_types::preview_services::{
     MAX_PREVIEW_PLAN_ENTRIES, MAX_PREVIEW_PLAN_VALUE_BYTES, PreviewDependencyCondition,
-    PreviewPlanDependency, PreviewPlanFrontend, PreviewPlanHealthcheck, PreviewPlanMount,
-    PreviewPlanPort, PreviewPlanService, PreviewPlanSource, PreviewPlanValue, PreviewServiceLimits,
-    PreviewServicePlan, PreviewServiceRefusal as Refusal,
+    PreviewPlanBuild, PreviewPlanDependency, PreviewPlanFrontend, PreviewPlanHealthcheck,
+    PreviewPlanMount, PreviewPlanPort, PreviewPlanService, PreviewPlanSource, PreviewPlanValue,
+    PreviewServiceLimits, PreviewServicePlan, PreviewServiceRefusal as Refusal,
 };
 
+use crate::preview_build::dockerfile_bases;
 use crate::preview_recipe::{compose_document, container_port, fingerprint, join, read, within};
 
 const MAX_CONTAINER_NAME_BYTES: usize = 63;
 const DOTENV: &str = ".env";
+const DOCKERFILE: &str = "Dockerfile";
+const BUILT_IMAGE_PREFIX: &str = "gitvane-built/";
+const PRIVATE_BUILD_SETTINGS: [&str; 4] =
+    ["secrets", "ssh", "additional_contexts", "dockerfile_inline"];
 const EXTENSION_PREFIX: &str = "x-";
 const CONTAINER_SOCKETS: [&str; 3] = ["docker.sock", "podman.sock", "containerd.sock"];
 const DEVICE_SETTINGS: [&str; 4] = ["devices", "gpus", "device_cgroup_rules", "runtime"];
@@ -184,7 +189,7 @@ fn variable_byte(character: &char) -> bool {
     character.is_ascii_alphanumeric() || *character == '_'
 }
 
-fn interpolate(
+pub(crate) fn interpolate(
     text: &str,
     variables: &BTreeMap<String, String>,
     missing: &mut BTreeSet<String>,
@@ -356,21 +361,113 @@ fn platform_fits(platform: &str) -> bool {
     }
 }
 
-fn image(body: &Map<String, Value>, refusals: &mut Refusals) -> Option<String> {
+struct Planned {
+    image: String,
+    build: Option<PreviewPlanBuild>,
+}
+
+fn build_arguments(
+    source: &Source<'_, '_>,
+    value: Option<&Value>,
+) -> Vec<(String, PreviewPlanValue)> {
+    let entries: Vec<(String, Option<String>)> = match value {
+        Some(Value::Object(map)) => {
+            map.iter().map(|(name, value)| (name.clone(), scalar(value))).collect()
+        }
+        Some(Value::Array(list)) => list
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|entry| match entry.split_once('=') {
+                Some((name, value)) => (name.to_owned(), Some(value.to_owned())),
+                None => (entry.to_owned(), None),
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    entries
+        .into_iter()
+        .take(MAX_PREVIEW_PLAN_ENTRIES)
+        .filter_map(|(name, value)| {
+            let value = value.or_else(|| source.variables.get(&name).cloned())?;
+            Some((name, PreviewPlanValue::new(value)))
+        })
+        .collect()
+}
+
+fn build(
+    source: &Source<'_, '_>,
+    value: &Value,
+    refusals: &mut Refusals,
+) -> Result<Option<PreviewPlanBuild>, PreviewRejection> {
+    let settings = value.as_object();
+    for key in settings.into_iter().flat_map(Map::keys) {
+        if PRIVATE_BUILD_SETTINGS.contains(&key.as_str()) {
+            refusals.add(Refusal::UnsupportedSetting(format!("build.{key}")));
+        }
+    }
+    let written = |key: &str| settings.and_then(|map| map.get(key)?.as_str());
+    let context = match value.as_str().or_else(|| written("context")) {
+        Some(context) => context,
+        None => ".",
+    };
+    if context.contains("://") || context.starts_with("git@") {
+        refusals.add(Refusal::RemoteBuild);
+        return Ok(None);
+    }
+    let dockerfile = match written("dockerfile") {
+        Some(dockerfile) => dockerfile,
+        None => DOCKERFILE,
+    };
+    let context = within(source.directory, context);
+    let inside = context.and_then(|context| {
+        let dockerfile = within(&context, dockerfile)?;
+        Some((context, dockerfile))
+    });
+    let Some((context, path)) = inside else {
+        refusals.add(Refusal::OutsideRepository);
+        return Ok(None);
+    };
+    let Some(text) = read(source.reader, &path)? else {
+        refusals.add(Refusal::MissingDockerfile(path));
+        return Ok(None);
+    };
+    let args = build_arguments(source, settings.and_then(|map| map.get("args")));
+    let given =
+        args.iter().map(|(name, value)| (name.clone(), value.expose().to_owned())).collect();
+    let bases = match dockerfile_bases(&text, &given) {
+        Ok(bases) => bases,
+        Err(refusal) => {
+            refusals.add(refusal);
+            return Ok(None);
+        }
+    };
+    let Some(dockerfile) = path.strip_prefix(&join(&context, "")) else {
+        refusals.add(Refusal::UnsupportedSetting("build.dockerfile".to_owned()));
+        return Ok(None);
+    };
+    let dockerfile = dockerfile.to_owned();
+    let target = written("target").map(str::to_owned);
+    Ok(Some(PreviewPlanBuild { context, dockerfile, args, target, bases }))
+}
+
+fn image(
+    source: &Source<'_, '_>,
+    name: &str,
+    body: &Map<String, Value>,
+    refusals: &mut Refusals,
+) -> Result<Option<Planned>, PreviewRejection> {
     if body.get("platform").and_then(Value::as_str).is_some_and(|value| !platform_fits(value)) {
         refusals.add(Refusal::Platform);
     }
-    if let Some(build) = body.get("build").filter(|build| !is_unset(build)) {
-        let context = build.as_str().or_else(|| build.get("context").and_then(Value::as_str));
-        let remote =
-            context.is_some_and(|context| context.contains("://") || context.starts_with("git@"));
-        refusals.add(match remote {
-            true => Refusal::RemoteBuild,
-            false => Refusal::BuiltFromSource,
-        });
-        return None;
-    }
     let image = body.get("image").and_then(Value::as_str).filter(|image| !image.is_empty());
+    if let Some(value) = body.get("build").filter(|value| !is_unset(value)) {
+        let image = match image {
+            Some(image) => image.to_owned(),
+            None => format!("{BUILT_IMAGE_PREFIX}{name}"),
+        };
+        let build = build(source, value, refusals)?;
+        return Ok(build.map(|build| Planned { image, build: Some(build) }));
+    }
     match image {
         None => refusals.add(Refusal::NoImage),
         Some(image) if refusals.0.is_empty() && PreviewImageReference::parse(image).is_none() => {
@@ -378,7 +475,7 @@ fn image(body: &Map<String, Value>, refusals: &mut Refusals) -> Option<String> {
         }
         Some(_) => {}
     }
-    image.map(str::to_owned)
+    Ok(image.map(|image| Planned { image: image.to_owned(), build: None }))
 }
 
 fn memory(body: &Map<String, Value>, refusals: &mut Refusals) -> Option<u64> {
@@ -764,10 +861,11 @@ fn planned_service(
         unset: unset_variables(refusals),
     };
     declared_as.insert(name.to_owned(), settings);
-    Ok(image(body, refusals).map(|image| PreviewPlanService {
+    Ok(image(source, name, body, refusals)?.map(|Planned { image, build }| PreviewPlanService {
         name: name.to_owned(),
         aliases,
         image,
+        build,
         entrypoint,
         command,
         environment,

@@ -59,7 +59,8 @@ class GuestLayerBuildTests(unittest.TestCase):
                 return str(package) + '\n'
 
             arguments = SimpleNamespace(name='tools', nixpkgs_revision=REVISION,
-                                        packages='tool', flake_ref=None, images=None)
+                                        packages='tool', flake_ref=None, images=None,
+                                        builds=False)
             with mock.patch.dict(os.environ, {builder.NIXPKGS_SOURCE_ENV: str(source)}), \
                     mock.patch.object(builder, 'GUEST_STORE', store), \
                     mock.patch.object(builder, 'BUILD_DIRECTORY', build), \
@@ -74,6 +75,37 @@ class GuestLayerBuildTests(unittest.TestCase):
             self.assertTrue((build / 'root/bin/tool').is_symlink())
             self.assertEqual((build / 'root/nix/store/source-text').read_bytes(), b'source')
             self.assertEqual(manifest['shippedBytes'], (output / builder.IMAGE_NAME).stat().st_size)
+
+    def test_builds_a_service_from_its_dockerfile_and_keeps_its_configuration(self):
+        commands, built = [], []
+
+        def run(*command):
+            commands.append(command)
+            if 'inspect' in command:
+                return json.dumps({'Docker': {'config': {
+                    'Cmd': ['serve'], 'Env': ['PATH=/bin', 'HTTPS_PROXY=http://proxy']}}})
+            return 'id\n'
+
+        def process(command):
+            built.append(command)
+            return SimpleNamespace(returncode=status)
+
+        build = {'service': 'api', 'context': 'contexts/api', 'dockerfile': 'Dockerfile',
+                 'args': {'PROFILE': 'dev'}, 'target': None,
+                 'bases': [{'reference': 'rust:1-slim', 'layout': 'images/base-0'}]}
+        environment = {'HTTPS_PROXY': 'http://proxy', 'SSL_CERT_FILE': '/run/ca.pem'}
+        with mock.patch.object(builder, 'run', side_effect=run), \
+                mock.patch.object(builder.subprocess, 'run', side_effect=process), \
+                mock.patch.object(builder, 'bind_rootfs'):
+            status = 0
+            config = builder.build_service(('buildah',), 'policy', build, environment)
+            status = 137
+            with self.assertRaisesRegex(ValueError, 'service api needs more memory'):
+                builder.build_service(('buildah',), 'policy', build, environment)
+        self.assertEqual(config, {'Cmd': ['serve'], 'Env': ['PATH=/bin']})
+        self.assertIn(('buildah', 'tag', 'id', 'rust:1-slim'), commands)
+        self.assertIn('--pull=never', built[0])
+        self.assertIn('PROFILE=dev', built[0])
 
 
 if __name__ == '__main__':

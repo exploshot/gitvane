@@ -11,6 +11,7 @@ use shared_types::preview_recipe::PreviewRecipeSource;
 use shared_types::preview_services::{PreviewServicePlan, PreviewServiceRefusal};
 use shared_types::repository_configuration::ResolutionContext;
 use std::path::Path;
+use workspace_runtime::preview_build::{copy_build_context, dockerfile_bases};
 use workspace_runtime::preview_configuration::{
     parse_preview_yaml, preview_configuration, write_preview_configuration,
 };
@@ -419,7 +420,7 @@ fn a_service_plan_refuses_what_the_preview_cannot_run() {
         ("platform: windows/amd64", PreviewServiceRefusal::Platform),
         ("deploy: {replicas: 3}", PreviewServiceRefusal::Swarm),
         ("extends: {service: base}", PreviewServiceRefusal::Extends),
-        ("build: .", PreviewServiceRefusal::BuiltFromSource),
+        ("build: .", PreviewServiceRefusal::MissingDockerfile("Dockerfile".to_owned())),
         ("profiles: [debug]", PreviewServiceRefusal::Profile),
         ("mem_limit: 64g", PreviewServiceRefusal::OverLimit),
         ("depends_on: [absent]", PreviewServiceRefusal::DependencyUnavailable),
@@ -490,4 +491,43 @@ fn kept_state_follows_the_files_that_shape_it_and_not_the_revision() {
     assert_ne!(first, migrated);
     let seeded = inputs(&[("db/seed.sql", "insert")]);
     assert_ne!(migrated, seeded);
+}
+
+#[test]
+fn a_dockerfile_names_the_images_it_builds_on() {
+    let text = "# syntax=docker/dockerfile:1\nARG RUST=1.97.0\nFROM rust:${RUST}-slim AS builder\n\
+                RUN <<END\nFROM nowhere\nEND\nRUN --mount=type=cache,target=/cache \\\n  make\n\
+                FROM scratch AS empty\nFROM debian:bookworm-slim\nCOPY --from=builder /a /a\n\
+                COPY --from=busybox:1 /bin /bin\n";
+    let bases = dockerfile_bases(text, &Default::default()).expect("bases");
+    assert_eq!(bases, ["rust:1.97.0-slim", "debian:bookworm-slim", "busybox:1"]);
+    let given = [("RUST".to_owned(), "1.90".to_owned())].into();
+    assert_eq!(dockerfile_bases(text, &given).expect("bases")[0], "rust:1.90-slim");
+    assert_eq!(
+        dockerfile_bases(
+            "FROM alpine\nRUN --mount=type=secret,id=token true\n",
+            &Default::default()
+        ),
+        Err(PreviewServiceRefusal::BuildSecret)
+    );
+    assert_eq!(
+        dockerfile_bases("FROM ${UNSET}\n", &Default::default()),
+        Err(PreviewServiceRefusal::UnresolvedBaseImage("${UNSET}".to_owned()))
+    );
+}
+
+#[test]
+fn a_build_context_is_copied_and_keyed_by_its_content() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    std::fs::create_dir_all(workspace.path().join("api/src")).expect("context");
+    std::fs::write(workspace.path().join("api/src/main.py"), "one").expect("source");
+    std::os::unix::fs::symlink("/etc/hosts", workspace.path().join("api/link")).expect("link");
+    let target = tempfile::tempdir().expect("target");
+    let first = copy_build_context(workspace.path(), "api", Some(target.path())).expect("copy");
+    assert!(target.path().join("link").symlink_metadata().expect("link").is_symlink());
+    assert_eq!(std::fs::read(target.path().join("src/main.py")).expect("copied"), b"one");
+    assert_eq!(copy_build_context(workspace.path(), "api", None).expect("digest"), first);
+    std::fs::write(workspace.path().join("api/src/main.py"), "two").expect("change");
+    assert_ne!(copy_build_context(workspace.path(), "api", None).expect("digest"), first);
+    assert!(copy_build_context(workspace.path(), "..", None).is_err());
 }

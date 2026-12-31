@@ -631,6 +631,7 @@ fn a_service_disk_is_kept_by_its_key_until_newer_disks_push_it_out() {
             key: format!("key-{number}"),
             sha256: format!("{:x}", Sha256::digest(&bytes)),
             bytes: bytes.len() as u64,
+            configs: Default::default(),
         };
         cache.install_preview_disk(disk.clone(), &source).expect("install disk");
         disk

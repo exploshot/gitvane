@@ -4,20 +4,21 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agents::microvm::backend::GuestLayerDisk;
-use agents::microvm::session::SessionGateway;
+use agents::microvm::session::{SessionGateway, registry_environment};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, PreviewImageRefusal, Result};
 use shared_types::preview_images::{
     MAX_PREVIEW_SERVICE_DISK_BYTES, PreviewImageBlob, PreviewImagePin,
 };
-use shared_types::preview_services::PREVIEW_SERVICES_VM_MEMORY_BYTES;
+use shared_types::preview_services::{PREVIEW_SERVICES_VM_MEMORY_BYTES, PreviewPlanBuild};
 use store::SqlStore;
 use store::guest_layer_cache::{GuestLayerCache, PreviewServiceDisk};
 
-use crate::agent_run_microvm::{LayerBuild, LayerBuildStopped, MicroVmBundle};
+use crate::agent_run_microvm::{LayerBuild, LayerBuildOutput, LayerBuildStopped, MicroVmBundle};
 use crate::blocking::run_blocking;
 use crate::guest_layers::NIX_BUILDER_LAYER_NAME;
+use crate::preview_build::copy_build_context;
 
 const DISK_OPERATION: &str = "preview-service-disk";
 const DISK_SLOT: &str = "user";
@@ -27,6 +28,10 @@ const NAME_FLAG: &str = "--name";
 const REVISION_FLAG: &str = "--nixpkgs-revision";
 const IMAGES_FLAG: &str = "--images";
 const IMAGES_DIRECTORY: &str = "images";
+const BUILDS_FLAG: &str = "--builds";
+const BUILDS_FILE: &str = "builds.json";
+const CONFIGS_FILE: &str = "images.json";
+const CONTEXTS_DIRECTORY: &str = "contexts";
 const BLOB_DIRECTORY: &str = "blobs/sha256";
 const LAYOUT_FILE: &str = "oci-layout";
 const LAYOUT_INDEX_FILE: &str = "index.json";
@@ -45,6 +50,27 @@ const SHA256_BYTES: usize = 32;
 pub struct ServiceImage {
     pub service: String,
     pub pin: PreviewImagePin,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceBuild {
+    pub service: String,
+    pub build: PreviewPlanBuild,
+    pub bases: Vec<(String, String)>,
+}
+
+pub struct ServiceDiskSources {
+    pub images: Vec<ServiceImage>,
+    pub bases: Vec<ServiceImage>,
+    pub builds: Vec<ServiceBuild>,
+    pub workspace: PathBuf,
+    pub output: LayerBuildOutput,
+}
+
+pub struct ServiceDisk {
+    pub layer: GuestLayerDisk,
+    pub identity: String,
+    pub configs: BTreeMap<String, Value>,
 }
 
 pub struct ServiceDiskHost {
@@ -134,6 +160,124 @@ pub fn service_disk_key(images: &[ServiceImage], builder: &str) -> String {
     format!("{:x}", hasher.finalize())
 }
 
+fn definitions(builds: &[ServiceBuild]) -> Value {
+    builds
+        .iter()
+        .map(|held| {
+            let args: BTreeMap<_, _> =
+                held.build.args.iter().map(|(name, value)| (name, value.expose())).collect();
+            let bases: Vec<_> = held
+                .bases
+                .iter()
+                .map(|(reference, layout)| {
+                    json!({"reference": reference, "layout": format!("{IMAGES_DIRECTORY}/{layout}")})
+                })
+                .collect();
+            json!({
+                "service": held.service,
+                "context": format!("{CONTEXTS_DIRECTORY}/{}", held.service),
+                "dockerfile": held.build.dockerfile,
+                "args": args,
+                "target": held.build.target,
+                "bases": bases,
+            })
+        })
+        .collect()
+}
+
+fn unbuildable(service: &str, reason: &str) -> Error {
+    Error::PreviewServiceRefused { service: service.to_owned(), reason: reason.to_owned() }
+}
+
+impl ServiceDiskSources {
+    fn identity(&self, builder: &str) -> String {
+        let fetched: Vec<_> = self.images.iter().chain(&self.bases).cloned().collect();
+        let key = service_disk_key(&fetched, builder);
+        if self.builds.is_empty() {
+            return key;
+        }
+        let mut hasher = Sha256::new();
+        hasher.update(key);
+        hasher.update(definitions(&self.builds).to_string());
+        format!("{:x}", hasher.finalize())
+    }
+
+    fn content_key(&self, identity: &str) -> Result<String> {
+        if self.builds.is_empty() {
+            return Ok(identity.to_owned());
+        }
+        let mut hasher = Sha256::new();
+        hasher.update(identity);
+        for held in &self.builds {
+            let context = copy_build_context(&self.workspace, &held.build.context, None)
+                .map_err(|reason| unbuildable(&held.service, reason))?;
+            hasher.update(context);
+        }
+        Ok(format!("{:x}", hasher.finalize()))
+    }
+
+    fn write(&self, cache: &GuestLayerCache, root: &Path) -> Result<()> {
+        write_image_layouts(cache, root, &self.images)?;
+        write_image_layouts(cache, root, &self.bases)?;
+        if self.builds.is_empty() {
+            return Ok(());
+        }
+        let unwritten = |_: std::io::Error| refused(MicroVmRefusal::GuestLayerUnavailable);
+        for held in &self.builds {
+            let target = root.join(CONTEXTS_DIRECTORY).join(&held.service);
+            std::fs::create_dir_all(&target).map_err(unwritten)?;
+            copy_build_context(&self.workspace, &held.build.context, Some(&target))
+                .map_err(|reason| unbuildable(&held.service, reason))?;
+        }
+        let environment: BTreeMap<_, _> = registry_environment()
+            .map(|(name, value)| {
+                (name.to_string_lossy().into_owned(), value.to_string_lossy().into_owned())
+            })
+            .collect();
+        let document = json!({"environment": environment, "builds": definitions(&self.builds)});
+        std::fs::write(root.join(BUILDS_FILE), document.to_string()).map_err(unwritten)
+    }
+
+    fn scratch_bytes(&self) -> u64 {
+        if !self.builds.is_empty() {
+            return BUILD_SCRATCH_MAX_BYTES;
+        }
+        build_scratch_bytes(&self.images)
+    }
+
+    fn arguments(&self, revision: &str) -> Vec<OsString> {
+        let names: Vec<_> = self.images.iter().map(|image| image.service.as_str()).collect();
+        let mut arguments = vec![NAME_FLAG, DISK_NAME, REVISION_FLAG, revision];
+        let names = names.join(",");
+        if !names.is_empty() {
+            arguments.extend([IMAGES_FLAG, &names]);
+        }
+        if !self.builds.is_empty() {
+            arguments.push(BUILDS_FLAG);
+        }
+        arguments.into_iter().map(OsString::from).collect()
+    }
+}
+
+fn built_configs(path: &Path, builds: &[ServiceBuild]) -> Result<BTreeMap<String, Value>> {
+    if builds.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let unread = || refused(MicroVmRefusal::GuestLayerUnavailable);
+    let held = std::fs::symlink_metadata(path).map_err(|_| unread())?;
+    if !held.is_file() || held.len() > MAX_DOCUMENT_BYTES {
+        return Err(unread());
+    }
+    let bytes = std::fs::read(path).map_err(|_| unread())?;
+    let mut configs: BTreeMap<String, Value> =
+        serde_json::from_slice(&bytes).map_err(|_| unread())?;
+    configs.retain(|service, _| builds.iter().any(|build| build.service == *service));
+    match configs.len() == builds.len() {
+        true => Ok(configs),
+        false => Err(unread()),
+    }
+}
+
 fn build_scratch_bytes(images: &[ServiceImage]) -> u64 {
     let stored = images.iter().fold(0_u64, |total, image| total.saturating_add(image.pin.bytes()));
     stored
@@ -155,30 +299,34 @@ fn digest_bytes(value: &str) -> Result<[u8; SHA256_BYTES]> {
     Ok(digest)
 }
 
-fn cached_disk(data_dir: &Path, key: &str) -> Result<Option<GuestLayerDisk>> {
+fn cached_disk(
+    data_dir: &Path,
+    key: &str,
+) -> Result<Option<(GuestLayerDisk, BTreeMap<String, Value>)>> {
     let cache = GuestLayerCache::new(data_dir)?;
     let Some(disk) = cache.preview_disk(key)? else { return Ok(None) };
     let Some(path) = cache.verified_object(&disk.sha256, disk.bytes)? else { return Ok(None) };
     let lease = cache.lease_object(&disk.sha256)?;
     let digest = digest_bytes(&disk.sha256)?;
-    Ok(Some(
-        GuestLayerDisk::new(DISK_SLOT.to_owned(), path, digest, disk.bytes)
-            .with_lease(Arc::new(lease)),
-    ))
+    let layer = GuestLayerDisk::new(DISK_SLOT.to_owned(), path, digest, disk.bytes)
+        .with_lease(Arc::new(lease));
+    Ok(Some((layer, disk.configs)))
 }
 
 impl ServiceDiskHost {
-    async fn cached(&self, key: &str) -> Result<Option<GuestLayerDisk>> {
+    async fn cached(&self, key: &str, identity: &str) -> Result<Option<ServiceDisk>> {
         let data_dir = self.data_dir.clone();
         let key = key.to_owned();
-        run_blocking(DISK_OPERATION, move || cached_disk(&data_dir, &key)).await
+        let cached = run_blocking(DISK_OPERATION, move || cached_disk(&data_dir, &key)).await?;
+        let identity = identity.to_owned();
+        Ok(cached.map(|(layer, configs)| ServiceDisk { layer, identity, configs }))
     }
 
     pub async fn service_disk(
         &self,
-        images: Vec<ServiceImage>,
+        sources: ServiceDiskSources,
         stopped: LayerBuildStopped,
-    ) -> Result<GuestLayerDisk> {
+    ) -> Result<ServiceDisk> {
         let manifest = crate::guest_layers::base_manifest(&self.data_dir)?;
         let revision = manifest
             .nixpkgs_revision()
@@ -193,43 +341,49 @@ impl ServiceDiskHost {
             .find(|layer| layer.name() == NIX_BUILDER_LAYER_NAME)
             .ok_or_else(|| refused(MicroVmRefusal::GuestLayerUnavailable))?;
         let versions = format!("{}:{}", manifest.rootfs_sha256(), builder_layer.sha256());
-        let key = service_disk_key(&images, &versions);
+        let identity = sources.identity(&versions);
+        let (sources, key) = {
+            let identity = identity.clone();
+            run_blocking(DISK_OPERATION, move || {
+                let key = sources.content_key(&identity)?;
+                Ok((sources, key))
+            })
+            .await?
+        };
         let data_dir = self.data_dir.clone();
         let _operation = run_blocking(DISK_OPERATION, move || {
             GuestLayerCache::new(&data_dir)?.fetch_operation()
         })
         .await?;
-        if let Some(disk) = self.cached(&key).await? {
+        if let Some(disk) = self.cached(&key, &identity).await? {
             return Ok(disk);
         }
-        self.build(images, &key, &revision, (builder, stopped)).await?;
-        self.cached(&key).await?.ok_or_else(|| refused(MicroVmRefusal::GuestLayerUnavailable))
+        self.build(sources, &key, &revision, (builder, stopped)).await?;
+        self.cached(&key, &identity)
+            .await?
+            .ok_or_else(|| refused(MicroVmRefusal::GuestLayerUnavailable))
     }
 
     async fn build(
         &self,
-        images: Vec<ServiceImage>,
+        sources: ServiceDiskSources,
         key: &str,
         revision: &str,
         (builder, stopped): (GuestLayerDisk, LayerBuildStopped),
     ) -> Result<()> {
-        let names: Vec<_> = images.iter().map(|image| image.service.as_str()).collect();
-        let arguments =
-            [NAME_FLAG, DISK_NAME, REVISION_FLAG, revision, IMAGES_FLAG, &names.join(",")]
-                .into_iter()
-                .map(OsString::from)
-                .collect();
         let bundle =
             MicroVmBundle::locate_for_user_layer_build(&self.resource_dir, &self.data_dir)?
-                .with_capacity(PREVIEW_SERVICES_VM_MEMORY_BYTES, build_scratch_bytes(&images))?;
+                .with_capacity(PREVIEW_SERVICES_VM_MEMORY_BYTES, sources.scratch_bytes())?;
         let build = LayerBuild {
             task_ref: format!("{BUILD_TASK_REF_PREFIX}{key}"),
-            arguments,
+            arguments: sources.arguments(revision),
             builder,
             progress: Arc::new(|_| Ok(())),
             stopped,
             output_limit: MAX_PREVIEW_SERVICE_DISK_BYTES.saturating_add(DISK_MANIFEST_ROOM_BYTES),
+            output: Arc::clone(&sources.output),
         };
+        let builds = sources.builds.clone();
         let data_dir = self.data_dir.clone();
         let output = bundle
             .run_layer_builder(
@@ -238,7 +392,7 @@ impl ServiceDiskHost {
                 build,
                 move |worktree| {
                     run_blocking(DISK_OPERATION, move || {
-                        write_image_layouts(&GuestLayerCache::new(&data_dir)?, &worktree, &images)
+                        sources.write(&GuestLayerCache::new(&data_dir)?, &worktree)
                     })
                 },
             )
@@ -253,8 +407,13 @@ impl ServiceDiskHost {
                 MAX_PREVIEW_SERVICE_DISK_BYTES,
             )
             .and_then(|built| {
-                let disk =
-                    PreviewServiceDisk { key, sha256: built.sha256, bytes: built.shipped_bytes };
+                let configs = built_configs(&output.layer.with_file_name(CONFIGS_FILE), &builds)?;
+                let disk = PreviewServiceDisk {
+                    key,
+                    sha256: built.sha256,
+                    bytes: built.shipped_bytes,
+                    configs,
+                };
                 GuestLayerCache::new(&data_dir)?.install_preview_disk(disk, &output.layer)
             });
             Ok((output, installed))

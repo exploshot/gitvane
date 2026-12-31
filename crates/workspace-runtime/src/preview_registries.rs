@@ -22,6 +22,15 @@ const NODE_REGISTRY_FILES: [(&str, &[&str]); 7] = [
     (".yarnrc", REGISTRY_KEYS),
     (".yarnrc.yml", REGISTRY_KEYS),
 ];
+const CRATE_REGISTRIES: &[&str] = &["index.crates.io", "static.crates.io"];
+const PYTHON_REGISTRIES: &[&str] = &["pypi.org", "files.pythonhosted.org"];
+const DEFAULT_BUILD_REGISTRIES: [(&str, &[&str]); 5] = [
+    ("Cargo.lock", CRATE_REGISTRIES),
+    ("requirements.txt", PYTHON_REGISTRIES),
+    ("pyproject.toml", PYTHON_REGISTRIES),
+    ("package.json", &["registry.npmjs.org"]),
+    ("go.sum", &["proxy.golang.org", "sum.golang.org"]),
+];
 const KEY_VALUE_SEPARATORS: [char; 5] = ['"', '\'', ':', '=', ' '];
 const COMMENT_PREFIXES: [char; 2] = ['#', ';'];
 const AUTHORITY_ENDS: [char; 10] = ['/', '\\', '?', '#', '"', '\'', ',', '}', ' ', '\t'];
@@ -50,8 +59,41 @@ pub(crate) fn add_repository_registries(
         }
         _ => {}
     }
+    let contexts: BTreeSet<&String> = proposal
+        .recipe
+        .iter()
+        .flat_map(|recipe| &recipe.services)
+        .filter(|service| !service.frontend)
+        .filter_map(|service| service.build.as_ref())
+        .collect();
+    for context in contexts {
+        add_build_registries(reader, context, &mut hosts)?;
+    }
     proposal.egress_hosts = hosts.into_iter().collect();
     proposal.validate()
+}
+
+fn add_build_registries(
+    reader: &RevisionBlobReader<'_>,
+    context: &str,
+    hosts: &mut BTreeSet<String>,
+) -> Result<(), PreviewRejection> {
+    for (file, keys) in NODE_REGISTRY_FILES {
+        if let Some(text) = registry_text(reader, context, file, MAX_REGISTRY_FILE_BYTES)? {
+            hosts.extend(keyed_hosts(&text, keys));
+        }
+    }
+    if let Some(text) = registry_text(reader, context, PYTHON_MANIFEST, MAX_PYTHON_MANIFEST_BYTES)?
+    {
+        hosts.extend(direct_dependency_hosts(&text)?);
+    }
+    for (file, registries) in DEFAULT_BUILD_REGISTRIES {
+        let path = root_path(context, file);
+        if reader.path_entry_exists(&path).map_err(|_| PreviewRejection::InvalidConfiguration)? {
+            hosts.extend(registries.iter().map(|host| (*host).to_owned()));
+        }
+    }
+    Ok(())
 }
 
 fn registry_text(

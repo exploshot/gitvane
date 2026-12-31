@@ -6,7 +6,7 @@ use shared_types::microvm::GuestArchitecture;
 use shared_types::preview::{PreviewApproval, PreviewIdentity, PreviewRejection};
 use shared_types::preview_recipe::{PreviewRecipe, PreviewRecipeSource};
 use shared_types::preview_services::{
-    PreviewPlanFrontend, PreviewPlanService, PreviewServiceRefusal,
+    PreviewPlanBuild, PreviewPlanFrontend, PreviewPlanService, PreviewServiceRefusal,
 };
 
 use crate::guest_layers::host_architecture;
@@ -104,6 +104,18 @@ fn named_refusal(startable: &BTreeSet<String>, found: &PlannedServices) -> Resul
     }
 }
 
+fn share_builds(services: &mut [PreviewPlanService]) {
+    let built: BTreeMap<String, PreviewPlanBuild> = services
+        .iter()
+        .filter_map(|service| Some((service.image.clone(), service.build.clone()?)))
+        .collect();
+    for service in services {
+        if service.build.is_none() {
+            service.build = built.get(&service.image).cloned();
+        }
+    }
+}
+
 fn start_variable(name: &str, value: &str) -> bool {
     name.starts_with(|first: char| first.is_ascii_alphabetic() || first == '_')
         && name.chars().all(|character| character.is_ascii_alphanumeric() || character == '_')
@@ -161,17 +173,26 @@ pub async fn preview_compose(
         },
         None => None,
     };
-    let mut images: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut services: Vec<PreviewPlanService> = Vec::new();
     for service in found.services {
         if startable.contains(&service.name)
             && !services.iter().any(|held| held.name == service.name)
         {
-            images.entry(service.image.clone()).or_default().insert(service.name.clone());
             services.push(service);
         }
     }
-    let images = (!images.is_empty()).then(|| PreviewImagePlan {
+    share_builds(&mut services);
+    let mut images: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for service in &services {
+        let fetched = match &service.build {
+            Some(build) => build.bases.as_slice(),
+            None => std::slice::from_ref(&service.image),
+        };
+        for image in fetched {
+            images.entry(image.clone()).or_default().insert(service.name.clone());
+        }
+    }
+    let images = (!services.is_empty()).then(|| PreviewImagePlan {
         key,
         state_sha256: found.state_sha256,
         configuration_approved: settings.pending_approval() != Some(PreviewApproval::Configuration),

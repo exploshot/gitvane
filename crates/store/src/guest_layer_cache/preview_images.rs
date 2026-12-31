@@ -34,6 +34,8 @@ pub struct PreviewServiceDisk {
     pub key: String,
     pub sha256: String,
     pub bytes: u64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub configs: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize)]

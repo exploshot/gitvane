@@ -43,7 +43,7 @@ use crate::preview_images::{PreviewCompose, preview_compose};
 use crate::preview_preflight::{PreviewHostPaths, preview_preflight};
 use crate::preview_routes::{PreviewFileRoutes, RouteIndex};
 use crate::preview_service_start::{
-    NativeServiceStarter, PreviewServiceStarter, UnavailableServiceStarter,
+    NativeServiceStarter, PreviewServiceSources, PreviewServiceStarter, UnavailableServiceStarter,
 };
 use crate::repository_scope::{RepositoryScope, repository_identity_from_directory};
 
@@ -2145,9 +2145,19 @@ impl PreviewService {
             Some(plan) => {
                 let halt =
                     build_stopped(Arc::clone(&self.live), stopped.clone(), &session.identity);
-                let directory = launch_proposal.project_root.clone();
+                let (service, identity) = (self.clone(), session.identity.clone());
+                let sources = PreviewServiceSources {
+                    directory: launch_proposal.project_root.clone(),
+                    workspace: workspace.path().to_path_buf(),
+                    hosts: launch_proposal.egress_hosts.clone(),
+                    output: Arc::new(move |bytes: &[u8]| {
+                        if let Err(error) = service.push_logs(&identity, vec![bytes.to_vec()]) {
+                            tracing::error!(%error, "preview build output was not kept");
+                        }
+                    }),
+                };
                 let prepared = match self.enter_service_build(&session)? {
-                    true => self.service_starter.prepare(&plan, directory, halt).await,
+                    true => self.service_starter.prepare(&plan, sources, halt).await,
                     false => Err(Error::PreviewStartStopped),
                 };
                 match prepared {

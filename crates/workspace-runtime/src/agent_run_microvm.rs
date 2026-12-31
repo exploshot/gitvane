@@ -10,6 +10,7 @@ use agents::microvm::session::{
     GuestTransport, MicroVmRunner, MicroVmSession, MicroVmWorkerBackend, NativeGuestTransport,
     NativeSessionBackend, ResourceLimits, SessionArtifactFiles, SessionArtifacts, SessionCapacity,
     SessionGateway, SessionServices, SessionSpec, SqlSessionRecords, SystemSessionClock,
+    refused_connection,
 };
 use agents::{
     GuestTask, LeaseService, RepositoryLeaseFence, SystemLeaseClock, WorkerProcessLaunch,
@@ -157,7 +158,10 @@ pub struct LayerBuild {
     pub progress: LayerBuildProgress,
     pub stopped: LayerBuildStopped,
     pub output_limit: u64,
+    pub output: LayerBuildOutput,
 }
+
+pub type LayerBuildOutput = Arc<dyn Fn(&[u8]) + Send + Sync>;
 
 pub type LayerBuildStopped = Arc<dyn Fn() -> bool + Send + Sync>;
 
@@ -170,6 +174,7 @@ struct BuilderSessionRun<'a> {
     max_runtime: Duration,
     progress: LayerBuildProgress,
     watch: BuilderWatch,
+    output: LayerBuildOutput,
 }
 
 pub struct BuilderWatch {
@@ -419,6 +424,7 @@ impl MicroVmBundle {
             arguments: builder_arguments(request, revision)?,
             builder,
             progress,
+            output: Arc::new(|_| {}),
             stopped: Arc::new(|| false),
             output_limit: crate::user_layers::MAX_USER_DISK_BYTES
                 .saturating_add(BUILDER_MANIFEST_ROOM_BYTES),
@@ -433,7 +439,8 @@ impl MicroVmBundle {
         build: LayerBuild,
         prepare: impl FnOnce(PathBuf) -> F + Send,
     ) -> Result<BuiltUserLayerOutput> {
-        let LayerBuild { task_ref, arguments, builder, progress, stopped, output_limit } = build;
+        let LayerBuild { task_ref, arguments, builder, progress, stopped, output_limit, output } =
+            build;
         let builds = secure_directory(self.app_data_dir.join(LAYER_BUILD_DIRECTORY))?;
         let ServiceRun { root, checkout, worktree, mut record, lease: run_lease } =
             prepare_service_run(&builds, store.as_ref(), RunKind::UserLayerBuild, task_ref, None)
@@ -465,6 +472,7 @@ impl MicroVmBundle {
                     max_runtime,
                     progress,
                     watch,
+                    output,
                 },
             )
             .await
@@ -490,7 +498,8 @@ impl MicroVmBundle {
         services: SessionServices,
         run: BuilderSessionRun<'_>,
     ) -> Result<()> {
-        let BuilderSessionRun { arguments, record, store, max_runtime, progress, watch } = run;
+        let BuilderSessionRun { arguments, record, store, max_runtime, progress, watch, output } =
+            run;
         let profile =
             WorkerProcessProfile::new(PathBuf::from(BUILDER_PROGRAM), arguments, Vec::new())
                 .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestProtocol))?;
@@ -530,8 +539,15 @@ impl MicroVmBundle {
                         }
                     }
                     event = events.recv(), if events_open => match event {
-                        Some(SessionEvent::Stdout { .. } | SessionEvent::Stderr { .. }) => {
+                        Some(
+                            SessionEvent::Stdout { bytes, .. }
+                            | SessionEvent::Stderr { bytes, .. },
+                        ) => {
+                            output(bytes.as_slice());
                             progress(UserLayerBuildStage::Building)?;
+                        }
+                        Some(SessionEvent::EgressDenied { host, reason, .. }) => {
+                            output(refused_connection(host.as_str(), reason).as_bytes());
                         }
                         Some(_) => {}
                         None => events_open = false,

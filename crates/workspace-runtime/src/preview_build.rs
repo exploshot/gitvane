@@ -1,0 +1,252 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use sha2::{Digest, Sha256};
+use shared_types::preview_images::PreviewImageReference;
+use shared_types::preview_services::PreviewServiceRefusal as Refusal;
+
+use crate::preview_services::interpolate;
+
+const SCRATCH_IMAGE: &str = "scratch";
+const PRIVATE_MOUNTS: [&str; 2] = ["type=secret", "type=ssh"];
+const MOUNT_FLAG: &str = "--mount=";
+const FROM_FLAG: &str = "--from=";
+const HEREDOC: &str = "<<";
+const MAX_CONTEXT_BYTES: u64 = 1024 * 1024 * 1024;
+const MAX_CONTEXT_ENTRIES: usize = 100_000;
+const COPY_BUFFER_BYTES: usize = 64 * 1024;
+
+fn instructions(text: &str) -> Vec<String> {
+    let mut instructions = Vec::new();
+    let mut pending = String::new();
+    let mut heredocs: Vec<String> = Vec::new();
+    for line in text.lines() {
+        if let Some(end) = heredocs.first() {
+            if line.trim() == end {
+                heredocs.remove(0);
+            }
+            continue;
+        }
+        let line = line.trim();
+        if line.starts_with('#') || (line.is_empty() && pending.is_empty()) {
+            continue;
+        }
+        if let Some(continued) = line.strip_suffix('\\') {
+            pending.push_str(continued);
+            continue;
+        }
+        pending.push_str(line);
+        heredocs.extend(pending.split_whitespace().filter_map(|word| {
+            let marker = word.strip_prefix(HEREDOC)?.trim_start_matches('-');
+            let marker = marker.trim_matches(['"', '\'']);
+            marker.starts_with(|first: char| first.is_ascii_alphabetic()).then(|| marker.to_owned())
+        }));
+        instructions.push(std::mem::take(&mut pending));
+    }
+    instructions
+}
+
+struct Stages<'a> {
+    arguments: &'a BTreeMap<String, String>,
+    defaults: BTreeMap<String, String>,
+    names: BTreeSet<String>,
+    bases: Vec<String>,
+}
+
+impl Stages<'_> {
+    fn use_image(&mut self, image: &str) -> std::result::Result<(), Refusal> {
+        let earlier = self.names.contains(&image.to_ascii_lowercase());
+        let numbered = image.chars().all(|character| character.is_ascii_digit());
+        if image == SCRATCH_IMAGE || earlier || numbered {
+            return Ok(());
+        }
+        if PreviewImageReference::parse(image).is_none() {
+            return Err(Refusal::UnresolvedBaseImage(image.to_owned()));
+        }
+        if !self.bases.iter().any(|base| base == image) {
+            self.bases.push(image.to_owned());
+        }
+        Ok(())
+    }
+
+    fn declare(&mut self, declaration: &str) {
+        let (name, default) = match declaration.split_once('=') {
+            Some((name, default)) => (name, Some(default.trim_matches(['"', '\'']))),
+            None => (declaration, None),
+        };
+        let value = self.arguments.get(name).map(String::as_str).or(default);
+        if let Some(value) = value {
+            self.defaults.insert(name.to_owned(), value.to_owned());
+        }
+    }
+
+    fn start(&mut self, rest: &str) -> std::result::Result<(), Refusal> {
+        let mut words = rest.split_whitespace().filter(|word| !word.starts_with("--"));
+        let written = words.next().ok_or(Refusal::Unreadable)?;
+        let mut missing = BTreeSet::new();
+        let image = interpolate(written, &self.defaults, &mut missing)
+            .filter(|_| missing.is_empty())
+            .ok_or_else(|| Refusal::UnresolvedBaseImage(written.to_owned()))?;
+        self.use_image(&image)?;
+        if let (Some(keyword), Some(name)) = (words.next(), words.next())
+            && keyword.eq_ignore_ascii_case("as")
+        {
+            self.names.insert(name.to_ascii_lowercase());
+        }
+        Ok(())
+    }
+}
+
+pub fn dockerfile_bases(
+    text: &str,
+    arguments: &BTreeMap<String, String>,
+) -> std::result::Result<Vec<String>, Refusal> {
+    let mut stages =
+        Stages { arguments, defaults: BTreeMap::new(), names: BTreeSet::new(), bases: Vec::new() };
+    let mut started = false;
+    for instruction in instructions(text) {
+        let Some((keyword, rest)) = instruction.split_once(char::is_whitespace) else { continue };
+        let mut flags = rest.split_whitespace().take_while(|word| word.starts_with("--"));
+        match keyword.to_ascii_uppercase().as_str() {
+            "ARG" if !started => rest.split_whitespace().for_each(|word| stages.declare(word)),
+            "FROM" => {
+                started = true;
+                stages.start(rest)?;
+            }
+            "COPY" | "ADD" => {
+                if let Some(image) = flags.find_map(|flag| flag.strip_prefix(FROM_FLAG)) {
+                    stages.use_image(image)?;
+                }
+            }
+            "RUN" => {
+                for mount in flags.filter_map(|flag| flag.strip_prefix(MOUNT_FLAG)) {
+                    let mut settings = mount.split(',');
+                    if settings.clone().any(|setting| PRIVATE_MOUNTS.contains(&setting)) {
+                        return Err(Refusal::BuildSecret);
+                    }
+                    if let Some(image) = settings.find_map(|setting| setting.strip_prefix("from="))
+                    {
+                        stages.use_image(image)?;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    match stages.bases.is_empty() && !started {
+        true => Err(Refusal::Unreadable),
+        false => Ok(stages.bases),
+    }
+}
+
+struct Context<'a> {
+    target: Option<&'a Path>,
+    digest: Sha256,
+    bytes: u64,
+    entries: usize,
+}
+
+const UNREADABLE_CONTEXT: &str = "its build context cannot be read";
+const LARGE_CONTEXT: &str = "its build context is larger than a preview build takes";
+const OUTSIDE_CONTEXT: &str = "its build context leaves the repository";
+
+type Copied<T> = std::result::Result<T, &'static str>;
+
+fn uncopied(_: std::io::Error) -> &'static str {
+    UNREADABLE_CONTEXT
+}
+
+impl Context<'_> {
+    fn part(&mut self, part: &[u8]) {
+        self.digest.update((part.len() as u64).to_be_bytes());
+        self.digest.update(part);
+    }
+
+    fn file(&mut self, source: &Path, target: &Path) -> Copied<()> {
+        let mut input = std::fs::File::open(source).map_err(uncopied)?;
+        let mut output = self
+            .target
+            .map(|root| std::fs::File::create_new(root.join(target)).map_err(uncopied))
+            .transpose()?;
+        let permissions = input.metadata().map_err(uncopied)?.permissions();
+        let mut content = Sha256::new();
+        let mut buffer = vec![0; COPY_BUFFER_BYTES];
+        loop {
+            let read = input.read(&mut buffer).map_err(uncopied)?;
+            if read == 0 {
+                break;
+            }
+            self.bytes = self.bytes.saturating_add(read as u64);
+            if self.bytes > MAX_CONTEXT_BYTES {
+                return Err(LARGE_CONTEXT);
+            }
+            content.update(&buffer[..read]);
+            if let Some(output) = &mut output {
+                std::io::Write::write_all(output, &buffer[..read]).map_err(uncopied)?;
+            }
+        }
+        std::os::unix::fs::PermissionsExt::mode(&permissions)
+            .to_be_bytes()
+            .iter()
+            .for_each(|byte| content.update([*byte]));
+        if let Some(output) = &output {
+            output.set_permissions(permissions).map_err(uncopied)?;
+        }
+        self.part(&content.finalize());
+        Ok(())
+    }
+
+    fn directory(&mut self, source: &Path, relative: &Path) -> Copied<()> {
+        if let Some(root) = self.target {
+            std::fs::create_dir_all(root.join(relative)).map_err(uncopied)?;
+        }
+        let mut names = std::fs::read_dir(source)
+            .map_err(uncopied)?
+            .map(|entry| entry.map(|entry| entry.file_name()).map_err(uncopied))
+            .collect::<Copied<Vec<_>>>()?;
+        names.sort();
+        for name in names {
+            self.entries += 1;
+            if self.entries > MAX_CONTEXT_ENTRIES {
+                return Err(LARGE_CONTEXT);
+            }
+            let from = source.join(&name);
+            let path = relative.join(&name);
+            let kind = std::fs::symlink_metadata(&from).map_err(uncopied)?.file_type();
+            self.part(path.as_os_str().as_encoded_bytes());
+            if kind.is_dir() {
+                self.directory(&from, &path)?;
+            } else if kind.is_symlink() {
+                let link = std::fs::read_link(&from).map_err(uncopied)?;
+                self.part(link.as_os_str().as_encoded_bytes());
+                if let Some(root) = self.target {
+                    std::os::unix::fs::symlink(&link, root.join(&path)).map_err(uncopied)?;
+                }
+            } else if kind.is_file() {
+                self.file(&from, &path)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn inside(workspace: &Path, context: &str) -> Copied<PathBuf> {
+    let root = workspace.canonicalize().map_err(uncopied)?;
+    let held = root.join(context).canonicalize().map_err(uncopied)?;
+    match held.starts_with(&root) {
+        true => Ok(held),
+        false => Err(OUTSIDE_CONTEXT),
+    }
+}
+
+pub fn copy_build_context(
+    workspace: &Path,
+    context: &str,
+    target: Option<&Path>,
+) -> std::result::Result<String, &'static str> {
+    let source = inside(workspace, context)?;
+    let mut copied = Context { target, digest: Sha256::new(), bytes: 0, entries: 0 };
+    copied.directory(&source, Path::new(""))?;
+    Ok(format!("{:x}", copied.digest.finalize()))
+}

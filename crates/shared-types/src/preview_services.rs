@@ -43,8 +43,10 @@ pub enum PreviewServiceRefusal {
     Extends,
     Include,
     External,
-    BuiltFromSource,
     RemoteBuild,
+    MissingDockerfile(String),
+    UnresolvedBaseImage(String),
+    BuildSecret,
     NoImage,
     Profile,
     MissingEnvironmentFile,
@@ -69,7 +71,13 @@ impl std::fmt::Display for PreviewServiceRefusal {
             Self::Extends => "extends is not supported",
             Self::Include => "include is not supported",
             Self::External => "it needs a volume or network that exists outside the file",
-            Self::BuiltFromSource => "building an image from source is not supported yet",
+            Self::MissingDockerfile(path) => {
+                return write!(formatter, "the repository has no {path}");
+            }
+            Self::UnresolvedBaseImage(image) => {
+                return write!(formatter, "the base image {image} cannot be fetched by name");
+            }
+            Self::BuildSecret => "its build needs a secret or an SSH key",
             Self::RemoteBuild => "remote build contexts are not supported",
             Self::NoImage => "no image is named",
             Self::MissingEnvironmentFile => "a file named in env_file is not in the repository",
@@ -140,10 +148,21 @@ pub struct PreviewPlanMount {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewPlanBuild {
+    pub context: String,
+    pub dockerfile: String,
+    pub args: Vec<(String, PreviewPlanValue)>,
+    pub target: Option<String>,
+    pub bases: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PreviewPlanService {
     pub name: String,
     pub aliases: Vec<String>,
     pub image: String,
+    pub build: Option<PreviewPlanBuild>,
     pub entrypoint: Option<Vec<PreviewPlanValue>>,
     pub command: Option<Vec<PreviewPlanValue>>,
     pub environment: Vec<(String, PreviewPlanValue)>,

@@ -84,21 +84,26 @@ class DockerCommandTests(unittest.TestCase):
             self.assertEqual(request['arguments'], ['psql', '-c', 'a; b $(c)'])
 
     def test_fills_open_values_and_masks_them_in_logs(self):
-        opened = service('db', open={'URL': ['pg://', {'name': 'PASSWORD'}, '@db', {'name': 'NO'}]})
-        plan = document(opened)
+        opened = service('db', open={'URL': [
+            {'name': 'USER'}, '://', {'name': 'PASSWORD', 'secret': True}, '@db', {'name': 'NO'}]})
+        plan = document(opened, secrets=['kept-value'])
         supervisor = services.Supervisor(None, services.validate(plan), *services.requests(plan))
-        filled, missing = supervisor.filled('db', {'PASSWORD': 'generated-password'})
-        self.assertEqual(filled['environment'], {'URL': 'pg://generated-password@db'})
+        filled, missing = supervisor.filled(
+            'db', {'USER': 'appuser', 'PASSWORD': 'generated-password'})
+        self.assertEqual(filled['environment'], {'URL': 'appuser://generated-password@db'})
         self.assertEqual(missing, {'NO'})
         read, write = os.pipe()
         os.write(write, b'with generated-')
-        os.write(write, b'password\n')
+        os.write(write, b'password as appuser with kept-value\n')
         os.close(write)
         sent = []
         supervisor.send = lambda **message: sent.append(message)
         with os.fdopen(read, 'rb') as stream:
             supervisor.forward_log('db', stream)
-        self.assertEqual(''.join(message['log'] for message in sent), 'with ***\n')
+        self.assertEqual(''.join(message['log'] for message in sent),
+                         'with *** as appuser with ***\n')
+        self.assertIn(b'generated-password', supervisor.tails['db'])
+        self.assertEqual(supervisor.shown('stopped at kept-value'), 'stopped at ***')
 
     def test_masks_a_value_that_the_cut_of_a_long_line_splits(self):
         mask = services.Mask({'generated-password'})
@@ -114,7 +119,7 @@ class DockerCommandTests(unittest.TestCase):
         self.assertEqual(mask.feed(long), b'***')
         self.assertEqual(mask.feed(b'pin7\nnext\n'), b'\nnext\n')
 
-    def test_masks_what_exec_prints(self):
+    def test_answers_exec_inside_the_machine_unmasked(self):
         with tempfile.TemporaryDirectory() as directory:
             crun = Path(directory) / 'crun'
             crun.write_text('#!/bin/sh\necho generated-password\necho generated-password >&2\n')
@@ -128,7 +133,32 @@ class DockerCommandTests(unittest.TestCase):
                     mock.patch.object(services, 'CRUN', (str(crun),)):
                 self.assertEqual(supervisor.execute('db', ['env'], b'', answer), 0)
             self.assertEqual(sorted(item for item in written if item[1]),
-                             [('err', b'***\n'), ('out', b'***\n')])
+                             [('err', b'generated-password\n'),
+                              ('out', b'generated-password\n')])
+
+    @unittest.skipUnless(shutil.which('bash'), 'needs bash')
+    def test_masks_the_log_of_the_start_script_where_it_leaves(self):
+        with tempfile.TemporaryDirectory(dir='/tmp') as directory:
+            base = Path(directory).resolve()
+            listening = str(base / 'docker.sock')
+            shim = base / 'docker'
+            shim.write_text(SHIM.format(
+                python=sys.executable, egress=str(ROOT / 'nix/guest-egress.py'),
+                docker=str(ROOT / 'nix/guest-docker.py'), socket=listening,
+                workspace=str(base)))
+            shim.chmod(0o755)
+            start = base / 'start.sh'
+            start.write_text('read -r line\necho "one kept-value $line"\n'
+                             'printf "two kept-value" >&2\nexit 3\n')
+            supervisor = services.Supervisor(None, {}, True, secrets=['kept-value'])
+            with mock.patch.object(services, 'peer_user', lambda _: services.TASK_UID), \
+                    services.RequestServer(listening, supervisor) as server:
+                threading.Thread(target=server.serve_forever, daemon=True).start()
+                done = subprocess.run([str(shim), '--script', str(start)], capture_output=True,
+                                      input='typed\n', text=True, timeout=60)
+                server.shutdown()
+            self.assertEqual((done.returncode, done.stdout), (3, 'one *** \ntwo ***'),
+                             done.stderr)
 
     def test_never_repeats_a_value_in_an_error(self):
         with self.assertRaises(ValueError) as refused:

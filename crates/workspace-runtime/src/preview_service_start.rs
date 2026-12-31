@@ -28,6 +28,7 @@ use crate::preview_images::{PreviewImagePlan, image_architecture};
 use crate::preview_service_disk::{
     ServiceBuild, ServiceDiskHost, ServiceDiskSources, ServiceImage, build_once, image_document,
 };
+use crate::preview_setup::secret_value;
 
 const STATE_KEY_DOMAIN: &[u8] = b"gitvane-preview-state-2";
 const PREPARE_OPERATION: &str = "preview-service-start";
@@ -181,7 +182,7 @@ fn planned(
     services: &[PreviewPlanService],
     documents: &BTreeMap<String, Value>,
     configs: &BTreeMap<String, Value>,
-    (contract, on_request): (u32, bool),
+    ((contract, on_request), secrets): ((u32, bool), &[PreviewPlanValue]),
 ) -> Result<Vec<u8>> {
     let configured = services
         .iter()
@@ -193,7 +194,7 @@ fn planned(
             Ok((service, document))
         })
         .collect::<Result<Vec<_>>>()?;
-    guest_service_plan(&configured, (contract, on_request))
+    guest_service_plan(&configured, (contract, on_request), secrets)
 }
 
 impl PreviewServiceStarter for NativeServiceStarter {
@@ -247,6 +248,7 @@ impl PreviewServiceStarter for NativeServiceStarter {
                 ServiceDiskSources { images, bases, builds, tunnels, cache_key, workspace, output };
             let disk = host.service_disk(sources, stopped).await?;
             let start = (contract, script.is_some());
+            let start = (start, plan.secrets.as_slice());
             let guest_plan = planned(&plan.services, &documents, &disk.configs, start)?;
             let versions: Vec<_> = std::iter::once(manifest.rootfs_sha256())
                 .chain(manifest.layers().iter().map(|layer| layer.sha256()))
@@ -456,7 +458,9 @@ fn mounts(service: &PreviewPlanService) -> Vec<Value> {
 fn open(service: &PreviewPlanService) -> Map<String, Value> {
     let part = |part: &PreviewPlanPart| match part {
         PreviewPlanPart::Text(text) => json!(text.expose()),
-        PreviewPlanPart::Variable(name) => json!({"name": name}),
+        PreviewPlanPart::Variable(name) => {
+            json!({"name": name, "secret": secret_value(name)})
+        }
     };
     service
         .open
@@ -465,9 +469,19 @@ fn open(service: &PreviewPlanService) -> Map<String, Value> {
         .collect()
 }
 
+fn mentions(value: &Value, wanted: &str) -> bool {
+    match value {
+        Value::String(text) => text.contains(wanted),
+        Value::Array(list) => list.iter().any(|entry| mentions(entry, wanted)),
+        Value::Object(map) => map.values().any(|entry| mentions(entry, wanted)),
+        _ => false,
+    }
+}
+
 pub fn guest_service_plan(
     services: &[(&PreviewPlanService, Value)],
     (contract, on_request): (u32, bool),
+    secrets: &[PreviewPlanValue],
 ) -> Result<Vec<u8>> {
     let runs = |name: &str| services.iter().any(|(service, _)| service.name == name);
     let planned = services
@@ -525,7 +539,16 @@ pub fn guest_service_plan(
             Ok(entry)
         })
         .collect::<Result<Vec<_>>>()?;
+    let used: Vec<_> = secrets
+        .iter()
+        .map(PreviewPlanValue::expose)
+        .filter(|secret| !secret.is_empty())
+        .filter(|secret| planned.iter().any(|entry| mentions(entry, secret)))
+        .collect();
     let mut plan = json!({"version": contract, "services": planned});
+    if contract == PREVIEW_SERVICES_CONTRACT && !used.is_empty() {
+        plan["secrets"] = used.into();
+    }
     if on_request {
         let built = services.iter().filter(|(service, _)| service.build.is_some());
         plan["onRequest"] = true.into();

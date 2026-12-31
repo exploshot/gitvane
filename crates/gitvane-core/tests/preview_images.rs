@@ -169,6 +169,8 @@ fn plan() -> PreviewImagePlan {
         configuration_approved: true,
         images: BTreeMap::from([(IMAGE.to_owned(), BTreeSet::from(["db".to_owned()]))]),
         services: Vec::new(),
+        start_script: None,
+        secrets: Vec::new(),
     }
 }
 

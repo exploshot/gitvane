@@ -40,6 +40,7 @@ pub struct PreviewImagePlan {
     pub images: BTreeMap<String, BTreeSet<String>>,
     pub services: Vec<PreviewPlanService>,
     pub start_script: Option<String>,
+    pub secrets: Vec<PreviewPlanValue>,
 }
 
 impl PreviewImagePlan {
@@ -211,7 +212,8 @@ pub async fn preview_compose(
         recipe.services.iter().find(|held| held.frontend).map(|held| held.name.clone());
     let choices = service.setup_choices(&identity)?;
     let values = service.released_values(&identity)?;
-    let released = values.values().cloned().map(PreviewPlanValue::new).collect();
+    let released: Vec<_> = values.values().cloned().map(PreviewPlanValue::new).collect();
+    let secrets = released.clone();
     let root = settings.proposal.project_root.clone();
     let PreviewIdentity { repository_identity, provider_repository_id, pull_request_id, revision } =
         identity;
@@ -263,6 +265,7 @@ pub async fn preview_compose(
         images,
         services,
         start_script,
+        secrets,
     });
     Ok(PreviewCompose { released, frontend, images })
 }

@@ -55,7 +55,7 @@ fn the_image_fills_what_the_compose_file_leaves_open() {
         "ExposedPorts": {"5432/tcp": {}},
     }});
     let service = database();
-    let plan = guest_service_plan(&[(&service, image)], (2, false)).expect("plan");
+    let plan = guest_service_plan(&[(&service, image)], (2, false), &[]).expect("plan");
     let plan: Value = serde_json::from_slice(&plan).expect("JSON");
     let planned = &plan["services"][0];
     assert_eq!(planned["arguments"], json!(["docker-entrypoint.sh", "postgres"]));
@@ -71,6 +71,16 @@ fn the_image_fills_what_the_compose_file_leaves_open() {
 }
 
 #[test]
+fn only_the_secrets_a_service_holds_are_marked_for_the_guest() {
+    let service = database();
+    let image = json!({"config": {"Cmd": ["postgres"]}});
+    let secrets = [value("app"), value("unused-secret")];
+    let plan = guest_service_plan(&[(&service, image)], (2, false), &secrets).expect("plan");
+    let plan: Value = serde_json::from_slice(&plan).expect("JSON");
+    assert_eq!(plan["secrets"], json!(["app"]));
+}
+
+#[test]
 fn kept_state_is_reused_only_for_exactly_what_shaped_it() {
     let plan = |revision: &str, files: &str| PreviewImagePlan {
         key: format!("repository/provider/1/{revision}"),
@@ -80,6 +90,7 @@ fn kept_state_is_reused_only_for_exactly_what_shaped_it() {
         images: BTreeMap::new(),
         services: Vec::new(),
         start_script: None,
+        secrets: Vec::new(),
     };
     let key = |plan: &PreviewImagePlan, versions: &str, guest: &[u8]| {
         preview_state_key(plan, (versions.to_owned(), &[1_u8; 32]), guest)

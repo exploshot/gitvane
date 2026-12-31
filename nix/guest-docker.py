@@ -4,7 +4,9 @@ import base64
 import json
 import os
 import re
+import selectors
 import socket
+import subprocess
 import sys
 from pathlib import Path
 
@@ -16,6 +18,10 @@ SOCKET = "/run/gitvane/docker.sock"
 WORKSPACE = Path("/run/gitvane/workspace")
 MAX_INPUT_BYTES = 1024 * 1024
 MAX_ENVIRONMENT_BYTES = 256 * 1024
+SCRIPT_FLAG = "--script"
+SHELL = "bash"
+CHUNK_BYTES = 16384
+POLL_SECONDS = 0.2
 VERSION = "Docker version 27.0.0 (GitVane preview)"
 COMPOSE_VERSION = "Docker Compose version v2.29.0 (GitVane preview)"
 ASSIGNMENT = re.compile(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)")
@@ -210,8 +216,41 @@ def ask(request):
                     stream.flush()
 
 
+def script(path):
+    """Runs the start script; its output leaves the machine only through the supervisor."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.connect(SOCKET)
+        write_message(connection, json.dumps({"command": "mask"}).encode())
+
+        def forward(data):
+            encoded = base64.b64encode(data).decode()
+            write_message(connection, json.dumps({"data": encoded}).encode())
+            shown = json.loads(read_message(connection))["out"]
+            sys.stdout.buffer.write(base64.b64decode(shown))
+            sys.stdout.flush()
+
+        with subprocess.Popen((SHELL, path), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT) as process:
+            with selectors.DefaultSelector() as ready:
+                ready.register(process.stdout, selectors.EVENT_READ)
+                while True:
+                    if ready.select(POLL_SECONDS):
+                        data = os.read(process.stdout.fileno(), CHUNK_BYTES)
+                        if not data:
+                            break
+                        forward(data)
+                    elif process.poll() is not None:
+                        # what the script left running keeps the pipe open
+                        break
+            forward(b"")
+            code = process.wait()
+    return code if code >= 0 else 128 - code
+
+
 def main(arguments):
     try:
+        if arguments[:1] == [SCRIPT_FLAG] and len(arguments) == 2:
+            return script(arguments[1])
         request = parse(arguments)
         if isinstance(request, str):
             print(request)

@@ -106,10 +106,22 @@ pub struct PreviewSetupChange {
     pub release: bool,
 }
 
-pub fn creatable_value(name: &str) -> bool {
+fn asked_value(name: &str) -> bool {
     let name = name.to_ascii_uppercase();
-    !ASKED_WORDS.iter().any(|word| name.contains(word))
-        && CREATED_SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
+    ASKED_WORDS.iter().any(|word| name.contains(word))
+}
+
+fn password_value(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    CREATED_SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
+}
+
+pub fn creatable_value(name: &str) -> bool {
+    !asked_value(name) && password_value(name)
+}
+
+pub fn secret_value(name: &str) -> bool {
+    asked_value(name) || password_value(name)
 }
 
 fn refused(reason: &str) -> Error {

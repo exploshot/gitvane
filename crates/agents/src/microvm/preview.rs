@@ -50,7 +50,7 @@ use store::AgentEnvironmentCache;
 const TASK_RUNTIME: Duration = Duration::from_secs(60 * 60);
 const SCRIPT_RUNTIME: Duration = Duration::from_secs(20 * 60);
 const SCRIPT_SHELL: &str = "/bin/bash";
-const SCRIPT_WRAPPER: &str = r#"exec /bin/bash "$0" </dev/null"#;
+const SCRIPT_WRAPPER: &str = r#"exec /bin/docker --script "$0""#;
 const SCRIPT_DIRECTORY: &str = ".";
 const MAX_TASK_TAIL_BYTES: usize = 4 * 1024;
 const MAX_LAST_LINE_CHARS: usize = 300;

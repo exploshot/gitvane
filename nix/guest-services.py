@@ -50,7 +50,8 @@ FREEZE_SECONDS = 30
 TASK_UID = 1000
 REQUEST_SOCKET = Path("/run/gitvane/docker.sock")
 REQUEST_SECONDS = 30
-MAX_CONNECTIONS = 8
+# the log of the start script holds one of them
+MAX_CONNECTIONS = 9
 MAX_ARGUMENTS = 256
 MAX_FORMAT_CHARS = 256
 MAX_ANSWER_BYTES = 4 * 1024 * 1024
@@ -125,7 +126,12 @@ def validate_open(value):
     for name, parts in value.items():
         text(name, VARIABLE)
         for part in parts:
-            text(part) if isinstance(part, str) else text(part["name"], VARIABLE)
+            if isinstance(part, str):
+                text(part)
+                continue
+            text(part["name"], VARIABLE)
+            if type(part.get("secret", False)) is not bool:
+                raise ValueError("invalid open value in the service plan")
 
 
 def requests(plan):
@@ -134,7 +140,8 @@ def requests(plan):
         raise ValueError("invalid start mode in the service plan")
     if not on_request and any(service.get("open") for service in plan["services"]):
         raise ValueError("open values need a start script")
-    return on_request, tuple(tagged(text(tag, IMAGE_TAG)) for tag in plan.get("tags", ()))
+    tags = tuple(tagged(text(tag, IMAGE_TAG)) for tag in plan.get("tags", ()))
+    return on_request, tags, tuple(text(value) for value in plan.get("secrets", ()))
 
 
 def tagged(image):
@@ -541,7 +548,7 @@ def open_state():
 
 
 class Supervisor:
-    def __init__(self, channel, services, on_request=False, tags=()):
+    def __init__(self, channel, services, on_request=False, tags=(), secrets=()):
         self.channel = channel
         self.services = services
         self.addresses = {name: f"{NETWORK}{index + FIRST_ADDRESS}"
@@ -552,13 +559,20 @@ class Supervisor:
         self.codes = {}
         self.workers = {}
         self.tails = {}
-        self.secrets = set()
+        self.secrets = {line for value in secrets for line in value.splitlines() if line}
         self.processes = {}
         self.changed = threading.Condition()
         self.sending = threading.Lock()
         self.stopping = threading.Event()
 
+    def shown(self, line):
+        """The text as it may leave the machine."""
+        mask = Mask(self.secrets)
+        return (mask.feed(line.encode()) + mask.feed(b"")).decode(errors="replace")
+
     def send(self, **message):
+        if "detail" in message:
+            message["detail"] = self.shown(message["detail"])
         try:
             with self.sending:
                 write_message(self.channel, json.dumps(message).encode(),
@@ -690,7 +704,7 @@ class Supervisor:
         while True:
             data = os.read(stream.fileno(), LOG_CHUNK_BYTES)
             shown = mask.feed(data)
-            tail += shown
+            tail += data
             del tail[:-KEPT_LOG_BYTES]
             if shown and remaining > 0:
                 self.send(service=name, log=shown[:remaining].decode(errors="replace"))
@@ -787,7 +801,8 @@ class Supervisor:
                 if value is None:
                     missing.add(part["name"])
                     continue
-                self.secrets.update(line for line in value.splitlines() if line)
+                if part.get("secret"):
+                    self.secrets.update(line for line in value.splitlines() if line)
                 pieces.append(value)
             values[variable] = "".join(pieces)
         return {**service, "environment": {**service["environment"], **values}}, missing
@@ -884,14 +899,13 @@ class Supervisor:
         try:
             with selectors.DefaultSelector() as ready:
                 for kind, stream in (("out", process.stdout), ("err", process.stderr)):
-                    ready.register(stream, selectors.EVENT_READ, (kind, Mask(self.secrets)))
+                    ready.register(stream, selectors.EVENT_READ, kind)
                 while ready.get_map():
                     if time.monotonic() > deadline or self.stopping.is_set():
                         raise ValueError(f"the command in {name} did not end in time")
                     for key, _ in ready.select(POLL_SECONDS):
                         chunk = os.read(key.fd, LOG_CHUNK_BYTES)
-                        kind, mask = key.data
-                        answer.write(kind, mask.feed(chunk))
+                        answer.write(key.data, chunk)
                         if not chunk:
                             ready.unregister(key.fileobj)
             return process.wait(max(0, deadline - time.monotonic()))
@@ -902,13 +916,24 @@ class Supervisor:
             for stream in (process.stdout, process.stderr):
                 stream.close()
 
+    def mask(self, answer):
+        """Takes the output of the start script piece by piece and returns what may leave."""
+        mask = Mask(self.secrets)
+        data = True
+        while data:
+            message = json.loads(read_message(answer.connection))
+            data = base64.b64decode(message["data"], validate=True)
+            answer.send(out=base64.b64encode(mask.feed(data)).decode())
+
     def answer(self, request, answer):
         command = request["command"]
         names = words(request.get("services", []), MAX_SERVICES)
         unknown = [name for name in names if name not in self.services]
         if unknown:
             raise ValueError(f"no such service: {unknown[0]}")
-        if command == "build":
+        if command == "mask":
+            self.mask(answer)
+        elif command == "build":
             for tag in map(tagged, words(request["tags"])):
                 if tag not in self.tags:
                     raise ValueError(f"this preview has no image {tag}")

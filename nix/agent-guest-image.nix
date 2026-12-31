@@ -47,6 +47,9 @@ let
     export CONTAINERS_CONF=${containersConfig}
     export NIX_CONFIG="experimental-features = nix-command flakes
     sandbox = false
+    build-users-group =
+    substitute = true
+    download-attempts = 5
     substituters = http://127.0.0.1:43175/package/cache.nixos.org"
     exec ${python3}/bin/python3 ${guestLayerBuildScript}/guest-layer-build.py "$@"
   '';

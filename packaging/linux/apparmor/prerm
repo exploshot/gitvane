@@ -2,6 +2,7 @@
 set -e
 
 if [ "$1" = remove ] && \
+   [ -e /etc/apparmor.d/abi/4.0 ] && \
    [ -r /sys/module/apparmor/parameters/enabled ] && \
    grep -q '^Y$' /sys/module/apparmor/parameters/enabled && \
    command -v apparmor_parser >/dev/null 2>&1; then

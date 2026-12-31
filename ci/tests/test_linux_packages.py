@@ -53,6 +53,11 @@ class LinuxPackageTests(unittest.TestCase):
                                 re.MULTILINE | re.DOTALL):
             self.assertIn('\n  userns,\n', block)
 
+    def test_the_linux_package_step_knows_the_release_tag(self):
+        workflow = (ROOT / '.github/workflows/desktop-bundles.yml').read_text()
+        package = workflow.split('      - name: Package\n', 1)[1].split('        run: |', 1)[0]
+        self.assertIn('GITVANE_RELEASE_TAG: ', package)
+
     def test_the_profile_is_a_conffile_with_scripts_around_it(self):
         self.assertIn("const DEB_MAINTAINER_SCRIPTS = ['preinst', 'postinst', 'prerm']", CI)
         self.assertIn('echo ${APPARMOR_PROFILE} > /deb/DEBIAN/conffiles', self.deb)
@@ -60,6 +65,8 @@ class LinuxPackageTests(unittest.TestCase):
                    for name in ('preinst', 'postinst', 'prerm')}
         self.assertIn('mv "$profile" "$profile.dpkg-old"', scripts['preinst'])
         self.assertIn('apparmor_parser -r /etc/apparmor.d/gitvane', scripts['postinst'])
+        for name in ('postinst', 'prerm'):
+            self.assertIn('[ -e /etc/apparmor.d/abi/4.0 ]', scripts[name])
         self.assertIn('[ "$1" = remove ]', scripts['prerm'])
         self.assertIn('apparmor_parser -R /etc/apparmor.d/gitvane', scripts['prerm'])
 

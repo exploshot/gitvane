@@ -459,6 +459,7 @@ pub async fn list_ai_help_models(
 
 // a yes counts only for the text it was given to
 const HISTORY_TEXT_VERSION: u8 = 2;
+const CODE_SEARCH_TEXT_VERSION: u8 = 1;
 
 #[derive(Serialize, Deserialize)]
 #[serde(untagged)]
@@ -479,6 +480,9 @@ fn consent_key(
         AiHelpConsentScope::StagedChanges => ConsentKey::StagedChanges(address, model, account),
         AiHelpConsentScope::History => {
             ConsentKey::Worded(address, model, account, scope, HISTORY_TEXT_VERSION)
+        }
+        AiHelpConsentScope::CodeSearch => {
+            ConsentKey::Worded(address, model, account, scope, CODE_SEARCH_TEXT_VERSION)
         }
     };
     encoded_key(&key)
@@ -502,7 +506,15 @@ pub struct RepositoryClone {
 
 impl RepositoryClone {
     fn of(repository: &RepositoryEndpoint) -> Result<Self> {
-        Self::read(repository_directory(local_folder(repository)?)?)
+        Self::at(local_folder(repository)?)
+    }
+
+    pub(crate) fn at(folder: &Path) -> Result<Self> {
+        Self::read(repository_directory(folder)?)
+    }
+
+    pub(crate) fn can_be_consented(&self) -> bool {
+        self.identity.is_some()
     }
 
     fn read(directory: String) -> Result<Self> {
@@ -553,7 +565,7 @@ pub(crate) fn text_candidate(entry: &str, text: String) -> Option<MaterialCandid
     })
 }
 
-fn consent_state(
+pub(crate) fn consent_state(
     store: &SqlStore,
     clone: &RepositoryClone,
     service: &AiHelpServiceIdentity,
@@ -594,6 +606,10 @@ pub struct AiHelpConsentQuestion {
 }
 
 impl AiHelpConsentQuestion {
+    pub(crate) fn for_code_search(clone: RepositoryClone, service: AiHelpServiceIdentity) -> Self {
+        Self { clone, named_folder: None, service, scope: AiHelpConsentScope::CodeSearch }
+    }
+
     pub fn scope(&self) -> AiHelpConsentScope {
         self.scope
     }
@@ -640,13 +656,25 @@ pub async fn set_ai_help_consent(
 ) -> Result<()> {
     blocking(move || {
         let AiHelpConsentQuestion { clone, service, scope, .. } = question;
-        if consent_service(&store)? != service {
+        let current = match scope {
+            AiHelpConsentScope::CodeSearch => crate::code_meaning::consent_service(&store)?,
+            AiHelpConsentScope::StagedChanges | AiHelpConsentScope::History => {
+                Some(consent_service(&store)?)
+            }
+        };
+        if current.as_ref() != Some(&service) {
             return Err(refused(AiHelpRefusal::ServiceChanged));
         }
         clone.require_unchanged()?;
-        let scopes = if granted { scope.granted_with() } else { &AiHelpConsentScope::ALL };
+        let scopes = if granted { scope.granted_with() } else { scope.declined_with() };
         for scope in scopes {
-            for model in service.models.models_within(&[*scope]) {
+            let models = match scope {
+                AiHelpConsentScope::CodeSearch => service.models.distinct_models(),
+                AiHelpConsentScope::StagedChanges | AiHelpConsentScope::History => {
+                    service.models.models_within(&[*scope])
+                }
+            };
+            for model in models {
                 store::set_ai_help_consent(
                     &store,
                     &clone.directory,

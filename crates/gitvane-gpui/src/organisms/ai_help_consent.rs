@@ -1,5 +1,5 @@
 use crate::organisms::modal;
-use gitvane_core::ai_help::AiHelpRequestDetails;
+use gitvane_core::ai_help::{AiHelpConsentQuestion, AiHelpRequestDetails};
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, ScrollHandle, px};
 use gpui_base::v_flex;
@@ -100,9 +100,40 @@ pub fn ai_help_consent_dialog<A: Clone + 'static>(
         )))
         .children(already_allowed.then(|| muted_text(copy::AI_HELP_CONSENT_ALREADY_GRANTED)))
         .scroll_y(AI_HELP_CONSENT_FACTS_ID);
-    let body = v_flex()
-        .child(v_flex().h(px(theme::AI_HELP_CONSENT_FACTS_HEIGHT_PX)).flex_shrink_0().child(facts))
-        .child(material_file_list(details, file_scroll));
+    let body = v_flex().child(facts_box(facts)).child(material_file_list(details, file_scroll));
+    consent_modal(title, body, focus, on_action, allow, not_now)
+}
+
+pub fn code_meaning_consent_dialog<A: Clone + 'static>(
+    question: &AiHelpConsentQuestion,
+    focus: &FocusHandle,
+    on_action: &ActionHandler<A>,
+    allow: A,
+    not_now: A,
+) -> AnyElement {
+    let facts = v_flex()
+        .flex_1()
+        .min_h_0()
+        .gap_2()
+        .child(muted_text(question.scope().asked()))
+        .children(copy::code_meaning_consent_lines(question).map(muted_text))
+        .scroll_y(AI_HELP_CONSENT_FACTS_ID);
+    let body = v_flex().child(facts_box(facts));
+    consent_modal(copy::AI_HELP_CONSENT_MODAL_TITLE, body, focus, on_action, allow, not_now)
+}
+
+fn facts_box(facts: impl IntoElement) -> Div {
+    v_flex().h(px(theme::AI_HELP_CONSENT_FACTS_HEIGHT_PX)).flex_shrink_0().child(facts)
+}
+
+fn consent_modal<A: Clone + 'static>(
+    title: &'static str,
+    body: Div,
+    focus: &FocusHandle,
+    on_action: &ActionHandler<A>,
+    allow: A,
+    not_now: A,
+) -> AnyElement {
     modal(AI_HELP_CONSENT_SELECTOR, focus)
         .title(title)
         .body(body)

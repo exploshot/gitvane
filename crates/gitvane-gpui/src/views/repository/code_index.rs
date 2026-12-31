@@ -2,20 +2,22 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use gpui::{App, AsyncApp, Context, Entity, WeakEntity};
+use gpui::{AnyElement, App, AsyncApp, Context, Entity, WeakEntity};
 use shared_errors::Result;
 use shared_types::JobId;
 use workspace_runtime::jobs::named_job_for_scope;
 
-use super::{RepositoryState, RepositoryView};
+use super::{RepositoryState, RepositoryView, code_meaning_consent_dialog};
 use crate::copy;
 use crate::jobs::{
     BackgroundJobs, JobCanceller, JobOutcome, discard, failure_outcome, is_cancelled,
     is_superseded, settle,
 };
 use crate::messages::{MessageCentre, push_failure};
+use crate::model::ConsentAnswer;
 use crate::runtime::RepositoryRuntime;
 use crate::theme;
+use crate::views::bind;
 
 const CODE_INDEX_JOB: &str = "code-index-build";
 const LOADING_JOBS: [&str; 6] = [
@@ -58,6 +60,69 @@ impl RepositoryView {
     pub(super) fn stop_code_index_on_release(&self, cx: &mut Context<Self>) {
         cx.on_release(|view, cx| view.code_index_cancel.stop(&view.runtime, &view.messages, cx))
             .detach();
+    }
+
+    pub(super) fn ask_code_meaning_consent(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.managed_backend() else {
+            return;
+        };
+        if !self.runtime.indexes_code(&self.path) {
+            return;
+        }
+        let asking = backend.code_meaning_consent_question(self.path.clone());
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let asked = asking.await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| match asked {
+                    Ok(question) => {
+                        view.code_consent = question;
+                        cx.notify();
+                    }
+                    Err(error) => {
+                        push_failure(&view.messages, copy::CODE_CONSENT_FAILED, &error, cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn code_meaning_consent_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let question = self.code_consent.as_ref()?;
+        let on_action = bind(&cx.entity(), Self::code_meaning_consent_action);
+        Some(code_meaning_consent_dialog(
+            question,
+            &self.code_consent_focus,
+            &on_action,
+            ConsentAnswer::Allow,
+            ConsentAnswer::NotNow,
+        ))
+    }
+
+    fn code_meaning_consent_action(&mut self, action: ConsentAnswer, cx: &mut Context<Self>) {
+        let question = self.code_consent.take();
+        cx.notify();
+        let (ConsentAnswer::Allow, Some(question), Some(backend)) =
+            (action, question, self.managed_backend())
+        else {
+            return;
+        };
+        let saving = backend.set_ai_help_consent(question, true);
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let saved = saving.await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| match saved {
+                    Ok(()) => {
+                        view.refresh_code_index(cx);
+                        view.run_file_search(false, cx);
+                    }
+                    Err(error) => {
+                        push_failure(&view.messages, copy::CODE_CONSENT_FAILED, &error, cx);
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
     pub(super) fn refresh_code_index(&mut self, cx: &mut Context<Self>) {

@@ -97,6 +97,9 @@ impl RepositoryView {
         }
         self.stop_file_search(cx);
         self.code_search.set_scope(scope);
+        if scope == FindScope::Files {
+            self.ask_code_meaning_consent(cx);
+        }
         if !self.find.query().is_empty() {
             match scope {
                 FindScope::Commits => {}

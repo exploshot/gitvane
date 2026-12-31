@@ -1,15 +1,22 @@
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use providers::ai_help_client::{embed, list_models};
 use providers::model_keys::ModelSecret;
 use shared_errors::{AiHelpRefusal, Error, Result};
 use shared_types::CodeMeaningChoice;
-use shared_types::ai_help::{AiHelpServiceIdentity, AiHelpSettings};
+use shared_types::ai_help::{
+    AiHelpConsentScope, AiHelpConsentState, AiHelpModelAssignment, AiHelpServiceIdentity,
+    AiHelpSettings,
+};
 use store::{EmbeddingModel, SqlStore};
 use tokio::sync::watch;
-use workspace_runtime::code_index::CodeMeaning;
+use workspace_runtime::code_index::{CodeMeaning, MeaningAccess};
 
-use crate::ai_help::{Connection, blocking, connection, stored_key};
+use crate::ai_help::{
+    AiHelpConsentQuestion, Connection, RepositoryClone, blocking, connection, consent_state,
+    stored_key,
+};
 
 const DIMENSION_PROBE: &str = "fn main() {}";
 const SERVICE_QUANTISATION: &str = "service";
@@ -24,6 +31,47 @@ fn active_choice(store: &SqlStore) -> Result<Option<CodeMeaningChoice>> {
 fn chosen_connection(store: &SqlStore, choice: &CodeMeaningChoice) -> Result<Connection> {
     let settings = AiHelpSettings { service: choice.service.clone(), models: Default::default() };
     connection(store, &settings)
+}
+
+fn repository_consent(
+    store: &SqlStore,
+    service: &AiHelpServiceIdentity,
+    model: &str,
+    repository: &Path,
+) -> Result<(RepositoryClone, AiHelpConsentState)> {
+    let clone = RepositoryClone::at(repository)?;
+    let state = if service.account.is_none() {
+        AiHelpConsentState::NotRequired
+    } else if clone.can_be_consented() {
+        consent_state(store, &clone, service, model, AiHelpConsentScope::CodeSearch)?
+    } else {
+        AiHelpConsentState::Declined
+    };
+    Ok((clone, state))
+}
+
+fn question_parts(store: &SqlStore) -> Result<Option<(AiHelpServiceIdentity, String)>> {
+    let Some(choice) = active_choice(store)? else { return Ok(None) };
+    let mut service = chosen_connection(store, &choice)?.service;
+    service.models = AiHelpModelAssignment::Shared { model: choice.model.clone() };
+    Ok(service.account.is_some().then_some((service, choice.model)))
+}
+
+pub(crate) fn consent_service(store: &SqlStore) -> Result<Option<AiHelpServiceIdentity>> {
+    Ok(question_parts(store)?.map(|(service, _)| service))
+}
+
+pub async fn code_meaning_consent_question(
+    store: Arc<SqlStore>,
+    repository: PathBuf,
+) -> Result<Option<AiHelpConsentQuestion>> {
+    blocking(move || {
+        let Some((service, model)) = question_parts(&store)? else { return Ok(None) };
+        let (clone, state) = repository_consent(&store, &service, &model, &repository)?;
+        Ok(matches!(state, AiHelpConsentState::NeedsConsent)
+            .then(|| AiHelpConsentQuestion::for_code_search(clone, service)))
+    })
+    .await
 }
 
 fn reach(
@@ -89,10 +137,18 @@ impl ChosenCodeMeaning {
 }
 
 impl CodeMeaning for ChosenCodeMeaning {
-    fn model(&self) -> Result<Option<EmbeddingModel>> {
-        let Some(choice) = active_choice(&self.store)? else { return Ok(None) };
+    fn access(&self, repo_path: &str) -> Result<MeaningAccess> {
+        let Some(choice) = active_choice(&self.store)? else { return Ok(MeaningAccess::Off) };
         let identity = chosen_connection(&self.store, &choice)?.service;
-        Ok(Some(EmbeddingModel {
+        let (_, consent) =
+            repository_consent(&self.store, &identity, &choice.model, Path::new(repo_path))?;
+        match consent {
+            AiHelpConsentState::Granted | AiHelpConsentState::NotRequired => {}
+            AiHelpConsentState::NeedsConsent | AiHelpConsentState::Declined => {
+                return Ok(MeaningAccess::Withheld);
+            }
+        }
+        Ok(MeaningAccess::Allowed(EmbeddingModel {
             id: choice.model,
             revision: identity.address,
             dimensions: choice.dimensions,

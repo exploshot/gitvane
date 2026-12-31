@@ -6,7 +6,7 @@ pub(crate) mod secrets;
 mod share;
 mod text;
 
-pub use meaning::CodeMeaning;
+pub use meaning::{CodeMeaning, MeaningAccess};
 pub use secrets::{holds_config_secret, is_secret_path, secret_lines};
 pub use share::{CodeShare, CodeShareReport, share_code_index};
 

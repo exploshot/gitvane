@@ -7,7 +7,9 @@ use gitvane_core::ai_help::{
     material_from_diff, prepare, send, set_ai_help_consent, set_ai_help_settings,
     test_ai_help_connection,
 };
+use gitvane_core::code_meaning::{ChosenCodeMeaning, code_meaning_consent_question};
 use shared_errors::{AiHelpRefusal, Error};
+use shared_types::CodeMeaningChoice;
 use shared_types::ai_help::{
     AI_HELP_MAX_MATERIAL_BYTES, AiHelpAnswerFacts, AiHelpConsentScope, AiHelpConsentState,
     AiHelpFunction, AiHelpModelAssignment, AiHelpProblem, AiHelpService, AiHelpSettings,
@@ -17,6 +19,7 @@ use shared_types::endpoint::RepositoryEndpoint;
 use shared_types::{DiffFile, DiffFileStatus};
 use store::open_app_sql_store;
 use tokio::sync::watch;
+use workspace_runtime::code_index::{CodeMeaning, MeaningAccess};
 
 fn repository(root: &std::path::Path) -> std::path::PathBuf {
     let path = root.join("repo");
@@ -1072,4 +1075,58 @@ async fn saved_answers_go_when_ai_help_is_switched_off_or_the_yes_is_withdrawn()
     let off = AiHelpSettings { service: AiHelpService::Off, ..settings };
     save_ai_help_settings(store, answers, off).await.expect("off");
     assert_eq!(saved(), [false, false]);
+}
+
+#[tokio::test]
+async fn code_search_by_meaning_asks_per_repository_and_can_be_forgotten() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let directory = repository(scratch.path()).to_str().expect("directory").to_owned();
+    let service = account(&store, ADDRESS, ACCOUNT_ID);
+    let settings = AiHelpSettings {
+        service: service.clone(),
+        models: AiHelpModelAssignment::Shared { model: "model".to_owned() },
+    };
+    set_ai_help_settings(Arc::clone(&store), settings).await.expect("set");
+    let choice = CodeMeaningChoice { service, model: "embedding".to_owned(), dimensions: 3 };
+    store::set_code_meaning_choice(&store, Some(&choice)).expect("choice");
+    let meaning = ChosenCodeMeaning::new(Arc::clone(&store));
+    consent_to(&store, &directory, AiHelpConsentScope::History, true).await.expect("ai help");
+    assert_eq!(meaning.access(&directory).expect("access"), MeaningAccess::Withheld);
+
+    let question = || code_meaning_consent_question(Arc::clone(&store), directory.clone().into());
+    let asked = question().await.expect("question").expect("to be asked");
+    assert_eq!(asked.scope(), AiHelpConsentScope::CodeSearch);
+    set_ai_help_consent(Arc::clone(&store), asked, true).await.expect("allow");
+    assert!(matches!(meaning.access(&directory).expect("access"), MeaningAccess::Allowed(_)));
+    assert!(question().await.expect("question").is_none());
+
+    let consents = list_ai_help_consents(Arc::clone(&store)).await.expect("consents");
+    let record = consents
+        .readable
+        .into_iter()
+        .find(|record| record.scope == AiHelpConsentScope::CodeSearch)
+        .expect("saved");
+    assert!(forget_ai_help_consent(Arc::clone(&store), record.id).await.expect("forget"));
+    assert_eq!(meaning.access(&directory).expect("access"), MeaningAccess::Withheld);
+}
+
+#[tokio::test]
+async fn code_search_through_a_service_on_this_computer_needs_no_consent() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let directory = repository(scratch.path()).to_str().expect("directory").to_owned();
+    let service = AiHelpService::Local { address: "http://localhost:11434/v1".to_owned() };
+    let settings = AiHelpSettings {
+        service: service.clone(),
+        models: AiHelpModelAssignment::Shared { model: "model".to_owned() },
+    };
+    set_ai_help_settings(Arc::clone(&store), settings).await.expect("set");
+    let choice = CodeMeaningChoice { service, model: "embedding".to_owned(), dimensions: 3 };
+    store::set_code_meaning_choice(&store, Some(&choice)).expect("choice");
+
+    let access = ChosenCodeMeaning::new(Arc::clone(&store)).access(&directory).expect("access");
+    assert!(matches!(access, MeaningAccess::Allowed(_)));
+    let asked = code_meaning_consent_question(store, directory.into()).await.expect("question");
+    assert!(asked.is_none());
 }

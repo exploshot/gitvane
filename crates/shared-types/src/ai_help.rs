@@ -36,6 +36,7 @@ impl AiHelpFunction {
 pub enum AiHelpConsentScope {
     StagedChanges,
     History,
+    CodeSearch,
 }
 
 impl AiHelpConsentScope {
@@ -45,6 +46,14 @@ impl AiHelpConsentScope {
         match self {
             Self::StagedChanges => &[Self::StagedChanges],
             Self::History => &Self::ALL,
+            Self::CodeSearch => &[Self::CodeSearch],
+        }
+    }
+
+    pub fn declined_with(self) -> &'static [Self] {
+        match self {
+            Self::StagedChanges | Self::History => &Self::ALL,
+            Self::CodeSearch => &[Self::CodeSearch],
         }
     }
 
@@ -56,6 +65,9 @@ impl AiHelpConsentScope {
             Self::History => {
                 "This yes covers commit messages, Explain and Split: staged and unstaged changes, the commit rules and earlier commit titles, and the messages and changes of any commit, range or file in the history."
             }
+            Self::CodeSearch => {
+                "This yes covers code search by meaning: the text of this repository's files and your search words. Commit messages, Explain and Split ask separately."
+            }
         }
     }
 }
@@ -65,6 +77,7 @@ impl fmt::Display for AiHelpConsentScope {
         formatter.write_str(match self {
             Self::StagedChanges => "commit messages from staged changes",
             Self::History => "Explain and Split, with unstaged changes and the history",
+            Self::CodeSearch => "code search by meaning, with the text of the files",
         })
     }
 }

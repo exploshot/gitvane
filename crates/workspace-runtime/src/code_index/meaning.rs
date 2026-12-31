@@ -17,15 +17,22 @@ const ROW_OVERHEAD_BYTES: u64 = 80;
 const TOO_MANY_VECTORS: &str = "code vector count exceeds supported units";
 const UNREADABLE_QUERY_VECTOR: &str = "the service returned no vector for the query";
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MeaningAccess {
+    Off,
+    Withheld,
+    Allowed(EmbeddingModel),
+}
+
 pub trait CodeMeaning: Send + Sync {
-    fn model(&self) -> Result<Option<EmbeddingModel>>;
+    fn access(&self, repo_path: &str) -> Result<MeaningAccess>;
 
     fn vectors(&self, model: &EmbeddingModel, texts: &[String]) -> Result<Vec<Vec<f32>>>;
 }
 
 pub(super) enum Closest {
     Off,
-    NotReady,
+    WordsOnly,
     Ranked(Vec<Candidate>),
 }
 
@@ -43,7 +50,10 @@ impl CodeIndexService {
         checkpoint: &dyn Fn() -> Result<()>,
     ) -> Result<Vectors> {
         let Some(meaning) = &self.meaning else { return Ok(Vectors::default()) };
-        let Some(model) = meaning.model()? else { return Ok(Vectors::default()) };
+        let MeaningAccess::Allowed(model) = meaning.access(repo_path)? else {
+            return Ok(Vectors::default());
+        };
+        let access = MeaningAccess::Allowed(model.clone());
         let store = self.store()?;
         let namespace = namespace(common_directory);
         let reader = CodeIndexReader::open(repo_path)?;
@@ -66,7 +76,7 @@ impl CodeIndexService {
         let mut added = 0;
         let mut visited = 0;
         for batch in missing.chunks(TEXTS_PER_REQUEST) {
-            if visited >= VECTORS_PER_SLICE || meaning.model()?.as_ref() != Some(&model) {
+            if visited >= VECTORS_PER_SLICE || meaning.access(repo_path)? != access {
                 break;
             }
             checkpoint()?;
@@ -105,20 +115,25 @@ impl CodeIndexService {
 
     pub(super) fn closest(
         &self,
+        repo_path: &str,
         store: &CodeIndexStore,
         view: &SearchView,
         query: &str,
         limit: usize,
     ) -> Result<Closest> {
         let Some(meaning) = &self.meaning else { return Ok(Closest::Off) };
-        let Some(model) = meaning.model()? else { return Ok(Closest::Off) };
+        let model = match meaning.access(repo_path)? {
+            MeaningAccess::Off => return Ok(Closest::Off),
+            MeaningAccess::Withheld => return Ok(Closest::WordsOnly),
+            MeaningAccess::Allowed(model) => model,
+        };
         let held: HashMap<(String, u32), CodeEmbedding> = store
             .model_embeddings(view.namespace(), &model)?
             .into_iter()
             .map(|embedding| ((embedding.blob_oid.clone(), embedding.chunk), embedding))
             .collect();
         if held.is_empty() {
-            return Ok(Closest::NotReady);
+            return Ok(Closest::WordsOnly);
         }
         let vectors = meaning.vectors(&model, &[query.to_owned()])?;
         let Some(wanted) = vectors.first() else {

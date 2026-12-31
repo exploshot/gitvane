@@ -77,7 +77,8 @@ impl CodeIndexService {
         let namespace = namespace(common_directory);
         let store = self.store()?;
         let reader = CodeIndexReader::open(repo_path)?;
-        match self.search_stored(store, &reader, namespace, (query, limit), checkpoint) {
+        let asked = (repo_path, query, limit);
+        match self.search_stored(store, &reader, namespace, asked, checkpoint) {
             Err(error) if unreadable_code_index(&error) => {
                 tracing::warn!(%error, "{REBUILDING}");
                 store.forget(namespace)?;
@@ -92,7 +93,7 @@ impl CodeIndexService {
         store: &CodeIndexStore,
         reader: &CodeIndexReader,
         namespace: CodeIndexNamespace,
-        (query, limit): (&str, u32),
+        (repo_path, query, limit): (&str, &str, u32),
         checkpoint: &dyn Fn() -> Result<()>,
     ) -> Result<CodeSearchReport> {
         let index = store.view(namespace)?;
@@ -109,10 +110,11 @@ impl CodeIndexService {
             candidates.truncate(kept);
         }
         candidates.sort_unstable_by(by_score);
-        match self.closest(store, &view, query, limit.saturating_mul(CANDIDATES_PER_HIT)) {
+        let wanted = limit.saturating_mul(CANDIDATES_PER_HIT);
+        match self.closest(repo_path, store, &view, query, wanted) {
             Ok(Closest::Ranked(closest)) => candidates = fused(candidates, closest),
             Ok(Closest::Off) => {}
-            Ok(Closest::NotReady) => report.words_only = true,
+            Ok(Closest::WordsOnly) => report.words_only = true,
             Err(error) => {
                 tracing::warn!(%error, "{MEANING_UNAVAILABLE}");
                 report.words_only = true;

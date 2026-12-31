@@ -157,7 +157,7 @@ pub use agent_task_dialog::agent_task_dialog;
 pub use agent_tooling_panel::{agent_tooling_confirmation, agent_tooling_panel};
 pub use agents_header::agent_mode_header;
 pub use ai_help::{AiHelpView, ai_help_consent_revoke, ai_help_save_row, ai_help_section};
-pub use ai_help_consent::ai_help_consent_dialog;
+pub use ai_help_consent::{ai_help_consent_dialog, code_meaning_consent_dialog};
 pub use app_update::{
     ReleaseSettings, UpdateAction, UpdateSettings, update_dialog, update_settings,
 };

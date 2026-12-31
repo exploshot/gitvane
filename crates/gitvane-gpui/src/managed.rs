@@ -463,6 +463,16 @@ impl ManagedBackend {
         run_on(&self.handle, code_meaning::code_meaning_models(Arc::clone(&self.store)))
     }
 
+    pub fn code_meaning_consent_question(
+        &self,
+        repository: PathBuf,
+    ) -> RuntimeFuture<Option<ai_help::AiHelpConsentQuestion>> {
+        run_on(
+            &self.handle,
+            code_meaning::code_meaning_consent_question(Arc::clone(&self.store), repository),
+        )
+    }
+
     pub fn switch_code_meaning(
         &self,
         model: Option<String>,

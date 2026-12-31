@@ -6,8 +6,8 @@ use std::sync::Arc;
 use store::EmbeddingModel;
 use store::engine::{CODE_INDEX_SEGMENTS, DEFAULT_COMMIT_LIMITS, Engine, RecordKey, WriteSet};
 use workspace_runtime::code_index::{
-    CodeIndexReport, CodeIndexService, CodeMeaning, CodeSearchReport, holds_config_secret,
-    is_secret_path, secret_lines,
+    CodeIndexReport, CodeIndexService, CodeMeaning, CodeSearchReport, MeaningAccess,
+    holds_config_secret, is_secret_path, secret_lines,
 };
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
@@ -315,15 +315,15 @@ fn a_secret_file_under_a_folder_name_that_is_not_utf8_stays_secret() {
     assert!(is_secret_path("git-raw-path:ff2f2e656e76"));
 }
 
-struct SwitchedOff;
+struct NothingSent(MeaningAccess);
 
-impl CodeMeaning for SwitchedOff {
-    fn model(&self) -> Result<Option<EmbeddingModel>> {
-        Ok(None)
+impl CodeMeaning for NothingSent {
+    fn access(&self, _: &str) -> Result<MeaningAccess> {
+        Ok(self.0.clone())
     }
 
     fn vectors(&self, _: &EmbeddingModel, texts: &[String]) -> Result<Vec<Vec<f32>>> {
-        panic!("switched off, yet {} texts were sent", texts.len())
+        panic!("nothing may be sent, yet {} texts were", texts.len())
     }
 }
 
@@ -335,12 +335,28 @@ async fn the_switch_off_changes_nothing() {
     let built = fixture.build().await;
     let plain = fixture.search("alpha").await;
 
-    let service =
-        CodeIndexService::new(fixture.root.path().join("data")).with_meaning(Arc::new(SwitchedOff));
+    let service = CodeIndexService::new(fixture.root.path().join("data"))
+        .with_meaning(Arc::new(NothingSent(MeaningAccess::Off)));
     let switched = fixture
         .read_with(service, ReadOperation::CodeSearch { query: "alpha".to_owned(), limit: LIMIT });
 
     assert_eq!(switched.await.into_code_search().unwrap(), plain);
     assert!(!plain.words_only);
     assert_eq!(built.indexed as usize, files.len());
+}
+
+#[tokio::test]
+async fn without_consent_nothing_is_sent_and_the_search_says_words_only() {
+    let fixture = Fixture::new();
+    commit_files(&fixture.repo, &[("a.rs", "fn alpha() {}\n")], &test_signature());
+    let meaning = Arc::new(NothingSent(MeaningAccess::Withheld));
+    let service =
+        || CodeIndexService::new(fixture.root.path().join("data")).with_meaning(meaning.clone());
+    let built = fixture.read_with(service(), ReadOperation::CodeIndexBuild {}).await;
+    assert_eq!(built.into_code_index_build().unwrap().indexed, 1);
+
+    let search = ReadOperation::CodeSearch { query: "alpha".to_owned(), limit: LIMIT };
+    let found = fixture.read_with(service(), search).await.into_code_search().unwrap();
+    assert!(found.words_only);
+    assert_eq!(found.hits.len(), 1);
 }

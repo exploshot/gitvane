@@ -1,10 +1,11 @@
 use crate::symbols::DOT_SEPARATOR;
 use gitvane_core::ai_help::{
-    AiHelpConsentClone, AiHelpRequestDetails, AiHelpTestAnswer, AiHelpTestReport,
-    LocalAiHelpProblem,
+    AiHelpConsentClone, AiHelpConsentQuestion, AiHelpRequestDetails, AiHelpTestAnswer,
+    AiHelpTestReport, LocalAiHelpProblem,
 };
 use shared_types::ai_help::{
-    AiHelpAnswerFacts, AiHelpConsentState, AiHelpProblem, MaterialOmission, MaterialShortenReason,
+    AiHelpAnswerFacts, AiHelpConsentState, AiHelpProblem, AiHelpServiceIdentity, MaterialOmission,
+    MaterialShortenReason,
 };
 use shared_types::text_safety::sanitize;
 
@@ -177,14 +178,29 @@ pub fn ai_help_consent_request_lines(details: &AiHelpRequestDetails) -> [String;
     let AiHelpRequestDetails { service, model, repository_directory, function, .. } = details;
     let allowed = service.models.models_within(function.consent_scope().granted_with());
     let asks_consent = matches!(details.consent, AiHelpConsentState::NeedsConsent);
+    let models = if asks_consent && allowed.len() > 1 {
+        format!("Models this allows: {} (this request uses {model})", allowed.join(", "))
+    } else {
+        format!("Model: {model}")
+    };
+    consent_lines(repository_directory, service, models)
+}
+
+pub fn code_meaning_consent_lines(question: &AiHelpConsentQuestion) -> [String; 4] {
+    let service = question.service();
+    let models = format!("Model: {}", service.models.distinct_models().join(", "));
+    consent_lines(question.repository_directory(), service, models)
+}
+
+fn consent_lines(
+    repository_directory: &str,
+    service: &AiHelpServiceIdentity,
+    models: String,
+) -> [String; 4] {
     [
         format!("Repository: {repository_directory}"),
         format!("Address: {}", service.address),
-        if asks_consent && allowed.len() > 1 {
-            format!("Models this allows: {} (this request uses {model})", allowed.join(", "))
-        } else {
-            format!("Model: {model}")
-        },
+        models,
         match &service.account {
             Some(account) => format!("Account: {}", account.label),
             None => AI_HELP_CONSENT_NO_ACCOUNT.to_owned(),

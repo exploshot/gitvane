@@ -18,13 +18,17 @@ pub struct StoredPreviewSetup {
     pub start_script: Option<String>,
     pub created_values: BTreeSet<String>,
     pub taken_values: BTreeSet<String>,
-    pub released_to: BTreeSet<String>,
+    pub released_to: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl StoredPreviewSetup {
     fn belongs_to(&self, repository_path: &str, repository_identity: Option<&str>) -> bool {
         self.repository_path == repository_path
             || repository_identity == Some(self.repository_identity.as_str())
+    }
+
+    pub fn holds(&self, name: &str) -> bool {
+        self.created_values.contains(name) || self.taken_values.contains(name)
     }
 
     pub fn holds_values(&self) -> bool {

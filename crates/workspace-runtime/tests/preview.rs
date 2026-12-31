@@ -5,7 +5,9 @@ mod preview_workspace_seed;
 mod preview_seed;
 
 use crate::record_seed::SeedStore;
-use workspace_runtime::preview_setup::{PreviewSetupChoices, PreviewValueStore};
+use workspace_runtime::preview_setup::{
+    PreviewSetupChange, PreviewSetupChoices, PreviewValueStore,
+};
 
 use agents::microvm::backend::GuestLayerDisk;
 use agents::microvm::preview_services::PreviewServicesLaunch;
@@ -1734,6 +1736,39 @@ fn the_base_takes_the_head_configuration_and_still_needs_its_own_approval() {
 }
 
 const COMPOSE: &str = "services:\n  web:\n    build: ./web\n    ports: [\"8080:5173\"]\n    environment:\n      API_URL: http://localhost:8081\n    depends_on: [db]\n  db:\n    image: postgres:16\n";
+
+#[tokio::test]
+async fn a_pull_request_reads_only_the_kept_values_it_was_shown() {
+    let fixture = launch_fixture_from(
+        Arc::new(FakeLauncher::new()),
+        Arc::new(FakeClock::new()),
+        false,
+        &[
+            (
+                "compose.yaml",
+                "services:\n  db:\n    image: postgres:16\n    environment:\n      KEY: ${SIGNING_KEY:?set it}\n",
+            ),
+            ("web/package.json", "{\"scripts\":{\"dev\":\"vite\"}}"),
+        ],
+    );
+    let identity = fixture.identity.clone();
+    let kept = store::StoredPreviewSetup {
+        repository_identity: identity.repository_identity.clone(),
+        taken_values: ["SIGNING_KEY", "OTHER_KEY"].map(str::to_owned).into(),
+        ..store::StoredPreviewSetup::default()
+    };
+    fixture.store.keep_preview_setup(&kept).expect("kept");
+    let change = PreviewSetupChange { release: true, ..PreviewSetupChange::default() };
+    let path = &fixture.request.repository_path;
+
+    let setup = fixture.service.save_setup(path, &identity, change).await.expect("saved");
+
+    assert!(setup.released);
+    let held = fixture.store.preview_setup(&identity.repository_identity).expect("read");
+    let shown = std::collections::BTreeSet::from(["SIGNING_KEY".to_owned()]);
+    let released = std::collections::BTreeMap::from([(identity.pull_request_id, shown)]);
+    assert_eq!(held.expect("setup").released_to, released);
+}
 
 struct FakeServiceStarter {
     refusal: Option<PreviewUnavailable>,

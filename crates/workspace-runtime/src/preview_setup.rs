@@ -245,10 +245,8 @@ impl PreviewService {
 
     pub(crate) fn setup_choices(&self, identity: &PreviewIdentity) -> Result<PreviewSetupChoices> {
         let stored = self.stored_setup(identity)?;
-        let held = match stored.released_to.contains(&identity.pull_request_id) {
-            true => stored.created_values.union(&stored.taken_values).cloned().collect(),
-            false => BTreeSet::new(),
-        };
+        let released = stored.released_to.get(&identity.pull_request_id);
+        let held = released.into_iter().flatten().cloned().collect();
         Ok(PreviewSetupChoices {
             compose_file: stored.compose_file,
             dockerfiles: stored.dockerfiles,
@@ -292,7 +290,9 @@ impl PreviewService {
                 Ok((found.view, found.missing))
             })
             .await?;
-        view.released = stored.released_to.contains(&identity.pull_request_id);
+        view.released = stored.released_to.get(&identity.pull_request_id).is_some_and(|names| {
+            missing.iter().all(|name| names.contains(name) || !stored.holds(name))
+        });
         view.values = missing
             .iter()
             .map(|name| PreviewSetupValue {
@@ -362,14 +362,9 @@ impl PreviewService {
                 .map(|(name, value)| (name.clone(), value.expose().to_owned())),
         );
         let created: Vec<&String> = match change.create_values {
-            true => missing
-                .iter()
-                .filter(|name| {
-                    creatable_value(name)
-                        && !stored.created_values.contains(*name)
-                        && !stored.taken_values.contains(*name)
-                })
-                .collect(),
+            true => {
+                missing.iter().filter(|name| creatable_value(name) && !stored.holds(name)).collect()
+            }
             false => Vec::new(),
         };
         if !taken.is_empty() || !created.is_empty() {
@@ -390,7 +385,8 @@ impl PreviewService {
         }
         let supplied = change.values_file.is_some() || !change.typed_values.is_empty();
         if change.release || change.create_values || supplied {
-            stored.released_to.insert(identity.pull_request_id.clone());
+            let shown: Vec<_> = missing.iter().filter(|name| stored.holds(name)).cloned().collect();
+            stored.released_to.entry(identity.pull_request_id.clone()).or_default().extend(shown);
         }
         for dropped in self.store().keep_preview_setup(&stored)? {
             if dropped.holds_values() {

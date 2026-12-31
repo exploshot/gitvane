@@ -415,9 +415,9 @@ impl AppShell {
         self.last_repository = self.shown_repository().map(|(_, path)| path.to_path_buf());
         let open = self.repository_tabs().map(|(_, path)| path.to_path_buf()).collect();
         self.dashboard.update(cx, |dashboard, cx| dashboard.set_open_tabs(open, cx));
+        self.build_active_view(cx);
         self.sync_agent_repositories(cx);
         self.report_host_lookups(cx);
-        self.build_active_view(cx);
         self.refresh_settings_target(cx);
         self.sync_space_repository(cx);
         self.show_page(cx);
@@ -445,7 +445,9 @@ impl AppShell {
         let Some(spaces) = &self.spaces else {
             return;
         };
-        let viewed = self.shown_repository().filter(|(open, _)| open.view().is_some());
+        let viewed = self
+            .shown_repository()
+            .filter(|(open, _)| open.view().is_some() && !open.history_only(cx));
         let open = viewed.and_then(|(_, path)| path.to_str());
         let open = open.filter(|path| !is_remote_endpoint(path)).map(str::to_owned);
         spaces.update(cx, |spaces, cx| spaces.set_open_repository(open, cx));
@@ -457,12 +459,14 @@ impl AppShell {
         };
         let choices = self
             .repository_tabs()
+            .filter(|(tab, _)| !tab.history_only(cx))
             .map(|(tab, path)| RepositoryChoice {
                 path: path.to_path_buf(),
                 label: tab.label.to_string(),
             })
             .collect();
-        let active = self.shown_repository().map(|(_, path)| path.to_path_buf());
+        let shown = self.shown_repository().filter(|(tab, _)| !tab.history_only(cx));
+        let active = shown.map(|(_, path)| path.to_path_buf());
         agents.update(cx, |view, cx| view.set_repositories(choices, active.as_deref(), cx));
     }
 

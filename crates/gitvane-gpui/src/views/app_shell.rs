@@ -235,6 +235,10 @@ impl OpenRepository {
         }
     }
 
+    fn history_only(&self, cx: &App) -> bool {
+        self.view().is_some_and(|view| view.read(cx).kind().history_only())
+    }
+
     fn review_key(&self) -> Option<(String, u64)> {
         match &self.body {
             TabBody::Review { key, .. } => Some((key.remote_id().to_owned(), key.number())),
@@ -1307,7 +1311,9 @@ impl AppShell {
     }
 
     fn refresh_settings_target(&mut self, cx: &mut Context<Self>) {
-        let resolved = match (&self.repository_runtime, self.open_path()) {
+        let open = self.tabs.active().filter(|tab| !tab.history_only(cx));
+        let open = open.and_then(|_| self.open_path()).map(Path::to_path_buf);
+        let resolved = match (&self.repository_runtime, open.as_deref()) {
             (Some(_), Some(path)) if is_remote_path(path) => Ok(RepositoryTarget::Remote),
             (Some(runtime), Some(path)) => {
                 runtime.common_directory(path).map(RepositoryTarget::Resolved)
@@ -1317,7 +1323,6 @@ impl AppShell {
         let Some(settings) = &self.settings else {
             return;
         };
-        let open = self.open_path().map(Path::to_path_buf);
         let repository = match &resolved {
             Ok(RepositoryTarget::Resolved(_)) => open.clone(),
             _ => None,
@@ -1326,6 +1331,7 @@ impl AppShell {
             .tabs
             .tabs()
             .iter()
+            .filter(|tab| !tab.history_only(cx))
             .filter_map(|tab| tab.path())
             .filter(|path| !is_remote_path(path))
             .map(Path::to_path_buf)
@@ -1632,7 +1638,7 @@ impl AppShell {
         let mut failures = Vec::new();
         let loads: Vec<_> = self
             .repository_tabs()
-            .filter(|(open, _)| open.view().is_some())
+            .filter(|(open, _)| open.view().is_some() && !open.history_only(cx))
             .filter(|(open, path)| {
                 if path.to_str().is_some_and(is_remote_endpoint) {
                     return seen.insert(path.to_path_buf());

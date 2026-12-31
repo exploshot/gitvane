@@ -1507,11 +1507,15 @@ async fn a_gemini_key_reaches_only_its_model_calls_and_never_the_guest() {
         "models/gemini-test:generateContent?alt=json",
         "models/gemini-test:generateContent?key=other",
         "models/..%2Ffiles:generateContent",
+        "models/..%2F..%2Ffiles/models/gemini-test:generateContent",
     ];
     for resource in refused {
         let method = EgressMethod::Post;
         assert_denied(run.send(Some(&meter), &transport, method, resource, GEMINI_REQUEST).await);
     }
+    let count = "models/gemini-test:countTokens";
+    let linked = br#"{"contents":{"parts":{"fileData":{"fileUri":"https://a"}}}}"#;
+    assert_denied(run.send(Some(&meter), &transport, EgressMethod::Post, count, linked).await);
     let unmetered =
         run.send(None, &transport, EgressMethod::Post, GEMINI_GENERATE, GEMINI_REQUEST).await;
     assert_denied(unmetered);
@@ -1551,7 +1555,13 @@ async fn a_gemini_key_run_counts_replies_and_thoughts_against_its_limit() {
     let linked = br#"{"contents":[{"parts":[{"fileData":{"fileUri":"https://a"}}]}]}"#;
     let cached = br#"{"cachedContent":"cachedContents/1","contents":[]}"#;
     let twice = br#"{"generationConfig":{"candidateCount":2},"contents":[]}"#;
-    for uncounted in [&linked[..], cached, twice] {
+    let escaped = br#"{"contents":[{"parts":[{"file\u0044ata":{"fileUri":"https://a"}}]}]}"#;
+    let repeated = br#"{"contents":[{"parts":[{"file_data":{}}],"parts":[]}]}"#;
+    let cached_alias = br#"{"cached_content":"cachedContents/1","contents":[]}"#;
+    let config_alias = br#"{"generation_config":{"candidateCount":2},"contents":[]}"#;
+    let limit_alias = br#"{"generationConfig":{"max_output_tokens":9},"contents":[]}"#;
+    let aliased = [&escaped[..], repeated, cached_alias, config_alias, limit_alias];
+    for uncounted in [&linked[..], cached, twice].into_iter().chain(aliased) {
         assert_denied(send(uncounted).await);
     }
     assert!(transport.calls.lock().expect("calls").is_empty());

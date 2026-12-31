@@ -165,14 +165,16 @@ impl RunServices {
         }
         let mut input = AgentRunInput::new(BoundedText::new(run.prompt)?, Vec::new())?;
         let pin = match settings.account {
-            Some(account) => Some(account),
             None if tool_for_cli(self.cli_for_run(RunKind::Reviewer, None)?)
                 == AccountToolKind::Antigravity =>
             {
                 let registry = self.store.load_configured_account_registry()?;
-                unattended_key_account(&registry, None).map(|account| account.id.clone())
+                match unattended_key_account(&registry, None) {
+                    Some(account) => Some(account.id.clone()),
+                    None => return Ok(Err(ReviewSkip::AntigravityNeedsPerson)),
+                }
             }
-            None => None,
+            account => account,
         };
         if let Some(account) = pin {
             input = input.with_account_pin(account);

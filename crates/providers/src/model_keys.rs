@@ -1,6 +1,6 @@
 use reqwest::header::{AUTHORIZATION, HeaderName, HeaderValue};
 use reqwest::{StatusCode, Url};
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use shared_errors::{AgentToolingRejection, Error, MicroVmSessionId, ModelKeyRefusal, Result};
@@ -155,8 +155,12 @@ impl std::fmt::Display for ModelKeyCheck {
 
 #[derive(Deserialize)]
 struct ModelList<M> {
-    #[serde(alias = "models")]
     data: Vec<M>,
+}
+
+#[derive(Deserialize)]
+struct GeminiModels {
+    models: Vec<IgnoredAny>,
 }
 
 pub struct ModelPrice {
@@ -214,7 +218,6 @@ impl PricedModel {
 
 #[derive(Deserialize)]
 struct ListedModel {
-    #[serde(alias = "name")]
     id: String,
     supported_parameters: Option<Vec<String>>,
 }
@@ -335,7 +338,23 @@ impl<R: Resolver + ?Sized, T: HttpTransport + ?Sized> KeyCheckClient<'_, R, T> {
             .map_err(|_| refusal(ModelKeyRefusal::NotCompatible))
     }
 
+    async fn check_gemini(&self) -> Result<ModelKeyCheck> {
+        match self.read::<GeminiModels>(MODELS_RESOURCE).await {
+            Err(Error::ModelKeyRefused {
+                reason: ModelKeyRefusal::Refused { status: REJECTED_REQUEST_STATUS },
+            }) => Err(refusal(ModelKeyRefusal::InvalidKey)),
+            listed => Ok(ModelKeyCheck {
+                models: listed?.models.len(),
+                configured_model: ConfiguredModel::NotChecked,
+                credit_remaining: None,
+            }),
+        }
+    }
+
     async fn check(&self, configured: Option<&str>) -> Result<ModelKeyCheck> {
+        if self.key.tool == AccountToolKind::Antigravity {
+            return self.check_gemini().await;
+        }
         let credit_remaining = if self.base == OPENROUTER_SERVICE_URL {
             self.read::<KeyReply>(KEY_RESOURCE).await?.data.limit_remaining
         } else {
@@ -344,14 +363,7 @@ impl<R: Resolver + ?Sized, T: HttpTransport + ?Sized> KeyCheckClient<'_, R, T> {
         if credit_remaining.is_some_and(|credit| credit <= NO_CREDIT) {
             return Err(refusal(ModelKeyRefusal::NoCredit));
         }
-        let listed = match self.read::<ModelList<ListedModel>>(MODELS_RESOURCE).await {
-            Err(Error::ModelKeyRefused {
-                reason: ModelKeyRefusal::Refused { status: REJECTED_REQUEST_STATUS },
-            }) if self.key.tool == AccountToolKind::Antigravity => {
-                return Err(refusal(ModelKeyRefusal::InvalidKey));
-            }
-            listed => listed?.data,
-        };
+        let listed = self.read::<ModelList<ListedModel>>(MODELS_RESOURCE).await?.data;
         if self.key.tool == AccountToolKind::ClaudeCode
             && let Some(model) = listed.first()
         {

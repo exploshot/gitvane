@@ -85,9 +85,7 @@ pub enum AgentRunError {
     CredentialInChanges,
     #[error("the run's changes hold a nested repository and were not committed")]
     NestedRepositoryInChanges,
-    #[error(
-        "Antigravity needs you to accept Google's terms first: sign in again under Model providers"
-    )]
+    #[error("Antigravity needs you to accept Google's terms first, under Model providers")]
     AntigravityTermsUnconfirmed,
     #[error("{tool} account {account} has to be signed in for the virtual machine first")]
     VmSignInRequired { account: String, tool: AccountToolKind },

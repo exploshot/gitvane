@@ -191,10 +191,9 @@ fn change(
 
 fn refuse_person_only(store: &SqlStore, id: &AccountId) -> Result<(), Error> {
     let registry = store.load_configured_account_registry()?;
-    let person_only = registry
-        .accounts()
-        .iter()
-        .any(|account| &account.id == id && account.tool == AccountToolKind::Antigravity);
+    let person_only = registry.accounts().iter().any(|account| {
+        &account.id == id && account.tool == AccountToolKind::Antigravity && !account.paid_by_key()
+    });
     if person_only {
         return Err(Error::Validation { reason: ACCOUNT_NEEDS_PERSON.to_owned() });
     }

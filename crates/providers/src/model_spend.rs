@@ -25,8 +25,9 @@ const RESPONSES_TOKENS_PER_IMAGE: usize = 16_000;
 const MAX_REPLY_LINE_BYTES: usize = 4 * 1024 * 1024;
 const STREAM_DATA_PREFIX: &[u8] = b"data:";
 const USAGE_FIELDS: [&[u8]; 2] = [b"\"usage\"", b"\"usageMetadata\""];
-const GEMINI_LINKED_FIELDS: [&[u8]; 2] = [b"\"fileData\"", b"\"file_data\""];
-const GEMINI_CACHED_FIELD: &str = "cachedContent";
+const GEMINI_UNCOUNTED_FIELDS: [&str; 3] = ["cachedContent", "cached_content", "generation_config"];
+const GEMINI_UNCOUNTED_CONFIG: [&str; 2] = ["max_output_tokens", "candidate_count"];
+const GEMINI_SURCHARGED_FIELDS: [&str; 2] = ["serviceTier", "service_tier"];
 const GEMINI_CONFIG_FIELD: &str = "generationConfig";
 const GEMINI_REPLY_LIMIT: &str = "maxOutputTokens";
 const GEMINI_CANDIDATES_FIELD: &str = "candidateCount";
@@ -204,9 +205,13 @@ impl RunSpendMeter {
 
     fn counted_gemini<'a>(&self, body: &'a [u8]) -> Result<CountedRequest<'a>> {
         let mut request = Fields::parse(body)?;
-        let linked = GEMINI_LINKED_FIELDS.iter().any(|field| contains(body, field));
-        if linked || request.get(GEMINI_CACHED_FIELD).is_some_and(set) || self.price.is_some() {
+        let uncounted =
+            GEMINI_UNCOUNTED_FIELDS.iter().any(|field| request.get(field).is_some_and(set));
+        if uncounted || self.price.is_some() {
             return Err(refused());
+        }
+        for field in GEMINI_SURCHARGED_FIELDS {
+            request.remove(field);
         }
         request.keep_declared_functions(TOOLS_FIELD)?;
         if request.get(GEMINI_CONFIG_FIELD).is_none() {
@@ -214,7 +219,9 @@ impl RunSpendMeter {
         }
         let held = request.get(GEMINI_CONFIG_FIELD).ok_or_else(refused)?.to_owned();
         let mut config = Fields::parse(held.get().as_bytes())?;
-        if config.get(GEMINI_CANDIDATES_FIELD).is_some_and(|count| count.get() != "1") {
+        if config.get(GEMINI_CANDIDATES_FIELD).is_some_and(|count| count.get() != "1")
+            || GEMINI_UNCOUNTED_CONFIG.iter().any(|field| config.get(field).is_some())
+        {
             return Err(refused());
         }
         let reply_tokens = match config.get(GEMINI_REPLY_LIMIT) {

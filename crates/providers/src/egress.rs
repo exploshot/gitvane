@@ -34,6 +34,7 @@ use crate::contract::auth::{
 use crate::contract::identity::{AccountId, AccountScope, ProviderInstance};
 use crate::egress_routes::path_refused;
 use crate::model_keys::{ModelKeychain, ModelSecret, OsModelKeychain};
+use crate::model_request::Fields;
 use crate::model_spend::{RunSpendMeter, SpendReservation, require_self_contained};
 use crate::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
 use crate::transport::origin::InstanceOrigin;
@@ -699,7 +700,7 @@ fn model_resource<'a>(base: &str, url: &'a Url) -> Option<&'a str> {
 }
 
 pub(crate) fn gemini_target(path: &str) -> Option<(&str, &str)> {
-    let target = path.rsplit_once(GEMINI_MODELS_PREFIX)?.1;
+    let target = path.split_once(GEMINI_MODELS_PREFIX)?.1;
     let (model, verb) = target.split_once(GEMINI_VERB_SEPARATOR)?;
     let named = !model.is_empty()
         && model.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-._".contains(&byte));
@@ -973,7 +974,9 @@ impl CredentialAttachment for ProfileCredentials {
                         MODEL_ANTHROPIC_HOST => {
                             (HeaderName::from_static(ANTHROPIC_KEY_HEADER), &b""[..])
                         }
-                        MODEL_GEMINI_HOST => (HeaderName::from_static(GOOGLE_KEY_HEADER), &b""[..]),
+                        _ if key.base == GEMINI_SERVICE_URL => {
+                            (HeaderName::from_static(GOOGLE_KEY_HEADER), &b""[..])
+                        }
                         _ => (AUTHORIZATION, BEARER_PREFIX),
                     };
                     Ok(Some((name, secret.header(prefix).map_err(|_| refused())?)))
@@ -1445,6 +1448,12 @@ impl EgressService {
                 }
             };
             let mut counted_body = None;
+            if scrubber.is_some()
+                && request.method == EgressMethod::Post
+                && gemini_target(url.path()).is_some()
+            {
+                Fields::parse(body)?.refuse_linked_files()?;
+            }
             if let Some(scrubber) = &mut scrubber
                 && credentials.paid(&request.account_id, &url)
             {

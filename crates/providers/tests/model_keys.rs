@@ -17,7 +17,7 @@ const HANDLE: &str = "keychain:model-key-test";
 const MODEL: &str = "vendor/coder";
 const CLAUDE_MODELS: &str = r#"{"data":[{"id":"claude-test"}]}"#;
 const ROUTER_MODELS: &str =
-    r#"{"data":[{"id":"vendor/coder","supported_parameters":["temperature"]}]}"#;
+    r#"{"data":[{"id":"vendor/coder","name":"Coder","supported_parameters":["temperature"]}]}"#;
 
 struct PublicResolver;
 
@@ -104,5 +104,19 @@ async fn a_key_test_tells_wrong_key_no_credit_and_missing_tools_apart() {
             configured_model: ConfiguredModel::WithoutTools,
             credit_remaining: Some(7.32),
         })
+    );
+    let gemini = AccountCredentialReference::ApiKey { handle: HANDLE.to_owned() };
+    let listed = [(200, r#"{"models":[{"name":"models/gemini-test"}]}"#)];
+    assert_eq!(
+        check(&gemini, AccountToolKind::Antigravity, &listed).await,
+        Ok(ModelKeyCheck {
+            models: 1,
+            configured_model: ConfiguredModel::NotChecked,
+            credit_remaining: None,
+        })
+    );
+    assert_eq!(
+        check(&gemini, AccountToolKind::Antigravity, &[(400, "")]).await,
+        Err(ModelKeyRefusal::InvalidKey)
     );
 }

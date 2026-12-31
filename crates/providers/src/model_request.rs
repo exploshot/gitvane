@@ -14,6 +14,10 @@ use crate::egress::refused;
 const MAX_OBJECT_FIELDS: usize = 256;
 const MAX_TOOLS: usize = 4096;
 const DECLARED_FUNCTIONS_FIELD: &str = "functionDeclarations";
+const LINKED_FILE_FIELDS: [&str; 2] = ["fileData", "file_data"];
+const FREE_FORM_FIELDS: [&str; 5] =
+    ["args", "response", "tools", "generationConfig", "generation_config"];
+const MAX_CONTENT_DEPTH: usize = 16;
 const TYPE_FIELD: &str = "type";
 const SOURCE_FIELD: &str = "source";
 const DATA_FIELD: &str = "data";
@@ -130,6 +134,22 @@ impl<'a> Fields<'a> {
         Ok(())
     }
 
+    pub(crate) fn refuse_linked_files(&self) -> Result<()> {
+        self.refuse_linked_files_within(MAX_CONTENT_DEPTH)
+    }
+
+    fn refuse_linked_files_within(&self, depth: usize) -> Result<()> {
+        for (name, value) in &self.0 {
+            if LINKED_FILE_FIELDS.contains(&name.as_str()) {
+                return Err(refused());
+            }
+            if !FREE_FORM_FIELDS.contains(&name.as_str()) {
+                refuse_linked_files_in(value, depth)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn encoded_len(&self) -> Result<usize> {
         let mut count = ByteCount(0);
         serde_json::to_writer(&mut count, self).map_err(|_| refused())?;
@@ -207,6 +227,18 @@ impl<'de> Visitor<'de> for ToolsVisitor<'de> {
         }
         Ok(Tools(tools))
     }
+}
+
+fn refuse_linked_files_in(value: &RawValue, depth: usize) -> Result<()> {
+    let inner = depth.checked_sub(1).ok_or_else(refused)?;
+    if let Some(fields) = Fields::of(value)? {
+        return fields.refuse_linked_files_within(inner);
+    }
+    if !value.get().starts_with('[') {
+        return Ok(());
+    }
+    let Tools(items) = serde_json::from_str(value.get()).map_err(|_| refused())?;
+    items.into_iter().try_for_each(|item| refuse_linked_files_in(item, inner))
 }
 
 fn runs_locally(tool: &RawValue) -> Result<bool> {

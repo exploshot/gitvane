@@ -31,7 +31,7 @@ impl RunAccount {
                 account.key_account_use,
                 KeyAccountUse::WhenNeeded | KeyAccountUse::First
             ),
-            person_only: account.tool == AccountToolKind::Antigravity,
+            person_only: account.tool == AccountToolKind::Antigravity && !account.paid_by_key(),
         })
     }
 }

@@ -12,6 +12,7 @@ const SET_ABOUT: &str = "Write a value to the repository's config file";
 const UNSET_ABOUT: &str = "Remove a value from the repository's config file";
 const KEY_HELP: &str = "Key such as user.name or branch.main.remote";
 const VALUE_HELP: &str = "New value";
+const PROGRAM_CONFIRM_HELP: &str = "Confirm setting a key that makes Git run a program";
 
 #[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
 pub enum ConfigCommand {
@@ -26,6 +27,8 @@ pub enum ConfigCommand {
         key: String,
         #[arg(help = VALUE_HELP, allow_hyphen_values = true)]
         value: String,
+        #[arg(long, help = PROGRAM_CONFIRM_HELP)]
+        yes: bool,
     },
     #[command(about = UNSET_ABOUT)]
     Unset {
@@ -50,8 +53,8 @@ pub fn run(command: ConfigCommand, target: &Target) -> Result<Output, Failure> {
             let text = value.iter().map(|value| format!("{value}\n")).collect();
             settled(GET_COMMAND, "get", Entry { key, value }, text, found)
         }
-        ConfigCommand::Set { key, value } => {
-            guarded(local, || git_engine::set_local_config_value(repository, &key, &value))?;
+        ConfigCommand::Set { key, value, yes } => {
+            guarded(local, || git_engine::set_local_config_value(repository, &key, &value, yes))?;
             let entry = Entry { key, value: Some(value) };
             settled(SET_COMMAND, "set", entry, String::new(), true)
         }

@@ -205,7 +205,8 @@ fn write_commit(
     environment: GitEnvironmentPolicy,
     before_move: BeforeMove<'_>,
 ) -> Result<CommitOutcome, Error> {
-    if request.message.trim().is_empty() || request.message.contains('\0') {
+    let keeps_message = amend && request.message.is_empty();
+    if (!keeps_message && request.message.trim().is_empty()) || request.message.contains('\0') {
         return Err(commit_error(EMPTY_MESSAGE));
     }
     let signature = validated_signature(&request.author)?;
@@ -267,6 +268,10 @@ fn write_commit(
         }
         Err(error) => return Err(git_err("resolve_commit_identity", error)),
     };
+    let message = match &head {
+        Some(head) if keeps_message => head.message_raw_bytes().to_vec(),
+        _ => request.message.as_bytes().to_vec(),
+    };
     let written = commit_index_at(
         &repo,
         environment,
@@ -276,7 +281,7 @@ fn write_commit(
             author: Some(author),
             committer,
             committer_date: request.committer_date.as_deref(),
-            message: request.message.as_bytes().to_vec(),
+            message,
             clean_up: CleanUp::Default,
             hooks: HookPolicy {
                 pre: if request.no_verify { None } else { Some(HookName::PreCommit) },

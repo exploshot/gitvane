@@ -26,7 +26,7 @@ fn unstaged_diff_reports_the_working_tree_change() {
     assert!(human.status.success());
     let text = String::from_utf8(human.stdout).unwrap();
     let progress = String::from_utf8(human.stderr).unwrap();
-    assert!(progress.contains("Diff progress: 1/1"), "{progress}");
+    assert!(progress.is_empty(), "{progress}");
     assert!(text.contains(&format!("diff --git a/{TRACKED} b/{TRACKED}")), "{text}");
     assert!(text.contains("-one"), "{text}");
     assert!(text.contains("+two"), "{text}");

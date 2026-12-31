@@ -1,10 +1,14 @@
 use crate::commands::branch::PARTIAL_CREATE_ACTIONS;
+use crate::commands::revision::resolve_revision;
 use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
 use crate::views;
 use clap::{ArgGroup, Args};
 use shared_errors::Error;
-use shared_types::{BranchCreateRequest, SwitchChangesChoice, SwitchWithChangesRequest};
+use shared_types::{
+    BranchCreateRequest, BranchDeleteRequest, BranchUpstreamRequest, RefKind, SwitchChangesChoice,
+    SwitchWithChangesRequest,
+};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
@@ -65,25 +69,80 @@ pub async fn run(target: &Target, args: SwitchArgs) -> Result<Output, Failure> {
             return Err(Error::Validation { reason: TARGET_REQUIRED.to_owned() }.into());
         }
     };
-    let created = match start_point {
-        Some(start_point) => {
-            let request = BranchCreateRequest { branch_name: revision.clone(), start_point };
-            let result = target.mutate(MutationOperation::CreateBranch { request }).await?;
-            expect_mutation!(&result, CreateBranch(()), COMMAND);
-            Some((revision.clone(), result))
-        }
-        None => None,
+    let Some(start_point) = start_point else {
+        return switch_to(target, revision, choice, args.include_untracked).await;
     };
-    let switched = switch_to(target, revision, choice, args.include_untracked).await;
-    match (switched, created) {
-        (Err(failure), Some((name, result))) => {
-            let output = Output::new(COMMAND, &result, views::branch_created(&name, false))?;
-            Ok(output.with_partial_failure(Failure::PartialActions {
-                source: Box::new(failure),
-                actions: format!("{PARTIAL_CREATE_ACTIONS}: {}", views::sanitize(&name)),
-            }))
+    create_and_switch(target, revision, start_point, choice, args.include_untracked).await
+}
+
+async fn create_and_switch(
+    target: &Target,
+    name: String,
+    start_point: String,
+    choice: SwitchChangesChoice,
+    include_untracked: bool,
+) -> Result<Output, Failure> {
+    let start_oid = resolve_revision(target, COMMAND, &start_point).await?;
+    let upstream = remote_branch(target, &start_point).await?;
+    let request = BranchCreateRequest { branch_name: name.clone(), start_point };
+    let created = target.mutate(MutationOperation::CreateBranch { request }).await?;
+    expect_mutation!(&created, CreateBranch(()), COMMAND);
+    match switch_to(target, name.clone(), choice, include_untracked).await {
+        Ok(output) => match upstream {
+            Some(upstream_ref) => track(target, name, upstream_ref, output).await,
+            None => Ok(output),
+        },
+        Err(refusal) => {
+            let request = BranchDeleteRequest {
+                branch_name: name.clone(),
+                force: true,
+                expected_tip_oid: Some(start_oid),
+            };
+            match target.mutate(MutationOperation::DeleteBranch { request }).await {
+                Ok(_) => Err(refusal),
+                Err(_) => {
+                    let text = views::branch_created(&name, false);
+                    let output = Output::new(COMMAND, &created, text)?;
+                    Ok(output.with_partial_failure(partial(&name, refusal)))
+                }
+            }
         }
-        (switched, _) => switched,
+    }
+}
+
+async fn remote_branch(target: &Target, start_point: &str) -> Result<Option<String>, Failure> {
+    let result = target.read(ReadOperation::BranchRefs {}).await?;
+    expect_read!(result, Branches(branches), COMMAND);
+    let local = branches
+        .iter()
+        .any(|branch| branch.kind == RefKind::LocalBranch && branch.name == start_point);
+    Ok(branches
+        .into_iter()
+        .find(|branch| {
+            !local
+                && branch.kind == RefKind::RemoteBranch
+                && (branch.name == start_point || branch.full_name == start_point)
+        })
+        .map(|branch| branch.full_name))
+}
+
+async fn track(
+    target: &Target,
+    name: String,
+    upstream_ref: String,
+    output: Output,
+) -> Result<Output, Failure> {
+    let request = BranchUpstreamRequest { branch_name: name.clone(), upstream_ref };
+    match target.mutate(MutationOperation::SetBranchUpstream { request }).await {
+        Ok(_) => Ok(output),
+        Err(failure) => Ok(output.with_partial_failure(partial(&name, failure))),
+    }
+}
+
+fn partial(name: &str, failure: Failure) -> Failure {
+    Failure::PartialActions {
+        source: Box::new(failure),
+        actions: format!("{PARTIAL_CREATE_ACTIONS}: {}", views::sanitize(name)),
     }
 }
 

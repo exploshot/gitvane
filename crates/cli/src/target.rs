@@ -149,7 +149,9 @@ const REMOTE_GRANT_UNAVAILABLE_CODE: &str = "repository_not_in_session";
 pub(crate) type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
 fn print_diff_progress(displayed: &mut Option<(u32, u32)>, progress: &JobProgress) {
-    if let Some(total) = progress.total_units {
+    if let Some(total) = progress.total_units
+        && std::io::stderr().is_terminal()
+    {
         let current = (progress.completed_units, total);
         if *displayed != Some(current) {
             eprintln!("{DIFF_PROGRESS_LABEL}: {}/{}", current.0, current.1);

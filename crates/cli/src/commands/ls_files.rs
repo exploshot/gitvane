@@ -9,6 +9,7 @@ use workspace_runtime::reads::ReadOperation;
 const COMMAND: &str = "ls-files";
 const NUL: char = '\0';
 const NEWLINE: char = '\n';
+const PATHSPEC_MAGIC: char = ':';
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,6 +26,7 @@ pub async fn run(
     pathspecs: Vec<String>,
     nul: bool,
 ) -> Result<Output, Failure> {
+    let pathspecs = from_current_directory(target, pathspecs)?;
     let paths =
         target.read(ReadOperation::ListFiles { revision, pathspecs }).await?.into_list_files()?;
     let separator = if nul { NUL } else { NEWLINE };
@@ -46,4 +48,18 @@ pub async fn run(
     let mut output = Output::new(COMMAND, &listing, text)?;
     output.raw_text = nul && !std::io::stdout().is_terminal();
     Ok(output)
+}
+
+fn from_current_directory(target: &Target, pathspecs: Vec<String>) -> Result<Vec<String>, Failure> {
+    let resolved = pathspecs
+        .into_iter()
+        .map(|pathspec| {
+            if pathspec.starts_with(PATHSPEC_MAGIC) {
+                Ok(pathspec)
+            } else {
+                target.path_argument(&pathspec)
+            }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if resolved.iter().any(String::is_empty) { Ok(Vec::new()) } else { Ok(resolved) }
 }

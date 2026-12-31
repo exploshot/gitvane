@@ -221,7 +221,7 @@ pub fn json_data(data_dir: &Path, repository: &Path, arguments: &[&str]) -> (i32
 }
 
 fn json_reply(output: &Output) -> (i32, Value) {
-    assert_json_stderr(&output.stderr, false);
+    assert_json_stderr(&output.stderr);
     (
         output.status.code().expect("gv exit code"),
         serde_json::from_slice(&output.stdout).expect("gv JSON reply"),
@@ -289,26 +289,12 @@ where
         command.env(GITVANE_DATA_DIR, data_dir);
     }
     let output = command.output().unwrap();
-    let diff = arguments
-        .first()
-        .is_some_and(|argument| matches!(argument.to_str(), Some("diff" | "show" | "stash")));
-    assert_json_stderr(&output.stderr, diff);
+    assert_json_stderr(&output.stderr);
     (output.status.code().unwrap(), serde_json::from_slice(&output.stdout).unwrap())
 }
 
-fn assert_json_stderr(stderr: &[u8], diff: bool) {
-    if !diff {
-        assert!(stderr.is_empty(), "{}", String::from_utf8_lossy(stderr));
-        return;
-    }
-    let text = std::str::from_utf8(stderr).expect("UTF-8 stderr");
-    for line in text.lines() {
-        let progress = line.strip_prefix("Diff progress: ").expect("unexpected JSON stderr");
-        let (completed, total) = progress.split_once('/').expect("diff progress fraction");
-        let completed: u32 = completed.parse().expect("completed diff units");
-        let total: u32 = total.parse().expect("total diff units");
-        assert!(completed <= total, "{line}");
-    }
+fn assert_json_stderr(stderr: &[u8]) {
+    assert!(stderr.is_empty(), "{}", String::from_utf8_lossy(stderr));
 }
 
 pub fn assert_success(reply: &Value, command: &str, operation: &str) {

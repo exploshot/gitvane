@@ -15,7 +15,8 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::ReadOperation;
 
 const COMMAND: &str = "commit";
-const MESSAGE_HELP: &str = "Commit message; required unless --suggest is given";
+const MESSAGE_HELP: &str =
+    "Commit message; required unless --amend, which keeps the old one, or --suggest";
 const AMEND_HELP: &str = "Amend HEAD instead of creating a new commit";
 const NO_VERIFY_HELP: &str = "Skip pre-commit and commit-msg hooks";
 const LINT_HELP: &str = "Show advisory commit-message warnings";
@@ -38,7 +39,7 @@ const SUBJECT_TOO_LONG: &str = "subject exceeds the repository length guideline"
 const EXPECTED_CONVENTIONAL: &str = "repository usually uses conventional subjects";
 const EXPECTED_TICKET_PREFIX: &str = "repository usually starts subjects with a ticket key";
 const EXPECTED_TICKET_SUFFIX: &str = "repository usually ends subjects with a ticket key";
-const MESSAGE_REQUIRED: &str = "--message is required unless --suggest is given";
+const MESSAGE_REQUIRED: &str = "--message is required unless --amend or --suggest is given";
 const SUGGEST_HELP: &str = "Suggest a commit message from the staged change; a person must confirm it in a terminal before it is committed, --yes never does. Never offered to agents";
 const SUGGEST_HINT_HELP: &str = "Typed text to guide the suggestion; requires --suggest";
 const SUGGEST_AGAIN_HELP: &str = "Ask again, shorter or with more detail; requires --suggest";
@@ -63,9 +64,9 @@ impl From<SuggestAgainArg> for CommitSuggestionHintKind {
 
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct CommitArgs {
-    #[arg(short = 'm', long, value_name = "MESSAGE", help = MESSAGE_HELP, value_parser = parse_text, required_unless_present = "suggest", conflicts_with = "suggest")]
+    #[arg(short = 'm', long, value_name = "MESSAGE", help = MESSAGE_HELP, value_parser = parse_text, required_unless_present_any = ["suggest", "amend"], conflicts_with = "suggest")]
     pub message: Option<String>,
-    #[arg(long, help = LINT_HELP, conflicts_with = "suggest")]
+    #[arg(long, help = LINT_HELP, requires = "message", conflicts_with = "suggest")]
     pub lint: bool,
     #[arg(long, help = AMEND_HELP)]
     pub amend: bool,
@@ -194,10 +195,11 @@ pub async fn run(mut args: CommitArgs, target: &Target) -> Result<Output, Failur
     if args.suggest {
         return Box::pin(super::commit_suggest::run(target, args)).await;
     }
-    let message = args
-        .message
-        .take()
-        .ok_or_else(|| Error::Validation { reason: MESSAGE_REQUIRED.to_owned() })?;
+    let message = match args.message.take() {
+        Some(message) => message,
+        None if args.amend => String::new(),
+        None => return Err(Error::Validation { reason: MESSAGE_REQUIRED.to_owned() }.into()),
+    };
     let (lint, lint_failure) = if args.lint {
         match insights::read(target, Some(message.clone())).await {
             Ok(report) if report.availability == MessageAvailability::Available => {

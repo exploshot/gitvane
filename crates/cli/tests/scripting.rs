@@ -58,3 +58,88 @@ fn switch_create_makes_the_branch_at_the_start_point_and_checks_it_out() {
     assert_eq!(head.shorthand().unwrap(), "made");
     assert_eq!(head.target(), Some(fixture.head));
 }
+
+#[test]
+fn config_set_of_a_key_that_runs_a_program_needs_the_confirmation() {
+    let fixture = common::repository();
+    let file = fixture.repo.path().join("config");
+    let keys = ["core.hooksPath", "filter.lfs.clean", "alias.st", "credential.https://a.b.helper"];
+
+    for key in keys {
+        let before = std::fs::read(&file).unwrap();
+        let refused = gv_in(&fixture.path, ["config", "set", key, "tool"]);
+        assert_eq!(
+            refused.status.code(),
+            Some(i32::from(gitvane_cli::reply::EXIT_INVALID_INPUT)),
+            "{key}"
+        );
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("--yes"), "{key}");
+        assert_eq!(std::fs::read(&file).unwrap(), before, "{key}");
+        assert!(gv_in(&fixture.path, ["config", "set", key, "tool", "--yes"]).status.success());
+    }
+}
+
+#[test]
+fn refused_switch_create_leaves_no_branch_behind() {
+    let fixture = common::repository();
+    let first = fixture.head.to_string();
+    common::commit_path(&fixture.repo, common::TRACKED, "two\n", "second");
+    std::fs::write(fixture.path.join(common::TRACKED), "local\n").unwrap();
+
+    let output = gv_in(&fixture.path, ["switch", "-c", "made", &first]);
+
+    assert!(!output.status.success());
+    assert!(fixture.repo.find_branch("made", git2::BranchType::Local).is_err());
+}
+
+#[test]
+fn switch_create_from_a_remote_tracking_branch_sets_the_upstream() {
+    let fixture = common::repository();
+    fixture.repo.remote("origin", "https://example.invalid/repository.git").unwrap();
+    fixture.repo.reference("refs/remotes/origin/topic", fixture.head, false, "fixture").unwrap();
+
+    let output = gv_in(&fixture.path, ["switch", "-c", "made", "origin/topic"]);
+
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let branch = fixture.repo.find_branch("made", git2::BranchType::Local).unwrap();
+    assert_eq!(branch.upstream().unwrap().name().unwrap(), Some("origin/topic"));
+}
+
+#[test]
+fn amend_without_a_message_keeps_the_old_one() {
+    let fixture = common::repository();
+    common::configure_committer(&fixture.repo);
+    common::commit_path(&fixture.repo, common::TRACKED, "two\n", "subject\n\nbody line\n");
+    std::fs::write(fixture.path.join(common::TRACKED), "three\n").unwrap();
+    assert!(gv_in(&fixture.path, ["add", common::TRACKED]).status.success());
+
+    let output = gv_in(&fixture.path, ["commit", "--amend"]);
+
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(head.message().unwrap(), "subject\n\nbody line\n");
+    assert_eq!(head.parent_id(0).unwrap(), fixture.head);
+}
+
+#[test]
+fn restore_without_the_confirmation_fails_and_changes_nothing() {
+    let fixture = common::repository();
+    let path = fixture.path.join(common::TRACKED);
+    std::fs::write(&path, "local\n").unwrap();
+
+    let output = gv_in(&fixture.path, ["restore", common::TRACKED]);
+
+    assert_eq!(output.status.code(), Some(i32::from(gitvane_cli::reply::EXIT_INVALID_INPUT)));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "local\n");
+}
+
+#[test]
+fn ls_files_reads_pathspecs_from_the_current_directory() {
+    let fixture = common::repository();
+    common::commit_path(&fixture.repo, common::NESTED, "inner\n", "nested");
+
+    let output = gv_in(&fixture.path.join("dir"), ["ls-files", "inner.txt"]);
+
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), format!("{}\n", common::NESTED));
+}

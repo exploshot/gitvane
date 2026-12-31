@@ -276,7 +276,6 @@ pub async fn patches(
         Ok(())
     })
     .await?;
-    let complete_history = limit.is_none() && next_cursor.is_none();
     let mut entries = Vec::new();
     let mut text = String::new();
     for commit in commits {
@@ -300,7 +299,7 @@ pub async fn patches(
             entries.push(PatchLogEntry { commit: commit.clone(), parent, files });
         }
     }
-    let more = !complete_history && next_cursor.is_some();
+    let more = next_cursor.is_some();
     let output = Output::new(
         COMMAND,
         &OperationResult {

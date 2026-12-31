@@ -132,7 +132,8 @@ async fn track(
     upstream_ref: String,
     output: Output,
 ) -> Result<Output, Failure> {
-    let request = BranchUpstreamRequest { branch_name: name.clone(), upstream_ref };
+    let request =
+        BranchUpstreamRequest { branch_name: name.clone(), upstream_ref, automatic: true };
     match target.mutate(MutationOperation::SetBranchUpstream { request }).await {
         Ok(_) => Ok(output),
         Err(failure) => Ok(output.with_partial_failure(partial(&name, failure))),

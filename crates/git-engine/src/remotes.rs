@@ -2986,14 +2986,10 @@ pub fn remote_refs(
         effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Fetch)?;
     let context =
         SshContext { remote_name: Some(&remote_name), ..SshContext::new(&repo, environment) };
-    let mut remote = repo
-        .remote_anonymous_effective(&effective_url)
-        .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?;
-    let session = RemoteSession::open(push_url(&remote)?, source, RemoteIntent::Fetch, context)?;
+    let (mut remote, session) =
+        anonymous_session(&repo, &effective_url, RemoteIntent::Fetch, source, context)?;
     let tail = pattern.map(|pattern| format!("{REF_SEPARATOR}{pattern}"));
-    let advertised = {
-        let connection = session.connect(&mut remote, RemoteIntent::Fetch, || true)?;
-        let heads = connection.list().map_err(|err| session.error(OP_LIST_REMOTE_HEADS, err))?;
+    let advertised = read_advertised_heads(&mut remote, &session, RemoteIntent::Fetch, |heads| {
         let mut advertised = Vec::new();
         for head in heads {
             let name = advertised_head_name(head)?;
@@ -3004,8 +3000,8 @@ pub fn remote_refs(
                 });
             }
         }
-        advertised
-    };
+        Ok(advertised)
+    })?;
     session.authenticated()?;
     Ok(advertised)
 }
@@ -3158,10 +3154,7 @@ fn advertise<'repo, 'source>(
     source: &'source dyn CredentialSource,
     context: SshContext<'_, 'source>,
 ) -> Result<(Remote<'repo>, RemoteSession<'source>, Option<Oid>), Error> {
-    let mut remote = repo
-        .remote_anonymous_effective(effective_url)
-        .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?;
-    let session = RemoteSession::open(push_url(&remote)?, source, intent, context)?;
+    let (mut remote, session) = anonymous_session(repo, effective_url, intent, source, context)?;
     let advertised_oid = advertised_branch_oid(&mut remote, ref_name, &session, intent)?;
     session.authenticated()?;
     Ok((remote, session, advertised_oid))
@@ -3173,9 +3166,32 @@ fn advertised_branch_oid(
     session: &RemoteSession<'_>,
     intent: RemoteIntent,
 ) -> Result<Option<Oid>, Error> {
+    read_advertised_heads(remote, session, intent, |heads| advertised_ref_oid(heads, branch_ref))
+}
+
+fn anonymous_session<'repo, 'source>(
+    repo: &'repo Repository,
+    effective_url: &str,
+    intent: RemoteIntent,
+    source: &'source dyn CredentialSource,
+    context: SshContext<'_, 'source>,
+) -> Result<(Remote<'repo>, RemoteSession<'source>), Error> {
+    let remote = repo
+        .remote_anonymous_effective(effective_url)
+        .map_err(|_| Error::RemoteTransport { reason: INVALID_EFFECTIVE_REMOTE_URL })?;
+    let session = RemoteSession::open(push_url(&remote)?, source, intent, context)?;
+    Ok((remote, session))
+}
+
+fn read_advertised_heads<T>(
+    remote: &mut Remote<'_>,
+    session: &RemoteSession<'_>,
+    intent: RemoteIntent,
+    read: impl FnOnce(&[RemoteHead<'_>]) -> Result<T, Error>,
+) -> Result<T, Error> {
     let connection = session.connect(remote, intent, || true)?;
     let heads = connection.list().map_err(|err| session.error(OP_LIST_REMOTE_HEADS, err))?;
-    advertised_ref_oid(heads, branch_ref)
+    read(heads)
 }
 
 pub(crate) fn advertised_ref_oid(

@@ -8,7 +8,8 @@ const OPERATION: &str = "local_config";
 const SHELL_UPDATE_PREFIX: char = '!';
 const SUBMODULE_UPDATE: (&str, &str) = ("submodule", "update");
 const ANY_NAME_SECTIONS: [&str; 2] = ["alias", "pager"];
-const PROGRAM_KEYS: [(&str, &[&str]); 22] = [
+const PROGRAM_KEYS: &[(&str, &[&str])] = &[
+    ("browser", &["cmd", "path"]),
     (
         "core",
         &[
@@ -26,18 +27,23 @@ const PROGRAM_KEYS: [(&str, &[&str]); 22] = [
     ("diff", &["command", "external", "textconv"]),
     ("difftool", &["cmd", "path"]),
     ("filter", &["clean", "process", "smudge"]),
+    ("gc", &["recentobjectshook"]),
     ("gpg", &["defaultkeycommand", "program"]),
+    ("guitool", &["cmd"]),
+    ("hook", &["command"]),
     ("imap", &["tunnel"]),
     ("include", &["path"]),
     ("includeif", &["path"]),
     ("init", &["templatedir"]),
+    ("instaweb", &["httpd"]),
     ("interactive", &["difffilter"]),
-    ("lfs", &["clean", "path", "smudge"]),
+    ("lfs", &["args", "clean", "path", "smudge"]),
+    ("man", &["cmd", "path"]),
     ("merge", &["driver"]),
     ("mergetool", &["cmd", "path"]),
     ("protocol", &["allow"]),
     ("remote", &["receivepack", "uploadpack", "vcs"]),
-    ("sendemail", &["cccmd", "sendmailcmd", "smtpserver", "tocmd"]),
+    ("sendemail", &["cccmd", "headercmd", "sendmailcmd", "smtpserver", "tocmd"]),
     ("sequence", &["editor"]),
     ("tar", &["command"]),
     ("trailer", &["cmd", "command"]),

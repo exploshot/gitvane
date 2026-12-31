@@ -63,7 +63,34 @@ fn switch_create_makes_the_branch_at_the_start_point_and_checks_it_out() {
 fn config_set_of_a_key_that_runs_a_program_needs_the_confirmation() {
     let fixture = common::repository();
     let file = fixture.repo.path().join("config");
-    let keys = ["core.hooksPath", "filter.lfs.clean", "alias.st", "credential.https://a.b.helper"];
+    let keys = [
+        "alias.st",
+        "browser.x.cmd",
+        "browser.x.path",
+        "core.askPass",
+        "core.editor",
+        "core.hooksPath",
+        "core.sshCommand",
+        "credential.https://a.b.helper",
+        "filter.lfs.clean",
+        "filter.x.process",
+        "filter.x.smudge",
+        "gc.recentObjectsHook",
+        "gpg.openpgp.program",
+        "gpg.program",
+        "gpg.ssh.defaultKeyCommand",
+        "gpg.ssh.program",
+        "gpg.x509.program",
+        "guitool.x.cmd",
+        "hook.x.command",
+        "lfs.customtransfer.x.args",
+        "lfs.customtransfer.x.path",
+        "lfs.extension.x.clean",
+        "lfs.extension.x.smudge",
+        "man.x.cmd",
+        "man.x.path",
+        "merge.x.driver",
+    ];
 
     for key in keys {
         let before = std::fs::read(&file).unwrap();
@@ -195,12 +222,13 @@ fn diff_above_the_result_limit_is_read_file_by_file() {
     for name in names {
         std::fs::write(fixture.path.join(name), &content).unwrap();
     }
+    std::fs::write(fixture.path.join("untracked.txt"), "new\n").unwrap();
 
     let output = gv_in(&fixture.path, ["diff"]);
 
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let text = String::from_utf8(output.stdout).unwrap();
-    for name in names {
+    for name in names.into_iter().chain(["untracked.txt"]) {
         assert!(text.contains(&format!("diff --git a/{name}")), "{name}");
     }
 }

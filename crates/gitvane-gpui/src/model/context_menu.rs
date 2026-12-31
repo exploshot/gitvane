@@ -1591,6 +1591,7 @@ pub fn submit(
                 request: BranchUpstreamRequest {
                     branch_name: format!("{}{}", copy::GIT_LOCAL_BRANCH_PREFIX, branch.name),
                     upstream_ref: name.to_owned(),
+                    automatic: false,
                 },
             }
         }

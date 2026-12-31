@@ -360,13 +360,20 @@ pub(crate) async fn all_files(
         Ok(ReadResult::Diff(files)) => Ok(files),
         Ok(_) => Err(result_mismatch(command)),
         Err(failure) if failure.code() == OUTPUT_LIMIT_CODE => {
+            let tracked_only = !matches!(
+                diff_target,
+                DiffTarget::WorkdirToIndex | DiffTarget::TreeToWorkdir { .. }
+            );
             let listed = target
-                .read(ReadOperation::DiffFiles { target: diff_target.clone(), tracked_only: true })
+                .read(ReadOperation::DiffFiles { target: diff_target.clone(), tracked_only })
                 .await?;
             expect_read!(listed, DiffFiles(summaries), command);
-            let paths =
-                summaries.into_iter().filter_map(|file| file.new_path.or(file.old_path)).collect();
-            selected_files_for_paths(target, diff_target, paths).await
+            let paths = summaries
+                .iter()
+                .filter_map(|file| file.new_path.as_ref().or(file.old_path.as_ref()).cloned())
+                .collect();
+            let listed = summary_paths(summaries);
+            listed_files_for_paths(target, diff_target, paths, &listed).await
         }
         Err(failure) => Err(failure),
     }
@@ -377,7 +384,7 @@ async fn single_file(
     diff_target: DiffTarget,
     path: String,
 ) -> Result<Output, Failure> {
-    let mut files = selected_files(target, diff_target, &path).await?;
+    let mut files = selected_files(target, diff_target, &path, None).await?;
     if files.is_empty() {
         return Output::new(COMMAND, &ReadResult::Diff(files), String::new());
     }
@@ -405,10 +412,20 @@ async fn selected_files_for_paths(
     diff_target: DiffTarget,
     paths: Vec<String>,
 ) -> Result<Vec<DiffFile>, Failure> {
+    let tracked = tracked_paths(target, diff_target.clone()).await?;
+    listed_files_for_paths(target, diff_target, paths, &tracked).await
+}
+
+async fn listed_files_for_paths(
+    target: &Target,
+    diff_target: DiffTarget,
+    paths: Vec<String>,
+    listed: &HashSet<String>,
+) -> Result<Vec<DiffFile>, Failure> {
     let mut files = Vec::new();
     let mut seen = HashSet::new();
     for path in paths {
-        for file in selected_files(target, diff_target.clone(), &path).await? {
+        for file in selected_files(target, diff_target.clone(), &path, Some(listed)).await? {
             if seen.insert((file.old_path.clone(), file.new_path.clone())) {
                 files.push(file);
             }
@@ -427,6 +444,7 @@ async fn selected_files(
     target: &Target,
     diff_target: DiffTarget,
     path: &str,
+    listed: Option<&HashSet<String>>,
 ) -> Result<Vec<DiffFile>, Failure> {
     let result = target
         .read(ReadOperation::DiffPath {
@@ -447,8 +465,10 @@ async fn selected_files(
     {
         return Ok(selected);
     }
-    let tracked = tracked_paths(target, diff_target).await?;
-    retain_tracked(&mut selected, &tracked);
+    match listed {
+        Some(listed) => retain_tracked(&mut selected, listed),
+        None => retain_tracked(&mut selected, &tracked_paths(target, diff_target).await?),
+    }
     Ok(selected)
 }
 
@@ -459,7 +479,11 @@ async fn tracked_paths(
     let result =
         target.read(ReadOperation::DiffFiles { target: diff_target, tracked_only: true }).await?;
     expect_read!(result, DiffFiles(summaries), COMMAND);
-    Ok(summaries.into_iter().flat_map(|file| [file.old_path, file.new_path]).flatten().collect())
+    Ok(summary_paths(summaries))
+}
+
+fn summary_paths(summaries: Vec<DiffFileSummary>) -> HashSet<String> {
+    summaries.into_iter().flat_map(|file| [file.old_path, file.new_path]).flatten().collect()
 }
 
 fn retain_tracked(files: &mut Vec<DiffFile>, tracked: &HashSet<String>) {

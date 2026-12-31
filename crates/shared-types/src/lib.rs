@@ -2086,6 +2086,8 @@ pub struct ResetRequest {
 pub struct BranchUpstreamRequest {
     pub branch_name: String,
     pub upstream_ref: String,
+    #[serde(default)]
+    pub automatic: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

@@ -32,7 +32,11 @@ fn snapshot(path: &Path) -> BTreeMap<std::path::PathBuf, (Vec<u8>, SystemTime)> 
 }
 
 fn request(target: &str) -> BranchUpstreamRequest {
-    BranchUpstreamRequest { branch_name: "topic".into(), upstream_ref: target.into() }
+    BranchUpstreamRequest {
+        branch_name: "topic".into(),
+        upstream_ref: target.into(),
+        automatic: false,
+    }
 }
 
 #[test]

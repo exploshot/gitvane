@@ -384,6 +384,7 @@ const NESTED_NOT_UTF8: &str = "lease.take trailing command must be valid UTF-8";
 const NESTED_UNKNOWN: &str = "lease.take trailing command must name an advertised MCP tool";
 const NESTED_TAKE: &str = "lease.take must not nest another lease.take";
 const NESTED_COMMAND_ARG: &str = "command";
+const LOG_UNCOUNTED_FLAGS: [&str; 2] = ["patch", "every_parent"];
 const CONFIRM_ARGUMENT: &str = "confirm";
 const PREVIEW_RECEIPT_ARGUMENT: &str = "preview_receipt";
 const INTEGRATE_RUN_TOOL: &str = "branch.integrate.run";
@@ -927,6 +928,7 @@ fn tool_schema(tool: &str, command: &clap::Command) -> Value {
             .get_arguments()
             .filter(|arg| matches!(arg.get_action(), ArgAction::SetTrue))
             .map(|arg| arg.get_id().as_str())
+            .filter(|name| !LOG_UNCOUNTED_FLAGS.contains(name))
             .collect();
         let exclusions = (MIN_EMITTED_VALUES + MIN_EMITTED_VALUES
             ..=command.get_arguments().count())

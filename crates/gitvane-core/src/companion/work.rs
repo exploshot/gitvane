@@ -603,7 +603,8 @@ impl RepositoryJob {
         let name = short_branch(destination);
         let upstream_ref = format!("{REMOTE_BRANCH_PREFIX}{remote}/{name}");
         let branch_name = format!("{LOCAL_BRANCH_PREFIX}{branch}");
-        let request = shared_types::BranchUpstreamRequest { branch_name, upstream_ref };
+        let request =
+            shared_types::BranchUpstreamRequest { branch_name, upstream_ref, automatic: false };
         self.mutate(MutationOperation::SetBranchUpstream { request }, |_| Ok(())).await?;
         Ok(())
     }

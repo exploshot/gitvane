@@ -1,7 +1,8 @@
-use git2::{Branch, BranchType, Direction, ErrorCode, Reference};
+use git2::{Branch, BranchType, Config, Direction, ErrorCode, Reference, Repository};
 use shared_errors::{BranchUpstreamRejection as Rejection, Error};
 use shared_types::BranchUpstreamRequest;
 
+use crate::git_environment::config_values;
 use crate::repository::{git_err, open_repository};
 use crate::sequence_state::repository_operation_in_progress;
 use crate::validation::local_branch_name_is_valid;
@@ -11,6 +12,7 @@ use crate::{
 };
 
 const OPERATION: &str = "set_branch_upstream";
+const AUTO_SETUP_MERGE_KEY: &str = "branch.autoSetupMerge";
 
 pub fn set_branch_upstream(repo_path: &str, request: &BranchUpstreamRequest) -> Result<(), Error> {
     let refused = |reason| Error::BranchUpstreamRefused {
@@ -43,6 +45,9 @@ pub fn set_branch_upstream(repo_path: &str, request: &BranchUpstreamRequest) -> 
         return Err(refused(Rejection::InvalidTarget));
     }
     let repo = open_repository(repo_path)?;
+    if request.automatic && !auto_setup_merge(&repo)? {
+        return Ok(());
+    }
     if repository_operation_in_progress(&repo)? {
         return Err(refused(Rejection::OperationInProgress));
     }
@@ -113,4 +118,10 @@ pub fn set_branch_upstream(repo_path: &str, request: &BranchUpstreamRequest) -> 
         Err(err) => return Err(git_err(OPERATION, err)),
     }
     local.set_upstream(Some(short_target)).map_err(|err| git_err(OPERATION, err))
+}
+
+fn auto_setup_merge(repo: &Repository) -> Result<bool, Error> {
+    let config = repo.config().map_err(|err| git_err(OPERATION, err))?;
+    let value = config_values(&config, AUTO_SETUP_MERGE_KEY)?.pop();
+    Ok(!value.is_some_and(|value| matches!(Config::parse_bool(value.as_str()), Ok(false))))
 }

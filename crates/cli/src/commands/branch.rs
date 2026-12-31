@@ -975,7 +975,11 @@ async fn rename(target: &Target, old_name: String, new_name: String) -> Result<O
 }
 
 async fn set_upstream(target: &Target, name: String, upstream: String) -> Result<Output, Failure> {
-    let request = BranchUpstreamRequest { branch_name: name.clone(), upstream_ref: upstream };
+    let request = BranchUpstreamRequest {
+        branch_name: name.clone(),
+        upstream_ref: upstream,
+        automatic: false,
+    };
     let result = target.mutate(MutationOperation::SetBranchUpstream { request }).await?;
     expect_mutation!(&result, SetBranchUpstream(()), UPSTREAM_COMMAND);
     Output::new(UPSTREAM_COMMAND, &result, views::branch_upstream_set(&name))

@@ -690,6 +690,7 @@ async fn set_branch_upstream_after_push(
             request: BranchUpstreamRequest {
                 branch_name: format!("{LOCAL_BRANCH_PREFIX}{source_branch}"),
                 upstream_ref: tracking_ref,
+                automatic: false,
             },
         })
         .await?;

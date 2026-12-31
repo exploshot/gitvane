@@ -33,8 +33,6 @@ APPLE_OS = 'darwin'
 platform = dict(DEFAULT_PLATFORM)
 PIN_NAMES = ('CONSOLIDATED_TESTS', 'MACOS_CONSOLIDATED_TESTS', 'ADDITIONAL_TESTS', 'EXPECTED_NAME_DIGESTS', 'MACOS_NAME_DIGESTS', 'FILTERED_TESTS', 'TOOLS_CI_TEST_COUNT', 'TOOLS_CI_TEST_DIGEST', 'RESTORED_COMMIT_ROW_TESTS')
 REQUIRED_ADDITIONAL_TARGETS = (
-    ('gitvane-core', 'jira_triage'),
-    ('gitvane-core', 'review_analysis'),
     ('review-analysis', 'ordering'),
     ('agents', 'conflict_delivery'),
     ('store', 'owned_remote_data'),
@@ -305,16 +303,11 @@ def digest(names, package, added=()):
 
 
 def consolidated_source(package, target):
-    if package == 'gitvane-cli':
-        crate = ROOT / 'crates/cli'
-    else:
-        crate = ROOT / 'crates' / package
-    if package in ('gitvane-core', 'shared-errors'):
-        source = crate / 'tests' / (f'{target}.rs' if package == 'gitvane-core' else 'main.rs')
-    else:
-        directory = {'gitvane-cli': 'cli', 'agent-mcp': 'agent-mcp'}.get(package, package)
-        source = crate / 'tests' / directory / 'main.rs'
-    return source
+    crate = ROOT / 'crates' / {'gitvane-cli': 'cli', 'providers-remote': 'providers/remote'}.get(package, package)
+    if package == 'shared-errors':
+        return crate / 'tests/main.rs'
+    directory = {'gitvane-cli': 'cli'}.get(package, package)
+    return crate / 'tests' / directory / 'main.rs'
 
 
 def checked_names(names, label):

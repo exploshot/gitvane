@@ -1,6 +1,4 @@
-#[path = "../../store/tests/support/record_seed.rs"]
-mod record_seed;
-use record_seed::SeedStore;
+use crate::record_seed::SeedStore;
 
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::repository_provider_links::resolve_ownership_provider_kind;

@@ -18,9 +18,28 @@ EXPECTED_MODULES = {
     'crates/workspace-runtime': ('workspace-runtime', 147),
     'crates/cli': ('cli', 112),
     'crates/gitvane-gpui': ('gitvane-gpui', 147),
+    'crates/gitvane-core': ('gitvane-core', 103),
+    'crates/providers/remote': ('providers-remote', 23),
 }
 STANDALONE_TARGETS = {
     'crates/store': {'tests/owned_remote_data.rs'},
+    'crates/gitvane-core': {
+        'tests/accounts_issues_success.rs',
+        'tests/agent_run_host_key.rs',
+        'tests/clone_account_credentials.rs',
+        'tests/issue_tracker_origin.rs',
+        'tests/lfs_checkout.rs',
+    },
+    'crates/providers/remote': {
+        'tests/daemon_artifact.rs',
+        'tests/live_remote.rs',
+        'tests/ssh_bootstrap.rs',
+        'tests/ssh_connect.rs',
+        'tests/ssh_destination.rs',
+        'tests/ssh_directory.rs',
+        'tests/ssh_launcher.rs',
+        'tests/ssh_tunnel.rs',
+    },
 }
 MIN_CONSOLIDATED_CRATES = 7
 MIN_MODULE_FILES = 500

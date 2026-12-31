@@ -17,6 +17,8 @@ PACKAGES = {
     'workspace-runtime': ('crates/workspace-runtime', 'workspace-runtime', 'workspace_runtime_integration'),
     'gitvane-cli': ('crates/cli', 'cli', 'gitvane_cli_integration'),
     'gitvane-gpui': ('crates/gitvane-gpui', 'gitvane-gpui', 'gitvane_gpui_integration'),
+    'gitvane-core': ('crates/gitvane-core', 'gitvane-core', 'gitvane_core_integration'),
+    'providers-remote': ('crates/providers/remote', 'providers-remote', 'providers_remote_integration'),
 }
 UNBUILT_FEATURE_GATED_TEST_TARGETS = {('gitvane-gpui', 'qa_bridge_protocol'),
                                       ('store', 'multiwriter_soak')}

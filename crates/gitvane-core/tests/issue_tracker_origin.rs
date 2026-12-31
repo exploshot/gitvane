@@ -21,6 +21,8 @@ use shared_types::{
 
 #[path = "gitlab_token_scope_map.rs"]
 mod gitlab_token_scope_map;
+#[path = "../../store/tests/support/record_seed.rs"]
+mod record_seed;
 
 static TRACKER_CREDENTIALS: Once = Once::new();
 const LOCKED_CONNECTION_ID: &str = "locked-tracker";

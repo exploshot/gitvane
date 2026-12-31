@@ -1,6 +1,4 @@
-#[path = "../../providers/tests/fixtures/repository_issues_page.rs"]
-mod repository_issues_page;
-use repository_issues_page::{repository_issue_node, repository_issues_page};
+use crate::repository_issues_page::{repository_issue_node, repository_issues_page};
 
 use std::sync::Arc;
 use std::sync::Mutex;

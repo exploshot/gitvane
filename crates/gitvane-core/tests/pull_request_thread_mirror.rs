@@ -1,8 +1,6 @@
-#[path = "../../store/tests/support/record_seed.rs"]
-mod record_seed;
-use record_seed::SeedStore;
+use crate::record_seed::SeedStore;
 
-mod provider_service_support;
+use crate::provider_service_support;
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};

@@ -1,6 +1,4 @@
-#[path = "../../store/tests/support/record_seed.rs"]
-mod record_seed;
-use record_seed::SeedStore;
+use crate::record_seed::SeedStore;
 
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
@@ -93,10 +91,7 @@ use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::operational_settings::update_app_settings;
 use workspace_runtime::waiting_tool_calls::CallAnswer;
 
-#[path = "common/memory_keychain.rs"]
-mod memory_keychain;
-
-use memory_keychain::MemoryKeychain;
+use crate::memory_keychain::MemoryKeychain;
 
 const REPLIES: usize = 4;
 const FAR_EXPIRY: i64 = 4_000_000_000;

@@ -1,7 +1,6 @@
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
-#[path = "support/discovery.rs"]
-mod discovery;
+use crate::discovery;
 
 use providers_remote::{
     DaemonDeploymentConsent, DeploymentConsentToken, SshStagingConfig, VerifiedDaemonArtifact,

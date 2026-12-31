@@ -1,4 +1,4 @@
-mod provider_service_support;
+use crate::provider_service_support;
 
 use std::sync::Arc;
 

@@ -1,7 +1,5 @@
+use crate::record_seed::SeedStore;
 use test_support::commit_blob_tree;
-#[path = "../../store/tests/support/record_seed.rs"]
-mod record_seed;
-use record_seed::SeedStore;
 
 use std::fs::{File, create_dir_all, remove_file};
 use std::path::Path;

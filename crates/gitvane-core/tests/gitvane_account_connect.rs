@@ -11,13 +11,8 @@ use shared_types::gitvane_account::{
 };
 use workspace_runtime::gitvane_account::AccountRelay;
 
-#[path = "common/local_transport.rs"]
-mod local_transport;
-#[path = "common/memory_keychain.rs"]
-mod memory_keychain;
-
-use local_transport::LocalTransport;
-use memory_keychain::MemoryKeychain;
+use crate::local_transport::LocalTransport;
+use crate::memory_keychain::MemoryKeychain;
 
 const MAX_REQUEST_BYTES: usize = 16_384;
 const DEVICE_TOKEN: &str = "fixture-device-token-never-live";

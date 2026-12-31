@@ -3,9 +3,46 @@ name = "providers-remote"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+autotests = false
 
 [lib]
 test = false
+
+[[test]]
+name = "providers_remote_integration"
+path = "tests/providers-remote/main.rs"
+
+[[test]]
+name = "daemon_artifact"
+path = "tests/daemon_artifact.rs"
+
+[[test]]
+name = "live_remote"
+path = "tests/live_remote.rs"
+
+[[test]]
+name = "ssh_bootstrap"
+path = "tests/ssh_bootstrap.rs"
+
+[[test]]
+name = "ssh_connect"
+path = "tests/ssh_connect.rs"
+
+[[test]]
+name = "ssh_destination"
+path = "tests/ssh_destination.rs"
+
+[[test]]
+name = "ssh_directory"
+path = "tests/ssh_directory.rs"
+
+[[test]]
+name = "ssh_launcher"
+path = "tests/ssh_launcher.rs"
+
+[[test]]
+name = "ssh_tunnel"
+path = "tests/ssh_tunnel.rs"
 
 [dependencies]
 agents = { workspace = true }

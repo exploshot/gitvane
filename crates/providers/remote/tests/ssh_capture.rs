@@ -5,8 +5,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-#[path = "../src/ssh_capture.rs"]
-mod ssh_capture;
+use crate::ssh_capture_source as ssh_capture;
 
 use ssh_capture::SessionFailure;
 

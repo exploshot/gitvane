@@ -28,16 +28,12 @@ use workspace_runtime::repository_scope::{
 use workspace_runtime::space_admin::Removal;
 use workspace_runtime::team_identity::{local_device, trust_scope_at};
 
-#[path = "common/local_transport.rs"]
-mod local_transport;
 #[path = "../../workspace-runtime/tests/common/memory_key_vault.rs"]
 mod memory_key_vault;
-#[path = "common/memory_keychain.rs"]
-mod memory_keychain;
 
-use local_transport::LocalTransport;
+use crate::local_transport::LocalTransport;
+use crate::memory_keychain::MemoryKeychain;
 use memory_key_vault::memory_vault;
-use memory_keychain::MemoryKeychain;
 
 const SPACE: &str = "11111111-2222-4333-8444-555555555555";
 const OWNER: &str = "aaaaaaaa-0000-4000-8000-000000000001";

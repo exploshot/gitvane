@@ -3,9 +3,34 @@ name = "gitvane-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+autotests = false
 
 [lib]
 test = false
+
+[[test]]
+name = "gitvane_core_integration"
+path = "tests/gitvane-core/main.rs"
+
+[[test]]
+name = "accounts_issues_success"
+path = "tests/accounts_issues_success.rs"
+
+[[test]]
+name = "agent_run_host_key"
+path = "tests/agent_run_host_key.rs"
+
+[[test]]
+name = "clone_account_credentials"
+path = "tests/clone_account_credentials.rs"
+
+[[test]]
+name = "issue_tracker_origin"
+path = "tests/issue_tracker_origin.rs"
+
+[[test]]
+name = "lfs_checkout"
+path = "tests/lfs_checkout.rs"
 
 [dependencies]
 base64 = { workspace = true }

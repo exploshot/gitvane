@@ -97,8 +97,11 @@ fn refusal_words(reason: EgressDenyReason) -> &'static str {
         EgressDenyReason::HostNotAllowed | EgressDenyReason::KnownHostBlocked => {
             "this host is not allowed for this preview"
         }
-        EgressDenyReason::AddressForbidden => "this host points to a private address",
+        EgressDenyReason::AddressForbidden => "this host has no public address",
         EgressDenyReason::RedirectNotAllowed => "it redirects to a host that is not allowed",
+        EgressDenyReason::TransportFailed
+        | EgressDenyReason::SocketStalled
+        | EgressDenyReason::ResolutionTimedOut => "this host could not be reached",
         _ => "the preview network rules do not permit this request",
     }
 }

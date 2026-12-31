@@ -51,6 +51,8 @@ const PREVIEW_SHARE_PREFIX: &str = "gitvane-preview-";
 const COPY_DIRECTORY_MODE: u32 = 0o700;
 const COPY_FILE_MODE_BITS: u32 = 0o777;
 const MANAGED_PREVIEW_TOOLCHAINS: [&str; 3] = ["node", "python", "rust"];
+const HOST_LINE_MARK: &[u8] = b"gitvane:";
+const GUEST_LINE_MARK: &[u8] = b" (preview output)";
 const START_ENVIRONMENT: [(&str, &str); 1] = [("npm_config_prefer_offline", "true")];
 
 pub trait PreviewGuest: Send + Sync {
@@ -326,7 +328,7 @@ impl MicroVmPreviewLauncher {
             .as_ref()
             .ok_or_else(|| refused(MicroVmStage::Egress, MicroVmRefusal::EgressDenied))?;
         let state = Arc::clone(state);
-        let log = Box::new(move |line: &str| locked(&state).push(line.as_bytes()));
+        let log = Box::new(move |line: &str| locked(&state).push_host_line(line));
         InstallEgress::start(backend, id, gateways(hosts)?, log).map(Some)
     }
 }
@@ -567,17 +569,48 @@ fn locked(state: &Mutex<PreviewTaskState>) -> MutexGuard<'_, PreviewTaskState> {
 struct PreviewTaskState {
     logs: VecDeque<u8>,
     received: u64,
+    mark_bytes: usize,
     terminal: Option<bool>,
     time_limit: bool,
 }
 
 impl PreviewTaskState {
     fn new() -> Self {
-        Self { logs: VecDeque::new(), received: 0, terminal: None, time_limit: false }
+        Self {
+            logs: VecDeque::new(),
+            received: 0,
+            mark_bytes: 0,
+            terminal: None,
+            time_limit: false,
+        }
     }
 
     fn tail(&self) -> Vec<u8> {
         self.logs.iter().copied().collect()
+    }
+
+    fn push_host_line(&mut self, line: &str) {
+        if self.logs.back().is_some_and(|last| *last != b'\n') {
+            self.push(b"\n");
+        }
+        self.push(line.as_bytes());
+    }
+
+    fn push_guest(&mut self, bytes: &[u8]) {
+        let mut shown = Vec::with_capacity(bytes.len());
+        for byte in bytes {
+            if *byte == HOST_LINE_MARK[self.mark_bytes] {
+                self.mark_bytes += 1;
+            } else {
+                self.mark_bytes = usize::from(*byte == HOST_LINE_MARK[0]);
+            }
+            if self.mark_bytes == HOST_LINE_MARK.len() {
+                self.mark_bytes = 0;
+                shown.extend_from_slice(GUEST_LINE_MARK);
+            }
+            shown.push(*byte);
+        }
+        self.push(&shown);
     }
 
     fn push(&mut self, bytes: &[u8]) {
@@ -748,7 +781,7 @@ fn launch_tasks(
         };
         match event {
             SessionEvent::Stdout { bytes, .. } | SessionEvent::Stderr { bytes, .. } => {
-                state.lock().map_err(|_| invalid())?.push(bytes.as_slice());
+                state.lock().map_err(|_| invalid())?.push_guest(bytes.as_slice());
             }
             SessionEvent::Exited { outcome: GuestExit::Code { code: 0 }, .. } if !residue => break,
             SessionEvent::Exited { .. } => {
@@ -790,7 +823,7 @@ fn launch_tasks(
                         SessionEvent::Stdout { bytes, .. } | SessionEvent::Stderr { bytes, .. },
                         _,
                     )) => {
-                        state.push(bytes.as_slice());
+                        state.push_guest(bytes.as_slice());
                     }
                     Ok((
                         SessionEvent::Exited { outcome: GuestExit::Code { code: 0 }, .. },

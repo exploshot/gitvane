@@ -18,7 +18,7 @@ use shared_types::repository_configuration::{ConfigurationScope, ResolutionConte
 
 use crate::bounded_yaml::{YamlLimits, bounded_options};
 use crate::preview_guest_layers::required_layers;
-use crate::preview_registries::{add_layer_registries, add_repository_registries};
+use crate::preview_registries::add_repository_registries;
 
 const CONFIG_YAML: &str = ".gitvane/preview.yaml";
 const CONFIG_YML: &str = ".gitvane/preview.yml";
@@ -28,8 +28,8 @@ const NODE_PORT: u16 = 3000;
 const VITE_PORT: u16 = 5173;
 const DJANGO_PORT: u16 = 8000;
 const FLASK_PORT: u16 = 5000;
-const NODE_TOOLCHAIN: &str = "node";
-const PYTHON_TOOLCHAIN: &str = "python";
+pub(crate) const NODE_TOOLCHAIN: &str = "node";
+pub(crate) const PYTHON_TOOLCHAIN: &str = "python";
 const PROJECT_MANIFESTS: [&str; 3] = ["package.json", "manage.py", "pyproject.toml"];
 const MARKERS: [&str; 14] = [
     "package.json",
@@ -318,7 +318,7 @@ fn command(executable: &str, args: &[&str]) -> PreviewCommand {
     }
 }
 
-fn root_path(root: &str, file: &str) -> String {
+pub(crate) fn root_path(root: &str, file: &str) -> String {
     if root == "." { file.to_owned() } else { format!("{root}/{file}") }
 }
 
@@ -618,8 +618,12 @@ fn add_draft_registries(
     reader: &RevisionBlobReader<'_>,
     draft: &mut PreviewConfigurationDraft,
 ) -> Result<(), PreviewRejection> {
-    add_layer_registries(reader, &mut draft.layers)?;
-    add_repository_registries(reader, &mut draft.proposal)
+    let applicable = applicable_preview_layer(&draft.layers, &draft.context)?
+        .ok_or(PreviewRejection::InvalidConfiguration)?;
+    let proposal = &mut draft.layers[applicable].proposal;
+    add_repository_registries(reader, proposal)?;
+    draft.proposal = proposal.clone();
+    Ok(())
 }
 
 pub fn checkout_configuration(

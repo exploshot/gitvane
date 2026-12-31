@@ -243,6 +243,17 @@ fn snapshot_identity(
         .to_string())
 }
 
+struct Metadata {
+    timestamp: Option<i64>,
+    children: usize,
+    expected_parents: Option<Oid>,
+}
+
+fn contains_metadata(metadata: &HashMap<Oid, Metadata>, sha: &str) -> Result<bool, Error> {
+    let oid = crate::validation::parse_oid(sha).map_err(|error| git_err(OPERATION, error))?;
+    Ok(metadata.contains_key(&oid))
+}
+
 pub fn stream_commit_history<C, E>(
     snapshot: &CommitHistorySnapshot,
     batch_size: usize,

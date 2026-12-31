@@ -2,7 +2,7 @@
 
 use providers_remote::{
     APPARMOR_PROFILE_LABEL, APPARMOR_REFUSAL_EXIT, APPARMOR_REFUSAL_MARKER, APPARMOR_REQUIRED_ENV,
-    DAEMON_READY_NONCE_ENV,
+    DAEMON_READY_NONCE_ENV, runs_under_required_profile,
 };
 use std::process::Command;
 
@@ -12,7 +12,7 @@ const APPARMOR_CURRENT: &str = "/proc/self/attr/current";
 #[test]
 fn owned_daemon_refuses_when_required_profile_is_missing() {
     if std::fs::read_to_string(APPARMOR_CURRENT)
-        .is_ok_and(|current| current.trim_end() == APPARMOR_PROFILE_LABEL)
+        .is_ok_and(|current| runs_under_required_profile(&current))
     {
         return;
     }

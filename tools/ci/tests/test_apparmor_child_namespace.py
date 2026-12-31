@@ -141,7 +141,7 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
         self.assertEqual(set(profiles), {
             'gitvane', 'gitvane-cloud-hypervisor', 'gitvane-virtiofsd'
         })
-        bundled_rules = {f'signal peer={name},' for name in (*profiles, STACKED_DAEMON)}
+        helper_rules = {f'signal peer={name},' for name in HELPERS}
         for name, block in profiles.items():
             with self.subTest(profile=name):
                 if name == 'gitvane':
@@ -149,7 +149,10 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
                 rules = re.findall(
                     r'\b(?:(?:allow|deny|audit|owner)\s+)*signal\b'
                     r'(?:[^,()]|\([^)]*\))*,', block)
-                expected = bundled_rules.copy()
+                expected = helper_rules.copy()
+                direction = '' if name == 'gitvane' else '(receive) '
+                expected |= {f'signal {direction}peer={peer},'
+                             for peer in ('gitvane', STACKED_DAEMON)}
                 if name == 'gitvane':
                     expected.add(UNCONFINED_SHUTDOWN_RULE)
                     expected.add('signal peer=gitvane//tools,')

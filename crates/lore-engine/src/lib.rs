@@ -1,21 +1,25 @@
-mod session;
+mod read;
+mod repository;
+mod revision;
+mod store;
 
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
-use std::str::FromStr;
-use std::sync::Arc;
 
-use lore_base::types::Hash;
-use lore_revision::change::{FileAction, NodeChange, NodeChangeState};
-use lore_revision::filter::FilterMode;
-use lore_revision::metadata::{CREATED_BY, MESSAGE, Metadata};
-use lore_revision::repository::RepositoryContext;
-use lore_revision::state::{self, State};
-use lore_revision::{immutable, instance};
-use shared_errors::{Error, LoreRefusal};
+use shared_errors::Error;
+
+use crate::read::unreadable;
+use crate::repository::Repository;
+use crate::revision::{FileNode, Files, State};
+use crate::store::{Hash, Id};
 
 pub const MAX_HISTORY_REVISIONS: usize = 1_000;
 pub const MAX_CHANGED_FILES: usize = 5_000;
 pub const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
+
+const MESSAGE: &[u8] = b"message";
+const CREATED_BY: &[u8] = b"created-by";
+const TIMESTAMP: &[u8] = b"timestamp";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoreRevision {
@@ -39,7 +43,6 @@ pub enum LoreFileAction {
     Modified,
     Deleted,
     Moved,
-    Copied,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,160 +64,129 @@ pub struct LoreFileContents {
     pub after: Option<Vec<u8>>,
 }
 
+struct Change {
+    file: LoreChangedFile,
+    before: Option<FileNode>,
+    after: Option<FileNode>,
+}
+
+impl Change {
+    fn new(
+        path: String,
+        action: LoreFileAction,
+        before: Option<FileNode>,
+        after: Option<FileNode>,
+    ) -> Self {
+        Self { file: LoreChangedFile { path, moved_from: None, action }, before, after }
+    }
+}
+
 pub fn history(root: &Path, limit: usize) -> Result<LoreHistory, Error> {
-    session::read(root, async |repository| {
-        let (mut revision, _) = instance::load_current_anchor_boxed(&repository)
-            .await
-            .map_err(|error| session::unreadable(&error))?;
-        let limit = limit.min(MAX_HISTORY_REVISIONS);
-        let mut revisions = Vec::new();
-        while !revision.is_zero() && revisions.len() < limit {
-            let state = load_state(&repository, revision).await?;
-            revisions.push(describe(&repository, &state).await?);
-            revision = state.parent_self();
-        }
-        Ok(LoreHistory { revisions, more: !revision.is_zero() })
-    })
+    let repository = Repository::open(root)?;
+    let limit = limit.min(MAX_HISTORY_REVISIONS);
+    let mut next = repository.current()?;
+    let mut revisions = Vec::new();
+    while let Some(revision) = next.filter(|_| revisions.len() < limit) {
+        let state = State::load(&repository.store, &revision)?;
+        revisions.push(describe(&repository, &revision, &state)?);
+        next = Some(state.parents[0]).filter(|parent| *parent != Hash::default());
+    }
+    Ok(LoreHistory { revisions, more: next.is_some() })
 }
 
 pub fn changed_files(root: &Path, revision: &str) -> Result<LoreChangedFiles, Error> {
-    session::read(root, async |repository| {
-        let changes = changes_of(&repository, revision).await?;
-        let mut files = changes.iter().filter(|change| is_file(change));
-        let listed = files.by_ref().take(MAX_CHANGED_FILES).map(changed_file).collect();
-        Ok(LoreChangedFiles { files: listed, more: files.next().is_some() })
-    })
+    let changes = changes_of(&Repository::open(root)?, revision)?;
+    let more = changes.len() > MAX_CHANGED_FILES;
+    let files = changes.into_values().take(MAX_CHANGED_FILES).map(|change| change.file).collect();
+    Ok(LoreChangedFiles { files, more })
 }
 
 pub fn file_contents(root: &Path, revision: &str, path: &str) -> Result<LoreFileContents, Error> {
-    session::read(root, async |repository| {
-        let changes = changes_of(&repository, revision).await?;
-        let change = changes
-            .iter()
-            .find(|change| is_file(change) && change.path().as_str() == path)
-            .ok_or_else(|| Error::Lore {
-                refusal: LoreRefusal::Unreadable,
-                detail: format!("the revision does not change '{path}'"),
-            })?;
-        let before = match change.action {
-            FileAction::Add => None,
-            _ => Some(content(&change.from).await?),
-        };
-        let after = match change.action {
-            FileAction::Delete => None,
-            _ => Some(content(&change.to).await?),
-        };
-        Ok(LoreFileContents { before, after })
-    })
+    let repository = Repository::open(root)?;
+    let change = changes_of(&repository, revision)?
+        .remove(path)
+        .ok_or_else(|| unreadable(format!("the revision does not change '{path}'")))?;
+    let content = |node: Option<FileNode>| {
+        node.map(|node| repository.store.content(&node.content, MAX_FILE_BYTES)).transpose()
+    };
+    Ok(LoreFileContents { before: content(change.before)?, after: content(change.after)? })
 }
 
-async fn load_state(
-    repository: &Arc<RepositoryContext>,
-    revision: Hash,
-) -> Result<Arc<State>, Error> {
-    State::deserialize(repository.clone(), revision).await.map_err(|error| {
-        let missing = error.is_not_found()
-            || error.is_address_not_found()
-            || error.is_payload_not_found()
-            || error.is_no_remote();
-        session::failure(missing, error.is_oversized(), &error)
-    })
+fn hex(hash: &Hash) -> String {
+    blake3::Hash::from_bytes(*hash).to_hex().to_string()
 }
 
-async fn describe(
-    repository: &Arc<RepositoryContext>,
+fn describe(
+    repository: &Repository,
+    revision: &Hash,
     state: &State,
 ) -> Result<LoreRevision, Error> {
-    let hash = state.metadata_hash();
-    let metadata = if hash.is_zero() {
-        None
-    } else {
-        let read = Metadata::deserialize(repository.clone(), hash).await;
-        Some(read.map_err(|error| {
-            let missing = error.is_address_not_found()
-                || error.is_payload_not_found()
-                || error.is_no_remote();
-            session::failure(missing, error.is_oversized(), &error)
-        })?)
-    };
-    let text = |key: &str| {
-        metadata.as_ref().and_then(|found| found.get_string(key).ok()).map(str::to_owned)
-    };
+    let metadata = state.metadata(&repository.store)?;
+    let text =
+        |key: &[u8]| metadata.get(key).map(|value| String::from_utf8_lossy(value).into_owned());
+    let created_millis = metadata.get(TIMESTAMP).map(|value| read::u64_at(value, 0)).transpose()?;
     Ok(LoreRevision {
-        id: state.revision().to_string(),
-        number: state.revision_number(),
-        parents: [state.parent_self(), state.parent_other()]
-            .into_iter()
-            .filter(|parent| !parent.is_zero())
-            .map(|parent| parent.to_string())
+        id: hex(revision),
+        number: state.number,
+        parents: state
+            .parents
+            .iter()
+            .filter(|parent| **parent != Hash::default())
+            .map(hex)
             .collect(),
         author: text(CREATED_BY),
         message: text(MESSAGE),
-        created_millis: metadata.as_ref().and_then(|found| found.get_timestamp().ok()),
+        created_millis,
     })
 }
 
-async fn changes_of(
-    repository: &Arc<RepositoryContext>,
-    revision: &str,
-) -> Result<Vec<NodeChange>, Error> {
-    let revision = Hash::from_str(revision).map_err(|error| session::unreadable(&error))?;
-    let after = load_state(repository, revision).await?;
-    let before = load_state(repository, after.parent_self()).await?;
-    state::diff_collect(
-        repository.clone(),
-        before,
-        repository.clone(),
-        after,
-        None,
-        FilterMode::empty(),
-    )
-    .await
-    .map_err(|error| {
-        let missing = error.is_not_found()
-            || error.is_address_not_found()
-            || error.is_payload_not_found()
-            || error.is_no_remote();
-        session::failure(missing, error.is_oversized(), &error)
-    })
-}
-
-fn is_file(change: &NodeChange) -> bool {
-    let side = match change.action {
-        FileAction::Delete => &change.from,
-        _ => &change.to,
+fn changes_of(repository: &Repository, revision: &str) -> Result<BTreeMap<String, Change>, Error> {
+    let revision = blake3::Hash::from_hex(revision)
+        .map_err(|_| unreadable(format!("'{revision}' is not a revision")))?;
+    let after = State::load(&repository.store, revision.as_bytes())?;
+    let parent = after.parents[0];
+    let before = if parent == Hash::default() {
+        Files::new()
+    } else {
+        State::load(&repository.store, &parent)?.files(&repository.store)?
     };
-    !side.flags.is_directory_or_link()
+    Ok(compare(before, after.files(&repository.store)?))
 }
 
-fn changed_file(change: &NodeChange) -> LoreChangedFile {
-    LoreChangedFile {
-        path: change.path().as_str().to_owned(),
-        moved_from: change.move_source().map(|path| path.as_str().to_owned()),
-        action: match change.action {
-            FileAction::Add => LoreFileAction::Added,
-            FileAction::Delete => LoreFileAction::Deleted,
-            FileAction::Move => LoreFileAction::Moved,
-            FileAction::Copy => LoreFileAction::Copied,
-            FileAction::Keep | FileAction::Graft => LoreFileAction::Modified,
-        },
+fn compare(mut before: Files, after: Files) -> BTreeMap<String, Change> {
+    let mut changes = BTreeMap::new();
+    let mut added = Vec::new();
+    for (path, node) in after {
+        match before.remove(&path) {
+            Some(old) if old.content == node.content && old.mode == node.mode => {}
+            Some(old) => {
+                let action = LoreFileAction::Modified;
+                changes.insert(path.clone(), Change::new(path, action, Some(old), Some(node)));
+            }
+            None => added.push((path, node)),
+        }
     }
-}
-
-async fn content(side: &NodeChangeState) -> Result<Vec<u8>, Error> {
-    if side.address.hash.is_zero() {
-        return Ok(Vec::new());
+    let mut gone: HashMap<Id, String> = before
+        .iter()
+        .filter(|(_, node)| node.id != Id::default())
+        .map(|(path, node)| (node.id, path.clone()))
+        .collect();
+    for (path, node) in added {
+        let source = gone.remove(&node.id).and_then(|from| before.remove_entry(&from));
+        let change = match source {
+            Some((from, old)) => {
+                let action = LoreFileAction::Moved;
+                let mut change = Change::new(path.clone(), action, Some(old), Some(node));
+                change.file.moved_from = Some(from);
+                change
+            }
+            None => Change::new(path.clone(), LoreFileAction::Added, None, Some(node)),
+        };
+        changes.insert(path, change);
     }
-    let repository = side.mapping.repository.clone();
-    let options =
-        immutable::read_options_from_repository(&repository).with_max_content_size(MAX_FILE_BYTES);
-    immutable::read(repository, side.address, None, options)
-        .await
-        .map(|bytes| bytes.to_vec())
-        .map_err(|error| {
-            let missing = error.is_address_not_found()
-                || error.is_payload_not_found()
-                || error.is_no_remote();
-            session::failure(missing, error.is_oversized(), &error)
-        })
+    for (path, node) in before {
+        let action = LoreFileAction::Deleted;
+        changes.insert(path.clone(), Change::new(path, action, Some(node), None));
+    }
+    changes
 }

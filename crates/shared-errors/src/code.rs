@@ -752,6 +752,7 @@ define_error_codes! {
     Error::RepositoryNotFound { .. } => REPOSITORY_NOT_FOUND_CODE, NotFound,
     Error::UnsupportedRepository { .. } => "repository_unsupported_kind", Refused,
     Error::Lore { refusal: LoreRefusal::NotOnThisComputer, .. } => "lore_not_on_this_computer", NotFound,
+    Error::Lore { refusal: LoreRefusal::SharedStore, .. } => "lore_shared_store", Refused,
     Error::Lore { refusal: LoreRefusal::TooLarge, .. } => "lore_too_large", Refused,
     Error::Lore { refusal: LoreRefusal::Unreadable, .. } => "lore_unreadable", Internal,
     Error::RepositoryForeignOwner { .. } => "repository_foreign_owner", Refused,

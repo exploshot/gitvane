@@ -9,9 +9,11 @@ name = "lore_engine"
 path = "src/lib.rs"
 
 [dependencies]
-lore-base = { workspace = true }
-lore-revision = { workspace = true }
+blake3 = { workspace = true }
+lz4_flex = { workspace = true }
+ruzstd = { workspace = true }
 shared-errors = { workspace = true }
+toml = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

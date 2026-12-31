@@ -1,0 +1,80 @@
+use std::fs::File;
+use std::io::{ErrorKind, Read, Seek, SeekFrom};
+use std::path::Path;
+
+use shared_errors::{Error, LoreRefusal};
+
+pub(crate) fn refused(refusal: LoreRefusal, detail: impl Into<String>) -> Error {
+    Error::Lore { refusal, detail: detail.into() }
+}
+
+pub(crate) fn unreadable(detail: impl Into<String>) -> Error {
+    refused(LoreRefusal::Unreadable, detail)
+}
+
+pub(crate) fn absent(detail: impl Into<String>) -> Error {
+    refused(LoreRefusal::NotOnThisComputer, detail)
+}
+
+pub(crate) fn too_large(detail: impl Into<String>) -> Error {
+    refused(LoreRefusal::TooLarge, detail)
+}
+
+pub(crate) fn array<const N: usize>(bytes: &[u8], at: usize) -> Result<[u8; N], Error> {
+    bytes
+        .get(at..)
+        .and_then(<[u8]>::first_chunk::<N>)
+        .copied()
+        .ok_or_else(|| unreadable("a record ends early"))
+}
+
+pub(crate) fn u16_at(bytes: &[u8], at: usize) -> Result<u16, Error> {
+    array(bytes, at).map(u16::from_le_bytes)
+}
+
+pub(crate) fn u32_at(bytes: &[u8], at: usize) -> Result<u32, Error> {
+    array(bytes, at).map(u32::from_le_bytes)
+}
+
+pub(crate) fn u64_at(bytes: &[u8], at: usize) -> Result<u64, Error> {
+    array(bytes, at).map(u64::from_le_bytes)
+}
+
+fn open(path: &Path) -> Result<Option<(File, u64)>, Error> {
+    let failed = |error: std::io::Error| unreadable(format!("{}: {error}", path.display()));
+    let metadata = match std::fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(failed(error)),
+    };
+    if !metadata.is_file() {
+        return Err(unreadable(format!("{} is not a file", path.display())));
+    }
+    let file = File::open(path).map_err(failed)?;
+    Ok(Some((file, metadata.len())))
+}
+
+pub(crate) fn file(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, Error> {
+    let Some((file, length)) = open(path)? else {
+        return Ok(None);
+    };
+    if length > limit {
+        return Err(too_large(format!("{} has {length} bytes", path.display())));
+    }
+    let mut bytes = Vec::new();
+    file.take(limit)
+        .read_to_end(&mut bytes)
+        .map_err(|error| unreadable(format!("{}: {error}", path.display())))?;
+    Ok(Some(bytes))
+}
+
+pub(crate) fn range(path: &Path, offset: u64, length: usize) -> Result<Vec<u8>, Error> {
+    let Some((mut file, _)) = open(path)? else {
+        return Err(absent(format!("{} is missing", path.display())));
+    };
+    let mut bytes = vec![0; length];
+    file.seek(SeekFrom::Start(offset))
+        .and_then(|_| file.read_exact(&mut bytes))
+        .map_err(|error| unreadable(format!("{}: {error}", path.display())))?;
+    Ok(bytes)
+}

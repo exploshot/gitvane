@@ -187,6 +187,10 @@ fn try_undo_scope(path: &str, operation: &MutationOperation) -> Result<Option<Un
         MutationOperation::CreateCommit { request } => {
             Some(head_scope(UndoKind::Commit, &subject(&request.message)))
         }
+        MutationOperation::AmendCommit { request } if request.message.is_empty() => {
+            git_engine::head_commit_message(path)?
+                .map(|kept| head_scope(UndoKind::Amend, &subject(&kept)))
+        }
         MutationOperation::AmendCommit { request } => {
             Some(head_scope(UndoKind::Amend, &subject(&request.message)))
         }

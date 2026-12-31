@@ -239,3 +239,16 @@ fn autosquash_folds_fixup_and_squash_commits_into_their_targets() {
     assert_eq!(below.message().unwrap().trim_end(), "add a");
     assert_eq!(below.parent_id(0).unwrap(), fixture.head);
 }
+
+#[test]
+fn amend_without_a_message_labels_the_undo_step_with_the_kept_subject() {
+    let fixture = common::repository();
+    common::configure_committer(&fixture.repo);
+    common::commit_path(&fixture.repo, common::TRACKED, "two\n", "kept subject");
+
+    assert!(gv_in(&fixture.path, ["commit", "--amend"]).status.success());
+    let (code, listed) = json_in(&fixture.path, ["undo", "--list"]);
+
+    assert_eq!(code, 0, "{listed}");
+    assert!(listed.to_string().contains("kept subject"), "{listed}");
+}

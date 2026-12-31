@@ -114,6 +114,16 @@ pub fn amend_commit(
     write_commit(repo_path, request, true, environment, &mut |_| Ok(()))
 }
 
+pub fn head_commit_message(repo_path: &str) -> Result<Option<String>, Error> {
+    let repo = open_repository(repo_path)?;
+    let snapshot = HeadSnapshot::read(&repo)?;
+    let Some(oid) = snapshot.oid else {
+        return Ok(None);
+    };
+    let commit = repo.find_commit(oid).map_err(|error| git_err("head_commit", error))?;
+    Ok(Some(String::from_utf8_lossy(commit.message_raw_bytes()).into_owned()))
+}
+
 pub(crate) fn is_intent_to_add(entry: &git2::IndexEntry) -> bool {
     entry.flags_extended & git2::IndexEntryExtendedFlag::INTENT_TO_ADD.bits() != 0
 }

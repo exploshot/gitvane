@@ -23,13 +23,6 @@ pub enum RunField {
     Plan,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RunDraft {
-    pub repository: PathBuf,
-    pub title: String,
-    pub brief: Option<String>,
-}
-
 #[derive(Default)]
 pub struct FlowRunForm {
     open: bool,
@@ -96,18 +89,6 @@ impl FlowRunForm {
             self.target_branch =
                 local().filter(|branch| branch.is_head).map(|branch| branch.name.clone()).collect();
         }
-    }
-
-    pub fn apply_draft(&mut self, draft: RunDraft) {
-        self.title = draft.title;
-        self.brief.clear();
-        if let Some(brief) = draft.brief {
-            self.brief = brief;
-        }
-        self.repository = Some(draft.repository);
-        self.open = true;
-        self.typed = false;
-        self.branches_of = None;
     }
 
     pub fn close(&mut self) {

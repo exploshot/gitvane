@@ -21,9 +21,8 @@ use crate::element_ids::{
     ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_MORE_ID, ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_PARENT_ID,
     ISSUE_DETAIL_SCROLL_ID, ISSUE_DETAIL_START_ID, ISSUES_CONNECT_ID, ISSUES_NOTICE_SELECTOR,
     ISSUES_PANEL_SELECTOR, ISSUES_REFRESH_ID, ISSUES_ROWS_ID, JIRA_APPLY_TRANSITION_ID,
-    JIRA_LINK_PR_ID, JIRA_PREPARE_FLOW_ID, JIRA_TRANSITIONS_ID, SCROLL_FRAME_SUFFIX,
-    issue_action_id, issue_row_id, issues_scope_id, issues_sort_id, issues_source_id,
-    issues_state_id, jira_transition_id,
+    JIRA_LINK_PR_ID, JIRA_TRANSITIONS_ID, SCROLL_FRAME_SUFFIX, issue_action_id, issue_row_id,
+    issues_scope_id, issues_sort_id, issues_source_id, issues_state_id, jira_transition_id,
 };
 use crate::model::{
     CardView, IssueEntry, IssueFilter, IssueOrigin, IssueRow, IssueSort, IssueStateFilter,
@@ -210,11 +209,6 @@ fn jira_section(
     let JiraInputs { pull_request_url, pull_request_title, busy, can_link } = inputs;
     layout::column(layout::COMPACT)
         .child(section_title(copy::JIRA_ACTIONS))
-        .child(text_action(
-            JIRA_PREPARE_FLOW_ID,
-            copy::JIRA_PREPARE_FLOW,
-            press(action_click(on_action, IssuesAction::PrepareFlow(index))),
-        ))
         .child(text_action(
             JIRA_TRANSITIONS_ID,
             copy::JIRA_LOAD_TRANSITIONS,

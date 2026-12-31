@@ -1,11 +1,12 @@
 use std::path::Path;
 
+use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     AGENT_ACCESS_CHOICE_MODAL_SELECTOR, AGENT_MODE_FLOWS_ID, AGENT_TASK_DIALOG_SELECTOR,
-    AGENT_TASK_START_ID, FLOW_RUN_DIALOG_SELECTOR, FLOW_RUN_ID, ISSUE_DETAIL_AGENT_ID,
-    RAIL_AGENTS_ID,
+    AGENT_TASK_INSTRUCTIONS_ID, AGENT_TASK_START_ID, FLOW_RUN_DIALOG_SELECTOR, FLOW_RUN_ID,
+    ISSUE_DETAIL_AGENT_ID, RAIL_AGENTS_ID,
 };
-use gitvane_gpui::model::{AgentTaskDraft, IssuesModel, RepositorySubview, TaskField};
+use gitvane_gpui::model::{AgentTaskDraft, IssueTicket, RepositorySubview, TaskField};
 use gpui::{TestAppContext, VisualTestContext};
 use shared_types::{
     RepositoryTrackerBinding, TrackerConnection, TrackerIssuePreview, TrackerProject,
@@ -100,10 +101,21 @@ fn give_to_agent_opens_the_filled_form_and_start_asks_for_the_agent_choice() {
         support::bounds(window, ISSUE_DETAIL_AGENT_ID.to_owned()).is_some()
     });
 
-    let filled = AgentTaskDraft::for_ticket(&IssuesModel::ticket_of(&ticket(), repository));
+    let long = "one\ntwo\nthree\nfour\nfive";
+    let mut filled = AgentTaskDraft::for_ticket(&IssueTicket {
+        repository,
+        key: "PROJ-1".to_owned(),
+        summary: "Alpha".to_owned(),
+        description: None,
+        describing: true,
+    });
     assert_eq!(filled.text(TaskField::Title), "PROJ-1: Alpha");
-    assert_eq!(filled.text(TaskField::Instructions), "Make alpha work");
+    assert_eq!(filled.blocker(), Some(copy::AGENT_TASK_LOADING_DESCRIPTION));
+    filled.described("PROJ-1", Some(long.to_owned()));
+    assert_eq!(filled.text(TaskField::Instructions), long);
     click_until(window, ISSUE_DETAIL_AGENT_ID, AGENT_TASK_DIALOG_SELECTOR);
+    click(window, AGENT_TASK_INSTRUCTIONS_ID.to_owned());
+    window.simulate_input("Make alpha work");
     click_until(window, AGENT_TASK_START_ID, AGENT_ACCESS_CHOICE_MODAL_SELECTOR);
 }
 

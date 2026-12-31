@@ -141,7 +141,6 @@ pub const ISSUE_COMMENT_UNCERTAIN: &str =
     "The comment may have been posted. Check the issue in the browser before you post it again.";
 pub const JOB_POSTING_ISSUE_COMMENT: &str = "Posting comment";
 pub const JIRA_ACTIONS: &str = "Jira actions";
-pub const JIRA_PREPARE_FLOW: &str = "Prepare agent flow";
 pub const JIRA_LOAD_TRANSITIONS: &str = "Load transitions";
 pub const JIRA_COMMENT_PLACEHOLDER: &str = "Comment on the Jira issue";
 pub const JIRA_COMMENT: &str = "Comment";

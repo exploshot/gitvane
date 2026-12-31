@@ -1164,27 +1164,8 @@ impl RepositoryView {
                             JIRA_AGENT_ID,
                             copy::ISSUE_GIVE_TO_AGENT,
                             cx.listener(|this, _, _, cx| {
-                                if let Some(issue) = this.triage.inbox.current() {
-                                    cx.emit(RepositoryEvent::GiveToAgent(
-                                        crate::model::IssuesModel::ticket_of(
-                                            issue,
-                                            this.path.clone(),
-                                        ),
-                                    ));
-                                }
-                            }),
-                        ))
-                        .child(secondary_button(
-                            "jira-flow",
-                            copy::JIRA_PREPARE_FLOW,
-                            cx.listener(|this, _, _, cx| {
-                                if let Some(issue) = this.triage.inbox.current() {
-                                    cx.emit(RepositoryEvent::PrepareAgentFlow(
-                                        crate::model::IssuesModel::flow_for(
-                                            issue,
-                                            this.path.clone(),
-                                        ),
-                                    ));
+                                if let Some(issue) = this.triage.inbox.current().cloned() {
+                                    this.give_to_agent(&issue, cx);
                                 }
                             }),
                         )),

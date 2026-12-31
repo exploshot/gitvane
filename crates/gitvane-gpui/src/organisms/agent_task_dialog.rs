@@ -61,7 +61,10 @@ fn task_input(
     field: TaskField,
     on_action: &ActionHandler<AgentRunAction>,
 ) -> TextInput {
-    let (id, _, placeholder) = FIELD_COPY[field as usize];
+    let (id, _, mut placeholder) = FIELD_COPY[field as usize];
+    if field == TaskField::Instructions && draft.describing() {
+        placeholder = copy::AGENT_TASK_LOADING_DESCRIPTION;
+    }
     text_input(
         id,
         draft.text(field),

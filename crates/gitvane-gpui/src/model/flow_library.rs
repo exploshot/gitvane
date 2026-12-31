@@ -17,7 +17,7 @@ use super::flow_edits::{self, FlowStepper};
 use super::flow_panes::FlowPanes;
 use super::flow_runs::{DecisionGate, DecisionRequest, FlowRunsModel, FlowTab, RunFilter};
 use super::flow_simulation::FlowSimulationModel;
-use super::flow_workspace::{FlowRunForm, RepositoryChoice, RunDraft, RunField};
+use super::flow_workspace::{FlowRunForm, RepositoryChoice, RunField};
 use super::node_canvas::Point2;
 use super::release_start::{ReleaseAsk, ReleaseStartAction, ReleaseStartModel, ReleaseSubject};
 use super::run_account::RunAccount;
@@ -208,7 +208,6 @@ pub struct FlowLibraryModel {
     selected: Option<String>,
     record: Option<FlowRecord>,
     run: FlowRunForm,
-    prepared: Option<RunDraft>,
     runs: FlowRunsModel,
     pub panes: FlowPanes,
     step: Option<String>,
@@ -257,9 +256,7 @@ impl FlowLibraryModel {
     }
 
     fn reset_selection(&mut self, id: Option<String>) {
-        if std::mem::replace(&mut self.selected, id).is_some() {
-            self.prepared = None;
-        }
+        self.selected = id;
         self.runs = FlowRunsModel::default();
         self.step = None;
         self.window = None;
@@ -646,7 +643,6 @@ impl FlowLibraryModel {
         self.editing = false;
         self.clear_history();
         self.reconcile_step()?;
-        self.apply_prepared()?;
         let saved = self.record().map(|record| &record.draft);
         Ok(self.baseline().filter(|baseline| saved != Some(*baseline)).cloned())
     }
@@ -730,8 +726,7 @@ impl FlowLibraryModel {
         };
         to.push(current);
         self.replace_draft(definition);
-        self.reconcile_step()?;
-        self.apply_prepared()
+        self.reconcile_step()
     }
 
     fn selected_node(&self) -> Option<&FlowNode> {
@@ -1020,35 +1015,7 @@ impl FlowLibraryModel {
             self.draft = None;
         }
         self.record = Some(record);
-        let reconciled = self.reconcile_step();
-        let prepared = self.apply_prepared();
-        reconciled.and(prepared)
-    }
-
-    pub fn prepare_run(&mut self, draft: RunDraft) -> Result<()> {
-        self.prepared = Some(draft);
-        self.apply_prepared()
-    }
-
-    pub fn held_run(&self) -> Option<&str> {
-        self.prepared.as_ref().and(self.unsaved_name())
-    }
-
-    fn apply_prepared(&mut self) -> Result<()> {
-        if self.prepared.is_some() {
-            self.blur_step_text()?;
-        }
-        if !self.can_open_run() {
-            return Ok(());
-        }
-        match self.prepared.take() {
-            Some(draft) => {
-                self.run.apply_draft(draft);
-                self.isolation = None;
-                self.focus(Some(FlowField::Run(RunField::Title)))
-            }
-            None => Ok(()),
-        }
+        self.reconcile_step()
     }
 
     fn can_open_run(&self) -> bool {

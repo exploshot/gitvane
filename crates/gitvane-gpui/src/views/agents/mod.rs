@@ -40,9 +40,9 @@ use crate::model::{
     CanvasBounds, ChangesTarget, ChecksForm, ControlRequest, DecisionGate, DecisionRequest,
     DragOutcome, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab,
     FlowWindow, IssueTicket, ManagedPage, ModelSignIn, PendingAgentStart, Rect, ReplayOutcome,
-    RepositoryChoice, RunControl, RunDraft, RunRow, Selection, SourceState, SplitSide, TaskBase,
-    TaskDrafts, Worktrees, canvas_centre, is_included_flow, needs_agent_choice, output_note,
-    publish_notice, run_title, step_target,
+    RepositoryChoice, RunControl, RunRow, Selection, SourceState, SplitSide, TaskBase, TaskDrafts,
+    Worktrees, canvas_centre, is_included_flow, needs_agent_choice, output_note, publish_notice,
+    run_title, step_target,
 };
 use crate::molecules::{DialogFocus, PickerRow};
 use crate::organisms::{
@@ -1331,22 +1331,24 @@ impl AgentsView {
         cx.notify();
     }
 
+    pub fn describe_ticket(
+        &mut self,
+        repository: &Path,
+        key: &str,
+        description: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.task_repository.as_deref() == Some(repository) {
+            self.update_task(|draft| draft.described(key, description));
+        }
+        cx.notify();
+    }
+
     pub fn prepare_ticket(&mut self, ticket: &IssueTicket, cx: &mut Context<Self>) {
         if !self.task_pending() {
             self.open_task(ticket.repository.clone(), cx);
             let resumed = self.task.replace(AgentTaskDraft::for_ticket(ticket));
             self.task_drafts.keep(Some(&ticket.repository), resumed);
-        }
-        cx.notify();
-    }
-
-    pub fn prepare_run(&mut self, draft: RunDraft, cx: &mut Context<Self>) {
-        let prepared = self.model.prepare_run(draft);
-        self.report_edit(prepared, cx);
-        self.sync_preflight(cx);
-        if let Some(name) = self.model.held_run() {
-            let summary = copy::flow_unsaved_blocks(name);
-            self.warn(summary, cx);
         }
         cx.notify();
     }

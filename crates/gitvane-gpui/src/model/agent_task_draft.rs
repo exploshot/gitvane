@@ -83,6 +83,7 @@ pub struct IssueTicket {
     pub key: String,
     pub summary: String,
     pub description: Option<String>,
+    pub describing: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,6 +142,7 @@ pub struct AgentTaskDraft {
     account: Option<AccountId>,
     pub account_menu: bool,
     from_ticket: bool,
+    describing: Option<String>,
     flow: Option<FlowPick>,
     pub flow_menu: bool,
 }
@@ -152,7 +154,26 @@ impl AgentTaskDraft {
         if let Some(description) = &ticket.description {
             draft.set(TaskField::Instructions, description.clone());
         }
+        draft.describing = ticket.describing.then(|| ticket.key.clone());
         draft
+    }
+
+    pub fn describing(&self) -> bool {
+        self.describing.is_some()
+    }
+
+    pub fn described(&mut self, key: &str, description: Option<String>) {
+        if self.describing.as_deref() != Some(key) {
+            return;
+        }
+        self.describing = None;
+        if let Some(mut full) = description {
+            let typed = self.trimmed(TaskField::Instructions);
+            if !typed.is_empty() {
+                full = format!("{full}\n\n{typed}");
+            }
+            self.set(TaskField::Instructions, full);
+        }
     }
 
     pub fn from_ticket(&self) -> bool {
@@ -286,6 +307,8 @@ impl AgentTaskDraft {
     pub fn blocker(&self) -> Option<&'static str> {
         if self.text(TaskField::Title).trim().is_empty() {
             Some(copy::AGENT_TASK_NEEDS_TITLE)
+        } else if self.describing() {
+            Some(copy::AGENT_TASK_LOADING_DESCRIPTION)
         } else if self.text(TaskField::Instructions).trim().is_empty() {
             Some(copy::AGENT_TASK_NEEDS_INSTRUCTIONS)
         } else if self.lacks_target() || self.flow.is_some() && self.base_branch.is_none() {

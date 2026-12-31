@@ -3,6 +3,7 @@ use super::about::About;
 pub const AGENT_TASK_TITLE: &str = "Start an agent";
 pub const AGENT_TASK_RUNNER_LABEL: &str = "Run with";
 pub const AGENT_TASK_ONE_AGENT: &str = "One agent";
+pub const AGENT_TASK_LOADING_DESCRIPTION: &str = "Loading the description\u{2026}";
 pub const AGENT_TASK_TITLE_LABEL: &str = "Title";
 pub const AGENT_TASK_TITLE_PLACEHOLDER: &str = "Short name for the change";
 pub const AGENT_TASK_INSTRUCTIONS_LABEL: &str = "Task";

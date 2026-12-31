@@ -1139,7 +1139,6 @@ pub const JIRA_PR_URL_INPUT_ID: &str = "jira-pr-url-input";
 pub const JIRA_PR_TITLE_INPUT_ID: &str = "jira-pr-title-input";
 pub const JIRA_TRANSITIONS_ID: &str = "jira-transitions";
 pub const JIRA_APPLY_TRANSITION_ID: &str = "jira-apply-transition";
-pub const JIRA_PREPARE_FLOW_ID: &str = "jira-prepare-flow";
 pub const ISSUE_COMMENT_POST_ID: &str = "issue-comment-post";
 pub const JIRA_LINK_PR_ID: &str = "jira-link-pr";
 pub const ISSUES_NOTICE_SELECTOR: &str = "issues-notice";

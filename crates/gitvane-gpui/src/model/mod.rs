@@ -452,7 +452,7 @@ pub use flow_runs::{
 };
 pub use flow_simulation::{FlowSimulationModel, OutcomeChoice};
 pub use flow_workspace::{
-    RepositoryChoice, RunDraft, RunField, StepCard, flow_package, step_cards, step_summary,
+    RepositoryChoice, RunField, StepCard, flow_package, step_cards, step_summary,
 };
 pub use footer::{FetchHistory, FooterBranch, FooterHead};
 pub use forge_clone::{FirstRun, ForgeAction, ForgeBrowser, ForgeListing, WizardStep};
@@ -500,7 +500,8 @@ pub use issue_ranges::{
 pub use issues::{
     CommentOrder, IssueEntry, IssueFilter, IssueOrigin, IssueRow, IssueSort, IssueStateFilter,
     IssueTarget, IssueView, IssuesAction, IssuesBody, IssuesModel, assignee_label, failure_detail,
-    hover_key, is_parent_for_relation, is_subtask_of_relation, parent_key, source_name,
+    full_description, hover_key, is_parent_for_relation, is_subtask_of_relation, parent_key,
+    source_name,
 };
 pub use lane_geometry::{
     Dimming, DisplayRail, NodeShape, Span, Vertex, bezier, edge_dash, edge_points, lane_color,

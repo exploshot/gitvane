@@ -50,10 +50,10 @@ use crate::model::{
     LocalPullRequestGroup, ManagedPage, MergeShortcutKind, PaletteAction, RemoteHealth,
     RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice, RepositoryDisplay,
     RepositoryShortcut, RepositorySubview, RepositoryTarget, ReviewKey, ReviewMode, ReviewPanes,
-    ReviewSideTab, ReviewTarget, ReviewVerdict, RunDraft, SavedAction, SavedKind,
-    SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField,
-    SourceForm, SourceKind, SourceState, SplitDrag, SplitSide, TabDrag, TabEntry, TabKey, TabModel,
-    TabRect, TabStatus, TaskBase, TerminalEndReason, TerminalFolder, TerminalOpenRequest,
+    ReviewSideTab, ReviewTarget, ReviewVerdict, SavedAction, SavedKind, SettingsDestination,
+    ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField, SourceForm,
+    SourceKind, SourceState, SplitDrag, SplitSide, TabDrag, TabEntry, TabKey, TabModel, TabRect,
+    TabStatus, TaskBase, TerminalEndReason, TerminalFolder, TerminalOpenRequest,
     TerminalPanelAction, TerminalTab, TerminalTabId, TerminalTabStatus, TerminalTabs, UnsavedWork,
     WizardStep, default_clone_folder, is_browsable, local_listing_error, repository_display,
     terminal_palette_colors, unavailable_line, unavailable_reason, without_credentials,
@@ -1569,13 +1569,6 @@ impl AppShell {
         self.select_repository_agents(cx);
     }
 
-    fn prepare_agent_flow(&mut self, draft: RunDraft, cx: &mut Context<Self>) {
-        if let Some(agents) = &self.agents {
-            agents.update(cx, |view, cx| view.prepare_run(draft, cx));
-        }
-        self.select_repository_agents(cx);
-    }
-
     fn give_to_agent(&mut self, ticket: &IssueTicket, cx: &mut Context<Self>) {
         if let Some(agents) = &self.agents {
             agents.update(cx, |view, cx| view.prepare_ticket(ticket, cx));
@@ -2068,8 +2061,14 @@ impl AppShell {
             RepositoryEvent::OpenAiHelpSettings => {
                 this.open_settings(SettingsDestination::Managed(ManagedPage::AiHelp), cx)
             }
-            RepositoryEvent::PrepareAgentFlow(draft) => this.prepare_agent_flow(draft.clone(), cx),
             RepositoryEvent::GiveToAgent(ticket) => this.give_to_agent(ticket, cx),
+            RepositoryEvent::TicketDescribed { repository, key, description } => {
+                if let Some(agents) = &this.agents {
+                    agents.update(cx, |view, cx| {
+                        view.describe_ticket(repository, key, description.clone(), cx)
+                    });
+                }
+            }
             RepositoryEvent::PickRepository => {
                 this.dashboard.update(cx, |dashboard, cx| dashboard.pick_and_open(cx))
             }

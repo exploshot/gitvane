@@ -24,7 +24,6 @@ use shared_types::{
 use workspace_runtime::mutations::MutationOperation;
 
 use super::agent_task_draft::IssueTicket;
-use super::flow_workspace::RunDraft;
 use super::{CardMove, LoadGate, cursor_target};
 use crate::copy;
 use crate::model::times::{stored_age, stored_notice};
@@ -156,7 +155,6 @@ pub enum IssuesAction {
     OpenIssue(usize),
     OpenInBrowser(usize),
     StartWork(usize),
-    PrepareFlow(usize),
     GiveToAgent(usize),
     Link(usize),
     SelectIssue(usize),
@@ -660,6 +658,10 @@ fn source_of(listing: &IssueListing, connection_id: &str) -> Option<TrackerSourc
         .iter()
         .find(|connection| connection.connection_id == connection_id)
         .map(|connection| connection.source)
+}
+
+pub fn full_description(issue: &TrackerIssuePreview) -> Option<String> {
+    issue.details.as_ref().and_then(|details| details.description.clone())
 }
 
 fn is_target(issue: &TrackerIssuePreview, target: &IssueTarget) -> bool {
@@ -1600,31 +1602,32 @@ impl IssuesModel {
         })
     }
 
-    pub fn flow_draft(&self, index: usize, repository: PathBuf) -> Option<RunDraft> {
-        let issue = *self.visible().get(index)?;
-        Some(Self::flow_for(issue, repository))
-    }
-
-    pub fn flow_for(issue: &TrackerIssuePreview, repository: PathBuf) -> RunDraft {
-        RunDraft {
-            repository,
-            title: issue.summary.clone(),
-            brief: issue.description_excerpt.clone(),
-        }
-    }
-
-    pub fn ticket(&self, index: usize, repository: PathBuf) -> Option<IssueTicket> {
-        let issue = self.detail_issue(self.visible().get(index).copied()?);
-        Some(Self::ticket_of(issue, repository))
-    }
-
-    pub fn ticket_of(issue: &TrackerIssuePreview, repository: PathBuf) -> IssueTicket {
-        IssueTicket {
+    pub fn ticket_of(
+        &self,
+        issue: &TrackerIssuePreview,
+        repository: PathBuf,
+    ) -> (IssueTicket, Option<IssueTarget>) {
+        let target = IssueTarget {
+            connection_id: issue.connection_id.clone(),
+            issue_id: issue.issue_id.clone(),
+        };
+        let from_tracker = self.origins().any(|(listed, origin)| {
+            is_target(listed, &target)
+                && !matches!(origin, Some(IssueOrigin::YouTrack | IssueOrigin::Jira))
+        });
+        let (description, pending) = match self.loaded_detail(issue) {
+            Some(detail) => (full_description(detail), None),
+            None if from_tracker => (issue.description_excerpt.clone(), None),
+            None => (None, Some(target)),
+        };
+        let ticket = IssueTicket {
             repository,
             key: issue.issue_id.clone(),
             summary: issue.summary.clone(),
-            description: issue.description_excerpt.clone(),
-        }
+            description,
+            describing: pending.is_some(),
+        };
+        (ticket, pending)
     }
 
     pub fn link_target(&self, index: usize) -> Option<Result<(String, String)>> {
@@ -1830,14 +1833,21 @@ impl IssuesModel {
     }
 
     pub fn detail_issue<'a>(&'a self, issue: &'a TrackerIssuePreview) -> &'a TrackerIssuePreview {
+        match self.loaded_detail(issue) {
+            Some(detail) => detail,
+            None => issue,
+        }
+    }
+
+    fn loaded_detail(&self, issue: &TrackerIssuePreview) -> Option<&TrackerIssuePreview> {
         match &self.description {
             Description::Loaded(detail)
                 if detail.connection_id == issue.connection_id
                     && detail.issue_id == issue.issue_id =>
             {
-                detail
+                Some(detail)
             }
-            _ => issue,
+            _ => None,
         }
     }
 

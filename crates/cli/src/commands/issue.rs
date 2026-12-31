@@ -679,7 +679,8 @@ pub(crate) async fn ticket_brief(
         let looked: String = outcomes.iter().map(source_text).collect();
         return Err(Error::Validation { reason: format!("{ISSUE_UNREAD}\n{looked}") }.into());
     };
-    let text = [Some(issue.summary.as_str()), issue.description_excerpt.as_deref()];
+    let description = issue.details.as_ref().and_then(|details| details.description.as_deref());
+    let text = [Some(issue.summary.as_str()), description];
     let text = text.into_iter().flatten().collect::<Vec<_>>().join("\n\n");
     Ok((ticket_title(&issue.issue_id, &issue.summary), ticket_task(&text)))
 }

@@ -16,7 +16,7 @@ use shared_types::provider::{
     ProviderIssue, ProviderIssueCommentOutcome, ProviderIssueCommentRequest,
     ProviderReferenceOutcome, ProviderRepository,
 };
-use shared_types::{BranchRef, RefKind, TrackerIssueOutcome};
+use shared_types::{BranchRef, RefKind, TrackerIssueOutcome, TrackerIssuePreview};
 use tokio::sync::mpsc;
 use workspace_runtime::mutations::MutationOperation;
 
@@ -36,7 +36,7 @@ use crate::jobs::{is_endpoint_unsupported, is_user_cancelled, retry_superseded};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     CardKey, CardMove, IssueTarget, IssuesAction, IssuesBody, IssuesModel, ManagementConfirmation,
-    ProviderReference, failure_detail, near_end,
+    ProviderReference, failure_detail, full_description, near_end,
 };
 use crate::organisms::{
     CardHover, IssueCard, IssueContext, IssueDetail, IssuesPanel, JiraInputs, issue_branch_panel,
@@ -240,14 +240,10 @@ impl RepositoryView {
                 }
                 None => {}
             },
-            IssuesAction::PrepareFlow(index) => {
-                if let Some(draft) = self.issues.flow_draft(index, self.path.clone()) {
-                    cx.emit(RepositoryEvent::PrepareAgentFlow(draft));
-                }
-            }
             IssuesAction::GiveToAgent(index) => {
-                if let Some(ticket) = self.issues.ticket(index, self.path.clone()) {
-                    cx.emit(RepositoryEvent::GiveToAgent(ticket));
+                let issue = self.issues.visible().get(index).map(|issue| (*issue).clone());
+                if let Some(issue) = issue {
+                    self.give_to_agent(&issue, cx);
                 }
             }
             IssuesAction::Link(index) => match self.issues.link_target(index) {
@@ -905,6 +901,31 @@ impl RepositoryView {
         target: IssueTarget,
         cx: &mut Context<Self>,
     ) {
+        self.read_issue_description(target, cx, move |view, issue, _| {
+            view.issues.settle_description(generation, issue)
+        });
+    }
+
+    pub(super) fn give_to_agent(&mut self, issue: &TrackerIssuePreview, cx: &mut Context<Self>) {
+        let (ticket, pending) = self.issues.ticket_of(issue, self.path.clone());
+        let (repository, key) = (ticket.repository.clone(), ticket.key.clone());
+        cx.emit(RepositoryEvent::GiveToAgent(ticket));
+        if let Some(target) = pending {
+            self.read_issue_description(target, cx, move |_, issue, cx| {
+                let description = issue.as_deref().and_then(full_description);
+                cx.emit(RepositoryEvent::TicketDescribed { repository, key, description });
+                true
+            });
+        }
+    }
+
+    fn read_issue_description(
+        &mut self,
+        target: IssueTarget,
+        cx: &mut Context<Self>,
+        settle: impl FnOnce(&mut Self, Option<Box<TrackerIssuePreview>>, &mut Context<Self>) -> bool
+        + 'static,
+    ) {
         let working =
             self.runtime.issue_preview(self.path.clone(), target.issue_id, target.connection_id);
         self.spawn_tracked(copy::ISSUE_DESCRIPTION_JOB, working, cx, move |view, outcome, cx| {
@@ -913,7 +934,7 @@ impl RepositoryView {
                 Ok(refused) => (None, Some(refusal_line(refused))),
                 Err(_) => (None, None),
             };
-            if view.issues.settle_description(generation, text) {
+            if settle(view, text, cx) {
                 match (outcome, refusal) {
                     (Err(error), _) if !is_user_cancelled(&error) => {
                         view.report_read_error(copy::ISSUE_DESCRIPTION_FAILED, &error, cx)

@@ -415,7 +415,7 @@ async fn preview_open_without_resources_preserves_authorization_and_foreign_owne
         fixture._data.path(),
         None,
         Arc::new(InstalledGuestLayers),
-        Arc::new(|_| unreachable!()),
+        Arc::new(|_, _| unreachable!()),
         Arc::new(UnusedValues),
     );
     let common = git_engine::repository_metadata(&fixture.request.repository_path)

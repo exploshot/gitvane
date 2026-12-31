@@ -149,7 +149,7 @@ impl PreviewServiceStarter for NativeServiceStarter {
             let versions: Vec<_> = std::iter::once(manifest.rootfs_sha256())
                 .chain(manifest.layers().iter().map(|layer| layer.sha256()))
                 .collect();
-            let machine = (versions.join(":"), &disk.sha256);
+            let machine = (versions.join(":"), disk.sha256.as_slice());
             let state = Some(PreviewStateSlot {
                 app_data: self.data_dir.clone(),
                 key: preview_state_key(plan, machine, &guest_plan),

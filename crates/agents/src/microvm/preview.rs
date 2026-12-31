@@ -44,7 +44,7 @@ use super::task_protocol::{
     FRAME_DRAIN, GuestTaskProtocol, MAX_OUTPUT_BYTES, MAX_PROCESS_CAP, supported_preview_command,
     write_request,
 };
-use store::agent_environment_cache::AgentEnvironmentCache;
+use store::AgentEnvironmentCache;
 
 const TASK_RUNTIME: Duration = Duration::from_secs(60 * 60);
 const STOP_POLL: Duration = Duration::from_millis(200);

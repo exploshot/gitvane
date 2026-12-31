@@ -15,9 +15,8 @@ use shared_errors::{
     AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, TeardownResidue,
     microvm::ResidueKind,
 };
-use store::agent_environment_cache::write_sparse;
 use store::guest_layer_cache::{GUEST_DISK_FILE_MODE, guest_disk_is_read_only};
-use store::{AgentEnvironmentCache, SelectedAgentEnvironmentSnapshot};
+use store::{AgentEnvironmentCache, SelectedAgentEnvironmentSnapshot, write_sparse};
 
 const DIRECTORY_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);

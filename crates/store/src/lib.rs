@@ -9,7 +9,7 @@ mod owned_remote_data;
 #[cfg(unix)]
 pub use agent_environment_cache::{
     AGENT_ENVIRONMENT_CACHE_BUDGET_BYTES, AgentEnvironmentCache, AgentEnvironmentCacheStatus,
-    SelectedAgentEnvironmentSnapshot,
+    SelectedAgentEnvironmentSnapshot, write_sparse,
 };
 #[cfg(unix)]
 pub use owned_remote_data::{

@@ -5,19 +5,21 @@
 `dist/gpui-bundle-<target>`; `.github/workflows/desktop-bundles.yml` runs both
 on the configured self-hosted runner and can draft a release (tag ref, `publish` input).
 
-The workflow builds macOS as two parts side by side, `macos-app` (app, `gv`, macOS
-daemon) and `macos-daemons` (Linux daemon bundles), each on its own engine lease.
-The `macos` job fetches both by manifest digest, checks their source revision,
-then assembles and signs, running the daemon
-checks on the platform the daemon part names. At most two build jobs run at once,
-and `publish` fetches both bundles by digest. Signing secrets reach only that job. Without
-`GPUI_BUNDLE_APP` and `GPUI_BUNDLE_DAEMONS` the `macos` target builds everything in
-one call.
+The workflow builds the four parts in three jobs that start together:
+`macos-app` (app, `gv`, macOS daemon) and `linux-app` (app, `cloud-hypervisor`,
+`virtiofsd`) each on a `linux/amd64` lease, and `macos-daemons` (Linux daemon
+bundles) then `linux-cli` (static `gv` and `gitvane-structural-helper`) one
+after the other on the `linux/arm64` engine, each with its own lease. The two
+arm64 parts share a job so that neither holds a runner while it waits for that
+engine.
 
-Linux is built the same way: `linux-app` and `linux-cli` (static `gv` and
-`gitvane-structural-helper`) on their own leases, then the `linux` job packages
-them (`GPUI_BUNDLE_APP`, `GPUI_BUNDLE_CLI`) without compiling. Without both, the
-`linux` target builds everything in one call.
+The `macos` and `linux` jobs run on `linux/amd64`, fetch their two parts by
+manifest digest and check their source revision. `macos` assembles and signs,
+running the daemon checks on the platform the daemon part names; signing secrets
+reach only that job. `linux` packages (`GPUI_BUNDLE_APP`, `GPUI_BUNDLE_CLI`)
+without compiling; `publish` fetches both bundles by digest. Without
+`GPUI_BUNDLE_APP` and `GPUI_BUNDLE_DAEMONS` (or `GPUI_BUNDLE_CLI`) the `macos`
+(or `linux`) target builds everything in one call.
 
 A tag build passes `GITVANE_RELEASE_TAG` (`--release-tag`) into the binaries;
 only such a build asks for newer releases.

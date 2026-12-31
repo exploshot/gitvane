@@ -29,7 +29,7 @@ env:
 
 jobs:
   bundle:
-    name: GPUI ${{ matrix.target }}
+    name: GPUI ${{ matrix.parts }}
     runs-on: [arc-gitvane]
     outputs:
       linux-app: ${{ steps.store.outputs.linux-app }}
@@ -38,18 +38,19 @@ jobs:
       macos-daemons: ${{ steps.store.outputs.macos-daemons }}
     strategy:
       fail-fast: false
-      max-parallel: 2
       matrix:
         include:
-          - target: macos-app
-          - target: linux-cli
-          - target: linux-app
-          - target: macos-daemons
+          - parts: macos-app
+            platform: linux/amd64
+          - parts: linux-app
+            platform: linux/amd64
+          - parts: macos-daemons linux-cli
+            platform: linux/arm64
     timeout-minutes: 30
     environment: ci
     env:
       DAGGER_BROKER_URL: ${{ secrets.DAGGER_BROKER_URL }}
-      DAGGER_PLATFORM: linux/amd64
+      DAGGER_PLATFORM: ${{ matrix.platform }}
       GUEST_IMAGE_DEV_REGISTRY: ${{ secrets.GUEST_IMAGE_DEV_REGISTRY }}
     steps:
       - &checkout
@@ -60,7 +61,7 @@ jobs:
       - name: Join tailnet
         env:
           TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-bundle-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}"
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-bundle-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}"
 
       - &install-dagger
         name: Install Dagger
@@ -76,7 +77,7 @@ jobs:
           "$tools/dagger" version
 
       - name: Fetch pinned macOS SDK
-        if: matrix.target == 'macos-app'
+        if: matrix.parts == 'macos-app'
         env:
           https_proxy: http://127.0.0.1:1055
           no_proxy: ''
@@ -103,21 +104,27 @@ jobs:
           MACOS_SDK: ${{ github.workspace }}/dist/macos-sdk
           GITVANE_ACCOUNT_RELAY_URL_BUILD: ${{ vars.GITVANE_ACCOUNT_RELAY_URL_BUILD }}
           GITVANE_RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          PARTS: ${{ matrix.parts }}
         run: |
           set -euo pipefail
           printf '%s\n' 'override DAGGER_RUN := python3 tools/ci/gate.py dagger-call -- dagger --mod ci call --progress plain' 'override MAKE := make -f Makefile -f "$(RUNNER_TEMP)/desktop-bundles.override.mk"' > "$RUNNER_TEMP/desktop-bundles.override.mk"
-          dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.target }}" --require -- make -f Makefile -f "$RUNNER_TEMP/desktop-bundles.override.mk" gpui-bundle GPUI_BUNDLE_TARGET="${{ matrix.target }}"
-          test "$(cat "dist/gpui-bundle-${{ matrix.target }}/source-revision.txt")" = "$GITHUB_SHA"
+          for part in $PARTS; do
+            dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-$part" --require -- make -f Makefile -f "$RUNNER_TEMP/desktop-bundles.override.mk" gpui-bundle GPUI_BUNDLE_TARGET="$part"
+            test "$(cat "dist/gpui-bundle-$part/source-revision.txt")" = "$GITHUB_SHA"
+          done
 
       - name: Store bundle in tailnet registry
         id: store
         env:
           https_proxy: http://127.0.0.1:1055
           no_proxy: ''
+          PARTS: ${{ matrix.parts }}
         run: |
           set -euo pipefail
-          digest=$(python3 tools/ci/macos_sdk_artifact.py publish --repository gitvane-bundles --tag "$GITHUB_SHA-gpui-bundle-${{ matrix.target }}" --directory "dist/gpui-bundle-${{ matrix.target }}")
-          echo "${{ matrix.target }}=$digest" >> "$GITHUB_OUTPUT"
+          for part in $PARTS; do
+            digest=$(python3 tools/ci/macos_sdk_artifact.py publish --repository gitvane-bundles --tag "$GITHUB_SHA-gpui-bundle-$part" --directory "dist/gpui-bundle-$part")
+            echo "$part=$digest" >> "$GITHUB_OUTPUT"
+          done
 
       - &leave-tailnet
         name: Leave tailnet

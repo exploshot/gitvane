@@ -2027,10 +2027,15 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const metadata = { sourceRevision, target: GPUI_LINUX_TARGET, package: GPUI_PACKAGE, profile: GPUI_PROFILE, features: GPUI_FEATURES, toolchain: RUST_TOOLCHAIN }
     const icons = Object.entries(LINUX_ICON_SIZES).map(([size, file]) => `install -D -m 0644 ${ICON_SOURCE_DIRECTORY}/${file} ${GPUI_LINUX_OUTPUT}/${LINUX_SHARE_DIRECTORY}/icons/hicolor/${size}/apps/${APP_ID}.png`)
     const assemble = [`install -D -m 0644 packaging/linux/gitvane.desktop ${GPUI_LINUX_OUTPUT}/${LINUX_SHARE_DIRECTORY}/applications/gitvane.desktop`, ...icons]
-    await timedStep(GPUI_BINARY_STEP, () => builder.sync())
+    const sidecars = await sidecarBundle(source, SIDECAR_ARCHITECTURE, false)
+    await Promise.all([
+      timedStep(GPUI_BINARY_STEP, () => builder.sync()),
+      timedStep(SIDECAR_STEP, () => sidecars.sync()),
+    ])
     const bundled = this.gpuiReleaseOutput(builder, GPUI_LINUX_OUTPUT, metadata, sourceRevision, assemble, LINUX_SHARE_DIRECTORY)
       .withFile(GPUI_PACKAGE, builder.file(`${GPUI_LINUX_OUTPUT}/${GPUI_PACKAGE}`))
       .withDirectory(`${LINUX_SHARE_DIRECTORY}/doc/gitvane`, withNotices(dag.directory(), source))
+      .withDirectory(SIDECAR_PART, sidecars)
     await timedStep(PACKAGE_STEP, () => bundled.sync())
     return bundled
   }
@@ -2048,13 +2053,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   private async gpuiLinuxCliBody(source: Directory, sourceRevision: string, accountRelayUrl: string, releaseTag: string, sizing: ReleaseSizing): Promise<Directory> {
-    const sidecars = await sidecarBundle(source, SIDECAR_ARCHITECTURE, false)
-    const [built] = await Promise.all([
-      this.cliBuildLinuxBody(source, MUSL_TARGET_X86_64, sourceRevision, undefined, accountRelayUrl, { ...sizing, releaseTag })
-        .then(async (cli) => { await timedStep(STATIC_CLI_STEP, () => cli.sync()); return cli }),
-      timedStep(SIDECAR_STEP, () => sidecars.sync()),
-    ])
-    return built.withDirectory(SIDECAR_PART, sidecars).withNewFile(MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
+    const built = await this.cliBuildLinuxBody(source, MUSL_TARGET_X86_64, sourceRevision, undefined, accountRelayUrl, { ...sizing, releaseTag })
+    await timedStep(STATIC_CLI_STEP, () => built.sync())
+    return built.withNewFile(MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
   }
 
   private async requirePartRevisions(parts: Directory[], sourceRevision: string, mismatch: string): Promise<void> {
@@ -2102,9 +2103,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       `cp -r /release/${LINUX_SHARE_DIRECTORY} /full/share`,
       `install -D -m 0644 /system-requirements.txt /full/share/doc/gitvane/system-requirements.txt`,
       `mkdir -p /cli/share/doc /deb/usr`,
-      ...SIDECAR_PROGRAMS.map((name) => `install -D -m 0755 /cli-build/${SIDECAR_PART}/${name} /full/${SIDECAR_INSTALL_DIRECTORY}/${name}`),
-      `install -m 0644 /cli-build/${SIDECAR_PART}/manifest.json /full/${SIDECAR_INSTALL_DIRECTORY}/manifest.json`,
-      `cp -r /cli-build/${SIDECAR_PART}/licenses /full/share/doc/gitvane/sidecar-licenses`,
+      ...SIDECAR_PROGRAMS.map((name) => `install -D -m 0755 /release/${SIDECAR_PART}/${name} /full/${SIDECAR_INSTALL_DIRECTORY}/${name}`),
+      `install -m 0644 /release/${SIDECAR_PART}/manifest.json /full/${SIDECAR_INSTALL_DIRECTORY}/manifest.json`,
+      `cp -r /release/${SIDECAR_PART}/licenses /full/share/doc/gitvane/sidecar-licenses`,
       `cp -r /release/${LINUX_SHARE_DIRECTORY}/doc/gitvane /cli/share/doc/gitvane`,
       `cp -r /full/bin /full/lib /full/share /deb/usr/`,
       `install -D -m 0644 /packaging/linux/apparmor/gitvane /full/share/gitvane/apparmor/gitvane`,

@@ -1929,7 +1929,7 @@ fn valid_host(host: &str) -> bool {
         })
 }
 
-fn host_matches(allowed: &str, actual: &str) -> bool {
+pub(crate) fn host_matches(allowed: &str, actual: &str) -> bool {
     match allowed.strip_prefix("*.") {
         Some(suffix) => actual.split_once('.').is_some_and(|(_, remainder)| remainder == suffix),
         None => allowed == actual,

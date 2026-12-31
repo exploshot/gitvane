@@ -182,7 +182,7 @@ pub async fn fetch_images(
     let images = PreviewImages::public(&data_dir);
     let fetched = async {
         if !shown.approved {
-            images.approve(&plan, &shown.proposal_sha256, &shown.hosts).await?;
+            images.approve(&plan, &shown.approval_sha256).await?;
         }
         images.schedule_fetch(&scheduler, plan.clone()).await
     };

@@ -438,6 +438,26 @@ fn a_service_plan_refuses_what_the_preview_cannot_run() {
 }
 
 #[test]
+fn values_from_the_revision_cannot_grow_without_bound_or_name_a_strange_image() {
+    let large = format!("BIG={}\nIMAGE=user:secret@host/db\n", "a".repeat(4096));
+    let cases = [
+        (format!("image: redis:7\n    command: \"{}\"", "$BIG".repeat(64)), "Unreadable"),
+        ("image: $IMAGE".to_owned(), "UnsupportedSetting(\"image\")"),
+        (
+            "image: redis:7\n    volumes: [{type: volume, source: a/../b, target: /data}]"
+                .to_owned(),
+            "Unreadable",
+        ),
+    ];
+    for (setting, expected) in cases {
+        let compose = format!("services:\n  service:\n    {setting}\n");
+        let plan = planned(&compose, &[(".env", large.as_str())]);
+        assert!(plan.services.is_empty(), "{expected}");
+        assert_eq!(format!("{:?}", plan.refused[0].1), format!("[{expected}]"));
+    }
+}
+
+#[test]
 fn a_proposal_names_why_a_service_cannot_start() {
     let compose = "services:\n  db:\n    image: postgres:16\n  agent:\n    image: agent:1\n    privileged: true\n";
     let recipe =

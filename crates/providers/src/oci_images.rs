@@ -11,12 +11,14 @@ use shared_errors::{Error, GuestFetchFailure, MicroVmRefusal, PreviewImageRefusa
 use shared_types::guest_artifact::valid_digest;
 use shared_types::preview_images::{
     MAX_PREVIEW_IMAGE_BLOB_BYTES, MAX_PREVIEW_IMAGE_BLOBS, PreviewImageBlob, PreviewImagePin,
-    PreviewImageReference,
+    PreviewImageReference, preview_registry_host,
 };
 use store::guest_layer_cache::GuestLayerStaging;
 use tokio::sync::Mutex;
 
-use crate::egress::{EgressRefusal, Resolver, SystemResolver, forbidden, resolve_with_deadline};
+use crate::egress::{
+    EgressRefusal, Resolver, SystemResolver, forbidden, host_matches, resolve_with_deadline,
+};
 use crate::guest_layers::resumable_blob;
 
 pub const PREVIEW_IMAGE_STAGING_NAME: &str = "blob";
@@ -150,15 +152,11 @@ impl<'a> ImageSession<'a> {
 
     fn require_approved(&self, url: &Url) -> Result<()> {
         let host = url.host_str().ok_or_else(|| self.refused(PreviewImageRefusal::Malformed))?;
-        if url.scheme() != HTTPS_SCHEME {
+        if url.scheme() != HTTPS_SCHEME || !preview_registry_host(host) {
             let host = host.to_owned();
             return Err(self.refused(PreviewImageRefusal::NotPublic { host }));
         }
-        let approved = self.hosts.iter().any(|allowed| match allowed.strip_prefix("*.") {
-            Some(suffix) => host.split_once('.').is_some_and(|(_, rest)| rest == suffix),
-            None => allowed == host,
-        });
-        if !approved {
+        if !self.hosts.iter().any(|allowed| host_matches(allowed, host)) {
             let host = host.to_owned();
             return Err(self.refused(PreviewImageRefusal::HostNotApproved { host }));
         }

@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use providers::oci_images::{ImageSession, OciImages, PREVIEW_IMAGE_STAGING_NAME, ResolvedImage};
+use sha2::{Digest, Sha256};
 use shared_errors::{Error, PreviewImageRefusal, Result};
 use shared_types::microvm::GuestArchitecture;
 use shared_types::preview_images::{
@@ -19,6 +20,7 @@ const WORKER_FAILED: &str = "preview image blocking worker failed";
 const MAX_REFUSED_HOSTS: usize = 8;
 const FETCH_TIME_LIMIT: Duration = Duration::from_secs(60 * 60);
 const BYTES_PER_PROGRESS_UNIT: u64 = 1024 * 1024;
+const APPROVAL_SEPARATOR: &str = "\n";
 
 fn architecture() -> Result<&'static str> {
     Ok(match host_architecture()? {
@@ -112,8 +114,13 @@ impl PreviewImages {
                 present,
             });
         }
+        let mut approval = Sha256::new();
+        for part in [&plan.proposal_sha256].into_iter().chain(&hosts).chain(plan.images.keys()) {
+            approval.update(part);
+            approval.update(APPROVAL_SEPARATOR);
+        }
         Ok(PreviewImagesState {
-            proposal_sha256: plan.proposal_sha256.clone(),
+            approval_sha256: format!("{:x}", approval.finalize()),
             architecture: architecture.to_owned(),
             approved: plan.configuration_approved && record.hosts == hosts,
             hosts,
@@ -121,20 +128,15 @@ impl PreviewImages {
         })
     }
 
-    pub async fn approve(
-        &self,
-        plan: &PreviewImagePlan,
-        expected_proposal_digest: &str,
-        expected_hosts: &[String],
-    ) -> Result<()> {
+    pub async fn approve(&self, plan: &PreviewImagePlan, expected_approval: &str) -> Result<()> {
         if !plan.configuration_approved {
             return Err(plan.first_refused(PreviewImageRefusal::NotApproved));
         }
         let state = self.state(plan).await?;
-        if state.proposal_sha256 != expected_proposal_digest || state.hosts != expected_hosts {
+        if state.approval_sha256 != expected_approval {
             return Err(Error::PreviewProposalStale);
         }
-        let digest = state.proposal_sha256;
+        let digest = plan.proposal_sha256.clone();
         self.update(plan, move |record| {
             if record.proposal_sha256 != digest {
                 record.refused.clear();
@@ -151,7 +153,8 @@ impl PreviewImages {
         scheduler: &GitScheduler,
         plan: PreviewImagePlan,
     ) -> Result<PreviewImagesState> {
-        let scope = self.data_dir.join(format!("{FETCH_JOB}:{}", plan.proposal_sha256));
+        let owner = format!("{}{APPROVAL_SEPARATOR}{}", plan.key, plan.proposal_sha256);
+        let scope = self.data_dir.join(format!("{FETCH_JOB}:{:x}", Sha256::digest(owner)));
         let job = named_job_for_scope(FETCH_JOB, &scope)?;
         let images = self.clone();
         scheduler
@@ -211,7 +214,13 @@ impl PreviewImages {
                 let refusal = PreviewImageRefusal::TagMoved;
                 return Err(Error::PreviewImage { image: image.clone(), refusal });
             }
-            blobs.extend(found.pin.blobs().map(|blob| (blob.digest.clone(), blob.bytes)));
+            for blob in found.pin.blobs() {
+                let held = blobs.insert(blob.digest.clone(), blob.bytes);
+                if held.is_some_and(|held| held != blob.bytes) {
+                    let refusal = PreviewImageRefusal::Malformed;
+                    return Err(Error::PreviewImage { image: image.clone(), refusal });
+                }
+            }
             let total = blobs.values().fold(0_u64, |sum, bytes| sum.saturating_add(*bytes));
             if total > MAX_PREVIEW_IMAGES_BYTES {
                 let refusal = PreviewImageRefusal::TooLarge;
@@ -219,6 +228,12 @@ impl PreviewImages {
             }
             resolved.push((session, found));
         }
+        let pins: Vec<_> = resolved.iter().map(|(_, found)| found.pin.clone()).collect();
+        self.update(plan, move |record| {
+            record.pins.retain(|held| !pins.iter().any(|pin| pin.image == held.image));
+            record.pins.extend(pins);
+        })
+        .await?;
         let units = |bytes: u64| {
             u32::try_from(bytes.div_ceil(BYTES_PER_PROGRESS_UNIT))
                 .map_err(|_| plan.first_refused(PreviewImageRefusal::TooLarge))
@@ -239,11 +254,6 @@ impl PreviewImages {
                     context.report(done, Some(total))?;
                 }
             }
-            self.update(plan, move |record| {
-                record.pins.retain(|held| held.image != pin.image);
-                record.pins.push(pin);
-            })
-            .await?;
         }
         Ok(())
     }

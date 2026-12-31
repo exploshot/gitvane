@@ -36,8 +36,11 @@ fn digests(records: &[PreviewImageRecord]) -> impl Iterator<Item = &PreviewImage
 }
 
 fn cached_bytes(records: &[PreviewImageRecord]) -> u64 {
-    let unique: BTreeMap<_, _> =
-        digests(records).map(|blob| (blob.digest.as_str(), blob.bytes)).collect();
+    let mut unique: BTreeMap<&str, u64> = BTreeMap::new();
+    for blob in digests(records) {
+        let held = unique.entry(&blob.digest).or_insert(blob.bytes);
+        *held = blob.bytes.max(*held);
+    }
     unique.values().fold(0, |total, bytes| total.saturating_add(*bytes))
 }
 
@@ -74,6 +77,7 @@ impl GuestLayerCache {
         self.write_preview_index(records)?;
         for digest in dropped {
             self.remove_object(&digest)?;
+            self.clear_idle_staging(&digest)?;
         }
         Ok(())
     }

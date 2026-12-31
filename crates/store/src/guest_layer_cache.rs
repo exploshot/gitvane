@@ -723,18 +723,22 @@ impl GuestLayerCache {
             if !valid_digest(digest) || wanted.iter().any(|kept| kept == digest) {
                 continue;
             }
-            let lock = self.root.open(
-                &Path::new(STAGING_LOCK_DIRECTORY).join(digest),
-                OFlags::RDWR | OFlags::CREATE,
-                true,
-            )?;
-            match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
-                Ok(()) => self.clear_staging(digest)?,
-                Err(rustix::io::Errno::AGAIN) => {}
-                Err(_) => return Err(unavailable()),
-            }
+            self.clear_idle_staging(digest)?;
         }
         Ok(())
+    }
+
+    fn clear_idle_staging(&self, digest: &str) -> Result<()> {
+        let lock = self.root.open(
+            &Path::new(STAGING_LOCK_DIRECTORY).join(digest),
+            OFlags::RDWR | OFlags::CREATE,
+            true,
+        )?;
+        match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => self.clear_staging(digest),
+            Err(rustix::io::Errno::AGAIN) => Ok(()),
+            Err(_) => Err(unavailable()),
+        }
     }
 
     fn staged_file(&self, staged: &Path, name: &str) -> Result<PathBuf> {

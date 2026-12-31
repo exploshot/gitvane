@@ -191,15 +191,18 @@ async fn downloads_after_approval_and_names_a_new_host() {
     assert_eq!(refusal(images.fetch(&plan, None).await), PreviewImageRefusal::NotApproved);
     let shown = images.state(&plan).await.expect("state");
     assert_eq!(shown.hosts, [REGISTRY]);
-    images.approve(&plan, &plan.proposal_sha256, &shown.hosts).await.expect("approve");
+    images.approve(&plan, &shown.approval_sha256).await.expect("approve");
     assert_eq!(
         refusal(images.fetch(&plan, None).await),
         PreviewImageRefusal::HostNotApproved { host: CDN.to_owned() }
     );
+    let earlier = shown.approval_sha256;
     let shown = images.state(&plan).await.expect("state");
-    assert!(!shown.approved);
+    assert!(!shown.approved && !shown.complete());
+    assert!(shown.images[0].digest.is_some());
     assert_eq!(shown.hosts, [CDN, REGISTRY]);
-    images.approve(&plan, &plan.proposal_sha256, &shown.hosts).await.expect("approve");
+    assert!(matches!(images.approve(&plan, &earlier).await, Err(Error::PreviewProposalStale)));
+    images.approve(&plan, &shown.approval_sha256).await.expect("approve");
     let fetched = images.fetch(&plan, None).await.expect("fetch");
     assert!(fetched.complete());
     assert_eq!(fetched.images.len(), 1);
@@ -215,7 +218,7 @@ async fn a_tag_that_points_elsewhere_drops_the_approval() {
     let plan = plan();
     let approve = || async {
         let shown = images.state(&plan).await.expect("state");
-        images.approve(&plan, &plan.proposal_sha256, &shown.hosts).await.expect("approve");
+        images.approve(&plan, &shown.approval_sha256).await.expect("approve");
     };
     approve().await;
     assert!(images.fetch(&plan, None).await.is_err());
@@ -225,6 +228,28 @@ async fn a_tag_that_points_elsewhere_drops_the_approval() {
     assert_eq!(refusal(images.fetch(&plan, None).await), PreviewImageRefusal::TagMoved);
     let shown = images.state(&plan).await.expect("state");
     assert!(!shown.approved && !shown.complete());
+}
+
+#[tokio::test]
+async fn a_redirect_cannot_offer_a_wildcard_or_an_address_for_approval() {
+    let server = StandIn::start();
+    publish(&server, architecture(), LAYER);
+    let blob = format!("/{REGISTRY}/v2/team/db/blobs/sha256:{}", digest(LAYER));
+    let directory = tempfile::tempdir().expect("directory");
+    let images = PreviewImages::new(directory.path(), OciImages::new(server.clone()));
+    let plan = plan();
+    let shown = images.state(&plan).await.expect("state");
+    images.approve(&plan, &shown.approval_sha256).await.expect("approve");
+    for host in ["*.example.com", "127.0.0.1"] {
+        let header = Some(format!("Location: https://{host}/layer"));
+        let status = "307 Temporary Redirect";
+        server.serve(blob.clone(), Answer { status, header, body: Vec::new() });
+        assert_eq!(
+            refusal(images.fetch(&plan, None).await),
+            PreviewImageRefusal::NotPublic { host: host.to_owned() }
+        );
+        assert_eq!(images.state(&plan).await.expect("state").hosts, [REGISTRY]);
+    }
 }
 
 #[tokio::test]

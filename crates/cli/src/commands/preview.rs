@@ -82,7 +82,7 @@ const HOSTS_NOT_ALLOWED: &str = "The preview cannot start yet. Install hosts out
 const IMAGES: &str = "preview.images";
 const IMAGES_ABOUT: &str = "Show, approve and download the images of the compose services";
 const APPROVE_IMAGES_HELP: &str =
-    "Allow the listed registry hosts for the configuration with this digest";
+    "Allow the listed images and registry hosts, named by the digest shown with them";
 const NO_SERVICE_IMAGES: &str = "no service images\n";
 const COMPARE_PREPARED: &str = "preview comparison prepared\n";
 const COMPARE_UNAVAILABLE: &str = "preview comparison unavailable\n";
@@ -1391,12 +1391,11 @@ async fn run_images(
     };
     let images = PreviewImages::public(&crate::data_dir::app_data_dir()?);
     if let Some(digest) = approve {
-        let hosts = images.state(&plan).await?.hosts;
-        images.approve(&plan, digest, &hosts).await?;
+        images.approve(&plan, digest).await?;
     }
     let state = if fetch { images.fetch(&plan, None).await? } else { images.state(&plan).await? };
     let lines: String = state.summary().into_iter().map(|line| line + "\n").collect();
-    let text = format!("{}\n{lines}", state.proposal_sha256);
+    let text = format!("{}\n{lines}", state.approval_sha256);
     Output::new(IMAGES, &Some(state), text)
 }
 

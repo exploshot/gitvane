@@ -45,11 +45,7 @@ fn compose_images(
             .ok_or(Error::PreviewProposalStale)?;
         let planned = service_plan(&reader, parent(&file.path), &text).map_err(rejected)?;
         let Some(planned) = planned else { continue };
-        let changed = planned
-            .files
-            .iter()
-            .any(|used| recipe.files.iter().any(|held| held.path == used.path && held != used));
-        if changed {
+        if planned.files.iter().any(|used| !recipe.files.contains(used)) {
             return Err(Error::PreviewProposalStale);
         }
         images.extend(planned.plan.services.into_iter().map(|held| (held.name, held.image)));
@@ -68,8 +64,12 @@ pub async fn preview_image_plan(
     }) else {
         return Ok(None);
     };
-    let frontends: BTreeSet<_> =
-        recipe.services.iter().filter(|held| held.frontend).map(|held| held.name.clone()).collect();
+    let startable: BTreeSet<_> = recipe
+        .services
+        .iter()
+        .filter(|held| !held.frontend && held.refusals.is_empty())
+        .map(|held| held.name.clone())
+        .collect();
     let path = repository_path.to_owned();
     let revision = identity.revision.clone();
     let found = service
@@ -77,7 +77,7 @@ pub async fn preview_image_plan(
         .await?;
     let mut images: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for (name, image) in found {
-        if !frontends.contains(&name) {
+        if startable.contains(&name) {
             images.entry(image).or_default().insert(name);
         }
     }

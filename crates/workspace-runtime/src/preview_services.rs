@@ -4,7 +4,10 @@ use git_engine::RevisionBlobReader;
 use serde_json::{Map, Value};
 use shared_types::microvm::{GuestArchitecture, host_guest_architecture};
 use shared_types::preview::{PreviewRejection, command_words, validate_preview_path};
-use shared_types::preview_recipe::{PreviewRecipeFile, preview_recipe_name};
+use shared_types::preview_images::PreviewImageReference;
+use shared_types::preview_recipe::{
+    MAX_PREVIEW_RECIPE_FILES, PreviewRecipeFile, preview_recipe_name,
+};
 use shared_types::preview_services::{
     MAX_PREVIEW_PLAN_ENTRIES, MAX_PREVIEW_PLAN_VALUE_BYTES, PreviewDependencyCondition,
     PreviewPlanDependency, PreviewPlanHealthcheck, PreviewPlanMount, PreviewPlanPort,
@@ -173,9 +176,13 @@ fn interpolate(
     variables: &BTreeMap<String, String>,
     missing: &mut BTreeSet<String>,
 ) -> Option<String> {
+    let limit = text.len().max(MAX_PREVIEW_PLAN_VALUE_BYTES);
     let mut output = String::new();
     let mut rest = text;
     while let Some((before, after)) = rest.split_once('$') {
+        if output.len() > limit {
+            return None;
+        }
         output.push_str(before);
         if let Some(after) = after.strip_prefix('$') {
             output.push('$');
@@ -235,7 +242,7 @@ fn interpolate(
         }
     }
     output.push_str(rest);
-    Some(output)
+    (output.len() <= limit).then_some(output)
 }
 
 fn interpolate_values(
@@ -352,8 +359,12 @@ fn image(body: &Map<String, Value>, refusals: &mut Refusals) -> Option<String> {
         return None;
     }
     let image = body.get("image").and_then(Value::as_str).filter(|image| !image.is_empty());
-    if image.is_none() {
-        refusals.add(Refusal::NoImage);
+    match image {
+        None => refusals.add(Refusal::NoImage),
+        Some(image) if refusals.0.is_empty() && PreviewImageReference::parse(image).is_none() => {
+            refusals.add(Refusal::UnsupportedSetting("image".to_owned()));
+        }
+        Some(_) => {}
     }
     image.map(str::to_owned)
 }
@@ -387,6 +398,10 @@ fn environment(
         Some(Value::Array(list)) => list.iter().collect(),
         Some(file) => vec![file],
     };
+    if files.len() > MAX_PREVIEW_RECIPE_FILES {
+        refusals.add(Refusal::OverLimit);
+        return Ok(Vec::new());
+    }
     for file in files {
         let path = file.as_str().or_else(|| file.get("path").and_then(Value::as_str));
         let required = file.get("required").and_then(Value::as_bool) != Some(false);
@@ -610,6 +625,9 @@ fn mount(
             PreviewPlanSource::Repository(inside)
         }
         Some(volume) => {
+            if volume.starts_with('.') || !preview_recipe_name(volume) {
+                return refusals.readable(None);
+            }
             if Declared::check(declared.volumes, volume, refusals).is_none() {
                 refusals.add(Refusal::UnsupportedSetting("volumes".to_owned()));
             }

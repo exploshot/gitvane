@@ -16,6 +16,7 @@ const DOCKER_HUB_LIBRARY: &str = "library";
 const DEFAULT_TAG: &str = "latest";
 const LOCAL_NAME: &str = "localhost";
 const MAX_TAG_BYTES: usize = 128;
+const MAX_HOST_BYTES: usize = 253;
 const BYTES_PER_MEGABYTE: u64 = 1024 * 1024;
 const SHORT_DIGEST_CHARS: usize = 12;
 const KNOWN_REGISTRIES: [(&str, &[&str]); 6] = [
@@ -50,8 +51,9 @@ fn host_label(label: &str) -> bool {
         && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
-fn registry_name(host: &str) -> bool {
-    host.contains('.')
+pub fn preview_registry_host(host: &str) -> bool {
+    host.len() <= MAX_HOST_BYTES
+        && host.contains('.')
         && host.split('.').all(host_label)
         && host.rsplit('.').next().is_some_and(|last| last.bytes().any(|b| b.is_ascii_alphabetic()))
         && !host.bytes().any(|byte| byte.is_ascii_uppercase())
@@ -93,7 +95,9 @@ impl PreviewImageReference {
             _ => (path, DEFAULT_TAG),
         };
         let registry = if DOCKER_HUB_ALIASES.contains(&registry) { DOCKER_HUB } else { registry };
-        if !registry_name(registry) || !path.split('/').all(repository_component) || !tag_name(tag)
+        if !preview_registry_host(registry)
+            || !path.split('/').all(repository_component)
+            || !tag_name(tag)
         {
             return None;
         }
@@ -158,7 +162,7 @@ pub struct PreviewImageStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreviewImagesState {
-    pub proposal_sha256: String,
+    pub approval_sha256: String,
     pub architecture: String,
     pub hosts: Vec<String>,
     pub approved: bool,

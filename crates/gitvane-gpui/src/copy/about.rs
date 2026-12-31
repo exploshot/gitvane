@@ -291,6 +291,11 @@ pub const ABOUT_ROW_SPACE_ACCOUNT: About = [
     "Spaces need it to sync between devices.",
     "No account is connected until you connect one.",
 ];
+pub const ABOUT_ROW_SPACE_CODE_INDEX: About = [
+    "Members share the word index of linked repositories, so their code search is ready sooner.",
+    "It is encrypted with the space key. The server sees neither file names nor code.",
+    "The default is off.",
+];
 pub const ABOUT_ROW_SPACE_FINGERPRINT: About = [
     "The fingerprint of this device.",
     "Others compare it when they admit this device to a space.",

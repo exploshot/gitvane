@@ -863,6 +863,9 @@ impl AppShell {
         .detach();
         self.spaces =
             backend.space_backend().map_err(|error| tracing::warn!(%error)).ok().map(|spaces| {
+                if let Some(runtime) = &self.repository_runtime {
+                    runtime.share_code_with(spaces.clone());
+                }
                 cx.new(|cx| SpacesView::new(spaces, jobs.clone(), messages.clone(), cx))
             });
         if let Some(spaces) = &self.spaces {

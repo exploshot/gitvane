@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui::{App, AsyncApp, Context, Entity, WeakEntity};
@@ -127,7 +127,11 @@ async fn index_when_quiet(
     let id = jobs.update(cx, |jobs, cx| {
         jobs.start_routine_cancellable(copy::JOB_INDEXING_CODE, canceller, cx)
     });
-    let outcome = index_slices(runtime, path, jobs, id, &cancel, cx).await;
+    share_code(runtime, &path, &cancel, messages, cx).await;
+    let outcome = index_slices(runtime, path.clone(), jobs, id, &cancel, cx).await;
+    if matches!(outcome, Ok(JobOutcome::Finished)) {
+        share_code(runtime, &path, &cancel, messages, cx).await;
+    }
     match &outcome {
         _ if view.upgrade().is_none() => discard(jobs, messages, id, cx),
         Ok(finished) => settle(jobs, messages, id, *finished, cx),
@@ -135,6 +139,24 @@ async fn index_when_quiet(
         Err(error) => settle(jobs, messages, id, failure_outcome(error), cx),
     }
     outcome
+}
+
+async fn share_code(
+    runtime: &RepositoryRuntime,
+    path: &Path,
+    cancel: &IndexCancel,
+    messages: &Entity<MessageCentre>,
+    cx: &mut AsyncApp,
+) {
+    if cancel.stopped.get() {
+        return;
+    }
+    let Some(sharing) = runtime.share_code_index(path) else {
+        return;
+    };
+    if let Err(error) = sharing.await {
+        cx.update(|cx| push_failure(messages, copy::CODE_SHARE_FAILED, &error, cx));
+    }
 }
 
 async fn index_slices(

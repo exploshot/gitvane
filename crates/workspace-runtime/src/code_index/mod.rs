@@ -3,10 +3,12 @@ mod generated;
 mod meaning;
 mod search;
 pub(crate) mod secrets;
+mod share;
 mod text;
 
 pub use meaning::CodeMeaning;
 pub use secrets::{holds_config_secret, is_secret_path, secret_lines};
+pub use share::{CodeShare, CodeShareReport, share_code_index};
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -71,6 +73,7 @@ pub struct CodeIndexService {
     views: Mutex<Vec<Arc<SearchView>>>,
     indexed: Mutex<Vec<IndexedTree>>,
     meaning: Option<Arc<dyn CodeMeaning>>,
+    shared: Mutex<Vec<share::SharedTree>>,
 }
 
 impl CodeIndexService {
@@ -81,6 +84,7 @@ impl CodeIndexService {
             views: Mutex::default(),
             indexed: Mutex::default(),
             meaning: None,
+            shared: Mutex::default(),
         }
     }
 

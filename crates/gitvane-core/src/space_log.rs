@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use git_engine::network_timeouts::NetworkTimeouts;
 use providers::gitvane_account::RelayClient;
 use providers::oauth::secret::OAuthSecret;
-use providers::relay_session::{BlobHash, RelaySession, RelaySessionEvent};
+use providers::relay_session::{BlobHash, IndexEntry, RelaySession, RelaySessionEvent};
 use providers::relay_spaces::{RelayRole, RelaySpace};
 use serde::Serialize;
 use shared_errors::{RelayRefusal, RelaySpaceError, Result};
@@ -225,6 +225,43 @@ impl SpaceLog for RelaySpaceLog {
             let [seqs, relies_on] = [seqs, relies_on]
                 .map(|named| named.iter().copied().map(sequence).collect::<Result<Vec<i64>>>());
             sequence(self.session().replace(space, entry, &seqs?, &relies_on?, claim).await?)
+        })
+    }
+
+    fn shares_code_index(&self) -> bool {
+        self.session.offers_code_index()
+    }
+
+    fn index_put<'a>(
+        &'a mut self,
+        space: SpaceId,
+        entries: &'a [(SpaceHash, SpaceHash)],
+    ) -> RelayFuture<'a, ()> {
+        Box::pin(async move {
+            let entries: Vec<IndexEntry> = entries
+                .iter()
+                .map(|(id, blob)| IndexEntry {
+                    id: BlobHash::from_bytes(id),
+                    blob: BlobHash::from_bytes(blob),
+                })
+                .collect();
+            self.session().index_put(space, &entries).await
+        })
+    }
+
+    fn index_get<'a>(
+        &'a mut self,
+        space: SpaceId,
+        ids: &'a [SpaceHash],
+    ) -> RelayFuture<'a, Vec<(SpaceHash, SpaceHash)>> {
+        Box::pin(async move {
+            let ids: Vec<BlobHash> = ids.iter().map(BlobHash::from_bytes).collect();
+            self.session()
+                .index_get(space, &ids)
+                .await?
+                .into_iter()
+                .map(|entry| Ok((entry.id.to_bytes()?, entry.blob.to_bytes()?)))
+                .collect()
         })
     }
 }

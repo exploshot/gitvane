@@ -1,5 +1,5 @@
 use crate::molecules::content_layout as layout;
-use gitvane_core::space_service::RepositoryLink;
+use gitvane_core::space_service::{CodeSharing, RepositoryLink};
 use gpui::prelude::*;
 use gpui::{AnyElement, Div};
 use shared_types::gitvane_account::GitVaneConnectionState;
@@ -9,11 +9,12 @@ use workspace_runtime::space_admin::Removal;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, action_click, badge, info_hint, mono_text, muted_text, press,
-    press_if, text_action,
+    press_if, text_action, toggle,
 };
 use crate::copy;
 use crate::element_ids::info_hint_id;
 use crate::element_ids::space_control_id;
+use crate::element_ids::{CODE_SHARING_ROW_ID, CODE_SHARING_SWITCH_ID};
 use crate::messages::escape_control;
 use crate::model::{ManagedPage, SpaceAction, SpaceRow, SpaceState, SpaceStep, SpacesModel};
 use crate::molecules::{
@@ -136,6 +137,23 @@ fn removed_rows(space: &SpaceRow) -> impl Iterator<Item = AnyElement> {
     })
 }
 
+fn code_sharing_row(space: &SpaceRow, ready: bool, on_action: &Handler) -> AnyElement {
+    let (state, on) = match space.code_index {
+        CodeSharing::Off => (copy::SPACE_CODE_INDEX_OFF, false),
+        CodeSharing::On => (copy::SPACE_CODE_INDEX_ON, true),
+        CodeSharing::Unavailable => (copy::SPACE_CODE_INDEX_UNAVAILABLE, true),
+    };
+    let action = SpaceAction::ShareCodeIndex(space.space, !on);
+    let id = format!("{CODE_SHARING_SWITCH_ID}-{}", space.space.to_hex());
+    let press = press_if(ready, action_click(on_action, action));
+    row(
+        CODE_SHARING_ROW_ID,
+        RowHeading::new(copy::SPACE_CODE_INDEX_LABEL, &copy::ABOUT_ROW_SPACE_CODE_INDEX),
+        Some(muted_text(state).into_any_element()),
+        [toggle(gpui::SharedString::from(id), on, press).into_any_element()],
+    )
+}
+
 fn space_group(model: &SpacesModel, space: &SpaceRow, on_action: &Handler) -> AnyElement {
     let (state, tone) = match model.states.get(&space.space) {
         None | Some(SpaceState::Waiting) => (SpaceState::Waiting, BadgeTone::Neutral),
@@ -189,7 +207,9 @@ fn space_group(model: &SpacesModel, space: &SpaceRow, on_action: &Handler) -> An
                 .child(badge(copy::space_state_label(state), tone))
                 .into_any_element(),
         ),
-        rows.chain(open_items(space, own.is_some(), on_action))
+        std::iter::once(code_sharing_row(space, own.is_some(), on_action))
+            .chain(rows)
+            .chain(open_items(space, own.is_some(), on_action))
             .chain(removed_rows(space))
             .chain([actions.into_any_element()]),
     )

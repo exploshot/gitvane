@@ -8,6 +8,7 @@ use store::{
     CodeChunk, CodeIndexNamespace, CodeIndexStore, CodeIndexView, CodePostings, CodeSegment,
     unreadable_code_index,
 };
+use team_docs::{SharedCodeBlob, SharedCodeChunk};
 
 use crate::multiplan::now_ms;
 
@@ -22,12 +23,13 @@ const BATCH_MAX_SOURCE_BYTES: usize = 8 * 1024 * 1024;
 const SMALL_SEGMENT_BLOBS: u32 = 128;
 const SMALL_SEGMENT_BYTES: u64 = 1024 * 1024;
 const MAX_SMALL_SEGMENTS: usize = 16;
+const MAX_COUNT_PER_SOURCE_BYTE: usize = 8;
 const COUNT_TOO_LARGE: &str = "code index batch exceeds supported units";
 
 #[derive(Default)]
-struct Batch {
-    segment: CodeSegment,
-    postings: CodePostings,
+pub(super) struct Batch {
+    pub(super) segment: CodeSegment,
+    pub(super) postings: CodePostings,
     source_bytes: usize,
 }
 
@@ -36,7 +38,7 @@ impl Batch {
         self.segment.blobs.len() >= BATCH_MAX_BLOBS || self.source_bytes >= BATCH_MAX_SOURCE_BYTES
     }
 
-    fn add(&mut self, file: &IndexableFile, source: &str) -> Result<()> {
+    pub(super) fn add(&mut self, file: &IndexableFile, source: &str) -> Result<()> {
         let blob = count(self.segment.blobs.len())?;
         self.segment.blobs.push(file.blob_oid.clone());
         self.source_bytes += source.len();
@@ -58,6 +60,62 @@ impl Batch {
         }
         Ok(())
     }
+
+    pub(super) fn take(&mut self, shared: SharedCodeBlob, source: &str) -> Result<()> {
+        if !fits(&shared, source) {
+            return Ok(());
+        }
+        let blob = count(self.segment.blobs.len())?;
+        let first = count(self.segment.chunks.len())?;
+        self.segment.blobs.push(shared.oid);
+        self.segment.chunks.extend(shared.chunks.into_iter().map(|chunk| CodeChunk {
+            blob,
+            first_line: chunk.first_line,
+            last_line: chunk.last_line,
+            terms: chunk.terms,
+        }));
+        for (term, entries) in shared.postings {
+            self.postings.entry(term).or_default().extend(
+                entries
+                    .into_iter()
+                    .map(|(chunk, frequency)| (chunk.saturating_add(first), frequency)),
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn into_shared(self, oid: String) -> SharedCodeBlob {
+        SharedCodeBlob {
+            oid,
+            chunks: self
+                .segment
+                .chunks
+                .into_iter()
+                .map(|chunk| SharedCodeChunk {
+                    first_line: chunk.first_line,
+                    last_line: chunk.last_line,
+                    terms: chunk.terms,
+                })
+                .collect(),
+            postings: self.postings.into_iter().collect(),
+        }
+    }
+}
+
+fn fits(shared: &SharedCodeBlob, source: &str) -> bool {
+    let lines = source.lines().count();
+    let ceiling = source.len().saturating_mul(MAX_COUNT_PER_SOURCE_BYTE);
+    let within = |value: u32| usize::try_from(value).is_ok_and(|value| value <= ceiling);
+    let mut terms = HashSet::new();
+    shared.chunks.len() <= lines.saturating_mul(2)
+        && shared.chunks.iter().all(|chunk| {
+            usize::try_from(chunk.last_line).is_ok_and(|last| last <= lines) && within(chunk.terms)
+        })
+        && shared.postings.iter().all(|(term, entries)| {
+            terms.insert(term)
+                && entries.iter().all(|(_, frequency)| *frequency > 0 && within(*frequency))
+                && entries.is_sorted_by(|left, right| left.0 < right.0)
+        })
 }
 
 struct Plan {
@@ -67,7 +125,7 @@ struct Plan {
     room: bool,
 }
 
-fn count(value: usize) -> Result<u32> {
+pub(super) fn count(value: usize) -> Result<u32> {
     u32::try_from(value).map_err(|_| Error::Validation { reason: COUNT_TOO_LARGE.to_owned() })
 }
 
@@ -199,7 +257,10 @@ fn compacted_view(store: &CodeIndexStore, namespace: CodeIndexNamespace) -> Resu
     store.view(namespace)
 }
 
-fn survey(view: &CodeIndexView, files: &[IndexableFile]) -> Result<(Vec<u64>, HashSet<String>)> {
+pub(super) fn survey(
+    view: &CodeIndexView,
+    files: &[IndexableFile],
+) -> Result<(Vec<u64>, HashSet<String>)> {
     let live: HashSet<&str> = files.iter().map(|file| file.blob_oid.as_str()).collect();
     let mut retired = Vec::new();
     let mut covered = HashSet::new();

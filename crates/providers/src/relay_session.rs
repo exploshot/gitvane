@@ -25,6 +25,8 @@ pub const SPACE_MESSAGE_PACE: MessagePace =
     MessagePace { messages: 300, window: Duration::from_secs(60) };
 const RELIED_ENTRIES_FEATURE: &str = "replace_relies_on";
 const PRESENCE_FEATURE: &str = "presence";
+const CODE_INDEX_FEATURE: &str = "code_index";
+const MAX_INDEX_BATCH: usize = 500;
 const MAX_PRESENCE_BYTES: usize = 512;
 const MAX_PRESENCE_TEXT_BYTES: usize = MAX_PRESENCE_BYTES.div_ceil(3) * 4;
 const UNUSABLE_PRESENCE: &str = "a presence frame of the relay was dropped";
@@ -39,8 +41,8 @@ pub struct MessagePace {
     pub window: Duration,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "String")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct BlobHash(String);
 
 impl BlobHash {
@@ -72,6 +74,12 @@ impl BlobHash {
     }
 }
 
+impl From<BlobHash> for String {
+    fn from(hash: BlobHash) -> Self {
+        hash.0
+    }
+}
+
 impl TryFrom<String> for BlobHash {
     type Error = Error;
 
@@ -83,6 +91,12 @@ impl TryFrom<String> for BlobHash {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct LogEntry {
     pub seq: i64,
+    pub blob: BlobHash,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IndexEntry {
+    pub id: BlobHash,
     pub blob: BlobHash,
 }
 
@@ -123,6 +137,14 @@ enum Request<'a> {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         reserve: bool,
     },
+    IndexPut {
+        space: String,
+        entries: &'a [IndexEntry],
+    },
+    IndexGet {
+        space: String,
+        ids: &'a [BlobHash],
+    },
     Watch,
     Presence {
         space: String,
@@ -156,6 +178,10 @@ enum Wire {
     Log {
         #[serde(deserialize_with = "space_field")]
         space: SpaceId,
+    },
+    IndexOk,
+    Index {
+        entries: Vec<IndexEntry>,
     },
     Hint {
         provider: String,
@@ -211,6 +237,7 @@ pub struct RelaySession {
     pacer: MessagePacer,
     checks_relied_entries: bool,
     offers_presence: bool,
+    offers_code_index: bool,
     presence: Option<mpsc::Sender<RelayedPresence>>,
 }
 
@@ -231,6 +258,7 @@ impl RelaySession {
             pacer,
             checks_relied_entries: false,
             offers_presence: false,
+            offers_code_index: false,
             presence: None,
         };
         let features = session
@@ -242,6 +270,7 @@ impl RelaySession {
         let offered = |wanted: &str| features.iter().any(|feature| feature == wanted);
         session.checks_relied_entries = offered(RELIED_ENTRIES_FEATURE);
         session.offers_presence = offered(PRESENCE_FEATURE);
+        session.offers_code_index = offered(CODE_INDEX_FEATURE);
         queue(&mut session.events, RelaySessionEvent::Watch(RelayWatchEvent::Watching));
         Ok(session)
     }
@@ -307,6 +336,36 @@ impl RelaySession {
             _ => None,
         })
         .await
+    }
+
+    pub fn offers_code_index(&self) -> bool {
+        self.offers_code_index
+    }
+
+    pub async fn index_put(&mut self, space: SpaceId, entries: &[IndexEntry]) -> Result<()> {
+        for batch in entries.chunks(MAX_INDEX_BATCH) {
+            let request = Request::IndexPut { space: space_uuid(space), entries: batch };
+            self.request(&request, space_refusal, |answer| {
+                matches!(answer, Wire::IndexOk).then_some(())
+            })
+            .await?;
+        }
+        Ok(())
+    }
+
+    pub async fn index_get(&mut self, space: SpaceId, ids: &[BlobHash]) -> Result<Vec<IndexEntry>> {
+        let mut found = Vec::new();
+        for batch in ids.chunks(MAX_INDEX_BATCH) {
+            let request = Request::IndexGet { space: space_uuid(space), ids: batch };
+            let entries = self
+                .request(&request, space_refusal, |answer| match answer {
+                    Wire::Index { entries } => answers_only(&entries, batch).then_some(entries),
+                    _ => None,
+                })
+                .await?;
+            found.extend(entries);
+        }
+        Ok(found)
     }
 
     pub fn hand_presence_to(&mut self, sink: mpsc::Sender<RelayedPresence>) -> bool {
@@ -523,6 +582,11 @@ fn ascending_after(entries: &[LogEntry], after: i64) -> bool {
             .iter()
             .try_fold(after, |last, entry| (entry.seq > last).then_some(entry.seq))
             .is_some()
+}
+
+fn answers_only(entries: &[IndexEntry], asked: &[BlobHash]) -> bool {
+    let mut open: BTreeSet<&str> = asked.iter().map(BlobHash::as_str).collect();
+    entries.iter().all(|entry| open.remove(entry.id.as_str()))
 }
 
 fn encode_blob(data: &[u8]) -> Result<String> {

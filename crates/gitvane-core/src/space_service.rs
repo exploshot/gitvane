@@ -13,6 +13,7 @@ use team_docs::{
     Zeroizing, refuse,
 };
 use workspace_runtime::blocking::run_blocking;
+use workspace_runtime::code_index::{CodeIndexService, CodeShare, share_code_index};
 use workspace_runtime::live_spaces::{
     SpaceReport, SpaceTransfer, space_identity, space_status, synchronize,
 };
@@ -20,6 +21,7 @@ use workspace_runtime::space_admin::{
     self, AdminOutcome, PastedDevice, Recovered, Removal, SpaceOffer,
 };
 use workspace_runtime::space_link::{self, LinkOutcome};
+use workspace_runtime::space_log::SpaceLog;
 use workspace_runtime::space_replica::{SpaceReplica, TakenVersion};
 use workspace_runtime::space_sync::take_space_version;
 use workspace_runtime::team_identity::trust_scope_at;
@@ -29,6 +31,14 @@ use crate::password_manager::{SavedSecret, save_secret_to};
 pub use crate::space_log::SpaceAccountName;
 
 const OPERATION: &str = "space_service";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CodeSharing {
+    Off,
+    On,
+    Unavailable,
+}
 
 pub const GIT_PUBLISHING_CONSEQUENCE: &str = "Reviews of this repository can then be published \
     through Git again, including content that came from the space.";
@@ -402,6 +412,40 @@ impl SpaceService {
     ) -> Result<SpaceReport> {
         let mut relay = self.relay.space_connection().await?;
         synchronize(replica, transfer, &mut relay.account, &mut relay.log).await
+    }
+
+    pub async fn code_sharing(&self, space: SpaceId) -> Result<CodeSharing> {
+        self.stored(move |store| {
+            Ok(match store::shares_code_index(store, space.as_bytes())? {
+                true => CodeSharing::On,
+                false => CodeSharing::Off,
+            })
+        })
+        .await
+    }
+
+    pub async fn set_code_sharing(&self, space: SpaceId, shared: bool) -> Result<()> {
+        self.stored(move |store| store::set_code_index_sharing(store, space.as_bytes(), shared))
+            .await
+    }
+
+    pub async fn code_index_offered(&self) -> Result<bool> {
+        Ok(self.relay.space_connection().await?.log.shares_code_index())
+    }
+
+    pub async fn share_code_index(
+        &self,
+        index: Arc<CodeIndexService>,
+        path: String,
+    ) -> Result<CodeShare> {
+        let (due_index, due_path) = (Arc::clone(&index), path.clone());
+        let due = self.stored(move |store| due_index.code_share_due(store, &due_path)).await?;
+        let Some(space) = due else {
+            return Ok(CodeShare::Off);
+        };
+        let mut replica = self.replica(space).await?;
+        let mut relay = self.relay.space_connection().await?;
+        share_code_index(index, &mut replica, &mut relay.log, path).await
     }
 
     pub async fn mark_seen(&self, space: SpaceId, record: RecordId) -> Result<()> {

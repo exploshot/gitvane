@@ -58,6 +58,8 @@ mod clone_operation;
 mod code_index;
 #[path = "../code_notes.rs"]
 mod code_notes;
+#[path = "../code_share.rs"]
+mod code_share;
 #[path = "../conflict_agent.rs"]
 mod conflict_agent;
 #[path = "../dashboard.rs"]

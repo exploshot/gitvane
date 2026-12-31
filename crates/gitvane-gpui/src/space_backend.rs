@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
-use gitvane_core::space_service::{JoinOffer, RecoveryOffer, SpaceService};
+use gitvane_core::space_service::{CodeSharing, JoinOffer, RecoveryOffer, SpaceService};
 use shared_errors::{Error, RelaySpaceError, Result};
 use shared_types::SpaceDevice;
 use shared_types::gitvane_account::GitVaneConnectionState;
@@ -266,8 +266,16 @@ impl SpaceBackend {
                         Vec::new()
                     }
                 };
+                let code_index = match service.code_sharing(space).await {
+                    Ok(sharing) => sharing,
+                    Err(error) => {
+                        overview.failures.push(error);
+                        CodeSharing::Off
+                    }
+                };
                 overview.spaces.push(SpaceRow {
                     space,
+                    code_index,
                     admin: stored.role.is_admin(),
                     linked_repositories: stored.linked_repositories,
                     devices,
@@ -279,6 +287,17 @@ impl SpaceBackend {
             }
             if overview.account == GitVaneConnectionState::Connected {
                 overview.device = Some(service.device().await?);
+                if overview.spaces.iter().any(|row| row.code_index == CodeSharing::On) {
+                    match service.code_index_offered().await {
+                        Ok(true) => {}
+                        Ok(false) => overview
+                            .spaces
+                            .iter_mut()
+                            .filter(|row| row.code_index == CodeSharing::On)
+                            .for_each(|row| row.code_index = CodeSharing::Unavailable),
+                        Err(error) => overview.failures.push(error),
+                    }
+                }
                 match service.account_spaces().await {
                     Ok(listed) => {
                         let at_relay = overview

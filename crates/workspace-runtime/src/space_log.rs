@@ -1,6 +1,7 @@
+use shared_errors::{RelaySpaceError, Result};
 use shared_types::QuotaClaim;
 use store::SpaceHash;
-use team_docs::SpaceId;
+use team_docs::{SpaceId, refuse};
 
 use crate::gitvane_account::RelayFuture;
 
@@ -37,4 +38,25 @@ pub trait SpaceLog: Send {
         replacement: &'a Replacement,
         claim: QuotaClaim,
     ) -> RelayFuture<'a, u64>;
+    fn shares_code_index(&self) -> bool {
+        false
+    }
+    fn index_put<'a>(
+        &'a mut self,
+        _space: SpaceId,
+        _entries: &'a [(SpaceHash, SpaceHash)],
+    ) -> RelayFuture<'a, ()> {
+        Box::pin(unsupported())
+    }
+    fn index_get<'a>(
+        &'a mut self,
+        _space: SpaceId,
+        _ids: &'a [SpaceHash],
+    ) -> RelayFuture<'a, Vec<(SpaceHash, SpaceHash)>> {
+        Box::pin(unsupported())
+    }
+}
+
+async fn unsupported<T>() -> Result<T> {
+    Err(refuse(RelaySpaceError::OutdatedRelay))
 }

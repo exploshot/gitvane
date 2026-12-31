@@ -1414,6 +1414,8 @@ pub const AI_HELP_TEST_ID: &str = "ai-help-test";
 pub const AI_HELP_SAVE_ID: &str = "ai-help-save";
 pub const CODE_MEANING_ROW_ID: &str = "code-meaning-row";
 pub const CODE_MEANING_SWITCH_ID: &str = "code-meaning-switch";
+pub const CODE_SHARING_ROW_ID: &str = "code-sharing-row";
+pub const CODE_SHARING_SWITCH_ID: &str = "code-sharing-switch";
 pub const AI_HELP_ACCOUNTS_LINK_ID: &str = "ai-help-accounts-link";
 formatted_id!(ai_help_consent_revoke_id(id: &str) -> SharedString, "ai-help-consent-{id}");
 formatted_id!(ai_help_consent_row_id(id: &str) -> SharedString, "ai-help-choice-{id}");

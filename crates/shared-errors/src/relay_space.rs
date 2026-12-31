@@ -29,6 +29,7 @@ pub enum RelayRefusal {
     NotFound,
     BlobTooLarge,
     StorageQuotaExceeded,
+    IndexFull,
     InvalidHash,
     InvalidSignature,
     MalformedMessage,

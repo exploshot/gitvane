@@ -33,6 +33,7 @@ use crate::instrumentation::{
     REPOSITORY_SECONDARY_READS_EVENT, StartupClock,
 };
 use crate::model::{ReleaseStopRequest, ReleaseSubject};
+use crate::space_backend::SpaceBackend;
 use git_engine::{GitEnvironmentPolicy, LeftPointer, LfsFile, LfsPermission};
 use gitvane_core::account_email_logins::{
     CachedAccountEmails, cached_account_emails, refresh_account_emails,
@@ -209,7 +210,9 @@ use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::build_window::{DueBuildReport, run_all_due_builds};
 use workspace_runtime::clone_operation::CloneProgressPublisher;
-use workspace_runtime::code_index::{CodeIndexReport, CodeSearchReport, MAX_CODE_SEARCH_LIMIT};
+use workspace_runtime::code_index::{
+    CodeIndexReport, CodeSearchReport, CodeShare, MAX_CODE_SEARCH_LIMIT,
+};
 use workspace_runtime::commit_diff::{commit_diff_target, diff_path_matches};
 use workspace_runtime::conflict_agent::ConflictAgentAdmission;
 use workspace_runtime::credential_settlement::CredentialSettlement;
@@ -302,6 +305,7 @@ const PICTURE_OPERATION: &str = "read_picture";
 static PICTURE_SLOTS: Semaphore = Semaphore::const_new(2);
 const HIGHLIGHT_OPERATION: &str = "diff_highlight_sources";
 const TABLE_OPERATION: &str = "diff_text_tables";
+const CODE_SHARING_ALREADY_ATTACHED: &str = "code index sharing is already attached";
 const EXPLORER_SECTIONS_PATCH_FIELD: &str = "explorerSections";
 const WORKTREE_SETTINGS_OPERATION: &str = "worktree_settings";
 const BRANCH_INTEGRATION_SETTINGS_OPERATION: &str = "branch_integration_settings";
@@ -1303,6 +1307,7 @@ pub struct RepositoryRuntime {
     run_services: Arc<RunServicesSlot>,
     watches: RepositoryWatchHub,
     lfs_downloads: Arc<LfsDownloads>,
+    code_share: Arc<OnceLock<SpaceBackend>>,
     pub(crate) runs_ending: Arc<tokio::sync::watch::Sender<bool>>,
 }
 
@@ -1452,6 +1457,7 @@ impl RepositoryRuntime {
             preview: None,
             run_services: Arc::new(RunServicesSlot::default()),
             lfs_downloads: Arc::new(LfsDownloads::new()),
+            code_share: Arc::default(),
             runs_ending: Arc::default(),
         }
     }
@@ -1550,6 +1556,19 @@ impl RepositoryRuntime {
                 .await?
                 .into_code_index_build()
         })
+    }
+
+    pub fn share_code_with(&self, spaces: SpaceBackend) {
+        if self.code_share.set(spaces).is_err() {
+            tracing::debug!("{CODE_SHARING_ALREADY_ATTACHED}");
+        }
+    }
+
+    pub fn share_code_index(&self, path: &Path) -> Option<RuntimeFuture<CodeShare>> {
+        let spaces = self.code_share.get()?;
+        let index = self.session.read_services().code_index?;
+        let path = path.to_str()?.to_owned();
+        Some(spaces.call(move |service| async move { service.share_code_index(index, path).await }))
     }
 
     pub fn code_search(&self, path: PathBuf, query: String) -> RuntimeFuture<CodeSearchReport> {

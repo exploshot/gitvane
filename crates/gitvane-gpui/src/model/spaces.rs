@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use gitvane_core::space_service::{
-    ConflictedDocument, RepositoryLink, SpaceAccountName, SpaceDeletion,
+    CodeSharing, ConflictedDocument, RepositoryLink, SpaceAccountName, SpaceDeletion,
 };
 use shared_errors::Error;
 use shared_types::gitvane_account::GitVaneConnectionState;
@@ -33,6 +33,7 @@ pub struct SpaceRow {
     pub conflicts: Vec<ConflictedDocument>,
     pub removed_trusted: Vec<(DeviceId, SpaceDevice)>,
     pub removed_members: Vec<(DeviceId, SpaceDevice)>,
+    pub code_index: CodeSharing,
 }
 
 impl SpaceRow {
@@ -108,6 +109,7 @@ pub enum SpaceAction {
     MarkSeen(SpaceId, RecordId),
     AnswerProgrammes(SpaceId, bool),
     ShareProgrammes { space: SpaceId, path: String, shared: bool },
+    ShareCodeIndex(SpaceId, bool),
     Edit(SpaceSecret),
     Choose(usize),
     ToggleConfirmed,

@@ -6,8 +6,8 @@ use shared_types::{OperationSpan, SpaceRole};
 
 use super::team_docs::identifier;
 use crate::engine::{
-    RecordKey, Snapshot, TEAM_SPACE_DOCUMENTS, TEAM_SPACE_ENTRIES, TEAM_SPACE_LINKS, TEAM_SPACES,
-    WriteSet,
+    CODE_INDEX_SHARING, RecordKey, Snapshot, TEAM_SPACE_DOCUMENTS, TEAM_SPACE_ENTRIES,
+    TEAM_SPACE_LINKS, TEAM_SPACES, WriteSet,
 };
 use crate::error::store_failure;
 use crate::sql::worker::SqlStore;
@@ -514,6 +514,7 @@ pub fn remove_space(store: &SqlStore, space: &SpaceKey) -> Result<()> {
         }
         writes.delete_prefix(&TEAM_SPACE_ENTRIES, &key)?;
         writes.delete_prefix(&TEAM_SPACE_DOCUMENTS, &key)?;
+        writes.delete(&CODE_INDEX_SHARING, &key)?;
         for (repository, held) in snapshot.scan_prefix(&TEAM_SPACE_LINKS, &RecordKey::new())? {
             if held.value.is_active() && held.value.link.space == *space {
                 let ended = LinkRecord { state: LinkState::Ended, ..held.value };
@@ -522,6 +523,17 @@ pub fn remove_space(store: &SqlStore, space: &SpaceKey) -> Result<()> {
         }
         Ok(())
     })
+}
+
+pub fn shares_code_index(store: &SqlStore, space: &SpaceKey) -> Result<bool> {
+    Ok(store
+        .durable()
+        .get(&CODE_INDEX_SHARING, &space_key(space))?
+        .is_some_and(|record| record.value))
+}
+
+pub fn set_code_index_sharing(store: &SqlStore, space: &SpaceKey, shared: bool) -> Result<()> {
+    store.durable().put(&CODE_INDEX_SHARING, &space_key(space), &shared)
 }
 
 pub fn list_space_documents(

@@ -307,6 +307,17 @@ impl SpacesView {
                 });
                 self.settle_programmes(space, answering, cx);
             }
+            SpaceAction::ShareCodeIndex(space, shared) => {
+                let switching = self.backend.call(move |service| async move {
+                    service.set_code_sharing(space, shared).await
+                });
+                self.spawn_tracked(copy::JOB_SPACE_WORK, switching, cx, |view, outcome, cx| {
+                    match outcome {
+                        Ok(()) => view.reload(cx),
+                        Err(error) => view.report_error(copy::SPACE_WORK_FAILED, &error, cx),
+                    }
+                });
+            }
             SpaceAction::Close => {
                 if !self.dialog().is_some_and(SpaceDialog::locked) {
                     self.end_dialog();

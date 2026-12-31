@@ -139,6 +139,8 @@ pub const AGENT_RUN_FORK_CONFIRMATIONS: Keyspace<StoredForkRunConfirmation> = Ke
 
 pub const CODE_MEANING_CHOICE: Keyspace<String> =
     Keyspace::new("durable.code_meaning_choice", &[0x70, 0x32], 1, DurabilityClass::Synced);
+pub const CODE_INDEX_SHARING: Keyspace<bool> =
+    Keyspace::new("durable.code_index_sharing", &[0x70, 0x33], 1, DurabilityClass::Synced);
 
 pub const AI_HELP_SETTINGS: Keyspace<String> =
     Keyspace::new("durable.ai_help_settings", &[0x30, 0x07], 1, DurabilityClass::Synced);
@@ -912,6 +914,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         AGENT_RUN_FORK_CONFIRMATIONS.descriptor(),
         AI_HELP_SETTINGS.descriptor(),
         CODE_MEANING_CHOICE.descriptor(),
+        CODE_INDEX_SHARING.descriptor(),
         AI_HELP_CONSENT.descriptor(),
         AI_HELP_PAID_USE.descriptor(),
         COMMIT_DRAFTS.descriptor(),
@@ -1149,6 +1152,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     AGENT_RUN_FORK_CONFIRMATIONS.prefix(),
     AI_HELP_SETTINGS.prefix(),
     CODE_MEANING_CHOICE.prefix(),
+    CODE_INDEX_SHARING.prefix(),
     AI_HELP_CONSENT.prefix(),
     AI_HELP_PAID_USE.prefix(),
     COMMIT_DRAFTS.prefix(),

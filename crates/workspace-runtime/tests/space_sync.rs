@@ -50,6 +50,9 @@ pub(crate) struct Relay {
     pub(crate) answers_left: Option<usize>,
     pub(crate) loses_answer: bool,
     pub(crate) on_put: Option<Box<dyn FnOnce() + Send>>,
+    pub(crate) shares_index: bool,
+    pub(crate) index: BTreeMap<SpaceHash, SpaceHash>,
+    pub(crate) index_calls: usize,
 }
 
 impl Relay {
@@ -129,6 +132,34 @@ impl MemoryLog {
 impl SpaceLog for MemoryLog {
     fn checks_relied_entries(&self) -> bool {
         true
+    }
+
+    fn shares_code_index(&self) -> bool {
+        self.with(|relay| relay.shares_index)
+    }
+
+    fn index_put<'a>(
+        &'a mut self,
+        _: SpaceId,
+        entries: &'a [(SpaceHash, SpaceHash)],
+    ) -> RelayFuture<'a, ()> {
+        self.with(|relay| {
+            relay.index_calls += 1;
+            relay.index.extend(entries.iter().copied());
+        });
+        Box::pin(async { Ok(()) })
+    }
+
+    fn index_get<'a>(
+        &'a mut self,
+        _: SpaceId,
+        ids: &'a [SpaceHash],
+    ) -> RelayFuture<'a, Vec<(SpaceHash, SpaceHash)>> {
+        let found = self.with(|relay| {
+            relay.index_calls += 1;
+            ids.iter().filter_map(|id| Some((*id, *relay.index.get(id)?))).collect()
+        });
+        Box::pin(async move { Ok(found) })
     }
 
     fn owns(&mut self, _: SpaceId) -> RelayFuture<'_, bool> {

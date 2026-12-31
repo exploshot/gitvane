@@ -638,6 +638,7 @@ pub enum AgentRunAction {
     CancelStartQuestion,
     OpenAgentsDocs,
     OpenAgentAccessQuestion,
+    ApproveEnvironment,
 }
 
 fn egress_reason_label(reason: EgressDenyReason) -> &'static str {

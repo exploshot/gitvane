@@ -1245,6 +1245,7 @@ impl AgentsView {
                     self.open_checks(repository, cx);
                 }
             }
+            AgentRunAction::ApproveEnvironment => self.review_run_environment(cx),
             AgentRunAction::OpenAgentAccessQuestion => {
                 if let Some(path) = self.selected_folder() {
                     self.start_question.open_choice(path);

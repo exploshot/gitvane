@@ -126,12 +126,14 @@ async fn model_host_survives_a_non_empty_repository_agent_host_list() {
         )
     ));
     assert!(before_switch.response.is_err());
-    let digest = workspace_runtime::agent_environment::agent_host_set_digest(&[], &agent_hosts)
-        .expect("digest");
-    store::approve_agent_egress_hosts(&store, REPOSITORY_ID, &digest).expect("approve");
-    gateway
-        .switch_policy(&session, REPOSITORY_ID, &[], &agent_hosts, true)
-        .expect("agent phase policy");
+    let policy = agents::RepositoryNetworkPolicy {
+        setup_hosts: Vec::new(),
+        agent_hosts,
+        approval_digest: "a".repeat(64),
+    };
+    store::approve_agent_egress_hosts(&store, REPOSITORY_ID, &policy.approval_digest)
+        .expect("approve");
+    gateway.switch_policy(&session, REPOSITORY_ID, &policy, true).expect("agent phase policy");
 
     let model_request = request(&capability, CODEX_URL, GatewayEgressMethod::Connect);
     let model = gateway

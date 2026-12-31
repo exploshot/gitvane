@@ -114,7 +114,7 @@ pub use run_lifecycle::{
     AgentEnvironmentCommand, AgentEnvironmentRun, AgentRunFuture, AgentRunner, GuestLaunchProfile,
     GuestMcpAdmission, GuestRunLaunch, MAX_LIMIT_ATTEMPTS, PreparedEnvironmentKey,
     RETAINED_AUTHOR_WORKTREE_LIMIT, ReconcileObservation, ReconcileReport, RepositoryLeaseScope,
-    RunBackendHandle, RunContext, RunHandle, RunLifecycle, RunStartFence, RunTransition,
-    RunnerControlFrame, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame, RunnerOutputStream,
-    RunnerStopProof, RunnerStopReport, RunnerStopVerdict, apply_run_transition,
+    RepositoryNetworkPolicy, RunBackendHandle, RunContext, RunHandle, RunLifecycle, RunStartFence,
+    RunTransition, RunnerControlFrame, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame,
+    RunnerOutputStream, RunnerStopProof, RunnerStopReport, RunnerStopVerdict, apply_run_transition,
 };

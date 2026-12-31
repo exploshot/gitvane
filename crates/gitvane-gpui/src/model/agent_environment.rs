@@ -1,4 +1,9 @@
+use std::path::PathBuf;
+
+use shared_errors::environment_approval_commit;
+use shared_types::AgentRun;
 use shared_types::account_registry::AccountRegistry;
+use shared_types::agent_runtime::RunFailure;
 use workspace_runtime::agent_environment::{AgentEnvironmentStatus, AgentHostApprovalStatus};
 
 use super::load_gate::PanelGate;
@@ -17,8 +22,23 @@ pub enum EnvironmentAction {
     DismissApproval,
 }
 
+#[derive(Debug)]
+pub struct RunEnvironment {
+    pub path: PathBuf,
+    pub commit: String,
+    pub approval: AgentHostApprovalStatus,
+}
+
+pub fn refused_commit(run: &AgentRun) -> Option<&str> {
+    match run.failure.as_ref()? {
+        RunFailure::Validation { reason } => environment_approval_commit(reason),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct AgentEnvironmentModel {
+    run: Option<RunEnvironment>,
     pub environment: PanelGate<(AgentEnvironmentStatus, AgentHostApprovalStatus), ()>,
     pub pool: PanelGate<(usize, Vec<ManagedRow>), ()>,
     busy: bool,
@@ -79,8 +99,22 @@ impl AgentEnvironmentModel {
         self.approving = self.approval_digest().is_some();
     }
 
+    pub fn ask_for_run(&mut self, run: RunEnvironment) -> bool {
+        let open = !run.approval.approved;
+        if open {
+            self.run = Some(run);
+            self.approving = true;
+        }
+        open
+    }
+
+    pub fn take_run(&mut self) -> Option<RunEnvironment> {
+        self.run.take()
+    }
+
     pub fn dismiss_approval(&mut self) {
         self.approving = false;
+        self.run = None;
     }
 
     pub fn approval_digest(&self) -> Option<String> {
@@ -91,8 +125,11 @@ impl AgentEnvironmentModel {
     }
 
     pub fn pending_approval(&self) -> Option<(ManagementConfirmation, ConsequenceView)> {
-        let subject = self.approval_digest().filter(|_| self.approving)?;
-        let (_, approval) = self.environment.ready()?;
+        let approval = match &self.run {
+            Some(run) => &run.approval,
+            None => &self.environment.ready()?.1,
+        };
+        let subject = approval.approval_digest.clone().filter(|_| self.approving)?;
         let lines = approval_rows(approval)
             .iter()
             .map(|(label, value)| copy::agent_env_approval_line(label, value).into())

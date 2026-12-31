@@ -6,11 +6,13 @@ use agents::{AgentEnvironmentCommand, AgentEnvironmentRun};
 use git_fixtures::{commit_files, signature};
 use git2::Repository;
 use shared_errors::{AgentRunError, Error};
+use shared_types::agent_runtime::IsolationClass;
 use std::sync::Arc;
 use workspace_runtime::agent_environment::{
     AGENT_CONFIG_PATH, AgentEnvironmentConfig, AgentNetworkPolicy, AgentSetupCommand,
-    AgentSetupConfig, agent_environment_at_revision, environment_host_approval, environment_target,
-    parse_agent_environment, require_setup_approval, snapshot_key, stage_agent_environment,
+    AgentSetupConfig, agent_environment_at_revision, environment_approval_digest,
+    environment_host_approval, environment_target, parse_agent_environment, require_setup_approval,
+    snapshot_key, stage_agent_environment,
 };
 
 const REPOSITORY_ID: &str = "repository-fixture";
@@ -298,6 +300,7 @@ fn setup_skip_requires_matching_verified_restored_snapshot() {
         setup: vec![AgentEnvironmentCommand { executable: "true".to_owned(), args: Vec::new() }],
         setup_network: Vec::new(),
         agent_network: Vec::new(),
+        approval_digest: String::new(),
         toolchain_layers: Vec::new(),
         cli_layers: Vec::new(),
         prepared_key: None,
@@ -320,6 +323,7 @@ fn setup_skip_requires_matching_verified_restored_snapshot() {
         setup: Vec::new(),
         setup_network: Vec::new(),
         agent_network: Vec::new(),
+        approval_digest: String::new(),
         toolchain_layers: Vec::new(),
         cli_layers: Vec::new(),
         prepared_key: None,
@@ -341,10 +345,14 @@ fn setup_commands_need_approval_of_exactly_this_file_under_the_identity_runs_use
     let plan = agent_environment_at_revision(&target.path, &target.revision, &target.repository_id)
         .expect("plan")
         .expect("configured");
-    let required = |plan| require_setup_approval(&store, &target.repository_id, plan);
+    let id = &target.repository_id;
+    let required =
+        |plan| require_setup_approval(&store, id, IsolationClass::MicroVm, &target.revision, plan);
+    require_setup_approval(&store, id, IsolationClass::Host, &target.revision, &plan)
+        .expect("runs on this computer never run setup");
     assert!(matches!(
         required(&plan),
-        Err(Error::AgentRun { reason: AgentRunError::EnvironmentApprovalRequired })
+        Err(Error::AgentRun { reason: AgentRunError::EnvironmentApprovalRequired { .. } })
     ));
     let proposal = environment_host_approval(&target, data.path(), &store, None).expect("status");
     assert_eq!(proposal.setup_commands, vec!["npm ci --offline".to_owned()]);
@@ -352,12 +360,13 @@ fn setup_commands_need_approval_of_exactly_this_file_under_the_identity_runs_use
     let digest = proposal.approval_digest.expect("digest");
     environment_host_approval(&target, data.path(), &store, Some(&digest)).expect("approve");
     required(&plan).expect("approved commands");
+    assert_eq!(environment_approval_digest(&plan).expect("file digest"), digest);
     let changed = commit(&repository, &[(AGENT_CONFIG_PATH, &CONFIG.replace("ci,", "install,"))]);
     let changed = agent_environment_at_revision(&target.path, &changed, &target.repository_id)
         .expect("changed plan")
         .expect("configured");
     assert!(matches!(
         required(&changed),
-        Err(Error::AgentRun { reason: AgentRunError::EnvironmentApprovalRequired })
+        Err(Error::AgentRun { reason: AgentRunError::EnvironmentApprovalRequired { .. } })
     ));
 }

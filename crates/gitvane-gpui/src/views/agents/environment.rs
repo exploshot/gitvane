@@ -1,10 +1,12 @@
+use std::path::PathBuf;
+
 use crate::element_ids;
 use gpui::{AnyElement, Context};
 
 use super::AgentsView;
 use super::reload_state::RunsJob;
 use crate::copy;
-use crate::model::{Begin, EnvironmentAction};
+use crate::model::{Begin, EnvironmentAction, RunEnvironment, refused_commit};
 use crate::organisms::{agent_environment_confirmation, agent_environment_panel, agent_pool_panel};
 use crate::runtime::RuntimeFuture;
 use crate::views::bind;
@@ -20,6 +22,31 @@ impl AgentsView {
             &self.environment,
             &bind(&cx.entity(), Self::environment_action),
         )
+    }
+
+    pub(super) fn review_run_environment(&mut self, cx: &mut Context<Self>) {
+        let refused = self.runs.selected_run().and_then(|run| {
+            refused_commit(run).map(|commit| (PathBuf::from(&run.repository_id), commit.to_owned()))
+        });
+        let Some((path, commit)) = refused else {
+            return;
+        };
+        let work = self.runs_backend.environment_approval(path.clone(), commit.clone());
+        let job = RunsJob::new(
+            Some(copy::JOB_LOADING_AGENT_ENV),
+            copy::AGENT_ENV_LOAD_FAILED,
+            element_ids::AGENT_ENV_LOAD_GROUP,
+        );
+        self.runs_job(
+            job,
+            work,
+            |view, approval, cx| {
+                if !view.environment.ask_for_run(RunEnvironment { path, commit, approval }) {
+                    view.warn(copy::AGENT_ENV_ALREADY_APPROVED.to_owned(), cx);
+                }
+            },
+            cx,
+        );
     }
 
     pub(super) fn sync_environment(&mut self, cx: &mut Context<Self>) {
@@ -108,10 +135,17 @@ impl AgentsView {
             EnvironmentAction::RequestApproval => self.environment.request_approval(),
             EnvironmentAction::DismissApproval => self.environment.dismiss_approval(),
             EnvironmentAction::ConfirmApproval => {
-                let digest = self.environment.approval_digest();
+                let digest = self
+                    .environment
+                    .pending_approval()
+                    .map(|(confirmation, _)| confirmation.subject);
+                let target = match self.environment.take_run() {
+                    Some(run) => Some((run.path, Some(run.commit))),
+                    None => self.repository.clone().map(|path| (path, None)),
+                };
                 self.environment.dismiss_approval();
-                if let (Some(path), Some(digest)) = (self.repository.clone(), digest) {
-                    let work = self.runs_backend.approve_hosts(path, digest);
+                if let (Some((path, commit)), Some(digest)) = (target, digest) {
+                    let work = self.runs_backend.approve_hosts(path, commit, digest);
                     self.mutate_environment(copy::JOB_APPROVING_AGENT_HOSTS, work, cx);
                 }
             }

@@ -2399,6 +2399,7 @@ pub const AGENT_RUN_HISTORY_LOAD_MORE_ID: &str = "agent-run-history-load-more";
 pub const AGENT_RUN_OPEN_WORKTREE_ID: &str = "agent-run-open-worktree";
 pub const AGENT_RUN_OPEN_TERMINAL_ID: &str = "agent-run-open-terminal";
 pub const AGENT_RUN_CHANGE_AGENT_ACCESS_ID: &str = "agent-run-change-agent-access";
+pub const AGENT_RUN_APPROVE_ENVIRONMENT_ID: &str = "agent-run-approve-environment";
 
 prefixed_id!(agent_run_artifact_id, AGENT_RUN_ARTIFACT_PREFIX = "agent-run-artifact-", &str);
 

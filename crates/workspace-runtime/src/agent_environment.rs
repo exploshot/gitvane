@@ -8,6 +8,7 @@ use glob::{MatchOptions, Pattern};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, Error, Result};
+use shared_types::agent_runtime::IsolationClass;
 use shared_types::microvm::valid_egress_host_pattern;
 
 use crate::bounded_yaml::{YamlLimits, bounded_options};
@@ -30,7 +31,6 @@ const SHA256_PREFIX: &str = "sha256:";
 const SHA256_HEX_BYTES: usize = 64;
 const MAX_SETUP_INPUT_PATH_BYTES: usize = 4096;
 const SNAPSHOT_KEY_DOMAIN: &[u8] = b"gitvane-agent-environment-v6\0";
-const AGENT_HOST_APPROVAL_DOMAIN: &[u8] = b"gitvane-agent-host-approval-v2\0";
 const SETUP_APPROVAL_DOMAIN: &[u8] = b"gitvane-agent-setup-approval-v1\0";
 const STAGED_DIRECTORY_MODE: u32 = 0o755;
 const STAGED_FILE_MODE: u32 = 0o644;
@@ -290,28 +290,6 @@ fn valid_executable(executable: &str) -> bool {
         && executable != ".."
 }
 
-pub fn agent_host_set_digest(setup_hosts: &[String], agent_hosts: &[String]) -> Result<String> {
-    if setup_hosts.len() > MAX_SETUP_HOSTS || agent_hosts.len() > MAX_AGENT_HOSTS {
-        return Err(invalid());
-    }
-    let mut digest = Sha256::new();
-    digest.update(AGENT_HOST_APPROVAL_DOMAIN);
-    for hosts in [setup_hosts, agent_hosts] {
-        let mut sorted = BTreeSet::new();
-        for host in hosts {
-            if !valid_egress_host_pattern(host) || !sorted.insert(host.as_str()) {
-                return Err(invalid());
-            }
-        }
-        digest.update((sorted.len() as u64).to_be_bytes());
-        for host in sorted {
-            digest.update((host.len() as u64).to_be_bytes());
-            digest.update(host.as_bytes());
-        }
-    }
-    Ok(format!("{:x}", digest.finalize()))
-}
-
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentHostApprovalStatus {
@@ -323,7 +301,7 @@ pub struct AgentHostApprovalStatus {
     pub approved: bool,
 }
 
-fn setup_approval_digest(plan: &AgentEnvironmentPlan) -> Result<String> {
+pub fn environment_approval_digest(plan: &AgentEnvironmentPlan) -> Result<String> {
     let content = plan.setup_inputs.get(AGENT_CONFIG_PATH).ok_or_else(invalid)?;
     let mut digest = Sha256::new();
     digest.update(SETUP_APPROVAL_DOMAIN);
@@ -334,18 +312,23 @@ fn setup_approval_digest(plan: &AgentEnvironmentPlan) -> Result<String> {
 pub fn require_setup_approval(
     approval_store: &store::SqlStore,
     repository_id: &str,
+    isolation: IsolationClass,
+    revision: &str,
     plan: &AgentEnvironmentPlan,
 ) -> Result<()> {
-    if plan.config.setup.commands.is_empty()
+    if isolation == IsolationClass::Host
+        || plan.config.setup.commands.is_empty()
         || store::agent_egress_hosts_approved(
             approval_store,
             repository_id,
-            &setup_approval_digest(plan)?,
+            &environment_approval_digest(plan)?,
         )?
     {
         return Ok(());
     }
-    Err(Error::AgentRun { reason: AgentRunError::EnvironmentApprovalRequired })
+    Err(Error::AgentRun {
+        reason: AgentRunError::EnvironmentApprovalRequired { commit: revision.to_owned() },
+    })
 }
 
 fn command_line(command: &AgentSetupCommand) -> String {
@@ -384,7 +367,7 @@ pub fn agent_host_approval_status(
     let setup_hosts = &plan.config.setup.network.allow;
     let hosts = &plan.config.network.agent;
     let requested = !setup_commands.is_empty() || !setup_hosts.is_empty() || !hosts.is_empty();
-    let approval_digest = requested.then(|| setup_approval_digest(&plan)).transpose()?;
+    let approval_digest = requested.then(|| environment_approval_digest(&plan)).transpose()?;
     let approved = match approval_digest.as_deref() {
         Some(digest) => store::agent_egress_hosts_approved(approval_store, repository_id, digest)?,
         None => true,
@@ -416,10 +399,6 @@ pub fn approve_agent_host_set(
     )?;
     if proposal.approval_digest.as_deref() != Some(expected_digest) {
         return Err(Error::AgentRun { reason: AgentRunError::EnvironmentNetworkApprovalMismatch });
-    }
-    if !proposal.setup_hosts.is_empty() || !proposal.hosts.is_empty() {
-        let hosts = agent_host_set_digest(&proposal.setup_hosts, &proposal.hosts)?;
-        store::approve_agent_egress_hosts(approval_store, repository_id, &hosts)?;
     }
     store::approve_agent_egress_hosts(approval_store, repository_id, expected_digest)?;
     Ok(AgentHostApprovalStatus { approved: true, ..proposal })
@@ -726,6 +705,7 @@ pub fn runtime_environment_plan_against_pin(
         setup: Vec::new(),
         setup_network: Vec::new(),
         agent_network: Vec::new(),
+        approval_digest: String::new(),
         toolchain_layers: plan.config.toolchain_layers.clone(),
         cli_layers: cli_layers.clone(),
         prepared_key: None,

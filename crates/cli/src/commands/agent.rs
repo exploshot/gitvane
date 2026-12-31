@@ -116,6 +116,7 @@ const ENV_HOSTS_ABOUT: &str = "Show repository setup and agent egress hosts and 
 const ENV_APPROVE_HOSTS_ABOUT: &str = "Approve the reviewed setup and agent egress host sets";
 const ENV_STATUS_COMMAND: &str = "agent.env.status";
 const ENV_HEAD_COMMAND: &str = "agent.env.head";
+const ENV_REVISION_HELP: &str = "Commit whose environment file is meant; defaults to HEAD";
 const HEAD_REVISION: &str = "HEAD";
 const ENV_REBUILD_COMMAND: &str = "agent.env.rebuild";
 const ENV_PRUNE_COMMAND: &str = "agent.env.prune";
@@ -305,11 +306,16 @@ pub enum AgentEnvCommand {
     #[command(about = ENV_PRUNE_ABOUT)]
     Prune,
     #[command(about = ENV_HOSTS_ABOUT)]
-    Hosts,
+    Hosts {
+        #[arg(long, value_parser = crate::parse_text, help = ENV_REVISION_HELP)]
+        revision: Option<String>,
+    },
     #[command(about = ENV_APPROVE_HOSTS_ABOUT)]
     ApproveHosts {
         #[arg(long, help = "Digest of the reviewed setup commands and egress hosts")]
         digest: String,
+        #[arg(long, value_parser = crate::parse_text, help = ENV_REVISION_HELP)]
+        revision: Option<String>,
     },
 }
 
@@ -342,9 +348,19 @@ async fn run_env(command: AgentEnvCommand, target: &Target) -> Result<Output, Fa
         let removed = prune_environment(&app_data)?;
         return Output::new(ENV_PRUNE_COMMAND, &removed, format!("removed {removed} snapshots"));
     }
-    let head = match resolve_revision(target, ENV_HEAD_COMMAND, HEAD_REVISION).await {
+    let named = match &command {
+        AgentEnvCommand::Hosts { revision } | AgentEnvCommand::ApproveHosts { revision, .. } => {
+            revision.as_deref()
+        }
+        _ => None,
+    };
+    let revision = match named {
+        Some(revision) => revision,
+        None => HEAD_REVISION,
+    };
+    let head = match resolve_revision(target, ENV_HEAD_COMMAND, revision).await {
         Ok(head) => Some(head),
-        Err(Failure::Local(Error::RevisionNotFound { .. })) => None,
+        Err(Failure::Local(Error::RevisionNotFound { .. })) if named.is_none() => None,
         Err(failure) => return Err(failure),
     };
     let environment = environment_target(local.path(), head)?;
@@ -364,10 +380,10 @@ async fn run_env(command: AgentEnvCommand, target: &Target) -> Result<Output, Fa
             let key = rebuild_environment(&environment, &app_data)?;
             Output::new(ENV_REBUILD_COMMAND, &key, format!("snapshot {key} invalidated"))
         }
-        AgentEnvCommand::Hosts => {
+        AgentEnvCommand::Hosts { .. } => {
             host_approval_output(ENV_HOSTS_COMMAND, &environment, &app_data, None)
         }
-        AgentEnvCommand::ApproveHosts { digest } => {
+        AgentEnvCommand::ApproveHosts { digest, .. } => {
             host_approval_output(ENV_APPROVE_HOSTS_COMMAND, &environment, &app_data, Some(&digest))
         }
         AgentEnvCommand::Prune => Err(command_unsupported()),

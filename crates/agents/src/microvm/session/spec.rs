@@ -1,4 +1,5 @@
 use super::*;
+use crate::run_lifecycle::RepositoryNetworkPolicy;
 
 pub struct SessionSpec {
     pub(super) description: SessionDescription,
@@ -11,7 +12,7 @@ pub struct SessionSpec {
     pub(super) physical_scratch_bytes: u64,
     pub(super) egress_revision: u64,
     pub(super) egress_account_id: Option<shared_types::account_registry::AccountId>,
-    pub(super) network_policy: Option<(Vec<String>, Vec<String>)>,
+    pub(super) network_policy: Option<RepositoryNetworkPolicy>,
     pub(super) restored_environment:
         Option<(Arc<AgentEnvironmentCache>, SelectedAgentEnvironmentSnapshot)>,
     pub(super) restored_source: Option<std::fs::File>,
@@ -129,12 +130,8 @@ impl SessionSpec {
         self
     }
 
-    pub fn with_network_policy(
-        mut self,
-        setup_hosts: Vec<String>,
-        agent_hosts: Vec<String>,
-    ) -> Self {
-        self.network_policy = Some((setup_hosts, agent_hosts));
+    pub fn with_network_policy(mut self, policy: RepositoryNetworkPolicy) -> Self {
+        self.network_policy = Some(policy);
         self
     }
 
@@ -255,8 +252,7 @@ pub trait SessionGateway: Send + Sync {
         &self,
         _session: &MicroVmSessionId,
         _repository_id: &str,
-        _setup_hosts: &[String],
-        _agent_hosts: &[String],
+        _policy: &RepositoryNetworkPolicy,
         _credentials_enabled: bool,
     ) -> Result<()> {
         Err(Error::AgentRun { reason: AgentRunError::EnvironmentNetworkUnavailable })

@@ -1,3 +1,4 @@
+use agents::RepositoryNetworkPolicy;
 use agents::microvm::session::{
     GatewayEgressMethod, GatewayEgressRequest, GatewayEgressVerdict, SessionGateway,
 };
@@ -189,7 +190,9 @@ async fn repository_host_set_requires_durable_digest_approval_before_egress() {
     let nonce = [7_u8; NONCE_BYTES];
     let capability = gateway.issue(&session, &nonce, EGRESS_REVISION, None).expect("issue");
     let hosts = vec![PACKAGE_HOST.to_owned()];
-    gateway.switch_policy(&session, REPOSITORY_ID, &[], &hosts, true).expect("unapproved policy");
+    gateway
+        .switch_policy(&session, REPOSITORY_ID, &policy(&[], &hosts), true)
+        .expect("unapproved policy");
     let unapproved = gateway
         .request(session.clone(), nonce, EGRESS_REVISION, package_request(&capability))
         .await
@@ -199,10 +202,10 @@ async fn repository_host_set_requires_durable_digest_approval_before_egress() {
         GatewayEgressVerdict::Denied(EgressDenyReason::HostApprovalRequired)
     )));
     assert_eq!(calls.load(Ordering::Acquire), 0);
-    let digest =
-        workspace_runtime::agent_environment::agent_host_set_digest(&[], &hosts).expect("digest");
-    store::approve_agent_egress_hosts(&store, REPOSITORY_ID, &digest).expect("approve");
-    gateway.switch_policy(&session, REPOSITORY_ID, &[], &hosts, true).expect("approved policy");
+    store::approve_agent_egress_hosts(&store, REPOSITORY_ID, FILE_DIGEST).expect("approve");
+    gateway
+        .switch_policy(&session, REPOSITORY_ID, &policy(&[], &hosts), true)
+        .expect("approved policy");
     let approved = gateway
         .request(session.clone(), nonce, EGRESS_REVISION, package_request(&capability))
         .await
@@ -213,8 +216,11 @@ async fn repository_host_set_requires_durable_digest_approval_before_egress() {
     )));
     assert_eq!(approved.response.expect("approved response").status, 200);
     assert_eq!(calls.load(Ordering::Acquire), 2);
-    let changed = vec![PACKAGE_HOST.to_owned(), "attacker.example.org".to_owned()];
-    gateway.switch_policy(&session, REPOSITORY_ID, &[], &changed, true).expect("changed policy");
+    let changed = RepositoryNetworkPolicy {
+        approval_digest: CHANGED_FILE_DIGEST.to_owned(),
+        ..policy(&[], &hosts)
+    };
+    gateway.switch_policy(&session, REPOSITORY_ID, &changed, true).expect("changed policy");
     let refused = gateway
         .request(session.clone(), nonce, EGRESS_REVISION, package_request(&capability))
         .await
@@ -225,7 +231,7 @@ async fn repository_host_set_requires_durable_digest_approval_before_egress() {
     )));
     assert_eq!(calls.load(Ordering::Acquire), 2);
     gateway
-        .switch_policy(&session, REPOSITORY_ID, &[], &[PACKAGE_WILDCARD.to_owned()], true)
+        .switch_policy(&session, REPOSITORY_ID, &policy(&[], &[PACKAGE_WILDCARD.to_owned()]), true)
         .expect("wildcard policy");
     let mut deep_request = package_request(&capability);
     deep_request.url = DEEP_PACKAGE_URL.to_owned();
@@ -255,13 +261,15 @@ async fn one_approval_covers_both_phases_and_a_changed_phase_requires_reapproval
     let capability = gateway.issue(&session, &nonce, EGRESS_REVISION, None).expect("issue");
     let setup_hosts = vec![PACKAGE_HOST.to_owned()];
     let agent_hosts = vec![PACKAGE_HOST.to_owned()];
-    let digest =
-        workspace_runtime::agent_environment::agent_host_set_digest(&setup_hosts, &agent_hosts)
-            .expect("digest");
-    store::approve_agent_egress_hosts(&store, REPOSITORY_ID, &digest).expect("approve");
+    store::approve_agent_egress_hosts(&store, REPOSITORY_ID, FILE_DIGEST).expect("approve");
     for credentials_enabled in [false, true] {
         gateway
-            .switch_policy(&session, REPOSITORY_ID, &setup_hosts, &agent_hosts, credentials_enabled)
+            .switch_policy(
+                &session,
+                REPOSITORY_ID,
+                &policy(&setup_hosts, &agent_hosts),
+                credentials_enabled,
+            )
             .expect("approved policy");
         let approved = gateway
             .request(session.clone(), nonce, EGRESS_REVISION, package_request(&capability))
@@ -274,8 +282,16 @@ async fn one_approval_covers_both_phases_and_a_changed_phase_requires_reapproval
     }
     assert_eq!(calls.load(Ordering::Acquire), 4);
     gateway
-        .switch_policy(&session, REPOSITORY_ID, &[], &agent_hosts, true)
-        .expect("changed setup policy");
+        .switch_policy(
+            &session,
+            REPOSITORY_ID,
+            &RepositoryNetworkPolicy {
+                approval_digest: CHANGED_FILE_DIGEST.to_owned(),
+                ..policy(&[], &agent_hosts)
+            },
+            true,
+        )
+        .expect("changed file policy");
     let refused = gateway
         .request(session, nonce, EGRESS_REVISION, package_request(&capability))
         .await
@@ -288,6 +304,17 @@ async fn one_approval_covers_both_phases_and_a_changed_phase_requires_reapproval
 }
 
 const EGRESS_REVISION: u64 = 1;
+const FILE_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const CHANGED_FILE_DIGEST: &str =
+    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+fn policy(setup_hosts: &[String], agent_hosts: &[String]) -> RepositoryNetworkPolicy {
+    RepositoryNetworkPolicy {
+        setup_hosts: setup_hosts.to_vec(),
+        agent_hosts: agent_hosts.to_vec(),
+        approval_digest: FILE_DIGEST.to_owned(),
+    }
+}
 const SESSION_THREE: &str = "33333333333333333333333333333333";
 const ACCOUNT_ID: &str = "11111111-1111-1111-1111-111111111111";
 const OTHER_ACCOUNT_ID: &str = "22222222-2222-2222-2222-222222222222";
@@ -321,10 +348,17 @@ fn configured_gateway_refuses_agent_hosts_when_network_is_off() {
     let nonce = [7_u8; NONCE_BYTES];
     gateway.issue(&session, &nonce, EGRESS_REVISION, None).expect("launch");
     assert!(matches!(
-        gateway.switch_policy(&session, REPOSITORY_ID, &[], &["api.github.com".to_owned()], true),
+        gateway.switch_policy(
+            &session,
+            REPOSITORY_ID,
+            &policy(&[], &["api.github.com".to_owned()]),
+            true
+        ),
         Err(Error::AgentRun { reason: AgentRunError::EnvironmentNetworkUnavailable })
     ));
-    gateway.switch_policy(&session, REPOSITORY_ID, &[], &[], false).expect("deny all policy");
+    gateway
+        .switch_policy(&session, REPOSITORY_ID, &policy(&[], &[]), false)
+        .expect("deny all policy");
 }
 
 #[test]
@@ -334,15 +368,19 @@ fn gateway_rejects_invalid_phase_hosts_and_unknown_sessions() {
     let nonce = [7_u8; NONCE_BYTES];
     gateway.issue(&session, &nonce, EGRESS_REVISION, None).expect("launch");
     assert!(matches!(
-        gateway.switch_policy(&session, REPOSITORY_ID, &[], &["127.0.0.1".to_owned()], true),
+        gateway.switch_policy(
+            &session,
+            REPOSITORY_ID,
+            &policy(&[], &["127.0.0.1".to_owned()]),
+            true
+        ),
         Err(Error::AgentRun { reason: AgentRunError::EnvironmentNetworkUnavailable })
     ));
     assert!(matches!(
         gateway.switch_policy(
             &MicroVmSessionId::try_from(SESSION_TWO.to_owned()).expect("unknown session"),
             REPOSITORY_ID,
-            &[],
-            &[],
+            &policy(&[], &[]),
             true,
         ),
         Err(Error::AgentRun { reason: AgentRunError::EnvironmentNetworkUnavailable })

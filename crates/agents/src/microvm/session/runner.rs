@@ -338,10 +338,7 @@ impl AgentRunner for MicroVmRunner {
             )?
             .with_egress_account_id(egress_account_id);
             if let Some(environment) = environment.as_ref() {
-                spec = spec.with_network_policy(
-                    environment.setup_network.clone(),
-                    environment.agent_network.clone(),
-                );
+                spec = spec.with_network_policy(environment.network_policy());
             }
             let mut guest_command;
             let account_disks =
@@ -634,9 +631,7 @@ impl AgentRunner for MicroVmRunner {
                     session.stop(DEFAULT_STOP_GRACE).await?;
                     return Err(error);
                 }
-                if let Err(error) = session
-                    .switch_network_policy(&environment.setup_network, &environment.agent_network)
-                {
+                if let Err(error) = session.switch_network_policy(&environment.network_policy()) {
                     session.stop(DEFAULT_STOP_GRACE).await?;
                     return Err(error);
                 }

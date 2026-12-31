@@ -1436,8 +1436,14 @@ impl RunServices {
             )?,
             None => None,
         };
-        if let Some(plan) = &plan {
-            require_setup_approval(&self.store, &prepared.run.repository_id, plan)?;
+        if let (Some(plan), Some(commit)) = (&plan, head.as_deref()) {
+            require_setup_approval(
+                &self.store,
+                &prepared.run.repository_id,
+                isolation,
+                commit,
+                plan,
+            )?;
         }
         let environment = plan
             .map(|plan| -> Result<AgentEnvironmentRun> {
@@ -1453,7 +1459,9 @@ impl RunServices {
                         &plan,
                     )?)
                 };
+                let approval_digest = environment_approval_digest(&plan)?;
                 Ok(AgentEnvironmentRun {
+                    approval_digest,
                     snapshot_key: plan.snapshot_key,
                     setup: plan
                         .config

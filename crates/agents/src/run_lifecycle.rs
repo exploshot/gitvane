@@ -650,11 +650,19 @@ pub struct AgentEnvironmentRun {
     pub setup: Vec<AgentEnvironmentCommand>,
     pub setup_network: Vec<String>,
     pub agent_network: Vec<String>,
+    pub approval_digest: String,
     pub toolchain_layers: Vec<String>,
     pub cli_layers: Vec<(String, String)>,
     pub prepared_key: Option<PreparedEnvironmentKey>,
     pub cache: Arc<store::AgentEnvironmentCache>,
     pub staged_inputs: Option<tempfile::TempDir>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RepositoryNetworkPolicy {
+    pub setup_hosts: Vec<String>,
+    pub agent_hosts: Vec<String>,
+    pub approval_digest: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -686,6 +694,14 @@ impl PreparedEnvironmentKey {
 }
 
 impl AgentEnvironmentRun {
+    pub fn network_policy(&self) -> RepositoryNetworkPolicy {
+        RepositoryNetworkPolicy {
+            setup_hosts: self.setup_network.clone(),
+            agent_hosts: self.agent_network.clone(),
+            approval_digest: self.approval_digest.clone(),
+        }
+    }
+
     pub fn ensure_setup_cache_capacity(&self, scratch_bytes: u64) -> Result<()> {
         let cache_bytes = self.cache.budget_bytes();
         if !self.setup.is_empty() && scratch_bytes > cache_bytes {

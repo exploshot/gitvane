@@ -1578,10 +1578,10 @@ impl SessionGateway for FakeGateway {
         &self,
         _session: &MicroVmSessionId,
         _repository_id: &str,
-        setup_hosts: &[String],
-        _agent_hosts: &[String],
+        policy: &agents::RepositoryNetworkPolicy,
         credentials_enabled: bool,
     ) -> Result<()> {
+        let setup_hosts = &policy.setup_hosts;
         if !credentials_enabled && !setup_hosts.is_empty() {
             assert_eq!(setup_hosts, &[SETUP_ALLOWED_HOST.to_owned()]);
         }
@@ -3315,6 +3315,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         setup: vec![AgentEnvironmentCommand { executable: "true".to_owned(), args: Vec::new() }],
         setup_network: vec![SETUP_ALLOWED_HOST.to_owned()],
         agent_network: vec!["api.github.com".to_owned()],
+        approval_digest: String::new(),
         toolchain_layers: vec![toolchain_digest.clone()],
         cli_layers: Vec::new(),
         prepared_key: None,
@@ -3377,6 +3378,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         setup: Vec::new(),
         setup_network: Vec::new(),
         agent_network: Vec::new(),
+        approval_digest: String::new(),
         toolchain_layers: vec![toolchain_digest],
         cli_layers: Vec::new(),
         prepared_key: None,

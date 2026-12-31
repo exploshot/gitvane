@@ -513,6 +513,13 @@ const PAGE_REPEATED_REASON: &str = "pagination cursor repeated the provider page
 const DIFF_RANGE_REASON: &str = "range must be formatted as OLD..NEW";
 const STACK_CANDIDATE_REASON: &str = "stack candidate changed; refresh discovery before adopting";
 pub const REVISION_INVALID_REASON: &str = "revision is invalid";
+pub const ENVIRONMENT_APPROVAL_REFUSAL: &str = "approve .gitvane/agent.yaml of commit ";
+
+pub fn environment_approval_commit(reason: &str) -> Option<&str> {
+    let (_, rest) = reason.split_once(ENVIRONMENT_APPROVAL_REFUSAL)?;
+    let commit = rest.split_whitespace().next()?;
+    commit.bytes().all(|byte| byte.is_ascii_hexdigit()).then_some(commit)
+}
 pub const PROVIDER_RECONNECT_REASON: &str =
     "the stored provider authorization is no longer valid; reconnect the account";
 

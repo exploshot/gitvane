@@ -737,15 +737,19 @@ impl AgentRunBackend {
     fn with_target<T: Send + 'static>(
         &self,
         path: PathBuf,
+        revision: Option<String>,
         operation: impl FnOnce(&store::SqlStore, &Path, &EnvironmentTarget) -> Result<T>
         + Send
         + 'static,
     ) -> RuntimeFuture<T> {
         let backend = self.clone();
         self.with_engine(move |engine| async move {
-            let head = match engine.head_oid(path.clone()).await {
-                Err(Error::RevisionNotFound { .. }) => None,
-                head => Some(head?),
+            let head = match revision {
+                Some(revision) => Some(revision),
+                None => match engine.head_oid(path.clone()).await {
+                    Err(Error::RevisionNotFound { .. }) => None,
+                    head => Some(head?),
+                },
             };
             backend
                 .with_blocking(move |store, data_dir| {
@@ -759,7 +763,7 @@ impl AgentRunBackend {
         &self,
         path: PathBuf,
     ) -> RuntimeFuture<(AgentEnvironmentStatus, AgentHostApprovalStatus)> {
-        self.with_target(path, |store, data_dir, target| {
+        self.with_target(path, None, |store, data_dir, target| {
             Ok((
                 environment_status(target, data_dir)?,
                 environment_host_approval(target, data_dir, store, None)?,
@@ -768,19 +772,30 @@ impl AgentRunBackend {
     }
 
     pub fn rebuild_environment(&self, path: PathBuf) -> RuntimeFuture<String> {
-        self.with_target(path, |_, data_dir, target| rebuild_environment(target, data_dir))
+        self.with_target(path, None, |_, data_dir, target| rebuild_environment(target, data_dir))
     }
 
     pub fn prune_environment(&self) -> RuntimeFuture<usize> {
         self.with_blocking(|_, data_dir| prune_environment(data_dir))
     }
 
+    pub fn environment_approval(
+        &self,
+        path: PathBuf,
+        commit: String,
+    ) -> RuntimeFuture<AgentHostApprovalStatus> {
+        self.with_target(path, Some(commit), |store, data_dir, target| {
+            environment_host_approval(target, data_dir, store, None)
+        })
+    }
+
     pub fn approve_hosts(
         &self,
         path: PathBuf,
+        commit: Option<String>,
         digest: String,
     ) -> RuntimeFuture<AgentHostApprovalStatus> {
-        self.with_target(path, move |store, data_dir, target| {
+        self.with_target(path, commit, move |store, data_dir, target| {
             environment_host_approval(target, data_dir, store, Some(&digest))
         })
     }

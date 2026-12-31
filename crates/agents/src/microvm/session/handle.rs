@@ -1,4 +1,5 @@
 use super::*;
+use crate::run_lifecycle::RepositoryNetworkPolicy;
 use shared_errors::TerminalError;
 
 pub(super) struct SessionInner {
@@ -265,12 +266,11 @@ impl MicroVmSession {
         {
             return guard.abort(error).await;
         }
-        if let Some((setup_hosts, agent_hosts)) = spec.network_policy.as_ref()
+        if let Some(policy) = spec.network_policy.as_ref()
             && let Err(error) = services.gateway.switch_policy(
                 &spec.description.session_id,
                 &spec.worktree.repository_id,
-                setup_hosts,
-                agent_hosts,
+                policy,
                 false,
             )
         {
@@ -403,16 +403,11 @@ impl MicroVmSession {
         self.inner.backend.start_timing()
     }
 
-    pub fn switch_network_policy(
-        &self,
-        setup_hosts: &[String],
-        agent_hosts: &[String],
-    ) -> Result<()> {
+    pub fn switch_network_policy(&self, policy: &RepositoryNetworkPolicy) -> Result<()> {
         self.inner.services.gateway.switch_policy(
             &self.inner.description.session_id,
             &self.inner.repository_id,
-            setup_hosts,
-            agent_hosts,
+            policy,
             true,
         )
     }

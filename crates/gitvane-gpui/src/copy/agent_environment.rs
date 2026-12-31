@@ -12,6 +12,9 @@ pub const AGENT_ENV_PRUNE: &str = "Prune";
 pub const AGENT_ENV_APPROVE_TITLE: &str = "Approve environment file";
 pub const AGENT_ENV_APPROVE_WARNING: &str = "These commands run in the agent machine and these hosts become reachable. The repository asks for both.";
 
+pub const AGENT_ENV_ALREADY_APPROVED: &str =
+    "This environment file is already approved. Start the run again.";
+
 pub const AGENT_ENV_HOSTS_TITLE: &str = "Setup and addresses";
 pub const AGENT_ENV_FACT_SNAPSHOT: &str = "Snapshot";
 pub const AGENT_ENV_CACHED: &str = "Cached";

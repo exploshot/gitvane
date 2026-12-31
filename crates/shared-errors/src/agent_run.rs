@@ -23,8 +23,11 @@ pub enum AgentRunError {
     EnvironmentNetworkUnavailable,
     #[error("agent environment approval changed before it was recorded")]
     EnvironmentNetworkApprovalMismatch,
-    #[error("approve the setup commands in .gitvane/agent.yaml before starting an agent run")]
-    EnvironmentApprovalRequired,
+    #[error(
+        "{refusal}{commit} before starting an agent run",
+        refusal = crate::ENVIRONMENT_APPROVAL_REFUSAL
+    )]
+    EnvironmentApprovalRequired { commit: String },
     #[error("agent environment toolchain layer is unavailable")]
     EnvironmentLayerUnavailable,
     #[error("agent environment snapshot restore is unavailable")]

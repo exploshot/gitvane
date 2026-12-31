@@ -5,7 +5,8 @@ use crate::agent_author::{
 };
 use crate::agent_bus::BusService;
 use crate::agent_environment::{
-    require_setup_approval, runtime_environment_plan, stage_agent_environment,
+    environment_approval_digest, require_setup_approval, runtime_environment_plan,
+    stage_agent_environment,
 };
 use crate::agent_history::AgentHistoryService;
 use crate::agent_run_accounts::{cli_for_tool, model_family, run_paid_by_key, tool_for_cli};
@@ -900,7 +901,8 @@ fn launch_error_transition(error: &Error) -> RunTransition {
         Error::StoreHeldByOtherVersion { .. }
         | Error::AgentRun {
             reason:
-                AgentRunError::AntigravityTermsUnconfirmed | AgentRunError::EnvironmentApprovalRequired,
+                AgentRunError::AntigravityTermsUnconfirmed
+                | AgentRunError::EnvironmentApprovalRequired { .. },
         }
         | Error::MicroVmRefused {
             reason:

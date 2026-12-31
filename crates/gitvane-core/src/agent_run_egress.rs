@@ -1,3 +1,4 @@
+use agents::RepositoryNetworkPolicy;
 use agents::microvm::session::{
     GatewayEgressBody, GatewayEgressDecision, GatewayEgressMethod, GatewayEgressOutcome,
     GatewayEgressRequest, GatewayEgressResponse, GatewayEgressVerdict, GatewayFuture,
@@ -276,13 +277,12 @@ impl SessionGateway for ProviderSessionGateway {
         &self,
         session: &MicroVmSessionId,
         repository_id: &str,
-        setup_hosts: &[String],
-        agent_hosts: &[String],
+        policy: &RepositoryNetworkPolicy,
         credentials_enabled: bool,
     ) -> Result<()> {
         let unavailable =
             || Error::AgentRun { reason: AgentRunError::EnvironmentNetworkUnavailable };
-        let hosts = if credentials_enabled { agent_hosts } else { setup_hosts };
+        let hosts = if credentials_enabled { &policy.agent_hosts } else { &policy.setup_hosts };
         let network_off = match self.profile_store.as_ref() {
             Some(store) => {
                 workspace_runtime::operational_settings::app_settings(store.as_ref())?
@@ -304,13 +304,11 @@ impl SessionGateway for ProviderSessionGateway {
             .collect::<Result<Vec<_>>>()?;
         let approved = if !hosts.is_empty() {
             match self.profile_store.as_ref() {
-                Some(store) => {
-                    let digest = workspace_runtime::agent_environment::agent_host_set_digest(
-                        setup_hosts,
-                        agent_hosts,
-                    )?;
-                    store::agent_egress_hosts_approved(store, repository_id, &digest)?
-                }
+                Some(store) => store::agent_egress_hosts_approved(
+                    store,
+                    repository_id,
+                    &policy.approval_digest,
+                )?,
                 None => false,
             }
         } else {

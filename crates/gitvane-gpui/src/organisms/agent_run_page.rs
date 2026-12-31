@@ -17,16 +17,17 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     AGENT_PAGE_DETAILS_ID, AGENT_PAGE_FACTS_ID, AGENT_PAGE_LOG_ID, AGENT_PAGE_MESSAGES_ID,
-    AGENT_PAGE_REASON_LOG_ID, AGENT_PAGE_REFUSED_ID, AGENT_RUN_CHANGE_AGENT_ACCESS_ID,
-    AGENT_RUN_CONFIRMATION, AGENT_RUN_INSPECTOR_ID, AGENT_RUN_MISSING_SELECTOR,
-    AGENT_RUN_TICKET_ID, AGENT_RUNS_EMPTY_SELECTOR, agent_run_answer_id, agent_run_toolbar_id,
-    agent_tool_call_allow_id, agent_tool_call_deny_id,
+    AGENT_PAGE_REASON_LOG_ID, AGENT_PAGE_REFUSED_ID, AGENT_RUN_APPROVE_ENVIRONMENT_ID,
+    AGENT_RUN_CHANGE_AGENT_ACCESS_ID, AGENT_RUN_CONFIRMATION, AGENT_RUN_INSPECTOR_ID,
+    AGENT_RUN_MISSING_SELECTOR, AGENT_RUN_TICKET_ID, AGENT_RUNS_EMPTY_SELECTOR,
+    agent_run_answer_id, agent_run_toolbar_id, agent_tool_call_allow_id, agent_tool_call_deny_id,
 };
 use crate::messages::escape_control;
 use crate::model::times::MILLIS_PER_SECOND;
 use crate::model::{
     ActivityKind, ActivityRow, AgentRunAction, AgentRunsModel, AgentWindow, RunAccount, RunControl,
-    pool_account, run_kind_label, run_state_label, run_state_tone, run_title, tool_call_deadline,
+    pool_account, refused_commit, run_kind_label, run_state_label, run_state_tone, run_title,
+    tool_call_deadline,
 };
 use crate::molecules::{
     agent_no_repository, centred_empty_state, inspector_field_row, outlined_card, timeline_row,
@@ -101,6 +102,18 @@ fn agent_access_action(
     })
 }
 
+fn environment_approval_action(run: &AgentRun, on_action: &Handler) -> Option<AnyElement> {
+    refused_commit(run).map(|_| {
+        button(
+            ButtonKind::Secondary,
+            AGENT_RUN_APPROVE_ENVIRONMENT_ID,
+            copy::AGENT_ENV_APPROVE_TITLE,
+            press(action_click(on_action, AgentRunAction::ApproveEnvironment)),
+        )
+        .into_any_element()
+    })
+}
+
 fn reason(run: &AgentRun, model: &AgentRunsModel) -> Option<String> {
     if matches!(run.state, RunState::Failed | RunState::RecoveryBlocked) {
         return None;
@@ -157,6 +170,7 @@ fn head(run: &AgentRun, page: &RunPage, on_action: &Handler) -> Div {
             on_action,
         ))
         .children(agent_access_action(run, model, on_action))
+        .children(environment_approval_action(run, on_action))
         .children(controls);
     let state = div()
         .flex_none()

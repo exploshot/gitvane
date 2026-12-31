@@ -15,6 +15,7 @@ use shared_types::preview_services::{
     PreviewServiceLimits, PreviewServicePlan, PreviewServiceRefusal as Refusal,
 };
 
+use crate::preview::host_total_memory_bytes;
 use crate::preview_build::dockerfile_bases;
 use crate::preview_image_source::{ImageBuild, image_repository};
 use crate::preview_recipe::{compose_document, container_port, fingerprint, join, read, within};
@@ -1032,7 +1033,8 @@ pub fn service_plan(
             _ => refused.push((name.clone(), refusals.0)),
         }
     }
-    let limits = PreviewServiceLimits::default();
+    let host = host_total_memory_bytes().map_err(|_| PreviewRejection::InvalidConfiguration)?;
+    let limits = PreviewServiceLimits::for_host_memory(host);
     let services = start_order(pending, &mut refused, limits);
     Ok(Some(ServicePlanning {
         plan: PreviewServicePlan { services, refused, limits },

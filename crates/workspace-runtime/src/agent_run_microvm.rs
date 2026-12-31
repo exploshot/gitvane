@@ -619,6 +619,11 @@ impl MicroVmBundle {
         Ok(self)
     }
 
+    pub fn with_vcpus(mut self, vcpus: u8) -> Result<Self> {
+        self.limits = self.limits.with_vcpus(vcpus)?;
+        Ok(self)
+    }
+
     pub fn manifest_digest(&self) -> &str {
         &self.manifest_digest
     }

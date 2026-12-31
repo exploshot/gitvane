@@ -21,6 +21,7 @@ use shared_types::preview::{
 };
 use shared_types::preview_services::{
     PREVIEW_SERVICES_VM_DISK_BYTES, PREVIEW_SERVICES_VM_MEMORY_BYTES, PreviewPlanFrontend,
+    preview_services_vm_memory_bytes,
 };
 use shared_types::repository_configuration::ConfigurationScope;
 use std::path::{Path, PathBuf};
@@ -1848,7 +1849,10 @@ async fn a_preview_hands_its_backend_services_to_a_larger_machine() {
     {
         let launches = launcher.launches.lock().expect("launches");
         assert_eq!(launches[0].services, Some((vec!["db".to_owned()], "web".to_owned())));
-        assert_eq!(launches[0].limits.memory_bytes, PREVIEW_SERVICES_VM_MEMORY_BYTES);
+        assert_eq!(
+            launches[0].limits.memory_bytes,
+            preview_services_vm_memory_bytes(Some(u64::MAX))
+        );
         assert_eq!(launches[0].limits.disk_bytes, PREVIEW_SERVICES_VM_DISK_BYTES);
         let frontend = launches[0].frontend.as_ref().expect("frontend settings");
         assert_eq!(frontend.environment[0].0, "API_URL");

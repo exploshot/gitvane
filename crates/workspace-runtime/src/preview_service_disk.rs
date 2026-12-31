@@ -11,13 +11,14 @@ use shared_errors::{Error, MicroVmRefusal, MicroVmStage, PreviewImageRefusal, Re
 use shared_types::preview_images::{
     MAX_PREVIEW_SERVICE_DISK_BYTES, PreviewImageBlob, PreviewImagePin,
 };
-use shared_types::preview_services::{PREVIEW_SERVICES_VM_MEMORY_BYTES, PreviewPlanBuild};
+use shared_types::preview_services::{PreviewPlanBuild, preview_services_vm_memory_bytes};
 use store::SqlStore;
 use store::guest_layer_cache::{GuestLayerCache, PreviewServiceDisk};
 
 use crate::agent_run_microvm::{LayerBuild, LayerBuildOutput, LayerBuildStopped, MicroVmBundle};
 use crate::blocking::run_blocking;
 use crate::guest_layers::NIX_BUILDER_LAYER_NAME;
+use crate::preview::host_total_memory_bytes;
 use crate::preview_build::copy_build_context;
 
 const DISK_OPERATION: &str = "preview-service-disk";
@@ -43,6 +44,7 @@ const BUILD_SCRATCH_RESERVE_BYTES: u64 = 4 * GIBIBYTE;
 const BUILD_SCRATCH_MAX_BYTES: u64 = 16 * GIBIBYTE;
 const UNPACKED_PER_STORED_BYTE: u64 = 4;
 const HEX_PAIR: usize = 2;
+const BUILDER_MAX_VCPUS: usize = 4;
 const HEX_RADIX: u32 = 16;
 const SHA256_BYTES: usize = 32;
 
@@ -311,6 +313,12 @@ fn build_scratch_bytes(images: &[ServiceImage]) -> u64 {
         .min(BUILD_SCRATCH_MAX_BYTES)
 }
 
+fn builder_vcpus() -> Result<u8> {
+    let unknown = || refused(MicroVmRefusal::GuestLayerUnavailable);
+    let cores = std::thread::available_parallelism().map_err(|_| unknown())?.get();
+    u8::try_from((cores / 2).clamp(1, BUILDER_MAX_VCPUS)).map_err(|_| unknown())
+}
+
 fn digest_bytes(value: &str) -> Result<[u8; SHA256_BYTES]> {
     let invalid = || refused(MicroVmRefusal::InvalidGuestDigest);
     if value.len() != SHA256_BYTES * HEX_PAIR {
@@ -396,9 +404,11 @@ impl ServiceDiskHost {
         revision: &str,
         (builder, stopped): (GuestLayerDisk, LayerBuildStopped),
     ) -> Result<()> {
+        let memory = preview_services_vm_memory_bytes(host_total_memory_bytes()?);
         let bundle =
             MicroVmBundle::locate_for_user_layer_build(&self.resource_dir, &self.data_dir)?
-                .with_capacity(PREVIEW_SERVICES_VM_MEMORY_BYTES, sources.scratch_bytes())?;
+                .with_capacity(memory, sources.scratch_bytes())?
+                .with_vcpus(builder_vcpus()?)?;
         let build = LayerBuild {
             task_ref: format!("{BUILD_TASK_REF_PREFIX}{key}"),
             arguments: sources.arguments(revision),

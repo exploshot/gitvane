@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use shared_types::preview_services::{
     PreviewDependencyCondition, PreviewPlanDependency, PreviewPlanHealthcheck, PreviewPlanMount,
-    PreviewPlanPort, PreviewPlanService, PreviewPlanSource, PreviewPlanValue,
+    PreviewPlanPort, PreviewPlanService, PreviewPlanSource, PreviewPlanValue, PreviewServiceLimits,
 };
 use workspace_runtime::preview_images::PreviewImagePlan;
 use workspace_runtime::preview_service_start::{guest_service_plan, preview_state_key};
@@ -89,4 +89,13 @@ fn kept_state_is_reused_only_for_exactly_what_shaped_it() {
     assert_ne!(first, key(&plan("one", "files"), "base", b"other"));
     let unlisted = PreviewImagePlan { state_sha256: None, ..plan("one", "files") };
     assert_eq!(key(&unlisted, "base", b"plan"), None);
+}
+
+#[test]
+fn the_preview_machine_grows_with_the_memory_of_the_computer() {
+    let shares = [8, 16, 32].map(|gigabytes| {
+        let limits = PreviewServiceLimits::for_host_memory(Some(gigabytes * 1_000_000_000));
+        (limits.vm_memory_bytes >> 30, limits.services_memory_bytes >> 30)
+    });
+    assert_eq!(shares, [(4, 3), (6, 4), (8, 6)]);
 }

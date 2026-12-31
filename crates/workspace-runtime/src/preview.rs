@@ -28,7 +28,7 @@ use shared_types::preview::{
 use shared_types::preview_backend::PreviewBackend;
 use shared_types::preview_images::PreviewImagesState;
 use shared_types::preview_services::{
-    PREVIEW_SERVICES_VM_DISK_BYTES, PREVIEW_SERVICES_VM_MEMORY_BYTES, PreviewPlanValue,
+    PREVIEW_SERVICES_VM_DISK_BYTES, PreviewPlanValue, preview_services_vm_memory_bytes,
 };
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
 use store::{LocalDirectoryPath, RecordId, SqlStore, StoredPreviewPlace};
@@ -80,6 +80,8 @@ const PREVIEW_SERVICES_MEMORY_SHARE: u64 = 1;
 #[cfg(target_os = "linux")]
 const LINUX_AVAILABLE_MEMORY_LABEL: &str = "MemAvailable:";
 #[cfg(target_os = "linux")]
+const LINUX_TOTAL_MEMORY_LABEL: &str = "MemTotal:";
+#[cfg(target_os = "linux")]
 const LINUX_MEMORY_INFORMATION: &str = "/proc/meminfo";
 
 pub trait PreviewClock: Send + Sync {
@@ -110,6 +112,10 @@ impl ReloadingPreviewLauncher {
 impl PreviewGuestLauncher for ReloadingPreviewLauncher {
     fn memory_bytes(&self) -> Result<Option<u64>> {
         preview_memory_bytes()
+    }
+
+    fn total_memory_bytes(&self) -> Result<Option<u64>> {
+        host_total_memory_bytes()
     }
 
     fn preflight(&self) -> Result<Vec<PreviewUnavailable>> {
@@ -266,8 +272,23 @@ fn preview_memory_bytes() -> Result<Option<u64>> {
     Ok(available_preview_memory_bytes())
 }
 
-pub fn preview_services_memory_fits(memory: Option<u64>) -> bool {
-    let required = PREVIEW_SERVICES_VM_MEMORY_BYTES.saturating_mul(PREVIEW_SERVICES_MEMORY_SHARE);
+#[cfg(target_os = "macos")]
+pub(crate) fn host_total_memory_bytes() -> Result<Option<u64>> {
+    preview_memory_bytes()
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn host_total_memory_bytes() -> Result<Option<u64>> {
+    Ok(linux_memory_bytes(LINUX_TOTAL_MEMORY_LABEL))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn host_total_memory_bytes() -> Result<Option<u64>> {
+    Ok(None)
+}
+
+pub fn preview_services_memory_fits(memory: Option<u64>, size: u64) -> bool {
+    let required = size.saturating_mul(PREVIEW_SERVICES_MEMORY_SHARE);
     memory.is_some_and(|bytes| bytes >= required)
 }
 
@@ -284,11 +305,16 @@ fn comparison_capacity_for_memory(memory: Option<u64>) -> usize {
 
 #[cfg(target_os = "linux")]
 fn available_preview_memory_bytes() -> Option<u64> {
+    linux_memory_bytes(LINUX_AVAILABLE_MEMORY_LABEL)
+}
+
+#[cfg(target_os = "linux")]
+fn linux_memory_bytes(label: &str) -> Option<u64> {
     std::fs::read_to_string(LINUX_MEMORY_INFORMATION)
         .ok()?
         .lines()
         .find_map(|line| {
-            let amount = line.strip_prefix(LINUX_AVAILABLE_MEMORY_LABEL)?;
+            let amount = line.strip_prefix(label)?;
             amount.split_whitespace().next()?.parse::<u64>().ok()
         })?
         .checked_mul(PREVIEW_MEMORY_KIB_BYTES)
@@ -2052,12 +2078,13 @@ impl PreviewService {
             .map_err(|_| state_error())?
             .insert(request.identity.clone(), compose.released);
         let (frontend, planned) = (compose.frontend, compose.images);
+        let services_memory = preview_services_vm_memory_bytes(self.launcher.total_memory_bytes()?);
         if let Some(plan) = &planned {
             let approved = proposal.digest().map_err(|_| invalid())?;
             if !plan.configuration_approved || plan.proposal_sha256 != approved {
                 return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Authorization));
             }
-            if !preview_services_memory_fits(self.launcher.memory_bytes()?) {
+            if !preview_services_memory_fits(self.launcher.memory_bytes()?, services_memory) {
                 return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::ServiceMemory));
             }
             self.guest_layers.ensure(&SERVICE_LAYERS).await?;
@@ -2259,7 +2286,7 @@ impl PreviewService {
             Some(_) => (
                 workspace.path().to_path_buf(),
                 PreviewGuestLimits {
-                    memory_bytes: PREVIEW_SERVICES_VM_MEMORY_BYTES,
+                    memory_bytes: services_memory,
                     disk_bytes: PREVIEW_SERVICES_VM_DISK_BYTES,
                     ..PreviewGuestLimits::default()
                 },

@@ -3,6 +3,19 @@ use serde::{Deserialize, Serialize};
 pub const PREVIEW_SERVICES_VM_MEMORY_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 pub const PREVIEW_SERVICES_VM_DISK_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 pub const PREVIEW_SERVICES_FRONTEND_MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
+const PREVIEW_SERVICES_MEMORY_TIERS: [(u64, u64); 2] =
+    [(32 * 1_000_000_000, 8 * 1024 * 1024 * 1024), (16 * 1_000_000_000, 6 * 1024 * 1024 * 1024)];
+const PREVIEW_SERVICES_WIDE_FRONTEND_FROM_BYTES: u64 = 6 * 1024 * 1024 * 1024;
+
+pub fn preview_services_vm_memory_bytes(host_bytes: Option<u64>) -> u64 {
+    let tier = PREVIEW_SERVICES_MEMORY_TIERS
+        .iter()
+        .find(|(from, _)| host_bytes.is_some_and(|bytes| bytes >= *from));
+    match tier {
+        Some((_, size)) => *size,
+        None => PREVIEW_SERVICES_VM_MEMORY_BYTES,
+    }
+}
 pub const PREVIEW_SERVICES_MAX_PROCESSES: u32 = 2048;
 pub const PREVIEW_SERVICES_MAX_RESTARTS: u32 = 3;
 pub const MAX_PREVIEW_PLAN_ENTRIES: usize = 256;
@@ -193,13 +206,17 @@ pub struct PreviewServiceLimits {
     pub restarts: u32,
 }
 
-impl Default for PreviewServiceLimits {
-    fn default() -> Self {
+impl PreviewServiceLimits {
+    pub fn for_host_memory(host_bytes: Option<u64>) -> Self {
+        let vm_memory_bytes = preview_services_vm_memory_bytes(host_bytes);
+        let frontend = match vm_memory_bytes >= PREVIEW_SERVICES_WIDE_FRONTEND_FROM_BYTES {
+            true => 2 * PREVIEW_SERVICES_FRONTEND_MEMORY_BYTES,
+            false => PREVIEW_SERVICES_FRONTEND_MEMORY_BYTES,
+        };
         Self {
-            vm_memory_bytes: PREVIEW_SERVICES_VM_MEMORY_BYTES,
+            vm_memory_bytes,
             vm_disk_bytes: PREVIEW_SERVICES_VM_DISK_BYTES,
-            services_memory_bytes: PREVIEW_SERVICES_VM_MEMORY_BYTES
-                - PREVIEW_SERVICES_FRONTEND_MEMORY_BYTES,
+            services_memory_bytes: vm_memory_bytes - frontend,
             processes: PREVIEW_SERVICES_MAX_PROCESSES,
             restarts: PREVIEW_SERVICES_MAX_RESTARTS,
         }

@@ -87,6 +87,10 @@ pub trait PreviewGuestLauncher: Send + Sync {
         Ok(None)
     }
 
+    fn total_memory_bytes(&self) -> Result<Option<u64>> {
+        self.memory_bytes()
+    }
+
     fn preflight(&self) -> Result<Vec<shared_types::preview::PreviewUnavailable>> {
         Ok(Vec::new())
     }

@@ -1413,6 +1413,7 @@ pub const AI_HELP_SPLIT_MODEL_ID: &str = "ai-help-split-model";
 pub const AI_HELP_TEST_ID: &str = "ai-help-test";
 pub const AI_HELP_SAVE_ID: &str = "ai-help-save";
 pub const CODE_MEANING_ROW_ID: &str = "code-meaning-row";
+pub const CODE_MEANING_MODEL_MENU_ID: &str = "code-meaning-model-menu";
 pub const CODE_MEANING_SWITCH_ID: &str = "code-meaning-switch";
 pub const CODE_SHARING_ROW_ID: &str = "code-sharing-row";
 pub const CODE_SHARING_SWITCH_ID: &str = "code-sharing-switch";

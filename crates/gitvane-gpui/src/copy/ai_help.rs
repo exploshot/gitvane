@@ -253,6 +253,8 @@ pub const CODE_MEANING_LABEL: &str = "Search code by meaning";
 pub const CODE_MEANING_OFF: &str = "Off";
 pub const CODE_MEANING_CHECKING: &str = "Checking";
 pub const JOB_SWITCHING_CODE_MEANING: &str = "Setting up search by meaning";
+pub const JOB_LISTING_CODE_MEANING_MODELS: &str = "Reading the models of the service";
+pub const CODE_MEANING_LIST_FAILED: &str = "The models of the service could not be read";
 pub const CODE_MEANING_FAILED: &str = "Search by meaning could not be switched";
 
 pub fn code_meaning_on(model: &str) -> String {

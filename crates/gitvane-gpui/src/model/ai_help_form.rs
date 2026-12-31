@@ -43,6 +43,8 @@ enum_metadata! {
 pub enum AiHelpAction {
     SetChoice(AiHelpServiceChoice),
     SwitchCodeMeaning(bool),
+    SetMeaningMenu(bool),
+    PickMeaningModel(String),
     SetServiceMenu(bool),
     SetAccount(AccountId),
     SetAccountMenu(bool),

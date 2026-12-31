@@ -157,6 +157,7 @@ fn found_at(path: &str) -> CodeSearchReport {
             text: "other\n    let needle = 1;".to_owned(),
             text_truncated: false,
         }],
+        words_only: false,
         truncated: false,
         complete: true,
     }

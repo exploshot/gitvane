@@ -1,11 +1,13 @@
 use git_engine::GitEnvironmentPolicy;
 use git_fixtures::{commit_files, commit_index, test_signature};
+use shared_errors::Result;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use store::EmbeddingModel;
 use store::engine::{CODE_INDEX_SEGMENTS, DEFAULT_COMMIT_LIMITS, Engine, RecordKey, WriteSet};
 use workspace_runtime::code_index::{
-    CodeIndexReport, CodeIndexService, CodeSearchReport, holds_config_secret, is_secret_path,
-    secret_lines,
+    CodeIndexReport, CodeIndexService, CodeMeaning, CodeSearchReport, holds_config_secret,
+    is_secret_path, secret_lines,
 };
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
@@ -37,6 +39,10 @@ impl Fixture {
 
     async fn read(&self, operation: ReadOperation) -> ReadResult {
         let service = CodeIndexService::new(self.root.path().join("data"));
+        self.read_with(service, operation).await
+    }
+
+    async fn read_with(&self, service: CodeIndexService, operation: ReadOperation) -> ReadResult {
         execute_read(
             Arc::clone(&self.scope),
             &self.scheduler,
@@ -307,4 +313,34 @@ async fn a_definition_ranks_before_files_that_mention_it() {
 #[test]
 fn a_secret_file_under_a_folder_name_that_is_not_utf8_stays_secret() {
     assert!(is_secret_path("git-raw-path:ff2f2e656e76"));
+}
+
+struct SwitchedOff;
+
+impl CodeMeaning for SwitchedOff {
+    fn model(&self) -> Result<Option<EmbeddingModel>> {
+        Ok(None)
+    }
+
+    fn vectors(&self, _: &EmbeddingModel, texts: &[String]) -> Result<Vec<Vec<f32>>> {
+        panic!("switched off, yet {} texts were sent", texts.len())
+    }
+}
+
+#[tokio::test]
+async fn the_switch_off_changes_nothing() {
+    let fixture = Fixture::new();
+    let files = [("a.rs", "fn alpha() {}\n"), ("b.rs", "fn beta() {}\n")];
+    commit_files(&fixture.repo, &files, &test_signature());
+    let built = fixture.build().await;
+    let plain = fixture.search("alpha").await;
+
+    let service =
+        CodeIndexService::new(fixture.root.path().join("data")).with_meaning(Arc::new(SwitchedOff));
+    let switched = fixture
+        .read_with(service, ReadOperation::CodeSearch { query: "alpha".to_owned(), limit: LIMIT });
+
+    assert_eq!(switched.await.into_code_search().unwrap(), plain);
+    assert!(!plain.words_only);
+    assert_eq!(built.indexed as usize, files.len());
 }

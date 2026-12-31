@@ -11,7 +11,6 @@ use workspace_runtime::code_index::CodeMeaning;
 
 use crate::ai_help::{blocking, connection, stored_key};
 
-const EMBEDDING_NAME_PART: &str = "embed";
 const DIMENSION_PROBE: &str = "fn main() {}";
 const SERVICE_QUANTISATION: &str = "service";
 const CHUNKER: u32 = 1;
@@ -31,30 +30,36 @@ pub async fn code_meaning_choice(store: Arc<SqlStore>) -> Result<Option<CodeMean
     blocking(move || store::get_code_meaning_choice(&store)).await
 }
 
+pub async fn code_meaning_models(store: Arc<SqlStore>) -> Result<Vec<String>> {
+    let (_, address, key) = blocking(move || chosen_service(&store)).await?;
+    let (_keep, mut cancel) = watch::channel(false);
+    list_models(&address, key.as_ref(), &mut cancel).await
+}
+
 pub async fn switch_code_meaning(
     store: Arc<SqlStore>,
-    on: bool,
+    model: Option<String>,
 ) -> Result<Option<CodeMeaningChoice>> {
-    let choice = if on { Some(chosen(Arc::clone(&store)).await?) } else { None };
+    let choice = match model {
+        Some(model) => Some(probed(Arc::clone(&store), model).await?),
+        None => None,
+    };
     let saved = choice.clone();
     blocking(move || store::set_code_meaning_choice(&store, saved.as_ref())).await?;
     Ok(choice)
 }
 
-async fn chosen(store: Arc<SqlStore>) -> Result<CodeMeaningChoice> {
-    let (mut choice, address, key) = blocking(move || {
-        let service = store::get_ai_help_settings(&store)?.service;
-        let choice = CodeMeaningChoice { service, model: String::new(), dimensions: 0 };
-        let (identity, key) = reach(&store, &choice)?;
-        Ok((choice, identity.address, key))
-    })
-    .await?;
+fn chosen_service(store: &SqlStore) -> Result<(CodeMeaningChoice, String, Option<ModelSecret>)> {
+    let service = store::get_ai_help_settings(store)?.service;
+    let choice = CodeMeaningChoice { service, model: String::new(), dimensions: 0 };
+    let (identity, key) = reach(store, &choice)?;
+    Ok((choice, identity.address, key))
+}
+
+async fn probed(store: Arc<SqlStore>, model: String) -> Result<CodeMeaningChoice> {
+    let (mut choice, address, key) = blocking(move || chosen_service(&store)).await?;
     let (_keep, mut cancel) = watch::channel(false);
-    choice.model = list_models(&address, key.as_ref(), &mut cancel)
-        .await?
-        .into_iter()
-        .find(|model| model.to_ascii_lowercase().contains(EMBEDDING_NAME_PART))
-        .ok_or(Error::AiHelp { reason: AiHelpRefusal::ModelMissing })?;
+    choice.model = model;
     let probe = [DIMENSION_PROBE.to_owned()];
     let vectors = embed(&address, key.as_ref(), &choice.model, &probe, &mut cancel).await?;
     choice.dimensions = vectors

@@ -39,6 +39,8 @@ pub(super) struct AiHelpState {
     testing: bool,
     meaning: Option<shared_types::CodeMeaningChoice>,
     meaning_busy: bool,
+    meaning_models: Vec<String>,
+    meaning_menu: bool,
 }
 
 fn report_search(
@@ -193,6 +195,8 @@ impl SettingsView {
             consents: state.consents.as_ref(),
             meaning: state.meaning.as_ref().map(|choice| choice.model.as_str()),
             meaning_busy: state.meaning_busy,
+            meaning_models: &state.meaning_models,
+            meaning_menu: state.meaning_menu,
             dirty: state.load == AiHelpLoad::Failed || !state.form.matches_settings(&state.saved),
         }
     }
@@ -223,7 +227,14 @@ impl SettingsView {
             }
             AiHelpAction::CheckAddress | AiHelpAction::Find => return self.find_local_ai_help(cx),
             AiHelpAction::Test => return self.test_ai_help(cx),
-            AiHelpAction::SwitchCodeMeaning(on) => return self.switch_code_meaning(on, cx),
+            AiHelpAction::SwitchCodeMeaning(true) | AiHelpAction::SetMeaningMenu(true) => {
+                return self.list_code_meaning_models(cx);
+            }
+            AiHelpAction::SwitchCodeMeaning(false) => return self.switch_code_meaning(None, cx),
+            AiHelpAction::SetMeaningMenu(false) => self.ai_help.meaning_menu = false,
+            AiHelpAction::PickMeaningModel(model) => {
+                return self.switch_code_meaning(Some(model), cx);
+            }
             AiHelpAction::Save => return self.save_ai_help(cx),
             AiHelpAction::BeginRevoke { id, subject } => self.engine.begin_revoke(
                 ManagementConfirmation::revoke_ai_help_consent(subject),
@@ -236,13 +247,42 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn switch_code_meaning(&mut self, on: bool, cx: &mut Context<Self>) {
+    fn list_code_meaning_models(&mut self, cx: &mut Context<Self>) {
         let Some(backend) = self.backend.clone() else {
             return;
         };
+        self.ai_help.meaning_models.clear();
+        self.ai_help.meaning_menu = true;
+        cx.notify();
+        let listing = backend.code_meaning_models();
+        let job = copy::JOB_LISTING_CODE_MEANING_MODELS;
+        self.spawn_tracked(job, listing, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(models) => view.ai_help.meaning_models = models,
+                Err(error) => {
+                    view.ai_help.meaning_menu = false;
+                    report_settings_failure(
+                        &view.messages,
+                        element_ids::AI_HELP_LOAD_GROUP,
+                        None,
+                        copy::CODE_MEANING_LIST_FAILED,
+                        error.to_string(),
+                        cx,
+                    )
+                }
+            }
+            cx.notify();
+        });
+    }
+
+    fn switch_code_meaning(&mut self, model: Option<String>, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        self.ai_help.meaning_menu = false;
         self.ai_help.meaning_busy = true;
         cx.notify();
-        let switching = backend.switch_code_meaning(on);
+        let switching = backend.switch_code_meaning(model);
         self.spawn_tracked(copy::JOB_SWITCHING_CODE_MEANING, switching, cx, |view, outcome, cx| {
             view.ai_help.meaning_busy = false;
             match outcome {

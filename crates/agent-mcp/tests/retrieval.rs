@@ -217,7 +217,12 @@ impl ToolReadSource for IndexedSource {
             ReadOperation::CodeSearch { .. } => {
                 let complete = self.indexed.load(Ordering::Acquire);
                 let hits = complete.then(|| self.hit.clone()).into_iter().collect();
-                Ok(ReadResult::CodeSearch(CodeSearchReport { hits, truncated: false, complete }))
+                Ok(ReadResult::CodeSearch(CodeSearchReport {
+                    hits,
+                    truncated: false,
+                    complete,
+                    words_only: false,
+                }))
             }
             _ => Err(Error::AgentTooling { reason: AgentToolingRejection::Denied }),
         }

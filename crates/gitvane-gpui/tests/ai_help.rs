@@ -74,6 +74,8 @@ impl Render for AiHelpHost {
         let view = AiHelpView {
             meaning: None,
             meaning_busy: false,
+            meaning_models: &[],
+            meaning_menu: false,
             form: &self.form,
             accounts: &[] as &[AccountProfile],
             load: self.load,

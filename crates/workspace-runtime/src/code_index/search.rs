@@ -9,6 +9,7 @@ use store::{
     CodeIndexNamespace, CodeIndexStore, CodeIndexView, CodeSegment, unreadable_code_index,
 };
 
+use super::meaning::Closest;
 use super::{
     CodeIndexService, CodeSearchHit, CodeSearchReport, MAX_CODE_HIT_TEXT_BYTES, REBUILDING,
     namespace, poisoned, stored_files, text,
@@ -109,9 +110,13 @@ impl CodeIndexService {
         }
         candidates.sort_unstable_by(by_score);
         match self.closest(store, &view, query, kept) {
-            Ok(Some(closest)) => candidates = fused(candidates, closest),
-            Ok(None) => {}
-            Err(error) => tracing::warn!(%error, "{MEANING_UNAVAILABLE}"),
+            Ok(Closest::Ranked(closest)) => candidates = fused(candidates, closest),
+            Ok(Closest::Off) => {}
+            Ok(Closest::NotReady) => report.words_only = true,
+            Err(error) => {
+                tracing::warn!(%error, "{MEANING_UNAVAILABLE}");
+                report.words_only = true;
+            }
         }
         for candidate in &candidates {
             if report.hits.len() == limit {

@@ -69,6 +69,7 @@ pub struct CodeSearchModel {
     selected: usize,
     answered: Option<String>,
     complete: bool,
+    words_only: bool,
     gate: LoadGate,
 }
 
@@ -83,6 +84,7 @@ impl Default for CodeSearchModel {
             selected: 0,
             answered: None,
             complete: true,
+            words_only: false,
             gate: LoadGate::default(),
         }
     }
@@ -221,6 +223,11 @@ impl CodeSearchModel {
             {
                 Some(copy::CODE_SEARCH_INCOMPLETE)
             }
+            CodeSearchStatus::Empty | CodeSearchStatus::Found | CodeSearchStatus::Truncated
+                if self.words_only =>
+            {
+                Some(copy::CODE_SEARCH_WORDS_ONLY)
+            }
             CodeSearchStatus::Empty => Some(copy::CODE_SEARCH_NO_LINES),
             CodeSearchStatus::Truncated => Some(copy::CODE_SEARCH_FILES_TRUNCATED),
             CodeSearchStatus::Found
@@ -248,6 +255,7 @@ impl CodeSearchModel {
         self.selected = 0;
         self.answered = None;
         self.complete = true;
+        self.words_only = false;
         self.status = CodeSearchStatus::Idle;
         self.gate.begin();
     }
@@ -291,6 +299,7 @@ impl CodeSearchModel {
                 }
                 self.answered = Some(pattern.to_owned());
                 self.complete = report.complete;
+                self.words_only = report.words_only;
                 self.status = if self.files.is_empty() {
                     CodeSearchStatus::Empty
                 } else if report.truncated {

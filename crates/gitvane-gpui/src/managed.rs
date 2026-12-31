@@ -457,8 +457,15 @@ impl ManagedBackend {
         run_on(&self.handle, ai_help::ai_help_overview(Arc::clone(&self.store)))
     }
 
-    pub fn switch_code_meaning(&self, on: bool) -> RuntimeFuture<Option<CodeMeaningChoice>> {
-        run_on(&self.handle, code_meaning::switch_code_meaning(Arc::clone(&self.store), on))
+    pub fn code_meaning_models(&self) -> RuntimeFuture<Vec<String>> {
+        run_on(&self.handle, code_meaning::code_meaning_models(Arc::clone(&self.store)))
+    }
+
+    pub fn switch_code_meaning(
+        &self,
+        model: Option<String>,
+    ) -> RuntimeFuture<Option<CodeMeaningChoice>> {
+        run_on(&self.handle, code_meaning::switch_code_meaning(Arc::clone(&self.store), model))
     }
 
     pub fn ai_help_find_local(

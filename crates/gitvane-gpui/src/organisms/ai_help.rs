@@ -41,25 +41,45 @@ pub struct AiHelpView<'a> {
     pub consents: Option<&'a AiHelpConsents>,
     pub meaning: Option<&'a str>,
     pub meaning_busy: bool,
+    pub meaning_models: &'a [String],
+    pub meaning_menu: bool,
     pub dirty: bool,
 }
 
 fn meaning_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
     let on = view.meaning.is_some();
-    let click = (!view.meaning_busy && view.load == AiHelpLoad::Loaded)
-        .then(|| action_press(on_action, AiHelpAction::SwitchCodeMeaning(!on)))
-        .flatten();
+    let enabled = !view.meaning_busy && view.load == AiHelpLoad::Loaded;
+    let click =
+        enabled.then(|| action_press(on_action, AiHelpAction::SwitchCodeMeaning(!on))).flatten();
     let state = match view.meaning {
         _ if view.meaning_busy => copy::CODE_MEANING_CHECKING.to_owned(),
         Some(model) => copy::code_meaning_on(model),
         None => copy::CODE_MEANING_OFF.to_owned(),
     };
     let control = toggle(CODE_MEANING_SWITCH_ID, on, click);
+    let picker = select_control(
+        CODE_MEANING_MODEL_MENU_ID,
+        view.meaning.map_or(copy::AI_HELP_MODEL_PICK.to_owned(), str::to_owned),
+        SelectState { open: view.meaning_menu, enabled },
+        AiHelpAction::SetMeaningMenu,
+        view.meaning_models
+            .iter()
+            .map(|model| (model.clone(), AiHelpAction::PickMeaningModel(model.clone())))
+            .collect(),
+        DropdownAlign::End,
+        on_action,
+    )
+    .w(px(theme::SETTINGS_CONTROL_WIDTH_PX));
     label_actions_row(
+        CODE_MEANING_MODEL_MENU_ID,
         CODE_MEANING_ROW_ID.into(),
         copy::CODE_MEANING_LABEL,
         &copy::ABOUT_CODE_MEANING,
-        [muted_text(state).into_any_element(), control.into_any_element()],
+        [
+            muted_text(state).into_any_element(),
+            picker.into_any_element(),
+            control.into_any_element(),
+        ],
     )
 }
 

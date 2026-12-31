@@ -23,6 +23,12 @@ pub trait CodeMeaning: Send + Sync {
     fn vectors(&self, model: &EmbeddingModel, texts: &[String]) -> Result<Vec<Vec<f32>>>;
 }
 
+pub(super) enum Closest {
+    Off,
+    NotReady,
+    Ranked(Vec<Candidate>),
+}
+
 #[derive(Default)]
 pub(super) struct Vectors {
     pub(super) added: u32,
@@ -103,16 +109,16 @@ impl CodeIndexService {
         view: &SearchView,
         query: &str,
         limit: usize,
-    ) -> Result<Option<Vec<Candidate>>> {
-        let Some(meaning) = &self.meaning else { return Ok(None) };
-        let Some(model) = meaning.model()? else { return Ok(None) };
+    ) -> Result<Closest> {
+        let Some(meaning) = &self.meaning else { return Ok(Closest::Off) };
+        let Some(model) = meaning.model()? else { return Ok(Closest::Off) };
         let held: HashMap<(String, u32), CodeEmbedding> = store
             .model_embeddings(view.namespace(), &model)?
             .into_iter()
             .map(|embedding| ((embedding.blob_oid.clone(), embedding.chunk), embedding))
             .collect();
         if held.is_empty() {
-            return Ok(None);
+            return Ok(Closest::NotReady);
         }
         let vectors = meaning.vectors(&model, &[query.to_owned()])?;
         let Some(wanted) = vectors.first() else {
@@ -127,7 +133,7 @@ impl CodeIndexService {
         }
         closest.sort_unstable_by(by_score);
         closest.truncate(limit);
-        Ok(Some(closest))
+        Ok(Closest::Ranked(closest))
     }
 }
 

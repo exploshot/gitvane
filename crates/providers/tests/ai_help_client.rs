@@ -4,7 +4,8 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use providers::ai_help_client::{
-    AiHelpAnswer, address_allowed, ask_question, is_loopback_address, list_models, may_cost_money,
+    AiHelpAnswer, address_allowed, ask_question, embed, is_loopback_address, list_models,
+    may_cost_money,
 };
 use providers::model_keys::ModelSecret;
 use shared_errors::{AiHelpRefusal, Error};
@@ -84,6 +85,18 @@ fn expect_refusal(error: Error, reason: AiHelpRefusal) {
         Error::AiHelp { reason: actual } => assert_eq!(actual, reason),
         other => panic!("expected AiHelp({reason:?}), got {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn embeddings_come_back_in_the_order_of_the_inputs() {
+    let body = r#"{"data":[{"index":1,"embedding":[0.0,1.0]},{"index":0,"embedding":[1.0,0.0]}]}"#;
+    let (address, server) = serve_once(Duration::ZERO, move || http_response("200 OK", body));
+    let inputs = ["first".to_owned(), "second".to_owned()];
+
+    let vectors = embed(&address, None, "model", &inputs, &mut always_open()).await.expect("sent");
+
+    assert_eq!(vectors, [[1.0, 0.0], [0.0, 1.0]]);
+    server.join().expect("server");
 }
 
 #[test]

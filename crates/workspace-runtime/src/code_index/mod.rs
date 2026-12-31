@@ -49,6 +49,8 @@ pub struct CodeSearchReport {
     pub hits: Vec<CodeSearchHit>,
     pub truncated: bool,
     pub complete: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub words_only: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

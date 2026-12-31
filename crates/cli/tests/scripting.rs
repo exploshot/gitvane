@@ -173,18 +173,24 @@ fn ls_files_reads_pathspecs_from_the_current_directory() {
 
 #[test]
 fn settings_unset_restores_the_default() {
-    let fixture = common::repository();
+    let data = tempfile::tempdir().unwrap();
     let key = "app.automaticFetch.prune";
-    let read = || gv_in(&fixture.path, ["settings", "get", key]).stdout;
-    let default = read();
-    let other: &str = if default == b"true\n" { "false" } else { "true" };
+    let settings = |arguments: &[&str]| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+            .env(common::GITVANE_DATA_DIR, data.path())
+            .arg("settings")
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        output.stdout
+    };
 
-    assert!(gv_in(&fixture.path, ["settings", "set", key, other]).status.success());
-    assert_ne!(read(), default);
-    let unset = gv_in(&fixture.path, ["settings", "unset", key]);
-
-    assert!(unset.status.success(), "{}", String::from_utf8_lossy(&unset.stderr));
-    assert_eq!(read(), default);
+    assert_eq!(settings(&["get", key]), b"false\n");
+    settings(&["set", key, "true"]);
+    assert_eq!(settings(&["get", key]), b"true\n");
+    settings(&["unset", key]);
+    assert_eq!(settings(&["get", key]), b"false\n");
 }
 
 #[test]

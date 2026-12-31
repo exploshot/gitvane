@@ -27,6 +27,7 @@ in `nix/` of https://github.com/exploshot/gitvane.
 | Component | Version | Licence | Source |
 |---|---|---|---|
 | Linux kernel | 6.18.54 | GPL-2.0-only | https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.54.tar.xz, configuration in `kernel.config` |
+| Bash | 5.3 | GPL-3.0-or-later | https://ftpmirror.gnu.org/bash/bash-5.3.tar.gz |
 | BusyBox | 1.37.0 | GPL-2.0-only | https://busybox.net/downloads/busybox-1.37.0.tar.bz2, with `CONFIG_INIT` and `CONFIG_FEATURE_USE_INITTAB` |
 | coreutils | 9.11 | GPL-3.0-or-later | https://ftpmirror.gnu.org/coreutils/coreutils-9.11.tar.xz |
 | e2fsprogs | 1.47.4 | GPL-2.0, LGPL-2.0, BSD-3-Clause, MIT | https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz |
@@ -42,7 +43,7 @@ in `nix/` of https://github.com/exploshot/gitvane.
 
 Libraries these pull in:
 
-- GPL-3.0-or-later: bash 5.3, gdbm 1.26, gnugrep 3.12, gnused 4.10,
+- GPL-3.0-or-later: gdbm 1.26, gnugrep 3.12, gnused 4.10,
   readline 8.3
 - GPL-2.0-or-later: acl 2.4.0, attr 2.6.0, gettext 1.0, xz 5.8.4,
   keyutils 1.6.3

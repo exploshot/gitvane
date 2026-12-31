@@ -88,6 +88,7 @@ let
     else { directory = "lib"; name = "ld-linux-aarch64.so.1"; };
   commandPackages = {
     antigravity = antigravity;
+    bash = pkgs.bash;
     busybox = busybox;
     cc = cc;
     codex = codex;
@@ -313,6 +314,7 @@ let
     if system == "x86_64-linux" then "${kernel}/vmlinux" else "${kernel}/Image";
   sourceDateEpoch = "1";
   baseRuntimes = [
+    { name = "bash"; package = pkgs.bash; }
     { name = "busybox"; package = busybox; }
     { name = "coreutils"; package = pkgs.coreutils; }
     { name = "e2fsprogs"; package = pkgs.e2fsprogs; }

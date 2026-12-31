@@ -19,7 +19,7 @@ use shared_types::preview::PreviewCommand;
 use shared_types::remote_workers::MAX_WORKER_OUTPUT_CHUNK_BYTES;
 
 const DECLARED_COMMANDS: &str = include_str!("../../../../nix/guest-commands.json");
-const DECLARED_COMMAND_COUNT: usize = 23;
+const DECLARED_COMMAND_COUNT: usize = 24;
 
 const DOORBELL_REVISION: u64 = 17;
 const TEST_RUNTIME: Duration = Duration::from_millis(2345);

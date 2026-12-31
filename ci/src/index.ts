@@ -65,6 +65,9 @@ const GPUI_DEB_SMOKE_TIMEOUT_SECONDS = 15
 const TIMEOUT_EXPIRED_EXIT_STATUS = 124
 const PANIC_MARKER = 'panicked'
 const GPUI_DEB_CONFLICTS = 'gv'
+const DEB_MAINTAINER_SCRIPTS = ['preinst', 'postinst', 'prerm']
+const APPARMOR_PROFILE = '/etc/apparmor.d/gitvane'
+const EARLIER_PROFILE_MARKER = 'profile written by hand'
 const CLI_LINUX_ARCHIVE = 'gitvane-cli-linux-x86_64.tar.gz'
 const APP_LINUX_ARCHIVE = 'gitvane-linux-x86_64.tar.gz'
 const STATIC_CLI_STEP = 'static-cli'
@@ -2147,7 +2150,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       `cp -r /full/bin /full/lib /full/share /deb/usr/`,
       `install -D -m 0644 /packaging/linux/apparmor/gitvane /full/share/gitvane/apparmor/gitvane`,
       `install -D -m 0644 /packaging/linux/apparmor/gitvane /deb/etc/apparmor.d/gitvane`,
-      `install -D -m 0755 /packaging/linux/apparmor/postinst /deb/DEBIAN/postinst`,
+      ...DEB_MAINTAINER_SCRIPTS.map((name) => `install -D -m 0755 /packaging/linux/apparmor/${name} /deb/DEBIAN/${name}`),
+      `echo ${APPARMOR_PROFILE} > /deb/DEBIAN/conffiles`,
       `mkdir -p /out`,
       `dpkg-deb --build --root-owner-group /deb /out/gitvane_${version}_${GPUI_DEB_ARCHITECTURE}.deb`,
       ...[['/full', APP_LINUX_ARCHIVE, 'bin lib share'], ['/cli', CLI_LINUX_ARCHIVE, 'bin share']].map(([root, archive, tops]) => `(cd ${root} && find ${tops} -type f | LC_ALL=C sort | tar --owner=0 --group=0 --numeric-owner -czf /out/${archive} -T -)`),
@@ -2164,19 +2168,23 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const output = packaged.directory('/out')
     const smoke = [
       `apt-get update`,
+      `mkdir -p /etc/apparmor.d && echo '# ${EARLIER_PROFILE_MARKER}' > ${APPARMOR_PROFILE}`,
       `apt-get install -y --no-install-recommends apparmor /deb/*.deb`,
-      `apparmor_parser -Q -K /etc/apparmor.d/gitvane`,
+      `grep -qF '${EARLIER_PROFILE_MARKER}' ${APPARMOR_PROFILE}.dpkg-old`,
+      `dpkg-query -W -f='\${Conffiles}' gitvane | grep -qF ' ${APPARMOR_PROFILE} '`,
+      `apparmor_parser -Q -K ${APPARMOR_PROFILE}`,
       `test -x /usr/bin/${GPUI_PACKAGE}`,
       `test -x /usr/bin/${CLI_BINARY}`,
       `test -x /usr/bin/${STRUCTURAL_HELPER}`,
       `test -f /usr/share/applications/gitvane.desktop`,
       `for file in ${Object.keys(LINUX_ICON_SIZES).map((size) => `/usr/share/icons/hicolor/${size}/apps/${APP_ID}.png`).join(' ')}; do test -f $file; done`,
-      `test -f /etc/apparmor.d/gitvane`,
+      `test -f ${APPARMOR_PROFILE}`,
       `if ldd /usr/bin/${GPUI_PACKAGE} | grep 'not found'; then exit 1; fi`,
       sidecarSmoke('/usr'),
       daemonSmoke('/usr'),
       APP_SMOKE,
       CLI_SMOKE,
+      `apt-get remove -y gitvane`,
     ].join('\n')
     const debSmoke = dag.container().from(DEB_IMAGE)
       .withDirectory('/deb', output, { include: ['*.deb'] })

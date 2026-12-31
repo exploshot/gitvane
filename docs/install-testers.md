@@ -65,7 +65,9 @@ has to be checked on the target machine.
 The package installs the app, `gv`, `gitvane-structural-helper`, desktop entry,
 icons and the AppArmor profile from `packaging/linux/`. Its post-install script
 attempts to load the profile when AppArmor is enabled and `apparmor_parser` is
-available. A profile load failure does not abort installation. The file confines
+available, and removing the package unloads it. The profile is a conffile: your
+changes are asked about on upgrade, and a file that was there before the package
+owned it is kept as `gitvane.dpkg-old`. A profile load failure does not abort installation. The file confines
 `cloud-hypervisor` and `virtiofsd` in `/usr/lib/GitVane/sidecars`, and neither
 the app nor `gv`.
 

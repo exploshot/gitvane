@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+
+profile=/etc/apparmor.d/gitvane
+if [ -e "$profile" ] && \
+   ! dpkg-query -W -f='${Conffiles}' gitvane 2>/dev/null | grep -qF " $profile "; then
+  mv "$profile" "$profile.dpkg-old"
+  echo "gitvane: the earlier $profile was kept as $profile.dpkg-old" >&2
+fi

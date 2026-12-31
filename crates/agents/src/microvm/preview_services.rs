@@ -8,7 +8,7 @@ use serde::Deserialize;
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 
 use super::backend::{GuestLayerDisk, VmStream};
-use super::preview_forward::{Gated, set_guest_read_timeout};
+use super::preview_forward::{Gated, set_guest_read_timeout, set_guest_timeout};
 use super::task_protocol::read_frame;
 
 const REQUEST_MAGIC: &[u8; 4] = b"GVS1";
@@ -276,6 +276,7 @@ pub fn start_preview_services(
     let started = Instant::now();
     let (mut stream, first) = loop {
         let mut stream = connect()?;
+        set_guest_timeout(&*stream, libc::SO_SNDTIMEO, FIRST_REPLY_WAIT)?;
         stream.write_all(&request).map_err(|_| closed())?;
         set_guest_read_timeout(&*stream, POLL)?;
         let asked = Instant::now();

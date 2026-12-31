@@ -48,7 +48,6 @@ fn the_image_fills_what_the_compose_file_leaves_open() {
         "Cmd": ["postgres"],
         "Env": ["PGDATA=/var/lib/postgresql/data", "POSTGRES_DB=image"],
         "ExposedPorts": {"5432/tcp": {}},
-        "StopSignal": "SIGINT",
     }});
     let service = database();
     let plan = guest_service_plan(&[(&service, image)]).expect("plan");
@@ -64,5 +63,4 @@ fn the_image_fills_what_the_compose_file_leaves_open() {
     assert_eq!(planned["after"], json!([]));
     assert_eq!(planned["mounts"][0]["kind"], "workspace");
     assert_eq!(planned["mounts"][0]["writable"], false);
-    assert_eq!(planned["stopSignal"], "SIGINT");
 }

@@ -17,6 +17,7 @@ use shared_types::preview_services::{
 
 use crate::preview_recipe::{compose_document, container_port, fingerprint, join, read, within};
 
+const MAX_CONTAINER_NAME_BYTES: usize = 63;
 const DOTENV: &str = ".env";
 const EXTENSION_PREFIX: &str = "x-";
 const CONTAINER_SOCKETS: [&str; 3] = ["docker.sock", "podman.sock", "containerd.sock"];
@@ -527,8 +528,9 @@ fn healthcheck(
     let interval_millis = duration("interval");
     let timeout_millis = duration("timeout");
     let start_period_millis = duration("start_period");
-    let retries =
-        check.get("retries").and_then(Value::as_u64).and_then(|count| u32::try_from(count).ok());
+    let retries = check
+        .get("retries")
+        .and_then(|value| refusals.readable(scalar(value).and_then(|count| count.parse().ok())));
     Some(PreviewPlanHealthcheck {
         test,
         interval_millis,
@@ -566,6 +568,12 @@ fn ports(body: &Map<String, Value>, refusals: &mut Refusals) -> Vec<PreviewPlanP
         }
     }
     ports
+}
+
+fn container_name(name: &str) -> bool {
+    preview_recipe_name(name)
+        && name.len() <= MAX_CONTAINER_NAME_BYTES
+        && name.starts_with(|first: char| first.is_ascii_alphanumeric())
 }
 
 fn inside_container(target: &str) -> bool {
@@ -632,7 +640,7 @@ fn mount(
             PreviewPlanSource::Repository(inside)
         }
         Some(volume) => {
-            if volume.starts_with('.') || !preview_recipe_name(volume) {
+            if !container_name(volume) {
                 return refusals.readable(None);
             }
             if Declared::check(declared.volumes, volume, refusals).is_none() {
@@ -719,7 +727,12 @@ fn planned_service(
         .filter_map(|key| body.get(key)?.as_str().map(str::to_owned))
         .collect::<Vec<_>>();
     let networks = networks(declared, body, &mut aliases, refusals);
-    if !aliases.iter().chain(&networks).all(|name| preview_recipe_name(name)) {
+    let named = container_name(name)
+        && aliases.iter().all(|alias| container_name(alias))
+        && networks.iter().all(|network| preview_recipe_name(network));
+    let working_directory =
+        body.get("working_dir").and_then(scalar).filter(|path| !path.is_empty());
+    if !named || working_directory.as_deref().is_some_and(|path| !inside_container(path)) {
         refusals.add(Refusal::Unreadable);
     }
     let mut command = |key: &str| {
@@ -728,7 +741,6 @@ fn planned_service(
     };
     let entrypoint = command("entrypoint");
     let command = command("command");
-    let text = |key: &str| body.get(key).and_then(scalar);
     let environment = environment(source, body, refusals)?;
     let depends_on = dependencies(body, services, refusals);
     let healthcheck = healthcheck(body, refusals);
@@ -742,8 +754,8 @@ fn planned_service(
         entrypoint,
         command,
         environment,
-        working_directory: text("working_dir"),
-        user: text("user"),
+        working_directory,
+        user: body.get("user").and_then(scalar),
         depends_on,
         healthcheck,
         ports,

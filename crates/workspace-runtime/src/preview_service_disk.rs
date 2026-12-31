@@ -93,6 +93,8 @@ pub fn write_image_layouts(
     for ServiceImage { service, pin } in images {
         let layout = root.join(IMAGES_DIRECTORY).join(service);
         let blobs = layout.join(BLOB_DIRECTORY);
+        std::fs::create_dir_all(root.join(IMAGES_DIRECTORY)).map_err(unwritten)?;
+        std::fs::create_dir(&layout).map_err(unwritten)?;
         std::fs::create_dir_all(&blobs).map_err(unwritten)?;
         for blob in pin.blobs() {
             let target = blobs.join(&blob.digest);
@@ -234,20 +236,23 @@ impl ServiceDiskHost {
                 },
             )
             .await?;
-        let installed = crate::user_layers::checked_built_disk(
-            &output,
-            DISK_NAME,
-            revision,
-            MAX_PREVIEW_SERVICE_DISK_BYTES,
-        )
-        .and_then(|built| {
-            let disk = PreviewServiceDisk {
-                key: key.to_owned(),
-                sha256: built.sha256,
-                bytes: built.shipped_bytes,
-            };
-            GuestLayerCache::new(&self.data_dir)?.install_preview_disk(disk, &output.layer)
-        });
+        let data_dir = self.data_dir.clone();
+        let (key, revision) = (key.to_owned(), revision.to_owned());
+        let (output, installed) = run_blocking(DISK_OPERATION, move || {
+            let installed = crate::user_layers::checked_built_disk(
+                &output,
+                DISK_NAME,
+                &revision,
+                MAX_PREVIEW_SERVICE_DISK_BYTES,
+            )
+            .and_then(|built| {
+                let disk =
+                    PreviewServiceDisk { key, sha256: built.sha256, bytes: built.shipped_bytes };
+                GuestLayerCache::new(&data_dir)?.install_preview_disk(disk, &output.layer)
+            });
+            Ok((output, installed))
+        })
+        .await?;
         output.finish(installed.is_ok()).await?;
         installed
     }

@@ -443,6 +443,9 @@ fn values_from_the_revision_cannot_grow_without_bound_or_name_a_strange_image() 
     let cases = [
         (format!("image: redis:7\n    command: \"{}\"", "$BIG".repeat(64)), "Unreadable"),
         ("image: $IMAGE".to_owned(), "UnsupportedSetting(\"image\")"),
+        ("image: redis:7\n    working_dir: app/../..".to_owned(), "Unreadable"),
+        ("image: redis:7\n    container_name: -db".to_owned(), "Unreadable"),
+        ("image: redis:7\n    healthcheck: {test: ok, retries: many}".to_owned(), "Unreadable"),
         (
             "image: redis:7\n    volumes: [{type: volume, source: a/../b, target: /data}]"
                 .to_owned(),

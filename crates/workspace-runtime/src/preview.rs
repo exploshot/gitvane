@@ -1929,6 +1929,10 @@ impl PreviewService {
         };
         let services = match planned {
             Some(plan) => {
+                let approved = proposal.digest().map_err(|_| invalid())?;
+                if !plan.configuration_approved || plan.proposal_sha256 != approved {
+                    return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Authorization));
+                }
                 self.guest_layers.ensure(&SERVICE_LAYERS).await?;
                 let directory = proposal.project_root.clone();
                 match self.service_starter.prepare(&plan, directory).await? {

@@ -409,6 +409,14 @@ impl<R: Read> Read for Gated<'_, R> {
 }
 
 pub(super) fn set_guest_read_timeout(stream: &dyn VmStream, timeout: Duration) -> Result<()> {
+    set_guest_timeout(stream, libc::SO_RCVTIMEO, timeout)
+}
+
+pub(super) fn set_guest_timeout(
+    stream: &dyn VmStream,
+    direction: libc::c_int,
+    timeout: Duration,
+) -> Result<()> {
     let descriptor = guest_descriptor(stream)?;
     let value = libc::timeval {
         tv_sec: timeout.as_secs().try_into().map_err(|_| failure())?,
@@ -418,7 +426,7 @@ pub(super) fn set_guest_read_timeout(stream: &dyn VmStream, timeout: Duration) -
         libc::setsockopt(
             descriptor,
             libc::SOL_SOCKET,
-            libc::SO_RCVTIMEO,
+            direction,
             (&raw const value).cast(),
             std::mem::size_of::<libc::timeval>() as libc::socklen_t,
         )

@@ -26,8 +26,7 @@ const EXEC_TEST: &str = "CMD";
 const SHELL_TEST: &str = "CMD-SHELL";
 const NO_TEST: &str = "NONE";
 const SHELL: [&str; 2] = ["/bin/sh", "-c"];
-const DEFAULT_STOP_SIGNAL: &str = "SIGTERM";
-const SIGNAL_PREFIX: &str = "SIG";
+const STOP_SIGNAL: &str = "SIGTERM";
 const STOP_SECONDS: u32 = 10;
 const DEFAULT_INTERVAL_SECONDS: u64 = 30;
 const DEFAULT_TIMEOUT_SECONDS: u64 = 30;
@@ -319,10 +318,6 @@ pub fn guest_service_plan(services: &[(&PreviewPlanService, Value)]) -> Result<V
                 (None, Some(user)) => user,
                 (None, None) => "",
             };
-            let stop_signal = match text(config, "StopSignal") {
-                Some(signal) if signal.starts_with(SIGNAL_PREFIX) => signal,
-                Some(_) | None => DEFAULT_STOP_SIGNAL,
-            };
             let after: Vec<_> = service
                 .depends_on
                 .iter()
@@ -351,7 +346,7 @@ pub fn guest_service_plan(services: &[(&PreviewPlanService, Value)]) -> Result<V
                 "after": after,
                 "health": health(service, config)?,
                 "memory": service.memory_bytes,
-                "stopSignal": stop_signal,
+                "stopSignal": STOP_SIGNAL,
                 "stopSeconds": STOP_SECONDS,
                 "restarts": PREVIEW_SERVICES_MAX_RESTARTS,
             }))

@@ -75,7 +75,8 @@ class DockerCommandTests(unittest.TestCase):
                 ['compose', '--env-file', str(workspace / 'link'), 'up'],
                 ['build', '-t', 'x', str(Path(directory))],
             ]
-            with mock.patch.object(docker, 'WORKSPACE', workspace):
+            with mock.patch.object(docker, 'WORKSPACE', workspace), \
+                    mock.patch.object(docker.sys, 'stdin', None):
                 for arguments in refused:
                     with self.subTest(arguments), self.assertRaises(docker.Refused):
                         docker.parse(arguments)
@@ -98,6 +99,41 @@ class DockerCommandTests(unittest.TestCase):
         with os.fdopen(read, 'rb') as stream:
             supervisor.forward_log('db', stream)
         self.assertEqual(''.join(message['log'] for message in sent), 'with ***\n')
+
+    def test_masks_a_value_that_the_cut_of_a_long_line_splits(self):
+        mask = services.Mask({'generated-password'})
+        line = b'x' * services.LOG_CHUNK_BYTES + b'generated-password' + b'y' * 40
+        cut = services.LOG_CHUNK_BYTES + 9
+        shown = mask.feed(line[:cut]) + mask.feed(line[cut:]) + mask.feed(b'')
+        self.assertEqual(shown, line.replace(b'generated-password', b'***'))
+
+    def test_prints_no_line_that_holds_a_short_value(self):
+        mask = services.Mask({'pin7'})
+        self.assertEqual(mask.feed(b'kept\nthe pin7 here\n'), b'kept\n***\n')
+        long = b'z' * (services.LOG_CHUNK_BYTES + 1)
+        self.assertEqual(mask.feed(long), b'***')
+        self.assertEqual(mask.feed(b'pin7\nnext\n'), b'\nnext\n')
+
+    def test_masks_what_exec_prints(self):
+        with tempfile.TemporaryDirectory() as directory:
+            crun = Path(directory) / 'crun'
+            crun.write_text('#!/bin/sh\necho generated-password\necho generated-password >&2\n')
+            crun.chmod(0o755)
+            supervisor = services.Supervisor(None, {'db': service('db')}, True)
+            supervisor.states['db'] = 'ready'
+            supervisor.secrets.add('generated-password')
+            written = []
+            answer = types.SimpleNamespace(write=lambda kind, data: written.append((kind, data)))
+            with mock.patch.object(services, 'JOIN', ('/bin/sh', '-c', 'exec "$@"')), \
+                    mock.patch.object(services, 'CRUN', (str(crun),)):
+                self.assertEqual(supervisor.execute('db', ['env'], b'', answer), 0)
+            self.assertEqual(sorted(item for item in written if item[1]),
+                             [('err', b'***\n'), ('out', b'***\n')])
+
+    def test_never_repeats_a_value_in_an_error(self):
+        with self.assertRaises(ValueError) as refused:
+            services.text('generated\0password')
+        self.assertNotIn('generated', str(refused.exception))
 
     def test_refuses_open_values_without_a_start_script(self):
         plan = document(service('db', open={'A': [{'name': 'B'}]}), onRequest=False)

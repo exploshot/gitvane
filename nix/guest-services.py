@@ -92,7 +92,7 @@ LIBC = ctypes.CDLL(None, use_errno=True)
 
 def text(value, pattern=None):
     if not isinstance(value, str) or "\0" in value or pattern and not pattern.fullmatch(value):
-        raise ValueError(f"invalid text in the service plan: {value!r}")
+        raise ValueError("invalid text in the service plan")
     return value
 
 
@@ -384,6 +384,73 @@ class RelayServer(socketserver.ThreadingTCPServer):
         self.destination = destination
 
 
+def spans(data, values):
+    found = []
+    for value in values:
+        start = data.find(value)
+        while start >= 0:
+            found.append((start, start + len(value)))
+            start = data.find(value, start + 1)
+    merged = []
+    for start, end in sorted(found):
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    return merged
+
+
+def hidden(line, values):
+    # replacing every occurrence of a short value would give it away
+    if any(len(value) < MASKED_CHARS and value in line for value in values):
+        return MASK
+    shown, done = [], 0
+    for start, end in spans(line, values):
+        shown += [line[done:start], MASK]
+        done = end
+    return b"".join(shown) + line[done:]
+
+
+class Mask:
+    """Hides values in a stream; with values it lets only whole or very long lines pass."""
+
+    def __init__(self, secrets):
+        self.secrets = secrets
+        self.held = b""
+        self.dropping = False
+
+    def feed(self, data):
+        """Returns what may be shown; empty data ends the stream."""
+        rest = self.held + data
+        values = sorted((secret.encode() for secret in self.secrets.copy()), key=len, reverse=True)
+        if not values:
+            self.held = b""
+            return rest
+        *lines, rest = rest.split(b"\n")
+        shown = []
+        for line in lines:
+            shown.append(b"\n" if self.dropping else hidden(line, values) + b"\n")
+            self.dropping = False
+        if self.dropping:
+            rest = b""
+        elif not data:
+            shown.append(hidden(rest, values))
+            rest = b""
+        elif len(rest) > LOG_CHUNK_BYTES:
+            if len(values[-1]) < MASKED_CHARS:
+                # a short value may still follow in this line
+                shown.append(MASK)
+                self.dropping = True
+                rest = b""
+            else:
+                cut = len(rest) - len(values[0]) + 1
+                cut = next((end for start, end in spans(rest, values) if start < cut < end), cut)
+                shown.append(hidden(rest[:cut], values))
+                rest = rest[cut:]
+        self.held = rest
+        return b"".join(shown)
+
+
 def peer_user(connection):
     credentials = connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED,
                                         struct.calcsize("3i"))
@@ -616,23 +683,13 @@ class Supervisor:
                 relay = RelayServer(port["published"], (self.addresses[name], port["container"]))
                 threading.Thread(target=relay.serve_forever, daemon=True).start()
 
-    def masked(self, data):
-        for secret in sorted(self.secrets.copy(), key=len, reverse=True):
-            data = data.replace(secret.encode(), MASK)
-        return data
-
     def forward_log(self, name, stream):
         remaining = MAX_LOG_BYTES
         tail = self.tails.setdefault(name, bytearray())
-        held = b""
+        mask = Mask(self.secrets)
         while True:
             data = os.read(stream.fileno(), LOG_CHUNK_BYTES)
-            held += data
-            cut = len(held)
-            # a value split between two reads is only masked in a whole line
-            if data and self.secrets and len(held) <= LOG_CHUNK_BYTES:
-                cut = held.rfind(b"\n") + 1
-            shown, held = self.masked(held[:cut]), held[cut:]
+            shown = mask.feed(data)
             tail += shown
             del tail[:-KEPT_LOG_BYTES]
             if shown and remaining > 0:
@@ -730,8 +787,7 @@ class Supervisor:
                 if value is None:
                     missing.add(part["name"])
                     continue
-                if len(value) >= MASKED_CHARS:
-                    self.secrets.add(value)
+                self.secrets.update(line for line in value.splitlines() if line)
                 pieces.append(value)
             values[variable] = "".join(pieces)
         return {**service, "environment": {**service["environment"], **values}}, missing
@@ -827,16 +883,16 @@ class Supervisor:
         deadline = time.monotonic() + EXEC_SECONDS
         try:
             with selectors.DefaultSelector() as ready:
-                ready.register(process.stdout, selectors.EVENT_READ, "out")
-                ready.register(process.stderr, selectors.EVENT_READ, "err")
+                for kind, stream in (("out", process.stdout), ("err", process.stderr)):
+                    ready.register(stream, selectors.EVENT_READ, (kind, Mask(self.secrets)))
                 while ready.get_map():
                     if time.monotonic() > deadline or self.stopping.is_set():
                         raise ValueError(f"the command in {name} did not end in time")
                     for key, _ in ready.select(POLL_SECONDS):
                         chunk = os.read(key.fd, LOG_CHUNK_BYTES)
-                        if chunk:
-                            answer.write(key.data, chunk)
-                        else:
+                        kind, mask = key.data
+                        answer.write(kind, mask.feed(chunk))
+                        if not chunk:
                             ready.unregister(key.fileobj)
             return process.wait(max(0, deadline - time.monotonic()))
         finally:

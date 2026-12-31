@@ -4,15 +4,14 @@
     any(target_arch = "aarch64", target_arch = "x86_64")
 ))]
 
-use std::io::{Read, Write};
-use std::path::Path;
-use std::process::{Child, Command, Output, Stdio};
-use std::time::{Duration, Instant};
+#[path = "support/child.rs"]
+mod child;
+use child::{DEADLINE, POLL, invoke};
 
-const DEADLINE: Duration = Duration::from_secs(15);
-const REAP_DEADLINE: Duration = Duration::from_secs(3);
-const OUTPUT_LIMIT: u64 = 4097;
-const POLL: Duration = Duration::from_millis(10);
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
 const DAEMON_BINARY: &str = env!("CARGO_BIN_EXE_gitvane-daemon");
 const COPY_COMMAND: &str = "cp";
 const EXECUTABLE_MODE: u32 = 0o700;
@@ -61,68 +60,6 @@ fn assert_nonce_ready(bytes: &[u8]) {
     assert!(nonce.iter().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte)));
 }
 
-struct Running(Child);
-impl Drop for Running {
-    fn drop(&mut self) {
-        if matches!(self.0.try_wait(), Ok(Some(_))) {
-            return;
-        }
-        let _ = self.0.kill();
-        let end = Instant::now() + REAP_DEADLINE;
-        while Instant::now() < end {
-            if matches!(self.0.try_wait(), Ok(Some(_))) {
-                return;
-            }
-            std::thread::sleep(POLL);
-        }
-    }
-}
-fn spawn(binary: &Path, arguments: &[&str]) -> Running {
-    Running(
-        Command::new(binary)
-            .args(arguments)
-            .env_clear()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap(),
-    )
-}
-fn finish(mut child: Running) -> Output {
-    let stdout = child.0.stdout.take().unwrap();
-    let stderr = child.0.stderr.take().unwrap();
-    let readers = [
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            stdout.take(OUTPUT_LIMIT).read_to_end(&mut bytes).unwrap();
-            bytes
-        }),
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            stderr.take(OUTPUT_LIMIT).read_to_end(&mut bytes).unwrap();
-            bytes
-        }),
-    ];
-    let deadline = Instant::now() + DEADLINE;
-    let status = loop {
-        if let Some(status) = child.0.try_wait().unwrap() {
-            break status;
-        }
-        assert!(Instant::now() < deadline, "preparation child failed to exit");
-        std::thread::sleep(POLL);
-    };
-    for reader in &readers {
-        while !reader.is_finished() {
-            assert!(Instant::now() < deadline, "preparation output pipe failed to drain");
-            std::thread::sleep(POLL);
-        }
-    }
-    let [stdout, stderr] = readers.map(|reader| reader.join().unwrap());
-    assert!(stdout.len() < OUTPUT_LIMIT as usize);
-    assert!(stderr.len() < OUTPUT_LIMIT as usize);
-    Output { status, stdout, stderr }
-}
 fn stage_executable(destination: &Path, image: &[u8]) {
     let status = Command::new(COPY_COMMAND)
         .arg("--")
@@ -138,16 +75,6 @@ fn stage_executable(destination: &Path, image: &[u8]) {
     assert_eq!(fs::symlink_metadata(destination).unwrap().nlink(), 1);
     fs::set_permissions(destination, fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
 }
-fn invoke(binary: &Path, arguments: &[&str], frame: &[u8]) -> Output {
-    let mut child = spawn(binary, arguments);
-    let mut input = child.0.stdin.take().unwrap();
-    if !frame.is_empty() {
-        let _ = input.write_all(frame);
-    }
-    drop(input);
-    finish(child)
-}
-
 use daemon_binding::{RepositoryOperation, RepositoryResult};
 use providers_remote::{
     AuthSecret, RemoteClient, SshDaemonLauncher, SshLauncherConfig, TransportLimits,

@@ -229,11 +229,10 @@ fn interpolate(
         } else if let Some(argument) = operator.strip_prefix(":+") {
             output.push_str(filled.map_or("", |_| argument));
             continue;
-        } else if let Some(argument) = operator.strip_prefix('+') {
+        } else {
+            let argument = operator.strip_prefix('+')?;
             output.push_str(set.map_or("", |_| argument));
             continue;
-        } else {
-            return None;
         };
         match value.map(String::as_str).or(fallback) {
             Some(value) => output.push_str(value),

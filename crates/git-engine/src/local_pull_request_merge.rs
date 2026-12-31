@@ -14,10 +14,10 @@ use crate::local_pull_request::{
     LocalPullRequestCorruption, LocalPullRequestForMerge, MarkLocalPullRequestMergedOutcome,
     local_pull_request_for_merge, prepare_local_pull_request_merge,
 };
-use crate::merge::index_from_tree_merge;
+use crate::merge::{index_from_tree_merge, run_post_merge_hook};
 use crate::open_change::OpenChange;
 use crate::operation_state::MergeState;
-use crate::programs::hooks::{HookCall, HookName, HookOutcome, run_hook};
+use crate::programs::hooks::HookName;
 use crate::repository::{git_err, observed_ref_target};
 use crate::sequence_state::repository_operation_in_progress;
 use crate::structural_replay;
@@ -30,7 +30,6 @@ use crate::{LocalPullRequestId, LocalPullRequestState, list_worktrees};
 use crate::{branch_integration::short_branch_name, ref_prefixes::LOCAL_BRANCH_REF_PREFIX};
 
 pub const MAX_LOCAL_MERGE_CONFLICT_PATHS: usize = 256;
-pub const MAX_LOCAL_MERGE_CONFLICT_PATH_BYTES: usize = 4096;
 pub const MAX_LOCAL_MERGE_FAILED_CHECKS: usize = 256;
 pub const MAX_LOCAL_MERGE_INDEX_ENTRIES: usize = 200_000;
 pub const MAX_LOCAL_MERGE_CHECK_NAME_BYTES: usize = 1024;
@@ -567,23 +566,6 @@ fn commit_in_worktree(
             let written = commit_index(&worktree, environment, draft)?;
             Ok(written.oid)
         }
-    }
-}
-
-fn run_post_merge_hook(
-    repo: &Repository,
-    environment: GitEnvironmentPolicy,
-    squash: bool,
-) -> Result<(), Error> {
-    let call = HookCall {
-        name: HookName::PostMerge,
-        arguments: vec![std::ffi::OsString::from(if squash { "1" } else { "0" })],
-        input: None,
-        environment: Vec::new(),
-    };
-    match run_hook(repo, environment, call, None)? {
-        HookOutcome::Absent | HookOutcome::Ignored(_) | HookOutcome::Passed(_) => Ok(()),
-        HookOutcome::Refused(_) => Ok(()),
     }
 }
 

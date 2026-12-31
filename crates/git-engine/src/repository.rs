@@ -1,20 +1,16 @@
 use crate::caller_config::{GLOBAL_FILE, HOME};
 use crate::validation::canonical_input_path;
-#[cfg(unix)]
-use flate2::{Compression, write::ZlibEncoder};
 #[cfg(not(target_os = "macos"))]
 use git2::RepositoryOpenFlags;
-use git2::{Config, ErrorCode, ObjectType, Oid, Repository, Worktree};
+use git2::{Config, ErrorCode, Repository, Worktree};
 use shared_errors::Error;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::OsStr;
 #[cfg(unix)]
-use std::io::Write;
-#[cfg(unix)]
 use std::os::fd::AsRawFd;
 #[cfg(unix)]
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
@@ -68,34 +64,6 @@ pub(crate) fn first_parent_tree<'repo>(
 #[derive(Debug, Clone, Copy)]
 enum MetadataCause {
     #[cfg(unix)]
-    CacheObjectKind,
-    #[cfg(unix)]
-    CacheObjectFanoutIdentity,
-    #[cfg(not(unix))]
-    CacheObjectWritingPlatform,
-    #[cfg(unix)]
-    CachePathDirectoryIdentity,
-    #[cfg(unix)]
-    CacheGitdirIdentity,
-    #[cfg(unix)]
-    CacheCommonDirectoryIdentity,
-    #[cfg(unix)]
-    CacheObjectsDirectoryIdentity,
-    #[cfg(not(unix))]
-    CacheVerificationPlatform,
-    #[cfg(not(unix))]
-    CacheReadDatabasePlatform,
-    #[cfg(not(unix))]
-    CacheReferenceWritingPlatform,
-    #[cfg(unix)]
-    CacheReferenceName,
-    #[cfg(unix)]
-    CacheReferenceComponents,
-    #[cfg(not(unix))]
-    CacheRemoteWritingPlatform,
-    #[cfg(unix)]
-    CacheRemoteUrl,
-    #[cfg(unix)]
     WriteGuardCheckoutDirectoryIdentity,
     #[cfg(unix)]
     WriteGuardGitdirIdentity,
@@ -142,14 +110,6 @@ enum MetadataCause {
     LinkedGitdirIdentity,
     #[cfg(target_os = "macos")]
     PinnedDirectoryIdentity,
-    #[cfg(not(unix))]
-    CacheOpenPlatform,
-    #[cfg(not(unix))]
-    CacheCreatePlatform,
-    #[cfg(unix)]
-    CreatedCacheDirectoryIdentity,
-    #[cfg(unix)]
-    CacheRepositoryKind,
     AdmittedCheckoutDirectoryIdentity,
     AdmittedCheckoutSymlink,
     AdmittedCheckoutPathIdentity,
@@ -201,11 +161,8 @@ enum MetadataPathRole {
     GitDirectory,
     CommonDirectory,
     Worktree,
-    CacheDirectory,
     #[cfg(unix)]
     ObjectsDirectory,
-    #[cfg(unix)]
-    ObjectFanoutDirectory,
     #[cfg(unix)]
     GitDirectoryEntry,
     #[cfg(target_os = "macos")]
@@ -226,11 +183,8 @@ impl MetadataPathRole {
             Self::GitDirectory => "Git directory",
             Self::CommonDirectory => "common directory",
             Self::Worktree => "worktree",
-            Self::CacheDirectory => "cache directory",
             #[cfg(unix)]
             Self::ObjectsDirectory => "objects directory",
-            #[cfg(unix)]
-            Self::ObjectFanoutDirectory => "object fanout directory",
             #[cfg(unix)]
             Self::GitDirectoryEntry => "Git directory entry",
             #[cfg(target_os = "macos")]
@@ -251,11 +205,7 @@ impl MetadataCause {
     fn path_role(self) -> MetadataPathRole {
         match self {
             #[cfg(unix)]
-            Self::CacheObjectFanoutIdentity => MetadataPathRole::ObjectFanoutDirectory,
-            #[cfg(unix)]
-            Self::CacheObjectsDirectoryIdentity | Self::WriteGuardObjectsDirectoryIdentity => {
-                MetadataPathRole::ObjectsDirectory
-            }
+            Self::WriteGuardObjectsDirectoryIdentity => MetadataPathRole::ObjectsDirectory,
             Self::BoundRepositoryGitdirIdentity
             | Self::BoundBareCheckoutGitdirPath
             | Self::BoundBareCheckoutGitdirIdentity
@@ -265,8 +215,7 @@ impl MetadataCause {
             | Self::WorktreeBindingGitdirMetadataIdentity
             | Self::SubprocessGitdirMetadataIdentity => MetadataPathRole::GitDirectory,
             #[cfg(unix)]
-            Self::CacheGitdirIdentity
-            | Self::WriteGuardGitdirIdentity
+            Self::WriteGuardGitdirIdentity
             | Self::SelectedGitdirIdentity
             | Self::LinkedGitdirIdentity
             | Self::SequencerRepositoryGitdirPath => MetadataPathRole::GitDirectory,
@@ -279,9 +228,9 @@ impl MetadataCause {
             | Self::WorktreeBindingCommonMetadataIdentity
             | Self::SubprocessCommonMetadataIdentity => MetadataPathRole::CommonDirectory,
             #[cfg(unix)]
-            Self::CacheCommonDirectoryIdentity
-            | Self::WriteGuardCommonDirectoryIdentity
-            | Self::SequencerRepositoryCommonPath => MetadataPathRole::CommonDirectory,
+            Self::WriteGuardCommonDirectoryIdentity | Self::SequencerRepositoryCommonPath => {
+                MetadataPathRole::CommonDirectory
+            }
             #[cfg(target_os = "macos")]
             Self::PinnedCommonDirectoryIdentity => MetadataPathRole::CommonDirectory,
             #[cfg(not(target_os = "macos"))]
@@ -324,22 +273,6 @@ impl MetadataCause {
             Self::GitEntryType => MetadataPathRole::GitDirectoryEntry,
             #[cfg(target_os = "macos")]
             Self::PinnedDirectoryIdentity => MetadataPathRole::PinnedDirectory,
-            #[cfg(unix)]
-            Self::CacheObjectKind
-            | Self::CachePathDirectoryIdentity
-            | Self::CacheReferenceName
-            | Self::CacheReferenceComponents
-            | Self::CacheRemoteUrl
-            | Self::CreatedCacheDirectoryIdentity
-            | Self::CacheRepositoryKind => MetadataPathRole::CacheDirectory,
-            #[cfg(not(unix))]
-            Self::CacheObjectWritingPlatform
-            | Self::CacheVerificationPlatform
-            | Self::CacheReadDatabasePlatform
-            | Self::CacheReferenceWritingPlatform
-            | Self::CacheRemoteWritingPlatform
-            | Self::CacheOpenPlatform
-            | Self::CacheCreatePlatform => MetadataPathRole::CacheDirectory,
         }
     }
 }
@@ -423,345 +356,15 @@ fn repository_metadata_mismatch(
     Ok(())
 }
 
-fn cache_metadata_changed(cause: MetadataCause, _cache: &Path, checked: &Path) -> Error {
-    metadata_changed(cause, checked)
-}
 const OPEN_OPERATION: &str = "open";
 #[cfg(unix)]
 const FD_DIRECTORY_PREFIX: &str = "/dev/fd";
 const INDEX_FILE_NAME: &str = "index";
 #[cfg(unix)]
-const PINNED_PATH_NOT_UTF8: &str = "pinned directory path is not valid UTF-8";
 const OBJECTS_DIRECTORY_NAME: &str = "objects";
 const GIT_DIRECTORY_ENTRY: &str = ".git";
 const GIT_DIRECTORY_POINTER_PREFIX: &str = "gitdir:";
-#[cfg(unix)]
-const LOCAL_CHECK_HEAD: &str = "HEAD";
-#[cfg(unix)]
-const LOCAL_CHECK_HEAD_CONTENT: &[u8] = b"ref: refs/heads/main\n";
-#[cfg(unix)]
-const LOCAL_CHECK_CONFIG_CONTENT: &[u8] = b"[core]\n\trepositoryformatversion = 0\n\tbare = true\n";
-#[cfg(unix)]
-const LOCAL_CHECK_REFS: &str = "refs";
-#[cfg(unix)]
-const LOCAL_CHECK_HEADS: &str = "heads";
-#[cfg(unix)]
-const LOCAL_CHECK_TAGS: &str = "tags";
-#[cfg(unix)]
-const LOCAL_CHECK_INFO: &str = "info";
-#[cfg(unix)]
-const LOCAL_CHECK_PACK: &str = "pack";
-#[cfg(unix)]
-const OBJECT_FANOUT_PREFIX_LENGTH: usize = 2;
-#[cfg(unix)]
-const OBJECT_TEMP_RANDOM_BYTES: usize = 16;
-#[cfg(unix)]
-const OBJECT_TEMP_PREFIX: &str = "tmp-";
 const EXTERNAL_INDEX_UNSUPPORTED: &str = "conflict resolution does not support an external index";
-const LOCAL_CHECK_CACHE_OPERATION: &str = "stage_local_check_git_revision";
-#[cfg(unix)]
-const LOCAL_CHECK_CONFIG: &str = "config";
-#[cfg(unix)]
-const LOCAL_CHECK_FETCH: &str = "+refs/heads/*:refs/remotes/origin/*";
-#[cfg(unix)]
-const LOCAL_CHECK_ORIGIN: &str = "origin";
-#[cfg(unix)]
-const LOCAL_CHECK_FILE_MODE: rustix::fs::Mode =
-    rustix::fs::Mode::RUSR.union(rustix::fs::Mode::WUSR);
-
-pub(crate) struct LocalCheckCacheRepository {
-    pub(crate) repository: Repository,
-    pub(crate) path: PathBuf,
-    #[cfg(unix)]
-    pin: std::fs::File,
-    #[cfg(unix)]
-    objects_pin: std::fs::File,
-}
-
-impl LocalCheckCacheRepository {
-    pub(crate) fn write_pinned_object(&self, kind: ObjectType, data: &[u8]) -> Result<Oid, Error> {
-        #[cfg(unix)]
-        {
-            use rustix::fs::{AtFlags, Mode, OFlags, mkdirat, openat, renameat, unlinkat};
-
-            self.verify()?;
-            if !kind.is_loose() {
-                return Err(cache_metadata_changed(
-                    MetadataCause::CacheObjectKind,
-                    &self.path,
-                    &self.path,
-                ));
-            }
-            let oid = Oid::hash_object_ext(kind, data, self.repository.object_format())
-                .map_err(|error| self.cache_io(error))?;
-            let hex = oid.to_string();
-            let (prefix, suffix) = hex.split_at(OBJECT_FANOUT_PREFIX_LENGTH);
-            match mkdirat(&self.objects_pin, prefix, Mode::RWXU) {
-                Ok(()) | Err(rustix::io::Errno::EXIST) => {}
-                Err(error) => return Err(self.cache_io(error)),
-            }
-            let fanout = std::fs::File::from(
-                openat(
-                    &self.objects_pin,
-                    prefix,
-                    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                    Mode::empty(),
-                )
-                .map_err(|error| self.cache_io(error))?,
-            );
-            let mut random = [0_u8; OBJECT_TEMP_RANDOM_BYTES];
-            getrandom::fill(&mut random).map_err(|error| self.cache_io(error))?;
-            let suffix_random = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-            let temporary_name = format!("{OBJECT_TEMP_PREFIX}{suffix_random}");
-            let mut temporary = std::fs::File::from(
-                openat(
-                    &fanout,
-                    temporary_name.as_str(),
-                    OFlags::CREATE
-                        | OFlags::EXCL
-                        | OFlags::WRONLY
-                        | OFlags::NOFOLLOW
-                        | OFlags::CLOEXEC,
-                    LOCAL_CHECK_FILE_MODE,
-                )
-                .map_err(|error| self.cache_io(error))?,
-            );
-            let written = (|| {
-                let mut compressed = ZlibEncoder::new(&mut temporary, Compression::default());
-                compressed
-                    .write_all(format!("{} {}\0", kind.str(), data.len()).as_bytes())
-                    .map_err(|error| self.cache_io(error))?;
-                compressed.write_all(data).map_err(|error| self.cache_io(error))?;
-                compressed.finish().map_err(|error| self.cache_io(error))?;
-                temporary.sync_all().map_err(|error| self.cache_io(error))?;
-                renameat(&fanout, temporary_name.as_str(), &fanout, suffix)
-                    .map_err(|error| self.cache_io(error))
-            })();
-            if written.is_err() {
-                unlinkat(&fanout, temporary_name.as_str(), AtFlags::empty())
-                    .map_err(|error| self.cache_io(error))?;
-            }
-            written?;
-            fanout.sync_all().map_err(|error| self.cache_io(error))?;
-            let current = std::fs::File::from(
-                openat(
-                    &self.objects_pin,
-                    prefix,
-                    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                    Mode::empty(),
-                )
-                .map_err(|error| self.cache_io(error))?,
-            );
-            if file_identity(&current)? != file_identity(&fanout)? {
-                return Err(cache_metadata_changed(
-                    MetadataCause::CacheObjectFanoutIdentity,
-                    &self.path,
-                    &self.path.join(OBJECTS_DIRECTORY_NAME).join(prefix),
-                ));
-            }
-            self.verify()?;
-            Ok(oid)
-        }
-        #[cfg(not(unix))]
-        {
-            Err(cache_metadata_changed(
-                MetadataCause::CacheObjectWritingPlatform,
-                &self.path,
-                &self.path,
-            ))
-        }
-    }
-
-    pub(crate) fn verify(&self) -> Result<(), Error> {
-        #[cfg(unix)]
-        {
-            let identity = |file: &std::fs::File| {
-                file_identity(file)
-                    .map_err(|error| local_check_cache_error(&self.path, error.to_string()))
-            };
-            let expected = identity(&self.pin)?;
-            for (directory, cause) in [
-                (self.path.as_path(), MetadataCause::CachePathDirectoryIdentity),
-                (self.repository.path(), MetadataCause::CacheGitdirIdentity),
-                (self.repository.commondir(), MetadataCause::CacheCommonDirectoryIdentity),
-            ] {
-                let actual = open_local_check_cache_directory(directory)?;
-                if identity(&actual)? != expected {
-                    return Err(cache_metadata_changed(cause, &self.path, directory));
-                }
-            }
-            let objects =
-                open_local_check_cache_directory(&self.path.join(OBJECTS_DIRECTORY_NAME))?;
-            if identity(&objects)? != identity(&self.objects_pin)? {
-                return Err(cache_metadata_changed(
-                    MetadataCause::CacheObjectsDirectoryIdentity,
-                    &self.path,
-                    &self.path.join(OBJECTS_DIRECTORY_NAME),
-                ));
-            }
-            Ok(())
-        }
-        #[cfg(not(unix))]
-        Err(cache_metadata_changed(
-            MetadataCause::CacheVerificationPlatform,
-            &self.path,
-            &self.path,
-        ))
-    }
-
-    pub(crate) fn attach_pinned_read_database(&self) -> Result<(), Error> {
-        #[cfg(unix)]
-        {
-            self.verify()?;
-            let path = pinned_directory_path(&self.objects_pin)?;
-            let alternate = path
-                .to_str()
-                .ok_or_else(|| local_check_cache_error(&self.path, PINNED_PATH_NOT_UTF8))?;
-            let odb = git2::Odb::new_ext(self.repository.object_format())
-                .map_err(|error| local_check_cache_error(&self.path, error.to_string()))?;
-            odb.add_disk_alternate(alternate)
-                .map_err(|error| local_check_cache_error(&self.path, error.to_string()))?;
-            self.repository
-                .set_odb(&odb)
-                .map_err(|error| local_check_cache_error(&self.path, error.to_string()))?;
-            confirm_pinned_directory_path(&self.objects_pin, &path)?;
-            self.verify()
-        }
-        #[cfg(not(unix))]
-        Err(cache_metadata_changed(
-            MetadataCause::CacheReadDatabasePlatform,
-            &self.path,
-            &self.path,
-        ))
-    }
-
-    pub(crate) fn update_reference(&self, name: &str, oid: Oid) -> Result<(), Error> {
-        self.verify()?;
-        #[cfg(unix)]
-        self.write_pinned_reference(name, oid)?;
-        #[cfg(not(unix))]
-        return Err(cache_metadata_changed(
-            MetadataCause::CacheReferenceWritingPlatform,
-            &self.path,
-            &self.path,
-        ));
-        self.verify()
-    }
-
-    #[cfg(unix)]
-    fn write_pinned_reference(&self, name: &str, oid: Oid) -> Result<(), Error> {
-        use rustix::fs::{Mode, OFlags, mkdirat, openat};
-
-        if !name.starts_with("refs/") || !git2::Reference::is_valid_name(name) {
-            return Err(cache_metadata_changed(
-                MetadataCause::CacheReferenceName,
-                &self.path,
-                &self.path,
-            ));
-        }
-        let mut directory = self.pin.try_clone().map_err(|error| self.cache_io(error))?;
-        let mut parts = name.split('/').peekable();
-        while let Some(part) = parts.next() {
-            if parts.peek().is_none() {
-                return self.atomic_pinned_write(&directory, part, |file| {
-                    file.write_all(format!("{oid}\n").as_bytes())
-                        .map_err(|error| self.cache_io(error))
-                });
-            }
-            match mkdirat(&directory, part, Mode::RWXU) {
-                Ok(()) | Err(rustix::io::Errno::EXIST) => {}
-                Err(error) => return Err(self.cache_io(error)),
-            }
-            directory = std::fs::File::from(
-                openat(
-                    &directory,
-                    part,
-                    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                    Mode::empty(),
-                )
-                .map_err(|error| self.cache_io(error))?,
-            );
-        }
-        Err(cache_metadata_changed(MetadataCause::CacheReferenceComponents, &self.path, &self.path))
-    }
-
-    pub(crate) fn add_remote(&self, url: &str) -> Result<(), Error> {
-        self.verify()?;
-        #[cfg(unix)]
-        self.write_pinned_remote(url)?;
-        #[cfg(not(unix))]
-        return Err(cache_metadata_changed(
-            MetadataCause::CacheRemoteWritingPlatform,
-            &self.path,
-            &self.path,
-        ));
-        self.verify()
-    }
-
-    #[cfg(unix)]
-    fn write_pinned_remote(&self, url: &str) -> Result<(), Error> {
-        use rustix::fs::{Mode, OFlags, openat};
-
-        if url.chars().any(char::is_control) {
-            return Err(cache_metadata_changed(
-                MetadataCause::CacheRemoteUrl,
-                &self.path,
-                &self.path,
-            ));
-        }
-        let quoted_url = url.replace('\\', "\\\\").replace('"', "\\\"");
-        let mut original = std::fs::File::from(
-            openat(
-                &self.pin,
-                LOCAL_CHECK_CONFIG,
-                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::empty(),
-            )
-            .map_err(|error| self.cache_io(error))?,
-        );
-        self.atomic_pinned_write(&self.pin, LOCAL_CHECK_CONFIG, |file| {
-            std::io::copy(&mut original, &mut *file).map_err(|error| self.cache_io(error))?;
-            write!(file, "\n[remote \"{LOCAL_CHECK_ORIGIN}\"]\n\turl = \"{quoted_url}\"\n\tfetch = {LOCAL_CHECK_FETCH}\n")
-                .map_err(|error| self.cache_io(error))
-        })
-    }
-
-    #[cfg(unix)]
-    fn atomic_pinned_write(
-        &self,
-        directory: &std::fs::File,
-        name: &str,
-        write: impl FnOnce(&mut std::fs::File) -> Result<(), Error>,
-    ) -> Result<(), Error> {
-        use rustix::fs::{AtFlags, OFlags, openat, renameat, unlinkat};
-
-        let lock_name = format!("{name}.lock");
-        let descriptor = openat(
-            directory,
-            lock_name.as_str(),
-            OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            LOCAL_CHECK_FILE_MODE,
-        )
-        .map_err(|error| self.cache_io(error))?;
-        let mut file = std::fs::File::from(descriptor);
-        let result = (|| {
-            write(&mut file)?;
-            file.sync_all().map_err(|error| self.cache_io(error))?;
-            renameat(directory, lock_name.as_str(), directory, name)
-                .map_err(|error| self.cache_io(error))
-        })();
-        if result.is_err() {
-            unlinkat(directory, lock_name.as_str(), AtFlags::empty())
-                .map_err(|error| self.cache_io(error))?;
-        }
-        result
-    }
-
-    #[cfg(unix)]
-    fn cache_io(&self, error: impl std::fmt::Display) -> Error {
-        local_check_cache_error(&self.path, error.to_string())
-    }
-}
 #[cfg(unix)]
 const PINNED_REPOSITORY_BINDING_REQUIRED: &str = "pinned repository requires a binding";
 #[cfg(target_os = "macos")]
@@ -2149,137 +1752,6 @@ pub(crate) fn open_captured_repository(
     operation: &'static str,
 ) -> Result<Repository, Error> {
     open_repository_directory(Path::new(repository_id), operation)
-}
-
-pub(crate) fn open_local_check_cache_repository(
-    path: &Path,
-) -> Result<LocalCheckCacheRepository, Error> {
-    #[cfg(unix)]
-    {
-        let pinned = open_local_check_cache_directory(path)?;
-        let repository = Repository::open_bare(path)
-            .map_err(|error| local_check_cache_error(path, error.to_string()))?;
-        if !repository.is_bare() || repository.workdir().is_some() {
-            return Err(cache_metadata_changed(MetadataCause::CacheRepositoryKind, path, path));
-        }
-        let pinned_path = pinned_directory_path(&pinned)?;
-        let objects_pin =
-            open_local_check_cache_directory(&pinned_path.join(OBJECTS_DIRECTORY_NAME))?;
-        confirm_pinned_directory_path(&pinned, &pinned_path)?;
-        let guarded = LocalCheckCacheRepository {
-            repository,
-            path: path.to_path_buf(),
-            pin: pinned,
-            objects_pin,
-        };
-        guarded.verify()?;
-        Ok(guarded)
-    }
-    #[cfg(not(unix))]
-    Err(cache_metadata_changed(MetadataCause::CacheOpenPlatform, path, path))
-}
-
-pub(crate) fn open_or_create_local_check_cache_repository(
-    destination: &Path,
-    name: &OsStr,
-) -> Result<LocalCheckCacheRepository, Error> {
-    #[cfg(unix)]
-    {
-        use rustix::fs::{Mode, OFlags, mkdirat, openat};
-
-        std::fs::create_dir_all(destination)
-            .map_err(|error| local_check_cache_error(destination, error.to_string()))?;
-        let parent = open_local_check_cache_directory(destination)?;
-        let target = destination.join(name);
-        let created = match mkdirat(&parent, name, Mode::RWXU) {
-            Ok(()) => true,
-            Err(rustix::io::Errno::EXIST) => false,
-            Err(error) => return Err(local_check_cache_error(&target, error.to_string())),
-        };
-        let pin = std::fs::File::from(
-            openat(
-                &parent,
-                name,
-                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::empty(),
-            )
-            .map_err(|error| local_check_cache_error(&target, error.to_string()))?,
-        );
-        if created {
-            initialize_local_check_cache_repository(&pin, &target)?;
-        }
-        let guarded = open_local_check_cache_repository(&target)?;
-        if file_identity(&pin)? != file_identity(&guarded.pin)? {
-            return Err(cache_metadata_changed(
-                MetadataCause::CreatedCacheDirectoryIdentity,
-                &target,
-                &target,
-            ));
-        }
-        guarded.verify()?;
-        Ok(guarded)
-    }
-    #[cfg(not(unix))]
-    Err(cache_metadata_changed(MetadataCause::CacheCreatePlatform, destination, destination))
-}
-
-#[cfg(unix)]
-fn initialize_local_check_cache_repository(pin: &std::fs::File, path: &Path) -> Result<(), Error> {
-    use rustix::fs::{Mode, OFlags, mkdirat, openat};
-
-    let create_directory = |parent: &std::fs::File, name: &str| {
-        mkdirat(parent, name, Mode::RWXU)
-            .map_err(|error| local_check_cache_error(path, error.to_string()))?;
-        Ok::<_, Error>(std::fs::File::from(
-            openat(
-                parent,
-                name,
-                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::empty(),
-            )
-            .map_err(|error| local_check_cache_error(path, error.to_string()))?,
-        ))
-    };
-    let objects = create_directory(pin, OBJECTS_DIRECTORY_NAME)?;
-    create_directory(&objects, LOCAL_CHECK_INFO)?;
-    create_directory(&objects, LOCAL_CHECK_PACK)?;
-    let refs = create_directory(pin, LOCAL_CHECK_REFS)?;
-    create_directory(&refs, LOCAL_CHECK_HEADS)?;
-    create_directory(&refs, LOCAL_CHECK_TAGS)?;
-    for (name, content) in [
-        (LOCAL_CHECK_HEAD, LOCAL_CHECK_HEAD_CONTENT),
-        (LOCAL_CHECK_CONFIG, LOCAL_CHECK_CONFIG_CONTENT),
-    ] {
-        let descriptor = openat(
-            pin,
-            name,
-            OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            LOCAL_CHECK_FILE_MODE,
-        )
-        .map_err(|error| local_check_cache_error(path, error.to_string()))?;
-        let mut file = std::fs::File::from(descriptor);
-        file.write_all(content)
-            .map_err(|error| local_check_cache_error(path, error.to_string()))?;
-        file.sync_all().map_err(|error| local_check_cache_error(path, error.to_string()))?;
-    }
-    pin.sync_all().map_err(|error| local_check_cache_error(path, error.to_string()))
-}
-
-#[cfg(unix)]
-fn open_local_check_cache_directory(path: &Path) -> Result<std::fs::File, Error> {
-    std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
-        .open(path)
-        .map_err(|error| local_check_cache_error(path, error.to_string()))
-}
-
-fn local_check_cache_error(path: &Path, detail: impl Into<String>) -> Error {
-    Error::Repo {
-        operation: LOCAL_CHECK_CACHE_OPERATION,
-        path: Some(path.to_path_buf()),
-        detail: detail.into(),
-    }
 }
 
 pub(crate) fn open_repository_worktree(

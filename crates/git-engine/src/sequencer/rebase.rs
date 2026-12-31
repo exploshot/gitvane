@@ -44,7 +44,7 @@ use crate::{
 };
 
 use super::cherry::{ChangeId, commit_change_id};
-use super::pick::append_signoff;
+use super::pick::{append_signoff, config_contents, config_escape};
 use super::todo::{self, Command, Line};
 use super::{messages, plan};
 
@@ -599,7 +599,7 @@ impl Session<'_> {
         let key =
             signing.strip_prefix("-S").ok_or_else(|| failure("invalid rebase signing option"))?;
         let previous = self.repo.config().map_err(git_failure)?;
-        let mut contents = config_contents(&previous)?;
+        let mut contents = config_contents(&previous, OPERATION)?;
         contents.push_str("[commit]\ngpgSign = true\n");
         if !key.is_empty() {
             contents.push_str(&format!("[user]\nsigningKey = \"{}\"\n", config_escape(key)));
@@ -1902,48 +1902,6 @@ fn report_autostash(result: AutostashEnd) -> Result<(), Error> {
             Err(Error::RebasedLocalChanges { left: RebasedLeft::ConflictsKeptInStash })
         }
     }
-}
-
-fn config_escape(value: &str) -> String {
-    value
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
-        .replace('\t', "\\t")
-        .replace('\u{8}', "\\b")
-}
-
-fn config_contents(config: &Config) -> Result<String, Error> {
-    let mut contents = String::new();
-    let mut entries = config.entries(None).map_err(git_failure)?;
-    while let Some(entry) = entries.next() {
-        let entry = entry.map_err(git_failure)?;
-        let name = entry.name().map_err(git_failure)?;
-        let (section, rest) =
-            name.split_once('.').ok_or_else(|| failure("invalid configuration key"))?;
-        if section.eq_ignore_ascii_case("include") || section.eq_ignore_ascii_case("includeif") {
-            continue;
-        }
-        let (subsection, key) = match rest.rsplit_once('.') {
-            Some((subsection, key)) => (Some(subsection), key),
-            None => (None, rest),
-        };
-        contents.push('[');
-        contents.push_str(section);
-        if let Some(subsection) = subsection {
-            contents.push_str(&format!(" \"{}\"", config_escape(subsection)));
-        }
-        contents.push_str("]\n");
-        contents.push_str(key);
-        if entry.has_value() {
-            contents.push_str(&format!(
-                " = \"{}\"",
-                config_escape(entry.value().map_err(git_failure)?)
-            ));
-        }
-        contents.push('\n');
-    }
-    Ok(contents)
 }
 
 fn git_failure(error: git2::Error) -> Error {

@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use git_engine::{
     CommitGraphRefSnapshot, GraphPageLimits, GraphPageSession, capture_commit_graph_refs,
     capture_commit_history_snapshot, get_commit_graph_from_snapshot, stream_commit_history,
-    stream_first_parent_history, with_repository_binding,
+    with_repository_binding,
 };
 use git2::{Oid, Repository};
 use shared_errors::Error;
@@ -76,17 +76,6 @@ fn captured_reads_refuse_replaced_main_git_directory() {
         ));
         assert!(matches!(
             stream_commit_history(&history, 1, || Ok(()), |_, _| Ok(())),
-            Err(Error::RepositoryMetadataChanged { role: "common directory", path })
-                if path == gitdir
-        ));
-        assert!(matches!(
-            stream_first_parent_history(
-                &history,
-                "refs/heads/main",
-                &original.to_string(),
-                || Ok(()),
-                |_| Ok(()),
-            ),
             Err(Error::RepositoryMetadataChanged { role: "common directory", path })
                 if path == gitdir
         ));

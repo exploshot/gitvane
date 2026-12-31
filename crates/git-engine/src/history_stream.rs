@@ -243,152 +243,24 @@ fn snapshot_identity(
         .to_string())
 }
 
-const FIRST_PARENT_OPERATION: &str = "stream_first_parent_history";
-const MAX_PIN_REF_BYTES: usize = 1024;
-
-impl CommitHistorySnapshot {
-    pub fn bound_pin_tip(&self, full_name: &str, expected_tip: &str) -> Result<Oid, Error> {
-        if full_name.len() > MAX_PIN_REF_BYTES
-            || !full_name.starts_with("refs/")
-            || !git2::Reference::is_valid_name(full_name)
-        {
-            return Err(invalid("invalid pinned reference name"));
-        }
-        let expected = crate::validation::parse_oid(expected_tip)
-            .map_err(|_| invalid("invalid pinned commit OID"))?;
-        if expected.to_string() != expected_tip {
-            return Err(invalid("pinned commit OID is not canonical"));
-        }
-        let tip = self
-            .all_refs
-            .tips()
-            .iter()
-            .find(|tip| tip.name() == full_name)
-            .ok_or_else(|| invalid("pinned reference is absent from captured history"))?;
-        if tip.target_oid() != expected_tip {
-            return Err(invalid("pinned reference does not match captured commit"));
-        }
-        Ok(expected)
-    }
-}
-
-pub fn stream_first_parent_history<C, E>(
-    snapshot: &CommitHistorySnapshot,
-    full_name: &str,
-    expected_tip: &str,
-    mut checkpoint: C,
-    mut emit: E,
-) -> Result<u64, Error>
-where
-    C: FnMut() -> Result<(), Error>,
-    E: FnMut(Oid) -> Result<(), Error>,
-{
-    checkpoint()?;
-    let mut current = snapshot.bound_pin_tip(full_name, expected_tip)?;
-    let repo = open_captured_repository(snapshot.repository_id(), FIRST_PARENT_OPERATION)?;
-    let shallow = snapshot
-        .all_refs
-        .shallow_boundaries()
-        .map(|oid| crate::validation::parse_repository_oid(&repo, oid))
-        .collect::<Result<HashSet<_>, _>>()
-        .map_err(|error| git_err(FIRST_PARENT_OPERATION, error))?;
-    checkpoint()?;
-    let odb = repo.odb().map_err(|error| git_err(FIRST_PARENT_OPERATION, error))?;
-    let mut count = 0u64;
-    loop {
-        checkpoint()?;
-        let (bytes, kind) =
-            odb.read_header(current).map_err(|error| git_err(FIRST_PARENT_OPERATION, error))?;
-        if kind != ObjectType::Commit || bytes > MAX_BATCH_BYTES {
-            return Err(invalid(OVERSIZED_COMMIT));
-        }
-        checkpoint()?;
-        let object = odb.read(current).map_err(|error| git_err(FIRST_PARENT_OPERATION, error))?;
-        if object.kind() != ObjectType::Commit || object.data().len() > MAX_BATCH_BYTES {
-            return Err(invalid(OVERSIZED_COMMIT));
-        }
-        let parents = parents_from_bytes(&repo, object.data())?;
-        checkpoint()?;
-        emit(current)?;
-        count = count.checked_add(1).ok_or_else(|| invalid("first-parent population overflow"))?;
-        checkpoint()?;
-        if shallow.contains(&current) {
-            break;
-        }
-        match parents.first() {
-            Some(parent) => current = *parent,
-            None => break,
-        }
-    }
-    checkpoint()?;
-    Ok(count)
-}
-
-struct Metadata {
-    timestamp: Option<i64>,
-    children: usize,
-    expected_parents: Option<Oid>,
-}
-
-fn contains_metadata(metadata: &HashMap<Oid, Metadata>, sha: &str) -> Result<bool, Error> {
-    let oid = crate::validation::parse_oid(sha).map_err(|error| git_err(OPERATION, error))?;
-    Ok(metadata.contains_key(&oid))
-}
-
 pub fn stream_commit_history<C, E>(
     snapshot: &CommitHistorySnapshot,
     batch_size: usize,
     checkpoint: C,
-    emit: E,
-) -> Result<u64, Error>
-where
-    C: FnMut() -> Result<(), Error>,
-    E: FnMut(u64, &[CommitNode]) -> Result<(), Error>,
-{
-    stream_commit_history_with_progress(snapshot, batch_size, checkpoint, |_| Ok(()), emit)
-}
-
-pub fn stream_commit_history_with_progress<C, P, E>(
-    snapshot: &CommitHistorySnapshot,
-    batch_size: usize,
-    checkpoint: C,
-    population_ready: P,
     mut emit: E,
 ) -> Result<u64, Error>
 where
     C: FnMut() -> Result<(), Error>,
-    P: FnMut(u64) -> Result<(), Error>,
     E: FnMut(u64, &[CommitNode]) -> Result<(), Error>,
-{
-    stream_commit_history_with_membership(
-        snapshot,
-        batch_size,
-        checkpoint,
-        population_ready,
-        |start, nodes, _| emit(start, nodes),
-    )
-}
-
-pub fn stream_commit_history_with_membership<C, P, E>(
-    snapshot: &CommitHistorySnapshot,
-    batch_size: usize,
-    checkpoint: C,
-    population_ready: P,
-    emit: E,
-) -> Result<u64, Error>
-where
-    C: FnMut() -> Result<(), Error>,
-    P: FnMut(u64) -> Result<(), Error>,
-    E: FnMut(u64, &[CommitNode], &dyn Fn(&str) -> Result<bool, Error>) -> Result<(), Error>,
 {
     stream_commit_history_inner(
         snapshot,
         batch_size,
         checkpoint,
-        population_ready,
+        |_| Ok(()),
         None,
         None,
-        emit,
+        |start, nodes, _| emit(start, nodes),
     )
 }
 

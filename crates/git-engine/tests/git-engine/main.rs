@@ -126,8 +126,6 @@ mod diff_tree_to_workdir;
 mod discard;
 #[path = "../file_inspection.rs"]
 mod file_inspection;
-#[path = "../first_parent_history.rs"]
-mod first_parent_history;
 #[cfg(unix)]
 #[path = "../forced_write_filters.rs"]
 mod forced_write_filters;
@@ -163,8 +161,6 @@ mod jujutsu;
 mod lfs_fetch;
 #[path = "../line_staging.rs"]
 mod line_staging;
-#[path = "../local_check_git_cache.rs"]
-mod local_check_git_cache;
 #[path = "../local_check_worktree.rs"]
 mod local_check_worktree;
 #[path = "../local_pull_request.rs"]

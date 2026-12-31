@@ -268,7 +268,7 @@ fn fast_forward_to(
     // A plain lock+set_target never compares the old value, so a concurrent
     // mover's commit could be silently overwritten.
     crate::ref_transaction::update(repo, environment, ref_name, Some(target), before, reflog)?;
-    run_post_merge_hook(repo, environment)?;
+    run_post_merge_hook(repo, environment, false)?;
     Ok(MergeOutcome {
         local_changes: None,
         status: MergeStatus::Merged,
@@ -315,7 +315,7 @@ pub(crate) fn fast_forward_merge(
     let head = repo.head().map_err(|error| git_err(MERGE, error))?;
     let moved = head.name().map_err(|error| git_err(MERGE, error))? == branch_ref
         && head.target() == Some(target);
-    run_post_merge_hook(&repo, environment)?;
+    run_post_merge_hook(&repo, environment, false)?;
     change.complete();
     Ok(moved)
 }
@@ -430,7 +430,7 @@ fn true_merge(
         },
     };
     let written = commit_index(repo, environment, draft)?;
-    run_post_merge_hook(repo, environment)?;
+    run_post_merge_hook(repo, environment, false)?;
     Ok(MergeOutcome {
         local_changes: None,
         status: MergeStatus::Merged,
@@ -444,10 +444,11 @@ fn true_merge(
 pub(crate) fn run_post_merge_hook(
     repo: &Repository,
     environment: GitEnvironmentPolicy,
+    squash: bool,
 ) -> Result<(), Error> {
     let call = HookCall {
         name: HookName::PostMerge,
-        arguments: vec![std::ffi::OsString::from("0")],
+        arguments: vec![std::ffi::OsString::from(if squash { "1" } else { "0" })],
         input: None,
         environment: Vec::new(),
     };

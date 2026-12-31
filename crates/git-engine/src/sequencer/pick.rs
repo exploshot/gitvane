@@ -311,7 +311,7 @@ fn with_sequencer_overrides<T>(
         return run();
     }
     let previous = repo.config().map_err(|error| git_err(OPERATION, error))?;
-    let mut contents = config_contents(&previous)?;
+    let mut contents = config_contents(&previous, OPERATION)?;
     if let Some(key) = &options.gpg_sign {
         contents.push_str("[commit]\ngpgSign = true\n");
         if !key.is_empty() {
@@ -331,7 +331,7 @@ fn with_sequencer_overrides<T>(
     outcome
 }
 
-fn config_escape(value: &str) -> String {
+pub(super) fn config_escape(value: &str) -> String {
     value
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
@@ -340,12 +340,12 @@ fn config_escape(value: &str) -> String {
         .replace('\u{8}', "\\b")
 }
 
-fn config_contents(config: &Config) -> Result<String, Error> {
+pub(super) fn config_contents(config: &Config, operation: &'static str) -> Result<String, Error> {
     let mut contents = String::new();
-    let mut entries = config.entries(None).map_err(|error| git_err(OPERATION, error))?;
+    let mut entries = config.entries(None).map_err(|error| git_err(operation, error))?;
     while let Some(entry) = entries.next() {
-        let entry = entry.map_err(|error| git_err(OPERATION, error))?;
-        let name = entry.name().map_err(|error| git_err(OPERATION, error))?;
+        let entry = entry.map_err(|error| git_err(operation, error))?;
+        let name = entry.name().map_err(|error| git_err(operation, error))?;
         let Some((section, rest)) = name.split_once('.') else {
             return Err(Error::Validation { reason: "invalid configuration key".to_owned() });
         };
@@ -364,7 +364,7 @@ fn config_contents(config: &Config) -> Result<String, Error> {
         contents.push_str("]\n");
         contents.push_str(key);
         if entry.has_value() {
-            let value = entry.value().map_err(|error| git_err(OPERATION, error))?;
+            let value = entry.value().map_err(|error| git_err(operation, error))?;
             contents.push_str(&format!(" = \"{}\"", config_escape(value)));
         }
         contents.push('\n');

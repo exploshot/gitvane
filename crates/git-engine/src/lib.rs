@@ -78,7 +78,6 @@ mod lfs_pointer;
 mod lfs_push;
 mod lfs_server;
 mod lfs_upload;
-mod local_check_git_cache;
 mod local_check_worktree;
 mod local_config;
 mod local_pull_request;
@@ -243,8 +242,8 @@ pub use changelog::{ChangelogCommit, read_changelog_commits};
 pub use checkout::{checkout_branch, checkout_commit, create_branch, delete_branch};
 pub use checkout::{inspect_context_target, unmerged_branches};
 pub use cherry_pick::{
-    OPERATION as CHERRY_PICK_OPERATION, abort_cherry_pick, cherry_pick_commits,
-    cherry_pick_in_progress, continue_cherry_pick, forget_sequence, skip_cherry_pick,
+    abort_cherry_pick, cherry_pick_commits, cherry_pick_in_progress, continue_cherry_pick,
+    forget_sequence, skip_cherry_pick,
 };
 #[cfg(unix)]
 pub use clone_process::{CloneCancelHandle, CloneProcess};
@@ -323,7 +322,6 @@ pub use lfs_pointer::{
 pub use lfs_server::{LfsAddress, LfsHop, LfsPermission, LfsServer, TransferAgent, lfs_origin};
 pub use lfs_upload::{abandon_lfs_upload, receive_lfs_part, retire_lfs_uploads};
 pub use local_change::local_change_range;
-pub use local_check_git_cache::stage_local_check_git_revision;
 pub use local_check_worktree::{
     LOCAL_CHECK_WORKTREE_ROOT_PREFIX, LocalCheckWorktree, create_local_check_worktree,
     preview_source_context, recover_local_check_worktree,
@@ -347,11 +345,11 @@ pub use local_pull_request::{
 };
 pub use local_pull_request_merge::{
     LocalCheckVerdict, LocalMergeGate, LocalMergeRefusal, LocalMergeStrategy,
-    MAX_LOCAL_MERGE_CHECK_NAME_BYTES, MAX_LOCAL_MERGE_CONFLICT_PATH_BYTES,
-    MAX_LOCAL_MERGE_CONFLICT_PATHS, MAX_LOCAL_MERGE_FAILED_CHECKS, MAX_LOCAL_MERGE_INDEX_ENTRIES,
-    MAX_LOCAL_MERGE_MESSAGE_BYTES, MAX_LOCAL_MERGE_TARGET_BRANCH_BYTES, MAX_LOCAL_MERGE_WORKTREES,
-    MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
-    merge_local_pull_request_on_target_with_rendezvous, merge_local_pull_request_with_rendezvous,
+    MAX_LOCAL_MERGE_CHECK_NAME_BYTES, MAX_LOCAL_MERGE_CONFLICT_PATHS,
+    MAX_LOCAL_MERGE_FAILED_CHECKS, MAX_LOCAL_MERGE_INDEX_ENTRIES, MAX_LOCAL_MERGE_MESSAGE_BYTES,
+    MAX_LOCAL_MERGE_TARGET_BRANCH_BYTES, MAX_LOCAL_MERGE_WORKTREES, MergeLocalPullRequestOutcome,
+    MergeLocalPullRequestRequest, merge_local_pull_request_on_target_with_rendezvous,
+    merge_local_pull_request_with_rendezvous,
 };
 pub use merge::{
     MergeOutcome, MergeStatus, abort_merge, continue_merge, start_fast_forward_merge, start_merge,
@@ -565,8 +563,7 @@ mod history_topology;
 pub use history_stream::{
     CommitHistorySnapshot, cached_history_matches, capture_commit_history_snapshot,
     capture_commit_history_snapshot_trusting, capture_first_window_preview, preserved_tip_history,
-    stream_commit_history, stream_commit_history_from_cache, stream_commit_history_with_membership,
-    stream_commit_history_with_progress, stream_first_parent_history,
+    stream_commit_history, stream_commit_history_from_cache,
 };
 
 mod watch_snapshot;

@@ -481,7 +481,7 @@ fn pull_branch_with_conflict_policy(
                     environment,
                     policy,
                 )?;
-                run_post_merge_hook(&repo, environment)?;
+                run_post_merge_hook(&repo, environment, false)?;
             }
             outcome.head_oid = outcome.target_oid.clone();
             outcome.status = PullStatus::FastForwarded;

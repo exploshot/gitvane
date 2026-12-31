@@ -1,4 +1,7 @@
-use gitvane_core::fit_suggestions::check_fit_suggestions;
+use gitvane_core::fit_suggestions::{
+    CheckedSuggestions, check_fit_suggestions, merge_fit_suggestions,
+};
+use shared_types::{FitPlace, FitSuggested, FitSuggestion, FitVerdict, StoredFitSuggestions};
 
 fn read(path: &str) -> Option<String> {
     match path {

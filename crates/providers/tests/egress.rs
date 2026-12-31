@@ -1492,7 +1492,8 @@ async fn a_gemini_key_reaches_only_its_model_calls_and_never_the_guest() {
     let echo = [&b"key "[..], TEST_MODEL_SECRET, b" end"].concat();
     let transport = FakeHttpTransport::new(allowed.iter().map(|_| complete(200, &echo)).collect());
     for (method, resource) in allowed {
-        let reply = run.send(Some(&meter), &transport, method, resource, GEMINI_REQUEST).await;
+        let request = if method == EgressMethod::Get { &[][..] } else { GEMINI_REQUEST };
+        let reply = run.send(Some(&meter), &transport, method, resource, request).await;
         let EgressBody::Complete(body) = reply.expect(resource).body else { panic!("body") };
         assert_eq!(body, b"key [REDACTED] end");
     }

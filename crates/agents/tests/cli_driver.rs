@@ -533,7 +533,10 @@ fn only_a_codex_signed_in_inside_can_be_given_the_provider_web_search() -> Resul
     let driver = CodexDriver::new(model(CODEX_MODEL)?);
     let keyed = driver.guest_launch(&request(CODEX_MODEL)?)?;
     assert!(!searches(&keyed.allowing_provider_web()));
-    let account = vec![("GITVANE_EGRESS_ACCOUNT_ID".to_owned(), "account".to_owned())];
+    let account = vec![(
+        "GITVANE_EGRESS_ACCOUNT_ID".to_owned(),
+        "00000000-0000-0000-0000-000000000001".to_owned(),
+    )];
     let signed_in = driver.guest_launch(&request(CODEX_MODEL)?.with_environment(account)?)?;
     assert!(!searches(&signed_in));
     assert!(searches(&signed_in.allowing_provider_web()));

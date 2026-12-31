@@ -1,5 +1,6 @@
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Write};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -51,7 +52,10 @@ struct LogFile {
 
 impl LogFile {
     fn open(directory: &Path) -> Result<Self> {
-        fs::create_dir_all(directory)
+        DirBuilder::new()
+            .recursive(true)
+            .mode(store::PRIVATE_DIRECTORY_MODE)
+            .create(directory)
             .map_err(|_| Error::FeedbackLogUnavailable { reason: LOG_IO })?;
         let current = directory.join(LOG_FILE);
         let rolled = directory.join(ROLLED_FILE);

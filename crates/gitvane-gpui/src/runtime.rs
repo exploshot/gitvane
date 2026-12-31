@@ -807,12 +807,8 @@ async fn read_worktree_listing(
     Listing::from_read(remote_worktree_listing(path, read))
 }
 
-async fn discover_lease_host() -> Result<Option<HostClient>> {
-    HostClient::discover(app_data_dir()?).await
-}
-
-async fn read_agent_leases(path: PathBuf) -> Result<Vec<AgentWorktreeLease>> {
-    match discover_lease_host().await? {
+async fn read_agent_leases(data_dir: PathBuf, path: PathBuf) -> Result<Vec<AgentWorktreeLease>> {
+    match HostClient::discover(data_dir).await? {
         Some(host) => match host.agent_leases(path).await {
             Err(error) if error.repository_not_open() => Ok(Vec::new()),
             listed => listed.map_err(lease_host_error),
@@ -1337,6 +1333,7 @@ struct RepositoryProviders {
     cache: Arc<store::StoreHandle>,
     sync: Arc<PullRequestSyncCoordinator>,
     open_reviews: Arc<OpenReviews>,
+    data_dir: PathBuf,
 }
 
 impl RepositoryProviders {
@@ -1887,7 +1884,7 @@ impl RepositoryRuntime {
         let sources = Arc::new(ProviderSnapshotSources {
             provider: Arc::clone(environment.provider()),
             store: Arc::clone(environment.store()),
-            app_data_dir,
+            app_data_dir: app_data_dir.clone(),
         });
         let sync = PullRequestSyncCoordinator::new(
             Arc::clone(environment.store()),
@@ -1897,7 +1894,13 @@ impl RepositoryRuntime {
             self.handle.clone(),
             crate::theme::PULL_REQUEST_SYNC_CONCURRENCY,
         );
-        self.providers = Some(RepositoryProviders { environment, cache, sync, open_reviews });
+        self.providers = Some(RepositoryProviders {
+            environment,
+            cache,
+            sync,
+            open_reviews,
+            data_dir: app_data_dir,
+        });
         self
     }
 
@@ -2478,14 +2481,23 @@ impl RepositoryRuntime {
     }
 
     pub fn agent_leases(&self, path: PathBuf) -> ReadFuture<Vec<AgentWorktreeLease>> {
-        run_started_on(&self.handle, read_agent_leases(path))
+        let data_dir = self.data_dir();
+        run_started_on(&self.handle, async move { read_agent_leases(data_dir?, path).await })
+    }
+
+    fn data_dir(&self) -> Result<PathBuf> {
+        match &self.providers {
+            Some(providers) => Ok(providers.data_dir.clone()),
+            None => app_data_dir(),
+        }
     }
 
     pub fn break_agent_lease(&self, path: PathBuf, lease_id: String) -> RuntimeFuture<()> {
+        let data_dir = self.data_dir();
         run_on(&self.handle, async move {
             parse_agent_lease_id(&lease_id)?;
             let missing = || Error::AgentLeaseNotFound { lease_id: lease_id.clone() };
-            let host = discover_lease_host().await?.ok_or_else(missing)?;
+            let host = HostClient::discover(data_dir?).await?.ok_or_else(missing)?;
             host.break_agent_lease(path, lease_id.clone()).await.map_err(|error| match error {
                 HostDispatchError::Failure(failure) if failure.code == missing().code() => {
                     missing()

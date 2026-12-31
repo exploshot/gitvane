@@ -32,7 +32,7 @@ const EXEC_FUNCTIONS: [&str; 11] = [
     "posix_spawnp",
 ];
 const WRAPPERS: [&str; 7] = ["!", "command", "do", "env", "exec", "then", "time"];
-const PROCESS_STARTS: [(&str, usize); 27] = [
+const PROCESS_STARTS: [(&str, usize); 29] = [
     ("agents/src/host_process.rs", 1),
     ("agents/src/microvm/linux.rs", 1),
     ("agents/src/vendor_program.rs", 1),
@@ -49,6 +49,7 @@ const PROCESS_STARTS: [(&str, usize); 27] = [
     ("gitvane-core/src/app_install.rs", 7),
     ("gitvane-core/src/run_host.rs", 1),
     ("gitvane-gpui/src/qa_bridge/mod.rs", 1),
+    ("gitvane-gpui/src/runtime/web_view.rs", 1),
     ("gitvane-terminal/src/pty.rs", 1),
     ("providers/remote/src/ssh_destination.rs", 1),
     ("providers/remote/src/ssh_invocation.rs", 1),
@@ -59,6 +60,7 @@ const PROCESS_STARTS: [(&str, usize); 27] = [
     ("providers/src/git_config_credentials.rs", 1),
     ("providers/src/password_manager.rs", 1),
     ("shared-types/src/child_environment.rs", 1),
+    ("webview-wpe/src/isolation.rs", 1),
     ("workspace-runtime/src/workdir_files.rs", 3),
 ];
 

@@ -116,7 +116,7 @@ pub const EXPLAIN_ANSWER_LAST_USE: Keyspace<i64> =
     Keyspace::new("cache.explain_answer_last_use", &[0x20, 0x0a], 1, DurabilityClass::Relaxed);
 
 pub const FIT_SUGGESTIONS: Keyspace<StoredFitSuggestions> =
-    Keyspace::new("cache.fit_suggestions", &[0x20, 0x0b], 1, DurabilityClass::Relaxed);
+    Keyspace::new("cache.fit_suggestions", &[0x20, 0x0d], 1, DurabilityClass::Relaxed);
 
 pub const REPOSITORY_SETTINGS: Keyspace<RepositorySettings> =
     Keyspace::new("durable.repository_settings", &[0x30, 0x01], 3, DurabilityClass::Synced);

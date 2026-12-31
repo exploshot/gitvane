@@ -84,6 +84,11 @@ fn explicit_state_names_separate_active_states_from_open_and_resolved() {
         parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap().state_category,
         shared_types::TrackerStateCategory::InProgress
     );
+    value["customFields"][0]["value"]["name"] = json!("On hold");
+    assert_eq!(
+        parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap().state_category,
+        shared_types::TrackerStateCategory::Open
+    );
     value["customFields"][0]["value"]["isResolved"] = json!(true);
     assert_eq!(
         parse_issue_preview(&configured(), "PROJECT_KEY-239", &value).unwrap().state_category,

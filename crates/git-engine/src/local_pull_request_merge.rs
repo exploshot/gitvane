@@ -642,7 +642,7 @@ fn merge_message(request: &MergeLocalPullRequestRequest, title: &str) -> Result<
         (LocalMergeStrategy::Squash, Some(message)) => message.clone(),
         (LocalMergeStrategy::Squash, None) => title.to_owned(),
         (LocalMergeStrategy::Merge, _) => {
-            format!("{MERGE_COMMIT_PREFIX} {}: {title}", request.id.as_str())
+            format!("{MERGE_COMMIT_PREFIX}: {title}")
         }
     };
     validate_message(&message)?;

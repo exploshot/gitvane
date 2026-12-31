@@ -23,7 +23,9 @@ use crate::contract::auth::ApiToken;
 use crate::contract::time::Timestamp;
 use crate::credential_store;
 use crate::issue_retry_after;
-use crate::issue_tracker::{ValidatedTrackerConnection, validate_issue_id, validate_prefix};
+use crate::issue_tracker::{
+    ValidatedTrackerConnection, is_on_hold, validate_issue_id, validate_prefix,
+};
 use crate::transport::tracker;
 use crate::wire;
 
@@ -1551,6 +1553,7 @@ pub fn parse_issue_preview(
         status.get("statusCategory").and_then(|value| value.get("key")).and_then(Value::as_str);
     let state_category = match category {
         Some("done") => TrackerStateCategory::Closed,
+        Some("indeterminate") if is_on_hold(&status_name) => TrackerStateCategory::Open,
         Some("indeterminate") => TrackerStateCategory::InProgress,
         Some("new") => TrackerStateCategory::Open,
         _ => return Err(wire::rejected("status.statusCategory.key")),

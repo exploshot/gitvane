@@ -19,6 +19,7 @@ pub use cache::{
 pub use config::{
     MAX_PROJECT_KEY_BYTES, ValidatedTrackerConnection, validate_issue_id, validate_prefix,
 };
+pub(crate) use parser::is_on_hold;
 pub use parser::parse_issue_preview;
 pub use writes::{
     MAX_COMMENT_BYTES, MAX_WRITE_DESCRIPTION_BYTES, STATE_NOT_ADMITTED, WRITE_REJECTED,

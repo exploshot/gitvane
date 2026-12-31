@@ -555,6 +555,7 @@ fn merge_commit_has_two_parents_and_moves_the_target_branch() {
     assert_eq!(commit.parent_id(0).expect("base parent"), fixture.base);
     assert_eq!(commit.parent_id(1).expect("head parent"), fixture.head);
     assert_eq!(fixture.target_oid(), oid);
+    assert_eq!(commit.summary().ok().flatten(), Some("Merge local pull request: Merge review"));
     match open_local_pull_request(fixture.path(), &fixture.id()).expect("open merged pr") {
         OpenLocalPullRequestOutcome::Found(record) => {
             assert_eq!(record.state, git_engine::LocalPullRequestState::Merged);

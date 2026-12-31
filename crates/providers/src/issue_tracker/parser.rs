@@ -22,6 +22,7 @@ const MAX_DESCRIPTION_EXCERPT_BYTES: usize = 4_096;
 const DESCRIPTION_EXCERPT_LINES: usize = 3;
 const STATE: &str = "State";
 const OPEN_STATE_NAMES: &[&str] = &["Open", "Submitted", "New", "To do", "Reopened"];
+const ON_HOLD_STATE_NAME: &str = "On hold";
 const ACTIVE_STATE_NAMES: &[&str] = &["In Progress", "In Review", "Implementation", "In Testing"];
 const PRIORITY: &str = "Priority";
 const ISSUE_TYPE: &str = "Type";
@@ -196,6 +197,10 @@ fn issue_details(value: &Value, preview: &TrackerIssuePreview) -> Result<IssueDe
     })
 }
 
+pub(crate) fn is_on_hold(state_name: &str) -> bool {
+    state_name.eq_ignore_ascii_case(ON_HOLD_STATE_NAME)
+}
+
 fn state_category(
     field: &Value,
     value: &Value,
@@ -235,7 +240,7 @@ fn state_category(
     }
     let is_open_name = OPEN_STATE_NAMES.iter().any(|open| name.eq_ignore_ascii_case(open));
     let is_active_name = ACTIVE_STATE_NAMES.iter().any(|active| name.eq_ignore_ascii_case(active));
-    Ok(if is_open_name || (is_default && !is_active_name) {
+    Ok(if is_open_name || is_on_hold(&name) || (is_default && !is_active_name) {
         TrackerStateCategory::Open
     } else {
         TrackerStateCategory::InProgress

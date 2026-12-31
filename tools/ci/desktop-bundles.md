@@ -22,7 +22,9 @@ digest. Without `GPUI_BUNDLE_APP`, `GPUI_BUNDLE_DAEMONS` and, for `linux`,
 `GPUI_BUNDLE_CLI` the `macos` or `linux` target builds everything in one call.
 
 A tag build passes `GITVANE_RELEASE_TAG` (`--release-tag`) into the binaries;
-only such a build asks for newer releases.
+only such a build asks for newer releases. The same tag sets the version that
+`gv --version` and About show and the `.deb` package version (`ci/src/deb-version.ts`),
+so every job that packages has to pass it.
 
 - linux: `Ci.gpuiLinuxDeb` takes the app and a static musl `gv` with
   `gitvane-structural-helper`, then writes three files: the `.deb` (app,

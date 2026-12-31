@@ -4,6 +4,7 @@ import { guestImage, guestImageSources } from './guest_image.js'
 import { nixCacheFetch, nixPackage, nixTests } from './nix_package.js'
 import { NIX_CACHE_ARCHITECTURE } from './nix_package_rules.js'
 import { sidecarBundle } from './sidecar_bundle.js'
+import { debVersion, requireReleaseTag } from './deb-version.js'
 import { AUTO_SIZING, sizeGate, sizePackageTestJobs, sizeReleaseBuild, sizeRustTestThreads, sizeRustcTokens, sizeTestWorkers, type EngineCapacity, type ReleaseSizing } from './resource-sizing.js'
 import { MACOS_CLIPPY_LANE, CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes } from './verify-lane-names.js'
 import { DEFAULT_VERIFY_MINUTES, VERIFY_TIMEOUT_MS, limitConcurrency, outsideTimeoutMs, verifyLanes, verifyTimeoutMs } from './verify-lanes.js'
@@ -60,11 +61,12 @@ const GPUI_LINUX_OUTPUT = '/gpui-linux-output'
 const GPUI_LINUX_HOST_MISMATCH = 'gpui-linux-release-binary requires an x86_64 Linux engine host'
 const DEB_IMAGE = 'ubuntu:24.04'
 const GPUI_DEB_ARCHITECTURE = 'amd64'
-const GPUI_DEB_DEPENDS = 'ca-certificates, openssh-client, xdg-utils, libfontconfig1, libfreetype6, libasound2t64 | libasound2, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libvulkan1, libx11-xcb1, libxcb1, libegl1, libgl1'
+const GPUI_DEB_DEPENDS = 'ca-certificates, openssh-client, xdg-utils, libfontconfig1, libfreetype6, libasound2t64 | libasound2, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libvulkan1, libx11-xcb1, libxcb1, libegl1, libgl1, libssl3t64 | libssl3, zlib1g'
 const GPUI_DEB_SMOKE_TIMEOUT_SECONDS = 15
 const TIMEOUT_EXPIRED_EXIT_STATUS = 124
 const PANIC_MARKER = 'panicked'
 const GPUI_DEB_CONFLICTS = 'gv'
+const FIRST_PACKAGE_VERSION = '0.1.0'
 const DEB_MAINTAINER_SCRIPTS = ['preinst', 'postinst', 'prerm']
 const APPARMOR_PROFILE = '/etc/apparmor.d/gitvane'
 const EARLIER_PROFILE_MARKER = 'profile written by hand'
@@ -134,8 +136,6 @@ const SOURCE_REVISION_PATTERN = /^[0-9a-f]{40}$/
 const BUILD_COMMIT_VARIABLE = 'GITVANE_BUILD_COMMIT'
 const BUILD_COMMIT_LENGTH = 10
 const RELEASE_TAG_VARIABLE = 'GITVANE_RELEASE_TAG'
-const RELEASE_TAG_PATTERN = /^v\d+\.\d+\.\d+(-(beta|rc)\.[1-9]\d*)?$/
-const RELEASE_TAG_INVALID = 'release tag must be vX.Y.Z, vX.Y.Z-beta.N or vX.Y.Z-rc.N'
 const ACCOUNT_RELAY_URL_BUILD_VARIABLE = 'GITVANE_ACCOUNT_RELAY_URL_BUILD'
 const SOURCE_REVISION_INVALID = 'source revision must be a 40-character lowercase Git commit ID'
 const NODE_IMAGE = 'node:22-bookworm'
@@ -379,7 +379,7 @@ function withBuildCommit(commit: string): (container: Container) => Container {
 }
 
 function withReleaseTag(tag: string): (container: Container) => Container {
-  if (tag !== '' && !RELEASE_TAG_PATTERN.test(tag)) throw new Error(RELEASE_TAG_INVALID)
+  requireReleaseTag(tag)
   return container => tag === '' ? container : container.withEnvVariable(RELEASE_TAG_VARIABLE, tag)
 }
 
@@ -1449,7 +1449,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withWorkdir('/src'),
       runId,
     )
-      .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs', 'ci/tests/resource-sizing.test.mjs', 'ci/tests/guest-image.test.mjs', 'ci/tests/lease-memory-sizing.test.mjs', 'ci/tests/nix-package.test.mjs'])
+      .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs', 'ci/tests/resource-sizing.test.mjs', 'ci/tests/guest-image.test.mjs', 'ci/tests/lease-memory-sizing.test.mjs', 'ci/tests/nix-package.test.mjs', 'ci/tests/deb-version.test.mjs'])
       .withFile(CHANGED_PATHS_FILE, changedPaths ?? emptyChangedPaths())
       .withExec(['python3', PARALLEL_UNITTEST, 'run', '--start', CI_TESTS, '--jobs', String(jobs), '--fail-on-skip', '--changed-paths', CHANGED_PATHS_FILE])
       .withExec(['python3', 'tools/ci/license_inventory.py', '--check-notices', 'Cargo.lock', 'THIRD_PARTY_NOTICES.txt'])
@@ -2127,9 +2127,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       ])
       daemon = await this.daemonBuildBody(source, MUSL_TARGET_X86_64, undefined, sourceRevision)
     }
-    const version = new RegExp('^version = "([^"]+)"', 'm').exec(await source.file('Cargo.toml').contents())?.[1]
-    if (version === undefined) throw new Error('Cargo.toml has no package version')
-    const control = ['Package: gitvane', `Version: ${version}`, `Architecture: ${GPUI_DEB_ARCHITECTURE}`, 'Maintainer: GitVane', `Depends: ${GPUI_DEB_DEPENDS}`, `Conflicts: ${GPUI_DEB_CONFLICTS}`, 'Description: GitVane desktop Git client and gv command line', ''].join('\n')
+    const version = debVersion(releaseTag)
+    const control = ['Package: gitvane', `Version: ${version.control}`, `Architecture: ${GPUI_DEB_ARCHITECTURE}`, 'Maintainer: GitVane', `Depends: ${GPUI_DEB_DEPENDS}`, `Conflicts: ${GPUI_DEB_CONFLICTS}`, 'Description: GitVane desktop Git client and gv command line', ''].join('\n')
     const requirements = dag.container().from(RUST_IMAGE)
       .withFile('/app', release.file(GPUI_PACKAGE))
       .withExec(['sh', '-ec', LINUX_REQUIREMENTS])
@@ -2153,7 +2152,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       ...DEB_MAINTAINER_SCRIPTS.map((name) => `install -D -m 0755 /packaging/linux/apparmor/${name} /deb/DEBIAN/${name}`),
       `echo ${APPARMOR_PROFILE} > /deb/DEBIAN/conffiles`,
       `mkdir -p /out`,
-      `dpkg-deb --build --root-owner-group /deb /out/gitvane_${version}_${GPUI_DEB_ARCHITECTURE}.deb`,
+      `dpkg-deb --build --root-owner-group /deb /out/gitvane_${version.file}_${GPUI_DEB_ARCHITECTURE}.deb`,
       ...[['/full', APP_LINUX_ARCHIVE, 'bin lib share'], ['/cli', CLI_LINUX_ARCHIVE, 'bin share']].map(([root, archive, tops]) => `(cd ${root} && find ${tops} -type f | LC_ALL=C sort | tar --owner=0 --group=0 --numeric-owner -czf /out/${archive} -T -)`),
       `cd /out && sha256sum -- *.deb *.tar.gz > SHA256SUMS`,
     ].join('\n')
@@ -2173,6 +2172,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       `grep -qF '${EARLIER_PROFILE_MARKER}' ${APPARMOR_PROFILE}.dpkg-old`,
       `dpkg-query -W -f='\${Conffiles}' gitvane | grep -qF ' ${APPARMOR_PROFILE} '`,
       `apparmor_parser -Q -K ${APPARMOR_PROFILE}`,
+      `dpkg --compare-versions "$(dpkg-query -W -f='\${Version}' gitvane)" gt ${FIRST_PACKAGE_VERSION}`,
       `test -x /usr/bin/${GPUI_PACKAGE}`,
       `test -x /usr/bin/${CLI_BINARY}`,
       `test -x /usr/bin/${STRUCTURAL_HELPER}`,

@@ -53,6 +53,7 @@ pub(crate) struct Relay {
     pub(crate) shares_index: bool,
     pub(crate) index: BTreeMap<SpaceHash, SpaceHash>,
     pub(crate) index_calls: usize,
+    pub(crate) index_full: bool,
 }
 
 impl Relay {
@@ -143,11 +144,16 @@ impl SpaceLog for MemoryLog {
         _: SpaceId,
         entries: &'a [(SpaceHash, SpaceHash)],
     ) -> RelayFuture<'a, ()> {
-        self.with(|relay| {
+        let taken = self.with(|relay| {
             relay.index_calls += 1;
+            if relay.index_full {
+                let reason = RelaySpaceError::Relay(RelayRefusal::IndexFull);
+                return Err(Error::RelaySpace { reason });
+            }
             relay.index.extend(entries.iter().copied());
+            Ok(())
         });
-        Box::pin(async { Ok(()) })
+        Box::pin(async move { taken })
     }
 
     fn index_get<'a>(

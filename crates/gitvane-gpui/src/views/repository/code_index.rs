@@ -5,6 +5,7 @@ use std::rc::Rc;
 use gpui::{AnyElement, App, AsyncApp, Context, Entity, WeakEntity};
 use shared_errors::Result;
 use shared_types::JobId;
+use workspace_runtime::code_index::CodeShare;
 use workspace_runtime::jobs::named_job_for_scope;
 
 use super::{RepositoryState, RepositoryView, code_meaning_consent_dialog};
@@ -13,7 +14,7 @@ use crate::jobs::{
     BackgroundJobs, JobCanceller, JobOutcome, discard, failure_outcome, is_cancelled,
     is_superseded, settle,
 };
-use crate::messages::{MessageCentre, push_failure};
+use crate::messages::{MessageCentre, push_failure, push_note};
 use crate::model::ConsentAnswer;
 use crate::runtime::RepositoryRuntime;
 use crate::theme;
@@ -219,8 +220,15 @@ async fn share_code(
     let Some(sharing) = runtime.share_code_index(path) else {
         return;
     };
-    if let Err(error) = sharing.await {
-        cx.update(|cx| push_failure(messages, copy::CODE_SHARE_FAILED, &error, cx));
+    match sharing.await {
+        Ok(CodeShare::BecameFull(_)) => {
+            let repository = Some(path.display().to_string());
+            cx.update(|cx| push_note(messages, copy::CODE_SHARE_FULL, repository, cx));
+        }
+        Ok(CodeShare::Off | CodeShare::Unavailable | CodeShare::Shared(_)) => {}
+        Err(error) => {
+            cx.update(|cx| push_failure(messages, copy::CODE_SHARE_FAILED, &error, cx));
+        }
     }
 }
 

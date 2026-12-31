@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use store::engine::RecordVersion;
 use store::{CodeIndexNamespace, CodeIndexStore, CodeIndexView, CodeTreeFiles};
+use team_docs::SpaceId;
 
 use crate::app_data::DataDirectory;
 use search::SearchView;
@@ -76,6 +77,7 @@ pub struct CodeIndexService {
     indexed: Mutex<Vec<IndexedTree>>,
     meaning: Option<Arc<dyn CodeMeaning>>,
     shared: Mutex<Vec<share::SharedTree>>,
+    full: Mutex<Vec<SpaceId>>,
 }
 
 impl CodeIndexService {
@@ -87,6 +89,7 @@ impl CodeIndexService {
             indexed: Mutex::default(),
             meaning: None,
             shared: Mutex::default(),
+            full: Mutex::default(),
         }
     }
 

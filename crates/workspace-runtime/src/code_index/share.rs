@@ -38,6 +38,14 @@ pub enum CodeShare {
     Off,
     Unavailable,
     Shared(CodeShareReport),
+    BecameFull(CodeShareReport),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Room {
+    Unknown,
+    Free,
+    Full,
 }
 
 #[derive(PartialEq)]
@@ -152,6 +160,22 @@ impl CodeIndexService {
         self.store()?.append(namespace, &segment, postings, &[], now_ms()?)
     }
 
+    fn note_room(&self, space: SpaceId, room: Room) -> Result<bool> {
+        let mut full = self.full.lock().map_err(|_| poisoned())?;
+        let known = full.iter().position(|held| *held == space);
+        match (room, known) {
+            (Room::Full, None) => {
+                full.push(space);
+                return Ok(true);
+            }
+            (Room::Free, Some(position)) => {
+                full.swap_remove(position);
+            }
+            _ => {}
+        }
+        Ok(false)
+    }
+
     fn remember_shared(&self, mut state: SharedTree) -> Result<()> {
         state.version = self.store()?.view(state.namespace)?.version();
         let mut shared = self.shared.lock().map_err(|_| poisoned())?;
@@ -173,8 +197,11 @@ fn only_part(mut blobs: Vec<SharedCodeBlob>, oid: &str) -> Option<SharedCodeBlob
     blobs.pop().filter(|blob| blobs.is_empty() && blob.oid == oid)
 }
 
-fn may_not_publish(error: &Error) -> bool {
-    matches!(error, Error::RelaySpace { reason: RelaySpaceError::Relay(RelayRefusal::Forbidden) })
+fn refusal(error: &Error) -> Option<RelayRefusal> {
+    match error {
+        Error::RelaySpace { reason: RelaySpaceError::Relay(refusal) } => Some(*refusal),
+        _ => None,
+    }
 }
 
 pub async fn share_code_index(
@@ -272,14 +299,18 @@ pub async fn share_code_index(
         })
         .await?;
     let sql = replica.store()?;
-    let Some(published) = publish_parts(log, space, (sql, repo_path), sealed).await? else {
+    let Some((published, room)) = publish_parts(log, space, (sql, repo_path), sealed).await? else {
         return Ok(CodeShare::Off);
     };
     report.published = published;
-    if !limited {
+    let became_full = index.note_room(space, room)?;
+    if !limited && room != Room::Full {
         blocking(&index, move |index| index.remember_shared(state)).await?;
     }
-    Ok(CodeShare::Shared(report))
+    Ok(match became_full {
+        true => CodeShare::BecameFull(report),
+        false => CodeShare::Shared(report),
+    })
 }
 
 async fn publish_parts(
@@ -287,23 +318,42 @@ async fn publish_parts(
     space: SpaceId,
     (sql, repo_path): (Arc<SqlStore>, String),
     sealed: Vec<(SpaceHash, Vec<u8>)>,
-) -> Result<Option<u32>> {
+) -> Result<Option<(u32, Room)>> {
     let mut published = 0;
+    let mut room = Room::Unknown;
     for group in sealed.chunks(PARTS_PER_NAMING) {
         let (sql, path) = (Arc::clone(&sql), repo_path.clone());
         if run_blocking(OPERATION, move || shared_space(&sql, &path)).await? != Some(space) {
             return Ok(None);
         }
-        match log.index_put(space, &[]).await {
-            Err(error) if may_not_publish(&error) => return Ok(Some(published)),
-            accepted => accepted?,
+        let named = match log.index_put(space, &[]).await {
+            Ok(()) => name_parts(log, space, group).await,
+            Err(error) => Err(error),
+        };
+        match named {
+            Ok(named) => {
+                published += named;
+                room = Room::Free;
+            }
+            Err(error) => match refusal(&error) {
+                Some(RelayRefusal::Forbidden) => break,
+                Some(RelayRefusal::IndexFull) => return Ok(Some((published, Room::Full))),
+                _ => return Err(error),
+            },
         }
-        let mut named = Vec::with_capacity(group.len());
-        for (id, bytes) in group {
-            named.push((*id, log.put(space, bytes, QuotaClaim::Normal).await?));
-        }
-        log.index_put(space, &named).await?;
-        published += count(named.len())?;
     }
-    Ok(Some(published))
+    Ok(Some((published, room)))
+}
+
+async fn name_parts(
+    log: &mut dyn SpaceLog,
+    space: SpaceId,
+    group: &[(SpaceHash, Vec<u8>)],
+) -> Result<u32> {
+    let mut named = Vec::with_capacity(group.len());
+    for (id, bytes) in group {
+        named.push((*id, log.put(space, bytes, QuotaClaim::Normal).await?));
+    }
+    log.index_put(space, &named).await?;
+    count(named.len())
 }

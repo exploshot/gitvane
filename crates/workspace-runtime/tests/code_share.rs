@@ -40,8 +40,15 @@ impl Checkout {
         store::set_code_index_sharing(&self.device.store, &SPACE, true).unwrap();
     }
 
+    fn index(&self) -> Arc<CodeIndexService> {
+        Arc::new(CodeIndexService::new(self.root.path().join("data")))
+    }
+
     async fn share(&self, team: &Team) -> CodeShare {
-        let index = Arc::new(CodeIndexService::new(self.root.path().join("data")));
+        self.share_with(self.index(), team).await
+    }
+
+    async fn share_with(&self, index: Arc<CodeIndexService>, team: &Team) -> CodeShare {
         let mut replica = self.device.connect().await;
         let path = self.path.to_str().unwrap().to_owned();
         share_code_index(index, &mut replica, &mut team.log.clone(), path).await.unwrap()
@@ -127,4 +134,24 @@ async fn nothing_is_sent_while_the_switch_is_off_and_a_server_without_the_featur
     assert_eq!(owner.share(&team).await, CodeShare::Unavailable);
     assert_eq!(team.log.with(|relay| relay.index_calls), 0);
     assert_eq!(team.log.with(|relay| (relay.blobs.len(), relay.reads)), before);
+}
+
+#[tokio::test]
+async fn a_full_index_is_reported_once_and_nothing_is_uploaded_until_it_has_room() {
+    let team = Team::new();
+    team.log.with(|relay| (relay.shares_index, relay.index_full) = (true, true));
+    let owner = Checkout::new(team.device(OWNER));
+    owner.switch_on();
+    owner.build().await;
+    let stored = team.log.with(|relay| relay.blobs.len());
+    let index = owner.index();
+    let empty = CodeShareReport::default();
+
+    let first = owner.share_with(Arc::clone(&index), &team).await;
+    assert_eq!(first, CodeShare::BecameFull(empty));
+    assert_eq!(owner.share_with(Arc::clone(&index), &team).await, CodeShare::Shared(empty));
+    assert_eq!(team.log.with(|relay| relay.blobs.len()), stored);
+
+    team.log.with(|relay| relay.index_full = false);
+    assert_eq!(owner.share_with(index, &team).await, report(0, 0, 2));
 }

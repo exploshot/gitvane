@@ -123,6 +123,50 @@ class GuestServicesTests(unittest.TestCase):
             self.assertEqual(outcome, [expected])
         self.assertEqual(len(sent), 4)
 
+    def test_holds_the_services_still_only_between_freeze_and_thaw(self):
+        with tempfile.TemporaryDirectory() as directory:
+            groups = Path(directory)
+            (groups / 'service-db').mkdir()
+            (groups / 'service-db/cgroup.events').write_text('populated 1\nfrozen 1\n')
+            supervisor = services.Supervisor(None, services.validate(plan(service('db'))))
+            written, sent = [], []
+            actions = iter(['freeze', 'thaw', 'stop'])
+
+            def read(_):
+                action = next(actions)
+                if action == 'stop':
+                    events = groups / 'service-db/cgroup.events'
+                    written.append((groups / 'service-db/cgroup.freeze').read_text())
+                    events.write_text('frozen 0\n')
+                return json.dumps({'action': action}).encode()
+
+            def send(**message):
+                written.append((groups / 'service-db/cgroup.freeze').read_text())
+                sent.append(message)
+                (groups / 'service-db/cgroup.events').write_text('frozen 0\n')
+
+            supervisor.send = send
+            with mock.patch.object(services, 'CGROUP', groups), \
+                    mock.patch.object(services, 'read_message', read), \
+                    mock.patch.object(services.os, 'sync'):
+                supervisor.follow()
+            self.assertEqual(sent, [{'state': 'frozen'}])
+            self.assertEqual(written, ['1', '0'])
+
+    def test_a_finished_one_shot_service_is_not_run_again(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            (state / 'completed').mkdir()
+            (state / 'completed/migrate').touch()
+            supervisor = services.Supervisor(None, services.validate(plan(
+                service('api', after=after('migrate', 'completed')), service('migrate'))))
+            sent = []
+            supervisor.send = lambda **message: sent.append(message)
+            supervisor.prepare = lambda *_: self.fail('the service was started again')
+            with mock.patch.object(services, 'STATE', state):
+                supervisor.run('migrate', 0)
+            self.assertEqual(sent, [{'service': 'migrate', 'state': 'completed'}])
+
     def test_relay_carries_both_directions(self):
         with socket.create_server(('127.0.0.1', 0)) as target:
             relay = services.RelayServer(0, target.getsockname())

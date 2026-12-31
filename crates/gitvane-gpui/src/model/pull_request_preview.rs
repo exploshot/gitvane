@@ -297,6 +297,7 @@ pub fn unavailable_line(reason: PreviewUnavailable) -> &'static str {
         PreviewUnavailable::ServiceImages => copy::PREVIEW_UNAVAILABLE_SERVICE_IMAGES,
         PreviewUnavailable::ServiceGuestImage => copy::PREVIEW_UNAVAILABLE_SERVICE_GUEST_IMAGE,
         PreviewUnavailable::ServiceMemory => copy::PREVIEW_UNAVAILABLE_SERVICE_MEMORY,
+        PreviewUnavailable::ServicesRunning => copy::PREVIEW_UNAVAILABLE_SERVICES_RUNNING,
     }
 }
 

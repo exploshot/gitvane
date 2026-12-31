@@ -24,7 +24,7 @@ use crate::blocking::run_blocking;
 use crate::preview_images::{PreviewImagePlan, image_architecture};
 use crate::preview_service_disk::{ServiceDiskHost, ServiceImage, image_document};
 
-const STATE_KEY_DOMAIN: &[u8] = b"gitvane-preview-state-1";
+const STATE_KEY_DOMAIN: &[u8] = b"gitvane-preview-state-2";
 const PREPARE_OPERATION: &str = "preview-service-start";
 const PREVIEW_SERVICES_CONTRACT: u32 = 1;
 const PLAN_VERSION: u32 = 1;
@@ -150,10 +150,8 @@ impl PreviewServiceStarter for NativeServiceStarter {
                 .chain(manifest.layers().iter().map(|layer| layer.sha256()))
                 .collect();
             let machine = (versions.join(":"), disk.sha256.as_slice());
-            let state = Some(PreviewStateSlot {
-                app_data: self.data_dir.clone(),
-                key: preview_state_key(plan, machine, &guest_plan),
-            });
+            let state = preview_state_key(plan, machine, &guest_plan)
+                .map(|key| PreviewStateSlot { app_data: self.data_dir.clone(), key });
             Ok(Ok(PreviewServicesLaunch { disk, plan: guest_plan, names, directory, ports, state }))
         })
     }
@@ -163,12 +161,13 @@ pub fn preview_state_key(
     plan: &PreviewImagePlan,
     (versions, disk): (String, &[u8]),
     guest_plan: &[u8],
-) -> String {
+) -> Option<String> {
+    let files = plan.state_sha256.as_ref()?;
     let size = PREVIEW_SERVICES_VM_DISK_BYTES.to_be_bytes();
     let mut digest = Sha256::new();
     for part in [
         STATE_KEY_DOMAIN,
-        plan.key.as_bytes(),
+        files.as_bytes(),
         plan.proposal_sha256.as_bytes(),
         versions.as_bytes(),
         disk,
@@ -178,7 +177,7 @@ pub fn preview_state_key(
         digest.update((part.len() as u64).to_be_bytes());
         digest.update(part);
     }
-    format!("{:x}", digest.finalize())
+    Some(format!("{:x}", digest.finalize()))
 }
 
 fn published_ports(services: &[PreviewPlanService]) -> Vec<PreviewServicePort> {

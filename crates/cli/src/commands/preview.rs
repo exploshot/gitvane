@@ -1657,7 +1657,7 @@ pub async fn run_foreground_compare(
     };
     source.causes.extend(started_cause);
     let followed = match started {
-        PreviewPairStart::Started(_) => {
+        PreviewPairStart::Started(sessions) => {
             if cancelled {
                 service.stop_all().await?;
             }
@@ -1667,6 +1667,12 @@ pub async fn run_foreground_compare(
                     comparison_side(side.identity.clone(), &service, &source.store);
                 *side = updated;
                 source.causes.extend(cause);
+            }
+            for ((selected, _), launch) in launches.iter().zip(sessions) {
+                if let PreviewSessionOutcome::Unavailable(reason) = launch.session {
+                    selected_side(&mut source.comparison, *selected).session =
+                        Some(PreviewStartOutcome::Unavailable(reason));
+                }
             }
             let live = LiveComparison { service: &service, sessions: &identities, pull_request_id };
             follow_comparison(live, source, &mut signals, &mut emit).await

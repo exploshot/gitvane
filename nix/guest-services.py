@@ -42,6 +42,7 @@ POLL_SECONDS = 0.2
 STARTUP_PROBE_SECONDS = 1
 PORT_SECONDS = 60
 CONNECT_SECONDS = 5
+FREEZE_SECONDS = 30
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}")
 SIGNAL = re.compile(r"SIG[A-Z0-9]{2,8}")
 VARIABLE = re.compile(r"[^=\0]{1,256}")
@@ -472,11 +473,11 @@ class Supervisor:
         bundle = BUNDLES / name
         root = bundle / "rootfs"
         root.mkdir(parents=True)
+        # a restored state brings what the container wrote; any other scratch is empty
         writable = STATE / "containers" / name
-        subprocess.run(("rm", "-rf", str(writable)), check=True)
         lower = os.stat(image / "rootfs")
         for part in ("upper", "work"):
-            (writable / part).mkdir(parents=True)
+            (writable / part).mkdir(parents=True, exist_ok=True)
         os.chown(writable / "upper", lower.st_uid, lower.st_gid)
         os.chmod(writable / "upper", stat.S_IMODE(lower.st_mode))
         attach("overlay", root, "overlay", MOUNT_NOSUID | MOUNT_NODEV,
@@ -553,10 +554,45 @@ class Supervisor:
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             return self.processes[name]
 
+    def one_shot(self, name):
+        return any(dependency == {"service": name, "condition": "completed"}
+                   for service in self.services.values() for dependency in service["after"])
+
+    def freeze(self, frozen):
+        groups = [group for group in (CGROUP / f"service-{name}" for name in self.services)
+                  if group.is_dir()]
+        for group in groups:
+            (group / "cgroup.freeze").write_text("1" if frozen else "0")
+        deadline = time.monotonic() + FREEZE_SECONDS
+        for group in groups:
+            wanted = f"frozen {int(frozen)}"
+            while wanted not in (group / "cgroup.events").read_text().splitlines():
+                if time.monotonic() > deadline:
+                    raise ValueError("the services could not be held still")
+                time.sleep(POLL_SECONDS)
+
+    def follow(self):
+        while True:
+            action = json.loads(read_message(self.channel))
+            if action == {"action": "freeze"}:
+                self.freeze(True)
+                os.sync()
+                self.send(state="frozen")
+            elif action == {"action": "thaw"}:
+                self.freeze(False)
+            elif action == {"action": "stop"}:
+                return
+            else:
+                raise ValueError("unknown services request")
+
     def run(self, name, index):
         service = self.services[name]
+        finished = STATE / "completed" / name
         try:
             self.wait_for(service)
+            if self.one_shot(name) and finished.exists():
+                self.enter(name, "completed")
+                return
             self.enter(name, "starting")
             self.prepare(name, index)
             for attempt in range(service["restarts"] + 1):
@@ -571,6 +607,8 @@ class Supervisor:
                     self.enter(name, "stopped", code=process.returncode)
                     return
                 if process.returncode == 0:
+                    finished.parent.mkdir(exist_ok=True)
+                    finished.touch()
                     self.enter(name, "completed")
                     return
                 subprocess.run((*CRUN, "delete", "--force", name), capture_output=True)
@@ -609,8 +647,7 @@ class Supervisor:
                    for index, name in enumerate(self.services)]
         for worker in workers:
             worker.start()
-        if json.loads(read_message(self.channel)) != {"action": "stop"}:
-            raise ValueError("unknown services request")
+        self.follow()
         with self.changed:
             self.stopping.set()
             self.changed.notify_all()

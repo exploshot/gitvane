@@ -164,6 +164,7 @@ fn publish(server: &StandIn, architecture: &str, layer: &[u8]) {
 fn plan() -> PreviewImagePlan {
     PreviewImagePlan {
         key: "repository/provider/pull/revision".to_owned(),
+        state_sha256: None,
         proposal_sha256: digest(b"proposal"),
         configuration_approved: true,
         images: BTreeMap::from([(IMAGE.to_owned(), BTreeSet::from(["db".to_owned()]))]),

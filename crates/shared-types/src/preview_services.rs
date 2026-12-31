@@ -157,6 +157,13 @@ pub struct PreviewPlanService {
     pub memory_bytes: Option<u64>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PreviewPlanFrontend {
+    pub environment: Vec<(String, PreviewPlanValue)>,
+    pub ports: Vec<PreviewPlanPort>,
+    pub unset: Vec<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PreviewServiceLimits {

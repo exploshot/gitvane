@@ -783,6 +783,7 @@ pub enum PreviewUnavailable {
     ServiceImages,
     ServiceGuestImage,
     ServiceMemory,
+    ServicesRunning,
 }
 
 impl PreviewUnavailable {

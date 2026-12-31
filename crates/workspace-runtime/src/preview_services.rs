@@ -10,8 +10,8 @@ use shared_types::preview_recipe::{
 };
 use shared_types::preview_services::{
     MAX_PREVIEW_PLAN_ENTRIES, MAX_PREVIEW_PLAN_VALUE_BYTES, PreviewDependencyCondition,
-    PreviewPlanDependency, PreviewPlanHealthcheck, PreviewPlanMount, PreviewPlanPort,
-    PreviewPlanService, PreviewPlanSource, PreviewPlanValue, PreviewServiceLimits,
+    PreviewPlanDependency, PreviewPlanFrontend, PreviewPlanHealthcheck, PreviewPlanMount,
+    PreviewPlanPort, PreviewPlanService, PreviewPlanSource, PreviewPlanValue, PreviewServiceLimits,
     PreviewServicePlan, PreviewServiceRefusal as Refusal,
 };
 
@@ -79,6 +79,18 @@ const SIZE_UNITS: [(&str, u64); 7] = [
 pub struct ServicePlanning {
     pub plan: PreviewServicePlan,
     pub files: Vec<PreviewRecipeFile>,
+    pub declared: BTreeMap<String, PreviewPlanFrontend>,
+}
+
+fn unset_variables(refusals: &Refusals) -> Vec<String> {
+    refusals
+        .0
+        .iter()
+        .filter_map(|refusal| match refusal {
+            Refusal::MissingVariable(name) => Some(name.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 #[derive(Default)]
@@ -708,7 +720,7 @@ fn planned_service(
     services: &Map<String, Value>,
     name: &str,
     body: &Value,
-    refusals: &mut Refusals,
+    (refusals, declared_as): (&mut Refusals, &mut BTreeMap<String, PreviewPlanFrontend>),
 ) -> Result<Option<PreviewPlanService>, PreviewRejection> {
     let mut body = body.clone();
     let mut missing = BTreeSet::new();
@@ -746,6 +758,12 @@ fn planned_service(
     let ports = ports(body, refusals);
     let mounts = mounts(source, declared, body, refusals);
     let memory_bytes = memory(body, refusals);
+    let settings = PreviewPlanFrontend {
+        environment: environment.clone(),
+        ports: ports.clone(),
+        unset: unset_variables(refusals),
+    };
+    declared_as.insert(name.to_owned(), settings);
     Ok(image(body, refusals).map(|image| PreviewPlanService {
         name: name.to_owned(),
         aliases,
@@ -825,12 +843,14 @@ pub fn service_plan(
     let included = document.get("include").is_some_and(|include| !is_unset(include));
     let mut pending = BTreeMap::new();
     let mut refused = Vec::new();
+    let mut settings = BTreeMap::new();
     for (name, body) in services {
         let mut refusals = Refusals::default();
         if included {
             refusals.add(Refusal::Include);
         }
-        let service = planned_service(&mut source, &declared, services, name, body, &mut refusals)?;
+        let outcome = (&mut refusals, &mut settings);
+        let service = planned_service(&mut source, &declared, services, name, body, outcome)?;
         match service {
             Some(service) if refusals.0.is_empty() => {
                 pending.insert(name.clone(), service);
@@ -843,5 +863,6 @@ pub fn service_plan(
     Ok(Some(ServicePlanning {
         plan: PreviewServicePlan { services, refused, limits },
         files: source.files,
+        declared: settings,
     }))
 }

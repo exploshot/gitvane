@@ -5,14 +5,20 @@ use shared_errors::{Error, PreviewImageRefusal, Result};
 use shared_types::microvm::GuestArchitecture;
 use shared_types::preview::{PreviewApproval, PreviewIdentity, PreviewRejection};
 use shared_types::preview_recipe::{PreviewRecipe, PreviewRecipeSource};
-use shared_types::preview_services::{PreviewPlanService, PreviewServiceRefusal};
+use shared_types::preview_services::{
+    PreviewPlanFrontend, PreviewPlanService, PreviewServiceRefusal,
+};
 
 use crate::guest_layers::host_architecture;
 use crate::preview::PreviewService;
 use crate::preview_recipe::{fingerprint, parent, read};
 use crate::preview_services::service_plan;
+use crate::preview_state::preview_state_inputs;
 
 const COMPOSE_EXTENSIONS: [&str; 2] = [".yml", ".yaml"];
+const MAX_START_VARIABLES: usize = 60;
+const MAX_START_VARIABLE_BYTES: usize = 4096;
+const UNFIT_ENVIRONMENT: &str = "its environment cannot be given to the start command";
 
 pub fn image_architecture() -> Result<&'static str> {
     Ok(match host_architecture()? {
@@ -24,6 +30,7 @@ pub fn image_architecture() -> Result<&'static str> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreviewImagePlan {
     pub key: String,
+    pub state_sha256: Option<String>,
     pub proposal_sha256: String,
     pub configuration_approved: bool,
     pub images: BTreeMap<String, BTreeSet<String>>,
@@ -37,18 +44,30 @@ impl PreviewImagePlan {
     }
 }
 
-type PlannedServices = (Vec<PreviewPlanService>, Vec<(String, Vec<PreviewServiceRefusal>)>);
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PreviewCompose {
+    pub frontend: Option<PreviewPlanFrontend>,
+    pub images: Option<PreviewImagePlan>,
+}
 
-fn compose_images(
+#[derive(Default)]
+struct PlannedServices {
+    services: Vec<PreviewPlanService>,
+    refused: Vec<(String, Vec<PreviewServiceRefusal>)>,
+    declared: BTreeMap<String, PreviewPlanFrontend>,
+    state_sha256: Option<String>,
+}
+
+fn compose_services(
     repository_path: &str,
     revision: &str,
     recipe: &PreviewRecipe,
+    scope: &str,
 ) -> Result<PlannedServices> {
     let source = RevisionBlobSource::open(repository_path)?;
     let reader = source.revision(revision)?;
     let rejected = |reason: PreviewRejection| Error::Validation { reason: reason.to_string() };
-    let mut services = Vec::new();
-    let mut refused = Vec::new();
+    let mut found = PlannedServices::default();
     for file in &recipe.files {
         if !COMPOSE_EXTENSIONS.iter().any(|extension| file.path.ends_with(extension)) {
             continue;
@@ -62,18 +81,19 @@ fn compose_images(
         if planned.files.iter().any(|used| !recipe.files.contains(used)) {
             return Err(Error::PreviewProposalStale);
         }
-        services.extend(planned.plan.services);
-        refused.extend(planned.plan.refused);
+        found.services.extend(planned.plan.services);
+        found.refused.extend(planned.plan.refused);
+        for (name, settings) in planned.declared {
+            found.declared.entry(name).or_insert(settings);
+        }
     }
-    Ok((services, refused))
+    found.state_sha256 = preview_state_inputs(&reader, scope, &found.services)?;
+    Ok(found)
 }
 
-fn named_refusal(
-    startable: &BTreeSet<String>,
-    (services, refused): &PlannedServices,
-) -> Result<()> {
-    let left_out = refused.iter().find(|(name, _)| {
-        startable.contains(name) && !services.iter().any(|service| service.name == *name)
+fn named_refusal(startable: &BTreeSet<String>, found: &PlannedServices) -> Result<()> {
+    let left_out = found.refused.iter().find(|(name, _)| {
+        startable.contains(name) && !found.services.iter().any(|service| service.name == *name)
     });
     match left_out {
         Some((service, reasons)) => Err(Error::PreviewServiceRefused {
@@ -84,16 +104,36 @@ fn named_refusal(
     }
 }
 
-pub async fn preview_image_plan(
+fn start_variable(name: &str, value: &str) -> bool {
+    name.starts_with(|first: char| first.is_ascii_alphabetic() || first == '_')
+        && name.chars().all(|character| character.is_ascii_alphanumeric() || character == '_')
+        && name.len() + value.len() < MAX_START_VARIABLE_BYTES
+}
+
+fn checked_frontend(service: &str, frontend: PreviewPlanFrontend) -> Result<PreviewPlanFrontend> {
+    let fits = frontend.environment.len() <= MAX_START_VARIABLES
+        && frontend.environment.iter().all(|(name, value)| start_variable(name, value.expose()));
+    match fits {
+        true => Ok(frontend),
+        false => Err(Error::PreviewServiceRefused {
+            service: service.to_owned(),
+            reason: UNFIT_ENVIRONMENT.to_owned(),
+        }),
+    }
+}
+
+pub async fn preview_compose(
     service: &PreviewService,
     repository_path: &str,
     identity: PreviewIdentity,
-) -> Result<Option<PreviewImagePlan>> {
-    let Some(settings) = service.settings(identity.clone())? else { return Ok(None) };
+) -> Result<PreviewCompose> {
+    let Some(settings) = service.settings(identity.clone())? else {
+        return Ok(PreviewCompose::default());
+    };
     let Some(recipe) = settings.proposal.recipe.clone().filter(|recipe| {
         matches!(recipe.source, PreviewRecipeSource::Compose | PreviewRecipeSource::DevContainer)
     }) else {
-        return Ok(None);
+        return Ok(PreviewCompose::default());
     };
     let startable: BTreeSet<_> = recipe
         .services
@@ -101,15 +141,29 @@ pub async fn preview_image_plan(
         .filter(|held| !held.frontend && held.refusals.is_empty())
         .map(|held| held.name.clone())
         .collect();
+    let frontend_name =
+        recipe.services.iter().find(|held| held.frontend).map(|held| held.name.clone());
+    let PreviewIdentity { repository_identity, provider_repository_id, pull_request_id, revision } =
+        identity;
+    let scope = format!("{repository_identity}/{provider_repository_id}/{pull_request_id}");
+    let key = format!("{scope}/{revision}");
     let path = repository_path.to_owned();
-    let revision = identity.revision.clone();
-    let found = service
-        .scheduled_repository(repository_path, move || compose_images(&path, &revision, &recipe))
+    let mut found = service
+        .scheduled_repository(repository_path, move || {
+            compose_services(&path, &revision, &recipe, &scope)
+        })
         .await?;
     named_refusal(&startable, &found)?;
+    let frontend = match frontend_name {
+        Some(name) => match found.declared.remove(&name) {
+            Some(declared) => Some(checked_frontend(&name, declared)?),
+            None => None,
+        },
+        None => None,
+    };
     let mut images: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut services: Vec<PreviewPlanService> = Vec::new();
-    for service in found.0 {
+    for service in found.services {
         if startable.contains(&service.name)
             && !services.iter().any(|held| held.name == service.name)
         {
@@ -117,16 +171,21 @@ pub async fn preview_image_plan(
             services.push(service);
         }
     }
-    if images.is_empty() {
-        return Ok(None);
-    }
-    let PreviewIdentity { repository_identity, provider_repository_id, pull_request_id, revision } =
-        identity;
-    Ok(Some(PreviewImagePlan {
-        key: format!("{repository_identity}/{provider_repository_id}/{pull_request_id}/{revision}"),
+    let images = (!images.is_empty()).then(|| PreviewImagePlan {
+        key,
+        state_sha256: found.state_sha256,
         configuration_approved: settings.pending_approval() != Some(PreviewApproval::Configuration),
         proposal_sha256: settings.proposal_sha256,
         images,
         services,
-    }))
+    });
+    Ok(PreviewCompose { frontend, images })
+}
+
+pub async fn preview_image_plan(
+    service: &PreviewService,
+    repository_path: &str,
+    identity: PreviewIdentity,
+) -> Result<Option<PreviewImagePlan>> {
+    Ok(preview_compose(service, repository_path, identity).await?.images)
 }

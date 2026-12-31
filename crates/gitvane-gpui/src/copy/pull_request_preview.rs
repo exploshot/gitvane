@@ -102,6 +102,8 @@ pub const PREVIEW_UNAVAILABLE_SERVICE_GUEST_IMAGE: &str =
     "The installed guest image cannot run backend services; update it in Settings.";
 pub const PREVIEW_UNAVAILABLE_SERVICE_MEMORY: &str =
     "Not enough memory is free to start the backend services, which need 4 GB.";
+pub const PREVIEW_UNAVAILABLE_SERVICES_RUNNING: &str =
+    "Another preview with backend services uses the same ports. Stop it, then start this one.";
 pub const PREVIEW_BUSY: &str = "A preview is already in progress";
 pub const PREVIEW_OPEN_FAILED: &str = "Could not open the preview";
 pub const PREVIEW_APPROVE_FAILED: &str = "Could not approve the preview configuration";

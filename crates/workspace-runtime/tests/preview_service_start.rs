@@ -70,8 +70,9 @@ fn the_image_fills_what_the_compose_file_leaves_open() {
 
 #[test]
 fn kept_state_is_reused_only_for_exactly_what_shaped_it() {
-    let plan = |revision: &str| PreviewImagePlan {
+    let plan = |revision: &str, files: &str| PreviewImagePlan {
         key: format!("repository/provider/1/{revision}"),
+        state_sha256: Some(files.to_owned()),
         proposal_sha256: "a".repeat(64),
         configuration_approved: true,
         images: BTreeMap::new(),
@@ -80,9 +81,11 @@ fn kept_state_is_reused_only_for_exactly_what_shaped_it() {
     let key = |plan: &PreviewImagePlan, versions: &str, guest: &[u8]| {
         preview_state_key(plan, (versions.to_owned(), &[1_u8; 32]), guest)
     };
-    let first = key(&plan("one"), "base", b"plan");
-    assert_eq!(first, key(&plan("one"), "base", b"plan"));
-    assert_ne!(first, key(&plan("changed-migration"), "base", b"plan"));
-    assert_ne!(first, key(&plan("one"), "newer-base", b"plan"));
-    assert_ne!(first, key(&plan("one"), "base", b"other"));
+    let first = key(&plan("one", "files"), "base", b"plan");
+    assert_eq!(first, key(&plan("two", "files"), "base", b"plan"));
+    assert_ne!(first, key(&plan("two", "changed-migration"), "base", b"plan"));
+    assert_ne!(first, key(&plan("one", "files"), "newer-base", b"plan"));
+    assert_ne!(first, key(&plan("one", "files"), "base", b"other"));
+    let unlisted = PreviewImagePlan { state_sha256: None, ..plan("one", "files") };
+    assert_eq!(key(&unlisted, "base", b"plan"), None);
 }

@@ -41,6 +41,8 @@ const OS_ASSIGNED_PORT: u16 = 0;
 const PORT_CHECK_TIMEOUT: Duration = Duration::from_millis(250);
 const ADDRESS_HOST: &str = "127.0.0.1";
 const NAMED_HOST: &str = "localhost";
+const OTHER_NAMED_HOSTS: &[&str] = &[ADDRESS_HOST];
+const IPV6_HOST: &str = "[::1]";
 const FRONTEND_NAME: &str = "the frontend";
 const BOOTSTRAP_PATH: &str = "/__gitvane_preview_bootstrap/";
 const CAPABILITY_COOKIE: &str = "__gitvane_preview_capability";
@@ -74,11 +76,16 @@ struct Capability {
 struct PreviewAccess {
     capability: Capability,
     host: &'static str,
+    aliases: &'static [&'static str],
     ports: Vec<u16>,
 }
 
 impl PreviewAccess {
-    fn new(host: &'static str, ports: Vec<u16>) -> Result<Arc<Self>> {
+    fn new(
+        host: &'static str,
+        aliases: &'static [&'static str],
+        ports: Vec<u16>,
+    ) -> Result<Arc<Self>> {
         let mut random = [0_u8; CAPABILITY_BYTES];
         getrandom::fill(&mut random).map_err(|_| failure())?;
         let cookie_token = random.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -88,28 +95,43 @@ impl PreviewAccess {
             cookie_token,
             bootstrap_token: Mutex::new(None),
         };
-        Ok(Arc::new(Self { capability, host, ports }))
+        Ok(Arc::new(Self { capability, host, aliases, ports }))
     }
 
     fn origin(&self, port: u16) -> String {
         format!("http://{}:{port}", self.host)
     }
 
+    fn canonical_location(&self, head: &str, own: u16) -> Option<String> {
+        if self.host != NAMED_HOST {
+            return None;
+        }
+        let (first, headers) = parse_head(head, false).ok()?;
+        let route = first.split(' ').nth(1)?;
+        let (_, asked) = headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("host"))?;
+        let other = [ADDRESS_HOST, IPV6_HOST].iter().any(|host| *asked == format!("{host}:{own}"));
+        other.then(|| format!("{}{route}", self.origin(own)))
+    }
+
     fn policy(&self, own: u16) -> String {
-        let origins =
-            self.ports.iter().map(|port| self.origin(*port)).collect::<Vec<_>>().join(" ");
-        let sockets = self
-            .ports
-            .iter()
-            .map(|port| format!("ws://{}:{port}", self.host))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let targets: String = self
-            .ports
-            .iter()
-            .filter(|port| **port != own)
-            .map(|port| format!(" {}", self.origin(*port)))
-            .collect();
+        let listed = |scheme: &str, skipped: Option<u16>| {
+            self.ports
+                .iter()
+                .filter(|port| Some(**port) != skipped)
+                .flat_map(|port| {
+                    std::iter::once(&self.host)
+                        .chain(self.aliases)
+                        .map(move |host| format!("{scheme}://{host}:{port}"))
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let origins = listed("http", None);
+        let sockets = listed("ws", None);
+        let targets = match listed("http", Some(own)) {
+            others if others.is_empty() => others,
+            others => format!(" {others}"),
+        };
         format!(
             "default-src 'self' {origins} data: blob:; connect-src 'self' {origins} {sockets} data: blob:; img-src 'self' {origins} data: blob:; script-src 'self' {origins} 'unsafe-inline' 'unsafe-eval' data: blob:; style-src 'self' {origins} 'unsafe-inline' data: blob:; font-src 'self' {origins} data: blob:; media-src 'self' {origins} data: blob:; frame-src 'self' {origins} data: blob:; worker-src 'self' {origins} data: blob:; form-action 'self'{targets}"
         )
@@ -118,21 +140,21 @@ impl PreviewAccess {
 
 struct PreviewPort {
     listener: TcpListener,
-    address: SocketAddrV4,
+    port: u16,
 }
 
 impl PreviewPort {
     fn bind(port: u16) -> Result<Self> {
         let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port))
             .map_err(|_| failure())?;
-        let address = match listener.local_addr().map_err(|_| failure())? {
-            SocketAddr::V4(address) if *address.ip() == Ipv4Addr::LOCALHOST => address,
+        let port = match listener.local_addr().map_err(|_| failure())? {
+            SocketAddr::V4(address) if *address.ip() == Ipv4Addr::LOCALHOST => address.port(),
             _ => return Err(failure()),
         };
-        Ok(Self { listener, address })
+        Ok(Self { listener, port })
     }
 
-    fn expected(port: u16, service: &str) -> Result<Self> {
+    fn expected(port: u16, service: &str) -> Result<Vec<Self>> {
         let taken = || Error::PreviewPortUnavailable { port, service: service.to_owned() };
         let served = [
             SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
@@ -143,13 +165,24 @@ impl PreviewPort {
         if served {
             return Err(taken());
         }
-        Self::bind(port).map_err(|_| taken())
+        let mut bound = vec![Self::bind(port).map_err(|_| taken())?];
+        match TcpListener::bind(SocketAddr::from((Ipv6Addr::LOCALHOST, port))) {
+            Ok(listener) => bound.push(Self { listener, port }),
+            Err(error) if without_ipv6(&error) => {}
+            Err(_) => return Err(taken()),
+        }
+        Ok(bound)
     }
+}
+
+fn without_ipv6(error: &std::io::Error) -> bool {
+    error.kind() == ErrorKind::AddrNotAvailable || error.raw_os_error() == Some(libc::EAFNOSUPPORT)
 }
 
 pub struct PreviewExposure {
     access: Arc<PreviewAccess>,
     frontend: PreviewPort,
+    frontend_other: Vec<PreviewPort>,
     published: Vec<PreviewPort>,
 }
 
@@ -161,35 +194,45 @@ pub struct PreviewForwarders {
 impl PreviewExposure {
     pub fn private() -> Result<Self> {
         let frontend = PreviewPort::bind(OS_ASSIGNED_PORT)?;
-        let access = PreviewAccess::new(ADDRESS_HOST, vec![frontend.address.port()])?;
-        Ok(Self { access, frontend, published: Vec::new() })
+        let access = PreviewAccess::new(ADDRESS_HOST, &[], vec![frontend.port])?;
+        Ok(Self { access, frontend, frontend_other: Vec::new(), published: Vec::new() })
     }
 
     pub fn expected(frontend_port: u16, services: &[PreviewServicePort]) -> Result<Self> {
-        let frontend = PreviewPort::expected(frontend_port, FRONTEND_NAME)?;
+        let mut own = PreviewPort::expected(frontend_port, FRONTEND_NAME)?.into_iter();
+        let frontend = own.next().ok_or_else(failure)?;
         let mut ports = vec![frontend_port];
         let mut published = Vec::new();
         for service in services {
+            if service.port == frontend_port {
+                let service = service.service.clone();
+                return Err(Error::PreviewPortUnavailable { port: frontend_port, service });
+            }
             if !ports.contains(&service.port) {
-                published.push(PreviewPort::expected(service.port, &service.service)?);
+                published.extend(PreviewPort::expected(service.port, &service.service)?);
                 ports.push(service.port);
             }
         }
-        Ok(Self { access: PreviewAccess::new(NAMED_HOST, ports)?, frontend, published })
+        let access = PreviewAccess::new(NAMED_HOST, OTHER_NAMED_HOSTS, ports)?;
+        Ok(Self { access, frontend, frontend_other: own.collect(), published })
     }
 
     pub fn serve(self, backend: &Arc<BackendHandle>, guest_port: u16) -> Result<PreviewForwarders> {
-        let frontend_origin = self.access.origin(self.frontend.address.port());
-        let published = self
+        let frontend_origin = self.access.origin(self.frontend.port);
+        let mut published = self
             .published
             .into_iter()
             .map(|port| {
-                let target = port.address.port();
+                let target = port.port;
                 let trusted = Some(frontend_origin.clone());
                 let access = Arc::clone(&self.access);
                 PreviewForwarder::serve(Arc::clone(backend), port, target, (access, trusted))
             })
             .collect::<Result<Vec<_>>>()?;
+        for port in self.frontend_other {
+            let access = (Arc::clone(&self.access), None);
+            published.push(PreviewForwarder::serve(Arc::clone(backend), port, guest_port, access)?);
+        }
         let access = (Arc::clone(&self.access), None);
         let frontend =
             PreviewForwarder::serve(Arc::clone(backend), self.frontend, guest_port, access)?;
@@ -198,6 +241,7 @@ impl PreviewExposure {
 }
 
 struct ForwardTarget {
+    port: u16,
     guest_port: u16,
     policy: String,
     trusted_origin: Option<String>,
@@ -218,7 +262,7 @@ enum RequestBody {
 }
 
 pub struct PreviewForwarder {
-    address: SocketAddrV4,
+    port: u16,
     backend: Arc<BackendHandle>,
     guest_port: u16,
     access: Arc<PreviewAccess>,
@@ -243,9 +287,9 @@ impl PreviewForwarder {
         if guest_port == 0 {
             return Err(failure());
         }
-        let PreviewPort { listener, address } = port;
-        let policy = access.policy(address.port());
-        let target = Arc::new(ForwardTarget { guest_port, policy, trusted_origin });
+        let PreviewPort { listener, port } = port;
+        let policy = access.policy(port);
+        let target = Arc::new(ForwardTarget { port, guest_port, policy, trusted_origin });
         listener.set_nonblocking(true).map_err(|_| failure())?;
         let (wake, thread_wake) = UnixStream::pair().map_err(|_| failure())?;
         let thread_wake = Arc::new(thread_wake);
@@ -323,7 +367,7 @@ impl PreviewForwarder {
                                         client,
                                         &connection_backend,
                                         &connection_target,
-                                        &connection_access.capability,
+                                        &connection_access,
                                         &slot,
                                     );
                                 }
@@ -341,7 +385,7 @@ impl PreviewForwarder {
             })
             .map_err(|_| failure())?;
         Ok(Self {
-            address,
+            port,
             backend,
             guest_port,
             access,
@@ -353,7 +397,7 @@ impl PreviewForwarder {
     }
 
     pub fn endpoint(&self) -> String {
-        self.access.origin(self.address.port())
+        self.access.origin(self.port)
     }
 
     pub fn is_available(&self) -> bool {
@@ -922,7 +966,7 @@ fn forward(
     mut client: TcpStream,
     backend: &BackendHandle,
     target: &ForwardTarget,
-    capability: &Capability,
+    access: &PreviewAccess,
     admission: &RegisteredConnection,
 ) -> Result<()> {
     let connections = &admission.connections;
@@ -939,16 +983,21 @@ fn forward(
     };
     let request_head = match authorized_request(
         &request_head,
-        capability,
+        &access.capability,
         target.trusted_origin.as_deref(),
     ) {
         Ok(Some(head)) => head,
         Ok(None) => {
-            write!(client, "HTTP/1.1 302 Found\r\nSet-Cookie: {}={}; HttpOnly; SameSite=Strict; Path=/\r\nLocation: /\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", capability.cookie_name, capability.cookie_token)
+            write!(client, "HTTP/1.1 302 Found\r\nSet-Cookie: {}={}; HttpOnly; SameSite=Strict; Path=/\r\nLocation: /\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", access.capability.cookie_name, access.capability.cookie_token)
                 .map_err(|_| failure())?;
             return Ok(());
         }
         Err(error) => {
+            if let Some(location) = access.canonical_location(&request_head, target.port) {
+                write!(client, "HTTP/1.1 307 Temporary Redirect\r\nLocation: {location}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .map_err(|_| failure())?;
+                return Ok(());
+            }
             let _ = client.write_all(FORBIDDEN_RESPONSE);
             return Err(error);
         }

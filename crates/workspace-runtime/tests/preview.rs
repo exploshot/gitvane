@@ -19,7 +19,7 @@ use shared_types::preview::{
     PreviewStartOutcome, PreviewStopReason, PreviewUnavailable, StartPreviewRequest,
 };
 use shared_types::preview_services::{
-    PREVIEW_SERVICES_VM_DISK_BYTES, PREVIEW_SERVICES_VM_MEMORY_BYTES,
+    PREVIEW_SERVICES_VM_DISK_BYTES, PREVIEW_SERVICES_VM_MEMORY_BYTES, PreviewPlanFrontend,
 };
 use shared_types::repository_configuration::ConfigurationScope;
 use std::path::{Path, PathBuf};
@@ -109,6 +109,7 @@ fn preview_sources_stay_inside_the_checkout_and_must_exist() {
 }
 
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const BASE_CONTENT: &str = "base";
 const FIRST_CONTENT: &str = "first revision\n";
 const SECOND_CONTENT: &str = "active revision\n";
 const REGISTRATION_REFUSED: &str = "registration refused";
@@ -763,6 +764,7 @@ struct PreviewLaunchRecord {
     readiness: PreviewReadiness,
     limits: PreviewGuestLimits,
     services: Option<(Vec<String>, String)>,
+    frontend: Option<PreviewPlanFrontend>,
 }
 
 struct FakeLauncher {
@@ -824,6 +826,7 @@ impl PreviewGuestLauncher for FakeLauncher {
             readiness,
             limits,
             services,
+            frontend,
             output,
             ..
         } = request;
@@ -867,6 +870,7 @@ impl PreviewGuestLauncher for FakeLauncher {
             readiness: readiness.clone(),
             limits,
             services: services.map(|held| (held.names.clone(), held.directory.clone())),
+            frontend: frontend.cloned(),
         });
         if let Some(gate) = &self.gate {
             gate.entered.store(true, Ordering::SeqCst);
@@ -944,6 +948,7 @@ impl PreviewGuestLayers for InstalledGuestLayers {
 }
 
 struct LaunchFixture {
+    base: String,
     _repository: tempfile::TempDir,
     _data: tempfile::TempDir,
     service: Arc<PreviewService>,
@@ -1013,6 +1018,7 @@ fn launch_fixture_from(
     }
     std::fs::create_dir_all(directory.path().join("web/src")).expect("Vue source directory");
     std::fs::write(directory.path().join("web/src/Card.vue"), "component").expect("Vue source");
+    let base = commit(&repository, directory.path(), BASE_CONTENT).to_string();
     let revision = commit(&repository, directory.path(), FIRST_CONTENT);
     let common = git_engine::repository_identity(directory.path().to_str().expect("path"))
         .expect("common repository");
@@ -1061,7 +1067,7 @@ fn launch_fixture_from(
         state: store::PullRequestState::Open,
         head_oid: store::CommitOid::parse(&revision.to_string()).expect("head oid"),
         fetched_at: 1,
-        base_oid: None,
+        base_oid: Some(store::CommitOid::parse(&base).expect("base oid")),
         author: None,
         labels: None,
         review_decision: None,
@@ -1122,7 +1128,7 @@ fn launch_fixture_from(
         repository_path: directory.path().to_str().expect("path").to_owned(),
         identity: identity.clone(),
     };
-    LaunchFixture { _repository: directory, _data: data, service, store, identity, request }
+    LaunchFixture { _repository: directory, _data: data, service, store, identity, request, base }
 }
 
 async fn running_fixture(
@@ -1706,7 +1712,7 @@ fn the_base_takes_the_head_configuration_and_still_needs_its_own_approval() {
     fixture.service.copy_configuration(base, other).expect_err("another pull request");
 }
 
-const COMPOSE: &str = "services:\n  web:\n    build: ./web\n    ports: [\"8080:5173\"]\n    depends_on: [db]\n  db:\n    image: postgres:16\n";
+const COMPOSE: &str = "services:\n  web:\n    build: ./web\n    ports: [\"8080:5173\"]\n    environment:\n      API_URL: http://localhost:8081\n    depends_on: [db]\n  db:\n    image: postgres:16\n";
 
 struct FakeServiceStarter {
     refusal: Option<PreviewUnavailable>,
@@ -1768,9 +1774,23 @@ fn services_fixture_with(
         false,
         &[("compose.yaml", compose), ("web/package.json", "{\"scripts\":{\"dev\":\"vite\"}}")],
     );
+    configure_services(&fixture, fixture.identity.clone());
+    fixture.service = Arc::new(
+        PreviewService::with_launcher_and_clock(
+            Arc::clone(&fixture.store),
+            launcher,
+            Arc::new(FakeClock::new()),
+            Arc::new(InstalledGuestLayers),
+        )
+        .with_service_starter(Arc::new(starter)),
+    );
+    fixture
+}
+
+fn configure_services(fixture: &LaunchFixture, identity: PreviewIdentity) {
     let PreviewConfigurationOutcome::Draft(draft) = preview_configuration(
         &fixture.request.repository_path,
-        &fixture.identity.revision,
+        &identity.revision,
         &shared_types::repository_configuration::ResolutionContext::default(),
         &|_| Some(IMAGE.to_owned()),
         false,
@@ -1783,11 +1803,11 @@ fn services_fixture_with(
         service.refusals.clear();
     }
     let configured = PreviewProposal { recipe, ..proposal() };
-    put_proposal(&fixture.store, fixture.identity.clone(), configured.clone()).expect("proposal");
+    put_proposal(&fixture.store, identity.clone(), configured.clone()).expect("proposal");
     fixture
         .service
         .authorize(
-            fixture.identity.clone(),
+            identity,
             shared_types::preview::PreviewLocalAuthorization {
                 proposal_sha256: configured.digest().expect("digest"),
                 secret_refs: Vec::new(),
@@ -1796,16 +1816,6 @@ fn services_fixture_with(
             },
         )
         .expect("authorization");
-    fixture.service = Arc::new(
-        PreviewService::with_launcher_and_clock(
-            Arc::clone(&fixture.store),
-            launcher,
-            Arc::new(FakeClock::new()),
-            Arc::new(InstalledGuestLayers),
-        )
-        .with_service_starter(Arc::new(starter)),
-    );
-    fixture
 }
 
 #[tokio::test]
@@ -1821,8 +1831,35 @@ async fn a_preview_hands_its_backend_services_to_a_larger_machine() {
         assert_eq!(launches[0].services, Some((vec!["db".to_owned()], "web".to_owned())));
         assert_eq!(launches[0].limits.memory_bytes, PREVIEW_SERVICES_VM_MEMORY_BYTES);
         assert_eq!(launches[0].limits.disk_bytes, PREVIEW_SERVICES_VM_DISK_BYTES);
+        let frontend = launches[0].frontend.as_ref().expect("frontend settings");
+        assert_eq!(frontend.environment[0].0, "API_URL");
+        assert_eq!(frontend.environment[0].1.expose(), "http://localhost:8081");
+        assert_eq!(frontend.ports[0].published, Some(8080));
+        assert_eq!(frontend.ports[0].container, 5173);
     }
     fixture.service.stop(fixture.identity, session.generation).expect("stop");
+}
+
+#[tokio::test]
+async fn the_second_side_with_services_waits_for_the_first_to_stop() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let fixture = services_fixture(Arc::clone(&launcher), None);
+    let base = PreviewIdentity { revision: fixture.base.clone(), ..fixture.identity.clone() };
+    configure_services(&fixture, base.clone());
+    let pair = [fixture.identity.clone(), base];
+    let path = fixture.request.repository_path.as_str();
+    let outcome = fixture.service.start_pair(path, pair, 2).await.expect("pair");
+    let PreviewPairStart::Started(sessions) = outcome else {
+        panic!("expected the first side to stay, got {outcome:?}");
+    };
+    assert!(matches!(sessions[0].session, PreviewSessionOutcome::Session(_)));
+    assert!(matches!(
+        sessions[1].session,
+        PreviewSessionOutcome::Unavailable(PreviewUnavailable::ServicesRunning)
+    ));
+    assert_eq!(launcher.launches.lock().expect("launches").len(), 1);
+    assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 0);
+    fixture.service.stop_all().await.expect("stop");
 }
 
 #[tokio::test]

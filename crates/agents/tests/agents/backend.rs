@@ -1,6 +1,6 @@
 use std::{
     io::{Read, Write},
-    net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpStream},
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -750,6 +750,14 @@ fn preview_request(address: SocketAddr, route: &str, headers: &str) -> Vec<u8> {
     response
 }
 
+fn preview_named_request(address: SocketAddr, route: &str, host: &str) -> Vec<u8> {
+    let mut client = TcpStream::connect(address).expect("connect preview");
+    write!(client, "GET {route} HTTP/1.1\r\nHost: {host}\r\n\r\n").expect("write preview request");
+    let mut response = Vec::new();
+    client.read_to_end(&mut response).expect("read preview response");
+    response
+}
+
 fn preview_cookie(response: &[u8]) -> String {
     let response = String::from_utf8(response.to_vec()).expect("bootstrap response");
     assert!(response.contains("HttpOnly; SameSite=Strict; Path=/"));
@@ -889,7 +897,23 @@ fn preview_services_answer_on_their_own_ports_to_this_preview_only() {
         .expect("forwarders");
     let origin = format!("http://localhost:{frontend}");
     assert_eq!(forwarders.frontend.endpoint(), origin);
-    assert_eq!(forwarders.published.len(), 1);
+    let bootstrap = forwarders.frontend.bootstrap_url().expect("bootstrap URL");
+    let route = bootstrap.strip_prefix(&origin).expect("bootstrap route");
+    let ipv4 = SocketAddr::from((Ipv4Addr::LOCALHOST, frontend));
+    let cookie = preview_cookie(&preview_request(ipv4, route, ""));
+    for loopback in [IpAddr::from(Ipv4Addr::LOCALHOST), IpAddr::from(Ipv6Addr::LOCALHOST)] {
+        let address = SocketAddr::new(loopback, frontend);
+        let answered = preview_request(address, "/data", &format!("Cookie: {cookie}\r\n"));
+        assert!(answered.starts_with(b"HTTP/1.1 200"));
+    }
+    let numeric = preview_named_request(
+        SocketAddr::from((Ipv4Addr::LOCALHOST, frontend)),
+        "/callback?code=1",
+        &format!("127.0.0.1:{frontend}"),
+    );
+    assert!(numeric.starts_with(b"HTTP/1.1 307"));
+    let location = format!("Location: {origin}/callback?code=1\r\n");
+    assert!(String::from_utf8_lossy(&numeric).contains(&location));
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, service));
     let own = preview_request(address, "/data", &format!("Origin: {origin}\r\n"));
     assert!(own.starts_with(b"HTTP/1.1 200"));
@@ -897,8 +921,9 @@ fn preview_services_answer_on_their_own_ports_to_this_preview_only() {
     assert!(other.starts_with(b"HTTP/1.1 403"));
     assert!(preview_request(address, "/data", "").starts_with(b"HTTP/1.1 403"));
     let observed = seen.lock().expect("observations");
-    assert_eq!(observed.len(), 1);
-    assert_eq!(observed[0].1, service);
+    assert_eq!(observed.len(), 3);
+    assert_eq!(observed[0].1, frontend);
+    assert_eq!(observed[2].1, service);
 }
 
 #[test]

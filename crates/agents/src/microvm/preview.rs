@@ -18,6 +18,7 @@ use shared_types::agent_runtime::AgentRunId;
 use shared_types::microvm::{GuestArchitecture, GuestExit, SessionEvent};
 use shared_types::preview::{GuestLiveness, PreviewCommand, PreviewGuestLimits, PreviewReadiness};
 use shared_types::preview_backend::PreviewBackend;
+use shared_types::preview_services::PreviewPlanFrontend;
 
 use crate::{
     GuestTask, MAX_WORKER_OUTPUT_UPDATES, WorkerProcessLaunch, WorkerProcessLimits,
@@ -52,6 +53,7 @@ const DEFAULT_STOP_GRACE: Duration = Duration::from_secs(5);
 const PREVIEW_COMMAND_COUNT: usize = 2;
 const LOG_CAPACITY_BYTES: usize = PREVIEW_COMMAND_COUNT * MAX_OUTPUT_BYTES;
 const SINGLE_LINK: u64 = 1;
+const VARIABLE_UNSET: &str = "gitvane: the repository gives no value to the variable ";
 const STATE_REUSED: &str = "gitvane: the prepared state is reused, the install step is skipped\n";
 const STATE_NOT_KEPT: &str = "gitvane: the prepared state was not kept: ";
 const PREVIEW_SHARE_PREFIX: &str = "gitvane-preview-";
@@ -126,6 +128,7 @@ pub struct PreviewLaunchRequest<'a> {
     pub backend: Option<&'a PreviewBackend>,
     pub limits: PreviewGuestLimits,
     pub services: Option<&'a PreviewServicesLaunch>,
+    pub frontend: Option<&'a PreviewPlanFrontend>,
     pub stopped: &'a dyn Fn() -> bool,
     pub output: &'a dyn Fn(Vec<u8>),
 }
@@ -379,6 +382,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             backend: test_backend,
             limits,
             services,
+            frontend,
             stopped,
             output,
             ..
@@ -406,7 +410,10 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             .ok_or_else(|| refused(MicroVmStage::Preflight, MicroVmRefusal::DiskLimit))?;
         require_space(&config.scratch_root, required)?;
         let exposure = match services {
-            Some(services) => PreviewExposure::expected(readiness.port, &services.ports),
+            Some(services) => {
+                let port = frontend_host_port(frontend, readiness.port);
+                PreviewExposure::expected(port, &services.ports)
+            }
             None => PreviewExposure::private(),
         }
         .inspect_err(|error| output(format!("{error}\n").into_bytes()))?;
@@ -513,20 +520,18 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
         if reused {
             locked(&state).push_host_line(STATE_REUSED);
         }
+        for name in frontend.iter().flat_map(|frontend| &frontend.unset) {
+            locked(&state).push_host_line(&format!("{VARIABLE_UNSET}{name}\n"));
+        }
         let egress = match reused {
             true => Ok(None),
             false => self.open_install_egress(&backend, &id, egress_hosts, &state),
         };
         let launched = egress.and_then(|egress| {
             let kept = (&scratch, reused);
-            launch_tasks(
-                &backend,
-                &id,
-                TaskPlan { install, start, test_backend, services, max_processes, kept },
-                &state,
-                egress,
-                (stopped, output),
-            )
+            let plan =
+                TaskPlan { install, start, frontend, test_backend, services, max_processes, kept };
+            launch_tasks(&backend, &id, plan, &state, egress, (stopped, output))
         });
         let (reader, services_watch) = match launched {
             Ok(launched) => launched,
@@ -796,6 +801,7 @@ impl PreviewGuest for MicroVmPreviewGuest {
 struct TaskPlan<'a> {
     install: &'a PreviewCommand,
     start: &'a PreviewCommand,
+    frontend: Option<&'a PreviewPlanFrontend>,
     test_backend: Option<&'a PreviewBackend>,
     services: Option<&'a PreviewServicesLaunch>,
     max_processes: u16,
@@ -807,6 +813,18 @@ struct InstallRun<'a> {
     max_processes: u16,
     directory: Option<&'a str>,
     registry: bool,
+}
+
+fn frontend_host_port(frontend: Option<&PreviewPlanFrontend>, guest_port: u16) -> u16 {
+    let mapped = frontend
+        .iter()
+        .flat_map(|frontend| &frontend.ports)
+        .filter(|port| port.container == guest_port)
+        .find_map(|port| port.published);
+    match mapped {
+        Some(port) => port,
+        None => guest_port,
+    }
 }
 
 fn run_install(
@@ -891,7 +909,7 @@ fn launch_tasks(
     egress: Option<InstallEgress>,
     (stopped, output): (&dyn Fn() -> bool, &dyn Fn(Vec<u8>)),
 ) -> Result<(JoinHandle<()>, Option<PreviewServicesWatch>)> {
-    let TaskPlan { install, start, test_backend, services, max_processes, kept } = plan;
+    let TaskPlan { install, start, frontend, test_backend, services, max_processes, kept } = plan;
     let (scratch, reused) = kept;
     let directory = services.map(|services| services.directory.as_str());
     if !reused {
@@ -928,9 +946,15 @@ fn launch_tasks(
     {
         locked(state).push_host_line(&format!("{STATE_NOT_KEPT}{error}\n"));
     }
-    let start_environment = START_ENVIRONMENT
-        .into_iter()
-        .map(|(name, value)| (OsString::from(name), OsString::from(value)))
+    let start_environment = frontend
+        .iter()
+        .flat_map(|frontend| &frontend.environment)
+        .map(|(name, value)| (OsString::from(name), OsString::from(value.expose())))
+        .chain(
+            START_ENVIRONMENT
+                .into_iter()
+                .map(|(name, value)| (OsString::from(name), OsString::from(value))),
+        )
         .chain(
             test_backend
                 .map(|test| (OsString::from(&test.variable), OsString::from(&test.address))),

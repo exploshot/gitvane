@@ -17,6 +17,7 @@ use workspace_runtime::preview_configuration::{
 use workspace_runtime::preview_guest_layers::required_layers;
 use workspace_runtime::preview_routes::RouteIndex;
 use workspace_runtime::preview_services::service_plan;
+use workspace_runtime::preview_state::preview_state_inputs;
 
 const GUEST_COMMANDS: &str = include_str!("../../../nix/guest-commands.json");
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -471,4 +472,22 @@ fn a_proposal_names_why_a_service_cannot_start() {
     let lines = recipe.summary().join("\n");
     assert!(lines.contains("cannot start: privileged containers are not allowed"));
     assert!(lines.contains("can start"));
+}
+
+#[test]
+fn kept_state_follows_the_files_that_shape_it_and_not_the_revision() {
+    let (directory, repository) = fixture();
+    let inputs = |files: &[(&str, &str)]| {
+        let revision = commit(&repository, files);
+        let source =
+            RevisionBlobSource::open(directory.path().to_str().expect("path")).expect("source");
+        let reader = source.revision(&revision).expect("revision");
+        preview_state_inputs(&reader, "scope", &[]).expect("inputs").expect("listed")
+    };
+    let first = inputs(&[("api/src/main.py", "one"), ("api/migrations/1_users.py", "users")]);
+    assert_eq!(first, inputs(&[("api/src/main.py", "two")]));
+    let migrated = inputs(&[("api/migrations/2_groups.py", "groups")]);
+    assert_ne!(first, migrated);
+    let seeded = inputs(&[("db/seed.sql", "insert")]);
+    assert_ne!(migrated, seeded);
 }

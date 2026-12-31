@@ -39,7 +39,7 @@ use crate::blocking::run_blocking;
 use crate::guest_layers::{BASE_LAYER_NAME, NIX_BUILDER_LAYER_NAME};
 use crate::jobs::{GitOperationKind, GitScheduler, mutation_submission_job, named_job_for_scope};
 use crate::preview_guest_layers::{PreviewGuestLayers, UnavailableGuestLayers};
-use crate::preview_images::preview_image_plan;
+use crate::preview_images::{PreviewCompose, preview_compose};
 use crate::preview_preflight::{PreviewHostPaths, preview_preflight};
 use crate::preview_routes::{PreviewFileRoutes, RouteIndex};
 use crate::preview_service_start::{
@@ -351,6 +351,7 @@ fn identity_of_present_repository(repository_path: &str) -> Result<Option<String
 #[derive(Clone)]
 pub struct PreviewService {
     store: Arc<SqlStore>,
+    serving: Arc<Mutex<BTreeSet<PreviewIdentity>>>,
     live: Arc<Mutex<BTreeMap<PreviewIdentity, PreviewWorkspace>>>,
     stops: Arc<watch::Sender<()>>,
     route_indexes: Arc<tokio::sync::Mutex<RouteIndexes>>,
@@ -922,6 +923,7 @@ impl PreviewService {
         Self {
             store,
             live: Arc::new(Mutex::new(BTreeMap::new())),
+            serving: Arc::new(Mutex::new(BTreeSet::new())),
             stops: Arc::new(watch::Sender::new(())),
             route_indexes: Arc::default(),
             recovery: Ok(BTreeMap::new()),
@@ -953,6 +955,7 @@ impl PreviewService {
         Self {
             store,
             live: Arc::new(Mutex::new(BTreeMap::new())),
+            serving: Arc::new(Mutex::new(BTreeSet::new())),
             stops: Arc::new(watch::Sender::new(())),
             route_indexes: Arc::default(),
             recovery,
@@ -1886,6 +1889,17 @@ impl PreviewService {
                     });
                     continue;
                 }
+                Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::ServicesRunning))
+                    if !sessions.is_empty() =>
+                {
+                    sessions.push(PreviewLaunch {
+                        session: PreviewSessionOutcome::Unavailable(
+                            PreviewUnavailable::ServicesRunning,
+                        ),
+                        started: false,
+                    });
+                    continue;
+                }
                 Ok(PreviewStartOutcome::Unavailable(reason)) => {
                     Ok(PreviewPairStart::Refused(reason))
                 }
@@ -1981,13 +1995,14 @@ impl PreviewService {
                 return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
             }
         }
-        let planned = match &proposal.backend {
-            Some(_) => None,
+        let compose = match &proposal.backend {
+            Some(_) => PreviewCompose::default(),
             None => {
                 let identity = request.identity.clone();
-                preview_image_plan(self, &request.repository_path, identity).await?
+                preview_compose(self, &request.repository_path, identity).await?
             }
         };
+        let (frontend, planned) = (compose.frontend, compose.images);
         if let Some(plan) = &planned {
             let approved = proposal.digest().map_err(|_| invalid())?;
             if !plan.configuration_approved || plan.proposal_sha256 != approved {
@@ -2005,6 +2020,11 @@ impl PreviewService {
             }
             if live.contains_key(&request.identity) {
                 return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Running));
+            }
+            let mut serving = self.serving.lock().map_err(|_| state_error())?;
+            serving.retain(|identity| live.contains_key(identity));
+            if planned.is_some() && !serving.is_empty() {
+                return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::ServicesRunning));
             }
             let admitted = match capacity {
                 Some(capacity) => self.store.begin_preview_session_with_capacity(
@@ -2039,6 +2059,9 @@ impl PreviewService {
                 canonical_repository_path.clone(),
             )?;
             Self::register_preparing(&mut live, &session)?;
+            if planned.is_some() {
+                serving.insert(session.identity.clone());
+            }
             let mut logs = self.logs.lock().map_err(|_| state_error())?;
             logs.retain(|identity, _| live.contains_key(identity));
             logs.insert(session.identity.clone(), PreviewLogs::new());
@@ -2210,6 +2233,7 @@ impl PreviewService {
                     backend: launch_proposal.backend.as_ref(),
                     limits,
                     services: services.as_ref(),
+                    frontend: frontend.as_ref(),
                     stopped: &|| {
                         live_sessions.lock().is_ok_and(|live| {
                             matches!(

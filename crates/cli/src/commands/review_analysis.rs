@@ -115,13 +115,13 @@ pub enum AnalysisCommand {
         ordinal: u32,
     },
     #[command(about = "Show how the changed parts of a review fit together")]
-    #[command(group = clap::ArgGroup::new("change").required(true))]
+    #[command(group(clap::ArgGroup::new("change").required(true).args(["review", "unfinished", "branch"])))]
     Fit {
-        #[arg(long, group = "change", value_parser = crate::parse_text, help = "JSON review selection")]
+        #[arg(long, value_parser = crate::parse_text, help = "JSON review selection")]
         review: Option<String>,
-        #[arg(long, group = "change", help = "Uncommitted changes of this repository")]
+        #[arg(long, help = "Uncommitted changes of this repository")]
         unfinished: bool,
-        #[arg(long, group = "change", help = "This branch against the default branch")]
+        #[arg(long, help = "This branch against the default branch")]
         branch: bool,
     },
     #[command(about = "Rank review analysis findings")]

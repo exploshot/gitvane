@@ -6,7 +6,7 @@ use shared_errors::{Error, Result};
 use store::{CODE_EMBEDDING_MODEL_BUDGET_BYTES, CodeEmbedding, CodeIndexStore, EmbeddingModel};
 
 use super::search::{Candidate, LiveChunk, SearchView, by_score};
-use super::{CodeIndexService, holds_config_secret, namespace, secret_lines};
+use super::{CodeIndexService, holds_config_secret, is_secret_path, namespace, secret_lines};
 use crate::multiplan::now_ms;
 
 const VECTORS_PER_SLICE: usize = 128;
@@ -157,7 +157,7 @@ fn too_many() -> Error {
 }
 
 fn sendable_text(reader: &CodeIndexReader, chunk: &LiveChunk<'_>) -> Result<Option<String>> {
-    if reader.is_ignored(chunk.path)? {
+    if is_secret_path(chunk.path) || reader.is_ignored(chunk.path)? {
         return Ok(None);
     }
     let source = reader.text(chunk.blob_oid)?;

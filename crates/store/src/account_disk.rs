@@ -4,19 +4,24 @@ use std::num::NonZeroU32;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use rustix::fs::{FlockOperation, OFlags, flock};
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::account_registry::{AccountId, AccountToolKind};
 use shared_types::durable::MAX_CONCURRENT_AGENTS;
 
-use crate::secure_fs::create_private_file;
+use crate::secure_fs::{create_private_directory, create_private_file};
 use crate::sidecar_lock::open_private_file;
 
 pub const FIRST_SIGN_IN: NonZeroU32 = NonZeroU32::MIN;
 const OPEN_OPERATION: &str = "open_account_disk";
 const DISK_SUBJECT: &str = "account disk";
 const LOCK_SUBJECT: &str = "account disk lock";
+const BUILD_CACHE_DIRECTORY: &str = "preview-build-cache";
+const BUILD_CACHE_DISK_EXTENSION: &str = "ext4";
+const BUILD_CACHE_LOCK_EXTENSION: &str = "lock";
+pub const BUILD_CACHES_KEPT: usize = 3;
 
 struct SignInFiles {
     account: PathBuf,
@@ -123,14 +128,7 @@ impl AccountDisk {
         bytes: u64,
         lock: OwnedFd,
     ) -> Result<Self> {
-        let disk =
-            File::from(open_private_file(&path, OFlags::NONBLOCK, OPEN_OPERATION, DISK_SUBJECT)?);
-        let length = disk.metadata().map_err(account_unavailable)?.size();
-        if length == 0 {
-            disk.set_len(bytes).map_err(account_unavailable)?;
-        } else if length != bytes {
-            return Err(account_refused(MicroVmRefusal::AccountDiskUnavailable));
-        }
+        sized_disk(&path, bytes)?;
         Ok(Self { number, files, path, _lock: lock })
     }
 
@@ -163,6 +161,74 @@ impl AccountDisk {
         self.forget_sign_in()?;
         self.discard_attempt()?;
         remove_file(&self.files.account)
+    }
+}
+
+pub struct BuildCacheDisk {
+    path: PathBuf,
+    _lock: OwnedFd,
+}
+
+impl BuildCacheDisk {
+    pub fn lease(data_dir: &Path, key: &str, bytes: u64) -> Result<Option<Self>> {
+        if key.is_empty() || !key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(account_refused(MicroVmRefusal::AccountDiskUnavailable));
+        }
+        let directory = data_dir.join(BUILD_CACHE_DIRECTORY);
+        create_private_directory(&directory)?;
+        let path = directory.join(key).with_extension(BUILD_CACHE_DISK_EXTENSION);
+        let Some(lock) = free_lock(&path)? else { return Ok(None) };
+        sized_disk(&path, bytes)?;
+        File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|disk| disk.set_modified(SystemTime::now()))
+            .map_err(account_unavailable)?;
+        remove_old_caches(&directory, &path)?;
+        Ok(Some(Self { path, _lock: lock }))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+fn free_lock(disk: &Path) -> Result<Option<OwnedFd>> {
+    match lock_disk(&disk.with_extension(BUILD_CACHE_LOCK_EXTENSION)) {
+        Ok(lock) => Ok(Some(lock)),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::AccountDiskInUse, .. }) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn remove_old_caches(directory: &Path, kept: &Path) -> Result<()> {
+    let mut others = Vec::new();
+    for entry in fs::read_dir(directory).map_err(account_unavailable)? {
+        let path = entry.map_err(account_unavailable)?.path();
+        let disk = path.extension().is_some_and(|held| held == BUILD_CACHE_DISK_EXTENSION);
+        if disk && path != kept {
+            let used = fs::symlink_metadata(&path).and_then(|held| held.modified());
+            others.push((used.map_err(account_unavailable)?, path));
+        }
+    }
+    others.sort_unstable_by(|left, right| right.cmp(left));
+    for (_, path) in others.into_iter().skip(BUILD_CACHES_KEPT - 1) {
+        if let Some(_lock) = free_lock(&path)? {
+            remove_file(&path)?;
+        }
+    }
+    Ok(())
+}
+
+fn sized_disk(path: &Path, bytes: u64) -> Result<()> {
+    let disk = File::from(open_private_file(path, OFlags::NONBLOCK, OPEN_OPERATION, DISK_SUBJECT)?);
+    let length = disk.metadata().map_err(account_unavailable)?.size();
+    if length == 0 {
+        disk.set_len(bytes).map_err(account_unavailable)
+    } else if length == bytes {
+        Ok(())
+    } else {
+        Err(account_refused(MicroVmRefusal::AccountDiskUnavailable))
     }
 }
 

@@ -3,16 +3,18 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use agents::microvm::backend::GuestLayerDisk;
+use agents::microvm::backend::{AccountDisks, BUILD_CACHE_DISK_BYTES, GuestLayerDisk};
 use agents::microvm::session::{SessionGateway, build_environment};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, PreviewImageRefusal, Result};
+use shared_types::preview::PreviewIdentity;
 use shared_types::preview_images::{
     MAX_PREVIEW_SERVICE_DISK_BYTES, PreviewImageBlob, PreviewImagePin,
 };
 use shared_types::preview_services::{PreviewPlanBuild, preview_services_vm_memory_bytes};
 use store::SqlStore;
+use store::account_disk::BuildCacheDisk;
 use store::guest_layer_cache::{GuestLayerCache, PreviewServiceDisk};
 
 use crate::agent_run_microvm::{LayerBuild, LayerBuildOutput, LayerBuildStopped, MicroVmBundle};
@@ -37,6 +39,11 @@ const BLOB_DIRECTORY: &str = "blobs/sha256";
 const LAYOUT_FILE: &str = "oci-layout";
 const LAYOUT_INDEX_FILE: &str = "index.json";
 const MANIFEST_MEDIA_TYPE: &str = "application/vnd.oci.image.manifest.v1+json";
+const BUILD_CACHE_KEY_DOMAIN: &[u8] = b"gitvane-preview-build-cache-1";
+const FIRST_BUILD_LINE: &str =
+    "gitvane: the first build can take up to an hour. Later ones reuse it.\n";
+const CACHE_IN_USE_LINE: &str =
+    "gitvane: the kept build data is in use, this build runs without it.\n";
 const MAX_DOCUMENT_BYTES: u64 = 4 * 1024 * 1024;
 const GIBIBYTE: u64 = 1024 * 1024 * 1024;
 const DISK_MANIFEST_ROOM_BYTES: u64 = 64 * 1024 * 1024;
@@ -84,6 +91,7 @@ pub struct ServiceDiskSources {
     pub bases: Vec<ServiceImage>,
     pub builds: Vec<ServiceBuild>,
     pub tunnels: Vec<String>,
+    pub cache_key: String,
     pub workspace: PathBuf,
     pub output: LayerBuildOutput,
 }
@@ -238,7 +246,7 @@ impl ServiceDiskSources {
         Ok(format!("{:x}", hasher.finalize()))
     }
 
-    fn write(&self, cache: &GuestLayerCache, root: &Path) -> Result<()> {
+    fn write(&self, cache: &GuestLayerCache, root: &Path, cached: bool) -> Result<()> {
         write_image_layouts(cache, root, &self.images)?;
         write_image_layouts(cache, root, &self.bases)?;
         if self.builds.is_empty() {
@@ -259,6 +267,7 @@ impl ServiceDiskSources {
         let document = json!({
             "environment": environment,
             "tunnels": self.tunnels,
+            "cache": cached,
             "builds": definitions(&self.builds),
         });
         std::fs::write(root.join(BUILDS_FILE), document.to_string()).map_err(unwritten)
@@ -311,6 +320,20 @@ fn build_scratch_bytes(images: &[ServiceImage]) -> u64 {
         .saturating_mul(UNPACKED_PER_STORED_BYTE)
         .saturating_add(BUILD_SCRATCH_RESERVE_BYTES)
         .min(BUILD_SCRATCH_MAX_BYTES)
+}
+
+pub fn build_cache_key(identity: &PreviewIdentity) -> String {
+    let mut digest = Sha256::new();
+    for part in [
+        BUILD_CACHE_KEY_DOMAIN,
+        identity.repository_identity.as_bytes(),
+        identity.provider_repository_id.as_bytes(),
+        identity.pull_request_id.as_bytes(),
+    ] {
+        digest.update((part.len() as u64).to_be_bytes());
+        digest.update(part);
+    }
+    format!("{:x}", digest.finalize())
 }
 
 fn builder_vcpus() -> Result<u8> {
@@ -397,6 +420,25 @@ impl ServiceDiskHost {
             .ok_or_else(|| refused(MicroVmRefusal::GuestLayerUnavailable))
     }
 
+    async fn build_cache(
+        &self,
+        key: &str,
+        output: &LayerBuildOutput,
+    ) -> Result<Option<AccountDisks>> {
+        let (data_dir, key) = (self.data_dir.clone(), key.to_owned());
+        let disk = run_blocking(DISK_OPERATION, move || {
+            BuildCacheDisk::lease(&data_dir, &key, BUILD_CACHE_DISK_BYTES)
+        })
+        .await?;
+        output(FIRST_BUILD_LINE.as_bytes());
+        let Some(disk) = disk else {
+            output(CACHE_IN_USE_LINE.as_bytes());
+            return Ok(None);
+        };
+        let account = disk.path().to_path_buf();
+        Ok(Some(AccountDisks { program: None, account, lease: Arc::new(disk) }))
+    }
+
     async fn build(
         &self,
         sources: ServiceDiskSources,
@@ -409,7 +451,13 @@ impl ServiceDiskHost {
             MicroVmBundle::locate_for_user_layer_build(&self.resource_dir, &self.data_dir)?
                 .with_capacity(memory, sources.scratch_bytes())?
                 .with_vcpus(builder_vcpus()?)?;
+        let data_disk = match sources.builds.is_empty() {
+            true => None,
+            false => self.build_cache(&sources.cache_key, &sources.output).await?,
+        };
+        let cached = data_disk.is_some();
         let build = LayerBuild {
+            data_disk,
             task_ref: format!("{BUILD_TASK_REF_PREFIX}{key}"),
             arguments: sources.arguments(revision),
             builder,
@@ -427,7 +475,7 @@ impl ServiceDiskHost {
                 build,
                 move |worktree| {
                     run_blocking(DISK_OPERATION, move || {
-                        sources.write(&GuestLayerCache::new(&data_dir)?, &worktree)
+                        sources.write(&GuestLayerCache::new(&data_dir)?, &worktree, cached)
                     })
                 },
             )

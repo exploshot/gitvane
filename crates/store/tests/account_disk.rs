@@ -4,7 +4,8 @@ use std::num::NonZeroU32;
 use shared_errors::{AgentRunError, Error, MicroVmRefusal};
 use shared_types::account_registry::{AccountId, AccountToolKind};
 use store::account_disk::{
-    AccountDisk, FIRST_SIGN_IN, renewal_number, signed_in, signed_in_numbers, unused_number,
+    AccountDisk, BUILD_CACHES_KEPT, BuildCacheDisk, FIRST_SIGN_IN, renewal_number, signed_in,
+    signed_in_numbers, unused_number,
 };
 
 const DISK_BYTES: u64 = 4096;
@@ -102,4 +103,26 @@ fn a_reconnect_replaces_the_present_sign_in_only_once_it_is_recorded() {
         assert!(!staged.exists() && kept(expected));
         assert!(signed_in(root.path(), tool, FIRST_SIGN_IN).expect("still signed in"));
     }
+}
+
+#[test]
+fn a_build_cache_disk_has_one_user_and_only_the_newest_are_kept() {
+    let root = tempfile::tempdir().expect("root");
+    let lease = |key: &str| BuildCacheDisk::lease(root.path(), key, DISK_BYTES).expect("lease");
+    let held = lease("aa").expect("first");
+    assert!(lease("aa").is_none());
+    let keys = ["bb", "cc", "dd", "ee"];
+    assert!(keys.len() > BUILD_CACHES_KEPT);
+    for key in keys {
+        drop(lease(key).expect("disk"));
+    }
+    let disks = std::fs::read_dir(held.path().parent().expect("directory"))
+        .expect("entries")
+        .filter(|entry| {
+            entry.as_ref().expect("entry").path().extension().is_some_and(|name| name == "ext4")
+        })
+        .count();
+    assert_eq!(disks, BUILD_CACHES_KEPT + 1);
+    assert!(held.path().is_file());
+    assert!(BuildCacheDisk::lease(root.path(), "../aa", DISK_BYTES).is_err());
 }

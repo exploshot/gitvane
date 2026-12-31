@@ -58,6 +58,7 @@ pub type PreviewServicesPreparation<'a> = Pin<
 
 pub struct PreviewServiceSources {
     pub directory: String,
+    pub cache_key: String,
     pub workspace: PathBuf,
     pub hosts: Vec<String>,
     pub output: LayerBuildOutput,
@@ -200,7 +201,7 @@ impl PreviewServiceStarter for NativeServiceStarter {
         stopped: LayerBuildStopped,
     ) -> PreviewServicesPreparation<'a> {
         Box::pin(async move {
-            let PreviewServiceSources { directory, workspace, hosts, output } = sources;
+            let PreviewServiceSources { directory, cache_key, workspace, hosts, output } = sources;
             let manifest = crate::guest_layers::base_manifest(&self.data_dir)?;
             if manifest.preview_services() != Some(PREVIEW_SERVICES_CONTRACT) {
                 return Ok(Err(PreviewUnavailable::ServiceGuestImage));
@@ -230,7 +231,8 @@ impl PreviewServiceStarter for NativeServiceStarter {
                 store: Arc::clone(&self.store),
                 gateway: (self.install_gateways)(&hosts, &tunnels)?,
             };
-            let sources = ServiceDiskSources { images, bases, builds, tunnels, workspace, output };
+            let sources =
+                ServiceDiskSources { images, bases, builds, tunnels, cache_key, workspace, output };
             let disk = host.service_disk(sources, stopped).await?;
             let guest_plan = planned(&plan.services, &documents, &disk.configs)?;
             let versions: Vec<_> = std::iter::once(manifest.rootfs_sha256())

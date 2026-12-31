@@ -349,6 +349,7 @@ const LAYER_SLOTS: [&str; 7] = [
     HOST_PROGRAM_DISK_NAME,
 ];
 pub const ACCOUNT_DISK_BYTES: u64 = 256 * 1024 * 1024;
+pub const BUILD_CACHE_DISK_BYTES: u64 = 32 * 1024 * 1024 * 1024;
 #[cfg(target_os = "macos")]
 const FIXED_BLOCK_DEVICES: usize = 2;
 #[cfg(target_os = "macos")]
@@ -1220,7 +1221,7 @@ fn open_account_disk(path: &Path) -> Result<File> {
     let file =
         open_regular(path, true, MicroVmStage::Mount, MicroVmRefusal::AccountDiskUnavailable)?;
     let metadata = file.metadata().map_err(|_| unavailable())?;
-    if metadata.len() != ACCOUNT_DISK_BYTES
+    if ![ACCOUNT_DISK_BYTES, BUILD_CACHE_DISK_BYTES].contains(&metadata.len())
         || metadata.nlink() != 1
         || metadata.uid() != unsafe { libc::geteuid() }
         || metadata.mode() & ACCOUNT_DISK_FORBIDDEN_MODE != 0

@@ -42,6 +42,7 @@ use crate::preview_guest_layers::{PreviewGuestLayers, UnavailableGuestLayers};
 use crate::preview_images::{PreviewCompose, preview_compose};
 use crate::preview_preflight::{PreviewHostPaths, preview_preflight};
 use crate::preview_routes::{PreviewFileRoutes, RouteIndex};
+use crate::preview_service_disk::build_cache_key;
 use crate::preview_service_start::{
     NativeServiceStarter, PreviewServiceSources, PreviewServiceStarter, UnavailableServiceStarter,
 };
@@ -2224,6 +2225,7 @@ impl PreviewService {
                 let (service, identity) = (self.clone(), session.identity.clone());
                 let sources = PreviewServiceSources {
                     directory: launch_proposal.project_root.clone(),
+                    cache_key: build_cache_key(&session.identity),
                     workspace: workspace.path().to_path_buf(),
                     hosts: launch_proposal.egress_hosts.clone(),
                     output: Arc::new(move |bytes: &[u8]| {

@@ -155,6 +155,7 @@ pub struct LayerBuild {
     pub task_ref: String,
     pub arguments: Vec<OsString>,
     pub builder: GuestLayerDisk,
+    pub data_disk: Option<AccountDisks>,
     pub progress: LayerBuildProgress,
     pub stopped: LayerBuildStopped,
     pub output_limit: u64,
@@ -423,6 +424,7 @@ impl MicroVmBundle {
             task_ref: format!("{BUILDER_TASK_REF_PREFIX}{}", request.name),
             arguments: builder_arguments(request, revision)?,
             builder,
+            data_disk: None,
             progress,
             output: Arc::new(|_| {}),
             stopped: Arc::new(|| false),
@@ -439,8 +441,16 @@ impl MicroVmBundle {
         build: LayerBuild,
         prepare: impl FnOnce(PathBuf) -> F + Send,
     ) -> Result<BuiltUserLayerOutput> {
-        let LayerBuild { task_ref, arguments, builder, progress, stopped, output_limit, output } =
-            build;
+        let LayerBuild {
+            task_ref,
+            arguments,
+            builder,
+            data_disk,
+            progress,
+            stopped,
+            output_limit,
+            output,
+        } = build;
         let builds = secure_directory(self.app_data_dir.join(LAYER_BUILD_DIRECTORY))?;
         let ServiceRun { root, checkout, worktree, mut record, lease: run_lease } =
             prepare_service_run(&builds, store.as_ref(), RunKind::UserLayerBuild, task_ref, None)
@@ -460,7 +470,13 @@ impl MicroVmBundle {
                 gateway,
                 record.run.run_id,
                 (checkout, worktree),
-                |artifacts| artifacts.with_layers(vec![builder]).with_artifact_lease(lease),
+                |artifacts| {
+                    let artifacts = artifacts.with_layers(vec![builder]).with_artifact_lease(lease);
+                    match data_disk {
+                        Some(disk) => artifacts.with_data_disk(disk),
+                        None => artifacts,
+                    }
+                },
             )?;
             Self::run_builder_session(
                 spec,

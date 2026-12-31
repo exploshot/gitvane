@@ -36,7 +36,7 @@ use gpui::{App, Context, Entity};
 use crate::atoms::ActionHandler;
 
 pub use agents::{
-    AgentChangesRequested, AgentMachineTerminalOpened, AgentSetupSettingsRequested,
+    AgentAttachedTerminalOpened, AgentChangesRequested, AgentSetupSettingsRequested,
     AgentTerminalRequested, AgentTicketRequested, AgentWorktreeRequested, AgentsView,
     ModelSignInRequested, ReleaseFollowUp, RunStoppedAtLimit,
 };

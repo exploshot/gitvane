@@ -138,8 +138,8 @@ pub use egress::*;
 use inbox::*;
 pub use isolation::IsolationPreflight;
 pub use kept::KeptRow;
-pub use live_log::output_tail_start;
 use live_log::{LiveLog, LiveLogs, LogStream};
+pub use live_log::{RunWatch, RunWatchStep, output_tail_start};
 pub use output::*;
 pub use overview::{AgentRunOverview, AgentRunRepository, repository_folder};
 pub use vm_terminal::{TERMINAL_USE_ARTIFACT_KIND, vm_terminal_availability};
@@ -510,6 +510,7 @@ pub struct RunServices {
     key_lease_opener: Option<agents::HostKeyLeaseOpener>,
     program_fetching: Arc<AtomicBool>,
     program_waiters: Arc<Mutex<HashSet<AgentRunId>>>,
+    taken_over: Arc<Mutex<HashSet<AgentRunId>>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

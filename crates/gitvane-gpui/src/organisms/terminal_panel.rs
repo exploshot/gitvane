@@ -27,7 +27,8 @@ use crate::element_ids::{
 };
 use crate::model::{
     ConsequenceView, ManagementConfirmation, RowHeights, TerminalEndReason, TerminalPanelAction,
-    TerminalTab, TerminalTabId, TerminalTabStatus, TerminalTabs, columns_for, wrapped_rows,
+    TerminalTab, TerminalTabId, TerminalTabKind, TerminalTabStatus, TerminalTabs, columns_for,
+    wrapped_rows,
 };
 use crate::organisms::{labelled_confirmation, unsent_confirmation};
 use crate::theme;
@@ -253,6 +254,11 @@ pub fn terminal_end_message(
         TerminalTabStatus::Running => return None,
         TerminalTabStatus::Ended(TerminalEndReason::Failed { .. })
         | TerminalTabStatus::FailedToStart(_) => copy::TERMINAL_NOT_RUNNING.to_owned(),
+        TerminalTabStatus::Ended(TerminalEndReason::RunEnded)
+            if tab.kind() == TerminalTabKind::Watch =>
+        {
+            copy::TERMINAL_WATCH_ENDED.to_owned()
+        }
         TerminalTabStatus::Ended(reason) => reason.message(),
     };
     Some(
@@ -266,7 +272,7 @@ pub fn terminal_end_message(
             .border_t_1()
             .border_color(rgb(theme::palette().border))
             .child(div().flex_1().child(muted_text(message)))
-            .children((!tab.is_machine()).then(|| {
+            .children((tab.kind() == TerminalTabKind::Shell).then(|| {
                 icon_button(
                     terminal_restart_id(id),
                     IconName::RefreshCw,

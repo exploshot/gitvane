@@ -785,8 +785,8 @@ pub use terminal_colors::{
 };
 pub use terminal_tabs::{
     AgentFolder, AgentFolders, TerminalEndReason, TerminalFolder, TerminalOpenRequest,
-    TerminalPanelAction, TerminalTab, TerminalTabId, TerminalTabStatus, TerminalTabs,
-    take_whole_lines, terminal_line_for_row, terminal_row_for_line,
+    TerminalPanelAction, TerminalTab, TerminalTabId, TerminalTabKind, TerminalTabStatus,
+    TerminalTabs, TerminalWriters, take_whole_lines, terminal_line_for_row, terminal_row_for_line,
 };
 pub use text_flow::{
     HOffset, RowHeights, TextFlow, WrappedText, char_count, columns_for, line_rows, wrapped_rows,

@@ -36,4 +36,6 @@ pub enum TerminalError {
     NoMicroVm,
     #[error("another process owns the run's virtual machine")]
     NotThisProcess,
+    #[error("a person has taken over the run")]
+    TakenOver,
 }

@@ -1004,6 +1004,7 @@ define_error_codes! {
     Error::Terminal { reason: TerminalError::GuestShellFailed } => "terminal_guest_shell_failed", Unavailable,
     Error::Terminal { reason: TerminalError::NoMicroVm } => "terminal_no_micro_vm", Refused,
     Error::Terminal { reason: TerminalError::NotThisProcess } => "terminal_not_this_process", Refused,
+    Error::Terminal { reason: TerminalError::TakenOver } => "terminal_taken_over", Refused,
     Error::AiHelp { reason: crate::AiHelpRefusal::WrongKey } => "ai_help_wrong_key", Credential,
     Error::AiHelp { reason: crate::AiHelpRefusal::ServiceNotRunning } => "ai_help_service_not_running", Transport,
     Error::AiHelp { reason: crate::AiHelpRefusal::KeyRequired } => "ai_help_key_required", Credential,

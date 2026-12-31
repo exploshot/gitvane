@@ -116,8 +116,11 @@ pub const TERMINAL_VM_RUN_ENDED: &str = "The run ended";
 pub const TERMINAL_VM_BUSY: &str = "This run already has a terminal";
 pub const TERMINAL_VM_SHELL_FAILED: &str = "The virtual machine could not start a shell";
 pub const TERMINAL_VM_NONE: &str = "This run has no virtual machine";
-pub const TERMINAL_VM_OTHER_PROCESS: &str =
-    "This run's virtual machine belongs to another GitVane process";
+pub const TERMINAL_VM_OTHER_PROCESS: &str = "This run belongs to another GitVane process";
+pub const TERMINAL_WATCH_NOTICE: &str = "Read-only output of the run.";
+pub const TERMINAL_WATCH_ENDED: &str = "The run stopped writing";
+pub const TERMINAL_CLOSE_BEFORE_GIVING_BACK: &str =
+    "Close the terminal tabs in this run's folder, then resume";
 
 pub fn terminal_error_message(error: &Error) -> &'static str {
     let Error::Terminal { reason } = error else {
@@ -141,5 +144,6 @@ pub fn terminal_error_message(error: &Error) -> &'static str {
         TerminalError::GuestShellFailed => TERMINAL_VM_SHELL_FAILED,
         TerminalError::NoMicroVm => TERMINAL_VM_NONE,
         TerminalError::NotThisProcess => TERMINAL_VM_OTHER_PROCESS,
+        TerminalError::TakenOver => TERMINAL_CLOSE_BEFORE_GIVING_BACK,
     }
 }

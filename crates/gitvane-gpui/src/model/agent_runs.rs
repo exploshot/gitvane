@@ -620,6 +620,8 @@ pub enum AgentRunAction {
     OpenWorktree,
     OpenChanges,
     OpenTerminal,
+    WatchOutput,
+    TakeOver,
     NewTask,
     SetRepositoryPicker(bool),
     PickTaskRepository(usize),
@@ -1701,6 +1703,17 @@ impl AgentRunsModel {
         vm_terminal_availability(run.state, run.actual_isolation)
             .ok()
             .map(|()| (run.run_id, run_title(run)))
+    }
+
+    pub fn watchable(&self) -> Option<(AgentRunId, String)> {
+        let run = &self.selected_detail()?.run;
+        (run.state == RunState::Running).then(|| (run.run_id, run_title(run)))
+    }
+
+    pub fn takeover(&self) -> Option<(AgentRunId, u64, PathBuf, String)> {
+        let run = &self.selected_detail()?.run;
+        let (folder, name) = self.terminal_place()?;
+        (run.state == RunState::Running).then(|| (run.run_id, run.revision, folder, name))
     }
 
     pub fn user_layer_line(&self) -> Option<(String, String)> {

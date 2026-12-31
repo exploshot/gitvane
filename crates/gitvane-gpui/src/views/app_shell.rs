@@ -56,9 +56,10 @@ use crate::model::{
     ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField, SourceForm,
     SourceKind, SourceState, SplitDrag, SplitSide, TabDrag, TabEntry, TabKey, TabModel, TabRect,
     TabStatus, TaskBase, TerminalEndReason, TerminalFolder, TerminalOpenRequest,
-    TerminalPanelAction, TerminalTab, TerminalTabId, TerminalTabStatus, TerminalTabs, UnsavedWork,
-    WizardStep, default_clone_folder, is_browsable, local_listing_error, repository_display,
-    terminal_palette_colors, unavailable_line, unavailable_reason, without_credentials,
+    TerminalPanelAction, TerminalTab, TerminalTabId, TerminalTabKind, TerminalTabStatus,
+    TerminalTabs, UnsavedWork, WizardStep, default_clone_folder, is_browsable, local_listing_error,
+    repository_display, terminal_palette_colors, unavailable_line, unavailable_reason,
+    without_credentials,
 };
 use crate::molecules::{
     DialogFocus, IssueClick, WindowControlHandler, perform_window_control, window_resize_edges,
@@ -92,17 +93,18 @@ use crate::shortcuts::{
 };
 use crate::theme;
 use crate::views::{
-    AccountsRestored, AccountsSettingsRequested, AgentChangesRequested, AgentMachineTerminalOpened,
-    AgentSetupRequested, AgentSetupSettingsRequested, AgentTerminalRequested, AgentTicketRequested,
-    AgentWorktreeRequested, AgentsView, AiHelpSettingsChanged, AppUpdates, ChecksRequested,
-    DashboardEvent, DashboardView, FeedbackView, ForgeCloneEvent, ForgeCloneView,
-    ForgeWizardRequested, IssueRequested, LocalPullRequestRequested, ModelSignInRequested,
-    MultiplanReviewRequested, OfflineStateChanged, PlanStackRequested, ProviderAccountsChanged,
-    PullRequestPanel, PullRequestsSynced, ReleaseFollowUp, RepositoryActionRequested,
-    RepositoryEvent, RepositoryHeader, RepositoryView, ReviewEvent, ReviewRequested, ReviewView,
-    RunStoppedAtLimit, SettingsApplied, SettingsClosed, SettingsRepairAsked, SettingsView,
-    SpaceSettingsRequested, SpacesView, StatusFooter, TerminalFooterSummary, TerminalPasteRequest,
-    TerminalView, TerminalViewEvent, any_window_visible,
+    AccountsRestored, AccountsSettingsRequested, AgentAttachedTerminalOpened,
+    AgentChangesRequested, AgentSetupRequested, AgentSetupSettingsRequested,
+    AgentTerminalRequested, AgentTicketRequested, AgentWorktreeRequested, AgentsView,
+    AiHelpSettingsChanged, AppUpdates, ChecksRequested, DashboardEvent, DashboardView,
+    FeedbackView, ForgeCloneEvent, ForgeCloneView, ForgeWizardRequested, IssueRequested,
+    LocalPullRequestRequested, ModelSignInRequested, MultiplanReviewRequested, OfflineStateChanged,
+    PlanStackRequested, ProviderAccountsChanged, PullRequestPanel, PullRequestsSynced,
+    ReleaseFollowUp, RepositoryActionRequested, RepositoryEvent, RepositoryHeader, RepositoryView,
+    ReviewEvent, ReviewRequested, ReviewView, RunStoppedAtLimit, SettingsApplied, SettingsClosed,
+    SettingsRepairAsked, SettingsView, SpaceSettingsRequested, SpacesView, StatusFooter,
+    TerminalFooterSummary, TerminalPasteRequest, TerminalView, TerminalViewEvent,
+    any_window_visible,
 };
 use shared_errors::Error;
 use shared_types::endpoint::is_remote_endpoint;
@@ -939,8 +941,9 @@ impl AppShell {
             this.open_terminal_at(&event.repository, event.directory.clone(), name, cx)
         })
         .detach();
-        cx.subscribe(&agents, |this, _, event: &AgentMachineTerminalOpened, cx| {
-            this.show_machine_terminal(event.session.clone(), event.name.clone(), cx)
+        cx.subscribe(&agents, |this, _, event: &AgentAttachedTerminalOpened, cx| {
+            let tab = (event.name.clone(), event.kind);
+            this.show_attached_terminal(event.session.clone(), tab, cx)
         })
         .detach();
         cx.subscribe(&agents, |this, _, event: &ReleaseFollowUp, cx| {

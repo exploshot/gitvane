@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::machine_terminal::{machine_session, machine_size};
+use crate::machine_terminal::{machine_session, machine_size, watch_session};
 use gitvane_core::agent_run_setup::{AgentTaskStart, agent_task_request, submit_agent_run};
 use gitvane_core::antigravity;
 use gitvane_core::model_providers::{
@@ -584,7 +584,20 @@ impl AgentRunBackend {
 
     pub fn resume(&self, run_id: AgentRunId, revision: u64) -> RuntimeFuture<AgentRun> {
         self.with_services(move |services| async move {
+            services.give_back(run_id)?;
             run_host::resume(&services, run_id, revision, |_| Ok(())).await
+        })
+    }
+
+    pub fn take_over(&self, run_id: AgentRunId, revision: u64) -> RuntimeFuture<AgentRun> {
+        self.with_services(
+            move |services| async move { services.take_over(run_id, revision).await },
+        )
+    }
+
+    pub fn watch_output(&self, run_id: AgentRunId, size: GridSize) -> RuntimeFuture<Session> {
+        self.with_services(move |services| async move {
+            watch_session(services.watch_run(run_id).await?, size)
         })
     }
 

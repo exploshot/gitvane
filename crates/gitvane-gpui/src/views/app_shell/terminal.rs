@@ -171,8 +171,10 @@ impl AppShell {
 
     fn terminal_agent_notice(&self) -> Option<&'static str> {
         let tab = self.terminal.tabs.active()?;
-        if tab.is_machine() {
-            return Some(copy::TERMINAL_VM_SHARED_NOTICE);
+        match tab.kind() {
+            TerminalTabKind::Machine => return Some(copy::TERMINAL_VM_SHARED_NOTICE),
+            TerminalTabKind::Watch => return Some(copy::TERMINAL_WATCH_NOTICE),
+            TerminalTabKind::Shell => {}
         }
         let directory = tab.directory();
         let matches_active_repository = self.terminal_host_agent.as_deref() == Some(directory);
@@ -231,6 +233,10 @@ impl AppShell {
                 .collect();
             let agents = self.agent_folders.clone();
             view.update(cx, |view, _| view.set_terminal_folders(folders, agents));
+        }
+        if let Some(agents) = &self.agents {
+            let writers = self.terminal.tabs.writers();
+            agents.update(cx, |agents, _| agents.set_terminal_writers(writers));
         }
         let has_tabs = !self.terminal.tabs.is_empty();
         let unavailable = self.terminal_unavailable_reason();
@@ -394,13 +400,13 @@ impl AppShell {
         self.show_terminal_panel(cx);
     }
 
-    pub(super) fn show_machine_terminal(
+    pub(super) fn show_attached_terminal(
         &mut self,
         session: Session,
-        name: String,
+        (name, kind): (String, TerminalTabKind),
         cx: &mut Context<Self>,
     ) {
-        let Some(id) = self.terminal.tabs.attach(session, name) else {
+        let Some(id) = self.terminal.tabs.attach(session, name, kind) else {
             let reason = copy::TERMINAL_TABS_FULL;
             self.report(reason, Error::Validation { reason: reason.to_owned() }, cx);
             return;
@@ -751,7 +757,9 @@ impl AppShell {
     }
 
     fn restart_terminal_tab(&mut self, id: TerminalTabId, cx: &mut Context<Self>) {
-        let Some(tab) = self.terminal.tabs.tab(id).filter(|tab| !tab.is_machine()) else {
+        let Some(tab) =
+            self.terminal.tabs.tab(id).filter(|tab| tab.kind() == TerminalTabKind::Shell)
+        else {
             return;
         };
         let Some(agent_folder) = self.agent_folders.access(tab.directory()) else {

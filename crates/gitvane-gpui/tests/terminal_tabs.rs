@@ -175,3 +175,20 @@ fn a_run_folder_swapped_for_a_link_into_a_microvm_folder_is_refused() {
     std::os::unix::fs::symlink(&contained, &host).unwrap();
     assert!(folders.access(&host).is_none());
 }
+
+#[test]
+fn a_folder_is_written_by_its_shell_until_that_shell_is_gone() {
+    let mut tabs = TerminalTabs::new();
+    let id = tabs.open(request()).expect("tab opens");
+    let folder = Path::new(".");
+
+    assert!(tabs.writers().write_in(folder));
+    assert!(!tabs.writers().write_in(Path::new("elsewhere")));
+
+    tabs.close(id);
+    let deadline = Instant::now() + POLL_BUDGET;
+    while tabs.writers().write_in(folder) {
+        assert!(Instant::now() < deadline, "the closed shell was never reaped");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}

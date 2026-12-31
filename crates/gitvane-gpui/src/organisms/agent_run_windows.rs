@@ -20,9 +20,10 @@ use crate::element_ids::{
     AGENT_RUN_COPY_REPOSITORY_ID, AGENT_RUN_COPY_WORKTREE_ID, AGENT_RUN_EARLIER_ID,
     AGENT_RUN_FOLLOW_ID, AGENT_RUN_HISTORY_LOAD_MORE_ID, AGENT_RUN_LOG_COPY_ID,
     AGENT_RUN_LOG_WRAP_ID, AGENT_RUN_OPEN_FLOW_ID, AGENT_RUN_OPEN_TERMINAL_ID,
-    AGENT_RUN_OPEN_WORKTREE_ID, AGENT_RUN_REPOSITORY_ID, AGENT_RUN_USER_LAYER_ID,
-    AGENT_SETUP_LAYER_HINT_ID, AGENT_WINDOW_BODY_ID, AGENT_WINDOW_CLOSE_ID, AGENT_WINDOW_SELECTOR,
-    AGENT_WORKTREE_ROW_PREFIX, agent_run_artifact_id, agent_run_console_tab_id, prefixed_id,
+    AGENT_RUN_OPEN_WORKTREE_ID, AGENT_RUN_REPOSITORY_ID, AGENT_RUN_TAKE_OVER_ID,
+    AGENT_RUN_USER_LAYER_ID, AGENT_RUN_WATCH_ID, AGENT_SETUP_LAYER_HINT_ID, AGENT_WINDOW_BODY_ID,
+    AGENT_WINDOW_CLOSE_ID, AGENT_WINDOW_SELECTOR, AGENT_WORKTREE_ROW_PREFIX, agent_run_artifact_id,
+    agent_run_console_tab_id, prefixed_id,
 };
 use crate::messages::escape_control;
 use crate::model::{
@@ -150,7 +151,22 @@ fn detail_fact(
                     action_click(on_action, AgentRunAction::OpenTerminal),
                 )
             });
-            inspector_field_row(label, value, copied).children(open).children(terminal)
+            let watch = model.watchable().map(|_| {
+                secondary_button(
+                    AGENT_RUN_WATCH_ID,
+                    copy::AGENT_RUNS_WATCH,
+                    action_click(on_action, AgentRunAction::WatchOutput),
+                )
+            });
+            let take_over = model.takeover().map(|_| {
+                secondary_button(
+                    AGENT_RUN_TAKE_OVER_ID,
+                    copy::AGENT_RUNS_TAKE_OVER,
+                    action_click(on_action, AgentRunAction::TakeOver),
+                )
+            });
+            let row = inspector_field_row(label, value, copied).children(open).children(terminal);
+            row.children(watch).children(take_over)
         }
         copy::AGENT_RUN_FACT_EARLIER => {
             let open = model.earlier_run().map(|earlier| {

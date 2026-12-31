@@ -1,4 +1,5 @@
 use super::*;
+use shared_errors::TerminalError;
 use shared_types::agent_history::{AgentRunLog, AgentRunLogCursor};
 
 const LINE_BYTES: usize = 16 * 1024;
@@ -65,6 +66,7 @@ struct LogState {
     text: String,
     stdout: PendingLine,
     stderr: PendingLine,
+    finished: bool,
 }
 
 impl LogState {
@@ -113,7 +115,13 @@ impl LiveLog {
     pub(super) fn finish(&self) -> Result<()> {
         let mut state = self.state.lock().map_err(|_| persistence())?;
         state.settle_line(self.run_id, LogStream::Stdout)?;
-        state.settle_line(self.run_id, LogStream::Stderr)
+        state.settle_line(self.run_id, LogStream::Stderr)?;
+        state.finished = true;
+        Ok(())
+    }
+
+    fn finished(&self) -> Result<bool> {
+        Ok(self.state.lock().map_err(|_| persistence())?.finished)
     }
 
     fn tail(&self) -> Result<AgentRunLog> {
@@ -149,6 +157,30 @@ impl LiveLog {
     }
 }
 
+pub enum RunWatchStep {
+    Output(String),
+    Waiting,
+    Ended,
+}
+
+pub struct RunWatch {
+    log: Arc<LiveLog>,
+    after: Option<AgentRunLogCursor>,
+}
+
+impl RunWatch {
+    pub fn step(&mut self) -> Result<RunWatchStep> {
+        let finished = self.log.finished()?;
+        let read = self.log.read(self.after)?;
+        self.after = Some(read.next);
+        Ok(match (read.text.is_empty(), finished) {
+            (false, _) => RunWatchStep::Output(read.text),
+            (true, false) => RunWatchStep::Waiting,
+            (true, true) => RunWatchStep::Ended,
+        })
+    }
+}
+
 #[derive(Default)]
 pub(super) struct LiveLogs(Mutex<VecDeque<Arc<LiveLog>>>);
 
@@ -173,6 +205,16 @@ impl LiveLogs {
 }
 
 impl RunServices {
+    pub async fn watch_run(&self, run_id: AgentRunId) -> Result<RunWatch> {
+        let record = self.store.get_agent_run(run_id).await?;
+        self.admit_record(&record)?;
+        let log = self
+            .live_logs
+            .find(run_id)?
+            .ok_or(Error::Terminal { reason: TerminalError::NotThisProcess })?;
+        Ok(RunWatch { log, after: None })
+    }
+
     pub fn live_log_tail(&self, run_id: AgentRunId) -> Result<Option<AgentRunLog>> {
         self.live_logs.find(run_id)?.map(|log| log.tail()).transpose()
     }

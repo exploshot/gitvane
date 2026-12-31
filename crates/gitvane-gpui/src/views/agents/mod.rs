@@ -41,8 +41,8 @@ use crate::model::{
     DragOutcome, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab,
     FlowWindow, IssueTicket, ManagedPage, ModelSignIn, PendingAgentStart, Rect, ReplayOutcome,
     RepositoryChoice, RunControl, RunRow, Selection, SourceState, SplitSide, TaskBase, TaskDrafts,
-    Worktrees, canvas_centre, is_included_flow, needs_agent_choice, output_note, publish_notice,
-    run_title, step_target,
+    TerminalTabKind, TerminalWriters, Worktrees, canvas_centre, is_included_flow,
+    needs_agent_choice, output_note, publish_notice, run_title, step_target,
 };
 use crate::molecules::{DialogFocus, PickerRow};
 use crate::organisms::{
@@ -111,12 +111,13 @@ pub struct AgentTerminalRequested {
 
 impl EventEmitter<AgentTerminalRequested> for AgentsView {}
 
-pub struct AgentMachineTerminalOpened {
+pub struct AgentAttachedTerminalOpened {
     pub session: Session,
     pub name: String,
+    pub kind: TerminalTabKind,
 }
 
-impl EventEmitter<AgentMachineTerminalOpened> for AgentsView {}
+impl EventEmitter<AgentAttachedTerminalOpened> for AgentsView {}
 
 enum LoadedOutput {
     Read(RunOutputRead),
@@ -141,6 +142,7 @@ pub struct AgentsView {
     run_owners: RunOwnerSet,
     calls_in_flight: bool,
     run_log: RunLogPane,
+    terminal_writers: TerminalWriters,
     flow_runs_scroll: ScrollHandle,
     runs_scroll: ScrollHandle,
     repository: Option<PathBuf>,
@@ -209,6 +211,7 @@ impl AgentsView {
             run_owners: RunOwnerSet::new(),
             calls_in_flight: false,
             run_log: RunLogPane::new(),
+            terminal_writers: TerminalWriters::default(),
             flow_runs_scroll: ScrollHandle::new(),
             runs_scroll: ScrollHandle::new(),
             repository: None,
@@ -929,24 +932,75 @@ impl AgentsView {
         cx.emit(AgentChangesRequested { repository, target });
     }
 
-    fn open_machine_terminal(&mut self, run_id: AgentRunId, name: String, cx: &mut Context<Self>) {
+    fn open_attached_terminal(
+        &mut self,
+        run_id: AgentRunId,
+        name: String,
+        kind: TerminalTabKind,
+        cx: &mut Context<Self>,
+    ) {
         let size = GridSize {
             columns: theme::TERMINAL_INITIAL_COLUMNS,
             rows: theme::TERMINAL_INITIAL_ROWS,
             cell_width: theme::TERMINAL_INITIAL_CELL_WIDTH_PX,
             cell_height: theme::TERMINAL_INITIAL_CELL_HEIGHT_PX,
         };
-        let work = self.runs_backend.open_machine_terminal(run_id, size);
+        let (work, job, failed) = match kind {
+            TerminalTabKind::Watch => (
+                self.runs_backend.watch_output(run_id, size),
+                copy::JOB_OPENING_RUN_WATCH,
+                copy::AGENT_RUNS_WATCH_FAILED,
+            ),
+            TerminalTabKind::Machine | TerminalTabKind::Shell => (
+                self.runs_backend.open_machine_terminal(run_id, size),
+                copy::JOB_OPENING_MACHINE_TERMINAL,
+                copy::AGENT_RUNS_MACHINE_TERMINAL_FAILED,
+            ),
+        };
+        self.runs_job(
+            RunsJob::new(Some(job), failed, element_ids::AGENT_RUNS_CONTROL_GROUP),
+            work,
+            move |_, session, cx| cx.emit(AgentAttachedTerminalOpened { session, name, kind }),
+            cx,
+        );
+    }
+
+    fn take_over(&mut self, cx: &mut Context<Self>) {
+        let (Some(repository), Some((run_id, revision, directory, name))) =
+            (self.selected_folder(), self.runs.takeover())
+        else {
+            return;
+        };
+        self.runs.close_window();
+        self.channels.model.drop_grant(run_id);
+        let work = self.runs_backend.take_over(run_id, revision);
         self.runs_job(
             RunsJob::new(
-                Some(copy::JOB_OPENING_MACHINE_TERMINAL),
-                copy::AGENT_RUNS_MACHINE_TERMINAL_FAILED,
+                Some(copy::JOB_TAKING_OVER_RUN),
+                copy::AGENT_RUNS_TAKE_OVER_FAILED,
                 element_ids::AGENT_RUNS_CONTROL_GROUP,
             ),
             work,
-            move |_, session, cx| cx.emit(AgentMachineTerminalOpened { session, name }),
+            move |view, run, cx| {
+                view.runs.apply_run(run);
+                if view.selected_run_id() == Some(run_id) {
+                    view.load_detail(run_id, false, cx);
+                }
+                cx.emit(AgentTerminalRequested { repository, directory, name });
+            },
             cx,
         );
+    }
+
+    pub(crate) fn set_terminal_writers(&mut self, writers: TerminalWriters) {
+        self.terminal_writers = writers;
+    }
+
+    fn person_writes_in_run(&self, run_id: AgentRunId) -> bool {
+        self.runs
+            .run(run_id)
+            .and_then(|run| run.worktree_path.as_deref())
+            .is_some_and(|folder| self.terminal_writers.write_in(Path::new(folder)))
     }
 
     fn load_artifact_chunk(&mut self, cx: &mut Context<Self>) {
@@ -1022,6 +1076,11 @@ impl AgentsView {
     }
 
     fn run_control(&mut self, (run_id, revision, control): ControlRequest, cx: &mut Context<Self>) {
+        if matches!(control, RunControl::Resume | RunControl::CheckInbox)
+            && self.person_writes_in_run(run_id)
+        {
+            return self.warn(copy::TERMINAL_CLOSE_BEFORE_GIVING_BACK.to_owned(), cx);
+        }
         self.channels.model.drop_grant(run_id);
         let work = match control {
             RunControl::Pause => self.runs_backend.pause(run_id, revision),
@@ -1173,13 +1232,20 @@ impl AgentsView {
             AgentRunAction::OpenTerminal => {
                 self.runs.close_window();
                 if let Some((run_id, name)) = self.runs.machine_terminal() {
-                    self.open_machine_terminal(run_id, name, cx);
+                    self.open_attached_terminal(run_id, name, TerminalTabKind::Machine, cx);
                 } else if let Some(repository) = self.selected_folder()
                     && let Some((directory, name)) = self.runs.terminal_place()
                 {
                     cx.emit(AgentTerminalRequested { repository, directory, name });
                 }
             }
+            AgentRunAction::WatchOutput => {
+                self.runs.close_window();
+                if let Some((run_id, name)) = self.runs.watchable() {
+                    self.open_attached_terminal(run_id, name, TerminalTabKind::Watch, cx);
+                }
+            }
+            AgentRunAction::TakeOver => self.take_over(cx),
             AgentRunAction::NewTask => {
                 if !self.runs.unavailable()
                     && !self.task_pending()

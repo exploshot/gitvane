@@ -142,6 +142,13 @@ impl TerminalEndReason {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalTabKind {
+    Shell,
+    Machine,
+    Watch,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalTabStatus {
     Running,
@@ -193,7 +200,7 @@ pub struct TerminalTab {
     session: Option<Session>,
     status: TerminalTabStatus,
     started: Instant,
-    machine: bool,
+    kind: TerminalTabKind,
 }
 
 impl TerminalTab {
@@ -212,8 +219,8 @@ impl TerminalTab {
         }
     }
 
-    pub fn is_machine(&self) -> bool {
-        self.machine
+    pub fn kind(&self) -> TerminalTabKind {
+        self.kind
     }
 
     pub fn status(&self) -> &TerminalTabStatus {
@@ -250,11 +257,22 @@ impl TerminalTab {
 }
 
 #[derive(Default)]
+pub struct TerminalWriters(Vec<(PathBuf, Session)>);
+
+impl TerminalWriters {
+    pub fn write_in(&self, folder: &Path) -> bool {
+        self.0
+            .iter()
+            .any(|(directory, session)| directory.starts_with(folder) && !session.is_reaped())
+    }
+}
+
+#[derive(Default)]
 pub struct TerminalTabs {
     tabs: Vec<TerminalTab>,
     active: Option<TerminalTabId>,
     next_id: u64,
-    closing: Vec<Session>,
+    closing: Vec<(PathBuf, Session)>,
 }
 
 impl TerminalTabs {
@@ -321,16 +339,21 @@ impl TerminalTabs {
             session,
             status,
             started,
-            machine: false,
+            kind: TerminalTabKind::Shell,
         });
         self.active = Some(id);
         Some(id)
     }
 
-    pub fn attach(&mut self, session: Session, name: String) -> Option<TerminalTabId> {
+    pub fn attach(
+        &mut self,
+        session: Session,
+        name: String,
+        kind: TerminalTabKind,
+    ) -> Option<TerminalTabId> {
         if self.is_full() {
             session.close();
-            self.closing.push(session);
+            self.closing.push((PathBuf::from(MACHINE_WORKTREE), session));
             return None;
         }
         let id = TerminalTabId(self.next_id);
@@ -342,7 +365,7 @@ impl TerminalTabs {
             session: Some(session),
             status: TerminalTabStatus::Running,
             started: Instant::now(),
-            machine: true,
+            kind,
         });
         self.active = Some(id);
         Some(id)
@@ -353,7 +376,7 @@ impl TerminalTabs {
         let (session, status) = spawn(request);
         if let Some(previous) = std::mem::replace(&mut self.tabs[index].session, session) {
             previous.close();
-            self.closing.push(previous);
+            self.closing.push((self.tabs[index].directory.clone(), previous));
         }
         self.tabs[index].status = status;
         self.tabs[index].started = Instant::now();
@@ -363,7 +386,7 @@ impl TerminalTabs {
         let Some(index) = self.position(id) else { return };
         if let Some(session) = self.tabs[index].session.take() {
             session.close();
-            self.closing.push(session);
+            self.closing.push((self.tabs[index].directory.clone(), session));
         }
         self.tabs.remove(index);
         if self.active == Some(id) {
@@ -372,7 +395,7 @@ impl TerminalTabs {
     }
 
     fn prune_closing(&mut self) {
-        self.closing.retain(|session| !session.is_reaped());
+        self.closing.retain(|(_, session)| !session.is_reaped());
     }
 
     pub fn drain_sessions(&mut self) -> Vec<Session> {
@@ -381,8 +404,17 @@ impl TerminalTabs {
             .iter()
             .filter_map(TerminalTab::session)
             .cloned()
-            .chain(self.closing.iter().cloned())
+            .chain(self.closing.iter().map(|(_, session)| session.clone()))
             .collect()
+    }
+
+    pub fn writers(&self) -> TerminalWriters {
+        let shells = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.kind == TerminalTabKind::Shell)
+            .filter_map(|tab| Some((tab.directory.clone(), tab.session()?.clone())));
+        TerminalWriters(shells.chain(self.closing.iter().cloned()).collect())
     }
 
     pub fn rename(&mut self, id: TerminalTabId, name: String) {

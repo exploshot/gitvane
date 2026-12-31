@@ -6,7 +6,7 @@ use shared_errors::{Error, Result};
 use store::{CODE_EMBEDDING_MODEL_BUDGET_BYTES, CodeEmbedding, CodeIndexStore, EmbeddingModel};
 
 use super::search::{Candidate, LiveChunk, SearchView, by_score};
-use super::{CodeIndexService, namespace, secret_lines};
+use super::{CodeIndexService, holds_config_secret, namespace, secret_lines};
 use crate::multiplan::now_ms;
 
 const VECTORS_PER_SLICE: usize = 128;
@@ -66,7 +66,7 @@ impl CodeIndexService {
         let mut added = 0;
         let mut visited = 0;
         for batch in missing.chunks(TEXTS_PER_REQUEST) {
-            if visited >= VECTORS_PER_SLICE {
+            if visited >= VECTORS_PER_SLICE || meaning.model()?.as_ref() != Some(&model) {
                 break;
             }
             checkpoint()?;
@@ -147,6 +147,9 @@ fn sendable_text(reader: &CodeIndexReader, chunk: &LiveChunk<'_>) -> Result<Opti
     }
     let source = reader.text(chunk.blob_oid)?;
     let all: Vec<&str> = source.lines().collect();
+    if holds_config_secret(chunk.path, &all) {
+        return Ok(None);
+    }
     let secret = secret_lines(&all);
     let first = (chunk.first_line as usize).saturating_sub(1);
     let last = (chunk.last_line as usize).min(all.len());

@@ -9,19 +9,28 @@ use store::{EmbeddingModel, SqlStore};
 use tokio::sync::watch;
 use workspace_runtime::code_index::CodeMeaning;
 
-use crate::ai_help::{blocking, connection, stored_key};
+use crate::ai_help::{Connection, blocking, connection, stored_key};
 
 const DIMENSION_PROBE: &str = "fn main() {}";
 const SERVICE_QUANTISATION: &str = "service";
 const CHUNKER: u32 = 1;
 const REQUEST_THREAD_FAILED: &str = "the embedding request thread failed";
 
+fn active_choice(store: &SqlStore) -> Result<Option<CodeMeaningChoice>> {
+    let service = store::get_ai_help_settings(store)?.service;
+    Ok(store::get_code_meaning_choice(store)?.filter(|choice| choice.service == service))
+}
+
+fn chosen_connection(store: &SqlStore, choice: &CodeMeaningChoice) -> Result<Connection> {
+    let settings = AiHelpSettings { service: choice.service.clone(), models: Default::default() };
+    connection(store, &settings)
+}
+
 fn reach(
     store: &SqlStore,
     choice: &CodeMeaningChoice,
 ) -> Result<(AiHelpServiceIdentity, Option<ModelSecret>)> {
-    let settings = AiHelpSettings { service: choice.service.clone(), models: Default::default() };
-    let connection = connection(store, &settings)?;
+    let connection = chosen_connection(store, choice)?;
     let key = stored_key(connection.handle.as_deref())?;
     Ok((connection.service, key))
 }
@@ -81,8 +90,8 @@ impl ChosenCodeMeaning {
 
 impl CodeMeaning for ChosenCodeMeaning {
     fn model(&self) -> Result<Option<EmbeddingModel>> {
-        let Some(choice) = store::get_code_meaning_choice(&self.store)? else { return Ok(None) };
-        let (identity, _) = reach(&self.store, &choice)?;
+        let Some(choice) = active_choice(&self.store)? else { return Ok(None) };
+        let identity = chosen_connection(&self.store, &choice)?.service;
         Ok(Some(EmbeddingModel {
             id: choice.model,
             revision: identity.address,
@@ -93,7 +102,7 @@ impl CodeMeaning for ChosenCodeMeaning {
     }
 
     fn vectors(&self, model: &EmbeddingModel, texts: &[String]) -> Result<Vec<Vec<f32>>> {
-        let Some(choice) = store::get_code_meaning_choice(&self.store)? else {
+        let Some(choice) = active_choice(&self.store)? else {
             return Err(Error::AiHelp { reason: AiHelpRefusal::Off });
         };
         let (identity, key) = reach(&self.store, &choice)?;

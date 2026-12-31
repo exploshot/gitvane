@@ -11,6 +11,8 @@ use super::wire::{malformed, refuse, unsupported};
 const PART_ID_DOMAIN: &[u8] = b"gitvane.code-index-part.v1\0";
 const PART_FORMAT: u32 = 1;
 const PART_ID_BYTES: usize = 32;
+const MIN_PART_BYTES: usize = 4096;
+const PADDING: u8 = b' ';
 const MAX_PART_BLOBS: usize = 4096;
 const MAX_TERM_BYTES: usize = 256;
 const SHA1_HEX_BYTES: usize = 40;
@@ -95,11 +97,13 @@ impl CodeIndexPart {
     ) -> Result<Vec<u8>> {
         require_blobs(&blobs)?;
         keys.role_at(keys.head(), identity.device_id())?;
-        let plaintext =
+        let mut plaintext =
             serde_json::to_vec(&Part { format: PART_FORMAT, blobs }).map_err(|_| malformed())?;
         if plaintext.len() > MAX_PAYLOAD_BYTES {
             return Err(refuse(RelaySpaceError::TooLarge));
         }
+        let padded = plaintext.len().next_power_of_two().clamp(MIN_PART_BYTES, MAX_PAYLOAD_BYTES);
+        plaintext.resize(padded, PADDING);
         Draft {
             domain: CODE_INDEX_DOMAIN,
             kind: EntryKind::Update,

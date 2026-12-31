@@ -15,7 +15,8 @@ use crate::element_ids::{
     AI_HELP_FIND_ID, AI_HELP_MESSAGE_MODEL_ID, AI_HELP_MESSAGE_MODEL_MENU_ID, AI_HELP_SAVE_ID,
     AI_HELP_SERVICE_MENU_ID, AI_HELP_SHARED_MODEL_ID, AI_HELP_SHARED_MODEL_MENU_ID,
     AI_HELP_SPLIT_MODEL_ID, AI_HELP_SPLIT_MODEL_MENU_ID, AI_HELP_TEST_ID,
-    AI_HELP_TEST_ROW_SELECTOR, ai_help_consent_revoke_id, ai_help_consent_row_id,
+    AI_HELP_TEST_ROW_SELECTOR, CODE_MEANING_MODEL_MENU_ID, CODE_MEANING_ROW_ID,
+    CODE_MEANING_SWITCH_ID, ai_help_consent_revoke_id, ai_help_consent_row_id,
 };
 use crate::model::{
     AiHelpAccountState, AiHelpAction, AiHelpForm, AiHelpFormField, AiHelpLoad, AiHelpServiceChoice,
@@ -71,7 +72,6 @@ fn meaning_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Di
     )
     .w(px(theme::SETTINGS_CONTROL_WIDTH_PX));
     label_actions_row(
-        CODE_MEANING_MODEL_MENU_ID,
         CODE_MEANING_ROW_ID.into(),
         copy::CODE_MEANING_LABEL,
         &copy::ABOUT_CODE_MEANING,
@@ -176,8 +176,6 @@ fn account_row(
     );
     div().flex().flex_col().gap_2().child(row).child(text_action(
         AI_HELP_ACCOUNTS_LINK_ID,
-        CODE_MEANING_ROW_ID,
-        CODE_MEANING_SWITCH_ID,
         copy::AI_HELP_ACCOUNT_OPEN_PROVIDERS,
         action_press(on_action, AiHelpAction::OpenModelProviders),
     ))

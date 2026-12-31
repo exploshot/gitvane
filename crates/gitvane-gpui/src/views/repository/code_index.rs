@@ -180,7 +180,7 @@ async fn index_slices(
         if slice.over_budget {
             return Ok(JobOutcome::Warning(copy::CODE_INDEX_FULL.into()));
         }
-        if slice.remaining == 0 || slice.remaining >= remaining {
+        if slice.remaining == 0 || (slice.remaining >= remaining && slice.indexed == 0) {
             return Ok(JobOutcome::Finished);
         }
         remaining = slice.remaining;

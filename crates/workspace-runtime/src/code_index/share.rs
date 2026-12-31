@@ -21,6 +21,7 @@ use crate::team_identity::trust_scope_at;
 
 const OPERATION: &str = "code_index_share";
 const MAX_FETCHED_PARTS: usize = 256;
+const MAX_FETCHED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_PUBLISHED_PARTS: usize = 256;
 const PARTS_PER_NAMING: usize = 32;
 const REFUSED_PART: &str = "a shared code index part was refused";
@@ -126,18 +127,29 @@ impl CodeIndexService {
     ) -> Result<u32> {
         let reader = CodeIndexReader::open(repo_path)?;
         let mut batch = Batch::default();
+        let mut taken = 0;
         for part in parts {
             match reader.text(&part.oid) {
                 Err(Error::CodeIndexSkipped { .. }) => {}
                 source => batch.take(part, &source?)?,
             }
+            if batch.is_full() {
+                taken += count(batch.segment.blobs.len())?;
+                if !self.append_batch(namespace, std::mem::take(&mut batch))? {
+                    return Ok(taken);
+                }
+            }
         }
-        let taken = count(batch.segment.blobs.len())?;
-        if taken > 0 {
-            let Batch { segment, postings, .. } = batch;
-            self.store()?.append(namespace, &segment, postings, &[], now_ms()?)?;
+        if !batch.segment.blobs.is_empty() {
+            taken += count(batch.segment.blobs.len())?;
+            self.append_batch(namespace, batch)?;
         }
         Ok(taken)
+    }
+
+    fn append_batch(&self, namespace: CodeIndexNamespace, batch: Batch) -> Result<bool> {
+        let Batch { segment, postings, .. } = batch;
+        self.store()?.append(namespace, &segment, postings, &[], now_ms()?)
     }
 
     fn remember_shared(&self, mut state: SharedTree) -> Result<()> {
@@ -203,8 +215,14 @@ pub async fn share_code_index(
     }
     let mut limited = wanted.len() > MAX_FETCHED_PARTS;
     let mut parts = Vec::new();
+    let mut received = 0;
     for (oid, hash) in wanted.into_iter().take(MAX_FETCHED_PARTS) {
+        if received >= MAX_FETCHED_BYTES {
+            limited = true;
+            break;
+        }
         let bytes = log.get(space, hash).await?;
+        received += bytes.len();
         let opened = replica
             .run(move |open| match CodeIndexPart::open(&bytes, &open.keys) {
                 Ok(blobs) => Ok(only_part(blobs, &oid)),
@@ -253,7 +271,11 @@ pub async fn share_code_index(
             Ok(sealed)
         })
         .await?;
-    report.published = publish_parts(log, space, sealed).await?;
+    let sql = replica.store()?;
+    let Some(published) = publish_parts(log, space, (sql, repo_path), sealed).await? else {
+        return Ok(CodeShare::Off);
+    };
+    report.published = published;
     if !limited {
         blocking(&index, move |index| index.remember_shared(state)).await?;
     }
@@ -263,19 +285,25 @@ pub async fn share_code_index(
 async fn publish_parts(
     log: &mut dyn SpaceLog,
     space: SpaceId,
+    (sql, repo_path): (Arc<SqlStore>, String),
     sealed: Vec<(SpaceHash, Vec<u8>)>,
-) -> Result<u32> {
+) -> Result<Option<u32>> {
     let mut published = 0;
     for group in sealed.chunks(PARTS_PER_NAMING) {
+        let (sql, path) = (Arc::clone(&sql), repo_path.clone());
+        if run_blocking(OPERATION, move || shared_space(&sql, &path)).await? != Some(space) {
+            return Ok(None);
+        }
+        match log.index_put(space, &[]).await {
+            Err(error) if may_not_publish(&error) => return Ok(Some(published)),
+            accepted => accepted?,
+        }
         let mut named = Vec::with_capacity(group.len());
         for (id, bytes) in group {
-            match log.put(space, bytes, QuotaClaim::Normal).await {
-                Err(error) if may_not_publish(&error) => return Ok(published),
-                hash => named.push((*id, hash?)),
-            }
+            named.push((*id, log.put(space, bytes, QuotaClaim::Normal).await?));
         }
         log.index_put(space, &named).await?;
         published += count(named.len())?;
     }
-    Ok(published)
+    Ok(Some(published))
 }

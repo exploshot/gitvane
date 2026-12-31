@@ -552,7 +552,7 @@ pub const ABOUT_AI_SERVICE: About = [
 ];
 pub const ABOUT_CODE_MEANING: About = [
     "Code search also finds code by meaning, using the service chosen on this page.",
-    "With a model account, code from your repositories leaves this computer and may cost money.",
+    "With a model account, code from your repositories and your searches leave this computer and may cost money.",
     "The default is off.",
 ];
 pub const ABOUT_AI_ACCOUNT: About = [

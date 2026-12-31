@@ -34,7 +34,7 @@ pub(super) struct Batch {
 }
 
 impl Batch {
-    fn is_full(&self) -> bool {
+    pub(super) fn is_full(&self) -> bool {
         self.segment.blobs.len() >= BATCH_MAX_BLOBS || self.source_bytes >= BATCH_MAX_SOURCE_BYTES
     }
 
@@ -68,6 +68,7 @@ impl Batch {
         let blob = count(self.segment.blobs.len())?;
         let first = count(self.segment.chunks.len())?;
         self.segment.blobs.push(shared.oid);
+        self.source_bytes += source.len();
         self.segment.chunks.extend(shared.chunks.into_iter().map(|chunk| CodeChunk {
             blob,
             first_line: chunk.first_line,
@@ -108,6 +109,7 @@ fn fits(shared: &SharedCodeBlob, source: &str) -> bool {
     let within = |value: u32| usize::try_from(value).is_ok_and(|value| value <= ceiling);
     let mut terms = HashSet::new();
     shared.chunks.len() <= lines.saturating_mul(2)
+        && shared.postings.iter().map(|(_, entries)| entries.len()).sum::<usize>() <= ceiling
         && shared.chunks.iter().all(|chunk| {
             usize::try_from(chunk.last_line).is_ok_and(|last| last <= lines) && within(chunk.terms)
         })

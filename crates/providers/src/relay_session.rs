@@ -343,14 +343,14 @@ impl RelaySession {
     }
 
     pub async fn index_put(&mut self, space: SpaceId, entries: &[IndexEntry]) -> Result<()> {
-        for batch in entries.chunks(MAX_INDEX_BATCH) {
-            let request = Request::IndexPut { space: space_uuid(space), entries: batch };
-            self.request(&request, space_refusal, |answer| {
-                matches!(answer, Wire::IndexOk).then_some(())
-            })
-            .await?;
+        if entries.len() > MAX_INDEX_BATCH {
+            return Err(Error::RelaySpace { reason: RelaySpaceError::TooLarge });
         }
-        Ok(())
+        let request = Request::IndexPut { space: space_uuid(space), entries };
+        self.request(&request, space_refusal, |answer| {
+            matches!(answer, Wire::IndexOk).then_some(())
+        })
+        .await
     }
 
     pub async fn index_get(&mut self, space: SpaceId, ids: &[BlobHash]) -> Result<Vec<IndexEntry>> {

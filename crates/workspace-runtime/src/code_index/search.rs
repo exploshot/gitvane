@@ -109,7 +109,7 @@ impl CodeIndexService {
             candidates.truncate(kept);
         }
         candidates.sort_unstable_by(by_score);
-        match self.closest(store, &view, query, kept) {
+        match self.closest(store, &view, query, limit.saturating_mul(CANDIDATES_PER_HIT)) {
             Ok(Closest::Ranked(closest)) => candidates = fused(candidates, closest),
             Ok(Closest::Off) => {}
             Ok(Closest::NotReady) => report.words_only = true,

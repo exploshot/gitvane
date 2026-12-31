@@ -193,7 +193,11 @@ impl SettingsView {
             test_line: state.form.test_line.as_deref(),
             test_failed: state.form.test_failed,
             consents: state.consents.as_ref(),
-            meaning: state.meaning.as_ref().map(|choice| choice.model.as_str()),
+            meaning: state
+                .meaning
+                .as_ref()
+                .filter(|choice| choice.service == state.saved.service)
+                .map(|choice| choice.model.as_str()),
             meaning_busy: state.meaning_busy,
             meaning_models: &state.meaning_models,
             meaning_menu: state.meaning_menu,

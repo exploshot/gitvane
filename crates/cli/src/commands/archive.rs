@@ -1,5 +1,6 @@
 use crate::reply::{Failure, OperationResult, Output};
 use crate::target::Target;
+use clap::Args;
 use serde::Serialize;
 use shared_errors::Error;
 use std::fs::{self, File};
@@ -12,6 +13,19 @@ const WRITE_OPERATION: &str = "archive_write";
 const TEMPORARY_SUFFIX: &str = "partial";
 const CLEANUP_FAILED: &str = "temporary file cleanup failed";
 const NEWLINE: char = '\n';
+const ARCHIVE_FORMAT_HELP: &str = "Archive format: tar or tar.gz";
+const ARCHIVE_OUTPUT_HELP: &str = "File to write the archive to";
+const ARCHIVE_REVISION_HELP: &str = "Revision whose tree is archived";
+
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct ArchiveArgs {
+    #[arg(value_name = "REV", help = ARCHIVE_REVISION_HELP, value_parser = crate::parse_text)]
+    pub rev: String,
+    #[arg(long, help = ARCHIVE_FORMAT_HELP, value_parser = git_engine::ArchiveFormat::parse)]
+    pub format: git_engine::ArchiveFormat,
+    #[arg(short = 'o', long, value_name = "FILE", help = ARCHIVE_OUTPUT_HELP, value_parser = crate::parse_text)]
+    pub output: String,
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,12 +56,8 @@ fn write_atomically(output: &Path, bytes: &[u8]) -> Result<(), Error> {
         })
 }
 
-pub async fn run(
-    target: &Target,
-    revision: String,
-    format: git_engine::ArchiveFormat,
-    output: String,
-) -> Result<Output, Failure> {
+pub async fn run(target: &Target, args: ArchiveArgs) -> Result<Output, Failure> {
+    let ArchiveArgs { rev: revision, format, output } = args;
     let read = ReadOperation::ArchiveTree { revision: revision.clone(), format };
     let bytes = target.read(read).await?.into_file_at_revision()?;
     write_atomically(Path::new(&output), &bytes)?;

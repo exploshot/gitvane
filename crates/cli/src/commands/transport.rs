@@ -1,4 +1,5 @@
-use crate::lfs_checkout::with_push_permission;
+use super::REMOTE_VALUE;
+use crate::lfs_checkout::{LfsPushArgs, with_push_permission};
 use crate::reply::{
     Failure, Output, expect_mutation, expect_read, expect_variant, with_files_in_the_way_hint,
 };
@@ -45,6 +46,58 @@ const PUSH_BRANCH_REQUIRED: &str = "push to a remote requires a branch";
 const NO_PUSH_REMOTES: &str = "repository has no remote to push to";
 const TOKEN_SOURCE_MISSING: &str = "the selected token source is unavailable";
 const UPSTREAM_FETCH_ADVISORY: &str = "upstream fetch failed";
+const OID_VALUE: &str = "OID";
+const FETCH_REMOTE_HELP: &str =
+    "Remote to fetch from; defaults to the branch upstream remote, else origin";
+
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct PushArgs {
+    #[arg(help = "Remote to push to; defaults to the current branch upstream remote; with --set-upstream and no branch, the configured push remote or origin", value_name = REMOTE_VALUE, value_parser = crate::parse_text)]
+    pub remote_name: Option<String>,
+    #[arg(help = "Local branch/revision or SOURCE:DESTINATION; DESTINATION may be a full ref (e.g. refs/remotes/x/y); a tag pushed to a branch name lands under refs/tags/; with --delete, remote branch or refs/tags/NAME; omit both to use the current branch upstream, or with --set-upstream to publish the current branch under its own name", value_name = "SOURCE[:DESTINATION]", value_parser = crate::parse_text)]
+    pub branch: Option<String>,
+    #[arg(help = "Set the upstream for the pushed branch", long, conflicts_with = "delete")]
+    pub set_upstream: bool,
+    #[arg(
+        help = "Delete the branch, or the tag given as refs/tags/NAME, on the remote",
+        long,
+        requires = "remote_name"
+    )]
+    pub delete: bool,
+    #[arg(help = "Push the current branch to every configured remote in turn", long, conflicts_with_all = ["remote_name", "branch", "set_upstream", "delete"])]
+    pub all_remotes: bool,
+    #[arg(help = "Require this remote branch tip before pushing", long, value_name = OID_VALUE, value_parser = crate::parse_text)]
+    pub expected_remote_oid: Option<String>,
+    #[arg(help = "Skip the repository pre-push hook", long, conflicts_with = "delete")]
+    pub no_verify: bool,
+    #[command(flatten)]
+    pub lfs: LfsPushArgs,
+    #[command(flatten)]
+    pub token: TokenArgs,
+}
+
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct FetchArgs {
+    #[arg(help = FETCH_REMOTE_HELP, value_name = REMOTE_VALUE, value_parser = crate::parse_text)]
+    pub remote_name: Option<String>,
+    #[arg(help = "Remove stale remote-tracking references", long)]
+    pub prune: bool,
+    #[arg(help = "Do not fetch tags", long)]
+    pub no_tags: bool,
+    #[arg(help = "Fetch the full history of a shallow repository", long)]
+    pub unshallow: bool,
+    #[arg(help = MISSING_HELP, long, value_name = REVISION_VALUE,
+        value_parser = crate::parse_text, conflicts_with_all = ["remote_name", "unshallow", "prune", "no_tags"])]
+    pub missing: Option<String>,
+    #[arg(help = MISSING_PATH_HELP, long, requires = "missing",
+        value_parser = crate::parse_text)]
+    pub path: Option<String>,
+    #[arg(help = MISSING_HISTORY_HELP, long, requires = "missing",
+        conflicts_with = "path")]
+    pub history: bool,
+    #[command(flatten)]
+    pub token: TokenArgs,
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -122,22 +175,15 @@ impl TokenArgs {
 
 crate::value_enum! { pub enum PullPolicyArg => PullPolicy { FastForwardOnly, Merge, Rebase, } }
 
-pub struct FetchOptions {
-    pub prune: bool,
-    pub no_tags: bool,
-    pub unshallow: bool,
-}
-
-pub(super) const MISSING_HELP: &str =
-    "Fetch the file contents a partial clone lacks for one commit's changes";
-pub(super) const MISSING_PATH_HELP: &str =
+const MISSING_HELP: &str = "Fetch the file contents a partial clone lacks for one commit's changes";
+const MISSING_PATH_HELP: &str =
     "With --missing: every version of this file up to that revision, for log and blame";
-pub(super) const REVISION_VALUE: &str = "REVISION";
+const REVISION_VALUE: &str = "REVISION";
 
-pub(super) const MISSING_HISTORY_HELP: &str =
+const MISSING_HISTORY_HELP: &str =
     "With --missing: every version of every file up to that revision, for a history search";
 
-pub async fn fetch_missing(
+async fn fetch_missing(
     target: &Target,
     revision: String,
     path: Option<String>,
@@ -155,13 +201,12 @@ pub async fn fetch_missing(
     Ok(Output::new(FETCH_COMMAND, result, line)?.with_warning(response.warning))
 }
 
-pub async fn fetch(
-    target: &Target,
-    remote: Option<String>,
-    options: FetchOptions,
-    token: &TokenArgs,
-) -> Result<Output, Failure> {
-    let FetchOptions { prune, no_tags, unshallow } = options;
+pub async fn fetch(target: &Target, args: FetchArgs) -> Result<Output, Failure> {
+    let FetchArgs { remote_name: remote, prune, no_tags, unshallow, missing, path, history, token } =
+        args;
+    if let Some(revision) = missing {
+        return fetch_missing(target, revision, path, history, &token).await;
+    }
     let remote = match remote {
         Some(remote) => remote,
         None => target.configured_fetch_remote()?,
@@ -177,7 +222,7 @@ pub async fn fetch(
         true => TransportOperation::Unshallow { request },
         false => TransportOperation::Fetch { request },
     };
-    let response = target.transport(operation, token).await?;
+    let response = target.transport(operation, &token).await?;
     let result = &response.result;
     expect_variant!(result, TransportResult::Fetch(outcome), FETCH_COMMAND);
     Ok(Output::new(FETCH_COMMAND, result, views::fetch(outcome))?.with_warning(response.warning))
@@ -366,23 +411,23 @@ pub async fn pull(
     }
 }
 
-pub struct PushOptions {
-    pub set_upstream: bool,
-    pub delete: bool,
-    pub expected_remote_oid: Option<String>,
-    pub no_verify: bool,
-    pub lfs_allowed: Vec<LfsAllowance>,
-}
-
-pub async fn push(
-    target: &Target,
-    remote: Option<String>,
-    branch: Option<String>,
-    options: PushOptions,
-    token: &TokenArgs,
-) -> Result<Output, Failure> {
-    let PushOptions { set_upstream, delete, expected_remote_oid, no_verify, lfs_allowed } = options;
-    let (request, local_branches) = match (remote, branch) {
+pub async fn push(target: &Target, args: PushArgs) -> Result<Output, Failure> {
+    let PushArgs {
+        remote_name,
+        branch,
+        set_upstream,
+        delete,
+        all_remotes,
+        expected_remote_oid,
+        no_verify,
+        lfs,
+        token,
+    } = args;
+    let (token, lfs_allowed) = (&token, lfs.allowances());
+    if all_remotes {
+        return push_all_remotes(target, expected_remote_oid, no_verify, lfs_allowed, token).await;
+    }
+    let (request, local_branches) = match (remote_name, branch) {
         (Some(remote), Some(branch)) if delete => {
             return delete_remote_branch(target, remote, branch, expected_remote_oid, token).await;
         }
@@ -456,15 +501,11 @@ async fn publish_request(
     Ok((request, Some(push_branch_refs(target).await?)))
 }
 
-pub struct PushAllOptions {
-    pub no_verify: bool,
-    pub lfs_allowed: Vec<LfsAllowance>,
-}
-
-pub async fn push_all_remotes(
+async fn push_all_remotes(
     target: &Target,
     expected_remote_oid: Option<String>,
-    PushAllOptions { no_verify, lfs_allowed }: PushAllOptions,
+    no_verify: bool,
+    lfs_allowed: Vec<LfsAllowance>,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
     let remotes = target.read(ReadOperation::Remotes {}).await?;

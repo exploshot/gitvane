@@ -20,22 +20,48 @@ const UNSTAGE_COMMAND: &str = "unstage";
 const RESTORE_COMMAND: &str = "restore";
 const RESTORED: &str = "Restored";
 const RESTORE_CONFIRM_REQUIRED: &str = "restore discards working-tree changes and requires --yes";
-pub const RESTORE_CONFIRM_HELP: &str = "Confirm discarding the working-tree changes";
+const RESTORE_CONFIRM_HELP: &str = "Confirm discarding the working-tree changes";
 pub const RESTORE_WITHOUT_BACKUP_HELP: &str = "Proceed even if a backup cannot be saved first";
 pub const PATH_HELP: &str = "File path relative to the current directory";
-pub const ALL_HELP: &str = "Stage the whole worktree, like . from the repository root";
+const ALL_HELP: &str = "Stage the whole worktree, like . from the repository root";
 const HUNK_HELP: &str = "Digest-checked hunk id from gv diff --hunks";
-pub const UPDATE_HELP: &str = "Stage modifications and deletions of tracked files only";
-pub const FORCE_HELP: &str = "Stage the path even if ignored by .gitignore; without it a path \
+const UPDATE_HELP: &str = "Stage modifications and deletions of tracked files only";
+const FORCE_HELP: &str = "Stage the path even if ignored by .gitignore; without it a path \
     below an ignored directory is refused and nothing is staged, tracked files included, which \
     git add would stage";
-pub const INTENT_TO_ADD_HELP: &str =
+const INTENT_TO_ADD_HELP: &str =
     "Record an untracked path in the index without staging its content";
 pub const EXACT_HELP: &str = "Treat one path as a literal file name";
 const EXACT_PATH_REQUIRED: &str = "--exact requires exactly one path";
 pub const PATHSPEC_UNMATCHED_CODE: &str = "stage_pathspec_unmatched";
 const STALE_SELECTION_CODE: &str = "stale_hunk_selection";
 const EMBEDDED_REPOSITORY_WARNING: &str = "adding embedded git repository";
+
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct StageArgs {
+    #[command(flatten)]
+    pub args: PathsArgs,
+    #[arg(short = 'A', long, help = ALL_HELP, group = "PathsArgs")]
+    pub all: bool,
+    #[arg(short = 'u', long, help = UPDATE_HELP, group = "PathsArgs")]
+    pub update: bool,
+    #[arg(long, help = EXACT_HELP, requires = "paths", conflicts_with = "hunk")]
+    pub exact: bool,
+    #[arg(short = 'f', long, help = FORCE_HELP, conflicts_with_all = ["hunk", "exact", "update"])]
+    pub force: bool,
+    #[arg(short = 'N', long, help = INTENT_TO_ADD_HELP, requires = "paths", conflicts_with_all = ["hunk", "exact", "force", "update"])]
+    pub intent_to_add: bool,
+}
+
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct RestoreArgs {
+    #[arg(value_name = "PATH", required = true, help = PATH_HELP, value_parser = crate::parse_text)]
+    pub paths: Vec<String>,
+    #[arg(long, help = RESTORE_CONFIRM_HELP)]
+    pub yes: bool,
+    #[arg(long, help = RESTORE_WITHOUT_BACKUP_HELP)]
+    pub confirm_without_backup: bool,
+}
 
 #[derive(Debug, Args, PartialEq, Eq)]
 #[group(required = true, multiple = false)]
@@ -58,16 +84,9 @@ struct RestoreOutput {
     discard: DiscardCaptureOutcome,
 }
 
-pub async fn stage(
-    args: PathsArgs,
-    all: bool,
-    update: bool,
-    exact: bool,
-    force: bool,
-    intent_to_add: bool,
-    target: &Target,
-) -> Result<Output, Failure> {
-    let PathsArgs { paths, hunk } = args;
+pub async fn stage(args: StageArgs, target: &Target) -> Result<Output, Failure> {
+    let StageArgs { args: PathsArgs { paths, hunk }, all, update, exact, force, intent_to_add } =
+        args;
     if update {
         return stage_tracked(target).await;
     }
@@ -204,12 +223,8 @@ async fn apply_to_paths(
     Output::new(command, &StageOutcome { paths }, text)
 }
 
-pub async fn restore(
-    paths: Vec<String>,
-    yes: bool,
-    confirm_without_backup: bool,
-    target: &Target,
-) -> Result<Output, Failure> {
+pub async fn restore(args: RestoreArgs, target: &Target) -> Result<Output, Failure> {
+    let RestoreArgs { paths, yes, confirm_without_backup } = args;
     let paths = path_arguments(&paths, target)?;
     let operation = DestructiveOperation::DiscardFiles { paths: paths.clone() };
     let loss = loss_text(target, operation).await;

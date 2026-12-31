@@ -2,6 +2,7 @@ use crate::common;
 
 use clap::Parser;
 use common::{assert_failure, commit_on, gv_in, json_in};
+use gitvane_cli::commands::graph::GraphArgs;
 use gitvane_cli::{Cli, Command};
 const PAGED_GRAPH_LIMIT: usize = 2;
 const SILENT_GRAPH_BOUNDARY: usize = 256;
@@ -81,12 +82,14 @@ fn graph_renders_merge_lanes_and_json_edges_from_a_repository() {
     assert_eq!(
         parsed.command,
         Command::Graph {
-            command: None,
-            limit: None,
-            cursor: None,
-            solo_ref: None,
-            hidden_ref: Vec::new(),
-            pinned: None,
+            args: GraphArgs {
+                command: None,
+                limit: None,
+                cursor: None,
+                solo_ref: None,
+                hidden_ref: Vec::new(),
+                pinned: None,
+            }
         }
     );
     let (exit, reply) = json_in(&fixture.path, ["graph"]);

@@ -3,6 +3,7 @@ use crate::commands::revision::resolve_revision;
 use crate::reply::{Failure, OperationResult, Output, expect_read};
 use crate::target::Target;
 use crate::views;
+use clap::Args;
 use serde::Serialize;
 use shared_errors::Error;
 use shared_types::{
@@ -17,6 +18,16 @@ const BINARY_FILE: &str = "binary file cannot be displayed";
 const STAT_REQUIRES_REVISION: &str = "--stat cannot be combined with REV:PATH";
 const INVALID_TREE_PATH: &str = "revision path must be relative and contain no '..' or NUL";
 
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct ShowArgs {
+    #[arg(help = "Revision to show", value_parser = crate::parse_text)]
+    pub revision: String,
+    #[arg(long, help = "Show commit metadata without the patch", conflicts_with = "stat")]
+    pub no_patch: bool,
+    #[arg(long, help = "Show per-file change counts instead of the patch")]
+    pub stat: bool,
+}
+
 #[derive(Serialize)]
 pub(crate) struct ShowResult {
     pub(crate) commit: CommitNode,
@@ -24,12 +35,9 @@ pub(crate) struct ShowResult {
     pub(crate) stats: Vec<DiffFileStats>,
 }
 
-pub async fn run(
-    target: &Target,
-    revision: &str,
-    no_patch: bool,
-    stat: bool,
-) -> Result<Output, Failure> {
+pub async fn run(target: &Target, args: ShowArgs) -> Result<Output, Failure> {
+    let ShowArgs { revision, no_patch, stat } = args;
+    let revision = revision.as_str();
     if let Some((revision, path)) = revision.split_once(':') {
         if stat {
             return Err(Error::Validation { reason: STAT_REQUIRES_REVISION.to_owned() }.into());

@@ -232,15 +232,17 @@ async fn run(startup: &mut Option<std::fs::File>) -> Result<ExitCode, Error> {
     if matches!(
         &cli.command,
         commands::Command::Log {
-            limit: None,
-            cursor: None,
-            follow: None,
-            path: None,
-            paths,
-            pickaxe_string: None,
-            pickaxe_regex: None,
-            patch: false,
-            ..
+            args: commands::log::LogArgs {
+                limit: None,
+                cursor: None,
+                follow: None,
+                path: None,
+                paths,
+                pickaxe_string: None,
+                pickaxe_regex: None,
+                patch: false,
+                ..
+            },
         } if paths.is_empty()
     ) && commands::lore::repository(&cli.global).is_none()
     {

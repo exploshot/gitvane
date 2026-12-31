@@ -1,6 +1,7 @@
 use crate::reply::{Failure, Output, expect_read};
 use crate::target::Target;
 use crate::views;
+use clap::Args;
 use clap::Subcommand;
 use serde::Serialize;
 use shared_errors::Error;
@@ -37,6 +38,26 @@ const HEAT_RANGE_ABOUT: &str = "Read commit churn or changed-file counts from in
 const HEAT_UNAVAILABLE: &str = "Commit heat is unavailable.\n";
 const DATE_MAP_UNAVAILABLE: &str = "Commit date map is unavailable.\n";
 const DATE_SELECTION_UNAVAILABLE: &str = "Commit date selection is unavailable.\n";
+const GRAPH_SUBCOMMAND_OPTIONS_ERROR: &str =
+    "graph page options cannot be used with graph subcommands";
+const GRAPH_CURSOR_HELP: &str = "Continue a previous graph page (SNAPSHOT:POSITION)";
+const GRAPH_LIMIT_HELP: &str = "Maximum number of commits in this graph page";
+
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct GraphArgs {
+    #[command(subcommand)]
+    pub command: Option<GraphCommand>,
+    #[arg(long, value_name = "N", help = GRAPH_LIMIT_HELP, value_parser = super::log::parse_limit)]
+    pub limit: Option<u32>,
+    #[arg(long, value_name = "SNAPSHOT:POSITION", help = GRAPH_CURSOR_HELP, value_parser = super::log::parse_cursor)]
+    pub cursor: Option<GraphCursor>,
+    #[arg(long, value_parser = crate::parse_text, help = "Show history reachable from this ref")]
+    pub solo_ref: Option<String>,
+    #[arg(long, value_parser = crate::parse_text, help = "Hide history reachable from this ref")]
+    pub hidden_ref: Vec<String>,
+    #[arg(long, value_parser = crate::parse_text, help = "Commit SHA pinned by the graph snapshot")]
+    pub pinned: Option<String>,
+}
 
 #[derive(Clone, Copy)]
 pub enum GraphInsightKind {
@@ -237,7 +258,7 @@ fn seed_filter(solo_ref: Option<String>, hidden_refs: Vec<String>) -> Option<Gra
     }
 }
 
-pub async fn run_subcommand(target: &Target, command: GraphCommand) -> Result<Output, Failure> {
+async fn run_subcommand(target: &Target, command: GraphCommand) -> Result<Output, Failure> {
     match command {
         GraphCommand::Initial { seed_filter, pinned } => {
             workspace_runtime::graph_layout::validate_pinned_sha(pinned.as_deref())?;
@@ -386,14 +407,21 @@ struct GraphResult<'a> {
     truncation: Option<GraphTruncation>,
 }
 
-pub async fn run(
-    target: &Target,
-    limit: Option<u32>,
-    cursor: Option<GraphCursor>,
-    solo_ref: Option<String>,
-    hidden_ref: Vec<String>,
-    pinned: Option<String>,
-) -> Result<Output, Failure> {
+pub async fn dispatch(target: &Target, args: GraphArgs) -> Result<Output, Failure> {
+    let GraphArgs { command, limit, cursor, solo_ref, hidden_ref, pinned } = args;
+    if let Some(command) = command {
+        if limit.is_some()
+            || cursor.is_some()
+            || solo_ref.is_some()
+            || !hidden_ref.is_empty()
+            || pinned.is_some()
+        {
+            return Err(
+                Error::Validation { reason: GRAPH_SUBCOMMAND_OPTIONS_ERROR.to_owned() }.into()
+            );
+        }
+        return run_subcommand(target, command).await;
+    }
     let request = GraphPageRequest {
         seed_filter: seed_filter(solo_ref, hidden_ref),
         pinned_sha: pinned,

@@ -6,12 +6,13 @@ use crate::reply::{
 use crate::target::Target;
 use crate::views::{self, short_sha};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use clap::Args;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{
     BranchRef, CommitNode, DiffFile, GraphCursor, GraphPage, GraphPageRequest, GraphSeedFilter,
-    GraphTruncation, RefKind,
+    GraphTruncation, HistorySearchMode, HistorySearchRequest, RefKind,
 };
 use std::collections::HashMap;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -27,8 +28,128 @@ const BLAME_COMMAND: &str = "blame";
 const HISTORY_CUT_LINE: &str =
     "older commits are not here: this repository is shallow (gv fetch --unshallow)\n";
 const BEFORE_HISTORY: &str = "older than the history here";
+const LOG_FOLLOW_OPTIONS_ERROR: &str =
+    "file history does not accept graph, page, filter or ref options";
+const PICKAXE_OPTIONS_ERROR: &str =
+    "pickaxe search cannot be combined with log filters or pagination";
+const LOG_AUTHOR_HELP: &str = "Select commits whose author matches this Git pattern";
+const LOG_CURSOR_HELP: &str = "Continue a previous page (SNAPSHOT:POSITION)";
+const LOG_EVERY_PARENT_HELP: &str = "With -p, show a merge's patch against every parent";
+const LOG_FOLLOW_HELP: &str = "Show commits affecting a file across renames";
+const LOG_GRAPH_HELP: &str = "Show ASCII graph lanes";
+const LOG_LIMIT_HELP: &str = "Maximum number of commits in this page; enables cursor paging";
+const LOG_ONELINE_HELP: &str = "Show abbreviated commit ids and subjects";
+const LOG_PATCH_HELP: &str = "Show each commit's patch; merges show none without -m";
+const LOG_PATHS_HELP: &str = "Show commits that changed these paths";
+const LOG_PATH_HELP: &str = "Follow a file, or filter -S and -G search to this file or directory";
+const LOG_PICKAXE_REGEX_HELP: &str = "Select commits with added or removed lines matching REGEX";
+const LOG_PICKAXE_STRING_HELP: &str = "Select commits that change the number of STRING occurrences";
+const LOG_REF_HELP: &str =
+    "A revision to start from, '^revision' to hide it, or FROM..TO for a range";
+const LOG_SINCE_HELP: &str = "Select commits newer than this Git date";
+const LOG_UNTIL_HELP: &str = "Select commits older than this Git date";
 
-pub async fn follow(target: &Target, path: &str) -> Result<Output, Failure> {
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct LogArgs {
+    #[arg(short = 'S', value_name = "STRING", help = LOG_PICKAXE_STRING_HELP, conflicts_with = "pickaxe_regex", value_parser = crate::parse_text)]
+    pub pickaxe_string: Option<String>,
+    #[arg(short = 'G', value_name = "REGEX", help = LOG_PICKAXE_REGEX_HELP, conflicts_with = "pickaxe_string", value_parser = crate::parse_text)]
+    pub pickaxe_regex: Option<String>,
+    #[arg(long, value_name = "PATH", help = LOG_PATH_HELP, conflicts_with = "follow", value_parser = crate::parse_text)]
+    pub path: Option<String>,
+    #[arg(
+        short = 'n',
+        long,
+        value_name = "N",
+        help = LOG_LIMIT_HELP,
+        value_parser = parse_limit
+    )]
+    pub limit: Option<u32>,
+    #[arg(
+        long,
+        value_name = "SNAPSHOT:POSITION",
+        help = LOG_CURSOR_HELP,
+        value_parser = parse_cursor
+    )]
+    pub cursor: Option<GraphCursor>,
+    #[arg(long, help = LOG_GRAPH_HELP)]
+    pub graph: bool,
+    #[arg(long, value_name = "PATTERN", help = LOG_AUTHOR_HELP, value_parser = crate::parse_text)]
+    pub author: Option<String>,
+    #[arg(long, value_name = "DATE", help = LOG_SINCE_HELP, value_parser = crate::parse_text)]
+    pub since: Option<String>,
+    #[arg(long, value_name = "DATE", help = LOG_UNTIL_HELP, value_parser = crate::parse_text)]
+    pub until: Option<String>,
+    #[arg(long, help = LOG_ONELINE_HELP)]
+    pub oneline: bool,
+    #[arg(
+        short = 'p',
+        long,
+        help = LOG_PATCH_HELP,
+        conflicts_with_all = ["graph", "follow", "path", "paths", "pickaxe_string", "pickaxe_regex"]
+    )]
+    pub patch: bool,
+    #[arg(short = 'm', help = LOG_EVERY_PARENT_HELP, requires = "patch")]
+    pub every_parent: bool,
+    #[arg(long, value_name = "PATH", help = LOG_FOLLOW_HELP, value_parser = crate::parse_text)]
+    pub follow: Option<String>,
+    #[arg(value_name = "REF", help = LOG_REF_HELP)]
+    pub refs: Vec<String>,
+    #[arg(value_name = "PATH", help = LOG_PATHS_HELP, last = true, num_args = 1.., value_parser = crate::parse_text)]
+    pub paths: Vec<String>,
+}
+
+pub async fn dispatch(target: &Target, args: LogArgs) -> Result<Output, Failure> {
+    let LogArgs {
+        pickaxe_string,
+        pickaxe_regex,
+        path,
+        limit,
+        cursor,
+        graph,
+        author,
+        since,
+        until,
+        oneline,
+        patch,
+        every_parent,
+        follow: followed,
+        refs,
+        paths,
+    } = args;
+    let selects = limit.is_some()
+        || cursor.is_some()
+        || graph
+        || author.is_some()
+        || since.is_some()
+        || until.is_some()
+        || !refs.is_empty()
+        || !paths.is_empty();
+    let mode = match &pickaxe_regex {
+        Some(_) => HistorySearchMode::ChangedLines,
+        None => HistorySearchMode::Occurrences,
+    };
+    if let Some(pattern) = pickaxe_string.or(pickaxe_regex) {
+        if selects || followed.is_some() {
+            return Err(validation(PICKAXE_OPTIONS_ERROR).into());
+        }
+        return search(target, HistorySearchRequest { mode, pattern, path }, oneline).await;
+    }
+    if let Some(path) = followed.or(path) {
+        if selects || oneline {
+            return Err(validation(LOG_FOLLOW_OPTIONS_ERROR).into());
+        }
+        return follow(target, &path).await;
+    }
+    let filter = git_engine::LogFilter { author, since, until, ..git_engine::LogFilter::default() };
+    let request = LogRequest { limit, cursor, graph, filter, oneline, refs, paths };
+    if patch {
+        return patches(target, request, every_parent).await;
+    }
+    run(target, request).await
+}
+
+async fn follow(target: &Target, path: &str) -> Result<Output, Failure> {
     let path = target.path_argument(path)?;
     let result = target.read(ReadOperation::FileHistory { path, revision: None }).await?;
     expect_read!(result, FileHistory(entries), COMMAND);
@@ -145,9 +266,9 @@ fn commit_sha(sha: &str, oneline: bool) -> String {
     if oneline { short_sha(sha) } else { sha.to_owned() }
 }
 
-pub async fn search(
+async fn search(
     target: &Target,
-    request: shared_types::HistorySearchRequest,
+    request: HistorySearchRequest,
     oneline: bool,
 ) -> Result<Output, Failure> {
     let result = target.read(ReadOperation::HistorySearch { request }).await?;
@@ -230,14 +351,14 @@ pub fn parse_cursor(value: &str) -> Result<GraphCursor, Error> {
     Ok(GraphCursor { snapshot_id: snapshot_id.to_owned(), position: position.to_owned() })
 }
 
-pub struct LogRequest {
-    pub limit: Option<u32>,
-    pub cursor: Option<GraphCursor>,
-    pub graph: bool,
-    pub filter: git_engine::LogFilter,
-    pub oneline: bool,
-    pub refs: Vec<String>,
-    pub paths: Vec<String>,
+struct LogRequest {
+    limit: Option<u32>,
+    cursor: Option<GraphCursor>,
+    graph: bool,
+    filter: git_engine::LogFilter,
+    oneline: bool,
+    refs: Vec<String>,
+    paths: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -255,7 +376,7 @@ struct PatchLogData {
     next_cursor: Option<GraphCursor>,
 }
 
-pub async fn patches(
+async fn patches(
     target: &Target,
     request: LogRequest,
     every_parent: bool,
@@ -314,7 +435,7 @@ pub async fn patches(
     Ok(output)
 }
 
-pub async fn run(target: &Target, request: LogRequest) -> Result<Output, Failure> {
+async fn run(target: &Target, request: LogRequest) -> Result<Output, Failure> {
     let LogRequest { limit, cursor, graph, mut filter, oneline, refs, paths } = request;
     if !paths.is_empty() {
         if graph || filter.author.is_some() || filter.since.is_some() || filter.until.is_some() {

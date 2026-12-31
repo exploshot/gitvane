@@ -2,6 +2,7 @@ use crate::commands::revision::resolve_revision;
 use crate::reply::{Failure, OperationResult, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
+use clap::Args;
 use git_engine::MAX_STATS_PATHS;
 use shared_errors::Error;
 use shared_types::{DiffFile, DiffFileStats, DiffFileSummary, DiffTarget};
@@ -26,6 +27,50 @@ const AMBIGUOUS_REVISION_PATH: &str =
 const REVISION_NOT_FOUND_CODE: &str = "revision_not_found";
 const REVISION_NOT_COMMIT_CODE: &str = "revision_not_commit";
 const REVISION_INVALID_CODE: &str = "revision_invalid";
+const DIFF_COMMIT_HELP: &str = "Diff the working tree against this commit";
+const DIFF_HUNKS_HELP: &str = "List addressable hunks and their ids";
+const DIFF_INCLUDE_UNTRACKED_HELP: &str = "Include untracked files in names or stats";
+const DIFF_NAME_ONLY_HELP: &str = "Show only the changed paths";
+const DIFF_NAME_STATUS_HELP: &str = "Show the changed paths with an A, M, D, R or C status letter";
+const DIFF_PATH_HELP: &str = "Limit the diff to this path relative to the current directory";
+const DIFF_RANGE_HELP: &str = "Diff OLD..NEW commits";
+const DIFF_STAGED_HELP: &str = "Diff the index against HEAD";
+const DIFF_STAT_HELP: &str = "Show line counts for the selected changes or paths";
+
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct DiffOptions {
+    #[arg(skip)]
+    pub literal_path_count: usize,
+    #[arg(long, visible_alias = "cached", help = DIFF_STAGED_HELP, conflicts_with_all = ["commit", "range"])]
+    pub staged: bool,
+    #[arg(
+        long,
+        value_name = "SHA",
+        help = DIFF_COMMIT_HELP,
+        value_parser = crate::parse_text,
+        conflicts_with = "range"
+    )]
+    pub commit: Option<String>,
+    #[arg(
+        long,
+        value_name = "OLD..NEW",
+        help = DIFF_RANGE_HELP,
+        value_parser = parse_range
+    )]
+    pub range: Option<DiffRange>,
+    #[arg(long, help = DIFF_STAT_HELP, conflicts_with_all = ["name_only", "name_status"])]
+    pub stat: bool,
+    #[arg(long = "name-only", help = DIFF_NAME_ONLY_HELP, conflicts_with = "name_status")]
+    pub name_only: bool,
+    #[arg(long = "name-status", help = DIFF_NAME_STATUS_HELP)]
+    pub name_status: bool,
+    #[arg(long, help = DIFF_INCLUDE_UNTRACKED_HELP, conflicts_with_all = ["hunks", "staged", "commit", "range"])]
+    pub include_untracked: bool,
+    #[arg(long, help = DIFF_HUNKS_HELP, conflicts_with_all = ["stat", "name_only", "name_status"])]
+    pub hunks: bool,
+    #[arg(value_name = "PATH", help = DIFF_PATH_HELP)]
+    pub paths: Vec<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffRange {
@@ -45,18 +90,6 @@ pub fn parse_range(value: &str) -> Result<DiffRange, Error> {
     Ok(DiffRange { old: crate::parse_text(old)?, new: crate::parse_text(new)? })
 }
 
-pub struct DiffOptions {
-    pub staged: bool,
-    pub commit: Option<String>,
-    pub range: Option<DiffRange>,
-    pub stat: bool,
-    pub name_only: bool,
-    pub name_status: bool,
-    pub include_untracked: bool,
-    pub paths: Vec<String>,
-    pub literal_path_count: usize,
-}
-
 pub async fn run(target: &Target, options: DiffOptions) -> Result<Output, Failure> {
     let DiffOptions {
         staged,
@@ -66,9 +99,13 @@ pub async fn run(target: &Target, options: DiffOptions) -> Result<Output, Failur
         name_only,
         name_status,
         include_untracked,
+        hunks,
         paths,
         literal_path_count,
     } = options;
+    if hunks {
+        return list_diff_hunks(target, staged, commit, range, paths, literal_path_count).await;
+    }
     if include_untracked && !stat && !name_only && !name_status {
         return Err(
             Error::Validation { reason: INCLUDE_UNTRACKED_REQUIRES_LISTING.to_owned() }.into()
@@ -131,7 +168,7 @@ async fn validate_paths(
     Ok(())
 }
 
-pub async fn hunks(
+async fn list_diff_hunks(
     target: &Target,
     staged: bool,
     commit: Option<String>,

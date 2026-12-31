@@ -7,6 +7,7 @@ use crate::commands::git::{
 };
 use crate::commands::issue::{IssueCommand, ProviderIssueCommand};
 use crate::commands::lease::{self, LeaseCommand};
+use crate::commands::log::LogArgs;
 use crate::mcp_model_keys::admit_model_accounts;
 use crate::output::write_output;
 use crate::reply::{Failure, Output, Reply};
@@ -1865,12 +1866,15 @@ async fn run_tool(
                 return Err(validation(MCP_STDIN_UNAVAILABLE));
             }
             if let Command::Log {
-                limit,
-                follow: None,
-                path: None,
-                pickaxe_string: None,
-                pickaxe_regex: None,
-                ..
+                args:
+                    LogArgs {
+                        limit,
+                        follow: None,
+                        path: None,
+                        pickaxe_string: None,
+                        pickaxe_regex: None,
+                        ..
+                    },
             } = &mut nested.command
             {
                 *limit =
@@ -1886,7 +1890,7 @@ async fn run_tool(
         }
         mut command => {
             if let Command::Log {
-                limit, follow, path, paths, pickaxe_string, pickaxe_regex, ..
+                args: LogArgs { limit, follow, path, paths, pickaxe_string, pickaxe_regex, .. },
             } = &mut command
                 && follow.is_none()
                 && path.is_none()

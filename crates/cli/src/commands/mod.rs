@@ -95,12 +95,10 @@ pub mod version;
 pub mod worktree;
 
 use crate::GlobalArgs;
-use crate::lfs_checkout::LfsPushArgs;
 use crate::lfs_checkout::{load_remote_files, naming_left_files};
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 use clap::Subcommand;
-use shared_types::GraphCursor;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -126,24 +124,6 @@ const CHANGELOG_ABOUT: &str = "Group conventional commits between two revisions"
 const CHANGELOG_RANGE_HELP: &str = "Revision range FROM..TO";
 const GRAPH_ABOUT: &str = "Show the commit graph with ASCII lanes";
 const HISTORY_ABOUT: &str = "Purge paths and secrets from repository history";
-const GRAPH_LIMIT_HELP: &str = "Maximum number of commits in this graph page";
-const GRAPH_CURSOR_HELP: &str = "Continue a previous graph page (SNAPSHOT:POSITION)";
-const LOG_LIMIT_HELP: &str = "Maximum number of commits in this page; enables cursor paging";
-const LOG_CURSOR_HELP: &str = "Continue a previous page (SNAPSHOT:POSITION)";
-const LOG_REF_HELP: &str =
-    "A revision to start from, '^revision' to hide it, or FROM..TO for a range";
-const LOG_GRAPH_HELP: &str = "Show ASCII graph lanes";
-const LOG_AUTHOR_HELP: &str = "Select commits whose author matches this Git pattern";
-const LOG_SINCE_HELP: &str = "Select commits newer than this Git date";
-const LOG_UNTIL_HELP: &str = "Select commits older than this Git date";
-const LOG_ONELINE_HELP: &str = "Show abbreviated commit ids and subjects";
-const LOG_PATCH_HELP: &str = "Show each commit's patch; merges show none without -m";
-const LOG_EVERY_PARENT_HELP: &str = "With -p, show a merge's patch against every parent";
-const LOG_FOLLOW_HELP: &str = "Show commits affecting a file across renames";
-const LOG_PATH_HELP: &str = "Follow a file, or filter -S and -G search to this file or directory";
-const LOG_PATHS_HELP: &str = "Show commits that changed these paths";
-const LOG_PICKAXE_STRING_HELP: &str = "Select commits that change the number of STRING occurrences";
-const LOG_PICKAXE_REGEX_HELP: &str = "Select commits with added or removed lines matching REGEX";
 const BLAME_ABOUT: &str = "Show the commit responsible for each file line";
 const BLAME_PATH_HELP: &str = "File path relative to the repository root";
 const BLAME_REV_HELP: &str = "Revision to blame instead of the current commit";
@@ -152,27 +132,11 @@ const LS_REMOTE_REMOTE_HELP: &str = "Remote to query";
 const LS_REMOTE_PATTERN_HELP: &str = "Show only refs whose trailing path matches this glob";
 const DEFAULT_LS_REMOTE: &str = "origin";
 const LS_FILES_ABOUT: &str = "List tracked paths in the index or a revision";
-const LS_FILES_REV_HELP: &str = "List the tree of this revision instead of the index";
-const LS_FILES_NUL_HELP: &str = "Separate paths with NUL instead of newline";
-const LS_FILES_PATHSPEC_HELP: &str = "Only list paths equal to or under these paths";
 const CAT_FILE_ABOUT: &str = "Print the type or the contents of a Git object";
-const CAT_FILE_TYPE_HELP: &str = "Print the object type";
-const CAT_FILE_PRETTY_HELP: &str = "Pretty-print the object";
-const CAT_FILE_OBJECT_HELP: &str = "Object ID or revision";
 const CAT_FILE_MODE_GROUP: &str = "cat_file_mode";
 const LS_TREE_ABOUT: &str = "List the entries of a tree at a revision";
-const LS_TREE_REVISION_HELP: &str = "Revision whose tree is listed";
-const LS_TREE_PATH_HELP: &str = "Directory inside the tree to list";
-const LS_TREE_RECURSIVE_HELP: &str = "Descend into subtrees and list only files";
-const LS_TREE_NAME_ONLY_HELP: &str = "Print only the path of each entry";
 const ARCHIVE_ABOUT: &str = "Write the tree of a revision as a tar or tar.gz file";
-const ARCHIVE_REVISION_HELP: &str = "Revision whose tree is archived";
-const ARCHIVE_FORMAT_HELP: &str = "Archive format: tar or tar.gz";
-const ARCHIVE_OUTPUT_HELP: &str = "File to write the archive to";
 const GREP_ABOUT: &str = "Search tracked file contents for a regular expression";
-const GREP_PATTERN_HELP: &str = "Regular expression to search for";
-const GREP_REVISION_HELP: &str = "Revision to search instead of the working tree";
-const GREP_PATHSPEC_HELP: &str = "Limit the search to these pathspecs";
 const CODE_ABOUT: &str = "Search the code index of this repository";
 const REV_PARSE_ABOUT: &str = "Print the commit ID a revision resolves to";
 const MERGE_BASE_ABOUT: &str = "Test ancestry between two revisions";
@@ -181,15 +145,6 @@ const MERGE_BASE_IS_ANCESTOR_HELP: &str =
 const SHOW_ABOUT: &str = "Show a commit and its first-parent diff";
 const DIFF_ABOUT: &str = "Show a diff";
 const DIFF_LONG_ABOUT: &str = "Show a diff. Positional OLD..NEW or two revisions select a range when unambiguous. A revision that also names a path in the compared sides is ambiguous; use -- to force path interpretation or --range a..b to select revisions explicitly. Paths after -- are always paths.";
-const DIFF_STAGED_HELP: &str = "Diff the index against HEAD";
-const DIFF_COMMIT_HELP: &str = "Diff the working tree against this commit";
-const DIFF_RANGE_HELP: &str = "Diff OLD..NEW commits";
-const DIFF_STAT_HELP: &str = "Show line counts for the selected changes or paths";
-const DIFF_NAME_ONLY_HELP: &str = "Show only the changed paths";
-const DIFF_NAME_STATUS_HELP: &str = "Show the changed paths with an A, M, D, R or C status letter";
-const DIFF_INCLUDE_UNTRACKED_HELP: &str = "Include untracked files in names or stats";
-const DIFF_PATH_HELP: &str = "Limit the diff to this path relative to the current directory";
-const DIFF_HUNKS_HELP: &str = "List addressable hunks and their ids";
 const REMOTE_ABOUT: &str = "Inspect configured remotes";
 const REMOTE_HOST_ABOUT: &str = "Inspect and operate SSH hosts";
 const CLONE_ABOUT: &str = "Clone a repository";
@@ -222,21 +177,14 @@ const CHERRY_PICK_ABOUT: &str = "Cherry-pick commits onto HEAD";
 const REBASE_ABOUT: &str = "Plan, run and recover a rebase";
 const CONFLICTS_ABOUT: &str = "Inspect and resolve merge conflicts";
 const FETCH_ABOUT: &str = "Fetch refs from a remote";
-const FETCH_REMOTE_HELP: &str =
-    "Remote to fetch from; defaults to the branch upstream remote, else origin";
 const PULL_ABOUT: &str = "Pull the current branch's configured upstream";
 const PUSH_ABOUT: &str = "Push a local branch or revision; defaults to the current branch upstream, or with --set-upstream publishes the current branch";
 const LEASE_ABOUT: &str = "Inspect, hold or break this repository's lease";
 const REMOTE_VALUE: &str = "REMOTE";
-const OID_VALUE: &str = "OID";
 const STACK_ABOUT: &str = "Inspect and manage stacked branches";
 const MCP_ABOUT: &str = "Serve commands as MCP tools over stdio";
 const MCP_DISPATCH_ERROR: &str = "mcp is a stdio server, not a repository command";
 const LOG_STREAM_SELECTION_ERROR: &str = "streaming requires a complete log selection";
-const LOG_FOLLOW_OPTIONS_ERROR: &str =
-    "file history does not accept graph, page, filter or ref options";
-const GRAPH_SUBCOMMAND_OPTIONS_ERROR: &str =
-    "graph page options cannot be used with graph subcommands";
 const PR_ABOUT: &str = "Inspect and synchronize provider pull requests";
 const PREVIEW_ABOUT: &str =
     "Inspect and manage pull request previews, configuration and source mapping";
@@ -462,52 +410,8 @@ pub enum Command {
     },
     #[command(about = LOG_ABOUT)]
     Log {
-        #[arg(short = 'S', value_name = "STRING", help = LOG_PICKAXE_STRING_HELP, conflicts_with = "pickaxe_regex", value_parser = crate::parse_text)]
-        pickaxe_string: Option<String>,
-        #[arg(short = 'G', value_name = "REGEX", help = LOG_PICKAXE_REGEX_HELP, conflicts_with = "pickaxe_string", value_parser = crate::parse_text)]
-        pickaxe_regex: Option<String>,
-        #[arg(long, value_name = "PATH", help = LOG_PATH_HELP, conflicts_with = "follow", value_parser = crate::parse_text)]
-        path: Option<String>,
-        #[arg(
-            short = 'n',
-            long,
-            value_name = "N",
-            help = LOG_LIMIT_HELP,
-            value_parser = log::parse_limit
-        )]
-        limit: Option<u32>,
-        #[arg(
-            long,
-            value_name = "SNAPSHOT:POSITION",
-            help = LOG_CURSOR_HELP,
-            value_parser = log::parse_cursor
-        )]
-        cursor: Option<GraphCursor>,
-        #[arg(long, help = LOG_GRAPH_HELP)]
-        graph: bool,
-        #[arg(long, value_name = "PATTERN", help = LOG_AUTHOR_HELP, value_parser = crate::parse_text)]
-        author: Option<String>,
-        #[arg(long, value_name = "DATE", help = LOG_SINCE_HELP, value_parser = crate::parse_text)]
-        since: Option<String>,
-        #[arg(long, value_name = "DATE", help = LOG_UNTIL_HELP, value_parser = crate::parse_text)]
-        until: Option<String>,
-        #[arg(long, help = LOG_ONELINE_HELP)]
-        oneline: bool,
-        #[arg(
-            short = 'p',
-            long,
-            help = LOG_PATCH_HELP,
-            conflicts_with_all = ["graph", "follow", "path", "paths", "pickaxe_string", "pickaxe_regex"]
-        )]
-        patch: bool,
-        #[arg(short = 'm', help = LOG_EVERY_PARENT_HELP, requires = "patch")]
-        every_parent: bool,
-        #[arg(long, value_name = "PATH", help = LOG_FOLLOW_HELP, value_parser = crate::parse_text)]
-        follow: Option<String>,
-        #[arg(value_name = "REF", help = LOG_REF_HELP)]
-        refs: Vec<String>,
-        #[arg(value_name = "PATH", help = LOG_PATHS_HELP, last = true, num_args = 1.., value_parser = crate::parse_text)]
-        paths: Vec<String>,
+        #[command(flatten)]
+        args: log::LogArgs,
     },
     #[command(about = CHANGELOG_ABOUT)]
     Changelog {
@@ -539,53 +443,31 @@ pub enum Command {
     },
     #[command(about = LS_FILES_ABOUT)]
     LsFiles {
-        #[arg(long, value_name = "REV", help = LS_FILES_REV_HELP, value_parser = crate::parse_text)]
-        rev: Option<String>,
-        #[arg(short = 'z', help = LS_FILES_NUL_HELP)]
-        nul: bool,
-        #[arg(value_name = "PATHSPEC", help = LS_FILES_PATHSPEC_HELP, value_parser = crate::parse_text)]
-        pathspecs: Vec<String>,
+        #[command(flatten)]
+        args: ls_files::LsFilesArgs,
     },
     #[command(
         about = CAT_FILE_ABOUT,
         group(clap::ArgGroup::new(CAT_FILE_MODE_GROUP).required(true).multiple(false).args(["kind_only", "pretty"]))
     )]
     CatFile {
-        #[arg(short = 't', help = CAT_FILE_TYPE_HELP)]
-        kind_only: bool,
-        #[arg(short = 'p', help = CAT_FILE_PRETTY_HELP)]
-        pretty: bool,
-        #[arg(value_name = "OBJECT", help = CAT_FILE_OBJECT_HELP, value_parser = crate::parse_text)]
-        object: String,
+        #[command(flatten)]
+        args: cat_file::CatFileArgs,
     },
     #[command(about = LS_TREE_ABOUT)]
     LsTree {
-        #[arg(value_name = "REV", help = LS_TREE_REVISION_HELP, value_parser = crate::parse_text)]
-        rev: String,
-        #[arg(value_name = "PATH", help = LS_TREE_PATH_HELP, value_parser = crate::parse_text)]
-        path: Option<String>,
-        #[arg(short = 'r', help = LS_TREE_RECURSIVE_HELP)]
-        recursive: bool,
-        #[arg(long, help = LS_TREE_NAME_ONLY_HELP)]
-        name_only: bool,
+        #[command(flatten)]
+        args: ls_tree::LsTreeArgs,
     },
     #[command(about = ARCHIVE_ABOUT)]
     Archive {
-        #[arg(value_name = "REV", help = ARCHIVE_REVISION_HELP, value_parser = crate::parse_text)]
-        rev: String,
-        #[arg(long, help = ARCHIVE_FORMAT_HELP, value_parser = git_engine::ArchiveFormat::parse)]
-        format: git_engine::ArchiveFormat,
-        #[arg(short = 'o', long, value_name = "FILE", help = ARCHIVE_OUTPUT_HELP, value_parser = crate::parse_text)]
-        output: String,
+        #[command(flatten)]
+        args: archive::ArchiveArgs,
     },
     #[command(about = GREP_ABOUT)]
     Grep {
-        #[arg(help = GREP_PATTERN_HELP, value_parser = crate::parse_text)]
-        pattern: String,
-        #[arg(value_name = "REV", help = GREP_REVISION_HELP, value_parser = crate::parse_text)]
-        rev: Option<String>,
-        #[arg(last = true, value_name = "PATHSPEC", help = GREP_PATHSPEC_HELP, value_parser = crate::parse_text)]
-        pathspecs: Vec<String>,
+        #[command(flatten)]
+        args: grep::GrepArgs,
     },
     #[command(about = CODE_ABOUT)]
     Code {
@@ -608,27 +490,13 @@ pub enum Command {
     },
     #[command(about = SHOW_ABOUT)]
     Show {
-        #[arg(help = "Revision to show", value_parser = crate::parse_text)]
-        revision: String,
-        #[arg(long, help = "Show commit metadata without the patch", conflicts_with = "stat")]
-        no_patch: bool,
-        #[arg(long, help = "Show per-file change counts instead of the patch")]
-        stat: bool,
+        #[command(flatten)]
+        args: show::ShowArgs,
     },
     #[command(about = GRAPH_ABOUT)]
     Graph {
-        #[command(subcommand)]
-        command: Option<graph::GraphCommand>,
-        #[arg(long, value_name = "N", help = GRAPH_LIMIT_HELP, value_parser = log::parse_limit)]
-        limit: Option<u32>,
-        #[arg(long, value_name = "SNAPSHOT:POSITION", help = GRAPH_CURSOR_HELP, value_parser = log::parse_cursor)]
-        cursor: Option<GraphCursor>,
-        #[arg(long, value_parser = crate::parse_text, help = "Show history reachable from this ref")]
-        solo_ref: Option<String>,
-        #[arg(long, value_parser = crate::parse_text, help = "Hide history reachable from this ref")]
-        hidden_ref: Vec<String>,
-        #[arg(long, value_parser = crate::parse_text, help = "Commit SHA pinned by the graph snapshot")]
-        pinned: Option<String>,
+        #[command(flatten)]
+        args: graph::GraphArgs,
     },
     #[command(about = HISTORY_ABOUT)]
     History {
@@ -642,37 +510,8 @@ pub enum Command {
     },
     #[command(about = DIFF_ABOUT, long_about = DIFF_LONG_ABOUT)]
     Diff {
-        #[arg(skip)]
-        literal_path_count: usize,
-        #[arg(long, visible_alias = "cached", help = DIFF_STAGED_HELP, conflicts_with_all = ["commit", "range"])]
-        staged: bool,
-        #[arg(
-            long,
-            value_name = "SHA",
-            help = DIFF_COMMIT_HELP,
-            value_parser = crate::parse_text,
-            conflicts_with = "range"
-        )]
-        commit: Option<String>,
-        #[arg(
-            long,
-            value_name = "OLD..NEW",
-            help = DIFF_RANGE_HELP,
-            value_parser = diff::parse_range
-        )]
-        range: Option<diff::DiffRange>,
-        #[arg(long, help = DIFF_STAT_HELP, conflicts_with_all = ["name_only", "name_status"])]
-        stat: bool,
-        #[arg(long = "name-only", help = DIFF_NAME_ONLY_HELP, conflicts_with = "name_status")]
-        name_only: bool,
-        #[arg(long = "name-status", help = DIFF_NAME_STATUS_HELP)]
-        name_status: bool,
-        #[arg(long, help = DIFF_INCLUDE_UNTRACKED_HELP, conflicts_with_all = ["hunks", "staged", "commit", "range"])]
-        include_untracked: bool,
-        #[arg(long, help = DIFF_HUNKS_HELP, conflicts_with_all = ["stat", "name_only", "name_status"])]
-        hunks: bool,
-        #[arg(value_name = "PATH", help = DIFF_PATH_HELP)]
-        paths: Vec<String>,
+        #[command(flatten)]
+        args: diff::DiffOptions,
     },
     #[command(about = REMOTE_ABOUT)]
     Remote {
@@ -753,17 +592,7 @@ pub enum Command {
     #[command(about = STAGE_ABOUT, visible_alias = "add")]
     Stage {
         #[command(flatten)]
-        args: stage::PathsArgs,
-        #[arg(short = 'A', long, help = stage::ALL_HELP, group = "PathsArgs")]
-        all: bool,
-        #[arg(short = 'u', long, help = stage::UPDATE_HELP, group = "PathsArgs")]
-        update: bool,
-        #[arg(long, help = stage::EXACT_HELP, requires = "paths", conflicts_with = "hunk")]
-        exact: bool,
-        #[arg(short = 'f', long, help = stage::FORCE_HELP, conflicts_with_all = ["hunk", "exact", "update"])]
-        force: bool,
-        #[arg(short = 'N', long, help = stage::INTENT_TO_ADD_HELP, requires = "paths", conflicts_with_all = ["hunk", "exact", "force", "update"])]
-        intent_to_add: bool,
+        args: stage::StageArgs,
     },
     #[command(about = UNSTAGE_ABOUT)]
     Unstage {
@@ -774,12 +603,8 @@ pub enum Command {
     },
     #[command(about = RESTORE_ABOUT)]
     Restore {
-        #[arg(value_name = "PATH", required = true, help = stage::PATH_HELP, value_parser = crate::parse_text)]
-        paths: Vec<String>,
-        #[arg(long, help = stage::RESTORE_CONFIRM_HELP)]
-        yes: bool,
-        #[arg(long, help = stage::RESTORE_WITHOUT_BACKUP_HELP)]
-        confirm_without_backup: bool,
+        #[command(flatten)]
+        args: stage::RestoreArgs,
     },
     #[command(
         about = "Split working tree and index changes into several commits",
@@ -824,25 +649,8 @@ pub enum Command {
     },
     #[command(about = FETCH_ABOUT)]
     Fetch {
-        #[arg(help = FETCH_REMOTE_HELP, value_name = REMOTE_VALUE, value_parser = crate::parse_text)]
-        remote_name: Option<String>,
-        #[arg(help = "Remove stale remote-tracking references", long)]
-        prune: bool,
-        #[arg(help = "Do not fetch tags", long)]
-        no_tags: bool,
-        #[arg(help = "Fetch the full history of a shallow repository", long)]
-        unshallow: bool,
-        #[arg(help = transport::MISSING_HELP, long, value_name = transport::REVISION_VALUE,
-            value_parser = crate::parse_text, conflicts_with_all = ["remote_name", "unshallow", "prune", "no_tags"])]
-        missing: Option<String>,
-        #[arg(help = transport::MISSING_PATH_HELP, long, requires = "missing",
-            value_parser = crate::parse_text)]
-        path: Option<String>,
-        #[arg(help = transport::MISSING_HISTORY_HELP, long, requires = "missing",
-            conflicts_with = "path")]
-        history: bool,
         #[command(flatten)]
-        token: transport::TokenArgs,
+        args: transport::FetchArgs,
     },
     #[command(about = PULL_ABOUT)]
     Pull {
@@ -855,28 +663,8 @@ pub enum Command {
     },
     #[command(about = PUSH_ABOUT)]
     Push {
-        #[arg(help = "Remote to push to; defaults to the current branch upstream remote; with --set-upstream and no branch, the configured push remote or origin", value_name = REMOTE_VALUE, value_parser = crate::parse_text)]
-        remote_name: Option<String>,
-        #[arg(help = "Local branch/revision or SOURCE:DESTINATION; DESTINATION may be a full ref (e.g. refs/remotes/x/y); a tag pushed to a branch name lands under refs/tags/; with --delete, remote branch or refs/tags/NAME; omit both to use the current branch upstream, or with --set-upstream to publish the current branch under its own name", value_name = "SOURCE[:DESTINATION]", value_parser = crate::parse_text)]
-        branch: Option<String>,
-        #[arg(help = "Set the upstream for the pushed branch", long, conflicts_with = "delete")]
-        set_upstream: bool,
-        #[arg(
-            help = "Delete the branch, or the tag given as refs/tags/NAME, on the remote",
-            long,
-            requires = "remote_name"
-        )]
-        delete: bool,
-        #[arg(help = "Push the current branch to every configured remote in turn", long, conflicts_with_all = ["remote_name", "branch", "set_upstream", "delete"])]
-        all_remotes: bool,
-        #[arg(help = "Require this remote branch tip before pushing", long, value_name = OID_VALUE, value_parser = crate::parse_text)]
-        expected_remote_oid: Option<String>,
-        #[arg(help = "Skip the repository pre-push hook", long, conflicts_with = "delete")]
-        no_verify: bool,
         #[command(flatten)]
-        lfs: LfsPushArgs,
-        #[command(flatten)]
-        token: transport::TokenArgs,
+        args: transport::PushArgs,
     },
     #[command(about = MERGE_ABOUT)]
     Merge {
@@ -899,21 +687,24 @@ type LogStreamArguments = (bool, git_engine::LogFilter, bool, Vec<String>);
 
 fn log_stream_arguments(command: Command) -> Result<LogStreamArguments, Failure> {
     let Command::Log {
-        limit: None,
-        cursor: None,
-        graph,
-        author,
-        since,
-        until,
-        oneline,
-        patch: false,
-        every_parent: false,
-        follow: None,
-        refs,
-        pickaxe_string: None,
-        pickaxe_regex: None,
-        path: None,
-        paths,
+        args:
+            log::LogArgs {
+                limit: None,
+                cursor: None,
+                graph,
+                author,
+                since,
+                until,
+                oneline,
+                patch: false,
+                every_parent: false,
+                follow: None,
+                refs,
+                pickaxe_string: None,
+                pickaxe_regex: None,
+                path: None,
+                paths,
+            },
     } = command
     else {
         return Err(log_stream_selection_error());
@@ -1151,7 +942,9 @@ where
         _ => None,
     };
     let graph_insight = match &command {
-        Command::Graph { command: Some(command), .. } => graph::insight_kind(command),
+        Command::Graph { args: graph::GraphArgs { command: Some(command), .. } } => {
+            graph::insight_kind(command)
+        }
         _ => None,
     };
     if let Some(output) = lore::run(&command, global)? {
@@ -1287,91 +1080,7 @@ async fn dispatch(
         Command::BranchReview { command } => on_heap(|| branch_review::run(command, target)).await,
         Command::TeamDocument { command } => on_heap(|| team_document::run(command, target)).await,
         Command::CodeNote { command } => on_heap(|| code_note::run(command, target)).await,
-        Command::Log {
-            limit,
-            cursor,
-            graph,
-            author,
-            since,
-            until,
-            oneline,
-            patch,
-            every_parent,
-            follow,
-            refs,
-            pickaxe_string,
-            pickaxe_regex,
-            path,
-            paths,
-        } => {
-            if let Some(pattern) = pickaxe_string.or(pickaxe_regex.clone()) {
-                if limit.is_some()
-                    || cursor.is_some()
-                    || graph
-                    || author.is_some()
-                    || since.is_some()
-                    || until.is_some()
-                    || follow.is_some()
-                    || !refs.is_empty()
-                    || !paths.is_empty()
-                {
-                    return Err(shared_errors::Error::Validation {
-                        reason: "pickaxe search cannot be combined with log filters or pagination"
-                            .to_owned(),
-                    }
-                    .into());
-                }
-                let mode = if pickaxe_regex.is_some() {
-                    shared_types::HistorySearchMode::ChangedLines
-                } else {
-                    shared_types::HistorySearchMode::Occurrences
-                };
-                return on_heap(|| {
-                    log::search(
-                        target,
-                        shared_types::HistorySearchRequest { mode, pattern, path },
-                        oneline,
-                    )
-                })
-                .await;
-            }
-            if let Some(path) = follow.or(path) {
-                if limit.is_some()
-                    || cursor.is_some()
-                    || graph
-                    || author.is_some()
-                    || since.is_some()
-                    || until.is_some()
-                    || oneline
-                    || !refs.is_empty()
-                    || !paths.is_empty()
-                {
-                    return Err(shared_errors::Error::Validation {
-                        reason: LOG_FOLLOW_OPTIONS_ERROR.to_owned(),
-                    }
-                    .into());
-                }
-                return on_heap(|| log::follow(target, &path)).await;
-            }
-            let request = log::LogRequest {
-                limit,
-                cursor,
-                graph,
-                filter: git_engine::LogFilter {
-                    author,
-                    since,
-                    until,
-                    ..git_engine::LogFilter::default()
-                },
-                oneline,
-                refs,
-                paths,
-            };
-            if patch {
-                return on_heap(|| log::patches(target, request, every_parent)).await;
-            }
-            on_heap(|| log::run(target, request)).await
-        }
+        Command::Log { args } => on_heap(|| log::dispatch(target, args)).await,
         Command::Changelog { range } => on_heap(|| changelog::run(target, &range)).await,
         Command::Explain { revision, path } => {
             on_heap(|| explain::run(target, &revision, path.as_deref())).await
@@ -1380,46 +1089,18 @@ async fn dispatch(
         Command::LsRemote { remote_name, pattern, token } => {
             on_heap(|| remote::ls_remote(target, remote_name, pattern, &token)).await
         }
-        Command::LsFiles { rev, nul, pathspecs } => {
-            on_heap(|| ls_files::run(target, rev, pathspecs, nul)).await
-        }
-        Command::CatFile { kind_only, object, .. } => {
-            on_heap(|| cat_file::run(target, object, kind_only)).await
-        }
-        Command::LsTree { rev, path, recursive, name_only } => {
-            on_heap(|| ls_tree::run(target, rev, path, recursive, name_only)).await
-        }
-        Command::Archive { rev, format, output } => {
-            on_heap(|| archive::run(target, rev, format, output)).await
-        }
-        Command::Grep { pattern, rev, pathspecs } => {
-            on_heap(|| grep::run(target, pattern, rev, pathspecs)).await
-        }
+        Command::LsFiles { args } => on_heap(|| ls_files::run(target, args)).await,
+        Command::CatFile { args } => on_heap(|| cat_file::run(target, args)).await,
+        Command::LsTree { args } => on_heap(|| ls_tree::run(target, args)).await,
+        Command::Archive { args } => on_heap(|| archive::run(target, args)).await,
+        Command::Grep { args } => on_heap(|| grep::run(target, args)).await,
         Command::Code { command } => on_heap(|| code::run(command, target)).await,
         Command::RevParse { args } => on_heap(|| revision::rev_parse(target, args)).await,
         Command::MergeBase { ancestor, descendant, .. } => {
             on_heap(|| revision::is_ancestor(target, &ancestor, &descendant)).await
         }
-        Command::Show { revision, no_patch, stat } => {
-            on_heap(|| show::run(target, &revision, no_patch, stat)).await
-        }
-        Command::Graph { command: Some(command), limit, cursor, solo_ref, hidden_ref, pinned } => {
-            if limit.is_some()
-                || cursor.is_some()
-                || solo_ref.is_some()
-                || !hidden_ref.is_empty()
-                || pinned.is_some()
-            {
-                return Err(shared_errors::Error::Validation {
-                    reason: GRAPH_SUBCOMMAND_OPTIONS_ERROR.to_owned(),
-                }
-                .into());
-            }
-            on_heap(|| graph::run_subcommand(target, command)).await
-        }
-        Command::Graph { command: None, limit, cursor, solo_ref, hidden_ref, pinned } => {
-            on_heap(|| graph::run(target, limit, cursor, solo_ref, hidden_ref, pinned)).await
-        }
+        Command::Show { args } => on_heap(|| show::run(target, args)).await,
+        Command::Graph { args } => on_heap(|| graph::dispatch(target, args)).await,
         Command::History { command } => on_heap(|| history::run(command, target)).await,
         Command::Insights {
             command: insights::InsightsCommand::Activity { from_day, through_day, group_by },
@@ -1428,39 +1109,7 @@ async fn dispatch(
             on_heap(|| insights::prs(global)).await
         }
         Command::Insights { command } => on_heap(|| insights::run(command, target)).await,
-        Command::Diff { staged, commit, range, hunks: true, paths, literal_path_count, .. } => {
-            on_heap(|| diff::hunks(target, staged, commit, range, paths, literal_path_count)).await
-        }
-        Command::Diff {
-            staged,
-            commit,
-            range,
-            stat,
-            name_only,
-            name_status,
-            include_untracked,
-            hunks: false,
-            paths,
-            literal_path_count,
-        } => {
-            on_heap(|| {
-                diff::run(
-                    target,
-                    diff::DiffOptions {
-                        staged,
-                        commit,
-                        range,
-                        stat,
-                        name_only,
-                        name_status,
-                        include_untracked,
-                        paths,
-                        literal_path_count,
-                    },
-                )
-            })
-            .await
-        }
+        Command::Diff { args } => on_heap(|| diff::run(target, args)).await,
         Command::Remote { command } => on_heap(|| remote::run(command, target)).await,
         Command::RemoteHost { command } => on_heap(|| remote_host::run(command)).await,
         Command::Clone { command } => on_heap(|| clone::run(command, global)).await,
@@ -1478,13 +1127,9 @@ async fn dispatch(
             on_heap(|| undo::run(target, id, list, yes, false)).await
         }
         Command::Redo { id, yes } => on_heap(|| undo::run(target, id, false, yes, true)).await,
-        Command::Stage { args, all, update, exact, force, intent_to_add } => {
-            on_heap(|| stage::stage(args, all, update, exact, force, intent_to_add, target)).await
-        }
+        Command::Stage { args } => on_heap(|| stage::stage(args, target)).await,
         Command::Unstage { args, exact } => on_heap(|| stage::unstage(args, exact, target)).await,
-        Command::Restore { paths, yes, confirm_without_backup } => {
-            on_heap(|| stage::restore(paths, yes, confirm_without_backup, target)).await
-        }
+        Command::Restore { args } => on_heap(|| stage::restore(args, target)).await,
         Command::Split { command, .. } => on_heap(|| split::run(command, target)).await,
         Command::Commit { args } => on_heap(|| commit::run(args, target)).await,
         Command::Reset { args } => on_heap(|| reset::reset(args, target)).await,
@@ -1492,41 +1137,11 @@ async fn dispatch(
         Command::CherryPick { args } => on_heap(|| cherry_pick::run(args, target)).await,
         Command::Rebase { command } => on_heap(|| rebase::run(command, target)).await,
         Command::Conflicts { command } => on_heap(|| conflicts::run(command, target)).await,
-        Command::Fetch { missing: Some(revision), path, history, token, .. } => {
-            on_heap(|| transport::fetch_missing(target, revision, path, history, &token)).await
-        }
-        Command::Fetch { remote_name, prune, no_tags, unshallow, token, .. } => {
-            let options = transport::FetchOptions { prune, no_tags, unshallow };
-            on_heap(|| transport::fetch(target, remote_name, options, &token)).await
-        }
+        Command::Fetch { args } => on_heap(|| transport::fetch(target, args)).await,
         Command::Pull { policy, changes, token } => {
             on_heap(|| transport::pull(target, policy, changes, &token)).await
         }
-        Command::Push { all_remotes: true, expected_remote_oid, no_verify, lfs, token, .. } => {
-            let options = transport::PushAllOptions { no_verify, lfs_allowed: lfs.allowances() };
-            on_heap(|| transport::push_all_remotes(target, expected_remote_oid, options, &token))
-                .await
-        }
-        Command::Push {
-            remote_name,
-            branch,
-            set_upstream,
-            delete,
-            expected_remote_oid,
-            no_verify,
-            lfs,
-            token,
-            ..
-        } => {
-            let options = transport::PushOptions {
-                set_upstream,
-                delete,
-                expected_remote_oid,
-                no_verify,
-                lfs_allowed: lfs.allowances(),
-            };
-            on_heap(|| transport::push(target, remote_name, branch, options, &token)).await
-        }
+        Command::Push { args } => on_heap(|| transport::push(target, args)).await,
         Command::Merge { command } => on_heap(|| merge::run(target, command)).await,
         Command::Lease { command } => on_heap(|| lease::run(command, target, global)).await,
         Command::Stack { command } => on_heap(|| stack::run(command, target)).await,

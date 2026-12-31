@@ -1,6 +1,7 @@
 use crate::quote::{display_names, push_path};
 use crate::reply::{Failure, OperationResult, Output};
 use crate::target::Target;
+use clap::Args;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::io::IsTerminal;
@@ -10,6 +11,19 @@ const COMMAND: &str = "ls-files";
 const NUL: char = '\0';
 const NEWLINE: char = '\n';
 const PATHSPEC_MAGIC: char = ':';
+const LS_FILES_NUL_HELP: &str = "Separate paths with NUL instead of newline";
+const LS_FILES_PATHSPEC_HELP: &str = "Only list paths equal to or under these paths";
+const LS_FILES_REV_HELP: &str = "List the tree of this revision instead of the index";
+
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct LsFilesArgs {
+    #[arg(long, value_name = "REV", help = LS_FILES_REV_HELP, value_parser = crate::parse_text)]
+    pub rev: Option<String>,
+    #[arg(short = 'z', help = LS_FILES_NUL_HELP)]
+    pub nul: bool,
+    #[arg(value_name = "PATHSPEC", help = LS_FILES_PATHSPEC_HELP, value_parser = crate::parse_text)]
+    pub pathspecs: Vec<String>,
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,12 +34,8 @@ struct Listing<'a> {
     display_names: BTreeMap<&'a str, String>,
 }
 
-pub async fn run(
-    target: &Target,
-    revision: Option<String>,
-    pathspecs: Vec<String>,
-    nul: bool,
-) -> Result<Output, Failure> {
+pub async fn run(target: &Target, args: LsFilesArgs) -> Result<Output, Failure> {
+    let LsFilesArgs { rev: revision, nul, pathspecs } = args;
     let pathspecs = from_current_directory(target, pathspecs)?;
     let paths =
         target.read(ReadOperation::ListFiles { revision, pathspecs }).await?.into_list_files()?;

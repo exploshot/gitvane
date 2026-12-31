@@ -15,7 +15,7 @@ test('one and four broker slots divide gate and release budgets and reject inval
   assert.throws(() => sizeGate({ ...capacity, lease_slots: 4 }, 7), /budget/)
   assert.equal(sizeGate({ ...capacity, cpu_count: 2, lease_slots: 4 }).cargoJobs, 1)
   assert.equal(sizeReleaseBuild(capacity).cargoJobs, 10)
-  assert.equal(sizeReleaseBuild(capacity, 2).cargoJobs, 2)
+  assert.deepEqual(sizeReleaseBuild(capacity, 2), { cargoJobs: 2, linkJobs: 2 })
   assert.equal(sizeReleaseBuild({ ...capacity, lease_slots: 4 }, 8).cargoJobs, 3)
   assert.equal(sizeReleaseBuild({ ...capacity, lease_slots: 4 }).cargoJobs, 3)
   assert.equal(sizeReleaseBuild({ ...capacity, cpu_count: 2, lease_slots: 4 }).cargoJobs, 1)

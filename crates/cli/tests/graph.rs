@@ -267,9 +267,12 @@ fn graph_single_row_page_renders_parent_lanes_beyond_the_page() {
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("merge"), "{text}");
     assert_eq!(text.lines().filter(|line| line.contains('*')).count(), 1);
-    assert!(text.lines().any(|line| line.starts_with("next ")), "{text}");
+    assert!(!text.lines().any(|line| line.starts_with("next ")), "{text}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--json gives the cursor"));
+    let (exit, first) = json_in(&fixture.path, ["graph", "--limit", "1"]);
+    assert_eq!(exit, 0, "{first}");
+    let cursor = first["result"]["nextCursor"].as_str().unwrap();
 
-    let cursor = text.lines().find_map(|line| line.strip_prefix("next ")).unwrap();
     let second = gv_in(&fixture.path, ["graph", "--limit", "1", "--cursor", cursor]);
     assert!(second.status.success(), "{}", String::from_utf8_lossy(&second.stderr));
     let second_text = String::from_utf8(second.stdout).unwrap();
@@ -316,7 +319,7 @@ fn graph_exposes_continuation_past_the_old_silent_boundary() {
     let default_plain = gv_in(&fixture.path, ["graph"]);
     assert!(default_plain.status.success());
     let default_plain = String::from_utf8(default_plain.stdout).unwrap();
-    assert!(default_plain.lines().any(|line| line.starts_with("next ")), "{default_plain}");
+    assert!(!default_plain.lines().any(|line| line.starts_with("next ")), "{default_plain}");
 
     let limit = SILENT_GRAPH_BOUNDARY.to_string();
     let (exit, first) = json_in(&fixture.path, ["graph", "--limit", limit.as_str()]);
@@ -336,5 +339,5 @@ fn graph_exposes_continuation_past_the_old_silent_boundary() {
     assert!(plain.status.success(), "{}", String::from_utf8_lossy(&plain.stderr));
     let plain = String::from_utf8(plain.stdout).unwrap();
     assert_eq!(plain.lines().filter(|line| line.starts_with('*')).count(), SILENT_GRAPH_BOUNDARY);
-    assert!(plain.lines().any(|line| line.starts_with("next ")), "{plain}");
+    assert!(!plain.lines().any(|line| line.starts_with("next ")), "{plain}");
 }

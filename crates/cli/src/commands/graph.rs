@@ -18,7 +18,6 @@ const COMMAND: &str = "graph";
 const INITIAL_COMMAND: &str = "graph.initial";
 const INITIAL_ABOUT: &str = "Read the initial commit graph and pinned layout";
 const INVALID_SEED_FILTER: &str = "invalid graph seed filter";
-const NEXT_PREFIX: &str = "next ";
 const TRUNCATED_PREFIX: &str = "truncated: ";
 const INDEX_STATUS_COMMAND: &str = "graph.index-status";
 const INDEX_PROGRESS_COMMAND: &str = "graph.index-progress";
@@ -417,11 +416,6 @@ pub async fn run(
         .zip(&page.layout)
         .map(|(commit, row)| graph_node(commit, row, &refs_by_sha))
         .collect();
-    if let Some(cursor) = next_cursor.as_deref() {
-        text.push_str(NEXT_PREFIX);
-        text.push_str(&views::sanitize(cursor));
-        text.push('\n');
-    }
     if let Some(reason) = page.truncation {
         text.push_str(TRUNCATED_PREFIX);
         text.push_str(match reason {
@@ -430,9 +424,14 @@ pub async fn run(
         });
         text.push('\n');
     }
+    let has_more = next_cursor.is_some();
     let json =
         GraphResult { nodes, has_more: page.has_more, next_cursor, truncation: page.truncation };
-    Output::new(COMMAND, &json, text)
+    let output = Output::new(COMMAND, &json, text)?;
+    if has_more {
+        return Ok(output.with_stderr(views::MORE_LOG_COMMITS.to_owned()));
+    }
+    Ok(output)
 }
 
 fn graph_node<'a>(

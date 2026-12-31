@@ -12,6 +12,7 @@ path = "src/lib.rs"
 base64 = { workspace = true }
 git-engine = { workspace = true }
 getrandom = { workspace = true }
+jiff = { workspace = true }
 subtle = { workspace = true }
 thiserror = { workspace = true }
 rustix = { workspace = true, features = ["event", "fs", "process", "time"] }

@@ -397,6 +397,7 @@ impl RunServices {
                     }
                 };
                 let file_tools = guest_file_tools(running.run.kind, running.run.required_isolation);
+                let isolation = running.run.required_isolation;
                 let output_handle = Arc::clone(&handle);
                 let terminal_slot = Arc::clone(&slot);
                 let artifact_store = Arc::clone(&self.store);
@@ -425,6 +426,7 @@ impl RunServices {
                                     .as_deref()
                                     .map(|host| (host, &slot.account_refusal)),
                                 file_tools,
+                                isolation,
                             },
                         )
                         .await

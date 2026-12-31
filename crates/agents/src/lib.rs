@@ -76,6 +76,8 @@ pub use vendor_auth_probe::{
 
 mod advisory;
 mod cli_driver;
+mod codex_reset;
+pub use codex_reset::cli_clock;
 pub mod conflict_delivery;
 pub use cli_driver::{
     ACCOUNT_DEFAULT_MODEL, ANTIGRAVITY_CLI_VERSION, AgentCliDriver, AgentCliStream,

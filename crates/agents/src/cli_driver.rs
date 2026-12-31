@@ -1,4 +1,5 @@
 use crate::AgentRunFuture;
+use crate::codex_reset::codex_reset_at;
 use crate::conflict_delivery::{
     ConflictBundleFile, STAGED_CONFLICT_BUNDLE_PATH_ENV, guest_stdin_bytes, launch_descriptor,
 };
@@ -7,6 +8,7 @@ use crate::host_relay::HOST_RELAY_ARGUMENT;
 use crate::microvm::protocol::SHARE_MOUNT_POINT;
 use crate::microvm::task_protocol::checked_guest_task_input;
 use git_engine::MICROVM_WORKTREE_GIT_DIRECTORY;
+use jiff::Zoned;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use shared_errors::{
@@ -641,7 +643,11 @@ fn error_status(value: &Value) -> Result<Option<u64>> {
     }
 }
 
-pub fn terminal_limit_signal_from_cli_output(bytes: &[u8]) -> Result<Option<LimitSignal>> {
+pub fn terminal_limit_signal_from_cli_output(
+    bytes: &[u8],
+    now: &Zoned,
+) -> Result<Option<LimitSignal>> {
+    let mut reset = ResetTime::Absent;
     let value = serde_json::from_slice::<Value>(bytes)
         .map_err(|_| stream_rejected(AgentStreamRejection::RecordNotJson))?;
     let (kind, source) = match value.get("type").and_then(Value::as_str) {
@@ -663,15 +669,28 @@ pub fn terminal_limit_signal_from_cli_output(bytes: &[u8]) -> Result<Option<Limi
             ) {
                 return Ok(None);
             }
-            match value.get("error").and_then(|error| error.get("code")).and_then(Value::as_str) {
+            let error = value.get("error");
+            match error.and_then(|error| error.get("code")).and_then(Value::as_str) {
                 Some("rate_limit_exceeded") => (Some(LimitKind::Rate), CODEX_SOURCE),
                 Some("usage_limit_exceeded") => (Some(LimitKind::Quota), CODEX_SOURCE),
+                None => {
+                    let stated = error
+                        .and_then(|error| error.get("message"))
+                        .and_then(Value::as_str)
+                        .and_then(|message| codex_reset_at(message, now));
+                    if let Some(at) = stated {
+                        reset = ResetTime::Stated {
+                            at_ms: PositiveTimestamp::new(at.as_millisecond())?,
+                        };
+                    }
+                    (stated.map(|_| LimitKind::Quota), CODEX_SOURCE)
+                }
                 _ => (None, CODEX_SOURCE),
             }
         }
         _ => (None, CLAUDE_SOURCE),
     };
-    kind.map(|kind| LimitSignal::new(kind, ResetTime::Absent, source.to_owned())).transpose()
+    kind.map(|kind| LimitSignal::new(kind, reset, source.to_owned())).transpose()
 }
 
 pub fn cli_driver_for(tool: AccountToolKind, model: &ModelField) -> Box<dyn AgentCliDriver> {

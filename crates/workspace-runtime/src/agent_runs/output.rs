@@ -612,6 +612,7 @@ pub async fn validate_runner_output_with_limit(
             live_log: None,
             account_refusal: None,
             file_tools: agents::CliFileTools::Denied,
+            isolation: IsolationClass::MicroVm,
         },
     )
     .await
@@ -630,6 +631,7 @@ pub(super) struct OutputCapture<'a> {
     pub(super) live_log: Option<&'a LiveLog>,
     pub(super) account_refusal: Option<(&'a str, &'a AsyncMutex<Option<ModelKeyRefusal>>)>,
     pub(super) file_tools: agents::CliFileTools,
+    pub(super) isolation: IsolationClass,
 }
 
 impl OutputCapture<'_> {
@@ -925,6 +927,7 @@ pub(super) async fn validate_runner_output_until_stop(
                 &stdout,
                 observe_cli_limits && !interrupted,
                 strict_cli_records,
+                capture.isolation,
             ) {
                 Ok((observed, terminal_signal)) => {
                     let raw = (strict_cli_records && !interrupted).then_some(stdout);
@@ -968,6 +971,7 @@ pub(super) async fn validate_runner_output_until_stop(
         stdout.as_bytes(),
         observe_cli_limits && !interrupted,
         strict_cli_records,
+        capture.isolation,
     )?;
     let raw_cli_output = (strict_cli_records && !interrupted).then(|| stdout.as_bytes().to_vec());
     let text = if strict_cli_records {
@@ -995,6 +999,7 @@ pub(super) fn observed_cli_limit_signals(
     stdout: &[u8],
     observe_cli_limits: bool,
     strict_cli_records: bool,
+    isolation: IsolationClass,
 ) -> Result<(Option<LimitSignal>, Option<LimitSignal>)> {
     if !observe_cli_limits {
         return Ok((None, None));
@@ -1008,7 +1013,10 @@ pub(super) fn observed_cli_limit_signals(
             && (strict_cli_records || record.starts_with('{'))
             && !agents::is_cli_notice(record.as_bytes())
     }) {
-        Some(last_record) => agents::terminal_limit_signal_from_cli_output(last_record.as_bytes())?,
+        Some(last_record) => agents::terminal_limit_signal_from_cli_output(
+            last_record.as_bytes(),
+            &agents::cli_clock(isolation),
+        )?,
         None => None,
     };
     let terminal = terminal.map(|terminal| match &observed {

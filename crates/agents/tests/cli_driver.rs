@@ -4,11 +4,14 @@ use agents::{
     AgentRunFuture, AntigravityDriver, ApiKeyLane, CLAUDE_CODE_CLI_VERSION, CODEX_CLI_VERSION,
     ClaudeCodeDriver, CliFileTools, CliRecordRetention, CliRecordSequence, CodexDriver,
     GuestCommandSpec, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES, MAX_CLI_STREAM_RECORDS,
-    ModelLaneAdapter, ReadableKind, account_refusal_from_cli_output, agent_messages,
+    ModelLaneAdapter, ReadableKind, account_refusal_from_cli_output, agent_messages, cli_clock,
     codex_model_list_unread, completed_session_from_cli_output, final_agent_reply,
     limit_signal_from_cli_output, readable_output, reported_usage_from_cli_output,
     sign_in_ended_in_cli_output, terminal_limit_signal_from_cli_output, unknown_cli_event_cause,
 };
+use jiff::Zoned;
+use jiff::civil::{DateTime, date};
+use jiff::tz::{TimeZone, offset};
 use sha2::{Digest, Sha256};
 use shared_errors::{
     AgentRunOutputInvalidCause, AgentStreamEnding, AgentStreamRecord, AgentStreamRejection,
@@ -20,7 +23,7 @@ use shared_types::account_registry::{
 };
 use shared_types::agent_runtime::{AgentContextRef, AgentRunInput, BoundedText, IsolationClass};
 use shared_types::agent_tooling::{
-    AgentStreamEvent, CliSessionId, LimitKind, ModelField, ResetTime,
+    AgentStreamEvent, CliSessionId, LimitKind, ModelField, PositiveTimestamp, ResetTime,
 };
 use shared_types::{
     ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
@@ -747,7 +750,9 @@ fn only_terminal_error_records_classify_a_limit_failure() -> Result<()> {
     ];
     assert!(!cases.is_empty());
     for (record, expected) in cases {
-        let actual = terminal_limit_signal_from_cli_output(record)?.map(|signal| signal.kind());
+        let actual =
+            terminal_limit_signal_from_cli_output(record, &cli_clock(IsolationClass::MicroVm))?
+                .map(|signal| signal.kind());
         assert_eq!(actual, expected);
     }
     Ok(())
@@ -1038,7 +1043,8 @@ fn a_rejected_claude_rate_limit_event_is_a_limit_with_its_reset() -> Result<()> 
     assert_eq!(limit_signal_from_cli_output(mentioned)?, None);
     let refused = br#"{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"session_id":"550e8400-e29b-41d4-a716-446655440000"}"#;
     assert_eq!(
-        terminal_limit_signal_from_cli_output(refused)?.map(|signal| signal.kind()),
+        terminal_limit_signal_from_cli_output(refused, &cli_clock(IsolationClass::MicroVm))?
+            .map(|signal| signal.kind()),
         Some(LimitKind::Rate)
     );
     Ok(())
@@ -1214,4 +1220,99 @@ fn readable_output_shows_text_and_work_of_all_three_programs_without_json() {
         readable_output(&ran).into_iter().map(|line| line.kind).collect();
     let failed = ReadableKind::Command { succeeded: Some(false) };
     assert_eq!(kinds, [failed, ReadableKind::Command { succeeded: Some(true) }]);
+}
+
+const CODEX_HOST_OFFSET_HOURS: i8 = 2;
+
+fn codex_limit_record(message: &str) -> Vec<u8> {
+    serde_json::json!({"type": "turn.failed", "error": {"message": message}})
+        .to_string()
+        .into_bytes()
+}
+
+fn codex_now(at: DateTime, zone: &TimeZone) -> Zoned {
+    at.to_zoned(zone.clone()).expect("test clock")
+}
+
+fn codex_reset(record: &[u8], now: &Zoned) -> Result<Option<ResetTime>> {
+    Ok(terminal_limit_signal_from_cli_output(record, now)?.map(|signal| signal.reset()))
+}
+
+fn stated(at: DateTime, zone: &TimeZone) -> Result<Option<ResetTime>> {
+    let at_ms = codex_now(at, zone).timestamp().as_millisecond();
+    Ok(Some(ResetTime::Stated { at_ms: PositiveTimestamp::new(at_ms)? }))
+}
+
+#[test]
+fn every_codex_0_157_limit_form_with_a_time_states_its_reset() -> Result<()> {
+    let messages = [
+        "You’ve hit your usage limit. Try again at 5:23 AM.",
+        "You've hit your usage limit. Try again at 5:23 AM.",
+        "You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), \
+         visit https://chatgpt.com/codex/settings/usage to purchase more credits \
+         or try again at 5:23 AM.",
+        "You’ve hit your usage limit. To get more access now, send a request to your admin \
+         or try again at 5:23 AM.",
+        "You’ve hit your usage limit. Upgrade to Plus to continue using Codex \
+         (https://chatgpt.com/explore/plus), or try again at 5:23 AM.",
+        "You’ve hit your usage limit for spark. Switch to another model now, \
+         or try again at 5:23 AM.",
+        "You’ve hit your usage limit. Try again at Jan 1st, 2027 5:23 AM.",
+    ];
+    assert!(!messages.is_empty());
+    for zone in [TimeZone::UTC, TimeZone::fixed(offset(CODEX_HOST_OFFSET_HOURS))] {
+        let now = codex_now(date(2026, 12, 31).at(23, 50, 0, 0), &zone);
+        let expected = stated(date(2027, 1, 1).at(5, 24, 0, 0), &zone)?;
+        for message in messages {
+            assert_eq!(codex_reset(&codex_limit_record(message), &now)?, expected, "{message}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_codex_reset_time_still_ahead_is_today_up_to_the_end_of_its_minute() -> Result<()> {
+    let zone = TimeZone::UTC;
+    let now = codex_now(date(2026, 12, 31).at(5, 23, 30, 0), &zone);
+    let record = codex_limit_record("You’ve hit your usage limit. Try again at 5:23 AM.");
+    assert_eq!(codex_reset(&record, &now)?, stated(date(2026, 12, 31).at(5, 24, 0, 0), &zone)?);
+    Ok(())
+}
+
+#[test]
+fn unknown_codex_limit_forms_stay_a_plain_failure() -> Result<()> {
+    let now = codex_now(date(2026, 12, 31).at(23, 50, 0, 0), &TimeZone::UTC);
+    let messages = [
+        "You’ve hit your usage limit. Try again later.",
+        "You’ve hit your usage limit. To get more access now, send a request to your admin \
+         or try again later.",
+        "Your workspace is out of credits. Add credits to continue.",
+        "You’ve hit your usage limit. Try again at 05:23 AM.",
+        "You’ve hit your usage limit. Try again at 17:23.",
+        "You’ve hit your usage limit. Try again at 5:23 AM",
+        "You’ve hit your usage limit. Try again at Jan 1th, 2027 5:23 AM.",
+        "You’ve hit your usage limit. Try again at Dec 30th, 2026 5:23 AM.",
+        "You’ve hit your usage limit. Try again at Mar 1st, 2027 5:23 AM.",
+        "You’ve hit your usage limit or try again at 5:23 AM.",
+        "stream disconnected: You’ve hit your usage limit. Try again at 5:23 AM.",
+    ];
+    assert!(!messages.is_empty());
+    for message in messages {
+        assert_eq!(codex_reset(&codex_limit_record(message), &now)?, None, "{message}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_codex_limit_sentence_in_agent_text_states_nothing() -> Result<()> {
+    let now = cli_clock(IsolationClass::MicroVm);
+    let record = codex_agent_reply("You’ve hit your usage limit. Try again at 5:23 AM.");
+    assert_eq!(codex_reset(record.as_bytes(), &now)?, None);
+    Ok(())
+}
+
+#[test]
+fn a_microvm_run_reads_utc_and_a_host_run_the_zone_of_the_computer() {
+    assert_eq!(cli_clock(IsolationClass::MicroVm).time_zone(), &TimeZone::UTC);
+    assert_eq!(cli_clock(IsolationClass::Host).time_zone(), &TimeZone::system());
 }

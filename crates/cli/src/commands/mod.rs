@@ -1008,6 +1008,10 @@ pub(crate) fn run_with_placement(
     )))
 }
 
+fn on_heap<Built: Future>(build: impl FnOnce() -> Built) -> Pin<Box<Built>> {
+    Box::pin(build())
+}
+
 async fn run_with_placement_and_close<Close, Closed>(
     command: Command,
     global: &GlobalArgs,
@@ -1030,52 +1034,52 @@ where
     }
     repo::validate_settings_target(&command, global)?;
     let command = match command {
-        Command::Layer { command } => return Box::pin(layer::run(command, global)).await,
-        Command::Flow { command } => return Box::pin(flow::run(command, global)).await,
-        Command::Checks { command } => return Box::pin(checks::run(command, global)).await,
-        Command::Ci { command } => return Box::pin(ci::run(command, global)).await,
-        Command::Multiplan { command } => return Box::pin(multiplan::run(command, global)).await,
-        Command::Device { command } => return device::run(command, global).await,
-        Command::Companion { command } => return Box::pin(companion::run(command, global)).await,
-        Command::Account { command } => return Box::pin(account::run(command, global)).await,
-        Command::Ai { command } => return Box::pin(ai::run(command)).await,
-        Command::Space { command } => return Box::pin(space::run(command, global)).await,
-        Command::Issue { command } => return Box::pin(issue::run(command, global)).await,
-        Command::Feedback { command } => return Box::pin(feedback::run(command)).await,
+        Command::Layer { command } => return on_heap(|| layer::run(command, global)).await,
+        Command::Flow { command } => return on_heap(|| flow::run(command, global)).await,
+        Command::Checks { command } => return on_heap(|| checks::run(command, global)).await,
+        Command::Ci { command } => return on_heap(|| ci::run(command, global)).await,
+        Command::Multiplan { command } => return on_heap(|| multiplan::run(command, global)).await,
+        Command::Device { command } => return on_heap(|| device::run(command, global)).await,
+        Command::Companion { command } => return on_heap(|| companion::run(command, global)).await,
+        Command::Account { command } => return on_heap(|| account::run(command, global)).await,
+        Command::Ai { command } => return on_heap(|| ai::run(command)).await,
+        Command::Space { command } => return on_heap(|| space::run(command, global)).await,
+        Command::Issue { command } => return on_heap(|| issue::run(command, global)).await,
+        Command::Feedback { command } => return on_heap(|| feedback::run(command)).await,
         Command::Version { check, channel, automatic } => {
-            return Box::pin(version::run(check, channel, automatic)).await;
+            return on_heap(|| version::run(check, channel, automatic)).await;
         }
         Command::Store { command } => return storage::run(command),
         Command::Insights { command: insights::InsightsCommand::Prs } => {
-            return Box::pin(insights::prs(global)).await;
+            return on_heap(|| insights::prs(global)).await;
         }
         Command::Insights {
             command: insights::InsightsCommand::Activity { from_day, through_day, group_by },
         } => {
-            return Box::pin(insights::activity_global(from_day, through_day, group_by, global))
+            return on_heap(|| insights::activity_global(from_day, through_day, group_by, global))
                 .await;
         }
         Command::Preview { command } if !matches!(&command, preview::PreviewCommand::Mapping) => {
-            return Box::pin(preview::run(command, global)).await;
+            return on_heap(|| preview::run(command, global)).await;
         }
         Command::Pr { command } if command.detached() => {
-            return Box::pin(pr::run_global(command, global, mcp, pr::open_browser_url)).await;
+            return on_heap(|| pr::run_global(command, global, mcp, pr::open_browser_url)).await;
         }
         Command::Review { command } if command.detached() => {
-            return Box::pin(review::run_global(command, global)).await;
+            return on_heap(|| review::run_global(command, global)).await;
         }
         Command::Pr { command: pr::PrCommand::Link { command: pr::LinkCommand::Resolve } } => {
-            return Box::pin(pr::run_resolve(global)).await;
+            return on_heap(|| pr::run_resolve(global)).await;
         }
-        Command::RemoteHost { command } => return Box::pin(remote_host::run(command)).await,
+        Command::RemoteHost { command } => return on_heap(|| remote_host::run(command)).await,
         Command::Remote { command: remote::RemoteCommand::Worker { command } } => {
-            return Box::pin(remote_worker::run(command, global)).await;
+            return on_heap(|| remote_worker::run(command, global)).await;
         }
-        Command::Clone { command } => return Box::pin(clone::run(command, global)).await,
-        Command::Init { args } => return init::run(args, global).await,
-        Command::Forge { command } => return Box::pin(forge::run(command)).await,
+        Command::Clone { command } => return on_heap(|| clone::run(command, global)).await,
+        Command::Init { args } => return on_heap(|| init::run(args, global)).await,
+        Command::Forge { command } => return on_heap(|| forge::run(command)).await,
         Command::Repo { command } if repo::global(&command) => {
-            return Box::pin(repo::run_global(command, global)).await;
+            return on_heap(|| repo::run_global(command, global)).await;
         }
         Command::Settings { command } if global.repo.is_none() => {
             return repo::run_app_settings(command);
@@ -1085,13 +1089,13 @@ where
     if let Command::Dependency { command: dependency::DependencyCommand::Corpus { command } } =
         &command
     {
-        return Box::pin(dependency::run_global(command.clone())).await;
+        return on_heap(|| dependency::run_global(command.clone())).await;
     }
     if let Command::Insights { command: insights::InsightsCommand::Ci { number } } = &command {
-        return Box::pin(insights::run_ci(*number, global)).await;
+        return on_heap(|| insights::run_ci(*number, global)).await;
     }
     if let Command::Agent { command: agent::AgentCommand::Model { command } } = &command {
-        return Box::pin(agent::model(command.clone(), global)).await;
+        return on_heap(|| agent::model(command.clone(), global)).await;
     }
     if let Command::Agent { command: agent::AgentCommand::LaunchProfile { command } } = &command {
         if global.remote.is_some() || global.daemon.is_some() {
@@ -1124,7 +1128,8 @@ where
             let root = crate::data_dir::app_data_dir()?;
             let target = Target::open(global).await?;
             let output = async {
-                Box::pin(agent_bus::run_scoped(command.clone(), target.local()?, &root)).await
+                let local = target.local()?;
+                on_heap(|| agent_bus::run_scoped(command.clone(), local, &root)).await
             }
             .await;
             let closed = target.close().await;
@@ -1133,12 +1138,13 @@ where
         if global.repo.is_some() {
             Target::open(global).await?.close().await?;
         }
-        return Box::pin(agent_bus::run(command.clone(), &crate::data_dir::app_data_dir()?)).await;
+        let root = crate::data_dir::app_data_dir()?;
+        return on_heap(|| agent_bus::run(command.clone(), &root)).await;
     }
     if let Command::Agent { command: agent::AgentCommand::Tool { command } } = &command
         && !command.needs_repository()
     {
-        return Box::pin(agent_tool::run_without_repository(command.clone(), global)).await;
+        return on_heap(|| agent_tool::run_without_repository(command.clone(), global)).await;
     }
     let insights_command = match &command {
         Command::Insights { command } => Some(command.clone()),
@@ -1151,7 +1157,7 @@ where
     if let Some(output) = lore::run(&command, global)? {
         return Ok(output);
     }
-    let target = match Target::open_leased(global, lease).await {
+    let target = match on_heap(|| Target::open_leased(global, lease)).await {
         Ok(target) => target,
         Err(error) => {
             if matches!(&command, Command::Preview { command: preview::PreviewCommand::Mapping }) {
@@ -1190,16 +1196,18 @@ where
             | Command::Merge { .. }
             | Command::Reset { .. }
     );
-    let pins = if moves_head { Some(submodule::listing(&target).await) } else { None };
-    let output = dispatch(command, &target, global, placement, mcp).await;
+    let pins = if moves_head { Some(on_heap(|| submodule::listing(&target)).await) } else { None };
+    let output = on_heap(|| dispatch(command, &target, global, placement, mcp)).await;
     let output = match (output, pins) {
-        (Ok(output), Some(pins)) => Ok(submodule::note_left_behind(output, pins, &target).await),
+        (Ok(output), Some(pins)) => {
+            Ok(on_heap(|| submodule::note_left_behind(output, pins, &target)).await)
+        }
         (output, _) => output,
     };
     if output.is_ok() && target.has_changed_remote() {
-        Box::pin(load_remote_files(&target, mcp)).await;
+        on_heap(|| load_remote_files(&target, mcp)).await;
     }
-    let closed = close(target).await;
+    let closed = on_heap(|| close(target)).await;
     match insights_command {
         Some(insights::InsightsCommand::Messages) => {
             insights::settle_messages_size(output, closed, insights::InsightsKind::Messages)
@@ -1223,60 +1231,62 @@ async fn dispatch(
     mcp: bool,
 ) -> Result<Output, Failure> {
     match command {
-        Command::Layer { command } => Box::pin(layer::run(command, global)).await,
-        Command::Flow { command } => Box::pin(flow::run(command, global)).await,
-        Command::Checks { command } => Box::pin(checks::run(command, global)).await,
-        Command::Ci { command } => Box::pin(ci::run(command, global)).await,
-        Command::Multiplan { command } => Box::pin(multiplan::run(command, global)).await,
+        Command::Layer { command } => on_heap(|| layer::run(command, global)).await,
+        Command::Flow { command } => on_heap(|| flow::run(command, global)).await,
+        Command::Checks { command } => on_heap(|| checks::run(command, global)).await,
+        Command::Ci { command } => on_heap(|| ci::run(command, global)).await,
+        Command::Multiplan { command } => on_heap(|| multiplan::run(command, global)).await,
         Command::Device { command } => device::run_on_target(command, target),
-        Command::Companion { command } => Box::pin(companion::run(command, global)).await,
+        Command::Companion { command } => on_heap(|| companion::run(command, global)).await,
         Command::Insights { command: insights::InsightsCommand::Ci { number } } => {
-            Box::pin(insights::run_ci(number, global)).await
+            on_heap(|| insights::run_ci(number, global)).await
         }
         Command::Insights {
             command:
                 command @ (insights::InsightsCommand::Hotspots { .. }
                 | insights::InsightsCommand::Owners { .. }
                 | insights::InsightsCommand::Coupling { .. }),
-        } => Box::pin(insights::run_history(command, target)).await,
-        Command::Dependency { command } => Box::pin(dependency::run(command, target)).await,
-        Command::Lfs { command } => Box::pin(lfs::run(command, target)).await,
-        Command::Account { command } => Box::pin(account::run(command, global)).await,
-        Command::Ai { command } => Box::pin(ai::run(command)).await,
-        Command::Space { command } => Box::pin(space::run(command, global)).await,
-        Command::Issue { command } => Box::pin(issue::run(command, global)).await,
-        Command::Feedback { command } => Box::pin(feedback::run(command)).await,
+        } => on_heap(|| insights::run_history(command, target)).await,
+        Command::Dependency { command } => on_heap(|| dependency::run(command, target)).await,
+        Command::Lfs { command } => on_heap(|| lfs::run(command, target)).await,
+        Command::Account { command } => on_heap(|| account::run(command, global)).await,
+        Command::Ai { command } => on_heap(|| ai::run(command)).await,
+        Command::Space { command } => on_heap(|| space::run(command, global)).await,
+        Command::Issue { command } => on_heap(|| issue::run(command, global)).await,
+        Command::Feedback { command } => on_heap(|| feedback::run(command)).await,
         Command::Version { check, channel, automatic } => {
-            Box::pin(version::run(check, channel, automatic)).await
+            on_heap(|| version::run(check, channel, automatic)).await
         }
         Command::Store { command } => storage::run(command),
         Command::Mcp { .. } => {
             Err(shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into())
         }
-        Command::Agent { command } => Box::pin(agent::run(command, target, global.json)).await,
-        Command::Job { command } => Box::pin(job::run(command, target)).await,
-        Command::Repo { command } => Box::pin(repo::run(command, target)).await,
+        Command::Agent { command } => on_heap(|| agent::run(command, target, global.json)).await,
+        Command::Job { command } => on_heap(|| job::run(command, target)).await,
+        Command::Repo { command } => on_heap(|| repo::run(command, target)).await,
         Command::Settings { command } => {
             command.require_repository_scope()?;
-            Box::pin(repo::run(repo::RepoCommand::Settings { command }, target)).await
+            on_heap(|| repo::run(repo::RepoCommand::Settings { command }, target)).await
         }
-        Command::Pr { command } => Box::pin(pr::run(command, target, pr::open_browser_url)).await,
+        Command::Pr { command } => on_heap(|| pr::run(command, target, pr::open_browser_url)).await,
         Command::Preview { command: preview::PreviewCommand::Mapping } => {
-            Box::pin(preview::run_mapping(target)).await
+            on_heap(|| preview::run_mapping(target)).await
         }
-        Command::Preview { command } => Box::pin(preview::run(command, global)).await,
-        Command::Review { command } => Box::pin(review::run(command, target, global, mcp)).await,
-        Command::Git { command } => Box::pin(git::run(command, target, mcp)).await,
+        Command::Preview { command } => on_heap(|| preview::run(command, global)).await,
+        Command::Review { command } => on_heap(|| review::run(command, target, global, mcp)).await,
+        Command::Git { command } => on_heap(|| git::run(command, target, mcp)).await,
         Command::Schema => schema::run(),
         Command::Config { command } => config::run(command, target),
-        Command::Status { short } => Box::pin(status::run(target, short)).await,
-        Command::Bisect { command } => Box::pin(bisect::run(command, target, mcp)).await,
-        Command::Worktree { command } => Box::pin(worktree::run(command, target, placement)).await,
-        Command::Submodule { command } => Box::pin(submodule::run(command, target, mcp)).await,
-        Command::Subtree { command } => Box::pin(subtree::run(command, target)).await,
-        Command::BranchReview { command } => Box::pin(branch_review::run(command, target)).await,
-        Command::TeamDocument { command } => Box::pin(team_document::run(command, target)).await,
-        Command::CodeNote { command } => Box::pin(code_note::run(command, target)).await,
+        Command::Status { short } => on_heap(|| status::run(target, short)).await,
+        Command::Bisect { command } => on_heap(|| bisect::run(command, target, mcp)).await,
+        Command::Worktree { command } => {
+            on_heap(|| worktree::run(command, target, placement)).await
+        }
+        Command::Submodule { command } => on_heap(|| submodule::run(command, target, mcp)).await,
+        Command::Subtree { command } => on_heap(|| subtree::run(command, target)).await,
+        Command::BranchReview { command } => on_heap(|| branch_review::run(command, target)).await,
+        Command::TeamDocument { command } => on_heap(|| team_document::run(command, target)).await,
+        Command::CodeNote { command } => on_heap(|| code_note::run(command, target)).await,
         Command::Log {
             limit,
             cursor,
@@ -1316,11 +1326,13 @@ async fn dispatch(
                 } else {
                     shared_types::HistorySearchMode::Occurrences
                 };
-                return log::search(
-                    target,
-                    shared_types::HistorySearchRequest { mode, pattern, path },
-                    oneline,
-                )
+                return on_heap(|| {
+                    log::search(
+                        target,
+                        shared_types::HistorySearchRequest { mode, pattern, path },
+                        oneline,
+                    )
+                })
                 .await;
             }
             if let Some(path) = follow.or(path) {
@@ -1339,7 +1351,7 @@ async fn dispatch(
                     }
                     .into());
                 }
-                return Box::pin(log::follow(target, &path)).await;
+                return on_heap(|| log::follow(target, &path)).await;
             }
             let request = log::LogRequest {
                 limit,
@@ -1356,40 +1368,40 @@ async fn dispatch(
                 paths,
             };
             if patch {
-                return Box::pin(log::patches(target, request, every_parent)).await;
+                return on_heap(|| log::patches(target, request, every_parent)).await;
             }
-            log::run(target, request).await
+            on_heap(|| log::run(target, request)).await
         }
-        Command::Changelog { range } => Box::pin(changelog::run(target, &range)).await,
+        Command::Changelog { range } => on_heap(|| changelog::run(target, &range)).await,
         Command::Explain { revision, path } => {
-            Box::pin(explain::run(target, &revision, path.as_deref())).await
+            on_heap(|| explain::run(target, &revision, path.as_deref())).await
         }
-        Command::Blame { path, rev } => Box::pin(log::blame(target, &path, rev.as_deref())).await,
+        Command::Blame { path, rev } => on_heap(|| log::blame(target, &path, rev.as_deref())).await,
         Command::LsRemote { remote_name, pattern, token } => {
-            Box::pin(remote::ls_remote(target, remote_name, pattern, &token)).await
+            on_heap(|| remote::ls_remote(target, remote_name, pattern, &token)).await
         }
         Command::LsFiles { rev, nul, pathspecs } => {
-            Box::pin(ls_files::run(target, rev, pathspecs, nul)).await
+            on_heap(|| ls_files::run(target, rev, pathspecs, nul)).await
         }
         Command::CatFile { kind_only, object, .. } => {
-            Box::pin(cat_file::run(target, object, kind_only)).await
+            on_heap(|| cat_file::run(target, object, kind_only)).await
         }
         Command::LsTree { rev, path, recursive, name_only } => {
-            Box::pin(ls_tree::run(target, rev, path, recursive, name_only)).await
+            on_heap(|| ls_tree::run(target, rev, path, recursive, name_only)).await
         }
         Command::Archive { rev, format, output } => {
-            Box::pin(archive::run(target, rev, format, output)).await
+            on_heap(|| archive::run(target, rev, format, output)).await
         }
         Command::Grep { pattern, rev, pathspecs } => {
-            Box::pin(grep::run(target, pattern, rev, pathspecs)).await
+            on_heap(|| grep::run(target, pattern, rev, pathspecs)).await
         }
-        Command::Code { command } => Box::pin(code::run(command, target)).await,
-        Command::RevParse { args } => Box::pin(revision::rev_parse(target, args)).await,
+        Command::Code { command } => on_heap(|| code::run(command, target)).await,
+        Command::RevParse { args } => on_heap(|| revision::rev_parse(target, args)).await,
         Command::MergeBase { ancestor, descendant, .. } => {
-            Box::pin(revision::is_ancestor(target, &ancestor, &descendant)).await
+            on_heap(|| revision::is_ancestor(target, &ancestor, &descendant)).await
         }
         Command::Show { revision, no_patch, stat } => {
-            Box::pin(show::run(target, &revision, no_patch, stat)).await
+            on_heap(|| show::run(target, &revision, no_patch, stat)).await
         }
         Command::Graph { command: Some(command), limit, cursor, solo_ref, hidden_ref, pinned } => {
             if limit.is_some()
@@ -1403,21 +1415,21 @@ async fn dispatch(
                 }
                 .into());
             }
-            Box::pin(graph::run_subcommand(target, command)).await
+            on_heap(|| graph::run_subcommand(target, command)).await
         }
         Command::Graph { command: None, limit, cursor, solo_ref, hidden_ref, pinned } => {
-            Box::pin(graph::run(target, limit, cursor, solo_ref, hidden_ref, pinned)).await
+            on_heap(|| graph::run(target, limit, cursor, solo_ref, hidden_ref, pinned)).await
         }
-        Command::History { command } => Box::pin(history::run(command, target)).await,
+        Command::History { command } => on_heap(|| history::run(command, target)).await,
         Command::Insights {
             command: insights::InsightsCommand::Activity { from_day, through_day, group_by },
-        } => Box::pin(insights::activity(from_day, through_day, group_by, target)).await,
+        } => on_heap(|| insights::activity(from_day, through_day, group_by, target)).await,
         Command::Insights { command: insights::InsightsCommand::Prs } => {
-            Box::pin(insights::prs(global)).await
+            on_heap(|| insights::prs(global)).await
         }
-        Command::Insights { command } => Box::pin(insights::run(command, target)).await,
+        Command::Insights { command } => on_heap(|| insights::run(command, target)).await,
         Command::Diff { staged, commit, range, hunks: true, paths, literal_path_count, .. } => {
-            Box::pin(diff::hunks(target, staged, commit, range, paths, literal_path_count)).await
+            on_heap(|| diff::hunks(target, staged, commit, range, paths, literal_path_count)).await
         }
         Command::Diff {
             staged,
@@ -1431,64 +1443,68 @@ async fn dispatch(
             paths,
             literal_path_count,
         } => {
-            diff::run(
-                target,
-                diff::DiffOptions {
-                    staged,
-                    commit,
-                    range,
-                    stat,
-                    name_only,
-                    name_status,
-                    include_untracked,
-                    paths,
-                    literal_path_count,
-                },
-            )
+            on_heap(|| {
+                diff::run(
+                    target,
+                    diff::DiffOptions {
+                        staged,
+                        commit,
+                        range,
+                        stat,
+                        name_only,
+                        name_status,
+                        include_untracked,
+                        paths,
+                        literal_path_count,
+                    },
+                )
+            })
             .await
         }
-        Command::Remote { command } => Box::pin(remote::run(command, target)).await,
-        Command::RemoteHost { command } => Box::pin(remote_host::run(command)).await,
-        Command::Clone { command } => Box::pin(clone::run(command, global)).await,
-        Command::Init { args } => init::run(args, global).await,
-        Command::Forge { command } => Box::pin(forge::run(command)).await,
-        Command::Branch { command } => Box::pin(branch::run(command, target)).await,
-        Command::Checkout { args } => Box::pin(checkout::run(target, args)).await,
-        Command::Switch { args } => Box::pin(switch::run(target, args)).await,
-        Command::Tag { command } => Box::pin(tag::run(command, target)).await,
-        Command::Bundle { command } => Box::pin(bundle::run(command, target)).await,
-        Command::Ref { command } => Box::pin(refs::run(command, target)).await,
-        Command::Stash { command } => Box::pin(stash::run(command, target)).await,
-        Command::Discard { command } => Box::pin(discard::run(command, target)).await,
-        Command::Undo { id, list, yes } => Box::pin(undo::run(target, id, list, yes, false)).await,
-        Command::Redo { id, yes } => Box::pin(undo::run(target, id, false, yes, true)).await,
+        Command::Remote { command } => on_heap(|| remote::run(command, target)).await,
+        Command::RemoteHost { command } => on_heap(|| remote_host::run(command)).await,
+        Command::Clone { command } => on_heap(|| clone::run(command, global)).await,
+        Command::Init { args } => on_heap(|| init::run(args, global)).await,
+        Command::Forge { command } => on_heap(|| forge::run(command)).await,
+        Command::Branch { command } => on_heap(|| branch::run(command, target)).await,
+        Command::Checkout { args } => on_heap(|| checkout::run(target, args)).await,
+        Command::Switch { args } => on_heap(|| switch::run(target, args)).await,
+        Command::Tag { command } => on_heap(|| tag::run(command, target)).await,
+        Command::Bundle { command } => on_heap(|| bundle::run(command, target)).await,
+        Command::Ref { command } => on_heap(|| refs::run(command, target)).await,
+        Command::Stash { command } => on_heap(|| stash::run(command, target)).await,
+        Command::Discard { command } => on_heap(|| discard::run(command, target)).await,
+        Command::Undo { id, list, yes } => {
+            on_heap(|| undo::run(target, id, list, yes, false)).await
+        }
+        Command::Redo { id, yes } => on_heap(|| undo::run(target, id, false, yes, true)).await,
         Command::Stage { args, all, update, exact, force, intent_to_add } => {
-            Box::pin(stage::stage(args, all, update, exact, force, intent_to_add, target)).await
+            on_heap(|| stage::stage(args, all, update, exact, force, intent_to_add, target)).await
         }
-        Command::Unstage { args, exact } => Box::pin(stage::unstage(args, exact, target)).await,
+        Command::Unstage { args, exact } => on_heap(|| stage::unstage(args, exact, target)).await,
         Command::Restore { paths, yes, confirm_without_backup } => {
-            Box::pin(stage::restore(paths, yes, confirm_without_backup, target)).await
+            on_heap(|| stage::restore(paths, yes, confirm_without_backup, target)).await
         }
-        Command::Split { command, .. } => Box::pin(split::run(command, target)).await,
-        Command::Commit { args } => Box::pin(commit::run(args, target)).await,
-        Command::Reset { args } => Box::pin(reset::reset(args, target)).await,
-        Command::Revert { args } => Box::pin(reset::revert(args, target)).await,
-        Command::CherryPick { args } => Box::pin(cherry_pick::run(args, target)).await,
-        Command::Rebase { command } => Box::pin(rebase::run(command, target)).await,
-        Command::Conflicts { command } => Box::pin(conflicts::run(command, target)).await,
+        Command::Split { command, .. } => on_heap(|| split::run(command, target)).await,
+        Command::Commit { args } => on_heap(|| commit::run(args, target)).await,
+        Command::Reset { args } => on_heap(|| reset::reset(args, target)).await,
+        Command::Revert { args } => on_heap(|| reset::revert(args, target)).await,
+        Command::CherryPick { args } => on_heap(|| cherry_pick::run(args, target)).await,
+        Command::Rebase { command } => on_heap(|| rebase::run(command, target)).await,
+        Command::Conflicts { command } => on_heap(|| conflicts::run(command, target)).await,
         Command::Fetch { missing: Some(revision), path, history, token, .. } => {
-            Box::pin(transport::fetch_missing(target, revision, path, history, &token)).await
+            on_heap(|| transport::fetch_missing(target, revision, path, history, &token)).await
         }
         Command::Fetch { remote_name, prune, no_tags, unshallow, token, .. } => {
             let options = transport::FetchOptions { prune, no_tags, unshallow };
-            Box::pin(transport::fetch(target, remote_name, options, &token)).await
+            on_heap(|| transport::fetch(target, remote_name, options, &token)).await
         }
         Command::Pull { policy, changes, token } => {
-            Box::pin(transport::pull(target, policy, changes, &token)).await
+            on_heap(|| transport::pull(target, policy, changes, &token)).await
         }
         Command::Push { all_remotes: true, expected_remote_oid, no_verify, lfs, token, .. } => {
             let options = transport::PushAllOptions { no_verify, lfs_allowed: lfs.allowances() };
-            Box::pin(transport::push_all_remotes(target, expected_remote_oid, options, &token))
+            on_heap(|| transport::push_all_remotes(target, expected_remote_oid, options, &token))
                 .await
         }
         Command::Push {
@@ -1509,10 +1525,10 @@ async fn dispatch(
                 no_verify,
                 lfs_allowed: lfs.allowances(),
             };
-            Box::pin(transport::push(target, remote_name, branch, options, &token)).await
+            on_heap(|| transport::push(target, remote_name, branch, options, &token)).await
         }
-        Command::Merge { command } => Box::pin(merge::run(target, command)).await,
-        Command::Lease { command } => Box::pin(lease::run(command, target, global)).await,
-        Command::Stack { command } => Box::pin(stack::run(command, target)).await,
+        Command::Merge { command } => on_heap(|| merge::run(target, command)).await,
+        Command::Lease { command } => on_heap(|| lease::run(command, target, global)).await,
+        Command::Stack { command } => on_heap(|| stack::run(command, target)).await,
     }
 }

@@ -20,6 +20,23 @@ pub(crate) fn too_large(detail: impl Into<String>) -> Error {
     refused(LoreRefusal::TooLarge, detail)
 }
 
+pub(crate) struct Budget {
+    left: u64,
+    refusal: &'static str,
+}
+
+impl Budget {
+    pub(crate) fn new(limit: u64, refusal: &'static str) -> Self {
+        Self { left: limit, refusal }
+    }
+
+    pub(crate) fn take(&mut self, amount: usize) -> Result<(), Error> {
+        let left = self.left.checked_sub(amount as u64);
+        self.left = left.into_iter().sum();
+        left.map(|_| ()).ok_or_else(|| too_large(self.refusal))
+    }
+}
+
 pub(crate) fn array<const N: usize>(bytes: &[u8], at: usize) -> Result<[u8; N], Error> {
     bytes
         .get(at..)

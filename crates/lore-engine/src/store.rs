@@ -1,9 +1,10 @@
+use std::cell::{Cell, RefCell};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use shared_errors::Error;
 
-use crate::read::{self, absent, array, too_large, u32_at, u64_at, unreadable};
+use crate::read::{self, Budget, absent, array, too_large, u32_at, u64_at, unreadable};
 
 pub(crate) type Hash = [u8; 32];
 pub(crate) type Id = [u8; 16];
@@ -11,6 +12,9 @@ pub(crate) type Id = [u8; 16];
 const MAX_BUCKET_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_FRAGMENT_BYTES: u32 = 256 * 1024;
 const MAX_FRAGMENT_DEPTH: usize = 8;
+const MAX_CONTENT_FRAGMENTS: u64 = 4096;
+const MAX_READ_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const LOOKUP_BYTES: usize = 4096;
 const BUCKET_HEADER_BYTES: usize = 16;
 const MUTABLE_ENTRY_BYTES: usize = 80;
 const MUTABLE_VERSIONS: [u32; 2] = [2, 3];
@@ -28,8 +32,10 @@ const COMPRESSED: u32 = 0b1111_1110;
 const OBLITERATION: u32 = 0b11_0000_0000;
 
 pub(crate) struct Store {
-    pub(crate) control: PathBuf,
-    pub(crate) partition: Id,
+    control: PathBuf,
+    partition: Id,
+    reads: RefCell<Budget>,
+    bucket: Cell<Option<(PathBuf, Vec<u8>)>>,
 }
 
 struct Fragment {
@@ -85,6 +91,15 @@ fn entries(bucket: &[u8], versions: [u32; 2], size: usize) -> Result<&[u8], Erro
 }
 
 impl Store {
+    pub(crate) fn new(control: PathBuf, partition: Id) -> Self {
+        let reads = Budget::new(MAX_READ_BYTES, "too much of the local store has to be read");
+        Self { control, partition, reads: RefCell::new(reads), bucket: Cell::default() }
+    }
+
+    fn spend(&self, bytes: usize) -> Result<(), Error> {
+        self.reads.borrow_mut().take(bytes)
+    }
+
     pub(crate) fn value(&self, key: &Hash) -> Result<Option<Hash>, Error> {
         let (_, path) = bucket_of(&self.control.join("mutable"), key)?;
         let Some(bucket) = read::file(&path, MAX_BUCKET_BYTES)? else {
@@ -123,11 +138,25 @@ impl Store {
         Ok(None)
     }
 
+    fn stored(&self, path: PathBuf, hash: &Hash) -> Result<Option<Stored>, Error> {
+        self.spend(LOOKUP_BYTES)?;
+        let bucket = match self.bucket.take().filter(|(held, _)| *held == path) {
+            Some((_, bucket)) => bucket,
+            None => match read::file(&path, MAX_BUCKET_BYTES)? {
+                Some(bucket) => bucket,
+                None => return Ok(None),
+            },
+        };
+        self.spend(bucket.len())?;
+        let found = self.find(&bucket, hash);
+        self.bucket.set(Some((path, bucket)));
+        found
+    }
+
     fn fragment(&self, hash: &Hash) -> Result<Fragment, Error> {
         let missing = || absent("a fragment is not in the local store");
         let (group, path) = bucket_of(&self.control.join("immutable"), hash)?;
-        let bucket = read::file(&path, MAX_BUCKET_BYTES)?.ok_or_else(missing)?;
-        let stored = self.find(&bucket, hash)?.ok_or_else(missing)?;
+        let stored = self.stored(path, hash)?.ok_or_else(missing)?;
         if stored.size_payload > MAX_FRAGMENT_BYTES {
             return Err(unreadable("a fragment is larger than the format allows"));
         }
@@ -137,6 +166,7 @@ impl Store {
             stored.size_payload as usize,
         )?;
         let payload = decompressed(&stored, payload)?;
+        self.spend(payload.len())?;
         if blake3::hash(&payload).as_bytes() != hash {
             return Err(unreadable("a fragment does not match its hash"));
         }
@@ -151,9 +181,12 @@ impl Store {
         if fragment.size_content > limit {
             return Err(too_large(format!("content has {} bytes", fragment.size_content)));
         }
+        self.spend(fragment.size_content as usize)?;
         if fragment.flags & FRAGMENTED != 0 {
             let mut content = Vec::new();
-            self.assemble(&fragment, 0, &mut content)?;
+            let mut fragments =
+                Budget::new(MAX_CONTENT_FRAGMENTS, "content is cut into too many fragments");
+            self.assemble(&fragment, 0, &mut fragments, &mut content)?;
             return Ok(content);
         }
         if fragment.payload.len() as u64 != fragment.size_content {
@@ -162,7 +195,13 @@ impl Store {
         Ok(fragment.payload)
     }
 
-    fn assemble(&self, list: &Fragment, depth: usize, content: &mut Vec<u8>) -> Result<(), Error> {
+    fn assemble(
+        &self,
+        list: &Fragment,
+        depth: usize,
+        fragments: &mut Budget,
+        content: &mut Vec<u8>,
+    ) -> Result<(), Error> {
         let broken = || unreadable("a fragment list is broken");
         if depth > MAX_FRAGMENT_DEPTH
             || list.payload.is_empty()
@@ -170,6 +209,7 @@ impl Store {
         {
             return Err(broken());
         }
+        fragments.take(list.payload.len() / REFERENCE_BYTES)?;
         let level_end = (content.len() as u64).checked_add(list.size_content).ok_or_else(broken)?;
         let mut references = list.payload.as_chunks::<REFERENCE_BYTES>().0.iter().peekable();
         while let Some(reference) = references.next() {
@@ -191,7 +231,7 @@ impl Store {
                 return Err(broken());
             }
             if part.flags & FRAGMENTED != 0 {
-                self.assemble(&part, depth + 1, content)?;
+                self.assemble(&part, depth + 1, fragments, content)?;
             } else if part.payload.len() as u64 == part.size_content {
                 content.extend_from_slice(&part.payload);
             } else {

@@ -53,7 +53,7 @@ impl Repository {
             return Err(absent("its local store is missing"));
         }
         let instance = id(&control.join("instance"))?;
-        Ok(Self { store: Store { control, partition }, instance })
+        Ok(Self { store: Store::new(control, partition), instance })
     }
 
     pub(crate) fn current(&self) -> Result<Option<Hash>, Error> {

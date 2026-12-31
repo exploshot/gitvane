@@ -360,6 +360,25 @@ impl PullRequestPreviewHost {
                     );
                 }
             }
+            PreviewAction::FetchImages => {
+                if let Some((identity, shown)) = model.begin_images() {
+                    let fetched = runtime.preview_fetch_images(path, identity.clone(), shown);
+                    let job = copy::JOB_DOWNLOADING_PREVIEW_IMAGES;
+                    self.spawn_tracked(job, fetched, cx, move |view, outcome, cx| {
+                        let (images, failure) = match outcome {
+                            Ok(fetched) => fetched,
+                            Err(error) => (None, Some(error)),
+                        };
+                        view.preview_side_mut(run.side).apply_images(&identity, images);
+                        if let Some(error) = failure {
+                            let summary = copy::PREVIEW_IMAGES_FAILED;
+                            view.report_operation_error(summary, &error, cx);
+                        }
+                        view.settle_preview(run.side, cx);
+                        cx.notify();
+                    });
+                }
+            }
             PreviewAction::Export => {
                 if let Some(proposal) = model.begin_export() {
                     let exported = runtime.preview_export(path, proposal);

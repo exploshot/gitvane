@@ -27,6 +27,43 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move { operation(host?.service(&dashboard)?, dashboard).await })
     }
 
+    fn review_operation<Fut>(
+        &self,
+        path: PathBuf,
+        operation: impl FnOnce(Arc<PreviewService>, Arc<DashboardSession>, PathBuf) -> Fut
+        + Send
+        + 'static,
+    ) -> RuntimeFuture<PreviewReview>
+    where
+        Fut: Future<Output = Result<PreviewReview>> + Send + 'static,
+    {
+        let host = self.preview_host();
+        let dashboard = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let host = host?;
+            let service = host.service(&dashboard)?;
+            let review = operation(Arc::clone(&service), dashboard, path.clone()).await?;
+            Ok(preview_host::with_images(&service, host.directory(), &path, review).await)
+        })
+    }
+
+    pub fn preview_fetch_images(
+        &self,
+        path: PathBuf,
+        identity: PreviewIdentity,
+        shown: PreviewImagesState,
+    ) -> RuntimeFuture<PreviewImagesFetched> {
+        let host = self.preview_host();
+        let dashboard = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let host = host?;
+            let service = host.service(&dashboard)?;
+            let directory = host.directory().to_path_buf();
+            let scheduler = dashboard.scheduler();
+            preview_host::fetch_images(service, scheduler, directory, path, identity, shown).await
+        })
+    }
+
     pub fn preview_preflight(
         &self,
     ) -> RuntimeFuture<Vec<shared_types::preview::PreviewUnavailable>> {
@@ -48,7 +85,7 @@ impl RepositoryRuntime {
         path: PathBuf,
         target: PreviewTarget,
     ) -> RuntimeFuture<PreviewReview> {
-        self.preview_operation(move |service, dashboard| {
+        self.review_operation(path, move |service, dashboard, path| {
             let PreviewTarget { pull_request_id, revision } = target;
             preview_host::open(service, dashboard, path, pull_request_id, revision)
         })
@@ -61,7 +98,7 @@ impl RepositoryRuntime {
         digest: String,
         approval: PreviewApproval,
     ) -> RuntimeFuture<PreviewReview> {
-        self.preview_operation(move |service, dashboard| {
+        self.review_operation(path, move |service, dashboard, path| {
             preview_host::approve(service, dashboard, path, identity, digest, approval)
         })
     }
@@ -78,7 +115,7 @@ impl RepositoryRuntime {
         identity: PreviewIdentity,
         edit: PreviewConfigurationEdit,
     ) -> RuntimeFuture<PreviewReview> {
-        self.preview_operation(move |service, dashboard| {
+        self.review_operation(path, move |service, dashboard, path| {
             preview_host::edit(service, dashboard, path, identity, edit)
         })
     }
@@ -89,7 +126,7 @@ impl RepositoryRuntime {
         source: PreviewIdentity,
         target: PreviewIdentity,
     ) -> RuntimeFuture<PreviewReview> {
-        self.preview_operation(move |service, dashboard| {
+        self.review_operation(path, move |service, dashboard, path| {
             preview_host::copy_configuration(service, dashboard, path, source, target)
         })
     }
@@ -99,7 +136,7 @@ impl RepositoryRuntime {
         path: PathBuf,
         identity: PreviewIdentity,
     ) -> RuntimeFuture<PreviewReview> {
-        self.preview_operation(move |service, dashboard| {
+        self.review_operation(path, move |service, dashboard, path| {
             preview_host::use_checkout(service, dashboard, path, identity)
         })
     }

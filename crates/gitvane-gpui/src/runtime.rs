@@ -151,6 +151,7 @@ use shared_types::preview::{
     PreviewAdapterSnapshot, PreviewApproval, PreviewConfigurationEdit, PreviewExportOutcome,
     PreviewIdentity, PreviewProposal, PreviewSessionOutcome,
 };
+use shared_types::preview_images::PreviewImagesState;
 use shared_types::provider::{
     ProviderAccountListing, ProviderChangedFile, ProviderCheck, ProviderCommentPage, ProviderIssue,
     ProviderIssueCommentOutcome, ProviderIssueCommentRequest, ProviderIssuePage,
@@ -266,7 +267,7 @@ use crate::model::{
     SourceSyntax, StackOutcome, StackPlan, SubmodulePage, TableRequest, TableSheet, commit_range,
     conversation_comments, image_preview, sound_preview,
 };
-use crate::preview_host::{self, PreviewHost};
+use crate::preview_host::{self, PreviewHost, PreviewImagesFetched};
 use crate::pull_requests::{
     OfflineSet, ProviderRequestMode, load_offline_marks, load_outbox_entries, open_review_snapshot,
     provider_offline_syncer, release_offline_set, resolve_outbox_operation,

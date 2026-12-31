@@ -18,7 +18,9 @@ mod merge_cleanup;
 pub use merge_cleanup::MergeCleanupCheck;
 
 mod local_network;
+mod preview_image;
 pub use local_network::{is_private_network, local_network_hint, local_network_may_block};
+pub use preview_image::PreviewImageRefusal;
 mod branch_integration;
 mod copy;
 mod oauth_session;
@@ -1471,6 +1473,9 @@ pub enum Error {
 
     #[error("no guest layer provides binary '{executable}' for the preview command")]
     PreviewGuestBinaryMissing { executable: String },
+
+    #[error("preview image {image}: {refusal}")]
+    PreviewImage { image: String, refusal: PreviewImageRefusal },
 
     #[error("preview source path '{}' is unavailable: {reason}", path.display())]
     PreviewSourceUnavailable { path: PathBuf, reason: PreviewSourceUnavailableReason },

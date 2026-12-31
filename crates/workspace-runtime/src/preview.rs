@@ -26,6 +26,7 @@ use shared_types::preview::{
     PreviewUnavailable, StartPreviewRequest, preview_revision_is_current, resolve_preview_proposal,
 };
 use shared_types::preview_backend::PreviewBackend;
+use shared_types::preview_images::PreviewImagesState;
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
 use store::{LocalDirectoryPath, RecordId, SqlStore, StoredPreviewPlace};
 use tokio::sync::{OnceCell, watch};
@@ -414,7 +415,7 @@ impl PreviewService {
         self
     }
 
-    async fn scheduled_repository<T>(
+    pub(crate) async fn scheduled_repository<T>(
         &self,
         repository_path: &str,
         operation: impl FnOnce() -> Result<T> + Send + 'static,
@@ -1305,6 +1306,7 @@ impl PreviewService {
             session,
             preconditions,
             preflight_error,
+            images: None,
         })))
     }
 
@@ -2722,6 +2724,7 @@ pub struct PreviewReviewState {
     pub session: PreviewSessionOutcome,
     pub preconditions: Vec<PreviewUnavailable>,
     pub preflight_error: Option<Error>,
+    pub images: Option<Result<PreviewImagesState>>,
 }
 
 #[derive(Debug, Clone)]

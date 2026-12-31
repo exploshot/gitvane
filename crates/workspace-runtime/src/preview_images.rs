@@ -1,0 +1,95 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use git_engine::RevisionBlobSource;
+use shared_errors::{Error, PreviewImageRefusal, Result};
+use shared_types::preview::{PreviewApproval, PreviewIdentity, PreviewRejection};
+use shared_types::preview_recipe::{PreviewRecipe, PreviewRecipeSource};
+
+use crate::preview::PreviewService;
+use crate::preview_recipe::{fingerprint, parent, read};
+use crate::preview_services::service_plan;
+
+const COMPOSE_EXTENSIONS: [&str; 2] = [".yml", ".yaml"];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewImagePlan {
+    pub key: String,
+    pub proposal_sha256: String,
+    pub configuration_approved: bool,
+    pub images: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl PreviewImagePlan {
+    pub fn first_refused(&self, refusal: PreviewImageRefusal) -> Error {
+        let image = self.images.keys().next().cloned().into_iter().collect();
+        Error::PreviewImage { image, refusal }
+    }
+}
+
+fn compose_images(
+    repository_path: &str,
+    revision: &str,
+    recipe: &PreviewRecipe,
+) -> Result<Vec<(String, String)>> {
+    let source = RevisionBlobSource::open(repository_path)?;
+    let reader = source.revision(revision)?;
+    let rejected = |reason: PreviewRejection| Error::Validation { reason: reason.to_string() };
+    let mut images = Vec::new();
+    for file in &recipe.files {
+        if !COMPOSE_EXTENSIONS.iter().any(|extension| file.path.ends_with(extension)) {
+            continue;
+        }
+        let text = read(&reader, &file.path)
+            .map_err(rejected)?
+            .filter(|text| fingerprint(&file.path, text) == *file)
+            .ok_or(Error::PreviewProposalStale)?;
+        let planned = service_plan(&reader, parent(&file.path), &text).map_err(rejected)?;
+        let Some(planned) = planned else { continue };
+        let changed = planned
+            .files
+            .iter()
+            .any(|used| recipe.files.iter().any(|held| held.path == used.path && held != used));
+        if changed {
+            return Err(Error::PreviewProposalStale);
+        }
+        images.extend(planned.plan.services.into_iter().map(|held| (held.name, held.image)));
+    }
+    Ok(images)
+}
+
+pub async fn preview_image_plan(
+    service: &PreviewService,
+    repository_path: &str,
+    identity: PreviewIdentity,
+) -> Result<Option<PreviewImagePlan>> {
+    let Some(settings) = service.settings(identity.clone())? else { return Ok(None) };
+    let Some(recipe) = settings.proposal.recipe.clone().filter(|recipe| {
+        matches!(recipe.source, PreviewRecipeSource::Compose | PreviewRecipeSource::DevContainer)
+    }) else {
+        return Ok(None);
+    };
+    let frontends: BTreeSet<_> =
+        recipe.services.iter().filter(|held| held.frontend).map(|held| held.name.clone()).collect();
+    let path = repository_path.to_owned();
+    let revision = identity.revision.clone();
+    let found = service
+        .scheduled_repository(repository_path, move || compose_images(&path, &revision, &recipe))
+        .await?;
+    let mut images: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (name, image) in found {
+        if !frontends.contains(&name) {
+            images.entry(image).or_default().insert(name);
+        }
+    }
+    if images.is_empty() {
+        return Ok(None);
+    }
+    let PreviewIdentity { repository_identity, provider_repository_id, pull_request_id, revision } =
+        identity;
+    Ok(Some(PreviewImagePlan {
+        key: format!("{repository_identity}/{provider_repository_id}/{pull_request_id}/{revision}"),
+        configuration_approved: settings.pending_approval() != Some(PreviewApproval::Configuration),
+        proposal_sha256: settings.proposal_sha256,
+        images,
+    }))
+}

@@ -4,19 +4,23 @@ use std::sync::{Arc, Mutex};
 
 use gitvane_core::agent_run_egress::install_gateways;
 use gitvane_core::agent_run_setup::discover_packaged_resource_directory;
+use gitvane_core::preview_images::PreviewImages;
 use shared_errors::{Error, Result};
 use shared_types::preview::{
     PreviewAdapterSnapshot, PreviewApproval, PreviewConfigurationEdit, PreviewExportOutcome,
     PreviewIdentity, PreviewProposal, PreviewSessionOutcome, PreviewStartOutcome,
     PreviewUnavailable, StartPreviewRequest,
 };
+use shared_types::preview_images::PreviewImagesState;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::guest_layers;
+use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::preview::{
     PreviewLaunch, PreviewPairStart, PreviewReview, PreviewService, comparison_session_capacity,
 };
 use workspace_runtime::preview_adapter::read_report;
+use workspace_runtime::preview_images::preview_image_plan;
 use workspace_runtime::preview_routes::PreviewFileRoutes;
 
 use crate::model::{preview_edit_result, preview_rejection_line, storable_route};
@@ -61,6 +65,10 @@ async fn admitted(service: &PreviewService, path: &Path) -> Result<Option<Previe
 impl PreviewHost {
     pub fn new(store: Arc<store::SqlStore>, directory: PathBuf) -> Self {
         Self { store, directory, service: Mutex::new(None) }
+    }
+
+    pub fn directory(&self) -> &Path {
+        &self.directory
     }
 
     pub fn service(&self, dashboard: &DashboardSession) -> Result<Arc<PreviewService>> {
@@ -135,6 +143,51 @@ pub async fn open(
         Err(error) => return Err(error),
     };
     service.open_review(&common, repository_text(&path)?, &pull_request_id, &revision).await
+}
+
+pub type PreviewImagesFetched = (Option<Result<PreviewImagesState>>, Option<Error>);
+
+pub async fn with_images(
+    service: &PreviewService,
+    data_dir: &Path,
+    path: &Path,
+    mut review: PreviewReview,
+) -> PreviewReview {
+    if let PreviewReview::Opened(opened) = &mut review {
+        let identity = opened.identity.clone();
+        let images = async {
+            let repository = repository_text(path)?;
+            let Some(plan) = preview_image_plan(service, repository, identity).await? else {
+                return Ok(None);
+            };
+            PreviewImages::public(data_dir).state(&plan).await.map(Some)
+        };
+        opened.images = images.await.transpose();
+    }
+    review
+}
+
+pub async fn fetch_images(
+    service: Arc<PreviewService>,
+    scheduler: GitScheduler,
+    data_dir: PathBuf,
+    path: PathBuf,
+    identity: PreviewIdentity,
+    shown: PreviewImagesState,
+) -> Result<PreviewImagesFetched> {
+    let repository = repository_text(&path)?;
+    let Some(plan) = preview_image_plan(&service, repository, identity).await? else {
+        return Ok((None, None));
+    };
+    let images = PreviewImages::public(&data_dir);
+    let fetched = async {
+        if !shown.approved {
+            images.approve(&plan, &shown.proposal_sha256, &shown.hosts).await?;
+        }
+        images.schedule_fetch(&scheduler, plan.clone()).await
+    };
+    let failure = fetched.await.err();
+    Ok((Some(images.state(&plan).await), failure))
 }
 
 pub async fn approve(

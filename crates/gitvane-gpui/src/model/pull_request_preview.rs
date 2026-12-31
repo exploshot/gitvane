@@ -9,6 +9,7 @@ use shared_types::preview::{
     PreviewRejection, PreviewSession, PreviewSessionOutcome, PreviewSettings, PreviewUnavailable,
 };
 use shared_types::preview_backend::PreviewBackend;
+use shared_types::preview_images::PreviewImagesState;
 use shared_types::preview_recipe::PreviewRecipe;
 use shared_types::pull_request_ipc::NormalizedPullRequest;
 
@@ -209,6 +210,7 @@ pub enum PreviewAction {
     Dismiss,
     Open(u64),
     Approve(PreviewApproval),
+    FetchImages,
     Export,
     Configure,
     Edit(PreviewField, String),
@@ -237,6 +239,8 @@ pub struct PreviewPanelView {
     pub blocked: Vec<&'static str>,
     pub can_install: bool,
     pub installing: bool,
+    pub images_action: Option<&'static str>,
+    pub fetching_images: bool,
     pub phase: Option<&'static str>,
     pub endpoint: Option<String>,
     pub commands: Vec<String>,
@@ -332,6 +336,17 @@ fn command_line(prefix: &str, command: &PreviewCommand) -> String {
 
 fn launchable(settings: &PreviewSettings) -> bool {
     settings.pending_approval().is_none() && settings.proposal.capabilities.browser
+}
+
+fn images_error(opened: &PreviewReviewState) -> Option<&Error> {
+    opened.images.as_ref().and_then(|images| images.as_ref().err())
+}
+
+fn fetchable_images(opened: &PreviewReviewState) -> Option<&PreviewImagesState> {
+    let approved = opened.settings.as_ref().is_some_and(|settings| {
+        settings.pending_approval() != Some(PreviewApproval::Configuration)
+    });
+    opened.images.as_ref().and_then(|images| images.as_ref().ok()).filter(|_| approved)
 }
 
 fn startable(session: &PreviewSessionOutcome) -> bool {
@@ -437,6 +452,7 @@ pub struct PreviewModel {
     requested: Option<u64>,
     owned: Option<(PreviewIdentity, u64)>,
     abandoned: Vec<(PreviewIdentity, u64)>,
+    fetching_images: bool,
     pub installing: bool,
 }
 
@@ -553,6 +569,31 @@ impl PreviewModel {
         let request = (opened.identity.clone(), settings.proposal_sha256.clone());
         self.busy = true;
         Some(request)
+    }
+
+    pub fn begin_images(&mut self) -> Option<(PreviewIdentity, PreviewImagesState)> {
+        if self.fetching_images {
+            return None;
+        }
+        let opened = self.idle_opened()?;
+        let images = fetchable_images(opened)?;
+        let request = (opened.identity.clone(), images.clone());
+        self.fetching_images = true;
+        Some(request)
+    }
+
+    pub fn apply_images(
+        &mut self,
+        identity: &PreviewIdentity,
+        images: Option<Result<PreviewImagesState>>,
+    ) {
+        self.fetching_images = false;
+        if let Some(PreviewBody::Open(opened)) = self.body.as_mut()
+            && opened.identity == *identity
+            && images.is_some()
+        {
+            opened.images = images;
+        }
     }
 
     pub fn begin_export(&mut self) -> Option<PreviewProposal> {
@@ -764,6 +805,7 @@ impl PreviewModel {
                 .copied()
                 .map(unavailable_line)
                 .or(opened.preflight_error.as_ref().map(|_| copy::PREVIEW_PREFLIGHT_FAILED))
+                .or(images_error(opened).map(|_| copy::PREVIEW_IMAGES_UNREADABLE))
         };
         match &opened.session {
             PreviewSessionOutcome::Unavailable(reason) => Some(unavailable_line(*reason)),
@@ -791,6 +833,7 @@ impl PreviewModel {
             .filter(|line| *line != shown)
             .map(str::to_owned)
             .chain(opened.preflight_error.iter().map(ToString::to_string))
+            .chain(images_error(opened).map(ToString::to_string))
             .collect()
     }
 
@@ -845,6 +888,17 @@ impl PreviewModel {
                     format!("{}{variable}={address}", copy::PREVIEW_BACKEND_PREFIX)
                 }));
                 view.commands.extend(recipe_lines(proposal));
+                if let Some(Ok(images)) = &opened.images {
+                    view.commands.extend(images.summary());
+                }
+                view.images_action = fetchable_images(opened).map(|images| {
+                    match (images.approved, images.complete()) {
+                        (false, _) => copy::PREVIEW_IMAGES_ALLOW,
+                        (true, false) => copy::PREVIEW_IMAGES_DOWNLOAD,
+                        (true, true) => copy::PREVIEW_IMAGES_CHECK,
+                    }
+                });
+                view.fetching_images = self.fetching_images;
                 view.commands.extend(proposal.requirements.iter().map(|requirement| {
                     let seeded =
                         if requirement.seed_data { copy::PREVIEW_REQUIREMENT_SEEDED } else { "" };

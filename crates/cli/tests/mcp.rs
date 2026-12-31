@@ -1238,6 +1238,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "preview.config.approve",
         "preview.config.edit",
         "preview.config.authorize",
+        "preview.images",
         "flow.approve",
         "flow.reject",
         "flow.run.approve",

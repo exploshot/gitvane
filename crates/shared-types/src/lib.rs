@@ -54,6 +54,7 @@ pub mod notifications;
 pub mod package_versions;
 pub mod preview;
 pub mod preview_backend;
+pub mod preview_images;
 pub mod preview_recipe;
 pub mod preview_services;
 pub mod profile_writer;

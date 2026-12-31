@@ -5,6 +5,7 @@ use std::time::Duration;
 use clap::{Subcommand, ValueEnum};
 use gitvane_core::agent_run_egress::install_gateways;
 use gitvane_core::deployed_preview::deployed_preview;
+use gitvane_core::preview_images::PreviewImages;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::{Error, ErrorClass};
@@ -20,6 +21,7 @@ use shared_types::preview::{
     PreviewUnavailable, StartPreviewRequest, validate_preview_route,
 };
 use shared_types::preview_backend::PreviewBackend;
+use shared_types::preview_images::PreviewImagesState;
 use shared_types::preview_recipe::PreviewRecipe;
 use shared_types::repository_configuration::ResolutionContext;
 use store::RecordId;
@@ -32,6 +34,7 @@ use workspace_runtime::preview::{
 };
 use workspace_runtime::preview_adapter::existing_source_paths;
 use workspace_runtime::preview_guest_layers::PreviewGuestLayers;
+use workspace_runtime::preview_images::preview_image_plan;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -76,6 +79,11 @@ const ROUTE: &str = "preview.route";
 const INVALID_COMMAND_LINE: &str = "the command is empty, too long or has an open quote";
 const INVALID_ROUTE: &str = "invalid preview route";
 const HOSTS_NOT_ALLOWED: &str = "The preview cannot start yet. Install hosts outside the known registries need their own approval (--hosts), because code from the pull request could send your source code there: ";
+const IMAGES: &str = "preview.images";
+const IMAGES_ABOUT: &str = "Show, approve and download the images of the compose services";
+const APPROVE_IMAGES_HELP: &str =
+    "Allow the listed registry hosts for the configuration with this digest";
+const NO_SERVICE_IMAGES: &str = "no service images\n";
 const COMPARE_PREPARED: &str = "preview comparison prepared\n";
 const COMPARE_UNAVAILABLE: &str = "preview comparison unavailable\n";
 const STOP_PAIR_COMPLETED: &str = "preview sessions stopped\n";
@@ -376,6 +384,15 @@ pub enum PreviewCommand {
     Start {
         #[arg(value_parser = crate::parse_text, help = "Preview identity as JSON")]
         identity: String,
+    },
+    #[command(about = IMAGES_ABOUT)]
+    Images {
+        #[arg(help = "Pull request identifier")]
+        pr: String,
+        #[arg(long, value_name = "DIGEST", help = APPROVE_IMAGES_HELP)]
+        approve: Option<String>,
+        #[arg(long, help = "Download the images from the approved registry hosts")]
+        fetch: bool,
     },
     #[command(about = "Show a preview session")]
     Status {
@@ -944,6 +961,9 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
             return Err(Error::Validation { reason: MAPPING_ABOUT.to_owned() }.into());
         }
         PreviewCommand::Deployed { number } => return run_deployed(global, *number).await,
+        PreviewCommand::Images { pr, approve, fetch } => {
+            return run_images(global, pr, approve.as_deref(), *fetch).await;
+        }
         PreviewCommand::Export { pr } => {
             return run_pr_configuration(global, pr, false, None, true).await;
         }
@@ -1035,6 +1055,7 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
         | PreviewCommand::Sources { .. }
         | PreviewCommand::Identity { .. }
         | PreviewCommand::Deployed { .. }
+        | PreviewCommand::Images { .. }
         | PreviewCommand::Stop { .. }
         | PreviewCommand::Logs { .. }
         | PreviewCommand::Endpoint { .. }
@@ -1145,6 +1166,7 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
         PreviewCommand::Sources { .. }
         | PreviewCommand::Identity { .. }
         | PreviewCommand::Deployed { .. }
+        | PreviewCommand::Images { .. }
         | PreviewCommand::Stop { .. }
         | PreviewCommand::Logs { .. }
         | PreviewCommand::Endpoint { .. }
@@ -1334,6 +1356,7 @@ fn unavailable_for(command: &'static str, reason: PreviewUnavailable) -> Result<
             configuration_unavailable(command, false, reason)
         }
         CONFIG_EXPORT => configuration_unavailable(command, true, reason),
+        IMAGES => unavailable(command, &None::<PreviewImagesState>, reason),
         CONFIG_SHOW | CONFIG_PROPOSE | CONFIG_AUTHORIZE => {
             unavailable(command, &PreviewSettingsOutcome::Unavailable(reason), reason)
         }
@@ -1342,6 +1365,39 @@ fn unavailable_for(command: &'static str, reason: PreviewUnavailable) -> Result<
         COMPARE => unavailable(command, &PreviewComparisonOutcome::Unavailable(reason), reason),
         _ => unavailable(command, &PreviewSessionOutcome::Unavailable(reason), reason),
     }
+}
+
+async fn run_images(
+    global: &GlobalArgs,
+    pr: &str,
+    approve: Option<&str>,
+    fetch: bool,
+) -> Result<Output, Failure> {
+    let (path, common) = match location_or_unavailable(
+        repository_location(global),
+        IMAGES,
+        PreviewUnavailable::Repository,
+    )? {
+        Ok(location) => location,
+        Err(output) => return Ok(output),
+    };
+    let (opened, cause) = pull_request_preview(&path, &common, pr).await?;
+    let (service, identity) = match opened {
+        Ok(opened) => opened,
+        Err(reason) => return Ok(unavailable_for(IMAGES, reason)?.with_warning(cause)),
+    };
+    let Some(plan) = preview_image_plan(&service, &path, identity).await? else {
+        return Output::new(IMAGES, &None::<PreviewImagesState>, NO_SERVICE_IMAGES.to_owned());
+    };
+    let images = PreviewImages::public(&crate::data_dir::app_data_dir()?);
+    if let Some(digest) = approve {
+        let hosts = images.state(&plan).await?.hosts;
+        images.approve(&plan, digest, &hosts).await?;
+    }
+    let state = if fetch { images.fetch(&plan, None).await? } else { images.state(&plan).await? };
+    let lines: String = state.summary().into_iter().map(|line| line + "\n").collect();
+    let text = format!("{}\n{lines}", state.proposal_sha256);
+    Output::new(IMAGES, &Some(state), text)
 }
 
 pub fn output(outcome: PreviewMappingOutcome) -> Result<Output, Failure> {

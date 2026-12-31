@@ -279,82 +279,101 @@ impl GuestLayerFetcher {
         name: &str,
         staging: &GuestLayerStaging,
     ) -> Result<()> {
-        if completed_off_runtime(staging, name, digest, size).await? {
+        let send = |offset: u64| {
+            let mut request = self.client.get(blob_url).header(header::ACCEPT_ENCODING, "identity");
+            if !token.is_empty() {
+                request = request.bearer_auth(token);
+            }
+            if offset > 0 {
+                request = request.header(header::RANGE, format!("bytes={offset}-"));
+            }
+            async move {
+                let response = request.send().await.map_err(|_| registry_unreachable())?;
+                require_package_access(response.status(), token)?;
+                Ok(response)
+            }
+        };
+        resumable_blob(send, digest, size, name, staging).await
+    }
+}
+
+pub(crate) async fn resumable_blob<F, R>(
+    send: F,
+    digest: &str,
+    size: u64,
+    name: &str,
+    staging: &GuestLayerStaging,
+) -> Result<()>
+where
+    F: Fn(u64) -> R,
+    R: std::future::Future<Output = Result<reqwest::Response>>,
+{
+    if completed_off_runtime(staging, name, digest, size).await? {
+        return Ok(());
+    }
+    for _ in 0..MAX_BLOB_ATTEMPTS {
+        if blob_attempt(&send, digest, size, name, staging).await? {
             return Ok(());
         }
-        for _ in 0..MAX_BLOB_ATTEMPTS {
-            if self.download_blob_attempt(blob_url, token, digest, size, name, staging).await? {
-                return Ok(());
-            }
-        }
-        Err(invalid())
     }
+    Err(invalid())
+}
 
-    async fn download_blob_attempt(
-        &self,
-        blob_url: &str,
-        token: &str,
-        digest: &str,
-        size: u64,
-        name: &str,
-        staging: &GuestLayerStaging,
-    ) -> Result<bool> {
-        let (file, offset) = staging.open_partial(name, size)?;
-        if offset == size {
-            drop(file);
-            return complete_partial_off_runtime(staging, name, digest, size).await;
+async fn blob_attempt<F, R>(
+    send: &F,
+    digest: &str,
+    size: u64,
+    name: &str,
+    staging: &GuestLayerStaging,
+) -> Result<bool>
+where
+    F: Fn(u64) -> R,
+    R: std::future::Future<Output = Result<reqwest::Response>>,
+{
+    let (file, offset) = staging.open_partial(name, size)?;
+    if offset == size {
+        drop(file);
+        return complete_partial_off_runtime(staging, name, digest, size).await;
+    }
+    let mut file = file;
+    let mut response = send(offset).await?;
+    let mut received = offset;
+    if offset == 0 {
+        if response.status() != StatusCode::OK {
+            return Err(blob_refused(response.status()));
         }
-        let mut file = file;
-        let mut request = self.client.get(blob_url).header(header::ACCEPT_ENCODING, "identity");
-        if !token.is_empty() {
-            request = request.bearer_auth(token);
-        }
-        if offset > 0 && offset < size {
-            request = request.header(header::RANGE, format!("bytes={offset}-"));
-        }
-        let mut response = request.send().await.map_err(|_| registry_unreachable())?;
-        require_package_access(response.status(), token)?;
-        let mut received = offset;
-        if offset == 0 {
+    } else {
+        if response.status() != StatusCode::PARTIAL_CONTENT {
             if response.status() != StatusCode::OK {
+                staging.discard_partial(name, &file)?;
                 return Err(blob_refused(response.status()));
             }
-        } else {
-            if response.status() != StatusCode::PARTIAL_CONTENT {
-                if response.status() != StatusCode::OK {
-                    staging.discard_partial(name, &file)?;
-                    return Err(blob_refused(response.status()));
-                }
-                staging.restart_partial(name, &mut file)?;
-                received = 0;
-            }
-            let expected_range = format!("bytes {offset}-{}/{}", size - 1, size);
-            if response.status() == StatusCode::PARTIAL_CONTENT
-                && response
-                    .headers()
-                    .get(header::CONTENT_RANGE)
-                    .and_then(|value| value.to_str().ok())
-                    != Some(expected_range.as_str())
-            {
-                return Err(malformed());
-            }
+            staging.restart_partial(name, &mut file)?;
+            received = 0;
         }
-        if response.content_length().is_some_and(|length| length != size - received) {
+        let expected_range = format!("bytes {offset}-{}/{}", size - 1, size);
+        if response.status() == StatusCode::PARTIAL_CONTENT
+            && response.headers().get(header::CONTENT_RANGE).and_then(|value| value.to_str().ok())
+                != Some(expected_range.as_str())
+        {
             return Err(malformed());
         }
-        while let Some(chunk) = response.chunk().await.map_err(|_| registry_unreachable())? {
-            received = received.checked_add(chunk.len() as u64).ok_or_else(invalid)?;
-            if received > size {
-                return Err(invalid());
-            }
-            file.write_all(&chunk).map_err(|_| staging_write())?;
-        }
-        file.sync_all().map_err(|_| staging_write())?;
-        if received != size {
-            return Err(fetch_failed(GuestFetchFailure::Truncated));
-        }
-        complete_partial_off_runtime(staging, name, digest, size).await
     }
+    if response.content_length().is_some_and(|length| length != size - received) {
+        return Err(malformed());
+    }
+    while let Some(chunk) = response.chunk().await.map_err(|_| registry_unreachable())? {
+        received = received.checked_add(chunk.len() as u64).ok_or_else(invalid)?;
+        if received > size {
+            return Err(invalid());
+        }
+        file.write_all(&chunk).map_err(|_| staging_write())?;
+    }
+    file.sync_all().map_err(|_| staging_write())?;
+    if received != size {
+        return Err(fetch_failed(GuestFetchFailure::Truncated));
+    }
+    complete_partial_off_runtime(staging, name, digest, size).await
 }
 
 impl GuestLayerFetch<GuestLayerStaging> for GuestLayerFetcher {

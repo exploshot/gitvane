@@ -58,6 +58,7 @@ mod model_request;
 pub mod model_spend;
 mod native_credential_helper;
 pub mod oauth;
+pub mod oci_images;
 pub mod password_manager;
 pub mod presence_links;
 pub mod preview_route;

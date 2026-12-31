@@ -65,6 +65,7 @@ fn checked(session: PreviewSessionOutcome, preconditions: Vec<PreviewUnavailable
         session,
         preconditions,
         preflight_error: None,
+        images: None,
     };
     model.apply_open(model.sequence(), PreviewReview::Opened(Box::new(state)));
     model
@@ -236,6 +237,7 @@ fn the_configuration_form_starts_from_the_proposal_and_keeps_a_refused_value() {
         session: PreviewSessionOutcome::Absent,
         preconditions: Vec::new(),
         preflight_error: None,
+        images: None,
     };
     model.apply_open(model.sequence(), PreviewReview::Opened(Box::new(state)));
     assert!(model.begin_configure());

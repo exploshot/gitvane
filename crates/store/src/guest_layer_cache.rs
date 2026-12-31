@@ -12,6 +12,9 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
+mod preview_images;
+pub use preview_images::PreviewImageRecord;
+
 const CACHE_DIRECTORY: &str = "guest-layers";
 const GUEST_DIRECTORY: &str = "guest-image";
 const BASE_MANIFEST_FILE: &str = "manifest.json";
@@ -50,8 +53,8 @@ const USER_LAYER_PREFIX: &str = "user:";
 const MAX_USER_LAYERS: usize = 128;
 const ACTIVE_USER_LAYER_FILE: &str = "active-user-v1";
 const ACTIVE_USER_LAYER_PIN_FILE: &str = "active-user-v2";
-const STAGED_FILES: [&str; 5] =
-    ["kernel", "rootfs.squashfs", "layer.squashfs", "manifest.json", "size-report.json"];
+const STAGED_FILES: [&str; 6] =
+    ["kernel", "rootfs.squashfs", "layer.squashfs", "manifest.json", "size-report.json", "blob"];
 #[cfg(target_os = "macos")]
 const MACOS_VAR_ALIAS: &str = "/var";
 #[cfg(target_os = "macos")]
@@ -459,6 +462,18 @@ impl GuestLayerStaging {
             return Err(invalid());
         }
         Ok((file, offset))
+    }
+
+    pub fn write_document(&self, name: &str, digest: &str, bytes: &[u8]) -> Result<()> {
+        let size = bytes.len() as u64;
+        let (mut file, _) = self.open_partial(name, size)?;
+        self.restart_partial(name, &mut file)?;
+        file.write_all(bytes).map_err(|_| unwritable())?;
+        file.sync_all().map_err(|_| unwritable())?;
+        if !self.complete_partial(name, digest, size)? {
+            return Err(invalid());
+        }
+        Ok(())
     }
 
     pub fn restart_partial(&self, name: &str, file: &mut File) -> Result<()> {
@@ -1099,13 +1114,29 @@ impl GuestLayerCache {
         } else {
             open_source_file(source)?
         };
-        verify_open_file(&mut input, &layer.sha256, layer.bytes)?;
-        self.root.directory(Path::new(OBJECT_DIRECTORY), true)?;
         let destination = self.object_path(&layer.sha256)?;
-        let relative = Path::new(OBJECT_DIRECTORY).join(&layer.sha256);
+        self.place_object(&layer.sha256, layer.bytes, &mut input)?;
+        let mut installed = self.installed()?;
+        installed.retain(|existing| existing.name != layer.name);
+        installed.push(layer.clone());
+        if installed.len() > LAYER_NAMES.len() + MAX_USER_LAYERS {
+            return Err(invalid());
+        }
+        if activate {
+            self.write_index_state(&installed, Some(layer))?;
+        } else {
+            self.write_index(&installed)?;
+        }
+        Ok(destination)
+    }
+
+    fn place_object(&self, digest: &str, bytes: u64, input: &mut File) -> Result<()> {
+        verify_open_file(input, digest, bytes)?;
+        self.root.directory(Path::new(OBJECT_DIRECTORY), true)?;
+        let relative = Path::new(OBJECT_DIRECTORY).join(digest);
         let existing = self.root.file_exists(&relative)?;
         let existing_file = if existing {
-            match self.root.verify_guest_disk(&relative, &layer.sha256, layer.bytes) {
+            match self.root.verify_guest_disk(&relative, digest, bytes) {
                 Ok(()) => None,
                 Err(Error::MicroVmRefused {
                     reason: MicroVmRefusal::InvalidGuestDigest, ..
@@ -1126,25 +1157,14 @@ impl GuestLayerCache {
         if !existing || existing_file.is_some() {
             let (mut temporary, temporary_relative) =
                 self.root.temporary_file(Path::new(OBJECT_DIRECTORY))?;
-            copy_pinned_verified(&mut input, &mut temporary, &layer.sha256, layer.bytes)?;
+            copy_pinned_verified(input, &mut temporary, digest, bytes)?;
             fchmod(&temporary, GUEST_DISK_MODE).map_err(|_| unavailable())?;
             temporary.sync_all().map_err(|_| unwritable())?;
             let flags = if existing { RenameFlags::empty() } else { RenameFlags::NOREPLACE };
             self.root.rename(&temporary_relative, &relative, flags)?;
         }
         drop(existing_file);
-        let mut installed = self.installed()?;
-        installed.retain(|existing| existing.name != layer.name);
-        installed.push(layer.clone());
-        if installed.len() > LAYER_NAMES.len() + MAX_USER_LAYERS {
-            return Err(invalid());
-        }
-        if activate {
-            self.write_index_state(&installed, Some(layer))?;
-        } else {
-            self.write_index(&installed)?;
-        }
-        Ok(destination)
+        Ok(())
     }
 
     pub fn installed_user(&self) -> Result<Vec<InstalledGuestLayer>> {
@@ -1296,6 +1316,8 @@ impl GuestLayerCache {
         if let Some(active) = active.as_ref() {
             referenced.insert(active.sha256.as_str());
         }
+        let images = self.preview_digests()?;
+        referenced.extend(images.iter().map(String::as_str));
         match self.root.directory(Path::new(OBJECT_DIRECTORY), false) {
             Ok(_) => {}
             Err(Error::MicroVmRefused {
@@ -1441,6 +1463,7 @@ impl GuestLayerCache {
         if retained.len() != installed.len() {
             self.write_index(&retained)?;
         }
+        self.forget_preview_images()?;
         self.prune_unlocked(&mut |_, _| Ok(()), &object_locks)?;
         match self.root.directory(Path::new(STAGING_DIRECTORY), false) {
             Ok(_) => self.root.remove_tree(Path::new(STAGING_DIRECTORY))?,

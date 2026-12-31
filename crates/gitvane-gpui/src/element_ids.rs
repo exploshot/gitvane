@@ -2131,6 +2131,7 @@ pub const PR_PREVIEW_PANEL_SELECTOR: &str = "pr-preview-panel";
 pub const PR_PREVIEW_OPEN_ID: &str = "pr-preview-open";
 pub const PR_PREVIEW_APPROVE_ID: &str = "pr-preview-approve";
 pub const PR_PREVIEW_ALLOW_HOSTS_ID: &str = "pr-preview-allow-hosts";
+pub const PR_PREVIEW_IMAGES_ID: &str = "pr-preview-images";
 pub const PR_PREVIEW_EXPORT_ID: &str = "pr-preview-export";
 pub const PR_PREVIEW_CONFIGURE_ID: &str = "pr-preview-configure";
 pub const PR_PREVIEW_FORM_SELECTOR: &str = "pr-preview-form";

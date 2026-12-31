@@ -101,6 +101,7 @@ pub mod preview;
 pub mod preview_adapter;
 pub mod preview_configuration;
 pub mod preview_guest_layers;
+pub mod preview_images;
 pub mod preview_mapping;
 pub mod preview_preflight;
 mod preview_recipe;

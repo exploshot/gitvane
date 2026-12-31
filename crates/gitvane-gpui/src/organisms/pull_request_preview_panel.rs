@@ -9,8 +9,9 @@ use crate::copy;
 use crate::element_ids::{
     PR_PREVIEW_ALLOW_HOSTS_ID, PR_PREVIEW_APPROVE_ID, PR_PREVIEW_BASE_PANEL_SELECTOR,
     PR_PREVIEW_BASE_SUFFIX, PR_PREVIEW_BROWSER_ID, PR_PREVIEW_CHECKOUT_ID, PR_PREVIEW_CLOSE_ID,
-    PR_PREVIEW_CONFIGURE_ID, PR_PREVIEW_EXPORT_ID, PR_PREVIEW_INSTALL_ID, PR_PREVIEW_OPEN_ID,
-    PR_PREVIEW_PANEL_SELECTOR, PR_PREVIEW_REFRESH_ID, PR_PREVIEW_START_ID, PR_PREVIEW_STOP_ID,
+    PR_PREVIEW_CONFIGURE_ID, PR_PREVIEW_EXPORT_ID, PR_PREVIEW_IMAGES_ID, PR_PREVIEW_INSTALL_ID,
+    PR_PREVIEW_OPEN_ID, PR_PREVIEW_PANEL_SELECTOR, PR_PREVIEW_REFRESH_ID, PR_PREVIEW_START_ID,
+    PR_PREVIEW_STOP_ID,
 };
 use crate::messages::escape_control;
 use crate::model::{PreviewAction, PreviewPanelView, PreviewSide, RepositoryPullRequestsAction};
@@ -88,6 +89,16 @@ pub(super) fn preview_controls(
                     )
                 }))
                 .children(approval())
+                .children(view.images_action.map(|label| {
+                    if view.fetching_images {
+                        let label = copy::PREVIEW_IMAGES_DOWNLOADING;
+                        button(ButtonKind::Secondary, PR_PREVIEW_IMAGES_ID, label, None)
+                            .into_any_element()
+                    } else {
+                        let action = PreviewAction::FetchImages;
+                        control(PR_PREVIEW_IMAGES_ID, label, action).into_any_element()
+                    }
+                }))
                 .children(
                     controls
                         .into_iter()

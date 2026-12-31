@@ -1183,7 +1183,7 @@ impl Resolver for ResolvedAnswers {
     }
 }
 
-async fn resolve_with_deadline<R: Resolver + ?Sized>(
+pub(crate) async fn resolve_with_deadline<R: Resolver + ?Sized>(
     resolver: &R,
     host: &str,
     unavailable: EgressRefusal,

@@ -7,8 +7,8 @@ use gitvane_gpui::agent_run_backend::AgentRunBackend;
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     ChecksField, ChecksForm, DecisionGate, DecisionRequest, FlowDecision, FlowLibraryModel,
-    ReleaseSubject, RepositoryChoice, RunAnswer, allowed_flow_decisions, failure_reason,
-    gate_reasons, review_answers, run_events,
+    ReleaseSubject, RepositoryChoice, RunAnswer, allowed_flow_decisions, execution_state_label,
+    failure_reason, gate_reasons, review_answers, run_events,
 };
 use shared_types::flow::{
     FlowExecution, FlowExecutionEvent, FlowExecutionState, FlowNodeState, FlowPackage,
@@ -210,6 +210,11 @@ fn the_decision_says_why_the_checks_did_not_pass() {
         node.gate_results.push(result.to_owned());
         gate_reasons(&run)
     };
+    let mut unchecked = execution("run", FLOW_ID, FlowExecutionState::WaitingGateRetry);
+    for node in &mut unchecked.nodes {
+        node.gate_results.push("not run".to_owned());
+    }
+    assert_eq!(execution_state_label(&unchecked), copy::FLOW_NO_CHECKS_SET_UP);
     assert_eq!(gated("not run"), [copy::FLOW_NO_CHECKS_SET_UP]);
     assert_eq!(gated("not run\nnot run"), [copy::FLOW_NO_CHECKS_SET_UP]);
     assert_eq!(

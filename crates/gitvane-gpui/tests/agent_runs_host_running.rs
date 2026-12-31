@@ -1,4 +1,4 @@
-use gitvane_gpui::model::AgentRunsModel;
+use gitvane_gpui::model::{AgentRunsModel, AgentsScope, SourceState, agent_items};
 use shared_types::agent_runtime::{IsolationClass, RunAttempt, RunGroupId, WorktreeDisposition};
 use shared_types::{AgentRun, AgentRunId, RunKind, RunState};
 
@@ -73,4 +73,14 @@ fn a_run_raises_its_notice_only_when_it_fails_while_watched() {
     model.select(old.run_id);
     model.select(watched.run_id);
     assert_eq!(model.attention(), None);
+}
+
+#[test]
+fn a_finished_run_leaves_the_queue_after_a_day() {
+    let mut model = AgentRunsModel::default();
+    model.set_scope(AgentsScope::AllRepositories);
+    model.apply_run(run(6, RunState::Completed, None));
+    let queued = |now_seconds| agent_items(&SourceState::Ready(model.rows(now_seconds))).len();
+    assert_eq!(queued(3_600), 1);
+    assert_eq!(queued(86_400), 0);
 }

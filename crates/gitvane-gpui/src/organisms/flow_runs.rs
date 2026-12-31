@@ -174,7 +174,7 @@ fn release_actions(
 
 fn bar(execution: &FlowExecution, on_action: &ActionHandler<FlowAction>) -> Div {
     let tone = execution_tone(execution.state);
-    let state = [execution_state_label(execution.state).to_owned(), run_position(execution)]
+    let state = [execution_state_label(execution).to_owned(), run_position(execution)]
         .join(symbols::DOT_SEPARATOR);
     let decisions = allowed_flow_decisions(execution)
         .into_iter()

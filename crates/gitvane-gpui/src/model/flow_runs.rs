@@ -128,12 +128,17 @@ pub fn is_failure(state: FlowExecutionState) -> bool {
     )
 }
 
-pub fn execution_state_label(state: FlowExecutionState) -> &'static str {
-    match state {
+pub fn execution_state_label(execution: &FlowExecution) -> &'static str {
+    match execution.state {
         FlowExecutionState::Running => copy::FLOW_RUN_STATE_RUNNING,
         FlowExecutionState::Interrupted => copy::FLOW_RUN_STATE_INTERRUPTED,
         FlowExecutionState::WaitingReview => copy::FLOW_RUN_STATE_WAITING_REVIEW,
         FlowExecutionState::WaitingDelivery => copy::FLOW_RUN_STATE_WAITING_DELIVERY,
+        FlowExecutionState::WaitingGateRetry
+            if gate_reasons(execution) == [copy::FLOW_NO_CHECKS_SET_UP] =>
+        {
+            copy::FLOW_NO_CHECKS_SET_UP
+        }
         FlowExecutionState::WaitingGateRetry => copy::FLOW_RUN_STATE_WAITING_GATE_RETRY,
         FlowExecutionState::Completed => copy::FLOW_RUN_STATE_COMPLETED,
         FlowExecutionState::Rejected => copy::FLOW_RUN_STATE_REJECTED,
@@ -378,7 +383,7 @@ pub fn execution_run_links(execution: &FlowExecution) -> Vec<ExecutionRunLink> {
 fn execution_row(execution: &FlowExecution, now_seconds: i64) -> ExecutionRow {
     ExecutionRow {
         id: execution.id.clone(),
-        status: execution_state_label(execution.state),
+        status: execution_state_label(execution),
         tone: execution_tone(execution.state),
         title: execution.package.title.clone(),
         step: node_label(&execution.definition, &execution.current_node_id).map(|step| {

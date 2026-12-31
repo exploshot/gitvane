@@ -278,7 +278,7 @@ pub fn agent_items(state: &SourceState<Vec<RunRow>>) -> Vec<QueueItem> {
         .filter_map(|run| {
             let (kind, text) = if run.waiting_calls > 0 {
                 (QueueKind::AgentAsks, copy::queue_agent_asks_text(&run.title, run.waiting_calls))
-            } else if run.completed {
+            } else if run.newly_completed {
                 (QueueKind::AgentFinished, copy::queue_agent_text(&run.title))
             } else {
                 return None;

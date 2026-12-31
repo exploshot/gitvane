@@ -49,6 +49,7 @@ use super::agent_task_draft::{BranchSlot, FlowPick, TaskField, TaskKind};
 use super::flow_runs::{MILLIS_PER_SECOND, elapsed_label, run_started_label};
 use super::insights::group_thousands;
 use super::rebase::short_oid;
+use super::times::SECONDS_PER_DAY;
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::messages::{MessageSeverity, escape_control};
@@ -733,7 +734,7 @@ pub struct RunRow {
     pub title: String,
     pub state_label: &'static str,
     pub tone: BadgeTone,
-    pub completed: bool,
+    pub newly_completed: bool,
     pub waiting_calls: usize,
     pub age: String,
 }
@@ -1956,7 +1957,9 @@ impl AgentRunsModel {
                 title: run_title(run),
                 state_label: run_state_label(run.state),
                 tone: run_state_tone(run.state),
-                completed: run.state == RunState::Completed,
+                newly_completed: run.state == RunState::Completed
+                    && now_seconds.saturating_sub(run.updated_at_ms / MILLIS_PER_SECOND)
+                        < SECONDS_PER_DAY,
                 waiting_calls: self.calls_of(run.run_id).count(),
                 age: run_started_label(run.updated_at_ms, now_seconds),
             })

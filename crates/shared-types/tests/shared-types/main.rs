@@ -58,6 +58,8 @@ mod phase_two_contract;
 mod pr_query;
 #[path = "../preview.rs"]
 mod preview;
+#[path = "../preview_backend.rs"]
+mod preview_backend;
 #[path = "../provider_dtos.rs"]
 mod provider_dtos;
 #[path = "../pull_contract.rs"]

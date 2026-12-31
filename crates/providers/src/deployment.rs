@@ -1,15 +1,8 @@
 use shared_types::preview::DeployedPreview;
-
-pub const MAX_DEPLOYMENT_ADDRESS_BYTES: usize = 2048;
+use shared_types::preview_backend::web_address;
 
 pub fn deployed_preview(address: &str) -> Option<DeployedPreview> {
-    if address.len() > MAX_DEPLOYMENT_ADDRESS_BYTES {
-        return None;
-    }
-    let url = reqwest::Url::parse(address).ok()?;
-    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
-        return None;
-    }
+    let url = web_address(address).filter(|url| url.scheme() == "https")?;
     let name = url.host_str()?;
     let host = match url.port() {
         Some(port) => format!("{name}:{port}"),

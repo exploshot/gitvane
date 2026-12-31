@@ -278,6 +278,7 @@ fn proposal() -> PreviewProposal {
         capabilities: PreviewCapabilities { browser: true, screenshots: true, interaction: false },
         requirements: Vec::new(),
         egress_hosts: Vec::new(),
+        backend: None,
     }
 }
 
@@ -292,7 +293,7 @@ fn put_proposal(
     }];
     let expected =
         store.get_preview_settings(identity.clone())?.map(|settings| settings.proposal_sha256);
-    store.put_preview_layers(identity, layers, proposal, expected)
+    store.put_preview_layers(identity, layers, proposal, expected).map(drop)
 }
 
 fn begin_authorized_session(store: &store::SqlStore, identity: PreviewIdentity) -> PreviewSession {
@@ -1254,12 +1255,14 @@ async fn an_edit_changes_only_its_layer_of_the_checked_out_file_and_needs_approv
     std::fs::write(&file, &text).expect("configuration");
     assert_eq!(fixture.service.configuration_has_comments(path).await.expect("read"), Ok(true));
     let edit = PreviewConfigurationEdit {
+        backend: None,
         start: Some(PreviewCommand::parse_line(r#"npm run "dev server" -- --host"#).expect("line")),
         port: Some(4000),
         environment: Some(vec!["SEED".to_owned(), "API_URL".to_owned()]),
         ..PreviewConfigurationEdit::default()
     };
     let refused = PreviewConfigurationEdit {
+        backend: None,
         environment: Some(vec!["not a name".to_owned()]),
         ..edit.clone()
     };

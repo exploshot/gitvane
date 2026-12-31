@@ -53,6 +53,7 @@ pub mod multiplan;
 pub mod notifications;
 pub mod package_versions;
 pub mod preview;
+pub mod preview_backend;
 pub mod profile_writer;
 pub mod release_flow;
 pub mod user_guest_layer;

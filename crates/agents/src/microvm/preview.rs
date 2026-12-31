@@ -17,6 +17,7 @@ use shared_errors::{
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::microvm::{GuestArchitecture, GuestExit, SessionEvent};
 use shared_types::preview::{GuestLiveness, PreviewCommand, PreviewGuestLimits, PreviewReadiness};
+use shared_types::preview_backend::PreviewBackend;
 
 use crate::{
     GuestTask, MAX_WORKER_OUTPUT_UPDATES, WorkerProcessLaunch, WorkerProcessLimits,
@@ -106,6 +107,7 @@ pub struct PreviewLaunchRequest<'a> {
     pub start: &'a PreviewCommand,
     pub readiness: &'a PreviewReadiness,
     pub egress_hosts: &'a [String],
+    pub backend: Option<&'a PreviewBackend>,
     pub limits: PreviewGuestLimits,
     pub stopped: &'a dyn Fn() -> bool,
     pub failed_output: &'a dyn Fn(Vec<u8>),
@@ -357,6 +359,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             start,
             readiness,
             egress_hosts,
+            backend: test_backend,
             limits,
             stopped,
             failed_output,
@@ -478,7 +481,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
                 launch_tasks(
                     &backend,
                     &id,
-                    [install, start],
+                    (install, start, test_backend),
                     max_processes,
                     &state,
                     egress,
@@ -712,7 +715,7 @@ impl PreviewGuest for MicroVmPreviewGuest {
 fn launch_tasks(
     backend: &Arc<BackendHandle>,
     id: &MicroVmSessionId,
-    [install, start]: [&PreviewCommand; 2],
+    (install, start, test_backend): (&PreviewCommand, &PreviewCommand, Option<&PreviewBackend>),
     max_processes: u16,
     state: &Arc<Mutex<PreviewTaskState>>,
     egress: Option<InstallEgress>,
@@ -761,6 +764,10 @@ fn launch_tasks(
     let start_environment = START_ENVIRONMENT
         .into_iter()
         .map(|(name, value)| (OsString::from(name), OsString::from(value)))
+        .chain(
+            test_backend
+                .map(|test| (OsString::from(&test.variable), OsString::from(&test.address))),
+        )
         .collect();
     let start_task = task(start, max_processes, start_environment)?;
     let mut start_stream = connect_worker_stream(backend, id)?;

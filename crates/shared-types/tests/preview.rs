@@ -49,6 +49,7 @@ fn proposal() -> PreviewProposal {
         capabilities: PreviewCapabilities { browser: true, screenshots: true, interaction: false },
         requirements: vec![PreviewRequirement { name: "fixtures".to_owned(), seed_data: true }],
         egress_hosts: Vec::new(),
+        backend: None,
     }
 }
 

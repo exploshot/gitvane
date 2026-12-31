@@ -25,6 +25,7 @@ use shared_types::preview::{
     PreviewSettingsOutcome, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
     PreviewUnavailable, StartPreviewRequest, preview_revision_is_current, resolve_preview_proposal,
 };
+use shared_types::preview_backend::PreviewBackend;
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
 use store::{LocalDirectoryPath, RecordId, SqlStore, StoredPreviewPlace};
 use tokio::sync::{OnceCell, watch};
@@ -36,6 +37,8 @@ use crate::preview_preflight::{PreviewHostPaths, preview_preflight};
 use crate::preview_routes::{PreviewFileRoutes, RouteIndex};
 use crate::repository_scope::{RepositoryScope, repository_identity_from_directory};
 
+const BACKEND_WHILE_RUNNING: &str =
+    "stop the running previews of this repository before changing the test backend";
 const INVALID_REQUEST: &str = "invalid preview request";
 const PREVIEW_REPOSITORY_JOB: &str = "preview-repository";
 const PREVIEW_ROUTE_JOB: &str = "preview-route-index";
@@ -888,9 +891,19 @@ impl PreviewService {
             .map_err(|_| invalid())?
             .ok_or_else(invalid)?;
         crate::preview_guest_layers::required_layers(&proposal)?;
-        let digest = proposal.digest().map_err(|_| invalid())?;
-        self.store.put_preview_layers(identity, layers, proposal, expected_prior_digest)?;
-        Ok(digest)
+        self.store.put_preview_layers(identity, layers, proposal, expected_prior_digest)
+    }
+
+    pub fn set_backend(
+        &self,
+        identity: PreviewIdentity,
+        backend: Option<PreviewBackend>,
+    ) -> Result<()> {
+        let live = self.live.lock().map_err(|_| state_error())?;
+        if live.keys().any(|running| running.repository_identity == identity.repository_identity) {
+            return Err(Error::Validation { reason: BACKEND_WHILE_RUNNING.to_owned() });
+        }
+        self.store.set_preview_backend(identity, backend)
     }
 
     pub async fn preflight(&self) -> Result<Vec<PreviewUnavailable>> {
@@ -1238,7 +1251,7 @@ impl PreviewService {
                             .await?
                         {
                             PreviewConfigurationOutcome::Draft(earlier)
-                                if earlier.proposal == held.proposal =>
+                                if same_from_repository(&earlier.proposal, &held.proposal) =>
                             {
                                 let prior = Some(held.proposal_sha256);
                                 let (layers, context) = (draft.layers, draft.context);
@@ -2037,6 +2050,7 @@ impl PreviewService {
                     start: &launch_proposal.start,
                     readiness: &launch_proposal.readiness,
                     egress_hosts: &launch_proposal.egress_hosts,
+                    backend: launch_proposal.backend.as_ref(),
                     limits: PreviewGuestLimits::default(),
                     stopped: &|| {
                         live_sessions.lock().is_ok_and(|live| {
@@ -2671,6 +2685,10 @@ impl PreviewService {
             }
         }
     }
+}
+
+fn same_from_repository(own: &PreviewProposal, held: &PreviewProposal) -> bool {
+    *own == PreviewProposal { backend: None, ..held.clone() }
 }
 
 fn same_commands(held: &PreviewProposal, other: &PreviewProposal) -> bool {

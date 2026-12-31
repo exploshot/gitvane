@@ -10,6 +10,7 @@ use shared_types::preview::{
     PreviewStartOutcome, PreviewStopReason, PreviewUnavailable, preview_revision_is_current,
     resolve_preview_proposal,
 };
+use shared_types::preview_backend::PreviewBackend;
 use shared_types::repository_configuration::{MAX_CONFIGURATION_LAYERS, ResolutionContext};
 
 use crate::SqlStore;
@@ -218,6 +219,21 @@ fn identity_key(identity: &PreviewIdentity) -> RecordKey {
         .text(&identity.provider_repository_id)
         .text(&identity.pull_request_id)
         .text(&identity.revision)
+}
+
+fn repository_scope(identity: &PreviewIdentity) -> RecordKey {
+    repository_key(&identity.repository_identity).text(&identity.provider_repository_id)
+}
+
+fn use_backend(
+    proposal: &mut PreviewProposal,
+    layers: &mut [PreviewProposalLayer],
+    backend: Option<&PreviewBackend>,
+) {
+    proposal.backend = backend.cloned();
+    for layer in layers {
+        layer.proposal.backend = backend.cloned();
+    }
 }
 
 fn all_sessions(
@@ -444,7 +460,7 @@ impl SqlStore {
         layers: Vec<PreviewProposalLayer>,
         proposal: PreviewProposal,
         expected_prior_digest: Option<String>,
-    ) -> Result<()> {
+    ) -> Result<String> {
         identity.validate().map_err(|_| invalid_input())?;
         proposal.validate().map_err(|_| invalid_input())?;
         if expected_prior_digest.as_deref().is_some_and(|digest| !valid_digest(digest)) {
@@ -455,9 +471,17 @@ impl SqlStore {
         if !layers.iter().any(|layer| layer.proposal == proposal) {
             return Err(invalid_input());
         }
-        let proposal_sha256 = proposal.digest().map_err(|_| invalid_input())?;
         let key = identity_key(&identity);
         self.durable().update(|snapshot, writes| {
+            let mut layers = layers.clone();
+            let mut proposal = proposal.clone();
+            let siblings = snapshot.scan_prefix(&PREVIEW_SETTINGS, &repository_scope(&identity))?;
+            if let Some((_, sibling)) = siblings.first() {
+                let table = PREVIEW_SETTINGS.name();
+                let held = decode::<PreviewProposal>(&sibling.value.proposal_json, table)?;
+                use_backend(&mut proposal, &mut layers, held.backend.as_ref());
+            }
+            let proposal_sha256 = proposal.digest().map_err(|_| invalid_input())?;
             let current = load_settings(snapshot, &identity)?;
             if current.as_ref().map(|loaded| loaded.settings.proposal_sha256.as_str())
                 != expected_prior_digest.as_deref()
@@ -478,7 +502,38 @@ impl SqlStore {
                 &layers,
             )?;
             let version = current.map_or(RecordVersion::ABSENT, |loaded| loaded.version);
-            writes.put_if(&PREVIEW_SETTINGS, &key, version, &stored)
+            writes.put_if(&PREVIEW_SETTINGS, &key, version, &stored)?;
+            Ok(proposal_sha256)
+        })
+    }
+
+    pub fn set_preview_backend(
+        &self,
+        identity: PreviewIdentity,
+        backend: Option<PreviewBackend>,
+    ) -> Result<()> {
+        valid_identity(&identity)?;
+        if let Some(backend) = &backend {
+            backend.validate().map_err(|_| invalid_input())?;
+        }
+        self.durable().update(|snapshot, writes| {
+            load_settings(snapshot, &identity)?.ok_or_else(invalid_input)?;
+            let table = PREVIEW_SETTINGS.name();
+            let siblings = snapshot.scan_prefix(&PREVIEW_SETTINGS, &repository_scope(&identity))?;
+            for (key, record) in siblings {
+                let mut stored = record.value;
+                let mut proposal = decode::<PreviewProposal>(&stored.proposal_json, table)?;
+                if proposal.backend == backend {
+                    continue;
+                }
+                let mut layers = decode_layers(&stored.layers_json)?;
+                use_backend(&mut proposal, &mut layers, backend.as_ref());
+                stored.proposal_json = encode(&proposal)?;
+                stored.layers_json = encode_layers(&layers)?;
+                stored.local_authorization_json = None;
+                writes.put_if(&PREVIEW_SETTINGS, &key, record.version, &stored)?;
+            }
+            Ok(())
         })
     }
 

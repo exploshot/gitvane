@@ -1,10 +1,11 @@
 use providers::contract::auth::AuthScheme;
 use providers::contract::identity::*;
-use providers::deployment::{MAX_DEPLOYMENT_ADDRESS_BYTES, deployed_preview};
+use providers::deployment::deployed_preview;
 use providers::github::GithubAdapter;
 use providers::gitlab::GitlabAdapter;
 use providers::transport::ApiClient;
 use serde_json::json;
+use shared_types::preview_backend::MAX_PREVIEW_ADDRESS_BYTES;
 use std::sync::Arc;
 
 use super::support::{ScriptedTransport, instance, response};
@@ -34,7 +35,7 @@ fn only_plain_https_addresses_are_offered() {
     let offered = deployed_preview("https://pr-7.example.test:8443/app").unwrap();
     assert_eq!(offered.host, "pr-7.example.test:8443");
     assert_eq!(offered.address, "https://pr-7.example.test:8443/app");
-    let long = format!("https://example.test/{}", "a".repeat(MAX_DEPLOYMENT_ADDRESS_BYTES));
+    let long = format!("https://example.test/{}", "a".repeat(MAX_PREVIEW_ADDRESS_BYTES));
     let refused = [
         "http://example.test",
         "javascript:alert(1)",

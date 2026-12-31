@@ -19,6 +19,7 @@ use shared_types::preview::{
     PreviewStartOutcome, PreviewTeardownReport, PreviewTeardownSession, PreviewUnavailable,
     StartPreviewRequest, validate_preview_route,
 };
+use shared_types::preview_backend::PreviewBackend;
 use shared_types::repository_configuration::ResolutionContext;
 use store::RecordId;
 use workspace_runtime::interrupt::Signals;
@@ -54,6 +55,9 @@ const CONFIG_AUTHORIZE: &str = "preview.config.authorize";
 const CONFIG_DETECT: &str = "preview.config.detect";
 const CONFIG_APPROVE: &str = "preview.config.approve";
 const CONFIG_EDIT: &str = "preview.config.edit";
+const BACKEND_HELP: &str = "Test backend the page calls: https, or http on localhost";
+const BACKEND_ENV_HELP: &str = "Variable that hands the test backend to the start command";
+const BACKEND_SAVED: &str = "test backend saved; approve the configuration before starting\n";
 const CONFIG_EXPORT: &str = "preview.export";
 const EXPORT_ABOUT: &str = "Export review preview configuration into this repository";
 const INVALID_PR: &str = "pull request id is invalid";
@@ -466,6 +470,12 @@ pub enum PreviewConfigCommand {
         env: Vec<String>,
         #[arg(long, conflicts_with = "env", help = "Remove all environment names")]
         no_env: bool,
+        #[arg(long, requires = "backend_env", value_parser = crate::parse_text, help = BACKEND_HELP)]
+        backend: Option<String>,
+        #[arg(long, requires = "backend", value_parser = crate::parse_text, help = BACKEND_ENV_HELP)]
+        backend_env: Option<String>,
+        #[arg(long, conflicts_with = "backend", help = "Remove the test backend")]
+        no_backend: bool,
     },
     #[command(about = "Save preview proposal layers")]
     Propose {
@@ -740,13 +750,23 @@ async fn run_configuration_edit(
         Ok(opened) => opened,
         Err(reason) => return Ok(unavailable_for(CONFIG_EDIT, reason)?.with_warning(cause)),
     };
+    let backend = edit.backend.clone();
+    if let Some(backend) = backend.clone().filter(|_| !edit.changes_file()) {
+        service.set_backend(identity.clone(), backend)?;
+        let settings = service.settings_outcome(identity)?;
+        return Output::new(CONFIG_EDIT, &settings, BACKEND_SAVED.to_owned());
+    }
     let outcome = match service.configuration_has_comments(&path).await? {
         Err(rejection) => PreviewConfigurationOutcome::Rejected(rejection),
         Ok(comments) => {
             if comments {
                 eprintln!("{CONFIG_REMOVES_COMMENTS}");
             }
-            service.edit_configuration(&path, identity, edit).await?
+            let outcome = service.edit_configuration(&path, identity.clone(), edit).await?;
+            if let (PreviewConfigurationOutcome::Draft(_), Some(backend)) = (&outcome, backend) {
+                service.set_backend(identity, backend)?;
+            }
+            outcome
         }
     };
     match &outcome {
@@ -923,13 +943,31 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
             return run_pr_configuration(global, pr, false, approval, false).await;
         }
         PreviewCommand::Config {
-            command: PreviewConfigCommand::Edit { pr, start, install, port, env, no_env },
+            command:
+                PreviewConfigCommand::Edit {
+                    pr,
+                    start,
+                    install,
+                    port,
+                    env,
+                    no_env,
+                    backend,
+                    backend_env,
+                    no_backend,
+                },
         } => {
             let edit = PreviewConfigurationEdit {
                 install: install.clone(),
                 start: start.clone(),
                 port: *port,
                 environment: (*no_env || !env.is_empty()).then(|| env.clone()),
+                backend: match (backend, backend_env) {
+                    (Some(address), Some(variable)) => Some(Some(
+                        PreviewBackend::parse(address, variable)
+                            .map_err(|reason| Error::Validation { reason: reason.to_string() })?,
+                    )),
+                    _ => no_backend.then_some(None),
+                },
             };
             return run_configuration_edit(global, pr, edit).await;
         }

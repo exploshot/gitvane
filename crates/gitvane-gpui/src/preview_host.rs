@@ -169,9 +169,14 @@ pub async fn edit(
 ) -> Result<PreviewReview> {
     let pull_request_id = identity.pull_request_id.clone();
     let revision = identity.revision.clone();
-    preview_edit_result(
-        service.edit_configuration(repository_text(&path)?, identity, edit).await?,
-    )?;
+    let backend = edit.backend.clone();
+    if edit.changes_file() {
+        let repository = repository_text(&path)?;
+        preview_edit_result(service.edit_configuration(repository, identity.clone(), edit).await?)?;
+    }
+    if let Some(backend) = backend {
+        service.set_backend(identity, backend)?;
+    }
     open(service, dashboard, path, pull_request_id, revision).await
 }
 

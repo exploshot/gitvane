@@ -53,6 +53,7 @@ fn proposal() -> PreviewProposal {
         capabilities: PreviewCapabilities { browser: true, screenshots: false, interaction: false },
         requirements: Vec::new(),
         egress_hosts: Vec::new(),
+        backend: None,
     }
 }
 

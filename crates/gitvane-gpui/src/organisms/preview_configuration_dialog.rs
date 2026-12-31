@@ -2,10 +2,13 @@ use crate::organisms::modal;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle};
 
-use crate::atoms::{ButtonKind, action_click, button, edit_action, muted_text, press, text_input};
+use crate::atoms::{
+    ButtonKind, action_click, button, edit_action, info_hint, muted_text, press, text_input,
+};
 use crate::copy;
 use crate::element_ids::{
-    PR_PREVIEW_FORM_CANCEL_ID, PR_PREVIEW_FORM_SAVE_ID, PR_PREVIEW_FORM_SELECTOR,
+    PR_PREVIEW_FORM_BACKEND_ABOUT_ID, PR_PREVIEW_FORM_CANCEL_ID, PR_PREVIEW_FORM_SAVE_ID,
+    PR_PREVIEW_FORM_SELECTOR,
 };
 use crate::model::{
     PreviewAction, PreviewField, PreviewForm, PreviewSide, RepositoryPullRequestsAction,
@@ -24,7 +27,7 @@ pub fn preview_configuration_dialog(
         let edited = move |text| {
             RepositoryPullRequestsAction::Preview(side, PreviewAction::Edit(field, text))
         };
-        labeled_input(
+        let input = labeled_input(
             field.label(),
             text_input(
                 field.id(),
@@ -34,7 +37,12 @@ pub fn preview_configuration_dialog(
             )
             .autofocus(field == PreviewField::Start)
             .on_enter_action(on_action, action(PreviewAction::Save)),
-        )
+        );
+        let about = (field == PreviewField::BackendAddress).then(|| {
+            let id = PR_PREVIEW_FORM_BACKEND_ABOUT_ID;
+            info_hint(id, field.label(), copy::PREVIEW_BACKEND_ABOUT)
+        });
+        layout::inline(layout::NORMAL).child(input.flex_1()).children(about)
     };
     modal(PR_PREVIEW_FORM_SELECTOR, focus)
         .title(copy::PREVIEW_CONFIGURE)

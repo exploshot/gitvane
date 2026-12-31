@@ -7,6 +7,7 @@ use shared_types::preview::{
     PreviewExportOutcome, PreviewFailure, PreviewIdentity, PreviewPhase, PreviewProposal,
     PreviewRejection, PreviewSession, PreviewSessionOutcome, PreviewSettings, PreviewUnavailable,
 };
+use shared_types::preview_backend::PreviewBackend;
 use shared_types::pull_request_ipc::NormalizedPullRequest;
 
 use workspace_runtime::preview::{
@@ -17,6 +18,7 @@ use super::preview_components::PreviewStep;
 use super::preview_places::PreviewViewport;
 use crate::copy;
 use crate::element_ids::{
+    PR_PREVIEW_FORM_BACKEND_ADDRESS_ID, PR_PREVIEW_FORM_BACKEND_VARIABLE_ID,
     PR_PREVIEW_FORM_ENVIRONMENT_ID, PR_PREVIEW_FORM_INSTALL_ID, PR_PREVIEW_FORM_PORT_ID,
     PR_PREVIEW_FORM_START_ID,
 };
@@ -37,16 +39,27 @@ pub enum PreviewSide {
     Base,
 }
 
+const FILE_FIELDS: usize = 4;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewField {
     Start,
     Install,
     Port,
     Environment,
+    BackendAddress,
+    BackendVariable,
 }
 
 impl PreviewField {
-    pub const ALL: [Self; 4] = [Self::Start, Self::Install, Self::Port, Self::Environment];
+    pub const ALL: [Self; 6] = [
+        Self::Start,
+        Self::Install,
+        Self::Port,
+        Self::Environment,
+        Self::BackendAddress,
+        Self::BackendVariable,
+    ];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -54,6 +67,8 @@ impl PreviewField {
             Self::Install => PR_PREVIEW_FORM_INSTALL_ID,
             Self::Port => PR_PREVIEW_FORM_PORT_ID,
             Self::Environment => PR_PREVIEW_FORM_ENVIRONMENT_ID,
+            Self::BackendAddress => PR_PREVIEW_FORM_BACKEND_ADDRESS_ID,
+            Self::BackendVariable => PR_PREVIEW_FORM_BACKEND_VARIABLE_ID,
         }
     }
 
@@ -63,6 +78,8 @@ impl PreviewField {
             Self::Install => copy::PREVIEW_FIELD_INSTALL,
             Self::Port => copy::PREVIEW_FIELD_PORT,
             Self::Environment => copy::PREVIEW_FIELD_ENVIRONMENT,
+            Self::BackendAddress => copy::PREVIEW_FIELD_BACKEND_ADDRESS,
+            Self::BackendVariable => copy::PREVIEW_FIELD_BACKEND_VARIABLE,
         }
     }
 
@@ -72,6 +89,8 @@ impl PreviewField {
             Self::Install => copy::PREVIEW_FIELD_INSTALL_PLACEHOLDER,
             Self::Port => copy::PREVIEW_FIELD_PORT_PLACEHOLDER,
             Self::Environment => copy::PREVIEW_FIELD_ENVIRONMENT_PLACEHOLDER,
+            Self::BackendAddress => copy::PREVIEW_FIELD_BACKEND_ADDRESS_PLACEHOLDER,
+            Self::BackendVariable => copy::PREVIEW_FIELD_BACKEND_VARIABLE_PLACEHOLDER,
         }
     }
 }
@@ -82,20 +101,51 @@ pub struct PreviewForm {
     install: String,
     port: String,
     environment: String,
+    backend_address: String,
+    backend_variable: String,
     removes_comments: bool,
+    saved: Option<Box<PreviewForm>>,
 }
 
 impl PreviewForm {
     fn new(proposal: &PreviewProposal, removes_comments: bool) -> Self {
         let names: Vec<&str> =
             proposal.requirements.iter().map(|requirement| requirement.name.as_str()).collect();
-        Self {
+        let (backend_address, backend_variable) = match &proposal.backend {
+            Some(held) => (held.address.clone(), held.variable.clone()),
+            None => (String::new(), String::new()),
+        };
+        let mut form = Self {
             start: proposal.start.line(),
             install: proposal.install.line(),
             port: proposal.readiness.port.to_string(),
             environment: names.join(", "),
+            backend_address,
+            backend_variable,
             removes_comments,
+            saved: None,
+        };
+        form.saved = Some(Box::new(form.clone()));
+        form
+    }
+
+    fn changed_from_saved(&self, fields: &[PreviewField]) -> bool {
+        self.saved
+            .as_ref()
+            .is_some_and(|saved| fields.iter().any(|field| saved.text(*field) != self.text(*field)))
+    }
+
+    fn backend_edit(
+        &self,
+    ) -> std::result::Result<Option<Option<PreviewBackend>>, PreviewRejection> {
+        if !self.changed_from_saved(&PreviewField::ALL[FILE_FIELDS..]) {
+            return Ok(None);
         }
+        let (address, variable) = (self.backend_address.trim(), self.backend_variable.trim());
+        if address.is_empty() && variable.is_empty() {
+            return Ok(Some(None));
+        }
+        PreviewBackend::parse(address, variable).map(|backend| Some(Some(backend)))
     }
 
     pub fn removes_comments(&self) -> bool {
@@ -108,6 +158,8 @@ impl PreviewForm {
             PreviewField::Install => &self.install,
             PreviewField::Port => &self.port,
             PreviewField::Environment => &self.environment,
+            PreviewField::BackendAddress => &self.backend_address,
+            PreviewField::BackendVariable => &self.backend_variable,
         }
     }
 
@@ -117,10 +169,16 @@ impl PreviewForm {
             PreviewField::Install => self.install = text,
             PreviewField::Port => self.port = text,
             PreviewField::Environment => self.environment = text,
+            PreviewField::BackendAddress => self.backend_address = text,
+            PreviewField::BackendVariable => self.backend_variable = text,
         }
     }
 
     fn edit(&self) -> std::result::Result<PreviewConfigurationEdit, PreviewRejection> {
+        let backend = self.backend_edit()?;
+        if backend.is_some() && !self.changed_from_saved(&PreviewField::ALL[..FILE_FIELDS]) {
+            return Ok(PreviewConfigurationEdit { backend, ..PreviewConfigurationEdit::default() });
+        }
         let names =
             self.environment.split(|character: char| character == ',' || character.is_whitespace());
         Ok(PreviewConfigurationEdit {
@@ -128,6 +186,7 @@ impl PreviewForm {
             start: Some(PreviewCommand::parse_line(&self.start)?),
             port: Some(self.port.trim().parse().map_err(|_| PreviewRejection::InvalidPort)?),
             environment: Some(names.filter(|name| !name.is_empty()).map(str::to_owned).collect()),
+            backend,
         })
     }
 }
@@ -317,6 +376,8 @@ pub fn preview_rejection_line(rejection: PreviewRejection) -> &'static str {
         PreviewRejection::InvalidPort => copy::PREVIEW_REJECTED_PORT,
         PreviewRejection::InvalidRequirement => copy::PREVIEW_REJECTED_ENVIRONMENT,
         PreviewRejection::InvalidConfiguration => copy::PREVIEW_REJECTED_FILE,
+        PreviewRejection::InvalidBackendAddress => copy::PREVIEW_REJECTED_BACKEND_ADDRESS,
+        PreviewRejection::InvalidBackendVariable => copy::PREVIEW_REJECTED_BACKEND_VARIABLE,
         PreviewRejection::UnknownStartCommand => copy::PREVIEW_UNAVAILABLE_START_COMMAND,
         PreviewRejection::UnsupportedVersion => copy::PREVIEW_REJECTED_VERSION,
         PreviewRejection::ConfigurationTooLarge => copy::PREVIEW_REJECTED_SIZE,
@@ -767,6 +828,10 @@ impl PreviewModel {
                     .iter()
                     .map(|host| format!("{}{host}", copy::PREVIEW_UNLISTED_HOST_PREFIX))
                     .collect();
+                view.commands.extend(proposal.backend.as_ref().map(|backend| {
+                    let (variable, address) = (&backend.variable, &backend.address);
+                    format!("{}{variable}={address}", copy::PREVIEW_BACKEND_PREFIX)
+                }));
                 view.commands.extend(proposal.requirements.iter().map(|requirement| {
                     let seeded =
                         if requirement.seed_data { copy::PREVIEW_REQUIREMENT_SEEDED } else { "" };

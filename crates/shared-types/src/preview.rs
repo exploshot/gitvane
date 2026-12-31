@@ -1,3 +1,4 @@
+use crate::preview_backend::PreviewBackend;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -85,6 +86,8 @@ pub enum PreviewRejection {
     ProjectRootUnavailable,
     ExportExists,
     UnknownStartCommand,
+    InvalidBackendAddress,
+    InvalidBackendVariable,
 }
 
 const UNSUPPORTED_VERSION_TEXT: &str = "proposal schema version is unsupported";
@@ -107,6 +110,9 @@ const NO_PROJECT_DETECTED_TEXT: &str = "no project was detected at the preview p
 const PROJECT_ROOT_UNAVAILABLE_TEXT: &str = "preview project root is unavailable";
 const EXPORT_EXISTS_TEXT: &str = "preview export already exists";
 const UNKNOWN_START_COMMAND_TEXT: &str = "preview start command is unknown";
+const INVALID_BACKEND_ADDRESS_TEXT: &str =
+    "test backend address must be https, or http on localhost, without credentials";
+const INVALID_BACKEND_VARIABLE_TEXT: &str = "test backend variable name is not allowed";
 
 impl std::fmt::Display for PreviewRejection {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -131,6 +137,8 @@ impl std::fmt::Display for PreviewRejection {
             Self::ProjectRootUnavailable => PROJECT_ROOT_UNAVAILABLE_TEXT,
             Self::ExportExists => EXPORT_EXISTS_TEXT,
             Self::UnknownStartCommand => UNKNOWN_START_COMMAND_TEXT,
+            Self::InvalidBackendAddress => INVALID_BACKEND_ADDRESS_TEXT,
+            Self::InvalidBackendVariable => INVALID_BACKEND_VARIABLE_TEXT,
         })
     }
 }
@@ -472,6 +480,8 @@ pub struct PreviewProposal {
     pub requirements: Vec<PreviewRequirement>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub egress_hosts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<PreviewBackend>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -480,6 +490,16 @@ pub struct PreviewConfigurationEdit {
     pub start: Option<PreviewCommand>,
     pub port: Option<u16>,
     pub environment: Option<Vec<String>>,
+    pub backend: Option<Option<PreviewBackend>>,
+}
+
+impl PreviewConfigurationEdit {
+    pub fn changes_file(&self) -> bool {
+        self.install.is_some()
+            || self.start.is_some()
+            || self.port.is_some()
+            || self.environment.is_some()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -611,6 +631,9 @@ impl PreviewProposal {
         self.install.validate()?;
         self.start.validate()?;
         self.readiness.validate()?;
+        if let Some(backend) = &self.backend {
+            backend.validate()?;
+        }
         if self.egress_hosts.len() > MAX_PREVIEW_EGRESS_HOSTS
             || !self.egress_hosts.iter().all(|host| valid_egress_host_pattern(host))
             || !self.egress_hosts.is_sorted_by(|left, right| left < right)

@@ -13,6 +13,7 @@ use shared_types::preview::{
     PreviewLocalAuthorization, PreviewPhase, PreviewProposal, PreviewProposalLayer,
     PreviewReadiness, PreviewStartOutcome, PreviewStopReason, PreviewUnavailable,
 };
+use shared_types::preview_backend::PreviewBackend;
 use shared_types::repository_configuration::ConfigurationScope;
 use store::open_app_sql_store;
 
@@ -50,6 +51,7 @@ fn proposal() -> PreviewProposal {
         capabilities: PreviewCapabilities { browser: true, screenshots: true, interaction: false },
         requirements: Vec::new(),
         egress_hosts: Vec::new(),
+        backend: None,
     }
 }
 
@@ -64,7 +66,7 @@ fn put_proposal(
     }];
     let expected =
         store.get_preview_settings(identity.clone())?.map(|settings| settings.proposal_sha256);
-    store.put_preview_layers(identity, layers, proposal, expected)
+    store.put_preview_layers(identity, layers, proposal, expected).map(drop)
 }
 
 fn authorization(proposal: &PreviewProposal) -> PreviewLocalAuthorization {
@@ -646,4 +648,22 @@ async fn revised_pull_request_head_refuses_old_preview_revision() {
             .expect("stale check")
             .is_none()
     );
+}
+
+#[test]
+fn the_backend_holds_for_the_repository_and_needs_a_new_approval() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let first = identity("directory:1:2", PREVIEW_PROVIDER_REPOSITORY, PREVIEW_PULL_REQUEST);
+    let later = identity("directory:1:2", PREVIEW_PROVIDER_REPOSITORY, "another-pull-request");
+    put_proposal(&store, first.clone(), proposal()).expect("settings");
+    store.set_preview_authorization(first.clone(), authorization(&proposal())).expect("approve");
+    let backend = PreviewBackend::parse("https://api.example.test", "API_URL").expect("backend");
+    store.set_preview_backend(first.clone(), Some(backend.clone())).expect("set");
+    put_proposal(&store, later.clone(), proposal()).expect("later settings");
+    for identity in [first, later] {
+        let held = store.get_preview_settings(identity).expect("read").expect("settings");
+        assert_eq!(held.proposal.backend.as_ref(), Some(&backend));
+        assert_eq!(held.local_authorization, None);
+    }
 }

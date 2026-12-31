@@ -222,3 +222,15 @@ pub const PREVIEW_LOOKING: &str = "Looking for a local repository…";
 pub const PREVIEW_NOT_LOCAL: &str = "Repository is not cloned here or could not be located.";
 pub const PREVIEW_UNAVAILABLE: &str = "The preview is not available.";
 pub const PREVIEW_FAILED: &str = "Could not prepare the preview";
+pub const PREVIEW_FIELD_BACKEND_ADDRESS: &str = "Test backend address";
+pub const PREVIEW_FIELD_BACKEND_ADDRESS_PLACEHOLDER: &str = "https://api.example.com";
+pub const PREVIEW_FIELD_BACKEND_VARIABLE: &str = "Variable the frontend reads";
+pub const PREVIEW_FIELD_BACKEND_VARIABLE_PLACEHOLDER: &str = "API_URL";
+pub const PREVIEW_BACKEND_ABOUT: &[&str] = &[
+    "The page in your browser calls this address itself.",
+    "The server has to accept calls from the preview's address.",
+];
+pub const PREVIEW_BACKEND_PREFIX: &str = "Test backend: ";
+pub const PREVIEW_REJECTED_BACKEND_ADDRESS: &str =
+    "Use an https address, or http on localhost, without a user name or password";
+pub const PREVIEW_REJECTED_BACKEND_VARIABLE: &str = "This variable name is not allowed";

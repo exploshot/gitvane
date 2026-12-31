@@ -176,6 +176,7 @@ fn proposal_from_file(
         project_root: proposal.project_root,
         image,
         egress_hosts: install_hosts(&proposal.toolchain, proposal.egress_hosts),
+        backend: None,
         toolchain: proposal.toolchain,
         install: proposal.install,
         start: proposal.start,
@@ -485,6 +486,7 @@ fn detect_project(
         capabilities: PreviewCapabilities { browser: true, screenshots: true, interaction: true },
         requirements: Vec::new(),
         egress_hosts: install_hosts(toolchain, Vec::new()),
+        backend: None,
     };
     proposal.validate()?;
     Ok(Some(proposal))

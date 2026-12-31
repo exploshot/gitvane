@@ -3,15 +3,17 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle};
 
 use crate::atoms::{
-    ButtonKind, action_click, button, edit_action, info_hint, muted_text, press, text_input,
+    ButtonKind, action_click, button, edit_action, info_hint, muted_text, press, text_action,
+    text_input,
 };
 use crate::copy;
 use crate::element_ids::{
     PR_PREVIEW_FORM_BACKEND_ABOUT_ID, PR_PREVIEW_FORM_CANCEL_ID, PR_PREVIEW_FORM_SAVE_ID,
-    PR_PREVIEW_FORM_SELECTOR,
+    PR_PREVIEW_FORM_SELECTOR, PR_PREVIEW_FORM_SETUP_ID,
 };
 use crate::model::{
-    PreviewAction, PreviewField, PreviewForm, PreviewSide, RepositoryPullRequestsAction,
+    PreviewAction, PreviewField, PreviewForm, PreviewSetupAction, PreviewSide,
+    RepositoryPullRequestsAction,
 };
 use crate::molecules::{content_layout as layout, labeled_input};
 use crate::organisms::RepositoryPullRequestsHandler;
@@ -46,6 +48,11 @@ pub fn preview_configuration_dialog(
     };
     modal(PR_PREVIEW_FORM_SELECTOR, focus)
         .title(copy::PREVIEW_CONFIGURE)
+        .header_extra([text_action(
+            PR_PREVIEW_FORM_SETUP_ID,
+            copy::PREVIEW_SETUP,
+            press(action_click(on_action, action(PreviewAction::Setup(PreviewSetupAction::Open)))),
+        )])
         .body(
             layout::column(layout::NORMAL)
                 .children(PreviewField::ALL.map(row))

@@ -19,6 +19,7 @@ use workspace_runtime::preview::{
 
 use super::preview_components::PreviewStep;
 use super::preview_places::PreviewViewport;
+use super::preview_setup::{PreviewSetupAction, PreviewSetupForm};
 use crate::copy;
 use crate::element_ids::{
     PR_PREVIEW_FORM_BACKEND_ADDRESS_ID, PR_PREVIEW_FORM_BACKEND_VARIABLE_ID,
@@ -213,6 +214,7 @@ pub enum PreviewAction {
     FetchImages,
     Export,
     Configure,
+    Setup(PreviewSetupAction),
     Edit(PreviewField, String),
     Save,
     CancelEdit,
@@ -452,7 +454,8 @@ pub struct PreviewModel {
     number: Option<u64>,
     body: Option<PreviewBody>,
     form: Option<PreviewForm>,
-    busy: bool,
+    pub(super) setup: Option<PreviewSetupForm>,
+    pub(super) busy: bool,
     starting: bool,
     watching: bool,
     sequence: u64,
@@ -483,6 +486,7 @@ impl PreviewModel {
         self.abandoned.extend(self.owned.take());
         self.number = None;
         self.form = None;
+        self.setup = None;
         self.busy = false;
         self.starting = false;
         self.watching = false;
@@ -491,6 +495,14 @@ impl PreviewModel {
 
     pub fn take_abandoned(&mut self) -> Vec<(PreviewIdentity, u64)> {
         std::mem::take(&mut self.abandoned)
+    }
+
+    pub fn number(&self) -> Option<u64> {
+        self.number
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.busy
     }
 
     pub fn previews(&self, number: u64) -> bool {
@@ -535,6 +547,7 @@ impl PreviewModel {
         }
         self.busy = false;
         self.form = None;
+        self.setup = None;
         self.body = Some(match opened {
             PreviewReview::Opened(opened) => PreviewBody::Open(opened),
             PreviewReview::Unavailable(reason) => PreviewBody::Unavailable(reason),
@@ -619,6 +632,11 @@ impl PreviewModel {
     fn configurable(&self) -> Option<&PreviewSettings> {
         let opened = self.idle_opened()?;
         opened.settings.as_ref().filter(|_| startable(&opened.session))
+    }
+
+    pub(super) fn configurable_identity(&self) -> Option<PreviewIdentity> {
+        self.configurable()?;
+        Some(self.idle_opened()?.identity.clone())
     }
 
     pub fn form(&self) -> Option<&PreviewForm> {

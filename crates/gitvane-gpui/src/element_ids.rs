@@ -2149,6 +2149,49 @@ pub const PR_PREVIEW_FORM_BACKEND_VARIABLE_ID: &str = "pr-preview-form-backend-v
 pub const PR_PREVIEW_FORM_BACKEND_ABOUT_ID: &str = "pr-preview-form-backend-about";
 pub const PR_PREVIEW_FORM_CANCEL_ID: &str = "pr-preview-form-cancel";
 pub const PR_PREVIEW_FORM_SAVE_ID: &str = "pr-preview-form-save";
+pub const PR_PREVIEW_FORM_SETUP_ID: &str = "pr-preview-form-setup";
+pub const PR_PREVIEW_SETUP_SELECTOR: &str = "pr-preview-setup";
+pub const PR_PREVIEW_SETUP_BODY_ID: &str = "pr-preview-setup-body";
+pub const PR_PREVIEW_SETUP_COMPOSE_ID: &str = "pr-preview-setup-compose";
+pub const PR_PREVIEW_SETUP_VALUES_ID: &str = "pr-preview-setup-values";
+pub const PR_PREVIEW_SETUP_CREATE_ID: &str = "pr-preview-setup-create";
+pub const PR_PREVIEW_SETUP_FILE_ID: &str = "pr-preview-setup-file";
+pub const PR_PREVIEW_SETUP_CLOSE_ID: &str = "pr-preview-setup-close";
+pub const PR_PREVIEW_SETUP_SAVE_ID: &str = "pr-preview-setup-save";
+pub const PR_PREVIEW_SETUP_IMAGE_IDS: [&str; 32] = [
+    "pr-preview-setup-image-0",
+    "pr-preview-setup-image-1",
+    "pr-preview-setup-image-2",
+    "pr-preview-setup-image-3",
+    "pr-preview-setup-image-4",
+    "pr-preview-setup-image-5",
+    "pr-preview-setup-image-6",
+    "pr-preview-setup-image-7",
+    "pr-preview-setup-image-8",
+    "pr-preview-setup-image-9",
+    "pr-preview-setup-image-10",
+    "pr-preview-setup-image-11",
+    "pr-preview-setup-image-12",
+    "pr-preview-setup-image-13",
+    "pr-preview-setup-image-14",
+    "pr-preview-setup-image-15",
+    "pr-preview-setup-image-16",
+    "pr-preview-setup-image-17",
+    "pr-preview-setup-image-18",
+    "pr-preview-setup-image-19",
+    "pr-preview-setup-image-20",
+    "pr-preview-setup-image-21",
+    "pr-preview-setup-image-22",
+    "pr-preview-setup-image-23",
+    "pr-preview-setup-image-24",
+    "pr-preview-setup-image-25",
+    "pr-preview-setup-image-26",
+    "pr-preview-setup-image-27",
+    "pr-preview-setup-image-28",
+    "pr-preview-setup-image-29",
+    "pr-preview-setup-image-30",
+    "pr-preview-setup-image-31",
+];
 pub const PR_PREVIEW_START_ID: &str = "pr-preview-start";
 pub const PR_PREVIEW_INSTALL_ID: &str = "pr-preview-install";
 pub const PR_PREVIEW_STOP_ID: &str = "pr-preview-stop";

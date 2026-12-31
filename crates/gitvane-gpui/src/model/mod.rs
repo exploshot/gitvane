@@ -163,6 +163,7 @@ mod preview_comparison;
 mod preview_components;
 mod preview_places;
 mod preview_runtime;
+mod preview_setup;
 mod project_picker;
 mod provider_card;
 mod provider_review;
@@ -630,6 +631,7 @@ pub use preview_places::{
     PreviewPlaces, PreviewViewport, halts_preview_page, reopens_preview_page, storable_route,
 };
 pub use preview_runtime::PreviewRuntimeState;
+pub use preview_setup::{PreviewSetupAction, PreviewSetupForm, PreviewSetupMenu};
 pub use provider_card::{
     CardTarget, CardValue, CardView, PillCardBody, ProviderReference, colour_code,
 };

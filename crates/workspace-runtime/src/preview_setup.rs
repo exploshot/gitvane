@@ -97,6 +97,7 @@ pub struct PreviewSetupChange {
     pub dockerfiles: Vec<(String, String)>,
     pub create_values: bool,
     pub values_file: Option<PathBuf>,
+    pub release: bool,
 }
 
 pub fn creatable_value(name: &str) -> bool {
@@ -342,7 +343,9 @@ impl PreviewService {
             let bytes = serde_json::to_vec(&values).map_err(|_| refused(UNREADABLE_VALUES))?;
             self.values.write(&identity.repository_identity, &bytes)?;
         }
-        stored.released_to.insert(identity.pull_request_id.clone());
+        if change.release || change.create_values || change.values_file.is_some() {
+            stored.released_to.insert(identity.pull_request_id.clone());
+        }
         self.store().keep_preview_setup(&stored)?;
         self.propose_again(repository_path, identity).await?;
         self.setup(repository_path, identity).await

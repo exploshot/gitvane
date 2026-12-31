@@ -1002,6 +1002,7 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
                 dockerfiles: dockerfiles.clone(),
                 create_values: *create,
                 values_file: values_file.clone(),
+                release: *save,
             };
             let changes = *save
                 || *create

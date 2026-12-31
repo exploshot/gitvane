@@ -1549,3 +1549,24 @@ pub const ABOUT_ROW_AGENT_POOL: About = [
     "Read-only here. Accounts are edited in Settings.",
     NEXT_RUN,
 ];
+
+pub const ABOUT_PREVIEW_COMPOSE: About = [
+    "The compose file of the pull request whose services start with the preview.",
+    "A file named for local or development use is chosen by itself.",
+    "Files for production, CI or tests are never chosen by themselves.",
+];
+pub const ABOUT_PREVIEW_DOCKERFILE: About = [
+    "The Dockerfile that builds an image no registry holds.",
+    "A build command in the project that names this image is used by itself.",
+    "From a registry downloads the image instead.",
+];
+pub const ABOUT_PREVIEW_VALUES: About = [
+    "Variables the compose file needs that the repository does not set.",
+    "Create makes random passwords, secrets and salts; a file supplies the rest.",
+    "They stay in the keychain, and the code of this pull request can read them.",
+];
+pub const ABOUT_PREVIEW_VALUE: About = [
+    "A variable a service needs to start.",
+    "Its content is never shown or written into the repository.",
+    "Only pull requests you save this for receive it.",
+];

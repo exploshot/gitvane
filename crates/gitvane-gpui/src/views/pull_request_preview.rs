@@ -22,6 +22,7 @@ use workspace_runtime::preview_adapter::{
     PREVIEW_ADAPTER_CHANNEL, adapter_script, files_script, focus_script,
 };
 use workspace_runtime::preview_routes::PreviewFileRoutes;
+use workspace_runtime::preview_setup::{PreviewSetup, PreviewSetupChange};
 
 use super::RepositoryView;
 use super::external_browser::open_external;
@@ -33,13 +34,15 @@ use crate::jobs::{
 };
 use crate::model::{
     ComparisonAction, ComparisonView, PreviewAction, PreviewComparison, PreviewComponents,
-    PreviewFile, PreviewModel, PreviewPanelView, PreviewPlaces, PreviewSide, PreviewTarget,
-    PreviewViewport, RepositoryPullRequestsAction, halts_preview_page, preview_export_result,
-    preview_pair_refusal, preview_rejection_line, reopens_preview_page,
+    PreviewFile, PreviewModel, PreviewPanelView, PreviewPlaces, PreviewSetupAction, PreviewSide,
+    PreviewTarget, PreviewViewport, RepositoryPullRequestsAction, halts_preview_page,
+    preview_export_result, preview_pair_refusal, preview_rejection_line, reopens_preview_page,
 };
 use crate::organisms::{
     PreviewDock, RepositoryPullRequestsHandler, discard_confirmation, preview_configuration_dialog,
+    preview_setup_dialog,
 };
+use crate::picker::{file_options, picked_paths};
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
 
@@ -410,6 +413,7 @@ impl PullRequestPreviewHost {
                     );
                 }
             }
+            PreviewAction::Setup(step) => self.preview_setup_step(side, step, cx),
             PreviewAction::Edit(field, text) => model.edit_form(field, text),
             PreviewAction::CancelEdit => model.cancel_form(),
             PreviewAction::Save => match model.begin_save() {
@@ -610,8 +614,13 @@ impl PullRequestPreviewHost {
             );
         }
         PREVIEW_SIDES.into_iter().find_map(|side| {
-            let form = self.preview_side(side).form()?;
-            Some(preview_configuration_dialog(form, side, &self.modal.focus, on_action))
+            let model = self.preview_side(side);
+            let form = model.form()?;
+            let focus = &self.modal.focus;
+            Some(match model.setup() {
+                Some(setup) => preview_setup_dialog(setup, model.is_busy(), side, focus, on_action),
+                None => preview_configuration_dialog(form, side, focus, on_action),
+            })
         })
     }
 
@@ -1175,6 +1184,118 @@ impl PullRequestPreviewHost {
             }
             None => messages.dismiss_group(&group, cx),
         });
+    }
+
+    fn preview_setup_step(
+        &mut self,
+        side: PreviewSide,
+        step: PreviewSetupAction,
+        cx: &mut Context<Self>,
+    ) {
+        let model = self.preview_side_mut(side);
+        let change = match step {
+            PreviewSetupAction::Open => {
+                if let Some(identity) = model.begin_setup() {
+                    let read = self.runtime.preview_setup(self.path.clone(), identity);
+                    self.finish_preview_setup(side, read, cx);
+                }
+                return cx.notify();
+            }
+            PreviewSetupAction::Menu(menu) => {
+                model.open_setup_menu(menu);
+                return cx.notify();
+            }
+            PreviewSetupAction::Close => return self.close_preview_setup(side, cx),
+            PreviewSetupAction::TakeFile => return self.take_preview_values(side, cx),
+            PreviewSetupAction::ChooseCompose(file) => {
+                PreviewSetupChange { compose_file: Some(file), ..PreviewSetupChange::default() }
+            }
+            PreviewSetupAction::ChooseDockerfile(image, dockerfile) => PreviewSetupChange {
+                dockerfiles: vec![(image, dockerfile)],
+                ..PreviewSetupChange::default()
+            },
+            PreviewSetupAction::CreateValues => PreviewSetupChange {
+                create_values: true,
+                release: true,
+                ..PreviewSetupChange::default()
+            },
+            PreviewSetupAction::Save => {
+                PreviewSetupChange { release: true, ..PreviewSetupChange::default() }
+            }
+        };
+        let close = change.release && !change.create_values;
+        self.save_preview_setup(side, change, close, cx);
+    }
+
+    fn save_preview_setup(
+        &mut self,
+        side: PreviewSide,
+        change: PreviewSetupChange,
+        close: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let model = self.preview_side_mut(side);
+        if let Some(identity) = model.begin_setup_change(close) {
+            let saved = self.runtime.preview_save_setup(self.path.clone(), identity, change);
+            self.finish_preview_setup(side, saved, cx);
+        }
+        cx.notify();
+    }
+
+    fn finish_preview_setup(
+        &mut self,
+        side: PreviewSide,
+        request: impl Future<Output = Result<PreviewSetup>> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let sequence = self.preview_side(side).sequence();
+        self.spawn_tracked(copy::JOB_CONFIGURING_PREVIEW, request, cx, move |view, outcome, cx| {
+            let model = view.preview_side_mut(side);
+            match outcome {
+                Ok(setup) => {
+                    model.apply_setup(sequence, setup);
+                    if model.setup().is_some_and(|form| form.close_when_saved) {
+                        view.close_preview_setup(side, cx);
+                    }
+                }
+                Err(error) => {
+                    model.fail(sequence);
+                    view.report_operation_error(copy::PREVIEW_SETUP_FAILED, &error, cx);
+                }
+            }
+            cx.notify();
+        });
+    }
+
+    fn take_preview_values(&mut self, side: PreviewSide, cx: &mut Context<Self>) {
+        let prompt = file_options(copy::PREVIEW_SETUP_FILE_PROMPT, false);
+        let picked = cx.prompt_for_paths(prompt);
+        let messages = self.messages.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let path = picked_paths(picked, &messages, cx).await.into_iter().next();
+            let (Some(path), Some(view)) = (path, this.upgrade()) else { return };
+            view.update(cx, |view, cx| {
+                let change = PreviewSetupChange {
+                    values_file: Some(path),
+                    release: true,
+                    ..PreviewSetupChange::default()
+                };
+                view.save_preview_setup(side, change, false, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn close_preview_setup(&mut self, side: PreviewSide, cx: &mut Context<Self>) {
+        let model = self.preview_side_mut(side);
+        let number = model.number();
+        if model.close_setup() {
+            model.cancel_form();
+            if let Some(number) = number {
+                self.preview_action(side, PreviewAction::Open(number), cx);
+            }
+        }
+        cx.notify();
     }
 
     fn finish_preview<T: 'static>(

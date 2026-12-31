@@ -22,6 +22,7 @@ use workspace_runtime::preview::{
 use workspace_runtime::preview_adapter::read_report;
 use workspace_runtime::preview_images::preview_image_plan;
 use workspace_runtime::preview_routes::PreviewFileRoutes;
+use workspace_runtime::preview_setup::{PreviewSetup, PreviewSetupChange};
 
 use crate::model::{preview_edit_result, preview_rejection_line, storable_route};
 
@@ -212,6 +213,23 @@ pub async fn configuration_has_comments(
     service.configuration_has_comments(repository_text(&path)?).await?.map_err(|rejection| {
         Error::Validation { reason: preview_rejection_line(rejection).to_owned() }
     })
+}
+
+pub async fn setup(
+    service: Arc<PreviewService>,
+    path: PathBuf,
+    identity: PreviewIdentity,
+) -> Result<PreviewSetup> {
+    service.setup(repository_text(&path)?, &identity).await
+}
+
+pub async fn save_setup(
+    service: Arc<PreviewService>,
+    path: PathBuf,
+    identity: PreviewIdentity,
+    change: PreviewSetupChange,
+) -> Result<PreviewSetup> {
+    service.save_setup(repository_text(&path)?, &identity, change).await
 }
 
 pub async fn edit(

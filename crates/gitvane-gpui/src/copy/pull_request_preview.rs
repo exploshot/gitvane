@@ -115,6 +115,20 @@ pub const PREVIEW_EXPORT_EXISTS: &str =
     "This repository already has a preview configuration. Edit that file instead.";
 pub const PREVIEW_EXPORT_REJECTED: &str = "The preview configuration is not valid.";
 pub const PREVIEW_CONFIGURE: &str = "Edit configuration";
+pub const PREVIEW_SETUP: &str = "Set up the backend";
+pub const PREVIEW_SETUP_COMPOSE: &str = "Compose file";
+pub const PREVIEW_SETUP_DOCKERFILE: &str = "Dockerfile for";
+pub const PREVIEW_SETUP_VALUES: &str = "Values";
+pub const PREVIEW_SETUP_FOUND_IN: &str = "Found in";
+pub const PREVIEW_SETUP_MISSING: &str = "Missing";
+pub const PREVIEW_SETUP_CREATED: &str = "Created here";
+pub const PREVIEW_SETUP_TAKEN: &str = "Taken from a file";
+pub const PREVIEW_SETUP_REGISTRY: &str = "From a registry";
+pub const PREVIEW_SETUP_CREATE: &str = "Create";
+pub const PREVIEW_SETUP_TAKE_FILE: &str = "Take from a file…";
+pub const PREVIEW_SETUP_FILE_PROMPT: &str = "Choose a file with NAME=value lines";
+pub const PREVIEW_SETUP_NOTICE: &str = "The code of this pull request can read these values.";
+pub const PREVIEW_SETUP_FAILED: &str = "Could not set up the preview backend";
 pub const PREVIEW_CONFIGURE_HELP: &str = "Saved in .gitvane/preview.yaml in this checkout. Approve the changes before you start the preview.";
 pub const PREVIEW_CONFIGURE_REMOVES_COMMENTS: &str =
     "Saving removes the comments from .gitvane/preview.yaml.";

@@ -15,6 +15,7 @@ use shared_types::preview_services::{
 use store::SqlStore;
 use store::guest_layer_cache::GuestLayerCache;
 
+use crate::agent_run_microvm::LayerBuildStopped;
 use crate::blocking::run_blocking;
 use crate::preview_images::{PreviewImagePlan, image_architecture};
 use crate::preview_service_disk::{ServiceDiskHost, ServiceImage, image_document};
@@ -49,6 +50,7 @@ pub trait PreviewServiceStarter: Send + Sync {
         &'a self,
         plan: &'a PreviewImagePlan,
         directory: String,
+        stopped: LayerBuildStopped,
     ) -> PreviewServicesPreparation<'a>;
 }
 
@@ -59,6 +61,7 @@ impl PreviewServiceStarter for UnavailableServiceStarter {
         &'a self,
         _plan: &'a PreviewImagePlan,
         _directory: String,
+        _stopped: LayerBuildStopped,
     ) -> PreviewServicesPreparation<'a> {
         Box::pin(async { Ok(Err(PreviewUnavailable::ServiceGuestImage)) })
     }
@@ -114,6 +117,7 @@ impl PreviewServiceStarter for NativeServiceStarter {
         &'a self,
         plan: &'a PreviewImagePlan,
         directory: String,
+        stopped: LayerBuildStopped,
     ) -> PreviewServicesPreparation<'a> {
         Box::pin(async move {
             let manifest = crate::guest_layers::base_manifest(&self.data_dir)?;
@@ -135,7 +139,7 @@ impl PreviewServiceStarter for NativeServiceStarter {
                 store: Arc::clone(&self.store),
                 gateway: (self.install_gateways)(&[])?,
             };
-            let disk = host.service_disk(images).await?;
+            let disk = host.service_disk(images, stopped).await?;
             Ok(Ok(PreviewServicesLaunch { disk, plan: guest_plan, names, directory }))
         })
     }

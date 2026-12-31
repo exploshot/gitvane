@@ -15,7 +15,7 @@ use shared_types::preview_services::PREVIEW_SERVICES_VM_MEMORY_BYTES;
 use store::SqlStore;
 use store::guest_layer_cache::{GuestLayerCache, PreviewServiceDisk};
 
-use crate::agent_run_microvm::{LayerBuild, MicroVmBundle};
+use crate::agent_run_microvm::{LayerBuild, LayerBuildStopped, MicroVmBundle};
 use crate::blocking::run_blocking;
 use crate::guest_layers::NIX_BUILDER_LAYER_NAME;
 
@@ -33,6 +33,7 @@ const LAYOUT_INDEX_FILE: &str = "index.json";
 const MANIFEST_MEDIA_TYPE: &str = "application/vnd.oci.image.manifest.v1+json";
 const MAX_DOCUMENT_BYTES: u64 = 4 * 1024 * 1024;
 const GIBIBYTE: u64 = 1024 * 1024 * 1024;
+const DISK_MANIFEST_ROOM_BYTES: u64 = 64 * 1024 * 1024;
 const BUILD_SCRATCH_RESERVE_BYTES: u64 = 4 * GIBIBYTE;
 const BUILD_SCRATCH_MAX_BYTES: u64 = 16 * GIBIBYTE;
 const UNPACKED_PER_STORED_BYTE: u64 = 4;
@@ -173,7 +174,11 @@ impl ServiceDiskHost {
         run_blocking(DISK_OPERATION, move || cached_disk(&data_dir, &key)).await
     }
 
-    pub async fn service_disk(&self, images: Vec<ServiceImage>) -> Result<GuestLayerDisk> {
+    pub async fn service_disk(
+        &self,
+        images: Vec<ServiceImage>,
+        stopped: LayerBuildStopped,
+    ) -> Result<GuestLayerDisk> {
         let manifest = crate::guest_layers::base_manifest(&self.data_dir)?;
         let revision = manifest
             .nixpkgs_revision()
@@ -197,7 +202,7 @@ impl ServiceDiskHost {
         if let Some(disk) = self.cached(&key).await? {
             return Ok(disk);
         }
-        self.build(images, &key, &revision, builder).await?;
+        self.build(images, &key, &revision, (builder, stopped)).await?;
         self.cached(&key).await?.ok_or_else(|| refused(MicroVmRefusal::GuestLayerUnavailable))
     }
 
@@ -206,7 +211,7 @@ impl ServiceDiskHost {
         images: Vec<ServiceImage>,
         key: &str,
         revision: &str,
-        builder: GuestLayerDisk,
+        (builder, stopped): (GuestLayerDisk, LayerBuildStopped),
     ) -> Result<()> {
         let names: Vec<_> = images.iter().map(|image| image.service.as_str()).collect();
         let arguments =
@@ -222,6 +227,8 @@ impl ServiceDiskHost {
             arguments,
             builder,
             progress: Arc::new(|_| Ok(())),
+            stopped,
+            output_limit: MAX_PREVIEW_SERVICE_DISK_BYTES.saturating_add(DISK_MANIFEST_ROOM_BYTES),
         };
         let data_dir = self.data_dir.clone();
         let output = bundle

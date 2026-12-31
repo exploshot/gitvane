@@ -1,10 +1,13 @@
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, PreviewImageRefusal};
 use shared_types::preview_images::{PreviewImageBlob, PreviewImagePin};
+use std::sync::Arc;
 use store::guest_layer_cache::GuestLayerCache;
+use workspace_runtime::agent_run_microvm::{BuilderWatch, LAYER_BUILD_DIRECTORY};
 use workspace_runtime::preview_service_disk::{
     ServiceImage, service_disk_key, write_image_layouts,
 };
+use workspace_runtime::user_layers::remove_unfinished_builds;
 
 const MANIFEST_TYPE: &str = "application/vnd.docker.distribution.manifest.v2+json";
 
@@ -65,4 +68,32 @@ fn downloaded_images_become_one_layout_per_service_and_changed_content_is_refuse
         refused,
         Error::PreviewImage { refusal: PreviewImageRefusal::DigestMismatch, .. }
     ));
+}
+
+#[test]
+fn a_build_is_stopped_by_the_person_and_by_too_much_output() {
+    let folder = tempfile::tempdir().expect("folder");
+    std::fs::write(folder.path().join("layer.squashfs"), [1_u8; 16]).expect("output");
+    let watch = |limit, stop: bool| BuilderWatch {
+        folder: folder.path().to_path_buf(),
+        limit,
+        stopped: Arc::new(move || stop),
+    };
+    watch(16, false).check().expect("within the limit");
+    assert!(watch(15, false).check().is_err());
+    assert!(matches!(watch(16, true).check(), Err(Error::PreviewStartStopped)));
+}
+
+#[test]
+fn an_unfinished_build_is_removed_only_while_nothing_builds() {
+    let data = tempfile::tempdir().expect("data");
+    let builds = data.path().join(LAYER_BUILD_DIRECTORY);
+    std::fs::create_dir_all(builds.join("left")).expect("leftover");
+    let cache = GuestLayerCache::new(data.path()).expect("cache");
+    let running = cache.fetch_operation().expect("operation");
+    remove_unfinished_builds(data.path()).expect("sweep");
+    assert!(builds.exists());
+    drop(running);
+    remove_unfinished_builds(data.path()).expect("sweep");
+    assert!(!builds.exists());
 }

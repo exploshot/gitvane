@@ -27,6 +27,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use store::open_app_sql_store;
+use workspace_runtime::agent_run_microvm::LayerBuildStopped;
 use workspace_runtime::preview::{
     PreviewClock, PreviewGuest, PreviewGuestLauncher, PreviewGuestLimits, PreviewGuestStop,
     PreviewLaunchRequest, PreviewPairStart, PreviewService, prepare_preview_workspace_recorded,
@@ -1703,6 +1704,7 @@ const COMPOSE: &str = "services:\n  web:\n    build: ./web\n    ports: [\"8080:5
 
 struct FakeServiceStarter {
     refusal: Option<PreviewUnavailable>,
+    builds_until_stopped: bool,
 }
 
 impl PreviewServiceStarter for FakeServiceStarter {
@@ -1710,11 +1712,18 @@ impl PreviewServiceStarter for FakeServiceStarter {
         &'a self,
         plan: &'a PreviewImagePlan,
         directory: String,
+        stopped: LayerBuildStopped,
     ) -> PreviewServicesPreparation<'a> {
         let names = plan.services.iter().map(|service| service.name.clone()).collect();
         Box::pin(async move {
             if let Some(reason) = self.refusal {
                 return Ok(Err(reason));
+            }
+            while self.builds_until_stopped {
+                if stopped() {
+                    return Err(shared_errors::Error::PreviewStartStopped);
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
             let disk = GuestLayerDisk::new(
                 "user".to_owned(),
@@ -1731,11 +1740,20 @@ fn services_fixture(
     launcher: Arc<FakeLauncher>,
     refusal: Option<PreviewUnavailable>,
 ) -> LaunchFixture {
+    let starter = FakeServiceStarter { refusal, builds_until_stopped: false };
+    services_fixture_with(launcher, starter, COMPOSE)
+}
+
+fn services_fixture_with(
+    launcher: Arc<FakeLauncher>,
+    starter: FakeServiceStarter,
+    compose: &str,
+) -> LaunchFixture {
     let mut fixture = launch_fixture_from(
         Arc::clone(&launcher),
         Arc::new(FakeClock::new()),
         false,
-        &[("compose.yaml", COMPOSE), ("web/package.json", "{\"scripts\":{\"dev\":\"vite\"}}")],
+        &[("compose.yaml", compose), ("web/package.json", "{\"scripts\":{\"dev\":\"vite\"}}")],
     );
     let PreviewConfigurationOutcome::Draft(draft) = preview_configuration(
         &fixture.request.repository_path,
@@ -1747,7 +1765,11 @@ fn services_fixture(
     ) else {
         panic!("expected a detected draft");
     };
-    let configured = PreviewProposal { recipe: draft.proposal.recipe, ..proposal() };
+    let mut recipe = draft.proposal.recipe;
+    for service in recipe.iter_mut().flat_map(|recipe| &mut recipe.services) {
+        service.refusals.clear();
+    }
+    let configured = PreviewProposal { recipe, ..proposal() };
     put_proposal(&fixture.store, fixture.identity.clone(), configured.clone()).expect("proposal");
     fixture
         .service
@@ -1768,7 +1790,7 @@ fn services_fixture(
             Arc::new(FakeClock::new()),
             Arc::new(InstalledGuestLayers),
         )
-        .with_service_starter(Arc::new(FakeServiceStarter { refusal })),
+        .with_service_starter(Arc::new(starter)),
     );
     fixture
 }
@@ -1797,6 +1819,41 @@ async fn services_the_installed_image_cannot_run_are_refused_before_the_start() 
     let fixture = services_fixture(Arc::clone(&launcher), Some(refusal));
     let outcome = fixture.service.start(fixture.request.clone()).await.expect("start");
     assert!(matches!(outcome, PreviewStartOutcome::Unavailable(reason) if reason == refusal));
+    assert!(launcher.launches.lock().expect("launches").is_empty());
+}
+
+#[tokio::test]
+async fn stop_interrupts_a_running_disk_build() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let starter = FakeServiceStarter { refusal: None, builds_until_stopped: true };
+    let fixture = services_fixture_with(Arc::clone(&launcher), starter, COMPOSE);
+    let service = Arc::clone(&fixture.service);
+    let request = fixture.request.clone();
+    let start = tokio::spawn(async move { service.start(request).await });
+    let generation = loop {
+        if let PreviewSessionOutcome::Session(session) =
+            fixture.service.session(fixture.identity.clone()).expect("session")
+        {
+            break session.generation;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    };
+    fixture.service.stop(fixture.identity.clone(), generation).expect("stop");
+    let outcome = start.await.expect("join").expect("start");
+    assert!(matches!(outcome, PreviewStartOutcome::Unavailable(PreviewUnavailable::Session)));
+    assert!(launcher.launches.lock().expect("launches").is_empty());
+}
+
+#[tokio::test]
+async fn a_service_this_version_refuses_is_named() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let starter = FakeServiceStarter { refusal: None, builds_until_stopped: false };
+    let compose = COMPOSE.replace("postgres:16", "postgres:16\n    privileged: true");
+    let fixture = services_fixture_with(Arc::clone(&launcher), starter, &compose);
+    let error = fixture.service.start(fixture.request.clone()).await.expect_err("refused");
+    assert!(
+        matches!(&error, shared_errors::Error::PreviewServiceRefused { service, .. } if service == "db")
+    );
     assert!(launcher.launches.lock().expect("launches").is_empty());
 }
 

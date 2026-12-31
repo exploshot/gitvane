@@ -659,6 +659,16 @@ impl GuestLayerCache {
         self.operation_lock(FlockOperation::LockShared)
     }
 
+    pub fn idle_operation(&self) -> Result<Option<GuestLayerOperation>> {
+        let lock =
+            self.root.open(Path::new(OPERATION_LOCK_FILE), OFlags::RDWR | OFlags::CREATE, false)?;
+        match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => Ok(Some(GuestLayerOperation { _lock: lock })),
+            Err(rustix::io::Errno::AGAIN) => Ok(None),
+            Err(_) => Err(unavailable()),
+        }
+    }
+
     pub fn mark_fetching(&self, artifact_digest: &str) -> Result<GuestLayerFetchMarker> {
         let lock = self.fetch_lock(artifact_digest)?;
         flock(&lock, FlockOperation::LockShared).map_err(|_| unavailable())?;

@@ -75,6 +75,10 @@ const DEFAULT_RUNTIME: Duration = Duration::from_secs(3600);
 const BUILDER_FENCE: u64 = 1;
 const BUILDER_STOP_GRACE: Duration = Duration::from_secs(5);
 const BUILDER_OUTPUT_UPDATES: usize = 256;
+pub const LAYER_BUILD_DIRECTORY: &str = "layer-builds";
+const BUILDER_CHECK_INTERVAL: Duration = Duration::from_millis(500);
+const BUILDER_FOLDER_ENTRY_LIMIT: usize = 100_000;
+const BUILDER_MANIFEST_ROOM_BYTES: u64 = 64 * 1024 * 1024;
 const BUILDER_PROGRAM: &str = "/bin/gitvane-layer-build";
 const BUILDER_NAME_FLAG: &str = "--name";
 const BUILDER_REVISION_FLAG: &str = "--nixpkgs-revision";
@@ -151,7 +155,11 @@ pub struct LayerBuild {
     pub arguments: Vec<OsString>,
     pub builder: GuestLayerDisk,
     pub progress: LayerBuildProgress,
+    pub stopped: LayerBuildStopped,
+    pub output_limit: u64,
 }
+
+pub type LayerBuildStopped = Arc<dyn Fn() -> bool + Send + Sync>;
 
 pub type LayerBuildProgress = Arc<dyn Fn(UserLayerBuildStage) -> Result<()> + Send + Sync>;
 
@@ -161,6 +169,52 @@ struct BuilderSessionRun<'a> {
     store: &'a SqlStore,
     max_runtime: Duration,
     progress: LayerBuildProgress,
+    watch: BuilderWatch,
+}
+
+pub struct BuilderWatch {
+    pub folder: PathBuf,
+    pub limit: u64,
+    pub stopped: LayerBuildStopped,
+}
+
+impl BuilderWatch {
+    pub fn check(&self) -> Result<()> {
+        if (self.stopped)() {
+            return Err(Error::PreviewStartStopped);
+        }
+        if folder_bytes(&self.folder)? > self.limit {
+            return Err(artifact_error(MicroVmRefusal::DiskLimit));
+        }
+        Ok(())
+    }
+}
+
+fn folder_bytes(root: &Path) -> Result<u64> {
+    let unreadable = |_: std::io::Error| artifact_error(MicroVmRefusal::UnsafeWorktree);
+    let mut pending = vec![root.to_path_buf()];
+    let mut bytes = 0_u64;
+    let mut entries = 0_usize;
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(directory).map_err(unreadable)? {
+            let entry = entry.map_err(unreadable)?;
+            entries += 1;
+            if entries > BUILDER_FOLDER_ENTRY_LIMIT {
+                return Err(artifact_error(MicroVmRefusal::DiskLimit));
+            }
+            let metadata = match entry.metadata() {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(unreadable(error)),
+            };
+            if metadata.is_dir() {
+                pending.push(entry.path());
+            } else {
+                bytes = bytes.saturating_add(metadata.len());
+            }
+        }
+    }
+    Ok(bytes)
 }
 
 pub fn builder_output_tail(output: &[u8]) -> Result<String> {
@@ -365,6 +419,9 @@ impl MicroVmBundle {
             arguments: builder_arguments(request, revision)?,
             builder,
             progress,
+            stopped: Arc::new(|| false),
+            output_limit: crate::user_layers::MAX_USER_DISK_BYTES
+                .saturating_add(BUILDER_MANIFEST_ROOM_BYTES),
         };
         self.run_layer_builder(store, gateway, build, |_| std::future::ready(Ok(()))).await
     }
@@ -376,22 +433,21 @@ impl MicroVmBundle {
         build: LayerBuild,
         prepare: impl FnOnce(PathBuf) -> F + Send,
     ) -> Result<BuiltUserLayerOutput> {
-        let LayerBuild { task_ref, arguments, builder, progress } = build;
+        let LayerBuild { task_ref, arguments, builder, progress, stopped, output_limit } = build;
+        let builds = secure_directory(self.app_data_dir.join(LAYER_BUILD_DIRECTORY))?;
         let ServiceRun { root, checkout, worktree, mut record, lease: run_lease } =
-            prepare_service_run(
-                &self.app_data_dir,
-                store.as_ref(),
-                RunKind::UserLayerBuild,
-                task_ref,
-                None,
-            )
-            .await?;
+            prepare_service_run(&builds, store.as_ref(), RunKind::UserLayerBuild, task_ref, None)
+                .await?;
         let layer = worktree.canonical_path.join(BUILDER_LAYER_FILE);
         let manifest = worktree.canonical_path.join(BUILDER_MANIFEST_FILE);
         let max_runtime = self.limits.runtime();
         let lease = Arc::clone(&root);
         let result = async {
             prepare(worktree.canonical_path.clone()).await?;
+            let folder = worktree.canonical_path.clone();
+            let limit = folder_bytes(&folder)?.saturating_add(output_limit);
+            let watch = BuilderWatch { folder, limit, stopped };
+            watch.check()?;
             let (spec, services) = self.service_session(
                 &store,
                 gateway,
@@ -408,6 +464,7 @@ impl MicroVmBundle {
                     store: store.as_ref(),
                     max_runtime,
                     progress,
+                    watch,
                 },
             )
             .await
@@ -433,7 +490,7 @@ impl MicroVmBundle {
         services: SessionServices,
         run: BuilderSessionRun<'_>,
     ) -> Result<()> {
-        let BuilderSessionRun { arguments, record, store, max_runtime, progress } = run;
+        let BuilderSessionRun { arguments, record, store, max_runtime, progress, watch } = run;
         let profile =
             WorkerProcessProfile::new(PathBuf::from(BUILDER_PROGRAM), arguments, Vec::new())
                 .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestProtocol))?;
@@ -463,9 +520,15 @@ impl MicroVmBundle {
             let run = session.run_guest_task(&task);
             tokio::pin!(run);
             let mut events_open = true;
+            let mut checks = tokio::time::interval(BUILDER_CHECK_INTERVAL);
             loop {
                 tokio::select! {
                     result = &mut run => break result,
+                    _ = checks.tick() => {
+                        if let Err(error) = watch.check() {
+                            break Err(error);
+                        }
+                    }
                     event = events.recv(), if events_open => match event {
                         Some(SessionEvent::Stdout { .. } | SessionEvent::Stderr { .. }) => {
                             progress(UserLayerBuildStage::Building)?;

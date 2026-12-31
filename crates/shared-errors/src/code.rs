@@ -670,6 +670,8 @@ define_error_codes! {
     Error::PreviewGuestBinaryMissing { .. } => "preview_guest_binary_missing", Unavailable,
     Error::PreviewImage { .. } => "preview_image_refused", Refused,
     Error::PreviewServiceFailed { .. } => "preview_service_failed", Unavailable,
+    Error::PreviewServiceRefused { .. } => "preview_service_refused", Refused,
+    Error::PreviewStartStopped => "preview_start_stopped", Refused,
     Error::MultiplanRevisionStale { .. } => "multiplan_revision_stale", Conflict,
     Error::HistoryIndexRetry { reason: HistoryIndexRetry::ReferencesChanged } => "history_index_references_changed", Busy,
     Error::HistoryIndexRetry { .. } => "history_index_retry", Busy,

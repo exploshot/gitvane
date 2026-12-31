@@ -34,6 +34,7 @@ use shared_types::repository_configuration::{ConfigurationScope, ResolutionConte
 use store::{LocalDirectoryPath, RecordId, SqlStore, StoredPreviewPlace};
 use tokio::sync::{OnceCell, watch};
 
+use crate::agent_run_microvm::LayerBuildStopped;
 use crate::blocking::run_blocking;
 use crate::guest_layers::{BASE_LAYER_NAME, NIX_BUILDER_LAYER_NAME};
 use crate::jobs::{GitOperationKind, GitScheduler, mutation_submission_job, named_job_for_scope};
@@ -187,6 +188,20 @@ fn invalid() -> Error {
 
 fn state_error() -> Error {
     Error::Ipc { detail: PREVIEW_STATE_POISONED.to_owned() }
+}
+
+fn build_stopped(
+    live: Arc<Mutex<BTreeMap<PreviewIdentity, PreviewWorkspace>>>,
+    stops: watch::Receiver<()>,
+    identity: &PreviewIdentity,
+) -> LayerBuildStopped {
+    let identity = identity.clone();
+    Arc::new(move || {
+        let preparing = live.lock().is_ok_and(|live| {
+            matches!(live.get(&identity), Some(PreviewWorkspace::Preparing { cancelled: false }))
+        });
+        !preparing || stops.has_changed().is_ok_and(|changed| changed)
+    })
 }
 
 fn finish_cleanup<T>(operation: Result<T>, cleanup: Result<()>) -> Result<T> {
@@ -459,6 +474,9 @@ impl PreviewService {
         guest_layers: Arc<dyn PreviewGuestLayers>,
         install_gateways: Arc<InstallGatewayFactory>,
     ) -> Self {
+        if let Err(error) = crate::user_layers::remove_unfinished_builds(app_data_dir) {
+            tracing::error!(%error, "unfinished disk builds were not removed");
+        }
         let service_starter: Arc<dyn PreviewServiceStarter> = match resource_dir {
             Some(resources) => Arc::new(NativeServiceStarter {
                 data_dir: app_data_dir.to_path_buf(),
@@ -754,7 +772,12 @@ impl PreviewService {
         Ok(())
     }
 
-    fn fail_preparation(&self, session: &PreviewSession, cleanup_error: bool) -> Result<()> {
+    fn fail_preparation(
+        &self,
+        session: &PreviewSession,
+        failure: PreviewFailure,
+        cleanup_error: bool,
+    ) -> Result<()> {
         let recovery =
             self.drain_recorded_residue(&session.identity, session.generation, false, false);
         let cleanup_error = cleanup_error || recovery.is_err();
@@ -779,7 +802,7 @@ impl PreviewService {
                 session.identity.clone(),
                 session.generation,
                 PreviewPhase::Failed,
-                Some(PreviewFailure::Workspace),
+                Some(failure),
                 None,
                 cleanup_error,
             )?;
@@ -1927,21 +1950,13 @@ impl PreviewService {
                 preview_image_plan(self, &request.repository_path, identity).await?
             }
         };
-        let services = match planned {
-            Some(plan) => {
-                let approved = proposal.digest().map_err(|_| invalid())?;
-                if !plan.configuration_approved || plan.proposal_sha256 != approved {
-                    return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Authorization));
-                }
-                self.guest_layers.ensure(&SERVICE_LAYERS).await?;
-                let directory = proposal.project_root.clone();
-                match self.service_starter.prepare(&plan, directory).await? {
-                    Ok(services) => Some(services),
-                    Err(reason) => return Ok(PreviewStartOutcome::Unavailable(reason)),
-                }
+        if let Some(plan) = &planned {
+            let approved = proposal.digest().map_err(|_| invalid())?;
+            if !plan.configuration_approved || plan.proposal_sha256 != approved {
+                return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Authorization));
             }
-            None => None,
-        };
+            self.guest_layers.ensure(&SERVICE_LAYERS).await?;
+        }
         let session = {
             let mut live = self.live.lock().map_err(|_| state_error())?;
             if stopped.has_changed().map_err(|_| state_error())? {
@@ -2030,12 +2045,14 @@ impl PreviewService {
             Ok(Ok(workspace)) => workspace,
             Ok(Err(error)) => {
                 let cleanup_error = matches!(error, Error::LocalCheckCleanupFailed { .. });
-                return finish_cleanup(Err(error), self.fail_preparation(&session, cleanup_error));
+                let failed =
+                    self.fail_preparation(&session, PreviewFailure::Workspace, cleanup_error);
+                return finish_cleanup(Err(error), failed);
             }
             Err(error) => {
                 return finish_cleanup(
                     Err(Error::Ipc { detail: error.to_string() }),
-                    self.fail_preparation(&session, true),
+                    self.fail_preparation(&session, PreviewFailure::Workspace, true),
                 );
             }
         };
@@ -2060,6 +2077,31 @@ impl PreviewService {
                 );
             }
         }
+        let services = match planned {
+            Some(plan) => {
+                let halt =
+                    build_stopped(Arc::clone(&self.live), stopped.clone(), &session.identity);
+                let directory = launch_proposal.project_root.clone();
+                match self.service_starter.prepare(&plan, directory, halt).await {
+                    Ok(Ok(services)) => Some(services),
+                    Ok(Err(reason)) => {
+                        self.discard_preparation(session, workspace, PreviewStopReason::Cancelled)?;
+                        return Ok(PreviewStartOutcome::Unavailable(reason));
+                    }
+                    Err(Error::PreviewStartStopped) => {
+                        self.discard_preparation(session, workspace, PreviewStopReason::Cancelled)?;
+                        return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
+                    }
+                    Err(error) => {
+                        drop(workspace);
+                        let failed =
+                            self.fail_preparation(&session, PreviewFailure::Service, false);
+                        return finish_cleanup(Err(error), failed);
+                    }
+                }
+            }
+            None => None,
+        };
         let cancelled = {
             let mut live = self.live.lock().map_err(|_| state_error())?;
             let cancelled = matches!(

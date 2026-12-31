@@ -23,7 +23,7 @@ const SHA256_BYTES: usize = 32;
 const HEX_PAIR_BYTES: usize = 2;
 const HEX_RADIX: u32 = 16;
 const MAX_USER_MANIFEST_BYTES: u64 = 1024 * 1024;
-const MAX_USER_DISK_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+pub(crate) const MAX_USER_DISK_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const USER_DISK_FORMAT: &str = "squashfs";
 const USER_DISK_DEVICE: &str = "/dev/vdg";
 const USER_MOUNT_POINT: &str = "/run/gitvane/layers/user";
@@ -149,6 +149,16 @@ pub fn verified_attachment(
         .with_lease(Arc::new(lease)),
         attachment,
     )))
+}
+
+pub fn remove_unfinished_builds(data_dir: &Path) -> Result<()> {
+    let builds = data_dir.join(crate::agent_run_microvm::LAYER_BUILD_DIRECTORY);
+    if !builds.try_exists().map_err(|_| unavailable())? {
+        return Ok(());
+    }
+    let cache = GuestLayerCache::new(data_dir)?;
+    let Some(_idle) = cache.idle_operation()? else { return Ok(()) };
+    std::fs::remove_dir_all(builds).map_err(|_| unavailable())
 }
 
 pub async fn build(

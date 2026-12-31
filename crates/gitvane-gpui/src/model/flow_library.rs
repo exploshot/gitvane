@@ -11,6 +11,7 @@ use workspace_runtime::flow_edit::FlowChange;
 use workspace_runtime::flows::{FlowNodeProblem, node_problems};
 use workspace_runtime::{flow_edit, flows};
 
+use super::agent_task_draft::FlowPick;
 use super::flow_edits::ReleaseField;
 use super::flow_edits::{self, FlowStepper};
 use super::flow_panes::FlowPanes;
@@ -39,6 +40,7 @@ enum IsolationGate {
     Checking,
     Checked(IsolationPreflight),
     Failed,
+    Unchosen,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -342,6 +344,18 @@ impl FlowLibraryModel {
         self.undo.clear();
         self.redo.clear();
         self.close_yaml();
+    }
+
+    pub fn startable(&self) -> Vec<FlowPick> {
+        self.summaries
+            .iter()
+            .filter(|summary| !summary.archived && summary.latest_version > 0)
+            .map(|summary| FlowPick {
+                id: summary.id.clone(),
+                version: summary.latest_version,
+                name: summary.name.clone(),
+            })
+            .collect()
     }
 
     pub fn visible(&self) -> Vec<&FlowSummary> {
@@ -1083,6 +1097,7 @@ impl FlowLibraryModel {
         let preflight = match self.isolation_gate() {
             Some(IsolationGate::Checked(preflight)) => preflight,
             Some(IsolationGate::Failed) => return Some(copy::FLOW_ISOLATION_FAILED.to_owned()),
+            Some(IsolationGate::Unchosen) => return None,
             Some(IsolationGate::Checking) | None => {
                 return Some(copy::FLOW_ISOLATION_CHECKING.to_owned());
             }
@@ -1102,7 +1117,10 @@ impl FlowLibraryModel {
             IsolationGate::Checked(preflight) if preflight.spending.agents > 0 => {
                 Some(copy::labelled(copy::FLOW_SPENDING_LIMIT, preflight.spending))
             }
-            IsolationGate::Checked(_) | IsolationGate::Checking | IsolationGate::Failed => None,
+            IsolationGate::Checked(_)
+            | IsolationGate::Checking
+            | IsolationGate::Failed
+            | IsolationGate::Unchosen => None,
         }
     }
 
@@ -1121,6 +1139,14 @@ impl FlowLibraryModel {
         let definition = self.record()?.versions.last()?.definition.clone();
         self.isolation = Some((path.clone(), IsolationGate::Checking));
         Some((path, definition))
+    }
+
+    pub fn defer_preflight(&mut self, path: &Path) {
+        if let Some((checked, gate)) = &mut self.isolation
+            && checked == path
+        {
+            *gate = IsolationGate::Unchosen;
+        }
     }
 
     pub fn apply_preflight(&mut self, path: &Path, preflight: IsolationPreflight) {

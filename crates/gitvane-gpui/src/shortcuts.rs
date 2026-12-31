@@ -74,6 +74,7 @@ actions!(
         ToggleBlame,
         PullRequestApprove,
         IssueStartWork,
+        IssueGiveToAgent,
         IssueOpenInProvider,
         ToggleTerminal,
         ToggleTerminalPanel
@@ -638,6 +639,12 @@ static SPECS: LazyLock<Vec<ShortcutSpec>> = LazyLock::new(|| {
             plain("s"),
         )
         .aliased(&ISSUE_START_WORK_ALIASES)
+        .scoped(ISSUES_LIST_SCOPE),
+        issues::<IssueGiveToAgent>(
+            ISSUE_GIVE_TO_AGENT_ID,
+            copy::SHORTCUT_ISSUE_GIVE_TO_AGENT_LABEL,
+            plain("g"),
+        )
         .scoped(ISSUES_LIST_SCOPE),
         issues::<IssueOpenInProvider>(
             ISSUE_OPEN_IN_PROVIDER_ID,

@@ -312,7 +312,8 @@ impl AgentRunBackend {
 
     pub fn submit(&self, path: PathBuf, submission: TaskSubmission) -> RuntimeFuture<AgentRun> {
         self.with_engine(move |engine| async move {
-            let TaskSubmission { title, instructions, review, base_branch, account } = submission;
+            let TaskSubmission { title, instructions, review, base_branch, account, flow: _ } =
+                submission;
             let services = engine.agent_run_services()?;
             let review = match review {
                 Some(ReviewTarget::CommitRange { base_oid, head_oid }) => {

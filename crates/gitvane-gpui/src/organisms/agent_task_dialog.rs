@@ -15,12 +15,12 @@ use crate::element_ids::{
     AGENT_TASK_ACCOUNT_ID, AGENT_TASK_BASE_BRANCH_ID, AGENT_TASK_BASE_CLEAR_ID, AGENT_TASK_BASE_ID,
     AGENT_TASK_BASE_PICK_ID, AGENT_TASK_BRANCH_ID, AGENT_TASK_CANCEL_ID, AGENT_TASK_DIALOG_BODY_ID,
     AGENT_TASK_DIALOG_SELECTOR, AGENT_TASK_HEAD_ID, AGENT_TASK_HEAD_PICK_ID,
-    AGENT_TASK_INSTRUCTIONS_ID, AGENT_TASK_ROLE_KEY, AGENT_TASK_START_ID, AGENT_TASK_TITLE_ID,
-    agent_task_kind_id,
+    AGENT_TASK_INSTRUCTIONS_ID, AGENT_TASK_ROLE_KEY, AGENT_TASK_RUNNER_ID, AGENT_TASK_START_ID,
+    AGENT_TASK_TITLE_ID, agent_task_kind_id,
 };
 use crate::model::{
-    AgentRunAction, AgentTaskDraft, BranchSlot, REVIEW_TARGET_KINDS, ReviewTargetKind, RunAccount,
-    TASK_FIELD_COUNT, TASK_KINDS, TaskField, TaskKind, TaskKindOption, account_name,
+    AgentRunAction, AgentTaskDraft, BranchSlot, FlowPick, REVIEW_TARGET_KINDS, ReviewTargetKind,
+    RunAccount, TASK_FIELD_COUNT, TASK_KINDS, TaskField, TaskKind, TaskKindOption, account_name,
 };
 use crate::molecules::{
     SelectState, branch_select, explained_heading, inspector_field_row, labeled_input, radio_row,
@@ -198,13 +198,39 @@ fn account_select(
     )
 }
 
+fn runner_select(
+    draft: &AgentTaskDraft,
+    flows: Vec<FlowPick>,
+    on_action: &ActionHandler<AgentRunAction>,
+) -> Div {
+    let value = match draft.flow() {
+        Some(flow) => flow.name.clone(),
+        None => copy::AGENT_TASK_ONE_AGENT.to_owned(),
+    };
+    let one = (copy::AGENT_TASK_ONE_AGENT.to_owned(), AgentRunAction::PickTaskFlow(None));
+    let choices =
+        flows.into_iter().map(|flow| (flow.name.clone(), AgentRunAction::PickTaskFlow(Some(flow))));
+    select_row(
+        AGENT_TASK_RUNNER_ID,
+        copy::AGENT_TASK_RUNNER_LABEL,
+        value,
+        SelectState { open: draft.flow_menu, enabled: true },
+        AgentRunAction::SetTaskFlowMenu,
+        std::iter::once(one).chain(choices).collect(),
+        on_action,
+    )
+}
+
 fn task_body(
     draft: &AgentTaskDraft,
     accounts: &[RunAccount],
+    flows: Vec<FlowPick>,
     repository: &Path,
     on_action: &ActionHandler<AgentRunAction>,
 ) -> Div {
+    let one_agent = draft.flow().is_none();
     let fields = layout::column(layout::NORMAL)
+        .children(draft.from_ticket().then(|| runner_select(draft, flows, on_action)))
         .child(inspector_field_row(
             copy::AGENT_RUN_FACT_REPOSITORY,
             copy::home_relative(repository),
@@ -222,17 +248,24 @@ fn task_body(
             )
         }))
         .child(base_branch_select(draft, on_action))
-        .child(account_select(draft, accounts, on_action))
+        .children(one_agent.then(|| account_select(draft, accounts, on_action)))
         .children(
             [TaskField::Title, TaskField::Instructions]
                 .map(|field| task_field(draft, field, on_action)),
         )
-        .child(explained_heading(
-            AGENT_TASK_ROLE_KEY,
-            copy::AGENT_TASK_ROLE_LABEL,
-            &copy::AGENT_TASK_ROLE_ABOUT,
-        ))
-        .children(TASK_KINDS.iter().map(|option| kind_row(option, draft, on_action)))
+        .children(one_agent.then(|| {
+            explained_heading(
+                AGENT_TASK_ROLE_KEY,
+                copy::AGENT_TASK_ROLE_LABEL,
+                &copy::AGENT_TASK_ROLE_ABOUT,
+            )
+        }))
+        .children(
+            TASK_KINDS
+                .iter()
+                .filter(|_| one_agent)
+                .map(|option| kind_row(option, draft, on_action)),
+        )
         .children(match draft.kind {
             TaskKind::Reviewer(target) => Some(review_target_picker(draft, target, on_action)),
             TaskKind::Feature => None,
@@ -264,6 +297,7 @@ fn task_footer(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentRunAction>
 pub fn agent_task_dialog(
     task: Option<(&AgentTaskDraft, &Path)>,
     accounts: &[RunAccount],
+    flows: Vec<FlowPick>,
     focus: &FocusHandle,
     on_action: &ActionHandler<AgentRunAction>,
 ) -> Option<AnyElement> {
@@ -271,7 +305,7 @@ pub fn agent_task_dialog(
         modal(AGENT_TASK_DIALOG_SELECTOR, focus)
             .size(theme::AGENT_TASK_MODAL_WIDTH_PX, theme::AGENT_TASK_MODAL_HEIGHT_PX)
             .title(copy::AGENT_TASK_TITLE)
-            .body(task_body(draft, accounts, repository, on_action))
+            .body(task_body(draft, accounts, flows, repository, on_action))
             .footer(task_footer(draft, on_action))
             .escape(on_action, AgentRunAction::CloseTask)
             .show()

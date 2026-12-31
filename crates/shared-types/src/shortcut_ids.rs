@@ -52,11 +52,12 @@ pub const DIFF_NEXT_HUNK_ID: &str = "diff-next-hunk";
 pub const TOGGLE_BLAME_ID: &str = "toggle-blame";
 pub const PULL_REQUEST_APPROVE_ID: &str = "pull-requests-approve";
 pub const ISSUE_START_WORK_ID: &str = "issues-start-work";
+pub const ISSUE_GIVE_TO_AGENT_ID: &str = "issues-give-to-agent";
 pub const ISSUE_OPEN_IN_PROVIDER_ID: &str = "issues-open-in-provider";
 pub const TOGGLE_TERMINAL_ID: &str = "workspace-toggle-terminal";
 pub const TOGGLE_TERMINAL_PANEL_ID: &str = "workspace-toggle-terminal-panel";
 
-pub const SHORTCUT_IDS: [&str; 57] = [
+pub const SHORTCUT_IDS: [&str; 58] = [
     OPEN_SHORTCUTS_ID,
     OPEN_COMMAND_PALETTE_ID,
     REFRESH_REPOSITORY_ID,
@@ -111,6 +112,7 @@ pub const SHORTCUT_IDS: [&str; 57] = [
     TOGGLE_BLAME_ID,
     PULL_REQUEST_APPROVE_ID,
     ISSUE_START_WORK_ID,
+    ISSUE_GIVE_TO_AGENT_ID,
     ISSUE_OPEN_IN_PROVIDER_ID,
     TOGGLE_TERMINAL_ID,
     TOGGLE_TERMINAL_PANEL_ID,

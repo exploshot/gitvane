@@ -172,10 +172,6 @@ impl FlowRunForm {
         let repository = self.repository.as_deref().ok_or_else(|| Error::Validation {
             reason: copy::FLOW_RUN_NEEDS_REPOSITORY.to_owned(),
         })?;
-        let repository_path = repository
-            .to_str()
-            .ok_or_else(|| Error::Validation { reason: copy::TAB_PATH_NOT_UTF8.to_owned() })?
-            .to_owned();
         let plan: Vec<String> = self
             .plan
             .lines()
@@ -184,14 +180,35 @@ impl FlowRunForm {
             .map(str::to_owned)
             .collect();
         Ok(FlowPackage {
-            repository_path,
-            title: self.title.trim().to_owned(),
-            brief: self.brief.trim().to_owned(),
-            target_branch: self.target_branch.trim().to_owned(),
             plan: (!plan.is_empty()).then_some(plan),
-            multiplan_approval: None,
+            ..flow_package(
+                repository,
+                self.title.trim(),
+                self.brief.trim(),
+                self.target_branch.trim(),
+            )?
         })
     }
+}
+
+pub fn flow_package(
+    repository: &Path,
+    title: &str,
+    brief: &str,
+    target_branch: &str,
+) -> Result<FlowPackage> {
+    let repository_path = repository
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: copy::TAB_PATH_NOT_UTF8.to_owned() })?
+        .to_owned();
+    Ok(FlowPackage {
+        repository_path,
+        title: title.to_owned(),
+        brief: brief.to_owned(),
+        target_branch: target_branch.to_owned(),
+        plan: None,
+        multiplan_approval: None,
+    })
 }
 
 pub struct StepCard {

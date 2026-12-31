@@ -129,6 +129,7 @@ fn plain_key_actions_are_scoped_outside_text_fields() {
         TOGGLE_BLAME_ID,
         PULL_REQUEST_APPROVE_ID,
         ISSUE_START_WORK_ID,
+        gitvane_gpui::shortcuts::ISSUE_GIVE_TO_AGENT_ID,
         ISSUE_OPEN_IN_PROVIDER_ID,
         FOCUS_SEARCH_ID,
         REVIEW_FIT_ID,

@@ -153,7 +153,9 @@ impl AgentsView {
                 } else if view.runs.set_repository_choice(Some(choice)) {
                     view.repository_choice_changed(cx);
                 }
+                view.model.reset_preflight();
                 view.retry_pending_start(cx);
+                view.sync_preflight(cx);
             },
             cx,
         );
@@ -208,10 +210,12 @@ impl AgentsView {
     pub(super) fn retry_pending_start(&mut self, cx: &mut Context<Self>) {
         match self.start_question.take_retry() {
             Some(PendingAgentStart::Submit { path, submission }) => {
-                if let Some(draft) = self.task.as_mut() {
-                    draft.set_pending(true);
-                }
+                self.update_task(|draft| draft.set_pending(true));
                 self.continue_submit(path, submission, cx);
+            }
+            Some(PendingAgentStart::Flow { flow_id, version, package, .. }) => {
+                self.update_task(|draft| draft.set_pending(true));
+                self.start_flow(flow_id, version, package, cx);
             }
             Some(PendingAgentStart::Rerun { run_id, .. }) => {
                 self.rerun_pending = true;

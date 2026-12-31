@@ -25,6 +25,7 @@ pub const ISSUES_PREFIX_PLACEHOLDER: &str = "Issue key prefix, for example PROJ"
 pub const ISSUES_STALE: &str = "Showing cached issues; the tracker could not be reached";
 pub const ISSUE_OPEN: &str = "Open";
 pub const ISSUE_START_WORK: &str = "Start work";
+pub const ISSUE_GIVE_TO_AGENT: &str = "Give to agent";
 pub const ISSUE_LINK: &str = "Link";
 pub const ISSUE_NO_STATE: &str = "state unavailable";
 pub const ISSUE_UNASSIGNED: &str = "unassigned";

@@ -43,7 +43,9 @@ use crate::organisms::{
     issue_comment_box, issue_sources, issues_panel,
 };
 use crate::runtime::RuntimeFuture;
-use crate::shortcuts::{ISSUES_LIST_CONTEXT, IssueOpenInProvider, IssueStartWork};
+use crate::shortcuts::{
+    ISSUES_LIST_CONTEXT, IssueGiveToAgent, IssueOpenInProvider, IssueStartWork,
+};
 use crate::theme::{self, local_branch_ref};
 use crate::views::{load_when_settled, open_external};
 
@@ -241,6 +243,11 @@ impl RepositoryView {
             IssuesAction::PrepareFlow(index) => {
                 if let Some(draft) = self.issues.flow_draft(index, self.path.clone()) {
                     cx.emit(RepositoryEvent::PrepareAgentFlow(draft));
+                }
+            }
+            IssuesAction::GiveToAgent(index) => {
+                if let Some(ticket) = self.issues.ticket(index, self.path.clone()) {
+                    cx.emit(RepositoryEvent::GiveToAgent(ticket));
                 }
             }
             IssuesAction::Link(index) => match self.issues.link_target(index) {
@@ -1367,6 +1374,9 @@ impl RepositoryView {
             .key_context(ISSUES_LIST_CONTEXT)
             .on_action(cx.listener(|this, _: &IssueStartWork, _, cx| {
                 this.cursor_issue_action(IssuesAction::StartWork, cx)
+            }))
+            .on_action(cx.listener(|this, _: &IssueGiveToAgent, _, cx| {
+                this.cursor_issue_action(IssuesAction::GiveToAgent, cx)
             }))
             .on_action(cx.listener(|this, _: &IssueOpenInProvider, _, cx| {
                 this.cursor_issue_action(IssuesAction::OpenIssue, cx)

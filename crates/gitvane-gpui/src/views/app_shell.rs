@@ -46,7 +46,7 @@ use crate::jobs::{JobTracking, spawn_tracked_with, track};
 use crate::managed::ManagedBackend;
 use crate::model::{
     AgentFolders, AgentsScope, ChangesTarget, ChromeAction, CloneTarget, CommandKind,
-    CommandPalette, CommitDrafts, FirstRun, HighlightStep, HostLookupReports,
+    CommandPalette, CommitDrafts, FirstRun, HighlightStep, HostLookupReports, IssueTicket,
     LocalPullRequestGroup, ManagedPage, MergeShortcutKind, PaletteAction, RemoteHealth,
     RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice, RepositoryDisplay,
     RepositoryShortcut, RepositorySubview, RepositoryTarget, ReviewKey, ReviewMode, ReviewPanes,
@@ -91,7 +91,7 @@ use crate::shortcuts::{
 use crate::theme;
 use crate::views::{
     AccountsRestored, AccountsSettingsRequested, AgentChangesRequested, AgentMachineTerminalOpened,
-    AgentSetupRequested, AgentSetupSettingsRequested, AgentTerminalRequested,
+    AgentSetupRequested, AgentSetupSettingsRequested, AgentTerminalRequested, AgentTicketRequested,
     AgentWorktreeRequested, AgentsView, AiHelpSettingsChanged, AppUpdates, ChecksRequested,
     DashboardEvent, DashboardView, FeedbackView, ForgeCloneEvent, ForgeCloneView,
     ForgeWizardRequested, IssueRequested, LocalPullRequestRequested, ModelSignInRequested,
@@ -945,6 +945,10 @@ impl AppShell {
             this.follow_release(event, cx)
         })
         .detach();
+        cx.subscribe(&agents, |this, _, event: &AgentTicketRequested, cx| {
+            this.open_run_ticket(event, cx)
+        })
+        .detach();
         cx.subscribe(&agents, |this, _, event: &AgentChangesRequested, cx| {
             this.open_run_changes(event, cx)
         })
@@ -1572,6 +1576,24 @@ impl AppShell {
         self.select_repository_agents(cx);
     }
 
+    fn give_to_agent(&mut self, ticket: &IssueTicket, cx: &mut Context<Self>) {
+        if let Some(agents) = &self.agents {
+            agents.update(cx, |view, cx| view.prepare_ticket(ticket, cx));
+        }
+        self.select_repository_agents(cx);
+    }
+
+    fn open_run_ticket(&mut self, event: &AgentTicketRequested, cx: &mut Context<Self>) {
+        let (opened, key) = (event.repository.clone(), event.key.clone());
+        self.open_checked_repository(event.repository.clone(), cx, move |shell, cx| {
+            if let Some(view) = shell.tab_view(&opened) {
+                view.update(cx, |view, cx| {
+                    view.open_issue(&key, IssueClick::Navigate, Point::default(), cx)
+                });
+            }
+        });
+    }
+
     fn update_pull_requests(
         &mut self,
         cx: &mut Context<Self>,
@@ -2047,6 +2069,7 @@ impl AppShell {
                 this.open_settings(SettingsDestination::Managed(ManagedPage::AiHelp), cx)
             }
             RepositoryEvent::PrepareAgentFlow(draft) => this.prepare_agent_flow(draft.clone(), cx),
+            RepositoryEvent::GiveToAgent(ticket) => this.give_to_agent(ticket, cx),
             RepositoryEvent::PickRepository => {
                 this.dashboard.update(cx, |dashboard, cx| dashboard.pick_and_open(cx))
             }

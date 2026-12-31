@@ -23,6 +23,7 @@ use shared_types::{
 };
 use workspace_runtime::mutations::MutationOperation;
 
+use super::agent_task_draft::IssueTicket;
 use super::flow_workspace::RunDraft;
 use super::{CardMove, LoadGate, cursor_target};
 use crate::copy;
@@ -156,6 +157,7 @@ pub enum IssuesAction {
     OpenInBrowser(usize),
     StartWork(usize),
     PrepareFlow(usize),
+    GiveToAgent(usize),
     Link(usize),
     SelectIssue(usize),
     NavigateLinked(usize),
@@ -1608,6 +1610,20 @@ impl IssuesModel {
             repository,
             title: issue.summary.clone(),
             brief: issue.description_excerpt.clone(),
+        }
+    }
+
+    pub fn ticket(&self, index: usize, repository: PathBuf) -> Option<IssueTicket> {
+        let issue = self.detail_issue(self.visible().get(index).copied()?);
+        Some(Self::ticket_of(issue, repository))
+    }
+
+    pub fn ticket_of(issue: &TrackerIssuePreview, repository: PathBuf) -> IssueTicket {
+        IssueTicket {
+            repository,
+            key: issue.issue_id.clone(),
+            summary: issue.summary.clone(),
+            description: issue.description_excerpt.clone(),
         }
     }
 

@@ -45,7 +45,7 @@ use workspace_runtime::{ReadableKind, ReadableLine, final_agent_reply, readable_
 use super::agent_activity::{ActivityRow, AgentWork, activity_rows};
 use super::agent_changes::{ChangesTarget, changes_target};
 use super::agent_start_question::StartAnswer;
-use super::agent_task_draft::{BranchSlot, TaskField, TaskKind};
+use super::agent_task_draft::{BranchSlot, FlowPick, TaskField, TaskKind};
 use super::flow_runs::{MILLIS_PER_SECOND, elapsed_label, run_started_label};
 use super::insights::group_thousands;
 use super::rebase::short_oid;
@@ -596,6 +596,9 @@ pub enum ReplayOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentRunAction {
     SetMode(AgentsMode),
+    OpenTicket(String),
+    SetTaskFlowMenu(bool),
+    PickTaskFlow(Option<FlowPick>),
     Select(AgentRunId),
     ToggleGroup(RunGroup),
     Control(AgentRunId, RunControl),
@@ -2046,9 +2049,6 @@ impl AgentRunsModel {
             Some((copy::AGENT_RUN_FACT_STARTED, run_started_label(run.created_at_ms, now_seconds))),
             input.map(|count| (copy::AGENT_RUN_FACT_TOKENS_IN, group_thousands(count))),
             output.map(|count| (copy::AGENT_RUN_FACT_TOKENS_OUT, group_thousands(count))),
-            run.ticket_ref
-                .as_deref()
-                .map(|ticket| (copy::AGENT_RUN_FACT_TICKET, escape_control(ticket))),
             self.change_set()
                 .map(|set| (copy::AGENT_CHANGES_STARTED_FROM, short_oid(&set.start_commit))),
         ]

@@ -265,12 +265,12 @@ pub use agent_runs::{
 pub use agent_setup::{AgentSetupAction, AgentSetupModel, SetupKey, SetupStep, SetupStepState};
 pub use agent_start_question::{
     AccountPreferenceQuestion, AgentStartQuestion, AgentStartQuestionModel, PendingAgentStart,
-    StartAnswer, account_preference_body,
+    StartAnswer, account_preference_body, needs_agent_choice,
 };
 pub use agent_task_draft::{
-    AgentTaskDraft, BranchSlot, REVIEW_TARGET_KINDS, ReviewTargetKind, ReviewTargetOption,
-    TASK_FIELD_COUNT, TASK_KINDS, TaskBase, TaskDrafts, TaskField, TaskKind, TaskKindOption,
-    TaskSubmission,
+    AgentTaskDraft, BranchSlot, FlowPick, IssueTicket, REVIEW_TARGET_KINDS, ReviewTargetKind,
+    ReviewTargetOption, TASK_FIELD_COUNT, TASK_KINDS, TaskBase, TaskDrafts, TaskField, TaskKind,
+    TaskKindOption, TaskSubmission,
 };
 pub use agent_usage::{
     KIND_HEADERS, StatsRow, UsageDay, UsageView, pool_account, throughput_window_start_ms,
@@ -452,7 +452,7 @@ pub use flow_runs::{
 };
 pub use flow_simulation::{FlowSimulationModel, OutcomeChoice};
 pub use flow_workspace::{
-    RepositoryChoice, RunDraft, RunField, StepCard, step_cards, step_summary,
+    RepositoryChoice, RunDraft, RunField, StepCard, flow_package, step_cards, step_summary,
 };
 pub use footer::{FetchHistory, FooterBranch, FooterHead};
 pub use forge_clone::{FirstRun, ForgeAction, ForgeBrowser, ForgeListing, WizardStep};

@@ -17,7 +17,7 @@ EXPECTED_MODULES = {
     'crates/shared-types': ('shared-types', 65),
     'crates/workspace-runtime': ('workspace-runtime', 141),
     'crates/cli': ('cli', 112),
-    'crates/gitvane-gpui': ('gitvane-gpui', 144),
+    'crates/gitvane-gpui': ('gitvane-gpui', 145),
 }
 STANDALONE_TARGETS = {
     'crates/store': {'tests/owned_remote_data.rs'},

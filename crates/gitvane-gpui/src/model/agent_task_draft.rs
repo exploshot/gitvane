@@ -5,7 +5,7 @@ use crate::copy;
 use shared_types::account_registry::AccountId;
 use shared_types::review_target::ReviewTarget;
 use shared_types::{BranchRef, RefKind};
-use workspace_runtime::agent_author::MAX_AUTHOR_TITLE_BYTES;
+use workspace_runtime::agent_author::{MAX_AUTHOR_TITLE_BYTES, ticket_task, ticket_title};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskField {
@@ -78,12 +78,28 @@ pub const TASK_KINDS: [TaskKindOption; 2] = [
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueTicket {
+    pub repository: PathBuf,
+    pub key: String,
+    pub summary: String,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FlowPick {
+    pub id: String,
+    pub version: u32,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskSubmission {
     pub title: String,
     pub instructions: String,
     pub review: Option<ReviewTarget>,
     pub base_branch: Option<String>,
     pub account: Option<AccountId>,
+    pub flow: Option<FlowPick>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,9 +140,37 @@ pub struct AgentTaskDraft {
     branch_menu: Option<BranchSlot>,
     account: Option<AccountId>,
     pub account_menu: bool,
+    from_ticket: bool,
+    flow: Option<FlowPick>,
+    pub flow_menu: bool,
 }
 
 impl AgentTaskDraft {
+    pub fn for_ticket(ticket: &IssueTicket) -> Self {
+        let mut draft = Self { from_ticket: true, ..Self::default() };
+        draft.set(TaskField::Title, ticket_title(&ticket.key, &ticket.summary));
+        if let Some(description) = &ticket.description {
+            draft.set(TaskField::Instructions, description.clone());
+        }
+        draft
+    }
+
+    pub fn from_ticket(&self) -> bool {
+        self.from_ticket
+    }
+
+    pub fn flow(&self) -> Option<&FlowPick> {
+        self.flow.as_ref()
+    }
+
+    pub fn pick_flow(&mut self, flow: Option<FlowPick>) {
+        if flow.is_some() {
+            self.kind = TaskKind::Feature;
+        }
+        self.flow = flow;
+        self.flow_menu = false;
+    }
+
     pub fn written(&self) -> bool {
         self.fields.iter().any(|field| !field.trim().is_empty())
     }
@@ -244,7 +288,7 @@ impl AgentTaskDraft {
             Some(copy::AGENT_TASK_NEEDS_TITLE)
         } else if self.text(TaskField::Instructions).trim().is_empty() {
             Some(copy::AGENT_TASK_NEEDS_INSTRUCTIONS)
-        } else if self.lacks_target() {
+        } else if self.lacks_target() || self.flow.is_some() && self.base_branch.is_none() {
             Some(copy::AGENT_TASK_NEEDS_TARGET)
         } else {
             None
@@ -252,12 +296,17 @@ impl AgentTaskDraft {
     }
 
     pub fn submission(&self) -> Option<TaskSubmission> {
+        let mut instructions = self.trimmed(TaskField::Instructions);
+        if self.from_ticket && self.flow.is_none() {
+            instructions = ticket_task(&instructions);
+        }
         self.can_start().then(|| TaskSubmission {
             title: self.trimmed(TaskField::Title),
-            instructions: self.trimmed(TaskField::Instructions),
+            instructions,
             review: self.review_target(),
             base_branch: self.base_branch.clone(),
             account: self.account.clone(),
+            flow: self.flow.clone(),
         })
     }
 }
@@ -275,6 +324,7 @@ impl TaskDrafts {
     pub fn keep(&mut self, repository: Option<&Path>, draft: Option<AgentTaskDraft>) {
         if let (Some(repository), Some(mut draft)) = (repository, draft)
             && !draft.pending
+            && !draft.from_ticket
             && draft.written()
         {
             draft.branch_menu = None;

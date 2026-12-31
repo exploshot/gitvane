@@ -37,8 +37,8 @@ use crate::atoms::ActionHandler;
 
 pub use agents::{
     AgentChangesRequested, AgentMachineTerminalOpened, AgentSetupSettingsRequested,
-    AgentTerminalRequested, AgentWorktreeRequested, AgentsView, ModelSignInRequested,
-    ReleaseFollowUp, RunStoppedAtLimit,
+    AgentTerminalRequested, AgentTicketRequested, AgentWorktreeRequested, AgentsView,
+    ModelSignInRequested, ReleaseFollowUp, RunStoppedAtLimit,
 };
 pub use app_shell::AppShell;
 pub use app_update::{AppUpdates, report_install_outcome};

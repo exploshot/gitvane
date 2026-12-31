@@ -358,6 +358,7 @@ super::enum_metadata! {
         PurgeHistory => (copy::MENU_PURGE_HISTORY, "purge-history"),
         OpenIssue => (copy::MENU_OPEN_ISSUE, "open-issue"),
         StartWork => (copy::ISSUE_START_WORK, "start-work"),
+        GiveToAgent => (copy::ISSUE_GIVE_TO_AGENT, "give-to-agent"),
         CopyKey => (copy::MENU_COPY_KEY, "copy-key"),
         SelectCommit => (copy::MENU_SELECT_COMMIT, "select-commit"),
         Bisect => (copy::BISECT_COMMIT_MENU_ACTION, "bisect"),
@@ -844,7 +845,9 @@ fn layout(target: &ContextTarget) -> &'static [&'static [Group]] {
         ContextTarget::File { .. } => FILE_GROUPS,
         ContextTarget::ReviewFile(_) => &[&[&[C::PurgeHistory]]],
         ContextTarget::DiffLine(_) => &[&[&[C::AddNote]]],
-        ContextTarget::Issue(_) => &[&[&[C::OpenIssue, C::StartWork], &[C::CopyKey]]],
+        ContextTarget::Issue(_) => {
+            &[&[&[C::OpenIssue, C::StartWork, C::GiveToAgent], &[C::CopyKey]]]
+        }
         ContextTarget::Saved(..) => {
             &[&[&[C::SavedEdit, C::SavedMoveUp, C::SavedMoveDown], &[C::SavedDelete]]]
         }
@@ -1198,6 +1201,9 @@ fn effect_on_mainline(
         }
         (ContextTarget::Issue(target), C::StartWork) => {
             ContextEffect::Issue(target.clone(), IssuesAction::StartWork)
+        }
+        (ContextTarget::Issue(target), C::GiveToAgent) => {
+            ContextEffect::Issue(target.clone(), IssuesAction::GiveToAgent)
         }
         (ContextTarget::Issue(target), C::CopyKey) => {
             ContextEffect::Copy(target.issue_id.clone(), copy::COPIED_ISSUE_KEY)

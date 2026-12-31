@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use shared_errors::{AgentRunError, Error};
 use shared_types::account_registry::KeyAccountUse;
+use shared_types::flow::FlowPackage;
 use shared_types::{AgentRunId, RepositoryAgentChoice};
 
 use super::agent_task_draft::TaskSubmission;
@@ -23,12 +24,16 @@ pub enum PendingAgentStart {
     Submit { path: PathBuf, submission: TaskSubmission },
     Rerun { path: PathBuf, run_id: AgentRunId },
     Inspect { path: PathBuf },
+    Flow { path: PathBuf, flow_id: String, version: u32, package: Box<FlowPackage> },
 }
 
 impl PendingAgentStart {
     pub fn path(&self) -> &Path {
         match self {
-            Self::Submit { path, .. } | Self::Rerun { path, .. } | Self::Inspect { path } => path,
+            Self::Submit { path, .. }
+            | Self::Rerun { path, .. }
+            | Self::Inspect { path }
+            | Self::Flow { path, .. } => path,
         }
     }
 }
@@ -50,6 +55,10 @@ pub enum AgentStartQuestion {
 pub enum StartAnswer {
     Access(RepositoryAgentChoice),
     Account(KeyAccountUse),
+}
+
+pub fn needs_agent_choice(error: &Error) -> bool {
+    question_for(error) == Some(AgentStartQuestion::Choice)
 }
 
 fn question_for(error: &Error) -> Option<AgentStartQuestion> {

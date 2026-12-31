@@ -11,7 +11,7 @@ use super::reload_state::RunsJob;
 use crate::copy;
 use crate::jobs::{JobCanceller, JobOutcome, JobTracking};
 use crate::messages::failure_detail;
-use crate::model::{AgentTaskDraft, PendingAgentStart, TaskSubmission};
+use crate::model::{AgentTaskDraft, PendingAgentStart, TaskSubmission, flow_package};
 use crate::runtime::RuntimeFuture;
 use shared_errors::Error;
 use shared_types::{AgentRun, AgentRunId};
@@ -138,6 +138,22 @@ impl AgentsView {
         submission: TaskSubmission,
         cx: &mut Context<Self>,
     ) {
+        if let Some(flow) = &submission.flow {
+            let package = submission.base_branch.as_deref().map(|branch| {
+                flow_package(&path, &submission.title, &submission.instructions, branch)
+            });
+            match package {
+                Some(Ok(package)) => {
+                    self.start_flow(flow.id.clone(), flow.version, Box::new(package), cx)
+                }
+                Some(Err(error)) => {
+                    self.release_task();
+                    self.report_flow_start(&error, cx);
+                }
+                None => self.release_task(),
+            }
+            return;
+        }
         let work = self.runs_backend.submit(path.clone(), submission.clone());
         let start = Some(PendingAgentStart::Submit { path, submission });
         self.begin_agent_run(work, start, |view| view.task = None, Self::release_task, cx);

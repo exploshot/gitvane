@@ -24,6 +24,7 @@ use shared_types::{
     TrackerLinkType, TrackerSource, parse_repository_endpoint, repository_endpoint_uri,
 };
 
+use workspace_runtime::agent_author::{ticket_task, ticket_title};
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::issue_previews::{TrackerPreviewOperation, TrackerPreviewResult};
@@ -63,6 +64,7 @@ const JIRA_SEARCH_COMMAND: &str = "issue.jira.search";
 const CLI_PREVIEW_REQUEST_ID: &str = "cli-issue-previews";
 const JIRA_UPDATED: &str = "Jira issue updated\n";
 const ISSUE_COMMENT_COMMAND: &str = "issue.comment";
+const ISSUE_UNREAD: &str = "the issue could not be read";
 const ISSUE_SET_COMMAND: &str = "issue.set";
 const ISSUE_TIME_COMMAND: &str = "issue.time";
 const ISSUE_LINK_COMMAND: &str = "issue.link";
@@ -656,6 +658,30 @@ fn tracker_connect_output(
 fn tracker_service() -> Result<TrackerService, Failure> {
     let store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     Ok(TrackerService::new(store))
+}
+
+pub(crate) async fn ticket_brief(
+    target: &Target,
+    key: String,
+) -> Result<(String, String), Failure> {
+    let operation = TrackerPreviewOperation::Sources {
+        repo_path: target.tracker_repository(None)?,
+        issue_id: key,
+    };
+    let sources = prefix_sources(target).await?;
+    let outcomes =
+        execute_preview(&tracker_service()?, bindings(sources), operation).await?.into_sourced()?;
+    let found = outcomes.iter().find_map(|outcome| match outcome {
+        TrackerIssueOutcome::Found { issue } => Some(issue),
+        _ => None,
+    });
+    let Some(issue) = found else {
+        let looked: String = outcomes.iter().map(source_text).collect();
+        return Err(Error::Validation { reason: format!("{ISSUE_UNREAD}\n{looked}") }.into());
+    };
+    let text = [Some(issue.summary.as_str()), issue.description_excerpt.as_deref()];
+    let text = text.into_iter().flatten().collect::<Vec<_>>().join("\n\n");
+    Ok((ticket_title(&issue.issue_id, &issue.summary), ticket_task(&text)))
 }
 
 async fn prefix_sources(target: &Target) -> Result<Arc<IssuePrefixSources>, Failure> {

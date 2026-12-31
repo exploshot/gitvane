@@ -39,9 +39,10 @@ use crate::model::{
     AgentSetupModel, AgentStartQuestionModel, AgentTaskDraft, AgentWindow, AgentsMode, AgentsScope,
     CanvasBounds, ChangesTarget, ChecksForm, ControlRequest, DecisionGate, DecisionRequest,
     DragOutcome, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab,
-    FlowWindow, ManagedPage, ModelSignIn, Rect, ReplayOutcome, RepositoryChoice, RunControl,
-    RunDraft, RunRow, Selection, SourceState, SplitSide, TaskBase, TaskDrafts, Worktrees,
-    canvas_centre, is_included_flow, output_note, publish_notice, run_title, step_target,
+    FlowWindow, IssueTicket, ManagedPage, ModelSignIn, PendingAgentStart, Rect, ReplayOutcome,
+    RepositoryChoice, RunControl, RunDraft, RunRow, Selection, SourceState, SplitSide, TaskBase,
+    TaskDrafts, Worktrees, canvas_centre, is_included_flow, needs_agent_choice, output_note,
+    publish_notice, run_title, step_target,
 };
 use crate::molecules::{DialogFocus, PickerRow};
 use crate::organisms::{
@@ -61,8 +62,9 @@ use run_log::RunLogPane;
 use shared_errors::{Error, FlowRejection};
 use shared_types::AgentRunId;
 use shared_types::agent_tooling::WaitingToolCall;
-use shared_types::flow::FlowRecord;
+use shared_types::flow::{FlowPackage, FlowRecord};
 use sign_ins::Attention;
+use workspace_runtime::agent_runs::IsolationPreflight;
 
 mod channels;
 mod checks;
@@ -86,6 +88,13 @@ pub use sign_ins::{ModelSignInRequested, RunStoppedAtLimit};
 pub struct AgentWorktreeRequested(pub PathBuf);
 
 impl EventEmitter<AgentWorktreeRequested> for AgentsView {}
+
+pub struct AgentTicketRequested {
+    pub repository: PathBuf,
+    pub key: String,
+}
+
+impl EventEmitter<AgentTicketRequested> for AgentsView {}
 
 pub struct AgentChangesRequested {
     pub repository: PathBuf,
@@ -1200,6 +1209,15 @@ impl AgentsView {
             AgentRunAction::PickTaskBranch(slot, name) => {
                 self.update_task(|draft| draft.pick_branch(slot, name))
             }
+            AgentRunAction::OpenTicket(key) => {
+                if let Some(repository) = self.selected_folder() {
+                    cx.emit(AgentTicketRequested { repository, key });
+                }
+            }
+            AgentRunAction::SetTaskFlowMenu(open) => {
+                self.update_task(|draft| draft.flow_menu = open)
+            }
+            AgentRunAction::PickTaskFlow(flow) => self.update_task(|draft| draft.pick_flow(flow)),
             AgentRunAction::SetTaskAccountMenu(open) => {
                 self.update_task(|draft| draft.account_menu = open)
             }
@@ -1309,6 +1327,15 @@ impl AgentsView {
             self.update_task(|draft| draft.set_base(base));
             self.load_task_branches(cx);
             self.load_accounts(cx);
+        }
+        cx.notify();
+    }
+
+    pub fn prepare_ticket(&mut self, ticket: &IssueTicket, cx: &mut Context<Self>) {
+        if !self.task_pending() {
+            self.open_task(ticket.repository.clone(), cx);
+            let resumed = self.task.replace(AgentTaskDraft::for_ticket(ticket));
+            self.task_drafts.keep(Some(&ticket.repository), resumed);
         }
         cx.notify();
     }
@@ -1473,7 +1500,14 @@ impl AgentsView {
         let Some((path, definition)) = self.model.preflight_request() else {
             return;
         };
-        let work = self.backend.isolation(path.clone(), definition);
+        let checking = self.backend.isolation(path.clone(), definition);
+        let work: RuntimeFuture<Option<IsolationPreflight>> = Box::pin(async move {
+            match checking.await {
+                Ok(preflight) => Ok(Some(preflight)),
+                Err(error) if needs_agent_choice(&error) => Ok(None),
+                Err(error) => Err(error),
+            }
+        });
         let job = RunsJob::flow(
             copy::JOB_CHECKING_ISOLATION,
             copy::FLOW_ISOLATION_FAILED,
@@ -1483,7 +1517,10 @@ impl AgentsView {
         self.runs_job(
             job,
             work,
-            move |view, preflight, _| view.model.apply_preflight(&path, preflight),
+            move |view, preflight, _| match preflight {
+                Some(preflight) => view.model.apply_preflight(&path, preflight),
+                None => view.model.defer_preflight(&path),
+            },
             cx,
         );
     }
@@ -1618,31 +1655,53 @@ impl AgentsView {
         if !self.model.can_start() {
             return;
         }
-        let work = match self.model.start_request() {
-            Ok((flow_id, version, package)) => self.backend.start(flow_id, version, package),
-            Err(error) => {
-                report_to(
-                    &self.messages,
-                    element_ids::FLOWS_START_GROUP,
-                    MessageKind::FlowLibraryFailed,
-                    None,
-                    copy::FLOWS_START_FAILED,
-                    error.to_string(),
-                    cx,
-                );
-                return;
+        match self.model.start_request() {
+            Ok((flow_id, version, package)) => {
+                self.start_flow(flow_id, version, Box::new(package), cx)
             }
-        };
+            Err(error) => self.report_flow_start(&error, cx),
+        }
+    }
+
+    fn report_flow_start(&self, error: &Error, cx: &mut Context<Self>) {
+        report_to(
+            &self.messages,
+            element_ids::FLOWS_START_GROUP,
+            MessageKind::FlowLibraryFailed,
+            None,
+            copy::FLOWS_START_FAILED,
+            error.to_string(),
+            cx,
+        );
+    }
+
+    fn start_flow(
+        &mut self,
+        flow_id: String,
+        version: u32,
+        package: Box<FlowPackage>,
+        cx: &mut Context<Self>,
+    ) {
+        let work = self.backend.start(flow_id.clone(), version, (*package).clone());
+        let path = PathBuf::from(&package.repository_path);
+        let job = RunsJob::pending(
+            copy::JOB_STARTING_FLOW,
+            copy::FLOWS_START_FAILED,
+            element_ids::FLOWS_START_GROUP,
+        )
+        .starting(PendingAgentStart::Flow { path, flow_id, version, package })
+        .failing(Self::release_task);
         self.runs_job(
-            RunsJob::pending(
-                copy::JOB_STARTING_FLOW,
-                copy::FLOWS_START_FAILED,
-                element_ids::FLOWS_START_GROUP,
-            ),
+            job,
             work,
             |view, execution, cx| {
+                view.task = None;
                 view.model.discard_run();
                 let flow_id = execution.flow_id.clone();
+                view.runs.mode = AgentsMode::Flows;
+                if view.model.selected_id() != Some(flow_id.as_str()) {
+                    view.flow_action(FlowAction::Open(flow_id.clone()), cx);
+                }
                 view.model.show_started(execution);
                 view.load_runs(flow_id, cx);
             },
@@ -2134,6 +2193,7 @@ impl Render for AgentsView {
                     .children(agent_task_dialog(
                         self.task.as_ref().zip(self.task_repository.as_deref()),
                         &self.model.accounts,
+                        self.model.startable(),
                         &self.task_focus,
                         &on_run_action,
                     ))
@@ -2160,6 +2220,7 @@ impl Render for AgentsView {
                     ))
                     .children(flow_decision_confirmation(&self.model, &on_action))
                     .children(flow_discard_confirmation(&self.model, &on_action))
+                    .children(self.start_question_modal(&on_run_action))
             }
         };
         layout.children(header).child(body).children(self.checks_dialog(cx))

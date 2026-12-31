@@ -9,8 +9,8 @@ use crate::atoms::{
     secondary_button, virtual_list,
 };
 use crate::element_ids::{
-    KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_J, KEY_K, KEY_SLASH, KEY_SPACE, KEY_UP, TRIAGE_INPUT_ID,
-    TRIAGE_KEYS_ID, TRIAGE_ROWS_EMPTY_SELECTOR, TRIAGE_VIEW_EMPTY_SELECTOR,
+    JIRA_AGENT_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_J, KEY_K, KEY_SLASH, KEY_SPACE, KEY_UP,
+    TRIAGE_INPUT_ID, TRIAGE_KEYS_ID, TRIAGE_ROWS_EMPTY_SELECTOR, TRIAGE_VIEW_EMPTY_SELECTOR,
 };
 use crate::model::{
     ReviewTarget,
@@ -1157,6 +1157,20 @@ impl RepositoryView {
                                         &error,
                                         cx,
                                     ),
+                                }
+                            }),
+                        ))
+                        .child(secondary_button(
+                            JIRA_AGENT_ID,
+                            copy::ISSUE_GIVE_TO_AGENT,
+                            cx.listener(|this, _, _, cx| {
+                                if let Some(issue) = this.triage.inbox.current() {
+                                    cx.emit(RepositoryEvent::GiveToAgent(
+                                        crate::model::IssuesModel::ticket_of(
+                                            issue,
+                                            this.path.clone(),
+                                        ),
+                                    ));
                                 }
                             }),
                         ))

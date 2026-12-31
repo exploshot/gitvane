@@ -38,6 +38,14 @@ pub fn ticket_key(word: &str) -> Option<&str> {
     }
 }
 
+pub fn title_ticket(title: &str) -> Option<&str> {
+    let (head, _) = title.split_once(": ")?;
+    let numbered = head.strip_prefix('#').is_some_and(|number| {
+        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+    });
+    (numbered || ticket_key(head) == Some(head)).then_some(head)
+}
+
 fn valid_ticket_project(value: &str) -> bool {
     (MIN_TICKET_PROJECT_BYTES..=MAX_TICKET_PROJECT_BYTES).contains(&value.len())
         && value.bytes().all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit())

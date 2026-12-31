@@ -133,6 +133,7 @@ const REPLAY_ABOUT: &str = "Replay bounded lifecycle events";
 const ARTIFACT_ABOUT: &str = "Read a bounded artifact chunk";
 const AUTHOR_TITLE_HELP: &str = "Title of the new author task";
 const AUTHOR_TASK_HELP: &str = "Instructions for the new author task";
+const AUTHOR_ISSUE_HELP: &str = "Start a Feature author run for this tracker issue key";
 const ACCOUNT_HELP: &str = "Run with this model account instead of the agent from the settings";
 const AUTHOR_ABOUT: &str =
     "Show the author artifact for a run, or start a Feature author run with --title and --task";
@@ -443,14 +444,16 @@ pub enum RunCommand {
     },
     #[command(about = AUTHOR_ABOUT)]
     Author {
-        #[arg(value_parser = crate::parse_text, required_unless_present = "title", conflicts_with = "title", help = "Agent run to inspect or control")]
+        #[arg(value_parser = crate::parse_text, required_unless_present_any = ["title", "issue"], conflicts_with_all = ["title", "issue"], help = "Agent run to inspect or control")]
         run_id: Option<String>,
         #[arg(long, value_parser = crate::parse_text, requires = "task", help = AUTHOR_TITLE_HELP)]
         title: Option<String>,
         #[arg(long, value_parser = crate::parse_text, requires = "title", help = AUTHOR_TASK_HELP)]
         task: Option<String>,
-        #[arg(long, value_parser = crate::parse_text, requires = "title", help = ACCOUNT_HELP)]
+        #[arg(long, value_parser = crate::parse_text, conflicts_with = "run_id", help = ACCOUNT_HELP)]
         account: Option<String>,
+        #[arg(long, value_parser = crate::parse_text, conflicts_with_all = ["title", "task"], help = AUTHOR_ISSUE_HELP)]
+        issue: Option<String>,
     },
     #[command(about = PUBLISH_ABOUT)]
     Publish {
@@ -853,7 +856,12 @@ async fn run_remote(
         RunCommand::Author { run_id: Some(run_id), .. } => {
             (AUTHOR_COMMAND, AgentRunOperation::Author { run_id: run_id_value(run_id)? })
         }
-        RunCommand::Author { run_id: None, title: Some(title), task: Some(task), account } => {
+        RunCommand::Author { run_id: None, title, task, account, issue } => {
+            let (title, instructions) = match (issue, title, task) {
+                (Some(key), _, _) => crate::commands::issue::ticket_brief(source, key).await?,
+                (None, Some(title), Some(task)) => (title, task),
+                _ => return Err(command_unsupported()),
+            };
             let account = account.map(account_id_value).transpose()?;
             let head = source
                 .read(ReadOperation::Status {})
@@ -863,10 +871,9 @@ async fn run_remote(
                 .ok_or_else(|| Error::Validation { reason: UNBORN_HEAD.to_owned() })?;
             (
                 AUTHOR_START_COMMAND,
-                AgentRunOperation::StartAuthor { head, title, instructions: task, account },
+                AgentRunOperation::StartAuthor { head, title, instructions, account },
             )
         }
-        RunCommand::Author { run_id: None, .. } => return Err(command_unsupported()),
         RunCommand::Publish { run_id } => {
             (PUBLISH_COMMAND, AgentRunOperation::Publish { run_id: run_id_value(run_id)? })
         }

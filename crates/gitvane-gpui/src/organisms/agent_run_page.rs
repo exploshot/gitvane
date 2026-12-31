@@ -11,15 +11,15 @@ use shared_types::{AgentRun, RunState};
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconName, ScrollRegion, StatusKind, SurfaceVariant,
     action_click, badge, button, caps_title, meta_text, mono_text, muted_text, press,
-    section_title, status_icon, surface,
+    section_title, status_icon, surface, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
     AGENT_PAGE_DETAILS_ID, AGENT_PAGE_FACTS_ID, AGENT_PAGE_LOG_ID, AGENT_PAGE_MESSAGES_ID,
     AGENT_PAGE_REASON_LOG_ID, AGENT_PAGE_REFUSED_ID, AGENT_RUN_CHANGE_AGENT_ACCESS_ID,
     AGENT_RUN_CONFIRMATION, AGENT_RUN_INSPECTOR_ID, AGENT_RUN_MISSING_SELECTOR,
-    AGENT_RUNS_EMPTY_SELECTOR, agent_run_answer_id, agent_run_toolbar_id, agent_tool_call_allow_id,
-    agent_tool_call_deny_id,
+    AGENT_RUN_TICKET_ID, AGENT_RUNS_EMPTY_SELECTOR, agent_run_answer_id, agent_run_toolbar_id,
+    agent_tool_call_allow_id, agent_tool_call_deny_id,
 };
 use crate::messages::escape_control;
 use crate::model::times::MILLIS_PER_SECOND;
@@ -340,13 +340,21 @@ fn happened(run: &AgentRun, page: &RunPage, on_action: &Handler) -> Div {
         .child(v_flex().children(rows.map(|(index, row)| activity_row(index, row, run, on_action))))
 }
 
-fn facts(model: &AgentRunsModel, now_seconds: i64) -> Div {
-    layout::column(layout::NORMAL).child(caps_title(copy::AGENT_RUNS_FACTS_TITLE)).children(
-        model
-            .facts(now_seconds)
-            .into_iter()
-            .map(|(label, value)| inspector_field_row(label, value, None)),
-    )
+fn facts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> Div {
+    let ticket = model.selected_run().and_then(|run| run.ticket_ref.as_deref());
+    layout::column(layout::NORMAL)
+        .child(caps_title(copy::AGENT_RUNS_FACTS_TITLE))
+        .children(
+            model
+                .facts(now_seconds)
+                .into_iter()
+                .map(|(label, value)| inspector_field_row(label, value, None)),
+        )
+        .children(ticket.map(|ticket| {
+            let open = action_click(on_action, AgentRunAction::OpenTicket(ticket.to_owned()));
+            let link = text_action(AGENT_RUN_TICKET_ID, escape_control(ticket), press(open));
+            inspector_field_row(copy::AGENT_RUN_FACT_TICKET, "", Some(link))
+        }))
 }
 
 pub fn agent_run_page(page: RunPage, on_action: &Handler) -> Div {
@@ -365,7 +373,7 @@ pub fn agent_run_page(page: RunPage, on_action: &Handler) -> Div {
         .child(happened(run, &page, on_action));
     let header = head(run, &page, on_action);
     let side = layout::column(px(theme::SPACE_16_PX))
-        .child(facts(model, page.now_seconds))
+        .child(facts(model, page.now_seconds, on_action))
         .children(page.changed_files);
     pane.child(header).child(
         h_flex()

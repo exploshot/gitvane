@@ -102,6 +102,8 @@ mod flow_runs;
 mod forge_listing;
 #[path = "../git_fixture/mod.rs"]
 mod git_fixture;
+#[path = "../give_to_agent.rs"]
+mod give_to_agent;
 #[path = "../graph_seed_filter.rs"]
 mod graph_seed_filter;
 #[path = "../history_purge_runtime.rs"]

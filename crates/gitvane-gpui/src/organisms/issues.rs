@@ -17,12 +17,13 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    ISSUE_COMMENT_POST_ID, ISSUE_DETAIL_BACK_ID, ISSUE_DETAIL_BROWSER_ID, ISSUE_DETAIL_CLOSE_ID,
-    ISSUE_DETAIL_MORE_ID, ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_PARENT_ID, ISSUE_DETAIL_SCROLL_ID,
-    ISSUE_DETAIL_START_ID, ISSUES_CONNECT_ID, ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR,
-    ISSUES_REFRESH_ID, ISSUES_ROWS_ID, JIRA_APPLY_TRANSITION_ID, JIRA_LINK_PR_ID,
-    JIRA_PREPARE_FLOW_ID, JIRA_TRANSITIONS_ID, SCROLL_FRAME_SUFFIX, issue_action_id, issue_row_id,
-    issues_scope_id, issues_sort_id, issues_source_id, issues_state_id, jira_transition_id,
+    ISSUE_COMMENT_POST_ID, ISSUE_DETAIL_AGENT_ID, ISSUE_DETAIL_BACK_ID, ISSUE_DETAIL_BROWSER_ID,
+    ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_MORE_ID, ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_PARENT_ID,
+    ISSUE_DETAIL_SCROLL_ID, ISSUE_DETAIL_START_ID, ISSUES_CONNECT_ID, ISSUES_NOTICE_SELECTOR,
+    ISSUES_PANEL_SELECTOR, ISSUES_REFRESH_ID, ISSUES_ROWS_ID, JIRA_APPLY_TRANSITION_ID,
+    JIRA_LINK_PR_ID, JIRA_PREPARE_FLOW_ID, JIRA_TRANSITIONS_ID, SCROLL_FRAME_SUFFIX,
+    issue_action_id, issue_row_id, issues_scope_id, issues_sort_id, issues_source_id,
+    issues_state_id, jira_transition_id,
 };
 use crate::model::{
     CardView, IssueEntry, IssueFilter, IssueOrigin, IssueRow, IssueSort, IssueStateFilter,
@@ -312,6 +313,11 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler, on_context: &Iss
                     ISSUE_DETAIL_START_ID,
                     copy::ISSUE_START_WORK,
                     press(action_click(on_action, IssuesAction::StartWork(index))),
+                ))
+                .child(secondary_button(
+                    ISSUE_DETAIL_AGENT_ID,
+                    copy::ISSUE_GIVE_TO_AGENT,
+                    action_click(on_action, IssuesAction::GiveToAgent(index)),
                 ))
                 .children((!expanded).then(|| {
                     secondary_button(

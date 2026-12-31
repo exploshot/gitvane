@@ -34,10 +34,6 @@ pub(crate) const RECIPE_MARKERS: [&str; 7] = [
 const PROJECT_FILES: [&str; 3] = ["package.json", "manage.py", "pyproject.toml"];
 const FRONTEND_NAMES: [&str; 6] = ["web", "frontend", "front", "ui", "client", "app"];
 const BACKEND_NAMES: [&str; 4] = ["api", "backend", "server", "worker"];
-const SETUP_PROGRAMS: [(&str, &[&str]); 2] = [
-    ("node", &["npm", "npx", "pnpm", "yarn"]),
-    ("python", &["pip", "pip3", "poetry", "python", "python3", "uv"]),
-];
 const SHELL_CHARACTERS: &str = "&|;<>$`()";
 const FLAKE_OUTPUTS: [&str; 2] = ["devShells", "apps"];
 const SYSTEM_SUFFIXES: [&str; 2] = ["-linux", "-darwin"];
@@ -640,9 +636,7 @@ impl Recipes {
             }
         }
         if let Some(setup) = &found.setup
-            && SETUP_PROGRAMS.iter().any(|(toolchain, programs)| {
-                *toolchain == proposal.toolchain && programs.contains(&setup.executable.as_str())
-            })
+            && setup.executable == proposal.install.executable
         {
             proposal.install = setup.clone();
         }

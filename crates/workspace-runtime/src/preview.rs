@@ -890,7 +890,6 @@ impl PreviewService {
         let proposal = resolve_preview_proposal(&layers, &context)
             .map_err(|_| invalid())?
             .ok_or_else(invalid)?;
-        crate::preview_guest_layers::required_layers(&proposal)?;
         self.store.put_preview_layers(identity, layers, proposal, expected_prior_digest)
     }
 
@@ -1282,6 +1281,11 @@ impl PreviewService {
                     PreviewConfigurationOutcome::Unavailable(reason) => preconditions.push(reason),
                 },
             }
+        }
+        if settings.as_ref().is_some_and(|held| {
+            crate::preview_guest_layers::required_layers(&held.proposal).is_err()
+        }) {
+            preconditions.push(PreviewUnavailable::GuestCommand);
         }
         let offer = match readable {
             true => self.checkout_draft(repository_path, &identity).await.ok().flatten(),

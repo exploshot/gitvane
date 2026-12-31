@@ -1,6 +1,7 @@
 use git_fixtures::repository as fixture;
 use git_fixtures::{commit_files, signature};
 use git2::Repository;
+use shared_errors::Error;
 use shared_types::preview::{
     PreviewConfigurationOutcome, PreviewConfigurationSource, PreviewExportOutcome, PreviewProposal,
     PreviewRejection, PreviewUnavailable,
@@ -337,4 +338,35 @@ fn an_unreadable_compose_file_is_named_and_detection_still_applies() {
     let recipe = proposal.recipe.expect("recipe");
     assert_eq!(recipe.source, PreviewRecipeSource::ProjectFiles);
     assert_eq!(recipe.unreadable, ["compose.yaml"]);
+}
+
+#[test]
+fn a_rust_file_proposes_only_what_the_image_ships() {
+    let rust = |arguments: &str| {
+        let text = yaml(".")
+            .replace("toolchain: node", "toolchain: rust")
+            .replace("executable: npm", "executable: cargo")
+            .replace("args: [ci]", "args: [fetch]")
+            .replace("args: [run, dev]", arguments);
+        let (directory, repository) = fixture();
+        let revision = commit(&repository, &[(".gitvane/preview.yaml", &text)]);
+        let PreviewConfigurationOutcome::Draft(draft) = source(directory.path(), &revision) else {
+            panic!("expected a file draft");
+        };
+        required_layers(&draft.proposal)
+    };
+    let layers = rust("args: [run]").expect("shipped");
+    assert!(layers.contains(&"rust-toolchain"));
+    assert!(matches!(
+        rust("args: [leptos, serve]"),
+        Err(Error::PreviewGuestBinaryMissing { executable }) if executable == "cargo-leptos"
+    ));
+}
+
+#[test]
+fn a_setup_command_the_image_cannot_run_keeps_the_detected_install() {
+    let devcontainer = "{\"image\": \"node:22\", \"postCreateCommand\": \"pnpm install\"}";
+    let proposal =
+        detected(&[(".devcontainer/devcontainer.json", devcontainer), ("package.json", VITE)]);
+    assert_eq!(proposal.install.line(), "npm install");
 }

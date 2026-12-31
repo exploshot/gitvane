@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::guest_artifact::GuestLayerFetch;
-use shared_types::preview::PreviewProposal;
+use shared_types::preview::{PreviewCommand, PreviewProposal};
 use store::guest_layer_cache::GuestLayerStaging;
 
 use crate::guest_layers::{self, BASE_LAYER_NAME, RUST_TOOLCHAIN_LAYER_NAME};
@@ -17,6 +17,10 @@ pub type PreviewFetcherFactory =
 const FETCH_JOB: &str = "guest-layer-fetch";
 const BASE_EXECUTABLES: [&str; 4] = ["node", "npm", "npx", "python3"];
 const RUST_EXECUTABLES: [&str; 1] = ["cargo"];
+const CARGO_SUBCOMMANDS: [&str; 14] = [
+    "b", "bench", "build", "c", "check", "clippy", "doc", "fetch", "install", "metadata", "r",
+    "run", "t", "test",
+];
 
 fn layer_for(executable: &str) -> Option<&'static str> {
     if BASE_EXECUTABLES.contains(&executable) {
@@ -28,9 +32,19 @@ fn layer_for(executable: &str) -> Option<&'static str> {
     }
 }
 
+fn unshipped_cargo_plugin(command: &PreviewCommand) -> Option<String> {
+    let subcommand = command.args.first().filter(|_| command.executable == "cargo")?;
+    let shipped =
+        subcommand.starts_with(['-', '+']) || CARGO_SUBCOMMANDS.contains(&subcommand.as_str());
+    (!shipped).then(|| format!("cargo-{subcommand}"))
+}
+
 pub fn required_layers(proposal: &PreviewProposal) -> Result<Vec<&'static str>> {
     let mut layers = vec![BASE_LAYER_NAME];
     for command in [&proposal.install, &proposal.start] {
+        if let Some(executable) = unshipped_cargo_plugin(command) {
+            return Err(Error::PreviewGuestBinaryMissing { executable });
+        }
         let layer = layer_for(&command.executable).ok_or_else(|| {
             Error::PreviewGuestBinaryMissing { executable: command.executable.clone() }
         })?;

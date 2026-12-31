@@ -1,4 +1,5 @@
-use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, Stat, openat, statat};
+use git_engine::MICROVM_WORKTREE_GIT_DIRECTORY;
+use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, Stat, openat, readlinkat, statat};
 #[cfg(target_os = "linux")]
 use rustix::fs::{StatxFlags, statx};
 use rustix::io::Errno;
@@ -7,7 +8,7 @@ use shared_errors::{
     MicroVmStage, Result,
 };
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs::{File, Metadata};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
@@ -19,6 +20,8 @@ const FILE_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::NOFOLLOW).union(OFlags::NONBLOCK).union(OFlags::CLOEXEC);
 const SINGLE_LINK: u64 = 1;
 const MAX_SCAN_ATTEMPTS: usize = 3;
+const MAX_LINK_HOPS: usize = 40;
+const RUN_GIT_ENTRIES: [&str; 2] = [".git", MICROVM_WORKTREE_GIT_DIRECTORY];
 
 enum ScanFailure {
     Changed(Box<HostFailureCause>),
@@ -145,6 +148,18 @@ fn scan_once(
                         },
                     ))));
                 }
+                FileType::Symlink => {
+                    check_link(
+                        directory,
+                        &entry_path,
+                        stat_metadata(&stat),
+                        device,
+                        #[cfg(target_os = "linux")]
+                        root_mount,
+                        stage,
+                    )?;
+                    continue;
+                }
                 _ => {
                     return Err(metadata_rejection(
                         stage,
@@ -179,9 +194,7 @@ fn scan_once(
                 )
                 .into());
             }
-            if current.st_dev as u64 != device
-                || FileType::from_raw_mode(current.st_mode) != file_type
-            {
+            if current.st_dev as u64 != device {
                 return Err(metadata_rejection(
                     stage,
                     &entry_path,
@@ -241,6 +254,98 @@ fn scan_once(
     Ok(directories)
 }
 
+fn check_link(
+    root: &File,
+    path: &Path,
+    link: HostMetadata,
+    device: u64,
+    #[cfg(target_os = "linux")] mount: u64,
+    stage: MicroVmStage,
+) -> ScanResult<()> {
+    let refused = |predicate, error: Option<Errno>| {
+        let mut cause = metadata_cause(stage, path, predicate, link, HostMetadata::default());
+        cause.os_error = error.map(Errno::raw_os_error);
+        ScanFailure::Refused(Error::MicroVmHostRejected { cause: Box::new(cause) })
+    };
+    let mut parents = vec![root.try_clone().map_err(|error| io_failure(error, stage, path))?];
+    let mut missing = 0_usize;
+    let mut hops = 0_usize;
+    let mut pending = Vec::new();
+    push_components(&mut pending, path.as_os_str().as_bytes());
+    while let Some(name) = pending.pop() {
+        match name.as_bytes() {
+            b"" | b"." => continue,
+            b".." if missing > 0 => {
+                missing -= 1;
+                continue;
+            }
+            b".." => {
+                parents.pop();
+                if parents.is_empty() {
+                    return Err(refused(HostPredicate::SupportedType, None));
+                }
+                continue;
+            }
+            _ if missing > 0 => {
+                missing += 1;
+                continue;
+            }
+            _ => {}
+        }
+        if parents.len() == 1
+            && RUN_GIT_ENTRIES.iter().any(|entry| name.eq_ignore_ascii_case(entry))
+        {
+            return Err(refused(HostPredicate::GitDataLink, None));
+        }
+        let parent = parents.last().ok_or_else(|| refused(HostPredicate::SupportedType, None))?;
+        let stat = match statat(parent, name.as_os_str(), AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(stat) => stat,
+            Err(Errno::NOENT) => {
+                missing = 1;
+                continue;
+            }
+            Err(error) => return Err(entry_failure(error, stage, path, HostPredicate::Stat)),
+        };
+        #[cfg(target_os = "linux")]
+        check_mount(
+            mount_id_at(parent, &name, AtFlags::SYMLINK_NOFOLLOW, path, stage)?,
+            mount,
+            stage,
+            path,
+        )?;
+        if stat.st_dev as u64 != device {
+            return Err(refused(HostPredicate::SameDevice, None));
+        }
+        match FileType::from_raw_mode(stat.st_mode) {
+            FileType::Directory => {
+                let opened = openat(parent, name.as_os_str(), DIRECTORY_FLAGS, Mode::empty())
+                    .map_err(|error| entry_failure(error, stage, path, HostPredicate::Open))?;
+                parents.push(File::from(opened));
+            }
+            FileType::Symlink => {
+                hops += 1;
+                if hops > MAX_LINK_HOPS {
+                    return Err(refused(HostPredicate::SupportedType, Some(Errno::LOOP)));
+                }
+                let target = readlinkat(parent, name.as_os_str(), Vec::new())
+                    .map_err(|error| entry_failure(error, stage, path, HostPredicate::Open))?;
+                if target.to_bytes().starts_with(b"/") {
+                    return Err(refused(HostPredicate::SupportedType, None));
+                }
+                push_components(&mut pending, target.to_bytes());
+            }
+            _ => missing = 1,
+        }
+    }
+    Ok(())
+}
+
+fn push_components(pending: &mut Vec<OsString>, path: &[u8]) {
+    pending.extend(
+        path.split(|byte| *byte == b'/').rev().map(|name| OsStr::from_bytes(name).to_os_string()),
+    );
+}
+
 #[cfg(target_os = "linux")]
 fn check_mount(observed: u64, expected: u64, stage: MicroVmStage, path: &Path) -> ScanResult<()> {
     if observed != expected {
@@ -285,7 +390,7 @@ fn entry_failure(
 ) -> ScanFailure {
     let mut cause = cause(stage, path, predicate);
     cause.os_error = Some(error.raw_os_error());
-    if error == Errno::NOENT {
+    if matches!(error, Errno::NOENT | Errno::LOOP | Errno::NOTDIR) {
         ScanFailure::Changed(Box::new(cause))
     } else {
         ScanFailure::Refused(Error::MicroVmHostRejected { cause: Box::new(cause) })

@@ -577,6 +577,7 @@ pub enum HostPredicate {
     SameDevice,
     SameMount,
     SupportedType,
+    GitDataLink,
     SingleLink,
     SameIdentity,
     Canonicalize,
@@ -715,5 +716,95 @@ impl HostFailureCause {
         self.relative_path =
             relative_path[..relative_path.len().min(HOST_DIAGNOSTIC_PATH_BYTES)].to_vec();
         self
+    }
+}
+
+const PATH_CUT: &str = "...";
+
+impl HostFailureCause {
+    fn shown_path(&self) -> String {
+        if self.relative_path.is_empty() {
+            return "the working folder of the run".to_owned();
+        }
+        let mut shown = String::from("`");
+        for character in String::from_utf8_lossy(&self.relative_path).chars() {
+            if crate::stderr_tail::is_invisible(character) {
+                shown.extend(character.escape_unicode());
+            } else {
+                shown.push(character);
+            }
+        }
+        if self.path_truncated {
+            shown.push_str(PATH_CUT);
+        }
+        shown.push('`');
+        shown
+    }
+}
+
+impl fmt::Display for HostFailureCause {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self.phase {
+            MicroVmStage::Preflight
+            | MicroVmStage::Artifact
+            | MicroVmStage::Mount
+            | MicroVmStage::Boot
+            | MicroVmStage::Handshake => "GitVane did not start the agent: ",
+            _ => "GitVane stopped the agent: ",
+        })?;
+        let path = self.shown_path();
+        let is_link =
+            self.observed.is_some_and(|found| found.file_type == Some(HostFileType::Symlink));
+        match self.predicate {
+            HostPredicate::SupportedType if is_link && self.os_error.is_some() => {
+                write!(formatter, "the link {path} leads through too many other links")
+            }
+            HostPredicate::SupportedType if is_link => {
+                write!(formatter, "the link {path} points outside the repository")
+            }
+            HostPredicate::GitDataLink => {
+                write!(formatter, "the link {path} points into the Git data of the run")
+            }
+            HostPredicate::SupportedType => {
+                write!(formatter, "{path} is not a file, a folder or a link")
+            }
+            HostPredicate::SingleLink => {
+                write!(formatter, "the file {path} is shared with another place (hard link)")
+            }
+            HostPredicate::SameDevice | HostPredicate::SameMount => {
+                write!(formatter, "{path} is on another disk or mount")
+            }
+            HostPredicate::SameIdentity => {
+                write!(formatter, "{path} changed while GitVane checked it")
+            }
+            HostPredicate::Open
+            | HostPredicate::Metadata
+            | HostPredicate::ReadDirectory
+            | HostPredicate::Stat
+            | HostPredicate::Canonicalize
+                if self.operation != HostOperation::Egress =>
+            {
+                write!(formatter, "GitVane could not read {path}")?;
+                match self.os_error {
+                    Some(code) => {
+                        write!(formatter, ": {}", std::io::Error::from_raw_os_error(code))
+                    }
+                    None => Ok(()),
+                }
+            }
+            HostPredicate::CheckoutDisjoint => formatter
+                .write_str("the working folder of the run contains the repository you have open"),
+            HostPredicate::WorktreeOwner => formatter
+                .write_str("the working folder of the run is not the one GitVane created for it"),
+            HostPredicate::Utf8Path | HostPredicate::AbsolutePath => {
+                formatter.write_str("the path of the repository cannot be used")
+            }
+            _ => match &self.source {
+                HostFailureSource::Refused(reason) if *reason != MicroVmRefusal::UnsafeWorktree => {
+                    write!(formatter, "{reason}")
+                }
+                _ => formatter.write_str("a step of GitVane on this computer failed"),
+            },
+        }
     }
 }

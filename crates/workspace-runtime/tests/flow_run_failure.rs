@@ -176,3 +176,28 @@ async fn flow_refusal_rejects_symlinked_retained_guest_tail() {
         "retained guest failure"
     );
 }
+
+#[tokio::test]
+async fn host_rejection_reaches_a_person_without_a_dump() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let cause = shared_errors::HostFailureCause::new(
+        shared_errors::HostOperation::Scan,
+        shared_errors::MicroVmStage::Mount,
+        shared_errors::HostPredicate::GitDataLink,
+    )
+    .at_path(b"notes");
+    let failure = RunFailure::RunnerHostRejected { cause: Box::new(cause) };
+    let run = persist_failure(&store, RunState::Failed, failure).await;
+    let error = persisted_failed_run_error(&store, Some(directory.path()), &run)
+        .await
+        .expect("flow failure");
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "agent run {} failed: GitVane did not start the agent: the link `notes` points into \
+             the Git data of the run",
+            run.run_id.to_hex()
+        )
+    );
+}

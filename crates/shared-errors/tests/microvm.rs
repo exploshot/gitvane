@@ -1,7 +1,8 @@
 use shared_errors::microvm::MicroVmSessionId;
 use shared_errors::{
-    Error, ErrorClass, GuestBootEvent, GuestBootStage, MicroVmFailureCause, MicroVmRefusal,
-    MicroVmStage, VzErrorDomain, VzOperation,
+    Error, ErrorClass, GuestBootEvent, GuestBootStage, HostFailureCause, HostFileType,
+    HostMetadata, HostOperation, HostPredicate, MicroVmFailureCause, MicroVmRefusal, MicroVmStage,
+    VzErrorDomain, VzOperation,
 };
 
 const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
@@ -75,5 +76,27 @@ fn remote_wire_withholds_host_derived_detail_and_keeps_static_reasons() {
     assert_eq!(
         static_reason.user_message(shared_errors::MessageAudience::Remote),
         "invalid remote input"
+    );
+}
+
+#[test]
+fn host_rejection_names_the_file_and_the_reason() {
+    let mut cause = HostFailureCause::new(
+        HostOperation::Scan,
+        MicroVmStage::Mount,
+        HostPredicate::SupportedType,
+    )
+    .at_path("docs/a\u{202e}b".as_bytes());
+    cause.observed =
+        Some(HostMetadata { file_type: Some(HostFileType::Symlink), ..HostMetadata::default() });
+    assert_eq!(
+        Error::MicroVmHostRejected { cause: Box::new(cause.clone()) }.to_string(),
+        "GitVane did not start the agent: the link `docs/a\\u{202e}b` points outside the repository"
+    );
+    cause.phase = MicroVmStage::ShareRevalidation;
+    cause.predicate = HostPredicate::SingleLink;
+    assert_eq!(
+        cause.to_string(),
+        "GitVane stopped the agent: the file `docs/a\\u{202e}b` is shared with another place (hard link)"
     );
 }

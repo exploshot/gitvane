@@ -3683,6 +3683,31 @@ async fn worktree_revalidation_refusal_stops_session() {
 }
 
 #[tokio::test]
+async fn links_inside_the_worktree_neither_refuse_nor_stop_a_session() {
+    let fixture = Fixture::new(None);
+    let worktree = fixture.worktree.canonical_path.clone();
+    fs::create_dir(worktree.join("linked")).expect("link directory");
+    std::os::unix::fs::symlink("../README.md", worktree.join("linked/before"))
+        .expect("link before the start");
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    std::os::unix::fs::symlink("linked/before", worktree.join("during"))
+        .expect("link during the run");
+    let ended = tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, async {
+        loop {
+            match events.recv().await {
+                Some(SessionEvent::Exited { outcome, .. }) => break Some(outcome),
+                Some(_) => {}
+                None => break None,
+            }
+        }
+    })
+    .await;
+    assert!(ended.is_err(), "session ended: {ended:?}");
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
 async fn guest_refresh_failure_exits_with_typed_relogin_reason() {
     const UNAVAILABLE_STATUS: u16 = 503;
     const REQUEST_ID: u64 = 1;

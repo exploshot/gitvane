@@ -214,6 +214,9 @@ fn sign_in_ended() -> Error {
 }
 
 fn run_failure_code(failure: &RunFailure) -> Result<String> {
+    if let RunFailure::RunnerHostRejected { cause } = failure {
+        return Ok(cause.to_string());
+    }
     match serde_json::to_value(failure).map_err(|_| unavailable())? {
         serde_json::Value::String(code) => Ok(code),
         serde_json::Value::Object(fields) => fields
@@ -309,7 +312,9 @@ pub async fn persisted_failed_run_error(
             None => break,
         }
     }
-    if let Some(kind) = host_failure_step.or(failed_step) {
+    if let Some(kind) = host_failure_step.or(failed_step)
+        && !matches!(recorded, RunFailure::RunnerHostRejected { .. })
+    {
         failure.push_str(FAILURE_STEP_LABEL);
         let serde_json::Value::String(kind) =
             serde_json::to_value(kind).map_err(|_| unavailable())?

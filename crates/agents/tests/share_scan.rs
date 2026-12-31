@@ -104,3 +104,49 @@ fn persistent_symlink_is_refused() {
     let result = fixture.scan();
     assert_unsafe(result);
 }
+
+#[test]
+fn links_that_stay_inside_are_allowed_and_not_followed() {
+    let fixture = Fixture::new();
+    let root = fixture.root.path();
+    symlink(Path::new("..").join(ENTRY), root.join(NESTED).join("file")).expect("file link");
+    symlink(NESTED, root.join("folder")).expect("folder link");
+    symlink("folder/file", root.join("chain")).expect("chained link");
+    symlink("absent/../missing", root.join("dangling")).expect("dangling link");
+    let directories = fixture.scan().expect("links inside the held tree");
+    assert_eq!(
+        directories.keys().map(PathBuf::as_path).collect::<Vec<_>>(),
+        [Path::new(""), Path::new(NESTED)]
+    );
+}
+
+#[test]
+fn links_that_leave_the_held_tree_or_enter_its_git_data_are_refused() {
+    let inside = Fixture::new();
+    let absolute = inside.root.path().join(ENTRY);
+    let cases = [
+        (absolute.as_path(), HostPredicate::SupportedType, None),
+        (Path::new("../outside"), HostPredicate::SupportedType, None),
+        (Path::new("nested/../../outside"), HostPredicate::SupportedType, None),
+        (Path::new("absent/../../outside"), HostPredicate::SupportedType, None),
+        (Path::new("nested/up/.."), HostPredicate::SupportedType, None),
+        (Path::new("link"), HostPredicate::SupportedType, Some(libc::ELOOP)),
+        (Path::new("nested/up/.GIT/config"), HostPredicate::GitDataLink, None),
+        (Path::new(".gitvane-guest-git"), HostPredicate::GitDataLink, None),
+    ];
+    let mut tested = 0;
+    for (target, predicate, os_error) in cases {
+        tested += 1;
+        let fixture = Fixture::new();
+        symlink("..", fixture.root.path().join(NESTED).join("up")).expect("link to the root");
+        fixture.scan().expect("the first link alone stays inside");
+        symlink(target, fixture.root.path().join("link")).expect("refused link");
+        let Err(Error::MicroVmHostRejected { cause }) = fixture.scan() else {
+            panic!("{} was accepted", target.display());
+        };
+        assert_eq!(cause.relative_path, b"link", "{}", target.display());
+        assert_eq!(cause.predicate, predicate, "{}", target.display());
+        assert_eq!(cause.os_error, os_error, "{}", target.display());
+    }
+    assert!(tested > 0);
+}

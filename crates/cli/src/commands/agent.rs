@@ -1648,6 +1648,9 @@ fn run_line(run: &AgentRun, repository_choice: Option<Option<RepositoryAgentChoi
             shared_types::agent_runtime::RunFailure::SubscriptionRefreshFailed => {
                 AgentRunError::SubscriptionRefreshFailed.to_string()
             }
+            shared_types::agent_runtime::RunFailure::RunnerHostRejected { cause } => {
+                cause.to_string()
+            }
             other => format!("{other:?}"),
         };
         format!("{FAILURE_LABEL}{}", views::sanitize(&reason))
@@ -1928,6 +1931,9 @@ fn detail_text(detail: &AgentRunDetail) -> String {
         }
         Some(shared_types::agent_runtime::RunFailure::SubscriptionRefreshFailed) => {
             lines.push(AgentRunError::SubscriptionRefreshFailed.to_string());
+        }
+        Some(shared_types::agent_runtime::RunFailure::RunnerHostRejected { cause }) => {
+            lines.push(views::sanitize(&cause.to_string()));
         }
         Some(shared_types::agent_runtime::RunFailure::AppClosedLeftoversEnded) => {
             lines.push(LEFTOVERS_ENDED_LABEL.to_owned());

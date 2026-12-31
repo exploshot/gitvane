@@ -742,7 +742,7 @@ pub enum Error {
         session_id: MicroVmSessionId,
         cause: Option<MicroVmFailureCause>,
     },
-    #[error("host rejection: {cause:?}")]
+    #[error("{cause}")]
     MicroVmHostRejected { cause: Box<HostFailureCause> },
     #[error("microVM teardown failed for session {session_id}: {residue:?}")]
     MicroVmTeardown { session_id: MicroVmSessionId, residue: Vec<TeardownResidue> },

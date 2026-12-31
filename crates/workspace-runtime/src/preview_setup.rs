@@ -8,7 +8,9 @@ use shared_types::preview::{
     MAX_PREVIEW_CONFIG_BYTES, PreviewConfigurationOutcome, PreviewConfigurationSource,
     PreviewIdentity, PreviewRejection,
 };
-use shared_types::preview_services::{MAX_PREVIEW_PLAN_VALUE_BYTES, PreviewServiceRefusal};
+use shared_types::preview_services::{
+    MAX_PREVIEW_PLAN_VALUE_BYTES, PreviewPlanValue, PreviewServiceRefusal,
+};
 use store::StoredPreviewSetup;
 
 use crate::preview::PreviewService;
@@ -103,6 +105,7 @@ pub struct PreviewSetupChange {
     pub start_script: Option<String>,
     pub create_values: bool,
     pub values_file: Option<PathBuf>,
+    pub typed_values: Vec<(String, PreviewPlanValue)>,
     pub release: bool,
 }
 
@@ -211,19 +214,17 @@ fn named(repository_path: &str, revision: &str, stored: &StoredPreviewSetup) -> 
     Ok(Named { view, missing })
 }
 
+fn usable_value(wanted: &BTreeSet<String>, name: &str, value: &str) -> bool {
+    wanted.contains(name) && !value.is_empty() && value.len() <= MAX_PREVIEW_PLAN_VALUE_BYTES
+}
+
 fn values_from_file(path: &Path, wanted: &BTreeSet<String>) -> Result<Vec<(String, String)>> {
     let held = std::fs::metadata(path).map_err(|_| refused(UNREADABLE_VALUES_FILE))?;
     if !held.is_file() || held.len() > MAX_PREVIEW_CONFIG_BYTES as u64 {
         return Err(refused(UNREADABLE_VALUES_FILE));
     }
     let text = std::fs::read_to_string(path).map_err(|_| refused(UNREADABLE_VALUES_FILE))?;
-    Ok(assignments(&text)
-        .filter(|(name, value)| {
-            wanted.contains(name)
-                && !value.is_empty()
-                && value.len() <= MAX_PREVIEW_PLAN_VALUE_BYTES
-        })
-        .collect())
+    Ok(assignments(&text).filter(|(name, value)| usable_value(wanted, name, value)).collect())
 }
 
 impl PreviewService {
@@ -344,10 +345,17 @@ impl PreviewService {
         if !change.dockerfiles.iter().all(known) {
             return Err(refused(UNKNOWN_DOCKERFILE));
         }
-        let taken = match &change.values_file {
+        let mut taken = match &change.values_file {
             Some(path) => values_from_file(path, &missing)?,
             None => Vec::new(),
         };
+        taken.extend(
+            change
+                .typed_values
+                .iter()
+                .filter(|(name, value)| usable_value(&missing, name, value.expose()))
+                .map(|(name, value)| (name.clone(), value.expose().to_owned())),
+        );
         let created: Vec<&String> = match change.create_values {
             true => missing
                 .iter()
@@ -375,7 +383,8 @@ impl PreviewService {
             let bytes = serde_json::to_vec(&values).map_err(|_| refused(UNREADABLE_VALUES))?;
             self.values.write(&identity.repository_identity, &bytes)?;
         }
-        if change.release || change.create_values || change.values_file.is_some() {
+        let supplied = change.values_file.is_some() || !change.typed_values.is_empty();
+        if change.release || change.create_values || supplied {
             stored.released_to.insert(identity.pull_request_id.clone());
         }
         self.store().keep_preview_setup(&stored)?;

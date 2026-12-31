@@ -1018,6 +1018,7 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
                 }),
                 create_values: *create,
                 values_file: values_file.clone(),
+                typed_values: Vec::new(),
                 release: *save,
             };
             let changes = *save

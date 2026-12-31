@@ -1,4 +1,7 @@
+use std::collections::BTreeMap;
+
 use shared_types::preview::PreviewIdentity;
+use shared_types::preview_services::PreviewPlanValue;
 use workspace_runtime::preview_setup::PreviewSetup;
 
 use super::pull_request_preview::PreviewModel;
@@ -17,6 +20,7 @@ pub enum PreviewSetupAction {
     ChooseCompose(String),
     ChooseDockerfile(String, String),
     ChooseStartScript(String),
+    TypeValue(String, PreviewPlanValue),
     CreateValues,
     TakeFile,
     Save,
@@ -28,6 +32,7 @@ pub struct PreviewSetupForm {
     pub identity: PreviewIdentity,
     pub view: Option<PreviewSetup>,
     pub menu: Option<PreviewSetupMenu>,
+    pub typed: BTreeMap<String, PreviewPlanValue>,
     pub changed: bool,
     pub close_when_saved: bool,
 }
@@ -43,6 +48,7 @@ impl PreviewModel {
             identity: identity.clone(),
             view: None,
             menu: None,
+            typed: BTreeMap::new(),
             changed: false,
             close_when_saved: false,
         });
@@ -53,6 +59,12 @@ impl PreviewModel {
     pub fn open_setup_menu(&mut self, menu: Option<PreviewSetupMenu>) {
         if let Some(setup) = &mut self.setup {
             setup.menu = menu;
+        }
+    }
+
+    pub fn type_setup_value(&mut self, name: String, value: PreviewPlanValue) {
+        if let Some(setup) = &mut self.setup {
+            setup.typed.insert(name, value);
         }
     }
 

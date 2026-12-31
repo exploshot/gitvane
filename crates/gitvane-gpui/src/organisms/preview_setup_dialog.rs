@@ -2,7 +2,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, SharedString, div};
 
 use crate::atoms::{
-    ButtonKind, ScrollRegion, action_click, button, muted_text, press_if, text_action,
+    ButtonKind, ScrollRegion, action_click, button, edit_action, muted_text, press_if, text_action,
+    text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -16,11 +17,13 @@ use crate::model::{
     RepositoryPullRequestsAction,
 };
 use crate::molecules::{
-    DropdownAlign, SelectState, content_layout as layout, label_actions_row, select_control,
+    DropdownAlign, SelectState, content_layout as layout, label_actions_row, secret_input,
+    select_control,
 };
 use crate::organisms::{RepositoryPullRequestsHandler, modal};
 use crate::theme;
-use workspace_runtime::preview_setup::{PreviewSetup, PreviewValueState};
+use shared_types::preview_services::PreviewPlanValue;
+use workspace_runtime::preview_setup::{PreviewSetup, PreviewSetupValue, PreviewValueState};
 
 fn row(
     selector: impl Into<SharedString>,
@@ -59,6 +62,35 @@ fn start_script_row(
         &copy::ABOUT_PREVIEW_START_SCRIPT,
         control,
     )
+}
+
+fn value_row(
+    form: &PreviewSetupForm,
+    value: &PreviewSetupValue,
+    send: &crate::atoms::ActionHandler<PreviewSetupAction>,
+) -> Div {
+    let id = format!("{PR_PREVIEW_SETUP_VALUES_ID}-{}", value.name);
+    let control = match value.state {
+        PreviewValueState::Missing => {
+            let typed = form.typed.get(&value.name).map_or("", PreviewPlanValue::expose);
+            let name = value.name.clone();
+            let input = text_input(
+                SharedString::from(id.clone()),
+                typed,
+                copy::PREVIEW_SETUP_MISSING,
+                edit_action(send, move |text| {
+                    PreviewSetupAction::TypeValue(name.clone(), PreviewPlanValue::new(text))
+                }),
+            );
+            div()
+                .w(gpui::px(theme::PREVIEW_VALUE_FIELD_WIDTH_PX))
+                .child(secret_input(id.clone().into(), typed, input))
+                .into_any_element()
+        }
+        PreviewValueState::Created => muted_text(copy::PREVIEW_SETUP_CREATED).into_any_element(),
+        PreviewValueState::Taken => muted_text(copy::PREVIEW_SETUP_TAKEN).into_any_element(),
+    };
+    row(id, value.name.clone(), &copy::ABOUT_PREVIEW_VALUE, control)
 }
 
 fn rows(
@@ -129,19 +161,7 @@ fn rows(
     if view.compose_file.is_some() {
         rows.push(start_script_row(view, state(PreviewSetupMenu::StartScript), send));
     }
-    rows.extend(view.values.iter().map(|value| {
-        let shown = match value.state {
-            PreviewValueState::Missing => copy::PREVIEW_SETUP_MISSING,
-            PreviewValueState::Created => copy::PREVIEW_SETUP_CREATED,
-            PreviewValueState::Taken => copy::PREVIEW_SETUP_TAKEN,
-        };
-        row(
-            format!("{PR_PREVIEW_SETUP_VALUES_ID}-{}", value.name),
-            value.name.clone(),
-            &copy::ABOUT_PREVIEW_VALUE,
-            muted_text(shown),
-        )
-    }));
+    rows.extend(view.values.iter().map(|value| value_row(form, value, send)));
     let creatable = view
         .values
         .iter()

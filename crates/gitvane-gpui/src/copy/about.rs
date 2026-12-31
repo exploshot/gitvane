@@ -1567,7 +1567,7 @@ pub const ABOUT_PREVIEW_START_SCRIPT: About = [
 ];
 pub const ABOUT_PREVIEW_VALUES: About = [
     "Variables the compose file needs that the repository does not set.",
-    "Create makes random passwords, secrets and salts; a file supplies the rest.",
+    "Create makes random passwords, secrets and salts; type or load the rest.",
     "They stay in the keychain, and the code of this pull request can read them.",
 ];
 pub const ABOUT_PREVIEW_VALUE: About = [

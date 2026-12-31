@@ -1205,6 +1205,10 @@ impl PullRequestPreviewHost {
                 model.open_setup_menu(menu);
                 return cx.notify();
             }
+            PreviewSetupAction::TypeValue(name, value) => {
+                model.type_setup_value(name, value);
+                return cx.notify();
+            }
             PreviewSetupAction::Close => return self.close_preview_setup(side, cx),
             PreviewSetupAction::TakeFile => return self.take_preview_values(side, cx),
             PreviewSetupAction::ChooseCompose(file) => {
@@ -1222,9 +1226,15 @@ impl PullRequestPreviewHost {
                 release: true,
                 ..PreviewSetupChange::default()
             },
-            PreviewSetupAction::Save => {
-                PreviewSetupChange { release: true, ..PreviewSetupChange::default() }
-            }
+            PreviewSetupAction::Save => PreviewSetupChange {
+                typed_values: model
+                    .setup()
+                    .into_iter()
+                    .flat_map(|form| form.typed.clone())
+                    .collect(),
+                release: true,
+                ..PreviewSetupChange::default()
+            },
         };
         let close = change.release && !change.create_values;
         self.save_preview_setup(side, change, close, cx);

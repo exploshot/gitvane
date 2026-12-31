@@ -109,8 +109,8 @@ export function sizeGate(
   return best
 }
 
-export function sizeRustcTokens(capacity: EngineCapacity, sizing: GateSizing): number | undefined {
-  const rustcBytes = leaseBudget(capacity).memory_bytes - SHARED_CARGO_PROCESSES * VERIFY_LANE_PROCESS_RESERVE_BYTES
+export function sizeRustcTokens(capacity: EngineCapacity, sizing: GateSizing, cargoProcesses: number = SHARED_CARGO_PROCESSES): number | undefined {
+  const rustcBytes = leaseBudget(capacity).memory_bytes - cargoProcesses * VERIFY_LANE_PROCESS_RESERVE_BYTES
   const tokens = Math.min(sizing.cargoJobs, Math.floor(rustcBytes / RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES))
   return sizing.cargoConcurrency > 1 || tokens < MIN_SHARED_RUSTC_TOKENS ? undefined : tokens
 }

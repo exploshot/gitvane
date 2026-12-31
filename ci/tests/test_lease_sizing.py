@@ -280,6 +280,15 @@ class LeaseSizingTests(unittest.TestCase):
         self.assertIn('await runCargo(() => shard.stdout())', shards)
         self.assertIn('await runCargo(() => serialContainer.stdout())', shards)
 
+    def test_clippy_beside_macos_ends_with_the_full_workspace_lint(self):
+        source = (ROOT / 'ci/src/index.ts').read_text()
+        body = method_body(source, 'verifyBody')
+        self.assertIn('await macosClippySettled\n      return beside.withExec(CLIPPY_ALL_TARGETS).stdout()', body)
+        self.assertIn('clippyProduction(lint).withExec(CLIPPY_BESIDE_MACOS).sync()', body)
+        self.assertIn('.finally(settleMacosClippy)', body)
+        self.assertIn('sizeRustcTokens(capacity, sizing, SIDE_BY_SIDE_CARGO_PROCESSES)', body)
+        self.assertIn("'--exclude', 'gitvane-gpui'", source)
+
     def test_leased_engine_requires_memory_before_any_engine_call(self):
         gate = load('lease_required_gate', 'tools/ci/gate.py')
         command = ['dagger', 'call', '--progress', 'plain', '-m', 'ci', '--cache-slot=0', 'verify', '--source=.']

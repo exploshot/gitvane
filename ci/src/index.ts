@@ -291,6 +291,7 @@ const DEV_GUEST_IMAGE_PINS_VARIABLE = 'GITVANE_DEV_GUEST_IMAGE_PINS'
 const DEV_STRIPPED_OVERRIDES: [string, string][] = [['CARGO_PROFILE_DEV_DEBUG', '0'], ['CARGO_PROFILE_DEV_STRIP', 'symbols']]
 const DEV_PROFILE_OVERRIDES: [string, string][] = [['CARGO_PROFILE_DEV_OPT_LEVEL', '2'], ...DEV_STRIPPED_OVERRIDES]
 const CLI_PROFILE_OVERRIDES: [string, string][] = [['CARGO_PROFILE_DEV_DEBUG_ASSERTIONS', 'false'], ...DEV_PROFILE_OVERRIDES]
+const GUEST_PINS_CONCURRENT_BUILDS = 2
 const GUEST_PINS_RELEASE_LTO_VARIABLE = 'CARGO_PROFILE_RELEASE_LTO'
 const GUEST_PINS_RELEASE_LTO = 'off'
 const GUEST_PINS_RELEASE_OPT_LEVEL_VARIABLE = 'CARGO_PROFILE_RELEASE_OPT_LEVEL'
@@ -1633,15 +1634,16 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withEnvVariable(GUEST_PINS_RELEASE_LTO_VARIABLE, GUEST_PINS_RELEASE_LTO)
       .withEnvVariable(GUEST_PINS_RELEASE_OPT_LEVEL_VARIABLE, GUEST_PINS_RELEASE_OPT_LEVEL)
       .withEnvVariable(GUEST_PINS_RELEASE_CODEGEN_UNITS_VARIABLE, GUEST_PINS_RELEASE_CODEGEN_UNITS), 'missing-dev-pins.txt', 'release_build_ignores_invalid_dev_override', ['--release'])
+    const guestPinsBoth = (): Promise<string> => verifyLanes(timedTasks([
+      { name: 'guestPins', run: () => guestPinsTest(gateRust(CARGO_GUEST_PINS_VOLUME), 'dev_guest_image_pins.txt', 'debug_override_embeds_and_fetches_dev_pins') },
+      { name: 'guestPinsRelease', run: guestPinsRelease },
+    ]), { maxConcurrent: sharesTokens ? GUEST_PINS_CONCURRENT_BUILDS : 1, reportAll: true, timeoutMs })
     const runRust = async (): Promise<string> => {
       if (!tests) return clippyWithPackageTests()
       const cargoRealRunId = runId.length === 0 ? 'full-verify' : `full-verify-${runId}`
-      // The first three own their target volume and compile beside the
-      // workspace test build.
       const volumeLanes = [
         { name: 'clippy', run: clippy },
-        { name: 'guestPins', run: () => guestPinsTest(gateRust(CARGO_GUEST_PINS_VOLUME), 'dev_guest_image_pins.txt', 'debug_override_embeds_and_fetches_dev_pins') },
-        { name: 'guestPinsRelease', run: guestPinsRelease },
+        { name: 'guestPinsBoth', run: guestPinsBoth },
         { name: 'workspace', run: workspaceRust },
         { name: 'acceptance', run: () => rust.withEnvVariable('CARGO_BUILD_JOBS', CARGO_REAL_ACCEPTANCE_JOBS).withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1').withEnvVariable('NGG_CARGO_REAL_RUN_ID', cargoRealRunId).withExec(['python3', CARGO_REAL_ACCEPTANCE]).stdout() },
       ]

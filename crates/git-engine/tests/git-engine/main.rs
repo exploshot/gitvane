@@ -161,6 +161,8 @@ mod jujutsu;
 mod lfs_fetch;
 #[path = "../line_staging.rs"]
 mod line_staging;
+#[path = "../local_change.rs"]
+mod local_change;
 #[path = "../local_check_worktree.rs"]
 mod local_check_worktree;
 #[path = "../local_pull_request.rs"]

@@ -12,6 +12,7 @@ const ENV: GitEnvironmentPolicy = GitEnvironmentPolicy::HonourCaller;
 const CHILD: &str = "GITVANE_BISECT_TWIN_CHILD";
 const SEED: u64 = 0x4248_b15e_c720_2612;
 const GRAPHS: usize = 40;
+const GRAPH_WORKERS: usize = 4;
 const COMMITS: usize = 18;
 const MAX_STEPS: usize = 64;
 const TIMESTAMP: i64 = 1_700_000_000;
@@ -440,27 +441,40 @@ fn taking_back_an_answer_matches_git_bisect_replay() {
     pair.take_back();
 }
 
+fn every_culprit(graph: usize) -> (usize, Vec<String>) {
+    let seed = SEED.wrapping_add(graph as u64);
+    let probe = Pair::new(seed, false, Vec::new());
+    let culprits = probe.commits[1..].to_vec();
+    drop(probe);
+    let mut failures = Vec::new();
+    for &culprit in &culprits {
+        let pair = Pair::new(seed, false, Vec::new());
+        if let Err(failure) = pair.finish(culprit, false, true) {
+            failures.push(format!("graph={graph}: {failure}"));
+        }
+    }
+    (culprits.len(), failures)
+}
+
 #[test]
 fn every_culprit_in_40_random_graphs() {
     if child("every_culprit_in_40_random_graphs") {
         return;
     }
     eprintln!("seed={SEED:x}");
-    let mut population = 0;
-    let mut failures = Vec::new();
-    for graph in 0..GRAPHS {
-        let seed = SEED.wrapping_add(graph as u64);
-        let probe = Pair::new(seed, false, Vec::new());
-        let culprits = probe.commits[1..].to_vec();
-        drop(probe);
-        for culprit in culprits {
-            let pair = Pair::new(seed, false, Vec::new());
-            if let Err(failure) = pair.finish(culprit, false, true) {
-                failures.push(format!("graph={graph}: {failure}"));
-            }
-            population += 1;
-        }
-    }
+    let outcomes: Vec<(usize, Vec<String>)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..GRAPH_WORKERS)
+            .map(|worker| {
+                scope.spawn(move || {
+                    (worker..GRAPHS).step_by(GRAPH_WORKERS).map(every_culprit).collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        workers.into_iter().flat_map(|worker| worker.join().unwrap()).collect()
+    });
+    assert_eq!(outcomes.len(), GRAPHS);
+    let population: usize = outcomes.iter().map(|(cases, _)| cases).sum();
+    let failures: Vec<String> = outcomes.into_iter().flat_map(|(_, failures)| failures).collect();
     assert!(population >= GRAPHS * (COMMITS - 1));
     assert!(
         failures.is_empty(),

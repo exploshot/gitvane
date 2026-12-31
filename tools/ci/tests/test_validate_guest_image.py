@@ -47,7 +47,8 @@ class GuestImageValidationTests(unittest.TestCase):
         for name, copies in validator.DECLARED_COPIES.items():
             for copy in copies:
                 self.put(name, copy, '#!/bin/sh\n')
-        self.put('base', f'{STORE}-bash-5/bin/bash', 'bash')
+            if validator.STORE_REGISTRATION in copies:
+                self.put(name, f'{STORE}-bash-5/bin/bash', 'bash')
         patched = mock.patch.object(validator, 'extract', lambda image, destination: shutil.copytree(
             self.trees / (image.parent.name), destination, symlinks=True))
         patched.start()
@@ -159,6 +160,24 @@ class GuestImageValidationTests(unittest.TestCase):
     def test_rejects_a_refused_program_by_hash(self):
         with mock.patch.object(validator, 'program_digests', lambda: {digest(b'vendor')}):
             self.assert_refuses('base', f'{STORE}-bash-5/bin/renamed', 'vendor', 'by hash')
+
+    def test_rejects_a_refused_program_by_the_name_of_its_store_entry(self):
+        self.assert_refuses('base', f'{STORE}-claude', 'ELF', 'refused program by name')
+
+    def test_rejects_a_large_program_in_a_store_entry_without_a_licence_check(self):
+        content = '\x7fELF' + '0' * validator.UNLISTED_PROGRAM_BYTES_CEILING
+        for entry in ('helper', 'gitvane-agy-host-1'):
+            with self.subTest(entry=entry):
+                self.assert_refuses('codex', f'{STORE}-{entry}/bin/tool', content, f'{entry}/bin/tool is a large')
+
+    def test_rejects_a_layer_disk_without_a_store_entry(self):
+        shutil.rmtree(self.trees / 'codex' / 'nix')
+        with self.assertRaisesRegex(ValueError, 'codex: no store entry'):
+            self.validate()
+
+    def test_an_unreadable_folder_stops_the_check(self):
+        with self.assertRaises(FileNotFoundError):
+            validator.inspect_tree('codex', self.trees / 'absent', set())
 
     def test_reads_every_pinned_program_digest(self):
         self.assertEqual(len(validator.program_digests()), validator.PROGRAM_DIGEST_COUNT)

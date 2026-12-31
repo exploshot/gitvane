@@ -10,7 +10,7 @@ from pathlib import Path
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPOSITORY))
-from tools.ci.guest_licence_coverage import uncovered
+from tools.ci.guest_licence_coverage import VERSIONED, uncovered
 
 
 BASE_ROOTFS_BYTES_CEILING = 1024 * 1024 * 1024
@@ -68,6 +68,11 @@ STORE_ENTRY_PATTERN = re.compile(r'[0-9a-z]{32}-(.+)')
 REFUSED_STORE_NAMES = re.compile(r'(claude-code|antigravity)(-|$)')
 PROGRAM_FILE_NAMES = {'claude', 'claude.exe', 'agy', 'antigravity'}
 LAUNCHER_BYTES_CEILING = 16 * 1024
+# no licence text is demanded for these entries, so no large program may hide
+UNLISTED_STORE_PREFIX = 'gitvane-'
+UNLISTED_PROGRAM_BYTES_CEILING = 4 * 1024 * 1024
+ELF_MAGIC = b'\x7fELF'
+CLOSURE_FREE_LAYER = 'claude-code'
 HOST_PROGRAM_PINS = REPOSITORY / 'crates/shared-types/src/host_program.rs'
 PROGRAM_DIGEST_PATTERN = re.compile(r'"([0-9a-f]{64}|[0-9a-f]{128})"')
 PROGRAM_DIGEST_COUNT = 4
@@ -143,6 +148,17 @@ def is_launcher(path):
         return program.read(2) == b'#!'
 
 
+def is_large_program(path):
+    if path.stat().st_size <= UNLISTED_PROGRAM_BYTES_CEILING:
+        return False
+    with path.open('rb') as program:
+        return program.read(len(ELF_MAGIC)) == ELF_MAGIC
+
+
+def stop_walk(error):
+    raise error
+
+
 def is_refused_program(path, refused):
     for algorithm in ('sha256', 'sha512'):
         with path.open('rb') as program:
@@ -155,19 +171,20 @@ def inspect_tree(image_name, root, refused):
     store_names = set()
     copies = set()
     problems = []
-    for directory, directories, files in os.walk(root):
+    for directory, directories, files in os.walk(root, onerror=stop_walk):
         for name in directories + files:
             path = Path(directory, name)
             relative = path.relative_to(root)
             stored = relative.parts[:2] == STORE_PARTS
+            entry = STORE_ENTRY_PATTERN.fullmatch(relative.parts[2]) if stored and len(relative.parts) > 2 else None
+            entry_name = entry[1] if entry else None
             where = f'{image_name}: {relative.as_posix()}'
             if stored and len(relative.parts) == 3:
-                entry = STORE_ENTRY_PATTERN.fullmatch(name)
                 if entry is None:
                     problems.append(f'{where} is not a store path')
                 else:
-                    store_names.add(entry[1])
-                    if REFUSED_STORE_NAMES.match(entry[1]):
+                    store_names.add(entry_name)
+                    if REFUSED_STORE_NAMES.match(entry_name):
                         problems.append(f'{where} is a refused program')
             mode = path.lstat().st_mode
             if stat.S_ISDIR(mode):
@@ -183,10 +200,16 @@ def inspect_tree(image_name, root, refused):
                 copies.add(relative.as_posix())
                 if relative.as_posix() not in DECLARED_COPIES[image_name]:
                     problems.append(f'{where} was copied in without a store path')
-            if name in PROGRAM_FILE_NAMES and not is_launcher(path):
+            if {name, entry_name} & PROGRAM_FILE_NAMES and not is_launcher(path):
                 problems.append(f'{where} is a refused program by name')
+            unlisted = entry_name is not None and (not VERSIONED.search(entry_name)
+                                                   or entry_name.startswith(UNLISTED_STORE_PREFIX))
+            if unlisted and is_large_program(path):
+                problems.append(f'{where} is a large program in a store entry without a licence check')
             if is_refused_program(path, refused):
                 problems.append(f'{where} is a refused program by hash')
+    if image_name != CLOSURE_FREE_LAYER and not store_names:
+        problems.append(f'{image_name}: no store entry')
     problems.extend(f'{image_name}: {missing} is declared but missing'
                     for missing in sorted(DECLARED_COPIES[image_name] - copies))
     return store_names, problems

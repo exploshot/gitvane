@@ -122,7 +122,7 @@ impl DashboardView {
         })
         .detach();
         let jobs = cx.new(|_| BackgroundJobs::new());
-        Self::spawn_pins(runtime.pinned(), copy::PINS_LOAD_FAILED, &messages, cx);
+        Self::spawn_pins(runtime.pinned(), copy::PINS_LOAD_FAILED.as_str(), &messages, cx);
         Self {
             runtime,
             messages,
@@ -705,7 +705,7 @@ impl DashboardView {
 
     fn toggle_pin(&mut self, path: String, cx: &mut Context<Self>) {
         let changing = self.runtime.set_pinned(path.clone(), !self.pinned.contains(&path));
-        Self::spawn_pins(changing, copy::PIN_FAILED, &self.messages, cx);
+        Self::spawn_pins(changing, copy::PIN_FAILED.as_str(), &self.messages, cx);
     }
 
     fn spawn_pins(
@@ -734,7 +734,7 @@ impl DashboardView {
             match track(&jobs, &messages, copy::JOB_RELOCATING_REPOSITORY, relocating, cx).await {
                 Ok(()) => {
                     let pins = runtime.pinned();
-                    settle_pins(pins, &this, copy::PINS_LOAD_FAILED, &messages, cx).await;
+                    settle_pins(pins, &this, copy::PINS_LOAD_FAILED.as_str(), &messages, cx).await;
                 }
                 Err(error) => Notice::failure(copy::RELOCATE_FAILED, &error).deliver(&messages, cx),
             }
@@ -806,7 +806,7 @@ impl DashboardView {
                     settle_pins(
                         runtime.set_pinned(path, true),
                         &this,
-                        copy::PIN_FAILED,
+                        copy::PIN_FAILED.as_str(),
                         &messages,
                         cx,
                     )

@@ -49,11 +49,16 @@ shared-errors = { workspace = true }
 shared-types = { workspace = true }
 store = { workspace = true }
 team-docs = { workspace = true }
+texts = { workspace = true, features = ["gpui"] }
 tokio = { workspace = true, features = ["sync", "time", "macros", "rt"] }
 tracing = { workspace = true }
 unicode-segmentation = { workspace = true }
 unicode-width = { workspace = true }
 workspace-runtime = { workspace = true }
+
+[build-dependencies]
+shared-errors = { workspace = true }
+texts = { workspace = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
 dbus = { workspace = true, features = ["vendored"] }

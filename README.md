@@ -178,6 +178,7 @@ Desktop and daemon exports require a clean working tree to record their source c
 | `companion/ios` | SwiftUI iPhone app and preview host; it uses the Rust client, built with `make companion-ios-lib` |
 | `crates/store` | Local caches and durable data |
 | `crates/agents`, `crates/agent-mcp` | Agent isolation, leases and the MCP tool server |
+| `crates/texts` | Language files, typed text keys and the checks on them |
 | `crates/review-analysis`, `crates/dependency-insights`, `crates/team-docs` | Review order, dependency analysis, shared documents |
 | `crates/shared-types`, `crates/shared-errors`, `crates/test-support` | Shared types, errors and test helpers |
 | `ci`, `tools`, `nix`, `packaging` | Build, checks and packaging |

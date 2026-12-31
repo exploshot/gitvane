@@ -28,6 +28,8 @@ CHAIN_LINK = re.compile(r'\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:::<[^()]*>)?\(')
 CONDITIONAL_CHILD_CALLS = ('children', 'when', 'when_some')
 EXPLANATION_ALLOWLIST_PATH = Path(__file__).resolve().parent / 'explanation_text_allowlist.json'
 COPY_SRC = GPUI_SRC + '/copy/'
+ENGLISH_FILES = 'crates/gitvane-gpui/locales/en/'
+LANGUAGE_ITEM = re.compile(r'^([a-z][a-z0-9-]*) = ([^{\n]+)$', re.M)
 CORE_SRC = 'crates/gitvane-core/src/'
 EXPLANATION_LIMIT = 140
 LOSS_WARNING_NAME = re.compile(r'DISCARD_\w+|\w+_ABORT_WARNING')
@@ -408,8 +410,16 @@ def check_gv_texts(read, listing):
     return problems
 
 
+def english_files(listing):
+    return [path for path in listing if path.startswith(ENGLISH_FILES) and path.endswith('.ftl')]
+
+
 def named_texts(read, paths):
     for path in paths:
+        if path.endswith('.ftl'):
+            for key, text in LANGUAGE_ITEM.findall(read(path)):
+                yield key.upper().replace('-', '_'), text
+            continue
         name = None
         for match in COPY_ITEM.finditer(read(path)):
             if match.group(1):
@@ -431,6 +441,7 @@ def check_explanation_texts(read, listing, allowlist):
     app = '\n'.join(read(path) for path in rust_files(listing, (GPUI_SRC + '/',)))
     used = set(re.findall(r'\b[A-Z][A-Z0-9_]+\b', app))
     shown = [path for path in rust_files(listing, (COPY_SRC,)) if path != SETTING_TEXTS]
+    shown += english_files(listing)
     own = list(named_texts(read, shown))
     core = [(name, text) for name, text in named_texts(read, rust_files(listing, (CORE_SRC,)))
             if name in used]
@@ -484,6 +495,7 @@ SENTENCES_SHOWN = frozenset((
 
 def check_setting_sentences(read, listing):
     copies = [path for path in rust_files(listing, (COPY_SRC,)) if path != SETTING_TEXTS]
+    copies += english_files(listing)
     sentences = {name for name, text in named_texts(read, copies) if SENTENCE.search(text)}
     surfaces = rust_files(listing, SETTING_SURFACES)
     if not sentences or not surfaces:
@@ -503,7 +515,7 @@ def load_allowlist(path):
 
 def tree_reader(root):
     root = Path(root)
-    listing = sorted(path.relative_to(root).as_posix() for suffix in ('*.rs', '*.sh')
+    listing = sorted(path.relative_to(root).as_posix() for suffix in ('*.rs', '*.sh', '*.ftl')
                      for path in (root / 'crates').rglob(suffix))
     return (lambda path: (root / path).read_text()), listing
 

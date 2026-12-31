@@ -1,4 +1,5 @@
 use crate::molecules::content_layout as layout;
+use crate::symbols;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
@@ -107,6 +108,6 @@ pub fn status_bar(state: StatusBarState, widgets: FooterWidgets) -> Div {
         .children(widgets.terminal_toggle)
         .children(widgets.update)
         .child(layout::flexible())
-        .child(div().font_family(theme::MONO_FONT_FAMILY).child(copy::ENCODING))
+        .child(div().font_family(theme::MONO_FONT_FAMILY).child(symbols::ENCODING))
         .child(shortcuts)
 }

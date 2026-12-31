@@ -14,7 +14,7 @@ const PROGRAMME_SLUG: &str = "programme";
 const RUN_SLUG: &str = "run";
 
 impl DashboardView {
-    fn activity_note(line: &'static str) -> Div {
+    fn activity_note(line: impl Into<SharedString>) -> Div {
         div().px(px(theme::SPACE_16_PX)).pb_3().child(meta_text(line))
     }
 
@@ -38,7 +38,7 @@ impl DashboardView {
                     index,
                     choice.title.clone(),
                     detail,
-                    copy::QUEUE_ACTION_PLAN,
+                    copy::QUEUE_ACTION_PLAN.as_str(),
                     cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.run_queue_target(target.clone(), cx)
                     }),
@@ -62,7 +62,7 @@ impl DashboardView {
                     index,
                     run.title.clone(),
                     detail,
-                    copy::QUEUE_ACTION_RUNS,
+                    copy::QUEUE_ACTION_RUNS.as_str(),
                     cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.run_queue_target(QueueTarget::Agents(run_id), cx)
                     }),

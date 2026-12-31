@@ -23,6 +23,7 @@ Check the code and its tests before you rely on any description, this one includ
 | `crates/review-analysis/` | Review order and stack reconciliation |
 | `crates/dependency-insights/` | Cargo and npm dependency analysis |
 | `crates/team-docs/` | Shared documents of a team space |
+| `crates/texts/` | Language files, typed text keys and their checks |
 | `crates/companion-client/` | Phone side of the companion protocol |
 | `crates/companion-client-ffi/` | Swift bindings of that client |
 | `crates/shared-types/` | Data types passed between crates |

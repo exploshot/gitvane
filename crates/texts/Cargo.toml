@@ -1,0 +1,22 @@
+[package]
+autotests = false
+name = "texts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "texts"
+path = "src/lib.rs"
+test = false
+
+[features]
+gpui = ["dep:gpui"]
+
+[dependencies]
+gpui = { workspace = true, optional = true }
+shared-errors = { workspace = true }
+
+[[test]]
+name = "texts_integration"
+path = "tests/main.rs"

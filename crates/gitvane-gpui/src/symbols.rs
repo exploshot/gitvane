@@ -99,3 +99,4 @@ pub const LIST_SEPARATOR: &str = ", ";
 pub const HOME_MARK: &str = "~";
 pub const STORED_SEPARATOR: &str = " · ";
 pub const WORKTREES_CHANGES_UNKNOWN: &str = "\u{2013}";
+pub const ENCODING: &str = "UTF-8";

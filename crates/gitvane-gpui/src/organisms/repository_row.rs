@@ -169,7 +169,7 @@ fn pin_toggle(
     let button = icon_button(
         id.clone(),
         IconName::Pin,
-        label,
+        label.as_str(),
         IconButtonKind::Toggle { pressed: pinned },
         press(move |event: &ClickEvent, window, cx| {
             cx.stop_propagation();
@@ -232,7 +232,7 @@ pub fn repository_row(
                     row_action(
                         &row.path,
                         RecentAction::Relocate,
-                        copy::RELOCATE_REPOSITORY,
+                        copy::RELOCATE_REPOSITORY.as_str(),
                         relocate,
                         true,
                         focus,
@@ -242,7 +242,7 @@ pub fn repository_row(
                     row_action(
                         &row.path,
                         RecentAction::Remove,
-                        copy::REMOVE_FROM_RECENTS,
+                        copy::REMOVE_FROM_RECENTS.as_str(),
                         remove,
                         missing,
                         focus,

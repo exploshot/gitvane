@@ -3442,6 +3442,7 @@ dependencies = [
  "team-docs",
  "tempfile",
  "test-support",
+ "texts",
  "tokio",
  "tracing",
  "unicode-segmentation",
@@ -10082,6 +10083,14 @@ version = "0.1.0"
 dependencies = [
  "git2",
  "tempfile",
+]
+
+[[package]]
+name = "texts"
+version = "0.1.0"
+dependencies = [
+ "gpui-pre",
+ "shared-errors",
 ]
 
 [[package]]

@@ -87,6 +87,10 @@ mod undo;
 mod working_tree;
 mod worktrees_modal;
 
+mod generated {
+    include!(concat!(env!("OUT_DIR"), "/texts.rs"));
+}
+
 use shared_types::remote_connect::{RemoteLossCause, RemoteLossLimit, RemoteLossSide};
 
 pub use about::*;
@@ -129,6 +133,7 @@ pub use feedback::*;
 pub use flows::*;
 pub use footer::*;
 pub use forge_clone::*;
+pub use generated::*;
 pub use history_purge::*;
 pub use history_reorder::*;
 pub use insights::*;

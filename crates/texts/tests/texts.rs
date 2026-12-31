@@ -1,0 +1,78 @@
+use std::fs;
+use std::path::Path;
+
+use texts::{Entry, Language, Text, generate, parse, set_language};
+
+const APP_LOCALES: &str = "../gitvane-gpui/locales";
+const ENTRY: Entry = Entry { key: "greeting", english: "Hello", german: "Hallo" };
+
+const COUNTED: &str = "files = { $folder }: { $count ->\n    [one] { $count } file\n   *[other] { $count } files\n }\n";
+
+fn keys(language: &str) -> Vec<(String, Vec<String>)> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(APP_LOCALES).join(language);
+    let mut files: Vec<_> =
+        fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path()).collect();
+    files.sort();
+    files
+        .iter()
+        .map(|path| {
+            let messages = parse(&fs::read_to_string(path).unwrap()).unwrap();
+            assert!(!messages.is_empty(), "{}", path.display());
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            (name, messages.into_keys().collect())
+        })
+        .collect()
+}
+
+#[test]
+fn german_has_the_same_keys_as_english_in_every_file() {
+    let english = keys("en");
+    assert!(!english.is_empty());
+    assert_eq!(english, keys("de"));
+}
+
+#[test]
+fn a_missing_translation_shows_english() {
+    let code = generate("greeting = Hello\n", "").unwrap();
+    assert!(code.contains(r#"english: "Hello", german: "Hello""#), "{code}");
+}
+
+#[test]
+fn a_plural_takes_a_number_and_arguments_keep_the_english_order() {
+    let german = "files = { $count ->\n    [one] { $count } Datei in { $folder }\n   *[other] { $count } Dateien in { $folder }\n }\n";
+    let code = generate(COUNTED, german).unwrap();
+    assert!(
+        code.contains(
+            "pub fn files(folder: impl ::std::fmt::Display, count: impl ::texts::Number)"
+        ),
+        "{code}"
+    );
+    assert!(code.contains("if ::texts::Number::is_one(count)"), "{code}");
+    assert!(code.contains("{count} Dateien in {folder}"), "{code}");
+}
+
+#[test]
+fn a_wrong_translation_or_file_is_refused() {
+    let english = "greeting = Hello { $name }\n";
+    for german in ["other = Hallo\n", "greeting = Hallo { $nmae }\n", COUNTED] {
+        assert!(generate(english, german).is_err(), "{german}");
+    }
+    for source in [
+        "greeting = Hello\ngreeting = Again\n",
+        "greeting = Hello { $name\n",
+        "files = { $count ->\n    [one] one\n }\n",
+        "Greeting = Hello\n",
+        "greeting =\n",
+    ] {
+        assert!(parse(source).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn a_text_follows_the_language() {
+    let text = Text::new(&ENTRY);
+    assert_eq!(text.as_str(), "Hello");
+    set_language(Language::German);
+    assert_eq!(text.to_owned(), "Hallo");
+    set_language(Language::English);
+}

@@ -185,8 +185,9 @@ fn a_repository_not_opened_in_this_session_is_listed_without_a_message() {
     let reported = repository_mount::polled(window, |window| {
         messages.read_with(window, |messages, _| !messages.entries().is_empty())
     });
-    let summaries: Vec<_> = messages.read_with(window, |messages, _| {
-        messages.entries().iter().map(|entry| entry.summary.clone()).collect()
+    let shown: Vec<_> = messages.read_with(window, |messages, _| {
+        let entries = messages.entries().iter();
+        entries.map(|entry| (entry.summary.clone(), entry.detail.clone())).collect()
     });
-    assert!(!reported, "{summaries:?}");
+    assert!(!reported, "{shown:?}");
 }

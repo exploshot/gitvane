@@ -77,7 +77,9 @@ def reaches_nix_lane(base, head, path):
     if base is None:
         return True
     if path == WORKSPACE_MANIFEST:
-        return inherited_entries(base) != inherited_entries(head)
+        known = lane_files(base)
+        return (any(f"{directory}/{MANIFEST}" not in known for directory in NIX_LANE_INHERITORS)
+                or inherited_entries(base) != inherited_entries(head))
     if path == ERRORS_ROOT:
         changes = git("diff", "-U0", base, head, "--", path).splitlines()
         return any(line.startswith(("+", "-")) and NIX_LANE_MARKER in line for line in changes)

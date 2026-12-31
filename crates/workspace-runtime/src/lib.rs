@@ -103,6 +103,7 @@ pub mod preview_configuration;
 pub mod preview_guest_layers;
 pub mod preview_mapping;
 pub mod preview_preflight;
+mod preview_registries;
 pub mod preview_routes;
 pub mod profile_writer;
 pub mod pull_request_checkout;

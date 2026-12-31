@@ -1015,10 +1015,12 @@ impl PreviewService {
             Err(reason) => return Ok(PreviewConfigurationOutcome::Unavailable(reason)),
         };
         let path = repository_path.to_owned();
+        let revision = identity.revision.clone();
         let edited = self
             .scheduled_repository(repository_path, move || {
                 crate::preview_configuration::edit_preview_configuration(
                     &path,
+                    &revision,
                     layers,
                     edit,
                     &|toolchain| images.get(toolchain).cloned(),

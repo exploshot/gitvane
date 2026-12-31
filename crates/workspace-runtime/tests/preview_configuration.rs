@@ -258,3 +258,23 @@ fn a_changed_file_leads_to_the_route_files_that_import_it() {
     let cancelled = || Err(shared_errors::Error::ReviewAnalysisCancelled);
     RouteIndex::read(path, &revision, "web/", &cancelled).expect_err("a cancelled read ends");
 }
+
+#[test]
+fn registries_named_by_the_repository_wait_for_their_own_approval() {
+    let (directory, repository) = fixture();
+    let lock = r#"{"packages":{"a":{"resolved":"https://npm.corp.example/a.tgz","funding":{"url":"https://funding.example"}},"b":{"resolved":"https://registry.npmjs.org/b.tgz"},"c":{"resolved":"http://plain.example/c.tgz"},"d":{"resolved":"https://10.0.0.1/d.tgz"}}}"#;
+    let npmrc = "; registry=https://ignored.example/\n@corp:registry=https://scoped.example/npm/\n//scoped.example/npm/:_authToken=secret\n";
+    let revision = commit(
+        &repository,
+        &[
+            ("package.json", "{\"scripts\":{\"dev\":\"vite\"}}"),
+            ("package-lock.json", lock),
+            (".npmrc", npmrc),
+        ],
+    );
+    let PreviewConfigurationOutcome::Draft(draft) = source(directory.path(), &revision) else {
+        panic!("expected a detected draft");
+    };
+    assert_eq!(draft.proposal.unlisted_hosts(), ["npm.corp.example", "scoped.example"]);
+    assert_eq!(draft.layers[0].proposal, draft.proposal);
+}

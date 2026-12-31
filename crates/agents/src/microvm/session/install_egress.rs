@@ -84,10 +84,22 @@ impl EgressPeer for InstallPeer {
         Box::pin(async move {
             if let GatewayEgressVerdict::Denied(reason) = decision.verdict {
                 let host = decision.host.as_str();
-                (self.log)(&format!("gitvane: connection to {host} refused ({reason:?})\n"));
+                let why = refusal_words(reason);
+                (self.log)(&format!("gitvane: connection to {host} refused: {why}\n"));
             }
             Ok(true)
         })
+    }
+}
+
+fn refusal_words(reason: EgressDenyReason) -> &'static str {
+    match reason {
+        EgressDenyReason::HostNotAllowed | EgressDenyReason::KnownHostBlocked => {
+            "this host is not allowed for this preview"
+        }
+        EgressDenyReason::AddressForbidden => "this host points to a private address",
+        EgressDenyReason::RedirectNotAllowed => "it redirects to a host that is not allowed",
+        _ => "the preview network rules do not permit this request",
     }
 }
 

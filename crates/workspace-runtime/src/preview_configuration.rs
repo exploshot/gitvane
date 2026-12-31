@@ -18,6 +18,7 @@ use shared_types::repository_configuration::{ConfigurationScope, ResolutionConte
 
 use crate::bounded_yaml::{YamlLimits, bounded_options};
 use crate::preview_guest_layers::required_layers;
+use crate::preview_registries::{add_layer_registries, add_repository_registries};
 
 const CONFIG_YAML: &str = ".gitvane/preview.yaml";
 const CONFIG_YML: &str = ".gitvane/preview.yml";
@@ -475,7 +476,7 @@ fn detect_project(
     } else {
         return Ok(None);
     };
-    let proposal = PreviewProposal {
+    let mut proposal = PreviewProposal {
         schema_version: PREVIEW_SCHEMA_VERSION,
         project_root: root.to_owned(),
         image: managed_image(toolchain).ok_or(PreviewRejection::MissingImage)?,
@@ -488,7 +489,7 @@ fn detect_project(
         egress_hosts: install_hosts(toolchain, Vec::new()),
         backend: None,
     };
-    proposal.validate()?;
+    add_repository_registries(reader, &mut proposal)?;
     Ok(Some(proposal))
 }
 
@@ -600,7 +601,7 @@ fn file_draft(
     managed_image: &dyn Fn(&str) -> Option<String>,
     context: &ResolutionContext,
 ) -> Result<PreviewConfigurationDraft, PreviewRejection> {
-    let draft = parse_preview_yaml(text, managed_image, context)?;
+    let mut draft = parse_preview_yaml(text, managed_image, context)?;
     for layer in &draft.layers {
         if !reader
             .directory_exists(&layer.proposal.project_root)
@@ -609,7 +610,16 @@ fn file_draft(
             return Err(PreviewRejection::ProjectRootUnavailable);
         }
     }
+    add_draft_registries(reader, &mut draft)?;
     Ok(draft)
+}
+
+fn add_draft_registries(
+    reader: &RevisionBlobReader<'_>,
+    draft: &mut PreviewConfigurationDraft,
+) -> Result<(), PreviewRejection> {
+    add_layer_registries(reader, &mut draft.layers)?;
+    add_repository_registries(reader, &mut draft.proposal)
 }
 
 pub fn checkout_configuration(
@@ -695,6 +705,7 @@ pub(crate) fn configuration_has_comments(repository_path: &str) -> Result<bool, 
 
 pub(crate) fn edit_preview_configuration(
     repository_path: &str,
+    revision: &str,
     layers: Vec<PreviewProposalLayer>,
     edit: PreviewConfigurationEdit,
     managed_image: &dyn Fn(&str) -> Option<String>,
@@ -704,10 +715,14 @@ pub(crate) fn edit_preview_configuration(
         git_engine::read_preview_configuration_file(repository_path).and_then(|existing| {
             edit_preview_yaml(existing.as_deref(), layers, edit, managed_image, context)
         });
-    let (yaml, draft) = match edited {
+    let (yaml, mut draft) = match edited {
         Ok(edited) => edited,
         Err(rejection) => return Ok(configuration_outcome(Err(rejection))),
     };
+    let source = RevisionBlobSource::open(repository_path)?;
+    if let Err(rejection) = add_draft_registries(&source.revision(revision)?, &mut draft) {
+        return Ok(configuration_outcome(Err(rejection)));
+    }
     required_layers(&draft.proposal)?;
     let saved =
         git_engine::save_preview_configuration_file(repository_path, &draft.proposal, &yaml)?;

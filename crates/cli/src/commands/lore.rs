@@ -1,6 +1,7 @@
 use crate::GlobalArgs;
 use crate::commands::Command;
-use crate::commands::show::{ShowResult, against, header};
+use crate::commands::log::LogArgs;
+use crate::commands::show::{ShowArgs, ShowResult, against, header};
 use crate::reply::{Failure, OperationResult, Output, expect_read};
 use crate::views;
 use shared_errors::Error;
@@ -39,21 +40,24 @@ pub fn run(command: &Command, global: &GlobalArgs) -> Result<Option<Output>, Fai
     let Some(lore) = repository(global) else { return Ok(None) };
     match command {
         Command::Log {
-            limit,
-            cursor,
-            graph: false,
-            author: None,
-            since: None,
-            until: None,
-            patch: false,
-            every_parent: false,
-            follow: None,
-            refs,
-            pickaxe_string: None,
-            pickaxe_regex: None,
-            path: None,
-            paths,
-            ..
+            args:
+                LogArgs {
+                    limit,
+                    cursor,
+                    graph: false,
+                    author: None,
+                    since: None,
+                    until: None,
+                    patch: false,
+                    every_parent: false,
+                    follow: None,
+                    refs,
+                    pickaxe_string: None,
+                    pickaxe_regex: None,
+                    path: None,
+                    paths,
+                    ..
+                },
         } if refs.is_empty() && paths.is_empty() => {
             let limit = match limit {
                 Some(limit) => *limit,
@@ -68,7 +72,7 @@ pub fn run(command: &Command, global: &GlobalArgs) -> Result<Option<Output>, Fai
             log(&lore, request).map(Some)
         }
         Command::Log { .. } => Err(refused(LOG_SELECTION)),
-        Command::Show { revision, no_patch, stat } => {
+        Command::Show { args: ShowArgs { revision, no_patch, stat } } => {
             show(&lore, revision, *no_patch, *stat).map(Some)
         }
         Command::Status { .. } => status(&lore).map(Some),

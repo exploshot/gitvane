@@ -186,3 +186,27 @@ fn long_paths_in_a_deep_tree_are_too_large() {
 
     assert_tree_is_too_large(&mut fixture, &nodes, &names, 1);
 }
+
+#[test]
+fn a_long_message_shared_by_many_revisions_is_too_large() {
+    let mut fixture = Fixture::new();
+    let metadata = fixture.metadata(&[0xFF; 60_000]);
+    let revision =
+        (1..=120).fold([0; 32], |parent, number| fixture.state(number, parent, [0; 32], metadata));
+    fixture.commit(&revision);
+
+    assert!(bytes_on_disk(fixture.root()) < SMALL_ON_DISK);
+    assert!(lore_engine::history(fixture.root(), 1).is_ok());
+    let refused = lore_engine::history(fixture.root(), lore_engine::MAX_HISTORY_REVISIONS);
+    assert_eq!(refusal(refused), LoreRefusal::TooLarge);
+}
+
+#[test]
+fn metadata_above_its_limit_is_too_large() {
+    let mut fixture = Fixture::new();
+    let metadata = fixture.metadata(&[b'm'; 64 * 1024]);
+    let revision = fixture.state(1, [0; 32], [0; 32], metadata);
+    fixture.commit(&revision);
+
+    assert_eq!(refusal_of(fixture.root()), LoreRefusal::TooLarge);
+}

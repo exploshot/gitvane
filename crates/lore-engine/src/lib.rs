@@ -8,7 +8,7 @@ use std::path::Path;
 
 use shared_errors::Error;
 
-use crate::read::unreadable;
+use crate::read::{Budget, unreadable};
 use crate::repository::Repository;
 use crate::revision::{FileNode, Files, State};
 use crate::store::{Hash, Id};
@@ -17,6 +17,7 @@ pub const MAX_HISTORY_REVISIONS: usize = 1_000;
 pub const MAX_CHANGED_FILES: usize = 5_000;
 pub const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 pub const MAX_REVISION_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_HISTORY_TEXT_BYTES: u64 = 16 * 1024 * 1024;
 
 const MESSAGE: &[u8] = b"message";
 const CREATED_BY: &[u8] = b"created-by";
@@ -97,11 +98,16 @@ impl Change {
 pub fn history(root: &Path, limit: usize) -> Result<LoreHistory, Error> {
     let repository = Repository::open(root)?;
     let limit = limit.min(MAX_HISTORY_REVISIONS);
+    let mut texts = Budget::new(MAX_HISTORY_TEXT_BYTES, "the history holds too much text");
     let mut next = repository.current()?;
     let mut revisions = Vec::new();
     while let Some(revision) = next.filter(|_| revisions.len() < limit) {
         let state = State::load(&repository.store, &revision)?;
-        revisions.push(describe(&repository, &revision, &state)?);
+        let described = describe(&repository, &revision, &state)?;
+        for text in described.author.iter().chain(&described.message) {
+            texts.take(text.len())?;
+        }
+        revisions.push(described);
         next = Some(state.parents[0]).filter(|parent| *parent != Hash::default());
     }
     Ok(LoreHistory { revisions, more: next.is_some() })

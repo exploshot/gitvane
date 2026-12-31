@@ -26,7 +26,7 @@ fn a_lore_repository_shows_history_and_no_writing_entry(cx: &mut TestAppContext)
     let subfolder = root.join(SUBFOLDER);
     std::fs::create_dir(&subfolder).expect("subfolder");
     let state = tempfile::tempdir().expect("state");
-    let (shell, window) = repository_mount::mount_directory(
+    let (shell, window, messages) = repository_mount::mount_directory(
         cx,
         &tokio,
         state.path(),
@@ -58,4 +58,9 @@ fn a_lore_repository_shows_history_and_no_writing_entry(cx: &mut TestAppContext)
     for entry in hidden {
         assert!(support::bounds(window, entry.clone()).is_none(), "{entry}");
     }
+    window.run_until_parked();
+    let raised: Vec<_> = messages.read_with(window, |messages, _| {
+        messages.entries().iter().map(|entry| entry.summary.clone()).collect()
+    });
+    assert!(raised.is_empty(), "{raised:?}");
 }

@@ -452,7 +452,7 @@ fn every_toolbar_control_stays_inside_the_window_beside_long_names() {
         if halted == Halted::Bisect {
             git_fixture::git(&repository, &["bisect", "start", "HEAD", "HEAD~2"]);
         }
-        let (_shell, window) =
+        let (_shell, window, _) =
             repository_mount::mount_directory(&mut cx, &tokio, root.path(), LONG_DIRECTORY);
         let ready = match halted {
             Halted::Nothing => REMOTES_SWITCHER_ID.to_owned(),

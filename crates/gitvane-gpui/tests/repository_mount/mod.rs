@@ -138,10 +138,10 @@ pub fn mount_directory<'a>(
     tokio: &Runtime,
     root: &Path,
     directory: &str,
-) -> (Entity<AppShell>, &'a mut VisualTestContext) {
-    let (shell, _, window, ..) =
+) -> (Entity<AppShell>, &'a mut VisualTestContext, Entity<MessageCentre>) {
+    let (shell, _, window, messages, _) =
         mount_inner(cx, tokio, root, MountOptions { directory, ..PLAIN_MOUNT });
-    (shell, window)
+    (shell, window, messages)
 }
 
 pub fn with_providers(

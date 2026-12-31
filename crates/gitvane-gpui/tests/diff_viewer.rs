@@ -298,7 +298,7 @@ fn oversized_added_asset_has_notice_rows_and_rejects_an_older_preview() {
     assert_eq!(
         rows.iter()
             .filter(
-                |row| matches!(row, DiffRow::UassetSlice { after: Some(key), .. } if key == path)
+                |row| matches!(row, DiffRow::MediaSlice { after: Some(key), .. } if key == path)
             )
             .count(),
         gitvane_gpui::theme::DIFF_UASSET_BLOCK_ROWS

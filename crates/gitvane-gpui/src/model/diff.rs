@@ -12,9 +12,9 @@ use shared_errors::{Error, Result};
 use shared_types::DiffScope;
 use shared_types::provider::ProviderThreadAnchor;
 use shared_types::{
-    DiffBlob, DiffContextRequest, DiffEncoding, DiffFile, DiffFileStatus, DiffHunk, DiffLine,
-    DiffLineOrigin, DiffSide, DiffTarget, HunkLineSelection, HunkSelection, ImageBlobRead,
-    LfsBlobStatus, LfsPreviewUse, UassetAbsence, UassetSummaryRead,
+    BlobRefusal, DiffBlob, DiffContextRequest, DiffEncoding, DiffFile, DiffFileStatus, DiffHunk,
+    DiffLine, DiffLineOrigin, DiffSide, DiffTarget, HunkLineSelection, HunkSelection,
+    ImageBlobRead, LfsBlobStatus, LfsPreviewUse, UassetAbsence, UassetSummaryRead,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -40,6 +40,7 @@ use crate::model::{
     RowHeights, TextFlow, ThreadAnchor, ThreadBlock, ThreadComposeKind, ThreadListIntent,
     ThreadSlot, ThreadUi, anchored_lines, char_count,
 };
+use crate::model::{SoundNotice, SoundPreview};
 use crate::theme;
 
 const RASTER_PIXEL_BYTES: usize = 4;
@@ -232,7 +233,8 @@ pub enum DiffRow {
         before: Option<PictureId>,
         after: Option<PictureId>,
     },
-    UassetSlice {
+    MediaSlice {
+        media: Media,
         slice: usize,
         before: Option<String>,
         after: Option<String>,
@@ -254,6 +256,35 @@ pub enum DiffRow {
         line: TableLine,
         sheet: Arc<TableSheet>,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Media {
+    Uasset,
+    Sound,
+}
+
+impl Media {
+    pub fn block_rows(self) -> usize {
+        match self {
+            Self::Uasset => theme::DIFF_UASSET_BLOCK_ROWS,
+            Self::Sound => theme::DIFF_SOUND_BLOCK_ROWS,
+        }
+    }
+
+    fn preview_use(self) -> LfsPreviewUse {
+        match self {
+            Self::Uasset => LfsPreviewUse::Uasset,
+            Self::Sound => LfsPreviewUse::Sound,
+        }
+    }
+
+    fn matches(self, path: &str) -> bool {
+        match self {
+            Self::Uasset => is_uasset_path(path),
+            Self::Sound => git_engine::is_sound_path(path.as_bytes()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -285,6 +316,7 @@ pub fn lfs_preview_limit_bytes(preview: LfsPreviewUse) -> u64 {
     match preview {
         LfsPreviewUse::Image | LfsPreviewUse::Text => git_engine::MAX_IMAGE_BLOB_BYTES as u64,
         LfsPreviewUse::Uasset => git_engine::MAX_UASSET_BLOB_BYTES as u64,
+        LfsPreviewUse::Sound => git_engine::MAX_SOUND_BLOB_BYTES as u64,
     }
 }
 
@@ -315,6 +347,17 @@ pub fn uasset_lfs_target(
     let shown =
         matches!(preview, Some(UassetPreview::Notice(UassetSummaryRead::LfsNotDownloaded { .. })));
     shown.then(|| target.clone())
+}
+
+pub fn sound_lfs_target(
+    target: Option<&LfsDownloadTarget>,
+    preview: Option<&SoundPreview>,
+) -> Option<LfsDownloadTarget> {
+    let shown = matches!(
+        preview,
+        Some(SoundPreview::Notice(SoundNotice::Refused(BlobRefusal::LfsNotDownloaded { .. })))
+    );
+    target.filter(|_| shown).cloned()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -768,12 +811,6 @@ pub fn is_uasset_path(path: &str) -> bool {
     git_engine::is_uasset_path(path.as_bytes())
 }
 
-fn previewable_matching(file: &DiffFile, is_match: fn(&str) -> bool) -> bool {
-    let moved = matches!(file.status, DiffFileStatus::Renamed | DiffFileStatus::Copied);
-    (file.binary || lfs_status(file).is_some() || (moved && file.hunks.is_empty()))
-        && [&file.old_path, &file.new_path].into_iter().flatten().any(|path| is_match(path))
-}
-
 fn previewable(file: &DiffFile) -> bool {
     let moved = matches!(file.status, DiffFileStatus::Renamed | DiffFileStatus::Copied);
     let opaque = file.binary || lfs_status(file).is_some() || (moved && file.hunks.is_empty());
@@ -785,15 +822,21 @@ fn picture_id(file: &DiffFile, blob: &Option<DiffBlob>) -> Option<PictureId> {
     Some(PictureId { oid, drawing: named(file, git_engine::is_drawing_path) })
 }
 
-fn uasset_blobs(file: &DiffFile) -> impl Iterator<Item = (&String, &DiffBlob)> {
+fn shown_as(file: &DiffFile, media: Media) -> bool {
+    let moved = matches!(file.status, DiffFileStatus::Renamed | DiffFileStatus::Copied);
+    (file.binary || lfs_status(file).is_some() || (moved && file.hunks.is_empty()))
+        && [&file.old_path, &file.new_path].into_iter().flatten().any(|path| media.matches(path))
+}
+
+fn media_blobs(file: &DiffFile, media: Media) -> impl Iterator<Item = (&String, &DiffBlob)> {
     [&file.old_blob, &file.new_blob]
         .into_iter()
         .flatten()
-        .filter(move |_| previewable_matching(file, is_uasset_path))
-        .filter_map(|blob| uasset_key(blob).map(|key| (key, blob)))
+        .filter(move |_| shown_as(file, media))
+        .filter_map(|blob| media_key(blob).map(|key| (key, blob)))
 }
 
-fn uasset_key(blob: &DiffBlob) -> Option<&String> {
+fn media_key(blob: &DiffBlob) -> Option<&String> {
     blob.working.as_ref().map(|working| &working.path).or(blob.oid.as_ref())
 }
 
@@ -1041,13 +1084,17 @@ pub fn flatten(
                     before: before.clone(),
                     after: after.clone(),
                 }));
-            } else if uasset_blobs(entry).next().is_some() {
-                let before_target = lfs_download_target(&entry.old_blob, LfsPreviewUse::Uasset);
-                let after_target = lfs_download_target(&entry.new_blob, LfsPreviewUse::Uasset);
-                rows.extend((0..theme::DIFF_UASSET_BLOCK_ROWS).map(|slice| DiffRow::UassetSlice {
+            } else if let Some(media) = [Media::Uasset, Media::Sound]
+                .into_iter()
+                .find(|media| media_blobs(entry, *media).next().is_some())
+            {
+                let before_target = lfs_download_target(&entry.old_blob, media.preview_use());
+                let after_target = lfs_download_target(&entry.new_blob, media.preview_use());
+                rows.extend((0..media.block_rows()).map(|slice| DiffRow::MediaSlice {
+                    media,
                     slice,
-                    before: entry.old_blob.as_ref().and_then(uasset_key).cloned(),
-                    after: entry.new_blob.as_ref().and_then(uasset_key).cloned(),
+                    before: entry.old_blob.as_ref().and_then(media_key).cloned(),
+                    after: entry.new_blob.as_ref().and_then(media_key).cloned(),
                     before_target: before_target.clone(),
                     after_target: after_target.clone(),
                 }));
@@ -1158,6 +1205,7 @@ pub struct DiffModel {
     rows: Vec<DiffRow>,
     images: HashMap<PictureId, ImagePreview>,
     uassets: HashMap<String, UassetPreview>,
+    sounds: HashMap<String, SoundPreview>,
     downloading_lfs: HashSet<String>,
     tables: TextTables,
     table_extent: Option<(usize, usize)>,
@@ -1202,6 +1250,7 @@ impl Default for DiffModel {
             rows: Vec::new(),
             images: HashMap::new(),
             uassets: HashMap::new(),
+            sounds: HashMap::new(),
             downloading_lfs: HashSet::new(),
             tables: TextTables::default(),
             table_extent: None,
@@ -1469,6 +1518,7 @@ impl DiffModel {
         self.flow.reset_scroll();
         self.images.clear();
         self.uassets.clear();
+        self.sounds.clear();
         self.downloading_lfs.clear();
         self.tables = TextTables::default();
         self.chosen.clear();
@@ -1500,8 +1550,14 @@ impl DiffModel {
                 self.uassets = self
                     .loaded
                     .iter()
-                    .flat_map(|file| uasset_blobs(file))
+                    .flat_map(|file| media_blobs(file, Media::Uasset))
                     .map(|(key, _)| (key.clone(), UassetPreview::Loading))
+                    .collect();
+                self.sounds = self
+                    .loaded
+                    .iter()
+                    .flat_map(|file| media_blobs(file, Media::Sound))
+                    .map(|(key, _)| (key.clone(), SoundPreview::Loading))
                     .collect();
                 self.entries = self.loaded.iter().map(|file| file_entry(file)).collect();
                 self.tables = TextTables::default();
@@ -1681,11 +1737,47 @@ impl DiffModel {
     }
 
     pub fn pending_uassets(&self) -> Vec<(String, DiffBlob)> {
+        self.pending_media(Media::Uasset)
+    }
+
+    pub fn pending_sounds(&self) -> Vec<(String, DiffBlob)> {
+        self.pending_media(Media::Sound)
+    }
+
+    fn pending_media(&self, media: Media) -> Vec<(String, DiffBlob)> {
         self.loaded
             .iter()
-            .flat_map(|file| uasset_blobs(file))
+            .flat_map(|file| media_blobs(file, media))
             .map(|(key, blob)| (key.clone(), blob.clone()))
             .collect()
+    }
+
+    pub fn reset_sound(&mut self, key: &str) {
+        if self.sounds.contains_key(key) {
+            self.sounds.insert(key.to_owned(), SoundPreview::Loading);
+        }
+    }
+
+    pub fn apply_sound(
+        &mut self,
+        generation: u64,
+        key: &str,
+        outcome: Result<(SoundPreview, Option<Error>)>,
+    ) -> DiffEffect {
+        apply_blob_preview(
+            (&self.gate, generation),
+            &mut self.sounds,
+            &key.to_owned(),
+            outcome,
+            |loaded| loaded,
+            SoundPreview::Notice(SoundNotice::ReadFailed),
+            |preview| match preview {
+                SoundPreview::Notice(
+                    notice @ SoundNotice::Refused(BlobRefusal::Unavailable { .. }),
+                ) => Some(format!("{key}: {}", notice.line())),
+                _ => None,
+            },
+        )
     }
 
     pub fn wanted(&self) -> Weak<()> {
@@ -2310,5 +2402,9 @@ impl DiffModel {
 
     pub fn uasset_preview(&self, oid: Option<&str>) -> Option<&UassetPreview> {
         self.uassets.get(oid?)
+    }
+
+    pub fn sound_preview(&self, key: Option<&str>) -> Option<&SoundPreview> {
+        self.sounds.get(key?)
     }
 }

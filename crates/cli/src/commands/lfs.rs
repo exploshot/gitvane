@@ -17,6 +17,7 @@ crate::value_enum! { pub enum PreviewArg => LfsPreviewUse {
     Image,
     Text,
     Uasset,
+    Sound,
 } }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]

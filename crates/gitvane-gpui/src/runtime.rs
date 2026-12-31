@@ -261,9 +261,9 @@ use crate::model::{
     ImageNotice, ImagePreview, InspectionRequest, Listing, LoadedImage, LocalPullRequestDraft,
     MarkChange, PageRequest, ParsedSources, PictureId, PreviewTarget, ProviderReference,
     PullRequestCheckoutTarget, RangeSummary, RepositoryData, RepositoryOfflineMarks,
-    ReviewMarksSnapshot, ReviewTarget, RunGroup, SourceOrigin, SourceRequest, SourceSyntax,
-    StackOutcome, StackPlan, SubmodulePage, TableRequest, TableSheet, commit_range,
-    conversation_comments, image_preview,
+    ReviewMarksSnapshot, ReviewTarget, RunGroup, SoundPreview, SourceOrigin, SourceRequest,
+    SourceSyntax, StackOutcome, StackPlan, SubmodulePage, TableRequest, TableSheet, commit_range,
+    conversation_comments, image_preview, sound_preview,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::pull_requests::{

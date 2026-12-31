@@ -878,6 +878,22 @@ pub enum UassetAbsence {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum BlobRefusal {
+    TooLarge { size: u64 },
+    Unavailable { reason: UassetAbsence },
+    LfsNotDownloaded { size: u64 },
+    LfsDamaged { size: u64 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum SoundBlobRead {
+    Ready { bytes_base64: String },
+    Refused { refusal: BlobRefusal },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum LfsBlobStatus {
     Found { size: u64 },
     NotDownloaded { size: u64 },
@@ -890,6 +906,7 @@ pub enum LfsPreviewUse {
     Image,
     Text,
     Uasset,
+    Sound,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

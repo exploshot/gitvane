@@ -1557,6 +1557,7 @@ fn attach_working_blobs(
 
 fn read_from_working_tree(path: &[u8]) -> bool {
     crate::uasset::is_uasset_path(path)
+        || crate::sound::is_sound_path(path)
         || std::str::from_utf8(path)
             .is_ok_and(|path| crate::text_table::table_format(path).is_some())
 }
@@ -1644,6 +1645,7 @@ fn lfs_text_eligible(file: &DiffFile) -> bool {
     !crate::image_blob::is_image_path(bytes)
         && !crate::image_blob::is_drawing_path(bytes)
         && !crate::uasset::is_uasset_path(bytes)
+        && !crate::sound::is_sound_path(bytes)
 }
 
 fn working_lfs_text(root: &Path, path: &str) -> Result<Option<Vec<u8>>, Error> {
@@ -1784,8 +1786,10 @@ fn committed_lfs_pointer(
     repo: &Repository,
     blob: &DiffBlob,
 ) -> Result<Option<crate::lfs_pointer::LfsPointer>, Error> {
-    let worktree_only =
-        |working: &WorkingBlob| crate::uasset::is_uasset_path(working.path.as_bytes());
+    let worktree_only = |working: &WorkingBlob| {
+        let path = working.path.as_bytes();
+        crate::uasset::is_uasset_path(path) || crate::sound::is_sound_path(path)
+    };
     if blob.working.as_ref().is_some_and(worktree_only) {
         return Ok(None);
     }

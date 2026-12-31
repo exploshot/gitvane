@@ -32,6 +32,7 @@ required-features = ["qa-bridge"]
 base64 = { workspace = true }
 image = { workspace = true }
 chrono = { workspace = true }
+cpal = { workspace = true }
 git-engine = { workspace = true }
 gitvane-core = { workspace = true }
 gpui = { workspace = true }
@@ -42,12 +43,14 @@ gpui_platform = { workspace = true }
 jiff = { workspace = true }
 providers = { workspace = true }
 review-analysis = { workspace = true }
+rustfft = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 gitvane-terminal = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 store = { workspace = true }
+symphonia = { workspace = true }
 team-docs = { workspace = true }
 texts = { workspace = true, features = ["gpui"] }
 tokio = { workspace = true, features = ["sync", "time", "macros", "rt"] }

@@ -396,6 +396,7 @@ impl ReadOperation {
             | Self::LfsDownloadInfo { .. }
             | Self::ImageBlob { .. }
             | Self::UassetSummary { .. }
+            | Self::SoundBlob { .. }
             | Self::TableText { .. }
             | Self::ReviewFileDiff { .. }
             | Self::ReviewFiles { .. }
@@ -985,6 +986,7 @@ impl ReadResult {
                 | Self::LfsDownloadInfo(_)
                 | Self::ImageBlob(_)
                 | Self::UassetSummary(_)
+                | Self::SoundBlob(_)
                 | Self::TableText(_)
                 | Self::ReviewFileDiff(_)
                 | Self::ReviewFiles(_)

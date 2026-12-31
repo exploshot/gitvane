@@ -82,6 +82,40 @@ pub fn lfs_download_label(bytes: u64) -> String {
 pub fn lfs_download_too_large_label(bytes: u64) -> String {
     format!("{} \u{2014} too large to show here", image_bytes(bytes))
 }
+pub const JOB_LOADING_SOUND: &str = "Loading sound";
+pub const SOUND_LOAD_FAILED: &str = "Could not load the sound";
+pub const SOUND_ABSENT: &str = "no file";
+pub const SOUND_TOO_LARGE: &str = "Sound file too large to preview";
+pub const SOUND_UNSUPPORTED: &str = "This sound format is not supported";
+pub const SOUND_MALFORMED: &str = "Could not read this sound file";
+pub const SOUND_TOO_LONG: &str = "Sound too long to preview";
+pub const SOUND_TOO_MANY_CHANNELS: &str = "This sound has too many channels to preview";
+pub const SOUND_DAMAGED: &str = "Part of this file could not be decoded";
+pub const SOUND_PLAY: &str = "Play";
+pub const SOUND_PAUSE: &str = "Pause";
+pub const SOUND_DIFFERENCE: &str = "Difference";
+pub const SOUND_DIFFERENCE_LEGEND: &str = "Red is louder after, blue is quieter after";
+pub const SOUND_POSITION: &str = "Position in the sound";
+pub const SOUND_NO_OUTPUT: &str = "There is no sound output device";
+pub const SOUND_DEVICE_LOST: &str = "The sound output device stopped";
+
+pub fn sound_playback_failed(detail: &str) -> String {
+    format!("Could not play the sound: {detail}")
+}
+
+pub fn sound_side_notice(side: &str, notice: &str) -> String {
+    format!("{side}: {notice}")
+}
+
+pub fn sound_facts(side: &str, seconds: f32, rate: u32, channels: usize) -> String {
+    let plural = if channels == 1 { "channel" } else { "channels" };
+    format!("{side}: {seconds:.2} s, {rate} Hz, {channels} {plural}")
+}
+
+pub fn sound_position(position: f32, length: f32) -> String {
+    format!("{position:.1} / {length:.1} s")
+}
+
 pub const JOB_LOADING_UASSET: &str = "Loading Unreal asset";
 pub const UASSET_LOAD_FAILED: &str = "Could not load the Unreal asset";
 pub const UASSET_ABSENT: &str = "There is no preview for this file";

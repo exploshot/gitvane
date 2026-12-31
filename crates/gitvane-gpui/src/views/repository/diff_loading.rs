@@ -361,7 +361,8 @@ impl RepositoryView {
         if let Some(checkout) = self.media_path(slot) {
             let generation = self.slot_diff(slot).generation();
             self.load_images(checkout.clone(), generation, slot, cx);
-            self.load_uassets(checkout, generation, slot, cx);
+            self.load_uassets(checkout.clone(), generation, slot, cx);
+            self.load_sounds(checkout, generation, slot, cx);
         }
         self.load_sources(slot, cx);
         if slot != DiffSlot::History {

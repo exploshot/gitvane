@@ -27,6 +27,7 @@ pub mod quit;
 pub mod remote;
 pub mod runtime;
 pub mod shortcuts;
+pub mod sound_player;
 pub mod space_backend;
 pub mod symbols;
 pub mod system_notifications;

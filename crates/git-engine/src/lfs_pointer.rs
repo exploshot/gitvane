@@ -238,6 +238,7 @@ fn size_limit(preview: Option<LfsPreviewUse>) -> u64 {
             crate::image_blob::MAX_IMAGE_BLOB_BYTES as u64
         }
         Some(LfsPreviewUse::Uasset) => crate::uasset::MAX_UASSET_BLOB_BYTES as u64,
+        Some(LfsPreviewUse::Sound) => crate::sound::MAX_SOUND_BLOB_BYTES as u64,
         None => MAX_FETCHED_BYTES,
     }
 }

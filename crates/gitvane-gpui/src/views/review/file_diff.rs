@@ -26,6 +26,7 @@ impl ReviewView {
                     view.apply_pending_jump();
                     view.load_images(path.clone(), generation, DiffSlot::Request, cx);
                     view.load_uassets(path.clone(), generation, DiffSlot::Request, cx);
+                    view.load_sounds(path.clone(), generation, DiffSlot::Request, cx);
                     view.load_sources(path, DiffSlot::Request, cx);
                 }
                 Ok(DiffEffect::Failed(detail)) => {

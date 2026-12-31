@@ -34,7 +34,7 @@ use shared_types::{
     BranchRef, CommitNode, DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine,
     DiffTarget, FileBlame, FileHistoryEntry, GraphPage, GraphPageRequest, GraphRefsPage,
     GraphRefsPageRequest, GraphSeedFilter, HistorySearchHit, HistorySearchOutcome,
-    HistorySearchRequest, ImageBlobRead, JobId, RepositoryStatus, UassetSummaryRead,
+    HistorySearchRequest, ImageBlobRead, JobId, RepositoryStatus, SoundBlobRead, UassetSummaryRead,
     WorkingFileRead,
 };
 
@@ -419,6 +419,9 @@ pub enum ReadOperation {
     UassetSummary {
         source: shared_types::DiffBlob,
     },
+    SoundBlob {
+        source: shared_types::DiffBlob,
+    },
     TableText {
         source: shared_types::DiffBlob,
     },
@@ -628,6 +631,7 @@ pub enum ReadResult {
     DiffFile(DiffFile),
     ImageBlob(ImageBlobRead),
     UassetSummary(UassetSummaryRead),
+    SoundBlob(SoundBlobRead),
     TableText(Option<String>),
     ReviewFileDiff(Option<DiffFile>),
     ReviewFiles(Vec<crate::review_inventory::LocalReviewFile>),
@@ -763,6 +767,7 @@ impl ReadOperation {
             Self::LfsDownloadInfo { .. } => "read_lfs_download_info",
             Self::ImageBlob { .. } => "read_image_blob",
             Self::UassetSummary { .. } => "read_uasset_summary",
+            Self::SoundBlob { .. } => "read_sound_blob",
             Self::TableText { .. } => "read_table_text",
             Self::ReviewFileDiff { .. } => "get_review_file_diff",
             Self::ReviewFiles { .. } => "get_review_files",
@@ -901,7 +906,9 @@ impl ReadOperation {
             Self::HistoryCut { .. } => GitOperationKind::Read,
             Self::LfsDownloadInfo { .. } => GitOperationKind::Read,
             Self::ImageBlob { .. } => GitOperationKind::Read,
-            Self::UassetSummary { .. } | Self::TableText { .. } => GitOperationKind::Read,
+            Self::UassetSummary { .. } | Self::SoundBlob { .. } | Self::TableText { .. } => {
+                GitOperationKind::Read
+            }
             Self::ReviewFileDiff { .. } => GitOperationKind::Read,
             Self::ReviewFiles { .. } => GitOperationKind::HeavyRead,
             Self::DiffPath { .. } => GitOperationKind::Read,
@@ -1027,6 +1034,7 @@ impl ReadResult {
         into_lfs_download_info => LfsDownloadInfo: shared_types::RemoteLfsDownloadInfo,
         into_image_blob => ImageBlob: ImageBlobRead,
         into_uasset_summary => UassetSummary: UassetSummaryRead,
+        into_sound_blob => SoundBlob: SoundBlobRead,
         into_table_text => TableText: Option<String>,
         into_review_file_diff => ReviewFileDiff: Option<DiffFile>,
         into_review_files => ReviewFiles: Vec<crate::review_inventory::LocalReviewFile>,
@@ -1192,6 +1200,7 @@ impl ReadResult {
                 | (Self::LfsDownloadInfo(_), ReadOperation::LfsDownloadInfo { .. })
                 | (Self::ImageBlob(_), ReadOperation::ImageBlob { .. })
                 | (Self::UassetSummary(_), ReadOperation::UassetSummary { .. })
+                | (Self::SoundBlob(_), ReadOperation::SoundBlob { .. })
                 | (Self::TableText(_), ReadOperation::TableText { .. })
                 | (Self::ReviewFileDiff(_), ReadOperation::ReviewFileDiff { .. })
                 | (Self::ReviewFiles(_), ReadOperation::ReviewFiles { .. })
@@ -2363,6 +2372,9 @@ fn dispatch_read(
         }
         ReadOperation::UassetSummary { source } => {
             Ok(ReadResult::UassetSummary(git_engine::read_uasset_summary(path, &source)?))
+        }
+        ReadOperation::SoundBlob { source } => {
+            Ok(ReadResult::SoundBlob(git_engine::read_sound_blob(path, &source)?))
         }
         ReadOperation::TableText { source } => {
             Ok(ReadResult::TableText(git_engine::read_table_blob(path, &source)?))

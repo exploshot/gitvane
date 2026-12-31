@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use gpui::{App, AsyncApp, Context, Entity, SvgRenderer, WeakEntity};
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::{LfsDownloadRequest, LfsPreviewUse, UassetSummaryRead};
 
 use crate::copy;
@@ -13,7 +13,7 @@ use crate::jobs::{
 };
 use crate::messages::{MessageCentre, MessageKey, MessageKind};
 use crate::model::{
-    ContextIntent, DiffEffect, DiffModel, LfsDownloadTarget, LoadedImage, PictureId,
+    ContextIntent, DiffEffect, DiffModel, LfsDownloadTarget, LoadedImage, PictureId, SoundPreview,
 };
 use crate::organisms::LfsConsent;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
@@ -21,6 +21,7 @@ use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 const IMAGE_MESSAGE_GROUP: &str = "image-load:";
 const UASSET_MESSAGE_GROUP: &str = "uasset-load:";
 const TABLE_MESSAGE_GROUP: &str = "table-load:";
+const SOUND_MESSAGE_GROUP: &str = "sound-load:";
 
 struct BlobLoadCopy {
     label: &'static str,
@@ -135,6 +136,52 @@ pub(super) trait DiffMediaHost: Sized + 'static {
         self.load_uasset_blobs(path, blobs, generation, slot, cx);
     }
 
+    fn load_sounds(
+        &mut self,
+        path: PathBuf,
+        generation: u64,
+        slot: Self::Slot,
+        cx: &mut Context<Self>,
+    ) {
+        let blobs = self.media_diff(slot).pending_sounds();
+        self.load_sound_blobs(path, blobs, generation, slot, cx);
+    }
+
+    fn load_sound_blobs<I>(
+        &mut self,
+        path: PathBuf,
+        blobs: I,
+        generation: u64,
+        slot: Self::Slot,
+        cx: &mut Context<Self>,
+    ) where
+        I: IntoIterator<Item = (String, shared_types::DiffBlob)>,
+    {
+        let renderer = cx.svg_renderer();
+        let wanted = self.media_diff(slot).wanted();
+        let (runtime, jobs, messages) = self.media_services();
+        let loads: Vec<(String, RuntimeFuture<(SoundPreview, Option<Error>)>)> = blobs
+            .into_iter()
+            .map(|(key, source)| {
+                let (path, wanted, renderer) = (path.clone(), wanted.clone(), renderer.clone());
+                (key, runtime.sound_blob(path, source, wanted, renderer))
+            })
+            .collect();
+        load_diff_blob(
+            (jobs, messages),
+            BlobLoadCopy {
+                label: copy::JOB_LOADING_SOUND,
+                message_group: SOUND_MESSAGE_GROUP,
+                failure: copy::SOUND_LOAD_FAILED,
+            },
+            loads,
+            String::clone,
+            |diff, generation, key, outcome, _renderer| diff.apply_sound(generation, key, outcome),
+            (generation, move |view: &mut Self| view.media_diff_mut(slot)),
+            cx,
+        );
+    }
+
     fn load_table(
         &mut self,
         file: usize,
@@ -234,6 +281,18 @@ pub(super) trait DiffMediaHost: Sized + 'static {
                 };
                 self.media_diff_mut(slot).reset_uasset(&key);
                 self.load_uasset_blobs(path, [(key, source)], generation, slot, cx);
+            }
+            LfsPreviewUse::Sound => {
+                let found = self
+                    .media_diff(slot)
+                    .pending_sounds()
+                    .into_iter()
+                    .find(|(_, blob)| blob.oid.as_deref() == Some(oid));
+                let Some((key, source)) = found else {
+                    return;
+                };
+                self.media_diff_mut(slot).reset_sound(&key);
+                self.load_sound_blobs(path, [(key, source)], generation, slot, cx);
             }
             LfsPreviewUse::Text => {
                 if self.media_diff_mut(slot).mark_lfs_found(oid, size) {

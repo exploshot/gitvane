@@ -24,7 +24,7 @@ use crate::{
     lru::Lru,
     messages::{
         MessageCentre, MessageKey, MessageKind, MessageSeverity, failure_detail,
-        install_diagram_reports,
+        install_view_reports,
     },
     model::{BodySegment, body_segments},
     molecules::{PICTURE_ACTIVE_WINDOW, PICTURE_BYTE_BUDGET, rendered_bytes, suggestion_block},
@@ -89,7 +89,7 @@ pub fn install(
     cx: &mut App,
 ) {
     let reported = Reported::default();
-    install_diagram_reports(messages.clone(), cx);
+    install_view_reports(messages.clone(), cx);
     cx.set_global(ImageRuntime { providers, issues, handle, messages, reported });
 }
 

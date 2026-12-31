@@ -18,7 +18,7 @@ const E2E_INCUS_PROJECT = 'default'
 const RUST_TOOLCHAIN = '1.98.0'
 const RUST_IMAGE = `rust:${RUST_TOOLCHAIN}-bookworm`
 const MOLD_PACKAGE = 'mold=1.10.1+dfsg-1'
-const GPUI_LINUX_PACKAGES = ['libxkbcommon-dev', 'libxkbcommon-x11-dev', 'libwayland-dev', 'libxcb1-dev', 'libx11-dev', 'libx11-xcb-dev', 'libvulkan-dev', 'libfontconfig-dev', 'libfreetype-dev']
+const GPUI_LINUX_PACKAGES = ['libxkbcommon-dev', 'libxkbcommon-x11-dev', 'libwayland-dev', 'libxcb1-dev', 'libx11-dev', 'libx11-xcb-dev', 'libvulkan-dev', 'libfontconfig-dev', 'libfreetype-dev', 'libasound2-dev']
 const GIT_CREDENTIAL_VERSION = '2.41.0'
 const GIT_CREDENTIAL_SOURCE = `https://www.kernel.org/pub/software/scm/git/git-${GIT_CREDENTIAL_VERSION}.tar.gz`
 const GIT_CREDENTIAL_SHA256 = 'c4a6a3dd1827895a80cbd824e14d94811796ae54037549e0da93f7b84cb45b9f'
@@ -59,7 +59,7 @@ const GPUI_LINUX_OUTPUT = '/gpui-linux-output'
 const GPUI_LINUX_HOST_MISMATCH = 'gpui-linux-release-binary requires an x86_64 Linux engine host'
 const DEB_IMAGE = 'ubuntu:24.04'
 const GPUI_DEB_ARCHITECTURE = 'amd64'
-const GPUI_DEB_DEPENDS = 'ca-certificates, openssh-client, xdg-utils, libfontconfig1, libfreetype6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libvulkan1, libx11-xcb1, libxcb1, libegl1, libgl1'
+const GPUI_DEB_DEPENDS = 'ca-certificates, openssh-client, xdg-utils, libfontconfig1, libfreetype6, libasound2t64 | libasound2, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libvulkan1, libx11-xcb1, libxcb1, libegl1, libgl1'
 const GPUI_DEB_SMOKE_TIMEOUT_SECONDS = 15
 const TIMEOUT_EXPIRED_EXIT_STATUS = 124
 const PANIC_MARKER = 'panicked'
@@ -79,7 +79,7 @@ const sidecarSmoke = (prefix: string): string => [
   `cd /`,
 ].join('\n')
 const APP_SMOKE_IMAGE = 'fedora:44'
-const APP_SMOKE_PACKAGES = ['ca-certificates', 'openssh-clients', 'xdg-utils', 'fontconfig', 'freetype', 'libxkbcommon', 'libxkbcommon-x11', 'libwayland-client', 'vulkan-loader', 'libX11-xcb', 'libxcb', 'libglvnd-egl', 'libglvnd-glx']
+const APP_SMOKE_PACKAGES = ['ca-certificates', 'openssh-clients', 'xdg-utils', 'fontconfig', 'freetype', 'libxkbcommon', 'libxkbcommon-x11', 'libwayland-client', 'vulkan-loader', 'libX11-xcb', 'libxcb', 'libglvnd-egl', 'libglvnd-glx', 'alsa-lib']
 const CLI_SMOKE_FILE = 'probe.txt'
 const CLI_SMOKE = [
   `HOME=$(mktemp -d); export HOME`,

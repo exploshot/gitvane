@@ -251,6 +251,8 @@ mod settings_view;
 mod shell_support;
 #[path = "../shortcuts.rs"]
 mod shortcuts;
+#[path = "../sound.rs"]
+mod sound;
 #[path = "../source_open_split.rs"]
 mod source_open_split;
 #[path = "../space_dialog.rs"]

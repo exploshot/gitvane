@@ -333,6 +333,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::LfsFilesLeft(_)
             | ReadResult::LfsDownloadInfo(_)
             | ReadResult::ImageBlob(_)
+            | ReadResult::SoundBlob(_)
             | ReadResult::UassetSummary(_)
             | ReadResult::TableText(_)
             | ReadResult::ReviewFileDiff(_)

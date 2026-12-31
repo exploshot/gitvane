@@ -35,8 +35,9 @@ use crate::model::{
     AgentSuggestionRow, BlameLine, BlameModel, CodeNotesModel, ContextIntent,
     DependencyInsightsModel, DiffLayout, DiffLineView, DiffMode, DiffModel, DiffRow, DiffStatus,
     Emphasis, FileHeader, FilePaths, FileState, FileStats, InspectionModel, InspectionStatus,
-    LfsDownloadTarget, LineAnchor, LineToken, RangeGesture, RowHeights, TableState, TableSwitch,
-    ThreadColumn, image_lfs_target, middle_ellipsis, syntax_language, uasset_lfs_target,
+    LfsDownloadTarget, LineAnchor, LineToken, Media, RangeGesture, RowHeights, TableState,
+    TableSwitch, ThreadColumn, image_lfs_target, middle_ellipsis, sound_lfs_target,
+    syntax_language, uasset_lfs_target,
 };
 use crate::molecules::{
     BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, LfsDownloadState, OverflowItem,
@@ -48,7 +49,9 @@ use crate::organisms::node_canvas::measure_layer;
 use crate::organisms::source_editor::{SourceEditor, source_editor};
 use crate::organisms::{DetailIntent, IntentAction};
 use crate::organisms::{TableView, table_head, table_line};
-use crate::organisms::{ThreadAction, image_compare, image_sheet, inline_thread, uasset_compare};
+use crate::organisms::{
+    ThreadAction, image_compare, image_sheet, inline_thread, sound_compare, uasset_compare,
+};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
@@ -625,7 +628,7 @@ fn row(
             block_slice(index, *slice, theme::DIFF_IMAGE_BLOCK_ROWS, content).into_any_element()
         }
         DiffRow::ImageSlice { .. } => div().into_any_element(),
-        DiffRow::UassetSlice { slice, before, after, before_target, after_target }
+        DiffRow::MediaSlice { media, slice, before, after, before_target, after_target }
             if *slice == 0 || leads_window =>
         {
             let key = [before, after]
@@ -634,23 +637,32 @@ fn row(
                 .map(String::as_str)
                 .collect::<Vec<_>>()
                 .join(symbols::IMAGE_KEY_SEPARATOR);
-            let before_preview = model.uasset_preview(before.as_deref());
-            let after_preview = model.uasset_preview(after.as_deref());
-            let before_lfs = uasset_lfs_target(before_target.as_ref(), before_preview)
-                .map(|target| lfs_download_state(&target, model, props));
-            let after_lfs = uasset_lfs_target(after_target.as_ref(), after_preview)
-                .map(|target| lfs_download_state(&target, model, props));
-            let content = uasset_compare(
-                before_preview,
-                after_preview,
-                before_lfs,
-                after_lfs,
-                model.layout(),
-                key,
-            );
-            block_slice(index, *slice, theme::DIFF_UASSET_BLOCK_ROWS, content).into_any_element()
+            let state = |target: Option<LfsDownloadTarget>| {
+                target.map(|target| lfs_download_state(&target, model, props))
+            };
+            let content = match media {
+                Media::Uasset => {
+                    let before = model.uasset_preview(before.as_deref());
+                    let after = model.uasset_preview(after.as_deref());
+                    let before_lfs = state(uasset_lfs_target(before_target.as_ref(), before));
+                    let after_lfs = state(uasset_lfs_target(after_target.as_ref(), after));
+                    let layout = model.layout();
+                    uasset_compare(before, after, before_lfs, after_lfs, layout, key)
+                        .into_any_element()
+                }
+                Media::Sound => {
+                    let before = model.sound_preview(before.as_deref());
+                    let after = model.sound_preview(after.as_deref());
+                    let before_lfs = state(sound_lfs_target(before_target.as_ref(), before));
+                    let after_lfs = state(sound_lfs_target(after_target.as_ref(), after));
+                    let layout = model.layout();
+                    sound_compare(before, after, before_lfs, after_lfs, layout, key)
+                        .into_any_element()
+                }
+            };
+            block_slice(index, *slice, media.block_rows(), content).into_any_element()
         }
-        DiffRow::UassetSlice { .. } => div().into_any_element(),
+        DiffRow::MediaSlice { .. } => div().into_any_element(),
         DiffRow::Table { file, line, sheet } => {
             table_line(*file, sheet, *line, table_view(props), props.on_context)
         }

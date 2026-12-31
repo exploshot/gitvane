@@ -244,6 +244,7 @@ impl ReviewView {
                 DiffEffect::Applied => {
                     view.load_images(path.clone(), generation, DiffSlot::Commit, cx);
                     view.load_uassets(path.clone(), generation, DiffSlot::Commit, cx);
+                    view.load_sounds(path.clone(), generation, DiffSlot::Commit, cx);
                     view.load_sources(path, DiffSlot::Commit, cx);
                 }
                 DiffEffect::Failed(detail) => {

@@ -40,11 +40,11 @@ Packages for the archive with the app:
 
 ```sh
 # Arch
-sudo pacman -Syu --needed ca-certificates openssh xdg-utils fontconfig freetype2 libxkbcommon libxkbcommon-x11 wayland vulkan-icd-loader libx11 libxcb libglvnd
+sudo pacman -Syu --needed ca-certificates openssh xdg-utils fontconfig freetype2 alsa-lib libxkbcommon libxkbcommon-x11 wayland vulkan-icd-loader libx11 libxcb libglvnd
 # Fedora
-sudo dnf install ca-certificates openssh-clients xdg-utils fontconfig freetype libxkbcommon libxkbcommon-x11 libwayland-client vulkan-loader libX11-xcb libxcb libglvnd-egl libglvnd-glx
+sudo dnf install ca-certificates openssh-clients xdg-utils fontconfig freetype alsa-lib libxkbcommon libxkbcommon-x11 libwayland-client vulkan-loader libX11-xcb libxcb libglvnd-egl libglvnd-glx
 # openSUSE, names not tested
-sudo zypper install ca-certificates openssh-clients xdg-utils fontconfig libfreetype6 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libvulkan1 libX11-xcb1 libxcb1 libglvnd
+sudo zypper install ca-certificates openssh-clients xdg-utils fontconfig libfreetype6 libasound2 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libvulkan1 libX11-xcb1 libxcb1 libglvnd
 ```
 
 The app is built on Debian 12, so it needs glibc 2.36 or newer;

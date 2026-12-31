@@ -180,6 +180,7 @@ mod submodules;
 mod suggestion_apply;
 mod team_document_refs;
 pub use suggestion_apply::apply_suggestion;
+mod sound;
 mod subtrees;
 mod tag_sort;
 mod tags;
@@ -468,6 +469,7 @@ pub use revision::{
 };
 pub use sequence_state::AbortChoice;
 pub use signing::{get_signing_settings, set_global_signing_value};
+pub use sound::{MAX_SOUND_BLOB_BYTES, SOUND_EXTENSIONS, is_sound_path, read_sound_blob};
 pub use stack_push::{
     SubmissionLeasePushOutcome, decide_submission_lease, lease_push_submission_layer,
     observe_remote_branch_tips, refuse_pushes_over_unseen_commits, upload_submission_content,

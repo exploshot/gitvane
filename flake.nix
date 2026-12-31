@@ -55,6 +55,7 @@
 
           linuxGpuiDeps = with pkgs;
             lib.optionals stdenv.isLinux [
+              alsa-lib
               libxkbcommon
               wayland
               libxcb

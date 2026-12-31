@@ -5,7 +5,7 @@ use gpui::{AnyElement, App, Div, ElementId, IntoElement, RenderOnce, Window, div
 
 use crate::atoms::{EdgeTone, ScrollRegion, Stroke, diamond_layer, edge_layer_scaled};
 use crate::copy;
-use crate::messages::report_diagram_failure;
+use crate::messages::report_view_failure;
 use crate::model::{
     DiagramLayout, DiagramShape, Flowchart, MermaidError, PlacedNode, SequenceDiagram, Vertex,
     gantt_layout, label_size, parse_class_diagram, parse_state_diagram, pie_layout,
@@ -223,7 +223,7 @@ fn report_undrawn(source: &str, cx: &mut App) {
     } else {
         copy::DIAGRAM_UNSUPPORTED_NOTICE.to_owned()
     };
-    report_diagram_failure(source, notice, cx);
+    report_view_failure(source, notice, cx);
 }
 
 pub fn diagram_block(id: impl Into<ElementId>, source: &str) -> AnyElement {

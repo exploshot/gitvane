@@ -667,6 +667,32 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn sound_blob(
+        &self,
+        path: PathBuf,
+        source: shared_types::DiffBlob,
+        wanted: Weak<()>,
+        renderer: SvgRenderer,
+    ) -> RuntimeFuture<(SoundPreview, Option<Error>)> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let read = session.load(path, ReadOperation::SoundBlob { source }).await?;
+            let blob = read.into_sound_blob()?;
+            let slot = PICTURE_SLOTS
+                .acquire()
+                .await
+                .map_err(|error| Error::Validation { reason: error.to_string() })?;
+            if wanted.strong_count() == 0 {
+                return Ok((SoundPreview::Loading, None));
+            }
+            run_blocking(PICTURE_OPERATION, move || {
+                let _slot = slot;
+                Ok(sound_preview(blob, renderer))
+            })
+            .await
+        })
+    }
+
     pub fn review_file_diff(
         &self,
         path: PathBuf,

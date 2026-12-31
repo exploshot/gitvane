@@ -95,22 +95,22 @@ pub fn report_syntax_failures(messages: &Entity<MessageCentre>, cx: &mut App) {
     }
 }
 
-struct DiagramReports {
+struct ViewReports {
     messages: Entity<MessageCentre>,
     reported: HashSet<u64>,
 }
 
-impl Global for DiagramReports {}
+impl Global for ViewReports {}
 
-pub fn install_diagram_reports(messages: Entity<MessageCentre>, cx: &mut App) {
-    cx.set_global(DiagramReports { messages, reported: HashSet::new() });
+pub fn install_view_reports(messages: Entity<MessageCentre>, cx: &mut App) {
+    cx.set_global(ViewReports { messages, reported: HashSet::new() });
 }
 
-pub fn report_diagram_failure(source: &str, notice: String, cx: &mut App) {
-    if !cx.has_global::<DiagramReports>() {
+pub fn report_view_failure(source: &str, notice: String, cx: &mut App) {
+    if !cx.has_global::<ViewReports>() {
         return;
     }
-    let reports = cx.global_mut::<DiagramReports>();
+    let reports = cx.global_mut::<ViewReports>();
     let digest = BuildHasherDefault::<DefaultHasher>::default().hash_one(source);
     if !reports.reported.insert(digest) {
         return;

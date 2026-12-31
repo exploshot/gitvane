@@ -1369,6 +1369,7 @@ pub fn analyze_pull_request_with_rules_and_hotspots(
     local_evidence: Vec<ReviewDiffFileEvidence>,
     callbacks: ReviewAnalysisCallbacks<'_>,
 ) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
+    validate_inventory_fence(inventory)?;
     let source = RevisionBlobSource::open(repo_path)?;
     analyze_source(&source, inventory, rules, hotspots, local_evidence, callbacks)
 }

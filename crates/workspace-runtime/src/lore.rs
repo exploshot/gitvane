@@ -64,6 +64,14 @@ impl LoreRepository {
             ReadOperation::Status {} | ReadOperation::RefreshedStatus {} => {
                 self.status().map(ReadResult::Status)
             }
+            ReadOperation::Branches {} | ReadOperation::BranchRefs {} => {
+                Ok(ReadResult::Branches(Vec::new()))
+            }
+            ReadOperation::Remotes {} => Ok(ReadResult::Remotes(Vec::new())),
+            ReadOperation::Worktrees {} => Ok(ReadResult::Worktrees(Vec::new())),
+            ReadOperation::InProgressOperations {} => {
+                Ok(ReadResult::InProgressOperations(Default::default()))
+            }
             ReadOperation::Diff { target } => self.diff(target).map(ReadResult::Diff),
             ReadOperation::DiffFiles { target, .. } => {
                 self.summaries(target).map(ReadResult::DiffFiles)

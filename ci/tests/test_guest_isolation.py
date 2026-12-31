@@ -44,7 +44,7 @@ class GuestIsolationTests(unittest.TestCase):
         macos = MACOS_BACKEND.read_text()
         self.assertIn('virtio.arg("--readonly")', linux)
         self.assertIn('Device::Share { read_only: true, .. }', linux)
-        self.assertIn('libc::getppid() != parent_pid', linux)
+        self.assertIn('libc::fcntl(parent_end, F_SETSIG, libc::SIGKILL)', linux)
         self.assertIn('VZSharedDirectory::initWithURL_readOnly(', macos)
         self.assertIn('*read_only,', macos)
 

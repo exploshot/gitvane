@@ -90,6 +90,7 @@ const UNTRUSTED_MODE_BITS: u32 = 0o077;
 const ROOT_UID: u32 = 0;
 const SINGLE_LINK: u64 = 1;
 const FIRST_NON_STD_FD: u32 = 3;
+const F_SETSIG: libc::c_int = 10;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
 const BOOT_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_STOP_GRACE: Duration = Duration::from_secs(60);
@@ -235,7 +236,8 @@ impl LinuxSidecars {
         ] {
             let (mut command, executable) = self.command(program)?;
             command.arg("--version").stdout(Stdio::null()).stderr(Stdio::null());
-            prepare_child(&mut command, &[&executable], None);
+            let _lifeline = prepare_child(&mut command, &[&executable], None)
+                .map_err(|_| insufficient_isolation())?;
             let mut probe = Some(command.spawn().map_err(|_| insufficient_isolation())?);
             let confined = probe
                 .as_ref()
@@ -467,7 +469,7 @@ impl LinuxBackend {
             console_events: console_events(),
             paths: SocketPaths::new(&directory),
             directory,
-            state: Mutex::new(Children { vm: None, virtiofsd: None, exit: None, stopped: None }),
+            state: Mutex::default(),
         };
         let result = driver.launch(plan, plan.share_file(), snapshot.path(), None, false, sidecars);
         let kind = match result {
@@ -494,12 +496,7 @@ impl LinuxBackend {
                     console_events: console_events(),
                     paths: SocketPaths::new(&directory),
                     directory,
-                    state: Mutex::new(Children {
-                        vm: None,
-                        virtiofsd: None,
-                        exit: None,
-                        stopped: None,
-                    }),
+                    state: Mutex::default(),
                 };
                 let cold = driver.launch(plan, plan.share_file(), None, None, false, sidecars);
                 if let Err(cold_error) = cold {
@@ -672,7 +669,7 @@ fn prepare_snapshot(
         console_events: console_events(),
         paths: SocketPaths::new(template_dir.path()),
         directory: template_dir.path().to_path_buf(),
-        state: Mutex::new(Children { vm: None, virtiofsd: None, exit: None, stopped: None }),
+        state: Mutex::default(),
     };
     if let Err(error) = template.launch(plan, &share, None, Some(&pristine_scratch), true, sidecars)
     {
@@ -1127,9 +1124,11 @@ struct RecoveryProof {
     virtiofs_socket: PathBuf,
 }
 
+#[derive(Default)]
 struct Children {
     vm: Option<Child>,
     virtiofsd: Option<Child>,
+    lifelines: Vec<io::PipeWriter>,
     exit: Option<GuestExit>,
     stopped: Option<Result<GuestExit>>,
 }
@@ -1293,10 +1292,12 @@ impl LinuxDriver {
         {
             virtio.arg("--readonly");
         }
-        prepare_child(&mut virtio, &[&virtio_executable], Some(share));
-        let child = virtio
-            .spawn()
-            .map_err(|error| child_spawn_error(&error, MicroVmStage::Mount, &self.session_id))?;
+        let spawn_failure =
+            |error: io::Error| child_spawn_error(&error, MicroVmStage::Mount, &self.session_id);
+        let lifeline = prepare_child(&mut virtio, &[&virtio_executable], Some(share))
+            .map_err(spawn_failure)?;
+        let child = virtio.spawn().map_err(spawn_failure)?;
+        self.lock()?.lifelines.push(lifeline);
         let virtio_pid = child.id();
         self.lock()?.virtiofsd = Some(child);
         self.confinement.check_process(SidecarName::Virtiofsd, virtio_pid)?;
@@ -1336,10 +1337,11 @@ impl LinuxDriver {
         inherited.extend(plan.layer_files().iter());
         inherited.extend(plan.account_file());
         inherited.extend(super::inherited_lock::runtime_child_lock());
-        prepare_child(&mut vm, &inherited, None);
-        let child = vm
-            .spawn()
-            .map_err(|error| child_spawn_error(&error, MicroVmStage::Boot, &self.session_id))?;
+        let spawn_failure =
+            |error: io::Error| child_spawn_error(&error, MicroVmStage::Boot, &self.session_id);
+        let lifeline = prepare_child(&mut vm, &inherited, None).map_err(spawn_failure)?;
+        let child = vm.spawn().map_err(spawn_failure)?;
+        self.lock()?.lifelines.push(lifeline);
         let vm_pid = child.id();
         self.lock()?.vm = Some(child);
         self.confinement.check_process(SidecarName::CloudHypervisor, vm_pid)?;
@@ -1855,21 +1857,25 @@ fn build_vm_args(
     Ok(())
 }
 
-fn prepare_child(command: &mut Command, files: &[&File], working_directory: Option<&File>) {
+pub fn prepare_child(
+    command: &mut Command,
+    files: &[&File],
+    working_directory: Option<&File>,
+) -> io::Result<io::PipeWriter> {
+    let (parent_end, lifeline) = io::pipe()?;
     command.env_clear().env("PATH", CHILD_PATH);
     let descriptors: Vec<i32> = files.iter().map(|file| file.as_raw_fd()).collect();
     let directory_descriptor = working_directory.map(|file| file.as_raw_fd());
-    let parent_pid = unsafe { libc::getpid() };
     unsafe {
         command.pre_exec(move || {
+            let parent_end = parent_end.as_raw_fd();
             let setup = || -> io::Result<()> {
                 if libc::setpgid(0, 0) != 0
-                    || libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0
+                    || libc::fcntl(parent_end, libc::F_SETOWN, -libc::getpid()) != 0
+                    || libc::fcntl(parent_end, F_SETSIG, libc::SIGKILL) != 0
+                    || libc::fcntl(parent_end, libc::F_SETFL, libc::O_ASYNC) != 0
                 {
                     return Err(io::Error::last_os_error());
-                }
-                if libc::getppid() != parent_pid {
-                    return Err(io::Error::from_raw_os_error(libc::ECHILD));
                 }
                 if libc::syscall(
                     libc::SYS_close_range,
@@ -1880,7 +1886,7 @@ fn prepare_child(command: &mut Command, files: &[&File], working_directory: Opti
                 {
                     return Err(io::Error::last_os_error());
                 }
-                for descriptor in &descriptors {
+                for descriptor in descriptors.iter().chain([&parent_end]) {
                     if libc::fcntl(*descriptor, libc::F_SETFD, 0) != 0 {
                         return Err(io::Error::last_os_error());
                     }
@@ -1895,6 +1901,7 @@ fn prepare_child(command: &mut Command, files: &[&File], working_directory: Opti
             setup().map_err(|_| io::Error::from_raw_os_error(CHILD_ISOLATION_FAILURE_ERRNO))
         });
     }
+    Ok(lifeline)
 }
 
 fn wait_readable(descriptor: &impl std::os::fd::AsFd, deadline: Instant) -> io::Result<bool> {

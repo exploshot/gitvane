@@ -3,15 +3,19 @@
 use agents::microvm::linux::confinement::{
     HostConfinement, apparmor_active, share_sandboxed, user_namespaces_allowed,
 };
-use agents::microvm::linux::{CHILD_SIDECAR_FAILURE_ERRNO, LinuxSidecars, child_spawn_error};
+use agents::microvm::linux::{
+    CHILD_SIDECAR_FAILURE_ERRNO, LinuxSidecars, child_spawn_error, prepare_child,
+};
 use agents::microvm::session::{SessionArtifactFiles, SessionArtifacts};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, HostLayer, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::microvm::GuestArchitecture;
 use shared_types::sidecar_manifest::SidecarName;
-use std::io;
+use std::io::{self, BufRead, BufReader, Read};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 #[test]
 fn sidecars_below_a_folder_others_can_change_are_refused() {
@@ -199,4 +203,42 @@ fn a_child_that_fails_its_isolation_setup_is_a_typed_refusal() {
     let other = std::io::Error::from_raw_os_error(libc::ENOENT);
     let error = child_spawn_error(&other, MicroVmStage::Boot, &session);
     assert!(matches!(error, Error::MicroVmFailed { .. }), "{error}");
+}
+
+#[test]
+fn a_helper_that_lost_its_death_signal_still_ends_with_its_parent() {
+    const PARENT: &str = "GITVANE_TEST_HELPER_PARENT";
+    const NAME: &str =
+        "linux_backend::a_helper_that_lost_its_death_signal_still_ends_with_its_parent";
+    const READY: &str = "helper runs";
+    const BOUND: Duration = Duration::from_secs(10);
+    if std::env::var_os(PARENT).is_some() {
+        let started = std::thread::spawn(|| {
+            let mut helper = Command::new("setpriv");
+            let script = format!("echo; echo {READY}; exec sleep 30");
+            helper.args(["--pdeathsig", "clear", "sh", "-c", &script]);
+            let lifeline = prepare_child(&mut helper, &[], None).expect("lifeline");
+            (helper.spawn().expect("helper"), lifeline)
+        });
+        let (mut helper, _lifeline) = started.join().expect("starting thread");
+        helper.wait().expect("helper exit");
+        return;
+    }
+    let mut parent = Command::new(std::env::current_exe().expect("test program"))
+        .args(["--exact", NAME, "--nocapture"])
+        .env(PARENT, "1")
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("parent");
+    let mut output = BufReader::new(parent.stdout.take().expect("shared output"));
+    let mut line = String::new();
+    while line.trim_end() != READY {
+        line.clear();
+        assert_ne!(output.read_line(&mut line).expect("output"), 0, "the helper never ran");
+    }
+    parent.kill().expect("end the parent");
+    parent.wait().expect("parent exit");
+    let ended = Instant::now();
+    output.read_to_string(&mut line).expect("output ends with its last holder");
+    assert!(ended.elapsed() < BOUND, "the helper outlived its parent");
 }

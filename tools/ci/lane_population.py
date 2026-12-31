@@ -145,7 +145,7 @@ DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILI
 CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 63),
     'git-engine': ('git_engine_integration', 1749),
-    'agents': ('agents_integration', 228),
+    'agents': ('agents_integration', 229),
     'gitvane-core': ('gitvane_core_integration', 574),
     'providers-remote': ('providers_remote_integration', 75),
     'store': ('store_integration', 487),
@@ -158,7 +158,7 @@ CONSOLIDATED_TESTS = {
 }
 AARCH64_MACHINES = ('aarch64', 'arm64')
 AARCH64_LINUX_CONSOLIDATED_TESTS = {
-    ('agents', 'agents_integration', None): 228,
+    ('agents', 'agents_integration', None): 229,
 }
 MACOS_CONSOLIDATED_TESTS = {'gitvane-core': 572, 'providers-remote': 76, 'agents': 222, 'git-engine': 1746, 'shared-types': 245, 'workspace-runtime': 962, 'gitvane-cli': 698, 'providers': 556, 'gitvane-gpui': 923}
 ADDITIONAL_TESTS = (
@@ -194,7 +194,7 @@ EXPECTED_NAME_DIGESTS = {
     'providers-remote': '42ec1cce26c58cd78ca03defedbea627f3ffe0574fb0763a4c4a0f7b461415e7',
     'agent-mcp': '1a2a141f08de14c69d0b91258f9938c5cfb98619f59ab3d2a553c9ff747e5497',
     'git-engine': '02d1c31ab94dd8bcb0e82697d3115ce80840740525c3f058ae7dfabcb55e3f1e',
-    'agents': '404743fd0dbef49bd009b10310ec9349e685c0fc48e54de0eddda6cd76971a31',
+    'agents': 'd3c22f4bf40b19751908d3ffe8a6292ed6d46554b7439787946c415aaaa67e04',
     'gitvane-core': '70536d665ba91201c471c236d378161d7635b9ea3736b3be6db71afc9fca46a3',
     'agents/process': 'a8c906f36c825054f9c28a4fc4e24746df14e20a41483e14a129225d2762b01e',
     'agents/cli_driver': '28ce253c5e0af79959f822e7f3c0f8a5397777a6299ce308979dc5003e64f68f',
@@ -217,7 +217,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/language': '20fa3411bf90a71cc901f1c6f346f33d1fdcb9369ca0c0b0416a76d5c3680cd1',
 }
 AARCH64_LINUX_NAME_DIGESTS = {
-    'agents': '404743fd0dbef49bd009b10310ec9349e685c0fc48e54de0eddda6cd76971a31',
+    'agents': 'd3c22f4bf40b19751908d3ffe8a6292ed6d46554b7439787946c415aaaa67e04',
 }
 MACOS_NAME_DIGESTS = {
     'gitvane-core': '2fed5ee6dd0f765f0379b0ddc0a3173f6485571a9a428f6a0dd2b7c2937bd274',

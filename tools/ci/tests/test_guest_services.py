@@ -153,6 +153,29 @@ class GuestServicesTests(unittest.TestCase):
             self.assertEqual(sent, [{'state': 'frozen'}])
             self.assertEqual(written, ['1', '0'])
 
+    def test_only_a_built_service_starts_without_its_earlier_layer(self):
+        class Stop(Exception):
+            pass
+
+        for built, kept in ((True, False), (False, True)):
+            with self.subTest(built=built), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / 'images/api/rootfs').mkdir(parents=True)
+                earlier = root / 'state/containers/api/upper/main.py'
+                earlier.parent.mkdir(parents=True)
+                earlier.write_text('old')
+                supervisor = services.Supervisor(None, services.validate(
+                    plan(service('api', built=built))))
+                with mock.patch.object(services, 'IMAGES', root / 'images'), \
+                        mock.patch.object(services, 'BUNDLES', root / 'bundles'), \
+                        mock.patch.object(services, 'STATE', root / 'state'), \
+                        mock.patch.object(services, 'MAPPED_IDS', 0), \
+                        mock.patch.object(services, 'attach', side_effect=Stop), \
+                        self.assertRaises(Stop):
+                    supervisor.prepare('api', 0)
+                self.assertEqual(earlier.exists(), kept)
+                self.assertTrue(earlier.parent.is_dir())
+
     def test_a_finished_one_shot_service_is_not_run_again(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory)

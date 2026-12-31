@@ -160,6 +160,25 @@ class GuestLayerBuildTests(unittest.TestCase):
             self.assertTrue((cache / 'storage').is_dir())
             self.assertIn(str(cache / 'storage/root'), built[0])
 
+    def test_a_damaged_cache_disk_is_formatted_and_mounted_again(self):
+        commands = []
+
+        def run(*command):
+            commands.append(command)
+            if len(commands) == 1:
+                raise builder.subprocess.CalledProcessError(32, command)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            cache = Path(temporary)
+            with mock.patch.object(builder, 'run', side_effect=run), \
+                    mock.patch.object(builder.stat, 'S_ISBLK', return_value=True), \
+                    mock.patch.object(builder, 'CACHE_DEVICE', temporary), \
+                    mock.patch.object(builder, 'CACHE_DIRECTORY', cache), \
+                    mock.patch.dict(os.environ, {builder.MKFS_ENV: 'mkfs'}):
+                self.assertEqual(builder.open_cache(), cache / 'storage')
+        self.assertEqual([command[0] for command in commands], ['mount', 'mkfs', 'mount'])
+        self.assertEqual(commands[1][-1], temporary)
+
 
 if __name__ == '__main__':
     unittest.main()

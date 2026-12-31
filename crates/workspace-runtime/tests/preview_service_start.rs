@@ -62,6 +62,7 @@ fn the_image_fills_what_the_compose_file_leaves_open() {
     assert_eq!(planned["environment"]["POSTGRES_DB"], "app");
     assert_eq!(planned["environment"]["PGDATA"], "/var/lib/postgresql/data");
     assert_eq!(planned["directory"], "/");
+    assert_eq!(planned["built"], false);
     assert_eq!(planned["ports"], json!([{"container": 5432, "published": 0}]));
     assert_eq!(planned["health"]["arguments"], json!(["/bin/sh", "-c", "pg_isready"]));
     assert_eq!(planned["health"]["interval"], 2);

@@ -16,6 +16,7 @@ FLAKE_PREFIX = 'nixpkgs#'
 NIXPKGS_SOURCE_ENV = 'GITVANE_NIXPKGS_SOURCE'
 NIXPKGS_REVISION_ENV = 'GITVANE_NIXPKGS_REVISION'
 BUILDAH_ENV = 'GITVANE_BUILDAH'
+MKFS_ENV = 'GITVANE_MKFS'
 GUEST_STORE = pathlib.Path('/nix/store')
 OUTPUT_DIRECTORY = pathlib.Path('/worktree')
 BUILD_DIRECTORY = pathlib.Path('/scratch/layer-build')
@@ -140,7 +141,13 @@ def open_cache():
     if not stat.S_ISBLK(os.stat(CACHE_DEVICE).st_mode):
         raise ValueError('the build cache disk is missing')
     CACHE_DIRECTORY.mkdir(parents=True, exist_ok=True)
-    run('mount', '-t', 'ext4', '-o', 'nodev', CACHE_DEVICE, str(CACHE_DIRECTORY))
+    mount = ('mount', '-t', 'ext4', '-o', 'nodev', CACHE_DEVICE, str(CACHE_DIRECTORY))
+    try:
+        run(*mount)
+    except subprocess.CalledProcessError:
+        print('gitvane: the build cache is damaged and starts again', flush=True)
+        run(os.environ[MKFS_ENV], '-F', '-q', CACHE_DEVICE)
+        run(*mount)
     storage = CACHE_DIRECTORY / 'storage'
     free = os.statvfs(CACHE_DIRECTORY)
     if storage.exists() and free.f_bavail * free.f_frsize < CACHE_MIN_FREE_BYTES:

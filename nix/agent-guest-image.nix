@@ -44,6 +44,7 @@ let
     export GITVANE_NIXPKGS_SOURCE=${pkgs.path}
     export GITVANE_NIXPKGS_REVISION=${nixpkgsRevision}
     export GITVANE_BUILDAH=${buildah}/bin/buildah
+    export GITVANE_MKFS=${pkgs.e2fsprogs}/bin/mkfs.ext4
     export CONTAINERS_CONF=${containersConfig}
     export NIX_CONFIG="experimental-features = nix-command flakes
     sandbox = false
@@ -479,8 +480,14 @@ let
     chown -R ${toString previewUid}:${toString previewGid} "$source"
     chown ${toString previewUid}:${toString previewGid} "$upper"
     # a restored state must not hide what this revision ships
-    ( cd "$upper" && find . ! -type d -exec sh -c \
+    ( cd "$upper"
+      find . ! -type d -exec sh -c \
       'for path; do if [ -e "$0/$path" ] || [ -L "$0/$path" ]; then rm -f "$path"; fi; done' \
+      "$source" {} +
+      find . -depth -type d -exec sh -c \
+      'for path; do if [ -d "$0/$path" ] && [ ! -L "$0/$path" ]; then
+         setfattr -n trusted.overlay.opaque -v n "$path"
+       elif [ -e "$0/$path" ] || [ -L "$0/$path" ]; then rm -rf "$path"; fi; done' \
       "$source" {} + )
     mkdir -p /run/gitvane/workspace
     mount -t overlay overlay -o nosuid,nodev,lowerdir="$source",upperdir="$upper",workdir="$work" /run/gitvane/workspace

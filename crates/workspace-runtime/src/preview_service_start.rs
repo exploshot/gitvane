@@ -519,6 +519,7 @@ pub fn guest_service_plan(
             aliases.dedup();
             let mut entry = json!({
                 "name": service.name,
+                "built": service.build.is_some(),
                 "arguments": arguments(service, config)?,
                 "environment": environment(service, config)?,
                 "aliases": aliases,

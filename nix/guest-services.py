@@ -5,6 +5,7 @@ import json
 import os
 import re
 import selectors
+import shutil
 import socket
 import socketserver
 import stat
@@ -674,6 +675,9 @@ class Supervisor:
         root.mkdir(parents=True)
         # a restored state brings what the container wrote; any other scratch is empty
         writable = STATE / "containers" / name
+        if service.get("built") and writable.exists():
+            # what the last revision wrote must not hide the code of this one
+            shutil.rmtree(writable)
         lower = os.stat(image / "rootfs")
         for part in ("upper", "work"):
             (writable / part).mkdir(parents=True, exist_ok=True)

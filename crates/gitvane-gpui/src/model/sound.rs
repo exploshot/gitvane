@@ -167,7 +167,7 @@ pub fn spectrum(sound: &PcmSound) -> Spectrum {
     let mut levels = vec![0_u8; columns * SPECTRUM_BINS];
     let mut peaks = Vec::with_capacity(columns);
     let mut window = vec![Complex::new(0.0_f32, 0.0); FFT_SIZE];
-    for (column, levels) in levels.chunks_exact_mut(SPECTRUM_BINS).enumerate() {
+    for (column, levels) in levels.as_chunks_mut::<SPECTRUM_BINS>().0.iter_mut().enumerate() {
         let start = column * frames / columns;
         let end = ((column + 1) * frames / columns).max(start + 1);
         peaks.push(

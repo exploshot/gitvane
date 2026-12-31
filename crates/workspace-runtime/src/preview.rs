@@ -2101,10 +2101,7 @@ impl PreviewService {
                 preview_compose(self, &request.repository_path, identity).await?
             }
         };
-        self.masks
-            .lock()
-            .map_err(|_| state_error())?
-            .insert(request.identity.clone(), compose.released);
+        self.keep_masks(&request.identity, compose.released)?;
         let (frontend, planned) = (compose.frontend, compose.images);
         let services_memory = preview_services_vm_memory_bytes(self.launcher.total_memory_bytes()?);
         if let Some(plan) = &planned {
@@ -2719,6 +2716,22 @@ impl PreviewService {
         for chunk in chunks {
             buffer.push(&chunk, capacity)?;
         }
+        Ok(())
+    }
+
+    fn keep_masks(
+        &self,
+        identity: &PreviewIdentity,
+        released: Vec<PreviewPlanValue>,
+    ) -> Result<()> {
+        let mut masks = self.masks.lock().map_err(|_| state_error())?;
+        let held = masks.entry(identity.clone()).or_default();
+        for value in released {
+            if !held.contains(&value) {
+                held.push(value);
+            }
+        }
+        held.sort_by_key(|value| std::cmp::Reverse(value.expose().len()));
         Ok(())
     }
 

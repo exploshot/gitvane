@@ -11,7 +11,9 @@ use shared_types::preview_recipe::PreviewRecipeSource;
 use shared_types::preview_services::{PreviewServicePlan, PreviewServiceRefusal};
 use shared_types::repository_configuration::ResolutionContext;
 use std::path::Path;
-use workspace_runtime::preview_build::{copy_build_context, dockerfile_bases, dockerfile_hosts};
+use workspace_runtime::preview_build::{
+    ContextBudget, copy_build_context, dockerfile_bases, dockerfile_hosts,
+};
 use workspace_runtime::preview_configuration::{
     parse_preview_yaml, preview_configuration, write_preview_configuration,
 };
@@ -531,13 +533,29 @@ fn a_build_context_is_copied_and_keyed_by_its_content() {
     std::fs::write(workspace.path().join("api/src/main.py"), "one").expect("source");
     std::os::unix::fs::symlink("/etc/hosts", workspace.path().join("api/link")).expect("link");
     let target = tempfile::tempdir().expect("target");
-    let first = copy_build_context(workspace.path(), "api", Some(target.path())).expect("copy");
+    let copy = |context: &str, target: Option<&Path>| {
+        copy_build_context(workspace.path(), context, target, &mut ContextBudget::default())
+    };
+    let first = copy("api", Some(target.path())).expect("copy");
     assert!(target.path().join("link").symlink_metadata().expect("link").is_symlink());
     assert_eq!(std::fs::read(target.path().join("src/main.py")).expect("copied"), b"one");
-    assert_eq!(copy_build_context(workspace.path(), "api", None).expect("digest"), first);
+    assert_eq!(copy("api", None).expect("digest"), first);
     std::fs::write(workspace.path().join("api/src/main.py"), "two").expect("change");
-    assert_ne!(copy_build_context(workspace.path(), "api", None).expect("digest"), first);
-    assert!(copy_build_context(workspace.path(), "..", None).is_err());
+    assert_ne!(copy("api", None).expect("digest"), first);
+    assert!(copy("..", None).is_err());
+}
+
+#[test]
+fn all_build_contexts_share_one_limit() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    std::fs::write(workspace.path().join("main.py"), "four").expect("source");
+    let copies = |bytes, entries| {
+        let mut budget = ContextBudget { bytes, entries };
+        [(); 2].map(|()| copy_build_context(workspace.path(), ".", None, &mut budget).is_ok())
+    };
+    assert_eq!(copies(8, 2), [true, true]);
+    assert_eq!(copies(7, 2), [true, false]);
+    assert_eq!(copies(8, 1), [true, false]);
 }
 
 #[test]

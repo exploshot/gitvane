@@ -126,3 +126,13 @@ fn a_build_cache_disk_has_one_user_and_only_the_newest_are_kept() {
     assert!(held.path().is_file());
     assert!(BuildCacheDisk::lease(root.path(), "../aa", DISK_BYTES).is_err());
 }
+
+#[test]
+fn a_build_cache_disk_counts_what_it_already_holds_against_the_free_space() {
+    let root = tempfile::tempdir().expect("root");
+    let room =
+        |bytes, beside| BuildCacheDisk::has_room(root.path(), "aa", bytes, beside).expect("space");
+    assert!(room(DISK_BYTES, 0));
+    assert!(!room(u64::MAX, 0));
+    assert!(!room(DISK_BYTES, u64::MAX));
+}

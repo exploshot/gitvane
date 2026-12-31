@@ -6,7 +6,8 @@ use std::sync::Arc;
 use store::guest_layer_cache::GuestLayerCache;
 use workspace_runtime::agent_run_microvm::{BuilderWatch, LAYER_BUILD_DIRECTORY};
 use workspace_runtime::preview_service_disk::{
-    ServiceBuild, ServiceImage, build_once, service_disk_key, write_image_layouts,
+    ServiceBuild, ServiceDiskSources, ServiceImage, build_once, service_disk_key,
+    write_image_layouts,
 };
 use workspace_runtime::user_layers::remove_unfinished_builds;
 
@@ -116,4 +117,39 @@ fn services_with_the_same_definition_are_built_once() {
     let once = build_once(vec![build("api", None), build("tool", Some("t")), build("job", None)]);
     let named: Vec<_> = once.iter().map(|held| (held.service.as_str(), &held.same[..])).collect();
     assert_eq!(named, [("api", &["job".to_owned()][..]), ("tool", &[][..])]);
+}
+
+#[test]
+fn a_built_disk_is_reused_only_by_the_pull_request_that_built_it() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    std::fs::write(workspace.path().join("Dockerfile"), "FROM scratch\n").expect("context");
+    let key = |cache_key: &str, builds: Vec<ServiceBuild>| {
+        let sources = ServiceDiskSources {
+            images: Vec::new(),
+            bases: Vec::new(),
+            builds,
+            tunnels: Vec::new(),
+            cache_key: cache_key.to_owned(),
+            workspace: workspace.path().to_path_buf(),
+            output: Arc::new(|_: &[u8]| {}),
+        };
+        sources.content_key("same content").expect("key")
+    };
+    let build = || {
+        vec![ServiceBuild {
+            service: "api".to_owned(),
+            same: Vec::new(),
+            build: PreviewPlanBuild {
+                context: ".".to_owned(),
+                dockerfile: "Dockerfile".to_owned(),
+                args: Vec::new(),
+                target: None,
+                bases: Vec::new(),
+            },
+            bases: Vec::new(),
+        }]
+    };
+    assert_eq!(key("one", build()), key("one", build()));
+    assert_ne!(key("one", build()), key("other", build()));
+    assert_eq!(key("one", Vec::new()), key("other", Vec::new()));
 }

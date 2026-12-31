@@ -21,7 +21,7 @@ use crate::agent_run_microvm::{LayerBuild, LayerBuildOutput, LayerBuildStopped, 
 use crate::blocking::run_blocking;
 use crate::guest_layers::NIX_BUILDER_LAYER_NAME;
 use crate::preview::host_total_memory_bytes;
-use crate::preview_build::copy_build_context;
+use crate::preview_build::{ContextBudget, copy_build_context};
 
 const DISK_OPERATION: &str = "preview-service-disk";
 const DISK_SLOT: &str = "user";
@@ -44,6 +44,8 @@ const FIRST_BUILD_LINE: &str =
     "gitvane: the first build can take up to an hour. Later ones reuse it.\n";
 const CACHE_IN_USE_LINE: &str =
     "gitvane: the kept build data is in use, this build runs without it.\n";
+const CACHE_WITHOUT_ROOM_LINE: &str =
+    "gitvane: the disk is too full to keep build data, this build runs without it.\n";
 const MAX_DOCUMENT_BYTES: u64 = 4 * 1024 * 1024;
 const GIBIBYTE: u64 = 1024 * 1024 * 1024;
 const DISK_MANIFEST_ROOM_BYTES: u64 = 64 * 1024 * 1024;
@@ -232,15 +234,18 @@ impl ServiceDiskSources {
         format!("{:x}", hasher.finalize())
     }
 
-    fn content_key(&self, identity: &str) -> Result<String> {
+    pub fn content_key(&self, identity: &str) -> Result<String> {
         if self.builds.is_empty() {
             return Ok(identity.to_owned());
         }
         let mut hasher = Sha256::new();
         hasher.update(identity);
+        hasher.update(&self.cache_key);
+        let mut budget = ContextBudget::default();
         for held in &self.builds {
-            let context = copy_build_context(&self.workspace, &held.build.context, None)
-                .map_err(|reason| unbuildable(&held.service, reason))?;
+            let context =
+                copy_build_context(&self.workspace, &held.build.context, None, &mut budget)
+                    .map_err(|reason| unbuildable(&held.service, reason))?;
             hasher.update(context);
         }
         Ok(format!("{:x}", hasher.finalize()))
@@ -253,10 +258,11 @@ impl ServiceDiskSources {
             return Ok(());
         }
         let unwritten = |_: std::io::Error| refused(MicroVmRefusal::GuestLayerUnavailable);
+        let mut budget = ContextBudget::default();
         for held in &self.builds {
             let target = root.join(CONTEXTS_DIRECTORY).join(&held.service);
             std::fs::create_dir_all(&target).map_err(unwritten)?;
-            copy_build_context(&self.workspace, &held.build.context, Some(&target))
+            copy_build_context(&self.workspace, &held.build.context, Some(&target), &mut budget)
                 .map_err(|reason| unbuildable(&held.service, reason))?;
         }
         let environment: BTreeMap<_, _> = build_environment()
@@ -420,20 +426,27 @@ impl ServiceDiskHost {
             .ok_or_else(|| refused(MicroVmRefusal::GuestLayerUnavailable))
     }
 
-    async fn build_cache(
-        &self,
-        key: &str,
-        output: &LayerBuildOutput,
-    ) -> Result<Option<AccountDisks>> {
-        let (data_dir, key) = (self.data_dir.clone(), key.to_owned());
+    async fn build_cache(&self, sources: &ServiceDiskSources) -> Result<Option<AccountDisks>> {
+        let (data_dir, key) = (self.data_dir.clone(), sources.cache_key.clone());
+        let beside = sources
+            .scratch_bytes()
+            .saturating_add(ContextBudget::default().bytes)
+            .saturating_add(MAX_PREVIEW_SERVICE_DISK_BYTES);
         let disk = run_blocking(DISK_OPERATION, move || {
-            BuildCacheDisk::lease(&data_dir, &key, BUILD_CACHE_DISK_BYTES)
+            if !BuildCacheDisk::has_room(&data_dir, &key, BUILD_CACHE_DISK_BYTES, beside)? {
+                return Ok(Err(CACHE_WITHOUT_ROOM_LINE));
+            }
+            let disk = BuildCacheDisk::lease(&data_dir, &key, BUILD_CACHE_DISK_BYTES)?;
+            Ok(disk.ok_or(CACHE_IN_USE_LINE))
         })
         .await?;
-        output(FIRST_BUILD_LINE.as_bytes());
-        let Some(disk) = disk else {
-            output(CACHE_IN_USE_LINE.as_bytes());
-            return Ok(None);
+        (sources.output)(FIRST_BUILD_LINE.as_bytes());
+        let disk = match disk {
+            Ok(disk) => disk,
+            Err(line) => {
+                (sources.output)(line.as_bytes());
+                return Ok(None);
+            }
         };
         let account = disk.path().to_path_buf();
         Ok(Some(AccountDisks { program: None, account, lease: Arc::new(disk) }))
@@ -453,7 +466,7 @@ impl ServiceDiskHost {
                 .with_vcpus(builder_vcpus()?)?;
         let data_disk = match sources.builds.is_empty() {
             true => None,
-            false => self.build_cache(&sources.cache_key, &sources.output).await?,
+            false => self.build_cache(&sources).await?,
         };
         let cached = data_disk.is_some();
         let build = LayerBuild {

@@ -14,8 +14,8 @@ const PRIVATE_MOUNTS: [&str; 2] = ["type=secret", "type=ssh"];
 const MOUNT_FLAG: &str = "--mount=";
 const FROM_FLAG: &str = "--from=";
 const HEREDOC: &str = "<<";
-const MAX_CONTEXT_BYTES: u64 = 1024 * 1024 * 1024;
-const MAX_CONTEXT_ENTRIES: usize = 100_000;
+const MAX_CONTEXTS_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_CONTEXTS_ENTRIES: usize = 400_000;
 const COPY_BUFFER_BYTES: usize = 64 * 1024;
 const FETCHING_INSTRUCTIONS: [&str; 2] = ["RUN", "ADD"];
 const APT_COMMANDS: [&str; 2] = ["apt", "apt-get"];
@@ -180,15 +180,25 @@ pub fn dockerfile_bases(
     }
 }
 
+pub struct ContextBudget {
+    pub bytes: u64,
+    pub entries: usize,
+}
+
+impl Default for ContextBudget {
+    fn default() -> Self {
+        Self { bytes: MAX_CONTEXTS_BYTES, entries: MAX_CONTEXTS_ENTRIES }
+    }
+}
+
 struct Context<'a> {
     target: Option<&'a Path>,
     digest: Sha256,
-    bytes: u64,
-    entries: usize,
+    budget: &'a mut ContextBudget,
 }
 
 const UNREADABLE_CONTEXT: &str = "its build context cannot be read";
-const LARGE_CONTEXT: &str = "its build context is larger than a preview build takes";
+const LARGE_CONTEXT: &str = "the build contexts are larger than a preview build takes";
 const OUTSIDE_CONTEXT: &str = "its build context leaves the repository";
 
 type Copied<T> = std::result::Result<T, &'static str>;
@@ -217,10 +227,7 @@ impl Context<'_> {
             if read == 0 {
                 break;
             }
-            self.bytes = self.bytes.saturating_add(read as u64);
-            if self.bytes > MAX_CONTEXT_BYTES {
-                return Err(LARGE_CONTEXT);
-            }
+            self.budget.bytes = self.budget.bytes.checked_sub(read as u64).ok_or(LARGE_CONTEXT)?;
             content.update(&buffer[..read]);
             if let Some(output) = &mut output {
                 std::io::Write::write_all(output, &buffer[..read]).map_err(uncopied)?;
@@ -247,10 +254,7 @@ impl Context<'_> {
             .collect::<Copied<Vec<_>>>()?;
         names.sort();
         for name in names {
-            self.entries += 1;
-            if self.entries > MAX_CONTEXT_ENTRIES {
-                return Err(LARGE_CONTEXT);
-            }
+            self.budget.entries = self.budget.entries.checked_sub(1).ok_or(LARGE_CONTEXT)?;
             let from = source.join(&name);
             let path = relative.join(&name);
             let kind = std::fs::symlink_metadata(&from).map_err(uncopied)?.file_type();
@@ -310,9 +314,10 @@ pub fn copy_build_context(
     workspace: &Path,
     context: &str,
     target: Option<&Path>,
+    budget: &mut ContextBudget,
 ) -> std::result::Result<String, &'static str> {
     let source = inside(workspace, context)?;
-    let mut copied = Context { target, digest: Sha256::new(), bytes: 0, entries: 0 };
+    let mut copied = Context { target, digest: Sha256::new(), budget };
     copied.directory(&source, Path::new(""))?;
     Ok(format!("{:x}", copied.digest.finalize()))
 }

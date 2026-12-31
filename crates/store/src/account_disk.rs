@@ -6,7 +6,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use rustix::fs::{FlockOperation, OFlags, flock};
+use rustix::fs::{FlockOperation, OFlags, flock, statvfs};
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::account_registry::{AccountId, AccountToolKind};
 use shared_types::durable::MAX_CONCURRENT_AGENTS;
@@ -22,6 +22,7 @@ const BUILD_CACHE_DIRECTORY: &str = "preview-build-cache";
 const BUILD_CACHE_DISK_EXTENSION: &str = "ext4";
 const BUILD_CACHE_LOCK_EXTENSION: &str = "lock";
 pub const BUILD_CACHES_KEPT: usize = 3;
+const METADATA_BLOCK_BYTES: u64 = 512;
 
 struct SignInFiles {
     account: PathBuf,
@@ -170,13 +171,31 @@ pub struct BuildCacheDisk {
 }
 
 impl BuildCacheDisk {
-    pub fn lease(data_dir: &Path, key: &str, bytes: u64) -> Result<Option<Self>> {
+    fn place(data_dir: &Path, key: &str) -> Result<(PathBuf, PathBuf)> {
         if key.is_empty() || !key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(account_refused(MicroVmRefusal::AccountDiskUnavailable));
         }
         let directory = data_dir.join(BUILD_CACHE_DIRECTORY);
         create_private_directory(&directory)?;
         let path = directory.join(key).with_extension(BUILD_CACHE_DISK_EXTENSION);
+        Ok((directory, path))
+    }
+
+    pub fn has_room(data_dir: &Path, key: &str, bytes: u64, beside: u64) -> Result<bool> {
+        let (directory, path) = Self::place(data_dir, key)?;
+        let held = match fs::symlink_metadata(path) {
+            Ok(disk) => disk.blocks().saturating_mul(METADATA_BLOCK_BYTES),
+            Err(error) if error.kind() == ErrorKind::NotFound => 0,
+            Err(error) => return Err(account_unavailable(error)),
+        };
+        let space =
+            statvfs(directory.as_path()).map_err(|error| account_unavailable(error.into()))?;
+        let growth = bytes.saturating_sub(held).saturating_add(beside);
+        Ok(growth <= space.f_bavail.saturating_mul(space.f_frsize))
+    }
+
+    pub fn lease(data_dir: &Path, key: &str, bytes: u64) -> Result<Option<Self>> {
+        let (directory, path) = Self::place(data_dir, key)?;
         let Some(lock) = free_lock(&path)? else { return Ok(None) };
         sized_disk(&path, bytes)?;
         File::options()

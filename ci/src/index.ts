@@ -200,6 +200,7 @@ const RUST_TEST_SHARDS = 4
 const CI_TOOL_TEST_WORKERS = 4
 const MAX_CONCURRENT_TEST_SHARDS = 4
 const SHARD_TEST_THREAD_JOB_FACTOR = 2
+const SHARED_GATE_TEST_SHARDS = 2
 const RUST_TEST_USER = 'rust-test'
 const RUST_TEST_HOME = `/home/${RUST_TEST_USER}`
 const RUST_TEST_GIT_NAME = 'Rust test runner'
@@ -1255,8 +1256,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       throw new Error('invalid shard inventory')
     }
     const count = Math.min(requestedCount, inventory.selectedBinaries)
-    const concurrentShards = Math.min(count, processConcurrency ?? cargoJobs, MAX_CONCURRENT_TEST_SHARDS)
-    const testThreads = processConcurrency === undefined ? sizeRustTestThreads(cargoJobs * SHARD_TEST_THREAD_JOB_FACTOR, concurrentShards) : sizeRustTestThreads(cargoJobs)
+    const concurrentShards = Math.min(count, processConcurrency ?? cargoJobs, MAX_CONCURRENT_TEST_SHARDS, cargoJobs * SHARD_TEST_THREAD_JOB_FACTOR)
+    const testThreads = processConcurrency === undefined || concurrentShards > 1 ? sizeRustTestThreads(cargoJobs * SHARD_TEST_THREAD_JOB_FACTOR, concurrentShards) : sizeRustTestThreads(cargoJobs)
     const frozen = prepared.withoutMount(CARGO_TARGET_PATH)
       .withoutEnvVariable('RUSTC_WRAPPER')
       .withDirectory(CARGO_TARGET_PATH, prepared.directory(`${SHARDED_TEST_COPY_ROOT}/${inventory.mode}`))
@@ -1586,6 +1587,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const runCargo = limitConcurrency(sizing.cargoConcurrency)
     const runLint = sharesTokens ? limitConcurrency(1) : runCargo
     const runPackageTests = sharesTokens ? limitConcurrency(1) : runCargo
+    const shardConcurrency = sharesTokens ? SHARED_GATE_TEST_SHARDS : sizing.cargoConcurrency
+    const runShards = sharesTokens ? limitConcurrency(shardConcurrency) : runCargo
     const sizingReport = `ci_gate_sizing cpu_count=${capacity.cpu_count} memory_bytes=${capacity.memory_bytes} lease_slots=${capacity.lease_slots} cargo_jobs=${sizing.cargoJobs} lane_concurrency=${sizing.laneConcurrency} cargo_concurrency=${sizing.cargoConcurrency} shared_rustc_tokens=${rustcTokens ?? 0}`
     const gateRust = (volume: string): Container => this.withRustcTokens(this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, volume)), runId), rustcTokens)
     const lint = gateRust(CARGO_CLIPPY_VOLUME)
@@ -1642,7 +1645,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         { name: 'acceptance', run: () => rust.withEnvVariable('CARGO_BUILD_JOBS', CARGO_REAL_ACCEPTANCE_JOBS).withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1').withEnvVariable('NGG_CARGO_REAL_RUN_ID', cargoRealRunId).withExec(['python3', CARGO_REAL_ACCEPTANCE]).stdout() },
       ]
       return verifyLanes([
-        { name: 'shards', run: () => this.runPreparedTestShards(prepared, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs, timeoutMs, runPackageTests, sizing.cargoConcurrency) },
+        { name: 'shards', run: () => this.runPreparedTestShards(prepared, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs, timeoutMs, runShards, shardConcurrency) },
         { name: 'volume', run: () => verifyLanes(timedTasks(volumeLanes.map(({ name, run }) => ({ name, run: () => runLint(run) }))), { maxConcurrent: 1, reportAll: true, timeoutMs }) },
         ...nixTasks,
       ], { maxConcurrent: 2 + nixTasks.length, reportAll: true, timeoutMs })

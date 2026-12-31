@@ -49,12 +49,20 @@ pub fn format_version(version: &str, commit: BuildCommit, schema: u32) -> String
 
 pub fn product_version(release_tag: Option<&str>, commit: Option<&'static str>) -> String {
     let version = match release_tag {
-        Some(tag) => tag.trim_start_matches(TAG_PREFIX).to_owned(),
+        Some(tag) => released_version(tag).to_owned(),
         None => format!("{PACKAGE_VERSION}{DEVELOPMENT_BUILD}"),
     };
     with_commit(&version, resolve_commit(commit))
 }
 
-pub fn version_label(commit: Option<&'static str>) -> String {
-    format_version(PACKAGE_VERSION, resolve_commit(commit), ENGINE_FORMAT)
+fn released_version(release_tag: &str) -> &str {
+    release_tag.trim_start_matches(TAG_PREFIX)
+}
+
+pub fn version_label(release_tag: Option<&str>, commit: Option<&'static str>) -> String {
+    let version = match release_tag {
+        Some(tag) => released_version(tag),
+        None => PACKAGE_VERSION,
+    };
+    format_version(version, resolve_commit(commit), ENGINE_FORMAT)
 }

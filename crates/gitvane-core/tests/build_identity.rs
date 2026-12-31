@@ -1,4 +1,4 @@
-use gitvane_core::build_identity::product_version;
+use gitvane_core::build_identity::{product_version, version_label};
 
 const PACKAGE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -19,4 +19,11 @@ fn an_unknown_commit_is_left_out() {
     assert_eq!(product_version(Some("v0.1.0-beta.8"), None), "0.1.0-beta.8");
     let untagged = product_version(None, Some("not a commit"));
     assert_eq!(untagged, format!("{PACKAGE_VERSION} development build"));
+}
+
+#[test]
+fn the_command_line_shows_the_release_and_keeps_the_schema_last() {
+    let shown = version_label(Some("v0.1.0-beta.12"), Some("6161427cb2"));
+    assert!(shown.starts_with("0.1.0-beta.12 (6161427cb2) schema "), "{shown}");
+    assert!(version_label(None, None).starts_with(&format!("{PACKAGE_VERSION} schema ")));
 }

@@ -61,8 +61,9 @@ pub fn json_requested(arguments: &[OsString]) -> bool {
 pub(crate) const BUILD_ACCOUNT_RELAY_URL: Option<&str> =
     option_env!("GITVANE_ACCOUNT_RELAY_URL_BUILD");
 const BUILD_COMMIT: Option<&str> = option_env!("GITVANE_BUILD_COMMIT");
-static VERSION_LABEL: LazyLock<String> =
-    LazyLock::new(|| gitvane_core::build_identity::version_label(BUILD_COMMIT));
+static VERSION_LABEL: LazyLock<String> = LazyLock::new(|| {
+    gitvane_core::build_identity::version_label(gitvane_core::app_update::RELEASE_TAG, BUILD_COMMIT)
+});
 pub(crate) fn version_label() -> &'static str {
     VERSION_LABEL.as_str()
 }

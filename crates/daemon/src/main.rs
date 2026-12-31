@@ -255,7 +255,10 @@ fn write_version() -> Result<()> {
     writeln!(
         std::io::stdout().lock(),
         "{}",
-        gitvane_core::build_identity::version_label(option_env!("GITVANE_BUILD_COMMIT"))
+        gitvane_core::build_identity::version_label(
+            gitvane_core::app_update::RELEASE_TAG,
+            option_env!("GITVANE_BUILD_COMMIT")
+        )
     )
     .map_err(|_| invalid())
 }

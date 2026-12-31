@@ -1723,6 +1723,9 @@ pub enum Error {
     #[error("code index skipped blob: {reason}")]
     CodeIndexSkipped { reason: CodeIndexSkip },
 
+    #[error("code embedding does not belong to the requested model")]
+    CodeEmbeddingMismatch,
+
     #[error("structural region identity rejected: {reason}")]
     StructuralIdentity { reason: StructuralIdentityRejection },
 

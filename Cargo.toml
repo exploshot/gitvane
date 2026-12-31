@@ -50,6 +50,7 @@ cpal = "=0.16.0"
 rustfft = "=6.2.0"
 symphonia = { version = "=0.5.4", default-features = false, features = ["flac", "mp3", "ogg", "pcm", "vorbis", "wav"] }
 base64 = "=0.22.1"
+half = "2.7"
 blake3 = "=1.8.9"
 subtle = "=2.6.1"
 http-body-util = "=0.1.5"

@@ -8,9 +8,11 @@ use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 
 use crate::cache_engine::{open_rebuildable_engine, rebuildable_directory};
+use crate::code_embeddings::embedding_bytes;
 use crate::engine::{
-    CODE_INDEX_FILES, CODE_INDEX_MANIFESTS, CODE_INDEX_POSTINGS, CODE_INDEX_SEGMENTS,
-    CODE_INDEX_USES, Engine, RecordKey, RecordVersion, Snapshot, WriteSet, open_shared,
+    CODE_EMBEDDING_MODELS, CODE_EMBEDDINGS, CODE_INDEX_FILES, CODE_INDEX_MANIFESTS,
+    CODE_INDEX_POSTINGS, CODE_INDEX_SEGMENTS, CODE_INDEX_USES, Engine, RecordKey, RecordVersion,
+    Snapshot, WriteSet, open_shared,
 };
 use crate::error::store_failure;
 
@@ -79,7 +81,7 @@ impl CodeIndexNamespace {
         Self(hasher.finalize().into())
     }
 
-    fn key(&self) -> RecordKey {
+    pub(crate) fn key(&self) -> RecordKey {
         RecordKey::new().fixed(&self.0)
     }
 
@@ -89,7 +91,7 @@ impl CodeIndexNamespace {
 }
 
 pub struct CodeIndexStore {
-    engine: Arc<Engine>,
+    pub(crate) engine: Arc<Engine>,
 }
 
 impl CodeIndexStore {
@@ -327,6 +329,8 @@ fn delete_repository(writes: &mut WriteSet, key: &RecordKey) -> Result<()> {
     writes.delete(&CODE_INDEX_MANIFESTS, key)?;
     writes.delete(&CODE_INDEX_FILES, key)?;
     writes.delete(&CODE_INDEX_USES, key)?;
+    writes.delete(&CODE_EMBEDDING_MODELS, key)?;
+    writes.delete_prefix(&CODE_EMBEDDINGS, key)?;
     delete_segments(writes, key)
 }
 
@@ -354,6 +358,7 @@ fn evict_unused_repositories(
             }
             stored => stored?.map_or(0, |record| record.value.bytes()),
         };
+        let bytes = bytes.saturating_add(embedding_bytes(snapshot, &key)?);
         others.push((snapshot.get(&CODE_INDEX_USES, &key)?.map(|used| used.value), key, bytes));
     }
     others.sort_by_key(|(used, _, _)| *used);

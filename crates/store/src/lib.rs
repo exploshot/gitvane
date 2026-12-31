@@ -60,6 +60,11 @@ mod cache_compaction;
 mod cache_engine;
 mod cache_retention;
 mod cache_roles;
+mod code_embeddings;
+pub use code_embeddings::{
+    CODE_EMBEDDING_MODEL_BUDGET_BYTES, CODE_EMBEDDING_RESIDENT_MODELS, CodeEmbedding,
+    EmbeddingModel,
+};
 mod code_index;
 pub use code_index::{
     CODE_INDEX_BUDGET_BYTES, CODE_INDEX_FILE_NAME, CODE_INDEX_REPOSITORY_BUDGET_BYTES, CodeChunk,

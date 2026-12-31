@@ -9890,6 +9890,7 @@ dependencies = [
  "flate2",
  "getrandom 0.3.4",
  "git-engine",
+ "half",
  "jiff 0.2.37",
  "libc",
  "notify 7.0.0",

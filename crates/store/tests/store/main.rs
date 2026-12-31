@@ -34,6 +34,8 @@ mod cache_engine;
 mod cache_roles;
 #[path = "../ci_insights_cache.rs"]
 mod ci_insights_cache;
+#[path = "../code_embeddings.rs"]
+mod code_embeddings;
 #[path = "../code_index.rs"]
 mod code_index;
 #[path = "../commit_drafts.rs"]

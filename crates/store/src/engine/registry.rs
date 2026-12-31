@@ -32,6 +32,7 @@ use crate::{
         StoredBusThread, StoredMicroVmResidue, StoredMicroVmSession, StoredModelPoolBinding,
         StoredModelPoolCapacitySample, StoredPoolHistoryRetention, StoredPoolState, StoredSpending,
     },
+    code_embeddings::{StoredEmbeddingModel, StoredEmbeddingShard},
     code_index::{CodeSegment, CodeTreeFiles, StoredCodeManifest, StoredCodePostings},
     confirmed_lfs_address::ConfirmedLfsAddress,
     conflict_agent_drafts::StoredDraftRow,
@@ -98,6 +99,12 @@ pub const CODE_INDEX_FILES: Keyspace<CodeTreeFiles> =
 
 pub const CODE_INDEX_USES: Keyspace<i64> =
     Keyspace::new("cache.code_index_uses", &[0x20, 0x06], 1, DurabilityClass::Relaxed);
+
+pub const CODE_EMBEDDING_MODELS: Keyspace<Vec<StoredEmbeddingModel>> =
+    Keyspace::new("cache.code_embedding_models", &[0x20, 0x0b], 1, DurabilityClass::Relaxed);
+
+pub const CODE_EMBEDDINGS: Keyspace<StoredEmbeddingShard> =
+    Keyspace::new("cache.code_embeddings", &[0x20, 0x0c], 1, DurabilityClass::Relaxed);
 
 pub const EXPLAIN_ANSWERS: Keyspace<StoredExplainAnswer> =
     Keyspace::new("cache.explain_answers", &[0x20, 0x08], 1, DurabilityClass::Relaxed);
@@ -887,6 +894,8 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         CODE_INDEX_SEGMENTS.descriptor(),
         CODE_INDEX_POSTINGS.descriptor(),
         CODE_INDEX_USES.descriptor(),
+        CODE_EMBEDDING_MODELS.descriptor(),
+        CODE_EMBEDDINGS.descriptor(),
         EXPLAIN_ANSWERS.descriptor(),
         EXPLAIN_ANSWER_USES.descriptor(),
         EXPLAIN_ANSWER_LAST_USE.descriptor(),
@@ -1121,6 +1130,8 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     CODE_INDEX_SEGMENTS.prefix(),
     CODE_INDEX_POSTINGS.prefix(),
     CODE_INDEX_USES.prefix(),
+    CODE_EMBEDDING_MODELS.prefix(),
+    CODE_EMBEDDINGS.prefix(),
     EXPLAIN_ANSWERS.prefix(),
     EXPLAIN_ANSWER_USES.prefix(),
     EXPLAIN_ANSWER_LAST_USE.prefix(),

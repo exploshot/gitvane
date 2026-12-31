@@ -2,9 +2,10 @@ use git_fixtures::repository as fixture;
 use git_fixtures::{commit_files, signature};
 use git2::Repository;
 use shared_types::preview::{
-    PreviewConfigurationOutcome, PreviewConfigurationSource, PreviewExportOutcome,
+    PreviewConfigurationOutcome, PreviewConfigurationSource, PreviewExportOutcome, PreviewProposal,
     PreviewRejection, PreviewUnavailable,
 };
+use shared_types::preview_recipe::PreviewRecipeSource;
 use shared_types::repository_configuration::ResolutionContext;
 use std::path::Path;
 use workspace_runtime::preview_configuration::{
@@ -280,4 +281,60 @@ fn registries_named_by_the_repository_wait_for_their_own_approval() {
         ["npm.corp.example", "registry.corp.example", "scoped.example"]
     );
     assert_eq!(draft.layers[0].proposal, draft.proposal);
+}
+
+fn detected(files: &[(&str, &str)]) -> PreviewProposal {
+    let (directory, repository) = fixture();
+    let revision = commit(&repository, files);
+    let PreviewConfigurationOutcome::Draft(draft) = source(directory.path(), &revision) else {
+        panic!("expected a detected draft");
+    };
+    draft.proposal
+}
+
+const VITE: &str = "{\"scripts\":{\"dev\":\"vite\"}}";
+
+#[test]
+fn a_compose_file_names_the_services_without_their_values() {
+    let compose = "x-env: &env\n  TOKEN: hidden-value\nservices:\n  web:\n    build: ./web\n    ports: [\"8080:5173\"]\n    depends_on: [api]\n  api:\n    build: ./api\n    environment: *env\n  db:\n    image: postgres:16\n    healthcheck: {test: [CMD, pg_isready]}\n    volumes: [\"data:/var/lib/data\"]\n";
+    let proposal = detected(&[
+        ("compose.yaml", compose),
+        ("web/package.json", VITE),
+        ("api/package.json", VITE),
+    ]);
+    assert_eq!(proposal.project_root, "web");
+    let recipe = proposal.recipe.expect("recipe");
+    assert_eq!(recipe.source, PreviewRecipeSource::Compose);
+    assert_eq!(recipe.services.len(), 3);
+    let frontends: Vec<_> =
+        recipe.services.iter().filter(|service| service.frontend).map(|s| &s.name).collect();
+    assert_eq!(frontends, ["web"]);
+    assert_eq!(recipe.services[0].environment, ["TOKEN"]);
+    assert!(!serde_json::to_string(&recipe).expect("json").contains("hidden-value"));
+}
+
+#[test]
+fn a_devcontainer_with_comments_and_a_flake_are_read() {
+    let devcontainer = "{\n // tools\n \"image\": \"node:22\",\n \"forwardPorts\": [5173],\n \"postCreateCommand\": \"npm install --no-audit\",\n}\n";
+    let proposal =
+        detected(&[(".devcontainer/devcontainer.json", devcontainer), ("package.json", VITE)]);
+    assert_eq!(proposal.install.line(), "npm install --no-audit");
+    let recipe = proposal.recipe.expect("recipe");
+    assert_eq!(recipe.source, PreviewRecipeSource::DevContainer);
+    assert_eq!(recipe.services[0].ports, [5173]);
+
+    let flake = "{ outputs = { self }: { devShells = forAll ({ pkgs, ... }: { default = pkgs.mkShell { a = 1; }; }); apps.x86_64-linux.web = { type = \"app\"; }; }; }";
+    let recipe = detected(&[("flake.nix", flake), ("package.json", VITE)]).recipe.expect("flake");
+    assert_eq!(recipe.entries, ["apps.web", "devShells.default"]);
+}
+
+#[test]
+fn an_unreadable_compose_file_is_named_and_detection_still_applies() {
+    let proposal = detected(&[
+        ("compose.yaml", "services:\n  web:\n    build: ../outside\n"),
+        ("package.json", VITE),
+    ]);
+    let recipe = proposal.recipe.expect("recipe");
+    assert_eq!(recipe.source, PreviewRecipeSource::ProjectFiles);
+    assert_eq!(recipe.unreadable, ["compose.yaml"]);
 }

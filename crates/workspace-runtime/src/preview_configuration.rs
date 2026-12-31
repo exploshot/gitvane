@@ -18,6 +18,7 @@ use shared_types::repository_configuration::{ConfigurationScope, ResolutionConte
 
 use crate::bounded_yaml::{YamlLimits, bounded_options};
 use crate::preview_guest_layers::required_layers;
+use crate::preview_recipe::{RECIPE_MARKERS, Recipes};
 use crate::preview_registries::add_repository_registries;
 
 const CONFIG_YAML: &str = ".gitvane/preview.yaml";
@@ -178,6 +179,7 @@ fn proposal_from_file(
         image,
         egress_hosts: install_hosts(&proposal.toolchain, proposal.egress_hosts),
         backend: None,
+        recipe: None,
         toolchain: proposal.toolchain,
         install: proposal.install,
         start: proposal.start,
@@ -488,6 +490,7 @@ fn detect_project(
         requirements: Vec::new(),
         egress_hosts: install_hosts(toolchain, Vec::new()),
         backend: None,
+        recipe: None,
     };
     add_repository_registries(reader, &mut proposal)?;
     Ok(Some(proposal))
@@ -552,7 +555,8 @@ fn detect(
     context: &ResolutionContext,
     changed: &BTreeSet<Vec<u8>>,
 ) -> Result<PreviewConfigurationDraft, PreviewRejection> {
-    let names = MARKERS.into_iter().map(str::to_owned).collect::<BTreeSet<_>>();
+    let names =
+        MARKERS.into_iter().chain(RECIPE_MARKERS).map(str::to_owned).collect::<BTreeSet<_>>();
     let listing = reader
         .list_blob_paths_by_name(&names)
         .map_err(|_| PreviewRejection::InvalidConfiguration)?;
@@ -568,9 +572,17 @@ fn detect(
         roots.entry(root).or_default().insert(name);
     }
     let mut refusal = PreviewRejection::NoProjectDetected;
+    let recipes = Recipes::read(reader, &roots)?;
     let counts = changed_counts(&roots, changed);
-    let mut candidates: Vec<_> = roots.iter().collect();
-    candidates.sort_by_cached_key(|(root, _)| Reverse(counts.get(root.as_str()).copied()));
+    let mut candidates: Vec<_> = roots
+        .iter()
+        .filter(|(_, names)| MARKERS.iter().any(|marker| names.contains(*marker)))
+        .collect();
+    candidates.sort_by_cached_key(|(root, _)| {
+        let (backend, frontend, composed) = recipes.rank(root);
+        let changes = counts.get(root.as_str()).copied();
+        (backend, Reverse(changes), Reverse(frontend), Reverse(composed))
+    });
     for (root, names) in candidates {
         let detected = validate_preview_path(root)
             .and_then(|()| detect_project(reader, root, names, managed_image));
@@ -580,6 +592,7 @@ fn detect(
             refusal = *rejection;
         }
         if let Ok(Some(proposal)) = detected {
+            let proposal = recipes.apply(reader, proposal)?;
             let layers = vec![PreviewProposalLayer {
                 scope: ConfigurationScope::Repository,
                 proposal: proposal.clone(),

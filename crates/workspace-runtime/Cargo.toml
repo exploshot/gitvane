@@ -24,6 +24,7 @@ tempfile = { workspace = true }
 tokio = { workspace = true, features = ["sync", "rt", "signal", "time", "net", "io-util", "macros"] }
 tracing = { workspace = true }
 git-engine = { workspace = true }
+review-analysis = { workspace = true }
 dependency-insights = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }

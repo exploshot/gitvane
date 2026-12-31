@@ -27,6 +27,7 @@ fn export_proposal(project_root: &str) -> PreviewProposal {
         requirements: Vec::new(),
         egress_hosts: Vec::new(),
         backend: None,
+        recipe: None,
     }
 }
 

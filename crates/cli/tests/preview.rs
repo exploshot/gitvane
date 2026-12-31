@@ -54,6 +54,7 @@ fn proposal() -> PreviewProposal {
         requirements: Vec::new(),
         egress_hosts: Vec::new(),
         backend: None,
+        recipe: None,
     }
 }
 

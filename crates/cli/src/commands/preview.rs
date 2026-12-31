@@ -14,12 +14,13 @@ use shared_types::preview::{
     PreviewComparisonSide, PreviewConfigurationEdit, PreviewConfigurationOutcome,
     PreviewExportOutcome, PreviewIdentity, PreviewIdentityOutcome, PreviewLocalAuthorization,
     PreviewMappingOutcome, PreviewMappingSessionResult, PreviewMappingUnavailable, PreviewPhase,
-    PreviewProposalLayer, PreviewRouteAvailability, PreviewRouteReport, PreviewRouteSession,
-    PreviewSession, PreviewSessionOutcome, PreviewSettings, PreviewSettingsOutcome,
-    PreviewStartOutcome, PreviewTeardownReport, PreviewTeardownSession, PreviewUnavailable,
-    StartPreviewRequest, validate_preview_route,
+    PreviewProposal, PreviewProposalLayer, PreviewRouteAvailability, PreviewRouteReport,
+    PreviewRouteSession, PreviewSession, PreviewSessionOutcome, PreviewSettings,
+    PreviewSettingsOutcome, PreviewStartOutcome, PreviewTeardownReport, PreviewTeardownSession,
+    PreviewUnavailable, StartPreviewRequest, validate_preview_route,
 };
 use shared_types::preview_backend::PreviewBackend;
+use shared_types::preview_recipe::PreviewRecipe;
 use shared_types::repository_configuration::ResolutionContext;
 use store::RecordId;
 use workspace_runtime::interrupt::Signals;
@@ -689,8 +690,12 @@ fn settings_output(
 ) -> Result<Output, Failure> {
     match outcome {
         PreviewSettingsOutcome::Settings(settings) => {
-            let text =
-                format!("{} {}\n", settings.identity.pull_request_id, settings.proposal.toolchain);
+            let text = format!(
+                "{} {}\n{}",
+                settings.identity.pull_request_id,
+                settings.proposal.toolchain,
+                recipe_text(&settings.proposal)
+            );
             Output::new(command, &PreviewSettingsOutcome::Settings(settings), text)
         }
         PreviewSettingsOutcome::Unavailable(reason) => {
@@ -845,8 +850,19 @@ async fn run_pr_configuration(
     }
     let settings = service.settings(identity)?;
     let view = ConfigurationView { source, settings };
-    let text = format!("{:?}\n{}", view.source, host_warning(view.settings.as_ref()));
+    let proposal = match (&view.settings, &view.source) {
+        (Some(settings), _) => Some(&settings.proposal),
+        (None, PreviewConfigurationOutcome::Draft(draft)) => Some(&draft.proposal),
+        (None, _) => None,
+    };
+    let recipe = proposal.map_or_else(String::new, recipe_text);
+    let text = format!("{:?}\n{recipe}{}", view.source, host_warning(view.settings.as_ref()));
     Output::new(name, &view, text)
+}
+
+fn recipe_text(proposal: &PreviewProposal) -> String {
+    let lines = proposal.recipe.iter().flat_map(PreviewRecipe::summary);
+    lines.map(|line| line + "\n").collect()
 }
 
 fn host_warning(settings: Option<&PreviewSettings>) -> String {

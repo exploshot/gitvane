@@ -14,6 +14,7 @@ use shared_types::preview::{
     PreviewReadiness, PreviewStartOutcome, PreviewStopReason, PreviewUnavailable,
 };
 use shared_types::preview_backend::PreviewBackend;
+use shared_types::preview_recipe::{PreviewRecipe, PreviewRecipeFile, PreviewRecipeSource};
 use shared_types::repository_configuration::ConfigurationScope;
 use store::open_app_sql_store;
 
@@ -52,6 +53,7 @@ fn proposal() -> PreviewProposal {
         requirements: Vec::new(),
         egress_hosts: Vec::new(),
         backend: None,
+        recipe: None,
     }
 }
 

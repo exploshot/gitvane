@@ -50,6 +50,7 @@ fn proposal() -> PreviewProposal {
         requirements: vec![PreviewRequirement { name: "fixtures".to_owned(), seed_data: true }],
         egress_hosts: Vec::new(),
         backend: None,
+        recipe: None,
     }
 }
 

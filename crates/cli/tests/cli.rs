@@ -466,6 +466,7 @@ async fn preview_export_preserves_existing_file_and_cli_approval_refuses_stale_p
         requirements: Vec::new(),
         egress_hosts: Vec::new(),
         backend: None,
+        recipe: None,
     };
     let layers = vec![PreviewProposalLayer {
         scope: ConfigurationScope::Repository,

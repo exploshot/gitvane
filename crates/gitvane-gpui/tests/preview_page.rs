@@ -218,6 +218,7 @@ fn configured() -> PreviewSettings {
             egress_hosts: Vec::new(),
             requirements: Vec::new(),
             backend: None,
+            recipe: None,
         },
         proposal_sha256: "digest".to_owned(),
         local_authorization: None,

@@ -1,4 +1,5 @@
 use crate::preview_backend::PreviewBackend;
+use crate::preview_recipe::PreviewRecipe;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -482,6 +483,8 @@ pub struct PreviewProposal {
     pub egress_hosts: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<PreviewBackend>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipe: Option<PreviewRecipe>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -633,6 +636,9 @@ impl PreviewProposal {
         self.readiness.validate()?;
         if let Some(backend) = &self.backend {
             backend.validate()?;
+        }
+        if self.recipe.as_ref().is_some_and(|recipe| !recipe.is_valid()) {
+            return Err(PreviewRejection::InvalidConfiguration);
         }
         if self.egress_hosts.len() > MAX_PREVIEW_EGRESS_HOSTS
             || !self.egress_hosts.iter().all(|host| valid_egress_host_pattern(host))

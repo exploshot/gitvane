@@ -20,6 +20,7 @@ pub use reconciliation::{
     ReviewInventoryDiscrepancy, ReviewInventorySource, ReviewReconciliationProof,
     reconcile_review_capture,
 };
+pub use script_paths::jsonc;
 
 use git_engine::{
     AnchorRequest, ReviewDiffEofMarkerEvidence, ReviewDiffFileEvidence, RevisionBlobReader,

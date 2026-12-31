@@ -9,6 +9,7 @@ use shared_types::preview::{
     PreviewRejection, PreviewSession, PreviewSessionOutcome, PreviewSettings, PreviewUnavailable,
 };
 use shared_types::preview_backend::PreviewBackend;
+use shared_types::preview_recipe::PreviewRecipe;
 use shared_types::pull_request_ipc::NormalizedPullRequest;
 
 use workspace_runtime::preview::{
@@ -105,7 +106,12 @@ pub struct PreviewForm {
     backend_address: String,
     backend_variable: String,
     removes_comments: bool,
+    recipe: Vec<String>,
     saved: Option<Box<PreviewForm>>,
+}
+
+fn recipe_lines(proposal: &PreviewProposal) -> Vec<String> {
+    proposal.recipe.iter().flat_map(PreviewRecipe::summary).collect()
 }
 
 impl PreviewForm {
@@ -124,6 +130,7 @@ impl PreviewForm {
             backend_address,
             backend_variable,
             removes_comments,
+            recipe: recipe_lines(proposal),
             saved: None,
         };
         form.saved = Some(Box::new(form.clone()));
@@ -147,6 +154,10 @@ impl PreviewForm {
             return Ok(Some(None));
         }
         PreviewBackend::parse(address, variable).map(|backend| Some(Some(backend)))
+    }
+
+    pub fn recipe(&self) -> &[String] {
+        &self.recipe
     }
 
     pub fn removes_comments(&self) -> bool {
@@ -833,6 +844,7 @@ impl PreviewModel {
                     let (variable, address) = (&backend.variable, &backend.address);
                     format!("{}{variable}={address}", copy::PREVIEW_BACKEND_PREFIX)
                 }));
+                view.commands.extend(recipe_lines(proposal));
                 view.commands.extend(proposal.requirements.iter().map(|requirement| {
                     let seeded =
                         if requirement.seed_data { copy::PREVIEW_REQUIREMENT_SEEDED } else { "" };

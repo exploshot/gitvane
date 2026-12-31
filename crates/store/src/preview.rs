@@ -488,10 +488,20 @@ impl SqlStore {
             {
                 return Err(Error::PreviewDraftStale);
             }
-            let local_authorization = current
+            let mut local_authorization = current
                 .as_ref()
                 .filter(|loaded| loaded.settings.proposal_sha256 == proposal_sha256)
                 .and_then(|loaded| loaded.settings.local_authorization.clone());
+            if local_authorization.is_none() && proposal.recipe.is_some() {
+                for (_, sibling) in &siblings {
+                    let Some(held) = &sibling.value.local_authorization_json else { continue };
+                    let held = decode::<PreviewLocalAuthorization>(held, PREVIEW_SETTINGS.name())?;
+                    if held.proposal_sha256 == proposal_sha256 {
+                        local_authorization = Some(held);
+                        break;
+                    }
+                }
+            }
             let stored = settings_record(
                 &PreviewSettings {
                     identity: identity.clone(),

@@ -49,6 +49,7 @@ pub fn preview_configuration_dialog(
         .body(
             layout::column(layout::NORMAL)
                 .children(PreviewField::ALL.map(row))
+                .children(form.recipe().iter().cloned().map(muted_text))
                 .child(muted_text(copy::PREVIEW_CONFIGURE_HELP))
                 .children(
                     form.removes_comments()

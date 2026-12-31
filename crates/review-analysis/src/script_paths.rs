@@ -55,7 +55,9 @@ fn join(base: &str, path: &str) -> Option<String> {
     (path.len() <= MAX_PATH_BYTES).then_some(path)
 }
 
-fn jsonc(source: &str) -> std::result::Result<ConfigJson, CodeIndexSkip> {
+pub fn jsonc<T: serde::de::DeserializeOwned>(
+    source: &str,
+) -> std::result::Result<T, CodeIndexSkip> {
     let mut bytes = source.as_bytes().to_vec();
     let mut index = 0;
     let mut string = false;

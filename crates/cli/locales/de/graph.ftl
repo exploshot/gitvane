@@ -1,0 +1,10 @@
+graph-commit-absent = Commit fehlt
+graph-heat-unavailable = Die Färbung der Commits ist nicht verfügbar.
+graph-date-map-unavailable = Die Zeitleiste der Commits ist nicht verfügbar.
+graph-date-selection-unavailable = Die Auswahl nach Datum ist nicht verfügbar.
+graph-date-map = { $commits } Commits in { $bins } Zeitabschnitten
+graph-positions = Positionen { $first } bis { $last }
+graph-heat-values = { $count } Werte zur Färbung ab { $start }
+graph-indexed = { $count } Commits indexiert; Snapshot { $snapshot }
+graph-progress = { $count } Commits indexiert; vollständig: { $complete }
+graph-range = { $count } Commits ab { $start }

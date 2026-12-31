@@ -57,13 +57,13 @@ const TERTIARY_FIELD: usize = 2;
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum ManagementTab {
-        Worktrees => (copy::MANAGE_WORKTREES, "worktrees"),
-        Stashes => (copy::MANAGE_STASHES, "stashes"),
-        Submodules => (copy::MANAGE_SUBMODULES, "submodules"),
-        Subtrees => (copy::MANAGE_SUBTREES, "subtrees"),
-        BranchHealth => (copy::MANAGE_BRANCH_HEALTH, "branch-health"),
-        Remotes => (copy::MANAGE_REMOTES, "remotes"),
-        TeamDocuments => (copy::MANAGE_TEAM_DOCUMENTS, "team-documents"),
+        Worktrees => (copy::MANAGE_WORKTREES.as_str(), "worktrees"),
+        Stashes => (copy::MANAGE_STASHES.as_str(), "stashes"),
+        Submodules => (copy::MANAGE_SUBMODULES.as_str(), "submodules"),
+        Subtrees => (copy::MANAGE_SUBTREES.as_str(), "subtrees"),
+        BranchHealth => (copy::MANAGE_BRANCH_HEALTH.as_str(), "branch-health"),
+        Remotes => (copy::MANAGE_REMOTES.as_str(), "remotes"),
+        TeamDocuments => (copy::MANAGE_TEAM_DOCUMENTS.as_str(), "team-documents"),
     }
     label: &'static str = 0;
     slug: &'static str = 1;
@@ -84,25 +84,28 @@ impl ManagementTab {
         let (fields, option, submit_label, submit) = match self {
             Self::Stashes => (
                 STASH_FIELDS,
-                Some(copy::STASH_INCLUDE_UNTRACKED),
-                copy::ACTION_STASH_CHANGES,
+                Some(copy::STASH_INCLUDE_UNTRACKED.as_str()),
+                copy::ACTION_STASH_CHANGES.as_str(),
                 ManagementAction::SaveStash,
             ),
             Self::TeamDocuments => (
                 TEAM_DOCUMENT_FIELDS,
-                Some(copy::TEAM_DOCUMENT_TAKE_OWNERSHIP),
-                copy::TEAM_DOCUMENT_SYNC,
+                Some(copy::TEAM_DOCUMENT_TAKE_OWNERSHIP.as_str()),
+                copy::TEAM_DOCUMENT_SYNC.as_str(),
                 ManagementAction::SyncTeamDocument,
             ),
             Self::Subtrees => (
                 SUBTREE_FIELDS,
-                Some(copy::SUBTREE_SQUASH),
-                copy::ACTION_ADD_SUBTREE,
+                Some(copy::SUBTREE_SQUASH.as_str()),
+                copy::ACTION_ADD_SUBTREE.as_str(),
                 ManagementAction::AddSubtree,
             ),
-            Self::BranchHealth => {
-                (HEALTH_FIELDS, None, copy::HEALTH_DAYS_APPLY, ManagementAction::SetStaleDays)
-            }
+            Self::BranchHealth => (
+                HEALTH_FIELDS,
+                None,
+                copy::HEALTH_DAYS_APPLY.as_str(),
+                ManagementAction::SetStaleDays,
+            ),
             Self::Worktrees | Self::Submodules | Self::Remotes => return None,
         };
         let secondary =
@@ -111,36 +114,36 @@ impl ManagementTab {
     }
 }
 
-const fn field(label: &'static str, placeholder: &'static str) -> ManagementField {
+const fn field(label: ::texts::Text, placeholder: ::texts::Caption) -> ManagementField {
     ManagementField { label, placeholder }
 }
 
 const STASH_FIELDS: &[ManagementField] =
-    &[field(copy::FIELD_MESSAGE, copy::STASH_MESSAGE_PLACEHOLDER)];
+    &[field(copy::FIELD_MESSAGE, ::texts::Caption::Key(copy::STASH_MESSAGE_PLACEHOLDER))];
 const REMOTE_FIELDS: &[ManagementField] = &[
-    field(copy::FIELD_NAME, copy::REMOTE_NAME_PLACEHOLDER),
-    field(copy::FIELD_URL, symbols::REMOTE_URL_PLACEHOLDER),
+    field(copy::FIELD_NAME, ::texts::Caption::Key(copy::REMOTE_NAME_PLACEHOLDER)),
+    field(copy::FIELD_URL, ::texts::Caption::Plain(symbols::REMOTE_URL_PLACEHOLDER)),
 ];
-const TEAM_DOCUMENT_ACTIONS: &[(&str, ManagementAction)] = &[
+const TEAM_DOCUMENT_ACTIONS: &[(::texts::Text, ManagementAction)] = &[
     (copy::TEAM_DOCUMENT_REBIND, ManagementAction::RebindTeamDocument),
     (copy::TEAM_DOCUMENT_CREATE, ManagementAction::CreateTeamDocument),
 ];
 const TEAM_DOCUMENT_FIELDS: &[ManagementField] = &[
-    field(copy::FIELD_DOCUMENT, copy::TEAM_DOCUMENT_PLACEHOLDER),
-    field(copy::FIELD_REMOTE, copy::REMOTE_NAME_PLACEHOLDER),
+    field(copy::FIELD_DOCUMENT, ::texts::Caption::Key(copy::TEAM_DOCUMENT_PLACEHOLDER)),
+    field(copy::FIELD_REMOTE, ::texts::Caption::Key(copy::REMOTE_NAME_PLACEHOLDER)),
 ];
 const SUBTREE_FIELDS: &[ManagementField] = &[
-    field(copy::FIELD_PREFIX, symbols::SUBTREE_PREFIX_PLACEHOLDER),
-    field(copy::FIELD_REPOSITORY, symbols::REMOTE_URL_PLACEHOLDER),
-    field(copy::FIELD_REF, copy::SUBTREE_REF_PLACEHOLDER),
+    field(copy::FIELD_PREFIX, ::texts::Caption::Plain(symbols::SUBTREE_PREFIX_PLACEHOLDER)),
+    field(copy::FIELD_REPOSITORY, ::texts::Caption::Plain(symbols::REMOTE_URL_PLACEHOLDER)),
+    field(copy::FIELD_REF, ::texts::Caption::Key(copy::SUBTREE_REF_PLACEHOLDER)),
 ];
 const HEALTH_FIELDS: &[ManagementField] =
-    &[field(copy::FIELD_STALE_DAYS, copy::HEALTH_DAYS_PLACEHOLDER)];
+    &[field(copy::FIELD_STALE_DAYS, ::texts::Caption::Key(copy::HEALTH_DAYS_PLACEHOLDER))];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ManagementField {
-    pub label: &'static str,
-    pub placeholder: &'static str,
+    pub label: ::texts::Text,
+    pub placeholder: ::texts::Caption,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,7 +152,7 @@ pub struct ManagementInput {
     pub option_label: Option<&'static str>,
     pub submit_label: &'static str,
     pub submit: ManagementAction,
-    pub secondary: &'static [(&'static str, ManagementAction)],
+    pub secondary: &'static [(::texts::Text, ManagementAction)],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -229,7 +232,7 @@ pub struct HealthTableRow {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InspectorField {
-    pub label: &'static str,
+    pub label: ::texts::Text,
     pub value: String,
     pub copy: Option<String>,
 }
@@ -271,21 +274,21 @@ pub enum SubtreeDraft {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum ManagementRefusal {
-        EmptyName => (copy::REFUSAL_NAME_EMPTY,),
-        InvalidName => (copy::REFUSAL_NAME_INVALID,),
-        NoParent => (copy::REFUSAL_NO_PARENT,),
-        NoSubtreeRemote => (copy::REFUSAL_NO_SUBTREE_REMOTE,),
-        SubtreeIndex => (copy::REFUSAL_SUBTREE_INDEX,),
-        NoSplitCommit => (copy::REFUSAL_NO_SPLIT_COMMIT,),
-        SubtreeSpec => (copy::REFUSAL_SUBTREE_SPEC,),
-        SubmoduleSpec => (copy::REFUSAL_SUBMODULE_SPEC,),
-        SubmoduleAddress => (copy::REFUSAL_SUBMODULE_ADDRESS,),
-        TeamDocumentSpec => (copy::REFUSAL_TEAM_DOCUMENT_SPEC,),
-        PushBranchRequired => (copy::REFUSAL_SUBTREE_PUSH_BRANCH,),
-        RemoteSpec => (copy::REFUSAL_REMOTE_SPEC,),
-        RemoteName => (copy::REFUSAL_REMOTE_NAME,),
-        StaleDays => (copy::REFUSAL_STALE_DAYS,),
-        NoRemovableSelection => (copy::REFUSAL_NO_REMOVABLE_SELECTION,),
+        EmptyName => (copy::REFUSAL_NAME_EMPTY.as_str(),),
+        InvalidName => (copy::REFUSAL_NAME_INVALID.as_str(),),
+        NoParent => (copy::REFUSAL_NO_PARENT.as_str(),),
+        NoSubtreeRemote => (copy::REFUSAL_NO_SUBTREE_REMOTE.as_str(),),
+        SubtreeIndex => (copy::REFUSAL_SUBTREE_INDEX.as_str(),),
+        NoSplitCommit => (copy::REFUSAL_NO_SPLIT_COMMIT.as_str(),),
+        SubtreeSpec => (copy::REFUSAL_SUBTREE_SPEC.as_str(),),
+        SubmoduleSpec => (copy::REFUSAL_SUBMODULE_SPEC.as_str(),),
+        SubmoduleAddress => (copy::REFUSAL_SUBMODULE_ADDRESS.as_str(),),
+        TeamDocumentSpec => (copy::REFUSAL_TEAM_DOCUMENT_SPEC.as_str(),),
+        PushBranchRequired => (copy::REFUSAL_SUBTREE_PUSH_BRANCH.as_str(),),
+        RemoteSpec => (copy::REFUSAL_REMOTE_SPEC.as_str(),),
+        RemoteName => (copy::REFUSAL_REMOTE_NAME.as_str(),),
+        StaleDays => (copy::REFUSAL_STALE_DAYS.as_str(),),
+        NoRemovableSelection => (copy::REFUSAL_NO_REMOVABLE_SELECTION.as_str(),),
     }
     line: &'static str = 0;
 }
@@ -315,93 +318,95 @@ pub struct ManagementConfirmation {
 impl ManagementConfirmation {
     pub fn revoke_consent(destination: String) -> Self {
         Self {
-            title: copy::ENGINE_REVOKE_TITLE,
-            warning: copy::ENGINE_REVOKE_WARNING,
-            confirm: copy::ENGINE_REVOKE_CONFIRM,
+            title: copy::ENGINE_REVOKE_TITLE.as_str(),
+            warning: copy::ENGINE_REVOKE_WARNING.as_str(),
+            confirm: copy::ENGINE_REVOKE_CONFIRM.as_str(),
             subject: destination,
         }
     }
 
     pub fn revoke_ai_help_consent(subject: String) -> Self {
         Self {
-            title: copy::AI_HELP_REVOKE_TITLE,
-            warning: copy::AI_HELP_REVOKE_WARNING,
-            confirm: copy::AI_HELP_REVOKE_CONFIRM,
+            title: copy::AI_HELP_REVOKE_TITLE.as_str(),
+            warning: copy::AI_HELP_REVOKE_WARNING.as_str(),
+            confirm: copy::AI_HELP_REVOKE_CONFIRM.as_str(),
             subject,
         }
     }
 
     pub fn revoke_companion(name: String) -> Self {
         Self {
-            title: copy::COMPANION_REMOVE_TITLE,
-            warning: copy::COMPANION_REMOVE_WARNING,
-            confirm: copy::COMPANION_REMOVE,
+            title: copy::COMPANION_REMOVE_TITLE.as_str(),
+            warning: copy::COMPANION_REMOVE_WARNING.as_str(),
+            confirm: copy::COMPANION_REMOVE.as_str(),
             subject: name,
         }
     }
 
     pub fn remove_tracker(label: String) -> Self {
         Self {
-            title: copy::REPO_SETTINGS_REMOVE_TRACKER_TITLE,
-            warning: copy::REPO_SETTINGS_REMOVE_TRACKER_WARNING,
-            confirm: copy::ACTION_DISCONNECT,
+            title: copy::REPO_SETTINGS_REMOVE_TRACKER_TITLE.as_str(),
+            warning: copy::REPO_SETTINGS_REMOVE_TRACKER_WARNING.as_str(),
+            confirm: copy::ACTION_DISCONNECT.as_str(),
             subject: label,
         }
     }
 
     pub fn trust_folder(subject: String) -> Self {
         Self {
-            title: copy::TRUST_FOLDER_TITLE,
-            warning: copy::TRUST_FOLDER_WARNING,
-            confirm: copy::TRUST_FOLDER_CONFIRM,
+            title: copy::TRUST_FOLDER_TITLE.as_str(),
+            warning: copy::TRUST_FOLDER_WARNING.as_str(),
+            confirm: copy::TRUST_FOLDER_CONFIRM.as_str(),
             subject,
         }
     }
 
     pub fn start_default_settings(scope: SettingScope, kept: String) -> Self {
         Self {
-            title: copy::SETTINGS_START_DEFAULTS_TITLE,
+            title: copy::SETTINGS_START_DEFAULTS_TITLE.as_str(),
             warning: match scope {
-                SettingScope::Global => copy::SETTINGS_START_DEFAULTS_WARNING,
-                SettingScope::Repository => copy::SETTINGS_START_REPOSITORY_DEFAULTS_WARNING,
+                SettingScope::Global => copy::SETTINGS_START_DEFAULTS_WARNING.as_str(),
+                SettingScope::Repository => {
+                    copy::SETTINGS_START_REPOSITORY_DEFAULTS_WARNING.as_str()
+                }
             },
-            confirm: copy::SETTINGS_START_DEFAULTS,
+            confirm: copy::SETTINGS_START_DEFAULTS.as_str(),
             subject: kept,
         }
     }
 
     pub fn agents_on_this_computer() -> Self {
         Self {
-            title: copy::AGENT_ACCESS_ASK_TITLE,
-            warning: copy::AGENT_ACCESS_ON_THIS_COMPUTER_WARNING,
-            confirm: copy::AGENT_ACCESS_ASK_CONFIRM,
+            title: copy::AGENT_ACCESS_ASK_TITLE.as_str(),
+            warning: copy::AGENT_ACCESS_ON_THIS_COMPUTER_WARNING.as_str(),
+            confirm: copy::AGENT_ACCESS_ASK_CONFIRM.as_str(),
             subject: copy::AGENT_ACCESS_ON_THIS_COMPUTER_LABEL.to_owned(),
         }
     }
 
     pub fn check_own_reviews(cost: String) -> Self {
         Self {
-            title: copy::REVIEW_OWN_ASK_TITLE,
-            warning: copy::REVIEW_OWN_ASK_WARNING,
-            confirm: copy::REVIEW_ASK_CONFIRM,
+            title: copy::REVIEW_OWN_ASK_TITLE.as_str(),
+            warning: copy::REVIEW_OWN_ASK_WARNING.as_str(),
+            confirm: copy::REVIEW_ASK_CONFIRM.as_str(),
             subject: cost,
         }
     }
 
     pub fn share_weekly_totals(label: &str) -> Self {
         Self {
-            title: copy::SHARE_TOTALS_ASK_TITLE,
-            warning: copy::SHARE_TOTALS_ASK_WARNING,
-            confirm: copy::SHARE_TOTALS_ASK_CONFIRM,
+            title: copy::SHARE_TOTALS_ASK_TITLE.as_str(),
+            warning: copy::SHARE_TOTALS_ASK_WARNING.as_str(),
+            confirm: copy::SHARE_TOTALS_ASK_CONFIRM.as_str(),
             subject: label.to_owned(),
         }
     }
 
     pub fn stop_active_agent_runs(count: usize) -> Self {
         Self {
-            title: copy::AGENT_ACCESS_STOP_ACTIVE_RUNS_TITLE,
-            warning: copy::AGENT_ACCESS_STOP_ACTIVE_RUNS_WARNING,
-            confirm: copy::AGENT_ACCESS_STOP_ACTIVE_RUNS_CONFIRM,
+            title: copy::AGENT_ACCESS_STOP_ACTIVE_RUNS_TITLE.as_str(),
+            warning: copy::AGENT_ACCESS_STOP_ACTIVE_RUNS_WARNING.as_str(),
+            confirm: copy::AGENT_ACCESS_STOP_ACTIVE_RUNS_CONFIRM.as_str(),
             subject: copy::agent_access_active_run_count(count),
         }
     }
@@ -418,8 +423,8 @@ fn stash_plan(message: &str, include_untracked: bool) -> ManagementPlan {
                 paths: Vec::new(),
             },
         },
-        job: copy::JOB_SAVING_STASH,
-        failure: copy::STASH_SAVE_FAILED,
+        job: copy::JOB_SAVING_STASH.as_str(),
+        failure: copy::STASH_SAVE_FAILED.as_str(),
     }
 }
 
@@ -663,15 +668,15 @@ impl ManagementModel {
             secondary: &[],
         };
         match &self.remote_form {
-            Some(RemoteForm::Add) => Some(remote(copy::REMOTE_ADD)),
-            Some(RemoteForm::Edit { .. }) => Some(remote(copy::REMOTE_SAVE)),
+            Some(RemoteForm::Add) => Some(remote(copy::REMOTE_ADD.as_str())),
+            Some(RemoteForm::Edit { .. }) => Some(remote(copy::REMOTE_SAVE.as_str())),
             None => self.subtree_input(),
         }
     }
 
     pub fn dialog_title(&self) -> Option<&'static str> {
         match &self.remote_form {
-            Some(RemoteForm::Edit { .. }) => Some(copy::REMOTE_EDIT_TITLE),
+            Some(RemoteForm::Edit { .. }) => Some(copy::REMOTE_EDIT_TITLE.as_str()),
             _ => self.dialog_input().map(|input| input.submit_label),
         }
     }
@@ -711,8 +716,8 @@ impl ManagementModel {
         Ok(ManagementBatch {
             operations: address.into_iter().chain(rename).collect(),
             skip_labels: Vec::new(),
-            job: copy::JOB_SAVING_REMOTE,
-            failure: copy::REMOTE_SAVE_FAILED,
+            job: copy::JOB_SAVING_REMOTE.as_str(),
+            failure: copy::REMOTE_SAVE_FAILED.as_str(),
         })
     }
 
@@ -750,7 +755,7 @@ impl ManagementModel {
             },
             SubtreeDraft::Existing { mode: SubtreeMode::Push, .. } => ManagementInput {
                 option_label: None,
-                submit_label: copy::SUBTREE_PUSH,
+                submit_label: copy::SUBTREE_PUSH.as_str(),
                 submit: ManagementAction::SubmitSubtree,
                 ..add
             },
@@ -1037,8 +1042,8 @@ impl ManagementModel {
         Ok(ManagementBatch {
             operations,
             skip_labels,
-            job: copy::JOB_REMOVING_BRANCH,
-            failure: copy::BRANCH_REMOVE_FAILED,
+            job: copy::JOB_REMOVING_BRANCH.as_str(),
+            failure: copy::BRANCH_REMOVE_FAILED.as_str(),
         })
     }
 
@@ -1382,7 +1387,7 @@ impl ManagementModel {
         }
     }
 
-    pub fn pending_refusal(&self) -> &'static str {
+    pub fn pending_refusal(&self) -> ::texts::Text {
         match self.pending {
             Some(
                 Pending::RemoveWorktree(index)
@@ -1411,27 +1416,27 @@ impl ManagementModel {
             Pending::RemoveWorktree(index) => {
                 let worktree = self.pending_worktree(index)?;
                 (
-                    copy::REMOVE_WORKTREE_TITLE,
-                    copy::REMOVE_WORKTREE_WARNING,
-                    copy::ACTION_REMOVE,
+                    copy::REMOVE_WORKTREE_TITLE.as_str(),
+                    copy::REMOVE_WORKTREE_WARNING.as_str(),
+                    copy::ACTION_REMOVE.as_str(),
                     copy::remove_subject(&worktree.path),
                 )
             }
             Pending::ForceRemoveWorktree(index) => {
                 let worktree = self.pending_worktree(index)?;
                 (
-                    copy::FORCE_REMOVE_WORKTREE_TITLE,
-                    copy::FORCE_REMOVE_WORKTREE_WARNING,
-                    copy::WORKTREE_FORCE_REMOVE,
+                    copy::FORCE_REMOVE_WORKTREE_TITLE.as_str(),
+                    copy::FORCE_REMOVE_WORKTREE_WARNING.as_str(),
+                    copy::WORKTREE_FORCE_REMOVE.as_str(),
                     copy::remove_subject(&worktree.path),
                 )
             }
             Pending::RemoveWorktreeWithBranch(index) => {
                 let worktree = self.pending_worktree(index)?;
                 (
-                    copy::REMOVE_WORKTREE_BRANCH_TITLE,
-                    copy::REMOVE_WORKTREE_BRANCH_WARNING,
-                    copy::WORKTREE_REMOVE_WITH_BRANCH,
+                    copy::REMOVE_WORKTREE_BRANCH_TITLE.as_str(),
+                    copy::REMOVE_WORKTREE_BRANCH_WARNING.as_str(),
+                    copy::WORKTREE_REMOVE_WITH_BRANCH.as_str(),
                     copy::remove_subject(&worktree.path),
                 )
             }
@@ -1440,39 +1445,44 @@ impl ManagementModel {
                 if paths.is_empty() {
                     return None;
                 }
-                (copy::PRUNE_TITLE, copy::PRUNE_WARNING, copy::WORKTREES_PRUNE, join(paths))
+                (
+                    copy::PRUNE_TITLE.as_str(),
+                    copy::PRUNE_WARNING.as_str(),
+                    copy::WORKTREES_PRUNE.as_str(),
+                    join(paths),
+                )
             }
             Pending::BreakLease(index) => {
                 self.pending_worktree(index)?;
                 let lease = self.live_lease(index)?;
                 (
-                    copy::LEASE_BREAK_TITLE,
-                    copy::LEASE_BREAK_WARNING,
-                    copy::LEASE_BREAK,
+                    copy::LEASE_BREAK_TITLE.as_str(),
+                    copy::LEASE_BREAK_WARNING.as_str(),
+                    copy::LEASE_BREAK.as_str(),
                     copy::lease_detail(&lease.owner, &lease.task_id),
                 )
             }
             Pending::DropStash => {
                 let stash = self.pending_stash(stashes)?;
                 (
-                    copy::DROP_STASH_TITLE,
-                    copy::DROP_STASH_WARNING,
-                    copy::STASH_DROP,
+                    copy::DROP_STASH_TITLE.as_str(),
+                    copy::DROP_STASH_WARNING.as_str(),
+                    copy::STASH_DROP.as_str(),
                     copy::drop_subject(&stash_label(stash)),
                 )
             }
             Pending::RemoveSubmodule => (
-                copy::REMOVE_SUBMODULE_TITLE,
-                copy::REMOVE_SUBMODULE_WARNING,
-                copy::ACTION_REMOVE,
+                copy::REMOVE_SUBMODULE_TITLE.as_str(),
+                copy::REMOVE_SUBMODULE_WARNING.as_str(),
+                copy::ACTION_REMOVE.as_str(),
                 copy::remove_submodule_subject(&self.submodule_path(self.pending_submodule()?)?),
             ),
             Pending::CheckoutSubmoduleCommit => {
                 let index = self.pending_submodule()?;
                 (
-                    copy::CHECKOUT_SUBMODULE_TITLE,
-                    copy::CHECKOUT_SUBMODULE_WARNING,
-                    copy::SUBMODULE_CHECKOUT_COMMIT,
+                    copy::CHECKOUT_SUBMODULE_TITLE.as_str(),
+                    copy::CHECKOUT_SUBMODULE_WARNING.as_str(),
+                    copy::SUBMODULE_CHECKOUT_COMMIT.as_str(),
                     copy::checkout_submodule_subject(
                         &self.submodule_path(index)?,
                         &short_oid(&self.checkout_target(index)?),
@@ -1482,18 +1492,18 @@ impl ManagementModel {
             Pending::RemoveRemote => {
                 let remote = self.pending_remote()?;
                 (
-                    copy::REMOVE_REMOTE_TITLE,
-                    copy::REMOVE_REMOTE_WARNING,
-                    copy::ACTION_REMOVE,
+                    copy::REMOVE_REMOTE_TITLE.as_str(),
+                    copy::REMOVE_REMOTE_WARNING.as_str(),
+                    copy::ACTION_REMOVE.as_str(),
                     copy::remove_remote_subject(&remote.name),
                 )
             }
             Pending::RebindTeamDocuments => {
                 let plan = self.rebind.as_ref()?;
                 (
-                    copy::REBIND_TITLE,
-                    copy::REBIND_WARNING,
-                    copy::REBIND_CONFIRM,
+                    copy::REBIND_TITLE.as_str(),
+                    copy::REBIND_WARNING.as_str(),
+                    copy::REBIND_CONFIRM.as_str(),
                     copy::rebind_subject(
                         plan.documents,
                         plan.trusted_devices,
@@ -1505,25 +1515,25 @@ impl ManagementModel {
             Pending::SubtreeAddress => {
                 let (_, subject) = self.subtree_address.as_ref()?;
                 (
-                    copy::SUBTREE_ADDRESS_TITLE,
-                    copy::SUBTREE_ADDRESS_WARNING,
-                    copy::SUBTREE_ADDRESS_CONFIRM,
+                    copy::SUBTREE_ADDRESS_TITLE.as_str(),
+                    copy::SUBTREE_ADDRESS_WARNING.as_str(),
+                    copy::SUBTREE_ADDRESS_CONFIRM.as_str(),
                     subject.clone(),
                 )
             }
             Pending::RemoveBranch => {
                 let (_, row) = self.pending_branch()?;
                 (
-                    copy::REMOVE_BRANCH_TITLE,
-                    copy::REMOVE_BRANCH_WARNING,
-                    copy::HEALTH_REMOVE,
+                    copy::REMOVE_BRANCH_TITLE.as_str(),
+                    copy::REMOVE_BRANCH_WARNING.as_str(),
+                    copy::HEALTH_REMOVE.as_str(),
                     copy::remove_branch_subject(&row.branch_name),
                 )
             }
             Pending::RemoveSelectedBranches => (
-                copy::REMOVE_BRANCHES_TITLE,
-                copy::REMOVE_BRANCH_WARNING,
-                copy::HEALTH_REMOVE_SELECTED,
+                copy::REMOVE_BRANCHES_TITLE.as_str(),
+                copy::REMOVE_BRANCH_WARNING.as_str(),
+                copy::HEALTH_REMOVE_SELECTED.as_str(),
                 copy::remove_branches_subject(self.health.selected.len()),
             ),
         };
@@ -1558,14 +1568,14 @@ impl ManagementModel {
                         },
                         force: WORKTREE_REMOVE_WITHOUT_FORCE,
                     },
-                    job: copy::JOB_REMOVING_WORKTREE_WITH_BRANCH,
-                    failure: copy::WORKTREE_REMOVE_WITH_BRANCH_FAILED,
+                    job: copy::JOB_REMOVING_WORKTREE_WITH_BRANCH.as_str(),
+                    failure: copy::WORKTREE_REMOVE_WITH_BRANCH_FAILED.as_str(),
                 })
             }
             Pending::Prune => Some(ManagementPlan {
                 operation: MutationOperation::PruneWorktrees { abandon_cleanup: None },
-                job: copy::JOB_PRUNING_WORKTREES,
-                failure: copy::WORKTREES_PRUNE_FAILED,
+                job: copy::JOB_PRUNING_WORKTREES.as_str(),
+                failure: copy::WORKTREES_PRUNE_FAILED.as_str(),
             }),
             Pending::BreakLease(_) | Pending::RebindTeamDocuments | Pending::SubtreeAddress => None,
             Pending::DropStash => self.pending_stash(stashes).map(drop_stash_plan),
@@ -1589,8 +1599,8 @@ impl ManagementModel {
         let entry = removable_entry(report, row)?;
         Some(ManagementPlan {
             operation: removal_operation(report, entry)?,
-            job: copy::JOB_REMOVING_BRANCH,
-            failure: copy::BRANCH_REMOVE_FAILED,
+            job: copy::JOB_REMOVING_BRANCH.as_str(),
+            failure: copy::BRANCH_REMOVE_FAILED.as_str(),
         })
     }
 
@@ -1607,8 +1617,8 @@ impl ManagementModel {
                     start_point: start_point.to_owned(),
                 },
             },
-            job: copy::JOB_CREATING_BRANCH,
-            failure: copy::BRANCH_CREATE_FAILED,
+            job: copy::JOB_CREATING_BRANCH.as_str(),
+            failure: copy::BRANCH_CREATE_FAILED.as_str(),
         })
     }
 
@@ -1620,8 +1630,8 @@ impl ManagementModel {
         };
         Ok(ManagementPlan {
             operation: MutationOperation::AddRemote { name: name.to_owned(), url: url.to_owned() },
-            job: copy::JOB_ADDING_REMOTE,
-            failure: copy::REMOTE_ADD_FAILED,
+            job: copy::JOB_ADDING_REMOTE.as_str(),
+            failure: copy::REMOTE_ADD_FAILED.as_str(),
         })
     }
 
@@ -1643,19 +1653,22 @@ impl ManagementModel {
                 document: document.to_owned(),
                 take_ownership: self.option_enabled,
             },
-            job: copy::JOB_SYNCING_TEAM_DOCUMENT,
-            failure: copy::TEAM_DOCUMENT_SYNC_FAILED,
+            job: copy::JOB_SYNCING_TEAM_DOCUMENT.as_str(),
+            failure: copy::TEAM_DOCUMENT_SYNC_FAILED.as_str(),
         })
     }
 
     pub fn create_team_document(&self) -> Result<TeamDocumentNamePlan, ManagementRefusal> {
-        self.name_team_document(copy::JOB_CREATING_TEAM_DOCUMENT, copy::TEAM_DOCUMENT_CREATE_FAILED)
+        self.name_team_document(
+            copy::JOB_CREATING_TEAM_DOCUMENT.as_str(),
+            copy::TEAM_DOCUMENT_CREATE_FAILED.as_str(),
+        )
     }
 
     pub fn rebind_team_document(&self) -> Result<TeamDocumentNamePlan, ManagementRefusal> {
         self.name_team_document(
-            copy::JOB_PLANNING_TEAM_DOCUMENT_REBIND,
-            copy::TEAM_DOCUMENT_REBIND_FAILED,
+            copy::JOB_PLANNING_TEAM_DOCUMENT_REBIND.as_str(),
+            copy::TEAM_DOCUMENT_REBIND_FAILED.as_str(),
         )
     }
 
@@ -1733,8 +1746,8 @@ impl ManagementModel {
                         url,
                         resolved_url,
                     },
-                    job: copy::JOB_CHANGING_SUBMODULE_URL,
-                    failure: copy::SUBMODULE_URL_FAILED,
+                    job: copy::JOB_CHANGING_SUBMODULE_URL.as_str(),
+                    failure: copy::SUBMODULE_URL_FAILED.as_str(),
                 }))
             }
             Some(SubmoduleForm::Add) => {
@@ -1751,8 +1764,8 @@ impl ManagementModel {
                 };
                 Ok(SubmoduleSubmission::Add(RequestPlan {
                     request: TransportOperation::AddSubmodule { request },
-                    job: copy::JOB_ADDING_SUBMODULE,
-                    failure: copy::SUBMODULE_ADD_FAILED,
+                    job: copy::JOB_ADDING_SUBMODULE.as_str(),
+                    failure: copy::SUBMODULE_ADD_FAILED.as_str(),
                 }))
             }
             None => Err(ManagementRefusal::SubmoduleSpec),
@@ -1793,7 +1806,7 @@ impl ManagementModel {
             ),
             _ => return None,
         };
-        Some(ManagementPlan { operation, job, failure })
+        Some(ManagementPlan { operation, job: job.as_str(), failure: failure.as_str() })
     }
 
     fn listed_subtree(&self, index: usize) -> Result<&SubtreeEntry, ManagementRefusal> {
@@ -1849,8 +1862,8 @@ impl ManagementModel {
                     configured_remote: None,
                 },
             },
-            job: copy::JOB_PULLING_SUBTREE,
-            failure: copy::SUBTREE_PULL_FAILED,
+            job: copy::JOB_PULLING_SUBTREE.as_str(),
+            failure: copy::SUBTREE_PULL_FAILED.as_str(),
         })
     }
 
@@ -1922,8 +1935,8 @@ impl ManagementModel {
                 configured_remote: None,
                 lfs_allowed: Vec::new(),
             },
-            job: copy::JOB_PUSHING_SUBTREE,
-            failure: copy::SUBTREE_PUSH_FAILED,
+            job: copy::JOB_PUSHING_SUBTREE.as_str(),
+            failure: copy::SUBTREE_PUSH_FAILED.as_str(),
         })
     }
 
@@ -1946,8 +1959,8 @@ impl ManagementModel {
                     configured_remote: None,
                 },
             },
-            job: copy::JOB_ADDING_SUBTREE,
-            failure: copy::SUBTREE_ADD_FAILED,
+            job: copy::JOB_ADDING_SUBTREE.as_str(),
+            failure: copy::SUBTREE_ADD_FAILED.as_str(),
         })
     }
 
@@ -2010,10 +2023,12 @@ impl ManagementModel {
             actions: [
                 Some((
                     ManagementAction::Open(ManagementTab::BranchHealth),
-                    copy::MANAGEMENT_REFRESH,
+                    copy::MANAGEMENT_REFRESH.as_str(),
                 )),
-                (selected > 0)
-                    .then_some((ManagementAction::RemoveSelected, copy::HEALTH_REMOVE_SELECTED)),
+                (selected > 0).then_some((
+                    ManagementAction::RemoveSelected,
+                    copy::HEALTH_REMOVE_SELECTED.as_str(),
+                )),
             ]
             .into_iter()
             .flatten()
@@ -2025,11 +2040,13 @@ impl ManagementModel {
         match self.tab {
             None | Some(ManagementTab::Worktrees) => ManagementBody::Loading,
             Some(ManagementTab::Stashes) => {
-                rows_or(stashes.iter().enumerate().map(stash_row), copy::STASH_EMPTY)
+                rows_or(stashes.iter().enumerate().map(stash_row), copy::STASH_EMPTY.as_str())
             }
             Some(ManagementTab::Submodules) => match &self.submodules {
                 None | Some(Listing::Pending) => ManagementBody::Loading,
-                Some(Listing::Unavailable(_)) => ManagementBody::Notice(copy::SUBMODULE_EMPTY),
+                Some(Listing::Unavailable(_)) => {
+                    ManagementBody::Notice(copy::SUBMODULE_EMPTY.as_str())
+                }
                 Some(Listing::Listed(listing)) => {
                     let entries = listing
                         .entries
@@ -2046,16 +2063,18 @@ impl ManagementModel {
                         detail: String::new(),
                         actions: Vec::new(),
                     });
-                    rows_or(entries.chain(issues).chain(truncated), copy::SUBMODULE_EMPTY)
+                    rows_or(entries.chain(issues).chain(truncated), copy::SUBMODULE_EMPTY.as_str())
                 }
             },
             Some(ManagementTab::Subtrees) => match &self.subtrees {
                 None | Some(Listing::Pending) => ManagementBody::Loading,
-                Some(Listing::Unavailable(_)) => ManagementBody::Notice(copy::SUBTREE_EMPTY),
+                Some(Listing::Unavailable(_)) => {
+                    ManagementBody::Notice(copy::SUBTREE_EMPTY.as_str())
+                }
                 Some(Listing::Listed(listing)) => {
                     let entries = listing.entries.iter().enumerate().map(subtree_row);
                     if listing.complete {
-                        rows_or(entries, copy::SUBTREE_EMPTY)
+                        rows_or(entries, copy::SUBTREE_EMPTY.as_str())
                     } else {
                         ManagementBody::Incomplete(entries.collect())
                     }
@@ -2064,13 +2083,15 @@ impl ManagementModel {
             Some(ManagementTab::Remotes) => {
                 let rows = self.remotes.iter().enumerate();
                 let by_hand = self.fetch_by_hand.as_ref();
-                rows_or(rows.map(|row| remote_row(row, by_hand)), copy::REMOTES_EMPTY)
+                rows_or(rows.map(|row| remote_row(row, by_hand)), copy::REMOTES_EMPTY.as_str())
             }
-            Some(ManagementTab::TeamDocuments) => ManagementBody::Notice(copy::TEAM_DOCUMENTS_HINT),
+            Some(ManagementTab::TeamDocuments) => {
+                ManagementBody::Notice(copy::TEAM_DOCUMENTS_HINT.as_str())
+            }
             Some(ManagementTab::BranchHealth) => match &self.hygiene {
                 None => ManagementBody::Loading,
                 Some(report) => match &report.health {
-                    None => ManagementBody::Notice(copy::HEALTH_EMPTY),
+                    None => ManagementBody::Notice(copy::HEALTH_EMPTY.as_str()),
                     Some(health) => ManagementBody::Health {
                         controls: self.health_controls_row(report),
                         rows: health
@@ -2135,7 +2156,7 @@ fn join(parts: impl IntoIterator<Item = String>) -> String {
     parts.into_iter().collect::<Vec<_>>().join(symbols::DETAIL_SEPARATOR)
 }
 
-pub fn worktree_unavailable_line(reason: WorktreeUnavailableReason) -> &'static str {
+pub fn worktree_unavailable_line(reason: WorktreeUnavailableReason) -> ::texts::Text {
     match reason {
         WorktreeUnavailableReason::Missing => copy::WORKTREE_MISSING,
         WorktreeUnavailableReason::PermissionDenied => copy::WORKTREE_DENIED,
@@ -2160,16 +2181,16 @@ fn remove_worktree_plan_forced(worktree: &Worktree, force: u8) -> ManagementPlan
     };
     ManagementPlan {
         operation,
-        job: copy::JOB_REMOVING_WORKTREE,
-        failure: copy::WORKTREE_REMOVE_FAILED,
+        job: copy::JOB_REMOVING_WORKTREE.as_str(),
+        failure: copy::WORKTREE_REMOVE_FAILED.as_str(),
     }
 }
 
 fn remove_remote_plan(remote: &RemoteEntry) -> ManagementPlan {
     ManagementPlan {
         operation: MutationOperation::RemoveRemote { name: remote.name.clone() },
-        job: copy::JOB_REMOVING_REMOTE,
-        failure: copy::REMOTE_REMOVE_FAILED,
+        job: copy::JOB_REMOVING_REMOTE.as_str(),
+        failure: copy::REMOTE_REMOVE_FAILED.as_str(),
     }
 }
 
@@ -2178,16 +2199,16 @@ fn remote_row(
     fetch_by_hand: Option<&BTreeSet<String>>,
 ) -> ManagementRow {
     let mut actions = vec![
-        (ManagementAction::EditRemote(index), copy::REMOTE_EDIT),
-        (ManagementAction::RemoveRemote(index), copy::ACTION_REMOVE),
+        (ManagementAction::EditRemote(index), copy::REMOTE_EDIT.as_str()),
+        (ManagementAction::RemoveRemote(index), copy::ACTION_REMOVE.as_str()),
     ];
     let mut detail = remote.sanitized_url.clone();
     if let Some(by_hand) = fetch_by_hand {
         let toggle = if by_hand.contains(&remote.name) {
             detail = copy::remote_fetched_by_hand(&detail);
-            copy::FETCH_AUTOMATICALLY
+            copy::FETCH_AUTOMATICALLY.as_str()
         } else {
-            copy::FETCH_ONLY_BY_HAND
+            copy::FETCH_ONLY_BY_HAND.as_str()
         };
         actions.push((ManagementAction::ToggleFetchByHand(index), toggle));
     }
@@ -2203,8 +2224,8 @@ pub fn apply_stash_plan(stash: &StashEntry) -> ManagementPlan {
                 reinstate_index: false,
             },
         },
-        job: copy::JOB_APPLYING_STASH,
-        failure: copy::STASH_APPLY_FAILED,
+        job: copy::JOB_APPLYING_STASH.as_str(),
+        failure: copy::STASH_APPLY_FAILED.as_str(),
     }
 }
 
@@ -2217,8 +2238,8 @@ pub fn pop_stash_plan(stash: &StashEntry) -> ManagementPlan {
                 reinstate_index: false,
             },
         },
-        job: copy::JOB_CONTEXT_STASH,
-        failure: copy::STASH_POP_FAILED,
+        job: copy::JOB_CONTEXT_STASH.as_str(),
+        failure: copy::STASH_POP_FAILED.as_str(),
     }
 }
 
@@ -2227,8 +2248,8 @@ pub fn drop_stash_plan(stash: &StashEntry) -> ManagementPlan {
         operation: MutationOperation::DropStash {
             request: StashDropRequest { index: stash.index, oid: stash.oid.clone() },
         },
-        job: copy::JOB_DROPPING_STASH,
-        failure: copy::STASH_DROP_FAILED,
+        job: copy::JOB_DROPPING_STASH.as_str(),
+        failure: copy::STASH_DROP_FAILED.as_str(),
     }
 }
 
@@ -2251,7 +2272,7 @@ pub(super) fn worktree_remove_refusal(
     lease: Option<&AgentWorktreeLease>,
     confirmed: bool,
     bisecting: bool,
-) -> Option<&'static str> {
+) -> Option<::texts::Text> {
     if worktree.is_current {
         Some(copy::WORKTREE_REMOVE_CURRENT)
     } else if worktree.locked {
@@ -2272,9 +2293,9 @@ fn stash_row((index, stash): (usize, &StashEntry)) -> ManagementRow {
         label: stash_label(stash),
         detail: stash.branch_name.clone().into_iter().collect(),
         actions: vec![
-            (ManagementAction::ApplyStash(index), copy::STASH_APPLY),
-            (ManagementAction::PopStash(index), copy::STASH_POP),
-            (ManagementAction::DropStash(index), copy::STASH_DROP),
+            (ManagementAction::ApplyStash(index), copy::STASH_APPLY.as_str()),
+            (ManagementAction::PopStash(index), copy::STASH_POP.as_str()),
+            (ManagementAction::DropStash(index), copy::STASH_DROP.as_str()),
         ],
     }
 }
@@ -2289,7 +2310,7 @@ fn presence_line(presence: &SubmodulePresence) -> String {
     }
 }
 
-fn open_failure_reason(reason: SubmoduleOpenFailure) -> &'static str {
+fn open_failure_reason(reason: SubmoduleOpenFailure) -> ::texts::Text {
     match reason {
         SubmoduleOpenFailure::NotAGitRepository => copy::SUBMODULE_FAILURE_NOT_REPOSITORY,
         SubmoduleOpenFailure::Bare => copy::SUBMODULE_FAILURE_BARE,
@@ -2311,15 +2332,18 @@ fn pin_lines(head: &SubmodulePin, index: &SubmoduleIndexPin) -> Vec<String> {
         (SubmodulePin::Pinned { oid: head_oid }, SubmoduleIndexPin::Staged { oid })
             if head_oid == oid =>
         {
-            vec![field_line(copy::PIN_PINNED, &head_value)]
+            vec![field_line(copy::PIN_PINNED.as_str(), &head_value)]
         }
         (_, SubmoduleIndexPin::Absent | SubmoduleIndexPin::NotGitlink) => {
-            vec![field_line(copy::SUBMODULE_FIELD_HEAD_PIN, &head_value)]
+            vec![field_line(copy::SUBMODULE_FIELD_HEAD_PIN.as_str(), &head_value)]
         }
         _ => {
             let index_value = index_pin_fields(index).into_iter().next().map(|field| field.value);
-            std::iter::once(field_line(copy::SUBMODULE_FIELD_HEAD_PIN, &head_value))
-                .chain(index_value.map(|value| field_line(copy::SUBMODULE_FIELD_INDEX_PIN, &value)))
+            std::iter::once(field_line(copy::SUBMODULE_FIELD_HEAD_PIN.as_str(), &head_value))
+                .chain(
+                    index_value
+                        .map(|value| field_line(copy::SUBMODULE_FIELD_INDEX_PIN.as_str(), &value)),
+                )
                 .collect()
         }
     }
@@ -2349,8 +2373,8 @@ fn checkout_line(checkout: &SubmoduleCheckout) -> String {
         SubmoduleCheckout::NotARepository => copy::SUBMODULE_NOT_REPOSITORY.to_owned(),
         SubmoduleCheckout::Refused { reason } => refused_line(*reason),
         SubmoduleCheckout::Unreadable { reason } => copy::submodule_state_with_reason(
-            copy::SUBMODULE_UNREADABLE,
-            open_failure_reason(*reason),
+            copy::SUBMODULE_UNREADABLE.as_str(),
+            open_failure_reason(*reason).as_str(),
         ),
         SubmoduleCheckout::Available { .. } => copy::SUBMODULE_AVAILABLE.to_owned(),
     }
@@ -2370,7 +2394,10 @@ fn submodule_row(index: usize, entry: &SubmoduleEntry) -> ManagementRow {
                 .chain([presence_line(&entry.presence)])
                 .chain(pin_lines(&entry.head_pin, &entry.index_pin)),
         ),
-        actions: vec![(ManagementAction::InspectSubmodule(index), copy::SUBMODULE_INSPECT)],
+        actions: vec![(
+            ManagementAction::InspectSubmodule(index),
+            copy::SUBMODULE_INSPECT.as_str(),
+        )],
     }
 }
 
@@ -2392,15 +2419,15 @@ fn resolved_field(metadata: &SubmoduleMetadata, base: Option<&str>) -> Option<In
     })
 }
 
-fn plain_field(label: &'static str, text: impl Into<String>) -> InspectorField {
+fn plain_field(label: ::texts::Text, text: impl Into<String>) -> InspectorField {
     InspectorField { label, value: text.into(), copy: None }
 }
 
-fn oid_field(label: &'static str, value: String, oid: &str) -> InspectorField {
+fn oid_field(label: ::texts::Text, value: String, oid: &str) -> InspectorField {
     InspectorField { label, value, copy: Some(oid.to_owned()) }
 }
 
-fn pin_field(label: &'static str, pin: &SubmodulePin) -> InspectorField {
+fn pin_field(label: ::texts::Text, pin: &SubmodulePin) -> InspectorField {
     match pin {
         SubmodulePin::Pinned { oid } => oid_field(label, short_oid(oid), oid),
         SubmodulePin::Absent | SubmodulePin::Unborn => plain_field(label, copy::PIN_ABSENT),
@@ -2409,7 +2436,7 @@ fn pin_field(label: &'static str, pin: &SubmodulePin) -> InspectorField {
     }
 }
 
-fn stage_field(label: &'static str, stage: Option<&str>) -> InspectorField {
+fn stage_field(label: ::texts::Text, stage: Option<&str>) -> InspectorField {
     match stage {
         Some(oid) => oid_field(label, short_oid(oid), oid),
         None => plain_field(label, copy::SUBMODULE_NO_STAGE),
@@ -2432,7 +2459,7 @@ fn index_pin_fields(pin: &SubmoduleIndexPin) -> Vec<InspectorField> {
     }
 }
 
-fn scheme_line(scheme: SubmoduleUrlScheme) -> &'static str {
+fn scheme_line(scheme: SubmoduleUrlScheme) -> ::texts::Text {
     match scheme {
         SubmoduleUrlScheme::Https => copy::SUBMODULE_SCHEME_HTTPS,
         SubmoduleUrlScheme::Http => copy::SUBMODULE_SCHEME_HTTP,
@@ -2461,7 +2488,7 @@ fn url_field(metadata: &SubmoduleMetadata) -> InspectorField {
     }
 }
 
-fn answer_field(label: &'static str, answer: Option<bool>) -> InspectorField {
+fn answer_field(label: ::texts::Text, answer: Option<bool>) -> InspectorField {
     plain_field(
         label,
         match answer {
@@ -2522,13 +2549,21 @@ fn inspector_actions(
     let openable = matches!(checkout, SubmoduleCheckout::Available { .. });
     let declared = matches!(entry.metadata, SubmoduleMetadata::Configured { .. });
     [
-        declared
-            .then_some((ManagementAction::OpenSubmoduleAddress(index), copy::SUBMODULE_CHANGE_URL)),
-        uninitialised.then_some((ManagementAction::InitSubmodule(index), copy::SUBMODULE_INIT)),
-        present.then_some((ManagementAction::SyncSubmoduleUrl(index), copy::SUBMODULE_SYNC_URL)),
-        present.then_some((ManagementAction::UpdateSubmodule(index), copy::SUBMODULE_UPDATE)),
-        removable.then_some((ManagementAction::RemoveSubmodule(index), copy::ACTION_REMOVE)),
-        openable.then_some((ManagementAction::OpenSubmodule(index), copy::SUBMODULE_OPEN)),
+        declared.then_some((
+            ManagementAction::OpenSubmoduleAddress(index),
+            copy::SUBMODULE_CHANGE_URL.as_str(),
+        )),
+        uninitialised
+            .then_some((ManagementAction::InitSubmodule(index), copy::SUBMODULE_INIT.as_str())),
+        present.then_some((
+            ManagementAction::SyncSubmoduleUrl(index),
+            copy::SUBMODULE_SYNC_URL.as_str(),
+        )),
+        present
+            .then_some((ManagementAction::UpdateSubmodule(index), copy::SUBMODULE_UPDATE.as_str())),
+        removable
+            .then_some((ManagementAction::RemoveSubmodule(index), copy::ACTION_REMOVE.as_str())),
+        openable.then_some((ManagementAction::OpenSubmodule(index), copy::SUBMODULE_OPEN.as_str())),
     ]
     .into_iter()
     .flatten()
@@ -2593,18 +2628,18 @@ fn subtree_row((index, entry): (usize, &SubtreeEntry)) -> ManagementRow {
     let copy_split = entry
         .split_commit
         .as_ref()
-        .map(|_| (ManagementAction::CopySubtreeSplit(index), copy::SUBTREE_COPY_SPLIT));
+        .map(|_| (ManagementAction::CopySubtreeSplit(index), copy::SUBTREE_COPY_SPLIT.as_str()));
     let copy_last_sync =
-        (ManagementAction::CopySubtreeLastSync(index), copy::SUBTREE_COPY_LAST_SYNC);
+        (ManagementAction::CopySubtreeLastSync(index), copy::SUBTREE_COPY_LAST_SYNC.as_str());
     ManagementRow {
         label: entry.prefix.clone(),
         detail: join([
-            format!("{} {split}", copy::SUBTREE_SPLIT),
-            format!("{} {}", copy::SUBTREE_LAST_SYNC, short_oid(&entry.last_sync_commit)),
+            format!("{} {split}", copy::SUBTREE_SPLIT.as_str()),
+            format!("{} {}", copy::SUBTREE_LAST_SYNC.as_str(), short_oid(&entry.last_sync_commit)),
         ]),
         actions: [
             Some((ManagementAction::PullSubtree(index), copy::SUBTREE_PULL)),
-            Some((ManagementAction::PushSubtree(index), copy::SUBTREE_PUSH)),
+            Some((ManagementAction::PushSubtree(index), copy::SUBTREE_PUSH.as_str())),
             copy_split,
             Some(copy_last_sync),
         ]
@@ -2618,7 +2653,7 @@ fn local_branches(branches: &[BranchRef]) -> impl Iterator<Item = &BranchRef> {
     branches.iter().filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
 }
 
-fn reason_line(reason: BranchHealthReason) -> &'static str {
+fn reason_line(reason: BranchHealthReason) -> ::texts::Text {
     match reason {
         BranchHealthReason::Unknown => copy::HEALTH_UNKNOWN,
         BranchHealthReason::Merged => copy::HEALTH_MERGED,
@@ -2715,12 +2750,14 @@ fn health_row(
         actions: [
             removable.then_some((
                 ManagementAction::ToggleHealthSelection(index),
-                if chosen { copy::HEALTH_DESELECT } else { copy::HEALTH_SELECT },
+                if chosen { copy::HEALTH_DESELECT.as_str() } else { copy::HEALTH_SELECT.as_str() },
             )),
-            row.tip_oid
-                .is_some()
-                .then_some((ManagementAction::OpenHealthGraph(index), copy::HEALTH_OPEN_GRAPH)),
-            removable.then_some((ManagementAction::RemoveBranch(index), copy::HEALTH_REMOVE)),
+            row.tip_oid.is_some().then_some((
+                ManagementAction::OpenHealthGraph(index),
+                copy::HEALTH_OPEN_GRAPH.as_str(),
+            )),
+            removable
+                .then_some((ManagementAction::RemoveBranch(index), copy::HEALTH_REMOVE.as_str())),
         ]
         .into_iter()
         .flatten()

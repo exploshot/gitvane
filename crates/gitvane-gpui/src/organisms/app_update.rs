@@ -52,7 +52,7 @@ pub struct ReleaseSettings {
     pub status: SharedString,
 }
 
-fn channel_label(channel: UpdateChannel) -> &'static str {
+fn channel_label(channel: UpdateChannel) -> ::texts::Text {
     match channel {
         UpdateChannel::Stable => copy::UPDATE_CHANNEL_STABLE,
         UpdateChannel::Beta => copy::UPDATE_CHANNEL_BETA,
@@ -121,16 +121,16 @@ fn cli_link_row(link: CliLink, busy: bool, on_action: &ActionHandler<UpdateActio
             Some((copy::CLI_LINK_SET_UP, UpdateAction::SetUpCli)),
         ),
         CliLink::SetUp { at } => (
-            copy::cli_link_at(&at.display().to_string()),
+            copy::cli_link_at(at.display().to_string()),
             None,
             Some((copy::CLI_LINK_REMOVE, UpdateAction::RemoveCli(at))),
         ),
         CliLink::Broken { at } => (
-            copy::cli_link_broken(&at.display().to_string()),
+            copy::cli_link_broken(at.display().to_string()),
             None,
             Some((copy::CLI_LINK_AGAIN, UpdateAction::SetUpCli)),
         ),
-        CliLink::Foreign { at } => (copy::cli_link_foreign(&at.display().to_string()), None, None),
+        CliLink::Foreign { at } => (copy::cli_link_foreign(at.display().to_string()), None, None),
         CliLink::NeedsCommand { command } => (
             copy::CLI_LINK_NEEDS_COMMAND.to_owned(),
             Some(command.clone()),
@@ -187,7 +187,7 @@ fn nix_commands(on_action: &ActionHandler<UpdateAction>) -> Div {
         ))
 }
 
-fn blocked_reason(block: InstallBlock) -> &'static str {
+fn blocked_reason(block: InstallBlock) -> ::texts::Text {
     match block {
         InstallBlock::NotABundle => copy::UPDATE_BLOCKED_NOT_BUNDLE,
         InstallBlock::Translocated => copy::UPDATE_BLOCKED_TRANSLOCATED,
@@ -233,7 +233,7 @@ pub fn update_dialog(
         ));
     let dialog = modal(UPDATE_DIALOG_SELECTOR, focus).title(copy::UPDATE_TITLE).body(body).cancel(
         on_action,
-        [UPDATE_CLOSE_ID, copy::UPDATE_CLOSE],
+        [UPDATE_CLOSE_ID, copy::UPDATE_CLOSE.as_str()],
         UpdateAction::Close,
         match install {
             Some(Ok(())) => button(

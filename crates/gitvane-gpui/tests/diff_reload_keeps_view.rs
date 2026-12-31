@@ -32,7 +32,7 @@ fn file(lines: u32) -> DiffFile {
 #[test]
 fn reloading_the_working_diff_in_place_keeps_the_loaded_view() {
     let mut model = DiffModel::default();
-    let generation = model.begin(WORKING_DIFF_SUBJECT);
+    let generation = model.begin(WORKING_DIFF_SUBJECT.as_str());
     model.apply(generation, Ok(vec![file(LINE_COUNT)]));
     let total = model.row_heights(VIEWPORT_PX).total_px();
     assert!(model.reloads_in_place());
@@ -46,7 +46,7 @@ fn reloading_the_working_diff_in_place_keeps_the_loaded_view() {
     let changed = model.refresh(generation, Ok(vec![file(LINE_COUNT + 1)]));
     assert_eq!(changed, DiffEffect::Applied);
     assert_eq!(model.status(), DiffStatus::Ready);
-    assert_eq!(model.subject(), Some(WORKING_DIFF_SUBJECT));
+    assert_eq!(model.subject(), Some(WORKING_DIFF_SUBJECT.as_str()));
     assert_eq!(model.refresh(generation, Ok(Vec::new())), DiffEffect::Stale);
 
     model.begin(COMPARE_SUBJECT);

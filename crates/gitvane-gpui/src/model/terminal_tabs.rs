@@ -172,7 +172,7 @@ fn default_tab_name(directory: &Path) -> String {
         .filter(|name| !name.is_empty());
     match candidate {
         Some(name) => name,
-        None => copy::TERMINAL_UNNAMED_TAB.to_owned(),
+        None => copy::TERMINAL_UNNAMED_TAB.as_str().to_owned(),
     }
 }
 
@@ -188,7 +188,7 @@ fn spawn(request: TerminalOpenRequest) -> (Option<Session>, TerminalTabStatus) {
     match Session::spawn(spawn_request) {
         Ok(session) => (Some(session), TerminalTabStatus::Running),
         Err(error) => {
-            (None, TerminalTabStatus::FailedToStart(copy::terminal_error_message(&error)))
+            (None, TerminalTabStatus::FailedToStart(copy::terminal_error_message(&error).as_str()))
         }
     }
 }

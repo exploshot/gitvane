@@ -129,12 +129,12 @@ fn commands_that_cannot_run_say_why() {
             .find(|entry| entry.target == PaletteTarget::Command(FETCH_REPOSITORY_ID))
             .map(|entry| entry.disabled_reason)
     };
-    assert_eq!(reason(None), Some(Some(copy::PALETTE_REASON_NO_REPOSITORY)));
+    assert_eq!(reason(None), Some(Some(copy::PALETTE_REASON_NO_REPOSITORY.as_str())));
     let loading = Some(PaletteRepository::Loading);
-    assert_eq!(reason(loading), Some(Some(copy::PALETTE_REASON_LOADING)));
+    assert_eq!(reason(loading), Some(Some(copy::PALETTE_REASON_LOADING.as_str())));
     let local =
         PaletteRepository::Ready { remote: false, branch: true, offered: Default::default() };
-    assert_eq!(reason(Some(local)), Some(Some(copy::PALETTE_REASON_NO_REMOTE)));
+    assert_eq!(reason(Some(local)), Some(Some(copy::PALETTE_REASON_NO_REMOTE.as_str())));
     let remote =
         PaletteRepository::Ready { remote: true, branch: true, offered: Default::default() };
     assert_eq!(reason(Some(remote)), Some(None));
@@ -198,7 +198,10 @@ fn exact_hits_of_any_kind_come_before_misspelled_ones() {
     assert_eq!(labels(&found).first(), Some(&"setings"));
     let mut sections: Vec<_> = found.iter().map(|entry| entry.section).collect();
     sections.dedup();
-    assert_eq!(sections, [copy::PALETTE_SECTION_REFS, copy::PALETTE_SECTION_SIMILAR]);
+    assert_eq!(
+        sections,
+        [copy::PALETTE_SECTION_REFS.as_str(), copy::PALETTE_SECTION_SIMILAR.as_str()]
+    );
 }
 
 #[test]
@@ -260,7 +263,7 @@ fn the_start_list_leads_with_the_most_used_entries() {
             "",
         )
     };
-    let section = copy::PALETTE_SECTION_MOST_USED;
+    let section = copy::PALETTE_SECTION_MOST_USED.as_str();
     let found = start("/work/one");
     let leading: Vec<_> =
         found.iter().take(uses.len()).map(|entry| (entry.key.as_str(), entry.section)).collect();

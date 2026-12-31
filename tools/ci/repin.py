@@ -36,6 +36,7 @@ REQUIRED_ADDITIONAL_TARGETS = (
     ('review-analysis', 'ordering'),
     ('agents', 'conflict_delivery'),
     ('store', 'owned_remote_data'),
+    ('gitvane-gpui', 'language'),
     ('companion-client', 'host_session'),
 )
 

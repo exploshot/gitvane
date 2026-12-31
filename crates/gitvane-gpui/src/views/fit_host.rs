@@ -145,7 +145,7 @@ pub(crate) trait FitHost: Sized + 'static {
             let collected_from = collected_from.await?;
             backend.fit_suggestions_prepare(collected_from, path, target).await
         };
-        self.fit_spawn(Some(copy::FIT_ASKING), preparing, cx, move |view, outcome, cx| {
+        self.fit_spawn(Some(copy::FIT_ASKING.as_str()), preparing, cx, move |view, outcome, cx| {
             view.fit_suggestions_prepared(&alive, run, outcome, cx)
         });
     }
@@ -212,7 +212,7 @@ pub(crate) trait FitHost: Sized + 'static {
             }
             backend.fit_suggestions_send(prepared, receiver).await
         };
-        self.fit_spawn(Some(copy::FIT_ASKING), sending, cx, move |view, outcome, cx| {
+        self.fit_spawn(Some(copy::FIT_ASKING.as_str()), sending, cx, move |view, outcome, cx| {
             view.finish_fit_suggestions(&alive, run, outcome, cx)
         });
     }

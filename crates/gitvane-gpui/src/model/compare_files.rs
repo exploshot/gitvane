@@ -13,7 +13,7 @@ pub enum CompareBasis {
 }
 
 impl CompareBasis {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> ::texts::Text {
         match self {
             Self::SinceSplit => copy::COMPARE_SINCE_SPLIT,
             Self::Direct => copy::COMPARE_DIRECT,

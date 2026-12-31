@@ -214,7 +214,7 @@ fn the_decision_says_why_the_checks_did_not_pass() {
     for node in &mut unchecked.nodes {
         node.gate_results.push("not run".to_owned());
     }
-    assert_eq!(execution_state_label(&unchecked), copy::FLOW_RUN_STATE_NO_CHECKS);
+    assert_eq!(execution_state_label(&unchecked), copy::FLOW_RUN_STATE_NO_CHECKS.as_str());
     assert_eq!(gated("not run"), [copy::FLOW_NO_CHECKS_SET_UP]);
     assert_eq!(gated("not run\nnot run"), [copy::FLOW_NO_CHECKS_SET_UP]);
     assert_eq!(

@@ -43,6 +43,7 @@ use workspace_runtime::repository_scope::{
 
 use crate::GlobalArgs;
 use crate::commands::insights::{linked_for_target, provider_repository};
+use crate::copy;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 
@@ -52,8 +53,6 @@ const MAPPING_ABOUT: &str = "Show changed file source to rendered mapping";
 const SOURCES_ABOUT: &str = "Inspect changed source files in a preview revision";
 const ROOT_HELP: &str = "Directory containing the immutable preview revision";
 const PATH_HELP: &str = "Changed file relative to the preview revision";
-const READY_TEXT: &str = "preview source manifest ready";
-const UNAVAILABLE_TEXT: &str = "preview source manifest unavailable";
 const ABSENT_TEXT: &str = "absent\n";
 const CONFIG_SHOW: &str = "preview.config.show";
 const CONFIG_PROPOSE: &str = "preview.config.propose";
@@ -63,13 +62,11 @@ const CONFIG_APPROVE: &str = "preview.config.approve";
 const CONFIG_EDIT: &str = "preview.config.edit";
 const BACKEND_HELP: &str = "Test backend the page calls: https, or http on localhost";
 const BACKEND_ENV_HELP: &str = "Variable that hands the test backend to the start command";
-const BACKEND_SAVED: &str = "test backend saved; approve the configuration before starting\n";
 const CONFIG_EXPORT: &str = "preview.export";
 const EXPORT_ABOUT: &str = "Export review preview configuration into this repository";
 const INVALID_PR: &str = "pull request id is invalid";
 const DEPLOYED: &str = "preview.deployed";
 const DEPLOYED_ABOUT: &str = "Show the address the provider deployed for a pull request";
-const NO_DEPLOYED_PREVIEW: &str = "no deployed preview\n";
 const IDENTITY: &str = "preview.identity";
 const START: &str = "preview.start";
 const STATUS: &str = "preview.status";
@@ -78,9 +75,6 @@ const LOGS: &str = "preview.logs";
 const ENDPOINT: &str = "preview.endpoint";
 const COMPARE: &str = "preview.compare";
 const ROUTE: &str = "preview.route";
-const INVALID_COMMAND_LINE: &str = "the command is empty, too long or has an open quote";
-const INVALID_ROUTE: &str = "invalid preview route";
-const HOSTS_NOT_ALLOWED: &str = "The preview cannot start yet. Install hosts outside the known registries need their own approval (--hosts), because code from the pull request could send your source code there: ";
 const SETUP: &str = "preview.setup";
 const NO_START_SCRIPT: &str = "none";
 const SETUP_SCRIPT_HELP: &str = "Start script of the project to run, or none";
@@ -91,26 +85,18 @@ const SETUP_VALUES_HELP: &str = "Take the missing values from a file of NAME=val
 const SETUP_SAVE_HELP: &str =
     "Let the code of this pull request read the kept values, without changing anything else";
 const INVALID_IMAGE_DOCKERFILE: &str = "write the image and its Dockerfile as IMAGE=PATH";
+const NOT_SET: &str = "-";
+const INVALID_COMMAND_LINE: &str = "the command is empty, too long or has an open quote";
+const INVALID_ROUTE: &str = "invalid preview route";
 const IMAGES: &str = "preview.images";
 const IMAGES_ABOUT: &str = "Show, approve and download the images of the compose services";
 const APPROVE_IMAGES_HELP: &str =
     "Allow the listed images and registry hosts, named by the digest shown with them";
-const NO_SERVICE_IMAGES: &str = "no service images\n";
-const NOT_SET: &str = "-";
-const COMPARE_PREPARED: &str = "preview comparison prepared\n";
-const COMPARE_UNAVAILABLE: &str = "preview comparison unavailable\n";
-const STOP_PAIR_COMPLETED: &str = "preview sessions stopped\n";
-const STOP_PAIR_UNAVAILABLE: &str = "preview sessions unavailable\n";
 const INVALID_UNAVAILABLE_CAUSE: &str = "preview unavailable cause must be a string";
 const INVALID_IDENTITY: &str = "identity must be a PreviewIdentity JSON object";
 const INVALID_LAYERS: &str = "layers must be a PreviewProposalLayer JSON array";
 const INVALID_CONTEXT: &str = "context must be a ResolutionContext JSON object";
 const INVALID_AUTHORIZATION: &str = "authorization must be a PreviewLocalAuthorization JSON object";
-const CONFIG_EDITED: &str = "preview.yaml saved; approve the configuration before starting\n";
-const CONFIG_REMOVES_COMMENTS: &str = "Saving removes the comments from .gitvane/preview.yaml.";
-const CONFIG_REJECTED: &str = "preview.yaml not changed: ";
-const SAVED: &str = "preview proposal saved\n";
-const AUTHORIZED: &str = "preview configuration authorized\n";
 const PREVIEW_RESOURCE_DIR_ENV: &str = "GITVANE_PREVIEW_RESOURCE_DIR";
 const MACOS_BUNDLE_RESOURCES: &str = "../Resources";
 const LINUX_BUNDLE_RESOURCES: &str = "../lib/GitVane";
@@ -118,7 +104,6 @@ const RUNNING_EVENT: &str = "running";
 const LOG_EVENT: &str = "log";
 const SESSION_ID_MISSING: &str = "preview VM session id is unavailable";
 const LOG_POSITION_UNAVAILABLE: &str = "preview log position is unavailable";
-const ENDPOINT_UNAVAILABLE: &str = "endpoint unavailable";
 const PREVIEW_STREAM_INTERVAL: Duration = Duration::from_secs(1);
 const PREVIEW_STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -623,7 +608,7 @@ fn repository_location(global: &GlobalArgs) -> Result<Option<(String, PathBuf)>,
 fn endpoint_text(endpoint: Option<&str>) -> &str {
     match endpoint {
         Some(endpoint) => endpoint,
-        None => ENDPOINT_UNAVAILABLE,
+        None => copy::PREVIEW_ENDPOINT_UNAVAILABLE.as_str(),
     }
 }
 
@@ -728,10 +713,12 @@ fn unavailable<T: serde::Serialize>(
         command,
         outcome,
         format!(
-            "unavailable ({})\n",
-            crate::reply::to_value(&reason)?
-                .as_str()
-                .ok_or_else(|| Error::Ipc { detail: INVALID_UNAVAILABLE_CAUSE.to_owned() })?
+            "{}\n",
+            copy::preview_unavailable(
+                crate::reply::to_value(&reason)?
+                    .as_str()
+                    .ok_or_else(|| Error::Ipc { detail: INVALID_UNAVAILABLE_CAUSE.to_owned() })?
+            )
         ),
     )?
     .with_exit_class(ErrorClass::Unavailable))
@@ -812,13 +799,13 @@ async fn run_configuration_edit(
     if let Some(backend) = backend.clone().filter(|_| !edit.changes_file()) {
         service.set_backend(identity.clone(), backend)?;
         let settings = service.settings_outcome(identity)?;
-        return Output::new(CONFIG_EDIT, &settings, BACKEND_SAVED.to_owned());
+        return Output::new(CONFIG_EDIT, &settings, format!("{}\n", copy::PREVIEW_BACKEND_SAVED));
     }
     let outcome = match service.configuration_has_comments(&path).await? {
         Err(rejection) => PreviewConfigurationOutcome::Rejected(rejection),
         Ok(comments) => {
             if comments {
-                eprintln!("{CONFIG_REMOVES_COMMENTS}");
+                eprintln!("{}", copy::PREVIEW_REMOVES_COMMENTS);
             }
             let outcome = service.edit_configuration(&path, identity.clone(), edit).await?;
             if let (PreviewConfigurationOutcome::Draft(_), Some(backend)) = (&outcome, backend) {
@@ -829,12 +816,14 @@ async fn run_configuration_edit(
     };
     match &outcome {
         PreviewConfigurationOutcome::Draft(_) => {
-            Output::new(CONFIG_EDIT, &outcome, CONFIG_EDITED.to_owned())
+            Output::new(CONFIG_EDIT, &outcome, format!("{}\n", copy::PREVIEW_CONFIG_EDITED))
         }
-        PreviewConfigurationOutcome::Rejected(reason) => {
-            Ok(Output::new(CONFIG_EDIT, &outcome, format!("{CONFIG_REJECTED}{reason:?}\n"))?
-                .with_exit_class(ErrorClass::InvalidInput))
-        }
+        PreviewConfigurationOutcome::Rejected(reason) => Ok(Output::new(
+            CONFIG_EDIT,
+            &outcome,
+            format!("{}\n", copy::preview_config_rejected(format!("{reason:?}"))),
+        )?
+        .with_exit_class(ErrorClass::InvalidInput)),
         PreviewConfigurationOutcome::Unavailable(reason) => unavailable_for(CONFIG_EDIT, *reason),
     }
 }
@@ -922,7 +911,8 @@ fn host_warning(settings: Option<&PreviewSettings>) -> String {
     settings
         .filter(|settings| settings.pending_approval() == Some(PreviewApproval::Hosts))
         .map_or_else(String::new, |settings| {
-            format!("{HOSTS_NOT_ALLOWED}{}\n", settings.proposal.unlisted_hosts().join(", "))
+            let hosts = settings.proposal.unlisted_hosts().join(", ");
+            format!("{}\n", copy::preview_hosts_not_allowed(hosts))
         })
 }
 
@@ -986,7 +976,7 @@ async fn deployed_output(target: &Target, number: u64) -> Result<Output, Failure
     };
     let text = match &found {
         Some(preview) => format!("{}\n{}\n", preview.host, preview.address),
-        None => NO_DEPLOYED_PREVIEW.to_owned(),
+        None => format!("{}\n", copy::PREVIEW_NO_DEPLOYED),
     };
     Output::new(DEPLOYED, &found, text)
 }
@@ -1164,7 +1154,7 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
                 Err(error @ Error::Validation { .. }) => return Err(error.into()),
                 Err(error) => return recover_unavailable_output(name, error),
             };
-            let text = format!("{SAVED}{digest}\n");
+            let text = format!("{}\n{digest}\n", copy::PREVIEW_PROPOSAL_SAVED);
             Output::new(name, &digest, text)
         }
         PreviewCommand::Config {
@@ -1177,7 +1167,7 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
                 Err(error @ Error::Validation { .. }) => return Err(error.into()),
                 Err(error) => return recover_unavailable_output(name, error),
             }
-            Output::new(name, &(), AUTHORIZED.to_owned())
+            Output::new(name, &(), format!("{}\n", copy::PREVIEW_AUTHORIZED))
         }
         PreviewCommand::Start { .. } => {
             let owner = local_service(&store, &directory)?
@@ -1403,11 +1393,16 @@ fn run_sources(
         }
     };
     let (status, source_paths, text, cause) = match sources {
-        Ok(Some(paths)) => (PreviewManifestStatus::Ready, paths, READY_TEXT, None),
-        Ok(None) => (PreviewManifestStatus::Unavailable, Vec::new(), UNAVAILABLE_TEXT, None),
-        Err(error) => {
-            (PreviewManifestStatus::Unavailable, Vec::new(), UNAVAILABLE_TEXT, Some(error))
+        Ok(Some(paths)) => (PreviewManifestStatus::Ready, paths, copy::PREVIEW_SOURCE_READY, None),
+        Ok(None) => {
+            (PreviewManifestStatus::Unavailable, Vec::new(), copy::PREVIEW_SOURCE_UNAVAILABLE, None)
         }
+        Err(error) => (
+            PreviewManifestStatus::Unavailable,
+            Vec::new(),
+            copy::PREVIEW_SOURCE_UNAVAILABLE,
+            Some(error),
+        ),
     };
     Ok(Output::new(
         SOURCES_COMMAND,
@@ -1439,18 +1434,21 @@ fn setup_text(setup: &PreviewSetup) -> String {
         Some(value) => value.clone(),
         None => NOT_SET.to_owned(),
     };
-    let mut lines = vec![format!("compose file: {}", shown(&setup.compose_file))];
+    let mut lines = vec![copy::preview_setup_compose(shown(&setup.compose_file))];
     lines.extend(
         setup
             .images
             .iter()
-            .map(|image| format!("image {}: {}", image.image, shown(&image.dockerfile))),
+            .map(|image| copy::preview_setup_image(&image.image, shown(&image.dockerfile))),
     );
-    lines.push(format!("start script: {}", shown(&setup.start_script)));
+    lines.push(copy::preview_setup_script(shown(&setup.start_script)));
     lines.extend(
-        setup.values.iter().map(|value| format!("value {}: {:?}", value.name, value.state)),
+        setup
+            .values
+            .iter()
+            .map(|value| copy::preview_setup_value(&value.name, format!("{:?}", value.state))),
     );
-    lines.push(format!("readable by this pull request: {}", setup.released));
+    lines.push(copy::preview_setup_released(setup.released));
     lines.into_iter().map(|line| escaped_path(&line) + "\n").collect()
 }
 
@@ -1500,7 +1498,11 @@ async fn run_images(
         Err(reason) => return Ok(unavailable_for(IMAGES, reason)?.with_warning(cause)),
     };
     let Some(plan) = preview_image_plan(&service, &path, identity).await? else {
-        return Output::new(IMAGES, &None::<PreviewImagesState>, NO_SERVICE_IMAGES.to_owned());
+        return Output::new(
+            IMAGES,
+            &None::<PreviewImagesState>,
+            format!("{}\n", copy::PREVIEW_NO_SERVICE_IMAGES),
+        );
     };
     let images = PreviewImages::public(&crate::data_dir::app_data_dir()?);
     if let Some(digest) = approve {
@@ -1529,9 +1531,9 @@ pub fn output(outcome: PreviewMappingOutcome) -> Result<Output, Failure> {
                     }
                     PreviewMappingSessionResult::Unavailable(reason) => {
                         text.push_str(&format!(
-                            "{} {} unavailable\n",
+                            "{} {}\n",
                             session.identity.pull_request_id,
-                            unavailable_name(*reason)
+                            copy::preview_name_unavailable(unavailable_name(*reason))
                         ));
                     }
                 }
@@ -1539,7 +1541,7 @@ pub fn output(outcome: PreviewMappingOutcome) -> Result<Output, Failure> {
             text
         }
         PreviewMappingOutcome::Unavailable(reason) => {
-            format!("{} unavailable\n", unavailable_name(*reason))
+            format!("{}\n", copy::preview_name_unavailable(unavailable_name(*reason)))
         }
     };
     Output::new(MAPPING_COMMAND, &outcome, text)
@@ -1581,16 +1583,16 @@ fn escaped_path(path: &str) -> String {
     escaped
 }
 
-fn unavailable_name(reason: PreviewMappingUnavailable) -> &'static str {
+fn unavailable_name(reason: PreviewMappingUnavailable) -> ::texts::Text {
     match reason {
-        PreviewMappingUnavailable::Repository => "repository",
-        PreviewMappingUnavailable::Initialization => "preview initialization",
-        PreviewMappingUnavailable::Worktree => "worktree",
-        PreviewMappingUnavailable::StoppedPreview => "preview",
-        PreviewMappingUnavailable::Session => "preview mapping",
-        PreviewMappingUnavailable::RemoteSession => "remote session",
-        PreviewMappingUnavailable::RemoteAuthorization => "remote authorization",
-        PreviewMappingUnavailable::Storage => "storage",
+        PreviewMappingUnavailable::Repository => copy::PREVIEW_NAME_REPOSITORY,
+        PreviewMappingUnavailable::Initialization => copy::PREVIEW_NAME_INITIALIZATION,
+        PreviewMappingUnavailable::Worktree => copy::PREVIEW_NAME_WORKTREE,
+        PreviewMappingUnavailable::StoppedPreview => copy::PREVIEW_NAME_PREVIEW,
+        PreviewMappingUnavailable::Session => copy::PREVIEW_NAME_MAPPING,
+        PreviewMappingUnavailable::RemoteSession => copy::PREVIEW_NAME_REMOTE_SESSION,
+        PreviewMappingUnavailable::RemoteAuthorization => copy::PREVIEW_NAME_REMOTE_AUTHORIZATION,
+        PreviewMappingUnavailable::Storage => copy::PREVIEW_NAME_STORAGE,
     }
 }
 
@@ -1832,7 +1834,7 @@ async fn follow_comparison(
                 emit(Output::new(
                     COMPARE,
                     &PreviewComparisonOutcome::Comparison(Box::new(comparison.clone())),
-                    COMPARE_PREPARED.to_owned(),
+                    format!("{}\n", copy::PREVIEW_COMPARE_PREPARED),
                 )?)?;
             }
         }
@@ -1927,8 +1929,12 @@ fn comparison_output(comparison: &PreviewComparison, causes: &[String]) -> Resul
     let unavailable = comparison_side_unavailable(&comparison.before)
         || comparison_side_unavailable(&comparison.after);
     let outcome = PreviewComparisonOutcome::Comparison(Box::new(comparison.clone()));
-    let text = if unavailable { COMPARE_UNAVAILABLE } else { COMPARE_PREPARED };
-    let output = Output::new(COMPARE, &outcome, text.to_owned())?;
+    let text = if unavailable {
+        copy::PREVIEW_COMPARE_UNAVAILABLE
+    } else {
+        copy::PREVIEW_COMPARE_PREPARED
+    };
+    let output = Output::new(COMPARE, &outcome, format!("{text}\n"))?;
     let output = if unavailable { output.with_exit_class(ErrorClass::Unavailable) } else { output };
     Ok(if causes.is_empty() { output } else { output.with_warning(Some(causes.join("; "))) })
 }
@@ -2091,8 +2097,12 @@ async fn run_stop_pair(
         sessions.push(PreviewTeardownSession { session_id: id.to_owned(), outcome });
     }
     let report = PreviewTeardownReport { sessions };
-    let text = if unavailable { STOP_PAIR_UNAVAILABLE } else { STOP_PAIR_COMPLETED };
-    let output = Output::new(STOP, &report, text.to_owned())?;
+    let text = if unavailable {
+        copy::PREVIEW_SESSIONS_UNAVAILABLE
+    } else {
+        copy::PREVIEW_SESSIONS_STOPPED
+    };
+    let output = Output::new(STOP, &report, format!("{text}\n"))?;
     let output = if unavailable { output.with_exit_class(ErrorClass::Unavailable) } else { output };
     Ok(if causes.is_empty() { output } else { output.with_warning(Some(causes.join("; "))) })
 }

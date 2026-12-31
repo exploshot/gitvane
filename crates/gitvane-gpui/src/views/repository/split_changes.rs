@@ -107,28 +107,34 @@ impl RepositoryView {
             ReadOperation::ListSplitBlocks {},
             ReadResult::into_list_split_blocks,
         );
-        self.spawn_tracked(copy::JOB_LISTING_SPLIT, listing, cx, move |view, outcome, cx| {
-            if view.split.sequence != sequence || !view.split.open {
-                return;
-            }
-            match outcome {
-                Ok(listing) => match &mut view.split.model {
-                    Some(model) => {
-                        if model.relist(listing) {
-                            push_note(&view.messages, copy::SPLIT_PLAN_RESET, None, cx);
-                        }
-                    }
-                    None => {
-                        view.split.model = Some(SplitModel::new(listing, view.composer.snapshot()));
-                    }
-                },
-                Err(error) => {
-                    view.split.open = false;
-                    view.report_operation_error(copy::SPLIT_LIST_FAILED, &error, cx);
+        self.spawn_tracked(
+            copy::JOB_LISTING_SPLIT.as_str(),
+            listing,
+            cx,
+            move |view, outcome, cx| {
+                if view.split.sequence != sequence || !view.split.open {
+                    return;
                 }
-            }
-            cx.notify();
-        });
+                match outcome {
+                    Ok(listing) => match &mut view.split.model {
+                        Some(model) => {
+                            if model.relist(listing) {
+                                push_note(&view.messages, copy::SPLIT_PLAN_RESET, None, cx);
+                            }
+                        }
+                        None => {
+                            view.split.model =
+                                Some(SplitModel::new(listing, view.composer.snapshot()));
+                        }
+                    },
+                    Err(error) => {
+                        view.split.open = false;
+                        view.report_operation_error(copy::SPLIT_LIST_FAILED, &error, cx);
+                    }
+                }
+                cx.notify();
+            },
+        );
     }
 
     fn split_action(&mut self, action: SplitAction, cx: &mut Context<Self>) {
@@ -184,7 +190,7 @@ impl RepositoryView {
             operation.clone(),
             MutationResult::into_create_split_commits,
         );
-        self.spawn_tracked(copy::JOB_SPLITTING, creating, cx, move |view, outcome, cx| {
+        self.spawn_tracked(copy::JOB_SPLITTING.as_str(), creating, cx, move |view, outcome, cx| {
             let current = view.split.sequence == sequence;
             if current {
                 view.split.creating = false;
@@ -199,8 +205,8 @@ impl RepositoryView {
                 Err(error) => {
                     let prompt = save_required_mutation(
                         &error,
-                        copy::JOB_SPLITTING,
-                        copy::SPLIT_FAILED,
+                        copy::JOB_SPLITTING.as_str(),
+                        copy::SPLIT_FAILED.as_str(),
                         &[operation],
                         None,
                         path,

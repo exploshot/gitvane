@@ -1,0 +1,11 @@
+subtree-title = Subtrees
+subtree-header-prefix = ORDNER
+subtree-header-remote = REMOTE
+subtree-header-last-sync = LETZTER ABGLEICH
+subtree-none = Keine Subtrees.
+subtree-incomplete = Liste unvollständig: ältere Commits sind vielleicht nicht durchsucht oder haben unlesbare Metadaten.
+subtree-skipped = Warnung: Die Prüfung der Herkunft hat Teile des Verlaufs ausgelassen: { $lines }
+subtree-remote-unrecorded = kein Remote vermerkt
+subtree-added = Subtree { $prefix } von { $remote } bei { $commit } hinzugefügt
+subtree-pulled = Subtree { $prefix } von { $remote } bei { $commit } gepullt
+subtree-pushed = Subtree { $prefix } bei { $commit } nach { $remote } gepusht

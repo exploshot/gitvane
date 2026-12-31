@@ -105,10 +105,10 @@ fn confirmation(choice: MergeChoice, subject: &str, on_action: &LocalReviewHandl
     };
     modal_around(discard_confirmation(
         LOCAL_REVIEW_MERGE_CONFIRMATION,
-        title,
+        title.as_str(),
         subject,
-        warning,
-        label,
+        warning.as_str(),
+        label.as_str(),
         Box::new(action_click(on_action, LocalReviewAction::ConfirmMerge)) as ClickHandler,
         Box::new(action_click(on_action, LocalReviewAction::CancelMerge)) as ClickHandler,
     ))
@@ -150,12 +150,12 @@ fn settle_buttons(
         vec![
             (
                 local_review_accept_id(index),
-                copy::LOCAL_REVIEW_ACCEPT,
+                copy::LOCAL_REVIEW_ACCEPT.as_str(),
                 LocalReviewAction::SettleSuggestion(row.id.clone(), true),
             ),
             (
                 local_review_reject_id(index),
-                copy::LOCAL_REVIEW_REJECT,
+                copy::LOCAL_REVIEW_REJECT.as_str(),
                 LocalReviewAction::SettleSuggestion(row.id.clone(), false),
             ),
         ],
@@ -217,11 +217,19 @@ fn button_row(buttons: Vec<ActionButton>, busy: bool, on_action: &LocalReviewHan
 }
 
 fn send_reply_button() -> ActionButton {
-    (LOCAL_REVIEW_SEND_REPLY_ID.into(), copy::LOCAL_REVIEW_SEND_REPLY, LocalReviewAction::SendReply)
+    (
+        LOCAL_REVIEW_SEND_REPLY_ID.into(),
+        copy::LOCAL_REVIEW_SEND_REPLY.as_str(),
+        LocalReviewAction::SendReply,
+    )
 }
 
 fn send_to_agent_button() -> ActionButton {
-    (LOCAL_REVIEW_SEND_AGENT_ID.into(), copy::LOCAL_REVIEW_SEND_AGENT, LocalReviewAction::AskSend)
+    (
+        LOCAL_REVIEW_SEND_AGENT_ID.into(),
+        copy::LOCAL_REVIEW_SEND_AGENT.as_str(),
+        LocalReviewAction::AskSend,
+    )
 }
 
 fn severity_tone(severity: CheckSeverity) -> BadgeTone {
@@ -325,9 +333,9 @@ fn tab_body(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
 fn actions(view: Option<&LocalReviewView<'_>>, on_action: &LocalReviewHandler) -> Div {
     let control = |(id, glyph, label): (&'static str, IconName, &'static str), action| {
         let allowed = match view {
-            None => (false, copy::REVIEW_LOADING),
+            None => (false, copy::REVIEW_LOADING.as_str()),
             Some(view) if view.busy && !matches!(action, LocalReviewAction::CancelAgentRun) => {
-                (false, copy::LOCAL_REVIEW_BUSY)
+                (false, copy::LOCAL_REVIEW_BUSY.as_str())
             }
             Some(_) => (true, label),
         };
@@ -336,32 +344,40 @@ fn actions(view: Option<&LocalReviewView<'_>>, on_action: &LocalReviewHandler) -
     let agent = || {
         if view.is_some_and(|view| view.agent_running) {
             control(
-                (LOCAL_REVIEW_CANCEL_AGENT_ID, IconName::X, copy::LOCAL_REVIEW_CANCEL_AGENT),
+                (
+                    LOCAL_REVIEW_CANCEL_AGENT_ID,
+                    IconName::X,
+                    copy::LOCAL_REVIEW_CANCEL_AGENT.as_str(),
+                ),
                 LocalReviewAction::CancelAgentRun,
             )
         } else {
             control(
-                (LOCAL_REVIEW_REVISE_ID, IconName::Bot, copy::LOCAL_REVIEW_REVISE),
+                (LOCAL_REVIEW_REVISE_ID, IconName::Bot, copy::LOCAL_REVIEW_REVISE.as_str()),
                 LocalReviewAction::ReviseWithAgent,
             )
         }
     };
     grouped_actions([
         action_group([control(
-            (LOCAL_REVIEW_ADVANCE_ID, IconName::ChevronsRight, copy::LOCAL_REVIEW_ADVANCE),
+            (LOCAL_REVIEW_ADVANCE_ID, IconName::ChevronsRight, copy::LOCAL_REVIEW_ADVANCE.as_str()),
             LocalReviewAction::AdvanceHead,
         )]),
         action_group([
             control(
-                (LOCAL_REVIEW_RUN_CHECKS_ID, IconName::CheckCheck, copy::LOCAL_REVIEW_RUN_CHECKS),
+                (
+                    LOCAL_REVIEW_RUN_CHECKS_ID,
+                    IconName::CheckCheck,
+                    copy::LOCAL_REVIEW_RUN_CHECKS.as_str(),
+                ),
                 LocalReviewAction::RunChecks,
             ),
             control(
-                (LOCAL_REVIEW_MERGE_ID, IconName::GitMerge, copy::LOCAL_REVIEW_MERGE),
+                (LOCAL_REVIEW_MERGE_ID, IconName::GitMerge, copy::LOCAL_REVIEW_MERGE.as_str()),
                 LocalReviewAction::Ask(MergeChoice::Merge),
             ),
             control(
-                (LOCAL_REVIEW_SQUASH_ID, IconName::Layers, copy::LOCAL_REVIEW_SQUASH),
+                (LOCAL_REVIEW_SQUASH_ID, IconName::Layers, copy::LOCAL_REVIEW_SQUASH.as_str()),
                 LocalReviewAction::Ask(MergeChoice::Squash),
             ),
         ]),
@@ -372,7 +388,7 @@ fn actions(view: Option<&LocalReviewView<'_>>, on_action: &LocalReviewHandler) -
 fn header(view: Option<&LocalReviewView<'_>>, on_action: &LocalReviewHandler) -> Div {
     let title = match view {
         Some(view) => SharedString::from(view.header.clone()),
-        None => SharedString::from(copy::REVIEW_LOADING),
+        None => SharedString::from(copy::REVIEW_LOADING.as_str()),
     };
     let pills = div()
         .flex()

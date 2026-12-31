@@ -145,23 +145,26 @@ impl CardView {
             description: view.description.clone(),
             badges: Vec::new(),
             sections: vec![
-                (copy::ISSUE_FIELD_PROJECT, plain([issue.project.name.clone()])),
-                named(copy::ISSUE_FIELD_TYPE, &issue.issue_type),
-                named(copy::ISSUE_FIELD_STATE, &issue.state),
-                named(copy::ISSUES_COLUMN_PRIORITY, &issue.priority),
-                (copy::ISSUE_FIELD_REPORTER, people(issue.reporter.as_slice())),
+                (copy::ISSUE_FIELD_PROJECT.as_str(), plain([issue.project.name.clone()])),
+                named(copy::ISSUE_FIELD_TYPE.as_str(), &issue.issue_type),
+                named(copy::ISSUE_FIELD_STATE.as_str(), &issue.state),
+                named(copy::ISSUES_COLUMN_PRIORITY.as_str(), &issue.priority),
+                (copy::ISSUE_FIELD_REPORTER.as_str(), people(issue.reporter.as_slice())),
                 (
-                    copy::ISSUE_FIELD_ASSIGNEES,
+                    copy::ISSUE_FIELD_ASSIGNEES.as_str(),
                     and_more(people(&issue.assignees), issue.more_assignees),
                 ),
-                (copy::ISSUE_LABELS, and_more(chips(issue.labels.clone()), issue.more_labels)),
-                (copy::ISSUE_BRANCHES, plain(view.branches.clone())),
                 (
-                    copy::ISSUE_LINKED_ISSUES,
+                    copy::ISSUE_LABELS.as_str(),
+                    and_more(chips(issue.labels.clone()), issue.more_labels),
+                ),
+                (copy::ISSUE_BRANCHES.as_str(), plain(view.branches.clone())),
+                (
+                    copy::ISSUE_LINKED_ISSUES.as_str(),
                     issue.linked_issues.iter().map(CardValue::from).collect(),
                 ),
-                (copy::ISSUE_LINKED_PULL_REQUESTS, plain(pull_requests)),
-                (copy::ISSUE_COMMENTS, plain(comments)),
+                (copy::ISSUE_LINKED_PULL_REQUESTS.as_str(), plain(pull_requests)),
+                (copy::ISSUE_COMMENTS.as_str(), plain(comments)),
             ],
         }
     }
@@ -190,8 +193,8 @@ impl CardView {
                 } => {
                     let review = review_badge(*review_decision, diagnostics);
                     let badges = [
-                        Some((state_label(request.state), state_tone(request.state))),
-                        request.draft.then_some((copy::PR_DRAFT, BadgeTone::Neutral)),
+                        Some((state_label(request.state).as_str(), state_tone(request.state))),
+                        request.draft.then_some((copy::PR_DRAFT.as_str(), BadgeTone::Neutral)),
                         review,
                     ];
                     Self {
@@ -200,16 +203,16 @@ impl CardView {
                         description: None,
                         badges: badges.into_iter().flatten().collect(),
                         sections: [
-                            (copy::PROVIDER_CARD_AUTHOR, plain([request.author.clone()])),
+                            (copy::PROVIDER_CARD_AUTHOR.as_str(), plain([request.author.clone()])),
                             (
-                                copy::PROVIDER_CARD_BRANCHES,
+                                copy::PROVIDER_CARD_BRANCHES.as_str(),
                                 plain([copy::repo_pr_branches(
                                     request.source_branch.as_deref(),
                                     &request.target_branch,
                                 )]),
                             ),
                             (
-                                copy::PROVIDER_CARD_CHECKS,
+                                copy::PROVIDER_CARD_CHECKS.as_str(),
                                 plain(checks_line(checks.as_ref(), statuses.as_ref())),
                             ),
                         ]
@@ -232,24 +235,27 @@ impl CardView {
 
     fn issue(key: &str, issue: &ProviderIssue) -> Self {
         let source = match issue.source {
-            ProviderKind::GitHub => copy::ISSUES_SOURCE_GITHUB,
-            ProviderKind::GitLab => copy::ISSUES_SOURCE_GITLAB,
-            ProviderKind::Forgejo => copy::ISSUES_SOURCE_FORGEJO,
+            ProviderKind::GitHub => copy::ISSUES_SOURCE_GITHUB.as_str(),
+            ProviderKind::GitLab => copy::ISSUES_SOURCE_GITLAB.as_str(),
+            ProviderKind::Forgejo => copy::ISSUES_SOURCE_FORGEJO.as_str(),
         };
         Self {
             target: CardTarget::Issue,
             heading: copy::provider_card_link(key, &issue.title),
             description: None,
             badges: vec![
-                (state_label(issue.state), state_tone(issue.state)),
+                (state_label(issue.state).as_str(), state_tone(issue.state)),
                 (source, BadgeTone::Neutral),
             ],
             sections: [
                 (
-                    copy::ISSUE_FIELD_ASSIGNEES,
+                    copy::ISSUE_FIELD_ASSIGNEES.as_str(),
                     and_more(plain(issue.assignees.clone()), issue.more_assignees),
                 ),
-                (copy::ISSUE_LABELS, and_more(chips(issue.labels.clone()), issue.more_labels)),
+                (
+                    copy::ISSUE_LABELS.as_str(),
+                    and_more(chips(issue.labels.clone()), issue.more_labels),
+                ),
             ]
             .into(),
         }
@@ -261,14 +267,14 @@ fn review_badge(
     diagnostics: &[ProviderReviewDiagnostic],
 ) -> Option<(&'static str, BadgeTone)> {
     match decision {
-        Some(decision) => Some((review_label(decision), review_tone(decision))),
+        Some(decision) => Some((review_label(decision).as_str(), review_tone(decision))),
         None if diagnostics
             .iter()
             .any(|diagnostic| diagnostic.kind == ProviderReviewDiagnosticKind::Approvals) =>
         {
             None
         }
-        None => Some((copy::PROVIDER_CARD_NO_REVIEW, BadgeTone::Neutral)),
+        None => Some((copy::PROVIDER_CARD_NO_REVIEW.as_str(), BadgeTone::Neutral)),
     }
 }
 

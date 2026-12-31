@@ -153,7 +153,7 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
                 .child(icon_button(
                     rebase_up_id(row.index),
                     IconName::ChevronUp,
-                    copy::REBASE_MOVE_UP,
+                    copy::REBASE_MOVE_UP.as_str(),
                     IconButtonKind::Compact,
                     press_if(row.can_up, move |event, window, cx| {
                         cx.stop_propagation();
@@ -163,7 +163,7 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
                 .child(icon_button(
                     rebase_down_id(row.index),
                     IconName::ChevronDown,
-                    copy::REBASE_MOVE_DOWN,
+                    copy::REBASE_MOVE_DOWN.as_str(),
                     IconButtonKind::Compact,
                     press_if(row.can_down, move |event, window, cx| {
                         cx.stop_propagation();
@@ -175,7 +175,7 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
             text_input(
                 rebase_message_id(row.index),
                 message,
-                copy::REBASE_MESSAGE_PLACEHOLDER,
+                copy::REBASE_MESSAGE_PLACEHOLDER.as_str(),
                 edit_action(&on_edit, |text| text),
             )
             .multiline(theme::REBASE_MESSAGE_MIN_HEIGHT_PX)

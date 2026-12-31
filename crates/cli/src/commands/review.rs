@@ -32,6 +32,7 @@ use crate::commands::review_provider::{
     self, ProviderReviewCommand, confirmation_token, require_confirmation,
 };
 use crate::commands::transport::TokenArgs;
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::{REPOSITORY_PATH_NOT_UTF8, Target};
@@ -45,14 +46,6 @@ const SUBMIT_PREVIEW_COMMAND: &str = "review.submit-preview";
 const ON_FILE_HELP: &str =
     "Stale comment to send on its file, with the quoted old lines; repeat for each";
 const CONFIRM_HELP: &str = "Confirmation token from the preview";
-const INVALID_DRAFT: &str = "review draft payload is invalid";
-const DRAFT_INPUT_REQUIRED: &str = "review draft requires --payload or a lifecycle command";
-const DRAFT_INPUT_CONFLICT: &str =
-    "review draft payload cannot be combined with a lifecycle command";
-const INVALID_SUBMISSION: &str = "review submission payload is invalid";
-const DRAFT_SAVED: &str = "review draft saved";
-const REVIEW_SUBMITTED: &str = "review submission completed";
-const REVIEW_UNCONFIRMED: &str = "review submission is unconfirmed; reconcile or discard the draft";
 const CREATE_COMMAND: &str = "review.create";
 const LIST_COMMAND: &str = "review.list";
 const SHOW_COMMAND: &str = "review.show";
@@ -61,16 +54,10 @@ const CREATE_ABOUT: &str = "Create a local review from two Git revisions";
 const LIST_ABOUT: &str = "List local reviews";
 const SHOW_ABOUT: &str = "Show a local review and its threads";
 const COMMENT_ABOUT: &str = "Add a comment to a local review";
-const CREATE_COMPLETE: &str = "local review created";
-const COMMENT_COMPLETE: &str = "local review comment saved";
-const FILE_LINE_REQUIRED: &str = "file and line must be supplied together";
 const RUNS_ABOUT: &str = "List the agent runs that made a pull request head";
 const RUNS_COMMAND: &str = "review.runs";
-const UNREADABLE_RUNS: &str = "unreadable runs skipped";
 const MCP_COMMENT_AUTHOR: &str = "MCP client";
 const REVIEW_REF_TABLE: &str = "local reviews";
-const REVIEW_MISSING: &str = "local review was not found";
-const REVIEW_CLOCK_INVALID: &str = "system clock cannot represent review comment time";
 const REVIEW_TIME_OPERATION: &str = "local_review_comment_time";
 const ID_HELP: &str = "Identifier of the local review";
 const TITLE_HELP: &str = "Title of the new local review";
@@ -169,9 +156,9 @@ fn submit_preview(
 
 pub fn submit_review_output(result: SubmitReviewDraftReceipt) -> Result<Output, Failure> {
     if result.confirmed {
-        Output::new(SUBMIT_COMMAND, &result, REVIEW_SUBMITTED.to_owned())
+        Output::new(SUBMIT_COMMAND, &result, copy::REVIEW_SUBMITTED.to_owned())
     } else {
-        Ok(Output::new(SUBMIT_COMMAND, &result, REVIEW_UNCONFIRMED.to_owned())?
+        Ok(Output::new(SUBMIT_COMMAND, &result, copy::REVIEW_UNCONFIRMED.to_owned())?
             .with_exit_class(ErrorClass::Conflict))
     }
 }
@@ -266,12 +253,12 @@ impl AgentRuns {
     }
 
     pub(super) fn lines(&self) -> impl Iterator<Item = String> {
-        let unreadable =
-            self.unreadable_agent_runs.map(|count| format!("{UNREADABLE_RUNS}\t{count}"));
-        let unavailable = self
-            .agent_runs_unavailable
-            .as_ref()
-            .map(|reason| format!("agent runs not available\t{}", views::sanitize(reason)));
+        let unreadable = self
+            .unreadable_agent_runs
+            .map(|count| format!("{}\t{count}", copy::REVIEW_RUNS_UNREADABLE));
+        let unavailable = self.agent_runs_unavailable.as_ref().map(|reason| {
+            format!("{}\t{}", copy::REVIEW_RUNS_UNAVAILABLE, views::sanitize(reason))
+        });
         self.agent_runs
             .iter()
             .map(|run_id| format!("run\t{run_id}"))
@@ -317,7 +304,7 @@ fn open_review(
         },
         LocalReviewSnapshotRead::Missing => Err(Error::RecordNotFound {
             table: REVIEW_REF_TABLE,
-            detail: REVIEW_MISSING.to_owned(),
+            detail: copy::REVIEW_MISSING.to_owned(),
         }),
         LocalReviewSnapshotRead::Unreadable { cause } => Err(read_refusal(cause)),
     }
@@ -468,7 +455,7 @@ pub async fn run_global(command: ReviewCommand, global: &GlobalArgs) -> Result<O
         ReviewCommand::Provider { command } if command.detached() => {
             review_provider::run_global(command, global).await
         }
-        _ => Err(Error::Validation { reason: REVIEW_MISSING.to_owned() }.into()),
+        _ => Err(Error::Validation { reason: copy::REVIEW_MISSING.to_owned() }.into()),
     }
 }
 
@@ -520,7 +507,7 @@ pub async fn run(
             Output::new(
                 CREATE_COMMAND,
                 &LocalReviewResult::Create(created),
-                CREATE_COMPLETE.to_owned(),
+                copy::REVIEW_CREATED.to_owned(),
             )
         }
         ReviewCommand::List => {
@@ -561,7 +548,11 @@ pub async fn run(
             }
             let mut lines = result.runs.clone();
             if result.unreadable_agent_runs > 0 {
-                lines.push(format!("{UNREADABLE_RUNS}\t{}", result.unreadable_agent_runs));
+                lines.push(format!(
+                    "{}\t{}",
+                    copy::REVIEW_RUNS_UNREADABLE,
+                    result.unreadable_agent_runs
+                ));
             }
             Output::new(RUNS_COMMAND, &result, lines.join("\n"))
         }
@@ -576,12 +567,12 @@ pub async fn run(
                 SystemTime::now().duration_since(UNIX_EPOCH).map_err(|error| Error::Repo {
                     operation: REVIEW_TIME_OPERATION,
                     path: None,
-                    detail: format!("{REVIEW_CLOCK_INVALID}: {error}"),
+                    detail: format!("{}: {error}", copy::REVIEW_CLOCK_INVALID),
                 })?;
             let created_at = i64::try_from(created_at.as_secs()).map_err(|error| Error::Repo {
                 operation: REVIEW_TIME_OPERATION,
                 path: None,
-                detail: format!("{REVIEW_CLOCK_INVALID}: {error}"),
+                detail: format!("{}: {error}", copy::REVIEW_CLOCK_INVALID),
             })?;
             let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
             let detail = local
@@ -629,7 +620,7 @@ pub async fn run(
                         }
                         _ => {
                             return Err(Error::Validation {
-                                reason: FILE_LINE_REQUIRED.to_owned(),
+                                reason: copy::REVIEW_FILE_LINE_REQUIRED.to_owned(),
                             });
                         }
                     };
@@ -644,12 +635,13 @@ pub async fn run(
                     }
                 })
                 .await?;
-            let text = format!("{COMMENT_COMPLETE}\n{}", detail_text(&detail));
+            let text = format!("{}\n{}", copy::REVIEW_COMMENT_SAVED, detail_text(&detail));
             Output::new(COMMENT_COMMAND, &LocalReviewResult::Comment(detail), text)
         }
         ReviewCommand::Draft { payload: Some(payload), command: None } => {
             let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
-            let request: SaveReviewDraftRequest = parse_payload(&payload, INVALID_DRAFT)?;
+            let request: SaveReviewDraftRequest =
+                parse_payload(&payload, &copy::REVIEW_DRAFT_INVALID)?;
             linked_account(&sql, local).await?;
             let common = local.admission()?.common().to_path_buf();
             let sql = Arc::clone(&sql);
@@ -663,20 +655,21 @@ pub async fn run(
                     )
                 })
                 .await?;
-            Output::new(DRAFT_COMMAND, &result, DRAFT_SAVED.to_owned())
+            Output::new(DRAFT_COMMAND, &result, copy::REVIEW_DRAFT_SAVED.to_owned())
         }
         ReviewCommand::Draft { payload: None, command: Some(command) } => {
             review_lifecycle::run(command, target).await
         }
         ReviewCommand::Draft { payload: None, command: None } => {
-            Err(Error::Validation { reason: DRAFT_INPUT_REQUIRED.to_owned() }.into())
+            Err(Error::Validation { reason: copy::REVIEW_DRAFT_INPUT_REQUIRED.to_owned() }.into())
         }
         ReviewCommand::Draft { payload: Some(_), command: Some(_) } => {
-            Err(Error::Validation { reason: DRAFT_INPUT_CONFLICT.to_owned() }.into())
+            Err(Error::Validation { reason: copy::REVIEW_DRAFT_INPUT_CONFLICT.to_owned() }.into())
         }
         ReviewCommand::Submit { payload, on_file, confirm, token } => {
             let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
-            let request: SubmitReviewDraftRequest = parse_payload(&payload, INVALID_SUBMISSION)?;
+            let request: SubmitReviewDraftRequest =
+                parse_payload(&payload, &copy::REVIEW_SUBMISSION_INVALID)?;
             let linked = linked_account(&sql, local).await?;
             let common = local.admission()?.common().to_path_buf();
             let draft_id = &request.review_draft_id;

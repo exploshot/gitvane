@@ -135,7 +135,7 @@ impl RepositoryView {
     fn load_tracker_connections(&mut self, backend: &ManagedBackend, cx: &mut Context<Self>) {
         let listing = backend.trackers();
         self.spawn_settings_read(
-            copy::JOB_LOADING_TRACKERS,
+            copy::JOB_LOADING_TRACKERS.as_str(),
             copy::TRACKERS_LOAD_FAILED,
             listing,
             stored(RepositorySettingsModel::set_trackers),
@@ -151,7 +151,7 @@ impl RepositoryView {
     ) {
         let stored_bindings = backend.tracker_bindings(self.path.clone());
         self.spawn_settings_read(
-            copy::JOB_LOADING_TRACKER_BINDINGS,
+            copy::JOB_LOADING_TRACKER_BINDINGS.as_str(),
             copy::TRACKER_BINDINGS_LOAD_FAILED,
             stored_bindings,
             stored(RepositorySettingsModel::set_bindings),
@@ -161,7 +161,7 @@ impl RepositoryView {
         let generation = self.integrations.detection_generation;
         let detecting = backend.detected_tracker_bindings(self.path.clone(), refresh);
         self.spawn_guarded_settings_read(
-            copy::JOB_DETECTING_TRACKER_BINDINGS,
+            copy::JOB_DETECTING_TRACKER_BINDINGS.as_str(),
             copy::TRACKER_BINDINGS_LOAD_FAILED,
             detecting,
             stored(RepositorySettingsModel::set_detected),
@@ -175,18 +175,29 @@ impl RepositoryView {
             spaces.update(cx, |spaces, cx| spaces.load_link(path.to_owned(), cx));
         }
         let reading = self.runtime.provider_accounts();
-        self.spawn_tracked(copy::JOB_LOADING_ACCOUNTS, reading, cx, |view, outcome, cx| {
-            match outcome {
-                Ok(loaded) => {
-                    view.settings.set_accounts(loaded.accounts);
-                    for failure in &loaded.unavailable {
-                        view.report_operation_error(copy::ACCOUNTS_LOAD_FAILED, &failure.error, cx);
+        self.spawn_tracked(
+            copy::JOB_LOADING_ACCOUNTS.as_str(),
+            reading,
+            cx,
+            |view, outcome, cx| {
+                match outcome {
+                    Ok(loaded) => {
+                        view.settings.set_accounts(loaded.accounts);
+                        for failure in &loaded.unavailable {
+                            view.report_operation_error(
+                                copy::ACCOUNTS_LOAD_FAILED,
+                                &failure.error,
+                                cx,
+                            );
+                        }
+                    }
+                    Err(error) => {
+                        view.report_operation_error(copy::ACCOUNTS_LOAD_FAILED, &error, cx)
                     }
                 }
-                Err(error) => view.report_operation_error(copy::ACCOUNTS_LOAD_FAILED, &error, cx),
-            }
-            cx.notify();
-        });
+                cx.notify();
+            },
+        );
         let Some(backend) = self.integrations_backend(copy::TRACKERS_LOAD_FAILED, cx) else {
             return;
         };
@@ -279,21 +290,26 @@ impl RepositoryView {
         self.integrations.picker_scroll = ScrollHandle::new();
         self.integrations.picker = Some(ProjectPicker::new(connection_id.clone(), chosen));
         let listing = backend.tracker_projects(self.path.clone(), connection_id.clone());
-        self.spawn_tracked(copy::JOB_LOADING_PROJECTS, listing, cx, move |view, outcome, cx| {
-            let picker = view.integrations.picker.as_mut();
-            let picker = picker.filter(|picker| picker.connection_id() == connection_id);
-            match (outcome, picker) {
-                (Ok((projects, suggested)), Some(picker)) => picker.load(projects, suggested),
-                (Ok(_), None) => {}
-                (Err(error), picker) => {
-                    if let Some(picker) = picker {
-                        picker.fail();
+        self.spawn_tracked(
+            copy::JOB_LOADING_PROJECTS.as_str(),
+            listing,
+            cx,
+            move |view, outcome, cx| {
+                let picker = view.integrations.picker.as_mut();
+                let picker = picker.filter(|picker| picker.connection_id() == connection_id);
+                match (outcome, picker) {
+                    (Ok((projects, suggested)), Some(picker)) => picker.load(projects, suggested),
+                    (Ok(_), None) => {}
+                    (Err(error), picker) => {
+                        if let Some(picker) = picker {
+                            picker.fail();
+                        }
+                        view.report_operation_error(copy::PROJECTS_LOAD_FAILED, &error, cx);
                     }
-                    view.report_operation_error(copy::PROJECTS_LOAD_FAILED, &error, cx);
                 }
-            }
-            cx.notify();
-        });
+                cx.notify();
+            },
+        );
         cx.notify();
     }
 
@@ -338,7 +354,7 @@ impl RepositoryView {
                 prefixes,
             })
         };
-        self.spawn_integration_change(job, failure, change, |_| {}, cx);
+        self.spawn_integration_change(job.as_str(), failure, change, |_| {}, cx);
     }
 
     pub(super) fn integrations_sections(
@@ -412,7 +428,7 @@ impl RepositoryView {
         self.integrations.remaining = None;
         let (connecting, failure) = backend.connect_account(request);
         self.spawn_integration_change(
-            copy::JOB_CONNECTING_ACCOUNT,
+            copy::JOB_CONNECTING_ACCOUNT.as_str(),
             failure,
             connecting,
             AccountForm::close,
@@ -462,7 +478,7 @@ impl RepositoryView {
         };
         let disconnecting = backend.disconnect_accounts(targets);
         self.spawn_integration_change(
-            copy::JOB_DISCONNECTING_ACCOUNT,
+            copy::JOB_DISCONNECTING_ACCOUNT.as_str(),
             copy::ACCOUNT_DISCONNECT_FAILED,
             disconnecting,
             |_| {},
@@ -518,7 +534,7 @@ impl RepositoryView {
         };
         let removing = backend.remove_leftover_credentials(tracker);
         self.spawn_integration_change(
-            copy::JOB_REMOVING_TRACKER,
+            copy::JOB_REMOVING_TRACKER.as_str(),
             copy::TRACKER_REMOVE_FAILED,
             removing,
             |_| {},
@@ -532,7 +548,7 @@ impl RepositoryView {
         };
         let removing = backend.disconnect_tracker(tracker);
         self.spawn_integration_change(
-            copy::JOB_REMOVING_TRACKER,
+            copy::JOB_REMOVING_TRACKER.as_str(),
             copy::TRACKER_REMOVE_FAILED,
             removing,
             |_| {},

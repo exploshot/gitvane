@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use crate::support;
 
+use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::review_thread_id;
 use gitvane_gpui::model::{
     AgentMarks, AnalysisState, DiffLayout, DraftPhase, OwnershipRows, PendingControls, ReviewRuns,
@@ -164,7 +165,7 @@ impl Render for ThreadsHost {
             pending_busy: false,
             pending_stale: false,
             checks: &[],
-            checks_empty: "",
+            checks_empty: copy::PR_ACTION_CHECKS_FORK,
             check_runs: &[],
             now_seconds: 0,
             ci: None,

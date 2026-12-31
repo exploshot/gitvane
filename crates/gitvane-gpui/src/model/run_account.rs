@@ -36,7 +36,7 @@ impl RunAccount {
     }
 }
 
-fn unavailable(antigravity: AntigravityAvailability) -> Option<&'static str> {
+fn unavailable(antigravity: AntigravityAvailability) -> Option<::texts::Text> {
     match antigravity {
         AntigravityAvailability::Ready => None,
         AntigravityAvailability::DownloadRequired => {
@@ -57,7 +57,7 @@ pub fn run_accounts(
             let missing = (account.tool == AccountToolKind::Antigravity)
                 .then(|| unavailable(antigravity))
                 .flatten();
-            RunAccount::of(account, missing)
+            RunAccount::of(account, missing.map(|text| text.as_str()))
         })
         .collect()
 }
@@ -65,7 +65,7 @@ pub fn run_accounts(
 pub fn account_name<'a>(accounts: &'a [RunAccount], id: &AccountId) -> &'a str {
     match accounts.iter().find(|account| &account.id == id) {
         Some(account) => &account.name,
-        None => copy::RUN_ACCOUNT_MISSING,
+        None => copy::RUN_ACCOUNT_MISSING.as_str(),
     }
 }
 

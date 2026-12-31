@@ -351,7 +351,7 @@ fn the_fetch_button_brings_the_new_commit_from_the_remote() {
     let answered = repository_mount::polled(window, |window| {
         messages.read_with(&*window, |messages, _| {
             messages.entries().iter().any(|entry| {
-                entry.summary == gitvane_gpui::copy::FETCH_FAILED
+                entry.summary == gitvane_gpui::copy::FETCH_FAILED.as_str()
                     || entry.summary.starts_with("Fetched origin: ")
             })
         })
@@ -375,7 +375,10 @@ fn rejected_push_pull_failure_keeps_dialog_and_does_not_push() {
     let jobs = dashboard.read_with(&*window, |view, _| view.jobs().clone());
     open_rejected_push(window, &jobs);
     let pushes = jobs.read_with(&*window, |jobs, _| {
-        jobs.finished().iter().filter(|job| job.label == gitvane_gpui::copy::JOB_PUSHING).count()
+        jobs.finished()
+            .iter()
+            .filter(|job| job.label == gitvane_gpui::copy::JOB_PUSHING.as_str())
+            .count()
     });
     assert_eq!(pushes, 1);
     git(
@@ -386,14 +389,17 @@ fn rejected_push_pull_failure_keeps_dialog_and_does_not_push() {
     repository_mount::wait_until(window, "pull never settled", |window| {
         jobs.read_with(&*window, |jobs, _| {
             jobs.active_count() == 0
-                && jobs.finished().iter().any(|job| job.label == gitvane_gpui::copy::JOB_PULLING)
+                && jobs
+                    .finished()
+                    .iter()
+                    .any(|job| job.label == gitvane_gpui::copy::JOB_PULLING.as_str())
         })
     });
     assert_eq!(
         jobs.read_with(&*window, |jobs, _| {
             jobs.finished()
                 .iter()
-                .filter(|job| job.label == gitvane_gpui::copy::JOB_PUSHING)
+                .filter(|job| job.label == gitvane_gpui::copy::JOB_PUSHING.as_str())
                 .count()
         }),
         pushes

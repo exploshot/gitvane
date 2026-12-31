@@ -79,7 +79,7 @@ pub struct ReviewSide<'a> {
     pub pending_busy: bool,
     pub pending_stale: bool,
     pub checks: &'a [ReviewCheck],
-    pub checks_empty: &'static str,
+    pub checks_empty: ::texts::Text,
     pub check_runs: &'a [CheckRun],
     pub now_seconds: i64,
     pub ci: Option<&'a CiInsightsBody>,
@@ -233,7 +233,7 @@ fn thread_card(
         .children(face.comments())
 }
 
-const PENDING_REVIEW_SUBMITS: [(ProviderReviewAction, &str, &str, ButtonKind); 3] = [
+const PENDING_REVIEW_SUBMITS: [(ProviderReviewAction, &str, ::texts::Text, ButtonKind); 3] = [
     (
         ProviderReviewAction::Comment,
         REVIEW_PROVIDER_PENDING_COMMENT_ID,
@@ -295,7 +295,7 @@ fn provider_pending_card(
             .child(button(
                 ButtonKind::Secondary,
                 REVIEW_PROVIDER_PENDING_CANCEL_ID,
-                copy::CANCEL,
+                copy::CANCEL.as_str(),
                 action_press_if(!busy, on_action, ReviewAction::CancelDeleteProviderPending),
             ))
     } else {
@@ -874,8 +874,8 @@ fn pending_editor(
             field: review_pending_field_id(index).into(),
             save_id: review_pending_save_id(index).into(),
             cancel_id: review_pending_cancel_id(index).into(),
-            placeholder: copy::REVIEW_PENDING_EDIT_PLACEHOLDER.into(),
-            save_label: copy::REVIEW_PENDING_EDIT_SAVE.into(),
+            placeholder: copy::REVIEW_PENDING_EDIT_PLACEHOLDER.as_str().into(),
+            save_label: copy::REVIEW_PENDING_EDIT_SAVE.as_str().into(),
             cancel_label: copy::CANCEL.into(),
             buffer: edit.buffer,
             height_px: theme::REVIEW_PENDING_EDIT_HEIGHT_PX,
@@ -916,13 +916,13 @@ fn pending_actions(
         .child(button(
             ButtonKind::Secondary,
             review_pending_edit_id(index),
-            copy::REVIEW_PENDING_EDIT,
+            copy::REVIEW_PENDING_EDIT.as_str(),
             action_press_if(enabled, on_action, ReviewAction::BeginDraftEdit(index)),
         ))
         .child(button(
             ButtonKind::Danger,
             review_pending_delete_id(index),
-            copy::REVIEW_PENDING_DELETE,
+            copy::REVIEW_PENDING_DELETE.as_str(),
             action_press_if(enabled, on_action, ReviewAction::DeleteDraftComment(index)),
         ))
 }
@@ -993,7 +993,7 @@ fn pending_footer(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
         .child(
             muted_text(copy::review_pending_count(props.pending.len()))
                 .id(REVIEW_DRAFTS_ID)
-                .hint(copy::REVIEW_DRAFTS_HINT),
+                .hint(copy::REVIEW_DRAFTS_HINT.as_str()),
         )
         .child(div().flex().flex_wrap().items_center().justify_end().gap_2().children(discard))
 }
@@ -1021,7 +1021,7 @@ fn recovery_button(
 fn recovery_panel(controls: &PendingControls, on_action: &ReviewHandler) -> Option<Div> {
     let (notice, actions): (&str, &[DraftRecoveryAction]) = match controls.recovery? {
         DraftRecovery::Unconfirmed => (
-            copy::REVIEW_PENDING_UNCONFIRMED,
+            copy::REVIEW_PENDING_UNCONFIRMED.as_str(),
             &[
                 DraftRecoveryAction::Reconcile,
                 DraftRecoveryAction::Confirm,
@@ -1030,7 +1030,7 @@ fn recovery_panel(controls: &PendingControls, on_action: &ReviewHandler) -> Opti
             ],
         ),
         DraftRecovery::Interrupted => (
-            copy::REVIEW_PENDING_INTERRUPTED,
+            copy::REVIEW_PENDING_INTERRUPTED.as_str(),
             &[DraftRecoveryAction::Reconcile, DraftRecoveryAction::Discard],
         ),
     };

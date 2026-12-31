@@ -1,3 +1,4 @@
+use crate::copy;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 use clap::Subcommand;
@@ -9,15 +10,8 @@ const LIST_COMMAND: &str = "code-note.list";
 const ADD_COMMAND: &str = "code-note.add";
 const EDIT_COMMAND: &str = "code-note.edit";
 const REMOVE_COMMAND: &str = "code-note.remove";
-const ADD_COMPLETE: &str = "Added note";
-const EDIT_COMPLETE: &str = "Edited note";
-const REMOVE_COMPLETE: &str = "Removed note";
-const DOCUMENT_LABEL: &str = "document";
-const OLDER_VERSION: &str = "written for an older version";
 const NEED_TERMINAL: &str =
     "agents cannot write notes through gv; adding, changing or removing a note needs a terminal";
-const AGENT_LABEL: &str = "written by an agent:";
-const UNKNOWN_DEVICE: &str = "unknown device";
 const PATH_HELP: &str = "Repository-relative file path";
 const ID_HELP: &str = "Note identifier";
 const TEXT_HELP: &str = "Note text";
@@ -63,18 +57,18 @@ fn place(held: &AuthoredCodeNote) -> String {
 }
 
 fn listing_text(listing: &CodeNoteListing) -> String {
-    let mut text = format!("{DOCUMENT_LABEL} {}\n", listing.document);
+    let mut text = format!("{}\n", copy::code_note_document(&listing.document));
     for entry in &listing.notes {
         let held = &entry.held;
         text.push_str(&format!("{} {} {}\n", held.note.id, place(held), held.device_id));
         if entry.older_version {
-            text.push_str(&format!("  ({OLDER_VERSION})\n"));
+            text.push_str(&format!("  ({})\n", copy::CODE_NOTE_OLDER));
         }
         if let Some(agent) = &held.note.agent {
-            text.push_str(&format!("  ({AGENT_LABEL} {})\n", shown_text(agent)));
+            text.push_str(&format!("  ({})\n", copy::code_note_agent(shown_text(agent))));
         }
         if entry.unknown_device {
-            text.push_str(&format!("  ({UNKNOWN_DEVICE})\n"));
+            text.push_str(&format!("  ({})\n", copy::CODE_NOTE_UNKNOWN_DEVICE));
         }
         for line in held.note.text.lines() {
             text.push_str(&format!("  {line}\n"));
@@ -83,8 +77,13 @@ fn listing_text(listing: &CodeNoteListing) -> String {
     text
 }
 
-fn changed(command: &'static str, label: &str, held: &AuthoredCodeNote) -> Result<Output, Failure> {
-    Output::new(command, held, format!("{label} {} {}\n", held.note.id, place(held)))
+fn changed(
+    command: &'static str,
+    held: &AuthoredCodeNote,
+    line: impl FnOnce(String, String) -> String,
+) -> Result<Output, Failure> {
+    let line = line(held.note.id.to_string(), place(held));
+    Output::new(command, held, format!("{line}\n"))
 }
 
 pub async fn run(command: CodeNoteCommand, target: &Target) -> Result<Output, Failure> {
@@ -106,13 +105,13 @@ pub async fn run(command: CodeNoteCommand, target: &Target) -> Result<Output, Fa
         CodeNoteCommand::Add { path, text, line, end_line } => {
             let lines = line_range(line, end_line);
             let draft = CodeNoteDraft { path, lines, text, agent: None, checked: None };
-            changed(ADD_COMMAND, ADD_COMPLETE, &notes.add(&vault, draft)?)
+            changed(ADD_COMMAND, &notes.add(&vault, draft)?, copy::code_note_added)
         }
         CodeNoteCommand::Edit { id, text } => {
-            changed(EDIT_COMMAND, EDIT_COMPLETE, &notes.edit(&vault, &id, text)?)
+            changed(EDIT_COMMAND, &notes.edit(&vault, &id, text)?, copy::code_note_edited)
         }
         CodeNoteCommand::Remove { id } => {
-            changed(REMOVE_COMMAND, REMOVE_COMPLETE, &notes.remove(&vault, &id)?)
+            changed(REMOVE_COMMAND, &notes.remove(&vault, &id)?, copy::code_note_removed)
         }
     }
 }

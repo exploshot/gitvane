@@ -72,7 +72,7 @@ fn device_row(
                 label: copy::space_device(&entry.label, *device),
                 own: yours,
             };
-            control(label, &entry.device_id, true, on_action, SpaceAction::Open(step))
+            control(label.as_str(), &entry.device_id, true, on_action, SpaceAction::Open(step))
         });
     let ownership = match (this_device, yours) {
         (true, _) => Some(copy::SPACE_GROUP_DEVICE),
@@ -103,7 +103,8 @@ fn open_items(space: &SpaceRow, ready: bool, on_action: &Handler) -> Vec<AnyElem
             scope: scope.clone(),
         };
         let label = copy::SPACE_TAKE_VERSION;
-        let take = control(label, &conflict.name, ready, on_action, SpaceAction::Open(step));
+        let take =
+            control(label.as_str(), &conflict.name, ready, on_action, SpaceAction::Open(step));
         let heading = RowHeading::new(scope, &copy::ABOUT_ROW_SPACE_CONFLICT);
         let state = muted_text(copy::SPACE_CONFLICT_LINE).into_any_element();
         row(&conflict.name, heading, Some(state), [take])
@@ -115,7 +116,8 @@ fn open_items(space: &SpaceRow, ready: bool, on_action: &Handler) -> Vec<AnyElem
             label: copy::space_device(&entry.label, *device),
         };
         let label = copy::SPACE_DROP_TRUST;
-        let forget = control(label, &entry.device_id, ready, on_action, SpaceAction::Open(step));
+        let forget =
+            control(label.as_str(), &entry.device_id, ready, on_action, SpaceAction::Open(step));
         let heading = RowHeading::new(entry.label.clone(), &copy::ABOUT_ROW_SPACE_TRUSTED);
         let state = muted_text(copy::SPACE_TRUSTED_LINE).into_any_element();
         row(&entry.device_id, heading, Some(state), [forget])
@@ -172,16 +174,16 @@ fn space_group(model: &SpacesModel, space: &SpaceRow, on_action: &Handler) -> An
     let add =
         SpaceAction::Open(SpaceStep::AddDevice { space: space.space, seats: space.seats(own) });
     let actions = layout::inline(layout::LOOSE).py_3().children([
-        control(copy::SPACE_ADD_DEVICE, &id, admin, on_action, add),
+        control(copy::SPACE_ADD_DEVICE.as_str(), &id, admin, on_action, add),
         control(
-            copy::SPACE_NEW_RECOVERY,
+            copy::SPACE_NEW_RECOVERY.as_str(),
             &id,
             admin,
             on_action,
             SpaceAction::NewRecoveryCode(space.space),
         ),
         control(
-            copy::SPACE_DELETE_OR_LEAVE,
+            copy::SPACE_DELETE_OR_LEAVE.as_str(),
             &id,
             own.is_some(),
             on_action,
@@ -228,8 +230,8 @@ fn device_group(
         | GitVaneConnectionState::Denied
         | GitVaneConnectionState::Expired
         | GitVaneConnectionState::Cancelled => Some(control(
-            copy::ACCOUNT_GITVANE_CONNECT,
-            copy::SPACE_ACCOUNT_TITLE,
+            copy::ACCOUNT_GITVANE_CONNECT.as_str(),
+            copy::SPACE_ACCOUNT_TITLE.as_str(),
             true,
             on_action,
             open,
@@ -237,22 +239,22 @@ fn device_group(
         GitVaneConnectionState::Pending
         | GitVaneConnectionState::Connected
         | GitVaneConnectionState::Revoked => Some(control(
-            copy::SPACE_OPEN_ACCOUNTS,
-            copy::SPACE_ACCOUNT_TITLE,
+            copy::SPACE_OPEN_ACCOUNTS.as_str(),
+            copy::SPACE_ACCOUNT_TITLE.as_str(),
             true,
             on_action,
             open,
         )),
     };
     let account_row = row(
-        copy::SPACE_ACCOUNT_TITLE,
+        copy::SPACE_ACCOUNT_TITLE.as_str(),
         RowHeading::new(copy::SPACE_ACCOUNT_TITLE, &copy::ABOUT_ROW_SPACE_ACCOUNT),
         Some(muted_text(copy::gitvane_state_line(account)).into_any_element()),
         control,
     );
     let fingerprint = own.map(|own| {
         row(
-            copy::SPACE_FINGERPRINT_TITLE,
+            copy::SPACE_FINGERPRINT_TITLE.as_str(),
             RowHeading::new(copy::SPACE_FINGERPRINT_TITLE, &copy::ABOUT_ROW_SPACE_FINGERPRINT),
             Some(mono_text(copy::space_fingerprint(own), theme::palette().text).into_any_element()),
             [],
@@ -266,9 +268,9 @@ pub fn space_page(model: &SpacesModel, on_action: &Handler) -> Div {
     let page = copy::SPACE_GROUP_SPACES;
     let Some(overview) = &model.overview else {
         let retry = !model.loading;
-        return muted_row(copy::JOB_SPACE_LOADING).child(control(
-            copy::SPACE_RETRY,
-            page,
+        return muted_row(copy::JOB_SPACE_LOADING.as_str()).child(control(
+            copy::SPACE_RETRY.as_str(),
+            page.as_str(),
             retry,
             on_action,
             SpaceAction::Reload,
@@ -279,8 +281,8 @@ pub fn space_page(model: &SpacesModel, on_action: &Handler) -> Div {
         control(label, target, ready, on_action, SpaceAction::Open(step))
     };
     let controls = layout::inline(layout::LOOSE)
-        .child(open(copy::SPACE_CREATE, page, SpaceStep::Create))
-        .child(open(copy::SPACE_JOIN, page, SpaceStep::JoinName))
+        .child(open(copy::SPACE_CREATE.as_str(), page.as_str(), SpaceStep::Create))
+        .child(open(copy::SPACE_JOIN.as_str(), page.as_str(), SpaceStep::JoinName))
         .child(space_link_offer(model, on_action));
     let empty = overview.spaces.is_empty().then(|| muted_row(copy::SPACE_NONE).into_any_element());
     let heading =
@@ -292,7 +294,7 @@ pub fn space_page(model: &SpacesModel, on_action: &Handler) -> Div {
                 &id,
                 RowHeading::new(copy::space_name(*space), &copy::ABOUT_ROW_SPACE_ELSEWHERE),
                 None,
-                [open(copy::SPACE_USE_RECOVERY, &id, step)],
+                [open(copy::SPACE_USE_RECOVERY.as_str(), &id, step)],
             )
         });
         settings_group(copy::SPACE_GROUP_ELSEWHERE, None, rows).into_any_element()
@@ -309,7 +311,7 @@ pub fn space_link_offer(model: &SpacesModel, on_action: &Handler) -> AnyElement 
     let label = copy::SPACE_LINK_OPEN;
     let press =
         model.link_offer().and_then(|step| press(action_click(on_action, SpaceAction::Open(step))));
-    text_action(space_control_id(label, label), label, press).into_any_element()
+    text_action(space_control_id(&label, &label), label, press).into_any_element()
 }
 
 pub fn space_link_group(model: &SpacesModel, path: &str, on_action: &Handler) -> Option<Div> {
@@ -319,10 +321,10 @@ pub fn space_link_group(model: &SpacesModel, path: &str, on_action: &Handler) ->
         control(label, path, enabled, on_action, SpaceAction::Open(step))
     };
     let unlink = |allow_git| SpaceStep::Unlink { path: path.to_owned(), allow_git };
-    let link = step(copy::SPACE_LINK, linkable, SpaceStep::link(path, spaces));
+    let link = step(copy::SPACE_LINK.as_str(), linkable, SpaceStep::link(path, spaces));
     let (title, about, controls) = match model.links.get(path)? {
         RepositoryLink::Linked { space, programmes } => {
-            let unlink = step(copy::SPACE_UNLINK, true, unlink(false));
+            let unlink = step(copy::SPACE_UNLINK.as_str(), true, unlink(false));
             let (about, label) = match programmes {
                 true => (&copy::ABOUT_SPACE_LINKED, copy::SPACE_WITHDRAW_PROGRAMMES),
                 false => (&copy::ABOUT_SPACE_LINKED_REVIEWS, copy::SPACE_SHARE_PROGRAMMES),
@@ -332,13 +334,13 @@ pub fn space_link_group(model: &SpacesModel, path: &str, on_action: &Handler) ->
                 path: path.to_owned(),
                 shared: !programmes,
             };
-            let share = control(label, path, true, on_action, share);
+            let share = control(label.as_str(), path, true, on_action, share);
             (copy::space_name(*space), about, vec![share, unlink])
         }
         RepositoryLink::Unlinked => (
             copy::SPACE_LINK_GROUP.to_owned(),
             &copy::ABOUT_SPACE_UNLINKED,
-            vec![link, step(copy::SPACE_ALLOW_GIT, true, unlink(true))],
+            vec![link, step(copy::SPACE_ALLOW_GIT.as_str(), true, unlink(true))],
         ),
         RepositoryLink::NotLinked => (
             copy::SPACE_LINK_GROUP.to_owned(),
@@ -347,6 +349,6 @@ pub fn space_link_group(model: &SpacesModel, path: &str, on_action: &Handler) ->
         ),
     };
     let heading = RowHeading::new(title, about);
-    let row = row(copy::SPACE_LINK_GROUP, heading, None, controls);
+    let row = row(copy::SPACE_LINK_GROUP.as_str(), heading, None, controls);
     Some(settings_group(copy::SPACE_LINK_GROUP, None, [row]))
 }

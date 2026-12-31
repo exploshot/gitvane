@@ -31,7 +31,7 @@ use crate::molecules::{
 use crate::organisms::modal_bar;
 use crate::theme;
 
-const AGENT_STEPS: [(&str, &[FlowNodeType]); 3] = [
+const AGENT_STEPS: [(::texts::Text, &[FlowNodeType]); 3] = [
     (
         copy::FLOW_GROUP_AGENTS,
         &[FlowNodeType::AgentsPlan, FlowNodeType::AgentsRun, FlowNodeType::AgentsReview],
@@ -46,7 +46,7 @@ const AGENT_STEPS: [(&str, &[FlowNodeType]); 3] = [
         ],
     ),
 ];
-const RELEASE_STEPS: [(&str, &[FlowNodeType]); 1] = [(
+const RELEASE_STEPS: [(::texts::Text, &[FlowNodeType]); 1] = [(
     copy::RELEASE_FLOW_TITLE,
     &[
         FlowNodeType::ReleaseFetch,
@@ -57,9 +57,9 @@ const RELEASE_STEPS: [(&str, &[FlowNodeType]); 1] = [(
     ],
 )];
 
-const TRIGGER_STEPS: [(&str, &[FlowNodeType]); 1] =
+const TRIGGER_STEPS: [(::texts::Text, &[FlowNodeType]); 1] =
     [(copy::FLOW_GROUP_START, &[FlowNodeType::PackageReceived])];
-const RELEASE_FINISH_STEPS: [(&str, &[FlowNodeType]); 1] =
+const RELEASE_FINISH_STEPS: [(::texts::Text, &[FlowNodeType]); 1] =
     [(copy::FLOW_GROUP_FINISH, &[FlowNodeType::DeliveryCleanup])];
 
 struct Sheet {
@@ -93,7 +93,7 @@ fn shell(window: Sheet, focus: &FocusHandle, on_action: &ActionHandler<FlowActio
         .size(window.size.0, window.size.1)
         .title(window.title)
         .header_extra(window.info)
-        .close(on_action, [FLOW_WINDOW_CLOSE_ID, copy::FLOW_STEP_CLOSE], window.close)
+        .close(on_action, [FLOW_WINDOW_CLOSE_ID, copy::FLOW_STEP_CLOSE.as_str()], window.close)
         .body(body)
         .footer(window.footer)
         .show()
@@ -182,7 +182,7 @@ fn add_step(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> 
             let label = flow_step_name(kind);
             button(
                 ButtonKind::Secondary,
-                flow_action_id(label, copy::FLOW_PALETTE_TITLE),
+                flow_action_id(label.as_str(), copy::FLOW_PALETTE_TITLE.as_str()),
                 label,
                 action_press(on_action, FlowAction::AddNode(kind)),
             )
@@ -191,20 +191,21 @@ fn add_step(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> 
             .child(muted_text(title))
             .child(layout::wrap(layout::NORMAL).children(choices))
     }));
-    let mut window = sheet(copy::FLOW_PALETTE_TITLE, body, footer(copy::CANCEL, None, on_action));
+    let mut window =
+        sheet(copy::FLOW_PALETTE_TITLE, body, footer(copy::CANCEL.as_str(), None, on_action));
     window.info = Some(info_hint(FLOW_ADD_HINT_ID, copy::FLOW_PALETTE_TITLE, copy::FLOW_ADD_HINT));
     Some(window)
 }
 
-const fn release_field(field: ReleaseField) -> (&'static str, &'static str) {
+fn release_field(field: ReleaseField) -> (&'static str, &'static str) {
     match field {
-        ReleaseField::Remote => ("flow-release-remote", copy::FLOW_RELEASE_REMOTE),
-        ReleaseField::From => ("flow-release-from", copy::FLOW_RELEASE_FROM),
-        ReleaseField::To => ("flow-release-to", copy::FLOW_RELEASE_TO),
-        ReleaseField::Branch => ("flow-release-branch", copy::FLOW_RELEASE_BRANCH),
-        ReleaseField::Command => ("flow-release-command", copy::FLOW_RELEASE_COMMAND),
-        ReleaseField::Message => ("flow-release-message", copy::FLOW_RELEASE_MESSAGE),
-        ReleaseField::Timeout => ("flow-release-timeout", copy::FLOW_RELEASE_TIMEOUT),
+        ReleaseField::Remote => ("flow-release-remote", copy::FLOW_RELEASE_REMOTE.as_str()),
+        ReleaseField::From => ("flow-release-from", copy::FLOW_RELEASE_FROM.as_str()),
+        ReleaseField::To => ("flow-release-to", copy::FLOW_RELEASE_TO.as_str()),
+        ReleaseField::Branch => ("flow-release-branch", copy::FLOW_RELEASE_BRANCH.as_str()),
+        ReleaseField::Command => ("flow-release-command", copy::FLOW_RELEASE_COMMAND.as_str()),
+        ReleaseField::Message => ("flow-release-message", copy::FLOW_RELEASE_MESSAGE.as_str()),
+        ReleaseField::Timeout => ("flow-release-timeout", copy::FLOW_RELEASE_TIMEOUT.as_str()),
     }
 }
 
@@ -242,7 +243,7 @@ fn settings(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> 
     let runs_agents = node.kind == FlowNodeType::AgentsRun;
     let provider = match node.settings.provider.as_deref() {
         Some(provider) => agent_name(provider, &model.accounts),
-        None => copy::FLOW_INSPECTOR_PROVIDER_NONE,
+        None => copy::FLOW_INSPECTOR_PROVIDER_NONE.as_str(),
     };
     let agent = runs_agents.then(|| {
         let agents = FLOW_AGENT_CHOICES.iter().map(|agent| {
@@ -254,7 +255,7 @@ fn settings(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> 
         });
         select_row(
             FLOW_PROVIDER_ID,
-            copy::FLOW_INSPECTOR_PROVIDER,
+            copy::FLOW_INSPECTOR_PROVIDER.as_str(),
             provider.to_owned(),
             SelectState { open: model.agent_menu, enabled: true },
             FlowAction::SetAgentMenu,
@@ -267,23 +268,27 @@ fn settings(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> 
             model,
             FlowField::NodeRole,
             FLOW_ROLE_ID,
-            copy::FLOW_INSPECTOR_ROLE,
-            copy::FLOW_INSPECTOR_ROLE_PLACEHOLDER,
+            copy::FLOW_INSPECTOR_ROLE.as_str(),
+            copy::FLOW_INSPECTOR_ROLE_PLACEHOLDER.as_str(),
             None,
             on_action,
         )
     });
     let entries = [
-        (FlowStepper::Concurrency, copy::FLOW_DETAIL_CONCURRENCY, FLOW_STEPPER_CONCURRENCY_KEY),
-        (FlowStepper::Attempts, copy::FLOW_DETAIL_ATTEMPTS, FLOW_STEPPER_ATTEMPTS_KEY),
+        (
+            FlowStepper::Concurrency,
+            copy::FLOW_DETAIL_CONCURRENCY.as_str(),
+            FLOW_STEPPER_CONCURRENCY_KEY,
+        ),
+        (FlowStepper::Attempts, copy::FLOW_DETAIL_ATTEMPTS.as_str(), FLOW_STEPPER_ATTEMPTS_KEY),
     ];
     let body = layout::column(layout::NORMAL)
         .child(field(
             model,
             FlowField::NodeLabel,
             FLOW_LABEL_ID,
-            copy::FLOW_INSPECTOR_LABEL,
-            copy::FLOW_INSPECTOR_LABEL_PLACEHOLDER,
+            copy::FLOW_INSPECTOR_LABEL.as_str(),
+            copy::FLOW_INSPECTOR_LABEL_PLACEHOLDER.as_str(),
             None,
             on_action,
         ))
@@ -293,24 +298,42 @@ fn settings(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> 
         .children(
             node.settings.release.as_ref().map(|release| release_fields(model, release, on_action)),
         );
-    let apply =
-        primary(FLOW_WINDOW_APPLY_ID, copy::FLOW_APPLY, true, FlowAction::ApplyWindow, on_action);
-    Some(sheet(copy::FLOW_STEP_SETTINGS, body, footer(copy::CANCEL, Some(apply), on_action)))
+    let apply = primary(
+        FLOW_WINDOW_APPLY_ID,
+        copy::FLOW_APPLY.as_str(),
+        true,
+        FlowAction::ApplyWindow,
+        on_action,
+    );
+    Some(sheet(
+        copy::FLOW_STEP_SETTINGS.as_str(),
+        body,
+        footer(copy::CANCEL.as_str(), Some(apply), on_action),
+    ))
 }
 
 fn limits(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Option<Sheet> {
     let entries = [
-        (FlowStepper::MaxParallel, copy::FLOW_DETAIL_MAX_PARALLEL, FLOW_STEPPER_PARALLEL_KEY),
-        (FlowStepper::MaxSteps, copy::FLOW_DETAIL_MAX_STEPS, FLOW_STEPPER_STEPS_KEY),
+        (
+            FlowStepper::MaxParallel,
+            copy::FLOW_DETAIL_MAX_PARALLEL.as_str(),
+            FLOW_STEPPER_PARALLEL_KEY,
+        ),
+        (FlowStepper::MaxSteps, copy::FLOW_DETAIL_MAX_STEPS.as_str(), FLOW_STEPPER_STEPS_KEY),
     ];
     let body =
         layout::column(layout::NORMAL).children(steps(model.working()?, None, &entries, on_action));
-    let apply =
-        primary(FLOW_WINDOW_APPLY_ID, copy::FLOW_APPLY, true, FlowAction::ApplyWindow, on_action);
+    let apply = primary(
+        FLOW_WINDOW_APPLY_ID,
+        copy::FLOW_APPLY.as_str(),
+        true,
+        FlowAction::ApplyWindow,
+        on_action,
+    );
     Some(sheet(
-        copy::FLOW_INSPECTOR_LIMITS_TITLE,
+        copy::FLOW_INSPECTOR_LIMITS_TITLE.as_str(),
         body,
-        footer(copy::CANCEL, Some(apply), on_action),
+        footer(copy::CANCEL.as_str(), Some(apply), on_action),
     ))
 }
 
@@ -328,12 +351,16 @@ fn connect(
     let body = layout::column(layout::COMPACT).children(targets.map(|node| {
         button(
             ButtonKind::Secondary,
-            flow_action_id(&node.id, copy::FLOW_CONNECT),
-            node.label.clone(),
+            flow_action_id(&node.id, copy::FLOW_CONNECT.as_str()),
+            copy::step_name(&node.id, &node.label),
             action_press(on_action, FlowAction::ConnectTo(node.id.clone())),
         )
     }));
-    Some(sheet(copy::flow_connect_title(outcome), body, footer(copy::CANCEL, None, on_action)))
+    Some(sheet(
+        copy::flow_connect_title(outcome),
+        body,
+        footer(copy::CANCEL.as_str(), None, on_action),
+    ))
 }
 
 fn new_flow(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Sheet {
@@ -350,12 +377,12 @@ fn new_flow(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> 
         layout::column(layout::NORMAL).child(labeled_input(copy::FLOW_NAME_PLACEHOLDER, name));
     let create = primary(
         FLOW_CREATE_ID,
-        copy::FLOW_CREATE,
+        copy::FLOW_CREATE.as_str(),
         model.can_create(),
         FlowAction::Create,
         on_action,
     );
-    sheet(copy::FLOWS_NEW, body, footer(copy::CANCEL, Some(create), on_action))
+    sheet(copy::FLOWS_NEW, body, footer(copy::CANCEL.as_str(), Some(create), on_action))
 }
 
 fn import(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Sheet {
@@ -363,8 +390,8 @@ fn import(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Sh
         model,
         FlowField::ImportText,
         FLOW_IMPORT_TEXT_ID,
-        copy::FLOWS_IMPORT_TEXT_LABEL,
-        copy::FLOWS_IMPORT_TEXT_PLACEHOLDER,
+        copy::FLOWS_IMPORT_TEXT_LABEL.as_str(),
+        copy::FLOWS_IMPORT_TEXT_PLACEHOLDER.as_str(),
         Some(theme::FLOW_IMPORT_TEXT_MIN_HEIGHT_PX),
         on_action,
     );
@@ -376,13 +403,13 @@ fn import(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Sh
     );
     let submit = primary(
         FLOW_IMPORT_SUBMIT_ID,
-        copy::FLOWS_IMPORT,
+        copy::FLOWS_IMPORT.as_str(),
         model.can_import(),
         FlowAction::SubmitImport,
         on_action,
     );
     let body = layout::column(layout::NORMAL).child(input).child(layout::row(px(0.0)).child(file));
-    sheet(copy::FLOW_IMPORT_TITLE, body, footer(copy::CANCEL, Some(submit), on_action))
+    sheet(copy::FLOW_IMPORT_TITLE, body, footer(copy::CANCEL.as_str(), Some(submit), on_action))
 }
 
 fn text_view(
@@ -393,8 +420,11 @@ fn text_view(
     let color = theme::palette().text;
     let lines = model.text(FlowField::Yaml).lines().map(|line| mono_text(line.to_owned(), color));
     let body = layout::column(px(0.0)).children(lines);
-    let mut window =
-        sheet(copy::flow_text_title(number), body, footer(copy::FLOW_STEP_CLOSE, None, on_action));
+    let mut window = sheet(
+        copy::flow_text_title(number),
+        body,
+        footer(copy::FLOW_STEP_CLOSE.as_str(), None, on_action),
+    );
     window.size = (theme::AGENT_WIDE_WINDOW_WIDTH_PX, theme::AGENT_WIDE_WINDOW_HEIGHT_PX);
     window
 }
@@ -404,17 +434,22 @@ fn text_edit(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) ->
         model,
         FlowField::Yaml,
         FLOW_YAML_ID,
-        copy::FLOWS_IMPORT_TEXT_LABEL,
-        copy::FLOWS_IMPORT_TEXT_PLACEHOLDER,
+        copy::FLOWS_IMPORT_TEXT_LABEL.as_str(),
+        copy::FLOWS_IMPORT_TEXT_PLACEHOLDER.as_str(),
         Some(theme::FLOW_YAML_HEIGHT_PX),
         on_action,
     );
-    let apply =
-        primary(FLOW_YAML_APPLY_ID, copy::FLOW_APPLY, true, FlowAction::ApplyYaml, on_action);
+    let apply = primary(
+        FLOW_YAML_APPLY_ID,
+        copy::FLOW_APPLY.as_str(),
+        true,
+        FlowAction::ApplyYaml,
+        on_action,
+    );
     let mut window = sheet(
         copy::FLOW_YAML_SHOW,
         layout::column(layout::NORMAL).child(input),
-        footer(copy::CANCEL, Some(apply), on_action),
+        footer(copy::CANCEL.as_str(), Some(apply), on_action),
     );
     window.size = (theme::AGENT_WIDE_WINDOW_WIDTH_PX, theme::AGENT_WIDE_WINDOW_HEIGHT_PX);
     window
@@ -449,7 +484,11 @@ fn details(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> O
         .children(plan)
         .child(muted_text(copy::FLOW_ALL_EVENTS))
         .children(rows);
-    Some(sheet(copy::FLOW_DETAILS_TITLE, body, footer(copy::FLOW_STEP_CLOSE, None, on_action)))
+    Some(sheet(
+        copy::FLOW_DETAILS_TITLE,
+        body,
+        footer(copy::FLOW_STEP_CLOSE.as_str(), None, on_action),
+    ))
 }
 
 fn run_branch(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div {
@@ -471,20 +510,23 @@ fn run_field(
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
     let (id, label, placeholder, height_px) = match item {
-        RunField::Title => {
-            (FLOW_RUN_TITLE_ID, copy::FLOW_RUN_TITLE_LABEL, copy::FLOW_RUN_TITLE_PLACEHOLDER, None)
-        }
+        RunField::Title => (
+            FLOW_RUN_TITLE_ID,
+            copy::FLOW_RUN_TITLE_LABEL.as_str(),
+            copy::FLOW_RUN_TITLE_PLACEHOLDER.as_str(),
+            None,
+        ),
         RunField::Brief => (
             FLOW_RUN_BRIEF_ID,
-            copy::FLOW_RUN_BRIEF_LABEL,
-            copy::FLOW_RUN_BRIEF_PLACEHOLDER,
+            copy::FLOW_RUN_BRIEF_LABEL.as_str(),
+            copy::FLOW_RUN_BRIEF_PLACEHOLDER.as_str(),
             Some(theme::FLOW_RUN_BRIEF_MIN_HEIGHT_PX),
         ),
         RunField::TargetBranch => return run_branch(model, on_action),
         RunField::Plan => (
             FLOW_RUN_PLAN_ID,
-            copy::FLOW_RUN_PLAN_LABEL,
-            copy::FLOW_RUN_PLAN_PLACEHOLDER,
+            copy::FLOW_RUN_PLAN_LABEL.as_str(),
+            copy::FLOW_RUN_PLAN_PLACEHOLDER.as_str(),
             Some(theme::FLOW_RUN_PLAN_MIN_HEIGHT_PX),
         ),
     };
@@ -539,18 +581,18 @@ fn run_dialog(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -
         .child(button(
             ButtonKind::Secondary,
             FLOW_RUN_CANCEL_ID,
-            copy::CANCEL,
+            copy::CANCEL.as_str(),
             action_press(on_action, FlowAction::CloseRun),
         ))
         .child(primary(
             FLOW_RUN_START_ID,
-            copy::FLOW_RUN_START,
+            copy::FLOW_RUN_START.as_str(),
             model.can_start(),
             FlowAction::StartRun,
             on_action,
         ));
-    let name = model.selected().map(|summary| summary.name.as_str());
-    let mut window = sheet(copy::flow_run_title(name), body, footer);
+    let name = model.selected().map(|summary| copy::flow_name(&summary.id, &summary.name));
+    let mut window = sheet(copy::flow_run_title(name.as_deref()), body, footer);
     window.size = (theme::AGENT_WINDOW_WIDTH_PX, theme::AGENT_WIDE_WINDOW_HEIGHT_PX);
     window.selector = FLOW_RUN_DIALOG_SELECTOR;
     window.close = FlowAction::HideRun;

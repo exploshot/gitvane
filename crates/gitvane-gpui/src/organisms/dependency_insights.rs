@@ -73,14 +73,15 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
         DependencyInventoryBody::Loading => skeleton_block(&theme::PR_SKELETON_ROW_WIDTHS),
         DependencyInventoryBody::Blank => div(),
         DependencyInventoryBody::Unavailable(line) => {
-            empty(line, copy::DEPENDENCY_UNAVAILABLE_DETAIL)
+            empty(line, copy::DEPENDENCY_UNAVAILABLE_DETAIL.as_str())
         }
-        DependencyInventoryBody::NoManifests => {
-            empty(copy::DEPENDENCY_INVENTORY_NONE, copy::DEPENDENCY_INVENTORY_NONE_DETAIL)
-        }
+        DependencyInventoryBody::NoManifests => empty(
+            copy::DEPENDENCY_INVENTORY_NONE.as_str(),
+            copy::DEPENDENCY_INVENTORY_NONE_DETAIL.as_str(),
+        ),
         DependencyInventoryBody::NoMatches => empty(
-            copy::DEPENDENCY_INVENTORY_EMPTY,
-            copy::DEPENDENCY_INVENTORY_EMPTY_DETAIL,
+            copy::DEPENDENCY_INVENTORY_EMPTY.as_str(),
+            copy::DEPENDENCY_INVENTORY_EMPTY_DETAIL.as_str(),
         )
         .when(props.view.filtered, |empty| {
             empty.child(secondary_button(
@@ -89,15 +90,18 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
                 action_click(on_action, DependencyAction::ClearFilters),
             ))
         }),
-        DependencyInventoryBody::PickBase => {
-            empty(copy::DEPENDENCY_COMPARE_PICK_BASE, copy::DEPENDENCY_COMPARE_PICK_BASE_DETAIL)
-        }
-        DependencyInventoryBody::Identical => {
-            empty(copy::DEPENDENCY_COMPARE_IDENTICAL, copy::DEPENDENCY_COMPARE_IDENTICAL_DETAIL)
-        }
-        DependencyInventoryBody::SameRef => {
-            empty(copy::DEPENDENCY_COMPARE_SAME_REF, copy::DEPENDENCY_COMPARE_SAME_REF_DETAIL)
-        }
+        DependencyInventoryBody::PickBase => empty(
+            copy::DEPENDENCY_COMPARE_PICK_BASE.as_str(),
+            copy::DEPENDENCY_COMPARE_PICK_BASE_DETAIL.as_str(),
+        ),
+        DependencyInventoryBody::Identical => empty(
+            copy::DEPENDENCY_COMPARE_IDENTICAL.as_str(),
+            copy::DEPENDENCY_COMPARE_IDENTICAL_DETAIL.as_str(),
+        ),
+        DependencyInventoryBody::SameRef => empty(
+            copy::DEPENDENCY_COMPARE_SAME_REF.as_str(),
+            copy::DEPENDENCY_COMPARE_SAME_REF_DETAIL.as_str(),
+        ),
         DependencyInventoryBody::Delta { lines, total, first, .. } => table_body(
             dependency_table_header(true, props.view.sort, false, on_action),
             props,

@@ -206,7 +206,7 @@ impl RenderOnce for FullSizeView {
                 copy::FULL_SIZE_COPY,
                 self.source.and_then(|source| {
                     press(move |_, _, cx| {
-                        copy_to_clipboard(source.to_string(), copy::COPIED_SOURCE, cx)
+                        copy_to_clipboard(source.to_string(), copy::COPIED_SOURCE.as_str(), cx)
                     })
                 }),
             ))

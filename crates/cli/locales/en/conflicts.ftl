@@ -1,0 +1,14 @@
+conflicts-title = Merge conflicts
+conflicts-header-path = PATH
+conflicts-header-hunks = HUNKS
+conflicts-none = No conflicts.
+conflicts-structural-title = Structurally resolved
+conflicts-resolved = Resolved { $path }
+conflicts-hunk-lines = Hunk { $number } ({ $path }) lines { $first }-{ $last }
+conflicts-empty-side = (empty)
+conflicts-location = conflicts{ $location }; run `gv conflicts list` to see them all
+conflicts-location-unread = run `gv conflicts list` to see the conflicts; { $reason }
+conflicts-unread = the conflicted paths could not be read: { $detail }
+conflicts-large = large file, { $bytes } bytes: --ours or --theirs
+conflicts-unreadable = unreadable: { $reason }
+conflicts-stored-form = shown as stored by filter { $driver }: --ours or --theirs

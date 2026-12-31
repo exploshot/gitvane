@@ -15,10 +15,22 @@ use crate::model::{DraftEdit, ManagementAction, SubmoduleForm};
 use crate::molecules::labeled_input;
 use crate::theme;
 
-const FIELDS: [(&str, &str, &str); 3] = [
-    (SUBMODULE_FORM_ADDRESS_ID, copy::SUBMODULE_FORM_ADDRESS, symbols::REMOTE_URL_PLACEHOLDER),
-    (SUBMODULE_FORM_FOLDER_ID, copy::SUBMODULE_FORM_FOLDER, symbols::SUBTREE_PREFIX_PLACEHOLDER),
-    (SUBMODULE_FORM_BRANCH_ID, copy::SUBMODULE_FORM_BRANCH, copy::SUBMODULE_BRANCH_PLACEHOLDER),
+const FIELDS: [(&str, ::texts::Text, ::texts::Caption); 3] = [
+    (
+        SUBMODULE_FORM_ADDRESS_ID,
+        copy::SUBMODULE_FORM_ADDRESS,
+        ::texts::Caption::Plain(symbols::REMOTE_URL_PLACEHOLDER),
+    ),
+    (
+        SUBMODULE_FORM_FOLDER_ID,
+        copy::SUBMODULE_FORM_FOLDER,
+        ::texts::Caption::Plain(symbols::SUBTREE_PREFIX_PLACEHOLDER),
+    ),
+    (
+        SUBMODULE_FORM_BRANCH_ID,
+        copy::SUBMODULE_FORM_BRANCH,
+        ::texts::Caption::Key(copy::SUBMODULE_BRANCH_PLACEHOLDER),
+    ),
 ];
 
 pub fn submodule_form_dialog(
@@ -59,7 +71,7 @@ pub fn submodule_form_dialog(
         ))
         .cancel(
             on_action,
-            [SUBMODULE_FORM_CANCEL_ID, copy::CANCEL],
+            [SUBMODULE_FORM_CANCEL_ID, copy::CANCEL.as_str()],
             ManagementAction::CloseForm,
             secondary_button(
                 SUBMODULE_FORM_SUBMIT_ID,

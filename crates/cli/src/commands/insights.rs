@@ -1,4 +1,5 @@
 use crate::commands::pr::linked_account;
+use crate::copy;
 use clap::Subcommand;
 use shared_errors::{Error, InsightUnavailability};
 use shared_types::provider::{ProviderKind, ProviderRepository};
@@ -32,15 +33,12 @@ const PR_MAX_PAGES: u32 = shared_types::PULL_REQUEST_LIST_LIMIT / PR_PAGE_LIMIT;
 const INVALID_PULL_REQUEST_NUMBER: &str = "cached pull request number is invalid";
 const PRS_COMMAND: &str = "insights.prs";
 const PRS_ABOUT: &str = "Summarize synced pull request flow for this repository";
-const AVAILABLE_TEXT: &str = "Repository pull request insights are available.\n";
-const PR_UNAVAILABLE_TEXT: &str = "Repository pull request insights are unavailable.\n";
 const PR_INSIGHTS_CURRENT_DIRECTORY: &str = "pr_insights_current_directory";
 const ACTIVITY_ABOUT: &str =
     "Show the contribution calendar, punch card, volume and largest commits";
 const SECONDS_PER_DAY: u64 = 86400;
 const DEFAULT_DAYS: i64 = 365;
 const DEFAULT_GROUPING: GroupBy = GroupBy::Week;
-const UNAVAILABLE: &str = "Repository activity is unavailable.\n";
 
 crate::value_enum! {
     pub enum GroupBy => ActivityGrouping {
@@ -75,6 +73,10 @@ async fn read_activity(
     Ok(activity)
 }
 
+fn line(text: impl std::fmt::Display) -> String {
+    format!("{text}\n")
+}
+
 async fn activity_for_query(query: ActivityQuery, target: &Target) -> Result<Output, Failure> {
     let activity = match read_activity(query, target).await {
         Ok(activity) => activity,
@@ -82,10 +84,10 @@ async fn activity_for_query(query: ActivityQuery, target: &Target) -> Result<Out
     };
     let text = match &activity {
         RepositoryActivity::Ready { calendar, indexed_count, .. } => {
-            format!("{indexed_count} commits indexed across {} active days\n", calendar.len())
+            line(copy::insights_activity(indexed_count, calendar.len()))
         }
         RepositoryActivity::Building => return Err(result_mismatch(ACTIVITY_COMMAND)),
-        RepositoryActivity::Unavailable { .. } => UNAVAILABLE.to_owned(),
+        RepositoryActivity::Unavailable { .. } => line(copy::INSIGHTS_ACTIVITY_UNAVAILABLE),
     };
     Output::new(ACTIVITY_COMMAND, &activity, text)
 }
@@ -154,7 +156,7 @@ pub fn activity_read_failure(failure: Failure) -> Result<Output, Failure> {
 
 fn unavailable_activity(reason: ActivityUnavailableReason) -> Result<Output, Failure> {
     let activity = RepositoryActivity::Unavailable { reason };
-    Output::new(ACTIVITY_COMMAND, &activity, UNAVAILABLE.to_owned())
+    Output::new(ACTIVITY_COMMAND, &activity, line(copy::INSIGHTS_ACTIVITY_UNAVAILABLE))
 }
 async fn local_prs(global: &GlobalArgs) -> Result<RepositoryPrInsightsState, Failure> {
     if global.repo.is_none() {
@@ -235,10 +237,10 @@ pub async fn prs(global: &GlobalArgs) -> Result<Output, Failure> {
         local_prs(global).await?
     };
     let text = match &state {
-        RepositoryPrInsightsState::Available { .. } => AVAILABLE_TEXT,
-        RepositoryPrInsightsState::Unavailable { .. } => PR_UNAVAILABLE_TEXT,
+        RepositoryPrInsightsState::Available { .. } => copy::INSIGHTS_PRS_AVAILABLE,
+        RepositoryPrInsightsState::Unavailable { .. } => copy::INSIGHTS_PRS_UNAVAILABLE,
     };
-    Output::new(PRS_COMMAND, &state, text.to_owned())
+    Output::new(PRS_COMMAND, &state, line(text))
 }
 
 fn pr_unavailable(unavailability: InsightUnavailability) -> RepositoryPrInsightsState {
@@ -403,28 +405,15 @@ const HOTSPOTS_COMMAND: &str = "insights.hotspots";
 const OWNERS_COMMAND: &str = "insights.owners";
 const COUPLING_COMMAND: &str = "insights.coupling";
 const COUPLING_ABOUT: &str = "Show files that usually change with a repository path";
-const COUPLING_READY: &str = "Coupling based on recent commits";
-const COUPLING_UNAVAILABLE: &str = "Coupling unavailable";
 const PERCENT_SCALE: f64 = 100.0;
 const DEFAULT_WINDOW_SECONDS: i64 = 90 * 24 * 60 * 60;
 const SECONDS_OUT_OF_RANGE: &str = "current time is outside the hotspot window range";
-const UNAVAILABLE_PREFIX: &str = "Unavailable: ";
-const INDEX_BUILDING_TEXT: &str = "Repository history is indexing. Retry shortly.\n";
-const SNAPSHOT_REPLACED_TEXT: &str = "Repository history changed. Retry shortly.\n";
-const NO_OWNER_GAPS_TEXT: &str = "No uncovered hotspot files.\n";
-const OWNER_SYNTAX_UNKNOWN: &str = "ownership syntax unknown";
 const INVALID_COUPLING_COUNTS: &str = "coupling relation has invalid counts";
 const UNSUPPORTED_INSIGHTS_COMMAND: &str = "unsupported insights command";
 
 const COMMAND: &str = "insights.messages";
 const INDEX_WAIT: Duration = Duration::from_secs(3);
-const UNAVAILABLE_TEXT: &str = "Commit-message guidance unavailable.\n";
-const INDEXING_TEXT: &str = "Indexing: commit-message guidance unavailable.\n";
-const NO_HISTORY_TEXT: &str = "No history: commit-message guidance unavailable.\n";
 const SIZE_COMMAND: &str = "insights.size";
-const SIZE_TITLE: &str = "Largest history blobs";
-const SIZE_UNAVAILABLE: &str = "History size audit is unavailable.\n";
-const SIZE_ESTIMATE: &str = "Estimated recoverable bytes for listed unique blobs: ";
 const HEAD_STATE: &str = "HEAD";
 const RETAINED_STATE: &str = "retained at HEAD under another path";
 const HISTORICAL_STATE: &str = "history";
@@ -573,17 +562,16 @@ fn size_unavailable_reason(error: &Failure) -> HistorySizeUnavailable {
 
 fn render(report: MessageInsights) -> Result<Output, Failure> {
     let text = match report.availability {
-        MessageAvailability::Unavailable => UNAVAILABLE_TEXT.to_owned(),
-        MessageAvailability::Indexing => INDEXING_TEXT.to_owned(),
-        MessageAvailability::NoHistory => NO_HISTORY_TEXT.to_owned(),
-        MessageAvailability::Available => format!(
-            "Sampled {} commits; {}% conventional; subject limit {:?}; type {:?}; scope {:?}\n",
+        MessageAvailability::Unavailable => line(copy::INSIGHTS_MESSAGES_UNAVAILABLE),
+        MessageAvailability::Indexing => line(copy::INSIGHTS_MESSAGES_INDEXING),
+        MessageAvailability::NoHistory => line(copy::INSIGHTS_MESSAGES_NO_HISTORY),
+        MessageAvailability::Available => line(copy::insights_messages(
             report.sampled_commits,
             report.conventional_percent,
-            report.subject_limit,
-            report.suggested_type,
-            report.suggested_scope,
-        ),
+            format!("{:?}", report.subject_limit),
+            format!("{:?}", report.suggested_type),
+            format!("{:?}", report.suggested_scope),
+        )),
     };
     Output::new(COMMAND, &report, text)
 }
@@ -661,9 +649,9 @@ pub fn unavailable(reason: HistorySizeUnavailable) -> Result<Output, Failure> {
 
 fn output(outcome: &HistorySizeOutcome) -> Result<Output, Failure> {
     let text = match outcome {
-        HistorySizeOutcome::Unavailable { .. } => SIZE_UNAVAILABLE.to_owned(),
+        HistorySizeOutcome::Unavailable { .. } => line(copy::INSIGHTS_SIZE_UNAVAILABLE),
         HistorySizeOutcome::Ready(report) => {
-            let mut text = format!("{SIZE_TITLE}\n");
+            let mut text = line(copy::INSIGHTS_SIZE_TITLE);
             for blob in &report.blobs {
                 text.push_str(&format!(
                     "{}\t{}\t{}\t{}\t{}\n",
@@ -680,7 +668,7 @@ fn output(outcome: &HistorySizeOutcome) -> Result<Output, Failure> {
                     },
                 ));
             }
-            text.push_str(&format!("{SIZE_ESTIMATE}{}\n", report.estimated_reclaimable_bytes));
+            text.push_str(&line(copy::insights_size_estimate(report.estimated_reclaimable_bytes)));
             text
         }
     };
@@ -739,33 +727,35 @@ pub fn present_owners(gaps: OwnershipGaps) -> Result<Output, Failure> {
     let text = match &gaps {
         OwnershipGaps::Available { files, directories, .. } => {
             if files.is_empty() {
-                NO_OWNER_GAPS_TEXT.to_owned()
+                line(copy::INSIGHTS_NO_OWNER_GAPS)
             } else {
                 let mut text = String::new();
                 for directory in directories {
-                    text.push_str(&format!(
-                        "{}\t{} uncovered hotspot files\n",
-                        directory.path, directory.uncovered_hotspot_files
-                    ));
+                    text.push_str(&line(copy::insights_owner_directory(
+                        &directory.path,
+                        directory.uncovered_hotspot_files,
+                    )));
                 }
                 for file in files {
-                    text.push_str(&format!(
-                        "{}\t+{}\t-{}\t{} commits\n",
-                        file.path, file.insertions, file.deletions, file.commit_count
-                    ));
+                    text.push_str(&line(copy::insights_owner_file(
+                        &file.path,
+                        file.insertions,
+                        file.deletions,
+                        file.commit_count,
+                    )));
                 }
                 text
             }
         }
         OwnershipGaps::Unavailable { reason: SyntaxUnknown } => {
-            format!("{UNAVAILABLE_PREFIX}{OWNER_SYNTAX_UNKNOWN}\n")
+            line(copy::insights_unavailable(copy::INSIGHTS_OWNER_SYNTAX))
         }
         OwnershipGaps::Unavailable { reason: Limited(reason) }
         | OwnershipGaps::RepositoryUnavailable { reason } => {
-            format!("{UNAVAILABLE_PREFIX}{reason}\n")
+            line(copy::insights_unavailable(reason))
         }
-        OwnershipGaps::IndexBuilding => INDEX_BUILDING_TEXT.to_owned(),
-        OwnershipGaps::SnapshotReplaced => SNAPSHOT_REPLACED_TEXT.to_owned(),
+        OwnershipGaps::IndexBuilding => line(copy::INSIGHTS_INDEX_BUILDING),
+        OwnershipGaps::SnapshotReplaced => line(copy::INSIGHTS_SNAPSHOT_REPLACED),
     };
     Output::new(OWNERS_COMMAND, &gaps, text)
 }
@@ -775,15 +765,18 @@ pub fn present(hotspots: FileHotspots) -> Result<Output, Failure> {
         FileHotspots::Available { files, .. } => files
             .iter()
             .map(|file| {
-                format!(
-                    "{}\t+{}\t-{}\t{} commits\t{}\n",
-                    file.path, file.insertions, file.deletions, file.commit_count, file.last_touch
-                )
+                line(copy::insights_hotspot(
+                    &file.path,
+                    file.insertions,
+                    file.deletions,
+                    file.commit_count,
+                    file.last_touch,
+                ))
             })
             .collect(),
-        FileHotspots::Unavailable { reason } => format!("{UNAVAILABLE_PREFIX}{reason}\n"),
-        FileHotspots::IndexBuilding => INDEX_BUILDING_TEXT.to_owned(),
-        FileHotspots::SnapshotReplaced => SNAPSHOT_REPLACED_TEXT.to_owned(),
+        FileHotspots::Unavailable { reason } => line(copy::insights_unavailable(reason)),
+        FileHotspots::IndexBuilding => line(copy::INSIGHTS_INDEX_BUILDING),
+        FileHotspots::SnapshotReplaced => line(copy::INSIGHTS_SNAPSHOT_REPLACED),
     };
     Output::new(HOTSPOTS_COMMAND, &hotspots, text)
 }
@@ -874,24 +867,23 @@ pub fn present_coupling(
     };
     let report = result.coupling_report(&[path.to_owned()])?;
     let text = match &report {
-        CouplingReport::Unavailable { .. } => COUPLING_UNAVAILABLE.to_owned(),
+        CouplingReport::Unavailable { .. } => copy::INSIGHTS_COUPLING_UNAVAILABLE.to_owned(),
         CouplingReport::Ready { unobserved_paths, .. }
             if unobserved_paths.iter().any(|unobserved| unobserved == path) =>
         {
-            COUPLING_UNAVAILABLE.to_owned()
+            copy::INSIGHTS_COUPLING_UNAVAILABLE.to_owned()
         }
         CouplingReport::Ready { relations, .. } => {
-            let mut lines = vec![COUPLING_READY.to_owned()];
+            let mut lines = vec![copy::INSIGHTS_COUPLING_READY.to_owned()];
             for relation in relations {
                 let score = workspace_runtime::repository_insights::relation_score(
                     relation.support,
                     relation.path_commits,
                 )
                 .ok_or_else(|| Error::Validation { reason: INVALID_COUPLING_COUNTS.to_owned() })?;
-                lines.push(format!(
-                    "{}: {:.0}% ({} shared / {} path commits)",
-                    relation.companion,
-                    score * PERCENT_SCALE,
+                lines.push(copy::insights_coupling_line(
+                    &relation.companion,
+                    format!("{:.0}", score * PERCENT_SCALE),
                     relation.support,
                     relation.path_commits,
                 ));
@@ -911,5 +903,5 @@ fn unavailable_for_coupling(error: Failure) -> Result<Output, Failure> {
 
 fn coupling_unavailable(reason: CouplingUnavailableReason) -> Result<Output, Failure> {
     let report = CouplingReport::Unavailable { reason };
-    Output::new(COUPLING_COMMAND, &report, format!("{COUPLING_UNAVAILABLE}\n"))
+    Output::new(COUPLING_COMMAND, &report, line(copy::INSIGHTS_COUPLING_UNAVAILABLE))
 }

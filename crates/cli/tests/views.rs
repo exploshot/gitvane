@@ -2,6 +2,7 @@ use clap::Parser;
 use gitvane_cli::commands::worktree::WorktreeCommand;
 use gitvane_cli::{Cli, Command, views};
 use serde_json::{Value, json};
+use shared_errors::ErrorClass;
 use shared_types::Worktree;
 use std::process::Command as Process;
 use unicode_width::UnicodeWidthStr;
@@ -31,7 +32,10 @@ fn unicode_columns_align_and_untrusted_controls_are_escaped() {
     assert!(output.contains("\\n\\u{1b}[31m\\u{202e}\\u{61c}"));
     assert!(output.contains("/bad\\tpath\\r"));
     assert!(output.chars().all(|c| !c.is_control() || c == '\n'));
-    assert_eq!(views::error("bad\x1b[2J\npath"), "error: bad\\u{1b}[2J\\npath\n");
+    assert_eq!(
+        views::error("refused", ErrorClass::Refused, "bad\x1b[2J\npath"),
+        "error: bad\\u{1b}[2J\\npath\n"
+    );
 }
 
 #[test]

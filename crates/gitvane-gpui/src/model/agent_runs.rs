@@ -81,7 +81,7 @@ pub enum AgentsMode {
 impl AgentsMode {
     pub const EVERY: [Self; 2] = [Self::Runs, Self::Flows];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> ::texts::Text {
         match self {
             Self::Runs => copy::FLOWS_RAIL_RUNS_TITLE,
             Self::Flows => copy::AGENT_RUNS_MODE_FLOWS,
@@ -106,10 +106,10 @@ pub enum AgentWindow {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
     pub enum RunGroup {
-        NeedsYou => (copy::AGENT_RUN_GROUP_NEEDS_YOU,),
-        Active => (copy::AGENT_RUN_GROUP_ACTIVE,),
-        Queued => (copy::AGENT_RUN_GROUP_QUEUED,),
-        Finished => (copy::AGENT_RUN_GROUP_FINISHED,),
+        NeedsYou => (copy::AGENT_RUN_GROUP_NEEDS_YOU.as_str(),),
+        Active => (copy::AGENT_RUN_GROUP_ACTIVE.as_str(),),
+        Queued => (copy::AGENT_RUN_GROUP_QUEUED.as_str(),),
+        Finished => (copy::AGENT_RUN_GROUP_FINISHED.as_str(),),
     }
     title: &'static str = 0;
 }
@@ -143,20 +143,20 @@ impl RunGroup {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum RunControl {
-        Pause => (copy::AGENT_RUN_CONTROL_PAUSE, copy::JOB_PAUSING_AGENT_RUN, "pause"),
-        Resume => (copy::AGENT_RUN_CONTROL_RESUME, copy::JOB_RESUMING_AGENT_RUN, "resume"),
+        Pause => (copy::AGENT_RUN_CONTROL_PAUSE.as_str(), copy::JOB_PAUSING_AGENT_RUN.as_str(), "pause"),
+        Resume => (copy::AGENT_RUN_CONTROL_RESUME.as_str(), copy::JOB_RESUMING_AGENT_RUN.as_str(), "resume"),
         CheckInbox => (
-            copy::AGENT_RUN_CONTROL_CHECK_INBOX,
-            copy::JOB_CHECKING_AGENT_RUN_INBOX,
+            copy::AGENT_RUN_CONTROL_CHECK_INBOX.as_str(),
+            copy::JOB_CHECKING_AGENT_RUN_INBOX.as_str(),
             "check-inbox",
         ),
-        Cancel => (copy::AGENT_RUN_CONTROL_CANCEL, copy::JOB_CANCELLING_AGENT_RUN, "cancel"),
+        Cancel => (copy::AGENT_RUN_CONTROL_CANCEL.as_str(), copy::JOB_CANCELLING_AGENT_RUN.as_str(), "cancel"),
         RunAgain => (
-            copy::AGENT_RUN_CONTROL_RUN_AGAIN,
-            copy::JOB_STARTING_AGENT_RUN,
+            copy::AGENT_RUN_CONTROL_RUN_AGAIN.as_str(),
+            copy::JOB_STARTING_AGENT_RUN.as_str(),
             "run-again",
         ),
-        Publish => (copy::AGENT_RUN_CONTROL_PUBLISH, copy::JOB_PUBLISHING_AGENT_RUN, "publish"),
+        Publish => (copy::AGENT_RUN_CONTROL_PUBLISH.as_str(), copy::JOB_PUBLISHING_AGENT_RUN.as_str(), "publish"),
     }
     label: &'static str = 0;
     job_label: &'static str = 1;
@@ -191,7 +191,7 @@ pub fn run_controls(state: RunState, kind: RunKind) -> Vec<RunControl> {
     }
 }
 
-pub fn run_state_label(state: RunState) -> &'static str {
+pub fn run_state_label(state: RunState) -> ::texts::Text {
     match state {
         RunState::Queued => copy::AGENT_RUN_STATE_QUEUED,
         RunState::WaitingForAccount => copy::AGENT_RUN_STATE_WAITING_FOR_ACCOUNT,
@@ -223,7 +223,7 @@ pub fn run_state_tone(state: RunState) -> BadgeTone {
     }
 }
 
-pub fn run_kind_label(kind: RunKind) -> &'static str {
+pub fn run_kind_label(kind: RunKind) -> ::texts::Text {
     match kind {
         RunKind::LocalTask => copy::AGENT_RUN_KIND_LOCAL_TASK,
         RunKind::Author => copy::AGENT_RUN_KIND_AUTHOR,
@@ -234,7 +234,7 @@ pub fn run_kind_label(kind: RunKind) -> &'static str {
     }
 }
 
-pub fn step_kind_label(kind: RunStepKind) -> &'static str {
+pub fn step_kind_label(kind: RunStepKind) -> ::texts::Text {
     match kind {
         RunStepKind::Admission => copy::AGENT_RUN_STEP_ADMISSION,
         RunStepKind::WorktreeCreate => copy::AGENT_RUN_STEP_WORKTREE_CREATE,
@@ -250,7 +250,7 @@ pub fn step_kind_label(kind: RunStepKind) -> &'static str {
     }
 }
 
-fn worktree_availability_label(availability: AgentHistoryWorktreeAvailability) -> &'static str {
+fn worktree_availability_label(availability: AgentHistoryWorktreeAvailability) -> ::texts::Text {
     match availability {
         AgentHistoryWorktreeAvailability::None => copy::AGENT_RUN_WORKTREE_NONE,
         AgentHistoryWorktreeAvailability::Available => copy::AGENT_RUN_WORKTREE_AVAILABLE,
@@ -301,17 +301,19 @@ pub fn cli_exit_reason(failure: &RunFailure) -> Option<String> {
 pub fn output_note(error: &Error) -> Option<&'static str> {
     let reason = match error {
         Error::AgentRun { reason } => reason,
-        Error::RepositoryNotInSession { .. } => return Some(copy::AGENT_RUNS_NO_OUTPUT),
+        Error::RepositoryNotInSession { .. } => return Some(copy::AGENT_RUNS_NO_OUTPUT.as_str()),
         _ => return None,
     };
     match reason {
         AgentRunError::NoOutput { .. } | AgentRunError::RunFailed { .. } => {
-            Some(copy::AGENT_RUNS_NO_OUTPUT)
+            Some(copy::AGENT_RUNS_NO_OUTPUT.as_str())
         }
         AgentRunError::OutputInvalid { .. } | AgentRunError::OutputTerminalMissing { .. } => {
-            Some(copy::AGENT_RUNS_OUTPUT_REJECTED)
+            Some(copy::AGENT_RUNS_OUTPUT_REJECTED.as_str())
         }
-        AgentRunError::ArtifactReferenceRequired { .. } => Some(copy::AGENT_RUNS_OUTPUT_IN_FILES),
+        AgentRunError::ArtifactReferenceRequired { .. } => {
+            Some(copy::AGENT_RUNS_OUTPUT_IN_FILES.as_str())
+        }
         _ => None,
     }
 }
@@ -337,7 +339,7 @@ fn artifact_rank(kind: &str) -> Option<usize> {
 
 const RUN_OUTPUT_RANK: usize = 0;
 
-const ARTIFACT_NAMES: [(&str, &str); 6] = [
+const ARTIFACT_NAMES: [(&str, ::texts::Text); 6] = [
     (RUN_OUTPUT_ARTIFACT_KIND, copy::AGENT_FILE_OUTPUT),
     (GUEST_SERIAL_ARTIFACT_KIND, copy::AGENT_FILE_MACHINE_CONSOLE),
     (CLI_STDERR_ARTIFACT_KIND, copy::AGENT_FILE_ERRORS),
@@ -384,7 +386,7 @@ pub fn failure_line(failure: &RunFailure) -> String {
         }
         RunFailure::Validation { reason } => {
             return copy::agent_runs_failure_with_detail(
-                copy::AGENT_RUN_FAILURE_VALIDATION,
+                copy::AGENT_RUN_FAILURE_VALIDATION.as_str(),
                 &escape_control(reason),
             );
         }
@@ -439,10 +441,10 @@ super::enum_metadata! {
     #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
     pub enum ConsoleTab {
         #[default]
-        Output => (copy::AGENT_FILE_OUTPUT, "output"),
-        RawOutput => (copy::AGENT_RUN_TAB_RAW, "raw-output"),
-        Artifacts => (copy::AGENT_PAGE_FILES, "artifacts"),
-        Egress => (copy::AGENT_RUN_TAB_EGRESS, "egress"),
+        Output => (copy::AGENT_FILE_OUTPUT.as_str(), "output"),
+        RawOutput => (copy::AGENT_RUN_TAB_RAW.as_str(), "raw-output"),
+        Artifacts => (copy::AGENT_PAGE_FILES.as_str(), "artifacts"),
+        Egress => (copy::AGENT_RUN_TAB_EGRESS.as_str(), "egress"),
     }
     label: &'static str = 0;
     slug: &'static str = 1;
@@ -481,7 +483,7 @@ impl LineBuffer {
 pub struct LogContent {
     pub lines: Vec<SharedString>,
     pub dropped: usize,
-    pub empty: &'static str,
+    pub empty: ::texts::Text,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -644,7 +646,7 @@ pub enum AgentRunAction {
     ApproveEnvironment,
 }
 
-fn egress_reason_label(reason: EgressDenyReason) -> &'static str {
+fn egress_reason_label(reason: EgressDenyReason) -> ::texts::Text {
     match reason {
         EgressDenyReason::HostNotAllowed | EgressDenyReason::KnownHostBlocked => {
             copy::AGENT_RUN_EGRESS_HOST_NOT_ALLOWED
@@ -831,7 +833,7 @@ fn flagged(run: &AgentRun) -> bool {
 
 pub fn tool_call_deadline(call: &WaitingToolCall, now_seconds: i64) -> String {
     let left = (call.deadline_ms / MILLIS_PER_SECOND).saturating_sub(now_seconds).max(0);
-    copy::agent_tool_call_deadline(&elapsed_label(left))
+    copy::agent_tool_call_deadline(elapsed_label(left))
 }
 
 fn short_id(run_id: AgentRunId) -> String {
@@ -854,7 +856,7 @@ pub(super) fn named_run_title(name: Option<&str>, kind: RunKind, run_id: AgentRu
                 | RunKind::Conflict
                 | RunKind::UserLayerBuild => run_kind_label(kind),
             };
-            copy::agent_runs_short_title(label, &short_id(run_id))
+            copy::agent_runs_short_title(label.as_str(), &short_id(run_id))
         }
     }
 }
@@ -1194,7 +1196,8 @@ impl AgentRunsModel {
         let noticed = self.newly_flagged == Some(run.run_id)
             || run.failure == Some(RunFailure::SubscriptionRefreshFailed);
         (flagged(run) && noticed).then(|| {
-            let summary = copy::agent_run_event(&run_title(run), run_state_label(run.state));
+            let summary =
+                copy::agent_run_event(&run_title(run), run_state_label(run.state).as_str());
             (summary, run.failure.as_ref().map(failure_line))
         })
     }
@@ -1300,7 +1303,7 @@ impl AgentRunsModel {
             .into_iter()
             .flat_map(|detail| &detail.steps)
             .filter(|step| internal_phase(step.kind) && step.state == RunStepState::Failed)
-            .map(|step| copy::agent_activity_step_failed(step_kind_label(step.kind)))
+            .map(|step| copy::agent_activity_step_failed(step_kind_label(step.kind).as_str()))
             .collect()
     }
 
@@ -1326,7 +1329,7 @@ impl AgentRunsModel {
             copy::agent_runs_egress_denial(
                 &escape_control(&denial.host),
                 denial.port,
-                egress_reason_label(denial.reason),
+                egress_reason_label(denial.reason).as_str(),
                 denial.count,
             )
         });
@@ -1726,8 +1729,8 @@ impl AgentRunsModel {
 
     pub fn user_layer_line(&self) -> Option<(String, String)> {
         self.selected_detail()?.user_layer.as_ref().map(|layer| {
-            let line = copy::agent_runs_user_layer(&escape_control(&layer.name));
-            (line, copy::agent_runs_artifact_digest(&escape_control(&layer.sha256)))
+            let line = copy::agent_runs_user_layer(escape_control(&layer.name));
+            (line, copy::agent_runs_artifact_digest(escape_control(&layer.sha256)))
         })
     }
 
@@ -1962,7 +1965,7 @@ impl AgentRunsModel {
                 progress: self.row_progress(run),
                 id: run.run_id,
                 title: run_title(run),
-                state_label: run_state_label(run.state),
+                state_label: run_state_label(run.state).as_str(),
                 tone: run_state_tone(run.state),
                 newly_completed: run.state == RunState::Completed
                     && now_seconds.saturating_sub(run.updated_at_ms / MILLIS_PER_SECOND)
@@ -2028,7 +2031,7 @@ impl AgentRunsModel {
             RunFailure::ModelAccountRefused { refusal: ModelKeyRefusal::SpendingLimit }
         );
         Some(match self.tokens_total(run.run_id).filter(|_| spent) {
-            Some(tokens) => copy::agent_runs_spent(&reason, &copy::agent_runs_tokens(tokens)),
+            Some(tokens) => copy::agent_runs_spent(&reason, copy::agent_runs_tokens(tokens)),
             None => reason,
         })
     }
@@ -2068,14 +2071,18 @@ impl AgentRunsModel {
         };
         [
             isolation.map(|class| {
-                (copy::AGENT_RUN_FACT_ISOLATION, copy::agent_run_runs_in(class).to_owned())
+                (copy::AGENT_RUN_FACT_ISOLATION.as_str(), copy::agent_run_runs_in(class).to_owned())
             }),
-            self.duration_label(now_seconds).map(|time| (copy::AGENT_RUN_FACT_TIME, time)),
-            Some((copy::AGENT_RUN_FACT_STARTED, run_started_label(run.created_at_ms, now_seconds))),
-            input.map(|count| (copy::AGENT_RUN_FACT_TOKENS_IN, group_thousands(count))),
-            output.map(|count| (copy::AGENT_RUN_FACT_TOKENS_OUT, group_thousands(count))),
-            self.change_set()
-                .map(|set| (copy::AGENT_CHANGES_STARTED_FROM, short_oid(&set.start_commit))),
+            self.duration_label(now_seconds).map(|time| (copy::AGENT_RUN_FACT_TIME.as_str(), time)),
+            Some((
+                copy::AGENT_RUN_FACT_STARTED.as_str(),
+                run_started_label(run.created_at_ms, now_seconds),
+            )),
+            input.map(|count| (copy::AGENT_RUN_FACT_TOKENS_IN.as_str(), group_thousands(count))),
+            output.map(|count| (copy::AGENT_RUN_FACT_TOKENS_OUT.as_str(), group_thousands(count))),
+            self.change_set().map(|set| {
+                (copy::AGENT_CHANGES_STARTED_FROM.as_str(), short_oid(&set.start_commit))
+            }),
         ]
         .into_iter()
         .flatten()
@@ -2100,7 +2107,7 @@ impl AgentRunsModel {
             .selected_detail()
             .map(|detail| worktree_availability_label(detail.worktree_availability));
         let worktree = run.worktree_path.as_deref().map(|path| match availability {
-            Some(label) => copy::agent_runs_worktree_fact(&escape_control(path), label),
+            Some(label) => copy::agent_runs_worktree_fact(&escape_control(path), label.as_str()),
             None => escape_control(path),
         });
         let lease = self
@@ -2113,7 +2120,10 @@ impl AgentRunsModel {
                     &escape_control(&lease.task_id),
                 )
             });
-        let flow = self.flow_link().map(|execution| escape_control(&execution.definition.name));
+        let flow = self.flow_link().map(|execution| {
+            let definition = &execution.definition;
+            escape_control(&copy::flow_name(&definition.id, &definition.name))
+        });
         let conflict = self
             .selected_detail()
             .and_then(|detail| detail.repository_conflict_run_id)
@@ -2121,17 +2131,17 @@ impl AgentRunsModel {
         let earlier =
             self.earlier_run().map(|earlier| copy::agent_runs_earlier_changes(&short_id(earlier)));
         [
-            Some((copy::AGENT_RUN_FACT_ID, run.run_id.to_hex())),
+            Some((copy::AGENT_RUN_FACT_ID.as_str(), run.run_id.to_hex())),
             self.repository_name(run).map(|name| (copy::AGENT_RUN_FACT_REPOSITORY, name)),
             worktree.map(|value| (copy::AGENT_RUN_FACT_WORKTREE, value)),
             flow.map(|value| (copy::AGENT_RUN_FACT_FLOW, value)),
             run.provider
                 .as_deref()
-                .map(|provider| (copy::AGENT_RUN_FACT_PROVIDER, escape_control(provider))),
-            lease.map(|value| (copy::AGENT_RUN_FACT_LEASE, value)),
-            Some((copy::AGENT_RUN_FACT_ATTEMPT, run.attempt.value().to_string())),
-            conflict.map(|value| (copy::AGENT_RUN_FACT_CONFLICT, value)),
-            earlier.map(|value| (copy::AGENT_RUN_FACT_EARLIER, value)),
+                .map(|provider| (copy::AGENT_RUN_FACT_PROVIDER.as_str(), escape_control(provider))),
+            lease.map(|value| (copy::AGENT_RUN_FACT_LEASE.as_str(), value)),
+            Some((copy::AGENT_RUN_FACT_ATTEMPT.as_str(), run.attempt.value().to_string())),
+            conflict.map(|value| (copy::AGENT_RUN_FACT_CONFLICT.as_str(), value)),
+            earlier.map(|value| (copy::AGENT_RUN_FACT_EARLIER.as_str(), value)),
         ]
         .into_iter()
         .flatten()
@@ -2148,7 +2158,7 @@ impl AgentRunsModel {
                     Some(port) => copy::agent_run_address(&host, port),
                     None => host,
                 };
-                (host, egress_reason_label(denial.reason), denial.count)
+                (host, egress_reason_label(denial.reason).as_str(), denial.count)
             })
             .collect()
     }

@@ -1,5 +1,6 @@
 use crate::GlobalArgs;
 use crate::commands::remote_host::{self, ConnectionArgs};
+use crate::copy;
 use crate::data_dir;
 use crate::live_client;
 use crate::reply::{Failure, Output, expect_variant};
@@ -98,7 +99,7 @@ pub async fn run(command: CloneCommand, global: &GlobalArgs) -> Result<Output, F
             Ok(Output::new(
                 LOCAL_COMMAND,
                 &start,
-                format!("Job {}\nClone {}\n", start.job_id.as_str(), start.destination.as_str()),
+                started_text(start.job_id.as_str(), start.destination.as_str()),
             )?
             .with_warning(warning))
         }
@@ -117,7 +118,7 @@ pub async fn run(command: CloneCommand, global: &GlobalArgs) -> Result<Output, F
             Ok(Output::new(
                 REMOTE_COMMAND,
                 &start,
-                format!("Job {}\nClone {}\n", start.job_id.as_str(), start.destination.as_str()),
+                started_text(start.job_id.as_str(), start.destination.as_str()),
             )?
             .with_warning(warning))
         }
@@ -131,7 +132,7 @@ pub async fn run(command: CloneCommand, global: &GlobalArgs) -> Result<Output, F
             )
             .await?;
             expect_variant!(result, LiveResult::CloneProgress(page), PROGRESS_COMMAND);
-            let mut text = format!("Job {}\n", page.start.job_id.as_str());
+            let mut text = format!("{}\n", copy::clone_job(page.start.job_id.as_str()));
             for update in &page.updates {
                 text.push_str(&format!("{update:?}\n"));
             }
@@ -148,6 +149,10 @@ pub async fn run(command: CloneCommand, global: &GlobalArgs) -> Result<Output, F
                 .with_warning(warning))
         }
     }
+}
+
+fn started_text(job: &str, destination: &str) -> String {
+    format!("{}\n{}\n", copy::clone_job(job), copy::clone_destination(destination))
 }
 
 pub async fn run_foreground_local(
@@ -179,7 +184,7 @@ pub async fn run_foreground_local(
     let started = Output::new(
         LOCAL_COMMAND,
         &start,
-        format!("Job {}\nClone {}\n", start.job_id.as_str(), start.destination.as_str()),
+        started_text(start.job_id.as_str(), start.destination.as_str()),
     )?;
     if let Err(failure) = emit(&started) {
         cancel_and_await(&registry, &mut receiver).await?;
@@ -246,9 +251,11 @@ fn completion_output(completion: CloneCompletion) -> Result<Output, Failure> {
                 detail: failure.detail.as_ref().map(|value| value.as_str().to_owned()),
             })
         }
-        CloneCompletion::Succeeded { destination, .. } => {
-            Output::new(LOCAL_COMMAND, &completion, format!("Cloned {}\n", destination.as_str()))
-        }
+        CloneCompletion::Succeeded { destination, .. } => Output::new(
+            LOCAL_COMMAND,
+            &completion,
+            format!("{}\n", copy::clone_done(destination.as_str())),
+        ),
         CloneCompletion::Cancelled => Err(Failure::CloneCancelled),
         CloneCompletion::Failed { failure, detail } => Err(Failure::Clone {
             failure: *failure,

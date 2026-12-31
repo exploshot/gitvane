@@ -1,0 +1,15 @@
+repo-recent-saved = Recent repositories saved
+repo-grant-revoked = grant record removed; GUI scopes that are already active remain authorized until the GUI process re-admits the repository
+repo-grant-absent = grant absent in store; GUI scopes that are already active remain authorized until the GUI process re-admits the repository
+repo-settings-app = application
+repo-settings-line = application: review order v{ $review }, dependency scan { $scan }, branch integration { $integration }, worktrees { $worktrees }, signing { $signing }
+repo-settings-agents = agents.runs { $runs }{ $tools }, agents.notes { $notes }, agents.web { $web }
+repo-settings-repository = repository: structural merge { $merge }
+repo-settings-tools-condition = agents.tools counts only once agents are allowed in this repository
+repo-settings-online = online
+repo-settings-offline = offline
+repo-settings-enabled = enabled
+repo-settings-disabled = disabled
+repo-server-rights = The program runs on this computer with your rights and starts outside the repository.
+repo-server-address = Agent runs send data to this address.
+repo-server-tools = Agents may use all its tools without asking.

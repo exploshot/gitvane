@@ -1,4 +1,5 @@
 use crate::GlobalArgs;
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::{Local, Remote, Target};
@@ -22,7 +23,6 @@ use workspace_runtime::code_index::CodeIndexService;
 use workspace_runtime::conflict_agent::ConflictAgentAdmission;
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
 
-const BUS_RECONCILE_RETRYING: &str = "agent bus cross-process reconcile failed, retrying";
 const AVAILABLE_ABOUT: &str = "Show whether a conflict agent lane is available";
 const BUNDLE_ABOUT: &str = "Show the sealed conflicts for a paused stack node";
 const DISPATCH_ABOUT: &str = "Dispatch an agent for a paused stack node";
@@ -251,10 +251,10 @@ pub async fn run_with_services(
                 conflict_agent::bundle(store.as_ref(), &repository, operation_id, &branch_name)
                     .await?;
             let text = format!(
-                "{}\t{}\t{} paths",
+                "{}\t{}\t{}",
                 field(bundle.node().operation_id.as_str()),
                 field(&bundle.node().branch_name),
-                bundle.paths().len()
+                copy::agent_conflict_paths(bundle.paths().len())
             );
             Output::new(BUNDLE_COMMAND, &bundle, text)
         }
@@ -273,10 +273,10 @@ pub async fn run_with_services(
             )
             .await?;
             let text = format!(
-                "{}\t{}\t{} resolutions",
+                "{}\t{}\t{}",
                 field(proposal.node.operation_id.as_str()),
                 field(&proposal.node.branch_name),
-                proposal.resolutions.len()
+                copy::agent_conflict_resolutions(proposal.resolutions.len())
             );
             Output::new(PROPOSAL_COMMAND, &proposal, text)
         }
@@ -446,7 +446,7 @@ pub async fn initialize_host(global: &GlobalArgs) -> Result<ConflictHost, Failur
     let local = target.local().map_err(|_| unavailable())?;
     let services = initialize_host_for_local(local).await?;
     let report: BusReconcileReport = Arc::new(|error: &Error| {
-        eprintln!("{BUS_RECONCILE_RETRYING}: {}", Failure::from(error).message());
+        eprintln!("{}", copy::agent_reconcile_retrying(Failure::from(error).message()));
     });
     let reconciler =
         services.bus().ok_or_else(host_unavailable)?.spawn_cross_process_reconciler(report)?;

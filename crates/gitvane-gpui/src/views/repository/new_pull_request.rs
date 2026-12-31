@@ -51,7 +51,7 @@ impl RepositoryView {
         let branch = head.branch.clone();
         let loading = self.runtime.offer_pull_request(self.path.clone(), head, choice);
         self.spawn_tracked(
-            copy::JOB_PREPARING_PULL_REQUEST,
+            copy::JOB_PREPARING_PULL_REQUEST.as_str(),
             loading,
             cx,
             move |view, outcome: Result<Option<PullRequestOffer>>, cx| {
@@ -142,7 +142,7 @@ impl RepositoryView {
         };
         let url = web_url.to_owned();
         self.new_pull_request.apply(&NewPullRequestAction::OpenExisting);
-        open_external(Ok(Some(url)), copy::NEW_PR_OPEN_FAILED, &self.messages, None, cx);
+        open_external(Ok(Some(url)), copy::NEW_PR_OPEN_FAILED.as_str(), &self.messages, None, cx);
     }
 
     fn search_new_pull_request_reviewers(&mut self, cx: &mut Context<Self>) {
@@ -151,7 +151,7 @@ impl RepositoryView {
         };
         let searching = self.runtime.reviewers_for(repository, query.clone());
         self.spawn_tracked(
-            copy::JOB_SEARCHING_REVIEWERS,
+            copy::JOB_SEARCHING_REVIEWERS.as_str(),
             searching,
             cx,
             move |view, outcome: Result<Vec<ProviderReviewerCandidate>>, cx| {
@@ -208,7 +208,7 @@ impl RepositoryView {
         let not_set = copy::requests_not_set(&requests.reviewers, &requests.labels);
         let creating = self.runtime.submit_pull_request(repository, new, requests);
         self.spawn_tracked(
-            copy::JOB_CREATING_PULL_REQUEST,
+            copy::JOB_CREATING_PULL_REQUEST.as_str(),
             creating,
             cx,
             move |view, outcome: Result<(PullRequestSubmission, Result<()>)>, cx| {

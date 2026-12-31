@@ -63,7 +63,10 @@ impl RepositoryView {
         let mut groups: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         for row in rows {
             if let WorktreeReadout::Unavailable(Some(reason)) = row.readout {
-                groups.entry(worktree_unavailable_line(reason)).or_default().push(row.path.clone());
+                groups
+                    .entry(worktree_unavailable_line(reason).as_str())
+                    .or_default()
+                    .push(row.path.clone());
             }
         }
         let scope = self.path.display().to_string();

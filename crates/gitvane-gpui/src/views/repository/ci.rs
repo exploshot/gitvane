@@ -528,7 +528,7 @@ impl RepositoryView {
             }
             CiViewAction::OpenUrl(url) => open_external(
                 Ok(Some(url)),
-                copy::REVIEW_CHECK_OPEN_FAILED,
+                copy::REVIEW_CHECK_OPEN_FAILED.as_str(),
                 &self.messages,
                 None,
                 cx,
@@ -786,10 +786,10 @@ impl RepositoryView {
             let cancel = Rc::clone(&on_action);
             let panel = discard_confirmation(
                 CI_CONFIRMATION,
-                title,
+                title.as_str(),
                 &subject,
-                copy::CI_CONFIRM_WARNING,
-                label,
+                copy::CI_CONFIRM_WARNING.as_str(),
+                label.as_str(),
                 Box::new(move |_, _, cx| confirm(CiViewAction::Confirm, cx)),
                 Box::new(move |_, _, cx| cancel(CiViewAction::Dismiss, cx)),
             );

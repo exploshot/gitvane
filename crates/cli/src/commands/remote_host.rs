@@ -1,3 +1,4 @@
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use clap::{Args, Subcommand};
@@ -40,12 +41,6 @@ const CONSENT_REQUEST_INVALID: &str = "invalid consent request JSON";
 const CONSENT_TEXT_FAILED: &str = "consent text rendering failed";
 const CONNECT_INTENT_INVALID: &str = "invalid remote connection intent JSON";
 const CONNECT_PROBE_KIND: &str = "probe";
-const CONNECT_PROBE_SUCCEEDED: &str = "Connection probe succeeded\n";
-const RESOURCE_BUNDLE_LABEL: &str = "Resource bundle";
-const RESOURCE_BUNDLE_UNKNOWN: &str = "unknown";
-const RESOURCE_BUNDLE_MISSING: &str = "missing";
-const RESOURCE_BUNDLE_FAILED_VERIFICATION: &str = "failed verification";
-const RESOURCE_BUNDLE_AVAILABLE: &str = "available";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -79,11 +74,9 @@ impl RemoteHostProbe {
     }
 
     pub fn text(&self) -> String {
-        let mut text = CONNECT_PROBE_SUCCEEDED.to_owned();
-        text.push_str(&format!(
-            "{RESOURCE_BUNDLE_LABEL}: {}\n",
-            resource_bundle_text(self.resource_bundle_status)
-        ));
+        let mut text = format!("{}\n", copy::REMOTE_HOST_PROBE_SUCCEEDED);
+        let state = resource_bundle_text(self.resource_bundle_status);
+        text.push_str(&format!("{}\n", copy::remote_host_resource_bundle(state)));
         for repository in &self.repositories {
             text.push_str(&format!("{}\t{}\n", repository.label, repository.repository_path));
         }
@@ -91,12 +84,12 @@ impl RemoteHostProbe {
     }
 }
 
-fn resource_bundle_text(status: ResourceBundleStatus) -> &'static str {
+fn resource_bundle_text(status: ResourceBundleStatus) -> texts::Text {
     match status {
-        ResourceBundleStatus::Unknown => RESOURCE_BUNDLE_UNKNOWN,
-        ResourceBundleStatus::Missing => RESOURCE_BUNDLE_MISSING,
-        ResourceBundleStatus::FailedVerification => RESOURCE_BUNDLE_FAILED_VERIFICATION,
-        ResourceBundleStatus::Available => RESOURCE_BUNDLE_AVAILABLE,
+        ResourceBundleStatus::Unknown => copy::REMOTE_HOST_BUNDLE_UNKNOWN,
+        ResourceBundleStatus::Missing => copy::REMOTE_HOST_BUNDLE_MISSING,
+        ResourceBundleStatus::FailedVerification => copy::REMOTE_HOST_BUNDLE_FAILED,
+        ResourceBundleStatus::Available => copy::REMOTE_HOST_BUNDLE_AVAILABLE,
     }
 }
 
@@ -270,8 +263,10 @@ pub async fn run(command: RemoteHostCommand) -> Result<Output, Failure> {
                 SshProbeFailure::Probe(error) => specs_failure(error),
             })?;
             let text = format!(
-                "CPU: {}\nMemory: {} bytes\nKernel: {}\n",
-                specs.cpu_count, specs.total_memory_bytes, specs.os_kernel
+                "{}\n{}\n{}\n",
+                copy::remote_host_specs(specs.cpu_count),
+                copy::remote_host_memory(specs.total_memory_bytes),
+                copy::remote_host_kernel(&specs.os_kernel)
             );
             Output::new(SPECS_COMMAND, &specs, text)
         }

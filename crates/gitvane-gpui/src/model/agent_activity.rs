@@ -166,7 +166,9 @@ fn end_row(detail: &AgentRunDetail) -> Option<ActivityRow> {
         RunState::Completed => (ActivityKind::Finished, copy::AGENT_RUN_GROUP_FINISHED.to_owned()),
         RunState::Failed | RunState::RecoveryBlocked => (
             ActivityKind::Failed,
-            run.failure.as_ref().map_or_else(|| copy::AGENT_PAGE_FAILED.to_owned(), failure_line),
+            run.failure
+                .as_ref()
+                .map_or_else(|| copy::AGENT_PAGE_FAILED.as_str().to_owned(), failure_line),
         ),
         RunState::Cancelled => (ActivityKind::Stopped, copy::AGENT_RUN_TAIL_STOPPED.to_owned()),
         _ => return None,
@@ -193,7 +195,7 @@ pub fn activity_rows<'a>(
         .map(|step| ActivityRow {
             kind: ActivityKind::StepFailed,
             at_ms: Some(step.started_at_ms),
-            text: copy::agent_activity_step_failed(step_kind_label(step.kind)),
+            text: copy::agent_activity_step_failed(step_kind_label(step.kind).as_str()),
         });
     let said = messages.into_iter().map(|entry| ActivityRow {
         kind: ActivityKind::Message,

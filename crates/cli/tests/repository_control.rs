@@ -201,6 +201,7 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
         "app.automaticFetch.scope" => ("all", json!("all")),
         "app.automaticFetch.interval" => ("60", json!("60")),
         "app.automaticFetch.prune" => ("true", json!(true)),
+        "app.general.language" => ("de", json!("de")),
         "app.general.restoreSessionOnLaunch" => ("false", json!(false)),
         "app.general.askBeforeMultilinePaste" => ("false", json!(false)),
         "app.appearance.density" => ("compact", json!("compact")),

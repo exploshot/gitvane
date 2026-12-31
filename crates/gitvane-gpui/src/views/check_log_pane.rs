@@ -152,7 +152,7 @@ pub(super) trait CheckLogHost: Sized + 'static {
         pane.scroll.set_offset(point(px(0.0), px(0.0)));
         pane.focus_pending = true;
         if loads {
-            self.reload_check_log(None, Some(copy::JOB_LOADING_CHECK_LOG), cx);
+            self.reload_check_log(None, Some(copy::JOB_LOADING_CHECK_LOG.as_str()), cx);
         }
     }
 
@@ -289,7 +289,7 @@ pub(super) trait CheckLogHost: Sized + 'static {
         }
         let query = pane.detail.log().and_then(CheckLog::search_query);
         pane.failing = false;
-        self.reload_check_log(query, Some(copy::JOB_LOADING_CHECK_LOG), cx);
+        self.reload_check_log(query, Some(copy::JOB_LOADING_CHECK_LOG.as_str()), cx);
     }
 
     fn prepare_check_log(
@@ -347,7 +347,7 @@ pub(super) trait CheckLogHost: Sized + 'static {
                 }
             }
             ReviewAction::OpenCheckUrl(url) => {
-                open_external(Ok(url), copy::REVIEW_CHECK_OPEN_FAILED, &messages, None, cx)
+                open_external(Ok(url), copy::REVIEW_CHECK_OPEN_FAILED.as_str(), &messages, None, cx)
             }
             ReviewAction::OpenCheckLogFind => {
                 pane.find_focus_pending = pane.detail.log().is_some();

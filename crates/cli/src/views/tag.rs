@@ -1,15 +1,15 @@
 use super::sanitize;
+use crate::copy;
 use shared_types::TagCreateOutcome;
 
-const LIGHTWEIGHT: &str = "Created tag";
-const ANNOTATED: &str = "Created annotated tag";
-
 pub fn render(outcome: &TagCreateOutcome) -> String {
-    let prefix = match outcome.annotated {
-        true => ANNOTATED,
-        false => LIGHTWEIGHT,
+    let name = sanitize(&outcome.tag_name);
+    let target = sanitize(&outcome.target_oid);
+    let line = match outcome.annotated {
+        true => copy::tag_annotated(name, target),
+        false => copy::tag_created(name, target),
     };
-    format!("{prefix} {} at {}\n", sanitize(&outcome.tag_name), sanitize(&outcome.target_oid))
+    format!("{line}\n")
 }
 
 pub fn list(names: &[String]) -> String {
@@ -17,5 +17,5 @@ pub fn list(names: &[String]) -> String {
 }
 
 pub fn deleted(name: &str) -> String {
-    format!("Deleted tag {}\n", sanitize(name))
+    format!("{}\n", copy::tag_deleted(sanitize(name)))
 }

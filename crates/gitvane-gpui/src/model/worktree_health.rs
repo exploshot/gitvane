@@ -47,7 +47,7 @@ impl WorktreeFailure {
         match self {
             Self::Unreadable { detail } => Some(detail.clone()),
             Self::Unavailable(RepositoryUnavailableReason::PermissionDenied) => {
-                Some(copy::PERMISSION_DENIED.to_owned())
+                Some(copy::PERMISSION_DENIED.as_str().to_owned())
             }
             Self::Unavailable(
                 RepositoryUnavailableReason::InvalidRepository

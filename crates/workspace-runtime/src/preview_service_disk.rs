@@ -40,12 +40,6 @@ const LAYOUT_FILE: &str = "oci-layout";
 const LAYOUT_INDEX_FILE: &str = "index.json";
 const MANIFEST_MEDIA_TYPE: &str = "application/vnd.oci.image.manifest.v1+json";
 const BUILD_CACHE_KEY_DOMAIN: &[u8] = b"gitvane-preview-build-cache-1";
-const FIRST_BUILD_LINE: &str =
-    "gitvane: the first build can take up to an hour. Later ones reuse it.\n";
-const CACHE_IN_USE_LINE: &str =
-    "gitvane: the kept build data is in use, this build runs without it.\n";
-const CACHE_WITHOUT_ROOM_LINE: &str =
-    "gitvane: the disk is too full to keep build data, this build runs without it.\n";
 const MAX_DOCUMENT_BYTES: u64 = 4 * 1024 * 1024;
 const GIBIBYTE: u64 = 1024 * 1024 * 1024;
 const DISK_MANIFEST_ROOM_BYTES: u64 = 64 * 1024 * 1024;
@@ -434,17 +428,17 @@ impl ServiceDiskHost {
             .saturating_add(MAX_PREVIEW_SERVICE_DISK_BYTES);
         let disk = run_blocking(DISK_OPERATION, move || {
             if !BuildCacheDisk::has_room(&data_dir, &key, BUILD_CACHE_DISK_BYTES, beside)? {
-                return Ok(Err(CACHE_WITHOUT_ROOM_LINE));
+                return Ok(Err(texts::errors::PREVIEW_CACHE_WITHOUT_ROOM));
             }
             let disk = BuildCacheDisk::lease(&data_dir, &key, BUILD_CACHE_DISK_BYTES)?;
-            Ok(disk.ok_or(CACHE_IN_USE_LINE))
+            Ok(disk.ok_or(texts::errors::PREVIEW_CACHE_IN_USE))
         })
         .await?;
-        (sources.output)(FIRST_BUILD_LINE.as_bytes());
+        (sources.output)(format!("{}\n", texts::errors::PREVIEW_FIRST_BUILD).as_bytes());
         let disk = match disk {
             Ok(disk) => disk,
             Err(line) => {
-                (sources.output)(line.as_bytes());
+                (sources.output)(format!("{line}\n").as_bytes());
                 return Ok(None);
             }
         };

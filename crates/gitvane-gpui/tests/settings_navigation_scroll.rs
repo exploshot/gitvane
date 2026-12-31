@@ -73,7 +73,7 @@ impl Render for Navigation {
 
 fn last_row(surface: Surface) -> String {
     match surface {
-        Surface::Settings => managed_page_id(copy::page_label(ManagedPage::About)),
+        Surface::Settings => managed_page_id(&copy::page_label(ManagedPage::About)),
         Surface::Repository => repo_settings_tab_id(
             RepositorySettingsTab::ALL[RepositorySettingsTab::ALL.len() - 1].slug(),
         ),

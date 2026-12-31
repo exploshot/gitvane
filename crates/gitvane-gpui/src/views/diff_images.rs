@@ -25,7 +25,7 @@ const TABLE_MESSAGE_GROUP: &str = "table-load:";
 const SOUND_MESSAGE_GROUP: &str = "sound-load:";
 
 struct BlobLoadCopy {
-    label: &'static str,
+    label: ::texts::Text,
     message_group: &'static str,
     failure: &'static str,
 }
@@ -46,7 +46,7 @@ fn load_diff_blob<V: 'static, T: 'static, K: Clone + 'static>(
         spawn_tracked_with(
             jobs.clone(),
             messages.clone(),
-            Some(label),
+            Some(label.as_str()),
             JobTracking::finished(),
             loading,
             cx,
@@ -113,7 +113,7 @@ pub(super) trait DiffMediaHost: Sized + 'static {
             BlobLoadCopy {
                 label: copy::JOB_LOADING_IMAGE,
                 message_group: IMAGE_MESSAGE_GROUP,
-                failure: copy::IMAGE_LOAD_FAILED,
+                failure: copy::IMAGE_LOAD_FAILED.as_str(),
             },
             loads,
             |picture: &PictureId| picture.oid.clone(),
@@ -170,7 +170,7 @@ pub(super) trait DiffMediaHost: Sized + 'static {
             BlobLoadCopy {
                 label: copy::JOB_LOADING_SOUND,
                 message_group: SOUND_MESSAGE_GROUP,
-                failure: copy::SOUND_LOAD_FAILED,
+                failure: copy::SOUND_LOAD_FAILED.as_str(),
             },
             loads,
             String::clone,
@@ -203,7 +203,7 @@ pub(super) trait DiffMediaHost: Sized + 'static {
             BlobLoadCopy {
                 label: copy::JOB_LOADING_TABLE,
                 message_group: TABLE_MESSAGE_GROUP,
-                failure: copy::TABLE_LOAD_FAILED,
+                failure: copy::TABLE_LOAD_FAILED.as_str(),
             },
             vec![(key, loading)],
             String::clone,
@@ -238,7 +238,7 @@ pub(super) trait DiffMediaHost: Sized + 'static {
             BlobLoadCopy {
                 label: copy::JOB_LOADING_UASSET,
                 message_group: UASSET_MESSAGE_GROUP,
-                failure: copy::UASSET_LOAD_FAILED,
+                failure: copy::UASSET_LOAD_FAILED.as_str(),
             },
             loads,
             |oid: &String| oid.clone(),

@@ -269,21 +269,23 @@ pub enum SoundNotice {
 impl SoundNotice {
     pub fn line(self) -> &'static str {
         match self {
-            Self::Refused(BlobRefusal::TooLarge { .. }) => copy::SOUND_TOO_LARGE,
-            Self::Refused(BlobRefusal::LfsNotDownloaded { .. }) => copy::IMAGE_LFS_NOT_DOWNLOADED,
-            Self::Refused(BlobRefusal::LfsDamaged { .. }) => copy::IMAGE_LFS_DAMAGED,
+            Self::Refused(BlobRefusal::TooLarge { .. }) => copy::SOUND_TOO_LARGE.as_str(),
+            Self::Refused(BlobRefusal::LfsNotDownloaded { .. }) => {
+                copy::IMAGE_LFS_NOT_DOWNLOADED.as_str()
+            }
+            Self::Refused(BlobRefusal::LfsDamaged { .. }) => copy::IMAGE_LFS_DAMAGED.as_str(),
             Self::Refused(BlobRefusal::Unavailable { reason }) => match reason {
-                UassetAbsence::Missing => copy::UASSET_FILE_MISSING,
-                UassetAbsence::NotRegularFile => copy::UASSET_NOT_A_FILE,
-                UassetAbsence::ObjectMissing => copy::UASSET_OBJECT_MISSING,
-                UassetAbsence::Unreadable => copy::UASSET_UNREADABLE,
-                UassetAbsence::ReadFailed => copy::UASSET_ABSENT,
+                UassetAbsence::Missing => copy::UASSET_FILE_MISSING.as_str(),
+                UassetAbsence::NotRegularFile => copy::UASSET_NOT_A_FILE.as_str(),
+                UassetAbsence::ObjectMissing => copy::UASSET_OBJECT_MISSING.as_str(),
+                UassetAbsence::Unreadable => copy::UASSET_UNREADABLE.as_str(),
+                UassetAbsence::ReadFailed => copy::UASSET_ABSENT.as_str(),
             },
-            Self::Broken(SoundFault::Unsupported) => copy::SOUND_UNSUPPORTED,
-            Self::Broken(SoundFault::Malformed) => copy::SOUND_MALFORMED,
-            Self::Broken(SoundFault::TooLong) => copy::SOUND_TOO_LONG,
-            Self::Broken(SoundFault::TooManyChannels) => copy::SOUND_TOO_MANY_CHANNELS,
-            Self::ReadFailed => copy::UASSET_ABSENT,
+            Self::Broken(SoundFault::Unsupported) => copy::SOUND_UNSUPPORTED.as_str(),
+            Self::Broken(SoundFault::Malformed) => copy::SOUND_MALFORMED.as_str(),
+            Self::Broken(SoundFault::TooLong) => copy::SOUND_TOO_LONG.as_str(),
+            Self::Broken(SoundFault::TooManyChannels) => copy::SOUND_TOO_MANY_CHANNELS.as_str(),
+            Self::ReadFailed => copy::UASSET_ABSENT.as_str(),
         }
     }
 }

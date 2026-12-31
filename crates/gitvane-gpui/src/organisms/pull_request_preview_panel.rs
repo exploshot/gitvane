@@ -48,7 +48,7 @@ pub(super) fn preview_controls(
                 PreviewApproval::Configuration => (PR_PREVIEW_APPROVE_ID, copy::PREVIEW_APPROVE),
                 PreviewApproval::Hosts => (PR_PREVIEW_ALLOW_HOSTS_ID, copy::PREVIEW_ALLOW_HOSTS),
             };
-            control(id, label, PreviewAction::Approve(approval))
+            control(id, label.as_str(), PreviewAction::Approve(approval))
         })
     };
     let controls = [
@@ -84,7 +84,7 @@ pub(super) fn preview_controls(
                 .children(view.can_open.then(|| {
                     control(
                         PR_PREVIEW_OPEN_ID,
-                        copy::PREVIEW_OPEN,
+                        copy::PREVIEW_OPEN.as_str(),
                         PreviewAction::Open(view.number),
                     )
                 }))
@@ -103,7 +103,7 @@ pub(super) fn preview_controls(
                     controls
                         .into_iter()
                         .filter(|(visible, ..)| *visible)
-                        .map(|(_, id, label, action)| control(id, label, action)),
+                        .map(|(_, id, label, action)| control(id, label.as_str(), action)),
                 ),
         )
         .children(view.blocked.iter().copied().map(muted_text))
@@ -113,7 +113,7 @@ pub(super) fn preview_controls(
                 button(ButtonKind::Secondary, PR_PREVIEW_INSTALL_ID, label, None)
             } else {
                 let action = PreviewAction::AskInstallRuntime;
-                control(PR_PREVIEW_INSTALL_ID, copy::REVIEW_PREVIEW_INSTALL, action)
+                control(PR_PREVIEW_INSTALL_ID, copy::REVIEW_PREVIEW_INSTALL.as_str(), action)
             };
             layout::inline(layout::NORMAL).child(install)
         }))
@@ -127,11 +127,13 @@ pub fn pr_preview_panel(
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
     let dropped = (view.dropped_log_bytes > 0)
-        .then(|| format!("{}{}", copy::PREVIEW_DROPPED_LOG_PREFIX, view.dropped_log_bytes));
+        .then(|| copy::preview_dropped_log_line(view.dropped_log_bytes));
     preview_controls(view, side, on_action)
-        .children(view.endpoint.clone().map(|endpoint| {
-            muted_text(SharedString::from(format!("{}{}", copy::PREVIEW_ENDPOINT_PREFIX, endpoint)))
-        }))
+        .children(
+            view.endpoint.clone().map(|endpoint| {
+                muted_text(SharedString::from(copy::preview_endpoint_line(endpoint)))
+            }),
+        )
         .children(lines(&view.commands))
         .children((!view.unlisted_hosts.is_empty()).then(|| {
             muted_text(copy::PREVIEW_UNLISTED_HOSTS_WARNING)
@@ -156,7 +158,7 @@ pub fn pull_request_preview_modal(
         .title(copy::PREVIEW_MODAL_TITLE)
         .close(
             on_action,
-            [crate::element_ids::PR_PREVIEW_MODAL_CLOSE_ID, copy::PREVIEW_DISMISS],
+            [crate::element_ids::PR_PREVIEW_MODAL_CLOSE_ID, copy::PREVIEW_DISMISS.as_str()],
             close,
         )
         .body(

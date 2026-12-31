@@ -86,7 +86,11 @@ pub(crate) async fn advance(
             match new_recovery_code(&service, space).await {
                 Ok(step) => Next::show(step, Held::Nothing),
                 Err(error) => Next {
-                    code_failure: Some((space, copy::SPACE_WITHOUT_CODE, error.to_string())),
+                    code_failure: Some((
+                        space,
+                        copy::SPACE_WITHOUT_CODE.as_str(),
+                        error.to_string(),
+                    )),
                     ..Next::default()
                 },
             }
@@ -127,14 +131,14 @@ pub(crate) async fn advance(
         (SpaceStep::RecoveryCode { space, forced: true, .. }, Held::Replacement(recovered)) => {
             let failure = service.replace_recovery(recovered).await.err();
             let code_failure = failure.map(|error| {
-                (space, copy::SPACE_RECOVERY_PENDING, copy::space_code_unsure(&error))
+                (space, copy::SPACE_RECOVERY_PENDING.as_str(), copy::space_code_unsure(&error))
             });
             Next { code_failure, ..Next::default() }
         }
         (SpaceStep::RecoveryCode { space, code, forced: false }, _) => {
             let key = RecoveryKey::from_code(&code)?;
             let outcome = service.set_recovery(space, Some(&key)).await?;
-            let summary = copy::space_line(space, copy::SPACE_ATTENTION);
+            let summary = copy::space_line(space, copy::SPACE_ATTENTION.as_str());
             Next { outcome: Some((space, summary, outcome)), ..Next::default() }
         }
         (SpaceStep::Remove { space, removal, label, .. }, _) => {
@@ -170,7 +174,7 @@ pub(crate) async fn advance(
                             return Ok(Next { link, unshared_notes, ..Next::default() });
                         }
                         let unknown = outcome.unknown_root.iter();
-                        let unknown = unknown.map(|path| copy::space_unknown_clone(path));
+                        let unknown = unknown.map(copy::space_unknown_clone);
                         (moves_from, outcome.same_root.into_iter().chain(unknown).collect())
                     }
                 };

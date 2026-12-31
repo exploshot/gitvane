@@ -1,5 +1,5 @@
-use crate::commands::branch::PARTIAL_CREATE_ACTIONS;
 use crate::commands::revision::resolve_revision;
+use crate::copy;
 use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
 use crate::views;
@@ -143,7 +143,7 @@ async fn track(
 fn partial(name: &str, failure: Failure) -> Failure {
     Failure::PartialActions {
         source: Box::new(failure),
-        actions: format!("{PARTIAL_CREATE_ACTIONS}: {}", views::sanitize(name)),
+        actions: copy::branch_create_partial(views::sanitize(name)),
     }
 }
 

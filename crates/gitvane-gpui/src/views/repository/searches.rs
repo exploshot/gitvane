@@ -20,7 +20,7 @@ type Write = fn(&mut RepositoryView, String, &mut Window, &mut Context<Repositor
 
 pub(super) struct SearchSpec {
     id: &'static str,
-    placeholder: Option<&'static str>,
+    placeholder: Option<::texts::Text>,
     read: Read,
     write: Write,
 }

@@ -71,13 +71,20 @@ impl RepositoryView {
     ) {
         let wrote = write.is_some();
         let reading = self.runtime.branch_review(self.path.clone(), branch, write);
-        self.spawn_tracked(copy::JOB_BRANCH_REVIEW, reading, cx, move |view, outcome, cx| {
-            match outcome {
-                Ok(snapshot) => view.branch_review.accept(snapshot, wrote),
-                Err(error) => view.report_operation_error(copy::BRANCH_REVIEW_FAILED, &error, cx),
-            }
-            cx.notify();
-        });
+        self.spawn_tracked(
+            copy::JOB_BRANCH_REVIEW.as_str(),
+            reading,
+            cx,
+            move |view, outcome, cx| {
+                match outcome {
+                    Ok(snapshot) => view.branch_review.accept(snapshot, wrote),
+                    Err(error) => {
+                        view.report_operation_error(copy::BRANCH_REVIEW_FAILED, &error, cx)
+                    }
+                }
+                cx.notify();
+            },
+        );
     }
 
     pub(super) fn branch_review_panel(

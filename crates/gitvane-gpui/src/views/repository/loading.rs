@@ -289,7 +289,7 @@ impl RepositoryView {
         WriteQueue::spawn(
             &self.open_summary_save,
             summary,
-            copy::OPEN_SUMMARY_SAVE_FAILED,
+            copy::OPEN_SUMMARY_SAVE_FAILED.as_str(),
             self.messages.clone(),
             move |summary| runtime.set_open_summary(path.clone(), summary),
             cx,
@@ -831,7 +831,7 @@ impl RepositoryView {
     ) {
         let group = self.notice_group(REPOSITORY_UNAVAILABLE_GROUP);
         self.messages.update(cx, |messages, cx| {
-            messages.dismiss_group_except(&group, &[unavailable_line(reason)], cx)
+            messages.dismiss_group_except(&group, &[unavailable_line(reason).as_str()], cx)
         });
         self.selection_checks.cancel();
         self.ownership_subscription = None;

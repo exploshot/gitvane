@@ -194,7 +194,12 @@ impl ThreadFace<'_> {
         let trailing = if !comment.can_react() {
             None
         } else if picking {
-            Some(self.control(index, ThreadControl::Cancel, copy::CANCEL, ThreadIntent::Dismiss))
+            Some(self.control(
+                index,
+                ThreadControl::Cancel,
+                copy::CANCEL.as_str(),
+                ThreadIntent::Dismiss,
+            ))
         } else {
             Some(self.icon_control(
                 index,
@@ -271,17 +276,21 @@ impl ThreadFace<'_> {
 
     fn prompt(&self, index: usize, kind: CommentPromptKind) -> Option<Div> {
         let at = self.reference(index);
-        let cancel =
-            self.control(index, ThreadControl::Cancel, copy::CANCEL, ThreadIntent::Dismiss);
+        let cancel = self.control(
+            index,
+            ThreadControl::Cancel,
+            copy::CANCEL.as_str(),
+            ThreadIntent::Dismiss,
+        );
         match kind {
             CommentPromptKind::React => None,
             CommentPromptKind::Delete => Some(
                 row()
-                    .child(meta_text(copy::THREAD_DELETE_ASK))
+                    .child(meta_text(copy::THREAD_DELETE_ASK.as_str()))
                     .child(self.control(
                         index,
                         ThreadControl::Confirm,
-                        copy::THREAD_DELETE,
+                        copy::THREAD_DELETE.as_str(),
                         ThreadIntent::Delete(at),
                     ))
                     .child(cancel),
@@ -353,7 +362,7 @@ impl ThreadFace<'_> {
                     self.control(
                         0,
                         ThreadControl::Resolve,
-                        resolve_label,
+                        resolve_label.as_str(),
                         ThreadIntent::Resolve(self.id),
                     )
                 }))

@@ -1,0 +1,13 @@
+ask-type-yes = Zum Fortfahren 'yes' eingeben:
+ask-type-yes-plain = Zum Fortfahren yes eingeben:
+ask-undo-published = Die Commits liegen laut letztem Fetch auch auf einem Remote. Dort bleiben sie; der Branch kann zurückliegen. Es wird nichts gepusht. Zum Fortfahren yes eingeben:
+ask-set-aside = Lassen sich die gespeicherten Anmeldungen nicht öffnen, wird die Datei beiseitegelegt und du meldest dich neu an. Zum Fortfahren yes eingeben:
+ask-send-logs = Diese Logs senden? [y/N]
+ask-tool-call = Diesen einen Aufruf erlauben? Alles außer y lehnt ab [y/N]
+ask-pair = Diesen Companion koppeln? Nur bestätigen, wenn er denselben Fingerprint zeigt [y/N]
+ask-ai-consent = Darf die KI-Hilfe Inhalte dieses Repositorys an diesen Dienst senden?
+ask-decline = Alles außer y lehnt ab [y/N]
+ask-send-size = So viel senden? [y/N]
+ask-continue = Fortfahren? [y/N]
+ask-commit = Mit dieser Nachricht committen? [y/N]
+ask-switch-on = Zum Einschalten 'yes' eingeben:

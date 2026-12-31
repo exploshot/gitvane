@@ -29,11 +29,12 @@ use crate::theme;
 pub type FoldHandler = ActionHandler<LogFold>;
 
 pub fn log_line_count(log: &CheckLog, cut: bool) -> String {
-    let count = group_thousands(log.line_count() as u64);
+    let lines = log.line_count();
+    let count = group_thousands(lines as u64);
     if cut {
-        copy::review_check_log_lines(&count)
+        copy::review_check_log_lines(lines, &count)
     } else {
-        copy::review_check_log_lines_shown_all(&count)
+        copy::review_check_log_lines_shown_all(lines, &count)
     }
 }
 

@@ -180,6 +180,9 @@ fn expression(message: &[Part]) -> String {
 }
 
 fn plural(variable: &str, one: &[Part], other: &[Part]) -> String {
+    if one == other {
+        return format!("{{ let _ = {variable}; {} }}", expression(one));
+    }
     format!(
         "if ::texts::Number::is_one({variable}) {{ {} }} else {{ {} }}",
         expression(one),

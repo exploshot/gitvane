@@ -65,7 +65,7 @@ pub fn preview_configuration_dialog(
         )
         .cancel(
             on_action,
-            [PR_PREVIEW_FORM_CANCEL_ID, copy::CANCEL],
+            [PR_PREVIEW_FORM_CANCEL_ID, copy::CANCEL.as_str()],
             action(PreviewAction::CancelEdit),
             button(
                 ButtonKind::Primary,

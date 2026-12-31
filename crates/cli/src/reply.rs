@@ -1,3 +1,4 @@
+use crate::copy;
 use crate::interrupted::Reach;
 use crate::views;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
@@ -47,22 +48,10 @@ const INCOMPLETE_MESSAGE: &str = "command did not complete";
 const LIVE_CLEANUP_FAILED: &str = "live controller cleanup failed";
 const REVISION_FILE_NOT_FOUND_CODE: &str = "revision_file_not_found";
 const CLONE_FAILURE_CODE: &str = "remote_clone";
-const CONFLICT_MARKERS_NEXT_STEPS: &str = "; `--keep-markers` goes on with them";
 const REBASE_CONFLICT_CODE: &str = "rebase_conflict";
-const REBASE_CONFLICT_NEXT_STEPS: &str = "; next: gv conflicts list, gv conflicts resolve, \
-    then gv rebase continue, skip or abort";
 const AGENT_RUN_CHOICE_CODES: &[&str] =
     &["agent_run_choice_required", "agent_run_runs_not_allowed"];
-const AGENT_RUN_CHOICE_NEXT_STEPS: &str =
-    "; next: gv repo settings set agents.runs <not-allowed|this-computer|microvm>";
 const AGENT_RUN_FORK_CONFIRMATION_CODE: &str = "agent_run_fork_confirmation_required";
-const AGENT_RUN_FORK_CONFIRMATION_NEXT_STEPS: &str = "; next: gv repo confirm-fork <commit>";
-const MODEL_KEY_NOT_CHOSEN_NEXT_STEPS: &str = "; next: gv account model list, then gv account \
-    model automatic <account-id> <subscription-first|subscription-only|api-key-first>";
-const FILES_IN_THE_WAY_NEXT_STEPS: &str = "; next: gv stash save [--include-untracked]; gv switch \
-    also takes --stash, --carry or --return, and --include-untracked";
-const SIGN_IN_SET_ASIDE_NEXT_STEPS: &str =
-    "next: gv account set-aside-sign-ins, then sign in again";
 const CLONE_CHECKOUT_MESSAGE: &str =
     "the repository was cloned, but its files could not be checked out; retry the checkout in";
 const CLONE_CANCELLED_MESSAGE: &str = "local clone was cancelled";
@@ -86,13 +75,13 @@ pub fn settle_live<T>(
 
 fn with_next_steps(code: &str, message: String) -> String {
     if code == REBASE_CONFLICT_CODE {
-        format!("{message}{REBASE_CONFLICT_NEXT_STEPS}")
+        format!("{message}{}", copy::REBASE_CONFLICT_NEXT_STEPS)
     } else if AGENT_RUN_CHOICE_CODES.contains(&code) {
-        format!("{message}{AGENT_RUN_CHOICE_NEXT_STEPS}")
+        format!("{message}{}", copy::AGENT_RUN_CHOICE_NEXT_STEPS)
     } else if code == AGENT_RUN_FORK_CONFIRMATION_CODE {
-        format!("{message}{AGENT_RUN_FORK_CONFIRMATION_NEXT_STEPS}")
+        format!("{message}{}", copy::AGENT_RUN_FORK_CONFIRMATION_NEXT_STEPS)
     } else if code == CONFLICT_MARKERS_CODE {
-        format!("{message}{CONFLICT_MARKERS_NEXT_STEPS}")
+        format!("{message}{}", copy::CONFLICT_MARKERS_NEXT_STEPS)
     } else {
         message
     }
@@ -103,35 +92,16 @@ pub fn with_files_in_the_way_hint(failure: Failure) -> Failure {
         Failure::Remote { code, class, message } => Failure::Remote {
             code,
             class,
-            message: format!("{message}{FILES_IN_THE_WAY_NEXT_STEPS}"),
+            message: format!("{message}{}", copy::FILES_IN_THE_WAY_NEXT_STEPS),
         },
         other => other,
     }
 }
 
-const REWORD_NEXT_STEPS: &str = "; run `gv rebase continue --message <text>`";
-const UNMARK_NEXT_STEPS: &str = "; `gv stash unmark <file>...` clears the mark";
-const CONFLICTS_NEXT_STEPS: &str = ", or run `gv conflicts list` to see them all";
-const BISECT_NEXT_STEPS: &str = "; use gv bisect start, or mark each commit of this one with gv \
-     bisect good or gv bisect bad";
-const CHECKED_OUT_NEXT_STEPS: &str =
-    ": run gv reset <branch> <rev> --mode hard --expected-oid <current tip>";
-const MODEL_LOGIN_NEXT_STEPS: &str =
-    ", or run gv account model login --virtual-machine <account-id>";
-const FETCH_NEXT_STEPS: &str = "; run `gv fetch`";
-const UNSHALLOW_NEXT_STEPS: &str = "; run `gv fetch --unshallow`";
-const SEND_ON_FILE_NEXT_STEPS: &str = "; with gv: --on-file <comment-id>";
-const RECONCILE_NEXT_STEPS: &str = "; run `gv fetch`, then `gv review draft reconcile`";
-const ENQUEUE_NEXT_STEPS: &str = "; `gv pr enqueue` adds it back";
-const PRUNE_NEXT_STEPS: &str = "; run gv worktree prune, after gv worktree unlock if it is locked";
-const REGRANT_NEXT_STEPS: &str = "; run `gv repo grant regrant <path>` to grant access";
-const AI_HELP_OFF_NEXT_STEPS: &str = "; configure it with gv ai set";
-const AI_HELP_CONSENT_NEXT_STEPS: &str = "; run gv ai consent <repository>";
-
 pub(crate) fn stack_next_steps(reason: &StackRejection) -> String {
     match reason {
         StackRejection::LandTrunkUnavailable { .. }
-        | StackRejection::LandLayerNotOnTrunk { .. } => FETCH_NEXT_STEPS.to_owned(),
+        | StackRejection::LandLayerNotOnTrunk { .. } => copy::FETCH_NEXT_STEPS.to_owned(),
         StackRejection::LandLayerCarriesLower { stack_id, .. } => format!(
             "; run `gv stack restack {stack_id}`, `gv stack submit-preview {stack_id}`, \
              `gv stack submit`, then `gv stack land-preview {stack_id}`"
@@ -139,29 +109,29 @@ pub(crate) fn stack_next_steps(reason: &StackRejection) -> String {
         StackRejection::RestackTrunkBehind { branch_name, .. } => {
             format!("; run `gv stack update <stack> --mark-merged {branch_name}`")
         }
-        StackRejection::LandQueueRemoved { .. } => ENQUEUE_NEXT_STEPS.to_owned(),
+        StackRejection::LandQueueRemoved { .. } => copy::ENQUEUE_NEXT_STEPS.to_owned(),
         _ => String::new(),
     }
 }
 
 fn remote_next_steps(code: &str, refused: Option<&IpcRefusal>) -> &'static str {
     match (code, refused) {
-        ("rebase_conflict" | "merge_conflict", _) => CONFLICTS_NEXT_STEPS,
-        ("history_not_here", _) => UNSHALLOW_NEXT_STEPS,
-        ("repository_identity_changed", _) => REGRANT_NEXT_STEPS,
+        ("rebase_conflict" | "merge_conflict", _) => copy::CONFLICTS_NEXT_STEPS.as_str(),
+        ("history_not_here", _) => copy::UNSHALLOW_NEXT_STEPS.as_str(),
+        ("repository_identity_changed", _) => copy::REGRANT_NEXT_STEPS.as_str(),
         ("agent_run_subscription_refresh_failed" | "agent_run_vm_sign_in_required", _) => {
-            MODEL_LOGIN_NEXT_STEPS
+            copy::MODEL_LOGIN_NEXT_STEPS.as_str()
         }
-        ("ai_help_consent_required", _) => AI_HELP_CONSENT_NEXT_STEPS,
+        ("ai_help_consent_required", _) => copy::AI_HELP_CONSENT_NEXT_STEPS.as_str(),
         (_, Some(IpcRefusal::Bisect { reason: IpcBisectRefusal::RunRequiresOwnWorktree })) => {
-            BISECT_NEXT_STEPS
+            copy::BISECT_NEXT_STEPS.as_str()
         }
         (
             _,
             Some(IpcRefusal::BranchIntegration {
                 reason: IpcBranchIntegrationRefusal::CheckedOutElsewhere,
             }),
-        ) => CHECKED_OUT_NEXT_STEPS,
+        ) => copy::CHECKED_OUT_NEXT_STEPS.as_str(),
         _ => "",
     }
 }
@@ -169,7 +139,7 @@ fn remote_next_steps(code: &str, refused: Option<&IpcRefusal>) -> &'static str {
 fn with_error_hint(error: &Error, message: String) -> String {
     match error {
         Error::ModelKeyRefused { reason: ModelKeyRefusal::NotChosen } => {
-            format!("{message}{MODEL_KEY_NOT_CHOSEN_NEXT_STEPS}")
+            format!("{message}{}", copy::MODEL_KEY_NOT_CHOSEN_NEXT_STEPS)
         }
         Error::SwitchMutationRefused {
             reason: SwitchMutationRefusal::FilesInTheWay { ignored, .. },
@@ -180,20 +150,20 @@ fn with_error_hint(error: &Error, message: String) -> String {
                 SwitchMutationRefusal::FilesInTheWay { .. }
                 | SwitchMutationRefusal::UntrackedConsentRequired { .. },
             ..
-        } => format!("{message}{FILES_IN_THE_WAY_NEXT_STEPS}"),
+        } => format!("{message}{}", copy::FILES_IN_THE_WAY_NEXT_STEPS),
         Error::CredentialStoreUnavailable {
             reason: CredentialStoreUnavailableReason::Unopenable,
         } => format!("{message}{}", sign_in_file_hint()),
         Error::RebaseConflict { .. } | Error::MergeConflict { .. } => {
-            format!("{message}{CONFLICTS_NEXT_STEPS}")
+            format!("{message}{}", copy::CONFLICTS_NEXT_STEPS)
         }
         Error::Git { detail, .. } if detail == git_engine::REBASE_MESSAGE_REQUIRED => {
-            format!("{message}{REWORD_NEXT_STEPS}")
+            format!("{message}{}", copy::REWORD_NEXT_STEPS)
         }
         Error::StashMutationRefused {
             reason: StashMutationRefusal::MarkedFilesChanged { mark, .. },
             ..
-        } if *mark != IndexMark::SparseCheckout => format!("{message}{UNMARK_NEXT_STEPS}"),
+        } if *mark != IndexMark::SparseCheckout => format!("{message}{}", copy::UNMARK_NEXT_STEPS),
         Error::RepositoryIdentityChanged { path } => {
             format!("{message}; run `gv repo grant regrant {}` to grant access", path.display())
         }
@@ -209,44 +179,44 @@ fn with_error_hint(error: &Error, message: String) -> String {
             format!("{message}; `gv discard delete {id}` removes it")
         }
         Error::Bisect { reason: BisectRejection::RunRequiresOwnWorktree } => {
-            format!("{message}{BISECT_NEXT_STEPS}")
+            format!("{message}{}", copy::BISECT_NEXT_STEPS)
         }
         Error::BranchIntegration {
             reason: BranchIntegrationRejection::CheckedOutElsewhere { .. },
-        } => format!("{message}{CHECKED_OUT_NEXT_STEPS}"),
+        } => format!("{message}{}", copy::CHECKED_OUT_NEXT_STEPS),
         Error::AgentRun {
             reason:
                 AgentRunError::SubscriptionRefreshFailed | AgentRunError::VmSignInRequired { .. },
         } => {
-            format!("{message}{MODEL_LOGIN_NEXT_STEPS}")
+            format!("{message}{}", copy::MODEL_LOGIN_NEXT_STEPS)
         }
         Error::AiHelp { reason: AiHelpRefusal::Off } => {
-            format!("{message}{AI_HELP_OFF_NEXT_STEPS}")
+            format!("{message}{}", copy::AI_HELP_OFF_NEXT_STEPS)
         }
         Error::AiHelp { reason: AiHelpRefusal::ConsentRequired } => {
-            format!("{message}{AI_HELP_CONSENT_NEXT_STEPS}")
+            format!("{message}{}", copy::AI_HELP_CONSENT_NEXT_STEPS)
         }
-        Error::HistoryNotHere => format!("{message}{UNSHALLOW_NEXT_STEPS}"),
+        Error::HistoryNotHere => format!("{message}{}", copy::UNSHALLOW_NEXT_STEPS),
         Error::Stack { reason } => format!("{message}{}", stack_next_steps(reason)),
         Error::BranchNotPushed { remote, branch } => {
             format!("{message}; run `gv push {remote} {branch}`")
         }
         Error::Validation { reason } if reason.starts_with(REVIEW_DRAFT_STALE_UNDECIDED) => {
-            format!("{message}{SEND_ON_FILE_NEXT_STEPS}")
+            format!("{message}{}", copy::SEND_ON_FILE_NEXT_STEPS)
         }
         Error::Validation { reason } if reason.contains(REVIEW_DRAFT_BASE_UNFETCHED) => {
-            format!("{message}{RECONCILE_NEXT_STEPS}")
+            format!("{message}{}", copy::RECONCILE_NEXT_STEPS)
         }
         Error::ProviderSignOnRequired { url: Some(url), .. } => format!("{message}; open {url}"),
-        error if error.needs_worktree_prune() => format!("{message}{PRUNE_NEXT_STEPS}"),
+        error if error.needs_worktree_prune() => format!("{message}{}", copy::PRUNE_NEXT_STEPS),
         _ => message,
     }
 }
 
 pub(crate) fn sign_in_file_hint() -> String {
     match providers::credential_store::sign_in_file_path() {
-        Ok(path) => format!("; file: {}; {SIGN_IN_SET_ASIDE_NEXT_STEPS}", path.display()),
-        Err(cause) => format!("; {SIGN_IN_SET_ASIDE_NEXT_STEPS} ({cause})"),
+        Ok(path) => format!("; file: {}; {}", path.display(), copy::SIGN_IN_SET_ASIDE_NEXT_STEPS),
+        Err(cause) => format!("; {} ({cause})", copy::SIGN_IN_SET_ASIDE_NEXT_STEPS),
     }
 }
 
@@ -737,7 +707,11 @@ impl Output {
     }
 
     pub fn with_partial_failure(mut self, failure: Failure) -> Self {
-        self.stderr.get_or_insert_default().push_str(&views::error(&failure.message()));
+        self.stderr.get_or_insert_default().push_str(&views::error(
+            failure.code(),
+            failure.class(),
+            &failure.message(),
+        ));
         self.failure = Some(failure);
         self
     }

@@ -30,6 +30,7 @@ use crate::commands::flow::{execution_output, runner_for_execution_path};
 use crate::commands::multiplan_edit::{EDIT_ABOUT, MultiplanEditCommand, run_edit};
 use crate::commands::multiplan_presence;
 use crate::commands::pr_create::{PullRequestCreateWriteArgs, preview_or_create};
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::{Local, Target};
@@ -40,16 +41,12 @@ const BUILD_COMMAND: &str = "multiplan.build";
 const BUILD_ABOUT: &str = "Start the approved build of one multiplan PR now";
 const DELETE_COMMAND: &str = "multiplan.delete";
 const DELETE_ABOUT: &str = "Delete a multiplan that has no active builds";
-const DELETE_SUCCESS_LABEL: &str = "Deleted";
 const APPROVE_HELP: &str = "Approve one multiplan PR for its current content";
 const OPEN_PR_COMMAND: &str = "multiplan.open-pr";
 const OPEN_PR_PREVIEW_COMMAND: &str = "multiplan.open-pr-preview";
 const OPEN_PR_ABOUT: &str = "Open a provider pull request from a planned local branch";
 const READ_COMMAND: &str = "multiplan.read";
 const READ_HELP: &str = "Mark one multiplan PR read for its current content";
-const READ_SUCCESS_LABEL: &str = "Read";
-const APPROVE_SUCCESS_LABEL: &str = "Approved";
-const APPROVE_REVISION_LABEL: &str = "at revision";
 const QUESTION_LIST: &str = "multiplan.questions";
 const QUESTION_ASK: &str = "multiplan.ask";
 const QUESTION_AGENT_TOGGLE: &str = "multiplan.agent-questions";
@@ -66,8 +63,6 @@ const MULTIPLAN_LIST: &str = "multiplan.list";
 const MULTIPLAN_CREATE: &str = "multiplan.create";
 const MULTIPLAN_ADD: &str = "multiplan.add";
 const MULTIPLAN_SHOW: &str = "multiplan.show";
-const SHARED_CUT: &str = "a member shares more plans than can be shown; the rest is left out";
-const SHARED_UNREADABLE: &str = "the programmes of your spaces could not be read";
 const MULTIPLAN_PATCH: &str = "multiplan.patch";
 const MULTIPLAN_REFRESH: &str = "multiplan.refresh";
 const MULTIPLAN_HISTORY: &str = "multiplan.history";
@@ -435,7 +430,7 @@ fn reports(shared: &SharedProgramme) -> String {
 }
 
 fn unreadable(error: &Error) -> String {
-    format!("{SHARED_UNREADABLE}: {error}")
+    copy::multiplan_shared_unreadable(error)
 }
 
 async fn build(
@@ -583,7 +578,7 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                 found => {
                     let found = found?;
                     let cut = found.as_ref().is_some_and(|shared| shared.cut);
-                    (found, cut.then(|| SHARED_CUT.to_owned()))
+                    (found, cut.then(|| copy::MULTIPLAN_SHARED_CUT.to_owned()))
                 }
             };
             let analysis = match &reported {
@@ -630,10 +625,7 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
             Output::new(
                 APPROVE_COMMAND,
                 &receipt,
-                format!(
-                    "{APPROVE_SUCCESS_LABEL} {pr_key} {APPROVE_REVISION_LABEL} {}\n",
-                    receipt.multiplan_revision
-                ),
+                format!("{}\n", copy::multiplan_approved(&pr_key, receipt.multiplan_revision)),
             )
         }
         MultiplanCommand::Read { multiplan_id, pr_key, revision, content_hash } => {
@@ -650,8 +642,8 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                 READ_COMMAND,
                 &analysis,
                 format!(
-                    "{READ_SUCCESS_LABEL} {pr_key} {APPROVE_REVISION_LABEL} {}\n",
-                    analysis.snapshot.multiplan.revision
+                    "{}\n",
+                    copy::multiplan_read(&pr_key, analysis.snapshot.multiplan.revision)
                 ),
             )
         }
@@ -660,7 +652,7 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
         }
         MultiplanCommand::Delete { multiplan_id } => {
             multiplan::delete_multiplan(&store, &multiplan_id).await?;
-            let text = format!("{DELETE_SUCCESS_LABEL} {}\n", sanitize(&multiplan_id));
+            let text = format!("{}\n", copy::multiplan_deleted(sanitize(&multiplan_id)));
             Output::new(DELETE_COMMAND, &multiplan_id, text)
         }
         MultiplanCommand::OpenPr { multiplan_id, pr_key, revision, content_hash, write } => {
@@ -790,6 +782,10 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
     }
 }
 
+fn question_count(count: usize) -> String {
+    format!("{}\n", copy::multiplan_question_count(count))
+}
+
 fn run_question(
     command: MultiplanQuestionCommand,
     store: &store::SqlStore,
@@ -799,7 +795,7 @@ fn run_question(
             let pr_id = scope_id(store, &multiplan_id, pr_key.as_deref())?;
             let listed =
                 multiplan_questions::list_questions(store, &multiplan_id, pr_id.as_deref())?;
-            Output::new(QUESTION_LIST, &listed, format!("{} questions\n", listed.questions.len()))
+            Output::new(QUESTION_LIST, &listed, question_count(listed.questions.len()))
         }
         MultiplanQuestionCommand::Ask {
             multiplan_id,
@@ -845,11 +841,7 @@ fn run_question(
                 },
                 now_ms()?,
             )?;
-            Output::new(
-                QUESTION_AGENT_TOGGLE,
-                &listed,
-                format!("{} questions\n", listed.questions.len()),
-            )
+            Output::new(QUESTION_AGENT_TOGGLE, &listed, question_count(listed.questions.len()))
         }
         MultiplanQuestionCommand::Answer {
             multiplan_id,

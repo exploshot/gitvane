@@ -55,7 +55,7 @@ impl RepositoryView {
         WriteQueue::spawn(
             &self.diff_pane_save,
             layout,
-            copy::PANE_LAYOUT_SAVE_FAILED,
+            copy::PANE_LAYOUT_SAVE_FAILED.as_str(),
             self.messages.clone(),
             move |layout| runtime.set_pane_layout(path.clone(), layout),
             cx,

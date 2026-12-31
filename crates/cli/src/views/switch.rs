@@ -1,19 +1,14 @@
 use super::{checkout, sanitize};
+use crate::copy;
 use shared_types::{SwitchReturnStatus, SwitchWithChangesOutcome};
-
-const STASHED_PREFIX: &str = "Local changes are stashed as ";
-const RETURN_APPLIED: &str = "Local changes are on this branch; removed stash ";
-const RETURN_APPLIED_ENTRY_KEPT: &str =
-    "Local changes are already applied; entry could not be removed: stash ";
-const RETURN_KEPT_PREFIX: &str = "Local changes stayed in stash ";
 
 pub fn render(outcome: &SwitchWithChangesOutcome) -> String {
     let mut text = checkout(&outcome.checkout);
     if let Some(warning) = &outcome.post_checkout_warning {
-        text.push_str(&format!("Note: {}\n", sanitize(warning)));
+        text.push_str(&format!("{}\n", copy::switch_note(sanitize(warning))));
     }
     if let Some(stash) = outcome.stash_left_aside() {
-        text.push_str(&format!("{STASHED_PREFIX}{}\n", sanitize(&stash.oid)));
+        text.push_str(&format!("{}\n", copy::switch_stashed(sanitize(&stash.oid))));
     }
     if let Some(returned) = &outcome.switch_return {
         text.push_str(&local_changes(returned));
@@ -22,12 +17,13 @@ pub fn render(outcome: &SwitchWithChangesOutcome) -> String {
 }
 
 pub fn local_changes(outcome: &shared_types::SwitchReturnOutcome) -> String {
-    let prefix = match outcome.status {
-        SwitchReturnStatus::Applied => RETURN_APPLIED,
-        SwitchReturnStatus::AppliedEntryKept => RETURN_APPLIED_ENTRY_KEPT,
-        SwitchReturnStatus::Kept => RETURN_KEPT_PREFIX,
+    let stash = sanitize(&outcome.stash_oid);
+    let line = match outcome.status {
+        SwitchReturnStatus::Applied => copy::switch_return_applied(stash),
+        SwitchReturnStatus::AppliedEntryKept => copy::switch_return_entry_kept(stash),
+        SwitchReturnStatus::Kept => copy::switch_return_kept(stash),
     };
-    let mut text = format!("{prefix}{}\n", sanitize(&outcome.stash_oid));
+    let mut text = format!("{line}\n");
     if let Some(detail) = &outcome.detail {
         text.push_str(&format!("{}\n", sanitize(detail)));
     }

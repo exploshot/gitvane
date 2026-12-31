@@ -9,6 +9,7 @@ use shared_types::repository_insights::{
 };
 
 use crate::copy;
+pub use crate::copy::group_thousands;
 use crate::element_ids::{
     INSIGHTS_GROUP_DAY_SLUG, INSIGHTS_GROUP_MONTH_SLUG, INSIGHTS_GROUP_WEEK_SLUG,
     INSIGHTS_PRESET_ALL_SLUG,
@@ -30,8 +31,6 @@ const WEEKDAYS: usize = 7;
 const HEAT_LEVELS: usize = 4;
 const WEEK_LAST_OFFSET: i64 = 6;
 const UNIX_EPOCH_DAYS_FROM_CE: i64 = 719_163;
-const AXIS_DAY_FORMAT: &str = "%b %-d";
-const AXIS_MONTH_FORMAT: &str = "%b %y";
 const DATE_FORMAT: &str = "%Y-%m-%d";
 const QUIET_DAY_COMMITS: u64 = 0;
 const QUIET_PERIOD: (u64, u64, u64) = (0, 0, 0);
@@ -40,17 +39,15 @@ const PRESET_MONTH_DAYS: i64 = 30;
 const PRESET_QUARTER_DAYS: i64 = 90;
 const PRESET_YEAR_DAYS: i64 = 365;
 const LARGEST_EXPANDED_LIMIT: usize = usize::MAX;
-const THOUSANDS_GROUP: usize = 3;
-const THOUSANDS_SEPARATOR: char = ',';
 
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum InsightsPreset {
-        Week => (copy::INSIGHTS_RANGE_7, PRESET_WEEK_DAYS),
-        Month => (copy::INSIGHTS_RANGE_30, PRESET_MONTH_DAYS),
-        Quarter => (copy::INSIGHTS_RANGE_90, PRESET_QUARTER_DAYS),
-        Year => (copy::INSIGHTS_RANGE_YEAR, PRESET_YEAR_DAYS),
-        All => (copy::INSIGHTS_RANGE_ALL, MAX_RANGE_DAYS),
+        Week => (copy::INSIGHTS_RANGE_7.as_str(), PRESET_WEEK_DAYS),
+        Month => (copy::INSIGHTS_RANGE_30.as_str(), PRESET_MONTH_DAYS),
+        Quarter => (copy::INSIGHTS_RANGE_90.as_str(), PRESET_QUARTER_DAYS),
+        Year => (copy::INSIGHTS_RANGE_YEAR.as_str(), PRESET_YEAR_DAYS),
+        All => (copy::INSIGHTS_RANGE_ALL.as_str(), MAX_RANGE_DAYS),
     }
     label: &'static str = 0;
     days: i64 = 1;
@@ -83,7 +80,7 @@ pub fn grouping_slug(grouping: ActivityGrouping) -> &'static str {
     }
 }
 
-pub fn grouping_label(grouping: ActivityGrouping) -> &'static str {
+pub fn grouping_label(grouping: ActivityGrouping) -> ::texts::Text {
     match grouping {
         ActivityGrouping::Day => copy::INSIGHTS_GROUP_DAY,
         ActivityGrouping::Week => copy::INSIGHTS_GROUP_WEEK,
@@ -214,19 +211,6 @@ pub fn weekday_row(day: i64) -> usize {
     (day + EPOCH_WEEKDAY_OFFSET).rem_euclid(WEEKDAYS as i64) as usize
 }
 
-pub fn group_thousands(value: u64) -> String {
-    let digits = value.to_string();
-    let lead = digits.len() % THOUSANDS_GROUP;
-    let mut grouped = String::with_capacity(digits.len() * 2);
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (index + THOUSANDS_GROUP - lead).is_multiple_of(THOUSANDS_GROUP) {
-            grouped.push(THOUSANDS_SEPARATOR);
-        }
-        grouped.push(digit);
-    }
-    grouped
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatTone {
     Neutral,
@@ -236,7 +220,7 @@ pub enum StatTone {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StatTile {
-    pub label: &'static str,
+    pub label: ::texts::Text,
     pub value: String,
     pub tone: StatTone,
     pub spark: Vec<f32>,
@@ -323,7 +307,7 @@ fn commit_line(commit: &ActivityCommit) -> CommitLine {
     }
 }
 
-fn unavailable_line(reason: ActivityUnavailableReason) -> &'static str {
+fn unavailable_line(reason: ActivityUnavailableReason) -> ::texts::Text {
     match reason {
         ActivityUnavailableReason::Repository => copy::INSIGHTS_UNAVAILABLE_REPOSITORY,
         ActivityUnavailableReason::RemoteSession => copy::INSIGHTS_UNAVAILABLE_REMOTE,
@@ -334,10 +318,10 @@ fn unavailable_line(reason: ActivityUnavailableReason) -> &'static str {
 
 fn axis_label(day: i64, grouping: ActivityGrouping) -> Option<String> {
     let format = match grouping {
-        ActivityGrouping::Month => AXIS_MONTH_FORMAT,
-        ActivityGrouping::Day | ActivityGrouping::Week => AXIS_DAY_FORMAT,
+        ActivityGrouping::Month => copy::INSIGHTS_AXIS_MONTH_FORMAT,
+        ActivityGrouping::Day | ActivityGrouping::Week => copy::INSIGHTS_AXIS_DAY_FORMAT,
     };
-    date_from_day(day).map(|date| date.format(format).to_string())
+    date_from_day(day).map(|date| date.format(&format).to_string())
 }
 
 fn month_labels(columns: &[Vec<Option<CalendarCell>>]) -> Vec<Option<&'static str>> {
@@ -353,7 +337,7 @@ fn month_labels(columns: &[Vec<Option<CalendarCell>>]) -> Vec<Option<&'static st
                 .map(|date| date.month0() as usize);
             let label = match (month, previous) {
                 (Some(month), last) if last != Some(month) => {
-                    copy::INSIGHTS_MONTHS.get(month).copied()
+                    copy::INSIGHTS_MONTHS.get(month).map(|text| text.as_str())
                 }
                 _ => None,
             };
@@ -581,11 +565,11 @@ impl InsightsModel {
             Some(RepositoryActivity::Unavailable { reason }) => Some(unavailable_line(*reason)),
             _ => None,
         };
-        if line == self.reported_unavailable {
+        if line.map(|text| text.as_str()) == self.reported_unavailable {
             return None;
         }
-        self.reported_unavailable = line;
-        line
+        self.reported_unavailable = line.map(|text| text.as_str());
+        line.map(|text| text.as_str())
     }
 
     pub fn body(&self, today: i64) -> InsightsBody {
@@ -628,7 +612,7 @@ impl InsightsModel {
                 InsightsBody::Ready(Box::new(InsightsReady {
                     counts_complete: *counts_complete,
                     lines_complete: *lines_complete,
-                    volume_summary: copy::insights_volume_summary(&group_thousands(commits)),
+                    volume_summary: copy::insights_volume_summary(commits),
                     churn_summary: copy::insights_churn_summary(
                         &group_thousands(additions),
                         &group_thousands(deletions),
@@ -759,7 +743,7 @@ impl InsightsModel {
         };
         if let (Some(weekday), Some(hour)) = (selection.weekday, selection.hour) {
             label.push_str(&copy::insights_selected_slot(
-                copy::INSIGHTS_WEEKDAYS[usize::from(weekday) % WEEKDAYS],
+                copy::INSIGHTS_WEEKDAYS[usize::from(weekday) % WEEKDAYS].as_str(),
                 hour,
             ));
         }

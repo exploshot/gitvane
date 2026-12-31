@@ -71,7 +71,7 @@ impl PullRequestPanel {
     pub(super) fn load_saved(&mut self, cx: &mut Context<Self>) {
         let loading = self.runtime.saved();
         self.tracked(
-            copy::JOB_LOADING_SAVED,
+            copy::JOB_LOADING_SAVED.as_str(),
             copy::SAVED_LOAD_FAILED,
             loading,
             |panel, snapshot, cx| {
@@ -81,7 +81,7 @@ impl PullRequestPanel {
                 });
                 if panel.saved.drop_stale_confirmation() {
                     let missing = Error::Validation { reason: copy::SAVED_VIEW_MISSING.to_owned() };
-                    panel.report_error(copy::SAVED_INVALID, &missing, cx);
+                    panel.report_error(copy::SAVED_INVALID.as_str(), &missing, cx);
                 }
                 cx.notify();
             },
@@ -144,12 +144,12 @@ impl PullRequestPanel {
                     self.pull_requests = None;
                     self.reload(false, cx);
                 }
-                Err(error) => self.report_error(copy::SAVED_INVALID, &error, cx),
+                Err(error) => self.report_error(copy::SAVED_INVALID.as_str(), &error, cx),
             },
             SavedAction::SaveFilterAsView => {
                 self.saved.close_filters();
                 if let Err(error) = self.saved.begin_view(&self.inbox_filter) {
-                    self.report_error(copy::SAVED_INVALID, &error, cx);
+                    self.report_error(copy::SAVED_INVALID.as_str(), &error, cx);
                 }
             }
             SavedAction::BeginNaming => self.saved.begin_naming(),
@@ -157,7 +157,7 @@ impl PullRequestPanel {
             SavedAction::CancelNaming => self.saved.cancel_naming(),
             SavedAction::Type(field, text) => {
                 if let Err(error) = self.saved.set_text(field, text) {
-                    self.report_error(copy::SAVED_INVALID, &error, cx);
+                    self.report_error(copy::SAVED_INVALID.as_str(), &error, cx);
                 }
             }
             SavedAction::Apply(kind, id) => self.apply_saved(kind, &id, cx),
@@ -170,7 +170,7 @@ impl PullRequestPanel {
             SavedAction::NewView => {
                 self.saved.close_filters();
                 if let Err(error) = self.saved.begin_view(&dashboard_default_filter()) {
-                    self.report_error(copy::SAVED_INVALID, &error, cx);
+                    self.report_error(copy::SAVED_INVALID.as_str(), &error, cx);
                 }
             }
             SavedAction::SetRaw(raw) => self.try_edit_view(cx, |editor| editor.set_raw(raw)),
@@ -211,7 +211,7 @@ impl PullRequestPanel {
                     self.report_error(copy::SAVED_INVALID_CLAUSE, &reason, cx);
                 }
             }
-            Err(error) => self.report_error(copy::SAVED_INVALID, &error, cx),
+            Err(error) => self.report_error(copy::SAVED_INVALID.as_str(), &error, cx),
         }
     }
 
@@ -246,7 +246,7 @@ impl PullRequestPanel {
         change: impl FnOnce(&mut ViewEditor) -> Result<()>,
     ) {
         if let Err(error) = self.saved.clause_editor().and_then(change) {
-            self.report_error(copy::SAVED_INVALID, &error, cx);
+            self.report_error(copy::SAVED_INVALID.as_str(), &error, cx);
         }
     }
 
@@ -256,7 +256,7 @@ impl PullRequestPanel {
         } else {
             self.saved.close_editor();
             if let Err(error) = self.saved.open_filters(&self.inbox_filter) {
-                self.report_error(copy::SAVED_INVALID, &error, cx);
+                self.report_error(copy::SAVED_INVALID.as_str(), &error, cx);
             }
         }
     }
@@ -270,7 +270,7 @@ impl PullRequestPanel {
                 self.pull_requests = None;
                 self.reload(false, cx);
             }
-            Err(error) => self.report_error(copy::SAVED_INVALID, &error, cx),
+            Err(error) => self.report_error(copy::SAVED_INVALID.as_str(), &error, cx),
         }
     }
 
@@ -282,7 +282,7 @@ impl PullRequestPanel {
             Ok(ordered) => {
                 let reordering = self.runtime.reorder_views(account, ordered);
                 self.tracked(
-                    copy::JOB_REORDERING_VIEWS,
+                    copy::JOB_REORDERING_VIEWS.as_str(),
                     copy::SAVED_REORDER_FAILED,
                     reordering,
                     |panel, (), cx| panel.load_saved(cx),
@@ -313,7 +313,7 @@ impl PullRequestPanel {
             }
             None => {
                 let missing = Error::Validation { reason: copy::SAVED_VIEW_MISSING.to_owned() };
-                self.report_error(copy::SAVED_INVALID, &missing, cx);
+                self.report_error(copy::SAVED_INVALID.as_str(), &missing, cx);
             }
         }
     }
@@ -322,7 +322,7 @@ impl PullRequestPanel {
         let account = self.saved.account_for_view(id).map(str::to_owned);
         if account.is_none() {
             let missing = Error::Validation { reason: copy::SAVED_NO_ACCOUNT_FOR_SAVE.to_owned() };
-            self.report_error(copy::SAVED_INVALID, &missing, cx);
+            self.report_error(copy::SAVED_INVALID.as_str(), &missing, cx);
         }
         account
     }
@@ -332,7 +332,7 @@ impl PullRequestPanel {
             Ok(input) => {
                 let saving = self.runtime.save_filter(input);
                 self.tracked(
-                    copy::JOB_SAVING_FILTER,
+                    copy::JOB_SAVING_FILTER.as_str(),
                     copy::SAVED_SAVE_FAILED,
                     saving,
                     |panel, (), cx| {
@@ -342,7 +342,7 @@ impl PullRequestPanel {
                     cx,
                 );
             }
-            Err(error) => self.report_error(copy::SAVED_INVALID, &error, cx),
+            Err(error) => self.report_error(copy::SAVED_INVALID.as_str(), &error, cx),
         }
     }
 
@@ -360,7 +360,7 @@ impl PullRequestPanel {
             }
         };
         self.tracked(
-            copy::JOB_DELETING_SAVED,
+            copy::JOB_DELETING_SAVED.as_str(),
             copy::SAVED_DELETE_FAILED,
             deleting,
             |panel, (), cx| panel.load_saved(cx),
@@ -377,7 +377,7 @@ impl PullRequestPanel {
             Ok(input) => {
                 let saving = self.runtime.save_view(account, input);
                 self.tracked(
-                    copy::JOB_SAVING_VIEW,
+                    copy::JOB_SAVING_VIEW.as_str(),
                     copy::SAVED_SAVE_FAILED,
                     saving,
                     |panel, (), cx| {
@@ -387,7 +387,7 @@ impl PullRequestPanel {
                     cx,
                 );
             }
-            Err(error) => self.report_error(copy::SAVED_INVALID, &error, cx),
+            Err(error) => self.report_error(copy::SAVED_INVALID.as_str(), &error, cx),
         }
     }
 
@@ -400,7 +400,7 @@ impl PullRequestPanel {
             Ok(query) => {
                 let previewing = self.runtime.preview_view(account, query.clone());
                 self.tracked(
-                    copy::JOB_PREVIEWING_VIEW,
+                    copy::JOB_PREVIEWING_VIEW.as_str(),
                     copy::SAVED_PREVIEW_FAILED,
                     previewing,
                     |panel, found, cx| {
@@ -416,7 +416,7 @@ impl PullRequestPanel {
                     cx,
                 );
             }
-            Err(error) => self.report_error(copy::SAVED_INVALID, &error, cx),
+            Err(error) => self.report_error(copy::SAVED_INVALID.as_str(), &error, cx),
         }
     }
 

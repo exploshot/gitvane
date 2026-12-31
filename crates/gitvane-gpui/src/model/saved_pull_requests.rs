@@ -110,8 +110,8 @@ pub struct FilterChip {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum SavedKind {
-        Filter => (copy::SAVED_FILTER_SLUG,),
-        View => (copy::SAVED_VIEW_SLUG,),
+        Filter => (copy::SAVED_FILTER_SLUG.as_str(),),
+        View => (copy::SAVED_VIEW_SLUG.as_str(),),
     }
     slug: &'static str = 0;
 }
@@ -175,33 +175,33 @@ pub enum SavedField {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum ClauseField {
-        State => (copy::SAVED_FIELD_STATE,),
-        Author => (copy::PR_FACET_AUTHOR,),
-        Label => (copy::PR_FACET_LABEL,),
-        TitleContains => (copy::SAVED_FIELD_TITLE,),
-        RepoPattern => (copy::SAVED_FIELD_REPO_PATTERN,),
-        RepoId => (copy::SAVED_FIELD_REPO_ID,),
-        HeadOid => (copy::SAVED_FIELD_HEAD,),
-        Assignee => (copy::PR_FACET_ASSIGNEE,),
-        ReviewRequested => (copy::PR_GROUP_REVIEW,),
-        CiStatus => (copy::SAVED_FIELD_CI,),
-        HasConflict => (copy::SAVED_FIELD_CONFLICT,),
-        IsStacked => (copy::SAVED_FIELD_STACKED,),
-        IsDraft => (copy::SAVED_FIELD_DRAFT,),
-        StackedOnMyBranches => (copy::SAVED_FIELD_STACKED_ON_MINE,),
-        ReviewedBy => (copy::SAVED_FIELD_REVIEWED_BY,),
-        ApprovedBy => (copy::SAVED_FIELD_APPROVED_BY,),
-        Involves => (copy::SAVED_FIELD_INVOLVES,),
-        Base => (copy::SAVED_FIELD_BASE,),
-        Head => (copy::SAVED_FIELD_HEAD_BRANCH,),
-        Review => (copy::SAVED_FIELD_REVIEW,),
-        HasAssignee => (copy::SAVED_FIELD_HAS_ASSIGNEE,),
-        HasLabel => (copy::SAVED_FIELD_HAS_LABEL,),
-        Created => (copy::SAVED_FIELD_CREATED,),
-        Updated => (copy::SAVED_FIELD_UPDATED,),
-        Merged => (copy::SAVED_FIELD_MERGED,),
-        Closed => (copy::SAVED_FIELD_CLOSED,),
-        Comments => (copy::SAVED_FIELD_COMMENTS,),
+        State => (copy::SAVED_FIELD_STATE.as_str(),),
+        Author => (copy::PR_FACET_AUTHOR.as_str(),),
+        Label => (copy::PR_FACET_LABEL.as_str(),),
+        TitleContains => (copy::SAVED_FIELD_TITLE.as_str(),),
+        RepoPattern => (copy::SAVED_FIELD_REPO_PATTERN.as_str(),),
+        RepoId => (copy::SAVED_FIELD_REPO_ID.as_str(),),
+        HeadOid => (copy::SAVED_FIELD_HEAD.as_str(),),
+        Assignee => (copy::PR_FACET_ASSIGNEE.as_str(),),
+        ReviewRequested => (copy::PR_GROUP_REVIEW.as_str(),),
+        CiStatus => (copy::SAVED_FIELD_CI.as_str(),),
+        HasConflict => (copy::SAVED_FIELD_CONFLICT.as_str(),),
+        IsStacked => (copy::SAVED_FIELD_STACKED.as_str(),),
+        IsDraft => (copy::SAVED_FIELD_DRAFT.as_str(),),
+        StackedOnMyBranches => (copy::SAVED_FIELD_STACKED_ON_MINE.as_str(),),
+        ReviewedBy => (copy::SAVED_FIELD_REVIEWED_BY.as_str(),),
+        ApprovedBy => (copy::SAVED_FIELD_APPROVED_BY.as_str(),),
+        Involves => (copy::SAVED_FIELD_INVOLVES.as_str(),),
+        Base => (copy::SAVED_FIELD_BASE.as_str(),),
+        Head => (copy::SAVED_FIELD_HEAD_BRANCH.as_str(),),
+        Review => (copy::SAVED_FIELD_REVIEW.as_str(),),
+        HasAssignee => (copy::SAVED_FIELD_HAS_ASSIGNEE.as_str(),),
+        HasLabel => (copy::SAVED_FIELD_HAS_LABEL.as_str(),),
+        Created => (copy::SAVED_FIELD_CREATED.as_str(),),
+        Updated => (copy::SAVED_FIELD_UPDATED.as_str(),),
+        Merged => (copy::SAVED_FIELD_MERGED.as_str(),),
+        Closed => (copy::SAVED_FIELD_CLOSED.as_str(),),
+        Comments => (copy::SAVED_FIELD_COMMENTS.as_str(),),
     }
     label: &'static str = 0;
 }
@@ -274,7 +274,7 @@ impl ClauseField {
         }
     }
 
-    pub fn placeholder(self) -> &'static str {
+    pub fn placeholder(self) -> ::texts::Text {
         match self {
             Self::State => copy::SAVED_STATE_PLACEHOLDER,
             Self::HasConflict
@@ -321,8 +321,8 @@ impl ClauseField {
                 {
                     Ok(query)
                 }
-                _ if self == Self::State => Err(invalid(copy::SAVED_STATE_INVALID)),
-                _ => Err(invalid(copy::SAVED_VALUE_INVALID)),
+                _ if self == Self::State => Err(invalid(copy::SAVED_STATE_INVALID.as_str())),
+                _ => Err(invalid(copy::SAVED_VALUE_INVALID.as_str())),
             },
         }
     }
@@ -338,7 +338,7 @@ fn rejection_detail(reason: &SavedPrViewRejectionReason) -> String {
 pub(super) fn checked_name(name: &str) -> Result<String> {
     let name = name.trim();
     if name.is_empty() {
-        return Err(invalid(copy::SAVED_NAME_REQUIRED));
+        return Err(invalid(copy::SAVED_NAME_REQUIRED.as_str()));
     }
     if name.chars().count() > SAVED_NAME_MAX_CHARS {
         return Err(invalid(&copy::saved_name_too_long(SAVED_NAME_MAX_CHARS)));
@@ -371,7 +371,7 @@ impl InvalidClause {
     fn refusal(&self) -> Error {
         match &self.label {
             InvalidLabel::Field(name) => invalid(&copy::saved_unsupported_condition(name)),
-            InvalidLabel::Unnamed => invalid(copy::SAVED_INVALID_CLAUSE),
+            InvalidLabel::Unnamed => invalid(copy::SAVED_INVALID_CLAUSE.as_str()),
         }
     }
 
@@ -381,7 +381,7 @@ impl InvalidClause {
 }
 
 pub(super) fn boolean(value: &str) -> Result<bool> {
-    value.parse::<bool>().map_err(|_| invalid(copy::SAVED_BOOLEAN_INVALID))
+    value.parse::<bool>().map_err(|_| invalid(copy::SAVED_BOOLEAN_INVALID.as_str()))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -466,7 +466,7 @@ pub fn without_chip(filter: &PrInboxFilter, target: FilterChipTarget) -> Result<
         FilterChipTarget::Clause(index) if index < clauses.len() => {
             clauses.remove(index);
         }
-        FilterChipTarget::Clause(_) => return Err(invalid(copy::SAVED_CLAUSE_MISSING)),
+        FilterChipTarget::Clause(_) => return Err(invalid(copy::SAVED_CLAUSE_MISSING.as_str())),
         FilterChipTarget::Drafts => include_drafts = true,
         FilterChipTarget::Unsupported => {}
     }
@@ -490,7 +490,7 @@ pub struct ViewEditor {
 impl ViewEditor {
     fn seeded(sort_order: i32, filter: &PrInboxFilter) -> Result<Self> {
         let (any, mut clauses) = decompose(filter.query.as_ref())
-            .ok_or_else(|| invalid(copy::PR_FILTER_NOT_EDITABLE))?;
+            .ok_or_else(|| invalid(copy::PR_FILTER_NOT_EDITABLE.as_str()))?;
         if clauses.is_empty() {
             clauses.push(Clause::blank());
         }
@@ -536,8 +536,10 @@ impl ViewEditor {
     }
 
     fn repairing(rejected: &SavedPrViewRejectionDto) -> Result<(Self, Vec<Error>)> {
-        let text =
-            rejected.filter_json.as_deref().ok_or_else(|| invalid(copy::SAVED_RAW_UNAVAILABLE))?;
+        let text = rejected
+            .filter_json
+            .as_deref()
+            .ok_or_else(|| invalid(copy::SAVED_RAW_UNAVAILABLE.as_str()))?;
         let mut editor = Self {
             id: Some(rejected.id.clone()),
             sort_order: rejected.sort_order,
@@ -589,14 +591,15 @@ impl ViewEditor {
 
     pub fn remove_invalid(&mut self, index: usize) -> Result<()> {
         if index >= self.invalid.len() {
-            return Err(invalid(copy::SAVED_CLAUSE_MISSING));
+            return Err(invalid(copy::SAVED_CLAUSE_MISSING.as_str()));
         }
         self.invalid.remove(index);
         Ok(())
     }
 
     pub fn repair_invalid(&mut self, index: usize) -> Result<()> {
-        let entry = self.invalid.get(index).ok_or_else(|| invalid(copy::SAVED_CLAUSE_MISSING))?;
+        let entry =
+            self.invalid.get(index).ok_or_else(|| invalid(copy::SAVED_CLAUSE_MISSING.as_str()))?;
         let query = serde_json::from_str::<PrQuery>(&entry.json)
             .map_err(|error| Error::Validation { reason: error.to_string() })?;
         let clause = Clause::from_query(&query).ok_or_else(|| entry.refusal())?;
@@ -637,7 +640,7 @@ impl ViewEditor {
     }
 
     fn clause_mut(&mut self, index: usize) -> Result<&mut Clause> {
-        self.clauses.get_mut(index).ok_or_else(|| invalid(copy::SAVED_CLAUSE_MISSING))
+        self.clauses.get_mut(index).ok_or_else(|| invalid(copy::SAVED_CLAUSE_MISSING.as_str()))
     }
 
     pub fn remove_clause(&mut self, index: usize) -> Result<()> {
@@ -664,16 +667,16 @@ impl ViewEditor {
                 .map_err(|error| Error::Validation { reason: error.to_string() });
         }
         let built = self.clauses.iter().map(Clause::query).collect::<Result<Vec<PrQuery>>>()?;
-        combine(self.any, built).ok_or_else(|| invalid(copy::SAVED_NO_CLAUSES))
+        combine(self.any, built).ok_or_else(|| invalid(copy::SAVED_NO_CLAUSES.as_str()))
     }
 
     fn input(&self) -> Result<SavedPrViewInput> {
         if !self.invalid.is_empty() {
-            return Err(invalid(copy::SAVED_INVALID_CLAUSES_PENDING));
+            return Err(invalid(copy::SAVED_INVALID_CLAUSES_PENDING.as_str()));
         }
         let filter = self.query()?;
         if !matches!(self.previewed, Some((ref previewed, _)) if *previewed == filter) {
-            return Err(invalid(copy::SAVED_PREVIEW_REQUIRED));
+            return Err(invalid(copy::SAVED_PREVIEW_REQUIRED.as_str()));
         }
         Ok(SavedPrViewInput {
             id: self.id.clone(),
@@ -805,7 +808,7 @@ impl SavedPullRequests {
             }
             (_, None) => None,
         };
-        *slot.ok_or_else(|| invalid(copy::SAVED_FIELD_MISSING))? = text;
+        *slot.ok_or_else(|| invalid(copy::SAVED_FIELD_MISSING.as_str()))? = text;
         Ok(())
     }
 
@@ -881,8 +884,11 @@ impl SavedPullRequests {
     }
 
     pub fn moved_order(&self, id: &str, direction: ViewMove) -> Result<Vec<String>> {
-        let owner =
-            self.snapshot.owners.get(id).ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING))?;
+        let owner = self
+            .snapshot
+            .owners
+            .get(id)
+            .ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING.as_str()))?;
         let mut ids: Vec<String> = self
             .view_rows()
             .into_iter()
@@ -890,17 +896,17 @@ impl SavedPullRequests {
             .filter(|candidate| self.snapshot.owners.get(candidate) == Some(owner))
             .collect();
         if self.snapshot.views_truncated || ids.len() < 2 {
-            return Err(invalid(copy::SAVED_NOT_REORDERABLE));
+            return Err(invalid(copy::SAVED_NOT_REORDERABLE.as_str()));
         }
         let from = ids
             .iter()
             .position(|candidate| candidate == id)
-            .ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING))?;
+            .ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING.as_str()))?;
         let to = match direction {
             ViewMove::Up => from.checked_sub(1),
             ViewMove::Down => Some(from + 1).filter(|target| *target < ids.len()),
         }
-        .ok_or_else(|| invalid(copy::SAVED_MOVE_OUT_OF_RANGE))?;
+        .ok_or_else(|| invalid(copy::SAVED_MOVE_OUT_OF_RANGE.as_str()))?;
         let moved = ids.remove(from);
         ids.insert(to, moved);
         Ok(ids)
@@ -987,10 +993,10 @@ impl SavedPullRequests {
 
     pub fn filter_input(&self, filter: PrInboxFilter) -> Result<SavedPrInboxFilterInput> {
         let name = checked_name(
-            self.naming.as_deref().ok_or_else(|| invalid(copy::SAVED_NAME_REQUIRED))?,
+            self.naming.as_deref().ok_or_else(|| invalid(copy::SAVED_NAME_REQUIRED.as_str()))?,
         )?;
         let sort_order = i32::try_from(self.snapshot.filters.len())
-            .map_err(|_| invalid(copy::SAVED_ORDER_UNREPRESENTABLE))?;
+            .map_err(|_| invalid(copy::SAVED_ORDER_UNREPRESENTABLE.as_str()))?;
         Ok(SavedPrInboxFilterInput { id: None, name, filter, sort_order })
     }
 
@@ -1013,12 +1019,12 @@ impl SavedPullRequests {
     }
 
     pub fn editor_required(&mut self) -> Result<&mut ViewEditor> {
-        self.editor.as_mut().ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING))
+        self.editor.as_mut().ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING.as_str()))
     }
 
     pub fn begin_view(&mut self, seed: &PrInboxFilter) -> Result<()> {
         let sort_order = i32::try_from(self.snapshot.views.len())
-            .map_err(|_| invalid(copy::SAVED_ORDER_UNREPRESENTABLE))?;
+            .map_err(|_| invalid(copy::SAVED_ORDER_UNREPRESENTABLE.as_str()))?;
         self.editor = Some(ViewEditor::seeded(sort_order, seed)?);
         self.naming = None;
         self.confirming = None;
@@ -1051,7 +1057,7 @@ impl SavedPullRequests {
     pub fn draft_filter(&self) -> Result<PrInboxFilter> {
         self.draft
             .as_ref()
-            .ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING))?
+            .ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING.as_str()))?
             .filter(self.draft_includes_drafts)
     }
 
@@ -1059,7 +1065,7 @@ impl SavedPullRequests {
         self.draft
             .as_mut()
             .or(self.editor.as_mut())
-            .ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING))
+            .ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING.as_str()))
     }
 
     pub fn edit_view(&mut self, id: &str) -> Result<Vec<Error>> {
@@ -1070,7 +1076,7 @@ impl SavedPullRequests {
                     .rejected_views
                     .iter()
                     .find(|rejected| rejected.id == id)
-                    .ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING))?,
+                    .ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING.as_str()))?,
             )?,
         };
         self.editor = Some(editor);
@@ -1084,6 +1090,6 @@ impl SavedPullRequests {
     }
 
     pub fn view_input(&self) -> Result<SavedPrViewInput> {
-        self.editor.as_ref().ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING))?.input()
+        self.editor.as_ref().ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING.as_str()))?.input()
     }
 }

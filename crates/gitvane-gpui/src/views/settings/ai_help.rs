@@ -118,50 +118,55 @@ impl SettingsView {
         self.ai_help.loading = true;
         let saved = self.ai_help.saved.clone();
         let overview = backend.ai_help_overview();
-        self.spawn_tracked(copy::JOB_LOADING_AI_HELP, overview, cx, move |view, outcome, cx| {
-            view.ai_help.loading = false;
-            if saved != view.ai_help.saved {
-                view.ai_help.reload_pending = false;
-                view.refresh_ai_help(cx);
-                return;
-            }
-            match outcome {
-                Ok(overview) => {
-                    dismiss_group(&view.messages, element_ids::AI_HELP_LOAD_GROUP, cx);
-                    let discovery_address = view.ai_help.form.address.trim().to_owned();
-                    let discovery_choice = view.ai_help.form.choice;
-                    view.ai_help.form.reload(&view.ai_help.saved, &overview.status.settings);
-                    if discovery_choice != view.ai_help.form.choice
-                        || discovery_address != view.ai_help.form.address.trim()
-                    {
-                        view.ai_help.discovered_models.clear();
-                        view.ai_help.form.model_menu = None;
-                    }
-                    view.ai_help.saved = overview.status.settings;
-                    view.ai_help.accounts = overview.accounts;
-                    view.ai_help.consents = Some(overview.consents);
-                    view.ai_help.meaning = overview.meaning;
-                    view.ai_help.problem = overview.status.problem;
-                    view.ai_help.load = AiHelpLoad::Loaded;
+        self.spawn_tracked(
+            copy::JOB_LOADING_AI_HELP.as_str(),
+            overview,
+            cx,
+            move |view, outcome, cx| {
+                view.ai_help.loading = false;
+                if saved != view.ai_help.saved {
+                    view.ai_help.reload_pending = false;
+                    view.refresh_ai_help(cx);
+                    return;
                 }
-                Err(error) => {
-                    if view.ai_help.load == AiHelpLoad::Loading {
-                        view.ai_help.load = AiHelpLoad::Failed;
+                match outcome {
+                    Ok(overview) => {
+                        dismiss_group(&view.messages, element_ids::AI_HELP_LOAD_GROUP, cx);
+                        let discovery_address = view.ai_help.form.address.trim().to_owned();
+                        let discovery_choice = view.ai_help.form.choice;
+                        view.ai_help.form.reload(&view.ai_help.saved, &overview.status.settings);
+                        if discovery_choice != view.ai_help.form.choice
+                            || discovery_address != view.ai_help.form.address.trim()
+                        {
+                            view.ai_help.discovered_models.clear();
+                            view.ai_help.form.model_menu = None;
+                        }
+                        view.ai_help.saved = overview.status.settings;
+                        view.ai_help.accounts = overview.accounts;
+                        view.ai_help.consents = Some(overview.consents);
+                        view.ai_help.meaning = overview.meaning;
+                        view.ai_help.problem = overview.status.problem;
+                        view.ai_help.load = AiHelpLoad::Loaded;
                     }
-                    report_settings_failure(
-                        &view.messages,
-                        element_ids::AI_HELP_LOAD_GROUP,
-                        None,
-                        copy::AI_HELP_LOAD_FAILED,
-                        error.to_string(),
-                        cx,
-                    )
+                    Err(error) => {
+                        if view.ai_help.load == AiHelpLoad::Loading {
+                            view.ai_help.load = AiHelpLoad::Failed;
+                        }
+                        report_settings_failure(
+                            &view.messages,
+                            element_ids::AI_HELP_LOAD_GROUP,
+                            None,
+                            copy::AI_HELP_LOAD_FAILED,
+                            error.to_string(),
+                            cx,
+                        )
+                    }
                 }
-            }
-            if std::mem::take(&mut view.ai_help.reload_pending) {
-                view.refresh_ai_help(cx);
-            }
-        });
+                if std::mem::take(&mut view.ai_help.reload_pending) {
+                    view.refresh_ai_help(cx);
+                }
+            },
+        );
     }
 
     pub(super) fn ai_help_saved(&mut self, settings: &AiHelpSettings) {
@@ -260,7 +265,7 @@ impl SettingsView {
         cx.notify();
         let listing = backend.code_meaning_models();
         let job = copy::JOB_LISTING_CODE_MEANING_MODELS;
-        self.spawn_tracked(job, listing, cx, |view, outcome, cx| {
+        self.spawn_tracked(job.as_str(), listing, cx, |view, outcome, cx| {
             match outcome {
                 Ok(models) => view.ai_help.meaning_models = models,
                 Err(error) => {
@@ -287,21 +292,26 @@ impl SettingsView {
         self.ai_help.meaning_busy = true;
         cx.notify();
         let switching = backend.switch_code_meaning(model);
-        self.spawn_tracked(copy::JOB_SWITCHING_CODE_MEANING, switching, cx, |view, outcome, cx| {
-            view.ai_help.meaning_busy = false;
-            match outcome {
-                Ok(choice) => view.ai_help.meaning = choice,
-                Err(error) => report_settings_failure(
-                    &view.messages,
-                    element_ids::AI_HELP_LOAD_GROUP,
-                    None,
-                    copy::CODE_MEANING_FAILED,
-                    error.to_string(),
-                    cx,
-                ),
-            }
-            cx.notify();
-        });
+        self.spawn_tracked(
+            copy::JOB_SWITCHING_CODE_MEANING.as_str(),
+            switching,
+            cx,
+            |view, outcome, cx| {
+                view.ai_help.meaning_busy = false;
+                match outcome {
+                    Ok(choice) => view.ai_help.meaning = choice,
+                    Err(error) => report_settings_failure(
+                        &view.messages,
+                        element_ids::AI_HELP_LOAD_GROUP,
+                        None,
+                        copy::CODE_MEANING_FAILED,
+                        error.to_string(),
+                        cx,
+                    ),
+                }
+                cx.notify();
+            },
+        );
     }
 
     fn save_ai_help(&mut self, cx: &mut Context<Self>) {
@@ -345,7 +355,7 @@ impl SettingsView {
         spawn_tracked_with(
             self.jobs.clone(),
             messages.clone(),
-            Some(copy::JOB_FINDING_LOCAL_AI_HELP),
+            Some(copy::JOB_FINDING_LOCAL_AI_HELP.as_str()),
             JobTracking { canceller: Some(canceller), ..JobTracking::finished() },
             finding,
             cx,
@@ -404,7 +414,7 @@ impl SettingsView {
         spawn_tracked_with(
             self.jobs.clone(),
             messages.clone(),
-            Some(copy::JOB_TESTING_AI_HELP),
+            Some(copy::JOB_TESTING_AI_HELP.as_str()),
             JobTracking { canceller: Some(canceller), ..JobTracking::finished() },
             testing,
             cx,

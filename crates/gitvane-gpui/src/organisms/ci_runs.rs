@@ -84,7 +84,7 @@ fn state_button(
     chosen: Option<CiRunState>,
     on_action: &ActionHandler<CiViewAction>,
 ) -> Stateful<Div> {
-    let label = state.map_or(copy::CI_ANY_STATE, copy::ci_state_label);
+    let label = state.map_or(copy::CI_ANY_STATE.as_str(), copy::ci_state_label);
     let kind = if state == chosen { ButtonKind::Pressed } else { ButtonKind::Ghost };
     button(
         kind,
@@ -260,7 +260,9 @@ fn run_actions(model: &CiRunsModel, run: &CiRun, on_action: &ActionHandler<CiVie
     for (id, label, action, state_reason) in entries {
         let blocked = support.and_then(|support| support.blocked(action)).map(ci_blocked_reason);
         let sending = model.sending.then_some(copy::CI_REASON_SENDING);
-        let reason = blocked.or(sending).or(state_reason);
+        let reason = blocked
+            .or(sending.map(|text| text.as_str()))
+            .or(state_reason.map(|text| text.as_str()));
         buttons.push(
             button(
                 ButtonKind::Secondary,
@@ -298,7 +300,7 @@ fn job_card(job: &CiJob, slot: usize, picked: bool, rect: crate::model::Rect, sc
     let tone = ci_state_tone(job.state);
     flow_node_card(&FlowNodeCard {
         selector: SharedString::from(format!("{CI_JOB_PREFIX}-{slot}")),
-        kind: copy::CI_JOB_KIND,
+        kind: copy::CI_JOB_KIND.as_str(),
         label: &job.name,
         meta: [job.stage.clone(), duration_text(span_seconds(job.started_at, job.finished_at))]
             .into_iter()
@@ -323,8 +325,9 @@ fn job_detail(
     on_action: &ActionHandler<CiViewAction>,
 ) -> Div {
     let blocked = model.session.as_ref().and_then(|session| session.support().logs);
-    let reason =
-        blocked.map(ci_blocked_reason).or((!job.has_log).then_some(copy::CI_REASON_NO_LOG));
+    let reason = blocked
+        .map(ci_blocked_reason)
+        .or((!job.has_log).then_some(copy::CI_REASON_NO_LOG.as_str()));
     let steps = selected.steps_of(job).iter().map(|step| {
         layout::row(layout::NORMAL)
             .child(badge(copy::ci_state_label(step.state), ci_state_tone(step.state)))
@@ -462,7 +465,7 @@ fn run_detail(
     let column = column.child(header).child(run_actions(props.model, run, on_action));
     if detail.jobs.is_empty() {
         let empty = if detail.jobs_offered {
-            copy::CI_NO_JOBS
+            copy::CI_NO_JOBS.as_str()
         } else {
             ci_blocked_reason(CiBlocked::ServerVersion)
         };

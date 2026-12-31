@@ -4,7 +4,7 @@ use crate::model::{PullRequestBarState, ReviewDrafts, ReviewForm, ThreadCompose}
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct UnsavedWork {
     saveable: bool,
-    lost: Vec<&'static str>,
+    lost: Vec<::texts::Text>,
 }
 
 impl UnsavedWork {
@@ -12,7 +12,7 @@ impl UnsavedWork {
         Self { saveable: false, lost: bar.unsent_text() }
     }
 
-    pub fn of_quit(composing: bool, mut lost: Vec<&'static str>) -> Self {
+    pub fn of_quit(composing: bool, mut lost: Vec<::texts::Text>) -> Self {
         if composing {
             lost.insert(0, copy::REVIEW_UNSENT_COMMIT_MESSAGE);
         }
@@ -47,7 +47,7 @@ impl UnsavedWork {
         work
     }
 
-    pub fn hold(&mut self, names: impl IntoIterator<Item = &'static str>) {
+    pub fn hold(&mut self, names: impl IntoIterator<Item = ::texts::Text>) {
         for name in names {
             if !self.lost.contains(&name) {
                 self.lost.push(name);
@@ -55,7 +55,7 @@ impl UnsavedWork {
         }
     }
 
-    pub fn into_lost(self) -> Vec<&'static str> {
+    pub fn into_lost(self) -> Vec<::texts::Text> {
         self.lost
     }
 
@@ -69,6 +69,12 @@ impl UnsavedWork {
 
     pub fn names(&self) -> String {
         let unsaved = self.saveable.then_some(copy::REVIEW_UNSENT_COMMENT);
-        self.lost.iter().copied().chain(unsaved).collect::<Vec<_>>().join(", ")
+        self.lost
+            .iter()
+            .copied()
+            .chain(unsaved)
+            .map(|text| text.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 }

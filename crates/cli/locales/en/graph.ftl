@@ -1,0 +1,10 @@
+graph-commit-absent = commit absent
+graph-heat-unavailable = Commit heat is unavailable.
+graph-date-map-unavailable = Commit date map is unavailable.
+graph-date-selection-unavailable = Commit date selection is unavailable.
+graph-date-map = { $commits } commits across { $bins } date bins
+graph-positions = positions { $first } through { $last }
+graph-heat-values = { $count } commit heat values from { $start }
+graph-indexed = { $count } commits indexed; snapshot { $snapshot }
+graph-progress = { $count } commits indexed; complete { $complete }
+graph-range = { $count } commits from { $start }

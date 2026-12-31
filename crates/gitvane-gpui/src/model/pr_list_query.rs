@@ -87,7 +87,7 @@ impl Vocabulary for CiBucket {
 }
 
 impl CiBucket {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> ::texts::Text {
         match self {
             Self::Success => copy::PR_FACET_CI_SUCCESS,
             Self::Failure => copy::PR_FACET_CI_FAILURE,
@@ -128,7 +128,7 @@ impl Vocabulary for ReviewBucket {
 }
 
 impl ReviewBucket {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> ::texts::Text {
         match self {
             Self::Approved => copy::PR_FACET_REVIEW_APPROVED,
             Self::Changes => copy::PR_FACET_REVIEW_CHANGES,
@@ -202,7 +202,7 @@ impl PrListSort {
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> ::texts::Text {
         match self {
             Self::Newest => copy::PR_FACET_SORT_NEWEST,
             Self::Oldest => copy::PR_FACET_SORT_OLDEST,
@@ -689,7 +689,7 @@ impl Refusal {
 
 fn refused(term: &QueryTerm) -> Error {
     let token: String = term.text.chars().take(MAX_TOKEN_CHARS).collect();
-    invalid(&copy::pr_view_refused(&escape_control(&token)))
+    invalid(&copy::pr_view_refused(escape_control(&token)))
 }
 
 impl PrListQuery {
@@ -732,7 +732,7 @@ impl PrListQuery {
             .expr
             .as_ref()
             .and_then(|expr| expr.to_query(&leaf))
-            .ok_or_else(|| invalid(copy::PR_VIEW_EMPTY_QUERY))?;
+            .ok_or_else(|| invalid(copy::PR_VIEW_EMPTY_QUERY.as_str()))?;
         query.validated()?;
         Ok(query)
     }
@@ -1022,7 +1022,7 @@ impl PrFacet {
         }
     }
 
-    pub fn title(self) -> &'static str {
+    pub fn title(self) -> ::texts::Text {
         match self {
             Self::Author => copy::PR_FACET_AUTHOR,
             Self::Label => copy::PR_FACET_LABEL,
@@ -1115,9 +1115,9 @@ fn labelled<V: Vocabulary>(label: fn(V) -> &'static str) -> Vec<(String, String)
 
 fn labelled_candidates(option: FacetKey, rows: &[&PullRequestRowView]) -> Vec<(String, String)> {
     match option.key {
-        TermKey::Ci => labelled(CiBucket::label),
-        TermKey::Review => labelled(ReviewBucket::label),
-        TermKey::Sort => labelled(PrListSort::label),
+        TermKey::Ci => labelled(|item| CiBucket::label(item).as_str()),
+        TermKey::Review => labelled(|item| ReviewBucket::label(item).as_str()),
+        TermKey::Sort => labelled(|item| PrListSort::label(item).as_str()),
         key => value_candidates(key, vocabulary_of(key), rows)
             .into_iter()
             .map(|value| (value_label(key, &value), value))
@@ -1337,9 +1337,9 @@ fn qualifiers(input: &str, prefix: &str, replace: Range<usize>) -> Option<Vec<Su
     listed_qualifiers()
         .filter(|row| row.key != TermKey::Unsupported && row.name.starts_with(prefix))
         .map(|row| {
-            splice
-                .suggestion(format!("{}{KEY_SEPARATOR}", row.name), false)
-                .map(|suggestion| Suggestion { description: Some(row.description), ..suggestion })
+            splice.suggestion(format!("{}{KEY_SEPARATOR}", row.name), false).map(|suggestion| {
+                Suggestion { description: row.description.map(|text| text.as_str()), ..suggestion }
+            })
         })
         .collect()
 }

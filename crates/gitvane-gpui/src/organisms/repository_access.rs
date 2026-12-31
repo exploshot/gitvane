@@ -57,8 +57,8 @@ fn revoke_action(
     let held = open.iter().any(|folder| grant.holds(folder));
     let revoke = RepositorySettingsAction::RevokeGrant(grant.identity.clone());
     text_action(
-        repo_settings_action_id(index, copy::ACTION_REVOKE),
-        copy::ACTION_REVOKE,
+        repo_settings_action_id(index, copy::ACTION_REVOKE.as_str()),
+        copy::ACTION_REVOKE.as_str(),
         action_press_if(!held, on_action, revoke),
     )
     .when(held, |action| action.hint(RevokeRefusal::OpenRepository.line()))
@@ -87,12 +87,14 @@ pub fn repository_access_group(
         .into_any_element()
     });
     let (title, empty) = match listing {
-        AccessListing::ThisRepository => {
-            (RepositorySettingsTab::Access.group_title(), copy::REPO_SETTINGS_GRANT_MISSING)
-        }
-        AccessListing::Everywhere => {
-            (copy::REPO_SETTINGS_GROUP_ACCESS_ALL, copy::REPO_SETTINGS_GRANTS_EMPTY)
-        }
+        AccessListing::ThisRepository => (
+            RepositorySettingsTab::Access.group_title(),
+            copy::REPO_SETTINGS_GRANT_MISSING.as_str(),
+        ),
+        AccessListing::Everywhere => (
+            copy::REPO_SETTINGS_GROUP_ACCESS_ALL.as_str(),
+            copy::REPO_SETTINGS_GRANTS_EMPTY.as_str(),
+        ),
     };
     let here = listing == AccessListing::ThisRepository;
     let grants: Vec<AnyElement> = match &body.grants {

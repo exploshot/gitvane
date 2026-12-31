@@ -1,5 +1,6 @@
 use crate::GlobalArgs;
 use crate::commands::{companion, history};
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
@@ -62,16 +63,8 @@ const WAITING_COMMAND: &str = "agent.tool.waiting";
 const ANSWER_COMMAND: &str = "agent.tool.answer";
 const NOTHING_WAITS: &str =
     "no tool call waits on a run host; the app answers calls of its own runs";
-const NO_SAVED_APPROVALS: &str = "no tool permission is saved";
-const NOTHING_TAKEN_BACK: &str = "no saved tool permission matched, nothing was taken back";
-const TAKEN_BACK: &str = "saved entries removed: ";
-const MORE_ROWS: &str = "more rows, not shown here; use --json to see all: ";
 const ANSWER_NEEDS_TERMINAL: &str =
     "agents cannot answer their own calls; answering a tool call needs a terminal";
-const ANSWER_PROMPT: &str = "Allow this one call? Anything but y denies it [y/N] ";
-const ARGUMENTS_HIDDEN: &str = "not everything is shown, hidden or cut characters: ";
-const CALL_APPROVED: &str = "approved once";
-const CALL_DENIED: &str = "denied";
 const MAX_HUMAN_ARGUMENT_CHARS: usize = 2000;
 const TOOL_LIST_INVALID: &str = "tool list must be a JSON array of known tools";
 const TOOL_LIST_TOO_LARGE: &str = "tool list exceeds the input size limit";
@@ -273,15 +266,15 @@ pub async fn run_with_service(
                 let taken_back =
                     service.take_back_tool_approvals(selection).await.map_err(safe_error)?;
                 let text = if taken_back == 0 {
-                    NOTHING_TAKEN_BACK.to_owned()
+                    copy::AGENT_TOOL_NOTHING_TAKEN_BACK.to_owned()
                 } else {
-                    format!("{TAKEN_BACK}{taken_back}")
+                    copy::agent_tool_taken_back(taken_back)
                 };
                 return output(APPROVALS_COMMAND, &TakenBack { taken_back }, text);
             }
             let rows = service.list_saved_tool_approvals().await.map_err(safe_error)?;
             let text = if rows.is_empty() {
-                NO_SAVED_APPROVALS.to_owned()
+                copy::AGENT_TOOL_NONE_SAVED.to_owned()
             } else {
                 approvals_text(&rows)?
             };
@@ -306,7 +299,8 @@ pub async fn run_with_service(
                 .ok_or(Error::AgentTooling { reason: AgentToolingRejection::CallNotWaiting })?;
             let approved = decision == CallDecision::Approve && allowed_once(&held.call).await?;
             held.answer(approved, ToolCallAnswerer::Cli).await?;
-            let text = if approved { CALL_APPROVED } else { CALL_DENIED };
+            let text =
+                if approved { copy::AGENT_TOOL_APPROVED_ONCE } else { copy::AGENT_TOOL_DENIED };
             output(ANSWER_COMMAND, &AnsweredCall { call_id, approved }, text.to_owned())
         }
     }
@@ -319,7 +313,7 @@ async fn waiting_calls(repository_path: &str) -> Result<Vec<HostedToolCall>, Fai
 }
 
 async fn allowed_once(call: &WaitingToolCall) -> Result<bool, Error> {
-    eprint!("{}\n{ANSWER_PROMPT}", waiting_text(call));
+    eprint!("{}\n{} ", waiting_text(call), copy::ASK_TOOL_CALL);
     let answer = companion::read_answer().await?;
     Ok(answer.trim().eq_ignore_ascii_case(companion::PAIR_CONFIRM))
 }
@@ -401,7 +395,7 @@ fn approvals_text(rows: &[SavedToolApproval]) -> Result<String, Error> {
         })
         .collect::<Result<Vec<_>, Error>>()?;
     if let Some(hidden) = rows.len().checked_sub(MAX_HUMAN_ROWS).filter(|hidden| *hidden > 0) {
-        lines.push(format!("{MORE_ROWS}{hidden}"));
+        lines.push(copy::agent_tool_more_rows(hidden));
     }
     Ok(lines.join("\n"))
 }
@@ -436,7 +430,7 @@ fn waiting_text(call: &WaitingToolCall) -> String {
         bounded_passage(&call.arguments, MAX_HUMAN_ARGUMENT_CHARS),
     ];
     if call.hidden_characters > 0 {
-        lines.push(format!("{ARGUMENTS_HIDDEN}{}", call.hidden_characters));
+        lines.push(copy::agent_tool_arguments_hidden(call.hidden_characters));
     }
     lines.join("\n")
 }

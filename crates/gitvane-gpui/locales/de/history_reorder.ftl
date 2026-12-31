@@ -1,0 +1,14 @@
+job-checking-history-reorder = Neuordnung der Commits wird geprüft
+history-reorder-check-failed = Es konnte nicht geprüft werden, ob Commits neu geordnet werden können
+history-reorder-checking = Es wird geprüft, welche Commits neu geordnet werden können…
+history-reorder-unavailable = Commits lassen sich auf diesem Branch nicht neu ordnen.
+history-reorder-no-upstream = Lege einen Upstream-Branch fest, bevor du Commits neu ordnest.
+history-reorder-behind = Hole zuerst die Änderungen vom Upstream, bevor du Commits neu ordnest.
+history-reorder-no-range = Es gibt keine unveröffentlichten Commits zum Neuordnen.
+history-reorder-merge-commit = Merge-Commits im unveröffentlichten Bereich können nicht neu geordnet werden.
+history-reorder-published = Dieser Commit ist bereits auf einem Remote-Branch und kann nicht neu geordnet werden.
+history-reorder-boundary = Nur Commits oberhalb der Upstream-Grenze können neu geordnet werden.
+history-reorder-recovery = Schließe den angehaltenen Rebase ab oder brich ihn ab, bevor du Commits neu ordnest.
+history-reorder-draft = Schließe den offenen Rebase-Plan ab oder verwirf ihn, bevor du Commits neu ordnest.
+history-reorder-drop = Auf einem Commit ablegen, um diesen Commit dorthin zu verschieben
+history-reorder-changed = Der Verlauf hat sich inzwischen geändert. Ordne die Commits erneut.

@@ -49,7 +49,7 @@ pub fn changed_file_entry(file: &AgentRunChangedFile) -> FileEntry {
     }
 }
 
-pub fn changes_unavailable_label(reason: AgentRunChangesUnavailable) -> &'static str {
+pub fn changes_unavailable_label(reason: AgentRunChangesUnavailable) -> ::texts::Text {
     match reason {
         AgentRunChangesUnavailable::NotStarted => copy::AGENT_CHANGES_NOT_STARTED,
         AgentRunChangesUnavailable::WorktreeGone => copy::AGENT_CHANGES_WORKTREE_GONE,

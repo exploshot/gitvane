@@ -35,7 +35,7 @@ pub fn inspection_row(
                 .flex_1(),
         )
         .child(
-            text_action(inspection_explain_id(index), copy::MENU_EXPLAIN, Some(explain))
+            text_action(inspection_explain_id(index), copy::MENU_EXPLAIN.as_str(), Some(explain))
                 .flex_none(),
         )
 }

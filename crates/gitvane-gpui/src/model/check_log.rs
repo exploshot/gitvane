@@ -396,8 +396,9 @@ impl CheckLog {
         let collapsed = self.group_collapsed(group);
         Some(GroupHeader {
             mark: if collapsed { GROUP_CLOSED_MARK } else { GROUP_OPEN_MARK },
-            suffix: collapsed
-                .then(|| copy::review_check_log_lines(&group_thousands(entry.lines as u64))),
+            suffix: collapsed.then(|| {
+                copy::review_check_log_lines(entry.lines, &group_thousands(entry.lines as u64))
+            }),
             failing: entry.errors > 0,
         })
     }
@@ -558,7 +559,7 @@ impl CheckLog {
 
     pub fn find_refusal(&self) -> Option<&'static str> {
         (self.find.query().len() > MAX_JOB_LOG_SEARCH_QUERY_BYTES)
-            .then_some(copy::REVIEW_CHECK_LOG_QUERY_TOO_LONG)
+            .then_some(copy::REVIEW_CHECK_LOG_QUERY_TOO_LONG.as_str())
     }
 
     pub fn search_query(&self) -> Option<String> {

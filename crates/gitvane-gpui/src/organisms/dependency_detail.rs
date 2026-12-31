@@ -126,7 +126,7 @@ pub fn dependency_delta_pane(
     };
     frame
         .children(timeline_section(&facts.timeline))
-        .children(changelog_section(copy::DEPENDENCY_DELTA_CHANGELOG_TITLE, facts))
+        .children(changelog_section(copy::DEPENDENCY_DELTA_CHANGELOG_TITLE.as_str(), facts))
         .child(policy_section(facts, host, on_action))
 }
 
@@ -160,7 +160,7 @@ pub fn dependency_detail_pane(
             .children(origin)
             .children(view.rows.iter().map(dependency_entry))
             .children(comparison_section(&view.comparison))
-            .children(lines(copy::DEPENDENCY_EVIDENCE_TITLE, &view.evidence))
-            .children(lines(copy::DEPENDENCY_CORPUS_TITLE, &view.corpus)),
+            .children(lines(copy::DEPENDENCY_EVIDENCE_TITLE.as_str(), &view.evidence))
+            .children(lines(copy::DEPENDENCY_CORPUS_TITLE.as_str(), &view.corpus)),
     }
 }

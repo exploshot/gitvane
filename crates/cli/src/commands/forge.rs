@@ -7,6 +7,7 @@ use shared_types::forge_repository::{
 };
 
 use crate::commands::issue::provider_session;
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 
@@ -14,12 +15,9 @@ const REPOS_COMMAND: &str = "forge.repos";
 const FIELD_SEPARATOR: &str = "\t";
 const LINE_SEPARATOR: &str = "\n";
 const MISSING_FIELD: &str = "-";
-const CLONED_MARKER: &str = "cloned at";
 const PUBLIC_LABEL: &str = "public";
 const PRIVATE_LABEL: &str = "private";
 const INTERNAL_LABEL: &str = "internal";
-const LOCAL_REPOSITORY_NOTICE: &str = "note: could not read local repository";
-const MORE_PAGES_NOTICE: &str = "more repositories: pass --page";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum ForgeCommand {
@@ -62,14 +60,13 @@ async fn repos(args: ReposArgs) -> Result<Output, Failure> {
 fn repositories_text(page: &ForgeRepositoryPage) -> String {
     let mut lines: Vec<String> = page.items.iter().map(repository_line).collect();
     for failure in &page.unavailable_local_repositories {
-        lines.push(format!(
-            "{LOCAL_REPOSITORY_NOTICE} {:?}: {}",
-            crate::views::sanitize(&failure.path),
-            crate::views::sanitize(&failure.reason)
+        lines.push(copy::forge_unreadable(
+            format!("{:?}", crate::views::sanitize(&failure.path)),
+            crate::views::sanitize(&failure.reason),
         ));
     }
     if page.has_more {
-        lines.push(MORE_PAGES_NOTICE.to_owned());
+        lines.push(copy::FORGE_MORE.to_string());
     }
     lines.push(String::new());
     lines.join(LINE_SEPARATOR)
@@ -83,7 +80,7 @@ fn repository_line(repository: &ForgeRepository) -> String {
         repository.pushed_at.as_deref().map_or(MISSING_FIELD.to_owned(), str::to_owned),
     ];
     if let Some(path) = &repository.cloned_at {
-        fields.push(format!("{CLONED_MARKER} {path}"));
+        fields.push(copy::forge_cloned_at(path));
     }
     fields.join(FIELD_SEPARATOR)
 }

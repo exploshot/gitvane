@@ -88,7 +88,7 @@ pub fn secret_save_dialog(
         )
         .cancel(
             on_action,
-            [SECRET_SAVE_CANCEL_ID, copy::CANCEL],
+            [SECRET_SAVE_CANCEL_ID, copy::CANCEL.as_str()],
             SecretSaveAction::Close,
             button(
                 ButtonKind::Primary,

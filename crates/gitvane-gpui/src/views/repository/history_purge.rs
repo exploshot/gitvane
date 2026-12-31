@@ -188,7 +188,7 @@ impl RepositoryView {
             ReadResult::into_history_size,
         );
         self.spawn_tracked(
-            copy::JOB_AUDITING_HISTORY_SIZE,
+            copy::JOB_AUDITING_HISTORY_SIZE.as_str(),
             reading,
             cx,
             move |view, outcome, cx| {
@@ -210,15 +210,20 @@ impl RepositoryView {
             ReadOperation::HistoryPurges {},
             ReadResult::into_list_history_purges,
         );
-        self.spawn_tracked(copy::JOB_LISTING_PURGES, reading, cx, move |view, outcome, cx| {
-            match outcome {
-                Ok(manifests) => view.history_purge.set_previous(manifests),
-                Err(error) => {
-                    view.report_operation_error(copy::HISTORY_PURGE_LIST_FAILED, &error, cx)
+        self.spawn_tracked(
+            copy::JOB_LISTING_PURGES.as_str(),
+            reading,
+            cx,
+            move |view, outcome, cx| {
+                match outcome {
+                    Ok(manifests) => view.history_purge.set_previous(manifests),
+                    Err(error) => {
+                        view.report_operation_error(copy::HISTORY_PURGE_LIST_FAILED, &error, cx)
+                    }
                 }
-            }
-            cx.notify();
-        });
+                cx.notify();
+            },
+        );
     }
 
     fn undo_purge(&mut self, target: PurgeTarget, cx: &mut Context<Self>) {
@@ -229,8 +234,8 @@ impl RepositoryView {
         self.spawn_purge_housekeeping(
             started,
             MutationResult::into_undo_history_purge,
-            (copy::JOB_UNDOING_PURGE, copy::HISTORY_PURGE_UNDO_FAILED),
-            |_| copy::HISTORY_PURGE_UNDONE.to_owned(),
+            (copy::JOB_UNDOING_PURGE.as_str(), copy::HISTORY_PURGE_UNDO_FAILED.as_str()),
+            |_| copy::HISTORY_PURGE_UNDONE.as_str().to_owned(),
             cx,
         );
     }
@@ -243,7 +248,7 @@ impl RepositoryView {
         self.spawn_purge_housekeeping(
             started,
             MutationResult::into_finalize_history_purge,
-            (copy::JOB_FINALIZING_PURGE, copy::HISTORY_PURGE_FINALIZE_FAILED),
+            (copy::JOB_FINALIZING_PURGE.as_str(), copy::HISTORY_PURGE_FINALIZE_FAILED.as_str()),
             copy::history_purge_finalized,
             cx,
         );

@@ -45,7 +45,7 @@ fn source_tabs(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) -> 
 
 fn branch_picker(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) -> Div {
     let label = match layer.picked_branch.is_empty() {
-        true => copy::STACK_PLAN_PICK_BRANCH,
+        true => copy::STACK_PLAN_PICK_BRANCH.as_str(),
         false => layer.picked_branch.as_str(),
     };
     let handler = Rc::clone(on_action);
@@ -219,10 +219,10 @@ pub fn stack_plan_surface(view: StackPlanView, on_action: &PlanHandler) -> Scrol
         .children(confirming_discard.then(|| {
             modal_around(discard_confirmation(
                 STACK_PLAN_CONFIRMATION,
-                copy::STACK_PLAN_DISCARD_TITLE,
-                copy::STACK_PLAN_DISCARD_SUBJECT,
-                copy::STACK_PLAN_DISCARD_WARNING,
-                copy::STACK_PLAN_DISCARD,
+                copy::STACK_PLAN_DISCARD_TITLE.as_str(),
+                copy::STACK_PLAN_DISCARD_SUBJECT.as_str(),
+                copy::STACK_PLAN_DISCARD_WARNING.as_str(),
+                copy::STACK_PLAN_DISCARD.as_str(),
                 Box::new(action_click(on_action, Action::ConfirmDiscard)),
                 Box::new(action_click(on_action, Action::CancelDiscard)),
             ))

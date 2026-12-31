@@ -26,7 +26,7 @@ pub struct GraphInsightsProps<'a> {
     pub on_metric: &'a ActionHandler<Option<GraphHeatMetric>>,
 }
 
-fn metric_label(metric: Option<GraphHeatMetric>) -> &'static str {
+fn metric_label(metric: Option<GraphHeatMetric>) -> ::texts::Text {
     match metric {
         None => copy::GRAPH_HEAT_OFF,
         Some(GraphHeatMetric::Churn) => copy::GRAPH_HEAT_CHURN,

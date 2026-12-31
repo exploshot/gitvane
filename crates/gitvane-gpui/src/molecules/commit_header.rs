@@ -58,7 +58,7 @@ fn explain_button(props: &CommitHeaderProps) -> Stateful<Div> {
     let on_explain = Rc::clone(props.on_explain);
     text_action(
         DETAIL_EXPLAIN_ID,
-        copy::MENU_EXPLAIN,
+        copy::MENU_EXPLAIN.as_str(),
         Some(Box::new(move |_, _: &mut Window, cx: &mut App| on_explain(&sha, cx))),
     )
 }
@@ -81,7 +81,7 @@ pub fn commit_header(props: &CommitHeaderProps) -> Div {
     let palette = theme::palette();
     let parents = &header.parents;
     let committed =
-        SharedString::from(copy::detail_committed(&relative_long(props.now, header.committed_at)));
+        SharedString::from(copy::detail_committed(relative_long(props.now, header.committed_at)));
     gpui_base::v_flex()
         .flex_none()
         .px(px(theme::SPACE_16_PX))

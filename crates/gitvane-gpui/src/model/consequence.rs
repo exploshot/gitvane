@@ -76,7 +76,7 @@ impl ConsequenceView {
 
     pub fn listing(mut self, paths: &[String]) -> Self {
         self.lines.retain(|line| {
-            !line.starts_with(copy::CONSEQUENCE_DISCARDED_PATHS)
+            !line.starts_with(copy::CONSEQUENCE_DISCARDED_PATHS.as_str())
                 && !paths.iter().any(|path| line.as_ref() == path)
         });
         self.listed = paths.iter().cloned().map(Into::into).collect();
@@ -162,7 +162,8 @@ fn consequence_lines(consequence: &OperationConsequence) -> Vec<SharedString> {
         .chain(branches_above_sentence(&consequence.branches_above))
         .chain(sections.into_iter().filter(|(_, entries)| !entries.is_empty()).flat_map(
             |(label, entries)| {
-                std::iter::once(copy::consequence_heading(label, entries.len())).chain(entries)
+                std::iter::once(copy::consequence_heading(label.as_str(), entries.len()))
+                    .chain(entries)
             },
         ))
         .chain(consequence.truncated.then(|| copy::CONSEQUENCE_TRUNCATED.to_owned()))
@@ -251,10 +252,10 @@ fn blocker_sentence(blocker: &ConsequenceBlocker) -> String {
             copy::blocker_nested_repository(path, reason)
         }
         ConsequenceBlocker::CommitOutsideRewritableRange { commit_oid } => {
-            copy::blocker_outside_rewritable_range(&short_oid(commit_oid))
+            copy::blocker_outside_rewritable_range(short_oid(commit_oid))
         }
         ConsequenceBlocker::MergeCommitUnsupported { commit_oid } => {
-            copy::blocker_merge_commit(&short_oid(commit_oid))
+            copy::blocker_merge_commit(short_oid(commit_oid))
         }
     }
 }

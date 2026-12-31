@@ -9,7 +9,7 @@ use crate::theme;
 
 #[derive(Debug, Clone, Copy)]
 pub struct NamePromptIds {
-    pub title: &'static str,
+    pub title: ::texts::Text,
     pub selector: &'static str,
     pub input: &'static str,
     pub submit: &'static str,
@@ -40,7 +40,7 @@ pub fn name_prompt<A: Clone + 'static>(
         )
         .cancel(
             handler,
-            [ids.cancel, copy::CANCEL],
+            [ids.cancel, copy::CANCEL.as_str()],
             cancel,
             secondary_button(ids.submit, copy::SAVED_SAVE, action_click(handler, submit)),
         )

@@ -1,6 +1,7 @@
 use super::git::loss_text;
 use super::transport::TokenArgs;
 use crate::commands::revision::resolve_revision;
+use crate::copy;
 use crate::reply::{Failure, Output, expect_mutation, expect_read, expect_variant};
 use crate::target::Target;
 use crate::views;
@@ -21,7 +22,6 @@ const DELETE_COMMAND: &str = "tag.delete";
 const CREATE_COMMAND: &str = "tag.create";
 const DEFAULT_TARGET: &str = "HEAD";
 const REF_NOT_FOUND_CODE: &str = "git_ref_not_found";
-const KEPT_AT_REMOTES: &str = "A remote that has this tag brings it back with the next fetch; --remote-name deletes it there too.";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum TagCommand {
@@ -94,7 +94,7 @@ async fn delete(
 ) -> Result<Output, Failure> {
     let note = match remote_name {
         Some(remote) => delete_at_remote(target, &name, remote, token).await?,
-        None => KEPT_AT_REMOTES.to_owned(),
+        None => copy::TAG_KEPT_AT_REMOTES.to_owned(),
     };
     let loss = loss_text(target, DestructiveOperation::DeleteTag { name: name.clone() }).await;
     let result = target.mutate(MutationOperation::DeleteTag { name: name.clone() }).await.map_err(
@@ -122,7 +122,7 @@ async fn delete_at_remote(
     let at_remote = match tip(target, &remote_name, &reference, token).await {
         Ok(object) => object,
         Err(failure) if failure.code() == REF_NOT_FOUND_CODE => {
-            return Ok(format!("{remote_name} had no tag {name}."));
+            return Ok(copy::tag_remote_missing(&remote_name, name));
         }
         Err(failure) => return Err(failure),
     };
@@ -132,7 +132,7 @@ async fn delete_at_remote(
         );
         return Err(shared_errors::Error::Validation { reason }.into());
     }
-    let done = format!("Deleted {reference} at {remote_name} too.");
+    let done = copy::tag_remote_deleted(&reference, &remote_name);
     let request = DeleteRemoteBranchRequest {
         remote_name,
         branch_name: reference,

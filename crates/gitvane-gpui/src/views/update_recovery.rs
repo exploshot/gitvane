@@ -32,7 +32,7 @@ impl Render for AlreadyRunning {
             copy::UPDATE_QUIT,
             Some(Box::new(cx.listener(|_, _, _, cx| App::quit(cx)))),
         );
-        notice(copy::ALREADY_RUNNING_TITLE)
+        notice(copy::ALREADY_RUNNING_TITLE.as_str())
             .child(muted_text(copy::ALREADY_RUNNING_TEXT))
             .child(quit)
     }
@@ -146,7 +146,7 @@ impl Render for UpdateRecovery {
             RecoveryOffer::Blocked(Some((copied, set_aside))) => {
                 let now = epoch_seconds(SystemTime::now());
                 let copied = relative_long(now, epoch_seconds(copied));
-                let aside = copy::update_set_aside(&set_aside.display().to_string());
+                let aside = copy::update_set_aside(set_aside.display().to_string());
                 let go_back = choice(
                     ButtonKind::Secondary,
                     UPDATE_GO_BACK_ID,
@@ -171,7 +171,7 @@ impl Render for UpdateRecovery {
                 }),
             ],
         };
-        notice(title)
+        notice(title.as_str())
             .children(text.map(muted_text))
             .children(choices)
             .children(self.refusal.clone().map(muted_text))

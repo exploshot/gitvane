@@ -14,11 +14,12 @@ fn rows(scope: SettingScope) -> Vec<&'static SettingDescriptor> {
 }
 
 fn set_path(root: &mut Value, key: &str, replacement: Value) {
+    let (path, name) = key.rsplit_once(PATH_SEPARATOR).expect("a setting belongs to a group");
     let mut cursor = root;
-    for segment in key.split(PATH_SEPARATOR) {
-        cursor = cursor.get_mut(segment).expect("settings path exists in the serialized defaults");
+    for segment in path.split(PATH_SEPARATOR) {
+        cursor = cursor.get_mut(segment).expect("settings group exists in the serialized defaults");
     }
-    *cursor = replacement;
+    cursor.as_object_mut().expect("settings group").insert(name.to_owned(), replacement);
 }
 
 #[test]

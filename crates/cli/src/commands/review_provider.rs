@@ -26,6 +26,7 @@ use shared_types::provider::{
 use crate::GlobalArgs;
 use crate::commands::pr::{linked_account, provider_service};
 use crate::commands::review::AgentRuns;
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::{Local, Target};
@@ -39,22 +40,10 @@ use super::review::parse_payload;
 use super::review_provider_comment::{self, CommentWriteCommand};
 
 const CURRENT_DIRECTORY: &str = ".";
-const INVALID_REPOSITORY: &str = "provider review repository is invalid";
-const INVALID_SUBMISSION: &str = "provider review submission is invalid";
-const INVALID_JOB_LOG: &str = "provider review job log request is invalid";
-const SUBMISSION_CONFIRMATION_INVALID: &str = "provider review confirmation token is invalid";
-const SUBMISSION_CONFIRMATION_MISMATCH: &str =
-    "provider review confirmation token names another submission";
-const SUBMISSION_HEAD_CHANGED: &str = "provider review head changed before submission";
-const SUBMISSION_ACTION_UNAVAILABLE: &str = "provider review action is unavailable";
 const SUBMIT_COMMAND: &str = "review.provider.submit";
 const FILES_COMMAND: &str = "review.provider.files";
 const FILES_ABOUT: &str = "List every changed file of a provider review, completing the list \
      from the linked repository when the provider leaves files out";
-const FILES_BASE_UNKNOWN: &str = "the provider names no base commit for this review";
-const LOCAL_FILE_MARK: &str = "local comparison";
-const FILES_PATH_UNREADABLE: &str = "the repository path is not UTF-8";
-const FILES_LEFT_OUT: &str = "not every changed file is listed";
 const NO_COLOR_ENV: &str = "NO_COLOR";
 const SGR_RESET: &str = "\u{1b}[0m";
 const SUBMISSION_CONFIRMATION_VERSION: u32 = 1;
@@ -105,10 +94,10 @@ pub(crate) fn confirmation_token<T: Serialize + Clone>(request: &T) -> Result<St
         version: SUBMISSION_CONFIRMATION_VERSION,
         request: request.clone(),
     })
-    .map_err(|_| Error::Validation { reason: SUBMISSION_CONFIRMATION_INVALID.to_owned() })?;
+    .map_err(|_| Error::Validation { reason: copy::REVIEW_CONFIRMATION_INVALID.to_owned() })?;
     let token = URL_SAFE_NO_PAD.encode(bytes);
     if token.len() > SUBMISSION_CONFIRMATION_MAX_BYTES {
-        return Err(Error::Validation { reason: SUBMISSION_CONFIRMATION_INVALID.to_owned() });
+        return Err(Error::Validation { reason: copy::REVIEW_CONFIRMATION_INVALID.to_owned() });
     }
     Ok(token)
 }
@@ -118,18 +107,18 @@ pub(crate) fn require_confirmation<T: Serialize + Clone + DeserializeOwned>(
     request: &T,
 ) -> Result<(), Error> {
     if token.len() > SUBMISSION_CONFIRMATION_MAX_BYTES {
-        return Err(Error::Validation { reason: SUBMISSION_CONFIRMATION_INVALID.to_owned() });
+        return Err(Error::Validation { reason: copy::REVIEW_CONFIRMATION_INVALID.to_owned() });
     }
     let bytes = URL_SAFE_NO_PAD
         .decode(token)
-        .map_err(|_| Error::Validation { reason: SUBMISSION_CONFIRMATION_INVALID.to_owned() })?;
+        .map_err(|_| Error::Validation { reason: copy::REVIEW_CONFIRMATION_INVALID.to_owned() })?;
     let confirmation: SubmissionConfirmation<T> = serde_json::from_slice(&bytes)
-        .map_err(|_| Error::Validation { reason: SUBMISSION_CONFIRMATION_INVALID.to_owned() })?;
+        .map_err(|_| Error::Validation { reason: copy::REVIEW_CONFIRMATION_INVALID.to_owned() })?;
     if confirmation.version != SUBMISSION_CONFIRMATION_VERSION {
-        return Err(Error::Validation { reason: SUBMISSION_CONFIRMATION_INVALID.to_owned() });
+        return Err(Error::Validation { reason: copy::REVIEW_CONFIRMATION_INVALID.to_owned() });
     }
     if confirmation_token(&confirmation.request)? != confirmation_token(request)? {
-        return Err(Error::Validation { reason: SUBMISSION_CONFIRMATION_MISMATCH.to_owned() });
+        return Err(Error::Validation { reason: copy::REVIEW_CONFIRMATION_MISMATCH.to_owned() });
     }
     Ok(())
 }
@@ -219,7 +208,7 @@ pub(crate) async fn require_current_head(
 ) -> Result<ProviderReviewDetail, Error> {
     let detail = get_provider_review_impl(service, repository.clone(), number).await?;
     if detail.request.head_oid != expected_head {
-        return Err(Error::Validation { reason: SUBMISSION_HEAD_CHANGED.to_owned() });
+        return Err(Error::Validation { reason: copy::REVIEW_HEAD_CHANGED.to_owned() });
     }
     Ok(detail)
 }
@@ -232,7 +221,7 @@ async fn require_current_submission(
         require_current_head(service, &request.repository, request.number, &request.expected_head)
             .await?;
     if !detail.actions.contains(&request.action) {
-        return Err(Error::Validation { reason: SUBMISSION_ACTION_UNAVAILABLE.to_owned() });
+        return Err(Error::Validation { reason: copy::REVIEW_ACTION_UNAVAILABLE.to_owned() });
     }
     Ok(detail)
 }
@@ -313,7 +302,8 @@ pub(crate) async fn linked_repository_link(
 
 pub async fn run(command: ProviderReviewCommand, target: &Target) -> Result<Output, Failure> {
     if let ProviderReviewCommand::Submit { payload, confirm: Some(token) } = &command {
-        let request: ProviderReviewSubmit = parse_payload(payload, INVALID_SUBMISSION)?;
+        let request: ProviderReviewSubmit =
+            parse_payload(payload, &copy::REVIEW_PROVIDER_SUBMISSION_INVALID)?;
         require_confirmation(token, &request)?;
     }
     let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
@@ -375,12 +365,14 @@ async fn run_read(
 ) -> Result<Output, Failure> {
     match command {
         ProviderReviewCommand::Show { repository, number } => {
-            let repository: ProviderRepository = parse_payload(&repository, INVALID_REPOSITORY)?;
+            let repository: ProviderRepository =
+                parse_payload(&repository, &copy::REVIEW_PROVIDER_REPOSITORY_INVALID)?;
             let detail = get_provider_review_impl(service, repository, number).await?;
             shown_review(detail, checkout).await
         }
         ProviderReviewCommand::Timeline { repository, number } => {
-            let repository: ProviderRepository = parse_payload(&repository, INVALID_REPOSITORY)?;
+            let repository: ProviderRepository =
+                parse_payload(&repository, &copy::REVIEW_PROVIDER_REPOSITORY_INVALID)?;
             let detail = get_provider_review_impl(service, repository.clone(), number).await?;
             let timeline = load_provider_review_events_impl(service, repository, number)
                 .await?
@@ -399,7 +391,8 @@ async fn run_read(
             )
         }
         ProviderReviewCommand::Page { repository, number, expected_head, section, cursor } => {
-            let repository: ProviderRepository = parse_payload(&repository, INVALID_REPOSITORY)?;
+            let repository: ProviderRepository =
+                parse_payload(&repository, &copy::REVIEW_PROVIDER_REPOSITORY_INVALID)?;
             let page = load_provider_review_page_impl(
                 service,
                 repository,
@@ -436,7 +429,8 @@ async fn run_read(
             Output::new("review.provider.page", &page, text)
         }
         ProviderReviewCommand::JobLog { payload } => {
-            let request: ProviderJobLogRequest = parse_payload(&payload, INVALID_JOB_LOG)?;
+            let request: ProviderJobLogRequest =
+                parse_payload(&payload, &copy::REVIEW_PROVIDER_JOB_LOG_INVALID)?;
             let log = get_provider_job_log_impl(service, request).await?;
             let colour = std::io::stdout().is_terminal()
                 && std::env::var_os(NO_COLOR_ENV).is_none_or(|value| value.is_empty());
@@ -459,7 +453,7 @@ async fn run_read(
         ProviderReviewCommand::Files { .. }
         | ProviderReviewCommand::Submit { .. }
         | ProviderReviewCommand::Comment(_) => {
-            Err(Error::Validation { reason: SUBMISSION_ACTION_UNAVAILABLE.to_owned() }.into())
+            Err(Error::Validation { reason: copy::REVIEW_ACTION_UNAVAILABLE.to_owned() }.into())
         }
     }
 }
@@ -484,7 +478,8 @@ async fn run_with_service(
     let cached = linked.cached_repository(sql).await?;
     match command {
         ProviderReviewCommand::Submit { payload, confirm } => {
-            let request: ProviderReviewSubmit = parse_payload(&payload, INVALID_SUBMISSION)?;
+            let request: ProviderReviewSubmit =
+                parse_payload(&payload, &copy::REVIEW_PROVIDER_SUBMISSION_INVALID)?;
             let expected_link =
                 linked_write_link(sql, local, &linked, &cached, &request.repository).await?;
             match confirm {
@@ -515,7 +510,8 @@ async fn run_with_service(
             review_provider_comment::run(command, service, sql, local, &linked, cached).await
         }
         ProviderReviewCommand::Files { repository, number } => {
-            let repository: ProviderRepository = parse_payload(&repository, INVALID_REPOSITORY)?;
+            let repository: ProviderRepository =
+                parse_payload(&repository, &copy::REVIEW_PROVIDER_REPOSITORY_INVALID)?;
             require_repository(&repository, &linked, &cached)?;
             let path = local.admission()?.canonical().to_owned();
             list_files((local.scope(), path), &service, sql, repository, number).await
@@ -550,7 +546,7 @@ async fn list_files(
         .await?;
         let ProviderReviewPage::Files(page) = page else {
             return Err(
-                Error::Validation { reason: SUBMISSION_ACTION_UNAVAILABLE.to_owned() }.into()
+                Error::Validation { reason: copy::REVIEW_ACTION_UNAVAILABLE.to_owned() }.into()
             );
         };
         files.extend(page.items);
@@ -576,14 +572,12 @@ async fn list_files(
     let text = files
         .iter()
         .map(|file| views::sanitized_line([file.path.as_str()]))
-        .chain(
-            local_files
-                .iter()
-                .map(|file| views::sanitized_line([file.path.as_str(), LOCAL_FILE_MARK])),
-        )
-        .chain(
-            local_error.iter().map(|error| views::sanitized_line([FILES_LEFT_OUT, error.as_str()])),
-        )
+        .chain(local_files.iter().map(|file| {
+            views::sanitized_line([file.path.as_str(), copy::REVIEW_FILES_LOCAL.as_str()])
+        }))
+        .chain(local_error.iter().map(|error| {
+            views::sanitized_line([copy::REVIEW_FILES_LEFT_OUT.as_str(), error.as_str()])
+        }))
         .collect::<String>();
     let report = ProviderFilesReport { files, local_files, local_error };
     Output::new(FILES_COMMAND, &report, text)
@@ -597,13 +591,13 @@ async fn local_files(
     (base_oid, head_oid): (Option<String>, String),
     listed: &[ProviderChangedFile],
 ) -> Result<Vec<ProviderChangedFile>, Error> {
-    let base_oid =
-        base_oid.ok_or_else(|| Error::Validation { reason: FILES_BASE_UNKNOWN.to_owned() })?;
+    let base_oid = base_oid
+        .ok_or_else(|| Error::Validation { reason: copy::REVIEW_FILES_BASE_UNKNOWN.to_owned() })?;
     let base_oid =
         prepare_review_comparison(review, base_oid, head_oid.clone(), sql, service, scope).await?;
-    let path = path
-        .to_str()
-        .ok_or_else(|| Error::Validation { reason: FILES_PATH_UNREADABLE.to_owned() })?;
+    let path = path.to_str().ok_or_else(|| Error::Validation {
+        reason: copy::REVIEW_FILES_PATH_UNREADABLE.to_owned(),
+    })?;
     let found = local_review_files(path, &base_oid, &head_oid)?;
     missing_from_provider(listed, found)
 }

@@ -1,95 +1,89 @@
 use super::{render_table, sanitize};
+use crate::copy;
 use crate::reply::Failure;
 use crate::target::PathDisplay;
 use shared_types::profile_writer::{ProfilePeerUnknownCause, ProfileWriterState};
 use shared_types::{RepositoryStatus, StatusEntry, WorkingTreeStatus};
 use store::engine::MetricsSnapshot;
+use texts::Text;
 
-const TITLE: &str = "Changes";
-const HEADERS: [&str; 3] = ["INDEX", "WORKTREE", "PATH"];
-const ON_BRANCH: &str = "On branch";
-const DETACHED: &str = "HEAD detached at";
-const UNBORN: &str = "No commits yet";
-const JUJUTSU: &str = "Jujutsu repository: GitVane only reads it\n";
-const CLEAN: &str = "Working tree clean.\n";
-const MERGE_READY: &str = "Merge in progress; commit to finish.\n";
 pub const RENAME_ARROW: &str = " -> ";
-const MERGING: &str = "Merging";
-const INTO: &str = "into";
-const SOURCE_UNKNOWN: &str = "unknown source";
-const TARGET_UNKNOWN: &str = "unknown target";
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 const REMOTE_BRANCH_PREFIX: &str = "refs/remotes/";
-const ENGINE_METRICS_LABEL: &str = "Store engine:";
 const BASIS_POINTS_PER_PERCENT: u64 = 100;
-const PROFILE_WRITERS: &str = "Profile writers:";
-const PROFILE_DAEMON_PEER: &str = "shared with a live daemon";
-const PROFILE_UNKNOWN: &str = "peer state unknown";
-const CAUSE_UNTRUSTED_RUNTIME: &str = "daemon runtime directory is not private";
-const CAUSE_DISCOVERY_OVERFLOW: &str = "too many daemon runtime directories";
-const CAUSE_RUNTIME_UNREADABLE: &str = "daemon runtime directory is unreadable";
-const CAUSE_SOCKET_UNREADABLE: &str = "daemon socket is unreadable";
-const CAUSE_PROBE_TIMED_OUT: &str = "daemon socket probe timed out";
 
 pub fn engine_metrics(metrics: &MetricsSnapshot) -> String {
     let conflicts = metrics.conflict_rate_basis_points();
-    format!(
-        "{ENGINE_METRICS_LABEL} queue {}, lock wait p50 {}us p99 {}us, durable p50 {}us p99 {}us, conflicts {}.{:02}%\n",
+    let percent = format!(
+        "{}.{:02}",
+        conflicts / BASIS_POINTS_PER_PERCENT,
+        conflicts % BASIS_POINTS_PER_PERCENT,
+    );
+    let line = copy::store_metrics_line(
         metrics.queue_depth,
         metrics.lock_wait.p50_micros,
         metrics.lock_wait.p99_micros,
         metrics.enqueue_to_durable.p50_micros,
         metrics.enqueue_to_durable.p99_micros,
-        conflicts / BASIS_POINTS_PER_PERCENT,
-        conflicts % BASIS_POINTS_PER_PERCENT,
-    )
+        percent,
+    );
+    format!("{line}\n")
 }
 
 pub fn profile_writer(state: ProfileWriterState) -> Option<String> {
     match state {
         ProfileWriterState::Alone => None,
-        ProfileWriterState::DaemonPeer => {
-            Some(format!("{PROFILE_WRITERS} {PROFILE_DAEMON_PEER}\n"))
-        }
+        ProfileWriterState::DaemonPeer => Some(format!("{}\n", copy::STATUS_WRITERS_DAEMON)),
         ProfileWriterState::Unknown { cause } => {
-            Some(format!("{PROFILE_WRITERS} {PROFILE_UNKNOWN} ({})\n", cause_text(cause)))
+            Some(format!("{}\n", copy::status_writers_unknown(cause_text(cause))))
         }
     }
 }
 
-fn cause_text(cause: ProfilePeerUnknownCause) -> &'static str {
+fn cause_text(cause: ProfilePeerUnknownCause) -> Text {
     match cause {
-        ProfilePeerUnknownCause::UntrustedRuntime => CAUSE_UNTRUSTED_RUNTIME,
-        ProfilePeerUnknownCause::DiscoveryOverflow => CAUSE_DISCOVERY_OVERFLOW,
-        ProfilePeerUnknownCause::RuntimeUnreadable => CAUSE_RUNTIME_UNREADABLE,
-        ProfilePeerUnknownCause::SocketUnreadable => CAUSE_SOCKET_UNREADABLE,
-        ProfilePeerUnknownCause::ProbeTimedOut => CAUSE_PROBE_TIMED_OUT,
+        ProfilePeerUnknownCause::UntrustedRuntime => copy::WRITER_UNTRUSTED_RUNTIME,
+        ProfilePeerUnknownCause::DiscoveryOverflow => copy::WRITER_DISCOVERY_OVERFLOW,
+        ProfilePeerUnknownCause::RuntimeUnreadable => copy::WRITER_RUNTIME_UNREADABLE,
+        ProfilePeerUnknownCause::SocketUnreadable => copy::WRITER_SOCKET_UNREADABLE,
+        ProfilePeerUnknownCause::ProbeTimedOut => copy::WRITER_PROBE_TIMED_OUT,
     }
 }
 
 pub fn render(status: &RepositoryStatus, paths: &PathDisplay) -> Result<String, Failure> {
     let mut output = format!("{}\n", head(status));
     if status.jujutsu {
-        output.push_str(JUJUTSU);
+        output.push_str(&format!("{}\n", copy::STATUS_JUJUTSU));
     }
     if let Some(merge) = &status.merge_state {
         let source = match &merge.source_ref {
             Some(reference) => branch_name(reference),
-            None => SOURCE_UNKNOWN,
+            None => &copy::STATUS_UNKNOWN_SOURCE,
         };
         let target = match &status.head {
             Some(head) => head.as_str(),
-            None => TARGET_UNKNOWN,
+            None => &copy::STATUS_UNKNOWN_TARGET,
         };
-        output.push_str(&format!("{MERGING} {} {INTO} {}\n", sanitize(source), sanitize(target)));
+        let merging = copy::status_merging(sanitize(source), sanitize(target));
+        output.push_str(&format!("{merging}\n"));
     }
     if status.entries.is_empty() {
-        output.push_str(if status.merge_state.is_some() { MERGE_READY } else { CLEAN });
+        let note = if status.merge_state.is_some() {
+            copy::STATUS_MERGE_READY
+        } else {
+            copy::STATUS_CLEAN
+        };
+        output.push_str(&format!("{note}\n"));
         return Ok(output);
     }
     let rows =
         status.entries.iter().map(|entry| row(entry, paths)).collect::<Result<Vec<_>, _>>()?;
-    output.push_str(&render_table(TITLE, HEADERS, rows));
+    let headers = [
+        copy::STATUS_HEADER_INDEX.as_str(),
+        copy::STATUS_HEADER_WORKTREE.as_str(),
+        copy::STATUS_HEADER_PATH.as_str(),
+    ];
+    output.push_str(&render_table(&copy::STATUS_TITLE, headers, rows));
     Ok(output)
 }
 
@@ -105,12 +99,10 @@ fn branch_name(reference: &str) -> &str {
 
 fn head(status: &RepositoryStatus) -> String {
     match (&status.head, &status.head_sha, status.detached) {
-        (_, Some(sha), true) => format!("{DETACHED} {}", sanitize(sha)),
-        (Some(branch), Some(sha), false) => {
-            format!("{ON_BRANCH} {} ({})", sanitize(branch), sanitize(sha))
-        }
-        (Some(branch), None, _) => format!("{ON_BRANCH} {} ({UNBORN})", sanitize(branch)),
-        (None, _, _) => UNBORN.to_owned(),
+        (_, Some(sha), true) => copy::status_detached(sanitize(sha)),
+        (Some(branch), Some(sha), false) => copy::status_on_branch(sanitize(branch), sanitize(sha)),
+        (Some(branch), None, _) => copy::status_unborn_branch(sanitize(branch)),
+        (None, _, _) => copy::STATUS_UNBORN.to_owned(),
     }
 }
 

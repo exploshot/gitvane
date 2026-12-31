@@ -16,9 +16,7 @@ use shared_types::flow::{
 use shared_types::release_flow::{ReleaseAction, ReleasePreview};
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::flow_edit;
-use workspace_runtime::flow_execution::{
-    FAILED_STEP_NOTE, FlowNodeResult, FlowNodeRunner, FlowProgress, resumable,
-};
+use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress, resumable};
 use workspace_runtime::flow_library;
 use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
 use workspace_runtime::flow_service::FlowService;
@@ -30,6 +28,7 @@ use workspace_runtime::release_service::{ReleaseStart, command_digest, pull_requ
 
 use crate::GlobalArgs;
 use crate::commands::review_local;
+use crate::copy;
 use crate::reply::{Failure, Output, expect_variant};
 use crate::target::Target;
 
@@ -42,7 +41,6 @@ const FLOW_PREFLIGHT: &str = "flow.preflight";
 const PREFLIGHT_READY: &str = "ready";
 const PREFLIGHT_DRAFT: &str = "\tdraft";
 const PREFLIGHT_BLOCKED: &str = "blocked";
-const FLOW_SPENDING_LIMIT: &str = "Spending limit of this flow";
 const FLOW_IMPORT: &str = "flow.import";
 const FLOW_EXPORT: &str = "flow.export";
 const FLOW_CREATE: &str = "flow.create";
@@ -63,7 +61,6 @@ const FLOW_RUN_REJECT: &str = "flow.run.reject";
 const FLOW_RUN_RESUME: &str = "flow.run.resume";
 const FLOW_RUN_STOP: &str = "flow.run.stop";
 const FLOW_RUN_RELEASE: &str = "flow.run.release";
-const RELEASE_PULL_REQUEST_HINT: &str = "The branch is protected; open a pull request";
 const PACKAGE_INVALID: &str = "flow execution package is invalid";
 const PACKAGE_TOO_LARGE: &str = "flow execution package exceeds the size limit";
 const MAX_PACKAGE_JSON_BYTES: usize = 8 * 1024 * 1024;
@@ -476,7 +473,7 @@ pub(super) fn execution_output(
         }
         if !resumable(execution) {
             text.push('\n');
-            text.push_str(FAILED_STEP_NOTE);
+            text.push_str(&copy::FLOW_FAILED_STEP_NOTE);
         }
     }
     text.push('\n');
@@ -526,7 +523,8 @@ async fn preflight(
             text.push_str(&format!("\t{refusal}"));
         }
         if report.spending.agents > 0 {
-            text.push_str(&format!("\t{FLOW_SPENDING_LIMIT}: {}", report.spending));
+            text.push('\t');
+            text.push_str(&copy::flow_spending_limit(report.spending));
         }
         text.push('\n');
         Output::new(FLOW_PREFLIGHT, &report, text)
@@ -641,10 +639,7 @@ async fn release(
         (None, None) => return Err(flow_error(FlowRejection::Checkpoint).into()),
     };
     if let Some(offer) = pull_request_offer(&execution) {
-        eprintln!(
-            "{RELEASE_PULL_REQUEST_HINT}: {} -> {}",
-            offer.source_branch, offer.target_branch
-        );
+        eprintln!("{}", copy::flow_protected_branch(&offer.source_branch, &offer.target_branch));
     }
     execution_output(FLOW_RUN_RELEASE, &execution)
 }
@@ -773,7 +768,7 @@ async fn run_execution(
             let spending =
                 FlowSpending::of(&definition, &store.load_configured_account_registry()?)?;
             if spending.agents > 0 {
-                eprintln!("{FLOW_SPENDING_LIMIT}: {spending}");
+                eprintln!("{}", copy::flow_spending_limit(spending));
             }
             let execution = FlowService::new(store, runner).start(id, version, package).await?;
             execution_output(FLOW_RUN_START, &execution)
@@ -970,7 +965,7 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
             return Output::new(
                 FLOW_VALIDATE,
                 &definition,
-                format!("Valid flow: {}\n", definition.name),
+                format!("{}\n", copy::flow_valid(&definition.name)),
             );
         }
         FlowCommand::Parse(FlowFileArgs { path }) => {
@@ -1012,34 +1007,54 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
         FlowCommand::Create(FlowFileArgs { path }) => {
             let definition = flows::import_yaml(&flow_library::read_flow_file(&path)?)?;
             let record = sql.create_flow(definition).await?;
-            Output::new(FLOW_CREATE, &record, format!("Created {}\n", record.summary.id))
+            Output::new(
+                FLOW_CREATE,
+                &record,
+                format!("{}\n", copy::flow_created(&record.summary.id)),
+            )
         }
         FlowCommand::Duplicate { id, new_id, name } => {
             let record = flow_library::duplicate(&sql, id, new_id, name).await?;
-            Output::new(FLOW_DUPLICATE, &record, format!("Duplicated {}\n", record.summary.id))
+            Output::new(
+                FLOW_DUPLICATE,
+                &record,
+                format!("{}\n", copy::flow_duplicated(&record.summary.id)),
+            )
         }
         FlowCommand::Archive(FlowIdArgs { id }) => {
             let summary = sql.set_flow_archived(id, true).await?;
-            Output::new(FLOW_ARCHIVE, &summary, format!("Archived {}\n", summary.id))
+            Output::new(FLOW_ARCHIVE, &summary, format!("{}\n", copy::flow_archived(&summary.id)))
         }
         FlowCommand::Restore(FlowIdArgs { id }) => {
             let summary = sql.set_flow_archived(id, false).await?;
-            Output::new(FLOW_RESTORE, &summary, format!("Restored {}\n", summary.id))
+            Output::new(FLOW_RESTORE, &summary, format!("{}\n", copy::flow_restored(&summary.id)))
         }
         FlowCommand::SaveDraft(FlowFileArgs { path }) => {
             let definition = flows::parse_draft_yaml(&flow_library::read_flow_file(&path)?)?;
             let record = flow_library::save_draft(&sql, definition).await?;
-            Output::new(FLOW_SAVE_DRAFT, &record, format!("Saved draft {}\n", record.summary.id))
+            Output::new(
+                FLOW_SAVE_DRAFT,
+                &record,
+                format!("{}\n", copy::flow_saved_draft(&record.summary.id)),
+            )
         }
         FlowCommand::SaveVersion(FlowIdArgs { id }) => {
             let version = flow_library::save_version(&sql, id).await?;
-            Output::new(FLOW_SAVE_VERSION, &version, format!("Saved version {}\n", version.number))
+            Output::new(
+                FLOW_SAVE_VERSION,
+                &version,
+                format!("{}\n", copy::flow_saved_version(version.number)),
+            )
         }
         FlowCommand::Edit { id, command } => {
             let mut definition = sql.get_flow(id).await?.draft;
             apply_edit(&mut definition, command)?;
             let record = flow_library::save_draft(&sql, definition).await?;
-            Output::new(FLOW_EDIT, &record, format!("Saved draft {}\n", record.summary.id))
+            Output::new(
+                FLOW_EDIT,
+                &record,
+                format!("{}\n", copy::flow_saved_draft(&record.summary.id)),
+            )
         }
         FlowCommand::Validate(FlowFileArgs { .. })
         | FlowCommand::Parse(FlowFileArgs { .. })
@@ -1066,7 +1081,11 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
             let definition: FlowDefinition =
                 flows::import_yaml(&flow_library::read_flow_file(&path)?)?;
             let record = sql.create_flow(definition).await?;
-            Output::new(FLOW_IMPORT, &record, format!("Imported {}\n", record.summary.id))
+            Output::new(
+                FLOW_IMPORT,
+                &record,
+                format!("{}\n", copy::flow_imported(&record.summary.id)),
+            )
         }
         FlowCommand::Export { id, version } => {
             let definition = record_definition(sql.get_flow(id).await?, version)?;

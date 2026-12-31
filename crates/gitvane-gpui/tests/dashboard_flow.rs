@@ -332,7 +332,7 @@ fn open_failure_goes_to_the_message_surface_not_inline() {
     let entries =
         mounted.messages.read_with(&*mounted.cx, |messages, _| messages.entries().to_vec());
     assert!(!entries.is_empty());
-    assert_eq!(entries[0].summary.as_ref(), copy::OPEN_FAILED);
+    assert_eq!(entries[0].summary.as_ref(), copy::OPEN_FAILED.as_str());
     assert!(mounted.bounds(MESSAGE_TOAST_SELECTOR.to_owned()).is_some());
     assert!(mounted.bounds(message_entry_selector(entries[0].id)).is_none());
     mounted.click(FOOTER_MESSAGES_ID.to_owned());
@@ -429,7 +429,7 @@ fn declining_before_the_preview_arrives_closes_at_once_and_a_failed_prepare_is_r
             messages
                 .entries()
                 .iter()
-                .any(|entry| entry.summary.as_ref() == copy::CONSENT_PREPARE_FAILED)
+                .any(|entry| entry.summary.as_ref() == copy::CONSENT_PREPARE_FAILED.as_str())
         });
         if reported {
             break;
@@ -526,9 +526,9 @@ fn restoring_a_session_keeps_unopenable_paths_as_unavailable_tabs_with_one_messa
     assert_eq!(mounted.tab_count(), paths.len());
     assert!(mounted.bounds(TAB_UNAVAILABLE_BODY_ID.to_owned()).is_some());
     mounted.wait_until("one restore report", |mounted| {
-        summary_count(mounted, copy::TAB_RESTORE_UNAVAILABLE) > 0
+        summary_count(mounted, copy::TAB_RESTORE_UNAVAILABLE.as_str()) > 0
     });
-    assert_eq!(summary_count(&mut mounted, copy::TAB_RESTORE_UNAVAILABLE), 1);
+    assert_eq!(summary_count(&mut mounted, copy::TAB_RESTORE_UNAVAILABLE.as_str()), 1);
     let kept = saved_session(&store);
     let kept_ids: Vec<String> = kept.tabs.iter().map(|tab| tab.id.clone()).collect();
     assert_eq!(kept_ids, paths);

@@ -54,7 +54,7 @@ impl RepositoryView {
             }
             ManagementAction::CreateBranch => match self.management.branch_form_sha() {
                 Some(sha) => self.spawn_or_refuse(self.management.create_branch(sha), cx),
-                None => self.refuse_management(copy::BRANCH_TARGET_UNAVAILABLE, cx),
+                None => self.refuse_management(copy::BRANCH_TARGET_UNAVAILABLE.as_str(), cx),
             },
             ManagementAction::OpenRemoteAdd => self.management.open_remote_add(),
             ManagementAction::SubmitRemote => match self.management.submit_remote() {
@@ -106,7 +106,7 @@ impl RepositoryView {
                         self.load_consequence(request, cx);
                     }
                 }
-                _ => self.refuse_management(copy::REPOSITORY_UNAVAILABLE, cx),
+                _ => self.refuse_management(copy::REPOSITORY_UNAVAILABLE.as_str(), cx),
             },
             ManagementAction::RemoveBranch(index) => {
                 if let Some(request) = self.management.request_branch_removal(index) {
@@ -126,11 +126,11 @@ impl RepositoryView {
             }
             ManagementAction::OpenHealthGraph(index) => match self.management.health_tip(index) {
                 Some(oid) => self.reveal_commit(&oid, cx),
-                None => self.refuse_management(copy::HEALTH_NO_TIP, cx),
+                None => self.refuse_management(copy::HEALTH_NO_TIP.as_str(), cx),
             },
             ManagementAction::SetHealthBaseMenu(true) => match &self.state {
                 RepositoryState::Ready(data) => self.management.open_base_menu(&data.branches),
-                _ => self.refuse_management(copy::REPOSITORY_UNAVAILABLE, cx),
+                _ => self.refuse_management(copy::REPOSITORY_UNAVAILABLE.as_str(), cx),
             },
             ManagementAction::SetHealthBaseMenu(false) => self.management.close_base_menu(),
             ManagementAction::PickHealthBase(index) => {
@@ -138,7 +138,7 @@ impl RepositoryView {
                     self.management_action(ManagementAction::Open(ManagementTab::BranchHealth), cx)
                 } else {
                     self.management.close_base_menu();
-                    self.refuse_management(copy::HEALTH_BASE_UNKNOWN, cx);
+                    self.refuse_management(copy::HEALTH_BASE_UNKNOWN.as_str(), cx);
                 }
             }
             ManagementAction::SetStaleDays => match self.management.apply_stale_days() {
@@ -176,7 +176,7 @@ impl RepositoryView {
             ManagementAction::CloseInspection => self.management.close_inspection(),
             ManagementAction::CopyOid(field) => {
                 if let Some(oid) = self.management.inspector_copy(field) {
-                    copy_to_clipboard(oid, copy::COPIED_COMMIT_ID, cx);
+                    copy_to_clipboard(oid, copy::COPIED_COMMIT_ID.as_str(), cx);
                 }
             }
             ManagementAction::PullSubtree(index) => {
@@ -211,7 +211,7 @@ impl RepositoryView {
                 if self.management.pending_blocked() {
                     let refusal = self.management.pending_refusal();
                     self.management.cancel();
-                    self.refuse_management(refusal, cx);
+                    self.refuse_management(refusal.as_str(), cx);
                     cx.notify();
                     return;
                 }
@@ -253,7 +253,7 @@ impl RepositoryView {
             ManagementAction::OpenWorktree(index) => {
                 match self.management.worktree_path(index).map(PathBuf::from) {
                     Some(path) => cx.emit(RepositoryEvent::Open(path)),
-                    None => self.refuse_management(copy::REFUSAL_WORKTREE_MISSING, cx),
+                    None => self.refuse_management(copy::REFUSAL_WORKTREE_MISSING.as_str(), cx),
                 }
             }
             ManagementAction::WorktreeMenu(index, position) => {
@@ -276,7 +276,7 @@ impl RepositoryView {
 
     fn copy_subtree_oid(&mut self, index: usize, last_sync: bool, cx: &mut Context<Self>) {
         match self.management.subtree_oid(index, last_sync) {
-            Ok(oid) => copy_to_clipboard(oid, copy::COPIED_COMMIT_ID, cx),
+            Ok(oid) => copy_to_clipboard(oid, copy::COPIED_COMMIT_ID.as_str(), cx),
             Err(refusal) => self.refuse_management(refusal.line(), cx),
         }
     }
@@ -319,7 +319,7 @@ impl RepositoryView {
                     }
                     None => {
                         self.management.close();
-                        self.refuse_management(copy::HEALTH_NO_BASE, cx);
+                        self.refuse_management(copy::HEALTH_NO_BASE.as_str(), cx);
                     }
                 }
             }
@@ -377,7 +377,7 @@ impl RepositoryView {
             ReadResult::into_inspect_submodule,
         );
         self.spawn_tracked(
-            copy::JOB_INSPECTING_SUBMODULE,
+            copy::JOB_INSPECTING_SUBMODULE.as_str(),
             reading,
             cx,
             move |this, outcome, cx| match outcome {
@@ -388,7 +388,7 @@ impl RepositoryView {
                     this.load_submodule_history(cx);
                 }
                 Err(error) => {
-                    let retry = this.retry_action(copy::RETRY, cx, move |view, cx| {
+                    let retry = this.retry_action(copy::RETRY.as_str(), cx, move |view, cx| {
                         view.inspect_submodule(path.clone(), cx)
                     });
                     let retry = retry.tracked(this.jobs.clone(), copy::JOB_INSPECTING_SUBMODULE);
@@ -406,11 +406,16 @@ impl RepositoryView {
     fn load_consequence(&mut self, request: ConsequenceRequest, cx: &mut Context<Self>) {
         let ConsequenceRequest { operation, subject, generation } = request;
         let reading = self.runtime.preview_destructive(self.path.clone(), operation);
-        self.spawn_tracked(copy::JOB_PREVIEWING_REMOVAL, reading, cx, move |view, outcome, cx| {
-            let read = view.read_destructive_consequence(outcome, false, cx);
-            view.management.set_consequence(&subject, generation, read);
-            cx.notify();
-        });
+        self.spawn_tracked(
+            copy::JOB_PREVIEWING_REMOVAL.as_str(),
+            reading,
+            cx,
+            move |view, outcome, cx| {
+                let read = view.read_destructive_consequence(outcome, false, cx);
+                view.management.set_consequence(&subject, generation, read);
+                cx.notify();
+            },
+        );
     }
 
     pub(super) fn read_destructive_consequence(
@@ -465,18 +470,15 @@ impl RepositoryView {
 
     fn spawn_lease_break(&mut self, lease_id: String, cx: &mut Context<Self>) {
         let working = self.runtime.break_agent_lease(self.path.clone(), lease_id);
-        self.spawn_tracked(
-            copy::JOB_BREAKING_LEASE,
-            working,
-            cx,
-            |view, outcome, cx| match outcome {
+        self.spawn_tracked(copy::JOB_BREAKING_LEASE.as_str(), working, cx, |view, outcome, cx| {
+            match outcome {
                 Ok(()) => {
                     view.announce(copy::job_finished(copy::JOB_BREAKING_LEASE), cx);
                     view.load_management(ManagementTab::Worktrees, cx);
                 }
                 Err(error) => view.report_operation_error(copy::LEASE_BREAK_FAILED, &error, cx),
-            },
-        );
+            }
+        });
     }
 
     pub(super) fn spawn_or_refuse(
@@ -539,8 +541,11 @@ impl RepositoryView {
 
     fn spawn_team_document_rebind(&mut self, confirmed: RebindPlan, cx: &mut Context<Self>) {
         let moving = self.runtime.rebind_team_documents(self.path.clone(), confirmed);
-        self.spawn_tracked(copy::JOB_REBINDING_TEAM_DOCUMENT, moving, cx, |view, outcome, cx| {
-            match outcome {
+        self.spawn_tracked(
+            copy::JOB_REBINDING_TEAM_DOCUMENT.as_str(),
+            moving,
+            cx,
+            |view, outcome, cx| match outcome {
                 Ok(moved) => {
                     let line = copy::team_documents_rebound(&moved.documents, &moved.contested);
                     view.announce(line, cx);
@@ -549,8 +554,8 @@ impl RepositoryView {
                 Err(error) => {
                     view.report_operation_error(copy::TEAM_DOCUMENT_REBIND_FAILED, &error, cx)
                 }
-            }
-        });
+            },
+        );
     }
 
     fn spawn_team_document_sync(&mut self, plan: TeamDocumentSyncPlan, cx: &mut Context<Self>) {

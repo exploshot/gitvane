@@ -171,7 +171,7 @@ fn operation_prefers_rebase_then_cherry_pick_then_merge() {
     assert_eq!(offered(&state), [true, false, false]);
     state.rebasing = true;
     assert_eq!(state.operation(), Some(OperationKind::Rebase));
-    assert_eq!(OperationKind::Rebase.job_label(), copy::OPERATION_REBASE);
+    assert_eq!(OperationKind::Rebase.job_label(), copy::OPERATION_REBASE.as_str());
 }
 
 #[test]

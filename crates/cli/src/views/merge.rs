@@ -1,3 +1,4 @@
+use crate::copy;
 use shared_types::{MergeOutcome, MergeStatus};
 
 const MERGED: &str = "merged";
@@ -5,7 +6,6 @@ const CONFLICTED: &str = "conflicted";
 const PAUSED: &str = "paused";
 const UP_TO_DATE: &str = "up_to_date";
 const ABORTED: &str = "aborted";
-const MERGE_DISCARD_RESTORE_LIMIT: &str = "restoring this does not resume the merge: the merge head, merge message and conflict stages are not kept, only the files and ordinary staged changes\n";
 
 pub fn render(outcome: &MergeOutcome) -> String {
     let status = match outcome.status {
@@ -20,17 +20,17 @@ pub fn render(outcome: &MergeOutcome) -> String {
         output.push_str(&super::switch::local_changes(changes));
     }
     if outcome.cleanup.branch_deleted {
-        output.push_str("merged branch deleted\n");
+        output.push_str(&format!("{}\n", copy::MERGE_BRANCH_DELETED));
     }
     if let Some(path) = &outcome.cleanup.worktree_removed {
-        output.push_str(&format!("worktree removed: {}\n", super::sanitize(path)));
+        output.push_str(&format!("{}\n", copy::merge_worktree_removed(super::sanitize(path))));
     }
     if let Some(reason) = &outcome.cleanup.skipped_reason {
-        output.push_str(&format!("cleanup skipped: {reason}\n"));
+        output.push_str(&format!("{}\n", copy::merge_cleanup_skipped(reason)));
     }
     output.push_str(&super::discard_note(&outcome.discard));
     if outcome.discard.discard_id.is_some() && status == ABORTED {
-        output.push_str(MERGE_DISCARD_RESTORE_LIMIT);
+        output.push_str(&format!("{}\n", copy::MERGE_DISCARD_RESTORE_LIMIT));
     }
     output.push_str(&super::merge_cleanup_recovery(&outcome.cleanup.cleanup_recovery));
     output

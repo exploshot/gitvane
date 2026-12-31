@@ -22,14 +22,12 @@ use workspace_runtime::local_checks::repository_check_guest;
 use workspace_runtime::local_review_quality;
 use workspace_runtime::repository_scope::RepositoryAdmission;
 
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, OperationResult, Output};
 use crate::target::{Local, Target};
 use crate::views;
 
-const INVALID_REQUEST: &str = "local review request is invalid";
-const REPOSITORY_MISMATCH: &str = "local review request targets a different repository";
-const LOCAL_CHECK_VM_UNAVAILABLE: &str = "local check microVM unavailable";
 const HUMAN_OUTPUT_BYTES: usize = 32_768;
 const ADVANCE_COMMAND: &str = "review.local.advance";
 const MERGE_COMMAND: &str = "review.local.merge";
@@ -179,7 +177,7 @@ pub fn output_admitted<T: Serialize>(
 }
 
 fn parse<T: DeserializeOwned>(value: &str) -> Result<T, Error> {
-    crate::commands::json_payload::parse(value, INVALID_REQUEST, None)
+    crate::commands::json_payload::parse(value, &copy::REVIEW_LOCAL_INVALID, None)
 }
 
 fn check_repository(local: &Local, requested: &str) -> Result<(), Error> {
@@ -187,7 +185,9 @@ fn check_repository(local: &Local, requested: &str) -> Result<(), Error> {
         .canonicalize()
         .map_err(|_| Error::RepositoryPathUnavailable { path: requested.into() })?;
     if requested.as_path() != local.path() {
-        return Err(Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() });
+        return Err(Error::Validation {
+            reason: copy::REVIEW_LOCAL_REPOSITORY_MISMATCH.to_owned(),
+        });
     }
     Ok(())
 }
@@ -443,7 +443,7 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
                         .map(Option::flatten)
                 });
                 if let Err(error) = &located {
-                    eprintln!("{LOCAL_CHECK_VM_UNAVAILABLE}: {error}");
+                    eprintln!("{}: {error}", copy::REVIEW_LOCAL_VM_UNAVAILABLE);
                     return Ok(None);
                 }
                 located

@@ -188,7 +188,7 @@ impl PreviewComponents {
         let Some(path) = file.on(side) else {
             return Some(PreviewFileView {
                 path: escape_control(file.on(other)?),
-                line: Some(missing),
+                line: Some(missing.as_str()),
                 limited: false,
                 position: None,
             });
@@ -214,6 +214,11 @@ impl PreviewComponents {
             }
             PageReport::Waiting | PageReport::Failed => (None, false),
         };
-        Some(PreviewFileView { path: escape_control(path), line, limited, position })
+        Some(PreviewFileView {
+            path: escape_control(path),
+            line: line.map(|text| text.as_str()),
+            limited,
+            position,
+        })
     }
 }

@@ -46,7 +46,7 @@ fn kind_row(
     )
 }
 
-const FIELD_COPY: [(&str, &str, &str); TASK_FIELD_COUNT] = [
+const FIELD_COPY: [(&str, ::texts::Text, ::texts::Text); TASK_FIELD_COUNT] = [
     (AGENT_TASK_TITLE_ID, copy::AGENT_TASK_TITLE_LABEL, copy::AGENT_TASK_TITLE_PLACEHOLDER),
     (
         AGENT_TASK_INSTRUCTIONS_ID,
@@ -185,7 +185,7 @@ fn account_select(
 ) -> Div {
     let value = match draft.account() {
         Some(id) => account_name(accounts, id),
-        None => copy::RUN_ACCOUNT_AUTOMATIC,
+        None => copy::RUN_ACCOUNT_AUTOMATIC.as_str(),
     };
     let automatic = (copy::RUN_ACCOUNT_AUTOMATIC.to_owned(), AgentRunAction::PickTaskAccount(None));
     let choices = accounts.iter().map(|account| {
@@ -287,7 +287,7 @@ fn task_footer(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentRunAction>
         .child(button(
             ButtonKind::Secondary,
             AGENT_TASK_CANCEL_ID,
-            copy::CANCEL,
+            copy::CANCEL.as_str(),
             press_if(!draft.is_pending(), action_click(on_action, AgentRunAction::CloseTask)),
         ))
         .child(button(

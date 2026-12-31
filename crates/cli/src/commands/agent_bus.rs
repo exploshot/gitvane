@@ -1,3 +1,4 @@
+use crate::copy;
 use crate::reply::{Failure, Output};
 use crate::target::Local;
 use crate::views;
@@ -56,7 +57,6 @@ const REPOSITORY_REQUIRED: &str = "bridge-local needs a repository";
 const LOCAL_ID_HELP: &str = "Local pull request id";
 const SEND_NOW_HELP: &str = "Send the printed message; without it nothing is sent";
 const NO_OPEN_COMMENTS: &str = "no open comments of yours on this local review";
-const NOT_INCLUDED_HEADING: &str = "Not included, not written on this computer:";
 const BRIDGE_LOCAL_COMMAND: &str = "agent.bus.bridge-local";
 const BODY_HELP: &str = "Review comment body";
 const JSON_VALUE: &str = "JSON";
@@ -80,9 +80,7 @@ const MAILBOX_MODE_COMMAND: &str = "agent.bus.mailbox-mode";
 const CONVERSATION_COMMAND: &str = "agent.bus.conversation";
 const HELD_COMMAND: &str = "agent.bus.held";
 const RELEASE_RUN_COMMAND: &str = "agent.bus.release-run";
-const OLDER_MESSAGES_LABEL: &str = "Older messages exist, continue with --before-seq";
 const PENDING_STATE_LABEL: &str = "Pending";
-const BRIDGE_LOOKUP_FAILED: &str = "Saved in your messages only; agent lookup failed";
 
 crate::value_enum! {
     pub enum BusMode => MailboxMode {
@@ -270,7 +268,7 @@ pub async fn run_scoped(
         if !bridge.duplicate
             && let Some(error) = failure
         {
-            text = format!("{text}\t{}", field(&format!("{BRIDGE_LOOKUP_FAILED}: {error}")));
+            text = format!("{text}\t{}", field(&copy::agent_lookup_failed(error)));
         }
         return Output::new(BRIDGE_COMMAND, &bridge, text);
     }
@@ -332,7 +330,7 @@ fn listed_apart(notes: &[String]) -> String {
     if notes.is_empty() {
         return String::new();
     }
-    format!("\n\n{NOT_INCLUDED_HEADING}\n\n{}", notes.join("\n\n"))
+    format!("\n\n{}\n\n{}", copy::AGENT_NOT_INCLUDED, notes.join("\n\n"))
 }
 
 pub async fn run_with_service(
@@ -522,7 +520,7 @@ fn conversation_text(page: &BusConversationPage) -> String {
         .rows
         .first()
         .filter(|_| page.has_more)
-        .map(|oldest| format!("{OLDER_MESSAGES_LABEL} {}", oldest.message.seq));
+        .map(|oldest| copy::agent_older_messages(oldest.message.seq));
     older.into_iter().chain([inbox_text(page)]).collect::<Vec<_>>().join("\n")
 }
 

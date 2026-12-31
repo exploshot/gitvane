@@ -4,10 +4,7 @@ use std::sync::Arc;
 
 use clap::{Args, Subcommand};
 use gitvane_core::gitvane_account::GitVaneAccountRelay;
-use gitvane_core::space_service::{
-    ConflictedDocument, GIT_PUBLISHING_CONSEQUENCE, LINK_CONSEQUENCE, SpaceAccountName,
-    SpaceService,
-};
+use gitvane_core::space_service::{ConflictedDocument, SpaceAccountName, SpaceService};
 use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
 use serde::Serialize;
 use shared_errors::{Error, RelaySpaceError};
@@ -17,6 +14,7 @@ use workspace_runtime::agent_run_launch::cli_search_paths_without_shell;
 use workspace_runtime::space_admin::Removal;
 
 use crate::GlobalArgs;
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
@@ -43,7 +41,6 @@ const LABEL_HELP: &str = "Name of this device that the other members see";
 const FINGERPRINT_HELP: &str = "Expected fingerprint; replaces the question whether it matches";
 const YES_HELP: &str = "Confirm without a prompt";
 const PROMPT_OPERATION: &str = "space_prompt";
-const CONFIRM_PROMPT: &str = "Continue? [y/N] ";
 const CONFIRM_REQUIRED: &str = "this command asks for a confirmation and needs a terminal";
 const CONFIRM_REFUSED: &str = "space command was not confirmed";
 const INPUT_MAX_BYTES: usize = 4096;
@@ -282,10 +279,10 @@ async fn stores_recovery_code(
     save: SaveArgs,
 ) -> Result<bool, Failure> {
     let code = key.to_code();
-    tell(view::RECOVERY_CODE_TITLE)?;
+    tell(&format!("{}\n\n", copy::SPACE_RECOVERY_CODE_TITLE))?;
     tell(&code)?;
     if let Some(vault) = save.save_vault {
-        tell(view::SAVING_CODE)?;
+        tell(&format!("\n{}\n", copy::SPACE_SAVING_CODE))?;
         let directories = cli_search_paths_without_shell();
         match service.save_recovery_code(space, code, directories, save.save_account, vault).await {
             Ok(saved) => {
@@ -303,7 +300,7 @@ fn accepts(text: &str) -> Result<bool, Failure> {
         return Err(invalid(CONFIRM_REQUIRED));
     }
     tell(text)?;
-    tell(CONFIRM_PROMPT)?;
+    tell(&format!("{} ", copy::ASK_CONTINUE))?;
     let answer = read_line()?;
     Ok(answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes"))
 }
@@ -384,7 +381,7 @@ async fn admit(
     seat: Seat,
     fingerprint: Option<&String>,
 ) -> Result<Output, Failure> {
-    let code = read_code(view::DEVICE_CODE_PROMPT)?;
+    let code = read_code(&format!("{} ", copy::SPACE_DEVICE_CODE_PROMPT))?;
     let pasted = service.read_device(space, &code).await?;
     let question = view::admission_question(pasted.label(), pasted.device(), seat);
     confirm_device(&question, pasted.device(), fingerprint)?;
@@ -398,7 +395,8 @@ async fn join(
     fingerprint: Option<&String>,
     replace: bool,
 ) -> Result<Output, Failure> {
-    let code = AdmissionCode::decode(&read_code(view::ADMISSION_CODE_PROMPT)?)?;
+    let code =
+        AdmissionCode::decode(&read_code(&format!("{} ", copy::SPACE_ADMISSION_CODE_PROMPT))?)?;
     let invitation = service.read_invitation(&code).await?;
     let question = view::join_question(&invitation.status(), invitation.inviter())?;
     confirm_device(&question, invitation.inviter(), fingerprint)?;
@@ -406,7 +404,7 @@ async fn join(
         if !on_terminal() {
             return Err(invalid(REPLACE_REQUIRED));
         }
-        confirm(view::REPLACE_QUESTION, false)?;
+        confirm(&format!("{}\n", copy::SPACE_REPLACE_QUESTION), false)?;
     }
     let status = service.join(invitation).await?;
     Output::new(JOIN_COMMAND, &status, view::members(&status)?)
@@ -421,12 +419,15 @@ async fn recover(
     if !on_terminal() {
         return Err(invalid(RECOVERY_TERMINAL));
     }
-    let recovery = RecoveryKey::from_code(&read_hidden_code(view::RECOVERY_CODE_PROMPT)?)?;
+    let recovery = RecoveryKey::from_code(&read_hidden_code(&format!(
+        "{} ",
+        copy::SPACE_RECOVERY_CODE_PROMPT
+    ))?)?;
     let offer = service.read_recovery(space, recovery).await?;
     confirm(&view::recovery_question(&offer.status())?, false)?;
     let recovered = service.recover(offer, label).await?;
     let old_code_kept = || view::old_code_kept(&space.to_hex());
-    let stored = match tell(view::REPLACE_CODE) {
+    let stored = match tell(&format!("{}\n", copy::SPACE_REPLACE_CODE)) {
         Ok(()) => stores_recovery_code(service, space, recovered.key(), save).await,
         Err(failure) => Err(failure),
     };
@@ -481,7 +482,7 @@ async fn link(
     moves_from: Option<SpaceId>,
     yes: bool,
 ) -> Result<Output, Failure> {
-    confirm(&format!("{LINK_CONSEQUENCE}\n"), yes)?;
+    confirm(&format!("{}\n", copy::SPACE_LINK_CONSEQUENCE), yes)?;
     let attempt = |confirmed| async move {
         service.link(space, path.to_owned(), confirmed, moves_from).await.map_err(|error| {
             let earlier = match &error {
@@ -543,7 +544,7 @@ pub async fn run(command: SpaceCommand, global: &GlobalArgs) -> Result<Output, F
         }
         SpaceCommand::Members { space, accounts } => members(&service, space, accounts).await,
         SpaceCommand::TakeVersion { space, document, yes } => {
-            confirm(view::TAKE_VERSION_QUESTION, yes)?;
+            confirm(&format!("{}\n", copy::SPACE_TAKE_VERSION_QUESTION), yes)?;
             let taken = service.take_space_version(space, document).await?;
             Output::new(TAKE_VERSION_COMMAND, &taken, view::version_taken(&taken))
         }
@@ -561,7 +562,11 @@ pub async fn run(command: SpaceCommand, global: &GlobalArgs) -> Result<Output, F
             if !offer_recovery(&service, space, save).await? {
                 return Err(invalid(CONFIRM_REFUSED));
             }
-            Output::new(RECOVERY_CODE_COMMAND, &true, view::RECOVERY_CODE_SET.to_owned())
+            Output::new(
+                RECOVERY_CODE_COMMAND,
+                &true,
+                format!("{}\n", copy::SPACE_RECOVERY_CODE_SET),
+            )
         }
         SpaceCommand::Recover { space, label, save } => {
             recover(&service, space, &label, save).await
@@ -572,7 +577,7 @@ pub async fn run(command: SpaceCommand, global: &GlobalArgs) -> Result<Output, F
         SpaceCommand::Unlink { allow_git, yes } => {
             let path = repository(global).await?;
             if allow_git {
-                confirm(&format!("{GIT_PUBLISHING_CONSEQUENCE}\n"), yes)?;
+                confirm(&format!("{}\n", copy::SPACE_GIT_CONSEQUENCE), yes)?;
             }
             let unlinked = service.unlink(path.clone()).await?;
             if allow_git {
@@ -584,7 +589,7 @@ pub async fn run(command: SpaceCommand, global: &GlobalArgs) -> Result<Output, F
         SpaceCommand::Delete { space, yes } => {
             confirm(&view::delete_question(space, service.deletion(space).await?), yes)?;
             let deletion = service.delete(space).await?;
-            Output::new(DELETE_COMMAND, &deletion, view::deleted(deletion).to_owned())
+            Output::new(DELETE_COMMAND, &deletion, view::deleted(deletion))
         }
     }
 }

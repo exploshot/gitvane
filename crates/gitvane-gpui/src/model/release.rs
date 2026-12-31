@@ -34,11 +34,11 @@ pub enum ReleaseAction {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum ReleaseRefusal {
-        NoTags => (copy::RELEASE_NO_TAGS,),
-        TagsUnavailable => (copy::RELEASE_TAGS_UNAVAILABLE,),
-        TagGone => (copy::RELEASE_TAG_GONE,),
-        SelectDifferent => (copy::RELEASE_SELECT_DIFFERENT,),
-        Mismatch => (copy::RELEASE_UNAVAILABLE,),
+        NoTags => (copy::RELEASE_NO_TAGS.as_str(),),
+        TagsUnavailable => (copy::RELEASE_TAGS_UNAVAILABLE.as_str(),),
+        TagGone => (copy::RELEASE_TAG_GONE.as_str(),),
+        SelectDifferent => (copy::RELEASE_SELECT_DIFFERENT.as_str(),),
+        Mismatch => (copy::RELEASE_UNAVAILABLE.as_str(),),
     }
     line: &'static str = 0;
 }

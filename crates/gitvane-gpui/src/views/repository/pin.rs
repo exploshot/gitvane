@@ -58,7 +58,7 @@ impl RepositoryView {
         WriteQueue::spawn(
             &self.pin_save,
             reference,
-            copy::PINNED_REF_SAVE_FAILED,
+            copy::PINNED_REF_SAVE_FAILED.as_str(),
             self.messages.clone(),
             move |reference| runtime.set_pinned_ref(path.clone(), reference),
             cx,
@@ -71,7 +71,7 @@ impl RepositoryView {
         WriteQueue::spawn(
             &self.filter_save,
             self.graph.seed_filter(),
-            copy::GRAPH_FILTER_SAVE_FAILED,
+            copy::GRAPH_FILTER_SAVE_FAILED.as_str(),
             self.messages.clone(),
             move |filter| runtime.set_graph_seed_filter(path.clone(), filter),
             cx,

@@ -98,7 +98,7 @@ fn edit_pull_request_text<H: PullRequestTextHost>(
 ) {
     let access = match access {
         Ok(access) => access,
-        Err(error) => return report(host, copy::PR_TEXT_LOAD_FAILED, &error, cx),
+        Err(error) => return report(host, copy::PR_TEXT_LOAD_FAILED.as_str(), &error, cx),
     };
     host.text_editor().modal.open();
     if host.text_editor().form.reopen(&target) {
@@ -111,14 +111,14 @@ fn edit_pull_request_text<H: PullRequestTextHost>(
     spawn_tracked_with(
         jobs,
         messages,
-        Some(copy::JOB_LOADING_PR_TEXT),
+        Some(copy::JOB_LOADING_PR_TEXT.as_str()),
         JobTracking::finished(),
         reading,
         cx,
         move |host: &mut H, outcome: Result<PullRequestText>, cx| {
             match outcome {
                 Ok(text) => host.text_editor().form.receive(target, text),
-                Err(error) => report(host, copy::PR_TEXT_LOAD_FAILED, &error, cx),
+                Err(error) => report(host, copy::PR_TEXT_LOAD_FAILED.as_str(), &error, cx),
             }
             cx.notify();
         },
@@ -132,14 +132,14 @@ fn save_pull_request_text<H: PullRequestTextHost>(host: &mut H, cx: &mut Context
     let (target, seen, new) = match host.text_editor().form.begin_save() {
         Ok(Some(begun)) => begun,
         Ok(None) => return,
-        Err(error) => return report(host, copy::PR_TEXT_FAILED, &error, cx),
+        Err(error) => return report(host, copy::PR_TEXT_FAILED.as_str(), &error, cx),
     };
     let writing = access.write(target, seen, new);
     let (jobs, messages) = host.text_jobs();
     spawn_tracked_with(
         jobs,
         messages,
-        Some(copy::JOB_PR_TEXT),
+        Some(copy::JOB_PR_TEXT.as_str()),
         JobTracking::finished(),
         writing,
         cx,
@@ -155,7 +155,7 @@ fn save_pull_request_text<H: PullRequestTextHost>(host: &mut H, cx: &mut Context
                 }
                 Err(error) => {
                     host.text_editor().form.finish_save(None);
-                    report(host, copy::PR_TEXT_FAILED, &error, cx);
+                    report(host, copy::PR_TEXT_FAILED.as_str(), &error, cx);
                 }
             }
             cx.notify();

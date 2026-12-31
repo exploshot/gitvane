@@ -184,7 +184,7 @@ fn stash_actions_dispatch_save_apply_drop() {
     model.set_consequence(&check.subject, check.generation, failed);
     let answered = model.consequence_view();
     assert!(answered.confirmable && answered.reserves_space);
-    assert_eq!(answered.lines, [copy::LOSS_CHECK_UNKNOWN]);
+    assert_eq!(answered.lines, [copy::LOSS_CHECK_UNKNOWN.as_str()]);
     assert!(model.confirmation(&stashes).is_some());
     assert!(matches!(
         model.confirm(&stashes).map(|plan| plan.operation),
@@ -278,7 +278,7 @@ fn branch_removal_is_offered_only_for_removable_branches_and_confirmed() {
     let check = model.request_branch_removal(0).expect("check");
     model.set_consequence(&check.subject, check.generation, ConsequenceRead::Unchecked);
     let confirmation = model.confirmation(&[]);
-    assert_eq!(confirmation.map(|text| text.title), Some(copy::REMOVE_BRANCH_TITLE));
+    assert_eq!(confirmation.map(|text| text.title), Some(copy::REMOVE_BRANCH_TITLE.as_str()));
     assert!(matches!(
         model.confirm(&[]).map(|plan| plan.operation),
         Some(MutationOperation::RemoveBranchAndWorktree { .. })
@@ -354,7 +354,10 @@ fn submodule_removal_needs_confirmation() {
     let mut model = submodule_model(SubmodulePresence::Present);
     assert!(model.confirmation(&[]).is_none());
     model.request_submodule_removal(0);
-    assert_eq!(model.confirmation(&[]).map(|text| text.title), Some(copy::REMOVE_SUBMODULE_TITLE));
+    assert_eq!(
+        model.confirmation(&[]).map(|text| text.title),
+        Some(copy::REMOVE_SUBMODULE_TITLE.as_str())
+    );
     model.cancel();
     assert!(model.confirm(&[]).is_none());
     model.request_submodule_removal(0);
@@ -492,8 +495,8 @@ fn a_failed_listing_read_shows_its_tab_unavailable_without_blocking_the_others()
         malformed_count: 0,
     })));
     let cases = [
-        (ManagementTab::Submodules, copy::SUBMODULE_EMPTY),
-        (ManagementTab::Subtrees, copy::SUBTREE_EMPTY),
+        (ManagementTab::Submodules, copy::SUBMODULE_EMPTY.as_str()),
+        (ManagementTab::Subtrees, copy::SUBTREE_EMPTY.as_str()),
     ];
     for (tab, notice) in cases {
         model.open(tab);
@@ -693,7 +696,7 @@ fn submodule_checkout_targets_the_selected_commit_after_confirmation() {
     model.request_submodule_checkout(0);
     assert_eq!(
         model.confirmation(&[]).map(|text| text.title),
-        Some(copy::CHECKOUT_SUBMODULE_TITLE)
+        Some(copy::CHECKOUT_SUBMODULE_TITLE.as_str())
     );
     let listing = |entry: SubmoduleEntry| {
         let other = SubmoduleEntry { path: "newer".to_owned(), ..entry.clone() };
@@ -725,7 +728,7 @@ fn purge_report_paths_escape_controls_and_bidi_and_count_unlisted_paths() {
     report.removed_paths = vec!["secret\n\t\r\u{1b}\u{202e}.env".to_owned()];
     report.removed_path_count = 3;
     let (heading, paths) = copy::history_purge_paths(&report).expect("matched paths");
-    assert_eq!(heading, copy::HISTORY_PURGE_MATCHED_PATHS);
+    assert_eq!(heading, copy::HISTORY_PURGE_MATCHED_PATHS.as_str());
     assert_eq!(paths, ["secret\\n\\t\\r\\u{1b}\\u{202e}.env", "and 2 more"]);
     report.removed_paths.clear();
     report.removed_path_count = 0;
@@ -743,7 +746,7 @@ fn history_purge_size_text_excludes_head_and_uses_a_scaled_unit() {
 
     let row = copy::history_purge_size_row(
         PURGE_SIZE_SAMPLE_BYTES,
-        copy::HISTORY_PURGE_HISTORY_ONLY,
+        copy::HISTORY_PURGE_HISTORY_ONLY.as_str(),
         "a5c4f6c",
         "0a05298",
     );

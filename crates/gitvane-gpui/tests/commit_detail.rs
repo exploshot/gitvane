@@ -190,7 +190,7 @@ fn a_changed_file_without_a_usable_path_fails_the_detail_instead_of_borrowing_a_
             detail.apply(generation, Ok(vec![summary("ok.rs", DiffFileStatus::Added), case]));
         assert!(matches!(
             effect,
-            DetailEffect::Failed(message) if message.contains(copy::DETAIL_PATH_MISSING)
+            DetailEffect::Failed(message) if message.contains(copy::DETAIL_PATH_MISSING.as_str())
         ));
         assert_eq!(detail.status(), DetailStatus::Failed);
         assert!(detail.is_empty());

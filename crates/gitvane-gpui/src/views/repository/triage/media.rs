@@ -75,7 +75,7 @@ impl RepositoryView {
                         let url = providers::jira::attachment_url(&origin, &id);
                         open_external(
                             url.map(Some),
-                            copy::ATTACHMENT_OPEN_FAILED,
+                            copy::ATTACHMENT_OPEN_FAILED.as_str(),
                             &this.messages,
                             None,
                             cx,

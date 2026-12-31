@@ -24,6 +24,10 @@ name = "gitvane_gpui_integration"
 path = "tests/gitvane-gpui/main.rs"
 
 [[test]]
+name = "language"
+path = "tests/language.rs"
+
+[[test]]
 name = "qa_bridge_protocol"
 path = "tests/qa_bridge_protocol.rs"
 required-features = ["qa-bridge"]
@@ -52,6 +56,7 @@ shared-types = { workspace = true }
 store = { workspace = true }
 symphonia = { workspace = true }
 team-docs = { workspace = true }
+sys-locale = { workspace = true }
 texts = { workspace = true, features = ["gpui"] }
 tokio = { workspace = true, features = ["sync", "time", "macros", "rt"] }
 tracing = { workspace = true }

@@ -255,8 +255,8 @@ type ActionFactory = fn() -> Box<dyn Action>;
 #[derive(Debug)]
 pub struct ShortcutSpec {
     pub id: &'static str,
-    pub group: &'static str,
-    pub label: &'static str,
+    pub group: ::texts::Text,
+    pub label: ::texts::Text,
     default: Chord,
     aliases: &'static [Chord],
     pub context: Option<&'static str>,
@@ -271,7 +271,7 @@ macro_rules! group_spec {
     ($name:ident, $group:expr) => {
         fn $name<A: Action + Default>(
             id: &'static str,
-            label: &'static str,
+            label: ::texts::Text,
             default: Chord,
         ) -> ShortcutSpec {
             ShortcutSpec {
@@ -348,7 +348,7 @@ static REVIEW_FIT_ALIASES: [Chord; 1] = [plain("f")];
 pub struct ReviewFixedKey {
     pub id: &'static str,
     keys: &'static [&'static str],
-    pub label: &'static str,
+    pub label: ::texts::Text,
     action: ActionFactory,
 }
 
@@ -361,7 +361,7 @@ impl ReviewFixedKey {
 const fn fixed_key<A: Action + Default>(
     id: &'static str,
     keys: &'static [&'static str],
-    label: &'static str,
+    label: ::texts::Text,
 ) -> ReviewFixedKey {
     ReviewFixedKey { id, keys, label, action: action_of::<A> }
 }
@@ -369,7 +369,7 @@ const fn fixed_key<A: Action + Default>(
 pub struct ListKeyHint {
     pub id: &'static str,
     keys: &'static [&'static str],
-    pub label: &'static str,
+    pub label: ::texts::Text,
 }
 
 impl ListKeyHint {
@@ -828,7 +828,7 @@ impl ShortcutRegistry {
         &self.entries
     }
 
-    pub fn sections(&self, query: &str) -> Vec<(&'static str, Vec<&ShortcutEntry>)> {
+    pub fn sections(&self, query: &str) -> Vec<(::texts::Text, Vec<&ShortcutEntry>)> {
         let term = query.trim().to_lowercase();
         copy::SHORTCUT_GROUP_ORDER
             .iter()

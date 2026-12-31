@@ -235,7 +235,7 @@ impl Mounted<'_> {
     }
 
     fn history_failures(&mut self) -> Vec<String> {
-        self.failures(HISTORY_LOAD_FAILED)
+        self.failures(&HISTORY_LOAD_FAILED)
     }
 
     fn failures(&mut self, summary: &str) -> Vec<String> {
@@ -422,7 +422,7 @@ fn a_working_change_keeps_the_selected_row_below_it_in_place() {
     let canonical = repository.canonicalize().expect("canonical repository path");
     let count_selector = uncommitted_count_selector(
         canonical.to_str().expect("repository path"),
-        copy::GRAPH_WIP_MODIFIED,
+        copy::GRAPH_WIP_MODIFIED.as_str(),
     );
     std::fs::write(repository.join(TRACKED_FILE), "changed\n").expect("write");
     mounted.wait_retaining(

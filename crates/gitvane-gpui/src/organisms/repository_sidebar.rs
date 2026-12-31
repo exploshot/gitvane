@@ -131,7 +131,7 @@ fn heading_row(
     row.child(icon_button(
         remote_menu_selector(heading),
         IconName::Ellipsis,
-        copy::SIDEBAR_REMOTE_ACTIONS,
+        copy::SIDEBAR_REMOTE_ACTIONS.as_str(),
         IconButtonKind::Compact,
         press(move |event, _, cx| {
             cx.stop_propagation();
@@ -267,22 +267,24 @@ fn section_action_spec(kind: RefSectionKind) -> Option<(IconName, &'static str, 
     match kind {
         RefSectionKind::Stashes => Some((
             IconName::Plus,
-            copy::ACTION_STASH_CHANGES,
+            copy::ACTION_STASH_CHANGES.as_str(),
             ManagementAction::Open(ManagementTab::Stashes),
         )),
         RefSectionKind::Worktrees => Some((
             IconName::FolderTree,
-            copy::SECTION_ACTION_WORKTREES,
+            copy::SECTION_ACTION_WORKTREES.as_str(),
             ManagementAction::Open(ManagementTab::Worktrees),
         )),
         RefSectionKind::Submodules => Some((
             IconName::RefreshCw,
-            copy::SECTION_ACTION_SUBMODULES,
+            copy::SECTION_ACTION_SUBMODULES.as_str(),
             ManagementAction::RefreshSubmodules,
         )),
-        RefSectionKind::Subtrees => {
-            Some((IconName::Plus, copy::ACTION_ADD_SUBTREE, ManagementAction::ToggleSubtreeForm))
-        }
+        RefSectionKind::Subtrees => Some((
+            IconName::Plus,
+            copy::ACTION_ADD_SUBTREE.as_str(),
+            ManagementAction::ToggleSubtreeForm,
+        )),
         RefSectionKind::RemoteHost
         | RefSectionKind::PullRequests
         | RefSectionKind::Branches

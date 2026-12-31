@@ -88,7 +88,9 @@ fn entry_row(
 fn repository_line(model: &AgentRunsModel, run: &AgentRun) -> Option<String> {
     let name = model.repository_label(run)?;
     Some(match model.folder_missing(run) {
-        true => [name.as_str(), copy::AGENT_RUN_FOLDER_MISSING].join(symbols::DOT_SEPARATOR),
+        true => {
+            [name.as_str(), copy::AGENT_RUN_FOLDER_MISSING.as_str()].join(symbols::DOT_SEPARATOR)
+        }
         false => name,
     })
 }

@@ -594,7 +594,7 @@ impl PreparedTree {
         facts: &Arc<Vec<NodeFacts>>,
         by_identity: &HashMap<DependencyIdentity, usize>,
     ) -> Result<Self> {
-        let invalid = || invalid(copy::DEPENDENCY_TREE_INVALID);
+        let invalid = || invalid(copy::DEPENDENCY_TREE_INVALID.as_str());
         let keys = tree
             .nodes
             .iter()
@@ -683,7 +683,7 @@ fn project_manifest(
 ) -> Result<Option<ForestProjection>> {
     let tree = &prepared.tree;
     let (nodes, facts) = (&prepared.nodes, &prepared.facts);
-    let invalid = || invalid(copy::DEPENDENCY_TREE_INVALID);
+    let invalid = || invalid(copy::DEPENDENCY_TREE_INVALID.as_str());
     let filtered =
         filter.is_some() || retained_rows.as_ref().is_some_and(|(filtered, _)| *filtered);
     let mut retained = match retained_rows {

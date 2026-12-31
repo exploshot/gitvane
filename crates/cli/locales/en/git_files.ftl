@@ -1,0 +1,9 @@
+git-files-reverted = Reverted file { $path }
+git-files-saved = Saved { $path }
+git-files-suggestion-applied = Applied suggestion to { $path }
+git-files-ignored = Ignored { $path }
+git-files-opened = Opened { $path }
+git-files-revealed = Revealed { $path }
+git-files-hunk-reverted = Reverted hunk in { $path }
+git-files-hunk-discarded = Discarded hunk in { $path }
+git-files-resolved = Resolved { $paths }

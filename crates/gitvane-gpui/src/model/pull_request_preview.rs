@@ -76,7 +76,7 @@ impl PreviewField {
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> ::texts::Text {
         match self {
             Self::Start => copy::PREVIEW_FIELD_START,
             Self::Install => copy::PREVIEW_FIELD_INSTALL,
@@ -89,12 +89,12 @@ impl PreviewField {
 
     pub fn placeholder(self) -> &'static str {
         match self {
-            Self::Start => copy::PREVIEW_FIELD_START_PLACEHOLDER,
-            Self::Install => copy::PREVIEW_FIELD_INSTALL_PLACEHOLDER,
+            Self::Start => copy::PREVIEW_FIELD_START_PLACEHOLDER.as_str(),
+            Self::Install => copy::PREVIEW_FIELD_INSTALL_PLACEHOLDER.as_str(),
             Self::Port => symbols::PREVIEW_FIELD_PORT_PLACEHOLDER,
-            Self::Environment => copy::PREVIEW_FIELD_ENVIRONMENT_PLACEHOLDER,
-            Self::BackendAddress => copy::PREVIEW_FIELD_BACKEND_ADDRESS_PLACEHOLDER,
-            Self::BackendVariable => copy::PREVIEW_FIELD_BACKEND_VARIABLE_PLACEHOLDER,
+            Self::Environment => copy::PREVIEW_FIELD_ENVIRONMENT_PLACEHOLDER.as_str(),
+            Self::BackendAddress => copy::PREVIEW_FIELD_BACKEND_ADDRESS_PLACEHOLDER.as_str(),
+            Self::BackendVariable => copy::PREVIEW_FIELD_BACKEND_VARIABLE_PLACEHOLDER.as_str(),
         }
     }
 }
@@ -270,7 +270,7 @@ enum PreviewBody {
     Open(Box<PreviewReviewState>),
 }
 
-pub fn unavailable_line(reason: PreviewUnavailable) -> &'static str {
+pub fn unavailable_line(reason: PreviewUnavailable) -> ::texts::Text {
     match reason {
         PreviewUnavailable::Repository => copy::PREVIEW_UNAVAILABLE_REPOSITORY,
         PreviewUnavailable::ProjectRoot => copy::PREVIEW_UNAVAILABLE_PROJECT_ROOT,
@@ -306,12 +306,12 @@ pub fn unavailable_line(reason: PreviewUnavailable) -> &'static str {
 
 pub fn preview_pair_refusal(reason: PreviewUnavailable) -> &'static str {
     match reason {
-        PreviewUnavailable::Capacity => copy::PREVIEW_PAIR_CAPACITY,
-        reason => unavailable_line(reason),
+        PreviewUnavailable::Capacity => copy::PREVIEW_PAIR_CAPACITY.as_str(),
+        reason => unavailable_line(reason).as_str(),
     }
 }
 
-fn phase_line(phase: PreviewPhase) -> &'static str {
+fn phase_line(phase: PreviewPhase) -> ::texts::Text {
     match phase {
         PreviewPhase::Preparing => copy::PREVIEW_PHASE_PREPARING,
         PreviewPhase::BuildingServices => copy::PREVIEW_PHASE_BUILDING_SERVICES,
@@ -325,7 +325,7 @@ fn phase_line(phase: PreviewPhase) -> &'static str {
     }
 }
 
-fn failure_line(failure: PreviewFailure) -> &'static str {
+fn failure_line(failure: PreviewFailure) -> ::texts::Text {
     match failure {
         PreviewFailure::Workspace => copy::PREVIEW_FAILURE_WORKSPACE,
         PreviewFailure::Install => copy::PREVIEW_FAILURE_INSTALL,
@@ -338,10 +338,6 @@ fn failure_line(failure: PreviewFailure) -> &'static str {
         PreviewFailure::Service => copy::PREVIEW_FAILURE_SERVICE,
         PreviewFailure::Port => copy::PREVIEW_FAILURE_PORT,
     }
-}
-
-fn command_line(prefix: &str, command: &PreviewCommand) -> String {
-    format!("{prefix}{}", command.line())
 }
 
 fn launchable(settings: &PreviewSettings) -> bool {
@@ -409,16 +405,18 @@ pub fn preview_export_result(outcome: PreviewExportOutcome) -> Result<()> {
 
 pub fn preview_rejection_line(rejection: PreviewRejection) -> &'static str {
     match rejection {
-        PreviewRejection::InvalidCommand => copy::PREVIEW_REJECTED_COMMAND,
-        PreviewRejection::InvalidPort => copy::PREVIEW_REJECTED_PORT,
-        PreviewRejection::InvalidRequirement => copy::PREVIEW_REJECTED_ENVIRONMENT,
-        PreviewRejection::InvalidConfiguration => copy::PREVIEW_REJECTED_FILE,
-        PreviewRejection::InvalidBackendAddress => copy::PREVIEW_REJECTED_BACKEND_ADDRESS,
-        PreviewRejection::InvalidBackendVariable => copy::PREVIEW_REJECTED_BACKEND_VARIABLE,
-        PreviewRejection::UnknownStartCommand => copy::PREVIEW_UNAVAILABLE_START_COMMAND,
-        PreviewRejection::UnsupportedVersion => copy::PREVIEW_REJECTED_VERSION,
-        PreviewRejection::ConfigurationTooLarge => copy::PREVIEW_REJECTED_SIZE,
-        _ => copy::PREVIEW_EXPORT_REJECTED,
+        PreviewRejection::InvalidCommand => copy::PREVIEW_REJECTED_COMMAND.as_str(),
+        PreviewRejection::InvalidPort => copy::PREVIEW_REJECTED_PORT.as_str(),
+        PreviewRejection::InvalidRequirement => copy::PREVIEW_REJECTED_ENVIRONMENT.as_str(),
+        PreviewRejection::InvalidConfiguration => copy::PREVIEW_REJECTED_FILE.as_str(),
+        PreviewRejection::InvalidBackendAddress => copy::PREVIEW_REJECTED_BACKEND_ADDRESS.as_str(),
+        PreviewRejection::InvalidBackendVariable => {
+            copy::PREVIEW_REJECTED_BACKEND_VARIABLE.as_str()
+        }
+        PreviewRejection::UnknownStartCommand => copy::PREVIEW_UNAVAILABLE_START_COMMAND.as_str(),
+        PreviewRejection::UnsupportedVersion => copy::PREVIEW_REJECTED_VERSION.as_str(),
+        PreviewRejection::ConfigurationTooLarge => copy::PREVIEW_REJECTED_SIZE.as_str(),
+        _ => copy::PREVIEW_EXPORT_REJECTED.as_str(),
     }
 }
 
@@ -426,7 +424,7 @@ pub fn preview_edit_result(outcome: PreviewConfigurationOutcome) -> Result<()> {
     let reason = match outcome {
         PreviewConfigurationOutcome::Draft(_) => return Ok(()),
         PreviewConfigurationOutcome::Rejected(rejection) => preview_rejection_line(rejection),
-        PreviewConfigurationOutcome::Unavailable(reason) => unavailable_line(reason),
+        PreviewConfigurationOutcome::Unavailable(reason) => unavailable_line(reason).as_str(),
     };
     Err(Error::Validation { reason: reason.to_owned() })
 }
@@ -532,9 +530,10 @@ impl PreviewModel {
 
     pub fn begin_open(&mut self, number: u64) -> std::result::Result<PreviewTarget, &'static str> {
         if self.busy {
-            return Err(copy::PREVIEW_BUSY);
+            return Err(copy::PREVIEW_BUSY.as_str());
         }
-        let target = self.target(number).cloned().ok_or(copy::REVIEW_PREVIEW_TARGET_MISSING)?;
+        let target =
+            self.target(number).cloned().ok_or(copy::REVIEW_PREVIEW_TARGET_MISSING.as_str())?;
         self.close();
         self.number = Some(number);
         self.body = Some(PreviewBody::Opening);
@@ -820,7 +819,7 @@ impl PreviewModel {
 
     pub fn unavailable_message(&self) -> Option<&'static str> {
         let opened = match self.body.as_ref()? {
-            PreviewBody::Unavailable(reason) => return Some(unavailable_line(*reason)),
+            PreviewBody::Unavailable(reason) => return Some(unavailable_line(*reason).as_str()),
             PreviewBody::Open(opened) => opened,
             PreviewBody::Opening => return None,
         };
@@ -829,17 +828,20 @@ impl PreviewModel {
                 .preconditions
                 .first()
                 .copied()
-                .map(unavailable_line)
-                .or(opened.preflight_error.as_ref().map(|_| copy::PREVIEW_PREFLIGHT_FAILED))
-                .or(images_error(opened).map(|_| copy::PREVIEW_IMAGES_UNREADABLE))
+                .map(|reason| unavailable_line(reason).as_str())
+                .or(opened
+                    .preflight_error
+                    .as_ref()
+                    .map(|_| copy::PREVIEW_PREFLIGHT_FAILED.as_str()))
+                .or(images_error(opened).map(|_| copy::PREVIEW_IMAGES_UNREADABLE.as_str()))
         };
         match &opened.session {
-            PreviewSessionOutcome::Unavailable(reason) => Some(unavailable_line(*reason)),
+            PreviewSessionOutcome::Unavailable(reason) => Some(unavailable_line(*reason).as_str()),
             PreviewSessionOutcome::Session(session) if session_active(session) => {
-                session.failure.map(failure_line)
+                session.failure.map(failure_line).map(|text| text.as_str())
             }
             PreviewSessionOutcome::Session(session) => {
-                session.failure.map(failure_line).or_else(blocked)
+                session.failure.map(failure_line).map(|text| text.as_str()).or_else(blocked)
             }
             PreviewSessionOutcome::Absent => blocked(),
         }
@@ -857,7 +859,7 @@ impl PreviewModel {
             .copied()
             .map(unavailable_line)
             .filter(|line| *line != shown)
-            .map(str::to_owned)
+            .map(|text| text.to_owned())
             .chain(opened.preflight_error.iter().map(ToString::to_string))
             .chain(images_error(opened).map(ToString::to_string))
             .collect()
@@ -874,7 +876,9 @@ impl PreviewModel {
         view.can_close = true;
         match body {
             PreviewBody::Open(opened) => self.fill_open(&mut view, opened),
-            PreviewBody::Unavailable(reason) => view.blocked.push(unavailable_line(*reason)),
+            PreviewBody::Unavailable(reason) => {
+                view.blocked.push(unavailable_line(*reason).as_str())
+            }
             PreviewBody::Opening => {}
         }
         Some(view)
@@ -884,18 +888,18 @@ impl PreviewModel {
         view.can_refresh = !self.busy;
         match opened.settings.as_ref() {
             None if opened.preconditions.iter().any(|reason| reason.is_image()) => {}
-            None => view.notice = Some(copy::PREVIEW_NO_CONFIGURATION),
+            None => view.notice = Some(copy::PREVIEW_NO_CONFIGURATION.as_str()),
             Some(settings) => {
                 let proposal = &settings.proposal;
                 view.commands = vec![
-                    format!("{}{}", copy::PREVIEW_REVISION_PREFIX, opened.identity.revision),
-                    format!("{}{}", copy::PREVIEW_IMAGE_PREFIX, proposal.image),
-                    format!("{}{}", copy::PREVIEW_TOOLCHAIN_PREFIX, proposal.toolchain),
-                    format!("{}{}", copy::PREVIEW_PROJECT_ROOT_PREFIX, proposal.project_root),
-                    command_line(copy::PREVIEW_INSTALL_PREFIX, &proposal.install),
-                    command_line(copy::PREVIEW_START_PREFIX, &proposal.start),
-                    format!("{}{}", copy::PREVIEW_PORT_PREFIX, proposal.readiness.port),
-                    format!("{}{}", copy::PREVIEW_READY_PREFIX, proposal.readiness.route),
+                    copy::preview_revision_line(&opened.identity.revision),
+                    copy::preview_image_line(&proposal.image),
+                    copy::preview_toolchain_line(&proposal.toolchain),
+                    copy::preview_project_root_line(&proposal.project_root),
+                    copy::preview_install_line(proposal.install.line()),
+                    copy::preview_start_line(proposal.start.line()),
+                    copy::preview_port_line(proposal.readiness.port),
+                    copy::preview_ready_line(&proposal.readiness.route),
                 ];
                 let unlisted = proposal.unlisted_hosts();
                 view.commands.extend(
@@ -903,15 +907,13 @@ impl PreviewModel {
                         .egress_hosts
                         .iter()
                         .filter(|host| !unlisted.contains(host))
-                        .map(|host| format!("{}{host}", copy::PREVIEW_EGRESS_PREFIX)),
+                        .map(copy::preview_egress_line),
                 );
-                view.unlisted_hosts = unlisted
-                    .iter()
-                    .map(|host| format!("{}{host}", copy::PREVIEW_UNLISTED_HOST_PREFIX))
-                    .collect();
+                view.unlisted_hosts =
+                    unlisted.iter().map(copy::preview_unlisted_host_line).collect();
                 view.commands.extend(proposal.backend.as_ref().map(|backend| {
                     let (variable, address) = (&backend.variable, &backend.address);
-                    format!("{}{variable}={address}", copy::PREVIEW_BACKEND_PREFIX)
+                    copy::preview_backend_line(format_args!("{variable}={address}"))
                 }));
                 view.commands.extend(recipe_lines(proposal));
                 if let Some(Ok(images)) = &opened.images {
@@ -919,16 +921,17 @@ impl PreviewModel {
                 }
                 view.images_action = fetchable_images(opened).map(|images| {
                     match (images.approved, images.complete()) {
-                        (false, _) => copy::PREVIEW_IMAGES_ALLOW,
-                        (true, false) => copy::PREVIEW_IMAGES_DOWNLOAD,
-                        (true, true) => copy::PREVIEW_IMAGES_CHECK,
+                        (false, _) => copy::PREVIEW_IMAGES_ALLOW.as_str(),
+                        (true, false) => copy::PREVIEW_IMAGES_DOWNLOAD.as_str(),
+                        (true, true) => copy::PREVIEW_IMAGES_CHECK.as_str(),
                     }
                 });
                 view.fetching_images = self.fetching_images;
                 view.commands.extend(proposal.requirements.iter().map(|requirement| {
-                    let seeded =
-                        if requirement.seed_data { copy::PREVIEW_REQUIREMENT_SEEDED } else { "" };
-                    format!("{}{}{seeded}", copy::PREVIEW_REQUIREMENTS_PREFIX, requirement.name)
+                    match requirement.seed_data {
+                        true => copy::preview_requirement_seeded_line(&requirement.name),
+                        false => copy::preview_requirement_line(&requirement.name),
+                    }
                 }));
                 let pending = settings.pending_approval();
                 view.approval = pending.filter(|_| !self.busy);
@@ -941,23 +944,30 @@ impl PreviewModel {
                 }
                 view.notice = match pending {
                     Some(PreviewApproval::Configuration) if used => {
-                        Some(copy::PREVIEW_CHECKOUT_APPROVAL_REQUIRED)
+                        Some(copy::PREVIEW_CHECKOUT_APPROVAL_REQUIRED.as_str())
                     }
-                    Some(PreviewApproval::Configuration) => Some(copy::PREVIEW_APPROVAL_REQUIRED),
-                    Some(PreviewApproval::Hosts) => Some(copy::PREVIEW_HOSTS_REQUIRED),
+                    Some(PreviewApproval::Configuration) => {
+                        Some(copy::PREVIEW_APPROVAL_REQUIRED.as_str())
+                    }
+                    Some(PreviewApproval::Hosts) => Some(copy::PREVIEW_HOSTS_REQUIRED.as_str()),
                     None if launchable(settings) => None,
-                    None => Some(copy::PREVIEW_BROWSER_REQUIRED),
+                    None => Some(copy::PREVIEW_BROWSER_REQUIRED.as_str()),
                 };
             }
         }
         if !session_of(&opened.session).is_some_and(session_active) {
-            view.blocked = opened.preconditions.iter().copied().map(unavailable_line).collect();
+            view.blocked = opened
+                .preconditions
+                .iter()
+                .map(|reason| unavailable_line(*reason).as_str())
+                .collect();
             if let PreviewSessionOutcome::Unavailable(reason) = &opened.session
-                && !view.blocked.contains(&unavailable_line(*reason))
+                && !view.blocked.contains(&unavailable_line(*reason).as_str())
             {
-                view.blocked.push(unavailable_line(*reason));
+                view.blocked.push(unavailable_line(*reason).as_str());
             }
-            let failed = opened.preflight_error.as_ref().map(|_| copy::PREVIEW_PREFLIGHT_FAILED);
+            let failed =
+                opened.preflight_error.as_ref().map(|_| copy::PREVIEW_PREFLIGHT_FAILED.as_str());
             view.blocked.extend(failed);
             view.can_install =
                 !self.busy && opened.preconditions.iter().any(|reason| reason.is_image());
@@ -968,7 +978,7 @@ impl PreviewModel {
         if let Some(session) = session_of(&opened.session) {
             view.can_stop = (!self.busy || self.starting) && session_active(session);
             view.can_clean = !self.busy && !session_active(session) && cleanup_pending(session);
-            view.phase = Some(phase_line(session.phase));
+            view.phase = Some(phase_line(session.phase).as_str());
             view.endpoint = session.endpoint.clone();
             view.logs = log_tail(session);
             view.dropped_log_bytes = session.dropped_log_bytes;

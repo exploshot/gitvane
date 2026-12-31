@@ -233,8 +233,10 @@ fn the_recovery_code_counts_as_saved_only_after_1password_confirms() {
     let shown = mounted.messages.read_with(mounted.cx, |messages, _| {
         messages.entries().iter().map(|entry| entry.summary.clone()).collect::<Vec<_>>()
     });
-    let declined =
-        copy::secret_save_refused(copy::SECRET_SAVE_FAILED, PasswordManagerError::Declined);
+    let declined = copy::secret_save_refused(
+        copy::SECRET_SAVE_FAILED.as_str(),
+        PasswordManagerError::Declined,
+    );
     assert_eq!(shown, [declined]);
 
     op.remove("saved.refusal");

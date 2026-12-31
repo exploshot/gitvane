@@ -50,10 +50,10 @@ fn field_row(
 fn remove_confirmation(label: &str, on_action: &ActionHandler<ModelFormAction>) -> AnyElement {
     modal_around(discard_confirmation(
         MODEL_REMOVE_CONFIRMATION,
-        copy::MODEL_REMOVE_TITLE,
+        copy::MODEL_REMOVE_TITLE.as_str(),
         label,
-        copy::MODEL_REMOVE_WARNING,
-        copy::MODEL_REMOVE_CONFIRM,
+        copy::MODEL_REMOVE_WARNING.as_str(),
+        copy::MODEL_REMOVE_CONFIRM.as_str(),
         Box::new(action_click(on_action, ModelFormAction::Submit)),
         Box::new(action_click(on_action, ModelFormAction::Cancel)),
     ))
@@ -67,16 +67,16 @@ fn antigravity_terms(sign_in: bool, on_action: &ActionHandler<ModelFormAction>) 
         copy::MODEL_ANTIGRAVITY_TERMS_ACCEPT
     };
     let text = ManagementConfirmation {
-        title: copy::MODEL_ANTIGRAVITY_TERMS_TITLE,
+        title: copy::MODEL_ANTIGRAVITY_TERMS_TITLE.as_str(),
         warning: ANTIGRAVITY_TERMS_NOTE,
-        confirm,
+        confirm: confirm.as_str(),
         subject: ANTIGRAVITY_TERMS_URL.to_owned(),
     };
     modal_around(labelled_confirmation(
         MODEL_TERMS_CONFIRMATION,
         &text,
         &ConsequenceView::none(),
-        (ButtonKind::Primary, copy::CANCEL, None),
+        (ButtonKind::Primary, copy::CANCEL.as_str(), None),
         true,
         Box::new(action_click(on_action, ModelFormAction::Submit)),
         Box::new(action_click(on_action, ModelFormAction::Cancel)),
@@ -142,7 +142,7 @@ pub fn model_provider_dialog(
             )
             .cancel(
                 on_action,
-                [MODEL_CANCEL_ID, copy::CANCEL],
+                [MODEL_CANCEL_ID, copy::CANCEL.as_str()],
                 ModelFormAction::Cancel,
                 button(
                     ButtonKind::Primary,

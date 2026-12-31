@@ -437,7 +437,7 @@ fn a_typed_commit_message_is_asked_about_before_quit() {
     composer.set_active_text("half a message".into());
     drafts.keep("/repo".into(), &composer);
     let work = UnsavedWork::of_quit(drafts.holds_text_where(|_, _| true), Vec::new());
-    assert_eq!(work.names(), gitvane_gpui::copy::REVIEW_UNSENT_COMMIT_MESSAGE);
+    assert_eq!(work.names(), gitvane_gpui::copy::REVIEW_UNSENT_COMMIT_MESSAGE.as_str());
 }
 
 #[test]
@@ -559,7 +559,7 @@ fn a_branch_without_commits_keeps_its_name_and_says_so_beside_it() {
         unborn: true,
     };
     assert_eq!(chip.name, "master");
-    assert_eq!(chip.status(), copy::HISTORY_EMPTY);
+    assert_eq!(chip.status(), copy::HISTORY_EMPTY.as_str());
     assert_eq!(chip.label(), copy::unborn_branch_label("master"));
 }
 

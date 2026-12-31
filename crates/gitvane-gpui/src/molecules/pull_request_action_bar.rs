@@ -58,7 +58,9 @@ fn overflow_groups(
     ]
     .into_iter()
     .flatten()
-    .map(|(label, text, line)| (label.into(), PullRequestBarAction::Copy(text, line), None));
+    .map(|(label, text, line)| {
+        (label.into(), PullRequestBarAction::Copy(text, line.as_str()), None)
+    });
     let stack = (view.local_repository_open && row.is_open()).then_some((
         Caption::from(copy::PR_START_STACK),
         PullRequestBarAction::StartStack,
@@ -252,7 +254,7 @@ fn merge_split<A: Clone + 'static>(
         action_press(on_action, wrap(PullRequestBarAction::SetMergeMenu(!view.merge_menu_open))),
     )
     .debug_selector(|| REPO_PR_MERGE_METHODS_ID.to_owned())
-    .hint(copy::PR_ACTION_MERGE_METHODS);
+    .hint(copy::PR_ACTION_MERGE_METHODS.as_str());
     let opener = action_click(on_action, wrap(PullRequestBarAction::SetMergeMenu(true)));
     let chevron = open_on_arrows(chevron, view.merge_menu_open, opener);
     let panel = view.merge_menu_open.then(|| merge_methods_panel(view, wrap, on_action));

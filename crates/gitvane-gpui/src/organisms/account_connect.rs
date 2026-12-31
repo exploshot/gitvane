@@ -70,7 +70,7 @@ fn field_row(
 
 fn field_placeholder(form: &AccountForm, field: AccountField) -> &'static str {
     if form.editing().is_some() && field.keeps_stored_when_empty() {
-        copy::ACCOUNT_KEEP_STORED_PLACEHOLDER
+        copy::ACCOUNT_KEEP_STORED_PLACEHOLDER.as_str()
     } else {
         field.placeholder()
     }
@@ -260,7 +260,7 @@ pub fn account_dialog(
         .body(body)
         .cancel(
             on_action,
-            [ACCOUNT_CANCEL_ID, copy::CANCEL],
+            [ACCOUNT_CANCEL_ID, copy::CANCEL.as_str()],
             AccountAction::Close,
             button(
                 ButtonKind::Primary,

@@ -40,7 +40,7 @@ pub struct PreviewDock {
     pub viewport: PreviewViewport,
 }
 
-fn side_label(side: PreviewSide) -> &'static str {
+fn side_label(side: PreviewSide) -> ::texts::Text {
     match side {
         PreviewSide::Base => copy::PREVIEW_BEFORE,
         PreviewSide::Head => copy::PREVIEW_AFTER,
@@ -57,19 +57,19 @@ fn toolbar(dock: &PreviewDock, on_action: &RepositoryPullRequestsHandler) -> Div
             .child(step(
                 REVIEW_PREVIEW_BACK_ID,
                 IconName::ChevronLeft,
-                copy::PREVIEW_BACK,
+                copy::PREVIEW_BACK.as_str(),
                 WebViewNavigation::Back,
             ))
             .child(step(
                 REVIEW_PREVIEW_FORWARD_ID,
                 IconName::ChevronRight,
-                copy::PREVIEW_FORWARD,
+                copy::PREVIEW_FORWARD.as_str(),
                 WebViewNavigation::Forward,
             ))
             .child(step(
                 REVIEW_PREVIEW_RELOAD_ID,
                 IconName::RefreshCw,
-                copy::PREVIEW_RELOAD,
+                copy::PREVIEW_RELOAD.as_str(),
                 WebViewNavigation::Reload,
             ))
     });
@@ -118,7 +118,7 @@ fn route_row(
         let full = SharedString::from(found.route.clone());
         if !found.openable {
             let route = found.route.as_str();
-            let text = format!("{}{route}", copy::PREVIEW_DYNAMIC_ROUTE_PREFIX);
+            let text = copy::preview_dynamic_line(route);
             let shown = muted_text(SharedString::from(text)).min_w_0().truncate();
             return shown.id(id).hint(full).into_any_element();
         }

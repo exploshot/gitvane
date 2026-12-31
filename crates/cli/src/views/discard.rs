@@ -1,43 +1,32 @@
 use super::{render_table, sanitize};
+use crate::copy;
 use shared_types::{
     DiscardCaptureOutcome, DiscardListing, DiscardNotSavedReason, DiscardRestoreOutcome,
     DiscardRestoreStatus, DiscardSummary,
 };
 
-const TITLE: &str = "Discards";
-const HEADERS: [&str; 5] = ["ID", "OPERATION", "CREATED_AT", "FILES", "BYTES"];
-const EMPTY: &str = "Discards\nNo discarded changes.\n";
-const RESTORED_PREFIX: &str = "Restored discard ";
-const CONFLICTED_PREFIX: &str = "Discard ";
-const DELETED_PREFIX: &str = "Deleted discard ";
-const DISCARD_AVAILABLE_HINT: &str = "You can bring this back: see `gv discard list`.\n";
-const TOO_MANY_PATHS_NOTE: &str = "Too many paths changed; nothing was saved for this action.\n";
-const TOO_LARGE_NOTE: &str =
-    "The change was too large to save; nothing was saved for this action.\n";
-const FAILED_NOTE: &str = "Saving this action's discard failed; nothing was saved.\n";
-
 fn joined(paths: &[String]) -> String {
     paths.iter().map(|path| sanitize(path)).collect::<Vec<_>>().join(", ")
 }
 
-fn counted_line(count: usize, noun: &str, clause: &str, paths: &[String]) -> String {
-    format!("{count} {noun} {clause}: {}\n", joined(paths))
-}
-
 pub fn render(listing: &DiscardListing) -> String {
     let mut text = if listing.entries.is_empty() {
-        EMPTY.to_owned()
+        format!("{}\n{}\n", copy::DISCARD_TITLE, copy::DISCARD_NONE)
     } else {
         let rows = listing.entries.iter().map(row).collect();
-        render_table(TITLE, HEADERS, rows)
+        let headers = [
+            "ID",
+            copy::DISCARD_HEADER_OPERATION.as_str(),
+            copy::DISCARD_HEADER_CREATED.as_str(),
+            copy::DISCARD_HEADER_FILES.as_str(),
+            copy::DISCARD_HEADER_BYTES.as_str(),
+        ];
+        render_table(&copy::DISCARD_TITLE, headers, rows)
     };
-    if !listing.unreadable_entries.is_empty() {
-        text.push_str(&counted_line(
-            listing.unreadable_entries.len(),
-            "entry(ies)",
-            "were not made in this clone or could not be read; `gv discard delete <id>` removes one",
-            &listing.unreadable_entries,
-        ));
+    let unreadable = &listing.unreadable_entries;
+    if !unreadable.is_empty() {
+        let line = copy::discard_unreadable(unreadable.len(), joined(unreadable));
+        text.push_str(&format!("{line}\n"));
     }
     text
 }
@@ -53,16 +42,13 @@ fn row(entry: &DiscardSummary) -> [String; 5] {
 }
 
 pub fn restored(outcome: &DiscardRestoreOutcome) -> String {
-    let mut text = match outcome.status {
-        DiscardRestoreStatus::Applied => format!(
-            "{RESTORED_PREFIX}{}: {} file(s) restored\n",
-            sanitize(&outcome.id),
-            outcome.restored_paths.len()
-        ),
-        DiscardRestoreStatus::Conflicted => format!(
-            "{CONFLICTED_PREFIX}{}: {} file(s) restored, {} left alone: {}\n",
-            sanitize(&outcome.id),
-            outcome.restored_paths.len(),
+    let id = sanitize(&outcome.id);
+    let restored = outcome.restored_paths.len();
+    let line = match outcome.status {
+        DiscardRestoreStatus::Applied => copy::discard_restored(id, restored),
+        DiscardRestoreStatus::Conflicted => copy::discard_conflicted(
+            id,
+            restored,
             outcome.conflicted_paths.len(),
             outcome
                 .conflicted_paths
@@ -71,60 +57,50 @@ pub fn restored(outcome: &DiscardRestoreOutcome) -> String {
                     format!("{} ({})", sanitize(&conflict.path), sanitize(&conflict.reason))
                 })
                 .collect::<Vec<_>>()
-                .join(", ")
+                .join(", "),
         ),
     };
-    if !outcome.unstaged_paths.is_empty() {
-        text.push_str(&counted_line(
-            outcome.unstaged_paths.len(),
-            "file(s)",
-            "were left unstaged",
-            &outcome.unstaged_paths,
-        ));
+    let mut text = format!("{line}\n");
+    let unstaged = &outcome.unstaged_paths;
+    if !unstaged.is_empty() {
+        let line = copy::discard_left_unstaged(unstaged.len(), joined(unstaged));
+        text.push_str(&format!("{line}\n"));
     }
-    if !outcome.not_restored_paths.is_empty() {
-        text.push_str(&counted_line(
-            outcome.not_restored_paths.len(),
-            "file(s)",
-            "were not restored",
-            &outcome.not_restored_paths,
-        ));
+    let not_restored = &outcome.not_restored_paths;
+    if !not_restored.is_empty() {
+        let line = copy::discard_not_restored(not_restored.len(), joined(not_restored));
+        text.push_str(&format!("{line}\n"));
     }
     text
 }
 
 pub fn deleted(id: &str) -> String {
-    format!("{DELETED_PREFIX}{}\n", sanitize(id))
+    format!("{}\n", copy::discard_deleted(sanitize(id)))
 }
 
 pub fn note(capture: &DiscardCaptureOutcome) -> String {
     let mut text = String::new();
     if capture.discard_id.is_some() {
-        text.push_str(DISCARD_AVAILABLE_HINT);
+        text.push_str(&format!("{}\n", copy::DISCARD_AVAILABLE));
     }
-    if !capture.unsaved_paths.is_empty() {
-        text.push_str(&counted_line(
-            capture.unsaved_paths.len(),
-            "file(s)",
-            "were not saved and cannot be brought back",
-            &capture.unsaved_paths,
-        ));
+    let unsaved = &capture.unsaved_paths;
+    if !unsaved.is_empty() {
+        let line = copy::discard_not_saved(unsaved.len(), joined(unsaved));
+        text.push_str(&format!("{line}\n"));
     }
     if let Some(reason) = capture.not_saved {
-        text.push_str(match reason {
-            DiscardNotSavedReason::TooManyPaths => TOO_MANY_PATHS_NOTE,
-            DiscardNotSavedReason::TooLarge => TOO_LARGE_NOTE,
-            DiscardNotSavedReason::Failed => FAILED_NOTE,
-        });
+        let note = match reason {
+            DiscardNotSavedReason::TooManyPaths => copy::DISCARD_TOO_MANY_PATHS,
+            DiscardNotSavedReason::TooLarge => copy::DISCARD_TOO_LARGE,
+            DiscardNotSavedReason::Failed => copy::DISCARD_FAILED,
+        };
+        text.push_str(&format!("{note}\n"));
     }
     if capture.evicted > 0 {
-        text.push_str(&format!(
-            "{} older discard(s) were deleted for good to make room\n",
-            capture.evicted
-        ));
+        text.push_str(&format!("{}\n", copy::discard_evicted(capture.evicted)));
     }
     if let Some(warning) = &capture.cleanup_warning {
-        text.push_str(&format!("Old discards were not fully cleaned up: {}\n", sanitize(warning)));
+        text.push_str(&format!("{}\n", copy::discard_cleanup_warning(sanitize(warning))));
     }
     text
 }

@@ -61,7 +61,7 @@ pub fn commit_hash(props: &CommitHash) -> Div {
     let copy_hash = {
         let sha = props.sha.to_owned();
         move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            copy_to_clipboard(sha.clone(), copy::COPIED_COMMIT_ID, cx)
+            copy_to_clipboard(sha.clone(), copy::COPIED_COMMIT_ID.as_str(), cx)
         }
     };
     layout::inline(px(theme::SPACE_4_PX))

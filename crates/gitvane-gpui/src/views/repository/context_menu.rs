@@ -166,7 +166,7 @@ impl RepositoryView {
         }
     }
 
-    fn picks_at(&self, sha: &str) -> Result<Option<Picks>, &'static str> {
+    fn picks_at(&self, sha: &str) -> Result<Option<Picks>, ::texts::Text> {
         let RepositoryState::Ready(data) = &self.state else {
             return Ok(None);
         };
@@ -358,21 +358,18 @@ impl RepositoryView {
     }
 
     fn copy_patch_to_clipboard(&mut self, creating: RuntimeFuture<String>, cx: &mut Context<Self>) {
-        self.spawn_tracked(
-            copy::JOB_CREATING_PATCH,
-            creating,
-            cx,
-            |view, outcome, cx| match outcome {
+        self.spawn_tracked(copy::JOB_CREATING_PATCH.as_str(), creating, cx, |view, outcome, cx| {
+            match outcome {
                 Ok(patch) => {
-                    copy_to_clipboard(patch, copy::COPIED_PATCH, cx);
+                    copy_to_clipboard(patch, copy::COPIED_PATCH.as_str(), cx);
                 }
                 Err(error) => view.report_operation_error(copy::PATCH_CREATE_FAILED, &error, cx),
-            },
-        );
+            }
+        });
     }
 
     fn apply_patch_file(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(file_options(copy::MENU_APPLY_PATCH, false));
+        let picked = cx.prompt_for_paths(file_options(copy::MENU_APPLY_PATCH.as_str(), false));
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -440,8 +437,11 @@ impl RepositoryView {
                 }
             };
             let (tag, local_object) = (tag.to_owned(), object.to_owned());
-            self.spawn_tracked(copy::JOB_CHECKING_TAG, looking, cx, move |view, outcome, cx| {
-                match outcome {
+            self.spawn_tracked(
+                copy::JOB_CHECKING_TAG.as_str(),
+                looking,
+                cx,
+                move |view, outcome, cx| match outcome {
                     Ok(Some(remote_object)) => {
                         let target = ContextTarget::RemoteTag {
                             remote: remote.name,
@@ -455,8 +455,8 @@ impl RepositoryView {
                     Err(error) => {
                         view.report_operation_error(copy::TAG_REMOTE_CHECK_FAILED, &error, cx)
                     }
-                }
-            });
+                },
+            );
         }
     }
 
@@ -605,8 +605,8 @@ impl RepositoryView {
         let opening =
             self.runtime.review_browser_url(target.connection_id, target.remote_id, target.number);
         self.open_browser_job(
-            copy::JOB_OPENING_PULL_REQUEST,
-            copy::REVIEW_OPEN_FAILED,
+            copy::JOB_OPENING_PULL_REQUEST.as_str(),
+            copy::REVIEW_OPEN_FAILED.as_str(),
             opening,
             cx,
         );
@@ -621,8 +621,8 @@ impl RepositoryView {
         let starting =
             self.runtime.start_pull_request_url(self.path.clone(), remote_ref_name, expected_oid);
         self.open_browser_job(
-            copy::JOB_STARTING_PULL_REQUEST,
-            copy::PULL_REQUEST_START_FAILED,
+            copy::JOB_STARTING_PULL_REQUEST.as_str(),
+            copy::PULL_REQUEST_START_FAILED.as_str(),
             starting,
             cx,
         );
@@ -722,13 +722,13 @@ impl RepositoryView {
     ) {
         match self.issues.position_of(target) {
             Some(index) => self.issues_action(action(index), cx),
-            None => self.refuse_management(copy::REFUSAL_TARGET_CHANGED, cx),
+            None => self.refuse_management(copy::REFUSAL_TARGET_CHANGED.as_str(), cx),
         }
     }
 
     pub(super) fn open_context_menu(
         &mut self,
-        target: Result<ContextTarget, &'static str>,
+        target: Result<ContextTarget, ::texts::Text>,
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
@@ -816,7 +816,7 @@ impl RepositoryView {
             _ => self.path.clone(),
         };
         let reading = self.runtime.preview_destructive(path, operation);
-        self.spawn_tracked(label, reading, cx, move |view, outcome, cx| {
+        self.spawn_tracked(label.as_str(), reading, cx, move |view, outcome, cx| {
             let read = view.read_destructive_consequence(outcome, checks_remote, cx);
             view.context.set_consequence(generation, read);
             cx.notify();
@@ -830,15 +830,20 @@ impl RepositoryView {
         let generation = self.context.generation();
         let path = self.path.clone();
         let reading = cx.background_spawn(async move { signing_rows::load(Some(&path)) });
-        self.spawn_tracked(copy::JOB_READING_SIGNING, reading, cx, move |view, outcome, cx| {
-            match outcome {
-                Ok(rows) => view.context.offer_signing(generation, &rows),
-                Err(error) => {
-                    view.report_operation_error(copy::TAG_FAILED, &error, cx);
+        self.spawn_tracked(
+            copy::JOB_READING_SIGNING.as_str(),
+            reading,
+            cx,
+            move |view, outcome, cx| {
+                match outcome {
+                    Ok(rows) => view.context.offer_signing(generation, &rows),
+                    Err(error) => {
+                        view.report_operation_error(copy::TAG_FAILED, &error, cx);
+                    }
                 }
-            }
-            cx.notify();
-        });
+                cx.notify();
+            },
+        );
     }
 
     fn push_tag(&mut self, tag: String, request: PushRefspecRequest, cx: &mut Context<Self>) {
@@ -982,7 +987,7 @@ impl RepositoryView {
             ContextEffect::ToggleSoloRef(name) => self.toggle_solo_ref(&name, cx),
             ContextEffect::CreatePatch(sha) => self.create_commit_patch(sha, cx),
             ContextEffect::CompareWithWorkdir(sha) => {
-                let subject = copy::workdir_compare_subject(&short_oid(&sha));
+                let subject = copy::workdir_compare_subject(short_oid(&sha));
                 self.compare_with_workdir(subject, WorkdirCompare::Commit(sha), cx)
             }
             ContextEffect::CompareWorktree { path, target } => {
@@ -992,7 +997,7 @@ impl RepositoryView {
             ContextEffect::SelectWorkingFile { path, group } => {
                 match self.shown().index_of(&path, group) {
                     Some(index) => self.select_working(index, cx),
-                    None => self.refuse_management(copy::REFUSAL_TARGET_CHANGED, cx),
+                    None => self.refuse_management(copy::REFUSAL_TARGET_CHANGED.as_str(), cx),
                 }
             }
             ContextEffect::OpenWorkingFile(path) => {
@@ -1042,7 +1047,7 @@ impl RepositoryView {
             ContextEffect::ToggleWorkingFile { path, group } => {
                 match self.shown().index_of(&path, group) {
                     Some(index) => self.toggle_working(index, cx),
-                    None => self.refuse_management(copy::REFUSAL_TARGET_CHANGED, cx),
+                    None => self.refuse_management(copy::REFUSAL_TARGET_CHANGED.as_str(), cx),
                 }
             }
             ContextEffect::IgnoreWorkingFile { path, group } => {
@@ -1052,7 +1057,7 @@ impl RepositoryView {
                             self.run_mutation(plan, None, cx);
                         }
                     }
-                    None => self.refuse_management(copy::REFUSAL_TARGET_CHANGED, cx),
+                    None => self.refuse_management(copy::REFUSAL_TARGET_CHANGED.as_str(), cx),
                 }
             }
         }

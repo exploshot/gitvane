@@ -43,7 +43,7 @@ impl RepositoryView {
     }
 
     fn showing_working_diff(&self) -> bool {
-        self.diff.subject() == Some(copy::WORKING_DIFF_SUBJECT)
+        self.diff.subject() == Some(copy::WORKING_DIFF_SUBJECT.as_str())
     }
 
     fn dependency_path(&self) -> Option<&str> {
@@ -342,7 +342,7 @@ impl RepositoryView {
         let preview =
             self.runtime.dependency_config_preview(self.path.clone(), today, advisory_packages);
         self.spawn_tracked(
-            copy::JOB_PREVIEWING_DEPENDENCY_CONFIG,
+            copy::JOB_PREVIEWING_DEPENDENCY_CONFIG.as_str(),
             preview,
             cx,
             move |view, outcome, cx| {
@@ -379,7 +379,7 @@ impl RepositoryView {
         let writing = self.runtime.dependency_config_write(self.path.clone(), dialog.files());
         let generation = self.dependency_config_generation;
         self.spawn_tracked(
-            copy::JOB_WRITING_DEPENDENCY_CONFIG,
+            copy::JOB_WRITING_DEPENDENCY_CONFIG.as_str(),
             writing,
             cx,
             move |view, outcome, cx| {
@@ -475,7 +475,7 @@ impl RepositoryView {
             copy::JOB_LOADING_DEPENDENCY_DETAIL
         };
         let generation = load.generation;
-        self.spawn_tracked(label, reading, cx, move |view, outcome, cx| {
+        self.spawn_tracked(label.as_str(), reading, cx, move |view, outcome, cx| {
             view.apply_dependency_detail(slot, &manifest, generation, scan, outcome, cx)
         });
     }
@@ -568,7 +568,7 @@ impl RepositoryView {
         let syncing = self.runtime.dependency_sync_corpus();
         self.history_deps_mut().set_syncing(true);
         self.spawn_tracked(
-            copy::JOB_SYNCING_ADVISORY_CORPUS,
+            copy::JOB_SYNCING_ADVISORY_CORPUS.as_str(),
             syncing,
             cx,
             move |view, outcome, cx| view.apply_corpus_sync(outcome, cx),

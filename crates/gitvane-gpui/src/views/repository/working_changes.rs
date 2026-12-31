@@ -183,7 +183,7 @@ impl RepositoryView {
                 if !paths.is_empty() {
                     let line =
                         if selected.len() > 1 { copy::COPIED_PATHS } else { copy::COPIED_PATH };
-                    copy_to_clipboard(paths, line, cx);
+                    copy_to_clipboard(paths, line.as_str(), cx);
                 }
             }
             _ => return false,
@@ -267,7 +267,7 @@ impl RepositoryView {
 
     pub(super) fn load_working_diff(&mut self, side: WorkingGroup, cx: &mut Context<Self>) {
         self.enter_working_side(side);
-        let generation = self.diff.begin(copy::WORKING_DIFF_SUBJECT);
+        let generation = self.diff.begin(copy::WORKING_DIFF_SUBJECT.as_str());
         self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let reading = self.scoped_working_diff(side);
         self.diff.bind_checkout(reading.checkout);
@@ -715,14 +715,18 @@ impl RepositoryView {
                 let on_clear: ClickHandler = Box::new(move |_, _, cx| {
                     entity.update(cx, |view, cx| view.clear_lines(file, hunk, cx))
                 });
-                (hunk_clear_id(file, hunk).into(), copy::ACTION_CLEAR_LINES, on_clear)
+                (hunk_clear_id(file, hunk).into(), copy::ACTION_CLEAR_LINES.as_str(), on_clear)
             });
             match side {
                 WorkingGroup::Conflicted => None,
                 WorkingGroup::Staged => Some(
                     hunk_actions(
                         hunk_unstage_id(file, hunk),
-                        if chosen > 0 { copy::ACTION_UNSTAGE_LINES } else { copy::HUNK_UNSTAGE },
+                        if chosen > 0 {
+                            copy::ACTION_UNSTAGE_LINES.as_str()
+                        } else {
+                            copy::HUNK_UNSTAGE.as_str()
+                        },
                         move |_, _, cx| {
                             primary_entity.update(cx, |view, cx| {
                                 view.hunk_mutation(HunkKind::Unstage, file, hunk, cx)
@@ -741,7 +745,11 @@ impl RepositoryView {
                     Some(
                         hunk_actions(
                             hunk_stage_id(file, hunk),
-                            if chosen > 0 { copy::ACTION_STAGE_LINES } else { copy::HUNK_STAGE },
+                            if chosen > 0 {
+                                copy::ACTION_STAGE_LINES.as_str()
+                            } else {
+                                copy::HUNK_STAGE.as_str()
+                            },
                             move |_, _, cx| {
                                 primary_entity.update(cx, |view, cx| {
                                     view.hunk_mutation(HunkKind::Stage, file, hunk, cx)
@@ -751,9 +759,9 @@ impl RepositoryView {
                                 (
                                     hunk_discard_id(file, hunk).into(),
                                     if chosen > 0 {
-                                        copy::ACTION_DISCARD_LINES
+                                        copy::ACTION_DISCARD_LINES.as_str()
                                     } else {
-                                        copy::HUNK_DISCARD
+                                        copy::HUNK_DISCARD.as_str()
                                     },
                                     on_discard,
                                 )
@@ -999,11 +1007,11 @@ impl RepositoryView {
                 staged,
                 committing,
                 commit_blocked,
-                refusal: refused,
+                refusal: refused.map(|text| text.as_str()),
                 unfinished,
                 identity_absent: self.identity_absent,
                 split_available,
-                split_blocked,
+                split_blocked: split_blocked.map(|text| text.as_str()),
                 amend_available: head.is_some(),
                 author_editing: self.composer.author_editing(),
                 identity,

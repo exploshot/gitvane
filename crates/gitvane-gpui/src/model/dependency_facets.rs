@@ -66,7 +66,7 @@ pub const DELTA_FACET_GROUPS: &[FacetGroup] = &[
 pub const FACET_GROUPS: &[FacetGroup] = DELTA_FACET_GROUPS.split_at(1).1;
 
 impl FacetGroup {
-    pub fn title(self) -> &'static str {
+    pub fn title(self) -> ::texts::Text {
         match self {
             Self::Change => copy::DEPENDENCY_COLUMN_CHANGE,
             Self::Status => copy::DEPENDENCY_FACET_STATUS,
@@ -100,7 +100,7 @@ const STATUS_FACETS: [StatusFacet; 7] = [
 ];
 
 impl StatusFacet {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> ::texts::Text {
         match self {
             Self::Vulnerable => copy::DEPENDENCY_FILTER_VULNERABLE,
             Self::Outdated => copy::DEPENDENCY_FILTER_OUTDATED,
@@ -129,7 +129,7 @@ impl StatusFacet {
 
 const UPDATE_FACETS: [UpdateKind; 3] = [UpdateKind::Patch, UpdateKind::Minor, UpdateKind::Major];
 
-fn update_label(kind: UpdateKind) -> &'static str {
+fn update_label(kind: UpdateKind) -> ::texts::Text {
     match kind {
         UpdateKind::Patch => copy::DEPENDENCY_FACET_UPDATE_PATCH,
         UpdateKind::Minor => copy::DEPENDENCY_FACET_UPDATE_MINOR,
@@ -146,7 +146,7 @@ pub enum RelationFacet {
 const RELATION_FACETS: [RelationFacet; 2] = [RelationFacet::Direct, RelationFacet::Transitive];
 
 impl RelationFacet {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> ::texts::Text {
         match self {
             Self::Direct => copy::DEPENDENCY_FILTER_DIRECT,
             Self::Transitive => copy::DEPENDENCY_FILTER_TRANSITIVE,
@@ -194,12 +194,12 @@ impl FacetValue {
 
     pub fn slug(self) -> String {
         match self {
-            Self::Change(kind) => slugify(kind.label()),
-            Self::Status(status) => slugify(status.label()),
-            Self::Update(kind) => slugify(update_label(kind)),
+            Self::Change(kind) => slugify(kind.label().as_str()),
+            Self::Status(status) => slugify(status.label().as_str()),
+            Self::Update(kind) => slugify(update_label(kind).as_str()),
             Self::Ecosystem(ecosystem) => slugify(copy::ecosystem_label(ecosystem)),
             Self::Manifest(index) => format!("manifest-{index}"),
-            Self::Relation(relation) => slugify(relation.label()),
+            Self::Relation(relation) => slugify(relation.label().as_str()),
         }
     }
 
@@ -217,7 +217,7 @@ impl FacetValue {
     }
 }
 
-pub const CHIP_FACETS: [(FacetValue, &str); 6] = [
+pub const CHIP_FACETS: [(FacetValue, ::texts::Text); 6] = [
     (FacetValue::Status(StatusFacet::Vulnerable), copy::DEPENDENCY_FILTER_VULNERABLE),
     (FacetValue::Status(StatusFacet::Outdated), copy::DEPENDENCY_FILTER_OUTDATED),
     (FacetValue::Status(StatusFacet::Cooling), copy::DEPENDENCY_STATUS_COOLING),
@@ -276,9 +276,15 @@ impl FacetSelection<'_> {
 
     fn values(&self, group: FacetGroup, ecosystems: &[Ecosystem]) -> Vec<(FacetValue, String)> {
         match group {
-            FacetGroup::Change => labelled(DeltaKind::ALL, FacetValue::Change, DeltaKind::label),
-            FacetGroup::Status => labelled(STATUS_FACETS, FacetValue::Status, StatusFacet::label),
-            FacetGroup::Update => labelled(UPDATE_FACETS, FacetValue::Update, update_label),
+            FacetGroup::Change => {
+                labelled(DeltaKind::ALL, FacetValue::Change, |item| DeltaKind::label(item).as_str())
+            }
+            FacetGroup::Status => labelled(STATUS_FACETS, FacetValue::Status, |item| {
+                StatusFacet::label(item).as_str()
+            }),
+            FacetGroup::Update => {
+                labelled(UPDATE_FACETS, FacetValue::Update, |item| update_label(item).as_str())
+            }
             FacetGroup::Ecosystem => {
                 labelled(ecosystems.iter().copied(), FacetValue::Ecosystem, copy::ecosystem_label)
             }
@@ -288,9 +294,9 @@ impl FacetSelection<'_> {
                 .enumerate()
                 .map(|(index, manifest)| (FacetValue::Manifest(index), manifest.clone()))
                 .collect(),
-            FacetGroup::Relation => {
-                labelled(RELATION_FACETS, FacetValue::Relation, RelationFacet::label)
-            }
+            FacetGroup::Relation => labelled(RELATION_FACETS, FacetValue::Relation, |item| {
+                RelationFacet::label(item).as_str()
+            }),
         }
     }
 

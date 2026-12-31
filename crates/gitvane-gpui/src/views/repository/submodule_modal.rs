@@ -51,7 +51,7 @@ impl RepositoryView {
         let limit = self.management.history.limit();
         let reading = self.runtime.submodule_history(self.path.clone(), path.clone(), head, limit);
         self.spawn_tracked(
-            copy::JOB_LOADING_SUBMODULE_HISTORY,
+            copy::JOB_LOADING_SUBMODULE_HISTORY.as_str(),
             reading,
             cx,
             move |view, outcome, cx| {

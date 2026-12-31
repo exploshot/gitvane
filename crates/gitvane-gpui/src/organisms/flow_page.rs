@@ -69,7 +69,7 @@ fn header(page: &FlowPage<'_>) -> Div {
         .child(action(
             ButtonKind::Ghost,
             FLOW_IMPORT_ID,
-            copy::FLOWS_IMPORT,
+            copy::FLOWS_IMPORT.as_str(),
             idle,
             FlowAction::ShowWindow(FlowWindow::Import),
             page.on_action,
@@ -77,7 +77,7 @@ fn header(page: &FlowPage<'_>) -> Div {
         .child(action(
             ButtonKind::Secondary,
             FLOW_NEW_ID,
-            copy::FLOWS_NEW,
+            copy::FLOWS_NEW.as_str(),
             idle,
             FlowAction::ShowWindow(FlowWindow::NewFlow),
             page.on_action,
@@ -98,7 +98,7 @@ fn row(
     flow_rail_row(
         RailRowView {
             selector: flow_row_selector(&summary.id).into(),
-            label: SharedString::from(summary.name.clone()),
+            label: SharedString::from(copy::flow_name(&summary.id, &summary.name)),
             meta: None,
             detail: Some(meta.into()),
             selected,
@@ -126,7 +126,7 @@ fn own_empty(on_action: &ActionHandler<FlowAction>) -> Div {
         .child(action(
             ButtonKind::Secondary,
             FLOW_OWN_NEW_ID,
-            copy::FLOWS_NEW,
+            copy::FLOWS_NEW.as_str(),
             true,
             FlowAction::ShowWindow(FlowWindow::NewFlow),
             on_action,
@@ -144,13 +144,13 @@ fn groups(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Ve
     };
     if model.archived_view() {
         let all = visible.iter().map(|summary| row(model, summary, on_action)).collect();
-        return vec![group(copy::FLOW_STATE_ARCHIVED, all)];
+        return vec![group(copy::FLOW_STATE_ARCHIVED.as_str(), all)];
     }
     let own = rows(false);
     let empty = own.is_empty() && model.loaded() && model.query().is_empty();
-    let mut own = group(copy::FLOWS_OWN, own);
+    let mut own = group(copy::FLOWS_OWN.as_str(), own);
     own = own.children(empty.then(|| own_empty(on_action)));
-    vec![own, group(copy::FLOWS_INCLUDED, rows(true))]
+    vec![own, group(copy::FLOWS_INCLUDED.as_str(), rows(true))]
 }
 
 fn list(page: &FlowPage<'_>) -> Div {
@@ -257,41 +257,57 @@ fn actions(
     };
     let unsaved_draft = model.dirty().then_some(copy::FLOW_NEEDS_SAVED_DRAFT);
     let duplicate = |kind, key, label| {
-        guarded(kind, key, label, unsaved_draft, FlowAction::Duplicate(id.clone()))
+        guarded(
+            kind,
+            key,
+            label,
+            unsaved_draft.map(|text| text.as_str()),
+            FlowAction::Duplicate(id.clone()),
+        )
     };
     if summary.archived {
         let restore = FlowAction::SetArchived { id: id.clone(), archived: false };
         return row
-            .child(button(ButtonKind::Primary, FLOW_RESTORE_ID, copy::FLOW_RESTORE, true, restore))
-            .child(duplicate(ButtonKind::Secondary, FLOW_DUPLICATE_ID, copy::FLOW_DUPLICATE));
+            .child(button(
+                ButtonKind::Primary,
+                FLOW_RESTORE_ID,
+                copy::FLOW_RESTORE.as_str(),
+                true,
+                restore,
+            ))
+            .child(duplicate(
+                ButtonKind::Secondary,
+                FLOW_DUPLICATE_ID,
+                copy::FLOW_DUPLICATE.as_str(),
+            ));
     }
     let changed = model.unsaved() || model.yaml_unapplied();
     let row = row.when(changed, |row| {
         row.child(button(
             ButtonKind::Primary,
             FLOW_SAVE_VERSION_ID,
-            copy::FLOW_SAVE_VERSION,
+            copy::FLOW_SAVE_VERSION.as_str(),
             model.can_save_version(),
             FlowAction::SaveVersion,
         ))
         .child(button(
             ButtonKind::Secondary,
             FLOW_SAVE_DRAFT_ID,
-            copy::FLOW_SAVE_DRAFT,
+            copy::FLOW_SAVE_DRAFT.as_str(),
             model.can_save_draft(),
             FlowAction::SaveDraft,
         ))
         .child(button(
             ButtonKind::Secondary,
             FLOW_VALIDATE_ID,
-            copy::FLOW_VALIDATE,
+            copy::FLOW_VALIDATE.as_str(),
             true,
             FlowAction::Validate,
         ))
         .child(button(
             ButtonKind::Ghost,
             FLOW_DISCARD_ID,
-            copy::FLOW_DISCARD,
+            copy::FLOW_DISCARD.as_str(),
             model.can_discard(),
             FlowAction::Discard,
         ))
@@ -304,29 +320,36 @@ fn actions(
     let copy_kind = if changed { ButtonKind::Secondary } else { ButtonKind::Primary };
     let view = FlowAction::ViewVersionYaml(summary.latest_version);
     let archive = FlowAction::SetArchived { id: id.clone(), archived: true };
-    row.children(fresh.then(|| duplicate(copy_kind, FLOW_COPY_OWN_ID, copy::FLOW_MAKE_OWN_COPY)))
-        .child(guarded(run_kind, FLOW_RUN_ID, copy::FLOW_RUN, run_blocker, FlowAction::OpenRun))
-        .children((!fresh).then(|| {
-            button(edit_kind, FLOW_EDIT_ID, copy::FLOW_EDIT, true, FlowAction::StartEditing)
-        }))
-        .children(
-            (!fresh)
-                .then(|| duplicate(ButtonKind::Secondary, FLOW_DUPLICATE_ID, copy::FLOW_DUPLICATE)),
-        )
-        .child(guarded(
-            ButtonKind::Ghost,
-            FLOW_VIEW_TEXT_ID,
-            copy::FLOW_VERSION_YAML,
-            unversioned.then_some(copy::FLOW_VERSIONS_EMPTY),
-            view,
-        ))
-        .child(guarded(
-            ButtonKind::Ghost,
-            FLOW_ARCHIVE_ID,
-            copy::FLOW_ARCHIVE,
-            unsaved_draft,
-            archive,
-        ))
+    row.children(
+        fresh.then(|| duplicate(copy_kind, FLOW_COPY_OWN_ID, copy::FLOW_MAKE_OWN_COPY.as_str())),
+    )
+    .child(guarded(
+        run_kind,
+        FLOW_RUN_ID,
+        copy::FLOW_RUN.as_str(),
+        run_blocker.map(|text| text.as_str()),
+        FlowAction::OpenRun,
+    ))
+    .children((!fresh).then(|| {
+        button(edit_kind, FLOW_EDIT_ID, copy::FLOW_EDIT.as_str(), true, FlowAction::StartEditing)
+    }))
+    .children((!fresh).then(|| {
+        duplicate(ButtonKind::Secondary, FLOW_DUPLICATE_ID, copy::FLOW_DUPLICATE.as_str())
+    }))
+    .child(guarded(
+        ButtonKind::Ghost,
+        FLOW_VIEW_TEXT_ID,
+        copy::FLOW_VERSION_YAML.as_str(),
+        unversioned.then_some(copy::FLOW_VERSIONS_EMPTY.as_str()),
+        view,
+    ))
+    .child(guarded(
+        ButtonKind::Ghost,
+        FLOW_ARCHIVE_ID,
+        copy::FLOW_ARCHIVE.as_str(),
+        unsaved_draft.map(|text| text.as_str()),
+        archive,
+    ))
 }
 
 fn tabs(active: FlowTab, on_action: &ActionHandler<FlowAction>) -> Div {
@@ -363,7 +386,12 @@ fn detail(page: &FlowPage<'_>) -> Div {
     let head = layout::inline(layout::NORMAL)
         .flex_none()
         .justify_between()
-        .child(div().min_w_0().truncate().child(section_title(summary.name.clone())))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .child(section_title(copy::flow_name(&summary.id, &summary.name))),
+        )
         .child(tabs(tab, page.on_action));
     let designing = tab == FlowTab::Designer;
     let body = match tab {

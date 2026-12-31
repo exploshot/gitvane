@@ -109,15 +109,15 @@ pub struct RefGroup {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum RefSectionKind {
-        RemoteHost => (copy::SECTION_REMOTE_HOST, "section-remote-host"),
-        Branches => (copy::SECTION_BRANCHES, "section-branches"),
-        Remotes => (copy::SECTION_REMOTES, "section-remotes"),
-        Tags => (copy::SECTION_TAGS, "section-tags"),
-        Stashes => (copy::SECTION_STASHES, "section-stashes"),
-        Worktrees => (copy::SECTION_WORKTREES, "section-worktrees"),
-        Submodules => (copy::SECTION_SUBMODULES, "section-submodules"),
-        Subtrees => (copy::SECTION_SUBTREES, "section-subtrees"),
-        PullRequests => (copy::SECTION_PULL_REQUESTS, "section-pull-requests"),
+        RemoteHost => (copy::SECTION_REMOTE_HOST.as_str(), "section-remote-host"),
+        Branches => (copy::SECTION_BRANCHES.as_str(), "section-branches"),
+        Remotes => (copy::SECTION_REMOTES.as_str(), "section-remotes"),
+        Tags => (copy::SECTION_TAGS.as_str(), "section-tags"),
+        Stashes => (copy::SECTION_STASHES.as_str(), "section-stashes"),
+        Worktrees => (copy::SECTION_WORKTREES.as_str(), "section-worktrees"),
+        Submodules => (copy::SECTION_SUBMODULES.as_str(), "section-submodules"),
+        Subtrees => (copy::SECTION_SUBTREES.as_str(), "section-subtrees"),
+        PullRequests => (copy::SECTION_PULL_REQUESTS.as_str(), "section-pull-requests"),
     }
     title: &'static str = 0;
     slug: &'static str = 1;
@@ -225,7 +225,7 @@ impl HeadChip {
     }
 }
 
-pub const STOPPED_ACTIONS: [(&str, &str, OperationAction); 5] = [
+pub const STOPPED_ACTIONS: [(&str, ::texts::Text, OperationAction); 5] = [
     (OPERATION_FORGET_SLUG, copy::OPS_FORGET, OperationAction::Forget),
     (OPERATION_CONFLICTS_SLUG, copy::OPS_CONFLICTS, OperationAction::Conflicts),
     (OPERATION_CONTINUE_SLUG, copy::OPS_CONTINUE, OperationAction::Continue),
@@ -242,10 +242,10 @@ pub fn is_offered(offered: OfferedOperations, wanted: OperationAction) -> bool {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum OperationKind {
-        Merge => (false, copy::OPERATION_MERGE),
-        Rebase => (true, copy::OPERATION_REBASE),
-        CherryPick => (true, copy::OPERATION_CHERRY_PICK),
-        Revert => (false, copy::OPERATION_REVERT),
+        Merge => (false, copy::OPERATION_MERGE.as_str()),
+        Rebase => (true, copy::OPERATION_REBASE.as_str()),
+        CherryPick => (true, copy::OPERATION_CHERRY_PICK.as_str()),
+        Revert => (false, copy::OPERATION_REVERT.as_str()),
     }
     supports_skip: bool = 0;
     job_label: &'static str = 1;
@@ -532,6 +532,7 @@ impl RepositoryData {
         ]
         .into_iter()
         .filter(|(_, action)| self.offers(*action))
+        .map(|(label, action)| (label.as_str(), action))
     }
 
     pub fn abort_discards(&self) -> bool {
@@ -799,7 +800,7 @@ impl RepositoryData {
         source_id: &str,
         target_id: &str,
         busy: bool,
-    ) -> std::result::Result<DropPlan, &'static str> {
+    ) -> std::result::Result<DropPlan, ::texts::Text> {
         if busy {
             return Err(copy::REFUSAL_DROP_BUSY);
         }
@@ -824,7 +825,7 @@ impl RepositoryData {
         source_id: &str,
         target_id: &str,
         busy: bool,
-    ) -> std::result::Result<ContextTarget, &'static str> {
+    ) -> std::result::Result<ContextTarget, ::texts::Text> {
         if busy {
             return Err(copy::REFUSAL_DROP_BUSY);
         }
@@ -989,7 +990,7 @@ fn branch_row(
         behind,
         readout: None,
         tooltip: Some(tooltip),
-        meta: branch.upstream_gone.is_some().then(|| copy::UPSTREAM_GONE.to_owned()),
+        meta: branch.upstream_gone.is_some().then(|| copy::UPSTREAM_GONE_NOTE.to_owned()),
         overlap_hint: None,
     }
 }
@@ -1069,9 +1070,9 @@ pub fn stash_index(id: &str) -> Option<usize> {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum StashRowAction {
-        Apply => (copy::STASH_APPLY,),
-        Pop => (copy::STASH_POP,),
-        Drop => (copy::STASH_DROP,),
+        Apply => (copy::STASH_APPLY.as_str(),),
+        Pop => (copy::STASH_POP.as_str(),),
+        Drop => (copy::STASH_DROP.as_str(),),
     }
     label: &'static str = 0;
 }
@@ -1300,7 +1301,7 @@ pub fn with_run_titles(
             row.label = match titles.get(run) {
                 Some(title) => title.clone(),
                 None => copy::agent_run_worktree(
-                    &run.chars().take(SHORT_RUN_ID_CHARS).collect::<String>(),
+                    run.chars().take(SHORT_RUN_ID_CHARS).collect::<String>(),
                 ),
             };
         }
@@ -1403,7 +1404,7 @@ impl RepositoryKind {
         self == Self::Lore
     }
 
-    pub fn write_refusal(self) -> Option<&'static str> {
+    pub fn write_refusal(self) -> Option<::texts::Text> {
         (self == Self::Jujutsu).then_some(copy::JUJUTSU_REFUSAL)
     }
 }
@@ -1524,10 +1525,10 @@ pub fn watch_start_effect(error: &Error) -> WatchStartEffect {
     }
 }
 
-pub fn unavailable_line(reason: RepositoryUnavailableReason) -> &'static str {
+pub fn unavailable_line(reason: RepositoryUnavailableReason) -> ::texts::Caption {
     match reason {
-        RepositoryUnavailableReason::Missing => copy::MISSING_PATH,
-        RepositoryUnavailableReason::InvalidRepository => copy::INVALID_REPOSITORY,
-        RepositoryUnavailableReason::PermissionDenied => copy::PERMISSION_DENIED,
+        RepositoryUnavailableReason::Missing => copy::MISSING_PATH.into(),
+        RepositoryUnavailableReason::InvalidRepository => copy::INVALID_REPOSITORY.into(),
+        RepositoryUnavailableReason::PermissionDenied => copy::PERMISSION_DENIED.as_str().into(),
     }
 }

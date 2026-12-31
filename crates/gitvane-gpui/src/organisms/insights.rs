@@ -51,7 +51,7 @@ struct Frame<'a> {
     on_action: &'a InsightsHandler,
 }
 
-const STAT_LABELS: [&str; 4] = [
+const STAT_LABELS: [::texts::Text; 4] = [
     copy::INSIGHTS_TOTAL_COMMITS,
     copy::INSIGHTS_TOTAL_ADDITIONS,
     copy::INSIGHTS_TOTAL_DELETIONS,
@@ -81,7 +81,7 @@ fn grouping_tabs(grouping: ActivityGrouping, on_action: &InsightsHandler) -> Any
             .map(|option| {
                 segment(
                     insights_group_id(grouping_slug(option)),
-                    grouping_label(option),
+                    grouping_label(option).as_str(),
                     grouping == option,
                     InsightsAction::Group(option),
                     on_action,
@@ -257,7 +257,7 @@ fn ci_panel(
 }
 
 fn ci_checks_panel(frame: &Frame, ci: Option<&CiInsightsBody>) -> Div {
-    ci_panel(frame, ci, INSIGHTS_CI_SELECTOR, copy::INSIGHTS_CI_CHECKS, |view| {
+    ci_panel(frame, ci, INSIGHTS_CI_SELECTOR, copy::INSIGHTS_CI_CHECKS.as_str(), |view| {
         (!view.checks.is_empty()).then(|| {
             ci_check_rows(&view.checks, theme::INSIGHTS_CI_RUNS_PER_CHECK).into_any_element()
         })
@@ -276,7 +276,7 @@ fn ci_compact_panel() -> Div {
 }
 
 fn ci_slowest_panel(frame: &Frame, ci: Option<&CiInsightsBody>) -> Div {
-    ci_panel(frame, ci, INSIGHTS_CI_SLOW_SELECTOR, copy::INSIGHTS_CI_SLOWEST, |view| {
+    ci_panel(frame, ci, INSIGHTS_CI_SLOW_SELECTOR, copy::INSIGHTS_CI_SLOWEST.as_str(), |view| {
         (!view.slow.is_empty()).then(|| ci_slow_rows(view).into_any_element())
     })
 }
@@ -442,12 +442,14 @@ pub fn insights_panel(props: InsightsDashboard, on_action: &InsightsHandler) -> 
         InsightsBody::Loading => grid_rows(&frame, None, grouping, ci, dependencies),
         InsightsBody::Unavailable => notice(
             IconName::Info,
-            copy::INSIGHTS_UNAVAILABLE_PANEL,
-            copy::INSIGHTS_UNAVAILABLE_DETAIL,
+            copy::INSIGHTS_UNAVAILABLE_PANEL.as_str(),
+            copy::INSIGHTS_UNAVAILABLE_DETAIL.as_str(),
         ),
-        InsightsBody::Empty => {
-            notice(IconName::ScanSearch, copy::INSIGHTS_EMPTY, copy::INSIGHTS_EMPTY_DETAIL)
-        }
+        InsightsBody::Empty => notice(
+            IconName::ScanSearch,
+            copy::INSIGHTS_EMPTY.as_str(),
+            copy::INSIGHTS_EMPTY_DETAIL.as_str(),
+        ),
         InsightsBody::Ready(ready) => {
             grid_rows(&frame, Some(ready.as_ref()), grouping, ci, dependencies)
         }

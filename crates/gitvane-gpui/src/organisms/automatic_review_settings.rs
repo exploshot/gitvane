@@ -83,7 +83,7 @@ fn account_control(
 ) -> Div {
     let value = match &load.effective().account {
         Some(id) => account_name(&load.accounts, id),
-        None => copy::RUN_ACCOUNT_AUTOMATIC,
+        None => copy::RUN_ACCOUNT_AUTOMATIC.as_str(),
     };
     let automatic = (copy::RUN_ACCOUNT_AUTOMATIC.to_owned(), ReviewSettingsAction::Account(None));
     let choices = load.accounts.iter().filter(|account| !account.person_only).map(|account| {
@@ -137,7 +137,7 @@ fn limit_control(
     )
 }
 
-fn choice_note(scope: ReviewSettingsScope) -> Option<&'static str> {
+fn choice_note(scope: ReviewSettingsScope) -> Option<::texts::Text> {
     match scope {
         ReviewSettingsScope::Repository { choice: None } => Some(copy::REVIEW_CHOICE_MISSING),
         ReviewSettingsScope::Repository { choice: Some(RepositoryAgentChoice::NotAllowed) } => {
@@ -163,7 +163,7 @@ pub fn automatic_review_settings_group(
         let inherited = load.own.is_none();
         row(
             AUTOMATIC_REVIEW_DEFAULT_ID,
-            copy::REVIEW_USE_DEFAULT,
+            copy::REVIEW_USE_DEFAULT.as_str(),
             &copy::ABOUT_REVIEW_USE_DEFAULT,
             false,
             switch(
@@ -178,7 +178,7 @@ pub fn automatic_review_settings_group(
     let forget = repository.then(|| {
         row(
             AUTOMATIC_REVIEW_FORGET_ID,
-            copy::REVIEW_FORGET,
+            copy::REVIEW_FORGET.as_str(),
             &copy::ABOUT_REVIEW_HIDDEN_KINDS,
             false,
             text_action(
@@ -191,7 +191,7 @@ pub fn automatic_review_settings_group(
     let rows = [
         row(
             AUTOMATIC_REVIEW_REQUESTED_ID,
-            copy::REVIEW_PREPARE_REQUESTED,
+            copy::REVIEW_PREPARE_REQUESTED.as_str(),
             &copy::ABOUT_REVIEW_REQUESTED,
             false,
             switch(
@@ -204,7 +204,7 @@ pub fn automatic_review_settings_group(
         ),
         row(
             AUTOMATIC_REVIEW_OWN_ID,
-            copy::REVIEW_CHECK_OWN,
+            copy::REVIEW_CHECK_OWN.as_str(),
             &copy::ABOUT_REVIEW_OWN,
             false,
             switch(
@@ -217,28 +217,28 @@ pub fn automatic_review_settings_group(
         ),
         row(
             AUTOMATIC_REVIEW_STRICTNESS_ID,
-            copy::REVIEW_STRICTNESS,
+            copy::REVIEW_STRICTNESS.as_str(),
             &copy::ABOUT_REVIEW_STRICTNESS,
             false,
             strictness_control(load, on_action),
         ),
         row(
             AUTOMATIC_REVIEW_ACCOUNT_ID,
-            copy::REVIEW_ACCOUNT,
+            copy::REVIEW_ACCOUNT.as_str(),
             &copy::ABOUT_REVIEW_ACCOUNT,
             false,
             account_control(form, load, on_action),
         ),
         row(
             AUTOMATIC_REVIEW_MODEL_ID,
-            copy::REVIEW_MODEL,
+            copy::REVIEW_MODEL.as_str(),
             &copy::ABOUT_REVIEW_MODEL,
             true,
             model_control(form, load, on_action),
         ),
         row(
             AUTOMATIC_REVIEW_LIMIT_ID,
-            copy::REVIEW_DAILY_LIMIT,
+            copy::REVIEW_DAILY_LIMIT.as_str(),
             &copy::ABOUT_REVIEW_DAILY_LIMIT,
             false,
             limit_control(load, on_action),

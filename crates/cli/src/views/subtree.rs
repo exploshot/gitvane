@@ -1,55 +1,57 @@
 use super::{render_table, sanitize};
+use crate::copy;
 use shared_types::{SubtreeEntry, SubtreeListing, SubtreePushOutcome};
 
-const TITLE: &str = "Subtrees";
-const HEADERS: [&str; 3] = ["PREFIX", "REMOTE", "LAST SYNC"];
-const NO_SUBTREES: &str = "Subtrees\nNo subtrees.\n";
-const INCOMPLETE: &str =
-    "Listing incomplete: older commits may be unscanned or have unreadable metadata.\n";
-const SKIPPED_WARNING: &str = "Warning: provenance checks skipped some history";
 const SKIPPED_SEPARATOR: &str = ", ";
-const REMOTE_UNRECORDED: &str = "remote not recorded";
 
 pub fn list(listing: &SubtreeListing) -> String {
     let complete = listing.complete && listing.malformed_count == 0;
     if listing.entries.is_empty() && complete {
-        return NO_SUBTREES.to_owned();
+        return format!("{}\n{}\n", copy::SUBTREE_TITLE, copy::SUBTREE_NONE);
     }
     if listing.entries.is_empty() {
-        return format!("{TITLE}\n{INCOMPLETE}");
+        return format!("{}\n{}\n", copy::SUBTREE_TITLE, copy::SUBTREE_INCOMPLETE);
     }
     let rows = listing.entries.iter().map(row).collect();
-    let mut rendered = render_table(TITLE, HEADERS, rows);
+    let headers = [
+        copy::SUBTREE_HEADER_PREFIX.as_str(),
+        copy::SUBTREE_HEADER_REMOTE.as_str(),
+        copy::SUBTREE_HEADER_LAST_SYNC.as_str(),
+    ];
+    let mut rendered = render_table(&copy::SUBTREE_TITLE, headers, rows);
     if !complete {
-        rendered.push_str(INCOMPLETE);
+        rendered.push_str(&format!("{}\n", copy::SUBTREE_INCOMPLETE));
     }
     rendered
 }
 
-pub fn entry(action: &str, entry: &SubtreeEntry, requested_remote: &str) -> String {
+pub type Synced = fn(String, String, String) -> String;
+
+pub fn entry(synced: Synced, entry: &SubtreeEntry, requested_remote: &str) -> String {
     let remote = match entry.remote_hint.as_deref() {
         Some(remote) => remote,
         None => requested_remote,
     };
+    let line = synced(sanitize(&entry.prefix), sanitize(remote), sanitize(&entry.last_sync_commit));
     format!(
-        "{action} {} from {} at {}\n",
-        sanitize(&entry.prefix),
-        sanitize(remote),
-        sanitize(&entry.last_sync_commit)
+        "{line}
+"
     )
 }
 
-pub fn pushed(action: &str, prefix: &str, remote: &str, outcome: &SubtreePushOutcome) -> String {
+pub fn pushed(prefix: &str, remote: &str, outcome: &SubtreePushOutcome) -> String {
+    let line =
+        copy::subtree_pushed(sanitize(prefix), sanitize(remote), sanitize(&outcome.split_commit));
     let mut rendered = format!(
-        "{action} {} to {} at {}\n",
-        sanitize(prefix),
-        sanitize(remote),
-        sanitize(&outcome.split_commit)
+        "{line}
+"
     );
     if !outcome.skipped.is_empty() {
+        let lines = outcome.skipped.lines().join(SKIPPED_SEPARATOR);
         rendered.push_str(&format!(
-            "{SKIPPED_WARNING}: {}\n",
-            outcome.skipped.lines().join(SKIPPED_SEPARATOR)
+            "{}
+",
+            copy::subtree_skipped(lines)
         ));
     }
     rendered
@@ -62,6 +64,6 @@ fn row(entry: &SubtreeEntry) -> [String; 3] {
 fn remote(entry: &SubtreeEntry) -> &str {
     match entry.remote_hint.as_deref() {
         Some(remote) => remote,
-        None => REMOTE_UNRECORDED,
+        None => copy::SUBTREE_REMOTE_UNRECORDED.as_str(),
     }
 }

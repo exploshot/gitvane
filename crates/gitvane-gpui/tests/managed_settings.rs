@@ -178,7 +178,7 @@ fn about_identity_rows() -> Vec<ManagedRow> {
         workspace_session_rows: 4,
     };
     about_rows(
-        copy::APPLICATION_NAME,
+        copy::APPLICATION_NAME.as_str(),
         "1.0.0",
         Path::new("data"),
         Path::new("settings.toml"),
@@ -245,7 +245,7 @@ fn no_secret_value_is_reachable_from_managed_rows_or_the_settings_file() {
     let account_rows = git_account_rows(&seeded);
     assert_eq!(account_rows.len(), seeded_count);
     let rows: Vec<ManagedRow> = account_rows.into_iter().chain(about_identity_rows()).collect();
-    let allowed = [copy::TOKEN_PERSONAL, copy::UNAVAILABLE_ACCOUNT];
+    let allowed = [copy::TOKEN_PERSONAL.as_str(), copy::UNAVAILABLE_ACCOUNT.as_str()];
     let row_offenders: Vec<&str> = rows
         .iter()
         .filter(|row| {
@@ -335,7 +335,7 @@ fn remote_row(rows: &[ManagedRow]) -> &ManagedRow {
 fn assert_push_unavailable(row: &ManagedRow) {
     assert_eq!(row.actions.len(), FETCH_AND_PUSH);
     let reasons: Vec<_> = row.actions.iter().map(|action| action.unavailable).collect();
-    assert_eq!(reasons, [None, Some(copy::COMMAND_NO_BRANCH_PUSH)]);
+    assert_eq!(reasons, [None, Some(copy::COMMAND_NO_BRANCH_PUSH.as_str())]);
 }
 
 #[test]
@@ -462,7 +462,7 @@ fn showing_the_same_repository_again_reads_its_commit_signing_once(cx: &mut Test
         cx.observe(&fixture.jobs, move |jobs, cx| {
             let jobs = jobs.read(cx);
             let reads = jobs.running().chain(jobs.queued());
-            let reads = reads.filter(|job| &*job.label == copy::JOB_LOADING_SIGNING);
+            let reads = reads.filter(|job| &*job.label == copy::JOB_LOADING_SIGNING.as_str());
             observed.borrow_mut().extend(reads.map(|job| job.id));
         })
         .detach();
@@ -480,7 +480,7 @@ fn sign_in_jobs(fixture: &Fixture, cx: &mut VisualTestContext) -> Vec<JobOutcome
     fixture.jobs.read_with(cx, |jobs, _| {
         jobs.finished()
             .iter()
-            .filter(|job| &*job.label == copy::JOB_SIGNING_IN)
+            .filter(|job| &*job.label == copy::JOB_SIGNING_IN.as_str())
             .map(|job| job.outcome)
             .collect()
     })

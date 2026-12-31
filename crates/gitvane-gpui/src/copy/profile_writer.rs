@@ -1,46 +1,36 @@
 use shared_types::profile_writer::{ProfilePeerUnknownCause, ProfileWriterState};
 
-pub const PROFILE_WRITER_REFRESH_FAILED: &str = "Could not read the profile writer state.";
-
 fn cause_text(cause: ProfilePeerUnknownCause) -> &'static str {
     match cause {
-        ProfilePeerUnknownCause::UntrustedRuntime => "the daemon runtime directory is not private",
-        ProfilePeerUnknownCause::DiscoveryOverflow => {
-            "too many daemon runtime directories were found"
-        }
-        ProfilePeerUnknownCause::RuntimeUnreadable => "the daemon runtime directory is unreadable",
-        ProfilePeerUnknownCause::SocketUnreadable => "the daemon socket is unreadable",
-        ProfilePeerUnknownCause::ProbeTimedOut => "the daemon socket did not answer in time",
+        ProfilePeerUnknownCause::UntrustedRuntime => super::PROFILE_CAUSE_UNTRUSTED.as_str(),
+        ProfilePeerUnknownCause::DiscoveryOverflow => super::PROFILE_CAUSE_OVERFLOW.as_str(),
+        ProfilePeerUnknownCause::RuntimeUnreadable => super::PROFILE_CAUSE_RUNTIME.as_str(),
+        ProfilePeerUnknownCause::SocketUnreadable => super::PROFILE_CAUSE_SOCKET.as_str(),
+        ProfilePeerUnknownCause::ProbeTimedOut => super::PROFILE_CAUSE_TIMEOUT.as_str(),
     }
 }
 
 pub fn profile_writer_label(state: ProfileWriterState) -> Option<&'static str> {
     match state {
         ProfileWriterState::Alone => None,
-        ProfileWriterState::DaemonPeer => Some("Background service"),
-        ProfileWriterState::Unknown { .. } => Some("Peer state unknown"),
+        ProfileWriterState::DaemonPeer => Some(super::PROFILE_BACKGROUND_SERVICE.as_str()),
+        ProfileWriterState::Unknown { .. } => Some(super::PROFILE_PEER_UNKNOWN.as_str()),
     }
 }
 
 pub fn profile_writer_title(state: ProfileWriterState) -> String {
     match state {
-        ProfileWriterState::Alone => "This process is the only writer of the profile.".to_owned(),
-        ProfileWriterState::DaemonPeer => {
-            "GitVane's background service uses the same data. Nothing to do.".to_owned()
-        }
-        ProfileWriterState::Unknown { cause } => format!(
-            "Whether another process writes to the profile is unknown: {}.",
-            cause_text(cause)
-        ),
+        ProfileWriterState::Alone => super::PROFILE_ONLY_WRITER.to_owned(),
+        ProfileWriterState::DaemonPeer => super::PROFILE_SHARED_SERVICE.to_owned(),
+        ProfileWriterState::Unknown { cause } => super::profile_writer_unknown(cause_text(cause)),
     }
 }
 
 pub fn profile_writer_warning(state: ProfileWriterState) -> Option<String> {
     match state {
         ProfileWriterState::Alone | ProfileWriterState::DaemonPeer => None,
-        ProfileWriterState::Unknown { cause } => Some(format!(
-            "GitVane cannot tell whether its background service uses the same data: {}.",
-            cause_text(cause)
-        )),
+        ProfileWriterState::Unknown { cause } => {
+            Some(super::profile_service_unknown(cause_text(cause)))
+        }
     }
 }

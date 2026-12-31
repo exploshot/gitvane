@@ -335,7 +335,7 @@ fn delivered_output_is_acknowledged() {
     settle(window, |_| fixture.session.acknowledged.load(Ordering::SeqCst) > 0);
     assert_eq!(fixture.session.acknowledged.load(Ordering::SeqCst), 1);
     let shown = summaries(&mounted, window);
-    assert!(!shown.iter().any(|summary| summary == copy::WORKER_ACKNOWLEDGE_FAILED));
+    assert!(!shown.iter().any(|summary| summary == copy::WORKER_ACKNOWLEDGE_FAILED.as_str()));
     drop(mounted.view);
 }
 
@@ -358,7 +358,7 @@ fn launching_through_the_mounted_panel_reaches_the_session() {
     });
     assert_eq!(fixture.session.launches.load(Ordering::SeqCst), 1);
     let shown = summaries(&mounted, window);
-    assert!(!shown.iter().any(|summary| summary == copy::WORKER_LAUNCH_FAILED));
+    assert!(!shown.iter().any(|summary| summary == copy::WORKER_LAUNCH_FAILED.as_str()));
     drop(mounted.view);
 }
 
@@ -524,7 +524,9 @@ fn oversized_worker_input_posts_a_refusal_and_preserves_the_previous_task() {
     window.simulate_keystrokes("secondary-v");
     support::redraw(window);
     assert!(
-        summaries(&mounted, window).iter().any(|summary| summary == copy::WORKER_INPUT_INVALID)
+        summaries(&mounted, window)
+            .iter()
+            .any(|summary| summary == copy::WORKER_INPUT_INVALID.as_str())
     );
     assert_eq!(fixture.session.launches.load(Ordering::SeqCst), 0);
     settle(window, |cx| {

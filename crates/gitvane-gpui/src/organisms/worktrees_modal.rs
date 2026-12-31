@@ -216,7 +216,7 @@ fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
         .child(button(
             ButtonKind::Ghost,
             WORKTREES_CREATE_CANCEL_ID,
-            copy::CANCEL,
+            copy::CANCEL.as_str(),
             press(action_click(on_action, WorktreeModalAction::CloseCreate)),
         ))
 }
@@ -338,7 +338,7 @@ fn entry_actions(entry: &WorktreeEntry, selected: bool, on_action: &WorktreesHan
         .child(button(
             ButtonKind::Ghost,
             worktrees_action_id(index, WORKTREE_ACTION_OPEN),
-            copy::WORKTREES_OPEN,
+            copy::WORKTREES_OPEN.as_str(),
             press_if(
                 !entry.registration_only,
                 stopping(action_click(
@@ -350,7 +350,7 @@ fn entry_actions(entry: &WorktreeEntry, selected: bool, on_action: &WorktreesHan
         .child(button(
             ButtonKind::Ghost,
             worktrees_action_id(index, WORKTREE_ACTION_REVEAL),
-            copy::WORKTREES_REVEAL,
+            copy::WORKTREES_REVEAL.as_str(),
             press_if(
                 !entry.registration_only,
                 stopping(action_click(on_action, WorktreeModalAction::Reveal(index))),
@@ -376,7 +376,7 @@ fn entry_actions(entry: &WorktreeEntry, selected: bool, on_action: &WorktreesHan
             button(
                 ButtonKind::Ghost,
                 worktrees_action_id(index, WORKTREE_ACTION_STOP_AGENT),
-                copy::LEASE_BREAK,
+                copy::LEASE_BREAK.as_str(),
                 press(stopping(action_click(
                     on_action,
                     WorktreeModalAction::Manage(ManagementAction::BreakLease(index)),
@@ -387,7 +387,7 @@ fn entry_actions(entry: &WorktreeEntry, selected: bool, on_action: &WorktreesHan
             button(
                 ButtonKind::Danger,
                 worktrees_action_id(index, WORKTREE_ACTION_FORCE),
-                copy::WORKTREE_FORCE_REMOVE,
+                copy::WORKTREE_FORCE_REMOVE.as_str(),
                 press(stopping(action_click(
                     on_action,
                     WorktreeModalAction::Manage(ManagementAction::ForceRemoveWorktree(index)),

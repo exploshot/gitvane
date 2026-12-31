@@ -266,8 +266,8 @@ fn settled(persistence: TrackerPersistence) -> SetupFollowUps {
             metadata_error,
             cleanup_error,
         } => SetupFollowUps {
-            reports: std::iter::once((copy::TRACKER_PARTIAL_METADATA, *metadata_error))
-                .chain(cleanup_error.map(|error| (copy::TRACKER_PARTIAL_CLEANUP, *error)))
+            reports: std::iter::once((copy::TRACKER_PARTIAL_METADATA.as_str(), *metadata_error))
+                .chain(cleanup_error.map(|error| (copy::TRACKER_PARTIAL_CLEANUP.as_str(), *error)))
                 .collect(),
             partial: (!previously_configured).then_some(connection),
             connected: None,
@@ -883,11 +883,11 @@ impl ManagedBackend {
                 let connecting = self.connect(request);
                 (
                     Box::pin(async move { connecting.await.map(|()| SetupFollowUps::default()) }),
-                    copy::ACCOUNT_CONNECT_FAILED,
+                    copy::ACCOUNT_CONNECT_FAILED.as_str(),
                 )
             }
             AccountRequest::Tracker(request) => {
-                (self.connect_tracker(request), copy::TRACKER_CONNECT_FAILED)
+                (self.connect_tracker(request), copy::TRACKER_CONNECT_FAILED.as_str())
             }
         }
     }
@@ -1115,7 +1115,7 @@ impl ManagedBackend {
                         copy::TOKEN_REPLACE_STEP.to_owned()
                     };
                     let login = account.login.clone();
-                    warnings.push(TokenExpiryWarning { login, summary, step });
+                    warnings.push(TokenExpiryWarning { login, summary: summary.as_str(), step });
                 }
             }
             Ok(warnings)
@@ -1197,7 +1197,7 @@ impl ManagedBackend {
                         let settings_file = store::global_settings_path(&store)?;
                         let identity = store::store_identity(&cache, &store)?;
                         Ok(about_rows(
-                            copy::APPLICATION_NAME,
+                            copy::APPLICATION_NAME.as_str(),
                             &gitvane_core::build_identity::product_version(
                                 RELEASE_TAG,
                                 BUILD_COMMIT,

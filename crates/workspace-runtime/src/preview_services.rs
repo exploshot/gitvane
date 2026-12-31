@@ -25,6 +25,7 @@ const MAX_CONTAINER_NAME_BYTES: usize = 63;
 const FILLED_SETTINGS: [&str; 4] = ["environment", "command", "entrypoint", "healthcheck"];
 const DOTENV: &str = ".env";
 const DOCKERFILE: &str = "Dockerfile";
+const BUILD_CONTEXT: &str = ".";
 const BUILT_IMAGE_PREFIX: &str = "gitvane-built/";
 const ENVIRONMENT: &str = "environment";
 const OPEN_MARK: char = '\0';
@@ -527,7 +528,7 @@ fn build(
     let written = |key: &str| settings.and_then(|map| map.get(key)?.as_str());
     let context = match value.as_str().or_else(|| written("context")) {
         Some(context) => context,
-        None => ".",
+        None => BUILD_CONTEXT,
     };
     if context.contains("://") || context.starts_with("git@") {
         refusals.add(Refusal::RemoteBuild);

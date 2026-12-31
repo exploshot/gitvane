@@ -146,7 +146,7 @@ fn release_actions(
             taken(
                 ButtonKind::Primary,
                 RELEASE_RESOLVE_ID,
-                copy::RELEASE_RESOLVE,
+                copy::RELEASE_RESOLVE.as_str(),
                 ReleaseStartAction::OpenConflict(id.clone()),
             )
         }),
@@ -154,7 +154,7 @@ fn release_actions(
             taken(
                 ButtonKind::Secondary,
                 RELEASE_CONTINUE_ID,
-                copy::RELEASE_CONTINUE,
+                copy::RELEASE_CONTINUE.as_str(),
                 ReleaseStartAction::Continue(id.clone()),
             )
         }),
@@ -162,7 +162,7 @@ fn release_actions(
             taken(
                 ButtonKind::Secondary,
                 RELEASE_PULL_REQUEST_ID,
-                copy::RELEASE_OPEN_PULL_REQUEST,
+                copy::RELEASE_OPEN_PULL_REQUEST.as_str(),
                 ReleaseStartAction::OpenPullRequest(id.clone()),
             )
         }),
@@ -226,7 +226,7 @@ fn decision_card(execution: &FlowExecution, on_action: &ActionHandler<FlowAction
         .filter(|decision| matches!(decision, FlowDecision::Approve | FlowDecision::Reject))
         .collect();
     (!decisions.is_empty()).then(|| {
-        section(copy::FLOW_YOUR_DECISION)
+        section(copy::FLOW_YOUR_DECISION.as_str())
             .children(gate_reasons(execution).into_iter().map(muted_text))
             .child(
                 layout::wrap(layout::NORMAL)
@@ -249,7 +249,7 @@ fn decision_card(execution: &FlowExecution, on_action: &ActionHandler<FlowAction
 
 fn facts(execution: &FlowExecution, now_seconds: i64) -> Div {
     let fact = |label, value: String| inspector_field_row(label, value, None);
-    section(copy::FLOW_RUN_FACTS)
+    section(copy::FLOW_RUN_FACTS.as_str())
         .child(fact(
             copy::FLOW_RUN_BRANCH_LABEL,
             escape_control(theme::branch_name(&execution.package.target_branch)),
@@ -263,27 +263,29 @@ fn facts(execution: &FlowExecution, now_seconds: i64) -> Div {
 }
 
 fn events(execution: &FlowExecution) -> Div {
-    section(copy::FLOW_RUN_EVENTS_TITLE).children(run_events(execution).into_iter().map(|event| {
-        let marker = status_icon(StatusKind::of_tone(event.tone), event.tone.color());
-        let line = muted_text(event.text);
-        let line = match event.tone {
-            BadgeTone::Danger => line,
-            _ => line.truncate(),
-        };
-        timeline_row(Some(event.at), marker, div().child(line))
-    }))
+    section(copy::FLOW_RUN_EVENTS_TITLE.as_str()).children(run_events(execution).into_iter().map(
+        |event| {
+            let marker = status_icon(StatusKind::of_tone(event.tone), event.tone.color());
+            let line = muted_text(event.text);
+            let line = match event.tone {
+                BadgeTone::Danger => line,
+                _ => line.truncate(),
+            };
+            timeline_row(Some(event.at), marker, div().child(line))
+        },
+    ))
 }
 
 fn agent_runs(execution: &FlowExecution, on_action: &ActionHandler<FlowAction>) -> Option<Div> {
     let links = execution_run_links(execution);
     (!links.is_empty()).then(|| {
-        section(copy::FLOW_AGENT_RUNS).children(links.into_iter().map(|link| {
-            let id = flow_action_id(&link.run_id, copy::FLOW_RUN_OPEN_AGENT);
+        section(copy::FLOW_AGENT_RUNS.as_str()).children(links.into_iter().map(|link| {
+            let id = flow_action_id(&link.run_id, copy::FLOW_RUN_OPEN_AGENT.as_str());
             let open = action_press(on_action, FlowAction::OpenAgentRun(link.run_id));
             layout::inline(layout::NORMAL)
                 .justify_between()
                 .child(muted_text(link.label).min_w_0().truncate())
-                .child(text_action(id, copy::FLOW_RUN_OPEN_AGENT, open))
+                .child(text_action(id, copy::FLOW_RUN_OPEN_AGENT.as_str(), open))
         }))
     })
 }
@@ -296,23 +298,22 @@ fn run_view(
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
     let done = release_done_lines(execution);
-    let side =
-        layout::column(layout::LOOSE)
-            .children(
-                failure_reason(execution)
-                    .map(|reason| div().type_primary().child(SharedString::from(reason))),
-            )
-            .children(
-                (execution.state == FlowExecutionState::Unavailable && !resumable(execution))
-                    .then(|| muted_text(FAILED_STEP_NOTE)),
-            )
-            .children(decision_card(execution, on_action))
-            .children((!done.is_empty()).then(|| {
-                section(copy::RELEASE_STOP_DONE).children(done.into_iter().map(muted_text))
-            }))
-            .child(facts(execution, now_seconds))
-            .child(events(execution))
-            .children(agent_runs(execution, on_action));
+    let side = layout::column(layout::LOOSE)
+        .children(
+            failure_reason(execution)
+                .map(|reason| div().type_primary().child(SharedString::from(reason))),
+        )
+        .children(
+            (execution.state == FlowExecutionState::Unavailable && !resumable(execution))
+                .then(|| muted_text(FAILED_STEP_NOTE)),
+        )
+        .children(decision_card(execution, on_action))
+        .children((!done.is_empty()).then(|| {
+            section(copy::RELEASE_STOP_DONE.as_str()).children(done.into_iter().map(muted_text))
+        }))
+        .child(facts(execution, now_seconds))
+        .child(events(execution))
+        .children(agent_runs(execution, on_action));
     let canvas = model.canvas().map(|canvas| flow_designer(designer, &canvas, model));
     layout::column(layout::NORMAL).flex_1().min_h_0().child(bar(execution, on_action)).child(
         div()

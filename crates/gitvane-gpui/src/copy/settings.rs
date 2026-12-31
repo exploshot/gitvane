@@ -1,3 +1,10 @@
+use super::{
+    EFFECT_DISABLED, EFFECT_ENABLED, SETTINGS_DEFAULT, SETTINGS_NUMBER_NOT_PARSABLE,
+    SETTINGS_NUMBER_OUT_OF_RANGE, SETTINGS_NUMBER_REJECTED, SETTINGS_RESET_DEFAULT,
+    SETTINGS_RESET_INHERITED, SETTINGS_VALUE_KIND_MISMATCH, SETTINGS_VALUE_MISSING,
+    SIGNING_DEFAULT_SOURCE, VALUE_UNSET,
+};
+
 use crate::element_ids::{SETTINGS_GLOBAL_INVALID_GROUP, SETTINGS_REPOSITORY_INVALID_GROUP};
 use crate::symbols::SETTINGS_BREADCRUMB_SEPARATOR;
 use shared_errors::SettingsEditRejection;
@@ -9,211 +16,142 @@ use shared_types::{Ecosystem, SourcedSigningValue};
 use workspace_runtime::settings_document::NumberBounds;
 use workspace_runtime::signing_rows::SigningKey;
 
-use super::VALUE_UNSET;
 use crate::model::{ManagedPage, SyntaxKind};
 
-pub const SETTINGS_TITLE: &str = "Settings";
-pub const SETTINGS_SEARCH_PLACEHOLDER: &str = "Search settings";
-pub const SETTINGS_SCOPE_GLOBAL: &str = "Application";
-pub const SETTINGS_SCOPE_REPOSITORY: &str = "Repository";
-pub const SETTINGS_CLOSE: &str = "Close";
-pub const SETTINGS_OPEN_AS_FILE: &str = "Open as file";
-pub const SETTINGS_RESET_INHERITED: &str = "Reset to inherited";
-pub const SETTINGS_RESET_DEFAULT: &str = "Reset to default";
-pub const SETTINGS_OVERRIDDEN: &str = "Overridden";
-pub const SETTINGS_INHERITED: &str = "Inherited";
-pub const SETTINGS_OVERRIDE: &str = "Override";
-pub const SETTINGS_SHORTCUT_RECORD: &str = "Record";
-pub const SETTINGS_SHORTCUT_RECORDING: &str = "Press a chord";
-pub const SETTINGS_DEFAULT: &str = "Default";
-pub const SETTINGS_SHORTCUT_CLEAR: &str = "Clear";
-pub const SETTINGS_SHORTCUT_CHANGED: &str = "Changed";
-pub const SETTINGS_SHORTCUT_RESET_ALL: &str = "Reset all shortcuts";
-pub const SETTINGS_SHORTCUT_UNBOUND: &str = "Unbound";
-pub const SETTINGS_SHORTCUT_REJECTED: &str = "The shortcut was not changed";
-pub const SETTINGS_SHORTCUT_RECORDING_CANCELLED: &str =
-    "Recording stopped because the settings lost focus";
-pub const SETTINGS_RULE_UP: &str = "Up";
-pub const SETTINGS_RULE_DOWN: &str = "Down";
-pub const SETTINGS_RULE_ADD: &str = "Add rule";
-pub const SETTINGS_RULE_KIND: &str = "Kind";
-pub const SETTINGS_RULE_SOURCE: &str = "Source pattern";
-pub const SETTINGS_RULE_DERIVED: &str = "Derived pattern";
-pub const SETTINGS_RULE_REJECTED: &str = "The rule was not added";
-pub const SETTINGS_RULE_NONE: &str = "No rules yet";
-pub const SETTINGS_NUMBER_REJECTED: &str = "The value was not applied";
-pub const SETTINGS_NUMBER_OUT_OF_RANGE: &str = "The number is outside the allowed range";
-pub const SETTINGS_NUMBER_NOT_PARSABLE: &str = "The value is not a number";
-pub const SETTINGS_VALUE_KIND_MISMATCH: &str = "The value is not one of the available choices";
-pub const SETTINGS_VALUE_MISSING: &str = "The setting has no stored value";
-pub const SETTINGS_TEXT_PLACEHOLDER: &str = "Empty";
-pub const SETTINGS_NO_MATCHES: &str = "No matches";
-pub const SETTINGS_NO_REPOSITORY: &str = "No repository open";
-pub const SETTINGS_REMOTE_STATE: &str = "Not for remote repositories";
-pub const SETTINGS_UNAVAILABLE: &str = "Settings are unavailable";
-pub const SETTINGS_NOT_ATTACHED: &str = "The settings view is not attached to the shell";
-pub const SETTINGS_REPOSITORY_UNAVAILABLE: &str = "Repository settings are unavailable";
-pub const SETTINGS_INVALID: &str = "A settings file is invalid";
-pub const SETTINGS_SHOW_FILE: &str = "Show file";
-pub const SETTINGS_START_DEFAULTS: &str = "Start with default settings";
-pub const SETTINGS_START_DEFAULTS_TITLE: &str = "Start with default settings?";
-pub const SETTINGS_START_DEFAULTS_WARNING: &str = "All settings return to default. Agent network, team relay, automatic fetch and version check turn off; dependency checks stay offline.";
-pub const SETTINGS_START_REPOSITORY_DEFAULTS_WARNING: &str = "Every setting of this repository goes \
-     back to its default, except that automatic pull request sync is turned off.";
 pub fn settings_kept_as(path: &std::path::Path) -> String {
-    format!("The damaged file is kept unchanged as {}.", super::home_relative(path))
+    super::settings_damaged_file_kept(super::home_relative(path))
 }
-pub const SETTINGS_WRITE_FAILED: &str = "The setting could not be saved";
-pub const SETTINGS_OPEN_FAILED: &str = "The settings file could not be located";
-pub const SETTINGS_LOAD_FAILED: &str = "Settings could not be loaded";
-pub const SETTINGS_EVENT_UNRESOLVED: &str = "A settings file change could not be attributed";
-pub const SETTINGS_WATCH_FAILED: &str = "Settings changes are not being watched";
-pub const SETTINGS_SLIDER: &str = "Adjust value";
-pub const STEPPER_DECREASE: &str = "Decrease";
-pub const STEPPER_INCREASE: &str = "Increase";
-pub const SETTINGS_FILE_MISSING: &str = "The settings file does not exist yet";
-pub const SETTINGS_FILE_SUBJECT: &str = "settings file";
-pub const SETTINGS_BINDINGS_SUBJECT: &str = "keyboard bindings";
-pub const SETTINGS_GROUP: &str = "settings";
-pub const SETTINGS_GROUP_SIGNING: &str = "Commit signing";
-pub const SETTINGS_GROUP_OFFLINE_STORAGE: &str = "Offline storage";
-pub const SETTINGS_GROUP_AGENT_STATUS: &str = "Agent status";
-pub const SETTINGS_DANGER_ROW_LABEL: &str = "Repository overrides";
-pub const SETTINGS_DANGER_TITLE: &str = "Danger zone";
-pub const SETTINGS_DANGER_ACTION: &str = "Reset all repository overrides";
-pub const SETTINGS_DANGER_CONFIRM_TITLE: &str = "Reset repository overrides?";
-pub const SETTINGS_DANGER_WARNING: &str =
-    "Every overridden setting returns to its inherited value. This cannot be undone.";
-pub const SETTINGS_DANGER_CONFIRM: &str = "Reset overrides";
-pub const JOB_SAVING_SETTING: &str = "Saving setting";
 
 pub struct SettingCopy {
-    pub label: &'static str,
-    pub section: &'static str,
-    pub keywords: &'static str,
+    pub label: ::texts::Caption,
+    pub section: ::texts::Caption,
+    pub keywords: ::texts::Caption,
 }
 
-const fn setting(
-    label: &'static str,
-    section: &'static str,
-    keywords: &'static str,
+fn setting(
+    label: impl Into<::texts::Caption>,
+    section: impl Into<::texts::Caption>,
+    keywords: impl Into<::texts::Caption>,
 ) -> SettingCopy {
-    SettingCopy { label, section, keywords }
+    SettingCopy { label: label.into(), section: section.into(), keywords: keywords.into() }
 }
 
 #[rustfmt::skip]
-pub const fn setting_copy(id: SettingId) -> SettingCopy {
+pub fn setting_copy(id: SettingId) -> SettingCopy {
     match id {
-        SettingId::AutomaticFetchScope => setting("Automatic fetch", "Automatic fetch", ""),
-        SettingId::AutomaticFetchInterval => setting("Fetch interval", "Automatic fetch", ""),
-        SettingId::AutomaticFetchPrune => setting("Remove deleted remote branches", "Automatic fetch", ""),
-        SettingId::RestoreSessionOnLaunch => setting("Restore session", "Startup", "tabs startup reopen"),
-        SettingId::AskBeforeMultilinePaste => setting("Ask before pasting several lines", "Terminal", "paste confirm lines shell"),
-        SettingId::FeedbackEmail => setting("Feedback email", "Feedback", "contact report mail"),
-        SettingId::FeedbackIdentified => setting("Identify feedback", "Feedback", "anonymous identity report"),
-        SettingId::ShowPointer => setting("Show my pointer to other members", "Shared programmes", "presence cursor live team multiplayer"),
-        SettingId::TeamRelay => setting("Relay", "Shared programmes", "relay network phone companion roaming self-hosted"),
-        SettingId::TeamRelayUrl => setting("Own relay address", "Shared programmes", "relay server url self-hosted"),
-        SettingId::ShareWeeklyTotals => setting("Share weekly agent totals", "Shared spaces", "agents statistics insights team privacy"),
-        SettingId::NotifyChecks => setting("Checks", "Kinds", "ci build failed passed desktop"),
-        SettingId::NotifyAgentWaiting => setting("Agent waits for an answer", "Kinds", "question tool approval desktop"),
-        SettingId::NotifyAgentFinished => setting("Agent run finished", "Kinds", "done desktop"),
-        SettingId::NotifyAgentFailed => setting("Agent run failed", "Kinds", "error desktop"),
-        SettingId::NotifyNightBuild => setting("Night build summary", "Kinds", "programme morning desktop"),
-        SettingId::NotifyReviewRequested => setting("Review requested", "Kinds", "reviewer desktop"),
-        SettingId::NotifyReviewReceived => setting("Review of your pull request", "Kinds", "approved desktop"),
-        SettingId::NotifyTitles => setting("Show titles", "Content", "privacy lock screen"),
-        SettingId::NotifyQuietHours => setting("Quiet hours", "Quiet hours", "do not disturb night"),
-        SettingId::NotifyQuietFrom => setting("Quiet from", "Quiet hours", "time"),
-        SettingId::NotifyQuietUntil => setting("Quiet until", "Quiet hours", "time"),
-        SettingId::NotifyNightSummaryAt => setting("Night build summary at", "Quiet hours", "time programme"),
-        SettingId::Density => setting("Row density", "Layout", ""),
-        SettingId::Theme => setting("Theme", "Colour", "dark light mode colour scheme"),
-        SettingId::Accent => setting("Accent", "Colour", "color highlight"),
-        SettingId::SyntaxScheme => setting("Syntax colour scheme", "Syntax highlighting", "code highlight tokens theme"),
-        SettingId::SyntaxColors => setting("Syntax colour overrides", "Syntax highlighting", "code highlight override language token"),
-        SettingId::FontSizePx => setting("Font size", "Text", "text size type"),
-        SettingId::ScalePercent => setting("Interface scale", "Text", "zoom dpi"),
-        SettingId::GraphHoverLineage => setting("Graph hover highlight", "Layout", "history lineage dim"),
-        SettingId::MarkAgentCommits => setting("Mark commits written by agents", "Layout", "agent run icon author"),
-        SettingId::DiffLayout => setting("Diff layout", "Diff", "split unified side by side"),
-        SettingId::DiffScope => setting("Diff view", "Diff", "scrolling per file all files"),
-        SettingId::AfterReviewSubmit => setting("After submitting a review", "Review", "close next pull request submit keep open"),
-        SettingId::ReviewOrder => setting("Review order", "Ordering", ""),
-        SettingId::DependencyNetworkMode => setting("Advisory lookups", "Scanning", ""),
-        SettingId::EnabledEcosystems => setting("Ecosystems", "Scanning", ""),
-        SettingId::SyncCadenceHours => setting("Sync cadence", "Advisory data", ""),
-        SettingId::CorpusBudgetBytes => setting("Corpus budget", "Advisory data", ""),
-        SettingId::DefaultIntegration => setting("Default integration", "Branch integration", ""),
-        SettingId::ShowIntegrationChoiceMenu => setting("Show choice menu", "Branch integration", ""),
-        SettingId::OfflineQuotaBytes => setting("Offline storage quota", "Offline", "disk space snapshots"),
-        SettingId::ShowEngineMetrics => setting("Storage engine metrics", "Status bar", "footer telemetry queue latency"),
-        SettingId::KeyboardBindings => setting("Shortcuts", "Shortcuts", "hotkeys keybindings chords"),
-        SettingId::ReviewerCli => setting("Reviewer CLI", "Agent CLIs", ""),
-        SettingId::FeatureCli => setting("Feature CLI", "Agent CLIs", ""),
-        SettingId::ConflictCli => setting("Conflict CLI", "Agent CLIs", ""),
-        SettingId::CodexModel => setting("Codex model", "Models", ""),
-        SettingId::ClaudeCodeModel => setting("Claude Code model", "Models", ""),
-        SettingId::AntigravityModel => setting("Antigravity model", "Models", "google gemini"),
-        SettingId::MaxConcurrentAgents => setting("Concurrent agents", "Limits", "parallel workers"),
-        SettingId::ContinueWithOtherAccountAtLimit => setting("Continue with another account at a limit", "Limits", "subscription usage switch"),
-        SettingId::NetworkPolicy => setting("Network policy", "Isolation", ""),
-        SettingId::MicrovmScratchRoot => setting("Working folder for virtual machines", "Isolation", "disk path folder directory scratch root"),
-        SettingId::CpuCount => setting("vCPUs", "Resource limits", "cores processors"),
-        SettingId::MemoryBytes => setting("Memory", "Resource limits", "ram"),
-        SettingId::RuntimeSeconds => setting("Runtime limit", "Resource limits", ""),
-        SettingId::OutputBytes => setting("Output limit", "Resource limits", ""),
-        SettingId::WorktreeParentTemplate => setting("Parent directory", "Creation", "folder path directory"),
-        SettingId::WorktreeBranchPrefix => setting("Branch prefix", "Creation", ""),
-        SettingId::StructuralMerge => setting("Structural merge", "Merging", ""),
-        SettingId::PullRequestsAutomaticSync => setting("Automatic sync", "Synchronisation", ""),
+        SettingId::AutomaticFetchScope => setting(super::SETTINGS_AUTOMATIC_FETCH, super::SETTINGS_AUTOMATIC_FETCH, ""),
+        SettingId::AutomaticFetchInterval => setting(super::SETTINGS_FETCH_INTERVAL, super::SETTINGS_AUTOMATIC_FETCH, ""),
+        SettingId::AutomaticFetchPrune => setting(super::SETTINGS_REMOVE_DELETED_REMOTE_BRANCHES, super::SETTINGS_AUTOMATIC_FETCH, ""),
+        SettingId::Language => setting(super::SETTINGS_LANGUAGE, super::SETTINGS_STARTUP, super::SETTINGS_LANGUAGE_GERMAN_ENGLISH),
+        SettingId::RestoreSessionOnLaunch => setting(super::SETTINGS_RESTORE_SESSION, super::SETTINGS_STARTUP, super::SETTINGS_TABS_STARTUP_REOPEN),
+        SettingId::AskBeforeMultilinePaste => setting(super::SETTINGS_ASK_BEFORE_PASTING_SEVERAL_LINES, "Terminal", super::SETTINGS_PASTE_CONFIRM_LINES_SHELL),
+        SettingId::FeedbackEmail => setting(super::SETTINGS_FEEDBACK_EMAIL, "Feedback", super::SETTINGS_CONTACT_REPORT_MAIL),
+        SettingId::FeedbackIdentified => setting(super::SETTINGS_IDENTIFY_FEEDBACK, "Feedback", super::SETTINGS_ANONYMOUS_IDENTITY_REPORT),
+        SettingId::ShowPointer => setting(super::SETTINGS_SHOW_MY_POINTER_TO_OTHER_MEMBERS, super::SETTINGS_SHARED_PROGRAMMES, super::SETTINGS_PRESENCE_CURSOR_LIVE_TEAM_MULTIPLAYER),
+        SettingId::TeamRelay => setting("Relay", super::SETTINGS_SHARED_PROGRAMMES, super::SETTINGS_RELAY_NETWORK_PHONE_COMPANION_ROAMING_SELF),
+        SettingId::TeamRelayUrl => setting(super::SETTINGS_OWN_RELAY_ADDRESS, super::SETTINGS_SHARED_PROGRAMMES, super::SETTINGS_RELAY_SERVER_URL_SELF_HOSTED),
+        SettingId::ShareWeeklyTotals => setting(super::SETTINGS_SHARE_WEEKLY_AGENT_TOTALS, super::SETTINGS_SHARED_SPACES, super::SETTINGS_AGENTS_STATISTICS_INSIGHTS_TEAM_PRIVACY),
+        SettingId::NotifyChecks => setting(super::SETTINGS_CHECKS, super::SETTINGS_KINDS, super::SETTINGS_CI_BUILD_FAILED_PASSED_DESKTOP),
+        SettingId::NotifyAgentWaiting => setting(super::SETTINGS_AGENT_WAITS_FOR_AN_ANSWER, super::SETTINGS_KINDS, super::SETTINGS_QUESTION_TOOL_APPROVAL_DESKTOP),
+        SettingId::NotifyAgentFinished => setting(super::SETTINGS_AGENT_RUN_FINISHED, super::SETTINGS_KINDS, super::SETTINGS_DONE_DESKTOP),
+        SettingId::NotifyAgentFailed => setting(super::SETTINGS_AGENT_RUN_FAILED, super::SETTINGS_KINDS, super::SETTINGS_ERROR_DESKTOP),
+        SettingId::NotifyNightBuild => setting(super::SETTINGS_NIGHT_BUILD_SUMMARY, super::SETTINGS_KINDS, super::SETTINGS_PROGRAMME_MORNING_DESKTOP),
+        SettingId::NotifyReviewRequested => setting(super::SETTINGS_REVIEW_REQUESTED, super::SETTINGS_KINDS, super::SETTINGS_REVIEWER_DESKTOP),
+        SettingId::NotifyReviewReceived => setting(super::SETTINGS_REVIEW_OF_YOUR_PULL_REQUEST, super::SETTINGS_KINDS, super::SETTINGS_APPROVED_DESKTOP),
+        SettingId::NotifyTitles => setting(super::SETTINGS_SHOW_TITLES, super::SETTINGS_CONTENT, super::SETTINGS_PRIVACY_LOCK_SCREEN),
+        SettingId::NotifyQuietHours => setting(super::SETTINGS_QUIET_HOURS, super::SETTINGS_QUIET_HOURS, super::SETTINGS_DO_NOT_DISTURB_NIGHT),
+        SettingId::NotifyQuietFrom => setting(super::SETTINGS_QUIET_FROM, super::SETTINGS_QUIET_HOURS, super::SETTINGS_TIME),
+        SettingId::NotifyQuietUntil => setting(super::SETTINGS_QUIET_UNTIL, super::SETTINGS_QUIET_HOURS, super::SETTINGS_TIME),
+        SettingId::NotifyNightSummaryAt => setting(super::SETTINGS_NIGHT_BUILD_SUMMARY_AT, super::SETTINGS_QUIET_HOURS, super::SETTINGS_TIME_PROGRAMME),
+        SettingId::Density => setting(super::SETTINGS_ROW_DENSITY, super::SETTINGS_LAYOUT, ""),
+        SettingId::Theme => setting(super::SETTINGS_THEME, super::SETTINGS_COLOUR, super::SETTINGS_DARK_LIGHT_MODE_COLOUR_SCHEME),
+        SettingId::Accent => setting(super::SETTINGS_ACCENT, super::SETTINGS_COLOUR, super::SETTINGS_COLOR_HIGHLIGHT),
+        SettingId::SyntaxScheme => setting(super::SETTINGS_SYNTAX_COLOUR_SCHEME, super::SETTINGS_SYNTAX_HIGHLIGHTING, super::SETTINGS_CODE_HIGHLIGHT_TOKENS_THEME),
+        SettingId::SyntaxColors => setting(super::SETTINGS_SYNTAX_COLOUR_OVERRIDES, super::SETTINGS_SYNTAX_HIGHLIGHTING, super::SETTINGS_CODE_HIGHLIGHT_OVERRIDE_LANGUAGE_TOKEN),
+        SettingId::FontSizePx => setting(super::SETTINGS_FONT_SIZE, super::SETTINGS_TEXT, super::SETTINGS_TEXT_SIZE_TYPE),
+        SettingId::ScalePercent => setting(super::SETTINGS_INTERFACE_SCALE, super::SETTINGS_TEXT, super::SETTINGS_ZOOM_DPI),
+        SettingId::GraphHoverLineage => setting(super::SETTINGS_GRAPH_HOVER_HIGHLIGHT, super::SETTINGS_LAYOUT, super::SETTINGS_HISTORY_LINEAGE_DIM),
+        SettingId::MarkAgentCommits => setting(super::SETTINGS_MARK_COMMITS_WRITTEN_BY_AGENTS, super::SETTINGS_LAYOUT, super::SETTINGS_AGENT_RUN_ICON_AUTHOR),
+        SettingId::DiffLayout => setting(super::SETTINGS_DIFF_LAYOUT, "Diff", super::SETTINGS_SPLIT_UNIFIED_SIDE_BY_SIDE),
+        SettingId::DiffScope => setting(super::SETTINGS_DIFF_VIEW, "Diff", super::SETTINGS_SCROLLING_PER_FILE_ALL_FILES),
+        SettingId::AfterReviewSubmit => setting(super::SETTINGS_AFTER_SUBMITTING_A_REVIEW, "Review", super::SETTINGS_CLOSE_NEXT_PULL_REQUEST_SUBMIT_KEEP),
+        SettingId::ReviewOrder => setting(super::SETTINGS_REVIEW_ORDER, super::SETTINGS_ORDERING, ""),
+        SettingId::DependencyNetworkMode => setting(super::SETTINGS_ADVISORY_LOOKUPS, super::SETTINGS_SCANNING, ""),
+        SettingId::EnabledEcosystems => setting(super::SETTINGS_ECOSYSTEMS, super::SETTINGS_SCANNING, ""),
+        SettingId::SyncCadenceHours => setting(super::SETTINGS_SYNC_CADENCE, super::SETTINGS_ADVISORY_DATA, ""),
+        SettingId::CorpusBudgetBytes => setting(super::SETTINGS_CORPUS_BUDGET, super::SETTINGS_ADVISORY_DATA, ""),
+        SettingId::DefaultIntegration => setting(super::SETTINGS_DEFAULT_INTEGRATION, super::SETTINGS_BRANCH_INTEGRATION, ""),
+        SettingId::ShowIntegrationChoiceMenu => setting(super::SETTINGS_SHOW_CHOICE_MENU, super::SETTINGS_BRANCH_INTEGRATION, ""),
+        SettingId::OfflineQuotaBytes => setting(super::SETTINGS_OFFLINE_STORAGE_QUOTA, "Offline", super::SETTINGS_DISK_SPACE_SNAPSHOTS),
+        SettingId::ShowEngineMetrics => setting(super::SETTINGS_STORAGE_ENGINE_METRICS, super::SETTINGS_STATUS_BAR, super::SETTINGS_FOOTER_TELEMETRY_QUEUE_LATENCY),
+        SettingId::KeyboardBindings => setting(super::SETTINGS_SHORTCUTS, super::SETTINGS_SHORTCUTS, super::SETTINGS_HOTKEYS_KEYBINDINGS_CHORDS),
+        SettingId::ReviewerCli => setting(super::SETTINGS_REVIEWER_CLI, super::SETTINGS_AGENT_CLIS, ""),
+        SettingId::FeatureCli => setting(super::SETTINGS_FEATURE_CLI, super::SETTINGS_AGENT_CLIS, ""),
+        SettingId::ConflictCli => setting(super::SETTINGS_CONFLICT_CLI, super::SETTINGS_AGENT_CLIS, ""),
+        SettingId::CodexModel => setting(super::SETTINGS_CODEX_MODEL, super::SETTINGS_MODELS, ""),
+        SettingId::ClaudeCodeModel => setting(super::SETTINGS_CLAUDE_CODE_MODEL, super::SETTINGS_MODELS, ""),
+        SettingId::AntigravityModel => setting(super::SETTINGS_ANTIGRAVITY_MODEL, super::SETTINGS_MODELS, super::SETTINGS_GOOGLE_GEMINI),
+        SettingId::MaxConcurrentAgents => setting(super::SETTINGS_CONCURRENT_AGENTS, super::SETTINGS_LIMITS, super::SETTINGS_PARALLEL_WORKERS),
+        SettingId::ContinueWithOtherAccountAtLimit => setting(super::SETTINGS_CONTINUE_WITH_ANOTHER_ACCOUNT_AT_A, super::SETTINGS_LIMITS, super::SETTINGS_SUBSCRIPTION_USAGE_SWITCH),
+        SettingId::NetworkPolicy => setting(super::SETTINGS_NETWORK_POLICY, super::SETTINGS_ISOLATION, ""),
+        SettingId::MicrovmScratchRoot => setting(super::SETTINGS_WORKING_FOLDER_FOR_VIRTUAL_MACHINES, super::SETTINGS_ISOLATION, super::SETTINGS_DISK_PATH_FOLDER_DIRECTORY_SCRATCH_ROOT),
+        SettingId::CpuCount => setting("vCPUs", super::SETTINGS_RESOURCE_LIMITS, super::SETTINGS_CORES_PROCESSORS),
+        SettingId::MemoryBytes => setting(super::SETTINGS_MEMORY, super::SETTINGS_RESOURCE_LIMITS, super::SETTINGS_RAM),
+        SettingId::RuntimeSeconds => setting(super::SETTINGS_RUNTIME_LIMIT, super::SETTINGS_RESOURCE_LIMITS, ""),
+        SettingId::OutputBytes => setting(super::SETTINGS_OUTPUT_LIMIT, super::SETTINGS_RESOURCE_LIMITS, ""),
+        SettingId::WorktreeParentTemplate => setting(super::SETTINGS_PARENT_DIRECTORY, super::SETTINGS_CREATION, super::SETTINGS_FOLDER_PATH_DIRECTORY),
+        SettingId::WorktreeBranchPrefix => setting(super::SETTINGS_BRANCH_PREFIX, super::SETTINGS_CREATION, ""),
+        SettingId::StructuralMerge => setting(super::SETTINGS_STRUCTURAL_MERGE, super::SETTINGS_MERGING, ""),
+        SettingId::PullRequestsAutomaticSync => setting(super::SETTINGS_AUTOMATIC_SYNC, super::SETTINGS_SYNCHRONISATION, ""),
     }
 }
 
-pub const fn choice_label(choice: SettingChoice) -> &'static str {
+pub fn choice_label(choice: SettingChoice) -> &'static str {
     match choice {
-        SettingChoice::ActiveRepository => "Open repository only",
-        SettingChoice::AllRepositories => "All open tabs",
-        SettingChoice::FiveMinutes => "5 minutes",
-        SettingChoice::FifteenMinutes => "15 minutes",
-        SettingChoice::SixtyMinutes => "60 minutes",
-        SettingChoice::Compact => "Compact",
+        SettingChoice::ActiveRepository => super::SETTINGS_OPEN_REPOSITORY_ONLY.as_str(),
+        SettingChoice::AllRepositories => super::SETTINGS_ALL_OPEN_TABS.as_str(),
+        SettingChoice::FiveMinutes => super::SETTINGS_5_MINUTES.as_str(),
+        SettingChoice::FifteenMinutes => super::SETTINGS_15_MINUTES.as_str(),
+        SettingChoice::SixtyMinutes => super::SETTINGS_60_MINUTES.as_str(),
+        SettingChoice::Compact => super::SETTINGS_COMPACT.as_str(),
         SettingChoice::Comfortable => "Standard",
-        SettingChoice::Spacious => "Spacious",
+        SettingChoice::Spacious => super::SETTINGS_SPACIOUS.as_str(),
         SettingChoice::System => "System",
-        SettingChoice::Light => "Light",
-        SettingChoice::Dark => "Dark",
-        SettingChoice::Classic => "Classic",
-        SettingChoice::Vivid => "Vivid",
-        SettingChoice::Muted => "Muted",
-        SettingChoice::Violet => "Violet",
-        SettingChoice::Blue => "Blue",
-        SettingChoice::Teal => "Teal",
-        SettingChoice::Rose => "Rose",
-        SettingChoice::Amber => "Amber",
-        SettingChoice::Ancestors => "Ancestors only",
-        SettingChoice::Descendants => "Descendants only",
-        SettingChoice::Both => "Ancestors and descendants",
-        SettingChoice::Unified => "Unified",
-        SettingChoice::Split => "Split",
-        SettingChoice::PerFile => "Diff per file",
-        SettingChoice::Scrolling => "Scrolling diff",
-        SettingChoice::OpenNextReview => "Open next PR",
-        SettingChoice::CloseReview => "Close review",
-        SettingChoice::KeepReviewOpen => "Keep review open",
-        SettingChoice::FastForwardOrMerge => "Fast-forward or merge",
-        SettingChoice::Merge => "Merge commit",
+        SettingChoice::English => super::SETTINGS_LANGUAGE_ENGLISH.as_str(),
+        SettingChoice::German => super::SETTINGS_LANGUAGE_GERMAN.as_str(),
+        SettingChoice::Light => super::SETTINGS_LIGHT.as_str(),
+        SettingChoice::Dark => super::SETTINGS_DARK.as_str(),
+        SettingChoice::Classic => super::SETTINGS_CLASSIC.as_str(),
+        SettingChoice::Vivid => super::SETTINGS_VIVID.as_str(),
+        SettingChoice::Muted => super::SETTINGS_MUTED.as_str(),
+        SettingChoice::Violet => super::SETTINGS_VIOLET.as_str(),
+        SettingChoice::Blue => super::SETTINGS_BLUE.as_str(),
+        SettingChoice::Teal => super::SETTINGS_TEAL.as_str(),
+        SettingChoice::Rose => super::SETTINGS_ROSE.as_str(),
+        SettingChoice::Amber => super::SETTINGS_AMBER.as_str(),
+        SettingChoice::Ancestors => super::SETTINGS_ANCESTORS_ONLY.as_str(),
+        SettingChoice::Descendants => super::SETTINGS_DESCENDANTS_ONLY.as_str(),
+        SettingChoice::Both => super::SETTINGS_ANCESTORS_AND_DESCENDANTS.as_str(),
+        SettingChoice::Unified => super::SETTINGS_UNIFIED.as_str(),
+        SettingChoice::Split => super::SETTINGS_SPLIT.as_str(),
+        SettingChoice::PerFile => super::SETTINGS_DIFF_PER_FILE.as_str(),
+        SettingChoice::Scrolling => super::SETTINGS_SCROLLING_DIFF.as_str(),
+        SettingChoice::OpenNextReview => super::SETTINGS_OPEN_NEXT_PR.as_str(),
+        SettingChoice::CloseReview => super::SETTINGS_CLOSE_REVIEW.as_str(),
+        SettingChoice::KeepReviewOpen => super::SETTINGS_KEEP_REVIEW_OPEN.as_str(),
+        SettingChoice::FastForwardOrMerge => super::SETTINGS_FAST_FORWARD_OR_MERGE.as_str(),
+        SettingChoice::Merge => super::SETTINGS_MERGE_COMMIT.as_str(),
         SettingChoice::Rebase => "Rebase",
         SettingChoice::Codex => "Codex",
         SettingChoice::ClaudeCode => "Claude Code",
-        SettingChoice::FailedChecks => "Only failed",
-        SettingChoice::EveryCheck => "Every result",
-        SettingChoice::Ask => "Ask me",
-        SettingChoice::On => "On",
-        SettingChoice::Off => "Off",
-        SettingChoice::Account => "Account relay",
-        SettingChoice::Own => "Own address",
-        SettingChoice::Allowlist => "Allowlist",
+        SettingChoice::FailedChecks => super::SETTINGS_ONLY_FAILED.as_str(),
+        SettingChoice::EveryCheck => super::SETTINGS_EVERY_RESULT.as_str(),
+        SettingChoice::Ask => super::SETTINGS_ASK_ME.as_str(),
+        SettingChoice::On => super::SETTINGS_ON.as_str(),
+        SettingChoice::Off => super::SETTINGS_OFF.as_str(),
+        SettingChoice::Account => super::SETTINGS_ACCOUNT_RELAY.as_str(),
+        SettingChoice::Own => super::SETTINGS_OWN_ADDRESS.as_str(),
+        SettingChoice::Allowlist => super::SETTINGS_ALLOWLIST.as_str(),
         SettingChoice::Offline => "Offline",
         SettingChoice::Online => "Online",
         SettingChoice::OpenPgp => "OpenPGP",
@@ -229,29 +167,29 @@ pub fn invalid_group(scope: SettingScope) -> &'static str {
     }
 }
 
-pub fn category_label(category: SettingCategory) -> &'static str {
+pub fn category_label(category: SettingCategory) -> ::texts::Caption {
     match category {
-        SettingCategory::General => "General",
-        SettingCategory::Appearance => "Appearance",
-        SettingCategory::Git => "Git",
-        SettingCategory::PullRequests => "Pull requests",
-        SettingCategory::Review => "Review",
-        SettingCategory::Dependencies => "Dependencies",
-        SettingCategory::Performance => "Performance",
-        SettingCategory::Keyboard => "Keyboard",
-        SettingCategory::Agents => "Agents",
-        SettingCategory::Sandboxing => "Sandboxing",
-        SettingCategory::Worktrees => "Worktrees",
-        SettingCategory::Notifications => "Notifications",
+        SettingCategory::General => super::SETTINGS_GENERAL.into(),
+        SettingCategory::Appearance => super::SETTINGS_APPEARANCE.into(),
+        SettingCategory::Git => "Git".into(),
+        SettingCategory::PullRequests => super::SETTINGS_PULL_REQUESTS.into(),
+        SettingCategory::Review => "Review".into(),
+        SettingCategory::Dependencies => super::SETTINGS_DEPENDENCIES.into(),
+        SettingCategory::Performance => super::SETTINGS_PERFORMANCE.into(),
+        SettingCategory::Keyboard => super::SETTINGS_KEYBOARD.into(),
+        SettingCategory::Agents => "Agents".into(),
+        SettingCategory::Sandboxing => "Sandboxing".into(),
+        SettingCategory::Worktrees => "Worktrees".into(),
+        SettingCategory::Notifications => super::SETTINGS_NOTIFICATIONS.into(),
     }
 }
 
 pub fn group_label(group: SettingGroup) -> &'static str {
     match group {
-        SettingGroup::Application => "Application",
+        SettingGroup::Application => super::SETTINGS_APPLICATION.as_str(),
         SettingGroup::Git => "Git",
-        SettingGroup::Connections => "Connections",
-        SettingGroup::Orchestration => "Orchestration",
+        SettingGroup::Connections => super::SETTINGS_CONNECTIONS.as_str(),
+        SettingGroup::Orchestration => super::SETTINGS_ORCHESTRATION.as_str(),
         SettingGroup::System => "System",
     }
 }
@@ -263,19 +201,23 @@ pub fn ecosystem_label(ecosystem: Ecosystem) -> &'static str {
         Ecosystem::NuGet => "NuGet",
         Ecosystem::PyPi => "PyPI",
         Ecosystem::Go => "Go",
-        Ecosystem::Maven => "Maven and Gradle",
+        Ecosystem::Maven => super::SETTINGS_MAVEN_AND_GRADLE.as_str(),
         Ecosystem::Conan => "Conan",
         Ecosystem::Vcpkg => "vcpkg",
-        Ecosystem::Other => "Other (from SBOM files)",
+        Ecosystem::Other => super::SETTINGS_OTHER_FROM_SBOM_FILES.as_str(),
     }
 }
 
-pub const fn page_section_title(page: ManagedPage, scope: SettingScope) -> Option<&'static str> {
+pub fn page_section_title(page: ManagedPage, scope: SettingScope) -> Option<&'static str> {
     match (page, scope) {
-        (ManagedPage::EngineRemotes, SettingScope::Global) => Some("Approved remote hosts"),
-        (ManagedPage::EngineRemotes, SettingScope::Repository) => Some("Repository remotes"),
-        (ManagedPage::GuestImage, _) => Some("Image status"),
-        (ManagedPage::About, _) => Some("This installation"),
+        (ManagedPage::EngineRemotes, SettingScope::Global) => {
+            Some(super::SETTINGS_APPROVED_REMOTE_HOSTS.as_str())
+        }
+        (ManagedPage::EngineRemotes, SettingScope::Repository) => {
+            Some(super::SETTINGS_REPOSITORY_REMOTES.as_str())
+        }
+        (ManagedPage::GuestImage, _) => Some(super::SETTINGS_IMAGE_STATUS.as_str()),
+        (ManagedPage::About, _) => Some(super::SETTINGS_THIS_INSTALLATION.as_str()),
         (
             ManagedPage::GitAccounts
             | ManagedPage::TeamSpace
@@ -289,63 +231,46 @@ pub const fn page_section_title(page: ManagedPage, scope: SettingScope) -> Optio
     }
 }
 
-pub const SIGNING_LOAD_FAILED: &str = "Commit signing settings could not be loaded";
-pub const JOB_LOADING_SIGNING: &str = "Reading commit signing settings";
-pub const SIGNING_EFFECTIVE_GROUP: &str = "Active repository";
-pub const SIGNING_NO_REPOSITORY: &str = "No repository open";
-pub const SIGNING_DEFAULT_SOURCE: &str = "default";
-
-pub fn signing_label(key: SigningKey) -> &'static str {
+pub fn signing_label(key: SigningKey) -> ::texts::Caption {
     match key {
-        SigningKey::Format => "Signature format",
-        SigningKey::Key => "Signing key",
-        SigningKey::CommitSign => "Sign commits",
-        SigningKey::TagSign => "Sign tags",
-        SigningKey::GpgProgram => "GPG program",
-        SigningKey::SshProgram => "SSH signing program",
+        SigningKey::Format => super::SETTINGS_SIGNATURE_FORMAT.into(),
+        SigningKey::Key => super::SETTINGS_SIGNING_KEY.into(),
+        SigningKey::CommitSign => super::SETTINGS_SIGN_COMMITS.into(),
+        SigningKey::TagSign => super::SETTINGS_SIGN_TAGS.into(),
+        SigningKey::GpgProgram => super::SETTINGS_GPG_PROGRAM.into(),
+        SigningKey::SshProgram => super::SETTINGS_SSH_SIGNING_PROGRAM.into(),
     }
 }
 
 pub fn signing_effective(effective: &SourcedSigningValue) -> String {
     let value = match &effective.value {
         Some(value) => value.as_str(),
-        None => VALUE_UNSET,
+        None => VALUE_UNSET.as_str(),
     };
     let source = match &effective.level {
         Some(level) => level.as_str(),
-        None => SIGNING_DEFAULT_SOURCE,
+        None => SIGNING_DEFAULT_SOURCE.as_str(),
     };
     format!("{value} ({source})")
 }
 
-pub const EFFECT_ENABLED: &str = "Enabled";
-pub const EFFECT_DISABLED: &str = "Disabled";
-const PLURAL_SUFFIX: char = 's';
 const SINGULAR_COUNT: u64 = 1;
+const PLURAL_COUNT: u64 = 2;
 
-const fn unit_label(unit: CountUnit) -> &'static str {
+fn counted(unit: CountUnit, value: u64, shown: &str) -> String {
     match unit {
-        CountUnit::Pixels => "px",
-        CountUnit::Percent => "%",
-        CountUnit::Commits => "commits",
-        CountUnit::Agents => "agents",
-        CountUnit::Vcpus => "vCPUs",
+        CountUnit::Pixels => format!("{shown} px"),
+        CountUnit::Percent => format!("{shown} %"),
+        CountUnit::Commits => super::settings_commit_count(shown, value),
+        CountUnit::Agents => super::settings_agent_count(shown, value),
+        CountUnit::Vcpus => super::settings_vcpu_count(shown, value),
     }
 }
 
 pub fn number_value(unit: NumberUnit, value: u64) -> String {
-    let singular = match unit {
-        NumberUnit::Count(count) if value == SINGULAR_COUNT => {
-            unit_label(count).strip_suffix(PLURAL_SUFFIX)
-        }
-        _ => None,
-    };
-    match (unit, singular) {
-        (NumberUnit::Count(_), Some(singular)) => format!("{value} {singular}"),
-        (NumberUnit::Count(count), None) => {
-            format!("{} {}", unit.format(value), unit_label(count))
-        }
-        (NumberUnit::Duration(_) | NumberUnit::Bytes, _) => unit.format(value),
+    match unit {
+        NumberUnit::Count(count) => counted(count, value, &unit.format(value)),
+        NumberUnit::Duration(_) | NumberUnit::Bytes => unit.format(value),
     }
 }
 
@@ -355,7 +280,7 @@ fn without_suffix<'a>(text: &'a str, suffix: &str) -> Option<&'a str> {
     text.get(..split).filter(|_| tail.eq_ignore_ascii_case(suffix))
 }
 
-pub fn settings_rejection_summary(reason: SettingsEditRejection) -> &'static str {
+pub fn settings_rejection_summary(reason: SettingsEditRejection) -> ::texts::Text {
     match reason {
         SettingsEditRejection::NumberOutOfRange | SettingsEditRejection::StoredNumberInvalid => {
             SETTINGS_NUMBER_OUT_OF_RANGE
@@ -398,11 +323,9 @@ fn number_digits(unit: NumberUnit, text: &str) -> &str {
     let NumberUnit::Count(count) = unit else {
         return text;
     };
-    let label = unit_label(count);
-    let stripped = [Some(label), label.strip_suffix(PLURAL_SUFFIX)]
+    let stripped = [PLURAL_COUNT, SINGULAR_COUNT]
         .into_iter()
-        .flatten()
-        .find_map(|suffix| without_suffix(text, suffix));
+        .find_map(|value| without_suffix(text, counted(count, value, "").trim()));
     match stripped {
         Some(digits) => digits.trim_end(),
         None => text,
@@ -413,21 +336,12 @@ pub fn number_range(bounds: &NumberBounds) -> String {
     format!("{} - {}", bounds.unit.format(bounds.min), number_value(bounds.unit, bounds.max))
 }
 
-pub const APPEARANCE_PREVIEW_TITLE: &str = "Preview";
-pub const APPEARANCE_PREVIEW_TEXT: &str =
-    "The quick brown fox jumps over the lazy dog. Changes show here before they are saved.";
-pub const APPEARANCE_PREVIEW_ACTION: &str = "Primary action";
-
-pub fn overridden_settings(count: usize) -> String {
-    super::plural(count, "overridden setting", "overridden settings")
-}
-
 pub fn breadcrumb(root: &str, group: &str, page: &str) -> String {
     [root, group, page].join(SETTINGS_BREADCRUMB_SEPARATOR)
 }
 
 pub fn search_caption(category: SettingCategory, section: &str) -> String {
-    [category_label(category), section].join(SETTINGS_BREADCRUMB_SEPARATOR)
+    [category_label(category).as_str(), section].join(SETTINGS_BREADCRUMB_SEPARATOR)
 }
 
 pub fn default_toggle(on: bool) -> String {
@@ -435,15 +349,12 @@ pub fn default_toggle(on: bool) -> String {
     format!("{SETTINGS_DEFAULT}: {value}")
 }
 
-pub const fn reset_label(scope: SettingScope) -> &'static str {
+pub const fn reset_label(scope: SettingScope) -> ::texts::Text {
     match scope {
         SettingScope::Global => SETTINGS_RESET_DEFAULT,
         SettingScope::Repository => SETTINGS_RESET_INHERITED,
     }
 }
-
-pub const SYNTAX_RESET: &str = "Reset";
-pub const SYNTAX_HEX_PLACEHOLDER: &str = "#rrggbb";
 
 pub const SYNTAX_LANGUAGE_COPY: [(&str, &str, &str); 17] = [
     (
@@ -477,25 +388,20 @@ pub const SYNTAX_LANGUAGE_COPY: [(&str, &str, &str); 17] = [
     ("make", "Makefile", "build: main.o util.o ; $(CC) -o app $^ # 42"),
 ];
 
-pub const fn syntax_kind_label(kind: SyntaxKind) -> &'static str {
+pub fn syntax_kind_label(kind: SyntaxKind) -> &'static str {
     match kind {
-        SyntaxKind::Keyword => "Keyword",
-        SyntaxKind::String => "String",
-        SyntaxKind::Number => "Number",
-        SyntaxKind::Comment => "Comment",
-        SyntaxKind::Type => "Type",
+        SyntaxKind::Keyword => super::SETTINGS_KEYWORD.as_str(),
+        SyntaxKind::String => super::SETTINGS_STRING.as_str(),
+        SyntaxKind::Number => super::SETTINGS_NUMBER.as_str(),
+        SyntaxKind::Comment => super::SETTINGS_COMMENT.as_str(),
+        SyntaxKind::Type => super::SETTINGS_TYPE.as_str(),
         SyntaxKind::Interface => "Interface",
-        SyntaxKind::Function => "Function",
-        SyntaxKind::Macro => "Macro",
-        SyntaxKind::Property => "Property",
-        SyntaxKind::Attribute => "Attribute",
+        SyntaxKind::Function => super::SETTINGS_FUNCTION.as_str(),
+        SyntaxKind::Macro => super::SETTINGS_MACRO.as_str(),
+        SyntaxKind::Property => super::SETTINGS_PROPERTY.as_str(),
+        SyntaxKind::Attribute => super::SETTINGS_ATTRIBUTE.as_str(),
         SyntaxKind::Tag => "Tag",
-        SyntaxKind::Constant => "Constant",
+        SyntaxKind::Constant => super::SETTINGS_CONSTANT.as_str(),
         SyntaxKind::Label => "Label",
     }
 }
-
-pub const SHARE_TOTALS_ASK_TITLE: &str = "Share weekly totals?";
-pub const SHARE_TOTALS_ASK_WARNING: &str =
-    "The last four weeks go out at once. Every member of the space sees them.";
-pub const SHARE_TOTALS_ASK_CONFIRM: &str = "Share";

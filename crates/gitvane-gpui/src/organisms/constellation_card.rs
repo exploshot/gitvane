@@ -284,7 +284,7 @@ fn open_control(props: &ConstellationCard<'_>) -> Stateful<Div> {
     icon_button(
         constellation_open_id(props.index),
         IconName::Maximize2,
-        copy::CONSTELLATION_OPEN_DIFF,
+        copy::CONSTELLATION_OPEN_DIFF.as_str(),
         IconButtonKind::Compact,
         press(move |_, _, cx| open(cx)),
     )

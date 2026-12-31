@@ -89,7 +89,7 @@ fn section_with_action(
 fn outbox_section(conflicts: &OutboxConflicts<'_>) -> Option<Div> {
     (!conflicts.views.is_empty()).then(|| {
         section(
-            copy::OUTBOX_SECTION,
+            copy::OUTBOX_SECTION.as_str(),
             layout::column(layout::NORMAL).children(
                 conflicts.views.iter().map(|view| outbox_conflict_row(view, conflicts.on_action)),
             ),
@@ -100,7 +100,7 @@ fn outbox_section(conflicts: &OutboxConflicts<'_>) -> Option<Div> {
 fn conversation_section(comments: &[ConversationComment]) -> Option<Div> {
     (!comments.is_empty()).then(|| {
         section(
-            copy::REPO_PR_SECTION_CONVERSATION,
+            copy::REPO_PR_SECTION_CONVERSATION.as_str(),
             layout::column(layout::NORMAL).children(
                 comments
                     .iter()
@@ -193,7 +193,7 @@ fn labels_section(
     let control = PullRequestControl::Labels;
     let blocked = control_block(control, row, bar);
     section(
-        copy::REPO_PR_SECTION_LABELS,
+        copy::REPO_PR_SECTION_LABELS.as_str(),
         layout::column(layout::COMPACT)
             .child(layout::wrap(layout::NORMAL).children(labels.iter().map(|label| {
                 layout::inline(layout::COMPACT)
@@ -202,7 +202,7 @@ fn labels_section(
                         chip.child(icon_button(
                             verdict_id(REPO_PR_LABEL_REMOVE_PREFIX, &label.name),
                             IconName::Minus,
-                            blocked.unwrap_or(copy::PR_ACTION_REMOVE_LABEL),
+                            blocked.unwrap_or(copy::PR_ACTION_REMOVE_LABEL.as_str()),
                             IconButtonKind::Compact,
                             action_press_if(
                                 blocked.is_none(),
@@ -252,7 +252,7 @@ fn reviewers_section(
     let control = PullRequestControl::Reviewers;
     let blocked = control_block(control, row, bar);
     section(
-        copy::REPO_PR_SECTION_REVIEWERS,
+        copy::REPO_PR_SECTION_REVIEWERS.as_str(),
         layout::column(layout::COMPACT)
             .children(reviewers.iter().map(|reviewer| {
                 layout::inline(layout::NORMAL)
@@ -272,7 +272,7 @@ fn reviewers_section(
                                     IconName::Minus,
                                     match blocked {
                                         Some(reason) => reason,
-                                        None => copy::PR_ACTION_REMOVE_REVIEWER,
+                                        None => copy::PR_ACTION_REMOVE_REVIEWER.as_str(),
                                     },
                                     IconButtonKind::Compact,
                                     action_press_if(
@@ -318,7 +318,7 @@ fn side_sections(
         detail
             .branches
             .clone()
-            .map(|branches| section(copy::REPO_PR_SECTION_BRANCHES, body_text(branches))),
+            .map(|branches| section(copy::REPO_PR_SECTION_BRANCHES.as_str(), body_text(branches))),
         detail.checks.clone().map(|checks| {
             let rerun = PullRequestControl::RerunChecks;
             let action = rerun.applies_to(row).then(|| {
@@ -337,10 +337,10 @@ fn side_sections(
         (row.is_open() || !reviewers.is_empty())
             .then(|| reviewers_section(row, bar, &reviewers, on_action)),
         assignees.map(|assignees| {
-            section(copy::REPO_PR_SECTION_ASSIGNEES, assignee_stack(&row.key, assignees))
+            section(copy::REPO_PR_SECTION_ASSIGNEES.as_str(), assignee_stack(&row.key, assignees))
         }),
         Some(section(
-            copy::REPO_PR_SECTION_STACK,
+            copy::REPO_PR_SECTION_STACK.as_str(),
             v_flex()
                 .children(
                     detail.stack_designation.clone().filter(|_| stack_expanded).map(meta_text),
@@ -368,7 +368,7 @@ fn side_sections(
                 .scroll_y("pr-detail-stack"),
         )),
         issue_key_links(REPO_PR_ISSUES_ID, props.issues, props.on_issue)
-            .map(|issues| section(copy::REPO_PR_SECTION_ISSUES, issues)),
+            .map(|issues| section(copy::REPO_PR_SECTION_ISSUES.as_str(), issues)),
     ]
     .into_iter()
     .flatten()
@@ -385,7 +385,7 @@ fn description_section(row: &PullRequestRowView) -> Option<Div> {
         row.head.as_ref().and_then(|head| head.branch.as_deref()),
     );
     Some(section(
-        copy::REPO_PR_SECTION_DESCRIPTION,
+        copy::REPO_PR_SECTION_DESCRIPTION.as_str(),
         div().type_primary().child(images.wrap(REPO_PR_DESCRIPTION_ID, text)),
     ))
 }
@@ -489,7 +489,7 @@ pub fn pull_request_detail(
                 )
                 .hint(SharedString::from(
                     if detail.preview.is_some() || detail.comparison.is_some() {
-                        copy::PREVIEW_OPEN
+                        copy::PREVIEW_OPEN.as_str()
                     } else {
                         unavailable
                     }

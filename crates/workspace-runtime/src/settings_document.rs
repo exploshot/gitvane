@@ -23,6 +23,9 @@ const POINTER_SEPARATOR: &str = "/";
 const DERIVATION_ARROW: &str = "=>";
 const DERIVATIONS_POINTER: &str = "/global/derivations";
 const AGENTS_POINTER: &str = "/agents";
+const GENERAL_POINTER: &str = "/general";
+const LANGUAGE_FIELD: &str = "language";
+const ASK_BEFORE_PASTE_FIELD: &str = "askBeforeMultilinePaste";
 const APPEARANCE_POINTER: &str = "/appearance";
 const MARK_AGENT_COMMITS_FIELD: &str = "markAgentCommits";
 const CONTINUE_WITH_OTHER_ACCOUNT_FIELD: &str = "continueWithOtherAccountAtLimit";
@@ -179,29 +182,49 @@ fn json(value: &impl Serialize) -> Result<Value> {
     serde_json::to_value(value).map_err(|error| Error::Validation { reason: error.to_string() })
 }
 
+fn filled(
+    document: &mut Value,
+    id: SettingId,
+    pointer: &str,
+    field: &str,
+    default: Value,
+) -> Result<()> {
+    document
+        .pointer_mut(pointer)
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| refusal(id.key(), SettingsEditRejection::MissingSlot))?
+        .entry(field)
+        .or_insert(default);
+    Ok(())
+}
+
 fn app_json(settings: &AppSettings) -> Result<Value> {
     let mut document = json(settings)?;
-    let model = SettingId::AntigravityModel.key();
-    document
-        .pointer_mut(AGENTS_POINTER)
-        .and_then(Value::as_object_mut)
-        .ok_or_else(|| refusal(model, SettingsEditRejection::MissingSlot))?
-        .entry(ANTIGRAVITY_MODEL_FIELD)
-        .or_insert(Value::Null);
-    let mark = SettingId::MarkAgentCommits.key();
-    document
-        .pointer_mut(APPEARANCE_POINTER)
-        .and_then(Value::as_object_mut)
-        .ok_or_else(|| refusal(mark, SettingsEditRejection::MissingSlot))?
-        .entry(MARK_AGENT_COMMITS_FIELD)
-        .or_insert(Value::Bool(false));
-    let another_account = SettingId::ContinueWithOtherAccountAtLimit.key();
-    document
-        .pointer_mut(AGENTS_POINTER)
-        .and_then(Value::as_object_mut)
-        .ok_or_else(|| refusal(another_account, SettingsEditRejection::MissingSlot))?
-        .entry(CONTINUE_WITH_OTHER_ACCOUNT_FIELD)
-        .or_insert(Value::Bool(false));
+    let language = Value::from(SettingChoice::System.value());
+    for (id, pointer, field, default) in [
+        (SettingId::Language, GENERAL_POINTER, LANGUAGE_FIELD, language),
+        (
+            SettingId::AskBeforeMultilinePaste,
+            GENERAL_POINTER,
+            ASK_BEFORE_PASTE_FIELD,
+            Value::Bool(true),
+        ),
+        (SettingId::AntigravityModel, AGENTS_POINTER, ANTIGRAVITY_MODEL_FIELD, Value::Null),
+        (
+            SettingId::MarkAgentCommits,
+            APPEARANCE_POINTER,
+            MARK_AGENT_COMMITS_FIELD,
+            Value::Bool(false),
+        ),
+        (
+            SettingId::ContinueWithOtherAccountAtLimit,
+            AGENTS_POINTER,
+            CONTINUE_WITH_OTHER_ACCOUNT_FIELD,
+            Value::Bool(false),
+        ),
+    ] {
+        filled(&mut document, id, pointer, field, default)?;
+    }
     Ok(document)
 }
 

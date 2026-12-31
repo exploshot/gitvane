@@ -80,7 +80,7 @@ pub struct RebaseDraft {
     dirty: bool,
 }
 
-pub fn action_label(action: RebaseAction) -> &'static str {
+pub fn action_label(action: RebaseAction) -> ::texts::Text {
     match action {
         RebaseAction::Pick => copy::REBASE_PICK,
         RebaseAction::Reword => copy::REBASE_REWORD,
@@ -220,7 +220,7 @@ impl RebaseDraft {
                     Some(subject) => subject,
                     None => short.clone(),
                 };
-                RebasePreviewRow { label: action_label(step.action), short, message }
+                RebasePreviewRow { label: action_label(step.action).as_str(), short, message }
             })
             .collect();
         rows.reverse();
@@ -251,7 +251,7 @@ impl RebaseDraft {
                     author: step.author.clone(),
                     when: self.labels.get(&step.commit_oid).and_then(|label| label.date.clone()),
                     selected: self.selected == Some(index),
-                    label: action_label(step.action),
+                    label: action_label(step.action).as_str(),
                     folds: matches!(step.action, RebaseAction::Squash | RebaseAction::Fixup),
                     dropped: matches!(step.action, RebaseAction::Drop),
                     message: step.message.clone().filter(|_| step.action == RebaseAction::Reword),
@@ -399,8 +399,8 @@ impl RebaseDraft {
         }
         Ok(OperationPlan {
             operations: vec![MutationOperation::ExecuteRebase { plan: self.plan.clone() }],
-            job: copy::JOB_REBASING,
-            failure: copy::REBASE_FAILED,
+            job: copy::JOB_REBASING.as_str(),
+            failure: copy::REBASE_FAILED.as_str(),
         })
     }
 }

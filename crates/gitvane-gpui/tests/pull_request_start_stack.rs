@@ -60,7 +60,7 @@ fn the_pull_request_bar_starts_a_stack_from_the_pull_request_branch() {
     row.head = None;
     assert!(matches!(
         bar.apply(PullRequestBarAction::StartStack, &row, true),
-        PullRequestBarEffect::Refused(reason) if reason == copy::PR_START_STACK_UNAVAILABLE
+        PullRequestBarEffect::Refused(reason) if reason == copy::PR_START_STACK_UNAVAILABLE.as_str()
     ));
 }
 

@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gitvane_core::explain::{
-    ExplainMaterialRequest, PreparedExplainRequest, gather_explain_material, link_spans,
-    prepare_explain, save_explain_answer, saved_explain_answer, send_explain,
+    ExplainMaterialRequest, PreparedExplainRequest, answer_instruction, gather_explain_material,
+    link_spans, prepare_explain, save_explain_answer, saved_explain_answer, send_explain,
 };
 use shared_errors::{Error, ExplainRefusal};
 use shared_types::ai_help::{AI_HELP_MAX_ANSWER_BYTES, MaterialOmission};
@@ -15,6 +15,7 @@ use shared_types::{
     CommitNode, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, DiffTarget,
     GraphPage, Signature,
 };
+use texts::Language;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 fn signature(email: &str) -> Signature {
@@ -701,4 +702,12 @@ async fn a_secret_looking_path_filter_is_not_named_in_the_material() {
             .iter()
             .all(|candidate| !String::from_utf8_lossy(&candidate.content).contains(".env"))
     );
+}
+
+#[test]
+fn an_explanation_is_asked_for_in_the_app_language() {
+    let english = answer_instruction("Explain.", Language::English);
+    let german = answer_instruction("Explain.", Language::German);
+    assert_eq!(english, "Explain.");
+    assert!(german.starts_with("Explain.") && german.contains("in German"), "{german}");
 }

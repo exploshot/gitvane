@@ -45,15 +45,16 @@ const FIRST_MAINLINE_PARENT: u32 = 1;
 const ROOT_PARENT_COUNT: usize = 0;
 const MERGE_PARENT_COUNT: usize = 1;
 const SINGLE_PARENT_COUNT: usize = 1;
-const NAME_STAGES: &[&str] = &[];
-const TAG_STAGES: &[&str] = &[copy::PROMPT_CREATE_TAG];
-const ANNOTATED_TAG_STAGES: &[&str] = &[copy::PROMPT_CREATE_TAG, copy::PROMPT_TAG_ANNOTATION];
-const WORKTREE_STAGES: &[&str] = &[copy::PROMPT_WORKTREE_NAME, copy::PROMPT_WORKTREE_PATH];
-const COMPARE_STAGES: &[&str] = &[copy::PROMPT_COMPARE_TARGET];
-const EDIT_MESSAGE_STAGES: &[&str] = &[copy::PROMPT_EDIT_MESSAGE];
-const PASTE_PATCH_STAGES: &[&str] = &[copy::PROMPT_PASTE_PATCH];
-const RENAME_STAGES: &[&str] = &[copy::PROMPT_RENAME];
-const UPSTREAM_STAGES: &[&str] = &[copy::PROMPT_SET_UPSTREAM];
+const NAME_STAGES: &[::texts::Text] = &[];
+const TAG_STAGES: &[::texts::Text] = &[copy::PROMPT_CREATE_TAG];
+const ANNOTATED_TAG_STAGES: &[::texts::Text] =
+    &[copy::PROMPT_CREATE_TAG, copy::PROMPT_TAG_ANNOTATION];
+const WORKTREE_STAGES: &[::texts::Text] = &[copy::PROMPT_WORKTREE_NAME, copy::PROMPT_WORKTREE_PATH];
+const COMPARE_STAGES: &[::texts::Text] = &[copy::PROMPT_COMPARE_TARGET];
+const EDIT_MESSAGE_STAGES: &[::texts::Text] = &[copy::PROMPT_EDIT_MESSAGE];
+const PASTE_PATCH_STAGES: &[::texts::Text] = &[copy::PROMPT_PASTE_PATCH];
+const RENAME_STAGES: &[::texts::Text] = &[copy::PROMPT_RENAME];
+const UPSTREAM_STAGES: &[::texts::Text] = &[copy::PROMPT_SET_UPSTREAM];
 
 #[derive(Debug, Clone)]
 pub enum Inspection<T> {
@@ -65,8 +66,8 @@ pub enum Inspection<T> {
 impl<T> Inspection<T> {
     fn check(&self, check: impl Fn(&T) -> Option<&'static str>) -> Option<&'static str> {
         match self {
-            Self::Inspecting => Some(copy::MENU_REASON_INSPECTING),
-            Self::Failed => Some(copy::MENU_REASON_INSPECT_FAILED),
+            Self::Inspecting => Some(copy::MENU_REASON_INSPECTING.as_str()),
+            Self::Failed => Some(copy::MENU_REASON_INSPECT_FAILED.as_str()),
             Self::Ready(value) => check(value),
         }
     }
@@ -315,128 +316,128 @@ pub struct FolderDeletion {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum ContextCommand {
-        Checkout => (copy::MENU_CHECKOUT, "checkout"),
-        CheckoutCommit => (copy::MENU_CHECKOUT_COMMIT, "checkout-commit"),
-        Merge => (copy::MENU_MERGE_INTO_CURRENT, "merge"),
+        Checkout => (copy::MENU_CHECKOUT.as_str(), "checkout"),
+        CheckoutCommit => (copy::MENU_CHECKOUT_COMMIT.as_str(), "checkout-commit"),
+        Merge => (copy::MENU_MERGE_INTO_CURRENT.as_str(), "merge"),
         MergeFastForwardOnly => (
-            copy::MENU_MERGE_FAST_FORWARD_ONLY,
+            copy::MENU_MERGE_FAST_FORWARD_ONLY.as_str(),
             "merge-ff-only",
         ),
-        Rebase => (copy::MENU_REBASE_CURRENT_ONTO, "rebase"),
-        Rename => (copy::MENU_RENAME_BRANCH, "rename"),
-        Delete => (copy::MENU_DELETE_BRANCH, "delete"),
-        DeleteRemote => (copy::MENU_DELETE_REMOTE_BRANCH, "delete-remote"),
-        DeleteTag => (copy::MENU_DELETE_TAG, "delete-tag"),
-        SetUpstream => (copy::MENU_SET_UPSTREAM, "set-upstream"),
-        Push => (copy::MENU_PUSH, "push"),
-        PushTag => (copy::MENU_PUSH_TAG, "push-tag"),
-        Pull => (copy::MENU_PULL, "pull"),
-        CreateTag => (copy::MENU_CREATE_TAG, "create-tag"),
+        Rebase => (copy::MENU_REBASE_CURRENT_ONTO.as_str(), "rebase"),
+        Rename => (copy::MENU_RENAME_BRANCH.as_str(), "rename"),
+        Delete => (copy::MENU_DELETE_BRANCH.as_str(), "delete"),
+        DeleteRemote => (copy::MENU_DELETE_REMOTE_BRANCH.as_str(), "delete-remote"),
+        DeleteTag => (copy::MENU_DELETE_TAG.as_str(), "delete-tag"),
+        SetUpstream => (copy::MENU_SET_UPSTREAM.as_str(), "set-upstream"),
+        Push => (copy::MENU_PUSH.as_str(), "push"),
+        PushTag => (copy::MENU_PUSH_TAG.as_str(), "push-tag"),
+        Pull => (copy::MENU_PULL.as_str(), "pull"),
+        CreateTag => (copy::MENU_CREATE_TAG.as_str(), "create-tag"),
         CreateAnnotatedTag => (
-            copy::MENU_CREATE_ANNOTATED_TAG,
+            copy::MENU_CREATE_ANNOTATED_TAG.as_str(),
             "create-annotated-tag",
         ),
-        CreateWorktree => (copy::MENU_CREATE_WORKTREE, "create-worktree"),
-        EditMessage => (copy::MENU_EDIT_MESSAGE, "edit-message"),
-        DropCommit => (copy::MENU_DROP_COMMIT, "drop-commit"),
-        MoveDown => (copy::MENU_MOVE_DOWN, "move-down"),
-        MoveUp => (copy::MENU_MOVE_UP, "move-up"),
-        CreateBranch => (copy::MENU_CREATE_BRANCH, "create-branch"),
-        CopyName => (copy::MENU_COPY_NAME, "copy-name"),
-        CopySha => (copy::MENU_COPY_SHA, "copy-sha"),
-        Revert => (copy::MENU_REVERT, "revert"),
-        ResetCurrent => (copy::MENU_RESET_CURRENT, "reset-current"),
-        ResetSoft => (copy::MENU_RESET_SOFT, "reset-soft"),
-        ResetMixed => (copy::MENU_RESET_MIXED, "reset-mixed"),
-        ResetHard => (copy::MENU_RESET_HARD, "reset-hard"),
-        ApplyStash => (copy::MENU_APPLY_STASH, "apply-stash"),
-        PopStash => (copy::MENU_POP_STASH, "pop-stash"),
-        DropStash => (copy::MENU_DROP_STASH, "drop-stash"),
-        OpenDiff => (copy::MENU_OPEN_DIFF, "open-diff"),
-        CopyPath => (copy::MENU_COPY_PATH, "copy-path"),
-        OpenDefault => (copy::MENU_OPEN_DEFAULT, "open-default"),
-        RevealFile => (copy::MENU_REVEAL_FILE, "reveal-file"),
-        PurgeHistory => (copy::MENU_PURGE_HISTORY, "purge-history"),
-        OpenIssue => (copy::MENU_OPEN_ISSUE, "open-issue"),
-        StartWork => (copy::ISSUE_START_WORK, "start-work"),
-        GiveToAgent => (copy::ISSUE_GIVE_TO_AGENT, "give-to-agent"),
-        CopyKey => (copy::MENU_COPY_KEY, "copy-key"),
-        SelectCommit => (copy::MENU_SELECT_COMMIT, "select-commit"),
-        Bisect => (copy::BISECT_COMMIT_MENU_ACTION, "bisect"),
-        CiRuns => (copy::CI_COMMIT_MENU_ACTION, "ci-runs"),
-        Explain => (copy::MENU_EXPLAIN, "explain"),
-        CherryPick => (copy::OPS_CHERRY_PICK, "cherry-pick"),
-        RebaseFromHere => (copy::MENU_REBASE_FROM_HERE, "rebase-from-here"),
-        CompareWorkdir => (copy::MENU_COMPARE_WORKDIR, "compare-workdir"),
-        PinToLeft => (copy::MENU_PIN_TO_LEFT, "pin-to-left"),
-        UnpinFromLeft => (copy::MENU_UNPIN_FROM_LEFT, "unpin-from-left"),
-        HideRef => (copy::MENU_HIDE_REF, "hide-ref"),
-        ShowRef => (copy::MENU_SHOW_REF, "show-ref"),
-        SoloRef => (copy::MENU_SOLO_REF, "solo-ref"),
-        UnsoloRef => (copy::MENU_UNSOLO_REF, "unsolo-ref"),
-        ApplyPatch => (copy::MENU_APPLY_PATCH, "apply-patch"),
-        PastePatch => (copy::MENU_PASTE_PATCH, "paste-patch"),
-        StartPullRequest => (copy::MENU_START_PULL_REQUEST, "start-pull-request"),
-        ViewPullRequest => (copy::MENU_VIEW_PULL_REQUEST, "view-pull-request"),
+        CreateWorktree => (copy::MENU_CREATE_WORKTREE.as_str(), "create-worktree"),
+        EditMessage => (copy::MENU_EDIT_MESSAGE.as_str(), "edit-message"),
+        DropCommit => (copy::MENU_DROP_COMMIT.as_str(), "drop-commit"),
+        MoveDown => (copy::MENU_MOVE_DOWN.as_str(), "move-down"),
+        MoveUp => (copy::MENU_MOVE_UP.as_str(), "move-up"),
+        CreateBranch => (copy::MENU_CREATE_BRANCH.as_str(), "create-branch"),
+        CopyName => (copy::MENU_COPY_NAME.as_str(), "copy-name"),
+        CopySha => (copy::MENU_COPY_SHA.as_str(), "copy-sha"),
+        Revert => (copy::MENU_REVERT.as_str(), "revert"),
+        ResetCurrent => (copy::MENU_RESET_CURRENT.as_str(), "reset-current"),
+        ResetSoft => (copy::MENU_RESET_SOFT.as_str(), "reset-soft"),
+        ResetMixed => (copy::MENU_RESET_MIXED.as_str(), "reset-mixed"),
+        ResetHard => (copy::MENU_RESET_HARD.as_str(), "reset-hard"),
+        ApplyStash => (copy::MENU_APPLY_STASH.as_str(), "apply-stash"),
+        PopStash => (copy::MENU_POP_STASH.as_str(), "pop-stash"),
+        DropStash => (copy::MENU_DROP_STASH.as_str(), "drop-stash"),
+        OpenDiff => (copy::MENU_OPEN_DIFF.as_str(), "open-diff"),
+        CopyPath => (copy::MENU_COPY_PATH.as_str(), "copy-path"),
+        OpenDefault => (copy::MENU_OPEN_DEFAULT.as_str(), "open-default"),
+        RevealFile => (copy::MENU_REVEAL_FILE.as_str(), "reveal-file"),
+        PurgeHistory => (copy::MENU_PURGE_HISTORY.as_str(), "purge-history"),
+        OpenIssue => (copy::MENU_OPEN_ISSUE.as_str(), "open-issue"),
+        StartWork => (copy::ISSUE_START_WORK.as_str(), "start-work"),
+        GiveToAgent => (copy::ISSUE_GIVE_TO_AGENT.as_str(), "give-to-agent"),
+        CopyKey => (copy::MENU_COPY_KEY.as_str(), "copy-key"),
+        SelectCommit => (copy::MENU_SELECT_COMMIT.as_str(), "select-commit"),
+        Bisect => (copy::BISECT_COMMIT_MENU_ACTION.as_str(), "bisect"),
+        CiRuns => (copy::CI_COMMIT_MENU_ACTION.as_str(), "ci-runs"),
+        Explain => (copy::MENU_EXPLAIN.as_str(), "explain"),
+        CherryPick => (copy::OPS_CHERRY_PICK.as_str(), "cherry-pick"),
+        RebaseFromHere => (copy::MENU_REBASE_FROM_HERE.as_str(), "rebase-from-here"),
+        CompareWorkdir => (copy::MENU_COMPARE_WORKDIR.as_str(), "compare-workdir"),
+        PinToLeft => (copy::MENU_PIN_TO_LEFT.as_str(), "pin-to-left"),
+        UnpinFromLeft => (copy::MENU_UNPIN_FROM_LEFT.as_str(), "unpin-from-left"),
+        HideRef => (copy::MENU_HIDE_REF.as_str(), "hide-ref"),
+        ShowRef => (copy::MENU_SHOW_REF.as_str(), "show-ref"),
+        SoloRef => (copy::MENU_SOLO_REF.as_str(), "solo-ref"),
+        UnsoloRef => (copy::MENU_UNSOLO_REF.as_str(), "unsolo-ref"),
+        ApplyPatch => (copy::MENU_APPLY_PATCH.as_str(), "apply-patch"),
+        PastePatch => (copy::MENU_PASTE_PATCH.as_str(), "paste-patch"),
+        StartPullRequest => (copy::MENU_START_PULL_REQUEST.as_str(), "start-pull-request"),
+        ViewPullRequest => (copy::MENU_VIEW_PULL_REQUEST.as_str(), "view-pull-request"),
         ViewPullRequestChanges => (
-            copy::MENU_VIEW_PULL_REQUEST_CHANGES,
+            copy::MENU_VIEW_PULL_REQUEST_CHANGES.as_str(),
             "view-pull-request-changes",
         ),
         OpenPullRequestInBrowser => (
-            copy::MENU_OPEN_PULL_REQUEST_IN_BROWSER,
+            copy::MENU_OPEN_PULL_REQUEST_IN_BROWSER.as_str(),
             "open-pull-request-in-browser",
         ),
-        CreatePatch => (copy::MENU_CREATE_PATCH, "create-patch"),
-        InspectWorktree => (copy::MENU_INSPECT_WORKTREE, "inspect-worktree"),
-        OpenWorktreeTab => (copy::MENU_OPEN_WORKTREE_TAB, "open-worktree-tab"),
+        CreatePatch => (copy::MENU_CREATE_PATCH.as_str(), "create-patch"),
+        InspectWorktree => (copy::MENU_INSPECT_WORKTREE.as_str(), "inspect-worktree"),
+        OpenWorktreeTab => (copy::MENU_OPEN_WORKTREE_TAB.as_str(), "open-worktree-tab"),
         OpenWorktreeTerminal => (
-            copy::MENU_OPEN_WORKTREE_TERMINAL,
+            copy::MENU_OPEN_WORKTREE_TERMINAL.as_str(),
             "open-worktree-terminal",
         ),
-        RemoveWorktree => (copy::MENU_REMOVE_WORKTREE, "remove-worktree"),
+        RemoveWorktree => (copy::MENU_REMOVE_WORKTREE.as_str(), "remove-worktree"),
         RemoveWorktreeWithBranch => (
-            copy::MENU_REMOVE_WORKTREE_WITH_BRANCH,
+            copy::MENU_REMOVE_WORKTREE_WITH_BRANCH.as_str(),
             "remove-worktree-with-branch",
         ),
-        LockWorktree => (copy::WORKTREE_LOCK, "lock-worktree"),
-        UnlockWorktree => (copy::WORKTREE_UNLOCK, "unlock-worktree"),
-        CompareWorktree => (copy::MENU_COMPARE_WORKTREE, "compare-worktree"),
-        RunAgentHere => (copy::MENU_RUN_AGENT_HERE, "run-agent-here"),
-        StageFile => (copy::MENU_STAGE_FILE, "stage-file"),
-        UnstageFile => (copy::MENU_UNSTAGE_FILE, "unstage-file"),
-        RestoreFile => (copy::MENU_RESTORE_FILE, "restore-file"),
-        StashFiles => (copy::MENU_STASH_FILES, "stash-files"),
+        LockWorktree => (copy::WORKTREE_LOCK.as_str(), "lock-worktree"),
+        UnlockWorktree => (copy::WORKTREE_UNLOCK.as_str(), "unlock-worktree"),
+        CompareWorktree => (copy::MENU_COMPARE_WORKTREE.as_str(), "compare-worktree"),
+        RunAgentHere => (copy::MENU_RUN_AGENT_HERE.as_str(), "run-agent-here"),
+        StageFile => (copy::MENU_STAGE_FILE.as_str(), "stage-file"),
+        UnstageFile => (copy::MENU_UNSTAGE_FILE.as_str(), "unstage-file"),
+        RestoreFile => (copy::MENU_RESTORE_FILE.as_str(), "restore-file"),
+        StashFiles => (copy::MENU_STASH_FILES.as_str(), "stash-files"),
         StashUntrackedFiles => (
-            copy::MENU_STASH_UNTRACKED_FILES,
+            copy::MENU_STASH_UNTRACKED_FILES.as_str(),
             "stash-untracked-files",
         ),
-        IgnoreFile => (copy::MENU_IGNORE_FILE, "ignore-file"),
-        OpenSettings => (copy::REPOSITORY_SETTINGS, "open-settings"),
-        OpenRelease => (copy::PALETTE_ACTION_RELEASE, "open-release"),
-        ExpandAllFolders => (copy::MENU_EXPAND_ALL_FOLDERS, "expand-all-folders"),
+        IgnoreFile => (copy::MENU_IGNORE_FILE.as_str(), "ignore-file"),
+        OpenSettings => (copy::REPOSITORY_SETTINGS.as_str(), "open-settings"),
+        OpenRelease => (copy::PALETTE_ACTION_RELEASE.as_str(), "open-release"),
+        ExpandAllFolders => (copy::MENU_EXPAND_ALL_FOLDERS.as_str(), "expand-all-folders"),
         CollapseAllFolders => (
-            copy::MENU_COLLAPSE_ALL_FOLDERS,
+            copy::MENU_COLLAPSE_ALL_FOLDERS.as_str(),
             "collapse-all-folders",
         ),
-        CopyFolderPrefix => (copy::MENU_COPY_FOLDER_PREFIX, "copy-folder-prefix"),
+        CopyFolderPrefix => (copy::MENU_COPY_FOLDER_PREFIX.as_str(), "copy-folder-prefix"),
         DeleteFolderBranches => (
-            copy::MENU_DELETE_FOLDER_BRANCHES,
+            copy::MENU_DELETE_FOLDER_BRANCHES.as_str(),
             "delete-folder-branches",
         ),
         DeleteFolderRemoteBranches => (
-            copy::MENU_DELETE_FOLDER_REMOTE_BRANCHES,
+            copy::MENU_DELETE_FOLDER_REMOTE_BRANCHES.as_str(),
             "delete-folder-remote-branches",
         ),
-        FetchRemote => (copy::MENU_FETCH_REMOTE, "fetch-remote"),
-        CopyRemoteUrl => (copy::MENU_COPY_REMOTE_URL, "copy-remote-url"),
-        EditRemote => (copy::MENU_EDIT_REMOTE, "edit-remote"),
-        RemoveRemote => (copy::MENU_REMOVE_REMOTE, "remove-remote"),
-        SavedEdit => (copy::SAVED_EDIT, "saved-edit"),
-        SavedMoveUp => (copy::MODEL_ACTION_MOVE_UP, "saved-move-up"),
-        SavedMoveDown => (copy::MODEL_ACTION_MOVE_DOWN, "saved-move-down"),
-        SavedDelete => (copy::SAVED_DELETE, "saved-delete"),
-        AddNote => (copy::MENU_ADD_NOTE, "add-note"),
-        FileNotes => (copy::MENU_FILE_NOTES, "file-notes"),
+        FetchRemote => (copy::MENU_FETCH_REMOTE.as_str(), "fetch-remote"),
+        CopyRemoteUrl => (copy::MENU_COPY_REMOTE_URL.as_str(), "copy-remote-url"),
+        EditRemote => (copy::MENU_EDIT_REMOTE.as_str(), "edit-remote"),
+        RemoveRemote => (copy::MENU_REMOVE_REMOTE.as_str(), "remove-remote"),
+        SavedEdit => (copy::SAVED_EDIT.as_str(), "saved-edit"),
+        SavedMoveUp => (copy::MODEL_ACTION_MOVE_UP.as_str(), "saved-move-up"),
+        SavedMoveDown => (copy::MODEL_ACTION_MOVE_DOWN.as_str(), "saved-move-down"),
+        SavedDelete => (copy::SAVED_DELETE.as_str(), "saved-delete"),
+        AddNote => (copy::MENU_ADD_NOTE.as_str(), "add-note"),
+        FileNotes => (copy::MENU_FILE_NOTES.as_str(), "file-notes"),
         ToggleSection(kind: RefSectionKind) => (kind.title(), kind.slug()),
     }
     label: &'static str = 0;
@@ -468,9 +469,9 @@ impl ContextCommand {
 
     pub fn mode_label(self) -> &'static str {
         match self {
-            Self::ResetSoft => copy::MENU_RESET_MODE_SOFT,
-            Self::ResetMixed => copy::MENU_RESET_MODE_MIXED,
-            Self::ResetHard => copy::MENU_RESET_MODE_HARD,
+            Self::ResetSoft => copy::MENU_RESET_MODE_SOFT.as_str(),
+            Self::ResetMixed => copy::MENU_RESET_MODE_MIXED.as_str(),
+            Self::ResetHard => copy::MENU_RESET_MODE_HARD.as_str(),
             _ => self.label(),
         }
     }
@@ -502,24 +503,26 @@ impl ContextCommand {
 
     fn warning(self) -> Option<&'static str> {
         match self {
-            Self::Delete | Self::DeleteFolderBranches => Some(copy::CONFIRM_WARNING_DELETE_BRANCH),
-            Self::DeleteRemote | Self::DeleteFolderRemoteBranches => {
-                Some(copy::CONFIRM_WARNING_DELETE_REMOTE_BRANCH)
+            Self::Delete | Self::DeleteFolderBranches => {
+                Some(copy::CONFIRM_WARNING_DELETE_BRANCH.as_str())
             }
-            Self::DeleteTag => Some(copy::CONFIRM_WARNING_DELETE_TAG),
-            Self::PushTag => Some(copy::CONFIRM_WARNING_PUSH_TAG),
-            Self::ResetHard => Some(copy::CONFIRM_WARNING_RESET_HARD),
-            Self::DropCommit => Some(copy::CONFIRM_WARNING_DROP_COMMIT),
-            Self::CherryPick => Some(copy::CONFIRM_WARNING_CHERRY_PICK),
-            Self::Revert => Some(copy::CONFIRM_WARNING_REVERT),
-            Self::DropStash => Some(copy::CONFIRM_WARNING_DROP_STASH),
-            Self::RestoreFile => Some(copy::CONFIRM_WARNING_RESTORE_FILE),
-            Self::MoveUp | Self::MoveDown => Some(copy::CONFIRM_WARNING_MOVE_COMMIT),
+            Self::DeleteRemote | Self::DeleteFolderRemoteBranches => {
+                Some(copy::CONFIRM_WARNING_DELETE_REMOTE_BRANCH.as_str())
+            }
+            Self::DeleteTag => Some(copy::CONFIRM_WARNING_DELETE_TAG.as_str()),
+            Self::PushTag => Some(copy::CONFIRM_WARNING_PUSH_TAG.as_str()),
+            Self::ResetHard => Some(copy::CONFIRM_WARNING_RESET_HARD.as_str()),
+            Self::DropCommit => Some(copy::CONFIRM_WARNING_DROP_COMMIT.as_str()),
+            Self::CherryPick => Some(copy::CONFIRM_WARNING_CHERRY_PICK.as_str()),
+            Self::Revert => Some(copy::CONFIRM_WARNING_REVERT.as_str()),
+            Self::DropStash => Some(copy::CONFIRM_WARNING_DROP_STASH.as_str()),
+            Self::RestoreFile => Some(copy::CONFIRM_WARNING_RESTORE_FILE.as_str()),
+            Self::MoveUp | Self::MoveDown => Some(copy::CONFIRM_WARNING_MOVE_COMMIT.as_str()),
             _ => None,
         }
     }
 
-    fn prompt_stages(self) -> &'static [&'static str] {
+    fn prompt_stages(self) -> &'static [::texts::Text] {
         match self {
             Self::Rename => RENAME_STAGES,
             Self::CreateTag => TAG_STAGES,
@@ -535,30 +538,40 @@ impl ContextCommand {
 
     fn job(self) -> Option<(&'static str, &'static str)> {
         match self {
-            Self::Rename => Some((copy::JOB_CONTEXT_RENAME, copy::RENAME_FAILED)),
-            Self::Delete | Self::DeleteTag => Some((copy::JOB_CONTEXT_DELETE, copy::DELETE_FAILED)),
-            Self::SetUpstream => Some((copy::JOB_CONTEXT_UPSTREAM, copy::UPSTREAM_FAILED)),
+            Self::Rename => Some((copy::JOB_CONTEXT_RENAME.as_str(), copy::RENAME_FAILED.as_str())),
+            Self::Delete | Self::DeleteTag => {
+                Some((copy::JOB_CONTEXT_DELETE.as_str(), copy::DELETE_FAILED.as_str()))
+            }
+            Self::SetUpstream => {
+                Some((copy::JOB_CONTEXT_UPSTREAM.as_str(), copy::UPSTREAM_FAILED.as_str()))
+            }
             Self::CreateTag | Self::CreateAnnotatedTag => {
-                Some((copy::JOB_CONTEXT_TAG, copy::TAG_FAILED))
+                Some((copy::JOB_CONTEXT_TAG.as_str(), copy::TAG_FAILED.as_str()))
             }
-            Self::CreateWorktree => Some((copy::JOB_CONTEXT_WORKTREE, copy::WORKTREE_ADD_FAILED)),
+            Self::CreateWorktree => {
+                Some((copy::JOB_CONTEXT_WORKTREE.as_str(), copy::WORKTREE_ADD_FAILED.as_str()))
+            }
             Self::EditMessage | Self::DropCommit | Self::MoveUp | Self::MoveDown => {
-                Some((copy::JOB_CONTEXT_HISTORY_EDIT, copy::HISTORY_EDIT_FAILED))
+                Some((copy::JOB_CONTEXT_HISTORY_EDIT.as_str(), copy::HISTORY_EDIT_FAILED.as_str()))
             }
-            Self::Revert => Some((copy::JOB_CONTEXT_REVERT, copy::REVERT_FAILED)),
+            Self::Revert => Some((copy::JOB_CONTEXT_REVERT.as_str(), copy::REVERT_FAILED.as_str())),
             Self::ResetSoft | Self::ResetMixed | Self::ResetHard => {
-                Some((copy::JOB_CONTEXT_RESET, copy::RESET_FAILED))
+                Some((copy::JOB_CONTEXT_RESET.as_str(), copy::RESET_FAILED.as_str()))
             }
             Self::Merge | Self::MergeFastForwardOnly => {
-                Some((copy::JOB_MERGING, copy::MERGE_FAILED))
+                Some((copy::JOB_MERGING.as_str(), copy::MERGE_FAILED.as_str()))
             }
-            Self::RestoreFile => Some((copy::JOB_DISCARDING, copy::DISCARD_FAILED)),
+            Self::RestoreFile => {
+                Some((copy::JOB_DISCARDING.as_str(), copy::DISCARD_FAILED.as_str()))
+            }
             Self::StashFiles | Self::StashUntrackedFiles => {
-                Some((copy::JOB_SAVING_STASH, copy::STASH_SAVE_FAILED))
+                Some((copy::JOB_SAVING_STASH.as_str(), copy::STASH_SAVE_FAILED.as_str()))
             }
-            Self::LockWorktree => Some((copy::JOB_LOCKING_WORKTREE, copy::WORKTREE_LOCK_FAILED)),
+            Self::LockWorktree => {
+                Some((copy::JOB_LOCKING_WORKTREE.as_str(), copy::WORKTREE_LOCK_FAILED.as_str()))
+            }
             Self::UnlockWorktree => {
-                Some((copy::JOB_UNLOCKING_WORKTREE, copy::WORKTREE_UNLOCK_FAILED))
+                Some((copy::JOB_UNLOCKING_WORKTREE.as_str(), copy::WORKTREE_UNLOCK_FAILED.as_str()))
             }
             _ => None,
         }
@@ -678,16 +691,15 @@ fn needs(condition: bool, reason: &'static str) -> Option<&'static str> {
 }
 
 fn headed(head: Option<&BranchRef>) -> Option<&'static str> {
-    needs(head.is_some(), copy::MENU_REASON_NO_CURRENT_BRANCH)
+    needs(head.is_some(), copy::MENU_REASON_NO_CURRENT_BRANCH.as_str())
 }
 
 fn rewritable(
     head: Option<&BranchRef>,
     inspection: &Inspection<ContextTargetState>,
 ) -> Option<&'static str> {
-    headed(head)
-        .or(inspection
-            .check(|state| needs(state.rewrite_reachable, copy::MENU_REASON_OUTSIDE_HEAD)))
+    headed(head).or(inspection
+        .check(|state| needs(state.rewrite_reachable, copy::MENU_REASON_OUTSIDE_HEAD.as_str())))
 }
 
 fn linear(
@@ -696,7 +708,7 @@ fn linear(
     inspection: &Inspection<ContextTargetState>,
 ) -> Option<&'static str> {
     rewritable(head, inspection)
-        .or(needs(parents == SINGLE_PARENT_COUNT, copy::MENU_REASON_NOT_LINEAR))
+        .or(needs(parents == SINGLE_PARENT_COUNT, copy::MENU_REASON_NOT_LINEAR.as_str()))
 }
 
 type Group = &'static [ContextCommand];
@@ -939,7 +951,7 @@ fn blocked(
             let replayable = context.rebase.check(|availability| match availability {
                 RebaseAvailability::Available => None,
                 RebaseAvailability::BlockedByMergeCommit { .. } => {
-                    Some(copy::MENU_REASON_MERGE_IN_RANGE)
+                    Some(copy::MENU_REASON_MERGE_IN_RANGE.as_str())
                 }
             });
             let integration = match command {
@@ -947,40 +959,43 @@ fn blocked(
                 C::Rebase => headed(head).or(replayable),
                 _ => None,
             };
-            needs(!branch.is_head, copy::MENU_REASON_CURRENT_BRANCH).or(integration)
+            needs(!branch.is_head, copy::MENU_REASON_CURRENT_BRANCH.as_str()).or(integration)
         }
         (ContextTarget::Branch(_, BranchContext { worktree, .. }), C::RemoveWorktreeWithBranch) => {
             needs(
                 worktree.is_some_and(|linked| linked.removable),
-                copy::MENU_REASON_WORKTREE_REMOVAL,
+                copy::MENU_REASON_WORKTREE_REMOVAL.as_str(),
             )
         }
         (ContextTarget::Remote(branch, _), C::DeleteRemote) => {
-            needs(remote_delete_request(branch).is_some(), copy::MENU_REASON_REMOTE_DELETE)
+            needs(remote_delete_request(branch).is_some(), copy::MENU_REASON_REMOTE_DELETE.as_str())
         }
         (
             ContextTarget::Folder { deletion: Some(deletion), .. },
             C::DeleteFolderBranches | C::DeleteFolderRemoteBranches,
-        ) => needs(!deletion.branches.is_empty(), copy::MENU_REASON_FOLDER_NOTHING_DELETABLE)
-            .or(deletion.unmerged.check(|_| None)),
+        ) => needs(
+            !deletion.branches.is_empty(),
+            copy::MENU_REASON_FOLDER_NOTHING_DELETABLE.as_str(),
+        )
+        .or(deletion.unmerged.check(|_| None)),
         (ContextTarget::Branch(branch, _), C::Push | C::Pull) => {
-            needs(branch.is_head, copy::MENU_REASON_NOT_CURRENT_BRANCH)
+            needs(branch.is_head, copy::MENU_REASON_NOT_CURRENT_BRANCH.as_str())
         }
         (ContextTarget::Branch(_, context), C::StartPullRequest) => {
-            needs(context.has_remote, copy::MENU_REASON_NO_REMOTE)
+            needs(context.has_remote, copy::MENU_REASON_NO_REMOTE.as_str())
         }
         (_, C::PinToLeft | C::HideRef | C::ShowRef | C::SoloRef | C::UnsoloRef) => {
-            needs(ref_view(target).is_some(), copy::MENU_REASON_NO_REF)
+            needs(ref_view(target).is_some(), copy::MENU_REASON_NO_REF.as_str())
         }
         (ContextTarget::Commit { remote_branch, has_remote, .. }, C::StartPullRequest) => {
-            needs(*has_remote, copy::MENU_REASON_NO_REMOTE)
-                .or(needs(remote_branch.is_some(), copy::MENU_REASON_NO_REMOTE_BRANCH))
+            needs(*has_remote, copy::MENU_REASON_NO_REMOTE.as_str())
+                .or(needs(remote_branch.is_some(), copy::MENU_REASON_NO_REMOTE_BRANCH.as_str()))
         }
         _ if command.is_review() => {
             let (_, context) = target.ref_context()?;
             needs(
                 context.review != ReviewLookup::Unavailable,
-                copy::MENU_REASON_PULL_REQUESTS_UNAVAILABLE,
+                copy::MENU_REASON_PULL_REQUESTS_UNAVAILABLE.as_str(),
             )
         }
         (
@@ -997,39 +1012,43 @@ fn blocked(
             let parents = tip.parent_labels.len();
             let inspection = tip.inspection;
             match command {
-                C::EditMessage => rewritable(head, inspection).or(inspection
-                    .check(|state| needs(state.has_parent, copy::MENU_REASON_ROOT_COMMIT))),
+                C::EditMessage => rewritable(head, inspection).or(inspection.check(|state| {
+                    needs(state.has_parent, copy::MENU_REASON_ROOT_COMMIT.as_str())
+                })),
                 C::CherryPick => needs(
                     picks_of(target).is_some() || parents <= SINGLE_PARENT_COUNT,
-                    copy::MENU_REASON_MERGE_COMMIT,
+                    copy::MENU_REASON_MERGE_COMMIT.as_str(),
                 ),
-                C::Revert => needs(parents > ROOT_PARENT_COUNT, copy::MENU_REASON_ROOT_COMMIT),
+                C::Revert => {
+                    needs(parents > ROOT_PARENT_COUNT, copy::MENU_REASON_ROOT_COMMIT.as_str())
+                }
                 C::DropCommit => linear(parents, head, inspection),
                 C::MoveUp => linear(parents, head, inspection).or(needs(
                     head.is_some_and(|head| head.target_sha != tip.sha),
-                    copy::MENU_REASON_NO_NEWER_NEIGHBOR,
+                    copy::MENU_REASON_NO_NEWER_NEIGHBOR.as_str(),
                 )),
                 C::MoveDown => linear(parents, head, inspection).or(inspection.check(|state| {
-                    needs(state.has_older_neighbor, copy::MENU_REASON_NO_OLDER_NEIGHBOR)
+                    needs(state.has_older_neighbor, copy::MENU_REASON_NO_OLDER_NEIGHBOR.as_str())
                 })),
-                C::RebaseFromHere => headed(head).or(inspection
-                    .check(|state| needs(!state.replay_blocked, copy::MENU_REASON_MERGE_IN_RANGE))),
+                C::RebaseFromHere => headed(head).or(inspection.check(|state| {
+                    needs(!state.replay_blocked, copy::MENU_REASON_MERGE_IN_RANGE.as_str())
+                })),
                 _ => None,
             }
         }
         (ContextTarget::Sections(layout), C::ToggleSection(kind)) => {
-            needs(layout.can_toggle(kind), copy::MENU_REASON_LAST_SECTION)
+            needs(layout.can_toggle(kind), copy::MENU_REASON_LAST_SECTION.as_str())
         }
         (ContextTarget::Header { tags, .. }, C::OpenRelease) => match tags {
-            Some(count) => needs(*count >= RELEASE_MINIMUM_TAGS, copy::RELEASE_NO_TAGS),
-            None => Some(copy::RELEASE_TAGS_UNAVAILABLE),
+            Some(count) => needs(*count >= RELEASE_MINIMUM_TAGS, copy::RELEASE_NO_TAGS.as_str()),
+            None => Some(copy::RELEASE_TAGS_UNAVAILABLE.as_str()),
         },
         (
             ContextTarget::Worktree { current, locked, branch, .. },
             C::RemoveWorktree | C::RemoveWorktreeWithBranch,
-        ) => needs(!*current && !*locked, copy::MENU_REASON_WORKTREE_REMOVAL).or(needs(
+        ) => needs(!*current && !*locked, copy::MENU_REASON_WORKTREE_REMOVAL.as_str()).or(needs(
             branch.is_some() || command == C::RemoveWorktree,
-            copy::MENU_REASON_WORKTREE_NO_BRANCH,
+            copy::MENU_REASON_WORKTREE_NO_BRANCH.as_str(),
         )),
         _ => None,
     }
@@ -1137,6 +1156,7 @@ pub fn items_in(
                 .map(|command| {
                     let reason = kind
                         .write_refusal()
+                        .map(|text| text.as_str())
                         .filter(|_| writes_git(*command))
                         .or_else(|| blocked(target, *command, head));
                     ContextItem {
@@ -1168,8 +1188,8 @@ pub fn apply_patch_plan(patch_text: String) -> OperationPlan {
         operations: vec![MutationOperation::ApplyPatch {
             request: PatchApplyRequest { patch_text },
         }],
-        job: copy::JOB_APPLYING_PATCH,
-        failure: copy::PATCH_APPLY_FAILED,
+        job: copy::JOB_APPLYING_PATCH.as_str(),
+        failure: copy::PATCH_APPLY_FAILED.as_str(),
     }
 }
 
@@ -1251,10 +1271,10 @@ fn effect_on_mainline(
             ContextEffect::Switch(branch.name.clone())
         }
         (ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch, _), C::CopyName) => {
-            ContextEffect::Copy(branch.name.clone(), copy::COPIED_BRANCH_NAME)
+            ContextEffect::Copy(branch.name.clone(), copy::COPIED_BRANCH_NAME.as_str())
         }
         (ContextTarget::Tag(name, _), C::CopyName) => {
-            ContextEffect::Copy(name.clone(), copy::COPIED_TAG_NAME)
+            ContextEffect::Copy(name.clone(), copy::COPIED_TAG_NAME.as_str())
         }
         (ContextTarget::Tag(name, Some(remote)), C::PushTag) => {
             ContextEffect::PushTag { tag: name.clone(), request: push_tag_request(name, remote) }
@@ -1277,14 +1297,14 @@ fn effect_on_mainline(
             ContextEffect::Issue(target.clone(), IssuesAction::GiveToAgent)
         }
         (ContextTarget::Issue(target), C::CopyKey) => {
-            ContextEffect::Copy(target.issue_id.clone(), copy::COPIED_ISSUE_KEY)
+            ContextEffect::Copy(target.issue_id.clone(), copy::COPIED_ISSUE_KEY.as_str())
         }
         (ContextTarget::File { path, .. }, C::CopyPath) => {
-            ContextEffect::Copy(path.clone(), copy::COPIED_PATH)
+            ContextEffect::Copy(path.clone(), copy::COPIED_PATH.as_str())
         }
         (ContextTarget::WorkingFile { chosen, .. }, C::CopyPath) => {
             let line = if chosen.all.len() > 1 { copy::COPIED_PATHS } else { copy::COPIED_PATH };
-            ContextEffect::Copy(chosen.all.join(PATH_LINES), line)
+            ContextEffect::Copy(chosen.all.join(PATH_LINES), line.as_str())
         }
         (
             ContextTarget::File { path, .. } | ContextTarget::WorkingFile { path, .. },
@@ -1338,7 +1358,7 @@ fn effect_on_mainline(
             ContextEffect::FetchRemote(name.clone())
         }
         (ContextTarget::RemoteName { url, .. }, C::CopyRemoteUrl) => {
-            ContextEffect::Copy(url.clone(), copy::COPIED_REMOTE_URL)
+            ContextEffect::Copy(url.clone(), copy::COPIED_REMOTE_URL.as_str())
         }
         (ContextTarget::RemoteName { .. }, C::EditRemote) => {
             ContextEffect::Management(ManagementAction::Open(ManagementTab::Remotes))
@@ -1347,7 +1367,7 @@ fn effect_on_mainline(
             ContextEffect::RemoveRemote(*index)
         }
         (ContextTarget::Folder { prefix, .. }, C::CopyFolderPrefix) => {
-            ContextEffect::Copy(prefix.clone(), copy::COPIED_FOLDER_PATH)
+            ContextEffect::Copy(prefix.clone(), copy::COPIED_FOLDER_PATH.as_str())
         }
         (ContextTarget::Folder { folders, .. }, C::ExpandAllFolders | C::CollapseAllFolders) => {
             ContextEffect::SetFolders {
@@ -1460,7 +1480,7 @@ fn effect_on_mainline(
         }
         (_, C::CopySha) => {
             let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
-            ContextEffect::Copy(oid.to_owned(), copy::COPIED_COMMIT_ID)
+            ContextEffect::Copy(oid.to_owned(), copy::COPIED_COMMIT_ID.as_str())
         }
         (ContextTarget::Commit { sha, .. }, C::SelectCommit) => {
             ContextEffect::SelectCommit(sha.clone())
@@ -2049,18 +2069,18 @@ impl ContextMenu {
         let remote_tag = matches!(open.target, ContextTarget::RemoteTag { .. });
         Some(ManagementConfirmation {
             title: match confirm.command {
-                _ if remote_tag => copy::TAG_DELETE_AT_REMOTE_TITLE,
-                C::RestoreFile => copy::DISCARD_CHANGES_TITLE,
+                _ if remote_tag => copy::TAG_DELETE_AT_REMOTE_TITLE.as_str(),
+                C::RestoreFile => copy::DISCARD_CHANGES_TITLE.as_str(),
                 command => command.label(),
             },
             warning: match acted_count(&open.target, confirm.command) {
                 Some(count) if confirm.command == C::RestoreFile && count > 1 => {
-                    copy::DISCARD_FILES_WARNING
+                    copy::DISCARD_FILES_WARNING.as_str()
                 }
-                _ if remote_tag => copy::TAG_DELETE_AT_REMOTE_WARNING,
+                _ if remote_tag => copy::TAG_DELETE_AT_REMOTE_WARNING.as_str(),
                 _ => confirm.command.warning()?,
             },
-            confirm: copy::CONFIRM_ACTION,
+            confirm: copy::CONFIRM_ACTION.as_str(),
             subject,
         })
     }
@@ -2214,7 +2234,7 @@ impl ContextMenu {
     pub fn prompt_label(&self) -> Option<&'static str> {
         let open = self.open.as_ref()?;
         let prompt = open.prompt.as_ref()?;
-        prompt.command.prompt_stages().get(prompt.answers.len()).copied()
+        prompt.command.prompt_stages().get(prompt.answers.len()).map(|text| text.as_str())
     }
 
     pub fn set_prompt_text(&mut self, text: String) {

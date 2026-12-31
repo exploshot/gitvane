@@ -88,7 +88,7 @@ pub fn review_notice(state: &AutomaticReviewState, at: &NoticeScope) -> Option<R
         AutomaticReviewState::Running { .. } | AutomaticReviewState::Ready => return None,
     };
     let detail = format!("{} #{}: {detail}", at.repository, at.number);
-    Some(ReviewNotice { key, summary, detail })
+    Some(ReviewNotice { key, summary: summary.as_str(), detail })
 }
 
 const fn concern_rank(concern: FindingConcern) -> u8 {
@@ -137,10 +137,10 @@ pub fn note_status(
     let state = match &review.state {
         AutomaticReviewState::Running { pass, .. } => Some(copy::notes_preparing(*pass)),
         AutomaticReviewState::Ready => {
-            note_groups(&review.findings).open.is_empty().then_some(copy::NOTES_NONE_FOUND)
+            note_groups(&review.findings).open.is_empty().then_some(copy::NOTES_NONE_FOUND.as_str())
         }
         AutomaticReviewState::Skipped(skip) => Some(copy::review_skip_line(*skip)),
-        AutomaticReviewState::Failed { .. } => Some(copy::NOTES_FAILED),
+        AutomaticReviewState::Failed { .. } => Some(copy::NOTES_FAILED.as_str()),
     };
     let unseen =
         (!review.without_diff.is_empty()).then(|| copy::notes_without_diff(&review.without_diff));

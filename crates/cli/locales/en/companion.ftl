@@ -1,0 +1,11 @@
+companion-relay-not-offered = relay: the account server offers none
+companion-relay-unreachable = relay: the account server cannot be reached
+companion-serving = serving paired companions as { $fingerprint }
+companion-given-name = name given by the companion: { $name }
+companion-fingerprint = fingerprint { $fingerprint }
+companion-pair-confirmed = companion paired
+companion-pair-declined = companion rejected
+companion-pair-ended = the pairing code expired or the companion left
+companion-relay-keeps-phone = the relay may still let the companion connect; a running GitVane removes it, otherwise run this command again or sign out and in again: { $error }
+companion-not-paired = the companion is not paired with this computer; only its removal at the relay is tried again
+companion-actions-not-shown = { $count } companion actions were not shown here

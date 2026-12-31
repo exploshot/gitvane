@@ -9,7 +9,6 @@ pub const AGENT_USAGE_UNKNOWN: &str = "\u{2014}";
 pub const AI_HELP_ADDRESS_PLACEHOLDER: &str = "http://localhost:11434/v1";
 pub const BISECT_RUN_TIMEOUT_PLACEHOLDER: &str = "60";
 pub const MENU_CHECK_MARK: &str = "\u{2713}";
-pub const COUPLING_SELECTION_TAIL: &str = ").";
 pub const DEPENDENCY_CELL_EMPTY: &str = "\u{2013}";
 pub const DEPENDENCY_PURL_AT: &str = "%40";
 pub const DEPENDENCY_CHAIN_ARROW: &str = "\u{2192}";

@@ -362,7 +362,7 @@ pub fn drain_warnings(mut receiver: mpsc::UnboundedReceiver<String>) -> Vec<Stri
     std::iter::from_fn(|| receiver.try_recv().ok()).collect()
 }
 
-fn create_refusal(reason: &LocalPullRequestCreateRefusal) -> &'static str {
+fn create_refusal(reason: &LocalPullRequestCreateRefusal) -> ::texts::Text {
     match reason {
         LocalPullRequestCreateRefusal::Busy => crate::copy::REPO_PR_LOCAL_BUSY,
         LocalPullRequestCreateRefusal::AlreadyExists { .. } => crate::copy::REPO_PR_LOCAL_EXISTS,

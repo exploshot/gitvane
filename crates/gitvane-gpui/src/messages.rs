@@ -22,7 +22,7 @@ use shared_errors::{
 };
 use shared_types::agent_tooling::redact_tool_text_credentials;
 use shared_types::companion::{CompanionActionRecord, CompanionOutcome};
-use texts::{Caption, Label};
+use texts::{Caption, Label, Language, language};
 use tokio::sync::broadcast;
 
 use crate::atoms::{ScrollRegion, press_if, text_action};
@@ -84,11 +84,11 @@ pub fn report_syntax_failures(messages: &Entity<MessageCentre>, cx: &mut App) {
     for failure in take_syntax_failures() {
         let (summary, language) = match failure {
             SyntaxFailure::UnresolvedLanguage(language) => {
-                (copy::SYNTAX_UNRESOLVED_LANGUAGE, language)
+                (copy::SYNTAX_UNRESOLVED_LANGUAGE.as_str(), language)
             }
-            SyntaxFailure::Oversize(language) => (copy::SYNTAX_OVERSIZE, language),
+            SyntaxFailure::Oversize(language) => (copy::SYNTAX_OVERSIZE.as_str(), language),
             SyntaxFailure::UnbuildableTheme => {
-                (copy::SYNTAX_THEME_UNBUILDABLE, copy::SYNTAX_THEME_SUBJECT)
+                (copy::SYNTAX_THEME_UNBUILDABLE.as_str(), copy::SYNTAX_THEME_SUBJECT.as_str())
             }
         };
         push_note(messages, summary, Some(language.to_owned()), cx);
@@ -144,7 +144,7 @@ pub fn failure_detail(error: &Error) -> String {
         Error::Validation { reason }
             if reason == copy::REVIEW_DRAFT_HEAD_MOVED
                 || reason == copy::REVIEW_DRAFT_APPROVAL_ON_FILE
-                || reason.starts_with(copy::REVIEW_DRAFT_EDIT_GONE)
+                || reason.starts_with(copy::REVIEW_DRAFT_EDIT_GONE.as_str())
                 || reason.starts_with(copy::REVIEW_DRAFT_COMMIT_GONE)
                 || reason.starts_with(copy::REVIEW_DRAFT_BASE_UNFETCHED)
                 || reason.starts_with(copy::REVIEW_DRAFT_STALE_UNDECIDED) =>
@@ -217,17 +217,17 @@ pub fn failure_note(error: &Error) -> String {
                 }),
             ..
         } => copy::GUEST_IMAGE_NOT_THERE.to_owned(),
-        Error::Commit { detail, .. } => output_note(copy::COMMIT_STOPPED, detail),
-        Error::Signing { detail } => output_note(copy::SIGNING_STOPPED, detail),
+        Error::Commit { detail, .. } => output_note(copy::COMMIT_STOPPED.as_str(), detail),
+        Error::Signing { detail } => output_note(copy::SIGNING_STOPPED.as_str(), detail),
         Error::PushHookRejected { stderr, .. }
         | Error::ReferenceTransactionHookRejected { stderr } => {
-            output_note(copy::HOOK_REFUSED, stderr)
+            output_note(copy::HOOK_REFUSED.as_str(), stderr)
         }
         refused if refused.code() == PUSH_REJECTED_CODE => {
             let reason = escape_control(&plain_line(&refused.to_string()));
-            copy::push_refused(&copy::as_sentence(&reason))
+            copy::push_refused(copy::as_sentence(&reason))
         }
-        Error::SubtreeMutationRefused { reason, .. } => {
+        Error::SubtreeMutationRefused { reason, .. } if language() == Language::English => {
             plain_line(&copy::as_sentence(&reason.to_string()))
         }
         Error::Git { .. }
@@ -245,7 +245,14 @@ pub fn failure_note(error: &Error) -> String {
         | Error::ProviderRefused { .. }
         | Error::RemoteConnection { .. }
         | Error::Ipc { .. } => copy::REASON_IN_DETAILS.to_owned(),
-        other => plain_line(&failure_detail(other)),
+        other => {
+            let detail = failure_detail(other);
+            if language() != Language::English && detail == other.to_string() {
+                copy::error_note(other.code(), other.class()).to_owned()
+            } else {
+                plain_line(&detail)
+            }
+        }
     }
 }
 
@@ -285,7 +292,7 @@ fn root_cause(error: &Error) -> &Error {
     }
 }
 
-fn next_step_reason(error: &Error) -> Option<&'static str> {
+fn next_step_reason(error: &Error) -> Option<::texts::Text> {
     match error {
         Error::Git { operation, .. } if *operation == SSH_HOST_KEY_OPERATION => {
             Some(copy::REASON_HOST_KEY)
@@ -301,9 +308,9 @@ pub(crate) fn automatic_fetch_pause(error: &Error) -> (Option<&'static str>, boo
     match root_cause(error) {
         Error::RemoteTransport { reason } => (Some(*reason), true),
         cause @ Error::Git { operation, .. } if *operation == SSH_HOST_KEY_OPERATION => {
-            (next_step_reason(cause), false)
+            (next_step_reason(cause).map(|text| text.as_str()), false)
         }
-        cause => (next_step_reason(cause), true),
+        cause => (next_step_reason(cause).map(|text| text.as_str()), true),
     }
 }
 
@@ -335,7 +342,7 @@ pub fn command_failure(
     let short = next_step_reason(cause);
     let next_step = short.is_some();
     let summary = match short {
-        Some(short) => copy::failed_because(&summary, short),
+        Some(short) => copy::failed_because(&summary, short.as_str()),
         None => summary.to_string(),
     };
     let sign_in_refused =
@@ -916,7 +923,7 @@ impl MessageCentre {
             return;
         }
         let note = copy::credential_note(reason);
-        self.dismiss_group_except(KEYCHAIN_GROUP, &[note], cx);
+        self.dismiss_group_except(KEYCHAIN_GROUP, &[note.as_str()], cx);
         let key = MessageKey {
             group: KEYCHAIN_GROUP.to_owned(),
             kind: MessageKind::KeychainUnavailable,
@@ -1515,7 +1522,7 @@ impl MessageCentre {
             });
         match text {
             Some(text) => {
-                copy_to_clipboard(text.to_string(), copy::COPIED_MESSAGE, cx);
+                copy_to_clipboard(text.to_string(), copy::COPIED_MESSAGE.as_str(), cx);
                 self.dismiss_group(CLIPBOARD_GROUP, cx);
             }
             None => self.push_keyed(key, copy::COPY_UNAVAILABLE, None, cx),

@@ -31,26 +31,30 @@ pub(super) fn comparison_controls(
                     } else {
                         copy::PREVIEW_COMPARE
                     };
-                    control(PR_PREVIEW_COMPARE_ID, label, ComparisonAction::Pin(view.number))
+                    control(
+                        PR_PREVIEW_COMPARE_ID,
+                        label.as_str(),
+                        ComparisonAction::Pin(view.number),
+                    )
                 }))
                 .children(view.can_start.then(|| {
                     control(
                         PR_PREVIEW_COMPARE_START_ID,
-                        copy::PREVIEW_COMPARE_START,
+                        copy::PREVIEW_COMPARE_START.as_str(),
                         ComparisonAction::Start,
                     )
                 }))
                 .children(view.can_copy.then(|| {
                     control(
                         PR_PREVIEW_COMPARE_COPY_ID,
-                        copy::PREVIEW_COPY_CONFIGURATION,
+                        copy::PREVIEW_COPY_CONFIGURATION.as_str(),
                         ComparisonAction::CopyConfiguration,
                     )
                 }))
                 .children(view.can_close.then(|| {
                     control(
                         PR_PREVIEW_COMPARE_CLOSE_ID,
-                        copy::PREVIEW_COMPARE_CLOSE,
+                        copy::PREVIEW_COMPARE_CLOSE.as_str(),
                         ComparisonAction::Close,
                     )
                 })),

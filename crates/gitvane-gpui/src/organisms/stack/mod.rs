@@ -141,7 +141,7 @@ fn stack_form(view: StackFormView, on_action: &StackHandler) -> Div {
                 ))
                 .child(secondary_button(
                     STACK_FORM_CANCEL_ID,
-                    copy::CANCEL,
+                    copy::CANCEL.as_str(),
                     action_click(on_action, StackAction::CloseForm),
                 )),
         )

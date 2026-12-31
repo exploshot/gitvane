@@ -1,4 +1,5 @@
 use crate::commands::transport::TokenArgs;
+use crate::copy;
 use crate::lfs_checkout::{LfsPushArgs, with_push_permission};
 use crate::reply::{Failure, Output, expect_read, expect_variant};
 use crate::target::Target;
@@ -12,9 +13,6 @@ const LIST_COMMAND: &str = "subtree.list";
 const ADD_COMMAND: &str = "subtree.add";
 const PULL_COMMAND: &str = "subtree.pull";
 const PUSH_COMMAND: &str = "subtree.push";
-const ADD_COMPLETE: &str = "Added subtree";
-const PULL_COMPLETE: &str = "Pulled subtree";
-const PUSH_COMPLETE: &str = "Pushed subtree";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum SubtreeCommand {
@@ -86,7 +84,7 @@ pub async fn run(command: SubtreeCommand, target: &Target) -> Result<Output, Fai
             Ok(Output::new(
                 ADD_COMMAND,
                 result,
-                views::subtree_entry(ADD_COMPLETE, entry, &requested_remote),
+                views::subtree_entry(copy::subtree_added, entry, &requested_remote),
             )?
             .with_warning(response.warning))
         }
@@ -108,7 +106,7 @@ pub async fn run(command: SubtreeCommand, target: &Target) -> Result<Output, Fai
             Ok(Output::new(
                 PULL_COMMAND,
                 result,
-                views::subtree_entry(PULL_COMPLETE, entry, &requested_remote),
+                views::subtree_entry(copy::subtree_pulled, entry, &requested_remote),
             )?
             .with_warning(response.warning))
         }
@@ -135,7 +133,7 @@ pub async fn run(command: SubtreeCommand, target: &Target) -> Result<Output, Fai
             Ok(Output::new(
                 PUSH_COMMAND,
                 result,
-                views::subtree_pushed(PUSH_COMPLETE, &view_prefix, &view_remote, outcome),
+                views::subtree_pushed(&view_prefix, &view_remote, outcome),
             )?
             .with_warning(warning))
         }

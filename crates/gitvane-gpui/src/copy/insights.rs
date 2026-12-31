@@ -1,72 +1,43 @@
+use super::group_thousands;
 use crate::symbols::{
     DETAIL_SEPARATOR, INSIGHTS_LINES_ADDED_SIGN, INSIGHTS_LINES_DELETED_SIGN,
     INSIGHTS_SELECTED_HOUR_SUFFIX,
 };
 
-pub const JOB_LOADING_INSIGHTS: &str = "Loading repository insights";
-pub const INSIGHTS_FAILED: &str = "Could not load repository insights";
-pub const INSIGHTS_OPEN: &str = "Insights";
-pub const INSIGHTS_LESS: &str = "Less";
-pub const INSIGHTS_MORE_ACTIVITY: &str = "More";
-pub const INSIGHTS_ADDITIONS: &str = "Additions";
-pub const INSIGHTS_DELETIONS: &str = "Deletions";
-pub const INSIGHTS_EMPTY: &str = "No commits in this range";
-pub const INSIGHTS_EMPTY_DETAIL: &str = "Pick a longer range or a custom date span.";
-pub const INSIGHTS_UNAVAILABLE_REPOSITORY: &str = "Insights are unavailable for this repository.";
-pub const INSIGHTS_UNAVAILABLE_REMOTE: &str = "Insights are unavailable in a remote session.";
-pub const INSIGHTS_UNAVAILABLE_INDEX: &str = "The history index is unavailable.";
-pub const INSIGHTS_UNAVAILABLE_CACHE: &str = "The insights cache is unavailable.";
-pub const INSIGHTS_RANGE_7: &str = "7d";
-pub const INSIGHTS_RANGE_30: &str = "30d";
-pub const INSIGHTS_RANGE_90: &str = "90d";
-pub const INSIGHTS_RANGE_YEAR: &str = "1y";
-pub const INSIGHTS_RANGE_ALL: &str = "All";
-pub const INSIGHTS_GROUP_DAY: &str = "Day";
-pub const INSIGHTS_GROUP_WEEK: &str = "Week";
-pub const INSIGHTS_GROUP_MONTH: &str = "Month";
-pub const INSIGHTS_FROM_PLACEHOLDER: &str = "From YYYY-MM-DD";
-pub const INSIGHTS_THROUGH_PLACEHOLDER: &str = "Through YYYY-MM-DD";
-pub const INSIGHTS_TOTAL_COMMITS: &str = "Total commits";
-pub const INSIGHTS_TOTAL_ADDITIONS: &str = "Total additions";
-pub const INSIGHTS_TOTAL_DELETIONS: &str = "Total deletions";
-pub const INSIGHTS_ACTIVE_DAYS: &str = "Active days (UTC)";
-pub const INSIGHTS_CALENDAR: &str = "Contribution calendar (UTC)";
-pub const INSIGHTS_PUNCH_CARD: &str = "Commit times (UTC)";
-pub const INSIGHTS_VOLUME: &str = "Commit volume (UTC)";
-pub const INSIGHTS_CHURN: &str = "Lines added and deleted (UTC)";
-pub const INSIGHTS_MERGE_NOTE: &str = "Merges count as commits, without lines.";
-pub const INSIGHTS_LARGEST: &str = "Largest commits";
-pub const INSIGHTS_MATCHES: &str = "Matching commits";
-pub const INSIGHTS_SHOW_MORE: &str = "Show more";
-pub const INSIGHTS_LOAD_MORE: &str = "Load more";
-pub const INSIGHTS_CLEAR_SELECTION: &str = "Clear selection";
-pub const INSIGHTS_NO_MATCHES: &str = "No matching commits.";
-pub const INSIGHTS_WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-pub const INSIGHTS_MONTHS: [&str; 12] =
-    ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-pub const INSIGHTS_NOT_UPDATED: &str = "Not updated yet";
-pub const INSIGHTS_UNAVAILABLE_PANEL: &str = "Insights are unavailable";
-pub const INSIGHTS_UNAVAILABLE_DETAIL: &str = "The message centre names the reason.";
-pub const INSIGHTS_CI_CHECKS: &str = "CI checks";
-pub const INSIGHTS_CI_SLOWEST: &str = "Slowest CI jobs";
-pub const INSIGHTS_DEPENDENCIES_SECTION: &str = "Dependencies";
-pub const INSIGHTS_CI_EMPTY: &str = "No CI data loaded for this branch.";
-pub const INSIGHTS_DEPENDENCIES_EMPTY: &str = "No dependency changes in the loaded history.";
+pub const INSIGHTS_WEEKDAYS: [::texts::Text; 7] = [
+    super::INSIGHTS_WEEKDAYS_0,
+    super::INSIGHTS_WEEKDAYS_1,
+    super::INSIGHTS_WEEKDAYS_2,
+    super::INSIGHTS_WEEKDAYS_3,
+    super::INSIGHTS_WEEKDAYS_4,
+    super::INSIGHTS_WEEKDAYS_5,
+    super::INSIGHTS_WEEKDAYS_6,
+];
+pub const INSIGHTS_MONTHS: [::texts::Text; 12] = [
+    super::INSIGHTS_MONTHS_0,
+    super::INSIGHTS_MONTHS_1,
+    super::INSIGHTS_MONTHS_2,
+    super::INSIGHTS_MONTHS_3,
+    super::INSIGHTS_MONTHS_4,
+    super::INSIGHTS_MONTHS_5,
+    super::INSIGHTS_MONTHS_6,
+    super::INSIGHTS_MONTHS_7,
+    super::INSIGHTS_MONTHS_8,
+    super::INSIGHTS_MONTHS_9,
+    super::INSIGHTS_MONTHS_10,
+    super::INSIGHTS_MONTHS_11,
+];
 
-pub fn insights_volume_summary(count: &str) -> String {
-    format!("{} in this range", super::plural(count, "commit", "commits"))
+pub fn insights_volume_summary(commits: u64) -> String {
+    super::insights_in_range(group_thousands(commits), commits)
 }
 
 pub fn insights_churn_summary(added: &str, deleted: &str) -> String {
-    format!("{added} added{DETAIL_SEPARATOR}{deleted} deleted")
+    super::insights_added_deleted(added, deleted)
 }
 
-pub fn insights_day_tooltip(day: &str, count: &str) -> String {
-    format!("{day}: {}", super::plural(count, "commit", "commits"))
-}
-
-pub fn insights_selected_days(from: &str, through: &str) -> String {
-    format!("{from} to {through}")
+pub fn insights_day_tooltip(day: &str, commits: u64) -> String {
+    super::insights_commits_at(day, group_thousands(commits), commits)
 }
 
 pub fn insights_selected_slot(weekday: &str, hour: u8) -> String {
@@ -80,25 +51,14 @@ pub fn insights_byline(author: &str, date: Option<&str>) -> String {
     }
 }
 
-pub fn insights_period_commits_tooltip(date: &str, count: &str) -> String {
-    insights_day_tooltip(date, count)
+pub fn insights_period_commits_tooltip(date: &str, commits: u64) -> String {
+    insights_day_tooltip(date, commits)
 }
 
 pub fn insights_period_churn_tooltip(date: &str, added: &str, deleted: &str) -> String {
     format!("{date}: {INSIGHTS_LINES_ADDED_SIGN}{added} {INSIGHTS_LINES_DELETED_SIGN}{deleted}")
 }
 
-pub fn insights_slot_tooltip(weekday: &str, hour: u8, count: &str) -> String {
-    format!(
-        "{weekday} {hour:02}{INSIGHTS_SELECTED_HOUR_SUFFIX}: {}",
-        super::plural(count, "commit", "commits")
-    )
-}
-
-pub fn insights_more_rows(count: usize) -> String {
-    format!("+{count} more")
-}
-
-pub fn insights_updated(at: &str) -> String {
-    format!("Updated {at}")
+pub fn insights_slot_tooltip(weekday: &str, hour: u8, commits: u64) -> String {
+    insights_day_tooltip(&format!("{weekday} {hour:02}{INSIGHTS_SELECTED_HOUR_SUFFIX}"), commits)
 }

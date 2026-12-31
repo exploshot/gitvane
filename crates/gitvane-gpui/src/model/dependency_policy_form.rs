@@ -69,7 +69,7 @@ impl PolicyDraft {
         parse_day(&self.date).map(|day| day - today)
     }
 
-    fn expiry_problem(&self, advisories: bool, today: i64) -> Option<&'static str> {
+    fn expiry_problem(&self, advisories: bool, today: i64) -> Option<::texts::Text> {
         if !self.expires(advisories) {
             return None;
         }
@@ -111,15 +111,15 @@ impl PolicyDraft {
     pub fn missing(&self, advisories: bool, today: i64) -> Vec<&'static str> {
         let mut missing = Vec::new();
         if self.reason.trim().is_empty() {
-            missing.push(copy::DEPENDENCY_POLICY_MISSING_REASON);
+            missing.push(copy::DEPENDENCY_POLICY_MISSING_REASON.as_str());
         }
-        missing.extend(self.expiry_problem(advisories, today));
+        missing.extend(self.expiry_problem(advisories, today).map(|text| text.as_str()));
         if advisories {
             if self.kind != PolicyKind::Waiver && self.waiver_reason.trim().is_empty() {
-                missing.push(copy::DEPENDENCY_POLICY_MISSING_WAIVER_REASON);
+                missing.push(copy::DEPENDENCY_POLICY_MISSING_WAIVER_REASON.as_str());
             }
             if !self.accepted {
-                missing.push(copy::DEPENDENCY_POLICY_MISSING_ACK);
+                missing.push(copy::DEPENDENCY_POLICY_MISSING_ACK.as_str());
             }
         }
         missing
@@ -179,7 +179,9 @@ impl PolicyDraft {
             draft: self.clone(),
             shows_days: self.expires(has_advisories),
             date_invalid: problem.is_some() && !self.date.is_empty(),
-            until: problem.map(|problem| copy::dependency_policy_hint(&[problem])).or(until),
+            until: problem
+                .map(|problem| copy::dependency_policy_hint(&[problem.as_str()]))
+                .or(until),
             advisories: advisories.iter().map(|card| card.id.clone()).collect(),
             stay_enabled,
             ready: missing.is_empty(),

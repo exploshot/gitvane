@@ -23,40 +23,40 @@ super::enum_metadata! {
     pub enum WorkingGroup {
         #[default]
         Staged => (
-            copy::GROUP_STAGED,
+            copy::GROUP_STAGED.as_str(),
             Self::Staged,
             DiffTarget::IndexToHead,
             true,
             false,
             Self::Unstaged,
-            copy::ACTION_UNSTAGE,
+            copy::ACTION_UNSTAGE.as_str(),
         ),
         Unstaged => (
-            copy::GROUP_UNSTAGED,
+            copy::GROUP_UNSTAGED.as_str(),
             Self::Unstaged,
             DiffTarget::WorkdirToIndex,
             true,
             true,
             Self::Staged,
-            copy::ACTION_STAGE,
+            copy::ACTION_STAGE.as_str(),
         ),
         Conflicted => (
-            copy::GROUP_UNSTAGED,
+            copy::GROUP_UNSTAGED.as_str(),
             Self::Unstaged,
             DiffTarget::WorkdirToIndex,
             false,
             false,
             Self::Staged,
-            copy::ACTION_STAGE,
+            copy::ACTION_STAGE.as_str(),
         ),
         Untracked => (
-            copy::GROUP_UNTRACKED,
+            copy::GROUP_UNTRACKED.as_str(),
             Self::Untracked,
             DiffTarget::WorkdirToIndex,
             true,
             true,
             Self::Staged,
-            copy::ACTION_STAGE,
+            copy::ACTION_STAGE.as_str(),
         ),
     }
     label: &'static str = 0;
@@ -77,7 +77,7 @@ impl WorkingGroup {
         self != Self::Staged
     }
 
-    pub fn bulk_label(self, filtered: bool) -> &'static str {
+    pub fn bulk_label(self, filtered: bool) -> ::texts::Text {
         match (self, filtered) {
             (Self::Staged, false) => copy::ACTION_UNSTAGE_ALL,
             (Self::Staged, true) => copy::ACTION_UNSTAGE_FILTERED,
@@ -238,7 +238,12 @@ impl WorkingMutation {
                 MutationOperation::DiscardHunk { selection, confirm_without_backup: false },
             ),
         };
-        Self { job, failure, operations: vec![operation], follow: None }
+        Self {
+            job: job.as_str(),
+            failure: failure.as_str(),
+            operations: vec![operation],
+            follow: None,
+        }
     }
 
     pub fn revert_hunk(operation: MutationOperation) -> Self {
@@ -247,13 +252,18 @@ impl WorkingMutation {
         } else {
             (copy::JOB_REVERTING_HUNK, copy::HUNK_REVERT_FAILED)
         };
-        Self { job, failure, operations: vec![operation], follow: None }
+        Self {
+            job: job.as_str(),
+            failure: failure.as_str(),
+            operations: vec![operation],
+            follow: None,
+        }
     }
 
     pub fn commit(operation: MutationOperation) -> Self {
         Self {
-            job: copy::JOB_COMMITTING,
-            failure: copy::COMMIT_FAILED,
+            job: copy::JOB_COMMITTING.as_str(),
+            failure: copy::COMMIT_FAILED.as_str(),
             operations: vec![operation],
             follow: None,
         }
@@ -727,7 +737,7 @@ impl WorkingTreeModel {
                 (copy::JOB_STAGING, copy::STAGE_FAILED, vec![operation])
             }
         };
-        Some(WorkingMutation { job, failure, operations, follow })
+        Some(WorkingMutation { job: job.as_str(), failure: failure.as_str(), operations, follow })
     }
 
     fn followed(&self, staged: bool, paths: &[String]) -> Option<WorkingSelection> {
@@ -820,8 +830,8 @@ impl WorkingTreeModel {
             group != WorkingGroup::Staged && !paths.is_empty() && self.filter.trim().is_empty();
         if stage_all {
             return Some(WorkingMutation {
-                job: copy::JOB_STAGING,
-                failure: copy::STAGE_FAILED,
+                job: copy::JOB_STAGING.as_str(),
+                failure: copy::STAGE_FAILED.as_str(),
                 operations: vec![MutationOperation::StagePathspec {
                     paths: vec![String::new()],
                     force: false,
@@ -840,8 +850,8 @@ impl WorkingTreeModel {
             Err(paths) => MutationOperation::IgnorePaths { paths },
         };
         Some(WorkingMutation {
-            job: copy::JOB_IGNORING,
-            failure: copy::IGNORE_FAILED,
+            job: copy::JOB_IGNORING.as_str(),
+            failure: copy::IGNORE_FAILED.as_str(),
             operations: vec![operation],
             follow: None,
         })

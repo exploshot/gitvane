@@ -99,27 +99,37 @@ fn accent_color(id: Option<SettingId>, option: SettingChoice) -> Option<u32> {
     (id == Some(SettingId::Accent)).then(|| theme::accent_swatch(option.value())).flatten()
 }
 
+fn choice_caption(id: Option<SettingId>, choice: SettingChoice) -> &'static str {
+    if id == Some(SettingId::Language) && choice == SettingChoice::System {
+        copy::SETTINGS_LANGUAGE_SYSTEM.as_str()
+    } else {
+        copy::choice_label(choice)
+    }
+}
+
 #[derive(Clone)]
-enum FetchScopeAction {
+enum DropdownAction {
     Open(bool),
     Choose(SettingChoice),
 }
 
 #[derive(IntoElement)]
-struct FetchScopeDropdown {
+struct ChoiceDropdown {
+    id: SettingId,
     options: &'static [SettingChoice],
     current: SettingChoice,
     edit: ActionHandler<SettingEdit>,
 }
 
-impl RenderOnce for FetchScopeDropdown {
+impl RenderOnce for ChoiceDropdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let key = SettingId::AutomaticFetchScope.key();
+        let id = self.id;
+        let key = id.key();
         let state = window.use_keyed_state(key, cx, |_, _| false);
         let open = *state.read(cx);
-        let on_action: ActionHandler<FetchScopeAction> = Rc::new(move |action, cx| match action {
-            FetchScopeAction::Open(open) => state.write(cx, open),
-            FetchScopeAction::Choose(choice) => {
+        let on_action: ActionHandler<DropdownAction> = Rc::new(move |action, cx| match action {
+            DropdownAction::Open(open) => state.write(cx, open),
+            DropdownAction::Choose(choice) => {
                 state.write(cx, false);
                 (self.edit)(
                     SettingEdit { key, change: SettingChange::Set(SettingValue::Choice(choice)) },
@@ -129,12 +139,12 @@ impl RenderOnce for FetchScopeDropdown {
         });
         select_control(
             key,
-            copy::choice_label(self.current),
+            choice_caption(Some(id), self.current),
             SelectState { open, enabled: true },
-            FetchScopeAction::Open,
+            DropdownAction::Open,
             self.options
                 .iter()
-                .map(|&choice| (copy::choice_label(choice), FetchScopeAction::Choose(choice)))
+                .map(|&choice| (choice_caption(Some(id), choice), DropdownAction::Choose(choice)))
                 .collect(),
             DropdownAlign::End,
             &on_action,
@@ -150,8 +160,9 @@ fn choice_control(
     state: SettingRowState,
     handlers: &SettingRowHandlers,
 ) -> Div {
-    if id == Some(SettingId::AutomaticFetchScope) {
-        return div().child(FetchScopeDropdown {
+    if let Some(id @ (SettingId::AutomaticFetchScope | SettingId::Language)) = id {
+        return div().child(ChoiceDropdown {
+            id,
             options,
             current,
             edit: Rc::clone(&handlers.edit),
@@ -383,7 +394,7 @@ fn control(
     }
 }
 
-fn origin_tag(row: &SettingRow, scope: SettingScope) -> Option<&'static str> {
+fn origin_tag(row: &SettingRow, scope: SettingScope) -> Option<::texts::Text> {
     match (scope, row.origin) {
         (SettingScope::Repository, Origin::Overridden) => Some(copy::SETTINGS_OVERRIDDEN),
         (SettingScope::Repository, Origin::Inherited) => Some(copy::SETTINGS_INHERITED),
@@ -444,7 +455,7 @@ pub fn setting_sections(
         let descriptor = row.descriptor;
         let section = copy::setting_copy(descriptor.id).section;
         if searching {
-            copy::search_caption(descriptor.category, section)
+            copy::search_caption(descriptor.category, &section)
         } else {
             section.to_owned()
         }

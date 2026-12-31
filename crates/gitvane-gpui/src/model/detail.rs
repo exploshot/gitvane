@@ -133,13 +133,13 @@ pub enum FileStats {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum StatusCode {
-        Added => (copy::STATUS_ADDED, copy::STATUS_LETTER_ADDED),
-        Modified => (copy::STATUS_MODIFIED, copy::STATUS_LETTER_MODIFIED),
-        Deleted => (copy::STATUS_DELETED, copy::STATUS_LETTER_DELETED),
-        Renamed => (copy::STATUS_RENAMED, copy::STATUS_LETTER_RENAMED),
-        Copied => (copy::STATUS_COPIED, copy::STATUS_LETTER_COPIED),
-        Untracked => (copy::GROUP_UNTRACKED, copy::STATUS_LETTER_UNTRACKED),
-        Conflicted => (copy::STATUS_CONFLICTED, symbols::STATUS_LETTER_CONFLICTED),
+        Added => (copy::STATUS_ADDED.as_str(), copy::STATUS_LETTER_ADDED.as_str()),
+        Modified => (copy::STATUS_MODIFIED.as_str(), copy::STATUS_LETTER_MODIFIED.as_str()),
+        Deleted => (copy::STATUS_DELETED.as_str(), copy::STATUS_LETTER_DELETED.as_str()),
+        Renamed => (copy::STATUS_RENAMED.as_str(), copy::STATUS_LETTER_RENAMED.as_str()),
+        Copied => (copy::STATUS_COPIED.as_str(), copy::STATUS_LETTER_COPIED.as_str()),
+        Untracked => (copy::GROUP_UNTRACKED.as_str(), copy::STATUS_LETTER_UNTRACKED.as_str()),
+        Conflicted => (copy::STATUS_CONFLICTED.as_str(), symbols::STATUS_LETTER_CONFLICTED),
     }
     label: &'static str = 0;
     letter: &'static str = 1;
@@ -228,11 +228,11 @@ pub struct FileEntry {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum Unavailable {
-        Commit => (copy::DETAIL_COMMIT_MISSING, copy::DETAIL_COMMIT_MISSING_LINE),
-        OutsideWindow => (copy::DETAIL_OUTSIDE_WINDOW, copy::DETAIL_OUTSIDE_WINDOW_LINE),
+        Commit => (copy::DETAIL_COMMIT_MISSING.as_str(), copy::DETAIL_COMMIT_MISSING_LINE.as_str()),
+        OutsideWindow => (copy::DETAIL_OUTSIDE_WINDOW.as_str(), copy::DETAIL_OUTSIDE_WINDOW_LINE.as_str()),
         Repository(reason: RepositoryUnavailableReason) => (
-            copy::REPOSITORY_UNAVAILABLE,
-            super::repository::unavailable_line(reason),
+            copy::REPOSITORY_UNAVAILABLE.as_str(),
+            super::repository::unavailable_line(reason).as_str(),
         ),
     }
     line: &'static str = 0;

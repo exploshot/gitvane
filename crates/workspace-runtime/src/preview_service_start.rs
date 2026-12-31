@@ -34,8 +34,6 @@ const STATE_KEY_DOMAIN: &[u8] = b"gitvane-preview-state-2";
 const PREPARE_OPERATION: &str = "preview-service-start";
 const PREVIEW_SERVICES_CONTRACT: u32 = 2;
 const UNSCRIPTED_SERVICES_CONTRACT: u32 = 1;
-const SCRIPT_LEFT_OUT: &str =
-    "gitvane: this guest image cannot run start scripts, the start script is left out\n";
 const EXEC_TEST: &str = "CMD";
 const SHELL_TEST: &str = "CMD-SHELL";
 const NO_TEST: &str = "NONE";
@@ -217,7 +215,7 @@ impl PreviewServiceStarter for NativeServiceStarter {
             }
             let script = plan.start_script.clone().filter(|_| scripted);
             if script.is_none() && plan.start_script.is_some() {
-                output(SCRIPT_LEFT_OUT.as_bytes());
+                output(format!("{}\n", texts::errors::PREVIEW_SCRIPT_LEFT_OUT).as_bytes());
             }
             let data_dir = self.data_dir.clone();
             let held = plan.clone();

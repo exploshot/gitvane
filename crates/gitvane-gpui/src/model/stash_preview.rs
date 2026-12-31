@@ -6,13 +6,13 @@ use crate::model::repository::stash_meta;
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum StashCommand {
-        Apply => ("stash-page-apply", copy::STASH_APPLY),
-        Pop => ("stash-page-pop", copy::STASH_POP),
-        CopyPatch => ("stash-page-copy-patch", copy::STASH_COPY_PATCH),
-        AskDrop => ("stash-page-drop", copy::STASH_ASK_DROP),
-        ConfirmDrop => ("stash-page-drop-confirm", copy::STASH_CONFIRM_DROP),
-        CancelDrop => ("stash-page-drop-cancel", copy::CANCEL),
-        ShowBase => ("stash-page-show-base", copy::STASH_SHOW_BASE),
+        Apply => ("stash-page-apply", copy::STASH_APPLY.as_str()),
+        Pop => ("stash-page-pop", copy::STASH_POP.as_str()),
+        CopyPatch => ("stash-page-copy-patch", copy::STASH_COPY_PATCH.as_str()),
+        AskDrop => ("stash-page-drop", copy::STASH_ASK_DROP.as_str()),
+        ConfirmDrop => ("stash-page-drop-confirm", copy::STASH_CONFIRM_DROP.as_str()),
+        CancelDrop => ("stash-page-drop-cancel", copy::CANCEL.as_str()),
+        ShowBase => ("stash-page-show-base", copy::STASH_SHOW_BASE.as_str()),
     }
     id: &'static str = 0;
     label: &'static str = 1;
@@ -22,8 +22,8 @@ super::enum_metadata! {
     #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
     pub enum StashPart {
         #[default]
-        Tracked => ("stash-part-tracked", copy::STASH_PART_TRACKED),
-        Untracked => ("stash-part-untracked", copy::STASH_PART_UNTRACKED),
+        Tracked => ("stash-part-tracked", copy::STASH_PART_TRACKED.as_str()),
+        Untracked => ("stash-part-untracked", copy::STASH_PART_UNTRACKED.as_str()),
     }
     id: &'static str = 0;
     label: &'static str = 1;

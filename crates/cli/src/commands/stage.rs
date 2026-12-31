@@ -18,7 +18,6 @@ use workspace_runtime::reads::ReadOperation;
 const STAGE_COMMAND: &str = "stage";
 const UNSTAGE_COMMAND: &str = "unstage";
 const RESTORE_COMMAND: &str = "restore";
-const RESTORED: &str = "Restored";
 const RESTORE_CONFIRM_REQUIRED: &str = "restore discards working-tree changes and requires --yes";
 const RESTORE_CONFIRM_HELP: &str = "Confirm discarding the working-tree changes";
 pub const RESTORE_WITHOUT_BACKUP_HELP: &str = "Proceed even if a backup cannot be saved first";
@@ -241,7 +240,7 @@ pub async fn restore(args: RestoreArgs, target: &Target) -> Result<Output, Failu
     };
     let result = target.mutate(operation).await?;
     expect_mutation!(result, RestorePaths(discard), RESTORE_COMMAND);
-    let mut text = views::path_action(RESTORED, &paths);
+    let mut text = views::restored(&paths);
     text.push_str(&views::discard_note(&discard));
     let output = Output::new(RESTORE_COMMAND, &RestoreOutput { paths, discard }, text)?;
     Ok(output.with_warning(Some(loss)))

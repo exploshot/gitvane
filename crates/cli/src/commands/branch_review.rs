@@ -1,3 +1,4 @@
+use crate::copy;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 use clap::Subcommand;
@@ -9,14 +10,8 @@ const THREAD_OPEN_COMMAND: &str = "branch-review.thread-open";
 const REPLY_COMMAND: &str = "branch-review.reply";
 const RESOLVE_COMMAND: &str = "branch-review.resolve";
 const VERDICT_COMMAND: &str = "branch-review.verdict";
-const VERDICT_RECORDED: &str = "Recorded verdict";
-const THREAD_RESOLVED: &str = "Resolved thread";
-const THREAD_REOPENED: &str = "Reopened thread";
 const RESOLVED_STATE: &str = "resolved";
 const OPEN_STATE: &str = "open";
-const REANCHORED_SUFFIX: &str = "thread(s) re-anchored to this head";
-const OUTDATED_SUFFIX: &str = "thread(s) outdated";
-const STALE_SUFFIX: &str = "thread(s) on unavailable heads hidden";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum BranchReviewCommand {
@@ -91,13 +86,18 @@ pub async fn run(command: BranchReviewCommand, target: &Target) -> Result<Output
         }
         BranchReviewCommand::Resolve { branch, thread, reopen } => {
             review(target, &branch)?.set_resolved(&thread, !reopen).await?;
-            let label = if reopen { THREAD_REOPENED } else { THREAD_RESOLVED };
-            Output::new(RESOLVE_COMMAND, &thread, format!("{label} {thread}\n"))
+            let text = if reopen {
+                copy::branch_review_reopened(&thread)
+            } else {
+                copy::branch_review_resolved(&thread)
+            };
+            Output::new(RESOLVE_COMMAND, &thread, format!("{text}\n"))
         }
         BranchReviewCommand::Verdict { branch, verdict } => {
             review(target, &branch)?.set_verdict(verdict).await?;
             let label = verdict.as_str();
-            Output::new(VERDICT_COMMAND, &label, format!("{VERDICT_RECORDED} {label}\n"))
+            let text = format!("{}\n", copy::branch_review_verdict_recorded(label));
+            Output::new(VERDICT_COMMAND, &label, text)
         }
     }
 }
@@ -115,13 +115,16 @@ fn snapshot_text(snapshot: &BranchReviewSnapshot) -> String {
         }
     }
     if snapshot.reanchored_threads > 0 {
-        text.push_str(&format!("{} {REANCHORED_SUFFIX}\n", snapshot.reanchored_threads));
+        text.push_str(&format!(
+            "{}\n",
+            copy::branch_review_reanchored(snapshot.reanchored_threads)
+        ));
     }
     if snapshot.outdated_threads > 0 {
-        text.push_str(&format!("{} {OUTDATED_SUFFIX}\n", snapshot.outdated_threads));
+        text.push_str(&format!("{}\n", copy::branch_review_outdated(snapshot.outdated_threads)));
     }
     if snapshot.stale_threads > 0 {
-        text.push_str(&format!("{} {STALE_SUFFIX}\n", snapshot.stale_threads));
+        text.push_str(&format!("{}\n", copy::branch_review_stale(snapshot.stale_threads)));
     }
     text
 }

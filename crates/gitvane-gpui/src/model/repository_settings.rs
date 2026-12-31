@@ -44,28 +44,28 @@ super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum RepositorySettingsTab {
         General => (
-            copy::REPO_SETTINGS_TAB_GENERAL,
-            copy::REPO_SETTINGS_GROUP_OVERVIEW,
+            copy::REPO_SETTINGS_TAB_GENERAL.as_str(),
+            copy::REPO_SETTINGS_GROUP_OVERVIEW.as_str(),
             "general",
         ),
         Integrations => (
-            copy::REPO_SETTINGS_TAB_INTEGRATIONS,
-            copy::REPO_SETTINGS_GROUP_REMOTES,
+            copy::REPO_SETTINGS_TAB_INTEGRATIONS.as_str(),
+            copy::REPO_SETTINGS_GROUP_REMOTES.as_str(),
             "integrations",
         ),
         Rules => (
-            copy::REPO_SETTINGS_TAB_RULES,
-            copy::REPO_SETTINGS_TAB_RULES,
+            copy::REPO_SETTINGS_TAB_RULES.as_str(),
+            copy::REPO_SETTINGS_TAB_RULES.as_str(),
             "rules",
         ),
         Access => (
-            copy::REPO_SETTINGS_TAB_ACCESS,
-            copy::REPO_SETTINGS_GROUP_GRANTS,
+            copy::REPO_SETTINGS_TAB_ACCESS.as_str(),
+            copy::REPO_SETTINGS_GROUP_GRANTS.as_str(),
             "access",
         ),
         Agents => (
-            copy::REPO_SETTINGS_TAB_AGENTS,
-            copy::REPO_SETTINGS_GROUP_AGENTS,
+            copy::REPO_SETTINGS_TAB_AGENTS.as_str(),
+            copy::REPO_SETTINGS_GROUP_AGENTS.as_str(),
             "agents",
         ),
     }
@@ -115,8 +115,8 @@ pub enum RepositorySettingsAction {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum RevokeRefusal {
-        OpenRepository => (copy::REPO_SETTINGS_REVOKE_OPEN_REPOSITORY,),
-        Stale => (copy::REPO_SETTINGS_REVOKE_STALE,),
+        OpenRepository => (copy::REPO_SETTINGS_REVOKE_OPEN_REPOSITORY.as_str(),),
+        Stale => (copy::REPO_SETTINGS_REVOKE_STALE.as_str(),),
     }
     line: &'static str = 0;
 }
@@ -148,7 +148,7 @@ impl RepositorySettingsRow {
             about,
             label: label.to_owned(),
             detail: detail.to_owned(),
-            actions: vec![(action, verb)],
+            actions: vec![(action, verb.as_str())],
             toggled: Some(enabled),
         }
     }
@@ -237,7 +237,7 @@ impl<'a> RepositoryHead<'a> {
     fn label(self) -> &'a str {
         match self {
             Self::Branch(name) => name,
-            Self::Detached => copy::DETACHED_HEAD,
+            Self::Detached => copy::DETACHED_HEAD.as_str(),
         }
     }
 }
@@ -310,7 +310,7 @@ fn integration_line(status: &RemoteIntegrationStatus) -> String {
         RemoteIntegrationStatus::Unknown => copy::REPO_SETTINGS_PROVIDER_UNKNOWN.to_owned(),
         RemoteIntegrationStatus::Unchecked(kind) => copy::provider_label(*kind).to_owned(),
         RemoteIntegrationStatus::NotConnected(kind) => {
-            [copy::provider_label(*kind), copy::REPO_SETTINGS_NOT_CONNECTED]
+            [copy::provider_label(*kind).as_str(), copy::REPO_SETTINGS_NOT_CONNECTED.as_str()]
                 .join(symbols::DETAIL_SEPARATOR)
         }
         RemoteIntegrationStatus::Connected { kind, logins } => {
@@ -319,12 +319,12 @@ fn integration_line(status: &RemoteIntegrationStatus) -> String {
                 copy::REPO_SETTINGS_CONNECTED_AS,
                 logins.join(symbols::LIST_SEPARATOR)
             );
-            [copy::provider_label(*kind), connected.as_str()].join(symbols::DETAIL_SEPARATOR)
+            [copy::provider_label(*kind).as_str(), &connected].join(symbols::DETAIL_SEPARATOR)
         }
     }
 }
 
-fn state_text(enabled: bool) -> &'static str {
+fn state_text(enabled: bool) -> ::texts::Text {
     if enabled { copy::EFFECT_ENABLED } else { copy::EFFECT_DISABLED }
 }
 
@@ -390,7 +390,7 @@ impl RepositorySettingsModel {
             detail: address.clone(),
             actions: vec![(
                 RepositorySettingsAction::ForgetLfsAddress,
-                copy::REPO_SETTINGS_LFS_FORGET,
+                copy::REPO_SETTINGS_LFS_FORGET.as_str(),
             )],
             toggled: None,
         })
@@ -694,24 +694,24 @@ impl RepositorySettingsModel {
     pub fn confirmation(&self) -> Option<ManagementConfirmation> {
         match self.pending_change.as_ref()? {
             PendingChange::Revoke(identity) => Some(ManagementConfirmation {
-                title: copy::REPO_SETTINGS_REVOKE_TITLE,
-                warning: copy::REPO_SETTINGS_REVOKE_WARNING,
-                confirm: copy::ACTION_REVOKE,
+                title: copy::REPO_SETTINGS_REVOKE_TITLE.as_str(),
+                warning: copy::REPO_SETTINGS_REVOKE_WARNING.as_str(),
+                confirm: copy::ACTION_REVOKE.as_str(),
                 subject: self.grant(identity)?.path.clone(),
             }),
             PendingChange::Disconnect(remote) => Some(ManagementConfirmation {
-                title: copy::REPO_SETTINGS_DISCONNECT_TITLE,
-                warning: copy::REPO_SETTINGS_DISCONNECT_WARNING,
-                confirm: copy::ACTION_DISCONNECT,
+                title: copy::REPO_SETTINGS_DISCONNECT_TITLE.as_str(),
+                warning: copy::REPO_SETTINGS_DISCONNECT_WARNING.as_str(),
+                confirm: copy::ACTION_DISCONNECT.as_str(),
                 subject: remote.clone(),
             }),
             PendingChange::RemoveTracker(id) => {
                 Some(ManagementConfirmation::remove_tracker(self.tracker(id)?.label.clone()))
             }
             PendingChange::DiscardKept(run_id) => Some(ManagementConfirmation {
-                title: copy::KEPT_DISCARD_TITLE,
-                warning: copy::KEPT_DISCARD_WARNING,
-                confirm: copy::KEPT_DISCARD,
+                title: copy::KEPT_DISCARD_TITLE.as_str(),
+                warning: copy::KEPT_DISCARD_WARNING.as_str(),
+                confirm: copy::KEPT_DISCARD.as_str(),
                 subject: self.kept_row(*run_id)?.path.display().to_string(),
             }),
             PendingChange::StopActiveAgentRuns => {
@@ -741,7 +741,7 @@ impl RepositorySettingsModel {
             RepositorySettingsTab::Rules => None,
             RepositorySettingsTab::Access if context.remote => {
                 Some(RepositorySettingsBody::Notice(
-                    copy::REPO_SETTINGS_REMOTE_STATE,
+                    copy::REPO_SETTINGS_REMOTE_STATE.as_str(),
                     &copy::ABOUT_GROUP_REMOTE_NOTICE,
                 ))
             }
@@ -755,7 +755,7 @@ impl RepositorySettingsModel {
     fn agent_access_body(&self) -> RepositorySettingsBody {
         if self.agent_choice_remote {
             return RepositorySettingsBody::Notice(
-                copy::REPO_SETTINGS_REMOTE_STATE,
+                copy::REPO_SETTINGS_REMOTE_STATE.as_str(),
                 &copy::ABOUT_GROUP_REMOTE_AGENTS,
             );
         }
@@ -771,7 +771,7 @@ impl RepositorySettingsModel {
     fn general(&self, context: RepositorySettingsContext<'_>) -> Option<RepositorySettingsBody> {
         let path = RepositorySettingsRow::plain(
             &copy::ABOUT_REPOSITORY_PATH,
-            copy::REPO_SETTINGS_PATH,
+            copy::REPO_SETTINGS_PATH.as_str(),
             context.path,
         );
         if context.kind.history_only() {
@@ -795,18 +795,18 @@ impl RepositorySettingsModel {
             path,
             RepositorySettingsRow::plain(
                 &copy::ABOUT_REPOSITORY_BRANCH,
-                copy::REPO_SETTINGS_BRANCH,
+                copy::REPO_SETTINGS_BRANCH.as_str(),
                 context.head.label(),
             ),
             RepositorySettingsRow::plain(
                 &copy::ABOUT_REPOSITORY_REMOTES,
-                copy::REPO_SETTINGS_REMOTES,
+                copy::REPO_SETTINGS_REMOTES.as_str(),
                 remotes,
             ),
             RepositorySettingsRow::toggle(
                 &copy::ABOUT_REPOSITORY_STRUCTURAL_MERGE,
-                copy::REPO_SETTINGS_STRUCTURAL_MERGE,
-                state_text(enabled),
+                copy::REPO_SETTINGS_STRUCTURAL_MERGE.as_str(),
+                state_text(enabled).as_str(),
                 enabled,
                 RepositorySettingsAction::ToggleStructuralMerge,
             ),
@@ -823,19 +823,19 @@ impl RepositorySettingsModel {
                 actions: vec![
                     (
                         RepositorySettingsAction::ChooseProjects(tracker.connection_id.clone()),
-                        copy::PROJECTS_CHOOSE,
+                        copy::PROJECTS_CHOOSE.as_str(),
                     ),
                     (
                         RepositorySettingsAction::EditTracker(tracker.connection_id.clone()),
-                        copy::REPO_SETTINGS_EDIT,
+                        copy::REPO_SETTINGS_EDIT.as_str(),
                     ),
                     (
                         RepositorySettingsAction::EditTracker(tracker.connection_id.clone()),
-                        copy::ACCOUNT_REPLACE_TOKEN_ACTION,
+                        copy::ACCOUNT_REPLACE_TOKEN_ACTION.as_str(),
                     ),
                     (
                         RepositorySettingsAction::RemoveTracker(tracker.connection_id.clone()),
-                        copy::ACTION_DISCONNECT,
+                        copy::ACTION_DISCONNECT.as_str(),
                     ),
                 ],
                 toggled: None,
@@ -848,11 +848,11 @@ impl RepositorySettingsModel {
             let action = match &integration.status {
                 RemoteIntegrationStatus::NotConnected(_) => Some((
                     RepositorySettingsAction::ConnectRemote(integration.name.clone()),
-                    copy::REPO_SETTINGS_CONNECT,
+                    copy::REPO_SETTINGS_CONNECT.as_str(),
                 )),
                 RemoteIntegrationStatus::Connected { .. } => Some((
                     RepositorySettingsAction::DisconnectRemote(integration.name.clone()),
-                    copy::ACTION_DISCONNECT,
+                    copy::ACTION_DISCONNECT.as_str(),
                 )),
                 RemoteIntegrationStatus::Unknown | RemoteIntegrationStatus::Unchecked(_) => None,
             };
@@ -867,7 +867,7 @@ impl RepositorySettingsModel {
         let rows: Vec<RepositorySettingsRow> = remote_rows.collect();
         if rows.is_empty() {
             return Ok(RepositorySettingsBody::Notice(
-                copy::REPO_SETTINGS_NO_REMOTES,
+                copy::REPO_SETTINGS_NO_REMOTES.as_str(),
                 &copy::ABOUT_GROUP_REMOTES,
             ));
         }
@@ -876,7 +876,7 @@ impl RepositorySettingsModel {
 
     fn unavailable_notice(&self) -> Option<RepositorySettingsBody> {
         self.unavailable.then_some(RepositorySettingsBody::Notice(
-            copy::REPO_SETTINGS_ENDPOINT_STATE,
+            copy::REPO_SETTINGS_ENDPOINT_STATE.as_str(),
             &copy::ABOUT_GROUP_ENDPOINT,
         ))
     }

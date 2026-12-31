@@ -33,7 +33,7 @@ pub fn switch_dialog(
             div()
                 .debug_selector(|| SWITCH_DIALOG_NOTICE_ID.to_owned())
                 .type_secondary()
-                .child(copy::SWITCH_DIALOG_HEAD_MOVED)
+                .child(copy::SWITCH_DIALOG_HEAD_MOVED.as_str())
         })))
         .body(body(state, on_action))
         .footer(footer(state, on_action))
@@ -115,7 +115,7 @@ fn body(state: &SwitchDialogState, on_action: &SwitchDialogHandler) -> Div {
                 .children(file_section(
                     copy::SWITCH_DIALOG_TRACKED_HEADER,
                     &state.tracked,
-                    Some(copy::SWITCH_DIALOG_TRACKED_HINT),
+                    Some(copy::SWITCH_DIALOG_TRACKED_HINT.as_str()),
                 ))
                 .children(file_section(
                     copy::SWITCH_DIALOG_UNTRACKED_HEADER,
@@ -125,7 +125,7 @@ fn body(state: &SwitchDialogState, on_action: &SwitchDialogHandler) -> Div {
                 .children(file_section(
                     copy::SWITCH_DIALOG_IGNORED_HEADER,
                     &state.ignored,
-                    Some(copy::SWITCH_DIALOG_IGNORED_HINT),
+                    Some(copy::SWITCH_DIALOG_IGNORED_HINT.as_str()),
                 )),
         )
         .children(untracked_consent(state, on_action))

@@ -128,10 +128,7 @@ pub fn heat_calendar<M: Copy + Into<SharedString>>(
                             ),
                         )
                         .when_some(day_label(cell.day), |element, label| {
-                            element.hint(copy::insights_day_tooltip(
-                                &label,
-                                &group_thousands(cell.commits),
-                            ))
+                            element.hint(copy::insights_day_tooltip(&label, cell.commits))
                         })
                         .into_any_element(),
                         None => {
@@ -155,7 +152,7 @@ pub fn heat_calendar<M: Copy + Into<SharedString>>(
                 .w_full()
                 .child(weekday_gutter(|row| {
                     (row % theme::INSIGHTS_WEEKDAY_LABEL_STRIDE == 0)
-                        .then(|| copy::INSIGHTS_WEEKDAYS[row])
+                        .then(|| copy::INSIGHTS_WEEKDAYS[row].as_str())
                 }))
                 .child(grid),
         )
@@ -180,9 +177,10 @@ pub fn punch_grid(cells: &[PunchCell], hours: usize, on_action: &InsightsHandler
                     )
                     .hint(copy::insights_slot_tooltip(
                         copy::INSIGHTS_WEEKDAYS
-                            [usize::from(cell.weekday) % copy::INSIGHTS_WEEKDAYS.len()],
+                            [usize::from(cell.weekday) % copy::INSIGHTS_WEEKDAYS.len()]
+                        .as_str(),
                         cell.hour,
-                        &group_thousands(cell.commits),
+                        cell.commits,
                     )),
                 )
             }))
@@ -194,7 +192,7 @@ pub fn punch_grid(cells: &[PunchCell], hours: usize, on_action: &InsightsHandler
             div()
                 .flex()
                 .w_full()
-                .child(weekday_gutter(|row| Some(copy::INSIGHTS_WEEKDAYS[row])))
+                .child(weekday_gutter(|row| Some(copy::INSIGHTS_WEEKDAYS[row].as_str())))
                 .child(grid),
         )
         .child(slot_labels(
@@ -241,9 +239,7 @@ fn gridlines(axis: &Axis) -> Div {
 
 fn bar_tooltip(kind: BarKind, bar: &BarCell) -> String {
     match kind {
-        BarKind::Volume => {
-            copy::insights_period_commits_tooltip(&bar.date, &group_thousands(bar.commits))
-        }
+        BarKind::Volume => copy::insights_period_commits_tooltip(&bar.date, bar.commits),
         BarKind::Churn => copy::insights_period_churn_tooltip(
             &bar.date,
             &group_thousands(bar.additions),

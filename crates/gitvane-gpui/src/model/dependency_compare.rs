@@ -52,7 +52,7 @@ impl DeltaKind {
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> ::texts::Text {
         match self {
             Self::Added => copy::DEPENDENCY_DELTA_ADDED,
             Self::Removed => copy::DEPENDENCY_DELTA_REMOVED,
@@ -99,9 +99,8 @@ impl ClassifiedDelta {
         let (left, right) = (&self.delta, &other.delta);
         match column {
             DependencyColumn::Package => left.identity.name.cmp(&right.identity.name),
-            DependencyColumn::Ecosystem => {
-                ecosystem_tag(left.identity.ecosystem).cmp(ecosystem_tag(right.identity.ecosystem))
-            }
+            DependencyColumn::Ecosystem => ecosystem_tag(left.identity.ecosystem)
+                .cmp(ecosystem_tag(right.identity.ecosystem).as_str()),
             DependencyColumn::Manifest => {
                 left.identity.manifest_path.cmp(&right.identity.manifest_path)
             }
@@ -279,21 +278,24 @@ fn version_lines(version: Option<&str>) -> Vec<String> {
 pub fn delta_detail(entry: &ClassifiedDelta) -> DependencyDeltaDetailView {
     let delta = &entry.delta;
     let mut blocks = vec![
-        (copy::DEPENDENCY_REF_BASE_LABEL, version_lines(delta.from.as_deref())),
-        (copy::DEPENDENCY_REF_HEAD_LABEL, version_lines(delta.to.as_deref())),
+        (copy::DEPENDENCY_REF_BASE_LABEL.as_str(), version_lines(delta.from.as_deref())),
+        (copy::DEPENDENCY_REF_HEAD_LABEL.as_str(), version_lines(delta.to.as_deref())),
     ];
     if !delta.introduced.is_empty() {
-        blocks.push((copy::DEPENDENCY_DELTA_INTRODUCED_TITLE, advisory_lines(&delta.introduced)));
+        blocks.push((
+            copy::DEPENDENCY_DELTA_INTRODUCED_TITLE.as_str(),
+            advisory_lines(&delta.introduced),
+        ));
     }
     if !delta.fixed.is_empty() {
-        blocks.push((copy::DEPENDENCY_DELTA_FIXED_TITLE, advisory_lines(&delta.fixed)));
+        blocks.push((copy::DEPENDENCY_DELTA_FIXED_TITLE.as_str(), advisory_lines(&delta.fixed)));
     }
     let changelog = match (entry.kind, delta.from.as_deref()) {
         (DeltaKind::Added, _) => copy::DEPENDENCY_DELTA_NO_BASE.to_owned(),
         (DeltaKind::Removed, Some(from)) => copy::dependency_delta_base_had(from),
         _ => copy::DEPENDENCY_CHANGELOG_UNAVAILABLE.to_owned(),
     };
-    blocks.push((copy::DEPENDENCY_DELTA_CHANGELOG_TITLE, vec![changelog]));
+    blocks.push((copy::DEPENDENCY_DELTA_CHANGELOG_TITLE.as_str(), vec![changelog]));
     let version = delta.to.clone().or_else(|| delta.from.clone());
     DependencyDeltaDetailView {
         name: delta.identity.name.clone(),
@@ -343,7 +345,7 @@ pub fn delta_body(
     let row = |key: usize, entry: &ClassifiedDelta| DependencyDeltaRowView {
         key: PackageId::of_delta(&entry.delta),
         name: entry.delta.identity.name.clone(),
-        ecosystem: ecosystem_tag(entry.delta.identity.ecosystem),
+        ecosystem: ecosystem_tag(entry.delta.identity.ecosystem).as_str(),
         ecosystem_tone: ecosystem_tone(entry.delta.identity.ecosystem),
         manifest: declared_in(&entry.delta),
         kind: entry.kind,

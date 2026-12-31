@@ -19,7 +19,9 @@ impl RepositoryView {
         self.spawn_restore(loading, cx, move |view, outcome, cx| match outcome {
             Ok(draft) if view.draft_path == path => view.keep_commit_drafts(draft, cx),
             Ok(_) => {}
-            Err(error) => push_failure(&view.messages, copy::COMMIT_DRAFT_FAILED, &error, cx),
+            Err(error) => {
+                push_failure(&view.messages, copy::COMMIT_DRAFT_FAILED.as_str(), &error, cx)
+            }
         });
     }
 
@@ -47,7 +49,7 @@ impl RepositoryView {
         WriteQueue::spawn(
             &self.draft_save,
             draft,
-            copy::COMMIT_DRAFT_FAILED,
+            copy::COMMIT_DRAFT_FAILED.as_str(),
             self.messages.clone(),
             move |draft| {
                 let saving = runtime.save_commit_draft(path.clone(), draft);
@@ -92,7 +94,7 @@ impl RepositoryView {
         let writing = self.runtime.save_commit_draft(path.to_path_buf(), None);
         self.spawn_restore(writing, cx, |view, outcome, cx| {
             if let Err(error) = outcome {
-                push_failure(&view.messages, copy::COMMIT_DRAFT_FAILED, &error, cx);
+                push_failure(&view.messages, copy::COMMIT_DRAFT_FAILED.as_str(), &error, cx);
             }
         });
     }

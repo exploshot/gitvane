@@ -285,7 +285,7 @@ impl Render for ReviewView {
         let dialog_composer = self.drafts.dialog_composer();
         let dialog_props = match (&self.thread_compose, dialog_composer, form.verdict()) {
             (Some(compose), _, _) => Some(ReviewSubmitDialog {
-                title: compose.title(),
+                title: compose.title().as_str(),
                 placeholder: copy::THREAD_COMPOSE_PLACEHOLDER.into(),
                 confirm_label: compose.confirm_label().into(),
                 busy_label: copy::THREAD_COMPOSE_BUSY.into(),
@@ -351,10 +351,10 @@ impl Render for ReviewView {
         let install_dialog = self.install_confirm.then(|| {
             modal_around(discard_confirmation(
                 REVIEW_PREVIEW_INSTALL_CONFIRMATION,
-                copy::REVIEW_PREVIEW_INSTALL,
-                copy::REVIEW_PREVIEW_INSTALL_SUBJECT,
-                copy::REVIEW_PREVIEW_INSTALL_WARNING,
-                copy::REVIEW_PREVIEW_INSTALL,
+                copy::REVIEW_PREVIEW_INSTALL.as_str(),
+                copy::REVIEW_PREVIEW_INSTALL_SUBJECT.as_str(),
+                copy::REVIEW_PREVIEW_INSTALL_WARNING.as_str(),
+                copy::REVIEW_PREVIEW_INSTALL.as_str(),
                 Box::new(action_click(&on_action, ReviewAction::ConfirmInstallPreviewRuntime)),
                 Box::new(action_click(&on_action, ReviewAction::CancelInstallPreviewRuntime)),
             ))
@@ -609,8 +609,9 @@ impl Render for ReviewView {
         };
         let registry = cx.global::<ShortcutRegistry>();
         let list_hints = (
-            registry.hint(copy::REVIEW_LIST_PREVIOUS_HINT, REVIEW_PREVIOUS_PULL_REQUEST_ID),
-            registry.hint(copy::REVIEW_LIST_NEXT_HINT, REVIEW_NEXT_PULL_REQUEST_ID),
+            registry
+                .hint(copy::REVIEW_LIST_PREVIOUS_HINT.as_str(), REVIEW_PREVIOUS_PULL_REQUEST_ID),
+            registry.hint(copy::REVIEW_LIST_NEXT_HINT.as_str(), REVIEW_NEXT_PULL_REQUEST_ID),
         );
         let handle = |id: &'static str, side: SplitSide, width: f32| {
             split_pane_handle(
@@ -668,7 +669,10 @@ impl Render for ReviewView {
                 tree_scoped: self.model.scoped(),
                 marks_available: self.model.marks_available(),
                 notice: self.model.file_notice(self.linked.is_some()),
-                preview_block: self.linked.is_none().then_some(copy::REVIEW_PREVIEW_UNLINKED),
+                preview_block: self
+                    .linked
+                    .is_none()
+                    .then_some(copy::REVIEW_PREVIEW_UNLINKED.as_str()),
                 preview_hover: matches!(
                     self.preview_runtime,
                     PreviewRuntimeState::Installing
@@ -679,7 +683,7 @@ impl Render for ReviewView {
                 patch_block: self
                     .linked
                     .is_none()
-                    .then_some(copy::REVIEW_PATCH_UNLINKED)
+                    .then_some(copy::REVIEW_PATCH_UNLINKED.as_str())
                     .or(self.model.patch_block()),
                 blocked: self.blocked,
                 issues: &issue_keys,

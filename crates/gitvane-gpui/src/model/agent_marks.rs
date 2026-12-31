@@ -87,7 +87,7 @@ impl AgentMarks {
     }
 }
 
-fn program_name(cli: Option<AgentCli>) -> &'static str {
+fn program_name(cli: Option<AgentCli>) -> ::texts::Text {
     match cli {
         Some(AgentCli::Codex) => copy::MODEL_CODEX_NAME,
         Some(AgentCli::ClaudeCode) => copy::MODEL_CLAUDE_NAME,
@@ -102,7 +102,7 @@ fn mark_view(mark: &AgentCommitMark) -> AgentMarkView {
     let hint = if mark.changed {
         copy::agent_mark_changed(&name, day.as_deref())
     } else {
-        copy::agent_mark_written(program_name(mark.cli), &name, day.as_deref())
+        copy::agent_mark_written(program_name(mark.cli).as_str(), &name, day.as_deref())
     };
     AgentMarkView { run: mark.run_id, hint: hint.into() }
 }

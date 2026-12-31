@@ -41,7 +41,7 @@ pub fn review_send_dialog(
         )
         .cancel(
             on_action,
-            [LOCAL_REVIEW_SEND_AGENT_CANCEL_ID, copy::CANCEL],
+            [LOCAL_REVIEW_SEND_AGENT_CANCEL_ID, copy::CANCEL.as_str()],
             LocalReviewAction::CancelSend,
             button(
                 ButtonKind::Primary,

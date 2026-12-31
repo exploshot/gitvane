@@ -834,7 +834,7 @@ fn invalid(reason: &str) -> shared_errors::Error {
     shared_errors::Error::Validation { reason: reason.to_owned() }
 }
 
-fn watch_summary(failure: &DashboardFailure) -> &'static str {
+fn watch_summary(failure: &DashboardFailure) -> ::texts::Text {
     if failure.code == shared_errors::Error::DashboardStatusMemoPoisoned.code() {
         copy::STATUS_MEMO_FAILED
     } else {
@@ -853,7 +853,7 @@ pub struct DashboardModel {
     pub refreshing: bool,
     pub checking: bool,
     pub recent_failure: Option<String>,
-    pub watch_failures: BTreeMap<String, (&'static str, String)>,
+    pub watch_failures: BTreeMap<String, (::texts::Text, String)>,
     pub rows_loaded: bool,
     pub empty: Option<EmptyReason>,
     pub total_rows: usize,

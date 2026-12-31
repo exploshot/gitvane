@@ -23,6 +23,7 @@ use workspace_runtime::jobs::MutationInterruption;
 
 use crate::commands::pr::linked_account;
 use crate::commands::transport::TokenArgs;
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::{Local, REPOSITORY_PATH_NOT_UTF8, Target};
@@ -30,9 +31,6 @@ use crate::views;
 
 use super::review::parse_payload;
 
-const INVALID_ANCHOR_HASH: &str = "review anchor hash request is invalid";
-const INVALID_RECONCILIATION: &str = "review reconciliation payload is invalid";
-const NO_OPEN_DRAFT: &str = "the pull request has no open review draft\n";
 const RECONCILE_SUBMISSION_COMMAND: &str = "review.draft.reconcile-submission";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -102,7 +100,7 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
     let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     let common = local.admission()?.common().to_path_buf();
     macro_rules! change_draft {
-        ($review_draft_id:ident, $change:ident, $command:literal, $text:literal) => {{
+        ($review_draft_id:ident, $change:ident, $command:literal, $text:expr) => {{
             let sql = Arc::clone(&sql);
             local
                 .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {
@@ -119,7 +117,7 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
                     })
                 })
                 .await?;
-            Output::new($command, &true, $text.to_owned())
+            Output::new($command, &true, format!("{}\n", $text))
         }};
     }
     match command {
@@ -129,13 +127,15 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
                 Some(draft) => {
                     require_draft_for_checkout_impl(&sql, &common, &draft.id).await?;
                     format!(
-                        "{} {} ({} comments)\n",
-                        views::sanitize(&draft.id),
-                        draft.revision,
-                        draft.comments.len()
+                        "{}\n",
+                        copy::review_draft_shown(
+                            views::sanitize(&draft.id),
+                            &draft.revision,
+                            draft.comments.len()
+                        )
                     )
                 }
-                None => NO_OPEN_DRAFT.to_owned(),
+                None => format!("{}\n", copy::REVIEW_NO_OPEN_DRAFT),
             };
             Output::new("review.draft.show", &draft, text)
         }
@@ -159,30 +159,30 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
             Output::new(
                 "review.draft.delete-comment",
                 &deleted,
-                "review comment deleted\n".to_owned(),
+                format!("{}\n", copy::REVIEW_COMMENT_DELETED),
             )
         }
         DraftLifecycleCommand::Discard { review_draft_id } => change_draft!(
             review_draft_id,
             discard_review_draft_impl,
             "review.draft.discard",
-            "review draft discarded\n"
+            copy::REVIEW_DRAFT_DISCARDED
         ),
         DraftLifecycleCommand::Confirm { review_draft_id } => change_draft!(
             review_draft_id,
             confirm_review_draft_submission_impl,
             "review.draft.confirm",
-            "review draft submission confirmed\n"
+            copy::REVIEW_DRAFT_CONFIRMED
         ),
         DraftLifecycleCommand::Reopen { review_draft_id } => change_draft!(
             review_draft_id,
             reopen_unconfirmed_review_draft_impl,
             "review.draft.reopen",
-            "review draft reopened\n"
+            copy::REVIEW_DRAFT_REOPENED
         ),
         DraftLifecycleCommand::AnchorHash { payload } => {
             let mut request: AnchorContextHashRequest =
-                parse_payload(&payload, INVALID_ANCHOR_HASH)?;
+                parse_payload(&payload, &copy::REVIEW_ANCHOR_HASH_INVALID)?;
             request.repo_path = local
                 .path()
                 .to_str()
@@ -193,7 +193,7 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
         }
         DraftLifecycleCommand::ReconcileSubmission { payload, token } => {
             let request: SubmitReviewDraftRequest =
-                parse_payload(&payload, INVALID_RECONCILIATION)?;
+                parse_payload(&payload, &copy::REVIEW_RECONCILIATION_INVALID)?;
             let linked = linked_account(&sql, local).await?;
             let connection =
                 linked.connect(&sql, token.provider_token(&linked.profile)?, SpendCaller::Cli)?;

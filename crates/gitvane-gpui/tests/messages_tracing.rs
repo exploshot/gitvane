@@ -155,7 +155,10 @@ fn a_paused_automatic_fetch_offers_the_fetch_itself() {
     repository_mount::wait_until(window, "no way to fetch by hand was offered", |window| {
         messages.read_with(&*window, |messages, _| {
             messages.entries().iter().any(|entry| {
-                entry.action.as_ref().is_some_and(|action| action.label() == copy::FETCH_NOW)
+                entry
+                    .action
+                    .as_ref()
+                    .is_some_and(|action| action.label() == copy::FETCH_NOW.as_str())
             })
         })
     });

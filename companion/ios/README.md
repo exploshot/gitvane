@@ -24,7 +24,9 @@ revoked`. `-world quiet` shows an empty overview.
 `-diffWraps NO` scrolls long lines sideways.
 `-decide YES` approves the first flow; `-refusal <code>` makes the computer refuse it.
 
-All texts are in `Shared/Texts/Localizable.xcstrings`. A missing key fails the build.
+All texts are in `Shared/Texts/Localizable.xcstrings`, the permission sentences in
+`InfoPlist.xcstrings` beside it, both in English and German. A missing key fails the build; a missing
+German text fails `tools/ci/structural_guards.py`.
 
 ## State
 

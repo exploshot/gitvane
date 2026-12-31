@@ -23,7 +23,7 @@ fn summary_row(summary: &DependencyCompareSummary) -> Div {
             summary
                 .kinds
                 .iter()
-                .map(|&(kind, count)| copy::dependency_delta_count(kind.label(), count)),
+                .map(|&(kind, count)| copy::dependency_delta_count(kind.label().as_str(), count)),
         )
         .children(
             [
@@ -33,7 +33,7 @@ fn summary_row(summary: &DependencyCompareSummary) -> Div {
             ]
             .into_iter()
             .filter(|(count, _)| *count > 0)
-            .map(|(count, label)| copy::dependency_delta_count(label, count)),
+            .map(|(count, label)| copy::dependency_delta_count(label.as_str(), count)),
         )
 }
 

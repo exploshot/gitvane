@@ -16,12 +16,11 @@ EXPECTED_MODULES = {
     'crates/providers': ('providers', 66),
     'crates/shared-types': ('shared-types', 65),
     'crates/workspace-runtime': ('workspace-runtime', 148),
-    'crates/cli': ('cli', 112),
-    'crates/gitvane-gpui': ('gitvane-gpui', 147),
-    'crates/gitvane-core': ('gitvane-core', 103),
-    'crates/providers/remote': ('providers-remote', 23),
+    'crates/cli': ('cli', 113),
+    'crates/gitvane-gpui': ('gitvane-gpui', 148),
 }
 STANDALONE_TARGETS = {
+    'crates/gitvane-gpui': {'tests/language.rs'},
     'crates/store': {'tests/owned_remote_data.rs'},
     'crates/gitvane-core': {
         'tests/accounts_issues_success.rs',

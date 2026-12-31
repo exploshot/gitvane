@@ -10,6 +10,9 @@ name = "texts"
 path = "src/lib.rs"
 test = false
 
+[build-dependencies]
+shared-errors = { workspace = true }
+
 [features]
 gpui = ["dep:gpui"]
 

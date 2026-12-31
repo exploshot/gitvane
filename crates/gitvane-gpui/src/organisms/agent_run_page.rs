@@ -233,13 +233,13 @@ fn answer_card(call: &WaitingToolCall, now_seconds: i64, on_action: &Handler) ->
                 .child(button(
                     ButtonKind::Primary,
                     agent_tool_call_allow_id(&call.call_id),
-                    copy::AGENT_TOOL_CALL_ALLOW,
+                    copy::AGENT_TOOL_CALL_ALLOW.as_str(),
                     answer(true),
                 ))
                 .child(button(
                     ButtonKind::Secondary,
                     agent_tool_call_deny_id(&call.call_id),
-                    copy::AGENT_TOOL_CALL_DENY,
+                    copy::AGENT_TOOL_CALL_DENY.as_str(),
                     answer(false),
                 )),
         )
@@ -250,7 +250,7 @@ fn result_card(run: &AgentRun, model: &AgentRunsModel, on_action: &Handler) -> O
         RunState::Failed | RunState::RecoveryBlocked => {
             model.refusal_reason().or_else(|| model.failure_reason()).map(|reason| {
                 card(BadgeTone::Danger)
-                    .child(section_title(copy::AGENT_PAGE_FAILED))
+                    .child(section_title(copy::AGENT_PAGE_FAILED.as_str()))
                     .child(div().type_primary().child(SharedString::from(reason)))
                     .child(layout::row(layout::COMPACT).child(window_button(
                         AGENT_PAGE_REASON_LOG_ID,
@@ -422,9 +422,9 @@ pub fn agent_run_confirmation(model: &AgentRunsModel, on_action: &Handler) -> Op
     Some(
         modal_around(discard_confirmation(
             AGENT_RUN_CONFIRMATION,
-            copy::AGENT_RUNS_CONFIRM_TITLE,
+            copy::AGENT_RUNS_CONFIRM_TITLE.as_str(),
             &subject,
-            copy::AGENT_RUNS_CANCEL_WARNING,
+            copy::AGENT_RUNS_CANCEL_WARNING.as_str(),
             RunControl::Cancel.label(),
             Box::new(action_click(on_action, AgentRunAction::ConfirmControl)),
             Box::new(action_click(on_action, AgentRunAction::DismissConfirm)),

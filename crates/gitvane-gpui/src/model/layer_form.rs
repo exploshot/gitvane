@@ -16,14 +16,14 @@ pub enum LayerAction {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum LayerField {
-        Name => (copy::LAYER_NAME, symbols::LAYER_NAME_PLACEHOLDER),
+        Name => (copy::LAYER_NAME.as_str(), symbols::LAYER_NAME_PLACEHOLDER),
         Packages => (
-            copy::LAYER_PACKAGES,
-            copy::LAYER_PACKAGES_PLACEHOLDER,
+            copy::LAYER_PACKAGES.as_str(),
+            copy::LAYER_PACKAGES_PLACEHOLDER.as_str(),
         ),
         Flake => (
-            copy::LAYER_FLAKE,
-            copy::LAYER_FLAKE_PLACEHOLDER,
+            copy::LAYER_FLAKE.as_str(),
+            copy::LAYER_FLAKE_PLACEHOLDER.as_str(),
         ),
     }
     label: &'static str = 0;
@@ -40,7 +40,7 @@ pub enum LayerSource {
 impl LayerSource {
     pub const ALL: [Self; 2] = [Self::Packages, Self::Flake];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> ::texts::Text {
         match self {
             Self::Packages => copy::LAYER_SOURCE_PACKAGES,
             Self::Flake => copy::LAYER_SOURCE_FLAKE,
@@ -67,7 +67,7 @@ impl LayerForm {
     }
 
     pub fn source_label(&self) -> &'static str {
-        self.source.label()
+        self.source.label().as_str()
     }
 
     pub fn shown(&self) -> bool {

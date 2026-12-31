@@ -26,8 +26,8 @@ fn shortcut_row(id: &str, label: &'static str, tokens: Vec<SharedString>) -> Div
         .child(chord_badges(tokens))
 }
 
-fn section(group: &'static str, rows: impl Iterator<Item = Div>) -> Div {
-    let selector = shortcut_group_selector(group);
+fn section(group: ::texts::Text, rows: impl Iterator<Item = Div>) -> Div {
+    let selector = shortcut_group_selector(&group);
     let list = layout::column(layout::COMPACT).children(rows);
     section_frame(section_title(group), None::<Div>, [list]).debug_selector(move || selector)
 }
@@ -42,20 +42,20 @@ pub fn shortcuts_modal(
     let sections = registry.sections(query);
     let fixed = registry.review_fixed_keys(query);
     let fixed = (!fixed.is_empty()).then(|| {
-        let rows = fixed
-            .into_iter()
-            .map(|row| shortcut_row(&review_fixed_row_id(row.id), row.label, row.tokens()));
+        let rows = fixed.into_iter().map(|row| {
+            shortcut_row(&review_fixed_row_id(row.id), row.label.as_str(), row.tokens())
+        });
         section(copy::SHORTCUT_GROUP_REVIEW_FIXED, rows)
     });
     let hints = registry.list_key_hints(query);
     let hints = (!hints.is_empty()).then(|| {
-        let rows = hints
-            .into_iter()
-            .map(|row| shortcut_row(&review_fixed_row_id(row.id), row.label, row.tokens()));
+        let rows = hints.into_iter().map(|row| {
+            shortcut_row(&review_fixed_row_id(row.id), row.label.as_str(), row.tokens())
+        });
         section(copy::SHORTCUT_GROUP_LIST_KEYS, rows)
     });
     let empty = (sections.is_empty() && fixed.is_none() && hints.is_none())
-        .then(|| empty_state(copy::SHORTCUTS_NO_MATCHES, None, SHORTCUTS_EMPTY_SELECTOR));
+        .then(|| empty_state(copy::SHORTCUTS_NO_MATCHES.as_str(), None, SHORTCUTS_EMPTY_SELECTOR));
     outlined_card()
         .debug_selector(|| SHORTCUTS_MODAL_SELECTOR.to_owned())
         .gap_2()
@@ -68,9 +68,9 @@ pub fn shortcuts_modal(
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(div().child(copy::SHORTCUTS_TITLE))
+                .child(div().child(copy::SHORTCUTS_TITLE.as_str()))
                 .child(
-                    secondary_button(SHORTCUTS_CLOSE_ID, copy::SHORTCUTS_CLOSE, close)
+                    secondary_button(SHORTCUTS_CLOSE_ID, copy::SHORTCUTS_CLOSE.as_str(), close)
                         .debug_selector(|| SHORTCUTS_CLOSE_ID.to_owned()),
                 ),
         )
@@ -88,7 +88,11 @@ pub fn shortcuts_modal(
                     section(
                         group,
                         rows.into_iter().map(|entry| {
-                            shortcut_row(entry.id, entry.label, entry.tokens(registry.platform()))
+                            shortcut_row(
+                                entry.id,
+                                entry.label.as_str(),
+                                entry.tokens(registry.platform()),
+                            )
                         }),
                     )
                 }))

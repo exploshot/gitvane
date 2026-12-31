@@ -183,7 +183,7 @@ impl RepositoryView {
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
             StackAction::CopyName(index) => match self.stack.branch_name(index) {
-                Ok(name) => copy_to_clipboard(name, copy::COPIED_BRANCH_NAME, cx),
+                Ok(name) => copy_to_clipboard(name, copy::COPIED_BRANCH_NAME.as_str(), cx),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
             StackAction::OpenPlan => self.open_stack_plan(cx),
@@ -363,7 +363,11 @@ impl RepositoryView {
             reading,
             cx,
             move |view, outcome, cx| {
-                view.warn_stack(copy::STACK_CREDENTIAL_WARNING, drain_warnings(warnings), cx);
+                view.warn_stack(
+                    copy::STACK_CREDENTIAL_WARNING.as_str(),
+                    drain_warnings(warnings),
+                    cx,
+                );
                 match outcome {
                     Ok(landings) => {
                         for landing in view.stack.set_recalled(landings) {
@@ -419,7 +423,7 @@ impl RepositoryView {
                     Err(error) => {
                         view.stack.mark_restores_unloaded();
                         view.stack.take_preview_request();
-                        let retry = view.retry_action(copy::RETRY, cx, move |view, cx| {
+                        let retry = view.retry_action(copy::RETRY.as_str(), cx, move |view, cx| {
                             view.load_stacks(retry_target.clone(), cx)
                         });
                         let retry = retry.tracked(view.jobs.clone(), copy::JOB_LOADING_STACKS);
@@ -479,7 +483,7 @@ impl RepositoryView {
             run_id,
         );
         self.spawn_tracked(
-            copy::JOB_FOLLOWING_CONFLICT_AGENT,
+            copy::JOB_FOLLOWING_CONFLICT_AGENT.as_str(),
             following,
             cx,
             move |view, outcome, cx| match outcome {
@@ -505,10 +509,11 @@ impl RepositoryView {
             Err(failure) => (copy::STACK_RECALL_FAILED, failure),
         };
         let stack_id = landing.stack_id.as_str().to_owned();
-        let action = self.retry_action(copy::STACK_ACTION_OPEN_STACK, cx, move |view, cx| {
-            view.open_surface(RepositorySurface::Stack, cx);
-            view.load_stacks(Some(stack_id.clone()), cx);
-        });
+        let action =
+            self.retry_action(copy::STACK_ACTION_OPEN_STACK.as_str(), cx, move |view, cx| {
+                view.open_surface(RepositorySurface::Stack, cx);
+                view.load_stacks(Some(stack_id.clone()), cx);
+            });
         self.messages.update(cx, |messages, cx| {
             let severity = MessageSeverity::Warning;
             messages.push_severity(severity, title, Some(detail), Some(action), cx)
@@ -536,7 +541,7 @@ impl RepositoryView {
             return;
         }
         let landed = run.receipt.stack_id.as_str().to_owned();
-        let action = self.retry_action(copy::STACK_ACTION_PREVIEW, cx, move |view, cx| {
+        let action = self.retry_action(copy::STACK_ACTION_PREVIEW.as_str(), cx, move |view, cx| {
             view.stack.preview_restack_of(landed.clone());
             let wanted = view.stack.wanted_stack_id();
             view.load_stacks(wanted, cx);
@@ -603,7 +608,7 @@ impl RepositoryView {
             return;
         };
         let reading = self.runtime.stranded_by(path, old_tip);
-        self.spawn_tracked(copy::JOB_LOADING_STACKS, reading, cx, |view, outcome, cx| {
+        self.spawn_tracked(copy::JOB_LOADING_STACKS.as_str(), reading, cx, |view, outcome, cx| {
             let (above, stack) = match outcome {
                 Ok(found) => found,
                 Err(error) => {
@@ -621,7 +626,7 @@ impl RepositoryView {
                 }
             };
             let action = stack.map(|id| {
-                view.retry_action(copy::STACK_ACTION_OPEN_STACK, cx, move |view, cx| {
+                view.retry_action(copy::STACK_ACTION_OPEN_STACK.as_str(), cx, move |view, cx| {
                     view.open_surface(RepositorySurface::Stack, cx);
                     view.load_stacks(Some(id.clone()), cx);
                 })
@@ -661,8 +666,8 @@ impl RepositoryView {
         };
         let path = self.path.clone();
         let working = self.runtime.run_stack_plan(self.path.clone(), plan, sink);
-        self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
-            view.warn_stack(warning_title, drain_warnings(warnings), cx);
+        self.spawn_tracked(job.as_str(), working, cx, move |view, outcome, cx| {
+            view.warn_stack(warning_title.as_str(), drain_warnings(warnings), cx);
             match outcome {
                 Ok(StackOutcome::Previewed(preview)) => {
                     if view.stack.admits(generation) {
@@ -769,11 +774,11 @@ impl RepositoryView {
                     {
                         view.recall_landings(cx);
                     }
-                    let title = copy::stack_failure(failure, &error);
+                    let title = copy::stack_failure(failure.as_str(), &error);
                     match merged_layer_behind(&error) {
                         Some(branch_name) => {
                             let action = view.retry_action(
-                                copy::STACK_ACTION_MARK_MERGED,
+                                copy::STACK_ACTION_MARK_MERGED.as_str(),
                                 cx,
                                 move |view, cx| {
                                     if let Err(refusal) =
@@ -912,7 +917,13 @@ impl RepositoryView {
         let messages = self.messages.clone();
         let on_browser = row.web_url.clone().map(|url| -> crate::atoms::ClickHandler {
             Box::new(move |_, _, cx| {
-                open_external(Ok(Some(url.clone())), copy::REVIEW_OPEN_FAILED, &messages, None, cx)
+                open_external(
+                    Ok(Some(url.clone())),
+                    copy::REVIEW_OPEN_FAILED.as_str(),
+                    &messages,
+                    None,
+                    cx,
+                )
             })
         });
         pull_request_hovercard(row, on_open, on_browser)

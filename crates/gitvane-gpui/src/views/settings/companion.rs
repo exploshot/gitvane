@@ -483,11 +483,15 @@ impl SettingsView {
             settings_group(title, None, rows).into_any_element()
         };
         let mut groups: Vec<AnyElement> = Vec::new();
-        groups.extend((!devices.is_empty()).then(|| group(copy::COMPANION_GROUP_PHONES, devices)));
-        groups.extend(pair.map(|row| Self::companion_pair_row(row, &on_command, busy)));
-        groups.extend(endpoint.map(|row| group(copy::COMPANION_ENDPOINT_TITLE, vec![row])));
         groups.extend(
-            (!activity.is_empty()).then(|| group(copy::COMPANION_GROUP_ACTIVITY, activity)),
+            (!devices.is_empty()).then(|| group(copy::COMPANION_GROUP_PHONES.as_str(), devices)),
+        );
+        groups.extend(pair.map(|row| Self::companion_pair_row(row, &on_command, busy)));
+        groups
+            .extend(endpoint.map(|row| group(copy::COMPANION_ENDPOINT_TITLE.as_str(), vec![row])));
+        groups.extend(
+            (!activity.is_empty())
+                .then(|| group(copy::COMPANION_GROUP_ACTIVITY.as_str(), activity)),
         );
         settings_groups(groups)
     }

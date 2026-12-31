@@ -1,4 +1,5 @@
 use super::git::loss_text;
+use crate::copy;
 use crate::reply::{
     Failure, OperationResult, Output, expect_mutation, expect_read, result_mismatch,
 };
@@ -144,7 +145,7 @@ async fn save(
 async fn unmark(target: &Target, paths: &[String]) -> Result<Output, Failure> {
     let paths =
         paths.iter().map(|path| target.path_argument(path)).collect::<Result<Vec<_>, _>>()?;
-    let text = format!("cleared the mark of {}\n", paths.join(", "));
+    let text = format!("{}\n", copy::stash_unmarked(paths.join(", ")));
     let result = target.mutate(MutationOperation::ClearIndexMarks { paths }).await?;
     expect_mutation!(&result, ClearIndexMarks(_), UNMARK_COMMAND);
     Output::new(UNMARK_COMMAND, &result, text)

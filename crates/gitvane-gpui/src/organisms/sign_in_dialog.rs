@@ -77,7 +77,7 @@ pub fn sign_in_dialog(
         .body(body)
         .cancel(
             on_action,
-            [element_ids::SIGN_IN_CANCEL_ID, copy::CANCEL],
+            [element_ids::SIGN_IN_CANCEL_ID, copy::CANCEL.as_str()],
             SignInAction::Close,
             submit,
         )

@@ -57,7 +57,7 @@ pub enum CiInsightsBody {
     Ready(CiCard),
 }
 
-pub fn ci_unavailable_line(reason: CiInsightsUnavailableReason) -> &'static str {
+pub fn ci_unavailable_line(reason: CiInsightsUnavailableReason) -> ::texts::Text {
     match reason {
         CiInsightsUnavailableReason::RepositoryUnavailable => copy::CI_UNAVAILABLE_REPOSITORY,
         CiInsightsUnavailableReason::RemoteSession => copy::CI_UNAVAILABLE_REMOTE_SESSION,
@@ -96,7 +96,7 @@ fn check_row(check: &CiCheckTrend) -> Result<CiCheckRow> {
         flaky: check
             .flake_rate_percent
             .filter(|percent| *percent > 0)
-            .map(|percent| format!("{}{}", ci_percent(percent), copy::CI_FLAKY_SUFFIX)),
+            .map(|percent| copy::ci_flaky_share(ci_percent(percent))),
         runs: check.duration_trend.iter().map(run_point).collect::<Result<_>>()?,
     })
 }
@@ -203,9 +203,8 @@ impl CiCard {
             slow_section(&report.checks, current, previous)
         });
         Ok(Self {
-            head: heads
-                .map(|(current, _)| format!("{}{}", copy::CI_HEAD_PREFIX, short_oid(current))),
-            runs: format!("{}{}{}", report.observed_attempts, copy::CI_RUNS_ON, report.branch),
+            head: heads.map(|(current, _)| copy::ci_head_oid(short_oid(current))),
+            runs: copy::ci_runs_on_branch(report.observed_attempts, &report.branch),
             checks: report.checks.iter().map(check_row).collect::<Result<_>>()?,
             slow,
             axis,

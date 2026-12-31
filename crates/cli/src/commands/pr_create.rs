@@ -19,6 +19,7 @@ use crate::commands::review_provider::{
 };
 use crate::commands::stack::stack_parent_branch;
 use crate::commands::transport::TokenArgs;
+use crate::copy;
 use crate::reply::{Failure, Output};
 use crate::target::{Local, Target};
 use crate::views;
@@ -27,9 +28,6 @@ const LOCAL_REF_PREFIX: &str = "refs/heads";
 const CREATE_COMMAND: &str = "pr.create";
 const PREVIEW_COMMAND: &str = "pr.create-preview";
 const BODY_FILE_MAX_BYTES: usize = 262_144;
-const DETACHED_HEAD: &str = "the head is detached; pass --head with a branch name";
-const UNBORN_HEAD: &str = "the repository has no commits; pass --head with a branch name";
-const BODY_FILE_UNREADABLE: &str = "the pull request body file could not be read";
 const HEAD_HELP: &str = "Branch to open the pull request from; defaults to the current branch";
 const BASE_HELP: &str =
     "Branch to merge into; defaults to the stack parent, else the default branch";
@@ -99,7 +97,7 @@ fn body_text(args: &PullRequestCreateArgs) -> Result<String, Failure> {
     let Some(path) = &args.body_file else {
         return Ok(args.write.body.clone());
     };
-    read_text_file(path, BODY_FILE_MAX_BYTES, BODY_FILE_UNREADABLE)
+    read_text_file(path, BODY_FILE_MAX_BYTES, &copy::PR_BODY_UNREADABLE)
 }
 
 fn content_digest(title: &str, body: &str) -> String {
@@ -118,8 +116,8 @@ async fn head_branch(target: &Target, head: Option<String>) -> Result<String, Fa
     let status = target.read(ReadOperation::Status {}).await?.into_status()?;
     match (status.head.filter(|_| status.head_sha.is_some()), status.detached) {
         (Some(head), false) => Ok(head),
-        (None, false) => Err(Error::Validation { reason: UNBORN_HEAD.to_owned() }.into()),
-        _ => Err(Error::Validation { reason: DETACHED_HEAD.to_owned() }.into()),
+        (None, false) => Err(Error::Validation { reason: copy::PR_HEAD_UNBORN.to_owned() }.into()),
+        _ => Err(Error::Validation { reason: copy::PR_HEAD_DETACHED.to_owned() }.into()),
     }
 }
 

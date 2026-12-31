@@ -20,8 +20,13 @@ macro_rules! value_enum {
 pub(crate) use value_enum;
 
 pub mod commands;
+pub mod copy {
+    include!(concat!(env!("OUT_DIR"), "/texts.rs"));
+}
 pub mod data_dir;
+pub mod help;
 pub mod interrupted;
+pub mod language;
 pub mod legacy_state;
 pub mod lfs_checkout;
 mod live_client;

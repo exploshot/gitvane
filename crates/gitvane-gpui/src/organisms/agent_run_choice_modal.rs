@@ -29,8 +29,8 @@ use super::modal_footer;
 
 pub struct AgentAccessOption {
     pub id: &'static str,
-    pub label: &'static str,
-    pub detail: &'static str,
+    pub label: ::texts::Text,
+    pub detail: ::texts::Caption,
     pub answer: StartAnswer,
 }
 
@@ -39,19 +39,19 @@ pub const fn repository_access_options(ids: [&'static str; 3]) -> [AgentAccessOp
         AgentAccessOption {
             id: ids[0],
             label: copy::AGENT_ACCESS_ON_THIS_COMPUTER_LABEL,
-            detail: AGENT_RUN_CHOICE_THIS_COMPUTER_TEXT,
+            detail: ::texts::Caption::Plain(AGENT_RUN_CHOICE_THIS_COMPUTER_TEXT),
             answer: StartAnswer::Access(RepositoryAgentChoice::OnThisComputer),
         },
         AgentAccessOption {
             id: ids[1],
             label: copy::AGENT_ACCESS_IN_MICRO_VM_LABEL,
-            detail: AGENT_RUN_CHOICE_MICROVM_TEXT,
+            detail: ::texts::Caption::Plain(AGENT_RUN_CHOICE_MICROVM_TEXT),
             answer: StartAnswer::Access(RepositoryAgentChoice::InMicroVm),
         },
         AgentAccessOption {
             id: ids[2],
             label: copy::AGENT_ACCESS_NOT_ALLOWED_LABEL,
-            detail: AGENT_RUN_CHOICE_NOT_ALLOWED_TEXT,
+            detail: ::texts::Caption::Plain(AGENT_RUN_CHOICE_NOT_ALLOWED_TEXT),
             answer: StartAnswer::Access(RepositoryAgentChoice::NotAllowed),
         },
     ]
@@ -59,11 +59,11 @@ pub const fn repository_access_options(ids: [&'static str; 3]) -> [AgentAccessOp
 
 pub struct AgentAccessModal<'a> {
     pub selector: &'static str,
-    pub title: &'static str,
+    pub title: ::texts::Text,
     pub body: Option<String>,
     pub options: &'a [AgentAccessOption],
     pub picked: Option<StartAnswer>,
-    pub confirm_label: &'static str,
+    pub confirm_label: ::texts::Text,
     pub can_confirm: bool,
     pub focus: &'a FocusHandle,
     pub documented: bool,
@@ -86,7 +86,7 @@ pub fn agent_access_modal(
         })))
         .child(secondary_button(
             AGENT_ACCESS_MODAL_CANCEL_ID,
-            copy::CANCEL,
+            copy::CANCEL.as_str(),
             action_click(on_action, AgentRunAction::CancelStartQuestion),
         ))
         .child(button(

@@ -1,5 +1,6 @@
 use super::git::warn_rewrite;
 use crate::commands::revision::resolve_revision;
+use crate::copy;
 use crate::parse_text;
 use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
@@ -40,12 +41,9 @@ const AMBIGUOUS_PAUSE: &str =
     "both a native rebase and an older paused rebase are recoverable in this repository";
 const MULTIPLE_LEGACY_PAUSES: &str =
     "more than one paused rebase is recoverable in this repository";
-const NATIVE_CONTINUE_TEXT: &str = "Rebase completed at";
-const NATIVE_SKIP_TEXT: &str = "Rebase advanced to";
 const KEEP_CHANGES_HELP: &str =
     "Abort although changes made by hand are lost, and keep them with the discarded changes";
 const CONFIRM_WITHOUT_BACKUP_HELP: &str = "Abort even though not every change can be saved";
-const NATIVE_ABORT_TEXT: &str = "Rebase aborted at";
 const LEGACY_SKIP_UNSUPPORTED: &str = "skip requires a paused native rebase";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -220,7 +218,7 @@ async fn continue_rebase(target: &Target, message: Option<String>) -> Result<Out
         };
         let result = target.mutate(MutationOperation::ContinueNativeRebase { message }).await?;
         expect_mutation!(&result, ContinueNativeRebase(outcome), CONTINUE_COMMAND);
-        let text = format!("{NATIVE_CONTINUE_TEXT} {}\n", outcome.commit_oid);
+        let text = format!("{}\n", copy::rebase_completed_at(&outcome.commit_oid));
         return Output::new(CONTINUE_COMMAND, &result, text);
     };
     if message.is_some() {
@@ -256,7 +254,7 @@ async fn abort_rebase(
             })
             .await?;
         expect_mutation!(&result, AbortNativeRebase(outcome), ABORT_COMMAND);
-        let mut text = format!("{NATIVE_ABORT_TEXT} {}\n", outcome.commit_oid);
+        let mut text = format!("{}\n", copy::rebase_aborted_at(&outcome.commit_oid));
         if let Some(detail) = &outcome.stderr {
             text.push_str(detail);
             text.push('\n');
@@ -275,7 +273,7 @@ async fn skip_rebase(target: &Target) -> Result<Output, Failure> {
     }
     let result = target.mutate(MutationOperation::SkipNativeRebase {}).await?;
     expect_mutation!(&result, SkipNativeRebase(outcome), SKIP_COMMAND);
-    let text = format!("{NATIVE_SKIP_TEXT} {}\n", outcome.commit_oid);
+    let text = format!("{}\n", copy::rebase_advanced_to(&outcome.commit_oid));
     Output::new(SKIP_COMMAND, &result, text)
 }
 

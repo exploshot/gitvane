@@ -22,7 +22,7 @@ pub struct FlowDesigner<'a> {
     pub on_canvas: &'a CanvasHandler,
 }
 
-fn problem_label(problem: FlowNodeProblem) -> &'static str {
+fn problem_label(problem: FlowNodeProblem) -> ::texts::Text {
     match problem {
         FlowNodeProblem::Settings => copy::FLOW_PROBLEM_SETTINGS,
         FlowNodeProblem::UnwiredOutcome => copy::FLOW_PROBLEM_UNWIRED,
@@ -44,19 +44,22 @@ pub fn flow_designer(
         .into_iter()
         .flat_map(|execution| execution.nodes.iter())
         .map(|node| {
-            (node.node_id.as_str(), (node_state_tone(node.state), node_state_label(node.state)))
+            (
+                node.node_id.as_str(),
+                (node_state_tone(node.state), node_state_label(node.state).as_str()),
+            )
         })
         .collect();
-    states.extend(
-        canvas.simulation.into_iter().flat_map(|simulation| &simulation.events).map(|event| {
-            (event.node_id.as_str(), (BadgeTone::Success, copy::FLOW_SIMULATE_ON_PATH))
-        }),
-    );
+    states.extend(canvas.simulation.into_iter().flat_map(|simulation| &simulation.events).map(
+        |event| {
+            (event.node_id.as_str(), (BadgeTone::Success, copy::FLOW_SIMULATE_ON_PATH.as_str()))
+        },
+    ));
     if !canvas.read_only {
         states.extend(
             node_problems(definition)
                 .into_iter()
-                .map(|(id, problem)| (id, (BadgeTone::Warning, problem_label(problem)))),
+                .map(|(id, problem)| (id, (BadgeTone::Warning, problem_label(problem).as_str()))),
         );
     }
     let mut cards = visible_cards(scene, viewport, |slot, rect| {

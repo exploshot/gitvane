@@ -404,7 +404,7 @@ impl Render for TerminalView {
             .id(terminal_surface_id(selector_id))
             .debug_selector(move || terminal_surface_id(selector_id).to_string())
             .role(Role::Terminal)
-            .aria_label(copy::TERMINAL_UNNAMED_TAB)
+            .aria_label(copy::TERMINAL_UNNAMED_TAB.as_str())
             .size_full()
             .overflow_hidden()
             .key_context(TERMINAL_KEY_CONTEXT)

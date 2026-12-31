@@ -77,7 +77,7 @@ fn reviewer_typeahead_ranks_past_reviewers_first_and_refuses_unknown_logins() {
     assert_eq!(login, STRANGER);
     let refused = bar.apply(PullRequestBarAction::PickReviewer(login), &current, true);
     assert!(
-        matches!(refused, PullRequestBarEffect::Refused(reason) if reason == copy::PR_REVIEWER_UNKNOWN)
+        matches!(refused, PullRequestBarEffect::Refused(reason) if reason == copy::PR_REVIEWER_UNKNOWN.as_str())
     );
 
     bar.apply(PullRequestBarAction::EditReviewerDraft(QUERY.to_owned()), &current, true);

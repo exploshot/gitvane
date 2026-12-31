@@ -1,4 +1,5 @@
 use crate::GlobalArgs;
+use crate::copy;
 use crate::reply::{Failure, Output};
 use clap::{Args, ValueEnum};
 use shared_errors::Error;
@@ -14,7 +15,6 @@ const FORMAT_HELP: &str = "Object hash algorithm";
 const BRANCH_HELP: &str = "Initial branch name";
 const BARE_HELP: &str = "Create a repository without a working directory";
 const LOCAL_ONLY: &str = "init requires a local destination without --remote or --daemon";
-const INITIALIZED: &str = "Initialized repository";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum ObjectFormatArg {
@@ -47,5 +47,5 @@ pub async fn run(args: InitArgs, global: &GlobalArgs) -> Result<Output, Failure>
         bare: args.bare,
     };
     let path = init_repository(args.path, options).await?;
-    Output::new(COMMAND, &path, format!("{INITIALIZED} {}\n", path.display()))
+    Output::new(COMMAND, &path, format!("{}\n", copy::init_done(path.display())))
 }

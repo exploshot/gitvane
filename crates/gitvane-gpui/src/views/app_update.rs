@@ -61,7 +61,7 @@ pub struct AppUpdates {
     automatic: bool,
     last_attempt: Option<SystemTime>,
     found: Option<AvailableUpdate>,
-    outcome: Option<&'static str>,
+    outcome: Option<texts::Text>,
     checking: bool,
     place: std::result::Result<PathBuf, InstallBlock>,
     installing: bool,
@@ -262,7 +262,7 @@ impl AppUpdates {
         spawn_tracked_with(
             self.jobs.clone(),
             self.messages.clone(),
-            Some(copy::JOB_CHECKING_UPDATE),
+            Some(copy::JOB_CHECKING_UPDATE.as_str()),
             tracking,
             work,
             cx,
@@ -342,7 +342,7 @@ impl AppUpdates {
         spawn_tracked_with(
             self.jobs.clone(),
             self.messages.clone(),
-            Some(copy::JOB_DOWNLOADING_UPDATE),
+            Some(copy::JOB_DOWNLOADING_UPDATE.as_str()),
             JobTracking { canceller: Some(canceller), ..JobTracking::finished() },
             staging,
             cx,
@@ -436,7 +436,7 @@ impl AppUpdates {
 
     fn open_address(&mut self, address: &str, cx: &mut Context<Self>) {
         let url = release_address(address);
-        open_external(Ok(url), copy::UPDATE_OPEN_FAILED, &self.messages, None, cx);
+        open_external(Ok(url), copy::UPDATE_OPEN_FAILED.as_str(), &self.messages, None, cx);
     }
 
     fn status_line(&self) -> String {
@@ -444,7 +444,7 @@ impl AppUpdates {
             return copy::UPDATE_CHECKING.to_owned();
         }
         let found = self.fitting().map(|update| copy::update_available(&update.version));
-        let outcome = found.as_deref().or(self.outcome);
+        let outcome = found.as_deref().or(self.outcome.map(|text| text.as_str()));
         let last_checked = self.preferences.last_checked;
         match (last_checked, outcome) {
             (Some(stamp), outcome) => {
@@ -467,16 +467,16 @@ impl AppUpdates {
             }
             UpdateAction::Open(address) => self.open_address(&address, cx),
             UpdateAction::CopyCommand(command) => {
-                copy_to_clipboard(command, copy::COPIED_COMMAND, cx)
+                copy_to_clipboard(command, copy::COPIED_COMMAND.as_str(), cx)
             }
             UpdateAction::SetUpCli => {
                 let set_up =
                     || set_up_cli_link(&current_executable()?, &cli_link_folders()).map(drop);
-                self.change_cli_link(copy::CLI_LINK_DONE, set_up, cx);
+                self.change_cli_link(copy::CLI_LINK_DONE.as_str(), set_up, cx);
             }
             UpdateAction::RemoveCli(at) => {
                 let remove = move || remove_cli_link(&at);
-                self.change_cli_link(copy::CLI_LINK_REMOVED, remove, cx);
+                self.change_cli_link(copy::CLI_LINK_REMOVED.as_str(), remove, cx);
             }
             UpdateAction::Skip => self.skip(cx),
             UpdateAction::Close => self.close_dialog(cx),

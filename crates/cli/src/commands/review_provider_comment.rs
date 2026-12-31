@@ -21,16 +21,11 @@ use super::review_provider::{
     ProviderWritePreview, confirmation_token, confirmed_provider_write, linked_write_link,
     require_confirmation, submission_output,
 };
+use crate::copy;
 use crate::reply::{Failure, Output};
 use crate::target::Local;
 use crate::views;
 
-const THREAD_ANCHOR_INVALID: &str =
-    "a thread needs either --file or --line with --side, and --start-line only with --line";
-const INVALID_REPOSITORY: &str = "provider review repository is invalid";
-const COMMENT_BODY_UNREADABLE: &str = "the review comment body file could not be read";
-const COMMENT_BODY_EMPTY: &str = "the review comment body is empty";
-const COMMENT_BODY_TOO_LARGE: &str = "the review comment body is too large";
 const COMMENT_BODY_MAX_BYTES: usize = 65_536;
 const REPOSITORY_HELP: &str = "Provider repository as JSON";
 const NUMBER_HELP: &str = "Pull request number";
@@ -56,8 +51,6 @@ const ACTION_COMMENT: &str = "comment";
 const ACTION_APPROVE: &str = "approve";
 const ACTION_REQUEST_CHANGES: &str = "request-changes";
 const DEFAULT_KIND: &str = "review-thread-comment";
-const PENDING_REVIEW_DELETE_WARNING: &str =
-    "warning\ton GitHub this deletes the whole pending review and its drafted comments\n";
 const KIND_REVIEW_SUMMARY: &str = "review-summary";
 const KIND_ISSUE_COMMENT: &str = "issue-comment";
 
@@ -221,7 +214,7 @@ comment_commands! {
             }
             _ => {
                 return Err(
-                    Error::Validation { reason: THREAD_ANCHOR_INVALID.to_owned() }.into()
+                    Error::Validation { reason: copy::REVIEW_THREAD_ANCHOR_INVALID.to_owned() }.into()
                 );
             }
         };
@@ -310,8 +303,6 @@ crate::value_enum! { pub enum ReactionArg => ProviderReaction { ThumbsUp, Thumbs
 
 crate::value_enum! { pub enum ClassifierArg => ProviderMinimizeClassifier { Abuse, Duplicate, LowQuality, OffTopic, Outdated, Resolved, Spam, } }
 
-const UNNAMED_VALUE: &str = "review comment value has no command line name";
-
 pub(crate) fn value_name<A, P>(value: P) -> Result<String, Error>
 where
     A: ValueEnum + Into<P>,
@@ -322,7 +313,7 @@ where
         .find(|candidate| (*candidate).clone().into() == value)
         .and_then(ValueEnum::to_possible_value)
         .map(|possible| possible.get_name().to_owned())
-        .ok_or_else(|| Error::Validation { reason: UNNAMED_VALUE.to_owned() })
+        .ok_or_else(|| Error::Validation { reason: copy::REVIEW_VALUE_UNNAMED.to_owned() })
 }
 
 fn anchor_text(anchor: &ProviderThreadAnchor) -> String {
@@ -422,7 +413,7 @@ fn preview_text(write: &ProviderCommentWrite, token: &str) -> String {
         ProviderCommentWrite::Delete(request) => {
             text.push_str(&format!("kind\t{}\n", comment_kind_label(request.kind)));
             if request.kind == ProviderCommentKind::ReviewSummary {
-                text.push_str(PENDING_REVIEW_DELETE_WARNING);
+                text.push_str(&format!("warning\t{}\n", copy::REVIEW_DELETE_PENDING_WARNING));
             }
         }
         _ => {}
@@ -437,7 +428,7 @@ fn preview_text(write: &ProviderCommentWrite, token: &str) -> String {
 
 fn bounded_body(body: String) -> Result<String, Failure> {
     if body.len() > COMMENT_BODY_MAX_BYTES {
-        return Err(Error::Validation { reason: COMMENT_BODY_TOO_LARGE.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::REVIEW_BODY_TOO_LARGE.to_owned() }.into());
     }
     Ok(body)
 }
@@ -450,18 +441,18 @@ fn comment_body(args: CommentBodyArgs) -> Result<String, Failure> {
     let body = match (args.body, args.body_file) {
         (Some(body), _) => body,
         (None, Some(path)) => {
-            read_text_file(&path, COMMENT_BODY_MAX_BYTES, COMMENT_BODY_UNREADABLE)?
+            read_text_file(&path, COMMENT_BODY_MAX_BYTES, &copy::REVIEW_BODY_UNREADABLE)?
         }
         (None, None) => String::new(),
     };
     if body.trim().is_empty() {
-        return Err(Error::Validation { reason: COMMENT_BODY_EMPTY.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::REVIEW_BODY_EMPTY.to_owned() }.into());
     }
     bounded_body(body)
 }
 
 fn repository(target: &ReviewTargetArgs) -> Result<ProviderRepository, Error> {
-    parse_payload(&target.repository, INVALID_REPOSITORY)
+    parse_payload(&target.repository, &copy::REVIEW_PROVIDER_REPOSITORY_INVALID)
 }
 
 fn resolve_request(

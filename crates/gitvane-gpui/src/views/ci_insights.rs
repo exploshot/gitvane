@@ -34,7 +34,9 @@ pub fn spawn_ci_insights<V: 'static>(
             let details: BTreeSet<String> = report
                 .diagnostics
                 .iter()
-                .map(|diagnostic| format!("run {}: {}", diagnostic.run_id, diagnostic.message))
+                .map(|diagnostic| {
+                    copy::ci_insights_run_diagnostic(&diagnostic.run_id, &diagnostic.message)
+                })
                 .collect();
             for detail in details {
                 deliver_from_task(&messages, copy::CI_RUN_READ_FAILED, Some(detail), cx);
@@ -88,7 +90,7 @@ pub fn copy_log_to_clipboard(log: Option<&CheckLog>, cx: &mut App) -> Result<()>
         reason: copy::REVIEW_CHECK_LOG_COPY_UNAVAILABLE.to_owned(),
     })?;
     let line = if log.truncated() { copy::COPIED_LOG_FETCHED_PART } else { copy::COPIED_LOG };
-    copy_to_clipboard(log.copyable_text()?, line, cx);
+    copy_to_clipboard(log.copyable_text()?, line.as_str(), cx);
     Ok(())
 }
 

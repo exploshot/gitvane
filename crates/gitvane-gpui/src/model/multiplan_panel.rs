@@ -88,7 +88,7 @@ pub enum RepositoryAction {
 }
 
 impl RepositoryAction {
-    pub fn label(&self) -> &'static str {
+    pub fn label(&self) -> ::texts::Text {
         match self {
             Self::Open(_) => copy::MULTIPLAN_REPOSITORY_OPEN_ACTION,
             Self::Clone => copy::MULTIPLAN_REPOSITORY_CLONE_ACTION,
@@ -179,7 +179,7 @@ pub(super) fn repository_notice(pr: &MultiplanPr) -> Option<MultiplanRepositoryN
     Some(MultiplanRepositoryNotice { pill: PillView::new(label, BadgeTone::Warning), action })
 }
 
-fn location_label(location: MultiplanVerifyLocation) -> &'static str {
+fn location_label(location: MultiplanVerifyLocation) -> ::texts::Text {
     match location {
         MultiplanVerifyLocation::Unit => copy::MULTIPLAN_VERIFY_UNIT,
         MultiplanVerifyLocation::Sandbox => copy::MULTIPLAN_VERIFY_SANDBOX,
@@ -440,13 +440,13 @@ impl MultiplanTab {
         let snapshot = self.loaded_snapshot()?;
         let (id, command) = match action {
             QuestionAction::Choose { .. } => {
-                return Err(invalid(copy::MULTIPLAN_QUESTION_MISSING));
+                return Err(invalid(copy::MULTIPLAN_QUESTION_MISSING.as_str()));
             }
             QuestionAction::Answer(id) => {
                 let draft = self.panel.answers.get(id);
                 let option_id = draft
                     .and_then(|answer| answer.option.clone())
-                    .ok_or_else(|| invalid(copy::MULTIPLAN_NEEDS_OPTION))?;
+                    .ok_or_else(|| invalid(copy::MULTIPLAN_NEEDS_OPTION.as_str()))?;
                 let note = draft
                     .map(|answer| answer.note.trim())
                     .filter(|text| !text.is_empty())
@@ -461,7 +461,7 @@ impl MultiplanTab {
             .questions
             .iter()
             .find(|question| &question.id == id)
-            .ok_or_else(|| invalid(copy::MULTIPLAN_QUESTION_MISSING))?;
+            .ok_or_else(|| invalid(copy::MULTIPLAN_QUESTION_MISSING.as_str()))?;
         let transition = MultiplanQuestionTransitionRequest {
             multiplan_id: snapshot.multiplan.id.clone(),
             pr_id: question.pr_id.clone(),

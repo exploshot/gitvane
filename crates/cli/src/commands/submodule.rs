@@ -1,5 +1,6 @@
 use crate::commands::log::{DEFAULT_LIMIT, parse_limit};
 use crate::commands::transport::TokenArgs;
+use crate::copy;
 use crate::reply::{Failure, Output, expect_read, expect_variant, result_mismatch};
 use crate::target::Target;
 use crate::views;
@@ -18,7 +19,6 @@ use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 const LIST_COMMAND: &str = "submodule.list";
 const INSPECT_COMMAND: &str = "submodule.inspect";
-const UNCHECKED_SUBMODULES: &str = "submodules could not be checked";
 const MODULES_FILE: &str = ".gitmodules";
 const INIT_COMMAND: &str = "submodule.init";
 const SYNC_URL_COMMAND: &str = "submodule.sync";
@@ -28,15 +28,6 @@ const UPDATE_COMMAND: &str = "submodule.update";
 const LOG_COMMAND: &str = "submodule.log";
 const CHECKOUT_COMMAND: &str = "submodule.checkout";
 const REMOVE_COMMAND: &str = "submodule.remove";
-const INIT_COMPLETE: &str = "Initialized submodule";
-const SYNC_URL_COMPLETE: &str = "Synchronized submodule URL";
-const ADD_COMPLETE: &str = "Added submodule";
-const SET_URL_COMPLETE: &str = "Changed the URL of submodule";
-const UPDATE_COMPLETE: &str = "Updated submodule";
-const REMOVE_COMPLETE: &str = "Removed submodule";
-const CHECKOUT_COMPLETE: &str = "Checked out submodule commit in";
-const RESOLVED_ADDRESS: &str = "Resolved address";
-const MORE_HISTORY: &str = "More history available; raise --limit.\n";
 const HEAD_UNAVAILABLE: &str = "submodule has no checked-out head";
 const TOKEN_MCP_UNSUPPORTED: &str = "token flags are unavailable for MCP submodule updates";
 
@@ -161,12 +152,8 @@ async fn left_behind(earlier: &SubmoduleListing, target: &Target) -> Result<Vec<
         let result = target.read(ReadOperation::SubmoduleInspection { submodule_path }).await?;
         expect_read!(result, SubmoduleInspection(inspection), INSPECT_COMMAND);
         lines.extend(inspection.checkout.left_behind(before.as_deref()).map(|left| match left {
-            LeftBehind::Updatable => format!(
-                "submodule {path} stayed at its earlier commit; run `gv submodule update {path}`"
-            ),
-            LeftBehind::LeftAlone => {
-                format!("submodule {path} is not at the recorded commit and is left as it is")
-            }
+            LeftBehind::Updatable => copy::submodule_behind(&path),
+            LeftBehind::LeftAlone => copy::submodule_left_alone(&path),
         }));
     }
     Ok(lines)
@@ -184,7 +171,7 @@ pub async fn note_left_behind(
     let note = match lines {
         Ok(lines) if lines.is_empty() => return output,
         Ok(lines) => lines.join("\n"),
-        Err(failure) => format!("{UNCHECKED_SUBMODULES}: {}", failure.message()),
+        Err(failure) => copy::submodule_unchecked(failure.message()),
     };
     let warning = match output.warning() {
         Some(first) => format!("{first}\n{note}"),
@@ -207,7 +194,7 @@ pub async fn run(command: SubmoduleCommand, target: &Target, mcp: bool) -> Resul
             Output::new(INSPECT_COMMAND, &result, views::submodule_inspect(inspection))
         }
         SubmoduleCommand::Init { path } => {
-            mutate(target, path, INIT_COMMAND, INIT_COMPLETE, mcp, |submodule_path| {
+            mutate(target, path, INIT_COMMAND, copy::submodule_initialized, mcp, |submodule_path| {
                 MutationOperation::InitSubmodule { submodule_path }
             })
             .await
@@ -217,16 +204,30 @@ pub async fn run(command: SubmoduleCommand, target: &Target, mcp: bool) -> Resul
         }
         SubmoduleCommand::SetUrl { path, url } => {
             let resolved_url = announce_resolved(target, &url, SET_URL_COMMAND).await?;
-            mutate(target, path, SET_URL_COMMAND, SET_URL_COMPLETE, mcp, |submodule_path| {
-                MutationOperation::SetSubmoduleUrl { submodule_path, url, resolved_url }
-            })
+            mutate(
+                target,
+                path,
+                SET_URL_COMMAND,
+                copy::submodule_url_changed,
+                mcp,
+                |submodule_path| MutationOperation::SetSubmoduleUrl {
+                    submodule_path,
+                    url,
+                    resolved_url,
+                },
+            )
             .await
         }
         SubmoduleCommand::Sync { path } => {
             announce_recorded(target, &path, SYNC_URL_COMMAND).await?;
-            mutate(target, path, SYNC_URL_COMMAND, SYNC_URL_COMPLETE, mcp, |submodule_path| {
-                MutationOperation::SyncSubmoduleUrl { submodule_path }
-            })
+            mutate(
+                target,
+                path,
+                SYNC_URL_COMMAND,
+                copy::submodule_synchronized,
+                mcp,
+                |submodule_path| MutationOperation::SyncSubmoduleUrl { submodule_path },
+            )
             .await
         }
         SubmoduleCommand::Update { path, token } => {
@@ -237,9 +238,16 @@ pub async fn run(command: SubmoduleCommand, target: &Target, mcp: bool) -> Resul
                         Error::Validation { reason: TOKEN_MCP_UNSUPPORTED.to_owned() }.into()
                     );
                 }
-                mutate(target, path, UPDATE_COMMAND, UPDATE_COMPLETE, mcp, |submodule_path| {
-                    MutationOperation::UpdateSubmoduleToRecordedCommit { submodule_path }
-                })
+                mutate(
+                    target,
+                    path,
+                    UPDATE_COMMAND,
+                    copy::submodule_updated,
+                    mcp,
+                    |submodule_path| MutationOperation::UpdateSubmoduleToRecordedCommit {
+                        submodule_path,
+                    },
+                )
                 .await
             } else {
                 update(target, path, &token).await
@@ -265,18 +273,26 @@ pub async fn run(command: SubmoduleCommand, target: &Target, mcp: bool) -> Resul
             expect_variant!(&result, ReadResult::LogPage { page, .. }, LOG_COMMAND);
             let mut text = views::log(page, &HashMap::new(), false);
             if page.has_more || page.truncation.is_some() {
-                text.push_str(MORE_HISTORY);
+                text.push_str(&format!("{}\n", copy::SUBMODULE_MORE_HISTORY));
             }
             Output::new(LOG_COMMAND, &result, text)
         }
         SubmoduleCommand::Checkout { path, commit } => {
-            mutate(target, path, CHECKOUT_COMMAND, CHECKOUT_COMPLETE, mcp, |submodule_path| {
-                MutationOperation::CheckoutSubmoduleCommit { submodule_path, commit_oid: commit }
-            })
+            mutate(
+                target,
+                path,
+                CHECKOUT_COMMAND,
+                copy::submodule_checked_out,
+                mcp,
+                |submodule_path| MutationOperation::CheckoutSubmoduleCommit {
+                    submodule_path,
+                    commit_oid: commit,
+                },
+            )
             .await
         }
         SubmoduleCommand::Remove { path } => {
-            mutate(target, path, REMOVE_COMMAND, REMOVE_COMPLETE, mcp, |submodule_path| {
+            mutate(target, path, REMOVE_COMMAND, copy::submodule_removed, mcp, |submodule_path| {
                 MutationOperation::RemoveSubmodule { submodule_path }
             })
             .await
@@ -295,7 +311,7 @@ async fn update(target: &Target, path: String, token: &TokenArgs) -> Result<Outp
     expect_variant!(response.result, TransportResult::UpdateSubmodule(()), UPDATE_COMMAND);
     transported(
         UPDATE_COMMAND,
-        UPDATE_COMPLETE,
+        copy::submodule_updated,
         SubmoduleMutationOperation::UpdateSubmoduleToRecordedCommit,
         SubmoduleMutationOutcome::UpdatedToRecordedCommit,
         submodule_path,
@@ -313,7 +329,8 @@ async fn addressed_listing(
 }
 
 fn announce(resolved: &str) {
-    eprintln!("{RESOLVED_ADDRESS}: {}", crate::output::terminal_safe_field(resolved));
+    let address = crate::output::terminal_safe_field(resolved);
+    eprintln!("{}", copy::submodule_resolved_address(address));
 }
 
 async fn announce_resolved(
@@ -364,7 +381,7 @@ async fn add(
     expect_variant!(response.result, TransportResult::AddSubmodule(()), ADD_COMMAND);
     transported(
         ADD_COMMAND,
-        ADD_COMPLETE,
+        copy::submodule_added,
         SubmoduleMutationOperation::AddSubmodule,
         SubmoduleMutationOutcome::Added,
         path,
@@ -372,15 +389,17 @@ async fn add(
     )
 }
 
+type Completed = fn(String) -> String;
+
 fn transported(
     command: &'static str,
-    complete: &'static str,
+    complete: Completed,
     operation: SubmoduleMutationOperation,
     outcome: SubmoduleMutationOutcome,
     path: String,
     warning: Option<String>,
 ) -> Result<Output, Failure> {
-    let human = format!("{complete} {}\n", views::sanitize(&path));
+    let human = format!("{}\n", complete(views::sanitize(&path)));
     let reply = SubmoduleMutationReply { operation, data: SubmoduleMutationData { path, outcome } };
     Ok(Output::new(command, &reply, human)?.with_warning(warning))
 }
@@ -389,7 +408,7 @@ async fn mutate(
     target: &Target,
     path: String,
     command: &'static str,
-    complete: &'static str,
+    complete: Completed,
     mcp: bool,
     operation: impl FnOnce(String) -> MutationOperation,
 ) -> Result<Output, Failure> {
@@ -423,7 +442,7 @@ async fn mutate(
         }
         _ => return Err(result_mismatch(command)),
     };
-    let human = format!("{complete} {}\n", views::sanitize(&submodule_path));
+    let human = format!("{}\n", complete(views::sanitize(&submodule_path)));
     let reply = SubmoduleMutationReply {
         operation,
         data: SubmoduleMutationData { path: submodule_path, outcome },

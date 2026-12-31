@@ -1,0 +1,12 @@
+markdown-note = Hinweis
+markdown-tip = Tipp
+markdown-important = Wichtig
+markdown-warning = Warnung
+markdown-caution = Vorsicht
+markdown-callout-invalid = Ein Hinweisblock im Markdown konnte nicht dargestellt werden
+markdown-remote-image-blocked = Bilder von anderen Servern werden nicht geladen
+stored-copy-read-failed = Die gespeicherte Kopie konnte nicht gelesen werden
+stored-copy-write-failed = Die Kopie zum Lesen ohne Verbindung konnte nicht gespeichert werden
+stored-copy-sweep-failed = Kopien von entfernten Konten konnten nicht gelöscht werden
+stored-from = Gespeicherte Kopie, Stand: { $age }
+stored-sign-in-again = Erneut anmelden

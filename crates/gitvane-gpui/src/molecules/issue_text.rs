@@ -72,7 +72,7 @@ pub fn issue_key_links(
     (!keys.is_empty()).then(|| {
         layout::inline(px(theme::SPACE_8_PX))
             .id(id)
-            .hint(copy::REVIEW_REFERENCED_ISSUE)
+            .hint(copy::REVIEW_REFERENCED_ISSUE.as_str())
             .debug_selector(move || id.to_owned())
             .children(keys.iter().enumerate().map(key_link))
             .into_any_element()

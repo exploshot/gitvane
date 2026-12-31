@@ -25,11 +25,11 @@ pub struct CheckoutQuestion {
 }
 
 struct ConsentText {
-    title: &'static str,
+    title: ::texts::Text,
     body: String,
-    once: &'static str,
-    cancel: &'static str,
-    accept: &'static str,
+    once: ::texts::Text,
+    cancel: ::texts::Text,
+    accept: ::texts::Text,
     files: Vec<SharedString>,
 }
 

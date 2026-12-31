@@ -68,7 +68,7 @@ fn duplicate_profiles_are_rejected_as_invalid() {
     model.begin_profiles(ENDPOINT, session()).expect("capacity");
     let error =
         model.finish_profiles(ENDPOINT, &session(), Ok(vec![profile(PROFILE), profile(PROFILE)]));
-    assert_eq!(error, Some(copy::WORKER_INVALID));
+    assert_eq!(error, Some(copy::WORKER_INVALID.as_str()));
     assert!(model.profiles(ENDPOINT).is_some_and(<[_]>::is_empty));
 }
 
@@ -114,7 +114,7 @@ fn discontinuous_sequence_poisons_the_run() {
     model.complete_launch(ENDPOINT, &session(), PROFILE, launch(LEASE)).expect("complete");
     assert!(model.receive(&frame(LEASE, 1, chunk("a")), &session()));
     assert!(!model.receive(&frame(LEASE, 3, chunk("b")), &session()));
-    assert_eq!(model.run(ENDPOINT).expect("run").error, Some(copy::WORKER_INVALID));
+    assert_eq!(model.run(ENDPOINT).expect("run").error, Some(copy::WORKER_INVALID.as_str()));
     assert!(!model.receive(&frame(LEASE, 2, chunk("c")), &session()));
 }
 

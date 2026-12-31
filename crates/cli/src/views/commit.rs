@@ -1,10 +1,9 @@
 use super::sanitize;
+use crate::copy;
 use shared_types::CommitOutcome;
 
-const CREATED: &str = "Created commit";
-const AMENDED: &str = "Amended commit";
-
 pub fn render(amend: bool, outcome: &CommitOutcome) -> String {
-    let verb = if amend { AMENDED } else { CREATED };
-    format!("{verb} {}\n", sanitize(&outcome.commit_oid))
+    let oid = sanitize(&outcome.commit_oid);
+    let line = if amend { copy::commit_amended(oid) } else { copy::commit_created(oid) };
+    format!("{line}\n")
 }

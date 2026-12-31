@@ -61,18 +61,18 @@ fn check_rows(form: &ChecksForm, on_action: &Handler) -> Vec<AnyElement> {
         let remove = ChecksAction::Remove(check.name.clone());
         entry_row(
             &escape_control(&check.name),
-            copy::CHECKS_TITLE,
+            copy::CHECKS_TITLE.as_str(),
             SharedString::from(check_line(check)),
             (check_entry_id(&check.name, "row"), &copy::CHECK_ROW_ABOUT),
             [text_action(
                 SharedString::from(check_entry_id(&check.name, "remove")),
-                copy::CHECK_REMOVE,
+                copy::CHECK_REMOVE.as_str(),
                 action_press(on_action, remove),
             )
             .into_any_element()],
         )
     });
-    listed(rows.collect(), copy::CHECKS_EMPTY, CHECKS_EMPTY_SELECTOR)
+    listed(rows.collect(), copy::CHECKS_EMPTY.as_str(), CHECKS_EMPTY_SELECTOR)
 }
 
 fn check_form(form: &ChecksForm, on_action: &Handler) -> Div {
@@ -80,19 +80,19 @@ fn check_form(form: &ChecksForm, on_action: &Handler) -> Div {
     layout::column(layout::NORMAL)
         .child(explained_field(
             (CHECK_NAME_ID, ChecksField::Name),
-            (copy::CHECK_NAME, &copy::CHECK_NAME_ABOUT),
+            (copy::CHECK_NAME.as_str(), &copy::CHECK_NAME_ABOUT),
             &form.name,
             on_action,
         ))
         .child(explained_field(
             (CHECK_COMMAND_ID, ChecksField::Command),
-            (copy::CHECK_COMMAND, &copy::CHECK_COMMAND_ABOUT),
+            (copy::CHECK_COMMAND.as_str(), &copy::CHECK_COMMAND_ABOUT),
             &form.command,
             on_action,
         ))
         .child(explained_field(
             (CHECK_MINUTES_ID, ChecksField::Minutes),
-            (copy::CHECK_MINUTES, &copy::CHECK_MINUTES_ABOUT),
+            (copy::CHECK_MINUTES.as_str(), &copy::CHECK_MINUTES_ABOUT),
             &form.minutes,
             on_action,
         ))
@@ -113,7 +113,7 @@ pub fn checks_modal(form: &ChecksForm, focus: &FocusHandle, on_action: &Handler)
         .size(theme::AGENT_WINDOW_WIDTH_PX, theme::AGENT_WINDOW_HEIGHT_PX)
         .title(copy::CHECKS_TITLE)
         .header_extra([about])
-        .close(on_action, [CHECKS_CLOSE_ID, copy::CHECKS_CLOSE], ChecksAction::Close)
+        .close(on_action, [CHECKS_CLOSE_ID, copy::CHECKS_CLOSE.as_str()], ChecksAction::Close)
         .body(body)
         .show()
 }

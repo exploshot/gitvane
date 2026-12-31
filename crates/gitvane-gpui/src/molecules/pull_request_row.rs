@@ -145,9 +145,12 @@ fn meta_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> Vec<
     }));
     items.extend(row.account.clone().map(|account| meta_text(account).into_any_element()));
     items.extend(row.detail.created.clone().map(|created| meta_text(created).into_any_element()));
-    items.extend(row.updated.as_deref().filter(|_| options.shows_updated).map(|updated| {
-        meta_text(format!("{}{updated}", copy::REPO_PR_UPDATED_PREFIX)).into_any_element()
-    }));
+    items.extend(
+        row.updated
+            .as_deref()
+            .filter(|_| options.shows_updated)
+            .map(|updated| meta_text(copy::repo_pr_updated_short(updated)).into_any_element()),
+    );
     items.extend(
         row.detail
             .self_reviewed

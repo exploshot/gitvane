@@ -66,7 +66,7 @@ fn tools(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div
         .child(text(
             ButtonKind::Primary,
             FLOW_ADD_STEP_ID,
-            copy::FLOW_PALETTE_TITLE,
+            copy::FLOW_PALETTE_TITLE.as_str(),
             FlowAction::ShowWindow(FlowWindow::AddStep),
         ))
         .child(history(
@@ -86,13 +86,13 @@ fn tools(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div
         .child(text(
             ButtonKind::Secondary,
             FLOW_AUTO_LAYOUT_ID,
-            copy::FLOW_AUTO_LAYOUT,
+            copy::FLOW_AUTO_LAYOUT.as_str(),
             FlowAction::AutoLayout,
         ))
         .child(text(
             ButtonKind::Secondary,
             FLOW_YAML_TOGGLE_ID,
-            copy::FLOW_YAML_SHOW,
+            copy::FLOW_YAML_SHOW.as_str(),
             FlowAction::ToggleYaml,
         ))
 }
@@ -105,13 +105,13 @@ fn recent_runs(
     let recent = model.runs().recent(theme::FLOW_RECENT_RUNS, now_seconds);
     let empty =
         (recent.is_empty() && model.runs().loaded()).then(|| muted_text(copy::FLOW_NOT_RUN));
-    section(copy::FLOW_RECENT_RUNS)
+    section(copy::FLOW_RECENT_RUNS.as_str())
         .children(recent.into_iter().map(|run| {
             layout::inline(layout::NORMAL)
                 .child(status_icon(StatusKind::of_tone(run.tone), run.tone.color()))
                 .child(div().flex_1().min_w_0().truncate().child(link(
                     &run.id,
-                    copy::FLOW_RUN_OPEN_AGENT,
+                    copy::FLOW_RUN_OPEN_AGENT.as_str(),
                     FlowAction::ShowRun(run.id.clone()),
                     on_action,
                 )))
@@ -133,13 +133,13 @@ fn versions(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> 
                 layout::inline(layout::NORMAL)
                     .child(link(
                         &key,
-                        copy::FLOW_VERSION_VIEW,
+                        copy::FLOW_VERSION_VIEW.as_str(),
                         FlowAction::ViewVersionYaml(number),
                         on_action,
                     ))
                     .child(link(
                         &key,
-                        copy::FLOW_VERSION_COPY,
+                        copy::FLOW_VERSION_COPY.as_str(),
                         FlowAction::UseVersion(number),
                         on_action,
                     )),
@@ -147,16 +147,20 @@ fn versions(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> 
     });
     let rows: Vec<Div> = rows.collect();
     let empty = rows.is_empty().then(|| muted_text(copy::FLOW_VERSIONS_EMPTY));
-    section(copy::FLOW_SAVED_VERSIONS).children(rows).children(empty)
+    section(copy::FLOW_SAVED_VERSIONS.as_str()).children(rows).children(empty)
 }
 
 fn outlook(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div {
     let problems = model.problems();
     if !problems.is_empty() {
-        return section(copy::FLOW_TO_FIX).children(problems.into_iter().enumerate().map(
+        return section(copy::FLOW_TO_FIX.as_str()).children(problems.into_iter().enumerate().map(
             |(index, (node, sentence))| {
                 let pick = action_press(on_action, FlowAction::SelectStep(node));
-                text_action(flow_action_id(&index.to_string(), copy::FLOW_TO_FIX), sentence, pick)
+                text_action(
+                    flow_action_id(&index.to_string(), copy::FLOW_TO_FIX.as_str()),
+                    sentence,
+                    pick,
+                )
             },
         ));
     }
@@ -172,7 +176,7 @@ fn outlook(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> D
 
 fn limits(definition: &FlowDefinition, on_action: &ActionHandler<FlowAction>) -> Div {
     let limits = &definition.limits;
-    section(copy::FLOW_INSPECTOR_LIMITS_TITLE)
+    section(copy::FLOW_INSPECTOR_LIMITS_TITLE.as_str())
         .child(inspector_field_row(
             copy::FLOW_DETAIL_MAX_PARALLEL,
             limits.max_parallel_agents.to_string(),
@@ -204,24 +208,24 @@ fn connections(
         let control = editing.then(|| match target {
             Some(_) => link(
                 &key,
-                copy::FLOW_INSPECTOR_DISCONNECT,
+                copy::FLOW_INSPECTOR_DISCONNECT.as_str(),
                 FlowAction::Disconnect { from: node.id.clone(), outcome: outcome.to_owned() },
                 on_action,
             ),
             None => link(
                 &key,
-                copy::FLOW_CONNECT,
+                copy::FLOW_CONNECT.as_str(),
                 FlowAction::ShowWindow(FlowWindow::Connect(outcome)),
                 on_action,
             ),
         });
-        let name = target.map_or(copy::FLOW_NOT_CONNECTED, |target| target.label.as_str());
+        let name = target.map_or(copy::FLOW_NOT_CONNECTED.as_str(), |target| target.label.as_str());
         layout::inline(layout::NORMAL)
             .justify_between()
             .child(muted_text(copy::flow_edge(outcome, name)).min_w_0().truncate())
             .children(control)
     });
-    section(copy::FLOW_NEXT_TITLE).children(rows)
+    section(copy::FLOW_NEXT_TITLE.as_str()).children(rows)
 }
 
 fn step(
@@ -260,8 +264,8 @@ fn step(
     });
     layout::column(layout::LOOSE)
         .child(
-            section(copy::FLOW_STEP)
-                .child(section_title(node.label.clone()))
+            section(copy::FLOW_STEP.as_str())
+                .child(section_title(copy::step_name(&node.id, &node.label)))
                 .child(muted_text(step_summary(node, &model.accounts)))
                 .children(fact(copy::FLOW_INSPECTOR_ROLE, settings.role.clone()))
                 .children(fact(copy::FLOW_DETAIL_ISOLATION, settings.workspace.clone()))

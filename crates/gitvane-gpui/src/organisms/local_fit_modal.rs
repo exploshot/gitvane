@@ -29,7 +29,7 @@ pub fn local_fit_modal(
     on_action: &ActionHandler<FitAction>,
 ) -> AnyElement {
     let LocalFitModal { title, body, help, scroll, focus } = props;
-    let note = |text: &'static str| div().p_3().child(muted_text(text));
+    let note = |text: ::texts::Text| div().p_3().child(muted_text(text));
     let ready = matches!(body, LocalFitBody::Ready(_));
     let content = match body {
         LocalFitBody::Loading => note(copy::FIT_LOADING),
@@ -43,7 +43,7 @@ pub fn local_fit_modal(
     modal(LOCAL_FIT_MODAL_SELECTOR, focus)
         .size(theme::FIT_MODAL_WIDTH_PX, theme::FIT_MODAL_HEIGHT_PX)
         .title(title)
-        .close(on_action, [LOCAL_FIT_CLOSE_ID, copy::FIT_CLOSE], FitAction::Close)
+        .close(on_action, [LOCAL_FIT_CLOSE_ID, copy::FIT_CLOSE.as_str()], FitAction::Close)
         .body(
             div()
                 .flex()

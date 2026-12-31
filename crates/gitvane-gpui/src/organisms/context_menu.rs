@@ -84,7 +84,7 @@ struct PickerEntry {
 fn picker_entries(picker: Picker) -> (&'static str, Vec<PickerEntry>) {
     match picker {
         Picker::Mainline(parents) => (
-            copy::MAINLINE_HEADING,
+            copy::MAINLINE_HEADING.as_str(),
             (1u32..)
                 .zip(parents)
                 .map(|(number, label)| PickerEntry {
@@ -96,7 +96,7 @@ fn picker_entries(picker: Picker) -> (&'static str, Vec<PickerEntry>) {
                 .collect(),
         ),
         Picker::ResetMode(modes) => (
-            copy::RESET_MODE_HEADING,
+            copy::RESET_MODE_HEADING.as_str(),
             modes
                 .iter()
                 .map(|command| PickerEntry {
@@ -177,12 +177,12 @@ fn prompt_actions(on_action: &ContextHandler) -> Div {
     layout::row(layout::LOOSE)
         .child(secondary_button(
             CONTEXT_PROMPT_SUBMIT_ID,
-            copy::PROMPT_SUBMIT,
+            copy::PROMPT_SUBMIT.as_str(),
             action_click(on_action, ContextAction::Submit),
         ))
         .child(text_action(
             CONTEXT_PROMPT_CANCEL_ID,
-            copy::CANCEL,
+            copy::CANCEL.as_str(),
             action_press(on_action, ContextAction::Cancel),
         ))
 }
@@ -281,7 +281,7 @@ pub fn confirmation_modal(
         CONTEXT_CONFIRMATION,
         text,
         consequence,
-        (ButtonKind::Secondary, copy::CANCEL, alternative),
+        (ButtonKind::Secondary, copy::CANCEL.as_str(), alternative),
         true,
         Box::new(move |_, _, cx| confirm(ContextAction::Confirm, cx)),
         Box::new(move |_, _, cx| cancel(ContextAction::Cancel, cx)),

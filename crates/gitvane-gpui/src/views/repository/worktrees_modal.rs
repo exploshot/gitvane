@@ -105,12 +105,12 @@ impl RepositoryView {
 
     fn reveal_worktree(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.remote_host.is_some() {
-            self.refuse_management(copy::WORKTREES_REVEAL_REMOTE, cx);
+            self.refuse_management(copy::WORKTREES_REVEAL_REMOTE.as_str(), cx);
             return;
         }
         match self.management.worktree_path(index) {
             Some(path) => cx.reveal_path(Path::new(path)),
-            None => self.refuse_management(copy::REFUSAL_WORKTREE_MISSING, cx),
+            None => self.refuse_management(copy::REFUSAL_WORKTREE_MISSING.as_str(), cx),
         }
     }
 
@@ -212,7 +212,7 @@ impl RepositoryView {
         )
     }
 
-    fn worktree_empty_line(&self, entries: &[WorktreeEntry]) -> &'static str {
+    fn worktree_empty_line(&self, entries: &[WorktreeEntry]) -> ::texts::Text {
         match self.management.worktree_listing_state() {
             None | Some(Listing::Pending) => copy::WORKTREES_LOADING,
             Some(Listing::Unavailable(_)) => copy::WORKTREES_UNAVAILABLE,
@@ -240,7 +240,7 @@ impl RepositoryView {
                 entries: &entries,
                 rows: &rows,
                 model,
-                empty_line: self.worktree_empty_line(&entries),
+                empty_line: self.worktree_empty_line(&entries).as_str(),
                 derived_path: model.derived_path(&self.path),
                 holder: model.branch_holder(self.management.worktree_listing()),
                 scroll: &self.worktrees_modal.modal.scroll,

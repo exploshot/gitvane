@@ -45,7 +45,7 @@ pub enum OperationRefusal {
 }
 
 impl OperationRefusal {
-    pub fn line(&self) -> &'static str {
+    pub fn line(&self) -> ::texts::Text {
         match self {
             Self::NoBranch => copy::REFUSAL_NO_BRANCH,
             Self::NoCurrentBranch => copy::REFUSAL_NO_CURRENT_BRANCH,
@@ -161,8 +161,8 @@ pub struct IntegrationRefs<'a> {
 pub fn cherry_pick_plan(revisions: Vec<String>, expected_head: Option<HeadState>) -> OperationPlan {
     OperationPlan {
         operations: vec![MutationOperation::CherryPickCommits { revisions, expected_head }],
-        job: copy::JOB_CHERRY_PICKING,
-        failure: copy::CHERRY_PICK_FAILED,
+        job: copy::JOB_CHERRY_PICKING.as_str(),
+        failure: copy::CHERRY_PICK_FAILED.as_str(),
     }
 }
 
@@ -194,8 +194,8 @@ impl<'a> OperationContext<'a> {
                 message: None,
                 cleanup: false,
             }],
-            job: copy::JOB_MERGING,
-            failure: copy::MERGE_FAILED,
+            job: copy::JOB_MERGING.as_str(),
+            failure: copy::MERGE_FAILED.as_str(),
         })
     }
 
@@ -242,10 +242,10 @@ pub fn block_line(reason: &BranchIntegrationBlockReason) -> String {
             copy::checked_out_at(path)
         }
         BranchIntegrationBlockReason::DirtyTarget { paths, omitted } => {
-            copy::dirty_paths(copy::BLOCK_DIRTY_TARGET, paths, *omitted)
+            copy::dirty_paths(copy::BLOCK_DIRTY_TARGET.as_str(), paths, *omitted)
         }
         BranchIntegrationBlockReason::DirtySource { paths, omitted } => {
-            copy::dirty_paths(copy::BLOCK_DIRTY_SOURCE, paths, *omitted)
+            copy::dirty_paths(copy::BLOCK_DIRTY_SOURCE.as_str(), paths, *omitted)
         }
         BranchIntegrationBlockReason::MergeCommitReplay => copy::BLOCK_MERGE_COMMIT.to_owned(),
         BranchIntegrationBlockReason::RebaseCommitLimit => copy::BLOCK_REBASE_LIMIT.to_owned(),
@@ -256,7 +256,7 @@ pub fn integration_commits_line(candidate: &BranchIntegrationCandidate) -> Strin
     copy::integration_commits(candidate.source_commit_count, candidate.target_commit_count)
 }
 
-pub fn integration_label(operation: BranchIntegrationOperation) -> &'static str {
+pub fn integration_label(operation: BranchIntegrationOperation) -> ::texts::Text {
     match operation {
         BranchIntegrationOperation::FastForward => copy::INTEGRATION_FAST_FORWARD,
         BranchIntegrationOperation::Merge => copy::INTEGRATION_MERGE,
@@ -426,7 +426,7 @@ pub fn session_rows(sessions: &[BranchIntegrationSession]) -> Vec<SessionRow> {
             label: copy::session_label(
                 &session.request.source_ref,
                 &session.request.target_ref,
-                integration_label(session.request.operation),
+                integration_label(session.request.operation).as_str(),
             ),
             resumable: session.unavailable_reason.is_none(),
         })
@@ -443,7 +443,7 @@ pub struct RecoveryRow {
     pub aborted: bool,
 }
 
-fn phase_label(phase: RebaseRecoveryPhase) -> &'static str {
+fn phase_label(phase: RebaseRecoveryPhase) -> ::texts::Text {
     match phase {
         RebaseRecoveryPhase::Replay => copy::RECOVERY_PHASE_REPLAY,
         RebaseRecoveryPhase::Applying => copy::RECOVERY_PHASE_APPLYING,
@@ -515,7 +515,7 @@ pub fn recovery_plan(
         }
         _ => return Err(OperationRefusal::ActionUnsupported),
     };
-    Ok(OperationPlan { operations: vec![operation], job, failure })
+    Ok(OperationPlan { operations: vec![operation], job: job.as_str(), failure: failure.as_str() })
 }
 
 pub fn session_abort_plan(
@@ -539,8 +539,8 @@ pub fn session_abort_plan(
     };
     Ok(OperationPlan {
         operations: vec![operation],
-        job: copy::JOB_ABORTING,
-        failure: copy::ABORT_FAILED,
+        job: copy::JOB_ABORTING.as_str(),
+        failure: copy::ABORT_FAILED.as_str(),
     })
 }
 
@@ -645,7 +645,7 @@ pub fn finish_plan(
         }
         _ => return Err(OperationRefusal::ActionUnsupported),
     };
-    Ok(OperationPlan { operations: vec![operation], job, failure })
+    Ok(OperationPlan { operations: vec![operation], job: job.as_str(), failure: failure.as_str() })
 }
 
 pub fn submit_plan(conflicts: &ConflictsModel) -> Result<OperationPlan, OperationRefusal> {
@@ -686,8 +686,8 @@ pub fn submit_plan(conflicts: &ConflictsModel) -> Result<OperationPlan, Operatio
     };
     Ok(OperationPlan {
         operations,
-        job: copy::JOB_RESOLVING_CONFLICTS,
-        failure: copy::CONFLICTS_RESOLVE_FAILED,
+        job: copy::JOB_RESOLVING_CONFLICTS.as_str(),
+        failure: copy::CONFLICTS_RESOLVE_FAILED.as_str(),
     })
 }
 

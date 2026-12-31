@@ -1,3 +1,4 @@
+use crate::copy;
 use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
 use crate::views;
@@ -15,7 +16,6 @@ const FINALIZE_COMMAND: &str = "history.purge_finalize";
 const LIST_COMMAND: &str = "history.purges";
 const PROMPT_OPERATION: &str = "history_confirmation";
 const REPLACE_TEXT_OPERATION: &str = "history_replace_text";
-const CONFIRM_PROMPT: &str = "Type 'yes' to continue: ";
 const CONFIRM_WORD: &str = "yes";
 const CONFIRM_REQUIRED: &str = "non-interactive history purge requires --yes";
 const CONFIRM_REFUSED: &str = "history purge was not confirmed";
@@ -139,11 +139,7 @@ pub async fn run(command: HistoryCommand, target: &Target) -> Result<Output, Fai
 }
 
 pub fn finalize_prompt(purge_id: &str) -> String {
-    format!(
-        "Finalize purge {}? This cannot be undone and removes every saved discard and undo step \
-in this repository, including anything they were keeping reachable.\n",
-        views::sanitize(purge_id)
-    )
+    format!("{}\n", copy::history_finalize_prompt(views::sanitize(purge_id)))
 }
 
 fn matcher(path: &Path) -> Result<PathMatcher, Failure> {
@@ -216,7 +212,7 @@ fn confirm(summary: &str) -> Result<(), Failure> {
     require_terminal(CONFIRM_REQUIRED)?;
     let mut stderr = io::stderr().lock();
     stderr.write_all(summary.as_bytes()).map_err(prompt_error)?;
-    stderr.write_all(CONFIRM_PROMPT.as_bytes()).map_err(prompt_error)?;
+    write!(stderr, "{} ", copy::ASK_TYPE_YES).map_err(prompt_error)?;
     stderr.flush().map_err(prompt_error)?;
     read_confirmation(io::stdin().lock())
 }

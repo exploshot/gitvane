@@ -30,12 +30,12 @@ impl SessionKey {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum WorkerRefusal {
-        NotReady => (copy::WORKER_LOADING,),
-        Pending => (copy::WORKER_LOADING,),
-        ProfilesUnavailable => (copy::WORKER_LOADING,),
-        UnknownProfile => (copy::WORKER_INVALID,),
-        InputInvalid => (copy::WORKER_INPUT_INVALID,),
-        Capacity => (copy::WORKER_CAPACITY,),
+        NotReady => (copy::WORKER_LOADING.as_str(),),
+        Pending => (copy::WORKER_LOADING.as_str(),),
+        ProfilesUnavailable => (copy::WORKER_LOADING.as_str(),),
+        UnknownProfile => (copy::WORKER_INVALID.as_str(),),
+        InputInvalid => (copy::WORKER_INPUT_INVALID.as_str(),),
+        Capacity => (copy::WORKER_CAPACITY.as_str(),),
     }
     line: &'static str = 0;
 }
@@ -91,7 +91,7 @@ impl WorkerRun {
             || self.outcome.is_some()
             || frame.sequence != self.sequence + 1
         {
-            self.error = Some(copy::WORKER_INVALID);
+            self.error = Some(copy::WORKER_INVALID.as_str());
             return false;
         }
         self.sequence = frame.sequence;
@@ -328,8 +328,8 @@ impl RemoteWorkersModel {
         launch: RemoteWorkerLaunch,
     ) -> Result<(), &'static str> {
         let generation = self.generation;
-        let state = self.endpoints.get_mut(endpoint).ok_or(copy::WORKER_INVALID)?;
-        let pending = state.pending.take().ok_or(copy::WORKER_INVALID)?;
+        let state = self.endpoints.get_mut(endpoint).ok_or(copy::WORKER_INVALID.as_str())?;
+        let pending = state.pending.take().ok_or(copy::WORKER_INVALID.as_str())?;
         let consistent = pending.generation == generation
             && &pending.session == session
             && launch.origin.endpoint == endpoint
@@ -337,7 +337,7 @@ impl RemoteWorkersModel {
             && launch.profile_id == profile_id
             && pending.early.get(&launch.lease_id).is_none_or(|run| run.origin == launch.origin);
         if !consistent {
-            return Err(copy::WORKER_INVALID);
+            return Err(copy::WORKER_INVALID.as_str());
         }
         let mut early = pending.early;
         if let Some(run) = early.remove(&launch.lease_id) {

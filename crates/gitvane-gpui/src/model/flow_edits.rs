@@ -116,7 +116,7 @@ pub fn toggle_promotion_mode(definition: &mut FlowDefinition, id: &str) -> Resul
     flow_edit::set_settings(definition, id, settings)
 }
 
-pub fn flow_step_name(kind: FlowNodeType) -> &'static str {
+pub fn flow_step_name(kind: FlowNodeType) -> ::texts::Text {
     match kind {
         FlowNodeType::PackageReceived => copy::FLOW_STEP_PACKAGE_RECEIVED,
         FlowNodeType::AgentsPlan => copy::FLOW_STEP_PLAN,
@@ -191,7 +191,7 @@ pub fn add_at(
     kind: FlowNodeType,
     center: Point2,
 ) -> Result<String> {
-    flow_edit::add_node(definition, kind, flow_step_name(kind), placed_position(center))
+    flow_edit::add_node(definition, kind, flow_step_name(kind).as_str(), placed_position(center))
 }
 
 pub fn insert_copy(definition: &mut FlowDefinition, source: &FlowNode) -> Result<String> {

@@ -1,3 +1,6 @@
+extern crate self as texts;
+
+pub mod errors;
 mod generate;
 mod language;
 mod pattern;

@@ -21,7 +21,7 @@ use crate::theme;
 use crate::views::bind;
 
 const CODE_INDEX_JOB: &str = "code-index-build";
-const LOADING_JOBS: [&str; 6] = [
+const LOADING_JOBS: [::texts::Text; 6] = [
     copy::JOB_OPENING_REPOSITORY,
     copy::JOB_LOADING_REPOSITORY,
     copy::JOB_LOADING_HISTORY,

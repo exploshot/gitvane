@@ -37,7 +37,7 @@ use crate::molecules::content_layout as layout;
 use crate::theme;
 use shared_types::bisect::BisectMark;
 
-const BAR_BUTTONS: [(BisectBarAction, &str, &str); 9] = [
+const BAR_BUTTONS: [(BisectBarAction, &str, ::texts::Text); 9] = [
     (BisectBarAction::Good, BISECT_GOOD_BUTTON_ID, copy::BISECT_GOOD),
     (BisectBarAction::Bad, BISECT_BAD_BUTTON_ID, copy::BISECT_BAD),
     (BisectBarAction::Skip, BISECT_SKIP_BUTTON_ID, copy::BISECT_SKIP),
@@ -122,7 +122,7 @@ fn preview_info(form: &BisectPreviewForm) -> Div {
                     .map(|steps| muted_text(copy::bisect_preview_steps(steps)).into_any_element()),
             );
             lines.push(
-                muted_text(copy::bisect_preview_first_commit(&short_oid(&preview.first_commit)))
+                muted_text(copy::bisect_preview_first_commit(short_oid(&preview.first_commit)))
                     .into_any_element(),
             );
             lines.push(
@@ -583,7 +583,7 @@ fn bisect_run_form_body(
 fn bisect_run_progress_body(model: &BisectRunModel) -> Div {
     let progress = &model.progress;
     let testing_line = match &progress.current_commit {
-        Some(commit_oid) => copy::bisect_run_testing_line(&short_oid(commit_oid)),
+        Some(commit_oid) => copy::bisect_run_testing_line(short_oid(commit_oid)),
         None => copy::BISECT_RUN_RESOLVING.to_owned(),
     };
     layout::column(layout::NORMAL)
@@ -593,18 +593,10 @@ fn bisect_run_progress_body(model: &BisectRunModel) -> Div {
         .min_w_0()
         .overflow_hidden()
         .child(muted_text(SharedString::from(testing_line)))
-        .child(muted_text(SharedString::from(format!(
-            "{}{}",
-            copy::BISECT_RUN_TESTED_PREFIX,
-            progress.tested
-        ))))
+        .child(muted_text(SharedString::from(copy::bisect_run_tested_line(progress.tested))))
         .child(div().h(px(theme::sized(theme::LOG_ROW_PX))).flex_shrink_0().children(
             progress.steps_left.map(|steps_left| {
-                muted_text(SharedString::from(format!(
-                    "{}{}",
-                    copy::BISECT_RUN_STEPS_LEFT_PREFIX,
-                    steps_left
-                )))
+                muted_text(SharedString::from(copy::bisect_run_steps_left_line(steps_left)))
             }),
         ))
         .child(bisect_run_output(model))
@@ -643,17 +635,18 @@ fn bisect_run_footer(
         BisectRunStage::AskAccess => {
             let can_confirm = model.picked_access().is_some();
             let on_click = action_press_if(can_confirm, on_action, BisectRunAction::ConfirmAccess);
-            let save = primary(BISECT_RUN_CONFIRM_ID, copy::AGENT_ACCESS_SAVE, on_click);
+            let save = primary(BISECT_RUN_CONFIRM_ID, copy::AGENT_ACCESS_SAVE.as_str(), on_click);
             (Some(save), Some(copy::BISECT_CANCEL))
         }
         BisectRunStage::Ready(_) => {
             let on_click = action_press_if(model.can_start(), on_action, BisectRunAction::Start);
-            let run = primary(BISECT_RUN_RUN_ID, copy::BISECT_RUN_RUN, on_click);
+            let run = primary(BISECT_RUN_RUN_ID, copy::BISECT_RUN_RUN.as_str(), on_click);
             (Some(run), Some(copy::BISECT_CANCEL))
         }
         BisectRunStage::Paused { .. } => {
             let on_click = action_press(on_action, BisectRunAction::ConfirmPause);
-            let confirm = primary(BISECT_RUN_CONFIRM_ID, copy::BISECT_RUN_CONFIRM, on_click);
+            let confirm =
+                primary(BISECT_RUN_CONFIRM_ID, copy::BISECT_RUN_CONFIRM.as_str(), on_click);
             (Some(confirm), Some(copy::BISECT_CANCEL))
         }
         BisectRunStage::Running | BisectRunStage::Stopping => {

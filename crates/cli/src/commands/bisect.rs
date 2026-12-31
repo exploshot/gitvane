@@ -1,3 +1,4 @@
+use crate::copy;
 use std::sync::Arc;
 
 use crate::data_dir;
@@ -20,18 +21,14 @@ use workspace_runtime::reads::ReadOperation;
 const START: &str = "bisect.start";
 const LOG: &str = "bisect.log";
 const STOP: &str = "bisect.stop";
-const RUN: &str = "bisect.run";
 const STOP_NOTICE: &str = "Ignored build output in our own worktree folder is deleted; a bisect started elsewhere is only ended and its folder stays.\n";
-const SELECT_WORKTREE: &str = "Select a bisect with --worktree";
+const RUN: &str = "bisect.run";
 const STOP_CONSENT: &str = "Stopping a bisect requires --yes";
 const RUN_CONSENT: &str = "Running a command for each tested commit requires --yes";
 const RUN_AGENTS_REFUSED: &str = "bisect.run is withheld from agents";
 const RUN_CANCELLED_EXIT_CODE: u8 = 130;
 const RUN_COMMAND_REQUIRED: &str = "a command is required after --";
 const RUN_GUEST_UNAVAILABLE: &str = "the repository's run method is unavailable";
-const RUN_PAUSED_TEXT: &str = "Paused: the commit under test needs confirmation before an automatic run continues; confirm it, then run again.\n";
-const RUN_CANCELLED_TEXT: &str = "Cancelled; nothing further was marked.\n";
-const SAVED_NOTICE: &str = "Local changes that could be saved: see gv discard list.\n";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum BisectCommand {
@@ -112,12 +109,16 @@ pub async fn run(command: BisectCommand, target: &Target, mcp: bool) -> Result<O
                     .read(ReadOperation::PreviewBisect { request })
                     .await?
                     .into_preview_bisect()?;
+                let steps = match plan.steps {
+                    Some(steps) => steps.to_string(),
+                    None => copy::BISECT_UNKNOWN.to_owned(),
+                };
                 let text = format!(
-                    "{}\nTest {}\n{} commits; steps left: {}\n{STOP_NOTICE}",
+                    "{}\n{}\n{}\n{}\n",
                     sanitize(&plan.worktree_path),
-                    short_sha(&sanitize(&plan.first_commit)),
-                    plan.commits,
-                    plan.steps.map_or("unknown".to_owned(), |steps| steps.to_string())
+                    copy::bisect_test(short_sha(&sanitize(&plan.first_commit))),
+                    copy::bisect_plan(plan.commits, steps),
+                    copy::BISECT_STOP_NOTICE
                 );
                 return Output::new(START, &plan, text);
             }
@@ -192,7 +193,8 @@ fn select<'a>(
         [state] => Ok(state),
         _ => Err(Error::Validation {
             reason: format!(
-                "{SELECT_WORKTREE}:\n{}",
+                "{}:\n{}",
+                copy::BISECT_SELECT,
                 states
                     .iter()
                     .map(|state| sanitize(&state.worktree_path))
@@ -221,8 +223,11 @@ async fn log(target: &Target, selection: BisectSelection) -> Result<Output, Fail
     let selected = match select(target, &states, selection) {
         Ok(state) => state,
         Err(error) if error.class() == ErrorClass::InvalidInput => {
-            let text =
-                format!("{SELECT_WORKTREE}\n{}", states.iter().map(render).collect::<String>());
+            let text = format!(
+                "{}\n{}",
+                copy::BISECT_SELECT,
+                states.iter().map(render).collect::<String>()
+            );
             return Ok(Output::new(LOG, &states, text)?.with_exit_class(ErrorClass::InvalidInput));
         }
         Err(error) => return Err(error),
@@ -255,29 +260,27 @@ fn state_output(name: &'static str, state: &BisectState) -> Result<Output, Failu
 fn render(state: &BisectState) -> String {
     let mut text = format!("{}\n", sanitize(&state.worktree_path));
     if let Some(current) = &state.current {
-        text.push_str(&format!("Test {}\n", short_sha(&sanitize(current))));
+        text.push_str(&format!("{}\n", copy::bisect_test(short_sha(&sanitize(current)))));
     }
     if let Some(steps) = state.steps_left {
-        text.push_str(&format!("Steps left: {steps}\n"));
+        text.push_str(&format!("{}\n", copy::bisect_steps(steps)));
     }
     for mark in &state.marks {
         text.push_str(&format!("{:?} {}\n", mark.verdict, short_sha(&sanitize(&mark.commit_oid))));
     }
     let result = match &state.phase {
-        BisectPhase::Testing => "Testing".to_owned(),
-        BisectPhase::NeedsGood => "Needs a good commit".to_owned(),
-        BisectPhase::NeedsBad => "Needs a bad commit".to_owned(),
-        BisectPhase::OffCommit => "HEAD moved; use bisect next".to_owned(),
-        BisectPhase::Found { commit } => format!("First bad commit: {commit}"),
-        BisectPhase::Ambiguous => "Only skipped candidates remain".to_owned(),
-        BisectPhase::FixedSince { merge_base } => {
-            format!("Merge base is already bad: {merge_base}")
-        }
-        BisectPhase::Leftover => "Leftover worktree; use bisect stop".to_owned(),
-        BisectPhase::WithoutCheckout => "Without checkout; read-only".to_owned(),
-        BisectPhase::Unreadable { detail } => format!("Unreadable: {detail}"),
+        BisectPhase::Testing => copy::BISECT_TESTING.to_owned(),
+        BisectPhase::NeedsGood => copy::BISECT_NEEDS_GOOD.to_owned(),
+        BisectPhase::NeedsBad => copy::BISECT_NEEDS_BAD.to_owned(),
+        BisectPhase::OffCommit => copy::BISECT_OFF_COMMIT.to_owned(),
+        BisectPhase::Found { commit } => copy::bisect_found(commit),
+        BisectPhase::Ambiguous => copy::BISECT_AMBIGUOUS.to_owned(),
+        BisectPhase::FixedSince { merge_base } => copy::bisect_base_bad(merge_base),
+        BisectPhase::Leftover => copy::BISECT_LEFTOVER.to_owned(),
+        BisectPhase::WithoutCheckout => copy::BISECT_NO_CHECKOUT.to_owned(),
+        BisectPhase::Unreadable { detail } => copy::bisect_unreadable(detail),
     };
-    text.push_str(&format!("Result: {}\n", sanitize(&result)));
+    text.push_str(&format!("{}\n", copy::bisect_result(sanitize(&result))));
     if matches!(state.phase, BisectPhase::Ambiguous) {
         for candidate in &state.candidates {
             text.push_str(&format!("{}\n", sanitize(candidate)));
@@ -322,9 +325,10 @@ async fn stop(
         })
         .await?
         .into_stop_bisect()?;
-    let mut text = format!("Stopped {}\n{STOP_NOTICE}", sanitize(path));
+    let mut text =
+        format!("{}\n{}\n", copy::bisect_stopped(sanitize(path)), copy::BISECT_STOP_NOTICE);
     if !unsaved.is_empty() {
-        text.push_str(SAVED_NOTICE);
+        text.push_str(&format!("{}\n", copy::BISECT_SAVED));
     }
     Output::new(STOP, &removed, text)
 }
@@ -416,15 +420,15 @@ async fn run_automatic(
 }
 
 fn paused_output(state: &BisectState) -> Result<Output, Failure> {
-    Ok(Output::new(RUN, state, format!("{}\n{RUN_PAUSED_TEXT}", sanitize(&state.worktree_path)))?
-        .with_exit_class(ErrorClass::Refused))
+    let text = format!("{}\n{}\n", sanitize(&state.worktree_path), copy::BISECT_PAUSED);
+    Ok(Output::new(RUN, state, text)?.with_exit_class(ErrorClass::Refused))
 }
 
 fn cancelled_output(state: &BisectState) -> Result<Output, Failure> {
     Ok(Output::new(
         RUN,
         state,
-        format!("{}\n{RUN_CANCELLED_TEXT}", sanitize(&state.worktree_path)),
+        format!("{}\n{}\n", sanitize(&state.worktree_path), copy::BISECT_CANCELLED),
     )?
     .with_exit_status(RUN_CANCELLED_EXIT_CODE))
 }
@@ -442,7 +446,7 @@ fn stopped_output(
 ) -> Result<Output, Failure> {
     let message = reason.message();
     let mut text =
-        format!("{}\nStopped: {message}; nothing was marked.\n", sanitize(&state.worktree_path));
+        format!("{}\n{}\n", sanitize(&state.worktree_path), copy::bisect_run_stopped(message));
     if !output_excerpt.is_empty() {
         text.push_str(&format!("{}\n", sanitize_lines(output_excerpt)));
     }

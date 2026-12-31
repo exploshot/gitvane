@@ -77,7 +77,10 @@ fn checked(session: PreviewSessionOutcome, preconditions: Vec<PreviewUnavailable
 fn the_panel_names_why_the_preview_cannot_start_and_offers_the_image() {
     let missing = vec![PreviewUnavailable::Kvm, PreviewUnavailable::GuestImage];
     let panel = checked(PreviewSessionOutcome::Absent, missing).panel(None).expect("panel");
-    assert_eq!(panel.blocked, [copy::PREVIEW_PREFLIGHT_KVM, copy::PREVIEW_PREFLIGHT_IMAGE]);
+    assert_eq!(
+        panel.blocked,
+        [copy::PREVIEW_PREFLIGHT_KVM.as_str(), copy::PREVIEW_PREFLIGHT_IMAGE.as_str()]
+    );
     assert!(panel.can_install && !panel.installing);
     let mut busy = checked(PreviewSessionOutcome::Absent, vec![PreviewUnavailable::GuestImage]);
     busy.installing = true;
@@ -194,10 +197,10 @@ fn the_page_before_looks_for_the_old_path_and_names_new_files() {
     let components = PreviewComponents::new(String::new());
     let added = changed(DiffFileStatus::Added, "src/Added.vue", None);
     let before = components.view(&added, PreviewSide::Base).expect("the file has a view");
-    assert_eq!(before.line, Some(copy::PREVIEW_FILE_NEW));
+    assert_eq!(before.line, Some(copy::PREVIEW_FILE_NEW.as_str()));
     let deleted = changed(DiffFileStatus::Deleted, "src/Gone.vue", None);
     let after = components.view(&deleted, PreviewSide::Head).expect("the file has a view");
-    assert_eq!(after.line, Some(copy::PREVIEW_FILE_REMOVED));
+    assert_eq!(after.line, Some(copy::PREVIEW_FILE_REMOVED.as_str()));
 }
 
 fn configured() -> PreviewSettings {

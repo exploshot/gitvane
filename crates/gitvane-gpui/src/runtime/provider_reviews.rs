@@ -290,7 +290,7 @@ impl RepositoryRuntime {
             let refreshed =
                 refresh_provider_issue_page(&environment, repository, cursor, state).await?;
             if let Some(error) = refreshed.cache_fault {
-                report_fault(&faults, copy::STORED_COPY_WRITE_FAILED, error)?;
+                report_fault(&faults, copy::STORED_COPY_WRITE_FAILED.as_str(), error)?;
             }
             Ok(refreshed.page)
         })
@@ -320,7 +320,7 @@ impl RepositoryRuntime {
             )
             .await
             {
-                report_fault(&faults, copy::STORED_COPY_WRITE_FAILED, error)?;
+                report_fault(&faults, copy::STORED_COPY_WRITE_FAILED.as_str(), error)?;
             }
             Ok(issue)
         })

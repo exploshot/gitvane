@@ -1,4 +1,5 @@
 use super::revision::resolve_revision;
+use crate::copy;
 use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
@@ -27,9 +28,6 @@ const SESSION_HELP: &str =
 const RESOLUTION_HELP: &str = "Include a staged resolution edit outside the merge; repeat for each exact repository-relative path (no pathspecs)";
 const DISCARD_HELP: &str = "Save the merge's files and staged changes as a discard entry, then reset the worktree to HEAD even with unrelated staged or modified files; restoring that entry does not resume the merge";
 const CONFIRM_WITHOUT_BACKUP_HELP: &str = "Proceed even if a backup cannot be saved first";
-const IDLE_TEXT: &str = "No interrupted merge\n";
-const READY_TEXT: &str = "ready to resume";
-const CONFLICTED_TEXT: &str = "conflicts pending";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum MergeCommand {
@@ -221,13 +219,13 @@ async fn expected_session(
 
 fn recovery_text(state: &MergeRecoveryState) -> String {
     match state {
-        MergeRecoveryState::Idle => IDLE_TEXT.to_owned(),
+        MergeRecoveryState::Idle => format!("{}\n", copy::MERGE_NONE_INTERRUPTED),
         MergeRecoveryState::Ready { session } => {
-            format!("{}: {READY_TEXT}\n", views::sanitize(&session.worktree_path))
+            format!("{}\n", copy::merge_ready(views::sanitize(&session.worktree_path)))
         }
         MergeRecoveryState::Conflicted { session, pending_conflicts } => {
-            let mut text =
-                format!("{}: {CONFLICTED_TEXT}\n", views::sanitize(&session.worktree_path));
+            let line = copy::merge_pending(views::sanitize(&session.worktree_path));
+            let mut text = format!("{line}\n");
             for path in pending_conflicts {
                 text.push_str(&format!("{}\n", views::sanitize(path)));
             }

@@ -31,7 +31,7 @@ pub fn agent_mode_header(
     };
     let toolbar = toolbar.child(ghost(
         AGENT_MODE_FLOWS_ID,
-        copy::AGENT_RUNS_MODE_FLOWS,
+        copy::AGENT_RUNS_MODE_FLOWS.as_str(),
         AgentRunAction::SetMode(AgentsMode::Flows),
     ));
     if model.scope() == AgentsScope::AllRepositories {
@@ -52,7 +52,7 @@ pub fn agent_mode_header(
     toolbar
         .child(ghost(
             AGENT_SETUP_REOPEN_ID,
-            copy::AGENT_PAGE_REPOSITORY_SETUP,
+            copy::AGENT_PAGE_REPOSITORY_SETUP.as_str(),
             AgentRunAction::OpenWindow(AgentWindow::Setup),
         ))
         .child(button(

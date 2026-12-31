@@ -58,7 +58,7 @@ impl RepositoryView {
 
     pub(super) fn load_discards(&mut self, cx: &mut Context<Self>) {
         let listing = self.runtime.list_discards(self.discards_modal.path.clone());
-        self.spawn_tracked(copy::DISCARDS_LOADING, listing, cx, |view, outcome, cx| {
+        self.spawn_tracked(copy::DISCARDS_LOADING.as_str(), listing, cx, |view, outcome, cx| {
             if let Err(error) = &outcome {
                 view.report_operation_error(copy::DISCARDS_LOAD_FAILED, error, cx);
             }
@@ -97,14 +97,21 @@ impl RepositoryView {
             self.discards_modal.path.clone(),
             vec![MutationOperation::DeleteDiscard { id: id.clone() }],
         );
-        self.spawn_tracked(copy::JOB_DELETING_DISCARD, deleting, cx, move |view, outcome, cx| {
-            view.load_undo_steps(cx);
-            match outcome {
-                Ok(_) => view.discards_modal.model.remove_entry(&id),
-                Err(error) => view.report_operation_error(copy::DISCARDS_DELETE_FAILED, &error, cx),
-            }
-            cx.notify();
-        });
+        self.spawn_tracked(
+            copy::JOB_DELETING_DISCARD.as_str(),
+            deleting,
+            cx,
+            move |view, outcome, cx| {
+                view.load_undo_steps(cx);
+                match outcome {
+                    Ok(_) => view.discards_modal.model.remove_entry(&id),
+                    Err(error) => {
+                        view.report_operation_error(copy::DISCARDS_DELETE_FAILED, &error, cx)
+                    }
+                }
+                cx.notify();
+            },
+        );
     }
 
     pub(super) fn discards_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

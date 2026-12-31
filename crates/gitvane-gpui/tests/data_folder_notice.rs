@@ -23,15 +23,18 @@ fn a_full_a_read_only_and_a_newer_data_folder_each_give_their_text() {
         |error: &Error, state| classify_data_folder(error, state).map(copy::data_folder_texts);
     assert_eq!(
         texts(&failed, full),
-        Some((copy::DATA_FOLDER_FULL_REASON, copy::DATA_FOLDER_FULL_ADVICE))
+        Some((copy::DATA_FOLDER_FULL_REASON.as_str(), copy::DATA_FOLDER_FULL_ADVICE.as_str()))
     );
     assert_eq!(
         texts(&failed, read_only),
-        Some((copy::DATA_FOLDER_READ_ONLY_REASON, copy::DATA_FOLDER_READ_ONLY_ADVICE))
+        Some((
+            copy::DATA_FOLDER_READ_ONLY_REASON.as_str(),
+            copy::DATA_FOLDER_READ_ONLY_ADVICE.as_str()
+        ))
     );
     assert_eq!(
         texts(&newer, HEALTHY),
-        Some((copy::DATA_FOLDER_NEWER_REASON, copy::DATA_FOLDER_NEWER_ADVICE))
+        Some((copy::DATA_FOLDER_NEWER_REASON.as_str(), copy::DATA_FOLDER_NEWER_ADVICE.as_str()))
     );
     assert_eq!(texts(&failed, HEALTHY), None);
 }

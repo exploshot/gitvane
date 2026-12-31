@@ -17,7 +17,7 @@ pub fn preview_runtime_hovercard(
     let palette = theme::palette();
     let title = match state.block() {
         Some(line) => line,
-        None => copy::PREVIEW_OPEN,
+        None => copy::PREVIEW_OPEN.as_str(),
     };
     let body = v_flex().child(
         div().text_color(rgb(palette.text_secondary)).child(copy::REVIEW_PREVIEW_CARD_PURPOSE),

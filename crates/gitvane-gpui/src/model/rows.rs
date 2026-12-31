@@ -66,24 +66,24 @@ pub(crate) fn title_of(row: &DashboardRow) -> String {
 
 pub(crate) fn unavailable_copy(reason: &UnavailableReason) -> &'static str {
     match reason {
-        UnavailableReason::Missing => copy::MISSING_PATH,
-        UnavailableReason::InvalidRepository => copy::INVALID_REPOSITORY,
-        UnavailableReason::PermissionDenied => copy::PERMISSION_DENIED,
-        UnavailableReason::IdentityChanged => copy::IDENTITY_CHANGED,
-        UnavailableReason::RemoteSessionExpired => copy::REMOTE_SESSION_EXPIRED,
-        UnavailableReason::RemoteHostUnreachable => copy::REMOTE_HOST_UNREACHABLE,
-        UnavailableReason::AccessNeeded => copy::ACCESS_NEEDED,
-        UnavailableReason::RestoreFailed(_) => copy::ACCESS_RESTORE_FAILED,
-        UnavailableReason::RestoreTimedOut => copy::RESTORE_TIMED_OUT,
-        UnavailableReason::AccessUnavailable(_) => copy::ACCESS_UNAVAILABLE,
-        UnavailableReason::StatusUnavailable(_) => copy::STATUS_UNAVAILABLE,
-        UnavailableReason::NotChecked => copy::NOT_CHECKED,
+        UnavailableReason::Missing => copy::MISSING_PATH.as_str(),
+        UnavailableReason::InvalidRepository => copy::INVALID_REPOSITORY.as_str(),
+        UnavailableReason::PermissionDenied => copy::PERMISSION_DENIED.as_str(),
+        UnavailableReason::IdentityChanged => copy::IDENTITY_CHANGED.as_str(),
+        UnavailableReason::RemoteSessionExpired => copy::REMOTE_SESSION_EXPIRED.as_str(),
+        UnavailableReason::RemoteHostUnreachable => copy::REMOTE_HOST_UNREACHABLE.as_str(),
+        UnavailableReason::AccessNeeded => copy::ACCESS_NEEDED.as_str(),
+        UnavailableReason::RestoreFailed(_) => copy::ACCESS_RESTORE_FAILED.as_str(),
+        UnavailableReason::RestoreTimedOut => copy::RESTORE_TIMED_OUT.as_str(),
+        UnavailableReason::AccessUnavailable(_) => copy::ACCESS_UNAVAILABLE.as_str(),
+        UnavailableReason::StatusUnavailable(_) => copy::STATUS_UNAVAILABLE.as_str(),
+        UnavailableReason::NotChecked => copy::NOT_CHECKED.as_str(),
     }
 }
 
 fn head_label(summary: &RepositorySummary) -> String {
     match (&summary.head, summary.detached) {
-        (_, true) => copy::DETACHED_HEAD.to_owned(),
+        (_, true) => copy::DETACHED_HEAD.as_str().to_owned(),
         (Some(head), false) if summary.unborn => copy::unborn_branch_label(head),
         (Some(head), false) => head.clone(),
         (None, false) => copy::HISTORY_EMPTY.to_owned(),

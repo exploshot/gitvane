@@ -65,8 +65,8 @@ const CHANGELOG_PREVIEW_COUNT: usize = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DependencyStatus {
-    pub text: &'static str,
-    pub label: &'static str,
+    pub text: ::texts::Text,
+    pub label: ::texts::Text,
     pub tone: BadgeTone,
     pub icon: IconName,
 }
@@ -190,9 +190,8 @@ impl DependencyColumn {
         let (left, right) = (a.1, b.1);
         match self {
             Self::Package => a.0.identity.name.cmp(&b.0.identity.name),
-            Self::Ecosystem => {
-                ecosystem_tag(a.0.identity.ecosystem).cmp(ecosystem_tag(b.0.identity.ecosystem))
-            }
+            Self::Ecosystem => ecosystem_tag(a.0.identity.ecosystem)
+                .cmp(ecosystem_tag(b.0.identity.ecosystem).as_str()),
             Self::Manifest => a.0.manifest.cmp(&b.0.manifest),
             Self::Current => compare_versions(&a.0.resolved_version, &b.0.resolved_version),
             Self::Wanted => compare_optional_versions(left.wanted(), right.wanted()),
@@ -295,7 +294,7 @@ pub(super) fn compare_optional_versions(left: Option<&str>, right: Option<&str>)
     }
 }
 
-pub fn ecosystem_tag(ecosystem: Ecosystem) -> &'static str {
+pub fn ecosystem_tag(ecosystem: Ecosystem) -> ::texts::Text {
     match ecosystem {
         Ecosystem::Npm => copy::DEPENDENCY_ECOSYSTEM_NPM,
         Ecosystem::CratesIo => copy::DEPENDENCY_TAG_CARGO,
@@ -324,10 +323,14 @@ pub fn ecosystem_tone(ecosystem: Ecosystem) -> BadgeTone {
 pub fn severity_style(band: Option<SeverityBand>) -> Option<(&'static str, BadgeTone)> {
     match band? {
         SeverityBand::None => None,
-        SeverityBand::Low => Some((copy::DEPENDENCY_SEVERITY_LOW, BadgeTone::Info)),
-        SeverityBand::Medium => Some((copy::DEPENDENCY_SEVERITY_MEDIUM, BadgeTone::Warning)),
-        SeverityBand::High => Some((copy::DEPENDENCY_SEVERITY_HIGH, BadgeTone::Danger)),
-        SeverityBand::Critical => Some((copy::DEPENDENCY_SEVERITY_CRITICAL, BadgeTone::Critical)),
+        SeverityBand::Low => Some((copy::DEPENDENCY_SEVERITY_LOW.as_str(), BadgeTone::Info)),
+        SeverityBand::Medium => {
+            Some((copy::DEPENDENCY_SEVERITY_MEDIUM.as_str(), BadgeTone::Warning))
+        }
+        SeverityBand::High => Some((copy::DEPENDENCY_SEVERITY_HIGH.as_str(), BadgeTone::Danger)),
+        SeverityBand::Critical => {
+            Some((copy::DEPENDENCY_SEVERITY_CRITICAL.as_str(), BadgeTone::Critical))
+        }
     }
 }
 
@@ -471,15 +474,15 @@ pub(super) fn status_copy(state: Option<DependencyInsightStatus>) -> DependencyS
 }
 
 const fn short_status(
-    text: &'static str,
-    label: &'static str,
+    text: ::texts::Text,
+    label: ::texts::Text,
     tone: BadgeTone,
     icon: IconName,
 ) -> DependencyStatus {
     DependencyStatus { text, label, tone, icon }
 }
 
-const fn status_badge(text: &'static str, tone: BadgeTone, icon: IconName) -> DependencyStatus {
+const fn status_badge(text: ::texts::Text, tone: BadgeTone, icon: IconName) -> DependencyStatus {
     short_status(text, text, tone, icon)
 }
 
@@ -586,7 +589,7 @@ fn range_text(range: &AdvisoryVersionRange) -> String {
         AdvisoryRangeKind::Ecosystem => copy::DEPENDENCY_RANGE_ECOSYSTEM,
     };
     copy::dependency_range(
-        kind,
+        kind.as_str(),
         &range.introduced,
         range.fixed.as_deref(),
         range.last_affected.as_deref(),
@@ -605,9 +608,12 @@ fn finding_view(finding: &AdvisoryFinding) -> DependencyFindingView {
         title: bounded_line(&title, shared_types::MAX_ADVISORY_SUMMARY_BYTES),
         severity: severity_text(&finding.severity),
         summary: bounded_passage(&finding.summary, shared_types::MAX_ADVISORY_SUMMARY_BYTES),
-        fixed: copy::dependency_named_line(copy::DEPENDENCY_FIXED_IN, &finding.fixed_versions),
+        fixed: copy::dependency_named_line(
+            copy::DEPENDENCY_FIXED_IN.as_str(),
+            &finding.fixed_versions,
+        ),
         affected_versions: copy::dependency_named_line(
-            copy::DEPENDENCY_AFFECTED_VERSIONS,
+            copy::DEPENDENCY_AFFECTED_VERSIONS.as_str(),
             &finding.affected_versions,
         ),
         ranges: finding.affected_ranges.iter().map(range_text).collect(),
@@ -647,19 +653,19 @@ fn identity_items(identities: &[DependencyIdentity]) -> Vec<String> {
 
 fn comparison_lines(comparison: &DependencyComparison) -> Vec<(&'static str, Vec<String>)> {
     [
-        (copy::DEPENDENCY_INTRODUCED, identifier_items(&comparison.introduced)),
-        (copy::DEPENDENCY_FIXED, identifier_items(&comparison.fixed)),
-        (copy::DEPENDENCY_UNCHANGED, identifier_items(&comparison.unchanged)),
-        (copy::DEPENDENCY_ADDED, identity_items(&comparison.added)),
-        (copy::DEPENDENCY_REMOVED, identity_items(&comparison.removed)),
-        (copy::DEPENDENCY_INCOMPARABLE, identity_items(&comparison.incomparable)),
+        (copy::DEPENDENCY_INTRODUCED.as_str(), identifier_items(&comparison.introduced)),
+        (copy::DEPENDENCY_FIXED.as_str(), identifier_items(&comparison.fixed)),
+        (copy::DEPENDENCY_UNCHANGED.as_str(), identifier_items(&comparison.unchanged)),
+        (copy::DEPENDENCY_ADDED.as_str(), identity_items(&comparison.added)),
+        (copy::DEPENDENCY_REMOVED.as_str(), identity_items(&comparison.removed)),
+        (copy::DEPENDENCY_INCOMPARABLE.as_str(), identity_items(&comparison.incomparable)),
     ]
     .into_iter()
     .filter(|(_, items)| !items.is_empty())
     .collect()
 }
 
-fn freshness_label(freshness: AdvisoryFreshness) -> &'static str {
+fn freshness_label(freshness: AdvisoryFreshness) -> ::texts::Text {
     match freshness {
         AdvisoryFreshness::Fresh => copy::DEPENDENCY_FRESH,
         AdvisoryFreshness::Stale => copy::DEPENDENCY_STALE,
@@ -680,10 +686,10 @@ fn evidence_lines(side: &str, bundles: &[AdvisoryBundleProvenance]) -> Vec<Strin
                 &copy::dependency_evidence_label(side, bundle.ecosystem.name()),
                 [
                     copy::dependency_corpus_state(
-                        freshness_label(provenance.freshness),
+                        freshness_label(provenance.freshness).as_str(),
                         provenance.bundle_revision_sha256.as_deref(),
                     ),
-                    copy::dependency_corpus_fetched(&fetched_label(provenance.fetched_at_millis)),
+                    copy::dependency_corpus_fetched(fetched_label(provenance.fetched_at_millis)),
                 ],
             )
         })
@@ -699,10 +705,10 @@ fn corpus_lines(corpus: &AdvisoryCorpusStatus) -> Vec<String> {
             corpus.budget_bytes,
         ),
         copy::dependency_corpus_state(
-            freshness,
+            freshness.as_str(),
             corpus.provenance.bundle_revision_sha256.as_deref(),
         ),
-        copy::dependency_corpus_fetched(&fetched_label(corpus.provenance.fetched_at_millis)),
+        copy::dependency_corpus_fetched(fetched_label(corpus.provenance.fetched_at_millis)),
     ];
     lines.extend(corpus.counts_by_ecosystem.iter().map(|entry| {
         copy::dependency_named_line(entry.ecosystem.name(), [entry.count.to_string()])
@@ -734,11 +740,14 @@ fn detail_view(
         rows: own.into_iter().map(detail_row).collect(),
         comparison: comparison_lines(&detail.comparison),
         evidence: evidence_lines(
-            copy::DEPENDENCY_BASE_EVIDENCE,
+            copy::DEPENDENCY_BASE_EVIDENCE.as_str(),
             &detail.comparison.base_provenance,
         )
         .into_iter()
-        .chain(evidence_lines(copy::DEPENDENCY_HEAD_EVIDENCE, &detail.comparison.head_provenance))
+        .chain(evidence_lines(
+            copy::DEPENDENCY_HEAD_EVIDENCE.as_str(),
+            &detail.comparison.head_provenance,
+        ))
         .collect(),
         corpus: corpus_lines(&detail.corpus),
         facts: None,
@@ -752,7 +761,10 @@ fn failure_lines(insights: &[DependencyInsight]) -> Option<Vec<String>> {
             .filter_map(|insight| insight.failure_reason.as_ref())
             .map(|reason| match reason {
                 DependencyInsightFailureReason::RejectedAdvisoryRecords { identifiers } => {
-                    copy::dependency_named_line(copy::DEPENDENCY_REJECTED_RECORDS, identifiers)
+                    copy::dependency_named_line(
+                        copy::DEPENDENCY_REJECTED_RECORDS.as_str(),
+                        identifiers,
+                    )
                 }
             })
             .collect()
@@ -1106,9 +1118,13 @@ fn release_timeline(
     let neutral = |version: &'static str| (version.to_owned(), BadgeTone::Neutral);
     let tagged = facts
         .latest()
-        .map(|version| (version, neutral(copy::DEPENDENCY_VERSION_LATEST)))
+        .map(|version| (version, neutral(copy::DEPENDENCY_VERSION_LATEST.as_str())))
         .into_iter()
-        .chain(facts.wanted().map(|version| (version, neutral(copy::DEPENDENCY_VERSION_WANTED))))
+        .chain(
+            facts
+                .wanted()
+                .map(|version| (version, neutral(copy::DEPENDENCY_VERSION_WANTED.as_str()))),
+        )
         .chain(facts.findings.iter().flat_map(|card| {
             fix_versions(ecosystem, card)
                 .filter(|version| compare_versions(version, current) == Compare::Greater)
@@ -1119,7 +1135,7 @@ fn release_timeline(
                     )
                 })
         }))
-        .chain([(current, neutral(copy::DEPENDENCY_VERSION_CURRENT))]);
+        .chain([(current, neutral(copy::DEPENDENCY_VERSION_CURRENT.as_str()))]);
     let mut entries: Vec<TimelineEntryView> = Vec::new();
     let cooldown = facts
         .release
@@ -1147,7 +1163,7 @@ fn release_timeline(
     entries
 }
 
-fn update_name(kind: UpdateKind) -> &'static str {
+fn update_name(kind: UpdateKind) -> ::texts::Text {
     match kind {
         UpdateKind::Major => copy::DEPENDENCY_UPDATE_MAJOR,
         UpdateKind::Minor => copy::DEPENDENCY_UPDATE_MINOR,
@@ -1221,12 +1237,13 @@ fn release_changelog(
             .collect();
         let shown = bounded_line(version, shared_types::MAX_DEPENDENCY_VERSION_BYTES);
         let day = facts.release_day(version).and_then(day_label);
-        let text = [Some(shown.as_str()), day.as_deref(), kind.map(update_name)]
-            .into_iter()
-            .flatten()
-            .chain(marks.iter().copied())
-            .collect::<Vec<_>>()
-            .join(symbols::DEPENDENCY_CHANGELOG_SEPARATOR);
+        let text =
+            [Some(shown.as_str()), day.as_deref(), kind.map(update_name).map(|text| text.as_str())]
+                .into_iter()
+                .flatten()
+                .chain(marks.iter().copied())
+                .collect::<Vec<_>>()
+                .join(symbols::DEPENDENCY_CHANGELOG_SEPARATOR);
         line(text, !marks.is_empty())
     });
     (header.into_iter().chain(more).chain(releases).collect(), undated)
@@ -1347,7 +1364,7 @@ fn update_status_parts(status: &UpdateStatus, today: i64) -> (DependencyStatus, 
         UpdateStatus::Vulnerable { cooldown_bypassed } => (
             VULNERABLE_STATUS,
             if *cooldown_bypassed {
-                marker(copy::DEPENDENCY_STATUS_COOLDOWN_BYPASSED, BadgeTone::Warning)
+                marker(copy::DEPENDENCY_STATUS_COOLDOWN_BYPASSED.as_str(), BadgeTone::Warning)
             } else {
                 StatusNote::None
             },
@@ -1388,7 +1405,7 @@ fn update_status_parts(status: &UpdateStatus, today: i64) -> (DependencyStatus, 
         UpdateStatus::Outdated { lapsed } => (
             status_badge(copy::DEPENDENCY_FILTER_OUTDATED, BadgeTone::Warning, IconName::CircleDot),
             lapsed.map_or(StatusNote::None, |_| {
-                marker(copy::DEPENDENCY_STATUS_LAPSED, BadgeTone::Warning)
+                marker(copy::DEPENDENCY_STATUS_LAPSED.as_str(), BadgeTone::Warning)
             }),
         ),
     }
@@ -1468,7 +1485,8 @@ impl InventoryData {
             .iter()
             .map(|(&risk, &count)| {
                 (
-                    risk_label(risk, state.syncing || state.reevaluating || state.releases_pending),
+                    risk_label(risk, state.syncing || state.reevaluating || state.releases_pending)
+                        .as_str(),
                     count,
                 )
             })
@@ -1485,7 +1503,9 @@ impl InventoryData {
                     relative_short(millis / MILLIS_PER_SECOND, epoch_seconds(SystemTime::now()));
                 match self.releases_unchecked {
                     0 => checked,
-                    count => format!("{checked}, {count} {}", copy::DEPENDENCY_DATA_NOT_CHECKED),
+                    count => {
+                        format!("{checked}, {count} {}", copy::DEPENDENCY_DATA_NOT_CHECKED.as_str())
+                    }
                 }
             })
         };
@@ -1656,7 +1676,7 @@ impl InventoryState {
         } else {
             risk_label(group, syncing)
         };
-        DependencyGroupView { group, label, count, collapsed }
+        DependencyGroupView { group, label: label.as_str(), count, collapsed }
     }
 
     fn drop_selection(&mut self) {
@@ -1891,7 +1911,7 @@ fn inventory_row_view(
             UpdateKind::Minor => BadgeTone::Accent,
             UpdateKind::Major => BadgeTone::Pink,
         };
-        (update_name(update), tone, update == UpdateKind::Major)
+        (update_name(update).as_str(), tone, update == UpdateKind::Major)
     });
     let awaited = state.reevaluating || state.releases_pending && facts.unreported;
     let pending = state.checking() || (awaited && facts.risk == RiskGroup::Unassessed);
@@ -1899,7 +1919,7 @@ fn inventory_row_view(
         key: PackageId::of(&node.identity),
         name: bounded_line(&node.identity.name, shared_types::MAX_DEPENDENCY_NAME_BYTES),
         version: node.resolved_version.clone(),
-        ecosystem: ecosystem_tag(node.identity.ecosystem),
+        ecosystem: ecosystem_tag(node.identity.ecosystem).as_str(),
         ecosystem_tone: ecosystem_tone(node.identity.ecosystem),
         manifest: node.manifest.clone(),
         direct: matches!(node.relation, DependencyRelation::Direct),
@@ -1943,9 +1963,9 @@ pub fn read_notices(read: &DependencyInventoryRead) -> Vec<Notice> {
     let omission = read_omission(read)
         .map(|text| Notice::warning(copy::DEPENDENCY_OMISSION_NOTICE, vec![text.to_owned()]));
     [
-        group(copy::DEPENDENCY_LOCKFILE_NOTICE, lockfile),
-        group(copy::DEPENDENCY_MANIFEST_NOTICE, skipped),
-        group(copy::DEPENDENCY_LICENSE_NOTICE, licenses),
+        group(copy::DEPENDENCY_LOCKFILE_NOTICE.as_str(), lockfile),
+        group(copy::DEPENDENCY_MANIFEST_NOTICE.as_str(), skipped),
+        group(copy::DEPENDENCY_LICENSE_NOTICE.as_str(), licenses),
         omission,
     ]
     .into_iter()
@@ -1955,12 +1975,12 @@ pub fn read_notices(read: &DependencyInventoryRead) -> Vec<Notice> {
 
 fn read_omission(read: &DependencyInventoryRead) -> Option<&'static str> {
     match read.incomplete {
-        Some(limit) => Some(limit_omission(limit)),
-        None => read.inventory.truncated.then_some(copy::DEPENDENCY_OMITTED_PACKAGES),
+        Some(limit) => Some(limit_omission(limit).as_str()),
+        None => read.inventory.truncated.then_some(copy::DEPENDENCY_OMITTED_PACKAGES.as_str()),
     }
 }
 
-fn limit_omission(limit: DependencyReadLimit) -> &'static str {
+fn limit_omission(limit: DependencyReadLimit) -> ::texts::Text {
     match limit {
         DependencyReadLimit::PackageListing | DependencyReadLimit::TreeListing => {
             copy::DEPENDENCY_OMITTED_TREE_LISTING
@@ -1971,7 +1991,7 @@ fn limit_omission(limit: DependencyReadLimit) -> &'static str {
     }
 }
 
-fn risk_label(group: RiskGroup, syncing: bool) -> &'static str {
+fn risk_label(group: RiskGroup, syncing: bool) -> ::texts::Text {
     match group {
         RiskGroup::Vulnerable => copy::DEPENDENCY_FILTER_VULNERABLE,
         RiskGroup::MajorBehind => copy::DEPENDENCY_GROUP_MAJOR,
@@ -1993,7 +2013,7 @@ fn settle<T>(gate: &LoadGate, generation: u64, slot: &mut T, value: T) -> bool {
     admitted
 }
 
-fn unavailable_line(reason: DependencyUnavailable) -> &'static str {
+fn unavailable_line(reason: DependencyUnavailable) -> ::texts::Text {
     match reason {
         DependencyUnavailable::Path => copy::DEPENDENCY_UNAVAILABLE_PATH,
         DependencyUnavailable::Repository => copy::DEPENDENCY_UNAVAILABLE_REPOSITORY,
@@ -2316,7 +2336,7 @@ impl DependencyInsightsModel {
             (&node.identity, node.resolved_version.as_str())
         };
         Some(copy::dependency_package_url(
-            ecosystem_tag(identity.ecosystem),
+            ecosystem_tag(identity.ecosystem).as_str(),
             &identity.name,
             version,
         ))
@@ -2460,7 +2480,7 @@ impl DependencyInsightsModel {
 
     pub fn config_refusal(&self) -> Option<&'static str> {
         let checked = self.inventory.data().is_some_and(|data| data.advisories_matched);
-        (!checked).then_some(copy::DEPENDENCY_CONFIG_UNCHECKED)
+        (!checked).then_some(copy::DEPENDENCY_CONFIG_UNCHECKED.as_str())
     }
 
     pub fn begin_policies(&mut self) -> u64 {
@@ -2717,7 +2737,7 @@ impl DependencyInsightsModel {
             .map(|node| {
                 self.inventory
                     .data()
-                    .ok_or_else(|| invalid(copy::DEPENDENCY_TREE_INVALID))?
+                    .ok_or_else(|| invalid(copy::DEPENDENCY_TREE_INVALID.as_str()))?
                     .node_status(&node.identity)
             })
             .collect::<Result<Vec<_>>>();
@@ -2865,7 +2885,7 @@ impl DependencyInsightsModel {
                 .map(|node| {
                     self.inventory
                         .data()
-                        .ok_or_else(|| invalid(copy::DEPENDENCY_TREE_INVALID))?
+                        .ok_or_else(|| invalid(copy::DEPENDENCY_TREE_INVALID.as_str()))?
                         .node_status(&node.identity)
                 })
                 .collect::<Result<Vec<_>>>(),
@@ -2930,7 +2950,7 @@ impl DependencyInsightsModel {
         .into_iter()
         .filter_map(|(tag, version, requirement)| {
             version.map(|version| VersionRowView {
-                tag,
+                tag: tag.as_str(),
                 version: version.to_owned(),
                 age_days: facts.release_age(version),
                 requirement: requirement.map(copy::dependency_requirement),
@@ -3030,10 +3050,11 @@ impl DependencyInsightsModel {
     }
 
     pub fn open_policy_form(&mut self, kind: PolicyKind) -> Result<()> {
-        let (_, facts) =
-            self.policy_node().ok_or_else(|| invalid(copy::DEPENDENCY_POLICY_NO_TARGET))?;
+        let (_, facts) = self
+            .policy_node()
+            .ok_or_else(|| invalid(copy::DEPENDENCY_POLICY_NO_TARGET.as_str()))?;
         if kind == PolicyKind::Stay && !matches!(facts.update(), Some(UpdateKind::Major)) {
-            return Err(invalid(copy::DEPENDENCY_POLICY_STAY_UNAVAILABLE));
+            return Err(invalid(copy::DEPENDENCY_POLICY_STAY_UNAVAILABLE.as_str()));
         }
         match self.inventory.form.as_mut() {
             Some(form) => form.kind = kind,
@@ -3067,10 +3088,10 @@ impl DependencyInsightsModel {
     pub fn policy_draft(&self, set_by: &str, today: i64) -> Result<DependencyPolicyDraft> {
         let (Some(form), Some(target)) = (self.inventory.form.as_ref(), self.policy_target())
         else {
-            return Err(invalid(copy::DEPENDENCY_POLICY_NO_TARGET));
+            return Err(invalid(copy::DEPENDENCY_POLICY_NO_TARGET.as_str()));
         };
         if !form.missing(!target.advisories.is_empty(), today).is_empty() {
-            return Err(invalid(copy::DEPENDENCY_POLICY_INCOMPLETE));
+            return Err(invalid(copy::DEPENDENCY_POLICY_INCOMPLETE.as_str()));
         }
         Ok(form.build(&target, today, set_by))
     }
@@ -3080,7 +3101,7 @@ impl DependencyInsightsModel {
             .policies
             .get(index)
             .map(DependencyPolicy::group)
-            .ok_or_else(|| invalid(copy::DEPENDENCY_POLICY_STALE))
+            .ok_or_else(|| invalid(copy::DEPENDENCY_POLICY_STALE.as_str()))
     }
 
     pub fn apply_selection_detail(
@@ -3178,7 +3199,7 @@ impl DependencyInsightsModel {
             InventoryLoad::Failed => view.body = DependencyInventoryBody::Blank,
             InventoryLoad::Loading => {}
             InventoryLoad::Unavailable(reason) => {
-                view.body = DependencyInventoryBody::Unavailable(unavailable_line(*reason))
+                view.body = DependencyInventoryBody::Unavailable(unavailable_line(*reason).as_str())
             }
             InventoryLoad::Ready(data) => {
                 let shape = self.shape(data);
@@ -3259,7 +3280,7 @@ impl DependencyInsightsModel {
             CompareLoad::Loading => DependencyInventoryBody::Loading,
             CompareLoad::Idle => DependencyInventoryBody::Blank,
             CompareLoad::Unavailable(reason) => {
-                DependencyInventoryBody::Unavailable(unavailable_line(*reason))
+                DependencyInventoryBody::Unavailable(unavailable_line(*reason).as_str())
             }
             CompareLoad::Ready(result) => {
                 let manifests = result.manifests();

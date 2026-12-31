@@ -56,7 +56,7 @@ fn tree(
         (active == tab, row.into_any_element())
     });
     settings_tree_frame()
-        .child(settings_nav_list([(copy::REPO_SETTINGS_NAV_CAPTION, rows.collect())]))
+        .child(settings_nav_list([(copy::REPO_SETTINGS_NAV_CAPTION.as_str(), rows.collect())]))
 }
 
 fn row(index: usize, entry: &RepositorySettingsRow, on_action: &RepositorySettingsHandler) -> Div {
@@ -134,8 +134,8 @@ const AGENT_ACCESS_OPTIONS: [AgentChoiceRow; 3] = [
 
 struct AgentChoiceRow {
     id: &'static str,
-    label: &'static str,
-    warning: Option<&'static str>,
+    label: ::texts::Text,
+    warning: Option<::texts::Text>,
     about: &'static copy::About,
     choice: RepositoryAgentChoice,
 }
@@ -225,7 +225,7 @@ fn tool_row(
 }
 
 fn switch_row(
-    (row, label, about): (&'static str, &'static str, &'static copy::About),
+    (row, label, about): (&'static str, ::texts::Text, &'static copy::About),
     current: Option<bool>,
     action: fn(bool) -> RepositorySettingsAction,
     body: &AgentAccessSettingsBody,
@@ -391,15 +391,15 @@ pub fn repository_settings_panel(
         about: None,
         action: None,
         breadcrumb: copy::breadcrumb(
-            copy::REPO_SETTINGS_TITLE,
-            copy::REPO_SETTINGS_NAV_CAPTION,
+            copy::REPO_SETTINGS_TITLE.as_str(),
+            copy::REPO_SETTINGS_NAV_CAPTION.as_str(),
             tab.label(),
         )
         .into(),
-        title: tab.label(),
+        title: tab.label().into(),
     };
     settings_shell(
-        copy::REPO_SETTINGS_TITLE,
+        copy::REPO_SETTINGS_TITLE.as_str(),
         name,
         None::<Vec<AnyElement>>,
         back_action(

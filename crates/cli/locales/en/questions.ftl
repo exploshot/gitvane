@@ -1,0 +1,13 @@
+ask-type-yes = Type 'yes' to continue:
+ask-type-yes-plain = Type yes to continue:
+ask-undo-published = Commits are on remote-tracking refs from the last fetch. They stay there; the branch may be behind. This does not push. Type yes to continue:
+ask-set-aside = If the saved sign-ins cannot be opened, the file is moved aside and you sign in again. Type yes to continue:
+ask-send-logs = Send these logs? [y/N]
+ask-tool-call = Allow this one call? Anything but y denies it [y/N]
+ask-pair = Pair this companion? Confirm only if it shows the same fingerprint [y/N]
+ask-ai-consent = Allow AI help to send content of this repository to this service?
+ask-decline = Anything but y declines it [y/N]
+ask-send-size = Send this much? [y/N]
+ask-continue = Continue? [y/N]
+ask-commit = Commit with this message? [y/N]
+ask-switch-on = Type 'yes' to switch it on:

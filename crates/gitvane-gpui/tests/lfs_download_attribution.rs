@@ -111,7 +111,7 @@ fn one_click_on_the_second_of_two_identical_pictures_starts_the_download() {
     repository_mount::wait_until(window, "the click never reached the download", |window| {
         jobs.read_with(&*window, |jobs, _| {
             jobs.finished().iter().any(|job| {
-                job.label.as_ref() == copy::LFS_DOWNLOAD_JOB_LABEL
+                job.label.as_ref() == copy::LFS_DOWNLOAD_JOB_LABEL.as_str()
                     && job.outcome == JobOutcome::Failed
             })
         })

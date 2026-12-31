@@ -3,14 +3,6 @@ use std::sync::LazyLock;
 
 const HOME_VARIABLE: &str = "HOME";
 
-pub const MARKDOWN_NOTE: &str = "Note";
-pub const MARKDOWN_TIP: &str = "Tip";
-pub const MARKDOWN_IMPORTANT: &str = "Important";
-pub const MARKDOWN_WARNING: &str = "Warning";
-pub const MARKDOWN_CAUTION: &str = "Caution";
-pub const MARKDOWN_CALLOUT_INVALID: &str = "Could not render the Markdown callout";
-pub const MARKDOWN_REMOTE_IMAGE_BLOCKED: &str = "Remote pictures are not loaded";
-
 static HOME: LazyLock<Option<std::path::PathBuf>> =
     LazyLock::new(|| std::env::var_os(HOME_VARIABLE).map(std::path::PathBuf::from));
 
@@ -52,15 +44,6 @@ pub fn model_disabled_running(running: usize) -> String {
         "{}{}{}",
         super::EFFECT_DISABLED,
         DOT_SEPARATOR,
-        super::model_count(running, super::MODEL_RUNNING)
+        super::model_count(running, super::MODEL_RUNNING.as_str())
     )
-}
-
-pub const STORED_SIGN_IN_AGAIN: &str = "Sign in again";
-pub const STORED_COPY_READ_FAILED: &str = "Could not read the stored copy";
-pub const STORED_COPY_WRITE_FAILED: &str = "Could not keep a copy for offline reading";
-pub const STORED_COPY_SWEEP_FAILED: &str = "Could not delete copies of removed accounts";
-
-pub fn stored_from(age: &str) -> String {
-    format!("Stored copy from {age}")
 }

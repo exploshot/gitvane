@@ -1,0 +1,16 @@
+secret-field-show = Show
+secret-field-hide = Hide
+secret-field-copy = Copy
+secret-field-save = Save to 1Password
+secret-save-text = GitVane adds a new item to the vault you choose. 1Password asks you to confirm.
+secret-save-item-title = Title
+secret-save-account = Account
+secret-save-vault = Vault
+secret-save-choose = Choose
+secret-save-submit = Save
+secret-save-waiting = Waiting for 1Password
+secret-save-unread = Could not read the 1Password vaults
+secret-save-failed = Could not save to 1Password
+secret-save-not-remembered = Saved to 1Password, but the vault was not remembered
+job-secret-save-loading = Reading the 1Password vaults
+job-secret-save = Saving to 1Password

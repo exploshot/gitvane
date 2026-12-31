@@ -224,13 +224,13 @@ impl RenderOnce for ImageCompare {
                 .flex_1()
                 .min_h_0()
                 .child(side(
-                    copy::IMAGE_BEFORE,
+                    copy::IMAGE_BEFORE.as_str(),
                     self.before.as_ref(),
                     self.before_lfs.as_ref(),
                     lfs_download_id(&format!("{}-before", self.key)),
                 ))
                 .child(side(
-                    copy::IMAGE_AFTER,
+                    copy::IMAGE_AFTER.as_str(),
                     self.after.as_ref(),
                     self.after_lfs.as_ref(),
                     lfs_download_id(&format!("{}-after", self.key)),

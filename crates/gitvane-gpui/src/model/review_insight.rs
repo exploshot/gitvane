@@ -138,7 +138,7 @@ impl ReviewStackRelation {
         })
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> ::texts::Text {
         match self {
             Self::Current => copy::REVIEW_STACK_CURRENT,
             Self::Parent => copy::REVIEW_STACK_PARENT,

@@ -31,7 +31,7 @@ super::enum_metadata! {
         TruncatedUnsearched => (Some(copy::CODE_SEARCH_TRUNCATED_UNSEARCHED),),
         Failed => (None,),
     }
-    line: Option<&'static str> = 0;
+    line: Option<::texts::Text> = 0;
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -213,7 +213,7 @@ impl CodeSearchModel {
         self.scope != FindScope::Commits
     }
 
-    pub fn line(&self) -> Option<&'static str> {
+    pub fn line(&self) -> Option<::texts::Text> {
         if self.scope != FindScope::Files {
             return self.status.line();
         }

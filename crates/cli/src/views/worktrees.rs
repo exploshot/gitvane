@@ -1,25 +1,26 @@
 use super::{render_table, sanitize, shell_quote};
+use crate::copy;
 use shared_types::{MergeCleanupRecoveryOutcome, StagedPathStatus, Worktree, WorktreeState};
 use workspace_runtime::worktree_overview::WorktreeOverview;
 
-const TITLE: &str = "Worktrees";
-const HEADERS: [&str; 4] = ["BRANCH", "HEAD", "STATUS", "PATH"];
-const OVERVIEW_HEADERS: [&str; 5] = ["BRANCH", "STATE", "UPSTREAM", "AGENT", "PATH"];
-const DIRTY: &str = "dirty";
-const CLEAN: &str = "clean";
-const NO_BRANCH: &str = "(no branch)";
-const NO_HEAD: &str = "(none)";
-const EMPTY: &str = "Worktrees\nNo worktrees.\n";
 const NO_STATUS: &str = "-";
-const LOCKED: &str = "locked";
-const PRUNABLE: &str = "prunable";
-const CLEANUP_COMPLETED: &str = "Completed merge cleanup";
-const CLEANUP_REQUIRES_ATTENTION: &str = "Merge cleanup requires attention";
-const RECOVERY_COMMAND: &str = "Recovery command";
+
+fn none() -> String {
+    format!("{}\n{}\n", copy::WORKTREES_TITLE, copy::WORKTREES_NONE)
+}
+
+fn headers() -> [&'static str; 4] {
+    [
+        copy::WORKTREES_HEADER_BRANCH.as_str(),
+        copy::WORKTREES_HEADER_HEAD.as_str(),
+        copy::WORKTREES_HEADER_STATUS.as_str(),
+        copy::WORKTREES_HEADER_PATH.as_str(),
+    ]
+}
 
 pub fn render(worktrees: &[Worktree]) -> String {
     let Some((first, rest)) = worktrees.split_first() else {
-        return EMPTY.to_owned();
+        return none();
     };
     let mut ordered: Vec<_> = rest.iter().collect();
     ordered.sort_by(|left, right| {
@@ -27,23 +28,23 @@ pub fn render(worktrees: &[Worktree]) -> String {
     });
     ordered.insert(0, first);
     let rows = ordered.into_iter().map(row).collect();
-    render_table(TITLE, HEADERS, rows)
+    render_table(&copy::WORKTREES_TITLE, headers(), rows)
 }
 
 pub fn overview(entries: &[WorktreeOverview]) -> String {
     if entries.is_empty() {
-        return EMPTY.to_owned();
+        return none();
     }
     let rows = entries
         .iter()
         .map(|entry| {
             let branch = match &entry.branch_name {
                 Some(branch) => branch.as_str(),
-                None => NO_BRANCH,
+                None => copy::WORKTREES_NO_BRANCH.as_str(),
             };
             let dirty = match entry.dirty {
-                Some(true) => DIRTY,
-                Some(false) => CLEAN,
+                Some(true) => copy::WORKTREES_DIRTY.as_str(),
+                Some(false) => copy::WORKTREES_CLEAN.as_str(),
                 None => NO_STATUS,
             };
             let divergence = match (entry.ahead, entry.behind) {
@@ -57,11 +58,18 @@ pub fn overview(entries: &[WorktreeOverview]) -> String {
             [sanitize(branch), dirty.to_owned(), divergence, agent, sanitize(&entry.path)]
         })
         .collect();
-    render_table(TITLE, OVERVIEW_HEADERS, rows)
+    let headers = [
+        copy::WORKTREES_HEADER_BRANCH.as_str(),
+        copy::WORKTREES_HEADER_STATE.as_str(),
+        copy::WORKTREES_HEADER_UPSTREAM.as_str(),
+        copy::WORKTREES_HEADER_AGENT.as_str(),
+        copy::WORKTREES_HEADER_PATH.as_str(),
+    ];
+    render_table(&copy::WORKTREES_TITLE, headers, rows)
 }
 
 pub fn render_state(state: &WorktreeState) -> String {
-    render_table(TITLE, HEADERS, vec![row(&state.worktree)])
+    render_table(&copy::WORKTREES_TITLE, headers(), vec![row(&state.worktree)])
 }
 
 pub fn recovery(outcomes: &[MergeCleanupRecoveryOutcome]) -> String {
@@ -75,10 +83,14 @@ pub fn recovery_hinting(
     let mut text = String::new();
     for outcome in outcomes {
         let label = match outcome.status {
-            StagedPathStatus::Completed => CLEANUP_COMPLETED,
-            StagedPathStatus::RequiresAttention => CLEANUP_REQUIRES_ATTENTION,
+            StagedPathStatus::Completed => {
+                copy::worktrees_cleanup_completed(sanitize(&outcome.path))
+            }
+            StagedPathStatus::RequiresAttention => {
+                copy::worktrees_cleanup_attention(sanitize(&outcome.path))
+            }
         };
-        text.push_str(&format!("{label} {}", sanitize(&outcome.path)));
+        text.push_str(&label);
         if let Some(code) = &outcome.error_code {
             text.push_str(&format!(": {}", sanitize(code)));
         }
@@ -100,7 +112,7 @@ pub fn recovery_hinting(
                 .map(|argument| shell_quote(&sanitize(argument)))
                 .collect::<Vec<_>>()
                 .join(" ");
-            text.push_str(&format!("{RECOVERY_COMMAND}: {command}\n"));
+            text.push_str(&format!("{}\n", copy::worktrees_recovery_command(command)));
         }
     }
     text
@@ -109,26 +121,26 @@ pub fn recovery_hinting(
 fn row(worktree: &Worktree) -> [String; 4] {
     let branch = match &worktree.branch_name {
         Some(branch) => branch.as_str(),
-        None => NO_BRANCH,
+        None => copy::WORKTREES_NO_BRANCH.as_str(),
     };
     let head = match &worktree.head_oid {
         Some(head) => head.as_str(),
-        None => NO_HEAD,
+        None => copy::WORKTREES_NO_HEAD.as_str(),
     };
     let lock_status = match &worktree.lock_reason {
         Some(reason) => {
             let reason: String =
                 reason.chars().filter(|character| !character.is_control()).collect();
-            format!("{LOCKED}: {}", sanitize(&reason))
+            copy::worktrees_locked_reason(sanitize(&reason))
         }
-        None => LOCKED.to_owned(),
+        None => copy::WORKTREES_LOCKED.to_owned(),
     };
     let mut flags = Vec::new();
     if worktree.locked {
         flags.push(lock_status);
     }
     if worktree.prunable {
-        flags.push(PRUNABLE.to_owned());
+        flags.push(copy::WORKTREES_PRUNABLE.to_owned());
     }
     if let Some(reason) = worktree.unavailable_reason {
         flags.push(reason.to_string());

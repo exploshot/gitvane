@@ -1,0 +1,15 @@
+flow-builtin-delivery = Umsetzen, prüfen und liefern
+flow-builtin-release = Release
+flow-builtin-task-received = Aufgabe erhalten
+flow-builtin-plan-tasks = Aufgaben planen
+flow-builtin-do-work = Arbeit erledigen
+flow-builtin-review = Review
+flow-builtin-try-again = Erneut versuchen
+flow-builtin-ask-person = Eine Person fragen
+flow-builtin-collect-work = Arbeit einsammeln
+flow-builtin-test-merge = Testen und mergen
+flow-builtin-tidy-up = Aufräumen
+flow-builtin-update-server = Vom Server aktualisieren
+flow-builtin-move-branch = Branch vorspulen
+flow-builtin-create-tag = Tag erstellen
+flow-builtin-upload = Hochladen

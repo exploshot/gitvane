@@ -1,4 +1,5 @@
 use super::*;
+use crate::copy;
 use crate::views::{render_table, sanitize};
 use gitvane_core::cli_provider::HeadlessConnection;
 use gitvane_core::stack_import_binding::{
@@ -39,14 +40,6 @@ const RESTORE_BACKUP_COMMAND: &str = "stack.restore-backup";
 const TOKEN_VERSION: u32 = 1;
 const IMPORT_TOKEN_VERSION: u32 = 3;
 const PREVIEW_DIGEST_TIMESTAMP: i64 = 0;
-const INVALID_CONFIRMATION: &str = "invalid stack recovery confirmation token";
-const STALE_CONFIRMATION: &str = "stack recovery confirmation no longer matches the repository";
-const INVALID_EDGE: &str = "invalid stack edge JSON";
-const INVALID_CHOICES: &str = "invalid stack membership choices JSON";
-const RESTORE_POINT_MISSING: &str = "stack restore point is unavailable";
-const RESTORE_POINT_REFUSED: &str = "stack restore point is not restorable";
-const CONFIRMATION_LABEL: &str = "Confirmation token: ";
-const IMPORT_SESSION_UNAVAILABLE: &str = "provider session is unavailable for import";
 const GH_STACK_TOOL_LABEL: &str = "gh-stack";
 const GRAPHITE_TOOL_LABEL: &str = "graphite";
 const GIT_BUTLER_TOOL_LABEL: &str = "git-butler";
@@ -115,7 +108,7 @@ impl CliImportSource {
             }
             None => Err(Error::RecordNotFound {
                 table: store::PROVIDER_ACCOUNT_TABLE,
-                detail: IMPORT_SESSION_UNAVAILABLE.to_owned(),
+                detail: copy::STACK_IMPORT_SESSION.to_owned(),
             }),
         }
     }
@@ -229,7 +222,7 @@ pub struct ReparentArgs {
 
 fn encode<T: Serialize>(value: &T) -> Result<String, Failure> {
     Ok(URL_SAFE_NO_PAD.encode(serde_json::to_vec(value).map_err(|error| Error::Validation {
-        reason: format!("{INVALID_CONFIRMATION}: {error}"),
+        reason: format!("{}: {error}", copy::STACK_RECOVERY_TOKEN_INVALID),
     })?))
 }
 
@@ -244,7 +237,7 @@ fn preview_digest(
         }
     }
     let bytes = serde_json::to_vec(&stable).map_err(|error| Error::Validation {
-        reason: format!("{INVALID_CONFIRMATION}: {error}"),
+        reason: format!("{}: {error}", copy::STACK_RECOVERY_TOKEN_INVALID),
     })?;
     let mut digest = Sha256::new();
     digest.update(repository_identity.len().to_le_bytes());
@@ -256,12 +249,15 @@ fn preview_digest(
 fn decode<T: serde::de::DeserializeOwned>(token: &str) -> Result<T, Failure> {
     let bytes = URL_SAFE_NO_PAD
         .decode(token)
-        .map_err(|_| Error::Validation { reason: INVALID_CONFIRMATION.to_owned() })?;
+        .map_err(|_| Error::Validation { reason: copy::STACK_RECOVERY_TOKEN_INVALID.to_owned() })?;
     if bytes.len() > SUBMIT_TOKEN_MAX_BYTES {
-        return Err(Error::Validation { reason: INVALID_CONFIRMATION.to_owned() }.into());
+        return Err(
+            Error::Validation { reason: copy::STACK_RECOVERY_TOKEN_INVALID.to_owned() }.into()
+        );
     }
-    serde_json::from_slice(&bytes)
-        .map_err(|_| Error::Validation { reason: INVALID_CONFIRMATION.to_owned() }.into())
+    serde_json::from_slice(&bytes).map_err(|_| {
+        Error::Validation { reason: copy::STACK_RECOVERY_TOKEN_INVALID.to_owned() }.into()
+    })
 }
 
 fn stale() -> Failure {
@@ -269,7 +265,7 @@ fn stale() -> Failure {
 }
 
 fn stale_error() -> Error {
-    Error::Validation { reason: STALE_CONFIRMATION.to_owned() }
+    Error::Validation { reason: copy::STACK_RECOVERY_TOKEN_STALE.to_owned() }
 }
 
 fn stale_import(tool: ForeignStackTool) -> Failure {
@@ -292,7 +288,11 @@ fn table<const N: usize>(title: &str, headers: [&str; N], rows: Vec<[String; N]>
 fn operations_text(title: &str, operations: &[StackOperation]) -> String {
     table(
         title,
-        ["OPERATION", "STACK", "STATE"],
+        [
+            copy::STACK_HEADER_OPERATION.as_str(),
+            copy::STACK_HEADER_STACK.as_str(),
+            copy::STACK_HEADER_STATE.as_str(),
+        ],
         operations
             .iter()
             .map(|operation| {
@@ -336,7 +336,7 @@ pub async fn revision(local: &Local) -> Result<Output, Failure> {
     Output::new(
         REVISION_COMMAND,
         &RecoveryResult::Revision(revision),
-        format!("stack revision {revision}\n"),
+        format!("{}\n", copy::stack_revision(revision)),
     )
 }
 
@@ -355,7 +355,15 @@ pub async fn dropped(local: &Local, command: DroppedCommand) -> Result<Output, F
                     ]
                 })
                 .collect();
-            let text = table("Dropped entity changes", ["ID", "BRANCH", "ENTITY"], rows);
+            let text = table(
+                &copy::STACK_DROPPED_TITLE,
+                [
+                    copy::STACK_HEADER_ID.as_str(),
+                    copy::BRANCHES_HEADER_BRANCH.as_str(),
+                    copy::STACK_HEADER_ENTITY.as_str(),
+                ],
+                rows,
+            );
             Output::new(DROPPED_LIST_COMMAND, &RecoveryResult::DroppedList(changes), text)
         }
         DroppedCommand::Reviewed { stack_id, id } => {
@@ -376,7 +384,7 @@ pub async fn dropped(local: &Local, command: DroppedCommand) -> Result<Output, F
             Output::new(
                 DROPPED_REVIEWED_COMMAND,
                 &RecoveryResult::DroppedReviewed(reviewed),
-                format!("dropped change {id} reviewed: {reviewed}\n"),
+                format!("{}\n", copy::stack_dropped_reviewed(id, reviewed)),
             )
         }
     }
@@ -393,8 +401,12 @@ pub async fn branches(local: &Local, stack_id: String) -> Result<Output, Failure
     stack_commands::read_stack_pull_request_facts(&store, &stack, &mut rows).await?;
     mark_stack_commits(&store, marked, &mut rows).await?;
     let mut text = table(
-        "Stack branches",
-        ["BRANCH", "AHEAD", "BEHIND"],
+        &copy::STACK_BRANCHES_TITLE,
+        [
+            copy::BRANCHES_HEADER_BRANCH.as_str(),
+            copy::BRANCHES_HEADER_AHEAD.as_str(),
+            copy::BRANCHES_HEADER_BEHIND.as_str(),
+        ],
         rows.iter()
             .map(|row| match row.unavailable {
                 Some(reason) => {
@@ -437,7 +449,7 @@ pub async fn incomplete(local: &Local) -> Result<Output, Failure> {
         identity_path(local)?,
     )
     .await?;
-    let text = operations_text("Incomplete stack operations", &operations);
+    let text = operations_text(&copy::STACK_INCOMPLETE_TITLE, &operations);
     Output::new(INCOMPLETE_COMMAND, &RecoveryResult::Incomplete(operations), text)
 }
 
@@ -454,7 +466,7 @@ pub async fn recoverable(local: &Local) -> Result<Output, Failure> {
         stack_commands::filter_recoverable_stack_operations_impl(&path, candidates)
     })
     .await?;
-    let text = operations_text("Recoverable stack operations", &operations);
+    let text = operations_text(&copy::STACK_RECOVERABLE_TITLE, &operations);
     Output::new(RECOVERABLE_COMMAND, &RecoveryResult::Recoverable(operations), text)
 }
 
@@ -482,11 +494,11 @@ pub async fn import_preview(local: &Local, tool: ForeignToolArg) -> Result<Outpu
         .transpose()?;
     let text = match (&preview, &confirmation_token) {
         (Some(preview), Some(token)) => format!(
-            "{} imported stack(s), {} unimportable item(s)\n{CONFIRMATION_LABEL}{token}\n",
-            preview.stacks.len(),
-            preview.unimportable.len(),
+            "{}\n{}\n",
+            copy::stack_import_preview(preview.stacks.len(), preview.unimportable.len()),
+            copy::confirmation_token(token),
         ),
-        _ => "no foreign stack found\n".to_owned(),
+        _ => format!("{}\n", copy::STACK_IMPORT_NONE),
     };
     Output::new(
         IMPORT_PREVIEW_COMMAND,
@@ -528,7 +540,7 @@ pub async fn import(
     }
     let choices: Vec<StackMembershipChoice> = match choices {
         Some(choices) => serde_json::from_str(&choices)
-            .map_err(|error| Error::Validation { reason: format!("{INVALID_CHOICES}: {error}") })?,
+            .map_err(|error| Error::Validation { reason: copy::stack_invalid_choices(error) })?,
         None => preview.membership_choices.clone(),
     };
     let path = repo_path_string(local)?;
@@ -552,11 +564,9 @@ pub async fn import(
             )
         })
         .await?;
-    let text = format!(
-        "imported {} stack(s), rewrote {} stack(s)\n",
-        outcome.imported_stacks.len(),
-        outcome.rewritten_stacks.len()
-    );
+    let summary =
+        copy::stack_imported(outcome.imported_stacks.len(), outcome.rewritten_stacks.len());
+    let text = format!("{summary}\n");
     Output::new(IMPORT_COMMAND, &RecoveryResult::Import(outcome), text)
 }
 
@@ -568,11 +578,8 @@ pub async fn projection(local: &Local, stack_id: String) -> Result<Output, Failu
         stack_commands::get_stack_provider_projection_impl(path, stack, identity_path)
     })
     .await?;
-    let text = format!(
-        "stack {}: {} provider chain(s)\n",
-        sanitize(projection.stack_id.as_str()),
-        projection.native_chains.len()
-    );
+    let stack = sanitize(projection.stack_id.as_str());
+    let text = format!("{}\n", copy::stack_projection(stack, projection.native_chains.len()));
     Output::new(PROJECTION_COMMAND, &RecoveryResult::Projection(projection), text)
 }
 
@@ -588,13 +595,10 @@ pub async fn navigation(
         stack_commands::get_stack_navigation_view_impl(path, stack, branch_name, identity_path)
     })
     .await?;
-    let text = format!(
-        "stack {} branch {}: {} of {}\n",
-        sanitize(view.stack_id.as_str()),
-        sanitize(&view.branch_name),
-        view.position.index,
-        view.position.count
-    );
+    let stack = sanitize(view.stack_id.as_str());
+    let branch = sanitize(&view.branch_name);
+    let line = copy::stack_navigation(stack, branch, view.position.index, view.position.count);
+    let text = format!("{line}\n");
     Output::new(NAVIGATION_COMMAND, &RecoveryResult::Navigation(view), text)
 }
 
@@ -616,13 +620,13 @@ pub async fn detect_merge(
         )
     })
     .await?;
-    let text = format!("merge detection: {detection:?}\n");
+    let text = format!("{}\n", copy::stack_detection(format!("{detection:?}")));
     Output::new(DETECT_MERGE_COMMAND, &RecoveryResult::DetectMerge(detection), text)
 }
 
 pub async fn reparent(local: &Local, args: ReparentArgs) -> Result<Output, Failure> {
     let edge: StackEdge = serde_json::from_str(&args.edge)
-        .map_err(|error| Error::Validation { reason: format!("{INVALID_EDGE}: {error}") })?;
+        .map_err(|error| Error::Validation { reason: copy::stack_invalid_edge(error) })?;
     let path = repo_path_string(local)?;
     let parent_tip_oid = args.recorded_parent_tip_oid.clone();
     let fork_oid = args.fork_oid.clone();
@@ -680,11 +684,12 @@ pub async fn reparent(local: &Local, args: ReparentArgs) -> Result<Output, Failu
         })
         .await?;
         let token = encode(&current)?;
-        let text = format!(
-            "reparent {} -> {}: {detection:?}\n{CONFIRMATION_LABEL}{token}\n",
+        let line = copy::stack_reparent(
             sanitize(&edge.child_branch),
-            sanitize(&args.upstream_branch)
+            sanitize(&args.upstream_branch),
+            format!("{detection:?}"),
         );
+        let text = format!("{line}\n{}\n", copy::confirmation_token(&token));
         return Output::new(
             REPARENT_COMMAND,
             &RecoveryResult::ReparentPreview { detection, confirmation_token: token },
@@ -734,11 +739,9 @@ pub async fn refresh_restore(local: &Local, operation_id: String) -> Result<Outp
             )
         })
         .await?;
-    let text = format!(
-        "refreshed {} checkout(s) for operation {}\n",
-        refresh.refreshed_checkouts.len(),
-        sanitize(refresh.operation_id.as_str())
-    );
+    let operation = sanitize(refresh.operation_id.as_str());
+    let line = copy::stack_refreshed(refresh.refreshed_checkouts.len(), operation);
+    let text = format!("{line}\n");
     Output::new(REFRESH_RESTORE_COMMAND, &RecoveryResult::RefreshRestore(refresh), text)
 }
 
@@ -756,7 +759,7 @@ pub async fn restore_backup(
         points.into_iter().find(|point| point.operation_id.as_str() == operation_id).ok_or_else(
             || Error::RecordNotFound {
                 table: store::STACK_OPERATION_TABLE,
-                detail: RESTORE_POINT_MISSING.to_owned(),
+                detail: copy::STACK_RESTORE_POINT_MISSING.to_owned(),
             },
         )
     })
@@ -770,14 +773,14 @@ pub async fn restore_backup(
     };
     let Some(confirm) = confirm else {
         if !matches!(&current.point.status, shared_types::StackRestorePointStatus::Restorable) {
-            return Err(Error::Validation { reason: RESTORE_POINT_REFUSED.to_owned() }.into());
+            return Err(
+                Error::Validation { reason: copy::STACK_RESTORE_POINT_REFUSED.to_owned() }.into()
+            );
         }
         let token = encode(&current)?;
-        let text = format!(
-            "restore operation {}: {} branch(es)\n{CONFIRMATION_LABEL}{token}\n",
-            sanitize(current.point.operation_id.as_str()),
-            current.point.branches.len()
-        );
+        let operation = sanitize(current.point.operation_id.as_str());
+        let line = copy::stack_restore_preview(operation, current.point.branches.len());
+        let text = format!("{line}\n{}\n", copy::confirmation_token(&token));
         return Output::new(
             RESTORE_BACKUP_COMMAND,
             &RecoveryResult::RestoreBackupPreview {

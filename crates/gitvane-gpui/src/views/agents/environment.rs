@@ -33,8 +33,8 @@ impl AgentsView {
         };
         let work = self.runs_backend.environment_approval(path.clone(), commit.clone());
         let job = RunsJob::new(
-            Some(copy::JOB_LOADING_AGENT_ENV),
-            copy::AGENT_ENV_LOAD_FAILED,
+            Some(copy::JOB_LOADING_AGENT_ENV.as_str()),
+            copy::AGENT_ENV_LOAD_FAILED.as_str(),
             element_ids::AGENT_ENV_LOAD_GROUP,
         );
         self.runs_job(
@@ -65,8 +65,8 @@ impl AgentsView {
         }
         let work = self.runs_backend.environment(path);
         let job = RunsJob::new(
-            Some(copy::JOB_LOADING_AGENT_ENV),
-            copy::AGENT_ENV_LOAD_FAILED,
+            Some(copy::JOB_LOADING_AGENT_ENV.as_str()),
+            copy::AGENT_ENV_LOAD_FAILED.as_str(),
             element_ids::AGENT_ENV_LOAD_GROUP,
         )
         .failing(|view| view.environment.environment.abort());
@@ -79,8 +79,8 @@ impl AgentsView {
         }
         let work = self.runs_backend.pool();
         let job = RunsJob::new(
-            Some(copy::JOB_LOADING_AGENT_POOL),
-            copy::AGENT_POOL_LOAD_FAILED,
+            Some(copy::JOB_LOADING_AGENT_POOL.as_str()),
+            copy::AGENT_POOL_LOAD_FAILED.as_str(),
             element_ids::AGENT_POOL_LOAD_GROUP,
         )
         .failing(|view| view.environment.pool.abort());
@@ -101,7 +101,7 @@ impl AgentsView {
         self.environment.set_busy(true);
         let job = RunsJob::new(
             Some(label),
-            copy::AGENT_ENV_ACTION_FAILED,
+            copy::AGENT_ENV_ACTION_FAILED.as_str(),
             element_ids::AGENT_ENV_ACTION_GROUP,
         )
         .failing(|view| view.environment.set_busy(false));
@@ -125,12 +125,12 @@ impl AgentsView {
             EnvironmentAction::Rebuild => {
                 if let Some(path) = self.repository.clone() {
                     let work = self.runs_backend.rebuild_environment(path);
-                    self.mutate_environment(copy::JOB_REBUILDING_AGENT_ENV, work, cx);
+                    self.mutate_environment(copy::JOB_REBUILDING_AGENT_ENV.as_str(), work, cx);
                 }
             }
             EnvironmentAction::Prune => {
                 let work = self.runs_backend.prune_environment();
-                self.mutate_environment(copy::JOB_PRUNING_AGENT_ENV, work, cx);
+                self.mutate_environment(copy::JOB_PRUNING_AGENT_ENV.as_str(), work, cx);
             }
             EnvironmentAction::RequestApproval => self.environment.request_approval(),
             EnvironmentAction::DismissApproval => self.environment.dismiss_approval(),
@@ -146,7 +146,7 @@ impl AgentsView {
                 self.environment.dismiss_approval();
                 if let (Some((path, commit)), Some(digest)) = (target, digest) {
                     let work = self.runs_backend.approve_hosts(path, commit, digest);
-                    self.mutate_environment(copy::JOB_APPROVING_AGENT_HOSTS, work, cx);
+                    self.mutate_environment(copy::JOB_APPROVING_AGENT_HOSTS.as_str(), work, cx);
                 }
             }
         }

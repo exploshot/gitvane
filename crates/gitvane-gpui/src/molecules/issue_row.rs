@@ -138,7 +138,7 @@ pub fn issue_headings(show_source: bool) -> Div {
                 .child(cell(theme::ICON_MD_PX))
                 .child(cell(theme::ICON_MD_PX))
                 .child(cell(theme::ISSUE_ID_WIDTH_PX).child(copy::ISSUES_COLUMN_ID))
-                .child(title_cell(copy::ISSUES_COLUMN_TITLE, None))
+                .child(title_cell(copy::ISSUES_COLUMN_TITLE.as_str(), None))
                 .child(cell(theme::ISSUE_STATE_WIDTH_PX).child(copy::ISSUES_COLUMN_STATE))
                 .child(cell(theme::sized(theme::CONTROL_H_PX)).child(copy::ISSUES_POINTS_SHORT))
                 .child(cell(theme::sized(theme::CONTROL_H_PX)).child(copy::ISSUES_PRIORITY_SHORT))
@@ -360,23 +360,23 @@ pub fn issue_row(
                 .flex()
                 .items_center()
                 .child(icon_button(
-                    issue_action_id(index, copy::ISSUE_OPEN),
+                    issue_action_id(index, copy::ISSUE_OPEN.as_str()),
                     IconName::ExternalLink,
-                    copy::ISSUE_OPEN,
+                    copy::ISSUE_OPEN.as_str(),
                     IconButtonKind::Compact,
                     press(action_click(on_action, IssuesAction::OpenIssue(index))),
                 ))
                 .child(icon_button(
-                    issue_action_id(index, copy::ISSUE_START_WORK),
+                    issue_action_id(index, copy::ISSUE_START_WORK.as_str()),
                     IconName::GitBranch,
-                    copy::ISSUE_START_WORK,
+                    copy::ISSUE_START_WORK.as_str(),
                     IconButtonKind::Compact,
                     press(action_click(on_action, IssuesAction::StartWork(index))),
                 ))
                 .child(icon_button(
                     issue_action_id(index, ISSUE_MENU_SLUG),
                     IconName::Ellipsis,
-                    copy::ISSUE_MORE_ACTIONS,
+                    copy::ISSUE_MORE_ACTIONS.as_str(),
                     IconButtonKind::Compact,
                     press(move |event, _, cx| menu(index, event.position(), cx)),
                 )),

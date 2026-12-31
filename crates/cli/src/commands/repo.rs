@@ -1,4 +1,5 @@
 use crate::GlobalArgs;
+use crate::copy;
 use crate::data_dir;
 use crate::live_client;
 use crate::reply::{Failure, Output, expect_read, expect_variant, result_mismatch};
@@ -89,18 +90,6 @@ const SETTINGS_KEY_HELP: &str = concat!(
     gitvane_core::docs_page!("agents.md")
 );
 const SETTINGS_VALUE_HELP: &str = "Value for the selected key";
-const SETTINGS_APP_LABEL: &str = "application";
-const SETTINGS_REPOSITORY_LABEL: &str = "repository";
-const SETTINGS_REVIEW_ORDER_LABEL: &str = "review order";
-const SETTINGS_DEPENDENCY_SCAN_LABEL: &str = "dependency scan";
-const SETTINGS_BRANCH_INTEGRATION_LABEL: &str = "branch integration";
-const SETTINGS_WORKTREES_LABEL: &str = "worktrees";
-const SETTINGS_SIGNING_LABEL: &str = "signing";
-const SETTINGS_STRUCTURAL_MERGE_LABEL: &str = "structural merge";
-const SETTINGS_ONLINE: &str = "online";
-const SETTINGS_OFFLINE: &str = "offline";
-const SETTINGS_ENABLED: &str = "enabled";
-const SETTINGS_DISABLED: &str = "disabled";
 const SETTINGS_APP_KEY_ALIASES: &[&str] = &[
     "automaticFetch.",
     "diffLayout",
@@ -122,12 +111,9 @@ const AGENTS_NOTES_KEY: &str = "agents.notes";
 const AGENTS_NOTES_ON: &str = "on";
 const AGENTS_NOTES_OFF: &str = "off";
 const AGENTS_WEB_KEY: &str = "agents.web";
-const AGENTS_TOOLS_CONDITION: &str =
-    " (agents.tools counts only once agents are allowed in this repository)";
 const AGENTS_TOOLS_MIXED: &str = "mixed";
 const AGENTS_TOOLS_NEED_TERMINAL: &str =
     "agents cannot change what they may do; changing a tool permission needs a terminal";
-const AGENTS_RUNS_LABEL: &str = "agents.runs";
 const PATH_CANONICALIZE_COMMAND: &str = "repo.path.canonicalize";
 const PATH_PROBE_COMMAND: &str = "repo.path.probe";
 const CONFIRM_FORK_COMMAND: &str = "repo.confirm_fork";
@@ -145,8 +131,6 @@ const SETTINGS_ABOUT: &str = "Inspect application and repository settings";
 const PATH_ABOUT: &str = "Inspect paths without opening a repository";
 const PATH_CANONICALIZE_ABOUT: &str = "Resolve a path to its canonical form";
 const PATH_PROBE_ABOUT: &str = "Check whether a path exists";
-const GRANT_REVOKED: &str = "grant record removed; GUI scopes that are already active remain authorized until the GUI process re-admits the repository\n";
-const GRANT_ABSENT: &str = "grant absent in store; GUI scopes that are already active remain authorized until the GUI process re-admits the repository\n";
 const AVAILABLE: &str = "available";
 const UNAVAILABLE: &str = "unavailable";
 const WATCH_OWNER: &str = "gv";
@@ -589,7 +573,7 @@ pub fn run_app_settings(command: SettingsCommand) -> Result<Output, Failure> {
     Output::new(
         command_name,
         &AppSettingsScope { app: settings.app },
-        SETTINGS_APP_LABEL.to_owned(),
+        copy::REPO_SETTINGS_APP.to_string(),
     )
 }
 
@@ -670,6 +654,8 @@ settings_keys! {
             app.automatic_fetch.interval, string_setting(value)?;
         AutomaticFetchPrune => "app.automaticFetch.prune",
             app.automatic_fetch.prune, parse_setting(value)?;
+        Language => "app.general.language",
+            app.general.language, string_setting(value)?;
         RestoreSessionOnLaunch => "app.general.restoreSessionOnLaunch",
             app.general.restore_session_on_launch, parse_setting(value)?;
         AskBeforeMultilinePaste => "app.general.askBeforeMultilinePaste",
@@ -1102,7 +1088,7 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
                     })?;
                 workspace_runtime::recent_repositories::replace(&store, profile.into(), entries)
                     .await?;
-                Output::new(RECENT_SET_COMMAND, &(), "Recent repositories saved\n".to_owned())
+                Output::new(RECENT_SET_COMMAND, &(), format!("{}\n", copy::REPO_RECENT_SAVED))
             }
             RecentCommand::Remove { entry } => {
                 let forgotten = ForgottenAnswers::Repository(entry.path.clone());
@@ -1197,7 +1183,14 @@ pub async fn run_global(command: RepoCommand, global: &GlobalArgs) -> Result<Out
                     Output::new(
                         GRANT_REVOKE_COMMAND,
                         &result,
-                        if removed_from_store { GRANT_REVOKED } else { GRANT_ABSENT }.to_owned(),
+                        format!(
+                            "{}\n",
+                            if removed_from_store {
+                                copy::REPO_GRANT_REVOKED
+                            } else {
+                                copy::REPO_GRANT_ABSENT
+                            }
+                        ),
                     )
                 }
             }
@@ -1213,31 +1206,38 @@ fn settings_text(settings: &SettingsScopes) -> String {
         .map(|(group, permission)| format!(", {AGENTS_TOOLS_PREFIX}{group} {permission}"))
         .collect();
     if !tools.is_empty() {
-        tools.push_str(AGENTS_TOOLS_CONDITION);
+        tools.push_str(&format!(" ({})", copy::REPO_SETTINGS_TOOLS_CONDITION));
     }
-    format!(
-        "{SETTINGS_APP_LABEL}: {SETTINGS_REVIEW_ORDER_LABEL} v{}, {SETTINGS_DEPENDENCY_SCAN_LABEL} {}, {SETTINGS_BRANCH_INTEGRATION_LABEL} {:?}, {SETTINGS_WORKTREES_LABEL} {:?}, {SETTINGS_SIGNING_LABEL} {:?}; {SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}, {AGENTS_RUNS_LABEL} {}{tools}, {AGENTS_NOTES_KEY} {}, {AGENTS_WEB_KEY} {}\n",
+    let scan = match settings.app.dependency_insights.network_mode.is_online() {
+        true => copy::REPO_SETTINGS_ONLINE,
+        false => copy::REPO_SETTINGS_OFFLINE,
+    };
+    let application = copy::repo_settings_line(
         settings.app.review_order.version,
-        if settings.app.dependency_insights.network_mode.is_online() {
-            SETTINGS_ONLINE
-        } else {
-            SETTINGS_OFFLINE
-        },
-        settings.app.branch_integration.default_operation,
-        settings.app.worktrees,
-        settings.signing.global,
-        if settings.repository.structural_merge() { SETTINGS_ENABLED } else { SETTINGS_DISABLED },
-        settings.agents_runs,
+        scan,
+        format!("{:?}", settings.app.branch_integration.default_operation),
+        format!("{:?}", settings.app.worktrees),
+        format!("{:?}", settings.signing.global),
+    );
+    let repository = copy::repo_settings_repository(structural_merge_state(&settings.repository));
+    let agents = copy::repo_settings_agents(
+        &settings.agents_runs,
+        tools,
         settings.agents_notes,
         settings.agents_web,
-    )
+    );
+    format!("{application}; {repository}, {agents}\n")
+}
+
+fn structural_merge_state(settings: &RepositorySettings) -> texts::Text {
+    match settings.structural_merge() {
+        true => copy::REPO_SETTINGS_ENABLED,
+        false => copy::REPO_SETTINGS_DISABLED,
+    }
 }
 
 fn repository_settings_text(settings: &RepositorySettings) -> String {
-    format!(
-        "{SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}\n",
-        if settings.structural_merge() { SETTINGS_ENABLED } else { SETTINGS_DISABLED },
-    )
+    format!("{}\n", copy::repo_settings_repository(structural_merge_state(settings)))
 }
 
 pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failure> {

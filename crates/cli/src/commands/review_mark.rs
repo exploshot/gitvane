@@ -7,15 +7,12 @@ use gitvane_core::review_marks::{
 use shared_types::review_marks::ReviewMarkRequest;
 use shared_types::{ReviewAnalysisScope, WorkspaceReview};
 
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::views;
 
 use super::review::parse_payload;
-
-const INVALID_MARK: &str = "review mark request is invalid";
-const INVALID_REVIEW: &str = "review identity is invalid";
-const INVALID_SCOPE: &str = "review analysis scope is invalid";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum ReviewMarkCommand {
@@ -52,26 +49,26 @@ pub async fn run_with_context(
 ) -> Result<Output, Failure> {
     match command {
         ReviewMarkCommand::Set { payload } => {
-            let request: ReviewMarkRequest = parse_payload(&payload, INVALID_MARK)?;
+            let request: ReviewMarkRequest = parse_payload(&payload, &copy::REVIEW_MARK_INVALID)?;
             let marks = set_review_mark_impl(sql, service, request).await?;
             Output::new(
                 "review.mark.set",
                 &marks,
-                format!("{} review marks\n", marks.current.len()),
+                format!("{}\n", copy::review_mark_count(marks.current.len())),
             )
         }
         ReviewMarkCommand::Clear { payload } => {
-            let request: ReviewMarkRequest = parse_payload(&payload, INVALID_MARK)?;
+            let request: ReviewMarkRequest = parse_payload(&payload, &copy::REVIEW_MARK_INVALID)?;
             let marks = clear_review_mark_impl(sql, service, request).await?;
             Output::new(
                 "review.mark.clear",
                 &marks,
-                format!("{} review marks\n", marks.current.len()),
+                format!("{}\n", copy::review_mark_count(marks.current.len())),
             )
         }
         ReviewMarkCommand::List { review, scope } => {
-            let review: WorkspaceReview = parse_payload(&review, INVALID_REVIEW)?;
-            let scope: ReviewAnalysisScope = parse_payload(&scope, INVALID_SCOPE)?;
+            let review: WorkspaceReview = parse_payload(&review, &copy::REVIEW_IDENTITY_INVALID)?;
+            let scope: ReviewAnalysisScope = parse_payload(&scope, &copy::REVIEW_SCOPE_INVALID)?;
             let marks = list_review_marks_impl(sql, service, &review, scope).await?;
             let text = marks
                 .current

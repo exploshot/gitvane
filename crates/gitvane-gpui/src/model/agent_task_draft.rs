@@ -45,7 +45,7 @@ impl TaskKind {
 pub struct ReviewTargetOption {
     pub mode: ReviewTargetKind,
     pub slug: &'static str,
-    pub label: &'static str,
+    pub label: ::texts::Text,
 }
 
 pub const REVIEW_TARGET_KINDS: [ReviewTargetOption; 2] = [
@@ -65,7 +65,7 @@ pub const REVIEW_TARGET_KINDS: [ReviewTargetOption; 2] = [
 pub struct TaskKindOption {
     pub kind: TaskKind,
     pub slug: &'static str,
-    pub label: &'static str,
+    pub label: ::texts::Text,
 }
 
 pub const TASK_KINDS: [TaskKindOption; 2] = [
@@ -121,7 +121,7 @@ impl TaskBase {
     pub fn label(&self) -> String {
         let branch = match &self.branch {
             Some(branch) => branch,
-            None => copy::AGENT_TASK_BASE_BRANCH_DETACHED,
+            None => copy::AGENT_TASK_BASE_BRANCH_DETACHED.as_str(),
         };
         format!("{} ({branch})", copy::home_relative(&self.path))
     }
@@ -304,7 +304,7 @@ impl AgentTaskDraft {
         }
     }
 
-    pub fn blocker(&self) -> Option<&'static str> {
+    pub fn blocker(&self) -> Option<::texts::Text> {
         if self.text(TaskField::Title).trim().is_empty() {
             Some(copy::AGENT_TASK_NEEDS_TITLE)
         } else if self.describing() {

@@ -96,35 +96,37 @@ fn pairing_row(
         _ => copy::COMPANION_NONE_TITLE,
     };
     let ((state, about), label) = match pairing {
-        Some(PairingStage::Confirm(_)) => {
-            ((copy::COMPANION_REVIEW_HINT, &copy::ABOUT_ROW_PAIR_PHONE), copy::COMPANION_REVIEW)
-        }
-        _ => (reach(endpoint), copy::COMPANION_PAIR),
+        Some(PairingStage::Confirm(_)) => (
+            (copy::COMPANION_REVIEW_HINT.as_str(), &copy::ABOUT_ROW_PAIR_PHONE),
+            copy::COMPANION_REVIEW.as_str(),
+        ),
+        _ => (reach(endpoint), copy::COMPANION_PAIR.as_str()),
     };
     row(PAIR_ROW_ID, title, state, vec![action(label, command)], about)
 }
 
 fn reach(endpoint: Option<&EndpointStatus>) -> (&'static str, &'static copy::About) {
     let Some(endpoint) = endpoint else {
-        return (copy::COMPANION_STATE_NO_RELAY, &copy::ABOUT_REACH_NO_RELAY);
+        return (copy::COMPANION_STATE_NO_RELAY.as_str(), &copy::ABOUT_REACH_NO_RELAY);
     };
     match (endpoint.relays.as_slice(), &endpoint.relay_missing) {
         ([], Some(RelayMissing::NotOffered)) => {
-            (copy::COMPANION_STATE_NOT_OFFERED, &copy::ABOUT_REACH_NOT_OFFERED)
+            (copy::COMPANION_STATE_NOT_OFFERED.as_str(), &copy::ABOUT_REACH_NOT_OFFERED)
         }
         ([], Some(RelayMissing::Unreachable)) => {
-            (copy::COMPANION_STATE_UNREACHABLE, &copy::ABOUT_REACH_UNREACHABLE)
+            (copy::COMPANION_STATE_UNREACHABLE.as_str(), &copy::ABOUT_REACH_UNREACHABLE)
         }
-        ([], None) => (copy::COMPANION_STATE_NO_RELAY, &copy::ABOUT_REACH_NO_RELAY),
+        ([], None) => (copy::COMPANION_STATE_NO_RELAY.as_str(), &copy::ABOUT_REACH_NO_RELAY),
         (relays, _) if relays.iter().any(|(_, connected)| *connected) => {
-            (copy::COMPANION_STATE_RELAY, &copy::ABOUT_REACH_RELAY)
+            (copy::COMPANION_STATE_RELAY.as_str(), &copy::ABOUT_REACH_RELAY)
         }
-        _ => (copy::COMPANION_STATE_RELAY_DOWN, &copy::ABOUT_REACH_RELAY_DOWN),
+        _ => (copy::COMPANION_STATE_RELAY_DOWN.as_str(), &copy::ABOUT_REACH_RELAY_DOWN),
     }
 }
 
 fn detail_row(label: &str, value: String, line: &'static str) -> ManagedRow {
-    let copied = action(copy::COMPANION_COPY, ManagedCommand::CopyText(value.clone(), line));
+    let copied =
+        action(copy::COMPANION_COPY.as_str(), ManagedCommand::CopyText(value.clone(), line));
     row(
         format!("{ENDPOINT_ROW_ID}-{label}"),
         label,
@@ -136,8 +138,8 @@ fn detail_row(label: &str, value: String, line: &'static str) -> ManagedRow {
 
 fn fingerprint_detail_row(fingerprint: &str) -> ManagedRow {
     let copied = action(
-        copy::COMPANION_COPY,
-        ManagedCommand::CopyText(fingerprint.to_owned(), copy::COPIED_FINGERPRINT),
+        copy::COMPANION_COPY.as_str(),
+        ManagedCommand::CopyText(fingerprint.to_owned(), copy::COPIED_FINGERPRINT.as_str()),
     );
     row(
         format!("{ENDPOINT_ROW_ID}-{}", copy::COMPANION_FINGERPRINT),
@@ -154,20 +156,22 @@ fn relay_detail_row(relays: &[(String, bool)]) -> ManagedRow {
         return row(
             id,
             copy::COMPANION_RELAY,
-            copy::COMPANION_NO_RELAY,
+            copy::COMPANION_NO_RELAY.as_str(),
             Vec::new(),
             &copy::ABOUT_ROW_PHONE_RELAY,
         );
     }
     let shown = relays.iter().map(|(url, connected)| copy::companion_relay(url, *connected));
     let raw = relays.iter().map(|(url, _)| url.as_str()).collect::<Vec<_>>();
-    let copied =
-        ManagedCommand::CopyText(raw.join(copy::COMPANION_LIST_SEPARATOR), copy::COPIED_RELAY);
+    let copied = ManagedCommand::CopyText(
+        raw.join(copy::COMPANION_LIST_SEPARATOR),
+        copy::COPIED_RELAY.as_str(),
+    );
     row(
         id,
         copy::COMPANION_RELAY,
         shown.collect::<Vec<_>>().join(copy::COMPANION_LIST_SEPARATOR),
-        vec![action(copy::COMPANION_COPY, copied)],
+        vec![action(copy::COMPANION_COPY.as_str(), copied)],
         &copy::ABOUT_ROW_PHONE_RELAY,
     )
 }
@@ -177,9 +181,9 @@ fn endpoint_details(endpoint: &EndpointStatus) -> Vec<ManagedRow> {
     vec![
         fingerprint_detail_row(&endpoint.fingerprint),
         detail_row(
-            copy::COMPANION_ADDRESSES,
+            copy::COMPANION_ADDRESSES.as_str(),
             addresses.join(copy::COMPANION_LIST_SEPARATOR),
-            copy::COPIED_ADDRESSES,
+            copy::COPIED_ADDRESSES.as_str(),
         ),
         relay_detail_row(&endpoint.relays),
     ]
@@ -190,7 +194,7 @@ fn endpoint_row(endpoint: Option<&EndpointStatus>, failure: Option<&Error>) -> M
         return row(
             ENDPOINT_ROW_ID,
             copy::COMPANION_ENDPOINT_TITLE,
-            copy::COMPANION_STATE_OFF,
+            copy::COMPANION_STATE_OFF.as_str(),
             Vec::new(),
             &copy::ABOUT_REACH_OFF,
         );
@@ -200,7 +204,8 @@ fn endpoint_row(endpoint: Option<&EndpointStatus>, failure: Option<&Error>) -> M
         ManagedCommand::ShowCompanionDetails(endpoint_details(endpoint)),
     );
     ManagedRow {
-        failure: failure.map(|error| (copy::COMPANION_NOT_REGISTERED, failure_detail(error))),
+        failure: failure
+            .map(|error| (copy::COMPANION_NOT_REGISTERED.as_str(), failure_detail(error))),
         ..row(
             ENDPOINT_ROW_ID,
             copy::COMPANION_ENDPOINT_TITLE,

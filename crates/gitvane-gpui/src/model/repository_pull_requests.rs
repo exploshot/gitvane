@@ -68,7 +68,7 @@ pub(super) fn count_text(count: usize, partial: bool) -> String {
     }
 }
 
-pub fn not_linked_line(reason: NotLinkedReason) -> &'static str {
+pub fn not_linked_line(reason: NotLinkedReason) -> ::texts::Text {
     match reason {
         NotLinkedReason::Unavailable => copy::REPO_PR_NOT_LINKED_UNAVAILABLE,
         NotLinkedReason::Superseded => copy::REPO_PR_NOT_LINKED_SUPERSEDED,
@@ -93,14 +93,7 @@ pub fn local_listing_error(loaded: &RepositoryPullRequests) -> Option<Error> {
 }
 
 fn stale_remote_line(stale: &StaleRemoteUrl) -> String {
-    format!(
-        "{}{}{}{}{}",
-        copy::REPO_PR_STALE_REMOTE_PREFIX,
-        stale.remote_full_path,
-        copy::REPO_PR_STALE_REMOTE_TO,
-        stale.current_full_path,
-        copy::REPO_PR_STALE_REMOTE_SUFFIX
-    )
+    copy::repo_pr_stale_remote(&stale.remote_full_path, &stale.current_full_path)
 }
 
 fn loaded_state_views<'a>(
@@ -313,10 +306,10 @@ super::enum_metadata! {
     #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum PullRequestStateFilter {
         #[default]
-        Open => (copy::REPO_PR_STATE_OPEN, Some(PrQueryState::Open)),
-        Closed => (copy::REPO_PR_STATE_CLOSED, Some(PrQueryState::Closed)),
-        Merged => (copy::REPO_PR_STATE_MERGED, Some(PrQueryState::Merged)),
-        All => (copy::REPO_PR_STATE_ALL, None),
+        Open => (copy::REPO_PR_STATE_OPEN.as_str(), Some(PrQueryState::Open)),
+        Closed => (copy::REPO_PR_STATE_CLOSED.as_str(), Some(PrQueryState::Closed)),
+        Merged => (copy::REPO_PR_STATE_MERGED.as_str(), Some(PrQueryState::Merged)),
+        All => (copy::REPO_PR_STATE_ALL.as_str(), None),
     }
     label: &'static str = 0;
     query_state: Option<PrQueryState> = 1;
@@ -337,10 +330,7 @@ impl PullRequestStateFilter {
     pub const PROVIDER_STATES: [Self; 3] = [Self::Open, Self::Closed, Self::Merged];
 
     pub fn empty_detail(self) -> String {
-        match self {
-            Self::All => copy::REPO_PR_EMPTY_ALL.to_owned(),
-            _ => copy::repo_pr_empty(self.label()),
-        }
+        copy::repo_pr_empty(self)
     }
 
     pub fn admits_local(self, row: &LocalRowView) -> bool {
@@ -510,7 +500,7 @@ pub fn sync_outcome(summary: &PrSyncSummary) -> SyncOutcome {
         PrSyncSummary::Synced { skipped, .. } => *skipped,
         PrSyncSummary::Unsupported => 0,
     };
-    SyncOutcome { notice, reload, failed, skipped }
+    SyncOutcome { notice: notice.map(|text| text.as_str()), reload, failed, skipped }
 }
 
 pub fn unsent_review(report: &ReplayReport, key: &str) -> Option<&'static str> {
@@ -518,12 +508,12 @@ pub fn unsent_review(report: &ReplayReport, key: &str) -> Option<&'static str> {
     if report.sent.iter().any(ours) {
         None
     } else if report.uncertain.iter().any(ours) {
-        Some(copy::REVIEW_UNKNOWN)
+        Some(copy::REVIEW_UNKNOWN.as_str())
     } else if report.conflicts.iter().any(|(other, _)| ours(other)) || !report.uncertain.is_empty()
     {
-        Some(copy::REVIEW_KEPT)
+        Some(copy::REVIEW_KEPT.as_str())
     } else {
-        Some(copy::REVIEW_UNCONFIRMED)
+        Some(copy::REVIEW_UNCONFIRMED.as_str())
     }
 }
 
@@ -1375,16 +1365,12 @@ impl RepositoryPullRequestsModel {
         }
         self.body = Some(match loaded {
             RepositoryPullRequests::NotLinked(reason) => RepositoryPullRequestsBody::Notice {
-                line: copy::REPO_PR_NOT_LINKED,
+                line: copy::REPO_PR_NOT_LINKED.as_str(),
                 detail: Some(not_linked_line(*reason).to_owned()),
             },
             RepositoryPullRequests::Ambiguous(candidates) => RepositoryPullRequestsBody::Notice {
-                line: copy::REPO_PR_AMBIGUOUS,
-                detail: Some(format!(
-                    "{}{}",
-                    copy::REPO_PR_AMBIGUOUS_PREFIX,
-                    candidates.join(symbols::LIST_SEPARATOR)
-                )),
+                line: copy::REPO_PR_AMBIGUOUS.as_str(),
+                detail: Some(copy::repo_pr_candidates(candidates.join(symbols::LIST_SEPARATOR))),
             },
             RepositoryPullRequests::Local(records) => {
                 RepositoryPullRequestsBody::Local(local_rows(records, now_seconds))

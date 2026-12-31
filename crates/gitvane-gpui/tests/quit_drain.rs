@@ -104,11 +104,11 @@ fn a_failed_drain_keeps_a_force_quit_on_the_stored_message_until_used() {
     let entries = installed.messages.read_with(&*window, |m, _| m.entries().to_vec());
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].severity, MessageSeverity::Error);
-    assert_eq!(entries[0].summary.as_ref(), copy::QUIT_DRAIN_FAILED);
+    assert_eq!(entries[0].summary.as_ref(), copy::QUIT_DRAIN_FAILED.as_str());
     let detail = entries[0].detail.as_ref().map(|detail| detail.to_string());
     assert_eq!(detail, Some(timed_out().unwrap_err().to_string()));
     let force = entries[0].action.clone().expect("force quit action on the stored entry");
-    assert_eq!(force.label(), copy::FORCE_QUIT);
+    assert_eq!(force.label(), copy::FORCE_QUIT.as_str());
     assert!(!installed.gate.settled());
     request_quit(window);
     assert_eq!((installed.drains.get(), installed.quits.get()), (2, 0));

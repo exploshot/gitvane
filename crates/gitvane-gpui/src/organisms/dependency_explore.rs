@@ -90,13 +90,13 @@ fn bump_plan(plan: &BumpPlanView, busy: bool, on_action: &ActionHandler<Dependen
                 .child(button(
                     ButtonKind::Primary,
                     dependencies_part_id(DEPENDENCIES_PART_FIX, "apply"),
-                    copy::DEPENDENCY_FIX_APPLY,
+                    copy::DEPENDENCY_FIX_APPLY.as_str(),
                     action_press_if(!busy, on_action, DependencyAction::ConfirmBump),
                 ))
                 .child(button(
                     ButtonKind::Ghost,
                     dependencies_part_id(DEPENDENCIES_PART_FIX, "cancel"),
-                    copy::CANCEL,
+                    copy::CANCEL.as_str(),
                     action_press_if(!busy, on_action, DependencyAction::DismissBump),
                 )),
         )
@@ -112,18 +112,19 @@ fn fix_body(fix: &FixView, on_action: &ActionHandler<DependencyAction>) -> Vec<A
         )
         .into_any_element()
     };
-    let mut choices = vec![plan("plan", copy::DEPENDENCY_FIX_PLAN, DependencyAction::PlanBump)];
+    let mut choices =
+        vec![plan("plan", copy::DEPENDENCY_FIX_PLAN.as_str(), DependencyAction::PlanBump)];
     if fix.wanted_offered {
         choices.push(plan(
             "plan-wanted",
-            copy::DEPENDENCY_FIX_PLAN_WANTED,
+            copy::DEPENDENCY_FIX_PLAN_WANTED.as_str(),
             DependencyAction::PlanWantedBump,
         ));
     }
     if !fix.versions.is_empty() {
         choices.push(plan(
             "choose",
-            copy::DEPENDENCY_FIX_CHOOSE,
+            copy::DEPENDENCY_FIX_CHOOSE.as_str(),
             DependencyAction::ChooseFixedBump,
         ));
     }
@@ -163,7 +164,7 @@ pub fn dependency_fix_dialog(fix: &FixView, on_action: &ActionHandler<Dependency
         .child(button(
             ButtonKind::Ghost,
             dependencies_part_id(DEPENDENCIES_PART_FIX, "close"),
-            copy::CANCEL,
+            copy::CANCEL.as_str(),
             action_press_if(!fix.busy, on_action, DependencyAction::DismissBump),
         ))
 }
@@ -172,14 +173,15 @@ pub fn dependency_fix_section(
     fix: &FixView,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Option<Div> {
-    fix.offered.then(|| section(copy::DEPENDENCY_FIX_TITLE, fix_body(fix, on_action), None))
+    fix.offered
+        .then(|| section(copy::DEPENDENCY_FIX_TITLE.as_str(), fix_body(fix, on_action), None))
 }
 
 fn usages_section(usages: &UsagesView, on_action: &ActionHandler<DependencyAction>) -> Option<Div> {
     match usages {
         UsagesView::Absent => None,
         UsagesView::Loading => Some(section(
-            copy::DEPENDENCY_USAGES_TITLE,
+            copy::DEPENDENCY_USAGES_TITLE.as_str(),
             vec![skeleton_line(theme::INSIGHTS_STAT_SKELETON_WIDTH).into_any_element()],
             None,
         )),
@@ -193,7 +195,7 @@ fn usages_section(usages: &UsagesView, on_action: &ActionHandler<DependencyActio
                         .then(|| meta_text(copy::DEPENDENCY_USAGES_TRUNCATED).into_any_element()),
                 )
                 .collect(),
-            Some(copy::DEPENDENCY_USAGES_NONE),
+            Some(copy::DEPENDENCY_USAGES_NONE.as_str()),
         )),
     }
 }
@@ -221,9 +223,9 @@ pub fn dependency_explore_sections(
                 .then(|| meta_text(copy::DEPENDENCY_TREE_TRUNCATED).into_any_element()),
         );
     [
-        listed_section(copy::DEPENDENCY_DECLARED_TITLE, declared.collect()),
+        listed_section(copy::DEPENDENCY_DECLARED_TITLE.as_str(), declared.collect()),
         usages_section(&explore.usages, on_action),
-        listed_section(copy::DEPENDENCY_TREE_TITLE, tree.collect()),
+        listed_section(copy::DEPENDENCY_TREE_TITLE.as_str(), tree.collect()),
     ]
     .into_iter()
     .flatten()

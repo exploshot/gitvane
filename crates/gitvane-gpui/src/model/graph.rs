@@ -128,7 +128,7 @@ super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum GraphStatus {
         Loading => (None,),
-        Empty => (Some(copy::HISTORY_EMPTY),),
+        Empty => (Some(copy::HISTORY_EMPTY.as_str()),),
         Complete => (None,),
         Limited => (None,),
         Failed => (None,),
@@ -230,7 +230,7 @@ pub(super) fn timestamp_label(timestamp: i64, offset_minutes: i32) -> Result<Str
     let seconds = offset_minutes.checked_mul(SECONDS_PER_MINUTE).ok_or_else(invalid)?;
     let offset = FixedOffset::east_opt(seconds).ok_or_else(invalid)?;
     let time = DateTime::from_timestamp(timestamp, 0).ok_or_else(invalid)?;
-    Ok(time.with_timezone(&offset).format(copy::COMMIT_DATE_FORMAT).to_string())
+    Ok(time.with_timezone(&offset).format(copy::COMMIT_DATE_FORMAT.as_str()).to_string())
 }
 
 fn commit_date(signature: &Signature) -> Result<String> {

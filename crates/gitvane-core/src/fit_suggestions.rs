@@ -9,6 +9,7 @@ use shared_types::text_safety::bounded_passage;
 use shared_types::{FitSuggested, FitTarget, FitVerdict, StoredFitSuggestions};
 use store::SqlStore;
 use store::engine::Engine;
+use texts::Language;
 use tokio::sync::watch;
 use workspace_runtime::blocking::run_blocking;
 
@@ -18,6 +19,7 @@ use crate::ai_help::{
     leave_out_ignored_or_unreadable_blocking, material_from_diff, prepare_collected,
     repository_cache_identity, send,
 };
+use crate::explain::answer_instruction;
 
 pub const MAX_FIT_SUGGESTIONS: usize = 30;
 const MAX_AGREEMENT_CHARS: usize = 300;
@@ -60,6 +62,13 @@ pub fn merge_fit_suggestions(
     StoredFitSuggestions { found, dropped: checked.dropped, saved_at_ms: 0 }
 }
 
+pub fn kept_under(head_oid: &str, language: Language) -> String {
+    match language {
+        Language::English => head_oid.to_owned(),
+        Language::German => format!("{head_oid}:{}", language.code()),
+    }
+}
+
 pub async fn saved_fit_suggestions(
     cache: Arc<Engine>,
     repository: PathBuf,
@@ -67,7 +76,7 @@ pub async fn saved_fit_suggestions(
 ) -> Result<Option<StoredFitSuggestions>> {
     run_blocking(CACHE_OPERATION, move || {
         let identity = repository_cache_identity(&repository)?;
-        store::get_fit_suggestions(&cache, &identity, &head_oid)
+        store::get_fit_suggestions(&cache, &identity, &kept_under(&head_oid, texts::language()))
     })
     .await
 }
@@ -80,7 +89,8 @@ pub async fn save_fit_suggestions(
 ) -> Result<()> {
     run_blocking(CACHE_OPERATION, move || {
         let identity = repository_cache_identity(&repository)?;
-        store::put_fit_suggestions(&cache, &identity, &head_oid, &suggestions)
+        let kept = kept_under(&head_oid, texts::language());
+        store::put_fit_suggestions(&cache, &identity, &kept, &suggestions)
     })
     .await
 }
@@ -178,7 +188,7 @@ pub async fn prepare_fit_suggestions(
     let request = AiHelpAskRequest {
         repository: RepositoryEndpoint::Local { path: repository.clone() },
         function: AiHelpFunction::Explain,
-        instruction: INSTRUCTION.to_owned(),
+        instruction: answer_instruction(INSTRUCTION, texts::language()),
         material,
     };
     let prepared = prepare_collected(store, request, collected_from).await?;

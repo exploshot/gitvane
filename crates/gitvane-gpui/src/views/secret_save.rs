@@ -65,7 +65,7 @@ impl SecretSaveView {
             cx,
             |view, outcome, cx| match outcome {
                 Ok(manager) => view.manager = manager,
-                Err(error) => view.report(copy::SECRET_SAVE_UNREAD, &error, cx),
+                Err(error) => view.report(copy::SECRET_SAVE_UNREAD.as_str(), &error, cx),
             },
         );
     }
@@ -85,7 +85,7 @@ impl SecretSaveView {
         self.dialog = Some(SecretSaveDialog::new(item));
         self.focus_pending = true;
         self.run(
-            (copy::JOB_SECRET_SAVE_LOADING, copy::SECRET_SAVE_UNREAD),
+            (copy::JOB_SECRET_SAVE_LOADING.as_str(), copy::SECRET_SAVE_UNREAD.as_str()),
             |manager, _, cancelled| manager.accounts(cancelled),
             cx,
             |view, accounts, cx| {
@@ -174,13 +174,17 @@ impl SecretSaveView {
             return;
         };
         self.run(
-            (copy::JOB_SECRET_SAVE_LOADING, copy::SECRET_SAVE_UNREAD),
+            (copy::JOB_SECRET_SAVE_LOADING.as_str(), copy::SECRET_SAVE_UNREAD.as_str()),
             move |manager, store, cancelled| vault_choice(manager, store, &account, cancelled),
             cx,
             |view, choice, cx| {
                 if choice.vaults.is_empty() {
                     let reason = PasswordManagerError::UnknownVault;
-                    view.report(copy::SECRET_SAVE_UNREAD, &Error::PasswordManager { reason }, cx);
+                    view.report(
+                        copy::SECRET_SAVE_UNREAD.as_str(),
+                        &Error::PasswordManager { reason },
+                        cx,
+                    );
                 }
                 view.change(|dialog| {
                     let only = (choice.vaults.len() == 1).then_some(0);
@@ -198,12 +202,12 @@ impl SecretSaveView {
             return;
         };
         self.run(
-            (copy::JOB_SECRET_SAVE, copy::SECRET_SAVE_FAILED),
+            (copy::JOB_SECRET_SAVE.as_str(), copy::SECRET_SAVE_FAILED.as_str()),
             move |manager, store, cancelled| save_secret(manager, store, &item, &target, cancelled),
             cx,
             |view, saved, cx| {
                 if let Some(error) = saved.not_remembered {
-                    view.report(copy::SECRET_SAVE_NOT_REMEMBERED, &error, cx);
+                    view.report(copy::SECRET_SAVE_NOT_REMEMBERED.as_str(), &error, cx);
                 }
                 view.close(true, cx);
             },

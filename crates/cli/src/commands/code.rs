@@ -1,3 +1,4 @@
+use crate::copy;
 use crate::quote::push_quoted;
 use crate::reply::{Failure, OperationResult, Output};
 use crate::target::Target;
@@ -13,11 +14,6 @@ const SEARCH_LIMIT_HELP: &str = "Maximum number of results";
 const INDEX_ABOUT: &str = "Bring the code search index up to date with HEAD";
 const SEARCH_COMMAND: &str = "code.search";
 const INDEX_COMMAND: &str = "code.index";
-const NO_MATCH: &str = "no matching code\n";
-const PROGRESS_LABEL: &str = "Code index";
-const MORE_MATCHES_NOTE: &str = "more code matches; raise --limit or narrow the query";
-const INCOMPLETE_NOTE: &str = "the code index does not cover every file at HEAD";
-const OVER_BUDGET_NOTE: &str = "the code index reached its size limit";
 
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum CodeCommand {
@@ -42,11 +38,9 @@ pub async fn run(command: CodeCommand, target: &Target) -> Result<Output, Failur
         CodeCommand::Search { query, limit } => search(target, query, limit).await,
         CodeCommand::Index => {
             let report = index(target).await?;
-            let text = format!(
-                "{} indexed, {} skipped, {} remaining\n",
-                report.indexed, report.skipped, report.remaining
-            );
-            let warning = report.over_budget.then(|| OVER_BUDGET_NOTE.to_owned());
+            let counts = copy::code_indexed(report.indexed, report.skipped, report.remaining);
+            let text = format!("{counts}\n");
+            let warning = report.over_budget.then(|| copy::CODE_OVER_BUDGET.to_owned());
             Ok(Output::new(
                 INDEX_COMMAND,
                 &OperationResult { operation: INDEX_COMMAND, data: report },
@@ -66,8 +60,8 @@ async fn search(target: &Target, query: String, limit: u32) -> Result<Output, Fa
     }
     let text = search_text(&report);
     let notes: Vec<&str> = [
-        report.truncated.then_some(MORE_MATCHES_NOTE),
-        (!report.complete).then_some(INCOMPLETE_NOTE),
+        report.truncated.then_some(copy::CODE_MORE_MATCHES.as_str()),
+        (!report.complete).then_some(copy::CODE_INCOMPLETE.as_str()),
     ]
     .into_iter()
     .flatten()
@@ -83,7 +77,7 @@ async fn search(target: &Target, query: String, limit: u32) -> Result<Output, Fa
 
 fn search_text(report: &CodeSearchReport) -> String {
     if report.hits.is_empty() {
-        return NO_MATCH.to_owned();
+        return format!("{}\n", copy::CODE_NONE);
     }
     let mut text = String::new();
     for hit in &report.hits {
@@ -110,6 +104,6 @@ async fn index(target: &Target) -> Result<CodeIndexReport, Failure> {
         if slice.remaining == 0 || slice.over_budget || !advanced {
             return Ok(total);
         }
-        eprintln!("{PROGRESS_LABEL}: {} files left", slice.remaining);
+        eprintln!("{}", copy::code_files_left(slice.remaining));
     }
 }

@@ -54,7 +54,7 @@ fn the_amend_note_says_the_fetch_time_is_unknown() {
     let Some(note) = RemoteRewriteNote::of(&read) else {
         panic!("expected a note for a published rewrite");
     };
-    assert!(note.summary.ends_with(copy::AMEND_NOTE_FETCH_UNKNOWN), "{}", note.summary);
+    assert!(note.summary.ends_with(copy::AMEND_NOTE_FETCH_UNKNOWN.as_str()), "{}", note.summary);
 }
 
 #[test]
@@ -81,7 +81,7 @@ fn a_fetch_time_in_the_future_is_unknown_in_the_note_and_the_hover() {
     let Some(note) = RemoteRewriteNote::of(&read) else {
         panic!("expected a note for a published rewrite");
     };
-    assert!(note.summary.ends_with(copy::AMEND_NOTE_FETCH_UNKNOWN), "{}", note.summary);
+    assert!(note.summary.ends_with(copy::AMEND_NOTE_FETCH_UNKNOWN.as_str()), "{}", note.summary);
     assert!(!note.full.contains("ago"), "{}", note.full);
     assert!(note.full.contains("not known"), "{}", note.full);
 }

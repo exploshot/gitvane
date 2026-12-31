@@ -1,22 +1,25 @@
 use super::{render_table, sanitize};
+use crate::copy;
 use shared_types::{UndoStep, UndoStepStatus, UndoStepsListing};
-
-const TITLE: &str = "Undo journal";
-const HEADERS: [&str; 6] = ["ID", "KIND", "STATUS", "CREATED_AT_MS", "LABEL", "NEXT EFFECT"];
-const EMPTY: &str = "Undo journal\nNo undo steps.\n";
 
 pub fn render(listing: &UndoStepsListing) -> String {
     let mut text = if listing.entries.is_empty() {
-        EMPTY.to_owned()
+        format!("{}\n{}\n", copy::UNDO_TITLE, copy::UNDO_NONE)
     } else {
         let rows = listing.entries.iter().map(row).collect();
-        render_table(TITLE, HEADERS, rows)
+        let headers = [
+            copy::UNDO_HEADER_ID.as_str(),
+            copy::UNDO_HEADER_KIND.as_str(),
+            copy::UNDO_HEADER_STATUS.as_str(),
+            copy::UNDO_HEADER_CREATED.as_str(),
+            copy::UNDO_HEADER_LABEL.as_str(),
+            copy::UNDO_HEADER_EFFECT.as_str(),
+        ];
+        render_table(&copy::UNDO_TITLE, headers, rows)
     };
     if !listing.unreadable_entries.is_empty() {
-        text.push_str(&format!(
-            "{} entry(ies) could not be read\n",
-            listing.unreadable_entries.len()
-        ));
+        let line = copy::undo_unreadable(listing.unreadable_entries.len());
+        text.push_str(&format!("{line}\n"));
     }
     text
 }

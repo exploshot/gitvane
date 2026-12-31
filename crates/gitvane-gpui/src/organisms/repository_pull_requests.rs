@@ -241,7 +241,7 @@ pub fn local_pull_request_modal(
             button(
                 ButtonKind::Secondary,
                 REPO_PR_LOCAL_CANCEL_ID,
-                copy::CANCEL,
+                copy::CANCEL.as_str(),
                 press_if(
                     !form.creating(),
                     action_click(on_action, RepositoryPullRequestsAction::CancelLocal),
@@ -414,7 +414,7 @@ pub(super) fn sync_control(
         })
     });
     let tooltip = match freshness.and_then(|freshness| freshness.fetched_at) {
-        Some(fetched) => copy::repo_pr_synced(&updated_ago(now_seconds, fetched)),
+        Some(fetched) => copy::repo_pr_synced(updated_ago(now_seconds, fetched)),
         None => copy::REPO_PR_NEVER_SYNCED.to_owned(),
     };
     layout::inline(layout::COMPACT).children(dot).child(

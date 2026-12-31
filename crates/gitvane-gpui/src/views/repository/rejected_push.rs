@@ -329,7 +329,7 @@ impl RepositoryView {
                 .child(button(
                     ButtonKind::Secondary,
                     "rejected-push-overwrite-cancel",
-                    copy::CANCEL,
+                    copy::CANCEL.as_str(),
                     press_if(busy_free, move |_, _, cx| {
                         cancel_confirm.update(cx, |view, cx| {
                             view.rejected_push.confirming = false;

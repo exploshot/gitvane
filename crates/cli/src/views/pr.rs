@@ -14,78 +14,58 @@ use shared_types::{
     ForwardRepositoryLinkOutcome, ForwardRepositoryLinkResolution, PullRequestReviewerDisplayKind,
     ResolveRemoteBranchReviewResolution, ReverseRepositoryLinkResolution, StaleRemoteUrl,
 };
+use texts::Text;
 
+use crate::copy;
 use crate::views::{provider_comment_lines, render_table, sanitize};
 
-const STALE_REMOTE_URL_HINT: &str = "remote URL is stale";
-const SYNC_SKIPPED_HINT: &str =
-    "pull requests skipped because the provider sent data GitVane cannot store";
-const SUPERSEDED_IDENTITY: &str = "repository identity superseded";
-const SUPERSEDED_BY_PROJECT: &str = "repository identity superseded by project";
+pub use crate::copy::PR_PIPELINE_IN_FORK as PIPELINE_IN_FORK;
 
-const LIST_TITLE: &str = "Pull requests";
-const LIST_HEADERS: [&str; 11] = [
-    "NUMBER", "TITLE", "STATE", "DRAFT", "AUTHOR", "LABELS", "BASE", "HEAD", "REVIEW", "COMMENTS",
-    "UPDATED",
+const SHOW_FIELDS: [Text; 13] = [
+    copy::PR_FIELD_ID,
+    copy::PR_FIELD_REPOSITORY,
+    copy::PR_FIELD_REMOTE_ID,
+    copy::PR_FIELD_NUMBER,
+    copy::PR_FIELD_TITLE,
+    copy::PR_FIELD_STATE,
+    copy::PR_FIELD_AUTHOR,
+    copy::PR_FIELD_BASE_OID,
+    copy::PR_FIELD_HEAD_OID,
+    copy::PR_FIELD_REVIEW_DECISION,
+    copy::PR_FIELD_LABELS,
+    copy::PR_FIELD_FETCHED_AT,
+    copy::PR_FIELD_UPDATED_AT,
 ];
-const SHOW_FIELDS: [&str; 13] = [
-    "Id",
-    "Repository",
-    "Remote id",
-    "Number",
-    "Title",
-    "State",
-    "Author",
-    "Base oid",
-    "Head oid",
-    "Review decision",
-    "Labels",
-    "Fetched at",
-    "Updated at",
+const DISPLAY_FIELDS: [Text; 17] = [
+    copy::PR_FIELD_DRAFT,
+    copy::PR_FIELD_HEAD_BRANCH,
+    copy::PR_FIELD_BASE_BRANCH,
+    copy::PR_FIELD_CI_ROLLUP,
+    copy::PR_FIELD_CI_SUCCESS,
+    copy::PR_FIELD_CI_FAILURE,
+    copy::PR_FIELD_CI_CANCELLED,
+    copy::PR_FIELD_CI_PENDING,
+    copy::PR_FIELD_REVIEWERS,
+    copy::PR_FIELD_COMMENTS,
+    copy::PR_FIELD_ADDITIONS,
+    copy::PR_FIELD_DELETIONS,
+    copy::PR_FIELD_CHANGED_FILES,
+    copy::PR_FIELD_LABEL_COLORS,
+    copy::PR_FIELD_DESCRIPTION,
+    copy::PR_FIELD_ASSIGNEES,
+    copy::PR_FIELD_STACK,
 ];
-const DISPLAY_FIELDS: [&str; 17] = [
-    "Draft",
-    "Head branch",
-    "Base branch",
-    "CI rollup",
-    "CI success",
-    "CI failure",
-    "CI cancelled",
-    "CI pending",
-    "Reviewers",
-    "Comments",
-    "Additions",
-    "Deletions",
-    "Changed files",
-    "Label colors",
-    "Description",
-    "Assignees",
-    "Stack",
-];
-const UNAVAILABLE: &str = "unavailable";
-const NO_VALUES: &str = "none";
 const MERGE_STATE_LABEL: &str = "state";
 const MERGE_METHODS_LABEL: &str = "methods";
 const MERGE_ADMIN_DIRECT_LABEL: &str = "admin-direct";
 const MERGE_FAST_FORWARD_LABEL: &str = "fast-forward";
 const MERGE_READ_ONLY_LABEL: &str = "read-only";
 const MERGE_METHOD_SEPARATOR: &str = ",";
-const REVIEWER_USER: &str = "user";
-const REVIEWER_TEAM: &str = "team";
-const INBOX_TITLE: &str = "Pull request inbox";
-const INBOX_HEADERS: [&str; 5] = ["NUMBER", "TITLE", "REPOSITORY", "ACCOUNT", "STATE"];
-const FILTER_TITLE: &str = "Saved inbox filters";
-const FILTER_HEADERS: [&str; 3] = ["ORDER", "NAME", "ID"];
-const VIEW_TITLE: &str = "Saved pull request views";
-const VIEW_HEADERS: [&str; 4] = ["ORDER", "NAME", "ID", "ORIGIN"];
-const MATCH_TITLE: &str = "Saved view matches";
-const MATCH_HEADERS: [&str; 3] = ["NUMBER", "TITLE", "REPOSITORY"];
 const REVIEW_FILES_LABEL: &str = "files";
 const REVIEW_COMMENTS_LABEL: &str = "comments";
 const REVIEW_CHECKS_LABEL: &str = "checks";
 const REVIEW_STATUSES_LABEL: &str = "statuses";
 const REVIEW_MORE_LABEL: &str = "more";
-pub const PIPELINE_IN_FORK: &str = "pipeline ran in the fork, not counted";
 const REVIEW_WARNING_LABEL: &str = "warning";
 const TIMELINE_COMMITS_LABEL: &str = "commits";
 const TIMELINE_CI_LABEL: &str = "ci-finished";
@@ -158,7 +138,7 @@ pub fn merge_method(method: ProviderMergeMethod) -> &'static str {
 
 pub fn merge_options(options: &ProviderMergeOptions) -> String {
     let methods = if options.methods.is_empty() {
-        NO_VALUES.to_owned()
+        copy::PR_NONE.to_owned()
     } else {
         options
             .methods
@@ -219,7 +199,7 @@ pub fn inbox(page: &PrInboxPage) -> String {
         PrInboxBucket::Authored => page.authored_count,
         PrInboxBucket::ReviewRequested => page.review_requested_count,
     };
-    let title = format!("{INBOX_TITLE} ({} of {total})", page.items.len());
+    let title = copy::pr_inbox_title(page.items.len(), total);
     let rows = page
         .items
         .iter()
@@ -233,7 +213,17 @@ pub fn inbox(page: &PrInboxPage) -> String {
             ]
         })
         .collect();
-    render_table(&title, INBOX_HEADERS, rows)
+    render_table(
+        &title,
+        [
+            copy::PR_HEADER_NUMBER.as_str(),
+            copy::STACK_HEADER_TITLE.as_str(),
+            copy::PR_HEADER_REPOSITORY.as_str(),
+            copy::PR_HEADER_ACCOUNT.as_str(),
+            copy::STACK_HEADER_STATE.as_str(),
+        ],
+        rows,
+    )
 }
 
 pub fn inbox_filters(page: &SavedPrInboxFilterPage) -> String {
@@ -242,7 +232,15 @@ pub fn inbox_filters(page: &SavedPrInboxFilterPage) -> String {
         .iter()
         .map(|filter| [filter.sort_order.to_string(), sanitize(&filter.name), sanitize(&filter.id)])
         .collect();
-    render_table(FILTER_TITLE, FILTER_HEADERS, rows)
+    render_table(
+        &copy::PR_FILTER_TITLE,
+        [
+            copy::STACK_HEADER_ORDER.as_str(),
+            copy::STACK_HEADER_NAME.as_str(),
+            copy::STACK_HEADER_ID.as_str(),
+        ],
+        rows,
+    )
 }
 
 pub fn saved_views(page: &SavedPrViewPage) -> String {
@@ -258,7 +256,16 @@ pub fn saved_views(page: &SavedPrViewPage) -> String {
             ]
         })
         .collect();
-    render_table(VIEW_TITLE, VIEW_HEADERS, rows)
+    render_table(
+        &copy::PR_VIEWS_TITLE,
+        [
+            copy::STACK_HEADER_ORDER.as_str(),
+            copy::STACK_HEADER_NAME.as_str(),
+            copy::STACK_HEADER_ID.as_str(),
+            copy::PR_HEADER_ORIGIN.as_str(),
+        ],
+        rows,
+    )
 }
 
 pub fn saved_view_matches(matches: &SavedPrViewResults) -> String {
@@ -273,92 +280,103 @@ pub fn saved_view_matches(matches: &SavedPrViewResults) -> String {
             ]
         })
         .collect();
-    render_table(MATCH_TITLE, MATCH_HEADERS, rows)
+    render_table(
+        &copy::PR_MATCHES_TITLE,
+        [
+            copy::PR_HEADER_NUMBER.as_str(),
+            copy::STACK_HEADER_TITLE.as_str(),
+            copy::PR_HEADER_REPOSITORY.as_str(),
+        ],
+        rows,
+    )
 }
 
 pub fn link(outcome: &ForwardRepositoryLinkOutcome) -> String {
     let verdict = match &outcome.resolution {
-        ForwardRepositoryLinkResolution::Unavailable => "repository unavailable".to_owned(),
+        ForwardRepositoryLinkResolution::Unavailable => copy::PR_REPOSITORY_UNAVAILABLE.to_owned(),
         ForwardRepositoryLinkResolution::Superseded { replacement_remote_id, .. } => {
             match replacement_remote_id {
-                Some(remote_id) => format!("{SUPERSEDED_BY_PROJECT} {}", sanitize(remote_id)),
-                None => SUPERSEDED_IDENTITY.to_owned(),
+                Some(remote_id) => copy::pr_superseded_by(sanitize(remote_id)),
+                None => copy::PR_SUPERSEDED.to_owned(),
             }
         }
-        ForwardRepositoryLinkResolution::NoRemote => "no remotes".to_owned(),
-        ForwardRepositoryLinkResolution::UnrecognizedRemotes => "remotes unrecognized".to_owned(),
-        ForwardRepositoryLinkResolution::UnconnectedHost => "provider host unconnected".to_owned(),
+        ForwardRepositoryLinkResolution::NoRemote => copy::PR_NO_REMOTES.to_owned(),
+        ForwardRepositoryLinkResolution::UnrecognizedRemotes => {
+            copy::PR_REMOTES_UNRECOGNIZED.to_owned()
+        }
+        ForwardRepositoryLinkResolution::UnconnectedHost => copy::PR_HOST_UNCONNECTED.to_owned(),
         ForwardRepositoryLinkResolution::Ambiguous { candidates } => {
-            format!("ambiguous: {} candidates", candidates.len())
+            copy::pr_ambiguous(candidates.len())
         }
         ForwardRepositoryLinkResolution::Resolved { repository } => {
-            format!("linked: {}", sanitize(&repository.full_path))
+            copy::pr_linked(sanitize(&repository.full_path))
         }
         ForwardRepositoryLinkResolution::AlreadyLinkedElsewhere { repository } => {
-            format!("linked elsewhere: {}", sanitize(&repository.full_path))
+            copy::pr_linked_elsewhere(sanitize(&repository.full_path))
         }
         ForwardRepositoryLinkResolution::ProviderRepositoryAlreadyLinked { repository } => {
-            format!("provider repository linked elsewhere: {}", sanitize(&repository.full_path))
+            copy::pr_provider_linked_elsewhere(sanitize(&repository.full_path))
         }
         ForwardRepositoryLinkResolution::Unverified { repository, .. } => {
-            format!("unverified: {}", sanitize(&repository.full_path))
+            copy::pr_unverified(sanitize(&repository.full_path))
         }
     };
     format!("{verdict}\n")
 }
 
 pub fn sync_skipped(count: usize) -> String {
-    format!("{SYNC_SKIPPED_HINT}: {count}\n")
+    format!("{}\n", copy::pr_sync_skipped(count))
 }
 
 pub fn stale_remote_url(stale: &StaleRemoteUrl) -> String {
-    format!(
-        "{STALE_REMOTE_URL_HINT}: the git remote names {} but the project is now {}; update the remote\n",
+    let hint = copy::pr_stale_remote(
         sanitize(&stale.remote_full_path),
         sanitize(&stale.current_full_path),
-    )
+    );
+    format!("{hint}\n")
 }
 
 pub fn reverse_link(resolution: &ReverseRepositoryLinkResolution) -> String {
     let verdict = match resolution {
         ReverseRepositoryLinkResolution::UnconnectedHost { host } => {
-            format!("provider host unconnected: {}", sanitize(host))
+            copy::pr_host_unconnected_named(sanitize(host))
         }
         ReverseRepositoryLinkResolution::Ambiguous { candidates } => {
-            format!("ambiguous: {} candidates", candidates.len())
+            copy::pr_ambiguous(candidates.len())
         }
         ReverseRepositoryLinkResolution::Resolved { local_repository_id } => {
-            format!("local repository: {}", sanitize(local_repository_id))
+            copy::pr_local_repository(sanitize(local_repository_id))
         }
-        ReverseRepositoryLinkResolution::NotLocal => "no local repository".to_owned(),
+        ReverseRepositoryLinkResolution::NotLocal => copy::PR_NO_LOCAL_REPOSITORY.to_owned(),
     };
     format!("{verdict}\n")
 }
 
 pub fn local_repository(resolution: &LocalRepositoryIdResolution) -> String {
-    match resolution {
+    let verdict = match resolution {
         LocalRepositoryIdResolution::Resolved { repo_path } => {
-            format!("local repository: {}\n", sanitize(repo_path))
+            copy::pr_local_repository(sanitize(repo_path))
         }
         LocalRepositoryIdResolution::Unavailable { reason } => {
-            format!("repository unavailable: {}\n", sanitize(reason))
+            copy::pr_repository_unavailable_reason(sanitize(reason))
         }
-        LocalRepositoryIdResolution::NotAdmitted => format!(
-            "repository unavailable: {}\n",
-            gitvane_core::repository_provider_links::LOCAL_REPOSITORY_NOT_ADMITTED
+        LocalRepositoryIdResolution::NotAdmitted => copy::pr_repository_unavailable_reason(
+            gitvane_core::repository_provider_links::LOCAL_REPOSITORY_NOT_ADMITTED,
         ),
-    }
+    };
+    format!("{verdict}\n")
 }
 
 pub fn branch_review(resolution: &ResolveRemoteBranchReviewResolution) -> String {
-    match resolution {
+    let verdict = match resolution {
         ResolveRemoteBranchReviewResolution::Resolved { review } => {
-            format!("pull request #{}: {}\n", review.number, sanitize(&review.full_path))
+            copy::pr_branch_review(review.number, sanitize(&review.full_path))
         }
         ResolveRemoteBranchReviewResolution::Unavailable { reason } => {
-            format!("review unavailable: {reason:?}\n")
+            copy::pr_review_unavailable(format!("{reason:?}"))
         }
-    }
+    };
+    format!("{verdict}\n")
 }
 
 pub fn pull_request_list(result: &PrPageResponse) -> String {
@@ -384,7 +402,23 @@ pub fn pull_request_list(result: &PrPageResponse) -> String {
             ]
         })
         .collect();
-    render_table(LIST_TITLE, LIST_HEADERS, rows)
+    render_table(
+        &copy::PR_LIST_TITLE,
+        [
+            copy::PR_HEADER_NUMBER.as_str(),
+            copy::STACK_HEADER_TITLE.as_str(),
+            copy::STACK_HEADER_STATE.as_str(),
+            copy::PR_HEADER_DRAFT.as_str(),
+            copy::PR_HEADER_AUTHOR.as_str(),
+            copy::PR_HEADER_LABELS.as_str(),
+            copy::STACK_HEADER_BASE.as_str(),
+            copy::STACK_HEADER_HEAD.as_str(),
+            copy::PR_HEADER_REVIEW.as_str(),
+            copy::PR_HEADER_COMMENTS.as_str(),
+            copy::PR_HEADER_UPDATED.as_str(),
+        ],
+        rows,
+    )
 }
 
 pub fn pull_request_show(result: &NormalizedPullRequest) -> String {
@@ -418,9 +452,9 @@ pub fn pull_request_show(result: &NormalizedPullRequest) -> String {
         optional_value(display.ci_pending_count),
         listed(display.reviewers.as_deref(), |reviewer| {
             let kind = match reviewer.kind {
-                Some(PullRequestReviewerDisplayKind::User) => REVIEWER_USER,
-                Some(PullRequestReviewerDisplayKind::Team) => REVIEWER_TEAM,
-                None => UNAVAILABLE,
+                Some(PullRequestReviewerDisplayKind::User) => copy::PR_REVIEWER_USER,
+                Some(PullRequestReviewerDisplayKind::Team) => copy::PR_REVIEWER_TEAM,
+                None => copy::PR_UNAVAILABLE,
             };
             with_detail(
                 format!("{kind}: {}", sanitize(&reviewer.login)),
@@ -464,9 +498,9 @@ fn with_detail(name: String, detail: Option<&str>) -> String {
 
 fn listed<T>(items: Option<&[T]>, render: impl Fn(&T) -> String) -> String {
     match items {
-        Some([]) => NO_VALUES.to_owned(),
+        Some([]) => copy::PR_NONE.to_owned(),
         Some(items) => items.iter().map(render).collect::<Vec<_>>().join(", "),
-        None => UNAVAILABLE.to_owned(),
+        None => copy::PR_UNAVAILABLE.to_owned(),
     }
 }
 
@@ -480,14 +514,14 @@ fn ci_state(rollup: Option<&str>) -> String {
 fn available(value: Option<&str>) -> String {
     match value {
         Some(value) => sanitize(value),
-        None => UNAVAILABLE.to_owned(),
+        None => copy::PR_UNAVAILABLE.to_owned(),
     }
 }
 
 fn optional_value(value: Option<impl ToString>) -> String {
     match value {
         Some(value) => value.to_string(),
-        None => UNAVAILABLE.to_owned(),
+        None => copy::PR_UNAVAILABLE.to_owned(),
     }
 }
 
@@ -525,9 +559,6 @@ fn labels(value: Option<&[String]>) -> String {
     }
 }
 
-const DEFERRED_TITLE: &str = "Deferred pull requests";
-const DEFERRED_HEADERS: [&str; 3] = ["KEY", "DEFERRED AT (MS)", "UNTIL (MS)"];
-
 pub fn deferred(deferrals: &[PullRequestDeferral]) -> String {
     let rows = deferrals
         .iter()
@@ -539,5 +570,13 @@ pub fn deferred(deferrals: &[PullRequestDeferral]) -> String {
             ]
         })
         .collect();
-    render_table(DEFERRED_TITLE, DEFERRED_HEADERS, rows)
+    render_table(
+        &copy::PR_DEFERRED_TITLE,
+        [
+            copy::PR_HEADER_KEY.as_str(),
+            copy::PR_HEADER_DEFERRED_AT.as_str(),
+            copy::PR_HEADER_UNTIL.as_str(),
+        ],
+        rows,
+    )
 }

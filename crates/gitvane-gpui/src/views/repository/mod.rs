@@ -1142,7 +1142,7 @@ impl RepositoryView {
         self.operations.close_conflicts();
     }
 
-    pub fn bar_unsent_text(&self) -> Vec<&'static str> {
+    pub fn bar_unsent_text(&self) -> Vec<::texts::Text> {
         self.unsent_work().into_lost()
     }
 
@@ -1601,7 +1601,7 @@ impl RepositoryView {
             let row = self.graph.display_index(&sha)?;
             Some((sha, row))
         }) else {
-            self.refuse_management(copy::BRANCH_TARGET_UNAVAILABLE, cx);
+            self.refuse_management(copy::BRANCH_TARGET_UNAVAILABLE.as_str(), cx);
             return;
         };
         if !self.close_panels(cx) {
@@ -1825,9 +1825,12 @@ impl RepositoryView {
         self.source_editor = None;
         let generation = self.source.begin_open(&file);
         let loading = self.runtime.working_file(self.shown_path(), file);
-        self.spawn_tracked(copy::JOB_OPENING_FILE, loading, cx, move |view, outcome, cx| {
-            view.apply_source_read(generation, outcome, cx)
-        });
+        self.spawn_tracked(
+            copy::JOB_OPENING_FILE.as_str(),
+            loading,
+            cx,
+            move |view, outcome, cx| view.apply_source_read(generation, outcome, cx),
+        );
         cx.notify();
     }
 
@@ -1857,7 +1860,7 @@ impl RepositoryView {
             editor.lock(cx);
         }
         let saving = self.runtime.save_working_file(self.shown_path(), request);
-        self.spawn_tracked(copy::JOB_SAVING_FILE, saving, cx, move |view, outcome, cx| {
+        self.spawn_tracked(copy::JOB_SAVING_FILE.as_str(), saving, cx, move |view, outcome, cx| {
             view.apply_source_save(generation, outcome, cx)
         });
         cx.notify();
@@ -2169,9 +2172,9 @@ enum SwitcherPick {
 
 struct SwitcherSpec {
     trigger: &'static str,
-    title: &'static str,
-    placeholder: &'static str,
-    empty: &'static str,
+    title: ::texts::Text,
+    placeholder: ::texts::Text,
+    empty: ::texts::Text,
 }
 
 fn switcher_spec(menu: SwitcherMenu) -> SwitcherSpec {

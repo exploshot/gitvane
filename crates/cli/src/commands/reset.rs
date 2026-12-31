@@ -1,6 +1,7 @@
-use crate::commands::cherry_pick::{AbortConsent, FORGOTTEN_TEXT, HEAD_KEPT_TEXT, QUIT_HELP};
+use crate::commands::cherry_pick::{AbortConsent, QUIT_HELP};
 use crate::commands::revision::resolve_revision;
 use crate::commands::stage;
+use crate::copy;
 use crate::parse_text;
 use crate::reply::{Failure, Output, expect_mutation};
 use crate::target::Target;
@@ -26,9 +27,6 @@ const REVERT_CONTINUE_HELP: &str = "Continue a paused revert after resolving con
 const REVERT_ABORT_HELP: &str = "Abort a paused revert and restore the original state";
 const REVERT_NO_COMMIT_HELP: &str = "Stage the inverse changes without creating a commit";
 const REVERT_ABORT_ON_CONFLICT_HELP: &str = "Abort the revert if it conflicts, as the GUI does";
-const REVERT_NO_COMMIT_TEXT: &str = "Revert staged; HEAD remains at";
-const REVERT_CONTINUE_TEXT: &str = "Revert completed at";
-const REVERT_ABORT_TEXT: &str = "Revert aborted at";
 
 crate::value_enum! { pub enum ResetModeArg => ResetMode { Soft, Mixed, Hard, } }
 
@@ -109,20 +107,20 @@ pub async fn revert(args: RevertArgs, target: &Target) -> Result<Output, Failure
         if args.continue_revert {
             let result = target.mutate(MutationOperation::ContinueRevert {}).await?;
             expect_mutation!(&result, ContinueRevert(outcome), REVERT_COMMAND);
-            let text = format!("{REVERT_CONTINUE_TEXT} {}\n", outcome.commit_oid);
+            let text = format!("{}\n", copy::revert_completed(&outcome.commit_oid));
             return Output::new(REVERT_COMMAND, &result, text);
         }
         args.consent.check(target, REVERT_COMMAND).await?;
         let result = target.mutate(MutationOperation::AbortRevert {}).await?;
         expect_mutation!(&result, AbortRevert(outcome), REVERT_COMMAND);
-        let text = format!("{REVERT_ABORT_TEXT} {}\n", outcome.commit_oid);
-        let kept = outcome.stderr.as_ref().map(|_| HEAD_KEPT_TEXT.to_owned());
+        let text = format!("{}\n", copy::revert_aborted(&outcome.commit_oid));
+        let kept = outcome.stderr.as_ref().map(|_| copy::CHERRY_PICK_HEAD_KEPT.to_owned());
         return Ok(Output::new(REVERT_COMMAND, &result, text)?.with_warning(kept));
     }
     if args.forget_sequence {
         let result = target.mutate(MutationOperation::ForgetSequence {}).await?;
         expect_mutation!(&result, ForgetSequence(outcome), REVERT_COMMAND);
-        let text = format!("{FORGOTTEN_TEXT} {}\n", outcome.commit_oid);
+        let text = format!("{}\n", copy::cherry_pick_forgotten(&outcome.commit_oid));
         return Output::new(REVERT_COMMAND, &result, text);
     }
     let rev =
@@ -132,7 +130,7 @@ pub async fn revert(args: RevertArgs, target: &Target) -> Result<Output, Failure
     if args.no_commit {
         let result = target.mutate(MutationOperation::RevertNoCommit { request }).await?;
         expect_mutation!(&result, RevertNoCommit(outcome), REVERT_COMMAND);
-        let text = format!("{REVERT_NO_COMMIT_TEXT} {}\n", outcome.commit_oid);
+        let text = format!("{}\n", copy::revert_staged(&outcome.commit_oid));
         return Output::new(REVERT_COMMAND, &result, text);
     }
     if args.abort_on_conflict {

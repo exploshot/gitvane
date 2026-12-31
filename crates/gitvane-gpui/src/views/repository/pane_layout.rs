@@ -702,7 +702,7 @@ impl RepositoryView {
         let undo = (!history_only && (state.is_none() || space.command_text())).then(|| {
             crate::organisms::undo_controls(
                 &self.undo,
-                self.undo_unavailable_reason(),
+                self.undo_unavailable_reason().map(|text| text.as_str()),
                 &self.operation_handler(cx),
             )
         });

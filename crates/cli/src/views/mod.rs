@@ -31,6 +31,7 @@ mod transport;
 mod undo;
 mod worktrees;
 
+use crate::copy;
 pub use branch::containment as branch_containment;
 pub use branch::created as branch_created;
 pub use branch::deleted as branch_deleted;
@@ -59,7 +60,7 @@ pub use history::{
     undone as history_undone,
 };
 pub use lease::render as leases;
-pub use log::{MORE_COMMITS as MORE_LOG_COMMITS, render as log};
+pub use log::render as log;
 pub use merge::render as merge;
 pub use pr::{PIPELINE_IN_FORK, merge_options, merge_state, provider_review, provider_timeline};
 pub use pr::{
@@ -80,8 +81,9 @@ pub use remote::render as remotes;
 pub use reset::render as reset;
 pub use revert::render as revert;
 pub use review_comments::{bridge as review_bridge, lines as provider_comment_lines};
+use shared_errors::ErrorClass;
 pub use shared_types::text_safety::sanitize;
-pub use stage::{intent_to_add, render as path_action, staged, unstaged};
+pub use stage::{intent_to_add, restored, staged, unstaged};
 pub use stash::applied as stash_applied;
 pub use stash::render as stashes;
 pub use stash::saved as stash_saved;
@@ -92,6 +94,8 @@ pub use switch::local_changes as switch_local_changes;
 pub use switch::render as switch;
 pub use tag::render as tag_created;
 pub use tag::{deleted as tag_deleted, list as tags};
+use texts::Language;
+use texts::errors::error_note;
 pub use transport::{fetch, pull, push, push_delete, push_worktree_note, unchecked_locks};
 pub use undo::render as undo_steps;
 use unicode_width::UnicodeWidthStr;
@@ -135,8 +139,16 @@ pub fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\"'\"'"))
 }
 
-pub fn error(message: &str) -> String {
-    format!("{ERROR_PREFIX}{}\n", sanitize(message))
+pub fn error(code: &str, class: ErrorClass, message: &str) -> String {
+    match texts::language() {
+        Language::English => format!("{ERROR_PREFIX}{}\n", sanitize(message)),
+        Language::German => format!(
+            "{} {}\n{COLUMN_GAP}{}\n",
+            copy::ERROR_LEAD,
+            error_note(code, class),
+            sanitize(message)
+        ),
+    }
 }
 
 pub fn render_table<const C: usize>(

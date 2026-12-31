@@ -1,3 +1,4 @@
+use crate::copy;
 use crate::data_dir;
 use crate::lfs_checkout::{SilentProgress, download_for_remote, pull_for_remote};
 use crate::reply::{Failure, OperationResult, Output};
@@ -131,7 +132,7 @@ async fn pull(target: &Target, permission: Option<LfsPermission>) -> Result<Outp
     Output::new(
         PULL_COMMAND,
         &OperationResult { operation: PULL_COMMAND, data: files },
-        format!("downloaded {files} files\n"),
+        format!("{}\n", copy::lfs_pulled(files)),
     )
 }
 
@@ -160,10 +161,11 @@ async fn download(target: &Target, request: LfsDownloadRequest) -> Result<Output
 
 fn summary(result: &LfsDownloadResult) -> String {
     if result.already_present {
-        return "already on this computer\n".to_owned();
+        return format!("{}\n", copy::LFS_PRESENT);
     }
-    match &result.host {
-        Some(host) => format!("downloaded {} bytes from {host}\n", result.size),
-        None => format!("downloaded {} bytes\n", result.size),
-    }
+    let text = match &result.host {
+        Some(host) => copy::lfs_downloaded_from(result.size, host),
+        None => copy::lfs_downloaded(result.size),
+    };
+    format!("{text}\n")
 }

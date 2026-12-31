@@ -25,7 +25,7 @@ pub enum BisectMarkKind {
 }
 
 impl BisectMarkKind {
-    pub fn hint(self) -> &'static str {
+    pub fn hint(self) -> ::texts::Text {
         match self {
             Self::Possible => copy::BISECT_MARK_POSSIBLE,
             Self::Current => copy::BISECT_MARK_CURRENT,
@@ -180,7 +180,7 @@ pub fn primary_bisect<'a>(
     Some((&states[index], states.len() - 1))
 }
 
-pub fn bisect_verdict_label(verdict: BisectVerdict) -> &'static str {
+pub fn bisect_verdict_label(verdict: BisectVerdict) -> ::texts::Text {
     match verdict {
         BisectVerdict::Good => copy::BISECT_GOOD,
         BisectVerdict::Bad => copy::BISECT_BAD,
@@ -372,7 +372,7 @@ pub enum CommitPullRequestsOutcome {
 }
 
 impl CommitPullRequestsOutcome {
-    pub fn line(&self) -> Option<&'static str> {
+    pub fn line(&self) -> Option<::texts::Text> {
         match self {
             Self::Found(_) => None,
             Self::NotFound => Some(copy::BISECT_RESULT_PULL_REQUEST_NOT_FOUND),
@@ -679,7 +679,7 @@ impl BisectRunModel {
                 BisectRunStage::Ready(BisectRunLocation::MicroVm)
             }
             Ok(Some(RepositoryAgentChoice::NotAllowed)) => {
-                BisectRunStage::Blocked(copy::AGENT_SETUP_NOT_ALLOWED_LINE)
+                BisectRunStage::Blocked(copy::AGENT_SETUP_NOT_ALLOWED_LINE.as_str())
             }
             Ok(None) => BisectRunStage::AskAccess,
             Err(reason) => BisectRunStage::Blocked(reason),

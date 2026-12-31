@@ -1,6 +1,7 @@
 use crate::GlobalArgs;
 use crate::commands::revision::resolve_revision;
 use crate::commands::{agent_bus, agent_conflict, agent_tool};
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::{Local, Remote, Target};
@@ -63,8 +64,6 @@ const REPOSITORY_MISMATCH: &str = "agent run request targets a different reposit
 const REQUEST_INVALID: &str = "agent run request is invalid";
 const FAILURE_LABEL: &str = "\tfailure=";
 const WAITING_LABEL: &str = "\twaiting=";
-const WAITING_FOR_CHOICE_REASON: &str =
-    "no choice has been made yet for where agents may run in this repository";
 const PROFILE_INVALID: &str = "model account profile is invalid";
 const ORDER_INVALID: &str = "model account order is invalid";
 const RETENTION_INVALID: &str = "model pool history retention settings are invalid";
@@ -78,7 +77,6 @@ const MAX_HUMAN_FIELD_CHARS: usize = 160;
 const MAX_HUMAN_OUTPUT_BYTES: usize = 1024;
 const MAX_JSON_RESULT_BYTES: usize = MAX_AGENT_RUN_RESULT_BYTES;
 const MAX_JSON_INPUT_BYTES: usize = 1024 * 1024;
-const MORE_CURSOR_PREFIX: &str = "more: --cursor ";
 const RESULT_TOO_LARGE: &str = "agent result exceeds the output limit";
 const RUN_CURSOR_SEPARATOR: char = ':';
 const INPUT_TOO_LARGE: &str = "agent JSON input exceeds the size limit";
@@ -87,13 +85,6 @@ const STOP_HOST_ABOUT: &str =
     "End this repository's background agent run host and stop the runs it still has";
 const ATTACH_LONGEST_PAUSE: Duration = Duration::from_secs(1);
 const STOP_HOST_COMMAND: &str = "agent.stop-host";
-const HOST_STOPPED: &str = "Agent run host ended";
-const HOST_NOT_RUNNING: &str = "No agent run host is running for this repository";
-const OWNER_LOST_UNSETTLED: &str =
-    "the process of a run is gone and no agent run host could settle it";
-const LOG_ELSEWHERE: &str =
-    "The live output of this run is only available from the process that runs it.";
-const LOG_SKIPPED: &str = "bytes of older output are no longer available";
 const RUN_ABOUT: &str = "Inspect and control agent runs";
 const STATS_ABOUT: &str = "Summarize agent runs by type for this repository";
 const MODEL_ABOUT: &str = "Inspect and configure model accounts";
@@ -107,8 +98,6 @@ const LAUNCH_PROFILE_CLEAR_ABOUT: &str = "Clear the local-task launch override";
 const LAUNCH_PROFILE_JSON_HELP: &str = "JSON local-task launch override";
 const LAUNCH_PROFILE_SET_COMMAND: &str = "agent.launch-profile.set";
 const LAUNCH_PROFILE_CLEAR_COMMAND: &str = "agent.launch-profile.clear";
-const LAUNCH_PROFILE_SET_TEXT: &str = "local-task launch override saved\n";
-const LAUNCH_PROFILE_CLEAR_TEXT: &str = "local-task launch override cleared\n";
 const ENV_STATUS_ABOUT: &str = "Show the current environment snapshot and cache budget";
 const ENV_REBUILD_ABOUT: &str = "Invalidate the current environment snapshot for the next run";
 const ENV_PRUNE_ABOUT: &str = "Remove cached agent environment snapshots";
@@ -160,17 +149,10 @@ const START_COMMAND: &str = "agent.run.start";
 const SHOW_COMMAND: &str = "agent.run.show";
 const REPOSITORY_CONFLICT_LABEL: &str = "repository-conflict";
 const QUEUE_WAIT_LABEL: &str = "waiting";
-const QUEUE_WAIT_CAPACITY: &str = "for a free slot";
-const QUEUE_WAIT_REPOSITORY_BUSY: &str = "for another run in this repository";
-const QUEUE_WAIT_SIGN_INS_IN_USE: &str = "for a free sign-in";
-const QUEUE_WAIT_FORK_CONFIRMATION: &str = "for you to confirm the fork's code";
 const AGENT_CLI_EXITED_LABEL: &str = "agent-cli-exited";
 const CLI_EXIT_DIAGNOSTIC_LABEL: &str = "diagnostic";
 const CLI_STDERR_TAIL_LABEL: &str = "stderr-tail";
 const RELAY_END_LABEL: &str = "relay-end";
-const LEFTOVERS_ENDED_LABEL: &str = "The run stopped when GitVane closed. Processes it had left \
-    running were ended. Its log and changes are kept.";
-const APP_CLOSED_LABEL: &str = "The run stopped when GitVane closed. Its log and changes are kept.";
 const INBOX_RELAY_EXITED_LABEL: &str = "inbox-relay-exited";
 const EGRESS_DENIED_OVERFLOW_LABEL: &str = "egress-denied-overflow";
 const EGRESS_ALLOWED_OVERFLOW_LABEL: &str = "egress-allowed-overflow";
@@ -183,9 +165,6 @@ const DETAIL_COMMAND: &str = "agent.run.detail";
 const ATTACH_COMMAND: &str = "agent.run.attach";
 const LIST_COMMAND: &str = "agent.run.list";
 const STATS_COMMAND: &str = "agent.stats";
-const STATS_REPOSITORY_UNAVAILABLE: &str = "repository unavailable";
-const STATS_AMOUNT_NOT_REPORTED: &str = "amount not reported";
-const STATS_NOT_REPORTED: &str = "not reported";
 const STATS_USD_MICROS: u64 = 1_000_000;
 const STATS_USD_MICRO_DIGITS: usize = 6;
 const REPLAY_COMMAND: &str = "agent.run.replay";
@@ -197,7 +176,6 @@ const SESSION_COMMAND: &str = "agent.run.session";
 pub(crate) const OWNERS_COMMAND: &str = "agent.run.owners";
 const OWNER_FIELD_COMMAND: &str = "agent.run.owner-field";
 const OWNER_FIELD_UNAVAILABLE: &str = "unavailable";
-const OWNER_FIELD_ABSENT: &str = "field unavailable";
 const OWNER_FIELD_INVALID: &str = "invalid owner field";
 const OWNERSHIP_FIELDS: [(&str, OwnershipField); 6] = [
     ("path", OwnershipField::Path),
@@ -287,14 +265,14 @@ pub fn local_task_launch(command: LocalTaskLaunchCommand) -> Result<Output, Fail
         LocalTaskLaunchCommand::Set { profile } => (
             LAUNCH_PROFILE_SET_COMMAND,
             Some(workspace_runtime::agent_run_launch::parse_local_task_launch_override(&profile)?),
-            LAUNCH_PROFILE_SET_TEXT,
+            copy::AGENT_LAUNCH_SAVED,
         ),
         LocalTaskLaunchCommand::Clear => {
-            (LAUNCH_PROFILE_CLEAR_COMMAND, None, LAUNCH_PROFILE_CLEAR_TEXT)
+            (LAUNCH_PROFILE_CLEAR_COMMAND, None, copy::AGENT_LAUNCH_CLEARED)
         }
     };
     workspace_runtime::agent_run_launch::set_local_task_launch_override(&store, profile)?;
-    Output::new(name, &true, text.to_owned())
+    Output::new(name, &true, format!("{text}\n"))
 }
 
 #[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
@@ -346,7 +324,7 @@ async fn run_env(command: AgentEnvCommand, target: &Target) -> Result<Output, Fa
     let app_data = data_dir::app_data_dir()?;
     if command == AgentEnvCommand::Prune {
         let removed = prune_environment(&app_data)?;
-        return Output::new(ENV_PRUNE_COMMAND, &removed, format!("removed {removed} snapshots"));
+        return Output::new(ENV_PRUNE_COMMAND, &removed, copy::agent_snapshots_removed(removed));
     }
     let named = match &command {
         AgentEnvCommand::Hosts { revision } | AgentEnvCommand::ApproveHosts { revision, .. } => {
@@ -378,7 +356,7 @@ async fn run_env(command: AgentEnvCommand, target: &Target) -> Result<Output, Fa
         }
         AgentEnvCommand::Rebuild => {
             let key = rebuild_environment(&environment, &app_data)?;
-            Output::new(ENV_REBUILD_COMMAND, &key, format!("snapshot {key} invalidated"))
+            Output::new(ENV_REBUILD_COMMAND, &key, copy::agent_snapshot_invalidated(&key))
         }
         AgentEnvCommand::Hosts { .. } => {
             host_approval_output(ENV_HOSTS_COMMAND, &environment, &app_data, None)
@@ -622,8 +600,8 @@ async fn run_on_host(
 async fn stop_host(local: &Local) -> Result<Output, Failure> {
     let process = run_host::stop(local.common_directory()).await?;
     let text = match process {
-        Some(process) => format!("{HOST_STOPPED}\t{process}"),
-        None => HOST_NOT_RUNNING.to_owned(),
+        Some(process) => format!("{}\t{process}", copy::AGENT_HOST_STOPPED),
+        None => copy::AGENT_HOST_NOT_RUNNING.to_owned(),
     };
     bounded_output(STOP_HOST_COMMAND, &serde_json::json!({ "process": process }), text)
 }
@@ -752,9 +730,10 @@ async fn run_local(
             Ok(Some(host)) => {
                 return run_remote(command, &Target::Remote(Box::new(host)), source, json).await;
             }
-            Ok(None) => eprintln!("{OWNER_LOST_UNSETTLED}"),
+            Ok(None) => eprintln!("{}", copy::AGENT_OWNER_LOST),
             Err(error) => eprintln!(
-                "{OWNER_LOST_UNSETTLED}: {}",
+                "{}: {}",
+                copy::AGENT_OWNER_LOST,
                 crate::output::terminal_safe_field(&error.message())
             ),
         }
@@ -1092,7 +1071,7 @@ async fn attach(
         while let Some(log) = source.log(run_id, log_cursor).await? {
             log_cursor = Some(log.next);
             if log.skipped_bytes > 0 {
-                eprintln!("{} {LOG_SKIPPED}", log.skipped_bytes);
+                eprintln!("{}", copy::agent_log_skipped(log.skipped_bytes));
             }
             if log.text.is_empty() {
                 break;
@@ -1103,7 +1082,7 @@ async fn attach(
             return bounded_output(ATTACH_COMMAND, &detail.run, run_detail_line(&detail));
         }
         if log_cursor.is_none() && !log_elsewhere && matches!(source, RunSource::Store(_)) {
-            eprintln!("{LOG_ELSEWHERE}");
+            eprintln!("{}", copy::AGENT_LOG_ELSEWHERE);
             log_elsewhere = true;
         }
         tokio::time::sleep(pause).await;
@@ -1170,38 +1149,42 @@ fn stats_output(stats: &RepositoryAgentRunStatsOutcome) -> Result<Output, Failur
             .by_agent_type
             .iter()
             .map(|row| {
-                format!(
-                    "{:?}\t{} runs\t{} completed\t{} failed\t{} cancelled\t{} ms\t{} input tokens\t{} output tokens\t{} cached input tokens\t{} cache creation tokens\t{} / {} runs reported usage\t{}",
-                    row.kind,
-                    row.run_count,
-                    row.completed_count,
-                    row.failed_count,
-                    row.cancelled_count,
-                    row.total_duration_ms,
-                    reported_tokens(row.input_tokens),
-                    reported_tokens(row.output_tokens),
-                    reported_tokens(row.cached_input_tokens),
-                    reported_tokens(row.cache_creation_input_tokens),
-                    row.measured_usage_count,
-                    row.run_count,
-                    match row.cost_micros_usd {
-                        Some(cost) => format!(
-                            "${}.{:0width$} USD ({} / {} runs reported an amount)",
+                let cost = match row.cost_micros_usd {
+                    Some(cost) => copy::agent_stats_cost(
+                        format!(
+                            "${}.{:0width$}",
                             cost / STATS_USD_MICROS,
                             cost % STATS_USD_MICROS,
-                            row.measured_cost_count,
-                            row.run_count,
                             width = STATS_USD_MICRO_DIGITS
                         ),
-                        None => STATS_AMOUNT_NOT_REPORTED.to_owned(),
-                    }
-                )
+                        row.measured_cost_count,
+                        row.run_count,
+                    ),
+                    None => copy::AGENT_STATS_AMOUNT_NOT_REPORTED.to_owned(),
+                };
+                [
+                    format!("{:?}", row.kind),
+                    copy::agent_stats_runs(row.run_count),
+                    copy::agent_stats_completed(row.completed_count),
+                    copy::agent_stats_failed(row.failed_count),
+                    copy::agent_stats_cancelled(row.cancelled_count),
+                    format!("{} ms", row.total_duration_ms),
+                    copy::agent_stats_input_tokens(reported_tokens(row.input_tokens)),
+                    copy::agent_stats_output_tokens(reported_tokens(row.output_tokens)),
+                    copy::agent_stats_cached_tokens(reported_tokens(row.cached_input_tokens)),
+                    copy::agent_stats_cache_creation(reported_tokens(
+                        row.cache_creation_input_tokens,
+                    )),
+                    copy::agent_stats_reported_usage(row.measured_usage_count, row.run_count),
+                    cost,
+                ]
+                .join("\t")
             })
             .chain(ready.by_agent.iter().map(agent_tool_line))
             .collect::<Vec<_>>()
             .join("\n"),
         RepositoryAgentRunStatsOutcome::RepositoryUnavailable => {
-            STATS_REPOSITORY_UNAVAILABLE.to_owned()
+            copy::AGENT_STATS_REPOSITORY_UNAVAILABLE.to_owned()
         }
     };
     bounded_output(STATS_COMMAND, stats, text)
@@ -1211,28 +1194,26 @@ fn agent_tool_line(row: &AgentToolRunStats) -> String {
     let agent = row.agent.map(|agent| format!("{agent:?}"));
     let named = |name: Option<String>| match name {
         Some(name) => name.escape_debug().to_string(),
-        None => STATS_NOT_REPORTED.to_owned(),
+        None => copy::AGENT_STATS_NOT_REPORTED.to_owned(),
     };
-    format!(
-        "{}\t{}\t{} runs\t{} finished\t{} completed\t{} ms\t{} in a pull request\t{} merged\t{} edited after the run ({} / {} merged runs known)",
+    [
         named(agent),
         named(row.provider.clone()),
-        row.run_count,
-        row.finished_count,
-        row.completed_count,
-        row.total_duration_ms,
-        row.delivered_count,
-        row.merged_count,
-        row.edited_count,
-        row.edit_known_count,
-        row.merged_count,
-    )
+        copy::agent_stats_runs(row.run_count),
+        copy::agent_stats_finished(row.finished_count),
+        copy::agent_stats_completed(row.completed_count),
+        format!("{} ms", row.total_duration_ms),
+        copy::agent_stats_in_pull_request(row.delivered_count),
+        copy::agent_stats_merged(row.merged_count),
+        copy::agent_stats_edited(row.edited_count, row.edit_known_count, row.merged_count),
+    ]
+    .join("\t")
 }
 
 fn reported_tokens(tokens: Option<u64>) -> String {
     match tokens {
         Some(tokens) => tokens.to_string(),
-        None => STATS_NOT_REPORTED.to_owned(),
+        None => copy::AGENT_STATS_NOT_REPORTED.to_owned(),
     }
 }
 
@@ -1253,7 +1234,7 @@ fn validated_output(output: &AgentRunOutput) -> Result<Output, Failure> {
 fn working_output(log: Option<&AgentRunLog>) -> Result<Output, Failure> {
     let text = match log {
         Some(log) => crate::output::terminal_safe(&log.text),
-        None => LOG_ELSEWHERE.to_owned(),
+        None => copy::AGENT_LOG_ELSEWHERE.to_owned(),
     };
     Output::new(OUTPUT_COMMAND, &log, text)
 }
@@ -1265,27 +1246,29 @@ fn changes_output(changes: &AgentRunChanges) -> Result<Output, Failure> {
                 Some(lines) => lines.to_string(),
                 None => "?".to_owned(),
             };
-            let mut text = format!(
-                "start {}: {} files, +{} -{}",
-                changes.start_commit, changes.total_files, changes.added, changes.removed
+            let mut text = copy::agent_changes_start(
+                &changes.start_commit,
+                changes.total_files,
+                changes.added,
+                changes.removed,
             );
             if changes.files_cut {
-                text.push_str(" (cut, totals are partial)");
+                text.push_str(&format!(" {}", copy::AGENT_CHANGES_CUT));
             }
             if changes.commits_cut {
-                text.push_str(" (commit list cut)");
+                text.push_str(&format!(" {}", copy::AGENT_CHANGES_COMMITS_CUT));
             }
             match changes.uncommitted {
-                Some(true) => text.push_str(", not all committed"),
+                Some(true) => text.push_str(&format!(", {}", copy::AGENT_CHANGES_UNCOMMITTED)),
                 Some(false) => {}
-                None => text.push_str(", commits not readable until the turn ends"),
+                None => text.push_str(&format!(", {}", copy::AGENT_CHANGES_COMMITS_UNREADABLE)),
             }
             for commit in &changes.commits {
                 text.push_str(&format!("\ncommit {} {}", commit.short_id, commit.subject));
             }
             for file in &changes.files {
                 let lines = if file.binary {
-                    "binary".to_owned()
+                    copy::AGENT_CHANGES_BINARY.to_owned()
                 } else {
                     format!("+{} -{}", count(file.added), count(file.removed))
                 };
@@ -1294,9 +1277,9 @@ fn changes_output(changes: &AgentRunChanges) -> Result<Output, Failure> {
             text
         }
         AgentRunChanges::NoLongerAvailable { reason } => {
-            format!("changes are not available: {reason:?}")
+            copy::agent_changes_gone(format!("{reason:?}"))
         }
-        AgentRunChanges::NotReadInTime => "changes could not be read in time".to_owned(),
+        AgentRunChanges::NotReadInTime => copy::AGENT_CHANGES_NOT_READ.to_owned(),
     };
     bounded_output(CHANGES_COMMAND, changes, text)
 }
@@ -1656,7 +1639,7 @@ fn waiting_reason(
 ) -> Option<&'static str> {
     known_choice
         .filter(|choice| is_queued_waiting_for_choice(run.state, *choice))
-        .map(|_| WAITING_FOR_CHOICE_REASON)
+        .map(|_| copy::AGENT_WAITING_FOR_CHOICE.as_str())
 }
 
 fn run_line(run: &AgentRun, repository_choice: Option<Option<RepositoryAgentChoice>>) -> String {
@@ -1855,7 +1838,7 @@ fn owner_field_result_output(result: OwnershipFieldResult) -> Result<Output, Fai
         OwnershipFieldResult::RepositoryUnavailable { repository_path } => {
             format!("{OWNER_FIELD_UNAVAILABLE}\t{}", field(repository_path))
         }
-        OwnershipFieldResult::FieldUnavailable { .. } => OWNER_FIELD_ABSENT.to_owned(),
+        OwnershipFieldResult::FieldUnavailable { .. } => copy::AGENT_OWNER_FIELD_ABSENT.to_owned(),
         OwnershipFieldResult::WorktreeUnavailable | OwnershipFieldResult::Changed { .. } => {
             OWNER_FIELD_UNAVAILABLE.to_owned()
         }
@@ -1878,8 +1861,8 @@ fn parse_ownership_field(value: &str) -> Result<OwnershipField, String> {
 
 fn paged_text(text: String, next_cursor: Option<&str>) -> String {
     match next_cursor {
-        Some(cursor) if text.is_empty() => format!("{MORE_CURSOR_PREFIX}{cursor}"),
-        Some(cursor) => format!("{text}\n{MORE_CURSOR_PREFIX}{cursor}"),
+        Some(cursor) if text.is_empty() => copy::agent_more_cursor(cursor),
+        Some(cursor) => format!("{text}\n{}", copy::agent_more_cursor(cursor)),
         None => text,
     }
 }
@@ -1913,10 +1896,10 @@ fn run_detail_line(detail: &AgentRunDetail) -> String {
     }
     if let Some(wait) = detail.queue_wait {
         let reason = match wait {
-            AgentRunQueueWait::Capacity => QUEUE_WAIT_CAPACITY,
-            AgentRunQueueWait::RepositoryBusy => QUEUE_WAIT_REPOSITORY_BUSY,
-            AgentRunQueueWait::SignInsInUse => QUEUE_WAIT_SIGN_INS_IN_USE,
-            AgentRunQueueWait::ForkConfirmation => QUEUE_WAIT_FORK_CONFIRMATION,
+            AgentRunQueueWait::Capacity => copy::AGENT_WAIT_CAPACITY,
+            AgentRunQueueWait::RepositoryBusy => copy::AGENT_WAIT_REPOSITORY_BUSY,
+            AgentRunQueueWait::SignInsInUse => copy::AGENT_WAIT_SIGN_INS,
+            AgentRunQueueWait::ForkConfirmation => copy::AGENT_WAIT_FORK,
         };
         line.push_str(&format!("\n{QUEUE_WAIT_LABEL}\t{reason}"));
     }
@@ -1953,10 +1936,10 @@ fn detail_text(detail: &AgentRunDetail) -> String {
             lines.push(views::sanitize(&cause.to_string()));
         }
         Some(shared_types::agent_runtime::RunFailure::AppClosedLeftoversEnded) => {
-            lines.push(LEFTOVERS_ENDED_LABEL.to_owned());
+            lines.push(copy::AGENT_LEFTOVERS_ENDED.to_owned());
         }
         Some(shared_types::agent_runtime::RunFailure::AppClosed) => {
-            lines.push(APP_CLOSED_LABEL.to_owned());
+            lines.push(copy::AGENT_APP_CLOSED.to_owned());
         }
         Some(shared_types::agent_runtime::RunFailure::InboxRelayExited { reason }) => {
             lines.push(INBOX_RELAY_EXITED_LABEL.to_owned());
@@ -2100,7 +2083,6 @@ const LEASE_LIST_COMMAND: &str = "agent.lease.list";
 const LEASE_BREAK_COMMAND: &str = "agent.lease.break";
 const LEASE_REPAIR_COMMAND: &str = "agent.lease.repair";
 const LEASE_ABOUT: &str = "Inspect agent leases and repair local repository lease state";
-const BREAK_REQUESTED: &str = "lease break requested\n";
 
 #[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
 pub enum AgentLeaseCommand {
@@ -2138,7 +2120,11 @@ async fn run_lease(command: AgentLeaseCommand, target: &Target) -> Result<Output
         }
         AgentLeaseCommand::Break { lease_id } => {
             target.break_agent_lease(&lease_id).await?;
-            Output::new(LEASE_BREAK_COMMAND, &BrokenLease { lease_id }, BREAK_REQUESTED.to_owned())
+            Output::new(
+                LEASE_BREAK_COMMAND,
+                &BrokenLease { lease_id },
+                format!("{}\n", copy::AGENT_LEASE_BREAK_REQUESTED),
+            )
         }
         AgentLeaseCommand::Repair { dry_run } => {
             let local = target.local()?;
@@ -2151,9 +2137,9 @@ async fn run_lease(command: AgentLeaseCommand, target: &Target) -> Result<Output
                 RepositoryLeaseDiagnosis::HalfRemoved => "half_removed",
             };
             let action = if outcome.repaired { "repaired" } else { "unchanged" };
-            let mut line = format!("Lease control: {diagnosis}; {action}");
+            let mut line = copy::agent_lease_control(diagnosis, action);
             if let Some(backup) = &outcome.backup {
-                line.push_str(&format!("; backup: {}", backup.display()));
+                line.push_str(&format!("; {}", copy::agent_lease_backup(backup.display())));
             }
             line.push('\n');
             Output::new(LEASE_REPAIR_COMMAND, &outcome, line)

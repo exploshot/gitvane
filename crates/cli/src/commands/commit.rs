@@ -1,5 +1,6 @@
 use super::git::warn_rewrite;
 use crate::commands::insights;
+use crate::copy;
 use crate::parse_text;
 use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
@@ -11,6 +12,7 @@ use shared_types::commit_suggestion::CommitSuggestionHintKind;
 use shared_types::{
     CommitIdentity, CommitRequest, DestructiveOperation, MessageAvailability, MessageWarning,
 };
+use texts::Text;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::ReadOperation;
 
@@ -35,11 +37,6 @@ const INVALID_DATE_ENV: &str = "commit date environment value is not UTF-8";
 const INVALID_IDENTITY_ENV: &str = "commit identity environment value is not UTF-8";
 pub(super) const AUTHOR_NAME_ENV: &str = "GIT_AUTHOR_NAME";
 pub(super) const AUTHOR_EMAIL_ENV: &str = "GIT_AUTHOR_EMAIL";
-const LINT_UNAVAILABLE: &str = "Commit-message guidance unavailable";
-const SUBJECT_TOO_LONG: &str = "subject exceeds the repository length guideline";
-const EXPECTED_CONVENTIONAL: &str = "repository usually uses conventional subjects";
-const EXPECTED_TICKET_PREFIX: &str = "repository usually starts subjects with a ticket key";
-const EXPECTED_TICKET_SUFFIX: &str = "repository usually ends subjects with a ticket key";
 const MESSAGE_REQUIRED: &str = "--message is required unless --amend or --suggest is given";
 const SUGGEST_HELP: &str = "Suggest a commit message from the staged change; a person must confirm it in a terminal before it is committed, --yes never does. Never offered to agents";
 const SUGGEST_HINT_HELP: &str = "Typed text to guide the suggestion; requires --suggest";
@@ -206,8 +203,11 @@ pub async fn run(mut args: CommitArgs, target: &Target) -> Result<Output, Failur
             Ok(report) if report.availability == MessageAvailability::Available => {
                 (Some(report), None)
             }
-            Ok(_) => (None, Some(LINT_UNAVAILABLE.to_owned())),
-            Err(error) => (None, Some(format!("{LINT_UNAVAILABLE}: {}", error.message()))),
+            Ok(_) => (None, Some(copy::COMMIT_LINT_UNAVAILABLE.to_owned())),
+            Err(error) => {
+                let failure = format!("{}: {}", copy::COMMIT_LINT_UNAVAILABLE, error.message());
+                (None, Some(failure))
+            }
         }
     } else {
         (None, None)
@@ -218,9 +218,13 @@ pub async fn run(mut args: CommitArgs, target: &Target) -> Result<Output, Failur
     if let Some(report) = lint
         && !report.warnings.is_empty()
     {
-        let warning = format!(
-            "Commit message: {}",
-            report.warnings.iter().map(warning_text).collect::<Vec<_>>().join("; ")
+        let warning = copy::commit_message_warnings(
+            report
+                .warnings
+                .iter()
+                .map(|warning| warning_text(warning).as_str())
+                .collect::<Vec<_>>()
+                .join("; "),
         );
         output = output.with_warning(Some(warning.clone()));
         output.text.push_str(&format!("{warning}\n"));
@@ -232,12 +236,12 @@ pub async fn run(mut args: CommitArgs, target: &Target) -> Result<Output, Failur
     Ok(output)
 }
 
-fn warning_text(warning: &MessageWarning) -> &'static str {
+fn warning_text(warning: &MessageWarning) -> Text {
     match warning {
-        MessageWarning::SubjectTooLong => SUBJECT_TOO_LONG,
-        MessageWarning::ExpectedConventional => EXPECTED_CONVENTIONAL,
-        MessageWarning::ExpectedTicketPrefix => EXPECTED_TICKET_PREFIX,
-        MessageWarning::ExpectedTicketSuffix => EXPECTED_TICKET_SUFFIX,
+        MessageWarning::SubjectTooLong => copy::COMMIT_SUBJECT_TOO_LONG,
+        MessageWarning::ExpectedConventional => copy::COMMIT_EXPECTED_CONVENTIONAL,
+        MessageWarning::ExpectedTicketPrefix => copy::COMMIT_EXPECTED_TICKET_PREFIX,
+        MessageWarning::ExpectedTicketSuffix => copy::COMMIT_EXPECTED_TICKET_SUFFIX,
     }
 }
 

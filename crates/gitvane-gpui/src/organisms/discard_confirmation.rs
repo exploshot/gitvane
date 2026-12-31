@@ -86,7 +86,7 @@ pub fn consequence_confirmation(
         ids,
         text,
         consequence,
-        (ButtonKind::Secondary, copy::CANCEL, None),
+        (ButtonKind::Secondary, copy::CANCEL.as_str(), None),
         shortcut_enabled,
         on_confirm,
         on_cancel,
@@ -99,16 +99,16 @@ pub fn unsent_confirmation(
     on_keep: ClickHandler,
 ) -> AnyElement {
     let question = ManagementConfirmation {
-        title: copy::REVIEW_UNSENT_TITLE,
-        warning: copy::REVIEW_UNSENT_WARNING,
-        confirm: copy::REVIEW_UNSENT_DISCARD,
+        title: copy::REVIEW_UNSENT_TITLE.as_str(),
+        warning: copy::REVIEW_UNSENT_WARNING.as_str(),
+        confirm: copy::REVIEW_UNSENT_DISCARD.as_str(),
         subject,
     };
     modal_around(labelled_confirmation(
         REVIEW_UNSENT_CONFIRMATION,
         &question,
         &ConsequenceView::none(),
-        (ButtonKind::Secondary, copy::REVIEW_UNSENT_KEEP, None),
+        (ButtonKind::Secondary, copy::REVIEW_UNSENT_KEEP.as_str(), None),
         false,
         on_discard,
         on_keep,

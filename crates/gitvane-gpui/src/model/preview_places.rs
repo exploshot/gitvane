@@ -38,7 +38,7 @@ pub enum PreviewViewport {
 impl PreviewViewport {
     pub const ALL: [Self; 3] = [Self::Panel, Self::Tablet, Self::Phone];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> ::texts::Text {
         match self {
             Self::Panel => copy::PREVIEW_VIEWPORT_PANEL,
             Self::Tablet => copy::PREVIEW_VIEWPORT_TABLET,

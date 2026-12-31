@@ -17,87 +17,94 @@ impl ReviewView {
         self.files_settled = false;
         self.load_drafts(cx);
         self.loading = true;
-        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
+        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED.as_str(), cx) else {
             self.loading = false;
             self.model.fail(generation);
             return;
         };
         let answered = keychain_answer_count();
         let loading = self.runtime.provider_review(repository, self.model.target().number);
-        self.spawn_tracked(copy::JOB_LOADING_REVIEW, loading, cx, move |view, outcome, cx| {
-            if view.model.admits(generation) {
-                view.loading = false;
-                view.blocked = match &outcome {
-                    Err(Error::CredentialStoreUnavailable { reason }) => Some(*reason),
-                    _ => None,
-                };
-                if view.blocked.is_some() && keychain_answer_count() != answered {
-                    view.load(cx);
-                    return;
-                }
-            }
-            match outcome {
-                Ok(detail) => {
-                    let diagnostics: Vec<String> = detail
-                        .diagnostics
-                        .iter()
-                        .map(|diagnostic| diagnostic.message.clone())
-                        .collect();
-                    let applied = view.model.apply(generation, detail);
-                    if !matches!(applied, Ok(false)) {
-                        view.report_diagnostics(
-                            REVIEW_DIAGNOSTICS_GROUP,
-                            copy::REVIEW_DIAGNOSTICS,
-                            &diagnostics,
-                            cx,
-                        );
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW.as_str(),
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if view.model.admits(generation) {
+                    view.loading = false;
+                    view.blocked = match &outcome {
+                        Err(Error::CredentialStoreUnavailable { reason }) => Some(*reason),
+                        _ => None,
+                    };
+                    if view.blocked.is_some() && keychain_answer_count() != answered {
+                        view.load(cx);
+                        return;
                     }
-                    match applied {
-                        Ok(true) => {
-                            view.refresh_check_detail(cx);
-                            view.select(0, cx);
-                            view.sync_blame(cx);
-                            view.constellation.set_drawable(HashSet::new());
-                            view.absorb_files(0, cx);
-                            view.settle_drafts_if_behind(cx);
-                            view.reconcile_constellation_head(cx);
-                            view.load_comments(generation, cx);
-                            view.load_review_marks(false, cx);
-                            view.load_stored_issues(generation, cx);
-                            view.load_linked_repository(cx);
-                            view.load_status(generation, 0, cx);
-                            view.refresh_merge_options(true, cx);
+                }
+                match outcome {
+                    Ok(detail) => {
+                        let diagnostics: Vec<String> = detail
+                            .diagnostics
+                            .iter()
+                            .map(|diagnostic| diagnostic.message.clone())
+                            .collect();
+                        let applied = view.model.apply(generation, detail);
+                        if !matches!(applied, Ok(false)) {
+                            view.report_diagnostics(
+                                REVIEW_DIAGNOSTICS_GROUP,
+                                copy::REVIEW_DIAGNOSTICS,
+                                &diagnostics,
+                                cx,
+                            );
                         }
-                        Ok(false) => {}
-                        Err(error) => view.report(copy::REVIEW_DIFF_FAILED, &error, cx),
+                        match applied {
+                            Ok(true) => {
+                                view.refresh_check_detail(cx);
+                                view.select(0, cx);
+                                view.sync_blame(cx);
+                                view.constellation.set_drawable(HashSet::new());
+                                view.absorb_files(0, cx);
+                                view.settle_drafts_if_behind(cx);
+                                view.reconcile_constellation_head(cx);
+                                view.load_comments(generation, cx);
+                                view.load_review_marks(false, cx);
+                                view.load_stored_issues(generation, cx);
+                                view.load_linked_repository(cx);
+                                view.load_status(generation, 0, cx);
+                                view.refresh_merge_options(true, cx);
+                            }
+                            Ok(false) => {}
+                            Err(error) => {
+                                view.report(copy::REVIEW_DIFF_FAILED.as_str(), &error, cx)
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        if view.model.fail(generation) {
+                            view.report(copy::REVIEW_LOAD_FAILED.as_str(), &error, cx);
+                        }
                     }
                 }
-                Err(error) => {
-                    if view.model.fail(generation) {
-                        view.report(copy::REVIEW_LOAD_FAILED, &error, cx);
-                    }
-                }
-            }
-        });
+            },
+        );
         cx.notify();
     }
 
     pub(super) fn retry_sign_in(&mut self, cx: &mut Context<Self>) {
         let asking = self.runtime.ask_keychain_again();
-        self.spawn_tracked(copy::JOB_LOADING_REVIEW, asking, cx, |view, outcome, cx| {
+        self.spawn_tracked(copy::JOB_LOADING_REVIEW.as_str(), asking, cx, |view, outcome, cx| {
             if let Err(error) = outcome {
-                view.report(copy::ACCOUNTS_LOAD_FAILED, &error, cx);
+                view.report(copy::ACCOUNTS_LOAD_FAILED.as_str(), &error, cx);
             }
         });
     }
 
     fn load_status(&mut self, generation: u64, attempt: u32, cx: &mut Context<Self>) {
-        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
+        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED.as_str(), cx) else {
             return;
         };
         let loading = self.runtime.provider_review_status(repository, self.model.target().number);
         self.spawn_tracked(
-            copy::JOB_LOADING_REVIEW_STATUS,
+            copy::JOB_LOADING_REVIEW_STATUS.as_str(),
             loading,
             cx,
             move |view, outcome, cx| match outcome {
@@ -122,13 +129,13 @@ impl ReviewView {
                             let moved = Error::Validation {
                                 reason: copy::REVIEW_STATUS_HEAD_MOVED.to_owned(),
                             };
-                            view.report(copy::REVIEW_LOAD_FAILED, &moved, cx);
+                            view.report(copy::REVIEW_LOAD_FAILED.as_str(), &moved, cx);
                         }
                     }
                 }
                 Err(error) => {
                     if view.model.admits(generation) {
-                        view.report(copy::REVIEW_LOAD_FAILED, &error, cx);
+                        view.report(copy::REVIEW_LOAD_FAILED.as_str(), &error, cx);
                     }
                 }
             },
@@ -149,8 +156,12 @@ impl ReviewView {
 
     pub(super) fn report_lost_edits(&mut self, lost: Vec<String>, cx: &mut Context<Self>) {
         for text in lost {
-            let reason = format!("{}: {text}", copy::REVIEW_DRAFT_EDIT_GONE);
-            self.report(copy::REVIEW_DRAFT_EDIT_DROPPED, &Error::Validation { reason }, cx);
+            let reason = format!("{}: {text}", copy::REVIEW_DRAFT_EDIT_GONE.as_str());
+            self.report(
+                copy::REVIEW_DRAFT_EDIT_DROPPED.as_str(),
+                &Error::Validation { reason },
+                cx,
+            );
         }
     }
 
@@ -173,7 +184,7 @@ impl ReviewView {
                 cx.notify();
             }
             Err(Error::RecordNotFound { .. }) => {}
-            Err(error) => view.report(copy::OUTBOX_LOAD_FAILED, &error, cx),
+            Err(error) => view.report(copy::OUTBOX_LOAD_FAILED.as_str(), &error, cx),
         });
     }
 
@@ -185,7 +196,7 @@ impl ReviewView {
         let review = self.model.target().workspace_review();
         let loading = self.runtime.load_review_drafts(review, self.current_head());
         self.spawn_tracked(
-            copy::JOB_LOADING_REVIEW_DRAFTS,
+            copy::JOB_LOADING_REVIEW_DRAFTS.as_str(),
             loading,
             cx,
             move |view, outcome, cx| match outcome {
@@ -194,7 +205,7 @@ impl ReviewView {
                     if view.drafts.new_failure(unsettled.as_ref())
                         && let Some(error) = unsettled
                     {
-                        view.report(copy::REVIEW_DRAFT_PLACE_FAILED, &error, cx);
+                        view.report(copy::REVIEW_DRAFT_PLACE_FAILED.as_str(), &error, cx);
                     }
                     match view.drafts.apply(generation, snapshot) {
                         Ok(lost) => {
@@ -203,13 +214,13 @@ impl ReviewView {
                         }
                         Err(error) => {
                             view.drafts.fail(generation);
-                            view.report(copy::REVIEW_DRAFT_MARKS_FAILED, &error, cx);
+                            view.report(copy::REVIEW_DRAFT_MARKS_FAILED.as_str(), &error, cx);
                         }
                     }
                 }
                 Err(error) => {
                     if view.drafts.fail(generation) {
-                        view.report(copy::REVIEW_DRAFTS_LOAD_FAILED, &error, cx);
+                        view.report(copy::REVIEW_DRAFTS_LOAD_FAILED.as_str(), &error, cx);
                     }
                 }
             },
@@ -239,7 +250,7 @@ impl ReviewView {
     }
 
     fn stream_snapshot_files(&mut self, generation: u64, cx: &mut Context<Self>) {
-        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
+        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED.as_str(), cx) else {
             self.files_settled = true;
             self.load_dependencies(cx);
             return;
@@ -305,7 +316,7 @@ impl ReviewView {
         if self.checks_opening == Some(generation) {
             return;
         }
-        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
+        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED.as_str(), cx) else {
             return;
         };
         let opening = self.runtime.open_review_stream(
@@ -438,7 +449,7 @@ impl ReviewView {
                     let admitted = view.update(cx, |view, cx| {
                         let admitted = view.model.admits(generation);
                         if admitted && files_failure_reportable(&error, view.model.file_count()) {
-                            view.report(copy::REVIEW_FILES_FAILED, &error, cx);
+                            view.report(copy::REVIEW_FILES_FAILED.as_str(), &error, cx);
                         }
                         admitted
                     });
@@ -521,7 +532,7 @@ impl ReviewView {
             self.jobs.update(cx, |jobs, cx| jobs.report(job, loaded, total, cx))
         });
         if let Err(error) = reported {
-            self.report(copy::REVIEW_FILES_FAILED, &error, cx);
+            self.report(copy::REVIEW_FILES_FAILED.as_str(), &error, cx);
         }
     }
 
@@ -556,11 +567,11 @@ impl ReviewView {
                     return self.refresh(cx);
                 }
                 let moved = Error::Validation { reason: copy::REVIEW_FILES_HEAD_MOVED.to_owned() };
-                self.report(copy::REVIEW_FILES_FAILED, &moved, cx);
+                self.report(copy::REVIEW_FILES_FAILED.as_str(), &moved, cx);
             }
             Ok(_) => self.complete_streamed_files(cx),
             Err(error) if files_failure_reportable(&error, self.model.file_count()) => {
-                self.report(copy::REVIEW_FILES_FAILED, &error, cx);
+                self.report(copy::REVIEW_FILES_FAILED.as_str(), &error, cx);
             }
             Err(_) => {}
         }
@@ -620,7 +631,7 @@ impl ReviewView {
             Ok((base, files))
         };
         self.spawn_tracked(
-            copy::JOB_LOADING_REVIEW_FILES,
+            copy::JOB_LOADING_REVIEW_FILES.as_str(),
             loading,
             cx,
             move |view, outcome, cx| {
@@ -637,7 +648,7 @@ impl ReviewView {
                         tracing::warn!(%error, "{LOCAL_REVIEW_FILES_FALLBACK}");
                         view.stream_snapshot_files(generation, cx)
                     }
-                    Err(error) => view.report(copy::REVIEW_FILES_FAILED, &error, cx),
+                    Err(error) => view.report(copy::REVIEW_FILES_FAILED.as_str(), &error, cx),
                 }
             },
         );
@@ -663,7 +674,7 @@ impl ReviewView {
         let generation = self.model.generation();
         let loading = self.runtime.review_repository_path(self.model.target().workspace_review());
         self.spawn_model_tracked(
-            copy::JOB_LOADING_REVIEW_REPOSITORY,
+            copy::JOB_LOADING_REVIEW_REPOSITORY.as_str(),
             generation,
             loading,
             cx,
@@ -699,7 +710,7 @@ impl ReviewView {
                         view.stack = ReviewStackNav::Failed;
                         view.agent_runs.clear();
                         view.ownership.reset();
-                        view.report(copy::REVIEW_REPOSITORY_LOAD_FAILED, &error, cx);
+                        view.report(copy::REVIEW_REPOSITORY_LOAD_FAILED.as_str(), &error, cx);
                     }
                 }
                 view.load_remaining_files(generation, cx);
@@ -715,16 +726,21 @@ impl ReviewView {
         };
         let key = self.model.target().key();
         let loading = self.runtime.automatic_review(path, self.model.target());
-        self.spawn_tracked(copy::JOB_LOADING_NOTES, loading, cx, move |view, outcome, cx| {
-            if view.model.target().key() != key {
-                return;
-            }
-            match outcome {
-                Ok(notes) => view.notes = notes,
-                Err(error) => view.report(copy::NOTES_LOAD_FAILED, &error, cx),
-            }
-            cx.notify();
-        });
+        self.spawn_tracked(
+            copy::JOB_LOADING_NOTES.as_str(),
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if view.model.target().key() != key {
+                    return;
+                }
+                match outcome {
+                    Ok(notes) => view.notes = notes,
+                    Err(error) => view.report(copy::NOTES_LOAD_FAILED.as_str(), &error, cx),
+                }
+                cx.notify();
+            },
+        );
     }
 
     pub(super) fn note_action(&mut self, action: NoteAction, cx: &mut Context<Self>) {
@@ -746,12 +762,12 @@ impl ReviewView {
                     reviews,
                 );
                 self.spawn_tracked(
-                    copy::JOB_REOPENING_REVIEW,
+                    copy::JOB_REOPENING_REVIEW.as_str(),
                     reopening,
                     cx,
                     |view, outcome, cx| match outcome {
                         Ok(()) => announce_review_change(cx),
-                        Err(error) => view.report(copy::REVIEW_AGAIN_FAILED, &error, cx),
+                        Err(error) => view.report(copy::REVIEW_AGAIN_FAILED.as_str(), &error, cx),
                     },
                 );
             }
@@ -764,12 +780,15 @@ impl ReviewView {
                     notes.pull_request.clone(),
                     finding,
                 );
-                self.spawn_tracked(copy::JOB_HIDING_NOTE, hiding, cx, |view, outcome, cx| {
-                    match outcome {
+                self.spawn_tracked(
+                    copy::JOB_HIDING_NOTE.as_str(),
+                    hiding,
+                    cx,
+                    |view, outcome, cx| match outcome {
                         Ok(()) => announce_review_change(cx),
-                        Err(error) => view.report(copy::NOTE_HIDE_FAILED, &error, cx),
-                    }
-                });
+                        Err(error) => view.report(copy::NOTE_HIDE_FAILED.as_str(), &error, cx),
+                    },
+                );
             }
         }
     }
@@ -786,7 +805,7 @@ impl ReviewView {
             Ok((local, remote.await))
         };
         self.spawn_model_tracked(
-            copy::JOB_LOADING_REVIEW_STACK,
+            copy::JOB_LOADING_REVIEW_STACK.as_str(),
             generation,
             loading,
             cx,
@@ -795,7 +814,7 @@ impl ReviewView {
                     let remote = match remote {
                         Ok(stacks) => stacks,
                         Err(error) => {
-                            view.report(copy::REVIEW_STACK_LOAD_FAILED, &error, cx);
+                            view.report(copy::REVIEW_STACK_LOAD_FAILED.as_str(), &error, cx);
                             Vec::new()
                         }
                     };
@@ -809,7 +828,7 @@ impl ReviewView {
                 }
                 Err(error) => {
                     view.stack = ReviewStackNav::Failed;
-                    view.report(copy::REVIEW_STACK_LOAD_FAILED, &error, cx);
+                    view.report(copy::REVIEW_STACK_LOAD_FAILED.as_str(), &error, cx);
                 }
             },
         );
@@ -825,27 +844,38 @@ impl ReviewView {
             PullRequestRef::Head(head),
             self.agent_runs.stamp(),
         );
-        self.spawn_tracked(copy::JOB_LOADING_REVIEW_RUNS, loading, cx, move |view, outcome, cx| {
-            if !view.model.admits(generation) {
-                return;
-            }
-            match outcome {
-                Ok(None) => {}
-                Ok(Some(found)) => {
-                    if let Some(count) = view.agent_runs.settle(found) {
-                        view.messages.update(cx, |messages, cx| {
-                            let text = copy::review_runs_unreadable(count);
-                            messages.push_severity(MessageSeverity::Warning, text, None, None, cx)
-                        });
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_RUNS.as_str(),
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if !view.model.admits(generation) {
+                    return;
+                }
+                match outcome {
+                    Ok(None) => {}
+                    Ok(Some(found)) => {
+                        if let Some(count) = view.agent_runs.settle(found) {
+                            view.messages.update(cx, |messages, cx| {
+                                let text = copy::review_runs_unreadable(count);
+                                messages.push_severity(
+                                    MessageSeverity::Warning,
+                                    text,
+                                    None,
+                                    None,
+                                    cx,
+                                )
+                            });
+                        }
+                    }
+                    Err(error) => {
+                        view.agent_runs.clear();
+                        view.report(copy::REVIEW_RUNS_LOAD_FAILED.as_str(), &error, cx);
                     }
                 }
-                Err(error) => {
-                    view.agent_runs.clear();
-                    view.report(copy::REVIEW_RUNS_LOAD_FAILED, &error, cx);
-                }
-            }
-            cx.notify();
-        });
+                cx.notify();
+            },
+        );
     }
 
     pub(super) fn load_join_gate(&self, cx: &mut Context<Self>) {
@@ -856,7 +886,7 @@ impl ReviewView {
         let wanted = Some(stack.as_str().to_owned());
         let loading = self.runtime.read_stacks(linked.path.clone(), wanted);
         self.spawn_tracked(
-            copy::JOB_LOADING_REVIEW_STACK,
+            copy::JOB_LOADING_REVIEW_STACK.as_str(),
             loading,
             cx,
             move |view, outcome, cx| {
@@ -865,7 +895,7 @@ impl ReviewView {
                 }
                 match outcome {
                     Ok(read) => view.stack.apply_gate(&stack, &read, view.model.target()),
-                    Err(error) => view.report(copy::REVIEW_STACK_LOAD_FAILED, &error, cx),
+                    Err(error) => view.report(copy::REVIEW_STACK_LOAD_FAILED.as_str(), &error, cx),
                 }
             },
         );
@@ -876,13 +906,16 @@ impl ReviewView {
         let (subscription, loading) =
             self.runtime.ownership_gaps(path.clone(), ownership_window_start());
         self.ownership_subscription = Some(subscription);
-        self.spawn_tracked(copy::JOB_LOADING_OWNERSHIP, loading, cx, move |view, outcome, cx| {
-            match view.ownership.apply(generation, outcome) {
+        self.spawn_tracked(
+            copy::JOB_LOADING_OWNERSHIP.as_str(),
+            loading,
+            cx,
+            move |view, outcome, cx| match view.ownership.apply(generation, outcome) {
                 OwnershipEffect::Stale | OwnershipEffect::Settled | OwnershipEffect::Building => {}
                 OwnershipEffect::Unavailable(reason) => view.messages.update(cx, |messages, cx| {
                     messages.report_ownership_unavailable(&path, reason, cx);
                 }),
-            }
-        });
+            },
+        );
     }
 }

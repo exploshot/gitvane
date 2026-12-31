@@ -1,0 +1,11 @@
+remote-fetch-by-hand = Nur von Hand
+remote-fetch-allowed = Wird automatisch gefetcht, wie erlaubt
+remote-fetch-changed = Fragt erneut: was ausgeführt würde, hat sich geändert
+remote-fetch-automatic = Wird automatisch gefetcht
+remote-fetch-waits = Wartet auf deine Antwort
+remote-fetch-default = Wird automatisch gefetcht, wenn der automatische Fetch an ist
+remote-fetch-address = Adresse: { $value }
+remote-fetch-command = Eigener Befehl: { $value }
+remote-fetch-route = Route: { $value }
+remote-fetch-agent = Agent: { $value }
+remote-fetch-digest = Prüfsumme: { $value }

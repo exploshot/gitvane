@@ -5,6 +5,7 @@ use clap::Subcommand;
 use shared_errors::Error;
 use shared_types::FeedbackDraft;
 
+use crate::copy;
 use crate::reply::{Failure, Output};
 
 const INVALID_DRAFT: &str = "feedback draft payload is invalid";
@@ -13,7 +14,6 @@ const LOGS_COMMAND: &str = "feedback.logs";
 const SUBMIT_COMMAND: &str = "feedback.submit";
 const LOG_CONFIRMATION_REQUIRED: &str = "feedback logs require a terminal confirmation or --yes";
 const LOG_CONFIRMATION_DECLINED: &str = "feedback logs were not confirmed";
-const LOG_CONFIRMATION_PROMPT: &str = "\nSend these logs? [y/N] ";
 const LOG_PREVIEW_OPERATION: &str = "feedback_log_preview";
 const SCREENSHOT_UNSUPPORTED: &str = "view screenshot requires the GUI";
 
@@ -53,7 +53,7 @@ fn confirm_logs(text: &str, yes: bool) -> Result<(), Error> {
     if yes {
         return Ok(());
     }
-    stderr.write_all(LOG_CONFIRMATION_PROMPT.as_bytes()).map_err(failure)?;
+    write!(stderr, "\n{} ", copy::ASK_SEND_LOGS).map_err(failure)?;
     stderr.flush().map_err(failure)?;
     let mut answer = String::new();
     io::stdin().read_line(&mut answer).map_err(failure)?;
@@ -101,7 +101,7 @@ pub async fn run(command: FeedbackCommand) -> Result<Output, Failure> {
             Output::new(
                 SUBMIT_COMMAND,
                 &receipt,
-                format!("Feedback submitted: {}\n", receipt.issue_id),
+                format!("{}\n", copy::feedback_submitted(&receipt.issue_id)),
             )
         }
     }

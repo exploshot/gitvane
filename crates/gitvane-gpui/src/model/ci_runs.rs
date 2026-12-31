@@ -225,10 +225,14 @@ impl CiRunsModel {
 
     pub fn empty_lines(&self) -> (&'static str, Option<&'static str>) {
         match self.phase {
-            CiListPhase::Unlinked => (copy::CI_UNLINKED, Some(copy::CI_UNLINKED_DETAIL)),
-            CiListPhase::Loading | CiListPhase::Idle => (copy::CI_LOADING, None),
-            CiListPhase::Loaded => (copy::CI_RUNS_NO_MATCH, None),
-            CiListPhase::Failed => (copy::CI_LOAD_FAILED, Some(copy::CI_LOAD_FAILED_DETAIL)),
+            CiListPhase::Unlinked => {
+                (copy::CI_UNLINKED.as_str(), Some(copy::CI_UNLINKED_DETAIL.as_str()))
+            }
+            CiListPhase::Loading | CiListPhase::Idle => (copy::CI_LOADING.as_str(), None),
+            CiListPhase::Loaded => (copy::CI_RUNS_NO_MATCH.as_str(), None),
+            CiListPhase::Failed => {
+                (copy::CI_LOAD_FAILED.as_str(), Some(copy::CI_LOAD_FAILED_DETAIL.as_str()))
+            }
         }
     }
 

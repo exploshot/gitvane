@@ -74,7 +74,7 @@ fn a_waiting_sign_in_offers_the_page_once_the_address_is_known() {
     let offered = rows
         .iter()
         .flat_map(|row| &row.actions)
-        .filter(|action| action.label == copy::MODEL_ACTION_OPEN_SIGN_IN)
+        .filter(|action| action.label == copy::MODEL_ACTION_OPEN_SIGN_IN.as_str())
         .map(|action| &action.command)
         .collect::<Vec<_>>();
     assert_eq!(offered, [&ManagedCommand::OpenLink(PAGE.to_owned())]);

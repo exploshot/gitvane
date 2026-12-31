@@ -84,7 +84,10 @@ struct EntryRow<Status: View>: View {
             if let detail {
                 Text(verbatim: detail).font(.callout).foregroundStyle(Palette.muted).lineLimit(1)
             }
-            line { status }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Spacing.medium) { status }
+                VStack(alignment: .leading, spacing: Spacing.small) { status }
+            }
         }
         .padding(.vertical, Spacing.small)
         .accessibilityElement(children: .combine)
@@ -163,12 +166,40 @@ struct ActionBar<Content: View>: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: Spacing.large) { content }
+            EqualRow(spacing: Spacing.large) { content }
             VStack(spacing: Spacing.medium) { content }
         }
         .padding(.horizontal, Spacing.page)
         .padding(.vertical, Spacing.medium)
         .background(.bar)
+    }
+}
+
+private struct EqualRow: Layout {
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
+        let count = CGFloat(subviews.count)
+        let widest = subviews.map { $0.sizeThatFits(.unspecified).width }.reduce(0, max)
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil }
+            ?? widest * count + spacing * max(count - 1, 0)
+        let share = share(of: width, among: subviews)
+        let height = subviews.map { $0.sizeThatFits(share).height }.reduce(0, max)
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) {
+        let share = share(of: bounds.width, among: subviews)
+        var x = bounds.minX
+        for subview in subviews {
+            subview.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: share)
+            x += (share.width ?? 0) + spacing
+        }
+    }
+
+    private func share(of width: CGFloat, among subviews: Subviews) -> ProposedViewSize {
+        let count = CGFloat(max(subviews.count, 1))
+        return ProposedViewSize(width: (width - spacing * (count - 1)) / count, height: nil)
     }
 }
 

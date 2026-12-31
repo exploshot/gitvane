@@ -34,7 +34,7 @@ impl ViewScope {
 }
 
 struct BuiltInView {
-    name: &'static str,
+    name: ::texts::Text,
     query: &'static str,
     scope: ViewScope,
     counts_teams: bool,
@@ -42,7 +42,7 @@ struct BuiltInView {
 
 const OPEN_SCOPE: ViewScope = ViewScope::Set(PullRequestStateFilter::Open);
 
-const fn open_view(name: &'static str, query: &'static str, counts_teams: bool) -> BuiltInView {
+const fn open_view(name: ::texts::Text, query: &'static str, counts_teams: bool) -> BuiltInView {
     BuiltInView { name, query, scope: OPEN_SCOPE, counts_teams }
 }
 
@@ -103,7 +103,7 @@ impl PrSavedViews {
     }
 
     pub fn account(&self) -> Result<String> {
-        self.account_id.clone().ok_or_else(|| invalid(copy::SAVED_NO_ACCOUNT_FOR_SAVE))
+        self.account_id.clone().ok_or_else(|| invalid(copy::SAVED_NO_ACCOUNT_FOR_SAVE.as_str()))
     }
 
     pub fn begin_naming(&mut self, query: &PrListQuery) -> Result<()> {
@@ -115,11 +115,14 @@ impl PrSavedViews {
 
     pub fn prepare_save(&self, query: &PrListQuery) -> Result<(String, SavedPrViewInput)> {
         let account_id = self.account()?;
-        let draft = self.naming.as_deref().ok_or_else(|| invalid(copy::SAVED_NAME_REQUIRED))?;
+        let draft =
+            self.naming.as_deref().ok_or_else(|| invalid(copy::SAVED_NAME_REQUIRED.as_str()))?;
         let name = checked_name(draft)?;
         let filter = query.to_pr_query()?;
         let sort_order = match self.last_sort_order {
-            Some(last) => last.checked_add(1).ok_or_else(|| invalid(copy::SAVED_INVALID))?,
+            Some(last) => {
+                last.checked_add(1).ok_or_else(|| invalid(copy::SAVED_INVALID.as_str()))?
+            }
             None => 0,
         };
         Ok((account_id, SavedPrViewInput { id: None, name, filter, sort_order }))

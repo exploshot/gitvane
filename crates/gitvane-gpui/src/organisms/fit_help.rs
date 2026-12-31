@@ -37,7 +37,7 @@ fn suggestion_row(index: usize, found: &FitSuggested, on_action: &ActionHandler<
         &place(&to.path, to.line),
         agreement,
     );
-    let button = |id: &'static str, label: &'static str, action| {
+    let button = |id: &'static str, label: ::texts::Text, action| {
         text_action((id, index), label, action_press(on_action, action))
     };
     let open = |second| FitAction::Open { index, second };

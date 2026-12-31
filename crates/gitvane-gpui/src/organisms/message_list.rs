@@ -109,7 +109,7 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>, cx: &App) -> Div 
         dismiss: message_dismiss(
             (MESSAGE_DISMISS_ID, id as usize),
             message_dismiss_selector(id),
-            copy::DISMISS_MESSAGE,
+            copy::DISMISS_MESSAGE.as_str(),
             move |_, _, cx| dismiss.update(cx, |centre, cx| centre.dismiss_entries(&members, cx)),
         ),
         body: summary_text.into_iter().chain(detail_text).collect(),

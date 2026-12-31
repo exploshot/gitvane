@@ -22,7 +22,7 @@ pub fn flow_decision_confirmation(
             FLOW_DECISION_CONFIRMATION,
             decision.label(),
             &subject.join(symbols::DOT_SEPARATOR),
-            copy::AGENT_RUNS_FLOW_DECISION_WARNING,
+            copy::AGENT_RUNS_FLOW_DECISION_WARNING.as_str(),
             decision.label(),
             Box::new(action_click(on_action, FlowAction::ConfirmDecision)),
             Box::new(action_click(on_action, FlowAction::DismissDecision)),
@@ -44,10 +44,10 @@ pub fn flow_discard_confirmation(
     Some(
         modal_around(discard_confirmation(
             FLOW_DISCARD_CONFIRMATION,
-            copy::FLOW_DISCARD_TITLE,
-            &escape_control(&summary.name),
-            warning,
-            copy::FLOW_DISCARD,
+            copy::FLOW_DISCARD_TITLE.as_str(),
+            &escape_control(&copy::flow_name(&summary.id, &summary.name)),
+            warning.as_str(),
+            copy::FLOW_DISCARD.as_str(),
             Box::new(action_click(on_action, FlowAction::ConfirmDiscard)),
             Box::new(action_click(on_action, FlowAction::CloseWindow)),
         ))

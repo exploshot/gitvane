@@ -18,7 +18,7 @@ impl RepositoryView {
             Some(id) => self.selected = Some(id),
             None => {
                 self.leave_stash();
-                self.refuse_management(copy::REFUSAL_STASH_GONE, cx);
+                self.refuse_management(copy::REFUSAL_STASH_GONE.as_str(), cx);
             }
         }
     }
@@ -44,7 +44,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let Some(stash) = stash else {
-            self.refuse_management(copy::REFUSAL_TARGET_CHANGED, cx);
+            self.refuse_management(copy::REFUSAL_TARGET_CHANGED.as_str(), cx);
             return;
         };
         if !self.release_source(cx) {

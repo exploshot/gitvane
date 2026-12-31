@@ -10,7 +10,7 @@ pub struct DependencyConfigDialog {
     writing: bool,
 }
 
-pub fn config_tool_label(tool: ConfigTool) -> &'static str {
+pub fn config_tool_label(tool: ConfigTool) -> ::texts::Text {
     match tool {
         ConfigTool::Cargo => copy::DEPENDENCY_CONFIG_TOOL_CARGO,
         ConfigTool::Pnpm => copy::DEPENDENCY_CONFIG_TOOL_PNPM,
@@ -21,7 +21,7 @@ pub fn config_tool_label(tool: ConfigTool) -> &'static str {
     }
 }
 
-pub fn config_tool_version(tool: ConfigTool) -> &'static str {
+pub fn config_tool_version(tool: ConfigTool) -> ::texts::Text {
     match tool {
         ConfigTool::Cargo => copy::DEPENDENCY_CONFIG_VERSION_CARGO,
         ConfigTool::Pnpm => copy::DEPENDENCY_CONFIG_VERSION_PNPM,
@@ -32,7 +32,7 @@ pub fn config_tool_version(tool: ConfigTool) -> &'static str {
     }
 }
 
-pub fn config_note_copy(note: ConfigNote) -> &'static str {
+pub fn config_note_copy(note: ConfigNote) -> ::texts::Text {
     match note {
         ConfigNote::NoPerPackageDefer => copy::DEPENDENCY_CONFIG_NOTE_NO_PER_PACKAGE_DEFER,
         ConfigNote::DeferStaysInStore => copy::DEPENDENCY_CONFIG_NOTE_DEFER_STAYS_IN_STORE,

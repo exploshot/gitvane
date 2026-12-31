@@ -30,7 +30,7 @@ pub fn device_code_panel(
         let code = code.to_owned();
         layout::column(layout::COMPACT)
             .debug_selector(|| selector.to_owned())
-            .child(muted_text(copy::ACCOUNT_SIGN_IN_CODE))
+            .child(muted_text(copy::ACCOUNT_SIGN_IN_CODE.as_str()))
             .child(section_title(code).text_size(px(theme::sized(theme::TYPE_STAT_PX))))
     });
     let expires = expires_in_seconds.map(|seconds| muted_text(copy::account_expires(seconds)));

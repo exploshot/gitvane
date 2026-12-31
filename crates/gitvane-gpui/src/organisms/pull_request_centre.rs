@@ -174,7 +174,7 @@ fn sort_dropdown(
 ) -> HeaderDropdown<SavedAction> {
     HeaderDropdown {
         id: PR_HEADER_SORT_ID,
-        label: SharedString::from(format!("{}{}", copy::PR_FACET_SORT_PREFIX, sort.label())),
+        label: SharedString::from(copy::pr_facet_sorted_by(sort.label())),
         badge: None,
         align: DropdownAlign::End,
         width_px: theme::MENU_WIDTH_PX,

@@ -59,13 +59,13 @@ fn thread_view(thread: &BranchReviewThread, selected: Option<&str>) -> ThreadVie
 
 fn count_lines(snapshot: &BranchReviewSnapshot) -> impl Iterator<Item = Div> {
     [
-        (snapshot.reanchored_threads, copy::BRANCH_REVIEW_REANCHORED),
-        (snapshot.outdated_threads, copy::BRANCH_REVIEW_OUTDATED),
-        (snapshot.stale_threads, copy::BRANCH_REVIEW_STALE),
+        (snapshot.reanchored_threads, copy::branch_review_reanchored as fn(usize) -> String),
+        (snapshot.outdated_threads, copy::branch_review_outdated),
+        (snapshot.stale_threads, copy::branch_review_stale),
     ]
     .into_iter()
     .filter(|(count, _)| *count > 0)
-    .map(|(count, what)| muted_row(copy::branch_review_count_line(count, what)))
+    .map(|(count, line)| muted_row(line(count)))
 }
 
 fn snapshot_sections(
@@ -141,22 +141,22 @@ pub fn branch_review_panel(
                 .child(field(
                     model,
                     BranchReviewField::Path,
-                    copy::BRANCH_REVIEW_PATH,
-                    copy::BRANCH_REVIEW_PATH_PLACEHOLDER,
+                    copy::BRANCH_REVIEW_PATH.as_str(),
+                    copy::BRANCH_REVIEW_PATH_PLACEHOLDER.as_str(),
                     on_action,
                 ))
                 .child(field(
                     model,
                     BranchReviewField::Line,
-                    copy::BRANCH_REVIEW_LINE,
-                    copy::BRANCH_REVIEW_LINE_PLACEHOLDER,
+                    copy::BRANCH_REVIEW_LINE.as_str(),
+                    copy::BRANCH_REVIEW_LINE_PLACEHOLDER.as_str(),
                     on_action,
                 ))
                 .child(field(
                     model,
                     BranchReviewField::Body,
-                    copy::BRANCH_REVIEW_BODY,
-                    copy::BRANCH_REVIEW_BODY_PLACEHOLDER,
+                    copy::BRANCH_REVIEW_BODY.as_str(),
+                    copy::BRANCH_REVIEW_BODY_PLACEHOLDER.as_str(),
                     on_action,
                 ))
                 .child(

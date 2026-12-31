@@ -1,7 +1,8 @@
 use gitvane_core::fit_suggestions::{
-    CheckedSuggestions, check_fit_suggestions, merge_fit_suggestions,
+    CheckedSuggestions, check_fit_suggestions, kept_under, merge_fit_suggestions,
 };
 use shared_types::{FitPlace, FitSuggested, FitSuggestion, FitVerdict, StoredFitSuggestions};
+use texts::Language;
 
 fn read(path: &str) -> Option<String> {
     match path {
@@ -66,4 +67,10 @@ fn removed_and_confirmed_suggestions_survive_asking_again() {
         verdicts.collect::<Vec<_>>(),
         [(1, FitVerdict::Removed), (2, FitVerdict::Confirmed), (4, FitVerdict::Open)]
     );
+}
+
+#[test]
+fn suggestions_in_another_language_are_kept_apart() {
+    assert_eq!(kept_under("abc", Language::English), "abc");
+    assert_eq!(kept_under("abc", Language::German), "abc:de");
 }

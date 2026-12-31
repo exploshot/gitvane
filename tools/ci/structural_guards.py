@@ -28,10 +28,20 @@ CHAIN_LINK = re.compile(r'\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:::<[^()]*>)?\(')
 CONDITIONAL_CHILD_CALLS = ('children', 'when', 'when_some')
 EXPLANATION_ALLOWLIST_PATH = Path(__file__).resolve().parent / 'explanation_text_allowlist.json'
 COPY_SRC = GPUI_SRC + '/copy/'
-ENGLISH_FILES = 'crates/gitvane-gpui/locales/en/'
+ENGLISH_FILES = ('crates/gitvane-gpui/locales/en/', 'crates/texts/locales/en/')
 LANGUAGE_ITEM = re.compile(r'^([a-z][a-z0-9-]*) = ([^{\n]+)$', re.M)
 CORE_SRC = 'crates/gitvane-core/src/'
 EXPLANATION_LIMIT = 140
+LANGUAGE_TEXT_ALLOWLIST_PATH = Path(__file__).resolve().parent / 'language_text_allowlist.json'
+LANGUAGE_TEXT_LAYERS = tuple(f'{GPUI_SRC}/{layer}/' for layer in (
+    'atoms', 'molecules', 'organisms', 'views', 'model', 'copy'))
+LANGUAGE_TEXT_TOKEN = re.compile(
+    r'//[^\n]*|/\*.*?\*/|b?r(?P<hashes>#*)"(?P<raw>.*?)"(?P=hashes)|(?P<byte>b?)"(?P<text>(?:[^"\\]|\\.)*)"'
+    r"|'(?:\\.[^']*|[^\\'])'|(?P<open>[(\[{])|(?P<close>[)\]}])", re.S)
+LOG_MACRO = re.compile(r'\b(?:trace|debug|info|warn|error|log|(?:debug_)?assert(?:_eq|_ne)?)!\s*$')
+TEXT_PLACEHOLDER = re.compile(r'\{[^{}]*\}|\\u\{\w+\}|\\x..|\\.')
+TEXT_WORD = re.compile(r'[A-Za-z]{2,}')
+INFO_LINE_NAME = re.compile(r'ABOUT_\w+_(?:WHAT|CHANGE|DEFAULT)')
 LOSS_WARNING_NAME = re.compile(r'DISCARD_\w+|\w+_ABORT_WARNING')
 COPY_ITEM = re.compile(r'\b(?:const(?:\s+fn)?|static|fn)\s+(\w+)\s*[:(<]|"((?:[^"\\]|\\.)*)"', re.S)
 LFS_FILTER_PATH = 'crates/git-engine/src/external_filter.rs'
@@ -46,10 +56,10 @@ GV_COMMAND_TEXT = re.compile(r'\bgv(?: [a-z]|: )')
 GV_TEXTS_LEFT = {
     'crates/git-engine/src/ref_write.rs': 1,
     'crates/git-engine/src/sequence_state.rs': 1,
-    'crates/gitvane-gpui/src/copy/agent_channels.rs': 3,
-    'crates/gitvane-gpui/src/copy/agent_runs.rs': 1,
-    'crates/gitvane-gpui/src/copy/jobs.rs': 1,
-    'crates/gitvane-gpui/src/copy/about.rs': 1,
+    'crates/gitvane-gpui/locales/en/agent_channels.ftl': 3,
+    'crates/gitvane-gpui/locales/en/agent_runs.ftl': 1,
+    'crates/gitvane-gpui/locales/en/jobs.ftl': 1,
+    'crates/gitvane-gpui/locales/en/about.ftl': 2,
     'crates/shared-errors/src/lib.rs': 4,
     'crates/shared-errors/src/team_document.rs': 3,
 }
@@ -84,6 +94,12 @@ GIT_START_ALLOWED = {
     ('crates/daemon/src/worker_catalog.rs', '/bin/git'):
         'the git of the guest image; it runs inside the agent microVM, never on the host',
 }
+PHONE_CATALOGUES = tuple(f'companion/ios/Shared/Texts/{name}.xcstrings'
+                         for name in ('Localizable', 'InfoPlist'))
+PHONE_PROJECT = 'companion/ios/GitVaneCompanion.xcodeproj/project.pbxproj'
+PHONE_PERMISSION = re.compile(r'INFOPLIST_KEY_(\w+UsageDescription) = "((?:[^"\\]|\\.)*)";')
+PHONE_LANGUAGES = ('en', 'de')
+FORMAT_ARGUMENT = re.compile(r'%(?:\d+\$)?(?:lld|@|d)')
 RAW_OPEN = re.compile(r'(?:br|cr|r)(#*)"')
 
 
@@ -402,6 +418,7 @@ def check_gv_texts(read, listing):
         if not paths:
             problems.append(f'{name}: no source files to check for gv command texts')
         counts.update({path: len(GV_COMMAND_TEXT.findall(read(path))) for path in paths})
+    counts.update({path: len(GV_COMMAND_TEXT.findall(read(path))) for path in english_files(listing)})
     for path in sorted(counts.keys() | GV_TEXTS_LEFT.keys()):
         count, expected = counts.get(path, 0), GV_TEXTS_LEFT.get(path, 0)
         if count != expected:
@@ -448,7 +465,8 @@ def check_explanation_texts(read, listing, allowlist):
     if not own or not core:
         return ['explanation texts: none found in the app copy or in gitvane-core']
     long_texts = {name: len(text) for name, text in own + core
-                  if len(text) > EXPLANATION_LIMIT and not LOSS_WARNING_NAME.fullmatch(name)}
+                  if len(text) > EXPLANATION_LIMIT and not LOSS_WARNING_NAME.fullmatch(name)
+                  and not INFO_LINE_NAME.fullmatch(name)}
     problems = [f'{name}: a text of {length} characters stands permanently; shorten it or move '
                 f'it behind an info hint ({EXPLANATION_LIMIT} at most)'
                 for name, length in sorted(long_texts.items()) if name not in allowlist]
@@ -507,6 +525,65 @@ def check_setting_sentences(read, listing):
             for path, name in sorted(shown)
             if name in sentences and name not in SENTENCES_SHOWN
             and not DIALOG_OR_ERROR.fullmatch(name)]
+
+
+def word_literals(source):
+    logged, count = [], 0
+    for match in LANGUAGE_TEXT_TOKEN.finditer(source):
+        quiet = bool(logged and logged[-1])
+        if match['open']:
+            start = max(match.start() - 24, 0)
+            logged.append(quiet or bool(LOG_MACRO.search(source[start:match.start()])))
+        elif match['close']:
+            if logged:
+                logged.pop()
+        elif not quiet and not match['byte']:
+            text = match['raw'] if match['raw'] is not None else match['text']
+            count += bool(text and TEXT_WORD.search(TEXT_PLACEHOLDER.sub(' ', text)))
+    return count
+
+
+def check_language_texts(read, listing, allowlist):
+    paths = rust_files(listing, LANGUAGE_TEXT_LAYERS)
+    if not paths:
+        return ['language texts: no sources found']
+    counts = {path: word_literals(read(path)) for path in paths}
+    return [f'{path}: {counts.get(path, 0)} word literals, {allowlist.get(path, 0)} allowed; a text '
+            'for people goes into the language files, and the list only gets shorter'
+            for path in sorted(counts.keys() | allowlist.keys())
+            if counts.get(path, 0) != allowlist.get(path, 0)]
+
+
+def phone_units(localization):
+    cases = localization.get('variations', {}).get('plural', {'': localization})
+    return {case: unit.get('stringUnit', {}) for case, unit in cases.items()}
+
+
+def check_phone_texts(read):
+    problems = []
+    english = {}
+    for path in PHONE_CATALOGUES:
+        strings = json.loads(read(path))['strings']
+        if not strings:
+            problems.append(f'{path}: no texts found')
+        for key, entry in strings.items():
+            units = {language: phone_units(entry['localizations'].get(language, {}))
+                     for language in PHONE_LANGUAGES}
+            arguments = {language: {case: sorted(FORMAT_ARGUMENT.findall(unit.get('value', '')))
+                                    for case, unit in cases.items()}
+                         for language, cases in units.items()}
+            missing = [language for language, cases in units.items()
+                       if any(unit.get('state') != 'translated' or not unit.get('value')
+                              for unit in cases.values())]
+            problems += [f'{path}: {key} has no {language} text' for language in missing]
+            if not missing and arguments['de'] != arguments['en']:
+                problems.append(f'{path}: {key} differs in plural cases or arguments')
+            english[key] = units['en'].get('', {}).get('value')
+    permissions = PHONE_PERMISSION.findall(read(PHONE_PROJECT))
+    if not permissions:
+        problems.append(f'{PHONE_PROJECT}: no permission sentences found')
+    return problems + sorted({f'{key}: the permission sentence differs from InfoPlist.xcstrings'
+                              for key, text in permissions if english.get(key) != text})
 
 
 def load_allowlist(path):
@@ -598,6 +675,7 @@ def rev_reader(root, rev):
 def run_all(read, listing):
     return (check_key_bindings(read, listing)
             + check_former_names(read, listing)
+            + check_phone_texts(read)
             + check_capped_lookups(read, listing, load_allowlist(CAPPED_ALLOWLIST_PATH))
             + check_scroll_atoms(read, listing)
             + check_page_surfaces(read, listing, load_allowlist(PAGE_SURFACE_ALLOWLIST_PATH))
@@ -607,7 +685,8 @@ def run_all(read, listing):
             + check_gv_texts(read, listing)
             + check_setting_info(read, listing)
             + check_setting_sentences(read, listing)
-            + check_explanation_texts(read, listing, load_allowlist(EXPLANATION_ALLOWLIST_PATH)))
+            + check_explanation_texts(read, listing, load_allowlist(EXPLANATION_ALLOWLIST_PATH))
+            + check_language_texts(read, listing, load_allowlist(LANGUAGE_TEXT_ALLOWLIST_PATH)))
 
 
 def main(argv):

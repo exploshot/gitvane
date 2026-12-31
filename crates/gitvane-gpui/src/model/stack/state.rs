@@ -303,9 +303,9 @@ impl StackModel {
             actions: vec![(
                 StackAction::ToggleRecoveries,
                 if self.show_recoveries {
-                    copy::STACK_RECOVERY_HIDE
+                    copy::STACK_RECOVERY_HIDE.as_str()
                 } else {
-                    copy::STACK_RECOVERY_REVIEW
+                    copy::STACK_RECOVERY_REVIEW.as_str()
                 },
             )],
         });
@@ -352,8 +352,8 @@ impl StackModel {
         let submit = import_summary_entry(
             offer,
             vec![
-                (StackAction::Import(index), copy::STACK_ACTION_IMPORT),
-                (StackAction::CloseImportReview, copy::STACK_ACTION_DISMISS_IMPORT),
+                (StackAction::Import(index), copy::STACK_ACTION_IMPORT.as_str()),
+                (StackAction::CloseImportReview, copy::STACK_ACTION_DISMISS_IMPORT.as_str()),
             ],
         );
         std::iter::once(count)
@@ -370,13 +370,13 @@ impl StackModel {
         let importable = self.visible_imports().any(|(_, offer)| !offer.preview.stacks.is_empty());
         StackEmpty {
             title: match candidates {
-                true => copy::STACK_EMPTY_TITLE,
-                false => copy::STACK_EMPTY_HEADING,
+                true => copy::STACK_EMPTY_TITLE.as_str(),
+                false => copy::STACK_EMPTY_HEADING.as_str(),
             },
             detail: match (candidates, importable) {
-                (true, _) => copy::STACK_EMPTY_CANDIDATES_REASON,
-                (false, true) => copy::STACK_EMPTY_IMPORTABLE_REASON,
-                (false, false) => copy::STACK_EMPTY_REASON,
+                (true, _) => copy::STACK_EMPTY_CANDIDATES_REASON.as_str(),
+                (false, true) => copy::STACK_EMPTY_IMPORTABLE_REASON.as_str(),
+                (false, false) => copy::STACK_EMPTY_REASON.as_str(),
             },
             can_import: importable,
         }
@@ -632,7 +632,10 @@ impl StackModel {
                 .map(|(index, operation)| StackEntry {
                     label: operation_kind_label(operation.kind).to_owned(),
                     detail: operation_state_label(&operation.state).to_owned(),
-                    actions: vec![(StackAction::Abort(index), copy::STACK_ACTION_CLEAN_UP)],
+                    actions: vec![(
+                        StackAction::Abort(index),
+                        copy::STACK_ACTION_CLEAN_UP.as_str(),
+                    )],
                 })
                 .collect(),
             candidates: data
@@ -744,7 +747,7 @@ impl StackModel {
             name: stack_label(selected),
             provenance: provenance_chip(selected),
             updated: match self.refreshed_at {
-                Some(at) => copy::stack_updated(&relative_long(now, at)),
+                Some(at) => copy::stack_updated(relative_long(now, at)),
                 None => copy::STACK_NEVER_REFRESHED.to_owned(),
             },
             subtitle: copy::stack_built_on(
@@ -840,7 +843,7 @@ impl StackModel {
             value: sync_chip(reconciled).label,
             copy: None,
         }];
-        let mut push = |label: &'static str, value: Option<String>| {
+        let mut push = |label: ::texts::Text, value: Option<String>| {
             fields.extend(value.map(|value| InspectorField { label, value, copy: None }));
         };
         push(
@@ -947,7 +950,7 @@ impl StackModel {
                 let listed = summary.is_some_and(|summary| !summary.commits.is_empty());
                 let expanded = self.expanded.contains(&node.branch_name);
                 let mut actions: Vec<_> = checkout_action(summary, index)
-                    .map(|action| (action, copy::STACK_ACTION_CHECKOUT))
+                    .map(|action| (action, copy::STACK_ACTION_CHECKOUT.as_str()))
                     .into_iter()
                     .collect();
                 let resolvable = matches!(outcome, Some(StackNodeOutcome::Conflicted))
@@ -957,34 +960,52 @@ impl StackModel {
                             .any(|pause| pause.branch_name == node.branch_name)
                     });
                 if resolvable {
-                    actions.push((StackAction::ResolveBranch(index), copy::STACK_ACTION_RESOLVE));
+                    actions.push((
+                        StackAction::ResolveBranch(index),
+                        copy::STACK_ACTION_RESOLVE.as_str(),
+                    ));
                 }
                 if matches!(outcome, Some(StackNodeOutcome::ParentMerged { .. })) {
-                    actions.push((StackAction::CheckUpstream, copy::STACK_ACTION_REVIEW_MERGE));
+                    actions.push((
+                        StackAction::CheckUpstream,
+                        copy::STACK_ACTION_REVIEW_MERGE.as_str(),
+                    ));
                 }
                 if tip_adoptable(summary, outcome) {
-                    actions.push((StackAction::AdoptTip(index), copy::STACK_ACTION_ADOPT_TIP));
+                    actions.push((
+                        StackAction::AdoptTip(index),
+                        copy::STACK_ACTION_ADOPT_TIP.as_str(),
+                    ));
                 } else if rewritten_tip(node, summary).is_some() {
-                    actions
-                        .push((StackAction::AdoptTip(index), copy::STACK_ACTION_ADOPT_REWRITTEN));
+                    actions.push((
+                        StackAction::AdoptTip(index),
+                        copy::STACK_ACTION_ADOPT_REWRITTEN.as_str(),
+                    ));
                 }
                 if locatable {
-                    actions.push((StackAction::History(index), copy::STACK_ACTION_HISTORY));
+                    actions
+                        .push((StackAction::History(index), copy::STACK_ACTION_HISTORY.as_str()));
                 }
                 if locatable && summary.is_some_and(|summary| summary.base_oid.is_some()) {
-                    actions.push((StackAction::OpenDiff(index), copy::STACK_ACTION_OPEN_DIFF));
+                    actions.push((
+                        StackAction::OpenDiff(index),
+                        copy::STACK_ACTION_OPEN_DIFF.as_str(),
+                    ));
                 }
                 if node.provider_binding.is_some() {
-                    actions.push((StackAction::OpenPullRequest(index), copy::STACK_ACTION_OPEN_PR));
+                    actions.push((
+                        StackAction::OpenPullRequest(index),
+                        copy::STACK_ACTION_OPEN_PR.as_str(),
+                    ));
                 }
-                actions.push((StackAction::CopyName(index), copy::STACK_ACTION_COPY_NAME));
+                actions.push((StackAction::CopyName(index), copy::STACK_ACTION_COPY_NAME.as_str()));
                 if listed {
                     actions.push((
                         StackAction::ToggleCommits(index),
                         if expanded {
-                            copy::STACK_ACTION_HIDE_COMMITS
+                            copy::STACK_ACTION_HIDE_COMMITS.as_str()
                         } else {
-                            copy::STACK_ACTION_SHOW_COMMITS
+                            copy::STACK_ACTION_SHOW_COMMITS.as_str()
                         },
                     ));
                 }
@@ -1201,39 +1222,39 @@ impl StackModel {
     pub fn confirmation(&self) -> Option<ManagementConfirmation> {
         match self.pending.as_ref()? {
             Pending::Apply(stack, preview) => Some(ManagementConfirmation {
-                title: copy::STACK_CONFIRM_APPLY_TITLE,
-                warning: copy::STACK_CONFIRM_APPLY_WARNING,
-                confirm: apply_label(preview),
+                title: copy::STACK_CONFIRM_APPLY_TITLE.as_str(),
+                warning: copy::STACK_CONFIRM_APPLY_WARNING.as_str(),
+                confirm: apply_label(preview).as_str(),
                 subject: stack_label(stack),
             }),
             Pending::Abort(id) => Some(ManagementConfirmation {
-                title: copy::STACK_CONFIRM_ABORT_TITLE,
-                warning: copy::STACK_CONFIRM_ABORT_WARNING,
-                confirm: copy::STACK_ACTION_ABORT,
+                title: copy::STACK_CONFIRM_ABORT_TITLE.as_str(),
+                warning: copy::STACK_CONFIRM_ABORT_WARNING.as_str(),
+                confirm: copy::STACK_ACTION_ABORT.as_str(),
                 subject: id.clone(),
             }),
             Pending::Submit(preview) => Some(ManagementConfirmation {
-                title: copy::STACK_CONFIRM_SUBMIT_TITLE,
-                warning: copy::STACK_CONFIRM_SUBMIT_WARNING,
-                confirm: copy::STACK_ACTION_SUBMIT,
+                title: copy::STACK_CONFIRM_SUBMIT_TITLE.as_str(),
+                warning: copy::STACK_CONFIRM_SUBMIT_WARNING.as_str(),
+                confirm: copy::STACK_ACTION_SUBMIT.as_str(),
                 subject: self.submit_subject(preview),
             }),
             Pending::AdoptRewritten(_, _, subject) => Some(ManagementConfirmation {
-                title: copy::STACK_CONFIRM_ADOPT_REWRITTEN_TITLE,
-                warning: copy::STACK_CONFIRM_ADOPT_REWRITTEN_WARNING,
-                confirm: copy::STACK_ACTION_ADOPT_REWRITTEN,
+                title: copy::STACK_CONFIRM_ADOPT_REWRITTEN_TITLE.as_str(),
+                warning: copy::STACK_CONFIRM_ADOPT_REWRITTEN_WARNING.as_str(),
+                confirm: copy::STACK_ACTION_ADOPT_REWRITTEN.as_str(),
                 subject: subject.clone(),
             }),
             Pending::MarkMerged { subject, .. } => Some(ManagementConfirmation {
-                title: copy::STACK_CONFIRM_MARK_MERGED_TITLE,
-                warning: copy::STACK_CONFIRM_MARK_MERGED_WARNING,
-                confirm: copy::STACK_ACTION_MARK_MERGED,
+                title: copy::STACK_CONFIRM_MARK_MERGED_TITLE.as_str(),
+                warning: copy::STACK_CONFIRM_MARK_MERGED_WARNING.as_str(),
+                confirm: copy::STACK_ACTION_MARK_MERGED.as_str(),
                 subject: subject.clone(),
             }),
             Pending::Import(tool, preview) => Some(ManagementConfirmation {
-                title: copy::STACK_CONFIRM_IMPORT_TITLE,
-                warning: copy::STACK_CONFIRM_IMPORT_WARNING,
-                confirm: copy::STACK_IMPORTS,
+                title: copy::STACK_CONFIRM_IMPORT_TITLE.as_str(),
+                warning: copy::STACK_CONFIRM_IMPORT_WARNING.as_str(),
+                confirm: copy::STACK_IMPORTS.as_str(),
                 subject: copy::stack_import_subject(
                     &copy::stack_import_label(*tool),
                     preview.stacks.len(),
@@ -1241,15 +1262,15 @@ impl StackModel {
                 ),
             }),
             Pending::RefreshCheckout(_, label) => Some(ManagementConfirmation {
-                title: copy::STACK_ACTION_REFRESH_CHECKOUT,
-                warning: copy::STACK_CONFIRM_REFRESH_WARNING,
-                confirm: copy::STACK_CONFIRM_REFRESH,
+                title: copy::STACK_ACTION_REFRESH_CHECKOUT.as_str(),
+                warning: copy::STACK_CONFIRM_REFRESH_WARNING.as_str(),
+                confirm: copy::STACK_CONFIRM_REFRESH.as_str(),
                 subject: label.clone(),
             }),
             Pending::Restore(_, label) => Some(ManagementConfirmation {
-                title: copy::STACK_CONFIRM_RESTORE_TITLE,
-                warning: copy::STACK_CONFIRM_RESTORE_WARNING,
-                confirm: copy::STACK_ACTION_RESTORE,
+                title: copy::STACK_CONFIRM_RESTORE_TITLE.as_str(),
+                warning: copy::STACK_CONFIRM_RESTORE_WARNING.as_str(),
+                confirm: copy::STACK_ACTION_RESTORE.as_str(),
                 subject: label.clone(),
             }),
         }
@@ -1265,8 +1286,8 @@ impl StackModel {
 
     pub fn cancel_label(&self) -> &'static str {
         match self.pending {
-            Some(Pending::RefreshCheckout(..)) => copy::STACK_CONFIRM_REFRESH_CANCEL,
-            _ => copy::CANCEL,
+            Some(Pending::RefreshCheckout(..)) => copy::STACK_CONFIRM_REFRESH_CANCEL.as_str(),
+            _ => copy::CANCEL.as_str(),
         }
     }
 

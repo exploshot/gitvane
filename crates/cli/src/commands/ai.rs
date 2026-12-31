@@ -21,32 +21,15 @@ use shared_types::endpoint::{RepositoryEndpoint, is_remote_endpoint, parse_repos
 use workspace_runtime::explain_answers::ExplainAnswers;
 
 use super::{companion, history};
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::views;
 
-const PAID_SERVICE_NOTE: &str = "may cost money\n";
-const LOCAL_SERVICE_NOTE: &str = "goes to a service on this computer\n";
-const UNKNOWN_COST_NOTE: &str = "cost not known\n";
-const KEY_STORED_YES: &str = "yes";
-const KEY_STORED_NO: &str = "no";
-const KEY_STORED_UNKNOWN: &str = "not known";
-const NO_ACCOUNT: &str = "none, a service on this computer";
 const INVALID_CONFIGURATION: &str = "choose --service local --address or --service account --account, and --model or all three function models";
-const AI_DISABLED: &str = "AI help is off\n";
-const MODEL_NOT_NAMED: &str = "the service did not name its model";
 const CONSENT_NEEDS_TERMINAL: &str =
     "without a terminal, pass --allow with the address of the service and --model, or --decline";
-const CONSENT_ALLOWED: &str = "allowed";
-const CONSENT_DECLINED: &str = "declined";
-const CONSENT_FOR_EARLIER_CLONE: &str = "made for an earlier copy of this folder, not used";
-const CONSENT_FOLDER_UNREADABLE: &str = "this folder cannot be read now, not used";
-const CONSENT_UNREADABLE: &str = "this choice cannot be read, not used";
 const CONSENT_ID_UNKNOWN: &str = "no saved choice has this ID; gv ai status lists them";
-const ACCOUNT_REMOVED: &str = "account removed";
-const FOLDER_UNKNOWN: &str = "folder not known";
-const SAVED_CHOICES: &str = "saved choices, remove one with gv ai forget <ID>:\n";
-const CONSENT_PROMPT: &str = "Anything but y declines it [y/N] ";
 
 fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_owned() }
@@ -68,32 +51,30 @@ fn service_label(service: &AiHelpService) -> &'static str {
     }
 }
 
-fn problem_text(problem: AiHelpProblem) -> &'static str {
+fn problem_text(problem: AiHelpProblem) -> texts::Text {
     match problem {
-        AiHelpProblem::AccountUnavailable => {
-            "the saved account is missing, disabled or incompatible"
-        }
-        AiHelpProblem::AddressNotAllowed => "the saved address is not allowed",
-        AiHelpProblem::KeychainUnavailable => {
-            "the system keychain did not open, so the key cannot be read"
-        }
-        AiHelpProblem::KeyMissing => "no key is stored for the saved account",
-        AiHelpProblem::OpenAiKeysDisabled => "OpenAI API keys are switched off",
+        AiHelpProblem::AccountUnavailable => copy::AI_PROBLEM_ACCOUNT,
+        AiHelpProblem::AddressNotAllowed => copy::AI_PROBLEM_ADDRESS,
+        AiHelpProblem::KeychainUnavailable => copy::AI_PROBLEM_KEYCHAIN,
+        AiHelpProblem::KeyMissing => copy::AI_PROBLEM_KEY_MISSING,
+        AiHelpProblem::OpenAiKeysDisabled => copy::AI_PROBLEM_OPENAI_OFF,
     }
 }
 
 fn status_text(status: &AiHelpStatus) -> String {
     let service = status.service.as_ref().map(service_text);
-    let problem = status.problem.map(|problem| format!("problem: {}\n", problem_text(problem)));
+    let problem =
+        status.problem.map(|problem| format!("{}\n", copy::ai_problem(problem_text(problem))));
+    let stored = match status.key_present {
+        Some(true) => copy::AI_KEY_YES,
+        Some(false) => copy::AI_KEY_NO,
+        None => copy::AI_KEY_UNKNOWN,
+    };
     format!(
-        "AI help: {}\n{}key stored: {}\n{}",
-        service_label(&status.settings.service),
+        "{}\n{}{}\n{}",
+        copy::ai_status(service_label(&status.settings.service)),
         String::from_iter(service),
-        match status.key_present {
-            Some(true) => KEY_STORED_YES,
-            Some(false) => KEY_STORED_NO,
-            None => KEY_STORED_UNKNOWN,
-        },
+        copy::ai_key_stored(stored),
         String::from_iter(problem)
     )
 }
@@ -105,23 +86,16 @@ fn service_text(service: &AiHelpServiceIdentity) -> String {
 pub(crate) fn service_model_text(service: &AiHelpServiceIdentity, model: &str) -> String {
     let account = match &service.account {
         Some(account) => format!("{} ({})", views::sanitize(&account.label), account.id),
-        None => NO_ACCOUNT.to_owned(),
+        None => copy::AI_NO_ACCOUNT.to_string(),
     };
     format!(
-        "address: {}\nmodel: {}\naccount: {account}\n",
-        views::sanitize(&service.address),
-        views::sanitize(model)
+        "{}\n{}\n{}\n",
+        copy::ai_address(views::sanitize(&service.address)),
+        copy::ai_model(views::sanitize(model)),
+        copy::ai_account(account)
     )
 }
 
-const REQUEST_PAID_NOTE: &str = "this request may cost money\n";
-const REQUEST_LOCAL_NOTE: &str = "this request costs nothing (local service)\n";
-const REQUEST_LEFT_OUT: &str = "left out";
-const REQUEST_SHORTENED: &str = "shortened";
-const REQUEST_NAMED_ONLY: &str = "only the name is sent";
-const REQUEST_NO_CONTENT: &str = "binary or kept in Git LFS";
-const REQUEST_LEFT_OUT_NONE: &str = "nothing was left out\n";
-pub(crate) const SIZE_CONFIRM_PROMPT: &str = "Send this much? [y/N] ";
 pub(crate) const SIZE_CONFIRM_REQUIRED: &str =
     "nothing was sent: the first request that may cost money needs a terminal to confirm its size";
 pub(crate) const SIZE_CONFIRM_DECLINED: &str = "the request size was not confirmed";
@@ -143,19 +117,19 @@ pub(crate) async fn approve_request(
     if !details.size_must_be_shown {
         return Ok(prepared);
     }
-    confirm(SIZE_CONFIRM_PROMPT, SIZE_CONFIRM_REQUIRED, SIZE_CONFIRM_DECLINED).await?;
+    confirm(&copy::ASK_SEND_SIZE, SIZE_CONFIRM_REQUIRED, SIZE_CONFIRM_DECLINED).await?;
     Ok(prepared.size_shown())
 }
 
 pub(crate) fn report_response(response: &AiHelpAskResponse) {
     let model = match response.model.as_deref() {
         Some(model) => model,
-        None => MODEL_NOT_NAMED,
+        None => &copy::AI_MODEL_NOT_NAMED,
     };
     let seconds = response.elapsed_ms as f64 / 1000.0;
-    eprintln!("answered by: {}, time: {seconds:.1}s", views::sanitize(model));
+    eprintln!("{}", copy::ai_answered_by(views::sanitize(model), format!("{seconds:.1}")));
     if response.cut_off {
-        eprintln!("the answer was cut off before it finished");
+        eprintln!("{}", copy::AI_CUT_OFF);
     }
     if let Some(paid_use_unsaved) = &response.paid_use_unsaved {
         eprintln!("{}", views::sanitize(paid_use_unsaved));
@@ -164,24 +138,24 @@ pub(crate) fn report_response(response: &AiHelpAskResponse) {
 
 pub(crate) fn request_text(details: &AiHelpRequestDetails) -> String {
     let cost = if details.local {
-        REQUEST_LOCAL_NOTE
+        format!("{}\n", copy::AI_REQUEST_LOCAL)
     } else if details.may_cost_money {
-        REQUEST_PAID_NOTE
+        format!("{}\n", copy::AI_REQUEST_PAID)
     } else {
-        ""
+        String::new()
     };
     let omitted = details
         .omitted
         .iter()
-        .map(|entry| (REQUEST_LEFT_OUT, &entry.path, entry.reason.to_string()));
+        .map(|entry| (copy::AI_REQUEST_LEFT_OUT, &entry.path, entry.reason.to_string()));
     let shortened = details
         .shortened
         .iter()
-        .map(|entry| (REQUEST_SHORTENED, &entry.path, entry.reason.to_string()));
+        .map(|entry| (copy::AI_REQUEST_SHORTENED, &entry.path, entry.reason.to_string()));
     let named_only = details
         .named_only
         .iter()
-        .map(|path| (REQUEST_NAMED_ONLY, path, REQUEST_NO_CONTENT.to_owned()));
+        .map(|path| (copy::AI_REQUEST_NAMED_ONLY, path, copy::AI_REQUEST_NO_CONTENT.to_string()));
     let mut left_out: String = omitted
         .chain(shortened)
         .chain(named_only)
@@ -190,19 +164,18 @@ pub(crate) fn request_text(details: &AiHelpRequestDetails) -> String {
         })
         .collect();
     if left_out.is_empty() {
-        left_out.push_str(REQUEST_LEFT_OUT_NONE);
+        left_out = format!("{}\n", copy::AI_REQUEST_NOTHING_LEFT_OUT);
     }
     format!(
-        "{}size: {} bytes, about {} estimated tokens\n{cost}{left_out}",
+        "{}{}\n{cost}{left_out}",
         service_model_text(&details.service, &details.model),
-        details.request_bytes,
-        details.estimated_tokens
+        copy::ai_request_size(details.request_bytes, details.estimated_tokens)
     )
 }
 
 pub(crate) async fn confirm(prompt: &str, required: &str, declined: &str) -> Result<(), Failure> {
     history::require_terminal(required)?;
-    eprint!("{prompt}");
+    eprint!("{prompt} ");
     let answer = companion::read_answer().await?;
     if answer.trim().eq_ignore_ascii_case(companion::PAIR_CONFIRM) {
         return Ok(());
@@ -210,58 +183,75 @@ pub(crate) async fn confirm(prompt: &str, required: &str, declined: &str) -> Res
     Err(Error::Validation { reason: declined.to_owned() }.into())
 }
 
+fn scope_question(scope: AiHelpConsentScope) -> ::texts::Text {
+    match scope {
+        AiHelpConsentScope::StagedChanges => copy::AI_CONSENT_ASKED_STAGED,
+        AiHelpConsentScope::History => copy::AI_CONSENT_ASKED_HISTORY,
+        AiHelpConsentScope::CodeSearch => copy::AI_CONSENT_ASKED_CODE_SEARCH,
+    }
+}
+
+fn scope_name(scope: AiHelpConsentScope) -> ::texts::Text {
+    match scope {
+        AiHelpConsentScope::StagedChanges => copy::AI_CONSENT_SCOPE_STAGED,
+        AiHelpConsentScope::History => copy::AI_CONSENT_SCOPE_HISTORY,
+        AiHelpConsentScope::CodeSearch => copy::AI_CONSENT_SCOPE_CODE_SEARCH,
+    }
+}
+
 fn repository_text(question: &AiHelpConsentQuestion) -> String {
     let below = question
         .named_folder()
-        .map(|named| format!("you named {}, which lies below it\n", views::sanitize(named)));
+        .map(|named| format!("{}\n", copy::ai_named_below(views::sanitize(named))));
     format!(
-        "repository: {}\n{}",
-        views::sanitize(question.repository_directory()),
+        "{}\n{}",
+        copy::ai_repository(views::sanitize(question.repository_directory())),
         String::from_iter(below)
     )
 }
 
 fn consent_text(question: &AiHelpConsentQuestion, allowed: bool) -> String {
-    let answer = if allowed { CONSENT_ALLOWED } else { CONSENT_DECLINED };
-    let covers = if allowed { format!("{}\n", question.scope().asked()) } else { String::new() };
-    format!(
-        "AI help {answer}\n{}{}{covers}",
-        repository_text(question),
-        service_text(question.service())
-    )
+    let answer = if allowed { copy::AI_ALLOWED } else { copy::AI_DECLINED };
+    let covers =
+        if allowed { format!("{}\n", scope_question(question.scope())) } else { String::new() };
+    format!("{answer}\n{}{}{covers}", repository_text(question), service_text(question.service()))
 }
 
 fn saved_consent_text(record: &AiHelpConsentRecord) -> String {
     let answer = match (record.made_for, record.granted) {
-        (AiHelpConsentClone::Earlier, _) => CONSENT_FOR_EARLIER_CLONE,
-        (AiHelpConsentClone::Unreadable, _) => CONSENT_FOLDER_UNREADABLE,
-        (AiHelpConsentClone::Current, true) => CONSENT_ALLOWED,
-        (AiHelpConsentClone::Current, false) => CONSENT_DECLINED,
+        (AiHelpConsentClone::Earlier, _) => copy::AI_SAVED_EARLIER,
+        (AiHelpConsentClone::Unreadable, _) => copy::AI_SAVED_FOLDER_UNREADABLE,
+        (AiHelpConsentClone::Current, true) => copy::AI_SAVED_ALLOWED,
+        (AiHelpConsentClone::Current, false) => copy::AI_SAVED_DECLINED,
     };
     let account = match &record.account_label {
         Some(label) => views::sanitize(label),
-        None => ACCOUNT_REMOVED.to_owned(),
+        None => copy::AI_ACCOUNT_REMOVED.to_string(),
     };
-    format!(
-        "{} {}: {answer} for {} ({}, {}, {account})\n",
-        record.id,
+    let line = copy::ai_saved_line(
+        &record.id,
         views::sanitize(&record.repository_directory),
-        record.scope,
+        answer,
+        scope_name(record.scope),
         views::sanitize(&record.address),
-        views::sanitize(&record.model)
-    )
+        views::sanitize(&record.model),
+        account,
+    );
+    format!("{line}\n")
 }
 
 fn unreadable_consent_text(record: &UnreadableAiHelpConsent) -> String {
     let directory = match &record.repository_directory {
         Some(directory) => views::sanitize(directory),
-        None => FOLDER_UNKNOWN.to_owned(),
+        None => copy::AI_FOLDER_UNKNOWN.to_string(),
     };
-    format!(
-        "{} {directory}: {CONSENT_UNREADABLE} ({})\n",
-        record.id,
-        views::sanitize(&record.reason)
-    )
+    let line = copy::ai_saved_broken(
+        &record.id,
+        directory,
+        copy::AI_SAVED_UNREADABLE,
+        views::sanitize(&record.reason),
+    );
+    format!("{line}\n")
 }
 
 fn consents_text(consents: &AiHelpConsents) -> String {
@@ -271,7 +261,7 @@ fn consents_text(consents: &AiHelpConsents) -> String {
         .map(saved_consent_text)
         .chain(consents.unreadable.iter().map(unreadable_consent_text))
         .collect::<String>();
-    if choices.is_empty() { choices } else { format!("{SAVED_CHOICES}{choices}") }
+    if choices.is_empty() { choices } else { format!("{}\n{choices}", copy::AI_SAVED_TITLE) }
 }
 
 fn test_text(report: &AiHelpTestReport) -> String {
@@ -280,20 +270,25 @@ fn test_text(report: &AiHelpTestReport) -> String {
         .iter()
         .map(|answer| {
             let model = match &answer.model {
-                Some(model) => format!("model: {model}"),
-                None => format!("asked for: {}\n{MODEL_NOT_NAMED}", views::sanitize(&answer.asked)),
+                Some(model) => copy::ai_model(model),
+                None => format!(
+                    "{}\n{}",
+                    copy::ai_asked_for(views::sanitize(&answer.asked)),
+                    copy::AI_MODEL_NOT_NAMED
+                ),
             };
-            format!("{model}\ntime: {:.1}s\n", answer.elapsed_ms as f64 / 1000.0)
+            let time = copy::ai_time(format!("{:.1}", answer.elapsed_ms as f64 / 1000.0));
+            format!("{model}\n{time}\n")
         })
         .collect::<String>();
     let note = if report.local {
-        LOCAL_SERVICE_NOTE
+        copy::AI_LOCAL_NOTE
     } else if report.paid {
-        PAID_SERVICE_NOTE
+        copy::AI_PAID_NOTE
     } else {
-        UNKNOWN_COST_NOTE
+        copy::AI_UNKNOWN_COST_NOTE
     };
-    format!("{answers}{note}")
+    format!("{answers}{note}\n")
 }
 
 #[derive(Serialize)]
@@ -342,10 +337,12 @@ fn require_named_service(
 async fn asked_consent(question: &AiHelpConsentQuestion) -> Result<bool, Failure> {
     history::require_terminal(CONSENT_NEEDS_TERMINAL)?;
     eprint!(
-        "Allow AI help to send content of this repository to this service?\n{}{}{}\n{CONSENT_PROMPT}",
+        "{}\n{}{}{}\n{} ",
+        copy::ASK_AI_CONSENT,
         repository_text(question),
         service_text(question.service()),
-        question.scope().asked()
+        scope_question(question.scope()),
+        copy::ASK_DECLINE
     );
     let answer = companion::read_answer().await?;
     Ok(answer.trim().eq_ignore_ascii_case(companion::PAIR_CONFIRM))
@@ -489,12 +486,12 @@ pub async fn run(command: AiCommand) -> Result<Output, Failure> {
             if !withdraw_ai_help_consent(store, saved_answers()?, id.clone()).await? {
                 return Err(invalid(CONSENT_ID_UNKNOWN).into());
             }
-            let text = format!("forgot {id}\n");
+            let text = format!("{}\n", copy::ai_forgot(&id));
             Output::new("ai.forget", &ForgottenConsent { forgotten: &id }, text)
         }
         AiCommand::Off => {
             save_ai_help_settings(store, saved_answers()?, AiHelpSettings::default()).await?;
-            Output::new("ai.off", &AiHelpSettings::default(), AI_DISABLED.to_owned())
+            Output::new("ai.off", &AiHelpSettings::default(), format!("{}\n", copy::AI_DISABLED))
         }
         AiCommand::Models => {
             let (_sender, cancel) = tokio::sync::watch::channel(false);

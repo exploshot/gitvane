@@ -1,0 +1,12 @@
+profile-writer-refresh-failed = Es ließ sich nicht prüfen, welches GitVane-Fenster in dieses Profil schreibt.
+profile-cause-untrusted = das Laufzeitverzeichnis des Daemons ist nicht privat
+profile-cause-overflow = es wurden zu viele Laufzeitverzeichnisse von Daemons gefunden
+profile-cause-runtime = das Laufzeitverzeichnis des Daemons ist nicht lesbar
+profile-cause-socket = der Socket des Daemons ist nicht lesbar
+profile-cause-timeout = der Socket des Daemons hat nicht rechtzeitig geantwortet
+profile-background-service = Hintergrunddienst
+profile-peer-unknown = Gegenstelle unbekannt
+profile-only-writer = Nur dieser Prozess schreibt in das Profil.
+profile-shared-service = Der Hintergrunddienst von GitVane nutzt dieselben Daten. Du musst nichts tun.
+profile-writer-unknown = Ob ein anderer Prozess in das Profil schreibt, ist unbekannt: { $cause }.
+profile-service-unknown = GitVane kann nicht feststellen, ob sein Hintergrunddienst dieselben Daten nutzt: { $cause }.

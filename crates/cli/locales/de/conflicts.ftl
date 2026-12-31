@@ -1,0 +1,14 @@
+conflicts-title = Merge-Konflikte
+conflicts-header-path = PFAD
+conflicts-header-hunks = HUNKS
+conflicts-none = Keine Konflikte.
+conflicts-structural-title = Strukturell gelöst
+conflicts-resolved = { $path } gelöst
+conflicts-hunk-lines = Hunk { $number } ({ $path }) Zeilen { $first }-{ $last }
+conflicts-empty-side = (leer)
+conflicts-location = Konflikte{ $location }; `gv conflicts list` zeigt alle
+conflicts-location-unread = `gv conflicts list` zeigt die Konflikte; { $reason }
+conflicts-unread = die Konfliktpfade ließen sich nicht lesen: { $detail }
+conflicts-large = große Datei, { $bytes } Bytes: --ours oder --theirs
+conflicts-unreadable = nicht lesbar: { $reason }
+conflicts-stored-form = so gezeigt, wie Filter { $driver } sie speichert: --ours oder --theirs

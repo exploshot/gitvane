@@ -69,7 +69,7 @@ fn heat_of(timestamp: i64, now: i64) -> f32 {
 
 fn commit_of(line: &FileBlameLine, now: i64) -> Result<BlameCommit> {
     let author = match line.before_history {
-        true => copy::BLAME_BEFORE_HISTORY,
+        true => copy::BLAME_BEFORE_HISTORY.as_str(),
         false => &line.author,
     };
     Ok(BlameCommit {

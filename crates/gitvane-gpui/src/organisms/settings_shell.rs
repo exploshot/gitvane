@@ -11,7 +11,7 @@ use gpui_base::v_flex;
 
 pub struct SettingsPageHeader {
     pub breadcrumb: SharedString,
-    pub title: &'static str,
+    pub title: ::texts::Caption,
     pub about: Option<&'static About>,
     pub action: Option<AnyElement>,
 }

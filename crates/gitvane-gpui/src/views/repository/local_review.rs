@@ -273,8 +273,11 @@ impl RepositoryView {
             return;
         };
         let sending = self.runtime.send_local_review_comments(self.path.clone(), id, message, run);
-        self.spawn_tracked(copy::JOB_BRIDGING_REVIEW_COMMENT, sending, cx, |view, outcome, cx| {
-            match outcome {
+        self.spawn_tracked(
+            copy::JOB_BRIDGING_REVIEW_COMMENT.as_str(),
+            sending,
+            cx,
+            |view, outcome, cx| match outcome {
                 Ok(bridge) => {
                     let text = ReviewBridgeOutcome::from_bridge(&bridge).text().to_owned();
                     push_severity(&view.messages, MessageSeverity::Info, text, None, None, cx);
@@ -282,8 +285,8 @@ impl RepositoryView {
                 Err(error) => {
                     view.report_operation_error(copy::REVIEW_AGENT_BRIDGE_FAILED, &error, cx)
                 }
-            }
-        });
+            },
+        );
     }
 
     pub(super) fn local_review_send_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -340,7 +343,7 @@ impl RepositoryView {
         let draft = self.local_review.advance_draft();
         self.mutate_local_review(
             draft,
-            copy::JOB_ADVANCING_LOCAL_REVIEW,
+            copy::JOB_ADVANCING_LOCAL_REVIEW.as_str(),
             copy::LOCAL_REVIEW_ADVANCE_FAILED,
             |view, (record, head)| {
                 view.runtime.advance_local_review(view.path.clone(), record, head)
@@ -353,7 +356,7 @@ impl RepositoryView {
         let draft = self.local_review.checks_draft();
         self.mutate_local_review(
             draft,
-            copy::JOB_RUNNING_LOCAL_CHECKS,
+            copy::JOB_RUNNING_LOCAL_CHECKS.as_str(),
             copy::LOCAL_REVIEW_CHECKS_FAILED,
             |view, record| view.runtime.run_local_checks(view.path.clone(), record),
             cx,
@@ -409,7 +412,7 @@ impl RepositoryView {
         let draft = self.local_review.settle_draft(id, accept);
         self.mutate_local_review(
             draft,
-            copy::JOB_SETTLING_LOCAL_REVIEW,
+            copy::JOB_SETTLING_LOCAL_REVIEW.as_str(),
             copy::LOCAL_REVIEW_SETTLE_FAILED,
             |view, (record, suggestion, accept)| {
                 view.runtime.settle_local_agent_suggestion(
@@ -427,7 +430,7 @@ impl RepositoryView {
         let draft = self.local_review.merge_draft();
         self.mutate_local_review(
             draft,
-            copy::JOB_MERGING_LOCAL_REVIEW,
+            copy::JOB_MERGING_LOCAL_REVIEW.as_str(),
             copy::LOCAL_REVIEW_MERGE_FAILED,
             move |view, (record, target)| {
                 view.runtime.merge_local_review(view.path.clone(), record, target, choice)
@@ -443,7 +446,7 @@ impl RepositoryView {
         let draft = self.local_review.reply_draft();
         let started = self.mutate_local_review(
             draft,
-            copy::JOB_REPLYING_LOCAL_REVIEW,
+            copy::JOB_REPLYING_LOCAL_REVIEW.as_str(),
             copy::LOCAL_REVIEW_REPLY_FAILED,
             |view, (record, thread, body)| {
                 view.runtime.reply_local_review_thread(view.path.clone(), record, thread, body)
@@ -459,7 +462,7 @@ impl RepositoryView {
         let draft = self.local_review.resolve_draft(id);
         self.mutate_local_review(
             draft,
-            copy::JOB_RESOLVING_LOCAL_REVIEW,
+            copy::JOB_RESOLVING_LOCAL_REVIEW.as_str(),
             copy::LOCAL_REVIEW_RESOLVE_FAILED,
             |view, (record, thread, resolved)| {
                 view.runtime.resolve_local_review_thread(

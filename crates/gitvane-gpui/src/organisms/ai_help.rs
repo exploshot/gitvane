@@ -55,7 +55,7 @@ fn meaning_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Di
     let state = match view.meaning {
         _ if view.meaning_busy => copy::CODE_MEANING_CHECKING.to_owned(),
         Some(model) => copy::code_meaning_on(model),
-        None => copy::CODE_MEANING_OFF.to_owned(),
+        None => copy::AI_HELP_CHOICE_OFF.to_owned(),
     };
     let control = toggle(CODE_MEANING_SWITCH_ID, on, click);
     let picker = select_control(
@@ -337,11 +337,11 @@ pub fn ai_help_save_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpActio
 
 fn test_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Div {
     let placeholder: &str = match (view.testing, view.test_failed, view.test_line, view.dirty) {
-        (true, _, _, _) => copy::JOB_TESTING_AI_HELP,
-        (false, true, _, _) => copy::AI_HELP_TEST_FAILED_PLACEHOLDER,
+        (true, _, _, _) => copy::JOB_TESTING_AI_HELP.as_str(),
+        (false, true, _, _) => copy::AI_HELP_TEST_FAILED_PLACEHOLDER.as_str(),
         (false, false, Some(line), _) => line,
-        (false, false, None, true) => copy::AI_HELP_TEST_DIRTY,
-        (false, false, None, false) => copy::AI_HELP_TEST_IDLE,
+        (false, false, None, true) => copy::AI_HELP_TEST_DIRTY.as_str(),
+        (false, false, None, false) => copy::AI_HELP_TEST_IDLE.as_str(),
     };
     let test = button(
         ButtonKind::Secondary,
@@ -369,7 +369,7 @@ fn revoke_action(
 ) -> Stateful<Div> {
     text_action(
         ai_help_consent_revoke_id(id),
-        copy::AI_HELP_REVOKE_CONFIRM,
+        copy::AI_HELP_REVOKE_CONFIRM.as_str(),
         action_press(on_action, AiHelpAction::BeginRevoke { id: id.to_owned(), subject }),
     )
     .aria_label(label)
@@ -421,7 +421,7 @@ fn readable_consent_row(
         [consent_service(record), record.scope.to_string()]
             .into_iter()
             .chain(unused.map(str::to_owned)),
-        unused.is_none().then_some(answer),
+        unused.is_none().then_some(answer.as_str()),
         ai_help_consent_revoke(record, on_action),
     )
 }

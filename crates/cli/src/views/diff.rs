@@ -1,11 +1,11 @@
 use super::{render_table, sanitize};
+use crate::copy;
 use shared_types::{
     DiffBlob, DiffFile, DiffFileStats, DiffFileStatus, DiffFileSummary, DiffLine, DiffLineOrigin,
     LfsBlobStatus,
 };
 use workspace_runtime::hunk_id::HunkEntry;
 
-const NO_DIFFERENCES: &str = "No differences.\n";
 const DEV_NULL: &str = "/dev/null";
 const OLD_PREFIX: &str = "a/";
 const NEW_PREFIX: &str = "b/";
@@ -14,29 +14,25 @@ const CONTENT_UNCHANGED_NOTICE: &str = "Content unchanged\n";
 const STAT_BAR_LIMIT: usize = 70;
 const SCORE_WIDTH: usize = 3;
 const UNKNOWN_PATH: &str = "(unknown)";
-const HUNKS_TITLE: &str = "Hunks";
-const HUNKS_HEADERS: [&str; 2] = ["ID", "HEADER"];
-const LFS_ON_COMPUTER: &str = "on this computer";
-const LFS_NOT_DOWNLOADED: &str = "not downloaded";
-const LFS_DAMAGED: &str = "damaged";
 const LFS_SIZE_UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
 const LFS_SIZE_STEP: f64 = 1024.0;
 const LFS_DOWNLOAD_HINT_PREFIX: &str = "  gv lfs download ";
 
 pub fn hunks(entries: &[HunkEntry]) -> String {
     if entries.is_empty() {
-        return NO_DIFFERENCES.to_owned();
+        return format!("{}\n", copy::DIFF_NONE);
     }
     let rows = entries
         .iter()
         .map(|entry| [sanitize(&entry.id), sanitize(entry.header.trim_end())])
         .collect();
-    render_table(HUNKS_TITLE, HUNKS_HEADERS, rows)
+    let headers = [copy::DIFF_HUNKS_HEADER_ID.as_str(), copy::DIFF_HUNKS_HEADER_HEADER.as_str()];
+    render_table(&copy::DIFF_HUNKS_TITLE, headers, rows)
 }
 
 pub fn patch(files: &[DiffFile], lfs_notice: bool) -> String {
     if files.is_empty() {
-        return NO_DIFFERENCES.to_owned();
+        return format!("{}\n", copy::DIFF_NONE);
     }
     let mut output = String::new();
     for file in files {
@@ -65,9 +61,9 @@ fn lfs_blob_status(blob: &Option<DiffBlob>) -> Option<&LfsBlobStatus> {
 
 fn lfs_size_and_state(status: &LfsBlobStatus) -> (u64, &'static str) {
     match status {
-        LfsBlobStatus::Found { size } => (*size, LFS_ON_COMPUTER),
-        LfsBlobStatus::NotDownloaded { size } => (*size, LFS_NOT_DOWNLOADED),
-        LfsBlobStatus::Damaged { size } => (*size, LFS_DAMAGED),
+        LfsBlobStatus::Found { size } => (*size, copy::DIFF_LFS_HERE.as_str()),
+        LfsBlobStatus::NotDownloaded { size } => (*size, copy::DIFF_LFS_ABSENT.as_str()),
+        LfsBlobStatus::Damaged { size } => (*size, copy::DIFF_LFS_DAMAGED.as_str()),
     }
 }
 
@@ -85,7 +81,7 @@ fn lfs_notice_line(file: &DiffFile) -> Option<String> {
     let blob = matching_lfs_blob(file)?;
     let status = blob.lfs.as_ref()?;
     let (size, state) = lfs_size_and_state(status);
-    let mut line = format!("Git LFS file, {}, {state}\n", lfs_size(size));
+    let mut line = format!("{}\n", copy::diff_lfs_file(lfs_size(size), state));
     if matches!(status, LfsBlobStatus::NotDownloaded { .. })
         && let Some(oid) = &blob.oid
     {
@@ -227,18 +223,12 @@ pub fn stats(entries: &[DiffFileStats]) -> String {
         output.push_str(&format!(" {path:path_width$} | {changes:>count_width$} {bars}\n"));
     }
     let files = ready.len();
-    output.push_str(&format!(" {files} file{} changed", if files == 1 { "" } else { "s" }));
+    output.push_str(&format!(" {}", copy::diff_files_changed(files)));
     if insertions > 0 || deletions == 0 {
-        output.push_str(&format!(
-            ", {insertions} insertion{}(+)",
-            if insertions == 1 { "" } else { "s" }
-        ));
+        output.push_str(&format!(", {}", copy::diff_insertions(insertions)));
     }
     if deletions > 0 || insertions == 0 {
-        output.push_str(&format!(
-            ", {deletions} deletion{}(-)",
-            if deletions == 1 { "" } else { "s" }
-        ));
+        output.push_str(&format!(", {}", copy::diff_deletions(deletions)));
     }
     output.push('\n');
     for entry in entries {
@@ -247,7 +237,7 @@ pub fn stats(entries: &[DiffFileStats]) -> String {
                 output.push_str(&format!(" {} | ? {}\n", sanitize(path), sanitize(reason)));
             }
             DiffFileStats::Truncated { shown, total } => {
-                output.push_str(&format!(" Showing {shown} of {total} changed files\n"));
+                output.push_str(&format!(" {}\n", copy::diff_showing(shown, total)));
             }
             DiffFileStats::Lfs { path, status } => {
                 output.push_str(&format!(" {} | {}\n", sanitize(path), lfs_stat_line(status)));

@@ -39,7 +39,7 @@ pub fn agent_run_row(
     let kind = run_kind_label(run.kind);
     let detail = match run.state {
         RunState::Queued if add_sign_in.is_some() => copy::RUN_SIGN_INS_IN_USE.to_owned(),
-        RunState::Queued => copy::agent_run_queued_line(kind),
+        RunState::Queued => copy::agent_run_queued_line(kind.as_str()),
         _ => detail,
     };
     let meta = [repository, run.provider.as_deref().map(escape_control), Some(detail)]

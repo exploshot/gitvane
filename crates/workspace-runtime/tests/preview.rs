@@ -1787,11 +1787,11 @@ impl PreviewServiceStarter for FakeServiceStarter {
             if let Some(reason) = self.refusal {
                 return Ok(Err(reason));
             }
-            while self.builds_until_stopped {
-                if stopped() {
-                    return Err(shared_errors::Error::PreviewStartStopped);
+            if self.builds_until_stopped {
+                while !stopped() {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                return Err(shared_errors::Error::PreviewStartStopped);
             }
             (sources.output)(b"gitvane: building the service db\n");
             let directory = sources.directory;
@@ -1999,5 +1999,6 @@ async fn a_failed_service_is_named_and_keeps_its_log() {
         panic!("session unavailable");
     };
     assert_eq!(session.failure, Some(shared_types::preview::PreviewFailure::Service));
-    assert!(session.logs.starts_with(b"[db] refused to start\n"));
+    let built = b"gitvane: building the service db\n[db] refused to start\n";
+    assert!(session.logs.starts_with(built));
 }

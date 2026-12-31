@@ -49,7 +49,7 @@ fn scope_rows(chips: &[ViewChipView]) -> Vec<ScopeRow<RepositoryPullRequestsActi
             leading: chip.teams_unknown.then(|| {
                 muted_text(symbols::PR_VIEW_TEAMS_UNKNOWN_MARK)
                     .id(repo_pr_view_teams_unknown_id(index))
-                    .hint(copy::PR_VIEW_TEAMS_UNKNOWN_HINT)
+                    .hint(copy::PR_VIEW_TEAMS_UNKNOWN_HINT.as_str())
                     .into_any_element()
             }),
             active: chip.active,
@@ -132,7 +132,7 @@ fn facet_tabs(model: &RepositoryPullRequestsModel, on_action: &Handler) -> Div {
                 Segment {
                     id: repo_pr_facet_id(index),
                     label: SharedString::from(copy::pr_counted_label(
-                        facet.title(),
+                        facet.title().as_str(),
                         (active > 0).then(|| active.to_string()).as_deref(),
                     )),
                     active: model.facet_open() == Some(facet),
@@ -189,7 +189,7 @@ fn sort_dropdown(
     let sort: PrListSort = model.filter().parsed.sort;
     HeaderDropdown {
         id: PR_HEADER_SORT_ID,
-        label: SharedString::from(format!("{}{}", copy::PR_FACET_SORT_PREFIX, sort.label())),
+        label: SharedString::from(copy::pr_facet_sorted_by(sort.label())),
         badge: None,
         align: DropdownAlign::End,
         width_px: theme::MENU_WIDTH_PX,
@@ -223,7 +223,7 @@ fn overflow(
     let marked = (!model.marked().is_empty()).then(|| {
         item(
             REPO_PR_TAKE_MARKED_OFFLINE_ID,
-            copy::PR_TAKE_MARKED_OFFLINE,
+            copy::PR_TAKE_MARKED_OFFLINE.as_str(),
             RepositoryPullRequestsAction::TakeMarkedOffline,
         )
     });
@@ -247,7 +247,7 @@ fn overflow(
     let release = model.repository_offline_synced_at().map(|_| {
         item(
             REPO_PR_RELEASE_REPOSITORY_OFFLINE_ID,
-            copy::PR_RELEASE_REPOSITORY_OFFLINE,
+            copy::PR_RELEASE_REPOSITORY_OFFLINE.as_str(),
             RepositoryPullRequestsAction::AskReleaseRepositoryOffline,
         )
     });
@@ -255,12 +255,12 @@ fn overflow(
         items: vec![
             item(
                 REPO_PR_VIEW_SAVE_ID,
-                copy::PR_VIEW_SAVE,
+                copy::PR_VIEW_SAVE.as_str(),
                 RepositoryPullRequestsAction::StartViewNaming,
             ),
             item(
                 REPO_PR_PLAN_STACK_ID,
-                copy::STACK_ACTION_PLAN,
+                copy::STACK_ACTION_PLAN.as_str(),
                 RepositoryPullRequestsAction::PlanStack,
             ),
         ]
@@ -307,10 +307,10 @@ fn release_confirmation(
     let repository = model.repository().filter(|_| model.release_confirming)?;
     let card = discard_confirmation(
         REPO_PR_RELEASE_CONFIRMATION,
-        copy::PR_RELEASE_REPOSITORY_OFFLINE,
+        copy::PR_RELEASE_REPOSITORY_OFFLINE.as_str(),
         &repository.full_path,
-        copy::PR_RELEASE_OFFLINE_WARNING,
-        copy::PR_RELEASE_REPOSITORY_OFFLINE,
+        copy::PR_RELEASE_OFFLINE_WARNING.as_str(),
+        copy::PR_RELEASE_REPOSITORY_OFFLINE.as_str(),
         Box::new(action_click(on_action, RepositoryPullRequestsAction::ReleaseRepositoryOffline)),
         Box::new(action_click(
             on_action,
@@ -354,7 +354,7 @@ pub fn repository_pull_request_header(
                     chips
                         .iter()
                         .find(|chip| chip.active)
-                        .map_or(copy::REPO_PR_SCOPE_CUSTOM, |chip| chip.name.as_str())
+                        .map_or(copy::REPO_PR_SCOPE_CUSTOM.as_str(), |chip| chip.name.as_str())
                         .to_owned(),
                 ),
                 rows: scope_rows(&chips),

@@ -2,48 +2,38 @@ use crate::symbols::{PART_SEPARATOR, TITLE_SEPARATOR};
 use gitvane_core::notifications::{NotificationEvent, NotificationKind};
 use shared_errors::NotificationRejection;
 
-pub const NOTIFICATION_DELIVERY_GROUP: &str = "Delivery";
-pub const NOTIFICATION_DELIVERY_TITLE: &str = "System notifications";
-pub const NOTIFICATION_DELIVERY_OFF: &str = "Off";
-pub const NOTIFICATION_DELIVERY_CHECKING: &str = "Checking";
-pub const NOTIFICATION_DELIVERY_READY: &str = "Ready";
-pub const NOTIFICATION_NO_SERVICE: &str =
-    "This system has no notification service for GitVane. The message list stays complete.";
-pub const NOTIFICATION_REFUSED: &str =
-    "The system does not allow notifications from GitVane. Change this in the system settings.";
-pub const NOTIFICATION_UNKNOWN_PLACE: &str = "This notification points to no known place.";
-pub const NOTIFICATION_LOCK_UNAVAILABLE: &str =
-    "Notifications could not check whether another GitVane window already shows them.";
-pub const NOTIFICATION_OPEN_FAILED: &str = "The notification could not be opened";
-pub const NOTIFICATION_SOURCE_FAILED: &str = "Notifications could not be prepared";
-pub const JOB_OPENING_NOTIFIED_REVIEW: &str = "Opening pull request";
-
 const LINE_SEPARATOR: &str = "\n";
-const NIGHT_BUILD_SUBJECT: &str = "Night build";
-const AGENT_SUBJECT: &str = "Agent run";
 
-pub const fn notification_rejection(reason: NotificationRejection) -> &'static str {
+pub fn notification_rejection(reason: NotificationRejection) -> &'static str {
     match reason {
-        NotificationRejection::NoService => "No service",
-        NotificationRejection::PermissionRefused => "Not allowed",
-        NotificationRejection::TargetUnknown => "Unknown target",
-        NotificationRejection::LockUnavailable => "Check failed",
+        NotificationRejection::NoService => super::NOTIFICATION_REJECTED_NO_SERVICE.as_str(),
+        NotificationRejection::PermissionRefused => {
+            super::NOTIFICATION_REJECTED_NOT_ALLOWED.as_str()
+        }
+        NotificationRejection::TargetUnknown => {
+            super::NOTIFICATION_REJECTED_UNKNOWN_TARGET.as_str()
+        }
+        NotificationRejection::LockUnavailable => {
+            super::NOTIFICATION_REJECTED_CHECK_FAILED.as_str()
+        }
     }
 }
 
 fn state_text(kind: NotificationKind) -> String {
     match kind {
-        NotificationKind::ChecksPassed => "checks passed".to_owned(),
-        NotificationKind::ChecksFailed => "checks failed".to_owned(),
-        NotificationKind::AgentWaiting { .. } => "an agent waits for your answer".to_owned(),
-        NotificationKind::AgentFinished => "an agent run finished".to_owned(),
-        NotificationKind::AgentFailed => "an agent run failed".to_owned(),
+        NotificationKind::ChecksPassed => super::NOTIFICATION_STATE_CHECKS_PASSED.to_owned(),
+        NotificationKind::ChecksFailed => super::NOTIFICATION_STATE_CHECKS_FAILED.to_owned(),
+        NotificationKind::AgentWaiting { .. } => super::NOTIFICATION_STATE_AGENT_WAITING.to_owned(),
+        NotificationKind::AgentFinished => super::NOTIFICATION_STATE_AGENT_FINISHED.to_owned(),
+        NotificationKind::AgentFailed => super::NOTIFICATION_STATE_AGENT_FAILED.to_owned(),
         NotificationKind::NightBuild { started, failed } => {
-            format!("{started} builds started, {failed} need attention")
+            super::notification_state_night_build(started, failed)
         }
-        NotificationKind::ReviewRequested => "your review is requested".to_owned(),
-        NotificationKind::Approved => "approved".to_owned(),
-        NotificationKind::ChangesRequested => "changes requested".to_owned(),
+        NotificationKind::ReviewRequested => super::NOTIFICATION_STATE_REVIEW_REQUESTED.to_owned(),
+        NotificationKind::Approved => super::NOTIFICATION_STATE_APPROVED.to_owned(),
+        NotificationKind::ChangesRequested => {
+            super::NOTIFICATION_STATE_CHANGES_REQUESTED.to_owned()
+        }
     }
 }
 
@@ -52,9 +42,9 @@ pub fn notification_line(event: &NotificationEvent, titles: bool) -> String {
         (Some(repository), Some(number)) => format!("{repository} #{number}"),
         (Some(repository), None) => repository.clone(),
         (None, _) if matches!(event.kind, NotificationKind::NightBuild { .. }) => {
-            NIGHT_BUILD_SUBJECT.to_owned()
+            super::NIGHT_BUILD_SUBJECT.to_owned()
         }
-        (None, _) => AGENT_SUBJECT.to_owned(),
+        (None, _) => super::AGENT_SUBJECT.to_owned(),
     };
     line.push_str(PART_SEPARATOR);
     line.push_str(&state_text(event.kind));
@@ -65,15 +55,11 @@ pub fn notification_line(event: &NotificationEvent, titles: bool) -> String {
     line
 }
 
-pub fn notification_group_title(count: usize) -> String {
-    format!("{count} updates")
-}
-
 pub fn notification_group_body(events: &[NotificationEvent], titles: bool, shown: usize) -> String {
     let mut lines: Vec<_> =
         events.iter().take(shown).map(|event| notification_line(event, titles)).collect();
     if events.len() > shown {
-        lines.push(format!("and {} more", events.len() - shown));
+        lines.push(super::notification_and_more(events.len() - shown));
     }
     lines.join(LINE_SEPARATOR)
 }

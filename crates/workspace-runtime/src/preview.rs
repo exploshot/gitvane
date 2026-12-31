@@ -1856,7 +1856,7 @@ impl PreviewService {
         let persisted_dropped_log_bytes = session.dropped_log_bytes;
         let logs = self.logs.lock().map_err(|_| state_error())?;
         if let Some(logs) = logs.get(&identity) {
-            session.logs = self.masked(identity, logs.bytes.iter().copied().collect())?;
+            session.logs = self.masked(&identity, logs.bytes.iter().copied().collect())?;
             session.dropped_log_bytes = logs.dropped;
         }
         drop(logs);

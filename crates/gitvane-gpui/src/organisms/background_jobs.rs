@@ -35,7 +35,9 @@ fn stage_icon(stage: JobStage) -> IconName {
 fn outcome_mark(outcome: JobOutcome) -> (IconName, u32, Caption) {
     let palette = theme::palette();
     match outcome {
-        JobOutcome::Finished => (IconName::CircleCheck, palette.success, copy::JOB_FINISHED.into()),
+        JobOutcome::Finished => {
+            (IconName::CircleCheck, palette.success, copy::JOBS_FINISHED_TITLE.as_str().into())
+        }
         JobOutcome::Failed => (IconName::CircleX, palette.danger, copy::JOB_FAILED.into()),
         JobOutcome::Cancelled => (IconName::X, palette.text_muted, copy::JOB_CANCELLED.into()),
         JobOutcome::Unavailable(reason) => (IconName::Info, palette.text_muted, reason),
@@ -138,8 +140,12 @@ fn cancel_control(
     let handler = Rc::clone(on_cancel);
     let selector = job_cancel_selector(id);
     jobs.cancellable(id).then(|| {
-        text_action(job_cancel_id(id), copy::CANCEL, press(move |_, _, cx| handler(id, cx)))
-            .debug_selector(move || selector)
+        text_action(
+            job_cancel_id(id),
+            copy::CANCEL.as_str(),
+            press(move |_, _, cx| handler(id, cx)),
+        )
+        .debug_selector(move || selector)
     })
 }
 
@@ -185,7 +191,7 @@ fn open_control(job: &FinishedJob, on_open: &JobOpener) -> Option<Stateful<Div>>
         let handler = Rc::clone(on_open);
         text_action(
             job_open_id(id),
-            copy::JOB_OPEN,
+            copy::JOB_OPEN.as_str(),
             press(move |_, _, cx| handler(destination.clone(), cx)),
         )
         .debug_selector(move || selector)
@@ -224,12 +230,12 @@ pub fn jobs_panel(jobs: &BackgroundJobs, on_cancel: &JobCanceller, on_open: &Job
                 .child(copy::JOBS_HEADING),
         )
         .children(idle.then(|| div().child(copy::JOBS_IDLE)))
-        .children((!running.is_empty()).then(|| section(copy::JOBS_RUNNING)))
+        .children((!running.is_empty()).then(|| section(copy::JOBS_RUNNING.as_str())))
         .children(running.into_iter().map(|job| active_row(job, jobs, on_cancel)))
-        .children((!queued.is_empty()).then(|| section(copy::JOBS_QUEUED)))
+        .children((!queued.is_empty()).then(|| section(copy::JOBS_QUEUED.as_str())))
         .children(queued.into_iter().map(|job| active_row(job, jobs, on_cancel)))
-        .children((!waiting.is_empty()).then(|| section(copy::JOBS_WAITING)))
+        .children((!waiting.is_empty()).then(|| section(copy::JOBS_WAITING.as_str())))
         .children(waiting.into_iter().map(|job| active_row(job, jobs, on_cancel)))
-        .children((!jobs.finished().is_empty()).then(|| section(copy::JOBS_RECENT)))
+        .children((!jobs.finished().is_empty()).then(|| section(copy::JOBS_RECENT.as_str())))
         .children(jobs.finished().iter().rev().map(|job| finished_row(job, on_open)))
 }

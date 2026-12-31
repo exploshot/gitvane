@@ -38,7 +38,7 @@ fn account_menu(
         true,
     )
     .debug_selector(|| RAIL_ACCOUNT_ID.to_owned())
-    .hint(copy::ACCOUNT_MENU);
+    .hint(copy::ACCOUNT_MENU.as_str());
     let opener = action_click(on_chrome, ChromeAction::ToggleAccountMenu);
     let trigger = open_on_arrows(trigger, open, opener);
     let panel = open.then(|| {
@@ -55,7 +55,7 @@ fn account_menu(
             }))
             .child(div().debug_selector(|| ACCOUNT_MANAGE_ID.to_owned()).child(menu_row(
                 ACCOUNT_MANAGE_ID,
-                copy::ACCOUNT_MANAGE,
+                copy::ACCOUNT_MANAGE.as_str(),
                 false,
                 press(action_click(on_chrome, ChromeAction::ManageAccounts)),
             )))
@@ -134,7 +134,7 @@ pub fn icon_rail(
             .cursor_pointer()
             .debug_selector(|| RAIL_FEEDBACK_ID.to_owned())
             .on_click(action_click(on_chrome, ChromeAction::OpenFeedback))
-            .hint(copy::FEEDBACK_RAIL_TOOLTIP),
+            .hint(copy::FEEDBACK_RAIL_TOOLTIP.as_str()),
     )
     .child(item(
         ShellPage::Settings,

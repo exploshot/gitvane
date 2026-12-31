@@ -302,9 +302,9 @@ fn missing_advisory_data_reads_as_checking_until_loaded_and_then_as_not_download
     let check = |model: &DependencyInsightsModel, label| {
         check_single(model, RiskGroup::Unassessed, StatusFacet::Unassessed, label);
     };
-    check(&model, copy::DEPENDENCY_FACET_SYNCING);
+    check(&model, copy::DEPENDENCY_FACET_SYNCING.as_str());
     model.finish_releases(load.generation);
-    check(&model, copy::DEPENDENCY_STATUS_NOT_CHECKED);
+    check(&model, copy::DEPENDENCY_STATUS_NOT_CHECKED.as_str());
 }
 
 fn reevaluating_model() -> (DependencyInsightsModel, u64) {
@@ -324,7 +324,7 @@ fn a_policy_change_takes_up_to_date_back_while_versions_are_read_again() {
         &model,
         RiskGroup::Unassessed,
         StatusFacet::Unassessed,
-        copy::DEPENDENCY_FACET_SYNCING,
+        copy::DEPENDENCY_FACET_SYNCING.as_str(),
     );
 }
 
@@ -339,7 +339,7 @@ fn a_policy_change_without_new_versions_does_not_keep_up_to_date() {
             &model,
             RiskGroup::Unassessed,
             StatusFacet::Unassessed,
-            copy::DEPENDENCY_STATUS_CLEAR,
+            copy::DEPENDENCY_STATUS_CLEAR.as_str(),
         );
     }
 }
@@ -353,7 +353,7 @@ fn advisory_clear_packages_need_release_answers_before_being_up_to_date() {
         &model,
         RiskGroup::Unassessed,
         StatusFacet::Unassessed,
-        copy::DEPENDENCY_STATUS_CLEAR,
+        copy::DEPENDENCY_STATUS_CLEAR.as_str(),
     );
     let _ = model.apply_releases(load.generation, fetched(Vec::new()));
     model.toggle_facet(FacetValue::Status(StatusFacet::Unassessed));
@@ -361,7 +361,7 @@ fn advisory_clear_packages_need_release_answers_before_being_up_to_date() {
         &model,
         RiskGroup::Unassessed,
         StatusFacet::Unassessed,
-        copy::DEPENDENCY_STATUS_CLEAR,
+        copy::DEPENDENCY_STATUS_CLEAR.as_str(),
     );
     let _ = model
         .apply_releases(load.generation, evaluated(UpdateStatus::UpToDate, RiskGroup::UpToDate));
@@ -371,7 +371,7 @@ fn advisory_clear_packages_need_release_answers_before_being_up_to_date() {
         &model,
         RiskGroup::UpToDate,
         StatusFacet::UpToDate,
-        copy::DEPENDENCY_GROUP_UP_TO_DATE,
+        copy::DEPENDENCY_GROUP_UP_TO_DATE.as_str(),
     );
     let reload = model.begin_inventory();
     let _ = model.apply_inventory(reload.generation, clear_inventory());
@@ -379,7 +379,7 @@ fn advisory_clear_packages_need_release_answers_before_being_up_to_date() {
         &model,
         RiskGroup::Unassessed,
         StatusFacet::Unassessed,
-        copy::DEPENDENCY_STATUS_CLEAR,
+        copy::DEPENDENCY_STATUS_CLEAR.as_str(),
     );
     let _ = model.apply_releases(
         reload.generation,
@@ -389,7 +389,7 @@ fn advisory_clear_packages_need_release_answers_before_being_up_to_date() {
         &model,
         RiskGroup::MinorBehind,
         StatusFacet::Outdated,
-        copy::DEPENDENCY_FILTER_OUTDATED,
+        copy::DEPENDENCY_FILTER_OUTDATED.as_str(),
     );
     let (generation, rows) = model.begin_reevaluation().expect("a policy change reads again");
     assert_eq!(rows.len(), 2, "direct and transitive packages are read again");
@@ -399,13 +399,18 @@ fn advisory_clear_packages_need_release_answers_before_being_up_to_date() {
         &model,
         RiskGroup::Unassessed,
         StatusFacet::Unassessed,
-        copy::DEPENDENCY_FACET_SYNCING,
+        copy::DEPENDENCY_FACET_SYNCING.as_str(),
     );
     let _ = model.apply_releases(
         generation,
         evaluated(UpdateStatus::Cooling { days_left: Some(4) }, RiskGroup::Cooling),
     );
-    check_single(&model, RiskGroup::Cooling, StatusFacet::Cooling, copy::DEPENDENCY_STATUS_COOLING);
+    check_single(
+        &model,
+        RiskGroup::Cooling,
+        StatusFacet::Cooling,
+        copy::DEPENDENCY_STATUS_COOLING.as_str(),
+    );
     model.begin_inventory();
     assert!(model.begin_reevaluation().is_none(), "the running read already uses the new policy");
 }
@@ -467,7 +472,7 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
         .collect();
     assert_eq!(rows.len(), 2);
     for row in rows {
-        assert_eq!(row.status.text, copy::DEPENDENCY_FACET_SYNCING);
+        assert_eq!(row.status.text, copy::DEPENDENCY_FACET_SYNCING.as_str());
         assert!(row.status_unreported);
         assert_eq!(row.status_note, gitvane_gpui::model::StatusNote::None);
     }
@@ -475,7 +480,7 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
     assert!(!view.facets.is_empty());
     assert!(view.facets.iter().all(|group| group.group != FacetGroup::Status));
     assert!(view.summary.is_none());
-    assert_eq!(view.advisories_status.as_deref(), Some(copy::DEPENDENCY_DATA_SYNCING));
+    assert_eq!(view.advisories_status.as_deref(), Some(copy::DEPENDENCY_DATA_SYNCING.as_str()));
 
     let explore_generation = model.explore_mut().begin(root.clone());
     let tree = DependencyTreeView {
@@ -510,7 +515,7 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
     let child_row = rows.iter().find(|row| row.name == "arbitrary").expect("child row");
     assert_eq!(
         child_row.status.text,
-        copy::DEPENDENCY_FILTER_VULNERABLE,
+        copy::DEPENDENCY_FILTER_VULNERABLE.as_str(),
         "a tree child should resolve its status from the matched inventory row"
     );
 
@@ -551,7 +556,7 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
     );
     let refreshed = model.explore().view(true).tree;
     assert_eq!(refreshed.len(), 1);
-    assert_eq!(refreshed[0].status.text, copy::DEPENDENCY_STATUS_DEFERRED);
+    assert_eq!(refreshed[0].status.text, copy::DEPENDENCY_STATUS_DEFERRED.as_str());
     assert!(!refreshed[0].expanded);
     assert_eq!(model.selected_identity(), Some(&root));
     let _ = model.explore_mut().toggle(0);
@@ -582,14 +587,17 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
     assert!(model.fail_matching().is_none());
     let unchecked = model.inventory_view(|total| 0..total);
     assert_eq!(unchecked.packages, 3);
-    assert_eq!(unchecked.advisories_status.as_deref(), Some(copy::DEPENDENCY_DATA_NOT_CHECKED));
+    assert_eq!(
+        unchecked.advisories_status.as_deref(),
+        Some(copy::DEPENDENCY_DATA_NOT_CHECKED.as_str())
+    );
     let DependencyInventoryBody::Rows { lines, .. } = &unchecked.body else {
         panic!("a failed advisory check keeps the listed packages");
     };
     assert_eq!(lines.len(), 3);
     assert!(lines.iter().all(|line| matches!(line, DependencyLineView::Row(row)
-        if row.status.label == copy::DEPENDENCY_LABEL_UNKNOWN)));
-    assert_eq!(model.config_refusal(), Some(copy::DEPENDENCY_CONFIG_UNCHECKED));
+        if row.status.label == copy::DEPENDENCY_LABEL_UNKNOWN.as_str())));
+    assert_eq!(model.config_refusal(), Some(copy::DEPENDENCY_CONFIG_UNCHECKED.as_str()));
 
     model.set_ref_menu(Some((RefSide::Head, vec!["another-ref".to_owned()])));
     assert_eq!(model.pick_ref(0), Some(RefSide::Head));
@@ -979,7 +987,7 @@ fn inventory_tree_shared_nodes_are_terminal_references() {
     assert_eq!(loads.len(), 1);
     let (_, _, _, prepare) = loads.into_iter().next().expect("tree preparer");
     assert!(
-        matches!(prepare(tree), Err(error) if error.to_string().contains(copy::DEPENDENCY_TREE_INVALID))
+        matches!(prepare(tree), Err(error) if error.to_string().contains(copy::DEPENDENCY_TREE_INVALID.as_str()))
     );
 }
 
@@ -1356,7 +1364,7 @@ fn the_stored_list_is_shown_while_the_fresh_read_is_pending() {
         &model,
         RiskGroup::MinorBehind,
         StatusFacet::Outdated,
-        copy::DEPENDENCY_FILTER_OUTDATED,
+        copy::DEPENDENCY_FILTER_OUTDATED.as_str(),
     );
 }
 

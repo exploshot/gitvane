@@ -1,72 +1,24 @@
 use shared_types::automatic_review::{ReviewPass, ReviewSkip, ReviewStrictness};
 use shared_types::text_safety::sanitize;
 
-pub const REVIEW_SETTINGS_GROUP: &str = "Automatic reviews";
-pub const REVIEW_SETTINGS_ABOUT: &[&str] = &[
-    "Notes are prepared with your own model account, with up to two agent runs per review.",
-    "Without asking, the agent may read the changes and list, read and search every file of the repository.",
-    "It can change nothing and post nothing. What it reads goes to the service of the chosen account.",
-    "Each switch covers only its own kind of review. These settings apply to this computer only.",
+pub const REVIEW_SETTINGS_ABOUT: &[::texts::Text] = &[
+    super::REVIEW_SETTINGS_ABOUT_0,
+    super::REVIEW_SETTINGS_ABOUT_1,
+    super::REVIEW_SETTINGS_ABOUT_2,
+    super::REVIEW_SETTINGS_ABOUT_3,
 ];
-pub const REVIEW_USE_DEFAULT: &str = "Use the default";
-pub const REVIEW_PREPARE_REQUESTED: &str = "Prepare my reviews";
-pub const REVIEW_CHECK_OWN: &str = "Check my own pull requests";
 pub fn review_cost_line(runs: u32, limits: &str) -> String {
-    let most = format!("At most {runs} agent runs a day for each repository.");
+    let most = super::review_daily_runs(runs);
     format!("{most} {limits}").trim_end().to_owned()
-}
-
-pub const REVIEW_STRICTNESS: &str = "How strict";
-pub const REVIEW_ACCOUNT: &str = "Account";
-pub const REVIEW_MODEL: &str = "Model";
-pub const REVIEW_MODEL_PLACEHOLDER: &str = "Model of the account; Return saves";
-pub const REVIEW_DAILY_LIMIT: &str = "Reviews per day";
-pub const REVIEW_FORGET: &str = "Hidden kinds";
-pub const REVIEW_FORGET_ACTION: &str = "Forget hidden kinds";
-pub const REVIEW_CHOICE_MISSING: &str = "Set agent access";
-pub const REVIEW_CHOICE_NOT_ALLOWED: &str = "Agents not allowed";
-pub const REVIEW_OWN_ASK_TITLE: &str = "Check your own pull requests?";
-pub const REVIEW_OWN_ASK_WARNING: &str = "The agent reads every file and sends it to the account's service. Reviews per day and the account's limits cap the runs.";
-pub const REVIEW_ASK_CONFIRM: &str = "Turn on";
-
-pub const REVIEW_SETTINGS_LOAD_FAILED: &str = "Automatic review settings could not be loaded";
-pub const REVIEW_SETTINGS_SAVE_FAILED: &str = "Automatic review settings could not be saved";
-pub const JOB_LOADING_REVIEW_SETTINGS: &str = "Loading automatic review settings";
-pub const JOB_SAVING_REVIEW_SETTINGS: &str = "Saving automatic review settings";
-pub const JOB_LOADING_NOTES: &str = "Loading review notes";
-pub const JOB_HIDING_NOTE: &str = "Hiding the note";
-pub const NOTES_LOAD_FAILED: &str = "Review notes could not be loaded";
-pub const NOTE_HIDE_FAILED: &str = "The note could not be hidden";
-pub const AUTOMATIC_REVIEW_FAILED: &str = "An automatic review did not finish";
-pub const AUTOMATIC_REVIEW_UNAVAILABLE: &str = "Automatic reviews could not run";
-pub const AUTOMATIC_REVIEW_CANCEL_FAILED: &str = "The automatic review could not be cancelled";
-
-pub const NOTES_TITLE: &str = "Notes";
-pub const NOTES_PRIVATE: &str = "Only you see this";
-pub const NOTES_NONE_YET: &str = "No notes for this pull request yet.";
-pub const NOTES_NONE_FOUND: &str = "Nothing found.";
-pub const NOTES_FAILED: &str = "The review did not finish.";
-pub const NOTES_SOLVED: &str = "Solved since";
-pub const NOTE_GO_TO_LINE: &str = "Go to line";
-pub const NOTE_NOT_USEFUL: &str = "Not useful";
-pub const NOTES_REVIEW_AGAIN: &str = "Review again";
-pub const JOB_REOPENING_REVIEW: &str = "Opening the review again";
-pub const REVIEW_AGAIN_FAILED: &str = "The review could not be opened again";
-
-pub fn review_job_label(number: u64) -> String {
-    format!("Preparing the review of #{number}")
 }
 
 pub fn notes_older_commit(head_oid: &str) -> String {
     let short: String = head_oid.chars().take(crate::theme::SHORT_SHA_LEN).collect();
-    format!("These notes are for an older commit, {short}.")
+    super::notes_for_older(short)
 }
 
 pub fn notes_without_diff(paths: &[String]) -> String {
-    format!(
-        "The diff of these files was missing or cut, so they may not have been looked at in full: {}",
-        sanitize(&paths.join(", "))
-    )
+    super::notes_diff_missing(sanitize(&paths.join(", ")))
 }
 
 pub fn note_location(path: &str, line: u32) -> String {
@@ -74,43 +26,37 @@ pub fn note_location(path: &str, line: u32) -> String {
 }
 
 pub fn note_hint(title: &str, failure_case: &str) -> String {
-    format!("{NOTES_PRIVATE}: {title}\n{failure_case}")
+    format!("{}: {title}\n{failure_case}", super::NOTES_PRIVATE)
 }
 
-pub const fn notes_preparing(pass: ReviewPass) -> &'static str {
+pub fn notes_preparing(pass: ReviewPass) -> &'static str {
     match pass {
-        ReviewPass::Find => "Preparing notes: looking for problems.",
-        ReviewPass::Disprove => "Preparing notes: checking what was found.",
+        ReviewPass::Find => super::NOTES_PREPARING_FIND.as_str(),
+        ReviewPass::Disprove => super::NOTES_PREPARING_CHECK.as_str(),
     }
 }
 
-pub const fn strictness_label(strictness: ReviewStrictness) -> &'static str {
+pub fn strictness_label(strictness: ReviewStrictness) -> &'static str {
     match strictness {
-        ReviewStrictness::LikelyBugs => "Likely bugs",
-        ReviewStrictness::Design => "Also design",
-        ReviewStrictness::Style => "Also style",
+        ReviewStrictness::LikelyBugs => super::STRICTNESS_BUGS.as_str(),
+        ReviewStrictness::Design => super::STRICTNESS_DESIGN.as_str(),
+        ReviewStrictness::Style => super::STRICTNESS_STYLE.as_str(),
     }
 }
 
-pub const fn review_skip_line(skip: ReviewSkip) -> &'static str {
+pub fn review_skip_line(skip: ReviewSkip) -> &'static str {
     match skip {
-        ReviewSkip::NoAgentChoice => {
-            "Not prepared: you have not chosen where agents may run for this repository."
-        }
-        ReviewSkip::AgentsNotAllowed => "Not prepared: agents are not allowed for this repository.",
-        ReviewSkip::ForkNeedsIsolation => {
-            "Not prepared: code from a fork or from someone else is only reviewed in a microVM."
-        }
-        ReviewSkip::AgentNeedsIsolation => "Not prepared: this agent only runs in a microVM.",
-        ReviewSkip::AntigravityNeedsPerson => {
-            "Not prepared: Antigravity needs an API key for runs you do not start."
-        }
-        ReviewSkip::IsolationUnavailable => "Not prepared: no microVM is available here.",
-        ReviewSkip::NoAccount => "Not prepared: no model account is connected.",
-        ReviewSkip::DailyLimitReached => "Not prepared: today's limit of reviews is reached.",
-        ReviewSkip::PullRequestClosed => "Not prepared: the pull request is closed.",
-        ReviewSkip::ChangeTooLarge => "Not prepared: the change is too large.",
-        ReviewSkip::WaitedTooLong => "Not finished: the review waited too long for its turn.",
-        ReviewSkip::HeadMoved => "Not finished: a newer commit was pushed.",
+        ReviewSkip::NoAgentChoice => super::REVIEW_SKIP_NO_CHOICE.as_str(),
+        ReviewSkip::AgentsNotAllowed => super::REVIEW_SKIP_NOT_ALLOWED.as_str(),
+        ReviewSkip::ForkNeedsIsolation => super::REVIEW_SKIP_FORK.as_str(),
+        ReviewSkip::AgentNeedsIsolation => super::REVIEW_SKIP_ISOLATION.as_str(),
+        ReviewSkip::AntigravityNeedsPerson => super::REVIEW_SKIP_ANTIGRAVITY.as_str(),
+        ReviewSkip::IsolationUnavailable => super::REVIEW_SKIP_NO_VM.as_str(),
+        ReviewSkip::NoAccount => super::REVIEW_SKIP_NO_ACCOUNT.as_str(),
+        ReviewSkip::DailyLimitReached => super::REVIEW_SKIP_DAILY_LIMIT.as_str(),
+        ReviewSkip::PullRequestClosed => super::REVIEW_SKIP_CLOSED.as_str(),
+        ReviewSkip::ChangeTooLarge => super::REVIEW_SKIP_TOO_LARGE.as_str(),
+        ReviewSkip::WaitedTooLong => super::REVIEW_SKIP_WAITED.as_str(),
+        ReviewSkip::HeadMoved => super::REVIEW_SKIP_HEAD_MOVED.as_str(),
     }
 }

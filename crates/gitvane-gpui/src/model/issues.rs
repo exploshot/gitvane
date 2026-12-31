@@ -79,8 +79,8 @@ impl IssueOrigin {
 
     pub fn label(choice: Option<Self>) -> &'static str {
         match choice {
-            None => copy::ISSUES_SOURCE_ALL,
-            Some(source) => source_name(source),
+            None => copy::ISSUES_SOURCE_ALL.as_str(),
+            Some(source) => source_name(source).as_str(),
         }
     }
 }
@@ -89,9 +89,9 @@ super::enum_metadata! {
     #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
     pub enum IssueFilter {
         #[default]
-        Open => (copy::ISSUES_SCOPE_OPEN, IssueScope::Open),
-        Assigned => (copy::ISSUES_SCOPE_ASSIGNED, IssueScope::Assigned),
-        Mentioned => (copy::ISSUES_SCOPE_MENTIONED, IssueScope::Open),
+        Open => (copy::ISSUES_SCOPE_OPEN.as_str(), IssueScope::Open),
+        Assigned => (copy::ISSUES_SCOPE_ASSIGNED.as_str(), IssueScope::Assigned),
+        Mentioned => (copy::ISSUES_SCOPE_MENTIONED.as_str(), IssueScope::Open),
     }
     label: &'static str = 0;
     tracker_scope: IssueScope = 1;
@@ -105,9 +105,9 @@ super::enum_metadata! {
     #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
     pub enum IssueStateFilter {
         #[default]
-        Open => (copy::ISSUES_FILTER_OPEN, ProviderIssueState::Open),
-        InProgress => (copy::ISSUES_FILTER_IN_PROGRESS, ProviderIssueState::Open),
-        Closed => (copy::ISSUES_FILTER_CLOSED, ProviderIssueState::Closed),
+        Open => (copy::ISSUES_FILTER_OPEN.as_str(), ProviderIssueState::Open),
+        InProgress => (copy::ISSUES_FILTER_IN_PROGRESS.as_str(), ProviderIssueState::Open),
+        Closed => (copy::ISSUES_FILTER_CLOSED.as_str(), ProviderIssueState::Closed),
     }
     label: &'static str = 0;
     provider_state: ProviderIssueState = 1;
@@ -130,9 +130,9 @@ super::enum_metadata! {
     #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
     pub enum IssueSort {
         #[default]
-        Updated => (copy::ISSUES_SORT_UPDATED,),
-        Title => (copy::ISSUES_SORT_TITLE,),
-        Id => (copy::ISSUES_SORT_LABEL,),
+        Updated => (copy::ISSUES_SORT_UPDATED.as_str(),),
+        Title => (copy::ISSUES_SORT_TITLE.as_str(),),
+        Id => (copy::ISSUES_SORT_LABEL.as_str(),),
     }
     label: &'static str = 0;
 }
@@ -207,7 +207,7 @@ impl CommentOrder {
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> ::texts::Text {
         match self {
             Self::Oldest => copy::ISSUE_COMMENTS_OLDEST,
             Self::Newest => copy::ISSUE_COMMENTS_NEWEST,
@@ -422,7 +422,7 @@ enum ProviderListing {
     Linked(ProviderIssues),
 }
 
-fn provider_transition_label(transition: ProviderIssueTransition) -> &'static str {
+fn provider_transition_label(transition: ProviderIssueTransition) -> ::texts::Text {
     match transition {
         ProviderIssueTransition::Reopen => copy::ISSUE_TRANSITION_OPEN,
         ProviderIssueTransition::Close => copy::ISSUE_TRANSITION_CLOSED,
@@ -612,7 +612,7 @@ fn connection_label_in<'a>(
 fn source_failure_line(failure: &SourceFailure, connections: &[TrackerConnection]) -> String {
     let source = match connection_label_in(connections, &failure.connection_id) {
         Some(label) => label,
-        None => copy::ISSUES_FAILURE_UNKNOWN_SOURCE,
+        None => copy::ISSUES_FAILURE_UNKNOWN_SOURCE.as_str(),
     };
     let reason = match &failure.reason {
         SourceFailureReason::Tracker(reason) => failure_line(reason),
@@ -642,7 +642,7 @@ pub(super) fn lookup_failure_detail(failures: &[TrackerProjectLookupFailure]) ->
     )
 }
 
-pub fn source_name(source: IssueOrigin) -> &'static str {
+pub fn source_name(source: IssueOrigin) -> ::texts::Text {
     match source {
         IssueOrigin::GitHub => copy::ISSUES_SOURCE_GITHUB,
         IssueOrigin::GitLab => copy::ISSUES_SOURCE_GITLAB,
@@ -1477,7 +1477,7 @@ impl IssuesModel {
                             detail: connection.base_url.clone(),
                             actions: vec![(
                                 IssuesAction::ChooseProjects(index),
-                                copy::PROJECTS_CHOOSE,
+                                copy::PROJECTS_CHOOSE.as_str(),
                             )],
                         })
                         .collect(),

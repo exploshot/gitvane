@@ -1,3 +1,4 @@
+use crate::copy;
 use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views::{conflict_location, sanitize};
@@ -18,14 +19,6 @@ pub(super) const QUIT_HELP: &str =
 const YES_HELP: &str = "Abort even if applied commits or staged changes are lost";
 const ABORT_CONFIRM_REQUIRED: &str = "this abort takes back commits that are already applied or drops staged changes: use --quit to forget the sequence and keep them, or pass --yes";
 const BLANK_REVISION: &str = "cherry-pick revision must not be blank";
-const PICKED_TEXT: &str = "Cherry-picked to";
-const CONTINUED_TEXT: &str = "Cherry-pick continued at";
-const ABORTED_TEXT: &str = "Cherry-pick aborted at";
-const SKIPPED_TEXT: &str = "Cherry-pick skipped to";
-pub(super) const FORGOTTEN_TEXT: &str = "Sequence forgotten; HEAD remains at";
-pub(super) const HEAD_KEPT_TEXT: &str =
-    "the sequence is ended, but HEAD was not reset: it had moved since the last step";
-const CONFLICTED_TEXT: &str = "Cherry-pick stopped on conflicts at";
 
 #[derive(Debug, Args, PartialEq, Eq)]
 #[command(group(ArgGroup::new(ACTION_GROUP).required(true).args(["revisions", "continue_cherry_pick", "abort_cherry_pick", "skip_cherry_pick", "forget_sequence"])))]
@@ -79,20 +72,22 @@ fn parse_revision(value: &str) -> Result<String, Error> {
     Ok(value.to_owned())
 }
 
+type Picked = fn(String) -> String;
+
 pub async fn run(args: CherryPickArgs, target: &Target) -> Result<Output, Failure> {
-    let (operation, label) = if args.continue_cherry_pick {
-        (MutationOperation::ContinueCherryPick {}, CONTINUED_TEXT)
+    let (operation, label): (_, Picked) = if args.continue_cherry_pick {
+        (MutationOperation::ContinueCherryPick {}, copy::cherry_pick_continued)
     } else if args.abort_cherry_pick {
         args.consent.check(target, COMMAND).await?;
-        (MutationOperation::AbortCherryPick {}, ABORTED_TEXT)
+        (MutationOperation::AbortCherryPick {}, copy::cherry_pick_aborted)
     } else if args.skip_cherry_pick {
-        (MutationOperation::SkipCherryPick {}, SKIPPED_TEXT)
+        (MutationOperation::SkipCherryPick {}, copy::cherry_pick_skipped)
     } else if args.forget_sequence {
-        (MutationOperation::ForgetSequence {}, FORGOTTEN_TEXT)
+        (MutationOperation::ForgetSequence {}, copy::cherry_pick_forgotten)
     } else {
         (
             MutationOperation::CherryPickCommits { revisions: args.revisions, expected_head: None },
-            PICKED_TEXT,
+            copy::cherry_pick_done,
         )
     };
     let result = target.mutate(operation.clone()).await?;
@@ -108,12 +103,12 @@ pub async fn run(args: CherryPickArgs, target: &Target) -> Result<Output, Failur
         }
         _ => return Err(result_mismatch(COMMAND)),
     };
-    let label = if conflicted { CONFLICTED_TEXT } else { label };
-    let mut text = format!("{label} {}\n", sanitize(&commit.commit_oid));
+    let label: Picked = if conflicted { copy::cherry_pick_conflicted } else { label };
+    let mut text = format!("{}\n", label(sanitize(&commit.commit_oid)));
     if conflicted {
         text.push_str(&conflict_location(&target.conflicted_paths().await));
     }
-    let kept = commit.stderr.as_ref().map(|_| HEAD_KEPT_TEXT.to_owned());
+    let kept = commit.stderr.as_ref().map(|_| copy::CHERRY_PICK_HEAD_KEPT.to_owned());
     let output = Output::new(COMMAND, &result, text)?.with_warning(kept);
     if conflicted { Ok(output.with_exit_class(ErrorClass::Conflict)) } else { Ok(output) }
 }

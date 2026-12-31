@@ -228,7 +228,7 @@ impl SettingsView {
                 if let Some(progress) = &self.accounts.sign_in
                     && let Some(code) = &progress.status.user_code
                 {
-                    copy_to_clipboard(code.clone(), copy::COPIED_CODE, cx);
+                    copy_to_clipboard(code.clone(), copy::COPIED_CODE.as_str(), cx);
                 }
             }
             AccountAction::ConnectGitVane => self.begin_gitvane(cx),
@@ -236,14 +236,14 @@ impl SettingsView {
             AccountAction::DisconnectGitVane => self.disconnect_gitvane(cx),
             AccountAction::OpenGitVaneVerification => open_external(
                 Ok(self.gitvane_enrollment().map(|enrollment| enrollment.verification_url.clone())),
-                copy::ACCOUNT_SIGN_IN_OPEN_FAILED,
+                copy::ACCOUNT_SIGN_IN_OPEN_FAILED.as_str(),
                 &self.messages,
                 Some(element_ids::ACCOUNT_GITVANE_GROUP),
                 cx,
             ),
             AccountAction::CopyGitVaneCode => {
                 if let Some(enrollment) = self.gitvane_enrollment() {
-                    copy_to_clipboard(enrollment.user_code.clone(), copy::COPIED_CODE, cx);
+                    copy_to_clipboard(enrollment.user_code.clone(), copy::COPIED_CODE.as_str(), cx);
                 }
             }
             AccountAction::SetMenu(menu) => self.accounts.form.menu = menu,
@@ -446,7 +446,7 @@ impl SettingsView {
         };
         let job = progress.job;
         self.spawn_tracked(
-            copy::JOB_CANCELLING_SIGN_IN,
+            copy::JOB_CANCELLING_SIGN_IN.as_str(),
             backend.sign_in_cancel(progress.status.attempt_id.clone()),
             cx,
             move |view, outcome, cx| match outcome {
@@ -505,7 +505,7 @@ impl SettingsView {
         };
         let (connecting, failure) = backend.connect_account(request);
         self.spawn_tracked(
-            copy::JOB_CONNECTING_ACCOUNT,
+            copy::JOB_CONNECTING_ACCOUNT.as_str(),
             connecting,
             cx,
             move |view, outcome, cx| {
@@ -550,7 +550,7 @@ impl SettingsView {
             return;
         };
         self.spawn_tracked(
-            copy::JOB_LOADING_GITVANE,
+            copy::JOB_LOADING_GITVANE.as_str(),
             backend.gitvane_status(),
             cx,
             |view, outcome, cx| match outcome {
@@ -664,7 +664,7 @@ impl SettingsView {
         let cancelling = backend.gitvane_cancel(enrollment.attempt_id.clone());
         self.accounts.gitvane.calling = true;
         self.spawn_tracked(
-            copy::JOB_CANCELLING_SIGN_IN,
+            copy::JOB_CANCELLING_SIGN_IN.as_str(),
             cancelling,
             cx,
             move |view, outcome, cx| {
@@ -695,7 +695,7 @@ impl SettingsView {
         }
         self.accounts.gitvane.calling = true;
         self.spawn_tracked(
-            copy::JOB_DISCONNECTING_GITVANE,
+            copy::JOB_DISCONNECTING_GITVANE.as_str(),
             backend.gitvane_disconnect(),
             cx,
             |view, outcome, cx| {

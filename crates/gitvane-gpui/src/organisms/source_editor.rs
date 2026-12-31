@@ -48,13 +48,16 @@ pub fn source_editor(props: SourceEditor) -> Div {
     let actions = props.actions.map(|handlers| {
         let can_save = props.dirty && !props.saving;
         layout::row(layout::LOOSE)
-            .children(
-                props.stale.then(|| {
-                    action(SOURCE_RELOAD_ID, copy::SOURCE_RELOAD, true, handlers.on_reload)
-                }),
-            )
-            .child(action(SOURCE_SAVE_ID, copy::SOURCE_SAVE, can_save, handlers.on_save))
-            .child(action(SOURCE_CANCEL_ID, copy::SOURCE_CANCEL, !props.saving, handlers.on_cancel))
+            .children(props.stale.then(|| {
+                action(SOURCE_RELOAD_ID, copy::SOURCE_RELOAD.as_str(), true, handlers.on_reload)
+            }))
+            .child(action(SOURCE_SAVE_ID, copy::SOURCE_SAVE.as_str(), can_save, handlers.on_save))
+            .child(action(
+                SOURCE_CANCEL_ID,
+                copy::SOURCE_CANCEL.as_str(),
+                !props.saving,
+                handlers.on_cancel,
+            ))
     });
     let selector = match props.actions {
         Some(_) => SOURCE_EDITOR_SELECTOR,

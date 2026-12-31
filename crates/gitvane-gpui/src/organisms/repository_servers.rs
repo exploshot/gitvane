@@ -22,13 +22,16 @@ use crate::theme;
 
 fn server_detail(server: &RepositoryServer) -> SharedString {
     let note = match server.state {
-        SwitchState::Changed => Some(copy::SERVER_CHANGED),
-        SwitchState::Missing => Some(copy::SERVER_MISSING),
-        SwitchState::Refused => Some(copy::SERVER_REFUSED),
+        SwitchState::Changed => Some(copy::SERVER_CHANGED.as_str()),
+        SwitchState::Missing => Some(copy::SERVER_MISSING.as_str()),
+        SwitchState::Refused => Some(copy::SERVER_REFUSED.as_str()),
         SwitchState::On | SwitchState::Off => None,
     };
-    let source =
-        if server.from_file { copy::SERVER_SOURCE_FILE } else { copy::SERVER_SOURCE_SETTINGS };
+    let source = if server.from_file {
+        copy::SERVER_SOURCE_FILE.as_str()
+    } else {
+        copy::SERVER_SOURCE_SETTINGS.as_str()
+    };
     let shown = match note {
         Some(note) => note,
         None => source,
@@ -73,7 +76,7 @@ fn server_row(server: &RepositoryServer, on_action: &RulesHandler) -> AnyElement
     }
     entry_row(
         &server.name,
-        copy::MCP_GROUP,
+        copy::MCP_GROUP.as_str(),
         server_detail(server),
         (server_entry_id(&server.name, "row"), &copy::SERVER_SWITCH_ABOUT),
         controls,
@@ -83,15 +86,15 @@ fn server_row(server: &RepositoryServer, on_action: &RulesHandler) -> AnyElement
 pub(super) fn server_group(servers: &[RepositoryServer], on_action: &RulesHandler) -> Div {
     let add = secondary_button(
         SERVER_ADD_ID,
-        copy::SERVER_ADD,
+        copy::SERVER_ADD.as_str(),
         action_click(on_action, RulesAction::AddServer),
     );
     let rows = servers.iter().map(|server| server_row(server, on_action)).collect();
     explained_group(
-        copy::MCP_GROUP,
-        about(MCP_ABOUT_ID, copy::MCP_GROUP, &copy::MCP_ABOUT),
+        copy::MCP_GROUP.as_str(),
+        about(MCP_ABOUT_ID, copy::MCP_GROUP.as_str(), &copy::MCP_ABOUT),
         Some(add.into_any_element()),
-        listed(rows, copy::MCP_EMPTY, MCP_EMPTY_SELECTOR),
+        listed(rows, copy::MCP_EMPTY.as_str(), MCP_EMPTY_SELECTOR),
     )
 }
 
@@ -146,7 +149,7 @@ pub(super) fn server_dialog(
         .body(body)
         .cancel(
             on_action,
-            [SERVER_CANCEL_ID, copy::CANCEL],
+            [SERVER_CANCEL_ID, copy::CANCEL.as_str()],
             RulesAction::Dismiss,
             secondary_button(
                 SERVER_SAVE_ID,
@@ -167,9 +170,8 @@ pub(super) fn server_confirm(
     let shown = server.launch.as_ref().map(|launch| {
         let warning =
             if launch.is_address() { copy::SERVER_ADDRESS_WARNING } else { copy::SERVER_WARNING };
-        let variables = (!launch.variables.is_empty()).then(|| {
-            muted_text(format!("{}{}", copy::SERVER_VARIABLES, launch.variables.join(" ")))
-        });
+        let variables = (!launch.variables.is_empty())
+            .then(|| muted_text(copy::server_variables_line(launch.variables.join(" "))));
         layout::column(layout::NORMAL)
             .child(mono_text(launch.shown(), theme::palette().text))
             .children(variables)
@@ -181,7 +183,7 @@ pub(super) fn server_confirm(
         .body(div().flex().flex_col().child(section_title(server.name.clone())).children(shown))
         .cancel(
             on_action,
-            [SERVER_CLOSE_ID, copy::SKILL_CLOSE],
+            [SERVER_CLOSE_ID, copy::SKILL_CLOSE.as_str()],
             RulesAction::Dismiss,
             secondary_button(
                 SERVER_SWITCH_ID,

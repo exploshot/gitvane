@@ -17,17 +17,17 @@ pub struct CommitDrag {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum ReorderReason {
-        Checking => (copy::HISTORY_REORDER_CHECKING,),
-        Unavailable => (copy::HISTORY_REORDER_UNAVAILABLE,),
-        NoUpstream => (copy::HISTORY_REORDER_NO_UPSTREAM,),
-        BehindUpstream => (copy::HISTORY_REORDER_BEHIND,),
-        NoRange => (copy::HISTORY_REORDER_NO_RANGE,),
-        MergeCommit => (copy::HISTORY_REORDER_MERGE_COMMIT,),
-        Published => (copy::HISTORY_REORDER_PUBLISHED,),
-        Boundary => (copy::HISTORY_REORDER_BOUNDARY,),
-        Recovery => (copy::HISTORY_REORDER_RECOVERY,),
-        Draft => (copy::HISTORY_REORDER_DRAFT,),
-        Changed => (copy::HISTORY_REORDER_CHANGED,),
+        Checking => (copy::HISTORY_REORDER_CHECKING.as_str(),),
+        Unavailable => (copy::HISTORY_REORDER_UNAVAILABLE.as_str(),),
+        NoUpstream => (copy::HISTORY_REORDER_NO_UPSTREAM.as_str(),),
+        BehindUpstream => (copy::HISTORY_REORDER_BEHIND.as_str(),),
+        NoRange => (copy::HISTORY_REORDER_NO_RANGE.as_str(),),
+        MergeCommit => (copy::HISTORY_REORDER_MERGE_COMMIT.as_str(),),
+        Published => (copy::HISTORY_REORDER_PUBLISHED.as_str(),),
+        Boundary => (copy::HISTORY_REORDER_BOUNDARY.as_str(),),
+        Recovery => (copy::HISTORY_REORDER_RECOVERY.as_str(),),
+        Draft => (copy::HISTORY_REORDER_DRAFT.as_str(),),
+        Changed => (copy::HISTORY_REORDER_CHANGED.as_str(),),
     }
     line: &'static str = 0;
 }
@@ -54,7 +54,7 @@ impl From<HistoryReorderRowRefusal> for ReorderReason {
 pub fn drag_line(refusal: Option<ReorderReason>) -> &'static str {
     match refusal {
         Some(reason) => reason.line(),
-        None => copy::HISTORY_REORDER_DROP,
+        None => copy::HISTORY_REORDER_DROP.as_str(),
     }
 }
 

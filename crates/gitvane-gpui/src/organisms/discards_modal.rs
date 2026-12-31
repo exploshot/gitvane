@@ -35,7 +35,11 @@ pub fn discards_modal(props: &DiscardsModal<'_>, on_action: &DiscardsModalHandle
     modal(DISCARDS_MODAL_SELECTOR, props.focus)
         .size(theme::DISCARDS_MODAL_WIDTH_PX, theme::DISCARDS_MODAL_HEIGHT_PX)
         .title(copy::DISCARDS_MODAL_TITLE)
-        .close(on_action, [DISCARDS_CLOSE_ID, copy::DISCARDS_CLOSE], DiscardsModalAction::Close)
+        .close(
+            on_action,
+            [DISCARDS_CLOSE_ID, copy::DISCARDS_CLOSE.as_str()],
+            DiscardsModalAction::Close,
+        )
         .body(body(props, on_action))
         .footer(footer(props))
         .show()
@@ -51,9 +55,9 @@ pub fn discards_delete_confirmation_panel(
         None => copy::DISCARDS_NO_PATHS.to_owned(),
     };
     let text = ManagementConfirmation {
-        title: copy::DISCARDS_DELETE_TITLE,
-        warning: copy::DISCARDS_DELETE_WARNING,
-        confirm: copy::DISCARDS_DELETE,
+        title: copy::DISCARDS_DELETE_TITLE.as_str(),
+        warning: copy::DISCARDS_DELETE_WARNING.as_str(),
+        confirm: copy::DISCARDS_DELETE.as_str(),
         subject,
     };
     consequence_confirmation(
@@ -151,13 +155,13 @@ fn row_actions(row: &DiscardRow, on_action: &DiscardsModalHandler) -> Div {
         .child(button(
             ButtonKind::Ghost,
             discards_action_id(&row.id, DISCARD_ACTION_RESTORE),
-            copy::ACTION_RESTORE,
+            copy::ACTION_RESTORE.as_str(),
             press(action_click(on_action, DiscardsModalAction::Restore(row.id.clone()))),
         ))
         .child(button(
             ButtonKind::Danger,
             discards_action_id(&row.id, DISCARD_ACTION_DELETE),
-            copy::DISCARDS_DELETE,
+            copy::DISCARDS_DELETE.as_str(),
             press(action_click(on_action, DiscardsModalAction::AskDelete(row.id.clone()))),
         ))
 }

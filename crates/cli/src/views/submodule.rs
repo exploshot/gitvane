@@ -1,13 +1,10 @@
 use super::{render_table, sanitize};
+use crate::copy;
 use shared_types::{
     SubmoduleCheckout, SubmoduleEntry, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata,
     SubmodulePresence,
 };
 
-const TITLE: &str = "Submodules";
-const HEADERS: [&str; 3] = ["PATH", "REMOTE", "PRESENCE"];
-const NO_SUBMODULES: &str = "Submodules\nNo submodules.\n";
-const INCOMPLETE_SUBMODULES: &str = "Submodules\nSubmodule listing unavailable or incomplete.\n";
 const REMOTE_UNAVAILABLE: &str = "unavailable";
 const UNDECLARED: &str = "undeclared";
 const MISSING: &str = "missing";
@@ -16,31 +13,29 @@ const NOT_REPOSITORY: &str = "not a repository";
 const PRESENT: &str = "present";
 const REFUSED: &str = "refused";
 const UNREADABLE: &str = "unreadable";
-const TRUNCATED: &str = "Listing truncated.\n";
-const ISSUES: &str = "Metadata issues";
 
 pub fn list(listing: &SubmoduleListing) -> String {
     let mut output = if listing.entries.is_empty() {
         if listing.truncation.is_some() || !listing.issues.is_empty() {
-            INCOMPLETE_SUBMODULES.to_owned()
+            format!("{}\n{}\n", copy::SUBMODULE_TITLE, copy::SUBMODULE_INCOMPLETE)
         } else {
-            NO_SUBMODULES.to_owned()
+            format!("{}\n{}\n", copy::SUBMODULE_TITLE, copy::SUBMODULE_NONE)
         }
     } else {
         let rows = listing.entries.iter().map(row).collect();
-        render_table(TITLE, HEADERS, rows)
+        render_table(&copy::SUBMODULE_TITLE, headers(), rows)
     };
     if listing.truncation.is_some() {
-        output.push_str(TRUNCATED);
+        output.push_str(&format!("{}\n", copy::SUBMODULE_TRUNCATED));
     }
     if !listing.issues.is_empty() {
-        output.push_str(&format!("{ISSUES}: {}\n", listing.issues.len()));
+        output.push_str(&format!("{}\n", copy::submodule_issues(listing.issues.len())));
     }
     output
 }
 
 pub fn inspect(inspection: &SubmoduleInspection) -> String {
-    let mut output = render_table(TITLE, HEADERS, vec![row(&inspection.entry)]);
+    let mut output = render_table(&copy::SUBMODULE_TITLE, headers(), vec![row(&inspection.entry)]);
     let checkout = match &inspection.checkout {
         SubmoduleCheckout::Missing => MISSING,
         SubmoduleCheckout::NotARepository => NOT_REPOSITORY,
@@ -48,8 +43,16 @@ pub fn inspect(inspection: &SubmoduleInspection) -> String {
         SubmoduleCheckout::Unreadable { .. } => UNREADABLE,
         SubmoduleCheckout::Available { .. } => PRESENT,
     };
-    output.push_str(&format!("Checkout: {checkout}\n"));
+    output.push_str(&format!("{}\n", copy::submodule_checkout(checkout)));
     output
+}
+
+fn headers() -> [&'static str; 3] {
+    [
+        copy::SUBMODULE_HEADER_PATH.as_str(),
+        copy::SUBMODULE_HEADER_REMOTE.as_str(),
+        copy::SUBMODULE_HEADER_PRESENCE.as_str(),
+    ]
 }
 
 fn row(entry: &SubmoduleEntry) -> [String; 3] {

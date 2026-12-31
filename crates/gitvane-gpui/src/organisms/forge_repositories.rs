@@ -28,9 +28,9 @@ pub enum ForgeRowMode<'a> {
 
 fn visibility(row: &ForgeRepository) -> (&'static str, BadgeTone) {
     match row.visibility {
-        ForgeVisibility::Public => (copy::FORGE_VISIBILITY_PUBLIC, BadgeTone::Neutral),
-        ForgeVisibility::Private => (copy::FORGE_VISIBILITY_PRIVATE, BadgeTone::Warning),
-        ForgeVisibility::Internal => (copy::FORGE_VISIBILITY_INTERNAL, BadgeTone::Info),
+        ForgeVisibility::Public => (copy::FORGE_VISIBILITY_PUBLIC.as_str(), BadgeTone::Neutral),
+        ForgeVisibility::Private => (copy::FORGE_VISIBILITY_PRIVATE.as_str(), BadgeTone::Warning),
+        ForgeVisibility::Internal => (copy::FORGE_VISIBILITY_INTERNAL.as_str(), BadgeTone::Info),
     }
 }
 
@@ -45,7 +45,7 @@ fn row_action(
         ForgeRowMode::CloneEach { folder } => tab_reachable(
             text_action(
                 forge_row_clone_id(index),
-                copy::FORGE_CLONE,
+                copy::FORGE_CLONE.as_str(),
                 press(action_click(on_action, ForgeAction::CloneRow(index))),
             )
             .hint(copy::forge_clone_target(folder, &row.name)),
@@ -148,20 +148,20 @@ fn without_rows(browser: &ForgeBrowser, on_action: &ForgeHandler) -> Div {
             .debug_selector(|| FORGE_LOADING_SELECTOR.to_owned()),
         ForgeListing::Failed => prompt(
             match browser.blocked() {
-                Some(reason) => copy::credential_note(reason),
-                None => copy::FORGE_NOT_LOADED,
+                Some(reason) => copy::credential_note(reason).as_str(),
+                None => copy::FORGE_NOT_LOADED.as_str(),
             },
             FORGE_FAILED_SELECTOR,
             FORGE_RETRY_ID,
-            copy::RETRY,
+            copy::RETRY.as_str(),
             ForgeAction::Retry,
             on_action,
         ),
         ForgeListing::Loaded if browser.accounts().is_empty() => prompt(
-            copy::FORGE_NOT_CONNECTED,
+            copy::FORGE_NOT_CONNECTED.as_str(),
             FORGE_EMPTY_SELECTOR,
             FORGE_CONNECT_ID,
-            copy::FORGE_CONNECT,
+            copy::FORGE_CONNECT.as_str(),
             ForgeAction::Connect,
             on_action,
         ),

@@ -14,6 +14,7 @@ use workspace_runtime::pull_request_snapshot_remote::{
 
 use crate::commands::pr::linked_account;
 use crate::commands::transport::TokenArgs;
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::{Local, Target};
@@ -31,18 +32,11 @@ const THREAD_OPEN_COMMAND: &str = "pr.thread-open";
 const THREAD_POST_BACK_COMMAND: &str = "pr.thread-post-back";
 const OUTBOX_TRANSITION_COMMAND: &str = "pr.outbox-transition";
 const OUTBOX_FLUSH_COMMAND: &str = "pr.outbox-flush";
-const REMOTE_TOKEN_REFUSED: &str =
-    "a provider token cannot be sent to a remote host; the host uses its own credentials";
-const NOT_PINNED: &str = "pull request is not pinned";
-const UNPINNED_TEXT: &str = "pull request unpinned\n";
-const ALREADY_UNPINNED_TEXT: &str = "pull request was not pinned\n";
 const OFFLINE_AVAILABLE: &str = "available offline";
 const OFFLINE_PARTIAL: &str = "partial";
 const PINNED_LABEL: &str = "pinned";
 const CACHED_LABEL: &str = "cached";
 const MISSING_VALUE: &str = "-";
-const EVICTED_SUFFIX: &str = "evicted";
-const SANDBOXES_REMOVED_LABEL: &str = "review sandboxes removed";
 
 fn manifest_text(status: &PullRequestSnapshotStatus) -> String {
     let manifest = &status.manifest;
@@ -101,26 +95,24 @@ fn outbox_text(entries: &[OutboxEntry]) -> String {
 }
 
 fn replay_text(report: &ReplayReport) -> String {
-    format!(
-        "sent {} conflicts {} uncertain {}\n",
-        report.sent.len(),
-        report.conflicts.len(),
-        report.uncertain.len()
-    )
+    let counted =
+        copy::pr_replay(report.sent.len(), report.conflicts.len(), report.uncertain.len());
+    format!("{counted}\n")
 }
+
+type FailureLine = fn(u64, String) -> String;
 
 fn sync_text(report: &SnapshotSyncReport) -> String {
     let synced = report.synced.iter().map(manifest_text);
-    let failures = [
-        ("failed", &report.failed),
-        ("budget enforcement failed", &report.budget_failed),
-        ("thread mirror failed", &report.mirror_failed),
-        ("fell back to direct", &report.fallback),
-    ]
-    .into_iter()
-    .flat_map(|(label, failures)| {
+    let lines: [(FailureLine, &[_]); 4] = [
+        (|number, reason| copy::pr_sync_failed(number, reason), &report.failed),
+        (|number, reason| copy::pr_budget_failed(number, reason), &report.budget_failed),
+        (|number, reason| copy::pr_mirror_failed(number, reason), &report.mirror_failed),
+        (|number, reason| copy::pr_fell_back(number, reason), &report.fallback),
+    ];
+    let failures = lines.into_iter().flat_map(|(line, failures)| {
         failures.iter().map(move |failure| {
-            format!("#{} {label} {}\n", failure.number, crate::views::sanitize(&failure.reason))
+            format!("{}\n", line(failure.number, crate::views::sanitize(&failure.reason)))
         })
     });
     synced.chain(failures).collect()
@@ -128,8 +120,8 @@ fn sync_text(report: &SnapshotSyncReport) -> String {
 
 fn eviction_text(report: &SnapshotEvictionReport) -> String {
     let mut text: String =
-        report.numbers.iter().map(|number| format!("#{number} {EVICTED_SUFFIX}\n")).collect();
-    text.push_str(&format!("{SANDBOXES_REMOVED_LABEL} {}\n", report.repositories));
+        report.numbers.iter().map(|number| format!("{}\n", copy::pr_evicted(number))).collect();
+    text.push_str(&format!("{}\n", copy::pr_sandboxes_removed(report.repositories)));
     text
 }
 
@@ -144,7 +136,7 @@ fn pin_output(result: PullRequestSnapshotResult) -> Result<Output, Failure> {
     };
     let status = report.synced.first().ok_or_else(|| Error::RecordNotFound {
         table: store::PULL_REQUEST_SNAPSHOT_TABLE,
-        detail: NOT_PINNED.to_owned(),
+        detail: copy::PR_NOT_PINNED.to_owned(),
     })?;
     let text = sync_text(&report);
     Output::new(PIN_COMMAND, status, text)
@@ -184,13 +176,13 @@ fn result_output(result: PullRequestSnapshotResult) -> Result<Output, Failure> {
             Output::new(SNAPSHOT_SYNC_COMMAND, &report, sync_text(&report))
         }
         PullRequestSnapshotResult::Unpinned(removed) => {
-            let text = if removed { UNPINNED_TEXT } else { ALREADY_UNPINNED_TEXT };
-            Output::new(UNPIN_COMMAND, &removed, text.to_owned())
+            let text = if removed { copy::PR_UNPINNED } else { copy::PR_ALREADY_UNPINNED };
+            Output::new(UNPIN_COMMAND, &removed, format!("{text}\n"))
         }
         PullRequestSnapshotResult::Snapshot(status) => {
             let status = status.ok_or_else(|| Error::RecordNotFound {
                 table: store::PULL_REQUEST_SNAPSHOT_TABLE,
-                detail: NOT_PINNED.to_owned(),
+                detail: copy::PR_NOT_PINNED.to_owned(),
             })?;
             Output::new(SNAPSHOT_COMMAND, &status, manifest_text(&status))
         }
@@ -232,7 +224,7 @@ pub async fn operate_remote(
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
     if token.selected() {
-        return Err(Error::Validation { reason: REMOTE_TOKEN_REFUSED.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::PR_REMOTE_TOKEN_REFUSED.to_owned() }.into());
     }
     let result = target.pull_request_snapshot(operation.clone()).await?;
     operation_output(&operation, result)

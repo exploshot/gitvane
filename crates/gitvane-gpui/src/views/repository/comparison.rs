@@ -361,11 +361,21 @@ impl RepositoryView {
         };
         let loading =
             self.runtime.diff_stats(self.path.clone(), target, self.compare_files.limited_paths());
-        self.spawn_tracked(copy::JOB_LOADING_STATS, loading, cx, move |view, outcome, cx| {
-            if let Some(Err(error)) = view.compare_files.apply_stats(generation, outcome) {
-                push_note(&view.messages, copy::DETAIL_STATS_FAILED, Some(error.to_string()), cx);
-            }
-        });
+        self.spawn_tracked(
+            copy::JOB_LOADING_STATS.as_str(),
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if let Some(Err(error)) = view.compare_files.apply_stats(generation, outcome) {
+                    push_note(
+                        &view.messages,
+                        copy::DETAIL_STATS_FAILED,
+                        Some(error.to_string()),
+                        cx,
+                    );
+                }
+            },
+        );
     }
 
     pub(super) fn range_files(&self) -> Option<&CompareFiles> {

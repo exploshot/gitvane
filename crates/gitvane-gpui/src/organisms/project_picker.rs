@@ -92,7 +92,7 @@ pub fn project_picker(
         .body(body)
         .cancel(
             on_action,
-            [PROJECT_PICKER_CANCEL_ID, copy::CANCEL],
+            [PROJECT_PICKER_CANCEL_ID, copy::CANCEL.as_str()],
             ProjectPickerAction::Close,
             button(
                 ButtonKind::Primary,

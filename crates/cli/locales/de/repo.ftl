@@ -1,0 +1,15 @@
+repo-recent-saved = Liste der zuletzt geöffneten Repositories gespeichert
+repo-grant-revoked = Freigabe entfernt; in der App schon aktive Zugriffe gelten weiter, bis sie das Repository neu aufnimmt
+repo-grant-absent = keine Freigabe gespeichert; in der App schon aktive Zugriffe gelten weiter, bis sie das Repository neu aufnimmt
+repo-settings-app = App
+repo-settings-line = App: Review-Reihenfolge v{ $review }, Abhängigkeitsprüfung { $scan }, Branch-Integration { $integration }, Worktrees { $worktrees }, Signieren { $signing }
+repo-settings-agents = agents.runs { $runs }{ $tools }, agents.notes { $notes }, agents.web { $web }
+repo-settings-repository = Repository: struktureller Merge { $merge }
+repo-settings-tools-condition = agents.tools gilt erst, wenn Agents in diesem Repository erlaubt sind
+repo-settings-online = online
+repo-settings-offline = offline
+repo-settings-enabled = an
+repo-settings-disabled = aus
+repo-server-rights = Das Programm läuft auf diesem Computer mit deinen Rechten und startet außerhalb des Repositorys.
+repo-server-address = Agent-Runs senden Daten an diese Adresse.
+repo-server-tools = Agents dürfen alle seine Tools ohne Rückfrage nutzen.

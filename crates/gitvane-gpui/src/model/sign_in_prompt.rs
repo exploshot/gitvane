@@ -223,7 +223,7 @@ impl SignInPrompt {
             SignInAction::CopyCode => asked
                 .device_code
                 .clone()
-                .map(|code| ManagedCommand::CopyText(code, copy::COPIED_CODE)),
+                .map(|code| ManagedCommand::CopyText(code, copy::COPIED_CODE.as_str())),
             SignInAction::Reopen => Some(ManagedCommand::OpenLink(asked.url.clone())),
             SignInAction::Restart => self.asked.take().map(|asked| asked.restart),
             SignInAction::Close => {

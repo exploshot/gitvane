@@ -267,7 +267,7 @@ fn unavailable_account_row_keeps_the_derived_web_url() {
     let account = DashboardPullRequestAccount::Unavailable { web_url: Some(WEB_URL.to_owned()) };
     let view = row_view_of(row(account, false, None, None), true);
     assert!(view.account_unavailable);
-    assert_eq!(view.account.as_deref(), Some(copy::PR_ACCOUNT_UNAVAILABLE));
+    assert_eq!(view.account.as_deref(), Some(copy::PR_ACCOUNT_UNAVAILABLE.as_str()));
     assert_eq!(view.web_url.as_deref(), Some(WEB_URL));
 }
 

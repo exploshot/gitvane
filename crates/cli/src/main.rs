@@ -1,17 +1,18 @@
+use clap::CommandFactory;
 use clap::{Parser, error::ErrorKind};
 use gitvane_cli::reply::{EXIT_INTERNAL, EXIT_INVALID_INPUT, Failure, Output, Reply};
 use gitvane_cli::{
-    Cli, commands, interrupted, json_requested,
+    Cli, commands, copy, help, interrupted, json_requested, language,
     output::{CLOSED_OUTPUT_EXIT_CODE, write_error, write_output},
     views,
 };
 use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::Error;
 use std::{io::IsTerminal, process::ExitCode, sync::Arc};
+use texts::Language;
 use workspace_runtime::interrupt::{Signals, wait_if_ending};
 
 const VERSION_FLAG: &str = "--version";
-const WARNING_PREFIX: &str = "warning: ";
 const ERROR_PREFIX: &str = "Error: ";
 
 fn main() -> ExitCode {
@@ -145,6 +146,9 @@ async fn run(startup: &mut Option<std::fs::File>) -> Result<ExitCode, Error> {
     cli.global.interactive_credentials =
         std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
     let json = cli.global.json;
+    if !json {
+        texts::set_language(language_for_people()?);
+    }
     if let commands::Command::Clone {
         command: commands::clone::CloneCommand::Local { url, destination, yes, depth },
     } = &cli.command
@@ -305,16 +309,13 @@ async fn run(startup: &mut Option<std::fs::File>) -> Result<ExitCode, Error> {
                         gitvane_cli::output::terminal_safe(stderr),
                     )?;
                 } else {
-                    write_error(std::io::stderr().lock(), views::error(&failure.message()))?;
-                }
-                if let Some(warning) = failure.warning() {
                     write_error(
                         std::io::stderr().lock(),
-                        format!(
-                            "{WARNING_PREFIX}{}\n",
-                            gitvane_cli::output::terminal_safe(warning)
-                        ),
+                        views::error(failure.code(), failure.class(), &failure.message()),
                     )?;
+                }
+                if let Some(warning) = failure.warning() {
+                    write_warning(Some(warning))?;
                 }
             }
             Ok(ExitCode::from(failure.exit_code()))
@@ -323,24 +324,60 @@ async fn run(startup: &mut Option<std::fs::File>) -> Result<ExitCode, Error> {
 }
 
 fn usage(arguments: &[std::ffi::OsString], error: &clap::Error) -> Result<ExitCode, Error> {
-    if matches!(error.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion) {
+    if error.kind() == ErrorKind::DisplayVersion {
         write_output(std::io::stdout().lock(), error.to_string())?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    if error.kind() == ErrorKind::DisplayHelp {
+        write_output(std::io::stdout().lock(), help_text(arguments, error)?)?;
         return Ok(ExitCode::SUCCESS);
     }
     if json_requested(arguments) {
         let failure = Failure::from_clap(error)?;
         write_output(std::io::stdout().lock(), &json_line(&Reply::failure(&failure))?)?;
     } else {
-        write_error(std::io::stderr().lock(), error.to_string())?;
+        write_error(std::io::stderr().lock(), help_text(arguments, error)?)?;
     }
     Ok(ExitCode::from(EXIT_INVALID_INPUT))
+}
+
+fn language_for_people() -> Result<Language, Error> {
+    match language::chosen_language() {
+        Ok(language) => Ok(language),
+        Err(error) => {
+            write_warning(Some(&error.to_string()))?;
+            Ok(language::system_language())
+        }
+    }
+}
+
+fn help_text(arguments: &[std::ffi::OsString], error: &clap::Error) -> Result<String, Error> {
+    let shows_help = matches!(
+        error.kind(),
+        ErrorKind::DisplayHelp | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+    );
+    if json_requested(arguments) || language_for_people()? != Language::German {
+        return Ok(error.to_string());
+    }
+    texts::set_language(Language::German);
+    if !shows_help {
+        return Ok(help::refusal(&error.to_string()));
+    }
+    let command = help::translated(Cli::command(), "", &help::german_texts()?);
+    match command.try_get_matches_from(arguments) {
+        Err(translated) => Ok(help::framed(&translated.to_string())),
+        Ok(_) => Ok(error.to_string()),
+    }
 }
 
 fn write_failure(json: bool, failure: &Failure) -> Result<(), Error> {
     if json {
         write_output(std::io::stdout().lock(), &json_line(&Reply::failure(failure))?)
     } else {
-        write_error(std::io::stderr().lock(), views::error(&failure.message()))
+        write_error(
+            std::io::stderr().lock(),
+            views::error(failure.code(), failure.class(), &failure.message()),
+        )
     }
 }
 
@@ -361,7 +398,7 @@ fn write_warning(warning: Option<&str>) -> Result<(), Error> {
     match warning {
         Some(warning) => write_error(
             std::io::stderr().lock(),
-            format!("{WARNING_PREFIX}{}\n", gitvane_cli::output::terminal_safe(warning)),
+            format!("{} {}\n", copy::WARNING_PREFIX, gitvane_cli::output::terminal_safe(warning)),
         ),
         None => Ok(()),
     }

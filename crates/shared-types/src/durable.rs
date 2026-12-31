@@ -99,17 +99,38 @@ fn is_true(value: &bool) -> bool {
     *value
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LanguageChoice {
+    #[default]
+    System,
+    En,
+    De,
+}
+
+impl LanguageChoice {
+    fn is_system(&self) -> bool {
+        *self == Self::System
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct GeneralSettings {
     pub restore_session_on_launch: bool,
     #[serde(skip_serializing_if = "is_true")]
     pub ask_before_multiline_paste: bool,
+    #[serde(skip_serializing_if = "LanguageChoice::is_system")]
+    pub language: LanguageChoice,
 }
 
 impl Default for GeneralSettings {
     fn default() -> Self {
-        Self { restore_session_on_launch: false, ask_before_multiline_paste: true }
+        Self {
+            restore_session_on_launch: false,
+            ask_before_multiline_paste: true,
+            language: LanguageChoice::System,
+        }
     }
 }
 

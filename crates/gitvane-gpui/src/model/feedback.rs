@@ -18,15 +18,15 @@ const ATTACHMENT_COUNT_REASON: &str = "file count";
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum FeedbackField {
-        Email => (copy::FEEDBACK_EMAIL, copy::FEEDBACK_EMAIL_PLACEHOLDER, FEEDBACK_MAX_EMAIL_BYTES),
+        Email => (copy::FEEDBACK_EMAIL.as_str(), copy::FEEDBACK_EMAIL_PLACEHOLDER.as_str(), FEEDBACK_MAX_EMAIL_BYTES),
         Summary => (
-            copy::FEEDBACK_SUMMARY,
-            copy::FEEDBACK_SUMMARY_PLACEHOLDER,
+            copy::FEEDBACK_SUMMARY.as_str(),
+            copy::FEEDBACK_SUMMARY_PLACEHOLDER.as_str(),
             FEEDBACK_MAX_SUMMARY_BYTES,
         ),
         Description => (
-            copy::FEEDBACK_DESCRIPTION,
-            copy::FEEDBACK_DESCRIPTION_PLACEHOLDER,
+            copy::FEEDBACK_DESCRIPTION.as_str(),
+            copy::FEEDBACK_DESCRIPTION_PLACEHOLDER.as_str(),
             FEEDBACK_MAX_DESCRIPTION_BYTES,
         ),
     }

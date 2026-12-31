@@ -36,7 +36,7 @@ pub fn split_modal(props: &SplitModal<'_>, on_action: &SplitHandler) -> AnyEleme
     modal(SPLIT_MODAL_SELECTOR, props.focus)
         .size(theme::SPLIT_MODAL_WIDTH_PX, theme::SPLIT_MODAL_HEIGHT_PX)
         .title(copy::SPLIT_OPEN)
-        .close(on_action, [SPLIT_CLOSE_ID, copy::SPLIT_CLOSE], SplitAction::Close)
+        .close(on_action, [SPLIT_CLOSE_ID, copy::SPLIT_CLOSE.as_str()], SplitAction::Close)
         .toolbar(toolbar(props, on_action))
         .body(body(props, on_action))
         .footer(footer(props, on_action))
@@ -117,7 +117,7 @@ fn detail(card: Option<&SplitCard>, on_action: &SplitHandler) -> Div {
     let body = text_input(
         split_body_id(key),
         &card.text.description,
-        copy::SPLIT_BODY_PLACEHOLDER,
+        copy::SPLIT_BODY_PLACEHOLDER.as_str(),
         move |text, _, cx| describe(SplitAction::Describe(key, text), cx),
     );
     pane.child(muted_text(copy::split_body(&card.text.summary)).truncate())
@@ -192,7 +192,7 @@ fn commit_row(
     let message = text_input(
         split_message_id(key),
         &card.text.summary,
-        copy::SPLIT_MESSAGE_PLACEHOLDER,
+        copy::SPLIT_MESSAGE_PLACEHOLDER.as_str(),
         move |text, _, cx| rename(SplitAction::Rename(key, text), cx),
     );
     let tool = |slug: &str, icon, label, enabled: bool, action: SplitAction| {

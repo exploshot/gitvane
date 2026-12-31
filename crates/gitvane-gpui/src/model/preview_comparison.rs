@@ -64,7 +64,7 @@ impl PreviewComparison {
             .bases
             .get(&number)
             .filter(|base| **base != head.revision)
-            .ok_or(copy::REVIEW_PREVIEW_TARGET_MISSING)?
+            .ok_or(copy::REVIEW_PREVIEW_TARGET_MISSING.as_str())?
             .clone();
         let pinned =
             PreviewTarget { pull_request_id: head.pull_request_id.clone(), revision: base.clone() };
@@ -113,7 +113,7 @@ impl PreviewComparison {
             number,
             can_pin: base.is_some_and(|base| *base != head.revision),
             can_close: pair.is_some(),
-            notice: base.is_none().then_some(copy::PREVIEW_COMPARE_BASE_ABSENT),
+            notice: base.is_none().then_some(copy::PREVIEW_COMPARE_BASE_ABSENT.as_str()),
             ..ComparisonView::default()
         };
         let Some(pair) = pair else {
@@ -121,8 +121,8 @@ impl PreviewComparison {
         };
         view.stale = base != Some(&pair.base) || head.revision != pair.head;
         view.revisions = vec![
-            format!("{}{}", copy::PREVIEW_COMPARE_BASE_PREFIX, short_oid(&pair.base)),
-            format!("{}{}", copy::PREVIEW_COMPARE_HEAD_PREFIX, short_oid(&pair.head)),
+            copy::preview_base_line(short_oid(&pair.base)),
+            copy::preview_head_line(short_oid(&pair.head)),
         ];
         view.changed = pair.changed.iter().take(CHANGED_PATH_ROW_LIMIT).cloned().collect();
         view.hidden = pair.changed.len().saturating_sub(CHANGED_PATH_ROW_LIMIT);

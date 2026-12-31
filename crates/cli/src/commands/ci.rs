@@ -13,6 +13,7 @@ use workspace_runtime::reads::ReadOperation;
 
 use super::insights::{linked_for_target, provider_repository};
 use crate::GlobalArgs;
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output, expect_read};
 use crate::target::Target;
@@ -24,22 +25,7 @@ const LOG_COMMAND: &str = "ci.log";
 const START_COMMAND: &str = "ci.start";
 const CANCEL_COMMAND: &str = "ci.cancel";
 const RERUN_COMMAND: &str = "ci.rerun";
-const START_CONSENT: &str = "Starting a CI run requires --yes";
-const CANCEL_CONSENT: &str = "Cancelling a CI run requires --yes";
-const RERUN_CONSENT: &str = "Running CI again requires --yes";
 const CONSENT_CODE: &str = "ci_confirmation_required";
-const NOT_LINKED: &str = "This repository is not linked to a connected provider account";
-const RUN_GONE: &str = "The CI run no longer exists";
-const DETACHED: &str = "No branch is checked out; name one with --ref";
-const INPUT_SHAPE: &str = "A start input is written as name=value";
-const INPUT_REPEATED: &str = "A start input is given twice";
-const UNCONDITIONAL: &str = "The provider answered a first request as unchanged";
-const STARTED: &str = "CI run requested\n";
-const CANCELLED: &str = "Cancel requested\n";
-const RERUN: &str = "Rerun requested\n";
-const NO_RUNS: &str = "No CI runs\n";
-const NO_WORKFLOWS: &str = "Nothing can be started on this branch or tag\n";
-const MORE_RUNS: &str = "more runs: --page";
 const ABSENT: &str = "-";
 const INPUT_SEPARATOR: char = '=';
 
@@ -88,14 +74,14 @@ pub enum CiCommand {
         reference: Option<String>,
         #[arg(long = "input", value_parser = crate::parse_text, help = "Start input as name=value")]
         inputs: Vec<String>,
-        #[arg(long, help = START_CONSENT)]
+        #[arg(long, help = copy::CI_START_CONSENT.english())]
         yes: bool,
     },
     #[command(about = "Cancel a run")]
     Cancel {
         #[arg(value_parser = crate::parse_text, help = "Run id")]
         run: String,
-        #[arg(long, help = CANCEL_CONSENT)]
+        #[arg(long, help = copy::CI_CANCEL_CONSENT.english())]
         yes: bool,
     },
     #[command(about = "Run all jobs of a run again, or only the failed ones")]
@@ -104,7 +90,7 @@ pub enum CiCommand {
         run: String,
         #[arg(long, help = "Only the failed jobs")]
         failed: bool,
-        #[arg(long, help = RERUN_CONSENT)]
+        #[arg(long, help = copy::CI_RERUN_CONSENT.english())]
         yes: bool,
     },
 }
@@ -126,9 +112,11 @@ fn confirmed(yes: bool, message: &str) -> std::result::Result<(), Failure> {
 
 pub async fn run(command: CiCommand, global: &GlobalArgs) -> std::result::Result<Output, Failure> {
     match &command {
-        CiCommand::Start { workflow: Some(_), yes, .. } => confirmed(*yes, START_CONSENT)?,
-        CiCommand::Cancel { yes, .. } => confirmed(*yes, CANCEL_CONSENT)?,
-        CiCommand::Rerun { yes, .. } => confirmed(*yes, RERUN_CONSENT)?,
+        CiCommand::Start { workflow: Some(_), yes, .. } => {
+            confirmed(*yes, &copy::CI_START_CONSENT)?
+        }
+        CiCommand::Cancel { yes, .. } => confirmed(*yes, &copy::CI_CANCEL_CONSENT)?,
+        CiCommand::Rerun { yes, .. } => confirmed(*yes, &copy::CI_RERUN_CONSENT)?,
         CiCommand::Start { workflow: None, .. }
         | CiCommand::Runs { .. }
         | CiCommand::Show { .. }
@@ -145,7 +133,7 @@ async fn session(target: &Target) -> std::result::Result<CiSession, Failure> {
     let service = crate::commands::pr::provider_service(&sql)?;
     service.restore().await?;
     let Some(linked) = linked_for_target(&sql, &service, target).await? else {
-        return Err(refused(NOT_LINKED));
+        return Err(refused(&copy::CI_NOT_LINKED));
     };
     let repository = provider_repository(&sql, &linked).await?;
     Ok(open_ci_session(&service, &repository).await?)
@@ -163,7 +151,7 @@ async fn current_reference(
     status
         .head
         .filter(|_| !status.detached && status.head_sha.is_some())
-        .ok_or_else(|| refused(DETACHED))
+        .ok_or_else(|| refused(&copy::CI_DETACHED))
 }
 
 fn input_values(inputs: &[String]) -> Result<BTreeMap<String, String>> {
@@ -171,9 +159,9 @@ fn input_values(inputs: &[String]) -> Result<BTreeMap<String, String>> {
     for input in inputs {
         let (name, value) = input
             .split_once(INPUT_SEPARATOR)
-            .ok_or_else(|| Error::Validation { reason: INPUT_SHAPE.to_owned() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::CI_INPUT_SHAPE.to_owned() })?;
         if values.insert(name.to_owned(), value.to_owned()).is_some() {
-            return Err(Error::Validation { reason: INPUT_REPEATED.to_owned() });
+            return Err(Error::Validation { reason: copy::CI_INPUT_REPEATED.to_owned() });
         }
     }
     Ok(values)
@@ -195,7 +183,7 @@ fn duration_text(seconds: Option<u64>) -> String {
 
 fn runs_text(page: &CiRunPage, number: u32) -> String {
     if page.runs.is_empty() {
-        return NO_RUNS.to_owned();
+        return format!("{}\n", copy::CI_NO_RUNS);
     }
     let mut text = String::new();
     for run in &page.runs {
@@ -211,7 +199,7 @@ fn runs_text(page: &CiRunPage, number: u32) -> String {
         ));
     }
     if page.next_page.is_some() {
-        text.push_str(&format!("{MORE_RUNS} {}\n", number.saturating_add(1)));
+        text.push_str(&format!("{}\n", copy::ci_more_runs(number.saturating_add(1))));
     }
     text
 }
@@ -237,10 +225,11 @@ fn detail_text(detail: &CiRunDetail) -> String {
             duration_text(span_seconds(job.started_at, job.finished_at)),
         ));
         if let Some(stage) = &job.stage {
-            text.push_str(&format!("  stage {}", sanitize(stage)));
+            text.push_str(&format!("  {}", copy::ci_job_stage(sanitize(stage))));
         }
         if !job.needs.is_empty() {
-            text.push_str(&format!("  needs {}", sanitize(&job.needs.join(", "))));
+            let needs = sanitize(&job.needs.join(", "));
+            text.push_str(&format!("  {}", copy::ci_job_needs(needs)));
         }
         text.push('\n');
         for step in &job.steps {
@@ -256,11 +245,12 @@ fn input_text(input: &CiInput) -> String {
         CiInputKind::Boolean => "boolean".to_owned(),
         CiInputKind::Number => "number".to_owned(),
         CiInputKind::Array => "array".to_owned(),
-        CiInputKind::Choice(choices) => format!("one of {}", sanitize(&choices.join(", "))),
+        CiInputKind::Choice(choices) => copy::ci_input_choice(sanitize(&choices.join(", "))),
     };
-    let required = if input.required { ", required" } else { "" };
+    let required =
+        if input.required { format!(", {}", copy::CI_INPUT_REQUIRED) } else { String::new() };
     let default = match &input.default {
-        Some(default) => format!(", default {}", sanitize(default)),
+        Some(default) => format!(", {}", copy::ci_input_default(sanitize(default))),
         None => String::new(),
     };
     format!("  {}: {kind}{required}{default}\n", sanitize(&input.name))
@@ -273,7 +263,7 @@ fn workflows_text(listed: &CiWorkflows) -> String {
         text.extend(workflow.inputs.iter().map(input_text));
     }
     if listed.workflows.is_empty() {
-        text.push_str(NO_WORKFLOWS);
+        text.push_str(&format!("{}\n", copy::CI_NO_WORKFLOWS));
     }
     for problem in &listed.problems {
         text.push_str(&format!("{}\n", sanitize(problem)));
@@ -289,7 +279,7 @@ async fn answer(command: CiCommand, target: &Target) -> std::result::Result<Outp
             let fetched = session(target).await?.runs(&filter, page, None).await?;
             let providers::transport::conditional::ConditionalFetch::Fresh { value, .. } = fetched
             else {
-                return Err(refused(UNCONDITIONAL));
+                return Err(refused(&copy::CI_UNCONDITIONAL));
             };
             let text = runs_text(&value, page);
             Output::new(RUNS_COMMAND, &value, text)
@@ -303,8 +293,8 @@ async fn answer(command: CiCommand, target: &Target) -> std::result::Result<Outp
                 }
                 Output::new(SHOW_COMMAND, &detail, text)
             }
-            CiRunRead::Gone => Err(refused(RUN_GONE)),
-            CiRunRead::Unchanged => Err(refused(UNCONDITIONAL)),
+            CiRunRead::Gone => Err(refused(&copy::CI_RUN_GONE)),
+            CiRunRead::Unchanged => Err(refused(&copy::CI_UNCONDITIONAL)),
         },
         CiCommand::Log { job } => {
             let log = job_log_dto(session(target).await?.job_log(&job, None).await?);
@@ -323,7 +313,7 @@ async fn answer(command: CiCommand, target: &Target) -> std::result::Result<Outp
                 Some(workflow) => {
                     interrupted::reaching(interrupted::PROVIDER);
                     session.start(&workflow, &reference, None, &values).await?;
-                    Output::new(START_COMMAND, &reference, STARTED.to_owned())
+                    Output::new(START_COMMAND, &reference, format!("{}\n", copy::CI_STARTED))
                 }
                 None => {
                     let listed = session.workflows(&reference).await?;
@@ -335,13 +325,13 @@ async fn answer(command: CiCommand, target: &Target) -> std::result::Result<Outp
         CiCommand::Cancel { run, .. } => {
             interrupted::reaching(interrupted::PROVIDER);
             session(target).await?.act(CiAction::Cancel, &run).await?;
-            Output::new(CANCEL_COMMAND, &run, CANCELLED.to_owned())
+            Output::new(CANCEL_COMMAND, &run, format!("{}\n", copy::CI_CANCELLED))
         }
         CiCommand::Rerun { run, failed, .. } => {
             let action = if failed { CiAction::RerunFailed } else { CiAction::RerunAll };
             interrupted::reaching(interrupted::PROVIDER);
             session(target).await?.act(action, &run).await?;
-            Output::new(RERUN_COMMAND, &run, RERUN.to_owned())
+            Output::new(RERUN_COMMAND, &run, format!("{}\n", copy::CI_RERUN_REQUESTED))
         }
     }
 }

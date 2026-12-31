@@ -67,7 +67,7 @@ pub struct QueueItem {
 }
 
 impl QueueKind {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> ::texts::Text {
         match self {
             Self::PlanNeedsYou => copy::QUEUE_LABEL_PLAN,
             Self::AgentAsks => copy::QUEUE_LABEL_AGENT_ASKS,
@@ -79,7 +79,6 @@ impl QueueKind {
             Self::AgentFinished => copy::QUEUE_LABEL_AGENT,
             Self::BehindRemote => copy::QUEUE_LABEL_BEHIND,
         }
-        .as_str()
     }
 
     pub const fn icon(self) -> IconName {
@@ -117,14 +116,13 @@ impl QueueKind {
 impl QueueGroup {
     pub const ORDERED: [Self; 4] = [Self::All, Self::Reviews, Self::Plans, Self::Sync];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> ::texts::Text {
         match self {
             Self::All => copy::QUEUE_FILTER_ALL,
             Self::Reviews => copy::QUEUE_FILTER_REVIEWS,
             Self::Plans => copy::QUEUE_FILTER_PLANS,
             Self::Sync => copy::QUEUE_FILTER_SYNC,
         }
-        .as_str()
     }
 
     pub fn admits(self, kind: QueueKind) -> bool {

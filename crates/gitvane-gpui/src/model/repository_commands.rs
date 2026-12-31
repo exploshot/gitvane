@@ -70,9 +70,9 @@ impl ToolbarSpace {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum CommandKind {
-        Fetch => ("fetch", shortcuts::FETCH_REPOSITORY_ID, copy::COMMAND_FETCH, copy::JOB_FETCHING),
-        Pull => ("pull", shortcuts::PULL_REPOSITORY_ID, copy::COMMAND_PULL, copy::JOB_PULLING),
-        Push => ("push", shortcuts::PUSH_REPOSITORY_ID, copy::COMMAND_PUSH, copy::JOB_PUSHING),
+        Fetch => ("fetch", shortcuts::FETCH_REPOSITORY_ID, copy::COMMAND_FETCH.as_str(), copy::JOB_FETCHING.as_str()),
+        Pull => ("pull", shortcuts::PULL_REPOSITORY_ID, copy::COMMAND_PULL.as_str(), copy::JOB_PULLING.as_str()),
+        Push => ("push", shortcuts::PUSH_REPOSITORY_ID, copy::COMMAND_PUSH.as_str(), copy::JOB_PUSHING.as_str()),
     }
     slug: &'static str = 0;
     shortcut_id: &'static str = 1;
@@ -83,7 +83,7 @@ super::enum_metadata! {
 impl CommandKind {
     pub const ALL: [Self; 3] = [Self::Fetch, Self::Pull, Self::Push];
 
-    pub fn cancelled(self) -> &'static str {
+    pub fn cancelled(self) -> ::texts::Text {
         match self {
             Self::Pull => copy::PULL_CANCELLED,
             Self::Fetch => copy::FETCH_CANCELLED,
@@ -91,7 +91,7 @@ impl CommandKind {
         }
     }
 
-    pub fn cancel_failed(self) -> &'static str {
+    pub fn cancel_failed(self) -> ::texts::Text {
         match self {
             Self::Pull => copy::PULL_CANCEL_FAILED,
             Self::Fetch => copy::FETCH_CANCEL_FAILED,
@@ -99,7 +99,7 @@ impl CommandKind {
         }
     }
 
-    pub fn failure(self, error: &Error) -> &'static str {
+    pub fn failure(self, error: &Error) -> ::texts::Text {
         match (self, error) {
             (Self::Push, Error::PushHookRejected { .. }) => copy::PUSH_HOOK_REJECTED,
             (Self::Fetch, _) => copy::FETCH_FAILED,
@@ -114,16 +114,16 @@ super::enum_metadata! {
     pub enum ToolbarAction {
         Refresh => (
             "refresh",
-            copy::REPOSITORY_REFRESH,
+            copy::REPOSITORY_REFRESH.as_str(),
             Some(shortcuts::REFRESH_REPOSITORY_ID),
         ),
         Commit => (
             "commit",
-            copy::TOOLBAR_COMMIT,
+            copy::TOOLBAR_COMMIT.as_str(),
             Some(shortcuts::COMMIT_STAGED_ID),
         ),
-        Branch => ("branches", copy::MANAGE_BRANCHES, None),
-        Settings => ("settings", copy::REPOSITORY_SETTINGS, None),
+        Branch => ("branches", copy::MANAGE_BRANCHES.as_str(), None),
+        Settings => ("settings", copy::REPOSITORY_SETTINGS.as_str(), None),
     }
     slug: &'static str = 0;
     label: &'static str = 1;
@@ -156,8 +156,8 @@ impl ToolbarAction {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum ToolbarMenu {
-        Branch => ("branch-menu", copy::BRANCH_MENU),
-        Network => ("overflow", copy::NETWORK_MENU),
+        Branch => ("branch-menu", copy::BRANCH_MENU.as_str()),
+        Network => ("overflow", copy::NETWORK_MENU.as_str()),
     }
     slug: &'static str = 0;
     label: &'static str = 1;
@@ -238,37 +238,37 @@ impl ToolbarMenu {
             Self::Branch => vec![
                 MenuItem::new(
                     element_ids::SLUG_MENU_NEW_BRANCH,
-                    copy::MENU_NEW_BRANCH,
+                    copy::MENU_NEW_BRANCH.as_str(),
                     MenuChoice::BranchForm,
                 ),
                 MenuItem::new(
                     element_ids::OPERATION_INTEGRATE_SLUG,
-                    copy::OPS_INTEGRATE,
+                    copy::OPS_INTEGRATE.as_str(),
                     MenuChoice::Operation(OperationAction::Integrate),
                 ),
                 MenuItem::new(
                     element_ids::OPERATION_MERGE_SLUG,
-                    copy::OPS_MERGE,
+                    copy::OPS_MERGE.as_str(),
                     MenuChoice::Operation(OperationAction::Merge),
                 ),
                 MenuItem::new(
                     element_ids::OPERATION_MERGE_FAST_FORWARD_ONLY_SLUG,
-                    copy::OPS_MERGE_FAST_FORWARD_ONLY,
+                    copy::OPS_MERGE_FAST_FORWARD_ONLY.as_str(),
                     MenuChoice::Operation(OperationAction::MergeFastForwardOnly),
                 ),
                 MenuItem::new(
                     element_ids::OPERATION_CHERRY_PICK_SLUG,
-                    copy::OPS_CHERRY_PICK,
+                    copy::OPS_CHERRY_PICK.as_str(),
                     MenuChoice::Operation(OperationAction::CherryPick),
                 ),
                 MenuItem::new(
                     element_ids::OPERATION_REBASE_SLUG,
-                    copy::MENU_REBASE_INTERACTIVE,
+                    copy::MENU_REBASE_INTERACTIVE.as_str(),
                     MenuChoice::Operation(OperationAction::Rebase),
                 ),
                 MenuItem::new(
                     element_ids::SLUG_MENU_COMPARE,
-                    copy::MENU_COMPARE_WITH_CURRENT,
+                    copy::MENU_COMPARE_WITH_CURRENT.as_str(),
                     MenuChoice::CompareWithCurrent,
                 ),
             ],
@@ -325,13 +325,13 @@ pub enum CommandAction {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum CommandRefusal {
-        Busy => (copy::COMMAND_BUSY,),
-        OptionsUnavailable => (copy::COMMAND_OPTIONS_UNAVAILABLE,),
+        Busy => (copy::COMMAND_BUSY.as_str(),),
+        OptionsUnavailable => (copy::COMMAND_OPTIONS_UNAVAILABLE.as_str(),),
         NoBranch(kind: CommandKind) => (match kind {
-            CommandKind::Pull => copy::COMMAND_NO_BRANCH_PULL,
-            _ => copy::COMMAND_NO_BRANCH_PUSH,
+            CommandKind::Pull => copy::COMMAND_NO_BRANCH_PULL.as_str(),
+            _ => copy::COMMAND_NO_BRANCH_PUSH.as_str(),
         },),
-        NoRemote => (copy::COMMAND_NO_REMOTE,),
+        NoRemote => (copy::COMMAND_NO_REMOTE.as_str(),),
     }
     line: &'static str = 0;
 }
@@ -339,7 +339,7 @@ super::enum_metadata! {
 pub const PULL_POLICIES: [PullPolicy; 3] =
     [PullPolicy::FastForwardOnly, PullPolicy::Merge, PullPolicy::Rebase];
 
-pub fn policy_label(policy: PullPolicy) -> &'static str {
+pub fn policy_label(policy: PullPolicy) -> ::texts::Text {
     match policy {
         PullPolicy::FastForwardOnly => copy::POLICY_FAST_FORWARD_ONLY,
         PullPolicy::Merge => copy::POLICY_MERGE,
@@ -347,7 +347,7 @@ pub fn policy_label(policy: PullPolicy) -> &'static str {
     }
 }
 
-pub fn policy_hint(policy: PullPolicy) -> &'static str {
+pub fn policy_hint(policy: PullPolicy) -> ::texts::Text {
     match policy {
         PullPolicy::FastForwardOnly => copy::POLICY_FAST_FORWARD_ONLY_HINT,
         PullPolicy::Merge => copy::POLICY_MERGE_HINT,
@@ -567,7 +567,7 @@ pub fn push_warning_lines(warnings: &[PushWarning]) -> Vec<String> {
         .collect()
 }
 
-fn refusal_line(reason: PullRefusalReason) -> &'static str {
+fn refusal_line(reason: PullRefusalReason) -> ::texts::Text {
     match reason {
         PullRefusalReason::MissingUpstream => copy::REFUSAL_MISSING_UPSTREAM,
         PullRefusalReason::UpstreamGone => copy::REFUSAL_UPSTREAM_GONE,

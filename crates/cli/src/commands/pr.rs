@@ -52,6 +52,7 @@ use crate::commands::pr_action::{
 };
 use crate::commands::pr_create::{self, PullRequestCreateArgs};
 use crate::commands::transport::TokenArgs;
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::{Local, Target};
@@ -63,29 +64,14 @@ const SYNC_COMMAND: &str = "pr.sync";
 const LIST_ABOUT: &str = "List cached pull requests for this repository";
 const SHOW_ABOUT: &str = "Show a cached pull request by its local id";
 const SYNC_ABOUT: &str = "Refresh pull requests from the linked provider";
-const SYNC_COMPLETE: &str = "pull request sync completed";
-const INVALID_PAYLOAD: &str = "pull request payload is invalid";
-const ACCOUNT_REQUIRED: &str = "provider account id is required";
-const LINK_LOCAL_INPUT_REQUIRED: &str = "remote URL or local repository ID is required";
-const REMOTE_LINK_READ_MISMATCH: &str = "remote repository link read returned a different result";
-const REVIEW_TAB_BIND_COMPLETE: &str = "review tab repository linked\n";
-const REVIEW_TAB_LOCAL_ONLY: &str = "review tab links require a local session";
 const DEFER_COMMAND: &str = "pr.defer";
 const START_STACK_COMMAND: &str = "pr.start-stack";
 const START_STACK_ABOUT: &str =
     "Start a stack plan from a pull request branch; create it with stack plan create";
-const START_STACK_UNAVAILABLE: &str =
-    "a stack starts from an open pull request with a known branch";
 const UNDEFER_COMMAND: &str = "pr.undefer";
 const DEFERRED_COMMAND: &str = "pr.deferred";
-const UNDEFER_COMPLETE: &str = "pull request deferral removed\n";
 const BROWSE_COMMAND: &str = "pr.browse";
 const START_COMMAND: &str = "pr.start";
-const BROWSER_OPEN_FAILED: &str = "could not open the pull request in your browser";
-const BROWSE_COMPLETE: &str = "pull request opened in browser\n";
-const START_COMPLETE: &str = "pull request start page opened in browser\n";
-const SNAPSHOT_COMMAND_MISMATCH: &str = "pull request snapshot command did not match its handler";
-const BROWSER_COMMAND_MISMATCH: &str = "pull request browser command did not match its handler";
 #[derive(Clone, serde::Serialize)]
 struct ReviewTabLinkMutation {
     #[serde(skip)]
@@ -601,7 +587,7 @@ impl PrCommand {
 }
 
 fn parse_payload<T: DeserializeOwned>(payload: &str) -> Result<T, Error> {
-    crate::commands::json_payload::parse(payload, INVALID_PAYLOAD, None)
+    crate::commands::json_payload::parse(payload, &copy::PR_INVALID_PAYLOAD, None)
 }
 
 fn parse_query(query: &str) -> Result<PrQuery, Error> {
@@ -721,7 +707,9 @@ pub async fn run_global(
         &command
     {
         if global.remote.is_some() {
-            return Err(Error::Validation { reason: REVIEW_TAB_LOCAL_ONLY.to_owned() }.into());
+            return Err(
+                Error::Validation { reason: copy::PR_REVIEW_TAB_LOCAL_ONLY.to_owned() }.into()
+            );
         }
         let selected = if mcp { Some(selected_repository(global).await?) } else { None };
         if let Some(selected) = &selected {
@@ -757,7 +745,9 @@ pub async fn run_global(
         &command
     {
         if global.remote.is_some() {
-            return Err(Error::Validation { reason: REVIEW_TAB_LOCAL_ONLY.to_owned() }.into());
+            return Err(
+                Error::Validation { reason: copy::PR_REVIEW_TAB_LOCAL_ONLY.to_owned() }.into()
+            );
         }
         let selected = selected_review_tab_repository(global, mcp).await?;
         let sql = sql_store()?;
@@ -776,7 +766,7 @@ pub async fn run_global(
         browse @ PrCommand::Browse { .. } => {
             let PrCommand::Browse { connection_id, token, .. } = &browse else {
                 return Err(
-                    Error::Validation { reason: BROWSER_COMMAND_MISMATCH.to_owned() }.into()
+                    Error::Validation { reason: copy::PR_BROWSER_MISMATCH.to_owned() }.into()
                 );
             };
             let service = provider_service_with_token(&sql, token, connection_id)?;
@@ -805,7 +795,7 @@ pub async fn run_global(
         PrCommand::Link {
             command: LinkCommand::Local { remote_url: None, local_repository_id: Some(id) },
         } => run_local_repository_id(&sql, &id).await,
-        _ => Err(Error::Validation { reason: ACCOUNT_REQUIRED.to_owned() }.into()),
+        _ => Err(Error::Validation { reason: copy::PR_ACCOUNT_REQUIRED.to_owned() }.into()),
     }
 }
 
@@ -878,7 +868,7 @@ async fn run_inbox(command: InboxCommand, sql: &Arc<store::SqlStore>) -> Result<
                 &SystemClock,
             )
             .await?;
-            Output::new("pr.inbox.sweep", &summary, "pull request inbox swept\n".to_owned())
+            Output::new("pr.inbox.sweep", &summary, format!("{}\n", copy::PR_INBOX_SWEPT))
         }
         InboxCommand::Poll { provider_account_id } => {
             let service = provider_service(sql)?;
@@ -892,7 +882,7 @@ async fn run_inbox(command: InboxCommand, sql: &Arc<store::SqlStore>) -> Result<
                 &SystemClock,
             )
             .await?;
-            Output::new("pr.inbox.poll", &outcome, "pull request inbox polled\n".to_owned())
+            Output::new("pr.inbox.poll", &outcome, format!("{}\n", copy::PR_INBOX_POLLED))
         }
         InboxCommand::List { bucket, state, limit, provider_account_id, include_drafts, query } => {
             let service = provider_service(sql)?;
@@ -937,7 +927,7 @@ async fn run_inbox(command: InboxCommand, sql: &Arc<store::SqlStore>) -> Result<
                 Output::new(
                     "pr.inbox.filter.delete",
                     &filter_id,
-                    "inbox filter deleted\n".to_owned(),
+                    format!("{}\n", copy::PR_FILTER_DELETED),
                 )
             }
         },
@@ -974,18 +964,22 @@ async fn run_view(command: ViewCommand, sql: &store::SqlStore) -> Result<Output,
         }
         ViewCommand::Delete { provider_account_id, view_id } => {
             delete_saved_pr_view_impl(sql, provider_account_id, view_id.clone()).await?;
-            Output::new("pr.view.delete", &view_id, "saved view deleted\n".to_owned())
+            Output::new("pr.view.delete", &view_id, format!("{}\n", copy::PR_VIEW_DELETED))
         }
         ViewCommand::Reorder { provider_account_id, ordered_id } => {
             reorder_saved_pr_views_impl(sql, provider_account_id, ordered_id.clone(), &SystemClock)
                 .await?;
-            Output::new("pr.view.reorder", &ordered_id, "saved views reordered\n".to_owned())
+            Output::new("pr.view.reorder", &ordered_id, format!("{}\n", copy::PR_VIEWS_REORDERED))
         }
         ViewCommand::Preview { provider_account_id, query } => {
             let preview =
                 preview_saved_pr_view_matches_impl(sql, provider_account_id, parse_query(&query)?)
                     .await?;
-            Output::new("pr.view.preview", &preview, format!("{} matches\n", preview.matched))
+            Output::new(
+                "pr.view.preview",
+                &preview,
+                format!("{}\n", copy::pr_view_preview(preview.matched)),
+            )
         }
         ViewCommand::Matches { provider_account_id, query } => {
             let matches =
@@ -1108,7 +1102,9 @@ async fn start_stack(
     pull_request: shared_types::NormalizedPullRequest,
 ) -> Result<Output, Failure> {
     if pull_request.state != PrQueryState::Open {
-        return Err(Error::Validation { reason: START_STACK_UNAVAILABLE.to_owned() }.into());
+        return Err(
+            Error::Validation { reason: copy::PR_START_STACK_UNAVAILABLE.to_owned() }.into()
+        );
     }
     let seed = gitvane_core::stack_plan::PlanSeed::of_pull_request(
         pull_request.display.head_branch.as_deref(),
@@ -1146,7 +1142,7 @@ pub async fn run(
             ReadResult::Remotes(remotes) => remotes,
             _ => {
                 return Err(
-                    Error::Validation { reason: REMOTE_LINK_READ_MISMATCH.to_owned() }.into()
+                    Error::Validation { reason: copy::PR_LINK_READ_MISMATCH.to_owned() }.into()
                 );
             }
         };
@@ -1187,7 +1183,7 @@ pub async fn run(
             let linked = linked_account(&sql, local).await?;
             let key = linked_pull_request_key(&linked, &sql, number).await?;
             undefer_pull_request(&sql, &key).await?;
-            Output::new(UNDEFER_COMMAND, &key, UNDEFER_COMPLETE.to_owned())
+            Output::new(UNDEFER_COMMAND, &key, format!("{}\n", copy::PR_UNDEFERRED))
         }
         PrCommand::Show { id } => {
             let linked = linked_account(&sql, local).await?;
@@ -1210,7 +1206,7 @@ pub async fn run(
                     gitvane_core::stack_journal::block_on(linked.sync(&sql, &connection))
                 })
                 .await?;
-            let mut text = SYNC_COMPLETE.to_owned();
+            let mut text = copy::PR_SYNC_COMPLETED.to_owned();
             if let PrSyncSummary::Synced { skipped, .. } = &result.summary
                 && *skipped > 0
             {
@@ -1291,12 +1287,12 @@ pub async fn run(
                 branch_request(local, remote_ref_name, expected_oid)?,
             )
             .await?;
-            Output::new("pr.start-check", &true, "pull request can be started\n".to_owned())
+            Output::new("pr.start-check", &true, format!("{}\n", copy::PR_CAN_START))
         }
         start @ PrCommand::Start { .. } => {
             let PrCommand::Start { token, .. } = &start else {
                 return Err(
-                    Error::Validation { reason: BROWSER_COMMAND_MISMATCH.to_owned() }.into()
+                    Error::Validation { reason: copy::PR_BROWSER_MISMATCH.to_owned() }.into()
                 );
             };
             let service = if token.selected() {
@@ -1323,12 +1319,12 @@ pub async fn run(
         | PrCommand::Inbox { .. }
         | PrCommand::Search { .. }
         | PrCommand::View { .. } => {
-            Err(Error::Validation { reason: ACCOUNT_REQUIRED.to_owned() }.into())
+            Err(Error::Validation { reason: copy::PR_ACCOUNT_REQUIRED.to_owned() }.into())
         }
         snapshot => {
             let Some((operation, token)) = snapshot_operation(&snapshot) else {
                 return Err(
-                    Error::Validation { reason: SNAPSHOT_COMMAND_MISMATCH.to_owned() }.into()
+                    Error::Validation { reason: copy::PR_SNAPSHOT_MISMATCH.to_owned() }.into()
                 );
             };
             announce_reach(&operation);
@@ -1339,7 +1335,7 @@ pub async fn run(
 
 pub fn open_browser_url(url: &str) -> Result<(), Failure> {
     gitvane_core::browser::open(url)
-        .map_err(|_| Error::Ipc { detail: BROWSER_OPEN_FAILED.to_owned() }.into())
+        .map_err(|_| Error::Ipc { detail: copy::PR_BROWSER_FAILED.to_owned() }.into())
 }
 
 pub async fn browse_command_with_source<S, F>(
@@ -1352,7 +1348,7 @@ where
     F: FnOnce(&str) -> Result<(), Failure>,
 {
     let PrCommand::Browse { connection_id, remote_id, number, .. } = command else {
-        return Err(Error::Validation { reason: BROWSER_COMMAND_MISMATCH.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::PR_BROWSER_MISMATCH.to_owned() }.into());
     };
     browse_with_source(source, connection_id, remote_id, number, open).await
 }
@@ -1369,7 +1365,7 @@ where
     F: FnOnce(&str) -> Result<(), Failure>,
 {
     let PrCommand::Start { remote_ref_name, expected_oid, .. } = command else {
-        return Err(Error::Validation { reason: BROWSER_COMMAND_MISMATCH.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::PR_BROWSER_MISMATCH.to_owned() }.into());
     };
     start_with_source(source, branch_request_path(repo_path, remote_ref_name, expected_oid)?, open)
         .await
@@ -1394,7 +1390,7 @@ where
     )
     .await?;
     open(&url)?;
-    Output::new(BROWSE_COMMAND, &true, BROWSE_COMPLETE.to_owned())
+    Output::new(BROWSE_COMMAND, &true, format!("{}\n", copy::PR_BROWSED))
 }
 
 pub async fn start_with_source<S, F>(
@@ -1413,7 +1409,7 @@ where
     )
     .await?;
     open(&url)?;
-    Output::new(START_COMMAND, &true, START_COMPLETE.to_owned())
+    Output::new(START_COMMAND, &true, format!("{}\n", copy::PR_START_OPENED))
 }
 
 fn branch_request(
@@ -1456,7 +1452,7 @@ async fn run_link(
             run_local_repository_id(sql, &id).await
         }
         LinkCommand::Local { .. } => {
-            Err(Error::Validation { reason: LINK_LOCAL_INPUT_REQUIRED.to_owned() }.into())
+            Err(Error::Validation { reason: copy::PR_LINK_INPUT_REQUIRED.to_owned() }.into())
         }
         LinkCommand::Branch { remote_ref_name, expected_oid } => {
             let service = provider_service(sql)?;
@@ -1473,7 +1469,7 @@ async fn run_link(
             Output::new("pr.link.branch", &result, crate::views::pr_branch_review(&result))
         }
         LinkCommand::Bind { .. } | LinkCommand::ReviewTab { .. } => {
-            Err(Error::Validation { reason: ACCOUNT_REQUIRED.to_owned() }.into())
+            Err(Error::Validation { reason: copy::PR_ACCOUNT_REQUIRED.to_owned() }.into())
         }
     }
 }
@@ -1538,7 +1534,7 @@ pub async fn bind_review_tab_repository(
             }
         })
         .await?;
-    Output::new("pr.link.bind", &true, REVIEW_TAB_BIND_COMPLETE.to_owned())
+    Output::new("pr.link.bind", &true, format!("{}\n", copy::PR_REVIEW_TAB_LINKED))
 }
 
 struct ReviewTabAdmission {
@@ -1707,10 +1703,7 @@ async fn resolve_review_tab_repository_scoped(
                     Path::new(&grant.canonical_path),
                 )?;
             if restored == workspace_runtime::repository_scope::RestoredGrant::IdentityMismatch {
-                warnings.push(format!(
-                    "repository grant identity changed at {}; run gv repo grant regrant {}",
-                    grant.canonical_path, grant.canonical_path
-                ));
+                warnings.push(copy::pr_grant_changed(&grant.canonical_path));
                 stale_paths.push(grant.canonical_path);
             }
         }
@@ -1741,9 +1734,7 @@ async fn resolve_review_tab_repository_scoped(
                             }
                             Ok(_) => {}
                             Err(cause) => {
-                                warnings.push(format!(
-                                    "could not inspect stale repository at {stale_path}: {cause}"
-                                ));
+                                warnings.push(copy::pr_stale_unreadable(stale_path, cause));
                             }
                         }
                     }

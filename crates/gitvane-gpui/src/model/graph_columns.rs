@@ -4,12 +4,12 @@ use crate::theme;
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum GraphColumn {
-        Refs => (copy::GRAPH_COLUMN_REFS,),
-        Graph => (copy::GRAPH_COLUMN_GRAPH,),
-        Message => (copy::GRAPH_COLUMN_MESSAGE,),
-        Author => (copy::GRAPH_COLUMN_AUTHOR,),
-        When => (copy::GRAPH_COLUMN_WHEN,),
-        Sha => (copy::GRAPH_COLUMN_SHA,),
+        Refs => (copy::GRAPH_COLUMN_REFS.as_str(),),
+        Graph => (copy::GRAPH_COLUMN_GRAPH.as_str(),),
+        Message => (copy::GRAPH_COLUMN_MESSAGE.as_str(),),
+        Author => (copy::GRAPH_COLUMN_AUTHOR.as_str(),),
+        When => (copy::GRAPH_COLUMN_WHEN.as_str(),),
+        Sha => (copy::GRAPH_COLUMN_SHA.as_str(),),
     }
     label: &'static str = 0;
 }

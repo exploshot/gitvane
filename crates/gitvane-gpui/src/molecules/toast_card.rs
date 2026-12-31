@@ -117,7 +117,7 @@ pub fn toast_card(
         dismiss: message_dismiss(
             toast_dismiss_id(props.id),
             toast_dismiss_selector(props.id),
-            copy::TOAST_DISMISS,
+            copy::TOAST_DISMISS.as_str(),
             on_dismiss,
         ),
         body,

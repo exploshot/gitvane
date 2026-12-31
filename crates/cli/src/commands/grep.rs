@@ -1,3 +1,4 @@
+use crate::copy;
 use crate::quote::push_quoted;
 use crate::reply::{Failure, OperationResult, Output};
 use crate::target::Target;
@@ -8,10 +9,6 @@ use workspace_runtime::reads::ReadOperation;
 const COMMAND: &str = "grep";
 const NEWLINE: char = '\n';
 const SEPARATOR: char = ':';
-const TRUNCATED_NOTE: &str = "results truncated at the match or scan limit";
-const LINES_TRUNCATED_NOTE: &str = "long lines truncated";
-const SKIPPED_NOTE: &str =
-    "files skipped (binary, oversized, unavailable, changed, unsupported or non-UTF-8 path)";
 const GREP_PATHSPEC_HELP: &str = "Limit the search to these pathspecs";
 const GREP_PATTERN_HELP: &str = "Regular expression to search for";
 const GREP_REVISION_HELP: &str = "Revision to search instead of the working tree";
@@ -29,13 +26,13 @@ pub struct GrepArgs {
 fn incomplete_warning(report: &GrepReport) -> Option<String> {
     let mut notes = Vec::new();
     if report.truncated {
-        notes.push(TRUNCATED_NOTE.to_owned());
+        notes.push(copy::GREP_TRUNCATED.to_owned());
     }
     if report.lines_truncated {
-        notes.push(LINES_TRUNCATED_NOTE.to_owned());
+        notes.push(copy::GREP_LINES_TRUNCATED.to_owned());
     }
     if report.skipped_files > 0 {
-        notes.push(format!("{} {SKIPPED_NOTE}", report.skipped_files));
+        notes.push(copy::grep_skipped(report.skipped_files));
     }
     (!notes.is_empty()).then(|| notes.join("; "))
 }

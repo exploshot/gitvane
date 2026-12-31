@@ -1,0 +1,265 @@
+_version: 2
+Attachment:
+  Remove:
+    de: "Entfernen"
+  Retry:
+    de: "Erneut versuchen"
+Calendar:
+  week.0:
+    de: "So"
+  week.1:
+    de: "Mo"
+  week.2:
+    de: "Di"
+  week.3:
+    de: "Mi"
+  week.4:
+    de: "Do"
+  week.5:
+    de: "Fr"
+  week.6:
+    de: "Sa"
+  month.January:
+    de: "Januar"
+  month.February:
+    de: "Februar"
+  month.March:
+    de: "März"
+  month.April:
+    de: "April"
+  month.May:
+    de: "Mai"
+  month.June:
+    de: "Juni"
+  month.July:
+    de: "Juli"
+  month.August:
+    de: "August"
+  month.September:
+    de: "September"
+  month.October:
+    de: "Oktober"
+  month.November:
+    de: "November"
+  month.December:
+    de: "Dezember"
+DatePicker:
+  placeholder:
+    de: "Datum wählen"
+  time:
+    de: "Uhrzeit"
+Select:
+  placeholder:
+    de: "Bitte wählen"
+ComboBox:
+  placeholder:
+    de: "Bitte wählen"
+  search_placeholder:
+    de: "Suchen…"
+  empty:
+    de: "Keine Treffer"
+DropdownButton:
+  more_options:
+    de: "Weitere Optionen"
+Dock:
+  Unnamed:
+    de: "Ohne Namen"
+  Close:
+    de: "Schließen"
+  Zoom In:
+    de: "Vergrößern"
+  Zoom Out:
+    de: "Verkleinern"
+  Collapse:
+    de: "Einklappen"
+  Expand:
+    de: "Ausklappen"
+  Unavailable Panel:
+    de: "Dieser Bereich ist in dieser Version nicht verfügbar."
+ColorPicker:
+  Palette:
+    de: "Palette"
+  HSLA:
+    de: "HSLA"
+  Hue:
+    de: "Farbton"
+  Saturation:
+    de: "Sättigung"
+  Lightness:
+    de: "Helligkeit"
+  Alpha:
+    de: "Deckkraft"
+Dialog:
+  ok:
+    de: "OK"
+  cancel:
+    de: "Abbrechen"
+Command:
+  placeholder:
+    de: "Befehl eingeben oder suchen…"
+  empty:
+    de: "Keine Treffer."
+List:
+  search_placeholder:
+    de: "Suchen…"
+Input:
+  Decrement:
+    de: "Verringern"
+  Increment:
+    de: "Erhöhen"
+  Replace:
+    de: "Ersetzen"
+  Replace All:
+    de: "Alle ersetzen"
+  Clear:
+    de: "Leeren"
+  Cut:
+    de: "Ausschneiden"
+  Copy:
+    de: "Kopieren"
+  Paste:
+    de: "Einfügen"
+  Select All:
+    de: "Alles auswählen"
+  Go to Definition:
+    de: "Zur Definition"
+  Show Code Actions:
+    de: "Code-Aktionen zeigen"
+  Show Password:
+    de: "Passwort anzeigen"
+  Hide Password:
+    de: "Passwort ausblenden"
+Settings:
+  search_placeholder:
+    de: "Suchen…"
+  no_results:
+    de: "Keine passenden Einstellungen"
+  no_results_description:
+    de: "Versuche ein anderes Stichwort."
+  Reset All:
+    de: "Alle zurücksetzen"
+Pagination:
+  previous:
+    de: "Zurück"
+  next:
+    de: "Weiter"
+Carousel:
+  label:
+    de: "Karussell"
+  previous:
+    de: "Vorherige Folie"
+  next:
+    de: "Nächste Folie"
+  slide:
+    de: "Folie %{current} von %{total}"
+  pagination:
+    de: "Seiten des Karussells"
+  go_to_slide:
+    de: "Zu Folie %{current}"
+Table:
+  SortBy:
+    de: "Nach %{column} sortieren"
+Chart:
+  open:
+    de: "Eröffnung"
+  high:
+    de: "Hoch"
+  low:
+    de: "Tief"
+  close:
+    de: "Schluss"
+Questionnaire:
+  progress:
+    de: "Frage %{current} von %{total}"
+  previous:
+    de: "Zurück"
+  next:
+    de: "Weiter"
+  skip:
+    de: "Überspringen"
+  submit:
+    de: "Absenden"
+  error.required:
+    de: "Wähle eine Antwort, um fortzufahren."
+  error.optional:
+    de: "Wähle eine Antwort oder überspringe die Frage."
+Speech:
+  Start:
+    de: "Diktieren"
+  Stop:
+    de: "Diktat beenden"
+  Unavailable:
+    de: "Diktat nicht verfügbar"
+Diff:
+  BinaryChanges:
+    de: "Binärdatei geändert"
+  NoTextChanges:
+    de: "Keine Textänderungen in diesem Patch"
+  NoChanges:
+    de: "Keine Änderungen"
+  EmptyFile:
+    de: "Leere Datei"
+  AddedFile:
+    de: "Neue Datei"
+  DeletedFile:
+    de: "Gelöschte Datei"
+  RenamedFile:
+    de: "Umbenannt"
+  CopiedFile:
+    de: "Kopiert"
+  HiddenLines:
+    de: "%{count} Zeilen nicht im Patch"
+  ExpandAbove:
+    de: "%{count} Zeilen darüber zeigen"
+  ExpandBelow:
+    de: "%{count} Zeilen darunter zeigen"
+  CollapseFile:
+    de: "%{name} einklappen"
+  ExpandFile:
+    de: "%{name} ausklappen"
+  AddAnnotation:
+    de: "Anmerkung zu Zeile %{line} hinzufügen"
+  ConflictedFile:
+    de: "Konflikte"
+  CurrentChange:
+    de: "Aktuelle Änderung"
+  IncomingChange:
+    de: "Eingehende Änderung"
+  BaseChange:
+    de: "Gemeinsamer Vorgänger"
+  AcceptCurrent:
+    de: "Aktuelle übernehmen"
+  AcceptIncoming:
+    de: "Eingehende übernehmen"
+  AcceptBoth:
+    de: "Beide übernehmen"
+  AcceptedCurrent:
+    de: "Aktuelle Änderung übernommen"
+  AcceptedIncoming:
+    de: "Eingehende Änderung übernommen"
+  AcceptedBoth:
+    de: "Beide Änderungen übernommen"
+  UndoResolution:
+    de: "Rückgängig"
+  Original:
+    de: "Original"
+  Modified:
+    de: "Geändert"
+  ExpandLines:
+    de: "%{count} unveränderte Zeilen zeigen"
+  SourceLine:
+    de: "%{side} Zeile %{line}"
+  AddedLine:
+    de: "%{side} Zeile %{line}, hinzugefügt"
+  RemovedLine:
+    de: "%{side} Zeile %{line}, entfernt"
+  UnchangedLines:
+    de: "%{count} unveränderte Zeilen"
+  SelectLine:
+    de: "%{side} Zeile %{line} auswählen"
+  NoNewline:
+    de: "Kein Zeilenumbruch am Dateiende"
+  Viewer:
+    de: "Diff für %{name}"
+  ViewerFiles:
+    de: "Diff für %{count} Dateien"

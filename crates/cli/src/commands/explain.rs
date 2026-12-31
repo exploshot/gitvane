@@ -12,6 +12,7 @@ use shared_types::explain::{ExplainSpan, StoredExplainAnswer};
 use workspace_runtime::reads::ReadOperation;
 
 use super::ai;
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
@@ -25,7 +26,7 @@ fn refused(reason: ExplainRefusal) -> Failure {
 
 fn render_text(stored: &StoredExplainAnswer) -> String {
     let body: String = stored.spans.iter().map(ExplainSpan::text).collect();
-    format!("{body}\n\n(written by {})", views::sanitize(&stored.model))
+    format!("{body}\n\n{}", copy::ai_explain_written_by(views::sanitize(&stored.model)))
 }
 
 pub async fn run(target: &Target, revision: &str, path: Option<&str>) -> Result<Output, Failure> {
@@ -59,7 +60,7 @@ pub async fn run(target: &Target, revision: &str, path: Option<&str>) -> Result<
     }
     eprint!("{}", ai::request_text(details));
     let prepared = if details.size_must_be_shown {
-        ai::confirm(ai::SIZE_CONFIRM_PROMPT, ai::SIZE_CONFIRM_REQUIRED, ai::SIZE_CONFIRM_DECLINED)
+        ai::confirm(&copy::ASK_SEND_SIZE, ai::SIZE_CONFIRM_REQUIRED, ai::SIZE_CONFIRM_DECLINED)
             .await?;
         prepared.size_shown()
     } else {
@@ -69,9 +70,9 @@ pub async fn run(target: &Target, revision: &str, path: Option<&str>) -> Result<
     let (_sender, cancel) = tokio::sync::watch::channel(false);
     let (answer, response) = send_explain(Arc::clone(&store), prepared, cancel).await?;
     let seconds = response.elapsed_ms as f64 / 1000.0;
-    eprintln!("time: {seconds:.1}s");
+    eprintln!("{}", copy::ai_time(format!("{seconds:.1}")));
     if response.cut_off {
-        eprintln!("the answer was cut off before it finished");
+        eprintln!("{}", copy::AI_CUT_OFF);
     }
     if let Some(paid_use_unsaved) = &response.paid_use_unsaved {
         eprintln!("{}", views::sanitize(paid_use_unsaved));

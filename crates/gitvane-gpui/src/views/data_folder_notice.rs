@@ -67,7 +67,7 @@ impl Render for DataFolderNotice {
             copy::UPDATE_QUIT,
             Some(Box::new(cx.listener(|_, _, _, cx| App::quit(cx)))),
         );
-        notice(copy::DATA_FOLDER_TITLE)
+        notice(copy::DATA_FOLDER_TITLE.as_str())
             .child(muted_text(reason))
             .child(muted_text(self.folder.display().to_string()))
             .child(muted_text(advice))

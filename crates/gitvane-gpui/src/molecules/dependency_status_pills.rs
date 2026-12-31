@@ -26,7 +26,9 @@ pub fn dependency_status_pills(
     update: Option<(&'static str, BadgeTone, bool)>,
 ) -> Div {
     let (label, marker) = match note {
-        StatusNote::Inline(days) => (copy::dependency_status_with_days(status.label, days), None),
+        StatusNote::Inline(days) => {
+            (copy::dependency_status_with_days(status.label.as_str(), days), None)
+        }
         StatusNote::Marker(text, tone) => (status.label.to_owned(), Some((text, *tone))),
         StatusNote::None => (status.label.to_owned(), None),
     };

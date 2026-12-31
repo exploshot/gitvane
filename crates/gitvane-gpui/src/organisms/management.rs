@@ -100,7 +100,11 @@ pub fn manage_modal(
         .size(theme::PAGE_MODAL_WIDTH_PX, theme::PAGE_MODAL_HEIGHT_PX)
         .title(copy::MANAGE_REPOSITORY)
         .header_extra(badges)
-        .close(on_action, [MANAGEMENT_CLOSE_ID, copy::MANAGE_CLOSE], ManagementAction::Close)
+        .close(
+            on_action,
+            [MANAGEMENT_CLOSE_ID, copy::MANAGE_CLOSE.as_str()],
+            ManagementAction::Close,
+        )
         .body(body)
         .footer(page.footer)
         .on_escape(on_escape)
@@ -140,7 +144,7 @@ pub fn management_dialog(
         .body(v_flex().children(form_fields(&form, on_action, on_edit)))
         .cancel(
             on_action,
-            [MANAGEMENT_CANCEL_ID, copy::CANCEL],
+            [MANAGEMENT_CANCEL_ID, copy::CANCEL.as_str()],
             ManagementAction::CloseForm,
             secondary_button(
                 MANAGEMENT_SUBMIT_ID,
@@ -297,7 +301,7 @@ fn management_rows(
                     badge(copy::SUBTREE_INCOMPLETE_BADGE, BadgeTone::Warning)
                         .debug_selector(|| MANAGEMENT_SUBTREES_INCOMPLETE_ID.to_owned())
                         .id(MANAGEMENT_SUBTREES_INCOMPLETE_ID)
-                        .hint(copy::SUBTREE_INCOMPLETE),
+                        .hint(copy::SUBTREE_INCOMPLETE.as_str()),
                 ),
             )
             .child(action_rows(tab, rows, on_action)),
@@ -411,7 +415,7 @@ pub fn confirmation_card(
         DISCARD_CONFIRMATION,
         text,
         consequence,
-        (ButtonKind::Danger, copy::CANCEL, None),
+        (ButtonKind::Danger, copy::CANCEL.as_str(), None),
         true,
         on_confirm,
         on_cancel,
@@ -433,7 +437,7 @@ pub fn issue_branch_panel(
         ISSUE_BRANCH_CONFIRMATION,
         text,
         &ConsequenceView::none(),
-        (ButtonKind::Primary, copy::CANCEL, alternative),
+        (ButtonKind::Primary, copy::CANCEL.as_str(), alternative),
         true,
         on_confirm,
         on_cancel,

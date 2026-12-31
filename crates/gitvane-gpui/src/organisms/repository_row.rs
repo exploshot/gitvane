@@ -67,7 +67,7 @@ fn checked_line(row: &RowView) -> Option<String> {
             Some(copy::checked_at(&summary.checked_at))
         }
         RowBody::Loading | RowBody::Unavailable(_) | RowBody::Remote { .. } => {
-            row.open_tab.then(|| copy::OPEN_TAB.to_owned())
+            row.open_tab.then(|| copy::OPEN_TAB.as_str().to_owned())
         }
     }
 }
@@ -156,7 +156,7 @@ fn title_line(row: &RowView, blocked: bool) -> Div {
             div()
                 .debug_selector(move || current)
                 .flex_none()
-                .child(badge(copy::CURRENT, BadgeTone::Accent))
+                .child(badge(copy::CURRENT.as_str(), BadgeTone::Accent))
         }))
 }
 

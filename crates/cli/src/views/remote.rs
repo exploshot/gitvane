@@ -1,13 +1,10 @@
 use super::{render_table, sanitize};
+use crate::copy;
 use shared_types::RemoteEntry;
-
-const TITLE: &str = "Remotes";
-const HEADERS: [&str; 2] = ["NAME", "URL"];
-const EMPTY: &str = "Remotes\nNo remotes.\n";
 
 pub fn render(remotes: &[RemoteEntry]) -> String {
     if remotes.is_empty() {
-        return EMPTY.to_owned();
+        return format!("{}\n{}\n", copy::REMOTE_TITLE, copy::REMOTE_NONE);
     }
     let mut ordered: Vec<_> = remotes.iter().collect();
     ordered.sort_by(|left, right| left.name.cmp(&right.name));
@@ -15,5 +12,6 @@ pub fn render(remotes: &[RemoteEntry]) -> String {
         .iter()
         .map(|remote| [sanitize(&remote.name), sanitize(&remote.sanitized_url)])
         .collect();
-    render_table(TITLE, HEADERS, rows)
+    let headers = [copy::REMOTE_HEADER_NAME.as_str(), copy::REMOTE_HEADER_URL.as_str()];
+    render_table(&copy::REMOTE_TITLE, headers, rows)
 }

@@ -30,8 +30,10 @@ pub(super) enum RepositorySort {
 fn empty_copy(reason: EmptyReason) -> Option<EmptyLine> {
     match reason {
         EmptyReason::Loading => None,
-        EmptyReason::NoRepositories => Some((copy::RECENT_EMPTY, Some(copy::RECENT_EMPTY_DETAIL))),
-        EmptyReason::NoMatches => Some((copy::EMPTY_NO_MATCHES, None)),
+        EmptyReason::NoRepositories => {
+            Some((copy::RECENT_EMPTY.as_str(), Some(copy::RECENT_EMPTY_DETAIL.as_str())))
+        }
+        EmptyReason::NoMatches => Some((copy::EMPTY_NO_MATCHES.as_str(), None)),
     }
 }
 

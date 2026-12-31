@@ -51,7 +51,7 @@ fn renaming_input(
     text_input(
         terminal_tab_rename_input_id(id),
         text,
-        copy::TERMINAL_RENAME_TAB,
+        copy::TERMINAL_RENAME_TAB.as_str(),
         action_edit(on_action, TerminalPanelAction::RenameEdit),
     )
     .autofocus(true)
@@ -80,14 +80,14 @@ fn terminal_tab(
             .child(icon_button(
                 terminal_tab_rename_commit_id(id),
                 IconName::Check,
-                copy::TERMINAL_RENAME_TAB,
+                copy::TERMINAL_RENAME_TAB.as_str(),
                 IconButtonKind::Compact,
                 action_press(on_action, TerminalPanelAction::CommitRename),
             ))
             .child(icon_button(
                 terminal_tab_rename_cancel_id(id),
                 IconName::X,
-                copy::CANCEL,
+                copy::CANCEL.as_str(),
                 IconButtonKind::Compact,
                 action_press(on_action, TerminalPanelAction::CancelRename),
             )),
@@ -96,14 +96,14 @@ fn terminal_tab(
             .child(icon_button(
                 terminal_tab_rename_button_id(id),
                 IconName::Pencil,
-                copy::TERMINAL_RENAME_TAB,
+                copy::TERMINAL_RENAME_TAB.as_str(),
                 IconButtonKind::Compact,
                 action_press(on_action, TerminalPanelAction::BeginRename(id)),
             ))
             .child(icon_button(
                 terminal_tab_close_id(id),
                 IconName::X,
-                copy::TERMINAL_CLOSE_TAB,
+                copy::TERMINAL_CLOSE_TAB.as_str(),
                 IconButtonKind::Compact,
                 action_press(on_action, TerminalPanelAction::CloseTab(id)),
             )),
@@ -276,7 +276,7 @@ pub fn terminal_end_message(
                 icon_button(
                     terminal_restart_id(id),
                     IconName::RefreshCw,
-                    copy::TERMINAL_RESTART,
+                    copy::TERMINAL_RESTART.as_str(),
                     IconButtonKind::Compact,
                     action_press(on_action, TerminalPanelAction::RestartTab(id)),
                 )
@@ -305,7 +305,7 @@ fn program_confirmation(
         ids,
         text,
         &consequence,
-        (ButtonKind::Primary, copy::CANCEL, None),
+        (ButtonKind::Primary, copy::CANCEL.as_str(), None),
         true,
         on_confirm,
         on_cancel,
@@ -348,9 +348,9 @@ pub fn leaving_confirmation(
         copy::TERMINAL_QUIT_AND_DISCARD_WARNING
     };
     let text = ManagementConfirmation {
-        title: copy::TERMINAL_QUIT_TITLE,
-        warning,
-        confirm: copy::TERMINAL_QUIT_CONFIRM,
+        title: copy::TERMINAL_QUIT_TITLE.as_str(),
+        warning: warning.as_str(),
+        confirm: copy::TERMINAL_QUIT_CONFIRM.as_str(),
         subject: unsent,
     };
     program_confirmation(TERMINAL_QUIT_CONFIRMATION, &text, programs, focus, on_confirm, on_cancel)
@@ -427,7 +427,7 @@ fn terminal_paste_footer(on_action: &ActionHandler<TerminalPanelAction>) -> Div 
                     .child(ConfirmHint),
                 )
                 .child(focus_ring(
-                    secondary_button(TERMINAL_PASTE_CANCEL_ID, copy::CANCEL, cancel_click),
+                    secondary_button(TERMINAL_PASTE_CANCEL_ID, copy::CANCEL.as_str(), cancel_click),
                     focus,
                 ))
                 .into_any_element()

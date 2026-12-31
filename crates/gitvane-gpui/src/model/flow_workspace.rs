@@ -137,7 +137,7 @@ impl FlowRunForm {
         }
     }
 
-    pub fn start_blocker(&self, has_version: bool) -> Option<&'static str> {
+    pub fn start_blocker(&self, has_version: bool) -> Option<::texts::Text> {
         if !has_version {
             Some(copy::FLOW_RUN_NEEDS_VERSION)
         } else if self.repository.is_none() {
@@ -228,7 +228,7 @@ pub fn step_cards(definition: &FlowDefinition, accounts: &[RunAccount]) -> Vec<S
         .iter()
         .map(|node| StepCard {
             id: node.id.clone(),
-            label: node.label.clone(),
+            label: copy::step_name(&node.id, &node.label),
             node_kind: node.kind,
             summary: step_summary(node, accounts),
         })

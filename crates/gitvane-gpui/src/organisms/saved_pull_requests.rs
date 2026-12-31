@@ -158,7 +158,7 @@ fn clause_row(index: usize, clause: &Clause, editor: &ViewEditor, on_action: &Sa
         )))
         .child(link(
             saved_clause_id(index, SAVED_CLAUSE_REMOVE_PART),
-            copy::SAVED_REMOVE_CLAUSE,
+            copy::SAVED_REMOVE_CLAUSE.as_str(),
             true,
             SavedAction::RemoveClause(index),
             on_action,
@@ -171,11 +171,16 @@ fn builder(editor: &ViewEditor, on_action: &SavedHandler) -> Div {
             [
                 (
                     SAVED_MATCH_ALL_ID,
-                    copy::SAVED_MATCH_ALL,
+                    copy::SAVED_MATCH_ALL.as_str(),
                     !editor.any,
                     SavedAction::SetAny(false),
                 ),
-                (SAVED_MATCH_ANY_ID, copy::SAVED_MATCH_ANY, editor.any, SavedAction::SetAny(true)),
+                (
+                    SAVED_MATCH_ANY_ID,
+                    copy::SAVED_MATCH_ANY.as_str(),
+                    editor.any,
+                    SavedAction::SetAny(true),
+                ),
             ],
             on_action,
         )
@@ -191,7 +196,7 @@ fn builder(editor: &ViewEditor, on_action: &SavedHandler) -> Div {
         )
         .child(link(
             SAVED_ADD_CLAUSE_ID,
-            copy::SAVED_ADD_CLAUSE,
+            copy::SAVED_ADD_CLAUSE.as_str(),
             true,
             SavedAction::AddClause,
             on_action,
@@ -201,7 +206,7 @@ fn builder(editor: &ViewEditor, on_action: &SavedHandler) -> Div {
 fn invalid_clause_row(index: usize, clause: &InvalidClause, on_action: &SavedHandler) -> Div {
     let label = match &clause.label {
         InvalidLabel::Field(name) => name.as_str(),
-        InvalidLabel::Unnamed => copy::SAVED_INVALID_CLAUSE,
+        InvalidLabel::Unnamed => copy::SAVED_INVALID_CLAUSE.as_str(),
     };
     let value_id = saved_invalid_clause_id(index, INVALID_CLAUSE_VALUE_PART);
     layout::column(layout::COMPACT)
@@ -211,14 +216,14 @@ fn invalid_clause_row(index: usize, clause: &InvalidClause, on_action: &SavedHan
                 .child(layout::flexible().truncate().child(muted_text(label.to_owned())))
                 .child(link(
                     saved_invalid_clause_id(index, INVALID_CLAUSE_REPAIR_PART),
-                    copy::SAVED_REPAIR_INVALID,
+                    copy::SAVED_REPAIR_INVALID.as_str(),
                     true,
                     SavedAction::RepairInvalid(index),
                     on_action,
                 ))
                 .child(link(
                     saved_invalid_clause_id(index, INVALID_CLAUSE_PART),
-                    copy::SAVED_REMOVE_CLAUSE,
+                    copy::SAVED_REMOVE_CLAUSE.as_str(),
                     true,
                     SavedAction::RemoveInvalid(index),
                     on_action,
@@ -248,10 +253,10 @@ fn view_editor(
         Some(text) => div()
             .child(field(
                 SAVED_RAW_ID,
-                copy::SAVED_RAW_LABEL,
+                copy::SAVED_RAW_LABEL.as_str(),
                 SavedField::Raw,
                 text,
-                copy::SAVED_RAW_PLACEHOLDER,
+                copy::SAVED_RAW_PLACEHOLDER.as_str(),
                 on_action,
             ))
             .child(muted_text(copy::SAVED_RAW_HELP)),
@@ -266,23 +271,23 @@ fn view_editor(
             .gap_2()
             .child(field(
                 SAVED_VIEW_NAME_ID,
-                copy::SAVED_NAME_LABEL,
+                copy::SAVED_NAME_LABEL.as_str(),
                 SavedField::ViewName,
                 &editor.name,
-                copy::SAVED_NAME_PLACEHOLDER,
+                copy::SAVED_NAME_PLACEHOLDER.as_str(),
                 on_action,
             ))
             .child(pills(
                 [
                     (
                         SAVED_MODE_BUILDER_ID,
-                        copy::SAVED_MODE_BUILDER,
+                        copy::SAVED_MODE_BUILDER.as_str(),
                         raw.is_none(),
                         SavedAction::SetRaw(false),
                     ),
                     (
                         SAVED_MODE_RAW_ID,
-                        copy::SAVED_MODE_RAW,
+                        copy::SAVED_MODE_RAW.as_str(),
                         raw.is_some(),
                         SavedAction::SetRaw(true),
                     ),
@@ -320,7 +325,7 @@ fn view_editor(
                     ),
                     secondary_button(
                         SAVED_EDITOR_CANCEL_ID,
-                        copy::CANCEL,
+                        copy::CANCEL.as_str(),
                         action_click(on_action, SavedAction::CancelEditor),
                     ),
                 ])),
@@ -392,10 +397,10 @@ pub fn saved_forms(
                     .on_escape(move |_, _, cx| close(SavedAction::CancelDelete, cx))
                     .child(discard_confirmation(
                         SAVED_DELETE_CONFIRMATION,
-                        copy::SAVED_DELETE_TITLE,
+                        copy::SAVED_DELETE_TITLE.as_str(),
                         &subject,
-                        copy::SAVED_DELETE_WARNING,
-                        copy::SAVED_DELETE,
+                        copy::SAVED_DELETE_WARNING.as_str(),
+                        copy::SAVED_DELETE.as_str(),
                         Box::new(action_click(on_action, SavedAction::ConfirmDelete)),
                         Box::new(action_click(on_action, SavedAction::CancelDelete)),
                     )),
@@ -418,7 +423,7 @@ pub fn saved_forms(
     } else {
         copy::SAVED_NEW_VIEW
     };
-    let editor = saved.editor().map(|editor| view_editor(editor, title, focus, on_action));
+    let editor = saved.editor().map(|editor| view_editor(editor, title.as_str(), focus, on_action));
     (naming.is_some() || editor.is_some() || confirmation.is_some()).then(|| {
         div().absolute().inset_0().children(naming).children(editor).children(confirmation)
     })

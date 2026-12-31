@@ -79,7 +79,7 @@ fn notes(diff: &TableDiff) -> String {
     };
     let key = summary.key.and_then(|column| diff.columns.get(column));
     let mut notes = vec![match key {
-        Some(column) => copy::table_key(&table_cell_text(&column.header)),
+        Some(column) => copy::table_key(table_cell_text(&column.header)),
         None => copy::TABLE_BY_POSITION.to_owned(),
     }];
     let count = |count: usize, label: fn(usize) -> String| (count > 0).then(|| label(count));

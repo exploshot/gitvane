@@ -141,7 +141,7 @@ pub fn new_pull_request_modal(
         .child(button(
             ButtonKind::Secondary,
             NEW_PR_CANCEL_ID,
-            copy::CANCEL,
+            copy::CANCEL.as_str(),
             press_if(idle, action_click(on_action, NewPullRequestAction::Cancel)),
         ))
         .children(publish.map(|label| {
@@ -192,9 +192,9 @@ fn people(
     }
     let no_labels = |why: &'static str| labeled_input(copy::NEW_PR_LABELS_FIELD, muted_text(why));
     let labels = match &offer.labels {
-        Ok(found) if found.is_empty() => no_labels(copy::NEW_PR_NO_LABELS),
+        Ok(found) if found.is_empty() => no_labels(copy::NEW_PR_NO_LABELS.as_str()),
         Ok(_) => labels(form, on_action),
-        Err(_) => no_labels(copy::NEW_PR_LABELS_UNAVAILABLE),
+        Err(_) => no_labels(copy::NEW_PR_LABELS_UNAVAILABLE.as_str()),
     };
     layout::row(layout::NORMAL)
         .items_start()
@@ -226,9 +226,13 @@ fn reviewers(form: &NewPullRequestForm, on_action: &ActionHandler<NewPullRequest
         on_action,
     );
     chosen(
-        (copy::NEW_PR_REVIEWERS_FIELD, NEW_PR_REVIEWER_REMOVE_PREFIX, NEW_PR_REVIEWER_CHIPS_ID),
+        (
+            copy::NEW_PR_REVIEWERS_FIELD.as_str(),
+            NEW_PR_REVIEWER_REMOVE_PREFIX,
+            NEW_PR_REVIEWER_CHIPS_ID,
+        ),
         form.reviewers(),
-        form.reviewer_unmatched().then_some(copy::NEW_PR_NO_REVIEWER_MATCH),
+        form.reviewer_unmatched().then_some(copy::NEW_PR_NO_REVIEWER_MATCH.as_str()),
         NewPullRequestAction::RemoveReviewer,
         on_action,
     )
@@ -259,7 +263,7 @@ fn labels(form: &NewPullRequestForm, on_action: &ActionHandler<NewPullRequestAct
         on_action,
     );
     chosen(
-        (copy::NEW_PR_LABELS_FIELD, NEW_PR_LABEL_REMOVE_PREFIX, NEW_PR_LABEL_CHIPS_ID),
+        (copy::NEW_PR_LABELS_FIELD.as_str(), NEW_PR_LABEL_REMOVE_PREFIX, NEW_PR_LABEL_CHIPS_ID),
         form.labels(),
         None,
         NewPullRequestAction::RemoveLabel,
@@ -284,7 +288,7 @@ fn chosen(
                 .child(icon_button(
                     verdict_id(remove_prefix, name),
                     IconName::Minus,
-                    copy::NEW_PR_REMOVE,
+                    copy::NEW_PR_REMOVE.as_str(),
                     IconButtonKind::Compact,
                     action_press_if(true, on_action, remove(name.clone())),
                 ))
@@ -331,7 +335,7 @@ pub fn pull_request_text_modal(
         .child(button(
             ButtonKind::Secondary,
             NEW_PR_CANCEL_ID,
-            copy::CANCEL,
+            copy::CANCEL.as_str(),
             press_if(idle, action_click(on_action, PullRequestTextAction::Cancel)),
         ))
         .children(changed.then(|| {

@@ -140,9 +140,9 @@ pub enum DiscardRetry {
 
 #[derive(Debug)]
 pub struct DiscardSaveRequired {
-    pub title: &'static str,
-    pub warning: &'static str,
-    pub confirm: &'static str,
+    pub title: ::texts::Text,
+    pub warning: ::texts::Text,
+    pub confirm: ::texts::Text,
     pub paths: Vec<String>,
     pub reason: String,
     pub path: PathBuf,

@@ -953,7 +953,7 @@ impl ProviderReviewModel {
         &self.checks
     }
 
-    pub fn checks_empty(&self) -> &'static str {
+    pub fn checks_empty(&self) -> ::texts::Text {
         match self.checks_coverage {
             ChecksCoverage::ForkOnly => copy::PR_ACTION_CHECKS_FORK,
             _ => copy::REVIEW_CHECKS_EMPTY,
@@ -1150,7 +1150,7 @@ impl ProviderReviewModel {
 
     pub fn verdict_block(&self, verdict: ReviewVerdict) -> Option<&'static str> {
         match &self.request {
-            None => Some(copy::REVIEW_VERDICT_LOADING),
+            None => Some(copy::REVIEW_VERDICT_LOADING.as_str()),
             Some(request) => verdict_block(
                 verdict,
                 request.state == ProviderRequestState::Open,
@@ -1160,14 +1160,15 @@ impl ProviderReviewModel {
     }
 
     pub fn begin_submit(&mut self, repository: ProviderRepository) -> Result<ProviderReviewSubmit> {
-        let verdict = self.form.verdict().ok_or_else(|| refused(copy::REVIEW_VERDICT_REQUIRED))?;
+        let verdict =
+            self.form.verdict().ok_or_else(|| refused(copy::REVIEW_VERDICT_REQUIRED.as_str()))?;
         if let Some(reason) = self.verdict_block(verdict) {
             return Err(refused(reason));
         }
         let expected_head = self
             .request
             .as_ref()
-            .ok_or_else(|| refused(copy::REVIEW_VERDICT_LOADING))?
+            .ok_or_else(|| refused(copy::REVIEW_VERDICT_LOADING.as_str()))?
             .head_oid
             .clone();
         let body = self.form.begin_submit()?;
@@ -1194,7 +1195,7 @@ impl ProviderReviewModel {
     }
 
     pub fn selected_mark_request(&self) -> Result<(ReviewAnalysisScope, Vec<MarkChange>)> {
-        let unavailable = || refused(copy::REVIEW_MARK_UNAVAILABLE);
+        let unavailable = || refused(copy::REVIEW_MARK_UNAVAILABLE.as_str());
         let file = self.selected_file().ok_or_else(unavailable)?;
         let scope = self.marks.scope().ok_or_else(unavailable)?.clone();
         Ok((scope, self.marks.file_changes(&file.path)))
@@ -1833,8 +1834,8 @@ impl ProviderReviewModel {
 
     pub fn patch_block(&self) -> Option<&'static str> {
         match self.selected_file() {
-            None => Some(copy::REVIEW_PATCH_NO_FILE),
-            Some(file) if file.patch.is_none() => Some(missing_patch_reason(file)),
+            None => Some(copy::REVIEW_PATCH_NO_FILE.as_str()),
+            Some(file) if file.patch.is_none() => Some(missing_patch_reason(file).as_str()),
             Some(_) => None,
         }
     }
@@ -1872,7 +1873,7 @@ impl ProviderReviewModel {
         row.detail.state = Some(query_state(request.state));
         row.detail.draft = request.draft;
         row.detail.description = (!request.body.trim().is_empty()).then(|| request.body.clone());
-        row.detail.checks_block = self.checks_coverage.block();
+        row.detail.checks_block = self.checks_coverage.block().map(|text| text.as_str());
         let cancelled = Some(cancelled);
         let unsuccessful = unsuccessful_checks(failed, cancelled);
         if row.detail.checks_block.is_none() {
@@ -1982,7 +1983,7 @@ impl ProviderReviewModel {
         let request = self.request.as_ref()?;
         Some(ReviewHeader {
             head_short: short_oid(&request.head_oid),
-            state: state_label(request.state),
+            state: state_label(request.state).as_str(),
             draft: request.draft,
             from_fork: request.from_fork,
             web_url: request.web_url.clone(),
@@ -2176,20 +2177,23 @@ fn thread_rows(
             Some(path) => copy::review_thread_location(path, head.line),
             None => copy::REVIEW_THREAD_GENERAL.to_owned(),
         };
-        let anchor =
-            refuse(place(head, outdated), copy::REVIEW_THREAD_ANCHOR_REFUSED, &mut refusals)
-                .or_else(|| {
-                    head.path.clone().map(|path| ThreadAnchor { path, slot: ThreadSlot::Outdated })
-                });
+        let anchor = refuse(
+            place(head, outdated),
+            copy::REVIEW_THREAD_ANCHOR_REFUSED.as_str(),
+            &mut refusals,
+        )
+        .or_else(|| {
+            head.path.clone().map(|path| ThreadAnchor { path, slot: ThreadSlot::Outdated })
+        });
         let hunk = refuse(
             head.diff_hunk.as_deref().map(parse_hunk).transpose().map(Option::flatten),
-            copy::REVIEW_THREAD_HUNK_REFUSED,
+            copy::REVIEW_THREAD_HUNK_REFUSED.as_str(),
             &mut refusals,
         );
         let anchored = match (anchor.as_ref(), hunk.as_deref(), outdated) {
             (Some(anchor), Some(hunk), false) => refuse(
                 anchored_original(anchor, hunk, head.original_line),
-                copy::REVIEW_THREAD_ORIGINAL_REFUSED,
+                copy::REVIEW_THREAD_ORIGINAL_REFUSED.as_str(),
                 &mut refusals,
             ),
             _ => None,
@@ -2374,7 +2378,7 @@ fn check_bar(label: SharedString, span: Duration, longest: Duration) -> Option<C
             percent: percent as u8,
             hint: SharedString::from(copy::review_check_bar_hint(
                 &label,
-                &copy::elapsed_label(longest),
+                copy::elapsed_label(longest),
             )),
         }
     })
@@ -2429,7 +2433,7 @@ pub(super) fn query_state(state: ProviderRequestState) -> PrQueryState {
     }
 }
 
-pub(super) fn state_label(state: ProviderRequestState) -> &'static str {
+pub(super) fn state_label(state: ProviderRequestState) -> ::texts::Text {
     match state {
         ProviderRequestState::Open => copy::REVIEW_STATE_OPEN,
         ProviderRequestState::Closed => copy::REVIEW_STATE_CLOSED,
@@ -2453,19 +2457,18 @@ fn metadata_change(file: &ProviderChangedFile) -> Option<SharedString> {
             format!("{previous}{}{}", symbols::REVIEW_PATH_CHANGE_SEPARATOR, file.path)
         });
     let mode = file.mode_change.as_ref().map(|change| {
-        format!(
-            "{}{}{}{}",
-            copy::REVIEW_MODE_LABEL,
+        copy::review_mode_change(format_args!(
+            "{}{}{}",
             change.old,
             symbols::REVIEW_PATH_CHANGE_SEPARATOR,
             change.new
-        )
+        ))
     });
     let parts: Vec<String> = renamed.into_iter().chain(mode).collect();
     (!parts.is_empty()).then(|| SharedString::from(parts.join(symbols::REVIEW_NOTICE_SEPARATOR)))
 }
 
-fn missing_patch_reason(file: &ProviderChangedFile) -> &'static str {
+fn missing_patch_reason(file: &ProviderChangedFile) -> ::texts::Text {
     match file.patch_gap {
         _ if file.binary == Some(true) => copy::REVIEW_PATCH_BINARY,
         Some(ProviderPatchGap::TooLarge) => copy::REVIEW_PATCH_TOO_LARGE,
@@ -2565,7 +2568,7 @@ enum ChecksCoverage {
 }
 
 impl ChecksCoverage {
-    fn block(self) -> Option<&'static str> {
+    fn block(self) -> Option<::texts::Text> {
         match self {
             Self::Unloaded | Self::Partial => Some(copy::PR_ACTION_CHECKS_UNKNOWN),
             Self::ForkOnly => Some(copy::PR_ACTION_CHECKS_FORK),

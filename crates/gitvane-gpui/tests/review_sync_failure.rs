@@ -58,8 +58,8 @@ fn provider_sync_notices_keep_limit_resets_and_never_promote_provider_text() {
             reset_at: Some(reset_at),
         };
         let expected = match kind {
-            RateLimitKind::Primary => copy::PR_SYNC_REASON_RATE_LIMITED,
-            RateLimitKind::Secondary => copy::PR_SYNC_REASON_SECONDARY_RATE_LIMITED,
+            RateLimitKind::Primary => copy::PR_SYNC_REASON_RATE_LIMITED.as_str(),
+            RateLimitKind::Secondary => copy::PR_SYNC_REASON_SECONDARY_RATE_LIMITED.as_str(),
             RateLimitKind::BackgroundReserve => unreachable!(),
         };
         let detail = provider_failure_detail(&error, now).expect("provider failure");
@@ -99,10 +99,10 @@ fn retry_times_require_a_positive_future_reset() {
         let notice = notice_text(DashboardPullRequestNotice::RateLimited { reset_at }, now);
         let future = reset_at.is_some_and(|reset| reset > now);
         if future {
-            assert_ne!(notice, copy::PR_NOTICE_RATE_LIMITED_NO_RESET);
+            assert_ne!(notice, copy::PR_NOTICE_RATE_LIMITED_NO_RESET.as_str());
             assert!(notice.contains("2027"));
         } else {
-            assert_eq!(notice, copy::PR_NOTICE_RATE_LIMITED_NO_RESET);
+            assert_eq!(notice, copy::PR_NOTICE_RATE_LIMITED_NO_RESET.as_str());
         }
         for kind in
             [RateLimitKind::Primary, RateLimitKind::Secondary, RateLimitKind::BackgroundReserve]
@@ -114,9 +114,11 @@ fn retry_times_require_a_positive_future_reset() {
                 reset_at,
             };
             let reason = match kind {
-                RateLimitKind::Primary => copy::PR_SYNC_REASON_RATE_LIMITED,
-                RateLimitKind::Secondary => copy::PR_SYNC_REASON_SECONDARY_RATE_LIMITED,
-                RateLimitKind::BackgroundReserve => copy::PR_SYNC_REASON_BACKGROUND_RESERVE,
+                RateLimitKind::Primary => copy::PR_SYNC_REASON_RATE_LIMITED.as_str(),
+                RateLimitKind::Secondary => copy::PR_SYNC_REASON_SECONDARY_RATE_LIMITED.as_str(),
+                RateLimitKind::BackgroundReserve => {
+                    copy::PR_SYNC_REASON_BACKGROUND_RESERVE.as_str()
+                }
             };
             let detail = provider_failure_detail(&error, now).expect("provider failure");
             let event_detail =
@@ -140,12 +142,12 @@ fn local_validation_keeps_its_own_failure_detail() {
     let error = Error::Validation { reason: copy::PR_STATE_NOT_QUERYABLE.to_owned() };
     assert_eq!(provider_failure_detail(&error, 1_800_000_000), None);
     assert_eq!(failure_detail(&error), error.to_string());
-    assert!(failure_detail(&error).contains(copy::PR_STATE_NOT_QUERYABLE));
+    assert!(failure_detail(&error).contains(copy::PR_STATE_NOT_QUERYABLE.as_str()));
     let provider = Error::Provider {
         provider: "untrusted provider identity".to_owned(),
         detail: "untrusted provider detail".to_owned(),
     };
-    assert_eq!(failure_detail(&provider), copy::PR_SYNC_REASON_TRANSPORT);
+    assert_eq!(failure_detail(&provider), copy::PR_SYNC_REASON_TRANSPORT.as_str());
     let reconnect = Error::ProviderReconnectRequired { provider: "github".to_owned() };
     assert_eq!(failure_detail(&reconnect), reconnect.to_string());
 }
@@ -156,9 +158,9 @@ fn a_rejected_sign_in_and_a_missing_right_are_named() {
     use gitvane_gpui::messages::failure_detail;
 
     for (status_code, reason) in [
-        (401, copy::PR_SYNC_REASON_CREDENTIAL),
-        (403, copy::PR_SYNC_REASON_ACCESS_DENIED),
-        (500, copy::PR_SYNC_REASON_TRANSPORT),
+        (401, copy::PR_SYNC_REASON_CREDENTIAL.as_str()),
+        (403, copy::PR_SYNC_REASON_ACCESS_DENIED.as_str()),
+        (500, copy::PR_SYNC_REASON_TRANSPORT.as_str()),
     ] {
         let error = shared_errors::Error::ProviderResponse {
             provider: "github".to_owned(),
@@ -208,7 +210,7 @@ fn hook_output_shows_one_bounded_line_and_keeps_the_rest_in_the_details() {
     let detail = format!("first line\ncheck.sh {}\n\n---\n", "x".repeat(4000));
     let error = Error::Commit { detail, cause: CommitCause::Other };
     let note = failure_note(&error);
-    assert!(note.starts_with(copy::COMMIT_STOPPED));
+    assert!(note.starts_with(copy::COMMIT_STOPPED.as_str()));
     assert!(note.contains("check.sh") && !note.contains("first line"));
     assert!(note.len() < 300);
     assert!(failure_detail(&error).contains("first line"));
@@ -223,11 +225,11 @@ fn a_reason_is_its_own_text_and_foreign_text_stays_in_the_details() {
     assert!(!failure_note(&spaced).contains(&home));
     assert!(!failure_note(&spaced).contains('\n'));
     let foreign = Error::RemoteConnection { message: "server said no".to_owned() };
-    assert_eq!(failure_note(&foreign), copy::REASON_IN_DETAILS);
+    assert_eq!(failure_note(&foreign), copy::REASON_IN_DETAILS.as_str());
 }
 
 #[test]
 fn a_refused_guest_image_says_why_in_the_message_itself() {
     let denied = Error::GuestImageAccessDenied { accounts: "octocat".to_owned() };
-    assert_eq!(failure_note(&denied), copy::GUEST_IMAGE_REFUSED);
+    assert_eq!(failure_note(&denied), copy::GUEST_IMAGE_REFUSED.as_str());
 }

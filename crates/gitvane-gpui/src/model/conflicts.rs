@@ -771,10 +771,10 @@ fn side_note(sides: &ConflictSidesOnly, blob: &ConflictBlob) -> String {
         ConflictSidesOnly::Large { bytes } => copy::conflict_large_file(*bytes),
         ConflictSidesOnly::Submodule => copy::conflict_submodule(&blob.oid),
         ConflictSidesOnly::Unreadable { reason } => {
-            copy::conflict_unreadable(&shared_types::text_safety::sanitize(reason))
+            copy::conflict_unreadable(shared_types::text_safety::sanitize(reason))
         }
         ConflictSidesOnly::StoredForm { driver } => {
-            copy::conflict_stored_form(&shared_types::text_safety::sanitize(driver))
+            copy::conflict_stored_form(shared_types::text_safety::sanitize(driver))
         }
     }
 }

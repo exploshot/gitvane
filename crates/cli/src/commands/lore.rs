@@ -2,6 +2,7 @@ use crate::GlobalArgs;
 use crate::commands::Command;
 use crate::commands::log::LogArgs;
 use crate::commands::show::{ShowArgs, ShowResult, against, header};
+use crate::copy;
 use crate::reply::{Failure, OperationResult, Output, expect_read};
 use crate::views;
 use shared_errors::Error;
@@ -13,10 +14,6 @@ use workspace_runtime::reads::ReadOperation;
 const LOG_COMMAND: &str = "log";
 const SHOW_COMMAND: &str = "show";
 const STATUS_COMMAND: &str = "status";
-const READ_ONLY: &str = "Lore repository: GitVane only reads it\n";
-const CURRENT_REVISION: &str = "Current revision";
-const NO_REVISION: &str = "No revision yet\n";
-const UNREAD_CHANGES: &str = "Changes in the working folder are not read\n";
 const LOG_SELECTION: &str = "a Lore history takes only -n, --cursor and --oneline";
 
 pub fn repository(global: &GlobalArgs) -> Option<LoreRepository> {
@@ -157,8 +154,8 @@ fn status(lore: &LoreRepository) -> Result<Output, Failure> {
 
 fn status_text(status: &RepositoryStatus) -> String {
     let current = match &status.head_sha {
-        Some(revision) => format!("{CURRENT_REVISION} {}\n", views::sanitize(revision)),
-        None => NO_REVISION.to_owned(),
+        Some(revision) => copy::lore_current_revision(views::sanitize(revision)),
+        None => copy::LORE_NO_REVISION.to_string(),
     };
-    format!("{READ_ONLY}{current}{UNREAD_CHANGES}")
+    format!("{}\n{current}\n{}\n", copy::LORE_READ_ONLY, copy::LORE_UNREAD_CHANGES)
 }

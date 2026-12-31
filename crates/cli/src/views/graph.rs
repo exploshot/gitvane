@@ -1,9 +1,9 @@
 use super::{sanitize, short_sha};
+use crate::copy;
 use shared_errors::Error;
 use shared_types::{BranchRef, CommitNode, GraphLayoutRow};
 use std::collections::HashMap;
 
-const NO_COMMITS: &str = "No commits.\n";
 const INVALID_LAYOUT: &str = "graph layout contains an invalid lane index";
 const LANE_SPACING: usize = 2;
 
@@ -24,7 +24,7 @@ pub fn render(
     opening_rails: &[Option<usize>],
 ) -> Result<String, Error> {
     if commits.is_empty() {
-        return Ok(NO_COMMITS.to_owned());
+        return Ok(format!("{}\n", copy::LOG_NONE));
     }
     let lane_bound = layout
         .iter()
@@ -43,7 +43,7 @@ pub fn render(
     {
         Some(Some(count)) if count <= lane_bound => count,
         Some(_) => return Err(Error::Validation { reason: INVALID_LAYOUT.to_owned() }),
-        None => return Ok(NO_COMMITS.to_owned()),
+        None => return Ok(format!("{}\n", copy::LOG_NONE)),
     };
     let buffer_len = lane_count
         .checked_mul(LANE_SPACING)

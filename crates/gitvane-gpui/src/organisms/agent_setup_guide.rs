@@ -32,7 +32,7 @@ fn step_row(number: usize, step: &SetupStep, on_action: &ActionHandler<AgentSetu
 
 fn explanation(
     repository_choice: Option<RepositoryAgentChoice>,
-) -> Option<&'static [&'static str]> {
+) -> Option<&'static [::texts::Text]> {
     match repository_choice {
         Some(RepositoryAgentChoice::InMicroVm) => Some(copy::AGENT_SETUP_GUEST_ABOUT),
         None => Some(copy::AGENT_SETUP_PENDING_ABOUT),
@@ -42,7 +42,7 @@ fn explanation(
 
 fn title_row(
     can_check: bool,
-    about: Option<&'static [&'static str]>,
+    about: Option<&'static [::texts::Text]>,
     on_action: &ActionHandler<AgentSetupAction>,
 ) -> Div {
     let hint =

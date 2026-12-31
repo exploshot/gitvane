@@ -570,7 +570,11 @@ async fn push_all_remotes(
             }
             Err(failure) => {
                 let message = failure.message();
-                stderr.push_str(&views::error(&format!("{}: {message}", remote.name)));
+                stderr.push_str(&views::error(
+                    failure.code(),
+                    failure.class(),
+                    &format!("{}: {message}", remote.name),
+                ));
                 first_failure.get_or_insert((failure.class(), failure.exit_code()));
                 let error = PushRemoteError {
                     code: failure.code().to_owned(),

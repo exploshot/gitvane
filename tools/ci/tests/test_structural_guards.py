@@ -147,6 +147,19 @@ class SettingSentenceTests(unittest.TestCase):
         self.assertTrue(guards.check_setting_sentences(*fixture({})))
 
 
+class LanguageTextTests(unittest.TestCase):
+    def test_a_new_word_literal_fails_and_logs_do_not_count(self):
+        path = guards.GPUI_SRC + '/views/a.rs'
+        source = 'fn f() { tracing::warn!("not counted"); label("Open it"); mark("{x} ·") }'
+        read, listing = fixture({path: source})
+        self.assertEqual(guards.check_language_texts(read, listing, {path: 1}), [])
+        self.assertTrue(guards.check_language_texts(read, listing, {}))
+        self.assertTrue(guards.check_language_texts(read, listing, {path: 2}))
+
+    def test_empty_tree_fails(self):
+        self.assertTrue(guards.check_language_texts(*fixture({}), {}))
+
+
 class PageSurfaceTests(unittest.TestCase):
     def test_a_new_surface_fails_and_a_listed_one_passes(self):
         files = {VIEW: 'fn v() { d.absolute().child(panel_frame(ID)); }'}
@@ -337,6 +350,34 @@ class GvTextTests(unittest.TestCase):
     def test_live_tree_names_only_the_listed_places(self):
         read, listing = guards.tree_reader(guards.ROOT)
         self.assertEqual(guards.check_gv_texts(read, listing), [])
+
+class PhoneTextTests(unittest.TestCase):
+    PERMISSION = 'INFOPLIST_KEY_NSCameraUsageDescription = "Scan.";'
+
+    def check(self, german, project=PERMISSION):
+        unit = lambda value: {'stringUnit': {'state': 'translated', 'value': value}}
+        entry = {'en': unit('Scan.')} | ({'de': unit(german)} if german else {})
+        catalogue = guards.json.dumps(
+            {'strings': {'NSCameraUsageDescription': {'localizations': entry}}})
+        files = dict.fromkeys(guards.PHONE_CATALOGUES, catalogue) | {guards.PHONE_PROJECT: project}
+        return guards.check_phone_texts(files.__getitem__)
+
+    def test_a_translated_catalogue_passes(self):
+        self.assertEqual(self.check('Scannen.'), [])
+
+    def test_a_missing_german_text_fails(self):
+        self.assertEqual(len(self.check('')), len(guards.PHONE_CATALOGUES))
+
+    def test_a_lost_argument_fails(self):
+        self.assertEqual(len(self.check('Scannen %@.')), len(guards.PHONE_CATALOGUES))
+
+    def test_a_project_without_permissions_fails(self):
+        self.assertEqual(len(self.check('Scannen.', '')), 1)
+
+    def test_live_catalogues_are_complete(self):
+        read, _ = guards.tree_reader(guards.ROOT)
+        self.assertEqual(guards.check_phone_texts(read), [])
+
 
 class PrivateIdTests(unittest.TestCase):
     def test_a_planted_id_fails_and_ordinary_text_passes(self):

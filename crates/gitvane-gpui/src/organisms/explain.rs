@@ -85,7 +85,7 @@ fn answer_facts(answer: Option<&StoredExplainAnswer>) -> Div {
     let (summary, full) = match answer {
         None => (copy::EXPLAIN_WAITING.to_owned(), copy::EXPLAIN_WAITING.to_owned()),
         Some(answer) => {
-            let written_by = copy::explain_written_by(&sanitize(&answer.model));
+            let written_by = copy::explain_written_by(sanitize(&answer.model));
             match copy::ai_help_answer_note(&answer.facts) {
                 Some((summary, full)) => {
                     (format!("{written_by}. {summary}"), format!("{written_by}\n{full}"))
@@ -120,7 +120,11 @@ pub fn explain_answer_modal(
                     .id(EXPLAIN_TARGET_ID)
                     .hint(target_label),
             )])
-            .close(on_action, [EXPLAIN_CLOSE_ID, copy::EXPLAIN_CLOSE], ExplainModalAction::Close)
+            .close(
+                on_action,
+                [EXPLAIN_CLOSE_ID, copy::EXPLAIN_CLOSE.as_str()],
+                ExplainModalAction::Close,
+            )
             .toolbar(modal_bar().child(answer_facts(model.answer())))
             .body(div().flex_1().min_h_0().child(body))
             .footer(

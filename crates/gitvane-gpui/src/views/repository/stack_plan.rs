@@ -58,7 +58,7 @@ impl RepositoryView {
 
     pub(crate) fn start_stack(&mut self, seed: PlanSeed, cx: &mut Context<Self>) {
         if !matches!(self.state, RepositoryState::Ready(_)) {
-            return self.refuse_management(copy::STACK_PLAN_LOAD_FAILED, cx);
+            return self.refuse_management(copy::STACK_PLAN_LOAD_FAILED.as_str(), cx);
         }
         self.stack_plan.seed(seed);
         self.open_stack_plan(cx);
@@ -90,7 +90,7 @@ impl RepositoryView {
                     }
                     _ => {
                         self.stack_plan.drop_seed();
-                        self.refuse_management(copy::STACK_PLAN_LOAD_FAILED, cx)
+                        self.refuse_management(copy::STACK_PLAN_LOAD_FAILED.as_str(), cx)
                     }
                 }
             }
@@ -127,8 +127,11 @@ impl RepositoryView {
             return;
         };
         let saving = self.runtime.save_stack_plan(self.path.clone(), draft);
-        self.spawn_tracked(copy::JOB_SAVING_STACK_PLAN, saving, cx, |view, outcome, cx| {
-            match outcome {
+        self.spawn_tracked(
+            copy::JOB_SAVING_STACK_PLAN.as_str(),
+            saving,
+            cx,
+            |view, outcome, cx| match outcome {
                 Ok(()) => match view.stack_plan.finish_save() {
                     SaveNext::Again => view.save_plan(cx),
                     SaveNext::Create => view.create_plan(cx),
@@ -138,20 +141,23 @@ impl RepositoryView {
                     view.stack_plan.save_failed();
                     view.report_operation_error(copy::STACK_PLAN_SAVE_FAILED, &error, cx);
                 }
-            }
-        });
+            },
+        );
     }
 
     fn discard_plan(&mut self, cx: &mut Context<Self>) {
         let discarding = self.runtime.discard_stack_plan(self.path.clone());
-        self.spawn_tracked(copy::JOB_DISCARDING_STACK_PLAN, discarding, cx, |view, outcome, cx| {
-            match outcome {
+        self.spawn_tracked(
+            copy::JOB_DISCARDING_STACK_PLAN.as_str(),
+            discarding,
+            cx,
+            |view, outcome, cx| match outcome {
                 Ok(_) => view.stack_plan.finish_discard(),
                 Err(error) => {
                     view.report_operation_error(copy::STACK_PLAN_DISCARD_FAILED, &error, cx);
                 }
-            }
-        });
+            },
+        );
     }
 
     fn create_plan(&mut self, cx: &mut Context<Self>) {
@@ -159,7 +165,7 @@ impl RepositoryView {
             return;
         }
         let creating = self.runtime.create_stack_from_plan(self.path.clone());
-        self.spawn_tracked(copy::JOB_CREATING_STACK, creating, cx, |view, outcome, cx| {
+        self.spawn_tracked(copy::JOB_CREATING_STACK.as_str(), creating, cx, |view, outcome, cx| {
             match outcome {
                 Ok(stack) => {
                     view.stack_plan.finish_create(true);

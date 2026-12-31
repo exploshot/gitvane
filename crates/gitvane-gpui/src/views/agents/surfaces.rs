@@ -16,7 +16,7 @@ impl AgentsView {
         let work = self.runs_backend.ownership(key);
         let job = RunsJob::new(
             label,
-            copy::AGENT_WORKTREES_LOAD_FAILED,
+            copy::AGENT_WORKTREES_LOAD_FAILED.as_str(),
             element_ids::AGENT_WORKTREES_LOAD_GROUP,
         )
         .failing(|view| view.worktrees.load_failed());

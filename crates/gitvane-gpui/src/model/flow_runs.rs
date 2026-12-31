@@ -3,8 +3,8 @@ use std::collections::HashMap;
 
 use shared_types::endpoint::is_remote_endpoint;
 use shared_types::flow::{
-    FlowDefinition, FlowExecution, FlowExecutionEvent, FlowExecutionState, FlowNodeRunRole,
-    FlowNodeState,
+    FlowDefinition, FlowExecution, FlowExecutionEvent, FlowExecutionState, FlowNode,
+    FlowNodeRunRole, FlowNodeState,
 };
 use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcRefusal};
 use shared_types::local_checks::LocalCheckVerdict;
@@ -30,10 +30,10 @@ pub enum FlowTab {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum FlowDecision {
-        Approve => (copy::FLOW_DECISION_APPROVE, false),
-        Reject => (copy::FLOW_DECISION_REJECT, true),
-        Resume => (copy::FLOW_DECISION_RESUME, false),
-        Stop => (copy::FLOW_DECISION_STOP, true),
+        Approve => (copy::FLOW_DECISION_APPROVE.as_str(), false),
+        Reject => (copy::FLOW_DECISION_REJECT.as_str(), true),
+        Resume => (copy::FLOW_DECISION_RESUME.as_str(), false),
+        Stop => (copy::FLOW_DECISION_STOP.as_str(), true),
     }
     label: &'static str = 0;
     destructive: bool = 1;
@@ -70,9 +70,11 @@ pub fn allowed_flow_decisions(execution: &FlowExecution) -> Vec<FlowDecision> {
 impl FlowDecision {
     pub fn label_in(self, state: FlowExecutionState) -> &'static str {
         match (self, state) {
-            (Self::Approve, FlowExecutionState::WaitingDelivery) => copy::FLOW_DECISION_MERGE,
+            (Self::Approve, FlowExecutionState::WaitingDelivery) => {
+                copy::FLOW_DECISION_MERGE.as_str()
+            }
             (Self::Approve, FlowExecutionState::WaitingGateRetry) => {
-                copy::FLOW_DECISION_RETRY_CHECKS
+                copy::FLOW_DECISION_RETRY_CHECKS.as_str()
             }
             _ => self.label(),
         }
@@ -83,10 +85,10 @@ super::enum_metadata! {
     #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
     pub enum RunFilter {
         #[default]
-        All => (copy::FLOW_RUNS_FILTER_ALL,),
-        Running => (copy::FLOW_RUNS_FILTER_RUNNING,),
-        Completed => (copy::FLOW_RUNS_FILTER_COMPLETED,),
-        Failed => (copy::FLOW_RUNS_FILTER_FAILED,),
+        All => (copy::FLOW_RUNS_FILTER_ALL.as_str(),),
+        Running => (copy::FLOW_RUNS_FILTER_RUNNING.as_str(),),
+        Completed => (copy::FLOW_RUNS_FILTER_COMPLETED.as_str(),),
+        Failed => (copy::FLOW_RUNS_FILTER_FAILED.as_str(),),
     }
     label: &'static str = 0;
 }
@@ -128,7 +130,7 @@ pub fn is_failure(state: FlowExecutionState) -> bool {
     )
 }
 
-pub fn execution_state_label(execution: &FlowExecution) -> &'static str {
+pub fn execution_state_label(execution: &FlowExecution) -> ::texts::Text {
     match execution.state {
         FlowExecutionState::Running => copy::FLOW_RUN_STATE_RUNNING,
         FlowExecutionState::Interrupted => copy::FLOW_RUN_STATE_INTERRUPTED,
@@ -162,7 +164,7 @@ pub fn execution_tone(state: FlowExecutionState) -> BadgeTone {
     }
 }
 
-pub fn node_state_label(state: FlowNodeState) -> &'static str {
+pub fn node_state_label(state: FlowNodeState) -> ::texts::Text {
     match state {
         FlowNodeState::Queued => copy::FLOW_NODE_STATE_QUEUED,
         FlowNodeState::Running => copy::FLOW_NODE_STATE_RUNNING,
@@ -183,8 +185,12 @@ pub fn node_state_tone(state: FlowNodeState) -> BadgeTone {
     }
 }
 
-fn node_label<'a>(definition: &'a FlowDefinition, node_id: &str) -> Option<&'a str> {
-    definition.nodes.iter().find(|node| node.id == node_id).map(|node| node.label.as_str())
+fn node<'a>(definition: &'a FlowDefinition, node_id: &str) -> Option<&'a FlowNode> {
+    definition.nodes.iter().find(|node| node.id == node_id)
+}
+
+fn node_name(node: &FlowNode) -> String {
+    copy::step_name(&node.id, &node.label)
 }
 
 pub fn run_started_label(created_at_ms: i64, now_seconds: i64) -> String {
@@ -241,7 +247,7 @@ pub struct RunStepRow {
 }
 
 fn step_label(definition: &FlowDefinition, node_id: &str) -> String {
-    node_label(definition, node_id).map_or_else(|| node_id.to_owned(), str::to_owned)
+    node(definition, node_id).map_or_else(|| node_id.to_owned(), node_name)
 }
 
 fn event_result(event: &FlowExecutionEvent) -> String {
@@ -291,7 +297,7 @@ pub fn run_step_rows(execution: &FlowExecution) -> Vec<RunStepRow> {
         .iter()
         .map(|node| RunStepRow {
             step: step_label(&execution.definition, &node.node_id),
-            state: node_state_label(node.state),
+            state: node_state_label(node.state).as_str(),
             attempts: node.attempts,
             result: execution
                 .events
@@ -339,7 +345,9 @@ pub fn gate_reasons(execution: &FlowExecution) -> Vec<String> {
 
 pub fn lacks_checks(execution: &FlowExecution) -> bool {
     !is_remote_endpoint(&execution.package.repository_path)
-        && gate_reasons(execution).iter().any(|reason| reason == copy::FLOW_NO_CHECKS_SET_UP)
+        && gate_reasons(execution)
+            .iter()
+            .any(|reason| reason == copy::FLOW_NO_CHECKS_SET_UP.as_str())
 }
 
 pub fn failure_reason(execution: &FlowExecution) -> Option<String> {
@@ -349,10 +357,10 @@ pub fn failure_reason(execution: &FlowExecution) -> Option<String> {
 }
 
 pub fn run_position(execution: &FlowExecution) -> String {
-    copy::flow_at_step(&step_label(&execution.definition, &execution.current_node_id))
+    copy::flow_at_step(step_label(&execution.definition, &execution.current_node_id))
 }
 
-fn run_role_label(role: FlowNodeRunRole) -> &'static str {
+fn run_role_label(role: FlowNodeRunRole) -> ::texts::Text {
     match role {
         FlowNodeRunRole::Planner => copy::FLOW_ROLE_PLANNER,
         FlowNodeRunRole::Author => copy::FLOW_ROLE_AUTHOR,
@@ -370,11 +378,11 @@ pub fn execution_run_links(execution: &FlowExecution) -> Vec<ExecutionRunLink> {
         .nodes
         .iter()
         .flat_map(|node| {
-            let step = node_label(&execution.definition, &node.node_id)
-                .map_or_else(|| node.node_id.clone(), str::to_owned);
+            let step = step_label(&execution.definition, &node.node_id);
             node.runs.iter().map(move |run| ExecutionRunLink {
                 run_id: run.run_id.clone(),
-                label: [step.as_str(), run_role_label(run.role)].join(symbols::DOT_SEPARATOR),
+                label: [step.as_str(), run_role_label(run.role).as_str()]
+                    .join(symbols::DOT_SEPARATOR),
             })
         })
         .collect()
@@ -383,13 +391,13 @@ pub fn execution_run_links(execution: &FlowExecution) -> Vec<ExecutionRunLink> {
 fn execution_row(execution: &FlowExecution, now_seconds: i64) -> ExecutionRow {
     ExecutionRow {
         id: execution.id.clone(),
-        status: execution_state_label(execution),
+        status: execution_state_label(execution).as_str(),
         tone: execution_tone(execution.state),
         title: execution.package.title.clone(),
-        step: node_label(&execution.definition, &execution.current_node_id).map(|step| {
+        step: node(&execution.definition, &execution.current_node_id).map(node_name).map(|step| {
             match failure_reason(execution) {
-                Some(reason) => copy::labelled(step.to_owned(), reason),
-                None => step.to_owned(),
+                Some(reason) => copy::labelled(step, reason),
+                None => step,
             }
         }),
         branch: theme::branch_name(&execution.package.target_branch).to_owned(),

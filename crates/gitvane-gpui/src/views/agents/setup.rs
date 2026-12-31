@@ -16,7 +16,7 @@ impl AgentsView {
         self.runs.open_window(AgentWindow::Setup);
         self.load_setup(cx);
         self.sync_environment(cx);
-        self.load_worktrees(Some(copy::JOB_LOADING_AGENT_WORKTREES), cx);
+        self.load_worktrees(Some(copy::JOB_LOADING_AGENT_WORKTREES.as_str()), cx);
         cx.notify();
     }
 
@@ -50,8 +50,8 @@ impl AgentsView {
         }
         let work = self.runs_backend.setup_gaps(key.1);
         let job = RunsJob::new(
-            Some(copy::JOB_CHECKING_AGENT_SETUP),
-            copy::AGENT_SETUP_LOAD_FAILED,
+            Some(copy::JOB_CHECKING_AGENT_SETUP.as_str()),
+            copy::AGENT_SETUP_LOAD_FAILED.as_str(),
             element_ids::AGENT_SETUP_LOAD_GROUP,
         )
         .failing(|view| view.setup.gaps.fail(Some(view.setup_key())));
@@ -76,7 +76,7 @@ impl AgentsView {
             AgentSetupAction::OpenSettings(page) => cx.emit(AgentSetupSettingsRequested(page)),
             AgentSetupAction::OpenInstallPage(url) => open_external(
                 Ok(Some(url.to_owned())),
-                copy::AGENT_SETUP_INSTALL_PAGE_FAILED,
+                copy::AGENT_SETUP_INSTALL_PAGE_FAILED.as_str(),
                 &self.messages,
                 None,
                 cx,

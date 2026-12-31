@@ -30,7 +30,7 @@ pub struct PolicyHost<'a> {
 
 pub type PolicyTyped = Rc<dyn Fn(PolicyField, String, &mut Window, &mut App)>;
 
-fn scope_label(scope: PolicyScope) -> &'static str {
+fn scope_label(scope: PolicyScope) -> ::texts::Text {
     match scope {
         PolicyScope::Repository => copy::DEPENDENCY_POLICY_SCOPE_REPOSITORY,
         PolicyScope::Manifest => copy::DEPENDENCY_POLICY_SCOPE_MANIFEST,
@@ -150,7 +150,7 @@ fn duration_field(
     let until = steady_hint(SharedString::from(form.until.iter().cloned().collect::<String>()))
         .when(form.date_invalid, |line| line.text_color(rgb(theme::palette().danger)));
     field(
-        copy::DEPENDENCY_POLICY_DURATION_LABEL,
+        copy::DEPENDENCY_POLICY_DURATION_LABEL.as_str(),
         layout::column(layout::COMPACT)
             .child(segmented_control(durations))
             .child(date)
@@ -200,7 +200,7 @@ pub fn dependency_policy_form(
             ))
         }))
         .child(field(
-            copy::DEPENDENCY_POLICY_REASON_LABEL,
+            copy::DEPENDENCY_POLICY_REASON_LABEL.as_str(),
             policy_input(
                 DEPENDENCY_POLICY_REASON_ID,
                 &draft.reason,
@@ -211,7 +211,7 @@ pub fn dependency_policy_form(
             .multiline(theme::POLICY_REASON_MIN_HEIGHT_PX)
             .autofocus(true),
         ))
-        .child(field(copy::DEPENDENCY_POLICY_SCOPE_LABEL, segmented_control(scopes)))
+        .child(field(copy::DEPENDENCY_POLICY_SCOPE_LABEL.as_str(), segmented_control(scopes)))
         .children(form.shows_days.then(|| duration_field(form, (focus, &typed), on_action)))
         .children(
             (!form.advisories.is_empty())
@@ -223,7 +223,7 @@ pub fn dependency_policy_form(
                 button(
                     ButtonKind::Ghost,
                     DEPENDENCY_POLICY_CANCEL_ID,
-                    copy::CANCEL,
+                    copy::CANCEL.as_str(),
                     action_press(on_action, DependencyAction::CancelPolicyForm),
                 ),
                 DEPENDENCY_POLICY_CANCEL_ID,

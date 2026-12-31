@@ -140,6 +140,6 @@ pub fn stack_rail(
         .child(muted_text(rail_footer(sections)))
 }
 
-fn rail_footer(sections: &StackSections) -> &'static str {
+fn rail_footer(sections: &StackSections) -> ::texts::Text {
     if sections.stacks.is_empty() { copy::STACK_NO_NATIVE_STACKS } else { copy::STACK_RAIL_FOOTER }
 }

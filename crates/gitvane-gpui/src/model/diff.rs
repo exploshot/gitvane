@@ -90,7 +90,7 @@ pub enum DiffLayout {
 }
 
 impl DiffLayout {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> ::texts::Text {
         match self {
             Self::Unified => copy::DIFF_LAYOUT_UNIFIED,
             Self::Split => copy::DIFF_LAYOUT_SPLIT,
@@ -372,7 +372,7 @@ pub enum ImageNotice {
 }
 
 impl ImageNotice {
-    pub fn line(self) -> &'static str {
+    pub fn line(self) -> ::texts::Text {
         match self {
             Self::TooLarge { .. } => copy::IMAGE_TOO_LARGE,
             Self::Unsupported { .. } => copy::IMAGE_UNSUPPORTED,
@@ -570,20 +570,20 @@ pub fn uasset_notice_line(notice: &UassetSummaryRead) -> SharedString {
             .into();
         }
         UassetSummaryRead::Unavailable { reason } => match reason {
-            UassetAbsence::Missing => copy::UASSET_FILE_MISSING,
-            UassetAbsence::NotRegularFile => copy::UASSET_NOT_A_FILE,
-            UassetAbsence::ObjectMissing => copy::UASSET_OBJECT_MISSING,
-            UassetAbsence::Unreadable => copy::UASSET_UNREADABLE,
-            UassetAbsence::ReadFailed => copy::UASSET_ABSENT,
+            UassetAbsence::Missing => copy::UASSET_FILE_MISSING.as_str(),
+            UassetAbsence::NotRegularFile => copy::UASSET_NOT_A_FILE.as_str(),
+            UassetAbsence::ObjectMissing => copy::UASSET_OBJECT_MISSING.as_str(),
+            UassetAbsence::Unreadable => copy::UASSET_UNREADABLE.as_str(),
+            UassetAbsence::ReadFailed => copy::UASSET_ABSENT.as_str(),
         },
-        UassetSummaryRead::NotAPackage => copy::UASSET_NOT_A_PACKAGE,
-        UassetSummaryRead::Unversioned => copy::UASSET_UNVERSIONED,
-        UassetSummaryRead::Cooked => copy::UASSET_COOKED,
-        UassetSummaryRead::Malformed => copy::UASSET_MALFORMED,
-        UassetSummaryRead::TooLarge { .. } => copy::UASSET_TOO_LARGE,
-        UassetSummaryRead::LfsNotDownloaded { .. } => copy::IMAGE_LFS_NOT_DOWNLOADED,
-        UassetSummaryRead::LfsDamaged { .. } => copy::IMAGE_LFS_DAMAGED,
-        UassetSummaryRead::Ready { .. } => copy::UASSET_ABSENT,
+        UassetSummaryRead::NotAPackage => copy::UASSET_NOT_A_PACKAGE.as_str(),
+        UassetSummaryRead::Unversioned => copy::UASSET_UNVERSIONED.as_str(),
+        UassetSummaryRead::Cooked => copy::UASSET_COOKED.as_str(),
+        UassetSummaryRead::Malformed => copy::UASSET_MALFORMED.as_str(),
+        UassetSummaryRead::TooLarge { .. } => copy::UASSET_TOO_LARGE.as_str(),
+        UassetSummaryRead::LfsNotDownloaded { .. } => copy::IMAGE_LFS_NOT_DOWNLOADED.as_str(),
+        UassetSummaryRead::LfsDamaged { .. } => copy::IMAGE_LFS_DAMAGED.as_str(),
+        UassetSummaryRead::Ready { .. } => copy::UASSET_ABSENT.as_str(),
     };
     line.into()
 }
@@ -678,9 +678,21 @@ impl DiscardTarget {
     pub fn confirmation(&self) -> ManagementConfirmation {
         let lines = self.selected_lines().is_some();
         ManagementConfirmation {
-            title: if lines { copy::DISCARD_LINES_TITLE } else { copy::DISCARD_TITLE },
-            warning: if lines { copy::DISCARD_LINES_WARNING } else { copy::DISCARD_WARNING },
-            confirm: if lines { copy::ACTION_DISCARD_LINES } else { copy::ACTION_DISCARD },
+            title: if lines {
+                copy::DISCARD_LINES_TITLE.as_str()
+            } else {
+                copy::DISCARD_TITLE.as_str()
+            },
+            warning: if lines {
+                copy::DISCARD_LINES_WARNING.as_str()
+            } else {
+                copy::DISCARD_WARNING.as_str()
+            },
+            confirm: if lines {
+                copy::ACTION_DISCARD_LINES.as_str()
+            } else {
+                copy::ACTION_DISCARD.as_str()
+            },
             subject: self.subject.clone(),
         }
     }
@@ -721,7 +733,7 @@ fn reverts_whole(file: &DiffFile) -> bool {
     file.hunks.is_empty() && !file.content_unchanged && (file.binary || lfs_status(file).is_some())
 }
 
-fn revert_blocked(file: &DiffFile) -> Option<&'static str> {
+fn revert_blocked(file: &DiffFile) -> Option<::texts::Text> {
     let limit = git_engine::MAX_REVERT_FILE_BYTES as u64;
     let old = file.old_blob.as_ref().and_then(|blob| blob.lfs);
     let too_large = [&file.old_blob, &file.new_blob].into_iter().flatten().any(|blob| {
@@ -781,7 +793,7 @@ fn binary_row(file: &DiffFile) -> BinaryNotice {
         Some(LfsBlobStatus::Found { .. }) | None => copy::DIFF_BINARY,
     };
     BinaryNotice {
-        line,
+        line: line.as_str(),
         old: lfs_download_target(&file.old_blob, LfsPreviewUse::Text),
         new: lfs_download_target(&file.new_blob, LfsPreviewUse::Text),
     }
@@ -1036,7 +1048,7 @@ fn push_gap(
     push_context(rows, position.0, &gap.tail, language, layout);
 }
 
-fn encoding_label(encoding: DiffEncoding) -> &'static str {
+fn encoding_label(encoding: DiffEncoding) -> ::texts::Text {
     match encoding {
         DiffEncoding::Utf8 => copy::ENCODING_UTF8,
         DiffEncoding::Utf8Bom => copy::ENCODING_UTF8_BOM,
@@ -1066,14 +1078,15 @@ pub fn flatten(
             }
         };
         rows.push(DiffRow::File(FileHeader {
-            revert_file: reverts_whole(entry).then(|| (file, revert_blocked(entry))),
+            revert_file: reverts_whole(entry)
+                .then(|| (file, revert_blocked(entry).map(|text| text.as_str()))),
             title: SharedString::from(file_title(entry)),
             status: StatusCode::from(entry.status).label(),
-            encoding: entry.encoding.map(encoding_label),
+            encoding: entry.encoding.map(encoding_label).map(|text| text.as_str()),
             comment_hint: (anchoring == Anchoring::Commenting
                 && lfs_status(entry).is_some()
                 && !entry.binary)
-                .then_some(copy::LFS_FILE_COMMENTS_ONLY),
+                .then_some(copy::LFS_FILE_COMMENTS_ONLY.as_str()),
         }));
         if let Some(table) = tables.rows(file, entry) {
             rows.extend(table);
@@ -1689,7 +1702,7 @@ impl DiffModel {
     }
 
     pub fn reloads_in_place(&self) -> bool {
-        self.subject.as_deref() == Some(copy::WORKING_DIFF_SUBJECT)
+        self.subject.as_deref() == Some(copy::WORKING_DIFF_SUBJECT.as_str())
     }
 
     pub fn apply_image(

@@ -1,5 +1,6 @@
 use crate::commands::remote_worker::WorkerCommand;
 use crate::commands::transport::TokenArgs;
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{
     Failure, Output, expect_mutation, expect_read, expect_variant, result_mismatch,
@@ -186,33 +187,31 @@ fn auto_fetch(
 }
 
 fn auto_fetch_text(report: &AutoFetchReport) -> String {
-    let mut lines = vec![match (&report.choice, &report.question) {
-        (Some(AutomaticFetchChoice::ByHand), _) => "Only by hand".to_owned(),
+    let state = match (&report.choice, &report.question) {
+        (Some(AutomaticFetchChoice::ByHand), _) => copy::REMOTE_FETCH_BY_HAND,
         (Some(AutomaticFetchChoice::Allowed { digest }), Some(question))
             if *digest == question.digest =>
         {
-            "Fetched automatically, as allowed".to_owned()
+            copy::REMOTE_FETCH_ALLOWED
         }
-        (Some(AutomaticFetchChoice::Allowed { .. }), Some(_)) => {
-            "Asks again: what it would run has changed".to_owned()
-        }
-        (Some(AutomaticFetchChoice::Allowed { .. }), None) => "Fetched automatically".to_owned(),
-        (None, Some(_)) => "Waits for your answer".to_owned(),
-        (None, None) => "Fetched automatically when automatic fetch is on".to_owned(),
-    }];
+        (Some(AutomaticFetchChoice::Allowed { .. }), Some(_)) => copy::REMOTE_FETCH_CHANGED,
+        (Some(AutomaticFetchChoice::Allowed { .. }), None) => copy::REMOTE_FETCH_AUTOMATIC,
+        (None, Some(_)) => copy::REMOTE_FETCH_WAITS,
+        (None, None) => copy::REMOTE_FETCH_DEFAULT,
+    };
+    let mut lines = vec![state.to_string()];
     if let Some(question) = &report.question {
-        lines.push(format!("Address: {}", question.address));
-        let parts = [
-            ("Own command", &question.command),
-            ("Route", &question.route),
-            ("Agent", &question.agent),
-        ];
-        for (label, value) in parts {
-            if let Some(value) = value {
-                lines.push(format!("{label}: {}", views::sanitize(value)));
-            }
+        lines.push(copy::remote_fetch_address(&question.address));
+        if let Some(command) = &question.command {
+            lines.push(copy::remote_fetch_command(views::sanitize(command)));
         }
-        lines.push(format!("Digest: {}", question.digest));
+        if let Some(route) = &question.route {
+            lines.push(copy::remote_fetch_route(views::sanitize(route)));
+        }
+        if let Some(agent) = &question.agent {
+            lines.push(copy::remote_fetch_agent(views::sanitize(agent)));
+        }
+        lines.push(copy::remote_fetch_digest(&question.digest));
     }
     format!("{}\n", lines.join("\n"))
 }

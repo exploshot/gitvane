@@ -89,12 +89,12 @@ fn stack_menu(sections: &StackSections, on_action: &StackHandler) -> Option<Div>
             items: vec![
                 item(
                     STACK_CHECK_UPSTREAM_ID,
-                    copy::STACK_ACTION_CHECK_UPSTREAM,
+                    copy::STACK_ACTION_CHECK_UPSTREAM.as_str(),
                     StackAction::CheckUpstream,
                 ),
-                item(STACK_RENAME_ID, copy::STACK_ACTION_RENAME, StackAction::OpenRename),
-                item(STACK_PREVIEW_ID, copy::STACK_ACTION_PREVIEW, StackAction::Preview),
-                item(STACK_LAND_ID, copy::STACK_ACTION_LAND, StackAction::PreviewLand),
+                item(STACK_RENAME_ID, copy::STACK_ACTION_RENAME.as_str(), StackAction::OpenRename),
+                item(STACK_PREVIEW_ID, copy::STACK_ACTION_PREVIEW.as_str(), StackAction::Preview),
+                item(STACK_LAND_ID, copy::STACK_ACTION_LAND.as_str(), StackAction::PreviewLand),
             ]
             .into_iter()
             .filter(|entry| sections.can_preview || &*entry.id != STACK_PREVIEW_ID)

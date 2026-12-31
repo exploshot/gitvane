@@ -138,7 +138,7 @@ fn attachment_rows(form: &FeedbackForm, props: &FeedbackDialogProps) -> Vec<AnyE
                 .child(muted_text(label).flex_1().min_w_0())
                 .child(text_action(
                     feedback_remove_id(index),
-                    copy::FEEDBACK_REMOVE,
+                    copy::FEEDBACK_REMOVE.as_str(),
                     action_press_if(!form.locked(), props.on_action, FeedbackAction::Remove(index)),
                 ))
                 .into_any_element()
@@ -196,7 +196,7 @@ fn attachments_section(form: &FeedbackForm, props: &FeedbackDialogProps) -> Div 
         .children(form.has_logs().then(|| log_preview(form, props)))
 }
 
-fn send_label(form: &FeedbackForm) -> &'static str {
+fn send_label(form: &FeedbackForm) -> ::texts::Text {
     match (form.pending, form.uncertain()) {
         (FeedbackPending::Sending, _) => copy::FEEDBACK_SENDING,
         (_, true) => copy::FEEDBACK_SEND_AGAIN,

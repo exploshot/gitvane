@@ -83,10 +83,30 @@ fn question(
     };
     let (answer, reopen, resolve) = (view.can_answer, view.can_reopen, view.can_resolve);
     let actions: [(bool, &str, &'static str, QuestionBuild); 4] = [
-        (answer, MULTIPLAN_ANSWER_ID, copy::MULTIPLAN_ANSWER_ACTION, QuestionAction::Answer),
-        (reopen, MULTIPLAN_REOPEN_ID, copy::MULTIPLAN_REOPEN_ACTION, QuestionAction::Reopen),
-        (resolve, MULTIPLAN_ACCEPT_ID, copy::MULTIPLAN_ACCEPT_ACTION, QuestionAction::Accept),
-        (resolve, MULTIPLAN_DISMISS_ID, copy::MULTIPLAN_DISMISS_ACTION, QuestionAction::Dismiss),
+        (
+            answer,
+            MULTIPLAN_ANSWER_ID,
+            copy::MULTIPLAN_ANSWER_ACTION.as_str(),
+            QuestionAction::Answer,
+        ),
+        (
+            reopen,
+            MULTIPLAN_REOPEN_ID,
+            copy::MULTIPLAN_REOPEN_ACTION.as_str(),
+            QuestionAction::Reopen,
+        ),
+        (
+            resolve,
+            MULTIPLAN_ACCEPT_ID,
+            copy::MULTIPLAN_ACCEPT_ACTION.as_str(),
+            QuestionAction::Accept,
+        ),
+        (
+            resolve,
+            MULTIPLAN_DISMISS_ID,
+            copy::MULTIPLAN_DISMISS_ACTION.as_str(),
+            QuestionAction::Dismiss,
+        ),
     ];
     layout::column(layout::COMPACT)
         .child(
@@ -113,7 +133,7 @@ fn question(
             text_input(
                 multiplan_question_button_id(&view.id, MULTIPLAN_NOTE_ID),
                 &view.draft,
-                copy::MULTIPLAN_NOTE_PLACEHOLDER,
+                copy::MULTIPLAN_NOTE_PLACEHOLDER.as_str(),
                 on_note(&view.id),
             )
             .multiline(theme::MULTIPLAN_NOTE_MIN_HEIGHT_PX)
@@ -148,14 +168,14 @@ fn ask_form(
         .child(field(
             MULTIPLAN_ASK_PROMPT_ID,
             &ask.prompt,
-            copy::MULTIPLAN_ASK_PROMPT_PLACEHOLDER,
+            copy::MULTIPLAN_ASK_PROMPT_PLACEHOLDER.as_str(),
             AskField::Prompt,
         ))
         .child(
             field(
                 MULTIPLAN_ASK_OPTIONS_ID,
                 &ask.options,
-                copy::MULTIPLAN_ASK_OPTIONS_PLACEHOLDER,
+                copy::MULTIPLAN_ASK_OPTIONS_PLACEHOLDER.as_str(),
                 AskField::Options,
             )
             .multiline(theme::MULTIPLAN_NOTE_MIN_HEIGHT_PX),
@@ -183,7 +203,7 @@ fn agent_questions_toggle(panel: &MultiplanPanelView, on_toggle: ClickHandler) -
 fn content_hash(hash: &str) -> Div {
     let full = hash.to_owned();
     let copy_hash = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-        copy_to_clipboard(full.clone(), copy::COPIED_HASH, cx);
+        copy_to_clipboard(full.clone(), copy::COPIED_HASH.as_str(), cx);
     };
     let short: String = hash.chars().take(theme::CONTENT_HASH_LEN).collect();
     inline_row()
@@ -210,7 +230,7 @@ fn summary(view: &MultiplanSummaryView) -> Div {
         .children(view.decisions.iter().map(|decision| {
             let answer = match &decision.answer {
                 Some(label) => label.as_str(),
-                None => copy::MULTIPLAN_UNANSWERED,
+                None => copy::MULTIPLAN_UNANSWERED.as_str(),
             };
             v_flex()
                 .child(muted_text(decision.prompt.clone()))
@@ -311,8 +331,8 @@ fn state_body(
                 ButtonKind::Ghost,
                 MULTIPLAN_ASK_ID,
                 match panel.ask {
-                    Some(_) => copy::CANCEL,
-                    None => copy::MULTIPLAN_ASK_ACTION,
+                    Some(_) => copy::CANCEL.as_str(),
+                    None => copy::MULTIPLAN_ASK_ACTION.as_str(),
                 },
                 press_if(panel.can_ask, on_ask(AskAction::Toggle)),
             )),
@@ -388,15 +408,19 @@ pub fn multiplan_detail(
         )
         .child(match &card {
             Some(card) => step_editor(tab, card, on_action),
-            None => div().children(group(copy::MULTIPLAN_STEPS, &panel.steps, check_row)),
+            None => div().children(group(copy::MULTIPLAN_STEPS.as_str(), &panel.steps, check_row)),
         })
-        .children(group(copy::MULTIPLAN_VERIFICATION, &panel.checks, check_row))
+        .children(group(copy::MULTIPLAN_VERIFICATION.as_str(), &panel.checks, check_row))
         .child(state_body(&panel, approval, actions))
-        .children(group(copy::MULTIPLAN_PANEL_ANSWERED, &panel.answered, render_question))
-        .children(group(copy::MULTIPLAN_PANEL_SUGGESTIONS, &panel.suggested, render_question))
+        .children(group(copy::MULTIPLAN_PANEL_ANSWERED.as_str(), &panel.answered, render_question))
+        .children(group(
+            copy::MULTIPLAN_PANEL_SUGGESTIONS.as_str(),
+            &panel.suggested,
+            render_question,
+        ))
         .children(
             links(
-                copy::MULTIPLAN_DEPENDS_ON,
+                copy::MULTIPLAN_DEPENDS_ON.as_str(),
                 MULTIPLAN_DEPENDS_LINK_PREFIX,
                 &panel.depends_on,
                 on_pick,
@@ -404,7 +428,7 @@ pub fn multiplan_detail(
             .filter(|_| card.is_none()),
         )
         .children(links(
-            copy::MULTIPLAN_UNBLOCKS,
+            copy::MULTIPLAN_UNBLOCKS.as_str(),
             MULTIPLAN_UNBLOCKS_LINK_PREFIX,
             &panel.unblocks,
             on_pick,

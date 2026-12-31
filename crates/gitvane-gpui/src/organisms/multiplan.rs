@@ -129,7 +129,7 @@ fn goal_line(tab: &MultiplanTab, on: &Act) -> Div {
     .child(button(
         ButtonKind::Ghost,
         MULTIPLAN_GOAL_CANCEL_ID,
-        copy::CANCEL,
+        copy::CANCEL.as_str(),
         press(tap(on, MultiplanAction::ToggleGoal)),
     ))
 }
@@ -138,20 +138,20 @@ fn pointer_question(on: &Act) -> Div {
     let answer = |kind, id: &'static str, label: &'static str, show| {
         button(kind, id, label, press(tap(on, MultiplanAction::ShowPointer(show))))
     };
-    section(copy::MULTIPLAN_POINTER_TITLE, None)
+    section(copy::MULTIPLAN_POINTER_TITLE.as_str(), None)
         .child(muted_text(copy::MULTIPLAN_POINTER_DETAIL))
         .child(
             inline_row()
                 .child(answer(
                     ButtonKind::Primary,
                     MULTIPLAN_POINTER_SHOW_ID,
-                    copy::MULTIPLAN_POINTER_SHOW,
+                    copy::MULTIPLAN_POINTER_SHOW.as_str(),
                     true,
                 ))
                 .child(answer(
                     ButtonKind::Secondary,
                     MULTIPLAN_POINTER_HIDE_ID,
-                    copy::MULTIPLAN_POINTER_HIDE,
+                    copy::MULTIPLAN_POINTER_HIDE.as_str(),
                     false,
                 )),
         )
@@ -249,10 +249,10 @@ fn programme_page(
     let confirmation = tab.deleting.then(|| {
         modal_around(discard_confirmation(
             MULTIPLAN_DELETE_CONFIRMATION,
-            copy::MULTIPLAN_DELETE_TITLE,
+            copy::MULTIPLAN_DELETE_TITLE.as_str(),
             &view.title,
-            copy::MULTIPLAN_DELETE_WARNING,
-            copy::MULTIPLAN_DELETE_ACTION,
+            copy::MULTIPLAN_DELETE_WARNING.as_str(),
+            copy::MULTIPLAN_DELETE_ACTION.as_str(),
             tap(on, MultiplanAction::ConfirmDelete),
             tap(on, MultiplanAction::CancelDelete),
         ))
@@ -370,13 +370,13 @@ fn focus_panel(graph: &MultiplanGraphView, tab: &MultiplanTab, on: &Act) -> Opti
             .children(node.on_provider.then(|| {
                 open(
                     MULTIPLAN_FOCUS_OPEN_ID,
-                    copy::MULTIPLAN_FOCUS_OPEN,
+                    copy::MULTIPLAN_FOCUS_OPEN.as_str(),
                     MultiplanAction::QueueView(node.id.clone()),
                 )
             }))
             .child(open(
                 MULTIPLAN_FOCUS_DETAILS_ID,
-                copy::MULTIPLAN_FOCUS_DETAILS,
+                copy::MULTIPLAN_FOCUS_DETAILS.as_str(),
                 MultiplanAction::QueueDecide(node.id.clone()),
             ))
     });
@@ -701,7 +701,7 @@ fn guide() -> Div {
 fn stack_picker(tab: &MultiplanTab, on: &Act) -> Div {
     let repository = tab.stack_repository();
     let choices = tab.stack_choices();
-    section(copy::MULTIPLAN_STACK_ACTION, Some(repository.paths.len().to_string()))
+    section(copy::MULTIPLAN_STACK_ACTION.as_str(), Some(repository.paths.len().to_string()))
         .child(repository_chooser(repository, MultiplanAction::StackRepository, on))
         .children(
             choices
@@ -722,7 +722,7 @@ fn stack_picker(tab: &MultiplanTab, on: &Act) -> Div {
         .child(button(
             ButtonKind::Ghost,
             MULTIPLAN_STACK_CANCEL_ID,
-            copy::CANCEL,
+            copy::CANCEL.as_str(),
             press(tap(on, MultiplanAction::StackCancel)),
         ))
 }
@@ -745,17 +745,17 @@ fn window_editor(tab: &MultiplanTab, on: &Act) -> Div {
                 .child(text_field(
                     WindowField::Start,
                     MULTIPLAN_WINDOW_START_ID,
-                    copy::MULTIPLAN_WINDOW_START_PLACEHOLDER,
+                    copy::MULTIPLAN_WINDOW_START_PLACEHOLDER.as_str(),
                 ))
                 .child(text_field(
                     WindowField::End,
                     MULTIPLAN_WINDOW_END_ID,
-                    copy::MULTIPLAN_WINDOW_END_PLACEHOLDER,
+                    copy::MULTIPLAN_WINDOW_END_PLACEHOLDER.as_str(),
                 ))
                 .child(text_field(
                     WindowField::Zone,
                     MULTIPLAN_WINDOW_ZONE_ID,
-                    copy::MULTIPLAN_WINDOW_ZONE_PLACEHOLDER,
+                    copy::MULTIPLAN_WINDOW_ZONE_PLACEHOLDER.as_str(),
                 )),
         )
         .child(inline_row().children((0_i32..).zip(copy::MULTIPLAN_WEEKDAYS).map(

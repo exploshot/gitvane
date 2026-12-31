@@ -1,25 +1,26 @@
 use super::sanitize;
-
-const STAGED: &str = "Staged";
-const UNSTAGED: &str = "Unstaged";
-const INTENT_TO_ADD: &str = "Marked intent-to-add";
+use crate::copy;
 
 pub fn staged(paths: &[String]) -> String {
-    render(STAGED, paths)
+    listed(paths, copy::stage_staged)
 }
 
 pub fn unstaged(paths: &[String]) -> String {
-    render(UNSTAGED, paths)
+    listed(paths, copy::stage_unstaged)
 }
 
 pub fn intent_to_add(paths: &[String]) -> String {
-    render(INTENT_TO_ADD, paths)
+    listed(paths, copy::stage_intent)
 }
 
-pub fn render(verb: &str, paths: &[String]) -> String {
+pub fn restored(paths: &[String]) -> String {
+    listed(paths, copy::stage_restored)
+}
+
+fn listed(paths: &[String], line: fn(String) -> String) -> String {
     if paths.is_empty() {
         return String::new();
     }
     let list = paths.iter().map(|path| sanitize(path)).collect::<Vec<_>>().join(", ");
-    format!("{verb} {list}\n")
+    format!("{}\n", line(list))
 }

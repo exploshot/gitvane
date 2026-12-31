@@ -342,12 +342,12 @@ pub fn available_stacks(listing: StackListing) -> Result<Vec<Stack>> {
     match listing.discovery_state {
         StackDiscoveryState::Available => Ok(listing.stacks),
         StackDiscoveryState::RepositoryUnavailable => {
-            Err(invalid(copy::MULTIPLAN_STACKS_UNAVAILABLE))
+            Err(invalid(copy::MULTIPLAN_STACKS_UNAVAILABLE.as_str()))
         }
     }
 }
 
-fn failure_label(failure: Option<MultiplanFailure>) -> &'static str {
+fn failure_label(failure: Option<MultiplanFailure>) -> ::texts::Text {
     match failure {
         Some(MultiplanFailure::CiRed) => copy::MULTIPLAN_CI_RED,
         Some(MultiplanFailure::Conflicting) => copy::MULTIPLAN_FAILURE_CONFLICTS,
@@ -396,7 +396,7 @@ fn standing_pill(
     PillView::new(label, tone)
 }
 
-fn ci_label(ci: MultiplanCiStatus) -> Option<&'static str> {
+fn ci_label(ci: MultiplanCiStatus) -> Option<::texts::Text> {
     match ci {
         MultiplanCiStatus::Green => Some(copy::MULTIPLAN_CI_GREEN),
         MultiplanCiStatus::Red => Some(copy::MULTIPLAN_CI_RED),
@@ -441,7 +441,7 @@ pub(super) fn repository_label(pr: &MultiplanPr) -> MultiplanRepositoryLabel {
 }
 
 pub(super) fn missing_pr() -> Error {
-    invalid(copy::MULTIPLAN_NO_PR_SELECTED)
+    invalid(copy::MULTIPLAN_NO_PR_SELECTED.as_str())
 }
 
 fn missing_edge(id: &str) -> Error {
@@ -484,7 +484,7 @@ fn node_facts(
     [
         named_group(snapshot, pr).map(|(_, label)| label.to_owned()),
         (open > 0).then(|| copy::multiplan_open_questions(open)),
-        ci_label(pr.ci).filter(|_| !labelled).map(str::to_owned),
+        ci_label(pr.ci).filter(|_| !labelled).map(|text| text.to_owned()),
         pr.estimated_minutes.map(copy::multiplan_estimate),
     ]
     .into_iter()
@@ -736,7 +736,7 @@ impl MultiplanGraphView {
             .map(|path| {
                 let keys = path.pr_ids.iter().map(|id| key_of(id)).collect::<Result<Vec<_>>>()?;
                 Ok::<_, Error>(copy::multiplan_critical_path(
-                    &keys.join(symbols::SPACED_ARROW),
+                    keys.join(symbols::SPACED_ARROW),
                     path.minutes,
                 ))
             })
@@ -818,7 +818,7 @@ fn queue_groups(analysis: &MultiplanAnalysis) -> Result<Vec<MultiplanQueueGroup>
                         key: pr.key.clone(),
                         title: pr.title.clone(),
                         repository,
-                        action,
+                        action: action.as_str(),
                         decides,
                         search_text,
                     })
@@ -982,7 +982,7 @@ impl Default for MultiplanTab {
 
 impl MultiplanTab {
     pub(super) fn loaded_snapshot(&self) -> Result<&MultiplanSnapshot> {
-        self.snapshot.as_ref().ok_or_else(|| invalid(copy::MULTIPLAN_LOAD_FAILED))
+        self.snapshot.as_ref().ok_or_else(|| invalid(copy::MULTIPLAN_LOAD_FAILED.as_str()))
     }
 
     pub fn current(&self) -> Option<&str> {
@@ -1123,7 +1123,7 @@ impl MultiplanTab {
         }
         let view = MultiplanAnalysisView::build(analysis, None)?;
         if self.current.as_deref() != Some(view.id.as_str()) {
-            return Err(invalid(copy::MULTIPLAN_LOAD_FAILED));
+            return Err(invalid(copy::MULTIPLAN_LOAD_FAILED.as_str()));
         }
         let before = self.analysis().map(|shown| shown.graph.clone());
         self.past = Some(PastRevision { revision: analysis.snapshot.multiplan.revision, view });
@@ -1460,7 +1460,7 @@ impl MultiplanTab {
 
     pub fn choose_stack_repository(&mut self, path: &str) -> Result<()> {
         if !self.stack_pick.repository.paths.iter().any(|known| known == path) {
-            return Err(invalid(copy::MULTIPLAN_STACKS_FAILED));
+            return Err(invalid(copy::MULTIPLAN_STACKS_FAILED.as_str()));
         }
         self.stack_pick.repository.chosen = Some(path.to_owned());
         self.stack_pick.stacks = None;
@@ -1483,14 +1483,14 @@ impl MultiplanTab {
             .repository
             .chosen
             .clone()
-            .ok_or_else(|| invalid(copy::MULTIPLAN_STACKS_FAILED))?;
+            .ok_or_else(|| invalid(copy::MULTIPLAN_STACKS_FAILED.as_str()))?;
         let stack = self
             .stack_pick
             .stacks
             .iter()
             .flatten()
             .find(|stack| stack.id.as_str() == stack_id)
-            .ok_or_else(|| invalid(copy::MULTIPLAN_STACKS_FAILED))?;
+            .ok_or_else(|| invalid(copy::MULTIPLAN_STACKS_FAILED.as_str()))?;
         let typed = self.title.trim();
         let title = if typed.is_empty() { stack_label(stack) } else { typed.to_owned() };
         Ok((title, path, stack_id.to_owned()))
@@ -1560,7 +1560,7 @@ impl MultiplanTab {
             })
             .collect::<Result<Vec<_>>>()?;
         if identities.is_empty() {
-            return Err(invalid(copy::MULTIPLAN_NEEDS_SELECTION));
+            return Err(invalid(copy::MULTIPLAN_NEEDS_SELECTION.as_str()));
         }
         Ok((snapshot.multiplan.id.clone(), identities, snapshot.multiplan.revision))
     }
@@ -1576,7 +1576,7 @@ impl MultiplanTab {
             })
             .collect();
         if selections.is_empty() {
-            return Err(invalid(copy::MULTIPLAN_NO_PROVIDER_PRS));
+            return Err(invalid(copy::MULTIPLAN_NO_PROVIDER_PRS.as_str()));
         }
         Ok(selections)
     }
@@ -1771,7 +1771,7 @@ impl MultiplanTab {
 
     pub fn select(&mut self, id: &str) -> Result<()> {
         if !self.multiplans.iter().any(|multiplan| multiplan.id == id) {
-            return Err(invalid(copy::MULTIPLAN_LOAD_FAILED));
+            return Err(invalid(copy::MULTIPLAN_LOAD_FAILED.as_str()));
         }
         self.current = Some(id.to_owned());
         self.clear_loaded();
@@ -1821,7 +1821,7 @@ impl MultiplanTab {
         let mut view = MultiplanAnalysisView::build(shown, self.current_shared().as_deref())?;
         view.queue = queue_groups(analysis)?;
         if self.current.as_deref() != Some(view.id.as_str()) {
-            return Err(invalid(copy::MULTIPLAN_LOAD_FAILED));
+            return Err(invalid(copy::MULTIPLAN_LOAD_FAILED.as_str()));
         }
         let incoming = analysis.snapshot.multiplan.revision;
         if self.snapshot.as_ref().is_some_and(|held| held.multiplan.revision > incoming) {

@@ -43,7 +43,7 @@ impl Render for RepositoryView {
             RepositoryState::Loading => repository_loading_body(self.open_preview_summary()),
             RepositoryState::Failed(detail) => self.recovery_body(
                 Some(RecoveryNotice {
-                    line: copy::REPOSITORY_LOAD_FAILED,
+                    line: copy::REPOSITORY_LOAD_FAILED.as_str(),
                     detail: Some(detail.clone().into()),
                 }),
                 REPOSITORY_FAILED_SELECTOR,
@@ -51,7 +51,7 @@ impl Render for RepositoryView {
             ),
             RepositoryState::Unavailable(reason) => self.recovery_body(
                 Some(RecoveryNotice {
-                    line: copy::REPOSITORY_UNAVAILABLE,
+                    line: copy::REPOSITORY_UNAVAILABLE.as_str(),
                     detail: Some(unavailable_line(*reason).into()),
                 }),
                 REPOSITORY_UNAVAILABLE_SELECTOR,

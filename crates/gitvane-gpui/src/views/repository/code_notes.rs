@@ -91,7 +91,7 @@ impl RepositoryView {
         let checkout = self.code_notes.model.checkout().to_path_buf();
         let checking = self.runtime.code_note_store_refusal(checkout);
         self.spawn_tracked(
-            copy::JOB_CHECKING_CODE_NOTE_STORE,
+            copy::JOB_CHECKING_CODE_NOTE_STORE.as_str(),
             checking,
             cx,
             |view, outcome, cx| match outcome {
@@ -109,7 +109,7 @@ impl RepositoryView {
         let checkout = self.notes_checkout();
         let checking = self.runtime.code_note_line_blob(checkout.clone(), path.clone(), blob);
         self.spawn_tracked(
-            copy::JOB_CHECKING_CODE_NOTE_LINE,
+            copy::JOB_CHECKING_CODE_NOTE_LINE.as_str(),
             checking,
             cx,
             move |view, outcome, cx| {
@@ -178,18 +178,23 @@ impl RepositoryView {
         let failure: Caption = failure.into();
         let checkout = self.code_notes.model.checkout().to_path_buf();
         let writing = self.runtime.change_code_note(checkout, change);
-        self.spawn_tracked(copy::JOB_SAVING_CODE_NOTE, writing, cx, move |view, outcome, cx| {
-            if let Err(error) = &outcome {
-                view.report_operation_error(failure, error, cx);
-            }
-            if view.code_notes.model.saved(save, outcome.is_ok()) {
-                view.refocus_code_notes();
-            }
-            if outcome.is_ok() {
-                view.load_code_notes(cx);
-            }
-            cx.notify();
-        });
+        self.spawn_tracked(
+            copy::JOB_SAVING_CODE_NOTE.as_str(),
+            writing,
+            cx,
+            move |view, outcome, cx| {
+                if let Err(error) = &outcome {
+                    view.report_operation_error(failure, error, cx);
+                }
+                if view.code_notes.model.saved(save, outcome.is_ok()) {
+                    view.refocus_code_notes();
+                }
+                if outcome.is_ok() {
+                    view.load_code_notes(cx);
+                }
+                cx.notify();
+            },
+        );
     }
 
     pub(super) fn code_notes_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

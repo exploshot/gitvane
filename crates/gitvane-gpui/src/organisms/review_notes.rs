@@ -26,13 +26,13 @@ fn note_row(note: &ReviewFinding, open: bool, on_note: &ActionHandler<NoteAction
     let actions = layout::wrap(layout::NORMAL)
         .child(text_action(
             review_note_go_id(&note.id),
-            copy::NOTE_GO_TO_LINE,
+            copy::NOTE_GO_TO_LINE.as_str(),
             action_press(on_note, go_to),
         ))
         .children(open.then(|| {
             text_action(
                 review_note_hide_id(&note.id),
-                copy::NOTE_NOT_USEFUL,
+                copy::NOTE_NOT_USEFUL.as_str(),
                 action_press(on_note, NoteAction::NotUseful(note.id.clone())),
             )
         }));
@@ -52,8 +52,8 @@ pub fn review_notes_block(notes: ReviewNotes) -> Div {
     };
     layout::column(layout::NORMAL)
         .debug_selector(|| REVIEW_NOTES_SELECTOR.to_owned())
-        .child(section_title(copy::NOTES_TITLE))
-        .child(muted_text(copy::NOTES_PRIVATE))
+        .child(section_title(copy::NOTES_TITLE.as_str()))
+        .child(muted_text(copy::NOTES_PRIVATE.as_str()))
         .children(note_status(notes.review, notes.shown_head).into_iter().map(muted_text))
         .children(notes.review_again.then(|| {
             div().child(text_action(

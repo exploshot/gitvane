@@ -1,0 +1,12 @@
+profile-writer-refresh-failed = Could not read the profile writer state.
+profile-cause-untrusted = the daemon runtime directory is not private
+profile-cause-overflow = too many daemon runtime directories were found
+profile-cause-runtime = the daemon runtime directory is unreadable
+profile-cause-socket = the daemon socket is unreadable
+profile-cause-timeout = the daemon socket did not answer in time
+profile-background-service = Background service
+profile-peer-unknown = Peer state unknown
+profile-only-writer = This process is the only writer of the profile.
+profile-shared-service = GitVane's background service uses the same data. Nothing to do.
+profile-writer-unknown = Whether another process writes to the profile is unknown: { $cause }.
+profile-service-unknown = GitVane cannot tell whether its background service uses the same data: { $cause }.

@@ -23,27 +23,27 @@ super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum IntegrationKind {
         GitHub => (
-            copy::ACCOUNT_GITHUB,
+            copy::ACCOUNT_GITHUB.as_str(),
             IntegrationTarget::Provider(ProviderKind::GitHub),
             &AccountField::PROVIDER,
         ),
         GitLab => (
-            copy::ACCOUNT_GITLAB,
+            copy::ACCOUNT_GITLAB.as_str(),
             IntegrationTarget::Provider(ProviderKind::GitLab),
             &AccountField::PROVIDER,
         ),
         Forgejo => (
-            copy::ACCOUNT_FORGEJO,
+            copy::ACCOUNT_FORGEJO.as_str(),
             IntegrationTarget::Provider(ProviderKind::Forgejo),
             &AccountField::PROVIDER,
         ),
         YouTrack => (
-            copy::ACCOUNT_YOUTRACK,
+            copy::ACCOUNT_YOUTRACK.as_str(),
             IntegrationTarget::Tracker(TrackerSource::YouTrack),
             &AccountField::YOUTRACK,
         ),
         Jira => (
-            copy::ACCOUNT_JIRA,
+            copy::ACCOUNT_JIRA.as_str(),
             IntegrationTarget::Tracker(TrackerSource::Jira),
             &AccountField::JIRA,
         ),
@@ -72,7 +72,7 @@ impl IntegrationKind {
 
 const URL_PATH_SEPARATOR: char = '/';
 
-const fn rest_suffix(kind: ProviderKind) -> &'static str {
+fn rest_suffix(kind: ProviderKind) -> &'static str {
     match kind {
         ProviderKind::GitHub => GHES_REST_SUFFIX,
         ProviderKind::GitLab => GITLAB_REST_SUFFIX,
@@ -87,29 +87,33 @@ pub const TOKEN_KINDS: [ProviderTokenKind; 2] =
 pub const SCOPES: [ProviderScopeProfile; 2] =
     [ProviderScopeProfile::Full, ProviderScopeProfile::ReadOnly];
 
-pub const fn sign_in_descriptor(kind: ProviderKind) -> Option<(&'static str, &'static str)> {
+pub fn sign_in_descriptor(kind: ProviderKind) -> Option<(&'static str, &'static str)> {
     match kind {
-        ProviderKind::GitHub => Some((copy::ACCOUNT_SIGN_IN_GITHUB, ACCOUNT_SIGN_IN_GITHUB_ID)),
-        ProviderKind::GitLab => Some((copy::ACCOUNT_SIGN_IN_GITLAB, ACCOUNT_SIGN_IN_GITLAB_ID)),
+        ProviderKind::GitHub => {
+            Some((copy::ACCOUNT_SIGN_IN_GITHUB.as_str(), ACCOUNT_SIGN_IN_GITHUB_ID))
+        }
+        ProviderKind::GitLab => {
+            Some((copy::ACCOUNT_SIGN_IN_GITLAB.as_str(), ACCOUNT_SIGN_IN_GITLAB_ID))
+        }
         ProviderKind::Forgejo => None,
     }
 }
 
-pub fn deployment_text(deployment: ProviderDeployment) -> &'static str {
+pub fn deployment_text(deployment: ProviderDeployment) -> ::texts::Text {
     match deployment {
         ProviderDeployment::Cloud => copy::ACCOUNT_CLOUD,
         ProviderDeployment::SelfHosted => copy::ACCOUNT_SELF_HOSTED,
     }
 }
 
-pub fn token_kind_text(kind: ProviderTokenKind) -> &'static str {
+pub fn token_kind_text(kind: ProviderTokenKind) -> ::texts::Text {
     match kind {
         ProviderTokenKind::PersonalAccess => copy::TOKEN_PERSONAL,
         ProviderTokenKind::OAuth => copy::TOKEN_OAUTH,
     }
 }
 
-pub fn scope_text(scope: ProviderScopeProfile) -> &'static str {
+pub fn scope_text(scope: ProviderScopeProfile) -> ::texts::Text {
     match scope {
         ProviderScopeProfile::Full => copy::ACCOUNT_SCOPE_FULL,
         ProviderScopeProfile::ReadOnly => copy::ACCOUNT_SCOPE_READ_ONLY,
@@ -125,7 +129,7 @@ pub enum AccountTab {
 
 pub const ACCOUNT_TABS: [AccountTab; 2] = [AccountTab::SignIn, AccountTab::Token];
 
-pub fn account_tab_text(tab: AccountTab) -> &'static str {
+pub fn account_tab_text(tab: AccountTab) -> ::texts::Text {
     match tab {
         AccountTab::SignIn => copy::MODEL_ACTION_SIGN_IN,
         AccountTab::Token => copy::ACCOUNT_TAB_TOKEN,
@@ -180,14 +184,14 @@ pub enum AccountAction {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum AccountField {
-        ApiOrigin => (copy::ACCOUNT_API_ORIGIN, symbols::ACCOUNT_API_ORIGIN_PLACEHOLDER),
-        WebOrigin => (copy::ACCOUNT_WEB_ORIGIN, symbols::ACCOUNT_WEB_ORIGIN_PLACEHOLDER),
-        Token => (copy::ACCOUNT_TOKEN, copy::ACCOUNT_TOKEN_PLACEHOLDER),
-        Proxy => (copy::ACCOUNT_PROXY, copy::ACCOUNT_PROXY_PLACEHOLDER),
-        TrustedRoot => (copy::ACCOUNT_TRUSTED_ROOT, copy::ACCOUNT_TRUSTED_ROOT_PLACEHOLDER),
-        BaseUrl => (copy::ACCOUNT_BASE_URL, symbols::ACCOUNT_BASE_URL_PLACEHOLDER),
-        Email => (copy::ACCOUNT_EMAIL, copy::ACCOUNT_EMAIL_PLACEHOLDER),
-        Label => (copy::ACCOUNT_LABEL, copy::ACCOUNT_LABEL_PLACEHOLDER),
+        ApiOrigin => (copy::ACCOUNT_API_ORIGIN.as_str(), symbols::ACCOUNT_API_ORIGIN_PLACEHOLDER),
+        WebOrigin => (copy::ACCOUNT_WEB_ORIGIN.as_str(), symbols::ACCOUNT_WEB_ORIGIN_PLACEHOLDER),
+        Token => (copy::ACCOUNT_TOKEN.as_str(), copy::ACCOUNT_TOKEN_PLACEHOLDER.as_str()),
+        Proxy => (copy::ACCOUNT_PROXY.as_str(), copy::ACCOUNT_PROXY_PLACEHOLDER.as_str()),
+        TrustedRoot => (copy::ACCOUNT_TRUSTED_ROOT.as_str(), copy::ACCOUNT_TRUSTED_ROOT_PLACEHOLDER.as_str()),
+        BaseUrl => (copy::ACCOUNT_BASE_URL.as_str(), symbols::ACCOUNT_BASE_URL_PLACEHOLDER),
+        Email => (copy::ACCOUNT_EMAIL.as_str(), copy::ACCOUNT_EMAIL_PLACEHOLDER.as_str()),
+        Label => (copy::ACCOUNT_LABEL.as_str(), copy::ACCOUNT_LABEL_PLACEHOLDER.as_str()),
     }
     label: &'static str = 0;
     placeholder: &'static str = 1;
@@ -348,11 +352,11 @@ impl AccountForm {
     }
 
     pub fn deployment_label(&self) -> &'static str {
-        deployment_text(self.deployment)
+        deployment_text(self.deployment).as_str()
     }
 
     pub fn token_kind_label(&self) -> &'static str {
-        token_kind_text(self.token_kind)
+        token_kind_text(self.token_kind).as_str()
     }
 
     pub fn scope(&self) -> ProviderScopeProfile {
@@ -360,7 +364,7 @@ impl AccountForm {
     }
 
     pub fn scope_label(&self) -> &'static str {
-        scope_text(self.scope)
+        scope_text(self.scope).as_str()
     }
 
     pub fn pick_scope(&mut self, scope: ProviderScopeProfile) {
@@ -519,7 +523,7 @@ pub fn sign_in_finished(state: ProviderSignInState) -> bool {
     )
 }
 
-pub fn sign_in_line(state: ProviderSignInState) -> Option<&'static str> {
+pub fn sign_in_line(state: ProviderSignInState) -> Option<::texts::Text> {
     match state {
         ProviderSignInState::Opening => Some(copy::ACCOUNT_SIGN_IN_OPENING),
         ProviderSignInState::Waiting => Some(copy::ACCOUNT_SIGN_IN_WAITING),

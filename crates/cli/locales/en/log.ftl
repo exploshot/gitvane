@@ -1,0 +1,9 @@
+log-none = No commits.
+log-more = More commits exist; --json gives the cursor for --cursor.
+log-history-cut = older commits are not here: this repository is shallow (gv fetch --unshallow)
+log-unread = commits not searched: { $count } (this partial clone lacks their contents; `gv fetch --missing HEAD --history` fetches the files of up to { $limit } commits, then search again)
+log-older-absent = older commits are not here: this repository is shallow; run `gv fetch --unshallow`, then search again
+log-search-truncated = search stopped at its commit or hit bound
+log-truncated = truncated: { $reason }
+log-node-budget = node budget exhausted
+log-size-budget = response size budget exhausted

@@ -69,7 +69,7 @@ impl RepositoryView {
         self.local_fit.scroll = ScrollHandle::new();
         self.local_fit.modal.open();
         let reading = self.runtime.local_fit(self.path.clone(), change);
-        self.spawn_tracked(copy::FIT_LOADING, reading, cx, move |view, outcome, cx| {
+        self.spawn_tracked(copy::FIT_LOADING.as_str(), reading, cx, move |view, outcome, cx| {
             if view.local_fit.generation != generation {
                 return;
             }
@@ -130,7 +130,9 @@ impl RepositoryView {
             LocalChange::Branch => found.head_oid,
         };
         match found.texts.remove(&path).filter(|_| shown.change == LocalChange::Unfinished) {
-            Some(text) => self.open_held_file(copy::FIT_WORKING_FOLDER, path, line, text, cx),
+            Some(text) => {
+                self.open_held_file(copy::FIT_WORKING_FOLDER.as_str(), path, line, text, cx)
+            }
             None => self.open_revision_file_at_line(committed, path, line, cx),
         }
     }
@@ -154,7 +156,7 @@ impl RepositoryView {
         let entity = cx.entity();
         Some(local_fit_modal(
             LocalFitModal {
-                title,
+                title: title.as_str(),
                 body,
                 help,
                 scroll: &self.local_fit.scroll,

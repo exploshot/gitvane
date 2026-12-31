@@ -37,10 +37,10 @@ impl SettingsView {
         let confirmation = self.danger_confirming.then(|| {
             modal_around(discard_confirmation(
                 DANGER_RESET_CONFIRMATION,
-                copy::SETTINGS_DANGER_CONFIRM_TITLE,
+                copy::SETTINGS_DANGER_CONFIRM_TITLE.as_str(),
                 &copy::overridden_settings(keys.len()),
-                copy::SETTINGS_DANGER_WARNING,
-                copy::SETTINGS_DANGER_CONFIRM,
+                copy::SETTINGS_DANGER_WARNING.as_str(),
+                copy::SETTINGS_DANGER_CONFIRM.as_str(),
                 Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.reset_overrides(cx))),
                 Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.danger_confirming = false;

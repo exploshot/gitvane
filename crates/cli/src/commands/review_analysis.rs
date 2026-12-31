@@ -11,9 +11,11 @@ use gitvane_core::review_analysis::{
 };
 use shared_errors::Error;
 use shared_types::{FitTarget, LocalChange, ReviewAnalysisScope, WorkspaceReview};
+use texts::Text;
 use workspace_runtime::repository_scope::RepositoryScope;
 
 use crate::GlobalArgs;
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
@@ -22,22 +24,18 @@ use crate::views;
 use super::review::parse_payload;
 
 const REMOTE_SCHEME: &str = "remote";
-const INVALID_REVIEW: &str = "review identity is invalid";
-const INVALID_SCOPE: &str = "review analysis scope is invalid";
-const DIFF_UNAVAILABLE: &str = "review diff is unavailable\n";
-const PROGRESS_UNAVAILABLE: &str = "review precompute progress is unavailable";
 const CURRENT_DIRECTORY_OPERATION: &str = "review_analysis_current_directory";
 
-const FIT_FOUND: &str = "found in the code";
-const FIT_WITHOUT_HEAD: &str =
-    "The exact lines need the head commit in the repository of the current folder";
-
-fn fit_gap(gap: FitGap) -> &'static str {
+fn fit_gap(gap: FitGap) -> Text {
     match gap {
-        FitGap::Unconnected => "nothing found that connects it",
-        FitGap::Unused => "nothing found that uses it",
-        FitGap::Untested => "nothing found that tests it",
+        FitGap::Unconnected => copy::REVIEW_FIT_UNCONNECTED,
+        FitGap::Unused => copy::REVIEW_FIT_UNUSED,
+        FitGap::Untested => copy::REVIEW_FIT_UNTESTED,
     }
+}
+
+fn manifest_text(summary: &str, files: usize) -> String {
+    format!("{}\n{}\n", views::sanitize(summary), copy::review_files_count(files))
 }
 
 type HeadText<'a> = dyn Fn(&str) -> Option<String> + 'a;
@@ -67,22 +65,24 @@ fn fit_text(report: &FitReport<'_>, read: &HeadText<'_>) -> String {
         for part in &step.parts {
             lines.push(format!("  {}", place(part.unit, None)));
             for link in &part.links {
-                let direction = if link.incoming { "from" } else { "to" };
+                let direction =
+                    if link.incoming { copy::REVIEW_FIT_FROM } else { copy::REVIEW_FIT_TO };
                 let name = link.via.as_deref();
                 let here = name
                     .into_iter()
-                    .map(|name| format!(" at {}", place(part.unit, Some(name))))
+                    .map(|name| format!(" {}", copy::review_fit_at(place(part.unit, Some(name)))))
                     .collect::<String>();
                 let via = name.map(|name| views::sanitize(name).to_string());
                 lines.push(format!(
-                    "    {direction} {} {} {}{here} ({FIT_FOUND})",
+                    "    {direction} {} {} {}{here} ({})",
                     place(link.unit, name),
                     link.kind.name(),
                     via.iter().map(String::as_str).collect::<String>(),
+                    copy::REVIEW_FIT_FOUND,
                 ));
             }
             if part.more_links > 0 {
-                lines.push(format!("    {} more connections", part.more_links));
+                lines.push(format!("    {}", copy::review_fit_more(part.more_links)));
             }
             lines.extend(part.gaps.iter().map(|gap| format!("    {}", fit_gap(*gap))));
         }
@@ -230,7 +230,7 @@ pub async fn run_with_context(
 ) -> Result<Output, Failure> {
     match command {
         AnalysisCommand::Start { review } => {
-            let review: WorkspaceReview = parse_payload(&review, INVALID_REVIEW)?;
+            let review: WorkspaceReview = parse_payload(&review, &copy::REVIEW_IDENTITY_INVALID)?;
             let manifest = gitvane_core::review_analysis_start::start_review_analysis(
                 review,
                 app_data_dir,
@@ -243,30 +243,22 @@ pub async fn run_with_context(
                 },
             )
             .await?;
-            let text = format!(
-                "{}\n{} files\n",
-                views::sanitize(&manifest.summary),
-                manifest.file_ids.len()
-            );
+            let text = manifest_text(&manifest.summary, manifest.file_ids.len());
             Output::new("review.analysis.start", &manifest, text)
         }
         AnalysisCommand::Manifest { review } => {
-            let review: WorkspaceReview = parse_payload(&review, INVALID_REVIEW)?;
+            let review: WorkspaceReview = parse_payload(&review, &copy::REVIEW_IDENTITY_INVALID)?;
             let manifest = get_review_analysis_manifest(&review, sql, service).await?;
-            let text = format!(
-                "{}\n{} files\n",
-                views::sanitize(&manifest.summary),
-                manifest.file_ids.len()
-            );
+            let text = manifest_text(&manifest.summary, manifest.file_ids.len());
             Output::new("review.analysis.manifest", &manifest, text)
         }
         AnalysisCommand::Resolve { review } => {
-            let review: WorkspaceReview = parse_payload(&review, INVALID_REVIEW)?;
+            let review: WorkspaceReview = parse_payload(&review, &copy::REVIEW_IDENTITY_INVALID)?;
             let id = resolve_review_pull_request_id(&review, sql, service).await?;
             Output::new("review.analysis.resolve", &id, format!("{}\n", views::sanitize(&id)))
         }
         AnalysisCommand::Page { review, ordinal } => {
-            let review: WorkspaceReview = parse_payload(&review, INVALID_REVIEW)?;
+            let review: WorkspaceReview = parse_payload(&review, &copy::REVIEW_IDENTITY_INVALID)?;
             let page = get_review_analysis_page(&review, ordinal, sql, service).await?;
             let text = page
                 .files
@@ -278,7 +270,8 @@ pub async fn run_with_context(
         }
         AnalysisCommand::Fit { review, unfinished, .. } => match review {
             Some(review) => {
-                let review: WorkspaceReview = parse_payload(&review, INVALID_REVIEW)?;
+                let review: WorkspaceReview =
+                    parse_payload(&review, &copy::REVIEW_IDENTITY_INVALID)?;
                 let walk = get_review_fit(&review, sql, service).await?;
                 let scope = current_review_analysis_scope(&review, sql, service).await?;
                 let target = FitTarget::Commits { base: scope.base_oid, head: scope.head_oid };
@@ -291,7 +284,7 @@ pub async fn run_with_context(
                 let read = |path: &str| head.as_ref()?.read_blob_text(path).ok().flatten();
                 let mut output = fit_output(&walk, &read)?;
                 if head.is_none() {
-                    output.text = format!("{FIT_WITHOUT_HEAD}\n{}", output.text);
+                    output.text = format!("{}\n{}", copy::REVIEW_FIT_WITHOUT_HEAD, output.text);
                 }
                 Ok(output)
             }
@@ -310,7 +303,7 @@ pub async fn run_with_context(
             Output::new("review.analysis.rank", &ranking, text)
         }
         AnalysisCommand::Progress { review, head_oid } => {
-            let review: WorkspaceReview = parse_payload(&review, INVALID_REVIEW)?;
+            let review: WorkspaceReview = parse_payload(&review, &copy::REVIEW_IDENTITY_INVALID)?;
             let progress =
                 gitvane_core::review_analysis::get_review_precompute_progress_from_source(
                     &review,
@@ -322,12 +315,12 @@ pub async fn run_with_context(
                 .await?;
             let text = match &progress {
                 Some(value) => format!("{:?}\n", value.phase),
-                None => format!("{PROGRESS_UNAVAILABLE}\n"),
+                None => format!("{}\n", copy::REVIEW_PROGRESS_UNAVAILABLE),
             };
             Output::new("review.analysis.progress", &progress, text)
         }
         AnalysisCommand::FileDiff { scope, file_id } => {
-            let scope: ReviewAnalysisScope = parse_payload(&scope, INVALID_SCOPE)?;
+            let scope: ReviewAnalysisScope = parse_payload(&scope, &copy::REVIEW_SCOPE_INVALID)?;
             let diff = get_review_file_diff_for_review(
                 scope,
                 file_id,
@@ -340,7 +333,7 @@ pub async fn run_with_context(
             .await?;
             let text = match &diff {
                 Some(file) => views::diff_patch(std::slice::from_ref(file), true),
-                None => DIFF_UNAVAILABLE.to_owned(),
+                None => format!("{}\n", copy::REVIEW_DIFF_UNAVAILABLE),
             };
             Output::new("review.analysis.file-diff", &diff, text)
         }

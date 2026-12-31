@@ -36,19 +36,19 @@ const ACCOUNT_PREFERENCE_BOTH_OPTIONS: [AgentAccessOption; 3] = [
     AgentAccessOption {
         id: ACCOUNT_PREFERENCE_SUBSCRIPTION_FIRST_ID,
         label: copy::ACCOUNT_PREFERENCE_SUBSCRIPTION_FIRST_LABEL,
-        detail: copy::ACCOUNT_PREFERENCE_SUBSCRIPTION_FIRST_DETAIL,
+        detail: ::texts::Caption::Key(copy::ACCOUNT_PREFERENCE_SUBSCRIPTION_FIRST_DETAIL),
         answer: StartAnswer::Account(KeyAccountUse::WhenNeeded),
     },
     AgentAccessOption {
         id: ACCOUNT_PREFERENCE_SUBSCRIPTION_ONLY_ID,
         label: copy::ACCOUNT_PREFERENCE_SUBSCRIPTION_ONLY_LABEL,
-        detail: copy::ACCOUNT_PREFERENCE_SUBSCRIPTION_ONLY_DETAIL,
+        detail: ::texts::Caption::Key(copy::ACCOUNT_PREFERENCE_SUBSCRIPTION_ONLY_DETAIL),
         answer: StartAnswer::Account(KeyAccountUse::OnlyWhenChosen),
     },
     AgentAccessOption {
         id: ACCOUNT_PREFERENCE_KEY_FIRST_ID,
         label: copy::ACCOUNT_PREFERENCE_KEY_FIRST_LABEL,
-        detail: copy::ACCOUNT_PREFERENCE_KEY_FIRST_DETAIL,
+        detail: ::texts::Caption::Key(copy::ACCOUNT_PREFERENCE_KEY_FIRST_DETAIL),
         answer: StartAnswer::Account(KeyAccountUse::First),
     },
 ];
@@ -57,13 +57,13 @@ const ACCOUNT_PREFERENCE_SOLO_OPTIONS: [AgentAccessOption; 2] = [
     AgentAccessOption {
         id: ACCOUNT_PREFERENCE_ALLOW_ID,
         label: copy::ACCOUNT_PREFERENCE_ALLOW_LABEL,
-        detail: "",
+        detail: ::texts::Caption::Plain(""),
         answer: StartAnswer::Account(KeyAccountUse::WhenNeeded),
     },
     AgentAccessOption {
         id: ACCOUNT_PREFERENCE_DENY_ID,
         label: copy::ACCOUNT_PREFERENCE_DENY_LABEL,
-        detail: "",
+        detail: ::texts::Caption::Plain(""),
         answer: StartAnswer::Account(KeyAccountUse::OnlyWhenChosen),
     },
 ];
@@ -142,8 +142,8 @@ impl AgentsView {
         let work = self.runs_backend.set_repository_choice(path, choice);
         self.runs_job(
             RunsJob::new(
-                Some(copy::JOB_SAVING_AGENT_ACCESS),
-                copy::AGENT_ACCESS_SAVE_FAILED,
+                Some(copy::JOB_SAVING_AGENT_ACCESS.as_str()),
+                copy::AGENT_ACCESS_SAVE_FAILED.as_str(),
                 element_ids::AGENT_ACCESS_GROUP,
             ),
             work,
@@ -172,8 +172,8 @@ impl AgentsView {
         let work = self.runs_backend.confirm_fork_run(path, head_commit);
         self.runs_job(
             RunsJob::new(
-                Some(copy::JOB_SAVING_AGENT_ACCESS),
-                copy::AGENT_ACCESS_SAVE_FAILED,
+                Some(copy::JOB_SAVING_AGENT_ACCESS.as_str()),
+                copy::AGENT_ACCESS_SAVE_FAILED.as_str(),
                 element_ids::AGENT_ACCESS_GROUP,
             ),
             work,
@@ -197,8 +197,8 @@ impl AgentsView {
         let work = self.runs_backend.set_account_preference(accounts, key_account_use);
         self.runs_job(
             RunsJob::new(
-                Some(copy::JOB_SAVING_AGENT_ACCESS),
-                copy::AGENT_ACCESS_SAVE_FAILED,
+                Some(copy::JOB_SAVING_AGENT_ACCESS.as_str()),
+                copy::AGENT_ACCESS_SAVE_FAILED.as_str(),
                 element_ids::AGENT_ACCESS_GROUP,
             ),
             work,

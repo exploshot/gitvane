@@ -493,6 +493,7 @@ fn main() {
         #[cfg(target_os = "linux")]
         gitvane_gpui::runtime::web_view::install(cx);
         capture_component_bindings(cx);
+        gitvane_gpui::language::apply(settings.general.language);
         theme::apply(&settings.appearance, cx);
         if let Err(error) = registry.bind(cx) {
             binding_failures.push(error);

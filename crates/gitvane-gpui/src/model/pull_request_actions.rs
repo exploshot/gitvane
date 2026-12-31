@@ -22,16 +22,16 @@ use crate::model::{
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum PullRequestControl {
-        Merge => (copy::PR_ACTION_MERGE, "merge", PullRequestBarAction::Merge(ProviderMergeMethod::Merge)),
-        Close => (copy::PR_ACTION_CLOSE, "close", PullRequestBarAction::Close),
-        Reopen => (copy::PR_ACTION_REOPEN, "reopen", PullRequestBarAction::Reopen),
-        MarkReady => (copy::PR_ACTION_MARK_READY, "mark-ready", PullRequestBarAction::MarkReady),
-        ConvertToDraft => (copy::PR_ACTION_CONVERT_TO_DRAFT, "convert-to-draft", PullRequestBarAction::ConvertToDraft),
-        Checkout => (copy::PR_ACTION_CHECKOUT, "checkout", PullRequestBarAction::Checkout),
-        RerunChecks => (copy::PR_ACTION_RERUN_CHECKS, "rerun-checks", PullRequestBarAction::RerunChecks),
-        Reviewers => (copy::PR_ACTION_ADD_REVIEWER, "add-reviewer", PullRequestBarAction::AddReviewer),
-        Labels => (copy::PR_ACTION_ADD_LABEL, "add-label", PullRequestBarAction::AddLabel),
-        Review => (copy::REVIEW_BUTTON, "review", PullRequestBarAction::OpenReview),
+        Merge => (copy::PR_ACTION_MERGE.as_str(), "merge", PullRequestBarAction::Merge(ProviderMergeMethod::Merge)),
+        Close => (copy::PR_ACTION_CLOSE.as_str(), "close", PullRequestBarAction::Close),
+        Reopen => (copy::PR_ACTION_REOPEN.as_str(), "reopen", PullRequestBarAction::Reopen),
+        MarkReady => (copy::PR_ACTION_MARK_READY.as_str(), "mark-ready", PullRequestBarAction::MarkReady),
+        ConvertToDraft => (copy::PR_ACTION_CONVERT_TO_DRAFT.as_str(), "convert-to-draft", PullRequestBarAction::ConvertToDraft),
+        Checkout => (copy::PR_ACTION_CHECKOUT.as_str(), "checkout", PullRequestBarAction::Checkout),
+        RerunChecks => (copy::PR_ACTION_RERUN_CHECKS.as_str(), "rerun-checks", PullRequestBarAction::RerunChecks),
+        Reviewers => (copy::PR_ACTION_ADD_REVIEWER.as_str(), "add-reviewer", PullRequestBarAction::AddReviewer),
+        Labels => (copy::PR_ACTION_ADD_LABEL.as_str(), "add-label", PullRequestBarAction::AddLabel),
+        Review => (copy::REVIEW_BUTTON.as_str(), "review", PullRequestBarAction::OpenReview),
     }
     label: &'static str = 0;
     slug: &'static str = 1;
@@ -55,7 +55,7 @@ impl PullRequestControl {
 pub const MERGE_METHODS: [ProviderMergeMethod; 3] =
     [ProviderMergeMethod::Merge, ProviderMergeMethod::Squash, ProviderMergeMethod::Rebase];
 
-pub fn merge_method_label(method: ProviderMergeMethod) -> &'static str {
+pub fn merge_method_label(method: ProviderMergeMethod) -> ::texts::Text {
     match method {
         ProviderMergeMethod::Merge => copy::PR_ACTION_METHOD_MERGE,
         ProviderMergeMethod::Squash => copy::PR_ACTION_METHOD_SQUASH,
@@ -63,7 +63,7 @@ pub fn merge_method_label(method: ProviderMergeMethod) -> &'static str {
     }
 }
 
-pub fn merge_button_label(method: ProviderMergeMethod) -> &'static str {
+pub fn merge_button_label(method: ProviderMergeMethod) -> ::texts::Text {
     match method {
         ProviderMergeMethod::Merge => copy::PR_ACTION_MERGE,
         ProviderMergeMethod::Squash => copy::PR_ACTION_BUTTON_SQUASH,
@@ -71,7 +71,7 @@ pub fn merge_button_label(method: ProviderMergeMethod) -> &'static str {
     }
 }
 
-fn admin_merge_label(method: ProviderMergeMethod) -> &'static str {
+fn admin_merge_label(method: ProviderMergeMethod) -> ::texts::Text {
     match method {
         ProviderMergeMethod::Merge => copy::PR_ADMIN_MERGE,
         ProviderMergeMethod::Squash => copy::PR_ADMIN_MERGE_SQUASH,
@@ -188,7 +188,7 @@ impl PullRequestCommand {
         }
     }
 
-    pub fn job_label(&self) -> &'static str {
+    pub fn job_label(&self) -> ::texts::Text {
         match self {
             Self::Action(request) => match request.action {
                 ProviderPullRequestAction::EnableAutoMerge { .. }
@@ -213,7 +213,7 @@ impl PullRequestCommand {
         }
     }
 
-    pub fn failure_summary(&self) -> &'static str {
+    pub fn failure_summary(&self) -> ::texts::Text {
         match self {
             Self::Action(request) => match request.action {
                 ProviderPullRequestAction::EnableAutoMerge { .. }
@@ -271,21 +271,22 @@ pub enum PullRequestBarEffect {
 
 fn account_block(row: &PullRequestRowView, bar: &PullRequestBarView) -> Option<&'static str> {
     if bar.busy {
-        Some(copy::PR_ACTION_BUSY)
+        Some(copy::PR_ACTION_BUSY.as_str())
     } else if row.account_unavailable {
-        Some(copy::PR_ACTION_ACCOUNT_UNAVAILABLE)
+        Some(copy::PR_ACTION_ACCOUNT_UNAVAILABLE.as_str())
     } else {
-        bar.read_only.then_some(copy::PR_TOKEN_READ_ONLY)
+        bar.read_only.then_some(copy::PR_TOKEN_READ_ONLY.as_str())
     }
 }
 
 fn write_block(row: &PullRequestRowView, bar: &PullRequestBarView) -> Option<&'static str> {
-    account_block(row, bar).or_else(|| row.head.is_none().then_some(copy::PR_ACTION_NO_HEAD))
+    account_block(row, bar)
+        .or_else(|| row.head.is_none().then_some(copy::PR_ACTION_NO_HEAD.as_str()))
 }
 
 pub fn comment_block(row: &PullRequestRowView, bar: &PullRequestBarView) -> Option<&'static str> {
     account_block(row, bar)
-        .or_else(|| bar.comment_draft.trim().is_empty().then_some(copy::PR_COMMENT_EMPTY))
+        .or_else(|| bar.comment_draft.trim().is_empty().then_some(copy::PR_COMMENT_EMPTY.as_str()))
 }
 
 fn review_command(
@@ -322,20 +323,20 @@ pub fn control_block(
     match control {
         PullRequestControl::Checkout => {
             if bar.busy {
-                Some(copy::PR_ACTION_BUSY)
+                Some(copy::PR_ACTION_BUSY.as_str())
             } else if row.head.is_none() {
-                Some(copy::PR_ACTION_NO_HEAD)
+                Some(copy::PR_ACTION_NO_HEAD.as_str())
             } else if !bar.local_repository_open {
-                Some(copy::PR_ACTION_NO_LOCAL_REPOSITORY)
+                Some(copy::PR_ACTION_NO_LOCAL_REPOSITORY.as_str())
             } else {
                 None
             }
         }
         PullRequestControl::Merge => write_block(row, bar).or_else(|| {
             if !row.is_open() {
-                Some(copy::PR_ACTION_NOT_OPEN)
+                Some(copy::PR_ACTION_NOT_OPEN.as_str())
             } else if row.detail.draft {
-                Some(copy::PR_ACTION_DRAFT)
+                Some(copy::PR_ACTION_DRAFT.as_str())
             } else if bar.merge_gate != MergeGate::Open {
                 bar.merge_gate.reason()
             } else if bar.mode != ProviderMergeMode::Direct {
@@ -343,45 +344,46 @@ pub fn control_block(
             } else if row.provider_kind != Some(ProviderKind::GitHub)
                 && row.detail.unsuccessful_checks.is_some_and(|count| count > 0)
             {
-                Some(copy::PR_ACTION_CHECKS_FAILING)
+                Some(copy::PR_ACTION_CHECKS_FAILING.as_str())
             } else {
                 row.detail.checks_block
             }
         }),
         PullRequestControl::Review => write_block(row, bar)
-            .or_else(|| (!row.is_open()).then_some(copy::REVIEW_VERDICT_NOT_OPEN)),
-        PullRequestControl::Close => {
-            write_block(row, bar).or_else(|| (!row.is_open()).then_some(copy::PR_ACTION_NOT_OPEN))
-        }
+            .or_else(|| (!row.is_open()).then_some(copy::REVIEW_VERDICT_NOT_OPEN.as_str())),
+        PullRequestControl::Close => write_block(row, bar)
+            .or_else(|| (!row.is_open()).then_some(copy::PR_ACTION_NOT_OPEN.as_str())),
         PullRequestControl::Reviewers | PullRequestControl::Labels => write_block(row, bar)
             .or_else(|| {
-                (row.repository_can_write == Some(false)).then_some(copy::PR_REVIEWER_READ_ONLY)
+                (row.repository_can_write == Some(false))
+                    .then_some(copy::PR_REVIEWER_READ_ONLY.as_str())
             })
-            .or_else(|| (!row.is_open()).then_some(copy::PR_ACTION_NOT_OPEN)),
+            .or_else(|| (!row.is_open()).then_some(copy::PR_ACTION_NOT_OPEN.as_str())),
         PullRequestControl::Reopen => write_block(row, bar).or_else(|| {
-            (row.detail.state != Some(PrQueryState::Closed)).then_some(copy::PR_ACTION_NOT_CLOSED)
+            (row.detail.state != Some(PrQueryState::Closed))
+                .then_some(copy::PR_ACTION_NOT_CLOSED.as_str())
         }),
         PullRequestControl::MarkReady => write_block(row, bar).or_else(|| {
             if !row.is_open() {
-                Some(copy::PR_ACTION_NOT_OPEN)
+                Some(copy::PR_ACTION_NOT_OPEN.as_str())
             } else if !row.detail.draft {
-                Some(copy::PR_ACTION_NOT_DRAFT)
+                Some(copy::PR_ACTION_NOT_DRAFT.as_str())
             } else {
                 None
             }
         }),
         PullRequestControl::ConvertToDraft => write_block(row, bar).or_else(|| {
             if !row.is_open() {
-                Some(copy::PR_ACTION_NOT_OPEN)
+                Some(copy::PR_ACTION_NOT_OPEN.as_str())
             } else if row.detail.draft {
-                Some(copy::PR_ACTION_ALREADY_DRAFT)
+                Some(copy::PR_ACTION_ALREADY_DRAFT.as_str())
             } else {
                 None
             }
         }),
         PullRequestControl::RerunChecks => write_block(row, bar).or_else(|| {
             (!row.detail.unsuccessful_checks.is_some_and(|count| count > 0))
-                .then_some(copy::PR_ACTION_NO_FAILED_CHECKS)
+                .then_some(copy::PR_ACTION_NO_FAILED_CHECKS.as_str())
         }),
     }
 }
@@ -393,7 +395,7 @@ pub fn verdict_control_block(
 ) -> Option<&'static str> {
     control_block(PullRequestControl::Review, row, bar).or_else(|| {
         if row.viewer.authored && verdict != ReviewVerdict::Comment {
-            return Some(copy::PR_ACTION_OWN_PULL_REQUEST);
+            return Some(copy::PR_ACTION_OWN_PULL_REQUEST.as_str());
         }
         verdict_block(verdict, row.is_open(), Some(offered_verdicts(row.provider_kind)))
     })
@@ -426,7 +428,7 @@ const GITHUB_LABEL_MAX_BYTES: usize = 50;
 fn current_labels(labels: Option<&[LabelView]>) -> std::result::Result<Vec<String>, &'static str> {
     labels
         .map(|labels| labels.iter().map(|label| label.name.clone()).collect())
-        .ok_or(copy::PR_LABELS_UNKNOWN)
+        .ok_or(copy::PR_LABELS_UNKNOWN.as_str())
 }
 
 pub fn labels_after_add(
@@ -435,17 +437,17 @@ pub fn labels_after_add(
 ) -> std::result::Result<Vec<String>, &'static str> {
     let name = draft.trim();
     if name.is_empty() {
-        return Err(copy::PR_LABEL_EMPTY);
+        return Err(copy::PR_LABEL_EMPTY.as_str());
     }
     if name.contains(LABEL_SEPARATOR) {
-        return Err(copy::PR_LABEL_SEPARATOR);
+        return Err(copy::PR_LABEL_SEPARATOR.as_str());
     }
     if name.len() > GITHUB_LABEL_MAX_BYTES {
-        return Err(copy::PR_LABEL_TOO_LONG);
+        return Err(copy::PR_LABEL_TOO_LONG.as_str());
     }
     let mut labels = current_labels(labels)?;
     if labels.iter().any(|label| label.eq_ignore_ascii_case(name)) {
-        return Err(copy::PR_LABEL_DUPLICATE);
+        return Err(copy::PR_LABEL_DUPLICATE.as_str());
     }
     labels.push(name.to_owned());
     Ok(labels)
@@ -456,7 +458,8 @@ pub fn labels_after_remove(
     name: &str,
 ) -> std::result::Result<Vec<String>, &'static str> {
     let mut labels = current_labels(labels)?;
-    let position = labels.iter().position(|label| label == name).ok_or(copy::PR_LABEL_MISSING)?;
+    let position =
+        labels.iter().position(|label| label == name).ok_or(copy::PR_LABEL_MISSING.as_str())?;
     labels.remove(position);
     Ok(labels)
 }
@@ -544,7 +547,7 @@ impl PullRequestBarState {
         };
     }
 
-    pub fn unsent_text(&self) -> Vec<&'static str> {
+    pub fn unsent_text(&self) -> Vec<::texts::Text> {
         let verdict = (!self.verdict.body.trim().is_empty() || !self.held_summaries.is_empty())
             .then_some(copy::REVIEW_UNSENT_QUICK_REVIEW);
         let comment = self
@@ -635,11 +638,11 @@ impl PullRequestBarState {
                 };
                 ManagementConfirmation {
                     title: if view.mode == ProviderMergeMode::Direct {
-                        copy::PR_CONFIRM_MERGE_TITLE
+                        copy::PR_CONFIRM_MERGE_TITLE.as_str()
                     } else {
                         confirm
                     },
-                    warning,
+                    warning: warning.as_str(),
                     confirm,
                     subject,
                 }
@@ -651,16 +654,19 @@ impl PullRequestBarState {
                 }
                 let confirm = view.admin_label(method);
                 let (title, warning) = if view.provider == Some(ProviderKind::GitLab) {
-                    (confirm, copy::PR_SKIP_TRAIN_WARNING)
+                    (confirm, copy::PR_SKIP_TRAIN_WARNING.as_str())
                 } else {
-                    (copy::PR_CONFIRM_ADMIN_MERGE_TITLE, copy::PR_CONFIRM_ADMIN_MERGE_WARNING)
+                    (
+                        copy::PR_CONFIRM_ADMIN_MERGE_TITLE.as_str(),
+                        copy::PR_CONFIRM_ADMIN_MERGE_WARNING.as_str(),
+                    )
                 };
                 ManagementConfirmation { title, warning, confirm, subject }
             }
             PendingWrite::Close => ManagementConfirmation {
-                title: copy::PR_CONFIRM_CLOSE_TITLE,
-                warning: copy::PR_CONFIRM_CLOSE_WARNING,
-                confirm: copy::PR_ACTION_CLOSE,
+                title: copy::PR_CONFIRM_CLOSE_TITLE.as_str(),
+                warning: copy::PR_CONFIRM_CLOSE_WARNING.as_str(),
+                confirm: copy::PR_ACTION_CLOSE.as_str(),
                 subject,
             },
         })
@@ -697,7 +703,7 @@ impl PullRequestBarState {
                         PullRequestBarEffect::StartStack(seed)
                     }
                     Some(Err(error)) => PullRequestBarEffect::Failed(error),
-                    _ => PullRequestBarEffect::Refused(copy::PR_START_STACK_UNAVAILABLE),
+                    _ => PullRequestBarEffect::Refused(copy::PR_START_STACK_UNAVAILABLE.as_str()),
                 }
             }
             PullRequestBarAction::OpenChecks
@@ -870,7 +876,7 @@ impl PullRequestBarState {
             }
             PullRequestBarAction::SubmitVerdict => {
                 let Some(verdict) = self.verdict.verdict() else {
-                    return PullRequestBarEffect::Refused(copy::REVIEW_VERDICT_REQUIRED);
+                    return PullRequestBarEffect::Refused(copy::REVIEW_VERDICT_REQUIRED.as_str());
                 };
                 if let Some(reason) =
                     verdict_control_block(verdict, row, &view).or_else(|| self.verdict.block())
@@ -1010,7 +1016,7 @@ impl PullRequestBarState {
     ) -> PullRequestBarEffect {
         self.reviewer_queued = None;
         if login.is_empty() {
-            return PullRequestBarEffect::Refused(copy::PR_REVIEWER_EMPTY);
+            return PullRequestBarEffect::Refused(copy::PR_REVIEWER_EMPTY.as_str());
         }
         if let Some(reason) = control_block(PullRequestControl::Reviewers, row, view) {
             return PullRequestBarEffect::Refused(reason);
@@ -1021,7 +1027,7 @@ impl PullRequestBarState {
                 self.reviewer_queued = Some(login);
                 return PullRequestBarEffect::None;
             }
-            return PullRequestBarEffect::Refused(copy::PR_REVIEWER_UNKNOWN);
+            return PullRequestBarEffect::Refused(copy::PR_REVIEWER_UNKNOWN.as_str());
         };
         let effect = self.run(
             PullRequestControl::Reviewers,
@@ -1150,40 +1156,46 @@ impl PullRequestBarView {
     pub fn merge_label(&self, method: ProviderMergeMethod) -> &'static str {
         let gitlab = self.provider == Some(ProviderKind::GitLab);
         match self.mode {
-            ProviderMergeMode::Direct if self.fast_forwards(method) => copy::PR_FAST_FORWARD_MERGE,
-            ProviderMergeMode::Direct => merge_button_label(method),
+            ProviderMergeMode::Direct if self.fast_forwards(method) => {
+                copy::PR_FAST_FORWARD_MERGE.as_str()
+            }
+            ProviderMergeMode::Direct => merge_button_label(method).as_str(),
             ProviderMergeMode::EnableAuto if gitlab => match method {
-                ProviderMergeMethod::Squash => copy::PR_SQUASH_WHEN_PIPELINE,
-                _ => copy::PR_MERGE_WHEN_PIPELINE,
+                ProviderMergeMethod::Squash => copy::PR_SQUASH_WHEN_PIPELINE.as_str(),
+                _ => copy::PR_MERGE_WHEN_PIPELINE.as_str(),
             },
-            ProviderMergeMode::DisableAuto if gitlab => copy::PR_CANCEL_AUTO_MERGE,
-            ProviderMergeMode::Enqueue if gitlab => copy::PR_ADD_TO_TRAIN,
+            ProviderMergeMode::DisableAuto if gitlab => copy::PR_CANCEL_AUTO_MERGE.as_str(),
+            ProviderMergeMode::Enqueue if gitlab => copy::PR_ADD_TO_TRAIN.as_str(),
             ProviderMergeMode::EnableAuto => match method {
-                ProviderMergeMethod::Merge => copy::PR_AUTO_MERGE,
-                ProviderMergeMethod::Squash => copy::PR_AUTO_SQUASH,
-                ProviderMergeMethod::Rebase => copy::PR_AUTO_REBASE,
+                ProviderMergeMethod::Merge => copy::PR_AUTO_MERGE.as_str(),
+                ProviderMergeMethod::Squash => copy::PR_AUTO_SQUASH.as_str(),
+                ProviderMergeMethod::Rebase => copy::PR_AUTO_REBASE.as_str(),
             },
-            ProviderMergeMode::EnableAutoQueue => copy::PR_AUTO_QUEUE,
-            ProviderMergeMode::DisableAuto => copy::PR_DISABLE_AUTO,
-            ProviderMergeMode::Enqueue => copy::PR_ENQUEUE,
-            ProviderMergeMode::Dequeue => copy::PR_DEQUEUE,
+            ProviderMergeMode::EnableAutoQueue => copy::PR_AUTO_QUEUE.as_str(),
+            ProviderMergeMode::DisableAuto => copy::PR_DISABLE_AUTO.as_str(),
+            ProviderMergeMode::Enqueue => copy::PR_ENQUEUE.as_str(),
+            ProviderMergeMode::Dequeue => copy::PR_DEQUEUE.as_str(),
             ProviderMergeMode::Blocked if self.admin_direct => self.admin_label(method),
-            ProviderMergeMode::Blocked => copy::PR_ACTION_MERGE,
+            ProviderMergeMode::Blocked => copy::PR_ACTION_MERGE.as_str(),
         }
     }
 
     pub fn menu_label(&self, method: ProviderMergeMethod) -> &'static str {
         match self.mode {
-            ProviderMergeMode::Direct if !self.fast_forwards(method) => merge_method_label(method),
+            ProviderMergeMode::Direct if !self.fast_forwards(method) => {
+                merge_method_label(method).as_str()
+            }
             _ => self.merge_label(method),
         }
     }
 
     pub fn admin_label(&self, method: ProviderMergeMethod) -> &'static str {
         match (self.provider, method) {
-            (Some(ProviderKind::GitLab), ProviderMergeMethod::Squash) => copy::PR_SKIP_TRAIN_SQUASH,
-            (Some(ProviderKind::GitLab), _) => copy::PR_SKIP_TRAIN,
-            _ => admin_merge_label(method),
+            (Some(ProviderKind::GitLab), ProviderMergeMethod::Squash) => {
+                copy::PR_SKIP_TRAIN_SQUASH.as_str()
+            }
+            (Some(ProviderKind::GitLab), _) => copy::PR_SKIP_TRAIN.as_str(),
+            _ => admin_merge_label(method).as_str(),
         }
     }
 
@@ -1306,7 +1318,7 @@ impl PullRequestBarState {
             view.merge_gate = MergeGate::Blocked(copy::pr_merge_unavailable(row.provider_kind));
         } else if self.loading {
             view.mode = ProviderMergeMode::Blocked;
-            view.merge_gate = MergeGate::Blocked(copy::PR_MERGE_CHECKING);
+            view.merge_gate = MergeGate::Blocked(copy::PR_MERGE_CHECKING.as_str());
         } else if let Some(options) = &self.options {
             view.mode = options.mode;
             view.admin_direct = options.admin_direct;

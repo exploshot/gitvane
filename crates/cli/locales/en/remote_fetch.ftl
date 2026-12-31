@@ -1,0 +1,11 @@
+remote-fetch-by-hand = Only by hand
+remote-fetch-allowed = Fetched automatically, as allowed
+remote-fetch-changed = Asks again: what it would run has changed
+remote-fetch-automatic = Fetched automatically
+remote-fetch-waits = Waits for your answer
+remote-fetch-default = Fetched automatically when automatic fetch is on
+remote-fetch-address = Address: { $value }
+remote-fetch-command = Own command: { $value }
+remote-fetch-route = Route: { $value }
+remote-fetch-agent = Agent: { $value }
+remote-fetch-digest = Digest: { $value }

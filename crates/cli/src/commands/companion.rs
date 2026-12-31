@@ -24,6 +24,7 @@ use workspace_runtime::team_identity::local_device;
 
 use crate::GlobalArgs;
 use crate::commands::{history, review_local};
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::{Local, Target};
@@ -40,21 +41,8 @@ const REVOKE_ABOUT: &str = "Revoke a paired companion and disconnect it";
 const SERVE_ABOUT: &str = "Serve this repository to paired companions until interrupted";
 const DEVICE_HELP: &str = "Phone identity as 64 hex characters";
 const PAIR_HELP: &str = "Print a pairing code for one new companion and ask before it is paired";
-const RELAY_NOT_OFFERED: &str = "relay: the account server offers none";
-const RELAY_UNREACHABLE: &str = "relay: the account server cannot be reached";
-const SERVING: &str = "serving paired companions as ";
 const PAIR_NEEDS_TERMINAL: &str = "pairing asks for a confirmation and needs a terminal";
-const PAIR_PROMPT: &str =
-    "Pair this companion? Confirm only if it shows the same fingerprint [y/N] ";
-const GIVEN_NAME: &str = "name given by the companion: ";
 pub(crate) const PAIR_CONFIRM: &str = "y";
-const PAIR_CONFIRMED: &str = "companion paired";
-const PAIR_DECLINED: &str = "companion rejected";
-const PAIR_ENDED: &str = "the pairing code expired or the companion left";
-const RELAY_KEEPS_PHONE: &str = "the relay may still let the companion connect; a running GitVane removes it, otherwise run this command again or sign out and in again: ";
-const PHONE_NOT_PAIRED: &str =
-    "the companion is not paired with this computer; only its removal at the relay is tried again";
-const ACTIONS_NOT_SHOWN: &str = "companion actions were not shown here";
 const QUIET_MODULES: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -156,12 +144,12 @@ pub async fn run(command: CompanionCommand, global: &GlobalArgs) -> Result<Outpu
             let store = Arc::new(local_store()?);
             match revoke_companion(&store, &device) {
                 Err(Error::Companion { reason: CompanionRejection::NotPaired }) => {
-                    eprintln!("{PHONE_NOT_PAIRED}");
+                    eprintln!("{}", copy::COMPANION_NOT_PAIRED);
                 }
                 revoked => revoked?,
             }
             if let Err(error) = unregister_phone(store).await {
-                eprintln!("{RELAY_KEEPS_PHONE}{error}");
+                eprintln!("{}", copy::companion_relay_keeps_phone(error));
             }
             Output::new(REVOKE_COMMAND, &device, format!("{device}\n"))
         }
@@ -247,13 +235,13 @@ fn endpoint_lines(endpoint: &EndpointStatus) -> String {
     let relays = endpoint.relays.iter().map(|(url, connected)| {
         format!("relay {url} {}\n", if *connected { "connected" } else { "disconnected" })
     });
-    std::iter::once(format!("{SERVING}{}\n", endpoint.fingerprint))
+    std::iter::once(format!("{}\n", copy::companion_serving(&endpoint.fingerprint)))
         .chain(addresses)
         .chain(relays)
         .chain(endpoint.relay_missing.map(|missing| {
             let reason = match missing {
-                RelayMissing::NotOffered => RELAY_NOT_OFFERED,
-                RelayMissing::Unreachable => RELAY_UNREACHABLE,
+                RelayMissing::NotOffered => copy::COMPANION_RELAY_NOT_OFFERED,
+                RelayMissing::Unreachable => copy::COMPANION_RELAY_UNREACHABLE,
             };
             format!("{reason}\n")
         }))
@@ -266,7 +254,7 @@ pub(crate) async fn read_answer() -> Result<String, Error> {
         let mut line = String::new();
         let read = io::stdin().read_line(&mut line).map(|_| line);
         if answered.send(read).is_err() {
-            eprintln!("{PAIR_ENDED}");
+            eprintln!("{}", copy::COMPANION_PAIR_ENDED);
         }
     });
     let failed = |detail: String| Error::Ipc { detail };
@@ -282,20 +270,25 @@ async fn confirm_phone(host: &CompanionHost) -> Result<&'static str, Error> {
         stage = host.next_pairing(stage.as_ref()).await;
     }
     let Some(PairingStage::Confirm(phone)) = stage else {
-        return Ok(PAIR_ENDED);
+        return Ok(copy::COMPANION_PAIR_ENDED.as_str());
     };
-    eprint!("fingerprint {}\n{GIVEN_NAME}{:?}\n{PAIR_PROMPT}", phone.fingerprint, phone.name);
+    eprint!(
+        "{}\n{}\n{} ",
+        copy::companion_fingerprint(&phone.fingerprint),
+        copy::companion_given_name(format!("{:?}", phone.name)),
+        copy::ASK_PAIR
+    );
     let asked = PairingStage::Confirm(phone.clone());
     let answer = tokio::select! {
         answer = read_answer() => answer?,
-        _ = host.next_pairing(Some(&asked)) => return Ok(PAIR_ENDED),
+        _ = host.next_pairing(Some(&asked)) => return Ok(copy::COMPANION_PAIR_ENDED.as_str()),
     };
     if answer.trim().eq_ignore_ascii_case(PAIR_CONFIRM) {
         host.confirm_pairing(&phone.id).await?;
-        return Ok(PAIR_CONFIRMED);
+        return Ok(copy::COMPANION_PAIR_CONFIRMED.as_str());
     }
     host.decline_pairing(&phone.id)?;
-    Ok(PAIR_DECLINED)
+    Ok(copy::COMPANION_PAIR_DECLINED.as_str())
 }
 
 async fn print_actions(mut actions: broadcast::Receiver<CompanionActionRecord>) {
@@ -303,7 +296,7 @@ async fn print_actions(mut actions: broadcast::Receiver<CompanionActionRecord>) 
         match actions.recv().await {
             Ok(action) => eprint!("{}", action_line(&action)),
             Err(broadcast::error::RecvError::Lagged(missed)) => {
-                eprintln!("{missed} {ACTIONS_NOT_SHOWN}");
+                eprintln!("{}", copy::companion_actions_not_shown(missed));
             }
             Err(broadcast::error::RecvError::Closed) => return,
         }

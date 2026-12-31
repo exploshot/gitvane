@@ -19,7 +19,7 @@ const PERCENT_FULL: u64 = 100;
 const LIST_SEPARATOR: &str = ", ";
 const MIDNIGHT_GAP_HOURS: u32 = 1;
 
-pub const KIND_HEADERS: [&str; 6] = [
+pub const KIND_HEADERS: [::texts::Text; 6] = [
     copy::AGENT_USAGE_COLUMN_KIND,
     copy::AGENT_USAGE_RUNS,
     copy::AGENT_USAGE_SUCCESS,
@@ -107,7 +107,7 @@ fn days(model: &AgentRunsModel, today: NaiveDate) -> Vec<UsageDay> {
                 scoped.filter(move |run| day_of(run) == Some(day))
             };
             UsageDay {
-                label: day.format(copy::AGENT_USAGE_DAY_FORMAT).to_string(),
+                label: day.format(copy::AGENT_USAGE_DAY_FORMAT.as_str()).to_string(),
                 runs: started().map(|_| 1).sum(),
             }
         })
@@ -141,7 +141,7 @@ pub fn usage_view(model: &AgentRunsModel) -> Option<UsageView> {
 fn binding_text(binding: &ModelPoolBinding, accounts: &[RunAccount]) -> String {
     let account = accounts.iter().find(|account| account.id == binding.account_id);
     let model = binding.model.as_deref().filter(|model| *model != ACCOUNT_DEFAULT_MODEL);
-    let limited = binding.limit_signal.as_ref().map(|_| copy::AGENT_MODEL_POOL_LIMITED);
+    let limited = binding.limit_signal.as_ref().map(|_| copy::AGENT_MODEL_POOL_LIMITED.as_str());
     let provider = account
         .map(|account| account.plain_name.as_str())
         .or_else(|| binding.vendor.as_deref().map(copy::agent_vendor_name));

@@ -28,15 +28,15 @@ fn action_button(
 
 fn snapshot_row(model: &AgentEnvironmentModel, on_action: &Handler) -> Div {
     let (state, tone) = match model.environment.ready() {
-        None => (copy::AGENT_SETUP_STEP_UNKNOWN, BadgeTone::Neutral),
+        None => (copy::AGENT_SETUP_STEP_UNKNOWN.as_str(), BadgeTone::Neutral),
         Some((status, _)) if !status.configured => {
-            (copy::AGENT_ENV_NOT_CONFIGURED_TITLE, BadgeTone::Neutral)
+            (copy::AGENT_ENV_NOT_CONFIGURED_TITLE.as_str(), BadgeTone::Neutral)
         }
-        Some((status, _)) if status.cached => (copy::AGENT_ENV_CACHED, BadgeTone::Success),
-        Some(_) => (copy::AGENT_ENV_NOT_CACHED, BadgeTone::Warning),
+        Some((status, _)) if status.cached => (copy::AGENT_ENV_CACHED.as_str(), BadgeTone::Success),
+        Some(_) => (copy::AGENT_ENV_NOT_CACHED.as_str(), BadgeTone::Warning),
     };
-    let refresh = (ButtonKind::Secondary, AGENT_ENV_REFRESH_ID, copy::REFRESH);
-    let rebuild = (ButtonKind::Secondary, AGENT_ENV_REBUILD_ID, copy::AGENT_ENV_REBUILD);
+    let refresh = (ButtonKind::Secondary, AGENT_ENV_REFRESH_ID, copy::REFRESH.as_str());
+    let rebuild = (ButtonKind::Secondary, AGENT_ENV_REBUILD_ID, copy::AGENT_ENV_REBUILD.as_str());
     let controls = [
         badge(state, tone).into_any_element(),
         action_button(model, refresh, Action::Refresh, on_action),
@@ -44,7 +44,7 @@ fn snapshot_row(model: &AgentEnvironmentModel, on_action: &Handler) -> Div {
     ];
     label_actions_row(
         AGENT_ENV_SNAPSHOT_ID.into(),
-        copy::AGENT_ENV_FACT_SNAPSHOT,
+        copy::AGENT_ENV_FACT_SNAPSHOT.as_str(),
         &copy::ABOUT_ROW_AGENT_SNAPSHOT,
         controls,
     )
@@ -57,12 +57,12 @@ fn hosts_controls(
     on_action: &Handler,
 ) -> Vec<AnyElement> {
     let (state, tone) = match (requested, approved) {
-        (false, _) => (copy::AGENT_ENV_NO_HOSTS, BadgeTone::Neutral),
+        (false, _) => (copy::AGENT_ENV_NO_HOSTS.as_str(), BadgeTone::Neutral),
         (true, true) => (copy::agent_env_approval(true), BadgeTone::Success),
         (true, false) => (copy::agent_env_approval(false), BadgeTone::Warning),
     };
     let approve = model.approval_digest().map(|_| {
-        let button = (ButtonKind::Primary, AGENT_ENV_APPROVE_ID, copy::CONSENT_APPROVE);
+        let button = (ButtonKind::Primary, AGENT_ENV_APPROVE_ID, copy::CONSENT_APPROVE.as_str());
         action_button(model, button, Action::RequestApproval, on_action)
     });
     [badge(state, tone).into_any_element()].into_iter().chain(approve).collect()
@@ -70,10 +70,10 @@ fn hosts_controls(
 
 pub fn agent_environment_panel(model: &AgentEnvironmentModel, on_action: &Handler) -> AnyElement {
     let body = model.environment.ready().map(|(status, approval)| {
-        let prune = (ButtonKind::Danger, AGENT_ENV_PRUNE_ID, copy::AGENT_ENV_PRUNE);
+        let prune = (ButtonKind::Danger, AGENT_ENV_PRUNE_ID, copy::AGENT_ENV_PRUNE.as_str());
         let cache = label_actions_row(
             AGENT_ENV_CACHE_ID.into(),
-            copy::AGENT_ENV_CACHE,
+            copy::AGENT_ENV_CACHE.as_str(),
             &copy::ABOUT_ROW_AGENT_CACHE,
             [
                 badge(copy::scaled_bytes(status.cache.bytes.into()), BadgeTone::Neutral)
@@ -84,19 +84,22 @@ pub fn agent_environment_panel(model: &AgentEnvironmentModel, on_action: &Handle
         let requested = approval_rows(approval);
         let approval_row = label_actions_row(
             AGENT_ENV_HOSTS_ID.into(),
-            copy::AGENT_ENV_HOSTS_TITLE,
+            copy::AGENT_ENV_HOSTS_TITLE.as_str(),
             &copy::ABOUT_ROW_AGENT_HOSTS,
             hosts_controls(model, approval.approved, !requested.is_empty(), on_action),
         );
         let mut facts = vec![
-            (copy::AGENT_ENV_FACT_ENTRIES, status.cache.entries.to_string()),
-            (copy::AGENT_ENV_FACT_BUDGET, copy::scaled_bytes(status.cache.budget_bytes.into())),
+            (copy::AGENT_ENV_FACT_ENTRIES.as_str(), status.cache.entries.to_string()),
+            (
+                copy::AGENT_ENV_FACT_BUDGET.as_str(),
+                copy::scaled_bytes(status.cache.budget_bytes.into()),
+            ),
         ];
         if let Some(key) = &status.snapshot_key {
-            facts.insert(0, (copy::AGENT_ENV_FACT_KEY, escape_control(key)));
+            facts.insert(0, (copy::AGENT_ENV_FACT_KEY.as_str(), escape_control(key)));
         }
         if let Some(digest) = &approval.approval_digest {
-            facts.push((copy::AGENT_ENV_FACT_DIGEST, escape_control(digest)));
+            facts.push((copy::AGENT_ENV_FACT_DIGEST.as_str(), escape_control(digest)));
         }
         v_flex()
             .gap_2()

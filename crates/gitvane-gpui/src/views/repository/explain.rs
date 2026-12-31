@@ -85,7 +85,7 @@ impl RepositoryView {
             return;
         };
         let run = self.explain.start(target.clone());
-        let label = copy::job_explaining(&self.explain_target_label(&target));
+        let label = copy::job_explaining(self.explain_target_label(&target));
         let runtime = self.runtime.clone();
         let path = self.shown_path();
         let collected_from = backend.repository_clone(path.clone());
@@ -244,7 +244,7 @@ impl RepositoryView {
             return;
         }
         cx.notify();
-        let label = copy::job_explaining(&self.explain_target_label(&target));
+        let label = copy::job_explaining(self.explain_target_label(&target));
         let now = self.explain_basis_now(target);
         let (sender, receiver) = watch::channel(false);
         self.explain_cancel = Some(sender);
@@ -331,7 +331,7 @@ impl RepositoryView {
             return;
         };
         let text: String = answer.spans.iter().map(ExplainSpan::text).collect();
-        copy_to_clipboard(text, copy::COPIED_ANSWER, cx);
+        copy_to_clipboard(text, copy::COPIED_ANSWER.as_str(), cx);
     }
 
     fn ask_explain_again(&mut self, cx: &mut Context<Self>) {

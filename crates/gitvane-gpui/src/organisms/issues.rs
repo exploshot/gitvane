@@ -308,7 +308,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler, on_context: &Iss
                 .child(button(
                     ButtonKind::Primary,
                     ISSUE_DETAIL_START_ID,
-                    copy::ISSUE_START_WORK,
+                    copy::ISSUE_START_WORK.as_str(),
                     press(action_click(on_action, IssuesAction::StartWork(index))),
                 ))
                 .child(secondary_button(
@@ -319,7 +319,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler, on_context: &Iss
                 .children((!expanded).then(|| {
                     secondary_button(
                         ISSUE_DETAIL_OPEN_ID,
-                        copy::ISSUE_OPEN,
+                        copy::ISSUE_OPEN.as_str(),
                         action_click(on_action, IssuesAction::OpenIssue(index)),
                     )
                 }))
@@ -331,7 +331,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler, on_context: &Iss
                 .child(icon_button(
                     ISSUE_DETAIL_MORE_ID,
                     IconName::Ellipsis,
-                    copy::ISSUE_MORE_ACTIONS,
+                    copy::ISSUE_MORE_ACTIONS.as_str(),
                     IconButtonKind::Compact,
                     press(move |_, window, cx| on_menu(index, window.mouse_position(), cx)),
                 ))
@@ -396,7 +396,7 @@ pub fn issue_sources(
             issues_source_id,
             |choice| match choice {
                 IssuesAction::SetSource(origin) => IssueOrigin::label(origin),
-                _ => copy::ISSUES_SAVED_QUERIES,
+                _ => copy::ISSUES_SAVED_QUERIES.as_str(),
             },
             std::convert::identity,
             on_action,
@@ -495,18 +495,20 @@ pub fn issues_panel(
         IssuesBody::Withheld => div().into_any_element(),
         IssuesBody::Unavailable => notice(
             IconName::TriangleAlert,
-            copy::ISSUES_UNAVAILABLE,
+            copy::ISSUES_UNAVAILABLE.as_str(),
             copy::REMOTE_REPOSITORY_UNSUPPORTED,
         )
         .into_any_element(),
         IssuesBody::NoIssues => {
-            notice(IconName::Search, copy::ISSUES_NO_ISSUES, copy::ISSUES_NO_ISSUES_DETAIL)
+            notice(IconName::Search, copy::ISSUES_NO_ISSUES.as_str(), copy::ISSUES_NO_ISSUES_DETAIL)
                 .into_any_element()
         }
-        IssuesBody::Filtered(total) => {
-            notice(IconName::Search, copy::ISSUES_NO_RESULTS, copy::issues_filtered_detail(*total))
-                .into_any_element()
-        }
+        IssuesBody::Filtered(total) => notice(
+            IconName::Search,
+            copy::ISSUES_NO_RESULTS.as_str(),
+            copy::issues_filtered_detail(*total),
+        )
+        .into_any_element(),
         IssuesBody::Unconnected => div()
             .child(empty_state(copy::ISSUES_NO_CONNECTION, None, ISSUES_NOTICE_SELECTOR))
             .child(

@@ -68,10 +68,9 @@ impl FetchRemote {
     fn ask(self, question: &AutomaticFetchQuestion, cx: &mut App) {
         let allowed = AutomaticFetchChoice::Allowed { digest: question.digest.clone() };
         let answers = self
-            .answer(copy::FETCH_AUTOMATICALLY, allowed)
-            .beside(self.answer(copy::FETCH_ONLY_BY_HAND, AutomaticFetchChoice::ByHand));
-        let summary =
-            copy::automatic_fetch_question(&copy::home_relative(&self.path), &self.remote);
+            .answer(copy::FETCH_AUTOMATICALLY.as_str(), allowed)
+            .beside(self.answer(copy::FETCH_ONLY_BY_HAND.as_str(), AutomaticFetchChoice::ByHand));
+        let summary = copy::automatic_fetch_question(copy::home_relative(&self.path), &self.remote);
         let detail = copy::automatic_fetch_question_detail(question);
         let key = automatic_fetch_key(&self.common, &self.remote);
         self.messages.update(cx, |messages, cx| messages.ask(key, summary, detail, answers, cx));

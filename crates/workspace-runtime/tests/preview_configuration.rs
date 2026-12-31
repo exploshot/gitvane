@@ -666,7 +666,7 @@ fn a_start_script_is_part_of_the_recipe_and_leaves_missing_values_open() {
     assert_eq!(
         planned["services"][0]["open"],
         serde_json::json!({
-            "TOKEN": [{"name": "TOKEN", "secret": false}],
+            "TOKEN": [{"name": "TOKEN", "secret": true}],
             "URL": ["pg://app:", {"name": "DB_PASSWORD", "secret": true}, "@db"],
         })
     );

@@ -50,7 +50,7 @@ fn the_draft_belongs_to_one_pull_request() {
     assert!(bar.view_for(&other, true).comment_draft.is_empty());
     assert!(matches!(
         bar.apply(PullRequestBarAction::PostComment, &other, true),
-        PullRequestBarEffect::Refused(reason) if reason == copy::PR_COMMENT_EMPTY
+        PullRequestBarEffect::Refused(reason) if reason == copy::PR_COMMENT_EMPTY.as_str()
     ));
     assert_eq!(bar.view_for(&row, true).comment_draft, DRAFT);
 }

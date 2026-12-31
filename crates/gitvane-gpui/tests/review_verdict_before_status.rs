@@ -95,7 +95,10 @@ fn verdicts_are_submittable_before_the_status_stage_lands() {
     }
     let landed = model.apply_status(generation, status(HEAD, vec![ProviderReviewAction::Comment]));
     assert_eq!(landed, StatusEffect::Applied);
-    assert_eq!(model.verdict_block(ReviewVerdict::Approve), Some(copy::REVIEW_VERDICT_NOT_OFFERED));
+    assert_eq!(
+        model.verdict_block(ReviewVerdict::Approve),
+        Some(copy::REVIEW_VERDICT_NOT_OFFERED.as_str())
+    );
 }
 
 #[test]

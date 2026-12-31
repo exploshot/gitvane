@@ -143,7 +143,7 @@ impl RepositoryView {
         self.triage.focus_pending = true;
         let generation = self.triage.generation;
         self.spawn_tracked(
-            copy::JOB_OPENING_JIRA_TRIAGE,
+            copy::JOB_OPENING_JIRA_TRIAGE.as_str(),
             self.runtime.triage_connections(),
             cx,
             move |view, result, cx| {
@@ -218,7 +218,7 @@ impl RepositoryView {
             TriageAction::Mark { .. } => None,
         };
         let work = self.runtime.triage(connection, action.clone());
-        self.spawn_tracked(label, work, cx, move |view, result, cx| {
+        self.spawn_tracked(label.map(|text| text.as_str()), work, cx, move |view, result, cx| {
             if generation != view.triage.generation {
                 return;
             }
@@ -377,7 +377,7 @@ impl RepositoryView {
                     );
                     self.focus_search(TRIAGE_INPUT_ID, cx);
                     self.spawn_tracked(
-                        copy::JOB_LOADING_ISSUE_TRANSITIONS,
+                        copy::JOB_LOADING_ISSUE_TRANSITIONS.as_str(),
                         work,
                         cx,
                         move |view, result, cx| {
@@ -840,7 +840,7 @@ impl RepositoryView {
                                 .and_then(|validated| validated.issue_url(&issue.issue_id));
                         open_external(
                             url.map(Some),
-                            copy::ISSUE_OPEN_FAILED,
+                            copy::ISSUE_OPEN_FAILED.as_str(),
                             &this.messages,
                             None,
                             cx,
@@ -904,7 +904,8 @@ impl RepositoryView {
         let filters = &self.triage.filters;
         let mut bar = layout::wrap(layout::COMPACT).items_center();
         for (facet, label) in Facet::ALL.into_iter().zip(copy::TRIAGE_FILTER_NAMES) {
-            let selected = filters.selected.get(&facet).map_or(label, |item| item.label.as_str());
+            let selected =
+                filters.selected.get(&facet).map_or(label.as_str(), |item| item.label.as_str());
             let toggle =
                 move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
                     let open = &mut this.triage.filters.open;
@@ -1004,21 +1005,26 @@ impl RepositoryView {
         self.triage.links_revision = self.triage.links_revision.wrapping_add(1);
         let revision = self.triage.links_revision;
         let generation = self.triage.generation;
-        self.spawn_tracked(copy::JOB_LOADING_JIRA_LINKS, work, cx, move |view, result, cx| {
-            if generation != view.triage.generation || revision != view.triage.links_revision {
-                return;
-            }
-            match result {
-                Ok(links) => view.triage.links = links,
-                Err(error) => {
-                    if view.triage.links.is_none() {
-                        view.triage.links_connection = None;
-                    }
-                    view.report_read_error(copy::TRIAGE_PR_ERROR, &error, cx)
+        self.spawn_tracked(
+            copy::JOB_LOADING_JIRA_LINKS.as_str(),
+            work,
+            cx,
+            move |view, result, cx| {
+                if generation != view.triage.generation || revision != view.triage.links_revision {
+                    return;
                 }
-            }
-            cx.notify();
-        });
+                match result {
+                    Ok(links) => view.triage.links = links,
+                    Err(error) => {
+                        if view.triage.links.is_none() {
+                            view.triage.links_connection = None;
+                        }
+                        view.report_read_error(copy::TRIAGE_PR_ERROR, &error, cx)
+                    }
+                }
+                cx.notify();
+            },
+        );
     }
 
     fn triage_section(
@@ -1144,7 +1150,7 @@ impl RepositoryView {
                         .flex_wrap()
                         .child(secondary_button(
                             "jira-start",
-                            copy::ISSUE_START_WORK,
+                            copy::ISSUE_START_WORK.as_str(),
                             cx.listener(|this, _, _, cx| {
                                 if this.issues.write_busy {
                                     return;
@@ -1189,7 +1195,7 @@ impl RepositoryView {
                     if crate::model::is_browsable(key) {
                         open_external(
                             Ok(Some(key.to_owned())),
-                            copy::ISSUE_OPEN_FAILED,
+                            copy::ISSUE_OPEN_FAILED.as_str(),
                             &view.messages,
                             None,
                             cx,
@@ -1201,7 +1207,7 @@ impl RepositoryView {
                             key.to_owned(),
                         );
                         view.spawn_tracked(
-                            copy::JOB_OPENING_ISSUE,
+                            copy::JOB_OPENING_ISSUE.as_str(),
                             opening,
                             cx,
                             |view, outcome, cx| {

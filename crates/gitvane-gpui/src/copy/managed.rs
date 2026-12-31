@@ -1,108 +1,16 @@
+use super::scaled_bytes;
+use super::{
+    AGENT_BACKEND_HOST, AGENT_BACKEND_MICRO_VM, AGENT_BACKEND_NONE, LAYER_BYTES_LABEL,
+    LAYER_DIGEST_LABEL, LAYER_REVISION_LABEL,
+};
+
 use crate::model::ManagedPage;
 use crate::symbols::GUEST_LAYER_DETAIL_SEPARATOR;
 use shared_types::agent_runtime::IsolationClass;
 use workspace_runtime::guest_layers;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 
-pub const MANAGED_EMPTY: &str = "Nothing configured";
-pub const MANAGED_RETRY: &str = "Retry";
-pub const MANAGED_LOAD_FAILED: &str = "The managed settings could not be loaded";
-pub const MANAGED_MUTATION_FAILED: &str = "The managed setting could not be changed";
-pub const JOB_LOADING_MANAGED: &str = "Loading managed settings";
-pub const JOB_CHANGING_MANAGED: &str = "Saving managed setting";
-pub const ACTION_DISCONNECT: &str = "Disconnect";
-pub const ACTION_ENABLE: &str = "Enable";
-pub const ACTION_DISABLE: &str = "Disable";
-pub const ACTION_REMOVE: &str = "Remove";
-pub const ACTION_REVOKE: &str = "Revoke";
-pub const ACTION_ACTIVATE: &str = "Activate";
-pub const MODEL_READY: &str = "Ready";
-pub const MODEL_SIGNED_IN: &str = "Signed in";
-pub const MODEL_SIGNED_OUT: &str = "Signed out";
-pub const MODEL_UNREACHABLE: &str = "Unreachable";
-pub const MODEL_UNAVAILABLE: &str = "Unavailable";
-pub const MODEL_CHECKING: &str = "Checking";
-pub const VALUE_UNSET: &str = "Not set";
-pub const MANAGED_COMMAND_VIEW_ONLY: &str = "This command runs in the settings view";
-pub const LAYER_ACTIVE: &str = "active";
-pub const LAYER_INACTIVE: &str = "inactive";
-pub const LAYER_CORRUPT: &str = "corrupt";
-pub const LAYER_INCOMPATIBLE: &str = "incompatible";
-pub const ABOUT_NAME: &str = "Application";
-pub const APPLICATION_NAME: &str = "GitVane";
-pub const LAYER_UNVERIFIED: &str = "Unverified";
-pub const LAYER_NAME: &str = "Layer name";
-pub const LAYER_SOURCE: &str = "Package source";
-pub const LAYER_SOURCE_PACKAGES: &str = "Packages";
-pub const LAYER_SOURCE_FLAKE: &str = "Flake";
-pub const LAYER_PACKAGES: &str = "Nixpkgs attributes";
-pub const LAYER_PACKAGES_PLACEHOLDER: &str = "ripgrep fd";
-pub const LAYER_FLAKE: &str = "Flake reference";
-pub const LAYER_FLAKE_PLACEHOLDER: &str = "nixpkgs#ripgrep";
-pub const LAYER_NEW: &str = "New layer";
-pub const LAYERS_GROUP: &str = "Layers";
-pub const LAYER_BUILD: &str = "Build layer";
-pub const LAYER_REFRESH: &str = "Refresh layers";
-pub const LAYER_BUILD_FAILED: &str = "The guest layer could not be built";
-pub const LAYER_RESOURCES_UNAVAILABLE: &str = "The packaged build resources are unavailable";
-pub const JOB_BUILDING_LAYER: &str = "Building guest layer";
-pub const JOB_REFRESHING_LAYERS: &str = "Reading user layers";
-pub const AGENT_BACKEND_DIRECT: &str = "Runs directly";
-pub const LAYER_DIGEST_LABEL: &str = "Local digest";
-pub const LAYER_BYTES_LABEL: &str = "Bytes";
-pub const LAYER_REVISION_LABEL: &str = "Built against nixpkgs";
-pub const ABOUT_VERSION: &str = "Version";
-pub const ABOUT_DATA_DIRECTORY: &str = "Data directory";
-pub const ABOUT_SETTINGS_FILE: &str = "Settings file";
-pub const ABOUT_SCHEMA: &str = "Store schema";
-pub const STORAGE_FILE: &str = "Cache file";
-pub const STORAGE_GRAPH_ROWS: &str = "Commit graph cache rows";
-pub const STORAGE_VIEW_ROWS: &str = "Worktree view state rows";
-pub const STORAGE_SETTINGS_ROWS: &str = "Settings rows";
-pub const STORAGE_SESSION_ROWS: &str = "Saved session records";
-pub const STORAGE_REFRESH_TITLE: &str = "Cache database";
-pub const STORAGE_REFRESH: &str = "Refresh";
-pub const STORAGE_UNAVAILABLE: &str = "The cache database is not open";
-pub const JOB_REFRESHING_STORAGE: &str = "Reading storage identity";
-pub const TOKEN_PERSONAL: &str = "Personal access token";
-pub const TOKEN_OAUTH: &str = "OAuth";
-pub const UNAVAILABLE_ACCOUNT: &str = "unavailable";
-
-pub const ENGINE_CONSENT_EMPTY: &str = "No remote deployments are approved";
-pub const ENGINE_NO_REPOSITORY: &str = "No repository is open";
-pub const ENGINE_REMOTE_UNAVAILABLE: &str = "Remote deployments are unavailable";
-pub const ENGINE_REMOTE_UNAVAILABLE_HINT: &str = "The remote runtime is not running";
-pub const ENGINE_REPOSITORY: &str = "Repository";
-pub const ENGINE_PATH: &str = "Path";
-pub const ENGINE_BRANCH: &str = "Branch";
-pub const ENGINE_REVOKE_TITLE: &str = "Revoke deployment approval for";
-pub const ENGINE_REVOKE_WARNING: &str = "The next connect to this host will ask for approval again before GitVane deploys its remote daemon.";
-pub const ENGINE_REVOKE_CONFIRM: &str = "Revoke approval";
-pub const ENGINE_CONSENT_GRANTED: &str = "Approved";
-pub const ENGINE_CONSENT_PROXY_COMMAND: &str = "SSH proxy command";
-pub const ENGINE_CONSENT_PROXY_JUMP: &str = "SSH jump host";
-pub const ENGINE_CONSENT_BUILD: &str = "Build";
 pub const ENGINE_DETAIL_SEPARATOR: &str = "\n";
-pub const ENGINE_FETCHED: &str = "Fetched";
-pub const ENGINE_PUSHED: &str = "Pushed";
-pub const ENGINE_LOCAL_OID: &str = "Local commit";
-pub const ENGINE_ADVERTISED_OID: &str = "Advertised remote commit";
-pub const ENGINE_REMOTE_OID: &str = "Remote commit after push";
-pub const JOB_LOADING_AGENT_STATUS: &str = "Checking agent CLIs";
-pub const AGENT_STATUS_LOAD_FAILED: &str = "The agent status could not be loaded";
-pub const JOB_LOADING_SNAPSHOT_USAGE: &str = "Measuring offline storage";
-pub const SNAPSHOT_USAGE_LOAD_FAILED: &str = "The offline storage usage could not be measured";
-pub const SNAPSHOT_USAGE_TITLE: &str = "Offline storage used";
-pub const AGENT_CLI_MISSING: &str = "missing";
-pub const AGENT_CLI_UNKNOWN: &str = "not checked";
-pub const AGENT_CLI_GUEST_MISSING: &str = "missing in guest";
-pub const AGENT_BACKEND_TITLE: &str = "Isolation in use";
-pub const AGENT_BACKEND_MICRO_VM: &str = "Guest microVM";
-pub const AGENT_BACKEND_HOST: &str = "On this computer";
-pub const AGENT_BACKEND_NONE: &str = "None available";
-pub const AGENT_MCP_TITLE: &str = "MCP endpoint";
-pub const AGENT_MCP_AVAILABLE: &str = "Available";
-pub const AGENT_MCP_UNAVAILABLE: &str = "Unavailable";
 
 pub fn arrow(from: &str, to: &str) -> String {
     format!("{from} -> {to}")
@@ -115,46 +23,27 @@ pub fn consent_destination(user: Option<&str>, host: &str, port: u16) -> String 
     }
 }
 
-pub fn page_label(page: ManagedPage) -> &'static str {
+pub fn page_label(page: ManagedPage) -> ::texts::Caption {
     match page {
-        ManagedPage::GitAccounts => "Accounts & trackers",
-        ManagedPage::TeamSpace => "Team space",
-        ManagedPage::ModelProviders => "Model providers",
-        ManagedPage::AiHelp => "AI help",
-        ManagedPage::GuestImage => "Guest image",
-        ManagedPage::UserLayers => "Guest layers",
-        ManagedPage::EngineRemotes => "Engine and remotes",
-        ManagedPage::RepositoryAccess => "Repository access",
-        ManagedPage::Companion => "Companion",
-        ManagedPage::About => "About and storage",
+        ManagedPage::GitAccounts => super::MANAGED_PAGE_ACCOUNTS.into(),
+        ManagedPage::TeamSpace => super::MANAGED_PAGE_TEAM.into(),
+        ManagedPage::ModelProviders => super::MANAGED_PAGE_MODELS.into(),
+        ManagedPage::AiHelp => super::MANAGED_PAGE_AI.into(),
+        ManagedPage::GuestImage => super::MANAGED_PAGE_IMAGE.into(),
+        ManagedPage::UserLayers => super::MANAGED_PAGE_LAYERS.into(),
+        ManagedPage::EngineRemotes => super::MANAGED_PAGE_ENGINE.into(),
+        ManagedPage::RepositoryAccess => super::MANAGED_PAGE_ACCESS.into(),
+        ManagedPage::Companion => "Companion".into(),
+        ManagedPage::About => super::MANAGED_PAGE_ABOUT.into(),
     }
 }
-pub const MANAGED_TASK_FAILED: &str = "Managed settings task failed";
-pub const JOB_FETCHING_GUEST_LAYER: &str = "Fetching guest layer";
-pub const GUEST_IMAGE_LICENCES: &str = "Licences and sources";
-pub const GUEST_IMAGE_FETCH_FAILED: &str = "The guest image could not be fetched";
-pub const GUEST_LAYER_FETCH_FAILED: &str = "The guest layer could not be fetched";
-pub const JOB_REMOVING_GUEST_LAYER: &str = "Removing guest layer";
-pub const JOB_REMOVING_ALL_GUEST_LAYERS: &str = "Removing all guest layers";
-pub const JOB_PRUNING_GUEST_LAYERS: &str = "Freeing unused guest cache";
-pub const JOB_REFRESHING_GUEST_LAYERS: &str = "Reading guest layers";
-pub const GUEST_LAYER_FETCH: &str = "Fetch";
-pub const GUEST_LAYER_UPDATE: &str = "Update";
-pub const GUEST_LAYER_PRUNE: &str = "Free unused cache";
-pub const GUEST_LAYER_REMOVE_ALL: &str = "Remove all";
-pub const GUEST_LAYER_ABSENT: &str = "Absent";
-pub const GUEST_LAYER_FETCHING: &str = "Fetching";
-pub const GUEST_LAYER_INSTALLED: &str = "Installed";
-pub const GUEST_LAYER_UPDATE_NEEDED: &str = "Update needed";
-pub const GUEST_LAYER_MISSING: &str = "The guest layer status is missing";
-pub const GUEST_LAYER_ALL_TITLE: &str = "All layers";
-pub const GUEST_LAYER_LABELS: [(&str, &str); 6] = [
-    (guest_layers::BASE_LAYER_NAME, "Base image"),
-    (guest_layers::CODEX_LAYER_NAME, "Codex"),
-    (guest_layers::CLAUDE_CODE_LAYER_NAME, "Claude Code, downloaded from Anthropic"),
-    (guest_layers::RUST_TOOLCHAIN_LAYER_NAME, "Rust toolchain"),
-    (guest_layers::NIX_BUILDER_LAYER_NAME, "Nix builder"),
-    (guest_layers::ANTIGRAVITY_LAYER_NAME, "Antigravity launcher"),
+pub const GUEST_LAYER_LABELS: [(&str, ::texts::Caption); 6] = [
+    (guest_layers::BASE_LAYER_NAME, ::texts::Caption::Key(super::GUEST_LABEL_BASE)),
+    (guest_layers::CODEX_LAYER_NAME, ::texts::Caption::Plain("Codex")),
+    (guest_layers::CLAUDE_CODE_LAYER_NAME, ::texts::Caption::Key(super::GUEST_LABEL_CLAUDE)),
+    (guest_layers::RUST_TOOLCHAIN_LAYER_NAME, ::texts::Caption::Key(super::GUEST_LABEL_RUST)),
+    (guest_layers::NIX_BUILDER_LAYER_NAME, ::texts::Caption::Key(super::GUEST_LABEL_NIX)),
+    (guest_layers::ANTIGRAVITY_LAYER_NAME, ::texts::Caption::Key(super::GUEST_LABEL_ANTIGRAVITY)),
 ];
 
 const DIGEST_ALGORITHM_PREFIX: &str = "sha256:";
@@ -172,7 +61,7 @@ pub fn guest_layer_detail(
     let digest = bare_digest(digest);
     let version = version.filter(|version| bare_digest(version) != digest);
     [
-        version.map(|version| format!("version {version}")),
+        version.map(super::guest_layer_version),
         installed.or(shipped).map(|bytes| scaled_bytes(u128::from(bytes))),
     ]
     .into_iter()
@@ -209,32 +98,12 @@ pub fn agent_cli_option(option: &str, status: Option<&str>) -> String {
     }
 }
 
-pub fn agent_backend_detail(backend: Option<IsolationClass>) -> &'static str {
+pub fn agent_backend_detail(backend: Option<IsolationClass>) -> ::texts::Text {
     match backend {
         Some(IsolationClass::MicroVm) => AGENT_BACKEND_MICRO_VM,
         Some(IsolationClass::Host) => AGENT_BACKEND_HOST,
         None => AGENT_BACKEND_NONE,
     }
-}
-
-const BYTE_UNITS: [&str; 3] = ["KiB", "MiB", "GiB"];
-const BYTE_UNIT_STEP: u128 = 1024;
-const BYTE_DECIMAL_SCALE: f64 = 10.0;
-
-pub fn scaled_bytes(bytes: u128) -> String {
-    if bytes < BYTE_UNIT_STEP {
-        return format!("{bytes} B");
-    }
-    let step = BYTE_UNIT_STEP as f64;
-    let mut value = bytes as f64;
-    for unit in BYTE_UNITS {
-        value /= step;
-        let rounded = (value * BYTE_DECIMAL_SCALE).round() / BYTE_DECIMAL_SCALE;
-        if rounded < step {
-            return format!("{rounded:.1} {unit}");
-        }
-    }
-    format!("{:.1} TiB", value / step)
 }
 
 pub fn snapshot_usage_total(usage: &PullRequestSnapshotUsage) -> String {
@@ -245,9 +114,7 @@ pub fn snapshot_usage_total(usage: &PullRequestSnapshotUsage) -> String {
 pub fn snapshot_usage_split(usage: &PullRequestSnapshotUsage) -> String {
     let snapshots = scaled_bytes(u128::from(usage.store_bytes));
     match usage.sandbox_bytes.map(u128::from) {
-        Some(sandbox) => {
-            format!("Snapshots {snapshots}, review repositories {}", scaled_bytes(sandbox))
-        }
-        None => format!("Snapshots {snapshots}"),
+        Some(sandbox) => super::snapshot_split(snapshots, scaled_bytes(sandbox)),
+        None => super::snapshot_only(snapshots),
     }
 }

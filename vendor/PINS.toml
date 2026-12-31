@@ -30,9 +30,10 @@ rev = "7591a35eced761e3613c01e71ff04c10129dae1a"
 licence = "Apache-2.0"
 registry_sha256 = "45bbfdba0efa392190f2fd446ec311325302eb047d5ce45dc1bcf189cb18f5eb"
 removed_dirs = ["tests/"]
-local_patch = "tree-sitter requirement 0.26.13 raised to 0.27.0 to share the workspace links = tree-sitter pin; search_match and search_match_active theme colours; Input drops the focus_ring_style glow and keeps the 1px focused border; highlighter gains C# language support with a vendored C# highlights query and the Rust highlights query is adjusted; the TypeScript highlights query is loaded with include_str!; highlighter, C# query, Input and editor carry per-language syntax themes and fresh per-side captures; JavaScript and TSX append a vendored JSX tag, attribute and fragment query; a specific capture replaces a plain variable or locals capture of the same node, and the JavaScript, TypeScript and C# queries name constants, types, properties and query keywords README links without a target here are plain text."
+local_patch = "tree-sitter requirement 0.26.13 raised to 0.27.0 to share the workspace links = tree-sitter pin; search_match and search_match_active theme colours; Input drops the focus_ring_style glow and keeps the 1px focused border; highlighter gains C# language support with a vendored C# highlights query and the Rust highlights query is adjusted; the TypeScript highlights query is loaded with include_str!; highlighter, C# query, Input and editor carry per-language syntax themes and fresh per-side captures; JavaScript and TSX append a vendored JSX tag, attribute and fragment query; a specific capture replaces a plain variable or locals capture of the same node, and the JavaScript, TypeScript and C# queries name constants, types, properties and query keywords README links without a target here are plain text. German texts in locales/de.yml."
 
 [crate.patched_files]
+"locales/de.yml" = "297e44c8ef84d2b14c7677d6e4ccfc68e54f4aa9cdb3ec6b9f4dc70d90ec3ff1"
 "README.md" = "70610ca1ff4053e33104c8de224ac9077fee049b06164dcbec752229f30fd692"
 "Cargo.toml" = "0e7ecfeec142ad7aa75713244ba86266bcddf3d35692e5415d6d2d0c58066fc9"
 "rustfmt.toml" = "f32d2f03b3f4b1e295c79ed49d543f1205c7dac7c3dc74f05a5a27af4fea0584"

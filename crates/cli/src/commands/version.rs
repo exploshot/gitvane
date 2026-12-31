@@ -1,3 +1,4 @@
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use clap::ValueEnum;
@@ -10,10 +11,6 @@ use serde::Serialize;
 use shared_types::app_update::UpdateChannel;
 
 const COMMAND: &str = "version";
-const LOCAL_BUILD: &str = "local build without a release tag; no version check is made";
-const UP_TO_DATE: &str = "this is the newest version";
-const NOT_PUBLISHED: &str = "no releases are published";
-const WAITS_FOR_STABLE: &str = "the next stable version is offered when it is newer than this beta";
 
 fn channel_name(channel: UpdateChannel) -> &'static str {
     match channel {
@@ -38,12 +35,14 @@ fn way_text(way: &UpdateWay) -> String {
         UpdateWay::DiskImage(address)
         | UpdateWay::DebianPackage(address)
         | UpdateWay::ReleasePage(address) => address.clone(),
-        UpdateWay::NixStore => NIX_RUNNABLE_UPDATES
-            .into_iter()
-            .chain([NIX_FLAKE_INPUT_UPDATE])
-            .map(|(how, command)| format!("{how}: {command}"))
-            .collect::<Vec<_>>()
-            .join("\n"),
+        UpdateWay::NixStore => {
+            [copy::VERSION_NIX_RUN, copy::VERSION_NIX_PROFILE, copy::VERSION_NIX_INPUT]
+                .into_iter()
+                .zip(NIX_RUNNABLE_UPDATES.into_iter().chain([NIX_FLAKE_INPUT_UPDATE]))
+                .map(|(how, (_, command))| format!("{how}: {command}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
     }
 }
 
@@ -97,12 +96,14 @@ async fn check_line(
     report: &mut Version,
 ) -> Result<String, Failure> {
     Ok(match check_for_update(tag, channel).await? {
-        UpdateCheck::UpToDate if awaits_stable(channel, tag) => WAITS_FOR_STABLE.to_owned(),
-        UpdateCheck::UpToDate => UP_TO_DATE.to_owned(),
-        UpdateCheck::NotPublished => NOT_PUBLISHED.to_owned(),
+        UpdateCheck::UpToDate if awaits_stable(channel, tag) => {
+            copy::VERSION_WAITS_FOR_STABLE.to_string()
+        }
+        UpdateCheck::UpToDate => copy::VERSION_NEWEST.to_string(),
+        UpdateCheck::NotPublished => copy::VERSION_NONE_PUBLISHED.to_string(),
         UpdateCheck::Available(update) => {
             let way = way_text(&update.way);
-            let line = format!("{} available: {way}", update.version);
+            let line = copy::version_available(&update.version, &way);
             report.available = Some(update.version);
             report.way = Some(way);
             line
@@ -127,14 +128,18 @@ pub async fn run(
     if check || channel.is_some() || automatic.is_some() {
         let choices = choices(channel, automatic)?;
         report.automatic = Some(choices.automatic);
-        let checking = if choices.automatic { "on" } else { "off" };
-        text.push_str(&format!("checking for new versions: {checking}\n"));
+        let checking = match choices.automatic {
+            true => copy::VERSION_CHECKING_ON,
+            false => copy::VERSION_CHECKING_OFF,
+        };
+        text.push_str(&format!("{checking}\n"));
         let line = match RELEASE_TAG {
-            None => check.then(|| LOCAL_BUILD.to_owned()),
+            None => check.then(|| copy::VERSION_LOCAL_BUILD.to_string()),
             Some(tag) => {
                 let channel = update_channel(choices.saved_channel, tag);
                 report.channel = Some(channel);
-                text.push_str(&format!("channel: {}\n", channel_name(channel)));
+                text.push_str(&copy::version_channel(channel_name(channel)));
+                text.push('\n');
                 match check {
                     true => Some(check_line(tag, channel, &mut report).await?),
                     false => None,

@@ -146,14 +146,14 @@ fn rows(
         );
         rows.push(row(
             id,
-            format!("{} {}", copy::PREVIEW_SETUP_DOCKERFILE, image.image),
+            copy::preview_setup_dockerfile(&image.image),
             &copy::ABOUT_PREVIEW_DOCKERFILE,
             layout::inline(layout::NORMAL)
                 .children(
                     image
                         .found_in
                         .as_ref()
-                        .map(|file| muted_text(format!("{} {file}", copy::PREVIEW_SETUP_FOUND_IN))),
+                        .map(|file| muted_text(copy::preview_setup_found_in(file))),
                 )
                 .child(control),
         ));
@@ -218,7 +218,7 @@ pub fn preview_setup_dialog(
         )
         .cancel(
             &send,
-            [PR_PREVIEW_SETUP_CLOSE_ID, copy::CANCEL],
+            [PR_PREVIEW_SETUP_CLOSE_ID, copy::CANCEL.as_str()],
             PreviewSetupAction::Close,
             button(
                 ButtonKind::Primary,

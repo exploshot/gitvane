@@ -104,7 +104,7 @@ pub fn workspace_tab(
         _ => theme::TAB_MAX_WIDTH_PX,
     };
     let unavailable = matches!(status, TabStatus::Unavailable);
-    let close_label = format!("{}{}", copy::TAB_CLOSE_PREFIX, props.label);
+    let close_label = copy::tab_close(&props.label);
     let tab_hint = props.label.clone();
     let show_label = props.width_px >= theme::TAB_LABEL_COLLAPSE_WIDTH_PX;
     let show_pills = props.width_px >= theme::TAB_PILLS_COLLAPSE_WIDTH_PX;

@@ -101,12 +101,12 @@ impl ReviewView {
             match outcome {
                 Ok(listed) => {
                     if view.commits.settle(&head, listed) {
-                        view.explain_closed_commit(copy::REVIEW_COMMIT_GONE, cx);
+                        view.explain_closed_commit(copy::REVIEW_COMMIT_GONE.as_str(), cx);
                         view.show_all_changes(cx);
                     }
                     view.load_commit_marks(head, cx);
                 }
-                Err(error) => view.report(copy::REVIEW_COMMITS_FAILED, &error, cx),
+                Err(error) => view.report(copy::REVIEW_COMMITS_FAILED.as_str(), &error, cx),
             }
             cx.notify();
         });
@@ -124,7 +124,7 @@ impl ReviewView {
         self.spawn_tracked(None, loading, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(loaded) => view.commits.marks.apply(&load.snapshot, loaded),
-                Err(error) => view.report(copy::AGENT_MARKS_LOAD_FAILED, &error, cx),
+                Err(error) => view.report(copy::AGENT_MARKS_LOAD_FAILED.as_str(), &error, cx),
             }
             cx.notify();
         });
@@ -145,7 +145,7 @@ impl ReviewView {
             match self.commits.ask(index, checkout, range) {
                 Ok(opening) => opening,
                 Err(refusal) => {
-                    return self.explain_closed_commit(refusal_line(refusal), cx);
+                    return self.explain_closed_commit(refusal_line(refusal).as_str(), cx);
                 }
             };
         reveal_row(&self.commit_scroll, index, theme::sized(theme::REVIEW_COMMIT_ROW_HEIGHT_PX));
@@ -161,7 +161,7 @@ impl ReviewView {
             runtime.review_files(path, parent, sha).await
         };
         self.spawn_tracked(
-            copy::JOB_LOADING_REVIEW_FILES,
+            copy::JOB_LOADING_REVIEW_FILES.as_str(),
             loading,
             cx,
             move |view, outcome, cx| {
@@ -182,7 +182,7 @@ impl ReviewView {
                     Ok(false) => {}
                     Err(error) => {
                         view.commits.abandon(&asked);
-                        view.report(copy::REVIEW_FILES_FAILED, &error, cx);
+                        view.report(copy::REVIEW_FILES_FAILED.as_str(), &error, cx);
                     }
                 }
                 if view.commits.idle() && view.mode == ReviewMode::Files {
@@ -194,7 +194,7 @@ impl ReviewView {
     }
 
     pub(super) fn refuse_commit_switch(&mut self, cx: &mut Context<Self>) -> bool {
-        self.draft_saving() && self.refuse_open_edit(copy::REVIEW_COMMIT_OPEN_FAILED, cx)
+        self.draft_saving() && self.refuse_open_edit(copy::REVIEW_COMMIT_OPEN_FAILED.as_str(), cx)
     }
 
     pub(super) fn step_commit(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -231,34 +231,39 @@ impl ReviewView {
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         let loading =
             self.runtime.review_file_diff(path.clone(), parent, sha.clone(), file, previous);
-        self.spawn_tracked(copy::JOB_LOADING_REVIEW_DIFF, loading, cx, move |view, outcome, cx| {
-            if view.commits.shown().is_none_or(|shown| shown.request.sha != sha) {
-                return;
-            }
-            let read = outcome.and_then(|file| {
-                file.ok_or_else(|| Error::Validation {
-                    reason: copy::REVIEW_LOCAL_DIFF_MISSING.to_owned(),
-                })
-            });
-            match view.commits.diff.apply(generation, read.map(|file| vec![file])) {
-                DiffEffect::Applied => {
-                    view.load_images(path.clone(), generation, DiffSlot::Commit, cx);
-                    view.load_uassets(path.clone(), generation, DiffSlot::Commit, cx);
-                    view.load_sounds(path.clone(), generation, DiffSlot::Commit, cx);
-                    view.load_sources(path, DiffSlot::Commit, cx);
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_DIFF.as_str(),
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if view.commits.shown().is_none_or(|shown| shown.request.sha != sha) {
+                    return;
                 }
-                DiffEffect::Failed(detail) => {
-                    push_note(&view.messages, copy::REVIEW_DIFF_FAILED, Some(detail), cx)
+                let read = outcome.and_then(|file| {
+                    file.ok_or_else(|| Error::Validation {
+                        reason: copy::REVIEW_LOCAL_DIFF_MISSING.to_owned(),
+                    })
+                });
+                match view.commits.diff.apply(generation, read.map(|file| vec![file])) {
+                    DiffEffect::Applied => {
+                        view.load_images(path.clone(), generation, DiffSlot::Commit, cx);
+                        view.load_uassets(path.clone(), generation, DiffSlot::Commit, cx);
+                        view.load_sounds(path.clone(), generation, DiffSlot::Commit, cx);
+                        view.load_sources(path, DiffSlot::Commit, cx);
+                    }
+                    DiffEffect::Failed(detail) => {
+                        push_note(&view.messages, copy::REVIEW_DIFF_FAILED, Some(detail), cx)
+                    }
+                    _ => {}
                 }
-                _ => {}
-            }
-            cx.notify();
-        });
+                cx.notify();
+            },
+        );
         cx.notify();
     }
 }
 
-fn refusal_line(refusal: CommitRefusal) -> &'static str {
+fn refusal_line(refusal: CommitRefusal) -> ::texts::Text {
     match refusal {
         CommitRefusal::Unlinked => copy::REVIEW_COMMIT_UNLINKED,
         CommitRefusal::NoBase => copy::REVIEW_COMMIT_NO_BASE,

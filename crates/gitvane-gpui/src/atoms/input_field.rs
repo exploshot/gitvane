@@ -50,7 +50,7 @@ impl RenderOnce for ClearField {
             icon_button(
                 format!("{SEARCH_FIELD_CLEAR_ID_PREFIX}{}", state.entity_id().as_u64()),
                 IconName::X,
-                copy::SEARCH_FIELD_CLEAR,
+                copy::SEARCH_FIELD_CLEAR.as_str(),
                 IconButtonKind::Compact,
                 press(move |_, window, cx| {
                     state.update(cx, |state, cx| {

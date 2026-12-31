@@ -93,7 +93,7 @@ pub struct DashboardView {
     queue_focus_taken: bool,
     reported_failure: Option<String>,
     reported_failures: HashSet<String>,
-    reported_watch_failures: BTreeMap<String, (&'static str, String)>,
+    reported_watch_failures: BTreeMap<String, (::texts::Text, String)>,
     pull_requests: Option<Entity<PullRequestPanel>>,
     row_focus: FocusRing,
     remote: Option<Arc<RemoteRuntime>>,
@@ -268,13 +268,13 @@ impl DashboardView {
         self.runtime.follow_snapshot();
         if model.recent_failure != self.reported_failure {
             if let Some(failure) = &model.recent_failure {
-                self.report(copy::RECENT_FAILED, Some(failure.clone()), cx);
+                self.report(copy::RECENT_FAILED.as_str(), Some(failure.clone()), cx);
             }
             self.reported_failure = model.recent_failure.clone();
         }
         for (source, reported) in &model.watch_failures {
             if self.reported_watch_failures.get(source) != Some(reported) {
-                self.report(reported.0, Some(reported.1.clone()), cx);
+                self.report(reported.0.as_str(), Some(reported.1.clone()), cx);
             }
         }
         self.reported_watch_failures = model.watch_failures.clone();
@@ -299,7 +299,7 @@ impl DashboardView {
                 let finished =
                     self.jobs.update(cx, |jobs, cx| jobs.finish(id, JobOutcome::Finished, cx));
                 if let Err(error) = finished {
-                    self.report(copy::JOB_UNTRACKED, Some(error.to_string()), cx);
+                    self.report(copy::JOB_UNTRACKED.as_str(), Some(error.to_string()), cx);
                 }
             }
             (true, _) | (false, None) => {}
@@ -314,25 +314,25 @@ impl DashboardView {
             .flat_map(|row| {
                 let restore = match row.state.unavailable_reason() {
                     Some(UnavailableReason::RestoreFailed(failure)) => {
-                        Some((copy::RESTORE_REPORTED, failure.detail.clone()))
+                        Some((copy::RESTORE_REPORTED.as_str(), failure.detail.clone()))
                     }
                     Some(UnavailableReason::RestoreTimedOut) => {
-                        Some((copy::RESTORE_REPORTED, copy::RESTORE_TIMED_OUT.to_owned()))
+                        Some((copy::RESTORE_REPORTED.as_str(), copy::RESTORE_TIMED_OUT.to_owned()))
                     }
                     Some(UnavailableReason::StatusUnavailable(failure)) => {
-                        Some((copy::STATUS_READ_FAILED, failure_detail(failure)))
+                        Some((copy::STATUS_READ_FAILED.as_str(), failure_detail(failure)))
                     }
                     _ => None,
                 };
                 let refresh = match &row.state {
                     RowState::Stale { cause: StaleCause::Failed(failure), .. } => {
-                        Some((copy::STATUS_READ_FAILED, failure_detail(failure)))
+                        Some((copy::STATUS_READ_FAILED.as_str(), failure_detail(failure)))
                     }
                     _ => None,
                 };
                 let operations = row.state.report().and_then(|report| {
                     let failure = report.operations_failure.as_ref()?;
-                    Some((copy::OPERATION_READ_FAILED, failure_detail(failure)))
+                    Some((copy::OPERATION_READ_FAILED.as_str(), failure_detail(failure)))
                 });
                 restore
                     .into_iter()
@@ -347,6 +347,13 @@ impl DashboardView {
             }
         }
         self.reported_failures = failed.into_iter().map(|(_, detail)| detail).collect();
+    }
+
+    pub(crate) fn rebuild_texts(&mut self, cx: &mut Context<Self>) {
+        self.rebuild(cx);
+        if let Some(panel) = &self.pull_requests {
+            panel.update(cx, |panel, cx| panel.reload(false, cx));
+        }
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
@@ -480,14 +487,16 @@ impl DashboardView {
                             report_dropped_pin(dropped, &this, &messages, cx);
                             runtime.refresh()
                         }
-                        Err(error) => Notice::failure(copy::CLONE_RECORD_FAILED, &error)
+                        Err(error) => Notice::failure(copy::CLONE_RECORD_FAILED.as_str(), &error)
                             .deliver(&messages, cx),
                     }
                 }
                 let accounts = Some(accounts_action(this));
                 deliver_unsuccessful_clone(&messages, completion, accounts, transport, cx);
             }
-            Err(error) => Notice::failure(copy::CLONE_START_FAILED, &error).deliver(&messages, cx),
+            Err(error) => {
+                Notice::failure(copy::CLONE_START_FAILED.as_str(), &error).deliver(&messages, cx)
+            }
         })
         .detach();
     }
@@ -556,12 +565,12 @@ impl DashboardView {
             }
             Err(error) if is_outcome_unknown(&error) => {
                 settle_clone_job(&jobs, &messages, id, JobOutcome::Failed, None, cx);
-                Notice::reopen(copy::outcome_unknown(copy::JOB_CLONING), None)
+                Notice::reopen(copy::outcome_unknown(copy::JOB_CLONING.as_str()), None)
                     .deliver(&messages, cx);
             }
             Err(error) => {
                 settle_clone_job(&jobs, &messages, id, JobOutcome::Failed, None, cx);
-                Notice::failure(copy::CLONE_START_FAILED, &error).deliver(&messages, cx);
+                Notice::failure(copy::CLONE_START_FAILED.as_str(), &error).deliver(&messages, cx);
             }
         })
         .detach();
@@ -657,9 +666,8 @@ impl DashboardView {
                 };
                 match runtime.restore_recent(recorded).await {
                     Ok(dropped) => report_dropped_pin(dropped, &this, &messages, cx),
-                    Err(error) => {
-                        Notice::failure(copy::RECENT_RECORD_FAILED, &error).deliver(&messages, cx)
-                    }
+                    Err(error) => Notice::failure(copy::RECENT_RECORD_FAILED.as_str(), &error)
+                        .deliver(&messages, cx),
                 }
             }
         })
@@ -696,10 +704,10 @@ impl DashboardView {
         match remote.take_cleanup_failures() {
             Ok(failures) => {
                 for failure in failures {
-                    self.report(copy::CONSENT_CLEANUP_FAILED, Some(failure), cx);
+                    self.report(copy::CONSENT_CLEANUP_FAILED.as_str(), Some(failure), cx);
                 }
             }
-            Err(error) => self.report(copy::RUNTIME_STOPPED, Some(error.to_string()), cx),
+            Err(error) => self.report(copy::RUNTIME_STOPPED.as_str(), Some(error.to_string()), cx),
         }
     }
 
@@ -722,7 +730,7 @@ impl DashboardView {
     }
 
     pub(super) fn relocate_row(&mut self, path: String, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(directory_options(copy::RELOCATE_PROMPT));
+        let picked = cx.prompt_for_paths(directory_options(copy::RELOCATE_PROMPT.as_str()));
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -736,7 +744,9 @@ impl DashboardView {
                     let pins = runtime.pinned();
                     settle_pins(pins, &this, copy::PINS_LOAD_FAILED.as_str(), &messages, cx).await;
                 }
-                Err(error) => Notice::failure(copy::RELOCATE_FAILED, &error).deliver(&messages, cx),
+                Err(error) => {
+                    Notice::failure(copy::RELOCATE_FAILED.as_str(), &error).deliver(&messages, cx)
+                }
             }
         })
         .detach();
@@ -758,10 +768,12 @@ impl DashboardView {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match removing.await {
             Ok(RemovedRecent { entry, answers_kept, places_kept }) => {
                 if let Some(error) = places_kept {
-                    Notice::failure(copy::PREVIEW_PLACE_KEPT, &error).deliver(&messages, cx);
+                    Notice::failure(copy::PREVIEW_PLACE_KEPT.as_str(), &error)
+                        .deliver(&messages, cx);
                 }
                 if let Some(error) = answers_kept {
-                    Notice::failure(copy::AI_HELP_ANSWERS_KEPT, &error).deliver(&messages, cx);
+                    Notice::failure(copy::AI_HELP_ANSWERS_KEPT.as_str(), &error)
+                        .deliver(&messages, cx);
                 }
                 match this.upgrade() {
                     Some(view) => {
@@ -783,7 +795,9 @@ impl DashboardView {
                     None => Notice::removed_without_undo(entry).deliver(&messages, cx),
                 }
             }
-            Err(error) => Notice::failure(copy::REMOVE_FAILED, &error).deliver(&messages, cx),
+            Err(error) => {
+                Notice::failure(copy::REMOVE_FAILED.as_str(), &error).deliver(&messages, cx)
+            }
         })
         .detach();
     }
@@ -799,7 +813,9 @@ impl DashboardView {
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match restoring.await {
-            Err(error) => Notice::failure(copy::RESTORE_FAILED, &error).deliver(&messages, cx),
+            Err(error) => {
+                Notice::failure(copy::RESTORE_FAILED.as_str(), &error).deliver(&messages, cx)
+            }
             Ok(dropped) => {
                 report_dropped_pin(dropped, &this, &messages, cx);
                 if repin {
@@ -868,7 +884,7 @@ impl DashboardView {
         cx: &mut Context<Self>,
     ) {
         let Some(row) = self.snapshot.row(&path) else {
-            self.report(copy::ATTENTION_ROW_MISSING, Some(path), cx);
+            self.report(copy::ATTENTION_ROW_MISSING.as_str(), Some(path), cx);
             return;
         };
         let action = recent_actions(row, current.as_deref()).primary;
@@ -887,7 +903,7 @@ struct Notice {
 impl Notice {
     fn failure(summary: &'static str, error: &Error) -> Self {
         let summary = match error {
-            Error::Ipc { .. } => copy::RUNTIME_STOPPED,
+            Error::Ipc { .. } => copy::RUNTIME_STOPPED.as_str(),
             _ => summary,
         };
         let detail = Some(crate::messages::failure_detail(error));
@@ -1102,7 +1118,7 @@ fn finish_remote_clone(
                     view.update(cx, |view, cx| view.reopen_remote(uri, cx));
                 }
             }
-            Err(error) => Notice::failure(copy::OPEN_FAILED, &error).deliver(messages, cx),
+            Err(error) => Notice::failure(copy::OPEN_FAILED.as_str(), &error).deliver(messages, cx),
         }
     }
 }
@@ -1114,7 +1130,7 @@ fn cloned_repository_uri(
     reported: &CloneDestination,
 ) -> Result<String> {
     if requested != reported {
-        return Err(Error::RemoteTransport { reason: copy::CLONE_DESTINATION_MISMATCH });
+        return Err(Error::RemoteTransport { reason: copy::CLONE_DESTINATION_MISMATCH.as_str() });
     }
     let location = remote.location(endpoint)?;
     cloned_remote_uri(&location.host, location.port, location.user.as_deref(), requested)
@@ -1188,7 +1204,7 @@ async fn open_and_report(
             let event = DashboardEvent::ForeignOwner { requested: path, refused, owner, trust };
             ask_to_trust(view, event, cx);
         }
-        Err(error) => Notice::failure(copy::OPEN_FAILED, &error).deliver(messages, cx),
+        Err(error) => Notice::failure(copy::OPEN_FAILED.as_str(), &error).deliver(messages, cx),
     }
 }
 
@@ -1209,7 +1225,7 @@ fn finish_row_open(
                 RowFailureSource::Open => copy::OPEN_FAILED,
                 RowFailureSource::Attention => copy::ATTENTION_OPEN_FAILED,
             };
-            Some(Notice::failure(summary, &error))
+            Some(Notice::failure(summary.as_str(), &error))
         }
     }
 }
@@ -1236,7 +1252,7 @@ fn finish_reopen(
         Ok(ReopenOutcome::Failed(failure)) => {
             Some(Notice::reopen(copy::REOPEN_FAILED, Some(failure.detail)))
         }
-        Err(error) => Some(Notice::failure(copy::RUNTIME_STOPPED, &error)),
+        Err(error) => Some(Notice::failure(copy::RUNTIME_STOPPED.as_str(), &error)),
     }
 }
 

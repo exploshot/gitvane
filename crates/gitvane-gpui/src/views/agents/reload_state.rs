@@ -43,7 +43,7 @@ impl RunsJob {
     }
 
     pub fn load(label: Option<&'static str>) -> Self {
-        Self::new(label, copy::AGENT_RUNS_LOAD_FAILED, element_ids::AGENT_RUNS_LOAD_GROUP)
+        Self::new(label, copy::AGENT_RUNS_LOAD_FAILED.as_str(), element_ids::AGENT_RUNS_LOAD_GROUP)
     }
 
     pub fn failing(self, failed: fn(&mut AgentsView)) -> Self {

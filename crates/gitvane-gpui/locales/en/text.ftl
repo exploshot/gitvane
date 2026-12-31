@@ -1,0 +1,12 @@
+markdown-note = Note
+markdown-tip = Tip
+markdown-important = Important
+markdown-warning = Warning
+markdown-caution = Caution
+markdown-callout-invalid = Could not render the Markdown callout
+markdown-remote-image-blocked = Remote pictures are not loaded
+stored-copy-read-failed = Could not read the stored copy
+stored-copy-write-failed = Could not keep a copy for offline reading
+stored-copy-sweep-failed = Could not delete copies of removed accounts
+stored-from = Stored copy from {$age}
+stored-sign-in-again = Sign in again

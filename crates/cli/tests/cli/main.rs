@@ -109,6 +109,8 @@ mod jira_commands;
 mod job;
 #[path = "../job_remote.rs"]
 mod job_remote;
+#[path = "../language.rs"]
+mod language;
 #[path = "../lease.rs"]
 mod lease;
 #[path = "../lease_repair.rs"]

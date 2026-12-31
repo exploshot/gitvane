@@ -93,8 +93,8 @@ pub fn issue_hovercard(
         CardTarget::Issue
         | CardTarget::PullRequest(_)
         | CardTarget::Reference(_)
-        | CardTarget::Commit { .. } => copy::ISSUE_OPEN,
-        CardTarget::Link(_) => copy::REPO_PR_OPEN_BROWSER,
+        | CardTarget::Commit { .. } => copy::ISSUE_OPEN.as_str(),
+        CardTarget::Link(_) => copy::REPO_PR_OPEN_BROWSER.as_str(),
     };
     hovercard_frame(
         ISSUE_CARD_SELECTOR,
@@ -488,7 +488,7 @@ pub fn issue_detail_content(
     } = props;
     let details = issue.details.as_ref();
     let jira = details.and_then(|details| details.jira.as_ref());
-    let more = |more: bool| more.then_some(copy::ISSUE_MORE_NOT_SHOWN);
+    let more = |more: bool| more.then_some(copy::ISSUE_MORE_NOT_SHOWN).map(|text| text.as_str());
     let assignees = issue.assignees.iter().map(crate::model::assignee_label);
     let people = assignees.chain(more(issue.more_assignees)).collect::<Vec<_>>().join(", ");
     let labels = issue.labels.iter().map(String::as_str);
@@ -549,12 +549,12 @@ pub fn issue_detail_content(
     };
     let description_section = match description {
         Some(text) => Some(section(
-            copy::TRIAGE_DESCRIPTION,
+            copy::TRIAGE_DESCRIPTION.as_str(),
             None,
             div().child(markdown("detail-description".into(), text.clone().into())),
         )),
         None if description_loading => Some(section(
-            copy::TRIAGE_DESCRIPTION,
+            copy::TRIAGE_DESCRIPTION.as_str(),
             None,
             skeleton_block(&[
                 theme::ISSUE_CARD_SKELETON_LONG,
@@ -573,10 +573,10 @@ pub fn issue_detail_content(
     });
     let read = layout::column(layout::NORMAL)
         .children(description_section)
-        .children(attachments.map(|body| section(copy::TRIAGE_FILES, None, body)))
+        .children(attachments.map(|body| section(copy::TRIAGE_FILES.as_str(), None, body)))
         .children(
             subtasks_section(issue, on_issue, on_browser, subtasks_show_all, on_action)
-                .map(|body| section(copy::TRIAGE_SUBTASKS, None, body)),
+                .map(|body| section(copy::TRIAGE_SUBTASKS.as_str(), None, body)),
         )
         .children(
             comments_section(
@@ -587,21 +587,22 @@ pub fn issue_detail_content(
                 &mut markdown,
                 on_action,
             )
-            .map(|(switch, body)| section(copy::TRIAGE_COMMENTS, switch, body)),
+            .map(|(switch, body)| section(copy::TRIAGE_COMMENTS.as_str(), switch, body)),
         )
         .children(
             details.filter(|details| details.partial).map(|_| muted_text(copy::TRIAGE_PARTIAL)),
         );
     let side = layout::column(layout::NORMAL)
-        .child(section(copy::TRIAGE_DETAILS, None, fields))
-        .children(development.map(|body| section(copy::JIRA_DEVELOPMENT, None, body)));
+        .child(section(copy::TRIAGE_DETAILS.as_str(), None, fields))
+        .children(development.map(|body| section(copy::JIRA_DEVELOPMENT.as_str(), None, body)));
     let late = layout::column(layout::NORMAL)
         .children(
             linked_issues_section(issue, on_issue, on_browser, linked_resolved_expanded, on_action)
-                .map(|body| section(copy::ISSUE_LINKED_ISSUES, None, body)),
+                .map(|body| section(copy::ISSUE_LINKED_ISSUES.as_str(), None, body)),
         )
         .children(
-            merged_pull_requests.map(|body| section(copy::ISSUE_LINKED_PULL_REQUESTS, None, body)),
+            merged_pull_requests
+                .map(|body| section(copy::ISSUE_LINKED_PULL_REQUESTS.as_str(), None, body)),
         )
         .children({
             let more_fields: Vec<_> = match jira {
@@ -614,7 +615,7 @@ pub fn issue_detail_content(
             };
             (!more_fields.is_empty()).then(|| {
                 section(
-                    copy::TRIAGE_MORE,
+                    copy::TRIAGE_MORE.as_str(),
                     None,
                     layout::column(layout::NORMAL).children(more_fields.into_iter().map(
                         |(kind, value)| {

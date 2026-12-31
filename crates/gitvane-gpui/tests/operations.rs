@@ -435,15 +435,15 @@ fn rebase_draft_cycles_actions_and_reorders_steps() {
     assert!(rows[2].can_up && !rows[2].can_down);
     assert_eq!(rows[0].short, "aaaaaaa");
     assert!(draft.set_action(1, RebaseAction::Reword));
-    assert_eq!(draft.rows()[1].label, copy::REBASE_REWORD);
+    assert_eq!(draft.rows()[1].label, copy::REBASE_REWORD.as_str());
     assert!(draft.set_action(1, RebaseAction::Edit));
-    assert_eq!(draft.rows()[1].label, copy::REBASE_EDIT);
+    assert_eq!(draft.rows()[1].label, copy::REBASE_EDIT.as_str());
     assert!(draft.set_action(1, RebaseAction::Squash));
     assert!(draft.rows()[1].folds);
     assert!(draft.set_action(1, RebaseAction::Drop));
     assert!(draft.rows()[1].dropped);
     assert!(draft.set_action(1, RebaseAction::Pick));
-    assert_eq!(draft.rows()[1].label, copy::REBASE_PICK);
+    assert_eq!(draft.rows()[1].label, copy::REBASE_PICK.as_str());
     assert!(!draft.set_action(EXPECTED_STEPS, RebaseAction::Pick));
     assert!(draft.move_step(0, StepMove::Down));
     assert_eq!(draft.rows()[0].short, "bbbbbbb");
@@ -989,7 +989,10 @@ fn app_commit_undo_stages_content_and_message_redo_restores_commit() {
             .entries()
             .iter()
             .find(|message| {
-                message.action.as_ref().is_some_and(|action| action.label() == copy::REDO_LABEL)
+                message
+                    .action
+                    .as_ref()
+                    .is_some_and(|action| action.label() == copy::REDO_LABEL.as_str())
             })
             .expect("Redo offered in the message")
             .id
@@ -1064,7 +1067,10 @@ fn undo_toolbar_bounds_stay_fixed_while_loading_disabled_and_enabled() {
             .map(|id| support::bounds(window, id.into()).expect("always drawn"))
     };
     let loading = bounds(window);
-    assert_eq!(view.read_with(&*window, |view, _| view.0.tooltip(false)), copy::UNDO_LOADING);
+    assert_eq!(
+        view.read_with(&*window, |view, _| view.0.tooltip(false)),
+        copy::UNDO_LOADING.as_str()
+    );
     let empty =
         git_engine::list_undo_steps(repository.to_str().expect("path")).expect("empty listing");
     assert!(empty.entries.is_empty());

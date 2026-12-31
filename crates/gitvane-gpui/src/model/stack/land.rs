@@ -290,7 +290,7 @@ impl StackModel {
             branch_name: branch_name.to_owned(),
             subject: copy::stack_mark_merged_subject(
                 branch_name,
-                &short_oid(&binding.last_seen_head_oid),
+                short_oid(&binding.last_seen_head_oid),
                 &stack.trunk_branch,
             ),
         });
@@ -337,9 +337,11 @@ impl StackModel {
             subject: copy::stack_land_subject(repository, &stack_label(stack)),
             trunk: preview.trunk_branch.clone(),
             note: match preview.merge_queue {
-                true if offer.rehearsal.queued.is_some() => copy::STACK_LAND_UNDER_WAY_NOTE,
-                true => copy::STACK_LAND_QUEUE_NOTE,
-                false => copy::STACK_LAND_CONTAINED_NOTE,
+                true if offer.rehearsal.queued.is_some() => {
+                    copy::STACK_LAND_UNDER_WAY_NOTE.as_str()
+                }
+                true => copy::STACK_LAND_QUEUE_NOTE.as_str(),
+                false => copy::STACK_LAND_CONTAINED_NOTE.as_str(),
             },
             writes: offer
                 .rehearsal
@@ -349,10 +351,9 @@ impl StackModel {
                     branch: write.branch_name.clone(),
                     pull_request: copy::stack_land_number(write.change_request_number),
                     detail: match write.later {
-                        true => copy::stack_land_later(&action_line(
-                            write.action,
-                            &preview.trunk_branch,
-                        )),
+                        true => {
+                            copy::stack_land_later(action_line(write.action, &preview.trunk_branch))
+                        }
                         false => action_line(write.action, &preview.trunk_branch),
                     },
                 })

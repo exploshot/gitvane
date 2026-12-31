@@ -13,12 +13,12 @@ use workspace_runtime::reads::ReadOperation;
 
 use super::ai;
 use super::commit::{CommitArgs, configured_identity, confirm_rewrite, create};
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 
 const COMMAND: &str = "commit.suggest";
-const CONFIRM_PROMPT: &str = "Commit with this message? [y/N] ";
 const CONFIRM_REQUIRED: &str = "nothing was committed: a person must confirm the suggested message in a terminal; --yes confirms only rewriting a commit that is already on a remote";
 const CONFIRM_DECLINED: &str = "the suggested commit message was not confirmed";
 
@@ -65,7 +65,7 @@ pub async fn run(target: &Target, args: CommitArgs) -> Result<Output, Failure> {
         None => format!("{}\n", message.title),
     };
     eprintln!("\n{}", crate::output::terminal_safe(&full_message));
-    ai::confirm(CONFIRM_PROMPT, CONFIRM_REQUIRED, CONFIRM_DECLINED).await?;
+    ai::confirm(&copy::ASK_COMMIT, CONFIRM_REQUIRED, CONFIRM_DECLINED).await?;
     if commit_suggestion_basis(local.path().to_path_buf(), args.amend, read).await? != basis {
         return Err(refused(CommitSuggestionRefusal::StagedChangeMoved));
     }

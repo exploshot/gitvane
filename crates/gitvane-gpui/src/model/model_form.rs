@@ -33,7 +33,7 @@ impl KeyText {
 
 impl std::fmt::Debug for KeyText {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(copy::MODEL_FIELD_KEY)
+        formatter.write_str(copy::MODEL_FIELD_KEY.as_str())
     }
 }
 
@@ -52,12 +52,12 @@ pub enum ModelFormAction {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum ModelField {
-        Label => (copy::MODEL_FIELD_LABEL, copy::MODEL_FIELD_LABEL_PLACEHOLDER),
-        Url => (copy::MODEL_FIELD_ENDPOINT, symbols::MODEL_FIELD_ENDPOINT_PLACEHOLDER),
-        Model => (copy::MODEL_FIELD_MODEL, copy::MODEL_FIELD_MODEL_PLACEHOLDER),
-        Key => (copy::MODEL_FIELD_KEY, copy::MODEL_FIELD_KEY_PLACEHOLDER),
-        LimitUsd => (copy::MODEL_FIELD_LIMIT_USD, copy::MODEL_FIELD_LIMIT_PLACEHOLDER),
-        LimitTokens => (copy::MODEL_FIELD_LIMIT_TOKENS, copy::MODEL_FIELD_LIMIT_PLACEHOLDER),
+        Label => (copy::MODEL_FIELD_LABEL.as_str(), copy::MODEL_FIELD_LABEL_PLACEHOLDER.as_str()),
+        Url => (copy::MODEL_FIELD_ENDPOINT.as_str(), symbols::MODEL_FIELD_ENDPOINT_PLACEHOLDER),
+        Model => (copy::MODEL_FIELD_MODEL.as_str(), copy::MODEL_FIELD_MODEL_PLACEHOLDER.as_str()),
+        Key => (copy::MODEL_FIELD_KEY.as_str(), copy::MODEL_FIELD_KEY_PLACEHOLDER.as_str()),
+        LimitUsd => (copy::MODEL_FIELD_LIMIT_USD.as_str(), copy::MODEL_FIELD_LIMIT_PLACEHOLDER.as_str()),
+        LimitTokens => (copy::MODEL_FIELD_LIMIT_TOKENS.as_str(), copy::MODEL_FIELD_LIMIT_PLACEHOLDER.as_str()),
     }
     label: &'static str = 0;
     placeholder: &'static str = 1;
@@ -67,11 +67,11 @@ super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
     pub enum ModelLane {
         #[default]
-        Claude => (copy::MODEL_LANE_CLAUDE, &copy::ABOUT_MODEL_LANE_CLAUDE),
-        Gemini => (copy::MODEL_LANE_GEMINI, &copy::ABOUT_MODEL_LANE_GEMINI),
-        OpenRouter => (copy::MODEL_LANE_OPENROUTER, &copy::ABOUT_MODEL_LANE_OPENROUTER),
-        Compatible => (copy::MODEL_LANE_COMPATIBLE, &copy::ABOUT_MODEL_LANE_COMPATIBLE),
-        OpenAi => (copy::MODEL_LANE_OPENAI, &copy::ABOUT_MODEL_LANE_OPENAI),
+        Claude => (copy::MODEL_LANE_CLAUDE.as_str(), &copy::ABOUT_MODEL_LANE_CLAUDE),
+        Gemini => (copy::MODEL_LANE_GEMINI.as_str(), &copy::ABOUT_MODEL_LANE_GEMINI),
+        OpenRouter => (copy::MODEL_LANE_OPENROUTER.as_str(), &copy::ABOUT_MODEL_LANE_OPENROUTER),
+        Compatible => (copy::MODEL_LANE_COMPATIBLE.as_str(), &copy::ABOUT_MODEL_LANE_COMPATIBLE),
+        OpenAi => (copy::MODEL_LANE_OPENAI.as_str(), &copy::ABOUT_MODEL_LANE_OPENAI),
     }
     label: &'static str = 0;
     about: &'static copy::About = 1;
@@ -97,7 +97,7 @@ pub enum ModelFormRefusal {
 }
 
 impl ModelFormRefusal {
-    pub fn summary(self) -> &'static str {
+    pub fn summary(self) -> ::texts::Text {
         match self {
             Self::Incomplete(_) => copy::MODEL_FORM_INCOMPLETE,
             Self::InvalidEndpoint => copy::MODEL_FORM_ENDPOINT_INVALID,
@@ -142,7 +142,7 @@ enum Mode {
     },
 }
 
-fn limit_help(limit: RunSpendingLimit) -> &'static str {
+fn limit_help(limit: RunSpendingLimit) -> ::texts::Text {
     match limit {
         RunSpendingLimit::UsdCents(_) => copy::MODEL_LIMIT_USD_HELP,
         RunSpendingLimit::Tokens(_) => copy::MODEL_LIMIT_TOKENS_HELP,
@@ -202,12 +202,17 @@ impl ModelForm {
     pub fn dialog(&self) -> Option<(&'static str, &'static str)> {
         match self.mode {
             Mode::Closed | Mode::Remove { .. } | Mode::AntigravityTerms { .. } => None,
-            Mode::Add => Some((copy::MODEL_ADD_TITLE, copy::MODEL_ADD_SUBMIT)),
-            Mode::ReplaceKey { .. } => {
-                Some((copy::MODEL_ACTION_REPLACE_KEY, copy::MODEL_ACTION_REPLACE_KEY))
+            Mode::Add => Some((copy::MODEL_ADD_TITLE.as_str(), copy::MODEL_ADD_SUBMIT.as_str())),
+            Mode::ReplaceKey { .. } => Some((
+                copy::MODEL_ACTION_REPLACE_KEY.as_str(),
+                copy::MODEL_ACTION_REPLACE_KEY.as_str(),
+            )),
+            Mode::Rename { .. } => {
+                Some((copy::MODEL_RENAME_TITLE.as_str(), copy::MODEL_RENAME_SUBMIT.as_str()))
             }
-            Mode::Rename { .. } => Some((copy::MODEL_RENAME_TITLE, copy::MODEL_RENAME_SUBMIT)),
-            Mode::Limit { .. } => Some((copy::MODEL_ACTION_LIMIT, copy::MODEL_LIMIT_SUBMIT)),
+            Mode::Limit { .. } => {
+                Some((copy::MODEL_ACTION_LIMIT.as_str(), copy::MODEL_LIMIT_SUBMIT.as_str()))
+            }
         }
     }
 
@@ -347,7 +352,7 @@ impl ModelForm {
                 account: account.clone(),
                 limit: limit
                     .parse_amount(&self.limit)
-                    .map_err(|_| ModelFormRefusal::InvalidLimit(limit_help(*limit)))?,
+                    .map_err(|_| ModelFormRefusal::InvalidLimit(limit_help(*limit).as_str()))?,
                 revision: revision.clone(),
             }),
             Mode::ReplaceKey { account } => Ok(ManagedCommand::ReplaceModelKey {

@@ -1,0 +1,11 @@
+flow-failed-step-note = Dieser Schritt kann nicht erneut versucht werden. Seine Runs und ihre Änderungen bleiben hier. Ein neuer Start des Flows führt jeden Schritt noch einmal aus und kostet noch einmal.
+flow-valid = Flow ist gültig: { $name }
+flow-created = Angelegt: { $id }
+flow-duplicated = Dupliziert: { $id }
+flow-archived = Archiviert: { $id }
+flow-restored = Wiederhergestellt: { $id }
+flow-saved-draft = Entwurf gespeichert: { $id }
+flow-saved-version = Version { $number } gespeichert
+flow-imported = Importiert: { $id }
+flow-protected-branch = Der Branch ist geschützt; erstelle einen Pull Request: { $source } -> { $target }
+flow-spending-limit = Ausgabenlimit dieses Flows: { $spending }

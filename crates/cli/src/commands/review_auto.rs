@@ -18,6 +18,7 @@ use workspace_runtime::automatic_review::{
 };
 
 use crate::GlobalArgs;
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
@@ -36,13 +37,6 @@ const LIMIT_HELP: &str = "Reviews per repository and day";
 const ACCOUNT_HELP: &str = "Model account that runs the reviews";
 const MODEL_HELP: &str = "Model that runs the reviews";
 const DEFAULT_HELP: &str = "Change the default for repositories without own settings";
-const REMOTE_UNSUPPORTED: &str =
-    "automatic reviews are local-only; set them with gv on this computer";
-const ACCOUNT_NEEDS_PERSON: &str = "Antigravity needs an API key account for runs you do not start";
-const APP_NOTE: &str = "The GitVane app starts the reviews; gv only changes the settings.";
-const COST_NOTE: &str = "Reviews use your own model account, up to two agent runs per review, \
-     and the code of the pull request is sent to that model service. These settings apply to \
-     this computer only.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Strictness {
@@ -112,7 +106,7 @@ struct Status {
 
 pub async fn run(command: AutoCommand, global: &GlobalArgs) -> Result<Output, Failure> {
     if global.remote.is_some() || global.daemon.is_some() {
-        return Err(Error::Validation { reason: REMOTE_UNSUPPORTED.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::REVIEW_AUTO_REMOTE.to_owned() }.into());
     }
     let store = store::open_peer_sql_store(&data_dir::app_data_dir()?)?;
     if matches!(command, AutoCommand::On { default: true, .. } | AutoCommand::Off { default: true })
@@ -169,7 +163,7 @@ fn change(
             if let Some(model) = model {
                 settings.model = Some(ModelField::new(model)?);
             }
-            (ON_COMMAND, Some(COST_NOTE))
+            (ON_COMMAND, Some(copy::REVIEW_AUTO_COST_NOTE))
         }
         AutoCommand::Off { .. } => {
             settings.check_own = false;
@@ -184,8 +178,8 @@ fn change(
         None => set_default_review_settings(store, &settings)?,
     }
     let mut lines = settings_lines(&settings);
-    lines.extend(note.map(str::to_owned));
-    lines.push(APP_NOTE.to_owned());
+    lines.extend(note.map(String::from));
+    lines.push(copy::REVIEW_AUTO_APP_NOTE.to_owned());
     Output::new(name, &settings, lines.join("\n"))
 }
 
@@ -195,7 +189,7 @@ fn refuse_person_only(store: &SqlStore, id: &AccountId) -> Result<(), Error> {
         &account.id == id && account.tool == AccountToolKind::Antigravity && !account.paid_by_key()
     });
     if person_only {
-        return Err(Error::Validation { reason: ACCOUNT_NEEDS_PERSON.to_owned() });
+        return Err(Error::Validation { reason: copy::REVIEW_AUTO_ACCOUNT_PERSON.to_owned() });
     }
     Ok(())
 }
@@ -251,7 +245,7 @@ async fn status(store: &SqlStore, common: &Path) -> Result<Output, Failure> {
         started_today: reviews_started_today(store, common, &review_day())?,
         agent_choice,
         not_reviewed,
-        note: APP_NOTE,
+        note: copy::REVIEW_AUTO_APP_NOTE.as_str(),
         settings,
     };
     let mut lines = settings_lines(&report.settings);
@@ -266,6 +260,6 @@ async fn status(store: &SqlStore, common: &Path) -> Result<Output, Failure> {
         };
         lines.push(format!("#{}\t{reason}", entry.number));
     }
-    lines.push(APP_NOTE.to_owned());
+    lines.push(copy::REVIEW_AUTO_APP_NOTE.to_owned());
     Output::new(STATUS_COMMAND, &report, lines.join("\n"))
 }

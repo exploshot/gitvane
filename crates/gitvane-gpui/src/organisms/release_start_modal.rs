@@ -86,7 +86,11 @@ pub fn release_start_modal(
             )
         }))
         .child(div().flex_1())
-        .child(secondary_button(RELEASE_CANCEL_ID, copy::CANCEL, action_click(on_action, close)))
+        .child(secondary_button(
+            RELEASE_CANCEL_ID,
+            copy::CANCEL.as_str(),
+            action_click(on_action, close),
+        ))
         .child(button(
             ButtonKind::Primary,
             RELEASE_APPROVE_ID,

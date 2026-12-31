@@ -238,7 +238,8 @@ fn a_rewritten_tip_is_adopted_only_after_a_confirmation_naming_both_commits() {
         panic!("stack sections");
     };
     assert!(sections.branches.iter().any(|row| {
-        row.actions.contains(&(StackAction::AdoptTip(0), copy::STACK_ACTION_ADOPT_REWRITTEN))
+        row.actions
+            .contains(&(StackAction::AdoptTip(0), copy::STACK_ACTION_ADOPT_REWRITTEN.as_str()))
     }));
 
     assert!(model.request_adopt_rewritten(None));

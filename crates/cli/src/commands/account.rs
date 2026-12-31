@@ -2,7 +2,7 @@ use std::io::{self, Write};
 use std::sync::Arc;
 
 use clap::Subcommand;
-use gitvane_core::antigravity::{self, ANTIGRAVITY_TERMS_NOTE, ANTIGRAVITY_TERMS_URL};
+use gitvane_core::antigravity::{self, ANTIGRAVITY_TERMS_URL};
 use gitvane_core::model_providers::{
     LoginTarget, ModelKeyService, ModelProviderAvailability, ModelProviderLoginPhase,
     ModelProviderLoginStatus, NewKeyAccount, SignInPlace, add_key_account, begin_login,
@@ -24,6 +24,7 @@ use shared_types::provider::{
 use std::time::Duration;
 
 use crate::GlobalArgs;
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 
@@ -32,7 +33,11 @@ fn compatibility_text(
 ) -> String {
     match compatibility {
         Some(compatibility) => {
-            format!("{COMPATIBILITY_PREFIX}{}", crate::views::provider_compatibility(compatibility))
+            format!(
+                "  {} {}",
+                copy::ACCOUNT_COMPATIBILITY,
+                crate::views::provider_compatibility(compatibility)
+            )
         }
         None => String::new(),
     }
@@ -52,7 +57,6 @@ pub fn provider_map_output(
     )
 }
 
-const LOGIN_EMAIL_UNREADABLE: &str = "login email unreadable";
 const TOKEN_ENV_MISSING: &str = "provider token environment variable is unavailable";
 const TRUSTED_ROOT_OPERATION: &str = "read_provider_trusted_root";
 const TRUSTED_ROOT_TOO_LARGE: &str = "provider trusted root exceeds its size limit";
@@ -64,14 +68,7 @@ const KEY_READ_FAILED: &str = "the API key could not be read from standard input
 const SERVICE_ADDRESS_REQUIRED: &str = "a compatible service needs --url and --model";
 const SERVICE_ADDRESS_UNEXPECTED: &str =
     "--url belongs to a compatible service, --model to openrouter or a compatible service";
-const KEY_ACCOUNT_USE_WHEN_NEEDED_LABEL: &str =
-    "  subscription first, API key when it is at its limit or busy";
-const KEY_ACCOUNT_USE_ONLY_WHEN_CHOSEN_LABEL: &str = "  subscription only";
-const KEY_ACCOUNT_USE_FIRST_LABEL: &str = "  API key first";
 const KEY_LINE_END_BYTES: usize = 2;
-const VERIFY_OPENED: &str = "Verification page opened\n";
-const COMPATIBILITY_PREFIX: &str = "  compatibility: ";
-const CALLBACK_DELIVERED: &str = "Provider callback delivered\n";
 const DOWNLOAD_ANTIGRAVITY_ABOUT: &str =
     "Download Antigravity from Google (about 130 MB); see https://antigravity.google/terms";
 const VIRTUAL_MACHINE_HELP: &str =
@@ -80,37 +77,18 @@ const ANOTHER_HELP: &str =
     "Add one more sign-in in the virtual machine, so one more run can work at the same time";
 const TERMS_HELP: &str = "Accept Google's terms for Antigravity without being asked";
 const TERMS_CONFIRM_REQUIRED: &str = "the first use of Antigravity requires --yes";
-const TERMS_PROMPT: &str = "Type yes to continue: ";
 const TERMS_PROMPT_OPERATION: &str = "write_antigravity_terms_confirmation";
 const SIGN_IN_PROMPT_OPERATION: &str = "write_sign_in_prompt";
 const SIGN_IN_CODE_OPERATION: &str = "read_sign_in_code";
 const MODEL_LOGIN_POLL_INTERVAL: Duration = Duration::from_millis(500);
-const OLD_COPIES_STAYED: &str = "Could not delete earlier copies of a sign-in";
-const SIGN_IN_AGAIN: &str = "Sign in again with --virtual-machine for runs in the virtual machine";
 const THIS_COMPUTER_ONLY: &str = "accounts belong to the computer gv runs on; to change them on \
     another computer run gv there, for example ssh -t <host> gv account model login <account-id>";
 const SET_ASIDE_OPERATION: &str = "account.set-aside-sign-ins";
 const SET_ASIDE_PROMPT_OPERATION: &str = "write_set_aside_confirmation";
 const SET_ASIDE_CONFIRM_REQUIRED: &str = "setting the saved sign-ins aside requires --yes";
-const SET_ASIDE_PROMPT: &str = "If the saved sign-ins cannot be opened, the file is moved aside \
-    and you sign in again. Type yes to continue: ";
-const SET_ASIDE_NOTHING: &str = "The saved sign-ins can be opened; nothing was moved\n";
-const SET_ASIDE_MOVED: &str = "The saved sign-ins were moved to";
 const GITVANE_CONNECT_OPERATION: &str = "account.gitvane.connect";
 const GITVANE_STATUS_OPERATION: &str = "account.gitvane.status";
 const GITVANE_DISCONNECT_OPERATION: &str = "account.gitvane.disconnect";
-const GITVANE_DISCONNECTED_TEXT: &str = "GitVane account disconnected\n";
-const GITVANE_BROWSER_UNAVAILABLE: &str =
-    "Could not open a browser; open the address above manually\n";
-const GITVANE_STATE_UNCONFIGURED: &str = "not configured";
-const GITVANE_STATE_DISCONNECTED: &str = "disconnected";
-const GITVANE_STATE_PENDING: &str = "waiting for approval";
-const GITVANE_STATE_CONNECTED: &str = "connected";
-const GITVANE_ENDPOINT_PENDING: &str = "endpoint registration pending; check status to retry";
-const GITVANE_STATE_REVOKED: &str = "revoked";
-const GITVANE_STATE_DENIED: &str = "denied";
-const GITVANE_STATE_EXPIRED: &str = "expired";
-const GITVANE_STATE_CANCELLED: &str = "cancelled";
 const GITVANE_STDERR_OPERATION: &str = "write_gitvane_enrollment_prompt";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -406,13 +384,13 @@ fn answer(ask: impl FnOnce() -> Result<String, Error> + Send + 'static) -> Answe
 
 fn show_device_code(url: &str, code: &str) -> Result<(), Error> {
     let mut stderr = std::io::stderr();
-    writeln!(stderr, "Open {url} and enter the code {code} there")
+    writeln!(stderr, "{}", copy::account_open_enter_the_code(url, code))
         .and_then(|()| stderr.flush())
         .map_err(|error| Error::Ipc { detail: format!("{SIGN_IN_PROMPT_OPERATION}: {error}") })
 }
 
 fn ask_for_code(url: String) -> Answer {
-    answer(move || asked_line(&format!("Open {url} and paste the code here: ")))
+    answer(move || asked_line(&format!("{} ", copy::account_open_paste_code(url))))
 }
 
 fn ask_for_plan(plans: Vec<String>) -> Answer {
@@ -421,7 +399,11 @@ fn ask_for_plan(plans: Vec<String>) -> Answer {
         .enumerate()
         .map(|(index, name)| format!("  {}. {name}\n", index + 1))
         .collect();
-    let prompt = format!("Your plans:\n{listed}Plan number (1-{}): ", plans.len());
+    let prompt = format!(
+        "{}\n{listed}{} ",
+        copy::ACCOUNT_YOUR_PLANS,
+        copy::account_plan_number(plans.len())
+    );
     answer(move || {
         loop {
             let line = asked_line(&prompt)?;
@@ -513,32 +495,31 @@ async fn wait_for_login(account_id: String) -> Result<Output, Failure> {
     }
 }
 
-fn gitvane_state_label(state: GitVaneConnectionState) -> &'static str {
+fn gitvane_state_label(state: GitVaneConnectionState) -> ::texts::Text {
     match state {
-        GitVaneConnectionState::Unconfigured => GITVANE_STATE_UNCONFIGURED,
-        GitVaneConnectionState::Disconnected => GITVANE_STATE_DISCONNECTED,
-        GitVaneConnectionState::Pending => GITVANE_STATE_PENDING,
-        GitVaneConnectionState::Connected => GITVANE_STATE_CONNECTED,
-        GitVaneConnectionState::Revoked => GITVANE_STATE_REVOKED,
-        GitVaneConnectionState::Denied => GITVANE_STATE_DENIED,
-        GitVaneConnectionState::Expired => GITVANE_STATE_EXPIRED,
-        GitVaneConnectionState::Cancelled => GITVANE_STATE_CANCELLED,
+        GitVaneConnectionState::Unconfigured => copy::ACCOUNT_GITVANE_UNCONFIGURED,
+        GitVaneConnectionState::Disconnected => copy::ACCOUNT_GITVANE_DISCONNECTED,
+        GitVaneConnectionState::Pending => copy::ACCOUNT_GITVANE_PENDING,
+        GitVaneConnectionState::Connected => copy::ACCOUNT_GITVANE_CONNECTED,
+        GitVaneConnectionState::Revoked => copy::ACCOUNT_GITVANE_REVOKED,
+        GitVaneConnectionState::Denied => copy::ACCOUNT_GITVANE_DENIED,
+        GitVaneConnectionState::Expired => copy::ACCOUNT_GITVANE_EXPIRED,
+        GitVaneConnectionState::Cancelled => copy::ACCOUNT_GITVANE_CANCELLED,
     }
 }
 
 fn gitvane_status_text(status: &GitVaneAccountStatus) -> String {
     let mut text = gitvane_state_label(status.state).to_owned();
     if let Some(device_id) = &status.device_id {
-        text.push_str(&format!("  device {device_id}"));
+        text.push_str(&format!("  {}", copy::account_device(device_id)));
     }
     if let Some(GitVaneEndpointStatus::Unbound { code }) = &status.endpoint {
-        text.push_str(&format!("  {GITVANE_ENDPOINT_PENDING} ({code})"));
+        text.push_str(&format!("  {}", copy::account_endpoint_pending(code)));
     }
     if let Some(enrollment) = &status.enrollment {
-        text.push_str(&format!(
-            "  open {} and enter code {}",
-            enrollment.verification_url, enrollment.user_code
-        ));
+        let open =
+            copy::account_status_enrollment(&enrollment.verification_url, &enrollment.user_code);
+        text.push_str(&format!("  {open}"));
     }
     text.push('\n');
     text
@@ -547,16 +528,15 @@ fn gitvane_status_text(status: &GitVaneAccountStatus) -> String {
 fn announce_enrollment(enrollment: &GitVaneEnrollment) -> Result<(), Failure> {
     let mut stderr = std::io::stderr();
     let prompt = format!(
-        "Open {} and enter code {}\n{}\n",
-        enrollment.verification_url,
-        enrollment.user_code,
-        gitvane_core::gitvane_account::INVITE_ONLY
+        "{}\n{}\n",
+        copy::account_announce_enrollment(&enrollment.verification_url, &enrollment.user_code),
+        copy::ACCOUNT_INVITE_ONLY
     );
     stderr
         .write_all(prompt.as_bytes())
         .map_err(|error| Error::Ipc { detail: format!("{GITVANE_STDERR_OPERATION}: {error}") })?;
     if gitvane_core::browser::open(&enrollment.verification_url).is_err() {
-        stderr.write_all(GITVANE_BROWSER_UNAVAILABLE.as_bytes()).map_err(|error| Error::Ipc {
+        writeln!(stderr, "{}", copy::ACCOUNT_BROWSER_UNAVAILABLE).map_err(|error| Error::Ipc {
             detail: format!("{GITVANE_STDERR_OPERATION}: {error}"),
         })?;
     }
@@ -567,7 +547,7 @@ fn confirm_set_aside() -> Result<(), Failure> {
     super::history::require_terminal(SET_ASIDE_CONFIRM_REQUIRED)?;
     let file = providers::credential_store::sign_in_file_path()?;
     let mut stderr = io::stderr().lock();
-    write!(stderr, "{}\n{SET_ASIDE_PROMPT}", file.display())
+    write!(stderr, "{}\n{} ", file.display(), copy::ASK_SET_ASIDE)
         .and_then(|()| stderr.flush())
         .map_err(|error| Error::Ipc { detail: format!("{SET_ASIDE_PROMPT_OPERATION}: {error}") })?;
     drop(stderr);
@@ -580,8 +560,8 @@ async fn set_aside_sign_ins(yes: bool) -> Result<Output, Failure> {
     }
     let moved = gitvane_core::provider_service::set_unopened_sign_ins_aside().await?;
     let text = match &moved {
-        Some(path) => format!("{SET_ASIDE_MOVED} {}\n", path.display()),
-        None => SET_ASIDE_NOTHING.to_owned(),
+        Some(path) => format!("{}\n", copy::account_set_aside_moved(path.display())),
+        None => format!("{}\n", copy::ACCOUNT_SET_ASIDE_NOTHING),
     };
     Output::new(SET_ASIDE_OPERATION, &moved, text)
 }
@@ -595,7 +575,8 @@ async fn run_gitvane(command: GitvaneAccountCommand) -> Result<Output, Failure> 
         }
         GitvaneAccountCommand::Disconnect => {
             service.disconnect().await?;
-            Output::new(GITVANE_DISCONNECT_OPERATION, &(), GITVANE_DISCONNECTED_TEXT.to_owned())
+            let text = format!("{}\n", copy::ACCOUNT_GITVANE_DISCONNECT_DONE);
+            Output::new(GITVANE_DISCONNECT_OPERATION, &(), text)
         }
         GitvaneAccountCommand::Connect => {
             let enrollment = service.begin().await?;
@@ -636,9 +617,14 @@ fn accept_antigravity_terms(
     if !yes {
         super::history::require_terminal(TERMS_CONFIRM_REQUIRED)?;
         let mut stderr = io::stderr().lock();
-        write!(stderr, "{ANTIGRAVITY_TERMS_URL}\n{ANTIGRAVITY_TERMS_NOTE}\n{TERMS_PROMPT}")
-            .and_then(|()| stderr.flush())
-            .map_err(|error| Error::Ipc { detail: format!("{TERMS_PROMPT_OPERATION}: {error}") })?;
+        write!(
+            stderr,
+            "{ANTIGRAVITY_TERMS_URL}\n{}\n{} ",
+            copy::ACCOUNT_ANTIGRAVITY_TERMS,
+            copy::ASK_TYPE_YES_PLAIN
+        )
+        .and_then(|()| stderr.flush())
+        .map_err(|error| Error::Ipc { detail: format!("{TERMS_PROMPT_OPERATION}: {error}") })?;
         drop(stderr);
         super::history::read_confirmation(io::stdin().lock())?;
     }
@@ -664,8 +650,9 @@ fn sign_in_places(
     on_this_computer: Option<ModelProviderAvailability>,
     vm_sign_ins: Option<usize>,
 ) -> String {
-    let host = on_this_computer.map(|state| format!("  this computer: {state:?}"));
-    let machine = vm_sign_ins.map(|count| format!("  virtual machine: {count}"));
+    let host = on_this_computer
+        .map(|state| format!("  {}", copy::account_this_computer(format!("{state:?}"))));
+    let machine = vm_sign_ins.map(|count| format!("  {}", copy::account_virtual_machine(count)));
     host.into_iter().chain(machine).collect()
 }
 
@@ -674,8 +661,8 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
     let root = model_root()?;
     match gitvane_core::vm_sign_in::delete_old_copies(Arc::clone(&store), root.clone()).await {
         Ok(accounts) if accounts.is_empty() => {}
-        Ok(accounts) => eprintln!("{SIGN_IN_AGAIN}: {}", accounts.join(", ")),
-        Err(error) => eprintln!("{OLD_COPIES_STAYED}: {error}"),
+        Ok(accounts) => eprintln!("{}", copy::account_sign_in_again(accounts.join(", "))),
+        Err(error) => eprintln!("{}", copy::account_old_copies_stayed(error)),
     }
     match command {
         ModelAccountCommand::Connect { tool, virtual_machine, yes } => {
@@ -731,7 +718,7 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                             format!("  {email}")
                         }
                         shared_types::account_registry::LoginEmail::Unreadable => {
-                            format!("  {LOGIN_EMAIL_UNREADABLE}")
+                            format!("  {}", copy::ACCOUNT_LOGIN_EMAIL_UNREADABLE)
                         }
                         shared_types::account_registry::LoginEmail::Absent => String::new(),
                     };
@@ -740,13 +727,15 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                         None => String::new(),
                     };
                     let automatic = match account.key_account_use {
-                        KeyAccountUse::WhenNeeded => KEY_ACCOUNT_USE_WHEN_NEEDED_LABEL,
-                        KeyAccountUse::OnlyWhenChosen => KEY_ACCOUNT_USE_ONLY_WHEN_CHOSEN_LABEL,
-                        KeyAccountUse::First => KEY_ACCOUNT_USE_FIRST_LABEL,
-                        KeyAccountUse::Unasked => "",
+                        KeyAccountUse::WhenNeeded => Some(copy::ACCOUNT_USE_WHEN_NEEDED),
+                        KeyAccountUse::OnlyWhenChosen => Some(copy::ACCOUNT_USE_ONLY_CHOSEN),
+                        KeyAccountUse::First => Some(copy::ACCOUNT_USE_FIRST),
+                        KeyAccountUse::Unasked => None,
                     };
+                    let automatic: String =
+                        automatic.map(|label| format!("  {label}")).into_iter().collect();
                     let limit = match account.run_limit {
-                        Some(limit) => format!("  at most {limit} per run"),
+                        Some(limit) => format!("  {}", copy::account_run_limit(limit)),
                         None => String::new(),
                     };
                     let places = sign_in_places(account.on_this_computer, account.vm_sign_ins);
@@ -762,14 +751,18 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
         ModelAccountCommand::SignOut { account_id } => {
             let account = model_account_id(account_id)?;
             gitvane_core::vm_sign_in::sign_out(store, &root, &account).await?;
-            Output::new("account.model.sign_out", &account, "Signed out\n".to_owned())
+            Output::new(
+                "account.model.sign_out",
+                &account,
+                format!("{}\n", copy::ACCOUNT_SIGNED_OUT),
+            )
         }
         ModelAccountCommand::DownloadAntigravity => {
             gitvane_core::antigravity::download(store, &data_dir::app_data_dir()?).await?;
             Output::new(
                 "account.model.download_antigravity",
                 &(),
-                "Antigravity downloaded\n".to_owned(),
+                format!("{}\n", copy::ACCOUNT_ANTIGRAVITY_DOWNLOADED),
             )
         }
         ModelAccountCommand::ApiKey { service, label, url, model, key_env, yes } => {
@@ -784,12 +777,16 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                 concurrency_cap: DEFAULT_ACCOUNT_CONCURRENCY_CAP,
             };
             let id = add_key_account(store, &root, account).await?;
-            let text = format!("{id}  Model account added\n");
+            let text = format!("{}\n", copy::account_model_added(&id));
             Output::new("account.model.api_key", &id, text)
         }
         ModelAccountCommand::ReplaceKey { account_id, key_env } => {
             replace_account_key(store, account_id, read_key(key_env)?).await?;
-            Output::new("account.model.replace_key", &(), "API key replaced\n".to_owned())
+            Output::new(
+                "account.model.replace_key",
+                &(),
+                format!("{}\n", copy::ACCOUNT_KEY_REPLACED),
+            )
         }
         ModelAccountCommand::Test { account_id } => {
             let check = check_account_key(store, account_id).await?;
@@ -844,7 +841,11 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
             let snapshot =
                 gitvane_core::model_providers::mutate_with_probe(store, &root, revision, mutation)
                     .await?;
-            Output::new("account.model.change", &snapshot, "Model account updated\n".to_owned())
+            Output::new(
+                "account.model.change",
+                &snapshot,
+                format!("{}\n", copy::ACCOUNT_MODEL_UPDATED),
+            )
         }
     }
 }
@@ -963,10 +964,11 @@ crate::value_enum! { pub enum ScopeArg => ProviderScopeProfile { Full, ReadOnly,
 fn sign_in_text(status: &ProviderSignInStatus) -> String {
     let mut text = format!("{}  {:?}  {:?}\n", status.attempt_id, status.kind, status.state);
     if let (Some(url), Some(code)) = (&status.verification_url, &status.user_code) {
-        text.push_str(&format!("Open {url} and enter code {code}\n"));
+        text.push_str(&format!("{}\n", copy::account_open_enter_code(url, code)));
     }
     if let Some(account) = &status.account {
-        text.push_str(&format!("Connected {} as {}\n", account.kind, account.login));
+        let connected = copy::account_connected_as(account.kind, &account.login);
+        text.push_str(&format!("{connected}\n"));
     }
     if let Some(failure) = &status.failure {
         text.push_str(&format!("{}\n", failure.message));
@@ -1033,8 +1035,9 @@ pub async fn run(command: AccountCommand, global: &GlobalArgs) -> Result<Output,
                         format!("{}  available  {}\n", provider.kind, provider.client_id_variable)
                     } else {
                         format!(
-                            "{}  unavailable  configure {}\n",
-                            provider.kind, provider.client_id_variable
+                            "{}  unavailable  {}\n",
+                            provider.kind,
+                            copy::account_oauth_configure(&provider.client_id_variable)
                         )
                     }
                 })
@@ -1056,11 +1059,19 @@ pub async fn run(command: AccountCommand, global: &GlobalArgs) -> Result<Output,
         }
         ProviderAccountCommand::Oauth { command: OAuthCommand::Verify { attempt_id } } => {
             crate::oauth_session::verify(attempt_id.clone()).await?;
-            Output::new("account.provider.oauth.verify", &attempt_id, VERIFY_OPENED.to_owned())
+            Output::new(
+                "account.provider.oauth.verify",
+                &attempt_id,
+                format!("{}\n", copy::ACCOUNT_VERIFY_OPENED),
+            )
         }
         ProviderAccountCommand::Oauth { command: OAuthCommand::Callback } => {
             crate::oauth_session::callback().await?;
-            Output::new("account.provider.oauth.callback", &(), CALLBACK_DELIVERED.to_owned())
+            Output::new(
+                "account.provider.oauth.callback",
+                &(),
+                format!("{}\n", copy::ACCOUNT_CALLBACK_DELIVERED),
+            )
         }
         ProviderAccountCommand::Oauth { command: OAuthCommand::Poll { attempt_id } } => {
             let status = crate::oauth_session::poll(attempt_id).await?;
@@ -1078,10 +1089,11 @@ pub async fn run(command: AccountCommand, global: &GlobalArgs) -> Result<Output,
                 .iter()
                 .map(|entry| {
                     format!(
-                        "{}  {}  {}  saved profile\n{}",
+                        "{}  {}  {}  {}\n{}",
                         entry.account.connection_id,
                         entry.account.kind,
                         entry.account.login,
+                        copy::ACCOUNT_SAVED_PROFILE,
                         compatibility_text(entry.compatibility.as_ref()),
                     )
                 })
@@ -1127,9 +1139,8 @@ pub async fn run(command: AccountCommand, global: &GlobalArgs) -> Result<Output,
                 "account.provider.connect",
                 &account,
                 format!(
-                    "Connected {} as {}\n{}",
-                    account.kind,
-                    account.login,
+                    "{}\n{}",
+                    copy::account_connected_as(account.kind, &account.login),
                     compatibility_text(account.compatibility.as_ref())
                 ),
             )
@@ -1139,7 +1150,7 @@ pub async fn run(command: AccountCommand, global: &GlobalArgs) -> Result<Output,
             Output::new(
                 "account.provider.disconnect",
                 &connection_id,
-                "Provider account disconnected\n".to_owned(),
+                format!("{}\n", copy::ACCOUNT_PROVIDER_DISCONNECTED),
             )
         }
         ProviderAccountCommand::Map { connection_id, full_path, remote_id, token_env } => {

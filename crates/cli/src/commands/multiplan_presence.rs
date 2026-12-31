@@ -15,20 +15,12 @@ use workspace_runtime::space_presence::{Followed, SpacePresence};
 use workspace_runtime::space_programmes::find_shared_programme;
 use workspace_runtime::team_identity::local_device;
 
+use crate::copy;
 use crate::reply::{Failure, Output};
 use crate::views::sanitize;
 
 const COMMAND: &str = "multiplan.presence";
 const LISTEN: Duration = Duration::from_secs(5);
-const NOBODY: &str = "nobody else is here\n";
-const TYPING: &str = "\ttyping";
-const SPACE_UNANSWERED: &str = "members of your spaces are not listed: answer whether to share \
-     your presence (setting presence.showPointer)";
-const SPACE_OFF: &str = "members of your spaces are not listed: presence sharing is off \
-     (setting presence.showPointer)";
-const RELAY_ONLY: &str = "members of your spaces reachable only through the relay are not listed";
-const UNREACHED_PREFIX: &str = "not reached: ";
-const UNKNOWN_PEER: &str = "a peer";
 
 #[derive(Serialize)]
 struct Shown {
@@ -109,12 +101,16 @@ pub async fn run(store: Arc<SqlStore>, programme: String) -> Result<Output, Fail
         .members
         .iter()
         .map(|member| {
-            let typing = if member.typing { TYPING } else { "" };
+            let typing = if member.typing {
+                format!("\t{}", copy::MULTIPLAN_PRESENCE_TYPING)
+            } else {
+                String::new()
+            };
             format!("{}\t{}{typing}\n", sanitize(&member.name), sanitize(&member.device))
         })
         .collect();
     if text.is_empty() {
-        text.push_str(NOBODY);
+        text.push_str(&format!("{}\n", copy::MULTIPLAN_PRESENCE_NOBODY));
     }
     let mut notes: Vec<String> = exchanged
         .unreached
@@ -122,18 +118,20 @@ pub async fn run(store: Arc<SqlStore>, programme: String) -> Result<Output, Fail
         .map(|(peer, error)| {
             let peer = match peer {
                 Some(peer) => peer.to_hex(),
-                None => UNKNOWN_PEER.to_owned(),
+                None => copy::MULTIPLAN_PRESENCE_PEER.to_owned(),
             };
-            format!("{UNREACHED_PREFIX}{peer}: {error}")
+            copy::multiplan_presence_unreached(peer, error)
         })
         .collect();
     match followed {
-        Followed::Joined if !in_spaces.is_empty() => notes.push(RELAY_ONLY.to_owned()),
+        Followed::Joined if !in_spaces.is_empty() => {
+            notes.push(copy::MULTIPLAN_PRESENCE_RELAY.to_owned())
+        }
         Followed::Joined => {}
-        Followed::Unanswered => notes.push(SPACE_UNANSWERED.to_owned()),
+        Followed::Unanswered => notes.push(copy::MULTIPLAN_PRESENCE_UNANSWERED.to_owned()),
         Followed::Apart => {
             if app_settings(&store)?.presence.show_pointer == PointerSharing::Off {
-                notes.push(SPACE_OFF.to_owned());
+                notes.push(copy::MULTIPLAN_PRESENCE_OFF.to_owned());
             }
         }
     }

@@ -63,7 +63,7 @@ pub fn check_log_modal(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> 
                 }))
                 .child(match props.log {
                     Some(log) => body(props, log, on_action),
-                    None => notice(copy::REVIEW_CHECK_NO_LOG),
+                    None => notice(copy::REVIEW_CHECK_NO_LOG.as_str()),
                 }),
         )
         .footer(match props.log {
@@ -159,10 +159,10 @@ fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
     let confirmation = confirming.then(|| {
         modal_around(discard_confirmation(
             REVIEW_CHECK_RERUN_CONFIRMATION,
-            copy::REVIEW_CHECK_RERUN_TITLE,
+            copy::REVIEW_CHECK_RERUN_TITLE.as_str(),
             &check.name,
-            copy::REVIEW_CHECK_RERUN_WARNING,
-            copy::REVIEW_CHECK_RERUN,
+            copy::REVIEW_CHECK_RERUN_WARNING.as_str(),
+            copy::REVIEW_CHECK_RERUN.as_str(),
             Box::new(action_click(on_action, ReviewAction::ConfirmRerunCheckJob)),
             Box::new(action_click(on_action, ReviewAction::CancelRerunCheckJob)),
         ))
@@ -233,8 +233,10 @@ fn body(props: &CheckLogModal<'_>, log: &CheckLog, on_action: &ReviewHandler) ->
             .min_h_0()
             .child(super::provider_review::skeleton_column(theme::REVIEW_SKELETON_SIDE_LINES)),
         CheckLogPhase::Failed => v_flex().flex_1().min_h_0(),
-        CheckLogPhase::Pending => notice(copy::REVIEW_CHECK_LOG_PENDING),
-        CheckLogPhase::Ready if log.line_count() == 0 => notice(copy::REVIEW_CHECK_LOG_EMPTY),
+        CheckLogPhase::Pending => notice(copy::REVIEW_CHECK_LOG_PENDING.as_str()),
+        CheckLogPhase::Ready if log.line_count() == 0 => {
+            notice(copy::REVIEW_CHECK_LOG_EMPTY.as_str())
+        }
         CheckLogPhase::Ready => div()
             .flex()
             .flex_1()

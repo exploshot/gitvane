@@ -1223,7 +1223,11 @@ impl AppShell {
             Ok(settings) => settings,
             Err(error) => return self.report(copy::SETTINGS_APPLY_FAILED, error, cx),
         };
+        let relabel = crate::language::apply(settings.general.language);
         theme::apply(&settings.appearance, cx);
+        if relabel {
+            self.rebuild_texts(cx);
+        }
         self.refresh_terminal_palette(cx);
         self.refresh_terminal_font_size(cx);
         self.set_terminal_ask_before_multiline_paste(
@@ -1255,6 +1259,22 @@ impl AppShell {
         }
     }
 
+    pub fn rebuild_texts(&self, cx: &mut Context<Self>) {
+        for view in self.open_repository_views() {
+            view.update(cx, |view, cx| view.reload(cx));
+        }
+        for review in self.tabs.tabs().iter().filter_map(OpenRepository::review) {
+            review.update(cx, |review, cx| review.refresh(cx));
+        }
+        self.dashboard.update(cx, |dashboard, cx| dashboard.rebuild_texts(cx));
+        if let Some(agents) = &self.agents {
+            agents.update(cx, |agents, cx| agents.reload(cx));
+        }
+        if let Some(spaces) = &self.spaces {
+            spaces.update(cx, |spaces, cx| spaces.reload(cx));
+        }
+    }
+
     fn apply_footer_settings(&self, settings: &AppSettings, cx: &mut Context<Self>) {
         let show = settings.performance.show_engine_metrics;
         self.footer.update(cx, |footer, cx| footer.set_show_engine_metrics(show, cx));
@@ -1274,7 +1294,7 @@ impl AppShell {
         spawn_tracked_with(
             jobs,
             self.messages.clone(),
-            Some(copy::JOB_SAVING_SETTING),
+            Some(copy::JOB_SAVING_SETTING.as_str()),
             JobTracking::finished(),
             write,
             cx,
@@ -1507,7 +1527,7 @@ impl AppShell {
     ) {
         self.resolve_repository_tab(
             common,
-            copy::REVIEW_PREVIEW_TAB_FAILED,
+            copy::REVIEW_PREVIEW_TAB_FAILED.as_str(),
             move |shell, tab, cx| shell.open_preview_tab(tab, number, &review, cx),
             cx,
         );
@@ -1675,7 +1695,7 @@ impl AppShell {
         spawn_tracked_with(
             jobs,
             messages,
-            Some(copy::JOB_LOADING_LOCAL_PRS),
+            Some(copy::JOB_LOADING_LOCAL_PRS.as_str()),
             JobTracking::routine(),
             work,
             cx,
@@ -2493,7 +2513,7 @@ impl AppShell {
             }
             None => super::open_external(
                 Ok(Some(url.to_owned())),
-                copy::MARKDOWN_LINK_OPEN_FAILED,
+                copy::MARKDOWN_LINK_OPEN_FAILED.as_str(),
                 &self.messages,
                 None,
                 cx,
@@ -2533,7 +2553,7 @@ impl AppShell {
             None,
             !is_remote_path(path),
             Some(RecoveryNotice {
-                line: copy::TAB_UNAVAILABLE_BODY,
+                line: copy::TAB_UNAVAILABLE_BODY.as_str(),
                 detail: failure
                     .or_else(|| unavailable.map(|reason| unavailable_line(reason).into())),
             }),
@@ -2607,7 +2627,7 @@ impl AppShell {
     }
 }
 
-fn provider_state_notice(state: ProviderState) -> Option<&'static str> {
+fn provider_state_notice(state: ProviderState) -> Option<::texts::Text> {
     match state {
         ProviderState::Ok => None,
         ProviderState::RateLimited => Some(copy::REVIEW_SYNC_RATE_LIMITED),
@@ -2615,7 +2635,7 @@ fn provider_state_notice(state: ProviderState) -> Option<&'static str> {
     }
 }
 
-fn saas_state_notice(state: SaasState) -> Option<&'static str> {
+fn saas_state_notice(state: SaasState) -> Option<::texts::Text> {
     match state {
         SaasState::Ok | SaasState::SignedOut => None,
         SaasState::Down => Some(copy::REVIEW_SYNC_SAAS_DOWN),
@@ -2627,7 +2647,7 @@ fn saas_state_notice(state: SaasState) -> Option<&'static str> {
 struct SyncBatch {
     faults: Vec<String>,
     item_failures: Vec<(String, Arc<Error>)>,
-    states: Vec<&'static str>,
+    states: Vec<::texts::Text>,
     missed: u64,
 }
 

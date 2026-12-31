@@ -129,9 +129,9 @@ super::enum_metadata! {
     #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
     pub enum StackMode {
         #[default]
-        Native => (copy::STACK_MODE_NATIVE,),
-        Tree => (copy::STACK_MODE_TREE,),
-        Overview => (copy::STACK_MODE_OVERVIEW,),
+        Native => (copy::STACK_MODE_NATIVE.as_str(),),
+        Tree => (copy::STACK_MODE_TREE.as_str(),),
+        Overview => (copy::STACK_MODE_OVERVIEW.as_str(),),
     }
     label: &'static str = 0;
 }
@@ -200,7 +200,7 @@ impl StackPlan {
         }
     }
 
-    pub fn job(&self) -> &'static str {
+    pub fn job(&self) -> ::texts::Text {
         match self {
             Self::Preview(_, None) => copy::JOB_PREVIEWING_RESTACK,
             Self::Preview(_, Some(_)) => copy::JOB_PREVIEWING_SUBTREE_RESTACK,
@@ -231,7 +231,7 @@ impl StackPlan {
         }
     }
 
-    pub fn failure(&self) -> &'static str {
+    pub fn failure(&self) -> ::texts::Text {
         match self {
             Self::Preview(..) => copy::STACK_PREVIEW_FAILED,
             Self::PreviewSubmission(..) => copy::STACK_SUBMISSION_PREVIEW_FAILED,
@@ -288,22 +288,22 @@ enum StackFollowUp {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum StackRefusal {
-        NoSelection => (copy::STACK_REFUSAL_NO_SELECTION,),
-        NoPreview => (copy::STACK_REFUSAL_NO_PREVIEW,),
-        Rename => (copy::STACK_REFUSAL_RENAME,),
-        NoPause => (copy::STACK_REFUSAL_NO_PAUSE,),
-        NoWorktree => (copy::STACK_REFUSAL_NO_WORKTREE,),
-        UnknownRow => (copy::STACK_REFUSAL_UNKNOWN_ROW,),
-        AmbiguousAdopt => (copy::STACK_REFUSAL_AMBIGUOUS_ADOPT,),
-        NoSubmission => (copy::STACK_REFUSAL_NO_SUBMISSION,),
-        NoUpstream => (copy::STACK_REFUSAL_NO_UPSTREAM,),
-        NoDiff => (copy::STACK_REFUSAL_NO_DIFF,),
-        NoPullRequest => (copy::STACK_REFUSAL_NO_PR,),
-        NoAdoptableTip => (copy::STACK_REFUSAL_NO_ADOPTABLE_TIP,),
-        NoImportable => (copy::STACK_REFUSAL_NO_IMPORTABLE,),
-        NoAgentProposal => (copy::STACK_REFUSAL_NO_AGENT_PROPOSAL,),
-        LandingWaiting => (copy::STACK_REFUSAL_LANDING_WAITING,),
-        RestoreRefused(reason: StackRestorePointRefusal) => (restore_refusal_label(reason),),
+        NoSelection => (copy::STACK_REFUSAL_NO_SELECTION.as_str(),),
+        NoPreview => (copy::STACK_REFUSAL_NO_PREVIEW.as_str(),),
+        Rename => (copy::STACK_REFUSAL_RENAME.as_str(),),
+        NoPause => (copy::STACK_REFUSAL_NO_PAUSE.as_str(),),
+        NoWorktree => (copy::STACK_REFUSAL_NO_WORKTREE.as_str(),),
+        UnknownRow => (copy::STACK_REFUSAL_UNKNOWN_ROW.as_str(),),
+        AmbiguousAdopt => (copy::STACK_REFUSAL_AMBIGUOUS_ADOPT.as_str(),),
+        NoSubmission => (copy::STACK_REFUSAL_NO_SUBMISSION.as_str(),),
+        NoUpstream => (copy::STACK_REFUSAL_NO_UPSTREAM.as_str(),),
+        NoDiff => (copy::STACK_REFUSAL_NO_DIFF.as_str(),),
+        NoPullRequest => (copy::STACK_REFUSAL_NO_PR.as_str(),),
+        NoAdoptableTip => (copy::STACK_REFUSAL_NO_ADOPTABLE_TIP.as_str(),),
+        NoImportable => (copy::STACK_REFUSAL_NO_IMPORTABLE.as_str(),),
+        NoAgentProposal => (copy::STACK_REFUSAL_NO_AGENT_PROPOSAL.as_str(),),
+        LandingWaiting => (copy::STACK_REFUSAL_LANDING_WAITING.as_str(),),
+        RestoreRefused(reason: StackRestorePointRefusal) => (restore_refusal_label(reason).as_str(),),
     }
     line: &'static str = 0;
 }
@@ -432,7 +432,7 @@ pub struct StackTrunkRow {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StackGrid {
-    pub headers: &'static [&'static str],
+    pub headers: &'static [::texts::Text],
     pub rows: Vec<Vec<String>>,
 }
 
@@ -625,7 +625,7 @@ fn membership_entry(index: usize, choice: &StackMembershipChoice) -> StackEntry 
             choice.existing_stack_id.as_str(),
             choice.imported_stack_id.as_str(),
         ),
-        actions: vec![(StackAction::ToggleMembership(index), flip)],
+        actions: vec![(StackAction::ToggleMembership(index), flip.as_str())],
     }
 }
 
@@ -649,11 +649,13 @@ fn candidate_row(
     let overlaps: Vec<&str> =
         candidate.overlapping_stack_ids.iter().map(|id| id.as_str()).collect();
     let (mut detail, mut actions) = match overlaps.is_empty() {
-        true => (String::new(), vec![(StackAction::Adopt(index), copy::STACK_ACTION_ADOPT)]),
+        true => {
+            (String::new(), vec![(StackAction::Adopt(index), copy::STACK_ACTION_ADOPT.as_str())])
+        }
         false => (
-            copy::stack_candidate_overlap(&overlaps.join(symbols::LIST_SEPARATOR)),
+            copy::stack_candidate_overlap(overlaps.join(symbols::LIST_SEPARATOR)),
             match overlaps.len() <= copy::STACK_CANDIDATE_MAX_ADOPT_OVERLAPS {
-                true => vec![(StackAction::Adopt(index), copy::STACK_ACTION_ADOPT_INTO)],
+                true => vec![(StackAction::Adopt(index), copy::STACK_ACTION_ADOPT_INTO.as_str())],
                 false => Vec::new(),
             },
         ),
@@ -694,7 +696,7 @@ fn candidate_row(
             })
         {
             detail = copy::stack_candidate_addition(&edge.parent_branch);
-            actions = vec![(StackAction::Adopt(index), copy::STACK_ACTION_ADD)];
+            actions = vec![(StackAction::Adopt(index), copy::STACK_ACTION_ADD.as_str())];
             branches.retain(|(name, _)| name == &node.branch_name);
         }
     }
@@ -763,13 +765,13 @@ fn remote_candidate_row(
         branches,
         detail: copy::stack_remote_detail(stack.branches.len()),
         actions: vec![
-            (StackAction::AdoptRemote(index), copy::STACK_ACTION_ADOPT),
-            (StackAction::CheckoutRemote(index), copy::STACK_ACTION_CHECKOUT_REMOTE),
+            (StackAction::AdoptRemote(index), copy::STACK_ACTION_ADOPT.as_str()),
+            (StackAction::CheckoutRemote(index), copy::STACK_ACTION_CHECKOUT_REMOTE.as_str()),
         ],
     }
 }
 
-fn outcome_label(outcome: &StackNodeOutcome) -> &'static str {
+fn outcome_label(outcome: &StackNodeOutcome) -> ::texts::Text {
     match outcome {
         StackNodeOutcome::InSync => copy::STACK_OUTCOME_IN_SYNC,
         StackNodeOutcome::ParentMoved { .. } => copy::STACK_OUTCOME_PARENT_MOVED,
@@ -784,12 +786,12 @@ fn outcome_label(outcome: &StackNodeOutcome) -> &'static str {
 
 fn outcome_state_label(outcome: Option<&StackNodeOutcome>) -> &'static str {
     match outcome {
-        Some(outcome) => outcome_label(outcome),
-        None => copy::STACK_OUTCOME_UNKNOWN,
+        Some(outcome) => outcome_label(outcome).as_str(),
+        None => copy::STACK_OUTCOME_UNKNOWN.as_str(),
     }
 }
 
-fn verdict_label(verdict: StackNodePreviewVerdict) -> &'static str {
+fn verdict_label(verdict: StackNodePreviewVerdict) -> ::texts::Text {
     match verdict {
         StackNodePreviewVerdict::Unchanged => copy::STACK_VERDICT_UNCHANGED,
         StackNodePreviewVerdict::Clean => copy::STACK_VERDICT_CLEAN,
@@ -800,7 +802,7 @@ fn verdict_label(verdict: StackNodePreviewVerdict) -> &'static str {
     }
 }
 
-fn unavailable_label(reason: StackBranchUnavailable) -> &'static str {
+fn unavailable_label(reason: StackBranchUnavailable) -> ::texts::Text {
     match reason {
         StackBranchUnavailable::MissingBranch => copy::STACK_UNAVAILABLE_MISSING_BRANCH,
         StackBranchUnavailable::MissingParent => copy::STACK_UNAVAILABLE_MISSING_PARENT,
@@ -808,7 +810,7 @@ fn unavailable_label(reason: StackBranchUnavailable) -> &'static str {
     }
 }
 
-pub(super) fn review_label(decision: PrReviewDecision) -> &'static str {
+pub(super) fn review_label(decision: PrReviewDecision) -> ::texts::Text {
     match decision {
         PrReviewDecision::Approved => copy::STACK_REVIEW_APPROVED,
         PrReviewDecision::ChangesRequested => copy::STACK_REVIEW_CHANGES,
@@ -816,7 +818,7 @@ pub(super) fn review_label(decision: PrReviewDecision) -> &'static str {
     }
 }
 
-fn operation_state_label(state: &StackOperationState) -> &'static str {
+fn operation_state_label(state: &StackOperationState) -> ::texts::Text {
     match state {
         StackOperationState::Planned => copy::STACK_OPERATION_PLANNED,
         StackOperationState::Running => copy::STACK_OPERATION_RUNNING,
@@ -827,7 +829,7 @@ fn operation_state_label(state: &StackOperationState) -> &'static str {
     }
 }
 
-fn operation_kind_label(kind: StackOperationKind) -> &'static str {
+fn operation_kind_label(kind: StackOperationKind) -> ::texts::Text {
     match kind {
         StackOperationKind::Restack => copy::STACK_KIND_RESTACK,
         StackOperationKind::Submit => copy::STACK_KIND_SUBMIT,
@@ -835,7 +837,7 @@ fn operation_kind_label(kind: StackOperationKind) -> &'static str {
     }
 }
 
-pub(super) fn pause_reason_label(reason: StackPauseReason) -> &'static str {
+pub(super) fn pause_reason_label(reason: StackPauseReason) -> ::texts::Text {
     match reason {
         StackPauseReason::Conflict => copy::STACK_PAUSE_CONFLICT,
         StackPauseReason::JoinTreeDiverged => copy::STACK_PAUSE_JOIN,
@@ -1059,7 +1061,7 @@ fn branch_detail(summary: Option<&StackBranchSummary>) -> Option<String> {
     Some(joined(parts))
 }
 
-fn restore_refusal_label(reason: StackRestorePointRefusal) -> &'static str {
+fn restore_refusal_label(reason: StackRestorePointRefusal) -> ::texts::Text {
     match reason {
         StackRestorePointRefusal::InvalidRef => copy::STACK_REFUSED_INVALID_REF,
         StackRestorePointRefusal::OperationUnavailable => copy::STACK_REFUSED_OPERATION_UNAVAILABLE,
@@ -1095,16 +1097,16 @@ fn restore_name(data: &StackPanelData, point: &StackRestorePoint) -> String {
 }
 
 fn restore_label(data: &StackPanelData, point: &StackRestorePoint) -> String {
-    copy::stack_restore_label(&restore_name(data, point))
+    copy::stack_restore_label(restore_name(data, point))
 }
 
 fn restore_row_label(data: &StackPanelData, point: &StackRestorePoint, now: i64) -> String {
     let name = restore_name(data, point);
     match point.written_at_unix_ms {
         Some(written) => {
-            copy::stack_restore_timed_label(&relative_long(now, written / MILLIS_PER_SECOND), &name)
+            copy::stack_restore_timed_label(relative_long(now, written / MILLIS_PER_SECOND), &name)
         }
-        None => copy::stack_restore_untimed_label(&short_oid(point.operation_id.as_str()), &name),
+        None => copy::stack_restore_untimed_label(short_oid(point.operation_id.as_str()), &name),
     }
 }
 
@@ -1118,13 +1120,15 @@ fn restore_entry(
 ) -> StackRestoreRow {
     let mut actions = Vec::new();
     if latest {
-        actions.push((StackAction::Restore(index), copy::STACK_ACTION_RESTORE));
+        actions.push((StackAction::Restore(index), copy::STACK_ACTION_RESTORE.as_str()));
         if matches!(
             point.status,
             StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::CheckoutStale }
         ) {
-            actions
-                .push((StackAction::RefreshCheckout(index), copy::STACK_ACTION_REFRESH_CHECKOUT));
+            actions.push((
+                StackAction::RefreshCheckout(index),
+                copy::STACK_ACTION_REFRESH_CHECKOUT.as_str(),
+            ));
         }
     }
     let operation = all_operations(data).find(|operation| operation.id == point.operation_id);
@@ -1147,8 +1151,8 @@ fn restore_entry(
             operation
                 .map(|operation| {
                     copy::stack_operation_chip(
-                        operation_kind_label(operation.kind),
-                        operation_state_label(&operation.state),
+                        operation_kind_label(operation.kind).as_str(),
+                        operation_state_label(&operation.state).as_str(),
                     )
                 })
                 .into_iter()
@@ -1175,22 +1179,22 @@ fn operation_entry(
             for pause in pauses {
                 parts.push(format!("{} ({})", pause.branch_name, pause_reason_label(pause.reason)));
             }
-            actions.push((StackAction::Continue(index), copy::STACK_ACTION_CONTINUE));
-            actions.push((StackAction::Skip(index), copy::STACK_ACTION_SKIP));
-            actions.push((StackAction::Abort(index), copy::STACK_ACTION_ABORT));
+            actions.push((StackAction::Continue(index), copy::STACK_ACTION_CONTINUE.as_str()));
+            actions.push((StackAction::Skip(index), copy::STACK_ACTION_SKIP.as_str()));
+            actions.push((StackAction::Abort(index), copy::STACK_ACTION_ABORT.as_str()));
         }
         StackOperationState::Failed { .. } => {
             if operation.kind == StackOperationKind::Restack {
-                actions.push((StackAction::Abort(index), copy::STACK_ACTION_ABORT));
+                actions.push((StackAction::Abort(index), copy::STACK_ACTION_ABORT.as_str()));
             }
         }
         StackOperationState::Planned | StackOperationState::Running => {
-            actions.push((StackAction::Abort(index), copy::STACK_ACTION_ABORT));
+            actions.push((StackAction::Abort(index), copy::STACK_ACTION_ABORT.as_str()));
         }
         StackOperationState::Completed | StackOperationState::Aborted => {}
     }
     if has_recoverable_submission(operation) {
-        actions.push((StackAction::Recover(index), copy::STACK_ACTION_RECOVER));
+        actions.push((StackAction::Recover(index), copy::STACK_ACTION_RECOVER.as_str()));
     }
     if operation.kind == StackOperationKind::Submit
         && operation.steps.iter().any(|step| step.state == StackStepState::Uncertain)
@@ -1200,8 +1204,8 @@ fn operation_entry(
     let branches = operation_branches(operation);
     if !branches.is_empty() {
         let label = match expanded {
-            Some(_) => copy::STACK_HIDE_BRANCHES,
-            None => copy::STACK_SHOW_BRANCHES,
+            Some(_) => copy::STACK_HIDE_BRANCHES.as_str(),
+            None => copy::STACK_SHOW_BRANCHES.as_str(),
         };
         actions.push((StackAction::ToggleOperation(index), label));
     }
@@ -1245,12 +1249,14 @@ fn newest_restores(data: &StackPanelData) -> Vec<(usize, &StackRestorePoint)> {
 }
 
 fn recovery_entries(data: &StackPanelData) -> Vec<StackEntry> {
-    let unfinished =
-        data.operations.iter().map(|operation| (copy::STACK_RECOVERY_UNFINISHED, operation));
+    let unfinished = data
+        .operations
+        .iter()
+        .map(|operation| (copy::STACK_RECOVERY_UNFINISHED.as_str(), operation));
     let recoverable = data
         .recoverable_operations
         .iter()
-        .map(|operation| (copy::STACK_RECOVERY_NEEDED, operation));
+        .map(|operation| (copy::STACK_RECOVERY_NEEDED.as_str(), operation));
     unfinished
         .chain(recoverable)
         .map(|(group, operation)| {
@@ -1267,7 +1273,7 @@ fn recovery_entries(data: &StackPanelData) -> Vec<StackEntry> {
                     operation_kind_label(operation.kind).to_owned(),
                 ]),
                 actions: position
-                    .map(|index| (StackAction::Select(index), copy::STACK_ACTION_OPEN))
+                    .map(|index| (StackAction::Select(index), copy::STACK_ACTION_OPEN.as_str()))
                     .into_iter()
                     .collect(),
             }
@@ -1339,7 +1345,7 @@ fn action_branch(action: &StackSubmissionAction) -> &str {
         | StackSubmissionAction::RetargetBase { branch_name, .. }
         | StackSubmissionAction::UnstackPullRequest { branch_name, .. }
         | StackSubmissionAction::AddToNativeStack { branch_name, .. } => branch_name,
-        StackSubmissionAction::CreateNativeStack { .. } => copy::STACK_SUBMIT_NATIVE_STACK,
+        StackSubmissionAction::CreateNativeStack { .. } => copy::STACK_SUBMIT_NATIVE_STACK.as_str(),
     }
 }
 
@@ -1368,7 +1374,7 @@ pub fn submission_notice(receipt: &StackSubmissionReceipt) -> Option<(&'static s
                 .map(|binding| binding.change_request_number)
                 .collect();
             Some((
-                copy::STACK_SUBMIT_REJECTED,
+                copy::STACK_SUBMIT_REJECTED.as_str(),
                 copy::stack_submission_rejected_detail(
                     &first,
                     &numbers,
@@ -1377,7 +1383,7 @@ pub fn submission_notice(receipt: &StackSubmissionReceipt) -> Option<(&'static s
             ))
         }
         StackSubmissionOutcome::Uncertain { delivery } => Some((
-            copy::STACK_SUBMIT_UNCERTAIN,
+            copy::STACK_SUBMIT_UNCERTAIN.as_str(),
             copy::stack_submission_uncertain_detail(
                 action_branch(&delivery.uncertain_action),
                 &action_branches(&delivery.confirmed_actions),
@@ -1517,9 +1523,11 @@ fn overview_groups(rows: &[StackTableRow]) -> Vec<StackOverviewGroup> {
         StackOverviewGroup { title, chips: tally(picked) }
     };
     vec![
-        group(copy::STACK_COLUMN_PULL_REQUEST, |row| (&row.pull_request, row.show_pull_request)),
-        group(copy::STACK_COLUMN_CI, |row| (&row.ci, None)),
-        group(copy::STACK_COLUMN_SYNC, |row| (&row.sync, None)),
+        group(copy::STACK_COLUMN_PULL_REQUEST.as_str(), |row| {
+            (&row.pull_request, row.show_pull_request)
+        }),
+        group(copy::STACK_COLUMN_CI.as_str(), |row| (&row.ci, None)),
+        group(copy::STACK_COLUMN_SYNC.as_str(), |row| (&row.sync, None)),
     ]
 }
 
@@ -1602,7 +1610,7 @@ fn merge_detail(detection: &StackMergeDetection) -> Option<MergeDetail<'_>> {
     }
 }
 
-fn merge_kind_label(kind: StackMergeKind) -> &'static str {
+fn merge_kind_label(kind: StackMergeKind) -> ::texts::Text {
     match kind {
         StackMergeKind::MergeCommit => copy::STACK_MERGE_KIND_COMMIT,
         StackMergeKind::Rebase => copy::STACK_MERGE_KIND_REBASE,
@@ -1619,19 +1627,19 @@ fn upstream_entry(
     let (label, detail) = match &check.banner {
         Some(banner) => {
             if stacks.iter().any(|stack| stack.id.as_str() == banner.plan.stack_id) {
-                actions.push((StackAction::SelectUpstreamStack, copy::STACK_ACTION_OPEN));
+                actions.push((StackAction::SelectUpstreamStack, copy::STACK_ACTION_OPEN.as_str()));
             }
-            actions.push((StackAction::ReparentUpstream, copy::STACK_ACTION_REPARENT));
+            actions.push((StackAction::ReparentUpstream, copy::STACK_ACTION_REPARENT.as_str()));
             if merge_detail(&banner.plan.detection).is_some() {
                 let label = match reviewing {
-                    true => copy::STACK_UPSTREAM_HIDE,
-                    false => copy::STACK_UPSTREAM_REVIEW,
+                    true => copy::STACK_UPSTREAM_HIDE.as_str(),
+                    false => copy::STACK_UPSTREAM_REVIEW.as_str(),
                 };
                 actions.push((StackAction::ToggleUpstreamReview, label));
             }
             let detail = match merge_detail(&banner.plan.detection) {
                 Some((kind, matched, unmatched)) => copy::stack_merge_summary(
-                    merge_kind_label(kind),
+                    merge_kind_label(kind).as_str(),
                     matched.len(),
                     unmatched.len(),
                 ),
@@ -1648,12 +1656,15 @@ fn upstream_entry(
         }
         None => {
             if check.incomplete {
-                actions.push((StackAction::ContinueUpstreamScan, copy::STACK_ACTION_CONTINUE_SCAN));
+                actions.push((
+                    StackAction::ContinueUpstreamScan,
+                    copy::STACK_ACTION_CONTINUE_SCAN.as_str(),
+                ));
             }
             (copy::STACK_UPSTREAM_NONE.to_owned(), String::new())
         }
     };
-    actions.push((StackAction::DismissUpstream, copy::STACK_ACTION_DISMISS));
+    actions.push((StackAction::DismissUpstream, copy::STACK_ACTION_DISMISS.as_str()));
     StackEntry { label, detail, actions }
 }
 
@@ -1681,7 +1692,7 @@ fn blocking_branch<'a>(preview: &'a StackPreview, branch: &str) -> Option<&'a st
     None
 }
 
-fn apply_label(preview: &StackPreview) -> &'static str {
+fn apply_label(preview: &StackPreview) -> ::texts::Text {
     match preview.nodes.iter().any(|node| stops(node.verdict)) {
         true => copy::STACK_ACTION_START,
         false => copy::STACK_ACTION_APPLY,
@@ -1704,7 +1715,7 @@ fn text_cell(value: Option<String>) -> String {
     }
 }
 
-fn collapse_badge(verdict: StackSyntheticAnchorVerdict) -> &'static str {
+fn collapse_badge(verdict: StackSyntheticAnchorVerdict) -> ::texts::Text {
     match verdict {
         StackSyntheticAnchorVerdict::Recovered | StackSyntheticAnchorVerdict::Unrecorded => {
             copy::STACK_COLLAPSE_BADGE
@@ -1790,10 +1801,10 @@ fn row_preview(preview: &StackPreview, stack: &Stack, branch: &str) -> StackRowP
     let settled =
         |cell: &str, change| StackRowPreview { cell: cell.to_owned(), change, details: Vec::new() };
     if preview.leaving_branches.iter().any(|leaving| leaving == branch) {
-        return settled(copy::STACK_PREVIEW_LEAVES, StackRowChange::Leaves);
+        return settled(copy::STACK_PREVIEW_LEAVES.as_str(), StackRowChange::Leaves);
     }
     let Some(node) = preview.nodes.iter().find(|node| node.branch_name == branch) else {
-        return settled(copy::STACK_PREVIEW_STAYS, StackRowChange::Stays);
+        return settled(copy::STACK_PREVIEW_STAYS.as_str(), StackRowChange::Stays);
     };
     let moved = affected_ref(preview, branch).and_then(|reference| {
         moved_oid(reference).map(|new| (short_oid(&reference.current_oid), short_oid(new)))
@@ -1919,13 +1930,13 @@ fn preview_bar(preview: &StackPreview, stack: &Stack) -> StackPreviewBar {
         .chain([copy::stack_preview_pushes(pushes)])
         .chain(retargets)
         .chain(preview.signatures.sentence())
-        .chain(preview.leaving_branches.iter().map(|branch| copy::stack_preview_leaving(branch)))
+        .chain(preview.leaving_branches.iter().map(copy::stack_preview_leaving))
         .collect();
     StackPreviewBar {
         result,
         detail: detail.join(" "),
         conflicted: conflicts > 0,
-        apply: apply_label(preview),
+        apply: apply_label(preview).as_str(),
     }
 }
 
@@ -1966,11 +1977,11 @@ fn submission_projection(submission: &StackSubmissionPreview) -> Vec<String> {
         |label: &'static str| move |chain: Vec<String>| copy::stack_chain_line(label, &chain);
     scoped_chains(submission, &projection.native_chains)
         .into_iter()
-        .map(line(copy::STACK_PROJECTION_NATIVE))
+        .map(line(copy::STACK_PROJECTION_NATIVE.as_str()))
         .chain(
             scoped_chains(submission, &projection.base_chains)
                 .into_iter()
-                .map(line(copy::STACK_PROJECTION_BASE)),
+                .map(line(copy::STACK_PROJECTION_BASE.as_str())),
         )
         .collect()
 }

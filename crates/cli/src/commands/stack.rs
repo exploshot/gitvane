@@ -1,4 +1,5 @@
 use crate::commands::transport::TokenArgs;
+use crate::copy;
 use crate::data_dir;
 use crate::interrupted;
 use crate::lfs_checkout::{LfsPushArgs, with_push_permission};
@@ -86,7 +87,6 @@ const PLAN_SUBMIT_HELP: &str = "Print the submit preview and confirmation token 
 const UPDATE_JSON_HELP: &str = "Updated stack as a JSON-encoded shared_types::Stack payload";
 const MARK_MERGED_HELP: &str =
     "Take a merged bottom layer out of the stack, keeping the fork of the layer above";
-const UPDATE_WITHOUT_CHANGE: &str = "give either a payload or a branch to mark as merged";
 const RENAME_NAME_HELP: &str = "New stack name";
 const TRUNK_BRANCH_HELP: &str = "Trunk branch the discovered stacks are based on";
 const PROVIDER_LINKS_HELP: &str = "Provider branch base links as a JSON-encoded array";
@@ -114,9 +114,6 @@ const SUBMIT_COMMAND: &str = "stack.submit";
 const SUBMIT_RECOVER_COMMAND: &str = "stack.submit-recover";
 const LAND_FORGET_ABOUT: &str = "Forget the landing this computer remembers for a stack";
 const LAND_FORGET_COMMAND: &str = "stack.land-forget";
-const LAND_REMEMBERED: &str =
-    "\nThis computer remembers a landing of this stack; confirming carries on from it.";
-const LAND_MERGED_LAYERS: &str = "\nAlready merged:";
 const LAND_PREVIEW_COMMAND: &str = "stack.land-preview";
 const LAND_COMMAND: &str = "stack.land";
 const LAND_RECOVER_COMMAND: &str = "stack.land-recover";
@@ -166,26 +163,8 @@ pub enum PlanCommand {
     },
 }
 
-const CREDENTIAL_WARNING_PREFIX: &str = "warning: ";
 const STACK_JOB_QUERY_KEY: &str = "gv-stack";
-const INVALID_STACK_JSON: &str = "invalid stack JSON payload";
-const STACK_ID_MISMATCH: &str = "stack payload id does not match requested id";
-const INVALID_PROVIDER_LINKS_JSON: &str = "invalid provider links JSON payload";
-const AMBIGUOUS_STACK_PARENT: &str = "the branch has more than one stack parent; pass --base";
-const NO_REMOTE_STACK_CANDIDATES: &str =
-    "no remote-only stack candidates are linked to this repository";
-const BLOCKING_TASK_FAILED: &str = "background task did not complete";
-const SUBMIT_TOKEN_INVALID: &str = "stack submission confirmation token is invalid";
-const SUBMIT_TOKEN_MISMATCH: &str = "stack submission confirmation token names another stack";
-const SUBMIT_REJECTED: &str = "stack submission stopped on a rejected write";
-const SUBMIT_UNCERTAIN: &str = "stack submission stopped on an uncertain write";
-const SUBMIT_OPERATION_MISSING: &str = "no uncertain submission exists for this stack";
 const SUBMIT_TOKEN_MAX_BYTES: usize = 262_144;
-const LAND_TOKEN_INVALID: &str = "stack land confirmation token is invalid";
-const LAND_TOKEN_MISMATCH: &str = "stack land confirmation token names another stack";
-const BIND_PROVIDER_TOKEN_INVALID: &str = "stack provider binding confirmation token is invalid";
-const BIND_PROVIDER_TOKEN_MISMATCH: &str =
-    "stack provider binding confirmation token names another stack";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum StackCommand {
@@ -583,9 +562,8 @@ pub async fn run(command: StackCommand, target: &crate::target::Target) -> Resul
             discover(local, trunk_branch, None, DISCOVER_LOCAL_COMMAND).await
         }
         StackCommand::DiscoverProvider { trunk_branch, links } => {
-            let links = serde_json::from_str(&links).map_err(|error| Error::Validation {
-                reason: format!("{INVALID_PROVIDER_LINKS_JSON}: {error}"),
-            })?;
+            let links = serde_json::from_str(&links)
+                .map_err(|error| Error::Validation { reason: copy::stack_invalid_links(error) })?;
             discover(local, trunk_branch, Some(links), DISCOVER_PROVIDER_COMMAND).await
         }
         StackCommand::Show { stack_id } => show(local, stack_id).await,
@@ -736,7 +714,7 @@ where
 {
     match tokio::task::spawn_blocking(operation).await {
         Ok(result) => Ok(result?),
-        Err(error) => Err(Error::Ipc { detail: format!("{BLOCKING_TASK_FAILED}: {error}") }.into()),
+        Err(error) => Err(Error::Ipc { detail: copy::stack_background_failed(error) }.into()),
     }
 }
 
@@ -779,7 +757,7 @@ pub(crate) async fn stack_parent_branch(
         .map(|edge| edge.parent_branch.clone());
     let parent = parents.next();
     if parents.next().is_some() {
-        return Err(Error::Validation { reason: AMBIGUOUS_STACK_PARENT.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::STACK_AMBIGUOUS_PARENT.to_owned() }.into());
     }
     Ok(parent)
 }
@@ -816,7 +794,7 @@ pub async fn list_with_store(local: &Local, store: &store::SqlStore) -> Result<O
     };
     let mut text = views::stack::list(&listing.stacks);
     if listing.discovery_state == StackDiscoveryState::RepositoryUnavailable {
-        text.push_str(views::stack::list_unavailable());
+        text.push_str(&views::stack::list_unavailable());
     }
     if !listing.candidates.is_empty() {
         text.push_str(&views::stack::list_candidates(&listing.candidates));
@@ -917,11 +895,11 @@ async fn adopt_remote(
         .await??;
     let remote_name = readout
         .remote_name
-        .ok_or_else(|| Error::Validation { reason: NO_REMOTE_STACK_CANDIDATES.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::STACK_NO_REMOTE_CANDIDATES.to_owned() })?;
     let request = remote_stacks::member_fetch_request(&remote_name, &branches)?;
     let source = local.transport_credentials(&TransportOperation::Fetch { request }, &token)?;
     let warnings: CredentialWarningSink =
-        Arc::new(|warning| eprintln!("{CREDENTIAL_WARNING_PREFIX}{warning}"));
+        Arc::new(|warning| eprintln!("{}", copy::stack_warning(warning)));
     interrupted::reaching(interrupted::FETCH);
     let adopted = remote_stacks::adopt_remote_stack_with(
         &session,
@@ -953,7 +931,7 @@ async fn show(local: &Local, stack_id: String) -> Result<Output, Failure> {
 
 async fn create(local: &Local, payload: String) -> Result<Output, Failure> {
     let stack: Stack = serde_json::from_str(&payload)
-        .map_err(|error| Error::Validation { reason: format!("{INVALID_STACK_JSON}: {error}") })?;
+        .map_err(|error| Error::Validation { reason: copy::stack_invalid_json(error) })?;
     let store = open_store().await?;
     let created = local
         .stack_mutation(MutationInterruption::Unsupported, move |canonical, _| {
@@ -978,13 +956,15 @@ async fn update(
         }
         (Some(payload), None) => payload,
         (None, None) => {
-            return Err(Error::Validation { reason: UPDATE_WITHOUT_CHANGE.to_string() }.into());
+            return Err(
+                Error::Validation { reason: copy::STACK_UPDATE_WITHOUT_CHANGE.to_owned() }.into()
+            );
         }
     };
     let stack: Stack = serde_json::from_str(&payload)
-        .map_err(|error| Error::Validation { reason: format!("{INVALID_STACK_JSON}: {error}") })?;
+        .map_err(|error| Error::Validation { reason: copy::stack_invalid_json(error) })?;
     if stack.id.as_str() != stack_id {
-        return Err(Error::Validation { reason: STACK_ID_MISMATCH.to_string() }.into());
+        return Err(Error::Validation { reason: copy::STACK_ID_MISMATCH.to_owned() }.into());
     }
     let repo_path = repo_path_string(local)?;
     let store = open_store().await?;
@@ -1042,22 +1022,16 @@ async fn delete(local: &Local, stack_id: String) -> Result<Output, Failure> {
     Output::new(DELETE_COMMAND, &result, text)
 }
 
-const ADOPT_TRUNK_REMEDY: &str = "rerun with the trunk branch used for discovery:";
-
 fn with_trunk_remedy(failure: Failure, candidate_id: &str, trunk_given: bool) -> Failure {
     match failure {
         Failure::Local(error @ Error::StackCandidateStale) if !trunk_given => {
-            let warning = format!(
-                "{ADOPT_TRUNK_REMEDY} gv stack adopt {} --trunk-branch <trunk>",
-                crate::views::shell_quote(candidate_id)
-            );
+            let candidate = crate::views::shell_quote(candidate_id);
+            let warning = copy::stack_adopt_trunk_remedy(candidate);
             Failure::LocalWithWarning { error: Box::new(error), warning }
         }
         other => other,
     }
 }
-
-const ADOPT_REWRITTEN_REMEDY: &str = "if the rewrite is intended, run";
 
 fn with_adopt_remedy(failure: Failure, stack_id: &str) -> Failure {
     match failure {
@@ -1065,10 +1039,9 @@ fn with_adopt_remedy(failure: Failure, stack_id: &str) -> Failure {
             Error::Stack {
                 reason: shared_errors::StackRejection::ExpectedTipMismatch { branch_name, .. },
             } => {
-                let warning = format!(
-                    "{ADOPT_REWRITTEN_REMEDY} `gv stack sync {} --adopt-rewritten {}`",
+                let warning = copy::stack_adopt_rewritten_remedy(
                     crate::views::shell_quote(stack_id),
-                    crate::views::shell_quote(branch_name)
+                    crate::views::shell_quote(branch_name),
                 );
                 Failure::LocalWithWarning { error: Box::new(error), warning }
             }
@@ -1329,7 +1302,7 @@ async fn submission_provider(
     let linked = crate::commands::pr::linked_account(store, local).await?;
     let provider_token = token.provider_token(&linked.profile)?;
     let warnings: CredentialWarningSink =
-        Arc::new(|warning| eprintln!("{CREDENTIAL_WARNING_PREFIX}{warning}"));
+        Arc::new(|warning| eprintln!("{}", copy::stack_warning(warning)));
     Ok(LinkedSubmissionProvider::open(linked, store, provider_token, warnings).await?)
 }
 
@@ -1412,7 +1385,7 @@ async fn submission_preview_with_token(
         )
     })
     .await?;
-    let confirmation_token = encode_confirmation(&preview, SUBMIT_TOKEN_INVALID)?;
+    let confirmation_token = encode_confirmation(&preview, &copy::STACK_SUBMIT_TOKEN_INVALID)?;
     Ok((preview, confirmation_token))
 }
 
@@ -1427,9 +1400,12 @@ async fn submit(
     SubmitAnswer { confirm, lfs }: SubmitAnswer,
     token: TokenArgs,
 ) -> Result<Output, Failure> {
-    let preview: StackSubmissionPreview = decode_confirmation(&confirm, SUBMIT_TOKEN_INVALID)?;
+    let preview: StackSubmissionPreview =
+        decode_confirmation(&confirm, &copy::STACK_SUBMIT_TOKEN_INVALID)?;
     if preview.stack_id.as_str() != stack_id {
-        return Err(Error::Validation { reason: SUBMIT_TOKEN_MISMATCH.to_owned() }.into());
+        return Err(
+            Error::Validation { reason: copy::STACK_SUBMIT_TOKEN_MISMATCH.to_owned() }.into()
+        );
     }
     let store = open_store().await?;
     let credentials = submission_credentials(local, &store, &token, &preview.remote_name).await?;
@@ -1456,14 +1432,14 @@ async fn submit(
         StackSubmissionOutcome::Rejected { .. } => {
             return Err(Error::Provider {
                 provider: SUBMIT_COMMAND.to_owned(),
-                detail: format!("{SUBMIT_REJECTED}: {}", receipt.operation_id.as_str()),
+                detail: copy::stack_submit_rejected(receipt.operation_id.as_str()),
             }
             .into());
         }
         StackSubmissionOutcome::Uncertain { .. } => {
             return Err(Error::Provider {
                 provider: SUBMIT_COMMAND.to_owned(),
-                detail: format!("{SUBMIT_UNCERTAIN}: {}", receipt.operation_id.as_str()),
+                detail: copy::stack_submit_uncertain(receipt.operation_id.as_str()),
             }
             .into());
         }
@@ -1485,7 +1461,10 @@ async fn submit_recover(
         (linked_credentials(local, &store).await?, Some(provider))
     } else {
         let StackStepAction::LeasePush { remote_name, .. } = &uncertain.action else {
-            return Err(Error::Validation { reason: SUBMIT_OPERATION_MISSING.to_owned() }.into());
+            return Err(Error::Validation {
+                reason: copy::STACK_SUBMIT_OPERATION_MISSING.to_owned(),
+            }
+            .into());
         };
         (push_recovery_credentials(local, &store, &token, remote_name).await?, None)
     };
@@ -1509,7 +1488,9 @@ async fn submit_recover(
         .iter()
         .find(|step| step.ordinal == uncertain.ordinal)
         .map(|step| step.state)
-        .ok_or_else(|| Error::Validation { reason: SUBMIT_OPERATION_MISSING.to_owned() })?;
+        .ok_or_else(|| Error::Validation {
+            reason: copy::STACK_SUBMIT_OPERATION_MISSING.to_owned(),
+        })?;
     let text = views::stack::submission_recovery(&operation, outcome);
     Output::new(SUBMIT_RECOVER_COMMAND, &StackResult::SubmitRecover { operation, outcome }, text)
 }
@@ -1519,9 +1500,9 @@ fn decode_bind_provider_confirmation(
     stack_id: &str,
 ) -> Result<StackProviderBindPreview, Failure> {
     let preview: StackProviderBindPreview =
-        decode_confirmation(token, BIND_PROVIDER_TOKEN_INVALID)?;
+        decode_confirmation(token, &copy::STACK_BIND_TOKEN_INVALID)?;
     if preview.original.id.as_str() != stack_id {
-        return Err(Error::Validation { reason: BIND_PROVIDER_TOKEN_MISMATCH.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::STACK_BIND_TOKEN_MISMATCH.to_owned() }.into());
     }
     Ok(preview)
 }
@@ -1545,7 +1526,7 @@ async fn bind_provider_preview(
         )
     })
     .await?;
-    let confirmation_token = encode_confirmation(&preview, BIND_PROVIDER_TOKEN_INVALID)?;
+    let confirmation_token = encode_confirmation(&preview, &copy::STACK_BIND_TOKEN_INVALID)?;
     let text = views::stack::bind_provider_preview(&preview, &confirmation_token);
     Output::new(
         BIND_PROVIDER_PREVIEW_COMMAND,
@@ -1582,9 +1563,9 @@ async fn bind_provider(
 }
 
 fn decode_land_confirmation(token: &str, stack_id: &str) -> Result<StackLandApproval, Failure> {
-    let approval: StackLandApproval = decode_confirmation(token, LAND_TOKEN_INVALID)?;
+    let approval: StackLandApproval = decode_confirmation(token, &copy::STACK_LAND_TOKEN_INVALID)?;
     if approval.preview.stack_id.as_str() != stack_id {
-        return Err(Error::Validation { reason: LAND_TOKEN_MISMATCH.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::STACK_LAND_TOKEN_MISMATCH.to_owned() }.into());
     }
     Ok(approval)
 }
@@ -1597,7 +1578,7 @@ async fn land_forget(local: &Local, stack_id: String) -> Result<Output, Failure>
         gitvane_core::stack_land::forget_stack_landing_impl(&store, &canonical, &forgetting)
     })
     .await?;
-    let text = format!("Forgot the landing of stack {}\n", views::sanitize(&stack_id));
+    let text = format!("{}\n", copy::stack_land_forgotten(views::sanitize(&stack_id)));
     Output::new(LAND_FORGET_COMMAND, &StackResult::LandForgotten { stack_id }, text)
 }
 
@@ -1642,22 +1623,21 @@ async fn land_preview(
     .await?;
     let approval =
         StackLandApproval { preview, writes: rehearsal.writes, queued: rehearsal.queued };
-    let confirmation_token = encode_confirmation(&approval, LAND_TOKEN_INVALID)?;
+    let confirmation_token = encode_confirmation(&approval, &copy::STACK_LAND_TOKEN_INVALID)?;
     let mut stop = rehearsal.stop;
     if let (Some(stop), Some(cause)) = (&mut stop, &rehearsal.cause) {
         stop.push_str(&stack_next_steps(cause));
     }
     let mut text = views::stack::land_preview(&approval, stop.as_deref(), &confirmation_token);
     if remembered {
-        text.push_str(LAND_REMEMBERED);
+        text.push_str(&format!("\n{}", copy::STACK_LAND_REMEMBERED));
         let merged = approval.preview.requests_bottom_to_top.iter();
         let merged: Vec<String> = merged
             .filter(|request| request.state == ProviderRequestState::Merged)
             .map(|request| format!(" #{}", request.binding.change_request_number))
             .collect();
         if !merged.is_empty() {
-            text.push_str(LAND_MERGED_LAYERS);
-            text.push_str(&merged.concat());
+            text.push_str(&format!("\n{}", copy::stack_land_merged(merged.concat())));
         }
         text.push('\n');
     }
@@ -1699,7 +1679,7 @@ async fn land(
         })
         .await?;
     let recovery_token = match run.receipt.recoverable {
-        true => Some(encode_confirmation(&run.approval, LAND_TOKEN_INVALID)?),
+        true => Some(encode_confirmation(&run.approval, &copy::STACK_LAND_TOKEN_INVALID)?),
         false => None,
     };
     let mut receipt = run.receipt;

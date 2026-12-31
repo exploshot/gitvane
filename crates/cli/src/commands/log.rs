@@ -1,5 +1,6 @@
 use crate::commands::revision::resolve_revision;
 use crate::commands::show;
+use crate::copy;
 use crate::reply::{
     Failure, OperationResult, Output, expect_read, expect_variant, result_mismatch,
 };
@@ -25,9 +26,6 @@ const PATCH_SELECTION: &str = "-p cannot be combined with --graph or paths";
 const PATCH_BOUND: &str = "-p shows at most 500 commits; narrow with -n or a range";
 pub const DEFAULT_LIMIT: u32 = 50;
 const BLAME_COMMAND: &str = "blame";
-const HISTORY_CUT_LINE: &str =
-    "older commits are not here: this repository is shallow (gv fetch --unshallow)\n";
-const BEFORE_HISTORY: &str = "older than the history here";
 const LOG_FOLLOW_OPTIONS_ERROR: &str =
     "file history does not accept graph, page, filter or ref options";
 const PICKAXE_OPTIONS_ERROR: &str =
@@ -177,7 +175,11 @@ pub async fn blame(target: &Target, path: &str, revision: Option<&str>) -> Resul
         .lines
         .iter()
         .map(|line| {
-            let author = if line.before_history { BEFORE_HISTORY } else { &line.author };
+            let author = if line.before_history {
+                copy::BLAME_BEFORE_HISTORY.as_str()
+            } else {
+                &line.author
+            };
             views::sanitized_line([
                 &short_sha(&line.sha),
                 author,
@@ -193,12 +195,6 @@ const SELECTION_SEPARATOR: char = '~';
 const HIDDEN_REF_PREFIX: char = '^';
 const RANGE_SEPARATOR: &str = "..";
 const SYMMETRIC_RANGE_SEPARATOR: &str = "...";
-const UNREAD_PREFIX: &str = "commits not searched: ";
-const UNREAD_MIDDLE: &str = " (this partial clone lacks their contents; \
-    `gv fetch --missing HEAD --history` fetches the files of up to ";
-const UNREAD_SUFFIX: &str = " commits, then search again)\n";
-const OLDER_ABSENT: &str = "older commits are not here: this repository is shallow; \
-    run `gv fetch --unshallow`, then search again\n";
 const RANGE_DEFAULT_REVISION: &str = "HEAD";
 const RANGE_SIDE_HIDDEN: &str = "range sides must be plain revisions, not ^revision";
 const SYMMETRIC_RANGE_UNSUPPORTED: &str = "symmetric A...B ranges are not supported; use A..B";
@@ -207,8 +203,6 @@ const LIMIT_OUT_OF_RANGE: &str = "limit must be between 1 and the page bound";
 const MALFORMED_CURSOR: &str = "cursor must be formatted as SNAPSHOT:POSITION";
 const EMPTY_HIDDEN_REF: &str = "hidden ref filter must not be empty after '^'";
 const MALFORMED_SELECTION: &str = "malformed log selection";
-const TRUNCATED_PREFIX: &str = "truncated: ";
-const SEARCH_TRUNCATED: &str = "search stopped at its commit or hit bound\n";
 const PATH_CURSOR_KIND: &str = "path-history";
 const PATH_HISTORY_OPERATION: &str = "log";
 const PATH_CURSOR_INVALID: &str = "path history cursor is invalid";
@@ -279,17 +273,14 @@ async fn search(
         .map(|hit| views::sanitized_line([&commit_sha(&hit.sha, oneline), &hit.summary]))
         .collect::<String>();
     if outcome.truncated {
-        text.push_str(SEARCH_TRUNCATED);
+        text.push_str(&format!("{}\n", copy::LOG_SEARCH_TRUNCATED));
     }
     if outcome.unread > 0 {
-        text.push_str(&format!(
-            "{UNREAD_PREFIX}{}{UNREAD_MIDDLE}{}{UNREAD_SUFFIX}",
-            outcome.unread,
-            git_engine::MAX_HISTORY_SEARCH_COMMITS
-        ));
+        let unread = copy::log_unread(outcome.unread, git_engine::MAX_HISTORY_SEARCH_COMMITS);
+        text.push_str(&format!("{unread}\n"));
     }
     if outcome.older_absent {
-        text.push_str(OLDER_ABSENT);
+        text.push_str(&format!("{}\n", copy::LOG_OLDER_ABSENT));
     }
     Output::new(COMMAND, &result, text)
 }
@@ -430,7 +421,7 @@ async fn patches(
         text,
     )?;
     if more {
-        return Ok(output.with_stderr(views::MORE_LOG_COMMITS.to_owned()));
+        return Ok(output.with_stderr(format!("{}\n", copy::LOG_MORE)));
     }
     Ok(output)
 }
@@ -480,7 +471,7 @@ async fn run(target: &Target, request: LogRequest) -> Result<Output, Failure> {
     let has_more = page.next_cursor.is_some();
     let output = Output::new(COMMAND, &ReadResult::GraphPage(page), text)?;
     if has_more && (graph || oneline) && !complete_history {
-        return Ok(output.with_stderr(views::MORE_LOG_COMMITS.to_owned()));
+        return Ok(output.with_stderr(format!("{}\n", copy::LOG_MORE)));
     }
     Ok(output)
 }
@@ -612,7 +603,7 @@ async fn path_history(
         text,
     )?;
     if has_more {
-        return Ok(output.with_stderr(views::MORE_LOG_COMMITS.to_owned()));
+        return Ok(output.with_stderr(format!("{}\n", copy::LOG_MORE)));
     }
     Ok(output)
 }
@@ -782,7 +773,7 @@ async fn walk(
                 text.push_str(&views::log(&page, decorations, has_more));
             }
             if page.nodes.iter().any(|node| cut.contains(&node.sha)) {
-                text.push_str(HISTORY_CUT_LINE);
+                text.push_str(&format!("{}\n", copy::LOG_HISTORY_CUT));
             }
             if let Some(reason) = page.truncation
                 && (!complete_history || next.is_none())
@@ -875,13 +866,12 @@ fn log_cursor_budget(
     Ok(available.min(git_engine::MAX_STREAMED_LOG_CURSOR_BYTES))
 }
 
-fn append_truncation(text: &mut String, reason: GraphTruncation) {
-    text.push_str(TRUNCATED_PREFIX);
-    text.push_str(match reason {
-        GraphTruncation::NodeBudgetExhausted => "node budget exhausted",
-        GraphTruncation::ResponseSizeBudgetExhausted => "response size budget exhausted",
-    });
-    text.push('\n');
+pub(super) fn append_truncation(text: &mut String, reason: GraphTruncation) {
+    let reason = match reason {
+        GraphTruncation::NodeBudgetExhausted => copy::LOG_NODE_BUDGET,
+        GraphTruncation::ResponseSizeBudgetExhausted => copy::LOG_SIZE_BUDGET,
+    };
+    text.push_str(&format!("{}\n", copy::log_truncated(reason)));
 }
 
 fn encode_selection(

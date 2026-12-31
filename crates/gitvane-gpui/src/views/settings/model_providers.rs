@@ -35,7 +35,7 @@ use crate::runtime::RuntimeFuture;
 use crate::theme;
 use crate::views::open_external;
 
-fn login_failed_summary(claim: &ManagedCommand) -> &'static str {
+fn login_failed_summary(claim: &ManagedCommand) -> ::texts::Text {
     match claim.virtual_machine_sign_in() {
         Some(AccountToolKind::Antigravity) => copy::MODEL_ANTIGRAVITY_LOGIN_FAILED,
         Some(AccountToolKind::ClaudeCode | AccountToolKind::Codex) => copy::MODEL_VM_LOGIN_FAILED,
@@ -63,10 +63,10 @@ impl LoginEnd {
             ModelProviderLoginPhase::SignedIn => Some(Self::quiet(JobOutcome::Finished)),
             ModelProviderLoginPhase::Cancelled => Some(Self::quiet(JobOutcome::Cancelled)),
             ModelProviderLoginPhase::Failed => {
-                Some(Self::failed(login_failed_summary(claim), login_failure(status)))
+                Some(Self::failed(login_failed_summary(claim).as_str(), login_failure(status)))
             }
             ModelProviderLoginPhase::Unavailable => Some(Self::failed(
-                copy::MODEL_LOGIN_UNAVAILABLE,
+                copy::MODEL_LOGIN_UNAVAILABLE.as_str(),
                 Error::ModelProviderLoginUnavailable,
             )),
         }
@@ -180,7 +180,7 @@ impl SettingsView {
             }
             ManagedCommand::OpenLink(url) => open_external(
                 Ok(Some(url.clone())),
-                copy::MODEL_LINK_FAILED,
+                copy::MODEL_LINK_FAILED.as_str(),
                 &self.messages,
                 None,
                 cx,
@@ -272,7 +272,7 @@ impl SettingsView {
             };
             let end = match forgotten {
                 Ok(()) => ended,
-                Err(error) => LoginEnd::failed(copy::MODEL_LOGIN_POLL_FAILED, error),
+                Err(error) => LoginEnd::failed(copy::MODEL_LOGIN_POLL_FAILED.as_str(), error),
             };
             match this.upgrade() {
                 Some(view) => view.update(cx, |view, cx| {
@@ -305,7 +305,7 @@ impl SettingsView {
     ) -> LoginEnd {
         let mut status = match beginning.await {
             Ok(status) => status,
-            Err(error) => return LoginEnd::failed(login_failed_summary(claim), error),
+            Err(error) => return LoginEnd::failed(login_failed_summary(claim).as_str(), error),
         };
         let mut shown = None;
         let mut page_reported = false;
@@ -346,7 +346,7 @@ impl SettingsView {
             }
             let Some(account) = status.account_id.clone() else {
                 return LoginEnd::failed(
-                    copy::MODEL_LOGIN_POLL_FAILED,
+                    copy::MODEL_LOGIN_POLL_FAILED.as_str(),
                     Error::ModelProviderLoginFailed,
                 );
             };
@@ -354,7 +354,9 @@ impl SettingsView {
             cx.background_executor().timer(theme::MODEL_LOGIN_POLL_INTERVAL).await;
             status = match backend.model_login_poll(account).await {
                 Ok(status) => status,
-                Err(error) => return LoginEnd::failed(copy::MODEL_LOGIN_POLL_FAILED, error),
+                Err(error) => {
+                    return LoginEnd::failed(copy::MODEL_LOGIN_POLL_FAILED.as_str(), error);
+                }
             };
         }
     }
@@ -422,7 +424,7 @@ impl SettingsView {
         };
         let cancelling = backend.model_login_cancel(account);
         self.spawn_tracked(
-            copy::JOB_CANCELLING_MODEL_SIGN_IN,
+            copy::JOB_CANCELLING_MODEL_SIGN_IN.as_str(),
             cancelling,
             cx,
             |view, outcome, cx| {

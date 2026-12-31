@@ -1,4 +1,3 @@
-use crate::symbols;
 use shared_types::repository_insights::{CouplingReport, CouplingUnavailableReason};
 
 use crate::copy;
@@ -26,15 +25,7 @@ fn unavailable() -> Vec<Notice> {
 }
 
 fn selection_limit(selected: usize, limit: usize) -> Vec<Notice> {
-    vec![Notice::line(
-        MessageSeverity::Warning,
-        format!(
-            "{}{selected}{}{limit}{}",
-            copy::COUPLING_SELECTION_LEAD,
-            copy::COUPLING_SELECTION_MID,
-            symbols::COUPLING_SELECTION_TAIL
-        ),
-    )]
+    vec![Notice::line(MessageSeverity::Warning, copy::coupling_selection_limit(selected, limit))]
 }
 
 pub fn coupling_notices(paths: &[String], report: &CouplingReport) -> Vec<Notice> {
@@ -55,13 +46,7 @@ pub fn coupling_notices(paths: &[String], report: &CouplingReport) -> Vec<Notice
                 .map(|relation| {
                     Notice::line(
                         MessageSeverity::Warning,
-                        format!(
-                            "{}{}{}{}",
-                            relation.path,
-                            copy::COUPLING_COMPANION_MID,
-                            relation.companion,
-                            copy::COUPLING_COMMIT_TAIL
-                        ),
+                        copy::coupling_companion(&relation.path, &relation.companion),
                     )
                 })
                 .collect()

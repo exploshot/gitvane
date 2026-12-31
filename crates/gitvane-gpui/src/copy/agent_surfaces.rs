@@ -1,47 +1,8 @@
 use crate::symbols::DOT_SEPARATOR;
 use shared_types::agent_runtime::IsolationClass;
 
-pub const JOB_LOADING_AGENT_WORKTREES: &str = "Loading agent worktrees";
-pub const AGENT_WORKTREES_LOAD_FAILED: &str = "Could not load the agent worktrees";
-pub const AGENT_WORKTREES_TITLE: &str = "Worktrees";
-pub const AGENT_WORKTREES_EMPTY: &str = "No agent worktrees.";
-pub const AGENT_WORKTREE_UNAVAILABLE: &str = "Unavailable";
-
-pub const AGENT_PAGE_REPOSITORY_SETUP: &str = "Repository setup";
-pub const AGENT_PAGE_BACK_TO_RUNS: &str = "Runs";
-pub const AGENT_PAGE_DETAILS: &str = "Details";
-pub const AGENT_PAGE_MESSAGES: &str = "Messages";
-pub const AGENT_PAGE_FULL_LOG: &str = "Full log";
-pub const AGENT_PAGE_OPEN_LOG: &str = "Open log";
-pub const AGENT_PAGE_SHOW_LIST: &str = "Show list";
-pub const AGENT_PAGE_MORE: &str = "More";
-pub const AGENT_PAGE_CLOSE: &str = "Close";
-pub const AGENT_PAGE_HAPPENED: &str = "What happened";
-pub const AGENT_PAGE_RESULT: &str = "Result";
-pub const AGENT_PAGE_FILES: &str = "Files the run produced";
-pub const AGENT_PAGE_LOG_WINDOW: &str = "Log";
-pub const AGENT_PAGE_REFUSED_WINDOW: &str = "Blocked addresses";
-pub const AGENT_PAGE_USAGE_WINDOW: &str = "Usage, last 14 days";
-pub const AGENT_PAGE_USAGE: &str = "Usage";
-pub const AGENT_PAGE_USAGE_ABOUT: &[&str] = &[
-    "Counts the runs of this repository over the last 14 days.",
-    "Tokens and cost appear only when the agent reports them.",
-];
-pub const AGENT_PAGE_COLUMN_HOST: &str = "Host";
-pub const AGENT_PAGE_COLUMN_REASON: &str = "Reason";
-pub const AGENT_PAGE_COLUMN_COUNT: &str = "Count";
-
-pub const AGENT_USAGE_RUNS: &str = "Runs";
-pub const AGENT_USAGE_SUCCESS: &str = "Success";
-pub const AGENT_USAGE_TOKENS: &str = "Tokens";
-pub const AGENT_USAGE_COST: &str = "Cost";
-pub const AGENT_USAGE_COLUMN_KIND: &str = "Kind";
-pub const AGENT_USAGE_COLUMN_DURATION: &str = "Avg time";
-pub const AGENT_USAGE_DAY_FORMAT: &str = "%b %d";
-
-pub const AGENT_MODEL_POOL_FAILED: &str = "Model accounts of the run could not be loaded";
-pub const AGENT_MODEL_POOL_GROUP: &str = "Agent model accounts";
-pub const AGENT_MODEL_POOL_LIMITED: &str = "stopped by a limit";
+pub const AGENT_PAGE_USAGE_ABOUT: &[::texts::Text] =
+    &[super::AGENT_PAGE_USAGE_ABOUT_0, super::AGENT_PAGE_USAGE_ABOUT_1];
 
 pub fn agent_usage_summary(
     runs: u64,
@@ -49,8 +10,8 @@ pub fn agent_usage_summary(
     cost: Option<String>,
     failed: u64,
 ) -> String {
-    let runs = Some(super::plural(runs, "run", "runs"));
-    let failed = (failed > 0).then(|| format!("{failed} failed"));
+    let runs = Some(super::agent_usage_run_count(runs));
+    let failed = (failed > 0).then(|| super::agent_usage_failed(failed));
     [runs, tokens.map(super::agent_runs_tokens), cost, failed]
         .into_iter()
         .flatten()
@@ -58,29 +19,17 @@ pub fn agent_usage_summary(
         .join(DOT_SEPARATOR)
 }
 
-pub fn agent_run_waits_for(tool: &str) -> String {
-    format!("Waits for your answer to use {tool}")
-}
-
 pub fn agent_run_address(host: &str, port: u16) -> String {
     format!("{host}:{port}")
 }
 
-pub const fn agent_run_runs_in(isolation: IsolationClass) -> &'static str {
+pub fn agent_run_runs_in(isolation: IsolationClass) -> &'static str {
     match isolation {
-        IsolationClass::MicroVm => "Virtual machine",
-        IsolationClass::Host => "This computer",
+        IsolationClass::MicroVm => super::AGENT_RUN_IN_VM.as_str(),
+        IsolationClass::Host => super::AGENT_RUN_IN_HOST.as_str(),
     }
 }
 
 pub fn agent_run_queued_line(kind: &str) -> String {
-    format!("{kind}{DOT_SEPARATOR}queued")
-}
-
-pub const AGENT_PAGE_COPY: &str = "Copy";
-pub const AGENT_DETAILS_RUN: &str = "Run";
-pub const AGENT_DETAILS_PERMISSIONS: &str = "Permissions";
-
-pub fn agent_runs_file_attempt(name: &str, attempt: u64) -> String {
-    format!("{name}, attempt {attempt}")
+    format!("{kind}{DOT_SEPARATOR}{}", super::AGENT_RUN_QUEUED_WORD)
 }

@@ -21,9 +21,9 @@ fn consent_row(grant: &RemoteDeploymentConsentGrant) -> ManagedRow {
     let key = grant.consent_key();
     let destination = copy::consent_destination(grant.user.as_deref(), &grant.host, grant.port);
     let (granted, failure) = match grant_time_label(grant.granted_at_unix_seconds, &grant.host) {
-        Ok(label) => (Some(copy::labelled(copy::ENGINE_CONSENT_GRANTED, label)), None),
+        Ok(label) => (Some(copy::labelled(copy::ENGINE_CONSENT_GRANTED.as_str(), label)), None),
         Err(error) => {
-            (None, Some((copy::REPO_SETTINGS_GRANT_TIMESTAMP_INVALID, error.to_string())))
+            (None, Some((copy::REPO_SETTINGS_GRANT_TIMESTAMP_INVALID.as_str(), error.to_string())))
         }
     };
     let versions = grant
@@ -33,15 +33,18 @@ fn consent_row(grant: &RemoteDeploymentConsentGrant) -> ManagedRow {
         .collect::<Vec<_>>()
         .join(symbols::LIST_SEPARATOR);
     let lines = [
-        grant.proxy_jump.as_ref().map(|jump| copy::labelled(copy::ENGINE_CONSENT_PROXY_JUMP, jump)),
+        grant
+            .proxy_jump
+            .as_ref()
+            .map(|jump| copy::labelled(copy::ENGINE_CONSENT_PROXY_JUMP.as_str(), jump)),
         grant
             .proxy_command
             .as_ref()
-            .map(|command| copy::labelled(copy::ENGINE_CONSENT_PROXY_COMMAND, command)),
+            .map(|command| copy::labelled(copy::ENGINE_CONSENT_PROXY_COMMAND.as_str(), command)),
         granted,
         Some(versions)
             .filter(|versions| !versions.is_empty())
-            .map(|versions| copy::labelled(copy::ENGINE_CONSENT_BUILD, versions)),
+            .map(|versions| copy::labelled(copy::ENGINE_CONSENT_BUILD.as_str(), versions)),
     ];
     ManagedRow {
         failure,
@@ -50,7 +53,7 @@ fn consent_row(grant: &RemoteDeploymentConsentGrant) -> ManagedRow {
             destination.clone(),
             lines.into_iter().flatten().collect::<Vec<_>>().join(copy::ENGINE_DETAIL_SEPARATOR),
             vec![action(
-                copy::ACTION_REVOKE,
+                copy::ACTION_REVOKE.as_str(),
                 ManagedCommand::BeginRevokeConsent { key, destination },
             )],
             &copy::ABOUT_ROW_CONSENT,
@@ -101,7 +104,7 @@ fn repository_rows(path: &Path, data: &RepositoryData) -> Vec<ManagedRow> {
             None => unavailable_action(
                 copy::COMMAND_PUSH,
                 ManagedCommand::Push(remote.name.clone()),
-                copy::COMMAND_NO_BRANCH_PUSH,
+                copy::COMMAND_NO_BRANCH_PUSH.as_str(),
             ),
         };
         row(
@@ -140,7 +143,7 @@ pub fn consent_rows(
         None => vec![row(
             format!("{CONSENT_ROW_PREFIX}unavailable"),
             copy::ENGINE_REMOTE_UNAVAILABLE,
-            copy::ENGINE_REMOTE_UNAVAILABLE_HINT,
+            copy::ENGINE_REMOTE_UNAVAILABLE_HINT.as_str(),
             Vec::new(),
             &copy::ABOUT_ROW_REMOTE_UNAVAILABLE,
         )],

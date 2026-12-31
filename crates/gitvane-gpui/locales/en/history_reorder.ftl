@@ -1,0 +1,14 @@
+job-checking-history-reorder = Checking commit reorder
+history-reorder-check-failed = Could not check whether commits can be reordered
+history-reorder-checking = Checking which commits can be reordered…
+history-reorder-unavailable = Commit reorder is unavailable for this branch.
+history-reorder-no-upstream = Set an upstream branch before reordering commits.
+history-reorder-behind = Update this branch from its upstream before reordering commits.
+history-reorder-no-range = There are no unpublished commits to reorder.
+history-reorder-merge-commit = Merge commits in the unpublished range cannot be reordered.
+history-reorder-published = This commit is already on a remote branch and cannot be reordered.
+history-reorder-boundary = Only commits above the upstream boundary can be reordered.
+history-reorder-recovery = Resolve or abort the retained rebase before reordering commits.
+history-reorder-draft = Finish or discard the open rebase plan before reordering commits.
+history-reorder-drop = Drop on a commit to move this commit there
+history-reorder-changed = The history changed while you were reordering. Try the reorder again.

@@ -34,7 +34,7 @@ fn drop_confirmation(
     on_command: &ActionHandler<StashCommand>,
 ) -> Div {
     let detail: SharedString =
-        [copy::DROP_STASH_WARNING, prompt.detail().as_ref()].join(" ").into();
+        [copy::DROP_STASH_WARNING.as_str(), prompt.detail().as_ref()].join(" ").into();
     let confirm = StashCommand::ConfirmDrop;
     let press = action_press_if(prompt.check.confirmable, on_command, confirm);
     layout::inline(layout::NORMAL)

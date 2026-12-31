@@ -16,6 +16,7 @@ use workspace_runtime::reads::ReadOperation;
 
 use super::ai;
 use super::commit::configured_identity;
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
@@ -114,8 +115,9 @@ async fn suggest(target: &Target) -> Result<Output, Failure> {
     let json = serde_json::to_string_pretty(&plan)
         .map_err(|error| Error::Validation { reason: error.to_string() })?;
     let text = format!(
-        "{json}\nBlocks left uncommitted: {:?}\nCheck the messages, write any that is empty, then run gv split create --plan FILE.\n",
-        suggestion.rest
+        "{json}\n{}\n{}\n",
+        copy::split_uncommitted(format!("{:?}", suggestion.rest)),
+        copy::SPLIT_NEXT
     );
     Output::new(SUGGEST, &plan, text)
 }

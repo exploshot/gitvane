@@ -160,20 +160,20 @@ impl AppShell {
 
     fn terminal_unavailable_reason(&self) -> Option<&'static str> {
         let Some((_, path)) = self.shown_repository() else {
-            return Some(copy::TERMINAL_UNAVAILABLE_NO_REPOSITORY);
+            return Some(copy::TERMINAL_UNAVAILABLE_NO_REPOSITORY.as_str());
         };
         if path.to_str().is_some_and(is_remote_endpoint) {
-            return Some(copy::TERMINAL_UNAVAILABLE_REMOTE);
+            return Some(copy::TERMINAL_UNAVAILABLE_REMOTE.as_str());
         }
         (!self.agent_folders.allows_terminal(path))
-            .then_some(copy::TERMINAL_UNAVAILABLE_AGENT_FOLDER)
+            .then_some(copy::TERMINAL_UNAVAILABLE_AGENT_FOLDER.as_str())
     }
 
     fn terminal_agent_notice(&self) -> Option<&'static str> {
         let tab = self.terminal.tabs.active()?;
         match tab.kind() {
-            TerminalTabKind::Machine => return Some(copy::TERMINAL_VM_SHARED_NOTICE),
-            TerminalTabKind::Watch => return Some(copy::TERMINAL_WATCH_NOTICE),
+            TerminalTabKind::Machine => return Some(copy::TERMINAL_VM_SHARED_NOTICE.as_str()),
+            TerminalTabKind::Watch => return Some(copy::TERMINAL_WATCH_NOTICE.as_str()),
             TerminalTabKind::Shell => {}
         }
         let directory = tab.directory();
@@ -181,9 +181,11 @@ impl AppShell {
         let matches_elsewhere =
             directory.to_str().is_some_and(|path| self.notices.host_running(path));
         if matches_active_repository || matches_elsewhere {
-            return Some(copy::TERMINAL_AGENT_RUN_NOTICE);
+            return Some(copy::TERMINAL_AGENT_RUN_NOTICE.as_str());
         }
-        self.agent_folders.is_working(directory).then_some(copy::TERMINAL_AGENT_FOLDER_NOTICE)
+        self.agent_folders
+            .is_working(directory)
+            .then_some(copy::TERMINAL_AGENT_FOLDER_NOTICE.as_str())
     }
 
     pub(super) fn terminal_panel_open(&self) -> bool {
@@ -992,7 +994,7 @@ impl AppShell {
         }
     }
 
-    fn unsent_bar_text(&self, path: &Path, cx: &App) -> Vec<&'static str> {
+    fn unsent_bar_text(&self, path: &Path, cx: &App) -> Vec<::texts::Text> {
         self.tabs
             .index_of_path(path)
             .and_then(|index| self.tabs.get(index))
@@ -1019,9 +1021,11 @@ impl AppShell {
             ),
         };
         let (title, confirm_label) = match action {
-            TerminalBusyAction::RestartTab(_) => (copy::TERMINAL_RESTART, copy::TERMINAL_RESTART),
+            TerminalBusyAction::RestartTab(_) => {
+                (copy::TERMINAL_RESTART.as_str(), copy::TERMINAL_RESTART.as_str())
+            }
             TerminalBusyAction::CloseTab(_) | TerminalBusyAction::CloseRepositoryTabs(_) => {
-                (copy::TERMINAL_CLOSE_TAB, copy::TERMINAL_CLOSE_TAB_CONFIRM)
+                (copy::TERMINAL_CLOSE_TAB.as_str(), copy::TERMINAL_CLOSE_TAB_CONFIRM.as_str())
             }
         };
         let unsent = match action {
@@ -1033,10 +1037,13 @@ impl AppShell {
         } else {
             copy::TERMINAL_CLOSE_AND_DISCARD_WARNING
         };
-        let lines: Vec<String> =
-            programs.iter().cloned().chain(unsent.into_iter().map(str::to_owned)).collect();
+        let lines: Vec<String> = programs
+            .iter()
+            .cloned()
+            .chain(unsent.into_iter().map(::texts::Text::to_owned))
+            .collect();
         Some(terminal_busy_confirmation(
-            (title, warning, confirm_label),
+            (title, warning.as_str(), confirm_label),
             &subject,
             &lines,
             &self.terminal.question_focus.trap,

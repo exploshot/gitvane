@@ -39,7 +39,8 @@ impl ReviewRuns {
             .iter()
             .map(|run| ReviewRunEntry {
                 run_id: run.run_id,
-                label: copy::review_run_label(&run_title(run), run_state_label(run.state)).into(),
+                label: copy::review_run_label(&run_title(run), run_state_label(run.state).as_str())
+                    .into(),
             })
             .collect();
         self.open = false;

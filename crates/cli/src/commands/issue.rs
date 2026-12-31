@@ -34,16 +34,13 @@ use workspace_runtime::reads::{IssuePrefixSources, ReadOperation};
 use crate::GlobalArgs;
 use crate::commands::account::token;
 use crate::commands::git::read_text_file;
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 
-const UNKNOWN_SSH_HOST_WARNING: &str = "warning: no tracker binding for --ssh-host";
-const KNOWN_SSH_HOSTS: &str = "hosts with bindings";
-const NO_KNOWN_SSH_HOSTS: &str = "none";
 const REMOTE_ENDPOINT_PREFIX: &str = "remote://";
 const ENDPOINT_ROOT: &str = "/";
-const TRACKER_TOKEN_ENV_MISSING: &str = "issue tracker token environment variable is unavailable";
 const BINDINGS_OPERATION: &str = "issue tracker bindings";
 const TRACKER_ISSUES_TABLE: &str = "issue tracker issues";
 const TRACKER_ASSETS_TABLE: &str = "issue tracker assets";
@@ -51,10 +48,6 @@ const MAX_INLINE_TRACKER_ASSETS: usize = 8;
 const MAX_INLINE_TRACKER_BYTES: usize = 32 * 1024;
 const INLINE_ASSET_LIMIT_REACHED: &str = "inline asset limit reached";
 const TRACKER_CONNECT_PARTIAL_CODE: &str = "tracker_connect_partial";
-const TRACKER_CONNECT_PARTIAL_MESSAGE: &str = "Issue tracker connection requires repair";
-const ISSUE_BROWSER_FAILED: &str = "could not open the issue in your browser";
-const ISSUE_BROWSER_OPENED: &str = "Issue opened in browser\n";
-const JIRA_ACTION_REQUIRES_REPOSITORY: &str = "Jira action requires a local repository";
 const JIRA_TRANSITIONS_COMMAND: &str = "issue.jira.transitions";
 const JIRA_TRANSITION_COMMAND: &str = "issue.jira.transition";
 const JIRA_COMMENT_COMMAND: &str = "issue.jira.comment";
@@ -63,23 +56,16 @@ const JIRA_LIST_COMMAND: &str = "issue.jira.list";
 const JIRA_SHOW_COMMAND: &str = "issue.jira.show";
 const JIRA_SEARCH_COMMAND: &str = "issue.jira.search";
 const CLI_PREVIEW_REQUEST_ID: &str = "cli-issue-previews";
-const JIRA_UPDATED: &str = "Jira issue updated\n";
 const ISSUE_COMMENT_COMMAND: &str = "issue.comment";
-const ISSUE_UNREAD: &str = "the issue could not be read";
 const ISSUE_SET_COMMAND: &str = "issue.set";
 const ISSUE_TIME_COMMAND: &str = "issue.time";
 const ISSUE_LINK_COMMAND: &str = "issue.link";
 const ISSUE_CREATE_COMMAND: &str = "issue.create";
-const ISSUE_FILE_UNREADABLE: &str = "issue text file is unreadable";
-const ISSUE_APPLIED: &str = "Issue updated\n";
 const ISSUE_TRANSITION_COMMAND: &str = "issue.provider.transition";
 const ISSUE_PROVIDER_COMMENT_COMMAND: &str = "issue.provider.comment";
 const TRACKER_CONNECT_COMMAND: &str = "issue.tracker.connect";
 const TRACKER_UPDATE_COMMAND: &str = "issue.tracker.update";
 const TRACKER_FORGET_COMMAND: &str = "issue.tracker.forget-credentials";
-const TRACKER_PROJECTS_FAILED: &str = "tracker projects could not be listed";
-const TRACKER_EMAIL_JIRA_ONLY: &str = "only a Jira tracker has an account email";
-const TRACKER_CREDENTIALS_FORGOTTEN: &str = "Issue tracker credentials removed\n";
 
 crate::value_enum! { pub enum ProviderIssueStateArg => ProviderIssueState { Open, Closed, } }
 
@@ -496,7 +482,7 @@ fn jira_page_output(
         && let Some(next_offset) = offset.checked_add(providers::jira::JIRA_PAGE_SIZE)
         && next_offset <= providers::issue_tracker::ISSUE_MAX_OFFSET
     {
-        text.push_str(&format!("More issues: use --offset {next_offset}\n"));
+        text.push_str(&format!("{}\n", copy::issue_more(next_offset)));
     }
     Output::new(kind, &JiraIssuePage { issues, offset, has_more }, text)
 }
@@ -619,7 +605,7 @@ enum ConnectOutcome {
 
 fn tracker_token(token_env: &str) -> Result<String, Error> {
     std::env::var(token_env).map_err(|_| Error::MissingCredential {
-        host: TRACKER_TOKEN_ENV_MISSING.to_owned(),
+        host: copy::ISSUE_TOKEN_ENV_MISSING.to_owned(),
         username: None,
     })
 }
@@ -646,16 +632,13 @@ fn tracker_connect_output(
     let output = Output::new(
         command,
         &outcome,
-        format!(
-            "{}\n",
-            if partial { TRACKER_CONNECT_PARTIAL_MESSAGE } else { "Issue tracker connected" }
-        ),
+        format!("{}\n", if partial { copy::ISSUE_CONNECT_PARTIAL } else { copy::ISSUE_CONNECTED }),
     )?;
     if partial {
         Ok(output.with_partial_failure(Failure::Remote {
             code: TRACKER_CONNECT_PARTIAL_CODE,
             class: ErrorClass::Conflict,
-            message: TRACKER_CONNECT_PARTIAL_MESSAGE.to_owned(),
+            message: copy::ISSUE_CONNECT_PARTIAL.to_owned(),
         }))
     } else {
         Ok(output)
@@ -684,7 +667,9 @@ pub(crate) async fn ticket_brief(
     });
     let Some(issue) = found else {
         let looked: String = outcomes.iter().map(source_text).collect();
-        return Err(Error::Validation { reason: format!("{ISSUE_UNREAD}\n{looked}") }.into());
+        return Err(
+            Error::Validation { reason: format!("{}\n{looked}", copy::ISSUE_UNREAD) }.into()
+        );
     };
     let description = issue.details.as_ref().and_then(|details| details.description.as_deref());
     let text = [Some(issue.summary.as_str()), description];
@@ -743,7 +728,7 @@ async fn looked_up_issue(
 fn issue_line(issue: &TrackerIssuePreview) -> String {
     let state = match &issue.state {
         Some(state) => state.name.as_str(),
-        None => "state unavailable",
+        None => copy::ISSUE_STATE_UNAVAILABLE.as_str(),
     };
     format!("{}  {}  {}\n", issue.issue_id, state, issue.summary)
 }
@@ -751,12 +736,14 @@ fn issue_line(issue: &TrackerIssuePreview) -> String {
 fn preview_text(result: &TrackerIssueOutcome) -> String {
     match result {
         TrackerIssueOutcome::Found { issue } => issue_line(issue),
-        TrackerIssueOutcome::NotFound { issue_id, .. } => format!("{issue_id}  not found\n"),
+        TrackerIssueOutcome::NotFound { issue_id, .. } => {
+            format!("{}\n", copy::issue_not_found(issue_id))
+        }
         TrackerIssueOutcome::SignInRequired { connection_id, .. } => {
-            format!("{connection_id}  sign in to preview this issue\n")
+            format!("{}\n", copy::issue_sign_in(connection_id))
         }
         TrackerIssueOutcome::Unavailable { issue_id, reason, .. } => {
-            format!("{issue_id}  unavailable: {reason:?}\n")
+            format!("{}\n", copy::issue_unavailable(issue_id, format!("{reason:?}")))
         }
     }
 }
@@ -767,13 +754,14 @@ fn source_text(result: &TrackerIssueOutcome) -> String {
             format!("{}  {}", issue.connection_id, issue_line(issue))
         }
         TrackerIssueOutcome::NotFound { connection_id, issue_id } => {
-            format!("{connection_id}  {issue_id}  not found\n")
+            format!("{connection_id}  {}\n", copy::issue_not_found(issue_id))
         }
         TrackerIssueOutcome::SignInRequired { connection_id, .. } => {
-            format!("{connection_id}  sign in to preview this issue\n")
+            format!("{}\n", copy::issue_sign_in(connection_id))
         }
         TrackerIssueOutcome::Unavailable { connection_id, issue_id, reason } => {
-            format!("{connection_id}  {issue_id}  unavailable: {reason:?}\n")
+            let reason = format!("{reason:?}");
+            format!("{connection_id}  {}\n", copy::issue_unavailable(issue_id, reason))
         }
     }
 }
@@ -784,17 +772,17 @@ fn issue_list_text(result: &TrackerIssueListOutcome) -> String {
             issues.iter().map(issue_line).collect::<String>()
         }
         TrackerIssueListOutcome::Stale { issues, reason, .. } => {
-            let mut text = format!("Cached issues; refresh failed: {reason:?}\n");
+            let mut text = format!("{}\n", copy::issue_list_stale(format!("{reason:?}")));
             for issue in issues {
                 text.push_str(&issue_line(issue));
             }
             text
         }
         TrackerIssueListOutcome::Unavailable { reason, .. } => {
-            format!("Issues unavailable: {reason:?}\n")
+            format!("{}\n", copy::issue_list_unavailable(format!("{reason:?}")))
         }
         TrackerIssueListOutcome::MissingMapping { .. } => {
-            "No issue tracker mapping; bind this project to the repository\n".to_owned()
+            format!("{}\n", copy::ISSUE_NO_MAPPING)
         }
     }
 }
@@ -853,7 +841,7 @@ fn issue_file(path: &std::path::Path) -> Result<String, Failure> {
     read_text_file(
         path,
         providers::issue_tracker::MAX_WRITE_DESCRIPTION_BYTES,
-        ISSUE_FILE_UNREADABLE,
+        copy::ISSUE_FILE_UNREADABLE.as_str(),
     )
 }
 
@@ -866,7 +854,7 @@ async fn run_write(
     interrupted::reaching(interrupted::PROVIDER);
     let outcome = issue_trackers::tracker_write_impl(&service, connection_id, write).await?;
     let text = match &outcome {
-        TrackerWriteOutcome::Applied => ISSUE_APPLIED.to_owned(),
+        TrackerWriteOutcome::Applied => format!("{}\n", copy::ISSUE_UPDATED),
         TrackerWriteOutcome::Created { issue_id } => format!("{issue_id}\n"),
     };
     Output::new(command_name, &outcome, text)
@@ -890,7 +878,7 @@ where
             })
             .collect::<String>()
     } else {
-        JIRA_UPDATED.to_owned()
+        format!("{}\n", copy::ISSUE_JIRA_UPDATED)
     };
     Output::new(command_name, &transitions, text)
 }
@@ -900,7 +888,7 @@ async fn listed_projects(
     connection_id: &str,
 ) -> Result<Vec<TrackerProject>, Error> {
     service.list_projects(connection_id).await?.map_err(|reason| Error::Validation {
-        reason: format!("{TRACKER_PROJECTS_FAILED}: {reason:?}"),
+        reason: copy::issue_projects_failed(format!("{reason:?}")),
     })
 }
 
@@ -951,7 +939,9 @@ async fn run_tracker(command: TrackerCommand, global: &GlobalArgs) -> Result<Out
             let mut connection =
                 issue_trackers::require_connection_impl(&service, &connection_id).await?;
             if email.is_some() && connection.source != TrackerSource::Jira {
-                return Err(Error::Validation { reason: TRACKER_EMAIL_JIRA_ONLY.to_owned() }.into());
+                return Err(
+                    Error::Validation { reason: copy::ISSUE_EMAIL_JIRA_ONLY.to_owned() }.into()
+                );
             }
             if let Some(label) = label {
                 connection.label = label;
@@ -972,7 +962,7 @@ async fn run_tracker(command: TrackerCommand, global: &GlobalArgs) -> Result<Out
             Output::new(
                 TRACKER_FORGET_COMMAND,
                 &connection,
-                TRACKER_CREDENTIALS_FORGOTTEN.to_owned(),
+                format!("{}\n", copy::ISSUE_CREDENTIALS_REMOVED),
             )
         }
         TrackerCommand::Disconnect { connection_id } => {
@@ -982,7 +972,7 @@ async fn run_tracker(command: TrackerCommand, global: &GlobalArgs) -> Result<Out
             Output::new(
                 "issue.tracker.disconnect",
                 &connection,
-                "Issue tracker disconnected\n".to_owned(),
+                format!("{}\n", copy::ISSUE_DISCONNECTED),
             )
         }
         command => {
@@ -1022,11 +1012,11 @@ fn warn_unknown_ssh_host(store: &store::SqlStore, repo_path: &str) -> Result<(),
     }
     if let Some(host) = ssh_authority(repo_path)?.filter(|host| !known.contains(host)) {
         let known = if known.is_empty() {
-            NO_KNOWN_SSH_HOSTS.to_owned()
+            copy::ISSUE_NO_KNOWN_SSH_HOSTS.to_owned()
         } else {
             known.into_iter().collect::<Vec<_>>().join(", ")
         };
-        eprintln!("{UNKNOWN_SSH_HOST_WARNING} {host}; {KNOWN_SSH_HOSTS}: {known}");
+        eprintln!("{}", copy::issue_unknown_ssh_host(host, known));
     }
     Ok(())
 }
@@ -1054,7 +1044,7 @@ async fn run_repository_tracker(
                 |store, binding| async move { issue_trackers::put_binding_impl(&store, &binding) },
             );
             change_binding(service, target, saving).await?;
-            Output::new("issue.tracker.bind", &binding, "Issue tracker binding saved\n".to_owned())
+            Output::new("issue.tracker.bind", &binding, format!("{}\n", copy::ISSUE_BINDING_SAVED))
         }
         TrackerCommand::Unbind { connection_id } => {
             let removing = issue_trackers::remove_binding_admitted(
@@ -1069,7 +1059,7 @@ async fn run_repository_tracker(
             Output::new(
                 "issue.tracker.unbind",
                 &connection_id,
-                "Issue tracker binding removed\n".to_owned(),
+                format!("{}\n", copy::ISSUE_BINDING_REMOVED),
             )
         }
         other => run_sourced_tracker(other, service, target, repo_path).await,
@@ -1298,7 +1288,9 @@ fn jira_read_query(
         JiraIssueCommand::Search { connection_id, jql, offset } => {
             Ok((connection_id, JIRA_SEARCH_COMMAND, JiraIssueRead::Search { jql, offset }))
         }
-        _ => Err(Error::Validation { reason: JIRA_ACTION_REQUIRES_REPOSITORY.to_owned() }.into()),
+        _ => {
+            Err(Error::Validation { reason: copy::ISSUE_ACTION_NEEDS_REPOSITORY.to_owned() }.into())
+        }
     }
 }
 
@@ -1318,7 +1310,7 @@ fn jira_read_output(
 
 fn open_issue_url(url: &str) -> Result<(), Error> {
     gitvane_core::browser::open(url)
-        .map_err(|_| Error::Ipc { detail: ISSUE_BROWSER_FAILED.to_owned() })
+        .map_err(|_| Error::Ipc { detail: copy::ISSUE_BROWSER_FAILED.to_owned() })
 }
 
 pub async fn tracker_browse_with<F, Fut, O>(
@@ -1346,7 +1338,7 @@ where
     Output::new(
         "issue.tracker.browse",
         &serde_json::json!({"connectionId": connection_id, "issueId": issue_id}),
-        ISSUE_BROWSER_OPENED.to_owned(),
+        format!("{}\n", copy::ISSUE_BROWSER_OPENED),
     )
 }
 
@@ -1371,7 +1363,7 @@ where
             "repository": repository.full_path,
             "number": number,
         }),
-        ISSUE_BROWSER_OPENED.to_owned(),
+        format!("{}\n", copy::ISSUE_BROWSER_OPENED),
     )
 }
 
@@ -1449,7 +1441,7 @@ async fn run_provider(command: ProviderIssueCommand) -> Result<Output, Failure> 
                     format!("{}\n", crate::views::sanitize(&comment.body))
                 }
                 ProviderIssueCommentOutcome::Uncertain { detail } => {
-                    format!("uncertain: {}\n", crate::views::sanitize(detail))
+                    format!("{}\n", copy::issue_comment_uncertain(crate::views::sanitize(detail)))
                 }
             };
             Output::new(ISSUE_PROVIDER_COMMENT_COMMAND, &outcome, text)

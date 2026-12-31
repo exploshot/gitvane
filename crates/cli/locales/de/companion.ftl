@@ -1,0 +1,11 @@
+companion-relay-not-offered = Relay: der Kontoserver bietet keines an
+companion-relay-unreachable = Relay: der Kontoserver ist nicht erreichbar
+companion-serving = Gekoppelte Companions werden bedient als { $fingerprint }
+companion-given-name = Name laut Companion: { $name }
+companion-fingerprint = Fingerprint { $fingerprint }
+companion-pair-confirmed = Companion gekoppelt
+companion-pair-declined = Companion abgelehnt
+companion-pair-ended = Der Kopplungscode ist abgelaufen oder der Companion ist weg
+companion-relay-keeps-phone = Das Relay lässt den Companion vielleicht noch zu; ein laufendes GitVane entfernt ihn, sonst führe den Befehl erneut aus oder melde dich ab und wieder an: { $error }
+companion-not-paired = Der Companion ist nicht mit diesem Computer gekoppelt; nur das Entfernen beim Relay wird erneut versucht
+companion-actions-not-shown = Companion-Aktionen, die hier nicht gezeigt wurden: { $count }

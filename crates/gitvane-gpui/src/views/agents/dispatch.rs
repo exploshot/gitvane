@@ -60,7 +60,7 @@ impl AgentsView {
         };
         let work = self.runs_backend.branches(path);
         self.runs_job(
-            RunsJob::load(Some(copy::JOB_LOADING_TASK_BRANCHES)),
+            RunsJob::load(Some(copy::JOB_LOADING_TASK_BRANCHES.as_str())),
             work,
             |view, branches, _| view.update_task(|draft| draft.set_branches(branches)),
             cx,
@@ -119,8 +119,12 @@ impl AgentsView {
     ) {
         let work = self.runs_backend.account_preference_question_for(path.clone());
         self.runs_job(
-            RunsJob::new(None, copy::AGENT_RUNS_START_FAILED, element_ids::AGENT_RUNS_START_GROUP)
-                .failing(Self::release_task),
+            RunsJob::new(
+                None,
+                copy::AGENT_RUNS_START_FAILED.as_str(),
+                element_ids::AGENT_RUNS_START_GROUP,
+            )
+            .failing(Self::release_task),
             work,
             move |view, question, cx| match question {
                 Some(question) => {
@@ -212,8 +216,8 @@ impl AgentsView {
             _ => None,
         };
         let mut job = RunsJob::new(
-            Some(copy::JOB_STARTING_AGENT_RUN),
-            copy::AGENT_RUNS_START_FAILED,
+            Some(copy::JOB_STARTING_AGENT_RUN.as_str()),
+            copy::AGENT_RUNS_START_FAILED.as_str(),
             element_ids::AGENT_RUNS_START_GROUP,
         )
         .failing(on_failed);
@@ -253,9 +257,9 @@ struct StartedRun {
 
 impl StartedRun {
     fn cancel_notice(&self) -> Option<(&'static str, String)> {
-        self.cancel_error
-            .as_ref()
-            .map(|error| (copy::AGENT_RUNS_CANCEL_AFTER_START_FAILED, failure_detail(error)))
+        self.cancel_error.as_ref().map(|error| {
+            (copy::AGENT_RUNS_CANCEL_AFTER_START_FAILED.as_str(), failure_detail(error))
+        })
     }
 
     fn outcome(&self) -> JobOutcome {

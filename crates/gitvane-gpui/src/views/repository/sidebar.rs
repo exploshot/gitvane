@@ -206,13 +206,18 @@ impl RepositoryView {
         self.confirming_stash = Some(StashDropPrompt::checking(row, oid.clone()));
         let operation = DestructiveOperation::DropStash { oid: oid.clone() };
         let reading = self.runtime.preview_destructive(self.path.clone(), operation);
-        self.spawn_tracked(copy::JOB_PREVIEWING_REMOVAL, reading, cx, move |view, outcome, cx| {
-            let read = view.read_destructive_consequence(outcome, false, cx);
-            if let Some(prompt) = view.confirming_stash.as_mut() {
-                prompt.answer(&oid, read);
-            }
-            cx.notify();
-        });
+        self.spawn_tracked(
+            copy::JOB_PREVIEWING_REMOVAL.as_str(),
+            reading,
+            cx,
+            move |view, outcome, cx| {
+                let read = view.read_destructive_consequence(outcome, false, cx);
+                if let Some(prompt) = view.confirming_stash.as_mut() {
+                    prompt.answer(&oid, read);
+                }
+                cx.notify();
+            },
+        );
     }
 
     fn confirm_stash_drop(&mut self, cx: &mut Context<Self>) {

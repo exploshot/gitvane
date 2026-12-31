@@ -904,7 +904,7 @@ fn preview_services_answer_on_their_own_ports_to_this_preview_only() {
     let cookie = preview_cookie(&preview_request(ipv4, route, ""));
     for loopback in [IpAddr::from(Ipv4Addr::LOCALHOST), IpAddr::from(Ipv6Addr::LOCALHOST)] {
         let address = SocketAddr::new(loopback, frontend);
-        let answered = preview_request(address, "/data", &format!("Cookie: {cookie}\r\n"));
+        let answered = preview_request(address, "/data", &cookie);
         assert!(answered.starts_with(b"HTTP/1.1 200"));
     }
     let numeric = preview_named_request(

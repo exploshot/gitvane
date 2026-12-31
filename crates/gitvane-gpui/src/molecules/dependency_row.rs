@@ -217,13 +217,13 @@ fn row_menu(
     v_flex()
         .child(menu_row(
             dependencies_part_id(DEPENDENCIES_PART_MENU_OPEN, key),
-            copy::DEPENDENCY_ROW_MENU_OPEN,
+            copy::DEPENDENCY_ROW_MENU_OPEN.as_str(),
             false,
             action_press(on_action, DependencyAction::SelectRow(key)),
         ))
         .child(menu_row(
             dependencies_part_id(DEPENDENCIES_PART_MENU_COPY, key),
-            copy::DEPENDENCY_ROW_MENU_COPY_URL,
+            copy::DEPENDENCY_ROW_MENU_COPY_URL.as_str(),
             false,
             action_press(on_action, DependencyAction::CopyPackageUrl(key)),
         ))
@@ -254,7 +254,7 @@ fn menu_trigger(
     let trigger = trigger.child(icon_button(
         dependencies_part_id(DEPENDENCIES_PART_MENU, key),
         IconName::Ellipsis,
-        copy::DEPENDENCY_ROW_MENU_LABEL,
+        copy::DEPENDENCY_ROW_MENU_LABEL.as_str(),
         IconButtonKind::Compact,
         press(move |_, _, cx| {
             cx.stop_propagation();

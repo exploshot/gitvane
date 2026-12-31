@@ -179,7 +179,7 @@ impl RepositoryView {
                 title: row.title.clone().into(),
                 detail: Some(row.display_path.clone().into()),
                 tooltip: copy::repository_switcher_tooltip(&row.title, &row.display_path).into(),
-                meta: (row.path == current).then_some(copy::GRAPH_REF_MENU_CURRENT),
+                meta: (row.path == current).then_some(copy::GRAPH_REF_MENU_CURRENT.as_str()),
                 pick: SwitcherPick::Repository(row.path.clone()),
             })
             .collect()
@@ -216,7 +216,7 @@ impl RepositoryView {
                     title: entry.name.clone().into(),
                     detail: occupied.map(SharedString::from),
                     tooltip,
-                    meta,
+                    meta: meta.map(|text| text.as_str()),
                     pick: SwitcherPick::Branch(entry),
                 }
             })

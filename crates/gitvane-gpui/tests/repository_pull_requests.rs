@@ -376,7 +376,7 @@ mod github_merge {
         assert!(PullRequestControl::Review.applies_to(&row));
         assert!(matches!(
             bar.apply(Click::OpenVerdict(ReviewVerdict::Approve), &row, false),
-            Effect::Refused(reason) if reason == copy::PR_ACTION_OWN_PULL_REQUEST
+            Effect::Refused(reason) if reason == copy::PR_ACTION_OWN_PULL_REQUEST.as_str()
         ));
         assert!(matches!(
             bar.apply(Click::OpenVerdict(ReviewVerdict::Comment), &row, false),
@@ -389,16 +389,24 @@ mod github_merge {
         let mut row = row();
         row.detail.unsuccessful_checks = Some(1);
         for (mode, action, label) in [
-            (Mode::Direct, Action::Merge { method: Method::Squash }, copy::PR_ACTION_BUTTON_SQUASH),
+            (
+                Mode::Direct,
+                Action::Merge { method: Method::Squash },
+                copy::PR_ACTION_BUTTON_SQUASH.as_str(),
+            ),
             (
                 Mode::EnableAuto,
                 Action::EnableAutoMerge { method: Some(Method::Squash) },
-                copy::PR_AUTO_SQUASH,
+                copy::PR_AUTO_SQUASH.as_str(),
             ),
-            (Mode::EnableAutoQueue, Action::EnableAutoMerge { method: None }, copy::PR_AUTO_QUEUE),
-            (Mode::DisableAuto, Action::DisableAutoMerge, copy::PR_DISABLE_AUTO),
-            (Mode::Enqueue, Action::Enqueue, copy::PR_ENQUEUE),
-            (Mode::Dequeue, Action::Dequeue, copy::PR_DEQUEUE),
+            (
+                Mode::EnableAutoQueue,
+                Action::EnableAutoMerge { method: None },
+                copy::PR_AUTO_QUEUE.as_str(),
+            ),
+            (Mode::DisableAuto, Action::DisableAutoMerge, copy::PR_DISABLE_AUTO.as_str()),
+            (Mode::Enqueue, Action::Enqueue, copy::PR_ENQUEUE.as_str()),
+            (Mode::Dequeue, Action::Dequeue, copy::PR_DEQUEUE.as_str()),
         ] {
             let mut bar = PullRequestBarState::default();
             set_mode(&mut bar, &row, mode);
@@ -852,9 +860,11 @@ fn one_unavailable_saved_count_preserves_the_other_rows_and_counts() {
     });
     let rows = saved.rows(SavedKind::View);
     assert_eq!(rows.len(), 3);
-    for (name, count) in
-        [("available", "7"), ("unavailable", copy::SAVED_MATCH_UNAVAILABLE), ("bounded", "50+")]
-    {
+    for (name, count) in [
+        ("available", "7"),
+        ("unavailable", copy::SAVED_MATCH_UNAVAILABLE.as_str()),
+        ("bounded", "50+"),
+    ] {
         let row = rows.iter().find(|row| row.name == name).expect("saved row retained");
         assert_eq!(row.count.as_deref(), Some(count));
         assert!(row.applicable && row.editable);
@@ -1118,9 +1128,11 @@ fn a_confirmed_approval_is_applied_to_the_loaded_row_at_once() {
     assert_eq!(approved.facts.review, ReviewBucket::Approved);
     assert_eq!(
         approved.detail.decision.as_ref().map(|pill| pill.label.as_str()),
-        Some(copy::PR_FACET_REVIEW_APPROVED)
+        Some(copy::PR_FACET_REVIEW_APPROVED.as_str())
     );
-    assert!(approved.pills.iter().any(|pill| pill.label == copy::PR_FACET_REVIEW_APPROVED));
+    assert!(
+        approved.pills.iter().any(|pill| pill.label == copy::PR_FACET_REVIEW_APPROVED.as_str())
+    );
     assert_ne!(
         view.row(NUMBER_SECOND as u64).expect("other row").facts.review,
         ReviewBucket::Approved
@@ -1278,7 +1290,7 @@ fn review_request_pill_is_only_shown_for_open_pull_requests() {
         assert!(row.viewer.review_requested);
         assert!(!row.pills.is_empty());
         assert_eq!(
-            row.pills.iter().any(|pill| pill.label == copy::PR_YOUR_REVIEW_REQUESTED),
+            row.pills.iter().any(|pill| pill.label == copy::PR_YOUR_REVIEW_REQUESTED.as_str()),
             state == PrQueryState::Open,
         );
     }
@@ -1312,9 +1324,9 @@ fn ci_rollup_keeps_its_verdict_and_omits_contradictory_counts() {
         let ci = row.detail.ci.as_ref().expect("provider CI verdict");
         assert_eq!(ci.status, status);
         let label = if status == StatusKind::Success {
-            copy::PR_CHECKS_PASSED
+            copy::PR_CHECKS_PASSED.as_str()
         } else {
-            copy::PR_CHECKS_FAILED
+            copy::PR_CHECKS_FAILED.as_str()
         };
         assert_eq!(ci.pill.label, label);
         assert!(!row.pills.is_empty());
@@ -1326,11 +1338,14 @@ fn ci_rollup_keeps_its_verdict_and_omits_contradictory_counts() {
         let mut card = TooltipCard::titled(label);
         if shows_counts {
             card = card
-                .row(copy::REPO_PR_CHECKS_PASSED, passed.to_string())
-                .row(copy::REPO_PR_CHECKS_FAILED, failed.to_string())
-                .row(copy::REPO_PR_CHECKS_PENDING, pending.to_string());
+                .row(copy::REPO_PR_CHECKS_PASSED.as_str(), passed.to_string())
+                .row(copy::REPO_PR_CHECKS_FAILED.as_str(), failed.to_string())
+                .row(copy::REPO_PR_CHECKS_PENDING.as_str(), pending.to_string());
         } else {
-            card = card.row(copy::PR_CHECKS_REPORTED_BY_HOST, copy::PR_CHECKS_COUNTS_MISSING);
+            card = card.row(
+                copy::PR_CHECKS_REPORTED_BY_HOST.as_str(),
+                copy::PR_CHECKS_COUNTS_MISSING.as_str(),
+            );
         }
         assert_eq!(ci.card, card);
         let mut detail = row.detail.clone();
@@ -1338,9 +1353,9 @@ fn ci_rollup_keeps_its_verdict_and_omits_contradictory_counts() {
         assert_eq!(
             detail.mergeability.expect("open mergeability").label,
             if status == StatusKind::Failure {
-                copy::REPO_PR_NO_CONFLICTS
+                copy::REPO_PR_NO_CONFLICTS.as_str()
             } else {
-                copy::REPO_PR_MERGEABLE
+                copy::REPO_PR_MERGEABLE.as_str()
             },
         );
     }

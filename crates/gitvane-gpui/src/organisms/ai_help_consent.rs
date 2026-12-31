@@ -127,7 +127,7 @@ fn facts_box(facts: impl IntoElement) -> Div {
 }
 
 fn consent_modal<A: Clone + 'static>(
-    title: &'static str,
+    title: ::texts::Text,
     body: Div,
     focus: &FocusHandle,
     on_action: &ActionHandler<A>,
@@ -139,7 +139,7 @@ fn consent_modal<A: Clone + 'static>(
         .body(body)
         .cancel(
             on_action,
-            [AI_HELP_CONSENT_NOT_NOW_ID, copy::AI_HELP_CONSENT_NOT_NOW],
+            [AI_HELP_CONSENT_NOT_NOW_ID, copy::AI_HELP_CONSENT_NOT_NOW.as_str()],
             not_now,
             button(
                 ButtonKind::Primary,

@@ -43,7 +43,7 @@ pub fn revision_browser(
         .title(copy::revision_browser_title(props.short_revision))
         .close(
             on_action,
-            [REVISION_BROWSER_CLOSE_ID, copy::REVISION_BROWSER_CLOSE],
+            [REVISION_BROWSER_CLOSE_ID, copy::REVISION_BROWSER_CLOSE.as_str()],
             RevisionBrowserAction::Close,
         )
         .toolbar(toolbar(props, on_action))
@@ -100,30 +100,32 @@ fn body(props: &RevisionBrowser<'_>, on_action: &RevisionBrowserHandler) -> Div 
     let model = props.model;
     if let Some((path, line, state)) = model.file() {
         return match state {
-            FileState::Loading => empty(copy::REVISION_BROWSER_FILE_LOADING),
-            FileState::Unavailable(reason) => empty(copy::REVISION_BROWSER_FILE_UNAVAILABLE)
-                .children(reason.clone().map(muted_text)),
+            FileState::Loading => empty(copy::REVISION_BROWSER_FILE_LOADING.as_str()),
+            FileState::Unavailable(reason) => {
+                empty(copy::REVISION_BROWSER_FILE_UNAVAILABLE.as_str())
+                    .children(reason.clone().map(muted_text))
+            }
             FileState::Ready(text) => file_body(path, text, line),
             FileState::Drawing(preview) => image_sheet(preview),
         };
     }
     if model.tree_unavailable() {
-        return empty(copy::REVISION_BROWSER_UNAVAILABLE);
+        return empty(copy::REVISION_BROWSER_UNAVAILABLE.as_str());
     }
     if model.loading() {
-        return empty(copy::REVISION_BROWSER_LOADING);
+        return empty(copy::REVISION_BROWSER_LOADING.as_str());
     }
     if model.searching() {
-        return empty(copy::REVISION_BROWSER_SEARCHING);
+        return empty(copy::REVISION_BROWSER_SEARCHING.as_str());
     }
     if model.search_unavailable() {
-        return empty(copy::REVISION_BROWSER_UNAVAILABLE);
+        return empty(copy::REVISION_BROWSER_UNAVAILABLE.as_str());
     }
     if model.row_count() == 0 {
         return empty(if model.show_hits() {
-            copy::REVISION_BROWSER_NO_HITS
+            copy::REVISION_BROWSER_NO_HITS.as_str()
         } else {
-            copy::REVISION_BROWSER_EMPTY
+            copy::REVISION_BROWSER_EMPTY.as_str()
         });
     }
     list(props, on_action)
@@ -201,6 +203,6 @@ fn footer(props: &RevisionBrowser<'_>) -> Div {
     } else {
         copy::revision_browser_shown(model.row_count(), model.total_paths())
     };
-    let truncated = model.truncated().then(|| copy::REVISION_BROWSER_TRUNCATED.to_owned());
+    let truncated = model.truncated().then(|| copy::REVISION_BROWSER_TRUNCATED.as_str().to_owned());
     hint_footer([count].into_iter().chain(truncated), copy::REVISION_BROWSER_KEY_HINT)
 }

@@ -472,7 +472,7 @@ impl RepositoryView {
         let checking = self.runtime.history_reorder_preflight(self.path.clone(), branch);
         let (source, target) = (source.to_owned(), target.to_owned());
         self.spawn_tracked(
-            copy::JOB_CHECKING_HISTORY_REORDER,
+            copy::JOB_CHECKING_HISTORY_REORDER.as_str(),
             checking,
             cx,
             move |view, outcome, cx| {
@@ -721,14 +721,17 @@ impl RepositoryView {
             }
             Ok::<_, Error>(found)
         };
-        self.spawn_tracked(copy::JOB_INSPECTING_SUBMODULE, inspecting, cx, |view, outcome, cx| {
-            match outcome {
+        self.spawn_tracked(
+            copy::JOB_INSPECTING_SUBMODULE.as_str(),
+            inspecting,
+            cx,
+            |view, outcome, cx| match outcome {
                 Ok(found) => then(view, found, cx),
                 Err(error) => {
                     view.report_operation_error(copy::SUBMODULE_INSPECT_FAILED, &error, cx)
                 }
-            }
-        });
+            },
+        );
     }
 
     fn offer_submodule_update(
@@ -748,7 +751,7 @@ impl RepositoryView {
             code: Some(self.path.display().to_string()),
         };
         let update = (!offered.is_empty()).then(|| {
-            self.retry_action(copy::SUBMODULE_UPDATE, cx, move |view, cx| {
+            self.retry_action(copy::SUBMODULE_UPDATE.as_str(), cx, move |view, cx| {
                 view.update_left_behind(offered.clone(), cx)
             })
         });
@@ -774,8 +777,8 @@ impl RepositoryView {
             if !operations.is_empty() {
                 let plan = OperationPlan {
                     operations,
-                    job: copy::JOB_UPDATING_SUBMODULE,
-                    failure: copy::SUBMODULE_UPDATE_FAILED,
+                    job: copy::JOB_UPDATING_SUBMODULE.as_str(),
+                    failure: copy::SUBMODULE_UPDATE_FAILED.as_str(),
                 };
                 view.spawn_plan(plan, cx);
             }
@@ -882,7 +885,7 @@ impl RepositoryView {
                 if let Some(message) = &merged {
                     drafts.borrow_mut().note_committed(&retry_path, message, sent);
                     if let Err(error) = runtime.save_commit_draft(retry_path, None).await {
-                        push_failure(&messages, copy::COMMIT_DRAFT_FAILED, &error, cx);
+                        push_failure(&messages, copy::COMMIT_DRAFT_FAILED.as_str(), &error, cx);
                     }
                 }
                 return;
@@ -1031,16 +1034,19 @@ impl RepositoryView {
             OperationAction::Abort => copy::ABORT_FAILED,
             _ => copy::CONTINUE_FAILED,
         };
-        self.spawn_tracked(copy::JOB_LOADING_CONFLICTS, reading, cx, move |view, outcome, cx| {
-            match outcome {
+        self.spawn_tracked(
+            copy::JOB_LOADING_CONFLICTS.as_str(),
+            reading,
+            cx,
+            move |view, outcome, cx| match outcome {
                 Ok(token) => {
                     let plan = finish_plan(OperationKind::Merge, action, token)
                         .map(|plan| plan.with_merge_message(message));
                     view.run_plan(Some(plan), cx);
                 }
                 Err(error) => view.report_operation_error(failure, &error, cx),
-            }
-        });
+            },
+        );
     }
 
     pub(super) fn spawn_preview(
@@ -1142,8 +1148,11 @@ impl RepositoryView {
             MutationOperation::IntegrateBranches { request: request.clone() },
             MutationResult::into_integrate_branches,
         );
-        self.spawn_tracked(copy::JOB_INTEGRATING, working, cx, move |view, outcome, cx| {
-            match outcome {
+        self.spawn_tracked(
+            copy::JOB_INTEGRATING.as_str(),
+            working,
+            cx,
+            move |view, outcome, cx| match outcome {
                 Ok(outcome) => match session_from_outcome(&outcome, &request) {
                     Some(session) => {
                         view.warn(copy::INTEGRATION_CONFLICTED, None, cx);
@@ -1159,8 +1168,8 @@ impl RepositoryView {
                     }
                 },
                 Err(error) => view.report_operation_error(copy::INTEGRATION_FAILED, &error, cx),
-            }
-        });
+            },
+        );
     }
 
     pub(super) fn replace_conflicts(&mut self, scope: ConflictScope, cx: &mut Context<Self>) {
@@ -1261,8 +1270,11 @@ impl RepositoryView {
         };
         let kept = self.runtime.conflict_choices(self.kept_path(&scope));
         let loading = async move { Ok((loading.await?, kept.await)) };
-        self.spawn_tracked(copy::JOB_LOADING_CONFLICTS, loading, cx, move |view, outcome, cx| {
-            match outcome {
+        self.spawn_tracked(
+            copy::JOB_LOADING_CONFLICTS.as_str(),
+            loading,
+            cx,
+            move |view, outcome, cx| match outcome {
                 Ok((conflicts, kept)) => {
                     let open = view.operations.conflicts.as_ref();
                     let fresh = open.is_none_or(|open| *open.scope() != scope);
@@ -1291,8 +1303,8 @@ impl RepositoryView {
                     view.settle_hover(None, cx);
                 }
                 Err(error) => view.report_operation_error(copy::CONFLICTS_LOAD_FAILED, &error, cx),
-            }
-        });
+            },
+        );
     }
 
     pub(super) fn spawn_rebase_build(
@@ -1318,31 +1330,40 @@ impl RepositoryView {
             Ok((plan, previewing.await))
         };
         let epoch = self.operations.build_epoch;
-        self.spawn_tracked(copy::JOB_BUILDING_REBASE, loading, cx, move |view, outcome, cx| {
-            if view.operations.build_epoch != epoch {
-                return;
-            }
-            match outcome {
-                Ok((plan, preview)) => {
-                    let consequence = view.read_destructive_consequence(preview, true, cx);
-                    match RebaseDraft::new(plan).map(|mut draft| {
-                        draft.consequence = consequence;
-                        draft
-                    }) {
-                        Ok(draft) if view.operations.rebase.is_some() => {
-                            view.operations.replacement = Some(draft)
+        self.spawn_tracked(
+            copy::JOB_BUILDING_REBASE.as_str(),
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if view.operations.build_epoch != epoch {
+                    return;
+                }
+                match outcome {
+                    Ok((plan, preview)) => {
+                        let consequence = view.read_destructive_consequence(preview, true, cx);
+                        match RebaseDraft::new(plan).map(|mut draft| {
+                            draft.consequence = consequence;
+                            draft
+                        }) {
+                            Ok(draft) if view.operations.rebase.is_some() => {
+                                view.operations.replacement = Some(draft)
+                            }
+                            Ok(draft) => {
+                                view.operations.rebase = Some(draft);
+                                view.rebase_modal.open();
+                            }
+                            Err(refusal) => view.refuse_operation(refusal, cx),
                         }
-                        Ok(draft) => {
-                            view.operations.rebase = Some(draft);
-                            view.rebase_modal.open();
-                        }
-                        Err(refusal) => view.refuse_operation(refusal, cx),
+                    }
+                    Err(Error::RebaseRangeEmpty) => {
+                        view.announce(copy::REBASE_NOTHING_TO_REBASE, cx)
+                    }
+                    Err(error) => {
+                        view.report_operation_error(copy::REBASE_BUILD_FAILED, &error, cx)
                     }
                 }
-                Err(Error::RebaseRangeEmpty) => view.announce(copy::REBASE_NOTHING_TO_REBASE, cx),
-                Err(error) => view.report_operation_error(copy::REBASE_BUILD_FAILED, &error, cx),
-            }
-        });
+            },
+        );
     }
 
     fn spawn_more_commits(&mut self, cx: &mut Context<Self>) {
@@ -1362,7 +1383,7 @@ impl RepositoryView {
             ReadResult::into_branch_integration_moved_commits,
         );
         self.spawn_tracked(
-            copy::JOB_LOADING_MOVED_COMMITS,
+            copy::JOB_LOADING_MOVED_COMMITS.as_str(),
             loading,
             cx,
             move |view, outcome, cx| {
@@ -1506,8 +1527,9 @@ impl RepositoryView {
                 if actions.is_empty() {
                     return None;
                 }
-                let line =
-                    data.operation().map_or(copy::CONFLICTS_UNRESOLVED, OperationKind::job_label);
+                let line = data
+                    .operation()
+                    .map_or(copy::CONFLICTS_UNRESOLVED.as_str(), OperationKind::job_label);
                 (OPERATIONS_BAR_SELECTOR, line.into(), actions)
             }
         };

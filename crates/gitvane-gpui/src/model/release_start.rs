@@ -296,10 +296,10 @@ fn release_stop(execution: &FlowExecution) -> Result<ReleaseStop> {
 fn done_line(effect: &ReleaseEffect) -> Option<String> {
     match effect {
         ReleaseEffect::Promoted { target_ref, after, .. } => {
-            Some(copy::release_promoted(target_ref, &short(after)))
+            Some(copy::release_promoted(target_ref, short(after)))
         }
         ReleaseEffect::Tagged { name, target, created: true, .. } => {
-            Some(copy::release_tag(name, &short(target)))
+            Some(copy::release_tag(name, short(target)))
         }
         ReleaseEffect::Pushed { remote, ref_name, found_done: false, .. } => {
             Some(copy::release_was_pushed(ref_name, remote))
@@ -310,7 +310,7 @@ fn done_line(effect: &ReleaseEffect) -> Option<String> {
         ReleaseEffect::ConflictOpened { session, .. } => Some(copy::release_merge_opened(
             &session.source_ref,
             &session.target_ref,
-            &short(&session.expected_target_oid),
+            short(&session.expected_target_oid),
         )),
         ReleaseEffect::PushUnknown { remote, ref_name, .. } => {
             Some(copy::release_maybe_pushed(ref_name, remote))
@@ -341,7 +341,10 @@ fn step_rows(preview: &ReleasePreview, definition: Option<&FlowDefinition>) -> V
         .map(|step| {
             let title = definition
                 .and_then(|definition| definition.nodes.iter().find(|node| node.id == step.node_id))
-                .map_or_else(|| step.node_id.clone(), |node| node.label.clone());
+                .map_or_else(
+                    || step.node_id.clone(),
+                    |node| copy::step_name(&node.id, &node.label),
+                );
             let mut details = action_lines(&step.action);
             for list in preview.commits.iter().filter(|list| list.node_id == step.node_id) {
                 details.push(copy::release_commits(&list.ref_name, list.total));
@@ -386,7 +389,7 @@ fn action_lines(action: &ReleaseAction) -> Vec<String> {
             lines
         }
         ReleaseAction::Tag { name, target, message, state } => {
-            let mut lines = vec![copy::release_tag(name, &object(target))];
+            let mut lines = vec![copy::release_tag(name, object(target))];
             lines.extend(message.iter().flat_map(|text| text.lines()).map(copy::release_quoted));
             match state {
                 ReleaseTagState::Create {} => {}
@@ -402,13 +405,13 @@ fn action_lines(action: &ReleaseAction) -> Vec<String> {
                 let before = pushed.before.as_deref().map(short);
                 let after = object(&pushed.after);
                 lines.push(match &pushed.found {
-                    Some(found) => copy::release_on_server(&pushed.ref_name, &short(found)),
+                    Some(found) => copy::release_on_server(&pushed.ref_name, short(found)),
                     None => {
                         copy::release_pushed_ref(&pushed.ref_name, before, &after, pushed.commits)
                     }
                 });
                 if let Some(old) = &pushed.replaces {
-                    lines.push(copy::release_replaces_tag(&short(old)));
+                    lines.push(copy::release_replaces_tag(short(old)));
                 }
             }
             if hook.is_some() {
@@ -422,7 +425,7 @@ fn action_lines(action: &ReleaseAction) -> Vec<String> {
                 IsolationClass::Host => copy::RELEASE_ON_THIS_COMPUTER,
             };
             let mut lines =
-                vec![copy::release_command(&object(commit), *timeout_secs), place.to_owned()];
+                vec![copy::release_command(object(commit), *timeout_secs), place.to_owned()];
             lines.extend(command.lines().map(copy::release_quoted));
             lines.push(copy::labelled(copy::RELEASE_DIGEST, command_digest(command)));
             lines

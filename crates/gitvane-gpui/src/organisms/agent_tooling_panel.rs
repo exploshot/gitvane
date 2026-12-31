@@ -105,7 +105,7 @@ fn server_row(server: &McpServerStatus, on_action: &Handler) -> Div {
         .map(|activation| (copy::AGENT_TOOLING_RECORDED_DIGEST, activation.definition_digest()));
     let digests = effective.into_iter().chain(recorded).map(move |(label, value)| {
         let owner = ElementId::from(agent_tooling_server_id(&server.server_id));
-        digest_line(owner, label, value)
+        digest_line(owner, label.as_str(), value)
     });
     let executable = executable.map(|(label, value)| {
         let separator = symbols::AGENT_CHANNELS_LABEL_SEPARATOR;
@@ -217,11 +217,14 @@ fn call_row(call: &ToolCallRecord) -> Div {
     let detail =
         format!("{result}{}{}{unit}", symbols::AGENT_CHANNELS_DETAIL_SEPARATOR, call.elapsed_ms());
     let owner = ElementId::from((AGENT_TOOLING_CALL_PREFIX, call.sequence()));
-    let arguments =
-        digest_line(owner.clone(), copy::AGENT_TOOLING_ARGUMENT_DIGEST, call.argument_sha256());
+    let arguments = digest_line(
+        owner.clone(),
+        copy::AGENT_TOOLING_ARGUMENT_DIGEST.as_str(),
+        call.argument_sha256(),
+    );
     let output = call
         .result_sha256()
-        .map(|digest| digest_line(owner, copy::AGENT_TOOLING_RESULT_DIGEST, digest));
+        .map(|digest| digest_line(owner, copy::AGENT_TOOLING_RESULT_DIGEST.as_str(), digest));
     let unanswered = ToolDecision::Denied { source: ToolDecisionSource::Unanswered };
     let next =
         (call.decision() == unanswered).then(|| meta_text(copy::AGENT_TOOLING_UNANSWERED_NEXT));
@@ -247,7 +250,7 @@ fn grant_section(model: &AgentChannelsModel, on_action: &Handler) -> Div {
         .into_iter()
         .chain(std::iter::once(div().child(digest_line(
             ElementId::from(AGENT_TOOLING_PREVIEW_ID),
-            copy::AGENT_TOOLING_DIGEST,
+            copy::AGENT_TOOLING_DIGEST.as_str(),
             preview.configuration_digest(),
         ))))
         .chain(preview.policy_decisions().iter().map(move |row| tool_row(model, row, on_action)))
@@ -290,7 +293,7 @@ pub fn agent_tooling_panel(model: &AgentChannelsModel, on_action: &Handler) -> A
     let refresh = live.then(|| {
         secondary_button(
             AGENT_TOOLING_REFRESH_ID,
-            copy::REFRESH,
+            copy::REFRESH.as_str(),
             action_click(on_action, ChannelAction::Refresh),
         )
         .into_any_element()

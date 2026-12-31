@@ -25,19 +25,19 @@ pub enum SetupStepState {
 }
 
 pub struct SetupStep {
-    pub title: &'static str,
+    pub title: ::texts::Text,
     pub about: &'static About,
     pub state: SetupStepState,
-    pub actions: &'static [(AgentSetupAction, &'static str, &'static str)],
+    pub actions: &'static [(AgentSetupAction, ::texts::Text, &'static str)],
 }
 
-const PROVIDER_PAGES: &[(AgentSetupAction, &str, &str)] = &[(
+const PROVIDER_PAGES: &[(AgentSetupAction, ::texts::Text, &str)] = &[(
     AgentSetupAction::OpenSettings(ManagedPage::ModelProviders),
     copy::AGENT_SETUP_OPEN_PROVIDERS,
     crate::element_ids::AGENT_SETUP_PROVIDERS_ID,
 )];
 
-const IMAGE_PAGES: &[(AgentSetupAction, &str, &str)] = &[
+const IMAGE_PAGES: &[(AgentSetupAction, ::texts::Text, &str)] = &[
     (
         AgentSetupAction::OpenSettings(ManagedPage::GuestImage),
         copy::AGENT_SETUP_OPEN_IMAGE,
@@ -53,7 +53,7 @@ const IMAGE_PAGES: &[(AgentSetupAction, &str, &str)] = &[
 const CODEX_INSTALL_URL: &str = "https://developers.openai.com/codex/cli";
 const CLAUDE_INSTALL_URL: &str = "https://code.claude.com/docs/en/setup";
 
-const INSTALL_PAGES: &[(AgentSetupAction, &str, &str)] = &[
+const INSTALL_PAGES: &[(AgentSetupAction, ::texts::Text, &str)] = &[
     (
         AgentSetupAction::OpenInstallPage(CODEX_INSTALL_URL),
         copy::AGENT_SETUP_INSTALL_CODEX,

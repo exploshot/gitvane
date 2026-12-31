@@ -1,4 +1,5 @@
 use crate::commands::history::require_terminal;
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::{REPOSITORY_PATH_NOT_UTF8, Target};
@@ -26,14 +27,9 @@ const SERVERS_ON: &str = "repo.servers.on";
 const SERVERS_OFF: &str = "repo.servers.off";
 const SERVERS_REMOVE: &str = "repo.servers.remove";
 const UNKNOWN_SERVER: &str = "no server with that name can be switched on";
-const CONFIRM_PROMPT: &str = "Type 'yes' to switch it on: ";
 const CONFIRM_WORD: &str = "yes";
 const CONFIRM_MAX_BYTES: u64 = 1024;
 const NOT_CONFIRMED: &str = "not confirmed; nothing was switched on";
-const SERVER_RIGHTS_WARNING: &str =
-    "The program runs on this computer with your rights and starts outside the repository.";
-const SERVER_ADDRESS_WARNING: &str = "Agent runs send data to this address.";
-const SERVER_TOOLS_WARNING: &str = "Agents may use all its tools without asking.";
 const NEEDS_TERMINAL: &str =
     "agents cannot change what they are told; changing rules or skills needs a terminal";
 const NOTHING_TO_SET: &str = "name a new --text or --enabled";
@@ -143,7 +139,7 @@ fn confirmed(shown: &str) -> Result<(), Failure> {
     let failed = |error: io::Error| Error::Validation { reason: error.to_string() };
     let mut stderr = io::stderr().lock();
     writeln!(stderr, "{shown}").map_err(failed)?;
-    write!(stderr, "{CONFIRM_PROMPT}").map_err(failed)?;
+    write!(stderr, "{} ", copy::ASK_SWITCH_ON).map_err(failed)?;
     stderr.flush().map_err(failed)?;
     let mut answer = String::new();
     io::stdin().lock().take(CONFIRM_MAX_BYTES).read_line(&mut answer).map_err(failed)?;
@@ -334,10 +330,14 @@ pub fn run_servers(command: ServersCommand, target: &Target) -> Result<Output, F
             let launch = server.launch.ok_or_else(unknown)?;
             let shown_digest = Some(server.digest.ok_or_else(unknown)?);
             let variables = launch.variables.join(" ");
-            let warning =
-                if launch.is_address() { SERVER_ADDRESS_WARNING } else { SERVER_RIGHTS_WARNING };
+            let warning = if launch.is_address() {
+                copy::REPO_SERVER_ADDRESS
+            } else {
+                copy::REPO_SERVER_RIGHTS
+            };
             let shown = launch.shown();
-            confirmed(&format!("{shown}\n{variables}\n{warning}\n{SERVER_TOOLS_WARNING}"))?;
+            let tools = copy::REPO_SERVER_TOOLS;
+            confirmed(&format!("{shown}\n{variables}\n{warning}\n{tools}"))?;
             (SERVERS_ON, Some(InstructionsChange::SwitchServer { name, shown_digest }))
         }
         ServersCommand::Off { name } => {

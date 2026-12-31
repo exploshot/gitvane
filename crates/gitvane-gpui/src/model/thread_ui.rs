@@ -373,7 +373,7 @@ impl HeldComposes {
         }
     }
 
-    pub fn titles(&self) -> impl Iterator<Item = &'static str> {
+    pub fn titles(&self) -> impl Iterator<Item = ::texts::Text> {
         self.0.iter().map(ThreadCompose::title)
     }
 
@@ -417,7 +417,7 @@ impl ThreadCompose {
         self.saving = false;
     }
 
-    pub fn title(&self) -> &'static str {
+    pub fn title(&self) -> ::texts::Text {
         match self.kind {
             ThreadComposeKind::Reply { .. } => copy::THREAD_REPLY_TITLE,
             ThreadComposeKind::Edit { .. } => copy::THREAD_EDIT_TITLE,
@@ -428,7 +428,7 @@ impl ThreadCompose {
         }
     }
 
-    pub fn confirm_label(&self) -> &'static str {
+    pub fn confirm_label(&self) -> ::texts::Text {
         match self.kind {
             ThreadComposeKind::Reply { .. }
             | ThreadComposeKind::NewThread { .. }
@@ -440,7 +440,7 @@ impl ThreadCompose {
         }
     }
 
-    pub fn block(&self) -> Option<&'static str> {
+    pub fn block(&self) -> Option<::texts::Text> {
         if self.body.len() > MAX_REVIEW_BODY_BYTES {
             Some(copy::THREAD_COMPOSE_TOO_LONG)
         } else if self.body.trim().is_empty() {

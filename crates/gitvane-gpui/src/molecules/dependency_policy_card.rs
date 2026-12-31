@@ -19,13 +19,13 @@ fn card_actions(card: &PolicyCardView, on_action: &ActionHandler<DependencyActio
         .child(button(
             ButtonKind::Secondary,
             dependency_policy_extend_id(card.index),
-            copy::DEPENDENCY_POLICY_EXTEND,
+            copy::DEPENDENCY_POLICY_EXTEND.as_str(),
             action_press_if(card.extendable, on_action, DependencyAction::ExtendPolicy(card.index)),
         ))
         .child(button(
             ButtonKind::Danger,
             dependency_policy_remove_id(card.index),
-            copy::DEPENDENCY_POLICY_REMOVE,
+            copy::DEPENDENCY_POLICY_REMOVE.as_str(),
             action_press(on_action, DependencyAction::RemovePolicy(card.index)),
         ))
 }

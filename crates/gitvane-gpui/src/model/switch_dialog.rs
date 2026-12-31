@@ -44,7 +44,7 @@ impl SwitchDialogState {
         }
     }
 
-    pub fn stash_label(&self, returning: bool) -> &'static str {
+    pub fn stash_label(&self, returning: bool) -> ::texts::Text {
         match (&self.operation, returning) {
             (SwitchDialogOperation::Checkout, false) => copy::SWITCH_DIALOG_STASH_SWITCH,
             (SwitchDialogOperation::Checkout, true) => copy::SWITCH_DIALOG_STASH_RETURN,

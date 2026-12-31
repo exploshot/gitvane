@@ -397,7 +397,7 @@ fn a_reveal_never_replaces_a_newer_selection_and_a_newer_reveal_wins_over_a_loca
     }
     assert_eq!(mounted.selected(), Some(local.clone()));
     mounted.wait_until(
-        |mounted| !mounted.running(copy::JOB_REVEALING_COMMIT),
+        |mounted| !mounted.running(copy::JOB_REVEALING_COMMIT.as_str()),
         "the slow reveal never finished",
     );
     mounted.wait_until(|mounted| mounted.active_jobs() == 0, "background jobs never settled");
@@ -429,7 +429,7 @@ fn clearing_selection_for_the_composer_supersedes_a_pending_reveal() {
         .to_string(),
     );
     mounted.wait_until(
-        |mounted| !mounted.running(copy::JOB_REVEALING_COMMIT),
+        |mounted| !mounted.running(copy::JOB_REVEALING_COMMIT.as_str()),
         "reveal never finished",
     );
     mounted.wait_until(|mounted| mounted.active_jobs() == 0, "jobs never settled");

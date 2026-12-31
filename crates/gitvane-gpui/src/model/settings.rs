@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use texts::Caption;
 
 use crate::copy;
 use crate::model::ManagedPage;
@@ -173,45 +173,43 @@ pub struct SettingsModel {
     pub signing: Vec<SigningRow>,
 }
 
-static SEARCH_TEXT: OnceLock<Vec<String>> = OnceLock::new();
+fn search_text(descriptor: &SettingDescriptor) -> String {
+    let text = copy::setting_copy(descriptor.id);
+    let labels = [
+        text.label,
+        descriptor.id.key().into(),
+        text.keywords,
+        text.section,
+        copy::category_label(descriptor.category),
+    ];
+    search_words(labels.into_iter().chain(about_captions(copy::setting_about(descriptor.id))))
+}
 
-fn search_text() -> &'static [String] {
-    SEARCH_TEXT.get_or_init(|| {
-        SETTING_DESCRIPTORS
-            .iter()
-            .map(|descriptor| {
-                let text = copy::setting_copy(descriptor.id);
-                [
-                    text.label,
-                    descriptor.id.key(),
-                    &copy::setting_about(descriptor.id).join(SEARCH_FIELD_SEPARATOR),
-                    text.keywords,
-                    text.section,
-                    copy::category_label(descriptor.category),
-                ]
-                .join(SEARCH_FIELD_SEPARATOR)
-                .to_lowercase()
-            })
-            .collect()
-    })
+fn about_captions(about: &copy::About) -> [Caption; 3] {
+    about.map(Caption::from)
+}
+
+fn search_words(captions: impl IntoIterator<Item = Caption>) -> String {
+    captions
+        .into_iter()
+        .flat_map(|caption| [caption.as_str(), caption.english()])
+        .collect::<Vec<_>>()
+        .join(SEARCH_FIELD_SEPARATOR)
+        .to_lowercase()
 }
 
 fn matching_descriptors(scope: SettingScope, query: &str) -> Vec<&'static SettingDescriptor> {
     let needle = query.to_lowercase();
     SETTING_DESCRIPTORS
         .iter()
-        .zip(search_text())
-        .filter(|(descriptor, text)| descriptor.scope == scope && text.contains(&needle))
-        .map(|(descriptor, _)| descriptor)
+        .filter(|descriptor| descriptor.scope == scope)
+        .filter(|descriptor| needle.is_empty() || search_text(descriptor).contains(&needle))
         .collect()
 }
 
 fn signing_matches(row: &SigningRow, needle: &str) -> bool {
-    let key = row.key.config_key();
-    let about = copy::signing_about(row.key).join(SEARCH_FIELD_SEPARATOR);
-    [copy::signing_label(row.key), &about, key]
-        .join(SEARCH_FIELD_SEPARATOR)
-        .to_lowercase()
+    let labels = [copy::signing_label(row.key), row.key.config_key().into()];
+    search_words(labels.into_iter().chain(about_captions(copy::signing_about(row.key))))
         .contains(needle)
 }
 
@@ -301,7 +299,7 @@ impl SettingsModel {
 
     pub fn bindings(&self) -> Result<(&'static str, BTreeMap<String, String>)> {
         let missing = Error::SettingsEdit {
-            key: copy::SETTINGS_BINDINGS_SUBJECT,
+            key: copy::SETTINGS_BINDINGS_SUBJECT.as_str(),
             reason: SettingsEditRejection::StoredValueMissing,
         };
         match &self.state {
@@ -360,12 +358,11 @@ impl SettingsModel {
             .into_iter()
             .filter(|page| {
                 page.in_scope(self.scope)
-                    && [
-                        copy::page_label(*page),
-                        &copy::page_about(*page).join(SEARCH_FIELD_SEPARATOR),
-                    ]
-                    .join(SEARCH_FIELD_SEPARATOR)
-                    .to_lowercase()
+                    && search_words(
+                        [copy::page_label(*page)]
+                            .into_iter()
+                            .chain(about_captions(copy::page_about(*page))),
+                    )
                     .contains(&needle)
             })
             .collect();

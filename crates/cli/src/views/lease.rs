@@ -1,13 +1,10 @@
 use super::{render_table, sanitize};
+use crate::copy;
 use workspace_runtime::repository_lease_admin::{RepositoryLeaseState, RepositoryLeaseView};
-
-const TITLE: &str = "Leases";
-const HEADERS: [&str; 6] = ["LEASE", "OWNER", "TASK", "FENCE", "STATE", "PATH"];
-const EMPTY: &str = "Leases\nNo lease held.\n";
 
 pub fn render(leases: &[RepositoryLeaseView]) -> String {
     if leases.is_empty() {
-        return EMPTY.to_owned();
+        return format!("{}\n{}\n", copy::LEASE_TITLE, copy::LEASE_NONE);
     }
     let rows = leases
         .iter()
@@ -22,7 +19,15 @@ pub fn render(leases: &[RepositoryLeaseView]) -> String {
             ]
         })
         .collect();
-    render_table(TITLE, HEADERS, rows)
+    let headers = [
+        copy::LEASE_HEADER_LEASE.as_str(),
+        copy::LEASE_HEADER_OWNER.as_str(),
+        copy::LEASE_HEADER_TASK.as_str(),
+        copy::LEASE_HEADER_FENCE.as_str(),
+        copy::LEASE_HEADER_STATE.as_str(),
+        copy::LEASE_HEADER_PATH.as_str(),
+    ];
+    render_table(&copy::LEASE_TITLE, headers, rows)
 }
 
 fn state_word(state: RepositoryLeaseState) -> &'static str {

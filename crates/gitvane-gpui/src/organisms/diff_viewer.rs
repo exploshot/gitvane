@@ -100,7 +100,7 @@ pub fn step_hunk(model: &DiffModel, scroll: &ScrollHandle, forward: bool) {
 pub struct AgentMarkers<'a> {
     pub suggestions: &'a [AgentSuggestionRow],
     pub on_open: &'a FocusAction,
-    pub label: Option<&'static str>,
+    pub label: Option<::texts::Text>,
 }
 
 pub type LineMenuAction = Rc<dyn Fn(usize, u32, Point<Pixels>, &mut App)>;
@@ -154,8 +154,8 @@ pub struct DiffTools<'a> {
 }
 
 pub struct Relation<'a> {
-    pub label: &'static str,
-    pub switch: Option<(&'static str, &'a FocusAction)>,
+    pub label: ::texts::Text,
+    pub switch: Option<(::texts::Text, &'a FocusAction)>,
 }
 
 pub struct DiffViewer<'a> {
@@ -466,7 +466,7 @@ fn whole_line_action(view: &DiffLineView, props: &DiffViewer) -> Option<Stateful
     Some(
         text_action(
             diff_context_id(intent, file, line),
-            copy::DIFF_SHOW_WHOLE_LINE,
+            copy::DIFF_SHOW_WHOLE_LINE.as_str(),
             press(move |_, _, cx| {
                 cx.stop_propagation();
                 show(file, line, intent, cx)
@@ -706,8 +706,8 @@ fn table_switch(props: &DiffViewer, top: usize) -> Option<Div> {
         _ => None,
     };
     let switch = segmented_control(vec![
-        segment(DIFF_TABLE_ID, label, true),
-        segment(DIFF_TEXT_ID, copy::DIFF_VIEW_TEXT, false),
+        segment(DIFF_TABLE_ID, label.as_str(), true),
+        segment(DIFF_TEXT_ID, copy::DIFF_VIEW_TEXT.as_str(), false),
     ]);
     Some(layout::inline(px(theme::SPACE_8_PX)).min_w_0().children(note).child(switch.flex_none()))
 }
@@ -857,9 +857,11 @@ fn header_stat_cells(stats: FileStats) -> Vec<(String, u32)> {
     let (size, state, color) = match status {
         LfsBlobStatus::Found { size } => (size, "", palette.text_muted),
         LfsBlobStatus::NotDownloaded { size } => {
-            (size, copy::LFS_HEADER_NOT_DOWNLOADED, palette.text_muted)
+            (size, copy::LFS_HEADER_NOT_DOWNLOADED.as_str(), palette.text_muted)
         }
-        LfsBlobStatus::Damaged { size } => (size, copy::LFS_HEADER_DAMAGED, palette.danger),
+        LfsBlobStatus::Damaged { size } => {
+            (size, copy::LFS_HEADER_DAMAGED.as_str(), palette.danger)
+        }
     };
     vec![(copy::stat_lfs_header(size, state), color)]
 }
@@ -923,7 +925,7 @@ enum ToolLook {
 
 struct HeaderAction {
     id: &'static str,
-    label: &'static str,
+    label: ::texts::Text,
     selected: bool,
     look: ToolLook,
     run: Option<FocusAction>,
@@ -994,7 +996,9 @@ fn tool_control(props: &DiffViewer, diff_mode: bool, tool: HeaderTool) -> Option
             return Some(match tool {
                 HeaderTool::Blame => control
                     .id(DIFF_BLAME_UNAVAILABLE_ID)
-                    .when(unavailable, |control| control.hint(copy::BLAME_NEEDS_REPOSITORY))
+                    .when(unavailable, |control| {
+                        control.hint(copy::BLAME_NEEDS_REPOSITORY.as_str())
+                    })
                     .into_any_element(),
                 _ => control.into_any_element(),
             });
@@ -1057,7 +1061,7 @@ fn header_hint(props: &DiffViewer, top: usize, paths: &FilePaths, compact: bool)
         let position = props.model.hunk_position(top);
         lines.extend(position.map(|(at, total)| copy::diff_change_position(at, total)));
         let no_blame = props.blame.is_some_and(|tools| tools.on_blame.is_none());
-        lines.extend(no_blame.then(|| copy::BLAME_NEEDS_REPOSITORY.to_owned()));
+        lines.extend(no_blame.then(|| copy::BLAME_NEEDS_REPOSITORY.as_str().to_owned()));
     }
     lines.join(copy::DIFF_HINT_LINE_BREAK)
 }

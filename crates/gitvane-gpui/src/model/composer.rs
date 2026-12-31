@@ -44,7 +44,7 @@ pub enum ComposerRefusal {
 }
 
 impl ComposerRefusal {
-    pub fn line(self) -> &'static str {
+    pub fn line(self) -> ::texts::Text {
         match self {
             Self::EmptyMessage => copy::COMPOSER_EMPTY_MESSAGE,
             Self::NothingStaged => copy::COMPOSER_NOTHING_STAGED,

@@ -61,7 +61,7 @@ pub fn submodule_modal(
         )
         .close(
             on_action,
-            [SUBMODULE_MODAL_CLOSE_ID, copy::SUBMODULE_MODAL_CLOSE],
+            [SUBMODULE_MODAL_CLOSE_ID, copy::SUBMODULE_MODAL_CLOSE.as_str()],
             SubmoduleModalAction::Manage(ManagementAction::CloseInspection),
         )
         .toolbar(details(props, on_action))
@@ -140,9 +140,9 @@ fn empty_line(props: &SubmoduleModal<'_>) -> Option<&'static str> {
     if props.view.unavailable.is_some() {
         None
     } else if nodes.is_empty() {
-        Some(copy::SUBMODULE_HISTORY_NO_COMMITS)
+        Some(copy::SUBMODULE_HISTORY_NO_COMMITS.as_str())
     } else {
-        Some(copy::SUBMODULE_HISTORY_NO_MATCH)
+        Some(copy::SUBMODULE_HISTORY_NO_MATCH.as_str())
     }
 }
 

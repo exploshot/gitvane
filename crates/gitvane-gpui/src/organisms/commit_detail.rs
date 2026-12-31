@@ -199,7 +199,7 @@ fn files_header(props: &CommitDetail, on_intent: &IntentAction) -> Div {
 
 pub fn commit_detail(props: &CommitDetail, actions: &DetailActions) -> Div {
     let body = match props.model.status() {
-        DetailStatus::Idle => clock_notice(copy::DETAIL_IDLE, None, None),
+        DetailStatus::Idle => clock_notice(copy::DETAIL_IDLE.as_str(), None, None),
         DetailStatus::Loading | DetailStatus::Failed => pending_body(),
         DetailStatus::Unavailable(Unavailable::Commit) => clock_notice(
             Unavailable::Commit.line(),

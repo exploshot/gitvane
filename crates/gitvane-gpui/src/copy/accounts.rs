@@ -1,102 +1,22 @@
+use super::{
+    ACCOUNT_CREDENTIAL_DENIED, ACCOUNT_CREDENTIAL_LOCKED, ACCOUNT_CREDENTIAL_PROMPT_CLOSED,
+    ACCOUNT_CREDENTIAL_SERVICE_MISSING, ACCOUNT_CREDENTIAL_UNFINISHED,
+    ACCOUNT_CREDENTIAL_UNOPENABLE, ACCOUNT_CREDENTIAL_UNRECOGNISED, ACCOUNT_GITVANE_CONNECTED,
+    ACCOUNT_GITVANE_DISCONNECTED, ACCOUNT_GITVANE_FAILED, ACCOUNT_SIGN_IN_DENIED,
+    ACCOUNT_SIGN_IN_EXPIRED, ACCOUNT_SIGN_IN_FAILED,
+};
+
 use crate::symbols::ORIGIN_DEFAULT_PORT;
 use shared_errors::CredentialStoreUnavailableReason;
 use shared_types::gitvane_account::GitVaneConnectionState;
 use shared_types::provider::{ProviderCompatibilityVerdict, ProviderSignInState};
 
-pub const COMPATIBILITY_BELOW: &str = "Version too old";
-pub const ACCOUNTS_EMPTY: &str = "No accounts connected";
-pub const ACCOUNT_MENU: &str = "Account menu";
-pub const ACCOUNT_MANAGE: &str = "Manage accounts";
-pub const ACCOUNT_TAB_TOKEN: &str = "Access token";
-pub const ACCOUNT_SIGN_IN_GITHUB: &str = "Sign in with GitHub";
-pub const ACCOUNT_SIGN_IN_GITLAB: &str = "Sign in with GitLab";
-pub const ACCOUNT_OWN_SERVER: &str = "Own server";
-pub const ACCOUNT_SIGN_IN_OPENING: &str = "Opening your browser…";
-pub const ACCOUNT_SIGN_IN_WAITING: &str = "Waiting for your approval…";
-pub const ACCOUNT_SIGN_IN_EXCHANGING: &str = "Finishing sign-in…";
-pub const ACCOUNT_SIGN_IN_CODE: &str = "Enter this code in your browser";
-pub const ACCOUNT_SIGN_IN_COPY_CODE: &str = "Copy code";
-pub const ACCOUNT_SIGN_IN_OPEN_VERIFICATION: &str = "Open verification page";
-pub const ACCOUNT_SIGN_IN_POLL_FAILED: &str = "Sign-in status could not be read";
-pub const ACCOUNT_SIGN_IN_CANCEL_FAILED: &str = "Sign-in could not be cancelled";
-pub const ACCOUNT_SIGN_IN_OPEN_FAILED: &str = "The verification page could not be opened";
-pub const ACCOUNT_SIGN_IN_EXPIRED: &str = "The sign-in code expired";
-pub const ACCOUNT_SIGN_IN_DENIED: &str = "Sign-in was denied";
-pub const ACCOUNT_SIGN_IN_FAILED: &str = "Sign-in did not complete";
-pub const ACCOUNT_CONNECT_FAILED: &str = "The account could not be connected";
-pub const ACCOUNT_SIGN_IN_UNAVAILABLE: &str = "Sign-in is not available in this session";
-pub const ACCOUNT_SIGN_IN_NOT_CONFIGURED: &str = "Sign-in not configured";
-pub const ACCOUNT_SCOPE: &str = "Access";
-pub const ACCOUNT_SCOPE_FULL: &str = "Full access";
-pub const ACCOUNT_SCOPE_READ_ONLY: &str = "Read only";
-pub const ACCOUNT_TOKEN_PLACEHOLDER: &str = "Paste your access token";
-pub const ACCOUNT_KEEP_STORED_PLACEHOLDER: &str = "Keep stored value";
-pub const ACCOUNT_PROXY_PLACEHOLDER: &str = "Optional proxy URL";
-pub const ACCOUNT_TRUSTED_ROOT_PLACEHOLDER: &str = "Optional PEM certificate";
-pub const JOB_SIGNING_IN: &str = "Signing in to a Git host";
-pub const JOB_CONNECTING_ACCOUNT: &str = "Connecting Git host account";
-pub const JOB_CANCELLING_SIGN_IN: &str = "Cancelling sign-in";
-pub const ACCOUNT_CONNECTED_TITLE: &str = "Connected accounts";
-pub const ACCOUNT_PROVIDER: &str = "Provider";
-pub const ACCOUNT_GITHUB: &str = "GitHub";
-pub const ACCOUNT_GITLAB: &str = "GitLab";
-pub const ACCOUNT_FORGEJO: &str = "Forgejo";
-pub const ACCOUNT_YOUTRACK: &str = "YouTrack";
-pub const ACCOUNT_JIRA: &str = "Jira Cloud";
-pub const ACCOUNT_BASE_URL: &str = "Site URL";
-pub const ACCOUNT_EMAIL: &str = "Account email";
-pub const ACCOUNT_EMAIL_PLACEHOLDER: &str = "you@example.com";
-pub const ACCOUNT_HOSTING: &str = "Hosting";
-pub const ACCOUNT_CLOUD: &str = "Cloud";
-pub const ACCOUNT_SELF_HOSTED: &str = "Self-hosted";
-pub const ACCOUNT_API_ORIGIN: &str = "API URL";
-pub const ACCOUNT_WEB_ORIGIN: &str = "Web URL";
-pub const ACCOUNT_TOKEN: &str = "API token";
-pub const ACCOUNT_TOKEN_KIND: &str = "Token type";
-pub const ACCOUNT_TRACKERS_TITLE: &str = "Issue trackers";
-pub const ACCOUNT_CONNECT_TRACKER: &str = "Connect issue tracker";
-pub const ACCOUNT_TRACKERS_EMPTY: &str = "No issue trackers connected";
-pub const ACCOUNT_SOURCE: &str = "Source";
-pub const ACCOUNT_PROXY: &str = "Proxy URL";
-pub const ACCOUNT_TRUSTED_ROOT: &str = "Trusted CA certificate (PEM)";
-pub const ACCOUNT_CONNECT: &str = "Connect account";
-pub const ACCOUNT_CONNECT_SUBMIT: &str = "Connect";
-pub const ACCOUNT_SAVE_EDIT: &str = "Save";
-pub const ACCOUNT_REPLACE_TOKEN_ACTION: &str = "Replace token";
-pub const ACCOUNT_REPLACE_TOKEN: &str = "Replace token and save";
-pub const ACCOUNT_REMOVE_REMAINING: &str = "Remove remaining credentials";
-pub const ACCOUNT_EDIT_TRACKER: &str = "Edit issue tracker";
-pub const ACCOUNT_LABEL: &str = "Connection name";
-pub const ACCOUNT_LABEL_PLACEHOLDER: &str = "Site address";
-pub const ACCOUNT_FORM_INCOMPLETE: &str = "The connection form is incomplete";
 #[cfg(target_os = "macos")]
-pub const ACCOUNT_CREDENTIAL_WAITING: &str = "macOS is asking whether GitVane may read your saved \
-    sign-in. Choose Always Allow. This comes once after each update.";
+pub const ACCOUNT_CREDENTIAL_WAITING: ::texts::Text = super::ACCOUNT_CREDENTIAL_WAITING_MACOS;
 #[cfg(not(target_os = "macos"))]
-pub const ACCOUNT_CREDENTIAL_WAITING: &str = "Your keyring is asking before GitVane may read your \
-    saved sign-in. Answer it, for example with your keyring password.";
-pub const ACCOUNT_CREDENTIAL_PROMPT_CLOSED: &str = "The system keychain needs your permission \
-    before GitVane may read your saved sign-in. Ask again to allow it.";
-pub const ACCOUNT_CREDENTIAL_UNFINISHED: &str = "The system keychain did not answer in time, \
-    so this was not finished. Answer its question, then do it again.";
-pub const KEYCHAIN_SUMMARY: &str = "Saved sign-in not read yet";
-pub const KEYCHAIN_ASK_AGAIN: &str = "Ask again";
-pub const KEYCHAIN_SET_ASIDE: &str = "Set old file aside";
-pub const ACCOUNT_CREDENTIAL_UNOPENABLE: &str = "The saved sign-ins cannot be opened. \
-    Set the old file aside, then sign in again. The old file is kept.";
-pub const ACCOUNT_CREDENTIAL_LOCKED: &str =
-    "Keychain access is locked. Unlock the keychain and retry.";
-pub const ACCOUNT_CREDENTIAL_DENIED: &str = "Keychain access was denied. Ask again to allow it.";
-pub const ACCOUNT_CREDENTIAL_SERVICE_MISSING: &str = "No credential service is running. \
-    Start a Secret Service provider such as GNOME Keyring or KWallet, then try again.";
-pub const ACCOUNT_CREDENTIAL_UNRECOGNISED: &str =
-    "The credential service failed for an unrecognised reason. Retry saved accounts.";
+pub const ACCOUNT_CREDENTIAL_WAITING: ::texts::Text = super::ACCOUNT_CREDENTIAL_WAITING_OTHER;
 
-pub fn account_field_required(label: &str) -> String {
-    format!("{label} is required")
-}
-
-pub fn sign_in_failure(state: ProviderSignInState) -> &'static str {
+pub fn sign_in_failure(state: ProviderSignInState) -> ::texts::Text {
     match state {
         ProviderSignInState::Expired => ACCOUNT_SIGN_IN_EXPIRED,
         ProviderSignInState::Denied => ACCOUNT_SIGN_IN_DENIED,
@@ -104,34 +24,20 @@ pub fn sign_in_failure(state: ProviderSignInState) -> &'static str {
     }
 }
 
-pub const ACCOUNT_GITVANE_TITLE: &str = "GitVane account";
-pub const ACCOUNT_GITVANE_CONNECT: &str = "Connect GitVane account";
-pub const ACCOUNT_GITVANE_DISCONNECT: &str = "Disconnect";
-pub const ACCOUNT_GITVANE_DISCONNECTED: &str = "Not connected";
-pub const ACCOUNT_GITVANE_PENDING: &str = "Waiting for your approval in the browser";
-pub const ACCOUNT_GITVANE_CONNECTED: &str = "Connected";
-pub const ACCOUNT_GITVANE_FAILED: &str = "The GitVane account did not connect";
-pub const ACCOUNT_GITVANE_STATUS_FAILED: &str = "The GitVane account status could not be read";
-pub const ACCOUNT_GITVANE_DISCONNECT_FAILED: &str = "The GitVane account could not be disconnected";
-pub const ACCOUNT_GITVANE_UNAVAILABLE: &str = "GitVane account is not available in this session";
-pub const JOB_CONNECTING_GITVANE: &str = "Connecting GitVane account";
-pub const JOB_DISCONNECTING_GITVANE: &str = "Disconnecting GitVane account";
-pub const JOB_LOADING_GITVANE: &str = "Checking GitVane account";
-
 pub fn gitvane_state_line(state: GitVaneConnectionState) -> &'static str {
     match state {
-        GitVaneConnectionState::Pending => "Waiting for approval",
-        GitVaneConnectionState::Connected => ACCOUNT_GITVANE_CONNECTED,
-        GitVaneConnectionState::Revoked => "Device revoked",
-        GitVaneConnectionState::Unconfigured => "No server",
+        GitVaneConnectionState::Pending => super::ACCOUNT_GITVANE_WAITING.as_str(),
+        GitVaneConnectionState::Connected => ACCOUNT_GITVANE_CONNECTED.as_str(),
+        GitVaneConnectionState::Revoked => super::ACCOUNT_GITVANE_REVOKED.as_str(),
+        GitVaneConnectionState::Unconfigured => super::ACCOUNT_GITVANE_NO_SERVER.as_str(),
         GitVaneConnectionState::Disconnected
         | GitVaneConnectionState::Denied
         | GitVaneConnectionState::Expired
-        | GitVaneConnectionState::Cancelled => ACCOUNT_GITVANE_DISCONNECTED,
+        | GitVaneConnectionState::Cancelled => ACCOUNT_GITVANE_DISCONNECTED.as_str(),
     }
 }
 
-pub fn gitvane_failure(state: GitVaneConnectionState) -> &'static str {
+pub fn gitvane_failure(state: GitVaneConnectionState) -> ::texts::Text {
     match state {
         GitVaneConnectionState::Denied => ACCOUNT_SIGN_IN_DENIED,
         GitVaneConnectionState::Expired => ACCOUNT_SIGN_IN_EXPIRED,
@@ -139,23 +45,21 @@ pub fn gitvane_failure(state: GitVaneConnectionState) -> &'static str {
     }
 }
 
-pub const ACCOUNT_GITVANE_REGISTRATION: &str = "Registration pending";
-
 pub fn credential_state(reason: CredentialStoreUnavailableReason) -> &'static str {
     match reason {
-        CredentialStoreUnavailableReason::Slow => "Keychain is asking",
-        CredentialStoreUnavailableReason::PromptPending => "Permission needed",
-        CredentialStoreUnavailableReason::Locked => "Keychain locked",
-        CredentialStoreUnavailableReason::Denied => "Access denied",
-        CredentialStoreUnavailableReason::ServiceMissing => "No credential service",
-        CredentialStoreUnavailableReason::Unopenable => "Sign-ins unreadable",
-        CredentialStoreUnavailableReason::Unrecognised => "Keychain failed",
-        CredentialStoreUnavailableReason::Unfinished => "Keychain timed out",
+        CredentialStoreUnavailableReason::Slow => super::ACCOUNT_KEYCHAIN_ASKING.as_str(),
+        CredentialStoreUnavailableReason::PromptPending => {
+            super::ACCOUNT_KEYCHAIN_PERMISSION.as_str()
+        }
+        CredentialStoreUnavailableReason::Locked => super::ACCOUNT_KEYCHAIN_LOCKED.as_str(),
+        CredentialStoreUnavailableReason::Denied => super::ACCOUNT_KEYCHAIN_DENIED.as_str(),
+        CredentialStoreUnavailableReason::ServiceMissing => {
+            super::ACCOUNT_KEYCHAIN_NO_SERVICE.as_str()
+        }
+        CredentialStoreUnavailableReason::Unopenable => super::ACCOUNT_KEYCHAIN_UNREADABLE.as_str(),
+        CredentialStoreUnavailableReason::Unrecognised => super::ACCOUNT_KEYCHAIN_FAILED.as_str(),
+        CredentialStoreUnavailableReason::Unfinished => super::ACCOUNT_KEYCHAIN_TIMED_OUT.as_str(),
     }
-}
-
-pub fn account_expires(seconds: u32) -> String {
-    format!("Expires in {seconds}s")
 }
 
 const ORIGIN_SCHEME: &str = "https://";
@@ -166,15 +70,13 @@ pub fn origin_host(origin: &str) -> &str {
 
 pub fn compatibility_verdict(verdict: ProviderCompatibilityVerdict, minimum: &str) -> String {
     match verdict {
-        ProviderCompatibilityVerdict::Compatible => "Supported".to_owned(),
-        ProviderCompatibilityVerdict::BelowMinimum => {
-            format!("Below minimum {minimum}")
-        }
-        ProviderCompatibilityVerdict::Unverified => "Version unknown".to_owned(),
+        ProviderCompatibilityVerdict::Compatible => super::ACCOUNT_VERSION_SUPPORTED.to_owned(),
+        ProviderCompatibilityVerdict::BelowMinimum => super::account_version_below(minimum),
+        ProviderCompatibilityVerdict::Unverified => super::ACCOUNT_VERSION_UNKNOWN.to_owned(),
     }
 }
 
-pub fn credential_note(reason: CredentialStoreUnavailableReason) -> &'static str {
+pub fn credential_note(reason: CredentialStoreUnavailableReason) -> ::texts::Text {
     match reason {
         CredentialStoreUnavailableReason::Slow => ACCOUNT_CREDENTIAL_WAITING,
         CredentialStoreUnavailableReason::PromptPending => ACCOUNT_CREDENTIAL_PROMPT_CLOSED,
@@ -187,26 +89,6 @@ pub fn credential_note(reason: CredentialStoreUnavailableReason) -> &'static str
     }
 }
 
-pub const ACCOUNT_GITVANE_WATCH_FAILED: &str = "GitVane account updates stopped";
-
-pub const TOKEN_EXPIRED: &str = "Token expired or revoked";
-pub const TOKEN_EXPIRES_SOON: &str = "Token expires soon";
-pub const TOKEN_EXPIRY_UNKNOWN: &str = "Token expiry date unknown";
-pub const TOKEN_EXPIRY_UNREAD: &str = "Token expiry not read";
-pub const TOKEN_REPLACE_STEP: &str = "Create a new token and sign in again.";
-
-pub fn token_expires(day: impl std::fmt::Display) -> String {
-    format!("Token expires {day}")
-}
-
-pub const PROJECTS_CHOOSE: &str = "Choose projects";
-pub const PROJECTS_SEARCH_PLACEHOLDER: &str = "Search projects";
-pub const PROJECTS_EMPTY: &str = "No projects";
-pub const PROJECTS_SUGGESTED: &str = "Suggested";
-pub const PROJECTS_SAVE: &str = "Save";
-pub const JOB_LOADING_PROJECTS: &str = "Loading tracker projects";
-pub const PROJECTS_LOAD_FAILED: &str = "Tracker projects could not be loaded";
-
 pub fn projects_chosen(count: usize) -> String {
-    format!("{count} of {} chosen", shared_types::MAX_REPOSITORY_ISSUE_PREFIXES)
+    super::account_projects_chosen(count, shared_types::MAX_REPOSITORY_ISSUE_PREFIXES)
 }

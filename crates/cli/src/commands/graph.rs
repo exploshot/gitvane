@@ -1,3 +1,5 @@
+use crate::commands::log::append_truncation;
+use crate::copy;
 use crate::reply::{Failure, Output, expect_read};
 use crate::target::Target;
 use crate::views;
@@ -19,7 +21,6 @@ const COMMAND: &str = "graph";
 const INITIAL_COMMAND: &str = "graph.initial";
 const INITIAL_ABOUT: &str = "Read the initial commit graph and pinned layout";
 const INVALID_SEED_FILTER: &str = "invalid graph seed filter";
-const TRUNCATED_PREFIX: &str = "truncated: ";
 const INDEX_STATUS_COMMAND: &str = "graph.index-status";
 const INDEX_PROGRESS_COMMAND: &str = "graph.index-progress";
 const RANGE_COMMAND: &str = "graph.range";
@@ -28,16 +29,12 @@ const INDEX_STATUS_ABOUT: &str = "Index and report commit history status";
 const INDEX_PROGRESS_ABOUT: &str = "Read commit index progress";
 const RANGE_ABOUT: &str = "Read an indexed commit range";
 const POSITION_ABOUT: &str = "Find a commit in an indexed snapshot";
-const COMMIT_ABSENT: &str = "commit absent\n";
 const DATE_MAP_COMMAND: &str = "graph.date-map";
 const DATE_SELECTION_COMMAND: &str = "graph.date-selection";
 const HEAT_RANGE_COMMAND: &str = "graph.heat-range";
 const DATE_MAP_ABOUT: &str = "Read the repository history date minimap";
 const DATE_SELECTION_ABOUT: &str = "Map a date interval to indexed history positions";
 const HEAT_RANGE_ABOUT: &str = "Read commit churn or changed-file counts from indexed history";
-const HEAT_UNAVAILABLE: &str = "Commit heat is unavailable.\n";
-const DATE_MAP_UNAVAILABLE: &str = "Commit date map is unavailable.\n";
-const DATE_SELECTION_UNAVAILABLE: &str = "Commit date selection is unavailable.\n";
 const GRAPH_SUBCOMMAND_OPTIONS_ERROR: &str =
     "graph page options cannot be used with graph subcommands";
 const GRAPH_CURSOR_HELP: &str = "Continue a previous graph page (SNAPSHOT:POSITION)";
@@ -116,12 +113,16 @@ pub fn settle_insight(
     }
 }
 
+fn graph_line(text: impl std::fmt::Display) -> String {
+    format!("{text}\n")
+}
+
 fn date_map_output(outcome: GraphDateMapOutcome) -> Result<Output, Failure> {
     let text = match &outcome {
         GraphDateMapOutcome::Ready(GraphDateMap { indexed_count, bins, .. }) => {
-            format!("{} commits across {} date bins\n", indexed_count, bins.len())
+            graph_line(copy::graph_date_map(indexed_count, bins.len()))
         }
-        GraphDateMapOutcome::Unavailable { .. } => DATE_MAP_UNAVAILABLE.to_owned(),
+        GraphDateMapOutcome::Unavailable { .. } => graph_line(copy::GRAPH_DATE_MAP_UNAVAILABLE),
     };
     Output::new(DATE_MAP_COMMAND, &outcome, text)
 }
@@ -133,10 +134,12 @@ fn date_selection_output(outcome: GraphDateSelectionOutcome) -> Result<Output, F
             last_position,
             ..
         }) => match (*first_position).zip(*last_position) {
-            Some((first, last)) => format!("positions {first} through {last}\n"),
-            None => COMMIT_ABSENT.to_owned(),
+            Some((first, last)) => graph_line(copy::graph_positions(first, last)),
+            None => graph_line(copy::GRAPH_COMMIT_ABSENT),
         },
-        GraphDateSelectionOutcome::Unavailable { .. } => DATE_SELECTION_UNAVAILABLE.to_owned(),
+        GraphDateSelectionOutcome::Unavailable { .. } => {
+            graph_line(copy::GRAPH_DATE_SELECTION_UNAVAILABLE)
+        }
     };
     Output::new(DATE_SELECTION_COMMAND, &outcome, text)
 }
@@ -144,9 +147,9 @@ fn date_selection_output(outcome: GraphDateSelectionOutcome) -> Result<Output, F
 fn heat_output(outcome: GraphHeatRangeOutcome) -> Result<Output, Failure> {
     let text = match &outcome {
         GraphHeatRangeOutcome::Ready(GraphHeatRange { start, points, .. }) => {
-            format!("{} commit heat values from {start}\n", points.len())
+            graph_line(copy::graph_heat_values(points.len(), start))
         }
-        GraphHeatRangeOutcome::Unavailable { .. } => HEAT_UNAVAILABLE.to_owned(),
+        GraphHeatRangeOutcome::Unavailable { .. } => graph_line(copy::GRAPH_HEAT_UNAVAILABLE),
     };
     Output::new(HEAT_RANGE_COMMAND, &outcome, text)
 }
@@ -287,7 +290,7 @@ async fn run_subcommand(target: &Target, command: GraphCommand) -> Result<Output
             Output::new(
                 INDEX_STATUS_COMMAND,
                 &status,
-                format!("{} commits indexed; snapshot {}\n", status.indexed_count, status.snapshot),
+                graph_line(copy::graph_indexed(status.indexed_count, &status.snapshot)),
             )
         }
         GraphCommand::IndexProgress { snapshot, solo_ref, hidden_ref } => {
@@ -301,10 +304,7 @@ async fn run_subcommand(target: &Target, command: GraphCommand) -> Result<Output
             Output::new(
                 INDEX_PROGRESS_COMMAND,
                 &status,
-                format!(
-                    "{} commits indexed; complete {}\n",
-                    status.indexed_count, status.is_complete
-                ),
+                graph_line(copy::graph_progress(status.indexed_count, status.is_complete)),
             )
         }
         GraphCommand::Range { snapshot, start, count, pinned_sha, solo_ref, hidden_ref } => {
@@ -318,7 +318,7 @@ async fn run_subcommand(target: &Target, command: GraphCommand) -> Result<Output
             Output::new(
                 RANGE_COMMAND,
                 &range,
-                format!("{} commits from {}\n", range.nodes.len(), range.start),
+                graph_line(copy::graph_range(range.nodes.len(), range.start)),
             )
         }
         GraphCommand::Position { snapshot, sha, solo_ref, hidden_ref } => {
@@ -331,7 +331,7 @@ async fn run_subcommand(target: &Target, command: GraphCommand) -> Result<Output
             expect_read!(result, CommitPosition(position), POSITION_COMMAND);
             let text = match position {
                 Some(index) => format!("{index}\n"),
-                None => COMMIT_ABSENT.to_owned(),
+                None => graph_line(copy::GRAPH_COMMIT_ABSENT),
             };
             Output::new(POSITION_COMMAND, &position, text)
         }
@@ -445,19 +445,14 @@ pub async fn dispatch(target: &Target, args: GraphArgs) -> Result<Output, Failur
         .map(|(commit, row)| graph_node(commit, row, &refs_by_sha))
         .collect();
     if let Some(reason) = page.truncation {
-        text.push_str(TRUNCATED_PREFIX);
-        text.push_str(match reason {
-            GraphTruncation::NodeBudgetExhausted => "node budget exhausted",
-            GraphTruncation::ResponseSizeBudgetExhausted => "response size budget exhausted",
-        });
-        text.push('\n');
+        append_truncation(&mut text, reason);
     }
     let has_more = next_cursor.is_some();
     let json =
         GraphResult { nodes, has_more: page.has_more, next_cursor, truncation: page.truncation };
     let output = Output::new(COMMAND, &json, text)?;
     if has_more {
-        return Ok(output.with_stderr(views::MORE_LOG_COMMITS.to_owned()));
+        return Ok(output.with_stderr(format!("{}\n", copy::LOG_MORE)));
     }
     Ok(output)
 }

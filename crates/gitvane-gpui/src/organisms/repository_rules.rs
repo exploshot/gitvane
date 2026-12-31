@@ -47,7 +47,7 @@ fn rule_row(rule: &RepositoryRule, on_action: &RulesHandler) -> AnyElement {
     let switch = RulesAction::SwitchRule(rule.id.clone(), !rule.enabled);
     entry_row(
         &rule.value,
-        copy::RULE_FIELD,
+        copy::RULE_FIELD.as_str(),
         copy::RULE_SOURCE.into(),
         (rule_entry_id(&rule.id, "row"), &copy::RULE_SWITCH_ABOUT),
         [
@@ -76,7 +76,7 @@ fn skill_detail(skill: &RepositorySkill) -> SharedString {
         SwitchState::Refused => Some(copy::SKILL_REFUSED),
         SwitchState::On | SwitchState::Off => None,
     };
-    let shown = note.map(str::to_owned).or_else(|| skill.path.clone());
+    let shown = note.map(|text| text.to_owned()).or_else(|| skill.path.clone());
     shown.into_iter().collect::<String>().into()
 }
 
@@ -103,7 +103,7 @@ fn skill_row(skill: &RepositorySkill, on_action: &RulesHandler) -> AnyElement {
     });
     entry_row(
         &skill.id,
-        copy::SKILLS_GROUP,
+        copy::SKILLS_GROUP.as_str(),
         skill_detail(skill),
         (skill_entry_id(&skill.id, "row"), &copy::SKILL_SWITCH_ABOUT),
         control.into_iter().chain(view),
@@ -113,7 +113,7 @@ fn skill_row(skill: &RepositorySkill, on_action: &RulesHandler) -> AnyElement {
 pub(super) fn about(
     id: &'static str,
     title: impl Into<Caption>,
-    text: &'static [&'static str],
+    text: &'static [::texts::Text],
 ) -> Option<AnyElement> {
     let title: Caption = title.into();
     Some(info_hint(id, title, text).into_any_element())
@@ -128,22 +128,25 @@ pub(super) fn listed(
 }
 
 fn groups(instructions: &RepositoryInstructions, on_action: &RulesHandler) -> [Div; 3] {
-    let add =
-        secondary_button(RULE_ADD_ID, copy::RULE_ADD, action_click(on_action, RulesAction::Add));
+    let add = secondary_button(
+        RULE_ADD_ID,
+        copy::RULE_ADD.as_str(),
+        action_click(on_action, RulesAction::Add),
+    );
     let rules = instructions.rules.iter().map(|rule| rule_row(rule, on_action)).collect();
     let skills = instructions.skills.iter().map(|skill| skill_row(skill, on_action)).collect();
     [
         explained_group(
-            copy::RULES_GROUP,
-            about(RULES_ABOUT_ID, copy::RULES_GROUP, &copy::RULES_ABOUT),
+            copy::RULES_GROUP.as_str(),
+            about(RULES_ABOUT_ID, copy::RULES_GROUP.as_str(), &copy::RULES_ABOUT),
             Some(add.into_any_element()),
-            listed(rules, copy::RULES_EMPTY, RULES_EMPTY_SELECTOR),
+            listed(rules, copy::RULES_EMPTY.as_str(), RULES_EMPTY_SELECTOR),
         ),
         explained_group(
-            copy::SKILLS_GROUP,
-            about(SKILLS_ABOUT_ID, copy::SKILLS_GROUP, &copy::SKILLS_ABOUT),
+            copy::SKILLS_GROUP.as_str(),
+            about(SKILLS_ABOUT_ID, copy::SKILLS_GROUP.as_str(), &copy::SKILLS_ABOUT),
             None,
-            listed(skills, copy::SKILLS_EMPTY, SKILLS_EMPTY_SELECTOR),
+            listed(skills, copy::SKILLS_EMPTY.as_str(), SKILLS_EMPTY_SELECTOR),
         ),
         server_group(&instructions.servers, on_action),
     ]
@@ -163,7 +166,7 @@ fn rule_dialog(editor: &RuleEditor, focus: &FocusHandle, on_action: &RulesHandle
         .body(explained_input(RULE_INPUT_ID, copy::RULE_FIELD, &copy::RULE_FIELD_ABOUT, input))
         .cancel(
             on_action,
-            [RULE_CANCEL_ID, copy::CANCEL],
+            [RULE_CANCEL_ID, copy::CANCEL.as_str()],
             RulesAction::Dismiss,
             secondary_button(
                 RULE_SAVE_ID,
@@ -187,7 +190,7 @@ fn skill_dialog(
         .body(div().flex().flex_col().children(skill.path.clone().map(muted_text)).children(lines))
         .cancel(
             on_action,
-            [SKILL_CLOSE_ID, copy::SKILL_CLOSE],
+            [SKILL_CLOSE_ID, copy::SKILL_CLOSE.as_str()],
             RulesAction::Dismiss,
             secondary_button(
                 SKILL_SWITCH_ID,
@@ -213,10 +216,10 @@ fn removal_dialog(
     };
     let card = discard_confirmation(
         INSTRUCTION_REMOVE_CONFIRMATION,
-        title,
+        title.as_str(),
         &subject,
-        copy::REMOVE_WARNING,
-        copy::REMOVE_CONFIRM,
+        copy::REMOVE_WARNING.as_str(),
+        copy::REMOVE_CONFIRM.as_str(),
         Box::new(action_click(on_action, RulesAction::ConfirmRemove)),
         Box::new(action_click(on_action, RulesAction::Dismiss)),
     );

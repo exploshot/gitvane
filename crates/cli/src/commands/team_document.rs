@@ -1,3 +1,4 @@
+use crate::copy;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 use clap::Subcommand;
@@ -24,31 +25,16 @@ const REBIND_CONFIRM_HELP: &str =
     "Confirm that the checkout that held the documents no longer exists";
 const DOCUMENT_HELP: &str = "Document identifier";
 const CREATE_COMMAND: &str = "team-document.create";
-const CREATE_COMPLETE: &str = "Created team document";
 const REBIND_COMMAND: &str = "team-document.rebind";
-const REBIND_COMPLETE: &str = "Moved to this repository: ";
-const REBIND_CONTESTED: &str = "Moved, but another repository also saved them; sync them with \
-     --take-ownership: ";
 const REBIND_LINE_SEPARATOR: &str = "\n";
-const REBIND_CONFIRM_HINT: &str = "pass --old-checkout-is-gone to confirm";
-const REBIND_UNREACHABLE: &str = "; checkouts GitVane cannot open now: ";
-const REBIND_UNCHANGED: &str = "This repository already holds ";
 const REBIND_SEPARATOR: &str = ", ";
 const SYNC_COMMAND: &str = "team-document.sync";
-const SYNC_COMPLETE: &str = "Synced team document";
-const SKIPPED_PREFIX: &str = "skipped team document refs: ";
 const SKIPPED_SEPARATOR: &str = "; ";
 const SERVE_COMMAND: &str = "team-document.serve";
 const TAKE_OWNERSHIP_HELP: &str =
     "Take the document from another repository; reviews of both repositories are then shared";
-const REFUSED_PREFIX: &str = "refused a peer request for ";
-const REFUSED_HINT: &str = ": this repository does not hold it alone; sync it from here first, or pass \
-     --take-ownership to gv team-document sync-peer to share both repositories' reviews";
 const SYNC_PEER_COMMAND: &str = "team-document.sync-peer";
 const ENDPOINT_PREFIX: &str = "iroh endpoint ";
-const PEER_SYNCED_PREFIX: &str = "Synced team document over iroh with ";
-const PEER_COUNT_SEPARATOR: &str = " of ";
-const PEER_COUNT_SUFFIX: &str = " peer(s): ";
 const DEFAULT_REMOTE: &str = "origin";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -99,25 +85,29 @@ pub enum TeamDocumentCommand {
 }
 
 fn unconfirmed(plan: &RebindPlan) -> Failure {
-    let mut warning = format!(
-        "{} document(s) and {} trusted device(s) would move to {}; {REBIND_CONFIRM_HINT}",
-        plan.documents, plan.trusted_devices, plan.repository
+    let mut warning = copy::team_document_rebind_unconfirmed(
+        plan.documents,
+        plan.trusted_devices,
+        &plan.repository,
     );
     if !plan.unreachable.is_empty() {
-        warning.push_str(REBIND_UNREACHABLE);
-        warning.push_str(&plan.unreachable.join(REBIND_SEPARATOR));
+        warning.push_str(&copy::team_document_unreachable(plan.unreachable.join(REBIND_SEPARATOR)));
     }
     let error = Error::TeamDocument { reason: TeamDocumentRejection::RebindUnconfirmed };
     Failure::LocalWithWarning { error: Box::new(error), warning }
 }
 
 fn rebound_text(rebound: &ReboundTeamDocuments) -> String {
-    [(REBIND_COMPLETE, &rebound.documents), (REBIND_CONTESTED, &rebound.contested)]
-        .into_iter()
-        .filter(|(_, documents)| !documents.is_empty())
-        .map(|(label, documents)| format!("{label}{}", documents.join(REBIND_SEPARATOR)))
-        .collect::<Vec<_>>()
-        .join(REBIND_LINE_SEPARATOR)
+    let joined =
+        |documents: &[String]| (!documents.is_empty()).then(|| documents.join(REBIND_SEPARATOR));
+    [
+        joined(&rebound.documents).map(copy::team_document_moved),
+        joined(&rebound.contested).map(copy::team_document_moved_contested),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(REBIND_LINE_SEPARATOR)
 }
 
 pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output, Failure> {
@@ -129,7 +119,7 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
             let created = workspace_runtime::team_identity::create_graph_document(
                 &store, &vault, &admission, &document,
             )?;
-            let text = format!("{CREATE_COMPLETE} {document}: {}", created.id);
+            let text = copy::team_document_created(&document, &created.id);
             Ok(Output::new(CREATE_COMMAND, &created, text)?)
         }
         TeamDocumentCommand::Rebind { document, old_checkout_is_gone } => {
@@ -137,7 +127,7 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
             let admission = target.local()?.admission()?;
             let Some(plan) = rebind_plan(&store, &admission, &document)? else {
                 let unchanged = ReboundTeamDocuments::default();
-                let text = format!("{REBIND_UNCHANGED}{document}");
+                let text = copy::team_document_unchanged(&document);
                 return Output::new(REBIND_COMMAND, &unchanged, text);
             };
             if !old_checkout_is_gone {
@@ -150,12 +140,11 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
             let request =
                 TeamDocumentSyncRequest { remote_name: on_remote, document, take_ownership };
             let (outcome, warning) = target.local()?.team_document_sync(request).await?;
-            let text = format!(
-                "{SYNC_COMPLETE} {} as peer {}: {} update(s) merged, {} record(s)",
-                outcome.document,
+            let text = copy::team_document_synced(
+                &outcome.document,
                 peer_ref_name(outcome.peer),
                 outcome.merged_updates,
-                outcome.records
+                outcome.records,
             );
             let warning = skipped_warning(&outcome.skipped, warning);
             Ok(Output::new(SYNC_COMMAND, &outcome, text)?.with_warning(warning))
@@ -207,10 +196,7 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
             {
                 return Err(error.into());
             }
-            let text = format!(
-                "{PEER_SYNCED_PREFIX}{synced}{PEER_COUNT_SEPARATOR}{}{PEER_COUNT_SUFFIX}{document}",
-                peers.len()
-            );
+            let text = copy::team_document_peers_synced(synced, peers.len(), &document);
             let skipped: Vec<_> =
                 peers.iter().flat_map(|outcome| outcome.skipped.clone()).collect();
             let warning = skipped_warning(&skipped, None);
@@ -246,7 +232,7 @@ impl TeamDocumentReplica for ServingReplica {
             && let Err(Error::TeamDocument { reason: TeamDocumentRejection::DocumentMismatch }) =
                 &answer
         {
-            eprintln!("{REFUSED_PREFIX}{document}{REFUSED_HINT}");
+            eprintln!("{}", copy::team_document_refused(&document));
         }
         answer
     }
@@ -284,7 +270,7 @@ fn skipped_warning(
         return warning;
     }
     let entries = skipped.iter().map(skipped_entry_text).collect::<Vec<_>>();
-    let skipped = format!("{SKIPPED_PREFIX}{}", entries.join(SKIPPED_SEPARATOR));
+    let skipped = copy::team_document_skipped(entries.join(SKIPPED_SEPARATOR));
     Some(match warning {
         Some(existing) => format!("{existing}\n{skipped}"),
         None => skipped,

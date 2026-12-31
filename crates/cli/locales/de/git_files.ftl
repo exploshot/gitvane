@@ -1,0 +1,9 @@
+git-files-reverted = Datei { $path } revertiert
+git-files-saved = { $path } gespeichert
+git-files-suggestion-applied = Vorschlag auf { $path } angewendet
+git-files-ignored = { $path } wird ignoriert
+git-files-opened = { $path } geöffnet
+git-files-revealed = { $path } im Dateimanager gezeigt
+git-files-hunk-reverted = Hunk in { $path } revertiert
+git-files-hunk-discarded = Hunk in { $path } verworfen
+git-files-resolved = { $paths } gelöst

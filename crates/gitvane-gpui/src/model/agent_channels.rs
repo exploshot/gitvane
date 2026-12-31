@@ -195,16 +195,20 @@ impl AgentChannelsModel {
 
     pub fn grant_state(&self) -> &'static str {
         let Some(grant) = self.run.and_then(|run| self.grants.get(&run)) else {
-            return copy::AGENT_TOOLING_GRANT_NONE;
+            return copy::AGENT_TOOLING_GRANT_NONE.as_str();
         };
         if chrono::Utc::now().timestamp_millis() >= grant.expires_at_ms() {
-            return copy::AGENT_TOOLING_GRANT_EXPIRED;
+            return copy::AGENT_TOOLING_GRANT_EXPIRED.as_str();
         }
         let superseded = self.preview.as_ref().is_some_and(|preview| {
             preview.fence() != grant.fence()
                 || preview.configuration_digest() != grant.configuration_digest()
         });
-        if superseded { copy::AGENT_TOOLING_GRANT_STALE } else { copy::AGENT_TOOLING_GRANT_CURRENT }
+        if superseded {
+            copy::AGENT_TOOLING_GRANT_STALE.as_str()
+        } else {
+            copy::AGENT_TOOLING_GRANT_CURRENT.as_str()
+        }
     }
 
     pub fn set_draft(&mut self, draft: String) {
@@ -307,75 +311,75 @@ impl AgentChannelsModel {
     }
 
     pub fn confirmation(&self) -> Option<(ManagementConfirmation, ConsequenceView)> {
-        let (warning, confirm, subject, lines): (_, _, String, Vec<SharedString>) = match self
-            .pending
-            .as_ref()?
-        {
-            ChannelAction::ApproveGrant => (
-                copy::tooling_approval_lasts(self.scope()?),
-                copy::AGENT_TOOLING_APPROVE_CONFIRM,
-                self.selected_tools
-                    .iter()
-                    .map(|tool| copy::tooling_tool(*tool))
-                    .collect::<Vec<_>>()
-                    .join(symbols::LIST_SEPARATOR),
-                self.scope()
-                    .map(|scope| labelled(copy::AGENT_TOOLING_SCOPE, copy::tooling_scope(scope)))
-                    .into_iter()
-                    .collect(),
-            ),
-            ChannelAction::SetScope(scope) => (
-                copy::AGENT_TOOLING_CONFIRM_SCOPE_WARNING,
-                copy::AGENT_TOOLING_SCOPE_CONFIRM,
-                copy::tooling_scope(*scope).to_owned(),
-                Vec::new(),
-            ),
-            ChannelAction::TakeBackRepository => (
-                copy::AGENT_TOOLING_TAKE_BACK_REPOSITORY_WARNING,
-                copy::AGENT_TOOLING_TAKE_BACK,
-                copy::AGENT_TOOLING_TAKE_BACK_REPOSITORY_SUBJECT.to_owned(),
-                Vec::new(),
-            ),
-            ChannelAction::TakeBackAll => (
-                copy::AGENT_TOOLING_TAKE_BACK_WARNING,
-                copy::AGENT_TOOLING_TAKE_BACK,
-                copy::AGENT_TOOLING_TAKE_BACK_ALL_SUBJECT.to_owned(),
-                Vec::new(),
-            ),
-            ChannelAction::SetActivation { server_id, .. } => {
-                let server = self
-                    .tooling
-                    .ready()
-                    .into_iter()
-                    .flat_map(|snapshot| &snapshot.status.servers)
-                    .find(|server| &server.server_id == server_id)?;
-                let definition = server.definition.as_ref()?;
-                let lines = [
-                    Some(labelled(
-                        copy::AGENT_TOOLING_EXECUTABLE,
-                        &escape_control(&definition.executable),
-                    )),
-                    definition.workdir.as_ref().map(|workdir| {
-                        labelled(copy::AGENT_TOOLING_WORKDIR, &escape_control(workdir))
-                    }),
-                    Some(labelled(
-                        copy::AGENT_TOOLING_DIGEST,
-                        &escape_control(&server.effective_digest),
-                    )),
-                ];
-                (
-                    copy::AGENT_TOOLING_CONFIRM_ACTIVATE_WARNING,
-                    copy::AGENT_TOOLING_ACTIVATE_CONFIRM,
-                    escape_control(server_id),
-                    lines.into_iter().flatten().collect(),
-                )
-            }
-            _ => return None,
-        };
+        let (warning, confirm, subject, lines): (_, _, String, Vec<SharedString>) =
+            match self.pending.as_ref()? {
+                ChannelAction::ApproveGrant => (
+                    copy::tooling_approval_lasts(self.scope()?),
+                    copy::AGENT_TOOLING_APPROVE_CONFIRM,
+                    self.selected_tools
+                        .iter()
+                        .map(|tool| copy::tooling_tool(*tool))
+                        .collect::<Vec<_>>()
+                        .join(symbols::LIST_SEPARATOR),
+                    self.scope()
+                        .map(|scope| {
+                            labelled(copy::AGENT_TOOLING_SCOPE.as_str(), copy::tooling_scope(scope))
+                        })
+                        .into_iter()
+                        .collect(),
+                ),
+                ChannelAction::SetScope(scope) => (
+                    copy::AGENT_TOOLING_CONFIRM_SCOPE_WARNING.as_str(),
+                    copy::AGENT_TOOLING_SCOPE_CONFIRM,
+                    copy::tooling_scope(*scope).to_owned(),
+                    Vec::new(),
+                ),
+                ChannelAction::TakeBackRepository => (
+                    copy::AGENT_TOOLING_TAKE_BACK_REPOSITORY_WARNING.as_str(),
+                    copy::AGENT_TOOLING_TAKE_BACK,
+                    copy::AGENT_TOOLING_TAKE_BACK_REPOSITORY_SUBJECT.to_owned(),
+                    Vec::new(),
+                ),
+                ChannelAction::TakeBackAll => (
+                    copy::AGENT_TOOLING_TAKE_BACK_WARNING.as_str(),
+                    copy::AGENT_TOOLING_TAKE_BACK,
+                    copy::AGENT_TOOLING_TAKE_BACK_ALL_SUBJECT.to_owned(),
+                    Vec::new(),
+                ),
+                ChannelAction::SetActivation { server_id, .. } => {
+                    let server = self
+                        .tooling
+                        .ready()
+                        .into_iter()
+                        .flat_map(|snapshot| &snapshot.status.servers)
+                        .find(|server| &server.server_id == server_id)?;
+                    let definition = server.definition.as_ref()?;
+                    let lines = [
+                        Some(labelled(
+                            copy::AGENT_TOOLING_EXECUTABLE.as_str(),
+                            &escape_control(&definition.executable),
+                        )),
+                        definition.workdir.as_ref().map(|workdir| {
+                            labelled(copy::AGENT_TOOLING_WORKDIR.as_str(), &escape_control(workdir))
+                        }),
+                        Some(labelled(
+                            copy::AGENT_TOOLING_DIGEST.as_str(),
+                            &escape_control(&server.effective_digest),
+                        )),
+                    ];
+                    (
+                        copy::AGENT_TOOLING_CONFIRM_ACTIVATE_WARNING.as_str(),
+                        copy::AGENT_TOOLING_ACTIVATE_CONFIRM,
+                        escape_control(server_id),
+                        lines.into_iter().flatten().collect(),
+                    )
+                }
+                _ => return None,
+            };
         let text = ManagementConfirmation {
-            title: copy::AGENT_TOOLING_CONFIRM_TITLE,
+            title: copy::AGENT_TOOLING_CONFIRM_TITLE.as_str(),
             warning,
-            confirm,
+            confirm: confirm.as_str(),
             subject,
         };
         Some((text, ConsequenceView { lines, ..ConsequenceView::none() }))

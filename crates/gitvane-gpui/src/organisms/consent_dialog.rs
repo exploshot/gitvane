@@ -40,40 +40,47 @@ fn request_details(request: &RemoteDeploymentConsentRequest) -> Div {
             &copy::consent_destination(request.user(), request.host(), request.port()),
             !request.host_keys().is_empty(),
         ))))
-        .child(detail(copy::CONSENT_HOST, request.host().to_owned()))
-        .children(request.user().map(|user| detail(copy::CONSENT_USER, user.to_owned())))
-        .child(detail(copy::CONSENT_PORT, request.port().to_string()))
-        .children(request.host_keys().iter().map(|key| detail(copy::CONSENT_HOST_KEY, key.clone())))
+        .child(detail(copy::CONSENT_HOST.as_str(), request.host().to_owned()))
+        .children(request.user().map(|user| detail(copy::CONSENT_USER.as_str(), user.to_owned())))
+        .child(detail(copy::CONSENT_PORT.as_str(), request.port().to_string()))
+        .children(
+            request
+                .host_keys()
+                .iter()
+                .map(|key| detail(copy::CONSENT_HOST_KEY.as_str(), key.clone())),
+        )
         .children(
             request
                 .proxy_command()
-                .map(|command| detail(copy::CONSENT_PROXY_COMMAND, command.to_owned())),
+                .map(|command| detail(copy::CONSENT_PROXY_COMMAND.as_str(), command.to_owned())),
         )
         .children(
-            request.proxy_jump().map(|jump| detail(copy::CONSENT_PROXY_JUMP, jump.to_owned())),
+            request
+                .proxy_jump()
+                .map(|jump| detail(copy::CONSENT_PROXY_JUMP.as_str(), jump.to_owned())),
         )
         .children(request.artifacts().iter().enumerate().flat_map(|(index, artifact)| {
             [
                 detail(
-                    copy::CONSENT_ARTIFACT,
+                    copy::CONSENT_ARTIFACT.as_str(),
                     format!("{} {}", artifact.target.as_str(), artifact.binary_version),
                 ),
-                detail(copy::CONSENT_PROTOCOL, artifact.protocol_version.to_string()),
+                detail(copy::CONSENT_PROTOCOL.as_str(), artifact.protocol_version.to_string()),
                 digest_detail((CONSENT_ARTIFACT_DIGEST_ID, index), &artifact.sha256),
-                detail(copy::CONSENT_SIZE, copy::consent_bytes(artifact.byte_length)),
+                detail(copy::CONSENT_SIZE.as_str(), copy::consent_bytes(artifact.byte_length)),
             ]
         }))
-        .child(detail(copy::CONSENT_RESOURCES, request.resources().len().to_string()))
+        .child(detail(copy::CONSENT_RESOURCES.as_str(), request.resources().len().to_string()))
         .children(request.resources().iter().enumerate().flat_map(|(index, resource)| {
             [
-                detail(copy::CONSENT_RESOURCE_PREFIX, resource.path.clone()),
+                detail(copy::CONSENT_RESOURCE_PREFIX.as_str(), resource.path.clone()),
                 digest_detail((CONSENT_RESOURCE_DIGEST_ID, index), &resource.sha256),
-                detail(copy::CONSENT_SIZE, copy::consent_bytes(resource.byte_length)),
+                detail(copy::CONSENT_SIZE.as_str(), copy::consent_bytes(resource.byte_length)),
             ]
         }))
-        .child(detail(copy::CONSENT_STAGING, request.remote_staging_path().to_owned()))
+        .child(detail(copy::CONSENT_STAGING.as_str(), request.remote_staging_path().to_owned()))
         .child(detail(
-            copy::CONSENT_CLEANUP,
+            copy::CONSENT_CLEANUP.as_str(),
             copy::consent_cleanup(
                 request.staging_removed_after_launch(),
                 request.staging_may_remain_after_interrupted_upload(),
@@ -85,7 +92,7 @@ fn request_details(request: &RemoteDeploymentConsentRequest) -> Div {
 fn digest_detail(id: (&'static str, usize), sha256: &str) -> Div {
     let digest = sha256.to_owned();
     detail_row(
-        copy::CONSENT_DIGEST,
+        copy::CONSENT_DIGEST.as_str(),
         layout::flexible().truncate().type_primary().child(SharedString::from(sha256.to_owned())),
     )
     .child(
@@ -93,7 +100,7 @@ fn digest_detail(id: (&'static str, usize), sha256: &str) -> Div {
             id,
             copy::CONSENT_COPY_DIGEST,
             press(move |_, _, cx: &mut App| {
-                copy_to_clipboard(digest.clone(), copy::COPIED_DIGEST, cx)
+                copy_to_clipboard(digest.clone(), copy::COPIED_DIGEST.as_str(), cx)
             }),
         )
         .flex_none(),

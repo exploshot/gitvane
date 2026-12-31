@@ -57,7 +57,7 @@ pub(super) fn lines(title: &'static str, entries: &[String]) -> Option<Div> {
 
 pub(super) fn comparison_section(blocks: &[(&'static str, Vec<String>)]) -> Option<Div> {
     listed_section(
-        copy::DEPENDENCY_COMPARE_TITLE,
+        copy::DEPENDENCY_COMPARE_TITLE.as_str(),
         blocks
             .iter()
             .map(|(label, entries)| {
@@ -191,7 +191,7 @@ fn manifest_section(
         .into_any_element()
     });
     listed_section(
-        copy::DEPENDENCY_DATA_MANIFESTS,
+        copy::DEPENDENCY_DATA_MANIFESTS.as_str(),
         facts.manifests.iter().map(|manifest| line(manifest)).chain(more).collect(),
     )
 }
@@ -212,7 +212,10 @@ fn policy_editor(
 }
 
 pub(super) fn timeline_section(entries: &[TimelineEntryView]) -> Option<Div> {
-    listed_section(copy::DEPENDENCY_TIMELINE_TITLE, entries.iter().map(timeline_entry).collect())
+    listed_section(
+        copy::DEPENDENCY_TIMELINE_TITLE.as_str(),
+        entries.iter().map(timeline_entry).collect(),
+    )
 }
 
 pub(super) fn changelog_section(title: &str, facts: &PackageFactsView) -> Option<Div> {
@@ -235,13 +238,13 @@ pub(super) fn policy_section(
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     section(
-        copy::DEPENDENCY_POLICY_CARDS_TITLE,
+        copy::DEPENDENCY_POLICY_CARDS_TITLE.as_str(),
         facts
             .cards
             .iter()
             .map(|card| dependency_policy_card(card, on_action).into_any_element())
             .collect(),
-        Some(copy::DEPENDENCY_POLICY_CARDS_NONE),
+        Some(copy::DEPENDENCY_POLICY_CARDS_NONE.as_str()),
     )
     .children(policy_editor(facts, host, on_action))
 }
@@ -255,7 +258,7 @@ pub fn dependency_package_facts(
     v_flex()
         .children(manifest_section(facts, on_action))
         .children(listed_section(
-            copy::DEPENDENCY_VERSIONS_TITLE,
+            copy::DEPENDENCY_VERSIONS_TITLE.as_str(),
             facts.versions.iter().map(version_row).collect(),
         ))
         .children(timeline_section(&facts.timeline))
@@ -269,9 +272,9 @@ pub fn dependency_package_facts(
                 .collect(),
         ))
         .children(dependency_fix_section(&facts.explore.fix, on_action))
-        .children(changelog_section(copy::DEPENDENCY_CHANGELOG_TITLE, facts))
+        .children(changelog_section(copy::DEPENDENCY_CHANGELOG_TITLE.as_str(), facts))
         .children(listed_section(
-            copy::DEPENDENCY_WHY_TITLE,
+            copy::DEPENDENCY_WHY_TITLE.as_str(),
             chain_row(&facts.chain)
                 .into_iter()
                 .chain(facts.why.iter().map(|entry| line(entry)))

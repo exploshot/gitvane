@@ -240,7 +240,7 @@ fn jira_builder_escapes_selected_values_and_composes_them_with_project_and_sprin
     let sprint = Facet::Sprint
         .choices(&views)
         .into_iter()
-        .find(|item| item.label == copy::TRIAGE_ACTIVE)
+        .find(|item| item.label == copy::TRIAGE_ACTIVE.as_str())
         .unwrap();
     filters.selected.insert(Facet::Sprint, sprint);
     filters.selected.insert(Facet::Label, label);

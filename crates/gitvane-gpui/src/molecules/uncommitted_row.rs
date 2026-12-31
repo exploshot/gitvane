@@ -2,7 +2,6 @@ use crate::molecules::content_layout as layout;
 use crate::symbols;
 use gpui::prelude::*;
 use gpui::{Div, ElementId, Role, SharedString, Stateful, div, px, rgb};
-use texts::Caption;
 
 use shared_types::WorktreeUnavailableReason;
 
@@ -30,7 +29,7 @@ const UNAVAILABLE_TOOLTIP_ID: &str = "graph-uncommitted-unavailable";
 
 struct CountEntry {
     symbol: &'static str,
-    noun: Caption,
+    tooltip: fn(usize) -> String,
     count: usize,
     color: u32,
     hidden_when_zero: bool,
@@ -41,28 +40,28 @@ fn counts_cell(path: &str, counts: ChangeCounts) -> Div {
     let entries = [
         CountEntry {
             symbol: symbols::GRAPH_WIP_CONFLICTED,
-            noun: copy::GRAPH_WIP_CONFLICTED_NOUN.into(),
+            tooltip: copy::graph_wip_conflicted_count,
             count: counts.conflicted,
             color: palette.danger,
             hidden_when_zero: true,
         },
         CountEntry {
-            symbol: copy::GRAPH_WIP_MODIFIED,
-            noun: copy::GRAPH_WIP_MODIFIED_NOUN.into(),
+            symbol: copy::GRAPH_WIP_MODIFIED.as_str(),
+            tooltip: copy::graph_wip_modified_count,
             count: counts.modified,
             color: palette.warning,
             hidden_when_zero: false,
         },
         CountEntry {
             symbol: symbols::GRAPH_WIP_ADDED,
-            noun: copy::GRAPH_WIP_ADDED_NOUN.into(),
+            tooltip: copy::graph_wip_added_count,
             count: counts.added,
             color: palette.success,
             hidden_when_zero: false,
         },
         CountEntry {
             symbol: symbols::GRAPH_WIP_DELETED,
-            noun: copy::GRAPH_WIP_DELETED_NOUN.into(),
+            tooltip: copy::graph_wip_deleted_count,
             count: counts.deleted,
             color: palette.danger,
             hidden_when_zero: false,
@@ -82,7 +81,7 @@ fn counts_cell(path: &str, counts: ChangeCounts) -> Div {
                         .debug_selector(move || selector)
                         .id(ElementId::from(entry.symbol))
                         .text_color(rgb(entry.color))
-                        .hint(copy::graph_wip_tooltip(entry.count, &entry.noun))
+                        .hint((entry.tooltip)(entry.count))
                         .child(SharedString::from(copy::graph_wip_count(entry.symbol, entry.count)))
                 },
             ),
@@ -101,11 +100,11 @@ fn open_button(path: &str, pending: bool, on_open: ClickHandler) -> impl IntoEle
             .gap(px(theme::SPACE_4_PX))
             .text_size(px(theme::sized(theme::TEXT_10_PX)))
             .text_color(rgb(palette.accent))
-            .child(SharedString::from(copy::GRAPH_WIP_OPEN_WORKTREE))
+            .child(SharedString::from(copy::GRAPH_WIP_OPEN_WORKTREE.as_str()))
             .child(icon_sized(IconName::ExternalLink, IconSize::Tiny, palette.accent)),
         uncommitted_open_id(path),
         Role::Button,
-        copy::GRAPH_WIP_OPEN_WORKTREE,
+        copy::GRAPH_WIP_OPEN_WORKTREE.as_str(),
         press(move |event, window, cx| {
             cx.stop_propagation();
             if !pending {
@@ -141,7 +140,7 @@ fn unavailable_marker(path: &str, reason: Option<WorktreeUnavailableReason>) -> 
         .text_size(px(theme::sized(theme::TEXT_10_PX)))
         .text_color(rgb(theme::palette().text_muted))
         .hint(SharedString::from(tooltip))
-        .child(SharedString::from(copy::WORKTREE_ROW_UNAVAILABLE))
+        .child(SharedString::from(copy::WORKTREE_ROW_UNAVAILABLE.as_str()))
 }
 
 pub struct UncommittedRowHandlers {

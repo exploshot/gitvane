@@ -1,9 +1,8 @@
 use super::{sanitize, short_sha};
+use crate::copy;
 use shared_types::{CommitNode, GraphPage};
 use std::collections::HashMap;
 
-const NO_COMMITS: &str = "No commits.\n";
-pub const MORE_COMMITS: &str = "More commits exist; --json gives the cursor for --cursor.\n";
 const LABEL_SEPARATOR: &str = ", ";
 
 pub fn render(
@@ -12,14 +11,14 @@ pub fn render(
     has_more: bool,
 ) -> String {
     if page.nodes.is_empty() {
-        return NO_COMMITS.to_owned();
+        return format!("{}\n", copy::LOG_NONE);
     }
     let mut output = String::new();
     for node in &page.nodes {
         output.push_str(&line(node, decorations));
     }
     if has_more {
-        output.push_str(MORE_COMMITS);
+        output.push_str(&format!("{}\n", copy::LOG_MORE));
     }
     output
 }

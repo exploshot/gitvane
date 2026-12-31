@@ -156,7 +156,7 @@ impl GraphRefView {
         short_ref_label(&self.label())
     }
 
-    pub fn kind_label(&self) -> &'static str {
+    pub fn kind_label(&self) -> ::texts::Text {
         match self.tone {
             RefTone::Remote => copy::GRAPH_REF_KIND_REMOTE,
             RefTone::Tag => copy::GRAPH_REF_KIND_TAG,

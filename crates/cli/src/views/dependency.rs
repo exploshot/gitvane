@@ -8,33 +8,25 @@ use shared_types::{
 };
 
 use super::{render_table, sanitize};
+use crate::copy;
 
-const HEADERS: [&str; 4] = ["NAME", "VERSION", "ECOSYSTEM", "FILE"];
-const COMPARED_HEADERS: [&str; 5] = ["CHANGE", "NAME", "VERSION", "ECOSYSTEM", "FILE"];
-const USAGE_HEADERS: [&str; 3] = ["LOCATION", "KIND", "SOURCE"];
-const LIST_TITLE: &str = "Dependencies";
-const COMPARED_TITLE: &str = "Dependency changes";
-const TREE_TITLE: &str = "Dependency tree";
-const WHY_TITLE: &str = "Locked versions";
-const LOCATE_TITLE: &str = "Dependency locations";
-const USAGES_TITLE: &str = "Dependency usages";
+const MANIFEST: &str = "manifest";
+const LOCKFILE: &str = "lockfile";
 const ADDED: &str = "added";
 const REMOVED: &str = "removed";
 const INCOMPARABLE: &str = "incomparable";
-const INTRODUCED_ADVISORIES: &str = "Introduced advisories";
-const FIXED_ADVISORIES: &str = "Fixed advisories";
-const UNCHANGED_ADVISORIES: &str = "Unchanged advisories";
-const MANIFEST: &str = "manifest";
-const LOCKFILE: &str = "lockfile";
-const SKIPPED: &str = "Skipped files";
-const PATH_PREFIX: &str = "Required through: ";
 const PATH_SEPARATOR: &str = " > ";
-const TOTAL: &str = "Total";
 const TREE_INDENT: &str = "  ";
-const SHOWN_ABOVE: &str = " (shown above)";
 const UNKNOWN_TREE_NODE: &str = "dependency tree names a node it does not hold";
-const LIST_CUT: &str = "The list is cut: not every dependency is shown.\n";
-const COMPARED_CUT: &str = "The comparison is cut: not every dependency was read.\n";
+
+fn headers() -> [&'static str; 4] {
+    [
+        copy::DEPENDENCY_HEADER_NAME.as_str(),
+        copy::DEPENDENCY_HEADER_VERSION.as_str(),
+        copy::DEPENDENCY_HEADER_ECOSYSTEM.as_str(),
+        copy::DEPENDENCY_HEADER_FILE.as_str(),
+    ]
+}
 
 fn row(name: &str, version: Option<&str>, ecosystem: Ecosystem, file: &str) -> [String; 4] {
     [
@@ -55,9 +47,9 @@ fn totals(ecosystems: impl IntoIterator<Item = Ecosystem>) -> String {
     let parts: Vec<String> =
         counts.iter().map(|(ecosystem, count)| format!("{} {count}", ecosystem.name())).collect();
     if parts.is_empty() {
-        format!("{TOTAL}: {total}\n")
+        format!("{}: {total}\n", copy::DEPENDENCY_TOTAL)
     } else {
-        format!("{TOTAL}: {total} ({})\n", parts.join(", "))
+        format!("{}: {total} ({})\n", copy::DEPENDENCY_TOTAL, parts.join(", "))
     }
 }
 
@@ -67,7 +59,10 @@ fn named_line(label: &str, values: impl IntoIterator<Item = String>) -> String {
 }
 
 fn skipped_line(notices: &[DependencyNotice]) -> String {
-    named_line(SKIPPED, notices.iter().filter_map(|it| it.skipped_file().map(str::to_owned)))
+    named_line(
+        &copy::DEPENDENCY_SKIPPED,
+        notices.iter().filter_map(|it| it.skipped_file().map(str::to_owned)),
+    )
 }
 
 fn location(location: &DependencyLocation) -> String {
@@ -97,11 +92,11 @@ pub fn list(
             row(&identity.name, Some(version), identity.ecosystem, file)
         })
         .collect();
-    let mut text = render_table(LIST_TITLE, HEADERS, rows);
+    let mut text = render_table(&copy::DEPENDENCY_LIST_TITLE, headers(), rows);
     text.push_str(&totals(shown.iter().map(|(identity, ..)| identity.ecosystem)));
     text.push_str(&skipped_line(skipped));
     if truncated {
-        text.push_str(LIST_CUT);
+        text.push_str(&format!("{}\n", copy::DEPENDENCY_LIST_CUT));
     }
     text
 }
@@ -127,18 +122,23 @@ pub fn comparison(comparison: &DependencyComparison, skipped: &[DependencyNotice
             [(*change).to_owned(), name, version, ecosystem, file]
         })
         .collect();
-    let mut text = render_table(COMPARED_TITLE, COMPARED_HEADERS, rows);
+    let [name, version, ecosystem, file] = headers();
+    let mut text = render_table(
+        &copy::DEPENDENCY_COMPARED_TITLE,
+        [copy::DEPENDENCY_HEADER_CHANGE.as_str(), name, version, ecosystem, file],
+        rows,
+    );
     for (label, advisories) in [
-        (INTRODUCED_ADVISORIES, &comparison.introduced),
-        (FIXED_ADVISORIES, &comparison.fixed),
-        (UNCHANGED_ADVISORIES, &comparison.unchanged),
+        (copy::DEPENDENCY_INTRODUCED, &comparison.introduced),
+        (copy::DEPENDENCY_FIXED, &comparison.fixed),
+        (copy::DEPENDENCY_UNCHANGED, &comparison.unchanged),
     ] {
-        text.push_str(&named_line(label, advisories.iter().map(|it| it.primary.clone())));
+        text.push_str(&named_line(&label, advisories.iter().map(|it| it.primary.clone())));
     }
     text.push_str(&totals(changes.iter().map(|(_, identity)| identity.ecosystem)));
     text.push_str(&skipped_line(skipped));
     if comparison.incomplete.is_some() {
-        text.push_str(COMPARED_CUT);
+        text.push_str(&format!("{}\n", copy::DEPENDENCY_COMPARED_CUT));
     }
     text
 }
@@ -161,17 +161,18 @@ pub fn tree(view: &DependencyTreeView) -> Result<String, Error> {
         );
         let indent = TREE_INDENT.repeat(depth);
         if std::mem::replace(visited, true) {
-            rows.push([format!("{indent}{name}{SHOWN_ABOVE}"), version, ecosystem, file]);
+            let name = format!("{indent}{name} {}", copy::DEPENDENCY_SHOWN_ABOVE);
+            rows.push([name, version, ecosystem, file]);
             continue;
         }
         rows.push([format!("{indent}{name}"), version, ecosystem, file]);
         ecosystems.push(node.identity.ecosystem);
         pending.extend(node.children.iter().rev().map(|&child| (child, depth + 1)));
     }
-    let mut text = render_table(TREE_TITLE, HEADERS, rows);
+    let mut text = render_table(&copy::DEPENDENCY_TREE_TITLE, headers(), rows);
     text.push_str(&totals(ecosystems));
     if view.truncated {
-        text.push_str(LIST_CUT);
+        text.push_str(&format!("{}\n", copy::DEPENDENCY_LIST_CUT));
     }
     Ok(text)
 }
@@ -202,10 +203,14 @@ pub fn why<'a>(
                     None => sanitize(&hop.name),
                 })
                 .collect();
-            required.push_str(&format!("{PATH_PREFIX}{}\n", hops.join(PATH_SEPARATOR)));
+            required.push_str(&format!(
+                "{} {}\n",
+                copy::DEPENDENCY_REQUIRED_THROUGH,
+                hops.join(PATH_SEPARATOR)
+            ));
         }
     }
-    let mut text = render_table(WHY_TITLE, HEADERS, rows);
+    let mut text = render_table(&copy::DEPENDENCY_WHY_TITLE, headers(), rows);
     text.push_str(&required);
     text.push_str(&totals(ecosystems));
     text
@@ -225,8 +230,12 @@ pub fn locations(identity: &DependencyIdentity, locations: &DependencyLocations)
             [kind.to_owned(), name, version, ecosystem, file]
         })
         .collect();
-    let [name, version, ecosystem, file] = HEADERS;
-    render_table(LOCATE_TITLE, ["SOURCE", name, version, ecosystem, file], rows)
+    let [name, version, ecosystem, file] = headers();
+    render_table(
+        &copy::DEPENDENCY_LOCATE_TITLE,
+        [copy::DEPENDENCY_HEADER_SOURCE.as_str(), name, version, ecosystem, file],
+        rows,
+    )
 }
 
 fn usage_kind(kind: UsageKind) -> &'static str {
@@ -250,10 +259,18 @@ pub fn usages(report: &DependencyUsageReport) -> String {
             ]
         })
         .collect();
-    let mut text = render_table(USAGES_TITLE, USAGE_HEADERS, rows);
-    text.push_str(&format!("{TOTAL}: {}\n", report.usages.len()));
+    let mut text = render_table(
+        &copy::DEPENDENCY_USAGES_TITLE,
+        [
+            copy::DEPENDENCY_HEADER_LOCATION.as_str(),
+            copy::DEPENDENCY_HEADER_KIND.as_str(),
+            copy::DEPENDENCY_HEADER_SOURCE.as_str(),
+        ],
+        rows,
+    );
+    text.push_str(&format!("{}: {}\n", copy::DEPENDENCY_TOTAL, report.usages.len()));
     if report.truncated {
-        text.push_str(LIST_CUT);
+        text.push_str(&format!("{}\n", copy::DEPENDENCY_LIST_CUT));
     }
     text
 }

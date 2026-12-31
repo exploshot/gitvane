@@ -207,7 +207,7 @@ fn block_reason(
     props: &ReviewWorkspace<'_>,
     blocked: Option<&'static str>,
 ) -> Option<&'static str> {
-    if ready(props) { blocked } else { Some(copy::REVIEW_LOADING) }
+    if ready(props) { blocked } else { Some(copy::REVIEW_LOADING.as_str()) }
 }
 
 pub(super) fn action_button(
@@ -253,23 +253,33 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
         (REVIEW_NEXT_FILE_ID, next_label, ready(props) && !at_end, ReviewAction::NextFile),
         (
             REVIEW_CONVERSATION_COMMENT_ID,
-            copy::REVIEW_CONVERSATION_COMMENT,
+            copy::REVIEW_CONVERSATION_COMMENT.as_str(),
             ready(props),
             ReviewAction::OpenConversationComment,
         ),
-        (REVIEW_COPY_OID_MENU_ID, copy::REVIEW_COPY_OID, ready(props), ReviewAction::CopyOid),
-        (REVIEW_COPY_LINK_ID, copy::REVIEW_COPY_LINK, has_link, ReviewAction::CopyLink),
-        (REVIEW_OPEN_PROVIDER_ID, copy::REPO_PR_OPEN_BROWSER, has_link, ReviewAction::OpenProvider),
+        (
+            REVIEW_COPY_OID_MENU_ID,
+            copy::REVIEW_COPY_OID.as_str(),
+            ready(props),
+            ReviewAction::CopyOid,
+        ),
+        (REVIEW_COPY_LINK_ID, copy::REVIEW_COPY_LINK.as_str(), has_link, ReviewAction::CopyLink),
+        (
+            REVIEW_OPEN_PROVIDER_ID,
+            copy::REPO_PR_OPEN_BROWSER.as_str(),
+            has_link,
+            ReviewAction::OpenProvider,
+        ),
         (
             REVIEW_PATCH_ID,
-            copy::REVIEW_PATCH_DOWNLOAD,
+            copy::REVIEW_PATCH_DOWNLOAD.as_str(),
             patch_reason.is_none(),
             ReviewAction::DownloadPatch,
         ),
-        (REVIEW_REFRESH_ID, copy::REVIEW_REFRESH, !props.loading, ReviewAction::Refresh),
+        (REVIEW_REFRESH_ID, copy::REVIEW_REFRESH.as_str(), !props.loading, ReviewAction::Refresh),
         (
             REVIEW_REANALYZE_ID,
-            copy::REVIEW_REANALYZE,
+            copy::REVIEW_REANALYZE.as_str(),
             ready(props) && !props.analysis_busy,
             ReviewAction::Reanalyze,
         ),
@@ -395,9 +405,9 @@ fn step_bounds(props: &ReviewWorkspace<'_>) -> (bool, bool) {
 
 fn step_labels(mode: ReviewMode) -> (&'static str, &'static str) {
     match mode {
-        ReviewMode::Files => (copy::REVIEW_PREVIOUS_FILE, copy::REVIEW_NEXT_FILE),
+        ReviewMode::Files => (copy::REVIEW_PREVIOUS_FILE.as_str(), copy::REVIEW_NEXT_FILE.as_str()),
         ReviewMode::Constellation | ReviewMode::Fit => {
-            (copy::CONSTELLATION_PREVIOUS, copy::CONSTELLATION_NEXT)
+            (copy::CONSTELLATION_PREVIOUS.as_str(), copy::CONSTELLATION_NEXT.as_str())
         }
     }
 }
@@ -415,7 +425,7 @@ fn list_controls(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Vec<
         .then(|| {
             step(
                 REVIEW_LIST_PREVIOUS_ID,
-                copy::STACK_WALK_PREVIOUS,
+                copy::STACK_WALK_PREVIOUS.as_str(),
                 props.list_hints.0.clone(),
                 ButtonKind::Secondary,
                 -1,
@@ -428,7 +438,7 @@ fn list_controls(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Vec<
         .chain((position < total).then(|| {
             step(
                 REVIEW_LIST_NEXT_ID,
-                copy::STACK_WALK_NEXT,
+                copy::STACK_WALK_NEXT.as_str(),
                 props.list_hints.1.clone(),
                 ButtonKind::Secondary,
                 1,
@@ -455,13 +465,13 @@ fn mode_switch(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
         .debug_selector(|| id.to_owned())
     };
     layout::inline(layout::COMPACT)
-        .child(pill(REVIEW_MODE_FILES_ID, copy::REVIEW_MODE_FILES, ReviewMode::Files))
+        .child(pill(REVIEW_MODE_FILES_ID, copy::REVIEW_MODE_FILES.as_str(), ReviewMode::Files))
         .child(pill(
             REVIEW_MODE_CONSTELLATION_ID,
-            copy::REVIEW_MODE_CONSTELLATION,
+            copy::REVIEW_MODE_CONSTELLATION.as_str(),
             ReviewMode::Constellation,
         ))
-        .child(pill(REVIEW_MODE_FIT_ID, copy::REVIEW_MODE_FIT, ReviewMode::Fit))
+        .child(pill(REVIEW_MODE_FIT_ID, copy::REVIEW_MODE_FIT.as_str(), ReviewMode::Fit))
 }
 
 fn pills(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
@@ -539,7 +549,7 @@ fn meta_row(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
                     .then(|| {
                         meta_text(copy::REVIEW_DRAFTS_SAVED)
                             .id(REVIEW_DRAFTS_SAVED_ID)
-                            .hint(copy::REVIEW_DRAFTS_HINT)
+                            .hint(copy::REVIEW_DRAFTS_HINT.as_str())
                     }),
             ),
         None => row,
@@ -801,7 +811,7 @@ fn signed_out_body(
             REVIEW_SIGN_IN_RETRY_ID,
             IconName::RefreshCw,
             copy::KEYCHAIN_ASK_AGAIN,
-            (true, copy::KEYCHAIN_ASK_AGAIN),
+            (true, copy::KEYCHAIN_ASK_AGAIN.as_str()),
             action_click(on_action, ReviewAction::RetrySignIn),
         )
     });

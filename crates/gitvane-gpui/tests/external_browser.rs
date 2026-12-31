@@ -41,7 +41,7 @@ fn markdown_browser_fallback_uses_the_shared_guard_and_reports_refusals() {
         let refusals: Vec<_> = messages
             .entries()
             .iter()
-            .filter(|message| message.summary.as_ref() == copy::MARKDOWN_LINK_OPEN_FAILED)
+            .filter(|message| message.summary.as_ref() == copy::MARKDOWN_LINK_OPEN_FAILED.as_str())
             .collect();
         assert_eq!(refusals.len(), 1);
         assert_eq!(refusals[0].severity, MessageSeverity::Error);
@@ -68,7 +68,7 @@ fn pr_list_refuses_a_non_browsable_url_through_the_message_centre() {
         let refusals: Vec<_> = messages
             .entries()
             .iter()
-            .filter(|message| message.summary.as_ref() == copy::REVIEW_OPEN_FAILED)
+            .filter(|message| message.summary.as_ref() == copy::REVIEW_OPEN_FAILED.as_str())
             .collect();
         assert_eq!(refusals.len(), 1);
         assert_eq!(refusals[0].severity, MessageSeverity::Error);

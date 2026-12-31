@@ -153,7 +153,7 @@ fn invalid_file_event_reports_once_and_clears_when_the_file_becomes_valid(cx: &m
             .collect::<Vec<_>>()
     });
     assert_eq!(reported.len(), 1);
-    assert_eq!(reported[0].0, copy::SETTINGS_INVALID);
+    assert_eq!(reported[0].0, copy::SETTINGS_INVALID.as_str());
     let detail = reported[0].1.as_ref().expect("detail").to_string();
     assert!(detail.contains(INVALID_REASON));
     view.update(window_cx, |view, cx| {

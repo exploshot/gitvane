@@ -15,24 +15,24 @@ super::enum_metadata! {
             ProviderReviewAction::Comment,
             None,
             ReviewDraftVerdictDto::Commented,
-            copy::REVIEW_VERDICT_COMMENT,
-            copy::REVIEW_DIALOG_COMMENT,
+            copy::REVIEW_VERDICT_COMMENT.as_str(),
+            copy::REVIEW_DIALOG_COMMENT.as_str(),
             "comment",
         ),
         Approve => (
             ProviderReviewAction::Approve,
             Some(PrReviewDecision::Approved),
             ReviewDraftVerdictDto::Approved,
-            copy::REVIEW_VERDICT_APPROVE,
-            copy::REVIEW_DIALOG_APPROVE,
+            copy::REVIEW_VERDICT_APPROVE.as_str(),
+            copy::REVIEW_DIALOG_APPROVE.as_str(),
             "approve",
         ),
         RequestChanges => (
             ProviderReviewAction::RequestChanges,
             Some(PrReviewDecision::ChangesRequested),
             ReviewDraftVerdictDto::ChangesRequested,
-            copy::REVIEW_VERDICT_REQUEST_CHANGES,
-            copy::REVIEW_DIALOG_REQUEST_CHANGES,
+            copy::REVIEW_VERDICT_REQUEST_CHANGES.as_str(),
+            copy::REVIEW_DIALOG_REQUEST_CHANGES.as_str(),
             "request-changes",
         ),
     }
@@ -54,11 +54,11 @@ pub fn verdict_block(
     offered: Option<&[ProviderReviewAction]>,
 ) -> Option<&'static str> {
     if !open {
-        return Some(copy::REVIEW_VERDICT_NOT_OPEN);
+        return Some(copy::REVIEW_VERDICT_NOT_OPEN.as_str());
     }
     offered
         .filter(|actions| !actions.contains(&verdict.action()))
-        .map(|_| copy::REVIEW_VERDICT_NOT_OFFERED)
+        .map(|_| copy::REVIEW_VERDICT_NOT_OFFERED.as_str())
 }
 
 pub fn offered_verdicts(kind: Option<ProviderKind>) -> &'static [ProviderReviewAction] {
@@ -75,7 +75,7 @@ pub fn offered_verdicts(kind: Option<ProviderKind>) -> &'static [ProviderReviewA
     }
 }
 
-pub fn body_block(verdict: ReviewVerdict, body: &str) -> Option<&'static str> {
+pub fn body_block(verdict: ReviewVerdict, body: &str) -> Option<::texts::Text> {
     if body.len() > MAX_REVIEW_BODY_BYTES {
         Some(copy::REVIEW_BODY_TOO_LONG)
     } else if verdict != ReviewVerdict::Approve && body.trim().is_empty() {
@@ -156,17 +156,22 @@ impl ReviewForm {
             && verdict == ReviewVerdict::Approve
             && !self.body.trim().is_empty()
         {
-            return Some(copy::REVIEW_APPROVAL_BODY_UNSUPPORTED);
+            return Some(copy::REVIEW_APPROVAL_BODY_UNSUPPORTED.as_str());
         }
         match body_block(verdict, &self.body) {
-            Some(copy::REVIEW_COMMENT_BODY_REQUIRED) if self.summary_optional => None,
-            block => block,
+            Some(refusal)
+                if self.summary_optional
+                    && refusal == copy::REVIEW_COMMENT_BODY_REQUIRED.as_str() =>
+            {
+                None
+            }
+            block => block.map(|text| text.as_str()),
         }
     }
 
     pub fn begin_submit(&mut self) -> Result<String> {
         if self.verdict.is_none() {
-            return Err(refused(copy::REVIEW_VERDICT_REQUIRED));
+            return Err(refused(copy::REVIEW_VERDICT_REQUIRED.as_str()));
         }
         if let Some(reason) = self.block() {
             return Err(refused(reason));

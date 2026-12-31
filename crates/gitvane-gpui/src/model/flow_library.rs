@@ -351,7 +351,7 @@ impl FlowLibraryModel {
             .map(|summary| FlowPick {
                 id: summary.id.clone(),
                 version: summary.latest_version,
-                name: summary.name.clone(),
+                name: copy::flow_name(&summary.id, &summary.name),
             })
             .collect()
     }
@@ -363,6 +363,7 @@ impl FlowLibraryModel {
             .filter(|summary| summary.archived == self.archived_view)
             .filter(|summary| {
                 summary.name.to_lowercase().contains(&needle)
+                    || copy::flow_name(&summary.id, &summary.name).to_lowercase().contains(&needle)
                     || summary.id.to_lowercase().contains(&needle)
             })
             .collect()
@@ -578,19 +579,20 @@ impl FlowLibraryModel {
             .iter()
             .filter_map(|node| Some((node, *problems.get(node.id.as_str())?)))
             .flat_map(|(node, problem)| {
+                let label = copy::step_name(&node.id, &node.label);
                 let sentences: Vec<String> = match problem {
                     FlowNodeProblem::UnwiredOutcome => flows::outcomes(node.kind)
                         .iter()
                         .filter(|outcome| {
                             flow_edits::wired_to(definition, &node.id, outcome).is_none()
                         })
-                        .map(|outcome| copy::flow_unwired(&node.label, outcome))
+                        .map(|outcome| copy::flow_unwired(&label, outcome))
                         .collect(),
                     FlowNodeProblem::Settings => {
-                        vec![copy::labelled(&node.label, copy::FLOW_PROBLEM_SETTINGS)]
+                        vec![copy::labelled(&label, copy::FLOW_PROBLEM_SETTINGS)]
                     }
                     FlowNodeProblem::Unreachable => {
-                        vec![copy::labelled(&node.label, copy::FLOW_PROBLEM_UNREACHABLE)]
+                        vec![copy::labelled(&label, copy::FLOW_PROBLEM_UNREACHABLE)]
                     }
                 };
                 sentences.into_iter().map(|sentence| (node.id.clone(), sentence))
@@ -1052,7 +1054,7 @@ impl FlowLibraryModel {
         }
         self.run
             .start_blocker(self.record().is_some_and(|record| !record.versions.is_empty()))
-            .map(str::to_owned)
+            .map(|text| text.to_owned())
             .or_else(|| self.isolation_blocker())
     }
 

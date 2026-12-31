@@ -95,7 +95,7 @@ impl RepositoryView {
         WriteQueue::spawn(
             &self.sidebar_layout_save,
             self.sidebar_layout.clone(),
-            copy::SIDEBAR_LAYOUT_SAVE_FAILED,
+            copy::SIDEBAR_LAYOUT_SAVE_FAILED.as_str(),
             self.messages.clone(),
             move |layout| runtime.set_explorer_sections(path.clone(), layout.edits()),
             cx,

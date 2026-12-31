@@ -58,11 +58,11 @@ pub fn updated_ago(now_seconds: i64, updated_seconds: i64) -> String {
     if elapsed < SECONDS_PER_MINUTE {
         copy::AGO_NOW.to_owned()
     } else if elapsed < SECONDS_PER_HOUR {
-        format!("{}{}", elapsed / SECONDS_PER_MINUTE, copy::AGO_MINUTES)
+        copy::ago_minutes(elapsed / SECONDS_PER_MINUTE)
     } else if elapsed < SECONDS_PER_DAY {
-        format!("{}{}", elapsed / SECONDS_PER_HOUR, copy::AGO_HOURS)
+        copy::ago_hours(elapsed / SECONDS_PER_HOUR)
     } else {
-        format!("{}{}", elapsed / SECONDS_PER_DAY, copy::AGO_DAYS)
+        copy::ago_days(elapsed / SECONDS_PER_DAY)
     }
 }
 
@@ -128,9 +128,9 @@ impl OfflineMark {
 
     pub fn texts(&self, now_seconds: i64) -> Vec<String> {
         [
-            self.ready.then(|| copy::OFFLINE_READY.to_owned()),
-            self.reviewing.then(|| copy::OFFLINE_REVIEW_SUBMITTING.to_owned()),
-            self.synced_at.map(|synced| copy::offline_synced(&updated_ago(now_seconds, synced))),
+            self.ready.then(|| copy::OFFLINE_READY.as_str().to_owned()),
+            self.reviewing.then(|| copy::OFFLINE_REVIEW_SUBMITTING.as_str().to_owned()),
+            self.synced_at.map(|synced| copy::offline_synced(updated_ago(now_seconds, synced))),
             (self.queued > 0).then(|| copy::offline_queued(self.queued)),
             self.has_conflicts().then(|| copy::offline_conflicts(self.conflicts)),
         ]
@@ -160,7 +160,7 @@ pub fn notice_text(notice: DashboardPullRequestNotice, now: i64) -> String {
     }
 }
 
-fn notice_reason(notice: DashboardPullRequestNotice) -> Option<&'static str> {
+fn notice_reason(notice: DashboardPullRequestNotice) -> Option<::texts::Text> {
     match notice {
         DashboardPullRequestNotice::Incomplete(failure) => Some(match failure {
             DashboardInboxFailure::Authentication => copy::PR_NOTICE_REASON_AUTHENTICATION,
@@ -238,7 +238,7 @@ fn collect_notices<'a>(
             let notice = PullRequestNotice {
                 text: notice_text(notice, now),
                 login,
-                reason: notice_reason(notice),
+                reason: notice_reason(notice).map(|text| text.as_str()),
                 cause,
             };
             if !notices.contains(&notice) {
@@ -274,7 +274,7 @@ pub fn pull_request_notices(
     )
 }
 
-pub fn filter_label(filter: DashboardPullRequestFilter) -> &'static str {
+pub fn filter_label(filter: DashboardPullRequestFilter) -> ::texts::Text {
     match filter {
         DashboardPullRequestFilter::All => copy::PR_FILTER_ALL,
         DashboardPullRequestFilter::ReviewRequested => copy::PR_FILTER_REVIEW,
@@ -282,7 +282,7 @@ pub fn filter_label(filter: DashboardPullRequestFilter) -> &'static str {
     }
 }
 
-fn bucket_heading(bucket: PrInboxBucket) -> &'static str {
+fn bucket_heading(bucket: PrInboxBucket) -> ::texts::Text {
     match bucket {
         PrInboxBucket::ReviewRequested => copy::PR_GROUP_REVIEW,
         PrInboxBucket::Authored => copy::PR_GROUP_AUTHORED,
@@ -810,7 +810,7 @@ impl PullRequestRowView {
                     .pills
                     .iter()
                     .take_while(|pill| {
-                        decision == Some(*pill) || leading.contains(&pill.label.as_str())
+                        decision == Some(*pill) || leading.iter().any(|text| *text == pill.label)
                     })
                     .count();
                 self.pills.insert(index, ci.pill.clone());
@@ -990,7 +990,7 @@ pub(super) fn row_detail(
             .ci_failure_count
             .map(|failed| unsuccessful_checks(failed, display.ci_cancelled_count)),
         checks_block: (display.ci_rollup.as_deref() == Some(FORK_PIPELINE_NOT_COUNTED))
-            .then_some(copy::PR_ACTION_CHECKS_FORK),
+            .then_some(copy::PR_ACTION_CHECKS_FORK.as_str()),
         stack_designation: gitvane_core::pull_requests::stack_designation(
             display.stack_name.as_deref(),
             display.stack_position,
@@ -1111,7 +1111,7 @@ fn group_view(
 ) -> PullRequestGroupView {
     PullRequestGroupView {
         bucket: group.bucket,
-        heading: bucket_heading(group.bucket),
+        heading: bucket_heading(group.bucket).as_str(),
         has_more: group.has_more,
         rows: group
             .rows
@@ -1197,7 +1197,7 @@ impl PullRequestCardState {
                     };
                     deferred += 1;
                     row.pills.push(PillView::new(
-                        copy::pr_deferred_pill(&format_defer_minutes(remaining)),
+                        copy::pr_deferred_pill(format_defer_minutes(remaining)),
                         BadgeTone::Quiet,
                     ));
                     shown
@@ -1216,7 +1216,7 @@ impl PullRequestCardState {
     }
 }
 
-pub fn sync_failure_reason(code: &str) -> &'static str {
+pub fn sync_failure_reason(code: &str) -> ::texts::Text {
     match code {
         RATE_LIMITED_CODE => copy::PR_SYNC_REASON_RATE_LIMITED,
         BACKGROUND_RESERVE_CODE => copy::PR_SYNC_REASON_BACKGROUND_RESERVE,
@@ -1295,7 +1295,7 @@ pub fn provider_failure_detail(error: &Error, now: i64) -> Option<String> {
         }
         Error::RateLimited { reset_at, .. } => Some(sync_reason(error.code(), *reset_at, now)),
         Error::ProviderRefused { detail, .. } => {
-            Some(copy::pr_refused_by_provider(&refusal_excerpt(detail)))
+            Some(copy::pr_refused_by_provider(refusal_excerpt(detail)))
         }
         Error::Provider { .. }
         | Error::ProviderResponse { .. }

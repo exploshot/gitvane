@@ -298,15 +298,15 @@ impl Facet {
         }
         let special: &[(&str, &str)] = match self {
             Self::Assignee => &[
-                (crate::copy::TRIAGE_ME, "assignee = currentUser()"),
-                (crate::copy::ISSUE_UNASSIGNED, "assignee IS EMPTY"),
+                (crate::copy::TRIAGE_ME.as_str(), "assignee = currentUser()"),
+                (crate::copy::ISSUE_UNASSIGNED.as_str(), "assignee IS EMPTY"),
             ],
             Self::Sprint => &[
-                (crate::copy::TRIAGE_ACTIVE, "sprint in openSprints()"),
-                (crate::copy::TRIAGE_NEXT, "sprint in futureSprints()"),
-                (crate::copy::TRIAGE_NO_SPRINT, "sprint IS EMPTY"),
+                (crate::copy::TRIAGE_ACTIVE.as_str(), "sprint in openSprints()"),
+                (crate::copy::TRIAGE_NEXT.as_str(), "sprint in futureSprints()"),
+                (crate::copy::TRIAGE_NO_SPRINT.as_str(), "sprint IS EMPTY"),
             ],
-            Self::Label => &[(crate::copy::TRIAGE_NO_LABELS, "labels IS EMPTY")],
+            Self::Label => &[(crate::copy::TRIAGE_NO_LABELS.as_str(), "labels IS EMPTY")],
             _ => &[],
         };
         choices

@@ -518,5 +518,5 @@ fn a_pull_request_in_a_repository_without_remotes_asks_for_a_remote_first() {
         .into_iter()
         .find(|item| item.command == ContextCommand::StartPullRequest)
         .and_then(|item| item.reason);
-    assert_eq!(reason, Some(copy::MENU_REASON_NO_REMOTE));
+    assert_eq!(reason, Some(copy::MENU_REASON_NO_REMOTE.as_str()));
 }

@@ -234,9 +234,9 @@ enum PreviewHint {
 impl PreviewHint {
     fn text(&self) -> &str {
         match self {
-            Self::Looking => copy::PREVIEW_LOOKING,
-            Self::NotLocal => copy::PREVIEW_NOT_LOCAL,
-            Self::Failed => copy::PREVIEW_UNAVAILABLE,
+            Self::Looking => copy::PREVIEW_LOOKING.as_str(),
+            Self::NotLocal => copy::PREVIEW_NOT_LOCAL.as_str(),
+            Self::Failed => copy::PREVIEW_UNAVAILABLE.as_str(),
         }
     }
 }
@@ -328,7 +328,7 @@ impl PullRequestPanel {
                     let runtime = runtime.clone();
                     move |widths| runtime.save_pane_widths(widths)
                 },
-                [copy::PR_PANES_RESTORE_FAILED, copy::PR_PANES_SAVE_FAILED],
+                [copy::PR_PANES_RESTORE_FAILED.as_str(), copy::PR_PANES_SAVE_FAILED.as_str()],
                 messages.clone(),
                 |panel: &mut Self, saved, _| {
                     panel.nav = SplitLayout::restored(SplitSide::Sidebar, saved.nav);
@@ -533,7 +533,7 @@ impl PullRequestPanel {
         });
     }
 
-    fn reload(&mut self, sweep_when_needed: bool, cx: &mut Context<Self>) {
+    pub(crate) fn reload(&mut self, sweep_when_needed: bool, cx: &mut Context<Self>) {
         let Some(query_state) = self.state_filter.query_state() else {
             let unsupported = Error::Validation { reason: copy::PR_STATE_NOT_QUERYABLE.to_owned() };
             self.report_error(copy::PR_LOAD_FAILED, &unsupported, cx);
@@ -817,20 +817,30 @@ impl PullRequestPanel {
         self.syncing = true;
         cx.notify();
         let sweeping = self.runtime.sweep();
-        self.spawn_tracked(copy::JOB_SYNCING_PULL_REQUESTS, sweeping, cx, |panel, outcome, cx| {
-            panel.messages.update(cx, |messages, cx| match &outcome {
-                Ok(_) => messages.dismiss_group(PR_SWEEP_GROUP, cx),
-                Err(error) => {
-                    let key = MessageKey::bare(PR_SWEEP_GROUP, MessageKind::SyncFailed);
-                    messages.push_keyed(key, copy::PR_SYNC_FAILED, Some(failure_detail(error)), cx)
+        self.spawn_tracked(
+            copy::JOB_SYNCING_PULL_REQUESTS.as_str(),
+            sweeping,
+            cx,
+            |panel, outcome, cx| {
+                panel.messages.update(cx, |messages, cx| match &outcome {
+                    Ok(_) => messages.dismiss_group(PR_SWEEP_GROUP, cx),
+                    Err(error) => {
+                        let key = MessageKey::bare(PR_SWEEP_GROUP, MessageKind::SyncFailed);
+                        messages.push_keyed(
+                            key,
+                            copy::PR_SYNC_FAILED,
+                            Some(failure_detail(error)),
+                            cx,
+                        )
+                    }
+                });
+                panel.syncing = false;
+                panel.reload(false, cx);
+                if std::mem::take(&mut panel.sweep_queued) {
+                    panel.sweep(cx);
                 }
-            });
-            panel.syncing = false;
-            panel.reload(false, cx);
-            if std::mem::take(&mut panel.sweep_queued) {
-                panel.sweep(cx);
-            }
-        });
+            },
+        );
     }
 
     pub fn account_lines(&self) -> Vec<(ProviderKind, String)> {
@@ -937,7 +947,7 @@ impl PullRequestPanel {
         self.review_open_generation += 1;
         let generation = self.review_open_generation;
         self.spawn_tracked(
-            copy::JOB_OPENING_NOTIFIED_REVIEW,
+            copy::JOB_OPENING_NOTIFIED_REVIEW.as_str(),
             resolving,
             cx,
             move |panel, outcome, cx| {
@@ -1143,7 +1153,7 @@ impl PullRequestPanel {
         };
         let key = row.key.clone();
         self.spawn_tracked(
-            copy::JOB_LOADING_REVIEW_ISSUES,
+            copy::JOB_LOADING_REVIEW_ISSUES.as_str(),
             loading,
             cx,
             move |panel, outcome, cx| match outcome {
@@ -1319,7 +1329,7 @@ impl PullRequestPanel {
         }
     }
 
-    pub fn unsent_text(&self) -> Vec<&'static str> {
+    pub fn unsent_text(&self) -> Vec<::texts::Text> {
         let text = self.text_editor.holds_text().then_some(copy::REVIEW_UNSENT_PULL_REQUEST_TEXT);
         self.bar.unsent_text().into_iter().chain(text).collect()
     }
@@ -1330,7 +1340,7 @@ impl PullRequestPanel {
     }
 
     pub fn open_in_browser(&self, url: Option<String>, cx: &mut Context<Self>) {
-        open_external(Ok(url), copy::REVIEW_OPEN_FAILED, &self.messages, None, cx);
+        open_external(Ok(url), copy::REVIEW_OPEN_FAILED.as_str(), &self.messages, None, cx);
     }
 
     pub fn focus_search(&self, window: &mut Window, cx: &mut App) {

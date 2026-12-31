@@ -1,6 +1,7 @@
 use crate::commands::diff::{self, DiffRange};
 use crate::commands::revision::resolve_revision;
 use crate::commands::stage::RESTORE_WITHOUT_BACKUP_HELP;
+use crate::copy;
 use crate::parse_text;
 use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
@@ -24,13 +25,7 @@ use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
-const BRANCHES_ABOVE_CHECK_FAILED: &str =
-    "Could not check whether other branches are built on the old commits.";
-const RESTACK_COMMAND_HINT: &str = " In a stack: gv stack restack <stack>, after gv stack sync \
-    <stack> --adopt-rewritten <branch> (not for the trunk).";
 const CONFIRM_REQUIRED: &str = "this operation requires --yes after reviewing its plan or diff";
-const REMOTE_CHECK_FAILED: &str =
-    "could not check whether this rewrites commits already on a remote; proceeding with --yes";
 const INVALID_JSON: &str = "invalid structured request";
 const STRUCTURED_TEXT_OPERATION: &str = "cli_structured_text";
 const FILE_READ: &str = "git.file.read";
@@ -52,7 +47,6 @@ const FILE_REVERT_NO_PATH: &str = "the selected diff file has no path";
 const FILE_RANGE_HELP: &str = "Committed OLD..NEW range to revert this file from";
 const HUNK_REVERT: &str = "git.hunk.revert";
 const HISTORY_APPLY: &str = "git.history-edit.apply";
-const LOSS_CHECK_FAILED: &str = "What would be lost could not be checked.";
 const HISTORY_PREVIEW: &str = "git.history-edit.preview";
 const REBASE_PARSE: &str = "git.rebase.parse";
 const REBASE_EXECUTE: &str = "git.rebase.execute";
@@ -482,7 +476,7 @@ fn branches_above_note(
     let mut above = preview.branches_above.clone();
     above.retain(|name| Some(name.as_str()) != moved);
     shared_types::branches_above_sentence(&above)
-        .map(|sentence| format!("{sentence}{RESTACK_COMMAND_HINT}"))
+        .map(|sentence| format!("{sentence} {}", copy::GIT_WARNINGS_RESTACK))
 }
 
 fn remote_warning(preview: &shared_types::OperationConsequence) -> Result<Option<String>, Error> {
@@ -499,11 +493,11 @@ fn remote_warning(preview: &shared_types::OperationConsequence) -> Result<Option
 pub(crate) async fn loss_text(target: &Target, operation: DestructiveOperation) -> String {
     let preview = match target.read(ReadOperation::DestructivePreview { operation }).await {
         Ok(result) => result.into_preview_destructive_operation(),
-        Err(_) => return LOSS_CHECK_FAILED.to_owned(),
+        Err(_) => return copy::GIT_WARNINGS_LOSS_UNCHECKED.to_string(),
     };
     match preview {
         Ok(preview) => views::sanitize(&preview.loss_sentences().join(" ")),
-        Err(_) => LOSS_CHECK_FAILED.to_owned(),
+        Err(_) => copy::GIT_WARNINGS_LOSS_UNCHECKED.to_string(),
     }
 }
 
@@ -523,7 +517,7 @@ pub(crate) async fn reset_note(target: &Target, branch: &str, target_oid: &str) 
             shared_types::branches_above_sentence(&preview.branches_above)
                 .map(|sentence| views::sanitize(&sentence))
         }
-        Err(_) => Some(BRANCHES_ABOVE_CHECK_FAILED.to_owned()),
+        Err(_) => Some(copy::GIT_WARNINGS_ABOVE_UNCHECKED.to_string()),
     }
 }
 
@@ -551,7 +545,7 @@ pub(crate) async fn warn_rewrite_of(
             remote_warning(&preview)?
         }
         Err(_) if yes => {
-            eprintln!("{}", views::sanitize(REMOTE_CHECK_FAILED));
+            eprintln!("{}", views::sanitize(&copy::GIT_WARNINGS_REMOTE_UNCHECKED));
             return Ok(());
         }
         Err(error) => return Err(error),
@@ -619,7 +613,7 @@ async fn file(
                 })
                 .await?;
             expect_mutation!(result, RevertFile(discard), FILE_REVERT);
-            let mut text = format!("Reverted file {}\n", views::sanitize(path));
+            let mut text = format!("{}\n", copy::git_files_reverted(views::sanitize(path)));
             text.push_str(&views::discard_note(&discard));
             Output::new(FILE_REVERT, &discard, text)
         }
@@ -642,7 +636,7 @@ async fn file(
             request.path = target.repository_path_argument(&request.path)?;
             let result = target.mutate(MutationOperation::SaveWorkingFile { request }).await?;
             expect_mutation!(result, SaveWorkingFile(saved), FILE_SAVE);
-            let text = format!("Saved {}\n", views::sanitize(&saved.path));
+            let text = format!("{}\n", copy::git_files_saved(views::sanitize(&saved.path)));
             Output::new(FILE_SAVE, &saved, text)
         }
         FileCommand::ApplySuggestion { request, input_file } => {
@@ -652,7 +646,8 @@ async fn file(
             request.path = target.repository_path_argument(&request.path)?;
             let result = target.mutate(MutationOperation::ApplySuggestion { request }).await?;
             expect_mutation!(result, ApplySuggestion(saved), FILE_APPLY_SUGGESTION);
-            let text = format!("Applied suggestion to {}\n", views::sanitize(&saved.path));
+            let line = copy::git_files_suggestion_applied(views::sanitize(&saved.path));
+            let text = format!("{line}\n");
             Output::new(FILE_APPLY_SUGGESTION, &saved, text)
         }
         FileCommand::Ignore { path } => {
@@ -660,7 +655,8 @@ async fn file(
             let result =
                 target.mutate(MutationOperation::IgnoreFile { file: path.clone() }).await?;
             expect_mutation!(result, IgnoreFile(()), FILE_IGNORE);
-            Output::new(FILE_IGNORE, &(), format!("Ignored {}\n", views::sanitize(&path)))
+            let line = copy::git_files_ignored(views::sanitize(&path));
+            Output::new(FILE_IGNORE, &(), format!("{line}\n"))
         }
         FileCommand::Open { path } => {
             let local = target.local()?;
@@ -673,7 +669,8 @@ async fn file(
                     workspace_runtime::workdir_files::open_in_system,
                 )
             })?;
-            Output::new(FILE_OPEN, &(), format!("Opened {}\n", views::sanitize(&path)))
+            let line = copy::git_files_opened(views::sanitize(&path));
+            Output::new(FILE_OPEN, &(), format!("{line}\n"))
         }
         FileCommand::Reveal { path } => {
             let local = target.local()?;
@@ -686,7 +683,8 @@ async fn file(
                     workspace_runtime::workdir_files::reveal_in_system,
                 )
             })?;
-            Output::new(FILE_REVEAL, &(), format!("Revealed {}\n", views::sanitize(&path)))
+            let line = copy::git_files_revealed(views::sanitize(&path));
+            Output::new(FILE_REVEAL, &(), format!("{line}\n"))
         }
     }
 }
@@ -790,7 +788,8 @@ async fn revert_hunk(id: &str, range: DiffRange, target: &Target) -> Result<Outp
     };
     let result = target.mutate(operation).await?;
     expect_mutation!(result, ApplyPatch(outcome), HUNK_REVERT);
-    Output::new(HUNK_REVERT, &outcome, format!("Reverted hunk in {}\n", views::sanitize(&path)))
+    let line = copy::git_files_hunk_reverted(views::sanitize(&path));
+    Output::new(HUNK_REVERT, &outcome, format!("{line}\n"))
 }
 
 async fn discard_hunk(
@@ -807,7 +806,7 @@ async fn discard_hunk(
     let result =
         target.mutate(MutationOperation::DiscardHunk { selection, confirm_without_backup }).await?;
     expect_mutation!(result, DiscardHunk(discard), HUNK_DISCARD);
-    let mut text = format!("Discarded hunk in {}\n", views::sanitize(&path));
+    let mut text = format!("{}\n", copy::git_files_hunk_discarded(views::sanitize(&path)));
     text.push_str(&views::discard_note(&discard));
     Output::new(HUNK_DISCARD, &discard, text)
 }
@@ -903,6 +902,6 @@ async fn conflicts(
     Output::new(
         CONFLICTS_RESOLVE,
         &(),
-        format!("Resolved {}\n", views::sanitize(&paths.join(", "))),
+        format!("{}\n", copy::git_files_resolved(views::sanitize(&paths.join(", ")))),
     )
 }

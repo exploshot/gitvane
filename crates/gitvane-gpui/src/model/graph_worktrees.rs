@@ -18,7 +18,7 @@ pub enum WorktreeReadout {
 pub fn worktree_tooltip(path: &str, reason: Option<WorktreeUnavailableReason>) -> String {
     let path = copy::home_relative(path);
     match reason {
-        Some(reason) => copy::worktree_tooltip(&path, worktree_unavailable_line(reason)),
+        Some(reason) => copy::worktree_tooltip(&path, worktree_unavailable_line(reason).as_str()),
         None => path,
     }
 }

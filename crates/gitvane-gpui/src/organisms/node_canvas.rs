@@ -301,9 +301,19 @@ fn fit_control(
         .flex()
         .gap(px(theme::SPACE_8_PX))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(zoom(NODE_CANVAS_ZOOM_OUT_ID, IconName::Minus, copy::SHORTCUT_ZOOM_OUT_LABEL, -1))
+        .child(zoom(
+            NODE_CANVAS_ZOOM_OUT_ID,
+            IconName::Minus,
+            copy::SHORTCUT_ZOOM_OUT_LABEL.as_str(),
+            -1,
+        ))
         .child(percent)
-        .child(zoom(NODE_CANVAS_ZOOM_IN_ID, IconName::Plus, copy::SHORTCUT_ZOOM_IN_LABEL, 1))
+        .child(zoom(
+            NODE_CANVAS_ZOOM_IN_ID,
+            IconName::Plus,
+            copy::SHORTCUT_ZOOM_IN_LABEL.as_str(),
+            1,
+        ))
         .children(width)
         .child(
             control_button(
@@ -623,19 +633,19 @@ type StateLine = (&'static str, Option<&'static str>, Option<(&'static str, Canv
 fn state_line(state: &AnalysisState) -> Option<StateLine> {
     match state {
         AnalysisState::Absent => Some((
-            copy::CONSTELLATION_ABSENT,
+            copy::CONSTELLATION_ABSENT.as_str(),
             None,
-            Some((copy::CONSTELLATION_ANALYSE, CanvasAction::Analyse)),
+            Some((copy::CONSTELLATION_ANALYSE.as_str(), CanvasAction::Analyse)),
         )),
         AnalysisState::Failed => Some((
-            copy::CONSTELLATION_FAILED,
-            Some(copy::CONSTELLATION_FAILED_DETAIL),
-            Some((copy::CONSTELLATION_RETRY, CanvasAction::Analyse)),
+            copy::CONSTELLATION_FAILED.as_str(),
+            Some(copy::CONSTELLATION_FAILED_DETAIL.as_str()),
+            Some((copy::CONSTELLATION_RETRY.as_str(), CanvasAction::Analyse)),
         )),
         AnalysisState::Unlinked => Some((
-            copy::CONSTELLATION_UNLINKED,
-            Some(copy::CONSTELLATION_UNLINKED_DETAIL),
-            Some((copy::CONSTELLATION_OPEN_REPOSITORY, CanvasAction::OpenRepository)),
+            copy::CONSTELLATION_UNLINKED.as_str(),
+            Some(copy::CONSTELLATION_UNLINKED_DETAIL.as_str()),
+            Some((copy::CONSTELLATION_OPEN_REPOSITORY.as_str(), CanvasAction::OpenRepository)),
         )),
         AnalysisState::Idle | AnalysisState::Loading | AnalysisState::Ready(_) => None,
     }

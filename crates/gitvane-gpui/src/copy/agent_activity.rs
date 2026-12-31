@@ -1,27 +1,22 @@
 use crate::model::times::SECONDS_PER_MINUTE;
 
-pub const AGENT_PAGE_FAILED: &str = "Failed";
-
 pub fn agent_activity_prepared(machine: bool, time: Option<String>) -> String {
-    let place = if machine { "the virtual machine" } else { "the run" };
-    let prepared = format!("Prepared {place}");
+    let prepared = if machine {
+        super::AGENT_ACTIVITY_PREPARED_MACHINE
+    } else {
+        super::AGENT_ACTIVITY_PREPARED_RUN
+    }
+    .to_owned();
     [Some(prepared), time].into_iter().flatten().collect::<Vec<_>>().join(", ")
 }
 
-pub fn agent_activity_refused(count: u64) -> String {
-    format!("{} to blocked addresses", super::plural(count, "request", "requests"))
-}
-
 pub fn agent_activity_tool(tool: &str, refused: bool, count: usize) -> String {
-    let verb = if refused { "Refused" } else { "Used" };
-    match count {
-        1 => format!("{verb} {tool}"),
-        _ => format!("{verb} {tool}, {count} times"),
+    match (refused, count) {
+        (false, 1) => super::agent_activity_used(tool),
+        (false, _) => super::agent_activity_used_times(tool, count),
+        (true, 1) => super::agent_activity_denied(tool),
+        (true, _) => super::agent_activity_denied_times(tool, count),
     }
-}
-
-pub fn agent_activity_step_failed(step: &str) -> String {
-    format!("{step} failed")
 }
 
 pub fn agent_activity_message(sender: &str, body: &str) -> String {
@@ -34,8 +29,8 @@ pub fn agent_activity_offset(seconds: i64) -> String {
 
 pub fn agent_activity_command(command: &str, succeeded: Option<bool>) -> String {
     match succeeded {
-        Some(true) => format!("{command} \u{2014} ok"),
-        Some(false) => format!("{command} \u{2014} failed"),
+        Some(true) => super::agent_activity_command_ok(command),
+        Some(false) => super::agent_activity_command_failed(command),
         None => command.to_owned(),
     }
 }

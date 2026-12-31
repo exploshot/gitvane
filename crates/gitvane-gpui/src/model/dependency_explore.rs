@@ -164,7 +164,7 @@ fn bump_diff(preimage: &str, content: &str) -> Vec<BumpDiffLine> {
     removed.chain(added).take(theme::DEPENDENCY_BUMP_DIFF_LINES_MAX).collect()
 }
 
-fn lockfile_note(blocker: LockRewriteBlocker) -> &'static str {
+fn lockfile_note(blocker: LockRewriteBlocker) -> ::texts::Text {
     match blocker {
         LockRewriteBlocker::LockfileAbsent => copy::DEPENDENCY_LOCKFILE_ABSENT,
         LockRewriteBlocker::FormatUnsupported => copy::DEPENDENCY_LOCKFILE_UNSUPPORTED,
@@ -416,7 +416,7 @@ impl ExploreState {
                         .into_iter()
                         .flatten()
                         .collect(),
-                    lockfile_note: lockfile_note(plan.lockfile),
+                    lockfile_note: lockfile_note(plan.lockfile).as_str(),
                 }),
             },
         }
@@ -588,7 +588,7 @@ fn usage_groups(report: &DependencyUsageReport) -> Vec<UsageGroupView> {
             let rows: Vec<_> =
                 matching.by_ref().take(theme::DEPENDENCY_EXPLORE_USAGES_SHOWN).collect();
             let hidden = matching.count();
-            (!rows.is_empty()).then_some(UsageGroupView { title, rows, hidden })
+            (!rows.is_empty()).then_some(UsageGroupView { title: title.as_str(), rows, hidden })
         })
         .collect()
 }

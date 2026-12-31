@@ -56,7 +56,7 @@ pub struct HeaderOverflow<A> {
 }
 
 pub struct PullRequestHeader<A> {
-    pub title: &'static str,
+    pub title: ::texts::Text,
     pub count: Option<usize>,
     pub search: AnyElement,
     pub sync: AnyElement,

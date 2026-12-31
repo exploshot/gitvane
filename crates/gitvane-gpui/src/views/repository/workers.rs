@@ -167,7 +167,7 @@ impl RepositoryView {
         let loading = remote.worker_profiles(endpoint);
         let (endpoint, key) = (endpoint.to_owned(), key.clone());
         self.spawn_tracked(
-            copy::JOB_LOADING_WORKER_PROFILES,
+            copy::JOB_LOADING_WORKER_PROFILES.as_str(),
             loading,
             cx,
             move |view, outcome, cx| view.apply_worker_profiles(&endpoint, &key, outcome, cx),
@@ -284,7 +284,7 @@ impl RepositoryView {
     ) {
         let checking = remote.worker_blocked(endpoint);
         self.spawn_tracked(
-            copy::JOB_CHECKING_WORKER_LEASES,
+            copy::JOB_CHECKING_WORKER_LEASES.as_str(),
             checking,
             cx,
             move |view, outcome, cx| {
@@ -356,9 +356,14 @@ impl RepositoryView {
         }
         let launching = remote.launch_worker(endpoint, profile_id.clone(), input);
         let endpoint = endpoint.to_owned();
-        self.spawn_tracked(copy::JOB_LAUNCHING_WORKER, launching, cx, move |view, outcome, cx| {
-            view.apply_worker_launch(&remote, &endpoint, &key, &profile_id, outcome, cx)
-        });
+        self.spawn_tracked(
+            copy::JOB_LAUNCHING_WORKER.as_str(),
+            launching,
+            cx,
+            move |view, outcome, cx| {
+                view.apply_worker_launch(&remote, &endpoint, &key, &profile_id, outcome, cx)
+            },
+        );
     }
 
     fn apply_worker_launch(

@@ -30,17 +30,14 @@ use crate::commands::review_provider::{
     require_confirmation, require_current_head,
 };
 use crate::commands::transport::TokenArgs;
+use crate::copy;
 use crate::reply::{Failure, Output};
 use crate::target::{Local, Target};
 use crate::views;
 
-const INVALID_REPOSITORY: &str = "pull request repository is invalid";
 const CHECKOUT_COMMAND: &str = "pr.checkout";
 const MERGE_OPTIONS_COMMAND: &str = "pr.merge-options";
-const PAST_TRAIN_WARNING: &str = "GitLab merges at once, without testing this change together \
-                                  with the changes on the merge train. The target branch may break.";
 const REVIEWERS_COMMAND: &str = "pr.reviewers";
-const CHECKOUT_DIRTY: &str = "pull request checkout refused: the working tree has local changes";
 const REPOSITORY_HELP: &str = "Provider repository as JSON";
 const NUMBER_HELP: &str = "Pull request number";
 const EXPECTED_HEAD_HELP: &str = "Commit expected at the pull request head";
@@ -141,7 +138,8 @@ pub async fn run_reviewers(
     sql: &Arc<store::SqlStore>,
     args: PullRequestReviewersArgs,
 ) -> Result<Output, Failure> {
-    let repository: ProviderRepository = parse_payload(&args.repository, INVALID_REPOSITORY)?;
+    let repository: ProviderRepository =
+        parse_payload(&args.repository, &copy::PR_REPOSITORY_INVALID)?;
     let service = linked_service(local, sql, &repository).await?;
     let candidates = reviewer_candidates_on_provider(&service, repository, &args.query).await?;
     let text = candidates
@@ -161,7 +159,8 @@ pub async fn run_merge_options(
     sql: &Arc<store::SqlStore>,
     args: PullRequestMergeOptionsArgs,
 ) -> Result<Output, Failure> {
-    let repository: ProviderRepository = parse_payload(&args.repository, INVALID_REPOSITORY)?;
+    let repository: ProviderRepository =
+        parse_payload(&args.repository, &copy::PR_REPOSITORY_INVALID)?;
     let service = linked_service(local, sql, &repository).await?;
     let options =
         merge_options_on_provider(&service, repository, args.number, &args.expected_head).await?;
@@ -205,7 +204,8 @@ pub async fn run_action(
     action: ProviderPullRequestAction,
     names: ActionNames,
 ) -> Result<Output, Failure> {
-    let repository: ProviderRepository = parse_payload(&args.repository, INVALID_REPOSITORY)?;
+    let repository: ProviderRepository =
+        parse_payload(&args.repository, &copy::PR_REPOSITORY_INVALID)?;
     let request = ProviderPullRequestActionRequest {
         repository,
         number: args.number,
@@ -260,7 +260,7 @@ async fn past_merge_train(
     let options =
         merge_options_on_provider(service, repository, request.number, &request.expected_head)
             .await?;
-    Ok(options.past_train.then(|| PAST_TRAIN_WARNING.to_owned()))
+    Ok(options.past_train.then(|| copy::PR_PAST_TRAIN.to_owned()))
 }
 
 struct CliCheckoutHost<'a> {
@@ -299,7 +299,7 @@ impl PullRequestCheckoutHost for CliCheckoutHost<'_> {
         match outcome.refusal_reason {
             None => Ok(()),
             Some(CheckoutRefusalReason::DirtyWorktree) => {
-                Err(Error::Validation { reason: CHECKOUT_DIRTY.to_owned() }.into())
+                Err(Error::Validation { reason: copy::PR_CHECKOUT_DIRTY.to_owned() }.into())
             }
         }
     }
@@ -311,7 +311,8 @@ pub async fn run_checkout(
     sql: &Arc<store::SqlStore>,
     args: PullRequestCheckoutArgs,
 ) -> Result<Output, Failure> {
-    let repository: ProviderRepository = parse_payload(&args.repository, INVALID_REPOSITORY)?;
+    let repository: ProviderRepository =
+        parse_payload(&args.repository, &copy::PR_REPOSITORY_INVALID)?;
     let service = provider_service(sql)?;
     service.restore().await?;
     let linked = linked_account(sql, local).await?;

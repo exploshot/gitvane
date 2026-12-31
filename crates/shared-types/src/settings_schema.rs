@@ -290,6 +290,7 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global(SettingId::AutomaticFetchScope, Git, choice(&[Off, ActiveRepository, AllRepositories])),
     SettingDescriptor::global(SettingId::AutomaticFetchInterval, Git, choice(&[FiveMinutes, FifteenMinutes, SixtyMinutes])),
     SettingDescriptor::global(SettingId::AutomaticFetchPrune, Git, Toggle),
+    SettingDescriptor::global(SettingId::Language, General, choice(&[System, English, German])),
     SettingDescriptor::global(SettingId::RestoreSessionOnLaunch, General, Toggle),
     SettingDescriptor::global(SettingId::AskBeforeMultilinePaste, General, Toggle),
     SettingDescriptor::global(SettingId::FeedbackEmail, General, Text),

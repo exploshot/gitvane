@@ -3,13 +3,13 @@ use std::path::Path;
 
 use texts::{Entry, Label, Language, Text, generate, parse, set_language};
 
-const APP_LOCALES: &str = "../gitvane-gpui/locales";
+const LOCALE_ROOTS: [&str; 3] = ["locales", "../cli/locales", "../gitvane-gpui/locales"];
 const ENTRY: Entry = Entry { key: "greeting", english: "Hello", german: "Hallo" };
 
 const COUNTED: &str = "files = { $folder }: { $count ->\n    [one] { $count } file\n   *[other] { $count } files\n }\n";
 
-fn keys(language: &str) -> Vec<(String, Vec<String>)> {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(APP_LOCALES).join(language);
+fn keys(root: &str, language: &str) -> Vec<(String, Vec<String>)> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(root).join(language);
     let mut files: Vec<_> =
         fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path()).collect();
     files.sort();
@@ -26,9 +26,11 @@ fn keys(language: &str) -> Vec<(String, Vec<String>)> {
 
 #[test]
 fn german_has_the_same_keys_as_english_in_every_file() {
-    let english = keys("en");
-    assert!(!english.is_empty());
-    assert_eq!(english, keys("de"));
+    for root in LOCALE_ROOTS {
+        let english = keys(root, "en");
+        assert!(!english.is_empty(), "{root}");
+        assert_eq!(english, keys(root, "de"), "{root}");
+    }
 }
 
 #[test]
@@ -95,6 +97,20 @@ fn an_info_text_is_three_attributes() {
     ] {
         assert!(parse(source).is_err(), "{source}");
     }
+}
+
+#[test]
+fn a_text_may_start_with_a_dot() {
+    let english = "separator = .\nplace = .gitvane/preview.yaml\n";
+    let code = generate(english, "").unwrap();
+    assert!(code.contains(r#"english: ".""#));
+    assert!(code.contains(r#"english: ".gitvane/preview.yaml""#));
+}
+
+#[test]
+fn equal_plural_forms_are_generated_without_a_choice() {
+    let english = "lost = { $count ->\n    [one] Lost\n   *[other] Lost\n}\n";
+    assert!(!generate(english, "").unwrap().contains("is_one"));
 }
 
 #[test]

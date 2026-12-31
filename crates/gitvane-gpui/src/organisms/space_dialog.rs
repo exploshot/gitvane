@@ -131,7 +131,7 @@ pub fn space_dialog(
             button(
                 kind,
                 SPACE_DIALOG_SUBMIT_ID,
-                if dialog.busy { copy::SPACE_WORKING } else { lines.submit },
+                if dialog.busy { copy::SPACE_WORKING.as_str() } else { lines.submit },
                 press_if(dialog.can_submit(), action_click(on_action, SpaceAction::Submit)),
             ),
         )

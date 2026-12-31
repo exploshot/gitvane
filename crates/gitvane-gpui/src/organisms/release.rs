@@ -111,13 +111,14 @@ pub fn release_panel(
     panel_frame(RELEASE_PANEL_SELECTOR)
         .id(RELEASE_PANEL_SELECTOR)
         .child(
-            gpui_base::h_flex().justify_between().child(section_title(copy::RELEASE_TITLE)).child(
-                text_action(
+            gpui_base::h_flex()
+                .justify_between()
+                .child(section_title(copy::RELEASE_TITLE.as_str()))
+                .child(text_action(
                     RELEASE_CLOSE_ID,
                     copy::RELEASE_CLOSE,
                     action_press(on_action, ReleaseAction::Close),
-                ),
-            ),
+                )),
         )
         .children(model.tags().filter(|tags| tags.len() < RELEASE_MINIMUM_TAGS).map(|_| {
             icon_empty_state(

@@ -118,7 +118,7 @@ fn size_report(
                     blob.path,
                     copy::history_purge_size_row(
                         blob.size_bytes,
-                        location,
+                        location.as_str(),
                         &short_oid(&blob.first_commit),
                         &short_oid(&blob.last_commit),
                     )
@@ -153,7 +153,7 @@ fn select_step(model: &HistoryPurgeModel, on_action: &PurgeHandler) -> Div {
         .child(section_title(copy::HISTORY_PURGE_REFS))
         .child(switch(
             PURGE_ALL_REFS_ID,
-            copy::HISTORY_PURGE_ALL_REFS,
+            copy::HISTORY_PURGE_ALL_REFS.as_str(),
             model.all_refs(),
             PurgeAction::ToggleAllRefs,
             on_action,
@@ -178,14 +178,14 @@ fn select_step(model: &HistoryPurgeModel, on_action: &PurgeHandler) -> Div {
         ))
         .child(switch(
             PURGE_KEEP_EMPTY_ID,
-            copy::HISTORY_PURGE_KEEP_EMPTY,
+            copy::HISTORY_PURGE_KEEP_EMPTY.as_str(),
             model.keep_empty(),
             PurgeAction::ToggleKeepEmpty,
             on_action,
         ))
         .child(switch(
             PURGE_GITIGNORE_ID,
-            copy::HISTORY_PURGE_ADD_GITIGNORE,
+            copy::HISTORY_PURGE_ADD_GITIGNORE.as_str(),
             model.add_gitignore(),
             PurgeAction::ToggleGitignore,
             on_action,
@@ -258,7 +258,7 @@ fn preview_step(
         .child(text_input(
             purge_field_id(PURGE_SLUG_CONFIRM),
             model.text(PurgeField::Confirm),
-            copy::HISTORY_PURGE_CONFIRM_PLACEHOLDER,
+            copy::HISTORY_PURGE_CONFIRM_PLACEHOLDER.as_str(),
             edit_action(on_action, |text| PurgeAction::Type(PurgeField::Confirm, text)),
         ))
         .children(model.busy().then(|| muted_text(copy::HISTORY_PURGE_RUNNING)))
@@ -289,13 +289,13 @@ fn housekeeping_buttons(
         .child(button(
             ButtonKind::Secondary,
             purge_undo_id(&slug),
-            copy::HISTORY_PURGE_UNDO,
+            copy::HISTORY_PURGE_UNDO.as_str(),
             action_press_if(!model.busy(), on_action, PurgeAction::Undo(target)),
         ))
         .child(button(
             ButtonKind::Secondary,
             purge_finalize_id(&slug),
-            copy::HISTORY_PURGE_FINALIZE,
+            copy::HISTORY_PURGE_FINALIZE.as_str(),
             action_press_if(
                 !model.busy() && model.finalize_confirmed(),
                 on_action,
@@ -320,7 +320,7 @@ fn finalize_confirmation(model: &HistoryPurgeModel, on_action: &PurgeHandler) ->
     layout::column(layout::COMPACT).child(muted_text(copy::HISTORY_PURGE_FINALIZE_WARNING)).child(
         switch(
             PURGE_FINALIZE_CONFIRM_ID,
-            copy::HISTORY_PURGE_FINALIZE_CONFIRM,
+            copy::HISTORY_PURGE_FINALIZE_CONFIRM.as_str(),
             model.finalize_confirmed(),
             PurgeAction::ToggleFinalizeConfirmed,
             on_action,

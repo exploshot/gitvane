@@ -92,8 +92,8 @@ fn transition(chart: &mut Flowchart, source: &str, rest: &str) -> Result<(), Mer
     let tail = named.strip_prefix(CLASS_MARK).map_or(named, |class| split_id(class).1);
     let label = trailing_label(tail)?;
     let target = &rest[..rest.len() - tail.len()];
-    let from = endpoint(chart, source, copy::DIAGRAM_STATE_START)?;
-    let to = endpoint(chart, target, copy::DIAGRAM_STATE_END)?;
+    let from = endpoint(chart, source, copy::DIAGRAM_STATE_START.as_str())?;
+    let to = endpoint(chart, target, copy::DIAGRAM_STATE_END.as_str())?;
     chart.link(from, to, EdgeSpec::arrow(Some(label).filter(|label| !label.is_empty())))
 }
 
@@ -122,7 +122,7 @@ fn statement(chart: &mut Flowchart, line: &str) -> Result<(), MermaidError> {
     }
     match line.split_once(TRANSITION) {
         Some((source, rest)) => transition(chart, source, rest),
-        None => endpoint(chart, line, copy::DIAGRAM_STATE_START).map(drop),
+        None => endpoint(chart, line, copy::DIAGRAM_STATE_START.as_str()).map(drop),
     }
 }
 

@@ -111,7 +111,7 @@ fn view_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyA
                 DependencyAction::ToggleCompare,
             ),
         ]
-        .map(|(id, label, on, action)| switch(id, label, on, action, on_action)),
+        .map(|(id, label, on, action)| switch(id, label.as_str(), on, action, on_action)),
     )
 }
 
@@ -132,8 +132,9 @@ fn ref_row(
         ),
     };
     let open = refs.menu == Some(side);
-    let value =
-        SharedString::from(value.map_or(copy::DEPENDENCY_REF_UNSET, |name| name).to_owned());
+    let value = SharedString::from(
+        value.map_or(copy::DEPENDENCY_REF_UNSET.as_str(), |name| name).to_owned(),
+    );
     let trigger = chevron_action(
         selector,
         value.clone(),
@@ -299,12 +300,18 @@ fn cooldown_stepper(
     labelled_row(
         label,
         layout::inline(layout::COMPACT)
-            .child(step(0, IconName::Minus, copy::DEPENDENCY_COOLDOWN_DECREASE, -1, effective > 0))
+            .child(step(
+                0,
+                IconName::Minus,
+                copy::DEPENDENCY_COOLDOWN_DECREASE.as_str(),
+                -1,
+                effective > 0,
+            ))
             .child(muted_text(value))
             .child(step(
                 1,
                 IconName::Plus,
-                copy::DEPENDENCY_COOLDOWN_INCREASE,
+                copy::DEPENDENCY_COOLDOWN_INCREASE.as_str(),
                 1,
                 effective < COOLDOWN_MAX_DAYS,
             )),
@@ -342,7 +349,7 @@ fn overrides_rows(
         ),
         switch(
             DEPENDENCIES_COOLDOWN_BYPASS_ID,
-            copy::DEPENDENCY_COOLDOWN_BYPASS,
+            copy::DEPENDENCY_COOLDOWN_BYPASS.as_str(),
             cooldown.security_bypass,
             DependencyAction::ToggleSecurityBypass,
             on_action,

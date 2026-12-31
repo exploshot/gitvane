@@ -99,7 +99,7 @@ fn wheeling_over_the_untracked_heading_scrolls_the_list_to_its_last_file() {
         support::bounds(window, working_row_selector(0)).is_some()
     });
 
-    let heading = support::bounds(window, working_group_selector(GROUP_UNTRACKED))
+    let heading = support::bounds(window, working_group_selector(GROUP_UNTRACKED.as_str()))
         .expect("untracked heading never rendered");
     let last = UNTRACKED_ONLY_FILES - 1;
     let mut reached_last = false;

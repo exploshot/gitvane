@@ -41,7 +41,7 @@ use crate::theme::{self, ThemeStyle};
 
 type Handler = ActionHandler<AgentRunAction>;
 
-fn window_title(window: AgentWindow) -> &'static str {
+fn window_title(window: AgentWindow) -> ::texts::Text {
     match window {
         AgentWindow::Details => copy::AGENT_PAGE_DETAILS,
         AgentWindow::Log => copy::AGENT_PAGE_LOG_WINDOW,
@@ -76,7 +76,7 @@ pub fn agent_window(
         .title(window_title(window))
         .close(
             on_action,
-            [AGENT_WINDOW_CLOSE_ID, copy::AGENT_PAGE_CLOSE],
+            [AGENT_WINDOW_CLOSE_ID, copy::AGENT_PAGE_CLOSE.as_str()],
             AgentRunAction::CloseWindow,
         )
         .body(v_flex().flex_1().min_h_0().child(body))
@@ -120,22 +120,22 @@ fn detail_fact(
     on_action: &Handler,
 ) -> Div {
     match label {
-        copy::AGENT_RUN_FACT_ID => {
-            let copied = copy_value(AGENT_RUN_COPY_ID, value.clone(), copy::COPIED_RUN_ID);
+        fact if fact == copy::AGENT_RUN_FACT_ID.as_str() => {
+            let copied = copy_value(AGENT_RUN_COPY_ID, value.clone(), copy::COPIED_RUN_ID.as_str());
             inspector_mono_field_row(label, value).child(copied)
         }
         copy::AGENT_RUN_FACT_REPOSITORY => {
             let path = model.selected_run().map(|run| model.repository_path(run));
             let name = div().id(AGENT_RUN_REPOSITORY_ID).min_w_0().truncate().child(value);
             let copied = path.clone().map(|path| {
-                copy_value(AGENT_RUN_COPY_REPOSITORY_ID, path, copy::COPIED_FOLDER_PATH)
+                copy_value(AGENT_RUN_COPY_REPOSITORY_ID, path, copy::COPIED_FOLDER_PATH.as_str())
             });
             labelled_row(label, name.when_some(path, |name, path| name.hint(path))).children(copied)
         }
         copy::AGENT_RUN_FACT_WORKTREE => {
-            let copied = model
-                .worktree_path()
-                .map(|path| copy_value(AGENT_RUN_COPY_WORKTREE_ID, path, copy::COPIED_FOLDER_PATH));
+            let copied = model.worktree_path().map(|path| {
+                copy_value(AGENT_RUN_COPY_WORKTREE_ID, path, copy::COPIED_FOLDER_PATH.as_str())
+            });
             let open = model.openable_worktree().map(|_| {
                 secondary_button(
                     AGENT_RUN_OPEN_WORKTREE_ID,
@@ -168,7 +168,7 @@ fn detail_fact(
             let row = inspector_field_row(label, value, copied).children(open).children(terminal);
             row.children(watch).children(take_over)
         }
-        copy::AGENT_RUN_FACT_EARLIER => {
+        fact if fact == copy::AGENT_RUN_FACT_EARLIER.as_str() => {
             let open = model.earlier_run().map(|earlier| {
                 secondary_button(
                     AGENT_RUN_EARLIER_ID,
@@ -202,7 +202,7 @@ fn artifact_row(
     let palette = theme::palette();
     let created = run_started_label(artifact.created_at_ms, now_seconds);
     let meta = copy::agent_runs_artifact_meta(artifact.size_bytes, &created);
-    let digest = copy::agent_runs_artifact_digest(&escape_control(&artifact.sha256_hex));
+    let digest = copy::agent_runs_artifact_digest(escape_control(&artifact.sha256_hex));
     let head = h_flex().justify_between().gap_2();
     pressable(
         div()
@@ -267,13 +267,17 @@ pub fn agent_details_body(
     let facts = model.detail_facts().into_iter();
     let content = layout::column(px(theme::SPACE_16_PX))
         .child(
-            group(copy::AGENT_DETAILS_RUN)
+            group(copy::AGENT_DETAILS_RUN.as_str())
                 .children(facts.map(|fact| detail_fact(model, fact, on_action)))
                 .children(layer)
                 .children(history_more(model, on_action)),
         )
-        .child(group(copy::AGENT_PAGE_FILES).child(artifacts(model, now_seconds, on_action)))
-        .child(group(copy::AGENT_DETAILS_PERMISSIONS).child(tooling));
+        .child(group(copy::AGENT_PAGE_FILES.as_str()).child(artifacts(
+            model,
+            now_seconds,
+            on_action,
+        )))
+        .child(group(copy::AGENT_DETAILS_PERMISSIONS.as_str()).child(tooling));
     div().size_full().child(scrolled(content)).children(confirmation).into_any_element()
 }
 
@@ -399,7 +403,7 @@ fn text_cell(text: impl Into<SharedString>) -> Div {
     div().type_primary().child(text.into())
 }
 
-fn stats_table(headers: [&'static str; 6], rows: &[StatsRow]) -> Div {
+fn stats_table(headers: [::texts::Text; 6], rows: &[StatsRow]) -> Div {
     let [name, rest @ ..] = headers;
     let heading = table_row(caps_title(name), rest.map(caps_title));
     let body = rows.iter().map(|row| {
@@ -449,7 +453,7 @@ fn worktree_row(
     on_action: &Handler,
 ) -> AnyElement {
     let owner = owned.run_id.and_then(|run_id| model.run(run_id));
-    let state = owned.unavailable.then(|| copy::AGENT_WORKTREE_UNAVAILABLE.to_owned());
+    let state = owned.unavailable.then(|| copy::AGENT_WORKTREE_UNAVAILABLE.as_str().to_owned());
     let lines = [Some(owned.path.clone()), owner.map(run_title), state];
     let body = div()
         .py_1()
@@ -475,7 +479,7 @@ fn worktree_section(model: &AgentRunsModel, worktrees: &Worktrees, on_action: &H
     let rows = match worktrees {
         Worktrees::Pending => Vec::new(),
         Worktrees::Unavailable => {
-            vec![muted_text(copy::AGENT_WORKTREE_UNAVAILABLE).into_any_element()]
+            vec![muted_text(copy::AGENT_WORKTREE_UNAVAILABLE.as_str()).into_any_element()]
         }
         Worktrees::Available(rows) if rows.is_empty() => {
             vec![muted_text(copy::AGENT_WORKTREES_EMPTY).into_any_element()]

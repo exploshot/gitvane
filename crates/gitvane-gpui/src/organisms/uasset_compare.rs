@@ -30,7 +30,7 @@ fn classify(preview: Option<&UassetPreview>) -> (Option<&UassetReady>, Option<&U
 
 type NameList = fn(&UassetReady) -> Option<&[String]>;
 
-const LISTS: [(&str, NameList); 3] = [
+const LISTS: [(::texts::Text, NameList); 3] = [
     (copy::UASSET_DEPENDENCIES, |ready| Some(&ready.imported_packages)),
     (copy::UASSET_IMPORTS, |ready| ready.imports.as_deref()),
     (copy::UASSET_EXPORTS, |ready| ready.exports.as_deref()),
@@ -64,7 +64,7 @@ fn list_changes(before: Option<&UassetReady>, after: Option<&UassetReady>) -> Ve
             let section = layout::column(layout::COMPACT).flex_none();
             let (Some(before), Some(after)) = (names_of(before, list), names_of(after, list))
             else {
-                return section.child(muted_text(copy::uasset_list_unknown(label)));
+                return section.child(muted_text(copy::uasset_list_unknown(label.as_str())));
             };
             let added = missing_from(after, before);
             let removed = missing_from(before, after);
@@ -115,7 +115,7 @@ impl RenderOnce for UassetCompare {
         let comparable = before_notice.is_none() && after_notice.is_none() && !self.loading();
         let body = match (before_ready, after_ready) {
             (None, None) => {
-                let absent = notices.is_empty().then(|| muted_text(copy::UASSET_ABSENT));
+                let absent = notices.is_empty().then(|| muted_text(copy::UASSET_ABSENT.as_str()));
                 v_flex().flex_1().gap_1().children(absent).children(notices).into_any_element()
             }
             _ => {
@@ -157,8 +157,8 @@ impl RenderOnce for UassetCompare {
                     .child(
                         layout::row(layout::LOOSE)
                             .debug_selector(|| UASSET_TABLE_SELECTOR.to_owned())
-                            .child(field_row(copy::UASSET_CLASS, class))
-                            .child(field_row(copy::UASSET_ENGINE_VERSION, engine_version)),
+                            .child(field_row(copy::UASSET_CLASS.as_str(), class))
+                            .child(field_row(copy::UASSET_ENGINE_VERSION.as_str(), engine_version)),
                     )
                     .children(changes)
                     .into_any_element()

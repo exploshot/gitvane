@@ -51,7 +51,7 @@ impl RepositoryView {
         }
     }
 
-    pub(super) fn undo_unavailable_reason(&self) -> Option<&'static str> {
+    pub(super) fn undo_unavailable_reason(&self) -> Option<::texts::Text> {
         if !matches!(self.state, RepositoryState::Ready(_)) {
             Some(copy::UNDO_UNAVAILABLE)
         } else if let Some(reason) = self.kind().write_refusal() {
@@ -150,7 +150,7 @@ impl RepositoryView {
         self.undo.listing = None;
         let working = self.runtime.mutation_operation(self.path.clone(), operation, converting);
         self.spawn_tracked(
-            if redo { copy::REDO_JOB } else { copy::UNDO_JOB },
+            (if redo { copy::REDO_JOB } else { copy::UNDO_JOB }).as_str(),
             working,
             cx,
             move |view, result, cx| {
@@ -169,7 +169,11 @@ impl RepositoryView {
                                 cx,
                             ),
                             None => view.retry_action(
-                                if redo { copy::UNDO_LABEL } else { copy::REDO_LABEL },
+                                if redo {
+                                    copy::UNDO_LABEL.as_str()
+                                } else {
+                                    copy::REDO_LABEL.as_str()
+                                },
                                 cx,
                                 move |view, cx| {
                                     view.request_undo(step.clone(), opposite.clone(), !redo, cx)

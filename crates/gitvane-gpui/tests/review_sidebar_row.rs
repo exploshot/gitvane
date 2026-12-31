@@ -104,7 +104,7 @@ fn open_review_sidebar_row_matches_the_listed_row() {
         assert!(sidebar.detail.checks.is_some());
         assert_eq!(
             control_block(PullRequestControl::Merge, sidebar, &bar),
-            Some(copy::PR_ACTION_CHECKS_FAILING)
+            Some(copy::PR_ACTION_CHECKS_FAILING.as_str())
         );
         assert!(PullRequestControl::RerunChecks.applies_to(sidebar));
         if listed_facts {
@@ -123,13 +123,13 @@ fn open_review_sidebar_row_matches_the_listed_row() {
     assert_eq!(sidebar.detail.unsuccessful_checks, Some(FAILED_CHECKS));
     assert_eq!(
         control_block(PullRequestControl::Merge, sidebar, &bar),
-        Some(copy::PR_ACTION_CHECKS_FAILING)
+        Some(copy::PR_ACTION_CHECKS_FAILING.as_str())
     );
     let unlisted = ReviewTarget { source: None, ..ReviewTarget::from_row(&listed) };
     let unknown = opened(unlisted, &listed, check_page(Vec::new(), Some(NEXT_CURSOR.to_owned())));
     assert_eq!(
         control_block(PullRequestControl::Merge, unknown.pull_request_row().expect("row"), &bar),
-        Some(copy::PR_ACTION_CHECKS_UNKNOWN)
+        Some(copy::PR_ACTION_CHECKS_UNKNOWN.as_str())
     );
     let mut fork = pull_request(NUMBER, false);
     fork.display.head_branch = Some("topic".to_owned());
@@ -142,12 +142,12 @@ fn open_review_sidebar_row_matches_the_listed_row() {
     });
     let unlisted = ReviewTarget { source: None, ..ReviewTarget::from_row(&listed) };
     let review = opened(unlisted, &listed, checks);
-    assert_eq!(review.checks_empty(), copy::PR_ACTION_CHECKS_FORK);
+    assert_eq!(review.checks_empty(), copy::PR_ACTION_CHECKS_FORK.as_str());
     for row in [&listed, review.pull_request_row().expect("sidebar row")] {
         assert_eq!(row.detail.ci.as_ref().expect("badge").tone, BadgeTone::Neutral);
         assert_eq!(
             control_block(PullRequestControl::Merge, row, &bar),
-            Some(copy::PR_ACTION_CHECKS_FORK)
+            Some(copy::PR_ACTION_CHECKS_FORK.as_str())
         );
     }
     let counted = opened(
@@ -172,7 +172,7 @@ fn a_stale_check_beside_a_passed_one_keeps_the_review_pending() {
     let checks = check_page(vec![concluded(0, "success"), concluded(1, "stale")], None);
     let review = opened(ReviewTarget::from_row(&listed), &listed, checks);
     let ci = review.pull_request_row().and_then(|row| row.detail.ci.as_ref()).expect("check state");
-    assert_eq!(ci.pill.label, copy::PR_CHECKS_RUNNING);
+    assert_eq!(ci.pill.label, copy::PR_CHECKS_RUNNING.as_str());
     assert_eq!(ci.counts.map(|counts| (counts.passed, counts.pending)), Some((1, 1)));
 }
 
@@ -213,12 +213,12 @@ fn a_superseded_failure_is_not_counted() {
 fn a_listed_failure_gives_way_to_the_loaded_checks() {
     let listed = listed_row();
     let target = ReviewTarget::from_row(&listed);
-    assert!(listed.pills.iter().any(|pill| pill.label == copy::PR_CHECKS_FAILED));
+    assert!(listed.pills.iter().any(|pill| pill.label == copy::PR_CHECKS_FAILED.as_str()));
     let passed = ProviderCheck { conclusion: Some("success".to_owned()), ..failed_check(0) };
     let review = opened(target.clone(), &listed, check_page(vec![passed], None));
     let row = review.pull_request_row().expect("sidebar row");
-    assert!(row.pills.iter().any(|pill| pill.label == copy::PR_CHECKS_PASSED));
-    assert!(row.pills.iter().all(|pill| pill.label != copy::PR_CHECKS_FAILED));
+    assert!(row.pills.iter().any(|pill| pill.label == copy::PR_CHECKS_PASSED.as_str()));
+    assert!(row.pills.iter().all(|pill| pill.label != copy::PR_CHECKS_FAILED.as_str()));
 
     let failing = opened(target, &listed, check_page(vec![failed_check(0)], None));
     let ci = failing.pull_request_row().and_then(|row| row.detail.ci.as_ref()).expect("checks");

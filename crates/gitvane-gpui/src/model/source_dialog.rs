@@ -52,8 +52,8 @@ const REMOTE_FIELDS: [SourceField; 5] = [
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum SourceKind {
-        Clone => (copy::CLONE_TITLE, copy::SOURCE_CLONE),
-        Remote => (copy::REMOTE_TITLE, copy::REMOTE_CONNECT),
+        Clone => (copy::CLONE_TITLE.as_str(), copy::SOURCE_CLONE.as_str()),
+        Remote => (copy::REMOTE_TITLE.as_str(), copy::REMOTE_CONNECT.as_str()),
     }
     title: &'static str = 0;
     submit_label: &'static str = 1;
@@ -74,8 +74,8 @@ const TARGET_SLUG_REMOTE: &str = "remote";
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum CloneTarget {
-        Local => (copy::CLONE_TARGET_LOCAL, TARGET_SLUG_LOCAL),
-        Remote => (copy::CLONE_TARGET_REMOTE, TARGET_SLUG_REMOTE),
+        Local => (copy::CLONE_TARGET_LOCAL.as_str(), TARGET_SLUG_LOCAL),
+        Remote => (copy::CLONE_TARGET_REMOTE.as_str(), TARGET_SLUG_REMOTE),
     }
     label: &'static str = 0;
     slug: &'static str = 1;
@@ -95,19 +95,19 @@ pub enum RemoteStep {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum SourceField {
-        Url => (copy::CLONE_URL, symbols::CLONE_URL_PLACEHOLDER, "url"),
+        Url => (copy::CLONE_URL.as_str(), symbols::CLONE_URL_PLACEHOLDER, "url"),
         Destination => (
-            copy::CLONE_DESTINATION,
-            copy::CLONE_DESTINATION_PLACEHOLDER,
+            copy::CLONE_DESTINATION.as_str(),
+            copy::CLONE_DESTINATION_PLACEHOLDER.as_str(),
             "destination",
         ),
-        Host => (copy::REMOTE_HOST, symbols::REMOTE_HOST_PLACEHOLDER, "host"),
-        User => (copy::REMOTE_USER, copy::REMOTE_USER_PLACEHOLDER, "user"),
-        Port => (copy::REMOTE_PORT, copy::REMOTE_PORT_PLACEHOLDER, "port"),
-        Path => (copy::REMOTE_PATH, copy::REMOTE_PATH_PLACEHOLDER, "path"),
-        Label => (copy::REMOTE_LABEL, copy::REMOTE_LABEL_PLACEHOLDER, "label"),
-        Search => (copy::REMOTE_SEARCH, copy::REMOTE_SEARCH_PLACEHOLDER, "search"),
-        Name => (copy::CLONE_NAME, copy::CLONE_NAME_PLACEHOLDER, "name"),
+        Host => (copy::REMOTE_HOST.as_str(), symbols::REMOTE_HOST_PLACEHOLDER, "host"),
+        User => (copy::REMOTE_USER.as_str(), copy::REMOTE_USER_PLACEHOLDER.as_str(), "user"),
+        Port => (copy::REMOTE_PORT.as_str(), copy::REMOTE_PORT_PLACEHOLDER.as_str(), "port"),
+        Path => (copy::REMOTE_PATH.as_str(), copy::REMOTE_PATH_PLACEHOLDER.as_str(), "path"),
+        Label => (copy::REMOTE_LABEL.as_str(), copy::REMOTE_LABEL_PLACEHOLDER.as_str(), "label"),
+        Search => (copy::REMOTE_SEARCH.as_str(), copy::REMOTE_SEARCH_PLACEHOLDER.as_str(), "search"),
+        Name => (copy::CLONE_NAME.as_str(), copy::CLONE_NAME_PLACEHOLDER.as_str(), "name"),
     }
     label: &'static str = 0;
     placeholder: &'static str = 1;
@@ -295,9 +295,15 @@ impl SourceForm {
         };
         match detect_forge(&url, &[]) {
             Ok(target) => match target.kind {
-                ForgeKind::GitHub => copy::clone_hint(copy::CLONE_FORGE_GITHUB, transport),
-                ForgeKind::GitLab => copy::clone_hint(copy::CLONE_FORGE_GITLAB, transport),
-                ForgeKind::Forgejo => copy::clone_hint(copy::CLONE_FORGE_FORGEJO, transport),
+                ForgeKind::GitHub => {
+                    copy::clone_hint(copy::CLONE_FORGE_GITHUB.as_str(), transport.as_str())
+                }
+                ForgeKind::GitLab => {
+                    copy::clone_hint(copy::CLONE_FORGE_GITLAB.as_str(), transport.as_str())
+                }
+                ForgeKind::Forgejo => {
+                    copy::clone_hint(copy::CLONE_FORGE_FORGEJO.as_str(), transport.as_str())
+                }
                 ForgeKind::Unknown => transport.to_owned(),
             },
             Err(_) => copy::clone_hint_forge_unrecognised(transport),
@@ -472,7 +478,9 @@ impl SourceForm {
         let user = self.text(SourceField::User).trim();
         let port = match self.text(SourceField::Port).trim() {
             EMPTY => SSH_CONFIG_PORT,
-            text => text.parse::<u16>().map_err(|_| super::invalid(copy::REMOTE_PORT_INVALID))?,
+            text => text
+                .parse::<u16>()
+                .map_err(|_| super::invalid(copy::REMOTE_PORT_INVALID.as_str()))?,
         };
         let host = self.text(SourceField::Host).trim().to_owned();
         Ok((host, (!user.is_empty()).then(|| user.to_owned()), port))
@@ -593,7 +601,7 @@ impl SourceForm {
     pub fn clone_request(&self) -> Result<RemoteCloneRequest> {
         let name = self.text(SourceField::Name).trim();
         if name.is_empty() || name.contains(PATH_SEPARATOR) {
-            return Err(super::invalid(copy::CLONE_NAME_INVALID));
+            return Err(super::invalid(copy::CLONE_NAME_INVALID.as_str()));
         }
         RemoteCloneRequest::new(
             CloneUrl::try_from(self.text(SourceField::Url).trim().to_owned())?,
@@ -607,11 +615,11 @@ impl SourceForm {
         let violation = |field, message| FieldViolation { field, message };
         let host = self.text(SourceField::Host).trim();
         if !valid_ssh_host(host) {
-            return Err(violation(SourceField::Host, copy::REMOTE_HOST_INVALID));
+            return Err(violation(SourceField::Host, copy::REMOTE_HOST_INVALID.as_str()));
         }
         let user = self.text(SourceField::User).trim();
         if !user.is_empty() && !ssh_label(user, USER_BYTES) {
-            return Err(violation(SourceField::User, copy::REMOTE_USER_INVALID));
+            return Err(violation(SourceField::User, copy::REMOTE_USER_INVALID.as_str()));
         }
         let port = match self.text(SourceField::Port).trim() {
             EMPTY => None,
@@ -619,12 +627,12 @@ impl SourceForm {
                 text.parse::<u16>()
                     .ok()
                     .filter(|port| *port > 0)
-                    .ok_or(violation(SourceField::Port, copy::REMOTE_PORT_INVALID))?,
+                    .ok_or(violation(SourceField::Port, copy::REMOTE_PORT_INVALID.as_str()))?,
             ),
         };
         let path = self.text(SourceField::Path).trim();
         if !is_valid_ssh_absolute_path(path) {
-            return Err(violation(SourceField::Path, copy::REMOTE_PATH_INVALID));
+            return Err(violation(SourceField::Path, copy::REMOTE_PATH_INVALID.as_str()));
         }
         let typed = self.text(SourceField::Label).trim();
         let label = match typed {
@@ -632,7 +640,7 @@ impl SourceForm {
             typed => typed.to_owned(),
         };
         if ProtocolText::try_from(label.clone()).is_err() {
-            return Err(violation(SourceField::Label, copy::REMOTE_LABEL_INVALID));
+            return Err(violation(SourceField::Label, copy::REMOTE_LABEL_INVALID.as_str()));
         }
         Ok(RemoteDraft { host, port, path, user: (!user.is_empty()).then_some(user), label })
     }
@@ -683,14 +691,14 @@ pub fn default_clone_folder(last_used: Option<&str>) -> Result<String> {
         Ok(home) if !home.trim().is_empty() => {
             Ok(format!("{home}{PATH_SEPARATOR}{}", copy::CLONE_DEFAULT_FOLDER))
         }
-        _ => Err(super::invalid(copy::CLONE_HOME_UNAVAILABLE)),
+        _ => Err(super::invalid(copy::CLONE_HOME_UNAVAILABLE.as_str())),
     }
 }
 
 pub fn clone_destination(folder: &str, name: &str) -> Result<CloneDestination> {
     let folder = folder.trim().trim_end_matches(PATH_SEPARATOR);
     if folder.is_empty() {
-        return Err(super::invalid(copy::CLONE_FOLDER_INVALID));
+        return Err(super::invalid(copy::CLONE_FOLDER_INVALID.as_str()));
     }
     CloneDestination::try_from(format!("{folder}{PATH_SEPARATOR}{name}"))
 }

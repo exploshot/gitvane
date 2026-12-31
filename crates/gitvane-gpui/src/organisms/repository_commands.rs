@@ -420,7 +420,7 @@ fn command_panel(
                 .child(state.focusable(
                     secondary_button(
                         COMMAND_CANCEL_ID,
-                        copy::CANCEL,
+                        copy::CANCEL.as_str(),
                         action_click(on_action, CommandAction::Close),
                     ),
                     COMMAND_CANCEL_ID,
@@ -457,7 +457,7 @@ fn submit_buttons(
     }
 }
 
-fn detached_line(panel: &CommandPanelState) -> Option<&'static str> {
+fn detached_line(panel: &CommandPanelState) -> Option<::texts::Text> {
     match (panel.repository.current_branch(), panel.kind) {
         (Some(_), _) | (None, CommandKind::Fetch) => None,
         (None, CommandKind::Pull) => Some(copy::PULL_DETACHED),

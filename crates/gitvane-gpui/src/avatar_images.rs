@@ -84,7 +84,9 @@ pub fn resolve(source: &AvatarSource, cx: &mut App) -> Option<Arc<RenderImage>> 
     match &source.origin {
         AvatarOrigin::Unavailable(reason) => {
             let store = cx.try_global::<AvatarStore>()?.0.clone();
-            store.update(cx, |images, cx| images.report_origin(unavailable_detail(*reason), cx));
+            store.update(cx, |images, cx| {
+                images.report_origin(unavailable_detail(*reason).as_str(), cx)
+            });
             None
         }
         AvatarOrigin::Permitted(hosts) => {
@@ -94,7 +96,7 @@ pub fn resolve(source: &AvatarSource, cx: &mut App) -> Option<Arc<RenderImage>> 
     }
 }
 
-fn unavailable_detail(reason: AvatarUnavailable) -> &'static str {
+fn unavailable_detail(reason: AvatarUnavailable) -> ::texts::Text {
     match reason {
         AvatarUnavailable::ConnectionUnavailable => copy::AVATAR_CONNECTION_UNAVAILABLE,
         AvatarUnavailable::ConnectionUrlInvalid => copy::AVATAR_CONNECTION_URL_INVALID,
@@ -187,7 +189,7 @@ impl AvatarImages {
         match outcome {
             Ok(Fetched::Image { image, bytes }) => self.store(url, image, bytes, cx),
             Ok(Fetched::Unavailable(reason)) => {
-                self.report(hosts.connection_host(), unavailable_detail(reason), cx);
+                self.report(hosts.connection_host(), unavailable_detail(reason).as_str(), cx);
                 self.park(url, Settled::Unavailable);
             }
             Err(_) if attempt < MAX_ATTEMPTS => self.retry(url, hosts, attempt, cx),

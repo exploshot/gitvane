@@ -166,13 +166,13 @@ impl PlanField {
                 .iter()
                 .find(|group| &group.id == id)
                 .map(|group| group.label.clone())
-                .ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_GROUP))?,
+                .ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_GROUP.as_str()))?,
             Self::Step { pr, step } => find_pr(snapshot, pr)?
                 .steps
                 .iter()
                 .find(|known| &known.id == step)
                 .map(|known| known.label.clone())
-                .ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_STEP))?,
+                .ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_STEP.as_str()))?,
             Self::NewGroup(_) | Self::NewStep(_) => String::new(),
         })
     }
@@ -180,7 +180,7 @@ impl PlanField {
     fn edit(&self, typed: &str) -> Result<MultiplanEdit> {
         let typed = typed.trim();
         let text = || match typed {
-            "" => Err(invalid(copy::MULTIPLAN_TEXT_NEEDED)),
+            "" => Err(invalid(copy::MULTIPLAN_TEXT_NEEDED.as_str())),
             text => Ok(text.to_owned()),
         };
         Ok(match self {
@@ -191,7 +191,9 @@ impl PlanField {
                 minutes: match typed {
                     "" => None,
                     minutes => Some(
-                        minutes.parse().map_err(|_| invalid(copy::MULTIPLAN_ESTIMATE_INVALID))?,
+                        minutes
+                            .parse()
+                            .map_err(|_| invalid(copy::MULTIPLAN_ESTIMATE_INVALID.as_str()))?,
                     ),
                 },
             },
@@ -272,7 +274,8 @@ impl MultiplanTab {
     }
 
     pub fn typed_request(&self) -> Result<EditRequest> {
-        let field = self.plan.field().ok_or_else(|| invalid(copy::MULTIPLAN_TEXT_NEEDED))?;
+        let field =
+            self.plan.field().ok_or_else(|| invalid(copy::MULTIPLAN_TEXT_NEEDED.as_str()))?;
         let (id, edits, current) = self.edit_request(vec![field.edit(&self.plan.text)?])?;
         let changed = self
             .plan
@@ -296,7 +299,7 @@ impl MultiplanTab {
             .chosen
             .as_ref()
             .filter(|_| !title.is_empty())
-            .ok_or_else(|| invalid(copy::MULTIPLAN_TEXT_NEEDED))?;
+            .ok_or_else(|| invalid(copy::MULTIPLAN_TEXT_NEEDED.as_str()))?;
         Ok((multiplan.id.clone(), PathBuf::from(path), title.to_owned(), multiplan.revision))
     }
 

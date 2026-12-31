@@ -61,7 +61,7 @@ fn control(cards: &ProviderCards, row: &ManagedRow, action: &ManagedAction) -> A
         ManagedCommand::CopyText(..) => {
             let label = copy::MODEL_ACTION_COPY_LOGIN;
             let hint: Vec<&str> =
-                [Some(label), row.hint.as_deref()].into_iter().flatten().collect();
+                [Some(label.as_str()), row.hint.as_deref()].into_iter().flatten().collect();
             let hint = hint.join(symbols::DOT_SEPARATOR);
             hinted_icon_button(id, IconName::Copy, label, hint, IconButtonKind::Compact, click)
                 .into_any_element()
@@ -232,12 +232,12 @@ fn account_card(cards: &ProviderCards, account: &ManagedRow, glyph: IconName) ->
         let here = format!("{}{MODEL_THIS_COMPUTER_SUFFIX}", account.id);
         let there = format!("{}{MODEL_VIRTUAL_MACHINE_SUFFIX}", account.id);
         let here_about = (
-            copy::MODEL_THIS_COMPUTER,
+            copy::MODEL_THIS_COMPUTER.as_str(),
             IconName::MonitorSmartphone,
             &copy::ABOUT_ROW_MODEL_THIS_COMPUTER,
         );
         let there_about = (
-            copy::MODEL_VIRTUAL_MACHINE,
+            copy::MODEL_VIRTUAL_MACHINE.as_str(),
             IconName::Archive,
             &copy::ABOUT_ROW_MODEL_VIRTUAL_MACHINE,
         );

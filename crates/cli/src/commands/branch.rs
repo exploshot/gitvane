@@ -1,5 +1,6 @@
 use super::git::loss_text;
 use crate::commands::integrate::{self, IntegrateCommand};
+use crate::copy;
 use crate::reply::{Failure, Output, expect_mutation, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
@@ -33,8 +34,6 @@ const HYGIENE_COMMAND: &str = "branch.hygiene";
 const CLEANUP_PROGRESS: &str = "removing branch";
 const HYGIENE_CLASSIFY_COMMAND: &str = "branch.hygiene.classify";
 const HYGIENE_REMOVE_COMMAND: &str = "branch.hygiene.remove";
-const REMOVAL_UNDO_HINT: &str =
-    "Restore the branch with gv undo; removed worktrees are not rebuilt.\n";
 const HYGIENE_REMOVE_ABOUT: &str = "Remove a classified branch and its worktree";
 const REMOVAL_REQUEST_HELP: &str = "JSON request from a branch hygiene report";
 const REMOVAL_BASE_HELP: &str = "Base reference used by the report";
@@ -46,35 +45,6 @@ const DEFAULT_HYGIENE_BASE: &str = "HEAD";
 const INVALID_FRESH_GRACE: &str = "fresh grace must be a duration such as 30s, 10m, or 1h";
 const SECONDS_PER_MINUTE: u64 = 60;
 const SECONDS_PER_HOUR: u64 = 60 * SECONDS_PER_MINUTE;
-pub(crate) const PARTIAL_CREATE_ACTIONS: &str = "created branch; checkout did not complete";
-const LOGICAL_BYTES_UNAVAILABLE: &str = "logical bytes unavailable";
-const CLEANUP_REMOVED: &str = "Removed";
-const CLEANUP_PLANNED: &str = "Would remove";
-const CLEANUP_SKIPPED_BRANCH: &str = "Skipped branch";
-const CLEANUP_SKIPPED: &str = "skipped";
-const CLEANUP_FAILED_BRANCH: &str = "Failed branch";
-const CLEANUP_BRANCH: &str = "branch";
-const CLEANUP_WORKTREE: &str = "worktree";
-const CLEANUP_CAUSE: &str = "cause";
-const CLEANUP_PRESENT: &str = "present";
-const CLEANUP_ABSENT: &str = "absent";
-const CLEANUP_UNAVAILABLE: &str = "unavailable";
-const CLEANUP_REGISTERED_PRESENT: &str = "registered and present";
-const CLEANUP_REGISTERED_ABSENT: &str = "registered and absent";
-const CLEANUP_UNREGISTERED_PRESENT: &str = "unregistered and present";
-const CLEANUP_UNREGISTERED_ABSENT: &str = "unregistered and absent";
-const CLEANUP_REGISTERED_UNKNOWN: &str = "registered; presence unavailable";
-const CLEANUP_UNREGISTERED_UNKNOWN: &str = "unregistered; presence unavailable";
-const CLEANUP_WORKTREE_UNKNOWN: &str = "worktree location unavailable";
-const CLEANUP_STATE_READ_FAILED: &str = "State read failed";
-const CLEANUP_EMPTY: &str = "No branches to clean up\n";
-const CLEANUP_LOGICAL_BYTES: &str = "logical bytes estimated";
-const CLEANUP_MEASUREMENT_FAILED: &str = "Worktree measurement failed";
-const CLEANUP_SUMMARY_FAILED: &str = "failed";
-pub const BLOCKER_WORKTREE_LOCKED: &str = "worktree locked by an agent";
-pub const BLOCKER_REPOSITORY_MUTATION_LEASE: &str =
-    "repository mutation lease held by another operation";
-
 const LIST_COMMAND: &str = "branch.list";
 const LIST_CONTAINED_COMMAND: &str = "branch.list.contained-in-remote";
 const CREATE_COMMAND: &str = "branch.create";
@@ -255,14 +225,14 @@ impl HygieneCleanupResult {
     fn text(&self) -> String {
         let mut lines = Vec::new();
         for change in &self.removed {
-            lines.push(change.line(CLEANUP_REMOVED));
+            lines.push(change.line(false));
         }
         for change in &self.planned {
-            lines.push(change.line(CLEANUP_PLANNED));
+            lines.push(change.line(true));
         }
         for skip in &self.skipped {
             let location = skip.worktree_path.as_ref().map_or_else(String::new, |path| {
-                format!(" ({CLEANUP_WORKTREE} {})", views::sanitize(path))
+                format!(" {}", copy::cleanup_in_worktree(views::sanitize(path)))
             });
             let blocker = skip
                 .blocker
@@ -274,55 +244,54 @@ impl HygieneCleanupResult {
                     paths.iter().map(|path| views::sanitize(path)).collect::<Vec<_>>().join(", ")
                 )
             });
-            lines.push(format!(
-                "{CLEANUP_SKIPPED_BRANCH} {}: {CLEANUP_SKIPPED}: {}{location}{ignored}{blocker}",
+            lines.push(copy::cleanup_skipped_branch(
                 views::sanitize(&skip.branch_name),
-                views::sanitize(&skip.reason)
+                views::sanitize(&skip.reason),
+                format!("{location}{ignored}{blocker}"),
             ));
         }
         for failure in &self.failures {
             let branch_state = match failure.branch_present {
-                Some(true) => CLEANUP_PRESENT,
-                Some(false) => CLEANUP_ABSENT,
-                None => CLEANUP_UNAVAILABLE,
+                Some(true) => copy::CLEANUP_PRESENT,
+                Some(false) => copy::CLEANUP_ABSENT,
+                None => copy::CLEANUP_UNAVAILABLE,
             };
             let worktree_state = match (failure.worktree_registered, failure.worktree_exists) {
-                (Some(true), Some(true)) => CLEANUP_REGISTERED_PRESENT,
-                (Some(true), Some(false)) => CLEANUP_REGISTERED_ABSENT,
-                (Some(false), Some(true)) => CLEANUP_UNREGISTERED_PRESENT,
-                (Some(false), Some(false)) => CLEANUP_UNREGISTERED_ABSENT,
-                (Some(true), None) => CLEANUP_REGISTERED_UNKNOWN,
-                (Some(false), None) => CLEANUP_UNREGISTERED_UNKNOWN,
-                (None, _) => CLEANUP_UNAVAILABLE,
+                (Some(true), Some(true)) => copy::CLEANUP_REGISTERED_PRESENT,
+                (Some(true), Some(false)) => copy::CLEANUP_REGISTERED_ABSENT,
+                (Some(false), Some(true)) => copy::CLEANUP_UNREGISTERED_PRESENT,
+                (Some(false), Some(false)) => copy::CLEANUP_UNREGISTERED_ABSENT,
+                (Some(true), None) => copy::CLEANUP_REGISTERED_UNKNOWN,
+                (Some(false), None) => copy::CLEANUP_UNREGISTERED_UNKNOWN,
+                (None, _) => copy::CLEANUP_UNAVAILABLE,
             };
             let worktree = match &failure.worktree_path {
-                Some(path) => {
-                    format!("{CLEANUP_WORKTREE} {} {worktree_state}", views::sanitize(path))
-                }
-                None => CLEANUP_WORKTREE_UNKNOWN.to_owned(),
+                Some(path) => copy::cleanup_worktree_state(views::sanitize(path), worktree_state),
+                None => copy::CLEANUP_WORKTREE_UNKNOWN.to_owned(),
             };
-            lines.push(format!(
-                "{CLEANUP_FAILED_BRANCH} {}: {CLEANUP_BRANCH} {branch_state}; {worktree}; {CLEANUP_CAUSE}: {}",
+            lines.push(copy::cleanup_failed_branch(
                 views::sanitize(&failure.branch_name),
-                views::sanitize(&failure.cause)
+                branch_state,
+                worktree,
+                views::sanitize(&failure.cause),
             ));
             if let Some(error) = &failure.state_error {
-                lines.push(format!("{CLEANUP_STATE_READ_FAILED}: {}", views::sanitize(error)));
+                lines.push(copy::cleanup_state_read_failed(views::sanitize(error)));
             }
         }
         for (path, error) in &self.measurement_errors {
-            lines.push(format!(
-                "{CLEANUP_MEASUREMENT_FAILED}: {}: {}",
+            lines.push(copy::cleanup_measurement_failed(
                 views::sanitize(path),
-                views::sanitize(error)
+                views::sanitize(error),
             ));
         }
         let mut text = if lines.is_empty() {
-            CLEANUP_EMPTY.to_owned()
+            format!("{}\n", copy::CLEANUP_EMPTY)
         } else {
-            lines.push(format!(
-                "{CLEANUP_REMOVED} {}, {CLEANUP_SKIPPED} {}, {CLEANUP_SUMMARY_FAILED} {}",
-                self.counts.removed, self.counts.skipped, self.counts.failed
+            lines.push(copy::cleanup_summary(
+                self.counts.removed,
+                self.counts.skipped,
+                self.counts.failed,
             ));
             format!("{}\n", lines.join("\n"))
         };
@@ -332,22 +301,25 @@ impl HygieneCleanupResult {
 }
 
 impl CleanupChange {
-    fn line(&self, verb: &str) -> String {
+    fn line(&self, planned: bool) -> String {
         match self {
-            Self::Worktree { worktree_path, logical_bytes_estimate: Some(bytes) } => {
-                format!(
-                    "{verb} {CLEANUP_WORKTREE} {} ({bytes} {CLEANUP_LOGICAL_BYTES})",
-                    views::sanitize(worktree_path)
-                )
-            }
-            Self::Worktree { worktree_path, logical_bytes_estimate: None } => {
-                format!(
-                    "{verb} {CLEANUP_WORKTREE} {} ({LOGICAL_BYTES_UNAVAILABLE})",
-                    views::sanitize(worktree_path)
-                )
+            Self::Worktree { worktree_path, logical_bytes_estimate } => {
+                let path = views::sanitize(worktree_path);
+                let size = match logical_bytes_estimate {
+                    Some(bytes) => copy::cleanup_bytes(bytes),
+                    None => copy::CLEANUP_BYTES_UNAVAILABLE.to_owned(),
+                };
+                match planned {
+                    true => copy::cleanup_planned_worktree(path, size),
+                    false => copy::cleanup_removed_worktree(path, size),
+                }
             }
             Self::Branch { branch_name } => {
-                format!("{verb} {CLEANUP_BRANCH} {}", views::sanitize(branch_name))
+                let name = views::sanitize(branch_name);
+                match planned {
+                    true => copy::cleanup_planned_branch(name),
+                    false => copy::cleanup_removed_branch(name),
+                }
             }
         }
     }
@@ -615,23 +587,23 @@ async fn hygiene_mutation(command: HygieneCommand, target: &Target) -> Result<Ou
                 .mutate(MutationOperation::RemoveBranchAndWorktree { base_ref, request })
                 .await?;
             expect_mutation!(result, RemoveBranchAndWorktree(outcome), HYGIENE_REMOVE_COMMAND);
-            let mut text = format!("Removed branch {}\n", views::sanitize(&outcome.branch_name));
+            let mut text =
+                format!("{}\n", copy::removal_done(views::sanitize(&outcome.branch_name)));
             if let Some(path) = &outcome.removed_worktree_path {
-                text.push_str(&format!("Removed worktree {}\n", views::sanitize(path)));
+                text.push_str(&format!("{}\n", copy::removal_worktree(views::sanitize(path))));
             }
             let undoable =
                 outcome.cleanup_recovery.iter().all(|entry| entry.path != outcome.branch_name);
             if undoable {
-                text.push_str(REMOVAL_UNDO_HINT);
+                text.push_str(&format!("{}\n", copy::REMOVAL_UNDO_HINT));
             }
             for recovery in &outcome.cleanup_recovery {
                 let path = views::sanitize(&recovery.path);
-                text.push_str(&match &recovery.detail {
-                    Some(detail) => {
-                        format!("Needs attention {path}: {}\n", views::sanitize(detail))
-                    }
-                    None => format!("Needs attention {path}\n"),
-                });
+                let line = match &recovery.detail {
+                    Some(detail) => copy::removal_attention_detail(path, views::sanitize(detail)),
+                    None => copy::removal_attention(path),
+                };
+                text.push_str(&format!("{line}\n"));
             }
             Output::new(HYGIENE_REMOVE_COMMAND, &outcome, text)
         }
@@ -648,9 +620,9 @@ fn lease_blocker(
         Failure::Local(
             shared_errors::Error::RepositoryLeaseBusy { .. }
             | shared_errors::Error::RepositoryScopeBusy,
-        ) => Some(BLOCKER_REPOSITORY_MUTATION_LEASE.to_owned()),
+        ) => Some(copy::HYGIENE_BLOCKER_LEASE.to_string()),
         Failure::Local(shared_errors::Error::WorktreeLockedByAgent { .. }) => {
-            Some(BLOCKER_WORKTREE_LOCKED.to_owned())
+            Some(copy::HYGIENE_BLOCKER_LOCKED.to_string())
         }
         _ => None,
     }
@@ -942,13 +914,13 @@ async fn create(
             Ok(_) => {
                 return Ok(output.with_partial_failure(Failure::PartialActions {
                     source: Box::new(result_mismatch(CREATE_COMMAND)),
-                    actions: format!("{PARTIAL_CREATE_ACTIONS}: {}", views::sanitize(&name)),
+                    actions: copy::branch_create_partial(views::sanitize(&name)),
                 }));
             }
             Err(failure) => {
                 return Ok(output.with_partial_failure(Failure::PartialActions {
                     source: Box::new(failure),
-                    actions: format!("{PARTIAL_CREATE_ACTIONS}: {}", views::sanitize(&name)),
+                    actions: copy::branch_create_partial(views::sanitize(&name)),
                 }));
             }
         }

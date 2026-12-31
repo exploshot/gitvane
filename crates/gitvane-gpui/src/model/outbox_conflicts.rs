@@ -89,7 +89,7 @@ impl OutboxList {
     ) -> Option<PullRequestSnapshotOperation> {
         let (asking, operation) = match intent {
             OutboxIntent::Copy(text) => {
-                copy_to_clipboard(text, copy::COPIED_TEXT, cx);
+                copy_to_clipboard(text, copy::COPIED_TEXT.as_str(), cx);
                 return None;
             }
             OutboxIntent::Run(operation) => (None, Some(operation)),
@@ -111,7 +111,7 @@ impl OutboxList {
     }
 }
 
-fn reason_label(reason: OutboxConflictReason) -> &'static str {
+fn reason_label(reason: OutboxConflictReason) -> ::texts::Text {
     match reason {
         OutboxConflictReason::HeadMoved => copy::OUTBOX_REASON_HEAD_MOVED,
         OutboxConflictReason::OutdatedAnchor => copy::OUTBOX_REASON_OUTDATED_ANCHOR,
@@ -151,7 +151,7 @@ fn summary(operation: &OutboxOperation) -> String {
         OutboxOperation::PullRequestAction(_) => Some(copy::OUTBOX_KIND_PULL_REQUEST_ACTION),
         OutboxOperation::ReviewDraft { .. } => Some(copy::OUTBOX_KIND_REVIEW_DRAFT),
     };
-    kind.into_iter().chain(text(operation)).collect::<Vec<_>>().join("\n")
+    kind.map(|text| text.as_str()).into_iter().chain(text(operation)).collect::<Vec<_>>().join("\n")
 }
 
 fn actions(entry: &OutboxEntry, asking: bool) -> Vec<(OutboxIntent, &'static str)> {
@@ -163,18 +163,18 @@ fn actions(entry: &OutboxEntry, asking: bool) -> Vec<(OutboxIntent, &'static str
     };
     if asking {
         return vec![
-            (OutboxIntent::Run(discard), copy::OUTBOX_DISCARD),
-            (OutboxIntent::KeepEntry, copy::OUTBOX_KEEP),
+            (OutboxIntent::Run(discard), copy::OUTBOX_DISCARD.as_str()),
+            (OutboxIntent::KeepEntry, copy::OUTBOX_KEEP.as_str()),
         ];
     }
     let copied = text(&entry.operation)
-        .map(|body| (OutboxIntent::Copy(body.to_owned()), copy::OUTBOX_COPY_TEXT));
+        .map(|body| (OutboxIntent::Copy(body.to_owned()), copy::OUTBOX_COPY_TEXT.as_str()));
     let mut actions: Vec<_> = copied.into_iter().collect();
     if matches!(entry.state, OutboxState::Conflict(_)) {
         if entry.operation.is_anchored() {
             for (resolution, label) in [
-                (OutboxAnchorResolution::ReAnchor, copy::OUTBOX_RE_ANCHOR),
-                (OutboxAnchorResolution::SendAsGeneral, copy::OUTBOX_SEND_AS_GENERAL),
+                (OutboxAnchorResolution::ReAnchor, copy::OUTBOX_RE_ANCHOR.as_str()),
+                (OutboxAnchorResolution::SendAsGeneral, copy::OUTBOX_SEND_AS_GENERAL.as_str()),
             ] {
                 let resolve = PullRequestSnapshotOperation::OutboxResolve {
                     pull_request_id: pull_request_id.clone(),
@@ -188,9 +188,10 @@ fn actions(entry: &OutboxEntry, asking: bool) -> Vec<(OutboxIntent, &'static str
             pull_request_id: pull_request_id.clone(),
             idempotency_key: idempotency_key.clone(),
         };
-        actions.push((OutboxIntent::Run(retry), copy::OUTBOX_RETRY));
+        actions.push((OutboxIntent::Run(retry), copy::OUTBOX_RETRY.as_str()));
     }
-    actions.push((OutboxIntent::AskDiscard(idempotency_key.clone()), copy::OUTBOX_DISCARD));
+    actions
+        .push((OutboxIntent::AskDiscard(idempotency_key.clone()), copy::OUTBOX_DISCARD.as_str()));
     actions
 }
 
@@ -214,7 +215,7 @@ fn entry_view(entry: &OutboxEntry, asking: Option<&str>) -> Option<OutboxConflic
     Some(OutboxConflictView {
         idempotency_key: entry.idempotency_key.clone(),
         summary: summary(&entry.operation),
-        reason: if asking { question } else { reason },
+        reason: if asking { question.as_str() } else { reason.as_str() },
         review: matches!(entry.operation, OutboxOperation::Review(_)),
         actions: actions(entry, asking),
     })

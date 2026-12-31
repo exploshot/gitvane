@@ -1,5 +1,6 @@
 use std::io::{self, Write};
 
+use crate::copy;
 use crate::reply::{Failure, Output, expect_read};
 use crate::target::Target;
 use crate::views;
@@ -11,10 +12,8 @@ use workspace_runtime::reads::ReadOperation;
 const LIST_COMMAND: &str = "undo.list";
 const UNDO_COMMAND: &str = "undo";
 const REDO_COMMAND: &str = "redo";
-const CONFIRM_PROMPT: &str = "Commits are on remote-tracking refs from the last fetch. They stay there; the branch may be behind. This does not push. Type yes to continue: ";
 const CONFIRM_REQUIRED: &str = "published commits require --yes in scripts";
 const PROMPT_OPERATION: &str = "undo_confirmation";
-const KEPT_STASH_NOTE: &str = "Switch stash kept";
 
 pub async fn run(
     target: &Target,
@@ -72,7 +71,7 @@ pub async fn run(
             super::history::require_terminal(CONFIRM_REQUIRED)?;
             let mut stderr = io::stderr().lock();
             writeln!(stderr, "{remotes:?}").map_err(prompt_error)?;
-            stderr.write_all(CONFIRM_PROMPT.as_bytes()).map_err(prompt_error)?;
+            write!(stderr, "{} ", copy::ASK_UNDO_PUBLISHED).map_err(prompt_error)?;
             stderr.flush().map_err(prompt_error)?;
             drop(stderr);
             super::history::read_confirmation(io::stdin().lock())?;
@@ -95,7 +94,7 @@ pub async fn run(
     .to_owned();
     text.push('\n');
     if let Some(stash) = &outcome.kept_stash {
-        text.push_str(&format!("{KEPT_STASH_NOTE}: {}\n", views::sanitize(stash)));
+        text.push_str(&format!("{}\n", copy::undo_kept_stash(views::sanitize(stash))));
     }
     for warning in &outcome.warnings {
         text.push_str(&views::sanitize(warning));

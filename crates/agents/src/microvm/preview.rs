@@ -59,9 +59,6 @@ const DEFAULT_STOP_GRACE: Duration = Duration::from_secs(5);
 const PREVIEW_COMMAND_COUNT: usize = 2;
 const LOG_CAPACITY_BYTES: usize = PREVIEW_COMMAND_COUNT * MAX_OUTPUT_BYTES;
 const SINGLE_LINK: u64 = 1;
-const VARIABLE_UNSET: &str = "gitvane: the repository gives no value to the variable ";
-const STATE_REUSED: &str = "gitvane: the prepared state is reused, the install step is skipped\n";
-const STATE_NOT_KEPT: &str = "gitvane: the prepared state was not kept: ";
 const PREVIEW_SHARE_PREFIX: &str = "gitvane-preview-";
 const PREVIEW_DIRECTORY_VARIABLE: &str = "GITVANE_PREVIEW_DIRECTORY";
 const USER_LAYER_LEFT_OUT: &str =
@@ -528,10 +525,11 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             locked(&state).push_host_line(USER_LAYER_LEFT_OUT);
         }
         if reused {
-            locked(&state).push_host_line(STATE_REUSED);
+            locked(&state).push_host_line(&format!("{}\n", texts::errors::PREVIEW_STATE_REUSED));
         }
         for name in frontend.iter().flat_map(|frontend| &frontend.unset) {
-            locked(&state).push_host_line(&format!("{VARIABLE_UNSET}{name}\n"));
+            locked(&state)
+                .push_host_line(&format!("{}\n", texts::errors::preview_variable_unset(name)));
         }
         let egress = match reused {
             true => Ok(None),
@@ -1015,7 +1013,8 @@ fn launch_tasks(
     if let (Some(watch), Some(slot)) = (&services_watch, slot)
         && let Err(error) = keep_state(watch, scratch, slot, stopped)
     {
-        locked(state).push_host_line(&format!("{STATE_NOT_KEPT}{error}\n"));
+        locked(state)
+            .push_host_line(&format!("{}\n", texts::errors::preview_state_not_kept(error)));
     }
     let start_environment = frontend
         .iter()

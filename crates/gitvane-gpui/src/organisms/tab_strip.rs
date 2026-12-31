@@ -236,7 +236,7 @@ fn open_button(open: bool, opening: bool, on_action: &ActionHandler<ChromeAction
         action_press(on_action, ChromeAction::ToggleSourceMenu),
     )
     .debug_selector(|| SOURCE_MENU_ID.to_owned())
-    .hint(copy::SOURCE_MENU);
+    .hint(copy::SOURCE_MENU.as_str());
     let opener = action_click(on_action, ChromeAction::ToggleSourceMenu);
     let chevron = open_on_arrows(chevron, open, opener);
     let dismiss = Rc::clone(on_action);
@@ -266,7 +266,7 @@ fn search_trigger(hint: Option<SharedString>) -> Stateful<Div> {
                 .type_primary()
                 .text_color(rgb(palette.text_secondary))
                 .child(icon(IconName::Search, palette.text_secondary))
-                .child(layout::flexible().truncate().child(copy::SEARCH_TRIGGER))
+                .child(layout::flexible().truncate().child(copy::SEARCH_TRIGGER.as_str()))
                 .children(hint.map(|hint| {
                     div().flex_none().font_family(theme::MONO_FONT_FAMILY).child(hint)
                 })),
@@ -274,11 +274,11 @@ fn search_trigger(hint: Option<SharedString>) -> Stateful<Div> {
             press(|_, window, cx| window.dispatch_action(Box::new(OpenCommandPalette), cx)),
         ),
         Role::Button,
-        copy::SEARCH_TRIGGER,
+        copy::SEARCH_TRIGGER.as_str(),
     )
     .when_some(shortcut, |trigger, shortcut| trigger.aria_keyshortcuts(shortcut))
     .debug_selector(|| SEARCH_TRIGGER_ID.to_owned())
-    .hint(copy::SEARCH_TRIGGER)
+    .hint(copy::SEARCH_TRIGGER.as_str())
 }
 
 pub fn tab_strip(

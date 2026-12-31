@@ -17,7 +17,7 @@ use crate::flow_execution::{
 
 pub const FLOW_SCHEMA_VERSION: u32 = 1;
 pub const RELEASE_FLOW_ID: &str = "release";
-const RELEASE_FLOW_NAME: &str = "Release";
+pub const RELEASE_FLOW_NAME: &str = "Release";
 const RELEASE_REMOTE: &str = "origin";
 const RELEASE_SOURCE_BRANCH: &str = "dev";
 const RELEASE_STAGE_BRANCH: &str = "staging";
@@ -507,7 +507,7 @@ fn promotion(from: &str, to: &str) -> FlowReleaseSettings {
     }
 }
 
-const BUILTIN_STEP_NAMES: [(&str, &str); 9] = [
+pub const BUILTIN_STEP_NAMES: [(&str, &str); 9] = [
     ("package", "Task received"),
     ("plan", "Plan the tasks"),
     ("implement", "Do the work"),
@@ -518,7 +518,7 @@ const BUILTIN_STEP_NAMES: [(&str, &str); 9] = [
     ("integrate", "Test and merge"),
     ("cleanup", "Tidy up"),
 ];
-const RELEASE_STEP_NAMES: [(&str, &str); 7] = [
+pub const RELEASE_STEP_NAMES: [(&str, &str); 7] = [
     ("package", "Task received"),
     ("fetch", "Update from the server"),
     ("staging", "Move branch forward"),

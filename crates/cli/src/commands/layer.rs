@@ -1,4 +1,5 @@
 use crate::GlobalArgs;
+use crate::copy;
 use crate::live_client;
 use crate::reply::{Failure, Output, expect_variant, settle_live};
 use base64::Engine;
@@ -40,7 +41,6 @@ const REMOVE_ALL_HELP: &str = "Remove the base and every optional guest layer";
 const MISSING_NAME: &str = "layer name is required";
 const IMPORT_INTERRUPTED: &str = "guest layer import was interrupted";
 const IMPORT_READ_OPERATION: &str = "guest_layer_import_read";
-const STAGING_RETAINED: &str = "guest layer import staging was kept on the daemon and is reclaimed by the next import or prune";
 const BUILD_ABOUT: &str = "Build an unsupported, unverified user guest layer";
 const PACKAGES_HELP: &str = "Nixpkgs attributes to include";
 const FLAKE_HELP: &str = "Pinned nixpkgs flake attribute, such as nixpkgs#ripgrep";
@@ -205,7 +205,7 @@ async fn import_daemon(
     let imported = import_names(&session, &source, &names).await;
     let closed = session.close().await;
     let ((statuses, retained), warning) = settle_live(imported, closed)?;
-    let warning = warning.or(retained.then(|| STAGING_RETAINED.to_owned()));
+    let warning = warning.or(retained.then(|| copy::LAYER_STAGING_RETAINED.to_owned()));
     let text = installed_text(&statuses);
     Ok(Output::new(IMPORT_COMMAND, &statuses, text)?.with_warning(warning))
 }

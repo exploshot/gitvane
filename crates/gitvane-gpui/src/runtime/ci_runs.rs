@@ -84,7 +84,7 @@ impl RepositoryRuntime {
                 )
                 .await
             {
-                report_fault(&faults, copy::STORED_COPY_WRITE_FAILED, error)?;
+                report_fault(&faults, copy::STORED_COPY_WRITE_FAILED.as_str(), error)?;
             }
             Ok(fetched)
         })
@@ -112,7 +112,7 @@ impl RepositoryRuntime {
                 )
                 .await
             {
-                report_fault(&faults, copy::STORED_COPY_WRITE_FAILED, error)?;
+                report_fault(&faults, copy::STORED_COPY_WRITE_FAILED.as_str(), error)?;
             }
             Ok(read)
         })
@@ -135,7 +135,7 @@ impl RepositoryRuntime {
             let stored = match loaded {
                 Ok(stored) => stored,
                 Err(error) => {
-                    report_fault(&faults, copy::STORED_COPY_READ_FAILED, error)?;
+                    report_fault(&faults, copy::STORED_COPY_READ_FAILED.as_str(), error)?;
                     None
                 }
             };
@@ -166,7 +166,7 @@ impl RepositoryRuntime {
                         if let Err(error) =
                             stored_reads::keep(sql, service, &repository, &item, kept).await
                         {
-                            report_fault(&faults, copy::STORED_COPY_WRITE_FAILED, error)?;
+                            report_fault(&faults, copy::STORED_COPY_WRITE_FAILED.as_str(), error)?;
                         }
                     }
                     Ok(log)
@@ -174,7 +174,7 @@ impl RepositoryRuntime {
                 Err(error) => match stored {
                     Some(stored) => {
                         let log = stored_job_log(stored, Some(&error))?;
-                        report_fault(&faults, copy::CI_LOAD_FAILED, error)?;
+                        report_fault(&faults, copy::CI_LOAD_FAILED.as_str(), error)?;
                         Ok(log)
                     }
                     None => Err(error),

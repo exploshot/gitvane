@@ -57,10 +57,10 @@ pub fn sequence_abort(
 ) -> AnyElement {
     modal_around(discard_confirmation(
         SEQUENCE_ABORT_CONFIRMATION,
-        copy::SEQUENCE_ABORT_TITLE,
+        copy::SEQUENCE_ABORT_TITLE.as_str(),
         kind.job_label(),
-        copy::SEQUENCE_ABORT_WARNING,
-        copy::REBASE_ABORT_CONFIRM,
+        copy::SEQUENCE_ABORT_WARNING.as_str(),
+        copy::REBASE_ABORT_CONFIRM.as_str(),
         Box::new(action_click(on_action, OperationAction::ConfirmAbort)),
         Box::new(action_click(on_action, OperationAction::CancelAbort)),
     ))
@@ -130,7 +130,10 @@ pub fn integration_dialog(
                 .child(text_action(
                     integration_choice_id(slug),
                     if chosen {
-                        copy::marked(symbols::MARK_DONE, integration_label(option.operation))
+                        copy::marked(
+                            symbols::MARK_DONE,
+                            integration_label(option.operation).as_str(),
+                        )
                     } else {
                         integration_label(option.operation).to_owned()
                     },
@@ -161,7 +164,7 @@ pub fn integration_dialog(
         ))
         .child(text_action(
             INTEGRATION_CANCEL_ID,
-            copy::CANCEL,
+            copy::CANCEL.as_str(),
             press(action_click(on_action, OperationAction::CloseIntegration)),
         ));
     modal(INTEGRATION_DIALOG_SELECTOR, focus)
@@ -219,7 +222,7 @@ fn session_block(
         vec![
             text_action(
                 session_resume_id(row.index),
-                copy::RESUME,
+                copy::RESUME.as_str(),
                 press(action_click(on_action, OperationAction::Resume(row.index))),
             )
             .into_any_element(),
@@ -237,10 +240,10 @@ fn session_block(
         (confirming == Some(row.index)).then(|| {
             modal_around(discard_confirmation(
                 SESSION_ABORT_CONFIRMATION,
-                copy::SESSION_ABORT_TITLE,
+                copy::SESSION_ABORT_TITLE.as_str(),
                 &row.label,
-                copy::SESSION_ABORT_WARNING,
-                copy::REBASE_ABORT_CONFIRM,
+                copy::SESSION_ABORT_WARNING.as_str(),
+                copy::REBASE_ABORT_CONFIRM.as_str(),
                 Box::new(action_click(on_action, OperationAction::ConfirmSessionAbort)),
                 Box::new(action_click(on_action, OperationAction::CancelSessionAbort)),
             ))
@@ -252,21 +255,23 @@ fn session_block(
 fn case_copy(case: ConflictCase) -> (&'static str, &'static str, BadgeTone) {
     match case {
         ConflictCase::BothModified => (
-            copy::CONFLICT_CASE_BOTH_MODIFIED,
-            copy::CONFLICT_DETAIL_BOTH_MODIFIED,
+            copy::CONFLICT_CASE_BOTH_MODIFIED.as_str(),
+            copy::CONFLICT_DETAIL_BOTH_MODIFIED.as_str(),
             BadgeTone::Info,
         ),
-        ConflictCase::AddAdd => {
-            (copy::CONFLICT_CASE_ADD_ADD, copy::CONFLICT_DETAIL_ADD_ADD, BadgeTone::Warning)
-        }
+        ConflictCase::AddAdd => (
+            copy::CONFLICT_CASE_ADD_ADD.as_str(),
+            copy::CONFLICT_DETAIL_ADD_ADD.as_str(),
+            BadgeTone::Warning,
+        ),
         ConflictCase::ModifyDelete => (
-            copy::CONFLICT_CASE_MODIFY_DELETE,
-            copy::CONFLICT_DETAIL_MODIFY_DELETE,
+            copy::CONFLICT_CASE_MODIFY_DELETE.as_str(),
+            copy::CONFLICT_DETAIL_MODIFY_DELETE.as_str(),
             BadgeTone::Danger,
         ),
         ConflictCase::DeleteModify => (
-            copy::CONFLICT_CASE_DELETE_MODIFY,
-            copy::CONFLICT_DETAIL_DELETE_MODIFY,
+            copy::CONFLICT_CASE_DELETE_MODIFY.as_str(),
+            copy::CONFLICT_DETAIL_DELETE_MODIFY.as_str(),
             BadgeTone::Danger,
         ),
     }
@@ -348,13 +353,13 @@ fn take_buttons<'a>(
 
 fn hunk_state_label<'a>(state: HunkState, ours: &'a str, theirs: &'a str) -> &'a str {
     match state {
-        HunkState::Unresolved => copy::CONFLICT_STATE_UNRESOLVED,
+        HunkState::Unresolved => copy::CONFLICT_STATE_UNRESOLVED.as_str(),
         HunkState::Ours => ours,
         HunkState::Theirs => theirs,
-        HunkState::Both => copy::CONFLICT_STATE_BOTH,
-        HunkState::Neither => copy::CONFLICT_STATE_NEITHER,
-        HunkState::Lines => copy::CONFLICT_STATE_LINES,
-        HunkState::Edited => copy::CONFLICT_STATE_EDITED,
+        HunkState::Both => copy::CONFLICT_STATE_BOTH.as_str(),
+        HunkState::Neither => copy::CONFLICT_STATE_NEITHER.as_str(),
+        HunkState::Lines => copy::CONFLICT_STATE_LINES.as_str(),
+        HunkState::Edited => copy::CONFLICT_STATE_EDITED.as_str(),
     }
 }
 
@@ -610,7 +615,7 @@ fn recovery_block(
         controls.push(
             text_action(
                 recovery_close_id(row.index),
-                copy::OPS_CLOSE,
+                copy::OPS_CLOSE.as_str(),
                 press(action_click(on_action, OperationAction::CloseRecovery(row.index))),
             )
             .into_any_element(),
@@ -622,10 +627,10 @@ fn recovery_block(
         .children((confirming == Some(row.index)).then(|| {
             modal_around(discard_confirmation(
                 REBASE_ABORT_CONFIRMATION,
-                copy::REBASE_ABORT_TITLE,
+                copy::REBASE_ABORT_TITLE.as_str(),
                 &row.label,
-                copy::REBASE_ABORT_WARNING,
-                copy::REBASE_ABORT_CONFIRM,
+                copy::REBASE_ABORT_WARNING.as_str(),
+                copy::REBASE_ABORT_CONFIRM.as_str(),
                 Box::new(action_click(on_action, OperationAction::ConfirmRecoverAbort)),
                 Box::new(action_click(on_action, OperationAction::CancelRecoverAbort)),
             ))
@@ -737,7 +742,7 @@ pub fn conflicts_panel(
             .child(layout::row(layout::LOOSE).child(conflict_submit(model, on_action)).child(
                 text_action(
                     CONFLICTS_CLOSE_ID,
-                    copy::OPS_CLOSE,
+                    copy::OPS_CLOSE.as_str(),
                     press(action_click(on_action, OperationAction::CloseConflicts)),
                 ),
             ));
@@ -754,10 +759,10 @@ pub fn conflicts_panel(
         }),
     );
     let result_pane = match result_field {
-        Some(field) => conflict_editor_pane(copy::CONFLICT_RESULT, field),
+        Some(field) => conflict_editor_pane(copy::CONFLICT_RESULT.as_str(), field),
         None => conflict_pane(
             conflict_pane_id(CONFLICT_PANE_RESULT_SLUG),
-            copy::CONFLICT_RESULT,
+            copy::CONFLICT_RESULT.as_str(),
             selected.result(),
             &scrolls.result,
         ),
@@ -765,7 +770,7 @@ pub fn conflicts_panel(
     let ancestor = model.ancestor_shown().then(|| {
         conflict_pane(
             conflict_pane_id(CONFLICT_PANE_ANCESTOR_SLUG),
-            copy::CONFLICT_ANCESTOR,
+            copy::CONFLICT_ANCESTOR.as_str(),
             Some(selected.shown_ancestor()),
             &scrolls.ancestor,
         )
@@ -837,7 +842,7 @@ pub fn conflicts_panel(
                 .ml_auto()
                 .child(text_action(
                     CONFLICTS_CLOSE_ID,
-                    copy::OPS_CLOSE,
+                    copy::OPS_CLOSE.as_str(),
                     press(action_click(on_action, OperationAction::CloseConflicts)),
                 ))
                 .child(conflict_submit(model, on_action)),
@@ -878,9 +883,9 @@ pub fn conflicts_leave_modal(
     on_action: &ActionHandler<OperationAction>,
 ) -> AnyElement {
     let text = ManagementConfirmation {
-        title: copy::CONFLICTS_LEAVE_TITLE,
-        warning: copy::CONFLICTS_LEAVE_WARNING,
-        confirm: copy::CONFLICTS_LEAVE_CONFIRM,
+        title: copy::CONFLICTS_LEAVE_TITLE.as_str(),
+        warning: copy::CONFLICTS_LEAVE_WARNING.as_str(),
+        confirm: copy::CONFLICTS_LEAVE_CONFIRM.as_str(),
         subject: String::new(),
     };
     modal(CONFLICTS_LEAVE_MODAL_SELECTOR, focus)
@@ -1063,7 +1068,7 @@ pub fn rebase_panel(
                 .child(
                     secondary_button(
                         REBASE_CANCEL_ID,
-                        copy::CANCEL,
+                        copy::CANCEL.as_str(),
                         action_click(on_action, OperationAction::CancelRebase),
                     )
                     .debug_selector(|| REBASE_CANCEL_ID.to_owned()),
@@ -1158,7 +1163,7 @@ pub fn git_undo_modal(
         .actions(
             secondary_button(
                 GIT_UNDO_CANCEL_ID,
-                copy::CANCEL,
+                copy::CANCEL.as_str(),
                 action_click(on_action, OperationAction::CancelUndo),
             ),
             button(

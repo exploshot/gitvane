@@ -1,3 +1,4 @@
+use crate::copy;
 use crate::parse_text;
 use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
@@ -29,12 +30,6 @@ const REBASE_SESSION_REQUIRED: &str = "a paused rebase session is required";
 const CONFIRM_REQUIRED: &str = "pass --confirm after inspecting the integration preview";
 const DEFAULT_MOVED_OFFSET: u32 = 0;
 const DEFAULT_MOVED_LIMIT: u32 = 100;
-const EMPTY_SESSIONS: &str = "No branch integration sessions\n";
-const EMPTY_CONFLICTS: &str = "No branch integration conflicts\n";
-const SESSION_CONFLICTED: &str = " (conflicted)";
-const SESSION_READY: &str = " (ready to continue)";
-const SESSION_UNAVAILABLE: &str = " (unavailable)";
-const NO_RESOLVED_PATHS: &str = "none";
 
 crate::value_enum! {
     pub enum IntegrationKind => BranchIntegrationOperation {
@@ -212,19 +207,19 @@ async fn preview(
 }
 
 fn preview_text(preview: &BranchIntegrationPreview, now: i64) -> String {
-    let mut text = format!(
-        "Integrate {} at {}\n",
+    let title = copy::integrate_title(
         views::sanitize(&preview.source_ref),
-        views::sanitize(&preview.source_oid)
+        views::sanitize(&preview.source_oid),
     );
+    let mut text = format!("{title}\n");
     for candidate in &preview.candidates {
         let merge = match &candidate.blocked_reason {
-            Some(reason) => format!("blocked: {reason:?}"),
-            None => "available".to_owned(),
+            Some(reason) => copy::integrate_blocked(format!("{reason:?}")),
+            None => copy::INTEGRATE_AVAILABLE.to_owned(),
         };
         let rebase = match &candidate.rebase_reason {
-            Some(reason) => format!("blocked: {reason:?}"),
-            None => "available".to_owned(),
+            Some(reason) => copy::integrate_blocked(format!("{reason:?}")),
+            None => copy::INTEGRATE_AVAILABLE.to_owned(),
         };
         let rebase = match candidate
             .remote_rewrite
@@ -239,20 +234,21 @@ fn preview_text(preview: &BranchIntegrationPreview, now: i64) -> String {
             Some(warning) => format!("{rebase}. {warning}"),
             None => rebase,
         };
-        text.push_str(&format!(
-            "{} at {}: fast-forward {}, merge {}, rebase {} ({} source commits, {} target commits)\n",
+        let fast_forward = if candidate.fast_forward && candidate.blocked_reason.is_none() {
+            copy::INTEGRATE_AVAILABLE
+        } else {
+            copy::INTEGRATE_UNAVAILABLE
+        };
+        let line = copy::integrate_candidate(
             views::sanitize(&candidate.target_ref),
             views::sanitize(&candidate.target_oid),
-            if candidate.fast_forward && candidate.blocked_reason.is_none() {
-                "available"
-            } else {
-                "unavailable"
-            },
+            fast_forward,
             views::sanitize(&merge),
             views::sanitize(&rebase),
             candidate.source_commit_count,
-            candidate.target_commit_count
-        ));
+            candidate.target_commit_count,
+        );
+        text.push_str(&format!("{line}\n"));
     }
     text
 }
@@ -311,7 +307,7 @@ where
         listed.push(ListedSession { session, conflict_state });
     }
     if listed.is_empty() {
-        text.push_str(EMPTY_SESSIONS);
+        text.push_str(&format!("{}\n", copy::INTEGRATE_NO_SESSIONS));
     }
     Output::new(SESSIONS_COMMAND, &listed, text)
 }
@@ -320,19 +316,19 @@ fn session_text(
     session: &BranchIntegrationSession,
     conflict_state: &SessionConflictState,
 ) -> String {
-    let suffix = match conflict_state {
-        SessionConflictState::Ready => SESSION_READY,
-        SessionConflictState::Conflicted { .. } => SESSION_CONFLICTED,
-        SessionConflictState::Unavailable => SESSION_UNAVAILABLE,
+    let state = match conflict_state {
+        SessionConflictState::Ready => copy::INTEGRATE_READY,
+        SessionConflictState::Conflicted { .. } => copy::INTEGRATE_CONFLICTED,
+        SessionConflictState::Unavailable => copy::INTEGRATE_SESSION_UNAVAILABLE,
     };
-    format!(
-        "{:?} {} into {} at {}{}\n",
-        session.request.operation,
+    let line = copy::integrate_session(
+        format!("{:?}", session.request.operation),
         views::sanitize(&session.request.source_ref),
         views::sanitize(&session.request.target_ref),
         views::sanitize(&session.worktree_path),
-        suffix
-    )
+        state,
+    );
+    format!("{line}\n")
 }
 
 async fn current_session(target: &Target, json: &str) -> Result<BranchIntegrationSession, Failure> {
@@ -369,7 +365,7 @@ async fn moved(
         .await?;
     expect_read!(result, BranchIntegrationMovedCommits(ids), MOVED_COMMAND);
     let text = if ids.is_empty() {
-        "No moved commits\n".to_owned()
+        format!("{}\n", copy::INTEGRATE_NO_MOVED)
     } else {
         format!("{}\n", ids.iter().map(|id| views::sanitize(id)).collect::<Vec<_>>().join("\n"))
     };
@@ -400,12 +396,13 @@ async fn remaining_conflicts(
 
 fn conflicts_text(conflicts: &[MergeConflict]) -> String {
     if conflicts.is_empty() {
-        return EMPTY_CONFLICTS.to_owned();
+        return format!("{}\n", copy::INTEGRATE_NO_CONFLICTS);
     }
     conflicts
         .iter()
         .map(|conflict| {
-            format!("{}: {} hunks\n", views::sanitize(&conflict.path), conflict.hunks.len())
+            let path = views::sanitize(&conflict.path);
+            format!("{}\n", copy::integrate_hunks(path, conflict.hunks.len()))
         })
         .collect::<String>()
 }
@@ -428,14 +425,12 @@ async fn resolve(
         })
         .await?;
     expect_mutation!(result, ResolveBranchIntegrationConflicts(()), RESOLVE_COMMAND);
-    let text = format!(
-        "Resolved paths: {}\n",
-        if resolved_paths.is_empty() {
-            NO_RESOLVED_PATHS.to_owned()
-        } else {
-            resolved_paths.iter().map(|path| views::sanitize(path)).collect::<Vec<_>>().join(", ")
-        }
-    );
+    let paths = if resolved_paths.is_empty() {
+        copy::INTEGRATE_NONE.to_owned()
+    } else {
+        resolved_paths.iter().map(|path| views::sanitize(path)).collect::<Vec<_>>().join(", ")
+    };
+    let text = format!("{}\n", copy::integrate_resolved(paths));
     let receipt = ResolutionReceipt { session, resolved_paths };
     Output::new(RESOLVE_COMMAND, &receipt, text)
 }
@@ -468,7 +463,7 @@ async fn abort_merge(
     Output::new(
         ABORT_MERGE_COMMAND,
         &SessionReceipt { session, state: "aborted" },
-        "Branch integration merge aborted\n".to_owned(),
+        format!("{}\n", copy::INTEGRATE_MERGE_ABORTED),
     )
 }
 
@@ -513,7 +508,7 @@ async fn abort_rebase(
     Output::new(
         ABORT_REBASE_COMMAND,
         &SessionReceipt { session, state: "aborted" },
-        "Branch integration rebase aborted\n".to_owned(),
+        format!("{}\n", copy::INTEGRATE_REBASE_ABORTED),
     )
 }
 
@@ -521,33 +516,35 @@ fn outcome_output(
     command: &'static str,
     outcome: BranchIntegrationOutcome,
 ) -> Result<Output, Failure> {
-    let mut text = match &outcome {
+    let line = match &outcome {
         BranchIntegrationOutcome::Applied {
             branch_ref,
             previous_oid,
             result_oid,
             moved_commits,
             ..
-        } => format!(
-            "Integrated {}: {} -> {} ({} moved commits)\n",
+        } => copy::integrate_applied(
             views::sanitize(branch_ref),
             views::sanitize(previous_oid),
             views::sanitize(result_oid),
-            moved_commits
+            moved_commits,
         ),
-        BranchIntegrationOutcome::Conflicted { worktree_path, paths, pause, .. } => format!(
-            "Integration paused at {}: {} conflicts{}\n",
-            views::sanitize(worktree_path),
-            paths.len(),
-            if pause.is_some() { " (rebase paused)" } else { " (merge paused)" }
-        ),
+        BranchIntegrationOutcome::Conflicted { worktree_path, paths, pause, .. } => {
+            let paused: fn(String, usize) -> String = if pause.is_some() {
+                copy::integrate_paused_rebase
+            } else {
+                copy::integrate_paused_merge
+            };
+            paused(views::sanitize(worktree_path), paths.len())
+        }
     };
+    let mut text = format!("{line}\n");
     if let Some(leftover) = outcome.leftover() {
-        text.push_str(&format!(
-            "The working files at {} were not cleaned up: {}\n",
+        let line = copy::integrate_leftover(
             views::sanitize(&leftover.worktree_path),
-            views::sanitize(&leftover.reason)
-        ));
+            views::sanitize(&leftover.reason),
+        );
+        text.push_str(&format!("{line}\n"));
     }
     let output = Output::new(command, &outcome, text)?;
     if matches!(outcome, BranchIntegrationOutcome::Conflicted { .. }) {

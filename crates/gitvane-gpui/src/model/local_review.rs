@@ -63,9 +63,9 @@ pub enum MergeChoice {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum LocalReviewField {
-        Head => (copy::LOCAL_REVIEW_HEAD_LABEL, copy::LOCAL_REVIEW_HEAD_PLACEHOLDER),
-        Target => (copy::LOCAL_REVIEW_TARGET_LABEL, copy::LOCAL_REVIEW_TARGET_PLACEHOLDER),
-        Reply => (copy::LOCAL_REVIEW_REPLY_LABEL, copy::LOCAL_REVIEW_REPLY_PLACEHOLDER),
+        Head => (copy::LOCAL_REVIEW_HEAD_LABEL.as_str(), copy::LOCAL_REVIEW_HEAD_PLACEHOLDER.as_str()),
+        Target => (copy::LOCAL_REVIEW_TARGET_LABEL.as_str(), copy::LOCAL_REVIEW_TARGET_PLACEHOLDER.as_str()),
+        Reply => (copy::LOCAL_REVIEW_REPLY_LABEL.as_str(), copy::LOCAL_REVIEW_REPLY_PLACEHOLDER.as_str()),
     }
     label: &'static str = 0;
     placeholder: &'static str = 1;
@@ -75,9 +75,9 @@ super::enum_metadata! {
     #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
     pub enum LocalReviewTab {
         #[default]
-        Comments => (copy::LOCAL_REVIEW_TAB_COMMENTS,),
-        Agent => (copy::LOCAL_REVIEW_TAB_AGENT,),
-        Checks => (copy::LOCAL_REVIEW_TAB_CHECKS,),
+        Comments => (copy::LOCAL_REVIEW_TAB_COMMENTS.as_str(),),
+        Agent => (copy::LOCAL_REVIEW_TAB_AGENT.as_str(),),
+        Checks => (copy::LOCAL_REVIEW_TAB_CHECKS.as_str(),),
     }
     label: &'static str = 0;
 }
@@ -202,11 +202,7 @@ fn check_line(check: Option<&LocalCheckRun>) -> String {
         Some(LocalCheckVerdict::NotRun) => copy::LOCAL_REVIEW_CHECK_NOT_RUN.to_owned(),
         Some(LocalCheckVerdict::Green) => copy::LOCAL_REVIEW_CHECK_GREEN.to_owned(),
         Some(LocalCheckVerdict::Red { failed }) => {
-            format!(
-                "{}{}",
-                copy::LOCAL_REVIEW_CHECK_RED_PREFIX,
-                failed.join(symbols::LIST_SEPARATOR)
-            )
+            copy::local_review_red_checks(failed.join(symbols::LIST_SEPARATOR))
         }
     }
 }
@@ -216,10 +212,9 @@ fn check_row(name: &str, status: &LocalCheckStatus) -> CheckRowView {
         LocalCheckStatus::Passed => {
             (copy::LOCAL_REVIEW_CHECK_PASSED.to_owned(), CheckSeverity::Passed)
         }
-        LocalCheckStatus::Failed { exit_code } => (
-            format!("{}{}", copy::LOCAL_REVIEW_CHECK_FAILED_EXIT_PREFIX, exit_code),
-            CheckSeverity::Failed,
-        ),
+        LocalCheckStatus::Failed { exit_code } => {
+            (copy::local_review_check_failed_exit(exit_code), CheckSeverity::Failed)
+        }
         LocalCheckStatus::TeardownFailed { .. } => {
             (copy::LOCAL_REVIEW_CHECK_TEARDOWN_FAILED.to_owned(), CheckSeverity::Failed)
         }
@@ -236,7 +231,7 @@ fn check_row(name: &str, status: &LocalCheckStatus) -> CheckRowView {
     CheckRowView { name: name.to_owned(), status: label, severity }
 }
 
-fn state_label(state: LocalPullRequestState) -> &'static str {
+fn state_label(state: LocalPullRequestState) -> ::texts::Text {
     match state {
         LocalPullRequestState::Open => copy::REPO_PR_LOCAL_OPEN,
         LocalPullRequestState::Closed => copy::LOCAL_REVIEW_STATE_CLOSED,
@@ -574,7 +569,7 @@ impl LocalReviewModel {
             meta: LocalReviewMeta {
                 base: short_oid(snapshot.record.base_oid.as_str()),
                 head: short_oid(snapshot.record.head_oid.as_str()),
-                state: state_label(snapshot.record.state),
+                state: state_label(snapshot.record.state).as_str(),
             },
             tab: self.tab,
             check_line: check_line(snapshot.check.as_ref()),

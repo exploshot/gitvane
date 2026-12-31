@@ -48,9 +48,9 @@ fn branch_location(branch: &FooterBranch) -> Div {
             identified_branch_chip(FOOTER_BRANCH_SELECTOR.to_owned(), (name.clone(), *color))
                 .into_any_element()
         }
-        FooterHead::Detached => unnamed_head(copy::DETACHED_HEAD),
-        FooterHead::Jujutsu => unnamed_head(copy::JUJUTSU_HEAD),
-        FooterHead::Lore => unnamed_head(copy::LORE_HEAD),
+        FooterHead::Detached => unnamed_head(copy::DETACHED_HEAD.as_str()),
+        FooterHead::Jujutsu => unnamed_head(copy::JUJUTSU_HEAD.as_str()),
+        FooterHead::Lore => unnamed_head(copy::LORE_HEAD.as_str()),
     };
     layout::inline(px(theme::SPACE_14_PX))
         .min_w_0()

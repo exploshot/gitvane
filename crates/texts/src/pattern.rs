@@ -39,7 +39,7 @@ pub fn parse(source: &str) -> Result<BTreeMap<String, Message>, Error> {
         let (key, value) =
             block.split_once('=').ok_or_else(|| refused(format!("no '=': {block}")))?;
         let key = name(key.trim(), '-')?;
-        for (key, value) in entries(&key, value.trim())? {
+        for (key, value) in entries(&key, value)? {
             let message = parts(value).map_err(|error| refused(format!("{key}: {error}")))?;
             if message.is_empty() {
                 return Err(refused(format!("{key}: empty text")));
@@ -52,8 +52,10 @@ pub fn parse(source: &str) -> Result<BTreeMap<String, Message>, Error> {
     Ok(messages)
 }
 
-fn entries<'a>(key: &str, value: &'a str) -> Result<Vec<(String, &'a str)>, Error> {
-    if !value.starts_with('.') {
+fn entries<'a>(key: &str, source: &'a str) -> Result<Vec<(String, &'a str)>, Error> {
+    let value = source.trim();
+    let own_line = source.trim_start_matches([' ', '\t']).starts_with('\n');
+    if !(own_line && value.starts_with('.')) {
         return Ok(vec![(key.into(), value)]);
     }
     let lines: Vec<&str> = value.lines().map(str::trim).collect();

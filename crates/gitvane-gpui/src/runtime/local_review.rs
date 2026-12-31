@@ -46,7 +46,7 @@ fn refused(reason: &'static str) -> Error {
     Error::Validation { reason: reason.to_owned() }
 }
 
-fn unreadable_cause_copy(cause: LocalReviewUnreadableCause) -> &'static str {
+fn unreadable_cause_copy(cause: LocalReviewUnreadableCause) -> ::texts::Text {
     match cause {
         LocalReviewUnreadableCause::NamespaceLimit => copy::LOCAL_REVIEW_UNREADABLE_NAMESPACE_LIMIT,
         LocalReviewUnreadableCause::Reference => copy::LOCAL_REVIEW_UNREADABLE_REFERENCE,
@@ -60,9 +60,9 @@ fn unreadable_cause_copy(cause: LocalReviewUnreadableCause) -> &'static str {
 fn advance_refusal(reason: &LocalPullRequestAdvanceRefusal) -> &'static str {
     match reason {
         LocalPullRequestAdvanceRefusal::Changed { .. } => copy::LOCAL_REVIEW_CHANGED,
-        LocalPullRequestAdvanceRefusal::Busy => copy::LOCAL_REVIEW_BUSY,
+        LocalPullRequestAdvanceRefusal::Busy => copy::LOCAL_REVIEW_BUSY.as_str(),
         LocalPullRequestAdvanceRefusal::Missing => copy::LOCAL_REVIEW_MISSING,
-        LocalPullRequestAdvanceRefusal::Corrupt { .. } => copy::LOCAL_REVIEW_CORRUPT,
+        LocalPullRequestAdvanceRefusal::Corrupt { .. } => copy::LOCAL_REVIEW_CORRUPT.as_str(),
     }
 }
 
@@ -70,50 +70,52 @@ fn diff_refusal(reason: &LocalPullRequestDiffRefusal) -> &'static str {
     match reason {
         LocalPullRequestDiffRefusal::Changed { .. } => copy::LOCAL_REVIEW_CHANGED,
         LocalPullRequestDiffRefusal::Missing => copy::LOCAL_REVIEW_MISSING,
-        LocalPullRequestDiffRefusal::Corrupt { .. } => copy::LOCAL_REVIEW_CORRUPT,
+        LocalPullRequestDiffRefusal::Corrupt { .. } => copy::LOCAL_REVIEW_CORRUPT.as_str(),
     }
 }
 
 fn check_refusal(reason: &LocalCheckRunRefusal) -> &'static str {
     match reason {
         LocalCheckRunRefusal::Missing => copy::LOCAL_REVIEW_MISSING,
-        LocalCheckRunRefusal::NotOpen => copy::LOCAL_REVIEW_NOT_OPEN,
-        LocalCheckRunRefusal::VmUnavailable => copy::LOCAL_REVIEW_VM_UNAVAILABLE,
-        LocalCheckRunRefusal::GuestTaskUnsupported => copy::LOCAL_REVIEW_GUEST_UNSUPPORTED,
-        LocalCheckRunRefusal::HeadMoved { .. } => copy::LOCAL_REVIEW_HEAD_MOVED,
+        LocalCheckRunRefusal::NotOpen => copy::LOCAL_REVIEW_NOT_OPEN.as_str(),
+        LocalCheckRunRefusal::VmUnavailable => copy::LOCAL_REVIEW_VM_UNAVAILABLE.as_str(),
+        LocalCheckRunRefusal::GuestTaskUnsupported => copy::LOCAL_REVIEW_GUEST_UNSUPPORTED.as_str(),
+        LocalCheckRunRefusal::HeadMoved { .. } => copy::LOCAL_REVIEW_HEAD_MOVED.as_str(),
     }
 }
 
 fn merge_refusal(reason: &LocalMergeRefusal) -> &'static str {
     match reason {
-        LocalMergeRefusal::ChecksRed { .. } => copy::LOCAL_REVIEW_CHECKS_RED,
-        LocalMergeRefusal::ChecksNotRun => copy::LOCAL_REVIEW_CHECKS_NOT_RUN,
-        LocalMergeRefusal::UnresolvedThreads { .. } => copy::LOCAL_REVIEW_UNRESOLVED_THREADS,
+        LocalMergeRefusal::ChecksRed { .. } => copy::LOCAL_REVIEW_CHECKS_RED.as_str(),
+        LocalMergeRefusal::ChecksNotRun => copy::LOCAL_REVIEW_CHECKS_NOT_RUN.as_str(),
+        LocalMergeRefusal::UnresolvedThreads { .. } => {
+            copy::LOCAL_REVIEW_UNRESOLVED_THREADS.as_str()
+        }
         LocalMergeRefusal::CheckStateUnavailable => copy::LOCAL_REVIEW_STATE_UNAVAILABLE,
         LocalMergeRefusal::Missing => copy::LOCAL_REVIEW_MISSING,
-        LocalMergeRefusal::NotOpen => copy::LOCAL_REVIEW_NOT_OPEN,
+        LocalMergeRefusal::NotOpen => copy::LOCAL_REVIEW_NOT_OPEN.as_str(),
         LocalMergeRefusal::HeadChanged { .. }
         | LocalMergeRefusal::BaseChanged { .. }
         | LocalMergeRefusal::TargetMoved { .. } => copy::LOCAL_REVIEW_CHANGED,
-        LocalMergeRefusal::Conflicts { .. } => copy::LOCAL_REVIEW_CONFLICTS,
-        LocalMergeRefusal::Busy => copy::LOCAL_REVIEW_BUSY,
-        LocalMergeRefusal::ChangedDuringMerge => copy::LOCAL_REVIEW_CHANGED_DURING_MERGE,
-        LocalMergeRefusal::Corrupt { cause } => unreadable_cause_copy(*cause),
+        LocalMergeRefusal::Conflicts { .. } => copy::LOCAL_REVIEW_CONFLICTS.as_str(),
+        LocalMergeRefusal::Busy => copy::LOCAL_REVIEW_BUSY.as_str(),
+        LocalMergeRefusal::ChangedDuringMerge => copy::LOCAL_REVIEW_CHANGED_DURING_MERGE.as_str(),
+        LocalMergeRefusal::Corrupt { cause } => unreadable_cause_copy(*cause).as_str(),
     }
 }
 
 fn thread_refusal(reason: &LocalReviewThreadRefusal) -> &'static str {
     match reason {
         LocalReviewThreadRefusal::Changed { .. } => copy::LOCAL_REVIEW_CHANGED,
-        LocalReviewThreadRefusal::PullRequestNotOpen => copy::LOCAL_REVIEW_NOT_OPEN,
-        LocalReviewThreadRefusal::ThreadMissing => copy::LOCAL_REVIEW_THREAD_MISSING,
+        LocalReviewThreadRefusal::PullRequestNotOpen => copy::LOCAL_REVIEW_NOT_OPEN.as_str(),
+        LocalReviewThreadRefusal::ThreadMissing => copy::LOCAL_REVIEW_THREAD_MISSING.as_str(),
         LocalReviewThreadRefusal::DuplicateThread | LocalReviewThreadRefusal::DuplicateComment => {
-            copy::LOCAL_REVIEW_DUPLICATE
+            copy::LOCAL_REVIEW_DUPLICATE.as_str()
         }
         LocalReviewThreadRefusal::ThreadLimit { .. }
         | LocalReviewThreadRefusal::CommentLimit { .. }
-        | LocalReviewThreadRefusal::BodyTooLarge { .. } => copy::LOCAL_REVIEW_LIMIT,
-        LocalReviewThreadRefusal::AnchorOutsideDiff => copy::LOCAL_REVIEW_ANCHOR_OUTSIDE,
+        | LocalReviewThreadRefusal::BodyTooLarge { .. } => copy::LOCAL_REVIEW_LIMIT.as_str(),
+        LocalReviewThreadRefusal::AnchorOutsideDiff => copy::LOCAL_REVIEW_ANCHOR_OUTSIDE.as_str(),
     }
 }
 
@@ -136,11 +138,7 @@ fn availability_text(reason: &LocalAgentReviewAvailability) -> &'static str {
 fn history_row(report: &LocalAgentReviewReport, run: Option<&AgentRun>) -> String {
     let started = run.and_then(|run| absolute_label(run.created_at_ms));
     let agent = run.and_then(|run| run.provider.as_deref()).map(escape_control);
-    let suggestions = format!(
-        "{}{}",
-        report.suggestions.len(),
-        copy::LOCAL_REVIEW_AGENT_HISTORY_SUGGESTIONS_SUFFIX
-    );
+    let suggestions = copy::local_review_suggestions(report.suggestions.len());
     [started, agent, Some(suggestions)]
         .into_iter()
         .flatten()
@@ -258,7 +256,7 @@ impl RepositoryRuntime {
                     return Err(refused(copy::LOCAL_REVIEW_MISSING));
                 }
                 LocalReviewSnapshotRead::Unreadable { cause } => {
-                    return Err(refused(unreadable_cause_copy(cause)));
+                    return Err(refused(unreadable_cause_copy(cause).as_str()));
                 }
             };
             let threads = match threads {

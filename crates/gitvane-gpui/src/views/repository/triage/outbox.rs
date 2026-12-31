@@ -29,14 +29,14 @@ fn new_failures(previous: &[JiraEntry], current: &[JiraEntry]) -> Vec<(String, J
         .collect()
 }
 
-fn failure_summary(error: &Error) -> &'static str {
+fn failure_summary(error: &Error) -> ::texts::Text {
     match error {
         Error::JiraSignInRequired => copy::JIRA_QUEUE_SIGN_IN_REQUIRED,
         _ => copy::JIRA_QUEUE_FAILED,
     }
 }
 
-fn field_label(field: JiraField) -> &'static str {
+fn field_label(field: JiraField) -> ::texts::Text {
     match field {
         JiraField::Priority => copy::ISSUES_COLUMN_PRIORITY,
         JiraField::Assignee => copy::ISSUES_COLUMN_ASSIGNEE,
@@ -46,7 +46,7 @@ fn field_label(field: JiraField) -> &'static str {
 }
 
 fn display(value: &str) -> &str {
-    if value.is_empty() { copy::ISSUE_UNASSIGNED } else { value }
+    if value.is_empty() { copy::ISSUE_UNASSIGNED.as_str() } else { value }
 }
 
 impl RepositoryView {
@@ -63,7 +63,7 @@ impl RepositoryView {
         state.queue_busy = true;
         let work = self.runtime.jira_queue(connection, action.clone());
         let label = (action != JiraQueueAction::Load).then_some(copy::JOB_UPDATING_JIRA_OUTBOX);
-        self.spawn_tracked(label, work, cx, move |view, result, cx| {
+        self.spawn_tracked(label.map(|text| text.as_str()), work, cx, move |view, result, cx| {
             let state = &mut *view.triage;
             if state.generation != generation {
                 return;
@@ -216,7 +216,7 @@ impl RepositoryView {
                 .flex_1()
                 .child(copy::jira_edit_title(
                     &edit.key,
-                    field_label(edit.field),
+                    field_label(edit.field).as_str(),
                     display(&edit.value),
                 ))
                 .child(muted_text(status));

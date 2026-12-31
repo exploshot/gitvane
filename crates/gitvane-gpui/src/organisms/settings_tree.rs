@@ -121,7 +121,7 @@ pub fn settings_tree(
         let categories =
             entries.iter().copied().filter(move |category| category_group(*category) == group).map(
                 |category| {
-                    let label = copy::category_label(category);
+                    let label = copy::category_label(category).as_str();
                     let active = managed.is_none() && Some(category) == selected;
                     let row = settings_tree_row(
                         settings_category_id(label),
@@ -135,7 +135,7 @@ pub fn settings_tree(
             );
         let managed_rows =
             pages.iter().copied().filter(move |page| page_group(*page) == group).map(|page| {
-                let label = copy::page_label(page);
+                let label = copy::page_label(page).as_str();
                 let active = managed == Some(page);
                 let row = settings_tree_row(
                     managed_page_id(label),

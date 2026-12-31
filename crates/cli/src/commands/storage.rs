@@ -8,6 +8,7 @@ use store::engine::{
     DEFAULT_COMMIT_LIMITS, Engine, EngineCompaction, EngineInspection, VerifyFinding,
 };
 
+use crate::copy;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 
@@ -24,9 +25,6 @@ const DEFAULT_SAMPLE_LIMIT: usize = 3;
 const EXPORT_COMMAND: &str = "store.export";
 const IMPORT_COMMAND: &str = "store.import";
 const ENGINE_MISSING: &str = "no storage engine exists in the data directory";
-const NO_FINDINGS: &str = "Engine verified: no findings.\n";
-const APP_OPEN: &str =
-    "GitVane is open or another gv command uses its data. Close it and run the command again.";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum StoreCommand {
@@ -72,7 +70,7 @@ pub fn run(command: StoreCommand) -> Result<Output, Failure> {
         Failure::Local(error @ Error::StoreBusy { .. }) => Failure::Remote {
             code: error.code(),
             class: error.class(),
-            message: APP_OPEN.to_owned(),
+            message: copy::STORE_BUSY_APP_OPEN.to_string(),
         },
         other => other,
     })
@@ -93,7 +91,7 @@ fn run_on_store(command: StoreCommand) -> Result<Output, Failure> {
         StoreCommand::Verify { code_index } => {
             let findings = store::verify_cache_engine(&data_dir, engine(code_index))?;
             let text = if findings.is_empty() {
-                NO_FINDINGS.to_owned()
+                format!("{}\n", copy::STORE_VERIFIED)
             } else {
                 findings_text(&findings)?
             };
@@ -120,18 +118,18 @@ fn engine(code_index: bool) -> RebuildableEngine {
 
 fn inspection_text(inspection: &EngineInspection) -> String {
     let mut text = format!(
-        "commit counter {}, {} unregistered records\n",
-        inspection.commit_counter, inspection.unregistered_records
+        "{}\n",
+        copy::store_counter(inspection.commit_counter, inspection.unregistered_records)
     );
     for keyspace in &inspection.keyspaces {
-        text.push_str(&format!(
-            "{}  prefix {}  format {}  {:?}  {} records\n",
+        let line = copy::store_keyspace(
             keyspace.name,
-            keyspace.prefix_hex,
+            &keyspace.prefix_hex,
             keyspace.value_format,
-            keyspace.durability,
-            keyspace.records
-        ));
+            format!("{:?}", keyspace.durability),
+            keyspace.records,
+        );
+        text.push_str(&format!("{line}\n"));
         for sample in &keyspace.samples {
             text.push_str(&format!(
                 "  {}  v{}  {}\n",
@@ -153,12 +151,12 @@ fn findings_text(findings: &[VerifyFinding]) -> Result<String, Failure> {
 }
 
 fn compaction_text(compaction: &EngineCompaction) -> String {
-    format!(
-        "{} -> {} bytes ({})\n",
-        compaction.file_bytes_before,
-        compaction.file_bytes_after,
-        if compaction.reclaimed { "reclaimed" } else { "nothing to reclaim" }
-    )
+    let (before, after) = (compaction.file_bytes_before, compaction.file_bytes_after);
+    let line = match compaction.reclaimed {
+        true => copy::store_compacted(before, after),
+        false => copy::store_not_compacted(before, after),
+    };
+    format!("{line}\n")
 }
 
 fn export(data_dir: &Path, file: &Path) -> Result<(), Error> {

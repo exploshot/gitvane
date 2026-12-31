@@ -201,8 +201,8 @@ fn the_run_header_names_the_program_once_and_no_unchosen_model() {
         label: "Antigravity".to_owned(),
         ..profile(id.clone(), AccountCredentialReference::SubscriptionProfile)
     };
-    let account =
-        RunAccount::of(&profile, Some(MODEL_ANTIGRAVITY_DOWNLOAD_REQUIRED)).expect("run account");
+    let account = RunAccount::of(&profile, Some(MODEL_ANTIGRAVITY_DOWNLOAD_REQUIRED.as_str()))
+        .expect("run account");
     let binding = ModelPoolBinding {
         run_id: run_id(),
         account_id: id,

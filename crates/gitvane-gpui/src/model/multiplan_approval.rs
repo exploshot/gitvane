@@ -198,7 +198,7 @@ pub fn ensure_pull_request_created(created: &CreatedPullRequest) -> Result<()> {
     match (created.confirmed, created.detail.as_deref()) {
         (true, _) => Ok(()),
         (false, Some(detail)) => Err(invalid(detail)),
-        (false, None) => Err(invalid(copy::MULTIPLAN_OPEN_PR_FAILED)),
+        (false, None) => Err(invalid(copy::MULTIPLAN_OPEN_PR_FAILED.as_str())),
     }
 }
 
@@ -208,7 +208,9 @@ pub fn ensure_build_started(execution: &FlowExecution) -> Result<()> {
         | FlowExecutionState::NeedsAttention
         | FlowExecutionState::Unavailable
         | FlowExecutionState::Interrupted
-        | FlowExecutionState::WaitingGateRetry => Err(invalid(copy::MULTIPLAN_BUILD_FAILED)),
+        | FlowExecutionState::WaitingGateRetry => {
+            Err(invalid(copy::MULTIPLAN_BUILD_FAILED.as_str()))
+        }
         FlowExecutionState::Running
         | FlowExecutionState::WaitingReview
         | FlowExecutionState::WaitingDelivery

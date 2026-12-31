@@ -216,7 +216,9 @@ fn side_strip(
             .child(muted_text(copy::sound_side_notice(label, notice.line())))
             .children(lfs.cloned().map(|state| lfs_download_row(lfs_id, state))),
         Some(SoundPreview::Loading) => column.child(muted_text(copy::JOB_LOADING_SOUND)),
-        None => column.child(muted_text(copy::sound_side_notice(label, copy::SOUND_ABSENT))),
+        None => {
+            column.child(muted_text(copy::sound_side_notice(label, copy::SOUND_ABSENT.as_str())))
+        }
     }
 }
 
@@ -309,14 +311,14 @@ impl RenderOnce for SoundCompare {
                 .child(picture_strip(&picture, 1.0)),
             None => arrange
                 .child(side_strip(
-                    copy::IMAGE_BEFORE,
+                    copy::IMAGE_BEFORE.as_str(),
                     self.before.as_ref(),
                     self.before_lfs.as_ref(),
                     lfs_download_id(&format!("{}-before", self.key)),
                     longest,
                 ))
                 .child(side_strip(
-                    copy::IMAGE_AFTER,
+                    copy::IMAGE_AFTER.as_str(),
                     self.after.as_ref(),
                     self.after_lfs.as_ref(),
                     lfs_download_id(&format!("{}-after", self.key)),

@@ -8,6 +8,7 @@ use workspace_runtime::local_check_remote::{LocalCheckOperation, LocalCheckResul
 use workspace_runtime::local_checks;
 
 use crate::GlobalArgs;
+use crate::copy;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 
@@ -19,14 +20,9 @@ const NAME_HELP: &str = "Name of the repository-local check";
 const PROGRAM_HELP: &str = "Program name available in the check guest";
 const TIMEOUT_HELP: &str = "Maximum check duration in seconds";
 const ARGUMENTS_HELP: &str = "Program arguments after --";
-const INVALID_TARGET: &str =
-    "checks require either --repo or --remote with --grant; --daemon is unsupported";
 const SET_COMMAND: &str = "checks.set";
 const LIST_COMMAND: &str = "checks.list";
 const REMOVE_COMMAND: &str = "checks.remove";
-const SET_TEXT: &str = "Local check saved.\n";
-const REMOVED_TEXT: &str = "Local check removed.\n";
-const MISSING_TEXT: &str = "Local check not found.\n";
 
 #[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
 pub enum ChecksCommand {
@@ -55,7 +51,7 @@ pub async fn run(command: ChecksCommand, global: &GlobalArgs) -> Result<Output, 
         || global.remote.is_some() != global.grant.is_some()
         || global.remote.is_some() && global.repo.is_some()
     {
-        return Err(Error::Validation { reason: INVALID_TARGET.to_owned() }.into());
+        return Err(Error::Validation { reason: copy::CHECKS_INVALID_TARGET.to_owned() }.into());
     }
     let operation = match command {
         ChecksCommand::Set { name, program, timeout_secs, args } => {
@@ -99,7 +95,9 @@ pub async fn run(command: ChecksCommand, global: &GlobalArgs) -> Result<Output, 
             }
         };
         match result {
-            LocalCheckResult::Set => Output::new(SET_COMMAND, &(), SET_TEXT.to_owned()),
+            LocalCheckResult::Set => {
+                Output::new(SET_COMMAND, &(), format!("{}\n", copy::CHECKS_SAVED))
+            }
             LocalCheckResult::List(definitions) => {
                 let mut text = String::new();
                 for definition in &definitions {
@@ -112,7 +110,7 @@ pub async fn run(command: ChecksCommand, global: &GlobalArgs) -> Result<Output, 
             LocalCheckResult::Remove(removed) => Output::new(
                 REMOVE_COMMAND,
                 &removed,
-                if removed { REMOVED_TEXT } else { MISSING_TEXT }.to_owned(),
+                format!("{}\n", if removed { copy::CHECKS_REMOVED } else { copy::CHECKS_MISSING }),
             ),
         }
     }

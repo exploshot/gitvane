@@ -1,35 +1,29 @@
 use super::{render_table, sanitize, short_sha};
+use crate::copy;
 use crate::reply::Failure;
 use crate::target::PathDisplay;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use shared_types::{ConflictBlob, ConflictSidesOnly, MergeConflict};
 
-const LIST_TITLE: &str = "Merge conflicts";
-const LIST_HEADERS: [&str; 2] = ["PATH", "HUNKS"];
-const EMPTY: &str = "Merge conflicts\nNo conflicts.\n";
-const STRUCTURAL_TITLE: &str = "Structurally resolved";
-const RESOLVED: &str = "Resolved";
-const HUNK: &str = "Hunk";
 const OURS: &str = "ours";
 const BASE: &str = "base";
 const THEIRS: &str = "theirs";
 const BASE64: &str = "base64";
-const EMPTY_SIDE: &str = "(empty)";
 
 pub fn location(paths: &Result<Vec<String>, Failure>) -> String {
     match paths {
         Ok(paths) => format!(
-            "conflicts{}; run `gv conflicts list` to see them all\n",
-            shared_errors::render_conflict_location(paths)
+            "{}\n",
+            copy::conflicts_location(shared_errors::render_conflict_location(paths))
         ),
         Err(failure) => {
-            format!("run `gv conflicts list` to see the conflicts; {}\n", unread(failure))
+            format!("{}\n", copy::conflicts_location_unread(unread(failure)))
         }
     }
 }
 
 pub fn unread(failure: &Failure) -> String {
-    format!("the conflicted paths could not be read: {}", failure.message())
+    copy::conflicts_unread(failure.message())
 }
 
 pub fn list(
@@ -38,7 +32,7 @@ pub fn list(
     paths: &PathDisplay,
 ) -> Result<String, Failure> {
     if conflicts.is_empty() {
-        let mut output = EMPTY.to_owned();
+        let mut output = format!("{}\n{}\n", copy::CONFLICTS_TITLE, copy::CONFLICTS_NONE);
         render_structural_paths(&mut output, structurally_resolved_paths, paths)?;
         return Ok(output);
     }
@@ -48,14 +42,18 @@ pub fn list(
         .collect::<Result<Vec<_>, Failure>>()?;
     let rows =
         entries.iter().map(|(path, conflict)| [path.clone(), hunks_cell(conflict)]).collect();
-    let mut output = render_table(LIST_TITLE, LIST_HEADERS, rows);
+    let headers = [copy::CONFLICTS_HEADER_PATH.as_str(), copy::CONFLICTS_HEADER_HUNKS.as_str()];
+    let mut output = render_table(&copy::CONFLICTS_TITLE, headers, rows);
     for (path, conflict) in entries {
         for (index, hunk) in conflict.hunks.iter().enumerate() {
             output.push_str(&format!(
-                "\n{HUNK} {} ({path}) lines {}-{} {OURS}={} {THEIRS}={}\n",
-                index + 1,
-                hunk.marker_start_line,
-                hunk.marker_end_line,
+                "\n{} {OURS}={} {THEIRS}={}\n",
+                copy::conflicts_hunk_lines(
+                    index + 1,
+                    &path,
+                    hunk.marker_start_line,
+                    hunk.marker_end_line
+                ),
                 sanitize(&hunk.ours_label),
                 sanitize(&hunk.theirs_label)
             ));
@@ -73,13 +71,11 @@ pub fn list(
 fn hunks_cell(conflict: &MergeConflict) -> String {
     let side = |blob: &Option<ConflictBlob>| match blob {
         Some(blob) => short_sha(&blob.oid),
-        None => EMPTY_SIDE.to_owned(),
+        None => copy::CONFLICTS_EMPTY_SIDE.to_owned(),
     };
     match &conflict.sides_only {
         None => conflict.hunks.len().to_string(),
-        Some(ConflictSidesOnly::Large { bytes }) => {
-            format!("large file, {bytes} bytes: --ours or --theirs")
-        }
+        Some(ConflictSidesOnly::Large { bytes }) => copy::conflicts_large(bytes),
         Some(ConflictSidesOnly::Submodule) => {
             format!(
                 "submodule: {OURS}={} {THEIRS}={}",
@@ -88,10 +84,10 @@ fn hunks_cell(conflict: &MergeConflict) -> String {
             )
         }
         Some(ConflictSidesOnly::Unreadable { reason }) => {
-            format!("unreadable: {}", sanitize(reason))
+            copy::conflicts_unreadable(sanitize(reason))
         }
         Some(ConflictSidesOnly::StoredForm { driver }) => {
-            format!("shown as stored by filter {}: --ours or --theirs", sanitize(driver))
+            copy::conflicts_stored_form(sanitize(driver))
         }
     }
 }
@@ -102,7 +98,7 @@ fn render_structural_paths(
     paths: &PathDisplay,
 ) -> Result<(), Failure> {
     if !structurally_resolved_paths.is_empty() {
-        output.push_str(&format!("\n{STRUCTURAL_TITLE}\n"));
+        output.push_str(&format!("\n{}\n", copy::CONFLICTS_STRUCTURAL_TITLE));
         for path in structurally_resolved_paths {
             output.push_str(&format!("{}\n", sanitize(&paths.path(path)?)));
         }
@@ -115,7 +111,7 @@ fn render_side(output: &mut String, label: &str, content: &[u8]) {
         Ok(text) => {
             output.push_str(&format!("  {label}:\n"));
             if text.is_empty() {
-                output.push_str(&format!("    {EMPTY_SIDE}\n"));
+                output.push_str(&format!("    {}\n", copy::CONFLICTS_EMPTY_SIDE));
             } else {
                 for line in text.split_terminator('\n') {
                     output.push_str(&format!("    {}\n", sanitize(line)));
@@ -127,5 +123,5 @@ fn render_side(output: &mut String, label: &str, content: &[u8]) {
 }
 
 pub fn resolve(path: &str) -> String {
-    format!("{RESOLVED} {}\n", sanitize(path))
+    format!("{}\n", copy::conflicts_resolved(sanitize(path)))
 }

@@ -1,21 +1,15 @@
 use super::{render_table, sanitize};
+use crate::copy;
 use shared_types::{
     BranchFastForwardOutcome, BranchHygieneReport, BranchHygieneVerdict, BranchRef,
     BranchRemoteContainment, RefKind,
 };
 
-const TITLE: &str = "Branches";
-const HEADERS: [&str; 6] = ["KIND", "NAME", "TARGET", "UPSTREAM", "AHEAD", "BEHIND"];
-const CONTAINMENT_HEADERS: [&str; 5] = ["BRANCH", "UPSTREAM", "AHEAD", "BEHIND", "CONTAINED IN"];
-const EMPTY: &str = "Branches\nNo branches.\n";
 const NO_UPSTREAM: &str = "-";
 const LOCAL: &str = "local";
 const REMOTE: &str = "remote";
 const TAG: &str = "tag";
 const HEAD_MARKER: &str = "*";
-const UNREADABLE_WORKTREE: &str = "Unreadable worktree registration";
-const HYGIENE_TITLE: &str = "Branch hygiene";
-const HYGIENE_HEADERS: [&str; 5] = ["BRANCH", "VERDICT", "SINCE FORK", "WORKTREE", "DIRTY"];
 
 pub fn hygiene(report: &BranchHygieneReport) -> String {
     let rows = report
@@ -45,8 +39,8 @@ pub fn hygiene(report: &BranchHygieneReport) -> String {
                     .join(", ")
             };
             let dirty = match entry.worktree_dirty {
-                Some(true) => "yes",
-                Some(false) => "no",
+                Some(true) => copy::HYGIENE_YES.as_str(),
+                Some(false) => copy::HYGIENE_NO.as_str(),
                 None => "-",
             };
             [
@@ -58,12 +52,19 @@ pub fn hygiene(report: &BranchHygieneReport) -> String {
             ]
         })
         .collect();
-    render_table(HYGIENE_TITLE, HYGIENE_HEADERS, rows)
+    let headers = [
+        copy::BRANCHES_HEADER_BRANCH.as_str(),
+        copy::HYGIENE_HEADER_VERDICT.as_str(),
+        copy::HYGIENE_HEADER_SINCE_FORK.as_str(),
+        copy::HYGIENE_HEADER_WORKTREE.as_str(),
+        copy::HYGIENE_HEADER_DIRTY.as_str(),
+    ];
+    render_table(&copy::HYGIENE_TITLE, headers, rows)
 }
 
 pub fn containment(branches: &[BranchRemoteContainment]) -> String {
     if branches.is_empty() {
-        return EMPTY.to_owned();
+        return format!("{}\n{}\n", copy::BRANCHES_TITLE, copy::BRANCHES_NONE);
     }
     let rows = branches
         .iter()
@@ -91,15 +92,30 @@ pub fn containment(branches: &[BranchRemoteContainment]) -> String {
             ]
         })
         .collect();
-    render_table(TITLE, CONTAINMENT_HEADERS, rows)
+    let headers = [
+        copy::BRANCHES_HEADER_BRANCH.as_str(),
+        copy::BRANCHES_HEADER_UPSTREAM.as_str(),
+        copy::BRANCHES_HEADER_AHEAD.as_str(),
+        copy::BRANCHES_HEADER_BEHIND.as_str(),
+        copy::BRANCHES_HEADER_CONTAINED.as_str(),
+    ];
+    render_table(&copy::BRANCHES_TITLE, headers, rows)
 }
 
 pub fn render(branches: &[BranchRef]) -> String {
     if branches.is_empty() {
-        return EMPTY.to_owned();
+        return format!("{}\n{}\n", copy::BRANCHES_TITLE, copy::BRANCHES_NONE);
     }
     let rows = ordered_by_kind(branches).into_iter().map(row).collect();
-    render_table(TITLE, HEADERS, rows)
+    let headers = [
+        copy::BRANCHES_HEADER_KIND.as_str(),
+        copy::BRANCHES_HEADER_NAME.as_str(),
+        copy::BRANCHES_HEADER_TARGET.as_str(),
+        copy::BRANCHES_HEADER_UPSTREAM.as_str(),
+        copy::BRANCHES_HEADER_AHEAD.as_str(),
+        copy::BRANCHES_HEADER_BEHIND.as_str(),
+    ];
+    render_table(&copy::BRANCHES_TITLE, headers, rows)
 }
 
 fn row(branch: &BranchRef) -> [String; 6] {
@@ -144,35 +160,32 @@ fn kind_rank(kind: RefKind) -> u8 {
 
 pub fn created(name: &str, checked_out: bool) -> String {
     match checked_out {
-        true => format!("Created and checked out branch {}\n", sanitize(name)),
-        false => format!("Created branch {}\n", sanitize(name)),
+        true => format!("{}\n", copy::branch_created_checked_out(sanitize(name))),
+        false => format!("{}\n", copy::branch_created(sanitize(name))),
     }
 }
 
 pub fn deleted(name: &str) -> String {
-    format!("Deleted branch {}\n", sanitize(name))
+    format!("{}\n", copy::branch_deleted(sanitize(name)))
 }
 
 pub fn renamed(new_name: &str) -> String {
-    format!("Renamed branch to {}\n", sanitize(new_name))
+    format!("{}\n", copy::branch_renamed(sanitize(new_name)))
 }
 
 pub fn upstream_set(name: &str) -> String {
-    format!("Set upstream for branch {}\n", sanitize(name))
+    format!("{}\n", copy::branch_upstream_set(sanitize(name)))
 }
 
 pub fn fast_forwarded(outcome: &BranchFastForwardOutcome) -> String {
+    let name = sanitize(&outcome.branch_name);
     let mut text = if outcome.up_to_date {
-        format!("Branch {} is up to date\n", sanitize(&outcome.branch_name))
+        format!("{}\n", copy::branch_up_to_date(name))
     } else {
-        format!(
-            "Fast-forwarded branch {} to {}\n",
-            sanitize(&outcome.branch_name),
-            outcome.target_oid
-        )
+        format!("{}\n", copy::branch_fast_forwarded(name, &outcome.target_oid))
     };
     for path in &outcome.unreadable_worktrees {
-        text.push_str(&format!("{UNREADABLE_WORKTREE} {}\n", sanitize(path)));
+        text.push_str(&format!("{}\n", copy::branches_unreadable_worktree(sanitize(path))));
     }
     text
 }

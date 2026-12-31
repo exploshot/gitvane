@@ -29,10 +29,10 @@ pub struct AgentTrack {
 fn resolution_line(resolution: &ConflictResolution) -> String {
     match &resolution.choice {
         ConflictResolutionChoice::Ours => {
-            copy::stack_agent_resolution(&resolution.path, copy::STACK_AGENT_OURS)
+            copy::stack_agent_resolution(&resolution.path, copy::STACK_AGENT_OURS.as_str())
         }
         ConflictResolutionChoice::Theirs => {
-            copy::stack_agent_resolution(&resolution.path, copy::STACK_AGENT_THEIRS)
+            copy::stack_agent_resolution(&resolution.path, copy::STACK_AGENT_THEIRS.as_str())
         }
         ConflictResolutionChoice::Merged { content } => {
             copy::stack_agent_merged(&resolution.path, content.len())
@@ -56,14 +56,14 @@ pub fn agent_entries(lane: AgentLane, track: Option<&AgentTrack>) -> Vec<StackEn
                 .collect::<Vec<_>>()
                 .join(symbols::DOT_SEPARATOR),
             actions: vec![
-                (StackAction::AcceptAgentProposal, copy::STACK_ACTION_ACCEPT_PROPOSAL),
-                (StackAction::RejectAgentProposal, copy::STACK_ACTION_REJECT_PROPOSAL),
+                (StackAction::AcceptAgentProposal, copy::STACK_ACTION_ACCEPT_PROPOSAL.as_str()),
+                (StackAction::RejectAgentProposal, copy::STACK_ACTION_REJECT_PROPOSAL.as_str()),
             ],
         }],
         (Some(_), _) => vec![entry(copy::STACK_CONFLICT_AGENT_RUNNING.to_owned(), Vec::new())],
         (None, AgentLane::Offered) => vec![entry(
             String::new(),
-            vec![(StackAction::ResolveWithAgent, copy::STACK_ACTION_RESOLVE_WITH_AGENT)],
+            vec![(StackAction::ResolveWithAgent, copy::STACK_ACTION_RESOLVE_WITH_AGENT.as_str())],
         )],
         (None, AgentLane::Withheld) => {
             vec![entry(copy::STACK_CONFLICT_AGENT_UNAVAILABLE.to_owned(), Vec::new())]
@@ -106,7 +106,10 @@ pub fn pause_entries(
             StackEntry {
                 label: format!("{mark}{}", pause.branch_name),
                 detail: super::stack::pause_reason_label(pause.reason).to_owned(),
-                actions: vec![(StackAction::SelectPause(index), copy::STACK_ACTION_SELECT_PAUSE)],
+                actions: vec![(
+                    StackAction::SelectPause(index),
+                    copy::STACK_ACTION_SELECT_PAUSE.as_str(),
+                )],
             }
         })
         .collect()
@@ -129,16 +132,16 @@ pub fn pause_detail(
     let mut entries = vec![StackEntry {
         label: copy::STACK_PAUSE_WORKTREE.to_owned(),
         detail: pause.worktree_path.clone(),
-        actions: vec![(StackAction::OpenResolver, copy::STACK_ACTION_RESOLVE)],
+        actions: vec![(StackAction::OpenResolver, copy::STACK_ACTION_RESOLVE.as_str())],
     }];
-    entries.extend(path_entry(copy::STACK_PAUSE_CONFLICTED, &pause.conflicted_paths));
-    entries.extend(path_entry(copy::STACK_PAUSE_DIVERGED, &pause.diverged_paths).map(
+    entries.extend(path_entry(copy::STACK_PAUSE_CONFLICTED.as_str(), &pause.conflicted_paths));
+    entries.extend(path_entry(copy::STACK_PAUSE_DIVERGED.as_str(), &pause.diverged_paths).map(
         |mut entry| {
             entry.detail = copy::stack_pause_diverged_detail(&entry.detail);
             entry
         },
     ));
-    entries.extend(path_entry(copy::STACK_PAUSE_BLOCKED, &pause.blocked_descendants));
+    entries.extend(path_entry(copy::STACK_PAUSE_BLOCKED.as_str(), &pause.blocked_descendants));
     let decline = operation
         .merge_base_collapses
         .iter()
@@ -151,12 +154,12 @@ pub fn pause_detail(
         });
     if let Some(explanation) = decline {
         let next = if reparent_offered {
-            copy::STACK_ANCHOR_REPARENT_NEXT
+            copy::STACK_ANCHOR_REPARENT_NEXT.as_str()
         } else {
-            copy::STACK_ANCHOR_NO_REPARENT
+            copy::STACK_ANCHOR_NO_REPARENT.as_str()
         };
         let actions = if reparent_offered {
-            vec![(StackAction::ReparentUpstream, copy::STACK_ACTION_REPARENT)]
+            vec![(StackAction::ReparentUpstream, copy::STACK_ACTION_REPARENT.as_str())]
         } else {
             Vec::new()
         };
@@ -169,7 +172,7 @@ pub fn pause_detail(
     entries
 }
 
-pub fn tier_label(tier: StackResolutionTier) -> &'static str {
+pub fn tier_label(tier: StackResolutionTier) -> ::texts::Text {
     match tier {
         StackResolutionTier::CherryPick => copy::STACK_TIER_REPLAYED,
         StackResolutionTier::SyntheticAnchor => copy::STACK_TIER_AUTO_RESOLVED,
@@ -177,7 +180,7 @@ pub fn tier_label(tier: StackResolutionTier) -> &'static str {
     }
 }
 
-fn step_state_label(state: StackStepState) -> &'static str {
+fn step_state_label(state: StackStepState) -> ::texts::Text {
     match state {
         StackStepState::Pending => copy::STACK_STEP_PENDING,
         StackStepState::Dispatching => copy::STACK_STEP_DISPATCHING,
@@ -191,7 +194,7 @@ fn step_state_label(state: StackStepState) -> &'static str {
     }
 }
 
-fn step_action_label(action: &StackStepAction) -> &'static str {
+fn step_action_label(action: &StackStepAction) -> ::texts::Text {
     match action {
         StackStepAction::RefUpdate { .. } => copy::STACK_STEP_REF_UPDATE,
         StackStepAction::Push { .. } => copy::STACK_STEP_PUSH,

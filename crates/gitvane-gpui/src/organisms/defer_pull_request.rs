@@ -38,16 +38,16 @@ pub fn defer_pull_request_modal(
         )
     });
     modal(PR_DEFER_PROMPT_SELECTOR, focus)
-        .title(copy::PR_DEFER_TITLE)
+        .title(copy::PR_DEFER_TITLE.as_str())
         .body(
             layout::column(layout::NORMAL)
                 .child(muted_text(copy::pr_defer_prompt_subject(&prompt.reference)))
                 .child(layout::wrap(layout::NORMAL).children(presets))
-                .child(labeled_input(copy::PR_DEFER_LABEL, input)),
+                .child(labeled_input(copy::PR_DEFER_LABEL.as_str(), input)),
         )
         .cancel(
             handler,
-            [PR_DEFER_CANCEL_ID, copy::CANCEL],
+            [PR_DEFER_CANCEL_ID, copy::CANCEL.as_str()],
             DeferAction::Cancel,
             button(
                 ButtonKind::Primary,

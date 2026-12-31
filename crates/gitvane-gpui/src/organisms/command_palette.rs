@@ -137,7 +137,7 @@ pub fn command_palette(
         .child(div().debug_selector(|| PALETTE_FILTER_ID.to_owned()).child(named(
             div().id(PALETTE_FILTER_ID).child(input_field(filter)),
             Role::SearchInput,
-            copy::PALETTE_PLACEHOLDER,
+            copy::PALETTE_PLACEHOLDER.as_str(),
         )))
         .children(hint)
         .children(searching)
@@ -149,7 +149,7 @@ pub fn command_palette(
                 div()
                     .id(PALETTE_LIST_ID)
                     .role(Role::ListBox)
-                    .aria_label(copy::PALETTE_LABEL)
+                    .aria_label(copy::PALETTE_LABEL.as_str())
                     .flex()
                     .flex_col()
                     .gap_2()

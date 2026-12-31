@@ -10,6 +10,15 @@ pub enum Language {
     German,
 }
 
+impl Language {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::English => "en",
+            Self::German => "de",
+        }
+    }
+}
+
 static CURRENT: AtomicU8 = AtomicU8::new(Language::English as u8);
 
 pub fn language() -> Language {
@@ -44,6 +53,10 @@ impl Text {
             Language::English => self.0.english,
             Language::German => self.0.german,
         }
+    }
+
+    pub fn english(&self) -> &'static str {
+        self.0.english
     }
 
     pub fn to_owned(self) -> String {
@@ -100,6 +113,13 @@ pub enum Caption {
 }
 
 impl Caption {
+    pub fn english(&self) -> &'static str {
+        match self {
+            Self::Key(text) => text.english(),
+            Self::Plain(plain) => plain,
+        }
+    }
+
     pub fn to_owned(self) -> String {
         self.as_str().into()
     }

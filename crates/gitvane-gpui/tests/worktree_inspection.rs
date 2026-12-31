@@ -267,7 +267,7 @@ fn a_mutation_failure_from_an_old_inspection_does_not_refresh_or_notify_the_new_
         mounted.redraw();
         if mounted.jobs.read_with(&*mounted.cx, |jobs, _| {
             jobs.finished().iter().any(|job| {
-                job.label.as_ref() == gitvane_gpui::copy::JOB_STAGING
+                job.label.as_ref() == gitvane_gpui::copy::JOB_STAGING.as_str()
                     && job.outcome == gitvane_gpui::jobs::JobOutcome::Failed
             })
         }) {
@@ -279,7 +279,7 @@ fn a_mutation_failure_from_an_old_inspection_does_not_refresh_or_notify_the_new_
         jobs.finished()
             .iter()
             .filter(|job| {
-                job.label.as_ref() == gitvane_gpui::copy::JOB_STAGING
+                job.label.as_ref() == gitvane_gpui::copy::JOB_STAGING.as_str()
                     && job.outcome == gitvane_gpui::jobs::JobOutcome::Failed
             })
             .count()
@@ -290,7 +290,7 @@ fn a_mutation_failure_from_an_old_inspection_does_not_refresh_or_notify_the_new_
         messages
             .entries()
             .iter()
-            .filter(|message| message.summary.as_ref() == gitvane_gpui::copy::STAGE_FAILED)
+            .filter(|message| message.summary.as_ref() == gitvane_gpui::copy::STAGE_FAILED.as_str())
             .count()
     });
     assert_eq!(stale_failures, 0);
@@ -374,21 +374,24 @@ fn commit_after_switch(push: bool, fail: bool) {
     mounted.wait_for(DIFF_HUNK_SELECTOR);
     release_tx.send(()).expect("release lease");
     fixture.tokio.block_on(holding).expect("lease task").expect("held lease");
-    assert_eq!(mounted.job_failed(copy::JOB_COMMITTING), fail);
+    assert_eq!(mounted.job_failed(copy::JOB_COMMITTING.as_str()), fail);
     assert_eq!(mounted.file_rows(), 1);
     assert_eq!(view.read_with(&*mounted.cx, |view, _| view.diff_paths()), [TRACKED_FILES[1]]);
     assert_eq!(git(&second, &["rev-parse", "HEAD"]), before);
     if fail {
         assert_eq!(git(&fixture.linked, &["rev-parse", "HEAD"]), before);
         assert!(mounted.messages.read_with(&*mounted.cx, |messages, _| {
-            messages.entries().iter().any(|message| message.summary.as_ref() == copy::COMMIT_FAILED)
+            messages
+                .entries()
+                .iter()
+                .any(|message| message.summary.as_ref() == copy::COMMIT_FAILED.as_str())
         }));
         return;
     }
     let committed = git(&fixture.linked, &["rev-parse", "HEAD"]);
     assert_ne!(committed, before);
     if push {
-        assert!(!mounted.job_failed(copy::JOB_PUSHING));
+        assert!(!mounted.job_failed(copy::JOB_PUSHING.as_str()));
         assert_eq!(git(&remote, &["rev-parse", "refs/heads/linked"]), committed);
         assert_eq!(git(&remote, &["for-each-ref", "--format=%(refname)"]), "refs/heads/linked");
         assert_eq!(mounted.file_rows(), 1);
@@ -400,7 +403,7 @@ fn commit_after_switch(push: bool, fail: bool) {
         messages
             .entries()
             .iter()
-            .any(|message| message.summary.as_ref() == copy::COMPOSER_EMPTY_MESSAGE)
+            .any(|message| message.summary.as_ref() == copy::COMPOSER_EMPTY_MESSAGE.as_str())
     }));
 }
 
@@ -450,20 +453,21 @@ fn a_merge_that_waits_for_the_person_is_no_running_job_and_names_its_repository(
         mounted.jobs.read_with(&*mounted.cx, |jobs, _| {
             (
                 jobs.current().map(|job| job.label.to_string()),
-                jobs.running().any(|job| job.label.starts_with(copy::OPERATION_MERGE)),
+                jobs.running().any(|job| job.label.starts_with(copy::OPERATION_MERGE.as_str())),
             )
         })
     };
     for _ in 0..POLLS {
         mounted.redraw();
-        if labels(&mounted).0.is_some_and(|label| label.starts_with(copy::OPERATION_MERGE)) {
+        if labels(&mounted).0.is_some_and(|label| label.starts_with(copy::OPERATION_MERGE.as_str()))
+        {
             break;
         }
         sleep(POLL_INTERVAL);
     }
     let (current, running) = labels(&mounted);
     let current = current.expect("merge job");
-    assert!(current.starts_with(copy::OPERATION_MERGE), "{current}");
+    assert!(current.starts_with(copy::OPERATION_MERGE.as_str()), "{current}");
     assert!(current.ends_with("repository"), "{current}");
     assert!(!running, "the waiting merge spins as a running job");
 }

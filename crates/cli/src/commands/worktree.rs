@@ -1,3 +1,4 @@
+use crate::copy;
 use crate::reply::{Failure, Output, expect_mutation, expect_read, result_mismatch};
 use crate::target::{REPOSITORY_PATH_NOT_UTF8, Target};
 use crate::views;
@@ -28,8 +29,6 @@ const REMOVE_COMMAND: &str = "worktree.remove";
 const REMOVE_REGISTRATION_COMMAND: &str = "worktree.remove-registration";
 const PRUNE_COMMAND: &str = "worktree.prune";
 const PRUNE_INVOCATION: [&str; 2] = ["worktree", "prune"];
-const STAGED_REMOVAL_COMPLETED: &str = "Completed staged removal";
-const STAGING_REQUIRES_ATTENTION: &str = "Staging path requires attention";
 const LOCK_COMMAND: &str = "worktree.lock";
 const UNLOCK_COMMAND: &str = "worktree.unlock";
 
@@ -304,7 +303,8 @@ async fn remove(
             .await
             .map_err(|err| echo_worktree_argument(err, &path))?;
         expect_mutation!(&result, RemoveWorktree(state), REMOVE_COMMAND);
-        let mut human = format!("Removed worktree {}\n", views::sanitize(&state.worktree.path));
+        let line = copy::worktree_removed(views::sanitize(&state.worktree.path));
+        let mut human = format!("{line}\n");
         human.push_str(&views::merge_cleanup_recovery(&state.cleanup_recovery));
         return Output::new(REMOVE_COMMAND, &result, human);
     }
@@ -322,11 +322,11 @@ async fn remove(
         .await
         .map_err(|err| echo_worktree_argument(err, &path))?;
     expect_mutation!(&result, RemoveWorktreeWithBranch(state), REMOVE_COMMAND);
-    let mut human = format!(
-        "Removed worktree {} and branch {}\n",
+    let line = copy::worktree_removed_with_branch(
         views::sanitize(&state.worktree.path),
-        views::sanitize(&branch_name)
+        views::sanitize(&branch_name),
     );
+    let mut human = format!("{line}\n");
     human.push_str(&views::merge_cleanup_recovery(&state.cleanup_recovery));
     Output::new(REMOVE_COMMAND, &result, human)
 }
@@ -338,8 +338,8 @@ async fn remove_registration(target: &Target, path: String) -> Result<Output, Fa
         .await
         .map_err(|err| echo_worktree_argument(err, &path))?;
     expect_mutation!(&result, RemoveWorktree(state), REMOVE_REGISTRATION_COMMAND);
-    let human =
-        format!("Removed worktree registration {}\n", views::sanitize(&state.worktree.path));
+    let line = copy::worktree_registration_removed(views::sanitize(&state.worktree.path));
+    let human = format!("{line}\n");
     Output::new(REMOVE_REGISTRATION_COMMAND, &result, human)
 }
 
@@ -358,11 +358,14 @@ async fn prune(target: &Target, abandon_cleanup: Option<String>) -> Result<Outpu
     expect_mutation!(&result, PruneWorktrees(pruned), PRUNE_COMMAND);
     let mut human = views::worktrees(&pruned.pruned_registrations);
     for outcome in &pruned.staged_path_outcomes {
-        let label = match outcome.status {
-            git_engine::StagedPathStatus::Completed => STAGED_REMOVAL_COMPLETED,
-            git_engine::StagedPathStatus::RequiresAttention => STAGING_REQUIRES_ATTENTION,
+        let path = views::sanitize(&outcome.path);
+        let line = match outcome.status {
+            git_engine::StagedPathStatus::Completed => copy::worktree_staged_completed(path),
+            git_engine::StagedPathStatus::RequiresAttention => {
+                copy::worktree_staging_attention(path)
+            }
         };
-        human.push_str(&format!("{label} {}\n", views::sanitize(&outcome.path)));
+        human.push_str(&format!("{line}\n"));
     }
     human.push_str(&views::merge_cleanup_recovery_hinting(
         &pruned.cleanup_recovery,

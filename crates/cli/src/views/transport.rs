@@ -1,28 +1,14 @@
 use super::{render_table, sanitize};
+use crate::copy;
 use shared_types::{
     BranchRef, DeleteRemoteBranchOutcome, FetchOutcome, PullOutcome, PullRefusalReason, PullStatus,
     PushOutcome, PushWarning, TAG_REF_PREFIX,
 };
 
-const FETCH_HEADERS: [&str; 3] = ["REF", "OLD", "NEW"];
-const NO_UPDATES: &str = "No updates.\n";
-const PUSH_TITLE: &str = "Pushed";
-const PUSH_HEADERS: [&str; 5] = ["REMOTE", "BRANCH", "LOCAL", "OLD_REMOTE_OID", "REMOTE_OID"];
-const NO_REMOTE_OID: &str = "(none)";
-const WORKTREE_NOTE_PUSHED: &str = "pushed local ref";
-const WORKTREE_NOTE_ON: &str = "; this worktree is on";
-const WORKTREE_HINT: &str = "hint: gv push";
-const DELETE_TITLE: &str = "Deleted remote branch";
-const DELETE_TAG_TITLE: &str = "Deleted remote tag";
-const IGNORED_HOOK_WARNING: &str = "was ignored because it's not set as executable";
-const LOCKS_UNCHECKED: &str = "could not check locks";
-const TRACKING_REF_STALE_WARNING: &str =
-    "push succeeded, but the local remote-tracking ref is stale; fetch to refresh it";
-
 pub fn fetch(outcome: &FetchOutcome) -> String {
-    let title = format!("Fetched {}", sanitize(&outcome.remote_name));
+    let title = copy::transport_fetched(sanitize(&outcome.remote_name));
     if outcome.updates.is_empty() {
-        return format!("{title}\n{NO_UPDATES}");
+        return format!("{title}\n{}\n", copy::TRANSPORT_NO_UPDATES);
     }
     let rows = outcome
         .updates
@@ -31,7 +17,12 @@ pub fn fetch(outcome: &FetchOutcome) -> String {
             [sanitize(&update.ref_name), sanitize(&update.old_oid), sanitize(&update.new_oid)]
         })
         .collect();
-    render_table(&title, FETCH_HEADERS, rows)
+    let headers = [
+        copy::TRANSPORT_HEADER_REF.as_str(),
+        copy::TRANSPORT_HEADER_OLD.as_str(),
+        copy::TRANSPORT_HEADER_NEW.as_str(),
+    ];
+    render_table(&title, headers, rows)
 }
 
 pub fn pull(outcome: &PullOutcome) -> String {
@@ -86,7 +77,7 @@ fn refusal_word(reason: PullRefusalReason) -> &'static str {
 pub fn push(outcome: &PushOutcome) -> String {
     let advertised_oid = match &outcome.advertised_remote_oid {
         Some(oid) => sanitize(oid),
-        None => NO_REMOTE_OID.to_owned(),
+        None => copy::TRANSPORT_NONE.to_owned(),
     };
     let remote_oid = sanitize(&outcome.remote_oid);
     let row = [
@@ -96,7 +87,15 @@ pub fn push(outcome: &PushOutcome) -> String {
         advertised_oid,
         remote_oid,
     ];
-    format!("{}{}", render_table(PUSH_TITLE, PUSH_HEADERS, vec![row]), warnings(&outcome.warnings))
+    let headers = [
+        copy::TRANSPORT_HEADER_REMOTE.as_str(),
+        copy::TRANSPORT_HEADER_BRANCH.as_str(),
+        copy::TRANSPORT_HEADER_LOCAL.as_str(),
+        copy::TRANSPORT_HEADER_OLD_REMOTE_OID.as_str(),
+        copy::TRANSPORT_HEADER_REMOTE_OID.as_str(),
+    ];
+    let table = render_table(&copy::TRANSPORT_PUSHED, headers, vec![row]);
+    format!("{table}{}", warnings(&outcome.warnings))
 }
 
 pub fn push_worktree_note(
@@ -106,19 +105,23 @@ pub fn push_worktree_note(
     destination: &str,
 ) -> String {
     let mut note = format!(
-        "{WORKTREE_NOTE_PUSHED} {} at {}{WORKTREE_NOTE_ON} {} at {}\n",
-        sanitize(source),
-        sanitize(&outcome.local_oid),
-        sanitize(&head.name),
-        sanitize(&head.target_sha)
+        "{}\n",
+        copy::transport_worktree_note(
+            sanitize(source),
+            sanitize(&outcome.local_oid),
+            sanitize(&head.name),
+            sanitize(&head.target_sha)
+        )
     );
     let up_to_date = outcome.advertised_remote_oid.as_deref() == Some(outcome.local_oid.as_str());
     if up_to_date && head.target_sha != outcome.local_oid {
         note.push_str(&format!(
-            "{WORKTREE_HINT} {} {}:{}\n",
-            sanitize(&outcome.remote_name),
-            sanitize(&head.name),
-            sanitize(destination)
+            "{}\n",
+            copy::transport_worktree_hint(
+                sanitize(&outcome.remote_name),
+                sanitize(&head.name),
+                sanitize(destination)
+            )
         ));
     }
     note
@@ -126,15 +129,17 @@ pub fn push_worktree_note(
 
 pub fn push_delete(outcome: &DeleteRemoteBranchOutcome) -> String {
     let title = if outcome.branch_name.starts_with(TAG_REF_PREFIX) {
-        DELETE_TAG_TITLE
+        copy::TRANSPORT_DELETED_TAG
     } else {
-        DELETE_TITLE
+        copy::TRANSPORT_DELETED_BRANCH
     };
     format!(
-        "{title}\n{}/{} was at {}\n{}",
-        sanitize(&outcome.remote_name),
-        sanitize(&outcome.branch_name),
-        sanitize(&outcome.deleted_remote_oid),
+        "{title}\n{}\n{}",
+        copy::transport_was_at(
+            sanitize(&outcome.remote_name),
+            sanitize(&outcome.branch_name),
+            sanitize(&outcome.deleted_remote_oid)
+        ),
         warnings(&outcome.warnings)
     )
 }
@@ -142,10 +147,10 @@ pub fn push_delete(outcome: &DeleteRemoteBranchOutcome) -> String {
 pub fn unchecked_locks(items: &[PushWarning]) -> Option<String> {
     items.iter().find_map(|warning| match warning {
         PushWarning::LocksUnchecked { host: Some(host), reason } => {
-            Some(format!("{LOCKS_UNCHECKED} on {}: {}", sanitize(host), sanitize(reason)))
+            Some(copy::transport_locks_unchecked_on(sanitize(host), sanitize(reason)))
         }
         PushWarning::LocksUnchecked { host: None, reason } => {
-            Some(format!("{LOCKS_UNCHECKED}: {}", sanitize(reason)))
+            Some(copy::transport_locks_unchecked(sanitize(reason)))
         }
         PushWarning::IgnoredHook { .. } | PushWarning::TrackingRefStale => None,
     })
@@ -156,9 +161,11 @@ fn warnings(items: &[PushWarning]) -> String {
         .iter()
         .map(|warning| match warning {
             PushWarning::IgnoredHook { path } => {
-                format!("warning: hook '{}' {IGNORED_HOOK_WARNING}\n", sanitize(path))
+                format!("{}\n", copy::transport_ignored_hook(sanitize(path)))
             }
-            PushWarning::TrackingRefStale => format!("warning: {TRACKING_REF_STALE_WARNING}\n"),
+            PushWarning::TrackingRefStale => {
+                format!("{}\n", copy::TRANSPORT_TRACKING_STALE)
+            }
             PushWarning::LocksUnchecked { .. } => String::new(),
         })
         .collect::<String>()

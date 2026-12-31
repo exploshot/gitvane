@@ -33,7 +33,10 @@ fn choices(
             ))
         });
         layout::column(layout::COMPACT)
-            .child(muted_text(SharedString::from(choice.node.label.clone())))
+            .child(muted_text(SharedString::from(copy::step_name(
+                &choice.node.id,
+                &choice.node.label,
+            ))))
             .child(layout::wrap(layout::COMPACT).children(tabs))
     });
     layout::column(layout::NORMAL).children(rows)
@@ -53,11 +56,12 @@ fn trace(
     };
     let rows = simulation.events.iter().enumerate().map(|(index, event)| {
         let node = definition.nodes.iter().find(|node| node.id == event.node_id);
-        let name = node.map_or(event.node_id.as_str(), |node| node.label.as_str());
+        let name = node
+            .map_or_else(|| event.node_id.clone(), |node| copy::step_name(&node.id, &node.label));
         let pick = action_press(on_action, FlowAction::SimulationStep(index));
         layout::inline(layout::NORMAL)
             .child(meta_text((index + 1).to_string()))
-            .child(text_action(flow_simulation_step_id(index), name.to_owned(), pick))
+            .child(text_action(flow_simulation_step_id(index), name, pick))
             .children((index == position).then(|| meta_text(copy::FLOW_SIMULATE_ON_PATH)))
     });
     section(&copy::flow_path_title(simulation.events.len()))

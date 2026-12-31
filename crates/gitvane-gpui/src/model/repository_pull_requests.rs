@@ -1074,7 +1074,7 @@ impl RepositoryPullRequestsModel {
         if let (Some(lookup), Some(found)) = (lookup, &found) {
             self.looked_up_deployments.insert(lookup, found.clone());
         }
-        if self.selected == Some(number) && self.repository.as_ref() == Some(repository) {
+        if self.selected == Some(number) && self.is_linked_to(repository) {
             self.deployed = found;
         }
     }

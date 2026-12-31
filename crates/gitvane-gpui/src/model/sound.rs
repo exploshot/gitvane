@@ -305,20 +305,20 @@ pub enum SoundPreview {
     Notice(SoundNotice),
 }
 
-fn opened_sound(read: SoundBlobRead) -> Result<PcmSound, (SoundNotice, Option<Error>)> {
+fn opened_sound(read: SoundBlobRead) -> Result<PcmSound, (SoundNotice, Option<Box<Error>>)> {
     let bytes_base64 = match read {
         SoundBlobRead::Ready { bytes_base64 } => bytes_base64,
         SoundBlobRead::Refused { refusal } => return Err((SoundNotice::Refused(refusal), None)),
     };
     let bytes = STANDARD.decode(bytes_base64).map_err(|error| {
-        (SoundNotice::ReadFailed, Some(Error::Validation { reason: error.to_string() }))
+        (SoundNotice::ReadFailed, Some(Box::new(Error::Validation { reason: error.to_string() })))
     })?;
     decode_sound(bytes.into()).map_err(|fault| (SoundNotice::Broken(fault), None))
 }
 
 pub fn sound_samples(read: SoundBlobRead) -> Result<PcmSound, Error> {
     opened_sound(read).map_err(|(notice, error)| match error {
-        Some(error) => error,
+        Some(error) => *error,
         None => Error::Validation { reason: notice.line().to_owned() },
     })
 }
@@ -332,7 +332,7 @@ pub fn sound_preview(
 ) -> LoadedSound {
     let sound = match opened_sound(read) {
         Ok(sound) => sound,
-        Err((notice, error)) => return (SoundPreview::Notice(notice), error),
+        Err((notice, error)) => return (SoundPreview::Notice(notice), error.map(|error| *error)),
     };
     let spectrum = spectrum(&sound);
     match png_picture(&spectrum_picture(&spectrum), renderer) {

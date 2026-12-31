@@ -1957,6 +1957,7 @@ impl AgentRunsModel {
         self.grouped("")
             .into_iter()
             .flat_map(|(_, runs)| runs)
+            .filter(|run| run.kind != RunKind::UserLayerBuild)
             .map(|run| RunRow {
                 progress: self.row_progress(run),
                 id: run.run_id,

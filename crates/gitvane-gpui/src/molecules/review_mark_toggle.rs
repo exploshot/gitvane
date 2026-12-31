@@ -1,5 +1,6 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, ElementId, Window, div};
+use texts::Caption;
 
 use crate::atoms::{TooltipExt, muted_text, press_if, toggle};
 use crate::copy;
@@ -8,7 +9,7 @@ pub fn review_mark_toggle(
     id: impl Into<ElementId>,
     on: bool,
     enabled: bool,
-    hint: Option<&'static str>,
+    hint: Option<Caption>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
     div()

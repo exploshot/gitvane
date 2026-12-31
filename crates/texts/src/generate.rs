@@ -4,7 +4,7 @@ use std::path::Path;
 
 use shared_errors::Error;
 
-use crate::pattern::{Message, Part, parse, refused};
+use crate::pattern::{ATTRIBUTES, Message, Part, parse, refused};
 
 const EXTENSION: &str = "ftl";
 const ENGLISH: &str = "en";
@@ -58,8 +58,16 @@ pub fn generate(english: &str, german: &str) -> Result<String, Error> {
                 return Err(refused(format!("{key}: German argument '{name}' does not fit")));
             }
         }
-        let name = key.replace('-', "_");
-        if expected.is_empty() {
+        let name = key.replace(['-', '.'], "_");
+        if let Some((group, _)) = key.split_once('.') {
+            if !expected.is_empty() {
+                return Err(refused(format!("{key}: an attribute takes no argument")));
+            }
+            code.push_str(&constant(key, &name, message, translated));
+            if key.ends_with(ATTRIBUTES[ATTRIBUTES.len() - 1]) {
+                code.push_str(&about(group));
+            }
+        } else if expected.is_empty() {
             code.push_str(&constant(key, &name, message, translated));
         } else {
             code.push_str(&function(&name, &expected, message, translated));
@@ -85,6 +93,12 @@ fn constant(key: &str, name: &str, english: &Message, german: Option<&Message>) 
          key: {key:?}, english: {source:?}, german: {translated:?} }});\n",
         name.to_ascii_uppercase()
     )
+}
+
+fn about(group: &str) -> String {
+    let name = group.replace('-', "_").to_ascii_uppercase();
+    let lines = ATTRIBUTES.map(|attribute| format!("{name}_{}", attribute.to_ascii_uppercase()));
+    format!("pub const {name}: [::texts::Text; {}] = [{}];\n", lines.len(), lines.join(", "))
 }
 
 fn function(

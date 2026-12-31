@@ -8,7 +8,7 @@ use crate::model::{FlowAction, FlowStepper, StepperState};
 use crate::theme::ThemeStyle;
 
 pub fn flow_stepper_row(
-    label: &'static str,
+    label: impl Into<SharedString>,
     key: &'static str,
     stepper_kind: FlowStepper,
     state: StepperState,

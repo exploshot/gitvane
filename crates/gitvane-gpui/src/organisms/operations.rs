@@ -295,8 +295,8 @@ fn hunk_navigation(file: &ConflictFile, on_action: &ActionHandler<OperationActio
     };
     hunk_stepper(
         HunkStepper {
-            previous: HunkStep { id: CONFLICT_PREVIOUS_HUNK_ID, label: copy::HUNK_PREVIOUS },
-            next: HunkStep { id: CONFLICT_NEXT_HUNK_ID, label: copy::HUNK_NEXT },
+            previous: HunkStep { id: CONFLICT_PREVIOUS_HUNK_ID, label: copy::HUNK_PREVIOUS.into() },
+            next: HunkStep { id: CONFLICT_NEXT_HUNK_ID, label: copy::HUNK_NEXT.into() },
             position: SharedString::from(position_label),
         },
         (

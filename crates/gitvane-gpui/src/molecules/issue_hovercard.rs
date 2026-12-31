@@ -18,7 +18,7 @@ use crate::model::{
     is_subtask_of_relation,
 };
 use crate::molecules::{
-    CommentCard, CommentFold, CommentTime, DetailColumns, DropdownAlign, comment_card,
+    CommentCard, CommentFold, CommentTime, DetailColumns, DropdownAlign, NO_ACTIONS, comment_card,
     dropdown_host, hovercard_frame, hovercard_header, menu_row,
 };
 use crate::theme;
@@ -48,7 +48,7 @@ fn value_row(value: &CardValue) -> Div {
         }))
 }
 
-fn list_field(label: &'static str, items: &[CardValue]) -> Div {
+fn list_field(label: impl Into<SharedString>, items: &[CardValue]) -> Div {
     let body = layout::row(layout::COMPACT).children(items.iter().map(value_row));
     let body = if items.iter().all(|item| item.chip) { body.flex_wrap() } else { body.flex_col() };
     v_flex().child(muted_text(label)).child(body)
@@ -59,7 +59,7 @@ pub fn card_sections(card: &CardView) -> Div {
         card.sections
             .iter()
             .filter(|(_, lines)| !lines.is_empty())
-            .map(|(label, lines)| list_field(label, lines)),
+            .map(|(label, lines)| list_field(*label, lines)),
     )
 }
 
@@ -125,12 +125,13 @@ pub fn issue_hovercard_loading() -> impl IntoElement + use<> {
         v_flex()
             .child(skeleton_line(theme::ISSUE_CARD_SKELETON_LONG))
             .child(skeleton_line(theme::ISSUE_CARD_SKELETON_SHORT)),
-        [],
+        NO_ACTIONS,
         None,
     )
 }
 
-fn property(label: &'static str, value: impl Into<SharedString>, compact: bool) -> Div {
+fn property(label: impl Into<SharedString>, value: impl Into<SharedString>, compact: bool) -> Div {
+    let label: SharedString = label.into();
     let value: SharedString = value.into();
     let selector = format!("{label}:{value}");
     h_flex()

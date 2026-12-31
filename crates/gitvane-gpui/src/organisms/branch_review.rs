@@ -117,7 +117,7 @@ pub fn branch_review_panel(
                 )),
         )
         .child(branch_select(
-            (BRANCH_REVIEW_BRANCH_ID, Some(copy::BRANCH_REVIEW_BRANCH)),
+            (BRANCH_REVIEW_BRANCH_ID, Some(copy::BRANCH_REVIEW_BRANCH.into())),
             (Some(model.text(BranchReviewField::Branch)), None),
             branches,
             SelectState { open: model.menu, enabled: true },

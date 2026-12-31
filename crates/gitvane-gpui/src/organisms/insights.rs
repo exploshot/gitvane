@@ -2,6 +2,7 @@ use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 use shared_types::repository_insights::ActivityGrouping;
+use texts::Caption;
 
 use crate::atoms::{
     IconName, ScrollRegion, action_click, action_press, compact_tab, meta_text, pressable,
@@ -143,8 +144,8 @@ fn dashboard_bar(
         )
 }
 
-fn header(frame: &Frame, title: &'static str, extras: Vec<AnyElement>) -> PanelHeader {
-    PanelHeader { title, range: Some(frame.range.to_owned()), extras }
+fn header(frame: &Frame, title: impl Into<Caption>, extras: Vec<AnyElement>) -> PanelHeader {
+    PanelHeader { title: title.into(), range: Some(frame.range.to_owned()), extras }
 }
 
 fn counted(ready: Option<&InsightsReady>) -> Option<&InsightsReady> {
@@ -244,11 +245,12 @@ fn ci_panel(
     let (extras, state) = match ci {
         Some(CiInsightsBody::Ready(view)) => (
             vec![meta_text(view.runs.clone()).into_any_element()],
-            table(view).map_or(PanelState::Empty(copy::INSIGHTS_CI_EMPTY), PanelState::Ready),
+            table(view)
+                .map_or(PanelState::Empty(copy::INSIGHTS_CI_EMPTY.into()), PanelState::Ready),
         ),
         Some(CiInsightsBody::Loading) => (Vec::new(), PanelState::Loading),
         Some(CiInsightsBody::Unavailable) | None => {
-            (Vec::new(), PanelState::Empty(copy::INSIGHTS_CI_EMPTY))
+            (Vec::new(), PanelState::Empty(copy::INSIGHTS_CI_EMPTY.into()))
         }
     };
     dashboard_panel(selector, header(frame, title, extras), state)
@@ -305,7 +307,9 @@ fn largest_panel(frame: &Frame, ready: Option<&InsightsReady>) -> Div {
         INSIGHTS_LARGEST_SELECTOR,
         header(frame, copy::INSIGHTS_LARGEST, Vec::new()),
         match lined(ready) {
-            Some(ready) if ready.largest.is_empty() => PanelState::Empty(copy::INSIGHTS_NO_MATCHES),
+            Some(ready) if ready.largest.is_empty() => {
+                PanelState::Empty(copy::INSIGHTS_NO_MATCHES.into())
+            }
             source => gated(source, |ready| {
                 let more = ready
                     .largest_more
@@ -322,7 +326,7 @@ fn dependencies_panel(frame: &Frame, rows: &[DependencyRowView]) -> Div {
     let state = if rows.is_empty() && frame.dependencies_loading {
         PanelState::Loading
     } else if rows.is_empty() {
-        PanelState::Empty(copy::INSIGHTS_DEPENDENCIES_EMPTY)
+        PanelState::Empty(copy::INSIGHTS_DEPENDENCIES_EMPTY.into())
     } else {
         PanelState::Ready(
             layout::column(layout::COMPACT)
@@ -349,12 +353,12 @@ fn matches_panel(frame: &Frame, ready: &InsightsReady, label: String) -> Div {
         Some(lines) if !lines.is_empty() => PanelState::Ready(
             commit_lines(lines, more, INSIGHTS_LOAD_MORE_ID, frame.on_action).into_any_element(),
         ),
-        _ => PanelState::Empty(copy::INSIGHTS_NO_MATCHES),
+        _ => PanelState::Empty(copy::INSIGHTS_NO_MATCHES.into()),
     };
     dashboard_panel(
         INSIGHTS_MATCHES_SELECTOR,
         PanelHeader {
-            title: copy::INSIGHTS_MATCHES,
+            title: copy::INSIGHTS_MATCHES.into(),
             range: Some(label),
             extras: vec![
                 text_action(

@@ -239,7 +239,11 @@ fn header(
     let kind = section.kind;
     let action = section_action_spec(kind).map(|(icon, label, action)| {
         let handler = Rc::clone(&actions.section_action);
-        SectionAction { icon, label, on_click: Box::new(move |_, _, cx| handler(action, cx)) }
+        SectionAction {
+            icon,
+            label: label.into(),
+            on_click: Box::new(move |_, _, cx| handler(action, cx)),
+        }
     });
     let row = section_header(
         prefix,
@@ -387,9 +391,13 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
     let rows = frame.rows;
     let window = scrolled_rows(frame.scroll, rows.len(), theme::sized(theme::ROW_H_PX));
     let body = if frame.sections.is_empty() {
-        empty_state(copy::SIDEBAR_EMPTY, Some(copy::SIDEBAR_EMPTY_DETAIL), SIDEBAR_EMPTY_SELECTOR)
-            .px(px(theme::SPACE_16_PX))
-            .into_any_element()
+        empty_state(
+            copy::SIDEBAR_EMPTY,
+            Some(copy::SIDEBAR_EMPTY_DETAIL.into()),
+            SIDEBAR_EMPTY_SELECTOR,
+        )
+        .px(px(theme::SPACE_16_PX))
+        .into_any_element()
     } else {
         gpui_base::v_flex()
             .relative()

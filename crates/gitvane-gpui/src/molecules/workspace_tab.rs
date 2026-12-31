@@ -35,7 +35,7 @@ pub struct WorkspaceTab {
     pub width_px: f32,
 }
 
-fn status_badge(selector: String, label: &'static str, tone: BadgeTone) -> Div {
+fn status_badge(selector: String, label: impl Into<SharedString>, tone: BadgeTone) -> Div {
     div().debug_selector(move || selector.clone()).child(badge(label, tone))
 }
 

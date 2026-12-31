@@ -1,5 +1,6 @@
 use crate::molecules::content_layout as layout;
 use std::rc::Rc;
+use texts::Caption;
 
 use gpui::prelude::*;
 use gpui::{
@@ -82,7 +83,7 @@ pub fn settings_row_frame(
 pub struct SettingRowMeta {
     pub label: SharedString,
     pub about: &'static About,
-    pub tag: Option<&'static str>,
+    pub tag: Option<Caption>,
     pub modified: bool,
     pub stacked: bool,
 }
@@ -239,7 +240,7 @@ pub fn choice_list<A: Clone + 'static>(
 
 pub fn select_row<A: Clone + 'static>(
     selector: &'static str,
-    label: &'static str,
+    label: impl Into<SharedString>,
     value: impl Into<SharedString>,
     state: SelectState,
     set_open: impl Fn(bool) -> A,
@@ -307,7 +308,7 @@ pub fn explained_select_row<A: Clone + 'static>(
         .debug_selector(move || selector.to_owned())
 }
 
-pub fn field_row(id: SharedString, label: &'static str, input: TextInput) -> Div {
+pub fn field_row(id: SharedString, label: impl Into<SharedString>, input: TextInput) -> Div {
     let selector = id.to_string();
     div()
         .debug_selector(move || selector)
@@ -315,6 +316,6 @@ pub fn field_row(id: SharedString, label: &'static str, input: TextInput) -> Div
         .child(layout::column(layout::COMPACT).child(section_title(label)).child(input))
 }
 
-pub fn labeled_input(label: &'static str, input: impl IntoElement) -> Div {
+pub fn labeled_input(label: impl Into<SharedString>, input: impl IntoElement) -> Div {
     layout::column(layout::COMPACT).child(section_title(label)).child(input)
 }

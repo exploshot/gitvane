@@ -26,7 +26,7 @@ fn control(row: &GapRow, intent: ContextIntent, body: Div, on_intent: &GapAction
 fn chevron(
     row: &GapRow,
     direction: ContextDirection,
-    tip: &'static str,
+    tip: impl Into<SharedString>,
     name: IconName,
     on_intent: &GapAction,
 ) -> Stateful<Div> {

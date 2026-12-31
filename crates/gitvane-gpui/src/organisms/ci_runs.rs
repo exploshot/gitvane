@@ -202,7 +202,7 @@ fn run_list(props: &CiPanel<'_>, on_action: &ActionHandler<CiViewAction>) -> Div
         .h_full();
     if total == 0 {
         let (line, detail) = model.empty_lines();
-        return column.child(empty_state(line, detail, CI_EMPTY_SELECTOR));
+        return column.child(empty_state(line, detail.map(Into::into), CI_EMPTY_SELECTOR));
     }
     let window = scrolled_rows(props.list_scroll, total, theme::sized(theme::CI_ROW_HEIGHT_PX));
     let picked = model.selected.as_ref().map(|selected| selected.id.as_str());

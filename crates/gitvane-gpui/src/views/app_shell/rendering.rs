@@ -14,6 +14,9 @@ impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette();
         self.observe_window(window, cx);
+        if let Some(input) = &self.palette_input {
+            input.relabel(window, cx);
+        }
         if std::mem::take(&mut self.pending_feedback_capture_arm) {
             let feedback = self.feedback.clone();
             window.on_next_frame(move |_, cx| {

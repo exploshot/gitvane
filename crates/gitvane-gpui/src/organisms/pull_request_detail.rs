@@ -119,12 +119,12 @@ fn comment_composer(
             field: REPO_PR_COMMENT_INPUT_ID.into(),
             save_id: REPO_PR_COMMENT_POST_ID.into(),
             cancel_id: REPO_PR_COMMENT_CANCEL_ID.into(),
-            placeholder: copy::PR_COMMENT_PLACEHOLDER,
-            save_label: copy::PR_COMMENT_POST,
-            cancel_label: copy::CANCEL,
+            placeholder: copy::PR_COMMENT_PLACEHOLDER.into(),
+            save_label: copy::PR_COMMENT_POST.into(),
+            cancel_label: copy::CANCEL.into(),
             buffer: &bar.comment_draft,
             height_px: theme::REVIEW_BODY_MIN_HEIGHT_PX,
-            blocked,
+            blocked: blocked.map(Into::into),
             busy: bar.busy,
             readonly: false,
             autofocus: false,
@@ -167,7 +167,7 @@ fn reviewer_input(bar: &PullRequestBarView, on_action: &RepositoryPullRequestsHa
             suggestions_id: REPO_PR_REVIEWER_SUGGESTIONS_ID,
             suggestion_id: repo_pr_reviewer_suggestion_id,
             draft: &bar.reviewer_draft,
-            placeholder: copy::PR_REVIEWER_PLACEHOLDER,
+            placeholder: copy::PR_REVIEWER_PLACEHOLDER.into(),
         },
         choices,
         move |text| action(PullRequestBarAction::EditReviewerDraft(text)),
@@ -551,23 +551,23 @@ fn verdict_dialog(
     let panel = review_submit_panel(
         &ReviewSubmitDialog {
             title: verdict.dialog_title(),
-            placeholder: copy::REVIEW_BODY_PLACEHOLDER,
+            placeholder: copy::REVIEW_BODY_PLACEHOLDER.into(),
             confirm_label: if waiting {
-                copy::REVIEW_SUBMIT_SECOND
+                copy::REVIEW_SUBMIT_SECOND.into()
             } else {
-                copy::REVIEW_SUBMIT_CONFIRM
+                copy::REVIEW_SUBMIT_CONFIRM.into()
             },
-            busy_label: copy::REVIEW_SUBMIT_CONFIRM,
+            busy_label: copy::REVIEW_SUBMIT_CONFIRM.into(),
             confirm: RepositoryPullRequestsAction::bar(PullRequestBarAction::SubmitVerdict),
             cancel: RepositoryPullRequestsAction::bar(PullRequestBarAction::CancelVerdict),
-            note: waiting.then_some(copy::REVIEW_WAITING),
+            note: waiting.then_some(copy::REVIEW_WAITING.into()),
             dismiss: RepositoryPullRequestsAction::bar(PullRequestBarAction::DismissVerdict),
             type_text: |text| {
                 RepositoryPullRequestsAction::bar(PullRequestBarAction::TypeVerdictBody(text))
             },
             body: &bar.verdict.body,
             submitting: bar.busy,
-            blocked: bar.verdict.block(),
+            blocked: bar.verdict.block().map(Into::into),
         },
         on_action,
     );
@@ -601,7 +601,7 @@ pub fn pull_request_detail_empty() -> AnyElement {
         .p(px(theme::SPACE_16_PX))
         .child(empty_state(
             copy::REPO_PR_SELECT_PROMPT,
-            Some(copy::REPO_PR_SELECT_DETAIL),
+            Some(copy::REPO_PR_SELECT_DETAIL.into()),
             REPO_PR_DETAIL_EMPTY_SELECTOR,
         ))
         .into_any_element()

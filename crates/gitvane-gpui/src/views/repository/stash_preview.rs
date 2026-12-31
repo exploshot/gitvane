@@ -98,7 +98,7 @@ impl RepositoryView {
                 centre_tab(
                     &CentreTabView {
                         id: part.id(),
-                        label: part.label(),
+                        label: part.label().into(),
                         count: loaded.filter(|_| selected),
                         tone: None,
                         selected,

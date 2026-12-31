@@ -4,6 +4,7 @@ use gpui::{
     AnyElement, App, Div, ElementId, FocusHandle, FontWeight, MouseDownEvent, Role, SharedString,
     Stateful, Window, div, px, rgb,
 };
+use texts::Caption;
 
 use crate::atoms::{
     ActionHandler, ClickHandler, FocusWire, IconName, IconSize, TooltipExt, action_press, control,
@@ -44,11 +45,11 @@ pub struct SwitcherChoice {
 }
 
 pub struct SwitcherPanel {
-    pub title: Option<&'static str>,
+    pub title: Option<Caption>,
     pub search: Option<AnyElement>,
     pub rows: Vec<AnyElement>,
     pub highlighted: Option<usize>,
-    pub empty: &'static str,
+    pub empty: Caption,
     pub footer: Vec<AnyElement>,
 }
 
@@ -89,11 +90,11 @@ pub fn segmented_control(segments: Vec<Segment>) -> Div {
     tab_track(segments.into_iter().map(segment).collect()).flex_wrap().max_w_full()
 }
 
-pub fn choice_segments<T: Copy + PartialEq, A: Clone + 'static>(
+pub fn choice_segments<T: Copy + PartialEq, L: Into<SharedString>, A: Clone + 'static>(
     choices: impl IntoIterator<Item = T>,
     current: T,
     id: fn(usize) -> SharedString,
-    label: fn(T) -> &'static str,
+    label: fn(T) -> L,
     action: fn(T) -> A,
     on_action: &ActionHandler<A>,
 ) -> Div {

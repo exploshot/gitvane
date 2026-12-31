@@ -156,7 +156,7 @@ async fn index_slices(
         *cancel.slice.borrow_mut() = None;
         completed = completed.saturating_add(slice.indexed).saturating_add(slice.skipped);
         if slice.over_budget {
-            return Ok(JobOutcome::Warning(copy::CODE_INDEX_FULL));
+            return Ok(JobOutcome::Warning(copy::CODE_INDEX_FULL.into()));
         }
         if slice.remaining == 0 || slice.remaining >= remaining {
             return Ok(JobOutcome::Finished);

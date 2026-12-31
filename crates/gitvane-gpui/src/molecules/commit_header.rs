@@ -1,5 +1,6 @@
 use crate::molecules::content_layout as layout;
 use std::rc::Rc;
+use texts::Caption;
 
 use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
@@ -31,24 +32,24 @@ pub struct CommitHeaderProps<'a> {
     pub on_open_run: &'a RunOpen,
 }
 
-fn label(text: &'static str) -> Div {
-    div().flex_none().text_color(rgb(theme::palette().text_muted)).child(text)
+fn label(text: impl Into<SharedString>) -> Div {
+    div().flex_none().text_color(rgb(theme::palette().text_muted)).child(text.into())
 }
 
-fn note(text: &'static str, selector: &'static str) -> Div {
+fn note(text: impl Into<SharedString>, selector: &'static str) -> Div {
     div()
         .debug_selector(move || selector.to_owned())
         .mt(px(theme::SPACE_8_PX))
         .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
         .text_color(rgb(theme::palette().text_secondary))
-        .child(text)
+        .child(text.into())
 }
 
 fn row(selector: &'static str) -> Div {
     layout::inline(px(theme::SPACE_8_PX)).debug_selector(move || selector.to_owned())
 }
 
-fn hash(props: &CommitHeaderProps, sha: &str, explanation: Option<&'static str>) -> Div {
+fn hash(props: &CommitHeaderProps, sha: &str, explanation: Option<Caption>) -> Div {
     commit_hash(&CommitHash { sha, explanation, on_reveal: props.on_reveal })
 }
 
@@ -71,7 +72,7 @@ fn parent_row(props: &CommitHeaderProps, index: usize, sha: &str) -> Div {
     row(DETAIL_PARENT_ROW_SELECTOR).child(label(title).underline().text_decoration_1()).child(hash(
         props,
         sha,
-        Some(hint),
+        Some(hint.into()),
     ))
 }
 

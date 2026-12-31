@@ -1,12 +1,13 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, SharedString};
+use texts::Caption;
 
 use crate::atoms::{ClickHandler, IconButtonKind, IconName, icon_button, muted_text};
 
 pub struct HunkStep {
     pub id: &'static str,
-    pub label: &'static str,
+    pub label: Caption,
 }
 
 pub struct HunkStepper {

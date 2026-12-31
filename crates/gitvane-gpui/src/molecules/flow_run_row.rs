@@ -29,16 +29,16 @@ fn frame() -> Div {
 
 pub fn flow_run_header() -> Div {
     let palette = theme::palette();
-    let label = |value: &'static str| div().text_color(rgb(palette.text_muted)).child(value);
+    let label = |value: SharedString| div().text_color(rgb(palette.text_muted)).child(value);
     frame()
         .border_b_1()
         .border_color(rgb(palette.border))
         .child(fixed(theme::FLOW_RUN_COLUMN_STATUS_PX, div()))
-        .child(flexible().child(label(copy::FLOW_COLUMN_TASK)))
-        .child(flexible().child(label(copy::FLOW_COLUMN_STEP)))
-        .child(fixed(theme::FLOW_RUN_COLUMN_BRANCH_PX, label(copy::FLOW_COLUMN_BRANCH)))
-        .child(fixed(theme::FLOW_RUN_COLUMN_TIME_PX, label(copy::FLOW_COLUMN_STARTED)))
-        .child(fixed(theme::FLOW_RUN_COLUMN_TIME_PX, label(copy::FLOW_COLUMN_DURATION)))
+        .child(flexible().child(label(copy::FLOW_COLUMN_TASK.into())))
+        .child(flexible().child(label(copy::FLOW_COLUMN_STEP.into())))
+        .child(fixed(theme::FLOW_RUN_COLUMN_BRANCH_PX, label(copy::FLOW_COLUMN_BRANCH.into())))
+        .child(fixed(theme::FLOW_RUN_COLUMN_TIME_PX, label(copy::FLOW_COLUMN_STARTED.into())))
+        .child(fixed(theme::FLOW_RUN_COLUMN_TIME_PX, label(copy::FLOW_COLUMN_DURATION.into())))
 }
 
 pub fn flow_run_row(

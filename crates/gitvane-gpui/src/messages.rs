@@ -22,6 +22,7 @@ use shared_errors::{
 };
 use shared_types::agent_tooling::redact_tool_text_credentials;
 use shared_types::companion::{CompanionActionRecord, CompanionOutcome};
+use texts::{Caption, Label};
 use tokio::sync::broadcast;
 
 use crate::atoms::{ScrollRegion, press_if, text_action};
@@ -47,7 +48,7 @@ pub const PR_SWEEP_GROUP: &str = "pull-request-sweep";
 
 pub fn push_note<C: AppContext>(
     messages: &Entity<MessageCentre>,
-    summary: impl Into<SharedString>,
+    summary: impl Into<Label>,
     detail: Option<String>,
     cx: &mut C,
 ) {
@@ -56,7 +57,7 @@ pub fn push_note<C: AppContext>(
 
 pub fn push_failure<C: AppContext>(
     messages: &Entity<MessageCentre>,
-    summary: impl Into<SharedString>,
+    summary: impl Into<Label>,
     error: &Error,
     cx: &mut C,
 ) {
@@ -66,7 +67,7 @@ pub fn push_failure<C: AppContext>(
 pub fn push_severity<C: AppContext>(
     messages: &Entity<MessageCentre>,
     severity: MessageSeverity,
-    summary: impl Into<SharedString>,
+    summary: impl Into<Label>,
     detail: Option<String>,
     action: Option<ToastAction>,
     cx: &mut C,
@@ -314,7 +315,12 @@ pub struct CommandFailure {
     pub sign_in_refused: bool,
 }
 
-pub fn command_failure(summary: &str, remote: Option<&str>, error: &Error) -> CommandFailure {
+pub fn command_failure(
+    summary: impl Into<Label>,
+    remote: Option<&str>,
+    error: &Error,
+) -> CommandFailure {
+    let summary = summary.into();
     let cause = root_cause(error);
     let reason = match cause {
         Error::Authentication { host, username } => {
@@ -329,8 +335,8 @@ pub fn command_failure(summary: &str, remote: Option<&str>, error: &Error) -> Co
     let short = next_step_reason(cause);
     let next_step = short.is_some();
     let summary = match short {
-        Some(short) => copy::failed_because(summary, short),
-        None => summary.to_owned(),
+        Some(short) => copy::failed_because(&summary, short),
+        None => summary.to_string(),
     };
     let sign_in_refused =
         matches!(cause, Error::Authentication { .. } | Error::AccountRefused { .. });
@@ -353,7 +359,7 @@ pub fn automatic_fetch_key(common: &Path, remote: &str) -> MessageKey {
 
 pub fn deliver_from_task(
     messages: &Entity<MessageCentre>,
-    summary: impl Into<SharedString>,
+    summary: impl Into<Label>,
     detail: Option<String>,
     cx: &mut AsyncApp,
 ) {
@@ -458,23 +464,25 @@ pub enum MessageKind {
 }
 
 impl MessageKind {
-    pub fn source(self) -> &'static str {
-        if matches!(
-            self,
-            Self::ProfileWriterRefreshFailed
-                | Self::ProfileWriterTransition
-                | Self::EngineMetricsRefreshFailed
-                | Self::CopyUnavailable
-                | Self::ToastUnavailable
-                | Self::WindowBoundsSaveFailed
-                | Self::SettingsInvalid
-                | Self::ExternalOpenFailed
-                | Self::SettingsFailed
-        ) {
-            copy::MESSAGE_SOURCE_APPLICATION
-        } else {
-            copy::MESSAGE_SOURCE_OPERATION
-        }
+    pub fn source(self) -> Caption {
+        Caption::from(
+            if matches!(
+                self,
+                Self::ProfileWriterRefreshFailed
+                    | Self::ProfileWriterTransition
+                    | Self::EngineMetricsRefreshFailed
+                    | Self::CopyUnavailable
+                    | Self::ToastUnavailable
+                    | Self::WindowBoundsSaveFailed
+                    | Self::SettingsInvalid
+                    | Self::ExternalOpenFailed
+                    | Self::SettingsFailed
+            ) {
+                copy::MESSAGE_SOURCE_APPLICATION
+            } else {
+                copy::MESSAGE_SOURCE_OPERATION
+            },
+        )
     }
 }
 
@@ -534,26 +542,26 @@ pub struct Message {
     pub id: u64,
     pub severity: MessageSeverity,
     pub at: SystemTime,
-    pub summary: SharedString,
+    pub summary: Label,
     pub detail: Option<SharedString>,
     pub key: Option<MessageKey>,
     pub action: Option<ToastAction>,
-    pub source: &'static str,
+    pub source: Caption,
     pub repository: Option<SharedString>,
 }
 
 impl Message {
     pub fn source_line(&self) -> SharedString {
         match &self.repository {
-            Some(label) => copy::repository_source(self.source, label).into(),
-            None => SharedString::new_static(self.source),
+            Some(label) => copy::repository_source(&self.source, label).into(),
+            None => self.source.into(),
         }
     }
 }
 
 struct MessageOrigin {
     key: Option<MessageKey>,
-    source: &'static str,
+    source: Caption,
     repository: Option<SharedString>,
     detail_in_body: bool,
     note: Option<SharedString>,
@@ -563,7 +571,7 @@ impl MessageOrigin {
     fn operation() -> Self {
         Self {
             key: None,
-            source: copy::MESSAGE_SOURCE_OPERATION,
+            source: copy::MESSAGE_SOURCE_OPERATION.into(),
             repository: None,
             detail_in_body: false,
             note: None,
@@ -586,15 +594,19 @@ type DismissHandler = Rc<dyn Fn(&mut App)>;
 
 #[derive(Clone)]
 pub struct ToastAction {
-    label: &'static str,
+    label: Caption,
     handler: ToastHandler,
     dismissed: Option<DismissHandler>,
-    job: Option<(Entity<BackgroundJobs>, &'static str)>,
+    job: Option<(Entity<BackgroundJobs>, Caption)>,
     beside: Option<Box<ToastAction>>,
 }
 
 impl ToastAction {
-    pub fn new(label: &'static str, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+    pub fn new(
+        label: impl Into<Caption>,
+        handler: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        let label = label.into();
         Self { label, handler: Rc::new(handler), dismissed: None, job: None, beside: None }
     }
 
@@ -610,20 +622,20 @@ impl ToastAction {
         Self { dismissed: Some(Rc::new(handler)), ..self }
     }
 
-    pub fn tracked(self, jobs: Entity<BackgroundJobs>, job: &'static str) -> Self {
-        Self { job: Some((jobs, job)), ..self }
+    pub fn tracked(self, jobs: Entity<BackgroundJobs>, job: impl Into<Caption>) -> Self {
+        Self { job: Some((jobs, job.into())), ..self }
     }
 
     pub fn busy(&self, cx: &App) -> bool {
-        self.job.as_ref().is_some_and(|(jobs, job)| jobs.read(cx).holds_any(&[job]))
+        self.job.as_ref().is_some_and(|(jobs, job)| jobs.read(cx).holds_any(&[*job]))
     }
 
-    pub fn label(&self) -> &'static str {
+    pub fn label(&self) -> Caption {
         self.label
     }
 
-    pub fn shown_label(&self, cx: &App) -> &'static str {
-        if self.busy(cx) { copy::ACTION_RUNNING } else { self.label }
+    pub fn shown_label(&self, cx: &App) -> Caption {
+        if self.busy(cx) { copy::ACTION_RUNNING.into() } else { self.label }
     }
 
     pub fn run(&self, window: &mut Window, cx: &mut App) {
@@ -660,7 +672,7 @@ fn toast_lifetime(kind: ToastKind) -> Duration {
 struct Toast {
     id: u64,
     entries: Vec<u64>,
-    summary: SharedString,
+    summary: Label,
     details: Option<SharedString>,
     note: Option<SharedString>,
     kind: ToastKind,
@@ -677,7 +689,7 @@ struct Toast {
 }
 
 impl Toast {
-    fn new(id: u64, kind: ToastKind, summary: SharedString, cx: &mut App) -> Self {
+    fn new(id: u64, kind: ToastKind, summary: Label, cx: &mut App) -> Self {
         Self {
             id,
             entries: Vec::new(),
@@ -841,25 +853,20 @@ impl MessageCentre {
 
     pub fn push(
         &mut self,
-        summary: impl Into<SharedString>,
+        summary: impl Into<Label>,
         detail: Option<String>,
         cx: &mut Context<Self>,
     ) {
         self.push_severity(MessageSeverity::Error, summary, detail, None, cx);
     }
 
-    pub fn push_error(
-        &mut self,
-        summary: impl Into<SharedString>,
-        error: &Error,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn push_error(&mut self, summary: impl Into<Label>, error: &Error, cx: &mut Context<Self>) {
         self.push_error_with_action(summary, error, None, cx);
     }
 
     pub fn push_error_with_action(
         &mut self,
-        summary: impl Into<SharedString>,
+        summary: impl Into<Label>,
         error: &Error,
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
@@ -880,7 +887,7 @@ impl MessageCentre {
 
     pub fn push_noted(
         &mut self,
-        summary: impl Into<SharedString>,
+        summary: impl Into<Label>,
         note: &str,
         detail: &str,
         action: Option<ToastAction>,
@@ -929,16 +936,17 @@ impl MessageCentre {
 
     pub fn push_batch_errors(
         &mut self,
-        summary: &str,
+        summary: impl Into<Label>,
         failures: &[(&str, &Error)],
         cx: &mut Context<Self>,
     ) {
+        let summary = summary.into();
         let reported: Vec<_> = failures.iter().filter(|(_, error)| !is_superseded(error)).collect();
         match reported.as_slice() {
             [] => {}
             [(name, error)] => self.push_severity(
                 MessageSeverity::Error,
-                copy::batch_item_failed(summary, name),
+                copy::batch_item_failed(&summary, name),
                 Some(failure_detail(error)),
                 None,
                 cx,
@@ -950,7 +958,7 @@ impl MessageCentre {
                     .collect();
                 self.push_lines(
                     MessageSeverity::Error,
-                    copy::batch_failed(summary, reported.len()),
+                    copy::batch_failed(&summary, reported.len()),
                     &lines,
                     cx,
                 );
@@ -972,14 +980,14 @@ impl MessageCentre {
         }
     }
 
-    pub fn push_warning(&mut self, summary: impl Into<SharedString>, cx: &mut Context<Self>) {
+    pub fn push_warning(&mut self, summary: impl Into<Label>, cx: &mut Context<Self>) {
         self.push_severity(MessageSeverity::Warning, summary, None, None, cx);
     }
 
     pub fn push_severity(
         &mut self,
         severity: MessageSeverity,
-        summary: impl Into<SharedString>,
+        summary: impl Into<Label>,
         detail: Option<String>,
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
@@ -990,7 +998,7 @@ impl MessageCentre {
 
     pub fn push_next_step(
         &mut self,
-        summary: impl Into<SharedString>,
+        summary: impl Into<Label>,
         step: String,
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
@@ -1003,7 +1011,7 @@ impl MessageCentre {
     pub fn push_lines(
         &mut self,
         severity: MessageSeverity,
-        summary: impl Into<SharedString>,
+        summary: impl Into<Label>,
         lines: &[String],
         cx: &mut Context<Self>,
     ) {
@@ -1015,7 +1023,7 @@ impl MessageCentre {
         &mut self,
         origin: MessageOrigin,
         severity: MessageSeverity,
-        summary: SharedString,
+        summary: Label,
         detail: Option<String>,
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
@@ -1052,7 +1060,7 @@ impl MessageCentre {
 
     pub fn confirm_with_action(
         &mut self,
-        summary: impl Into<SharedString>,
+        summary: impl Into<Label>,
         action: ToastAction,
         cx: &mut Context<Self>,
     ) {
@@ -1069,7 +1077,7 @@ impl MessageCentre {
         &mut self,
         group: &str,
         kind: MessageKind,
-        summary: &'static str,
+        summary: impl Into<Label>,
         failures: &[gitvane_core::team_document_endpoint::TeamDocumentFailure],
         cx: &mut Context<Self>,
     ) {
@@ -1080,17 +1088,18 @@ impl MessageCentre {
                 None => failure.error.code().to_owned(),
             })
             .collect();
+        let summary = summary.into();
         self.dismiss_group_except(group, &codes.iter().map(String::as_str).collect::<Vec<_>>(), cx);
         for (failure, code) in failures.iter().zip(codes) {
             let key = MessageKey { group: group.to_owned(), kind, code: Some(code) };
-            self.push_keyed(key, summary, Some(failure_detail(&failure.error)), cx);
+            self.push_keyed(key, summary.clone(), Some(failure_detail(&failure.error)), cx);
         }
     }
 
     pub fn push_keyed(
         &mut self,
         key: MessageKey,
-        summary: impl Into<SharedString>,
+        summary: impl Into<Label>,
         detail: Option<String>,
         cx: &mut Context<Self>,
     ) {
@@ -1100,7 +1109,7 @@ impl MessageCentre {
     pub fn push_keyed_with_action(
         &mut self,
         key: MessageKey,
-        summary: impl Into<SharedString>,
+        summary: impl Into<Label>,
         detail: impl Into<Option<String>>,
         action: ToastAction,
         cx: &mut Context<Self>,
@@ -1127,7 +1136,7 @@ impl MessageCentre {
     pub fn push_keyed_noted(
         &mut self,
         key: MessageKey,
-        summary: impl Into<SharedString>,
+        summary: impl Into<Label>,
         note: &str,
         detail: &str,
         action: Option<ToastAction>,
@@ -1143,7 +1152,7 @@ impl MessageCentre {
         &mut self,
         key: MessageKey,
         severity: MessageSeverity,
-        summary: impl Into<SharedString>,
+        summary: impl Into<Label>,
         detail: Option<String>,
         cx: &mut Context<Self>,
     ) {
@@ -1170,7 +1179,7 @@ impl MessageCentre {
         key: MessageKey,
         severity: MessageSeverity,
         repository: Option<SharedString>,
-        summary: impl Into<SharedString>,
+        summary: impl Into<Label>,
         detail: Option<String>,
         cx: &mut Context<Self>,
     ) {
@@ -1184,7 +1193,7 @@ impl MessageCentre {
         key: MessageKey,
         severity: MessageSeverity,
         repository: Option<SharedString>,
-        summary: impl Into<SharedString>,
+        summary: impl Into<Label>,
         lines: &[String],
         cx: &mut Context<Self>,
     ) {
@@ -1235,7 +1244,7 @@ impl MessageCentre {
         group: &str,
         kind: MessageKind,
         repository: Option<SharedString>,
-        summary: &'static str,
+        summary: impl Into<Label>,
         failure: Option<&Error>,
         cx: &mut Context<Self>,
     ) {
@@ -1427,7 +1436,7 @@ impl MessageCentre {
     fn insert(
         &mut self,
         severity: MessageSeverity,
-        summary: SharedString,
+        summary: Label,
         detail: Option<String>,
         origin: MessageOrigin,
         action: Option<ToastAction>,
@@ -1501,7 +1510,7 @@ impl MessageCentre {
             self.entries.iter().find(|message| message.id == id).map(|message| {
                 match &message.detail {
                     Some(detail) => detail.clone(),
-                    None => message.summary.clone(),
+                    None => message.summary.clone().into(),
                 }
             });
         match text {
@@ -1579,7 +1588,7 @@ impl MessageCentre {
         let props = ToastCardProps {
             id,
             kind: toast.kind,
-            summary: toast.summary,
+            summary: toast.summary.into(),
             details: toast.details,
             note: toast.note,
             details_open: toast.details_open,

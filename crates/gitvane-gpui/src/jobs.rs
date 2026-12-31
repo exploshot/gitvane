@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use gitvane_core::lfs_checkout::LfsTransfer;
 use gpui::{App, AsyncApp, Context, Entity, SharedString, WeakEntity};
 use shared_errors::{Error, JobCancellationCause, Result};
+use texts::{Caption, Label};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::copy;
@@ -37,14 +38,14 @@ pub enum JobOutcome {
     Finished,
     Failed,
     Cancelled,
-    Unavailable(&'static str),
-    Warning(&'static str),
+    Unavailable(Caption),
+    Warning(Caption),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActiveJob {
     pub id: u64,
-    pub label: SharedString,
+    pub label: Label,
     pub subject: Option<SharedString>,
     pub stage: JobStage,
     pub completed: u32,
@@ -79,7 +80,7 @@ impl ActiveJob {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FinishedJob {
     pub id: u64,
-    pub label: SharedString,
+    pub label: Label,
     pub subject: Option<SharedString>,
     pub outcome: JobOutcome,
     pub elapsed: Duration,
@@ -91,7 +92,7 @@ pub type JobOpener = Rc<dyn Fn(PathBuf, &mut App)>;
 
 #[derive(Clone)]
 pub struct JobAction {
-    pub label: &'static str,
+    pub label: Caption,
     pub run: Rc<dyn Fn(&mut App)>,
 }
 
@@ -150,21 +151,17 @@ impl BackgroundJobs {
         self.active.iter().any(ActiveJob::shown) || !self.finished.is_empty()
     }
 
-    pub fn start(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) -> u64 {
+    pub fn start(&mut self, label: impl Into<Label>, cx: &mut Context<Self>) -> u64 {
         self.admit(label.into(), JobStage::Running, false, cx)
     }
 
-    pub fn start_routine(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) -> u64 {
+    pub fn start_routine(&mut self, label: impl Into<Label>, cx: &mut Context<Self>) -> u64 {
         let id = self.admit(label.into(), JobStage::Running, true, cx);
         Self::notify_when_shown(cx);
         id
     }
 
-    pub fn enqueue_routine(
-        &mut self,
-        label: impl Into<SharedString>,
-        cx: &mut Context<Self>,
-    ) -> u64 {
+    pub fn enqueue_routine(&mut self, label: impl Into<Label>, cx: &mut Context<Self>) -> u64 {
         let id = self.admit(label.into(), JobStage::Queued, true, cx);
         Self::notify_when_shown(cx);
         id
@@ -182,7 +179,7 @@ impl BackgroundJobs {
 
     pub fn start_routine_cancellable(
         &mut self,
-        label: impl Into<SharedString>,
+        label: impl Into<Label>,
         canceller: JobCanceller,
         cx: &mut Context<Self>,
     ) -> u64 {
@@ -191,13 +188,14 @@ impl BackgroundJobs {
         id
     }
 
-    pub fn holds_any(&self, labels: &[&str]) -> bool {
-        self.active.iter().any(|job| labels.contains(&job.label.as_ref()))
+    pub fn holds_any<L: Clone + Into<Label>>(&self, labels: &[L]) -> bool {
+        let labels: Vec<Label> = labels.iter().cloned().map(Into::into).collect();
+        self.active.iter().any(|job| labels.contains(&job.label))
     }
 
     pub fn start_cancellable(
         &mut self,
-        label: impl Into<SharedString>,
+        label: impl Into<Label>,
         canceller: JobCanceller,
         cx: &mut Context<Self>,
     ) -> u64 {
@@ -208,7 +206,7 @@ impl BackgroundJobs {
 
     pub fn start_waiting(
         &mut self,
-        label: impl Into<SharedString>,
+        label: impl Into<Label>,
         actions: Vec<JobAction>,
         cx: &mut Context<Self>,
     ) -> u64 {
@@ -220,7 +218,7 @@ impl BackgroundJobs {
     pub fn revise(
         &mut self,
         id: u64,
-        label: impl Into<SharedString>,
+        label: impl Into<Label>,
         actions: Vec<JobAction>,
         cx: &mut Context<Self>,
     ) -> Result<()> {
@@ -246,7 +244,7 @@ impl BackgroundJobs {
 
     fn admit(
         &mut self,
-        label: SharedString,
+        label: Label,
         stage: JobStage,
         routine: bool,
         cx: &mut Context<Self>,
@@ -412,7 +410,7 @@ fn report_untracked(messages: &Entity<MessageCentre>, outcome: Result<()>, cx: &
 pub async fn track<T>(
     jobs: &Entity<BackgroundJobs>,
     messages: &Entity<MessageCentre>,
-    label: &'static str,
+    label: impl Into<Label>,
     work: impl Future<Output = Result<T>>,
     cx: &mut AsyncApp,
 ) -> Result<T> {
@@ -536,7 +534,7 @@ pub async fn run_started<T>(
 pub async fn track_read<T>(
     jobs: &Entity<BackgroundJobs>,
     messages: &Entity<MessageCentre>,
-    label: &'static str,
+    label: impl Into<Label>,
     work: impl Future<Output = Result<T>> + ReadStart,
     cx: &mut AsyncApp,
 ) -> Result<T> {
@@ -549,7 +547,7 @@ pub async fn track_read<T>(
 pub async fn track_routine<T>(
     jobs: &Entity<BackgroundJobs>,
     messages: &Entity<MessageCentre>,
-    label: &'static str,
+    label: impl Into<Label>,
     work: impl Future<Output = Result<T>>,
     classify: impl Fn(&T) -> JobOutcome,
     cx: &mut AsyncApp,
@@ -561,7 +559,7 @@ pub async fn track_routine<T>(
 pub async fn track_classified<T>(
     jobs: &Entity<BackgroundJobs>,
     messages: &Entity<MessageCentre>,
-    label: &'static str,
+    label: impl Into<Label>,
     work: impl Future<Output = Result<T>>,
     classify: impl Fn(&T) -> JobOutcome,
     cx: &mut AsyncApp,
@@ -573,7 +571,7 @@ pub async fn track_classified<T>(
 pub async fn track_cancellable<T>(
     jobs: &Entity<BackgroundJobs>,
     messages: &Entity<MessageCentre>,
-    label: impl Into<SharedString>,
+    label: impl Into<Label>,
     canceller: JobCanceller,
     work: impl Future<Output = Result<T>>,
     cx: &mut AsyncApp,
@@ -593,7 +591,7 @@ pub async fn track_cancellable<T>(
 pub async fn track_cancellable_classified<T>(
     jobs: &Entity<BackgroundJobs>,
     messages: &Entity<MessageCentre>,
-    label: impl Into<SharedString>,
+    label: impl Into<Label>,
     canceller: JobCanceller,
     classify: fn(&T) -> JobOutcome,
     work: impl Future<Output = Result<T>>,
@@ -729,7 +727,7 @@ async fn track_lfs_transfer<T>(
     canceller: JobCanceller,
     work: impl Future<Output = Result<T>>,
     progress: (Arc<AtomicU64>, u64),
-    label: &'static str,
+    label: impl Into<Label>,
     cx: &mut AsyncApp,
 ) -> Result<T> {
     let id = jobs.update(cx, |jobs, cx| {

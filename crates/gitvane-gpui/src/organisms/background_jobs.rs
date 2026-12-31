@@ -8,6 +8,7 @@ use gpui::{
     AnyElement, App, Bounds, ClickEvent, Div, FocusHandle, Pixels, SharedString, Stateful, Svg,
     Window, div, rgb,
 };
+use texts::{Caption, Label};
 
 use crate::atoms::{
     IconName, icon, press, pressable, progress_bar, progress_bar_indeterminate, text_action,
@@ -31,12 +32,12 @@ fn stage_icon(stage: JobStage) -> IconName {
     }
 }
 
-fn outcome_mark(outcome: JobOutcome) -> (IconName, u32, &'static str) {
+fn outcome_mark(outcome: JobOutcome) -> (IconName, u32, Caption) {
     let palette = theme::palette();
     match outcome {
-        JobOutcome::Finished => (IconName::CircleCheck, palette.success, copy::JOB_FINISHED),
-        JobOutcome::Failed => (IconName::CircleX, palette.danger, copy::JOB_FAILED),
-        JobOutcome::Cancelled => (IconName::X, palette.text_muted, copy::JOB_CANCELLED),
+        JobOutcome::Finished => (IconName::CircleCheck, palette.success, copy::JOB_FINISHED.into()),
+        JobOutcome::Failed => (IconName::CircleX, palette.danger, copy::JOB_FAILED.into()),
+        JobOutcome::Cancelled => (IconName::X, palette.text_muted, copy::JOB_CANCELLED.into()),
         JobOutcome::Unavailable(reason) => (IconName::Info, palette.text_muted, reason),
         JobOutcome::Warning(reason) => (IconName::TriangleAlert, palette.warning, reason),
     }
@@ -88,10 +89,10 @@ pub fn jobs_trigger(
     )
 }
 
-fn row_label(label: &SharedString, subject: Option<&SharedString>) -> SharedString {
+fn row_label(label: &Label, subject: Option<&SharedString>) -> SharedString {
     match subject {
         Some(subject) => copy::job_on_subject(label, subject).into(),
-        None => label.clone(),
+        None => label.clone().into(),
     }
 }
 

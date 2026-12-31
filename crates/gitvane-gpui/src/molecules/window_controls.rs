@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use texts::Caption;
 
 use gpui::prelude::*;
 use gpui::{App, Decorations, Div, MouseButton, MouseDownEvent, Stateful, Window, div, px, rgb};
@@ -15,7 +16,7 @@ pub type WindowControlHandler = Rc<dyn Fn(WindowControlAction, &mut Window, &mut
 fn control(
     id: &'static str,
     name: IconName,
-    label: &'static str,
+    label: Caption,
     action: WindowControlAction,
     danger: bool,
     on_control: &WindowControlHandler,
@@ -45,15 +46,15 @@ fn control(
 pub struct ControlSpec {
     pub id: &'static str,
     pub icon: IconName,
-    pub label: &'static str,
+    pub label: Caption,
     pub action: WindowControlAction,
 }
 
 pub fn control_specs(decorations: Decorations, maximized: bool) -> Vec<ControlSpec> {
     let (maximize_icon, maximize_label) = if maximized {
-        (IconName::Copy, copy::WINDOW_RESTORE)
+        (IconName::Copy, Caption::from(copy::WINDOW_RESTORE))
     } else {
-        (IconName::Square, copy::WINDOW_MAXIMIZE)
+        (IconName::Square, Caption::from(copy::WINDOW_MAXIMIZE))
     };
     match decorations {
         Decorations::Server => Vec::new(),
@@ -61,7 +62,7 @@ pub fn control_specs(decorations: Decorations, maximized: bool) -> Vec<ControlSp
             ControlSpec {
                 id: WINDOW_MINIMIZE_ID,
                 icon: IconName::Minus,
-                label: copy::WINDOW_MINIMIZE,
+                label: copy::WINDOW_MINIMIZE.into(),
                 action: WindowControlAction::Minimize,
             },
             ControlSpec {
@@ -73,7 +74,7 @@ pub fn control_specs(decorations: Decorations, maximized: bool) -> Vec<ControlSp
             ControlSpec {
                 id: WINDOW_CLOSE_ID,
                 icon: IconName::X,
-                label: copy::WINDOW_CLOSE,
+                label: copy::WINDOW_CLOSE.into(),
                 action: WindowControlAction::Close,
             },
         ],

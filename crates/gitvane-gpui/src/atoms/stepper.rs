@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, Stateful, div};
+use gpui::{Div, SharedString, Stateful, div};
 
 use crate::atoms::{ClickHandler, FocusWire, IconButtonKind, IconName, icon_button};
 use crate::copy;
@@ -9,7 +9,7 @@ fn step(
     key: &str,
     slug: &str,
     glyph: IconName,
-    label: &'static str,
+    label: impl Into<SharedString>,
     focus: Option<FocusWire<'_>>,
     on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {

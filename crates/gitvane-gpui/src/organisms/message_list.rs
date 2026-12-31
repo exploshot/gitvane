@@ -47,8 +47,9 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>, cx: &App) -> Div 
         .then(|| repeat_badge(count).debug_selector(move || count_selector).into_any_element())
         .into_iter()
         .collect();
-    let summary_text = (summary.as_ref() != source.as_ref() && summary.as_ref() != bare_source)
-        .then(|| message_text(summary.clone()).into_any_element());
+    let summary_text = (summary.as_ref() != source.as_ref()
+        && summary.as_ref() != bare_source.as_str())
+    .then(|| message_text(summary.clone().into()).into_any_element());
     let detail_text = row
         .head
         .detail
@@ -56,7 +57,7 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>, cx: &App) -> Div 
         .filter(|detail| {
             detail.as_ref() != summary.as_ref()
                 && detail.as_ref() != source.as_ref()
-                && detail.as_ref() != bare_source
+                && detail.as_ref() != bare_source.as_str()
         })
         .map(|detail| message_detail(detail).into_any_element());
     let footer = layout::inline(px(theme::SPACE_6_PX))

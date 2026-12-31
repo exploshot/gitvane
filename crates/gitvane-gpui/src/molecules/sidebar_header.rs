@@ -73,7 +73,7 @@ pub fn sidebar_header(
 fn header_button(
     id: &'static str,
     name: IconName,
-    label: &'static str,
+    label: impl Into<SharedString>,
     on_click: Option<ClickHandler>,
 ) -> impl IntoElement {
     icon_button(id, name, label, IconButtonKind::Compact, on_click)

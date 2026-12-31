@@ -7,6 +7,7 @@ use gpui::{
 };
 use gpui_base::input::{InputBaseState, InputModeKind};
 use gpui_component::input::{EditorState, Input, InputEvent, InputState};
+use texts::Label;
 
 use super::text_field::{code_editor, code_state, field_frame, sync_value};
 use crate::atoms::{IconButtonKind, IconName, icon, icon_button, press};
@@ -115,12 +116,13 @@ fn subscribe_text<V: 'static, M: InputModeKind>(
 pub struct SearchInput {
     state: Entity<InputState>,
     _subscription: Subscription,
-    placeholder: RefCell<SharedString>,
+    label: RefCell<Label>,
+    shown: RefCell<SharedString>,
 }
 
 impl SearchInput {
     pub fn new<V: 'static>(
-        placeholder: impl Into<SharedString>,
+        placeholder: impl Into<Label>,
         window: &mut Window,
         cx: &mut Context<V>,
         on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + 'static,
@@ -129,7 +131,7 @@ impl SearchInput {
     }
 
     pub fn with_enter<V: 'static>(
-        placeholder: impl Into<SharedString>,
+        placeholder: impl Into<Label>,
         window: &mut Window,
         cx: &mut Context<V>,
         on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + 'static,
@@ -139,16 +141,18 @@ impl SearchInput {
     }
 
     fn build<V: 'static>(
-        placeholder: impl Into<SharedString>,
+        placeholder: impl Into<Label>,
         window: &mut Window,
         cx: &mut Context<V>,
         on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + 'static,
         on_enter: Option<impl Fn(&mut V, bool, &mut Context<V>) + 'static>,
     ) -> Self {
-        let placeholder = placeholder.into();
-        let state = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder.clone()));
+        let label = placeholder.into();
+        let shown = SharedString::from(label.clone());
+        let state = cx.new(|cx| InputState::new(window, cx).placeholder(shown.clone()));
         let subscription = subscribe_text(&state, window, cx, on_change, on_enter);
-        Self { state, _subscription: subscription, placeholder: RefCell::new(placeholder) }
+        let (label, shown) = (RefCell::new(label), RefCell::new(shown));
+        Self { state, _subscription: subscription, label, shown }
     }
 
     pub fn state(&self) -> &Entity<InputState> {
@@ -163,12 +167,23 @@ impl SearchInput {
         sync_value(&self.state, text, None, window, cx);
     }
 
-    pub fn set_placeholder(&self, placeholder: &'static str, window: &mut Window, cx: &mut App) {
-        if *self.placeholder.borrow() == placeholder {
+    pub fn set_placeholder(
+        &self,
+        placeholder: impl Into<Label>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        *self.label.borrow_mut() = placeholder.into();
+        self.relabel(window, cx);
+    }
+
+    pub fn relabel(&self, window: &mut Window, cx: &mut App) {
+        let text = SharedString::from(self.label.borrow().clone());
+        if *self.shown.borrow() == text {
             return;
         }
-        *self.placeholder.borrow_mut() = SharedString::from(placeholder);
-        self.state.update(cx, |state, cx| state.set_placeholder(placeholder, window, cx));
+        *self.shown.borrow_mut() = text.clone();
+        self.state.update(cx, |state, cx| state.set_placeholder(text, window, cx));
     }
 
     pub fn cursor(&self, cx: &App) -> usize {
@@ -186,19 +201,20 @@ impl SearchInput {
 
 pub fn search_state<V: 'static>(
     slot: &mut Option<SearchInput>,
-    placeholder: &'static str,
+    placeholder: impl Into<Label>,
     window: &mut Window,
     cx: &mut Context<V>,
     apply: fn(&mut V, String),
 ) -> Entity<InputState> {
-    slot.get_or_insert_with(|| {
-        SearchInput::new(placeholder, window, cx, move |view, query, _, cx| {
+    let placeholder = placeholder.into();
+    let search = slot.get_or_insert_with(|| {
+        SearchInput::new(placeholder.clone(), window, cx, move |view, query, _, cx| {
             apply(view, query);
             cx.notify();
         })
-    })
-    .state()
-    .clone()
+    });
+    search.set_placeholder(placeholder, window, cx);
+    search.state().clone()
 }
 
 pub struct CodeEditor {

@@ -167,7 +167,7 @@ pub fn stash_row_actions(
     ))
 }
 
-pub fn group_heading(label: &str, action: Option<Stateful<Div>>) -> Div {
+pub fn group_heading(label: impl AsRef<str>, action: Option<Stateful<Div>>) -> Div {
     div()
         .flex()
         .items_center()
@@ -175,7 +175,7 @@ pub fn group_heading(label: &str, action: Option<Stateful<Div>>) -> Div {
         .h(px(theme::sized(theme::ROW_H_PX)))
         .type_secondary()
         .text_color(rgb(theme::palette().text_muted))
-        .child(layout::flexible().truncate().child(SharedString::from(label.to_owned())))
+        .child(layout::flexible().truncate().child(SharedString::from(label.as_ref().to_owned())))
         .children(action)
 }
 
@@ -185,7 +185,7 @@ pub fn stash_drop_confirm(
     on_decision: impl Fn(bool, &mut App) + Clone + 'static,
 ) -> Div {
     let palette = theme::palette();
-    let decision = |confirmed: bool, icon: IconName, tooltip: &'static str| {
+    let decision = |confirmed: bool, icon: IconName, tooltip: SharedString| {
         let decide = on_decision.clone();
         row_button(
             stash_drop_decision_selector(confirmed, row),
@@ -209,6 +209,6 @@ pub fn stash_drop_confirm(
                 .child(detail.clone())
                 .hint(detail),
         )
-        .child(decision(true, IconName::Check, copy::STASH_DROP_CONFIRM_YES))
-        .child(decision(false, IconName::X, copy::CANCEL))
+        .child(decision(true, IconName::Check, copy::STASH_DROP_CONFIRM_YES.into()))
+        .child(decision(false, IconName::X, copy::CANCEL.into()))
 }

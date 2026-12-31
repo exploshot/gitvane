@@ -61,12 +61,13 @@ pub fn explained_group(
 }
 
 pub fn described_group(
-    title: &'static str,
+    title: impl Into<SharedString>,
     about: &'static About,
     action: Option<AnyElement>,
     rows: impl IntoIterator<Item = AnyElement>,
 ) -> Div {
-    let hint = info_hint(info_hint_id(title), title, about).into_any_element();
+    let title: SharedString = title.into();
+    let hint = info_hint(info_hint_id(&title), title.clone(), about).into_any_element();
     explained_group(title, Some(hint), action, rows)
 }
 

@@ -145,7 +145,7 @@ impl Surface {
 
 struct Shared {
     handlers: RefCell<Handlers>,
-    placeholder: Cell<&'static str>,
+    placeholder: RefCell<SharedString>,
     last_caret: Cell<Caret>,
     revealed: Cell<Option<u32>>,
     edits: RefCell<Vec<(Caret, Zeroizing<String>)>>,
@@ -218,7 +218,7 @@ fn watch(
 pub struct TextInput {
     id: ElementId,
     text: SharedString,
-    placeholder: &'static str,
+    placeholder: SharedString,
     height_px: Option<f32>,
     fill_height: bool,
     autofocus: bool,
@@ -238,13 +238,13 @@ pub struct TextInput {
 pub fn text_input(
     id: impl Into<ElementId>,
     text: &str,
-    placeholder: &'static str,
+    placeholder: impl Into<SharedString>,
     on_edit: impl Fn(String, &mut Window, &mut App) + 'static,
 ) -> TextInput {
     TextInput {
         id: id.into(),
         text: SharedString::from(text.to_owned()),
-        placeholder,
+        placeholder: placeholder.into(),
         height_px: None,
         fill_height: false,
         autofocus: false,
@@ -363,19 +363,19 @@ impl RenderOnce for TextInput {
         };
         let field = window.use_keyed_state(key, cx, |window, cx| {
             let surface = if multiline && (language.is_some() || fill_height) {
+                let placeholder = placeholder.clone();
                 Surface::Code(cx.new(|cx| code_state("", placeholder, language, window, cx)))
             } else if multiline {
+                let placeholder = placeholder.clone();
                 Surface::Area(cx.new(|cx| TextareaState::new(window, cx).placeholder(placeholder)))
             } else {
-                Surface::Line(
-                    cx.new(|cx| {
-                        InputState::new(window, cx).placeholder(placeholder).masked(masked)
-                    }),
-                )
+                Surface::Line(cx.new(|cx| {
+                    InputState::new(window, cx).placeholder(placeholder.clone()).masked(masked)
+                }))
             };
             let shared = Rc::new(Shared {
                 handlers: RefCell::new(self.handlers.clone()),
-                placeholder: Cell::new(placeholder),
+                placeholder: RefCell::new(placeholder.clone()),
                 last_caret: Cell::new(Caret::default()),
                 revealed: Cell::new(None),
                 edits: RefCell::new(Vec::new()),
@@ -394,9 +394,9 @@ impl RenderOnce for TextInput {
         }
         let shared = field.read(cx).shared.clone();
         *shared.handlers.borrow_mut() = self.handlers;
-        if shared.placeholder.replace(placeholder) != placeholder {
+        if shared.placeholder.replace(placeholder.clone()) != placeholder {
             on_surface!(&surface, state => state.update(cx, |state, cx| {
-                state.set_placeholder(placeholder, window, cx)
+                state.set_placeholder(placeholder.clone(), window, cx)
             }));
         }
         if self.focus_now {

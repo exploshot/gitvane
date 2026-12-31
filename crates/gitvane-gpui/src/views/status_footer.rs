@@ -514,6 +514,9 @@ pub(crate) fn any_window_visible(cx: &mut App) -> bool {
 
 impl Render for StatusFooter {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(filter) = &self.shortcuts_filter {
+            filter.relabel(window, cx);
+        }
         let requested = self.messages.update(cx, |centre, _| centre.take_open_request());
         if requested && !self.messages_popover.open {
             self.toggle_messages(window, cx);

@@ -156,11 +156,11 @@ fn file_places(
                 HunkStepper {
                     previous: HunkStep {
                         id: REVIEW_PREVIEW_FILE_PREVIOUS_ID,
-                        label: copy::PREVIEW_FILE_PREVIOUS,
+                        label: copy::PREVIEW_FILE_PREVIOUS.into(),
                     },
                     next: HunkStep {
                         id: REVIEW_PREVIEW_FILE_NEXT_ID,
-                        label: copy::PREVIEW_FILE_NEXT,
+                        label: copy::PREVIEW_FILE_NEXT.into(),
                     },
                     position: copy::preview_file_position(position, total).into(),
                 },

@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use texts::Caption;
 
 use gpui::prelude::*;
 use gpui::{App, Div, FocusHandle, MouseDownEvent, SharedString, Window, div};
@@ -17,7 +18,7 @@ pub struct OverflowItem {
 
 pub struct OverflowMenu {
     pub trigger_id: &'static str,
-    pub tooltip: &'static str,
+    pub tooltip: Caption,
     pub items: Vec<OverflowItem>,
     pub open: bool,
     pub focus: Option<FocusHandle>,

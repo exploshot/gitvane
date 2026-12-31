@@ -11,7 +11,7 @@ pub fn activity_row(
     index: usize,
     title: String,
     detail: Div,
-    action: &'static str,
+    action: impl Into<SharedString>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
     layout::inline(layout::LOOSE)

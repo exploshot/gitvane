@@ -1,19 +1,19 @@
-use gpui::{App, ClickEvent, Div, ElementId, Stateful, Window};
+use gpui::{App, ClickEvent, Div, ElementId, SharedString, Stateful, Window};
 
 use crate::atoms::{ButtonKind, button, press, press_if};
 use crate::copy;
 
 pub fn filter_chip(
     id: impl Into<ElementId>,
-    label: &str,
+    label: impl AsRef<str>,
     on_remove: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    button(ButtonKind::Secondary, id, copy::pr_filter_chip(label), press(on_remove))
+    button(ButtonKind::Secondary, id, copy::pr_filter_chip(label.as_ref()), press(on_remove))
 }
 
 pub fn toggle_chip(
     id: impl Into<gpui::ElementId>,
-    label: String,
+    label: impl Into<SharedString>,
     pressed: bool,
     enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,

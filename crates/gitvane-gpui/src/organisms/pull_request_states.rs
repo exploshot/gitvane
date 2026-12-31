@@ -74,7 +74,7 @@ pub fn pull_request_no_account(on_open: ClickHandler) -> Div {
         .p_4()
         .child(empty_state(
             copy::PR_NO_ACCOUNT,
-            Some(copy::PR_NO_ACCOUNT_DETAIL),
+            Some(copy::PR_NO_ACCOUNT_DETAIL.into()),
             PR_NO_ACCOUNT_SELECTOR,
         ))
         .child(div().flex().child(secondary_button(

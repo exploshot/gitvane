@@ -29,12 +29,12 @@ fn expiry_line(expiry: PolicyExpiry) -> (String, u32) {
     }
 }
 
-pub(super) fn policy_header(kind: PolicyKind, label: &str, expiry: PolicyExpiry) -> Div {
+pub(super) fn policy_header(kind: PolicyKind, label: impl AsRef<str>, expiry: PolicyExpiry) -> Div {
     let (expiry, colour) = expiry_line(expiry);
     layout::inline(layout::NORMAL)
         .type_primary()
         .child(kind_badge(kind))
-        .child(div().min_w_0().truncate().child(SharedString::from(label.to_owned())))
+        .child(div().min_w_0().truncate().child(SharedString::from(label.as_ref().to_owned())))
         .child(div().ml_auto().flex_none().type_secondary().text_color(rgb(colour)).child(expiry))
 }
 

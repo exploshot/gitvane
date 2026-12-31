@@ -456,8 +456,8 @@ fn run_branch(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -
     let run = model.run();
     let chosen = run.text(RunField::TargetBranch);
     branch_select(
-        (FLOW_RUN_BRANCH_ID, Some(copy::FLOW_RUN_BRANCH_LABEL)),
-        (Some(chosen), Some(copy::AGENT_TASK_BASE_BRANCH_DETACHED)),
+        (FLOW_RUN_BRANCH_ID, Some(copy::FLOW_RUN_BRANCH_LABEL.into())),
+        (Some(chosen), Some(copy::AGENT_TASK_BASE_BRANCH_DETACHED.into())),
         run.branches(),
         SelectState { open: run.branch_menu, enabled: true },
         (FlowAction::SetRunBranchMenu, FlowAction::PickRunBranch),

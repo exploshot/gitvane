@@ -1,6 +1,7 @@
 use crate::molecules::content_layout as layout;
 use crate::organisms::modal;
 use std::path::Path;
+use texts::Caption;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FocusHandle, div, px};
@@ -90,8 +91,8 @@ fn task_field(
 fn task_branch_select(
     draft: &AgentTaskDraft,
     slot: BranchSlot,
-    (selector, label): (&'static str, Option<&'static str>),
-    (chosen, unchosen): (Option<&str>, Option<&'static str>),
+    (selector, label): (&'static str, Option<Caption>),
+    (chosen, unchosen): (Option<&str>, Option<Caption>),
     on_action: &ActionHandler<AgentRunAction>,
 ) -> Div {
     branch_select(
@@ -139,7 +140,7 @@ fn review_target_picker(
         ReviewTargetKind::Branch => vec![task_branch_select(
             draft,
             BranchSlot::Review,
-            (AGENT_TASK_BRANCH_ID, Some(copy::AGENT_TASK_BRANCH_LABEL)),
+            (AGENT_TASK_BRANCH_ID, Some(copy::AGENT_TASK_BRANCH_LABEL.into())),
             (draft.review_branch(), None),
             on_action,
         )],
@@ -171,8 +172,8 @@ fn base_branch_select(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentRun
     task_branch_select(
         draft,
         BranchSlot::Base,
-        (AGENT_TASK_BASE_BRANCH_ID, Some(copy::AGENT_TASK_BASE_BRANCH_LABEL)),
-        (draft.base_branch(), Some(copy::AGENT_TASK_BASE_BRANCH_DETACHED)),
+        (AGENT_TASK_BASE_BRANCH_ID, Some(copy::AGENT_TASK_BASE_BRANCH_LABEL.into())),
+        (draft.base_branch(), Some(copy::AGENT_TASK_BASE_BRANCH_DETACHED.into())),
         on_action,
     )
 }

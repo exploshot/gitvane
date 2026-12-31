@@ -1,5 +1,6 @@
 use gpui::prelude::*;
 use gpui::{Div, Hsla, div, px, rgb};
+use texts::Caption;
 
 use crate::atoms::{AvatarSource, BadgeTone, avatar, soft_badge};
 use crate::copy;
@@ -54,7 +55,7 @@ fn annotation(commit: &BlameCommit, picture: Option<AvatarSource>) -> Div {
         )
 }
 
-fn shell(chip: Option<&'static str>) -> Div {
+fn shell(chip: Option<Caption>) -> Div {
     h_flex()
         .flex_none()
         .h_full()
@@ -72,7 +73,7 @@ fn shell(chip: Option<&'static str>) -> Div {
 pub fn blame_cell(cell: BlameCell) -> Div {
     match cell {
         BlameCell::Blank => shell(None),
-        BlameCell::Chip => shell(Some(copy::BLAME_THIS_COMMIT)),
+        BlameCell::Chip => shell(Some(copy::BLAME_THIS_COMMIT.into())),
         BlameCell::Line { commit, first, highlighted, line, hover, picture } => {
             let hover = keyed_hover(hover, &commit.sha);
             let body = h_flex()

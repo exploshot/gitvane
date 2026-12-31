@@ -2,6 +2,7 @@ use crate::molecules::content_layout as layout;
 use crate::symbols;
 use gpui::prelude::*;
 use gpui::{Div, ElementId, Role, SharedString, Stateful, div, px, rgb};
+use texts::Caption;
 
 use shared_types::WorktreeUnavailableReason;
 
@@ -29,7 +30,7 @@ const UNAVAILABLE_TOOLTIP_ID: &str = "graph-uncommitted-unavailable";
 
 struct CountEntry {
     symbol: &'static str,
-    noun: &'static str,
+    noun: Caption,
     count: usize,
     color: u32,
     hidden_when_zero: bool,
@@ -40,28 +41,28 @@ fn counts_cell(path: &str, counts: ChangeCounts) -> Div {
     let entries = [
         CountEntry {
             symbol: symbols::GRAPH_WIP_CONFLICTED,
-            noun: copy::GRAPH_WIP_CONFLICTED_NOUN,
+            noun: copy::GRAPH_WIP_CONFLICTED_NOUN.into(),
             count: counts.conflicted,
             color: palette.danger,
             hidden_when_zero: true,
         },
         CountEntry {
             symbol: copy::GRAPH_WIP_MODIFIED,
-            noun: copy::GRAPH_WIP_MODIFIED_NOUN,
+            noun: copy::GRAPH_WIP_MODIFIED_NOUN.into(),
             count: counts.modified,
             color: palette.warning,
             hidden_when_zero: false,
         },
         CountEntry {
             symbol: symbols::GRAPH_WIP_ADDED,
-            noun: copy::GRAPH_WIP_ADDED_NOUN,
+            noun: copy::GRAPH_WIP_ADDED_NOUN.into(),
             count: counts.added,
             color: palette.success,
             hidden_when_zero: false,
         },
         CountEntry {
             symbol: symbols::GRAPH_WIP_DELETED,
-            noun: copy::GRAPH_WIP_DELETED_NOUN,
+            noun: copy::GRAPH_WIP_DELETED_NOUN.into(),
             count: counts.deleted,
             color: palette.danger,
             hidden_when_zero: false,
@@ -81,7 +82,7 @@ fn counts_cell(path: &str, counts: ChangeCounts) -> Div {
                         .debug_selector(move || selector)
                         .id(ElementId::from(entry.symbol))
                         .text_color(rgb(entry.color))
-                        .hint(copy::graph_wip_tooltip(entry.count, entry.noun))
+                        .hint(copy::graph_wip_tooltip(entry.count, &entry.noun))
                         .child(SharedString::from(copy::graph_wip_count(entry.symbol, entry.count)))
                 },
             ),

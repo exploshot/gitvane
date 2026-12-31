@@ -167,7 +167,7 @@ fn branch_field(
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
     branch_select(
-        (selector, Some(label)),
+        (selector, Some(label.into())),
         (Some(form.text(field)), None),
         branches,
         SelectState { open: form.menu == Some(field), enabled: !form.creating() },

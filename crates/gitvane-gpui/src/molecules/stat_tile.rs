@@ -1,5 +1,6 @@
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, div, px, rgb};
+use texts::Caption;
 
 use super::dashboard_panel::{PanelHeader, PanelState, dashboard_panel};
 use crate::atoms::{skeleton_line, spark_bars};
@@ -48,14 +49,14 @@ fn stat_tile_skeleton() -> Div {
 
 pub fn stat_panel(
     selector: &'static str,
-    label: &'static str,
+    label: impl Into<Caption>,
     tile: Option<&StatTile>,
     range: &str,
 ) -> Div {
     let body = tile.map_or_else(stat_tile_skeleton, stat_tile);
     dashboard_panel(
         selector,
-        PanelHeader { title: label, range: Some(range.to_owned()), extras: Vec::new() },
+        PanelHeader { title: label.into(), range: Some(range.to_owned()), extras: Vec::new() },
         PanelState::Ready(body.into_any_element()),
     )
 }

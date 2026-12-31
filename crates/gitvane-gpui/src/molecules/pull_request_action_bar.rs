@@ -1,6 +1,7 @@
 use crate::molecules::content_layout as layout;
 use crate::molecules::open_on_arrows;
 use std::rc::Rc;
+use texts::Caption;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
@@ -24,7 +25,7 @@ use crate::model::{
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
 
-type OverflowEntry = (&'static str, PullRequestBarAction, Option<&'static str>);
+type OverflowEntry = (Caption, PullRequestBarAction, Option<Caption>);
 
 fn overflow_groups(
     row: &PullRequestRowView,
@@ -32,12 +33,13 @@ fn overflow_groups(
     open_review_listed: bool,
 ) -> Vec<Vec<OverflowEntry>> {
     let listed = |control: PullRequestControl| {
-        control
-            .applies_to(row)
-            .then(|| (control.label(), control.bar_action(), control_block(control, row, view)))
+        control.applies_to(row).then(|| {
+            let blocked = control_block(control, row, view).map(Caption::from);
+            (Caption::from(control.label()), control.bar_action(), blocked)
+        })
     };
     let review = (open_review_listed && !view.review_open).then_some((
-        copy::REPO_PR_OPEN_REVIEW,
+        Caption::from(copy::REPO_PR_OPEN_REVIEW),
         PullRequestBarAction::OpenReview,
         None,
     ));
@@ -45,9 +47,9 @@ fn overflow_groups(
         PullRequestControl::Review.applies_to(row) && !view.review_open && !view.read_only;
     let verdicts = ReviewVerdict::ALL.into_iter().filter(|_| verdicts_listed).map(|verdict| {
         (
-            verdict.label(),
+            Caption::from(verdict.label()),
             PullRequestBarAction::OpenVerdict(verdict),
-            verdict_control_block(verdict, row, view),
+            verdict_control_block(verdict, row, view).map(Caption::from),
         )
     });
     let copies = [
@@ -56,15 +58,15 @@ fn overflow_groups(
     ]
     .into_iter()
     .flatten()
-    .map(|(label, text, line)| (label, PullRequestBarAction::Copy(text, line), None));
+    .map(|(label, text, line)| (label.into(), PullRequestBarAction::Copy(text, line), None));
     let stack = (view.local_repository_open && row.is_open()).then_some((
-        copy::PR_START_STACK,
+        Caption::from(copy::PR_START_STACK),
         PullRequestBarAction::StartStack,
         None,
     ));
     let panel_only = [
-        (copy::OFFLINE_TAKE_ACTION, PullRequestBarAction::TakeOffline, None),
-        (copy::PR_DEFER_ACTION, PullRequestBarAction::Defer, None),
+        (Caption::from(copy::OFFLINE_TAKE_ACTION), PullRequestBarAction::TakeOffline, None),
+        (Caption::from(copy::PR_DEFER_ACTION), PullRequestBarAction::Defer, None),
     ]
     .into_iter()
     .filter(|_| !view.local_repository_open);
@@ -82,7 +84,7 @@ fn overflow_groups(
         .chain(stack)
         .collect(),
         copies
-            .chain([(copy::REPO_PR_OPEN_BROWSER, PullRequestBarAction::OpenInBrowser, None)])
+            .chain([(copy::REPO_PR_OPEN_BROWSER.into(), PullRequestBarAction::OpenInBrowser, None)])
             .chain(panel_only)
             .collect(),
     ]
@@ -182,7 +184,7 @@ fn merge_methods_panel<A: Clone + 'static>(
 pub fn control_button<A: Clone + 'static>(
     control: PullRequestControl,
     kind: ButtonKind,
-    blocked: Option<&'static str>,
+    blocked: Option<impl Into<SharedString>>,
     wrap: fn(PullRequestBarAction) -> A,
     on_action: &ActionHandler<A>,
 ) -> impl IntoElement {

@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use texts::Caption;
 
 use gpui::prelude::*;
 use gpui::{Div, SharedString};
@@ -13,7 +14,7 @@ pub struct PickerField<'a> {
     pub suggestions_id: &'static str,
     pub suggestion_id: fn(usize) -> SharedString,
     pub draft: &'a str,
-    pub placeholder: &'static str,
+    pub placeholder: Caption,
 }
 
 pub struct PickerChoice<A> {

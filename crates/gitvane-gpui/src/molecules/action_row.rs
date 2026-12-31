@@ -5,29 +5,30 @@ use crate::atoms::{ActionHandler, action_click, muted_text, press, text_action};
 use crate::molecules::name_column;
 use crate::theme::ThemeStyle;
 
-pub fn action_cells<A: Clone + 'static>(
-    actions: &[(A, &'static str)],
-    action_id: impl Fn(&'static str) -> SharedString,
+pub fn action_cells<A: Clone + 'static, L: Copy + Into<SharedString>>(
+    actions: &[(A, L)],
+    action_id: impl Fn(L) -> SharedString,
     on_action: &ActionHandler<A>,
 ) -> Vec<Stateful<Div>> {
     actions
         .iter()
         .map(|(action, label)| {
-            text_action(action_id(label), *label, press(action_click(on_action, action.clone())))
+            text_action(action_id(*label), *label, press(action_click(on_action, action.clone())))
         })
         .collect()
 }
 
-pub fn action_row<A: Clone + 'static>(
+pub fn action_row<A: Clone + 'static, L: Copy + Into<SharedString>>(
     selector: String,
-    label: &str,
-    detail: &str,
-    actions: &[(A, &'static str)],
-    action_id: impl Fn(&'static str) -> SharedString,
+    label: impl AsRef<str>,
+    detail: impl AsRef<str>,
+    actions: &[(A, L)],
+    action_id: impl Fn(L) -> SharedString,
     on_action: &ActionHandler<A>,
     stacked: bool,
 ) -> Div {
-    let label = SharedString::from(label.to_owned()).into_any_element();
+    let label = SharedString::from(label.as_ref().to_owned()).into_any_element();
+    let detail = detail.as_ref();
     let cells = action_cells(actions, action_id, on_action);
     let row = div().debug_selector(move || selector).flex().type_primary();
     if stacked {

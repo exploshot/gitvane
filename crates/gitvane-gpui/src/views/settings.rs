@@ -2135,6 +2135,7 @@ impl Render for SettingsView {
                 cx.notify();
             })
         });
+        search_input.relabel(window, cx);
         search_input.sync(self.model.query(), window, cx);
         let search_state = search_input.state().clone();
         let page = self.model.page();

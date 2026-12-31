@@ -199,7 +199,11 @@ pub fn icon_badge(name: IconName, label: impl Into<SharedString>, tone: BadgeTon
         .child(div().min_w_0().truncate().child(label.into()))
 }
 
-pub fn health_dot(tone: BadgeTone, label: &'static str, selector: String) -> Stateful<Div> {
+pub fn health_dot(
+    tone: BadgeTone,
+    label: impl Into<SharedString>,
+    selector: String,
+) -> Stateful<Div> {
     status_dot(tone.color())
         .flex_none()
         .id(selector.clone())

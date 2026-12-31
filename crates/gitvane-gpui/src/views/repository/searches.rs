@@ -1,6 +1,7 @@
 use gpui::prelude::*;
-use gpui::{Context, Div, Entity, SharedString, Window, div};
+use gpui::{Context, Div, Entity, Window, div};
 use gpui_component::input::InputState;
+use texts::Label;
 
 use super::{RepositoryView, switcher_spec};
 use crate::atoms::{SearchInput, input_field};
@@ -209,9 +210,9 @@ impl RepositoryView {
         }
         if self.searches.is_empty() {
             for spec in &SEARCHES {
-                let placeholder: SharedString = match spec.placeholder {
-                    Some(text) => text.into(),
-                    None => SharedString::default(),
+                let placeholder = match spec.placeholder {
+                    Some(text) => Label::from(text),
+                    None => Label::from(""),
                 };
                 self.searches
                     .insert(spec.id, SearchInput::new(placeholder, window, cx, spec.write));
@@ -221,6 +222,7 @@ impl RepositoryView {
         }
         for spec in &SEARCHES {
             if let Some(search) = self.searches.get(spec.id) {
+                search.relabel(window, cx);
                 search.sync((spec.read)(self), window, cx);
             }
         }
@@ -268,7 +270,7 @@ impl RepositoryView {
     fn retitle_search(
         &self,
         id: &'static str,
-        placeholder: Option<&'static str>,
+        placeholder: Option<impl Into<Label>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

@@ -123,7 +123,9 @@ impl DashboardView {
             layout::row(layout::NORMAL).child(tab_reachable(open)).child(tab_reachable(clone))
         });
         let empty = self.model.empty.and_then(empty_copy).map(|(line, detail)| {
-            padded(div()).child(empty_state(line, detail, RECENTS_EMPTY_SELECTOR)).children(starts)
+            padded(div())
+                .child(empty_state(line, detail.map(Into::into), RECENTS_EMPTY_SELECTOR))
+                .children(starts)
         });
         surface(SurfaceVariant::Standard)
             .flex_1()

@@ -167,7 +167,13 @@ fn overflow(tabs: &[Tab], open: bool, on_action: &ActionHandler<ChromeAction>) -
         .collect();
     let dismiss = Rc::clone(on_action);
     overflow_menu(
-        OverflowMenu { trigger_id: TAB_MENU_ID, tooltip: copy::TAB_MENU, items, open, focus: None },
+        OverflowMenu {
+            trigger_id: TAB_MENU_ID,
+            tooltip: copy::TAB_MENU.into(),
+            items,
+            open,
+            focus: None,
+        },
         Box::new(action_click(on_action, ChromeAction::ToggleTabMenu)),
         move |_, _, cx| dismiss(ChromeAction::DismissTabMenu, cx),
     )

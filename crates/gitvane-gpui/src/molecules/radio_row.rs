@@ -63,7 +63,7 @@ pub fn radio_row(
 
 pub fn explained_radio_row(
     id: SharedString,
-    label: &'static str,
+    label: impl Into<SharedString>,
     about: &'static About,
     detail: Option<AnyElement>,
     selected: bool,

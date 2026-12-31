@@ -180,7 +180,7 @@ fn sort_dropdown(
         width_px: theme::MENU_WIDTH_PX,
         panel: open.then(|| {
             switcher_panel(SwitcherPanel {
-                title: Some(PrFacet::Sort.title()),
+                title: Some(PrFacet::Sort.title().into()),
                 search: None,
                 rows: PrListSort::ORDERED
                     .iter()
@@ -200,7 +200,7 @@ fn sort_dropdown(
                     })
                     .collect(),
                 highlighted: None,
-                empty: copy::PR_FACET_EMPTY,
+                empty: copy::PR_FACET_EMPTY.into(),
                 footer: Vec::new(),
             })
         }),

@@ -63,7 +63,7 @@ pub fn message_detail(text: SharedString) -> Div {
 pub fn message_dismiss(
     id: impl Into<ElementId>,
     selector: String,
-    tooltip: &'static str,
+    tooltip: impl Into<SharedString>,
     on_dismiss: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let palette = theme::palette();

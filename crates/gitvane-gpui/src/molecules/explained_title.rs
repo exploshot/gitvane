@@ -53,7 +53,7 @@ pub fn explained_heading(key: &str, label: impl Into<SharedString>, about: &'sta
 
 pub fn explained_input(
     key: &str,
-    label: &'static str,
+    label: impl Into<SharedString>,
     about: &'static About,
     input: impl IntoElement,
 ) -> Div {

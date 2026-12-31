@@ -299,7 +299,7 @@ fn tabs(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
                 centre_tab(
                     &CentreTabView {
                         id: tab_id(tab),
-                        label: tab.label(),
+                        label: tab.label().into(),
                         count: tab_count(view, tab),
                         tone: None,
                         selected: view.tab == tab,

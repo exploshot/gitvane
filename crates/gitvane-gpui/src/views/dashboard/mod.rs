@@ -1268,6 +1268,7 @@ impl Render for DashboardView {
             ));
         }
         if let Some(search) = &self.search {
+            search.relabel(window, cx);
             search.sync(&self.filter.query, window, cx);
         }
         if self.model.rows_loaded {

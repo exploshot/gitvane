@@ -426,7 +426,7 @@ pub fn setting_row(
         SettingRowMeta {
             label: text.label.into(),
             about: copy::setting_about(id),
-            tag: origin_tag(row, scope),
+            tag: origin_tag(row, scope).map(Into::into),
             modified: row.modified,
             stacked: is_wide(&row.display),
         },

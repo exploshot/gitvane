@@ -118,16 +118,16 @@ impl Render for ReviewView {
                             field: REVIEW_COMPOSER_FIELD_ID.into(),
                             save_id: REVIEW_COMPOSER_SAVE_ID.into(),
                             cancel_id: REVIEW_COMPOSER_CANCEL_ID.into(),
-                            placeholder: copy::REVIEW_DRAFT_PLACEHOLDER,
+                            placeholder: copy::REVIEW_DRAFT_PLACEHOLDER.into(),
                             save_label: if busy {
-                                copy::REVIEW_DRAFT_SAVING
+                                copy::REVIEW_DRAFT_SAVING.into()
                             } else {
-                                copy::REVIEW_DRAFT_SAVE
+                                copy::REVIEW_DRAFT_SAVE.into()
                             },
-                            cancel_label: copy::CANCEL,
+                            cancel_label: copy::CANCEL.into(),
                             buffer: &body,
                             height_px: theme::REVIEW_BODY_MIN_HEIGHT_PX,
-                            blocked,
+                            blocked: blocked.map(Into::into),
                             busy,
                             readonly: busy,
                             autofocus: true,
@@ -137,7 +137,7 @@ impl Render for ReviewView {
                             dismiss: Some(ReviewAction::DismissDraftComment),
                             extra: Some(DraftEditorExtra {
                                 id: REVIEW_COMPOSER_NOW_ID.into(),
-                                label: copy::REVIEW_COMMENT_NOW,
+                                label: copy::REVIEW_COMMENT_NOW.into(),
                                 action: ReviewAction::CommentNow,
                             }),
                         },
@@ -284,49 +284,49 @@ impl Render for ReviewView {
         let dialog_props = match (&self.thread_compose, dialog_composer, form.verdict()) {
             (Some(compose), _, _) => Some(ReviewSubmitDialog {
                 title: compose.title(),
-                placeholder: copy::THREAD_COMPOSE_PLACEHOLDER,
-                confirm_label: compose.confirm_label(),
-                busy_label: copy::THREAD_COMPOSE_BUSY,
+                placeholder: copy::THREAD_COMPOSE_PLACEHOLDER.into(),
+                confirm_label: compose.confirm_label().into(),
+                busy_label: copy::THREAD_COMPOSE_BUSY.into(),
                 confirm: ReviewAction::SubmitThreadCompose,
                 cancel: ReviewAction::CancelThreadCompose,
                 dismiss: ReviewAction::DismissReviewDialog,
                 type_text: ReviewAction::TypeBody,
                 body: compose.body(),
                 submitting: compose.saving(),
-                blocked: compose.block(),
+                blocked: compose.block().map(Into::into),
                 note: None,
             }),
             (None, Some(composer), _) => Some(ReviewSubmitDialog {
                 title: composer.title(),
-                placeholder: copy::REVIEW_DRAFT_PLACEHOLDER,
-                confirm_label: copy::REVIEW_DRAFT_SAVE,
-                busy_label: copy::REVIEW_DRAFT_SAVING,
+                placeholder: copy::REVIEW_DRAFT_PLACEHOLDER.into(),
+                confirm_label: copy::REVIEW_DRAFT_SAVE.into(),
+                busy_label: copy::REVIEW_DRAFT_SAVING.into(),
                 confirm: ReviewAction::SaveDraftComment,
                 cancel: ReviewAction::CancelDraftComment,
                 dismiss: ReviewAction::DismissReviewDialog,
                 type_text: ReviewAction::TypeBody,
                 body: &composer.body,
                 submitting: composer.saving(),
-                blocked: composer.block(),
+                blocked: composer.block().map(Into::into),
                 note: None,
             }),
             (None, None, Some(verdict)) => Some(ReviewSubmitDialog {
                 title: verdict.dialog_title(),
-                placeholder: copy::REVIEW_BODY_PLACEHOLDER,
+                placeholder: copy::REVIEW_BODY_PLACEHOLDER.into(),
                 confirm_label: if form.waiting {
-                    copy::REVIEW_SUBMIT_SECOND
+                    copy::REVIEW_SUBMIT_SECOND.into()
                 } else {
-                    copy::REVIEW_SUBMIT_CONFIRM
+                    copy::REVIEW_SUBMIT_CONFIRM.into()
                 },
-                busy_label: copy::REVIEW_SUBMIT_CONFIRM,
+                busy_label: copy::REVIEW_SUBMIT_CONFIRM.into(),
                 confirm: ReviewAction::SubmitReview,
                 cancel: ReviewAction::CancelSubmit,
                 dismiss: ReviewAction::DismissReviewDialog,
                 type_text: ReviewAction::TypeBody,
                 body: &form.body,
                 submitting: false,
-                blocked: form.block().or_else(|| self.model.verdict_block(verdict)),
-                note: form.waiting.then_some(copy::REVIEW_WAITING),
+                blocked: form.block().or_else(|| self.model.verdict_block(verdict)).map(Into::into),
+                note: form.waiting.then_some(copy::REVIEW_WAITING.into()),
             }),
             (None, None, None) => None,
         };

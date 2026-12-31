@@ -554,7 +554,7 @@ impl RepositoryView {
         overflow_menu(
             OverflowMenu {
                 trigger_id,
-                tooltip,
+                tooltip: tooltip.into(),
                 items,
                 open: self.open_row_menu == Some(trigger_id),
                 focus: Some(self.toolbar_focus.handle(&trigger_id.into(), cx)),

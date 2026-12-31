@@ -208,7 +208,8 @@ fn tool_row(
         SettingRowMeta {
             label: label.into(),
             about: copy::tool_about(group),
-            tag: (body.tools.is_some() && current.is_none()).then_some(copy::AGENT_TOOLS_MIXED),
+            tag: (body.tools.is_some() && current.is_none())
+                .then_some(copy::AGENT_TOOLS_MIXED.into()),
             modified: false,
             stacked: false,
         },

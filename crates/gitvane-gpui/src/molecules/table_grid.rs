@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, px, rgb};
+use gpui::{Div, SharedString, px, rgb};
 
 use super::content_layout as layout;
 use super::row_columns::fixed_column;
@@ -13,9 +13,9 @@ pub fn grid_row(height_px: f32) -> Div {
         .type_secondary()
 }
 
-pub fn column_heading(
+pub fn column_heading<T: Into<SharedString>>(
     height_px: f32,
-    columns: impl IntoIterator<Item = (Option<f32>, Option<&'static str>)>,
+    columns: impl IntoIterator<Item = (Option<f32>, Option<T>)>,
 ) -> Div {
     grid_row(height_px).border_b_1().border_color(rgb(theme::palette().border)).children(
         columns.into_iter().map(|(width, title)| {

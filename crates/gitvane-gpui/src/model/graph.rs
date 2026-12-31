@@ -343,7 +343,7 @@ impl GraphModel {
         } else if self.in_flight() {
             None
         } else if self.status() == GraphStatus::Limited && !query.trim().is_empty() {
-            Some(JobOutcome::Warning(copy::HISTORY_SEARCH_LOADED_ONLY))
+            Some(JobOutcome::Warning(copy::HISTORY_SEARCH_LOADED_ONLY.into()))
         } else {
             Some(JobOutcome::Finished)
         }

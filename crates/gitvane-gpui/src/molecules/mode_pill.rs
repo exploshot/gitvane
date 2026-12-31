@@ -6,13 +6,9 @@ use crate::theme::ThemeStyle;
 
 pub fn mode_pill(
     id: &'static str,
-    label: &'static str,
+    label: impl Into<SharedString>,
     selected: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    pressable(
-        tab_pill(div().type_secondary().child(SharedString::from(label)), selected),
-        id,
-        press(on_click),
-    )
+    pressable(tab_pill(div().type_secondary().child(label.into()), selected), id, press(on_click))
 }

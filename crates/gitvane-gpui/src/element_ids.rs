@@ -2782,8 +2782,8 @@ pub fn info_card_id(hint: &str) -> SharedString {
     SharedString::from(format!("{hint}-card"))
 }
 
-pub fn info_hint_id(key: &str) -> SharedString {
-    SharedString::from(format!("{key}-about"))
+pub fn info_hint_id(key: impl AsRef<str>) -> SharedString {
+    SharedString::from(format!("{}-about", key.as_ref()))
 }
 
 pub const AGENT_WINDOW_SELECTOR: &str = "agent-window";

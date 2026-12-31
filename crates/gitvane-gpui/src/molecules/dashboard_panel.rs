@@ -1,6 +1,7 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FontWeight, SharedString, div, px, rgb};
+use texts::Caption;
 
 use crate::atoms::{SurfaceVariant, meta_text, muted_text, surface};
 use crate::theme::{self, ThemeStyle};
@@ -8,11 +9,11 @@ use crate::theme::{self, ThemeStyle};
 pub enum PanelState {
     Ready(AnyElement),
     Loading,
-    Empty(&'static str),
+    Empty(Caption),
 }
 
 pub struct PanelHeader {
-    pub title: &'static str,
+    pub title: Caption,
     pub range: Option<String>,
     pub extras: Vec<AnyElement>,
 }
@@ -40,7 +41,7 @@ pub fn dashboard_panel(selector: &'static str, header: PanelHeader, state: Panel
     panel(selector, panel_title(header.title, extras), Some(state.body()))
 }
 
-pub fn panel_title(title: &'static str, extras: Vec<AnyElement>) -> AnyElement {
+pub fn panel_title(title: impl Into<SharedString>, extras: Vec<AnyElement>) -> AnyElement {
     layout::inline(layout::NORMAL)
         .w_full()
         .child(
@@ -49,7 +50,7 @@ pub fn panel_title(title: &'static str, extras: Vec<AnyElement>) -> AnyElement {
                 .truncate()
                 .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(SharedString::from(title)),
+                .child(title.into()),
         )
         .child(layout::inline(layout::NORMAL).ml_auto().flex_none().children(extras))
         .into_any_element()

@@ -1,6 +1,7 @@
 use crate::molecules::content_layout as layout;
 use crate::symbols;
 use std::rc::Rc;
+use texts::Caption;
 
 use gpui::prelude::*;
 use gpui::{
@@ -39,7 +40,7 @@ const ROW_GROUP: &str = "dependency-row";
 
 struct ColumnSpec {
     column: DependencyColumn,
-    label: &'static str,
+    label: Caption,
     width: Option<f32>,
 }
 
@@ -91,15 +92,17 @@ fn inventory_spec(column: DependencyColumn) -> ColumnSpec {
         DependencyColumn::Advisories => Some(theme::DEPENDENCY_COLUMN_ADVISORIES_PX),
         DependencyColumn::Status => Some(theme::DEPENDENCY_COLUMN_STATUS_PX),
     };
-    ColumnSpec { column, label, width }
+    ColumnSpec { column, label: label.into(), width }
 }
 
 fn delta_spec(column: DependencyColumn) -> ColumnSpec {
     let spec = inventory_spec(column);
     match column {
-        DependencyColumn::Update => ColumnSpec { label: copy::DEPENDENCY_COLUMN_CHANGE, ..spec },
+        DependencyColumn::Update => {
+            ColumnSpec { label: copy::DEPENDENCY_COLUMN_CHANGE.into(), ..spec }
+        }
         DependencyColumn::Current => ColumnSpec {
-            label: copy::DEPENDENCY_COLUMN_VERSIONS,
+            label: copy::DEPENDENCY_COLUMN_VERSIONS.into(),
             width: Some(theme::DEPENDENCY_COLUMN_VERSIONS_PX),
             ..spec
         },
@@ -385,7 +388,7 @@ pub fn dependency_table_header(
         .children(specs.into_iter().map(|spec| {
             let sorted = (!tree_mode && sort.column == Some(spec.column)).then_some(sort.ascending);
             let label = if tree_mode && spec.column == DependencyColumn::Manifest {
-                copy::DEPENDENCY_COLUMN_LICENSE
+                Caption::from(copy::DEPENDENCY_COLUMN_LICENSE)
             } else {
                 spec.label
             };
@@ -409,7 +412,7 @@ pub fn dependency_table_header(
                 cell,
                 dependencies_part_id(DEPENDENCIES_PART_HEADER, spec.column as usize),
                 Role::Button,
-                copy::dependency_column_name(label, sorted),
+                copy::dependency_column_name(&label, sorted),
                 action_press(on_action, DependencyAction::SortBy(spec.column)),
             )
             .into_any_element()

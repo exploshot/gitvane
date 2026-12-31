@@ -612,11 +612,9 @@ fn placeholder((line, detail, action): StateLine, on_action: &CanvasHandler) -> 
                 action_click(on_action, canvas_action),
             ))
     });
-    div()
-        .absolute()
-        .size_full()
-        .p_3()
-        .child(empty_state(line, detail, NODE_CANVAS_STATE_SELECTOR).children(action))
+    div().absolute().size_full().p_3().child(
+        empty_state(line, detail.map(Into::into), NODE_CANVAS_STATE_SELECTOR).children(action),
+    )
 }
 
 type StateLine = (&'static str, Option<&'static str>, Option<(&'static str, CanvasAction)>);

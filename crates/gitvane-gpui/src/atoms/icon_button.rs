@@ -15,17 +15,18 @@ pub enum IconButtonKind {
 pub fn icon_button(
     id: impl Into<SharedString>,
     name: IconName,
-    label: &'static str,
+    label: impl Into<SharedString>,
     kind: IconButtonKind,
     on_click: Option<ClickHandler>,
 ) -> Stateful<Div> {
-    hinted_icon_button(id, name, label, label, kind, on_click)
+    let label = label.into();
+    hinted_icon_button(id, name, label.clone(), label, kind, on_click)
 }
 
 pub fn hinted_icon_button(
     id: impl Into<SharedString>,
     name: IconName,
-    label: &'static str,
+    label: impl Into<SharedString>,
     hint: impl Into<SharedString>,
     kind: IconButtonKind,
     on_click: Option<ClickHandler>,

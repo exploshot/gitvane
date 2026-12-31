@@ -1,16 +1,16 @@
 use super::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, rgb};
+use gpui::{AnyElement, Div, SharedString, rgb};
 use gpui_base::v_flex;
 
 use crate::atoms::{muted_text, section_title};
 use crate::theme;
 
 pub fn titled_section(
-    title: &'static str,
+    title: impl Into<SharedString>,
     header: impl IntoIterator<Item = AnyElement>,
     rows: impl IntoIterator<Item = Div>,
-    empty: &'static str,
+    empty: impl Into<SharedString>,
 ) -> Div {
     let rows: Vec<Div> = rows.into_iter().collect();
     let empty_line = rows.is_empty().then(|| muted_text(empty));

@@ -6,7 +6,7 @@ use crate::atoms::ref_chip;
 use crate::copy;
 use crate::element_ids::BRANCH_CARD_ID;
 use crate::model::BranchCardView;
-use crate::molecules::{hovercard_field, hovercard_frame, hovercard_header};
+use crate::molecules::{NO_ACTIONS, hovercard_field, hovercard_frame, hovercard_header};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -45,7 +45,7 @@ pub fn branch_hovercard(card: &BranchCardView) -> impl IntoElement {
         BRANCH_CARD_ID,
         header,
         v_flex().children(relation).child(hovercard_field(copy::BRANCH_CARD_TIP).child(tip)),
-        [],
+        NO_ACTIONS,
         None,
     )
 }

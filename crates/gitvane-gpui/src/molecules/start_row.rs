@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, Stateful};
+use gpui::{Div, SharedString, Stateful};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconName, action_click, button, icon, muted_text, press,
@@ -11,7 +11,7 @@ use crate::theme;
 
 pub fn start_button<A: Clone + 'static>(
     id: &'static str,
-    label: &'static str,
+    label: impl Into<SharedString>,
     action: A,
     on_action: &ActionHandler<A>,
 ) -> Stateful<Div> {
@@ -21,8 +21,8 @@ pub fn start_button<A: Clone + 'static>(
 
 pub fn start_row(
     symbol: IconName,
-    title: &'static str,
-    line: &'static str,
+    title: impl Into<SharedString>,
+    line: impl Into<SharedString>,
     action: Stateful<Div>,
 ) -> Div {
     outlined_card().p_3().child(
@@ -32,7 +32,7 @@ pub fn start_row(
                 layout::column(layout::COMPACT)
                     .flex_1()
                     .min_w_0()
-                    .child(title)
+                    .child(title.into())
                     .child(muted_text(line)),
             )
             .child(action),

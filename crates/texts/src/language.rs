@@ -1,5 +1,7 @@
+use std::borrow::Cow;
 use std::fmt;
 use std::ops::Deref;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +59,12 @@ impl Deref for Text {
     }
 }
 
+impl AsRef<str> for Text {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
 impl fmt::Display for Text {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.pad(self.as_str())
@@ -84,6 +92,242 @@ impl gpui::IntoElement for Text {
         self.as_str()
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Caption {
+    Key(Text),
+    Plain(&'static str),
+}
+
+impl Caption {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Key(text) => text.as_str(),
+            Self::Plain(plain) => plain,
+        }
+    }
+}
+
+impl Deref for Caption {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl AsRef<str> for Caption {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl fmt::Display for Caption {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.pad(self.as_str())
+    }
+}
+
+impl From<Text> for Caption {
+    fn from(text: Text) -> Self {
+        Self::Key(text)
+    }
+}
+
+impl From<&'static str> for Caption {
+    fn from(plain: &'static str) -> Self {
+        Self::Plain(plain)
+    }
+}
+
+impl From<Caption> for String {
+    fn from(caption: Caption) -> Self {
+        caption.as_str().into()
+    }
+}
+
+#[cfg(feature = "gpui")]
+impl From<Caption> for gpui::SharedString {
+    fn from(caption: Caption) -> Self {
+        Self::new_static(caption.as_str())
+    }
+}
+
+#[cfg(feature = "gpui")]
+impl gpui::IntoElement for Caption {
+    type Element = &'static str;
+
+    fn into_element(self) -> Self::Element {
+        self.as_str()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Label {
+    Key(Text),
+    Plain(Arc<str>),
+}
+
+impl Label {
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Key(text) => text.as_str(),
+            Self::Plain(plain) => plain,
+        }
+    }
+}
+
+impl Deref for Label {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl AsRef<str> for Label {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl fmt::Display for Label {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.pad(self.as_str())
+    }
+}
+
+impl From<Text> for Label {
+    fn from(text: Text) -> Self {
+        Self::Key(text)
+    }
+}
+
+impl From<&str> for Label {
+    fn from(plain: &str) -> Self {
+        Self::Plain(plain.into())
+    }
+}
+
+impl From<&String> for Label {
+    fn from(plain: &String) -> Self {
+        Self::Plain(plain.as_str().into())
+    }
+}
+
+impl From<String> for Label {
+    fn from(plain: String) -> Self {
+        Self::Plain(plain.into())
+    }
+}
+
+impl From<Arc<str>> for Label {
+    fn from(plain: Arc<str>) -> Self {
+        Self::Plain(plain)
+    }
+}
+
+impl From<&Arc<str>> for Label {
+    fn from(plain: &Arc<str>) -> Self {
+        Self::Plain(Arc::clone(plain))
+    }
+}
+
+impl From<Box<str>> for Label {
+    fn from(plain: Box<str>) -> Self {
+        Self::Plain(plain.into())
+    }
+}
+
+impl From<Cow<'_, str>> for Label {
+    fn from(plain: Cow<'_, str>) -> Self {
+        Self::Plain(plain.into())
+    }
+}
+
+impl From<Caption> for Label {
+    fn from(caption: Caption) -> Self {
+        match caption {
+            Caption::Key(text) => Self::Key(text),
+            Caption::Plain(plain) => Self::from(plain),
+        }
+    }
+}
+
+#[cfg(feature = "gpui")]
+impl From<gpui::SharedString> for Label {
+    fn from(plain: gpui::SharedString) -> Self {
+        Self::from(plain.as_str())
+    }
+}
+
+#[cfg(feature = "gpui")]
+impl From<&gpui::SharedString> for Label {
+    fn from(plain: &gpui::SharedString) -> Self {
+        Self::from(plain.as_str())
+    }
+}
+
+#[cfg(feature = "gpui")]
+impl From<Label> for gpui::SharedString {
+    fn from(label: Label) -> Self {
+        match label {
+            Label::Key(text) => text.into(),
+            Label::Plain(plain) => Self::new(plain),
+        }
+    }
+}
+
+#[cfg(feature = "gpui")]
+impl gpui::IntoElement for Label {
+    type Element = <gpui::SharedString as gpui::IntoElement>::Element;
+
+    fn into_element(self) -> Self::Element {
+        gpui::SharedString::from(self).into_element()
+    }
+}
+
+macro_rules! compares_with_str {
+    ($($kind:ty),+) => {$(
+        impl PartialEq<str> for $kind {
+            fn eq(&self, other: &str) -> bool {
+                self.as_str() == other
+            }
+        }
+
+        impl PartialEq<&str> for $kind {
+            fn eq(&self, other: &&str) -> bool {
+                self.as_str() == *other
+            }
+        }
+
+        impl PartialEq<String> for $kind {
+            fn eq(&self, other: &String) -> bool {
+                self.as_str() == other
+            }
+        }
+
+        impl PartialEq<$kind> for str {
+            fn eq(&self, other: &$kind) -> bool {
+                self == other.as_str()
+            }
+        }
+
+        impl PartialEq<$kind> for &str {
+            fn eq(&self, other: &$kind) -> bool {
+                *self == other.as_str()
+            }
+        }
+
+        impl PartialEq<$kind> for String {
+            fn eq(&self, other: &$kind) -> bool {
+                self == other.as_str()
+            }
+        }
+    )+};
+}
+
+compares_with_str!(Text, Caption, Label);
 
 pub trait Number: fmt::Display + Copy {
     fn is_one(self) -> bool;

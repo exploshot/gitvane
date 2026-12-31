@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use texts::{Entry, Language, Text, generate, parse, set_language};
+use texts::{Entry, Label, Language, Text, generate, parse, set_language};
 
 const APP_LOCALES: &str = "../gitvane-gpui/locales";
 const ENTRY: Entry = Entry { key: "greeting", english: "Hello", german: "Hallo" };
@@ -75,4 +75,24 @@ fn a_text_follows_the_language() {
     set_language(Language::German);
     assert_eq!(text.to_owned(), "Hallo");
     set_language(Language::English);
+}
+
+#[test]
+fn a_label_keeps_the_key_behind_the_shown_text() {
+    let label = Label::from(Text::new(&ENTRY));
+    assert_eq!(label, Label::from(Text::new(&ENTRY)));
+    assert_ne!(label, Label::from("Hello"));
+}
+
+#[test]
+fn an_info_text_is_three_attributes() {
+    let english = "about =\n    .what = One\n    .change = Two\n    .default = Three\n";
+    let code = generate(english, "").unwrap();
+    assert!(code.contains("ABOUT: [::texts::Text; 3] = [ABOUT_WHAT, ABOUT_CHANGE, ABOUT_DEFAULT]"));
+    for source in [
+        "about =\n    .what = One\n    .change = Two\n",
+        "about =\n    .change = Two\n    .what = One\n    .default = Three\n",
+    ] {
+        assert!(parse(source).is_err(), "{source}");
+    }
 }

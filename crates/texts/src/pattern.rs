@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use shared_errors::Error;
 
+pub const ATTRIBUTES: [&str; 3] = ["what", "change", "default"];
 const ONE: &str = "[one]";
 const OTHER: &str = "*[other]";
 
@@ -37,15 +38,37 @@ pub fn parse(source: &str) -> Result<BTreeMap<String, Message>, Error> {
         let (key, value) =
             block.split_once('=').ok_or_else(|| refused(format!("no '=': {block}")))?;
         let key = name(key.trim(), '-')?;
-        let message = parts(value.trim()).map_err(|error| refused(format!("{key}: {error}")))?;
-        if message.is_empty() {
-            return Err(refused(format!("{key}: empty text")));
-        }
-        if messages.insert(key.clone(), message).is_some() {
-            return Err(refused(format!("{key}: defined twice")));
+        for (key, value) in entries(&key, value.trim())? {
+            let message = parts(value).map_err(|error| refused(format!("{key}: {error}")))?;
+            if message.is_empty() {
+                return Err(refused(format!("{key}: empty text")));
+            }
+            if messages.insert(key.clone(), message).is_some() {
+                return Err(refused(format!("{key}: defined twice")));
+            }
         }
     }
     Ok(messages)
+}
+
+fn entries<'a>(key: &str, value: &'a str) -> Result<Vec<(String, &'a str)>, Error> {
+    if !value.starts_with('.') {
+        return Ok(vec![(key.into(), value)]);
+    }
+    let lines: Vec<&str> = value.lines().map(str::trim).collect();
+    let refusal = || refused(format!("{key}: needs the attributes {ATTRIBUTES:?} in order"));
+    if lines.len() != ATTRIBUTES.len() {
+        return Err(refusal());
+    }
+    let mut found = Vec::new();
+    for (line, attribute) in lines.into_iter().zip(ATTRIBUTES) {
+        let (head, text) = line.split_once('=').ok_or_else(refusal)?;
+        if head.trim().strip_prefix('.') != Some(attribute) {
+            return Err(refusal());
+        }
+        found.push((format!("{key}.{attribute}"), text.trim()));
+    }
+    Ok(found)
 }
 
 fn name(source: &str, separator: char) -> Result<String, Error> {

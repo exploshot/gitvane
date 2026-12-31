@@ -85,7 +85,7 @@ fn stack_menu(sections: &StackSections, on_action: &StackHandler) -> Option<Div>
     overflow_menu(
         OverflowMenu {
             trigger_id: STACK_MENU_ID,
-            tooltip: copy::STACK_MENU_TOOLTIP,
+            tooltip: copy::STACK_MENU_TOOLTIP.into(),
             items: vec![
                 item(
                     STACK_CHECK_UPSTREAM_ID,

@@ -51,7 +51,7 @@ struct HintState {
 pub struct InfoHint {
     id: SharedString,
     title: SharedString,
-    paragraphs: &'static [&'static str],
+    paragraphs: Vec<SharedString>,
     note: Option<SharedString>,
 }
 
@@ -62,11 +62,12 @@ impl InfoHint {
     }
 }
 
-pub fn info_hint(
+pub fn info_hint<L: Copy + Into<SharedString>>(
     id: impl Into<SharedString>,
     title: impl Into<SharedString>,
-    paragraphs: &'static [&'static str],
+    paragraphs: &'static [L],
 ) -> InfoHint {
+    let paragraphs = paragraphs.iter().map(|paragraph| (*paragraph).into()).collect();
     InfoHint { id: id.into(), title: title.into(), paragraphs, note: None }
 }
 
@@ -119,7 +120,7 @@ impl RenderOnce for InfoHint {
             named(trigger, Role::Button, self.title.clone()).aria_description(SharedString::from(
                 self.paragraphs
                     .iter()
-                    .copied()
+                    .map(SharedString::as_str)
                     .chain(self.note.as_deref())
                     .collect::<Vec<_>>()
                     .join(" "),
@@ -144,7 +145,7 @@ impl RenderOnce for InfoHint {
                         }
                     })
                 })
-                .child(card_body(self.title.clone(), self.paragraphs, self.note.clone()));
+                .child(card_body(self.title.clone(), self.paragraphs.clone(), self.note.clone()));
             div()
                 .absolute()
                 .left_0()
@@ -156,7 +157,7 @@ impl RenderOnce for InfoHint {
 
 fn card_body(
     title: SharedString,
-    paragraphs: &'static [&'static str],
+    paragraphs: Vec<SharedString>,
     note: Option<SharedString>,
 ) -> Div {
     let palette = theme::palette();
@@ -167,6 +168,6 @@ fn card_body(
         .text_size(px(theme::sized(theme::TYPE_ROW_PRIMARY_PX)))
         .text_color(rgb(palette.text))
         .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-        .children(paragraphs.iter().map(|paragraph| div().child(*paragraph)))
+        .children(paragraphs.into_iter().map(|paragraph| div().child(paragraph)))
         .children(note.map(|note| div().child(note)))
 }

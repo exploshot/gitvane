@@ -127,7 +127,7 @@ fn tab_view(tab: ReviewSideTab, props: &ReviewSide<'_>) -> CentreTabView {
         ReviewSideTab::Pending => Some(BadgeTone::Accent),
         _ => None,
     };
-    CentreTabView { id, label, count, tone, selected: props.tab == tab }
+    CentreTabView { id, label: label.into(), count, tone, selected: props.tab == tab }
 }
 
 fn side_tab(
@@ -874,12 +874,12 @@ fn pending_editor(
             field: review_pending_field_id(index).into(),
             save_id: review_pending_save_id(index).into(),
             cancel_id: review_pending_cancel_id(index).into(),
-            placeholder: copy::REVIEW_PENDING_EDIT_PLACEHOLDER,
-            save_label: copy::REVIEW_PENDING_EDIT_SAVE,
-            cancel_label: copy::CANCEL,
+            placeholder: copy::REVIEW_PENDING_EDIT_PLACEHOLDER.into(),
+            save_label: copy::REVIEW_PENDING_EDIT_SAVE.into(),
+            cancel_label: copy::CANCEL.into(),
             buffer: edit.buffer,
             height_px: theme::REVIEW_PENDING_EDIT_HEIGHT_PX,
-            blocked: edit.blocked,
+            blocked: edit.blocked.map(Into::into),
             busy,
             readonly: false,
             autofocus: true,

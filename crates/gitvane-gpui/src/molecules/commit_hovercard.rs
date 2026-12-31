@@ -15,8 +15,8 @@ use crate::element_ids::{
 };
 use crate::model::{CommitCardView, issue_ranges};
 use crate::molecules::{
-    IssueHover, IssueOpen, copy_button, hash_copy_button, hovercard_field, hovercard_frame,
-    hovercard_header, issue_click,
+    IssueHover, IssueOpen, NO_ACTIONS, copy_button, hash_copy_button, hovercard_field,
+    hovercard_frame, hovercard_header, issue_click,
 };
 use crate::theme;
 use gpui_base::v_flex;
@@ -178,5 +178,5 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
                 .child(parents(card))
                 .children(refs(card)),
         );
-    div().child(hovercard_frame(COMMIT_CARD_ID, header, content, [], None))
+    div().child(hovercard_frame(COMMIT_CARD_ID, header, content, NO_ACTIONS, None))
 }

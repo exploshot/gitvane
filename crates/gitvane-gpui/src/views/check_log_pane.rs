@@ -312,6 +312,7 @@ pub(super) trait CheckLogHost: Sized + 'static {
                 },
             )
         });
+        find.relabel(window, cx);
         if let Some(log) = pane.detail.log() {
             find.sync(log.find.query(), window, cx);
         }

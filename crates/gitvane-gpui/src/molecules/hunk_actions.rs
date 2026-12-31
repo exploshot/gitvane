@@ -1,13 +1,13 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, ElementId, Stateful, Window};
+use gpui::{App, ClickEvent, Div, ElementId, SharedString, Stateful, Window};
 
 use crate::atoms::{ButtonKind, ClickHandler, TooltipExt, button, press};
 
 fn hunk_button(
     kind: ButtonKind,
     id: ElementId,
-    label: &'static str,
+    label: impl Into<SharedString>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     button(kind, id, label, press(on_click)).min_h_0()
@@ -15,19 +15,19 @@ fn hunk_button(
 
 pub fn blocked_hunk_action(
     id: impl Into<ElementId>,
-    label: &'static str,
-    reason: &'static str,
+    label: impl Into<SharedString>,
+    reason: impl Into<SharedString>,
 ) -> Div {
     layout::inline(layout::NORMAL)
         .child(button(ButtonKind::Ghost, id, label, None).min_h_0().hint(reason))
 }
 
-pub fn hunk_actions(
+pub fn hunk_actions<L: Into<SharedString>>(
     primary_id: impl Into<ElementId>,
-    primary_label: &'static str,
+    primary_label: L,
     on_primary: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    discard: Option<(ElementId, &'static str, ClickHandler)>,
-    clear: Option<(ElementId, &'static str, ClickHandler)>,
+    discard: Option<(ElementId, L, ClickHandler)>,
+    clear: Option<(ElementId, L, ClickHandler)>,
 ) -> Div {
     layout::inline(layout::NORMAL)
         .children(clear.map(|(id, label, on_clear)| {

@@ -1,6 +1,7 @@
 use crate::clipboard::copy_to_clipboard;
 use crate::molecules::content_layout as layout;
 use std::rc::Rc;
+use texts::Caption;
 
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
@@ -15,7 +16,7 @@ pub type HashAction = Rc<dyn Fn(&str, &mut App)>;
 
 pub struct CommitHash<'a> {
     pub sha: &'a str,
-    pub explanation: Option<&'static str>,
+    pub explanation: Option<Caption>,
     pub on_reveal: &'a HashAction,
 }
 
@@ -80,7 +81,7 @@ pub fn commit_hash(props: &CommitHash) -> Div {
                 SharedString::from(reveal_selector),
                 press(reveal),
             )
-            .hint(copy::hash_reveal_tooltip(props.explanation, props.sha)),
+            .hint(copy::hash_reveal_tooltip(props.explanation.as_deref(), props.sha)),
         )
         .child(hash_copy_button(
             SharedString::from(copy_selector),

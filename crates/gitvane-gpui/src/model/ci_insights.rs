@@ -225,6 +225,8 @@ impl CiInsightsBody {
 pub fn ci_job_outcome(insights: &CiInsights) -> JobOutcome {
     match insights {
         CiInsights::Ready(_) => JobOutcome::Finished,
-        CiInsights::Unavailable { reason } => JobOutcome::Unavailable(ci_unavailable_line(*reason)),
+        CiInsights::Unavailable { reason } => {
+            JobOutcome::Unavailable(ci_unavailable_line(*reason).into())
+        }
     }
 }

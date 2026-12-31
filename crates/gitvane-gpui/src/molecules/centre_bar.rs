@@ -1,6 +1,7 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Div, ElementId, SharedString, Window, div, px, rgb};
+use texts::Caption;
 
 use crate::atoms::{BadgeTone, TooltipExt, compact_tab, press, pressable};
 use crate::copy;
@@ -8,7 +9,7 @@ use crate::theme;
 
 pub struct CentreTabView {
     pub id: &'static str,
-    pub label: &'static str,
+    pub label: Caption,
     pub count: Option<usize>,
     pub tone: Option<BadgeTone>,
     pub selected: bool,
@@ -20,8 +21,8 @@ pub fn centre_tab(
 ) -> impl IntoElement {
     let id: ElementId = tab.id.into();
     let hint = match tab.count {
-        Some(count) => copy::group_count(tab.label, count),
-        None => tab.label.to_owned(),
+        Some(count) => copy::group_count(&tab.label, count),
+        None => tab.label.to_string(),
     };
     let selector = tab.id;
     let label = div().child(SharedString::from(tab.label));

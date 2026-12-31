@@ -13,12 +13,13 @@ const CONTROL_ID_SEPARATOR: &str = "-";
 fn rule_action(
     key: &'static str,
     index: usize,
-    label: &'static str,
+    label: impl Into<SharedString>,
     enabled: bool,
     list: ListEdit<ReviewDerivationRule>,
     edit: &ActionHandler<SettingEdit>,
 ) -> AnyElement {
-    let control = [label, &index.to_string()].join(CONTROL_ID_SEPARATOR);
+    let label: SharedString = label.into();
+    let control = [label.as_ref(), &index.to_string()].join(CONTROL_ID_SEPARATOR);
     let change = SettingEdit { key, change: SettingChange::Derivations(list) };
     text_action(setting_control_id(key, &control), label, action_press_if(enabled, edit, change))
         .into_any_element()

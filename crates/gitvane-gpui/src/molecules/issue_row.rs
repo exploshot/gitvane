@@ -176,7 +176,7 @@ pub enum StatusOptions<'a> {
     Ready(&'a [IssueTransition]),
 }
 
-fn status_note(text: &'static str) -> AnyElement {
+fn status_note(text: impl Into<SharedString>) -> AnyElement {
     div().px_3().py_2().child(muted_text(text)).into_any_element()
 }
 

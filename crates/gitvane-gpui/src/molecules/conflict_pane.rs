@@ -55,11 +55,11 @@ pub fn conflict_pane(
     text: Option<&PaneText>,
     scroll: &ScrollHandle,
 ) -> Div {
-    let note = |line: &'static str| div().p_2().child(muted_text(line));
+    let note = |line: SharedString| div().p_2().child(muted_text(line));
     let body = match text {
-        None => note(copy::CONFLICT_UNDECIDED),
-        Some(PaneText::Absent) => note(copy::CONFLICT_ABSENT),
-        Some(PaneText::Binary) => note(copy::CONFLICT_BINARY),
+        None => note(copy::CONFLICT_UNDECIDED.into()),
+        Some(PaneText::Absent) => note(copy::CONFLICT_ABSENT.into()),
+        Some(PaneText::Binary) => note(copy::CONFLICT_BINARY.into()),
         Some(PaneText::Lines(lines)) => {
             let total = lines.len().min(theme::CONFLICT_PANE_MAX_LINES);
             let omitted = lines.len() - total;

@@ -95,7 +95,7 @@ fn body_content(
         StackBody::Idle => loading_body(),
         StackBody::Unavailable(_) => div().child(empty_state(
             copy::STACK_EMPTY_TITLE,
-            Some(copy::STACK_REPOSITORY_UNAVAILABLE),
+            Some(copy::STACK_REPOSITORY_UNAVAILABLE.into()),
             STACK_UNAVAILABLE_SELECTOR,
         )),
         StackBody::Sections(sections) => {

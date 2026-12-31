@@ -1,6 +1,7 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use std::rc::Rc;
+use texts::Caption;
 
 use gpui::{
     App, ClickEvent, Div, FontWeight, MouseButton, Pixels, Point, SharedString, Stateful, Window,
@@ -39,14 +40,14 @@ pub fn arrangeable_section(row: Stateful<Div>, arrange: SectionArrange) -> State
 
 pub struct SectionAction {
     pub icon: IconName,
-    pub label: &'static str,
+    pub label: Caption,
     pub on_click: ClickHandler,
 }
 
 pub fn section_header(
     prefix: &'static str,
     index: usize,
-    title: &str,
+    title: impl AsRef<str>,
     count: Option<SharedString>,
     expanded: bool,
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -65,7 +66,7 @@ pub fn section_header(
                 .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(theme::palette().text_muted))
-                .child(SharedString::from(title.to_uppercase())),
+                .child(SharedString::from(title.as_ref().to_uppercase())),
         )
         .children(count.map(count_badge))
         .children(action.map(|action| {

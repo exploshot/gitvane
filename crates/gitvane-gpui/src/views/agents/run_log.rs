@@ -100,6 +100,7 @@ impl AgentsView {
                 |view: &mut Self, forward, cx| view.find_in_run_log(forward, cx),
             )
         });
+        find.relabel(window, cx);
         find.sync(self.run_log.log.find.query(), window, cx);
         let state = find.state().clone();
         apply_log_reveal(&mut self.run_log.log, &self.run_log.scroll, window);

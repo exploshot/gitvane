@@ -53,6 +53,7 @@ impl AgentsView {
                 cx.notify();
             })
         });
+        steer.relabel(window, cx);
         steer.sync(self.channels.model.draft(), window, cx);
         let steer = steer.state().clone();
         let on_action = bind(&cx.entity(), Self::channel_action);

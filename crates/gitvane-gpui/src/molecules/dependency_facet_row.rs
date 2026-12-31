@@ -43,7 +43,7 @@ pub fn dependency_facet_row(
 
 pub fn dependency_facet_chip(
     row: &FacetRowView,
-    label: &'static str,
+    label: impl Into<SharedString>,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Stateful<Div> {
     let palette = theme::palette();

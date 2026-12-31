@@ -142,12 +142,12 @@ fn toast_surface<E: Styled>(surface: E, kind: ToastKind) -> E {
         .text_color(rgb(palette.text))
 }
 
-pub fn copy_notice(line: &'static str) -> AnyElement {
+pub fn copy_notice(line: impl Into<SharedString>) -> AnyElement {
     let kind = ToastKind::Success;
     let notice = toast_surface(layout::inline(px(theme::SPACE_8_PX)), kind)
         .debug_selector(|| COPY_NOTICE_SELECTOR.to_owned())
         .child(icon_sized(kind.icon(), IconSize::Tiny, kind.border()))
-        .child(line);
+        .child(line.into());
     let row =
         layout::inline(px(theme::SPACE_8_PX)).justify_end().mb(px(theme::SPACE_8_PX)).child(notice);
     deferred(row).with_priority(theme::COPY_NOTICE_PRIORITY).into_any_element()

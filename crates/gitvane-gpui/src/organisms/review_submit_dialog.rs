@@ -3,6 +3,7 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Div, FocusHandle, KeyDownEvent, ScrollHandle, SharedString, Window, div, px,
 };
+use texts::Caption;
 
 use crate::atoms::{
     ActionHandler, ScrollRegion, SurfaceVariant, meta_text, muted_text, section_title,
@@ -22,17 +23,17 @@ use crate::theme;
 
 pub struct ReviewSubmitDialog<'a, A = ReviewAction> {
     pub title: &'a str,
-    pub placeholder: &'static str,
-    pub confirm_label: &'static str,
-    pub busy_label: &'static str,
+    pub placeholder: Caption,
+    pub confirm_label: Caption,
+    pub busy_label: Caption,
     pub confirm: A,
     pub cancel: A,
     pub dismiss: A,
     pub type_text: fn(String) -> A,
     pub body: &'a str,
     pub submitting: bool,
-    pub blocked: Option<&'static str>,
-    pub note: Option<&'static str>,
+    pub blocked: Option<Caption>,
+    pub note: Option<Caption>,
 }
 
 pub fn review_submit_panel<A: Clone + 'static>(
@@ -47,7 +48,7 @@ pub fn review_submit_panel<A: Clone + 'static>(
             cancel_id: REVIEW_SUBMIT_CANCEL_ID.into(),
             placeholder: dialog.placeholder,
             save_label: if dialog.submitting { dialog.busy_label } else { dialog.confirm_label },
-            cancel_label: copy::CANCEL,
+            cancel_label: copy::CANCEL.into(),
             buffer: dialog.body,
             height_px: theme::REVIEW_BODY_MIN_HEIGHT_PX,
             blocked: dialog.blocked,

@@ -23,12 +23,12 @@ pub fn clamped_text(
     div().id(id).min_w_0().line_clamp(lines).text_ellipsis().hint(text.clone()).child(text)
 }
 
-pub fn caps_title(text: &str) -> Div {
+pub fn caps_title(text: impl AsRef<str>) -> Div {
     div()
         .text_size(px(theme::sized(theme::TYPE_CAPTION_PX)))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(theme::palette().text_muted))
-        .child(SharedString::from(text.to_uppercase()))
+        .child(SharedString::from(text.as_ref().to_uppercase()))
 }
 
 pub fn muted_text(text: impl Into<SharedString>) -> Div {

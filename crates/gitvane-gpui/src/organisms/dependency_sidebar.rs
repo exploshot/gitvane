@@ -157,7 +157,7 @@ fn ref_row(
             })
             .collect(),
         highlighted: refs.choices.iter().position(|(index, _)| refs.highlighted == Some(*index)),
-        empty: copy::DEPENDENCY_REF_EMPTY,
+        empty: copy::DEPENDENCY_REF_EMPTY.into(),
         footer: Vec::new(),
     });
     let dismiss = Rc::clone(on_action);

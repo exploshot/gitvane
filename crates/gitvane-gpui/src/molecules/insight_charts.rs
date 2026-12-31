@@ -47,15 +47,15 @@ pub fn heat_legend() -> Div {
 }
 
 pub fn churn_legend() -> Div {
-    let key = |label: &'static str, color: u32| {
+    let key = |label: SharedString, color: u32| {
         div()
             .type_secondary()
             .text_color(rgb(color))
             .child(SharedString::from(format!("{}{label}", symbols::INSIGHTS_LEGEND_BULLET)))
     };
     layout::inline(layout::NORMAL)
-        .child(key(copy::INSIGHTS_ADDITIONS, theme::palette().success))
-        .child(key(copy::INSIGHTS_DELETIONS, theme::palette().danger))
+        .child(key(copy::INSIGHTS_ADDITIONS.into(), theme::palette().success))
+        .child(key(copy::INSIGHTS_DELETIONS.into(), theme::palette().danger))
 }
 
 fn slot_labels(
@@ -82,7 +82,7 @@ fn slot_labels(
         })))
 }
 
-fn weekday_gutter(row_labels: impl Fn(usize) -> Option<&'static str>) -> Div {
+fn weekday_gutter<L: Into<SharedString>>(row_labels: impl Fn(usize) -> Option<L>) -> Div {
     layout::column(px(theme::SPACE_HAIRLINE_PX))
         .w(px(theme::INSIGHTS_WEEKDAY_GUTTER_PX))
         .flex_none()
@@ -91,7 +91,7 @@ fn weekday_gutter(row_labels: impl Fn(usize) -> Option<&'static str>) -> Div {
                 .h(px(theme::INSIGHTS_HEAT_ROW_PX))
                 .type_secondary()
                 .text_color(rgb(theme::palette().text_muted))
-                .children(row_labels(row).map(SharedString::from))
+                .children(row_labels(row).map(Into::into))
         }))
 }
 
@@ -105,9 +105,9 @@ fn heat_fill(selected: bool, opacity: f32, color: u32) -> Div {
         .child(div().size_full().bg(rgb(color)).opacity(opacity))
 }
 
-pub fn heat_calendar(
+pub fn heat_calendar<M: Copy + Into<SharedString>>(
     columns: &[Vec<Option<CalendarCell>>],
-    months: &[Option<&'static str>],
+    months: &[Option<M>],
     on_action: &InsightsHandler,
 ) -> Div {
     let grid = layout::row(px(theme::SPACE_HAIRLINE_PX)).flex_1().min_w_0().children(
@@ -145,7 +145,7 @@ pub fn heat_calendar(
         .w_full()
         .child(slot_labels(
             months.len(),
-            |index| months.get(index).copied().flatten().map(SharedString::from),
+            |index| months.get(index).copied().flatten().map(Into::into),
             theme::INSIGHTS_WEEKDAY_GUTTER_PX,
             theme::SPACE_HAIRLINE_PX,
         ))
@@ -371,7 +371,7 @@ fn commit_row(
 
 pub fn commit_lines(
     lines: &[CommitLine],
-    more: Option<(&'static str, InsightsAction)>,
+    more: Option<(impl Into<SharedString>, InsightsAction)>,
     more_id: &'static str,
     on_action: &InsightsHandler,
 ) -> Div {

@@ -45,7 +45,7 @@ pub fn suggestion_block(
     captioned_block(copy::REVIEW_SUGGESTION_LABEL, body)
 }
 
-pub fn captioned_block(caption: &'static str, body: impl IntoElement) -> Div {
+pub fn captioned_block(caption: impl Into<SharedString>, body: impl IntoElement) -> Div {
     let palette = theme::palette();
     v_flex()
         .border_1()
@@ -53,7 +53,12 @@ pub fn captioned_block(caption: &'static str, body: impl IntoElement) -> Div {
         .rounded(px(theme::RADIUS_MD_PX))
         .overflow_hidden()
         .child(
-            div().px_2().py_1().type_secondary().text_color(rgb(palette.text_muted)).child(caption),
+            div()
+                .px_2()
+                .py_1()
+                .type_secondary()
+                .text_color(rgb(palette.text_muted))
+                .child(caption.into()),
         )
         .child(body)
 }

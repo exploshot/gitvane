@@ -1,6 +1,7 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{Div, ElementId, KeyDownEvent};
+use texts::Caption;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, ConfirmHint, TooltipExt, action_press_if, button, edit_action,
@@ -13,12 +14,12 @@ pub struct DraftEditor<'a, A> {
     pub field: ElementId,
     pub save_id: ElementId,
     pub cancel_id: ElementId,
-    pub placeholder: &'static str,
-    pub save_label: &'static str,
-    pub cancel_label: &'static str,
+    pub placeholder: Caption,
+    pub save_label: Caption,
+    pub cancel_label: Caption,
     pub buffer: &'a str,
     pub height_px: f32,
-    pub blocked: Option<&'static str>,
+    pub blocked: Option<Caption>,
     pub busy: bool,
     pub readonly: bool,
     pub autofocus: bool,
@@ -31,7 +32,7 @@ pub struct DraftEditor<'a, A> {
 
 pub struct DraftEditorExtra<A> {
     pub id: ElementId,
-    pub label: &'static str,
+    pub label: Caption,
     pub action: A,
 }
 

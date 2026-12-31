@@ -1,6 +1,7 @@
 use crate::molecules::content_layout as layout;
 use crate::symbols;
 use std::rc::Rc;
+use texts::Caption;
 
 use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
@@ -78,7 +79,7 @@ fn run_action(on_intent: &IntentAction) -> RunOpen {
     Rc::new(move |run, cx| action(DetailIntent::OpenAgentRun(run), cx))
 }
 
-fn clock_notice(line: &'static str, detail: Option<&'static str>, sha: Option<&str>) -> AnyElement {
+fn clock_notice(line: &'static str, detail: Option<Caption>, sha: Option<&str>) -> AnyElement {
     let palette = theme::palette();
     v_flex()
         .child(
@@ -202,11 +203,11 @@ pub fn commit_detail(props: &CommitDetail, actions: &DetailActions) -> Div {
         DetailStatus::Loading | DetailStatus::Failed => pending_body(),
         DetailStatus::Unavailable(Unavailable::Commit) => clock_notice(
             Unavailable::Commit.line(),
-            Some(copy::DETAIL_SELECTED_GUIDANCE),
+            Some(copy::DETAIL_SELECTED_GUIDANCE.into()),
             props.model.missing_sha(),
         ),
         DetailStatus::Unavailable(reason) => {
-            padded_empty_state(reason.line(), Some(reason.detail()), DETAIL_EMPTY_SELECTOR)
+            padded_empty_state(reason.line(), Some(reason.detail().into()), DETAIL_EMPTY_SELECTOR)
         }
         DetailStatus::Ready => scrollbar_frame(
             DETAIL_SCROLL_ID,

@@ -705,8 +705,8 @@ fn hunk_navigation(props: &DiffViewer, top: usize) -> Option<Div> {
     let next = Rc::clone(props.on_hunk_step);
     Some(hunk_stepper(
         HunkStepper {
-            previous: HunkStep { id: DIFF_PREVIOUS_HUNK_ID, label: copy::HUNK_PREVIOUS },
-            next: HunkStep { id: DIFF_NEXT_HUNK_ID, label: copy::HUNK_NEXT },
+            previous: HunkStep { id: DIFF_PREVIOUS_HUNK_ID, label: copy::HUNK_PREVIOUS.into() },
+            next: HunkStep { id: DIFF_NEXT_HUNK_ID, label: copy::HUNK_NEXT.into() },
             position: SharedString::from(copy::diff_change_position(current, total)),
         },
         (
@@ -856,7 +856,7 @@ fn review_mark_control(control: ReviewMarkControl) -> Div {
         REVIEW_MARK_TOGGLE_ID,
         control.on,
         control.available && !control.saving,
-        (!control.available).then_some(copy::REVIEW_MARK_UNAVAILABLE),
+        (!control.available).then_some(copy::REVIEW_MARK_UNAVAILABLE.into()),
         move |_, _, cx| toggle(cx),
     )
 }
@@ -1019,7 +1019,7 @@ fn header_overflow(props: &DiffViewer, top: usize, diff_mode: bool) -> Option<Di
     overflow_menu(
         OverflowMenu {
             trigger_id: DIFF_MORE_ID,
-            tooltip: copy::DIFF_MORE,
+            tooltip: copy::DIFF_MORE.into(),
             items,
             open: menu.get(),
             focus: None,
@@ -1211,7 +1211,7 @@ fn inspection_body(tools: DiffTools) -> AnyElement {
             pending_body()
         }
         InspectionStatus::Unavailable(reason) => {
-            padded_empty_state(reason.line(), Some(reason.detail()), DIFF_EMPTY_SELECTOR)
+            padded_empty_state(reason.line(), Some(reason.detail().into()), DIFF_EMPTY_SELECTOR)
         }
         InspectionStatus::Ready if inspection.is_empty() => {
             padded_empty_state(copy::INSPECTION_NO_HISTORY, None, DIFF_EMPTY_SELECTOR)

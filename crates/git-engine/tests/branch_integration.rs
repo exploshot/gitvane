@@ -1150,8 +1150,6 @@ fn lfs_content_stored_in_the_private_clone_outlives_it() {
     let repository = &fixture.repository;
     let feature_files = [(FILE, FEATURE_CONTENT), (ASSET, "feature asset\n")];
     let feature = commit(repository, FEATURE, &[fixture.feature], &feature_files, "asset");
-    repository.set_head_detached(fixture.base).expect("neither side checked out");
-    checkout(repository);
     let main_files = [(FILE, BASE_CONTENT), (ASSET, "main asset\n")];
     let main = commit(repository, MAIN, &[fixture.base], &main_files, "main asset");
     let info = repository.path().join("info");
@@ -1165,7 +1163,7 @@ fn lfs_content_stored_in_the_private_clone_outlives_it() {
     let repository = &fixture.repository;
 
     let RebaseConflict { request, worktree_path, source_path, pause, .. } =
-        fixture.rebase_onto(main, false);
+        fixture.rebase_onto(main, true);
     let conflicts = git_engine::get_branch_integration_conflicts(
         fixture.path(),
         Some(&source_path),

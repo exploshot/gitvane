@@ -275,7 +275,7 @@ pub struct ManagedBackend {
     companion: Option<CompanionRuntime>,
     cache: Option<Arc<StoreHandle>>,
     sign_in: Option<Arc<SignInRegistry>>,
-    gitvane_account: std::result::Result<SpaceBackend, String>,
+    gitvane_account: Option<std::result::Result<SpaceBackend, String>>,
     logins: Arc<LoginBook>,
     token_expiries: Arc<tokio::sync::Mutex<TokenExpiries>>,
 }
@@ -351,7 +351,7 @@ impl ManagedBackend {
             companion: None,
             cache: None,
             sign_in: None,
-            gitvane_account: Err(copy::ACCOUNT_GITVANE_UNAVAILABLE.to_owned()),
+            gitvane_account: None,
             logins: Arc::default(),
             token_expiries: Arc::default(),
         }
@@ -607,7 +607,7 @@ impl ManagedBackend {
     }
 
     pub fn with_gitvane_account(mut self) -> Self {
-        self.gitvane_account = GitVaneAccountRelay::from_environment(BUILD_ACCOUNT_RELAY_URL)
+        let account = GitVaneAccountRelay::from_environment(BUILD_ACCOUNT_RELAY_URL)
             .map(|relay| {
                 SpaceBackend::new(
                     self.handle.clone(),
@@ -618,7 +618,12 @@ impl ManagedBackend {
                 )
             })
             .map_err(|error| error.to_string());
+        self.gitvane_account = Some(account);
         self
+    }
+
+    pub fn offers_gitvane_account(&self) -> bool {
+        self.gitvane_account.is_some()
     }
 
     pub fn carry_presence(&self, room: Arc<SpacePresence>) -> Result<()> {
@@ -631,7 +636,11 @@ impl ManagedBackend {
     }
 
     pub fn space_backend(&self) -> Result<SpaceBackend> {
-        self.gitvane_account.clone().map_err(|reason| Error::Validation { reason })
+        match &self.gitvane_account {
+            Some(account) => account.clone(),
+            None => Err(copy::ACCOUNT_GITVANE_UNAVAILABLE.to_owned()),
+        }
+        .map_err(|reason| Error::Validation { reason })
     }
 
     pub fn gitvane_watch(&self) -> RuntimeFuture<(RepositoryRuntime, WatchHints)> {

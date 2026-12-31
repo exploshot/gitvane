@@ -50,7 +50,7 @@ impl AppShell {
     }
 
     pub(super) fn watch_account_hints(&mut self, backend: &ManagedBackend, cx: &mut Context<Self>) {
-        if self.account_watch.is_some() {
+        if self.account_watch.is_some() || !backend.offers_gitvane_account() {
             return;
         }
         let starting = backend.gitvane_watch();

@@ -149,9 +149,9 @@ fn a_repository_not_opened_in_this_session_is_listed_without_a_message() {
         let files = [("file.txt".to_owned(), "content\n".to_owned())];
         repository_mount::commit_files(repository, &files, "initial");
     }
-    let (_shell, window, messages, _) = repository_mount::mount_with_engine(cx, &tokio, &root);
-    support::install_shortcuts(window);
-    let seed = bus_seed::BusSeed::open(&root.join(STATE_DIRECTORY)).expect("seed");
+    let data = root.join(STATE_DIRECTORY);
+    drop(store::open_app_sql_store(&data).expect("store"));
+    let seed = bus_seed::BusSeed::open(&data).expect("seed");
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("clock");
     let now_ms = i64::try_from(now.as_millis()).expect("milliseconds");
     let runs = repositories.map(|repository| {
@@ -170,6 +170,10 @@ fn a_repository_not_opened_in_this_session_is_listed_without_a_message() {
         seed.put_run(&record).expect("run");
         run
     });
+    drop(seed);
+
+    let (_shell, window, messages, _) = repository_mount::mount_with_engine(cx, &tokio, &root);
+    support::install_shortcuts(window);
 
     crate::click_support::click(window, RAIL_AGENTS_ID.to_owned());
     repository_mount::wait_until(window, "the numbers of the opened repository", |window| {

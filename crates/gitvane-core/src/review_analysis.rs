@@ -6,8 +6,9 @@ use providers::contract::{
     identity,
     time::{Clock, SystemClock},
 };
+pub use review_analysis::{FitGap, FitReport};
 use review_analysis::{
-    InboxRankingContext, InboxRankingInput, InboxRankingWeights,
+    HunkWalk, InboxRankingContext, InboxRankingInput, InboxRankingWeights,
     rank_pull_request_inbox as rank_cached_pull_request_inbox,
 };
 use shared_errors::Error;
@@ -619,6 +620,21 @@ pub async fn get_review_analysis_page(
 ) -> Result<ReviewAnalysisPage, Error> {
     let scope = current_review_analysis_scope(review, store, provider).await?;
     store.get_review_analysis_page(scope, ordinal).await?.ok_or_else(missing)
+}
+
+pub async fn get_review_fit(
+    review: &WorkspaceReview,
+    sql: &Arc<SqlStore>,
+    service: &ProviderService,
+) -> Result<HunkWalk, Error> {
+    let mut walk = HunkWalk::default();
+    let mut next = Some(0);
+    while let Some(ordinal) = next {
+        let page = get_review_analysis_page(review, ordinal, sql, service).await?;
+        next = page.next_ordinal.filter(|following| *following > ordinal);
+        walk.extend(&page);
+    }
+    Ok(walk)
 }
 
 pub async fn get_review_precompute_progress_from_source(

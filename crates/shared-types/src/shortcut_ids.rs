@@ -32,6 +32,7 @@ pub const REVIEW_PREVIOUS_COMMIT_ID: &str = "review-previous-commit";
 pub const REVIEW_ALL_CHANGES_ID: &str = "review-all-changes";
 pub const REVIEW_SHOW_FILES_ID: &str = "review-mode-files";
 pub const REVIEW_SHOW_CONSTELLATION_ID: &str = "review-mode-constellation";
+pub const REVIEW_SHOW_FIT_ID: &str = "review-mode-fit";
 pub const REVIEW_SHORTCUT_SHEET_ID: &str = "review-shortcut-sheet";
 pub const REVIEW_NEXT_STACK_ID: &str = "review-next-stack";
 pub const REVIEW_PREVIOUS_STACK_ID: &str = "review-previous-stack";
@@ -92,6 +93,7 @@ pub const SHORTCUT_IDS: [&str; 58] = [
     REVIEW_ALL_CHANGES_ID,
     REVIEW_SHOW_FILES_ID,
     REVIEW_SHOW_CONSTELLATION_ID,
+    REVIEW_SHOW_FIT_ID,
     REVIEW_SHORTCUT_SHEET_ID,
     REVIEW_NEXT_STACK_ID,
     REVIEW_PREVIOUS_STACK_ID,

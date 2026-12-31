@@ -94,6 +94,7 @@ pub const SHORTCUT_REVIEW_NEXT_FILE_LABEL: &str = "Go to the next reviewed file"
 pub const SHORTCUT_REVIEW_PREVIOUS_FILE_LABEL: &str = "Go to the previous reviewed file";
 pub const SHORTCUT_REVIEW_SHOW_FILES_LABEL: &str = "Show the changed files";
 pub const SHORTCUT_REVIEW_SHOW_CONSTELLATION_LABEL: &str = "Show the constellation";
+pub const SHORTCUT_REVIEW_SHOW_FIT_LABEL: &str = "Show how it fits together";
 pub const SHORTCUT_GROUP_LIST_KEYS: &str = "List keys";
 pub const SHORTCUT_LIST_NEXT_LABEL: &str = "Select the next row";
 pub const SHORTCUT_LIST_PREVIOUS_LABEL: &str = "Select the previous row";

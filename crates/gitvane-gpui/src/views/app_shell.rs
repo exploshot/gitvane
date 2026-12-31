@@ -86,7 +86,7 @@ use crate::shortcuts::{
     ReviewNextCommit, ReviewNextFile, ReviewNextPullRequest, ReviewNextStack, ReviewNextThread,
     ReviewPreviousCheckError, ReviewPreviousCommit, ReviewPreviousFile, ReviewPreviousPullRequest,
     ReviewPreviousStack, ReviewPreviousThread, ReviewRequestChanges, ReviewShortcutHelp,
-    ReviewShowConstellation, ReviewShowFiles, ReviewSubmit, ReviewToggleCheckWrap,
+    ReviewShowConstellation, ReviewShowFiles, ReviewShowFit, ReviewSubmit, ReviewToggleCheckWrap,
     ReviewToggleNode, ReviewToggleTree, ShortcutRegistry, ShowAgents, ShowPullRequests,
     ShowRepository, StageSelected, TEXT_FIELD_CONTEXT, TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame,
     ToggleTerminal, ToggleTerminalPanel, UnstageSelected, ZoomIn, ZoomOut, ZoomReset, rebind_keys,

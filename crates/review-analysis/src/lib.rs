@@ -2,6 +2,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
+mod fit;
 mod graph;
 mod hunk_walk;
 mod ordering;
@@ -12,6 +13,7 @@ mod script_paths;
 mod stacks;
 mod titles;
 mod tokens;
+pub use fit::{FIT_LINKS_PER_PART, FitGap, FitLink, FitPart, FitReport, FitStep};
 pub use hunk_walk::{HunkWalk, WALK_EDGE_CAP, WalkEdge, WalkStack, WalkUnit};
 pub use patch_header::parse_hunk_header;
 pub use reconciliation::{

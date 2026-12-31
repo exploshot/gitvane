@@ -42,7 +42,7 @@ use workspace_runtime::pull_request_sync_coordinator::SyncEvent;
 use crate::atoms::{ActionHandler, RunOpen};
 use crate::atoms::{
     ButtonKind, RangeAction, action_click, action_press_if, button, flow_width_px, jump_to_row,
-    keep_top, muted_text, resize_list, scrolled_rows, split_pane_handle,
+    keep_top, muted_text, resize_list, reveal_row, scrolled_rows, split_pane_handle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -60,9 +60,9 @@ use crate::model::{
     BlameCommit, BlameModel, CanvasBounds, CardTarget, CheckLog, CiInsightsBody, CommentRef,
     CommentTarget, CommitCard, ComposerSurface, ConstellationSession, DependencyInsightsModel,
     DependencySettled, DiffEffect, DiffLayout, DiffModel, DraftComposer, DraftRecoveryAction,
-    HeldComposes, InspectionRequest, LfsDownloadTarget, LineAnchor, LineRange, LoadedReview,
-    LogSubject, MarkChange, OwnershipEffect, OwnershipGapsModel, PendingRow, PrCommits,
-    PreviewFile, PreviewRuntimeState, ProviderReviewModel, PullRequestBarAction,
+    FitRow, HeldComposes, InspectionRequest, LfsDownloadTarget, LineAnchor, LineRange,
+    LoadedReview, LogSubject, MarkChange, OwnershipEffect, OwnershipGapsModel, PendingRow,
+    PrCommits, PreviewFile, PreviewRuntimeState, ProviderReviewModel, PullRequestBarAction,
     PullRequestBarEffect, PullRequestBarState, PullRequestBarView, PullRequestCommand,
     RangeGesture, RangeSource, Rect, ReviewCheck, ReviewDrafts, ReviewGroups, ReviewIntent,
     ReviewMode, ReviewPanes, ReviewRow, ReviewRuns, ReviewRunsIntent, ReviewSideTab,
@@ -86,11 +86,12 @@ use crate::organisms::{
     BlameTools, CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction, CommitList,
     ComposerBuilder, DependencyLens, DetailPlacement, DiffViewer, FocusAction, HunkAction,
     HunkStepAction, LayoutAction, LfsDownloadAction, NodeCanvas, PendingEdit, PullRequestDetail,
-    RepositoryPullRequestsHandler, RerunUi, ReviewAction, ReviewGutters, ReviewHandler,
-    ReviewMarkControl, ReviewSide, ReviewSubmitDialog, ReviewWorkspace, VerdictControl,
-    check_log_modal, diff_viewer, discard_confirmation, node_canvas, pull_request_detail,
-    pull_request_detail_loading, revert_hunk_action, review_preview_dock, review_submit_dialog,
-    review_workspace, stack_modal, step_hunk, unsent_confirmation,
+    RepositoryPullRequestsHandler, RerunUi, ReviewAction, ReviewFitList, ReviewGutters,
+    ReviewHandler, ReviewMarkControl, ReviewSide, ReviewSubmitDialog, ReviewWorkspace,
+    VerdictControl, check_log_modal, diff_viewer, discard_confirmation, node_canvas,
+    pull_request_detail, pull_request_detail_loading, revert_hunk_action, review_fit_list,
+    review_preview_dock, review_submit_dialog, review_workspace, stack_modal, step_hunk,
+    unsent_confirmation,
 };
 use crate::picker::picked_save_path;
 use crate::runtime::review_hotspots::LinkedRepository;
@@ -224,6 +225,7 @@ pub struct ReviewView {
     constellation_head: Option<String>,
     canvas_bounds: CanvasBounds,
     canvas_focus: FocusHandle,
+    fit_scroll: ScrollHandle,
     analysis: Option<ReviewIntent>,
     analysis_groups: ReviewGroups,
     stack: ReviewStackNav,
@@ -384,6 +386,7 @@ impl ReviewView {
             constellation_head: None,
             canvas_bounds: Rc::new(Cell::new(Rect::default())),
             canvas_focus: cx.focus_handle(),
+            fit_scroll: ScrollHandle::new(),
             analysis: None,
             analysis_groups: ReviewGroups::default(),
             stack: ReviewStackNav::default(),
@@ -1007,8 +1010,8 @@ impl ReviewView {
                 | ReviewAction::AutoMerge
         );
         let rerun_dismissal = matches!(action, ReviewAction::CancelRerunCheckJob);
-        let mark_hidden =
-            matches!(action, ReviewAction::MarkRead) && self.commits.shown().is_some();
+        let mark_hidden = matches!(action, ReviewAction::MarkRead)
+            && (self.commits.shown().is_some() || self.mode == ReviewMode::Fit);
         self.thread_compose.is_none()
             && !mark_hidden
             && (!self.drafts.editing() || (rerun_dismissal && self.drafts.composer().is_none()))
@@ -1022,7 +1025,7 @@ impl ReviewView {
         if mode == self.mode || self.draft_saving() {
             return;
         }
-        if mode == ReviewMode::Constellation {
+        if mode != ReviewMode::Files {
             self.leave_commit();
         }
         self.keep_draft_composer(cx);
@@ -1047,6 +1050,22 @@ impl ReviewView {
         match self.mode {
             ReviewMode::Files => self.step(delta, cx),
             ReviewMode::Constellation => self.constellation.step(delta),
+            ReviewMode::Fit => {
+                self.constellation.step(delta);
+                self.reveal_fit_selection();
+            }
+        }
+    }
+
+    fn reveal_fit_selection(&self) {
+        let (Some(constellation), Some(unit)) =
+            (self.constellation.constellation(), self.constellation.selected())
+        else {
+            return;
+        };
+        let rows = constellation.fit_rows();
+        if let Some(row) = rows.iter().position(|row| *row == FitRow::Part(unit)) {
+            reveal_row(&self.fit_scroll, row, theme::sized(theme::ROW_H_PX));
         }
     }
 
@@ -1291,6 +1310,9 @@ impl ReviewView {
 
     fn reveal_thread(&mut self, index: usize, cx: &mut Context<Self>) {
         self.leave_commit();
+        if self.mode == ReviewMode::Fit {
+            self.mode = ReviewMode::Files;
+        }
         let waiting = matches!(self.pending_jump.take(), Some(PendingJump::Thread(_)));
         if self.mode == ReviewMode::Constellation {
             self.reveal_thread_card(index);

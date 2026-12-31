@@ -123,6 +123,7 @@ fn plain_key_actions_are_scoped_outside_text_fields() {
         gitvane_gpui::shortcuts::REVIEW_PREVIOUS_COMMIT_ID,
         gitvane_gpui::shortcuts::REVIEW_ALL_CHANGES_ID,
         REVIEW_SHOW_CONSTELLATION_ID,
+        gitvane_gpui::shortcuts::REVIEW_SHOW_FIT_ID,
         REVIEW_SHORTCUT_SHEET_ID,
         DIFF_PREVIOUS_HUNK_ID,
         DIFF_NEXT_HUNK_ID,

@@ -1,4 +1,4 @@
-use review_analysis::HunkWalk;
+use review_analysis::{FIT_LINKS_PER_PART, FitGap, HunkWalk};
 use shared_types::{
     DiffSide, ReviewAnalysisPage, ReviewAnchor, ReviewChangeKind, ReviewFile,
     ReviewFileLineCoverage, ReviewNodeId, ReviewNodeRanking, ReviewOrderReason, ReviewPriority,
@@ -162,4 +162,52 @@ fn mutually_dependent_hunks_merge_into_one_card() {
     let merged = &walk.units[unit_of(&walk, "a1")];
     assert_eq!(merged.nodes.len(), 2);
     assert_eq!(walk.units[unit_of(&walk, "c1")].parent, Some(unit_of(&walk, "a1")));
+}
+
+#[test]
+fn fit_shows_both_sides_of_a_connection_and_what_was_not_found() {
+    let files = vec![
+        file("provider.rs", 0, vec![section("provider.rs", "provider", 0, 1, 2)]),
+        file("consumer.rs", 1, vec![section("consumer.rs", "consumer", 1, 3, 4)]),
+        file("alone.rs", 2, vec![section("alone.rs", "alone", 2, 5, 6)]),
+    ];
+    let relations = vec![defuse(node("provider.rs", "provider"), node("consumer.rs", "consumer"))];
+    let mut walk = HunkWalk::default();
+    walk.extend(&page(files, relations));
+    let steps = walk.fit();
+    assert_eq!(steps.len(), 1);
+    let parts = &steps[0].parts;
+    assert_eq!(parts.len(), 3);
+    let part = |title: &str| {
+        let found = parts.iter().find(|part| walk.units[part.unit].title == title);
+        assert!(found.is_some(), "{title}");
+        found.into_iter().flat_map(|part| part.links.iter()).count()
+    };
+    assert_eq!((part("provider"), part("consumer"), part("alone")), (1, 1, 0));
+    let unconnected = parts.iter().filter(|part| part.gaps.contains(&FitGap::Unconnected)).count();
+    assert_eq!(unconnected, 1);
+    let untested = parts.iter().filter(|part| part.gaps.contains(&FitGap::Untested)).count();
+    assert_eq!(untested, 3);
+}
+
+#[test]
+fn fit_caps_the_connections_of_one_part() {
+    let paths: Vec<String> =
+        (0..FIT_LINKS_PER_PART + 3).map(|index| format!("u{index}.rs")).collect();
+    let mut files = vec![file("base.rs", 0, vec![section("base.rs", "base", 0, 1, 1)])];
+    let mut relations = Vec::new();
+    for path in &paths {
+        files.push(file(path, 1, vec![section(path, path, 1, 1, 1)]));
+        relations.push(defuse(node("base.rs", "base"), node(path, path)));
+    }
+    let mut walk = HunkWalk::default();
+    walk.extend(&page(files, relations));
+    let steps = walk.fit();
+    let capped: Vec<(usize, usize)> = steps
+        .iter()
+        .flat_map(|step| &step.parts)
+        .filter(|part| part.more_links > 0)
+        .map(|part| (part.links.len(), part.more_links))
+        .collect();
+    assert_eq!(capped, vec![(FIT_LINKS_PER_PART, 3)]);
 }

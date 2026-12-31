@@ -550,7 +550,18 @@ impl Render for ReviewView {
         self.card_hunks = hunks;
         let listing = self.listing();
         let commits_unsynced = self.commits.answered() || self.snapshot_key.is_none();
-        let canvas = (self.mode == ReviewMode::Constellation).then(|| {
+        let fitted = (self.mode == ReviewMode::Fit)
+            .then(|| self.constellation.constellation())
+            .flatten()
+            .map(|constellation| {
+                let list = ReviewFitList {
+                    constellation,
+                    selected: self.constellation.selected(),
+                    scroll: &self.fit_scroll,
+                };
+                review_fit_list(&list, &on_canvas)
+            });
+        let canvas = (self.mode != ReviewMode::Files && fitted.is_none()).then(|| {
             node_canvas(
                 &NodeCanvas {
                     session: &self.constellation,
@@ -564,6 +575,7 @@ impl Render for ReviewView {
                 &on_canvas,
             )
         });
+        let canvas = fitted.or(canvas);
         let issue_entries = self.model.issue_menu_entries();
         let issue_keys = self.model.issue_keys();
         let (step_selected, step_count) = self.constellation.step_position();

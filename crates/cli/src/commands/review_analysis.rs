@@ -3,8 +3,9 @@ use std::sync::Arc;
 
 use clap::Subcommand;
 use gitvane_core::review_analysis::{
-    get_review_analysis_manifest, get_review_analysis_page, get_review_file_diff_for_review,
-    rank_pull_request_inbox, resolve_review_pull_request_id,
+    FitGap, FitReport, get_review_analysis_manifest, get_review_analysis_page,
+    get_review_file_diff_for_review, get_review_fit, rank_pull_request_inbox,
+    resolve_review_pull_request_id,
 };
 use shared_errors::Error;
 use shared_types::{ReviewAnalysisScope, WorkspaceReview};
@@ -23,6 +24,48 @@ const INVALID_SCOPE: &str = "review analysis scope is invalid";
 const DIFF_UNAVAILABLE: &str = "review diff is unavailable\n";
 const PROGRESS_UNAVAILABLE: &str = "review precompute progress is unavailable";
 const CURRENT_DIRECTORY_OPERATION: &str = "review_analysis_current_directory";
+
+const FIT_FOUND: &str = "found in the code";
+
+fn fit_gap(gap: FitGap) -> &'static str {
+    match gap {
+        FitGap::Unconnected => "nothing found that connects it",
+        FitGap::Unused => "nothing found that uses it",
+        FitGap::Untested => "nothing found that tests it",
+    }
+}
+
+fn fit_text(report: &FitReport<'_>) -> String {
+    let place = |unit: usize| match report.units.get(unit) {
+        Some(unit) => match unit.lines {
+            Some((first, _)) => format!("{}:{first}", views::sanitize(&unit.path)),
+            None => views::sanitize(&unit.path).to_string(),
+        },
+        None => String::new(),
+    };
+    let mut lines = Vec::new();
+    for step in &report.steps {
+        lines.push(views::sanitize(&step.title).to_string());
+        for part in &step.parts {
+            lines.push(format!("  {}", place(part.unit)));
+            for link in &part.links {
+                let direction = if link.incoming { "from" } else { "to" };
+                let via = link.via.as_deref().map(|via| views::sanitize(via).to_string());
+                lines.push(format!(
+                    "    {direction} {} {} {} ({FIT_FOUND})",
+                    place(link.unit),
+                    link.kind.name(),
+                    via.iter().map(String::as_str).collect::<String>(),
+                ));
+            }
+            if part.more_links > 0 {
+                lines.push(format!("    {} more connections", part.more_links));
+            }
+            lines.extend(part.gaps.iter().map(|gap| format!("    {}", fit_gap(*gap))));
+        }
+    }
+    lines.join("\n")
+}
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum AnalysisCommand {
@@ -47,6 +90,11 @@ pub enum AnalysisCommand {
         review: String,
         #[arg(long, help = "File page number to read")]
         ordinal: u32,
+    },
+    #[command(about = "Show how the changed parts of a review fit together")]
+    Fit {
+        #[arg(long, value_parser = crate::parse_text, help = "JSON review selection")]
+        review: String,
     },
     #[command(about = "Rank review analysis findings")]
     Rank,
@@ -164,6 +212,13 @@ pub async fn run_with_context(
                 .collect::<Vec<_>>()
                 .join("\n");
             Output::new("review.analysis.page", &page, text)
+        }
+        AnalysisCommand::Fit { review } => {
+            let review: WorkspaceReview = parse_payload(&review, INVALID_REVIEW)?;
+            let walk = get_review_fit(&review, sql, service).await?;
+            let report = FitReport { steps: walk.fit(), units: &walk.units };
+            let text = fit_text(&report);
+            Output::new("review.analysis.fit", &report, text)
         }
         AnalysisCommand::Rank => {
             let ranking = rank_pull_request_inbox(sql, service).await?;

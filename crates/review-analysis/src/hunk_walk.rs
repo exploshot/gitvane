@@ -1,14 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use shared_types::{
-    DiffSide, ReviewAnalysisPage, ReviewFile, ReviewNodeId, ReviewPriority, ReviewRelationKind,
-    ReviewSection,
+    DiffSide, ReviewAnalysisPage, ReviewFile, ReviewNodeId, ReviewPriority, ReviewRelationEvidence,
+    ReviewRelationKind, ReviewRole, ReviewSection, ReviewSignal, ReviewSignalValue,
 };
 
 pub const WALK_EDGE_CAP: usize = 400;
 const FIRST_STEP: usize = 1;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WalkUnit {
     pub id: String,
     pub stack: usize,
@@ -16,6 +17,8 @@ pub struct WalkUnit {
     pub path: String,
     pub title: String,
     pub priority: ReviewPriority,
+    pub role: ReviewRole,
+    pub defines: bool,
     pub nodes: Vec<ReviewNodeId>,
     pub lines: Option<(u32, u32)>,
     pub additions: u32,
@@ -26,11 +29,12 @@ pub struct WalkUnit {
     pub depth: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WalkEdge {
     pub from: usize,
     pub to: usize,
     pub kind: ReviewRelationKind,
+    pub via: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +48,7 @@ pub struct WalkStack {
 pub struct HunkWalk {
     pub units: Vec<WalkUnit>,
     pub edges: Vec<WalkEdge>,
+    pub beyond: Vec<WalkEdge>,
     pub stacks: Vec<WalkStack>,
     pub order: Vec<usize>,
     pub trees: usize,
@@ -211,6 +216,11 @@ fn describe(drafts: &[Draft<'_>], members: &[usize], stack: usize) -> WalkUnit {
         path: lead.file.path.clone(),
         title,
         priority,
+        role: match lead.section {
+            Some(section) => section.ranking.role,
+            None => lead.file.ranking.role,
+        },
+        defines: sections.iter().copied().any(defines),
         nodes: members.iter().filter_map(|index| drafts.get(*index)).map(mark_node).collect(),
         lines,
         additions: sections
@@ -223,6 +233,22 @@ fn describe(drafts: &[Draft<'_>], members: &[usize], stack: usize) -> WalkUnit {
         step: 0,
         parent: None,
         depth: 0,
+    }
+}
+
+fn defines(section: &ReviewSection) -> bool {
+    section.ranking.score_breakdown.iter().any(|component| {
+        component.signal == ReviewSignal::DefinesChangedSymbol
+            && matches!(component.value, ReviewSignalValue::Available { raw_value, .. } if raw_value > 0)
+    })
+}
+
+fn via(evidence: &ReviewRelationEvidence) -> Option<String> {
+    match evidence {
+        ReviewRelationEvidence::SharedSymbol { symbol } => Some(symbol.clone()),
+        ReviewRelationEvidence::ImportSpecifier { specifier } => Some(specifier.clone()),
+        ReviewRelationEvidence::PathAffinity { .. }
+        | ReviewRelationEvidence::DerivationRule { .. } => None,
     }
 }
 
@@ -264,7 +290,7 @@ fn extend_page(walk_out: &mut HunkWalk, page: &ReviewAnalysisPage, stack: usize)
     let drafts = drafts(page);
     let index = index_drafts(&drafts);
     let mut adjacency = vec![Vec::new(); drafts.len()];
-    let mut related: Vec<(i64, ReviewRelationKind, usize, usize)> = Vec::new();
+    let mut related: Vec<(i64, ReviewRelationKind, usize, usize, Option<String>)> = Vec::new();
     for relation in &page.relations {
         let (Some(from), Some(to)) = (
             draft_index(&index, &relation.from_node_id),
@@ -277,7 +303,7 @@ fn extend_page(walk_out: &mut HunkWalk, page: &ReviewAnalysisPage, stack: usize)
         if relation.kind == ReviewRelationKind::SymbolDefUse && sectioned && from != to {
             adjacency[from].push(to);
         }
-        related.push((relation.weight, relation.kind, from, to));
+        related.push((relation.weight, relation.kind, from, to, via(&relation.evidence)));
     }
     let mapped = merge(&drafts, &adjacency);
     let mut units: Vec<WalkUnit> =
@@ -310,10 +336,12 @@ fn extend_page(walk_out: &mut HunkWalk, page: &ReviewAnalysisPage, stack: usize)
     walk_out.units.extend(units);
     related.sort_by_key(|(weight, ..)| std::cmp::Reverse(*weight));
     let mut seen = BTreeSet::new();
-    for (_, kind, from, to) in related {
+    for (_, kind, from, to, via) in related {
         let (from, to) = (base_unit + mapped.unit_of[from], base_unit + mapped.unit_of[to]);
-        if from != to && walk_out.edges.len() < WALK_EDGE_CAP && seen.insert((from, to, kind)) {
-            walk_out.edges.push(WalkEdge { from, to, kind });
+        if from != to && seen.insert((from, to, kind)) {
+            let drawn = walk_out.edges.len() < WALK_EDGE_CAP;
+            let edges = if drawn { &mut walk_out.edges } else { &mut walk_out.beyond };
+            edges.push(WalkEdge { from, to, kind, via });
         }
     }
     walk_out.stacks.push(WalkStack {

@@ -1,3 +1,4 @@
+use review_analysis::FitGap;
 use shared_types::{ReviewAnalysisStage, ReviewRelationKind, ReviewRepositoryPhase};
 
 pub const JOB_LOADING_CONSTELLATION: &str = "Analysing the review";
@@ -23,6 +24,8 @@ pub fn constellation_job_label(
 pub const CONSTELLATION_LOAD_FAILED: &str = "Could not load the review analysis";
 pub const REVIEW_MODE_FILES: &str = "Files";
 pub const REVIEW_MODE_CONSTELLATION: &str = "Constellation";
+pub const REVIEW_MODE_FIT: &str = "How it fits together";
+pub const FIT_FOUND_IN_CODE: &str = "found in the code";
 pub const CONSTELLATION_FIT: &str = "Fit to content";
 pub const CANVAS_ZOOM_RESET: &str = "Reset zoom to 100%";
 pub const CONSTELLATION_FIT_WIDTH: &str = "Fit";
@@ -96,3 +99,32 @@ pub fn constellation_linked(hunks: usize) -> String {
     super::plural(hunks, "linked hunk", "linked hunks")
 }
 pub const CONSTELLATION_NOTE_PENDING: &str = "Pending";
+
+pub fn fit_step(title: &str, parts: usize) -> String {
+    format!("{title} \u{b7} {}", super::plural(parts, "part", "parts"))
+}
+
+pub fn fit_link(
+    incoming: bool,
+    step: usize,
+    title: &str,
+    kind: ReviewRelationKind,
+    via: Option<&str>,
+) -> String {
+    let direction = if incoming { "from" } else { "to" };
+    let relation = relation_label(kind);
+    let via = via.map(|via| format!(" {via}")).into_iter().collect::<String>();
+    format!("{direction} {} \u{b7} {relation}{via}", numbered_step_title(step, title))
+}
+
+pub fn fit_more(count: usize) -> String {
+    super::plural(count, "more connection", "more connections")
+}
+
+pub fn fit_gap(gap: FitGap) -> &'static str {
+    match gap {
+        FitGap::Unconnected => "Nothing found that connects this part",
+        FitGap::Unused => "Nothing found that uses this part",
+        FitGap::Untested => "Nothing found that tests this part",
+    }
+}

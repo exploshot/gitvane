@@ -22,10 +22,10 @@ use crate::element_ids::{
     REVIEW_COPY_OID_MENU_ID, REVIEW_DRAFTS_SAVED_ID, REVIEW_FILES_EMPTY_SELECTOR,
     REVIEW_ISSUE_ROW_PREFIX, REVIEW_LINK_REPOSITORY_ID, REVIEW_LIST_NEXT_ID,
     REVIEW_LIST_POSITION_ID, REVIEW_LIST_PREVIOUS_ID, REVIEW_MODE_CONSTELLATION_ID,
-    REVIEW_MODE_FILES_ID, REVIEW_MORE_ID, REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR,
-    REVIEW_OPEN_PROVIDER_ID, REVIEW_PATCH_ID, REVIEW_PREVIEW_CARD_KEY, REVIEW_PREVIEW_ID,
-    REVIEW_PREVIOUS_FILE_ID, REVIEW_PROGRESS_SELECTOR, REVIEW_REANALYZE_ID, REVIEW_REFRESH_ID,
-    REVIEW_SELECT_FILE_SELECTOR, REVIEW_SIGN_IN_RETRY_ID, REVIEW_STACK_LINK_ID,
+    REVIEW_MODE_FILES_ID, REVIEW_MODE_FIT_ID, REVIEW_MORE_ID, REVIEW_NEXT_FILE_ID,
+    REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PATCH_ID, REVIEW_PREVIEW_CARD_KEY,
+    REVIEW_PREVIEW_ID, REVIEW_PREVIOUS_FILE_ID, REVIEW_PROGRESS_SELECTOR, REVIEW_REANALYZE_ID,
+    REVIEW_REFRESH_ID, REVIEW_SELECT_FILE_SELECTOR, REVIEW_SIGN_IN_RETRY_ID, REVIEW_STACK_LINK_ID,
     REVIEW_TREE_LIST_ID, REVIEW_TREE_SCOPE_CLEAR_ID, REVIEW_TREE_TOGGLE_ID,
     REVIEW_UNAVAILABLE_SELECTOR, REVIEW_VERDICT_MENU_ID, REVIEW_VERDICT_PREFIX, TITLE_ISSUES_ID,
     review_directory_id, review_file_id, verdict_id,
@@ -385,7 +385,7 @@ fn step_bounds(props: &ReviewWorkspace<'_>) -> (bool, bool) {
             props.selected.is_none_or(|index| index == 0),
             props.selected.is_none_or(|index| index + 1 >= props.file_count),
         ),
-        ReviewMode::Constellation => (
+        ReviewMode::Constellation | ReviewMode::Fit => (
             props.step_count == 0 || props.step_selected == Some(0),
             props.step_count == 0
                 || props.step_selected.is_some_and(|index| index + 1 >= props.step_count),
@@ -396,7 +396,9 @@ fn step_bounds(props: &ReviewWorkspace<'_>) -> (bool, bool) {
 fn step_labels(mode: ReviewMode) -> (&'static str, &'static str) {
     match mode {
         ReviewMode::Files => (copy::REVIEW_PREVIOUS_FILE, copy::REVIEW_NEXT_FILE),
-        ReviewMode::Constellation => (copy::CONSTELLATION_PREVIOUS, copy::CONSTELLATION_NEXT),
+        ReviewMode::Constellation | ReviewMode::Fit => {
+            (copy::CONSTELLATION_PREVIOUS, copy::CONSTELLATION_NEXT)
+        }
     }
 }
 
@@ -459,6 +461,7 @@ fn mode_switch(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
             copy::REVIEW_MODE_CONSTELLATION,
             ReviewMode::Constellation,
         ))
+        .child(pill(REVIEW_MODE_FIT_ID, copy::REVIEW_MODE_FIT, ReviewMode::Fit))
 }
 
 fn pills(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {

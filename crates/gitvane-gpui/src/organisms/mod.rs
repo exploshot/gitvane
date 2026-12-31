@@ -105,6 +105,7 @@ mod repository_servers;
 mod repository_settings;
 mod repository_sidebar;
 mod review_commits;
+mod review_fit;
 mod review_notes;
 mod review_preview_dock;
 mod review_send_dialog;
@@ -316,6 +317,7 @@ pub use repository_sidebar::{
     ToggleFolder, ToggleSection, ToggleSidebar, repository_sidebar,
 };
 pub use review_commits::{CommitList, review_commits};
+pub use review_fit::{ReviewFitList, review_fit_list};
 pub use review_notes::{ReviewNotes, review_notes_block};
 pub use review_preview_dock::{PreviewDock, review_preview_dock};
 pub use review_send_dialog::review_send_dialog;

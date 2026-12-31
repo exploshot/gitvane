@@ -54,6 +54,7 @@ actions!(
         ReviewPreviousFile,
         ReviewShowFiles,
         ReviewShowConstellation,
+        ReviewShowFit,
         ReviewShortcutHelp,
         ReviewNextStack,
         ReviewPreviousStack,
@@ -544,6 +545,12 @@ static SPECS: LazyLock<Vec<ShortcutSpec>> = LazyLock::new(|| {
             REVIEW_SHOW_CONSTELLATION_ID,
             copy::SHORTCUT_REVIEW_SHOW_CONSTELLATION_LABEL,
             plain("3"),
+        )
+        .outside_text(),
+        review::<ReviewShowFit>(
+            REVIEW_SHOW_FIT_ID,
+            copy::SHORTCUT_REVIEW_SHOW_FIT_LABEL,
+            plain("4"),
         )
         .outside_text(),
         review::<ReviewShortcutHelp>(

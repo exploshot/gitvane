@@ -330,6 +330,10 @@ impl Render for AppShell {
                 ReviewAction::SetMode(ReviewMode::Files),
                 cx,
             ))
+            .on_action(Self::review_listener::<ReviewShowFit>(
+                ReviewAction::SetMode(ReviewMode::Fit),
+                cx,
+            ))
             .on_action(Self::review_listener::<ReviewShowConstellation>(
                 ReviewAction::SetMode(ReviewMode::Constellation),
                 cx,

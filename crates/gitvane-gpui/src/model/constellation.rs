@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -9,6 +10,7 @@ use shared_types::{DiffLine, ReviewAnalysisPage, ReviewNodeId, ReviewRelationKin
 use crate::copy;
 use crate::model::ThreadBlock;
 use crate::model::edge_router::{CORNER_RADIUS_PX, route_edges};
+use crate::model::fit_rows::{FitRow, fit_rows};
 use crate::model::node_canvas::{
     Anchor, CanvasInteraction, CardEdge, Dash, FIT_PADDING_PX, HALF, MINIMAP_MARGIN_PX,
     MINIMAP_WIDTH_PX, Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, hit_test, step_target,
@@ -145,6 +147,7 @@ impl DetailLevel {
 pub enum ReviewMode {
     Files,
     Constellation,
+    Fit,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,6 +191,7 @@ pub struct CardRows {
 pub struct Constellation {
     last_ordinal: Option<u32>,
     walk: HunkWalk,
+    fit: OnceCell<Vec<FitRow>>,
     expanded: Vec<bool>,
     open_hunks: HashSet<usize>,
     reviewed_open: HashSet<usize>,
@@ -374,12 +378,17 @@ impl Constellation {
         self.last_ordinal = Some(page.ordinal);
         let first = self.walk.units.len();
         self.walk.extend(page);
+        self.fit = OnceCell::new();
         self.expanded.push(self.walk.units.len() <= OPEN_UNFOLDED_MAX_UNITS);
         self.walk.units.len() > first
     }
 
     pub fn nodes(&self) -> &[WalkUnit] {
         &self.walk.units
+    }
+
+    pub fn fit_rows(&self) -> &[FitRow] {
+        self.fit.get_or_init(|| fit_rows(&self.walk))
     }
 
     pub fn stacks(&self) -> &[WalkStack] {

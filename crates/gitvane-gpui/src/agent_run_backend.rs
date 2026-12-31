@@ -662,9 +662,11 @@ impl AgentRunBackend {
             let since = throughput_window_start_ms()?;
             let mut stats = Vec::with_capacity(folders.len());
             for folder in folders {
-                match repository_agent_run_stats(&services, folder, Some(since)).await? {
-                    RepositoryAgentRunStatsOutcome::Ready(ready) => stats.push(ready),
-                    RepositoryAgentRunStatsOutcome::RepositoryUnavailable => {}
+                match repository_agent_run_stats(&services, folder, Some(since)).await {
+                    Ok(RepositoryAgentRunStatsOutcome::Ready(ready)) => stats.push(ready),
+                    Ok(RepositoryAgentRunStatsOutcome::RepositoryUnavailable)
+                    | Err(Error::RepositoryNotInSession { .. }) => {}
+                    Err(error) => return Err(error),
                 }
             }
             Ok(stats)

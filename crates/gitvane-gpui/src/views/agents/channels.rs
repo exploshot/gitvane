@@ -23,6 +23,7 @@ fn act_job(label: &'static str) -> RunsJob {
 
 fn load_job(label: Option<&'static str>) -> RunsJob {
     RunsJob::new(label, copy::AGENT_CHANNELS_LOAD_FAILED, copy::AGENT_CHANNELS_LOAD_GROUP)
+        .of_listed_run()
 }
 
 impl AgentsView {

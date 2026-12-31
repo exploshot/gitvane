@@ -2,7 +2,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gitvane_core::provider_environment::ProviderEnvironment;
-use gitvane_gpui::element_ids::{RAIL_AGENTS_ID, agent_run_row_id};
+use gitvane_gpui::element_ids::{AGENT_USAGE_MORE_ID, RAIL_AGENTS_ID, agent_run_row_id};
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
@@ -16,6 +16,7 @@ use shared_types::AgentRunId;
 use shared_types::durable::AppearanceSettings;
 use workspace_runtime::agent_runs::{AgentRunOverview, AgentRunRepository};
 
+use crate::repository_mount::{self, REPOSITORY_DIRECTORY, STATE_DIRECTORY};
 use crate::review_thread_column::bus_seed;
 use crate::support;
 
@@ -132,4 +133,52 @@ fn a_run_takes_its_repository_folder_not_the_open_one() {
     assert_eq!(model.folder_of(foreign), None);
     let gone = model.runs().iter().find(|run| run.run_id == foreign).expect("foreign run");
     assert_eq!(model.controls_of(gone), vec![RunControl::Cancel]);
+}
+
+#[test]
+fn a_repository_not_opened_in_this_session_is_listed_without_a_message() {
+    let mut single = TestAppContext::single();
+    let cx = &mut single;
+    cx.executor().allow_parking();
+    let tokio = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("runtime");
+    let directory = tempfile::tempdir().expect("directory");
+    let root = directory.path().canonicalize().expect("root");
+    let repositories = [REPOSITORY_DIRECTORY, "unopened"]
+        .map(|name| repository_mount::init_repository_named(&root, name));
+    let (_shell, _, window, messages) = repository_mount::mount_with_messages(cx, &tokio, &root);
+    support::install_shortcuts(window);
+    let seed = bus_seed::BusSeed::open(&root.join(STATE_DIRECTORY)).expect("seed");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("clock");
+    let now_ms = i64::try_from(now.as_millis()).expect("milliseconds");
+    let runs = repositories.map(|repository| {
+        let run = AgentRunId::generate().expect("run");
+        let mut record = bus_seed::StoredAgentRun::running(&run.to_hex(), "owner", 1, None);
+        record.repository_id = repository.join(".git").to_str().expect("path").to_owned();
+        record.source_worktree_path = Some(repository.to_str().expect("path").to_owned());
+        record.state = "completed".to_owned();
+        record.disposition = "none".to_owned();
+        record.created_at_ms = now_ms;
+        record.updated_at_ms = now_ms;
+        record.ended_at_ms = Some(now_ms);
+        record.lease_id = None;
+        record.lease_fence = None;
+        record.owner_instance_id = None;
+        seed.put_run(&record).expect("run");
+        run
+    });
+
+    crate::click_support::click(window, RAIL_AGENTS_ID.to_owned());
+    repository_mount::wait_until(window, "the numbers of the opened repository", |window| {
+        support::bounds(window, AGENT_USAGE_MORE_ID.to_owned()).is_some()
+    });
+    let [_, unopened] = runs;
+    crate::click_support::click(window, agent_run_row_id(unopened).to_string());
+
+    let reported = repository_mount::polled(window, |window| {
+        messages.read_with(window, |messages, _| !messages.entries().is_empty())
+    });
+    let summaries: Vec<_> = messages.read_with(window, |messages, _| {
+        messages.entries().iter().map(|entry| entry.summary.clone()).collect()
+    });
+    assert!(!reported, "{summaries:?}");
 }

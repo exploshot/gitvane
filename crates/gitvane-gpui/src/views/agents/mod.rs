@@ -535,6 +535,12 @@ impl AgentsView {
                         if let Some(failed) = job.failed {
                             failed(view);
                         }
+                        if job.of_listed_run
+                            && matches!(error, Error::RepositoryNotInSession { .. })
+                        {
+                            cx.notify();
+                            return;
+                        }
                         if let Some(start) = job.start.clone()
                             && view.start_question.offer(start, &error)
                         {
@@ -773,7 +779,7 @@ impl AgentsView {
         let work = self.runs_backend.detail(run_id, None, None);
         let label = tracked.then_some(copy::JOB_LOADING_AGENT_RUN_DETAIL);
         self.runs_job(
-            RunsJob::load(label),
+            RunsJob::load(label).of_listed_run(),
             work,
             |view, detail, cx| {
                 view.runs.apply_detail(detail);
@@ -791,7 +797,7 @@ impl AgentsView {
         let (run_id, after_step, after_artifact) = request.clone();
         let work = self.runs_backend.detail(run_id, after_step, after_artifact);
         self.runs_job(
-            RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUN_DETAIL)),
+            RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUN_DETAIL)).of_listed_run(),
             work,
             move |view, page, _| view.runs.apply_history(&request, page),
             cx,
@@ -862,7 +868,8 @@ impl AgentsView {
         self.output_in_flight = true;
         let work = self.runs_backend.current_output(run_id);
         self.runs_job_settling(
-            RunsJob::new(None, copy::AGENT_OUTPUT_LOAD_FAILED, copy::AGENT_OUTPUT_LOAD_GROUP),
+            RunsJob::new(None, copy::AGENT_OUTPUT_LOAD_FAILED, copy::AGENT_OUTPUT_LOAD_GROUP)
+                .of_listed_run(),
             JobTracking::finished(),
             work,
             |view| view.output_in_flight = false,
@@ -880,7 +887,8 @@ impl AgentsView {
         self.changes_again = false;
         let work = self.runs_backend.run_changes(run_id);
         self.runs_job_settling(
-            RunsJob::new(None, copy::AGENT_CHANGES_LOAD_FAILED, copy::AGENT_CHANGES_LOAD_GROUP),
+            RunsJob::new(None, copy::AGENT_CHANGES_LOAD_FAILED, copy::AGENT_CHANGES_LOAD_GROUP)
+                .of_listed_run(),
             JobTracking::finished(),
             work,
             |view| view.changes_read = None,
@@ -931,7 +939,7 @@ impl AgentsView {
         };
         let work = self.runs_backend.artifact_chunk(run_id, artifact_id, offset);
         self.runs_job(
-            RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUN_ARTIFACT)),
+            RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUN_ARTIFACT)).of_listed_run(),
             work,
             |view, chunk, cx| {
                 if let Err(error) = view.runs.apply_artifact_chunk(&chunk) {

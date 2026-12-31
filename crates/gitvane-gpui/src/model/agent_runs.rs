@@ -298,8 +298,10 @@ pub fn cli_exit_reason(failure: &RunFailure) -> Option<String> {
 }
 
 pub fn output_note(error: &Error) -> Option<&'static str> {
-    let Error::AgentRun { reason } = error else {
-        return None;
+    let reason = match error {
+        Error::AgentRun { reason } => reason,
+        Error::RepositoryNotInSession { .. } => return Some(copy::AGENT_RUNS_NO_OUTPUT),
+        _ => return None,
     };
     match reason {
         AgentRunError::NoOutput { .. } | AgentRunError::RunFailed { .. } => {

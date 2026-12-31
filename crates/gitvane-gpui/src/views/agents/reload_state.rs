@@ -13,6 +13,7 @@ pub(super) struct RunsJob {
     pub reload: bool,
     pub flow: bool,
     pub pending: bool,
+    pub of_listed_run: bool,
     pub failed: Option<fn(&mut AgentsView)>,
     pub start: Option<PendingAgentStart>,
 }
@@ -26,9 +27,14 @@ impl RunsJob {
             reload: false,
             flow: false,
             pending: false,
+            of_listed_run: false,
             failed: None,
             start: None,
         }
+    }
+
+    pub fn of_listed_run(self) -> Self {
+        Self { of_listed_run: true, ..self }
     }
 
     pub fn starting(self, start: PendingAgentStart) -> Self {

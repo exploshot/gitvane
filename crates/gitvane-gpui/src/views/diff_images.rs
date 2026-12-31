@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use gpui::{App, AsyncApp, Context, Entity, WeakEntity};
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 use shared_types::{LfsDownloadRequest, LfsPreviewUse};
 
 use crate::copy;

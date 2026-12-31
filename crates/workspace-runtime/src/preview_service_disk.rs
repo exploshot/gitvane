@@ -228,7 +228,9 @@ impl ServiceDiskHost {
                 Arc::clone(&self.gateway),
                 build,
                 move |worktree| {
-                    write_image_layouts(&GuestLayerCache::new(&data_dir)?, worktree, &images)
+                    run_blocking(DISK_OPERATION, move || {
+                        write_image_layouts(&GuestLayerCache::new(&data_dir)?, &worktree, &images)
+                    })
                 },
             )
             .await?;

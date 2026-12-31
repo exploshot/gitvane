@@ -42,6 +42,7 @@ struct RawGuestManifest {
     layers: Vec<GuestLayer>,
     account_disk: Option<u32>,
     keyed_programs: Option<u32>,
+    preview_services: Option<u32>,
 }
 
 pub struct GuestManifest {
@@ -101,6 +102,10 @@ impl GuestManifest {
 
     pub fn keyed_programs(&self) -> Option<u32> {
         self.raw.keyed_programs
+    }
+
+    pub fn preview_services(&self) -> Option<u32> {
+        self.raw.preview_services
     }
 
     pub fn layers(&self) -> &[GuestLayer] {

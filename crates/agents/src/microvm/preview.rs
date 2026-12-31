@@ -31,6 +31,9 @@ use super::backend::{
 use super::overlay::{ScratchLayer, ScratchQuota, ScratchRoot, require_space};
 pub use super::preview_forward::PreviewForwarder;
 use super::preview_forward::{Gated, set_guest_read_timeout};
+use super::preview_services::{
+    PreviewServiceLine, PreviewServicesLaunch, PreviewServicesWatch, start_preview_services,
+};
 use super::session::{
     BaseViewLeaseLoader, DevicePlanRequest, InstallEgress, InstallGatewayFactory, SessionArtifacts,
     await_guest_task_close_bounded, connect_worker_stream, registry_environment,
@@ -48,6 +51,9 @@ const PREVIEW_COMMAND_COUNT: usize = 2;
 const LOG_CAPACITY_BYTES: usize = PREVIEW_COMMAND_COUNT * MAX_OUTPUT_BYTES;
 const SINGLE_LINK: u64 = 1;
 const PREVIEW_SHARE_PREFIX: &str = "gitvane-preview-";
+const PREVIEW_DIRECTORY_VARIABLE: &str = "GITVANE_PREVIEW_DIRECTORY";
+const USER_LAYER_LEFT_OUT: &str =
+    "gitvane: your own tool layer is not attached to a preview with services\n";
 const COPY_DIRECTORY_MODE: u32 = 0o700;
 const COPY_FILE_MODE_BITS: u32 = 0o777;
 const MANAGED_PREVIEW_TOOLCHAINS: [&str; 3] = ["node", "python", "rust"];
@@ -111,8 +117,9 @@ pub struct PreviewLaunchRequest<'a> {
     pub egress_hosts: &'a [String],
     pub backend: Option<&'a PreviewBackend>,
     pub limits: PreviewGuestLimits,
+    pub services: Option<&'a PreviewServicesLaunch>,
     pub stopped: &'a dyn Fn() -> bool,
-    pub failed_output: &'a dyn Fn(Vec<u8>),
+    pub output: &'a dyn Fn(Vec<u8>),
 }
 
 #[derive(Clone)]
@@ -363,8 +370,9 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             egress_hosts,
             backend: test_backend,
             limits,
+            services,
             stopped,
-            failed_output,
+            output,
             ..
         } = request;
         let config = self.config.as_ref().map_err(|(stage, reason)| refused(*stage, *reason))?;
@@ -414,10 +422,14 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             &config.artifacts.preview_base_image(),
             ScratchQuota::new(resources.scratch_bytes)?,
         )?;
+        let artifacts = match services {
+            Some(services) => config.artifacts.clone().with_service_disk(services.disk.clone()),
+            None => config.artifacts.clone(),
+        };
         let prepared = (|| {
             #[cfg(target_os = "macos")]
             let launch_started = Instant::now();
-            let plan = config.artifacts.device_plan(DevicePlanRequest {
+            let plan = artifacts.device_plan(DevicePlanRequest {
                 session_id: id.clone(),
                 architecture: config.architecture,
                 scratch_disk: scratch.scratch_path(),
@@ -478,22 +490,24 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             return Err(error);
         }
         let state = Arc::new(Mutex::new(PreviewTaskState::new()));
+        if services.is_some() && config.artifacts.has_user_layer() {
+            locked(&state).push_host_line(USER_LAYER_LEFT_OUT);
+        }
         let launched =
             self.open_install_egress(&backend, &id, egress_hosts, &state).and_then(|egress| {
                 launch_tasks(
                     &backend,
                     &id,
-                    (install, start, test_backend),
-                    max_processes,
+                    TaskPlan { install, start, test_backend, services, max_processes },
                     &state,
                     egress,
-                    stopped,
+                    (stopped, output),
                 )
             });
-        let reader = match launched {
-            Ok(reader) => reader,
+        let (reader, services_watch) = match launched {
+            Ok(launched) => launched,
             Err(error) => {
-                failed_output(locked(&state).tail());
+                output(locked(&state).drain());
                 if backend.stop(DEFAULT_STOP_GRACE).is_err() {
                     retain_base_view_lease(&id, base_view_lease.take());
                     let residue = vec![
@@ -529,6 +543,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             state,
             reader: Mutex::new(Some(reader)),
             forwarder: Mutex::new(None),
+            _services: services_watch,
         });
         let mut forwarder =
             match PreviewForwarder::start(Arc::clone(&guest.backend), readiness.port) {
@@ -538,12 +553,12 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
                     return Err(error);
                 }
             };
-        let output = || {
+        let activity = || {
             let state = guest.state.lock().ok()?;
             (!stopped() && state.terminal.is_none()).then_some(state.received)
         };
-        if let Err(error) = forwarder.probe(&readiness.route, &output) {
-            failed_output(locked(&guest.state).tail());
+        if let Err(error) = forwarder.probe(&readiness.route, &activity) {
+            output(locked(&guest.state).drain());
             let forwarding_stop = forwarder.stop();
             guest.stop();
             forwarding_stop?;
@@ -585,8 +600,8 @@ impl PreviewTaskState {
         }
     }
 
-    fn tail(&self) -> Vec<u8> {
-        self.logs.iter().copied().collect()
+    fn drain(&mut self) -> Vec<u8> {
+        self.logs.drain(..).collect()
     }
 
     fn push_host_line(&mut self, line: &str) {
@@ -633,6 +648,7 @@ struct MicroVmPreviewGuest {
     state: Arc<Mutex<PreviewTaskState>>,
     reader: Mutex<Option<JoinHandle<()>>>,
     forwarder: Mutex<Option<PreviewForwarder>>,
+    _services: Option<PreviewServicesWatch>,
 }
 
 impl PreviewGuest for MicroVmPreviewGuest {
@@ -745,20 +761,30 @@ impl PreviewGuest for MicroVmPreviewGuest {
     }
 }
 
+#[derive(Clone, Copy)]
+struct TaskPlan<'a> {
+    install: &'a PreviewCommand,
+    start: &'a PreviewCommand,
+    test_backend: Option<&'a PreviewBackend>,
+    services: Option<&'a PreviewServicesLaunch>,
+    max_processes: u16,
+}
+
 fn launch_tasks(
     backend: &Arc<BackendHandle>,
     id: &MicroVmSessionId,
-    (install, start, test_backend): (&PreviewCommand, &PreviewCommand, Option<&PreviewBackend>),
-    max_processes: u16,
+    plan: TaskPlan<'_>,
     state: &Arc<Mutex<PreviewTaskState>>,
     egress: Option<InstallEgress>,
-    stopped: &dyn Fn() -> bool,
-) -> Result<JoinHandle<()>> {
+    (stopped, output): (&dyn Fn() -> bool, &dyn Fn(Vec<u8>)),
+) -> Result<(JoinHandle<()>, Option<PreviewServicesWatch>)> {
+    let TaskPlan { install, start, test_backend, services, max_processes } = plan;
+    let directory = services.map(|services| services.directory.as_str());
     let install_environment: Vec<_> = match &egress {
         Some(_) => registry_environment().collect(),
         None => Vec::new(),
     };
-    let install_task = task(install, max_processes, install_environment)?;
+    let install_task = task(install, max_processes, install_environment, directory)?;
     let mut install_stream = connect_worker_stream(backend, id)?;
     write_request(&mut install_stream, &install_task)?;
     let mut protocol = GuestTaskProtocol::with_output_updates(MAX_WORKER_OUTPUT_UPDATES)?;
@@ -794,6 +820,26 @@ fn launch_tasks(
     if let Some(egress) = egress {
         egress.finish()?;
     }
+    let services_watch = match services {
+        Some(services) => {
+            let shown = Arc::clone(state);
+            let lines = Arc::new(move |line: PreviewServiceLine| match line {
+                PreviewServiceLine::Status(line) => locked(&shown).push_host_line(&line),
+                PreviewServiceLine::Output(bytes) => locked(&shown).push_guest(&bytes),
+            });
+            let drain = || {
+                let logs = locked(state).drain();
+                if !logs.is_empty() {
+                    output(logs);
+                }
+            };
+            let connect = || connect_worker_stream(backend, id);
+            let watch = start_preview_services(&connect, services, lines, stopped, &drain);
+            drain();
+            Some(watch?)
+        }
+        None => None,
+    };
     let start_environment = START_ENVIRONMENT
         .into_iter()
         .map(|(name, value)| (OsString::from(name), OsString::from(value)))
@@ -802,7 +848,7 @@ fn launch_tasks(
                 .map(|test| (OsString::from(&test.variable), OsString::from(&test.address))),
         )
         .collect();
-    let start_task = task(start, max_processes, start_environment)?;
+    let start_task = task(start, max_processes, start_environment, directory)?;
     let mut start_stream = connect_worker_stream(backend, id)?;
     write_request(&mut start_stream, &start_task)?;
     let mut protocol = GuestTaskProtocol::with_output_updates(MAX_WORKER_OUTPUT_UPDATES)?;
@@ -853,15 +899,19 @@ fn launch_tasks(
             session_id: id.clone(),
             cause: None,
         })?;
-    Ok(reader)
+    Ok((reader, services_watch))
 }
 
 fn task(
     command: &PreviewCommand,
     max_processes: u16,
-    environment: Vec<(OsString, OsString)>,
+    mut environment: Vec<(OsString, OsString)>,
+    services_directory: Option<&str>,
 ) -> Result<GuestTask> {
     let executable = supported_preview_command(command)?;
+    if let Some(directory) = services_directory {
+        environment.push((PREVIEW_DIRECTORY_VARIABLE.into(), directory.into()));
+    }
     let profile = WorkerProcessProfile::new(
         PathBuf::from(executable),
         command.args.iter().map(|argument| OsString::from(argument.as_str())).collect(),
@@ -880,7 +930,10 @@ fn task(
     })
     .map_err(|_| invalid())?
     .with_process_cap(max_processes)
-    .map(GuestTask::for_preview)
+    .map(match services_directory {
+        Some(_) => GuestTask::for_preview_beside_services,
+        None => GuestTask::for_preview,
+    })
 }
 
 fn walk_snapshot(source: &File, destination: Option<&Path>, limit: u64) -> Result<u64> {

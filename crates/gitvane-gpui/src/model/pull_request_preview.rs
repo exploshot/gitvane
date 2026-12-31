@@ -294,6 +294,8 @@ pub fn unavailable_line(reason: PreviewUnavailable) -> &'static str {
         PreviewUnavailable::Sidecars => copy::PREVIEW_PREFLIGHT_SIDECARS,
         PreviewUnavailable::Isolation => copy::PREVIEW_PREFLIGHT_ISOLATION,
         PreviewUnavailable::Hypervisor => copy::PREVIEW_PREFLIGHT_HYPERVISOR,
+        PreviewUnavailable::ServiceImages => copy::PREVIEW_UNAVAILABLE_SERVICE_IMAGES,
+        PreviewUnavailable::ServiceGuestImage => copy::PREVIEW_UNAVAILABLE_SERVICE_GUEST_IMAGE,
     }
 }
 
@@ -327,6 +329,7 @@ fn failure_line(failure: PreviewFailure) -> &'static str {
         PreviewFailure::Cleanup => copy::PREVIEW_FAILURE_CLEANUP,
         PreviewFailure::Unknown => copy::PREVIEW_FAILURE_UNKNOWN,
         PreviewFailure::TimeLimit => copy::PREVIEW_FAILURE_TIME_LIMIT,
+        PreviewFailure::Service => copy::PREVIEW_FAILURE_SERVICE,
     }
 }
 

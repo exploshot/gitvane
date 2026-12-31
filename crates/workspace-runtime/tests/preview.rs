@@ -6,6 +6,8 @@ mod preview_seed;
 
 use crate::record_seed::SeedStore;
 
+use agents::microvm::backend::GuestLayerDisk;
+use agents::microvm::preview_services::PreviewServicesLaunch;
 use git2::{Repository, Signature};
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::preview::{
@@ -15,6 +17,9 @@ use shared_types::preview::{
     PreviewIdentity, PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewReadiness,
     PreviewRejection, PreviewSession, PreviewSessionOutcome, PreviewStartAuthorization,
     PreviewStartOutcome, PreviewStopReason, PreviewUnavailable, StartPreviewRequest,
+};
+use shared_types::preview_services::{
+    PREVIEW_SERVICES_VM_DISK_BYTES, PREVIEW_SERVICES_VM_MEMORY_BYTES,
 };
 use shared_types::repository_configuration::ConfigurationScope;
 use std::path::{Path, PathBuf};
@@ -27,7 +32,10 @@ use workspace_runtime::preview::{
     PreviewLaunchRequest, PreviewPairStart, PreviewService, prepare_preview_workspace_recorded,
 };
 use workspace_runtime::preview_adapter::{existing_source_paths, read_report};
+use workspace_runtime::preview_configuration::preview_configuration;
 use workspace_runtime::preview_guest_layers::{GuestLayerProvision, PreviewGuestLayers};
+use workspace_runtime::preview_images::PreviewImagePlan;
+use workspace_runtime::preview_service_start::{PreviewServiceStarter, PreviewServicesPreparation};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -753,6 +761,7 @@ struct PreviewLaunchRecord {
     start: PreviewCommand,
     readiness: PreviewReadiness,
     limits: PreviewGuestLimits,
+    services: Option<(Vec<String>, String)>,
 }
 
 struct FakeLauncher {
@@ -765,6 +774,7 @@ struct FakeLauncher {
     record_ownership: AtomicBool,
     gate: Option<Arc<LaunchGate>>,
     install_fails: bool,
+    failing_service: Option<&'static str>,
 }
 
 impl FakeLauncher {
@@ -779,6 +789,7 @@ impl FakeLauncher {
             record_ownership: AtomicBool::new(false),
             gate: None,
             install_fails: false,
+            failing_service: None,
         }
     }
 
@@ -805,11 +816,16 @@ impl PreviewGuestLauncher for FakeLauncher {
             start,
             readiness,
             limits,
-            failed_output,
+            services,
+            output,
             ..
         } = request;
+        if let Some(service) = self.failing_service {
+            output(format!("[{service}] refused to start\n").into_bytes());
+            return Err(shared_errors::Error::PreviewServiceFailed { service: service.to_owned() });
+        }
         if self.install_fails {
-            failed_output(b"npm ERR! missing".to_vec());
+            output(b"npm ERR! missing".to_vec());
             return Err(shared_errors::Error::MicroVmRefused {
                 stage: shared_errors::MicroVmStage::Stream,
                 reason: shared_errors::MicroVmRefusal::PreviewInstallFailed,
@@ -843,6 +859,7 @@ impl PreviewGuestLauncher for FakeLauncher {
             start: start.clone(),
             readiness: readiness.clone(),
             limits,
+            services: services.map(|held| (held.names.clone(), held.directory.clone())),
         });
         if let Some(gate) = &self.gate {
             gate.entered.store(true, Ordering::SeqCst);
@@ -972,8 +989,21 @@ fn launch_fixture_with_configuration(
     clock: Arc<FakeClock>,
     configure: bool,
 ) -> LaunchFixture {
+    launch_fixture_from(launcher, clock, configure, &[])
+}
+
+fn launch_fixture_from(
+    launcher: Arc<FakeLauncher>,
+    clock: Arc<FakeClock>,
+    configure: bool,
+    files: &[(&str, &str)],
+) -> LaunchFixture {
     let configured = proposal();
     let (directory, repository) = git_fixtures::repository();
+    for (path, content) in files {
+        git_fixtures::write_file(directory.path(), path, content);
+        git_fixtures::stage(&repository, path);
+    }
     std::fs::create_dir_all(directory.path().join("web/src")).expect("Vue source directory");
     std::fs::write(directory.path().join("web/src/Card.vue"), "component").expect("Vue source");
     let revision = commit(&repository, directory.path(), FIRST_CONTENT);
@@ -1667,4 +1697,120 @@ fn the_base_takes_the_head_configuration_and_still_needs_its_own_approval() {
     assert_eq!(copied.local_authorization, None);
     let other = PreviewIdentity { pull_request_id: "55".repeat(16), ..base.clone() };
     fixture.service.copy_configuration(base, other).expect_err("another pull request");
+}
+
+const COMPOSE: &str = "services:\n  web:\n    build: ./web\n    ports: [\"8080:5173\"]\n    depends_on: [db]\n  db:\n    image: postgres:16\n";
+
+struct FakeServiceStarter {
+    refusal: Option<PreviewUnavailable>,
+}
+
+impl PreviewServiceStarter for FakeServiceStarter {
+    fn prepare<'a>(
+        &'a self,
+        plan: &'a PreviewImagePlan,
+        directory: String,
+    ) -> PreviewServicesPreparation<'a> {
+        let names = plan.services.iter().map(|service| service.name.clone()).collect();
+        Box::pin(async move {
+            if let Some(reason) = self.refusal {
+                return Ok(Err(reason));
+            }
+            let disk = GuestLayerDisk::new(
+                "user".to_owned(),
+                PathBuf::from("/unused/services.squashfs"),
+                [0; 32],
+                1,
+            );
+            Ok(Ok(PreviewServicesLaunch { disk, plan: Vec::new(), names, directory }))
+        })
+    }
+}
+
+fn services_fixture(
+    launcher: Arc<FakeLauncher>,
+    refusal: Option<PreviewUnavailable>,
+) -> LaunchFixture {
+    let mut fixture = launch_fixture_from(
+        Arc::clone(&launcher),
+        Arc::new(FakeClock::new()),
+        false,
+        &[("compose.yaml", COMPOSE), ("web/package.json", "{\"scripts\":{\"dev\":\"vite\"}}")],
+    );
+    let PreviewConfigurationOutcome::Draft(draft) = preview_configuration(
+        &fixture.request.repository_path,
+        &fixture.identity.revision,
+        &shared_types::repository_configuration::ResolutionContext::default(),
+        &|_| Some(IMAGE.to_owned()),
+        false,
+        None,
+    ) else {
+        panic!("expected a detected draft");
+    };
+    let configured = PreviewProposal { recipe: draft.proposal.recipe, ..proposal() };
+    put_proposal(&fixture.store, fixture.identity.clone(), configured.clone()).expect("proposal");
+    fixture
+        .service
+        .authorize(
+            fixture.identity.clone(),
+            shared_types::preview::PreviewLocalAuthorization {
+                proposal_sha256: configured.digest().expect("digest"),
+                secret_refs: Vec::new(),
+                allowed_requirements: Vec::new(),
+                allowed_hosts: Vec::new(),
+            },
+        )
+        .expect("authorization");
+    fixture.service = Arc::new(
+        PreviewService::with_launcher_and_clock(
+            Arc::clone(&fixture.store),
+            launcher,
+            Arc::new(FakeClock::new()),
+            Arc::new(InstalledGuestLayers),
+        )
+        .with_service_starter(Arc::new(FakeServiceStarter { refusal })),
+    );
+    fixture
+}
+
+#[tokio::test]
+async fn a_preview_hands_its_backend_services_to_a_larger_machine() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let fixture = services_fixture(Arc::clone(&launcher), None);
+    let outcome = fixture.service.start(fixture.request.clone()).await.expect("start");
+    let PreviewStartOutcome::Session(session) = outcome else {
+        panic!("expected running session, got {outcome:?}");
+    };
+    {
+        let launches = launcher.launches.lock().expect("launches");
+        assert_eq!(launches[0].services, Some((vec!["db".to_owned()], "web".to_owned())));
+        assert_eq!(launches[0].limits.memory_bytes, PREVIEW_SERVICES_VM_MEMORY_BYTES);
+        assert_eq!(launches[0].limits.disk_bytes, PREVIEW_SERVICES_VM_DISK_BYTES);
+    }
+    fixture.service.stop(fixture.identity, session.generation).expect("stop");
+}
+
+#[tokio::test]
+async fn services_the_installed_image_cannot_run_are_refused_before_the_start() {
+    let launcher = Arc::new(FakeLauncher::new());
+    let refusal = PreviewUnavailable::ServiceGuestImage;
+    let fixture = services_fixture(Arc::clone(&launcher), Some(refusal));
+    let outcome = fixture.service.start(fixture.request.clone()).await.expect("start");
+    assert!(matches!(outcome, PreviewStartOutcome::Unavailable(reason) if reason == refusal));
+    assert!(launcher.launches.lock().expect("launches").is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_service_is_named_and_keeps_its_log() {
+    let mut fake = FakeLauncher::new();
+    fake.failing_service = Some("db");
+    let fixture = services_fixture(Arc::new(fake), None);
+    fixture.service.start(fixture.request.clone()).await.expect_err("the service fails");
+    let PreviewSessionOutcome::Session(session) =
+        fixture.service.session(fixture.identity).expect("session")
+    else {
+        panic!("session unavailable");
+    };
+    assert_eq!(session.failure, Some(shared_types::preview::PreviewFailure::Service));
+    assert!(session.logs.starts_with(b"[db] refused to start\n"));
 }

@@ -1490,6 +1490,9 @@ pub enum Error {
     #[error("preview image {image}: {refusal}")]
     PreviewImage { image: String, refusal: PreviewImageRefusal },
 
+    #[error("the preview service {service} did not start")]
+    PreviewServiceFailed { service: String },
+
     #[error("preview source path '{}' is unavailable: {reason}", path.display())]
     PreviewSourceUnavailable { path: PathBuf, reason: PreviewSourceUnavailableReason },
 

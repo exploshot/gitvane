@@ -499,8 +499,15 @@ fn healthcheck(
     refusals: &mut Refusals,
 ) -> Option<PreviewPlanHealthcheck> {
     let check = body.get("healthcheck")?;
+    let none = || PreviewPlanHealthcheck {
+        test: vec![PreviewPlanValue::new("NONE".to_owned())],
+        interval_millis: None,
+        timeout_millis: None,
+        start_period_millis: None,
+        retries: None,
+    };
     if check.get("disable").and_then(Value::as_bool) == Some(true) {
-        return None;
+        return Some(none());
     }
     let test = match check.get("test")? {
         Value::String(line) => Some(vec![
@@ -511,7 +518,7 @@ fn healthcheck(
     };
     let test = refusals.readable(test)?;
     if test.first().is_some_and(|word| word.expose() == "NONE") {
-        return None;
+        return Some(none());
     }
     let mut duration = |key: &str| {
         let value = check.get(key)?;

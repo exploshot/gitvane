@@ -176,6 +176,17 @@ impl SessionArtifacts {
         self
     }
 
+    pub fn with_service_disk(mut self, disk: GuestLayerDisk) -> Self {
+        self.layers.retain(|layer| layer.name != USER_LAYER_DISK_NAME);
+        self.layers.push(disk);
+        self.user_layer = None;
+        self
+    }
+
+    pub fn has_user_layer(&self) -> bool {
+        self.user_layer.is_some()
+    }
+
     pub fn with_account_disks(mut self, launcher: GuestLayerDisk, disks: AccountDisks) -> Self {
         self.layers = vec![launcher];
         self.user_layer = None;

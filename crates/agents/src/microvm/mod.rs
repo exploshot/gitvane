@@ -11,6 +11,7 @@ pub mod overlay;
 pub mod preview;
 mod preview_forward;
 mod preview_poll;
+pub mod preview_services;
 pub mod protocol;
 pub mod session;
 pub mod share;

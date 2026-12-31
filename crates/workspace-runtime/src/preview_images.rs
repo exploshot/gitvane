@@ -5,6 +5,7 @@ use shared_errors::{Error, PreviewImageRefusal, Result};
 use shared_types::microvm::GuestArchitecture;
 use shared_types::preview::{PreviewApproval, PreviewIdentity, PreviewRejection};
 use shared_types::preview_recipe::{PreviewRecipe, PreviewRecipeSource};
+use shared_types::preview_services::PreviewPlanService;
 
 use crate::guest_layers::host_architecture;
 use crate::preview::PreviewService;
@@ -26,6 +27,7 @@ pub struct PreviewImagePlan {
     pub proposal_sha256: String,
     pub configuration_approved: bool,
     pub images: BTreeMap<String, BTreeSet<String>>,
+    pub services: Vec<PreviewPlanService>,
 }
 
 impl PreviewImagePlan {
@@ -39,11 +41,11 @@ fn compose_images(
     repository_path: &str,
     revision: &str,
     recipe: &PreviewRecipe,
-) -> Result<Vec<(String, String)>> {
+) -> Result<Vec<PreviewPlanService>> {
     let source = RevisionBlobSource::open(repository_path)?;
     let reader = source.revision(revision)?;
     let rejected = |reason: PreviewRejection| Error::Validation { reason: reason.to_string() };
-    let mut images = Vec::new();
+    let mut services = Vec::new();
     for file in &recipe.files {
         if !COMPOSE_EXTENSIONS.iter().any(|extension| file.path.ends_with(extension)) {
             continue;
@@ -57,9 +59,9 @@ fn compose_images(
         if planned.files.iter().any(|used| !recipe.files.contains(used)) {
             return Err(Error::PreviewProposalStale);
         }
-        images.extend(planned.plan.services.into_iter().map(|held| (held.name, held.image)));
+        services.extend(planned.plan.services);
     }
-    Ok(images)
+    Ok(services)
 }
 
 pub async fn preview_image_plan(
@@ -85,9 +87,13 @@ pub async fn preview_image_plan(
         .scheduled_repository(repository_path, move || compose_images(&path, &revision, &recipe))
         .await?;
     let mut images: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for (name, image) in found {
-        if startable.contains(&name) {
-            images.entry(image).or_default().insert(name);
+    let mut services: Vec<PreviewPlanService> = Vec::new();
+    for service in found {
+        if startable.contains(&service.name)
+            && !services.iter().any(|held| held.name == service.name)
+        {
+            images.entry(service.image.clone()).or_default().insert(service.name.clone());
+            services.push(service);
         }
     }
     if images.is_empty() {
@@ -100,5 +106,6 @@ pub async fn preview_image_plan(
         configuration_approved: settings.pending_approval() != Some(PreviewApproval::Configuration),
         proposal_sha256: settings.proposal_sha256,
         images,
+        services,
     }))
 }

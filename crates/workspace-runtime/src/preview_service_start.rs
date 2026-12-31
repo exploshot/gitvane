@@ -1,0 +1,361 @@
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::Arc;
+
+use agents::microvm::preview_services::PreviewServicesLaunch;
+use agents::microvm::session::InstallGatewayFactory;
+use serde_json::{Map, Value, json};
+use shared_errors::{Error, PreviewImageRefusal, Result};
+use shared_types::preview::PreviewUnavailable;
+use shared_types::preview_services::{
+    PREVIEW_SERVICES_MAX_RESTARTS, PreviewDependencyCondition, PreviewPlanHealthcheck,
+    PreviewPlanService, PreviewPlanSource, PreviewPlanValue,
+};
+use store::SqlStore;
+use store::guest_layer_cache::GuestLayerCache;
+
+use crate::blocking::run_blocking;
+use crate::preview_images::{PreviewImagePlan, image_architecture};
+use crate::preview_service_disk::{ServiceDiskHost, ServiceImage, image_document};
+
+const PREPARE_OPERATION: &str = "preview-service-start";
+const PREVIEW_SERVICES_CONTRACT: u32 = 1;
+const PLAN_VERSION: u32 = 1;
+const EXEC_TEST: &str = "CMD";
+const SHELL_TEST: &str = "CMD-SHELL";
+const NO_TEST: &str = "NONE";
+const SHELL: [&str; 2] = ["/bin/sh", "-c"];
+const DEFAULT_STOP_SIGNAL: &str = "SIGTERM";
+const SIGNAL_PREFIX: &str = "SIG";
+const STOP_SECONDS: u32 = 10;
+const DEFAULT_INTERVAL_SECONDS: u64 = 30;
+const DEFAULT_TIMEOUT_SECONDS: u64 = 30;
+const DEFAULT_RETRIES: u64 = 3;
+const MAX_HEALTH_VALUE: u64 = 3600;
+const MILLIS_PER_SECOND: u64 = 1000;
+const NANOS_PER_MILLI: u64 = 1_000_000;
+const MAX_VOLUME_NAME_CHARS: usize = 63;
+
+pub type PreviewServicesPreparation<'a> = Pin<
+    Box<
+        dyn Future<Output = Result<std::result::Result<PreviewServicesLaunch, PreviewUnavailable>>>
+            + Send
+            + 'a,
+    >,
+>;
+
+pub trait PreviewServiceStarter: Send + Sync {
+    fn prepare<'a>(
+        &'a self,
+        plan: &'a PreviewImagePlan,
+        directory: String,
+    ) -> PreviewServicesPreparation<'a>;
+}
+
+pub(crate) struct UnavailableServiceStarter;
+
+impl PreviewServiceStarter for UnavailableServiceStarter {
+    fn prepare<'a>(
+        &'a self,
+        _plan: &'a PreviewImagePlan,
+        _directory: String,
+    ) -> PreviewServicesPreparation<'a> {
+        Box::pin(async { Ok(Err(PreviewUnavailable::ServiceGuestImage)) })
+    }
+}
+
+pub(crate) struct NativeServiceStarter {
+    pub data_dir: PathBuf,
+    pub resource_dir: PathBuf,
+    pub store: Arc<SqlStore>,
+    pub install_gateways: Arc<InstallGatewayFactory>,
+}
+
+struct Prepared {
+    images: Vec<ServiceImage>,
+    plan: Vec<u8>,
+}
+
+fn downloaded(
+    data_dir: &Path,
+    plan: &PreviewImagePlan,
+) -> Result<std::result::Result<Prepared, PreviewUnavailable>> {
+    let cache = GuestLayerCache::new(data_dir)?;
+    let Some(record) = cache
+        .preview_images(&plan.key)?
+        .filter(|record| record.proposal_sha256 == plan.proposal_sha256)
+    else {
+        return Ok(Err(PreviewUnavailable::ServiceImages));
+    };
+    let architecture = image_architecture()?;
+    let mut images = Vec::new();
+    let mut configured = Vec::new();
+    for service in &plan.services {
+        let Some(pin) = record
+            .pins
+            .iter()
+            .find(|pin| pin.image == service.image && pin.architecture == architecture)
+        else {
+            return Ok(Err(PreviewUnavailable::ServiceImages));
+        };
+        for blob in pin.blobs() {
+            if !cache.preview_blob_on_disk(blob)? {
+                return Ok(Err(PreviewUnavailable::ServiceImages));
+            }
+        }
+        configured.push((service, image_document(&cache, pin, &pin.config)?));
+        images.push(ServiceImage { service: service.name.clone(), pin: pin.clone() });
+    }
+    Ok(Ok(Prepared { images, plan: guest_service_plan(&configured)? }))
+}
+
+impl PreviewServiceStarter for NativeServiceStarter {
+    fn prepare<'a>(
+        &'a self,
+        plan: &'a PreviewImagePlan,
+        directory: String,
+    ) -> PreviewServicesPreparation<'a> {
+        Box::pin(async move {
+            let manifest = crate::guest_layers::base_manifest(&self.data_dir)?;
+            if manifest.preview_services() != Some(PREVIEW_SERVICES_CONTRACT) {
+                return Ok(Err(PreviewUnavailable::ServiceGuestImage));
+            }
+            let data_dir = self.data_dir.clone();
+            let held = plan.clone();
+            let prepared =
+                run_blocking(PREPARE_OPERATION, move || downloaded(&data_dir, &held)).await?;
+            let Prepared { images, plan: guest_plan } = match prepared {
+                Ok(prepared) => prepared,
+                Err(reason) => return Ok(Err(reason)),
+            };
+            let names = images.iter().map(|image| image.service.clone()).collect();
+            let host = ServiceDiskHost {
+                resource_dir: self.resource_dir.clone(),
+                data_dir: self.data_dir.clone(),
+                store: Arc::clone(&self.store),
+                gateway: (self.install_gateways)(&[])?,
+            };
+            let disk = host.service_disk(images).await?;
+            Ok(Ok(PreviewServicesLaunch { disk, plan: guest_plan, names, directory }))
+        })
+    }
+}
+
+fn unreadable(service: &PreviewPlanService) -> Error {
+    Error::PreviewImage { image: service.image.clone(), refusal: PreviewImageRefusal::Malformed }
+}
+
+fn words(service: &PreviewPlanService, value: Option<&Value>) -> Result<Vec<String>> {
+    match value {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(list)) => list
+            .iter()
+            .map(|word| word.as_str().map(str::to_owned).ok_or_else(|| unreadable(service)))
+            .collect(),
+        Some(_) => Err(unreadable(service)),
+    }
+}
+
+fn text<'a>(config: &'a Value, key: &str) -> Option<&'a str> {
+    config.get(key).and_then(Value::as_str).filter(|value| !value.is_empty())
+}
+
+fn exposed(values: &[PreviewPlanValue]) -> impl Iterator<Item = String> + '_ {
+    values.iter().map(|value| value.expose().to_owned())
+}
+
+fn arguments(service: &PreviewPlanService, config: &Value) -> Result<Vec<String>> {
+    let command = service.command.as_deref().map(|command| exposed(command).collect::<Vec<_>>());
+    let mut arguments = match &service.entrypoint {
+        Some(entrypoint) => exposed(entrypoint).collect(),
+        None => words(service, config.get("Entrypoint"))?,
+    };
+    match command {
+        Some(command) => arguments.extend(command),
+        None if service.entrypoint.is_none() => {
+            arguments.extend(words(service, config.get("Cmd"))?);
+        }
+        None => {}
+    }
+    if arguments.is_empty() {
+        return Err(Error::PreviewServiceFailed { service: service.name.clone() });
+    }
+    Ok(arguments)
+}
+
+fn environment(service: &PreviewPlanService, config: &Value) -> Result<Map<String, Value>> {
+    let mut environment = Map::new();
+    for entry in words(service, config.get("Env"))? {
+        let (name, value) = entry.split_once('=').ok_or_else(|| unreadable(service))?;
+        environment.insert(name.to_owned(), value.into());
+    }
+    for (name, value) in &service.environment {
+        environment.insert(name.clone(), value.expose().into());
+    }
+    Ok(environment)
+}
+
+fn test_arguments(test: Vec<String>) -> Option<Vec<String>> {
+    let (kind, rest) = test.split_first()?;
+    match kind.as_str() {
+        NO_TEST => None,
+        EXEC_TEST => Some(rest.to_vec()),
+        SHELL_TEST => Some(SHELL.map(str::to_owned).into_iter().chain(rest.to_vec()).collect()),
+        _ => Some(test),
+    }
+}
+
+fn seconds(millis: Option<u64>, fallback: u64) -> u64 {
+    match millis {
+        Some(millis) => millis.div_ceil(MILLIS_PER_SECOND).min(MAX_HEALTH_VALUE),
+        None => fallback,
+    }
+}
+
+fn health(service: &PreviewPlanService, config: &Value) -> Result<Value> {
+    let image = config.get("Healthcheck");
+    let millis = |key: &str| {
+        image?.get(key)?.as_u64().filter(|nanos| *nanos > 0).map(|nanos| nanos / NANOS_PER_MILLI)
+    };
+    let compose = service.healthcheck.as_ref();
+    let test = match compose {
+        Some(check) => exposed(&check.test).collect(),
+        None => words(service, image.and_then(|image| image.get("Test")))?,
+    };
+    let Some(arguments) = test_arguments(test) else { return Ok(Value::Null) };
+    let chosen = |own: fn(&PreviewPlanHealthcheck) -> Option<u64>, key: &str| {
+        compose.and_then(own).or_else(|| millis(key))
+    };
+    let retries = compose
+        .and_then(|check| check.retries)
+        .map(u64::from)
+        .or_else(|| image?.get("Retries")?.as_u64().filter(|retries| *retries > 0));
+    let retries = match retries {
+        Some(retries) => retries.clamp(1, MAX_HEALTH_VALUE),
+        None => DEFAULT_RETRIES,
+    };
+    let interval = chosen(|check| check.interval_millis, "Interval");
+    let timeout = chosen(|check| check.timeout_millis, "Timeout");
+    let start_period = chosen(|check| check.start_period_millis, "StartPeriod");
+    Ok(json!({
+        "arguments": arguments,
+        "interval": seconds(interval, DEFAULT_INTERVAL_SECONDS).max(1),
+        "timeout": seconds(timeout, DEFAULT_TIMEOUT_SECONDS).max(1),
+        "retries": retries,
+        "startPeriod": seconds(start_period, 0),
+    }))
+}
+
+fn ports(service: &PreviewPlanService, config: &Value) -> Vec<Value> {
+    let port =
+        |container: u16, published: u16| json!({"container": container, "published": published});
+    if !service.ports.is_empty() {
+        return service
+            .ports
+            .iter()
+            .map(|held| match held.published {
+                Some(published) => port(held.container, published),
+                None => port(held.container, 0),
+            })
+            .collect();
+    }
+    let mut declared: Vec<u16> = config
+        .get("ExposedPorts")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(Map::keys)
+        .filter_map(|name| name.strip_suffix("/tcp")?.parse().ok())
+        .filter(|number| *number > 0)
+        .collect();
+    declared.sort_unstable();
+    declared.into_iter().map(|container| port(container, 0)).collect()
+}
+
+fn mounts(service: &PreviewPlanService) -> Vec<Value> {
+    service
+        .mounts
+        .iter()
+        .enumerate()
+        .map(|(index, mount)| {
+            let (kind, source) = match &mount.source {
+                PreviewPlanSource::Volume(name) => ("volume", name.clone()),
+                PreviewPlanSource::Anonymous => (
+                    "volume",
+                    format!("anonymous-{index}-{}", service.name)
+                        .chars()
+                        .take(MAX_VOLUME_NAME_CHARS)
+                        .collect(),
+                ),
+                PreviewPlanSource::Repository(path) => ("workspace", path.clone()),
+                PreviewPlanSource::Memory => ("temporary", String::new()),
+            };
+            json!({
+                "kind": kind,
+                "source": source,
+                "target": mount.target,
+                "writable": !mount.read_only,
+            })
+        })
+        .collect()
+}
+
+pub fn guest_service_plan(services: &[(&PreviewPlanService, Value)]) -> Result<Vec<u8>> {
+    let runs = |name: &str| services.iter().any(|(service, _)| service.name == name);
+    let planned = services
+        .iter()
+        .map(|(service, document)| {
+            let config = match document.get("config") {
+                Some(config) => config,
+                None => &Value::Null,
+            };
+            let directory = match (&service.working_directory, text(config, "WorkingDir")) {
+                (Some(directory), _) => directory.as_str(),
+                (None, Some(directory)) => directory,
+                (None, None) => "/",
+            };
+            let user = match (&service.user, text(config, "User")) {
+                (Some(user), _) => user.as_str(),
+                (None, Some(user)) => user,
+                (None, None) => "",
+            };
+            let stop_signal = match text(config, "StopSignal") {
+                Some(signal) if signal.starts_with(SIGNAL_PREFIX) => signal,
+                Some(_) | None => DEFAULT_STOP_SIGNAL,
+            };
+            let after: Vec<_> = service
+                .depends_on
+                .iter()
+                .filter(|dependency| runs(&dependency.service))
+                .map(|dependency| {
+                    let condition = match dependency.condition {
+                        PreviewDependencyCondition::Started => "started",
+                        PreviewDependencyCondition::Healthy => "healthy",
+                        PreviewDependencyCondition::Completed => "completed",
+                    };
+                    json!({"service": dependency.service, "condition": condition})
+                })
+                .collect();
+            let mut aliases: Vec<_> =
+                service.aliases.iter().filter(|alias| **alias != service.name).collect();
+            aliases.dedup();
+            Ok(json!({
+                "name": service.name,
+                "arguments": arguments(service, config)?,
+                "environment": environment(service, config)?,
+                "aliases": aliases,
+                "directory": directory,
+                "user": user,
+                "ports": ports(service, config),
+                "mounts": mounts(service),
+                "after": after,
+                "health": health(service, config)?,
+                "memory": service.memory_bytes,
+                "stopSignal": stop_signal,
+                "stopSeconds": STOP_SECONDS,
+                "restarts": PREVIEW_SERVICES_MAX_RESTARTS,
+            }))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(json!({"version": PLAN_VERSION, "services": planned}).to_string().into_bytes())
+}

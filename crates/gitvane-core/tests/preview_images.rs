@@ -167,6 +167,7 @@ fn plan() -> PreviewImagePlan {
         proposal_sha256: digest(b"proposal"),
         configuration_approved: true,
         images: BTreeMap::from([(IMAGE.to_owned(), BTreeSet::from(["db".to_owned()]))]),
+        services: Vec::new(),
     }
 }
 

@@ -345,15 +345,15 @@ impl MicroVmBundle {
             builder,
             progress,
         };
-        self.run_layer_builder(store, gateway, build, |_| Ok(())).await
+        self.run_layer_builder(store, gateway, build, |_| std::future::ready(Ok(()))).await
     }
 
-    pub async fn run_layer_builder(
+    pub async fn run_layer_builder<F: Future<Output = Result<()>> + Send>(
         self,
         store: Arc<SqlStore>,
         gateway: Arc<dyn SessionGateway>,
         build: LayerBuild,
-        prepare: impl FnOnce(&Path) -> Result<()>,
+        prepare: impl FnOnce(PathBuf) -> F + Send,
     ) -> Result<BuiltUserLayerOutput> {
         let LayerBuild { task_ref, arguments, builder, progress } = build;
         let ServiceRun { root, checkout, worktree, mut record, lease: run_lease } =
@@ -370,7 +370,7 @@ impl MicroVmBundle {
         let max_runtime = self.limits.runtime();
         let lease = Arc::clone(&root);
         let result = async {
-            prepare(&worktree.canonical_path)?;
+            prepare(worktree.canonical_path.clone()).await?;
             let (spec, services) = self.service_session(
                 &store,
                 gateway,

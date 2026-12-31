@@ -109,6 +109,7 @@ mod preview_recipe;
 mod preview_registries;
 pub mod preview_routes;
 pub mod preview_service_disk;
+pub mod preview_service_start;
 pub mod preview_services;
 pub mod profile_writer;
 pub mod pull_request_checkout;

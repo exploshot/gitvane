@@ -780,6 +780,8 @@ pub enum PreviewUnavailable {
     Hypervisor,
     Running,
     StartCommand,
+    ServiceImages,
+    ServiceGuestImage,
 }
 
 impl PreviewUnavailable {
@@ -962,6 +964,7 @@ pub enum PreviewFailure {
     Cleanup,
     Unknown,
     TimeLimit,
+    Service,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

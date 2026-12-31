@@ -326,6 +326,7 @@ pub struct GuestTask {
     launch: WorkerProcessLaunch,
     max_processes: u16,
     preview: bool,
+    preview_overlay: bool,
     setup: bool,
     agent_overlay: bool,
     agent_git: bool,
@@ -370,6 +371,7 @@ impl GuestTask {
             launch,
             max_processes: crate::microvm::task_protocol::DEFAULT_PROCESS_CAP,
             preview: false,
+            preview_overlay: false,
             setup: false,
             agent_overlay: false,
             agent_git: false,
@@ -389,6 +391,16 @@ impl GuestTask {
     pub fn for_preview(mut self) -> Self {
         self.preview = true;
         self
+    }
+
+    pub fn for_preview_beside_services(mut self) -> Self {
+        self.preview = true;
+        self.preview_overlay = true;
+        self
+    }
+
+    pub fn uses_preview_overlay(&self) -> bool {
+        self.preview_overlay
     }
 
     pub fn for_environment_setup(mut self) -> Self {

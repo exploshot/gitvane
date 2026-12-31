@@ -1,0 +1,324 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+
+use super::backend::{GuestLayerDisk, VmStream};
+use super::preview_forward::{Gated, set_guest_read_timeout};
+use super::task_protocol::read_frame;
+
+const REQUEST_MAGIC: &[u8; 4] = b"GVS1";
+const BUSY_REPLY: &[u8] = b"BUS1";
+const REFUSED_REPLY: &[u8] = b"LCH1";
+pub const MAX_PREVIEW_SERVICES_REQUEST_BYTES: usize = 512 * 1024;
+const MAX_FRAME_BYTES: usize = 128 * 1024;
+const MAX_DETAIL_CHARS: usize = 300;
+const POLL: Duration = Duration::from_millis(200);
+const BUSY_WAIT: Duration = Duration::from_secs(10);
+const FIRST_REPLY_WAIT: Duration = Duration::from_secs(60);
+const START_WAIT: Duration = Duration::from_secs(15 * 60);
+const STATUS_PREFIX: &str = "gitvane: ";
+
+#[derive(Clone)]
+pub struct PreviewServicesLaunch {
+    pub disk: GuestLayerDisk,
+    pub plan: Vec<u8>,
+    pub names: Vec<String>,
+    pub directory: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PreviewServiceLine {
+    Status(String),
+    Output(Vec<u8>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum State {
+    Starting,
+    Running,
+    Ready,
+    Completed,
+    Restarting,
+    Failed,
+    Stopped,
+    LogEnded,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Message {
+    service: Option<String>,
+    state: Option<State>,
+    log: Option<String>,
+    seconds: Option<f64>,
+    unanswered: Option<u16>,
+    code: Option<i64>,
+    memory: Option<bool>,
+    detail: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PreviewServicesProgress {
+    Waiting,
+    Ready,
+    Failed(String),
+}
+
+pub struct PreviewServiceBoard {
+    states: BTreeMap<String, Option<State>>,
+    failed: Option<String>,
+    open_line: Option<String>,
+}
+
+impl PreviewServiceBoard {
+    pub fn new(names: &[String]) -> Self {
+        Self {
+            states: names.iter().map(|name| (name.clone(), None)).collect(),
+            failed: None,
+            open_line: None,
+        }
+    }
+
+    pub fn progress(&self) -> PreviewServicesProgress {
+        if let Some(name) = &self.failed {
+            return PreviewServicesProgress::Failed(name.clone());
+        }
+        match self.waiting().next() {
+            Some(_) => PreviewServicesProgress::Waiting,
+            None => PreviewServicesProgress::Ready,
+        }
+    }
+
+    fn waiting(&self) -> impl Iterator<Item = &String> {
+        self.states
+            .iter()
+            .filter(|(_, state)| !matches!(state, Some(State::Ready | State::Completed)))
+            .map(|(name, _)| name)
+    }
+
+    fn first_waiting(&self) -> String {
+        self.waiting().take(1).cloned().collect()
+    }
+
+    fn every_name(&self) -> String {
+        self.states.keys().cloned().collect::<Vec<_>>().join(", ")
+    }
+
+    pub fn apply(&mut self, frame: &[u8]) -> Result<Vec<PreviewServiceLine>> {
+        let message: Message = serde_json::from_slice(frame).map_err(|_| invalid())?;
+        let detail = message.detail.as_deref().map(shown);
+        let Some(name) = message.service else {
+            if message.state != Some(State::Failed) {
+                return Ok(Vec::new());
+            }
+            let every_name = self.every_name();
+            self.failed.get_or_insert(every_name);
+            self.open_line = None;
+            let mut lines = vec![status("the services could not be started".to_owned())];
+            lines.extend(
+                detail.map(|detail| PreviewServiceLine::Output(format!("{detail}\n").into_bytes())),
+            );
+            return Ok(lines);
+        };
+        if !self.states.contains_key(&name) {
+            return Err(invalid());
+        }
+        if let Some(text) = message.log {
+            return Ok(vec![self.output(&name, &text)]);
+        }
+        let state = message.state.ok_or_else(invalid)?;
+        let line = match state {
+            State::Starting => "is starting".to_owned(),
+            State::Running => "is running".to_owned(),
+            State::Ready => match (message.unanswered, message.seconds) {
+                (Some(port), _) => format!("did not answer on port {port}, continuing"),
+                (None, Some(seconds)) => format!("is ready after {seconds:.1} s"),
+                (None, None) => "is ready".to_owned(),
+            },
+            State::Completed => "has finished".to_owned(),
+            State::Restarting | State::Failed => {
+                let ended = match message.code {
+                    Some(code) => format!(" with exit code {code}"),
+                    None => String::new(),
+                };
+                let memory = match message.memory {
+                    Some(true) => ", it ran out of memory",
+                    Some(false) | None => "",
+                };
+                match state {
+                    State::Failed => format!("failed{ended}{memory}"),
+                    _ => format!("ended{ended}{memory}, restarting"),
+                }
+            }
+            State::Stopped => "has stopped".to_owned(),
+            State::LogEnded => "wrote too much, its later output is left out".to_owned(),
+        };
+        if state != State::LogEnded {
+            self.states.insert(name.clone(), Some(state));
+        }
+        if state == State::Failed {
+            self.failed.get_or_insert_with(|| name.clone());
+        }
+        self.open_line = None;
+        let mut lines = vec![status(format!("service {name} {line}"))];
+        lines.extend(detail.map(|detail| self.output(&name, &format!("{detail}\n"))));
+        Ok(lines)
+    }
+
+    fn output(&mut self, name: &str, text: &str) -> PreviewServiceLine {
+        let mut shown = String::with_capacity(text.len());
+        if self.open_line.as_deref().is_some_and(|open| open != name) {
+            shown.push('\n');
+            self.open_line = None;
+        }
+        for segment in text.split_inclusive('\n') {
+            if self.open_line.is_none() {
+                shown.push('[');
+                shown.push_str(name);
+                shown.push_str("] ");
+            }
+            shown.push_str(segment);
+            self.open_line = (!segment.ends_with('\n')).then(|| name.to_owned());
+        }
+        PreviewServiceLine::Output(shown.into_bytes())
+    }
+}
+
+fn status(line: String) -> PreviewServiceLine {
+    PreviewServiceLine::Status(format!("{STATUS_PREFIX}{line}\n"))
+}
+
+fn shown(detail: &str) -> String {
+    detail.chars().filter(|character| !character.is_control()).take(MAX_DETAIL_CHARS).collect()
+}
+
+pub struct PreviewServicesWatch {
+    open: Arc<AtomicBool>,
+}
+
+impl Drop for PreviewServicesWatch {
+    fn drop(&mut self) {
+        self.open.store(false, Ordering::SeqCst);
+    }
+}
+
+fn invalid() -> Error {
+    Error::MicroVmRefused {
+        stage: MicroVmStage::Stream,
+        reason: MicroVmRefusal::InvalidGuestProtocol,
+    }
+}
+
+fn closed() -> Error {
+    Error::MicroVmRefused { stage: MicroVmStage::Stream, reason: MicroVmRefusal::GuestStreamClosed }
+}
+
+fn request(plan: &[u8]) -> Result<Vec<u8>> {
+    let length = REQUEST_MAGIC.len() + plan.len();
+    if length > MAX_PREVIEW_SERVICES_REQUEST_BYTES {
+        return Err(invalid());
+    }
+    let prefix = u32::try_from(length).map_err(|_| invalid())?.to_be_bytes();
+    Ok([&prefix[..], REQUEST_MAGIC, plan].concat())
+}
+
+fn frame(stream: &mut Box<dyn VmStream>, open: &dyn Fn() -> bool) -> Result<Vec<u8>> {
+    read_frame(&mut Gated { inner: stream, open }, MAX_FRAME_BYTES, None)
+}
+
+type ProgressReport = (PreviewServicesProgress, String);
+
+fn follow(
+    mut stream: Box<dyn VmStream>,
+    first: Vec<u8>,
+    mut board: PreviewServiceBoard,
+    open: &AtomicBool,
+    lines: &(dyn Fn(PreviewServiceLine) + Send + Sync),
+    report: &mpsc::Sender<ProgressReport>,
+) {
+    let mut next = Ok(first);
+    let mut reported = None;
+    while let Ok(message) = next {
+        let shown = match board.apply(&message) {
+            Ok(shown) => shown,
+            Err(error) => {
+                lines(status(format!("the services sent an unreadable message: {error}")));
+                return;
+            }
+        };
+        for line in shown {
+            lines(line);
+        }
+        let update = (board.progress(), board.first_waiting());
+        if reported.as_ref() != Some(&update) {
+            // nobody listens once the start is over
+            report.send(update.clone()).ok();
+            reported = Some(update);
+        }
+        next = frame(&mut stream, &|| open.load(Ordering::SeqCst));
+    }
+}
+
+pub fn start_preview_services(
+    connect: &dyn Fn() -> Result<Box<dyn VmStream>>,
+    services: &PreviewServicesLaunch,
+    lines: Arc<dyn Fn(PreviewServiceLine) + Send + Sync>,
+    stopped: &dyn Fn() -> bool,
+    tick: &dyn Fn(),
+) -> Result<PreviewServicesWatch> {
+    let request = request(&services.plan)?;
+    let started = Instant::now();
+    let (mut stream, first) = loop {
+        let mut stream = connect()?;
+        stream.write_all(&request).map_err(|_| closed())?;
+        set_guest_read_timeout(&*stream, POLL)?;
+        let asked = Instant::now();
+        let waiting = || !stopped() && asked.elapsed() < FIRST_REPLY_WAIT;
+        let reply = frame(&mut stream, &waiting)?;
+        if reply != BUSY_REPLY {
+            break (stream, reply);
+        }
+        if started.elapsed() >= BUSY_WAIT || stopped() {
+            return Err(invalid());
+        }
+        std::thread::sleep(POLL);
+    };
+    if first == REFUSED_REPLY {
+        return Err(invalid());
+    }
+    let board = PreviewServiceBoard::new(&services.names);
+    let every_name = board.every_name();
+    let mut waiting = every_name.clone();
+    let open = Arc::new(AtomicBool::new(true));
+    let watch = PreviewServicesWatch { open: Arc::clone(&open) };
+    let (report, reports) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("gitvane-preview-services".to_owned())
+        .spawn(move || follow(stream, first, board, &open, &*lines, &report))
+        .map_err(|_| closed())?;
+    let deadline = Instant::now() + START_WAIT;
+    loop {
+        if stopped() {
+            return Err(closed());
+        }
+        tick();
+        let failed = |service: String| Error::PreviewServiceFailed { service };
+        match reports.recv_timeout(POLL) {
+            Ok((PreviewServicesProgress::Ready, _)) => return Ok(watch),
+            Ok((PreviewServicesProgress::Failed(name), _)) => return Err(failed(name)),
+            Ok((PreviewServicesProgress::Waiting, next)) => waiting = next,
+            Err(RecvTimeoutError::Disconnected) => return Err(failed(every_name)),
+            Err(RecvTimeoutError::Timeout) => {
+                if Instant::now() >= deadline {
+                    return Err(failed(waiting));
+                }
+            }
+        }
+    }
+}

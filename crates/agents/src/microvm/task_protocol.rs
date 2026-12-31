@@ -27,6 +27,7 @@ use crate::{
 const REQUEST_MAGIC: &[u8; 4] = b"GVT1";
 const WORKSPACE_TASK: u8 = 0;
 const WORKSPACE_PREVIEW: u8 = 1;
+const WORKSPACE_PREVIEW_OVERLAY: u8 = 5;
 const WORKSPACE_SETUP: u8 = 2;
 const WORKSPACE_AGENT_OVERLAY: u8 = 3;
 const WORKSPACE_AGENT_GIT: u8 = 4;
@@ -405,6 +406,8 @@ pub fn encode_request(task: &GuestTask) -> Result<Vec<u8>> {
         task.max_processes(),
         if task.is_environment_setup() {
             WORKSPACE_SETUP
+        } else if task.uses_preview_overlay() {
+            WORKSPACE_PREVIEW_OVERLAY
         } else if task.is_preview() {
             WORKSPACE_PREVIEW
         } else if task.uses_environment_overlay() {
@@ -715,7 +718,11 @@ fn append_field(body: &mut Vec<u8>, value: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn read_frame(stream: &mut impl Read, limit: usize, deadline: Option<Instant>) -> Result<Vec<u8>> {
+pub(super) fn read_frame(
+    stream: &mut impl Read,
+    limit: usize,
+    deadline: Option<Instant>,
+) -> Result<Vec<u8>> {
     let mut prefix = [0; PREFIX_BYTES];
     read_exact_retry(stream, &mut prefix, deadline, GuestTaskReadField::FrameLength)?;
     let observed = u32::from_be_bytes(prefix);

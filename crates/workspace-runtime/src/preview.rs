@@ -3,7 +3,7 @@ use std::fs::File;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use agents::microvm::preview::PreviewVmOwnership;
@@ -27,15 +27,23 @@ use shared_types::preview::{
 };
 use shared_types::preview_backend::PreviewBackend;
 use shared_types::preview_images::PreviewImagesState;
+use shared_types::preview_services::{
+    PREVIEW_SERVICES_VM_DISK_BYTES, PREVIEW_SERVICES_VM_MEMORY_BYTES,
+};
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
 use store::{LocalDirectoryPath, RecordId, SqlStore, StoredPreviewPlace};
 use tokio::sync::{OnceCell, watch};
 
 use crate::blocking::run_blocking;
+use crate::guest_layers::{BASE_LAYER_NAME, NIX_BUILDER_LAYER_NAME};
 use crate::jobs::{GitOperationKind, GitScheduler, mutation_submission_job, named_job_for_scope};
 use crate::preview_guest_layers::{PreviewGuestLayers, UnavailableGuestLayers};
+use crate::preview_images::preview_image_plan;
 use crate::preview_preflight::{PreviewHostPaths, preview_preflight};
 use crate::preview_routes::{PreviewFileRoutes, RouteIndex};
+use crate::preview_service_start::{
+    NativeServiceStarter, PreviewServiceStarter, UnavailableServiceStarter,
+};
 use crate::repository_scope::{RepositoryScope, repository_identity_from_directory};
 
 const BACKEND_WHILE_RUNNING: &str =
@@ -44,6 +52,7 @@ const INVALID_REQUEST: &str = "invalid preview request";
 const PREVIEW_REPOSITORY_JOB: &str = "preview-repository";
 const PREVIEW_ROUTE_JOB: &str = "preview-route-index";
 const PREVIEW_PLACE_OPERATION: &str = "preview-place";
+const SERVICE_LAYERS: [&str; 2] = [BASE_LAYER_NAME, NIX_BUILDER_LAYER_NAME];
 const MAX_CACHED_ROUTE_INDEXES: usize = 4;
 pub const PREVIEW_LIVENESS_UNKNOWN: &str =
     "preview guest liveness cannot be proven; resources were retained";
@@ -320,6 +329,7 @@ pub struct PreviewService {
     repository_scope: Option<Arc<RepositoryScope>>,
     scheduler: Option<GitScheduler>,
     guest_layers: Arc<dyn PreviewGuestLayers>,
+    service_starter: Arc<dyn PreviewServiceStarter>,
 }
 
 type RouteIndexes = VecDeque<(RouteIndexKey, Arc<OnceCell<RouteIndex>>)>;
@@ -449,6 +459,15 @@ impl PreviewService {
         guest_layers: Arc<dyn PreviewGuestLayers>,
         install_gateways: Arc<InstallGatewayFactory>,
     ) -> Self {
+        let service_starter: Arc<dyn PreviewServiceStarter> = match resource_dir {
+            Some(resources) => Arc::new(NativeServiceStarter {
+                data_dir: app_data_dir.to_path_buf(),
+                resource_dir: resources.to_path_buf(),
+                store: Arc::clone(&store),
+                install_gateways: Arc::clone(&install_gateways),
+            }),
+            None => Arc::new(UnavailableServiceStarter),
+        };
         let launcher = Arc::new(ReloadingPreviewLauncher {
             paths: PreviewHostPaths {
                 app_data: app_data_dir.to_path_buf(),
@@ -457,6 +476,12 @@ impl PreviewService {
             install_gateways,
         });
         Self::with_launcher_and_clock(store, launcher, Arc::new(SystemPreviewClock), guest_layers)
+            .with_service_starter(service_starter)
+    }
+
+    pub fn with_service_starter(mut self, starter: Arc<dyn PreviewServiceStarter>) -> Self {
+        self.service_starter = starter;
+        self
     }
 
     async fn provision_guest_layers(&self, proposal: &PreviewProposal) -> Result<()> {
@@ -847,6 +872,7 @@ impl PreviewService {
             repository_scope: None,
             scheduler: None,
             guest_layers: Arc::new(UnavailableGuestLayers),
+            service_starter: Arc::new(UnavailableServiceStarter),
         }
     }
 
@@ -877,6 +903,7 @@ impl PreviewService {
             repository_scope: None,
             scheduler: None,
             guest_layers,
+            service_starter: Arc::new(UnavailableServiceStarter),
         }
     }
 
@@ -1893,6 +1920,24 @@ impl PreviewService {
                 return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
             }
         }
+        let planned = match &proposal.backend {
+            Some(_) => None,
+            None => {
+                let identity = request.identity.clone();
+                preview_image_plan(self, &request.repository_path, identity).await?
+            }
+        };
+        let services = match planned {
+            Some(plan) => {
+                self.guest_layers.ensure(&SERVICE_LAYERS).await?;
+                let directory = proposal.project_root.clone();
+                match self.service_starter.prepare(&plan, directory).await? {
+                    Ok(services) => Some(services),
+                    Err(reason) => return Ok(PreviewStartOutcome::Unavailable(reason)),
+                }
+            }
+            None => None,
+        };
         let session = {
             let mut live = self.live.lock().map_err(|_| state_error())?;
             if stopped.has_changed().map_err(|_| state_error())? {
@@ -2037,15 +2082,27 @@ impl PreviewService {
             self.discard_preparation(session, workspace, PreviewStopReason::Cancelled)?;
             return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
         }
-        let directory = workspace.path().join(&launch_proposal.project_root);
+        let (directory, limits) = match &services {
+            Some(_) => (
+                workspace.path().to_path_buf(),
+                PreviewGuestLimits {
+                    memory_bytes: PREVIEW_SERVICES_VM_MEMORY_BYTES,
+                    disk_bytes: PREVIEW_SERVICES_VM_DISK_BYTES,
+                    ..PreviewGuestLimits::default()
+                },
+            ),
+            None => (
+                workspace.path().join(&launch_proposal.project_root),
+                PreviewGuestLimits::default(),
+            ),
+        };
         let launch_project_root = launch_proposal.project_root.clone();
         let launcher = Arc::clone(&self.launcher);
         let store = Arc::clone(&self.store);
         let launch_identity = session.identity.clone();
         let launch_generation = session.generation;
         let live_sessions = Arc::clone(&self.live);
-        let failed_output = Arc::new(OnceLock::new());
-        let output_sink = Arc::clone(&failed_output);
+        let output_sink = self.clone();
         let launched = tokio::task::spawn_blocking(move || {
             let held =
                 File::open(&directory).map_err(|error| Error::Ipc { detail: error.to_string() })?;
@@ -2060,7 +2117,8 @@ impl PreviewService {
                     readiness: &launch_proposal.readiness,
                     egress_hosts: &launch_proposal.egress_hosts,
                     backend: launch_proposal.backend.as_ref(),
-                    limits: PreviewGuestLimits::default(),
+                    limits,
+                    services: services.as_ref(),
                     stopped: &|| {
                         live_sessions.lock().is_ok_and(|live| {
                             matches!(
@@ -2069,8 +2127,10 @@ impl PreviewService {
                             )
                         })
                     },
-                    failed_output: &|bytes| {
-                        output_sink.get_or_init(|| bytes);
+                    output: &|bytes| {
+                        if let Err(error) = output_sink.push_logs(&launch_identity, vec![bytes]) {
+                            tracing::error!(%error, "preview output was not kept");
+                        }
                     },
                 },
                 &|ownership| {
@@ -2105,9 +2165,6 @@ impl PreviewService {
             Ok(guest) => guest,
             Err(error) => {
                 let mut live = self.live.lock().map_err(|_| state_error())?;
-                if let Some(output) = failed_output.get() {
-                    self.push_logs(&session.identity, vec![output.clone()])?;
-                }
                 let cancelled = match live.remove(&session.identity).ok_or_else(state_error)? {
                     PreviewWorkspace::Starting { cancelled } => cancelled,
                     _ => return Err(state_error()),
@@ -2147,6 +2204,7 @@ impl PreviewService {
                                     reason: MicroVmRefusal::PreviewInstallFailed,
                                     ..
                                 } => PreviewFailure::Install,
+                                Error::PreviewServiceFailed { .. } => PreviewFailure::Service,
                                 _ => PreviewFailure::Start,
                             }
                         })

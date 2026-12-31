@@ -25,8 +25,8 @@ const VOLUMES_PREFIX: &str = "volumes ";
 const HEALTHCHECK: &str = "health check";
 const STARTABLE: &str = "can start";
 const REFUSED_PREFIX: &str = "cannot start: ";
-pub const PREVIEW_SERVICES_NOT_STARTED: &str =
-    "Backend services are found but not started yet. A test backend can be set instead.";
+pub const PREVIEW_SERVICES_START: &str =
+    "Backend services start with the preview. A test backend set here replaces them.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -175,7 +175,7 @@ impl PreviewRecipe {
             lines.push(format!("{ENTRIES_PREFIX}{}", self.entries.join(", ")));
         }
         if self.services.iter().any(|service| !service.frontend) {
-            lines.push(PREVIEW_SERVICES_NOT_STARTED.to_owned());
+            lines.push(PREVIEW_SERVICES_START.to_owned());
         }
         lines.extend(self.unreadable.iter().map(|file| format!("{UNREADABLE_PREFIX}{file}")));
         lines

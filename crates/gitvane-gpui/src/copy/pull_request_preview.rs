@@ -48,6 +48,7 @@ pub const PREVIEW_FAILURE_INSTALL: &str = "The install command failed.";
 pub const PREVIEW_FAILURE_START: &str = "The start command failed.";
 pub const PREVIEW_FAILURE_READINESS: &str = "The preview never became ready.";
 pub const PREVIEW_FAILURE_GUEST: &str = "The preview guest failed.";
+pub const PREVIEW_FAILURE_SERVICE: &str = "A backend service did not start; the log names it.";
 pub const PREVIEW_FAILURE_CLEANUP: &str = "The preview could not be cleaned up.";
 pub const PREVIEW_FAILURE_UNKNOWN: &str = "The preview failed for an unknown reason.";
 pub const PREVIEW_UNAVAILABLE_REPOSITORY: &str = "The repository is no longer available.";
@@ -92,6 +93,10 @@ pub const PREVIEW_CHECKOUT_COMMANDS: &str =
 pub const PREVIEW_CHECKOUT_APPROVAL_REQUIRED: &str = "These commands are not from this revision: they come from your checkout or your own edit. Approve them to start the preview.";
 pub const PREVIEW_FAILURE_TIME_LIMIT: &str = "The preview reached its time limit of 60 minutes.";
 pub const PREVIEW_UNAVAILABLE_STORAGE: &str = "Preview storage is unavailable.";
+pub const PREVIEW_UNAVAILABLE_SERVICE_IMAGES: &str =
+    "Download the images of the backend services first.";
+pub const PREVIEW_UNAVAILABLE_SERVICE_GUEST_IMAGE: &str =
+    "The installed guest image cannot run backend services; update it in Settings.";
 pub const PREVIEW_BUSY: &str = "A preview is already in progress";
 pub const PREVIEW_OPEN_FAILED: &str = "Could not open the preview";
 pub const PREVIEW_APPROVE_FAILED: &str = "Could not approve the preview configuration";

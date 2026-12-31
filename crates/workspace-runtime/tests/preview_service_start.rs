@@ -1,0 +1,68 @@
+use serde_json::{Value, json};
+use shared_types::preview_services::{
+    PreviewDependencyCondition, PreviewPlanDependency, PreviewPlanHealthcheck, PreviewPlanMount,
+    PreviewPlanPort, PreviewPlanService, PreviewPlanSource, PreviewPlanValue,
+};
+use workspace_runtime::preview_service_start::guest_service_plan;
+
+fn value(text: &str) -> PreviewPlanValue {
+    PreviewPlanValue::new(text.to_owned())
+}
+
+fn database() -> PreviewPlanService {
+    PreviewPlanService {
+        name: "db".to_owned(),
+        aliases: vec!["database".to_owned()],
+        image: "postgres:16".to_owned(),
+        entrypoint: None,
+        command: None,
+        environment: vec![("POSTGRES_DB".to_owned(), value("app"))],
+        working_directory: None,
+        user: None,
+        depends_on: vec![PreviewPlanDependency {
+            service: "unsupported".to_owned(),
+            condition: PreviewDependencyCondition::Healthy,
+        }],
+        healthcheck: Some(PreviewPlanHealthcheck {
+            test: vec![value("CMD-SHELL"), value("pg_isready")],
+            interval_millis: Some(1500),
+            timeout_millis: None,
+            start_period_millis: None,
+            retries: None,
+        }),
+        ports: Vec::<PreviewPlanPort>::new(),
+        mounts: vec![PreviewPlanMount {
+            source: PreviewPlanSource::Repository("seed".to_owned()),
+            target: "/seed".to_owned(),
+            read_only: true,
+        }],
+        networks: Vec::new(),
+        memory_bytes: None,
+    }
+}
+
+#[test]
+fn the_image_fills_what_the_compose_file_leaves_open() {
+    let image = json!({"config": {
+        "Entrypoint": ["docker-entrypoint.sh"],
+        "Cmd": ["postgres"],
+        "Env": ["PGDATA=/var/lib/postgresql/data", "POSTGRES_DB=image"],
+        "ExposedPorts": {"5432/tcp": {}},
+        "StopSignal": "SIGINT",
+    }});
+    let service = database();
+    let plan = guest_service_plan(&[(&service, image)]).expect("plan");
+    let plan: Value = serde_json::from_slice(&plan).expect("JSON");
+    let planned = &plan["services"][0];
+    assert_eq!(planned["arguments"], json!(["docker-entrypoint.sh", "postgres"]));
+    assert_eq!(planned["environment"]["POSTGRES_DB"], "app");
+    assert_eq!(planned["environment"]["PGDATA"], "/var/lib/postgresql/data");
+    assert_eq!(planned["directory"], "/");
+    assert_eq!(planned["ports"], json!([{"container": 5432, "published": 0}]));
+    assert_eq!(planned["health"]["arguments"], json!(["/bin/sh", "-c", "pg_isready"]));
+    assert_eq!(planned["health"]["interval"], 2);
+    assert_eq!(planned["after"], json!([]));
+    assert_eq!(planned["mounts"][0]["kind"], "workspace");
+    assert_eq!(planned["mounts"][0]["writable"], false);
+    assert_eq!(planned["stopSignal"], "SIGINT");
+}

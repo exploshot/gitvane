@@ -41,8 +41,8 @@ let
   codex = pkgsUnstable.codex;
   accountDiskContract = 1;
   keyedProgramsContract = 1;
-  antigravityHome = "/run/gitvane/antigravity-home";
-  accountHomes = [ "/run/gitvane/claude" "/run/gitvane/codex" antigravityHome ];
+  accountHomes = [ "/run/gitvane/claude" "/run/gitvane/codex" "/run/gitvane/antigravity-home" ];
+  antigravityHome = lib.last accountHomes;
   # Google's terms forbid shipping agy, the host supplies it
   antigravity = pkgs.writeScriptBin "agy" ''
     #!${busybox}/bin/sh

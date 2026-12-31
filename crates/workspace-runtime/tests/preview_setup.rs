@@ -5,11 +5,13 @@ use git_fixtures::{commit_files, signature};
 use shared_types::preview::PreviewConfigurationOutcome;
 use shared_types::preview_recipe::PreviewRecipe;
 use shared_types::preview_services::PreviewServiceRefusal;
+use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
 use shared_types::repository_configuration::ResolutionContext;
-use store::{StoredPreviewSetup, open_app_sql_store};
+use store::{PREVIEW_SETUP_LIMIT, StoredPreviewSetup, open_app_sql_store};
 use workspace_runtime::preview::forget_preview_places;
 use workspace_runtime::preview_configuration::preview_configuration;
 use workspace_runtime::preview_setup::{PreviewSetupChoices, PreviewValueStore, creatable_value};
+use workspace_runtime::repository_scope::repository_identity_from_directory;
 
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const COMPOSE: &str = "services:\n  db:\n    image: postgres:18\n  api:\n    image: shop-local:latest\n    environment:\n      KEY: ${SIGNING_KEY:?set it}\n";
@@ -101,16 +103,64 @@ impl PreviewValueStore for RemovedValues {
     }
 }
 
+fn kept_setup(repository_path: &str, repository_identity: &str) -> StoredPreviewSetup {
+    StoredPreviewSetup {
+        repository_path: repository_path.to_owned(),
+        repository_identity: repository_identity.to_owned(),
+        created_values: ["DB_PASSWORD".to_owned()].into(),
+        ..StoredPreviewSetup::default()
+    }
+}
+
+#[tokio::test]
+async fn kept_values_stay_until_the_last_checkout_is_removed() {
+    let data = tempfile::tempdir().expect("data");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let (directory, repository) = fixture();
+    commit_files(&repository, &FILES, &signature("Preview Fixture", "preview@example.test"));
+    let linked = data.path().join("linked");
+    repository.worktree("linked", &linked, None).expect("worktree");
+    let paths = [directory.path(), linked.as_path()].map(|path| path.display().to_string());
+    let common = git_engine::repository_identity(&paths[0]).expect("common directory");
+    let identity = repository_identity_from_directory(&common).expect("identity");
+    store.keep_preview_setup(&kept_setup(&paths[0], identity.as_str())).expect("kept");
+    let values = Arc::new(RemovedValues::default());
+    let listed = |path: &String| RecentRepositoryEntry {
+        path: path.clone(),
+        opened_at: 1,
+        availability: None,
+        remote: None,
+    };
+    for (removed, left) in [(&paths[0], vec![listed(&paths[1])]), (&paths[1], Vec::new())] {
+        let last = left.is_empty();
+        store
+            .replace_recent_repositories(RecentRepositoryProfile::Release, left)
+            .await
+            .expect("listed");
+        let kept: Arc<dyn PreviewValueStore> = values.clone();
+        forget_preview_places(Arc::clone(&store), kept, removed.clone()).await.expect("forgotten");
+        assert_eq!(values.0.lock().expect("removed").len(), usize::from(last));
+        let setup = store.preview_setup(identity.as_str()).expect("read");
+        assert_eq!(setup.map(|held| held.repository_path), (!last).then(|| paths[1].clone()));
+    }
+}
+
+#[test]
+fn a_setup_over_the_limit_is_handed_back() {
+    let data = tempfile::tempdir().expect("data");
+    let store = open_app_sql_store(data.path()).expect("store");
+    let keep = |index: usize| {
+        store.keep_preview_setup(&kept_setup("/kept", &index.to_string())).expect("kept")
+    };
+    assert!((0..PREVIEW_SETUP_LIMIT).all(|index| keep(index).is_empty()));
+    assert_eq!(keep(PREVIEW_SETUP_LIMIT), [kept_setup("/kept", "0")]);
+}
+
 #[tokio::test]
 async fn removing_a_repository_removes_its_kept_values() {
     let data = tempfile::tempdir().expect("data");
     let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
-    let setup = StoredPreviewSetup {
-        repository_path: "/gone".to_owned(),
-        repository_identity: "gone".to_owned(),
-        created_values: ["DB_PASSWORD".to_owned()].into(),
-        ..StoredPreviewSetup::default()
-    };
+    let setup = kept_setup("/gone", "gone");
     store.keep_preview_setup(&setup).expect("kept");
     let values = Arc::new(RemovedValues::default());
     let kept: Arc<dyn PreviewValueStore> = values.clone();

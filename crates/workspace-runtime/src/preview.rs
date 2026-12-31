@@ -30,8 +30,9 @@ use shared_types::preview_images::PreviewImagesState;
 use shared_types::preview_services::{
     PREVIEW_SERVICES_VM_DISK_BYTES, PreviewPlanValue, preview_services_vm_memory_bytes,
 };
+use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
-use store::{LocalDirectoryPath, RecordId, SqlStore, StoredPreviewPlace};
+use store::{LocalDirectoryPath, RecordId, SqlStore, StoredPreviewPlace, StoredPreviewSetup};
 use tokio::sync::{OnceCell, watch};
 
 use crate::agent_run_microvm::LayerBuildStopped;
@@ -387,14 +388,33 @@ pub async fn forget_preview_places(
     values: Arc<dyn PreviewValueStore>,
     repository_path: String,
 ) -> Result<()> {
+    let mut listed = Vec::new();
+    for profile in [
+        RecentRepositoryProfile::Release,
+        RecentRepositoryProfile::Development,
+        RecentRepositoryProfile::E2e,
+    ] {
+        listed.extend(store.list_recent_repositories(profile).await?);
+    }
     run_blocking(PREVIEW_PLACE_OPERATION, move || {
         let identity = identity_of_present_repository(&repository_path);
         let named = identity.as_ref().ok().and_then(Option::as_deref);
         store.forget_preview_places(&repository_path, named)?;
-        for holder in store.preview_value_holders(&repository_path, named)? {
-            values.remove(&holder)?;
+        for setup in store.preview_setups_of(&repository_path, named)? {
+            let other_checkout = listed.iter().find(|entry| {
+                identity_of_present_repository(&entry.path)
+                    .is_ok_and(|held| held.as_ref() == Some(&setup.repository_identity))
+            });
+            if let Some(entry) = other_checkout {
+                let repository_path = entry.path.clone();
+                store.keep_preview_setup(&StoredPreviewSetup { repository_path, ..setup })?;
+                continue;
+            }
+            if setup.holds_values() {
+                values.remove(&setup.repository_identity)?;
+            }
+            store.forget_preview_setup(&setup.repository_identity)?;
         }
-        store.forget_preview_setups(&repository_path, named)?;
         identity.map(|_| ())
     })
     .await

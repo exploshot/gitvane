@@ -392,7 +392,11 @@ impl PreviewService {
         if change.release || change.create_values || supplied {
             stored.released_to.insert(identity.pull_request_id.clone());
         }
-        self.store().keep_preview_setup(&stored)?;
+        for dropped in self.store().keep_preview_setup(&stored)? {
+            if dropped.holds_values() {
+                self.values.remove(&dropped.repository_identity)?;
+            }
+        }
         self.propose_again(repository_path, identity).await?;
         self.setup(repository_path, identity).await
     }

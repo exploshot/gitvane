@@ -26,6 +26,10 @@ impl StoredPreviewSetup {
         self.repository_path == repository_path
             || repository_identity == Some(self.repository_identity.as_str())
     }
+
+    pub fn holds_values(&self) -> bool {
+        !self.created_values.is_empty() || !self.taken_values.is_empty()
+    }
 }
 
 impl SqlStore {
@@ -36,47 +40,48 @@ impl SqlStore {
         }))
     }
 
-    pub fn keep_preview_setup(&self, setup: &StoredPreviewSetup) -> Result<()> {
+    pub fn keep_preview_setup(
+        &self,
+        setup: &StoredPreviewSetup,
+    ) -> Result<Vec<StoredPreviewSetup>> {
         self.edit_preview_setups(|setups| {
             setups.retain(|held| held.repository_identity != setup.repository_identity);
             setups.push(setup.clone());
-            setups.drain(..setups.len().saturating_sub(PREVIEW_SETUP_LIMIT));
+            setups.drain(..setups.len().saturating_sub(PREVIEW_SETUP_LIMIT)).collect()
         })
     }
 
-    pub fn preview_value_holders(
+    pub fn preview_setups_of(
         &self,
         repository_path: &str,
         repository_identity: Option<&str>,
-    ) -> Result<Vec<String>> {
+    ) -> Result<Vec<StoredPreviewSetup>> {
         let record = self.durable().get(&PREVIEW_SETUPS, &RecordKey::new())?;
         Ok(record
             .into_iter()
             .flat_map(|record| record.value)
             .filter(|held| held.belongs_to(repository_path, repository_identity))
-            .filter(|held| !held.created_values.is_empty() || !held.taken_values.is_empty())
-            .map(|held| held.repository_identity)
             .collect())
     }
 
-    pub fn forget_preview_setups(
-        &self,
-        repository_path: &str,
-        repository_identity: Option<&str>,
-    ) -> Result<()> {
+    pub fn forget_preview_setup(&self, repository_identity: &str) -> Result<()> {
         self.edit_preview_setups(|setups| {
-            setups.retain(|held| !held.belongs_to(repository_path, repository_identity));
+            setups.retain(|held| held.repository_identity != repository_identity);
         })
     }
 
-    fn edit_preview_setups(&self, edit: impl Fn(&mut Vec<StoredPreviewSetup>)) -> Result<()> {
+    fn edit_preview_setups<T>(
+        &self,
+        edit: impl Fn(&mut Vec<StoredPreviewSetup>) -> T,
+    ) -> Result<T> {
         self.durable().update(|snapshot, writes| {
             let mut setups = match snapshot.get(&PREVIEW_SETUPS, &RecordKey::new())? {
                 Some(record) => record.value,
                 None => Vec::new(),
             };
-            edit(&mut setups);
-            writes.put(&PREVIEW_SETUPS, &RecordKey::new(), &setups)
+            let edited = edit(&mut setups);
+            writes.put(&PREVIEW_SETUPS, &RecordKey::new(), &setups)?;
+            Ok(edited)
         })
     }
 }

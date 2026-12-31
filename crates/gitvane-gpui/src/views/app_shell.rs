@@ -938,7 +938,8 @@ impl AppShell {
         .detach();
         cx.subscribe(&agents, |this, _, event: &AgentTerminalRequested, cx| {
             let name = Some(event.name.clone());
-            this.open_terminal_at(&event.repository, event.directory.clone(), name, cx)
+            this.open_terminal_at(&event.repository, event.directory.clone(), name, cx);
+            this.sync_terminal_footer(cx)
         })
         .detach();
         cx.subscribe(&agents, |this, _, event: &AgentAttachedTerminalOpened, cx| {

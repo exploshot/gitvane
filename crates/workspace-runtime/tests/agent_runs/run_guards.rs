@@ -888,3 +888,45 @@ async fn the_hold_of_a_killed_process_does_not_keep_the_run() {
     kill(holder);
     assert_resume_passes_the_hold(&fixture.services, &paused).await;
 }
+
+fn without_history(fixture: &Fixture) -> RunServices {
+    let file = fixture._scratch.path().join("not-a-folder");
+    std::fs::write(&file, []).expect("plain file");
+    fixture.services.clone().with_history_root(file)
+}
+
+#[tokio::test]
+async fn a_cancel_refused_by_the_hold_leaves_the_hold() {
+    let fixture = fixture().await;
+    let paused = paused_host_run(&fixture).await.run;
+    let other = second_services(&fixture);
+    let taken = fixture.services.take_over(paused.run_id, paused.revision).await.expect("taken");
+
+    for services in [&fixture.services, &other] {
+        let refused = services.cancel(taken.run_id, taken.revision).await;
+        assert!(
+            matches!(refused, Err(Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } })),
+            "{refused:?}"
+        );
+        assert_resume_refused_for_a_person(services, &taken).await;
+    }
+
+    fixture.services.give_back(taken.run_id).expect("given back");
+    let cancelled = other.cancel(taken.run_id, taken.revision).await.expect("cancelled");
+    assert_eq!(cancelled.state, RunState::Cancelled);
+}
+
+#[tokio::test]
+async fn a_failed_take_over_gives_back_only_its_own_hold() {
+    let fixture = fixture().await;
+    let paused = paused_host_run(&fixture).await.run;
+    let failing = without_history(&fixture);
+
+    assert!(failing.take_over(paused.run_id, paused.revision).await.is_err());
+    assert_resume_passes_the_hold(&second_services(&fixture), &paused).await;
+
+    let paused = paused_host_run(&fixture).await.run;
+    fixture.services.take_over(paused.run_id, paused.revision).await.expect("taken");
+    assert!(failing.take_over(paused.run_id, paused.revision).await.is_err());
+    assert_resume_refused_for_a_person(&second_services(&fixture), &paused).await;
+}

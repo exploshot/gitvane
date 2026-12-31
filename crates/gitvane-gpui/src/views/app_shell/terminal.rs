@@ -236,7 +236,7 @@ impl AppShell {
         }
         if let Some(agents) = &self.agents {
             let writers = self.terminal.tabs.writers();
-            agents.update(cx, |agents, _| agents.set_terminal_writers(writers));
+            agents.update(cx, |agents, cx| agents.set_terminal_writers(writers, cx));
         }
         let has_tabs = !self.terminal.tabs.is_empty();
         let unavailable = self.terminal_unavailable_reason();

@@ -590,9 +590,14 @@ impl AgentRunBackend {
     }
 
     pub fn take_over(&self, run_id: AgentRunId, revision: u64) -> RuntimeFuture<AgentRun> {
-        self.with_services(
-            move |services| async move { services.take_over(run_id, revision).await },
-        )
+        self.with_services(move |services| async move {
+            let paused = run_host::pause(&services, run_id, revision, |_| Ok(())).await?;
+            services.take_over(run_id, paused.revision).await
+        })
+    }
+
+    pub fn give_back(&self, run_id: AgentRunId) -> RuntimeFuture<()> {
+        self.with_services(move |services| async move { services.give_back(run_id) })
     }
 
     pub fn watch_output(&self, run_id: AgentRunId, size: GridSize) -> RuntimeFuture<Session> {
@@ -626,7 +631,6 @@ impl AgentRunBackend {
 
     pub fn cancel(&self, run_id: AgentRunId, revision: u64) -> RuntimeFuture<AgentRun> {
         self.with_services(move |services| async move {
-            services.give_back(run_id)?;
             run_host::cancel(&services, run_id, revision, |_| Ok(())).await
         })
     }

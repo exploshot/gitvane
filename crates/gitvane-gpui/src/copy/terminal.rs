@@ -122,7 +122,7 @@ pub const TERMINAL_WATCH_ENDED: &str = "The run stopped writing";
 pub const TERMINAL_RUN_TAKEN_OVER: &str =
     "The run was taken over in a GitVane terminal. Resume it there";
 pub const TERMINAL_CLOSE_BEFORE_GIVING_BACK: &str =
-    "Close the terminal tabs in this run's folder, then resume";
+    "Close the terminal tabs in this run's folder first";
 
 pub fn terminal_error_message(error: &Error) -> &'static str {
     let Error::Terminal { reason } = error else {

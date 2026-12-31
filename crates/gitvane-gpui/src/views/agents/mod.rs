@@ -1,7 +1,7 @@
 use crate::element_ids;
 use crate::messages::{
-    MessageCentre, MessageKey, MessageKind, MessageSeverity, dismiss_group, escape_control,
-    failure_detail, failure_note, guest_image_refused, push_severity,
+    MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task, dismiss_group,
+    escape_control, failure_detail, failure_note, guest_image_refused, push_severity,
 };
 use crate::views::bind;
 use std::cell::Cell;
@@ -143,6 +143,7 @@ pub struct AgentsView {
     calls_in_flight: bool,
     run_log: RunLogPane,
     terminal_writers: TerminalWriters,
+    held_runs: Vec<(AgentRunId, PathBuf)>,
     flow_runs_scroll: ScrollHandle,
     runs_scroll: ScrollHandle,
     repository: Option<PathBuf>,
@@ -212,6 +213,7 @@ impl AgentsView {
             calls_in_flight: false,
             run_log: RunLogPane::new(),
             terminal_writers: TerminalWriters::default(),
+            held_runs: Vec::new(),
             flow_runs_scroll: ScrollHandle::new(),
             runs_scroll: ScrollHandle::new(),
             repository: None,
@@ -462,6 +464,7 @@ impl AgentsView {
             self.refresh_changed_runs(cx);
         }
         self.refresh_waiting_calls(cx);
+        self.release_unused_holds(cx);
         if self.shown && self.runs.active_count() > 0 {
             self.load_latest_output(cx);
             cx.notify();
@@ -974,13 +977,16 @@ impl AgentsView {
         self.runs.close_window();
         self.channels.model.drop_grant(run_id);
         let work = self.runs_backend.take_over(run_id, revision);
-        self.runs_job(
+        let held = (run_id, directory.clone());
+        self.runs_job_settling(
             RunsJob::new(
                 Some(copy::JOB_TAKING_OVER_RUN),
                 copy::AGENT_RUNS_TAKE_OVER_FAILED,
                 element_ids::AGENT_RUNS_CONTROL_GROUP,
             ),
+            JobTracking::finished(),
             work,
+            move |view| view.held_runs.push(held),
             move |view, run, cx| {
                 view.runs.apply_run(run);
                 if view.selected_run_id() == Some(run_id) {
@@ -992,8 +998,32 @@ impl AgentsView {
         );
     }
 
-    pub(crate) fn set_terminal_writers(&mut self, writers: TerminalWriters) {
+    pub(crate) fn set_terminal_writers(
+        &mut self,
+        writers: TerminalWriters,
+        cx: &mut Context<Self>,
+    ) {
         self.terminal_writers = writers;
+        self.release_unused_holds(cx);
+    }
+
+    fn release_unused_holds(&mut self, cx: &mut Context<Self>) {
+        let writers = &self.terminal_writers;
+        let (kept, ended): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held_runs)
+            .into_iter()
+            .partition(|(_, folder)| writers.write_in(folder));
+        self.held_runs = kept;
+        for (run_id, _) in ended {
+            let work = self.runs_backend.give_back(run_id);
+            let messages = self.messages.clone();
+            cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
+                if let Err(error) = work.await {
+                    let detail = Some(error.to_string());
+                    deliver_from_task(&messages, copy::AGENT_RUNS_CONTROL_FAILED, detail, cx);
+                }
+            })
+            .detach();
+        }
     }
 
     fn person_writes_in_run(&self, run_id: AgentRunId) -> bool {
@@ -1076,7 +1106,7 @@ impl AgentsView {
     }
 
     fn run_control(&mut self, (run_id, revision, control): ControlRequest, cx: &mut Context<Self>) {
-        if matches!(control, RunControl::Resume | RunControl::CheckInbox)
+        if matches!(control, RunControl::Resume | RunControl::CheckInbox | RunControl::Cancel)
             && self.person_writes_in_run(run_id)
         {
             return self.warn(copy::TERMINAL_CLOSE_BEFORE_GIVING_BACK.to_owned(), cx);

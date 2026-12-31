@@ -85,9 +85,9 @@ impl RunServices {
         if run.state != RunState::Paused {
             return Err(terminal_refusal(TerminalError::RunNotReady));
         }
-        self.hold_run_folder(&record).await?;
+        let taken_here = self.hold_run_folder(&record).await?;
         let recorded = self.record_take_over(history, run_id).await;
-        if recorded.is_err() {
+        if taken_here && recorded.is_err() {
             self.give_back(run_id)?;
         }
         recorded
@@ -102,10 +102,10 @@ impl RunServices {
         Ok(run)
     }
 
-    async fn hold_run_folder(&self, record: &AgentRunRecord) -> Result<()> {
+    async fn hold_run_folder(&self, record: &AgentRunRecord) -> Result<bool> {
         let run_id = record.run.run_id;
         if self.taken_over.lock().map_err(|_| persistence())?.contains_key(&run_id) {
-            return Ok(());
+            return Ok(false);
         }
         let mut attempts = 1;
         let mut permit = loop {
@@ -122,7 +122,7 @@ impl RunServices {
         };
         permit.release_checkout_coordination().map_err(|_| persistence())?;
         self.taken_over.lock().map_err(|_| persistence())?.insert(run_id, permit);
-        Ok(())
+        Ok(true)
     }
 
     pub fn give_back(&self, run_id: AgentRunId) -> Result<()> {

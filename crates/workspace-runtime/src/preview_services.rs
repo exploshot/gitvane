@@ -11,9 +11,9 @@ use shared_types::preview_recipe::{
 use shared_types::preview_services::{
     MAX_PREVIEW_PLAN_ENTRIES, MAX_PREVIEW_PLAN_VALUE_BYTES, MAX_PREVIEW_PUBLISHED_PORTS,
     PreviewDependencyCondition, PreviewPlanBuild, PreviewPlanDependency, PreviewPlanFrontend,
-    PreviewPlanHealthcheck, PreviewPlanMount, PreviewPlanPart, PreviewPlanPort,
-    PreviewPlanService, PreviewPlanSource, PreviewPlanValue, PreviewServiceLimits,
-    PreviewServicePlan, PreviewServiceRefusal as Refusal,
+    PreviewPlanHealthcheck, PreviewPlanMount, PreviewPlanPart, PreviewPlanPort, PreviewPlanService,
+    PreviewPlanSource, PreviewPlanValue, PreviewServiceLimits, PreviewServicePlan,
+    PreviewServiceRefusal as Refusal,
 };
 
 use crate::preview::host_total_memory_bytes;

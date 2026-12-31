@@ -8,7 +8,7 @@ use shared_types::agent_runtime::{RunKind, RunState, WorktreeDisposition};
 use shared_types::guest_manifest::decode_guest_manifest;
 use std::{fs, path::Path};
 use workspace_runtime::agent_run_microvm::{
-    MicroVmBundle, configured_resource_limits, prepare_service_run,
+    MicroVmBundle, builder_output_tail, configured_resource_limits, prepare_service_run,
 };
 use workspace_runtime::guest_layers::{host_architecture, pinned_artifact};
 
@@ -244,4 +244,16 @@ async fn account_sign_in_run_is_prepared_up_to_the_guest_start() {
     drop(prepared);
     assert!(!identity.canonical_path.exists());
     assert!(!Path::new(&checkout).exists());
+}
+
+#[test]
+fn a_failed_layer_build_keeps_only_cleaned_last_lines() {
+    let mut output = "early line\n".repeat(1000);
+    output.push_str("\u{1b}[31merror:\u{1b}[0m the group '\u{202e}nixbld' does not exist\n\n");
+    let tail = builder_output_tail(output.as_bytes()).expect("tail");
+
+    assert!(tail.ends_with("the group 'nixbld' does not exist"), "{tail}");
+    assert!(!tail.contains(['\u{1b}', '\u{202e}', '\n']), "{tail}");
+    assert_eq!(tail.split(" / ").count(), 8);
+    assert_eq!(builder_output_tail(b"\n \n").expect("empty"), "");
 }

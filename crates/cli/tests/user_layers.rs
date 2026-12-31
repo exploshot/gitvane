@@ -3,13 +3,13 @@ use serde_json::Value;
 use crate::common::{assert_failure, gv_in};
 
 #[test]
-fn missing_builder_pin_is_a_typed_gv_unavailable_result() {
+fn layer_build_outside_a_package_is_refused_as_not_packaged() {
     let fixture = crate::common::repository();
     let output =
         gv_in(&fixture.path, ["layer", "build", "tools", "--packages", "ripgrep", "--json"]);
-    assert_eq!(output.status.code(), Some(9));
+    assert_eq!(output.status.code(), Some(4));
     let json: Value = serde_json::from_slice(&output.stdout).expect("response");
-    assert_failure(&json, "microvm_guest_layer_unavailable", "unavailable");
+    assert_failure(&json, "microvm_refused", "refused");
 }
 
 #[test]

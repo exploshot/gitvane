@@ -84,6 +84,10 @@ pub fn locate_installed_worker_backend(
         .transpose()
 }
 
+pub fn unpackaged_refusal() -> Error {
+    Error::MicroVmRefused { stage: MicroVmStage::Artifact, reason: UNPACKAGED_REFUSAL }
+}
+
 pub fn discover_packaged_resource_directory() -> Result<Option<PathBuf>> {
     let executable = std::env::current_exe()
         .and_then(|executable| executable.canonicalize())

@@ -1481,6 +1481,9 @@ pub enum Error {
     )]
     GuestImageAccessDenied { accounts: String },
 
+    #[error("the guest layer build failed with exit code {exit_code}: {output}")]
+    GuestLayerBuildFailed { exit_code: i32, output: String },
+
     #[error("repository path '{}' is no longer available", path.display())]
     RepositoryPathUnavailable { path: PathBuf },
 

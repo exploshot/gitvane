@@ -1,3 +1,4 @@
+use crate::agent_runs::bounded_cli_stderr_tail;
 use crate::lease_gate::LeaseMutationAdmission;
 use crate::repository_leases::RepositoryLocalLeasePermit;
 use crate::repository_scope::{GrantSource, RepositoryScope, repository_identity_from_directory};
@@ -26,6 +27,7 @@ use shared_types::guest_artifact::GuestLayerFetch;
 use shared_types::guest_manifest::decode_guest_manifest;
 use shared_types::microvm::{GuestArchitecture, read_bounded_sha256};
 use shared_types::microvm::{SessionDescription, SessionEvent};
+use shared_types::text_safety::bounded_line;
 use shared_types::user_guest_layer::UserLayerBuildRequest;
 use shared_types::user_guest_layer::UserLayerBuildStage;
 use std::ffi::OsString;
@@ -81,6 +83,9 @@ const BUILDER_FLAKE_FLAG: &str = "--flake-ref";
 const BUILDER_LAYER_FILE: &str = "layer.squashfs";
 const BUILDER_MANIFEST_FILE: &str = "manifest.json";
 const BUILDER_SUCCESS_CODE: i32 = 0;
+const BUILDER_TAIL_LINES: usize = 8;
+const BUILDER_TAIL_LINE_CHARACTERS: usize = 300;
+const BUILDER_TAIL_SEPARATOR: &str = " / ";
 const BUILDER_TASK_REF_PREFIX: &str = "user-layer:";
 const ACCOUNT_TASK_REF_PREFIX: &str = "account-sign-in:";
 const BUILDER_FIRST_ATTEMPT: u64 = 0;
@@ -156,6 +161,22 @@ struct BuilderSessionRun<'a> {
     store: &'a SqlStore,
     max_runtime: Duration,
     progress: LayerBuildProgress,
+}
+
+pub fn builder_output_tail(output: &[u8]) -> Result<String> {
+    let Some(tail) = bounded_cli_stderr_tail(output)? else {
+        return Ok(String::new());
+    };
+    let mut lines: Vec<String> = tail
+        .as_str()
+        .lines()
+        .rev()
+        .map(|line| bounded_line(line, BUILDER_TAIL_LINE_CHARACTERS))
+        .filter(|line| !line.is_empty())
+        .take(BUILDER_TAIL_LINES)
+        .collect();
+    lines.reverse();
+    Ok(lines.join(BUILDER_TAIL_SEPARATOR))
 }
 
 pub struct ServiceRun {
@@ -393,7 +414,15 @@ impl MicroVmBundle {
         }
         .await;
         if let Err(error) = result {
-            finish_service_run(store.as_ref(), &mut record, false).await?;
+            let failure = RunFailure::Validation { reason: error.to_string() };
+            advance_builder_run(
+                store.as_ref(),
+                &mut record,
+                RunState::Failed,
+                RunStepKind::GuestExit,
+                Some(failure),
+            )
+            .await?;
             return Err(error);
         }
         Ok(BuiltUserLayerOutput { _lease: run_lease, _root: root, layer, manifest, store, record })
@@ -455,7 +484,11 @@ impl MicroVmBundle {
             (Ok(result), Ok(_)) => result,
         };
         if result.exit_code != BUILDER_SUCCESS_CODE {
-            return Err(artifact_error(MicroVmRefusal::GuestLayerUnavailable));
+            let said = if result.stderr.is_empty() { &result.stdout } else { &result.stderr };
+            return Err(Error::GuestLayerBuildFailed {
+                exit_code: result.exit_code,
+                output: builder_output_tail(said)?,
+            });
         }
         Ok(())
     }

@@ -4,7 +4,7 @@ use crate::reply::{Failure, Output, expect_variant, settle_live};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use clap::Subcommand;
-use shared_errors::{Error, JobCancellationCause, MicroVmRefusal, MicroVmStage};
+use shared_errors::{Error, JobCancellationCause};
 use shared_types::guest_artifact::GuestLayerFetch;
 use shared_types::user_guest_layer::UserLayerBuildRequest;
 use std::collections::HashSet;
@@ -137,7 +137,7 @@ pub async fn run(command: LayerCommand, global: &GlobalArgs) -> Result<Output, F
             )?;
             let resource_dir =
                 gitvane_core::agent_run_setup::discover_packaged_resource_directory()?
-                    .ok_or_else(resource_unavailable)?;
+                    .ok_or_else(gitvane_core::agent_run_setup::unpackaged_refusal)?;
             let status = gitvane_core::user_layers::build(&resource_dir, &root, request).await?;
             Output::new(BUILD_COMMAND, &status, user_layer_line(&status, "active"))
         }
@@ -443,13 +443,6 @@ fn user_layer_line(
     };
     let state = if status.incompatible { INCOMPATIBLE_LABEL } else { state };
     format!("{name}\t{state}\t{verification}\t{digest}\t{bytes}\n", name = status.name)
-}
-
-fn resource_unavailable() -> Error {
-    Error::MicroVmRefused {
-        stage: MicroVmStage::Artifact,
-        reason: MicroVmRefusal::GuestLayerUnavailable,
-    }
 }
 
 fn status_text(statuses: &[guest_layers::GuestLayerStatus]) -> String {

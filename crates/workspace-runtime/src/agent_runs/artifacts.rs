@@ -42,7 +42,7 @@ pub(super) fn bounded_cli_diagnostic(text: &str) -> Option<CliExitDiagnostic> {
     CliExitDiagnostic::try_from(bounded).ok()
 }
 
-pub(super) fn bounded_cli_stderr_tail(bytes: &[u8]) -> Result<Option<CliStderrTail>> {
+pub(crate) fn bounded_cli_stderr_tail(bytes: &[u8]) -> Result<Option<CliStderrTail>> {
     let text: String = String::from_utf8_lossy(bytes)
         .chars()
         .filter(|character| !character.is_control() || matches!(character, '\n' | '\t'))

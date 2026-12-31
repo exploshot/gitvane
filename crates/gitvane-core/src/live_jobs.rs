@@ -2,7 +2,7 @@ use crate::remote_connections::{
     self, HeadlessRemoteConnection, ReleaseTransportInputs, RemoteCloneFailure, RemoteWorkerFailure,
 };
 use crate::stack_submission_session::{clone_credentials, peer_store_opener};
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage, RemoteProtocolRefusal, Result};
+use shared_errors::{Error, RemoteProtocolRefusal, Result};
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
 };
@@ -227,7 +227,7 @@ impl LiveJobController {
                 request.validate()?;
                 let data = self.store_path.path()?;
                 let resource = crate::agent_run_setup::discover_daemon_resource_directory()?
-                    .ok_or_else(user_layer_unavailable)?;
+                    .ok_or_else(crate::agent_run_setup::unpackaged_refusal)?;
                 crate::user_layers::build(&resource, data, request)
                     .await
                     .map(LiveResult::UserLayerBuilt)
@@ -714,11 +714,4 @@ fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
 
 fn unavailable(reason: &'static str) -> Error {
     Error::ProcessStateUnavailable { state: reason, owner: CONTROLLER_OWNER }
-}
-
-fn user_layer_unavailable() -> Error {
-    Error::MicroVmRefused {
-        stage: MicroVmStage::Artifact,
-        reason: MicroVmRefusal::GuestLayerUnavailable,
-    }
 }

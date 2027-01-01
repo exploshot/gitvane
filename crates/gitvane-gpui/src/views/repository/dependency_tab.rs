@@ -701,6 +701,7 @@ impl RepositoryView {
             }
             DependencyAction::OpenRowMenu(key) => self.history_deps_mut().open_menu(key),
             DependencyAction::CloseRowMenu => self.history_deps_mut().close_menu(),
+            DependencyAction::ShowPlaces(key) => self.history_deps_mut().show_places(key),
             DependencyAction::CopyPackageUrl(key) => {
                 let model = self.history_deps_mut();
                 model.close_menu();

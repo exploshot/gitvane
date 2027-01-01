@@ -128,6 +128,7 @@ pub enum DependencyAction {
     MoveSelection(DependencyStep),
     OpenRowMenu(PackageId),
     CloseRowMenu,
+    ShowPlaces(PackageId),
     CopyPackageUrl(PackageId),
     RowPolicy(PackageId, PolicyKind),
     OpenPolicyForm(PolicyKind),
@@ -1720,6 +1721,7 @@ struct InventoryState {
     sort: DependencySort,
     group_toggles: BTreeSet<NeedGroup>,
     menu: Option<usize>,
+    places: Option<usize>,
     ref_menu: Option<(RefSide, Vec<String>)>,
     ref_search: CommandPalette,
     compare_selected: Option<usize>,
@@ -1827,7 +1829,8 @@ pub struct DependencyInventoryRowView {
     pub status_note: StatusNote,
     pub selected: bool,
     pub menu_open: bool,
-    pub places: usize,
+    pub places: Option<Vec<String>>,
+    pub places_open: bool,
     pub why: Option<String>,
     pub fixed_from: Option<String>,
     pub versions: bool,
@@ -2043,7 +2046,7 @@ fn inventory_row_view(
     let awaited = state.reevaluating || state.releases_pending && facts.unreported;
     let pending = state.checking() || (awaited && facts.risk == RiskGroup::Unassessed);
     let packages = state.data().map(|data| &data.packages);
-    let places = packages.map_or(1, |packages| packages.places(key).len().max(1));
+    let places = packages.map(|packages| packages.places(key)).filter(|places| places.len() > 1);
     let fixed_from = facts
         .findings
         .iter()
@@ -2051,7 +2054,8 @@ fn inventory_row_view(
         .max_by(|left, right| compare_versions(left, right))
         .cloned();
     DependencyInventoryRowView {
-        places,
+        places: places.map(<[String]>::to_vec),
+        places_open: state.places == Some(key),
         why: if pending { None } else { why_line(facts, node.license.as_deref(), state) },
         fixed_from,
         versions: state
@@ -2498,10 +2502,17 @@ impl DependencyInsightsModel {
     }
 
     pub fn clear_transient(&mut self) -> bool {
-        self.inventory.menu.take().is_some() || self.inventory.form.take().is_some()
+        self.inventory.menu.take().is_some()
+            || self.inventory.places.take().is_some()
+            || self.inventory.form.take().is_some()
+    }
+
+    pub fn show_places(&mut self, id: PackageId) {
+        self.inventory.places = self.node_index(id);
     }
 
     pub fn close_menu(&mut self) {
+        self.inventory.places = None;
         self.inventory.menu = None;
         self.inventory.forest.close_menu();
     }

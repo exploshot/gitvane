@@ -20,8 +20,8 @@ use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_PART_GROUP, DEPENDENCIES_PART_HEADER, DEPENDENCIES_PART_MENU,
     DEPENDENCIES_PART_MENU_COPY, DEPENDENCIES_PART_MENU_OPEN, DEPENDENCIES_PART_MENU_POLICY,
-    DEPENDENCIES_PART_REVEAL, DEPENDENCY_STATUS_COLUMN_SELECTOR, DEPENDENCY_SURFACE_ROW,
-    dependencies_part_id, dependencies_row_id,
+    DEPENDENCIES_PART_PLACES, DEPENDENCIES_PART_REVEAL, DEPENDENCY_STATUS_COLUMN_SELECTOR,
+    DEPENDENCY_SURFACE_ROW, dependencies_part_id, dependencies_row_id,
 };
 use crate::model::{
     DependencyAction, DependencyColumn, DependencyDeltaRowView, DependencyGroupView,
@@ -210,20 +210,61 @@ fn package_cell(frame: Div, row: &DependencyInventoryRowView) -> Div {
         )
 }
 
-fn cell(spec: &ColumnSpec, row: &DependencyInventoryRowView) -> Div {
+fn places_list(
+    row: &DependencyInventoryRowView,
+    places: &[String],
+    on_action: &ActionHandler<DependencyAction>,
+) -> Div {
+    let open = press({
+        let (toggle, key) = (Rc::clone(on_action), row.key);
+        move |_, _, cx| {
+            cx.stop_propagation();
+            toggle(DependencyAction::ShowPlaces(key), cx);
+        }
+    });
+    let color = theme::palette().accent;
+    let label = mono_text(SharedString::from(copy::dependency_places_count(places.len())), color);
+    let trigger = pressable(
+        div().child(label),
+        dependencies_part_id(DEPENDENCIES_PART_PLACES, row.key),
+        open,
+    );
+    let panel = row.places_open.then(|| {
+        v_flex()
+            .gap_1()
+            .p_2()
+            .children(places.iter().map(|place| {
+                mono_text(SharedString::from(place.clone()), theme::palette().text_secondary)
+            }))
+            .into_any_element()
+    });
+    let dismiss = Rc::clone(on_action);
+    dropdown_host(
+        dependencies_part_id(DEPENDENCIES_PART_PLACES, row.key),
+        trigger,
+        panel,
+        theme::MENU_WIDTH_PX,
+        DropdownAlign::Start,
+        move |_, _, cx| dismiss(DependencyAction::CloseRowMenu, cx),
+    )
+}
+
+fn cell(
+    spec: &ColumnSpec,
+    row: &DependencyInventoryRowView,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Div {
     let palette = theme::palette();
     let frame = column_frame(spec);
     match spec.column {
         DependencyColumn::Package => package_cell(frame, row),
         DependencyColumn::Ecosystem => frame,
-        DependencyColumn::Manifest => {
-            let text = if row.places > 1 {
-                copy::dependency_places_count(row.places)
-            } else {
-                row.manifest.clone()
-            };
-            frame.child(mono_text(SharedString::from(text), palette.text_muted))
-        }
+        DependencyColumn::Manifest => match &row.places {
+            Some(places) => frame.child(places_list(row, places, on_action)),
+            None => {
+                frame.child(mono_text(SharedString::from(row.manifest.clone()), palette.text_muted))
+            }
+        },
         DependencyColumn::Current => {
             frame.child(version_text(Some(&row.version), palette.text_secondary))
         }
@@ -443,9 +484,9 @@ pub fn inventory_row(
         DependencyAction::OpenInventoryTreeMenu(position)
     });
     let cells: Vec<AnyElement> = match tree {
-        None => {
-            inventory_specs(row.versions).map(|spec| cell(&spec, row).into_any_element()).collect()
-        }
+        None => inventory_specs(row.versions)
+            .map(|spec| cell(&spec, row, on_action).into_any_element())
+            .collect(),
         Some((position, tree)) => {
             let toggle = Rc::clone(on_action);
             let fold = move |chevron: Div| {

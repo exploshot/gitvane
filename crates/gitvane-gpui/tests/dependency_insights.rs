@@ -1226,7 +1226,8 @@ fn vulnerable_cooldown_bypassed_row() -> DependencyInventoryRowView {
         ),
         selected: false,
         menu_open: false,
-        places: 1,
+        places: None,
+        places_open: false,
         why: None,
         fixed_from: None,
         versions: false,
@@ -1649,7 +1650,7 @@ fn a_package_declared_by_two_manifests_is_one_row_with_two_places() {
     let places: Vec<_> = lines
         .iter()
         .filter_map(|line| match line {
-            DependencyLineView::Row(row) => Some(row.places),
+            DependencyLineView::Row(row) => row.places.as_ref().map(Vec::len),
             _ => None,
         })
         .collect();

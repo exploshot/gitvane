@@ -1570,6 +1570,7 @@ pub const DEPENDENCIES_TABLE_ID: &str = "dependencies-table";
 pub const DEPENDENCIES_PART_HEADER: &str = "header";
 pub const DEPENDENCIES_PART_GROUP: &str = "group";
 pub const DEPENDENCIES_PART_MENU: &str = "menu";
+pub const DEPENDENCIES_PART_PLACES: &str = "places";
 pub const DEPENDENCIES_PART_REVEAL: &str = "menu-reveal";
 pub const DEPENDENCIES_PART_FACET_LABEL: &str = "facet-label";
 pub const DEPENDENCIES_PART_MENU_OPEN: &str = "menu-open";

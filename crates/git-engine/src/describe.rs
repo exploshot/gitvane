@@ -215,9 +215,11 @@ pub(crate) fn load_tags(
             continue;
         };
         let path = String::from_utf8_lossy(full).into_owned();
-        let subject = MATCHABLE.iter().find_map(|prefix| full.strip_prefix(*prefix));
-        let matchable = subject.is_some();
-        let short = subject.map_or(full, |subject| subject).to_vec();
+        let (short, matchable) =
+            match MATCHABLE.iter().find_map(|prefix| full.strip_prefix(*prefix)) {
+                Some(subject) => (subject.to_vec(), true),
+                None => (full.to_vec(), false),
+            };
         let is_tag = full.starts_with(TAGS);
         let annotation = object.as_tag().filter(|_| is_tag).map(|tag| {
             let name = String::from_utf8_lossy(tag.name_bytes()).into_owned();

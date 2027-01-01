@@ -91,7 +91,11 @@ pub(crate) fn containing_name(
         checkpoint()?;
         let committed = load(tip.commit)?.timestamp;
         if committed >= cutoff {
-            starts.push((!tip.is_tag, tip.tagged.map_or(committed, |date| date), *tip));
+            let date = match tip.tagged {
+                Some(tagged) => tagged,
+                None => committed,
+            };
+            starts.push((!tip.is_tag, date, *tip));
         }
     }
     starts.sort_by_key(|(not_tag, date, _)| (*not_tag, *date));

@@ -213,7 +213,7 @@ fn project_overview(view: &DependencyInventoryView) -> Div {
             DEPENDENCY_DETAIL_SELECTOR,
         );
     }
-    let packages = view.risk.iter().map(|(_, count, _)| count).sum();
+    let packages: usize = view.risk.iter().map(|(_, count, _)| count).sum();
     let segments: Vec<_> =
         view.risk.iter().map(|&(_, count, tone)| (count, tone.color())).collect();
     empty_state(copy::DEPENDENCY_PROJECT_RISK, None, DEPENDENCY_DETAIL_SELECTOR)

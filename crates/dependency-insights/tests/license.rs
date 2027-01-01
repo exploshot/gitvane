@@ -141,7 +141,8 @@ fn several_versions_on_both_sides_are_reported_as_not_judged() {
 
 #[test]
 fn the_repository_license_comes_from_the_manifest_then_the_license_file() {
-    let cases: [(&[(&str, &str)], Option<&str>); 4] = [
+    type Files<'a> = &'a [(&'a str, &'a str)];
+    let cases: [(Files, Option<&str>); 4] = [
         (&[("Cargo.toml", "[workspace.package]\nlicense = \"MIT\"")], Some("MIT")),
         (&[("package.json", "{\"license\":\"ISC\"}")], Some("ISC")),
         (&[("LICENSE", "GNU AFFERO GENERAL PUBLIC LICENSE\n  Version 3")], Some("AGPL-3.0")),

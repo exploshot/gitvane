@@ -314,7 +314,7 @@ async fn the_exit_code_table_marks_or_stops_as_designed() {
 
     let signalled = bisect_run::step(
         guest.as_ref(),
-        &path,
+        path,
         &worktree,
         &head,
         "kill -9 $$",
@@ -331,7 +331,7 @@ async fn the_exit_code_table_marks_or_stops_as_designed() {
         BisectRunClassification::Stop(BisectRunStop::Signal { signal: 9 })
     );
 
-    let timed_out = bisect_run::step(guest.as_ref(), &path, &worktree, &head, "sleep 5", 1, None)
+    let timed_out = bisect_run::step(guest.as_ref(), path, &worktree, &head, "sleep 5", 1, None)
         .await
         .expect("timed out step");
     let BisectRunStepResult::Ran(ran) = timed_out else {

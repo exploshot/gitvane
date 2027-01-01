@@ -88,9 +88,7 @@ async fn expect_ask_refusal(store: &Arc<store::SqlStore>, directory: &str, reaso
 }
 
 fn account(store: &store::SqlStore, address: &str, id: &str) -> AiHelpService {
-    use shared_types::account_registry::{
-        AccountCredentialReference, AccountId, AccountProfile, AccountToolKind, KeyAccountUse,
-    };
+    use shared_types::account_registry::{AccountCredentialReference, AccountId, AccountToolKind};
     let id = AccountId::try_from(id.to_owned()).expect("account id");
     let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
     store

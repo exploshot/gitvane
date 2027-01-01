@@ -55,7 +55,6 @@ const WRONG_DEFINITION_DIGEST: &str =
 const OWNER: &str = "tooling-owner";
 const WORKTREE_SEED: u8 = 43;
 const RUN_CREATED_AT_MS: i64 = 1;
-const INITIAL_ATTEMPT: u64 = 0;
 const INITIAL_REVISION: u64 = 0;
 const LEASE_CAPACITY: usize = 1;
 

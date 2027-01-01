@@ -53,11 +53,11 @@ fn write_atomically(
             file.sync_all().and_then(|()| fs::rename(&temporary, output)).map_err(failed)?;
             Ok(bytes)
         })
-        .or_else(|failure| match fs::remove_file(&temporary) {
-            Ok(()) => Err(failure),
+        .map_err(|failure| match fs::remove_file(&temporary) {
+            Ok(()) => failure,
             Err(cleanup) => {
                 let detail = format!("{}; {CLEANUP_FAILED}: {cleanup}", failure.message());
-                Err(write_error(output, detail).into())
+                write_error(output, detail).into()
             }
         })
 }

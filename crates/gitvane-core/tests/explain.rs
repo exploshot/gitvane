@@ -14,9 +14,7 @@ use shared_errors::{Error, ExplainRefusal};
 use shared_types::ai_help::{AI_HELP_MAX_ANSWER_BYTES, MaterialOmission};
 use shared_types::endpoint::RepositoryEndpoint;
 use shared_types::explain::ExplainSpan;
-use shared_types::{
-    CommitNode, DiffFile, DiffFileStatus, DiffHunk, DiffLineOrigin, DiffTarget, GraphPage,
-};
+use shared_types::{CommitNode, DiffFile, DiffFileStatus, DiffHunk, DiffLineOrigin, DiffTarget};
 use texts::Language;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 

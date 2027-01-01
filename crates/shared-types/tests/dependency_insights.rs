@@ -105,6 +105,7 @@ fn sample_insight() -> DependencyInsight {
             links: vec!["https://osv.dev/vulnerability/GHSA-aaaa-bbbb-cccc".to_owned()],
             source_licence: "CC-BY-4.0".to_owned(),
             withdrawn: false,
+            notice: None,
         }],
         releases: ReleaseAvailability {
             latest_within_constraint: Some("1.3.5".to_owned()),

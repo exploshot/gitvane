@@ -38,12 +38,15 @@ pub fn is_license_rule(name: &str) -> bool {
     name == DENY_CONFIG_PATH
 }
 
-pub fn is_license_source(name: &str) -> bool {
+pub fn license_sources() -> impl Iterator<Item = &'static str> {
     [CARGO_MANIFEST, NPM_MANIFEST, DENY_CONFIG_PATH]
-        .iter()
-        .chain(&LICENSE_FILES)
-        .chain(&DUAL_LICENSE_FILES)
-        .any(|known| *known == name)
+        .into_iter()
+        .chain(LICENSE_FILES)
+        .chain(DUAL_LICENSE_FILES)
+}
+
+pub fn is_license_source(name: &str) -> bool {
+    license_sources().any(|known| known == name)
 }
 
 pub fn repository_license(documents: &BTreeMap<String, Vec<u8>>) -> Result<Option<String>> {

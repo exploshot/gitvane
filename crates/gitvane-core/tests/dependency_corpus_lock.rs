@@ -71,6 +71,7 @@ async fn a_failing_npm_bundle_leaves_the_crates_io_corpus_checked() {
             links: Vec::new(),
             source_licence: "CC0-1.0".to_owned(),
             withdrawn: false,
+            notice: None,
         },
     };
     let revision = "a".repeat(ADVISORY_BUNDLE_DIGEST_HEX_LENGTH);
@@ -169,6 +170,7 @@ fn stored_corpus(directory: &Path, fetched_at: i64) {
                 links: Vec::new(),
                 source_licence: "CC0-1.0".to_owned(),
                 withdrawn: false,
+                notice: None,
             },
         })
     });

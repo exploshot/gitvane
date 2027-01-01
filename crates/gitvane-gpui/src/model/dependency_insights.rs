@@ -28,14 +28,14 @@ use shared_types::endpoint::secure_web_url;
 use shared_types::text_safety::{bounded_line, bounded_passage};
 use shared_types::{
     AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness,
-    AdvisoryIdentifier, AdvisoryRangeKind, AdvisorySeverity, AdvisorySeverityScale,
+    AdvisoryIdentifier, AdvisoryNotice, AdvisoryRangeKind, AdvisorySeverity, AdvisorySeverityScale,
     AdvisoryVersionRange, COOLDOWN_MAX_DAYS, DependencyComparison, DependencyCooldown,
     DependencyDelta, DependencyIdentity, DependencyInsight, DependencyInsightFailureReason,
     DependencyInsightStatus, DependencyInventoryOutcome, DependencyInventoryRead, DependencyNode,
     DependencyNotice, DependencyOrigin, DependencyOriginOutcome, DependencyPolicy,
     DependencyPolicyDraft, DependencyPolicyState, DependencyReadLimit, DependencyRelation,
-    DependencyUnavailable, Ecosystem, PolicyGroup, PolicyKind, PolicyScope, ReleaseAvailability,
-    ReleaseState, waiver_cap,
+    DependencyUnavailable, Ecosystem, LicenseConcern, PolicyGroup, PolicyKind, PolicyScope,
+    ReleaseAvailability, ReleaseState, waiver_cap,
 };
 
 use super::dependency_compare::{
@@ -841,7 +841,14 @@ impl DependencyInsightsModel {
             return;
         };
         let summary = self.summary.as_ref();
-        self.tokens = DependencyTokens::build(selected, insights, &self.released, summary);
+        let concerns = self
+            .slots
+            .get(selected)
+            .and_then(|slot| slot.detail.as_ref())
+            .map(|detail| &detail.license_concerns)
+            .or_else(|| summary.map(|summary| &summary.license_concerns));
+        self.tokens =
+            DependencyTokens::build(selected, insights, &self.released, summary, concerns);
     }
 
     pub fn begin_token_releases(&mut self) -> Option<TokenReleaseLoad> {
@@ -915,8 +922,13 @@ impl DependencyInsightsModel {
         }
         if self.tokens.path() == detail.path {
             let summary = self.summary.as_ref();
-            self.tokens =
-                DependencyTokens::build(&detail.path, &detail.insights, &self.released, summary);
+            self.tokens = DependencyTokens::build(
+                &detail.path,
+                &detail.insights,
+                &self.released,
+                summary,
+                Some(&detail.license_concerns),
+            );
         }
         if let Some(file) = self
             .summary
@@ -1091,6 +1103,7 @@ pub(super) struct NodeFacts {
     severity: Option<SeverityBand>,
     release: Option<ReleaseFacts>,
     findings: Vec<AdvisoryCardView>,
+    licence: Option<LicenseConcern>,
     declared: Option<String>,
     pub(super) search: String,
 }
@@ -1270,6 +1283,12 @@ const NOT_CHECKED_STATUS: DependencyStatus = short_status(
     IconName::Search,
 );
 
+const UNMAINTAINED_STATUS: DependencyStatus =
+    status_badge(copy::DEPENDENCY_GROUP_UNMAINTAINED, BadgeTone::Warning, IconName::TriangleAlert);
+
+const LICENCE_STATUS: DependencyStatus =
+    status_badge(copy::DEPENDENCY_STATUS_LICENCE, BadgeTone::Warning, IconName::Scale);
+
 const UP_TO_DATE_STATUS: DependencyStatus =
     status_badge(copy::DEPENDENCY_GROUP_UP_TO_DATE, BadgeTone::Success, IconName::Check);
 
@@ -1283,6 +1302,15 @@ const POLICY_FAILED_STATUS: DependencyStatus = status_badge(
 );
 
 impl NodeFacts {
+    fn need(&self) -> NeedGroup {
+        match NeedGroup::of(self.risk) {
+            NeedGroup::Problem => NeedGroup::Problem,
+            _ if self.licence.is_some() => NeedGroup::Licence,
+            _ if self.facet == StatusFacet::Unmaintained => NeedGroup::Unmaintained,
+            other => other,
+        }
+    }
+
     fn forget_release_status(&mut self) {
         (self.facet, self.risk, self.status) = self.matched;
         self.note = StatusNote::None;
@@ -1340,6 +1368,9 @@ impl NodeFacts {
     }
 
     fn apply_status(&mut self, status: &ReleaseStatus, today: i64) {
+        if self.facet == StatusFacet::Unmaintained {
+            return;
+        }
         match status {
             ReleaseStatus::PolicyEvaluationFailed => {
                 self.facet = StatusFacet::Unassessed;
@@ -1462,6 +1493,7 @@ impl InventoryData {
         let key = *self.by_identity.get(identity)?;
         let (node, facts) = (self.nodes.get(key)?, self.facts.get(key)?);
         Some(DeltaProfile {
+            need: facts.need(),
             risk: facts.risk,
             status: facts.facet,
             relation: RelationFacet::of(&node.relation),
@@ -1486,7 +1518,7 @@ impl InventoryData {
     fn refresh_risk(&mut self) {
         let mut worst: BTreeMap<usize, NeedGroup> = BTreeMap::new();
         for (key, facts) in self.facts.iter().enumerate() {
-            let need = NeedGroup::of(facts.risk);
+            let need = facts.need();
             let entry = worst.entry(self.packages.of(key)).or_insert(need);
             *entry = need.min(*entry);
         }
@@ -1883,6 +1915,11 @@ fn node_facts(
         |insight| insight_state(status, insight.provenance.freshness),
     );
     let matched = match status {
+        DependencyInsightStatus::Vulnerable
+            if insight.is_some_and(|insight| only_unmaintained(&insight.findings)) =>
+        {
+            (StatusFacet::Unmaintained, RiskGroup::NoKnownProblem, UNMAINTAINED_STATUS)
+        }
         DependencyInsightStatus::Vulnerable => {
             (StatusFacet::Vulnerable, RiskGroup::Vulnerable, VULNERABLE_STATUS)
         }
@@ -1910,8 +1947,26 @@ fn node_facts(
         severity: insight.and_then(top_severity),
         release: None,
         findings,
+        licence: None,
         declared: insight.map(|insight| insight.declared.raw.clone()),
         search: node.identity.name.to_lowercase(),
+    }
+}
+
+pub(super) fn only_unmaintained(findings: &[AdvisoryFinding]) -> bool {
+    let mut live = findings.iter().filter(|finding| !finding.withdrawn).peekable();
+    live.peek().is_some()
+        && live.all(|finding| finding.notice == Some(AdvisoryNotice::Unmaintained))
+}
+
+pub fn licence_reason(license: &str, concern: &LicenseConcern) -> Option<String> {
+    match concern {
+        LicenseConcern::StrongerThanRepository { repository } => {
+            Some(copy::dependency_why_licence_stronger(license, repository))
+        }
+        LicenseConcern::RefusedByDenyToml => Some(copy::dependency_why_licence_refused(license)),
+        LicenseConcern::NotOpenSource => Some(copy::dependency_why_licence_closed(license)),
+        LicenseConcern::RepositoryUnknown | LicenseConcern::Unknown => None,
     }
 }
 
@@ -1994,7 +2049,7 @@ fn inventory_row_view(
         .cloned();
     DependencyInventoryRowView {
         places,
-        why: if pending { None } else { why_line(facts, state) },
+        why: if pending { None } else { why_line(facts, node.license.as_deref(), state) },
         fixed_from,
         versions: state
             .data()
@@ -2016,6 +2071,8 @@ fn inventory_row_view(
         policy_actions: policy_actions(state, &node.resolved_version, facts),
         status: if pending {
             status_badge(copy::DEPENDENCY_FACET_SYNCING, BadgeTone::Neutral, IconName::Clock)
+        } else if facts.need() == NeedGroup::Licence {
+            LICENCE_STATUS
         } else {
             facts.status
         },
@@ -2031,12 +2088,17 @@ fn inventory_row_view(
     }
 }
 
-fn why_line(facts: &NodeFacts, state: &InventoryState) -> Option<String> {
+fn why_line(facts: &NodeFacts, license: Option<&str>, state: &InventoryState) -> Option<String> {
+    if facts.need() == NeedGroup::Licence {
+        return license
+            .zip(facts.licence.as_ref())
+            .and_then(|(license, concern)| licence_reason(license, concern));
+    }
     if let Some(card) = facts.findings.iter().max_by_key(|card| card.band) {
         return (!card.summary.is_empty()).then(|| card.summary.clone());
     }
-    match NeedGroup::of(facts.risk) {
-        NeedGroup::Problem | NeedGroup::Fine => None,
+    match facts.need() {
+        NeedGroup::Problem | NeedGroup::Licence | NeedGroup::Unmaintained | NeedGroup::Fine => None,
         NeedGroup::Update => facts.latest().map(copy::dependency_why_newer),
         NeedGroup::NotChecked => {
             let reason = state
@@ -2098,6 +2160,8 @@ fn limit_omission(limit: DependencyReadLimit) -> ::texts::Text {
 fn risk_label(group: NeedGroup, syncing: bool) -> ::texts::Text {
     match group {
         NeedGroup::Problem => copy::DEPENDENCY_FILTER_VULNERABLE,
+        NeedGroup::Licence => copy::DEPENDENCY_GROUP_LICENCE,
+        NeedGroup::Unmaintained => copy::DEPENDENCY_GROUP_UNMAINTAINED,
         NeedGroup::Update => copy::DEPENDENCY_GROUP_UPDATE,
         NeedGroup::NotChecked if syncing => copy::DEPENDENCY_FACET_SYNCING,
         NeedGroup::NotChecked => copy::DEPENDENCY_FACET_UNASSESSED,
@@ -2108,6 +2172,7 @@ fn risk_label(group: NeedGroup, syncing: bool) -> ::texts::Text {
 fn risk_tone(group: NeedGroup) -> BadgeTone {
     match group {
         NeedGroup::Problem => BadgeTone::Critical,
+        NeedGroup::Licence | NeedGroup::Unmaintained => BadgeTone::Warning,
         NeedGroup::Update => BadgeTone::Accent,
         NeedGroup::NotChecked => BadgeTone::Quiet,
         NeedGroup::Fine => BadgeTone::Success,
@@ -2286,7 +2351,7 @@ impl DependencyInsightsModel {
         let mut rows: Vec<_> = filter.risks(result).collect();
         let (sort, grouped) = (self.inventory.sort, !self.inventory.flat);
         rows.sort_by(|a, b| {
-            let rank = NeedGroup::of(a.1).cmp(&NeedGroup::of(b.1)).then_with(|| a.1.cmp(&b.1));
+            let rank = a.1.cmp(&b.1);
             sort.order(grouped, rank, |column| match column {
                 DependencyColumn::Status => a.1.cmp(&b.1),
                 _ => a.2.compare_by(column, b.2),
@@ -2295,7 +2360,7 @@ impl DependencyInsightsModel {
         if !grouped {
             return rows.into_iter().map(|(key, ..)| Line::Row(key)).collect();
         }
-        let ranked = rows.into_iter().map(|(key, risk, _)| (key, NeedGroup::of(risk)));
+        let ranked = rows.into_iter().map(|(key, (need, _), _)| (key, need));
         risk_lines(ranked, &self.inventory.group_toggles, false)
     }
 
@@ -2512,9 +2577,7 @@ impl DependencyInsightsModel {
             .collect();
         let grouped = !state.flat;
         rows.sort_by(|a, b| {
-            let mut rank = NeedGroup::of(a.2.risk)
-                .cmp(&NeedGroup::of(b.2.risk))
-                .then_with(|| a.2.risk.cmp(&b.2.risk));
+            let mut rank = a.2.need().cmp(&b.2.need()).then_with(|| a.2.risk.cmp(&b.2.risk));
             if grouped {
                 rank = rank.then_with(|| b.2.severity.cmp(&a.2.severity));
             }
@@ -2528,7 +2591,7 @@ impl DependencyInsightsModel {
         if !grouped {
             return rows.into_iter().map(|(key, ..)| Line::Row(key)).collect();
         }
-        let ranked = rows.into_iter().map(|(key, _, facts)| (key, NeedGroup::of(facts.risk)));
+        let ranked = rows.into_iter().map(|(key, _, facts)| (key, facts.need()));
         risk_lines(ranked, &state.group_toggles, !state.filtered())
     }
 
@@ -2759,8 +2822,22 @@ impl DependencyInsightsModel {
                     .iter()
                     .chain(&transitive)
                     .any(|insight| insight.status == DependencyInsightStatus::Offline);
-                let facts =
-                    read.inventory.nodes.iter().map(|node| node_facts(node, &insights)).collect();
+                let concerns: HashMap<_, _> = read
+                    .license_concerns
+                    .iter()
+                    .map(|known| ((&known.identity, known.version.as_str()), &known.concern))
+                    .collect();
+                let facts = read
+                    .inventory
+                    .nodes
+                    .iter()
+                    .map(|node| {
+                        let mut facts = node_facts(node, &insights);
+                        let key = (&node.identity, node.resolved_version.as_str());
+                        facts.licence = concerns.get(&key).map(|concern| (*concern).clone());
+                        facts
+                    })
+                    .collect();
                 self.inventory.facets.retain(|value| match value {
                     FacetValue::Ecosystem(ecosystem) => read
                         .inventory
@@ -3147,7 +3224,14 @@ impl DependencyInsightsModel {
             license: node
                 .license
                 .as_deref()
-                .map(|license| bounded_line(license, shared_types::MAX_DEPENDENCY_LICENSE_BYTES)),
+                .map(|license| bounded_line(license, shared_types::MAX_DEPENDENCY_LICENSE_BYTES))
+                .map(|license| {
+                    facts
+                        .licence
+                        .as_ref()
+                        .and_then(|concern| licence_reason(&license, concern))
+                        .map_or(license, |reason| reason)
+                }),
             hidden_manifests: total - manifests.len(),
             manifests,
             versions,

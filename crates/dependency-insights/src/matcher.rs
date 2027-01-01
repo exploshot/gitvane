@@ -484,6 +484,7 @@ fn deduplicate_findings(findings: &[AdvisoryFinding]) -> Result<Vec<AdvisoryFind
         merged.identifier = identifier;
         let mut licences = BTreeSet::from([first.source_licence.clone()]);
         for member in members.into_iter().skip(1) {
+            merged.notice = merged.notice.filter(|known| member.notice == Some(*known));
             for range in &member.affected_ranges {
                 if !merged.affected_ranges.contains(range) {
                     merged.affected_ranges.push(range.clone());

@@ -3,7 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use shared_errors::Result;
 use shared_types::{
     DependencyIdentity, DependencyInventory, DependencyInventoryDiff, DependencyLicense,
-    DependencyNode, DependencyRelation, Ecosystem, LicenseChange,
+    DependencyNode, DependencyRelation, Ecosystem, LicenseChange, LicenseConcern,
+    PackageLicenseConcern,
 };
 
 use crate::compare::{IdentityKey, identity_key};
@@ -96,6 +97,31 @@ fn judge(
         delta.license = Some(license);
     }
     Ok(())
+}
+
+pub fn package_concerns<'a>(
+    packages: impl Iterator<Item = (&'a DependencyIdentity, &'a str, Option<&'a str>)>,
+    documents: &BTreeMap<String, Vec<u8>>,
+) -> Result<Vec<PackageLicenseConcern>> {
+    let repository = repository_license(documents)?;
+    let deny =
+        documents.get(DENY_CONFIG_PATH).map(|bytes| DenyLicenses::parse(bytes)).transpose()?;
+    Ok(packages
+        .filter_map(|(identity, version, license)| {
+            let rule = deny.as_ref().filter(|_| identity.ecosystem == Ecosystem::CratesIo);
+            let concern = license_concern(
+                license,
+                repository.as_deref(),
+                rule.map(|rule| (rule, identity.name.as_str(), version)),
+            )
+            .filter(LicenseConcern::does_not_fit)?;
+            Some(PackageLicenseConcern {
+                identity: identity.clone(),
+                version: version.to_owned(),
+                concern,
+            })
+        })
+        .collect())
 }
 
 fn not_judged(

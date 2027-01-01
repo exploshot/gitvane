@@ -7,8 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub use dependency_insights::compare::same_package;
 use dependency_insights::compare::withhold_unread;
 use dependency_insights::inventory::diff_inventories;
-use dependency_insights::license_diff::{LicenseDocuments, annotate_licenses};
-use dependency_insights::license_source::{is_license_rule, is_license_source};
+use dependency_insights::license_diff::{LicenseDocuments, annotate_licenses, package_concerns};
+use dependency_insights::license_source::{is_license_rule, is_license_source, license_sources};
 use dependency_insights::policy::{
     RiskGroup, StatusInput, UpdateKind, UpdateStatus, evaluate, parse_version, risk_group,
     update_kind,
@@ -31,8 +31,8 @@ use shared_types::{
     DependencyInventoryOutcome, DependencyInventoryRead, DependencyNode, DependencyNotice,
     DependencyPolicyState, DependencyReadLimit, DependencyRelation, DependencyRevision,
     DependencyTreeView, DependencyUnavailable, DependencyUnsupportedReason, Ecosystem,
-    PackageSource, ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion,
-    WorkingFileRead, WorkingFileUnavailable,
+    PackageLicenseConcern, PackageSource, ReleaseAvailability, ReleaseState, ResolutionState,
+    ResolvedVersion, WorkingFileRead, WorkingFileUnavailable,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dependency_reads::{
@@ -117,6 +117,7 @@ pub struct DependencyDiffSummary {
     pub unavailable: Option<DependencyUnavailable>,
     pub offline: bool,
     pub changes: Vec<DependencyChange>,
+    pub license_concerns: Vec<PackageLicenseConcern>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -340,6 +341,7 @@ pub struct DependencyDetail {
     pub insights: Vec<DependencyInsight>,
     pub comparison: DependencyComparison,
     pub corpus: shared_types::AdvisoryCorpusStatus,
+    pub license_concerns: Vec<PackageLicenseConcern>,
 }
 
 pub fn online_scan_available(settings: &DependencyInsightSettings) -> bool {
@@ -401,7 +403,12 @@ where
             Err(error) => return Err(error),
         };
     let offline = !online_scan_available(settings);
-    summarize(paths, SummaryRead { head, notices, incomplete, unavailable, offline }).await
+    let documents = match unavailable {
+        Some(_) => BTreeMap::new(),
+        None => license_documents(read, head_revision, is_license_source).await?,
+    };
+    let read = SummaryRead { head, notices, incomplete, unavailable, offline, documents };
+    summarize(paths, read).await
 }
 
 pub async fn working_tree_summary(
@@ -416,14 +423,16 @@ pub async fn working_tree_summary(
         run_blocking(WORKING_OPERATION, move || working_documents(&worktree, &wanted, &ecosystems))
             .await?;
     let (directory, owned) = (directory.to_path_buf(), settings.clone());
-    let (head, notices) = run_blocking(WORKING_OPERATION, move || {
+    let (head, notices, documents) = run_blocking(WORKING_OPERATION, move || {
         let (rows, notices) = revision::analyze(&documents, &owned.enabled_ecosystems)?;
         let (_, head) = match_read_pair(&directory, &owned, &[], &rows)?;
-        Ok((head, notices))
+        let mut documents = documents;
+        documents.retain(|path, _| is_license_source(path));
+        Ok((head, notices, documents))
     })
     .await?;
     let offline = !online_scan_available(settings);
-    let read = SummaryRead { head, notices, incomplete, unavailable: None, offline };
+    let read = SummaryRead { head, notices, incomplete, unavailable: None, offline, documents };
     summarize(paths, read).await
 }
 
@@ -444,6 +453,7 @@ fn working_documents(
     };
     let mut wanted: BTreeSet<String> =
         paths.iter().flat_map(|path| origin_documents(path)).filter(searched).collect();
+    wanted.extend(license_sources().map(str::to_owned));
     let mut incomplete = None;
     match git_engine::resolve_revision(root, WORKING_BASE_REVISION) {
         Ok(oid) => {
@@ -493,10 +503,22 @@ struct SummaryRead {
     incomplete: Option<DependencyReadLimit>,
     unavailable: Option<DependencyUnavailable>,
     offline: bool,
+    documents: BTreeMap<String, Vec<u8>>,
+}
+
+fn judged_rows(
+    rows: &[DependencyInsight],
+    documents: &BTreeMap<String, Vec<u8>>,
+) -> Result<Vec<PackageLicenseConcern>> {
+    let packages = rows.iter().filter_map(|row| {
+        let version = row.resolved.as_ref()?.version.as_str();
+        Some((&row.identity, version, row.releases.license.as_deref()))
+    });
+    package_concerns(packages, documents)
 }
 
 async fn summarize(paths: &[String], read: SummaryRead) -> Result<DependencyDiffSummary> {
-    let SummaryRead { head, notices, incomplete, unavailable, offline } = read;
+    let SummaryRead { head, notices, incomplete, unavailable, offline, documents } = read;
     let files = paths.iter().map(|path| summarize_file(path, &head)).collect();
     let mut insights: Vec<_> = head
         .into_iter()
@@ -509,7 +531,18 @@ async fn summarize(paths: &[String], read: SummaryRead) -> Result<DependencyDiff
     .await?;
     let mut notices = notices;
     notices.extend(unlicensed.filter(|notice| !notices.contains(notice)));
+    let license_concerns = match judged_rows(&insights, &documents) {
+        Ok(concerns) => concerns,
+        Err(error) => {
+            notices.push(DependencyNotice::UnreadableLicenses {
+                packages: insights.len(),
+                detail: error.to_string(),
+            });
+            Vec::new()
+        }
+    };
     Ok(DependencyDiffSummary {
+        license_concerns,
         notices,
         incomplete,
         unavailable,
@@ -1034,8 +1067,9 @@ where
         {
             loaded
         }
-        _ => rows(head).await?,
+        _ => rows(head.clone()).await?,
     };
+    let documents = license_documents(read, &head, is_license_source).await?;
     require_readable(&head_rows.notices)?;
     let (base_rows, incomplete) = match base {
         Some(base) => {
@@ -1078,6 +1112,7 @@ where
         let mut base = base_rows.to_vec();
         withhold_unread(&mut base, |row| &row.identity, &head_rows, &notices);
         Ok(DependencyDetail {
+            license_concerns: judged_rows(&insights, &documents)?,
             insights,
             comparison: compare_pair(&base, &head_rows, incomplete)?,
             corpus: corpus_status(&directory, &settings)?,

@@ -478,6 +478,16 @@ pub struct AdvisoryVersionRange {
     pub fixed: Option<String>,
 }
 
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum AdvisoryNotice {
+    Unmaintained,
+    Unsound,
+    Notice,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AdvisoryFinding {
@@ -490,6 +500,8 @@ pub struct AdvisoryFinding {
     pub links: Vec<String>,
     pub source_licence: String,
     pub withdrawn: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<AdvisoryNotice>,
 }
 
 #[derive(
@@ -759,6 +771,8 @@ pub struct DependencyInventoryRead {
     pub direct: Vec<DependencyInsight>,
     pub incomplete: Option<DependencyReadLimit>,
     pub notices: Vec<DependencyNotice>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub license_concerns: Vec<crate::PackageLicenseConcern>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

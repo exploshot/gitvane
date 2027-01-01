@@ -1,6 +1,7 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, ElementId, Role, SharedString, Stateful, Window, div, px, rgb};
+use shared_types::{AdvisoryNotice, LicenseConcern};
 
 use crate::atoms::{
     BadgeTone, IconButtonKind, IconName, TooltipExt, badge, icon, icon_button, mono_text,
@@ -12,8 +13,8 @@ use crate::element_ids::{
     DEPENDENCY_CARD_DETAILS_ID, DEPENDENCY_CARD_SELECTOR, dependency_status_id,
 };
 use crate::model::{
-    AdvisoryVerdict, DependencyCardView, DependencyDetailRowView, DependencyFindingView,
-    DependencyStatus, severity_style,
+    AdvisoryVerdict, CardMisfit, DependencyCardView, DependencyDetailRowView,
+    DependencyFindingView, DependencyStatus, licence_reason, severity_style,
 };
 use crate::molecules::{hovercard_frame, hovercard_header};
 use crate::symbols;
@@ -108,6 +109,15 @@ fn verdict_lines(view: &DependencyCardView) -> Vec<Div> {
         AdvisoryVerdict::Affected(cards) => cards
             .iter()
             .map(|card| {
+                if card.record.notice == Some(AdvisoryNotice::Unmaintained) {
+                    return card_line(
+                        IconName::TriangleAlert,
+                        palette.warning,
+                        copy::DEPENDENCY_GROUP_UNMAINTAINED.as_str(),
+                        Some(card.id.clone()),
+                        None,
+                    );
+                }
                 let color =
                     severity_style(card.band).map_or(palette.danger, |(_, tone)| tone.color());
                 let fixed = (!card.fixed_in.is_empty())
@@ -137,6 +147,33 @@ fn verdict_lines(view: &DependencyCardView) -> Vec<Div> {
     }
 }
 
+fn misfit_lines(misfit: &CardMisfit) -> Div {
+    let palette = theme::palette();
+    let title = match &misfit.before {
+        Some(_) => copy::DEPENDENCY_CARD_LICENCE_NEW,
+        None => copy::DEPENDENCY_CARD_LICENCE_MISFIT,
+    };
+    let note = match &misfit.concern {
+        LicenseConcern::StrongerThanRepository { repository } => {
+            Some(copy::dependency_card_repository(repository))
+        }
+        concern => licence_reason(&misfit.after, concern),
+    };
+    let pills = layout::inline(layout::NORMAL)
+        .flex_wrap()
+        .children(misfit.before.as_deref().map(|before| {
+            layout::inline(layout::NORMAL)
+                .child(badge(SharedString::from(before.to_owned()), BadgeTone::Neutral))
+                .child(muted_text(symbols::ARROW))
+        }))
+        .child(badge(SharedString::from(misfit.after.clone()), BadgeTone::Warning));
+    card_line(IconName::TriangleAlert, palette.warning, title.as_str(), None, None).child(
+        layout::column(layout::COMPACT)
+            .child(pills)
+            .children(note.map(|note| muted_text(SharedString::from(note)))),
+    )
+}
+
 fn card_body(view: &DependencyCardView) -> impl IntoElement {
     let muted = theme::palette().text_muted;
     let fact = |glyph: IconName, text: String| card_line(glyph, muted, text, None, None);
@@ -144,7 +181,13 @@ fn card_body(view: &DependencyCardView) -> impl IntoElement {
         .gap(layout::NORMAL)
         .children(view.from.as_deref().map(|from| version_change(from, &view.version)))
         .children(verdict_lines(view))
-        .children(view.licence.clone().map(|licence| fact(IconName::Scale, licence)))
+        .children(view.misfit.as_ref().map(misfit_lines))
+        .children(
+            view.licence
+                .clone()
+                .filter(|_| view.misfit.is_none())
+                .map(|licence| fact(IconName::Scale, licence)),
+        )
         .children(
             view.released
                 .clone()
@@ -158,7 +201,10 @@ fn card_body(view: &DependencyCardView) -> impl IntoElement {
 }
 
 pub fn dependency_card_border(view: &DependencyCardView) -> Option<u32> {
-    matches!(view.verdict, AdvisoryVerdict::Affected(_)).then(|| theme::palette().danger)
+    let palette = theme::palette();
+    let affected = matches!(&view.verdict, AdvisoryVerdict::Affected(cards)
+        if cards.iter().any(|card| card.record.notice != Some(AdvisoryNotice::Unmaintained)));
+    affected.then_some(palette.danger).or_else(|| view.misfit.as_ref().map(|_| palette.warning))
 }
 
 fn advisory_browser(view: &DependencyCardView) -> Option<(&'static str, DetailsAction)> {

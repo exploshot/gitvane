@@ -42,6 +42,23 @@ pub struct DependencyLicense {
     pub through: Vec<DependencyIdentity>,
 }
 
+impl LicenseConcern {
+    pub fn does_not_fit(&self) -> bool {
+        matches!(
+            self,
+            Self::RefusedByDenyToml | Self::NotOpenSource | Self::StrongerThanRepository { .. }
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PackageLicenseConcern {
+    pub identity: DependencyIdentity,
+    pub version: String,
+    pub concern: LicenseConcern,
+}
+
 impl DependencyLicense {
     pub fn is_noteworthy(&self) -> bool {
         self.concern.is_some()

@@ -6,6 +6,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use dependency_insights::bump::{plan_bump, transitive_refusal};
 use dependency_insights::inventory::{LockInventory, inventory_with_direct};
+use dependency_insights::license_diff::package_concerns;
+use dependency_insights::license_source::license_sources;
 use dependency_insights::locate::{
     apply_lockfile_licenses, local_cargo_licenses, local_cargo_row_licenses, lockfile_location,
     span_location,
@@ -303,6 +305,18 @@ pub fn read_inventory(
                 .filter_map(|node| node.lockfile.clone()),
         )?;
         read.notices.extend(apply_lockfile_licenses(&mut read.inventory, &lockfiles));
+        let sources = index.documents(path, &entry, license_sources().map(str::to_owned))?;
+        let nodes =
+            read.inventory.nodes.iter().map(|node| {
+                (&node.identity, node.resolved_version.as_str(), node.license.as_deref())
+            });
+        match package_concerns(nodes, &sources) {
+            Ok(concerns) => read.license_concerns = concerns,
+            Err(error) => read.notices.push(DependencyNotice::UnreadableLicenses {
+                packages: read.inventory.nodes.len(),
+                detail: error.to_string(),
+            }),
+        }
         Ok(DependencyInventoryOutcome::Ready(read))
     })();
     settle(read, |reason| DependencyInventoryOutcome::Unavailable { reason })
@@ -882,7 +896,13 @@ fn inventory_of(
     let LockInventory { inventory: mut computed, direct, notices, .. } =
         inventory_with_direct(documents, ecosystems, oid)?;
     computed.truncated |= incomplete.is_some();
-    let read = DependencyInventoryRead { inventory: computed, direct, incomplete, notices };
+    let read = DependencyInventoryRead {
+        inventory: computed,
+        direct,
+        incomplete,
+        notices,
+        license_concerns: Vec::new(),
+    };
     if let Some(engine) = cache {
         store::put_dependency_inventory(engine, repository_id, &identity, ecosystems, &read)?;
     }

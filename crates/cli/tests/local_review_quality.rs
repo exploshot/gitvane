@@ -533,6 +533,7 @@ fn install_fixture_corpus(data: &Path) {
                     links: Vec::new(),
                     source_licence: "CC0-1.0".to_owned(),
                     withdrawn: false,
+                    notice: None,
                 },
             })],
             &[],

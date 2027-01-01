@@ -6,7 +6,8 @@ use gitvane_core::dependency_policy::{
     RiskGroup, UpdateKind, change_update_kind, compare_versions,
 };
 use shared_types::{
-    AdvisoryIdentifier, DependencyDelta, DependencyIdentity, DependencyInventoryDiff, PolicyKind,
+    AdvisoryIdentifier, DependencyDelta, DependencyIdentity, DependencyInventoryDiff,
+    LicenseConcern, PolicyKind,
 };
 
 use super::dependency_facets::{
@@ -81,6 +82,7 @@ pub struct DeltaStatus {
 
 #[derive(Debug, Clone, Copy)]
 pub struct DeltaProfile {
+    pub need: NeedGroup,
     pub risk: RiskGroup,
     pub status: StatusFacet,
     pub relation: RelationFacet,
@@ -158,8 +160,33 @@ impl CompareResult {
     }
 }
 
-fn risk_of(profile: Option<DeltaProfile>) -> RiskGroup {
-    profile.map_or(RiskGroup::Unassessed, |profile| profile.risk)
+fn rank_of(profile: Option<DeltaProfile>, delta: &DependencyDelta) -> (NeedGroup, RiskGroup) {
+    let (need, risk) = profile.map_or((NeedGroup::NotChecked, RiskGroup::Unassessed), |profile| {
+        (profile.need, profile.risk)
+    });
+    let misfit = delta
+        .license
+        .as_ref()
+        .and_then(|license| license.concern.as_ref())
+        .is_some_and(LicenseConcern::does_not_fit);
+    match need {
+        NeedGroup::Problem => (need, risk),
+        _ if misfit => (NeedGroup::Licence, risk),
+        _ => (need, risk),
+    }
+}
+
+fn licence_change(delta: &DependencyDelta) -> Option<String> {
+    let license = delta.license.as_ref().filter(|license| license.is_noteworthy())?;
+    let after = license.after.as_deref()?;
+    match license.before.as_deref().filter(|before| *before != after) {
+        Some(before) => Some(format!("{before} {} {after}", symbols::ARROW)),
+        None => license
+            .concern
+            .as_ref()
+            .filter(|concern| concern.does_not_fit())
+            .map(|_| after.to_owned()),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -173,6 +200,7 @@ pub struct DependencyDeltaRowView {
     pub from: Option<String>,
     pub to: Option<String>,
     pub status: Option<DeltaStatus>,
+    pub licence: Option<String>,
     pub introduced: Vec<String>,
     pub fixed: Vec<String>,
     pub selected: bool,
@@ -257,9 +285,10 @@ impl DeltaFilter<'_> {
     pub fn risks<'a>(
         &'a self,
         result: &'a CompareResult,
-    ) -> impl Iterator<Item = (usize, RiskGroup, &'a ClassifiedDelta)> + 'a {
-        self.visible(result)
-            .map(|(key, entry)| (key, risk_of((self.profile)(&entry.delta.identity)), entry))
+    ) -> impl Iterator<Item = (usize, (NeedGroup, RiskGroup), &'a ClassifiedDelta)> + 'a {
+        self.visible(result).map(|(key, entry)| {
+            (key, rank_of((self.profile)(&entry.delta.identity), &entry.delta), entry)
+        })
     }
 
     pub fn groups(&self, deltas: &[ClassifiedDelta]) -> Vec<FacetGroupView> {
@@ -354,6 +383,7 @@ pub fn delta_body(
         from: entry.delta.from.clone(),
         to: entry.delta.to.clone(),
         status: (filter.profile)(&entry.delta.identity).map(|profile| profile.cell),
+        licence: licence_change(&entry.delta),
         introduced: advisory_lines(&entry.delta.introduced),
         fixed: advisory_lines(&entry.delta.fixed),
         selected: selected == Some(key),

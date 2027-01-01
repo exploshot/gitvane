@@ -49,6 +49,8 @@ impl fmt::Display for PackageId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum NeedGroup {
     Problem,
+    Licence,
+    Unmaintained,
     Update,
     NotChecked,
     Fine,
@@ -155,10 +157,12 @@ pub enum StatusFacet {
     UpToDate,
     NoKnownProblem,
     Unassessed,
+    Unmaintained,
 }
 
-const STATUS_FACETS: [StatusFacet; 8] = [
+const STATUS_FACETS: [StatusFacet; 9] = [
     StatusFacet::Vulnerable,
+    StatusFacet::Unmaintained,
     StatusFacet::Outdated,
     StatusFacet::Cooling,
     StatusFacet::Deferred,
@@ -179,6 +183,7 @@ impl StatusFacet {
             Self::UpToDate => copy::DEPENDENCY_FACET_UP_TO_DATE,
             Self::NoKnownProblem => copy::DEPENDENCY_STATUS_CLEAR,
             Self::Unassessed => copy::DEPENDENCY_FACET_UNASSESSED,
+            Self::Unmaintained => copy::DEPENDENCY_GROUP_UNMAINTAINED,
         }
     }
 
@@ -277,7 +282,10 @@ impl FacetValue {
         match self {
             Self::Status(status) => !matches!(
                 status,
-                StatusFacet::Vulnerable | StatusFacet::NoKnownProblem | StatusFacet::Unassessed
+                StatusFacet::Vulnerable
+                    | StatusFacet::Unmaintained
+                    | StatusFacet::NoKnownProblem
+                    | StatusFacet::Unassessed
             ),
             Self::Update(_) => !compare,
             Self::Change(_) | Self::Ecosystem(_) | Self::Manifest(_) | Self::Relation(_) => false,

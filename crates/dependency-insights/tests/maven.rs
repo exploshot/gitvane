@@ -136,6 +136,7 @@ fn an_advisory_range_is_compared_in_maven_order() {
         links: Vec::new(),
         source_licence: "CC0-1.0".to_owned(),
         withdrawn: false,
+        notice: None,
     };
     let clears = |version: &str| {
         clears_advisory(Ecosystem::Maven, &record, version).expect("comparable version")

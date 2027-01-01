@@ -149,6 +149,7 @@ fn a_python_advisory_matches_by_the_python_version_order() {
             links: Vec::new(),
             source_licence: "CC-BY-4.0".to_owned(),
             withdrawn: false,
+            notice: None,
         };
         let commits_only = AdvisoryFinding {
             identifier: AdvisoryIdentifier::canonical("OSV-fixture", []),

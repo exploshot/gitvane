@@ -48,6 +48,7 @@ fn package(index: usize, large: bool) -> AdvisoryPackage {
             },
             source_licence: "CC0-1.0".into(),
             withdrawn: false,
+            notice: None,
         },
     }
 }

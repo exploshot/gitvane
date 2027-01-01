@@ -268,7 +268,9 @@ pub use dependency_actions::{
     DependencyUsageReport, LockRewriteBlocker, MAX_DEPENDENCY_LICENSE_BYTES, UsageKind,
     license_within_cap,
 };
-pub use dependency_licenses::{DependencyLicense, LicenseChange, LicenseConcern, LicenseKind};
+pub use dependency_licenses::{
+    DependencyLicense, LicenseChange, LicenseConcern, LicenseKind, PackageLicenseConcern,
+};
 pub use dependency_policy::{
     COOLDOWN_DEFAULT_DAYS, COOLDOWN_MAX_DAYS, DependencyCooldown, DependencyPolicy,
     DependencyPolicyDraft, DependencyPolicyState, DependencyWaiverDraft, EXTEND_DAYS,
@@ -284,9 +286,9 @@ pub use review_repository::{ReviewAnalysisStage, ReviewRepositoryPhase, ReviewRe
 pub use dependency_insights::{
     ADVISORY_BUNDLE_DIGEST_HEX_LENGTH, ADVISORY_FRESHNESS_HORIZON_HOURS, AdvisoryBundleProvenance,
     AdvisoryCorpusStatus, AdvisoryCorpusSyncOutcome, AdvisoryFinding, AdvisoryFreshness,
-    AdvisoryIdentifier, AdvisoryProvenance, AdvisoryRangeKind, AdvisoryRejectionCode,
-    AdvisorySeverity, AdvisorySeverityScale, AdvisorySourceKind, AdvisoryVersionRange,
-    ConstraintKind, CorpusSyncFailure, CorpusSyncFailureReason,
+    AdvisoryIdentifier, AdvisoryNotice, AdvisoryProvenance, AdvisoryRangeKind,
+    AdvisoryRejectionCode, AdvisorySeverity, AdvisorySeverityScale, AdvisorySourceKind,
+    AdvisoryVersionRange, ConstraintKind, CorpusSyncFailure, CorpusSyncFailureReason,
     DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES, DEFAULT_ADVISORY_SYNC_CADENCE_HOURS,
     DEPENDENCY_CLEAR_STATUS_COPY, DEPENDENCY_ECOSYSTEM_COUNT, DEPENDENCY_ECOSYSTEMS,
     DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DEPENDENCY_RESOLVER_VERSION, DeclaredConstraint,

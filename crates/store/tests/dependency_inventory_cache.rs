@@ -23,6 +23,7 @@ fn identity(name: &str) -> DependencyIdentity {
 
 fn read(commit: &str) -> DependencyInventoryRead {
     DependencyInventoryRead {
+        license_concerns: Vec::new(),
         inventory: DependencyInventory {
             revision_oid: commit.to_owned(),
             ecosystems: vec![Ecosystem::CratesIo],

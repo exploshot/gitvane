@@ -119,6 +119,7 @@ pub(super) fn same_metadata(
         && left.links == right.links
         && left.source_licence == right.source_licence
         && left.withdrawn == right.withdrawn
+        && left.notice == right.notice
 }
 
 pub(super) fn merge(existing: &mut AdvisoryPackage, incoming: AdvisoryPackage) -> Result<()> {

@@ -106,6 +106,7 @@ fn a_fourth_version_part_decides_an_advisory_match() {
             links: Vec::new(),
             source_licence: "CC-BY-4.0".to_owned(),
             withdrawn: false,
+            notice: None,
         };
         match_insight(row, &[finding], &provenance).expect("match").status
     };

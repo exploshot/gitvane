@@ -48,6 +48,7 @@ fn scoped() -> DependencyInsightsModel {
 
 fn summary(status: Option<DependencyInsightStatus>) -> DependencyDiffSummary {
     DependencyDiffSummary {
+        license_concerns: Vec::new(),
         files: vec![DependencyFileSummary {
             path: MANIFEST.to_owned(),
             status,
@@ -201,6 +202,7 @@ fn a_hover_card_tells_clean_affected_and_not_checked_apart() {
         links: Vec::new(),
         source_licence: String::new(),
         withdrawn: false,
+        notice: None,
     }];
     assert!(matches!(card_for(clean, Vec::new()).verdict, AdvisoryVerdict::Affected(_)));
 }
@@ -264,6 +266,7 @@ fn clear_inventory() -> MatchedInventory {
     let identity = root_identity();
     MatchedInventory {
         outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
+            license_concerns: Vec::new(),
             inventory: DependencyInventory {
                 revision_oid: HEAD.to_owned(),
                 ecosystems: vec![Ecosystem::CratesIo],
@@ -536,6 +539,7 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
     let first = model.begin_inventory();
     let matched = |child_status| MatchedInventory {
         outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
+            license_concerns: Vec::new(),
             inventory: DependencyInventory {
                 revision_oid: HEAD.to_owned(),
                 ecosystems: vec![Ecosystem::CratesIo],
@@ -763,6 +767,7 @@ fn a_shared_package_names_every_manifest_and_offers_only_a_secure_advisory_link(
         ],
         source_licence: String::new(),
         withdrawn: false,
+        notice: None,
     }];
     let mut model = DependencyInsightsModel::default();
     let load = model.begin_inventory();
@@ -770,6 +775,7 @@ fn a_shared_package_names_every_manifest_and_offers_only_a_secure_advisory_link(
         load.generation,
         MatchedInventory {
             outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
+                license_concerns: Vec::new(),
                 inventory: DependencyInventory {
                     revision_oid: HEAD.to_owned(),
                     ecosystems: vec![Ecosystem::CratesIo],
@@ -788,6 +794,7 @@ fn a_shared_package_names_every_manifest_and_offers_only_a_secure_advisory_link(
         selection.generation,
         false,
         DependencyDetail {
+            license_concerns: Vec::new(),
             path: identity.manifest_path.clone(),
             insights: Vec::new(),
             comparison: DependencyComparison {
@@ -954,6 +961,7 @@ fn forest_inventory(tree: &DependencyTreeView) -> MatchedInventory {
         .collect();
     MatchedInventory {
         outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
+            license_concerns: Vec::new(),
             inventory: DependencyInventory {
                 revision_oid: HEAD.to_owned(),
                 ecosystems: vec![Ecosystem::CratesIo],
@@ -1619,6 +1627,7 @@ fn a_package_declared_by_two_manifests_is_one_row_with_two_places() {
         load.generation,
         MatchedInventory {
             outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
+                license_concerns: Vec::new(),
                 inventory: DependencyInventory {
                     revision_oid: HEAD.to_owned(),
                     ecosystems: vec![Ecosystem::CratesIo],

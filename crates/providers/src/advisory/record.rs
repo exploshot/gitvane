@@ -1,9 +1,9 @@
 use serde::Deserialize;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::{
-    AdvisoryRangeKind, AdvisoryVersionRange, Ecosystem, MAX_ADVISORY_AFFECTED_VERSIONS,
-    MAX_ADVISORY_ALIASES, MAX_ADVISORY_LINKS, MAX_ADVISORY_SUMMARY_BYTES,
-    MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_VERSION_BYTES,
+    AdvisoryNotice, AdvisoryRangeKind, AdvisoryVersionRange, Ecosystem,
+    MAX_ADVISORY_AFFECTED_VERSIONS, MAX_ADVISORY_ALIASES, MAX_ADVISORY_LINKS,
+    MAX_ADVISORY_SUMMARY_BYTES, MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_VERSION_BYTES,
 };
 
 use super::invalid;
@@ -50,6 +50,12 @@ struct Affected {
     versions: Option<Vec<String>>,
     ranges: Option<Vec<Range>>,
     severity: Option<Vec<Severity>>,
+    database_specific: Option<AffectedSpecific>,
+}
+
+#[derive(Deserialize)]
+struct AffectedSpecific {
+    informational: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -254,6 +260,9 @@ const PYSEC_PREFIX: &str = "PYSEC-";
 const OSS_FUZZ_PREFIX: &str = "OSV-";
 const GO_PREFIX: &str = "GO-";
 const SCHEME_MARK: &str = "://";
+const UNMAINTAINED_NOTICE: &str = "unmaintained";
+const UNSOUND_NOTICE: &str = "unsound";
+const OTHER_NOTICE: &str = "notice";
 const COMMIT_RANGE: &str = "GIT";
 const GHSA_LICENCE: &str = "CC-BY-4.0";
 const RUSTSEC_LICENCE: &str = "CC0-1.0";
@@ -393,7 +402,9 @@ fn normalize_record(
         fixed_versions.dedup();
         let severity =
             normalized_severity(affected.severity.as_deref().or(record.severity.as_deref()));
+        let notice = notice(affected.database_specific);
         if let Some(existing) = packages.get_mut(&affected.package.name) {
+            existing.notice = existing.notice.filter(|known| notice == Some(*known));
             existing.affected_ranges.extend(ranges);
             existing.affected_versions.extend(affected_versions);
             existing.fixed_versions.extend(fixed_versions);
@@ -416,6 +427,7 @@ fn normalize_record(
                     links: links.clone(),
                     source_licence: licence.clone(),
                     withdrawn: record.withdrawn.is_some(),
+                    notice,
                 },
             );
         }
@@ -430,6 +442,15 @@ fn normalize_record(
             AdvisoryPackage { name, finding }
         })
         .collect())
+}
+
+fn notice(specific: Option<AffectedSpecific>) -> Option<AdvisoryNotice> {
+    match specific?.informational?.as_str() {
+        UNMAINTAINED_NOTICE => Some(AdvisoryNotice::Unmaintained),
+        UNSOUND_NOTICE => Some(AdvisoryNotice::Unsound),
+        OTHER_NOTICE => Some(AdvisoryNotice::Notice),
+        _ => None,
+    }
 }
 
 pub(super) enum ImportedRecord {

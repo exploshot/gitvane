@@ -70,6 +70,7 @@ fn finding(id: &str, introduced: &str, fixed: Option<&str>) -> AdvisoryFinding {
         links: Vec::new(),
         source_licence: "CC0-1.0".into(),
         withdrawn: false,
+        notice: None,
     }
 }
 

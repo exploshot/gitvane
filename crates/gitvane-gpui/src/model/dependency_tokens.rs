@@ -6,9 +6,14 @@ use gitvane_core::dependency_local::{
     DependencyChange, DependencyDiffSummary, DependencyReleaseRow, same_package,
 };
 use gitvane_core::dependency_policy::{UpdateKind, change_update_kind, compare_versions};
-use shared_types::{AdvisoryFreshness, DependencyInsight, DependencyInsightStatus, SourceSpan};
+use shared_types::{
+    AdvisoryFreshness, DependencyInsight, DependencyInsightStatus, LicenseConcern,
+    PackageLicenseConcern, SourceSpan,
+};
 
-use super::dependency_insights::{NO_KNOWN_PROBLEM_STATUS, advisory_cards, insight_state};
+use super::dependency_insights::{
+    NO_KNOWN_PROBLEM_STATUS, advisory_cards, insight_state, only_unmaintained,
+};
 use super::dependency_policy_form::AdvisoryCardView;
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -35,6 +40,13 @@ pub enum AdvisoryVerdict {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardMisfit {
+    pub before: Option<String>,
+    pub after: String,
+    pub concern: LicenseConcern,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyCardView {
     pub name: String,
     pub ecosystem: &'static str,
@@ -46,6 +58,7 @@ pub struct DependencyCardView {
     pub fixes: Vec<String>,
     pub verdict: AdvisoryVerdict,
     pub licence: Option<String>,
+    pub misfit: Option<CardMisfit>,
     pub released: Option<String>,
 }
 
@@ -122,6 +135,7 @@ struct CardContext<'a> {
     released: &'a [DependencyReleaseRow],
     offline: bool,
     today: i64,
+    concerns: &'a [PackageLicenseConcern],
 }
 
 impl CardContext<'_> {
@@ -154,7 +168,16 @@ impl CardContext<'_> {
             .get(bare(version))
             .or_else(|| fetched.and_then(|fetched| fetched.release_days.get(bare(version))));
         let manifest = &current.identity.manifest_path;
+        let misfit = current.releases.license.clone().zip(resolved).and_then(|(after, version)| {
+            let known = self
+                .concerns
+                .iter()
+                .find(|known| known.identity == current.identity && known.version == version)?;
+            let before = before.filter(|before| **before != after).cloned();
+            Some(CardMisfit { before, after, concern: known.concern.clone() })
+        });
         Some(DependencyCardView {
+            misfit,
             name: current.identity.name.clone(),
             ecosystem: copy::ecosystem_label(current.identity.ecosystem),
             manifest: (manifest != self.path).then(|| manifest.clone()),
@@ -220,6 +243,7 @@ impl DependencyTokens {
         insights: &[DependencyInsight],
         released: &[DependencyReleaseRow],
         summary: Option<&DependencyDiffSummary>,
+        concerns: Option<&Vec<PackageLicenseConcern>>,
     ) -> Self {
         let mut tokens = Self { path: path.to_owned(), ..Self::default() };
         let context = CardContext {
@@ -227,13 +251,18 @@ impl DependencyTokens {
             released,
             offline: summary.is_some_and(|summary| summary.offline),
             today: epoch_day(SystemTime::now()),
+            concerns: concerns.map_or(&[], Vec::as_slice),
         };
         for insight in insights {
             let change = summary
                 .into_iter()
                 .flat_map(|summary| &summary.changes)
                 .find(|change| same_package(&change.before, insight));
-            let tone = insight_state(insight.status, insight.provenance.freshness).tone;
+            let tone = if only_unmaintained(&insight.findings) {
+                BadgeTone::Warning
+            } else {
+                insight_state(insight.status, insight.provenance.freshness).tone
+            };
             let declared = (insight.identity.manifest_path == path).then_some((
                 insight.declared.span,
                 insight.declared.raw.as_str(),

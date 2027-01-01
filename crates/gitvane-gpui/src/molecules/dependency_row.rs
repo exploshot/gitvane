@@ -579,7 +579,11 @@ fn delta_cell(spec: &ColumnSpec, row: &DependencyDeltaRowView) -> Div {
     let palette = theme::palette();
     let frame = column_frame(spec);
     match spec.column {
-        DependencyColumn::Package => frame.child(SharedString::from(row.name.clone())),
+        DependencyColumn::Package => {
+            frame.child(SharedString::from(row.name.clone())).children(row.licence.clone().map(
+                |licence| muted_text(SharedString::from(licence)).text_color(rgb(palette.warning)),
+            ))
+        }
         DependencyColumn::Ecosystem => frame.child(div().flex().child(outline_chip(
             row.ecosystem,
             row.ecosystem_tone,

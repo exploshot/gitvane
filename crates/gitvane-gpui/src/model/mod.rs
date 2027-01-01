@@ -396,14 +396,16 @@ pub use dependency_insights::{
     DependencyLineView, DependencyLoad, DependencyOriginView, DependencyRowView,
     DependencySelection, DependencySettled, DependencySort, DependencyStatus, DependencyStep,
     RiskGroup, SeverityBand, StatusNote, TokenReleaseLoad, ecosystem_tag, ecosystem_tone,
-    read_notices, severity_style,
+    licence_reason, read_notices, severity_style,
 };
 pub use dependency_policy_form::{
     AdvisoryCardView, ChangelogLineView, POLICY_DURATIONS, POLICY_KINDS, POLICY_SCOPES,
     PackageFactsView, PolicyCardView, PolicyField, PolicyFormView, TimelineEntryView,
     VersionRowView,
 };
-pub use dependency_tokens::{AdvisoryVerdict, DependencyCardView, LineToken, TokenPointer};
+pub use dependency_tokens::{
+    AdvisoryVerdict, CardMisfit, DependencyCardView, LineToken, TokenPointer,
+};
 pub use detail::{
     CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, FileStats, LineCounts,
     StatCells, StatsTruncation, StatusCode, Unavailable, initials, with_trailer_breaks,

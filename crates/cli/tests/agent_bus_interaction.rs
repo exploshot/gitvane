@@ -4,10 +4,7 @@ use bus_seed::{BusSeed, StoredBusMailboxRow, StoredBusPrincipal, StoredBusThread
 
 use crate::common;
 use serde_json::{Value, json};
-use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
-    WorktreeDisposition,
-};
+use shared_types::agent_runtime::{AgentRunId, RunGroupId, RunKind};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::Arc;
@@ -74,38 +71,16 @@ fn scoped_json_success(root: &Path, repository: &Path, args: &[&str], command: &
 }
 
 fn scoped_run_record(run_id: AgentRunId, repository_id: String) -> store::AgentRunRecord {
-    store::AgentRunRecord {
-        run: AgentRun {
+    crate::record_seed::run_record(
+        crate::record_seed::queued_run(
             run_id,
-            run_group_id: RunGroupId::new(SCOPED_RUN_GROUP.to_owned()).expect("run group"),
+            RunGroupId::new(SCOPED_RUN_GROUP.to_owned()).expect("run group"),
             repository_id,
-            display_name: None,
-            provider: None,
-            ticket_ref: None,
-            worktree_id: None,
-            worktree_path: None,
-            kind: RunKind::LocalTask,
-            state: RunState::Queued,
-            required_isolation: IsolationClass::MicroVm,
-            actual_isolation: None,
-            attempt: RunAttempt::new(0),
-            revision: 0,
-            disposition: WorktreeDisposition::None,
-            failure: None,
-            waiting_reset_at_ms: None,
-            created_at_ms: SCOPED_RUN_TIMESTAMP,
-            updated_at_ms: SCOPED_RUN_TIMESTAMP,
-        },
-        resume_session_id: None,
-        source_worktree_path: None,
-        task_ref: SCOPED_RUN_TASK.to_owned(),
-        input: None,
-        worktree_admin_identity: None,
-        lease_id: None,
-        lease_fence: None,
-        owner_instance_id: None,
-        ended_at_ms: None,
-    }
+            RunKind::LocalTask,
+            SCOPED_RUN_TIMESTAMP,
+        ),
+        SCOPED_RUN_TASK.to_owned(),
+    )
 }
 
 struct ScopedBusFixture {

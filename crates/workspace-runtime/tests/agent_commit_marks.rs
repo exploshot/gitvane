@@ -1,9 +1,6 @@
 use git_fixtures::commit_blobs;
 use git2::{Oid, Repository, Signature};
-use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
-    WorktreeDisposition,
-};
+use shared_types::agent_runtime::{AgentRun, AgentRunId, IsolationClass, RunGroupId, RunKind};
 use shared_types::{AppSettings, StackBranchCommit, StackBranchSummary};
 use store::{AgentRunRecord, StoredAgentRunCommits};
 use workspace_runtime::agent_author::{PullRequestRef, runs_behind_pull_request};
@@ -17,38 +14,20 @@ fn commit(repository: &Repository, parent: Option<Oid>, content: &str) -> Oid {
 }
 
 fn run(repository_id: &str, run_id: AgentRunId) -> AgentRunRecord {
-    AgentRunRecord {
-        run: AgentRun {
-            run_id,
-            run_group_id: RunGroupId::new("marks".to_owned()).expect("run group"),
-            repository_id: repository_id.to_owned(),
+    crate::record_seed::run_record(
+        AgentRun {
             display_name: Some("fix login".to_owned()),
-            provider: None,
-            ticket_ref: None,
-            worktree_id: None,
-            worktree_path: None,
-            kind: RunKind::LocalTask,
-            state: RunState::Queued,
             required_isolation: IsolationClass::Host,
-            actual_isolation: None,
-            attempt: RunAttempt::new(0),
-            revision: 0,
-            disposition: WorktreeDisposition::None,
-            failure: None,
-            waiting_reset_at_ms: None,
-            created_at_ms: 0,
-            updated_at_ms: 0,
+            ..crate::record_seed::queued_run(
+                run_id,
+                RunGroupId::new("marks".to_owned()).expect("run group"),
+                repository_id.to_owned(),
+                RunKind::LocalTask,
+                0,
+            )
         },
-        resume_session_id: None,
-        source_worktree_path: None,
-        task_ref: "marks".to_owned(),
-        input: None,
-        worktree_admin_identity: None,
-        lease_id: None,
-        lease_fence: None,
-        owner_instance_id: None,
-        ended_at_ms: None,
-    }
+        "marks".to_owned(),
+    )
 }
 
 fn written(repository: &str, run: AgentRunId, commits: &[Oid]) -> StoredAgentRunCommits {

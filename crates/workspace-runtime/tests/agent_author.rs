@@ -36,36 +36,28 @@ const ID: &str = "local-review";
 
 fn record(task_ref: String, state: RunState) -> AgentRunRecord {
     AgentRunRecord {
-        run: AgentRun {
-            run_id: AgentRunId::from_bytes([1; 16]),
-            run_group_id: RunGroupId::new("group".to_owned()).expect("valid group"),
-            repository_id: REPOSITORY.to_owned(),
-            display_name: None,
-            provider: None,
-            ticket_ref: None,
-            worktree_id: Some(WorktreeId::from_bytes([2; 16])),
-            worktree_path: Some(WORKTREE.to_owned()),
-            kind: RunKind::Author,
-            state,
-            required_isolation: IsolationClass::MicroVm,
-            actual_isolation: Some(IsolationClass::MicroVm),
-            attempt: RunAttempt::new(1),
-            revision: 1,
-            disposition: WorktreeDisposition::CleanRemovable,
-            failure: None,
-            waiting_reset_at_ms: None,
-            created_at_ms: 1,
-            updated_at_ms: 2,
-        },
-        source_worktree_path: None,
-        task_ref,
-        input: None,
         worktree_admin_identity: Some("agent-admin".to_owned()),
-        lease_id: None,
-        lease_fence: None,
-        owner_instance_id: None,
-        resume_session_id: None,
         ended_at_ms: Some(2),
+        ..crate::record_seed::run_record(
+            AgentRun {
+                worktree_id: Some(WorktreeId::from_bytes([2; 16])),
+                worktree_path: Some(WORKTREE.to_owned()),
+                state,
+                actual_isolation: Some(IsolationClass::MicroVm),
+                attempt: RunAttempt::new(1),
+                revision: 1,
+                disposition: WorktreeDisposition::CleanRemovable,
+                updated_at_ms: 2,
+                ..crate::record_seed::queued_run(
+                    AgentRunId::from_bytes([1; 16]),
+                    RunGroupId::new("group".to_owned()).expect("valid group"),
+                    REPOSITORY.to_owned(),
+                    RunKind::Author,
+                    1,
+                )
+            },
+            task_ref,
+        )
     }
 }
 

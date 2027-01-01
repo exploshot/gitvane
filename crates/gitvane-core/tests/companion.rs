@@ -43,10 +43,7 @@ use shared_errors::{CompanionRejection, Error, Result};
 use shared_types::DiffFileStatus;
 use shared_types::RepositoryAgentChoice;
 use shared_types::TeamRelay;
-use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
-    WorktreeDisposition,
-};
+use shared_types::agent_runtime::{AgentRunId, RunGroupId, RunKind};
 use shared_types::agent_tooling::{RunToolGrant, ToolCallAnswerer, ToolCallInput};
 use shared_types::companion::{
     COMPANION_AGENT_START_TARGET, COMPANION_RUN_ORIGIN, CompanionAction, CompanionActionRecord,
@@ -265,38 +262,16 @@ async fn a_phone_that_is_rejected_or_left_before_confirmation_is_never_stored() 
 }
 
 fn queued_run(run_id: AgentRunId, repository_id: String) -> AgentRunRecord {
-    AgentRunRecord {
-        run: AgentRun {
+    crate::record_seed::run_record(
+        crate::record_seed::queued_run(
             run_id,
-            run_group_id: RunGroupId::new("group".to_owned()).unwrap(),
+            RunGroupId::new("group".to_owned()).unwrap(),
             repository_id,
-            display_name: None,
-            provider: None,
-            ticket_ref: None,
-            worktree_id: None,
-            worktree_path: None,
-            kind: RunKind::LocalTask,
-            state: RunState::Queued,
-            required_isolation: IsolationClass::MicroVm,
-            actual_isolation: None,
-            attempt: RunAttempt::new(0),
-            revision: 0,
-            disposition: WorktreeDisposition::None,
-            failure: None,
-            waiting_reset_at_ms: None,
-            created_at_ms: 1,
-            updated_at_ms: 1,
-        },
-        resume_session_id: None,
-        source_worktree_path: None,
-        task_ref: "task".to_owned(),
-        input: None,
-        worktree_admin_identity: None,
-        lease_id: None,
-        lease_fence: None,
-        owner_instance_id: None,
-        ended_at_ms: None,
-    }
+            RunKind::LocalTask,
+            1,
+        ),
+        "task".to_owned(),
+    )
 }
 
 async fn phone_with_run(desktop: &Desktop) -> (tempfile::TempDir, DeviceId, AgentRunId) {

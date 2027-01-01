@@ -15,8 +15,8 @@ use providers::app_releases::ReleaseSource;
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentBusRejection, Error, Result};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, AgentRunStep, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
-    RunStepKind, RunStepState, WorktreeDisposition,
+    AgentRun, AgentRunId, AgentRunStep, RunAttempt, RunGroupId, RunKind, RunState, RunStepKind,
+    RunStepState,
 };
 use store::engine::{DEFAULT_COMMIT_LIMITS, Engine};
 use store::{APP_IDENTIFIER, AgentRunRecord, open_app_sql_store};
@@ -328,38 +328,19 @@ async fn a_cut_download_leaves_no_file() -> std::result::Result<(), Box<dyn std:
 }
 
 fn queued_run(repository_id: String) -> Result<AgentRunRecord> {
-    Ok(AgentRunRecord {
-        run: AgentRun {
-            run_id: AgentRunId::from_bytes([7; 16]),
-            run_group_id: RunGroupId::new("update-tests".to_owned())?,
-            repository_id,
+    Ok(crate::record_seed::run_record(
+        AgentRun {
             display_name: Some("fix-login".to_owned()),
-            provider: None,
-            ticket_ref: None,
-            worktree_id: None,
-            worktree_path: None,
-            kind: RunKind::LocalTask,
-            state: RunState::Queued,
-            required_isolation: IsolationClass::MicroVm,
-            actual_isolation: None,
-            attempt: RunAttempt::new(0),
-            revision: 0,
-            disposition: WorktreeDisposition::None,
-            failure: None,
-            waiting_reset_at_ms: None,
-            created_at_ms: 1,
-            updated_at_ms: 1,
+            ..crate::record_seed::queued_run(
+                AgentRunId::from_bytes([7; 16]),
+                RunGroupId::new("update-tests".to_owned())?,
+                repository_id,
+                RunKind::LocalTask,
+                1,
+            )
         },
-        resume_session_id: None,
-        source_worktree_path: None,
-        task_ref: "update".to_owned(),
-        input: None,
-        worktree_admin_identity: None,
-        lease_id: None,
-        lease_fence: None,
-        owner_instance_id: None,
-        ended_at_ms: None,
-    })
+        "update".to_owned(),
+    ))
 }
 
 #[test]

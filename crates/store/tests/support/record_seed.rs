@@ -1,6 +1,10 @@
 #![allow(dead_code)]
 
 use shared_errors::Result;
+use shared_types::agent_runtime::{
+    AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
+    WorktreeDisposition,
+};
 use std::path::Path;
 use store::engine::{
     DEFAULT_COMMIT_LIMITS, Engine, PROVIDER_REPOSITORIES, PROVIDER_REPOSITORIES_BY_FULL_PATH,
@@ -8,8 +12,9 @@ use store::engine::{
     REPOSITORY_BY_GIT_DIR, RecordKey, WriteSet,
 };
 use store::{
-    CommitOid, LocalDirectoryPath, ProviderRepositoryHistoryRecord, ProviderRepositoryRecord,
-    PullRequestRecord, PullRequestState, RecordId, RepositoryRecord, SqlStore,
+    AgentRunRecord, CommitOid, LocalDirectoryPath, ProviderRepositoryHistoryRecord,
+    ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId, RepositoryRecord,
+    SqlStore,
 };
 
 pub(crate) fn open_repository(id: RecordId, git_dir: &Path) -> RepositoryRecord {
@@ -44,6 +49,51 @@ pub(crate) fn open_pull_request(
         provider_updated_at: None,
         facts: Default::default(),
         display: Default::default(),
+    }
+}
+
+pub(crate) fn queued_run(
+    run_id: AgentRunId,
+    run_group_id: RunGroupId,
+    repository_id: String,
+    kind: RunKind,
+    created_at_ms: i64,
+) -> AgentRun {
+    AgentRun {
+        run_id,
+        run_group_id,
+        repository_id,
+        display_name: None,
+        provider: None,
+        ticket_ref: None,
+        worktree_id: None,
+        worktree_path: None,
+        kind,
+        state: RunState::Queued,
+        required_isolation: IsolationClass::MicroVm,
+        actual_isolation: None,
+        attempt: RunAttempt::new(0),
+        revision: 0,
+        disposition: WorktreeDisposition::None,
+        failure: None,
+        waiting_reset_at_ms: None,
+        created_at_ms,
+        updated_at_ms: created_at_ms,
+    }
+}
+
+pub(crate) fn run_record(run: AgentRun, task_ref: String) -> AgentRunRecord {
+    AgentRunRecord {
+        run,
+        resume_session_id: None,
+        source_worktree_path: None,
+        task_ref,
+        input: None,
+        worktree_admin_identity: None,
+        lease_id: None,
+        lease_fence: None,
+        owner_instance_id: None,
+        ended_at_ms: None,
     }
 }
 

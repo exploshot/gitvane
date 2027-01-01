@@ -1,7 +1,7 @@
 use shared_errors::Error;
 use shared_types::{
     AgentRun, AgentRunId, AgentRunStep, IsolationClass, RunAttempt, RunFailure, RunGroupId,
-    RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition,
+    RunKind, RunState, RunStepKind, RunStepState,
 };
 use workspace_runtime::flow_live::persisted_failed_run_error;
 
@@ -9,25 +9,19 @@ const RUN_HEX: &str = "0123456789abcdef0123456789abcdef";
 
 fn failed_run(failure: Option<RunFailure>) -> AgentRun {
     AgentRun {
-        run_id: AgentRunId::try_from(RUN_HEX.to_owned()).expect("run id"),
-        run_group_id: RunGroupId::new("group-1".to_owned()).expect("run group"),
-        repository_id: "directory:1:2".to_owned(),
-        display_name: None,
-        provider: None,
-        ticket_ref: None,
-        worktree_id: None,
-        worktree_path: None,
-        kind: RunKind::LocalTask,
         state: RunState::Failed,
-        required_isolation: IsolationClass::MicroVm,
         actual_isolation: Some(IsolationClass::MicroVm),
         attempt: RunAttempt::new(1),
         revision: 5,
-        disposition: WorktreeDisposition::None,
         failure,
-        waiting_reset_at_ms: None,
-        created_at_ms: 1_700_000_000_000,
         updated_at_ms: 1_700_000_000_100,
+        ..crate::record_seed::queued_run(
+            AgentRunId::try_from(RUN_HEX.to_owned()).expect("run id"),
+            RunGroupId::new("group-1".to_owned()).expect("run group"),
+            "directory:1:2".to_owned(),
+            RunKind::LocalTask,
+            1_700_000_000_000,
+        )
     }
 }
 
@@ -41,18 +35,7 @@ async fn persist_failure(
     run.actual_isolation = None;
     run.attempt = RunAttempt::new(0);
     run.revision = 0;
-    let mut record = store::AgentRunRecord {
-        run,
-        resume_session_id: None,
-        source_worktree_path: None,
-        task_ref: "flow-failure".to_owned(),
-        input: None,
-        worktree_admin_identity: None,
-        lease_id: None,
-        lease_fence: None,
-        owner_instance_id: None,
-        ended_at_ms: None,
-    };
+    let mut record = crate::record_seed::run_record(run, "flow-failure".to_owned());
     store.insert_agent_run(record.clone()).await.expect("queued run");
     record.run.state = state;
     record.run.failure = Some(failure.clone());

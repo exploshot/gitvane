@@ -2,10 +2,7 @@ use crate::common;
 use gitvane_cli::commands::agent_tool::{ToolCommand, run_with_service};
 use gitvane_cli::target::Local;
 use gitvane_core::agent_tooling::tooling_service;
-use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
-    WorktreeDisposition,
-};
+use shared_types::agent_runtime::{AgentRun, AgentRunId, RunGroupId, RunKind};
 use shared_types::agent_tooling::{
     GitVaneTool, ToolApproval, ToolApprovalScope, ToolCallRecord, ToolCallRecordInput,
     ToolDecision, ToolDecisionSource,
@@ -102,36 +99,20 @@ async fn tool_calls_return_typed_denial_audit_for_admitted_run() {
     let repository_id = local.admission().unwrap().common().to_str().unwrap().to_owned();
     store
         .insert_agent_run(store::AgentRunRecord {
-            run: AgentRun {
-                run_id,
-                run_group_id: RunGroupId::new(GROUP_ID.to_owned()).unwrap(),
-                repository_id,
-                display_name: None,
-                provider: None,
-                ticket_ref: None,
-                worktree_id: None,
-                worktree_path: None,
-                kind: RunKind::Author,
-                state: RunState::Queued,
-                required_isolation: IsolationClass::MicroVm,
-                actual_isolation: None,
-                attempt: RunAttempt::new(INITIAL_ATTEMPT),
-                revision: INITIAL_REVISION,
-                disposition: WorktreeDisposition::None,
-                failure: None,
-                waiting_reset_at_ms: None,
-                created_at_ms: CREATED_AT_MS,
-                updated_at_ms: CREATED_AT_MS,
-            },
-            resume_session_id: None,
             source_worktree_path: Some(fixture.path.to_str().unwrap().to_owned()),
-            task_ref: TASK_REF.to_owned(),
-            input: None,
-            worktree_admin_identity: None,
-            lease_id: None,
-            lease_fence: None,
-            owner_instance_id: None,
-            ended_at_ms: None,
+            ..crate::record_seed::run_record(
+                AgentRun {
+                    revision: INITIAL_REVISION,
+                    ..crate::record_seed::queued_run(
+                        run_id,
+                        RunGroupId::new(GROUP_ID.to_owned()).unwrap(),
+                        repository_id,
+                        RunKind::Author,
+                        CREATED_AT_MS,
+                    )
+                },
+                TASK_REF.to_owned(),
+            )
         })
         .await
         .unwrap();

@@ -3,10 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use shared_errors::{AgentRunError, Error};
-use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
-    WorktreeDisposition,
-};
+use shared_types::agent_runtime::{AgentRun, AgentRunId, IsolationClass, RunGroupId, RunKind};
 use shared_types::{RepositoryAgentChoice, RepositoryIdentity};
 use store::{
     AgentRunRecord, get_repository_agent_choice, open_app_sql_store, set_repository_agent_choice,
@@ -37,38 +34,19 @@ fn canonical(path: &Path) -> String {
 }
 
 fn minimal_run(repository_id: &str, seed: u8, isolation: IsolationClass) -> AgentRunRecord {
-    AgentRunRecord {
-        run: AgentRun {
-            run_id: AgentRunId::from_bytes([seed; 16]),
-            run_group_id: RunGroupId::new("group".to_owned()).expect("valid group"),
-            repository_id: repository_id.to_owned(),
-            display_name: None,
-            provider: None,
-            ticket_ref: None,
-            worktree_id: None,
-            worktree_path: None,
-            kind: RunKind::LocalTask,
-            state: RunState::Queued,
+    crate::record_seed::run_record(
+        AgentRun {
             required_isolation: isolation,
-            actual_isolation: None,
-            attempt: RunAttempt::new(0),
-            revision: 0,
-            disposition: WorktreeDisposition::None,
-            failure: None,
-            waiting_reset_at_ms: None,
-            created_at_ms: SET_AT_MS,
-            updated_at_ms: SET_AT_MS,
+            ..crate::record_seed::queued_run(
+                AgentRunId::from_bytes([seed; 16]),
+                RunGroupId::new("group".to_owned()).expect("valid group"),
+                repository_id.to_owned(),
+                RunKind::LocalTask,
+                SET_AT_MS,
+            )
         },
-        resume_session_id: None,
-        source_worktree_path: None,
-        task_ref: format!("task-{seed}"),
-        input: None,
-        worktree_admin_identity: None,
-        lease_id: None,
-        lease_fence: None,
-        owner_instance_id: None,
-        ended_at_ms: None,
-    }
+        format!("task-{seed}"),
+    )
 }
 
 #[test]

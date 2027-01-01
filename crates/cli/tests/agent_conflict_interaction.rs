@@ -5,8 +5,8 @@ use gitvane_core::conflict_host::{
 };
 use serde_json::Value;
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, RunGroupId,
-    RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition,
+    AgentRunId, AgentRunInput, BoundedText, RunGroupId, RunKind, RunState, RunStepKind,
+    RunStepState,
 };
 use shared_types::{
     ConflictAgentBundle, ConflictAgentProposal, ConflictResolution, ConflictResolutionChoice,
@@ -163,36 +163,17 @@ async fn recorded_proposal(
             .unwrap()
             .with_conflict_bundle(bundle.clone());
     let mut record = AgentRunRecord {
-        run: AgentRun {
-            run_id,
-            run_group_id: RunGroupId::new(RUN_GROUP.to_owned()).unwrap(),
-            repository_id: repository_id.clone(),
-            display_name: None,
-            provider: None,
-            ticket_ref: None,
-            worktree_id: None,
-            worktree_path: None,
-            kind: RunKind::Conflict,
-            state: RunState::Queued,
-            required_isolation: IsolationClass::MicroVm,
-            actual_isolation: None,
-            attempt: RunAttempt::new(0),
-            revision: 0,
-            disposition: WorktreeDisposition::None,
-            failure: None,
-            waiting_reset_at_ms: None,
-            created_at_ms: RUN_CREATED_AT,
-            updated_at_ms: RUN_CREATED_AT,
-        },
-        resume_session_id: None,
-        source_worktree_path: None,
-        task_ref: RUN_TASK.to_owned(),
         input: Some(input),
-        worktree_admin_identity: None,
-        lease_id: None,
-        lease_fence: None,
-        owner_instance_id: None,
-        ended_at_ms: None,
+        ..crate::record_seed::run_record(
+            crate::record_seed::queued_run(
+                run_id,
+                RunGroupId::new(RUN_GROUP.to_owned()).unwrap(),
+                repository_id.clone(),
+                RunKind::Conflict,
+                RUN_CREATED_AT,
+            ),
+            RUN_TASK.to_owned(),
+        )
     };
     store.insert_agent_run(record.clone()).await.unwrap();
     for (state, kind) in [

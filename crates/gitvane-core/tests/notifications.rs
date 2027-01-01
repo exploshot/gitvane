@@ -95,25 +95,17 @@ fn watched(state: RunState) -> Vec<WatchedRun> {
 
 fn run(state: RunState) -> AgentRun {
     AgentRun {
-        run_id: AgentRunId::from_bytes([7; 16]),
-        run_group_id: RunGroupId::new("group".to_owned()).unwrap(),
-        repository_id: "directory:1:2".to_owned(),
-        display_name: None,
-        provider: None,
-        ticket_ref: None,
-        worktree_id: None,
-        worktree_path: None,
-        kind: RunKind::Reviewer,
         state,
-        required_isolation: IsolationClass::MicroVm,
-        actual_isolation: None,
         attempt: RunAttempt::new(1),
         revision: 1,
         disposition: WorktreeDisposition::Active,
-        failure: None,
-        waiting_reset_at_ms: None,
-        created_at_ms: 1,
-        updated_at_ms: 1,
+        ..crate::record_seed::queued_run(
+            AgentRunId::from_bytes([7; 16]),
+            RunGroupId::new("group".to_owned()).unwrap(),
+            "directory:1:2".to_owned(),
+            RunKind::Reviewer,
+            1,
+        )
     }
 }
 

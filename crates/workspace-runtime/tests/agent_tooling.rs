@@ -9,8 +9,7 @@ use git_fixtures::commit_blob_tree;
 use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::RepositoryAgentChoice;
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
-    WorktreeDisposition, WorktreeId,
+    AgentRun, AgentRunId, IsolationClass, RunGroupId, RunKind, RunState, WorktreeId,
 };
 use shared_types::agent_tooling::{
     AgentRole, GitVaneTool, McpServerActivation, RunToolGrant, ToolApproval, ToolApprovalScope,
@@ -154,40 +153,24 @@ async fn workspace_fixture_with_state(started: bool) -> WorkspaceFixture {
     };
     let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("SQL store"));
     let queued = store::AgentRunRecord {
-        run: AgentRun {
-            run_id: run_id(),
-            run_group_id: RunGroupId::new(GROUP_ID.to_owned()).expect("group ID"),
-            repository_id: common.clone(),
-            display_name: None,
-            provider: None,
-            ticket_ref: None,
-            worktree_id: None,
-            worktree_path: None,
-            kind: RunKind::Author,
-            state: RunState::Queued,
-            required_isolation: IsolationClass::MicroVm,
-            actual_isolation: None,
-            attempt: RunAttempt::new(INITIAL_ATTEMPT),
-            revision: INITIAL_REVISION,
-            disposition: WorktreeDisposition::None,
-            failure: None,
-            waiting_reset_at_ms: None,
-            created_at_ms: RUN_CREATED_AT_MS,
-            updated_at_ms: RUN_CREATED_AT_MS,
-        },
-        resume_session_id: None,
         source_worktree_path: Some(if started {
             main.to_str().expect("main path").to_owned()
         } else {
             linked.to_str().expect("linked path").to_owned()
         }),
-        task_ref: TASK_REF.to_owned(),
-        input: None,
-        worktree_admin_identity: None,
-        lease_id: None,
-        lease_fence: None,
-        owner_instance_id: None,
-        ended_at_ms: None,
+        ..crate::record_seed::run_record(
+            AgentRun {
+                revision: INITIAL_REVISION,
+                ..crate::record_seed::queued_run(
+                    run_id(),
+                    RunGroupId::new(GROUP_ID.to_owned()).expect("group ID"),
+                    common.clone(),
+                    RunKind::Author,
+                    RUN_CREATED_AT_MS,
+                )
+            },
+            TASK_REF.to_owned(),
+        )
     };
     store.insert_agent_run(queued.clone()).await.expect("queued record");
     let mut current = queued;

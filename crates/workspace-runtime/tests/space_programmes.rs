@@ -3,10 +3,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
-use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
-    WorktreeDisposition,
-};
+use shared_types::agent_runtime::{AgentRun, AgentRunId, RunGroupId, RunKind};
 use shared_types::multiplan::{
     MultiplanAnalysis, MultiplanCiStatus, MultiplanGroup, MultiplanPr, MultiplanPrStatus,
     MultiplanSize, MultiplanSnapshot,
@@ -595,38 +592,19 @@ async fn a_copy_that_another_device_of_the_owner_removed_is_not_relied_on() {
 
 fn run_of_last_week(repository: &str) -> AgentRunRecord {
     let started_at_ms = now_ms().expect("clock") - WEEK_MS;
-    AgentRunRecord {
-        run: AgentRun {
-            run_id: AgentRunId::from_bytes([1; 16]),
-            run_group_id: RunGroupId::new("group".to_owned()).expect("group"),
-            repository_id: repository.to_owned(),
+    crate::record_seed::run_record(
+        AgentRun {
             display_name: Some("Fix the secret customer import".to_owned()),
-            provider: None,
-            ticket_ref: None,
-            worktree_id: None,
-            worktree_path: None,
-            kind: RunKind::Author,
-            state: RunState::Queued,
-            required_isolation: IsolationClass::MicroVm,
-            actual_isolation: None,
-            attempt: RunAttempt::new(0),
-            revision: 0,
-            disposition: WorktreeDisposition::None,
-            failure: None,
-            waiting_reset_at_ms: None,
-            created_at_ms: started_at_ms,
-            updated_at_ms: started_at_ms,
+            ..crate::record_seed::queued_run(
+                AgentRunId::from_bytes([1; 16]),
+                RunGroupId::new("group".to_owned()).expect("group"),
+                repository.to_owned(),
+                RunKind::Author,
+                started_at_ms,
+            )
         },
-        resume_session_id: None,
-        source_worktree_path: None,
-        task_ref: "secret task".to_owned(),
-        input: None,
-        worktree_admin_identity: None,
-        lease_id: None,
-        lease_fence: None,
-        owner_instance_id: None,
-        ended_at_ms: None,
-    }
+        "secret task".to_owned(),
+    )
 }
 
 fn weekly_totals(device: &Device) -> Vec<WeeklyTotal> {

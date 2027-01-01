@@ -21,7 +21,7 @@ use rustix::process::{Pid, test_kill_process};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
-use shared_types::history_purge::PurgeFinalized;
+use shared_types::history_purge::{KeptContent, KeptPlace, PurgeFinalized};
 use tempfile::{TempDir, TempPath};
 
 use crate::atomic_write::sync_file;
@@ -113,8 +113,6 @@ const MAIN_HEAD_REFLOG: &str = "the HEAD reflog of the main checkout; finalize t
 const UNEXAMINED_REFLOG: &str =
     "is the reflog of a deleted reference and names commits whose content this purge cannot check";
 const UNEXAMINED_REFLOG_REMEDY: &str = "create a branch at the commits to keep them, or delete that file to let them go, and finalize again";
-const KEPT_PLACE: &str = "which a .keep file protects from repacking";
-const PROMISOR_PLACE: &str = "which came from the remote of a partial clone";
 const REPLACE_REF_PREFIX: &[u8] = b"refs/replace/";
 const PARENT_HEADER: &[u8] = b"parent ";
 const COUNT_SEPARATOR: char = ' ';
@@ -1924,8 +1922,8 @@ impl RepackPlan<'_> {
         Ok(())
     }
 
-    fn kept_unchecked(&self) -> Vec<String> {
-        let mut places: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    fn kept_unchecked(&self) -> Vec<KeptContent> {
+        let mut places: BTreeMap<(KeptPlace, String), Vec<String>> = BTreeMap::new();
         for (source, blobs) in &self.reached.unchecked {
             let packs = self
                 .packs
@@ -1933,34 +1931,26 @@ impl RepackPlan<'_> {
                 .iter()
                 .filter(|(index, _)| blobs.iter().any(|oid| index.contains(*oid)))
                 .map(|(index, reason)| {
-                    let pack = index.path.with_extension(PACK_EXTENSION);
-                    let why = if *reason == PROMISOR_REASON { PROMISOR_PLACE } else { KEPT_PLACE };
-                    format!("{}, {why}", pack.display())
+                    let place = match *reason == PROMISOR_REASON {
+                        true => KeptPlace::PartialClonePack,
+                        false => KeptPlace::ProtectedPack,
+                    };
+                    (place, index.path.with_extension(PACK_EXTENSION).display().to_string())
                 });
             let stores =
                 self.foreign.iter().filter(|store| blobs.iter().any(|oid| store.holds(*oid))).map(
-                    |store| {
-                        format!(
-                            "the alternate object store {}, which belongs to another repository",
-                            store.directory.display()
-                        )
-                    },
+                    |store| (KeptPlace::OtherRepository, store.directory.display().to_string()),
                 );
             for place in packs.chain(stores) {
                 let sources = places.entry(place).or_default();
-                if !sources.contains(&source.as_str()) {
-                    sources.push(source);
+                if !sources.contains(source) {
+                    sources.push(source.clone());
                 }
             }
         }
         places
             .into_iter()
-            .map(|(place, sources)| {
-                format!(
-                    "{}: content that could not be checked stays in {place}",
-                    sources.join(", ")
-                )
-            })
+            .map(|((place, path), sources)| KeptContent { sources, place, path })
             .collect()
     }
 

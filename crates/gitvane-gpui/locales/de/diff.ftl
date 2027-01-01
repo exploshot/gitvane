@@ -130,7 +130,6 @@ image-undrawn = {$count ->
     [one] {$count} Element nicht gezeichnet
    *[other] {$count} Elemente nicht gezeichnet
 }
-lfs-more-files = und {$count} weitere
 uasset-unsupported-version = Diese Unreal-Version wird noch nicht unterstützt (Dateiversion {$legacy}, UE4 {$object}, UE5 {$object_ue5})
 file-revert = Datei revertieren
 job-loading-sound = Ton wird geladen

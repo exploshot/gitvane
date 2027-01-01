@@ -1,6 +1,7 @@
 use shared_errors::{HostFailureCause, HostProblem, ReleaseRejection};
 use shared_types::account_registry::{ConfiguredModel, ModelKeyCheck};
 use shared_types::bisect::BisectRunStop;
+use shared_types::history_purge::{KeptContent, KeptPlace};
 use shared_types::subtree::SubtreeProvenanceSkips;
 use shared_types::text_safety::sanitize;
 use shared_types::{PullRequestBranch, PullRequestHeadSource, UndoRefEffect};
@@ -86,6 +87,23 @@ pub fn conflict_location(paths: &[String]) -> String {
         (0, _) => String::new(),
         (_, 0) => format!(" {}", copy::conflict_location(named)),
         (_, more) => format!(" {}", copy::conflict_location_more(named, more)),
+    }
+}
+
+pub fn kept_content(kept: &KeptContent) -> String {
+    let path = &kept.path;
+    let place = match kept.place {
+        KeptPlace::ProtectedPack => copy::kept_protected_pack(path),
+        KeptPlace::PartialClonePack => copy::kept_partial_clone_pack(path),
+        KeptPlace::OtherRepository => copy::kept_other_repository(path),
+    };
+    copy::kept_content(kept.sources.join(LIST_SEPARATOR), place)
+}
+
+pub fn locks_unchecked(host: Option<&str>, reason: &str) -> String {
+    match host {
+        Some(host) => copy::push_locks_host(host, reason),
+        None => copy::push_locks(reason),
     }
 }
 

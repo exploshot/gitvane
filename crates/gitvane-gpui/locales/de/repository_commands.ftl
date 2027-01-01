@@ -161,5 +161,3 @@ commits-more = { $count ->
    *[other] { $count } weitere Commits
 }
 rejected-push-listed = Nur die ersten { $limit } Commits, die verloren gingen, sind aufgelistet. Überschreiben verwirft alle.
-push-locks-host = Die Sperren auf { $host } konnten nicht geprüft werden: { $reason }
-push-locks = Die Sperren konnten nicht geprüft werden: { $reason }

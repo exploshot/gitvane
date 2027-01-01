@@ -139,10 +139,3 @@ pub fn rejected_push_more(total: usize, listed: usize) -> String {
 pub fn rejected_push_limit(limit: usize) -> String {
     super::rejected_push_listed(limit)
 }
-
-pub fn push_locks_unchecked(host: Option<&str>, reason: &str) -> String {
-    match host {
-        Some(host) => super::push_locks_host(host, reason),
-        None => super::push_locks(reason),
-    }
-}

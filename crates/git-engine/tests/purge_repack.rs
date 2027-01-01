@@ -7,7 +7,9 @@ use git_engine::history_purge::{
     purge_history,
 };
 use shared_errors::Error;
-use shared_types::history_purge::{PathMatcher, PruneEmpty, PurgeRequest, RefScope, SecretPattern};
+use shared_types::history_purge::{
+    KeptPlace, PathMatcher, PruneEmpty, PurgeRequest, RefScope, SecretPattern,
+};
 use test_support::git;
 
 const ENV: git_engine::GitEnvironmentPolicy = git_engine::GitEnvironmentPolicy::ScrubInherited;
@@ -1177,9 +1179,14 @@ fn unchecked_content_of_an_alternate_store_is_named_once_and_does_not_stop_final
     fs::write(path.join(".git/ORIG_HEAD"), format!("{commit}\n")).unwrap();
     let kept = finalize_history_purge(path, &id, ENV).unwrap().kept_unchecked;
     assert_eq!(kept.len(), 1, "{kept:?}");
-    for named in ["FETCH_HEAD", "ORIG_HEAD", store.to_str().unwrap()] {
-        assert!(kept[0].contains(named), "{kept:?}");
-    }
+    assert!(
+        ["FETCH_HEAD", "ORIG_HEAD"]
+            .iter()
+            .all(|named| { kept[0].sources.iter().any(|source| source == named) }),
+        "{kept:?}"
+    );
+    assert_eq!(kept[0].place, KeptPlace::OtherRepository);
+    assert!(kept[0].path.contains(store.to_str().unwrap()), "{kept:?}");
     assert!(!object_exists(path, &blob));
     assert!(object_exists(&directory.path().join("other"), &unchecked));
     assert_strict_fsck_is_clean(path);
@@ -1203,8 +1210,8 @@ fn unchecked_content_from_the_remote_of_a_partial_clone_is_named_and_does_not_st
     git(path, &["fetch", "-q", "origin", "refs/pull/5/head"]);
     let kept = finalize_history_purge(path, &id, ENV).unwrap().kept_unchecked;
     assert_eq!(kept.len(), 1, "{kept:?}");
-    assert!(kept[0].starts_with("FETCH_HEAD: "), "{kept:?}");
-    assert!(kept[0].contains("partial clone"), "{kept:?}");
+    assert_eq!(kept[0].sources, ["FETCH_HEAD"]);
+    assert_eq!(kept[0].place, KeptPlace::PartialClonePack);
     let objects = git(path, &["cat-file", "--batch-all-objects", "--batch-check=%(objectname)"]);
     assert!(objects.lines().any(|oid| oid == git(server, &["rev-parse", "HEAD:readme"])));
     assert!(!objects.lines().any(|oid| oid == blob));
@@ -1223,7 +1230,9 @@ fn a_kept_pack_stops_a_text_purge_only_for_content_known_to_be_purged() {
     let name = keep_in_a_pack(directory.path(), path, &unchecked);
     let kept = finalize_history_purge(path, &id, ENV).unwrap().kept_unchecked;
     assert_eq!(kept.len(), 1, "{kept:?}");
-    assert!(kept[0].starts_with("FETCH_HEAD: ") && kept[0].contains(&name), "{kept:?}");
+    assert_eq!(kept[0].sources, ["FETCH_HEAD"]);
+    assert_eq!(kept[0].place, KeptPlace::ProtectedPack);
+    assert!(kept[0].path.contains(&name), "{kept:?}");
     assert!(!object_exists(path, &blob));
     assert!(object_exists(path, &unchecked));
     assert_strict_fsck_is_clean(path);

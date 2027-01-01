@@ -104,5 +104,23 @@ pub struct PurgeManifest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PurgeFinalized {
     pub removed_reflogs: Vec<String>,
-    pub kept_unchecked: Vec<String>,
+    pub kept_unchecked: Vec<KeptContent>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct KeptContent {
+    pub sources: Vec<String>,
+    pub place: KeptPlace,
+    pub path: String,
+}
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum KeptPlace {
+    ProtectedPack,
+    PartialClonePack,
+    OtherRepository,
 }

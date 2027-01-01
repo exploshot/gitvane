@@ -161,5 +161,3 @@ commits-more = { $count ->
    *[other] { $count } more commits
 }
 rejected-push-listed = Only the first { $limit } commits that would be lost are listed. Overwriting drops all of them.
-push-locks-host = Could not check locks on { $host }: { $reason }
-push-locks = Could not check locks: { $reason }

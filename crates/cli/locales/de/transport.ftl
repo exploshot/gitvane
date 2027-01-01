@@ -15,7 +15,5 @@ transport-worktree-hint = Tipp: gv push { $remote } { $head }:{ $destination }
 transport-deleted-branch = Remote-Branch gelöscht
 transport-deleted-tag = Remote-Tag gelöscht
 transport-was-at = { $remote }/{ $branch } stand auf { $oid }
-transport-locks-unchecked = Sperren ließen sich nicht prüfen: { $reason }
-transport-locks-unchecked-on = Sperren auf { $host } ließen sich nicht prüfen: { $reason }
 transport-ignored-hook = Warnung: Hook '{ $path }' wurde übergangen, weil er nicht ausführbar ist
 transport-tracking-stale = Warnung: Push erledigt, aber die lokale Remote-Tracking-Ref ist veraltet; ein Fetch erneuert sie

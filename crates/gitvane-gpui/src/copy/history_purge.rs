@@ -42,7 +42,7 @@ pub fn history_purge_finalized(finalized: &shared_types::history_purge::PurgeFin
         let reflogs = finalized.removed_reflogs.join(", ");
         lines.push(super::history_purge_removed_reflogs(reflogs));
     }
-    lines.extend(finalized.kept_unchecked.iter().cloned());
+    lines.extend(finalized.kept_unchecked.iter().map(texts::outcomes::kept_content));
     shared_types::text_safety::sanitize(&lines.join(". "))
 }
 

@@ -84,7 +84,7 @@ pub fn finalized(purge_id: &str, finalized: &PurgeFinalized) -> String {
         text.push_str(&format!("{}\n", copy::history_reflog(sanitize(reflog))));
     }
     for kept in &finalized.kept_unchecked {
-        text.push_str(&format!("{}\n", sanitize(kept)));
+        text.push_str(&format!("{}\n", sanitize(&texts::outcomes::kept_content(kept))));
     }
     text
 }

@@ -146,11 +146,8 @@ pub fn push_delete(outcome: &DeleteRemoteBranchOutcome) -> String {
 
 pub fn unchecked_locks(items: &[PushWarning]) -> Option<String> {
     items.iter().find_map(|warning| match warning {
-        PushWarning::LocksUnchecked { host: Some(host), reason } => {
-            Some(copy::transport_locks_unchecked_on(sanitize(host), sanitize(reason)))
-        }
-        PushWarning::LocksUnchecked { host: None, reason } => {
-            Some(copy::transport_locks_unchecked(sanitize(reason)))
+        PushWarning::LocksUnchecked { host, reason } => {
+            Some(sanitize(&texts::outcomes::locks_unchecked(host.as_deref(), reason)))
         }
         PushWarning::IgnoredHook { .. } | PushWarning::TrackingRefStale => None,
     })

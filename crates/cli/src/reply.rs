@@ -439,6 +439,14 @@ impl Failure {
             {
                 EXIT_GIT_PATHSPEC_UNMATCHED
             }
+            Self::GitProcess { error, exit_code: status, .. }
+                if matches!(
+                    error.as_ref(),
+                    Error::GitExit { operation: git_engine::DESCRIBE_OPERATION, .. }
+                ) =>
+            {
+                *status
+            }
             Self::GitProcess { error, .. } => exit_code(error.class()),
             Self::Settlement { primary, .. } => primary.exit_code(),
             Self::PushUpstream { source } => source.exit_code(),

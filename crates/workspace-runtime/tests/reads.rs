@@ -326,6 +326,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::BundleVerify(_)
             | ReadResult::ListTree(_)
             | ReadResult::GrepTree(_)
+            | ReadResult::Describe(_)
             | ReadResult::CodeSearch(_)
             | ReadResult::CodeIndexBuild(_)
             | ReadResult::FileBlame(_)

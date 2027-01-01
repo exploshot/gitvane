@@ -317,6 +317,12 @@ impl ReadOperation {
             Self::ListTree { revision, path, .. } => {
                 optional_revision(Some(revision)) && pathspecs_valid(path.as_slice())
             }
+            Self::Describe { spec } => {
+                let globs = spec.matching.iter().chain(&spec.excluding);
+                optional_revision(spec.revision.as_deref())
+                    && spec.matching.len() + spec.excluding.len() <= FILTER_REFS
+                    && globs.chain(&spec.dirty).all(|text| text.len() <= REF_BYTES)
+            }
             Self::GrepTree { pattern, revision, pathspecs } => {
                 !pattern.is_empty()
                     && pattern.len() <= MAX_GREP_PATTERN_BYTES
@@ -905,6 +911,7 @@ impl ReadResult {
             (Self::FileAtRevision(archive), ReadOperation::ArchiveTree { .. }) => {
                 archive.len() <= git_engine::MAX_ARCHIVE_BYTES
             }
+            (Self::Describe(_), ReadOperation::Describe { .. }) => true,
             (Self::GrepTree(report), ReadOperation::GrepTree { .. }) => {
                 report.matches.len() <= git_engine::MAX_GREP_MATCHES
                     && report.matches.iter().all(|found| {

@@ -52,6 +52,7 @@ about-ls-files = Versionierte Pfade im Index oder in einer Revision auflisten
 about-cat-file = Typ oder Inhalt eines Git-Objekts ausgeben
 about-ls-tree = Einträge eines Trees in einer Revision auflisten
 about-archive = Den Tree einer Revision als tar- oder tar.gz-Datei schreiben
+about-describe = Einen Commit nach dem nächstgelegenen Tag benennen
 about-grep = Versionierte Dateien nach einem regulären Ausdruck durchsuchen
 about-code = Den Code-Index dieses Repositorys durchsuchen
 about-rev-parse = Die Commit-ID einer Revision ausgeben

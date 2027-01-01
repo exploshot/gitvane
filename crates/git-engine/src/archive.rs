@@ -13,6 +13,7 @@ use tar::{Builder, EntryType, Header};
 
 use crate::file_inspection::{refused, revision_tree, walk_entries};
 use crate::log_text::ExportSubstitution;
+use crate::open_change::require_not_ending;
 use crate::repository::{git_err, open_repository};
 use crate::revision::revparse_peeled;
 use crate::tree_search::{MAX_TREE_ENTRIES, TREE_TOO_LARGE};
@@ -109,6 +110,7 @@ fn write_archive<W: Write>(
     repo_path: &str,
     revision: &str,
     entry_limit: usize,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
     sink: W,
 ) -> Result<(W, Vec<String>), Error> {
     let repo = open_repository(repo_path)?;
@@ -131,6 +133,10 @@ fn write_archive<W: Write>(
         Err(Error::RevisionNotCommit { .. }) => None,
         Err(error) => return Err(error),
     };
+    let running = || -> Result<(), Error> {
+        require_not_ending(OPERATION)?;
+        checkpoint()
+    };
     let mut substitution = None;
     let mut kept_unknown = Vec::new();
     let mut builder = Builder::new(sink);
@@ -150,7 +156,7 @@ fn write_archive<W: Write>(
             {
                 let reader = match substitution.take() {
                     Some(reader) => reader,
-                    None => ExportSubstitution::new(&repo, repo_path, commit)?,
+                    None => ExportSubstitution::new(&repo, repo_path, commit, &running)?,
                 };
                 let limit = blob.content().len().saturating_add(MAX_SUBSTITUTION_GROWTH_BYTES);
                 let expanded = substitution
@@ -190,19 +196,21 @@ fn encode<W: Write>(
     revision: &str,
     format: ArchiveFormat,
     bounds: &Bounds,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
     sink: W,
 ) -> Result<(W, Vec<String>), Error> {
     let output = CappedWriter(sink, 0, bounds.output, io::ErrorKind::FileTooLarge);
     match format {
         ArchiveFormat::Tar => {
             let (output, kept_unknown) =
-                write_archive(repo_path, revision, bounds.entries, output)?;
+                write_archive(repo_path, revision, bounds.entries, checkpoint, output)?;
             Ok((output.0, kept_unknown))
         }
         ArchiveFormat::TarGz => {
             let encoder = GzEncoder::new(output, Compression::default());
             let input = CappedWriter(encoder, 0, bounds.input, io::ErrorKind::QuotaExceeded);
-            let (input, kept_unknown) = write_archive(repo_path, revision, bounds.entries, input)?;
+            let (input, kept_unknown) =
+                write_archive(repo_path, revision, bounds.entries, checkpoint, input)?;
             Ok((input.0.finish().map_err(io_failure(revision))?.0, kept_unknown))
         }
     }
@@ -212,8 +220,9 @@ pub fn archive_tree(
     repo_path: &str,
     revision: &str,
     format: ArchiveFormat,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<u8>, Error> {
-    Ok(encode(repo_path, revision, format, &REPLY_BOUNDS, Vec::new())?.0)
+    Ok(encode(repo_path, revision, format, &REPLY_BOUNDS, checkpoint, Vec::new())?.0)
 }
 
 pub fn archive_tree_into<W: Write>(
@@ -222,5 +231,5 @@ pub fn archive_tree_into<W: Write>(
     format: ArchiveFormat,
     sink: W,
 ) -> Result<(W, Vec<String>), Error> {
-    encode(repo_path, revision, format, &FILE_BOUNDS, sink)
+    encode(repo_path, revision, format, &FILE_BOUNDS, &|| Ok(()), sink)
 }

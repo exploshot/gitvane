@@ -127,7 +127,8 @@ fn gv_archive_expands_export_subst_and_keeps_unknown_placeholders() {
         &fixture,
         "b.version",
         "names=$Format:%D$\ndescribe=$Format:%(describe:tags=true,match=v*)$\n\
-         kept=$Format:%q %(describe:exclude=v*)$\n",
+         kept=$Format:%q %(describe:exclude=v*)$\n\
+         none=$Format:%(describe:match=x*)$\n",
     );
     let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
     fixture.repo.tag_lightweight("v1.0", head.as_object(), false).unwrap();
@@ -146,7 +147,7 @@ fn gv_archive_expands_export_subst_and_keeps_unknown_placeholders() {
     for expected in [
         format!("id={}|{author}|{subject}|% $Format:open\n", head.id()),
         format!("names=HEAD -> {branch}, tag: v1.0\n"),
-        "describe=v1.0\nkept=%q %(describe:exclude=v*)\n".to_owned(),
+        "describe=v1.0\nkept=%q %(describe:exclude=v*)\nnone=\n".to_owned(),
     ] {
         assert!(written.contains(&expected), "{expected}: {written}");
     }

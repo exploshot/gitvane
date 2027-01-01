@@ -477,6 +477,9 @@ pub enum ReadOperation {
         revision: String,
         format: git_engine::ArchiveFormat,
     },
+    Describe {
+        spec: git_engine::DescribeSpec,
+    },
     GrepTree {
         pattern: String,
         revision: Option<String>,
@@ -647,6 +650,7 @@ pub enum ReadResult {
     BundleVerify(shared_types::BundleReport),
     ListTree(Vec<git_engine::TreeEntry>),
     GrepTree(git_engine::GrepReport),
+    Describe(git_engine::DescribeOutcome),
     CodeSearch(CodeSearchReport),
     CodeIndexBuild(CodeIndexReport),
     FileBlame(FileBlame),
@@ -784,6 +788,7 @@ impl ReadOperation {
             Self::ListTree { .. } => "list_tree",
             Self::ArchiveTree { .. } => "archive_tree",
             Self::GrepTree { .. } => "grep_tree",
+            Self::Describe { .. } => "describe",
             Self::CodeSearch { .. } => "search_code",
             Self::CodeIndexBuild {} => "build_code_index",
             Self::FileBlame { .. } => "get_file_blame",
@@ -921,7 +926,9 @@ impl ReadOperation {
             | Self::ReadObject { .. }
             | Self::BundleVerify { .. }
             | Self::ListTree { .. } => GitOperationKind::Read,
-            Self::ArchiveTree { .. } | Self::GrepTree { .. } => GitOperationKind::HeavyRead,
+            Self::ArchiveTree { .. } | Self::GrepTree { .. } | Self::Describe { .. } => {
+                GitOperationKind::HeavyRead
+            }
             Self::FileBlame { .. } => GitOperationKind::BackgroundRead,
             Self::GraphPage { .. }
             | Self::LogPage { .. }
@@ -1050,6 +1057,7 @@ impl ReadResult {
         into_bundle_verify => BundleVerify: shared_types::BundleReport,
         into_list_tree => ListTree: Vec<git_engine::TreeEntry>,
         into_grep_tree => GrepTree: git_engine::GrepReport,
+        into_describe => Describe: git_engine::DescribeOutcome,
         into_code_search => CodeSearch: CodeSearchReport,
         into_code_index_build => CodeIndexBuild: CodeIndexReport,
         into_file_blame => FileBlame: FileBlame,
@@ -1219,6 +1227,7 @@ impl ReadResult {
                 | (Self::BundleVerify(_), ReadOperation::BundleVerify { .. })
                 | (Self::ListTree(_), ReadOperation::ListTree { .. })
                 | (Self::GrepTree(_), ReadOperation::GrepTree { .. })
+                | (Self::Describe(_), ReadOperation::Describe { .. })
                 | (Self::CodeSearch(_), ReadOperation::CodeSearch { .. })
                 | (Self::CodeIndexBuild(_), ReadOperation::CodeIndexBuild {})
                 | (Self::FileBlame(_), ReadOperation::FileBlame { .. })
@@ -2461,8 +2470,11 @@ fn dispatch_read(
                 recursive,
             )?))
         }
-        ReadOperation::ArchiveTree { revision, format } => {
-            Ok(ReadResult::FileAtRevision(git_engine::archive_tree(path, &revision, format)?))
+        ReadOperation::ArchiveTree { revision, format } => Ok(ReadResult::FileAtRevision(
+            git_engine::archive_tree(path, &revision, format, checkpoint)?,
+        )),
+        ReadOperation::Describe { spec } => {
+            Ok(ReadResult::Describe(git_engine::describe(path, &spec, checkpoint)?))
         }
         ReadOperation::GrepTree { pattern, revision, pathspecs } => Ok(ReadResult::GrepTree(
             git_engine::grep_tree(path, &pattern, revision.as_deref(), &pathspecs, checkpoint)?,

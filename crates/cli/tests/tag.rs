@@ -239,3 +239,25 @@ fn tag_delete_that_fails_here_still_says_the_remote_tag_is_gone() {
     let shown = String::from_utf8_lossy(&shown);
     assert!(shown.contains("Deleted refs/tags/v1.0 at origin too."), "{shown}");
 }
+
+#[test]
+fn describe_prints_the_name_marks_a_dirty_tree_and_exits_like_git() {
+    let fixture = common::repository();
+    common::configure_identity(&fixture.repo);
+    let refused = common::gv_in(&fixture.path, ["describe"]);
+    assert_eq!(refused.status.code(), Some(128));
+    assert_eq!(
+        String::from_utf8(refused.stderr).unwrap(),
+        "fatal: No names found, cannot describe anything.\n"
+    );
+    let head = fixture.repo.find_object(fixture.head, None).unwrap();
+    fixture.repo.tag("v1.0", &head, &common::signature(), "release", false).unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["describe", "--dirty"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "describe", "describe");
+    assert_eq!(reply["result"]["data"], "v1.0");
+    std::fs::write(fixture.path.join(common::TRACKED), "changed\n").unwrap();
+    let marked = common::gv_in(&fixture.path, ["describe", "--long", "--dirty=+"]);
+    let abbreviated = &fixture.head.to_string()[..7];
+    assert_eq!(String::from_utf8(marked.stdout).unwrap(), format!("v1.0-0-g{abbreviated}+\n"));
+}

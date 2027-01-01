@@ -50,6 +50,7 @@ mod consequences;
 mod credential_config;
 mod credentials;
 mod deletion_loss;
+mod describe;
 mod diff;
 mod diff_context;
 mod diff_stats;
@@ -275,6 +276,7 @@ pub use credentials::{
     MissingCredentialSource, RemoteIdentity, RemoteIntent, RemoteScheme, RepositoryCredentials,
     SecretBytes, SecretHeader, SshTransport, UNSUPPORTED_REMOTE_SCHEME,
 };
+pub use describe::{DESCRIBE_OPERATION, DescribeOutcome, DescribeSpec, describe};
 pub use diff::{
     buffer_hunks, diff_tree_to_tree, get_diff, get_diff_file, get_diff_file_with_checkpoint,
     get_diff_path_whitespace_with_checkpoint, get_diff_with_checkpoint, get_diff_with_progress,

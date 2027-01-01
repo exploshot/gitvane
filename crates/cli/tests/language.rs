@@ -37,6 +37,7 @@ const COMPLETE_GROUPS: &[&str] = &[
     "config",
     "conflicts",
     "dependency",
+    "describe",
     "device",
     "diff",
     "discard",

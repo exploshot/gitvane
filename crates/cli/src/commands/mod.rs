@@ -25,6 +25,7 @@ pub mod companion;
 pub mod config;
 pub mod conflicts;
 pub mod dependency;
+pub mod describe;
 pub mod device;
 pub mod diff;
 pub mod discard;
@@ -137,6 +138,7 @@ const CAT_FILE_MODE_GROUP: &str = "cat_file_mode";
 const LS_TREE_ABOUT: &str = "List the entries of a tree at a revision";
 const ARCHIVE_ABOUT: &str = "Write the tree of a revision as a tar or tar.gz file";
 const GREP_ABOUT: &str = "Search tracked file contents for a regular expression";
+const DESCRIBE_ABOUT: &str = "Name a commit after the nearest tag";
 const CODE_ABOUT: &str = "Search the code index of this repository";
 const REV_PARSE_ABOUT: &str = "Print the commit ID a revision resolves to";
 const MERGE_BASE_ABOUT: &str = "Test ancestry between two revisions";
@@ -463,6 +465,11 @@ pub enum Command {
     Archive {
         #[command(flatten)]
         args: archive::ArchiveArgs,
+    },
+    #[command(about = DESCRIBE_ABOUT)]
+    Describe {
+        #[command(flatten)]
+        args: describe::DescribeArgs,
     },
     #[command(about = GREP_ABOUT)]
     Grep {
@@ -1095,6 +1102,7 @@ async fn dispatch(
         }
         Command::LsTree { args } => on_heap(|| ls_tree::run(target, args)).await,
         Command::Archive { args } => on_heap(|| archive::run(target, args)).await,
+        Command::Describe { args } => on_heap(|| describe::run(target, args)).await,
         Command::Grep { args } => on_heap(|| grep::run(target, args)).await,
         Command::Code { command } => on_heap(|| code::run(command, target)).await,
         Command::RevParse { args } => on_heap(|| revision::rev_parse(target, args)).await,

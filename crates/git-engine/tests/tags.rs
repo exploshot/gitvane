@@ -417,3 +417,43 @@ fn a_tag_message_keeps_lines_that_start_with_a_number_sign() {
     let tag = fixture.repo.find_tag(Oid::from_str(&outcome.tag_oid).unwrap()).unwrap();
     assert_eq!(tag.message().unwrap(), Some(TEXT));
 }
+
+#[test]
+fn describe_names_a_commit_after_the_nearest_usable_tag() {
+    let fixture = Fixture::new("tag-describe");
+    let spec = git_engine::DescribeSpec::default();
+    let run = |spec: &git_engine::DescribeSpec| {
+        git_engine::describe(fixture.path(), spec, &|| Ok(())).unwrap()
+    };
+    let named = |name: String| git_engine::DescribeOutcome::Described(name);
+    assert!(matches!(run(&spec), git_engine::DescribeOutcome::Refused(reason)
+        if reason.starts_with("No names found")));
+    let parent = fixture.repo.find_commit(fixture.head_oid).unwrap();
+    fixture.repo.tag_lightweight("light", parent.as_object(), false).unwrap();
+    assert!(matches!(run(&spec), git_engine::DescribeOutcome::Refused(reason)
+        if reason.ends_with("try --tags.")));
+    let tags = git_engine::DescribeSpec { tags: true, ..spec.clone() };
+    assert_eq!(run(&tags), named("light".to_owned()));
+    let tagger = git2::Signature::now(TAGGER_NAME, TAGGER_EMAIL).unwrap();
+    fixture.repo.tag("v1.0", parent.as_object(), &tagger, ANNOTATION_MESSAGE, false).unwrap();
+    let tree = parent.tree().unwrap();
+    let commit = |reference, message, parents: &[&git2::Commit<'_>]| {
+        let oid =
+            fixture.repo.commit(reference, &tagger, &tagger, message, &tree, parents).unwrap();
+        fixture.repo.find_commit(oid).unwrap()
+    };
+    let side = commit(None, "side", &[&parent]);
+    let main = commit(Some("HEAD"), "main", &[&parent]);
+    let merge = commit(Some("HEAD"), "merge", &[&main, &side]);
+    let abbreviated = &merge.id().to_string()[..7];
+    assert_eq!(run(&spec), named(format!("v1.0-3-g{abbreviated}")));
+    let first = git_engine::DescribeSpec { first_parent: true, ..spec.clone() };
+    assert_eq!(run(&first), named(format!("v1.0-2-g{abbreviated}")));
+    let excluded = git_engine::DescribeSpec {
+        excluding: vec!["v*".to_owned()],
+        tags: true,
+        abbrev: Some(0),
+        ..spec
+    };
+    assert_eq!(run(&excluded), named("light".to_owned()));
+}

@@ -4,17 +4,16 @@ use std::fs::File;
 use std::io::Read;
 
 use encoding_rs::{Encoding, UTF_8};
-use git2::{
-    Commit, DescribeFormatOptions, DescribeOptions, ErrorCode, Mailmap, Odb, Oid, Repository, Time,
-};
+use git2::{Commit, ErrorCode, Mailmap, Odb, Oid, Repository, Time};
 use jiff::Timestamp;
 use jiff::fmt::strtime;
 use jiff::tz::{Offset, TimeZone};
 use shared_errors::Error;
-use shared_types::BranchRef;
+use shared_types::{BranchRef, compare_tags};
 use unicode_width::UnicodeWidthStr;
 
-use crate::branches::list_branch_refs;
+use crate::branches::list_branch_refs_bounded;
+use crate::describe::{DescribeOutcome, DescribeSpec, TagRef, load_tags, name_commit};
 use crate::git_environment::{optional_config, readable_repo_config};
 use crate::history_topology::ReplaceMap;
 use crate::log_walk::{LOG_OPERATION, log_author, log_mailmap, mapped_signature};
@@ -175,20 +174,24 @@ impl<'a> LogText<'a> {
     }
 
     fn abbreviated(&self, oid: Oid) -> Result<String, Error> {
-        let mut name = oid.to_string();
-        for length in self.abbreviation..name.len() {
-            let prefix = Oid::from_str_ext(&name[..length], oid.object_format());
-            match prefix.and_then(|prefix| self.odb.exists_prefix(prefix, length)) {
-                Err(error) if error.code() == ErrorCode::Ambiguous => {}
-                Err(error) if error.code() != ErrorCode::NotFound => return Err(log_error(error)),
-                Ok(_) | Err(_) => {
-                    name.truncate(length);
-                    break;
-                }
+        unique_abbreviation(&self.odb, oid, self.abbreviation)
+    }
+}
+
+pub(crate) fn unique_abbreviation(odb: &Odb<'_>, oid: Oid, least: usize) -> Result<String, Error> {
+    let mut name = oid.to_string();
+    for length in least..name.len() {
+        let prefix = Oid::from_str_ext(&name[..length], oid.object_format());
+        match prefix.and_then(|prefix| odb.exists_prefix(prefix, length)) {
+            Err(error) if error.code() == ErrorCode::Ambiguous => {}
+            Err(error) if error.code() != ErrorCode::NotFound => return Err(log_error(error)),
+            Ok(_) | Err(_) => {
+                name.truncate(length);
+                break;
             }
         }
-        Ok(name)
     }
+    Ok(name)
 }
 
 fn subject_and_body(message: &str) -> (String, &str) {
@@ -220,26 +223,41 @@ pub(crate) struct ExportSubstitution<'a> {
     oid: Oid,
     commit: Commit<'a>,
     message: String,
+    subject: String,
+    body: String,
     mailmap: Mailmap,
     decorations: OnceCell<String>,
     descriptions: RefCell<HashMap<Vec<u8>, String>>,
+    tags: OnceCell<Vec<TagRef>>,
+    checkpoint: &'a dyn Fn() -> Result<(), Error>,
 }
 
 impl<'a> ExportSubstitution<'a> {
-    pub(crate) fn new(repo: &'a Repository, repo_path: &'a str, oid: Oid) -> Result<Self, Error> {
+    pub(crate) fn new(
+        repo: &'a Repository,
+        repo_path: &'a str,
+        oid: Oid,
+        checkpoint: &'a dyn Fn() -> Result<(), Error>,
+    ) -> Result<Self, Error> {
         let log = LogText::new(repo, true)?;
         let commit = repo.find_commit(log.replace.resolve(oid)).map_err(log_error)?;
         let encoding = commit.message_encoding().map_err(log_error)?;
         let message = decode_bytes(commit.message_raw_bytes(), encoding).into_owned();
+        let (subject, body) = subject_and_body(&message);
+        let body = body.to_owned();
         Ok(Self {
             log,
             repo_path,
             oid,
             commit,
             message,
+            subject,
+            body,
             mailmap: repo.mailmap().map_err(log_error)?,
             decorations: OnceCell::new(),
             descriptions: RefCell::new(HashMap::new()),
+            tags: OnceCell::new(),
+            checkpoint,
         })
     }
 
@@ -248,6 +266,7 @@ impl<'a> ExportSubstitution<'a> {
         content: &[u8],
         limit: usize,
     ) -> Result<Option<Substituted>, Error> {
+        (self.checkpoint)()?;
         let mut expanded = Substituted { content: Vec::new(), kept_unknown: false };
         let mut rest = content;
         while let Some(start) =
@@ -328,8 +347,8 @@ impl<'a> ExportSubstitution<'a> {
                 .map(|parent| self.log.abbreviated(parent))
                 .collect::<Result<Vec<_>, _>>()?
                 .join(" "),
-            b's' => subject_and_body(&self.message).0,
-            b'b' => subject_and_body(&self.message).1.to_owned(),
+            b's' => self.subject.clone(),
+            b'b' => self.body.clone(),
             b'B' => self.message.clone(),
             b'D' => self.decorations()?.to_owned(),
             b'd' => match self.decorations()? {
@@ -373,8 +392,18 @@ impl<'a> ExportSubstitution<'a> {
         {
             names.push("HEAD".to_owned());
         }
-        let refs = list_branch_refs(self.repo_path)?;
-        names.extend(refs.iter().filter(|name| name.target_sha == sha).map(BranchRef::decoration));
+        let branches = list_branch_refs_bounded(self.repo_path, usize::MAX)?;
+        names.extend(
+            branches.iter().filter(|name| name.target_sha == sha).map(BranchRef::decoration),
+        );
+        let mut tags = self
+            .tags()?
+            .iter()
+            .filter(|tag| tag.commit == self.oid)
+            .map(|tag| String::from_utf8_lossy(&tag.short))
+            .collect::<Vec<_>>();
+        tags.sort_by(|left, right| compare_tags(left, right));
+        names.extend(tags.iter().map(|tag| format!("tag: {tag}")));
         Ok(self.decorations.get_or_init(|| names.join(", ")))
     }
 
@@ -398,26 +427,28 @@ impl<'a> ExportSubstitution<'a> {
     }
 
     fn describe(&self, request: &DescribeRequest<'_>) -> Result<String, Error> {
-        let object = self.log.repo.find_object(self.oid, None).map_err(log_error)?;
-        let mut options = DescribeOptions::new();
-        if request.tags {
-            options.describe_tags();
-        }
-        if let Some(pattern) = request.pattern {
-            options.pattern(pattern).map_err(log_error)?;
-        }
-        let description = match object.describe(&options) {
-            Ok(description) => description,
-            Err(error) if error.code() == ErrorCode::NotFound => return Ok(String::new()),
-            Err(error) => return Err(log_error(error)),
+        let spec = DescribeSpec {
+            tags: request.tags,
+            abbrev: request.abbreviation,
+            matching: request.pattern.into_iter().map(str::to_owned).collect(),
+            ..DescribeSpec::default()
         };
-        let abbreviation = match request.abbreviation {
-            Some(length) => length,
-            None => u32::try_from(self.log.abbreviation).map_err(log_failure)?,
-        };
-        let mut format = DescribeFormatOptions::new();
-        format.abbreviated_size(abbreviation);
-        description.format(Some(&format)).map_err(log_error)
+        let repo = self.log.repo;
+        let abbreviation = self.log.abbreviation;
+        let tags = self.tags()?;
+        let outcome = name_commit(repo, tags, self.oid, &spec, abbreviation, self.checkpoint)?;
+        Ok(match outcome {
+            DescribeOutcome::Described(name) => name,
+            DescribeOutcome::Refused(_) => String::new(),
+        })
+    }
+
+    fn tags(&self) -> Result<&[TagRef], Error> {
+        if let Some(tags) = self.tags.get() {
+            return Ok(tags);
+        }
+        let tags = load_tags(self.log.repo, self.checkpoint)?;
+        Ok(self.tags.get_or_init(|| tags))
     }
 }
 
@@ -506,7 +537,10 @@ fn push_expanded(text: &mut String, line: &str) {
     text.push_str(rest);
 }
 
-fn abbreviation_length(repo: &Repository, config: &git2::Config) -> Result<usize, Error> {
+pub(crate) fn abbreviation_length(
+    repo: &Repository,
+    config: &git2::Config,
+) -> Result<usize, Error> {
     let full = crate::validation::repository_oid_hex_len(repo).map_err(log_error)?;
     let configured = optional_config(config.get_string(ABBREVIATION_KEY), LOG_OPERATION)?
         .map(|value| value.to_ascii_lowercase());

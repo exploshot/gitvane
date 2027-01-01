@@ -535,6 +535,16 @@ pub async fn resolve_linked_repository(
     }
 }
 
+pub async fn stored_or_resolved_repository(
+    environment: &ProviderEnvironment,
+    source: RepositorySource,
+) -> Result<Option<ProviderRepository>> {
+    match cached_repository(environment, &source).await? {
+        Some(cached) => Ok(Some(cached.repository)),
+        None => resolve_linked_repository(environment, source).await,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BranchProtection {
     NotLinked,

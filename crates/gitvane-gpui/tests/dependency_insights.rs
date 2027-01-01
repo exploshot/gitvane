@@ -20,8 +20,10 @@ use gitvane_gpui::model::{
 };
 use gitvane_gpui::molecules::inventory_row;
 use gitvane_gpui::organisms::{PolicyHost, PolicyTyped, dependency_detail_pane};
+use gitvane_gpui::runtime::{ReleaseSource, RepositoryRuntime};
 use gitvane_gpui::theme;
 
+use crate::repository_mount;
 use crate::support;
 
 use gitvane_core::dependency_policy::{UpdateKind, UpdateStatus};
@@ -1820,4 +1822,25 @@ fn a_licence_text_which_is_not_recognised_is_said() {
         _ => None,
     });
     assert!(why.is_some_and(|why| why.ends_with("Proprietary")), "{why:?}");
+}
+
+#[test]
+fn cached_releases_without_a_provider_setup_read_as_offline() {
+    let root = tempfile::tempdir().expect("root");
+    repository_mount::init_repository(root.path());
+    let tokio = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let (database, session, canonical) = repository_mount::open_store_session(&tokio, root.path());
+    let runtime = RepositoryRuntime::new(tokio.handle().clone(), session)
+        .with_dependency_insights(database, root.path().to_path_buf());
+
+    let fetch = tokio.block_on(runtime.dependency_releases(
+        &canonical,
+        Vec::new(),
+        Default::default(),
+        0,
+        ReleaseSource::Cache,
+        None,
+    ));
+
+    assert!(matches!(fetch, Ok(ReleaseFetch::Offline)), "{fetch:?}");
 }

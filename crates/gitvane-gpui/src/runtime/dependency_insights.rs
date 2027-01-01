@@ -153,6 +153,9 @@ impl RepositoryRuntime {
         self.on_providers(move |providers| async move {
             let source = source?;
             let common = common?;
+            if providers.is_err() && matches!(source_of_releases, ReleaseSource::Cache) {
+                return Ok(ReleaseFetch::Offline);
+            }
             let cache = providers?.cache;
             let transport = match source_of_releases {
                 ReleaseSource::Cache => None,

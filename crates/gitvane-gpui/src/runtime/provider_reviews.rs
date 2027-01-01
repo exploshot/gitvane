@@ -368,16 +368,16 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<Option<CachedAccountEmails>> {
         let providers = self.providers.clone();
         self.on_session(move |session| async move {
-            let Some(cache) = providers.as_ref().map(|providers| Arc::clone(&providers.cache))
+            let Some(providers) = providers else {
+                return Ok(None);
+            };
+            let source = repository_source(&session, path).await?;
+            let Some(repository) =
+                stored_or_resolved_repository(&providers.environment, source).await?
             else {
                 return Ok(None);
             };
-            let Some((repository, _)) =
-                linked_connection(providers, repository_source(&session, path)).await?
-            else {
-                return Ok(None);
-            };
-            cached_account_emails(cache, &repository).await
+            cached_account_emails(providers.cache, &repository).await
         })
     }
 
@@ -416,12 +416,13 @@ impl RepositoryRuntime {
             let lookup_reference = async {
                 let source = repository_source(&session, path).await?;
                 if let Some(named) = named_repository {
-                    let repository = resolve_linked_repository(&environment, source.clone())
+                    let repository = stored_or_resolved_repository(&environment, source.clone())
                         .await?
                         .ok_or(Error::RepositoryProviderNotLinked)?;
                     if !repository.full_path.eq_ignore_ascii_case(&named) {
                         let provider = environment.provider();
-                        let connection = provider.connection(&repository.connection_id).await?;
+                        let connection =
+                            provider.restored_connection(&repository.connection_id).await?;
                         let instance = connection.adapter.scope().instance();
                         let locator =
                             providers::contract::identity::RepositoryLocator::parse(&named)?;

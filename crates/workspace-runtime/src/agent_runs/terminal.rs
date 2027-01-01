@@ -1,5 +1,7 @@
 use super::*;
 
+const OUTPUT_TIME_OPERATION: &str = "read agent run output time";
+
 impl RunServices {
     pub(super) async fn terminal_transition(
         &self,
@@ -25,10 +27,16 @@ impl RunServices {
             .store
             .get_agent_run_detail(record.run.run_id, None, None, AGENT_RUN_PAGE_LIMIT)
             .await?;
+        let written_at_ms = match self.store.get_microvm_record_for_run(record.run.run_id).await? {
+            Some(session) => modified_ms(Path::new(&session.scratch_path))?,
+            None => None,
+        };
+        let now = now_ms()?;
         Ok(detail
             .egress_allowed
             .iter()
             .map(|allowed| allowed.observed_at_ms)
+            .chain(written_at_ms.map(|written| written.min(now)))
             .fold(record.run.updated_at_ms, i64::max))
     }
 
@@ -889,4 +897,23 @@ fn sign_in_failure(entry: &LiveRun, failure: RunFailure) -> RunFailure {
         }
         _ => failure,
     }
+}
+
+fn modified_ms(path: &Path) -> Result<Option<i64>> {
+    let unreadable = |detail: String| Error::WorkingFile {
+        operation: OUTPUT_TIME_OPERATION,
+        path: path.display().to_string(),
+        detail,
+    };
+    let metadata = match std::fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(unreadable(error.to_string())),
+    };
+    let since_epoch = metadata
+        .modified()
+        .map_err(|error| unreadable(error.to_string()))?
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| unreadable(error.to_string()))?;
+    i64::try_from(since_epoch.as_millis()).map(Some).map_err(|error| unreadable(error.to_string()))
 }

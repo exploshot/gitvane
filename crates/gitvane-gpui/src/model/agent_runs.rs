@@ -370,6 +370,14 @@ fn stop_unseen(run: &AgentRun) -> bool {
     matches!(run.failure, Some(RunFailure::AppClosed | RunFailure::AppClosedLeftoversEnded))
 }
 
+fn cleanup_moved_end(detail: &AgentRunDetail) -> bool {
+    detail
+        .steps
+        .iter()
+        .find(|step| step.kind == RunStepKind::WorktreeCleanup)
+        .is_some_and(|cleanup| cleanup.started_at_ms <= detail.run.updated_at_ms)
+}
+
 pub fn failure_line(failure: &RunFailure) -> String {
     let label = match failure {
         RunFailure::Admission => copy::AGENT_RUN_FAILURE_ADMISSION,
@@ -2121,6 +2129,9 @@ impl AgentRunsModel {
 
     pub fn duration_label(&self, now_seconds: i64) -> Option<String> {
         let run = self.selected_run()?;
+        if stop_unseen(run) && self.selected_detail().is_some_and(cleanup_moved_end) {
+            return None;
+        }
         let end = match RunGroup::of(run.state) {
             RunGroup::Finished | RunGroup::NeedsYou => run.updated_at_ms / MILLIS_PER_SECOND,
             RunGroup::Active | RunGroup::Queued => now_seconds,

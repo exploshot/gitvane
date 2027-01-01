@@ -380,7 +380,7 @@ fn frame_read_error(error: std::io::Error) -> Error {
     invalid_frame()
 }
 
-fn invalid_frame() -> Error {
+pub(super) fn invalid_frame() -> Error {
     Error::MicroVmRefused {
         stage: MicroVmStage::Stream,
         reason: MicroVmRefusal::InvalidGuestProtocol,

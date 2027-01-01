@@ -43,7 +43,7 @@ use super::backend::{
     BackendDriver, BackendHandle, ConsoleTail, Device, DevicePlan, GuestExitFuture,
     KERNEL_COMMAND_LINE, LinuxApiStatusFailure, LinuxApiTransportCause, LinuxApiTransportStage,
     LinuxRestoreOperation, RestoreFailureReason, ShareBinding, SnapshotFallbackReason, VmStartKind,
-    VmStartTiming, VmStream, copy_sparse, disk_digest, restore_scratch_source,
+    VmStartTiming, VmStream, copy_sparse, disk_digest, refusal as refused, restore_scratch_source,
 };
 
 pub mod confinement;
@@ -2164,9 +2164,6 @@ fn socket_residue(path: &Path) -> TeardownResidue {
     TeardownResidue { kind: ResidueKind::Socket, identifier: path.display().to_string() }
 }
 
-fn refused(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {
-    Error::MicroVmRefused { stage, reason }
-}
 pub fn child_spawn_error(
     error: &io::Error,
     stage: MicroVmStage,

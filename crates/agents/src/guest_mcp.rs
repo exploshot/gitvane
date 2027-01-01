@@ -1,3 +1,4 @@
+use crate::rejected;
 use std::collections::BTreeSet;
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
@@ -29,10 +30,6 @@ const REPOSITORY_EXECUTABLE_PREFIX: &str = "./";
 const FIXED_GUEST_EXECUTABLE_IDS: &[&str] = &["gitvane-mcp-server"];
 const FILE_DIGEST_BUFFER_BYTES: usize = 8192;
 const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
-
-fn rejected(reason: AgentToolingRejection) -> Error {
-    Error::AgentTooling { reason }
-}
 
 fn repository_executable(definition: &McpServerDefinition) -> bool {
     definition.transport == McpServerTransport::GuestStdio

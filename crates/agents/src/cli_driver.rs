@@ -7,6 +7,7 @@ use crate::host_bundle_reader::HOST_BUNDLE_READER_ARGUMENT;
 use crate::host_relay::HOST_RELAY_ARGUMENT;
 use crate::microvm::protocol::SHARE_MOUNT_POINT;
 use crate::microvm::task_protocol::checked_guest_task_input;
+use crate::rejected;
 use git_engine::MICROVM_WORKTREE_GIT_DIRECTORY;
 use jiff::Zoned;
 use serde_json::Value;
@@ -173,10 +174,6 @@ const GUEST_ENVIRONMENT_KEYS: &[&str] = &[
     CODEX_HOME_KEY,
     GUEST_EGRESS_ACCOUNT_KEY,
 ];
-
-fn rejected(reason: AgentToolingRejection) -> Error {
-    Error::AgentTooling { reason }
-}
 
 fn guest_stdin(input: &AgentRunInput) -> Result<Vec<u8>> {
     let stdin = guest_stdin_bytes(input)?;

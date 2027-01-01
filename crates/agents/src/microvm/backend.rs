@@ -1236,7 +1236,7 @@ fn host_architecture() -> Result<GuestArchitecture> {
         .ok_or_else(|| refusal(MicroVmStage::Preflight, MicroVmRefusal::WrongArchitecture))
 }
 
-fn refusal(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {
+pub(super) fn refusal(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {
     Error::MicroVmRefused { stage, reason }
 }
 

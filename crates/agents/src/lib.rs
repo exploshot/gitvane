@@ -118,3 +118,7 @@ pub use run_lifecycle::{
     RunTransition, RunnerControlFrame, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame,
     RunnerOutputStream, RunnerStopProof, RunnerStopReport, RunnerStopVerdict, apply_run_transition,
 };
+
+fn rejected(reason: shared_errors::AgentToolingRejection) -> shared_errors::Error {
+    shared_errors::Error::AgentTooling { reason }
+}

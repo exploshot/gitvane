@@ -27,7 +27,7 @@ use crate::{
 
 use super::backend::{
     BackendHandle, GuestResources, MAX_MEMORY_BYTES, MAX_SCRATCH_BYTES, MAX_VCPUS,
-    MIN_MEMORY_BYTES, MIN_VCPUS,
+    MIN_MEMORY_BYTES, MIN_VCPUS, refusal as refused,
 };
 use super::overlay::{ScratchLayer, ScratchQuota, ScratchRoot, require_space};
 use super::preview_forward::{Gated, set_guest_read_timeout};
@@ -1185,10 +1185,6 @@ fn walk_snapshot(source: &File, destination: Option<&Path>, limit: u64) -> Resul
         }
     }
     Ok(copied)
-}
-
-fn refused(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {
-    Error::MicroVmRefused { stage, reason }
 }
 
 fn classify(error: Error) -> (MicroVmStage, MicroVmRefusal) {

@@ -10,6 +10,7 @@ use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use super::backend::{GuestLayerDisk, VmStream};
 use super::preview::locked;
 use super::preview_forward::{Gated, set_guest_read_timeout, set_guest_timeout};
+use super::protocol::invalid_frame as invalid;
 use super::task_protocol::read_frame;
 
 const REQUEST_MAGIC: &[u8; 4] = b"GVS1";
@@ -382,13 +383,6 @@ fn send_action(stream: &mut dyn VmStream, action: &[u8]) -> Result<()> {
 impl Drop for PreviewServicesWatch {
     fn drop(&mut self) {
         self.open.store(false, Ordering::SeqCst);
-    }
-}
-
-fn invalid() -> Error {
-    Error::MicroVmRefused {
-        stage: MicroVmStage::Stream,
-        reason: MicroVmRefusal::InvalidGuestProtocol,
     }
 }
 

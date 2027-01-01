@@ -19,9 +19,7 @@ pub(crate) fn lock<'a, T>(
     mutex.lock().map_err(|_| failed(MicroVmStage::Stop, id))
 }
 
-pub(super) fn refused(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {
-    Error::MicroVmRefused { stage, reason }
-}
+pub(super) use crate::microvm::backend::refusal as refused;
 
 pub(crate) fn failed(stage: MicroVmStage, session_id: &MicroVmSessionId) -> Error {
     Error::MicroVmFailed { stage, session_id: session_id.clone(), cause: None }

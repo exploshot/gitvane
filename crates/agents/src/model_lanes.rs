@@ -1,3 +1,4 @@
+use crate::rejected;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -25,10 +26,6 @@ const ANTHROPIC_VENDOR: &str = "anthropic";
 const OPENAI_VENDOR: &str = "openai";
 const GOOGLE_VENDOR: &str = "google";
 const OTHER_VENDOR: &str = "other";
-
-fn rejected(reason: AgentToolingRejection) -> Error {
-    Error::AgentTooling { reason }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LaneHealth {
@@ -142,7 +139,7 @@ impl ModelLaneAdapter for SubscriptionLane {
     }
 }
 
-pub fn checked_profile_directory(root: &Path, profile: &AccountProfile) -> Result<PathBuf> {
+fn check_profile_root(root: &Path) -> Result<()> {
     if !root.is_absolute()
         || root
             .components()
@@ -150,6 +147,11 @@ pub fn checked_profile_directory(root: &Path, profile: &AccountProfile) -> Resul
     {
         return Err(rejected(AgentToolingRejection::PathRejected));
     }
+    Ok(())
+}
+
+pub fn checked_profile_directory(root: &Path, profile: &AccountProfile) -> Result<PathBuf> {
+    check_profile_root(root)?;
     let directory = root.join(profile.directory_name());
     let metadata = std::fs::symlink_metadata(&directory)
         .map_err(|_| rejected(AgentToolingRejection::ModelUnavailable))?;
@@ -162,13 +164,7 @@ pub fn checked_profile_directory(root: &Path, profile: &AccountProfile) -> Resul
 const KEY_PROFILE_DIRECTORY_MODE: u32 = 0o700;
 
 pub fn ensure_key_profile_directory(root: &Path, profile: &AccountProfile) -> Result<PathBuf> {
-    if !root.is_absolute()
-        || root
-            .components()
-            .any(|component| matches!(component, Component::ParentDir | Component::CurDir))
-    {
-        return Err(rejected(AgentToolingRejection::PathRejected));
-    }
+    check_profile_root(root)?;
     let directory = root.join(profile.directory_name());
     match std::fs::symlink_metadata(&directory) {
         Ok(_) => {}

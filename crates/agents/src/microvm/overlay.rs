@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use super::backend::refusal as refused;
 use crate::directory_walk::open_directory_without_links;
 use rustix::fs::{AtFlags, Dir, Mode, OFlags, fchmod, fstatvfs, linkat, mkdirat, openat, unlinkat};
 #[cfg(not(target_os = "macos"))]
@@ -975,10 +976,6 @@ fn safe_file(directory: &File, name: &str) -> Option<bool> {
 
 fn overlay_residue(path: &Path) -> TeardownResidue {
     TeardownResidue { kind: ResidueKind::Overlay, identifier: path.display().to_string() }
-}
-
-fn refused(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {
-    Error::MicroVmRefused { stage, reason }
 }
 
 fn failed(stage: MicroVmStage) -> Error {

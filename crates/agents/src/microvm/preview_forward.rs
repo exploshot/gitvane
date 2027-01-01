@@ -8,12 +8,13 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_errors::{Error, Result};
 use shared_types::preview::validate_preview_route;
 
 use super::backend::{BackendHandle, PREVIEW_PORT, VmStream};
 use super::preview_poll::wait_socket;
 use super::preview_services::PreviewServicePort;
+use super::protocol::invalid_frame as failure;
 
 const MAX_CONNECTIONS: usize = 16;
 const MAX_PENDING_CONNECTIONS: usize = 1;
@@ -65,13 +66,6 @@ const CAPACITY_RESPONSE: &[u8] =
 fn write_bad_gateway(client: &mut TcpStream) -> Result<()> {
     client.set_write_timeout(Some(BAD_GATEWAY_WRITE_TIMEOUT)).map_err(|_| failure())?;
     client.write_all(BAD_GATEWAY_RESPONSE).map_err(|_| failure())
-}
-
-fn failure() -> Error {
-    Error::MicroVmRefused {
-        stage: MicroVmStage::Stream,
-        reason: MicroVmRefusal::InvalidGuestProtocol,
-    }
 }
 
 struct Capability {

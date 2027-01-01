@@ -47,7 +47,7 @@ use super::backend::{
     BootTraceSnapshot, ConsoleTail, Device, DevicePlan, EGRESS_PORT, GuestExitFuture,
     KERNEL_COMMAND_LINE, RELAY_PORT, RestoreFailureReason, RuntimeBootStage, SHA256_BYTES,
     ShareBinding, SnapshotFallbackReason, TemplateCaptureIssue, VmStartKind, VmStartTiming,
-    VmStream, copy_sparse, copy_sparse_preallocated, disk_digest, restore_scratch_source,
+    VmStream, copy_sparse, copy_sparse_preallocated, disk_digest, refusal, restore_scratch_source,
     verify_digest,
 };
 use super::overlay::{STAGED_SCRATCH_FILE_NAME, StagedScratch};
@@ -1322,19 +1322,7 @@ impl VzActor {
                 .and_then(|value| value.downcast::<VZVirtioFileSystemDevice>().ok());
             let result =
                 device.ok_or_else(|| failure(MicroVmStage::Mount, &session_id)).map(|device| {
-                    let directory = unsafe {
-                        VZSharedDirectory::initWithURL_readOnly(
-                            VZSharedDirectory::alloc(),
-                            &url,
-                            read_only,
-                        )
-                    };
-                    let share = unsafe {
-                        VZSingleDirectoryShare::initWithDirectory(
-                            VZSingleDirectoryShare::alloc(),
-                            &directory,
-                        )
-                    };
+                    let share = directory_share(&url, read_only);
                     unsafe { device.setShare(Some(&share)) };
                 });
             let _ = tx.send(result);
@@ -2454,19 +2442,7 @@ fn configure(
             Device::AccountDisk { path } => blocks.push(disk_block(path, false, session_id)?),
             Device::Share { host_path, guest_tag, read_only } => {
                 let url = file_url(host_path, session_id)?;
-                let directory = unsafe {
-                    VZSharedDirectory::initWithURL_readOnly(
-                        VZSharedDirectory::alloc(),
-                        &url,
-                        *read_only,
-                    )
-                };
-                let share = unsafe {
-                    VZSingleDirectoryShare::initWithDirectory(
-                        VZSingleDirectoryShare::alloc(),
-                        &directory,
-                    )
-                };
+                let share = directory_share(&url, *read_only);
                 let fs = unsafe {
                     VZVirtioFileSystemDeviceConfiguration::initWithTag(
                         VZVirtioFileSystemDeviceConfiguration::alloc(),
@@ -2559,6 +2535,15 @@ fn configure_platform(
     Ok(platform)
 }
 
+fn directory_share(url: &NSURL, read_only: bool) -> Retained<VZSingleDirectoryShare> {
+    let directory = unsafe {
+        VZSharedDirectory::initWithURL_readOnly(VZSharedDirectory::alloc(), url, read_only)
+    };
+    unsafe {
+        VZSingleDirectoryShare::initWithDirectory(VZSingleDirectoryShare::alloc(), &directory)
+    }
+}
+
 fn disk_block(
     path: &Path,
     read_only: bool,
@@ -2596,8 +2581,4 @@ fn stream_failure(session_id: &MicroVmSessionId, cause: MicroVmFailureCause) -> 
         session_id: session_id.clone(),
         cause: Some(cause),
     }
-}
-
-fn refusal(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {
-    Error::MicroVmRefused { stage, reason }
 }

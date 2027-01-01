@@ -8,6 +8,7 @@ use crate::conflict_delivery::STAGED_CONFLICT_BUNDLE_PATH_ENV;
 use crate::host_runner::filtered_host_environment;
 use crate::microvm::backend::{AccountDisks, GuestLayerDisk};
 use crate::microvm::protocol::SHARE_MOUNT_POINT;
+use crate::rejected;
 use crate::{HostRelayListener, LaneLaunch};
 use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::account_registry::AccountId;
@@ -24,10 +25,6 @@ pub(crate) const GIT_DIR_ENV: &str = "GIT_DIR";
 pub(crate) const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
 const KEY_CONFIG_DIRECTORY_MODE: u32 = 0o700;
 const PERMISSION_MODE_MASK: u32 = 0o7777;
-
-fn rejected(reason: AgentToolingRejection) -> Error {
-    Error::AgentTooling { reason }
-}
 
 pub struct HostCliLocations {
     pub claude: PathBuf,

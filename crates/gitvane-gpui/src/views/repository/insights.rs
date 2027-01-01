@@ -1,5 +1,6 @@
 use crate::messages::push_note;
 use crate::views::bind;
+use std::ops::RangeInclusive;
 use std::time::SystemTime;
 
 use gitvane_core::dependency_local::DependencyDiffSummary;
@@ -8,7 +9,7 @@ use gpui::{Context, Div, Window, px};
 use shared_errors::Result;
 use shared_types::repository_insights::RepositoryActivity;
 
-use super::RepositoryView;
+use super::{LoadKind, RepositoryView};
 use crate::copy;
 use crate::element_ids::{INSIGHTS_FROM_ID, INSIGHTS_THROUGH_ID};
 use crate::model::{InsightsAction, RepositorySubview, epoch_day, failure_report, summary_rows};
@@ -20,6 +21,7 @@ impl RepositoryView {
     pub(super) fn insights_action(&mut self, action: InsightsAction, cx: &mut Context<Self>) {
         match action {
             InsightsAction::Refresh => {
+                self.insights.forget_dependencies();
                 self.load_insights(cx);
                 self.load_branch_ci(cx);
             }
@@ -73,39 +75,43 @@ impl RepositoryView {
         self.spawn_loading(copy::JOB_LOADING_INSIGHTS, reading, cx, move |view, outcome, cx| {
             view.apply_insights(generation, outcome, cx)
         });
-        self.load_period_dependencies(generation, today, cx);
+        self.load_period_dependencies(today, cx);
     }
 
-    fn load_period_dependencies(&mut self, generation: u64, today: i64, cx: &mut Context<Self>) {
+    fn load_period_dependencies(&mut self, today: i64, cx: &mut Context<Self>) {
         if self.kind().history_only() {
             return;
         }
-        let period = self.insights.begin_dependencies(today);
-        let reading = self.runtime.period_dependency_summary(self.path.clone(), period);
-        self.spawn_loading(
+        let running = self.flights.contains_key(&LoadKind::PeriodDependencies);
+        let Some(period) = self.insights.begin_dependencies(today, running) else {
+            return;
+        };
+        let reading = self.runtime.period_dependency_summary(self.path.clone(), period.clone());
+        self.spawn_single_flight(
+            LoadKind::PeriodDependencies,
             copy::JOB_LOADING_DEPENDENCIES,
             reading,
             cx,
-            move |view, outcome, cx| view.apply_period_dependencies(generation, outcome, cx),
+            move |view, outcome, cx| view.apply_period_dependencies(&period, outcome, cx),
         );
     }
 
     fn apply_period_dependencies(
         &mut self,
-        generation: u64,
+        period: &RangeInclusive<i64>,
         outcome: Result<Option<DependencyDiffSummary>>,
         cx: &mut Context<Self>,
     ) {
         match outcome {
             Ok(summary) => {
                 let rows = summary.iter().flat_map(summary_rows).collect();
-                if self.insights.settle_dependencies(generation, Some(rows)) {
+                if self.insights.settle_dependencies(period, Some(rows)) {
                     let reasons = summary.as_ref().and_then(failure_report);
                     self.report_dependency_failure(reasons, cx);
                 }
             }
             Err(error) => {
-                if self.insights.settle_dependencies(generation, None) {
+                if self.insights.settle_dependencies(period, None) {
                     self.report_operation_error(copy::DEPENDENCY_FAILED, &error, cx);
                 }
             }

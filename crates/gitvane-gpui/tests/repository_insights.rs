@@ -150,3 +150,14 @@ fn every_preset_builds_a_query_the_runtime_accepts() {
         assert!(query.through_day - query.from_day < MAX_RANGE_DAYS);
     }
 }
+
+#[test]
+fn unchanged_days_do_not_read_the_dependencies_again() {
+    let mut model = open_with(ready(true, true));
+    let period = model.begin_dependencies(TODAY, false).expect("first read");
+    assert!(model.begin_dependencies(TODAY, true).is_none());
+    assert!(model.settle_dependencies(&period, Some(Vec::new())));
+    assert!(model.begin_dependencies(TODAY, false).is_none());
+    model.forget_dependencies();
+    assert!(model.begin_dependencies(TODAY, false).is_some());
+}

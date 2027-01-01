@@ -32,7 +32,7 @@ impl RepositoryRuntime {
         period: RangeInclusive<i64>,
     ) -> RuntimeFuture<Option<DependencyDiffSummary>> {
         let source = self.dependencies.clone();
-        self.on_session(move |session| async move {
+        self.on_session_read(move |session| async move {
             let (source, settings) = summary_context(source).await?;
             let read = |operation| session.load(path.clone(), operation);
             period_summary(&read, &path, period, &source.directory, &settings).await

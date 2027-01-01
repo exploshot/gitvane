@@ -38,6 +38,7 @@ pub(super) enum LoadKind {
     DependencyDetail,
     DependencyOrigin,
     DependencyExplore(ExploreKind),
+    PeriodDependencies,
     AiHelpOff,
     CodeNotes,
 }
@@ -182,6 +183,7 @@ impl RepositoryView {
             | LoadKind::DependencyDetail
             | LoadKind::DependencyOrigin
             | LoadKind::DependencyExplore(_)
+            | LoadKind::PeriodDependencies
             | LoadKind::AiHelpOff => {}
         }
     }

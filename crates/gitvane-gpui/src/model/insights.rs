@@ -157,7 +157,7 @@ pub struct InsightsModel {
     reported_unavailable: Option<&'static str>,
     updated_millis: Option<i64>,
     dependencies: PeriodDependencies,
-    dependency_days: Option<(i64, i64)>,
+    dependency_period: Option<RangeInclusive<i64>>,
 }
 
 impl Default for InsightsModel {
@@ -177,7 +177,7 @@ impl Default for InsightsModel {
             reported_unavailable: None,
             updated_millis: None,
             dependencies: PeriodDependencies::default(),
-            dependency_days: None,
+            dependency_period: None,
         }
     }
 }
@@ -370,6 +370,7 @@ impl InsightsModel {
         self.open = false;
         self.generation += 1;
         self.reported_unavailable = None;
+        self.forget_dependencies();
     }
 
     pub fn grouping(&self) -> ActivityGrouping {
@@ -529,25 +530,33 @@ impl InsightsModel {
         &self.dependencies
     }
 
-    pub fn begin_dependencies(&mut self, today: i64) -> RangeInclusive<i64> {
-        let days = self.bounds(today);
-        let kept = self.dependency_days == Some(days)
-            && matches!(self.dependencies, PeriodDependencies::Ready(_));
-        if !kept {
-            self.dependencies = PeriodDependencies::Loading;
+    pub fn forget_dependencies(&mut self) {
+        self.dependency_period = None;
+    }
+
+    pub fn begin_dependencies(&mut self, today: i64, reading: bool) -> Option<RangeInclusive<i64>> {
+        let (from, through) = self.bounds(today);
+        let end = through.saturating_add(1).saturating_mul(DAY_SECONDS) - 1;
+        let period = from.saturating_mul(DAY_SECONDS)..=end;
+        let held = match self.dependencies {
+            PeriodDependencies::Loading => reading,
+            PeriodDependencies::Ready(_) => true,
+            PeriodDependencies::NotExamined | PeriodDependencies::Failed => false,
+        };
+        if held && self.dependency_period.as_ref() == Some(&period) {
+            return None;
         }
-        self.dependency_days = Some(days);
-        let start = days.0.saturating_mul(DAY_SECONDS);
-        let end = days.1.saturating_add(1).saturating_mul(DAY_SECONDS) - 1;
-        start..=end
+        self.dependencies = PeriodDependencies::Loading;
+        self.dependency_period = Some(period.clone());
+        Some(period)
     }
 
     pub fn settle_dependencies(
         &mut self,
-        generation: u64,
+        period: &RangeInclusive<i64>,
         rows: Option<Vec<DependencyRowView>>,
     ) -> bool {
-        if !self.is_current(generation) {
+        if self.dependency_period.as_ref() != Some(period) {
             return false;
         }
         self.dependencies = rows.map_or(PeriodDependencies::Failed, PeriodDependencies::Ready);

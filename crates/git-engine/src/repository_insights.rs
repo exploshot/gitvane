@@ -37,6 +37,7 @@ pub fn period_bounds(
     if repo.is_empty().map_err(|error| git_err(PERIOD_OPERATION, error))? {
         return Ok(None);
     }
+    let cut = crate::purge_repack::shallow_boundaries(&repo)?;
     let tip = repo
         .head()
         .and_then(|head| head.peel_to_commit())
@@ -52,6 +53,10 @@ pub fn period_bounds(
         }
         if time <= through && head.is_none() {
             head = Some(commit.id().to_string());
+        }
+        if cut.contains(&commit.id()) {
+            base = Some(commit.id().to_string());
+            break;
         }
         next = match commit.parent_count() {
             0 => None,

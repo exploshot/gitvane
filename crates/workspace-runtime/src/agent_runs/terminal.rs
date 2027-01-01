@@ -782,12 +782,17 @@ impl RunServices {
                             tokio::time::sleep(delay).await;
                             continue;
                         }
-                        Err(Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }) => {
+                        Err(
+                            error @ (Error::AgentRun {
+                                reason: AgentRunError::WorktreeChanged { .. },
+                            }
+                            | Error::WorkingFile { .. }),
+                        ) => {
                             let current = self.store.get_agent_run(run_id).await?;
                             if current.run.state == RunState::Idle {
                                 self.terminal_transition(
                                     &current,
-                                    RunTransition::Failed(RunFailure::WorktreeChanged),
+                                    RunTransition::Failed(refusal_failure(&error)),
                                 )
                                 .await?;
                                 return Ok(());

@@ -808,9 +808,8 @@ fn queued_failure(error: &Error) -> Option<RunFailure> {
         Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } } => {
             RunFailure::IsolationUnavailable
         }
-        Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } } => {
-            RunFailure::WorktreeChanged
-        }
+        Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }
+        | Error::WorkingFile { .. } => refusal_failure(error),
         Error::AgentRun { reason: AgentRunError::ModelRequired } => RunFailure::ModelRequired,
         Error::AgentRun { reason: AgentRunError::InvalidRequest { site } } => {
             RunFailure::InvalidRequestAt(*site)

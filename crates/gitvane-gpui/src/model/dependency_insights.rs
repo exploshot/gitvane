@@ -5,7 +5,7 @@ use forest::ForestState;
 
 use std::cell::RefCell;
 use std::cmp::Ordering as Compare;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -46,7 +46,7 @@ use super::dependency_compare::{
 use super::dependency_explore::{ExploreData, ExploreState, ExploreView, LocationKind};
 use super::dependency_facets::{
     DependencyPolicyView, FacetFilter, FacetGroup, FacetGroupView, FacetSubject, FacetValue,
-    PackageId, RelationFacet, StatusFacet, policy_applies, policy_views,
+    NeedGroup, PackageId, Packages, RelationFacet, StatusFacet, policy_applies, policy_views,
 };
 use super::dependency_policy_form::{
     AdvisoryCardView, AdvisoryLink, ChangelogLineView, POLICY_KINDS, PackageFactsView, PolicyDraft,
@@ -123,7 +123,7 @@ pub enum DependencyAction {
     PickConfigTab(usize),
     WriteConfig,
     SortBy(DependencyColumn),
-    ToggleGroup(RiskGroup),
+    ToggleGroup(NeedGroup),
     MoveSelection(DependencyStep),
     OpenRowMenu(PackageId),
     CloseRowMenu,
@@ -237,31 +237,26 @@ impl DependencySort {
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Line {
-    Group { group: RiskGroup, count: usize, collapsed: bool },
+    Group { group: NeedGroup, count: usize, collapsed: bool },
     Row(usize),
 }
 
 fn risk_lines(
-    rows: impl Iterator<Item = (usize, RiskGroup)>,
-    toggles: &BTreeSet<RiskGroup>,
+    rows: impl Iterator<Item = (usize, NeedGroup)>,
+    toggles: &BTreeSet<NeedGroup>,
     fold_quiet: bool,
 ) -> Vec<Line> {
-    let mut groups: Vec<(RiskGroup, Vec<usize>)> = Vec::new();
-    for (key, risk) in rows {
+    let mut groups: Vec<(NeedGroup, Vec<usize>)> = Vec::new();
+    for (key, need) in rows {
         match groups.last_mut() {
-            Some((group, keys)) if *group == risk => keys.push(key),
-            _ => groups.push((risk, vec![key])),
+            Some((group, keys)) if *group == need => keys.push(key),
+            _ => groups.push((need, vec![key])),
         }
     }
     let several = fold_quiet && groups.len() > 1;
     let mut lines = Vec::new();
     for (group, keys) in groups {
-        let quiet = several
-            && matches!(
-                group,
-                RiskGroup::UpToDate | RiskGroup::NoKnownProblem | RiskGroup::Unassessed
-            );
-        let collapsed = quiet != toggles.contains(&group);
+        let collapsed = (several && group == NeedGroup::Fine) != toggles.contains(&group);
         lines.push(Line::Group { group, count: keys.len(), collapsed });
         if !collapsed {
             lines.extend(keys.into_iter().map(Line::Row));
@@ -287,7 +282,7 @@ struct ShapeKey {
     query: String,
     sort: DependencySort,
     flat: bool,
-    toggles: BTreeSet<RiskGroup>,
+    toggles: BTreeSet<NeedGroup>,
 }
 
 #[derive(Debug)]
@@ -1325,8 +1320,14 @@ impl NodeFacts {
         self.release.as_ref().and_then(|release| release.age_days)
     }
 
-    pub(super) fn subject<'a>(&self, node: &'a DependencyNode, query: &str) -> FacetSubject<'a> {
+    pub(super) fn subject<'a>(
+        &self,
+        package: usize,
+        node: &'a DependencyNode,
+        query: &str,
+    ) -> FacetSubject<'a> {
         FacetSubject {
+            package,
             ecosystem: node.identity.ecosystem,
             manifest: &node.identity.manifest_path,
             status: self.facet,
@@ -1447,7 +1448,8 @@ struct InventoryData {
     shape: RefCell<Option<Arc<InventoryShape>>>,
     loaded: LoadedRows,
     transitive: Vec<DependencyInsight>,
-    risk: BTreeMap<RiskGroup, usize>,
+    risk: BTreeMap<NeedGroup, usize>,
+    packages: Packages,
 }
 
 impl InventoryData {
@@ -1481,9 +1483,15 @@ impl InventoryData {
     }
 
     fn refresh_risk(&mut self) {
+        let mut worst: BTreeMap<usize, NeedGroup> = BTreeMap::new();
+        for (key, facts) in self.facts.iter().enumerate() {
+            let need = NeedGroup::of(facts.risk);
+            let entry = worst.entry(self.packages.of(key)).or_insert(need);
+            *entry = need.min(*entry);
+        }
         self.risk.clear();
-        for facts in self.facts.iter() {
-            *self.risk.entry(facts.risk).or_default() += 1;
+        for need in worst.into_values() {
+            *self.risk.entry(need).or_default() += 1;
         }
     }
 
@@ -1493,7 +1501,8 @@ impl InventoryData {
         view.overrides_open = state.overrides_open;
         view.syncing = state.syncing;
         view.manifests = self.manifests.len();
-        view.packages = self.nodes.len();
+        view.packages = self.packages.count();
+        view.versions = self.facts.iter().any(|facts| facts.release.is_some());
         view.risk = self
             .risk
             .iter()
@@ -1527,7 +1536,7 @@ impl InventoryData {
     fn unchecked_reason(&self, state: &InventoryState) -> Option<::texts::Text> {
         let settled =
             !(state.syncing || state.matching || state.reevaluating || state.releases_pending);
-        (settled && self.risk.contains_key(&RiskGroup::Unassessed)).then_some(
+        (settled && self.risk.contains_key(&NeedGroup::NotChecked)).then_some(
             match (self.advisories_missing, self.releases_offline) {
                 (true, true) => copy::DEPENDENCY_UNCHECKED_OFFLINE,
                 (true, false) => copy::DEPENDENCY_UNCHECKED_DOWNLOAD,
@@ -1673,7 +1682,7 @@ struct InventoryState {
     sidebar_hidden: bool,
     flat: bool,
     sort: DependencySort,
-    group_toggles: BTreeSet<RiskGroup>,
+    group_toggles: BTreeSet<NeedGroup>,
     menu: Option<usize>,
     ref_menu: Option<(RefSide, Vec<String>)>,
     ref_search: CommandPalette,
@@ -1713,7 +1722,7 @@ impl InventoryState {
         self.matching && !self.stored
     }
 
-    fn group_view(&self, group: RiskGroup, count: usize, collapsed: bool) -> DependencyGroupView {
+    fn group_view(&self, group: NeedGroup, count: usize, collapsed: bool) -> DependencyGroupView {
         let syncing = self.syncing || self.reevaluating || self.releases_pending;
         let label = if self.checking() {
             copy::DEPENDENCY_FACET_SYNCING
@@ -1782,11 +1791,15 @@ pub struct DependencyInventoryRowView {
     pub status_note: StatusNote,
     pub selected: bool,
     pub menu_open: bool,
+    pub places: usize,
+    pub why: Option<String>,
+    pub fixed_from: Option<String>,
+    pub versions: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DependencyGroupView {
-    pub group: RiskGroup,
+    pub group: NeedGroup,
     pub label: &'static str,
     pub count: usize,
     pub collapsed: bool,
@@ -1845,6 +1858,7 @@ pub struct DependencyInventoryView {
     pub advisories_status: Option<String>,
     pub manifests: usize,
     pub packages: usize,
+    pub versions: bool,
     pub risk: Vec<(&'static str, usize, BadgeTone)>,
     pub unchecked_reason: Option<&'static str>,
 }
@@ -1964,7 +1978,21 @@ fn inventory_row_view(
     });
     let awaited = state.reevaluating || state.releases_pending && facts.unreported;
     let pending = state.checking() || (awaited && facts.risk == RiskGroup::Unassessed);
+    let packages = state.data().map(|data| &data.packages);
+    let places = packages.map_or(1, |packages| packages.places(key).len().max(1));
+    let fixed_from = facts
+        .findings
+        .iter()
+        .flat_map(|card| &card.fixed_in)
+        .max_by(|left, right| compare_versions(left, right))
+        .cloned();
     DependencyInventoryRowView {
+        places,
+        why: if pending { None } else { why_line(facts, state) },
+        fixed_from,
+        versions: state
+            .data()
+            .is_some_and(|data| data.facts.iter().any(|facts| facts.release.is_some())),
         key: PackageId::of(&node.identity),
         name: bounded_line(&node.identity.name, shared_types::MAX_DEPENDENCY_NAME_BYTES),
         version: node.resolved_version.clone(),
@@ -1988,8 +2016,29 @@ fn inventory_row_view(
         advisories_unchecked: state.checking() || facts.unchecked,
         status_unreported: pending || facts.status_unreported(),
         status_note: if pending { StatusNote::None } else { facts.note.clone() },
-        selected: state.selected.as_ref().is_some_and(|selected| selected.key == key),
+        selected: state.selected.as_ref().is_some_and(|selected| {
+            packages.map_or(selected.key == key, |packages| {
+                packages.of(selected.key) == packages.of(key)
+            })
+        }),
         menu_open: state.menu == Some(key),
+    }
+}
+
+fn why_line(facts: &NodeFacts, state: &InventoryState) -> Option<String> {
+    if let Some(card) = facts.findings.iter().max_by_key(|card| card.band) {
+        return (!card.summary.is_empty()).then(|| card.summary.clone());
+    }
+    match NeedGroup::of(facts.risk) {
+        NeedGroup::Problem | NeedGroup::Fine => None,
+        NeedGroup::Update => facts.latest().map(copy::dependency_why_newer),
+        NeedGroup::NotChecked => {
+            let reason = state
+                .data()
+                .and_then(|data| data.unchecked_reason(state))
+                .filter(|_| facts.status == NOT_CHECKED_STATUS);
+            Some(reason.map_or(facts.status.text, |reason| reason).to_string())
+        }
     }
 }
 
@@ -2040,32 +2089,22 @@ fn limit_omission(limit: DependencyReadLimit) -> ::texts::Text {
     }
 }
 
-fn risk_label(group: RiskGroup, syncing: bool) -> ::texts::Text {
+fn risk_label(group: NeedGroup, syncing: bool) -> ::texts::Text {
     match group {
-        RiskGroup::Vulnerable => copy::DEPENDENCY_FILTER_VULNERABLE,
-        RiskGroup::MajorBehind => copy::DEPENDENCY_GROUP_MAJOR,
-        RiskGroup::MinorBehind => copy::DEPENDENCY_GROUP_MINOR,
-        RiskGroup::Cooling => copy::DEPENDENCY_STATUS_COOLING,
-        RiskGroup::DeferredOrSkipped => copy::DEPENDENCY_GROUP_DEFERRED,
-        RiskGroup::EvaluationFailed => copy::DEPENDENCY_STATUS_POLICY_FAILED,
-        RiskGroup::UpToDate => copy::DEPENDENCY_GROUP_UP_TO_DATE,
-        RiskGroup::NoKnownProblem => copy::DEPENDENCY_STATUS_CLEAR,
-        RiskGroup::Unassessed if syncing => copy::DEPENDENCY_FACET_SYNCING,
-        RiskGroup::Unassessed => copy::DEPENDENCY_FACET_UNASSESSED,
+        NeedGroup::Problem => copy::DEPENDENCY_FILTER_VULNERABLE,
+        NeedGroup::Update => copy::DEPENDENCY_GROUP_UPDATE,
+        NeedGroup::NotChecked if syncing => copy::DEPENDENCY_FACET_SYNCING,
+        NeedGroup::NotChecked => copy::DEPENDENCY_FACET_UNASSESSED,
+        NeedGroup::Fine => copy::DEPENDENCY_GROUP_FINE,
     }
 }
 
-fn risk_tone(group: RiskGroup) -> BadgeTone {
+fn risk_tone(group: NeedGroup) -> BadgeTone {
     match group {
-        RiskGroup::Vulnerable => BadgeTone::Critical,
-        RiskGroup::MajorBehind => BadgeTone::Pink,
-        RiskGroup::MinorBehind => BadgeTone::Accent,
-        RiskGroup::Cooling => BadgeTone::Info,
-        RiskGroup::DeferredOrSkipped => BadgeTone::Warning,
-        RiskGroup::EvaluationFailed => BadgeTone::Danger,
-        RiskGroup::UpToDate => BadgeTone::Teal,
-        RiskGroup::NoKnownProblem => BadgeTone::Success,
-        RiskGroup::Unassessed => BadgeTone::Quiet,
+        NeedGroup::Problem => BadgeTone::Critical,
+        NeedGroup::Update => BadgeTone::Accent,
+        NeedGroup::NotChecked => BadgeTone::Quiet,
+        NeedGroup::Fine => BadgeTone::Success,
     }
 }
 
@@ -2241,7 +2280,8 @@ impl DependencyInsightsModel {
         let mut rows: Vec<_> = filter.risks(result).collect();
         let (sort, grouped) = (self.inventory.sort, !self.inventory.flat);
         rows.sort_by(|a, b| {
-            sort.order(grouped, a.1.cmp(&b.1), |column| match column {
+            let rank = NeedGroup::of(a.1).cmp(&NeedGroup::of(b.1)).then_with(|| a.1.cmp(&b.1));
+            sort.order(grouped, rank, |column| match column {
                 DependencyColumn::Status => a.1.cmp(&b.1),
                 _ => a.2.compare_by(column, b.2),
             })
@@ -2249,7 +2289,7 @@ impl DependencyInsightsModel {
         if !grouped {
             return rows.into_iter().map(|(key, ..)| Line::Row(key)).collect();
         }
-        let ranked = rows.into_iter().map(|(key, risk, _)| (key, risk));
+        let ranked = rows.into_iter().map(|(key, risk, _)| (key, NeedGroup::of(risk)));
         risk_lines(ranked, &self.inventory.group_toggles, false)
     }
 
@@ -2360,7 +2400,7 @@ impl DependencyInsightsModel {
         self.inventory.sort = DependencySort { column: Some(column), ascending };
     }
 
-    pub fn toggle_group(&mut self, group: RiskGroup) {
+    pub fn toggle_group(&mut self, group: NeedGroup) {
         if !self.inventory.group_toggles.remove(&group) {
             self.inventory.group_toggles.insert(group);
         }
@@ -2411,11 +2451,12 @@ impl DependencyInsightsModel {
             return self.step_forest(step);
         }
         let rows = self.row_lines()?;
-        let current = self
-            .inventory
-            .selected
-            .as_ref()
-            .and_then(|selected| rows.iter().position(|&(_, key)| key == selected.key));
+        let current = self.inventory.selected.as_ref().zip(self.inventory.data()).and_then(
+            |(selected, data)| {
+                let package = data.packages.of(selected.key);
+                rows.iter().position(|&(_, key)| data.packages.of(key) == package)
+            },
+        );
         let next = stepped_index(current, step, rows.len());
         let (line, key) = *rows.get(next)?;
         if current == Some(next) {
@@ -2444,8 +2485,10 @@ impl DependencyInsightsModel {
         }
         let filter =
             FacetFilter { selected: &state.facets, query: &key.query, manifests: &data.manifests };
-        let (facets, lines) =
-            (filter.groups(&data.nodes, &data.facts), self.lines_from(data, &filter));
+        let (facets, lines) = (
+            filter.groups(&data.nodes, &data.facts, &data.packages),
+            self.lines_from(data, &filter),
+        );
         let shape = Arc::new(InventoryShape { key, facets, lines });
         data.shape.replace(Some(Arc::clone(&shape)));
         shape
@@ -2463,7 +2506,9 @@ impl DependencyInsightsModel {
             .collect();
         let grouped = !state.flat;
         rows.sort_by(|a, b| {
-            let mut rank = a.2.risk.cmp(&b.2.risk);
+            let mut rank = NeedGroup::of(a.2.risk)
+                .cmp(&NeedGroup::of(b.2.risk))
+                .then_with(|| a.2.risk.cmp(&b.2.risk));
             if grouped {
                 rank = rank.then_with(|| b.2.severity.cmp(&a.2.severity));
             }
@@ -2472,11 +2517,13 @@ impl DependencyInsightsModel {
                 .order(grouped, rank, |column| column.compare((a.1, a.2), (b.1, b.2)))
                 .then_with(|| a.1.identity.name.cmp(&b.1.identity.name))
         });
+        let mut shown = HashSet::new();
+        rows.retain(|&(key, ..)| shown.insert(data.packages.of(key)));
         if !grouped {
             return rows.into_iter().map(|(key, ..)| Line::Row(key)).collect();
         }
-        let ranked = rows.into_iter().map(|(key, _, facts)| (key, facts.risk));
-        risk_lines(ranked, &state.group_toggles, true)
+        let ranked = rows.into_iter().map(|(key, _, facts)| (key, NeedGroup::of(facts.risk)));
+        risk_lines(ranked, &state.group_toggles, !state.filtered())
     }
 
     pub fn toggle_compare(&mut self) -> Option<DependencySelection> {
@@ -2725,6 +2772,7 @@ impl DependencyInsightsModel {
                     by_identity.entry(node.identity.clone()).or_insert(key);
                 }
                 let advisory_npm_packages = dependency_config::advisory_npm_packages(&read.direct);
+                let packages = Packages::new(&read.inventory.nodes);
                 let nodes = std::mem::take(&mut read.inventory.nodes);
                 let loaded = LoadedRows::from(read);
                 let mut data = InventoryData {
@@ -2742,6 +2790,7 @@ impl DependencyInsightsModel {
                     loaded,
                     transitive,
                     risk: BTreeMap::new(),
+                    packages,
                 };
                 data.refresh_risk();
                 let rows = data.release_rows();

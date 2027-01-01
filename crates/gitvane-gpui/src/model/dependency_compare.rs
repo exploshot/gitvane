@@ -10,8 +10,8 @@ use shared_types::{
 };
 
 use super::dependency_facets::{
-    DELTA_FACET_GROUPS, FacetGroupView, FacetSelection, FacetSubject, FacetValue, PackageId,
-    RelationFacet, StatusFacet,
+    DELTA_FACET_GROUPS, FacetGroupView, FacetSelection, FacetSubject, FacetValue, NeedGroup,
+    PackageId, RelationFacet, StatusFacet,
 };
 use super::dependency_insights::{
     DependencyColumn, DependencyGroupView, DependencyInventoryBody, DependencyLineView,
@@ -223,10 +223,11 @@ impl DeltaFilter<'_> {
         }
     }
 
-    fn subject<'a>(&self, entry: &'a ClassifiedDelta) -> FacetSubject<'a> {
+    fn subject<'a>(&self, package: usize, entry: &'a ClassifiedDelta) -> FacetSubject<'a> {
         let identity = &entry.delta.identity;
         let profile = (self.profile)(identity);
         FacetSubject {
+            package,
             ecosystem: identity.ecosystem,
             manifest: &identity.manifest_path,
             status: profile.map_or(StatusFacet::Unassessed, |profile| profile.status),
@@ -246,7 +247,7 @@ impl DeltaFilter<'_> {
             .deltas
             .iter()
             .enumerate()
-            .filter(move |(_, entry)| selection.passes(&self.subject(entry), None))
+            .filter(move |(key, entry)| selection.passes(&self.subject(*key, entry), None))
     }
 
     pub fn keys(&self, result: &CompareResult) -> Vec<usize> {
@@ -262,7 +263,8 @@ impl DeltaFilter<'_> {
     }
 
     pub fn groups(&self, deltas: &[ClassifiedDelta]) -> Vec<FacetGroupView> {
-        let subjects: Vec<FacetSubject> = deltas.iter().map(|entry| self.subject(entry)).collect();
+        let subjects: Vec<FacetSubject> =
+            deltas.iter().enumerate().map(|(key, entry)| self.subject(key, entry)).collect();
         self.selection().views(&subjects)
     }
 }
@@ -320,7 +322,7 @@ pub fn delta_body(
     lines: &[Line],
     selected: Option<usize>,
     menu: Option<usize>,
-    header: impl Fn(RiskGroup, usize, bool) -> DependencyGroupView,
+    header: impl Fn(NeedGroup, usize, bool) -> DependencyGroupView,
     window: impl FnOnce(usize) -> Range<usize>,
 ) -> (DependencyInventoryBody, Option<DependencyCompareSummary>) {
     if result.deltas.is_empty() {

@@ -8,12 +8,12 @@ use gpui::{
     AnyElement, Div, ElementId, FontWeight, MouseButton, Role, SharedString, Stateful, div, px, rgb,
 };
 
-use shared_types::PolicyKind;
+use shared_types::{Ecosystem, PolicyKind};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ChipSize, IconButtonKind, IconName, IconSize, action_press,
     action_press_if, badge, control, count_badge, hover_reveal, icon_button, icon_sized, meta_text,
-    mono_text, named, outline_chip, press, pressable, ring_dot,
+    mono_text, muted_text, named, outline_chip, press, pressable, ring_dot,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -25,7 +25,7 @@ use crate::element_ids::{
 use crate::model::{
     DependencyAction, DependencyColumn, DependencyDeltaRowView, DependencyGroupView,
     DependencyInventoryRowView, DependencySort, DependencyStatus, PackageId, StatusNote,
-    TreeRowView,
+    TreeRowView, ecosystem_tag,
 };
 use crate::molecules::{
     DropdownAlign, dependency_status_icon, dependency_status_pills, dropdown_host, fixed_column,
@@ -45,9 +45,8 @@ struct ColumnSpec {
     width: Option<f32>,
 }
 
-const INVENTORY_COLUMNS: [DependencyColumn; 10] = [
+const INVENTORY_COLUMNS: [DependencyColumn; 9] = [
     DependencyColumn::Package,
-    DependencyColumn::Ecosystem,
     DependencyColumn::Manifest,
     DependencyColumn::Current,
     DependencyColumn::Wanted,
@@ -96,6 +95,27 @@ fn inventory_spec(column: DependencyColumn) -> ColumnSpec {
     ColumnSpec { column, label: label.into(), width }
 }
 
+fn needs_online(column: DependencyColumn) -> bool {
+    matches!(
+        column,
+        DependencyColumn::Wanted
+            | DependencyColumn::Latest
+            | DependencyColumn::Update
+            | DependencyColumn::Age
+    )
+}
+
+fn inventory_specs(versions: bool) -> impl Iterator<Item = ColumnSpec> {
+    INVENTORY_COLUMNS.into_iter().filter(move |&column| versions || !needs_online(column)).map(
+        |column| match column {
+            DependencyColumn::Advisories => {
+                ColumnSpec { label: copy::DEPENDENCY_COLUMN_FIXED.into(), ..inventory_spec(column) }
+            }
+            _ => inventory_spec(column),
+        },
+    )
+}
+
 fn delta_spec(column: DependencyColumn) -> ColumnSpec {
     let spec = inventory_spec(column);
     match column {
@@ -117,12 +137,13 @@ fn column_frame(spec: &ColumnSpec) -> Div {
         (_, Some(width)) => fixed_column(width),
         (_, None) => name_column(),
     }
-    .truncate()
+    .min_w_0()
 }
 
 fn row_frame() -> Div {
     layout::inline(layout::NORMAL)
-        .h(px(theme::sized(theme::ROW_H_PX)))
+        .min_h(px(theme::sized(theme::ROW_H_PX)))
+        .py(px(theme::SPACE_4_PX))
         .w_full()
         .px(px(theme::SPACE_12_PX))
         .text_size(px(theme::sized(theme::TYPE_ROW_SECONDARY_PX)))
@@ -150,70 +171,79 @@ fn status_mark(key: PackageId, status: DependencyStatus, note: &StatusNote) -> D
     }
 }
 
-fn advisory_cell(frame: Div, row: &DependencyInventoryRowView) -> Div {
-    let severity =
-        severity_badge(row.severity, Some(row.advisories)).filter(|_| row.advisories > 0);
-    match severity {
-        None if row.advisories_unchecked => frame.child(empty_cell()),
-        Some(pill) => frame.child(pill),
-        None if row.advisories > 0 => frame.child(count_badge(row.advisories.to_string())),
-        None => frame,
-    }
+fn fixed_cell(frame: Div, row: &DependencyInventoryRowView) -> Div {
+    frame.children(row.fixed_from.clone().map(|version| {
+        div().flex().child(badge(copy::dependency_fixed_from(version), BadgeTone::Success))
+    }))
+}
+
+fn package_cell(frame: Div, row: &DependencyInventoryRowView) -> Div {
+    let palette = theme::palette();
+    let dot =
+        if row.direct { ring_dot(palette.blue, true) } else { ring_dot(palette.text_faint, false) };
+    let tag = (row.ecosystem != ecosystem_tag(Ecosystem::CratesIo).as_str())
+        .then(|| outline_chip(row.ecosystem, row.ecosystem_tone, ChipSize::Compact));
+    frame
+        .flex()
+        .items_start()
+        .gap_2()
+        .child(div().flex_none().pt(px(theme::SPACE_4_PX)).child(dot))
+        .child(
+            v_flex()
+                .min_w_0()
+                .child(
+                    layout::inline(layout::COMPACT)
+                        .flex_wrap()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(div().min_w_0().child(SharedString::from(row.name.clone())))
+                        .children(tag),
+                )
+                .children(row.why.clone().map(|why| muted_text(SharedString::from(why)))),
+        )
 }
 
 fn cell(spec: &ColumnSpec, row: &DependencyInventoryRowView) -> Div {
     let palette = theme::palette();
     let frame = column_frame(spec);
     match spec.column {
-        DependencyColumn::Package => {
-            let dot = if row.direct {
-                ring_dot(palette.blue, true)
-            } else {
-                ring_dot(palette.text_faint, false)
-            };
-            frame
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(dot)
-                .child(div().min_w_0().truncate().child(SharedString::from(row.name.clone())))
-        }
-        DependencyColumn::Ecosystem => frame.child(div().flex().child(outline_chip(
-            row.ecosystem,
-            row.ecosystem_tone,
-            ChipSize::Compact,
-        ))),
+        DependencyColumn::Package => package_cell(frame, row),
+        DependencyColumn::Ecosystem => frame,
         DependencyColumn::Manifest => {
-            frame.child(mono_text(SharedString::from(row.manifest.clone()), palette.text_muted))
+            let text = if row.places > 1 {
+                copy::dependency_places_count(row.places)
+            } else {
+                row.manifest.clone()
+            };
+            frame.child(mono_text(SharedString::from(text), palette.text_muted))
         }
         DependencyColumn::Current => {
             frame.child(version_text(Some(&row.version), palette.text_secondary))
         }
         DependencyColumn::Wanted => {
-            let color = match row.wanted.as_deref() {
-                Some(wanted) if wanted != row.version => palette.text_secondary,
-                _ => palette.text_faint,
-            };
-            frame.child(version_text(row.wanted.as_deref(), color))
+            let wanted = row.wanted.as_deref().filter(|wanted| *wanted != row.version);
+            frame.children(wanted.map(|wanted| version_text(Some(wanted), palette.text_secondary)))
         }
         DependencyColumn::Latest => {
-            let color = if row.update.is_some() { palette.warning } else { palette.text_secondary };
-            frame.child(version_text(row.latest.as_deref(), color))
+            let latest = row.latest.as_deref().filter(|_| row.update.is_some());
+            frame.children(latest.map(|latest| version_text(Some(latest), palette.warning)))
         }
-        DependencyColumn::Age => frame.child(version_text(
-            row.age_days.map(copy::dependency_age).as_deref(),
-            palette.text_secondary,
-        )),
-        DependencyColumn::Update => frame.child(row.update.map_or_else(empty_cell, |update| {
-            div().flex().child(update_badge(update.0, update.1, update.2))
-        })),
-        DependencyColumn::Advisories => advisory_cell(frame.flex().items_center(), row),
+        DependencyColumn::Age => {
+            let age = row.age_days.filter(|_| row.update.is_some()).map(copy::dependency_age);
+            frame.children(age.map(|age| version_text(Some(&age), palette.text_faint)))
+        }
+        DependencyColumn::Update => frame.children(
+            row.update.map(|update| div().flex().child(update_badge(update.0, update.1, update.2))),
+        ),
+        DependencyColumn::Advisories => fixed_cell(frame, row),
         DependencyColumn::Status if row.status_unreported => {
             frame.child(div().text_color(rgb(palette.text_faint)).child(row.status.label))
         }
         DependencyColumn::Status => frame
             .debug_selector(|| DEPENDENCY_STATUS_COLUMN_SELECTOR.to_owned())
-            .child(status_mark(row.key, row.status, &row.status_note)),
+            .child(match severity_badge(row.severity, None) {
+                Some(pill) => div().flex().child(pill),
+                None => status_mark(row.key, row.status, &row.status_note),
+            }),
     }
 }
 
@@ -323,8 +353,8 @@ pub fn inventory_row(
     let body = row_frame()
         .group(ROW_GROUP)
         .on_mouse_down(MouseButton::Right, move |_, _, cx| context(menu_action, cx))
-        .children(INVENTORY_COLUMNS.map(|column| {
-            let spec = inventory_spec(column);
+        .children(inventory_specs(row.versions).map(|spec| {
+            let column = spec.column;
             let Some((position, tree)) = tree else { return cell(&spec, row) };
             if column == DependencyColumn::Package {
                 let fold = dependency_tree_fold(tree);
@@ -381,6 +411,7 @@ pub fn inventory_row(
 
 pub fn dependency_table_header(
     compare: bool,
+    versions: bool,
     sort: DependencySort,
     tree_mode: bool,
     on_action: &ActionHandler<DependencyAction>,
@@ -389,7 +420,7 @@ pub fn dependency_table_header(
     let specs: Vec<ColumnSpec> = if compare {
         DELTA_COLUMNS.map(delta_spec).into()
     } else {
-        INVENTORY_COLUMNS.map(inventory_spec).into()
+        inventory_specs(versions).collect()
     };
     row_frame()
         .border_b_1()
@@ -474,9 +505,7 @@ fn delta_cell(spec: &ColumnSpec, row: &DependencyDeltaRowView) -> Div {
     let palette = theme::palette();
     let frame = column_frame(spec);
     match spec.column {
-        DependencyColumn::Package => {
-            frame.child(div().min_w_0().truncate().child(SharedString::from(row.name.clone())))
-        }
+        DependencyColumn::Package => frame.child(SharedString::from(row.name.clone())),
         DependencyColumn::Ecosystem => frame.child(div().flex().child(outline_chip(
             row.ecosystem,
             row.ecosystem_tone,

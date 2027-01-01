@@ -1,10 +1,12 @@
 use crate::molecules::content_layout as layout;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
+use std::rc::Rc;
+
+use gpui::{AnyElement, Div, ListState, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, IconButtonKind, IconName, action_click, action_press, badge, icon_button,
-    meta_text, muted_text, secondary_button, skeleton_block, virtual_list,
+    measured_list, meta_text, muted_text, resize_list, secondary_button, skeleton_block,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -36,7 +38,7 @@ pub fn dependency_row(row: &DependencyRowView) -> Div {
 
 pub struct DependencyInventoryPanel<'a> {
     pub view: &'a DependencyInventoryView,
-    pub scroll: &'a ScrollHandle,
+    pub scroll: &'a ListState,
     pub table: Stateful<Div>,
     pub search: Div,
     pub sidebar: Option<Scrollable<Div>>,
@@ -102,19 +104,23 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
             copy::DEPENDENCY_COMPARE_SAME_REF.as_str(),
             copy::DEPENDENCY_COMPARE_SAME_REF_DETAIL.as_str(),
         ),
-        DependencyInventoryBody::Delta { lines, total, first, .. } => table_body(
-            dependency_table_header(true, props.view.sort, false, on_action),
-            props,
-            *total,
-            *first..*first + lines.len(),
-            lines.iter().map(|line| line_element(line, on_action)),
+        DependencyInventoryBody::Delta { lines, .. } => table_body(
+            dependency_table_header(true, false, props.view.sort, false, on_action),
+            props.scroll,
+            lines,
+            on_action,
         ),
-        DependencyInventoryBody::Rows { lines, total, first, .. } => table_body(
-            dependency_table_header(false, props.view.sort, props.view.tree_mode, on_action),
-            props,
-            *total,
-            *first..*first + lines.len(),
-            lines.iter().map(|line| line_element(line, on_action)),
+        DependencyInventoryBody::Rows { lines, .. } => table_body(
+            dependency_table_header(
+                false,
+                props.view.versions,
+                props.view.sort,
+                props.view.tree_mode,
+                on_action,
+            ),
+            props.scroll,
+            lines,
+            on_action,
         ),
     }
 }
@@ -142,18 +148,21 @@ fn line_element(
 
 fn table_body(
     header: Div,
-    props: &DependencyInventoryPanel,
-    total: usize,
-    window: std::ops::Range<usize>,
-    items: impl Iterator<Item = AnyElement>,
+    list: &ListState,
+    lines: &[DependencyLineView],
+    on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
-    v_flex().flex_1().min_h_0().child(header).child(virtual_list(
+    resize_list(list, lines.len(), theme::sized(theme::ROW_H_PX));
+    let (lines, on_action) = (Rc::new(lines.to_vec()), Rc::clone(on_action));
+    let body = div().id(DEPENDENCIES_LIST_ID);
+    v_flex().flex_1().min_h_0().child(header).child(measured_list(
         DEPENDENCIES_LIST_ID,
-        props.scroll,
-        total,
-        window,
-        theme::sized(theme::ROW_H_PX),
-        items.collect(),
+        list,
+        body,
+        move |index, _, _| {
+            let line = lines.get(index).map(|line| line_element(line, &on_action));
+            div().w_full().children(line).into_any_element()
+        },
     ))
 }
 

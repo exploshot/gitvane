@@ -25,7 +25,7 @@ use gitvane_gpui::theme;
 use crate::support;
 
 use gitvane_core::dependency_policy::{UpdateKind, UpdateStatus};
-use gitvane_gpui::model::{FacetValue, RiskGroup, StatusFacet};
+use gitvane_gpui::model::{FacetValue, NeedGroup, RiskGroup, StatusFacet};
 use shared_types::{
     AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness, AdvisoryIdentifier,
     AdvisoryProvenance, AdvisorySeverity, ConstraintKind, DeclaredConstraint, DependencyComparison,
@@ -332,7 +332,7 @@ fn check_single(model: &DependencyInsightsModel, risk: RiskGroup, facet: StatusF
     let DependencyLineView::Group(group) = &lines[0] else {
         panic!("expected a risk group");
     };
-    assert_eq!((group.group, group.count), (risk, 1));
+    assert_eq!((group.group, group.count), (NeedGroup::of(risk), 1));
     let risk: Vec<_> = view.risk.iter().map(|&(label, count, _)| (label, count)).collect();
     assert_eq!(risk, [(group.label, 1)]);
     let DependencyLineView::Row(row) = &lines[1] else {
@@ -1533,7 +1533,7 @@ fn compare_draws_each_risk_group_once_before_releases_arrive() {
             _ => None,
         })
         .collect();
-    assert_eq!(groups, [RiskGroup::Vulnerable, RiskGroup::Unassessed]);
+    assert_eq!(groups, [NeedGroup::Problem, NeedGroup::NotChecked]);
     assert_eq!(lines.len(), groups.len() + 3);
 }
 
@@ -1593,4 +1593,52 @@ fn a_custom_expiry_date_keeps_the_limits_of_the_policy_form() {
     model.set_policy_days(7);
     let draft = model.policy_draft("reviewer", 0).expect("a preset replaces the date");
     assert_eq!(draft.until_day, Some(7));
+}
+
+#[test]
+fn a_package_declared_by_two_manifests_is_one_row_with_two_places() {
+    let identity = root_identity();
+    let other =
+        DependencyIdentity { manifest_path: "nested/Cargo.toml".to_owned(), ..identity.clone() };
+    let node = |identity: &DependencyIdentity| DependencyNode {
+        identity: identity.clone(),
+        resolved_version: "2.0.0".to_owned(),
+        relation: DependencyRelation::Direct,
+        manifest: identity.manifest_path.clone(),
+        lockfile: None,
+        span: None,
+        license: None,
+    };
+    let mut model = DependencyInsightsModel::default();
+    let load = model.begin_inventory();
+    let _ = model.apply_inventory(
+        load.generation,
+        MatchedInventory {
+            outcome: DependencyInventoryOutcome::Ready(DependencyInventoryRead {
+                inventory: DependencyInventory {
+                    revision_oid: HEAD.to_owned(),
+                    ecosystems: vec![Ecosystem::CratesIo],
+                    nodes: vec![node(&identity), node(&other)],
+                    truncated: false,
+                },
+                direct: Vec::new(),
+                incomplete: None,
+                notices: Vec::new(),
+            }),
+            transitive: Vec::new(),
+        },
+    );
+    let view = model.inventory_view(|total| 0..total);
+    assert_eq!(view.packages, 1);
+    let DependencyInventoryBody::Rows { lines, .. } = view.body else {
+        panic!("expected a populated inventory");
+    };
+    let places: Vec<_> = lines
+        .iter()
+        .filter_map(|line| match line {
+            DependencyLineView::Row(row) => Some(row.places),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(places, [2]);
 }

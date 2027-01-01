@@ -21,9 +21,9 @@ use gitvane_terminal::TerminalLinkKind;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, AnyView, App, AsyncApp, ClickEvent, Context, Div, Empty, Entity, EventEmitter,
-    FocusHandle, KeyContext, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString, Stateful,
-    StyleRefinement, Subscription, Task, WeakEntity, Window, div, px, rgb,
+    FocusHandle, KeyContext, KeyDownEvent, Keystroke, ListAlignment, ListState, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle,
+    SharedString, Stateful, StyleRefinement, Subscription, Task, WeakEntity, Window, div, px, rgb,
 };
 use gpui_component::input::{MoveDown, MoveEnd, MoveHome, MoveUp};
 use shared_errors::{Error, Result};
@@ -394,7 +394,6 @@ struct IssuesInputs {
 struct DependenciesInputs {
     revision: u64,
     subview: RepositorySubview,
-    scroll: [u32; 2],
     clock: i64,
 }
 
@@ -639,7 +638,7 @@ pub struct RepositoryView {
     dependencies: [Revised<DependencyInsightsModel>; 2],
     dependency_refresh_subscribed: bool,
     dependency_policy_focus: FocusRing,
-    dependency_scroll: ScrollHandle,
+    dependency_scroll: ListState,
     dependency_config: Option<DependencyConfigDialog>,
     dependency_config_generation: u64,
     dependency_config_focus: FocusHandle,
@@ -995,7 +994,7 @@ impl RepositoryView {
             dependencies: Default::default(),
             dependency_refresh_subscribed: false,
             dependency_policy_focus: FocusRing::default(),
-            dependency_scroll: ScrollHandle::new(),
+            dependency_scroll: ListState::new(0, ListAlignment::Top, px(theme::LIST_OVERDRAW_PX)),
             dependency_config: None,
             dependency_config_generation: 0,
             dependency_config_focus: cx.focus_handle(),

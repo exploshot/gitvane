@@ -1,8 +1,9 @@
 use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
-use gitvane_core::dependency_policy::{UpdateKind, UpdateStatus};
+use gitvane_core::dependency_policy::{RiskGroup, UpdateKind, UpdateStatus};
 use shared_types::{
     DependencyDelta, DependencyIdentity, DependencyNode, DependencyPolicy, DependencyRelation,
     Ecosystem, PolicyKind, PolicyScope,
@@ -42,6 +43,71 @@ impl PackageId {
 impl fmt::Display for PackageId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{:016x}", self.0)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum NeedGroup {
+    Problem,
+    Update,
+    NotChecked,
+    Fine,
+}
+
+impl NeedGroup {
+    pub fn of(risk: RiskGroup) -> Self {
+        match risk {
+            RiskGroup::Vulnerable => Self::Problem,
+            RiskGroup::MajorBehind
+            | RiskGroup::MinorBehind
+            | RiskGroup::Cooling
+            | RiskGroup::DeferredOrSkipped => Self::Update,
+            RiskGroup::EvaluationFailed | RiskGroup::Unassessed => Self::NotChecked,
+            RiskGroup::UpToDate | RiskGroup::NoKnownProblem => Self::Fine,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Packages {
+    of: Vec<usize>,
+    places: HashMap<usize, Vec<String>>,
+}
+
+impl Packages {
+    pub(super) fn new(nodes: &[DependencyNode]) -> Self {
+        let mut first = HashMap::new();
+        let mut packages = Self::default();
+        for (key, node) in nodes.iter().enumerate() {
+            let identity = &node.identity;
+            let package = *first
+                .entry((
+                    identity.ecosystem,
+                    &identity.name,
+                    &identity.alias_of,
+                    &node.resolved_version,
+                ))
+                .or_insert(key);
+            packages.of.push(package);
+            packages.places.entry(package).or_default().push(node.manifest.clone());
+        }
+        for places in packages.places.values_mut() {
+            places.sort();
+            places.dedup();
+        }
+        packages
+    }
+
+    pub(super) fn of(&self, key: usize) -> usize {
+        self.of.get(key).copied().map_or(key, |package| package)
+    }
+
+    pub(super) fn places(&self, key: usize) -> &[String] {
+        self.places.get(&self.of(key)).map_or(&[], Vec::as_slice)
+    }
+
+    pub(super) fn count(&self) -> usize {
+        self.places.len()
     }
 }
 
@@ -271,6 +337,7 @@ fn labelled<T: Copy>(
 }
 
 pub(super) struct FacetSubject<'a> {
+    pub(super) package: usize,
     pub(super) ecosystem: Ecosystem,
     pub(super) manifest: &'a str,
     pub(super) status: StatusFacet,
@@ -346,7 +413,9 @@ impl FacetSelection<'_> {
                                     value.matches(subject, self.manifests)
                                         && self.passes(subject, Some(group))
                                 })
-                                .count(),
+                                .map(|subject| subject.package)
+                                .collect::<HashSet<_>>()
+                                .len(),
                         ),
                         selected: self.selected.contains(&value),
                     })
@@ -368,12 +437,21 @@ impl FacetFilter<'_> {
     }
 
     pub fn passes(&self, node: &DependencyNode, facts: &NodeFacts) -> bool {
-        self.selection().passes(&facts.subject(node, self.query), None)
+        self.selection().passes(&facts.subject(0, node, self.query), None)
     }
 
-    pub fn groups(&self, nodes: &[DependencyNode], facts: &[NodeFacts]) -> Vec<FacetGroupView> {
-        let subjects: Vec<FacetSubject> =
-            nodes.iter().zip(facts).map(|(node, facts)| facts.subject(node, self.query)).collect();
+    pub(super) fn groups(
+        &self,
+        nodes: &[DependencyNode],
+        facts: &[NodeFacts],
+        packages: &Packages,
+    ) -> Vec<FacetGroupView> {
+        let subjects: Vec<FacetSubject> = nodes
+            .iter()
+            .zip(facts)
+            .enumerate()
+            .map(|(key, (node, facts))| facts.subject(packages.of(key), node, self.query))
+            .collect();
         self.selection().views(&subjects)
     }
 }

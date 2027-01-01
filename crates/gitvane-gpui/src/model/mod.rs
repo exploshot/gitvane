@@ -386,7 +386,7 @@ pub use dependency_explore::{
 };
 pub use dependency_facets::{
     CHIP_FACETS, DependencyPolicyView, FacetGroup, FacetGroupView, FacetRowView, FacetValue,
-    PackageId, PolicyExpiry, RelationFacet, StatusFacet,
+    NeedGroup, PackageId, PolicyExpiry, RelationFacet, StatusFacet,
 };
 pub use dependency_insights::{
     CooldownField, DependencyAction, DependencyColumn, DependencyCompareLoad,
@@ -395,8 +395,8 @@ pub use dependency_insights::{
     DependencyInventoryLoad, DependencyInventoryRowView, DependencyInventoryView,
     DependencyLineView, DependencyLoad, DependencyOriginView, DependencyRowView,
     DependencySelection, DependencySettled, DependencySort, DependencyStatus, DependencyStep,
-    RiskGroup, SeverityBand, StatusNote, TokenReleaseLoad, ecosystem_tone, read_notices,
-    severity_style,
+    RiskGroup, SeverityBand, StatusNote, TokenReleaseLoad, ecosystem_tag, ecosystem_tone,
+    read_notices, severity_style,
 };
 pub use dependency_policy_form::{
     AdvisoryCardView, ChangelogLineView, POLICY_DURATIONS, POLICY_KINDS, POLICY_SCOPES,

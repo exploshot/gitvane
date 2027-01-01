@@ -5,8 +5,8 @@ use texts::Caption;
 
 use gitvane_core::dependency_local::{MatchedInventory, ReleaseFetch, ReleaseScan};
 use gpui::{
-    App, Context, Div, InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent, Stateful,
-    div, point, px,
+    App, Context, Div, InteractiveElement, KeyDownEvent, ListOffset, MouseButton, MouseDownEvent,
+    Stateful, div, px,
 };
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -14,7 +14,6 @@ use shared_types::{
 };
 
 use super::{DiffSlot, LoadKind, RepositoryState, RepositoryView};
-use crate::atoms::{scrolled_rows, scrolled_top, viewport_rows};
 use crate::clipboard::copy_to_clipboard;
 use crate::copy;
 use crate::element_ids::{
@@ -946,22 +945,11 @@ impl RepositoryView {
     ) {
         edit(self.history_deps_mut());
         self.load_dependency_forest(cx);
-        self.dependency_scroll.set_offset(point(px(0.0), px(0.0)));
+        self.dependency_scroll.scroll_to(ListOffset { item_ix: 0, offset_in_item: px(0.0) });
     }
 
     fn scroll_dependency_line_into_view(&self, line: usize) {
-        let row_px = theme::sized(theme::ROW_H_PX);
-        let top = scrolled_top(&self.dependency_scroll, row_px);
-        let last_visible = top + viewport_rows(&self.dependency_scroll, row_px).saturating_sub(1);
-        let target = if line < top {
-            line
-        } else if line > last_visible {
-            line + 1 - (last_visible - top + 1)
-        } else {
-            return;
-        };
-        let offset = self.dependency_scroll.offset();
-        self.dependency_scroll.set_offset(point(offset.x, px(-(target as f32 * row_px))));
+        self.dependency_scroll.scroll_to_reveal_item(line);
     }
 
     fn dependency_table_frame(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -1006,8 +994,7 @@ impl RepositoryView {
         let handler = self.dependency_handler(cx);
         let model = self.history_deps();
         let scroll = &self.dependency_scroll;
-        let view = model
-            .inventory_view(|total| scrolled_rows(scroll, total, theme::sized(theme::ROW_H_PX)));
+        let view = model.inventory_view(|total| 0..total);
         let comparing = model.comparing_refs();
         let search = self.search_field(DEPENDENCIES_SEARCH_ID);
         let detail = match model.delta_detail_view() {

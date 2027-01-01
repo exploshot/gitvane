@@ -926,7 +926,6 @@ impl RepositoryView {
         DependenciesInputs {
             revision: self.dependencies[DiffSlot::History as usize].mutations(),
             subview: self.subview,
-            scroll: scroll_bits(&self.dependency_scroll),
             clock: relative_bucket(SystemTime::now()),
         }
     }

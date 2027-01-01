@@ -26,6 +26,7 @@ use workspace_runtime::agent_author::{
 };
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
+use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::jobs::MutationInterruption;
 use workspace_runtime::local_agent_review::{self, CancellableReviewer, ReviewCancel};
 use workspace_runtime::local_checks;
@@ -185,6 +186,20 @@ fn thread_mutation(outcome: LocalReviewThreadMutationOutcome) -> Result<Option<S
             Err(refused(thread_refusal(&reason)))
         }
     }
+}
+
+async fn mutate_review(
+    session: Arc<DashboardSession>,
+    path: PathBuf,
+    run: impl FnOnce(&Path, &Path, &Arc<store::SqlStore>) -> Result<Option<String>> + Send + 'static,
+) -> Result<Option<String>> {
+    let store = session.store();
+    let common = session.stack_identity(&path)?;
+    session
+        .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {
+            run(&canonical, &common, &store)
+        })
+        .await
 }
 
 impl RepositoryRuntime {
@@ -352,7 +367,7 @@ impl RepositoryRuntime {
         suggestion_id: String,
         accept: bool,
     ) -> RuntimeFuture<Option<String>> {
-        self.review_mutation(path, move |canonical, _, store| {
+        let settle = move |canonical: &Path, _: &Path, store: &Arc<store::SqlStore>| -> Result<_> {
             let repository = repository_text(canonical)?.to_owned();
             let request = SettleLocalAgentSuggestionRequest {
                 repository_path: repository.clone(),
@@ -361,8 +376,7 @@ impl RepositoryRuntime {
                 suggestion_id,
                 accept,
             };
-            let outcome = block_on(local_agent_review::settle_serialized_local_agent_suggestion(
-                &app_data_dir()?,
+            let outcome = block_on(local_agent_review::settle_admitted_local_agent_suggestion(
                 store,
                 &repository,
                 &request,
@@ -375,6 +389,14 @@ impl RepositoryRuntime {
                     Err(refused(availability_text(&reason)))
                 }
             }
+        };
+        self.on_session(move |session| async move {
+            let _settlement = local_agent_review::hold_suggestion_settlement(&app_data_dir()?)
+                .await
+                .ok_or_else(|| {
+                    refused(availability_text(&LocalAgentReviewAvailability::StorageUnavailable))
+                })?;
+            mutate_review(session, path, settle).await
         })
     }
 
@@ -404,15 +426,7 @@ impl RepositoryRuntime {
         path: PathBuf,
         run: impl FnOnce(&Path, &Path, &Arc<store::SqlStore>) -> Result<Option<String>> + Send + 'static,
     ) -> RuntimeFuture<Option<String>> {
-        self.on_session(move |session| async move {
-            let store = session.store();
-            let common = session.stack_identity(&path)?;
-            session
-                .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {
-                    run(&canonical, &common, &store)
-                })
-                .await
-        })
+        self.on_session(move |session| mutate_review(session, path, run))
     }
 
     pub fn advance_local_review(

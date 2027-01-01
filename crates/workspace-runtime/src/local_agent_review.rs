@@ -921,24 +921,20 @@ fn acquire_suggestion_settlement_lock(app_data_dir: &Path) -> Result<File> {
     Ok(lock)
 }
 
-pub async fn settle_serialized_local_agent_suggestion(
-    app_data_dir: &Path,
-    store: &store::SqlStore,
-    repository_path: &str,
-    request: &SettleLocalAgentSuggestionRequest,
-) -> Result<LocalAgentSuggestionOutcome> {
-    let _settlement = SUGGESTION_SETTLEMENT.lock().await;
+pub struct SuggestionSettlement {
+    _process: tokio::sync::MutexGuard<'static, ()>,
+    _profile: File,
+}
+
+pub async fn hold_suggestion_settlement(app_data_dir: &Path) -> Option<SuggestionSettlement> {
+    let process = SUGGESTION_SETTLEMENT.lock().await;
     let directory = app_data_dir.to_path_buf();
-    let lock = tokio::task::spawn_blocking(move || acquire_suggestion_settlement_lock(&directory))
-        .await
-        .map_err(settlement_lock_error)
-        .and_then(|result| result);
-    let Ok(_lock) = lock else {
-        return Ok(LocalAgentSuggestionOutcome::Unavailable(
-            LocalAgentReviewAvailability::StorageUnavailable,
-        ));
-    };
-    settle_admitted_local_agent_suggestion(store, repository_path, request).await
+    let profile =
+        tokio::task::spawn_blocking(move || acquire_suggestion_settlement_lock(&directory))
+            .await
+            .ok()?
+            .ok()?;
+    Some(SuggestionSettlement { _process: process, _profile: profile })
 }
 
 pub async fn settle_admitted_local_agent_suggestion(

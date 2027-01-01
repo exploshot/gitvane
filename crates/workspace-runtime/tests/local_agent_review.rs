@@ -21,9 +21,9 @@ use std::pin::Pin;
 use std::sync::Mutex;
 use tempfile::TempDir;
 use workspace_runtime::local_agent_review::{
-    LocalReviewer, accept_local_agent_suggestion, list_admitted_local_agent_reviews,
-    parse_review_output, read_review_report, settle_admitted_local_agent_suggestion,
-    settle_serialized_local_agent_suggestion,
+    LocalReviewer, accept_local_agent_suggestion, hold_suggestion_settlement,
+    list_admitted_local_agent_reviews, parse_review_output, read_review_report,
+    settle_admitted_local_agent_suggestion,
 };
 use workspace_runtime::local_review_threads::ReviewThreads;
 
@@ -141,13 +141,7 @@ async fn unavailable_settlement_lock_preserves_pending_suggestion_and_git_thread
         .join(workspace_runtime::local_agent_review::SUGGESTION_SETTLEMENT_LOCK_FILE);
     std::os::unix::fs::symlink(data_directory.path().join("missing"), lock_path)
         .expect("unavailable lock");
-    let request = settlement(&record.revision_oid, &report.suggestions[0].id, true);
-    assert!(matches!(
-        settle_serialized_local_agent_suggestion(data_directory.path(), &store, &path, &request)
-            .await
-            .expect("typed unavailable"),
-        LocalAgentSuggestionOutcome::Unavailable(LocalAgentReviewAvailability::StorageUnavailable)
-    ));
+    assert!(hold_suggestion_settlement(data_directory.path()).await.is_none());
     let saved = store::get_local_agent_suggestion(
         &store,
         path.clone(),

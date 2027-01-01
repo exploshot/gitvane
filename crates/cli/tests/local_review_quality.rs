@@ -39,7 +39,7 @@ const CHECK_TIMEOUT_SECONDS: u64 = 5;
 const CHECK_SESSION_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const CHECK_EXIT_SEQUENCE: u64 = 1;
 const CHECK_EXIT_CODE: i32 = 0;
-const SETTLEMENT_LOCK_WAIT: Duration = Duration::from_secs(1);
+const SETTLEMENT_LOCK_WAIT: Duration = Duration::from_secs(6);
 
 struct FakeReviewer;
 
@@ -980,7 +980,13 @@ async fn concurrent_cli_settlements_hold_one_app_data_lock_through_git_and_store
     drop(lock);
     let responses = [accept, reject].map(|child| {
         let output = child.wait_with_output().expect("settlement output");
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(
+            output.status.success(),
+            "{}\nstdout: {}\nstderr: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
         serde_json::from_slice::<Value>(&output.stdout).expect("settlement response")
     });
     let kinds: Vec<_> = responses

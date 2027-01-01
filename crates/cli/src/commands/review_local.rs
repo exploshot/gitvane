@@ -536,34 +536,42 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
         }
         LocalCommand::Agent { command: AgentReviewCommand::Settle { request } } => {
             let request: SettleLocalAgentSuggestionRequest = parse(&request)?;
-            let result: LocalAgentSuggestionOutcome = match admitted_review_repository(
-                local,
-                &request.repository_path,
-            )? {
-                Some(admission) => {
-                    let data_dir = data_dir::app_data_dir()?;
-                    settle_admitted_local_agent_suggestion_with(
-                        local,
-                        admission,
-                        sql()?,
-                        request,
-                        move |store, repository_path, request| {
-                            gitvane_core::stack_journal::block_on(
-                                workspace_runtime::local_agent_review::settle_serialized_local_agent_suggestion(
-                                    &data_dir,
+            let result: LocalAgentSuggestionOutcome =
+                match admitted_review_repository(local, &request.repository_path)? {
+                    Some(admission) => {
+                        let store = sql()?;
+                        match local_agent_review::hold_suggestion_settlement(
+                            &data_dir::app_data_dir()?,
+                        )
+                        .await
+                        {
+                            Some(_settlement) => {
+                                settle_admitted_local_agent_suggestion_with(
+                                    local,
+                                    admission,
                                     store,
-                                    repository_path,
                                     request,
-                                ),
-                            )
-                        },
-                    )
-                    .await?
-                }
-                None => LocalAgentSuggestionOutcome::Unavailable(
-                    LocalAgentReviewAvailability::RepositoryUnavailable,
-                ),
-            };
+                                    |store, repository_path, request| {
+                                        gitvane_core::stack_journal::block_on(
+                                        local_agent_review::settle_admitted_local_agent_suggestion(
+                                            store,
+                                            repository_path,
+                                            request,
+                                        ),
+                                    )
+                                    },
+                                )
+                                .await?
+                            }
+                            None => LocalAgentSuggestionOutcome::Unavailable(
+                                LocalAgentReviewAvailability::StorageUnavailable,
+                            ),
+                        }
+                    }
+                    None => LocalAgentSuggestionOutcome::Unavailable(
+                        LocalAgentReviewAvailability::RepositoryUnavailable,
+                    ),
+                };
             output(AGENT_SETTLE_COMMAND, "agentSettle", &result)
         }
     }

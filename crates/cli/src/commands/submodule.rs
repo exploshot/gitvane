@@ -6,7 +6,7 @@ use crate::reply::{
 };
 use crate::target::Target;
 use crate::views;
-use clap::{Args, Subcommand};
+use clap::{ArgGroup, Args, Subcommand};
 use serde::Serialize;
 use shared_errors::Error;
 use shared_types::{
@@ -35,6 +35,7 @@ const LISTING_TRUNCATED: &str = "the submodule list is cut off; update them by p
 const UPDATE_PATH_HELP: &str = "Submodule path; every submodule without it";
 const UPDATE_INIT_HELP: &str = "Initialize before updating";
 const INIT_ARGUMENT: &str = "init";
+const UPDATE_TARGET_GROUP: &str = "submodule_update_target";
 const HEAD_UNAVAILABLE: &str = "submodule has no checked-out head";
 const TOKEN_MCP_UNSUPPORTED: &str = "token flags are unavailable for MCP submodule updates";
 
@@ -82,12 +83,9 @@ struct SubmodulesUpdatedReply {
 }
 
 #[derive(Debug, Args, PartialEq, Eq)]
+#[command(group(ArgGroup::new(UPDATE_TARGET_GROUP).required(true).multiple(true).args(["path", INIT_ARGUMENT])))]
 pub struct SubmoduleUpdateArgs {
-    #[arg(
-        help = UPDATE_PATH_HELP,
-        value_parser = crate::parse_text,
-        required_unless_present = INIT_ARGUMENT
-    )]
+    #[arg(help = UPDATE_PATH_HELP, value_parser = crate::parse_text)]
     pub path: Option<String>,
     #[arg(long, help = UPDATE_INIT_HELP)]
     pub init: bool,

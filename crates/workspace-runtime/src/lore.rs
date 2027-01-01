@@ -466,13 +466,9 @@ fn diff_file(
     }
     let sides = [side(&contents.before), side(&contents.after)];
     budget.room_for(sides.into_iter().flatten().filter(|byte| **byte == LINE_BREAK).count())?;
-    let old_path = file.old_path.as_deref().map(Path::new);
-    let new_path = file.new_path.as_deref().map(Path::new);
-    let hunks = engine_git::buffer_hunks(
-        (old_path, side(&contents.before)),
-        (new_path, side(&contents.after)),
-        &|| budget.line(),
-    )?;
+    let hunks = engine_shared::text_hunks(side(&contents.before), side(&contents.after), &|| {
+        budget.line()
+    })?;
     match hunks {
         Some(hunks) => file.hunks = hunks,
         None => file.binary = true,

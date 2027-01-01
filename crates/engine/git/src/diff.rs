@@ -1731,7 +1731,7 @@ fn apply_lfs_text_patch(
     Ok(())
 }
 
-pub fn buffer_hunks(
+fn buffer_hunks(
     (old_path, old_bytes): (Option<&Path>, &[u8]),
     (new_path, new_bytes): (Option<&Path>, &[u8]),
     checkpoint: &dyn Fn() -> Result<(), Error>,

@@ -12,6 +12,7 @@ test = false
 [dependencies]
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
+similar = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

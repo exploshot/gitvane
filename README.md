@@ -192,7 +192,7 @@ Desktop and daemon exports require a clean working tree to record their source c
 | `crates/workspace-runtime`, `crates/gitvane-core` | Operations shared by the app, `gv` and the daemon |
 | `crates/engine/git` | All Git reads and writes |
 | `crates/engine/lore` | Reads of Lore repositories |
-| `crates/engine/shared` | What the engines have in common, without libgit2 |
+| `crates/engine/shared` | What the engines have in common, text comparison included, without libgit2 |
 | `crates/providers` | GitHub, GitLab, Forgejo and issue tracker access, sign-in |
 | `crates/providers/remote` | SSH bootstrap, daemon staging and remote transport |
 | `crates/companion-client`, `crates/companion-client-ffi` | Companion protocol client and UniFFI bindings for Swift |

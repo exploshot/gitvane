@@ -322,7 +322,7 @@ async fn change_token_stays_queued_behind_an_active_mutation_on_the_same_reposit
 }
 
 #[tokio::test]
-async fn long_listings_take_none_of_the_general_read_slots_of_a_repository() {
+async fn listings_start_while_general_and_heavy_reads_of_a_repository_run() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("repo");
     fixture_repository(&path);
@@ -334,7 +334,8 @@ async fn long_listings_take_none_of_the_general_read_slots_of_a_repository() {
     for _ in 0..REPOSITORY_READ_CAPACITY {
         held.push(hold_started(&scheduler, GitOperationKind::Read, path.to_str()).await);
     }
-    assert!(!held.is_empty());
+    held.push(hold_started(&scheduler, GitOperationKind::HeavyRead, path.to_str()).await);
+    assert!(held.len() > REPOSITORY_READ_CAPACITY);
 
     for operation in [
         ReadOperation::Worktrees {},
@@ -354,7 +355,7 @@ async fn long_listings_take_none_of_the_general_read_slots_of_a_repository() {
             ),
         )
         .await
-        .expect("listing runs while every general read slot is held")
+        .expect("listing runs while general and heavy reads are held")
         .unwrap();
     }
 

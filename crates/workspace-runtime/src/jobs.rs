@@ -40,6 +40,7 @@ pub enum GitOperationKind {
     IndexedRead,
     Refresh,
     HeavyRead,
+    ListingRead,
     InitialGraph,
     BackgroundRead,
     IndexBuild,
@@ -109,6 +110,7 @@ const DIFF_FILES_SLOT_CAPACITY: usize = 1;
 const INDEXED_READ_SLOT_CAPACITY: usize = 2;
 const INDEX_BUILD_SLOT_CAPACITY: usize = 1;
 const HEAVY_SLOT_CAPACITY: usize = 2;
+const LISTING_SLOT_CAPACITY: usize = 2;
 const INITIAL_GRAPH_SLOT_CAPACITY: usize = 2;
 const REFRESH_SLOT_CAPACITY: usize = 2;
 pub const REPOSITORY_READ_CAPACITY: usize = 4;
@@ -167,6 +169,7 @@ impl Default for SchedulerLimits {
 enum ReadClass {
     General,
     Heavy,
+    Listing,
     Refresh,
     InitialGraph,
 }
@@ -209,6 +212,7 @@ struct Inner {
     refresh: Arc<Semaphore>,
     indexed: Arc<Semaphore>,
     heavy: Arc<Semaphore>,
+    listing: Arc<Semaphore>,
     initial_graph: Arc<Semaphore>,
     background: Arc<Semaphore>,
     index_build: Arc<Semaphore>,
@@ -463,6 +467,7 @@ impl GitScheduler {
                 refresh: Arc::new(Semaphore::new(REFRESH_SLOT_CAPACITY)),
                 indexed: Arc::new(Semaphore::new(INDEXED_READ_SLOT_CAPACITY)),
                 heavy: Arc::new(Semaphore::new(HEAVY_SLOT_CAPACITY)),
+                listing: Arc::new(Semaphore::new(LISTING_SLOT_CAPACITY)),
                 initial_graph: Arc::new(Semaphore::new(INITIAL_GRAPH_SLOT_CAPACITY)),
                 background: Arc::new(Semaphore::new(background)),
                 index_build: Arc::new(Semaphore::new(INDEX_BUILD_SLOT_CAPACITY)),
@@ -1044,6 +1049,7 @@ impl GitScheduler {
             (_, GitOperationKind::Refresh) => &self.inner.refresh,
             (_, GitOperationKind::IndexedRead) => &self.inner.indexed,
             (_, GitOperationKind::HeavyRead) => &self.inner.heavy,
+            (_, GitOperationKind::ListingRead) => &self.inner.listing,
             (_, GitOperationKind::InitialGraph) => &self.inner.initial_graph,
             (_, GitOperationKind::BackgroundRead) => &self.inner.background,
         };
@@ -1457,6 +1463,7 @@ impl GitScheduler {
                 Some(ReadClass::General)
             }
             (JobLane::Interactive, GitOperationKind::HeavyRead) => Some(ReadClass::Heavy),
+            (JobLane::Interactive, GitOperationKind::ListingRead) => Some(ReadClass::Listing),
             (JobLane::Interactive, GitOperationKind::Refresh) => Some(ReadClass::Refresh),
             (JobLane::Interactive, GitOperationKind::InitialGraph) => Some(ReadClass::InitialGraph),
             _ => None,
@@ -1469,9 +1476,10 @@ impl GitScheduler {
                     None => {
                         let capacity = match class {
                             ReadClass::General => REPOSITORY_READ_CAPACITY,
-                            ReadClass::Heavy | ReadClass::Refresh | ReadClass::InitialGraph => {
-                                REPOSITORY_SERIAL_READ_CAPACITY
-                            }
+                            ReadClass::Heavy
+                            | ReadClass::Listing
+                            | ReadClass::Refresh
+                            | ReadClass::InitialGraph => REPOSITORY_SERIAL_READ_CAPACITY,
                         };
                         let slot = Arc::new(Semaphore::new(capacity));
                         state.read_slots.insert(key, Arc::downgrade(&slot));
@@ -2214,7 +2222,7 @@ fn report_slow_job(
     if record.lane != JobLane::Interactive
         || !matches!(
             record.kind,
-            GitOperationKind::Read | GitOperationKind::HeavyRead | GitOperationKind::Refresh
+            GitOperationKind::Read | GitOperationKind::ListingRead | GitOperationKind::Refresh
         )
         || total <= INTERACTIVE_READ_BUDGET
     {

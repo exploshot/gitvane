@@ -841,7 +841,7 @@ impl ReadOperation {
             | Self::BranchIntegrationSessions { .. }
             | Self::BranchIntegrationMovedCommits { .. }
             | Self::BranchIntegrationConflicts { .. } => GitOperationKind::Read,
-            Self::Worktrees { .. } => GitOperationKind::HeavyRead,
+            Self::Worktrees { .. } => GitOperationKind::ListingRead,
             Self::WorktreeState { .. } => GitOperationKind::Read,
             Self::WorktreeStates { .. } => GitOperationKind::BackgroundRead,
             Self::PreviewBisect { .. } => GitOperationKind::Read,
@@ -852,7 +852,7 @@ impl ReadOperation {
             Self::Subtrees { .. } => GitOperationKind::BackgroundRead,
             Self::Stashes { .. } => GitOperationKind::Read,
             Self::Discards { .. } => GitOperationKind::Read,
-            Self::ListUndoSteps { .. } => GitOperationKind::HeavyRead,
+            Self::ListUndoSteps { .. } => GitOperationKind::ListingRead,
             Self::HistoryPurges { .. } => GitOperationKind::Read,
             Self::HistorySize { .. }
             | Self::DependencyInventory { .. }
@@ -875,7 +875,7 @@ impl ReadOperation {
             Self::CommitGraph { .. } => GitOperationKind::InitialGraph,
             Self::Branches { .. } => GitOperationKind::BackgroundRead,
             Self::BranchRefs { .. } => GitOperationKind::Read,
-            Self::IssuePrefixSources { .. } => GitOperationKind::HeavyRead,
+            Self::IssuePrefixSources { .. } => GitOperationKind::ListingRead,
             Self::BranchRemoteContainment { .. } => GitOperationKind::HeavyRead,
             Self::BranchesContaining { .. } => GitOperationKind::HeavyRead,
             Self::BranchHygiene { .. } => GitOperationKind::HeavyRead,

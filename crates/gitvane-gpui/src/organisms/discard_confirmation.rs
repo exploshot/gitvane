@@ -10,7 +10,9 @@ use crate::atoms::{
     SharedClickHandler, button, focus_ring, muted_text, press_if, secondary_button, section_title,
 };
 use crate::copy;
-use crate::element_ids::{ConfirmationIds, REVIEW_UNSENT_CONFIRMATION};
+use crate::element_ids::{
+    ConfirmationIds, REVIEW_PREVIEW_INSTALL_CONFIRMATION, REVIEW_UNSENT_CONFIRMATION,
+};
 use crate::model::{ConsequenceView, ManagementConfirmation};
 use crate::theme::{self, ThemeStyle};
 
@@ -91,6 +93,22 @@ pub fn consequence_confirmation(
         on_confirm,
         on_cancel,
     )
+}
+
+pub fn preview_install_confirmation(
+    on_confirm: ClickHandler,
+    on_cancel: ClickHandler,
+) -> AnyElement {
+    modal_around(discard_confirmation(
+        REVIEW_PREVIEW_INSTALL_CONFIRMATION,
+        copy::REVIEW_PREVIEW_INSTALL.as_str(),
+        copy::REVIEW_PREVIEW_INSTALL_SUBJECT.as_str(),
+        copy::REVIEW_PREVIEW_INSTALL_WARNING.as_str(),
+        copy::REVIEW_PREVIEW_INSTALL.as_str(),
+        on_confirm,
+        on_cancel,
+    ))
+    .show()
 }
 
 pub fn unsent_confirmation(

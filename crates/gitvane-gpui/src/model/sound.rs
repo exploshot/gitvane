@@ -9,7 +9,7 @@ use image::{ImageFormat, Rgba, RgbaImage};
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex;
 use shared_errors::Error;
-use shared_types::{BlobRefusal, ImageBlobRead, SoundBlobRead, UassetAbsence};
+use shared_types::{BlobRefusal, ImageBlobRead, SoundBlobRead};
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::{CODEC_TYPE_NULL, DecoderOptions};
 use symphonia::core::errors::Error as CodecError;
@@ -18,6 +18,7 @@ use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 
+use super::diff::absence_line;
 use crate::copy;
 use crate::model::{ImagePreview, ReadyImage, image_preview};
 use crate::theme;
@@ -274,13 +275,7 @@ impl SoundNotice {
                 copy::IMAGE_LFS_NOT_DOWNLOADED.as_str()
             }
             Self::Refused(BlobRefusal::LfsDamaged { .. }) => copy::IMAGE_LFS_DAMAGED.as_str(),
-            Self::Refused(BlobRefusal::Unavailable { reason }) => match reason {
-                UassetAbsence::Missing => copy::UASSET_FILE_MISSING.as_str(),
-                UassetAbsence::NotRegularFile => copy::UASSET_NOT_A_FILE.as_str(),
-                UassetAbsence::ObjectMissing => copy::UASSET_OBJECT_MISSING.as_str(),
-                UassetAbsence::Unreadable => copy::UASSET_UNREADABLE.as_str(),
-                UassetAbsence::ReadFailed => copy::UASSET_ABSENT.as_str(),
-            },
+            Self::Refused(BlobRefusal::Unavailable { reason }) => absence_line(reason),
             Self::Broken(SoundFault::Unsupported) => copy::SOUND_UNSUPPORTED.as_str(),
             Self::Broken(SoundFault::Malformed) => copy::SOUND_MALFORMED.as_str(),
             Self::Broken(SoundFault::TooLong) => copy::SOUND_TOO_LONG.as_str(),

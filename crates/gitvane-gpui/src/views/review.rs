@@ -50,8 +50,7 @@ use crate::copy;
 use crate::element_ids::{
     KEY_ESCAPE, REVIEW_COMPOSER_CANCEL_ID, REVIEW_COMPOSER_FIELD_ID, REVIEW_COMPOSER_NOW_ID,
     REVIEW_COMPOSER_SAVE_ID, REVIEW_COMPOSER_SUGGEST_ID, REVIEW_PREVIEW_CARD_KEY,
-    REVIEW_PREVIEW_HANDLE_ID, REVIEW_PREVIEW_INSTALL_CONFIRMATION, REVIEW_SIDE_HANDLE_ID,
-    REVIEW_TREE_HANDLE_ID,
+    REVIEW_PREVIEW_HANDLE_ID, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID,
 };
 use crate::instrumentation::{
     CONSTELLATION_FIRST_CARD_EVENT, CONSTELLATION_LOAD_STARTED_EVENT, StartupClock,
@@ -92,7 +91,7 @@ use crate::organisms::{
     HunkStepAction, LayoutAction, LfsDownloadAction, NodeCanvas, PendingEdit, PullRequestDetail,
     RepositoryPullRequestsHandler, RerunUi, ReviewAction, ReviewFitList, ReviewGutters,
     ReviewHandler, ReviewMarkControl, ReviewSide, ReviewSubmitDialog, ReviewWorkspace,
-    VerdictControl, check_log_modal, diff_viewer, discard_confirmation, node_canvas,
+    VerdictControl, check_log_modal, diff_viewer, node_canvas, preview_install_confirmation,
     pull_request_detail, pull_request_detail_loading, revert_hunk_action, review_fit_list,
     review_preview_dock, review_submit_dialog, review_workspace, stack_modal, step_hunk,
     unsent_confirmation,

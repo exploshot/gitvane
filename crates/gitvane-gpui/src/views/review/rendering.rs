@@ -2,7 +2,6 @@ use super::*;
 use crate::messages::push_failure;
 use crate::model::TextTarget;
 use crate::organisms::fit_help;
-use crate::organisms::modal_around;
 use crate::views::bind;
 use crate::views::fit_host::FitHost;
 use crate::views::pull_request_text::{edit_text_click, pull_request_text_view};
@@ -349,16 +348,10 @@ impl Render for ReviewView {
         let on_preview_hover = Self::preview_card_hover(cx);
         let lfs_consent = self.lfs_consent.as_mut().map(|question| question.render(window, cx));
         let install_dialog = self.install_confirm.then(|| {
-            modal_around(discard_confirmation(
-                REVIEW_PREVIEW_INSTALL_CONFIRMATION,
-                copy::REVIEW_PREVIEW_INSTALL.as_str(),
-                copy::REVIEW_PREVIEW_INSTALL_SUBJECT.as_str(),
-                copy::REVIEW_PREVIEW_INSTALL_WARNING.as_str(),
-                copy::REVIEW_PREVIEW_INSTALL.as_str(),
+            preview_install_confirmation(
                 Box::new(action_click(&on_action, ReviewAction::ConfirmInstallPreviewRuntime)),
                 Box::new(action_click(&on_action, ReviewAction::CancelInstallPreviewRuntime)),
-            ))
-            .show()
+            )
         });
         let unsent_dialog = self.confirming_discard.then(|| {
             unsent_confirmation(

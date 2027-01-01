@@ -2,7 +2,6 @@ use crate::element_ids;
 use crate::messages::{
     MessageKey, MessageKind, MessageSeverity, ToastAction, dismiss_group, push_failure, push_note,
 };
-use crate::organisms::modal_around;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,7 +27,6 @@ use super::RepositoryView;
 use super::external_browser::open_external;
 use crate::atoms::action_click;
 use crate::copy;
-use crate::element_ids::REVIEW_PREVIEW_INSTALL_CONFIRMATION;
 use crate::jobs::{
     JobCanceller, JobOutcome, JobTracking, is_cancelled, settle, spawn_tracked_with, track,
 };
@@ -39,8 +37,8 @@ use crate::model::{
     preview_export_result, preview_pair_refusal, preview_rejection_line, reopens_preview_page,
 };
 use crate::organisms::{
-    PreviewDock, RepositoryPullRequestsHandler, discard_confirmation, preview_configuration_dialog,
-    preview_setup_dialog,
+    PreviewDock, RepositoryPullRequestsHandler, preview_configuration_dialog,
+    preview_install_confirmation, preview_setup_dialog,
 };
 use crate::picker::{file_options, picked_paths};
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
@@ -602,18 +600,10 @@ impl PullRequestPreviewHost {
                 let action = RepositoryPullRequestsAction::Preview(PreviewSide::Head, action);
                 Box::new(action_click(on_action, action))
             };
-            return Some(
-                modal_around(discard_confirmation(
-                    REVIEW_PREVIEW_INSTALL_CONFIRMATION,
-                    copy::REVIEW_PREVIEW_INSTALL.as_str(),
-                    copy::REVIEW_PREVIEW_INSTALL_SUBJECT.as_str(),
-                    copy::REVIEW_PREVIEW_INSTALL_WARNING.as_str(),
-                    copy::REVIEW_PREVIEW_INSTALL.as_str(),
-                    answer(PreviewAction::InstallRuntime),
-                    answer(PreviewAction::CancelInstallRuntime),
-                ))
-                .show(),
-            );
+            return Some(preview_install_confirmation(
+                answer(PreviewAction::InstallRuntime),
+                answer(PreviewAction::CancelInstallRuntime),
+            ));
         }
         PREVIEW_SIDES.into_iter().find_map(|side| {
             let model = self.preview_side(side);

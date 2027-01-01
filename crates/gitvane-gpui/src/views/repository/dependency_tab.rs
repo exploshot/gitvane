@@ -295,10 +295,7 @@ impl RepositoryView {
                     }
                     view.fetch_dependency_release_batch(generation, scan, cx);
                 }
-                Ok(ReleaseFetch::Offline) => {
-                    view.history_deps_mut().finish_releases(generation);
-                    view.apply_dependency_releases(generation, ReleaseFetch::Offline, cx);
-                }
+                Ok(ReleaseFetch::Offline) => view.releases_offline(generation, cx),
                 Err(error) => {
                     view.report_operation_error(copy::DEPENDENCY_RELEASES_FAILED, &error, cx);
                     let reasons = view.history_deps_mut().fail_releases(generation);
@@ -306,6 +303,11 @@ impl RepositoryView {
                 }
             },
         );
+    }
+
+    fn releases_offline(&mut self, generation: u64, cx: &mut Context<Self>) {
+        self.history_deps_mut().finish_releases(generation);
+        self.apply_dependency_releases(generation, ReleaseFetch::Offline, cx);
     }
 
     fn fetch_dependency_release_batch(
@@ -337,10 +339,7 @@ impl RepositoryView {
             cx,
             move |view| view.history_deps_mut().inventory_admits(generation),
             move |view, outcome, cx| match outcome {
-                Ok(ReleaseFetch::Offline) => {
-                    view.history_deps_mut().finish_releases(generation);
-                    view.apply_dependency_releases(generation, ReleaseFetch::Offline, cx);
-                }
+                Ok(ReleaseFetch::Offline) => view.releases_offline(generation, cx),
                 Ok(ReleaseFetch::Fetched(fetched)) => {
                     if let Some(error) = fetched.incident() {
                         let summary = copy::dependency_releases_failed(
@@ -812,34 +811,19 @@ impl RepositoryView {
             ),
             DependencyAction::ShowManifests => self.history_deps_mut().show_manifests(),
             DependencyAction::ShowAllUsages => self.history_deps_mut().show_all_usages(),
-            DependencyAction::ChooseFixedBump => {
-                let versions =
-                    self.history_deps().fix_view().map(|fix| fix.versions).ok_or_else(|| {
-                        Error::Validation { reason: copy::DEPENDENCY_BUMP_PLAN_FAILED.to_owned() }
-                    });
-                match versions {
-                    Ok(versions) => {
-                        self.history_deps_mut().explore_mut().open_fix(versions);
-                        self.dependency_config_focus_pending = true;
-                    }
-                    Err(error) => {
-                        self.report_read_error(copy::DEPENDENCY_BUMP_PLAN_FAILED, &error, cx)
-                    }
+            DependencyAction::ChooseFixedBump => match self.history_deps().fix_view() {
+                Some(fix) => {
+                    self.history_deps_mut().explore_mut().open_fix(fix.versions);
+                    self.dependency_config_focus_pending = true;
                 }
-            }
+                None => self.report_missing_fix(cx),
+            },
             DependencyAction::PlanFixedBump(index) => {
-                let version = self
-                    .history_deps()
-                    .fix_view()
-                    .and_then(|fix| fix.versions.get(index).cloned())
-                    .ok_or_else(|| Error::Validation {
-                        reason: copy::DEPENDENCY_BUMP_PLAN_FAILED.to_owned(),
-                    });
+                let version =
+                    self.history_deps().fix_view().and_then(|fix| fix.versions.get(index).cloned());
                 match version {
-                    Ok(version) => self.plan_dependency_bump(BumpTarget::Fixed(version), cx),
-                    Err(error) => {
-                        self.report_read_error(copy::DEPENDENCY_BUMP_PLAN_FAILED, &error, cx)
-                    }
+                    Some(version) => self.plan_dependency_bump(BumpTarget::Fixed(version), cx),
+                    None => self.report_missing_fix(cx),
                 }
             }
             DependencyAction::PlanBump => self.plan_dependency_bump(BumpTarget::Latest, cx),
@@ -855,6 +839,11 @@ impl RepositoryView {
             | DependencyAction::WriteConfig => {}
         }
         self.load_dependency_forest(cx);
+    }
+
+    fn report_missing_fix(&mut self, cx: &mut Context<Self>) {
+        let missing = Error::Validation { reason: copy::DEPENDENCY_BUMP_PLAN_FAILED.to_owned() };
+        self.report_read_error(copy::DEPENDENCY_BUMP_PLAN_FAILED, &missing, cx);
     }
 
     fn save_dependency_policy(&mut self, cx: &mut Context<Self>) {

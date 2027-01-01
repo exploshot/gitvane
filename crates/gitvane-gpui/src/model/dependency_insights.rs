@@ -34,8 +34,8 @@ use shared_types::{
     DependencyInsightStatus, DependencyInventoryOutcome, DependencyInventoryRead, DependencyNode,
     DependencyNotice, DependencyOrigin, DependencyOriginOutcome, DependencyPolicy,
     DependencyPolicyDraft, DependencyPolicyState, DependencyReadLimit, DependencyRelation,
-    DependencyUnavailable, Ecosystem, LicenseConcern, PolicyGroup, PolicyKind, PolicyScope,
-    ReleaseAvailability, ReleaseState, waiver_cap,
+    DependencyTreeView, DependencyUnavailable, Ecosystem, LicenseConcern, PolicyGroup, PolicyKind,
+    PolicyScope, ReleaseAvailability, ReleaseState, waiver_cap,
 };
 
 use super::dependency_compare::{
@@ -3085,10 +3085,8 @@ impl DependencyInsightsModel {
         self.republish_statuses()
     }
 
-    pub fn republish_statuses(&mut self) -> Option<Vec<String>> {
-        let tree = self.inventory.explore.tree()?;
-        let resolved = tree
-            .nodes
+    fn tree_states(&self, tree: &DependencyTreeView) -> Result<Vec<NodeState>> {
+        tree.nodes
             .iter()
             .map(|node| {
                 self.inventory
@@ -3096,7 +3094,11 @@ impl DependencyInsightsModel {
                     .ok_or_else(|| invalid(copy::DEPENDENCY_TREE_INVALID.as_str()))?
                     .node_state(&node.identity, &node.version)
             })
-            .collect::<Result<Vec<_>>>();
+            .collect()
+    }
+
+    pub fn republish_statuses(&mut self) -> Option<Vec<String>> {
+        let resolved = self.tree_states(self.inventory.explore.tree()?);
         match resolved {
             Ok(resolved) => self.inventory.explore.refresh(resolved),
             Err(error) => Some(vec![error.to_string()]),
@@ -3235,16 +3237,7 @@ impl DependencyInsightsModel {
             return None;
         }
         let resolved = match &data {
-            ExploreData::Tree(tree) => tree
-                .nodes
-                .iter()
-                .map(|node| {
-                    self.inventory
-                        .data()
-                        .ok_or_else(|| invalid(copy::DEPENDENCY_TREE_INVALID.as_str()))?
-                        .node_state(&node.identity, &node.version)
-                })
-                .collect::<Result<Vec<_>>>(),
+            ExploreData::Tree(tree) => self.tree_states(tree),
             _ => Ok(Vec::new()),
         };
         let resolved = match resolved {

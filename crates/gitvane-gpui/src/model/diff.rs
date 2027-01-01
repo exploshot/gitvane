@@ -555,6 +555,16 @@ pub fn image_preview(read: ImageBlobRead, drawing: bool, renderer: SvgRenderer) 
     }
 }
 
+pub(super) fn absence_line(reason: UassetAbsence) -> &'static str {
+    match reason {
+        UassetAbsence::Missing => copy::UASSET_FILE_MISSING.as_str(),
+        UassetAbsence::NotRegularFile => copy::UASSET_NOT_A_FILE.as_str(),
+        UassetAbsence::ObjectMissing => copy::UASSET_OBJECT_MISSING.as_str(),
+        UassetAbsence::Unreadable => copy::UASSET_UNREADABLE.as_str(),
+        UassetAbsence::ReadFailed => copy::UASSET_ABSENT.as_str(),
+    }
+}
+
 pub fn uasset_notice_line(notice: &UassetSummaryRead) -> SharedString {
     let line = match notice {
         UassetSummaryRead::UnsupportedVersion {
@@ -569,13 +579,7 @@ pub fn uasset_notice_line(notice: &UassetSummaryRead) -> SharedString {
             )
             .into();
         }
-        UassetSummaryRead::Unavailable { reason } => match reason {
-            UassetAbsence::Missing => copy::UASSET_FILE_MISSING.as_str(),
-            UassetAbsence::NotRegularFile => copy::UASSET_NOT_A_FILE.as_str(),
-            UassetAbsence::ObjectMissing => copy::UASSET_OBJECT_MISSING.as_str(),
-            UassetAbsence::Unreadable => copy::UASSET_UNREADABLE.as_str(),
-            UassetAbsence::ReadFailed => copy::UASSET_ABSENT.as_str(),
-        },
+        UassetSummaryRead::Unavailable { reason } => absence_line(*reason),
         UassetSummaryRead::NotAPackage => copy::UASSET_NOT_A_PACKAGE.as_str(),
         UassetSummaryRead::Unversioned => copy::UASSET_UNVERSIONED.as_str(),
         UassetSummaryRead::Cooked => copy::UASSET_COOKED.as_str(),

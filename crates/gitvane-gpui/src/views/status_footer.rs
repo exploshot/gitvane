@@ -13,6 +13,7 @@ use gpui_component::input::InputState;
 use shared_errors::{Error, Result};
 use shared_types::profile_writer::ProfileWriterState;
 use store::engine::MetricsSnapshot;
+use texts::Label;
 use workspace_runtime::profile_writer::derive_profile_writer_state;
 
 use crate::atoms::{
@@ -393,23 +394,27 @@ impl StatusFooter {
                 });
                 self.profile_writer = Some(state);
             }
-            Err(error) => {
-                let key = MessageKey {
-                    group: PROFILE_WRITER_REFRESH_GROUP.to_owned(),
-                    kind: MessageKind::ProfileWriterRefreshFailed,
-                    code: None,
-                };
-                self.messages.update(cx, |messages, cx| {
-                    messages.push_keyed(
-                        key,
-                        copy::PROFILE_WRITER_REFRESH_FAILED,
-                        Some(error.to_string()),
-                        cx,
-                    );
-                });
-            }
+            Err(error) => self.report_refresh_failure(
+                (PROFILE_WRITER_REFRESH_GROUP, MessageKind::ProfileWriterRefreshFailed),
+                copy::PROFILE_WRITER_REFRESH_FAILED,
+                &error,
+                cx,
+            ),
         }
         cx.notify();
+    }
+
+    fn report_refresh_failure(
+        &self,
+        (group, kind): (&str, MessageKind),
+        summary: impl Into<Label>,
+        error: &Error,
+        cx: &mut Context<Self>,
+    ) {
+        let key = MessageKey { group: group.to_owned(), kind, code: None };
+        self.messages.update(cx, |messages, cx| {
+            messages.push_keyed(key, summary, Some(error.to_string()), cx);
+        });
     }
 
     pub fn apply_engine_metrics(
@@ -425,21 +430,12 @@ impl StatusFooter {
                 dismiss_group(&self.messages, ENGINE_METRICS_REFRESH_GROUP, cx);
                 self.engine_metrics = metrics;
             }
-            Err(error) => {
-                let key = MessageKey {
-                    group: ENGINE_METRICS_REFRESH_GROUP.to_owned(),
-                    kind: MessageKind::EngineMetricsRefreshFailed,
-                    code: None,
-                };
-                self.messages.update(cx, |messages, cx| {
-                    messages.push_keyed(
-                        key,
-                        copy::ENGINE_METRICS_REFRESH_FAILED,
-                        Some(error.to_string()),
-                        cx,
-                    );
-                });
-            }
+            Err(error) => self.report_refresh_failure(
+                (ENGINE_METRICS_REFRESH_GROUP, MessageKind::EngineMetricsRefreshFailed),
+                copy::ENGINE_METRICS_REFRESH_FAILED,
+                &error,
+                cx,
+            ),
         }
         cx.notify();
     }

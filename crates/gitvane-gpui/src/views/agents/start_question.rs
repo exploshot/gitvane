@@ -24,6 +24,15 @@ use crate::model::{
 use crate::organisms::{
     AgentAccessModal, AgentAccessOption, agent_access_modal, repository_access_options,
 };
+use crate::runtime::RuntimeFuture;
+
+fn saving_access_job() -> RunsJob {
+    RunsJob::new(
+        Some(copy::JOB_SAVING_AGENT_ACCESS.as_str()),
+        copy::AGENT_ACCESS_SAVE_FAILED.as_str(),
+        element_ids::AGENT_ACCESS_GROUP,
+    )
+}
 
 const CHOICE_OPTIONS: [AgentAccessOption; 3] = repository_access_options([
     AGENT_ACCESS_ON_THIS_COMPUTER_ID,
@@ -140,11 +149,7 @@ impl AgentsView {
         let at_home = self.repository.as_deref() == Some(path.as_path());
         let work = self.runs_backend.set_repository_choice(path, choice);
         self.runs_job(
-            RunsJob::new(
-                Some(copy::JOB_SAVING_AGENT_ACCESS.as_str()),
-                copy::AGENT_ACCESS_SAVE_FAILED.as_str(),
-                element_ids::AGENT_ACCESS_GROUP,
-            ),
+            saving_access_job(),
             work,
             move |view, (), cx| {
                 if !at_home {
@@ -169,16 +174,7 @@ impl AgentsView {
             return;
         };
         let work = self.runs_backend.confirm_fork_run(path, head_commit);
-        self.runs_job(
-            RunsJob::new(
-                Some(copy::JOB_SAVING_AGENT_ACCESS.as_str()),
-                copy::AGENT_ACCESS_SAVE_FAILED.as_str(),
-                element_ids::AGENT_ACCESS_GROUP,
-            ),
-            work,
-            |view, (), cx| view.retry_pending_start(cx),
-            cx,
-        );
+        self.save_start_answer(work, cx);
     }
 
     fn answer_account_preference(
@@ -194,16 +190,11 @@ impl AgentsView {
         };
         let accounts = question.key_accounts.into_iter().map(|account| account.id).collect();
         let work = self.runs_backend.set_account_preference(accounts, key_account_use);
-        self.runs_job(
-            RunsJob::new(
-                Some(copy::JOB_SAVING_AGENT_ACCESS.as_str()),
-                copy::AGENT_ACCESS_SAVE_FAILED.as_str(),
-                element_ids::AGENT_ACCESS_GROUP,
-            ),
-            work,
-            |view, (), cx| view.retry_pending_start(cx),
-            cx,
-        );
+        self.save_start_answer(work, cx);
+    }
+
+    fn save_start_answer(&mut self, work: RuntimeFuture<()>, cx: &mut Context<Self>) {
+        self.runs_job(saving_access_job(), work, |view, (), cx| view.retry_pending_start(cx), cx);
     }
 
     pub(super) fn retry_pending_start(&mut self, cx: &mut Context<Self>) {

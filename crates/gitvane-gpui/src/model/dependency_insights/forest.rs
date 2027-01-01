@@ -3,7 +3,6 @@ use crate::model::dependency_explore::{
     BranchMembers, Fold, NodeState, TreeInvalid, TreeRowView, child_guides, family_split,
     problems_within,
 };
-use shared_types::DependencyTreeView;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -26,9 +25,7 @@ pub(super) struct ManifestTree {
     tree: Option<Arc<PreparedTree>>,
     revision: String,
     requested: bool,
-    expanded: Arc<HashSet<IdentityPath>>,
-    collapsed: Arc<HashSet<IdentityPath>>,
-    families: Arc<HashSet<IdentityPath>>,
+    opened: Opened,
     projection: ForestProjection,
     dirty: bool,
     cancelled: Arc<AtomicBool>,
@@ -36,12 +33,10 @@ pub(super) struct ManifestTree {
 }
 
 impl ManifestTree {
-    fn open(&self, path: &IdentityPath, auto: bool) -> bool {
-        if auto { !self.collapsed.contains(path) } else { self.expanded.contains(path) }
-    }
-
     fn set_open(&mut self, path: IdentityPath, auto: bool, open: bool) {
-        let toggles = Arc::make_mut(if auto { &mut self.collapsed } else { &mut self.expanded });
+        let opened = &mut self.opened;
+        let toggles =
+            Arc::make_mut(if auto { &mut opened.collapsed } else { &mut opened.expanded });
         if open == auto {
             toggles.remove(&path);
         } else {
@@ -79,6 +74,10 @@ enum ForestLine {
 impl ForestProjection {
     fn message(text: String) -> Self {
         Self { lines: vec![ForestLine::Message(text)], ..Self::default() }
+    }
+
+    fn failed(manifest: &str, error: &Error) -> Self {
+        Self::message(format!("{manifest}: {error}"))
     }
 }
 
@@ -220,9 +219,7 @@ impl DependencyInsightsModel {
                 entry.tree = Some(tree);
                 entry.invalidate();
             }
-            Err(error) => {
-                entry.projection = ForestProjection::message(format!("{manifest}: {error}"))
-            }
+            Err(error) => entry.projection = ForestProjection::failed(&manifest, &error),
         }
     }
 
@@ -266,11 +263,7 @@ impl DependencyInsightsModel {
                 facets.clone(),
                 query.clone(),
             );
-            let opened = Opened {
-                expanded: entry.expanded.clone(),
-                collapsed: entry.collapsed.clone(),
-                families: entry.families.clone(),
-            };
+            let opened = entry.opened.clone();
             entry.dirty = false;
             entry.cancelled = Arc::default();
             let cancelled = Arc::clone(&entry.cancelled);
@@ -319,9 +312,7 @@ impl DependencyInsightsModel {
                     entry.projection = projection;
                 }
                 Ok(None) => {}
-                Err(error) => {
-                    entry.projection = ForestProjection::message(format!("{manifest}: {error}"));
-                }
+                Err(error) => entry.projection = ForestProjection::failed(&manifest, &error),
             }
         }
         if self.inventory.forest.reveal
@@ -452,7 +443,7 @@ impl DependencyInsightsModel {
         match line {
             ForestLine::Message(_) => return,
             ForestLine::Family { parent, .. } => {
-                let families = Arc::make_mut(&mut entry.families);
+                let families = Arc::make_mut(&mut entry.opened.families);
                 if !families.remove(&parent) {
                     families.insert(parent);
                 }
@@ -463,7 +454,7 @@ impl DependencyInsightsModel {
                 }
                 let Some(path) = prepared.identity_path(&row.path) else { return };
                 let auto = filtered || row.inside > 0;
-                let open = entry.open(&path, auto);
+                let open = entry.opened.open(&path, auto);
                 entry.set_open(path.clone(), auto, !open);
                 if pending_filtered != filtered {
                     entry.set_open(path, pending_filtered || row.inside > 0, !open);
@@ -471,25 +462,18 @@ impl DependencyInsightsModel {
             }
         }
         entry.invalidate();
-        let opened = Opened {
-            expanded: entry.expanded.clone(),
-            collapsed: entry.collapsed.clone(),
-            families: entry.families.clone(),
-        };
         let retained = Arc::clone(&entry.projection.retained);
         match project_manifest(
             &prepared,
             None,
             false,
-            &opened,
+            &entry.opened,
             &AtomicBool::new(false),
             Some((filtered, retained)),
         ) {
             Ok(Some(projection)) => entry.projection = projection,
             Ok(None) => {}
-            Err(error) => {
-                entry.projection = ForestProjection::message(format!("{manifest}: {error}"))
-            }
+            Err(error) => entry.projection = ForestProjection::failed(&manifest, &error),
         }
         self.retain_forest_menu();
     }
@@ -531,8 +515,8 @@ impl DependencyInsightsModel {
     fn reveal_forest_path(&mut self, manifest: String, path: IdentityPath, reveal: bool) {
         if reveal && let Some(entry) = self.inventory.forest.trees.get_mut(&manifest) {
             for length in 1..path.len() {
-                Arc::make_mut(&mut entry.expanded).insert(path[..length].to_vec());
-                Arc::make_mut(&mut entry.collapsed).remove(&path[..length]);
+                Arc::make_mut(&mut entry.opened.expanded).insert(path[..length].to_vec());
+                Arc::make_mut(&mut entry.opened.collapsed).remove(&path[..length]);
             }
             entry.invalidate();
         }
@@ -600,7 +584,7 @@ impl DependencyInsightsModel {
         };
         let entry = forest.trees.get(manifest)?;
         let path = entry.projection.prepared.as_ref()?.identity_path(&row.path)?;
-        let open = entry.open(&path, entry.projection.filtered || row.inside > 0);
+        let open = entry.opened.open(&path, entry.projection.filtered || row.inside > 0);
         if row.expandable && open != expand {
             self.toggle_inventory_tree(position);
             return None;
@@ -710,10 +694,17 @@ impl PreparedTree {
     }
 }
 
+#[derive(Debug, Default, Clone)]
 struct Opened {
     expanded: Arc<HashSet<IdentityPath>>,
     collapsed: Arc<HashSet<IdentityPath>>,
     families: Arc<HashSet<IdentityPath>>,
+}
+
+impl Opened {
+    fn open(&self, path: &IdentityPath, auto: bool) -> bool {
+        if auto { !self.collapsed.contains(path) } else { self.expanded.contains(path) }
+    }
 }
 
 struct Pending {
@@ -797,12 +788,7 @@ fn project_manifest(
         row.expandable = !row.reference && !(rest.is_empty() && members.is_empty());
         let identity_path = prepared.identity_path(&path).ok_or_else(invalid)?;
         let auto = filtered || row.inside > 0;
-        row.expanded = row.expandable
-            && if auto {
-                !opened.collapsed.contains(&identity_path)
-            } else {
-                opened.expanded.contains(&identity_path)
-            };
+        row.expanded = row.expandable && opened.open(&identity_path, auto);
         (row.depth, row.last) = (depth, last);
         if row.expanded {
             let nested = child_guides(depth, &guides, last);

@@ -2,7 +2,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use engine_lore::{LoreFileAction, changed_files, file_at, file_changes, file_contents, history};
+use engine_lore::{
+    LoreComparison, LoreFileAction, LoreStagedFile, changed_files, compare_staged, file_at,
+    file_changes, file_contents, history,
+};
 use engine_lore_wire::{
     LoreAction, LoreCall, LoreHelper, LoreOutcome, LoreRequest, LoreWorkingTree, environment,
 };
@@ -327,6 +330,60 @@ fn unstaging_keeps_the_file_and_discarding_touches_only_the_named_ones() {
     assert_eq!(workspace.content("gone.txt").as_deref(), Some(b"gone\n".as_slice()));
     assert_eq!(workspace.content("new.txt"), None);
     assert_eq!(workspace.changes(), [entry("kept.txt", LoreAction::Added, false)]);
+}
+
+#[test]
+fn our_reader_knows_what_is_staged_and_what_changed_afterwards() {
+    let workspace = Workspace::create();
+    let mut large = vec![7_u8; LARGE_BYTES];
+    for path in ["changed.bin", "gone.txt", "kept.txt", "left.txt"] {
+        workspace.write(path, path.as_bytes());
+    }
+    workspace.committed(&["changed.bin", "gone.txt", "kept.txt", "left.txt"], "four files");
+    workspace.write("changed.bin", &large);
+    workspace.write("left.txt", b"left, not staged\n");
+    workspace.write("new.txt", b"new\n");
+    workspace.write("other.txt", b"other, not staged\n");
+    std::fs::remove_file(workspace.root().join("gone.txt")).unwrap();
+    workspace.stage(&["changed.bin", "gone.txt", "new.txt"]).unwrap();
+
+    let staged = file_changes(workspace.root(), LoreComparison::Staged, &|| Ok(())).unwrap();
+    let shown: Vec<_> =
+        staged.files.iter().map(|change| (change.file.path.as_str(), change.file.action)).collect();
+    let expected = [
+        ("changed.bin", LoreFileAction::Modified),
+        ("gone.txt", LoreFileAction::Deleted),
+        ("new.txt", LoreFileAction::Added),
+    ];
+    assert_eq!(shown, expected);
+    let first = staged.files[0].contents.as_ref().unwrap();
+    assert_eq!(first.before.as_deref(), Some(b"changed.bin".as_slice()));
+    assert!(first.after.as_ref() == Some(&large));
+
+    let paths = expected.map(|(path, _)| path.to_owned());
+    let compared = || compare_staged(workspace.root(), &paths, &|| Ok(())).unwrap();
+    assert_eq!(compared().into_values().collect::<Vec<_>>(), [LoreStagedFile::AsStaged; 3]);
+    large[LARGE_BYTES - 1] = 8;
+    workspace.write("changed.bin", &large);
+    workspace.write("gone.txt", b"back\n");
+    std::fs::remove_file(workspace.root().join("new.txt")).unwrap();
+    let later = [LoreStagedFile::Changed, LoreStagedFile::Back, LoreStagedFile::Gone];
+    assert_eq!(compared().into_values().collect::<Vec<_>>(), later);
+
+    let left = ["kept.txt", "left.txt", "other.txt"].map(str::to_owned);
+    let working =
+        file_changes(workspace.root(), LoreComparison::Working(&left), &|| Ok(())).unwrap();
+    let before: Vec<_> = working
+        .files
+        .iter()
+        .map(|change| (change.file.action, change.contents.as_ref().unwrap().before.is_some()))
+        .collect();
+    let expected = [
+        (LoreFileAction::Modified, true),
+        (LoreFileAction::Modified, true),
+        (LoreFileAction::Added, false),
+    ];
+    assert_eq!(before, expected);
 }
 
 #[test]

@@ -14,6 +14,7 @@ const SHARED_STORE_TABLES: [&str; 2] = ["shared_store_to_use", "global_store_to_
 const SHARED_STORE_SWITCHES: [&str; 2] = ["use_shared_store", "use_global_store"];
 const ANCHOR_SALT: &str = "urc";
 const ANCHOR_CURRENT: &str = "anchor-current";
+const ANCHOR_STAGED: &str = "anchor-staged";
 const UNTYPED_KEY: u8 = 0;
 const KEY_TYPE_BYTE: usize = 2;
 const MAX_CONFIG_BYTES: u64 = 64 * 1024;
@@ -76,11 +77,19 @@ impl<'a> Repository<'a> {
     }
 
     pub(crate) fn current(&self) -> Result<Option<Hash>, Error> {
+        self.anchor(ANCHOR_CURRENT)
+    }
+
+    pub(crate) fn staged(&self) -> Result<Option<Hash>, Error> {
+        self.anchor(ANCHOR_STAGED)
+    }
+
+    fn anchor(&self, name: &str) -> Result<Option<Hash>, Error> {
         let instance =
             self.instance.ok_or_else(|| unreadable("the repository has no instance id"))?;
         let digits: String = instance.iter().map(|byte| format!("{byte:02x}")).collect();
         let mut key: Hash =
-            *blake3::hash(format!("{ANCHOR_SALT}{ANCHOR_CURRENT}{digits}").as_bytes()).as_bytes();
+            *blake3::hash(format!("{ANCHOR_SALT}{name}{digits}").as_bytes()).as_bytes();
         key[KEY_TYPE_BYTE] = UNTYPED_KEY;
         Ok(self.store.value(&key)?.filter(|revision| *revision != Hash::default()))
     }

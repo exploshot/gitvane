@@ -33,6 +33,11 @@ const ROOT_NODE: u32 = 0;
 const NO_NODE: u32 = u32::MAX;
 const FILE_NODE: u16 = 0b1;
 const LINK_NODE: u16 = 0b10;
+const DIRTY: u16 = 0b1000;
+const STAGED: u16 = 0b1_0000;
+const ADDED: u16 = 0b100_0000;
+const DELETED: u16 = 0b1000_0000;
+const MOVED: u16 = 0b1_0000_0000;
 
 pub(crate) struct State {
     pub(crate) number: u64,
@@ -46,6 +51,7 @@ pub(crate) struct FileNode {
     pub(crate) content: Hash,
     pub(crate) id: Id,
     pub(crate) mode: u16,
+    pub(crate) marks: u16,
 }
 
 pub(crate) type Files = BTreeMap<String, FileNode>;
@@ -113,9 +119,9 @@ impl State {
         let mut seen = HashSet::new();
         let mut directories = Vec::new();
         if let Some(root) = tree.node(ROOT_NODE)? {
-            directories.push((root.child, String::new(), 0));
+            directories.push((root.child, String::new(), 0, 0));
         }
-        while let Some((first, prefix, depth)) = directories.pop() {
+        while let Some((first, prefix, depth, above)) = directories.pop() {
             let mut next = first;
             while next != ROOT_NODE && next != NO_NODE {
                 if seen.len() >= MAX_TREE_NODES {
@@ -128,18 +134,70 @@ impl State {
                 let path = format!("{prefix}{}", node.name);
                 tree.budget.take(path.len())?;
                 if node.flags & FILE_NODE != 0 {
-                    files.insert(path, node.file);
+                    let file = FileNode { marks: marks(node.flags, above), ..node.file };
+                    if !file.is_deleted() || !files.contains_key(&path) {
+                        files.insert(path, file);
+                    }
                 } else if node.flags & LINK_NODE == 0 {
                     if depth >= MAX_PATH_DEPTH {
                         return Err(too_large("the tree is too deep"));
                     }
-                    directories.push((node.child, format!("{path}/"), depth + 1));
+                    let below = match node.flags & (DELETED | MOVED) {
+                        action if node.flags & STAGED != 0 && action != 0 => STAGED | action,
+                        _ => above,
+                    };
+                    directories.push((node.child, format!("{path}/"), depth + 1, below));
                 }
                 next = node.sibling;
             }
         }
         Ok(files)
     }
+}
+
+impl FileNode {
+    fn has(&self, marks: u16) -> bool {
+        self.marks & marks == marks
+    }
+
+    fn is_deleted(&self) -> bool {
+        self.has(STAGED | DELETED)
+    }
+}
+
+fn marks(own: u16, above: u16) -> u16 {
+    let decided = own & STAGED != 0 || own & (DIRTY | ADDED) == DIRTY | ADDED;
+    if decided { own } else { own | above }
+}
+
+pub(crate) fn index(head: &Files, staged: Files) -> Files {
+    let by_id: HashMap<Id, &String> = head
+        .iter()
+        .filter(|(_, node)| node.id != Id::default())
+        .map(|(path, node)| (node.id, path))
+        .collect();
+    let mut index = Files::new();
+    for (path, node) in staged {
+        if node.is_deleted() {
+            continue;
+        }
+        if node.has(STAGED) {
+            index.insert(path, node);
+            continue;
+        }
+        if node.has(DIRTY | ADDED) {
+            continue;
+        }
+        let stays = head.get(&path).is_some_and(|held| held.id == node.id);
+        let committed = match by_id.get(&node.id) {
+            Some(from) if !stays => (*from).clone(),
+            _ => path,
+        };
+        if let Some(held) = head.get(&committed) {
+            index.entry(committed).or_insert(*held);
+        }
+    }
+    index
 }
 
 struct Block {
@@ -223,6 +281,7 @@ impl<'a> Tree<'a> {
                 content: array(&record, 48)?,
                 id: array(&record, 80)?,
                 mode: u16_at(&record, 2)?,
+                marks: 0,
             },
         }))
     }

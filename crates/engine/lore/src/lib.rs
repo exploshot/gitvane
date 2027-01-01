@@ -2,18 +2,20 @@ mod read;
 mod repository;
 mod revision;
 mod store;
+mod working;
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use shared_errors::{Error, LoreRefusal};
 
-use crate::read::{Budget, too_large, unreadable};
+use crate::read::{Budget, absent, too_large, unreadable};
 use crate::repository::Repository;
 pub use crate::repository::configured_author;
-use crate::revision::{FileNode, Files, State};
+use crate::revision::{FileNode, Files, State, index};
 use crate::store::{Hash, Id};
+pub use crate::working::{LoreStagedFile, compare_staged};
 
 pub const MAX_HISTORY_REVISIONS: usize = 1_000;
 pub const MAX_AWAITED_REVISIONS: usize = 1_000;
@@ -44,6 +46,25 @@ pub struct LoreHistory {
     pub head: Option<String>,
     pub revisions: Vec<LoreRevision>,
     pub awaited: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum LoreComparison<'a> {
+    Revision(&'a str),
+    Staged,
+    Working(&'a [String]),
+}
+
+impl<'a> From<&'a str> for LoreComparison<'a> {
+    fn from(revision: &'a str) -> Self {
+        Self::Revision(revision)
+    }
+}
+
+impl<'a> From<&'a String> for LoreComparison<'a> {
+    fn from(revision: &'a String) -> Self {
+        Self::Revision(revision)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,10 +106,25 @@ pub struct LoreFileChanges {
     pub more: bool,
 }
 
+enum Source {
+    Stored(FileNode),
+    Disk(PathBuf),
+}
+
+impl Source {
+    fn content(&self, repository: &Repository<'_>) -> Result<Vec<u8>, Error> {
+        match self {
+            Self::Stored(node) => repository.store.content(&node.content, MAX_FILE_BYTES),
+            Self::Disk(path) => read::file(path, MAX_FILE_BYTES)?
+                .ok_or_else(|| absent(format!("{} is missing", path.display()))),
+        }
+    }
+}
+
 struct Change {
     file: LoreChangedFile,
-    before: Option<FileNode>,
-    after: Option<FileNode>,
+    before: Option<Source>,
+    after: Option<Source>,
 }
 
 impl Change {
@@ -98,7 +134,8 @@ impl Change {
         before: Option<FileNode>,
         after: Option<FileNode>,
     ) -> Self {
-        Self { file: LoreChangedFile { path, moved_from: None, action }, before, after }
+        let file = LoreChangedFile { path, moved_from: None, action };
+        Self { file, before: before.map(Source::Stored), after: after.map(Source::Stored) }
     }
 }
 
@@ -212,48 +249,46 @@ pub fn revision(
     describe(&repository, &hash, &State::load(&repository.store, &hash)?)
 }
 
-pub fn changed_files(
+pub fn changed_files<'a>(
     root: &Path,
-    revision: &str,
+    comparison: impl Into<LoreComparison<'a>>,
     checkpoint: Checkpoint<'_>,
 ) -> Result<LoreChangedFiles, Error> {
-    let changes = changes_of(&Repository::open(root, checkpoint)?, revision)?;
+    let changes = changes_of(root, &Repository::open(root, checkpoint)?, comparison.into())?;
     let more = changes.len() > MAX_CHANGED_FILES;
     let files = changes.into_values().take(MAX_CHANGED_FILES).map(|change| change.file).collect();
     Ok(LoreChangedFiles { files, more })
 }
 
-pub fn file_contents(
+pub fn file_contents<'a>(
     root: &Path,
-    revision: &str,
+    comparison: impl Into<LoreComparison<'a>>,
     path: &str,
     checkpoint: Checkpoint<'_>,
 ) -> Result<LoreFileContents, Error> {
     let repository = Repository::open(root, checkpoint)?;
-    let change = changes_of(&repository, revision)?
+    let change = changes_of(root, &repository, comparison.into())?
         .remove(path)
         .ok_or_else(|| unreadable(format!("the revision does not change '{path}'")))?;
-    let side = |node: Option<FileNode>| {
-        node.map(|node| repository.store.content(&node.content, MAX_FILE_BYTES)).transpose()
-    };
+    let side = |source: Option<Source>| source.map(|from| from.content(&repository)).transpose();
     Ok(LoreFileContents { before: side(change.before)?, after: side(change.after)? })
 }
 
-pub fn file_changes(
+pub fn file_changes<'a>(
     root: &Path,
-    revision: &str,
+    comparison: impl Into<LoreComparison<'a>>,
     checkpoint: Checkpoint<'_>,
 ) -> Result<LoreFileChanges, Error> {
     let repository = Repository::open(root, checkpoint)?;
-    let changes = changes_of(&repository, revision)?;
+    let changes = changes_of(root, &repository, comparison.into())?;
     let more = changes.len() > MAX_CHANGED_FILES;
     let mut held = 0_u64;
-    let mut side = |node: Option<FileNode>| {
-        let Some(node) = node else { return Ok(None) };
+    let mut side = |source: Option<Source>| {
+        let Some(source) = source else { return Ok(None) };
         if held >= MAX_REVISION_BYTES {
             return Err(too_large("the revision holds more content than is shown at once"));
         }
-        let content = repository.store.content(&node.content, MAX_FILE_BYTES)?;
+        let content = source.content(&repository)?;
         held = held.saturating_add(content.len() as u64);
         Ok(Some(content))
     };
@@ -276,25 +311,12 @@ pub fn file_at(
     path: &str,
     checkpoint: Checkpoint<'_>,
 ) -> Result<Vec<u8>, Error> {
-    files_at(root, revision, &[path], checkpoint)?
-        .remove(path)
-        .ok_or_else(|| unreadable(format!("the revision has no file '{path}'")))?
-}
-
-pub fn files_at(
-    root: &Path,
-    revision: &str,
-    paths: &[&str],
-    checkpoint: Checkpoint<'_>,
-) -> Result<BTreeMap<String, Result<Vec<u8>, Error>>, Error> {
     let repository = Repository::open(root, checkpoint)?;
-    let mut files =
-        State::load(&repository.store, &revision_hash(revision)?)?.files(&repository.store)?;
-    Ok(paths
-        .iter()
-        .filter_map(|path| files.remove_entry(*path))
-        .map(|(path, node)| (path, repository.store.content(&node.content, MAX_FILE_BYTES)))
-        .collect())
+    let node = State::load(&repository.store, &revision_hash(revision)?)?
+        .files(&repository.store)?
+        .remove(path)
+        .ok_or_else(|| unreadable(format!("the revision has no file '{path}'")))?;
+    repository.store.content(&node.content, MAX_FILE_BYTES)
 }
 
 fn revision_hash(revision: &str) -> Result<Hash, Error> {
@@ -328,9 +350,20 @@ fn describe(
 }
 
 fn changes_of(
+    root: &Path,
     repository: &Repository<'_>,
-    revision: &str,
+    comparison: LoreComparison<'_>,
 ) -> Result<BTreeMap<String, Change>, Error> {
+    let revision = match comparison {
+        LoreComparison::Revision(revision) => revision,
+        LoreComparison::Staged => {
+            let (head, index) = staged_files(repository)?;
+            return Ok(compare(head, index));
+        }
+        LoreComparison::Working(paths) => {
+            return working::changes(root, staged_files(repository)?.1, paths);
+        }
+    };
     let after = State::load(&repository.store, &revision_hash(revision)?)?;
     let parent = after.parents[0];
     let before = if parent == Hash::default() {
@@ -339,6 +372,19 @@ fn changes_of(
         State::load(&repository.store, &parent)?.files(&repository.store)?
     };
     Ok(compare(before, after.files(&repository.store)?))
+}
+
+fn staged_files(repository: &Repository<'_>) -> Result<(Files, Files), Error> {
+    let files = |revision: Option<Hash>| match revision {
+        Some(revision) => State::load(&repository.store, &revision)?.files(&repository.store),
+        None => Ok(Files::new()),
+    };
+    let head = files(repository.current()?)?;
+    let staged = match repository.staged()? {
+        Some(staged) => index(&head, files(Some(staged))?),
+        None => head.clone(),
+    };
+    Ok((head, staged))
 }
 
 fn compare(mut before: Files, after: Files) -> BTreeMap<String, Change> {

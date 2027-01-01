@@ -4,6 +4,8 @@ use std::path::Path;
 
 use shared_errors::{Error, LoreRefusal};
 
+const ZERO_PART_BYTES: u64 = 64 * 1024;
+
 pub(crate) fn refused(refusal: LoreRefusal, detail: impl Into<String>) -> Error {
     Error::Lore { refusal, detail: detail.into() }
 }
@@ -72,6 +74,57 @@ fn open(path: &Path) -> Result<Option<(File, u64)>, Error> {
     }
     let file = File::open(path).map_err(failed)?;
     Ok(Some((file, metadata.len())))
+}
+
+pub(crate) struct Compared<'a> {
+    path: &'a Path,
+    file: File,
+    buffer: Vec<u8>,
+    same: bool,
+}
+
+impl<'a> Compared<'a> {
+    pub(crate) fn open(path: &'a Path) -> Result<Self, Error> {
+        let Some((file, _)) = open(path)? else {
+            return Err(absent(format!("{} is missing", path.display())));
+        };
+        Ok(Self { path, file, buffer: Vec::new(), same: true })
+    }
+
+    pub(crate) fn same(&self) -> bool {
+        self.same
+    }
+
+    pub(crate) fn compare(&mut self, expected: &[u8]) -> Result<(), Error> {
+        if self.next(expected.len())? {
+            self.same = self.buffer == expected;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn compare_zeros(&mut self, mut count: u64) -> Result<(), Error> {
+        while count > 0 && self.same {
+            let part = count.min(ZERO_PART_BYTES);
+            if self.next(part as usize)? {
+                self.same = self.buffer.iter().all(|byte| *byte == 0);
+            }
+            count -= part;
+        }
+        Ok(())
+    }
+
+    fn next(&mut self, length: usize) -> Result<bool, Error> {
+        if !self.same {
+            return Ok(false);
+        }
+        self.buffer.resize(length, 0);
+        match self.file.read_exact(&mut self.buffer) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::UnexpectedEof => self.same = false,
+            Err(error) => return Err(unreadable(format!("{}: {error}", self.path.display()))),
+        }
+        Ok(self.same)
+    }
 }
 
 pub(crate) fn file(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, Error> {

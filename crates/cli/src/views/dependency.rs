@@ -374,6 +374,9 @@ pub fn usages(report: &DependencyUsageReport) -> String {
         rows,
     );
     text.push_str(&format!("{}: {}\n", copy::DEPENDENCY_TOTAL, report.usages.len()));
+    if report.not_declared {
+        text.push_str(&format!("{}\n", copy::DEPENDENCY_USAGES_NOT_DECLARED));
+    }
     if report.truncated {
         text.push_str(&format!("{}\n", copy::DEPENDENCY_LIST_CUT));
     }

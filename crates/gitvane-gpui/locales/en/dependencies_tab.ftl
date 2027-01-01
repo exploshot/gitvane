@@ -213,6 +213,7 @@ dependency-tree-truncated = The tree was cut at its size limit
 dependency-usages-title = Used in
 dependency-usages-none = No import or path reference found
 dependency-usages-truncated = The search stopped early; there may be more places
+dependency-usages-not-declared = Your code does not use this version directly
 dependency-usage-imports = Imports and re-exports
 dependency-usage-paths = Path references
 dependency-fix-title = Fix

@@ -1,4 +1,5 @@
 use dependency_insights::revision::document_limit;
+use shared_types::dependency_actions::MAX_USAGES;
 use shared_types::{
     DEPENDENCY_ECOSYSTEMS, DependencyIdentity, DependencyInventoryOutcome, DependencyOriginOutcome,
     DependencyReadLimit, DependencyRevision, DependencyUsageQuery, Ecosystem,
@@ -82,13 +83,13 @@ fn a_transitive_second_version_is_not_located_at_the_direct_declaration() {
 }
 
 #[test]
-fn one_flooding_package_neither_hides_another_nor_fails() {
-    let flood = "use serde::Serialize;\n".repeat(git_engine::MAX_GREP_MATCHES + 1);
+fn a_flooding_package_neither_hides_another_nor_fails() {
+    let flood = "use serde::Serialize;\n".repeat(MAX_USAGES + 1);
     let (root, repo) = git_fixtures::repository();
     for (file, content) in [
         ("nested/Cargo.toml", MANIFEST),
         ("nested/Cargo.lock", LOCK),
-        ("flood/src/lib.rs", flood.as_str()),
+        ("nested/benches/flood.rs", flood.as_str()),
         ("nested/src/main.rs", "log::info!(\"late\");\n"),
     ] {
         let file = root.path().join(file);
@@ -108,7 +109,7 @@ fn one_flooding_package_neither_hides_another_nor_fails() {
         let query = DependencyUsageQuery {
             revision: Some(revision.as_str().to_owned()),
             identity: identity.clone(),
-            roots: Vec::new(),
+            roots: vec!["nested/src".to_owned()],
         };
         read_usages(&path, &query, None, &index, &|| Ok(())).expect("usages")
     };
@@ -121,23 +122,32 @@ fn one_flooding_package_neither_hides_another_nor_fails() {
 }
 
 #[test]
-fn an_indirect_crate_is_answered_without_reading_sources() {
-    let lock =
-        LOCK.replace("version = \"0.4.22\"\n", "version = \"0.4.22\"\ndependencies = [\"itoa\"]\n");
-    let itoa = "\n[[package]]\nname = \"itoa\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
-    let (_root, path) = repository_locked("itoa::Buffer::new();", "", &format!("{lock}{itoa}"));
+fn a_version_which_no_own_manifest_declares_has_no_usages() {
+    let lock = LOCK.replace(
+        "version = \"0.4.22\"\n",
+        "version = \"0.4.22\"\ndependencies = [\"serde 0.9.0\"]\n",
+    );
+    let lock = lock.replace("\"log\", \"serde\"", "\"log\", \"serde 1.0.100\"");
+    let older = "\n[[package]]\nname = \"serde\"\nversion = \"0.9.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+    let (_root, path) = repository_locked("use serde::Serialize;", "", &format!("{lock}{older}"));
     let revision = DependencyRevision::try_new("HEAD".to_owned()).expect("revision");
     let index = DependencyIndex::default();
-    let serde = ready(&path, &revision, &index).remove(0);
-    let identity =
-        DependencyIdentity { name: "itoa".to_owned(), version: Some("1.0.0".to_owned()), ..serde };
-    let query = DependencyUsageQuery {
-        revision: Some(revision.as_str().to_owned()),
-        identity,
-        roots: Vec::new(),
+    let serde = ready(&path, &revision, &index)
+        .into_iter()
+        .find(|identity| identity.name == "serde")
+        .expect("serde");
+    let usages = |version: &str| {
+        let query = DependencyUsageQuery {
+            revision: Some(revision.as_str().to_owned()),
+            identity: DependencyIdentity { version: Some(version.to_owned()), ..serde.clone() },
+            roots: Vec::new(),
+        };
+        read_usages(&path, &query, None, &index, &|| Ok(())).expect("usages")
     };
-    let report = read_usages(&path, &query, None, &index, &|| Ok(())).expect("usages");
-    assert!(report.usages.is_empty() && !report.truncated);
+    let (own, foreign) = (usages("1.0.100"), usages("0.9.0"));
+    assert_eq!(own.usages.len(), 1);
+    assert!(!own.not_declared);
+    assert!(foreign.usages.is_empty() && foreign.not_declared && !foreign.truncated);
 }
 
 #[test]

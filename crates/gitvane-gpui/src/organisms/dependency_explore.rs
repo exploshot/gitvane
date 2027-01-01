@@ -185,7 +185,7 @@ fn usages_section(usages: &UsagesView, on_action: &ActionHandler<DependencyActio
             vec![skeleton_line(theme::INSIGHTS_STAT_SKELETON_WIDTH).into_any_element()],
             None,
         )),
-        UsagesView::Found { groups, total, truncated } => Some(section(
+        UsagesView::Found { groups, total, truncated, not_declared } => Some(section(
             &copy::dependency_usages_heading(*total),
             groups
                 .iter()
@@ -195,7 +195,11 @@ fn usages_section(usages: &UsagesView, on_action: &ActionHandler<DependencyActio
                         .then(|| meta_text(copy::DEPENDENCY_USAGES_TRUNCATED).into_any_element()),
                 )
                 .collect(),
-            Some(copy::DEPENDENCY_USAGES_NONE.as_str()),
+            Some(if *not_declared {
+                copy::DEPENDENCY_USAGES_NOT_DECLARED.as_str()
+            } else {
+                copy::DEPENDENCY_USAGES_NONE.as_str()
+            }),
         )),
     }
 }

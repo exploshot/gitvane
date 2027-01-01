@@ -4,7 +4,7 @@ use dependency_insights::bump::{plan_bump, transitive_refusal};
 use dependency_insights::inventory::inventory_with_direct;
 use dependency_insights::revision::analyze;
 use dependency_insights::tree::{Documents, dependency_paths, dependency_tree};
-use dependency_insights::usage::{UsageIndex, UsageMatcher};
+use dependency_insights::usage::{Declarations, UsageIndex, UsageMatcher};
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::dependency_actions::UsageKind;
 use shared_types::{
@@ -102,7 +102,7 @@ fn rust_usage_classifies_imports_paths_and_reexports() {
     for path in ["target/debug/x.rs", "README.md", "src/lib.rs"] {
         index.visit(path, b"use serde::Serialize;");
     }
-    let (hits, _) = index.usages(&identity).expect("slot");
+    let (hits, _) = index.usages(&identity, None).expect("slot");
     assert_eq!(hits.iter().map(|hit| hit.path.as_str()).collect::<Vec<_>>(), ["src/lib.rs"]);
     assert!(matcher.classify("let value = preserde::run();").is_none());
     let (_, kind, _) = matcher.classify("pub(crate) use serde::Serialize;").expect("path");
@@ -129,7 +129,31 @@ fn npm_usage_classifies_require_and_import() {
     assert_eq!(kind, UsageKind::Require);
     let mut index = UsageIndex::new([&identity], 1);
     index.visit("node_modules/a.js", b"require('left-pad')");
-    assert!(index.usages(&identity).expect("slot").0.is_empty());
+    assert!(index.usages(&identity, None).expect("slot").0.is_empty());
+}
+
+#[test]
+fn npm_usage_belongs_to_the_version_of_the_nearest_declaring_package() {
+    let declared = |manifest: &str| DependencyIdentity {
+        ecosystem: Ecosystem::Npm,
+        name: "left-pad".to_owned(),
+        manifest_path: manifest.to_owned(),
+        ..serde_row(MANIFEST).identity
+    };
+    let (root, member) = (declared("package.json"), declared("web/package.json"));
+    let mut declarations = Declarations::default();
+    declarations.add(&root, Some("1.0.0"));
+    declarations.add(&member, Some("2.0.0"));
+    let mut index = UsageIndex::new([&root], 2).declared_by(declarations);
+    for path in ["web/a.js", "tools/b.js"] {
+        index.visit(path, b"require('left-pad')");
+    }
+    let found = |version| {
+        let (hits, _) = index.usages(&root, Some(version)).expect("slot");
+        hits.iter().map(|hit| hit.path.as_str()).collect::<Vec<_>>()
+    };
+    assert_eq!(found("1.0.0"), ["tools/b.js"]);
+    assert_eq!(found("2.0.0"), ["web/a.js"]);
 }
 
 #[test]

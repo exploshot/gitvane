@@ -42,12 +42,104 @@ pub struct UsageHit {
 }
 
 #[derive(Default)]
+pub struct Declarations(BTreeMap<(Ecosystem, String), HashMap<String, Vec<Option<String>>>>);
+
+impl Declarations {
+    pub fn add(&mut self, identity: &DependencyIdentity, version: Option<&str>) {
+        self.0
+            .entry((identity.ecosystem, directory(&identity.manifest_path).to_owned()))
+            .or_default()
+            .entry(usage_token(identity))
+            .or_default()
+            .push(version.map(str::to_owned));
+    }
+
+    pub fn version_of(&self, identity: &DependencyIdentity) -> Option<&str> {
+        let key = (identity.ecosystem, directory(&identity.manifest_path).to_owned());
+        self.0.get(&key)?.get(&usage_token(identity))?.iter().find_map(Option::as_deref)
+    }
+
+    pub fn excludes(
+        &self,
+        identity: &DependencyIdentity,
+        version: Option<&str>,
+        within: impl Fn(&str) -> bool,
+    ) -> bool {
+        let token = usage_token(identity);
+        owned_by_manifest(identity.ecosystem)
+            && !self.0.keys().any(|(ecosystem, owner)| {
+                *ecosystem == identity.ecosystem
+                    && within(owner)
+                    && self.resolves(*ecosystem, owner, &token, version)
+            })
+    }
+
+    fn resolves(
+        &self,
+        ecosystem: Ecosystem,
+        owner: &str,
+        token: &str,
+        version: Option<&str>,
+    ) -> bool {
+        !owned_by_manifest(ecosystem)
+            || self
+                .0
+                .get(&(ecosystem, owner.to_owned()))
+                .and_then(|tokens| tokens.get(token))
+                .is_some_and(|declared| {
+                    declared.iter().any(|own| {
+                        version.is_none_or(|wanted| own.as_deref().is_none_or(|own| own == wanted))
+                    })
+                })
+    }
+
+    fn owner(&self, ecosystem: Ecosystem, token: &str, path: &str) -> Option<&str> {
+        if !owned_by_manifest(ecosystem) {
+            return Some("");
+        }
+        let above = self.0.iter().filter(|((known, owner), _)| {
+            *known == ecosystem
+                && (owner.is_empty()
+                    || path
+                        .strip_prefix(owner.as_str())
+                        .is_some_and(|rest| rest.starts_with(PATH_SEPARATOR)))
+        });
+        let nearest = match ecosystem {
+            Ecosystem::Npm => above
+                .filter(|(_, tokens)| tokens.contains_key(token))
+                .max_by_key(|((_, owner), _)| owner.len()),
+            _ => above
+                .max_by_key(|((_, owner), _)| owner.len())
+                .filter(|(_, tokens)| tokens.contains_key(token)),
+        };
+        nearest.map(|((_, owner), _)| owner.as_str())
+    }
+}
+
+fn owned_by_manifest(ecosystem: Ecosystem) -> bool {
+    matches!(ecosystem, Ecosystem::CratesIo | Ecosystem::Npm)
+}
+
+fn directory(manifest: &str) -> &str {
+    match manifest.rsplit_once(PATH_SEPARATOR) {
+        Some((directory, _)) => directory,
+        None => "",
+    }
+}
+
+#[derive(Default)]
+struct Bucket {
+    hits: Vec<UsageHit>,
+    over_cap: bool,
+}
+
+#[derive(Default)]
 pub struct UsageIndex {
     slots: BTreeMap<Ecosystem, HashMap<String, usize>>,
     matchers: Vec<UsageMatcher>,
-    hits: Vec<Vec<UsageHit>>,
-    over_cap: Vec<bool>,
+    found: Vec<BTreeMap<String, Bucket>>,
     unmatchable: BTreeMap<(Ecosystem, String), Error>,
+    declarations: Option<Declarations>,
     cap: usize,
 }
 
@@ -73,12 +165,15 @@ impl UsageIndex {
         index
     }
 
+    pub fn declared_by(self, declarations: Declarations) -> Self {
+        Self { declarations: Some(declarations), ..self }
+    }
+
     fn insert(&mut self, ecosystem: Ecosystem, token: String, matcher: UsageMatcher) {
         let next = self.matchers.len();
         self.slots.entry(ecosystem).or_default().insert(token, next);
         self.matchers.push(matcher);
-        self.hits.push(Vec::new());
-        self.over_cap.push(false);
+        self.found.push(BTreeMap::new());
     }
 
     pub fn selector(&self) -> impl Fn(&str) -> bool + use<> {
@@ -86,28 +181,34 @@ impl UsageIndex {
         move |path| ecosystems.iter().any(|ecosystem| wanted_path(*ecosystem, path))
     }
 
-    pub fn visit(&mut self, path: &str, content: &[u8]) -> bool {
+    pub fn visit(&mut self, path: &str, content: &[u8]) {
         let Some((ecosystem, slots)) =
             self.slots.iter().find(|(ecosystem, _)| wanted_path(**ecosystem, path))
         else {
-            return true;
+            return;
         };
         let text = String::from_utf8_lossy(content);
         for (number, line) in text.split('\n').enumerate() {
-            let mut candidates: Vec<usize> = line_tokens(*ecosystem, line)
-                .filter_map(|token| slots.get(token).copied())
+            let mut candidates: Vec<(usize, &str)> = line_tokens(*ecosystem, line)
+                .filter_map(|token| slots.get(token).map(|slot| (*slot, token)))
                 .collect();
             candidates.sort_unstable();
-            candidates.dedup();
-            for slot in candidates {
+            candidates.dedup_by_key(|(slot, _)| *slot);
+            for (slot, token) in candidates {
+                let owner = match &self.declarations {
+                    Some(declarations) => declarations.owner(*ecosystem, token, path),
+                    None => Some(""),
+                };
+                let Some(owner) = owner else { continue };
                 let Some((column, kind, text)) = self.matchers[slot].classify(line) else {
                     continue;
                 };
-                if self.hits[slot].len() >= self.cap {
-                    self.over_cap[slot] = true;
+                let bucket = self.found[slot].entry(owner.to_owned()).or_default();
+                if bucket.hits.len() >= self.cap {
+                    bucket.over_cap = true;
                     continue;
                 }
-                self.hits[slot].push(UsageHit {
+                bucket.hits.push(UsageHit {
                     path: path.to_owned(),
                     line: number + 1,
                     column,
@@ -116,16 +217,32 @@ impl UsageIndex {
                 });
             }
         }
-        !self.over_cap.iter().all(|full| *full)
     }
 
     pub fn unmatchable(&self, identity: &DependencyIdentity) -> Option<&Error> {
         self.unmatchable.get(&(identity.ecosystem, usage_token(identity)))
     }
 
-    pub fn usages(&self, identity: &DependencyIdentity) -> Option<(&[UsageHit], bool)> {
-        let slot = *self.slots.get(&identity.ecosystem)?.get(&usage_token(identity))?;
-        Some((&self.hits[slot], self.over_cap[slot]))
+    pub fn usages(
+        &self,
+        identity: &DependencyIdentity,
+        version: Option<&str>,
+    ) -> Option<(Vec<&UsageHit>, bool)> {
+        let token = usage_token(identity);
+        let slot = *self.slots.get(&identity.ecosystem)?.get(&token)?;
+        let mut hits = Vec::new();
+        let mut over_cap = false;
+        for (owner, bucket) in &self.found[slot] {
+            if self.declarations.as_ref().is_some_and(|declarations| {
+                !declarations.resolves(identity.ecosystem, owner, &token, version)
+            }) {
+                continue;
+            }
+            over_cap |= bucket.over_cap;
+            hits.extend(&bucket.hits);
+        }
+        hits.sort_by(|left, right| (&left.path, left.line).cmp(&(&right.path, right.line)));
+        Some((hits, over_cap))
     }
 }
 

@@ -14,7 +14,7 @@ use dependency_insights::revision::{
     MANIFEST_NAMES, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, RELATED_NAMES, analyze,
     document_limit, included_documents, is_document_of,
 };
-use dependency_insights::usage::{UsageIndex, UsageMatcher};
+use dependency_insights::usage::{Declarations, UsageIndex, UsageMatcher};
 use git_engine::{
     FirstParentWindow, RevisionBlobReader, RevisionBlobSource, RevisionTreeListing,
     RevisionTreeListingTruncation, TreeScan,
@@ -183,7 +183,9 @@ impl DependencyIndex {
                         .iter()
                         .map(|row| &row.identity)
                         .chain(read.inventory.nodes.iter().map(|node| &node.identity));
-                    break UsageScan::of(UsageIndex::new(identities, git_engine::MAX_GREP_MATCHES));
+                    break UsageScan::of(
+                        UsageIndex::new(identities, MAX_USAGES).declared_by(declarations_of(&read)),
+                    );
                 }
                 UsageState::Running => {
                     checkpoint()?;
@@ -478,7 +480,10 @@ impl UsageScan {
             &mut self.scan,
             &select,
             checkpoint,
-            &mut |file, bytes| index.visit(file, bytes),
+            &mut |file, bytes| {
+                index.visit(file, bytes);
+                true
+            },
         )
     }
 }
@@ -490,7 +495,7 @@ fn package_scan(
     identity: &DependencyIdentity,
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<UsageScan> {
-    let index = UsageIndex::new([identity], git_engine::MAX_GREP_MATCHES);
+    let index = UsageIndex::new([identity], MAX_USAGES);
     if let Some(error) = index.unmatchable(identity) {
         return Err(error.clone());
     }
@@ -507,20 +512,13 @@ fn within(path: &str, pathspecs: &[String]) -> bool {
         })
 }
 
-fn no_source_can_use(
-    read: &DependencyInventoryRead,
-    identity: &DependencyIdentity,
-    pathspecs: &[String],
-) -> bool {
-    let named = |other: &DependencyIdentity| {
-        other.ecosystem == identity.ecosystem && other.name == identity.name
-    };
-    identity.ecosystem == Ecosystem::CratesIo
-        && read.inventory.nodes.iter().any(|node| named(&node.identity))
-        && !read
-            .direct
-            .iter()
-            .any(|row| named(&row.identity) && within(&row.identity.manifest_path, pathspecs))
+fn declarations_of(read: &DependencyInventoryRead) -> Declarations {
+    let mut declarations = Declarations::default();
+    for row in &read.direct {
+        let version = row.resolved.as_ref().map(|resolved| resolved.version.as_str());
+        declarations.add(&row.identity, version);
+    }
+    declarations
 }
 
 pub fn read_usages(
@@ -532,12 +530,22 @@ pub fn read_usages(
 ) -> Result<DependencyUsageReport> {
     query.validated()?;
     let pathspecs = UsageMatcher::pathspecs(&query.roots, &query.identity);
+    let mut version = query.identity.version.clone();
     let scan = match query.revision.as_deref() {
         Some(revision) => {
             let entry = index.revision(path, revision)?;
             let read = index.full(path, &entry, cache)?;
-            if no_source_can_use(&read, &query.identity, &pathspecs) {
-                return Ok(DependencyUsageReport { usages: Vec::new(), truncated: false });
+            let declarations = declarations_of(&read);
+            version = version.or(declarations.version_of(&query.identity).map(str::to_owned));
+            let own = UsageMatcher::pathspecs(&[], &query.identity);
+            if declarations
+                .excludes(&query.identity, version.as_deref(), |owner| within(owner, &own))
+            {
+                return Ok(DependencyUsageReport {
+                    usages: Vec::new(),
+                    truncated: false,
+                    not_declared: true,
+                });
             }
             let shared = index.shared_usages(path, &entry, cache, checkpoint)?;
             if let Some(error) = shared.index.unmatchable(&query.identity) {
@@ -549,10 +557,10 @@ pub fn read_usages(
     };
     let (hits, slot_over_cap) = scan
         .index
-        .usages(&query.identity)
+        .usages(&query.identity, version.as_deref())
         .ok_or_else(|| Error::Validation { reason: USAGE_SLOT_MISSING.to_owned() })?;
     let mut usages = Vec::new();
-    for hit in hits.iter().filter(|hit| within(&hit.path, &pathspecs)) {
+    for hit in hits.into_iter().filter(|hit| within(&hit.path, &pathspecs)) {
         let line = u32::try_from(hit.line)
             .map_err(|_| Error::Validation { reason: USAGE_LINE_INVALID.to_owned() })?;
         usages.push(DependencyUsage {
@@ -566,7 +574,7 @@ pub fn read_usages(
     let scan_over_cap = scan.scan.truncated || slot_over_cap;
     let over_cap = usages.len() > MAX_USAGES;
     usages.truncate(MAX_USAGES);
-    Ok(DependencyUsageReport { usages, truncated: scan_over_cap || over_cap })
+    Ok(DependencyUsageReport { usages, truncated: scan_over_cap || over_cap, not_declared: false })
 }
 
 fn now_unix() -> Result<u64> {

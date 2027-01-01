@@ -213,6 +213,7 @@ dependency-tree-truncated = Der Baum wurde an seiner Obergrenze gekürzt
 dependency-usages-title = Verwendet in
 dependency-usages-none = Kein Import und kein Pfadverweis gefunden
 dependency-usages-truncated = Die Suche wurde vorzeitig beendet, es kann weitere Stellen geben
+dependency-usages-not-declared = Dein Code nutzt diese Version nicht direkt
 dependency-usage-imports = Importe und Re-Exporte
 dependency-usage-paths = Pfadverweise
 dependency-fix-title = Korrektur

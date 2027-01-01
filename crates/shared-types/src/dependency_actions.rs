@@ -96,6 +96,7 @@ pub struct DependencyUsage {
 pub struct DependencyUsageReport {
     pub usages: Vec<DependencyUsage>,
     pub truncated: bool,
+    pub not_declared: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

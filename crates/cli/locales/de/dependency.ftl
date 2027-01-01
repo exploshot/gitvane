@@ -4,6 +4,7 @@ dependency-tree-title = Abhängigkeitsbaum
 dependency-why-title = Gesperrte Versionen
 dependency-locate-title = Fundstellen der Abhängigkeit
 dependency-usages-title = Verwendungen der Abhängigkeit
+dependency-usages-not-declared = Dein Code nutzt diese Version nicht direkt
 dependency-header-name = NAME
 dependency-header-version = VERSION
 dependency-header-ecosystem = ÖKOSYSTEM

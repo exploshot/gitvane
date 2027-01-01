@@ -86,6 +86,7 @@ pub enum UsagesView {
         groups: Vec<UsageGroupView>,
         total: usize,
         truncated: bool,
+        not_declared: bool,
     },
 }
 
@@ -397,6 +398,7 @@ impl ExploreState {
                     groups: usage_groups(report),
                     total: report.usages.len(),
                     truncated: report.truncated,
+                    not_declared: report.not_declared,
                 },
                 None if self.failed || self.identity.is_none() => UsagesView::Absent,
                 None => UsagesView::Loading,

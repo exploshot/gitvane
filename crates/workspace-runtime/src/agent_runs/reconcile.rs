@@ -787,6 +787,7 @@ impl RunServices {
     pub(super) async fn recover_orphan(
         &self,
         record: &AgentRunRecord,
+        lost_since: Option<i64>,
     ) -> Result<Option<AgentRunRecord>> {
         let repository = self
             .scope

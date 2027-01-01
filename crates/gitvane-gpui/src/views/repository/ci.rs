@@ -47,7 +47,7 @@ fn joined<const N: usize>(parts: [Option<String>; N]) -> String {
 }
 
 pub(super) struct CiView {
-    model: CiRunsModel,
+    pub(super) model: CiRunsModel,
     linked: Option<(String, String)>,
     canvas: PanZoom,
     bounds: crate::model::CanvasBounds,

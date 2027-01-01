@@ -1,8 +1,7 @@
-use crate::multiplan_fixture::{local_pr, snapshot as plan_snapshot};
+use crate::multiplan_fixture::{provider_pr, scheduled_snapshot};
 use shared_types::multiplan::{
-    Multiplan, MultiplanBucket, MultiplanBuildWindow, MultiplanCiStatus, MultiplanDependency,
-    MultiplanDependencyKind, MultiplanPr, MultiplanPrLiveState, MultiplanPrSource,
-    MultiplanPrStatus, MultiplanSize, MultiplanSnapshot, ProviderPrIdentity,
+    MultiplanBucket, MultiplanDependency, MultiplanDependencyKind, MultiplanPr,
+    MultiplanPrLiveState, MultiplanPrStatus, MultiplanSnapshot,
 };
 use shared_types::{PrReviewDecision, PullRequestMergeability};
 use workspace_runtime::multiplan::analyse_multiplan;
@@ -15,48 +14,12 @@ fn live_state(
 }
 
 fn pr(id: &str, status: MultiplanPrStatus, live: Option<MultiplanPrLiveState>) -> MultiplanPr {
-    MultiplanPr {
-        source: MultiplanPrSource::Provider {
-            identity: ProviderPrIdentity {
-                provider_account_id: "provider".to_owned(),
-                repository_remote_id: "remote".to_owned(),
-                remote_pull_request_id: id.to_owned(),
-            },
-        },
-        status,
-        ci: MultiplanCiStatus::Green,
-        live_state: live,
-        size: MultiplanSize::M,
-        updated_at_ms: 0,
-        ..local_pr("multiplan", id, "repository", "hash")
-    }
+    MultiplanPr { live_state: live, ..provider_pr(id, status) }
 }
 
 fn snapshot(prs: Vec<MultiplanPr>, dependencies: Vec<MultiplanDependency>) -> MultiplanSnapshot {
-    let mut data = plan_snapshot(
-        Multiplan {
-            id: "multiplan".to_owned(),
-            title: "Multiplan".to_owned(),
-            revision: 1,
-            content_hash: "hash".to_owned(),
-            repository_ids: vec!["repository".to_owned()],
-            agent_questions_enabled: false,
-            goal: None,
-            created_at_ms: 0,
-            updated_at_ms: 0,
-        },
-        "group",
-        prs,
-    );
+    let mut data = scheduled_snapshot(&["repository"], prs);
     data.dependencies = dependencies;
-    data.build_window = Some(MultiplanBuildWindow {
-        multiplan_id: "multiplan".to_owned(),
-        zone: "Europe/Berlin".to_owned(),
-        local_start: "23:00".to_owned(),
-        local_end: None,
-        days: vec![0],
-        enabled: true,
-    });
     data
 }
 

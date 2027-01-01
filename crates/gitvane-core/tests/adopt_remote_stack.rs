@@ -54,15 +54,19 @@ fn fixture() -> Fixture {
     }
 }
 
-async fn adopt(fixture: &Fixture, branches: &[&str]) -> shared_errors::Result<shared_types::Stack> {
-    let store = Arc::new(store::open_app_sql_store(fixture.data_directory.path()).unwrap());
+pub async fn adopt_from(
+    data_directory: &Path,
+    work_directory: &Path,
+    branches: &[&str],
+) -> shared_errors::Result<shared_types::Stack> {
+    let store = Arc::new(store::open_app_sql_store(data_directory).unwrap());
     let session = DashboardSession::open(
         store,
         RecentRepositoryProfile::Development,
         Arc::new(UnsupportedRemoteReopener),
     )
     .unwrap();
-    let path = fixture.work_directory.path().to_path_buf();
+    let path = work_directory.to_path_buf();
     session.open_repository(path.clone()).await.unwrap();
     let sink: CredentialWarningSink = Arc::new(|_| {});
     adopt_remote_stack(
@@ -73,6 +77,10 @@ async fn adopt(fixture: &Fixture, branches: &[&str]) -> shared_errors::Result<sh
         sink,
     )
     .await
+}
+
+async fn adopt(fixture: &Fixture, branches: &[&str]) -> shared_errors::Result<shared_types::Stack> {
+    adopt_from(fixture.data_directory.path(), fixture.work_directory.path(), branches).await
 }
 
 fn local_branch_exists(path: &Path, branch: &str) -> bool {

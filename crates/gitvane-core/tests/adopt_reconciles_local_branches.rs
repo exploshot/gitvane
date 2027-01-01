@@ -1,10 +1,7 @@
+use crate::adopt_remote_stack::adopt_from;
 use std::sync::Arc;
 
-use gitvane_core::remote_stacks::adopt_remote_stack;
-use gitvane_core::stack_submission_session::CredentialWarningSink;
 use shared_errors::Error;
-use shared_types::recent_repositories::RecentRepositoryProfile;
-use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
 const REMOTE: &str = "origin";
 const TRUNK: &str = "main";
@@ -57,24 +54,7 @@ fn fixture() -> Fixture {
 }
 
 async fn adopt(fixture: &Fixture, branches: &[&str]) -> shared_errors::Result<shared_types::Stack> {
-    let store = Arc::new(store::open_app_sql_store(fixture.data_directory.path()).unwrap());
-    let session = DashboardSession::open(
-        store,
-        RecentRepositoryProfile::Development,
-        Arc::new(UnsupportedRemoteReopener),
-    )
-    .unwrap();
-    let path = fixture.work_directory.path().to_path_buf();
-    session.open_repository(path.clone()).await.unwrap();
-    let sink: CredentialWarningSink = Arc::new(|_| {});
-    adopt_remote_stack(
-        &session,
-        path,
-        REMOTE.to_owned(),
-        branches.iter().map(|branch| (*branch).to_owned()).collect(),
-        sink,
-    )
-    .await
+    adopt_from(fixture.data_directory.path(), fixture.work_directory.path(), branches).await
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -1,3 +1,4 @@
+use crate::draft_anchor_hardening::save_draft_elsewhere;
 use crate::record_seed::SeedStore;
 
 use std::path::Path;
@@ -59,30 +60,7 @@ struct SavingClock {
 impl Clock for SavingClock {
     fn unix_seconds(&self) -> Result<i64> {
         if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
-            let store = Arc::clone(&self.store);
-            let draft = self.draft.clone();
-            let comment = self.comment.clone();
-            std::thread::scope(|scope| {
-                scope
-                    .spawn(|| {
-                        tokio::runtime::Builder::new_current_thread()
-                            .enable_all()
-                            .build()
-                            .expect("clock runtime")
-                            .block_on(async {
-                                let id = draft.id.clone();
-                                let read = store.find_review_draft(id.clone()).await?;
-                                let comments = store.list_draft_comments(id).await?;
-                                let revision = store::review_draft_revision(
-                                    &read.expect("draft was read"),
-                                    &comments,
-                                )?;
-                                store.save_review_draft(draft, vec![comment], Some(revision)).await
-                            })
-                    })
-                    .join()
-                    .expect("clock thread")
-            })?;
+            save_draft_elsewhere(&self.store, &self.draft, &self.comment)?;
         }
         Ok(NOW)
     }

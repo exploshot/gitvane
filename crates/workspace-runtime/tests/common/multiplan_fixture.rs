@@ -1,7 +1,7 @@
 use shared_types::multiplan::{
-    Multiplan, MultiplanCiStatus, MultiplanGroup, MultiplanPr, MultiplanPrSource,
-    MultiplanPrStatus, MultiplanRepository, MultiplanRepositoryState, MultiplanSize,
-    MultiplanSnapshot, MultiplanStep,
+    Multiplan, MultiplanBuildWindow, MultiplanCiStatus, MultiplanGroup, MultiplanPr,
+    MultiplanPrSource, MultiplanPrStatus, MultiplanRepository, MultiplanRepositoryState,
+    MultiplanSize, MultiplanSnapshot, MultiplanStep, ProviderPrIdentity,
 };
 
 pub fn local_pr(
@@ -78,4 +78,45 @@ pub fn release_snapshot(store: &store::SqlStore, steps: Vec<MultiplanStep>) -> M
     store::refresh_multiplan_content_hashes(&mut snapshot).expect("hashes");
     store::save_multiplan_at_revision(store, snapshot.clone(), 1).expect("save");
     snapshot
+}
+
+pub fn provider_pr(id: &str, status: MultiplanPrStatus) -> MultiplanPr {
+    MultiplanPr {
+        source: MultiplanPrSource::Provider {
+            identity: ProviderPrIdentity {
+                provider_account_id: "provider".to_owned(),
+                repository_remote_id: "remote".to_owned(),
+                remote_pull_request_id: id.to_owned(),
+            },
+        },
+        status,
+        ci: MultiplanCiStatus::Green,
+        size: MultiplanSize::M,
+        updated_at_ms: 0,
+        ..local_pr("multiplan", id, "repository", "hash")
+    }
+}
+
+pub fn scheduled_snapshot(repository_ids: &[&str], prs: Vec<MultiplanPr>) -> MultiplanSnapshot {
+    let multiplan = Multiplan {
+        id: "multiplan".to_owned(),
+        title: "Multiplan".to_owned(),
+        revision: 1,
+        content_hash: "hash".to_owned(),
+        repository_ids: repository_ids.iter().map(|id| (*id).to_owned()).collect(),
+        agent_questions_enabled: false,
+        goal: None,
+        created_at_ms: 0,
+        updated_at_ms: 0,
+    };
+    let mut data = snapshot(multiplan, "group", prs);
+    data.build_window = Some(MultiplanBuildWindow {
+        multiplan_id: "multiplan".to_owned(),
+        zone: "Europe/Berlin".to_owned(),
+        local_start: "23:00".to_owned(),
+        local_end: None,
+        days: vec![0],
+        enabled: true,
+    });
+    data
 }

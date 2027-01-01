@@ -1,12 +1,19 @@
+#[path = "common/certificate.rs"]
+mod certificate;
+#[path = "common/memory_keychain.rs"]
+mod memory_keychain;
 #[path = "../../providers/tests/fixtures/repository_issues_page.rs"]
 mod repository_issues_page;
+
+use certificate::certificate;
+use memory_keychain::MemoryKeychain;
 use repository_issues_page::{repository_issue_node, repository_issues_page};
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -23,15 +30,6 @@ use gitvane_core::provider_commands::{
     map_provider_repository_impl,
 };
 use gitvane_core::provider_service::ProviderService;
-use openssl::asn1::Asn1Time;
-use openssl::bn::BigNum;
-use openssl::ec::{EcGroup, EcKey};
-use openssl::hash::MessageDigest;
-use openssl::nid::Nid;
-use openssl::pkey::PKey;
-use openssl::ssl::{SslAcceptor, SslMethod};
-use openssl::x509::extension::{BasicConstraints, SubjectAlternativeName};
-use openssl::x509::{X509, X509NameBuilder};
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
 use providers::credential_store::Keychain;
@@ -60,49 +58,13 @@ const JIRA_BASIC_AUTH_MARKER: &str = "Basic ";
 const JIRA_TEST_EMAIL: &str = "fixture@example.com";
 const MAX_REQUEST_HEADER_BYTES: usize = 16_384;
 const GRAPHQL_PATH: &str = "/api/graphql";
-const CERTIFICATE_SERIAL_START: u32 = 1538;
 const MUTATION_PREVIEW_TIMEOUT: Duration = Duration::from_secs(2);
-static NEXT_CERTIFICATE_SERIAL: AtomicU32 = AtomicU32::new(CERTIFICATE_SERIAL_START);
 const LOOPBACK_NO_PROXY: &str = "localhost,127.0.0.1";
 const PNG: &[u8] = &[
     137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0,
     0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 240, 31, 0,
     5, 0, 1, 255, 137, 153, 61, 29, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
 ];
-
-fn certificate() -> (SslAcceptor, Vec<u8>) {
-    let serial = NEXT_CERTIFICATE_SERIAL.fetch_add(1, Ordering::SeqCst);
-    let key = PKey::from_ec_key(
-        EcKey::generate(&EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap()).unwrap(),
-    )
-    .unwrap();
-    let mut name = X509NameBuilder::new().unwrap();
-    name.append_entry_by_text("CN", &format!("fixture-{serial}")).unwrap();
-    let name = name.build();
-    let mut certificate = X509::builder().unwrap();
-    certificate.set_version(2).unwrap();
-    certificate
-        .set_serial_number(&BigNum::from_u32(serial).unwrap().to_asn1_integer().unwrap())
-        .unwrap();
-    certificate.set_subject_name(&name).unwrap();
-    certificate.set_issuer_name(&name).unwrap();
-    certificate.set_pubkey(&key).unwrap();
-    certificate.set_not_before(&Asn1Time::days_from_now(0).unwrap()).unwrap();
-    certificate.set_not_after(&Asn1Time::days_from_now(1).unwrap()).unwrap();
-    certificate.append_extension(BasicConstraints::new().critical().ca().build().unwrap()).unwrap();
-    let names = SubjectAlternativeName::new()
-        .dns("localhost")
-        .build(&certificate.x509v3_context(None, None))
-        .unwrap();
-    certificate.append_extension(names).unwrap();
-    certificate.sign(&key, MessageDigest::sha256()).unwrap();
-    let certificate = certificate.build();
-    let mut acceptor = SslAcceptor::mozilla_intermediate(SslMethod::tls_server()).unwrap();
-    acceptor.set_certificate(&certificate).unwrap();
-    acceptor.set_private_key(&key).unwrap();
-    acceptor.check_private_key().unwrap();
-    (acceptor.build(), certificate.to_pem().unwrap())
-}
 
 fn recorded_path(path: String, request: &str, stream: &mut impl Read) -> String {
     if path != GRAPHQL_PATH {
@@ -426,41 +388,6 @@ async fn provider_connect_restore_map_stateful_read_and_disconnect_use_injected_
 
 #[derive(Default)]
 struct TrackerCredentials(Mutex<HashMap<String, String>>, AtomicUsize);
-
-#[derive(Default)]
-struct MemoryKeychain {
-    records: Mutex<HashMap<(String, String), Vec<u8>>>,
-    reads: AtomicUsize,
-}
-
-impl Keychain for MemoryKeychain {
-    fn read(
-        &self,
-        service: &str,
-        account: &str,
-    ) -> std::result::Result<Option<Vec<u8>>, keyring::Error> {
-        self.reads.fetch_add(1, Ordering::SeqCst);
-        Ok(self.records.lock().unwrap().get(&(service.to_owned(), account.to_owned())).cloned())
-    }
-
-    fn write(
-        &self,
-        service: &str,
-        account: &str,
-        bytes: &[u8],
-    ) -> std::result::Result<(), keyring::Error> {
-        self.records
-            .lock()
-            .unwrap()
-            .insert((service.to_owned(), account.to_owned()), bytes.to_vec());
-        Ok(())
-    }
-
-    fn delete(&self, service: &str, account: &str) -> std::result::Result<(), keyring::Error> {
-        self.records.lock().unwrap().remove(&(service.to_owned(), account.to_owned()));
-        Ok(())
-    }
-}
 
 impl TrackerCredentialStore for TrackerCredentials {
     fn load(&self, connection: &ValidatedTrackerConnection) -> Result<Option<ApiToken>> {

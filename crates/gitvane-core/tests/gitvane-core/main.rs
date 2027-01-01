@@ -24,6 +24,8 @@ mod automatic_reviews;
 mod browser;
 #[path = "../build_identity.rs"]
 mod build_identity;
+#[path = "../common/certificate.rs"]
+mod certificate;
 #[path = "../ci_finished.rs"]
 mod ci_finished;
 #[path = "../ci_start.rs"]

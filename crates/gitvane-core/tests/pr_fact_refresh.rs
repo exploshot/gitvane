@@ -202,72 +202,54 @@ impl FactRefreshConnection for RefreshConnection {
     }
 }
 
-fn connection_with_transport(transport: Arc<dyn HttpTransport>) -> RefreshConnection {
+fn connection_for(
+    kind: ProviderKind,
+    shared_kind: SharedProviderKind,
+    api_origin: &str,
+    web_origin: &str,
+    transport: Arc<dyn HttpTransport>,
+) -> RefreshConnection {
     let instance = ProviderInstance::new(
-        ProviderKind::GitLab,
+        kind,
         Deployment::Cloud,
-        InstanceOrigin::parse("https://gitlab.com/api/v4").unwrap(),
-        InstanceOrigin::parse("https://gitlab.com").unwrap(),
+        InstanceOrigin::parse(api_origin).unwrap(),
+        InstanceOrigin::parse(web_origin).unwrap(),
     );
     let scope = AccountScope::new(instance, AccountId::new("1").unwrap());
     let credential = BoundCredential::new(
         scope.clone(),
         scope.instance().origin().clone(),
-        AuthScheme::default_for(ProviderKind::GitLab),
+        AuthScheme::default_for(kind),
         ApiToken::new("fixture-token").unwrap(),
     )
     .unwrap();
     RefreshConnection {
         account: ProviderAccount {
             connection_id: scope.id().to_string(),
-            kind: SharedProviderKind::GitLab,
+            kind: shared_kind,
             deployment: ProviderDeployment::Cloud,
             account_id: "1".to_string(),
             login: "viewer".to_string(),
-            api_origin: "https://gitlab.com/api/v4".to_string(),
-            web_origin: "https://gitlab.com".to_string(),
+            api_origin: api_origin.to_string(),
+            web_origin: web_origin.to_string(),
             server_version: None,
         },
         adapter: Adapter::for_kind(
-            ProviderKind::GitLab,
+            kind,
             ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap(),
         )
         .unwrap(),
     }
 }
 
+fn connection_with_transport(transport: Arc<dyn HttpTransport>) -> RefreshConnection {
+    let (api, web) = ("https://gitlab.com/api/v4", "https://gitlab.com");
+    connection_for(ProviderKind::GitLab, SharedProviderKind::GitLab, api, web, transport)
+}
+
 fn github_connection_with_transport(transport: Arc<dyn HttpTransport>) -> RefreshConnection {
-    let instance = ProviderInstance::new(
-        ProviderKind::GitHub,
-        Deployment::Cloud,
-        InstanceOrigin::parse("https://api.github.com").unwrap(),
-        InstanceOrigin::parse("https://github.com").unwrap(),
-    );
-    let scope = AccountScope::new(instance, AccountId::new("1").unwrap());
-    let credential = BoundCredential::new(
-        scope.clone(),
-        scope.instance().origin().clone(),
-        AuthScheme::default_for(ProviderKind::GitHub),
-        ApiToken::new("fixture-token").unwrap(),
-    )
-    .unwrap();
-    RefreshConnection {
-        account: ProviderAccount {
-            connection_id: scope.id().to_string(),
-            kind: SharedProviderKind::GitHub,
-            deployment: ProviderDeployment::Cloud,
-            account_id: "1".to_string(),
-            login: "viewer".to_string(),
-            api_origin: "https://api.github.com".to_string(),
-            web_origin: "https://github.com".to_string(),
-            server_version: None,
-        },
-        adapter: Adapter::for_kind(
-            ProviderKind::GitHub,
-            ApiClient::new(credential, transport, SpendCaller::ManualRefresh).unwrap(),
-        )
-        .unwrap(),
-    }
+    let (api, web) = ("https://api.github.com", "https://github.com");
+    connection_for(ProviderKind::GitHub, SharedProviderKind::GitHub, api, web, transport)
 }
 
 #[tokio::test]

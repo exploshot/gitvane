@@ -1,4 +1,6 @@
-use crate::multiplan_fixture::{local_pr, snapshot as plan_snapshot};
+use crate::multiplan_fixture::{
+    local_pr, provider_pr, scheduled_snapshot, snapshot as plan_snapshot,
+};
 use crate::record_seed::SeedStore;
 use git_fixtures::commit_blob_tree;
 
@@ -8,12 +10,11 @@ use shared_errors::{Error, MultiplanRejection};
 use shared_types::flow::{FlowExecution, FlowExecutionState, FlowPackage, MultiplanFlowApproval};
 use shared_types::multiplan::{
     Multiplan, MultiplanApproval, MultiplanApprovalState, MultiplanApprovedDecision,
-    MultiplanAskRequest, MultiplanBucket, MultiplanBuildState, MultiplanBuildWindow,
-    MultiplanCiStatus, MultiplanDecision, MultiplanDependency, MultiplanDependencyKind,
-    MultiplanEdit, MultiplanPatchOp, MultiplanPr, MultiplanPrSource, MultiplanPrStatus,
-    MultiplanQuestion, MultiplanQuestionOption, MultiplanQuestionSource, MultiplanQuestionState,
+    MultiplanAskRequest, MultiplanBucket, MultiplanBuildState, MultiplanCiStatus,
+    MultiplanDecision, MultiplanDependency, MultiplanDependencyKind, MultiplanEdit,
+    MultiplanPatchOp, MultiplanPr, MultiplanPrSource, MultiplanPrStatus, MultiplanQuestion,
+    MultiplanQuestionOption, MultiplanQuestionSource, MultiplanQuestionState,
     MultiplanRepositoryState, MultiplanSize, MultiplanSnapshot, MultiplanStandingState,
-    ProviderPrIdentity,
 };
 use workspace_runtime::multiplan::{
     analyse_multiplan, approval_gate, approval_state, approve_snapshot, build_state, merge_guard,
@@ -735,48 +736,11 @@ async fn cancellation_during_multiplan_merge_preparation_preserves_refs() {
 }
 
 fn pr(id: &str, status: MultiplanPrStatus) -> MultiplanPr {
-    MultiplanPr {
-        source: MultiplanPrSource::Provider {
-            identity: ProviderPrIdentity {
-                provider_account_id: "provider".to_owned(),
-                repository_remote_id: "remote".to_owned(),
-                remote_pull_request_id: id.to_owned(),
-            },
-        },
-        status,
-        ci: MultiplanCiStatus::Green,
-        size: MultiplanSize::M,
-        estimated_minutes: Some(30),
-        updated_at_ms: 0,
-        ..local_pr("multiplan", id, "repository", "hash")
-    }
+    MultiplanPr { estimated_minutes: Some(30), ..provider_pr(id, status) }
 }
 
 fn snapshot(prs: Vec<MultiplanPr>) -> MultiplanSnapshot {
-    let mut data = plan_snapshot(
-        Multiplan {
-            id: "multiplan".to_owned(),
-            title: "Multiplan".to_owned(),
-            revision: 1,
-            content_hash: "hash".to_owned(),
-            repository_ids: vec!["repository".to_owned(), "repository-two".to_owned()],
-            agent_questions_enabled: false,
-            goal: None,
-            created_at_ms: 0,
-            updated_at_ms: 0,
-        },
-        "group",
-        prs,
-    );
-    data.build_window = Some(MultiplanBuildWindow {
-        multiplan_id: "multiplan".to_owned(),
-        zone: "Europe/Berlin".to_owned(),
-        local_start: "23:00".to_owned(),
-        local_end: None,
-        days: vec![0],
-        enabled: true,
-    });
-    data
+    scheduled_snapshot(&["repository", "repository-two"], prs)
 }
 
 fn edge(from: &str, to: &str, kind: MultiplanDependencyKind) -> MultiplanDependency {

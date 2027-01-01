@@ -918,8 +918,7 @@ fn launch_error_transition(error: &Error) -> RunTransition {
         Error::AgentRun { reason: AgentRunError::VmSignInRequired { .. } } => {
             RunTransition::Failed(RunFailure::SubscriptionRefreshFailed)
         }
-        Error::StoreHeldByOtherVersion { .. }
-        | Error::AgentRun {
+        Error::AgentRun {
             reason:
                 AgentRunError::AntigravityTermsUnconfirmed
                 | AgentRunError::EnvironmentApprovalRequired { .. },

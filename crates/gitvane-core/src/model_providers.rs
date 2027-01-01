@@ -41,7 +41,8 @@ pub use workspace_runtime::agent_run_launch::{
     cli_launch_paths, cli_search_paths, cli_search_paths_in, cli_search_paths_without_shell,
 };
 use workspace_runtime::guest_layers::{
-    CLAUDE_CODE_LAYER_NAME, CODEX_LAYER_NAME, GuestLayerStatus, status as guest_layer_status,
+    CLAUDE_CODE_LAYER_NAME, CODEX_LAYER_NAME, GuestLayerStatus,
+    recorded_status as guest_layer_status,
 };
 
 use crate::antigravity::{self, AntigravityAvailability};

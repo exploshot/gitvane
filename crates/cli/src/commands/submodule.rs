@@ -10,8 +10,8 @@ use clap::{Args, Subcommand};
 use serde::Serialize;
 use shared_errors::Error;
 use shared_types::{
-    LeftBehind, SubmoduleAddRequest, SubmoduleIndexPin, SubmoduleListing, SubmoduleMetadata,
-    SubmodulePresence, SubmoduleUrlScheme, is_relative_address, resolve_address, resolve_recorded,
+    LeftBehind, SubmoduleAddRequest, SubmoduleListing, SubmoduleMetadata, SubmodulePresence,
+    SubmoduleUrlScheme, is_relative_address, resolve_address, resolve_recorded,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::io::ErrorKind;
@@ -329,14 +329,12 @@ async fn update(target: &Target, args: SubmoduleUpdateArgs, mcp: bool) -> Result
     let mut data = Vec::new();
     let mut human = String::new();
     let mut warnings = Vec::new();
-    for entry in listing.entries {
-        if matches!(entry.index_pin, SubmoduleIndexPin::Absent | SubmoduleIndexPin::NotGitlink) {
-            continue;
-        }
-        warnings.extend(update_one(target, &entry.path, init, &token, mcp).await?);
-        human.push_str(&format!("{}\n", copy::submodule_updated(views::sanitize(&entry.path))));
+    let repository = target.local()?.repository_path()?;
+    for path in git_engine::submodules_to_update(repository, &listing)? {
+        warnings.extend(update_one(target, &path, init, &token, mcp).await?);
+        human.push_str(&format!("{}\n", copy::submodule_updated(views::sanitize(&path))));
         let outcome = SubmoduleMutationOutcome::UpdatedToRecordedCommit;
-        data.push(SubmoduleMutationData { path: entry.path, outcome });
+        data.push(SubmoduleMutationData { path, outcome });
     }
     let operation = SubmoduleMutationOperation::UpdateSubmoduleToRecordedCommit;
     let reply = SubmodulesUpdatedReply { operation, data };

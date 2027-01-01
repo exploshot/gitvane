@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 use git2::build::CheckoutBuilder;
 use git2::{
     Config, ConfigLevel, ErrorCode, FetchOptions, Index, ObjectType, Oid, Remote, RemoteCallbacks,
-    Repository, RepositoryOpenFlags, Submodule, SubmoduleIgnore, SubmoduleUpdateOptions, Tree,
-    TreeWalkResult,
+    Repository, RepositoryOpenFlags, Submodule, SubmoduleIgnore, SubmoduleUpdate,
+    SubmoduleUpdateOptions, Tree, TreeWalkResult,
 };
 use shared_errors::{CheckoutFilterRefusal, Error, SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
 use shared_types::{
@@ -33,6 +33,7 @@ use shared_types::{
 use crate::GitEnvironmentPolicy;
 use crate::checkout_filters::require_unfiltered_checkout;
 use crate::credentials::{CredentialSource, MissingCredentialSource, RemoteIntent};
+use crate::pathspecs::PathspecSet;
 use crate::remotes::{
     RemoteEndpoint, RemoteSession, SshContext, TransportCheckpointPhase, classify_remote_url,
     download_and_disconnect, filesystem_remote_path, is_ssh, remote_base,
@@ -66,6 +67,7 @@ const CANONICAL_ROOT_REASON: &str = "repository root cannot be canonicalized";
 const NOT_CONFIGURED_REASON: &str = "submodule is not declared in .gitmodules";
 const SUBMODULE_INIT_OPERATION: &str = "submodule_init";
 const SUBMODULE_SYNC_OPERATION: &str = "submodule_sync";
+const ACTIVE_PATTERNS_KEY: &str = "^submodule\\.active$";
 const SUBMODULE_UPDATE_OPERATION: &str = "submodule_update";
 const SUBMODULE_CHECKOUT_OPERATION: &str = "submodule_checkout";
 const SUBMODULE_COMMIT_INVALID_REASON: &str = "submodule commit id is not a valid object id";
@@ -924,9 +926,62 @@ fn check_out_recorded(submodule: &Submodule<'_>, isolated: bool) -> Result<(), E
         .ok_or_else(|| Error::Validation { reason: SUBMODULE_INDEX_MISSING_REASON.to_owned() })?;
     let child = submodule.open().map_err(failed)?;
     let commit = child.find_commit(recorded).map_err(failed)?;
+    if stands_on(&child, recorded)? {
+        return Ok(());
+    }
     let _change = crate::open_change::OpenChange::begin(SUBMODULE_UPDATE_OPERATION)?;
     materialize_commit(&child, &commit, isolated)?;
     child.set_head_detached(recorded).map_err(failed)
+}
+
+fn stands_on(child: &Repository, recorded: git2::Oid) -> Result<bool, Error> {
+    let failed = |error| git_err(SUBMODULE_UPDATE_OPERATION, error);
+    let head = match child.head() {
+        Ok(head) => head.target(),
+        Err(error) if error.code() == ErrorCode::UnbornBranch => return Ok(false),
+        Err(error) => return Err(failed(error)),
+    };
+    let Some(folder) = child.workdir() else { return Ok(false) };
+    Ok(head == Some(recorded) && !child.index().map_err(failed)?.is_empty() && holds_files(folder)?)
+}
+
+pub fn submodules_to_update(
+    repo_path: &str,
+    listing: &SubmoduleListing,
+) -> Result<Vec<String>, Error> {
+    let failed = |error| git_err(SUBMODULE_UPDATE_OPERATION, error);
+    let repository = open_repository(repo_path)?;
+    let config = repository.config().and_then(|mut config| config.snapshot()).map_err(failed)?;
+    let mut patterns = Vec::new();
+    let mut entries = config.entries(Some(ACTIVE_PATTERNS_KEY)).map_err(failed)?;
+    while let Some(entry) = entries.next() {
+        patterns.push(entry.map_err(failed)?.value().map_err(failed)?.to_owned());
+    }
+    let active = PathspecSet::parse(&patterns)?;
+    let mut paths = Vec::new();
+    for entry in &listing.entries {
+        if matches!(entry.index_pin, SubmoduleIndexPin::Absent | SubmoduleIndexPin::NotGitlink) {
+            continue;
+        }
+        if let SubmoduleMetadata::Configured { name, .. } = &entry.metadata {
+            let submodule = repository.find_submodule(name).map_err(failed)?;
+            if matches!(submodule.update_strategy(), SubmoduleUpdate::None) {
+                continue;
+            }
+            let selected = match config.get_bool(&format!("submodule.{name}.active")) {
+                Ok(selected) => selected,
+                Err(error) if error.code() == ErrorCode::NotFound => {
+                    patterns.is_empty() || active.selects(&repository, entry.path.as_bytes())?
+                }
+                Err(error) => return Err(failed(error)),
+            };
+            if !selected {
+                continue;
+            }
+        }
+        paths.push(entry.path.clone());
+    }
+    Ok(paths)
 }
 
 fn materialize_commit(

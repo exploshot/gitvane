@@ -88,6 +88,25 @@ fn submodule_update_init_covers_every_submodule_and_list_names_the_checkout() {
 }
 
 #[test]
+fn submodule_update_init_leaves_a_branch_at_the_recorded_commit_and_skips_update_none() {
+    let remote = remote_repository();
+    let parent = submodule_repository(&remote);
+
+    let (exit, updated) = json_in(&parent.path, ["submodule", "update", "--init"]);
+    assert_eq!(exit, 0, "{updated}");
+    let child = Repository::open(parent.path.join(SUBMODULE_PATH)).unwrap();
+    assert!(child.head().unwrap().is_branch());
+
+    let mut config = parent.repo.config().unwrap();
+    config.set_str("submodule.vendor/lib.update", "none").unwrap();
+    std::fs::remove_dir_all(parent.path.join(SUBMODULE_PATH)).unwrap();
+    let (exit, updated) = json_in(&parent.path, ["submodule", "update", "--init"]);
+    assert_eq!(exit, 0, "{updated}");
+    assert_eq!(updated["result"]["data"], json!([]));
+    assert!(!parent.path.join(SUBMODULE_PATH).join(REMOTE_FILE).exists());
+}
+
+#[test]
 fn submodule_list_inspect_init_sync_update_and_remove_share_runtime_operations() {
     let remote = remote_repository();
     let parent = submodule_repository(&remote);

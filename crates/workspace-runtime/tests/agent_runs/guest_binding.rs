@@ -604,10 +604,11 @@ async fn an_abandoned_run_of_a_flow_ends_and_never_starts() {
     let queued =
         seed_queued_run_with_input(&fixture, path, RunKind::LocalTask, "flow task", input).await;
     let run_id = queued.run.run_id;
+    let execution_id = AgentRunId::generate().expect("execution id").to_hex();
     let flow = admit_cleanup_execution(
         &fixture,
         path,
-        "abandoned-flow",
+        &execution_id,
         "plan",
         run_id,
         FlowNodeRunRole::Planner,

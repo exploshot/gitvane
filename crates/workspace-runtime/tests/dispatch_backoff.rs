@@ -12,6 +12,7 @@ const RUN_ID_BYTES: usize = 16;
 const BLOCKED_RUN: u8 = 1;
 const HOLDER_RUN: u8 = 2;
 const DOUBLINGS_TO_CAP: u64 = 8;
+const ACCOUNT: &str = "00000000-0000-0000-0000-000000000001";
 
 fn run(id: u8) -> AgentRunId {
     AgentRunId::from_bytes([id; RUN_ID_BYTES])
@@ -46,7 +47,7 @@ fn only_a_freed_account_or_a_new_sign_in_retries_a_waiting_run_at_once() {
     let mut backoff = DispatchBackoff::default();
     let waiting = run(BLOCKED_RUN);
     let holder = HashSet::from([run(HOLDER_RUN)]);
-    let account = AccountId::try_from("account".to_owned()).expect("account ID");
+    let account = AccountId::try_from(ACCOUNT.to_owned()).expect("account ID");
     let one = HashMap::from([(account.clone(), 1)]);
     let two = HashMap::from([(account, 2)]);
     backoff.observe_sign_ins(holder.clone(), one.clone());

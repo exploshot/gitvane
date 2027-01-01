@@ -177,6 +177,16 @@ pub(crate) fn refuse_included(config: &Config, key: &str) -> Result<(), Error> {
     }
 }
 
+pub fn check_identity_value(repo_path: Option<&str>, key: &str, value: &str) -> Result<(), Error> {
+    if value.chars().any(char::is_control) {
+        return Err(invalid("invalid commit identity value"));
+    }
+    match repo_path {
+        Some(path) => refuse_included(&crate::local_config::local_config(path)?, key),
+        None => refuse_included(&crate::caller_config::global_files(None, true)?, key),
+    }
+}
+
 pub fn set_repository_identity_value(repo_path: &str, key: &str, value: &str) -> Result<(), Error> {
     if identity_key(key).is_none() || value.chars().any(char::is_control) {
         return Err(invalid("invalid commit identity value"));

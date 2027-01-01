@@ -482,8 +482,8 @@ pub use revision::{
 };
 pub use sequence_state::AbortChoice;
 pub use signing::{
-    get_signing_settings, included_local_value_source, set_global_signing_value,
-    set_repository_identity_value,
+    check_identity_value, get_signing_settings, included_local_value_source,
+    set_global_signing_value, set_repository_identity_value,
 };
 pub use sound::{MAX_SOUND_BLOB_BYTES, SOUND_EXTENSIONS, is_sound_path, read_sound_blob};
 pub use stack_push::{

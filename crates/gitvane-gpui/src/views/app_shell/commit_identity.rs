@@ -1,9 +1,9 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity};
-use shared_errors::Error;
-use workspace_runtime::signing_rows;
+use shared_errors::{Error, SettingsEditRejection};
+use workspace_runtime::signing_rows::{self, SigningKey};
 
 use super::{AppShell, ShellPage};
 use crate::copy;
@@ -15,23 +15,27 @@ use crate::views::{RepositoryView, bind};
 
 pub(super) struct IdentityDialog {
     form: IdentityForm,
+    repository: Option<PathBuf>,
     view: Option<Entity<RepositoryView>>,
 }
 
 impl AppShell {
-    fn identity_repository(&self) -> Option<&Path> {
-        self.open_path().filter(|path| !is_remote_path(path))
-    }
-
     pub(super) fn open_commit_identity(&mut self, cx: &mut Context<Self>) {
         let Some(store) = self.store.clone() else {
             return;
         };
         let shown = self.shown_page() == ShellPage::Workspace;
-        let repository = self.identity_repository().filter(|_| shown).map(Path::to_path_buf);
-        let view = repository.as_ref().and_then(|_| self.repository_view().cloned());
+        let view = self.repository_view().filter(|_| shown).cloned();
+        let open = self.open_path().filter(|_| view.is_some());
+        let remote = open.is_some_and(is_remote_path);
+        let repository = open.filter(|_| !remote).map(Path::to_path_buf);
+        let opened = repository.clone();
         let loading = cx.background_spawn(async move {
-            let current = signing_rows::current_identity(repository.as_deref())?;
+            let current = if remote {
+                Default::default()
+            } else {
+                signing_rows::current_identity(opened.as_deref())?
+            };
             Ok::<_, Error>((current, signing_rows::noreply_addresses(&store).await?))
         });
         spawn_tracked_with(
@@ -42,9 +46,10 @@ impl AppShell {
             loading,
             cx,
             move |shell, outcome, cx| match outcome {
-                Ok((current, addresses)) => {
-                    let form = IdentityForm::new(current, view.is_some(), addresses);
-                    shell.identity_dialog = Some(IdentityDialog { form, view });
+                Ok(((everywhere, effective), addresses)) => {
+                    let form =
+                        IdentityForm::new(everywhere, effective, view.is_some(), remote, addresses);
+                    shell.identity_dialog = Some(IdentityDialog { form, repository, view });
                     cx.notify();
                 }
                 Err(error) => shell.report(copy::SIGNING_LOAD_FAILED, error, cx),
@@ -59,7 +64,7 @@ impl AppShell {
         match action {
             IdentityAction::Name(name) => dialog.form.name = name,
             IdentityAction::Email(email) => dialog.form.email = email,
-            IdentityAction::Scope(scope) => dialog.form.scope = scope,
+            IdentityAction::Scope(scope) => dialog.form.choose(scope),
             IdentityAction::Cancel => self.identity_dialog = None,
             IdentityAction::Save => self.save_commit_identity(cx),
         }
@@ -76,7 +81,15 @@ impl AppShell {
         let view = dialog.view.clone();
         let repository = match dialog.form.scope {
             IdentityScope::Everywhere => None,
-            IdentityScope::Repository => self.identity_repository().map(Path::to_path_buf),
+            IdentityScope::Repository => {
+                let Some(path) = dialog.repository.clone() else {
+                    let reason = SettingsEditRejection::NoRepository;
+                    let error =
+                        Error::SettingsEdit { key: SigningKey::UserName.config_key(), reason };
+                    return self.report(copy::COMMON_THE_SETTING_COULD_NOT_BE_SAVED, error, cx);
+                };
+                Some(path)
+            }
             IdentityScope::Commit => {
                 if let Some(view) = view {
                     view.update(cx, |view, cx| view.use_commit_author(identity, cx));
@@ -85,6 +98,7 @@ impl AppShell {
                 return;
             }
         };
+        let saved = dialog.view.clone();
         let writing = cx.background_spawn(async move {
             signing_rows::write_commit_identity(identity, repository.as_deref())
         });
@@ -98,7 +112,7 @@ impl AppShell {
             move |shell, outcome, cx| match outcome {
                 Ok(()) => {
                     shell.identity_dialog = None;
-                    if let Some(view) = shell.repository_view().cloned() {
+                    if let Some(view) = saved.or_else(|| shell.repository_view().cloned()) {
                         view.update(cx, |view, cx| view.load_identity(cx));
                     }
                     cx.notify();

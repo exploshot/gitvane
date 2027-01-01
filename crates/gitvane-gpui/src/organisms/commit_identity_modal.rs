@@ -41,7 +41,7 @@ pub fn commit_identity_modal(
             press(action_click(on_action, IdentityAction::Email(address.clone()))),
         )
     });
-    let scopes = (form.scopes.len() > 1).then(|| {
+    let scopes = (form.scopes != [IdentityScope::Everywhere]).then(|| {
         choice_segments(
             form.scopes.iter().copied(),
             form.scope,

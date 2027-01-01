@@ -158,19 +158,25 @@ fn readable(path: &Path) -> Result<&str> {
     path.to_str().ok_or_else(|| Error::Validation { reason: PATH_UNREADABLE.to_owned() })
 }
 
-pub fn current_identity(repository: Option<&Path>) -> Result<IdentityValues> {
+pub fn current_identity(repository: Option<&Path>) -> Result<(IdentityValues, IdentityValues)> {
     let path = repository.map(readable).transpose()?;
     let settings =
         git_engine::get_signing_settings(path, git_engine::GitEnvironmentPolicy::ScrubInherited)?;
-    Ok(match settings.effective {
+    let everywhere = settings.global.identity;
+    let effective = match settings.effective {
         Some(effective) => {
             IdentityValues { name: effective.name.value, email: effective.email.value }
         }
-        None => settings.global.identity,
-    })
+        None => everywhere.clone(),
+    };
+    Ok((everywhere, effective))
 }
 
 pub fn write_commit_identity(identity: CommitIdentity, repository: Option<&Path>) -> Result<()> {
+    let path = repository.map(readable).transpose()?;
+    for (key, value) in [(USER_NAME_KEY, &identity.name), (USER_EMAIL_KEY, &identity.email)] {
+        git_engine::check_identity_value(path, key, value)?;
+    }
     write_commit_setting(SigningKey::UserName, SettingValue::Text(identity.name), repository)?;
     write_commit_setting(SigningKey::UserEmail, SettingValue::Text(identity.email), repository)
 }

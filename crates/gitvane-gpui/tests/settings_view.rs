@@ -19,6 +19,7 @@ use workspace_runtime::settings_document::{
     Origin, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingsDocument, SettingsWrite,
 };
 use workspace_runtime::settings_watch::{EffectiveSettings, SettingsEvent, Sourced};
+use workspace_runtime::signing_rows::{SigningKey, SigningRow};
 
 const STRUCTURAL_MERGE_KEY: &str = "structuralMergeEnabled";
 const AUTOMATIC_SYNC_KEY: &str = "pullRequests.automaticSync";
@@ -93,6 +94,21 @@ fn scope_switch_shows_inherited_then_overridden() {
     assert_eq!(unset.origin, Origin::Inherited);
     assert_eq!(unset.display, SettingDisplay::UnsetToggle);
     assert!(model.row(DENSITY_KEY).is_none());
+}
+
+#[test]
+fn a_repository_identity_is_read_from_its_own_row() {
+    let row = |scope, value: &str| SigningRow {
+        key: SigningKey::UserName,
+        scope,
+        display: SettingDisplay::Text(value.to_owned()),
+        effective: None,
+    };
+    let mut model = model(Some(&RepositorySettings::default()));
+    model.signing =
+        vec![row(SettingScope::Global, "Everywhere"), row(SettingScope::Repository, "Local")];
+    model.set_scope(SettingScope::Repository);
+    assert_eq!(model.display("user.name"), Some(&SettingDisplay::Text("Local".to_owned())));
 }
 
 #[test]

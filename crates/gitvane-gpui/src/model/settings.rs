@@ -272,7 +272,8 @@ impl SettingsModel {
     }
 
     pub fn display(&self, key: &str) -> Option<&SettingDisplay> {
-        let signing = self.signing.iter().find(|row| row.key.config_key() == key);
+        let signing =
+            self.signing.iter().find(|row| row.scope == self.scope && row.key.config_key() == key);
         match signing {
             Some(row) => Some(&row.display),
             None => self.row(key).map(|row| &row.display),

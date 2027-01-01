@@ -1,8 +1,7 @@
-use providers::contract::identity::{
-    AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind,
-};
+use super::support::cloud_scope;
+use providers::contract::identity::ProviderKind;
 use providers::contract::time::Timestamp;
-use providers::transport::origin::InstanceOrigin;
+
 use providers::transport::rate_limit::{
     MAX_RETRY_AFTER_SECONDS, MAX_TRACKED_RATE_LIMIT_ACCOUNTS, MIN_RATE_LIMIT_COOLOFF_SECONDS,
     RateLimitHeaderFault, RateLimitLedger, RateLimitStatus, RateLimitVerdict, RetryAdvice,
@@ -33,18 +32,6 @@ fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
         );
     }
     map
-}
-
-fn scope(account: &str) -> AccountScope {
-    AccountScope::new(
-        ProviderInstance::new(
-            ProviderKind::GitHub,
-            Deployment::Cloud,
-            InstanceOrigin::parse("https://api.github.com").unwrap(),
-            InstanceOrigin::parse("https://github.com").unwrap(),
-        ),
-        AccountId::new(account).unwrap(),
-    )
 }
 
 fn cool_off(probe: &HeaderMap) -> u64 {
@@ -117,8 +104,14 @@ fn an_http_date_retry_after_sets_the_cool_off() {
     );
     assert_eq!(cool_off(&dated), RETRY_AFTER_DATE_WAIT_SECONDS);
     let ledger = RateLimitLedger::new().unwrap();
-    let verdict =
-        ledger.observe(&scope("dated"), StatusCode::TOO_MANY_REQUESTS, &dated, &now()).unwrap();
+    let verdict = ledger
+        .observe(
+            &cloud_scope(ProviderKind::GitHub, "dated"),
+            StatusCode::TOO_MANY_REQUESTS,
+            &dated,
+            &now(),
+        )
+        .unwrap();
     assert!(matches!(
         verdict.status,
         RateLimitStatus::Limited {
@@ -132,7 +125,7 @@ fn an_http_date_retry_after_sets_the_cool_off() {
 #[test]
 fn a_malformed_reset_on_a_rate_limited_response_still_applies_the_default_cool_off() {
     let ledger = RateLimitLedger::new().unwrap();
-    let account = scope("42");
+    let account = cloud_scope(ProviderKind::GitHub, "42");
     let verdict = ledger
         .observe(
             &account,
@@ -162,7 +155,7 @@ fn a_malformed_reset_on_a_rate_limited_response_still_applies_the_default_cool_o
 #[test]
 fn a_successful_response_cannot_clear_an_in_force_cool_off() {
     let ledger = RateLimitLedger::new().unwrap();
-    let account = scope("42");
+    let account = cloud_scope(ProviderKind::GitHub, "42");
     ledger
         .observe(
             &account,
@@ -202,7 +195,7 @@ fn a_successful_response_cannot_clear_an_in_force_cool_off() {
 #[test]
 fn a_later_rate_limit_cannot_shorten_an_in_force_cool_off() {
     let ledger = RateLimitLedger::new().unwrap();
-    let account = scope("42");
+    let account = cloud_scope(ProviderKind::GitHub, "42");
     ledger
         .observe(
             &account,
@@ -233,7 +226,7 @@ fn a_later_rate_limit_cannot_shorten_an_in_force_cool_off() {
 #[test]
 fn an_expired_cool_off_stops_limiting() {
     let ledger = RateLimitLedger::new().unwrap();
-    let account = scope("42");
+    let account = cloud_scope(ProviderKind::GitHub, "42");
     ledger
         .observe(
             &account,
@@ -255,8 +248,8 @@ fn an_expired_cool_off_stops_limiting() {
 #[test]
 fn a_forbidden_response_only_rate_limits_when_the_budget_is_exhausted() {
     let ledger = RateLimitLedger::new().unwrap();
-    let denied = scope("1");
-    let exhausted = scope("2");
+    let denied = cloud_scope(ProviderKind::GitHub, "1");
+    let exhausted = cloud_scope(ProviderKind::GitHub, "2");
     let plain = ledger
         .observe(
             &denied,
@@ -288,7 +281,7 @@ fn a_forbidden_response_only_rate_limits_when_the_budget_is_exhausted() {
 #[test]
 fn a_search_budget_cool_off_does_not_refuse_core() {
     let ledger = RateLimitLedger::new().unwrap();
-    let account = scope("separate-buckets");
+    let account = cloud_scope(ProviderKind::GitHub, "separate-buckets");
     let search = headers(&[("x-ratelimit-resource", "search"), ("x-ratelimit-remaining", "0")]);
     let limited = ledger.observe(&account, StatusCode::FORBIDDEN, &search, &now()).unwrap();
     assert!(matches!(limited.status, RateLimitStatus::Limited { .. }));
@@ -319,7 +312,7 @@ fn a_full_ledger_of_active_cooldowns_refuses_new_accounts() {
     for index in &accounts {
         ledger
             .observe(
-                &scope(&index.to_string()),
+                &cloud_scope(ProviderKind::GitHub, &index.to_string()),
                 StatusCode::TOO_MANY_REQUESTS,
                 &headers(&[("retry-after", "300")]),
                 &now(),
@@ -330,7 +323,10 @@ fn a_full_ledger_of_active_cooldowns_refuses_new_accounts() {
         .iter()
         .filter(|index| {
             matches!(
-                ledger.verdict(&scope(&index.to_string()), &now()).unwrap().status,
+                ledger
+                    .verdict(&cloud_scope(ProviderKind::GitHub, &index.to_string()), &now())
+                    .unwrap()
+                    .status,
                 RateLimitStatus::Limited { .. }
             )
         })
@@ -340,7 +336,7 @@ fn a_full_ledger_of_active_cooldowns_refuses_new_accounts() {
     assert_eq!(active.len(), accounts.len());
     assert!(matches!(
         ledger.observe(
-            &scope("overflow"),
+            &cloud_scope(ProviderKind::GitHub, "overflow"),
             StatusCode::TOO_MANY_REQUESTS,
             &headers(&[("retry-after", "300")]),
             &now(),
@@ -348,7 +344,7 @@ fn a_full_ledger_of_active_cooldowns_refuses_new_accounts() {
         Err(Error::Validation { .. })
     ));
     assert!(matches!(
-        ledger.verdict(&scope("0"), &now()).unwrap().status,
+        ledger.verdict(&cloud_scope(ProviderKind::GitHub, "0"), &now()).unwrap().status,
         RateLimitStatus::Limited { .. }
     ));
 }

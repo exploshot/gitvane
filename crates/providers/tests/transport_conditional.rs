@@ -1,18 +1,17 @@
-use super::support::ScriptedTransport;
+use super::support::{ScriptedTransport, cloud_scope};
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use providers::contract::{
     auth::AuthScheme,
-    identity::{AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind},
+    identity::{AccountScope, ProviderKind},
 };
 use providers::transport::{
     ApiClient, GitHubGraphQlRequest, GitHubInboxRequest, HttpResponse, HttpTransport,
     TransportResult,
     conditional::{ConditionalOutcome, ValidatorCapture},
     diagnostics::{ConnectionFailure, classify_response, classify_status},
-    origin::InstanceOrigin,
     pagination::PageCursor,
 };
 use reqwest::{
@@ -31,16 +30,6 @@ const IF_NONE_MATCH: &str = "if-none-match";
 const OVERSIZED_ETAG_BYTES: usize = 300;
 const SECONDARY_LIMIT_BODY: &str =
     "{\"message\":\"You have exceeded a secondary rate limit. Please wait a few minutes.\"}";
-fn github_scope(account: &str) -> AccountScope {
-    let instance = ProviderInstance::new(
-        ProviderKind::GitHub,
-        Deployment::Cloud,
-        InstanceOrigin::parse("https://api.github.com").unwrap(),
-        InstanceOrigin::parse("https://github.com").unwrap(),
-    );
-    AccountScope::new(instance, AccountId::new(account).unwrap())
-}
-
 fn client(scope: &AccountScope, transport: Arc<dyn HttpTransport>) -> ApiClient {
     super::support::client(scope, transport, AuthScheme::Bearer, FIXTURE_TOKEN)
 }
@@ -81,7 +70,7 @@ fn commit(client: &ApiClient, outcome: &ConditionalOutcome) {
 
 #[tokio::test]
 async fn a_reopened_github_file_page_reuses_its_conditional_response() {
-    let scope = github_scope("cached-file-page");
+    let scope = cloud_scope(ProviderKind::GitHub, "cached-file-page");
     let transport = ScriptedTransport::new(vec![ok_list(&[("etag", ETAG)]), not_modified(&[])]);
     let api = client(&scope, transport.clone());
     let segments = ["repos", "owner", "repository", "pulls", "59", "files"];
@@ -102,7 +91,7 @@ async fn fetch_and_commit(client: &ApiClient) -> ConditionalOutcome {
 
 #[tokio::test]
 async fn a_second_get_replays_the_etag_and_a_304_is_not_modified() {
-    let scope = github_scope("1");
+    let scope = cloud_scope(ProviderKind::GitHub, "1");
     let transport = ScriptedTransport::new(vec![
         ok_list(&[("etag", ETAG)]),
         not_modified(&[("x-poll-interval", "120")]),
@@ -124,7 +113,7 @@ async fn a_second_get_replays_the_etag_and_a_304_is_not_modified() {
 
 #[tokio::test]
 async fn a_304_to_an_unconditional_request_is_a_redirect_error() {
-    let scope = github_scope("1");
+    let scope = cloud_scope(ProviderKind::GitHub, "1");
     let transport = ScriptedTransport::new(vec![not_modified(&[])]);
     let client = client(&scope, transport.clone());
 
@@ -142,7 +131,7 @@ async fn a_304_to_an_unconditional_request_is_a_redirect_error() {
 
 #[tokio::test]
 async fn an_oversized_etag_is_rejected_and_never_replayed() {
-    let scope = github_scope("1");
+    let scope = cloud_scope(ProviderKind::GitHub, "1");
     let oversized = format!("\"{}\"", "a".repeat(OVERSIZED_ETAG_BYTES));
     assert!(oversized.len() > 256);
     let transport = ScriptedTransport::new(vec![ok_list(&[("etag", &oversized)]), ok_list(&[])]);
@@ -162,7 +151,7 @@ async fn an_oversized_etag_is_rejected_and_never_replayed() {
 
 #[tokio::test]
 async fn a_200_without_a_validator_clears_the_cached_one() {
-    let scope = github_scope("1");
+    let scope = cloud_scope(ProviderKind::GitHub, "1");
     let transport = ScriptedTransport::new(vec![ok_list(&[("etag", ETAG)]), ok_list(&[])]);
     let client = client(&scope, transport.clone());
 
@@ -180,7 +169,7 @@ async fn a_200_without_a_validator_clears_the_cached_one() {
 
 #[tokio::test]
 async fn validators_export_and_seed_a_fresh_client() {
-    let scope = github_scope("1");
+    let scope = cloud_scope(ProviderKind::GitHub, "1");
     let first_transport = ScriptedTransport::new(vec![ok_list(&[("etag", ETAG)])]);
     let first = client(&scope, first_transport.clone());
     fetch_and_commit(&first).await;
@@ -201,7 +190,7 @@ async fn validators_export_and_seed_a_fresh_client() {
 
 #[tokio::test]
 async fn an_uncommitted_validator_is_never_replayed() {
-    let scope = github_scope("1");
+    let scope = cloud_scope(ProviderKind::GitHub, "1");
     let transport = ScriptedTransport::new(vec![
         ok_list(&[("etag", ETAG)]),
         ok_list(&[("etag", "\"next\"")]),
@@ -224,9 +213,9 @@ async fn an_uncommitted_validator_is_never_replayed() {
 #[tokio::test]
 async fn committing_another_accounts_capture_is_refused() {
     let foreign_transport = ScriptedTransport::new(vec![ok_list(&[("etag", ETAG)])]);
-    let foreign = client(&github_scope("2"), foreign_transport.clone());
+    let foreign = client(&cloud_scope(ProviderKind::GitHub, "2"), foreign_transport.clone());
     let transport = ScriptedTransport::new(Vec::new());
-    let local = client(&github_scope("1"), transport.clone());
+    let local = client(&cloud_scope(ProviderKind::GitHub, "1"), transport.clone());
 
     let ConditionalOutcome::Modified { validator, .. } = fetch(&foreign).await.unwrap() else {
         panic!("expected a modified outcome");
@@ -241,10 +230,10 @@ async fn committing_another_accounts_capture_is_refused() {
 
 #[test]
 fn seeding_refuses_a_foreign_account_or_a_malformed_etag() {
-    let scope = github_scope("1");
+    let scope = cloud_scope(ProviderKind::GitHub, "1");
     let key = "https://api.github.com/notifications?per_page=1";
     let foreign = ConditionalValidatorRecord::new(
-        github_scope("2").id(),
+        cloud_scope(ProviderKind::GitHub, "2").id(),
         key.to_owned(),
         Some(ETAG.to_owned()),
         None,
@@ -297,7 +286,7 @@ fn github_secondary_rate_limits_classify_as_rate_limited() {
 
 #[tokio::test]
 async fn inbox_graphql_error_messages_and_nested_paths_are_classified_without_echoing_them() {
-    let scope = github_scope("1");
+    let scope = cloud_scope(ProviderKind::GitHub, "1");
     let transport = ScriptedTransport::new(vec![reply(
         StatusCode::OK,
         r#"{"data":{"search":null},"errors":[{"message":"Resource not accessible by integration token=https://example.invalid/secret","path":["search","nodes",0,"reviewRequests","nodes",0,"requestedReviewer"]}]}"#,

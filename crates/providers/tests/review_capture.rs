@@ -1,13 +1,10 @@
-use super::support::{ScriptedTransport, response};
+use super::support::{ScriptedTransport, cloud_scope, project_identity, response};
 
 use std::sync::Arc;
 
 use providers::contract::{
     auth::AuthScheme,
-    identity::{
-        AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId,
-        RepositoryIdentity, RepositoryLocator,
-    },
+    identity::{AccountScope, ProviderKind},
 };
 use providers::github::GithubAdapter;
 use providers::gitlab::GitlabAdapter;
@@ -16,7 +13,7 @@ use providers::review_capture::{
     ReviewComparisonBaseSource, ReviewInventoryCompleteness, ReviewInventoryTruncation,
     ReviewPatchCoverage,
 };
-use providers::transport::origin::InstanceOrigin;
+
 use providers::transport::pagination::DEFAULT_PAGE_SIZE;
 use providers::transport::{ApiClient, MAX_RESPONSE_BYTES, TransportResult};
 use reqwest::header::HeaderValue;
@@ -56,38 +53,6 @@ fn github_file_pages(files: &[Value]) -> Vec<TransportResult> {
             paged_response(Value::Array(chunk.to_vec()), next.as_deref())
         })
         .collect()
-}
-
-fn github_scope() -> AccountScope {
-    AccountScope::new(
-        ProviderInstance::new(
-            ProviderKind::GitHub,
-            Deployment::Cloud,
-            InstanceOrigin::parse("https://api.github.com").unwrap(),
-            InstanceOrigin::parse("https://github.com").unwrap(),
-        ),
-        AccountId::new("1").unwrap(),
-    )
-}
-
-fn gitlab_scope() -> AccountScope {
-    AccountScope::new(
-        ProviderInstance::new(
-            ProviderKind::GitLab,
-            Deployment::Cloud,
-            InstanceOrigin::parse("https://gitlab.com/api/v4").unwrap(),
-            InstanceOrigin::parse("https://gitlab.com").unwrap(),
-        ),
-        AccountId::new("1").unwrap(),
-    )
-}
-
-fn repository(scope: &AccountScope) -> RepositoryIdentity {
-    RepositoryIdentity::new(
-        scope.clone(),
-        RemoteRepositoryId::from_number(42),
-        RepositoryLocator::parse("group/project").unwrap(),
-    )
 }
 
 fn client(scope: AccountScope, transport: Arc<ScriptedTransport>) -> ApiClient {
@@ -172,7 +137,7 @@ fn gitlab_version_response(diffs: Value) -> Value {
 #[tokio::test]
 async fn github_collects_a_cross_fork_1001_file_inventory_with_a_pinned_sha_compare_request() {
     const FILE_COUNT: usize = 1_001;
-    let scope = github_scope();
+    let scope = cloud_scope(ProviderKind::GitHub, "1");
     let mut files: Vec<_> = (0..FILE_COUNT).map(|index| github_file(index, index == 0)).collect();
     files[1]["status"] = Value::String("renamed".to_owned());
     files[1]["previous_filename"] = Value::String("src/previous.rs".to_owned());
@@ -187,8 +152,10 @@ async fn github_collects_a_cross_fork_1001_file_inventory_with_a_pinned_sha_comp
     replies.push(response(github_pull(FILE_COUNT as u64, HEAD)));
     let transport = ScriptedTransport::new(replies);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome =
-        adapter.capture_review_inventory_with_local(&repository(&scope), 7, false).await.unwrap();
+    let outcome = adapter
+        .capture_review_inventory_with_local(&project_identity(&scope), 7, false)
+        .await
+        .unwrap();
     let ReviewCaptureOutcome::Captured(capture) = outcome else {
         panic!("the complete capture must succeed");
     };
@@ -219,7 +186,7 @@ async fn github_collects_a_cross_fork_1001_file_inventory_with_a_pinned_sha_comp
 async fn github_large_capture_stops_requests_at_the_page_exceeding_the_inventory_budget() {
     const BUDGET_PAGE_COUNT: usize = 3;
     const TEST_PATCH_BYTES: usize = 32 * 1024;
-    let scope = github_scope();
+    let scope = cloud_scope(ProviderKind::GitHub, "1");
     let page_size = DEFAULT_PAGE_SIZE as usize;
     let expected_file_count = GITHUB_REVIEW_FILES_PAGE_CEILING - page_size + 1;
     assert!(TEST_PATCH_BYTES * page_size < MAX_RESPONSE_BYTES);
@@ -240,8 +207,10 @@ async fn github_large_capture_stops_requests_at_the_page_exceeding_the_inventory
     replies.push(response(github_pull(expected_file_count as u64, HEAD)));
     let transport = ScriptedTransport::new(replies);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome =
-        adapter.capture_review_inventory_with_local(&repository(&scope), 7, false).await.unwrap();
+    let outcome = adapter
+        .capture_review_inventory_with_local(&project_identity(&scope), 7, false)
+        .await
+        .unwrap();
     let ReviewCaptureOutcome::Captured(capture) = outcome else {
         panic!("byte-limited inventory must preserve its capture fence")
     };
@@ -261,7 +230,7 @@ async fn github_large_capture_stops_requests_at_the_page_exceeding_the_inventory
 
 #[tokio::test]
 async fn github_captures_a_moved_head_through_the_compare_and_the_file_pages() {
-    let scope = github_scope();
+    let scope = cloud_scope(ProviderKind::GitHub, "1");
     let transport = ScriptedTransport::new(vec![
         response(github_repository()),
         response(github_pull(1, MOVED_HEAD)),
@@ -270,8 +239,10 @@ async fn github_captures_a_moved_head_through_the_compare_and_the_file_pages() {
         response(github_pull(1, MOVED_HEAD)),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome =
-        adapter.capture_review_inventory_with_local(&repository(&scope), 7, false).await.unwrap();
+    let outcome = adapter
+        .capture_review_inventory_with_local(&project_identity(&scope), 7, false)
+        .await
+        .unwrap();
     let ReviewCaptureOutcome::Captured(capture) = outcome else {
         panic!("a head that moved since the cache was synchronised must still capture");
     };
@@ -285,7 +256,7 @@ async fn github_captures_a_moved_head_through_the_compare_and_the_file_pages() {
 
 #[tokio::test]
 async fn gitlab_captures_a_moved_head_through_the_selected_version_diffs() {
-    let scope = gitlab_scope();
+    let scope = cloud_scope(ProviderKind::GitLab, "1");
     let mut moved_version = gitlab_version();
     moved_version["head_commit_sha"] = Value::String(MOVED_HEAD.to_owned());
     let mut moved_diffs = moved_version.clone();
@@ -300,8 +271,10 @@ async fn gitlab_captures_a_moved_head_through_the_selected_version_diffs() {
         response(json!([moved_version])),
     ]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome =
-        adapter.capture_review_inventory_with_local(&repository(&scope), 7, false).await.unwrap();
+    let outcome = adapter
+        .capture_review_inventory_with_local(&project_identity(&scope), 7, false)
+        .await
+        .unwrap();
     let ReviewCaptureOutcome::Captured(capture) = outcome else {
         panic!("a head that moved since the cache was synchronised must still capture");
     };
@@ -315,7 +288,7 @@ async fn gitlab_captures_a_moved_head_through_the_selected_version_diffs() {
 
 #[tokio::test]
 async fn github_rejects_a_same_file_inventory_when_the_head_changes_before_the_final_read() {
-    let scope = github_scope();
+    let scope = cloud_scope(ProviderKind::GitHub, "1");
     let transport = ScriptedTransport::new(vec![
         response(github_repository()),
         response(github_pull(1, HEAD)),
@@ -324,8 +297,10 @@ async fn github_rejects_a_same_file_inventory_when_the_head_changes_before_the_f
         response(github_pull(1, MOVED_HEAD)),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome =
-        adapter.capture_review_inventory_with_local(&repository(&scope), 7, false).await.unwrap();
+    let outcome = adapter
+        .capture_review_inventory_with_local(&project_identity(&scope), 7, false)
+        .await
+        .unwrap();
     assert!(matches!(
         outcome,
         ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::ChangedDuringCapture { .. })
@@ -335,7 +310,7 @@ async fn github_rejects_a_same_file_inventory_when_the_head_changes_before_the_f
 
 #[tokio::test]
 async fn github_rejects_a_same_head_retarget_before_returning_the_capture() {
-    let scope = github_scope();
+    let scope = cloud_scope(ProviderKind::GitHub, "1");
     let mut retargeted = github_pull(1, HEAD);
     retargeted["base"]["ref"] = Value::String("release".to_owned());
     let transport = ScriptedTransport::new(vec![
@@ -346,8 +321,10 @@ async fn github_rejects_a_same_head_retarget_before_returning_the_capture() {
         response(retargeted),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome =
-        adapter.capture_review_inventory_with_local(&repository(&scope), 7, false).await.unwrap();
+    let outcome = adapter
+        .capture_review_inventory_with_local(&project_identity(&scope), 7, false)
+        .await
+        .unwrap();
     assert!(matches!(
         outcome,
         ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::ChangedDuringCapture { .. })
@@ -357,7 +334,7 @@ async fn github_rejects_a_same_head_retarget_before_returning_the_capture() {
 
 #[tokio::test]
 async fn github_rejects_duplicate_provider_paths() {
-    let scope = github_scope();
+    let scope = cloud_scope(ProviderKind::GitHub, "1");
     let transport = ScriptedTransport::new(vec![
         response(github_repository()),
         response(github_pull(2, HEAD)),
@@ -366,8 +343,10 @@ async fn github_rejects_duplicate_provider_paths() {
         response(github_pull(2, HEAD)),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome =
-        adapter.capture_review_inventory_with_local(&repository(&scope), 7, false).await.unwrap();
+    let outcome = adapter
+        .capture_review_inventory_with_local(&project_identity(&scope), 7, false)
+        .await
+        .unwrap();
     assert_eq!(
         outcome,
         ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::DuplicatePath {
@@ -379,7 +358,7 @@ async fn github_rejects_duplicate_provider_paths() {
 
 #[tokio::test]
 async fn gitlab_requires_a_diff_base_bound_to_the_captured_head_and_retains_collapsed_coverage() {
-    let scope = gitlab_scope();
+    let scope = cloud_scope(ProviderKind::GitLab, "1");
     let transport = ScriptedTransport::new(vec![
         response(gitlab_merge("1", HEAD, HEAD)),
         response(gitlab_branch()),
@@ -390,8 +369,10 @@ async fn gitlab_requires_a_diff_base_bound_to_the_captured_head_and_retains_coll
         response(json!([gitlab_version()])),
     ]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome =
-        adapter.capture_review_inventory_with_local(&repository(&scope), 7, false).await.unwrap();
+    let outcome = adapter
+        .capture_review_inventory_with_local(&project_identity(&scope), 7, false)
+        .await
+        .unwrap();
     let ReviewCaptureOutcome::Captured(capture) = outcome else {
         panic!("the bound GitLab diff base must capture");
     };
@@ -405,7 +386,7 @@ async fn gitlab_requires_a_diff_base_bound_to_the_captured_head_and_retains_coll
         GitlabAdapter::new(client(scope.clone(), mismatch_transport.clone())).unwrap();
     assert!(
         mismatch_adapter
-            .capture_review_inventory_with_local(&repository(&scope), 7, false)
+            .capture_review_inventory_with_local(&project_identity(&scope), 7, false)
             .await
             .is_err()
     );
@@ -414,7 +395,7 @@ async fn gitlab_requires_a_diff_base_bound_to_the_captured_head_and_retains_coll
 
 #[tokio::test]
 async fn gitlab_rejects_target_tip_movement_after_the_selected_version_is_collected() {
-    let scope = gitlab_scope();
+    let scope = cloud_scope(ProviderKind::GitLab, "1");
     let moved_target = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
     let transport = ScriptedTransport::new(vec![
         response(gitlab_merge("1", HEAD, HEAD)),
@@ -426,8 +407,10 @@ async fn gitlab_rejects_target_tip_movement_after_the_selected_version_is_collec
         response(json!([gitlab_version()])),
     ]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome =
-        adapter.capture_review_inventory_with_local(&repository(&scope), 7, false).await.unwrap();
+    let outcome = adapter
+        .capture_review_inventory_with_local(&project_identity(&scope), 7, false)
+        .await
+        .unwrap();
     assert!(matches!(
         outcome,
         ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::ChangedDuringCapture { .. })
@@ -437,7 +420,7 @@ async fn gitlab_rejects_target_tip_movement_after_the_selected_version_is_collec
 
 #[tokio::test]
 async fn gitlab_refuses_a_selected_version_marked_overflow() {
-    let scope = gitlab_scope();
+    let scope = cloud_scope(ProviderKind::GitLab, "1");
     let mut overflow_version =
         gitlab_version_response(json!([gitlab_file("src/main.rs", false, false)]));
     overflow_version["overflow"] = Value::Bool(true);
@@ -451,8 +434,10 @@ async fn gitlab_refuses_a_selected_version_marked_overflow() {
         response(json!([gitlab_version()])),
     ]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome =
-        adapter.capture_review_inventory_with_local(&repository(&scope), 7, false).await.unwrap();
+    let outcome = adapter
+        .capture_review_inventory_with_local(&project_identity(&scope), 7, false)
+        .await
+        .unwrap();
     let ReviewCaptureOutcome::Captured(capture) = outcome else {
         panic!("fenced truncation expected")
     };

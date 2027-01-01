@@ -1,4 +1,4 @@
-use super::support::{ScriptedTransport, instance, response};
+use super::support::{ScriptedTransport, empty_reply, instance, project_identity, response};
 
 #[path = "fixtures/repository_issues_page.rs"]
 mod repository_issues_page;
@@ -33,7 +33,7 @@ use providers::{
 };
 use reqwest::{
     Method, Request, StatusCode, Url,
-    header::{HeaderMap, HeaderName, HeaderValue},
+    header::{HeaderMap, HeaderValue},
 };
 use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Error};
@@ -67,16 +67,6 @@ fn review_lock_dir() -> &'static Path {
     DIRECTORY.get_or_init(|| tempfile::tempdir().unwrap()).path()
 }
 
-fn response_with(status: StatusCode, pairs: &[(&str, &str)]) -> TransportResult {
-    let mut headers = HeaderMap::new();
-    for (name, value) in pairs {
-        headers.insert(
-            HeaderName::from_bytes(name.as_bytes()).unwrap(),
-            HeaderValue::from_str(value).unwrap(),
-        );
-    }
-    Ok(HttpResponse { status, headers, body: serde_json::to_vec(&json!({})).unwrap() })
-}
 fn account_scope(kind: ProviderKind, deployment: Deployment, account: &str) -> AccountScope {
     AccountScope::new(instance(kind, deployment), AccountId::new(account).unwrap())
 }
@@ -86,13 +76,6 @@ fn client<T: HttpTransport + 'static>(scope: AccountScope, transport: Arc<T>) ->
         transport,
         AuthScheme::default_for(scope.instance().kind()),
         SECRET,
-    )
-}
-fn identity(scope: &AccountScope) -> RepositoryIdentity {
-    RepositoryIdentity::new(
-        scope.clone(),
-        RemoteRepositoryId::from_number(42),
-        RepositoryLocator::parse("group/project").unwrap(),
     )
 }
 fn github_repository(instance: &ProviderInstance) -> Value {
@@ -160,13 +143,13 @@ async fn github_commit_pull_requests_bounds_and_validates_the_small_read() {
             .unwrap(),
         }),
         response(github_repository(scope.instance())),
-        response_with(StatusCode::FORBIDDEN, &[]),
-        response_with(StatusCode::NOT_FOUND, &[]),
-        response_with(StatusCode::NOT_FOUND, &[]),
-        response_with(StatusCode::METHOD_NOT_ALLOWED, &[]),
+        empty_reply(StatusCode::FORBIDDEN, &[]),
+        empty_reply(StatusCode::NOT_FOUND, &[]),
+        empty_reply(StatusCode::NOT_FOUND, &[]),
+        empty_reply(StatusCode::METHOD_NOT_ALLOWED, &[]),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let repository = identity(&scope);
+    let repository = project_identity(&scope);
     assert!(adapter.commit_pull_requests(&repository, "abc1234").await.is_err());
     transport.assert_zero_requests();
     assert_commit_pull_request_pair(adapter.commit_pull_requests(&repository, HEAD).await.unwrap());
@@ -215,17 +198,17 @@ async fn gitlab_commit_pull_requests_bounds_and_validates_the_small_read() {
         response(json!(vec![pair[0].clone(); 11])),
         response(bad_url),
         response(json!({"merge_requests":pair})),
-        response_with(StatusCode::NOT_FOUND, &[]),
+        empty_reply(StatusCode::NOT_FOUND, &[]),
         response(json!({"id":42,"path_with_namespace":"group/project","name":"project",
             "web_url":"https://gitlab.com/group/project","default_branch":"main",
             "forked_from_project":null})),
-        response_with(StatusCode::UNAUTHORIZED, &[]),
-        response_with(StatusCode::NOT_FOUND, &[]),
-        response_with(StatusCode::NOT_FOUND, &[]),
-        response_with(StatusCode::METHOD_NOT_ALLOWED, &[]),
+        empty_reply(StatusCode::UNAUTHORIZED, &[]),
+        empty_reply(StatusCode::NOT_FOUND, &[]),
+        empty_reply(StatusCode::NOT_FOUND, &[]),
+        empty_reply(StatusCode::METHOD_NOT_ALLOWED, &[]),
     ]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let repository = identity(&scope);
+    let repository = project_identity(&scope);
     assert!(adapter.commit_pull_requests(&repository, "main").await.is_err());
     transport.assert_zero_requests();
     assert_commit_pull_request_pair(adapter.commit_pull_requests(&repository, HEAD).await.unwrap());
@@ -273,16 +256,16 @@ async fn forgejo_commit_pull_requests_reports_unsupported_and_validates_input() 
     let transport = ScriptedTransport::new(Vec::new());
     let adapter = ForgejoAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     assert!(matches!(
-        adapter.commit_pull_requests(&identity(&scope), HEAD).await.unwrap(),
+        adapter.commit_pull_requests(&project_identity(&scope), HEAD).await.unwrap(),
         CapabilityOutcome::Unavailable { capability: Capability::CommitPullRequests, .. }
     ));
     assert!(matches!(
-        adapter.commit_pull_requests(&identity(&scope), "HEAD").await,
+        adapter.commit_pull_requests(&project_identity(&scope), "HEAD").await,
         Err(Error::Validation { .. })
     ));
     let foreign = account_scope(ProviderKind::Forgejo, Deployment::Cloud, "2");
     assert!(matches!(
-        adapter.commit_pull_requests(&identity(&foreign), HEAD).await,
+        adapter.commit_pull_requests(&project_identity(&foreign), HEAD).await,
         Err(Error::Validation { .. })
     ));
     transport.assert_zero_requests();
@@ -307,7 +290,7 @@ async fn github_number_classifies_a_pull_request_before_reading_its_detail() {
             response(github_pull(scope.instance())),
         ]);
         let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-        let repository = identity(&scope);
+        let repository = project_identity(&scope);
         assert!(adapter.reference_issue(&repository, 7).await.unwrap().is_none());
         let pull = adapter.change_request(&repository, 7).await.unwrap();
         assert_eq!(pull.number, 7);
@@ -332,7 +315,7 @@ async fn a_reader_is_offered_assignable_users_not_the_refused_collaborators() {
             "nodes":[{"login":"octo","name":null}]}}}})),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let offered = adapter.assignable_reviewers(&identity(&scope), "oc").await.unwrap();
+    let offered = adapter.assignable_reviewers(&project_identity(&scope), "oc").await.unwrap();
     assert_eq!(offered.iter().map(|user| user.login.as_str()).collect::<Vec<_>>(), ["octo"]);
     transport.assert_exhausted(2);
 }
@@ -359,14 +342,14 @@ async fn github_cloud_issue_pages_follow_the_end_cursor_and_reject_foreign_curso
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
 
     let first = adapter
-        .list_issues(&identity(&scope), PageCursor::First, ProviderIssueState::Open)
+        .list_issues(&project_identity(&scope), PageCursor::First, ProviderIssueState::Open)
         .await
         .unwrap();
     assert_eq!(first.items.len(), 1);
     let cursor = first.next.as_ref().expect("the end cursor must produce a next page");
     let second = adapter
         .list_issues(
-            &identity(&scope),
+            &project_identity(&scope),
             PageCursor::from_next(cursor.as_str()).unwrap(),
             ProviderIssueState::Open,
         )
@@ -378,7 +361,7 @@ async fn github_cloud_issue_pages_follow_the_end_cursor_and_reject_foreign_curso
     let foreign = cursor.as_str().replace("repository=42", "repository=43");
     let refused = adapter
         .list_issues(
-            &identity(&scope),
+            &project_identity(&scope),
             PageCursor::from_next(&foreign).unwrap(),
             ProviderIssueState::Open,
         )
@@ -482,7 +465,7 @@ fn explicit_instances_accounts_and_stable_repository_ids_are_isolated() {
         .collect();
     assert_eq!(scopes.len(), 8);
     for (index, left) in scopes.iter().enumerate() {
-        let repository = identity(left);
+        let repository = project_identity(left);
         let renamed = RepositoryIdentity::new(
             repository.scope().clone(),
             repository.remote_id().clone(),
@@ -492,7 +475,7 @@ fn explicit_instances_accounts_and_stable_repository_ids_are_isolated() {
         assert_eq!(repository.remote_id(), renamed.remote_id());
         for (other, right) in scopes.iter().enumerate() {
             assert_eq!(left != right, index != other);
-            let other_repository = identity(right);
+            let other_repository = project_identity(right);
             assert_eq!(
                 (repository.scope(), repository.remote_id())
                     == (other_repository.scope(), other_repository.remote_id()),
@@ -609,7 +592,8 @@ async fn github_files_follow_canonical_repository_id_links_without_relaxing_scop
             }
             let transport = ScriptedTransport::new(replies);
             let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-            let first = adapter.changed_files(&identity(&scope), 7, PageCursor::First).await;
+            let first =
+                adapter.changed_files(&project_identity(&scope), 7, PageCursor::First).await;
             if linked_id == 43 {
                 assert!(first.is_err());
                 transport.assert_exhausted(2);
@@ -617,8 +601,10 @@ async fn github_files_follow_canonical_repository_id_links_without_relaxing_scop
             }
             let first = first.unwrap();
             assert_eq!(first.items.len(), 1);
-            let second =
-                adapter.changed_files(&identity(&scope), 7, first.cursor().unwrap()).await.unwrap();
+            let second = adapter
+                .changed_files(&project_identity(&scope), 7, first.cursor().unwrap())
+                .await
+                .unwrap();
             assert_eq!(second.items.len(), 1);
             assert!(second.next.is_none());
             let paths: Vec<_> =
@@ -651,7 +637,7 @@ async fn recreated_enterprise_repository_is_rejected_before_cached_file_path_is_
         response(recreated),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let repository = identity(&scope);
+    let repository = project_identity(&scope);
     assert!(adapter.changed_files(&repository, 7, PageCursor::First).await.is_ok());
     assert!(adapter.changed_files(&repository, 7, PageCursor::First).await.is_err());
     transport.assert_exhausted(3);
@@ -667,7 +653,7 @@ async fn gitlab_cloud_and_self_managed_use_project_id_and_local_mr_iid() {
         let scope = account_scope(ProviderKind::GitLab, deployment, "1");
         let transport = ScriptedTransport::new(vec![response(gitlab_merge(scope.instance()))]);
         let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-        let merge = adapter.change_request(&identity(&scope), 7).await.unwrap();
+        let merge = adapter.change_request(&project_identity(&scope), 7).await.unwrap();
         assert_eq!(merge.id, "900");
         assert_eq!(merge.number, 7);
         assert!(merge.from_fork);
@@ -685,7 +671,7 @@ async fn foreign_account_repository_is_rejected_before_transport_is_called() {
     let foreign = account_scope(ProviderKind::GitLab, Deployment::Cloud, "2");
     assert_ne!(own, foreign);
     let adapter = GitlabAdapter::new(client(own, transport.clone())).unwrap();
-    assert!(adapter.change_request(&identity(&foreign), 7).await.is_err());
+    assert!(adapter.change_request(&project_identity(&foreign), 7).await.is_err());
     assert_eq!(transport.requests.lock().unwrap().len(), 0);
 }
 
@@ -711,7 +697,7 @@ async fn gitlab_offers_to_go_past_the_train_only_where_the_project_allows_it() {
         ]);
         let adapter = GitlabAdapter::new(client(scope.clone(), transport)).unwrap();
 
-        let options = adapter.merge_options(&identity(&scope), 7, HEAD).await.unwrap();
+        let options = adapter.merge_options(&project_identity(&scope), 7, HEAD).await.unwrap();
 
         assert_eq!(options.past_train, allowed, "{enforcement} {level}");
     }
@@ -731,7 +717,7 @@ async fn github_review_head_changes_prevent_submission() {
         commit_oid: Some(BASE.into()),
         comments: Vec::new(),
     };
-    assert!(adapter.submit_review(&identity(&scope), 7, BASE, draft).await.is_err());
+    assert!(adapter.submit_review(&project_identity(&scope), 7, BASE, draft).await.is_err());
     transport.assert_exhausted(2);
     let requests = transport.requests.lock().unwrap();
     assert!(requests.iter().all(|request| request.method() == Method::GET));
@@ -753,7 +739,7 @@ async fn a_single_sign_on_demand_offers_only_an_address_on_github_or_the_connect
         let transport = ScriptedTransport::new(vec![
             response(github_repository(scope.instance())),
             response(github_pull(scope.instance())),
-            response_with(StatusCode::FORBIDDEN, &[("x-github-sso", header)]),
+            empty_reply(StatusCode::FORBIDDEN, &[("x-github-sso", header)]),
         ]);
         let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
         let draft = ReviewDraft {
@@ -762,7 +748,8 @@ async fn a_single_sign_on_demand_offers_only_an_address_on_github_or_the_connect
             commit_oid: Some(HEAD.into()),
             comments: Vec::new(),
         };
-        let error = adapter.submit_review(&identity(&scope), 7, HEAD, draft).await.unwrap_err();
+        let error =
+            adapter.submit_review(&project_identity(&scope), 7, HEAD, draft).await.unwrap_err();
         let Error::Dispatch { source, .. } = error else {
             panic!("{header}: not a dispatched refusal");
         };
@@ -810,7 +797,7 @@ async fn github_review_submission_is_pinned_to_the_inspected_head() {
             body: "note".into(),
         }],
     };
-    let result = adapter.submit_review(&identity(&scope), 7, HEAD, draft).await.unwrap();
+    let result = adapter.submit_review(&project_identity(&scope), 7, HEAD, draft).await.unwrap();
     assert!(matches!(result, WriteOutcome::Confirmed(_)));
     transport.assert_exhausted(3);
     let requests = transport.requests.lock().unwrap();
@@ -850,7 +837,7 @@ async fn ghes_fork_pr_diff_review_checks_and_submission_use_documented_paths() {
         response(github_review()),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let identity = identity(&scope);
+    let identity = project_identity(&scope);
     let listed = adapter.list_change_requests(&identity, PageCursor::First).await.unwrap();
     assert_eq!(listed.items.len(), 1);
     assert!(listed.items[0].from_fork);
@@ -945,14 +932,14 @@ async fn a_write_that_was_sent_without_a_conclusive_answer_is_uncertain_and_neve
             "timed out after the request was sent",
             Err(TransportFault::new(ConnectionFailure::Timeout)),
         ),
-        ("answered with an inconclusive server error", response_with(StatusCode::BAD_GATEWAY, &[])),
+        ("answered with an inconclusive server error", empty_reply(StatusCode::BAD_GATEWAY, &[])),
         (
             "failed with an unclassified transport error",
             Err(TransportFault::new(ConnectionFailure::Unclassified)),
         ),
         (
             "was answered 503 with a Retry-After the caller cannot safely repeat",
-            response_with(StatusCode::SERVICE_UNAVAILABLE, &[("retry-after", "30")]),
+            empty_reply(StatusCode::SERVICE_UNAVAILABLE, &[("retry-after", "30")]),
         ),
     ];
     let mut labels: Vec<&str> = cases.iter().map(|(label, _)| *label).collect();
@@ -1030,7 +1017,7 @@ async fn gitlab_ce_approval_submission_confirms_without_enterprise_fields() {
     let transport = ScriptedTransport::new(vec![response(approval)]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     assert!(matches!(
-        adapter.approve(&identity(&scope), 7, HEAD).await.unwrap(),
+        adapter.approve(&project_identity(&scope), 7, HEAD).await.unwrap(),
         WriteOutcome::Confirmed(_)
     ));
     transport.assert_exhausted(1);
@@ -1047,7 +1034,7 @@ async fn gitlab_approval_requires_the_authenticated_approver_in_response() {
     let transport = ScriptedTransport::new(vec![response(approval)]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     assert!(matches!(
-        adapter.approve(&identity(&scope), 7, HEAD).await.unwrap(),
+        adapter.approve(&project_identity(&scope), 7, HEAD).await.unwrap(),
         WriteOutcome::Uncertain { .. }
     ));
     transport.assert_exhausted(1);
@@ -1194,7 +1181,7 @@ async fn publish_inline_review(
         .unwrap()
         .publish_review_notes(
             review_lock_dir(),
-            &identity(scope),
+            &project_identity(scope),
             7,
             HEAD,
             vec![gitlab_renamed_inline_note()],
@@ -1363,7 +1350,7 @@ async fn gitlab_review_submission_process_child() {
         assert_review_store_lock_contended(&directory);
         fs::write(review_event_path(&directory, "lock-contended", &role), "").unwrap();
     }
-    let repository = identity(&scope);
+    let repository = project_identity(&scope);
     let outcome = adapter
         .publish_review_notes(
             &directory,
@@ -1777,11 +1764,11 @@ async fn github_job_log_success_follows_redirect_and_strips_ansi_escapes() {
     let signed = "https://productionresultssa.blob.core.windows.net/logs/42.txt?sig=abc";
     let transport = ScriptedTransport::new(vec![
         response(github_repository(instance)),
-        response_with(StatusCode::FOUND, &[("location", signed)]),
+        empty_reply(StatusCode::FOUND, &[("location", signed)]),
         text_response(StatusCode::OK, "\x1b[31mline one\x1b[0m\nline two\n"),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.job_log(&identity(&scope), "77", None).await.unwrap();
+    let outcome = adapter.job_log(&project_identity(&scope), "77", None).await.unwrap();
     let CapabilityOutcome::Available(log) = outcome else {
         panic!("job logs must be available for this fixture");
     };
@@ -1805,7 +1792,7 @@ async fn a_job_log_the_provider_deleted_is_unavailable() {
         text_response(StatusCode::GONE, ""),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.job_log(&identity(&scope), "77", None).await.unwrap();
+    let outcome = adapter.job_log(&project_identity(&scope), "77", None).await.unwrap();
     assert!(matches!(outcome, CapabilityOutcome::Unavailable { .. }));
     transport.assert_exhausted(2);
 }
@@ -1818,7 +1805,7 @@ async fn gitlab_job_log_success_reads_trace_and_keeps_sgr_colour() {
         "\x1b[31mline one\x1b[0m\nline two\n",
     )]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.job_log(&identity(&scope), "77", None).await.unwrap();
+    let outcome = adapter.job_log(&project_identity(&scope), "77", None).await.unwrap();
     let CapabilityOutcome::Available(log) = outcome else {
         panic!("job logs must be available for this fixture");
     };
@@ -1835,7 +1822,7 @@ async fn gitlab_renamed_project_is_found_by_id_after_a_permanent_redirect_that_i
     let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
     let redirect_target = "https://evil.test/api/v4/projects/stolen";
     let transport = ScriptedTransport::new(vec![
-        response_with(StatusCode::MOVED_PERMANENTLY, &[("location", redirect_target)]),
+        empty_reply(StatusCode::MOVED_PERMANENTLY, &[("location", redirect_target)]),
         response(json!({
             "id": 42,
             "path_with_namespace": "group/subgroup/renamed",
@@ -1902,7 +1889,7 @@ mod github_merge_controls {
         let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
         let transport = ScriptedTransport::new(replies.into_iter().map(response).collect());
         let github = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-        (github, identity(&scope), transport)
+        (github, project_identity(&scope), transport)
     }
 
     #[tokio::test]
@@ -2236,7 +2223,10 @@ mod github_merge_controls {
         let transport = ScriptedTransport::new(Vec::new());
         let gitlab = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
         assert!(
-            gitlab.pull_request_action(&identity(&scope), 7, HEAD, &Action::Dequeue).await.is_err()
+            gitlab
+                .pull_request_action(&project_identity(&scope), 7, HEAD, &Action::Dequeue)
+                .await
+                .is_err()
         );
         assert_eq!(transport.requests.lock().unwrap().len(), 0);
     }
@@ -2265,7 +2255,7 @@ async fn github_description_images_keep_their_full_resolution() {
     let source = DescriptionImage::Blob(
         BlobImage::parse("https://github.com/group/project/blob/main/big.png", None).unwrap(),
     );
-    let bytes = github.description_image(&identity(&scope), &source).await.unwrap();
+    let bytes = github.description_image(&project_identity(&scope), &source).await.unwrap();
     let decoded = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (WIDTH, HEIGHT));
 }
@@ -2289,7 +2279,7 @@ async fn github_description_blobs_use_scoped_raw_bytes_and_never_forward_credent
         assert!(BlobImage::parse(url, None).is_none(), "{url}");
     }
     let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
-    let repository = identity(&scope);
+    let repository = project_identity(&scope);
     let mut buffer = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgba8(3, 2).write_to(&mut buffer, image::ImageFormat::Png).unwrap();
     let png = buffer.into_inner();
@@ -2300,7 +2290,7 @@ async fn github_description_blobs_use_scoped_raw_bytes_and_never_forward_credent
         response(github_repository(scope.instance())),
         image_response(),
         image_response(),
-        response_with(StatusCode::FOUND, &[("location", "https://external.example/file.png")]),
+        empty_reply(StatusCode::FOUND, &[("location", "https://external.example/file.png")]),
         response(json!({"error":"not an image"})),
     ]);
     let github = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
@@ -2402,7 +2392,7 @@ async fn forgejo_reads_the_last_review_when_the_server_serves_fewer_rows_than_as
     let transport = ScriptedTransport::new(replies);
     let adapter = ForgejoAdapter::new(client(scope.clone(), transport.clone())).unwrap();
 
-    let decision = adapter.review_decision(&identity(&scope), 7).await.unwrap();
+    let decision = adapter.review_decision(&project_identity(&scope), 7).await.unwrap();
 
     assert_eq!(decision, Some(PullRequestReviewDecision::ChangesRequested));
     transport.assert_exhausted(4);
@@ -2421,7 +2411,7 @@ async fn forgejo_token_stays_on_the_web_origin_and_never_follows_a_redirect() {
     assert!(ForgejoAdapter::new(client(split, unused.clone())).is_err());
     assert!(unused.requests.lock().unwrap().is_empty());
 
-    let transport = ScriptedTransport::new(vec![response_with(
+    let transport = ScriptedTransport::new(vec![empty_reply(
         StatusCode::FOUND,
         &[("location", "https://collector.test/api/v1/user")],
     )]);
@@ -2501,7 +2491,7 @@ async fn forgejo_file_read_refuses_a_head_that_moved_between_the_diff_and_the_fi
         response(after_pull),
     ]);
     let adapter = ForgejoAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let repository = identity(&scope);
+    let repository = project_identity(&scope);
     let outcome = adapter.changed_files(&repository, 7, PageCursor::First).await;
     assert!(matches!(outcome, Err(Error::ReviewHeadChanged { .. })));
     transport.assert_exhausted(7);
@@ -2547,7 +2537,7 @@ async fn gitlab_head_pipeline(
     let expected = replies.len();
     let transport = ScriptedTransport::new(replies);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let found = adapter.head_pipeline(&identity(&scope), 7, HEAD).await.unwrap();
+    let found = adapter.head_pipeline(&project_identity(&scope), 7, HEAD).await.unwrap();
     transport.assert_exhausted(expected);
     found
 }
@@ -2579,7 +2569,7 @@ async fn a_gitlab_merge_counts_as_scheduled_unless_the_provider_says_it_is_not()
         let project = response(json!({"squash_option":"never"}));
         let transport = ScriptedTransport::new(vec![project, response(merge)]);
         let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-        let standing = adapter.change_standing(&identity(&scope), 7).await.unwrap();
+        let standing = adapter.change_standing(&project_identity(&scope), 7).await.unwrap();
         assert_eq!(standing.auto_merge, scheduled, "{answer:?}");
         transport.assert_exhausted(2);
     }
@@ -2615,7 +2605,7 @@ async fn forgejo_scheduled(events: &[&str], cut_off: bool) -> bool {
     let expected = replies.len();
     let transport = ScriptedTransport::new(replies);
     let adapter = ForgejoAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let standing = adapter.change_standing(&identity(&scope), 7).await.unwrap();
+    let standing = adapter.change_standing(&project_identity(&scope), 7).await.unwrap();
     transport.assert_exhausted(expected);
     standing.auto_merge
 }
@@ -2654,7 +2644,14 @@ async fn gitlab_refuses_a_description_that_would_run_a_command_before_sending() 
     let adapter =
         gitlab::GitlabAdapter::new(client(scope.clone(), Arc::clone(&transport))).unwrap();
     let created = adapter
-        .create_change_request(&identity(&scope), "topic", "main", "Title", "text\n/merge", false)
+        .create_change_request(
+            &project_identity(&scope),
+            "topic",
+            "main",
+            "Title",
+            "text\n/merge",
+            false,
+        )
         .await;
     assert!(created.is_err(), "{created:?}");
     transport.assert_zero_requests();

@@ -1,12 +1,25 @@
 use providers::contract::identity::{
-    AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind,
+    AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId,
+    RepositoryIdentity, RepositoryLocator,
 };
 use providers::transport::origin::InstanceOrigin;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
+use openssl::{
+    asn1::Asn1Time,
+    bn::BigNum,
+    ec::{EcGroup, EcKey},
+    hash::MessageDigest,
+    nid::Nid,
+    pkey::PKey,
+    ssl::{SslAcceptor, SslMethod},
+    x509::extension::{BasicConstraints, SubjectAlternativeName},
+    x509::{X509, X509NameBuilder},
+};
 use providers::transport::{HttpTransport, ResponseFuture, TransportResult};
-use reqwest::Request;
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use reqwest::{Request, StatusCode};
 use serde_json::Value;
 
 pub(super) struct ScriptedTransport {
@@ -150,4 +163,69 @@ pub(super) fn instance(kind: ProviderKind, deployment: Deployment) -> ProviderIn
 
 pub(super) fn cloud_scope(kind: ProviderKind, account: &str) -> AccountScope {
     AccountScope::new(instance(kind, Deployment::Cloud), AccountId::new(account).unwrap())
+}
+
+pub(super) fn project_identity(scope: &AccountScope) -> RepositoryIdentity {
+    RepositoryIdentity::new(
+        scope.clone(),
+        RemoteRepositoryId::from_number(42),
+        RepositoryLocator::parse("group/project").unwrap(),
+    )
+}
+
+pub(super) fn empty_reply(status: StatusCode, pairs: &[(&str, &str)]) -> TransportResult {
+    text_reply(status, "{}", pairs)
+}
+
+pub(super) fn text_reply(
+    status: StatusCode,
+    body: &str,
+    pairs: &[(&str, &str)],
+) -> TransportResult {
+    let mut headers = HeaderMap::new();
+    for (name, value) in pairs {
+        headers.append(
+            HeaderName::from_bytes(name.as_bytes()).unwrap(),
+            HeaderValue::from_str(value).unwrap(),
+        );
+    }
+    Ok(providers::transport::HttpResponse { status, headers, body: body.as_bytes().to_vec() })
+}
+
+pub(super) fn certificate(expired: bool) -> (SslAcceptor, Vec<u8>) {
+    let key = PKey::from_ec_key(
+        EcKey::generate(&EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap()).unwrap(),
+    )
+    .unwrap();
+    let mut name = X509NameBuilder::new().unwrap();
+    name.append_entry_by_text("CN", "localhost").unwrap();
+    let name = name.build();
+    let mut certificate = X509::builder().unwrap();
+    certificate.set_version(2).unwrap();
+    certificate
+        .set_serial_number(&BigNum::from_u32(1).unwrap().to_asn1_integer().unwrap())
+        .unwrap();
+    certificate.set_subject_name(&name).unwrap();
+    certificate.set_issuer_name(&name).unwrap();
+    certificate.set_pubkey(&key).unwrap();
+    if expired {
+        certificate.set_not_before(&Asn1Time::from_unix(1).unwrap()).unwrap();
+        certificate.set_not_after(&Asn1Time::from_unix(2).unwrap()).unwrap();
+    } else {
+        certificate.set_not_before(&Asn1Time::days_from_now(0).unwrap()).unwrap();
+        certificate.set_not_after(&Asn1Time::days_from_now(1).unwrap()).unwrap();
+    }
+    certificate.append_extension(BasicConstraints::new().critical().ca().build().unwrap()).unwrap();
+    let names = SubjectAlternativeName::new()
+        .dns("localhost")
+        .build(&certificate.x509v3_context(None, None))
+        .unwrap();
+    certificate.append_extension(names).unwrap();
+    certificate.sign(&key, MessageDigest::sha256()).unwrap();
+    let certificate = certificate.build();
+    let mut acceptor = SslAcceptor::mozilla_intermediate(SslMethod::tls_server()).unwrap();
+    acceptor.set_certificate(&certificate).unwrap();
+    acceptor.set_private_key(&key).unwrap();
+    acceptor.check_private_key().unwrap();
+    (acceptor.build(), certificate.to_pem().unwrap())
 }

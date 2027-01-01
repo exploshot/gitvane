@@ -142,6 +142,23 @@ fn helper_script(directory: &Path, body: &str) -> std::path::PathBuf {
     script
 }
 
+fn helper_source(directory: &Path, body: &str) -> GitConfigCredentialSource {
+    let repository = git2::Repository::init(directory.join("repository")).unwrap();
+    configure_helper(&repository, &helper_script(directory, body));
+    GitConfigCredentialSource::with_interaction(repository.workdir().unwrap().to_path_buf(), false)
+}
+
+fn refusal(
+    source: &GitConfigCredentialSource,
+    request: &CredentialRequest,
+    accepted: &str,
+) -> shared_errors::Error {
+    match source.credential(request) {
+        Ok(_) => panic!("{accepted}"),
+        Err(error) => error,
+    }
+}
+
 #[test]
 fn configured_helper_fills_and_receives_approve_and_reject() {
     let temp = tempfile::tempdir().unwrap();
@@ -179,22 +196,13 @@ fn configured_helper_fills_and_receives_approve_and_reject() {
 fn helper_with_mismatched_host_is_refused_without_disclosing_secret() {
     let temp = tempfile::tempdir().unwrap();
     isolated_environment!(temp.path());
-    let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
-    let script = helper_script(
+    let source = helper_source(
         temp.path(),
         &format!(
             "#!/bin/sh\nif [ \"$1\" = get ]; then printf 'protocol=https\\nhost=other.test\\nusername=fixture-user\\npassword={SECRET}\\n'; fi\n"
         ),
     );
-    configure_helper(&repository, &script);
-    let source = GitConfigCredentialSource::with_interaction(
-        repository.workdir().unwrap().to_path_buf(),
-        false,
-    );
-    let error = match source.credential(&request()) {
-        Ok(_) => panic!("mismatched host credential was accepted"),
-        Err(error) => error,
-    };
+    let error = refusal(&source, &request(), "mismatched host credential was accepted");
     assert!(!error.to_string().contains(SECRET));
 }
 
@@ -202,17 +210,8 @@ fn helper_with_mismatched_host_is_refused_without_disclosing_secret() {
 fn noninteractive_missing_credential_returns_promptly_with_typed_error() {
     let temp = tempfile::tempdir().unwrap();
     isolated_environment!(temp.path());
-    let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
-    let script = helper_script(temp.path(), "#!/bin/sh\nexit 0\n");
-    configure_helper(&repository, &script);
-    let source = GitConfigCredentialSource::with_interaction(
-        repository.workdir().unwrap().to_path_buf(),
-        false,
-    );
-    let error = match source.credential(&request()) {
-        Ok(_) => panic!("missing credential was accepted"),
-        Err(error) => error,
-    };
+    let source = helper_source(temp.path(), "#!/bin/sh\nexit 0\n");
+    let error = refusal(&source, &request(), "missing credential was accepted");
     assert!(matches!(&error, shared_errors::Error::MissingCredential { .. }));
     assert_eq!(error.code(), "missing_credential");
 }
@@ -300,15 +299,9 @@ fn two_connection_push_reuses_one_fill_and_approves_once() {
 fn helper_username_must_match_url_username() {
     let temp = tempfile::tempdir().unwrap();
     isolated_environment!(temp.path());
-    let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
-    let script = helper_script(
+    let source = helper_source(
         temp.path(),
         &format!("#!/bin/sh\nprintf 'username=other-user\\npassword={SECRET}\\n'\n"),
-    );
-    configure_helper(&repository, &script);
-    let source = GitConfigCredentialSource::with_interaction(
-        repository.workdir().unwrap().to_path_buf(),
-        false,
     );
     let request = CredentialRequest::for_remote_url(
         "https://expected-user@example.test/repository.git",
@@ -317,10 +310,7 @@ fn helper_username_must_match_url_username() {
         RemoteIntent::Fetch,
     )
     .unwrap();
-    let error = match source.credential(&request) {
-        Ok(_) => panic!("mismatched username was accepted"),
-        Err(error) => error,
-    };
+    let error = refusal(&source, &request, "mismatched username was accepted");
     assert!(matches!(error, shared_errors::Error::Validation { .. }));
     assert!(!error.to_string().contains(SECRET));
 }
@@ -329,17 +319,11 @@ fn helper_username_must_match_url_username() {
 fn helper_non_default_port_must_match_authority() {
     let temp = tempfile::tempdir().unwrap();
     isolated_environment!(temp.path());
-    let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
-    let script = helper_script(
+    let source = helper_source(
         temp.path(),
         &format!(
             "#!/bin/sh\nprintf 'protocol=https\\nhost=example.test\\nusername=fixture-user\\npassword={SECRET}\\n'\n"
         ),
-    );
-    configure_helper(&repository, &script);
-    let source = GitConfigCredentialSource::with_interaction(
-        repository.workdir().unwrap().to_path_buf(),
-        false,
     );
     let request = CredentialRequest::for_remote_url(
         "https://example.test:8443/repository.git",
@@ -348,10 +332,7 @@ fn helper_non_default_port_must_match_authority() {
         RemoteIntent::Fetch,
     )
     .unwrap();
-    let error = match source.credential(&request) {
-        Ok(_) => panic!("mismatched port was accepted"),
-        Err(error) => error,
-    };
+    let error = refusal(&source, &request, "mismatched port was accepted");
     assert!(matches!(error, shared_errors::Error::Validation { .. }));
 }
 
@@ -370,10 +351,7 @@ fn helper_output_cap_terminates_an_oversized_fill() {
         repository.workdir().unwrap().to_path_buf(),
         false,
     );
-    let error = match source.credential(&request()) {
-        Ok(_) => panic!("oversized helper output was accepted"),
-        Err(error) => error,
-    };
+    let error = refusal(&source, &request(), "oversized helper output was accepted");
     assert!(error.to_string().contains("limit"));
 }
 

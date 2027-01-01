@@ -1,4 +1,4 @@
-use super::support::{ScriptedTransport, response};
+use super::support::{ScriptedTransport, empty_reply, project_identity, response};
 
 use std::sync::Arc;
 
@@ -10,7 +10,7 @@ use providers::contract::{
 };
 use providers::transport::pagination::PageCursor;
 use providers::transport::{
-    ApiClient, HttpResponse, TransportFault, TransportResult, diagnostics::ConnectionFailure,
+    ApiClient, HttpResponse, TransportFault, diagnostics::ConnectionFailure,
 };
 use providers::{
     github::{GithubAdapter, parse_provider_stack},
@@ -18,7 +18,7 @@ use providers::{
 };
 use reqwest::{
     Method, StatusCode,
-    header::{HeaderMap, HeaderName, HeaderValue},
+    header::{HeaderMap, HeaderValue},
 };
 use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Error};
@@ -31,17 +31,6 @@ const LIVE_STACK_ORDER: [u64; 3] = [15, 12, 5];
 const LIVE_STACK_MEMBERS: [&[u64]; 3] = [&[13, 14], &[6, 7, 8, 9, 10, 11], &[2, 3, 4]];
 const DIFFERENT_NUMBER: u64 = 8;
 
-fn response_with(status: StatusCode, pairs: &[(&str, &str)]) -> TransportResult {
-    let mut headers = HeaderMap::new();
-    for (name, value) in pairs {
-        headers.insert(
-            HeaderName::from_bytes(name.as_bytes()).unwrap(),
-            HeaderValue::from_str(value).unwrap(),
-        );
-    }
-    Ok(HttpResponse { status, headers, body: serde_json::to_vec(&json!({})).unwrap() })
-}
-
 fn account_scope(kind: ProviderKind) -> AccountScope {
     super::support::cloud_scope(kind, "1")
 }
@@ -51,13 +40,6 @@ fn client(scope: AccountScope, transport: Arc<ScriptedTransport>) -> ApiClient {
         transport,
         AuthScheme::default_for(scope.instance().kind()),
         SECRET,
-    )
-}
-fn identity(scope: &AccountScope) -> RepositoryIdentity {
-    RepositoryIdentity::new(
-        scope.clone(),
-        RemoteRepositoryId::from_number(42),
-        RepositoryLocator::parse("group/project").unwrap(),
     )
 }
 fn github_repository(instance: &ProviderInstance) -> Value {
@@ -141,7 +123,8 @@ async fn github_retarget_base_confirms_after_matching_readback() {
         response(after),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.retarget_base(&identity(&scope), 7, HEAD, "develop").await.unwrap();
+    let outcome =
+        adapter.retarget_base(&project_identity(&scope), 7, HEAD, "develop").await.unwrap();
     let WriteOutcome::Confirmed(change_request) = outcome else {
         panic!("expected a confirmed retarget, got {outcome:?}");
     };
@@ -168,7 +151,8 @@ async fn github_retarget_base_readback_mismatch_is_uncertain() {
         response(unchanged),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.retarget_base(&identity(&scope), 7, HEAD, "develop").await.unwrap();
+    let outcome =
+        adapter.retarget_base(&project_identity(&scope), 7, HEAD, "develop").await.unwrap();
     assert!(matches!(outcome, WriteOutcome::Uncertain { .. }));
     transport.assert_exhausted(5);
 }
@@ -180,10 +164,10 @@ async fn github_retarget_base_conflict_is_a_definite_error_without_a_retry_loop(
     let transport = ScriptedTransport::new(vec![
         response(github_repository(scope.instance())),
         response(before),
-        response_with(StatusCode::CONFLICT, &[]),
+        empty_reply(StatusCode::CONFLICT, &[]),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    assert!(adapter.retarget_base(&identity(&scope), 7, HEAD, "develop").await.is_err());
+    assert!(adapter.retarget_base(&project_identity(&scope), 7, HEAD, "develop").await.is_err());
     transport.assert_exhausted(3);
 }
 
@@ -195,8 +179,10 @@ async fn gitlab_retarget_target_branch_confirms_after_matching_readback() {
     let transport =
         ScriptedTransport::new(vec![response(before), response(after.clone()), response(after)]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome =
-        adapter.retarget_target_branch(&identity(&scope), 7, HEAD, "develop").await.unwrap();
+    let outcome = adapter
+        .retarget_target_branch(&project_identity(&scope), 7, HEAD, "develop")
+        .await
+        .unwrap();
     let WriteOutcome::Confirmed(change_request) = outcome else {
         panic!("expected a confirmed retarget, got {outcome:?}");
     };
@@ -218,8 +204,10 @@ async fn gitlab_retarget_target_branch_head_moved_during_write_is_uncertain() {
     let transport =
         ScriptedTransport::new(vec![response(before), response(raced.clone()), response(raced)]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome =
-        adapter.retarget_target_branch(&identity(&scope), 7, HEAD, "develop").await.unwrap();
+    let outcome = adapter
+        .retarget_target_branch(&project_identity(&scope), 7, HEAD, "develop")
+        .await
+        .unwrap();
     assert!(matches!(outcome, WriteOutcome::Uncertain { .. }));
     transport.assert_exhausted(3);
 }
@@ -229,10 +217,10 @@ async fn github_list_stacks_reports_capability_absent_on_404() {
     let scope = account_scope(ProviderKind::GitHub);
     let transport = ScriptedTransport::new(vec![
         response(github_repository(scope.instance())),
-        response_with(StatusCode::NOT_FOUND, &[]),
+        empty_reply(StatusCode::NOT_FOUND, &[]),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.list_stacks(&identity(&scope), PageCursor::First).await.unwrap();
+    let outcome = adapter.list_stacks(&project_identity(&scope), PageCursor::First).await.unwrap();
     assert!(matches!(
         outcome,
         CapabilityOutcome::Unavailable { capability: Capability::NativeStacks, .. }
@@ -249,7 +237,7 @@ async fn github_create_stack_rejects_cross_fork_pull_request() {
         response(forked_pull),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let error = adapter.create_stack(&identity(&scope), &[7]).await.unwrap_err();
+    let error = adapter.create_stack(&project_identity(&scope), &[7]).await.unwrap_err();
     match error {
         Error::Dispatch { phase: DispatchPhase::PreSend, source } => {
             assert!(matches!(*source, Error::Provider { detail, .. } if detail.contains("fork")));
@@ -271,7 +259,7 @@ async fn github_create_stack_confirms_after_matching_readback() {
         response(github_stack(1, "main", vec![stack_pull_ref(7), stack_pull_ref(8)])),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.create_stack(&identity(&scope), &[7, 8]).await.unwrap();
+    let outcome = adapter.create_stack(&project_identity(&scope), &[7, 8]).await.unwrap();
     assert!(matches!(outcome, WriteOutcome::Confirmed(_)));
     transport.assert_exhausted(6);
 }
@@ -293,7 +281,7 @@ async fn github_create_stack_readback_transport_failure_is_uncertain_without_ret
         )),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.create_stack(&identity(&scope), &[7]).await.unwrap();
+    let outcome = adapter.create_stack(&project_identity(&scope), &[7]).await.unwrap();
     assert!(matches!(
         outcome,
         WriteOutcome::Uncertain { detail } if detail.contains("provider transport failed")
@@ -314,7 +302,7 @@ async fn github_add_to_stack_confirms_after_matching_readback() {
         response(github_stack(1, "main", vec![stack_pull_ref(7), stack_pull_ref(8)])),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.add_to_stack(&identity(&scope), 1, 8).await.unwrap();
+    let outcome = adapter.add_to_stack(&project_identity(&scope), 1, 8).await.unwrap();
     assert!(matches!(outcome, WriteOutcome::Confirmed(_)));
     transport.assert_exhausted(5);
     let requests = transport.requests.lock().unwrap();
@@ -332,7 +320,7 @@ async fn github_unstack_confirms_after_readback_without_the_member() {
         response(github_stack(1, "main", vec![])),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.unstack(&identity(&scope), 1, 7).await.unwrap();
+    let outcome = adapter.unstack(&project_identity(&scope), 1, 7).await.unwrap();
     assert!(matches!(outcome, WriteOutcome::Confirmed(_)));
     transport.assert_exhausted(4);
     let requests = transport.requests.lock().unwrap();
@@ -353,7 +341,7 @@ async fn github_unstack_after_missing_stack_readback(body: &[u8]) -> WriteOutcom
         }),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let outcome = adapter.unstack(&identity(&scope), 1, 7).await.unwrap();
+    let outcome = adapter.unstack(&project_identity(&scope), 1, 7).await.unwrap();
     transport.assert_exhausted(4);
     outcome
 }

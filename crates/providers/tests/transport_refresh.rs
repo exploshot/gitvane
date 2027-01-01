@@ -2,11 +2,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
-use providers::contract::identity::{
-    AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind,
-};
+use super::support::cloud_scope;
+use providers::contract::identity::ProviderKind;
 use providers::contract::time::Clock;
-use providers::transport::origin::InstanceOrigin;
+
 use providers::transport::refresh::{
     MAX_REFRESH_CONCURRENCY, MAX_REFRESH_TOPIC_BYTES, MAX_TRACKED_REFRESH_KEYS, RefreshAdmission,
     RefreshKey, RefreshLimiter, RefreshRefusal,
@@ -35,25 +34,13 @@ impl Clock for TestClock {
     }
 }
 
-fn scope(account: &str) -> AccountScope {
-    AccountScope::new(
-        ProviderInstance::new(
-            ProviderKind::GitHub,
-            Deployment::Cloud,
-            InstanceOrigin::parse("https://api.github.com").unwrap(),
-            InstanceOrigin::parse("https://github.com").unwrap(),
-        ),
-        AccountId::new(account).unwrap(),
-    )
-}
-
 fn limiter(concurrency: usize, clock: Arc<TestClock>) -> RefreshLimiter {
     RefreshLimiter::new(concurrency, Duration::from_secs(INTERVAL_SECONDS), clock as Arc<dyn Clock>)
         .unwrap()
 }
 
 fn topic_key(topic: &str) -> RefreshKey {
-    RefreshKey::new(&scope("42"), topic).unwrap()
+    RefreshKey::new(&cloud_scope(ProviderKind::GitHub, "42"), topic).unwrap()
 }
 
 fn assert_distinct(labels: &[&str]) {
@@ -67,7 +54,7 @@ fn assert_distinct(labels: &[&str]) {
 #[test]
 fn a_hostile_refresh_topic_is_refused() {
     let long = "a".repeat(MAX_REFRESH_TOPIC_BYTES + 1);
-    let account = scope("42");
+    let account = cloud_scope(ProviderKind::GitHub, "42");
     let cases: Vec<(&str, &str)> = vec![
         ("empty", ""),
         ("over the byte ceiling", long.as_str()),

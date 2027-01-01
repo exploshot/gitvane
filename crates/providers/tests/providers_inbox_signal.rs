@@ -1,20 +1,17 @@
-use super::support::ScriptedTransport;
+use super::support::{ScriptedTransport, cloud_scope, text_reply};
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use providers::contract::{
     auth::AuthScheme,
-    identity::{AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind},
+    identity::{AccountScope, ProviderKind},
     inbox::InboxSignal,
 };
 use providers::github::GithubAdapter;
 use providers::gitlab::GitlabAdapter;
-use providers::transport::{ApiClient, HttpResponse, TransportResult, origin::InstanceOrigin};
-use reqwest::{
-    StatusCode,
-    header::{HeaderMap, HeaderName, HeaderValue},
-};
+use providers::transport::{ApiClient, TransportResult};
+use reqwest::StatusCode;
 use shared_errors::Error;
 
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
@@ -28,50 +25,23 @@ const OLDER_UPDATE: &str = "[{\"id\":11,\"updated_at\":\"2026-09-16T10:00:00.000
 const NEWER_UPDATE: &str = "[{\"id\":11,\"updated_at\":\"2026-09-16T11:30:00.000Z\"}]";
 const OTHER_TOP: &str = "[{\"id\":12,\"updated_at\":\"2026-09-16T10:00:00.000Z\"}]";
 
-fn scope(kind: ProviderKind, api: &str, web: &str, account: &str) -> AccountScope {
-    let instance = ProviderInstance::new(
-        kind,
-        Deployment::Cloud,
-        InstanceOrigin::parse(api).unwrap(),
-        InstanceOrigin::parse(web).unwrap(),
-    );
-    AccountScope::new(instance, AccountId::new(account).unwrap())
-}
-
-fn github_scope() -> AccountScope {
-    scope(ProviderKind::GitHub, "https://api.github.com", "https://github.com", GITHUB_ACCOUNT)
-}
-
-fn gitlab_scope() -> AccountScope {
-    scope(ProviderKind::GitLab, "https://gitlab.com/api/v4", "https://gitlab.com", GITLAB_ACCOUNT)
-}
-
 fn client(scope: &AccountScope, transport: Arc<ScriptedTransport>) -> ApiClient {
     super::support::client(scope, transport, AuthScheme::Bearer, FIXTURE_TOKEN)
 }
 
 fn github(transport: Arc<ScriptedTransport>) -> GithubAdapter {
-    GithubAdapter::new(client(&github_scope(), transport)).unwrap()
+    GithubAdapter::new(client(&cloud_scope(ProviderKind::GitHub, GITHUB_ACCOUNT), transport))
+        .unwrap()
 }
 
 fn gitlab(transport: Arc<ScriptedTransport>) -> GitlabAdapter {
-    GitlabAdapter::new(client(&gitlab_scope(), transport)).unwrap()
-}
-
-fn reply(status: StatusCode, body: &str, headers: &[(&str, &str)]) -> TransportResult {
-    let mut map = HeaderMap::new();
-    for (name, value) in headers {
-        map.append(
-            HeaderName::from_bytes(name.as_bytes()).unwrap(),
-            HeaderValue::from_str(value).unwrap(),
-        );
-    }
-    Ok(HttpResponse { status, headers: map, body: body.as_bytes().to_vec() })
+    GitlabAdapter::new(client(&cloud_scope(ProviderKind::GitLab, GITLAB_ACCOUNT), transport))
+        .unwrap()
 }
 
 #[tokio::test]
 async fn github_first_poll_is_changed_and_pending_until_committed() {
-    let transport = ScriptedTransport::new(vec![reply(
+    let transport = ScriptedTransport::new(vec![text_reply(
         StatusCode::OK,
         "[{\"id\":\"1\"}]",
         &[("etag", NOTIFICATIONS_ETAG), ("x-poll-interval", "60")],
@@ -94,19 +64,24 @@ async fn github_first_poll_is_changed_and_pending_until_committed() {
 
 #[tokio::test]
 async fn github_seeded_poll_answered_304_is_unchanged() {
-    let first_transport =
-        ScriptedTransport::new(vec![reply(StatusCode::OK, "[]", &[("etag", NOTIFICATIONS_ETAG)])]);
+    let first_transport = ScriptedTransport::new(vec![text_reply(
+        StatusCode::OK,
+        "[]",
+        &[("etag", NOTIFICATIONS_ETAG)],
+    )]);
     let first = github(first_transport.clone());
     let pending = first.poll_inbox_signal().await.unwrap().pending;
     first.commit_inbox_signal(&pending).unwrap();
     let exported = first.conditional_validators().unwrap();
     assert_eq!(exported.len(), 1);
-    let transport = ScriptedTransport::new(vec![reply(
+    let transport = ScriptedTransport::new(vec![text_reply(
         StatusCode::NOT_MODIFIED,
         "",
         &[("x-poll-interval", "5")],
     )]);
-    let seeded = client(&github_scope(), transport.clone()).with_validators(&exported).unwrap();
+    let seeded = client(&cloud_scope(ProviderKind::GitHub, GITHUB_ACCOUNT), transport.clone())
+        .with_validators(&exported)
+        .unwrap();
     let adapter = GithubAdapter::new(seeded).unwrap();
 
     let poll = adapter.poll_inbox_signal().await.unwrap();
@@ -124,9 +99,9 @@ async fn github_seeded_poll_answered_304_is_unchanged() {
 #[tokio::test]
 async fn github_change_survives_a_failed_sweep_until_committed() {
     let transport = ScriptedTransport::new(vec![
-        reply(StatusCode::OK, "[]", &[("etag", NOTIFICATIONS_ETAG)]),
-        reply(StatusCode::OK, "[]", &[("etag", NEXT_NOTIFICATIONS_ETAG)]),
-        reply(StatusCode::NOT_MODIFIED, "", &[]),
+        text_reply(StatusCode::OK, "[]", &[("etag", NOTIFICATIONS_ETAG)]),
+        text_reply(StatusCode::OK, "[]", &[("etag", NEXT_NOTIFICATIONS_ETAG)]),
+        text_reply(StatusCode::NOT_MODIFIED, "", &[]),
     ]);
     let adapter = github(transport.clone());
 
@@ -145,7 +120,7 @@ async fn github_change_survives_a_failed_sweep_until_committed() {
 
 #[tokio::test]
 async fn github_rejected_credentials_are_an_error() {
-    let transport = ScriptedTransport::new(vec![reply(
+    let transport = ScriptedTransport::new(vec![text_reply(
         StatusCode::UNAUTHORIZED,
         "{\"message\":\"Bad credentials\"}",
         &[],
@@ -168,7 +143,7 @@ async fn github_rejected_credentials_are_an_error() {
 }
 
 fn listed(body: &str, total: &str) -> TransportResult {
-    reply(StatusCode::OK, body, &[(TOTAL_HEADER, total)])
+    text_reply(StatusCode::OK, body, &[(TOTAL_HEADER, total)])
 }
 
 #[tokio::test]

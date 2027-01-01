@@ -1,12 +1,11 @@
-use super::support::ScriptedTransport;
+use super::support::{ScriptedTransport, cloud_scope, project_identity, text_reply};
 
 use std::sync::{Arc, Mutex};
 
 use providers::contract::{
     auth::AuthScheme,
     identity::{
-        AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId,
-        RepositoryIdentity, RepositoryLocator,
+        AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RepositoryIdentity,
     },
     time::Timestamp,
 };
@@ -14,13 +13,10 @@ use providers::github::GithubAdapter;
 use providers::github_conversation::GithubConversationChange;
 use providers::gitlab::GitlabAdapter;
 use providers::transport::{
-    HttpResponse, HttpTransport, ResponseFuture, TransportResult, conditional::ConditionalFetch,
+    HttpTransport, ResponseFuture, TransportResult, conditional::ConditionalFetch,
     origin::InstanceOrigin, pagination::PageCursor,
 };
-use reqwest::{
-    Request, StatusCode,
-    header::{HeaderMap, HeaderName, HeaderValue},
-};
+use reqwest::{Request, StatusCode};
 use serde_json::{Value, json};
 
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
@@ -30,52 +26,23 @@ const MERGE_REQUEST_NUMBER: u64 = 7;
 const CHANGED_ETAG: &str = "\"discussions-v2\"";
 const FULL: &str = include_str!("fixtures/gitlab/discussions_full.json");
 
-fn scope() -> AccountScope {
-    let instance = ProviderInstance::new(
-        ProviderKind::GitLab,
-        Deployment::Cloud,
-        InstanceOrigin::parse("https://gitlab.com/api/v4").unwrap(),
-        InstanceOrigin::parse("https://gitlab.com").unwrap(),
-    );
-    AccountScope::new(instance, AccountId::new("1").unwrap())
-}
-
-fn repository(scope: &AccountScope) -> RepositoryIdentity {
-    RepositoryIdentity::new(
-        scope.clone(),
-        RemoteRepositoryId::from_number(42),
-        RepositoryLocator::parse("group/project").unwrap(),
-    )
-}
-
 fn adapter(scope: &AccountScope, transport: Arc<ScriptedTransport>) -> GitlabAdapter {
     let client = super::support::client(scope, transport, AuthScheme::Bearer, FIXTURE_TOKEN);
     GitlabAdapter::new(client).unwrap()
 }
 
-fn reply(status: StatusCode, body: &str, headers: &[(&str, &str)]) -> TransportResult {
-    let mut map = HeaderMap::new();
-    for (name, value) in headers {
-        map.append(
-            HeaderName::from_bytes(name.as_bytes()).unwrap(),
-            HeaderValue::from_str(value).unwrap(),
-        );
-    }
-    Ok(HttpResponse { status, headers: map, body: body.as_bytes().to_vec() })
-}
-
 #[tokio::test]
 async fn unchanged_pr_is_304s_then_an_edit_is_one_fresh_page() {
-    let scope = scope();
+    let scope = cloud_scope(ProviderKind::GitLab, "1");
     let next_link = "<https://gitlab.com/api/v4/projects/42/merge_requests/7/discussions?per_page=100&page=2>; rel=\"next\"";
     let transport = ScriptedTransport::new(vec![
-        reply(StatusCode::OK, FULL, &[("etag", ETAG)]),
-        reply(StatusCode::NOT_MODIFIED, "", &[]),
-        reply(StatusCode::OK, FULL, &[("etag", CHANGED_ETAG)]),
-        reply(StatusCode::OK, FULL, &[("etag", ETAG), ("link", next_link)]),
+        text_reply(StatusCode::OK, FULL, &[("etag", ETAG)]),
+        text_reply(StatusCode::NOT_MODIFIED, "", &[]),
+        text_reply(StatusCode::OK, FULL, &[("etag", CHANGED_ETAG)]),
+        text_reply(StatusCode::OK, FULL, &[("etag", ETAG), ("link", next_link)]),
     ]);
     let adapter = adapter(&scope, transport.clone());
-    let repository = repository(&scope);
+    let repository = project_identity(&scope);
 
     let first = adapter
         .discussions_if_changed(&repository, MERGE_REQUEST_NUMBER, PageCursor::First, None)
@@ -124,18 +91,18 @@ const NEXT_LINK: &str = "<https://gitlab.com/api/v4/projects/42/merge_requests/7
 
 #[tokio::test]
 async fn a_two_page_list_is_not_modified_until_either_page_changes() {
-    let scope = scope();
+    let scope = cloud_scope(ProviderKind::GitLab, "1");
     let transport = ScriptedTransport::new(vec![
-        reply(StatusCode::OK, FULL, &[("etag", ETAG), ("link", NEXT_LINK)]),
-        reply(StatusCode::OK, FULL, &[("etag", SECOND_PAGE_ETAG)]),
-        reply(StatusCode::NOT_MODIFIED, "", &[]),
-        reply(StatusCode::NOT_MODIFIED, "", &[]),
-        reply(StatusCode::NOT_MODIFIED, "", &[]),
-        reply(StatusCode::OK, FULL, &[("etag", CHANGED_ETAG)]),
-        reply(StatusCode::OK, FULL, &[("etag", ETAG), ("link", NEXT_LINK)]),
+        text_reply(StatusCode::OK, FULL, &[("etag", ETAG), ("link", NEXT_LINK)]),
+        text_reply(StatusCode::OK, FULL, &[("etag", SECOND_PAGE_ETAG)]),
+        text_reply(StatusCode::NOT_MODIFIED, "", &[]),
+        text_reply(StatusCode::NOT_MODIFIED, "", &[]),
+        text_reply(StatusCode::NOT_MODIFIED, "", &[]),
+        text_reply(StatusCode::OK, FULL, &[("etag", CHANGED_ETAG)]),
+        text_reply(StatusCode::OK, FULL, &[("etag", ETAG), ("link", NEXT_LINK)]),
     ]);
     let adapter = adapter(&scope, transport.clone());
-    let repository = repository(&scope);
+    let repository = project_identity(&scope);
     let fetch = |cursor, validator| {
         adapter.discussions_if_changed(&repository, MERGE_REQUEST_NUMBER, cursor, validator)
     };
@@ -158,15 +125,15 @@ async fn a_two_page_list_is_not_modified_until_either_page_changes() {
 
 #[tokio::test]
 async fn a_page_read_with_an_older_cursor_does_not_complete_the_newer_sweep() {
-    let scope = scope();
+    let scope = cloud_scope(ProviderKind::GitLab, "1");
     let transport = ScriptedTransport::new(vec![
-        reply(StatusCode::OK, FULL, &[("etag", ETAG), ("link", NEXT_LINK)]),
-        reply(StatusCode::OK, FULL, &[("etag", ETAG), ("link", NEXT_LINK)]),
-        reply(StatusCode::OK, FULL, &[("etag", SECOND_PAGE_ETAG)]),
-        reply(StatusCode::OK, FULL, &[("etag", CHANGED_ETAG)]),
+        text_reply(StatusCode::OK, FULL, &[("etag", ETAG), ("link", NEXT_LINK)]),
+        text_reply(StatusCode::OK, FULL, &[("etag", ETAG), ("link", NEXT_LINK)]),
+        text_reply(StatusCode::OK, FULL, &[("etag", SECOND_PAGE_ETAG)]),
+        text_reply(StatusCode::OK, FULL, &[("etag", CHANGED_ETAG)]),
     ]);
     let adapter = adapter(&scope, transport.clone());
-    let repository = repository(&scope);
+    let repository = project_identity(&scope);
     let fetch = |cursor, validator| {
         adapter.discussions_if_changed(&repository, MERGE_REQUEST_NUMBER, cursor, validator)
     };
@@ -268,7 +235,7 @@ impl RoutedTransport {
                 .iter()
                 .any(|suffix| request.path.ends_with(suffix));
         if not_modified {
-            return reply(StatusCode::NOT_MODIFIED, "", &[("date", SERVER_DATE)]);
+            return text_reply(StatusCode::NOT_MODIFIED, "", &[("date", SERVER_DATE)]);
         }
         let body = if request.path == GRAPHQL_PATH && request.body.contains(PROBE_OPERATION) {
             json!({"data": {"repository": {"databaseId": 42, "pullRequest": {
@@ -304,7 +271,7 @@ impl RoutedTransport {
         } else {
             json!([])
         };
-        reply(StatusCode::OK, &body.to_string(), &[("date", GRAPHQL_DATE)])
+        text_reply(StatusCode::OK, &body.to_string(), &[("date", GRAPHQL_DATE)])
     }
 }
 
@@ -359,7 +326,7 @@ fn github_adapter_for(
         AuthScheme::default_for(scope.instance().kind()),
         FIXTURE_TOKEN,
     );
-    (GithubAdapter::new(client).unwrap(), repository(&scope))
+    (GithubAdapter::new(client).unwrap(), project_identity(&scope))
 }
 
 #[tokio::test]

@@ -13,7 +13,7 @@ use reqwest::header::HeaderMap;
 use serde_json::{Value, json};
 use shared_errors::Error;
 
-use super::support::{ScriptedTransport, instance, response};
+use super::support::{ScriptedTransport, instance, project_identity, response};
 
 const HEAD_NUMBER: u64 = 7;
 const CREATED: &str = "2026-09-06T12:00:00Z";
@@ -30,14 +30,6 @@ fn client<T: HttpTransport + 'static>(scope: AccountScope, transport: Arc<T>) ->
 
 fn scope_for(kind: ProviderKind) -> AccountScope {
     AccountScope::new(instance(kind, Deployment::Cloud), AccountId::new("1").unwrap())
-}
-
-fn identity_for(scope: &AccountScope) -> RepositoryIdentity {
-    RepositoryIdentity::new(
-        scope.clone(),
-        RemoteRepositoryId::from_number(42),
-        RepositoryLocator::parse("group/project").unwrap(),
-    )
 }
 
 fn repository_row(scope: &AccountScope) -> Value {
@@ -57,7 +49,7 @@ async fn github_comment_on_issue_posts_once_and_parses_the_created_comment() {
     let transport =
         ScriptedTransport::new(vec![response(repository_row(&scope)), response(posted_comment())]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let repository = identity_for(&scope);
+    let repository = project_identity(&scope);
     let outcome = adapter.comment_on_issue(&repository, HEAD_NUMBER, "Nice work").await.unwrap();
     let WriteOutcome::Confirmed(comment) = outcome else {
         panic!("expected a confirmed comment, got {outcome:?}");
@@ -75,7 +67,7 @@ const MAX_COMMENT_BODY_BYTES: usize = 262_144;
 #[tokio::test]
 async fn github_comment_on_issue_rejects_empty_and_oversized_bodies_without_sending_a_request() {
     let scope = scope_for(ProviderKind::GitHub);
-    let repository = identity_for(&scope);
+    let repository = project_identity(&scope);
     let oversized = "a".repeat(MAX_COMMENT_BODY_BYTES + 1);
     for body in ["   ", oversized.as_str()] {
         let transport = ScriptedTransport::new(vec![]);
@@ -92,7 +84,7 @@ async fn github_comment_on_issue_rejects_empty_and_oversized_bodies_without_send
 #[tokio::test]
 async fn github_comment_on_issue_distinguishes_a_rights_error_from_an_uncertain_timeout() {
     let scope = scope_for(ProviderKind::GitHub);
-    let repository = identity_for(&scope);
+    let repository = project_identity(&scope);
 
     let forbidden = ScriptedTransport::new(vec![
         response(repository_row(&scope)),
@@ -127,7 +119,7 @@ async fn gitlab_comment_on_issue_posts_to_the_issue_notes_path_not_merge_request
         "id": 900, "author": {"username": "alice"}, "body": "Nice work", "created_at": CREATED
     }))]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let repository = identity_for(&scope);
+    let repository = project_identity(&scope);
     let outcome = adapter.comment_on_issue(&repository, HEAD_NUMBER, "Nice work").await.unwrap();
     let WriteOutcome::Confirmed(comment) = outcome else {
         panic!("expected a confirmed comment, got {outcome:?}");
@@ -144,7 +136,7 @@ async fn forgejo_comment_on_issue_reuses_the_issues_comments_endpoint() {
     let transport =
         ScriptedTransport::new(vec![response(repository_row(&scope)), response(posted_comment())]);
     let adapter = ForgejoAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let repository = identity_for(&scope);
+    let repository = project_identity(&scope);
     let outcome = adapter.comment_on_issue(&repository, HEAD_NUMBER, "Nice work").await.unwrap();
     let WriteOutcome::Confirmed(comment) = outcome else {
         panic!("expected a confirmed comment, got {outcome:?}");

@@ -8,7 +8,7 @@ use serde_json::json;
 use shared_types::preview_backend::MAX_PREVIEW_ADDRESS_BYTES;
 use std::sync::Arc;
 
-use super::support::{ScriptedTransport, instance, response};
+use super::support::{ScriptedTransport, instance, project_identity, response};
 
 const HEAD: &str = "0123456789012345678901234567890123456789";
 const OTHER_HEAD: &str = "9876543210987654321098765432109876543210";
@@ -20,14 +20,6 @@ fn scope_for(kind: ProviderKind) -> AccountScope {
 fn client(scope: &AccountScope, transport: Arc<ScriptedTransport>) -> ApiClient {
     let scheme = AuthScheme::default_for(scope.instance().kind());
     super::support::client(scope, transport, scheme, "fixture-token-never-live")
-}
-
-fn repository(scope: &AccountScope) -> RepositoryIdentity {
-    RepositoryIdentity::new(
-        scope.clone(),
-        RemoteRepositoryId::from_number(42),
-        RepositoryLocator::parse("group/project").unwrap(),
-    )
 }
 
 #[test]
@@ -64,7 +56,7 @@ async fn github_takes_the_newest_successful_deployment_of_the_head() {
         response(json!([{"state":"success","environment_url":"https://pr-7.example.test"}])),
     ]);
     let adapter = GithubAdapter::new(client(&scope, transport.clone())).unwrap();
-    let found = adapter.deployed_preview(&repository(&scope), HEAD).await.unwrap();
+    let found = adapter.deployed_preview(&project_identity(&scope), HEAD).await.unwrap();
     assert_eq!(found.unwrap().host, "pr-7.example.test");
     transport.assert_exhausted(4);
 }
@@ -79,7 +71,7 @@ async fn gitlab_ignores_deployments_of_other_commits() {
     ]);
     let transport = ScriptedTransport::new(vec![response(deployments)]);
     let adapter = GitlabAdapter::new(client(&scope, transport.clone())).unwrap();
-    let found = adapter.deployed_preview(&repository(&scope), HEAD).await.unwrap();
+    let found = adapter.deployed_preview(&project_identity(&scope), HEAD).await.unwrap();
     assert_eq!(found.unwrap().host, "review.example.test");
     transport.assert_exhausted(1);
 }

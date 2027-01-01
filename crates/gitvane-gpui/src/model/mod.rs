@@ -209,6 +209,7 @@ mod sidebar_focus;
 mod sidebar_layout;
 mod sign_in_prompt;
 mod sound;
+mod sound_deck;
 mod source_dialog;
 mod source_edit;
 mod spaces;
@@ -419,7 +420,7 @@ pub use diff::{
     FilePaths, GapRow, ImageDimensions, ImageNotice, ImagePreview, LfsDownloadTarget, LineAnchor,
     LoadedImage, LoadedUasset, Media, PictureId, ReadyImage, TokenCache, UassetPreview,
     UassetReady, diff_read, flatten, image_change_line, image_lfs_target, image_preview,
-    is_uasset_path, lfs_download_too_large, sound_lfs_target, uasset_lfs_target,
+    is_uasset_path, lfs_download_too_large, media_row_key, sound_lfs_target, uasset_lfs_target,
     uasset_notice_line, uasset_preview,
 };
 pub use diff_context::{ContextDirection, ContextGap, ContextIntent, initial_gaps};
@@ -771,6 +772,7 @@ pub use sound::{
     Spectrum, decode_sound, difference_picture, png_picture, sound_preview, sound_samples,
     spectrum, spectrum_picture,
 };
+pub use sound_deck::{AFTER_SIDE, BEFORE_SIDE, SoundDeck, SoundDecks, SoundVersions};
 pub use source_dialog::{
     CloneTarget, RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind,
     clone_directory_name, clone_offers_accounts, cloned_remote_uri, default_clone_folder,

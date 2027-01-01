@@ -1131,6 +1131,7 @@ pub const SOUND_QUIETER_COLOR: u32 = 0x4dabf7;
 pub const SOUND_DIFFERENCE_GAIN: f32 = 3.0;
 pub const SOUND_SEEK_STEP_SECONDS: f32 = 0.01;
 pub const SOUND_TICK_MS: u64 = 50;
+pub const SOUND_RELEASE_AFTER_MS: u64 = 1500;
 pub const DIFF_COMPOSER_ROWS: usize = 8;
 pub const DIFF_BINARY_BLOCK_ROWS: usize = 5;
 pub const LFS_DOWNLOAD_BUTTON_W_PX: f32 = 180.0;

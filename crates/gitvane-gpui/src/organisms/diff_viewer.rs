@@ -36,7 +36,7 @@ use crate::model::{
     DependencyInsightsModel, DiffLayout, DiffLineView, DiffMode, DiffModel, DiffRow, DiffStatus,
     Emphasis, FileHeader, FilePaths, FileState, FileStats, InspectionModel, InspectionStatus,
     LfsDownloadTarget, LineAnchor, LineToken, Media, RangeGesture, RowHeights, TableState,
-    TableSwitch, ThreadColumn, image_lfs_target, middle_ellipsis, sound_lfs_target,
+    TableSwitch, ThreadColumn, image_lfs_target, media_row_key, middle_ellipsis, sound_lfs_target,
     syntax_language, uasset_lfs_target,
 };
 use crate::molecules::{
@@ -629,12 +629,7 @@ fn row(
         DiffRow::MediaSlice { media, slice, before, after, before_target, after_target }
             if *slice == 0 || leads_window =>
         {
-            let key = [before, after]
-                .into_iter()
-                .flatten()
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-                .join(symbols::IMAGE_KEY_SEPARATOR);
+            let key = media_row_key(before.as_ref(), after.as_ref());
             let state = |target: Option<LfsDownloadTarget>| {
                 target.map(|target| lfs_download_state(&target, model, props))
             };
@@ -654,7 +649,8 @@ fn row(
                     let before_lfs = state(sound_lfs_target(before_target.as_ref(), before));
                     let after_lfs = state(sound_lfs_target(after_target.as_ref(), after));
                     let layout = model.layout();
-                    sound_compare(before, after, before_lfs, after_lfs, layout, key)
+                    let decks = model.sound_decks();
+                    sound_compare(before, after, before_lfs, after_lfs, layout, key, decks)
                         .into_any_element()
                 }
             };

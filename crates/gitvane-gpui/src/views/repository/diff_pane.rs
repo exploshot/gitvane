@@ -75,6 +75,7 @@ impl RepositoryView {
             window.focus(focus, cx);
         }
         self.drag = None;
+        self.diff.sound_decks().close();
         self.set_diff_closed(true, cx);
     }
 

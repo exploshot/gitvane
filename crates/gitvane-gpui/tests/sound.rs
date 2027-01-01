@@ -1,9 +1,13 @@
 use std::sync::Arc;
 
+use gitvane_gpui::copy::WORKING_DIFF_SUBJECT;
 use gitvane_gpui::model::{
-    SPECTRUM_BINS, SoundFault, decode_sound, difference_picture, spectrum, spectrum_picture,
+    DiffModel, SPECTRUM_BINS, SoundFault, decode_sound, difference_picture, media_row_key,
+    spectrum, spectrum_picture,
 };
 use gitvane_gpui::theme;
+use gpui::TestAppContext;
+use shared_types::{DiffBlob, DiffFile, WorkingBlob};
 
 const RATE: u32 = 8_000;
 const FRAMES: usize = 8_000;
@@ -66,4 +70,39 @@ fn equal_sounds_have_an_empty_difference() {
 fn a_broken_file_gives_a_typed_reason() {
     let fault = decode_sound(Arc::from(b"not a sound".as_slice())).err();
     assert_eq!(fault, Some(SoundFault::Unsupported));
+}
+
+fn recording(modified: i64) -> DiffFile {
+    let path = "a.wav".to_owned();
+    DiffFile {
+        binary: true,
+        new_blob: Some(DiffBlob {
+            working: Some(WorkingBlob { path: path.clone(), modified: (modified, 0) }),
+            oid: None,
+            bytes: 8,
+            lfs: None,
+        }),
+        ..crate::diff_support::file(&path, Vec::new())
+    }
+}
+
+#[gpui::test]
+fn a_sound_keeps_its_player_until_the_file_or_its_version_goes(cx: &mut TestAppContext) {
+    let mut model = DiffModel::default();
+    let generation = model.begin(WORKING_DIFF_SUBJECT.as_str());
+    model.apply(generation, Ok(vec![recording(1)]));
+    let decks = model.sound_decks();
+    let key = media_row_key(None, Some(&"a.wav".to_owned()));
+    let mut open = || cx.update(|cx| decks.open(&key, cx).entity_id());
+
+    let first = open();
+    let other = crate::diff_support::file("b.rs", Vec::new());
+    model.refresh(model.generation(), Ok(vec![recording(1), other]));
+    assert_eq!(open(), first);
+    model.refresh(model.generation(), Ok(vec![recording(2)]));
+    let changed = open();
+    assert_ne!(changed, first);
+    let generation = model.begin(WORKING_DIFF_SUBJECT.as_str());
+    model.apply(generation, Ok(vec![recording(2)]));
+    assert_ne!(open(), changed);
 }

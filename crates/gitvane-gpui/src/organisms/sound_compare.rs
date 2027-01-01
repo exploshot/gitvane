@@ -1,13 +1,9 @@
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{
-    App, Context, Div, ElementId, Entity, ObjectFit, SharedString, Window, div, px, relative, rgb,
-};
+use gpui::{App, Div, ElementId, Entity, ObjectFit, SharedString, Window, div, px, relative, rgb};
 use gpui_base::{h_flex, v_flex};
-use shared_errors::Result;
 
 use crate::atoms::{
     ButtonKind, SliderRange, button, meta_text, muted_text, press, slider_state, sync_slider,
@@ -15,177 +11,16 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::lfs_download_id;
-use crate::messages::report_view_failure;
 use crate::model::{
-    DiffLayout, PcmSound, ReadyImage, SoundLoading, SoundPreview, SoundReady, SoundSamples,
-    difference_picture, png_picture,
+    AFTER_SIDE, BEFORE_SIDE, DiffLayout, ReadyImage, SoundDeck, SoundDecks, SoundPreview,
+    SoundReady,
 };
 use crate::molecules::content_layout as layout;
 use crate::molecules::{LfsDownloadState, Picture, lfs_download_row, mode_pill};
 use crate::organisms::image_compare::comparison;
-use crate::sound_player::SoundPlayer;
 use crate::theme;
 
-comparison!(SoundCompare, sound_compare, SoundPreview);
-
-const BEFORE: usize = 0;
-const AFTER: usize = 1;
-
-#[derive(Default)]
-struct SoundDeck {
-    player: Option<SoundPlayer>,
-    starting: bool,
-    ticking: bool,
-    chose_before: bool,
-    position: f32,
-    difference: Option<ReadyImage>,
-    showing_difference: bool,
-}
-
-async fn loaded(side: Option<SoundLoading>) -> Result<Option<PcmSound>> {
-    match side {
-        Some(loading) => loading.await.map(Some),
-        None => Ok(None),
-    }
-}
-
-impl SoundDeck {
-    fn playing(&self) -> bool {
-        self.player.as_ref().is_some_and(SoundPlayer::is_playing)
-    }
-
-    fn seek(&mut self, seconds: f32, cx: &mut Context<Self>) {
-        self.position = seconds;
-        if let Some(player) = &self.player {
-            player.seek(seconds);
-        }
-        cx.notify();
-    }
-
-    fn listen(&mut self, side: usize, cx: &mut Context<Self>) {
-        self.chose_before = side == BEFORE;
-        self.showing_difference = false;
-        if let Some(player) = &self.player {
-            player.set_side(side);
-        }
-        cx.notify();
-    }
-
-    fn toggle(&mut self, sources: [Option<SoundSamples>; 2], cx: &mut Context<Self>) {
-        match &self.player {
-            Some(player) if player.is_playing() => player.pause(),
-            Some(player) => {
-                if let Err(error) = player.play() {
-                    self.fail(error.to_string(), cx);
-                }
-                self.tick(cx);
-            }
-            None if !self.starting => {
-                self.starting = true;
-                let [before, after] = sources.map(|source| source.map(|samples| samples()));
-                cx.spawn(async move |deck, cx| {
-                    let (before, after) = (loaded(before).await, loaded(after).await);
-                    let Some(deck) = deck.upgrade() else {
-                        return;
-                    };
-                    deck.update(cx, |deck, cx| match (before, after) {
-                        (Ok(before), Ok(after)) => deck.start([before, after], cx),
-                        (Err(error), _) | (_, Err(error)) => deck.fail(error.to_string(), cx),
-                    });
-                })
-                .detach();
-            }
-            None => {}
-        }
-        cx.notify();
-    }
-
-    fn audible(&self, has_before: bool, has_after: bool) -> usize {
-        if has_before && (self.chose_before || !has_after) { BEFORE } else { AFTER }
-    }
-
-    fn start(&mut self, sides: [Option<PcmSound>; 2], cx: &mut Context<Self>) {
-        self.starting = false;
-        let side = self.audible(sides[BEFORE].is_some(), sides[AFTER].is_some());
-        let opened = SoundPlayer::open(sides, side).and_then(|player| {
-            player.seek(self.position);
-            player.play()?;
-            Ok(player)
-        });
-        match opened {
-            Ok(player) => {
-                self.player = Some(player);
-                self.tick(cx);
-            }
-            Err(error) => self.fail(error.to_string(), cx),
-        }
-        cx.notify();
-    }
-
-    fn fail(&mut self, detail: String, cx: &mut Context<Self>) {
-        self.starting = false;
-        self.player = None;
-        report_view_failure(&detail, copy::sound_playback_failed(&detail), cx);
-        cx.notify();
-    }
-
-    fn tick(&mut self, cx: &mut Context<Self>) {
-        if self.ticking {
-            return;
-        }
-        self.ticking = true;
-        cx.spawn(async move |deck, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_millis(theme::SOUND_TICK_MS)).await;
-                let Some(deck) = deck.upgrade() else {
-                    return;
-                };
-                let going = deck.update(cx, |deck, cx| {
-                    if let Some(player) = &deck.player {
-                        deck.position = player.position();
-                        if player.has_failed() {
-                            deck.fail(copy::SOUND_DEVICE_LOST.to_owned(), cx);
-                        }
-                    }
-                    deck.ticking = deck.playing();
-                    cx.notify();
-                    deck.ticking
-                });
-                if !going {
-                    return;
-                }
-            }
-        })
-        .detach();
-    }
-
-    fn compare(&mut self, sides: [Arc<SoundReady>; 2], cx: &mut Context<Self>) {
-        self.showing_difference = true;
-        cx.notify();
-        if self.difference.is_some() {
-            return;
-        }
-        let renderer = cx.svg_renderer();
-        let drawing = cx.background_executor().spawn(async move {
-            let [before, after] = sides;
-            png_picture(&difference_picture(&before.spectrum, &after.spectrum), renderer)
-        });
-        cx.spawn(async move |deck, cx| {
-            let drawn = drawing.await;
-            let Some(deck) = deck.upgrade() else {
-                return;
-            };
-            deck.update(cx, |deck, cx| match drawn {
-                Ok(picture) => {
-                    deck.difference = Some(picture);
-                    cx.notify();
-                }
-                Err(error) => deck.fail(error.to_string(), cx),
-            });
-        })
-        .detach();
-    }
-}
+comparison!(SoundCompare, sound_compare, SoundPreview, decks: SoundDecks);
 
 fn picture_strip(picture: &ReadyImage, share: f32) -> Div {
     div().relative().h(px(theme::SOUND_PICTURE_HEIGHT_PX)).w(relative(share)).child(Picture {
@@ -238,7 +73,7 @@ fn controls(
     cx: &mut App,
 ) -> Div {
     let state = deck.read(cx);
-    let side = state.audible(sides[BEFORE].is_some(), sides[AFTER].is_some());
+    let side = state.audible(sides[BEFORE_SIDE].is_some(), sides[AFTER_SIDE].is_some());
     let (position, playing, difference) =
         (state.position, state.playing(), state.showing_difference);
     let seek = deck.downgrade();
@@ -255,7 +90,8 @@ fn controls(
         cx,
     );
     sync_slider(&slider, position, window, cx);
-    let sources = [BEFORE, AFTER].map(|side| sides[side].as_ref().map(|r| Arc::clone(&r.samples)));
+    let sources =
+        [BEFORE_SIDE, AFTER_SIDE].map(|side| sides[side].as_ref().map(|r| Arc::clone(&r.samples)));
     let play = deck.clone();
     let label = if playing { copy::SOUND_PAUSE } else { copy::SOUND_PLAY };
     let mut row = h_flex().gap_2().items_center().child(button(
@@ -268,8 +104,8 @@ fn controls(
     ));
     if let [Some(before), Some(after)] = sides {
         for (index, id, label) in [
-            (BEFORE, "sound-before", copy::IMAGE_BEFORE),
-            (AFTER, "sound-after", copy::IMAGE_AFTER),
+            (BEFORE_SIDE, "sound-before", copy::IMAGE_BEFORE),
+            (AFTER_SIDE, "sound-after", copy::IMAGE_AFTER),
         ] {
             let listen = deck.clone();
             row = row.child(mode_pill(id, label, !difference && side == index, move |_, _, cx| {
@@ -293,8 +129,7 @@ fn controls(
 
 impl RenderOnce for SoundCompare {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let deck = window
-            .use_keyed_state(ElementId::Name(self.key.clone()), cx, |_, _| SoundDeck::default());
+        let deck = self.decks.open(&self.key, cx);
         let sides = [ready(self.before.as_ref()), ready(self.after.as_ref())];
         let longest =
             sides.iter().flatten().map(|side| side.facts.seconds()).fold(0.0_f32, f32::max);

@@ -1,4 +1,3 @@
-use crate::symbols;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -40,7 +39,8 @@ use crate::model::{
     RowHeights, TextFlow, ThreadAnchor, ThreadBlock, ThreadComposeKind, ThreadListIntent,
     ThreadSlot, ThreadUi, anchored_lines, char_count,
 };
-use crate::model::{LoadedSound, SoundNotice, SoundPreview};
+use crate::model::{LoadedSound, SoundDecks, SoundNotice, SoundPreview, SoundVersions};
+use crate::symbols;
 use crate::theme;
 
 const RASTER_PIXEL_BYTES: usize = 4;
@@ -861,6 +861,31 @@ fn media_key(blob: &DiffBlob) -> Option<&String> {
     blob.working.as_ref().map(|working| &working.path).or(blob.oid.as_ref())
 }
 
+fn kept_sound(held: &HashMap<String, SoundPreview>, key: &str, blob: &DiffBlob) -> SoundPreview {
+    match held.get(key) {
+        Some(ready @ SoundPreview::Ready(_)) if blob.working.is_none() => ready.clone(),
+        _ => SoundPreview::Loading,
+    }
+}
+
+pub fn media_row_key(before: Option<&String>, after: Option<&String>) -> String {
+    let keys: Vec<&str> = [before, after].into_iter().flatten().map(String::as_str).collect();
+    keys.join(symbols::IMAGE_KEY_SEPARATOR)
+}
+
+fn sound_versions(files: &[Arc<DiffFile>]) -> HashMap<String, SoundVersions> {
+    let version = |blob: &Option<DiffBlob>| blob.clone().map(|blob| DiffBlob { lfs: None, ..blob });
+    files
+        .iter()
+        .filter(|file| shown_as(file, Media::Sound))
+        .map(|file| {
+            let old = file.old_blob.as_ref().and_then(media_key);
+            let new = file.new_blob.as_ref().and_then(media_key);
+            (media_row_key(old, new), [version(&file.old_blob), version(&file.new_blob)])
+        })
+        .collect()
+}
+
 fn apply_blob_preview<T, P, K>(
     gate: (&LoadGate, u64),
     store: &mut HashMap<K, P>,
@@ -1228,6 +1253,7 @@ pub struct DiffModel {
     images: HashMap<PictureId, ImagePreview>,
     uassets: HashMap<String, UassetPreview>,
     sounds: HashMap<String, SoundPreview>,
+    sound_decks: SoundDecks,
     downloading_lfs: HashSet<String>,
     tables: TextTables,
     table_extent: Option<(usize, usize)>,
@@ -1273,6 +1299,7 @@ impl Default for DiffModel {
             images: HashMap::new(),
             uassets: HashMap::new(),
             sounds: HashMap::new(),
+            sound_decks: SoundDecks::default(),
             downloading_lfs: HashSet::new(),
             tables: TextTables::default(),
             table_extent: None,
@@ -1541,6 +1568,7 @@ impl DiffModel {
         self.images.clear();
         self.uassets.clear();
         self.sounds.clear();
+        self.sound_decks.show(HashMap::new());
         self.downloading_lfs.clear();
         self.tables = TextTables::default();
         self.chosen.clear();
@@ -1579,7 +1607,7 @@ impl DiffModel {
                     .loaded
                     .iter()
                     .flat_map(|file| media_blobs(file, Media::Sound))
-                    .map(|(key, _)| (key.clone(), SoundPreview::Loading))
+                    .map(|(key, blob)| (key.clone(), kept_sound(&self.sounds, key, blob)))
                     .collect();
                 self.entries = self.loaded.iter().map(|file| file_entry(file)).collect();
                 self.tables = TextTables::default();
@@ -1610,6 +1638,7 @@ impl DiffModel {
 
     fn present(&mut self) {
         self.files = self.selected_files();
+        self.sound_decks.show(sound_versions(&self.files));
         self.folded.clear();
         self.whole_lines.clear();
         self.chosen.clear();
@@ -1762,7 +1791,13 @@ impl DiffModel {
     }
 
     pub fn pending_sounds(&self) -> Vec<(String, DiffBlob)> {
-        self.pending_media(Media::Sound)
+        let mut pending = self.pending_media(Media::Sound);
+        pending.retain(|(key, _)| matches!(self.sounds.get(key), Some(SoundPreview::Loading)));
+        pending
+    }
+
+    pub fn sound_decks(&self) -> SoundDecks {
+        self.sound_decks.clone()
     }
 
     fn pending_media(&self, media: Media) -> Vec<(String, DiffBlob)> {

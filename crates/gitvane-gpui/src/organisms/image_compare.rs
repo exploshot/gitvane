@@ -16,7 +16,7 @@ use crate::theme;
 use gpui_base::v_flex;
 
 macro_rules! comparison {
-    ($view:ident, $build:ident, $preview:ty) => {
+    ($view:ident, $build:ident, $preview:ty $(, $extra:ident: $extra_type:ty)*) => {
         #[derive(Clone, IntoElement)]
         pub struct $view {
             before: Option<$preview>,
@@ -25,6 +25,7 @@ macro_rules! comparison {
             after_lfs: Option<LfsDownloadState>,
             layout: DiffLayout,
             key: SharedString,
+            $($extra: $extra_type,)*
         }
 
         pub fn $build(
@@ -34,6 +35,7 @@ macro_rules! comparison {
             after_lfs: Option<LfsDownloadState>,
             layout: DiffLayout,
             key: impl Into<SharedString>,
+            $($extra: $extra_type,)*
         ) -> $view {
             $view {
                 before: before.cloned(),
@@ -42,6 +44,7 @@ macro_rules! comparison {
                 after_lfs,
                 layout,
                 key: key.into(),
+                $($extra,)*
             }
         }
     };

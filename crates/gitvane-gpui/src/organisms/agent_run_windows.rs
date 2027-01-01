@@ -43,10 +43,10 @@ type Handler = ActionHandler<AgentRunAction>;
 
 fn window_title(window: AgentWindow) -> ::texts::Text {
     match window {
-        AgentWindow::Details => copy::AGENT_PAGE_DETAILS,
+        AgentWindow::Details => copy::COMMON_DETAILS,
         AgentWindow::Log => copy::AGENT_PAGE_LOG_WINDOW,
         AgentWindow::Refused => copy::AGENT_PAGE_REFUSED_WINDOW,
-        AgentWindow::Messages => copy::AGENT_PAGE_MESSAGES,
+        AgentWindow::Messages => copy::COMMON_MESSAGES,
         AgentWindow::Setup => copy::AGENT_PAGE_REPOSITORY_SETUP,
         AgentWindow::Usage => copy::AGENT_PAGE_USAGE_WINDOW,
     }
@@ -76,7 +76,7 @@ pub fn agent_window(
         .title(window_title(window))
         .close(
             on_action,
-            [AGENT_WINDOW_CLOSE_ID, copy::AGENT_PAGE_CLOSE.as_str()],
+            [AGENT_WINDOW_CLOSE_ID, copy::COMMON_CLOSE.as_str()],
             AgentRunAction::CloseWindow,
         )
         .body(v_flex().flex_1().min_h_0().child(body))
@@ -98,7 +98,7 @@ fn history_more(model: &AgentRunsModel, on_action: &Handler) -> Option<Div> {
         layout::column(layout::COMPACT).children(notices.into_iter().map(muted_text)).child(
             secondary_button(
                 AGENT_RUN_HISTORY_LOAD_MORE_ID,
-                copy::AGENT_RUNS_LOAD_MORE,
+                copy::COMMON_LOAD_MORE,
                 action_click(on_action, AgentRunAction::LoadMoreHistory),
             ),
         )
@@ -106,12 +106,9 @@ fn history_more(model: &AgentRunsModel, on_action: &Handler) -> Option<Div> {
 }
 
 fn copy_value(selector: &'static str, value: String, line: &'static str) -> Stateful<Div> {
-    copy_button(
-        selector.into(),
-        copy::AGENT_PAGE_COPY.to_owned(),
-        IconName::Copy,
-        move |_, _, cx| copy_to_clipboard(value.clone(), line, cx),
-    )
+    copy_button(selector.into(), copy::COMMON_COPY.to_owned(), IconName::Copy, move |_, _, cx| {
+        copy_to_clipboard(value.clone(), line, cx)
+    })
 }
 
 fn detail_fact(
@@ -139,7 +136,7 @@ fn detail_fact(
             let open = model.openable_worktree().map(|_| {
                 secondary_button(
                     AGENT_RUN_OPEN_WORKTREE_ID,
-                    copy::AGENT_RUNS_OPEN_WORKTREE,
+                    copy::COMMON_OPEN_WORKTREE,
                     action_click(on_action, AgentRunAction::OpenWorktree),
                 )
             });
@@ -147,7 +144,7 @@ fn detail_fact(
             let terminal = offered.then(|| {
                 secondary_button(
                     AGENT_RUN_OPEN_TERMINAL_ID,
-                    copy::AGENT_RUNS_OPEN_TERMINAL,
+                    copy::COMMON_OPEN_TERMINAL,
                     action_click(on_action, AgentRunAction::OpenTerminal),
                 )
             });
@@ -172,7 +169,7 @@ fn detail_fact(
             let open = model.earlier_run().map(|earlier| {
                 secondary_button(
                     AGENT_RUN_EARLIER_ID,
-                    copy::AGENT_RUNS_OPEN_RUN,
+                    copy::COMMON_OPEN_RUN,
                     action_click(on_action, AgentRunAction::Select(earlier)),
                 )
             });
@@ -240,7 +237,7 @@ fn artifacts(model: &AgentRunsModel, now_seconds: i64, on_action: &Handler) -> D
         .children(more.then(|| {
             secondary_button(
                 AGENT_RUN_ARTIFACT_LOAD_MORE_ID,
-                copy::AGENT_RUNS_LOAD_MORE,
+                copy::COMMON_LOAD_MORE,
                 action_click(on_action, AgentRunAction::LoadMoreArtifact),
             )
         }))
@@ -260,14 +257,14 @@ pub fn agent_details_body(
         let line = muted_text(line).id(AGENT_RUN_USER_LAYER_ID).hint(digest);
         layout::inline(layout::COMPACT).child(line).child(info_hint(
             AGENT_SETUP_LAYER_HINT_ID,
-            copy::AGENT_PAGE_DETAILS,
+            copy::COMMON_DETAILS,
             copy::AGENT_RUN_USER_LAYER_ABOUT,
         ))
     });
     let facts = model.detail_facts().into_iter();
     let content = layout::column(px(theme::SPACE_16_PX))
         .child(
-            group(copy::AGENT_DETAILS_RUN.as_str())
+            group(copy::COMMON_RUN_RUN.as_str())
                 .children(facts.map(|fact| detail_fact(model, fact, on_action)))
                 .children(layer)
                 .children(history_more(model, on_action)),
@@ -332,7 +329,7 @@ fn log_tools(model: &AgentRunsModel, view: &RunLogView, on_action: &Handler) -> 
         .children(follow)
         .child(log_toggle(
             AGENT_RUN_LOG_WRAP_ID,
-            copy::REVIEW_CHECK_LOG_WRAP,
+            copy::COMMON_WRAP,
             view.log.flow().wrap(),
             action_click(on_action, AgentRunAction::ToggleLogWrap),
         ))
@@ -353,7 +350,7 @@ pub fn agent_log_body(
     let more = (more && model.console().tab == ConsoleTab::Artifacts).then(|| {
         secondary_button(
             AGENT_RUN_ARTIFACT_LOAD_MORE_ID,
-            copy::AGENT_RUNS_LOAD_MORE,
+            copy::COMMON_LOAD_MORE,
             action_click(on_action, AgentRunAction::LoadMoreArtifact),
         )
     });
@@ -436,8 +433,8 @@ fn wide_row(host: Div, reason: Div, count: Div) -> Div {
 
 pub fn agent_refused_body(model: &AgentRunsModel) -> AnyElement {
     let heading = wide_row(
-        caps_title(copy::AGENT_PAGE_COLUMN_HOST),
-        caps_title(copy::AGENT_PAGE_COLUMN_REASON),
+        caps_title(copy::COMMON_HOST),
+        caps_title(copy::COMMON_REASON),
         caps_title(copy::AGENT_PAGE_COLUMN_COUNT),
     );
     let rows = model.refused_addresses().into_iter().map(|(host, reason, count)| {
@@ -453,7 +450,7 @@ fn worktree_row(
     on_action: &Handler,
 ) -> AnyElement {
     let owner = owned.run_id.and_then(|run_id| model.run(run_id));
-    let state = owned.unavailable.then(|| copy::AGENT_WORKTREE_UNAVAILABLE.as_str().to_owned());
+    let state = owned.unavailable.then(|| copy::COMMON_UNAVAILABLE.as_str().to_owned());
     let lines = [Some(owned.path.clone()), owner.map(run_title), state];
     let body = div()
         .py_1()
@@ -479,7 +476,7 @@ fn worktree_section(model: &AgentRunsModel, worktrees: &Worktrees, on_action: &H
     let rows = match worktrees {
         Worktrees::Pending => Vec::new(),
         Worktrees::Unavailable => {
-            vec![muted_text(copy::AGENT_WORKTREE_UNAVAILABLE.as_str()).into_any_element()]
+            vec![muted_text(copy::COMMON_UNAVAILABLE.as_str()).into_any_element()]
         }
         Worktrees::Available(rows) if rows.is_empty() => {
             vec![muted_text(copy::AGENT_WORKTREES_EMPTY).into_any_element()]
@@ -490,7 +487,7 @@ fn worktree_section(model: &AgentRunsModel, worktrees: &Worktrees, on_action: &H
             .map(|(index, owned)| worktree_row(model, index, owned, on_action))
             .collect(),
     };
-    v_flex().child(section_title(copy::AGENT_WORKTREES_TITLE)).children(rows)
+    v_flex().child(section_title(copy::COMMON_WORKTREES)).children(rows)
 }
 
 pub fn agent_setup_body(

@@ -30,10 +30,10 @@ pub enum FlowTab {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum FlowDecision {
-        Approve => (copy::FLOW_DECISION_APPROVE.as_str(), false),
-        Reject => (copy::FLOW_DECISION_REJECT.as_str(), true),
-        Resume => (copy::FLOW_DECISION_RESUME.as_str(), false),
-        Stop => (copy::FLOW_DECISION_STOP.as_str(), true),
+        Approve => (copy::COMMON_APPROVE.as_str(), false),
+        Reject => (copy::COMMON_REJECT.as_str(), true),
+        Resume => (copy::COMMON_RESUME.as_str(), false),
+        Stop => (copy::COMMON_STOP.as_str(), true),
     }
     label: &'static str = 0;
     destructive: bool = 1;
@@ -85,10 +85,10 @@ super::enum_metadata! {
     #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
     pub enum RunFilter {
         #[default]
-        All => (copy::FLOW_RUNS_FILTER_ALL.as_str(),),
+        All => (copy::COMMON_ALL.as_str(),),
         Running => (copy::FLOW_RUNS_FILTER_RUNNING.as_str(),),
-        Completed => (copy::FLOW_RUNS_FILTER_COMPLETED.as_str(),),
-        Failed => (copy::FLOW_RUNS_FILTER_FAILED.as_str(),),
+        Completed => (copy::COMMON_COMPLETED.as_str(),),
+        Failed => (copy::COMMON_FAILED.as_str(),),
     }
     label: &'static str = 0;
 }
@@ -132,21 +132,21 @@ pub fn is_failure(state: FlowExecutionState) -> bool {
 
 pub fn execution_state_label(execution: &FlowExecution) -> ::texts::Text {
     match execution.state {
-        FlowExecutionState::Running => copy::FLOW_RUN_STATE_RUNNING,
-        FlowExecutionState::Interrupted => copy::FLOW_RUN_STATE_INTERRUPTED,
-        FlowExecutionState::WaitingReview => copy::FLOW_RUN_STATE_WAITING_REVIEW,
-        FlowExecutionState::WaitingDelivery => copy::FLOW_RUN_STATE_WAITING_DELIVERY,
+        FlowExecutionState::Running => copy::COMMON_RUNNING,
+        FlowExecutionState::Interrupted => copy::COMMON_INTERRUPTED,
+        FlowExecutionState::WaitingReview => copy::COMMON_WAITING_FOR_YOU,
+        FlowExecutionState::WaitingDelivery => copy::COMMON_READY_TO_MERGE,
         FlowExecutionState::WaitingGateRetry
             if gate_reasons(execution) == [copy::FLOW_NO_CHECKS_SET_UP] =>
         {
             copy::FLOW_RUN_STATE_NO_CHECKS
         }
         FlowExecutionState::WaitingGateRetry => copy::FLOW_RUN_STATE_WAITING_GATE_RETRY,
-        FlowExecutionState::Completed => copy::FLOW_RUN_STATE_COMPLETED,
+        FlowExecutionState::Completed => copy::COMMON_COMPLETED,
         FlowExecutionState::Rejected => copy::FLOW_RUN_STATE_REJECTED,
-        FlowExecutionState::Stopped => copy::FLOW_RUN_STATE_STOPPED,
-        FlowExecutionState::NeedsAttention => copy::FLOW_RUN_STATE_NEEDS_ATTENTION,
-        FlowExecutionState::Unavailable => copy::FLOW_RUN_STATE_UNAVAILABLE,
+        FlowExecutionState::Stopped => copy::COMMON_STOPPED,
+        FlowExecutionState::NeedsAttention => copy::COMMON_NEEDS_ATTENTION,
+        FlowExecutionState::Unavailable => copy::COMMON_FAILED,
     }
 }
 
@@ -166,12 +166,12 @@ pub fn execution_tone(state: FlowExecutionState) -> BadgeTone {
 
 pub fn node_state_label(state: FlowNodeState) -> ::texts::Text {
     match state {
-        FlowNodeState::Queued => copy::FLOW_NODE_STATE_QUEUED,
-        FlowNodeState::Running => copy::FLOW_NODE_STATE_RUNNING,
-        FlowNodeState::Waiting => copy::FLOW_NODE_STATE_WAITING,
-        FlowNodeState::Completed => copy::FLOW_NODE_STATE_COMPLETED,
-        FlowNodeState::Failed => copy::FLOW_NODE_STATE_FAILED,
-        FlowNodeState::NeedsAttention => copy::FLOW_NODE_STATE_NEEDS_ATTENTION,
+        FlowNodeState::Queued => copy::COMMON_QUEUED,
+        FlowNodeState::Running => copy::COMMON_RUNNING,
+        FlowNodeState::Waiting => copy::COMMON_WAITING_FOR_YOU,
+        FlowNodeState::Completed => copy::COMMON_COMPLETED,
+        FlowNodeState::Failed => copy::COMMON_FAILED,
+        FlowNodeState::NeedsAttention => copy::COMMON_NEEDS_ATTENTION,
     }
 }
 
@@ -210,7 +210,7 @@ pub(super) fn elapsed_label(seconds: i64) -> String {
     if seconds >= SECONDS_PER_MINUTE {
         format!("{}{}", seconds / SECONDS_PER_MINUTE, copy::FLOW_RUN_DURATION_MINUTES)
     } else {
-        format!("{seconds}{}", copy::FLOW_RUN_DURATION_SECONDS)
+        format!("{seconds}{}", copy::COMMON_S)
     }
 }
 
@@ -363,8 +363,8 @@ pub fn run_position(execution: &FlowExecution) -> String {
 fn run_role_label(role: FlowNodeRunRole) -> ::texts::Text {
     match role {
         FlowNodeRunRole::Planner => copy::FLOW_ROLE_PLANNER,
-        FlowNodeRunRole::Author => copy::FLOW_ROLE_AUTHOR,
-        FlowNodeRunRole::Reviewer => copy::FLOW_ROLE_REVIEWER,
+        FlowNodeRunRole::Author => copy::COMMON_AUTHOR,
+        FlowNodeRunRole::Reviewer => copy::COMMON_REVIEWER,
     }
 }
 

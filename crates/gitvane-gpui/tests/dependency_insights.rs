@@ -179,7 +179,7 @@ fn a_changed_line_compares_both_sides_even_when_the_lock_file_already_moved() {
     assert_eq!(card.from.as_deref(), Some("5.19.2"));
     assert_eq!(card.version, "5.19.3");
     assert_eq!(card.locked, None);
-    assert_eq!(card.step, Some((copy::DEPENDENCY_CARD_STEP_PATCH, BadgeTone::Neutral)));
+    assert_eq!(card.step, Some((copy::COMMON_PATCH, BadgeTone::Neutral)));
 }
 
 #[test]
@@ -449,7 +449,7 @@ fn missing_advisory_data_reads_as_checking_until_loaded_and_then_as_not_download
     let check = |model: &DependencyInsightsModel, label| {
         check_single(model, RiskGroup::Unassessed, StatusFacet::Unassessed, label);
     };
-    check(&model, copy::DEPENDENCY_FACET_SYNCING.as_str());
+    check(&model, copy::COMMON_CHECKING.as_str());
     model.finish_releases(load.generation);
     check(&model, copy::DEPENDENCY_STATUS_NOT_CHECKED.as_str());
 }
@@ -518,7 +518,7 @@ fn advisory_clear_packages_need_release_answers_before_being_up_to_date() {
         &model,
         RiskGroup::UpToDate,
         StatusFacet::UpToDate,
-        copy::DEPENDENCY_GROUP_UP_TO_DATE.as_str(),
+        copy::COMMON_UP_TO_DATE.as_str(),
     );
     let reload = model.begin_inventory();
     let _ = model.apply_inventory(reload.generation, clear_inventory());
@@ -536,7 +536,7 @@ fn advisory_clear_packages_need_release_answers_before_being_up_to_date() {
         &model,
         RiskGroup::MinorBehind,
         StatusFacet::Outdated,
-        copy::DEPENDENCY_FILTER_OUTDATED.as_str(),
+        copy::COMMON_OUTDATED.as_str(),
     );
     let (generation, rows) = model.begin_reevaluation().expect("a policy change reads again");
     assert_eq!(rows.len(), 2, "direct and transitive packages are read again");
@@ -627,7 +627,7 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
         .collect();
     assert_eq!(rows.len(), 2);
     for row in rows {
-        assert_eq!(row.status.text, copy::DEPENDENCY_FACET_SYNCING.as_str());
+        assert_eq!(row.status.text, copy::COMMON_CHECKING.as_str());
         assert!(row.status_unreported);
         assert_eq!(row.status_note, gitvane_gpui::model::StatusNote::None);
     }
@@ -746,14 +746,14 @@ fn reopening_dependencies_defers_tree_child_status_until_matching_finishes() {
     assert_eq!(unchecked.packages, 3);
     assert_eq!(
         unchecked.advisories_status.as_deref(),
-        Some(copy::DEPENDENCY_DATA_NOT_CHECKED.as_str())
+        Some(copy::COMMON_NOT_CHECKED_NICHT_GEPRUEFT.as_str())
     );
     let DependencyInventoryBody::Rows { lines, .. } = &unchecked.body else {
         panic!("a failed advisory check keeps the listed packages");
     };
     assert_eq!(lines.len(), 3);
     assert!(lines.iter().all(|line| matches!(line, DependencyLineView::Row(row)
-        if row.status.label == copy::DEPENDENCY_LABEL_UNKNOWN.as_str())));
+        if row.status.label == copy::COMMON_NOT_CHECKED.as_str())));
     assert_eq!(model.config_refusal(), Some(copy::DEPENDENCY_CONFIG_UNCHECKED.as_str()));
 
     model.set_ref_menu(Some((RefSide::Head, vec!["another-ref".to_owned()])));
@@ -1766,7 +1766,7 @@ fn the_stored_list_is_shown_while_the_fresh_read_is_pending() {
         &model,
         RiskGroup::MinorBehind,
         StatusFacet::Outdated,
-        copy::DEPENDENCY_FILTER_OUTDATED.as_str(),
+        copy::COMMON_OUTDATED.as_str(),
     );
 }
 
@@ -2004,7 +2004,7 @@ fn only_a_package_that_was_looked_up_is_fine() {
             StatusFacet::Unassessed,
             copy::DEPENDENCY_STATUS_NOT_CHECKED,
         ),
-        (unread, RiskGroup::UpToDate, StatusFacet::UpToDate, copy::DEPENDENCY_GROUP_UP_TO_DATE),
+        (unread, RiskGroup::UpToDate, StatusFacet::UpToDate, copy::COMMON_UP_TO_DATE),
     ] {
         let mut model = DependencyInsightsModel::default();
         let load = model.begin_inventory();
@@ -2026,7 +2026,7 @@ fn the_tree_names_a_licence_problem_deep_inside() {
     assert_eq!(names, ["package-0", "package-1", "package-2"]);
     assert_eq!(rows[0].1.inside, 1);
     assert!(rows[2].1.troubled);
-    assert_eq!(rows[2].1.status.text, copy::DEPENDENCY_STATUS_LICENCE.as_str());
+    assert_eq!(rows[2].1.status.text, copy::COMMON_LICENCE.as_str());
     model.toggle_only_problems();
     project_forest(&mut model);
     assert_eq!(forest_rows(&model).len(), 4);

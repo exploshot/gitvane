@@ -1,8 +1,8 @@
 use super::{
-    EFFECT_DISABLED, EFFECT_ENABLED, SETTINGS_DEFAULT, SETTINGS_NUMBER_NOT_PARSABLE,
-    SETTINGS_NUMBER_OUT_OF_RANGE, SETTINGS_NUMBER_REJECTED, SETTINGS_RESET_DEFAULT,
-    SETTINGS_RESET_INHERITED, SETTINGS_VALUE_KIND_MISMATCH, SETTINGS_VALUE_MISSING,
-    SIGNING_DEFAULT_SOURCE, VALUE_UNSET,
+    COMMON_DEFAULT, COMMON_DEFAULT_STANDARD, COMMON_ENABLED, COMMON_NOT_SET, EFFECT_DISABLED,
+    SETTINGS_NUMBER_NOT_PARSABLE, SETTINGS_NUMBER_OUT_OF_RANGE, SETTINGS_NUMBER_REJECTED,
+    SETTINGS_RESET_DEFAULT, SETTINGS_RESET_INHERITED, SETTINGS_VALUE_KIND_MISMATCH,
+    SETTINGS_VALUE_MISSING,
 };
 use shared_errors::{NEWER_SETTINGS_REASON, UNKNOWN_SETTING_REASON};
 
@@ -52,12 +52,12 @@ pub fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::TeamRelay => setting("Relay", super::SETTINGS_SHARED_PROGRAMMES, super::SETTINGS_RELAY_NETWORK_PHONE_COMPANION_ROAMING_SELF),
         SettingId::TeamRelayUrl => setting(super::SETTINGS_OWN_RELAY_ADDRESS, super::SETTINGS_SHARED_PROGRAMMES, super::SETTINGS_RELAY_SERVER_URL_SELF_HOSTED),
         SettingId::ShareWeeklyTotals => setting(super::SETTINGS_SHARE_WEEKLY_AGENT_TOTALS, super::SETTINGS_SHARED_SPACES, super::SETTINGS_AGENTS_STATISTICS_INSIGHTS_TEAM_PRIVACY),
-        SettingId::NotifyChecks => setting(super::SETTINGS_CHECKS, super::SETTINGS_KINDS, super::SETTINGS_CI_BUILD_FAILED_PASSED_DESKTOP),
+        SettingId::NotifyChecks => setting(super::COMMON_CHECKS, super::SETTINGS_KINDS, super::SETTINGS_CI_BUILD_FAILED_PASSED_DESKTOP),
         SettingId::NotifyAgentWaiting => setting(super::SETTINGS_AGENT_WAITS_FOR_AN_ANSWER, super::SETTINGS_KINDS, super::SETTINGS_QUESTION_TOOL_APPROVAL_DESKTOP),
         SettingId::NotifyAgentFinished => setting(super::SETTINGS_AGENT_RUN_FINISHED, super::SETTINGS_KINDS, super::SETTINGS_DONE_DESKTOP),
         SettingId::NotifyAgentFailed => setting(super::SETTINGS_AGENT_RUN_FAILED, super::SETTINGS_KINDS, super::SETTINGS_ERROR_DESKTOP),
         SettingId::NotifyNightBuild => setting(super::SETTINGS_NIGHT_BUILD_SUMMARY, super::SETTINGS_KINDS, super::SETTINGS_PROGRAMME_MORNING_DESKTOP),
-        SettingId::NotifyReviewRequested => setting(super::SETTINGS_REVIEW_REQUESTED, super::SETTINGS_KINDS, super::SETTINGS_REVIEWER_DESKTOP),
+        SettingId::NotifyReviewRequested => setting(super::COMMON_REVIEW_REQUESTED, super::SETTINGS_KINDS, super::SETTINGS_REVIEWER_DESKTOP),
         SettingId::NotifyReviewReceived => setting(super::SETTINGS_REVIEW_OF_YOUR_PULL_REQUEST, super::SETTINGS_KINDS, super::SETTINGS_APPROVED_DESKTOP),
         SettingId::NotifyTitles => setting(super::SETTINGS_SHOW_TITLES, super::SETTINGS_CONTENT, super::SETTINGS_PRIVACY_LOCK_SCREEN),
         SettingId::NotifyQuietHours => setting(super::SETTINGS_QUIET_HOURS, super::SETTINGS_QUIET_HOURS, super::SETTINGS_DO_NOT_DISTURB_NIGHT),
@@ -69,8 +69,8 @@ pub fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::Accent => setting(super::SETTINGS_ACCENT, super::SETTINGS_COLOUR, super::SETTINGS_COLOR_HIGHLIGHT),
         SettingId::SyntaxScheme => setting(super::SETTINGS_SYNTAX_COLOUR_SCHEME, super::SETTINGS_SYNTAX_HIGHLIGHTING, super::SETTINGS_CODE_HIGHLIGHT_TOKENS_THEME),
         SettingId::SyntaxColors => setting(super::SETTINGS_SYNTAX_COLOUR_OVERRIDES, super::SETTINGS_SYNTAX_HIGHLIGHTING, super::SETTINGS_CODE_HIGHLIGHT_OVERRIDE_LANGUAGE_TOKEN),
-        SettingId::FontSizePx => setting(super::SETTINGS_FONT_SIZE, super::SETTINGS_TEXT, super::SETTINGS_TEXT_SIZE_TYPE),
-        SettingId::ScalePercent => setting(super::SETTINGS_INTERFACE_SCALE, super::SETTINGS_TEXT, super::SETTINGS_ZOOM_DPI),
+        SettingId::FontSizePx => setting(super::SETTINGS_FONT_SIZE, super::COMMON_TEXT, super::SETTINGS_TEXT_SIZE_TYPE),
+        SettingId::ScalePercent => setting(super::SETTINGS_INTERFACE_SCALE, super::COMMON_TEXT, super::SETTINGS_ZOOM_DPI),
         SettingId::GraphHoverLineage => setting(super::SETTINGS_GRAPH_HOVER_HIGHLIGHT, super::SETTINGS_LAYOUT, super::SETTINGS_HISTORY_LINEAGE_DIM),
         SettingId::MarkAgentCommits => setting(super::SETTINGS_MARK_COMMITS_WRITTEN_BY_AGENTS, super::SETTINGS_LAYOUT, super::SETTINGS_AGENT_RUN_ICON_AUTHOR),
         SettingId::DiffLayout => setting(super::SETTINGS_DIFF_LAYOUT, "Diff", super::SETTINGS_SPLIT_UNIFIED_SIDE_BY_SIDE),
@@ -85,15 +85,15 @@ pub fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::ShowIntegrationChoiceMenu => setting(super::SETTINGS_SHOW_CHOICE_MENU, super::SETTINGS_BRANCH_INTEGRATION, ""),
         SettingId::OfflineQuotaBytes => setting(super::SETTINGS_OFFLINE_STORAGE_QUOTA, "Offline", super::SETTINGS_DISK_SPACE_SNAPSHOTS),
         SettingId::ShowEngineMetrics => setting(super::SETTINGS_STORAGE_ENGINE_METRICS, super::SETTINGS_STATUS_BAR, super::SETTINGS_FOOTER_TELEMETRY_QUEUE_LATENCY),
-        SettingId::KeyboardBindings => setting(super::SETTINGS_SHORTCUTS, super::SETTINGS_SHORTCUTS, super::SETTINGS_HOTKEYS_KEYBINDINGS_CHORDS),
+        SettingId::KeyboardBindings => setting(super::COMMON_SHORTCUTS, super::COMMON_SHORTCUTS, super::SETTINGS_HOTKEYS_KEYBINDINGS_CHORDS),
         SettingId::ReviewerCli => setting(super::SETTINGS_REVIEWER_CLI, super::SETTINGS_AGENT_CLIS, ""),
         SettingId::FeatureCli => setting(super::SETTINGS_FEATURE_CLI, super::SETTINGS_AGENT_CLIS, ""),
         SettingId::ConflictCli => setting(super::SETTINGS_CONFLICT_CLI, super::SETTINGS_AGENT_CLIS, ""),
-        SettingId::CodexModel => setting(super::SETTINGS_CODEX_MODEL, super::SETTINGS_MODELS, ""),
-        SettingId::ClaudeCodeModel => setting(super::SETTINGS_CLAUDE_CODE_MODEL, super::SETTINGS_MODELS, ""),
-        SettingId::AntigravityModel => setting(super::SETTINGS_ANTIGRAVITY_MODEL, super::SETTINGS_MODELS, super::SETTINGS_GOOGLE_GEMINI),
-        SettingId::MaxConcurrentAgents => setting(super::SETTINGS_CONCURRENT_AGENTS, super::SETTINGS_LIMITS, super::SETTINGS_PARALLEL_WORKERS),
-        SettingId::ContinueWithOtherAccountAtLimit => setting(super::SETTINGS_CONTINUE_WITH_ANOTHER_ACCOUNT_AT_A, super::SETTINGS_LIMITS, super::SETTINGS_SUBSCRIPTION_USAGE_SWITCH),
+        SettingId::CodexModel => setting(super::SETTINGS_CODEX_MODEL, super::COMMON_MODELS, ""),
+        SettingId::ClaudeCodeModel => setting(super::SETTINGS_CLAUDE_CODE_MODEL, super::COMMON_MODELS, ""),
+        SettingId::AntigravityModel => setting(super::SETTINGS_ANTIGRAVITY_MODEL, super::COMMON_MODELS, super::SETTINGS_GOOGLE_GEMINI),
+        SettingId::MaxConcurrentAgents => setting(super::SETTINGS_CONCURRENT_AGENTS, super::COMMON_LIMITS, super::SETTINGS_PARALLEL_WORKERS),
+        SettingId::ContinueWithOtherAccountAtLimit => setting(super::SETTINGS_CONTINUE_WITH_ANOTHER_ACCOUNT_AT_A, super::COMMON_LIMITS, super::SETTINGS_SUBSCRIPTION_USAGE_SWITCH),
         SettingId::NetworkPolicy => setting(super::SETTINGS_NETWORK_POLICY, super::SETTINGS_ISOLATION, ""),
         SettingId::MicrovmScratchRoot => setting(super::SETTINGS_WORKING_FOLDER_FOR_VIRTUAL_MACHINES, super::SETTINGS_ISOLATION, super::SETTINGS_DISK_PATH_FOLDER_DIRECTORY_SCRATCH_ROOT),
         SettingId::CpuCount => setting("vCPUs", super::SETTINGS_RESOURCE_LIMITS, super::SETTINGS_CORES_PROCESSORS),
@@ -102,7 +102,7 @@ pub fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::OutputBytes => setting(super::SETTINGS_OUTPUT_LIMIT, super::SETTINGS_RESOURCE_LIMITS, ""),
         SettingId::WorktreeParentTemplate => setting(super::SETTINGS_PARENT_DIRECTORY, super::SETTINGS_CREATION, super::SETTINGS_FOLDER_PATH_DIRECTORY),
         SettingId::WorktreeBranchPrefix => setting(super::SETTINGS_BRANCH_PREFIX, super::SETTINGS_CREATION, ""),
-        SettingId::StructuralMerge => setting(super::SETTINGS_STRUCTURAL_MERGE, super::SETTINGS_MERGING, ""),
+        SettingId::StructuralMerge => setting(super::SETTINGS_STRUCTURAL_MERGE, super::COMMON_MERGING, ""),
         SettingId::PullRequestsAutomaticSync => setting(super::SETTINGS_AUTOMATIC_SYNC, super::SETTINGS_SYNCHRONISATION, ""),
     }
 }
@@ -141,15 +141,15 @@ pub fn choice_label(choice: SettingChoice) -> &'static str {
         SettingChoice::CloseReview => super::SETTINGS_CLOSE_REVIEW.as_str(),
         SettingChoice::KeepReviewOpen => super::SETTINGS_KEEP_REVIEW_OPEN.as_str(),
         SettingChoice::FastForwardOrMerge => super::SETTINGS_FAST_FORWARD_OR_MERGE.as_str(),
-        SettingChoice::Merge => super::SETTINGS_MERGE_COMMIT.as_str(),
+        SettingChoice::Merge => super::COMMON_MERGE_COMMIT.as_str(),
         SettingChoice::Rebase => "Rebase",
         SettingChoice::Codex => "Codex",
         SettingChoice::ClaudeCode => "Claude Code",
         SettingChoice::FailedChecks => super::SETTINGS_ONLY_FAILED.as_str(),
         SettingChoice::EveryCheck => super::SETTINGS_EVERY_RESULT.as_str(),
         SettingChoice::Ask => super::SETTINGS_ASK_ME.as_str(),
-        SettingChoice::On => super::SETTINGS_ON.as_str(),
-        SettingChoice::Off => super::SETTINGS_OFF.as_str(),
+        SettingChoice::On => super::COMMON_ON.as_str(),
+        SettingChoice::Off => super::COMMON_OFF.as_str(),
         SettingChoice::Account => super::SETTINGS_ACCOUNT_RELAY.as_str(),
         SettingChoice::Own => super::SETTINGS_OWN_ADDRESS.as_str(),
         SettingChoice::Allowlist => super::SETTINGS_ALLOWLIST.as_str(),
@@ -170,12 +170,12 @@ pub fn invalid_group(scope: SettingScope) -> &'static str {
 
 pub fn category_label(category: SettingCategory) -> ::texts::Caption {
     match category {
-        SettingCategory::General => super::SETTINGS_GENERAL.into(),
+        SettingCategory::General => super::COMMON_GENERAL.into(),
         SettingCategory::Appearance => super::SETTINGS_APPEARANCE.into(),
         SettingCategory::Git => "Git".into(),
-        SettingCategory::PullRequests => super::SETTINGS_PULL_REQUESTS.into(),
+        SettingCategory::PullRequests => super::COMMON_PULL_REQUESTS.into(),
         SettingCategory::Review => "Review".into(),
-        SettingCategory::Dependencies => super::SETTINGS_DEPENDENCIES.into(),
+        SettingCategory::Dependencies => super::COMMON_DEPENDENCIES.into(),
         SettingCategory::Performance => super::SETTINGS_PERFORMANCE.into(),
         SettingCategory::Keyboard => super::SETTINGS_KEYBOARD.into(),
         SettingCategory::Agents => "Agents".into(),
@@ -187,7 +187,7 @@ pub fn category_label(category: SettingCategory) -> ::texts::Caption {
 
 pub fn group_label(group: SettingGroup) -> &'static str {
     match group {
-        SettingGroup::Application => super::SETTINGS_APPLICATION.as_str(),
+        SettingGroup::Application => super::COMMON_APPLICATION.as_str(),
         SettingGroup::Git => "Git",
         SettingGroup::Connections => super::SETTINGS_CONNECTIONS.as_str(),
         SettingGroup::Orchestration => super::SETTINGS_ORCHESTRATION.as_str(),
@@ -246,11 +246,11 @@ pub fn signing_label(key: SigningKey) -> ::texts::Caption {
 pub fn signing_effective(effective: &SourcedSigningValue) -> String {
     let value = match &effective.value {
         Some(value) => value.as_str(),
-        None => VALUE_UNSET.as_str(),
+        None => COMMON_NOT_SET.as_str(),
     };
     let source = match &effective.level {
         Some(level) => level.as_str(),
-        None => SIGNING_DEFAULT_SOURCE.as_str(),
+        None => COMMON_DEFAULT_STANDARD.as_str(),
     };
     format!("{value} ({source})")
 }
@@ -346,8 +346,8 @@ pub fn search_caption(category: SettingCategory, section: &str) -> String {
 }
 
 pub fn default_toggle(on: bool) -> String {
-    let value = if on { EFFECT_ENABLED } else { EFFECT_DISABLED };
-    format!("{SETTINGS_DEFAULT}: {value}")
+    let value = if on { COMMON_ENABLED } else { EFFECT_DISABLED };
+    format!("{COMMON_DEFAULT}: {value}")
 }
 
 pub const fn reset_label(scope: SettingScope) -> ::texts::Text {
@@ -394,8 +394,8 @@ pub fn syntax_kind_label(kind: SyntaxKind) -> &'static str {
         SyntaxKind::Keyword => super::SETTINGS_KEYWORD.as_str(),
         SyntaxKind::String => super::SETTINGS_STRING.as_str(),
         SyntaxKind::Number => super::SETTINGS_NUMBER.as_str(),
-        SyntaxKind::Comment => super::SETTINGS_COMMENT.as_str(),
-        SyntaxKind::Type => super::SETTINGS_TYPE.as_str(),
+        SyntaxKind::Comment => super::COMMON_COMMENT.as_str(),
+        SyntaxKind::Type => super::COMMON_TYPE.as_str(),
         SyntaxKind::Interface => "Interface",
         SyntaxKind::Function => super::SETTINGS_FUNCTION.as_str(),
         SyntaxKind::Macro => super::SETTINGS_MACRO.as_str(),

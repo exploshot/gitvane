@@ -18,8 +18,8 @@ use crate::model::{
 
 pub type About = [::texts::Text; 3];
 
-const OFF: ::texts::Text = super::ABOUT_OFF;
-const ON: ::texts::Text = super::ABOUT_ON;
+const OFF: ::texts::Text = super::COMMON_OFF_BY_DEFAULT;
+const ON: ::texts::Text = super::COMMON_ON_BY_DEFAULT;
 const NEXT_RUN: ::texts::Text = super::ABOUT_NEXT_RUN;
 const AT_ONCE: ::texts::Text = super::ABOUT_AT_ONCE;
 const NO_DEFAULT: ::texts::Text = super::ABOUT_NO_DEFAULT;
@@ -69,7 +69,7 @@ pub const ABOUT_ROW_KEPT_RUN: About =
 pub const ABOUT_REPOSITORY_ACCESS: About = [
     super::ABOUT_REPOSITORY_ACCESS_WHAT,
     super::ABOUT_REPOSITORY_ACCESS_CHANGE,
-    super::ABOUT_REPOSITORY_ACCESS_DEFAULT,
+    super::COMMON_ACCESS_NEVER_EXPIRES_BY_ITSELF,
 ];
 
 pub const fn setting_about(id: SettingId) -> &'static About {
@@ -171,12 +171,12 @@ pub const fn setting_about(id: SettingId) -> &'static About {
         ],
         SettingId::NotifyQuietFrom => &[
             super::ABOUT_SETTING_ID_NOTIFY_QUIET_FROM_WHAT,
-            super::ABOUT_SETTING_ID_NOTIFY_QUIET_FROM_CHANGE,
+            super::COMMON_IT_ONLY_COUNTS_WHILE_QUIET_HOURS,
             super::ABOUT_SETTING_ID_NOTIFY_QUIET_FROM_DEFAULT,
         ],
         SettingId::NotifyQuietUntil => &[
             super::ABOUT_SETTING_ID_NOTIFY_QUIET_UNTIL_WHAT,
-            super::ABOUT_SETTING_ID_NOTIFY_QUIET_UNTIL_CHANGE,
+            super::COMMON_IT_ONLY_COUNTS_WHILE_QUIET_HOURS,
             super::ABOUT_SETTING_ID_NOTIFY_QUIET_UNTIL_DEFAULT,
         ],
         SettingId::NotifyNightSummaryAt => &[
@@ -265,7 +265,7 @@ pub const fn setting_about(id: SettingId) -> &'static About {
         SettingId::CorpusBudgetBytes => &[
             super::ABOUT_SETTING_ID_CORPUS_BUDGET_BYTES_WHAT,
             super::ABOUT_SETTING_ID_CORPUS_BUDGET_BYTES_CHANGE,
-            super::ABOUT_SETTING_ID_CORPUS_BUDGET_BYTES_DEFAULT,
+            super::COMMON_THE_DEFAULT_IS_1_GIB,
         ],
         SettingId::DefaultIntegration => &[
             super::ABOUT_SETTING_ID_DEFAULT_INTEGRATION_WHAT,
@@ -295,32 +295,32 @@ pub const fn setting_about(id: SettingId) -> &'static About {
         SettingId::ReviewerCli => &[
             super::ABOUT_SETTING_ID_REVIEWER_CLI_WHAT,
             NEXT_RUN,
-            super::ABOUT_SETTING_ID_REVIEWER_CLI_DEFAULT,
+            super::COMMON_THE_DEFAULT_IS_CODEX,
         ],
         SettingId::FeatureCli => &[
             super::ABOUT_SETTING_ID_FEATURE_CLI_WHAT,
             NEXT_RUN,
-            super::ABOUT_SETTING_ID_FEATURE_CLI_DEFAULT,
+            super::COMMON_THE_DEFAULT_IS_CODEX,
         ],
         SettingId::ConflictCli => &[
             super::ABOUT_SETTING_ID_CONFLICT_CLI_WHAT,
             NEXT_RUN,
-            super::ABOUT_SETTING_ID_CONFLICT_CLI_DEFAULT,
+            super::COMMON_THE_DEFAULT_IS_CODEX,
         ],
         SettingId::CodexModel => &[
             super::ABOUT_SETTING_ID_CODEX_MODEL_WHAT,
             NEXT_RUN,
-            super::ABOUT_SETTING_ID_CODEX_MODEL_DEFAULT,
+            super::COMMON_EMPTY_BY_DEFAULT_WHICH_USES_THE,
         ],
         SettingId::ClaudeCodeModel => &[
             super::ABOUT_SETTING_ID_CLAUDE_CODE_MODEL_WHAT,
             NEXT_RUN,
-            super::ABOUT_SETTING_ID_CLAUDE_CODE_MODEL_DEFAULT,
+            super::COMMON_EMPTY_BY_DEFAULT_WHICH_USES_THE,
         ],
         SettingId::AntigravityModel => &[
             super::ABOUT_SETTING_ID_ANTIGRAVITY_MODEL_WHAT,
             NEXT_RUN,
-            super::ABOUT_SETTING_ID_ANTIGRAVITY_MODEL_DEFAULT,
+            super::COMMON_EMPTY_BY_DEFAULT_WHICH_USES_THE,
         ],
         SettingId::MaxConcurrentAgents => &[
             super::ABOUT_SETTING_ID_MAX_CONCURRENT_AGENTS_WHAT,
@@ -350,7 +350,7 @@ pub const fn setting_about(id: SettingId) -> &'static About {
         SettingId::MemoryBytes => &[
             super::ABOUT_SETTING_ID_MEMORY_BYTES_WHAT,
             VM_ONLY,
-            super::ABOUT_SETTING_ID_MEMORY_BYTES_DEFAULT,
+            super::COMMON_THE_DEFAULT_IS_1_GIB,
         ],
         SettingId::RuntimeSeconds => &[
             super::ABOUT_SETTING_ID_RUNTIME_SECONDS_WHAT,
@@ -404,12 +404,12 @@ pub const fn signing_about(key: SigningKey) -> &'static About {
         }
         SigningKey::GpgProgram => &[
             super::ABOUT_SIGNING_KEY_GPG_PROGRAM_WHAT,
-            super::ABOUT_SIGNING_KEY_GPG_PROGRAM_CHANGE,
+            super::COMMON_SET_IT_WHEN_YOURS_IS_NOT,
             super::ABOUT_SIGNING_KEY_GPG_PROGRAM_DEFAULT,
         ],
         SigningKey::SshProgram => &[
             super::ABOUT_SIGNING_KEY_SSH_PROGRAM_WHAT,
-            super::ABOUT_SIGNING_KEY_SSH_PROGRAM_CHANGE,
+            super::COMMON_SET_IT_WHEN_YOURS_IS_NOT,
             super::ABOUT_SIGNING_KEY_SSH_PROGRAM_DEFAULT,
         ],
     }
@@ -482,18 +482,18 @@ pub const fn account_field_about(field: AccountField, kind: IntegrationKind) -> 
     match field {
         AccountField::Token if matches!(kind, IntegrationKind::GitLab) => &[
             super::ABOUT_INTEGRATION_KIND_GIT_LAB_WHAT,
-            super::ABOUT_INTEGRATION_KIND_GIT_LAB_CHANGE,
-            super::ABOUT_INTEGRATION_KIND_GIT_LAB_DEFAULT,
+            super::COMMON_IT_IS_KEPT_IN_THE_SYSTEM,
+            super::COMMON_WHEN_EDITING_EMPTY_KEEPS_THE_STORED,
         ],
         AccountField::Token if matches!(kind, IntegrationKind::GitHub) => &[
             super::ABOUT_INTEGRATION_KIND_GIT_HUB_WHAT,
-            super::ABOUT_INTEGRATION_KIND_GIT_HUB_CHANGE,
-            super::ABOUT_INTEGRATION_KIND_GIT_HUB_DEFAULT,
+            super::COMMON_IT_IS_KEPT_IN_THE_SYSTEM,
+            super::COMMON_WHEN_EDITING_EMPTY_KEEPS_THE_STORED,
         ],
         AccountField::Token if matches!(kind, IntegrationKind::Forgejo) => &[
             super::ABOUT_INTEGRATION_KIND_FORGEJO_WHAT,
             super::ABOUT_INTEGRATION_KIND_FORGEJO_CHANGE,
-            super::ABOUT_INTEGRATION_KIND_FORGEJO_DEFAULT,
+            super::COMMON_WHEN_EDITING_EMPTY_KEEPS_THE_STORED,
         ],
         AccountField::ApiOrigin => &[
             super::ABOUT_ACCOUNT_FIELD_API_ORIGIN_WHAT,
@@ -507,8 +507,8 @@ pub const fn account_field_about(field: AccountField, kind: IntegrationKind) -> 
         ],
         AccountField::Token => &[
             super::ABOUT_ACCOUNT_FIELD_TOKEN_WHAT,
-            super::ABOUT_ACCOUNT_FIELD_TOKEN_CHANGE,
-            super::ABOUT_ACCOUNT_FIELD_TOKEN_DEFAULT,
+            super::COMMON_IT_IS_KEPT_IN_THE_SYSTEM,
+            super::COMMON_WHEN_EDITING_EMPTY_KEEPS_THE_STORED,
         ],
         AccountField::Proxy => {
             &[super::ABOUT_ACCOUNT_FIELD_PROXY_WHAT, super::ABOUT_ACCOUNT_FIELD_PROXY_CHANGE, EMPTY]
@@ -530,7 +530,7 @@ pub const fn account_field_about(field: AccountField, kind: IntegrationKind) -> 
         ],
         AccountField::Label => &[
             super::ABOUT_ACCOUNT_FIELD_LABEL_WHAT,
-            super::ABOUT_ACCOUNT_FIELD_LABEL_CHANGE,
+            super::COMMON_IT_CHANGES_ONLY_WHAT_YOU_SEE,
             NO_DEFAULT,
         ],
     }
@@ -560,7 +560,7 @@ pub const fn model_field_about(field: ModelField) -> &'static About {
     match field {
         ModelField::Label => &[
             super::ABOUT_MODEL_FIELD_LABEL_WHAT,
-            super::ABOUT_MODEL_FIELD_LABEL_CHANGE,
+            super::COMMON_IT_CHANGES_ONLY_WHAT_YOU_SEE,
             NO_DEFAULT,
         ],
         ModelField::Url => {
@@ -573,12 +573,12 @@ pub const fn model_field_about(field: ModelField) -> &'static About {
         ModelField::LimitUsd => &[
             super::ABOUT_MODEL_FIELD_LIMIT_USD_WHAT,
             super::ABOUT_MODEL_FIELD_LIMIT_USD_CHANGE,
-            super::ABOUT_MODEL_FIELD_LIMIT_USD_DEFAULT,
+            super::COMMON_THE_STORED_LIMIT_IS_SHOWN_HERE,
         ],
         ModelField::LimitTokens => &[
             super::ABOUT_MODEL_FIELD_LIMIT_TOKENS_WHAT,
             super::ABOUT_MODEL_FIELD_LIMIT_TOKENS_CHANGE,
-            super::ABOUT_MODEL_FIELD_LIMIT_TOKENS_DEFAULT,
+            super::COMMON_THE_STORED_LIMIT_IS_SHOWN_HERE,
         ],
     }
 }
@@ -702,7 +702,7 @@ pub const fn page_about(page: ManagedPage) -> &'static About {
         ManagedPage::RepositoryAccess => &[
             super::ABOUT_MANAGED_PAGE_REPOSITORY_ACCESS_WHAT,
             super::ABOUT_MANAGED_PAGE_REPOSITORY_ACCESS_CHANGE,
-            super::ABOUT_MANAGED_PAGE_REPOSITORY_ACCESS_DEFAULT,
+            super::COMMON_ACCESS_NEVER_EXPIRES_BY_ITSELF,
         ],
         ManagedPage::Companion => &[
             super::ABOUT_MANAGED_PAGE_COMPANION_WHAT,
@@ -722,54 +722,54 @@ pub const RULE_SWITCH_ABOUT: About = [
 pub const SKILL_SWITCH_ABOUT: About = [
     super::ABOUT_SKILL_SWITCH_ABOUT_WHAT,
     super::ABOUT_SKILL_SWITCH_ABOUT_CHANGE,
-    super::ABOUT_SKILL_SWITCH_ABOUT_DEFAULT,
+    super::COMMON_OFF_BY_DEFAULT,
 ];
 pub const SERVER_SWITCH_ABOUT: About = [
     super::ABOUT_SERVER_SWITCH_ABOUT_WHAT,
     super::ABOUT_SERVER_SWITCH_ABOUT_CHANGE,
-    super::ABOUT_SERVER_SWITCH_ABOUT_DEFAULT,
+    super::COMMON_OFF_BY_DEFAULT,
 ];
 
 pub const fn credential_about(reason: CredentialStoreUnavailableReason) -> &'static About {
     match reason {
         CredentialStoreUnavailableReason::Slow => &[
             super::ACCOUNT_CREDENTIAL_WAITING,
-            super::ABOUT_CREDENTIAL_STORE_UNAVAILABLE_REASON_SLOW_CHANGE,
+            super::COMMON_DISCONNECT_REMOVES_THE_ACCOUNT_SO_YOU,
             NO_DEFAULT,
         ],
         CredentialStoreUnavailableReason::PromptPending => &[
             super::ACCOUNT_CREDENTIAL_PROMPT_CLOSED,
-            super::ABOUT_CREDENTIAL_STORE_UNAVAILABLE_REASON_PROMPT_PENDING_CHANGE,
+            super::COMMON_DISCONNECT_REMOVES_THE_ACCOUNT_SO_YOU,
             NO_DEFAULT,
         ],
         CredentialStoreUnavailableReason::Locked => &[
             super::ACCOUNT_CREDENTIAL_LOCKED,
-            super::ABOUT_CREDENTIAL_STORE_UNAVAILABLE_REASON_LOCKED_CHANGE,
+            super::COMMON_DISCONNECT_REMOVES_THE_ACCOUNT_SO_YOU,
             NO_DEFAULT,
         ],
         CredentialStoreUnavailableReason::Denied => &[
             super::ACCOUNT_CREDENTIAL_DENIED,
-            super::ABOUT_CREDENTIAL_STORE_UNAVAILABLE_REASON_DENIED_CHANGE,
+            super::COMMON_DISCONNECT_REMOVES_THE_ACCOUNT_SO_YOU,
             NO_DEFAULT,
         ],
         CredentialStoreUnavailableReason::ServiceMissing => &[
             super::ACCOUNT_CREDENTIAL_SERVICE_MISSING,
-            super::ABOUT_CREDENTIAL_STORE_UNAVAILABLE_REASON_SERVICE_MISSING_CHANGE,
+            super::COMMON_DISCONNECT_REMOVES_THE_ACCOUNT_SO_YOU,
             NO_DEFAULT,
         ],
         CredentialStoreUnavailableReason::Unopenable => &[
             super::ACCOUNT_CREDENTIAL_UNOPENABLE,
-            super::ABOUT_CREDENTIAL_STORE_UNAVAILABLE_REASON_UNOPENABLE_CHANGE,
+            super::COMMON_DISCONNECT_REMOVES_THE_ACCOUNT_SO_YOU,
             NO_DEFAULT,
         ],
         CredentialStoreUnavailableReason::Unrecognised => &[
             super::ACCOUNT_CREDENTIAL_UNRECOGNISED,
-            super::ABOUT_CREDENTIAL_STORE_UNAVAILABLE_REASON_UNRECOGNISED_CHANGE,
+            super::COMMON_DISCONNECT_REMOVES_THE_ACCOUNT_SO_YOU,
             NO_DEFAULT,
         ],
         CredentialStoreUnavailableReason::Unfinished => &[
             super::ACCOUNT_CREDENTIAL_UNFINISHED,
-            super::ABOUT_CREDENTIAL_STORE_UNAVAILABLE_REASON_UNFINISHED_CHANGE,
+            super::COMMON_DISCONNECT_REMOVES_THE_ACCOUNT_SO_YOU,
             NO_DEFAULT,
         ],
     }
@@ -779,22 +779,22 @@ pub const fn delivery_about(reason: NotificationRejection) -> &'static About {
     match reason {
         NotificationRejection::NoService => &[
             super::NOTIFICATION_NO_SERVICE,
-            super::ABOUT_NOTIFICATION_REJECTION_NO_SERVICE_CHANGE,
+            super::COMMON_THE_NEXT_NOTIFICATION_ASKS_THE_SYSTEM,
             SHOWN,
         ],
         NotificationRejection::PermissionRefused => &[
             super::NOTIFICATION_REFUSED,
-            super::ABOUT_NOTIFICATION_REJECTION_PERMISSION_REFUSED_CHANGE,
+            super::COMMON_THE_NEXT_NOTIFICATION_ASKS_THE_SYSTEM,
             SHOWN,
         ],
         NotificationRejection::TargetUnknown => &[
             super::NOTIFICATION_UNKNOWN_PLACE,
-            super::ABOUT_NOTIFICATION_REJECTION_TARGET_UNKNOWN_CHANGE,
+            super::COMMON_THE_NEXT_NOTIFICATION_ASKS_THE_SYSTEM,
             SHOWN,
         ],
         NotificationRejection::LockUnavailable => &[
             super::NOTIFICATION_LOCK_UNAVAILABLE,
-            super::ABOUT_NOTIFICATION_REJECTION_LOCK_UNAVAILABLE_CHANGE,
+            super::COMMON_THE_NEXT_NOTIFICATION_ASKS_THE_SYSTEM,
             SHOWN,
         ],
     }
@@ -810,7 +810,7 @@ pub const ABOUT_SYNTAX_COLOR: About = [
 ];
 
 pub const ABOUT_ECOSYSTEM: About =
-    [super::ABOUT_ECOSYSTEM_WHAT, super::ABOUT_ECOSYSTEM_CHANGE, super::ABOUT_ECOSYSTEM_DEFAULT];
+    [super::ABOUT_ECOSYSTEM_WHAT, super::ABOUT_ECOSYSTEM_CHANGE, super::COMMON_ON_BY_DEFAULT];
 
 pub const ABOUT_GROUP_SPACE: About = [
     super::ABOUT_GROUP_SPACE_WHAT,

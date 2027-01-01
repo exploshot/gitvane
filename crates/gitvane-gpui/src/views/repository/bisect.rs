@@ -428,7 +428,7 @@ impl RepositoryView {
                     }
                     _ => copy::BISECT_STOP_CONFIRM_WARNING,
                 };
-                (copy::BISECT_STOP_CONFIRM_TITLE, warning, copy::BISECT_STOP_CONFIRM, worktree_path)
+                (copy::BISECT_STOP_CONFIRM_TITLE, warning, copy::COMMON_STOP, worktree_path)
             }
             BisectStopStage::Dirty { modified, untracked } => (
                 copy::BISECT_STOP_DIRTY_TITLE,

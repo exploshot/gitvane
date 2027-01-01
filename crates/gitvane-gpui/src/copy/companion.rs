@@ -17,7 +17,7 @@ impl PermissionGroup {
     pub fn title(self) -> &'static str {
         match self {
             Self::Repository => "Repository",
-            Self::PullRequests => super::COMPANION_TITLE_PULL_REQUESTS.as_str(),
+            Self::PullRequests => super::COMMON_PULL_REQUESTS.as_str(),
             Self::Issues => "Issues",
             Self::Agents => "Agents",
         }
@@ -47,7 +47,7 @@ pub fn companion_permission(capability: CompanionCapability) -> Permission {
             permission(PullRequests, 2, super::COMPANION_PERMISSION_PR_MANAGE.as_str())
         }
         CompanionCapability::MergePullRequests => {
-            permission(PullRequests, 3, super::COMPANION_PERMISSION_PR_MERGE.as_str())
+            permission(PullRequests, 3, super::COMMON_MERGING.as_str())
         }
         CompanionCapability::ChangeRepository => {
             permission(Repository, 0, super::COMPANION_PERMISSION_REPO_CHANGE.as_str())
@@ -71,7 +71,7 @@ pub fn companion_permission(capability: CompanionCapability) -> Permission {
             permission(Agents, 0, super::COMPANION_PERMISSION_FLOW_APPROVALS.as_str())
         }
         CompanionCapability::DecideToolCalls => {
-            permission(Agents, 1, super::COMPANION_PERMISSION_TOOL_CALLS.as_str())
+            permission(Agents, 1, super::COMMON_TOOL_CALLS.as_str())
         }
         CompanionCapability::ReadToolOutput => {
             permission(Agents, 2, super::COMPANION_PERMISSION_TOOL_RESULTS.as_str())

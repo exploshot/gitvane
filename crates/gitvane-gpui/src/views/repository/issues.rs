@@ -1061,7 +1061,7 @@ impl RepositoryView {
         });
         self.spawn_issue_write(
             copy::JOB_POSTING_ISSUE_COMMENT,
-            copy::ISSUE_COMMENT_FAILED,
+            copy::COMMON_COULD_NOT_POST_THE_COMMENT,
             posting,
             move |view, outcome, cx| match outcome {
                 ProviderIssueCommentOutcome::Posted { comment } => {

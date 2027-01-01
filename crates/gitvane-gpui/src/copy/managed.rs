@@ -1,6 +1,6 @@
 use super::scaled_bytes;
 use super::{
-    AGENT_BACKEND_HOST, AGENT_BACKEND_MICRO_VM, AGENT_BACKEND_NONE, LAYER_BYTES_LABEL,
+    AGENT_BACKEND_MICRO_VM, AGENT_BACKEND_NONE, COMMON_ON_THIS_COMPUTER, LAYER_BYTES_LABEL,
     LAYER_DIGEST_LABEL, LAYER_REVISION_LABEL,
 };
 
@@ -26,13 +26,13 @@ pub fn consent_destination(user: Option<&str>, host: &str, port: u16) -> String 
 pub fn page_label(page: ManagedPage) -> ::texts::Caption {
     match page {
         ManagedPage::GitAccounts => super::MANAGED_PAGE_ACCOUNTS.into(),
-        ManagedPage::TeamSpace => super::MANAGED_PAGE_TEAM.into(),
+        ManagedPage::TeamSpace => super::COMMON_TEAM_SPACE.into(),
         ManagedPage::ModelProviders => super::MANAGED_PAGE_MODELS.into(),
         ManagedPage::AiHelp => super::MANAGED_PAGE_AI.into(),
         ManagedPage::GuestImage => super::MANAGED_PAGE_IMAGE.into(),
         ManagedPage::UserLayers => super::MANAGED_PAGE_LAYERS.into(),
         ManagedPage::EngineRemotes => super::MANAGED_PAGE_ENGINE.into(),
-        ManagedPage::RepositoryAccess => super::MANAGED_PAGE_ACCESS.into(),
+        ManagedPage::RepositoryAccess => super::COMMON_REPOSITORY_ACCESS.into(),
         ManagedPage::Companion => "Companion".into(),
         ManagedPage::About => super::MANAGED_PAGE_ABOUT.into(),
     }
@@ -61,7 +61,7 @@ pub fn guest_layer_detail(
     let digest = bare_digest(digest);
     let version = version.filter(|version| bare_digest(version) != digest);
     [
-        version.map(super::guest_layer_version),
+        version.map(super::common_version),
         installed.or(shipped).map(|bytes| scaled_bytes(u128::from(bytes))),
         (partial > 0).then(|| super::guest_layer_partial(scaled_bytes(u128::from(partial)))),
     ]
@@ -102,7 +102,7 @@ pub fn agent_cli_option(option: &str, status: Option<&str>) -> String {
 pub fn agent_backend_detail(backend: Option<IsolationClass>) -> ::texts::Text {
     match backend {
         Some(IsolationClass::MicroVm) => AGENT_BACKEND_MICRO_VM,
-        Some(IsolationClass::Host) => AGENT_BACKEND_HOST,
+        Some(IsolationClass::Host) => COMMON_ON_THIS_COMPUTER,
         None => AGENT_BACKEND_NONE,
     }
 }

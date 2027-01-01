@@ -543,7 +543,7 @@ fn side_index(side: ConflictSide) -> usize {
 }
 
 fn titles_of(conflict: &MergeConflict) -> [String; 2] {
-    let mut titles = [copy::CONFLICT_OURS.to_owned(), copy::CONFLICT_THEIRS.to_owned()];
+    let mut titles = [copy::COMMON_OURS.to_owned(), copy::COMMON_THEIRS.to_owned()];
     for hunk in conflict.hunks.iter().rev() {
         for (title, label) in titles.iter_mut().zip([&hunk.ours_label, &hunk.theirs_label]) {
             if !label.trim().is_empty() {

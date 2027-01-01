@@ -7,15 +7,11 @@ const LINE_SEPARATOR: &str = "\n";
 pub fn notification_rejection(reason: NotificationRejection) -> &'static str {
     match reason {
         NotificationRejection::NoService => super::NOTIFICATION_REJECTED_NO_SERVICE.as_str(),
-        NotificationRejection::PermissionRefused => {
-            super::NOTIFICATION_REJECTED_NOT_ALLOWED.as_str()
-        }
+        NotificationRejection::PermissionRefused => super::COMMON_NOT_ALLOWED.as_str(),
         NotificationRejection::TargetUnknown => {
             super::NOTIFICATION_REJECTED_UNKNOWN_TARGET.as_str()
         }
-        NotificationRejection::LockUnavailable => {
-            super::NOTIFICATION_REJECTED_CHECK_FAILED.as_str()
-        }
+        NotificationRejection::LockUnavailable => super::COMMON_CHECK_FAILED.as_str(),
     }
 }
 
@@ -30,9 +26,9 @@ fn state_text(kind: NotificationKind) -> String {
             super::notification_state_night_build(started, failed)
         }
         NotificationKind::ReviewRequested => super::NOTIFICATION_STATE_REVIEW_REQUESTED.to_owned(),
-        NotificationKind::Approved => super::NOTIFICATION_STATE_APPROVED.to_owned(),
+        NotificationKind::Approved => super::COMMON_APPROVED_2.to_owned(),
         NotificationKind::ChangesRequested => {
-            super::NOTIFICATION_STATE_CHANGES_REQUESTED.to_owned()
+            super::COMMON_CHANGES_REQUESTED_AENDERUNGEN_ANGEFORDERT.to_owned()
         }
     }
 }
@@ -59,7 +55,7 @@ pub fn notification_group_body(events: &[NotificationEvent], titles: bool, shown
     let mut lines: Vec<_> =
         events.iter().take(shown).map(|event| notification_line(event, titles)).collect();
     if events.len() > shown {
-        lines.push(super::notification_and_more(events.len() - shown));
+        lines.push(super::common_and_more(events.len() - shown));
     }
     lines.join(LINE_SEPARATOR)
 }

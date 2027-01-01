@@ -133,13 +133,13 @@ pub enum FileStats {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum StatusCode {
-        Added => (copy::STATUS_ADDED.as_str(), copy::STATUS_LETTER_ADDED.as_str()),
-        Modified => (copy::STATUS_MODIFIED.as_str(), copy::STATUS_LETTER_MODIFIED.as_str()),
+        Added => (copy::COMMON_ADDED.as_str(), copy::STATUS_LETTER_ADDED.as_str()),
+        Modified => (copy::STATUS_MODIFIED.as_str(), copy::COMMON_M.as_str()),
         Deleted => (copy::STATUS_DELETED.as_str(), copy::STATUS_LETTER_DELETED.as_str()),
         Renamed => (copy::STATUS_RENAMED.as_str(), copy::STATUS_LETTER_RENAMED.as_str()),
         Copied => (copy::STATUS_COPIED.as_str(), copy::STATUS_LETTER_COPIED.as_str()),
         Untracked => (copy::GROUP_UNTRACKED.as_str(), copy::STATUS_LETTER_UNTRACKED.as_str()),
-        Conflicted => (copy::STATUS_CONFLICTED.as_str(), symbols::STATUS_LETTER_CONFLICTED),
+        Conflicted => (copy::COMMON_CONFLICTED.as_str(), symbols::STATUS_LETTER_CONFLICTED),
     }
     label: &'static str = 0;
     letter: &'static str = 1;
@@ -231,7 +231,7 @@ super::enum_metadata! {
         Commit => (copy::DETAIL_COMMIT_MISSING.as_str(), copy::DETAIL_COMMIT_MISSING_LINE.as_str()),
         OutsideWindow => (copy::DETAIL_OUTSIDE_WINDOW.as_str(), copy::DETAIL_OUTSIDE_WINDOW_LINE.as_str()),
         Repository(reason: RepositoryUnavailableReason) => (
-            copy::REPOSITORY_UNAVAILABLE.as_str(),
+            copy::COMMON_REPOSITORY_UNAVAILABLE.as_str(),
             super::repository::unavailable_line(reason).as_str(),
         ),
     }

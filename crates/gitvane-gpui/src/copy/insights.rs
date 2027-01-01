@@ -5,13 +5,13 @@ use crate::symbols::{
 };
 
 pub const INSIGHTS_WEEKDAYS: [::texts::Text; 7] = [
-    super::INSIGHTS_WEEKDAYS_0,
-    super::INSIGHTS_WEEKDAYS_1,
-    super::INSIGHTS_WEEKDAYS_2,
-    super::INSIGHTS_WEEKDAYS_3,
-    super::INSIGHTS_WEEKDAYS_4,
-    super::INSIGHTS_WEEKDAYS_5,
-    super::INSIGHTS_WEEKDAYS_6,
+    super::COMMON_MON,
+    super::COMMON_TUE,
+    super::COMMON_WED,
+    super::COMMON_THU,
+    super::COMMON_FRI,
+    super::COMMON_SAT,
+    super::COMMON_SUN,
 ];
 pub const INSIGHTS_MONTHS: [::texts::Text; 12] = [
     super::INSIGHTS_MONTHS_0,

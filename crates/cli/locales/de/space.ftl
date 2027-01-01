@@ -26,7 +26,6 @@ space-header-member = MITGLIED
 space-header-fingerprint = FINGERPRINT
 space-header-device = GERÄT
 space-pending = ja, führe gv space sync aus
-space-not-pending = nein
 space-members-title = Space { $space }
 space-relay-says = Laut Relay ist { $fingerprint } das { $provider }-Konto { $subject }
 space-conflict = Widersprüchliche Versionen von { $scope } ({ $name }); gv space take-version { $space } { $name }

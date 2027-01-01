@@ -329,7 +329,7 @@ impl RepositoryView {
                 .child(button(
                     ButtonKind::Secondary,
                     "rejected-push-overwrite-cancel",
-                    copy::CANCEL.as_str(),
+                    copy::COMMON_CANCEL.as_str(),
                     press_if(busy_free, move |_, _, cx| {
                         cancel_confirm.update(cx, |view, cx| {
                             view.rejected_push.confirming = false;
@@ -353,7 +353,7 @@ impl RepositoryView {
                 .child(button(
                     ButtonKind::Secondary,
                     "rejected-push-close",
-                    copy::MANAGE_CLOSE,
+                    copy::COMMON_CLOSE,
                     press(move |_, _, cx| {
                         close.update(cx, |view, cx| {
                             view.rejected_push.pending = None;
@@ -405,7 +405,7 @@ impl RepositoryView {
                 .child(segmented_control(
                     [
                         (PullPolicy::Merge, "rejected-push-merge", copy::REJECTED_PUSH_MERGE),
-                        (PullPolicy::Rebase, "rejected-push-rebase", copy::REJECTED_PUSH_REBASE),
+                        (PullPolicy::Rebase, "rejected-push-rebase", copy::COMMON_REBASE),
                     ]
                     .into_iter()
                     .map(|(policy, id, label)| {

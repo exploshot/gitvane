@@ -136,7 +136,7 @@ pub(super) const SEARCHES: [SearchSpec; 19] = [
     },
     SearchSpec {
         id: JIRA_PR_TITLE_INPUT_ID,
-        placeholder: Some(copy::JIRA_PR_TITLE_PLACEHOLDER),
+        placeholder: Some(copy::COMMON_PULL_REQUEST_TITLE),
         read: |view| &view.issues.pull_request_title,
         write: |view, text, _, cx| {
             view.issues.pull_request_title = text;
@@ -145,7 +145,7 @@ pub(super) const SEARCHES: [SearchSpec; 19] = [
     },
     SearchSpec {
         id: STACK_INPUT_ID,
-        placeholder: Some(copy::STACK_NAME_PLACEHOLDER),
+        placeholder: Some(copy::COMMON_STACK_NAME),
         read: |view| &view.stack.name_draft,
         write: |view, text, _, cx| {
             view.stack.name_draft = text;

@@ -119,7 +119,7 @@ pub fn integration_dialog(
         .children(counts.map(|line| muted_text(SharedString::from(line))))
         .children(dialog.rewrite_warning().map(|warning| {
             layout::column(layout::COMPACT)
-                .child(section_title(copy::INTEGRATION_REBASE))
+                .child(section_title(copy::COMMON_REBASE))
                 .child(muted_text(warning))
         }))
         .children(dialog.options().into_iter().map(|option| {
@@ -156,7 +156,7 @@ pub fn integration_dialog(
         .child(button(
             ButtonKind::Secondary,
             INTEGRATION_CONFIRM_ID,
-            copy::OPS_CONFIRM,
+            copy::COMMON_CONFIRM,
             press_if(
                 dialog.chosen().is_some(),
                 action_click(on_action, OperationAction::ConfirmIntegration),
@@ -164,7 +164,7 @@ pub fn integration_dialog(
         ))
         .child(text_action(
             INTEGRATION_CANCEL_ID,
-            copy::CANCEL.as_str(),
+            copy::COMMON_CANCEL.as_str(),
             press(action_click(on_action, OperationAction::CloseIntegration)),
         ));
     modal(INTEGRATION_DIALOG_SELECTOR, focus)
@@ -222,13 +222,13 @@ fn session_block(
         vec![
             text_action(
                 session_resume_id(row.index),
-                copy::RESUME.as_str(),
+                copy::COMMON_RESUME.as_str(),
                 press(action_click(on_action, OperationAction::Resume(row.index))),
             )
             .into_any_element(),
             text_action(
                 session_abort_id(row.index),
-                copy::OPS_ABORT,
+                copy::COMMON_ABORT,
                 press(action_click(on_action, OperationAction::SessionAbort(row.index))),
             )
             .into_any_element(),
@@ -359,7 +359,7 @@ fn hunk_state_label<'a>(state: HunkState, ours: &'a str, theirs: &'a str) -> &'a
         HunkState::Both => copy::CONFLICT_STATE_BOTH.as_str(),
         HunkState::Neither => copy::CONFLICT_STATE_NEITHER.as_str(),
         HunkState::Lines => copy::CONFLICT_STATE_LINES.as_str(),
-        HunkState::Edited => copy::CONFLICT_STATE_EDITED.as_str(),
+        HunkState::Edited => copy::COMMON_EDITED.as_str(),
     }
 }
 
@@ -594,7 +594,7 @@ fn recovery_block(
     let mut controls = vec![
         text_action(
             recovery_continue_id(row.index),
-            copy::OPS_CONTINUE,
+            copy::COMMON_CONTINUE,
             press_if(
                 row.can_continue,
                 action_click(on_action, OperationAction::RecoverContinue(row.index)),
@@ -603,7 +603,7 @@ fn recovery_block(
         .into_any_element(),
         text_action(
             recovery_abort_id(row.index),
-            copy::OPS_ABORT,
+            copy::COMMON_ABORT,
             press_if(
                 row.can_abort,
                 action_click(on_action, OperationAction::RecoverAbort(row.index)),
@@ -615,7 +615,7 @@ fn recovery_block(
         controls.push(
             text_action(
                 recovery_close_id(row.index),
-                copy::OPS_CLOSE.as_str(),
+                copy::COMMON_CLOSE.as_str(),
                 press(action_click(on_action, OperationAction::CloseRecovery(row.index))),
             )
             .into_any_element(),
@@ -721,12 +721,12 @@ pub fn conflicts_panel(
     scrolls: &ConflictScrolls,
     sides_swapped: bool,
 ) -> Div {
-    let header = layout::inline(layout::LOOSE).child(section_title(copy::CONFLICTS_TITLE)).child(
-        muted_text(SharedString::from(copy::conflict_progress(
+    let header = layout::inline(layout::LOOSE)
+        .child(section_title(copy::COMMON_RESOLVE_CONFLICTS))
+        .child(muted_text(SharedString::from(copy::conflict_progress(
             model.resolved(),
             model.files().len(),
-        ))),
-    );
+        ))));
     let Some(selected) = model.selected() else {
         return panel_frame(CONFLICTS_PANEL_SELECTOR)
             .child(header)
@@ -742,7 +742,7 @@ pub fn conflicts_panel(
             .child(layout::row(layout::LOOSE).child(conflict_submit(model, on_action)).child(
                 text_action(
                     CONFLICTS_CLOSE_ID,
-                    copy::OPS_CLOSE.as_str(),
+                    copy::COMMON_CLOSE.as_str(),
                     press(action_click(on_action, OperationAction::CloseConflicts)),
                 ),
             ));
@@ -759,10 +759,10 @@ pub fn conflicts_panel(
         }),
     );
     let result_pane = match result_field {
-        Some(field) => conflict_editor_pane(copy::CONFLICT_RESULT.as_str(), field),
+        Some(field) => conflict_editor_pane(copy::COMMON_RESULT.as_str(), field),
         None => conflict_pane(
             conflict_pane_id(CONFLICT_PANE_RESULT_SLUG),
-            copy::CONFLICT_RESULT.as_str(),
+            copy::COMMON_RESULT.as_str(),
             selected.result(),
             &scrolls.result,
         ),
@@ -770,7 +770,7 @@ pub fn conflicts_panel(
     let ancestor = model.ancestor_shown().then(|| {
         conflict_pane(
             conflict_pane_id(CONFLICT_PANE_ANCESTOR_SLUG),
-            copy::CONFLICT_ANCESTOR.as_str(),
+            copy::COMMON_BASE.as_str(),
             Some(selected.shown_ancestor()),
             &scrolls.ancestor,
         )
@@ -819,7 +819,7 @@ pub fn conflicts_panel(
                 .child(icon_button(
                     CONFLICT_UNDO_ID,
                     IconName::Undo2,
-                    copy::OPS_UNDO,
+                    copy::COMMON_UNDO,
                     IconButtonKind::Compact,
                     press_if(
                         model.can_undo(),
@@ -829,7 +829,7 @@ pub fn conflicts_panel(
                 .child(icon_button(
                     CONFLICT_REDO_ID,
                     IconName::Redo2,
-                    copy::CONFLICT_REDO,
+                    copy::COMMON_REDO,
                     IconButtonKind::Compact,
                     press_if(
                         model.can_redo(),
@@ -842,7 +842,7 @@ pub fn conflicts_panel(
                 .ml_auto()
                 .child(text_action(
                     CONFLICTS_CLOSE_ID,
-                    copy::OPS_CLOSE.as_str(),
+                    copy::COMMON_CLOSE.as_str(),
                     press(action_click(on_action, OperationAction::CloseConflicts)),
                 ))
                 .child(conflict_submit(model, on_action)),
@@ -925,7 +925,7 @@ fn rebase_preview(draft: &RebaseDraft) -> Div {
     } else {
         lines.iter().map(|row| rebase_preview_row(row).into_any_element()).collect()
     };
-    div().flex().flex_col().child(section_title(copy::REBASE_PREVIEW_TITLE)).children(body)
+    div().flex().flex_col().child(section_title(copy::COMMON_PREVIEW)).children(body)
 }
 fn replacement_bar(on_action: &ActionHandler<OperationAction>) -> Div {
     h_flex()
@@ -1058,7 +1058,7 @@ pub fn rebase_panel(
                     button(
                         ButtonKind::Primary,
                         REBASE_APPLY_ID,
-                        copy::REBASE_APPLY,
+                        copy::COMMON_APPLY,
                         press(action_click(on_action, OperationAction::ExecuteRebase)),
                     )
                     .debug_selector(|| REBASE_APPLY_ID.to_owned()),
@@ -1066,7 +1066,7 @@ pub fn rebase_panel(
                 .child(
                     secondary_button(
                         REBASE_CANCEL_ID,
-                        copy::CANCEL.as_str(),
+                        copy::COMMON_CANCEL.as_str(),
                         action_click(on_action, OperationAction::CancelRebase),
                     )
                     .debug_selector(|| REBASE_CANCEL_ID.to_owned()),
@@ -1082,8 +1082,8 @@ pub fn undo_controls(
     use crate::element_ids::{REPOSITORY_REDO_ID, REPOSITORY_UNDO_ID};
     layout::inline(layout::COMPACT).flex_none().children(
         [
-            (false, REPOSITORY_UNDO_ID, IconName::Undo2, copy::UNDO_LABEL, OperationAction::Undo),
-            (true, REPOSITORY_REDO_ID, IconName::Redo2, copy::REDO_LABEL, OperationAction::Redo),
+            (false, REPOSITORY_UNDO_ID, IconName::Undo2, copy::COMMON_UNDO, OperationAction::Undo),
+            (true, REPOSITORY_REDO_ID, IconName::Redo2, copy::COMMON_REDO, OperationAction::Redo),
         ]
         .into_iter()
         .map(|(redo, id, icon, label, action)| {
@@ -1116,7 +1116,7 @@ pub fn git_undo_modal(
     use crate::element_ids::{
         GIT_UNDO_CANCEL_ID, GIT_UNDO_CONFIRM_ID, GIT_UNDO_MODAL_SELECTOR, GIT_UNDO_REMOTES_ID,
     };
-    let label = if confirmation.redo { copy::REDO_LABEL } else { copy::UNDO_LABEL };
+    let label = if confirmation.redo { copy::COMMON_REDO } else { copy::COMMON_UNDO };
     modal(GIT_UNDO_MODAL_SELECTOR, focus)
         .size(theme::CONFIRM_MODAL_WIDTH_PX, theme::UNDO_MODAL_HEIGHT_PX)
         .title(label)
@@ -1161,7 +1161,7 @@ pub fn git_undo_modal(
         .actions(
             secondary_button(
                 GIT_UNDO_CANCEL_ID,
-                copy::CANCEL.as_str(),
+                copy::COMMON_CANCEL.as_str(),
                 action_click(on_action, OperationAction::CancelUndo),
             ),
             button(

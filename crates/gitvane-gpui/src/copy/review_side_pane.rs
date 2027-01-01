@@ -1,6 +1,6 @@
 use super::{
-    REVIEW_THREADS_CONVERSATION, REVIEW_THREADS_OUTDATED, REVIEW_THREADS_RESOLVED,
-    REVIEW_THREADS_UNRESOLVED, THREAD_MINIMIZED_PREFIX,
+    COMMON_OUTDATED, COMMON_RESOLVED, REVIEW_THREADS_CONVERSATION, REVIEW_THREADS_UNRESOLVED,
+    THREAD_MINIMIZED_PREFIX,
 };
 
 use crate::symbols::REVIEW_FACT_SEPARATOR;
@@ -15,10 +15,10 @@ use crate::model::{ReviewThreadState, ThreadFilter};
 
 pub fn thread_filter_title(filter: ThreadFilter) -> &'static str {
     match filter {
-        ThreadFilter::Open => super::THREAD_FILTER_OPEN.as_str(),
-        ThreadFilter::Outdated => super::THREAD_FILTER_OUTDATED.as_str(),
-        ThreadFilter::Resolved => super::THREAD_FILTER_RESOLVED.as_str(),
-        ThreadFilter::Mine => super::THREAD_FILTER_MINE.as_str(),
+        ThreadFilter::Open => super::COMMON_OPEN.as_str(),
+        ThreadFilter::Outdated => super::COMMON_OUTDATED.as_str(),
+        ThreadFilter::Resolved => super::COMMON_RESOLVED.as_str(),
+        ThreadFilter::Mine => super::COMMON_MINE.as_str(),
         ThreadFilter::Bots => "Bots",
     }
 }
@@ -39,8 +39,8 @@ pub fn review_threads_step_hint(next: &[SharedString], previous: &[SharedString]
 pub fn thread_state_title(state: ReviewThreadState) -> ::texts::Text {
     match state {
         ReviewThreadState::Unresolved => REVIEW_THREADS_UNRESOLVED,
-        ReviewThreadState::Resolved => REVIEW_THREADS_RESOLVED,
-        ReviewThreadState::Outdated => REVIEW_THREADS_OUTDATED,
+        ReviewThreadState::Resolved => COMMON_RESOLVED,
+        ReviewThreadState::Outdated => COMMON_OUTDATED,
         ReviewThreadState::Conversation => REVIEW_THREADS_CONVERSATION,
     }
 }
@@ -165,8 +165,8 @@ pub fn minimize_classifier_title(classifier: ProviderMinimizeClassifier) -> &'st
         ProviderMinimizeClassifier::Duplicate => super::MINIMIZE_DUPLICATE.as_str(),
         ProviderMinimizeClassifier::LowQuality => super::MINIMIZE_LOW_QUALITY.as_str(),
         ProviderMinimizeClassifier::OffTopic => super::MINIMIZE_OFF_TOPIC.as_str(),
-        ProviderMinimizeClassifier::Outdated => super::MINIMIZE_OUTDATED.as_str(),
-        ProviderMinimizeClassifier::Resolved => super::MINIMIZE_RESOLVED.as_str(),
+        ProviderMinimizeClassifier::Outdated => super::COMMON_OUTDATED.as_str(),
+        ProviderMinimizeClassifier::Resolved => super::COMMON_RESOLVED.as_str(),
         ProviderMinimizeClassifier::Spam => "Spam",
     }
 }
@@ -185,7 +185,7 @@ pub fn minimized_reason_label(reason: &ProviderMinimizedReason) -> String {
 pub fn author_association_label(association: ProviderAuthorAssociation) -> Option<&'static str> {
     match association {
         ProviderAuthorAssociation::Owner => Some(super::AUTHOR_OWNER.as_str()),
-        ProviderAuthorAssociation::Member => Some(super::AUTHOR_MEMBER.as_str()),
+        ProviderAuthorAssociation::Member => Some(super::COMMON_MEMBER.as_str()),
         ProviderAuthorAssociation::Collaborator => Some(super::AUTHOR_COLLABORATOR.as_str()),
         ProviderAuthorAssociation::Contributor => Some(super::AUTHOR_CONTRIBUTOR.as_str()),
         ProviderAuthorAssociation::FirstTimer => Some(super::AUTHOR_FIRST_TIMER.as_str()),

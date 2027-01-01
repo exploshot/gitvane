@@ -82,7 +82,7 @@ impl RepositoryView {
             SwitcherMenu::Repository => vec![
                 Self::footer_row(
                     REPOSITORY_OPEN_ID,
-                    copy::OPEN_REPOSITORY,
+                    copy::COMMON_OPEN_REPOSITORY,
                     Self::switcher_click(cx, |_, cx| cx.emit(RepositoryEvent::PickRepository)),
                 ),
                 Self::footer_row(
@@ -179,7 +179,7 @@ impl RepositoryView {
                 title: row.title.clone().into(),
                 detail: Some(row.display_path.clone().into()),
                 tooltip: copy::repository_switcher_tooltip(&row.title, &row.display_path).into(),
-                meta: (row.path == current).then_some(copy::GRAPH_REF_MENU_CURRENT.as_str()),
+                meta: (row.path == current).then_some(copy::COMMON_CURRENT.as_str()),
                 pick: SwitcherPick::Repository(row.path.clone()),
             })
             .collect()
@@ -199,9 +199,9 @@ impl RepositoryView {
             .map(|entry| {
                 let occupied = entry.worktree.clone().filter(|_| !entry.current());
                 let meta = match entry.action {
-                    _ if entry.current() => Some(copy::GRAPH_REF_MENU_CURRENT),
+                    _ if entry.current() => Some(copy::COMMON_CURRENT),
                     GraphRefAction::Switch => Some(copy::SWITCHER_CHECKOUT),
-                    GraphRefAction::OpenWorktree => Some(copy::GRAPH_REF_MENU_OPEN_WORKTREE),
+                    GraphRefAction::OpenWorktree => Some(copy::COMMON_OPEN_WORKTREE),
                     GraphRefAction::None => None,
                 };
                 let (glyph, tooltip): (IconName, SharedString) = match &occupied {
@@ -331,7 +331,7 @@ impl RepositoryView {
                 id,
                 glyph: Some(IconName::Server),
                 label: label.map(SharedString::from),
-                tooltip: copy::REMOTES_SWITCHER_TOOLTIP.into(),
+                tooltip: copy::COMMON_REMOTES.into(),
                 accent: false,
                 badge: None,
             },

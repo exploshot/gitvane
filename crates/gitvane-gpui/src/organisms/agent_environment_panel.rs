@@ -28,14 +28,14 @@ fn action_button(
 
 fn snapshot_row(model: &AgentEnvironmentModel, on_action: &Handler) -> Div {
     let (state, tone) = match model.environment.ready() {
-        None => (copy::AGENT_SETUP_STEP_UNKNOWN.as_str(), BadgeTone::Neutral),
+        None => (copy::COMMON_NOT_CHECKED.as_str(), BadgeTone::Neutral),
         Some((status, _)) if !status.configured => {
             (copy::AGENT_ENV_NOT_CONFIGURED_TITLE.as_str(), BadgeTone::Neutral)
         }
         Some((status, _)) if status.cached => (copy::AGENT_ENV_CACHED.as_str(), BadgeTone::Success),
         Some(_) => (copy::AGENT_ENV_NOT_CACHED.as_str(), BadgeTone::Warning),
     };
-    let refresh = (ButtonKind::Secondary, AGENT_ENV_REFRESH_ID, copy::REFRESH.as_str());
+    let refresh = (ButtonKind::Secondary, AGENT_ENV_REFRESH_ID, copy::COMMON_REFRESH.as_str());
     let rebuild = (ButtonKind::Secondary, AGENT_ENV_REBUILD_ID, copy::AGENT_ENV_REBUILD.as_str());
     let controls = [
         badge(state, tone).into_any_element(),
@@ -62,7 +62,7 @@ fn hosts_controls(
         (true, false) => (copy::agent_env_approval(false), BadgeTone::Warning),
     };
     let approve = model.approval_digest().map(|_| {
-        let button = (ButtonKind::Primary, AGENT_ENV_APPROVE_ID, copy::CONSENT_APPROVE.as_str());
+        let button = (ButtonKind::Primary, AGENT_ENV_APPROVE_ID, copy::COMMON_APPROVE.as_str());
         action_button(model, button, Action::RequestApproval, on_action)
     });
     [badge(state, tone).into_any_element()].into_iter().chain(approve).collect()

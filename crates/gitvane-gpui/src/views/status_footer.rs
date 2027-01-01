@@ -278,8 +278,8 @@ impl StatusFooter {
     fn terminal_toggle_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let summary = self.terminal?;
         let label = match summary.tab_count {
-            0 => SharedString::from(copy::TERMINAL_FOOTER_LABEL),
-            count => SharedString::from(format!("{} ({count})", copy::TERMINAL_FOOTER_LABEL)),
+            0 => SharedString::from(copy::COMMON_TERMINAL),
+            count => SharedString::from(format!("{} ({count})", copy::COMMON_TERMINAL)),
         };
         let tab_count = summary.tab_count;
         let body = h_flex()

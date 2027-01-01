@@ -99,23 +99,21 @@ pub struct ReviewSide<'a> {
 
 fn tab_view(tab: ReviewSideTab, props: &ReviewSide<'_>) -> CentreTabView {
     let (id, label, count) = match tab {
-        ReviewSideTab::Overview => (REVIEW_SIDE_TAB_OVERVIEW_ID, copy::REVIEW_SIDE_OVERVIEW, None),
-        ReviewSideTab::Commits => (
-            REVIEW_SIDE_TAB_COMMITS_ID,
-            copy::REVIEW_SIDE_TAB_COMMITS,
-            props.commits.listed.map(<[_]>::len),
-        ),
+        ReviewSideTab::Overview => (REVIEW_SIDE_TAB_OVERVIEW_ID, copy::COMMON_OVERVIEW, None),
+        ReviewSideTab::Commits => {
+            (REVIEW_SIDE_TAB_COMMITS_ID, copy::COMMON_COMMITS, props.commits.listed.map(<[_]>::len))
+        }
         ReviewSideTab::Threads => (
             REVIEW_SIDE_TAB_THREADS_ID,
-            copy::REVIEW_SIDE_TAB_THREADS,
+            copy::COMMON_THREADS,
             (props.threads_status == ReviewThreadsStatus::Loaded || !props.threads.is_empty())
                 .then_some(props.threads.len()),
         ),
         ReviewSideTab::Checks => {
-            (REVIEW_SIDE_TAB_CHECKS_ID, copy::REVIEW_SIDE_TAB_CHECKS, Some(props.checks.len()))
+            (REVIEW_SIDE_TAB_CHECKS_ID, copy::COMMON_CHECKS, Some(props.checks.len()))
         }
         ReviewSideTab::Pending => {
-            (REVIEW_SIDE_TAB_PENDING_ID, copy::REVIEW_SIDE_TAB_PENDING, Some(props.pending.len()))
+            (REVIEW_SIDE_TAB_PENDING_ID, copy::COMMON_PENDING, Some(props.pending.len()))
         }
         ReviewSideTab::Analysis => {
             (REVIEW_SIDE_TAB_ANALYSIS_ID, copy::REVIEW_SIDE_TAB_ANALYSIS, None)
@@ -243,13 +241,13 @@ const PENDING_REVIEW_SUBMITS: [(ProviderReviewAction, &str, ::texts::Text, Butto
     (
         ProviderReviewAction::Approve,
         REVIEW_PROVIDER_PENDING_APPROVE_ID,
-        copy::PENDING_REVIEW_APPROVE,
+        copy::COMMON_APPROVE_GENEHMIGEN,
         ButtonKind::Primary,
     ),
     (
         ProviderReviewAction::RequestChanges,
         REVIEW_PROVIDER_PENDING_REQUEST_CHANGES_ID,
-        copy::PENDING_REVIEW_REQUEST_CHANGES,
+        copy::COMMON_REQUEST_CHANGES,
         ButtonKind::Danger,
     ),
 ];
@@ -293,7 +291,7 @@ fn provider_pending_card(
             .child(button(
                 ButtonKind::Secondary,
                 REVIEW_PROVIDER_PENDING_CANCEL_ID,
-                copy::CANCEL.as_str(),
+                copy::COMMON_CANCEL.as_str(),
                 action_press_if(!busy, on_action, ReviewAction::CancelDeleteProviderPending),
             ))
     } else {
@@ -394,7 +392,7 @@ impl ThreadRows {
                 .child(button(
                     ButtonKind::Secondary,
                     REVIEW_THREADS_CLEAR_ID,
-                    copy::REPO_PR_CLEAR_FILTERS,
+                    copy::COMMON_CLEAR_FILTERS,
                     action_press(
                         on_action,
                         ReviewAction::ThreadList(ThreadListIntent::ClearFilters),
@@ -420,7 +418,7 @@ fn conversation_composer(on_action: &ReviewHandler) -> AnyElement {
     button(
         ButtonKind::Secondary,
         REVIEW_THREADS_COMPOSE_ID,
-        copy::REVIEW_CONVERSATION_COMMENT,
+        copy::COMMON_COMMENT_ON_THE_PULL_REQUEST,
         action_press(on_action, ReviewAction::OpenConversationComment),
     )
     .into_any_element()
@@ -443,8 +441,8 @@ fn thread_toolbar(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> impl Int
         if unexplained { chip.hint(copy::REVIEW_THREADS_MINE_UNKNOWN) } else { chip }
     });
     let folds = [
-        (REVIEW_THREADS_EXPAND_ID, copy::REVIEW_EXPAND_ALL, true),
-        (REVIEW_THREADS_COLLAPSE_ID, copy::REVIEW_COLLAPSE_ALL, false),
+        (REVIEW_THREADS_EXPAND_ID, copy::COMMON_EXPAND_ALL, true),
+        (REVIEW_THREADS_COLLAPSE_ID, copy::COMMON_COLLAPSE_ALL, false),
     ]
     .map(|(id, label, open)| {
         let intent = ReviewAction::ThreadList(ThreadListIntent::SetOpen(open));
@@ -487,19 +485,19 @@ fn threads_list(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Stateful<D
 pub(super) fn check_badge(state: ReviewCheckState) -> Div {
     match state {
         ReviewCheckState::Failed => {
-            icon_badge(IconName::CircleX, copy::REVIEW_CHECK_FAILED, BadgeTone::Danger)
+            icon_badge(IconName::CircleX, copy::COMMON_FAILED, BadgeTone::Danger)
         }
         ReviewCheckState::Cancelled => {
-            icon_badge(IconName::TriangleAlert, copy::REVIEW_CHECK_CANCELLED, BadgeTone::Warning)
+            icon_badge(IconName::TriangleAlert, copy::COMMON_CANCELLED, BadgeTone::Warning)
         }
         ReviewCheckState::Running => {
-            icon_badge(IconName::Loader, copy::REVIEW_CHECK_RUNNING, BadgeTone::Info)
+            icon_badge(IconName::Loader, copy::COMMON_RUNNING, BadgeTone::Info)
         }
         ReviewCheckState::Passed => {
-            icon_badge(IconName::CircleCheck, copy::REVIEW_CHECK_PASSED, BadgeTone::Success)
+            icon_badge(IconName::CircleCheck, copy::COMMON_PASSED, BadgeTone::Success)
         }
         ReviewCheckState::Skipped => {
-            icon_badge(IconName::Minus, copy::REVIEW_CHECK_NEUTRAL, BadgeTone::Neutral)
+            icon_badge(IconName::Minus, copy::COMMON_SKIPPED, BadgeTone::Neutral)
         }
     }
 }
@@ -533,7 +531,7 @@ fn check_row(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> An
     let head = layout::inline(layout::NORMAL)
         .child(check_badge(check.state))
         .child(name)
-        .children(check.outdated.then(|| badge(copy::REVIEW_CHECK_OUTDATED, BadgeTone::Warning)))
+        .children(check.outdated.then(|| badge(copy::COMMON_OUTDATED, BadgeTone::Warning)))
         .children(check.workflow.clone().map(meta_text))
         .children(check.duration.label().map(meta_text));
     let action = match (&check.job_id, failed) {
@@ -808,7 +806,7 @@ pub fn stack_modal(nav: &ReviewStackNav, on_action: &ReviewHandler) -> AnyElemen
         .p_3()
         .child(
             layout::inline(layout::NORMAL)
-                .child(section_title(copy::REVIEW_STACK_TITLE))
+                .child(section_title(copy::COMMON_STACK))
                 .children(gate.map(|gate| badge(gate.label.clone(), gate.tone))),
         )
         .children(stack_choice(nav, on_action))
@@ -822,7 +820,7 @@ pub fn stack_modal(nav: &ReviewStackNav, on_action: &ReviewHandler) -> AnyElemen
         .children((nav.layers().len()..).zip(others).map(row))
         .child(text_action(
             REVIEW_STACK_CLOSE_ID,
-            copy::REVIEW_STACK_CLOSE,
+            copy::COMMON_CLOSE,
             action_press(on_action, ReviewAction::SetStackModal(false)),
         ));
     let cancel = Rc::clone(on_action);
@@ -873,8 +871,8 @@ fn pending_editor(
             save_id: review_pending_save_id(index).into(),
             cancel_id: review_pending_cancel_id(index).into(),
             placeholder: copy::REVIEW_PENDING_EDIT_PLACEHOLDER.as_str().into(),
-            save_label: copy::REVIEW_PENDING_EDIT_SAVE.as_str().into(),
-            cancel_label: copy::CANCEL.into(),
+            save_label: copy::COMMON_SAVE.as_str().into(),
+            cancel_label: copy::COMMON_CANCEL.into(),
             buffer: edit.buffer,
             height_px: theme::REVIEW_PENDING_EDIT_HEIGHT_PX,
             blocked: edit.blocked.map(Into::into),
@@ -914,13 +912,13 @@ fn pending_actions(
         .child(button(
             ButtonKind::Secondary,
             review_pending_edit_id(index),
-            copy::REVIEW_PENDING_EDIT.as_str(),
+            copy::COMMON_EDIT.as_str(),
             action_press_if(enabled, on_action, ReviewAction::BeginDraftEdit(index)),
         ))
         .child(button(
             ButtonKind::Danger,
             review_pending_delete_id(index),
-            copy::REVIEW_PENDING_DELETE.as_str(),
+            copy::COMMON_REMOVE.as_str(),
             action_press_if(enabled, on_action, ReviewAction::DeleteDraftComment(index)),
         ))
 }
@@ -928,7 +926,7 @@ fn pending_actions(
 pub(super) fn pending_badge(row: &PendingRow) -> Option<impl IntoElement> {
     let (label, tone) = match (row.stale, row.on_file) {
         (false, _) => return None,
-        (true, false) => (copy::REVIEW_PENDING_STALE, BadgeTone::Warning),
+        (true, false) => (copy::COMMON_STALE, BadgeTone::Warning),
         (true, true) => (copy::REVIEW_PENDING_ON_FILE, BadgeTone::Info),
     };
     Some(badge(label, tone))

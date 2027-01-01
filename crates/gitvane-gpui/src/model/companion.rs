@@ -125,8 +125,7 @@ fn reach(endpoint: Option<&EndpointStatus>) -> (&'static str, &'static copy::Abo
 }
 
 fn detail_row(label: &str, value: String, line: &'static str) -> ManagedRow {
-    let copied =
-        action(copy::COMPANION_COPY.as_str(), ManagedCommand::CopyText(value.clone(), line));
+    let copied = action(copy::COMMON_COPY.as_str(), ManagedCommand::CopyText(value.clone(), line));
     row(
         format!("{ENDPOINT_ROW_ID}-{label}"),
         label,
@@ -138,7 +137,7 @@ fn detail_row(label: &str, value: String, line: &'static str) -> ManagedRow {
 
 fn fingerprint_detail_row(fingerprint: &str) -> ManagedRow {
     let copied = action(
-        copy::COMPANION_COPY.as_str(),
+        copy::COMMON_COPY.as_str(),
         ManagedCommand::CopyText(fingerprint.to_owned(), copy::COPIED_FINGERPRINT.as_str()),
     );
     row(
@@ -171,7 +170,7 @@ fn relay_detail_row(relays: &[(String, bool)]) -> ManagedRow {
         id,
         copy::COMPANION_RELAY,
         shown.collect::<Vec<_>>().join(copy::COMPANION_LIST_SEPARATOR),
-        vec![action(copy::COMPANION_COPY.as_str(), copied)],
+        vec![action(copy::COMMON_COPY.as_str(), copied)],
         &copy::ABOUT_ROW_PHONE_RELAY,
     )
 }
@@ -193,14 +192,14 @@ fn endpoint_row(endpoint: Option<&EndpointStatus>, failure: Option<&Error>) -> M
     let Some(endpoint) = endpoint else {
         return row(
             ENDPOINT_ROW_ID,
-            copy::COMPANION_ENDPOINT_TITLE,
+            copy::COMMON_THIS_COMPUTER,
             copy::COMPANION_STATE_OFF.as_str(),
             Vec::new(),
             &copy::ABOUT_REACH_OFF,
         );
     };
     let details = action(
-        copy::COMPANION_DETAILS,
+        copy::COMMON_DETAILS,
         ManagedCommand::ShowCompanionDetails(endpoint_details(endpoint)),
     );
     ManagedRow {
@@ -208,7 +207,7 @@ fn endpoint_row(endpoint: Option<&EndpointStatus>, failure: Option<&Error>) -> M
             .map(|error| (copy::COMPANION_NOT_REGISTERED.as_str(), failure_detail(error))),
         ..row(
             ENDPOINT_ROW_ID,
-            copy::COMPANION_ENDPOINT_TITLE,
+            copy::COMMON_THIS_COMPUTER,
             reach(Some(endpoint)).0,
             vec![details],
             reach(Some(endpoint)).1,

@@ -616,7 +616,7 @@ impl RepositoryView {
         } else if !state.busy {
             bar = bar.child(muted_text(copy::ISSUES_NO_CONNECTION)).child(secondary_button(
                 "triage-connect",
-                copy::ISSUES_CONNECT,
+                copy::COMMON_CONNECT,
                 cx.listener(|this, _, _, cx| this.open_tracker_connect(cx)),
             ));
         }
@@ -687,7 +687,7 @@ impl RepositoryView {
                                 copy::JIRA_QUEUE_SAVE
                             }
                         } else {
-                            copy::TRIAGE_APPLY
+                            copy::COMMON_APPLY
                         },
                         cx.listener(|this, _, window, cx| {
                             this.finish_triage_input(true, window, cx)
@@ -695,7 +695,7 @@ impl RepositoryView {
                     ))
                     .child(secondary_button(
                         "triage-cancel",
-                        copy::TRIAGE_CANCEL,
+                        copy::COMMON_CANCEL,
                         cx.listener(|this, _, window, cx| {
                             this.triage.comments.cancel();
                             this.finish_triage_input(false, window, cx)
@@ -831,7 +831,7 @@ impl RepositoryView {
                 ))
                 .child(secondary_button(
                     "jira-browser",
-                    copy::REPO_PR_OPEN_BROWSER,
+                    copy::COMMON_OPEN_IN_BROWSER,
                     cx.listener(|this, _, _, cx| {
                         let Some(connection) = this.triage.connections.first() else { return };
                         let Some(issue) = this.triage.inbox.current() else { return };
@@ -856,10 +856,15 @@ impl RepositoryView {
                 layout::wrap(layout::COMPACT)
                     .items_center()
                     .px_3()
-                    .child(command(cx, "jira-status", copy::ISSUES_COLUMN_STATE.into(), "s"))
-                    .child(command(cx, "jira-assign", copy::ISSUES_COLUMN_ASSIGNEE.into(), "a"))
-                    .child(command(cx, "jira-priority", copy::ISSUES_COLUMN_PRIORITY.into(), "p"))
-                    .child(command(cx, "jira-comment", copy::JIRA_COMMENT.into(), "c")),
+                    .child(command(cx, "jira-status", copy::COMMON_STATE.into(), "s"))
+                    .child(command(cx, "jira-assign", copy::COMMON_ASSIGNEE.into(), "a"))
+                    .child(command(cx, "jira-priority", copy::COMMON_PRIORITY.into(), "p"))
+                    .child(command(
+                        cx,
+                        "jira-comment",
+                        copy::COMMON_COMMENT_KOMMENTIEREN.into(),
+                        "c",
+                    )),
             );
             if done {
                 side = side.child(
@@ -893,8 +898,12 @@ impl RepositoryView {
             })))
             .child(
                 layout::inline(layout::COMPACT)
-                    .child(muted_text(copy::TRIAGE_KEYS))
-                    .child(info_hint(TRIAGE_KEYS_ID, copy::TRIAGE_KEYS, copy::TRIAGE_KEY_LIST)),
+                    .child(muted_text(copy::COMMON_KEYBOARD_SHORTCUTS))
+                    .child(info_hint(
+                        TRIAGE_KEYS_ID,
+                        copy::COMMON_KEYBOARD_SHORTCUTS,
+                        copy::TRIAGE_KEY_LIST,
+                    )),
             )
     }
 }
@@ -934,7 +943,7 @@ impl RepositoryView {
                 }
                 options.push(menu_row(
                     "filter-clear",
-                    copy::TRIAGE_CLEAR,
+                    copy::COMMON_CLEAR,
                     false,
                     press(cx.listener(move |this, _, _, cx| {
                         this.triage.filters.selected.remove(&facet);

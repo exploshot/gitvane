@@ -1,13 +1,8 @@
 secret-field-show = Anzeigen
-secret-field-hide = Ausblenden
-secret-field-copy = Kopieren
 secret-field-save = In 1Password speichern
 secret-save-text = GitVane legt einen neuen Eintrag im Tresor an, den du wählst. 1Password bittet dich um Bestätigung.
-secret-save-item-title = Titel
-secret-save-account = Konto
 secret-save-vault = Tresor
 secret-save-choose = Wählen
-secret-save-submit = Speichern
 secret-save-waiting = Wartet auf 1Password
 secret-save-unread = Die Tresore in 1Password konnten nicht gelesen werden
 secret-save-failed = Das Speichern in 1Password ist fehlgeschlagen

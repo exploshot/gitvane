@@ -28,7 +28,7 @@ pub struct GraphInsightsProps<'a> {
 
 fn metric_label(metric: Option<GraphHeatMetric>) -> ::texts::Text {
     match metric {
-        None => copy::GRAPH_HEAT_OFF,
+        None => copy::COMMON_OFF,
         Some(GraphHeatMetric::Churn) => copy::GRAPH_HEAT_CHURN,
         Some(GraphHeatMetric::FilesChanged) => copy::GRAPH_HEAT_FILES_CHANGED,
     }
@@ -71,9 +71,7 @@ fn bar(
 fn clear_button(props: &GraphInsightsProps) -> Option<Stateful<Div>> {
     props.state.has_selection().then(|| {
         let clear = Rc::clone(props.on_clear);
-        secondary_button(GRAPH_INSIGHTS_CLEAR_ID, copy::GRAPH_INSIGHTS_CLEAR, move |_, _, cx| {
-            clear(cx)
-        })
+        secondary_button(GRAPH_INSIGHTS_CLEAR_ID, copy::COMMON_CLEAR, move |_, _, cx| clear(cx))
     })
 }
 

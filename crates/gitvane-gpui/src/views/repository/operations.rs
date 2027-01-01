@@ -760,7 +760,7 @@ impl RepositoryView {
             code: Some(self.path.display().to_string()),
         };
         let update = (!offered.is_empty()).then(|| {
-            self.retry_action(copy::SUBMODULE_UPDATE, cx, move |view, cx| {
+            self.retry_action(copy::COMMON_UPDATE, cx, move |view, cx| {
                 view.update_left_behind(offered.clone(), cx)
             })
         });
@@ -1517,8 +1517,8 @@ impl RepositoryView {
             keep
         });
         let history = [
-            (false, REPOSITORY_UNDO_ID, copy::UNDO_LABEL, OperationAction::Undo),
-            (true, REPOSITORY_REDO_ID, copy::REDO_LABEL, OperationAction::Redo),
+            (false, REPOSITORY_UNDO_ID, copy::COMMON_UNDO, OperationAction::Undo),
+            (true, REPOSITORY_REDO_ID, copy::COMMON_REDO, OperationAction::Redo),
         ];
         let folded = !space.command_text() && self.undo_unavailable_reason().is_none();
         let rest = rest.into_iter().chain(history.into_iter().filter(|_| folded).map(
@@ -1548,7 +1548,7 @@ impl RepositoryView {
                 })
             })
             .collect();
-        let menu = self.row_menu(STATE_MENU_ID, copy::STATE_MENU, items, cx);
+        let menu = self.row_menu(STATE_MENU_ID, copy::COMMON_MORE_ACTIONS, items, cx);
         Some(stopped_item(selector, line, primary, menu).children(confirmation))
     }
 

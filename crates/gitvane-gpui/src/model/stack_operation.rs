@@ -106,10 +106,7 @@ pub fn pause_entries(
             StackEntry {
                 label: format!("{mark}{}", pause.branch_name),
                 detail: super::stack::pause_reason_label(pause.reason).to_owned(),
-                actions: vec![(
-                    StackAction::SelectPause(index),
-                    copy::STACK_ACTION_SELECT_PAUSE.as_str(),
-                )],
+                actions: vec![(StackAction::SelectPause(index), copy::COMMON_SELECT.as_str())],
             }
         })
         .collect()
@@ -132,7 +129,7 @@ pub fn pause_detail(
     let mut entries = vec![StackEntry {
         label: copy::STACK_PAUSE_WORKTREE.to_owned(),
         detail: pause.worktree_path.clone(),
-        actions: vec![(StackAction::OpenResolver, copy::STACK_ACTION_RESOLVE.as_str())],
+        actions: vec![(StackAction::OpenResolver, copy::COMMON_RESOLVE_CONFLICTS.as_str())],
     }];
     entries.extend(path_entry(copy::STACK_PAUSE_CONFLICTED, &pause.conflicted_paths));
     entries.extend(path_entry(copy::STACK_PAUSE_DIVERGED, &pause.diverged_paths).map(
@@ -175,29 +172,29 @@ pub fn pause_detail(
 pub fn tier_label(tier: StackResolutionTier) -> ::texts::Text {
     match tier {
         StackResolutionTier::CherryPick => copy::STACK_TIER_REPLAYED,
-        StackResolutionTier::SyntheticAnchor => copy::STACK_TIER_AUTO_RESOLVED,
+        StackResolutionTier::SyntheticAnchor => copy::COMMON_AUTO_RESOLVED,
         StackResolutionTier::Structural => copy::STACK_TIER_STRUCTURAL,
     }
 }
 
 fn step_state_label(state: StackStepState) -> ::texts::Text {
     match state {
-        StackStepState::Pending => copy::STACK_STEP_PENDING,
+        StackStepState::Pending => copy::COMMON_PENDING,
         StackStepState::Dispatching => copy::STACK_STEP_DISPATCHING,
         StackStepState::Applied => copy::STACK_STEP_APPLIED,
         StackStepState::NotApplied => copy::STACK_STEP_NOT_APPLIED,
         StackStepState::Diverged => copy::STACK_STEP_DIVERGED,
-        StackStepState::Failed => copy::STACK_OPERATION_FAILED,
-        StackStepState::Uncertain => copy::STACK_STEP_UNCERTAIN,
+        StackStepState::Failed => copy::COMMON_FAILED,
+        StackStepState::Uncertain => copy::COMMON_UNCERTAIN,
         StackStepState::RolledBack => copy::STACK_STEP_ROLLED_BACK,
-        StackStepState::Skipped => copy::STACK_STEP_SKIPPED,
+        StackStepState::Skipped => copy::COMMON_SKIPPED,
     }
 }
 
 fn step_action_label(action: &StackStepAction) -> ::texts::Text {
     match action {
         StackStepAction::RefUpdate { .. } => copy::STACK_STEP_REF_UPDATE,
-        StackStepAction::Push { .. } => copy::STACK_STEP_PUSH,
+        StackStepAction::Push { .. } => copy::COMMON_PUSH,
         StackStepAction::RetargetBase { .. } => copy::STACK_STEP_RETARGET_BASE,
         StackStepAction::RecordImport { .. } => copy::STACK_STEP_RECORD_IMPORT,
         StackStepAction::LeasePush { .. } => copy::STACK_STEP_LEASE_PUSH,

@@ -16,18 +16,15 @@ pub fn availability(availability: &RebaseAvailability) -> String {
 
 pub fn plan(plan: &RebasePlan) -> String {
     let rows = plan.steps.iter().map(step_row).collect();
-    let headers = [
-        copy::REBASE_HEADER_ACTION.as_str(),
-        copy::REBASE_HEADER_COMMIT.as_str(),
-        copy::REBASE_HEADER_MESSAGE.as_str(),
-    ];
+    let headers =
+        [copy::COMMON_ACTION.as_str(), copy::COMMON_COMMIT.as_str(), copy::COMMON_MESSAGE.as_str()];
     render_table(&copy::REBASE_PLAN_TITLE, headers, rows)
 }
 
 fn step_row(step: &RebaseStep) -> [String; 3] {
     let message = match &step.message {
         Some(message) => sanitize(message),
-        None => copy::REBASE_NONE.to_owned(),
+        None => copy::COMMON_NONE.to_owned(),
     };
     [step.action.keyword().to_owned(), sanitize(&step.commit_oid), message]
 }
@@ -75,7 +72,7 @@ fn recovery_row(entry: &RebaseRecoveryEntry) -> [String; 4] {
             sanitize(&recovery.detail),
         ],
         RebaseRecoveryEntry::Unavailable(unavailable) => [
-            copy::REBASE_UNAVAILABLE.to_owned(),
+            copy::COMMON_UNAVAILABLE.to_owned(),
             bool_label(false).to_owned(),
             bool_label(false).to_owned(),
             sanitize(&unavailable.detail),
@@ -84,7 +81,7 @@ fn recovery_row(entry: &RebaseRecoveryEntry) -> [String; 4] {
 }
 
 fn bool_label(value: bool) -> &'static str {
-    if value { copy::REBASE_YES.as_str() } else { copy::REBASE_NO.as_str() }
+    if value { copy::COMMON_YES.as_str() } else { copy::COMMON_NO.as_str() }
 }
 
 pub const REWRITE_CONFIRM_HELP: &str = "Confirm rewriting commits already on a remote";

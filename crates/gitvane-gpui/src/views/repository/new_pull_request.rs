@@ -74,7 +74,7 @@ impl RepositoryView {
 
     fn ask_for_push(&mut self, branch: String, cx: &mut Context<Self>) {
         let view = cx.entity().downgrade();
-        let push = ToastAction::new(copy::COMMAND_PUSH, move |_, cx| {
+        let push = ToastAction::new(copy::COMMON_PUSH, move |_, cx| {
             if let Some(view) = view.upgrade() {
                 view.update(cx, |view, cx| view.push_branch(&branch, cx));
             }
@@ -143,7 +143,13 @@ impl RepositoryView {
         };
         let url = web_url.to_owned();
         self.new_pull_request.apply(&NewPullRequestAction::OpenExisting);
-        open_external(Ok(Some(url)), copy::NEW_PR_OPEN_FAILED, &self.messages, None, cx);
+        open_external(
+            Ok(Some(url)),
+            copy::COMMON_COULD_NOT_OPEN_THE_PULL_REQUEST,
+            &self.messages,
+            None,
+            cx,
+        );
     }
 
     fn search_new_pull_request_reviewers(&mut self, cx: &mut Context<Self>) {

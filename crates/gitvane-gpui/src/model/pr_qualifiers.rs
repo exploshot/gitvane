@@ -480,7 +480,7 @@ static QUALIFIERS: &[Qualifier] = &[
         name: KEY_REVIEW,
         aliases: &[],
         key: TermKey::Review,
-        description: Some(copy::PR_QUERY_DESC_REVIEW),
+        description: Some(copy::COMMON_REVIEW_STATUS),
         values: &REVIEW_VALUES,
         build: build_review,
         decompose: |query| match query {
@@ -492,7 +492,7 @@ static QUALIFIERS: &[Qualifier] = &[
         KEY_BASE,
         &[ALIAS_TARGET_BRANCH],
         TermKey::Base,
-        Some(copy::PR_QUERY_DESC_BASE),
+        Some(copy::COMMON_TARGET_BRANCH),
         BaseBranch
     ),
     text_row!(
@@ -503,7 +503,13 @@ static QUALIFIERS: &[Qualifier] = &[
         HeadBranch
     ),
     fact_row!(KEY_STACK, TermKey::Stack, Some(copy::PR_QUERY_DESC_STACK), Stack),
-    text_row!(KEY_REPO, &[], TermKey::Repo, Some(copy::PR_QUERY_DESC_REPO), RepoPattern),
+    text_row!(
+        KEY_REPO,
+        &[],
+        TermKey::Repo,
+        Some(copy::COMMON_REPOSITORY_NAME_CONTAINS),
+        RepoPattern
+    ),
     text_row!(KEY_REPO_ID, &[], TermKey::RepoId, Some(copy::PR_QUERY_DESC_REPO_ID), RepoIdEquals),
     text_row!(
         KEY_HEAD_OID,

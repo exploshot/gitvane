@@ -232,13 +232,13 @@ fn header(
         inputs;
     pull_request_header(
         PullRequestHeader {
-            title: copy::PR_CARD_TITLE,
+            title: copy::COMMON_PULL_REQUESTS,
             count: card.map(|view| view.counts.of(view.filter)),
             search: div().id(PR_SEARCH_ID).child(input_field(search)).into_any_element(),
             sync: button(
                 ButtonKind::Secondary,
                 PR_SYNC_ACTION_ID,
-                if syncing { copy::PR_SYNCING } else { copy::PR_REFRESH },
+                if syncing { copy::PR_SYNCING } else { copy::COMMON_SYNC },
                 press_if(!syncing, move |event, window, cx| on_sync(event, window, cx)),
             )
             .into_any_element(),
@@ -262,7 +262,7 @@ fn header(
             },
             scope: HeaderScope {
                 label: SharedString::from(
-                    card.map_or(copy::PR_CARD_TITLE, |view| filter_label(view.filter)),
+                    card.map_or(copy::COMMON_PULL_REQUESTS, |view| filter_label(view.filter)),
                 ),
                 rows: scope_rows(card),
                 open: menu == Some(PrFacet::Scope),

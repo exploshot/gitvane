@@ -60,7 +60,7 @@ fn state_pill(state: MultiplanApprovalState) -> PillView {
     let (label, tone) = match state {
         MultiplanApprovalState::Pending => (copy::MULTIPLAN_APPROVAL_PENDING, BadgeTone::Neutral),
         MultiplanApprovalState::Changed => (copy::MULTIPLAN_APPROVAL_CHANGED, BadgeTone::Warning),
-        MultiplanApprovalState::Approved => (copy::MULTIPLAN_APPROVAL_APPROVED, BadgeTone::Success),
+        MultiplanApprovalState::Approved => (copy::COMMON_APPROVED, BadgeTone::Success),
     };
     PillView::new(label, tone)
 }
@@ -198,7 +198,7 @@ pub fn ensure_pull_request_created(created: &CreatedPullRequest) -> Result<()> {
     match (created.confirmed, created.detail.as_deref()) {
         (true, _) => Ok(()),
         (false, Some(detail)) => Err(invalid(detail)),
-        (false, None) => Err(invalid(copy::MULTIPLAN_OPEN_PR_FAILED.as_str())),
+        (false, None) => Err(invalid(copy::COMMON_COULD_NOT_OPEN_THE_PULL_REQUEST.as_str())),
     }
 }
 

@@ -47,11 +47,11 @@ pub fn release_start_modal(
     }
     let tag = release.names_tag().then(|| {
         labeled_input(
-            copy::RELEASE_TAG_LABEL,
+            copy::COMMON_TAG_NAME,
             text_input(
                 RELEASE_TAG_ID,
                 release.tag(),
-                copy::RELEASE_TAG_LABEL,
+                copy::COMMON_TAG_NAME,
                 edit_action(on_action, |text| FlowAction::Edit(FlowField::ReleaseTag, text)),
             )
             .on_focus_action(on_action, FlowAction::Focus(FlowField::ReleaseTag)),
@@ -88,7 +88,7 @@ pub fn release_start_modal(
         .child(div().flex_1())
         .child(secondary_button(
             RELEASE_CANCEL_ID,
-            copy::CANCEL.as_str(),
+            copy::COMMON_CANCEL.as_str(),
             action_click(on_action, close),
         ))
         .child(button(
@@ -138,7 +138,7 @@ fn stop_footer(stop: &ReleaseStop, loading: bool, on_action: &ActionHandler<Flow
     modal_bar()
         .child(secondary_button(
             RELEASE_STOP_BACK_ID,
-            copy::RELEASE_STOP_BACK,
+            copy::COMMON_BACK,
             action_click(on_action, FlowAction::Release(ReleaseStartAction::KeepOpen)),
         ))
         .child(div().flex_1())
@@ -166,10 +166,10 @@ fn release_window(
 ) -> AnyElement {
     modal(RELEASE_DIALOG_SELECTOR, focus)
         .size(theme::FORM_DIALOG_WIDTH_PX, theme::RELEASE_DIALOG_HEIGHT_PX)
-        .title(copy::RELEASE_FLOW_TITLE)
+        .title(copy::COMMON_RELEASE)
         .header_extra([info_hint(
             RELEASE_HINT_ID,
-            copy::RELEASE_FLOW_TITLE,
+            copy::COMMON_RELEASE,
             copy::RELEASE_APPROVAL_HINT,
         )])
         .escape(on_action, FlowAction::Release(ReleaseStartAction::Close))

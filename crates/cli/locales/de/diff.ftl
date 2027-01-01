@@ -1,6 +1,5 @@
 diff-none = Keine Unterschiede.
 diff-hunks-title = Hunks
-diff-hunks-header-id = ID
 diff-hunks-header-header = KOPFZEILE
 diff-lfs-here = auf diesem Computer
 diff-lfs-absent = nicht geladen
@@ -21,10 +20,8 @@ diff-deletions = {$count ->
 diff-showing = { $shown } von { $total } geänderten Dateien gezeigt
 uasset-class = Klasse: { $value }
 uasset-engine = Engine-Version: { $value }
-uasset-unknown = unbekannt
 uasset-thumbnail = Vorschaubild: { $kind }, { $bytes } Bytes
 uasset-no-thumbnail = Dieses Asset hat kein Vorschaubild
-uasset-dependencies = Abhängigkeiten
 uasset-imports = Importe
 uasset-exports = Exporte
 uasset-list = { $label }: { $count }

@@ -21,9 +21,7 @@ fn kind_badge(kind: PolicyKind) -> Div {
 fn expiry_line(expiry: PolicyExpiry) -> (String, u32) {
     let palette = theme::palette();
     match expiry {
-        PolicyExpiry::DaysLeft(days) => {
-            (copy::dependency_policy_days_left(days), palette.text_muted)
-        }
+        PolicyExpiry::DaysLeft(days) => (copy::common_d_left(days), palette.text_muted),
         PolicyExpiry::Never => (copy::DEPENDENCY_POLICY_NEVER.to_owned(), palette.text_muted),
         PolicyExpiry::Expired => (copy::DEPENDENCY_POLICY_EXPIRED.to_owned(), palette.warning),
     }

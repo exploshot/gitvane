@@ -33,7 +33,7 @@ impl KeyText {
 
 impl std::fmt::Debug for KeyText {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(copy::MODEL_FIELD_KEY.as_str())
+        formatter.write_str(copy::COMMON_API_KEY.as_str())
     }
 }
 
@@ -52,10 +52,10 @@ pub enum ModelFormAction {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum ModelField {
-        Label => (copy::MODEL_FIELD_LABEL.as_str(), copy::MODEL_FIELD_LABEL_PLACEHOLDER.as_str()),
+        Label => (copy::MODEL_FIELD_LABEL.as_str(), copy::COMMON_LABEL.as_str()),
         Url => (copy::MODEL_FIELD_ENDPOINT.as_str(), symbols::MODEL_FIELD_ENDPOINT_PLACEHOLDER),
-        Model => (copy::MODEL_FIELD_MODEL.as_str(), copy::MODEL_FIELD_MODEL_PLACEHOLDER.as_str()),
-        Key => (copy::MODEL_FIELD_KEY.as_str(), copy::MODEL_FIELD_KEY_PLACEHOLDER.as_str()),
+        Model => (copy::COMMON_MODEL.as_str(), copy::MODEL_FIELD_MODEL_PLACEHOLDER.as_str()),
+        Key => (copy::COMMON_API_KEY.as_str(), copy::MODEL_FIELD_KEY_PLACEHOLDER.as_str()),
         LimitUsd => (copy::MODEL_FIELD_LIMIT_USD.as_str(), copy::MODEL_FIELD_LIMIT_PLACEHOLDER.as_str()),
         LimitTokens => (copy::MODEL_FIELD_LIMIT_TOKENS.as_str(), copy::MODEL_FIELD_LIMIT_PLACEHOLDER.as_str()),
     }

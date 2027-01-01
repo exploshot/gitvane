@@ -459,7 +459,7 @@ pub fn git_account_rows(accounts: &SavedAccounts) -> Vec<ManagedRow> {
                 &account.login,
                 copy::origin_host(&account.web_origin),
                 vec![action(
-                    copy::ACTION_DISCONNECT,
+                    copy::COMMON_DISCONNECT,
                     ManagedCommand::Disconnect(account.connection_id.clone()),
                 )],
                 &copy::ABOUT_ROW_ACCOUNT_SAVED,
@@ -472,7 +472,7 @@ pub fn git_account_rows(accounts: &SavedAccounts) -> Vec<ManagedRow> {
             copy::unavailable_account(&entry.connection_id),
             unavailable_detail(entry),
             vec![action(
-                copy::ACTION_DISCONNECT,
+                copy::COMMON_DISCONNECT,
                 ManagedCommand::Disconnect(entry.connection_id.clone()),
             )],
             match entry.credential_store_reason {
@@ -503,7 +503,7 @@ pub fn tracker_detail(
 
 const fn tracker_kind(source: TrackerSource) -> ::texts::Text {
     match source {
-        TrackerSource::YouTrack => copy::ACCOUNT_YOUTRACK,
+        TrackerSource::YouTrack => copy::COMMON_YOUTRACK,
         TrackerSource::Jira => copy::ACCOUNT_JIRA,
     }
 }
@@ -519,16 +519,13 @@ pub fn tracker_rows(trackers: &[TrackerConnection]) -> Vec<ManagedRow> {
                 &tracker.label,
                 tracker_detail(tracker, None),
                 vec![
-                    action(
-                        copy::REPO_SETTINGS_EDIT,
-                        ManagedCommand::BeginEditTracker(tracker.clone()),
-                    ),
+                    action(copy::COMMON_EDIT, ManagedCommand::BeginEditTracker(tracker.clone())),
                     action(
                         copy::ACCOUNT_REPLACE_TOKEN_ACTION,
                         ManagedCommand::BeginEditTracker(tracker.clone()),
                     ),
                     action(
-                        copy::ACTION_DISCONNECT,
+                        copy::COMMON_DISCONNECT,
                         ManagedCommand::BeginRemoveTracker(tracker.clone()),
                     ),
                 ],
@@ -690,12 +687,12 @@ fn tile_row(snapshot: &ModelProviderSnapshot, logins: &[ModelLogin], tile: &Tile
     let antigravity = tile.tool == AccountToolKind::Antigravity;
     let found = match cli_available(snapshot, tile.tool) {
         Some(true) if antigravity => copy::MODEL_ANTIGRAVITY_READY.as_str(),
-        Some(true) => copy::MODEL_CLI_FOUND.as_str(),
+        Some(true) => copy::COMMON_INSTALLED.as_str(),
         Some(false) => {
             let (state, actions) = missing_tool(snapshot, tile.tool);
             return row(tile.id, name, state, actions, tile.about);
         }
-        None => copy::MODEL_CLI_CHECK_FAILED.as_str(),
+        None => copy::COMMON_CHECK_FAILED.as_str(),
     };
     let joined = logins.iter().find(|login| login.new_account && login.tool == tile.tool);
     if let Some(login) = joined {
@@ -766,7 +763,7 @@ fn model_status(
         match cli_available(snapshot, account.tool) {
             Some(true) => {}
             Some(false) => return Ok(copy::MODEL_CLI_MISSING.to_owned()),
-            None => return Ok(copy::MODEL_CLI_CHECK_FAILED.to_owned()),
+            None => return Ok(copy::COMMON_CHECK_FAILED.to_owned()),
         }
     }
     match account.availability {
@@ -797,8 +794,8 @@ fn lane_label(account: &ModelProviderAccount) -> &str {
             Some(url) if url != OPENROUTER_SERVICE_URL => url,
             _ => copy::MODEL_LANE_OPENROUTER.as_str(),
         },
-        ModelProviderLane::Subscription => copy::MODEL_LANE_SUBSCRIPTION.as_str(),
-        ModelProviderLane::ApiKey => copy::MODEL_LANE_API_KEY.as_str(),
+        ModelProviderLane::Subscription => copy::COMMON_SUBSCRIPTION.as_str(),
+        ModelProviderLane::ApiKey => copy::COMMON_API_KEY.as_str(),
         ModelProviderLane::Local => copy::MODEL_LANE_LOCAL.as_str(),
     }
 }
@@ -911,7 +908,7 @@ fn account_actions(
         }));
     }
     actions.push(action(
-        copy::MODEL_ACTION_RENAME,
+        copy::COMMON_RENAME,
         ManagedCommand::BeginRenameModel {
             account: id.clone(),
             label: account.label.clone(),
@@ -961,7 +958,7 @@ fn account_actions(
         )
     });
     actions.push(action(
-        copy::ACTION_REMOVE,
+        copy::COMMON_REMOVE,
         ManagedCommand::BeginRemoveModel {
             account: id.clone(),
             label: account.label.clone(),
@@ -995,7 +992,7 @@ fn account_row(
         let in_halves = [
             copy::MODEL_SIGNED_IN.as_str(),
             copy::MODEL_SIGNED_OUT.as_str(),
-            copy::MODEL_READY.as_str(),
+            copy::COMMON_READY.as_str(),
         ];
         facts.extend(Some(status).filter(|status| !in_halves.contains(&status.as_str())));
         if let LoginEmail::Known(email) = &account.login_email {
@@ -1015,9 +1012,9 @@ fn account_row(
     if account.paid_by_key() {
         facts.push(
             if account.automatic_use {
-                copy::MODEL_AUTOMATIC.as_str()
+                copy::COMMON_AUTOMATIC.as_str()
             } else {
-                copy::MODEL_ONLY_CHOSEN.as_str()
+                copy::COMMON_MANUAL.as_str()
             }
             .to_owned(),
         );
@@ -1043,7 +1040,7 @@ fn sign_in_button(signed_in: bool, again: &str, command: ManagedCommand) -> Mana
     if signed_in {
         action(again, command)
     } else {
-        ManagedAction { primary: true, ..action(copy::MODEL_ACTION_SIGN_IN, command) }
+        ManagedAction { primary: true, ..action(copy::COMMON_SIGN_IN, command) }
     }
 }
 
@@ -1056,8 +1053,8 @@ fn computer_row(
     let label = match state {
         ModelProviderAvailability::SignedIn => copy::MODEL_SIGNED_IN.as_str(),
         ModelProviderAvailability::SignedOut => copy::MODEL_NOT_SIGNED_IN.as_str(),
-        ModelProviderAvailability::Checking => copy::MODEL_CHECKING.as_str(),
-        _ => copy::MODEL_UNAVAILABLE.as_str(),
+        ModelProviderAvailability::Checking => copy::COMMON_CHECKING.as_str(),
+        _ => copy::COMMON_UNAVAILABLE.as_str(),
     };
     let command = ManagedCommand::SignInModel {
         account: account.id.clone(),
@@ -1071,7 +1068,7 @@ fn computer_row(
     }
     let shown = row(
         format!("{}{}", account.id, element_ids::MODEL_THIS_COMPUTER_SUFFIX),
-        copy::MODEL_THIS_COMPUTER.as_str(),
+        copy::COMMON_THIS_COMPUTER.as_str(),
         label,
         vec![button],
         &copy::ABOUT_ROW_MODEL_THIS_COMPUTER,
@@ -1095,7 +1092,7 @@ fn machine_row(
     let actions = if personal && !account.enabled { Vec::new() } else { vec![button] };
     let shown = row(
         format!("{}{}", account.id, element_ids::MODEL_VIRTUAL_MACHINE_SUFFIX),
-        copy::MODEL_VIRTUAL_MACHINE,
+        copy::COMMON_VIRTUAL_MACHINE,
         copy::model_vm_sign_ins(count),
         actions,
         &copy::ABOUT_ROW_MODEL_VIRTUAL_MACHINE,
@@ -1150,14 +1147,14 @@ pub fn model_provider_rows(
 
 fn availability_label(account: &ModelProviderAccount) -> ::texts::Text {
     match account.availability {
-        ModelProviderAvailability::SignedOut if account.paid_by_key() => copy::MODEL_KEY_NOT_STORED,
-        ModelProviderAvailability::ExperimentalOff => copy::MODEL_EXPERIMENTAL_OFF,
-        ModelProviderAvailability::Ready => copy::MODEL_READY,
+        ModelProviderAvailability::SignedOut if account.paid_by_key() => copy::COMMON_NO_KEY_STORED,
+        ModelProviderAvailability::ExperimentalOff => copy::COMMON_OFF,
+        ModelProviderAvailability::Ready => copy::COMMON_READY,
         ModelProviderAvailability::SignedIn => copy::MODEL_SIGNED_IN,
         ModelProviderAvailability::SignedOut => copy::MODEL_SIGNED_OUT,
         ModelProviderAvailability::Unreachable => copy::MODEL_UNREACHABLE,
-        ModelProviderAvailability::Unavailable => copy::MODEL_UNAVAILABLE,
-        ModelProviderAvailability::Checking => copy::MODEL_CHECKING,
+        ModelProviderAvailability::Unavailable => copy::COMMON_UNAVAILABLE,
+        ModelProviderAvailability::Checking => copy::COMMON_CHECKING,
     }
 }
 
@@ -1176,7 +1173,7 @@ pub fn layer_rows(layers: &[UserLayerStatus]) -> Vec<ManagedRow> {
                 ManagedCommand::ActivateLayer(layer.name.clone()),
             );
             let remove = action(
-                copy::ACTION_REMOVE.as_str(),
+                copy::COMMON_REMOVE.as_str(),
                 ManagedCommand::RemoveLayer(layer.name.clone()),
             );
             let actions = if layer.active || layer.corrupt || layer.incompatible {
@@ -1210,7 +1207,7 @@ pub fn about_rows(
     identity: &StoreIdentity,
 ) -> Vec<ManagedRow> {
     let mut rows: Vec<ManagedRow> = [
-        (copy::ABOUT_NAME, name.to_owned(), &copy::ABOUT_ROW_PROGRAM_NAME),
+        (copy::COMMON_APPLICATION, name.to_owned(), &copy::ABOUT_ROW_PROGRAM_NAME),
         (copy::ABOUT_VERSION, version.to_owned(), &copy::ABOUT_ROW_PROGRAM_VERSION),
         (
             copy::ABOUT_DATA_DIRECTORY,
@@ -1252,7 +1249,7 @@ pub fn about_rows(
         element_ids::STORAGE_REFRESH_ID,
         copy::STORAGE_REFRESH_TITLE,
         String::new(),
-        vec![action(copy::STORAGE_REFRESH, ManagedCommand::RefreshStorage)],
+        vec![action(copy::COMMON_REFRESH, ManagedCommand::RefreshStorage)],
         &copy::ABOUT_ROW_STORAGE_REFRESH,
     ));
     rows
@@ -1262,8 +1259,8 @@ fn guest_layer_state(layer: &GuestLayerStatus, hashed: bool) -> (&'static str, B
     match (layer.corrupt, layer.fetching, layer.installed) {
         (true, _, _) => (copy::GUEST_LAYER_UPDATE_NEEDED.as_str(), BadgeTone::Warning),
         (_, true, _) => (copy::GUEST_LAYER_FETCHING.as_str(), BadgeTone::Info),
-        (_, _, true) if hashed => (copy::GUEST_LAYER_INSTALLED.as_str(), BadgeTone::Success),
-        (_, _, true) => (copy::GUEST_LAYER_CHECKING.as_str(), BadgeTone::Info),
+        (_, _, true) if hashed => (copy::COMMON_INSTALLED.as_str(), BadgeTone::Success),
+        (_, _, true) => (copy::COMMON_CHECKING.as_str(), BadgeTone::Info),
         _ => (copy::GUEST_LAYER_ABSENT.as_str(), BadgeTone::Neutral),
     }
 }
@@ -1271,9 +1268,9 @@ fn guest_layer_state(layer: &GuestLayerStatus, hashed: bool) -> (&'static str, B
 fn guest_layer_row(label: &str, layer: &GuestLayerStatus, hashed: bool) -> ManagedRow {
     let fetch = |label| action(label, ManagedCommand::FetchGuestLayer(layer.name.clone()));
     let remove =
-        || action(copy::ACTION_REMOVE, ManagedCommand::RemoveGuestLayer(layer.name.clone()));
+        || action(copy::COMMON_REMOVE, ManagedCommand::RemoveGuestLayer(layer.name.clone()));
     let actions = match (layer.corrupt, layer.installed) {
-        (true, _) => vec![fetch(copy::GUEST_LAYER_UPDATE), remove()],
+        (true, _) => vec![fetch(copy::COMMON_UPDATE), remove()],
         (false, true) => vec![remove()],
         (false, false) => vec![fetch(copy::GUEST_LAYER_FETCH)],
     };
@@ -1339,7 +1336,7 @@ pub fn cli_gate(
         (Some(true), _) => None,
         (Some(false), true) => Some(copy::AGENT_CLI_GUEST_MISSING),
         (Some(false), false) => Some(copy::AGENT_CLI_MISSING),
-        (None, _) => Some(copy::AGENT_CLI_UNKNOWN),
+        (None, _) => Some(copy::COMMON_NOT_CHECKED_NICHT_GEPRUEFT),
     };
     CliGate { enabled: installed != Some(false), status: label.map(|text| text.as_str()) }
 }
@@ -1371,8 +1368,8 @@ pub fn agent_status_loading_rows() -> Vec<ManagedRow> {
 pub fn agent_status_rows(status: &AgentSettingsStatus) -> Vec<ManagedRow> {
     let endpoint = match (status.mcp_endpoint_enabled, &status.mcp_endpoint_address) {
         (true, Some(address)) => address.clone(),
-        (true, None) => copy::AGENT_MCP_AVAILABLE.to_owned(),
-        (false, _) => copy::AGENT_MCP_UNAVAILABLE.to_owned(),
+        (true, None) => copy::COMMON_AVAILABLE.to_owned(),
+        (false, _) => copy::COMMON_UNAVAILABLE.to_owned(),
     };
     let missing = status.fallback_reason.and_then(copy::micro_vm_missing);
     vec![
@@ -1415,9 +1412,9 @@ pub enum DeliveryState {
 
 pub fn delivery_rows(state: DeliveryState) -> Vec<ManagedRow> {
     let detail = match state {
-        DeliveryState::Off => copy::NOTIFICATION_DELIVERY_OFF.as_str(),
-        DeliveryState::Checking => copy::NOTIFICATION_DELIVERY_CHECKING.as_str(),
-        DeliveryState::Answered(Ok(())) => copy::NOTIFICATION_DELIVERY_READY.as_str(),
+        DeliveryState::Off => copy::COMMON_OFF.as_str(),
+        DeliveryState::Checking => copy::COMMON_CHECKING.as_str(),
+        DeliveryState::Answered(Ok(())) => copy::COMMON_READY.as_str(),
         DeliveryState::Answered(Err(reason)) => copy::notification_rejection(reason),
     };
     vec![row(

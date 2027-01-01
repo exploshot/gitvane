@@ -346,7 +346,7 @@ impl RepositoryView {
             let failure = command_failure(summary, remote, error);
             let view = cx.entity().downgrade();
             let reconnect = failure.sign_in_refused.then(|| {
-                ToastAction::new(copy::REMOTE_RECONNECT, move |_, cx| {
+                ToastAction::new(copy::COMMON_RECONNECT, move |_, cx| {
                     if let Some(view) = view.upgrade() {
                         view.update(cx, |_, cx| cx.emit(RepositoryEvent::OpenAccountSettings));
                     }

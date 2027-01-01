@@ -21,7 +21,7 @@ pub fn offline_actions(
         .child(icon_button(
             release_id,
             IconName::Trash,
-            copy::OFFLINE_RELEASE_ACTION,
+            copy::COMMON_RELEASE_OFFLINE_COPIES,
             IconButtonKind::Compact,
             release,
         ))

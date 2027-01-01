@@ -58,7 +58,7 @@ pub fn new_pull_request_modal(
         .map(|(number, _)| muted_text(copy::pull_request_already_open(number)).truncate());
     let base = select_row(
         NEW_PR_BASE_ID,
-        copy::NEW_PR_BASE_FIELD,
+        copy::COMMON_BASE_BRANCH,
         SharedString::from(offer.base_branch.clone()),
         SelectState { open: form.base_menu(), enabled: idle && !offer.bases.is_empty() },
         NewPullRequestAction::SetBaseMenu,
@@ -72,7 +72,7 @@ pub fn new_pull_request_modal(
         on_action,
     );
     let template = (!offer.templates.is_empty()).then(|| {
-        let default = SharedString::from(copy::NEW_PR_TEMPLATE_DEFAULT);
+        let default = SharedString::from(copy::COMMON_DEFAULT);
         let picked = form.template().cloned().map_or(default.clone(), SharedString::from);
         let choices = std::iter::once((default, NewPullRequestAction::Template(None)))
             .chain(offer.templates.iter().map(|found| {
@@ -91,7 +91,7 @@ pub fn new_pull_request_modal(
         )
     });
     let title = labeled_input(
-        copy::NEW_PR_TITLE_FIELD,
+        copy::COMMON_TITLE,
         text_input(
             NEW_PR_TITLE_ID,
             form.title(),
@@ -134,14 +134,14 @@ pub fn new_pull_request_modal(
             form.draft(),
             press_if(idle, action_click(on_action, NewPullRequestAction::ToggleDraft)),
         ))
-        .child(muted_text(copy::NEW_PR_DRAFT));
+        .child(muted_text(copy::COMMON_DRAFT));
     let footer = modal_bar()
         .justify_end()
         .child(draft)
         .child(button(
             ButtonKind::Secondary,
             NEW_PR_CANCEL_ID,
-            copy::CANCEL.as_str(),
+            copy::COMMON_CANCEL.as_str(),
             press_if(idle, action_click(on_action, NewPullRequestAction::Cancel)),
         ))
         .children(publish.map(|label| {
@@ -156,7 +156,7 @@ pub fn new_pull_request_modal(
             Some(_) => button(
                 ButtonKind::Primary,
                 NEW_PR_OPEN_EXISTING_ID,
-                copy::NEW_PR_OPEN_EXISTING,
+                copy::COMMON_OPEN_PULL_REQUEST,
                 press_if(true, action_click(on_action, NewPullRequestAction::OpenExisting)),
             ),
             None => button(
@@ -174,7 +174,7 @@ pub fn new_pull_request_modal(
         layout::flexible().truncate().child(muted_text(copy::pull_request_source(&source)));
     Some(
         form_modal((focus, scroll), fields)
-            .title(copy::NEW_PR_TITLE)
+            .title(copy::COMMON_NEW_PULL_REQUEST)
             .header_extra([source])
             .footer(footer)
             .escape(on_action, NewPullRequestAction::Escape)
@@ -190,7 +190,7 @@ fn people(
     if !offer.repository.can_write {
         return muted_text(copy::pull_request_people_need_write(&offer.repository.full_path));
     }
-    let no_labels = |why: &'static str| labeled_input(copy::NEW_PR_LABELS_FIELD, muted_text(why));
+    let no_labels = |why: &'static str| labeled_input(copy::COMMON_LABELS, muted_text(why));
     let labels = match &offer.labels {
         Ok(found) if found.is_empty() => no_labels(copy::NEW_PR_NO_LABELS.as_str()),
         Ok(_) => labels(form, on_action),
@@ -226,11 +226,7 @@ fn reviewers(form: &NewPullRequestForm, on_action: &ActionHandler<NewPullRequest
         on_action,
     );
     chosen(
-        (
-            copy::NEW_PR_REVIEWERS_FIELD.as_str(),
-            NEW_PR_REVIEWER_REMOVE_PREFIX,
-            NEW_PR_REVIEWER_CHIPS_ID,
-        ),
+        (copy::COMMON_REVIEWERS.as_str(), NEW_PR_REVIEWER_REMOVE_PREFIX, NEW_PR_REVIEWER_CHIPS_ID),
         form.reviewers(),
         form.reviewer_unmatched().then_some(copy::NEW_PR_NO_REVIEWER_MATCH.as_str()),
         NewPullRequestAction::RemoveReviewer,
@@ -263,7 +259,7 @@ fn labels(form: &NewPullRequestForm, on_action: &ActionHandler<NewPullRequestAct
         on_action,
     );
     chosen(
-        (copy::NEW_PR_LABELS_FIELD.as_str(), NEW_PR_LABEL_REMOVE_PREFIX, NEW_PR_LABEL_CHIPS_ID),
+        (copy::COMMON_LABELS.as_str(), NEW_PR_LABEL_REMOVE_PREFIX, NEW_PR_LABEL_CHIPS_ID),
         form.labels(),
         None,
         NewPullRequestAction::RemoveLabel,
@@ -288,7 +284,7 @@ fn chosen(
                 .child(icon_button(
                     verdict_id(remove_prefix, name),
                     IconName::Minus,
-                    copy::NEW_PR_REMOVE.as_str(),
+                    copy::COMMON_REMOVE.as_str(),
                     IconButtonKind::Compact,
                     action_press_if(true, on_action, remove(name.clone())),
                 ))
@@ -312,7 +308,7 @@ pub fn pull_request_text_modal(
     let idle = !form.busy();
     let changed = form.changed_on_server();
     let title = labeled_input(
-        copy::NEW_PR_TITLE_FIELD,
+        copy::COMMON_TITLE,
         text_input(
             NEW_PR_TITLE_ID,
             title,
@@ -335,7 +331,7 @@ pub fn pull_request_text_modal(
         .child(button(
             ButtonKind::Secondary,
             NEW_PR_CANCEL_ID,
-            copy::CANCEL.as_str(),
+            copy::COMMON_CANCEL.as_str(),
             press_if(idle, action_click(on_action, PullRequestTextAction::Cancel)),
         ))
         .children(changed.then(|| {
@@ -349,7 +345,7 @@ pub fn pull_request_text_modal(
         .child(button(
             ButtonKind::Primary,
             NEW_PR_CREATE_ID,
-            if changed { copy::PR_TEXT_REPLACE } else { copy::SAVED_SAVE },
+            if changed { copy::PR_TEXT_REPLACE } else { copy::COMMON_SAVE },
             press_if(idle, action_click(on_action, PullRequestTextAction::Save)),
         ));
     Some(
@@ -380,7 +376,7 @@ fn description<A: Clone + 'static>(
     let switch = button(
         ButtonKind::Secondary,
         NEW_PR_PREVIEW_ID,
-        if preview { copy::NEW_PR_WRITE } else { copy::NEW_PR_PREVIEW },
+        if preview { copy::NEW_PR_WRITE } else { copy::COMMON_PREVIEW },
         press_if(true, action_click(on_action, toggle_preview)),
     );
     let text = if preview {
@@ -406,7 +402,7 @@ fn description<A: Clone + 'static>(
         .child(
             layout::inline(layout::NORMAL)
                 .justify_between()
-                .child(muted_text(copy::NEW_PR_BODY_FIELD))
+                .child(muted_text(copy::COMMON_DESCRIPTION))
                 .child(switch),
         )
         .child(text)

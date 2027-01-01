@@ -1,8 +1,6 @@
 outbox-section = Outbox
 outbox-re-anchor = Neu verankern
 outbox-send-as-general = Als allgemeinen Kommentar senden
-outbox-retry = Erneut versuchen
-outbox-discard = Verwerfen
 job-resolving-outbox = Outbox-Konflikt wird gelöst
 outbox-load-failed = Outbox-Konflikte konnten nicht gelesen werden
 outbox-resolve-failed = Der Outbox-Konflikt konnte nicht gelöst werden
@@ -16,7 +14,6 @@ outbox-reason-discarded = Verworfen
 outbox-reason-rejected = Vom Anbieter abgelehnt
 outbox-reason-validation = Die Prüfung ist fehlgeschlagen
 outbox-kind-resolve-thread = Thread erledigen
-outbox-kind-review = Review
 outbox-kind-pull-request-action = Aktion am Pull Request
 outbox-kind-review-draft = Review-Entwurf
 outbox-kind-approval = Review: Genehmigung

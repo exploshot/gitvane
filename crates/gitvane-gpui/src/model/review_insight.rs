@@ -74,7 +74,7 @@ impl ReviewIntent {
 
     pub fn groups_overflow(&self) -> Option<String> {
         (self.groups.len() > GROUP_VISIBLE_LIMIT).then(|| match self.all_groups {
-            true => copy::SHOW_FEWER.to_owned(),
+            true => copy::COMMON_SHOW_FEWER.to_owned(),
             false => copy::show_all(self.groups.len()),
         })
     }
@@ -141,7 +141,7 @@ impl ReviewStackRelation {
     pub fn label(self) -> ::texts::Text {
         match self {
             Self::Current => copy::REVIEW_STACK_CURRENT,
-            Self::Parent => copy::REVIEW_STACK_PARENT,
+            Self::Parent => copy::COMMON_PARENT,
             Self::JoinParent => copy::REVIEW_STACK_JOIN_PARENT,
             Self::Child => copy::REVIEW_STACK_CHILD,
         }

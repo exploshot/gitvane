@@ -314,7 +314,7 @@ fn session_text(
     let state = match conflict_state {
         SessionConflictState::Ready => copy::INTEGRATE_READY,
         SessionConflictState::Conflicted { .. } => copy::INTEGRATE_CONFLICTED,
-        SessionConflictState::Unavailable => copy::INTEGRATE_SESSION_UNAVAILABLE,
+        SessionConflictState::Unavailable => copy::COMMON_UNAVAILABLE,
     };
     let line = copy::integrate_session(
         texts::words(&session.request.operation),
@@ -421,7 +421,7 @@ async fn resolve(
         .await?;
     expect_mutation!(result, ResolveBranchIntegrationConflicts(()), RESOLVE_COMMAND);
     let paths = if resolved_paths.is_empty() {
-        copy::INTEGRATE_NONE.to_owned()
+        copy::COMMON_NONE_KEINE.to_owned()
     } else {
         resolved_paths.iter().map(|path| views::sanitize(path)).collect::<Vec<_>>().join(", ")
     };

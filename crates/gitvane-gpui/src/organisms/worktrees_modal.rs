@@ -133,7 +133,7 @@ fn toolbar(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
                 .flex_wrap()
                 .child(toggle_chip(
                     WORKTREES_FILTER_ALL_ID,
-                    copy::WORKTREES_FILTER_ALL.to_owned(),
+                    copy::COMMON_ALL.to_owned(),
                     filter.is_none(),
                     true,
                     action_click(on_action, WorktreeModalAction::Filter(None)),
@@ -151,14 +151,14 @@ fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
     modal_bar()
         .child(toggle_chip(
             WORKTREES_CREATE_MODE_NEW_ID,
-            copy::WORKTREES_CREATE_NEW_BRANCH.to_owned(),
+            copy::COMMON_NEW_BRANCH.to_owned(),
             !existing,
             true,
             action_click(on_action, WorktreeModalAction::CreateExisting(false)),
         ))
         .child(toggle_chip(
             WORKTREES_CREATE_MODE_EXISTING_ID,
-            copy::WORKTREES_CREATE_EXISTING_BRANCH.to_owned(),
+            copy::COMMON_EXISTING_BRANCH.to_owned(),
             existing,
             true,
             action_click(on_action, WorktreeModalAction::CreateExisting(true)),
@@ -177,7 +177,7 @@ fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
             text_input(
                 WORKTREES_CREATE_BRANCH_ID,
                 branch,
-                copy::WORKTREES_CREATE_BRANCH_PLACEHOLDER,
+                copy::COMMON_BRANCH_NAME,
                 edit_action(on_action, WorktreeModalAction::CreateBranch),
             )
             .on_enter_action(on_action, WorktreeModalAction::SubmitCreate)
@@ -198,7 +198,7 @@ fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
             layout::flexible().truncate().child(mono_text(
                 format!(
                     "{} {}",
-                    copy::WORKTREES_CREATE_PATH_LABEL,
+                    copy::COMMON_PATH,
                     middle_ellipsis(&copy::home_relative(path), theme::WORKTREES_PATH_MAX_CHARS)
                 ),
                 palette.text_muted,
@@ -216,7 +216,7 @@ fn create_row(props: &WorktreesModal<'_>, on_action: &WorktreesHandler) -> Div {
         .child(button(
             ButtonKind::Ghost,
             WORKTREES_CREATE_CANCEL_ID,
-            copy::CANCEL.as_str(),
+            copy::COMMON_CANCEL.as_str(),
             press(action_click(on_action, WorktreeModalAction::CloseCreate)),
         ))
 }
@@ -265,9 +265,9 @@ fn column_header() -> Div {
         theme::WORKTREES_ROW_HEIGHT_PX,
         [
             (Some(theme::WORKTREES_MARK_WIDTH_PX), None),
-            (Some(theme::WORKTREES_NAME_WIDTH_PX), Some(copy::WORKTREES_COLUMN_NAME)),
-            (None, Some(copy::WORKTREES_COLUMN_PATH)),
-            (Some(theme::WORKTREES_BRANCH_WIDTH_PX), Some(copy::WORKTREES_COLUMN_BRANCH)),
+            (Some(theme::WORKTREES_NAME_WIDTH_PX), Some(copy::COMMON_NAME)),
+            (None, Some(copy::COMMON_PATH)),
+            (Some(theme::WORKTREES_BRANCH_WIDTH_PX), Some(copy::COMMON_BRANCH)),
             (Some(theme::WORKTREES_CHANGES_WIDTH_PX), Some(copy::WORKTREES_COLUMN_CHANGES)),
             (Some(theme::WORKTREE_OVERLAP_MARK_WIDTH_PX), None),
         ],
@@ -338,7 +338,7 @@ fn entry_actions(entry: &WorktreeEntry, selected: bool, on_action: &WorktreesHan
         .child(button(
             ButtonKind::Ghost,
             worktrees_action_id(index, WORKTREE_ACTION_OPEN),
-            copy::WORKTREES_OPEN.as_str(),
+            copy::COMMON_OPEN_OEFFNEN.as_str(),
             press_if(
                 !entry.registration_only,
                 stopping(action_click(
@@ -362,7 +362,7 @@ fn entry_actions(entry: &WorktreeEntry, selected: bool, on_action: &WorktreesHan
             if entry.registration_only {
                 copy::WORKTREE_REMOVE_REGISTRATION
             } else {
-                copy::WORKTREES_REMOVE
+                copy::COMMON_REMOVE
             },
             press_if(
                 removable,
@@ -400,7 +400,7 @@ fn changes_cell(entry: &WorktreeEntry) -> Div {
     let palette = theme::palette();
     let (text, color) = match entry.changes {
         None => (symbols::WORKTREES_CHANGES_UNKNOWN.to_owned(), palette.text_faint),
-        Some(0) => (copy::WORKTREES_CLEAN_MARKER.to_owned(), palette.success),
+        Some(0) => (copy::COMMON_CLEAN.to_owned(), palette.success),
         Some(count) => (copy::worktrees_changes(count), palette.warning),
     };
     fixed_column(theme::WORKTREES_CHANGES_WIDTH_PX).truncate().text_color(rgb(color)).child(text)
@@ -461,5 +461,5 @@ fn entry_row(entry: &WorktreeEntry, selected: bool, on_action: &WorktreesHandler
 
 fn footer(props: &WorktreesModal<'_>) -> Div {
     let shown = props.model.visible(props.entries).len();
-    hint_footer([copy::worktrees_shown(shown, props.entries.len())], copy::WORKTREES_KEY_HINT)
+    hint_footer([copy::common_showing_of(shown, props.entries.len())], copy::WORKTREES_KEY_HINT)
 }

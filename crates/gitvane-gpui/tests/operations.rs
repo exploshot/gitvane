@@ -992,7 +992,7 @@ fn app_commit_undo_stages_content_and_message_redo_restores_commit() {
                 message
                     .action
                     .as_ref()
-                    .is_some_and(|action| action.label() == copy::REDO_LABEL.as_str())
+                    .is_some_and(|action| action.label() == copy::COMMON_REDO.as_str())
             })
             .expect("Redo offered in the message")
             .id

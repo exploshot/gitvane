@@ -60,7 +60,7 @@ pub fn dependency_chips(
             chips.child(button(
                 ButtonKind::Ghost,
                 DEPENDENCIES_CLEAR_ID,
-                copy::DEPENDENCY_CLEAR_FILTERS,
+                copy::COMMON_CLEAR_FILTERS,
                 action_press(on_action, DependencyAction::ClearFilters),
             ))
         })

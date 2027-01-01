@@ -34,7 +34,7 @@ pub const fn repository_access_options(ids: [&'static str; 3]) -> [AgentAccessOp
     [
         AgentAccessOption {
             id: ids[0],
-            label: copy::AGENT_ACCESS_ON_THIS_COMPUTER_LABEL,
+            label: copy::COMMON_ON_THIS_COMPUTER,
             detail: ::texts::Caption::Key(copy::AGENT_RUN_CHOICE_THIS_COMPUTER),
             answer: StartAnswer::Access(RepositoryAgentChoice::OnThisComputer),
         },
@@ -46,7 +46,7 @@ pub const fn repository_access_options(ids: [&'static str; 3]) -> [AgentAccessOp
         },
         AgentAccessOption {
             id: ids[2],
-            label: copy::AGENT_ACCESS_NOT_ALLOWED_LABEL,
+            label: copy::COMMON_NOT_ALLOWED,
             detail: ::texts::Caption::Key(copy::AGENT_RUN_CHOICE_NOT_ALLOWED),
             answer: StartAnswer::Access(RepositoryAgentChoice::NotAllowed),
         },
@@ -82,7 +82,7 @@ pub fn agent_access_modal(
         })))
         .child(secondary_button(
             AGENT_ACCESS_MODAL_CANCEL_ID,
-            copy::CANCEL.as_str(),
+            copy::COMMON_CANCEL.as_str(),
             action_click(on_action, AgentRunAction::CancelStartQuestion),
         ))
         .child(button(

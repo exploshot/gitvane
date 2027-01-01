@@ -323,7 +323,9 @@ fn unset_toggle_control(
         Some(on) => {
             (copy::default_toggle(on), copy::SETTINGS_OVERRIDE, SETTING_CONTROL_OVERRIDE, on)
         }
-        None => (copy::VALUE_UNSET.to_owned(), copy::ACTION_ENABLE, SETTING_CONTROL_ENABLE, true),
+        None => {
+            (copy::COMMON_NOT_SET.to_owned(), copy::ACTION_ENABLE, SETTING_CONTROL_ENABLE, true)
+        }
     };
     layout::inline(layout::NORMAL).child(muted_text(value)).child(text_action(
         setting_control_id(key, slug),
@@ -336,7 +338,7 @@ fn add_rule_button(key: &'static str, handlers: &SettingRowHandlers) -> AnyEleme
     let begin = Rc::clone(&handlers.begin);
     text_action(
         setting_control_id(key, SETTING_CONTROL_RULE_ADD),
-        copy::SETTINGS_RULE_ADD,
+        copy::COMMON_ADD_RULE,
         press(move |_, _, cx| begin(key, cx)),
     )
     .into_any_element()
@@ -375,7 +377,7 @@ fn control(
         ),
         SettingDisplay::Text(current) => editable_field(key, current, editing, true, handlers),
         SettingDisplay::UnsetText => {
-            editable_field(key, "", editing, true, handlers).child(muted_text(copy::VALUE_UNSET))
+            editable_field(key, "", editing, true, handlers).child(muted_text(copy::COMMON_NOT_SET))
         }
         SettingDisplay::SyntaxColors(colors) => {
             syntax_colors_editor(key, colors, state.syntax, &handlers.syntax, &handlers.edit)
@@ -536,7 +538,7 @@ pub fn signing_effective_group(rows: &[&SigningRow], has_repository: bool) -> Di
     let lines: Vec<AnyElement> = if has_repository {
         rows.iter().map(|row| signing_effective_row(row)).collect()
     } else {
-        vec![muted_row(copy::SIGNING_NO_REPOSITORY).into_any_element()]
+        vec![muted_row(copy::COMMON_NO_REPOSITORY_OPEN).into_any_element()]
     };
     described_group(copy::SIGNING_EFFECTIVE_GROUP, &copy::ABOUT_GROUP_SIGNING, None, lines)
 }

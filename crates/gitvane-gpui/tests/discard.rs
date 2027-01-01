@@ -153,7 +153,7 @@ fn restoring_a_discarded_hunk_from_the_message_centre_brings_the_file_back() {
             .and_then(|message| message.action.clone())
     });
     let action = action.expect("restore action on the discard message");
-    assert_eq!(action.label(), copy::ACTION_RESTORE.as_str());
+    assert_eq!(action.label(), copy::COMMON_RESTORE.as_str());
     mounted.cx.update(|window, cx| action.run(window, cx));
     mounted.redraw();
     mounted.jobs_idle();

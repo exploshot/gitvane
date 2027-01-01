@@ -113,15 +113,11 @@ fn body(state: &SwitchDialogState, on_action: &SwitchDialogHandler) -> Div {
                 .gap_1()
                 .scroll_y(SWITCH_DIALOG_BODY_ID)
                 .children(file_section(
-                    copy::SWITCH_DIALOG_TRACKED_HEADER,
+                    copy::COMMON_TRACKED_FILES,
                     &state.tracked,
                     Some(copy::SWITCH_DIALOG_TRACKED_HINT.as_str()),
                 ))
-                .children(file_section(
-                    copy::SWITCH_DIALOG_UNTRACKED_HEADER,
-                    &state.untracked,
-                    None,
-                ))
+                .children(file_section(copy::COMMON_UNTRACKED_FILES, &state.untracked, None))
                 .children(file_section(
                     copy::SWITCH_DIALOG_IGNORED_HEADER,
                     &state.ignored,
@@ -191,7 +187,7 @@ fn footer(state: &SwitchDialogState, on_action: &SwitchDialogHandler) -> Div {
         .child(button(
             ButtonKind::Secondary,
             SWITCH_DIALOG_CANCEL_ID,
-            copy::SWITCH_DIALOG_CANCEL,
+            copy::COMMON_CANCEL,
             action_press_if(!state.busy, on_action, SwitchDialogAction::Cancel),
         ))
 }

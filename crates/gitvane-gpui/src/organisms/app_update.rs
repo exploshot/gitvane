@@ -63,7 +63,7 @@ fn channel_label(channel: UpdateChannel) -> ::texts::Text {
 pub fn update_settings(state: UpdateSettings, on_action: &ActionHandler<UpdateAction>) -> Div {
     let title = match state.release {
         Some(_) => copy::UPDATE_SECTION,
-        None => copy::CLI_LINK_SECTION,
+        None => copy::COMMON_TERMINAL,
     };
     let release = state.release.map(|release| release_rows(release, on_action));
     let cli = state.cli_link.map(|link| cli_link_row(link, state.linking, on_action));
@@ -124,7 +124,7 @@ fn cli_link_row(link: CliLink, busy: bool, on_action: &ActionHandler<UpdateActio
         CliLink::SetUp { at } => (
             copy::cli_link_at(at.display().to_string()),
             None,
-            Some((copy::CLI_LINK_REMOVE, UpdateAction::RemoveCli(at))),
+            Some((copy::COMMON_REMOVE, UpdateAction::RemoveCli(at))),
         ),
         CliLink::Broken { at } => (
             copy::cli_link_broken(at.display().to_string()),
@@ -232,7 +232,7 @@ pub fn update_dialog(
         ));
     let dialog = modal(UPDATE_DIALOG_SELECTOR, focus).title(copy::UPDATE_TITLE).body(body).cancel(
         on_action,
-        [UPDATE_CLOSE_ID, copy::UPDATE_CLOSE.as_str()],
+        [UPDATE_CLOSE_ID, copy::COMMON_CLOSE.as_str()],
         UpdateAction::Close,
         match install {
             Some(Ok(())) => button(

@@ -1,4 +1,4 @@
-use super::{HISTORY_EMPTY, SIDEBAR_HEAD_CLEAN};
+use super::{COMMON_CLEAN, HISTORY_EMPTY};
 
 use super::DETACHED_HEAD;
 use crate::symbols::DETAIL_SEPARATOR;
@@ -14,9 +14,9 @@ pub fn open_preview_summary(branch: Option<&str>, dirty_files: usize) -> String 
         None => DETACHED_HEAD.as_str(),
     };
     let status = if dirty_files == 0 {
-        SIDEBAR_HEAD_CLEAN.to_owned()
+        COMMON_CLEAN.to_owned()
     } else {
-        super::changed_file_count(dirty_files)
+        super::common_count_one_changed_file_other_changed(dirty_files)
     };
     format!("{branch}{DETAIL_SEPARATOR}{status}")
 }

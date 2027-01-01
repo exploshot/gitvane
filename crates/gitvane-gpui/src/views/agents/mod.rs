@@ -579,7 +579,7 @@ impl AgentsView {
                             return;
                         }
                         let sign_in = ModelSignIn::refused(&error).map(|request| {
-                            let label = copy::MODEL_ACTION_SIGN_IN;
+                            let label = copy::COMMON_SIGN_IN;
                             Self::sign_in_action(label, Some(request), cx)
                         });
                         if sign_in.is_some() || guest_image_refused(&error) {
@@ -1658,7 +1658,7 @@ impl AgentsView {
             }
         });
         let job = RunsJob::flow(
-            copy::JOB_CHECKING_ISOLATION,
+            copy::COMMON_CHECKING_AGENT_ISOLATION,
             copy::FLOW_ISOLATION_FAILED,
             element_ids::FLOWS_START_GROUP,
         )

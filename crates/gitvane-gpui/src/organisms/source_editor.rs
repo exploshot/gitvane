@@ -41,8 +41,8 @@ fn action(
 
 pub fn source_editor(props: SourceEditor) -> Div {
     let note = match (props.saving, props.dirty) {
-        (true, _) => Some(copy::SOURCE_SAVING),
-        (false, true) => Some(copy::SOURCE_DIRTY),
+        (true, _) => Some(copy::COMMON_SAVING),
+        (false, true) => Some(copy::COMMON_UNSAVED_CHANGES),
         (false, false) => None,
     };
     let actions = props.actions.map(|handlers| {

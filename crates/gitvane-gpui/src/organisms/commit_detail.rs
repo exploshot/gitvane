@@ -182,7 +182,7 @@ fn files_header(props: &CommitDetail, on_intent: &IntentAction) -> Div {
         .py(px(theme::SPACE_4_PX))
         .child(text_action(
             DETAIL_VIEW_TOGGLE_ID,
-            if model.is_tree() { copy::DETAIL_VIEW_LIST } else { copy::DETAIL_VIEW_TREE },
+            if model.is_tree() { copy::DETAIL_VIEW_LIST } else { copy::COMMON_TREE },
             press_if(!model.is_empty(), intent_handler(on_intent, DetailIntent::ToggleTree)),
         ))
         .children(model.truncation().map(|truncation| {

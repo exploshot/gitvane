@@ -61,7 +61,7 @@ pub fn repository_recovery(
                 .children(locatable.then(|| {
                     recovery_button(
                         REPOSITORY_RECOVERY_LOCATE_SELECTOR,
-                        copy::REPOSITORY_LOCATE,
+                        copy::COMMON_LOCATE_REPOSITORY,
                         handlers.locate,
                     )
                 }))

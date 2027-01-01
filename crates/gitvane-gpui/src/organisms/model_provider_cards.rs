@@ -230,12 +230,12 @@ fn account_card(cards: &ProviderCards, account: &ManagedRow, glyph: IconName) ->
         let here = format!("{}{MODEL_THIS_COMPUTER_SUFFIX}", account.id);
         let there = format!("{}{MODEL_VIRTUAL_MACHINE_SUFFIX}", account.id);
         let here_about = (
-            copy::MODEL_THIS_COMPUTER.as_str(),
+            copy::COMMON_THIS_COMPUTER.as_str(),
             IconName::MonitorSmartphone,
             &copy::ABOUT_ROW_MODEL_THIS_COMPUTER,
         );
         let there_about = (
-            copy::MODEL_VIRTUAL_MACHINE.as_str(),
+            copy::COMMON_VIRTUAL_MACHINE.as_str(),
             IconName::Archive,
             &copy::ABOUT_ROW_MODEL_VIRTUAL_MACHINE,
         );

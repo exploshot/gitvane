@@ -58,7 +58,7 @@ fn explain_button(props: &CommitHeaderProps) -> Stateful<Div> {
     let on_explain = Rc::clone(props.on_explain);
     text_action(
         DETAIL_EXPLAIN_ID,
-        copy::MENU_EXPLAIN.as_str(),
+        copy::COMMON_EXPLAIN.as_str(),
         Some(Box::new(move |_, _: &mut Window, cx: &mut App| on_explain(&sha, cx))),
     )
 }

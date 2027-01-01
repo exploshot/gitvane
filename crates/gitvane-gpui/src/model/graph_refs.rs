@@ -160,7 +160,7 @@ impl GraphRefView {
         match self.tone {
             RefTone::Remote => copy::GRAPH_REF_KIND_REMOTE,
             RefTone::Tag => copy::GRAPH_REF_KIND_TAG,
-            RefTone::Head | RefTone::Tracked | RefTone::Untracked => copy::GRAPH_REF_KIND_LOCAL,
+            RefTone::Head | RefTone::Tracked | RefTone::Untracked => copy::COMMON_LOCAL_BRANCH,
         }
     }
 }

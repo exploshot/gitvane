@@ -157,7 +157,7 @@ pub fn toast_overflow(
     hidden: usize,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    secondary_button(TOAST_MORE_ID, copy::toast_more(hidden), on_click)
+    secondary_button(TOAST_MORE_ID, copy::common_more(hidden), on_click)
         .debug_selector(|| TOAST_MORE_ID.to_owned())
         .flex()
         .flex_none()

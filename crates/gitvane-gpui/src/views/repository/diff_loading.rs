@@ -155,7 +155,7 @@ impl RepositoryView {
                 key,
                 MessageSeverity::Error,
                 repository,
-                copy::REPOSITORY_UNAVAILABLE,
+                copy::COMMON_REPOSITORY_UNAVAILABLE,
                 Some(code.to_owned()),
                 cx,
             )

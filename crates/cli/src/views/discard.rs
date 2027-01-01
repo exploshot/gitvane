@@ -16,9 +16,9 @@ pub fn render(listing: &DiscardListing) -> String {
         let rows = listing.entries.iter().map(row).collect();
         let headers = [
             "ID",
-            copy::DISCARD_HEADER_OPERATION.as_str(),
+            copy::COMMON_OPERATION.as_str(),
             copy::DISCARD_HEADER_CREATED.as_str(),
-            copy::DISCARD_HEADER_FILES.as_str(),
+            copy::COMMON_FILES.as_str(),
             copy::DISCARD_HEADER_BYTES.as_str(),
         ];
         render_table(&copy::DISCARD_TITLE, headers, rows)

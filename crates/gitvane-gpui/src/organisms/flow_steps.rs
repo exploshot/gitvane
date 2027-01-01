@@ -66,20 +66,20 @@ fn tools(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div
         .child(text(
             ButtonKind::Primary,
             FLOW_ADD_STEP_ID,
-            copy::FLOW_PALETTE_TITLE.as_str(),
+            copy::COMMON_ADD_STEP.as_str(),
             FlowAction::ShowWindow(FlowWindow::AddStep),
         ))
         .child(history(
             FLOW_UNDO_ID,
             IconName::Undo2,
-            copy::FLOW_UNDO,
+            copy::COMMON_UNDO,
             model.can_undo(),
             FlowAction::Undo,
         ))
         .child(history(
             FLOW_REDO_ID,
             IconName::Redo2,
-            copy::FLOW_REDO,
+            copy::COMMON_REDO,
             model.can_redo(),
             FlowAction::Redo,
         ))
@@ -111,7 +111,7 @@ fn recent_runs(
                 .child(status_icon(StatusKind::of_tone(run.tone), run.tone.color()))
                 .child(div().flex_1().min_w_0().truncate().child(link(
                     &run.id,
-                    copy::FLOW_RUN_OPEN_AGENT.as_str(),
+                    copy::COMMON_OPEN_RUN.as_str(),
                     FlowAction::ShowRun(run.id.clone()),
                     on_action,
                 )))
@@ -135,7 +135,7 @@ fn versions(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> 
                     .flex_wrap()
                     .child(link(
                         &key,
-                        copy::FLOW_VERSION_VIEW.as_str(),
+                        copy::COMMON_VIEW.as_str(),
                         FlowAction::ViewVersionYaml(number),
                         on_action,
                     ))
@@ -178,7 +178,7 @@ fn outlook(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> D
 
 fn limits(definition: &FlowDefinition, on_action: &ActionHandler<FlowAction>) -> Div {
     let limits = &definition.limits;
-    section(copy::FLOW_INSPECTOR_LIMITS_TITLE.as_str())
+    section(copy::COMMON_LIMITS.as_str())
         .child(inspector_field_row(
             copy::FLOW_DETAIL_MAX_PARALLEL,
             limits.max_parallel_agents.to_string(),
@@ -210,13 +210,13 @@ fn connections(
         let control = editing.then(|| match target {
             Some(_) => link(
                 &key,
-                copy::FLOW_INSPECTOR_DISCONNECT.as_str(),
+                copy::COMMON_DISCONNECT.as_str(),
                 FlowAction::Disconnect { from: node.id.clone(), outcome: outcome.to_owned() },
                 on_action,
             ),
             None => link(
                 &key,
-                copy::FLOW_CONNECT.as_str(),
+                copy::COMMON_CONNECT.as_str(),
                 FlowAction::ShowWindow(FlowWindow::Connect(outcome)),
                 on_action,
             ),
@@ -266,10 +266,10 @@ fn step(
     });
     layout::column(layout::LOOSE)
         .child(
-            section(copy::FLOW_STEP.as_str())
+            section(copy::COMMON_STEP.as_str())
                 .child(section_title(copy::step_name(&node.id, &node.label)))
                 .child(muted_text(step_summary(node, &model.accounts)))
-                .children(fact(copy::FLOW_INSPECTOR_ROLE, settings.role.clone()))
+                .children(fact(copy::COMMON_ROLE, settings.role.clone()))
                 .children(fact(copy::FLOW_DETAIL_ISOLATION, settings.workspace.clone()))
                 .children(fact(
                     copy::FLOW_DETAIL_ATTEMPTS,

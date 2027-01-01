@@ -21,9 +21,7 @@ hash-reveal = Show commit in History
 detail-file-not-in-diff = The selected file is not in the loaded diff
 job-loading-detail = Loading commit details
 detail-files-eyebrow = CHANGED FILES
-detail-history = History
 detail-blame = Blame
-detail-view-tree = Tree
 detail-view-list = List
 detail-stats-failed = Could not load the line counts
 inspection-failed = Could not load the file inspection
@@ -33,7 +31,6 @@ blame-line-number-overflow = A blame line number exceeds the supported range
 blame-lines-out-of-order = The blame lines are not numbered in order
 blame-this-commit = This commit
 blame-before-history = Older than the history here
-blame-show-commit = Show commit
 blame-needs-target = Blame needs a selected file at a known commit
 blame-before-change = Blame before this change
 job-loading-file-history = Loading file history
@@ -43,10 +40,6 @@ stats-binary = bin
 stats-pending-reason = Counting changed lines in the background
 stats-unavailable-provider = The provider did not report line counts for this file
 detail-committed = committed {$when}
-detail-files = {$count ->
-    [one] {$count} file changed
-   *[other] {$count} files changed
-}
 stats-truncated = Line counts for {$shown} of {$total} files
 detail-copy-full-hash = Copy full commit hash
 blame-needs-repository = Blame needs this repository cloned locally

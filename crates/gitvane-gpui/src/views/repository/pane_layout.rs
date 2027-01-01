@@ -26,7 +26,7 @@ impl RepositoryView {
         let refused = self.kind().write_refusal().map(SharedString::from);
         let purge = reason_menu_row(
             HISTORY_PURGE_MENU_ID,
-            copy::HISTORY_PURGE_TITLE,
+            copy::COMMON_REMOVE_FROM_HISTORY,
             refused.clone(),
             None,
             false,
@@ -73,7 +73,7 @@ impl RepositoryView {
         let compare = self.compare_order().map(|_| {
             secondary_button(
                 HISTORY_COMPARE_ID,
-                copy::COMPARE_ACTION,
+                copy::COMMON_COMPARE,
                 cx.listener(|this, _: &ClickEvent, _, cx| this.compare_selected(cx)),
             )
             .into_any_element()
@@ -505,7 +505,7 @@ impl RepositoryView {
         let mut segments = vec![
             self.subview_segment(
                 VIEW_HISTORY_ID,
-                copy::VIEW_HISTORY,
+                copy::COMMON_HISTORY,
                 RepositorySubview::History,
                 cx,
             ),
@@ -517,14 +517,14 @@ impl RepositoryView {
             ),
             self.subview_segment(
                 STACK_TOGGLE_ID,
-                copy::STACK_TOGGLE,
+                copy::COMMON_STACKS,
                 RepositorySubview::Stacks,
                 cx,
             ),
-            self.subview_segment(CI_OPEN_ID, copy::VIEW_CI, RepositorySubview::Ci, cx),
+            self.subview_segment(CI_OPEN_ID, copy::COMMON_CI, RepositorySubview::Ci, cx),
             self.subview_segment(
                 ISSUES_BUTTON_ID,
-                copy::ISSUES_TITLE,
+                copy::COMMON_ISSUES,
                 RepositorySubview::Issues,
                 cx,
             ),
@@ -536,7 +536,7 @@ impl RepositoryView {
             ),
             self.subview_segment(
                 DEPENDENCIES_OPEN_ID,
-                copy::DEPENDENCIES_OPEN,
+                copy::COMMON_DEPENDENCIES,
                 RepositorySubview::Dependencies,
                 cx,
             ),
@@ -676,10 +676,10 @@ impl RepositoryView {
                 Some(name) => SharedString::from(name.to_owned()),
                 None => match self.working.unborn_label() {
                     Some(label) => SharedString::from(label),
-                    None => SharedString::from(copy::BRANCH_DETACHED),
+                    None => SharedString::from(copy::COMMON_DETACHED),
                 },
             },
-            _ => SharedString::from(copy::BRANCHES_LABEL),
+            _ => SharedString::from(copy::COMMON_BRANCHES),
         };
         let branch_tooltip = copy::branch_switcher_tooltip(&branch_label);
         let branch_name = branch_label.clone();
@@ -795,7 +795,7 @@ impl RepositoryView {
                     .child(
                         mode_pill(
                             COMMIT_SEARCH_SCOPE_ID,
-                            copy::COMMIT_SEARCH_SCOPE,
+                            copy::COMMON_COMMITS,
                             scope == FindScope::Commits,
                             cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.select_find_scope(FindScope::Commits, cx)

@@ -132,7 +132,8 @@ impl OfflineMark {
             self.reviewing.then(|| copy::OFFLINE_REVIEW_SUBMITTING.as_str().to_owned()),
             self.synced_at.map(|synced| copy::offline_synced(updated_ago(now_seconds, synced))),
             (self.queued > 0).then(|| copy::offline_queued(self.queued)),
-            self.has_conflicts().then(|| copy::offline_conflicts(self.conflicts)),
+            self.has_conflicts()
+                .then(|| copy::common_count_one_conflict_other_conflicts(self.conflicts)),
         ]
         .into_iter()
         .flatten()
@@ -276,7 +277,7 @@ pub fn pull_request_notices(
 
 pub fn filter_label(filter: DashboardPullRequestFilter) -> ::texts::Text {
     match filter {
-        DashboardPullRequestFilter::All => copy::PR_FILTER_ALL,
+        DashboardPullRequestFilter::All => copy::COMMON_ALL,
         DashboardPullRequestFilter::ReviewRequested => copy::PR_FILTER_REVIEW,
         DashboardPullRequestFilter::Authored => copy::PR_FILTER_AUTHORED,
     }
@@ -284,7 +285,7 @@ pub fn filter_label(filter: DashboardPullRequestFilter) -> ::texts::Text {
 
 fn bucket_heading(bucket: PrInboxBucket) -> ::texts::Text {
     match bucket {
-        PrInboxBucket::ReviewRequested => copy::PR_GROUP_REVIEW,
+        PrInboxBucket::ReviewRequested => copy::COMMON_REVIEW_REQUESTED,
         PrInboxBucket::Authored => copy::PR_GROUP_AUTHORED,
     }
 }
@@ -313,7 +314,7 @@ impl PillView {
 pub(super) fn author_text(author: Option<&str>) -> String {
     match author {
         Some(login) => login.to_owned(),
-        None => copy::PR_UNKNOWN_AUTHOR.to_owned(),
+        None => copy::COMMON_UNKNOWN_AUTHOR.to_owned(),
     }
 }
 
@@ -333,7 +334,7 @@ pub(super) fn ci_pill(label: String) -> PillView {
 fn ci_text(rollup: String) -> String {
     let text = match CheckOutcome::of(&rollup) {
         CheckOutcome::Passed => copy::PR_CHECKS_PASSED,
-        CheckOutcome::Failed => copy::PR_CHECKS_FAILED,
+        CheckOutcome::Failed => copy::COMMON_CHECKS_FAILED,
         CheckOutcome::Cancelled => copy::PR_CHECKS_CANCELLED,
         CheckOutcome::Running => copy::PR_CHECKS_RUNNING,
         CheckOutcome::Pending => copy::PR_CHECKS_WAITING,
@@ -373,13 +374,13 @@ pub(super) fn row_ci(rollup: String, counts: Option<CiCounts>) -> RowCi {
     let card = match counts {
         Some(CiCounts { passed, failed, cancelled, pending }) => {
             let settled = title
-                .row(copy::REPO_PR_CHECKS_PASSED, passed.to_string())
-                .row(copy::REPO_PR_CHECKS_FAILED, failed.to_string());
+                .row(copy::COMMON_PASSED, passed.to_string())
+                .row(copy::COMMON_FAILED, failed.to_string());
             let settled = match cancelled {
-                Some(count @ 1..) => settled.row(copy::REVIEW_CHECK_CANCELLED, count.to_string()),
+                Some(count @ 1..) => settled.row(copy::COMMON_CANCELLED, count.to_string()),
                 Some(_) | None => settled,
             };
-            settled.row(copy::REPO_PR_CHECKS_PENDING, pending.to_string())
+            settled.row(copy::COMMON_PENDING, pending.to_string())
         }
         None if rollup == FORK_PIPELINE_NOT_COUNTED => title,
         None => title.row(copy::PR_CHECKS_REPORTED_BY_HOST, copy::PR_CHECKS_COUNTS_MISSING),
@@ -805,7 +806,7 @@ impl PullRequestRowView {
             }
             (None, Some(ci)) => {
                 let decision = self.detail.decision.as_ref();
-                let leading = [copy::PR_DRAFT, copy::PR_YOUR_REVIEW_REQUESTED];
+                let leading = [copy::COMMON_DRAFT, copy::PR_YOUR_REVIEW_REQUESTED];
                 let index = self
                     .pills
                     .iter()
@@ -839,8 +840,8 @@ impl PullRequestRowView {
 
 pub(super) fn decision_pill(decision: PrReviewDecision) -> PillView {
     let (label, tone) = match decision {
-        PrReviewDecision::Approved => (copy::PR_FACET_REVIEW_APPROVED, BadgeTone::Neutral),
-        PrReviewDecision::ChangesRequested => (copy::PR_FACET_REVIEW_CHANGES, BadgeTone::Danger),
+        PrReviewDecision::Approved => (copy::COMMON_APPROVED_GENEHMIGT, BadgeTone::Neutral),
+        PrReviewDecision::ChangesRequested => (copy::COMMON_CHANGES_REQUESTED, BadgeTone::Danger),
         PrReviewDecision::ReviewRequired => (copy::PR_FACET_REVIEW_REQUIRED, BadgeTone::Warning),
     };
     PillView::new(label, tone)
@@ -848,7 +849,7 @@ pub(super) fn decision_pill(decision: PrReviewDecision) -> PillView {
 
 fn pills(row: &DashboardPullRequestRow) -> Vec<PillView> {
     let inbox = &row.inbox_row;
-    let draft = inbox.is_draft.then(|| PillView::new(copy::PR_DRAFT, BadgeTone::Neutral));
+    let draft = inbox.is_draft.then(|| PillView::new(copy::COMMON_DRAFT, BadgeTone::Neutral));
     let decision = inbox.pull_request.review_decision.map(decision_pill);
     let ci = inbox.ci_status.clone().map(ci_pill);
     let size = if let Some((additions, deletions)) = inbox.additions.zip(inbox.deletions) {
@@ -856,9 +857,12 @@ fn pills(row: &DashboardPullRequestRow) -> Vec<PillView> {
     } else if inbox.change_size_too_large {
         Some(PillView::new(copy::PR_CHANGE_SIZE_TOO_LARGE, BadgeTone::Warning))
     } else {
-        inbox
-            .changes_count
-            .map(|count| PillView::new(copy::pr_file_count(count), BadgeTone::Neutral))
+        inbox.changes_count.map(|count| {
+            PillView::new(
+                copy::common_count_one_file_changed_other_files(count),
+                BadgeTone::Neutral,
+            )
+        })
     };
     [draft, decision, ci, size].into_iter().flatten().collect()
 }
@@ -876,7 +880,7 @@ pub(super) fn row_view(
             AvatarOrigin::for_connection(row.inbox_row.provider_kind, web_url),
         ),
         DashboardPullRequestAccount::Unavailable { web_url } => (
-            Some(copy::PR_ACCOUNT_UNAVAILABLE.to_owned()),
+            Some(copy::COMMON_ACCOUNT_UNAVAILABLE.to_owned()),
             true,
             web_url.clone(),
             AvatarOrigin::Unavailable(AvatarUnavailable::ConnectionUnavailable),
@@ -1030,17 +1034,15 @@ fn reviewer_view(reviewer: &PullRequestReviewerDisplay, origin: &AvatarOrigin) -
             PullRequestReviewerDisplayState::Requested => {
                 (copy::REPO_PR_REVIEWER_REQUESTED, BadgeTone::Neutral)
             }
-            PullRequestReviewerDisplayState::Pending => {
-                (copy::REPO_PR_REVIEWER_PENDING, BadgeTone::Warning)
-            }
+            PullRequestReviewerDisplayState::Pending => (copy::COMMON_PENDING, BadgeTone::Warning),
             PullRequestReviewerDisplayState::Commented => {
                 (copy::REPO_PR_REVIEWER_COMMENTED, BadgeTone::Info)
             }
             PullRequestReviewerDisplayState::Approved => {
-                (copy::REPO_PR_REVIEWER_APPROVED, BadgeTone::Success)
+                (copy::COMMON_APPROVED_GENEHMIGT, BadgeTone::Success)
             }
             PullRequestReviewerDisplayState::ChangesRequested => {
-                (copy::REPO_PR_REVIEWER_CHANGES_REQUESTED, BadgeTone::Danger)
+                (copy::COMMON_CHANGES_REQUESTED, BadgeTone::Danger)
             }
             PullRequestReviewerDisplayState::Dismissed => {
                 (copy::REPO_PR_REVIEWER_DISMISSED, BadgeTone::Neutral)
@@ -1310,10 +1312,10 @@ pub fn provider_failure_detail(error: &Error, now: i64) -> Option<String> {
 
 pub fn state_pill(state: &PrQueryState) -> PillView {
     let (label, tone) = match state {
-        PrQueryState::Open => (copy::REPO_PR_STATE_OPEN, BadgeTone::Success),
-        PrQueryState::Merged => (copy::REPO_PR_STATE_MERGED, BadgeTone::Neutral),
-        PrQueryState::Closed => (copy::REPO_PR_STATE_CLOSED, BadgeTone::Neutral),
-        PrQueryState::Locked => (copy::REPO_PR_STATE_LOCKED, BadgeTone::Neutral),
+        PrQueryState::Open => (copy::COMMON_OPEN, BadgeTone::Success),
+        PrQueryState::Merged => (copy::COMMON_MERGED, BadgeTone::Neutral),
+        PrQueryState::Closed => (copy::COMMON_CLOSED, BadgeTone::Neutral),
+        PrQueryState::Locked => (copy::COMMON_LOCKED, BadgeTone::Neutral),
     };
     PillView::new(label, tone)
 }

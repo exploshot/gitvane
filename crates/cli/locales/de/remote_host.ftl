@@ -1,7 +1,5 @@
 remote-host-probe-succeeded = Verbindung erfolgreich geprüft
 remote-host-resource-bundle = Ressourcenpaket: { $state }
-remote-host-bundle-unknown = unbekannt
-remote-host-bundle-missing = fehlt
 remote-host-bundle-failed = Prüfung fehlgeschlagen
 remote-host-bundle-available = vorhanden
 remote-host-specs = CPU: { $cpus }

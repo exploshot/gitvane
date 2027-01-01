@@ -72,7 +72,7 @@ pub fn ci_percent(percent: u32) -> String {
 }
 
 pub fn ci_seconds(seconds: u64) -> String {
-    format!("{seconds}{}", copy::CI_SECONDS_SUFFIX)
+    format!("{seconds}{}", copy::COMMON_S)
 }
 
 fn fraction(seconds: u64, peak: u64) -> f32 {

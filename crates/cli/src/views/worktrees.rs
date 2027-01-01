@@ -11,10 +11,10 @@ fn none() -> String {
 
 fn headers() -> [&'static str; 4] {
     [
-        copy::WORKTREES_HEADER_BRANCH.as_str(),
-        copy::WORKTREES_HEADER_HEAD.as_str(),
-        copy::WORKTREES_HEADER_STATUS.as_str(),
-        copy::WORKTREES_HEADER_PATH.as_str(),
+        copy::COMMON_BRANCH.as_str(),
+        copy::COMMON_HEAD.as_str(),
+        copy::COMMON_STATUS.as_str(),
+        copy::COMMON_PATH.as_str(),
     ]
 }
 
@@ -54,11 +54,11 @@ pub fn overview(entries: &[WorktreeOverview]) -> String {
         })
         .collect();
     let headers = [
-        copy::WORKTREES_HEADER_BRANCH.as_str(),
-        copy::WORKTREES_HEADER_STATE.as_str(),
-        copy::WORKTREES_HEADER_UPSTREAM.as_str(),
+        copy::COMMON_BRANCH.as_str(),
+        copy::COMMON_STATE.as_str(),
+        copy::COMMON_UPSTREAM.as_str(),
         copy::WORKTREES_HEADER_AGENT.as_str(),
-        copy::WORKTREES_HEADER_PATH.as_str(),
+        copy::COMMON_PATH.as_str(),
     ];
     render_table(&copy::WORKTREES_TITLE, headers, rows)
 }

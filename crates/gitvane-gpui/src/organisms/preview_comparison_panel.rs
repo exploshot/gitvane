@@ -29,7 +29,7 @@ pub(super) fn comparison_controls(
                     let label = if view.can_close {
                         copy::PREVIEW_COMPARE_REFRESH
                     } else {
-                        copy::PREVIEW_COMPARE
+                        copy::COMMON_COMPARE
                     };
                     control(
                         PR_PREVIEW_COMPARE_ID,

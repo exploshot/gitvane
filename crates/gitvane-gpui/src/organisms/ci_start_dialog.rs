@@ -49,7 +49,7 @@ fn input_row(
             div().child(text_input(
                 SharedString::from(format!("{CI_INPUT_PREFIX}-{slot}")),
                 &value,
-                copy::CI_INPUT_PLACEHOLDER,
+                copy::COMMON_VALUE,
                 move |value, _, cx| on_action(CiViewAction::SetInput(name.clone(), value), cx),
             ))
         }
@@ -140,7 +140,7 @@ pub fn ci_start_dialog(
                 ))
                 .child(secondary_button(
                     CI_DIALOG_CLOSE_ID,
-                    copy::CI_DIALOG_CLOSE,
+                    copy::COMMON_CLOSE,
                     action_click(on_action, CiViewAction::Dismiss),
                 )),
         )

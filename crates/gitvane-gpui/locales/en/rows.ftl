@@ -1,10 +1,8 @@
 show-all-repositories = Show all repositories
-show-fewer = Show fewer
 recent-empty = No recent repositories
 recent-empty-detail = Open a local repository to get started.
 reopen = Reopen
 remove-recent = Remove from recents
-undo-remove = Undo
 no-upstream = No upstream
 synchronized = Synchronized
 remote-closed = Remote session is closed.
@@ -23,9 +21,7 @@ opened-format = %b %-d, %Y
 day-format = %-d %B
 job-checking-status = Checking repository status
 job-reopening-remote = Reopening remote repository
-commit-list-label = Commits
 search-placeholder = Filter by name or path
-column-branch = Branch
 empty-no-matches = No repositories match your search.
 checked-format = %-I:%M %p
 ahead = {$count} ahead
@@ -35,8 +31,6 @@ show-all = Show all ({$count})
 jujutsu-head = Jujutsu, read only
 jujutsu-refusal = this repository is managed by Jujutsu and GitVane only reads it; use jj
 lore-head = Lore, read only
-resume = Resume
-current = Current
 detached-head = Detached HEAD
 identity-changed = This folder now holds a different repository.
 open-tab = From open tab
@@ -44,7 +38,3 @@ rows-permission-denied-macos = macOS blocked access to this folder. Allow GitVan
 rows-permission-denied-other = GitVane cannot read this folder. Check that your user may read it, then open it again.
 rows-folder-denied-macos = macOS blocked access to { $folder }. Allow GitVane under System Settings > Privacy & Security > Files and Folders, then open it again.
 rows-folder-denied-other = GitVane cannot read { $folder }. Check the folder's permissions, then open it again.
-rows-changed-files = { $count ->
-    [one] { $count } changed file
-   *[other] { $count } changed files
-}

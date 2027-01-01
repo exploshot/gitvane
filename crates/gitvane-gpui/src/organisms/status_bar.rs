@@ -34,7 +34,7 @@ pub struct FooterWidgets {
 pub fn repository_label(current: Option<&str>) -> SharedString {
     match current {
         Some(label) => SharedString::from(label.to_owned()),
-        None => SharedString::from(copy::NO_REPOSITORY),
+        None => SharedString::from(copy::COMMON_NO_REPOSITORY_OPEN),
     }
 }
 
@@ -69,8 +69,8 @@ fn branch_location(branch: &FooterBranch) -> Div {
 
 pub fn status_bar(state: StatusBarState, widgets: FooterWidgets) -> Div {
     let shortcuts_label = match &widgets.shortcuts_label {
-        Some(chord) => SharedString::from(format!("{chord} {}", copy::SHORTCUTS_LABEL)),
-        None => SharedString::from(copy::SHORTCUTS_LABEL),
+        Some(chord) => SharedString::from(format!("{chord} {}", copy::COMMON_SHORTCUTS)),
+        None => SharedString::from(copy::COMMON_SHORTCUTS),
     };
     let location = match (state.review, state.unavailable, state.branch) {
         (Some(review), _, _) => {

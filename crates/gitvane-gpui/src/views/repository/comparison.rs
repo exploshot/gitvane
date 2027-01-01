@@ -159,7 +159,7 @@ impl RepositoryView {
             .child(crate::molecules::select_row(
                 picker,
                 label,
-                copy::COMPARE_PICK_REF,
+                copy::COMMON_REFERENCES,
                 crate::molecules::SelectState { open, enabled: true },
                 Pick::Menu,
                 choices,

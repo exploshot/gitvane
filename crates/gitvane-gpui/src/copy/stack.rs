@@ -1,5 +1,5 @@
 use super::{
-    STACK_COLUMN_BRANCH, STACK_IMPORTS, STACK_STEP_CREATE_NATIVE, STACK_TOOL_GH_STACK,
+    COMMON_BRANCH, STACK_IMPORTS, STACK_STEP_CREATE_NATIVE, STACK_TOOL_GH_STACK,
     STACK_TOOL_GIT_BUTLER, STACK_TOOL_GRAPHITE, stack_branch_count,
 };
 
@@ -241,11 +241,11 @@ pub fn stack_submission_action(action: &shared_types::StackSubmissionAction) -> 
 pub const GIT_LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 pub const STACK_SUBMISSION_COLUMNS: &[::texts::Text] = &[
     super::STACK_COLUMN_NUMBER,
-    STACK_COLUMN_BRANCH,
+    COMMON_BRANCH,
     super::STACK_COLUMN_LOCAL_TIP,
     super::STACK_COLUMN_LEASE_FENCE,
     super::STACK_COLUMN_OBSERVED_REMOTE_TIP,
-    super::STACK_COLUMN_PR_BASE,
+    super::COMMON_PR_BASE,
 ];
 
 pub fn stack_replaced(old: &str, new: &str) -> String {
@@ -268,7 +268,7 @@ pub fn stack_preview_result(moving: usize, conflicts: usize, waiting: usize) -> 
     let parts: Vec<String> = (moving > 0)
         .then_some(moves)
         .into_iter()
-        .chain([super::stack_preview_conflicts(conflicts)])
+        .chain([super::common_count_one_conflict_other_conflicts(conflicts)])
         .chain(waits)
         .collect();
     parts.join(", ")
@@ -288,7 +288,7 @@ pub fn stack_preview_pushes(count: usize) -> String {
 pub fn stack_land_queued(position: Option<i64>) -> String {
     match position {
         Some(position) => super::stack_land_queued_place(position),
-        None => super::STACK_LAND_QUEUED_TEXT.as_str().to_owned(),
+        None => super::COMMON_QUEUED.as_str().to_owned(),
     }
 }
 

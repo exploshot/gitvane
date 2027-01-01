@@ -1,10 +1,8 @@
 show-all-repositories = Alle Repositories anzeigen
-show-fewer = Weniger anzeigen
 recent-empty = Noch keine Repositories geöffnet
 recent-empty-detail = Öffne ein lokales Repository, um loszulegen.
 reopen = Erneut öffnen
 remove-recent = Aus der Liste entfernen
-undo-remove = Rückgängig
 no-upstream = Kein Upstream
 synchronized = Synchronisiert
 remote-closed = Die Remote-Sitzung ist geschlossen.
@@ -23,9 +21,7 @@ opened-format = %d.%m.%Y
 day-format = %d.%m.
 job-checking-status = Status des Repositories wird geprüft
 job-reopening-remote = Remote-Repository wird erneut geöffnet
-commit-list-label = Commits
 search-placeholder = Nach Name oder Pfad filtern
-column-branch = Branch
 empty-no-matches = Keine Repositories passen zu deiner Suche.
 checked-format = %H:%M
 ahead = {$count} voraus
@@ -35,8 +31,6 @@ show-all = Alle anzeigen ({$count})
 jujutsu-head = Jujutsu, nur lesend
 jujutsu-refusal = Dieses Repository wird von Jujutsu verwaltet. GitVane liest es nur. Nutze jj.
 lore-head = Lore, nur lesend
-resume = Fortsetzen
-current = Aktuell
 detached-head = Losgelöster HEAD
 identity-changed = Dieser Ordner enthält jetzt ein anderes Repository.
 open-tab = Aus offenem Tab
@@ -44,7 +38,3 @@ rows-permission-denied-macos = macOS hat den Zugriff auf diesen Ordner gesperrt.
 rows-permission-denied-other = GitVane kann diesen Ordner nicht lesen. Prüfe, ob dein Benutzer ihn lesen darf, und öffne ihn erneut.
 rows-folder-denied-macos = macOS hat den Zugriff auf { $folder } gesperrt. Erlaube GitVane unter Systemeinstellungen > Datenschutz & Sicherheit > Dateien & Ordner den Zugriff und öffne ihn erneut.
 rows-folder-denied-other = GitVane kann { $folder } nicht lesen. Prüfe die Berechtigungen des Ordners und öffne ihn erneut.
-rows-changed-files = { $count ->
-    [one] { $count } geänderte Datei
-   *[other] { $count } geänderte Dateien
-}

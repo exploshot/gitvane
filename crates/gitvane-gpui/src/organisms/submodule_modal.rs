@@ -61,7 +61,7 @@ pub fn submodule_modal(
         )
         .close(
             on_action,
-            [SUBMODULE_MODAL_CLOSE_ID, copy::SUBMODULE_MODAL_CLOSE.as_str()],
+            [SUBMODULE_MODAL_CLOSE_ID, copy::COMMON_CLOSE.as_str()],
             SubmoduleModalAction::Manage(ManagementAction::CloseInspection),
         )
         .toolbar(details(props, on_action))
@@ -200,12 +200,11 @@ fn commit_row(
                 .then(|| badge(copy::SUBMODULE_BADGE_CHECKED_OUT, BadgeTone::Accent)),
         )
         .children(
-            pinned(&props.view.head_pin)
-                .then(|| badge(copy::SUBMODULE_BADGE_HEAD_PIN, BadgeTone::Info)),
+            pinned(&props.view.head_pin).then(|| badge(copy::COMMON_HEAD_PIN, BadgeTone::Info)),
         )
         .children(
             pinned(&props.view.index_pin)
-                .then(|| badge(copy::SUBMODULE_BADGE_INDEX_PIN, BadgeTone::Warning)),
+                .then(|| badge(copy::COMMON_INDEX_PIN, BadgeTone::Warning)),
         )
         .child(author_cell(
             div().flex_none().w(px(theme::SUBMODULE_ROW_AUTHOR_WIDTH_PX)),
@@ -244,7 +243,7 @@ fn footer(props: &SubmoduleModal<'_>, on_action: &SubmoduleModalHandler) -> Div 
             action_click(on_action, SubmoduleModalAction::LoadMore),
         )
     });
-    hint_footer(actions.chain(older), copy::REVISION_BROWSER_KEY_HINT).child(button(
+    hint_footer(actions.chain(older), copy::COMMON_ESC_CLOSES).child(button(
         ButtonKind::Primary,
         SUBMODULE_MODAL_CHECKOUT_ID,
         copy::SUBMODULE_CHECKOUT_COMMIT,

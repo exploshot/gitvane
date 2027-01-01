@@ -144,7 +144,7 @@ fn summary(operation: &OutboxOperation) -> String {
         OutboxOperation::Comment(_) | OutboxOperation::Reply(_) => None,
         OutboxOperation::ResolveThread(_) => Some(copy::OUTBOX_KIND_RESOLVE_THREAD),
         OutboxOperation::Review(request) => Some(match request.action {
-            ProviderReviewAction::Comment => copy::OUTBOX_KIND_REVIEW,
+            ProviderReviewAction::Comment => copy::COMMON_REVIEW,
             ProviderReviewAction::Approve => copy::OUTBOX_KIND_APPROVAL,
             ProviderReviewAction::RequestChanges => copy::OUTBOX_KIND_CHANGE_REQUEST,
         }),
@@ -163,7 +163,7 @@ fn actions(entry: &OutboxEntry, asking: bool) -> Vec<(OutboxIntent, &'static str
     };
     if asking {
         return vec![
-            (OutboxIntent::Run(discard), copy::OUTBOX_DISCARD.as_str()),
+            (OutboxIntent::Run(discard), copy::COMMON_DISCARD.as_str()),
             (OutboxIntent::KeepEntry, copy::OUTBOX_KEEP.as_str()),
         ];
     }
@@ -188,10 +188,10 @@ fn actions(entry: &OutboxEntry, asking: bool) -> Vec<(OutboxIntent, &'static str
             pull_request_id: pull_request_id.clone(),
             idempotency_key: idempotency_key.clone(),
         };
-        actions.push((OutboxIntent::Run(retry), copy::OUTBOX_RETRY.as_str()));
+        actions.push((OutboxIntent::Run(retry), copy::COMMON_RETRY.as_str()));
     }
     actions
-        .push((OutboxIntent::AskDiscard(idempotency_key.clone()), copy::OUTBOX_DISCARD.as_str()));
+        .push((OutboxIntent::AskDiscard(idempotency_key.clone()), copy::COMMON_DISCARD.as_str()));
     actions
 }
 

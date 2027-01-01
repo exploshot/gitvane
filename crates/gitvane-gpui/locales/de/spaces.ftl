@@ -3,7 +3,6 @@ space-group-spaces = Spaces
 space-group-elsewhere = Andere Spaces
 space-none = Noch kein Space
 space-unavailable = Hier nicht verfügbar
-space-account-title = GitVane-Konto
 space-fingerprint-title = Fingerprint dieses Geräts
 space-open-accounts = Konten öffnen
 space-open-page = Team-Space öffnen
@@ -21,10 +20,8 @@ space-version-taken = hat die Version des Space übernommen
 space-drop-trust = Manuelles Vertrauen entziehen
 space-trusted-line = Weiterhin manuell vertraut
 space-removed-member = entferntes Mitglied
-space-retry = Erneut versuchen
 space-mark-seen = Als gesehen markieren
 space-badge-yours = Deiner
-space-link-group = Team-Space
 space-link = Mit einem Space verknüpfen
 space-link-open = Repository verknüpfen
 space-link-linked = Bereits verknüpft
@@ -67,14 +64,11 @@ space-devices = {$devices ->
    *[other] {$devices} Geräte
 }
 space-code-index-label = Code-Index teilen
-space-code-index-off = Aus
-space-code-index-on = An
 space-code-index-unavailable = Auf diesem Server nicht verfügbar
 code-share-failed = Der Code-Index konnte nicht geteilt werden
 space-device-name-label = Name dieses Geräts
 space-device-name-placeholder = Arbeits-Laptop
 space-continue = Weiter
-space-done = Fertig
 space-code-placeholder = Code einfügen
 space-compared = Ich habe den Fingerprint auf einem anderen Weg verglichen, er stimmt überein
 space-no-new-code = Ohne neuen Code weiter
@@ -129,11 +123,9 @@ space-unsaved-entries = { $count ->
    *[other] { $count } Einträge wurden aus dem Space entfernt, ohne in der neuen Kopie zu sein. Dieses Gerät sendet ihren Inhalt erneut
 }
 space-same-member-device = Weiteres Gerät des Mitglieds mit { $device }
-space-state-waiting = Wartet
 space-state-synced = Synchron
 space-state-busy = Beschäftigt
 space-state-failed = Fehler
-space-role-member = Mitglied
 space-recovery-code-set = Wiederherstellungscode vorhanden
 space-recovery-code-none = kein Wiederherstellungscode
 space-summary-devices = Geräte: { $count }

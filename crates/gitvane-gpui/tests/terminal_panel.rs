@@ -373,7 +373,7 @@ fn quitting_with_new_pull_request_text_and_a_running_program_names_the_text() {
         support::bounds(window, TERMINAL_QUIT_CONFIRMATION.selector.to_owned()).is_some()
     });
     let unsent = view.read_with(&*window, |view, _| view.bar_unsent_text());
-    assert_eq!(unsent, [copy::REVIEW_UNSENT_NEW_PULL_REQUEST]);
+    assert_eq!(unsent, [copy::COMMON_NEW_PULL_REQUEST]);
 }
 
 #[test]
@@ -391,5 +391,5 @@ fn closing_a_busy_tab_with_new_pull_request_text_asks_once_about_both() {
     });
     assert!(support::bounds(window, REVIEW_UNSENT_CONFIRMATION.selector.to_owned()).is_none());
     let unsent = view.read_with(&*window, |view, _| view.bar_unsent_text());
-    assert_eq!(unsent, [copy::REVIEW_UNSENT_NEW_PULL_REQUEST]);
+    assert_eq!(unsent, [copy::COMMON_NEW_PULL_REQUEST]);
 }

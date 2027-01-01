@@ -197,7 +197,7 @@ pub fn issue_comment_box(field: TextInput, ready: bool, on_action: &IssuesHandle
     layout::column(layout::NORMAL).child(field).child(layout::row(layout::NORMAL).child(button(
         ButtonKind::Secondary,
         ISSUE_COMMENT_POST_ID,
-        copy::JIRA_COMMENT,
+        copy::COMMON_COMMENT_KOMMENTIEREN,
         press_if(ready, action_click(on_action, IssuesAction::PostComment)),
     )))
 }
@@ -241,7 +241,7 @@ fn jira_section(
         .child(pull_request_title)
         .child(text_action(
             JIRA_LINK_PR_ID,
-            copy::JIRA_LINK_PR,
+            copy::COMMON_LINK_PULL_REQUEST,
             press_if(!busy && can_link, action_click(on_action, IssuesAction::LinkPullRequest)),
         ))
 }
@@ -264,7 +264,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler, on_context: &Iss
     } = detail;
     let palette = theme::palette();
     let dates = [
-        (copy::TRIAGE_CREATED, issue.created_at_millis),
+        (copy::COMMON_CREATED, issue.created_at_millis),
         (copy::TRIAGE_UPDATED, issue.updated_at_millis),
     ]
     .into_iter()
@@ -321,13 +321,13 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler, on_context: &Iss
                 .children((!expanded).then(|| {
                     secondary_button(
                         ISSUE_DETAIL_OPEN_ID,
-                        copy::ISSUE_OPEN.as_str(),
+                        copy::COMMON_OPEN_OEFFNEN.as_str(),
                         action_click(on_action, IssuesAction::OpenIssue(index)),
                     )
                 }))
                 .child(secondary_button(
                     ISSUE_DETAIL_BROWSER_ID,
-                    copy::REPO_PR_OPEN_BROWSER,
+                    copy::COMMON_OPEN_IN_BROWSER,
                     action_click(on_action, IssuesAction::OpenInBrowser(index)),
                 ))
                 .child(icon_button(
@@ -359,7 +359,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler, on_context: &Iss
             .id(scroll_id)
             .children(
                 (!runs.is_empty())
-                    .then(|| v_flex().child(section_title(copy::AGENT_RUNS_TITLE)).children(runs)),
+                    .then(|| v_flex().child(section_title(copy::COMMON_AGENTS)).children(runs)),
             )
             .child(rich)
             .children(
@@ -391,7 +391,7 @@ pub fn issue_sources(
     let current = if saved { IssuesAction::SavedQueries } else { IssuesAction::SetSource(source) };
     let bar = layout::inline(layout::NORMAL)
         .flex_wrap()
-        .child(muted_text(copy::ISSUES_SOURCE_HEADING))
+        .child(muted_text(copy::COMMON_SOURCE))
         .child(choice_segments(
             choices,
             current,
@@ -517,7 +517,7 @@ pub fn issues_panel(
                 layout::row(layout::LOOSE)
                     .child(text_action(
                         ISSUES_CONNECT_ID,
-                        copy::ISSUES_CONNECT,
+                        copy::COMMON_CONNECT,
                         press(action_click(on_action, IssuesAction::OpenAccounts)),
                     ))
                     .children(provider_connect.then(|| {

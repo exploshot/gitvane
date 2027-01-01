@@ -1,5 +1,4 @@
 cleanup-removed-worktree = Removed worktree { $path } ({ $size })
-cleanup-removed-branch = Removed branch { $name }
 cleanup-planned-worktree = Would remove worktree { $path } ({ $size })
 cleanup-planned-branch = Would remove branch { $name }
 cleanup-bytes = { $bytes } logical bytes estimated
@@ -22,8 +21,6 @@ cleanup-state-read-failed = State read failed: { $detail }
 cleanup-measurement-failed = Worktree measurement failed: { $path }: { $detail }
 cleanup-empty = No branches to clean up
 cleanup-summary = Removed { $removed }, skipped { $skipped }, failed { $failed }
-removal-done = Removed branch { $name }
-removal-worktree = Removed worktree { $path }
 removal-undo-hint = Restore the branch with gv undo; removed worktrees are not rebuilt.
 removal-attention = Needs attention { $path }
 removal-attention-detail = Needs attention { $path }: { $detail }

@@ -23,16 +23,16 @@ use crate::model::{
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum PullRequestControl {
-        Merge => (copy::PR_ACTION_MERGE.as_str(), "merge", PullRequestBarAction::Merge(ProviderMergeMethod::Merge)),
-        Close => (copy::PR_ACTION_CLOSE.as_str(), "close", PullRequestBarAction::Close),
-        Reopen => (copy::PR_ACTION_REOPEN.as_str(), "reopen", PullRequestBarAction::Reopen),
+        Merge => (copy::COMMON_MERGE.as_str(), "merge", PullRequestBarAction::Merge(ProviderMergeMethod::Merge)),
+        Close => (copy::COMMON_CLOSE.as_str(), "close", PullRequestBarAction::Close),
+        Reopen => (copy::COMMON_REOPEN.as_str(), "reopen", PullRequestBarAction::Reopen),
         MarkReady => (copy::PR_ACTION_MARK_READY.as_str(), "mark-ready", PullRequestBarAction::MarkReady),
         ConvertToDraft => (copy::PR_ACTION_CONVERT_TO_DRAFT.as_str(), "convert-to-draft", PullRequestBarAction::ConvertToDraft),
-        Checkout => (copy::PR_ACTION_CHECKOUT.as_str(), "checkout", PullRequestBarAction::Checkout),
+        Checkout => (copy::COMMON_CHECK_OUT.as_str(), "checkout", PullRequestBarAction::Checkout),
         RerunChecks => (copy::PR_ACTION_RERUN_CHECKS.as_str(), "rerun-checks", PullRequestBarAction::RerunChecks),
         Reviewers => (copy::PR_ACTION_ADD_REVIEWER.as_str(), "add-reviewer", PullRequestBarAction::AddReviewer),
         Labels => (copy::PR_ACTION_ADD_LABEL.as_str(), "add-label", PullRequestBarAction::AddLabel),
-        Review => (copy::REVIEW_BUTTON.as_str(), "review", PullRequestBarAction::OpenReview),
+        Review => (copy::COMMON_REVIEW.as_str(), "review", PullRequestBarAction::OpenReview),
     }
     label: &'static str = 0;
     slug: &'static str = 1;
@@ -58,17 +58,17 @@ pub const MERGE_METHODS: [ProviderMergeMethod; 3] =
 
 pub fn merge_method_label(method: ProviderMergeMethod) -> ::texts::Text {
     match method {
-        ProviderMergeMethod::Merge => copy::PR_ACTION_METHOD_MERGE,
-        ProviderMergeMethod::Squash => copy::PR_ACTION_METHOD_SQUASH,
-        ProviderMergeMethod::Rebase => copy::PR_ACTION_METHOD_REBASE,
+        ProviderMergeMethod::Merge => copy::COMMON_MERGE_COMMIT,
+        ProviderMergeMethod::Squash => copy::COMMON_SQUASH_AND_MERGE,
+        ProviderMergeMethod::Rebase => copy::COMMON_REBASE_AND_MERGE,
     }
 }
 
 pub fn merge_button_label(method: ProviderMergeMethod) -> ::texts::Text {
     match method {
-        ProviderMergeMethod::Merge => copy::PR_ACTION_MERGE,
-        ProviderMergeMethod::Squash => copy::PR_ACTION_BUTTON_SQUASH,
-        ProviderMergeMethod::Rebase => copy::PR_ACTION_BUTTON_REBASE,
+        ProviderMergeMethod::Merge => copy::COMMON_MERGE,
+        ProviderMergeMethod::Squash => copy::COMMON_SQUASH_AND_MERGE,
+        ProviderMergeMethod::Rebase => copy::COMMON_REBASE_AND_MERGE,
     }
 }
 
@@ -230,7 +230,7 @@ impl PullRequestCommand {
             },
             Self::Checkout(_) => (copy::JOB_PR_CHECKOUT, copy::PR_CHECKOUT_FAILED),
             Self::Review(_) => (copy::JOB_SUBMITTING_REVIEW, copy::REVIEW_SUBMIT_FAILED),
-            Self::Comment { .. } => (copy::JOB_PR_COMMENT, copy::PR_COMMENT_FAILED),
+            Self::Comment { .. } => (copy::JOB_PR_COMMENT, copy::COMMON_COULD_NOT_POST_THE_COMMENT),
         }
     }
 }
@@ -664,7 +664,7 @@ impl PullRequestBarState {
             PendingWrite::Close => ManagementConfirmation {
                 title: copy::PR_CONFIRM_CLOSE_TITLE.as_str(),
                 warning: copy::PR_CONFIRM_CLOSE_WARNING.as_str(),
-                confirm: copy::PR_ACTION_CLOSE.as_str(),
+                confirm: copy::COMMON_CLOSE.as_str(),
                 subject,
             },
         })
@@ -1174,7 +1174,7 @@ impl PullRequestBarView {
             ProviderMergeMode::Enqueue => copy::PR_ENQUEUE.as_str(),
             ProviderMergeMode::Dequeue => copy::PR_DEQUEUE.as_str(),
             ProviderMergeMode::Blocked if self.admin_direct => self.admin_label(method),
-            ProviderMergeMode::Blocked => copy::PR_ACTION_MERGE.as_str(),
+            ProviderMergeMode::Blocked => copy::COMMON_MERGE.as_str(),
         }
     }
 

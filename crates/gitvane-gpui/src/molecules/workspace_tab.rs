@@ -44,12 +44,12 @@ fn status_pills(index: usize, status: TabStatus) -> Div {
     match status {
         TabStatus::Local => pills.child(status_badge(
             tab_local_selector(index),
-            copy::TAB_LOCAL,
+            copy::COMMON_LOCAL,
             BadgeTone::Neutral,
         )),
         TabStatus::Remote { host, health } => {
             let (tone, label) = match health {
-                RemoteHealth::Connected => (BadgeTone::Success, copy::TAB_HEALTH_CONNECTED),
+                RemoteHealth::Connected => (BadgeTone::Success, copy::COMMON_CONNECTED),
                 RemoteHealth::Reconnecting => (BadgeTone::Warning, copy::TAB_HEALTH_RECONNECTING),
                 RemoteHealth::Disconnected => (BadgeTone::Danger, copy::TAB_HEALTH_DISCONNECTED),
                 RemoteHealth::NotWatching => (BadgeTone::Warning, copy::TAB_HEALTH_NOT_WATCHING),
@@ -71,7 +71,7 @@ fn status_pills(index: usize, status: TabStatus) -> Div {
         )),
         TabStatus::Unavailable => pills.child(status_badge(
             tab_unavailable_selector(index),
-            copy::TAB_UNAVAILABLE,
+            copy::COMMON_UNAVAILABLE,
             BadgeTone::Warning,
         )),
         TabStatus::Unresolved | TabStatus::Review => pills,

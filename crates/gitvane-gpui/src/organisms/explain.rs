@@ -113,7 +113,7 @@ pub fn explain_answer_modal(
     Some(
         modal(EXPLAIN_MODAL_SELECTOR, focus)
             .size(theme::EXPLAIN_MODAL_WIDTH_PX, theme::EXPLAIN_MODAL_HEIGHT_PX)
-            .title(copy::EXPLAIN_MODAL_TITLE)
+            .title(copy::COMMON_EXPLAIN)
             .header_extra([div().min_w_0().child(
                 muted_text(target_label.clone())
                     .truncate()
@@ -122,7 +122,7 @@ pub fn explain_answer_modal(
             )])
             .close(
                 on_action,
-                [EXPLAIN_CLOSE_ID, copy::EXPLAIN_CLOSE.as_str()],
+                [EXPLAIN_CLOSE_ID, copy::COMMON_CLOSE.as_str()],
                 ExplainModalAction::Close,
             )
             .toolbar(modal_bar().child(answer_facts(model.answer())))
@@ -133,13 +133,13 @@ pub fn explain_answer_modal(
                     .child(button(
                         ButtonKind::Secondary,
                         EXPLAIN_COPY_ID,
-                        copy::EXPLAIN_COPY,
+                        copy::COMMON_COPY,
                         action_press_if(answered, on_action, ExplainModalAction::Copy),
                     ))
                     .child(button(
                         ButtonKind::Primary,
                         EXPLAIN_ASK_AGAIN_ID,
-                        copy::EXPLAIN_ASK_AGAIN,
+                        copy::COMMON_ASK_AGAIN,
                         action_press_if(answered, on_action, ExplainModalAction::AskAgain),
                     )),
             )

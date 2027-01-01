@@ -1,6 +1,4 @@
-use super::{
-    AGENT_BUS_FROM_YOU, AGENT_RUN_KIND_AUTHOR, AGENT_RUN_KIND_CONFLICT, AGENT_RUN_KIND_REVIEWER,
-};
+use super::{COMMON_AUTHOR, COMMON_CONFLICT, COMMON_REVIEWER, COMMON_YOU};
 
 use super::about::About;
 use shared_types::agent_bus::{BusMessageKind, BusPrincipalKind, DeliveryState, MailboxMode};
@@ -24,7 +22,7 @@ pub const AGENT_TOOLING_MS_UNIT: &str = " ms";
 pub fn bus_kind(kind: BusMessageKind) -> &'static str {
     match kind {
         BusMessageKind::Note => super::AGENT_CHANNELS_NOTE.as_str(),
-        BusMessageKind::Question => super::AGENT_CHANNELS_QUESTION.as_str(),
+        BusMessageKind::Question => super::COMMON_QUESTION.as_str(),
         BusMessageKind::Answer => super::AGENT_CHANNELS_ANSWER.as_str(),
         BusMessageKind::Handoff => super::AGENT_CHANNELS_HANDOFF.as_str(),
         BusMessageKind::ReviewRequest => super::AGENT_CHANNELS_REVIEW_REQUEST.as_str(),
@@ -34,7 +32,7 @@ pub fn bus_kind(kind: BusMessageKind) -> &'static str {
 
 pub fn bus_delivery_state(state: DeliveryState) -> &'static str {
     match state {
-        DeliveryState::Pending => super::AGENT_CHANNELS_PENDING.as_str(),
+        DeliveryState::Pending => super::COMMON_PENDING.as_str(),
         DeliveryState::Held => super::AGENT_CHANNELS_HELD.as_str(),
         DeliveryState::Leased => super::AGENT_CHANNELS_LEASED.as_str(),
         DeliveryState::Acked => super::AGENT_CHANNELS_ACKED.as_str(),
@@ -47,8 +45,8 @@ pub fn bus_mailbox_name(kind: BusPrincipalKind) -> &'static str {
     match kind {
         BusPrincipalKind::AgentRun => super::AGENT_CHANNELS_THIS_RUN.as_str(),
         BusPrincipalKind::AgentSession => super::AGENT_CHANNELS_SESSION.as_str(),
-        BusPrincipalKind::Human => AGENT_BUS_FROM_YOU.as_str(),
-        BusPrincipalKind::ReviewThread => super::AGENT_CHANNELS_REVIEW_THREAD.as_str(),
+        BusPrincipalKind::Human => COMMON_YOU.as_str(),
+        BusPrincipalKind::ReviewThread => super::COMMON_REVIEW_THREAD.as_str(),
     }
 }
 
@@ -63,7 +61,7 @@ pub fn bus_mailbox_mode(mode: MailboxMode) -> &'static str {
 pub fn tooling_scope(scope: ToolApprovalScope) -> &'static str {
     match scope {
         ToolApprovalScope::PerRun => super::AGENT_CHANNELS_THIS_RUN.as_str(),
-        ToolApprovalScope::PerRepository => super::AGENT_CHANNELS_REPOSITORY.as_str(),
+        ToolApprovalScope::PerRepository => super::COMMON_REPOSITORY.as_str(),
         ToolApprovalScope::Global => super::AGENT_CHANNELS_GLOBAL.as_str(),
     }
 }
@@ -93,13 +91,13 @@ pub fn tooling_tool(tool: GitVaneTool) -> &'static str {
         GitVaneTool::CodeGrep => super::AGENT_CHANNELS_CODE_GREP.as_str(),
         GitVaneTool::CodeTree => super::AGENT_CHANNELS_CODE_TREE.as_str(),
         GitVaneTool::BlobRead => super::AGENT_CHANNELS_BLOB_READ.as_str(),
-        GitVaneTool::CodeSearch => super::AGENT_CHANNELS_CODE_SEARCH.as_str(),
+        GitVaneTool::CodeSearch => super::COMMON_CODE_SEARCH.as_str(),
     }
 }
 
 pub fn tooling_decision(decision: ToolDecision) -> &'static str {
     match decision {
-        ToolDecision::Allowed => super::AGENT_CHANNELS_ALLOWED.as_str(),
+        ToolDecision::Allowed => super::COMMON_ALLOWED.as_str(),
         ToolDecision::Denied { source: ToolDecisionSource::Unanswered } => {
             super::AGENT_CHANNELS_DENIED_NOT_ANSWERED_IN_TIME.as_str()
         }
@@ -129,8 +127,8 @@ pub fn tooling_decision(decision: ToolDecision) -> &'static str {
 
 pub fn tooling_role(role: AgentRole) -> ::texts::Text {
     match role {
-        AgentRole::Author => AGENT_RUN_KIND_AUTHOR,
-        AgentRole::Reviewer => AGENT_RUN_KIND_REVIEWER,
-        AgentRole::Conflict => AGENT_RUN_KIND_CONFLICT,
+        AgentRole::Author => COMMON_AUTHOR,
+        AgentRole::Reviewer => COMMON_REVIEWER,
+        AgentRole::Conflict => COMMON_CONFLICT,
     }
 }

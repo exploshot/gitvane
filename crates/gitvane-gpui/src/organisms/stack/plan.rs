@@ -106,8 +106,8 @@ fn commit_picker(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) -
 
 fn layer_header(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) -> Div {
     let (status, tone) = match layer.attention {
-        false => (copy::STACK_PLAN_READY, BadgeTone::Success),
-        true => (copy::STACK_PLAN_NEEDS_ATTENTION, BadgeTone::Warning),
+        false => (copy::COMMON_READY, BadgeTone::Success),
+        true => (copy::COMMON_NEEDS_ATTENTION, BadgeTone::Warning),
     };
     layout::inline(layout::NORMAL)
         .child(caps_title(copy::stack_plan_layer_label(layer.number)))
@@ -157,7 +157,7 @@ fn layer_card(layer: PlanLayerView, on_action: &PlanHandler) -> Div {
         .child(source)
         .children(named.then(|| {
             plan_input(
-                copy::STACK_PLAN_BRANCH_LABEL,
+                copy::COMMON_BRANCH_NAME,
                 text_input(
                     stack_plan_layer_id(layer.id, STACK_PLAN_PART_BRANCH),
                     &layer.branch_name,
@@ -168,7 +168,7 @@ fn layer_card(layer: PlanLayerView, on_action: &PlanHandler) -> Div {
             )
         }))
         .child(plan_input(
-            copy::STACK_PLAN_TITLE_LABEL,
+            copy::COMMON_PULL_REQUEST_TITLE,
             text_input(
                 stack_plan_layer_id(layer.id, STACK_PLAN_PART_TITLE),
                 &layer.title,
@@ -191,7 +191,7 @@ fn plan_header(view: &StackPlanView, on_action: &PlanHandler) -> Div {
         .children((!view.ready).then(|| meta_text(copy::STACK_PLAN_NOT_READY)))
         .child(secondary_button(
             STACK_PLAN_DISCARD_ID,
-            copy::STACK_PLAN_DISCARD,
+            copy::COMMON_DISCARD,
             action_click(on_action, Action::RequestDiscard),
         ))
         .child(kind_button(
@@ -220,20 +220,20 @@ pub fn stack_plan_surface(view: StackPlanView, on_action: &PlanHandler) -> Scrol
             modal_around(discard_confirmation(
                 STACK_PLAN_CONFIRMATION,
                 copy::STACK_PLAN_DISCARD_TITLE.as_str(),
-                copy::STACK_PLAN_DISCARD_SUBJECT.as_str(),
+                copy::COMMON_DRAFT_PLAN.as_str(),
                 copy::STACK_PLAN_DISCARD_WARNING.as_str(),
-                copy::STACK_PLAN_DISCARD.as_str(),
+                copy::COMMON_DISCARD.as_str(),
                 Box::new(action_click(on_action, Action::ConfirmDiscard)),
                 Box::new(action_click(on_action, Action::CancelDiscard)),
             ))
             .show()
         }))
         .child(plan_input(
-            copy::STACK_PLAN_NAME_LABEL,
+            copy::COMMON_STACK_NAME,
             text_input(
                 STACK_PLAN_NAME_ID,
                 &name,
-                copy::STACK_NAME_PLACEHOLDER,
+                copy::COMMON_STACK_NAME,
                 edit_action(on_action, Action::SetName),
             )
             .invalid(name_issue.is_some()),

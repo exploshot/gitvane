@@ -140,12 +140,12 @@ fn consent_modal<A: Clone + 'static>(
         .body(body)
         .cancel(
             on_action,
-            [AI_HELP_CONSENT_NOT_NOW_ID, copy::AI_HELP_CONSENT_NOT_NOW.as_str()],
+            [AI_HELP_CONSENT_NOT_NOW_ID, copy::COMMON_NOT_NOW.as_str()],
             not_now,
             button(
                 ButtonKind::Primary,
                 AI_HELP_CONSENT_ALLOW_ID,
-                copy::AI_HELP_CONSENT_ALLOW,
+                copy::COMMON_ALLOW,
                 action_press(on_action, allow),
             ),
         )

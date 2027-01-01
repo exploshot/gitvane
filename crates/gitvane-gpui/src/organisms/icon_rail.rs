@@ -120,7 +120,7 @@ pub fn icon_rail(
             IconName::GitPullRequest,
             active == ShellPage::PullRequests,
         )
-        .hint(copy::PR_CARD_TITLE),
+        .hint(copy::COMMON_PULL_REQUESTS),
     )
     .child(counted_rail_item(
         item(ShellPage::Agents, RAIL_AGENTS_ID, IconName::Bot, active == ShellPage::Agents),
@@ -132,7 +132,7 @@ pub fn icon_rail(
             .cursor_pointer()
             .debug_selector(|| RAIL_FEEDBACK_ID.to_owned())
             .on_click(action_click(on_chrome, ChromeAction::OpenFeedback))
-            .hint(copy::FEEDBACK_RAIL_TOOLTIP.as_str()),
+            .hint(copy::COMMON_SEND_FEEDBACK.as_str()),
     )
     .child(item(
         ShellPage::Settings,

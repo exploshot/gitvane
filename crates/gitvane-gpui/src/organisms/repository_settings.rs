@@ -114,7 +114,7 @@ pub fn lfs_address_group(
 const AGENT_ACCESS_OPTIONS: [AgentChoiceRow; 3] = [
     AgentChoiceRow {
         id: AGENT_ACCESS_SETTINGS_ID_ON_THIS_COMPUTER,
-        label: copy::AGENT_ACCESS_ON_THIS_COMPUTER_LABEL,
+        label: copy::COMMON_ON_THIS_COMPUTER,
         warning: Some(copy::AGENT_ACCESS_ON_THIS_COMPUTER_WARNING),
         about: &copy::ABOUT_AGENT_ON_THIS_COMPUTER,
         choice: RepositoryAgentChoice::OnThisComputer,
@@ -128,7 +128,7 @@ const AGENT_ACCESS_OPTIONS: [AgentChoiceRow; 3] = [
     },
     AgentChoiceRow {
         id: AGENT_ACCESS_SETTINGS_ID_NOT_ALLOWED,
-        label: copy::AGENT_ACCESS_NOT_ALLOWED_LABEL,
+        label: copy::COMMON_NOT_ALLOWED,
         warning: None,
         about: &copy::ABOUT_AGENT_NOT_ALLOWED,
         choice: RepositoryAgentChoice::NotAllowed,
@@ -145,7 +145,7 @@ struct AgentChoiceRow {
 
 fn agent_access(body: &AgentAccessSettingsBody, on_action: &RepositorySettingsHandler) -> Div {
     let pending = match (body.loaded, body.current) {
-        (false, _) => Some(copy::AGENT_ACCESS_SETTINGS_LOADING),
+        (false, _) => Some(copy::COMMON_LOADING),
         (true, None) => Some(copy::AGENT_ACCESS_SETTINGS_NOT_SET),
         (true, Some(_)) => None,
     };
@@ -338,14 +338,14 @@ fn kept_row(
     let (state, found) = match &row.holds {
         Ok(holds) if holds.is_empty() => (copy::KEPT_NOTHING, None),
         Ok(holds) => (copy::KEPT_HAS_WORK, Some(copy::kept_holds(*holds))),
-        Err(reason) => (copy::KEPT_UNCHECKED, Some(reason.to_string())),
+        Err(reason) => (copy::COMMON_NOT_CHECKED, Some(reason.to_string())),
     };
     let state = if row.in_use { copy::KEPT_IN_USE } else { state };
     let age = run_started_label(row.updated_at_ms, loaded_at);
     let open = RepositorySettingsAction::OpenKept(row.path.clone());
-    let mut actions = vec![(open, copy::KEPT_OPEN)];
+    let mut actions = vec![(open, copy::COMMON_OPEN_OEFFNEN)];
     if !row.in_use && row.holds.as_ref().is_ok_and(AgentWorktreeHoldings::is_empty) {
-        actions.push((RepositorySettingsAction::DiscardKept(row.run_id), copy::KEPT_DISCARD));
+        actions.push((RepositorySettingsAction::DiscardKept(row.run_id), copy::COMMON_DISCARD));
     }
     let id = kept_worktree_row_id(&row.run_id.to_string());
     let key = id.clone();

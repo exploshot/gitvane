@@ -77,12 +77,12 @@ pub fn review_report(
     layout::column(layout::NORMAL)
         .child(
             layout::column(layout::COMPACT)
-                .child(caps_title(copy::AGENT_REPORT_SUGGESTIONS))
+                .child(caps_title(copy::COMMON_SUGGESTIONS))
                 .children(empty)
                 .children(rows),
         )
         .child(audit(part("api"), copy::AGENT_REPORT_API, api_audit))
-        .child(audit(part("dependencies"), copy::AGENT_REPORT_DEPENDENCIES, dependency_audit))
+        .child(audit(part("dependencies"), copy::COMMON_DEPENDENCIES, dependency_audit))
 }
 
 pub fn answer_body(id: &SharedString, answer: &RunAnswer) -> Div {

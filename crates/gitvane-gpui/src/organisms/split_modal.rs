@@ -36,7 +36,7 @@ pub fn split_modal(props: &SplitModal<'_>, on_action: &SplitHandler) -> AnyEleme
     modal(SPLIT_MODAL_SELECTOR, props.focus)
         .size(theme::SPLIT_MODAL_WIDTH_PX, theme::SPLIT_MODAL_HEIGHT_PX)
         .title(copy::SPLIT_OPEN)
-        .close(on_action, [SPLIT_CLOSE_ID, copy::SPLIT_CLOSE.as_str()], SplitAction::Close)
+        .close(on_action, [SPLIT_CLOSE_ID, copy::COMMON_CLOSE.as_str()], SplitAction::Close)
         .toolbar(toolbar(props, on_action))
         .body(body(props, on_action))
         .footer(footer(props, on_action))
@@ -192,7 +192,7 @@ fn commit_row(
     let message = text_input(
         split_message_id(key),
         &card.text.summary,
-        copy::SPLIT_MESSAGE_PLACEHOLDER.as_str(),
+        copy::COMMON_COMMIT_MESSAGE.as_str(),
         move |text, _, cx| rename(SplitAction::Rename(key, text), cx),
     );
     let tool = |slug: &str, icon, label, enabled: bool, action: SplitAction| {
@@ -225,14 +225,14 @@ fn commit_row(
         .child(tool(
             SPLIT_ACTION_UP,
             IconName::ChevronUp,
-            copy::SPLIT_UP,
+            copy::COMMON_MOVE_COMMIT_UP,
             !first,
             SplitAction::Up(key),
         ))
         .child(tool(
             SPLIT_ACTION_DOWN,
             IconName::ChevronDown,
-            copy::SPLIT_DOWN,
+            copy::COMMON_MOVE_COMMIT_DOWN,
             !last,
             SplitAction::Down(key),
         ))
@@ -263,7 +263,7 @@ fn footer(props: &SplitModal<'_>, on_action: &SplitHandler) -> Div {
         .child(button(
             ButtonKind::Secondary,
             SPLIT_CANCEL_ID,
-            copy::SPLIT_CANCEL,
+            copy::COMMON_CANCEL,
             press_if(!props.creating, move |_, _, cx| cancel(SplitAction::Close, cx)),
         ))
         .child(button(

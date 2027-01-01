@@ -222,7 +222,7 @@ impl AppShell {
         let messages = self.messages.clone();
         let jobs = self.dashboard.read(cx).jobs().clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_PALETTE_FILES, listing, cx).await;
+            let outcome = track(&jobs, &messages, copy::COMMON_LISTING_FILES, listing, cx).await;
             let Some(shell) = this.upgrade() else {
                 return;
             };

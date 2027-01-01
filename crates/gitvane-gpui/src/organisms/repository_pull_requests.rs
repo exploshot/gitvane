@@ -191,7 +191,7 @@ fn local_form(
         .child(muted_text(copy::LOCAL_PR_STAYS_HERE))
         .child(branch_field(
             REPO_PR_LOCAL_BASE_ID,
-            copy::REPO_PR_LOCAL_BASE,
+            copy::COMMON_BASE,
             LocalPullRequestField::Base,
             form,
             branches,
@@ -199,14 +199,14 @@ fn local_form(
         ))
         .child(branch_field(
             REPO_PR_LOCAL_HEAD_ID,
-            copy::REPO_PR_LOCAL_HEAD,
+            copy::COMMON_HEAD,
             LocalPullRequestField::Head,
             form,
             branches,
             on_action,
         ))
         .child(labeled_input(
-            copy::REPO_PR_LOCAL_TITLE_FIELD,
+            copy::COMMON_TITLE,
             text_input(
                 REPO_PR_LOCAL_TITLE_ID,
                 form.text(LocalPullRequestField::Title),
@@ -239,7 +239,7 @@ pub fn local_pull_request_modal(
             button(
                 ButtonKind::Secondary,
                 REPO_PR_LOCAL_CANCEL_ID,
-                copy::CANCEL.as_str(),
+                copy::COMMON_CANCEL.as_str(),
                 press_if(
                     !form.creating(),
                     action_click(on_action, RepositoryPullRequestsAction::CancelLocal),
@@ -298,7 +298,7 @@ fn filtered_out(filter: &PullRequestFilter, on_action: &RepositoryPullRequestsHa
             layout::inline(layout::LOOSE)
                 .child(text_action(
                     REPO_PR_CLEAR_FILTERS_ID,
-                    copy::REPO_PR_CLEAR_FILTERS,
+                    copy::COMMON_CLEAR_FILTERS,
                     press_if(
                         !filter.query.is_empty(),
                         action_click(
@@ -375,7 +375,7 @@ fn unavailable(on_action: &RepositoryPullRequestsHandler) -> Div {
         button(
             ButtonKind::Secondary,
             REPO_PR_RETRY_ID,
-            copy::REPO_PR_RETRY,
+            copy::COMMON_TRY_AGAIN,
             press(action_click(on_action, RepositoryPullRequestsAction::Sync)),
         ),
     ))

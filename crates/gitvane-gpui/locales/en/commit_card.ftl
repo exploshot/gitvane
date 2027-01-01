@@ -1,4 +1,3 @@
-commit-card-author = Author
 commit-card-committer = Committer
 commit-card-date = Date
 commit-card-commit = Commit

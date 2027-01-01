@@ -228,7 +228,9 @@ impl CiRunsModel {
             CiListPhase::Unlinked => {
                 (copy::CI_UNLINKED.as_str(), Some(copy::CI_UNLINKED_DETAIL.as_str()))
             }
-            CiListPhase::Loading | CiListPhase::Idle => (copy::CI_LOADING.as_str(), None),
+            CiListPhase::Loading | CiListPhase::Idle => {
+                (copy::COMMON_LOADING_CI_RUNS.as_str(), None)
+            }
             CiListPhase::Loaded => (copy::CI_RUNS_NO_MATCH.as_str(), None),
             CiListPhase::Failed => {
                 (copy::CI_LOAD_FAILED.as_str(), Some(copy::CI_LOAD_FAILED_DETAIL.as_str()))

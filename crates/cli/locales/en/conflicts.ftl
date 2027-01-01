@@ -1,5 +1,4 @@
 conflicts-title = Merge conflicts
-conflicts-header-path = PATH
 conflicts-header-hunks = HUNKS
 conflicts-none = No conflicts.
 conflicts-structural-title = Structurally resolved

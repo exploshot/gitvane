@@ -187,7 +187,7 @@ fn manifest_section(
     }
     let more = (facts.hidden_manifests > 0).then(|| {
         pressable(
-            muted_text(copy::dependency_manifests_more(facts.hidden_manifests)),
+            muted_text(copy::common_and_more_und_weitere(facts.hidden_manifests)),
             DEPENDENCY_MANIFESTS_MORE_ID,
             action_press(on_action, DependencyAction::ShowManifests),
         )
@@ -206,7 +206,7 @@ fn licence_section(facts: &PackageFactsView) -> Option<Div> {
         .iter()
         .map(|note| muted_text(SharedString::from(note.clone())).into_any_element());
     listed_section(
-        copy::DEPENDENCY_LICENSE_TITLE.as_str(),
+        copy::COMMON_LICENCE.as_str(),
         named.into_iter().map(|named| line(named)).chain(note).collect(),
     )
 }

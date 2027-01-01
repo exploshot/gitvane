@@ -129,7 +129,7 @@ fn goal_line(tab: &MultiplanTab, on: &Act) -> Div {
     .child(button(
         ButtonKind::Ghost,
         MULTIPLAN_GOAL_CANCEL_ID,
-        copy::CANCEL.as_str(),
+        copy::COMMON_CANCEL.as_str(),
         press(tap(on, MultiplanAction::ToggleGoal)),
     ))
 }
@@ -237,7 +237,7 @@ fn programme_page(
             icon_button(
                 MULTIPLAN_DELETE_ID,
                 IconName::Trash,
-                copy::MULTIPLAN_DELETE_ACTION,
+                copy::COMMON_DELETE_PROGRAMME,
                 IconButtonKind::Compact,
                 press_if(
                     !tab.busy() && !tab.has_active_builds(),
@@ -249,10 +249,10 @@ fn programme_page(
     let confirmation = tab.deleting.then(|| {
         modal_around(discard_confirmation(
             MULTIPLAN_DELETE_CONFIRMATION,
-            copy::MULTIPLAN_DELETE_TITLE.as_str(),
+            copy::COMMON_DELETE_PROGRAMME.as_str(),
             &view.title,
             copy::MULTIPLAN_DELETE_WARNING.as_str(),
-            copy::MULTIPLAN_DELETE_ACTION.as_str(),
+            copy::COMMON_DELETE_PROGRAMME.as_str(),
             tap(on, MultiplanAction::ConfirmDelete),
             tap(on, MultiplanAction::CancelDelete),
         ))
@@ -370,7 +370,7 @@ fn focus_panel(graph: &MultiplanGraphView, tab: &MultiplanTab, on: &Act) -> Opti
             .children(node.on_provider.then(|| {
                 open(
                     MULTIPLAN_FOCUS_OPEN_ID,
-                    copy::MULTIPLAN_FOCUS_OPEN.as_str(),
+                    copy::COMMON_OPEN_REVIEW.as_str(),
                     MultiplanAction::QueueView(node.id.clone()),
                 )
             }))
@@ -460,9 +460,9 @@ fn legend(path_line: Option<&str>, reserve_minimap: bool) -> Div {
         .gap_3()
         .child(entry(
             stroke(theme::MULTIPLAN_LEGEND_SWATCH_PX, palette.text_faint),
-            copy::MULTIPLAN_LEGEND_MUST.into(),
+            copy::COMMON_MUST_MERGE_FIRST.into(),
         ))
-        .child(entry(dashed, copy::MULTIPLAN_LEGEND_RELATED.into()))
+        .child(entry(dashed, copy::COMMON_RELATED.into()))
         .children(path_line.map(|line| {
             entry(stroke(theme::MULTIPLAN_LEGEND_SWATCH_PX, palette.accent), line.to_owned().into())
         }))
@@ -588,10 +588,10 @@ fn work_queue(view: &MultiplanAnalysisView, tab: &MultiplanTab, on: &Act) -> Div
 
 fn lens_tabs(graph: &MultiplanGraphView, tab: &MultiplanTab, on: &Act) -> impl IntoElement + use<> {
     let fixed = [
-        (MultiplanLens::All, copy::MULTIPLAN_LENS_ALL, None),
+        (MultiplanLens::All, copy::COMMON_ALL, None),
         (MultiplanLens::Next, copy::MULTIPLAN_LENS_NEXT, Some(BadgeTone::Teal)),
-        (MultiplanLens::Running, copy::MULTIPLAN_LENS_RUNNING, Some(BadgeTone::Info)),
-        (MultiplanLens::Blocked, copy::MULTIPLAN_LENS_BLOCKED, Some(BadgeTone::Warning)),
+        (MultiplanLens::Running, copy::COMMON_RUNNING, Some(BadgeTone::Info)),
+        (MultiplanLens::Blocked, copy::COMMON_BLOCKED, Some(BadgeTone::Warning)),
         (MultiplanLens::NeedsMe, copy::MULTIPLAN_LENS_NEEDS_ME, Some(BadgeTone::Accent)),
         (MultiplanLens::Failing, copy::MULTIPLAN_LENS_FAILING, Some(BadgeTone::Danger)),
         (MultiplanLens::CriticalPath, copy::MULTIPLAN_LENS_CRITICAL_PATH, None),
@@ -644,7 +644,7 @@ fn create_form(tab: &MultiplanTab, on: &Act) -> Div {
                 ButtonKind::Primary
             },
             MULTIPLAN_CREATE_ID,
-            copy::MULTIPLAN_ADD_PRS_ACTION,
+            copy::COMMON_ADD_PULL_REQUESTS,
             press_if(!tab.title.trim().is_empty() && !tab.busy(), tap(on, MultiplanAction::Create)),
         ))
         .child(stack_button(tap(on, MultiplanAction::StackOpen)))
@@ -720,7 +720,7 @@ fn stack_picker(tab: &MultiplanTab, on: &Act) -> Div {
         .child(button(
             ButtonKind::Ghost,
             MULTIPLAN_STACK_CANCEL_ID,
-            copy::CANCEL.as_str(),
+            copy::COMMON_CANCEL.as_str(),
             press(tap(on, MultiplanAction::StackCancel)),
         ))
 }
@@ -773,7 +773,7 @@ fn window_editor(tab: &MultiplanTab, on: &Act) -> Div {
                     tab.window_enabled(),
                     press_if(!busy, tap(on, MultiplanAction::WindowEnabled)),
                 ))
-                .child(muted_text(copy::MULTIPLAN_WINDOW_ENABLED)),
+                .child(muted_text(copy::COMMON_ENABLED)),
         )
         .child(muted_text(copy::MULTIPLAN_WINDOW_KEEP_OPEN))
         .child(button(
@@ -886,7 +886,7 @@ fn add_popover(kind: ButtonKind, tab: &MultiplanTab, search: &Entity<InputState>
         button(
             kind,
             MULTIPLAN_ADD_PRS_ID,
-            copy::MULTIPLAN_ADD_PRS_ACTION,
+            copy::COMMON_ADD_PULL_REQUESTS,
             press(tap(on, MultiplanAction::Popover(MultiplanPopover::Add))),
         ),
         panel,
@@ -916,7 +916,7 @@ pub fn multiplan(tab: &MultiplanTab, mut handlers: MultiplanHandlers<'_>) -> Div
         )
         .child(secondary_button(
             MULTIPLAN_RETRY_ID,
-            copy::MULTIPLAN_RETRY_ACTION,
+            copy::COMMON_RETRY,
             tap(on, MultiplanAction::Retry),
         )),
         MultiplanLoad::Loading => layout::column(layout::NORMAL).children(

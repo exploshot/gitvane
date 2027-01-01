@@ -80,7 +80,7 @@ impl AgentsView {
         cx: &mut Context<Self>,
     ) {
         let key = attention_key(&text);
-        let action = Self::sign_in_action(copy::MODEL_ACTION_SIGN_IN, request, cx);
+        let action = Self::sign_in_action(copy::COMMON_SIGN_IN, request, cx);
         self.messages.update(cx, |messages, cx| {
             messages.push_keyed_with_action(key, text, detail, action, cx)
         });

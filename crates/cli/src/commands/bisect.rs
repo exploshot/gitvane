@@ -111,7 +111,7 @@ pub async fn run(command: BisectCommand, target: &Target, mcp: bool) -> Result<O
                     .into_preview_bisect()?;
                 let steps = match plan.steps {
                     Some(steps) => steps.to_string(),
-                    None => copy::BISECT_UNKNOWN.to_owned(),
+                    None => copy::COMMON_UNKNOWN.to_owned(),
                 };
                 let text = format!(
                     "{}\n{}\n{}\n{}\n",

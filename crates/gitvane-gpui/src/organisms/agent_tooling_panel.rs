@@ -82,7 +82,7 @@ fn server_row(server: &McpServerStatus, on_action: &Handler) -> Div {
         {
             (copy::AGENT_TOOLING_STALE, BadgeTone::Warning)
         }
-        (Some(_), Some(_)) if active => (copy::AGENT_TOOLING_ACTIVE, BadgeTone::Success),
+        (Some(_), Some(_)) if active => (copy::COMMON_ACTIVE, BadgeTone::Success),
         (Some(_), Some(_)) => (copy::AGENT_TOOLING_INACTIVE, BadgeTone::Neutral),
     };
     let digest = activation
@@ -239,10 +239,7 @@ fn call_row(call: &ToolCallRecord) -> Div {
 fn grant_section(model: &AgentChannelsModel, on_action: &Handler) -> Div {
     let rows = model.preview().into_iter().flat_map(|preview| {
         [
-            (
-                copy::AGENT_TOOLING_ROLE,
-                copy::tooling_role(preview.role_template().role()).to_owned(),
-            ),
+            (copy::COMMON_ROLE, copy::tooling_role(preview.role_template().role()).to_owned()),
             (copy::AGENT_TOOLING_SERVER, escape_control(preview.server())),
             (copy::AGENT_TOOLING_FENCE, preview.fence().to_string()),
         ]
@@ -293,7 +290,7 @@ pub fn agent_tooling_panel(model: &AgentChannelsModel, on_action: &Handler) -> A
     let refresh = live.then(|| {
         secondary_button(
             AGENT_TOOLING_REFRESH_ID,
-            copy::REFRESH.as_str(),
+            copy::COMMON_REFRESH.as_str(),
             action_click(on_action, ChannelAction::Refresh),
         )
         .into_any_element()
@@ -303,7 +300,7 @@ pub fn agent_tooling_panel(model: &AgentChannelsModel, on_action: &Handler) -> A
         .children(live.then(|| grant_section(model, on_action)))
         .child(saved_section(model, on_action))
         .child(titled_section(
-            copy::AGENT_TOOLING_SERVERS,
+            copy::COMMON_MCP_SERVERS,
             [],
             tooling
                 .into_iter()
@@ -312,7 +309,7 @@ pub fn agent_tooling_panel(model: &AgentChannelsModel, on_action: &Handler) -> A
             copy::AGENT_TOOLING_SERVERS_EMPTY,
         ))
         .child(titled_section(
-            copy::AGENT_TOOLING_CALLS,
+            copy::COMMON_TOOL_CALLS,
             refresh,
             tooling.into_iter().flat_map(|snapshot| &snapshot.calls).map(call_row),
             copy::AGENT_TOOLING_CALLS_EMPTY,

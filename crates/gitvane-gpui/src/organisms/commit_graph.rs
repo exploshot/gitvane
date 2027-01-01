@@ -286,7 +286,7 @@ fn list(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Stateful<Div> {
         props.covered_px,
     )
     .role(Role::ListBox)
-    .aria_label(copy::COMMIT_LIST_LABEL)
+    .aria_label(copy::COMMON_COMMITS)
     .debug_selector(|| GRAPH_LIST_ID.to_owned())
 }
 

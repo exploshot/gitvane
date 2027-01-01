@@ -7,8 +7,6 @@ review-use-default = Use the default
 review-prepare-requested = Prepare my reviews
 review-check-own = Check my own pull requests
 review-strictness = How strict
-review-account = Account
-review-model = Model
 review-model-placeholder = Model of the account; Return saves
 review-daily-limit = Reviews per day
 review-forget = Hidden kinds
@@ -17,7 +15,6 @@ review-choice-missing = Set agent access
 review-choice-not-allowed = Agents not allowed
 review-own-ask-title = Check your own pull requests?
 review-own-ask-warning = The agent reads every file and sends it to the account's service. Reviews per day and the account's limits cap the runs.
-review-ask-confirm = Turn on
 review-settings-load-failed = Automatic review settings could not be loaded
 review-settings-save-failed = Automatic review settings could not be saved
 job-loading-review-settings = Loading automatic review settings
@@ -41,7 +38,6 @@ review-daily-runs = { $runs ->
     [one] At most { $runs } agent run a day for each repository.
    *[other] At most { $runs } agent runs a day for each repository.
 }
-notes-title = Notes
 notes-private = Only you see this
 note-go-to-line = Go to line
 note-not-useful = Not useful

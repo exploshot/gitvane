@@ -36,7 +36,7 @@ pub fn gitvane_account_row(
     let control = match status.state {
         GitVaneConnectionState::Connected | GitVaneConnectionState::Revoked => Some(text_action(
             ACCOUNT_GITVANE_DISCONNECT_ID,
-            copy::ACCOUNT_GITVANE_DISCONNECT,
+            copy::COMMON_DISCONNECT,
             action_press_if(!busy, on_action, AccountAction::DisconnectGitVane),
         )),
         GitVaneConnectionState::Disconnected => Some(text_action(
@@ -55,7 +55,7 @@ pub fn gitvane_account_row(
     }
     settings_row_frame(
         ACCOUNT_GITVANE_ROW_SELECTOR.to_owned(),
-        RowHeading::new(copy::ACCOUNT_GITVANE_TITLE, &copy::ABOUT_GITVANE_ACCOUNT),
+        RowHeading::new(copy::COMMON_GITVANE_ACCOUNT, &copy::ABOUT_GITVANE_ACCOUNT),
         details,
         control.map(IntoElement::into_any_element),
     )
@@ -95,7 +95,7 @@ pub fn gitvane_sign_in_modal(
         .child(v_flex().flex_1().min_h_0().child(content).scroll_y(ACCOUNT_GITVANE_MODAL_BODY_ID));
     modal(ACCOUNT_GITVANE_MODAL_SELECTOR, props.focus)
         .size(theme::GITVANE_SIGNIN_MODAL_WIDTH_PX, theme::GITVANE_SIGNIN_MODAL_HEIGHT_PX)
-        .title(copy::ACCOUNT_GITVANE_TITLE)
+        .title(copy::COMMON_GITVANE_ACCOUNT)
         .body(body)
         .escape(on_action, AccountAction::CancelGitVane)
         .show()

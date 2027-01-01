@@ -150,7 +150,7 @@ fn select_step(model: &HistoryPurgeModel, on_action: &PurgeHandler) -> Div {
             on_action,
         ))
         .child(size_audit(model, on_action))
-        .child(section_title(copy::HISTORY_PURGE_REFS))
+        .child(section_title(copy::COMMON_REFERENCES))
         .child(switch(
             PURGE_ALL_REFS_ID,
             copy::HISTORY_PURGE_ALL_REFS.as_str(),
@@ -258,7 +258,7 @@ fn preview_step(
         .child(text_input(
             purge_field_id(PURGE_SLUG_CONFIRM),
             model.text(PurgeField::Confirm),
-            copy::HISTORY_PURGE_CONFIRM_PLACEHOLDER.as_str(),
+            copy::COMMON_REPOSITORY_NAME.as_str(),
             edit_action(on_action, |text| PurgeAction::Type(PurgeField::Confirm, text)),
         ))
         .children(model.busy().then(|| muted_text(copy::HISTORY_PURGE_RUNNING)))
@@ -267,13 +267,13 @@ fn preview_step(
                 .child(button(
                     ButtonKind::Secondary,
                     PURGE_BACK_ID,
-                    copy::HISTORY_PURGE_BACK,
+                    copy::COMMON_BACK,
                     action_press_if(!model.busy(), on_action, PurgeAction::Back),
                 ))
                 .child(button(
                     ButtonKind::Secondary,
                     PURGE_RUN_ID,
-                    copy::HISTORY_PURGE_RUN,
+                    copy::COMMON_REMOVE_FROM_HISTORY,
                     action_press_if(can_run, on_action, PurgeAction::Run),
                 )),
         )
@@ -289,7 +289,7 @@ fn housekeeping_buttons(
         .child(button(
             ButtonKind::Secondary,
             purge_undo_id(&slug),
-            copy::HISTORY_PURGE_UNDO.as_str(),
+            copy::COMMON_UNDO.as_str(),
             action_press_if(!model.busy(), on_action, PurgeAction::Undo(target)),
         ))
         .child(button(
@@ -384,10 +384,10 @@ pub fn history_purge_panel(
         .child(
             gpui_base::h_flex()
                 .justify_between()
-                .child(section_title(copy::HISTORY_PURGE_TITLE))
+                .child(section_title(copy::COMMON_REMOVE_FROM_HISTORY))
                 .child(text_action(
                     PURGE_CLOSE_ID,
-                    copy::HISTORY_PURGE_CLOSE,
+                    copy::COMMON_CLOSE,
                     action_press(on_action, PurgeAction::Close),
                 )),
         )

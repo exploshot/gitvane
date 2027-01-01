@@ -5,7 +5,7 @@ use workspace_runtime::flows::{
 
 pub fn flow_name(id: &str, name: &str) -> String {
     let built_in = is_included(id) && [BUILTIN_FLOW_NAME, RELEASE_FLOW_NAME].contains(&name);
-    let names = [super::FLOW_BUILTIN_DELIVERY, super::FLOW_BUILTIN_RELEASE];
+    let names = [super::FLOW_BUILTIN_DELIVERY, super::COMMON_RELEASE];
     drawn(built_in, &names, name)
 }
 
@@ -13,19 +13,19 @@ pub fn step_name(id: &str, label: &str) -> String {
     let built_in =
         BUILTIN_STEP_NAMES.iter().chain(&RELEASE_STEP_NAMES).any(|step| *step == (id, label));
     let names = [
-        super::FLOW_BUILTIN_TASK_RECEIVED,
-        super::FLOW_BUILTIN_PLAN_TASKS,
-        super::FLOW_BUILTIN_DO_WORK,
-        super::FLOW_BUILTIN_REVIEW,
-        super::FLOW_BUILTIN_TRY_AGAIN,
-        super::FLOW_BUILTIN_ASK_PERSON,
-        super::FLOW_BUILTIN_COLLECT_WORK,
-        super::FLOW_BUILTIN_TEST_MERGE,
-        super::FLOW_BUILTIN_TIDY_UP,
-        super::FLOW_BUILTIN_UPDATE_SERVER,
-        super::FLOW_BUILTIN_MOVE_BRANCH,
-        super::FLOW_BUILTIN_CREATE_TAG,
-        super::FLOW_BUILTIN_UPLOAD,
+        super::COMMON_TASK_RECEIVED,
+        super::COMMON_PLAN_THE_TASKS,
+        super::COMMON_DO_THE_WORK,
+        super::COMMON_REVIEW,
+        super::COMMON_TRY_AGAIN,
+        super::COMMON_ASK_A_PERSON,
+        super::COMMON_COLLECT_THE_WORK,
+        super::COMMON_TEST_AND_MERGE,
+        super::COMMON_TIDY_UP,
+        super::COMMON_UPDATE_FROM_THE_SERVER,
+        super::COMMON_MOVE_BRANCH_FORWARD,
+        super::COMMON_CREATE_TAG,
+        super::COMMON_UPLOAD,
     ];
     drawn(built_in, &names, label)
 }

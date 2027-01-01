@@ -253,7 +253,7 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
         (REVIEW_NEXT_FILE_ID, next_label, ready(props) && !at_end, ReviewAction::NextFile),
         (
             REVIEW_CONVERSATION_COMMENT_ID,
-            copy::REVIEW_CONVERSATION_COMMENT.as_str(),
+            copy::COMMON_COMMENT_ON_THE_PULL_REQUEST.as_str(),
             ready(props),
             ReviewAction::OpenConversationComment,
         ),
@@ -263,10 +263,10 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
             ready(props),
             ReviewAction::CopyOid,
         ),
-        (REVIEW_COPY_LINK_ID, copy::REVIEW_COPY_LINK.as_str(), has_link, ReviewAction::CopyLink),
+        (REVIEW_COPY_LINK_ID, copy::COMMON_COPY_LINK.as_str(), has_link, ReviewAction::CopyLink),
         (
             REVIEW_OPEN_PROVIDER_ID,
-            copy::REPO_PR_OPEN_BROWSER.as_str(),
+            copy::COMMON_OPEN_IN_BROWSER.as_str(),
             has_link,
             ReviewAction::OpenProvider,
         ),
@@ -276,7 +276,7 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
             patch_reason.is_none(),
             ReviewAction::DownloadPatch,
         ),
-        (REVIEW_REFRESH_ID, copy::REVIEW_REFRESH.as_str(), !props.loading, ReviewAction::Refresh),
+        (REVIEW_REFRESH_ID, copy::COMMON_REFRESH.as_str(), !props.loading, ReviewAction::Refresh),
         (
             REVIEW_REANALYZE_ID,
             copy::REVIEW_REANALYZE.as_str(),
@@ -287,7 +287,7 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
     let panel = props.overflow_open.then(|| {
         let preview = menu_row(
             REVIEW_PREVIEW_ID,
-            copy::REVIEW_PREVIEW,
+            copy::COMMON_PREVIEW,
             false,
             action_press_if(preview_reason.is_none(), on_action, ReviewAction::Preview),
         );
@@ -322,7 +322,7 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
         REVIEW_MORE_ID,
         IconName::Ellipsis,
         None,
-        copy::REVIEW_MORE.into(),
+        copy::COMMON_MORE_ACTIONS.into(),
         action_press_if(ready(props), on_action, ReviewAction::SetOverflow(!props.overflow_open)),
     )
     .h(px(theme::sized(theme::CONTROL_H_PX)))
@@ -365,8 +365,8 @@ fn verdict_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
     let trigger = control_button(
         REVIEW_VERDICT_MENU_ID,
         IconName::MessageSquare,
-        Some(copy::REVIEW_BUTTON.into()),
-        copy::REVIEW_BUTTON.into(),
+        Some(copy::COMMON_REVIEW.into()),
+        copy::COMMON_REVIEW.into(),
         action_press_if(
             ready(props),
             on_action,
@@ -465,7 +465,7 @@ fn mode_switch(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
         .debug_selector(|| id.to_owned())
     };
     layout::inline(layout::COMPACT)
-        .child(pill(REVIEW_MODE_FILES_ID, copy::REVIEW_MODE_FILES.as_str(), ReviewMode::Files))
+        .child(pill(REVIEW_MODE_FILES_ID, copy::COMMON_FILES.as_str(), ReviewMode::Files))
         .child(pill(
             REVIEW_MODE_CONSTELLATION_ID,
             copy::REVIEW_MODE_CONSTELLATION.as_str(),
@@ -480,7 +480,7 @@ fn pills(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
     match props.header {
         Some(header) => row
             .child(meta_text(header.state))
-            .children(header.draft.then(|| meta_text(copy::PR_DRAFT)))
+            .children(header.draft.then(|| meta_text(copy::COMMON_DRAFT)))
             .children(header.from_fork.then(|| meta_text(copy::REVIEW_FORK))),
         None => row.children(props.state.map(|pill| meta_text(pill.label.clone()))),
     }
@@ -543,7 +543,7 @@ fn meta_row(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
             .children(
                 (props.side.pending_phase == DraftPhase::Ready && !props.side.pending.is_empty())
                     .then(|| {
-                        meta_text(copy::REVIEW_DRAFTS_SAVED)
+                        meta_text(copy::COMMON_SAVED)
                             .id(REVIEW_DRAFTS_SAVED_ID)
                             .hint(copy::REVIEW_DRAFTS_HINT.as_str())
                     }),
@@ -579,7 +579,7 @@ pub(super) fn review_header(
         .child(
             layout::inline(layout::LOOSE)
                 .h(px(theme::REVIEW_HEADER_TITLE_HEIGHT_PX))
-                .child(back_action(REVIEW_BACK_ID, copy::REPO_PR_OPEN, press(on_back)))
+                .child(back_action(REVIEW_BACK_ID, copy::COMMON_PULL_REQUESTS, press(on_back)))
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
@@ -672,7 +672,7 @@ fn tree_header(
             div()
                 .text_size(px(theme::sized(theme::TREE_TITLE_TEXT_PX)))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(copy::REVIEW_TAB_FILES),
+                .child(copy::COMMON_FILES),
         )
         .child(
             layout::inline(layout::NORMAL)
@@ -802,8 +802,8 @@ fn signed_out_body(
         action_button(
             REVIEW_SIGN_IN_RETRY_ID,
             IconName::RefreshCw,
-            copy::KEYCHAIN_ASK_AGAIN,
-            (true, copy::KEYCHAIN_ASK_AGAIN.as_str()),
+            copy::COMMON_ASK_AGAIN,
+            (true, copy::COMMON_ASK_AGAIN.as_str()),
             action_click(on_action, ReviewAction::RetrySignIn),
         )
     });

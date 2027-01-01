@@ -30,7 +30,7 @@ impl DashboardView {
                         .child(progress_bar(
                             (done as f32 * theme::PROGRESS_FULL_PERCENT / total as f32) as u8,
                         )),
-                    _ => meta_text(copy::ACTIVITY_ACTIVE),
+                    _ => meta_text(copy::COMMON_ACTIVE),
                 };
                 let target = QueueTarget::Programme(choice.id.clone());
                 activity_row(
@@ -89,7 +89,9 @@ impl DashboardView {
             SourceState::Ready(choices) => self.programme_rows(&choices, cx),
         };
         let run_body = match &self.agent_runs {
-            SourceState::Idle => vec![Self::activity_note(copy::ACTIVITY_RUNS_UNLOADED)],
+            SourceState::Idle => {
+                vec![Self::activity_note(copy::COMMON_OPEN_A_REPOSITORY_TO_SEE_ITS)]
+            }
             SourceState::Loading => vec![Self::activity_note(copy::ACTIVITY_RUNS_LOADING)],
             SourceState::Failed => vec![Self::activity_note(copy::ACTIVITY_RUNS_FAILED)],
             SourceState::Ready(runs) if runs.is_empty() => {
@@ -100,21 +102,21 @@ impl DashboardView {
         surface(SurfaceVariant::Standard)
             .flex_1()
             .min_h_0()
-            .child(panel_header(copy::ACTIVITY_TITLE))
+            .child(panel_header(copy::COMMON_ACTIVITY))
             .child(
                 scroll_column(DASHBOARD_ACTIVITY_SCROLL_ID)
                     .child(
                         div()
                             .px(px(theme::SPACE_16_PX))
                             .pb_2()
-                            .child(meta_text(copy::ACTIVITY_PROGRAMMES)),
+                            .child(meta_text(copy::COMMON_PROGRAMMES)),
                     )
                     .children(programme_body)
                     .child(
                         div()
                             .px(px(theme::SPACE_16_PX))
                             .py_2()
-                            .child(meta_text(copy::ACTIVITY_RUNS)),
+                            .child(meta_text(copy::COMMON_AGENT_RUNS)),
                     )
                     .children(run_body),
             )

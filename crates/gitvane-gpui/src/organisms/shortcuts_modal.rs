@@ -64,9 +64,9 @@ pub fn shortcuts_modal(
         .child(
             gpui_base::h_flex()
                 .justify_between()
-                .child(div().child(copy::SHORTCUTS_TITLE.as_str()))
+                .child(div().child(copy::COMMON_KEYBOARD_SHORTCUTS.as_str()))
                 .child(
-                    secondary_button(SHORTCUTS_CLOSE_ID, copy::SHORTCUTS_CLOSE.as_str(), close)
+                    secondary_button(SHORTCUTS_CLOSE_ID, copy::COMMON_CLOSE.as_str(), close)
                         .debug_selector(|| SHORTCUTS_CLOSE_ID.to_owned()),
                 ),
         )

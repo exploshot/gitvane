@@ -158,7 +158,7 @@ fn clause_row(index: usize, clause: &Clause, editor: &ViewEditor, on_action: &Sa
         )))
         .child(link(
             saved_clause_id(index, SAVED_CLAUSE_REMOVE_PART),
-            copy::SAVED_REMOVE_CLAUSE.as_str(),
+            copy::COMMON_REMOVE.as_str(),
             true,
             SavedAction::RemoveClause(index),
             on_action,
@@ -223,7 +223,7 @@ fn invalid_clause_row(index: usize, clause: &InvalidClause, on_action: &SavedHan
                 ))
                 .child(link(
                     saved_invalid_clause_id(index, INVALID_CLAUSE_PART),
-                    copy::SAVED_REMOVE_CLAUSE.as_str(),
+                    copy::COMMON_REMOVE.as_str(),
                     true,
                     SavedAction::RemoveInvalid(index),
                     on_action,
@@ -271,7 +271,7 @@ fn view_editor(
             .gap_2()
             .child(field(
                 SAVED_VIEW_NAME_ID,
-                copy::SAVED_NAME_LABEL.as_str(),
+                copy::COMMON_NAME.as_str(),
                 SavedField::ViewName,
                 &editor.name,
                 copy::SAVED_NAME_PLACEHOLDER.as_str(),
@@ -320,12 +320,12 @@ fn view_editor(
                     button(
                         ButtonKind::Secondary,
                         SAVED_EDITOR_SAVE_ID,
-                        copy::SAVED_SAVE,
+                        copy::COMMON_SAVE,
                         press_if(editor.can_save(), action_click(on_action, SavedAction::SaveView)),
                     ),
                     secondary_button(
                         SAVED_EDITOR_CANCEL_ID,
-                        copy::CANCEL.as_str(),
+                        copy::COMMON_CANCEL.as_str(),
                         action_click(on_action, SavedAction::CancelEditor),
                     ),
                 ])),
@@ -361,7 +361,7 @@ pub fn filter_popover(
             .child(button_row([
                 secondary_button(
                     PR_FILTER_APPLY_ID,
-                    copy::SAVED_APPLY,
+                    copy::COMMON_APPLY,
                     action_click(on_action, SavedAction::ApplyFilter),
                 ),
                 button(
@@ -398,7 +398,7 @@ pub fn saved_forms(
                         copy::SAVED_DELETE_TITLE.as_str(),
                         &subject,
                         copy::SAVED_DELETE_WARNING.as_str(),
-                        copy::SAVED_DELETE.as_str(),
+                        copy::COMMON_DELETE.as_str(),
                         Box::new(action_click(on_action, SavedAction::ConfirmDelete)),
                         Box::new(action_click(on_action, SavedAction::CancelDelete)),
                     )),

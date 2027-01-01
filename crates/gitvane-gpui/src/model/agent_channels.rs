@@ -245,7 +245,7 @@ impl AgentChannelsModel {
                 continue;
             }
             let title = if let Some(review) = &entry.review_ref {
-                format!("{} {}", copy::AGENT_BUS_THREAD_REVIEW, escape_control(review))
+                format!("{} {}", copy::COMMON_REVIEW_THREAD, escape_control(review))
             } else if steering.as_ref() == Some(id) {
                 copy::AGENT_BUS_THREAD_STEERING.to_owned()
             } else {

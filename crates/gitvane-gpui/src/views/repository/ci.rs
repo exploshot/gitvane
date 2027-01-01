@@ -172,22 +172,27 @@ impl RepositoryView {
         }
         let generation = self.ci.model.generation();
         let connecting = self.runtime.ci_session(repository);
-        self.spawn_loading(copy::CI_JOB_LOADING, connecting, cx, move |view, outcome, cx| {
-            if view.ci.model.generation() != generation {
-                return;
-            }
-            match outcome {
-                Ok(session) => {
-                    view.ci.model.session = Some(session);
-                    view.load_ci_runs(FIRST_PAGE, false, cx);
+        self.spawn_loading(
+            copy::COMMON_LOADING_CI_RUNS,
+            connecting,
+            cx,
+            move |view, outcome, cx| {
+                if view.ci.model.generation() != generation {
+                    return;
                 }
-                Err(error) => {
-                    view.ci.model.fail_connect(generation);
-                    view.note_ci_sign_in(generation, &error);
-                    view.report_operation_error(copy::CI_LOAD_FAILED, &error, cx);
+                match outcome {
+                    Ok(session) => {
+                        view.ci.model.session = Some(session);
+                        view.load_ci_runs(FIRST_PAGE, false, cx);
+                    }
+                    Err(error) => {
+                        view.ci.model.fail_connect(generation);
+                        view.note_ci_sign_in(generation, &error);
+                        view.report_operation_error(copy::CI_LOAD_FAILED, &error, cx);
+                    }
                 }
-            }
-        });
+            },
+        );
     }
 
     pub(super) fn cache_faults(&self, cx: &mut Context<Self>) -> CacheFaults {
@@ -278,7 +283,7 @@ impl RepositoryView {
         if quiet {
             self.spawn_restore(loading, cx, apply);
         } else {
-            self.spawn_loading(copy::CI_JOB_LOADING, loading, cx, apply);
+            self.spawn_loading(copy::COMMON_LOADING_CI_RUNS, loading, cx, apply);
         }
     }
 
@@ -759,7 +764,7 @@ impl RepositoryView {
                 let (title, label) = match action {
                     CiAction::RerunAll => (copy::CI_CONFIRM_RERUN_ALL, copy::CI_RERUN_ALL),
                     CiAction::RerunFailed => (copy::CI_CONFIRM_RERUN_FAILED, copy::CI_RERUN_FAILED),
-                    CiAction::Cancel => (copy::CI_CONFIRM_CANCEL, copy::CI_CANCEL_RUN),
+                    CiAction::Cancel => (copy::CI_CONFIRM_CANCEL, copy::COMMON_CANCEL_RUN),
                     CiAction::Start => (copy::CI_CONFIRM_START, copy::CI_START),
                 };
                 let number = run.number.map(|number| format!("#{number}"));

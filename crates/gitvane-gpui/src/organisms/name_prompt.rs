@@ -30,19 +30,14 @@ pub fn name_prompt<A: Clone + 'static>(
             .autofocus(true);
     modal(ids.selector, focus)
         .title(ids.title)
-        .body(
-            div().child(
-                div().h(px(theme::SAVED_NAME_BODY_HEIGHT_PX)).child(
-                    labeled_input(copy::SAVED_NAME_LABEL, input)
-                        .debug_selector(move || ids.input.to_owned()),
-                ),
-            ),
-        )
+        .body(div().child(div().h(px(theme::SAVED_NAME_BODY_HEIGHT_PX)).child(
+            labeled_input(copy::COMMON_NAME, input).debug_selector(move || ids.input.to_owned()),
+        )))
         .cancel(
             handler,
-            [ids.cancel, copy::CANCEL.as_str()],
+            [ids.cancel, copy::COMMON_CANCEL.as_str()],
             cancel,
-            secondary_button(ids.submit, copy::SAVED_SAVE, action_click(handler, submit)),
+            secondary_button(ids.submit, copy::COMMON_SAVE, action_click(handler, submit)),
         )
         .show()
 }

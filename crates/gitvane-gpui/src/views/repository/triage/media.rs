@@ -225,7 +225,7 @@ impl Render for Player {
             .w_full()
             .child(v_flex().w_full().gap_1().child(preview).child(secondary_button(
                 "media-preview",
-                if self.failed { copy::RETRY.to_owned() } else { self.source.label.clone() },
+                if self.failed { copy::COMMON_RETRY.to_owned() } else { self.source.label.clone() },
                 cx.listener(|player, _, _, cx| {
                     player.open = true;
                     if player.image.is_none() && player.task.is_none() {

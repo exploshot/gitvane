@@ -1,6 +1,5 @@
 commit-suggestion-button = Nachricht vorschlagen
 commit-suggestion-running = Wird vorgeschlagen…
-commit-suggestion-cancel = Abbrechen
 commit-suggestion-again = Erneut
 commit-suggestion-shorter = Kürzer
 commit-suggestion-more-detail = Mehr Details
@@ -9,7 +8,6 @@ commit-suggestion-offer-notice = Ein Vorschlag ist fertig. Dein eingegebener Tex
 commit-suggestion-offer-use = Vorschlag verwenden
 commit-suggestion-offer-dismiss = Meinen Text behalten
 commit-suggestion-off = Schalte die KI-Hilfe ein, um eine Nachricht vorschlagen zu lassen.
-commit-suggestion-off-settings = Einstellungen
 commit-suggestion-nothing-staged = Stage zuerst eine Änderung.
 commit-suggestion-failed = Die Commit-Nachricht konnte nicht vorgeschlagen werden
 commit-suggestion-operation-blocked = { $operation }; lass eine Nachricht vorschlagen, sobald das erledigt ist.

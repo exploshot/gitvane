@@ -28,7 +28,7 @@ pub(super) fn preview_controls(
     side: PreviewSide,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
-    let start_label = if view.retry { copy::MANAGED_RETRY } else { copy::PREVIEW_START };
+    let start_label = if view.retry { copy::COMMON_RETRY } else { copy::COMMON_START };
     let (title_prefix, selector) = match side {
         PreviewSide::Head => (copy::PREVIEW_TITLE_PREFIX, PR_PREVIEW_PANEL_SELECTOR),
         PreviewSide::Base => (copy::PREVIEW_BASE_TITLE_PREFIX, PR_PREVIEW_BASE_PANEL_SELECTOR),
@@ -68,14 +68,14 @@ pub(super) fn preview_controls(
         (
             view.can_browse,
             PR_PREVIEW_BROWSER_ID,
-            copy::PREVIEW_OPEN_BROWSER,
+            copy::COMMON_OPEN_IN_BROWSER,
             PreviewAction::OpenBrowser,
         ),
         (view.can_start, PR_PREVIEW_START_ID, start_label, PreviewAction::Start),
-        (view.can_stop, PR_PREVIEW_STOP_ID, copy::PREVIEW_STOP, PreviewAction::Stop),
+        (view.can_stop, PR_PREVIEW_STOP_ID, copy::COMMON_STOP, PreviewAction::Stop),
         (view.can_clean, PR_PREVIEW_STOP_ID, copy::PREVIEW_CLEAN, PreviewAction::Stop),
-        (view.can_refresh, PR_PREVIEW_REFRESH_ID, copy::PREVIEW_REFRESH, PreviewAction::Refresh),
-        (view.can_close, PR_PREVIEW_CLOSE_ID, copy::PREVIEW_CLOSE, PreviewAction::Close),
+        (view.can_refresh, PR_PREVIEW_REFRESH_ID, copy::COMMON_REFRESH, PreviewAction::Refresh),
+        (view.can_close, PR_PREVIEW_CLOSE_ID, copy::COMMON_CLOSE, PreviewAction::Close),
     ];
     ruled_section(selector)
         .child(section_title(title))

@@ -10,9 +10,9 @@ pub fn render(listing: &StashListing) -> String {
     }
     let rows = listing.entries.iter().map(row).collect();
     let headers = [
-        copy::STASH_HEADER_INDEX.as_str(),
-        copy::STASH_HEADER_BRANCH.as_str(),
-        copy::STASH_HEADER_MESSAGE.as_str(),
+        copy::COMMON_INDEX.as_str(),
+        copy::COMMON_BRANCH.as_str(),
+        copy::COMMON_MESSAGE.as_str(),
         "OID",
     ];
     render_table(&copy::STASH_TITLE, headers, rows)
@@ -44,10 +44,7 @@ pub fn applied(entries: &[StatusEntry]) -> String {
             ]
         })
         .collect();
-    let headers = [
-        copy::STATUS_HEADER_INDEX.as_str(),
-        copy::STATUS_HEADER_WORKTREE.as_str(),
-        copy::STATUS_HEADER_PATH.as_str(),
-    ];
+    let headers =
+        [copy::COMMON_INDEX.as_str(), copy::COMMON_WORKTREE.as_str(), copy::COMMON_PATH.as_str()];
     render_table(&copy::STASH_CHANGED_TITLE, headers, rows)
 }

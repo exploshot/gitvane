@@ -1011,7 +1011,7 @@ impl PullRequestPreviewHost {
                     Some((line, None))
                 } else {
                     let view = cx.entity().downgrade();
-                    let action = ToastAction::new(copy::CI_OPEN_IN_BROWSER, move |_, cx| {
+                    let action = ToastAction::new(copy::COMMON_OPEN_IN_BROWSER, move |_, cx| {
                         let _ = view.update(cx, |view, cx| view.open_preview_in_browser(side, cx));
                     });
                     Some((line, Some(action)))

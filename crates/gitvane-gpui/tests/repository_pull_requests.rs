@@ -392,7 +392,7 @@ mod github_merge {
             (
                 Mode::Direct,
                 Action::Merge { method: Method::Squash },
-                copy::PR_ACTION_BUTTON_SQUASH.as_str(),
+                copy::COMMON_SQUASH_AND_MERGE.as_str(),
             ),
             (
                 Mode::EnableAuto,
@@ -1118,10 +1118,10 @@ fn a_confirmed_approval_is_applied_to_the_loaded_row_at_once() {
     assert_eq!(approved.facts.review, ReviewBucket::Approved);
     assert_eq!(
         approved.detail.decision.as_ref().map(|pill| pill.label.as_str()),
-        Some(copy::PR_FACET_REVIEW_APPROVED.as_str())
+        Some(copy::COMMON_APPROVED_GENEHMIGT.as_str())
     );
     assert!(
-        approved.pills.iter().any(|pill| pill.label == copy::PR_FACET_REVIEW_APPROVED.as_str())
+        approved.pills.iter().any(|pill| pill.label == copy::COMMON_APPROVED_GENEHMIGT.as_str())
     );
     assert_ne!(
         view.row(NUMBER_SECOND as u64).expect("other row").facts.review,
@@ -1316,7 +1316,7 @@ fn ci_rollup_keeps_its_verdict_and_omits_contradictory_counts() {
         let label = if status == StatusKind::Success {
             copy::PR_CHECKS_PASSED.as_str()
         } else {
-            copy::PR_CHECKS_FAILED.as_str()
+            copy::COMMON_CHECKS_FAILED.as_str()
         };
         assert_eq!(ci.pill.label, label);
         assert!(!row.pills.is_empty());
@@ -1328,9 +1328,9 @@ fn ci_rollup_keeps_its_verdict_and_omits_contradictory_counts() {
         let mut card = TooltipCard::titled(label);
         if shows_counts {
             card = card
-                .row(copy::REPO_PR_CHECKS_PASSED.as_str(), passed.to_string())
-                .row(copy::REPO_PR_CHECKS_FAILED.as_str(), failed.to_string())
-                .row(copy::REPO_PR_CHECKS_PENDING.as_str(), pending.to_string());
+                .row(copy::COMMON_PASSED.as_str(), passed.to_string())
+                .row(copy::COMMON_FAILED.as_str(), failed.to_string())
+                .row(copy::COMMON_PENDING.as_str(), pending.to_string());
         } else {
             card = card.row(
                 copy::PR_CHECKS_REPORTED_BY_HOST.as_str(),

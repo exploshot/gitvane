@@ -132,7 +132,7 @@ impl RenderOnce for SecretField {
             icon_button(
                 format!("{id}-reveal"),
                 if shown { IconName::EyeOff } else { IconName::Eye },
-                if shown { copy::SECRET_FIELD_HIDE } else { copy::SECRET_FIELD_SHOW },
+                if shown { copy::COMMON_HIDE } else { copy::SECRET_FIELD_SHOW },
                 IconButtonKind::Compact,
                 Some(Box::new(toggle)),
             )
@@ -140,7 +140,7 @@ impl RenderOnce for SecretField {
             icon_button(
                 format!("{id}-copy"),
                 IconName::Copy,
-                copy::SECRET_FIELD_COPY,
+                copy::COMMON_COPY,
                 IconButtonKind::Compact,
                 Some(Box::new(copy)),
             )

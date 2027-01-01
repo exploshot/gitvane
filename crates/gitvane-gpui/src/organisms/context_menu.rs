@@ -177,12 +177,12 @@ fn prompt_actions(on_action: &ContextHandler) -> Div {
     layout::row(layout::LOOSE)
         .child(secondary_button(
             CONTEXT_PROMPT_SUBMIT_ID,
-            copy::PROMPT_SUBMIT.as_str(),
+            copy::COMMON_APPLY.as_str(),
             action_click(on_action, ContextAction::Submit),
         ))
         .child(text_action(
             CONTEXT_PROMPT_CANCEL_ID,
-            copy::CANCEL.as_str(),
+            copy::COMMON_CANCEL.as_str(),
             action_press(on_action, ContextAction::Cancel),
         ))
 }
@@ -281,7 +281,7 @@ pub fn confirmation_modal(
         CONTEXT_CONFIRMATION,
         text,
         consequence,
-        (ButtonKind::Secondary, copy::CANCEL.as_str(), alternative),
+        (ButtonKind::Secondary, copy::COMMON_CANCEL.as_str(), alternative),
         true,
         Box::new(move |_, _, cx| confirm(ContextAction::Confirm, cx)),
         Box::new(move |_, _, cx| cancel(ContextAction::Cancel, cx)),

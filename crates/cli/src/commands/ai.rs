@@ -64,8 +64,8 @@ fn status_text(status: &AiHelpStatus) -> String {
     let problem =
         status.problem.map(|problem| format!("{}\n", copy::ai_problem(problem_text(problem))));
     let stored = match status.key_present {
-        Some(true) => copy::AI_KEY_YES,
-        Some(false) => copy::AI_KEY_NO,
+        Some(true) => copy::COMMON_YES,
+        Some(false) => copy::COMMON_NO,
         None => copy::AI_KEY_UNKNOWN,
     };
     format!(

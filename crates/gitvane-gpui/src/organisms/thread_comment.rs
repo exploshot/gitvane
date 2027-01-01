@@ -80,7 +80,7 @@ pub fn thread_header(thread: &ReviewThread) -> Div {
         .children(replies.map(meta_text))
         .children(
             (thread.outdated && thread.state != ReviewThreadState::Outdated)
-                .then(|| badge(copy::REVIEW_THREADS_OUTDATED, BadgeTone::Warning)),
+                .then(|| badge(copy::COMMON_OUTDATED, BadgeTone::Warning)),
         )
 }
 
@@ -160,7 +160,7 @@ impl ThreadFace<'_> {
             )
             .child(meta_text(comment.author.clone()))
             .children(association)
-            .children(comment.edited.then(|| badge(copy::THREAD_EDITED, BadgeTone::Neutral)))
+            .children(comment.edited.then(|| badge(copy::COMMON_EDITED, BadgeTone::Neutral)))
             .child(meta_text(comment.created_at.clone()))
     }
 
@@ -197,7 +197,7 @@ impl ThreadFace<'_> {
             Some(self.control(
                 index,
                 ThreadControl::Cancel,
-                copy::CANCEL.as_str(),
+                copy::COMMON_CANCEL.as_str(),
                 ThreadIntent::Dismiss,
             ))
         } else {
@@ -226,8 +226,8 @@ impl ThreadFace<'_> {
             Apply, Delete, DismissReview, Edit, Hide, Minimize, OpenAgentThread, SendToAgent,
         };
         use copy::{
-            THREAD_APPLY_SUGGESTION as APPLY, THREAD_DELETE as DELETE,
-            THREAD_DISMISS_REVIEW as DISMISS, THREAD_EDIT as EDIT, THREAD_HIDE_COMMENT as HIDE,
+            COMMON_DELETE as DELETE, COMMON_EDIT as EDIT, COMMON_HIDE as HIDE,
+            THREAD_APPLY_SUGGESTION as APPLY, THREAD_DISMISS_REVIEW as DISMISS,
             THREAD_MINIMIZE as MINIMIZE,
         };
         let at = self.reference(index);
@@ -279,7 +279,7 @@ impl ThreadFace<'_> {
         let cancel = self.control(
             index,
             ThreadControl::Cancel,
-            copy::CANCEL.as_str(),
+            copy::COMMON_CANCEL.as_str(),
             ThreadIntent::Dismiss,
         );
         match kind {
@@ -290,7 +290,7 @@ impl ThreadFace<'_> {
                     .child(self.control(
                         index,
                         ThreadControl::Confirm,
-                        copy::THREAD_DELETE.as_str(),
+                        copy::COMMON_DELETE.as_str(),
                         ThreadIntent::Delete(at),
                     ))
                     .child(cancel),
@@ -342,7 +342,7 @@ impl ThreadFace<'_> {
         (thread.replyable() || thread.resolvable()).then(|| {
             let resolve_label = match thread.state {
                 ReviewThreadState::Resolved => copy::THREAD_UNRESOLVE,
-                _ => copy::THREAD_RESOLVE,
+                _ => copy::COMMON_RESOLVE,
             };
             row()
                 .children(thread.replyable().then(|| {

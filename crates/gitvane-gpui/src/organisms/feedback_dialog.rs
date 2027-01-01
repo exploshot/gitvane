@@ -107,7 +107,7 @@ fn kind_row(form: &FeedbackForm, props: &FeedbackDialogProps, cx: &App) -> Div {
 fn attachment_label(attachment: &FeedbackAttachment, previewed: bool) -> String {
     let kind = match attachment.kind {
         FeedbackAttachmentKind::ViewScreenshot => copy::FEEDBACK_ATTACHMENT_SCREENSHOT,
-        FeedbackAttachmentKind::UserImage => copy::FEEDBACK_ATTACHMENT_IMAGE,
+        FeedbackAttachmentKind::UserImage => copy::COMMON_IMAGE,
         FeedbackAttachmentKind::Logs => copy::FEEDBACK_ATTACHMENT_LOGS,
     };
     let size =
@@ -138,7 +138,7 @@ fn attachment_rows(form: &FeedbackForm, props: &FeedbackDialogProps) -> Vec<AnyE
                 .child(muted_text(label).flex_1().min_w_0())
                 .child(text_action(
                     feedback_remove_id(index),
-                    copy::FEEDBACK_REMOVE.as_str(),
+                    copy::COMMON_REMOVE.as_str(),
                     action_press_if(!form.locked(), props.on_action, FeedbackAction::Remove(index)),
                 ))
                 .into_any_element()
@@ -200,7 +200,7 @@ fn send_label(form: &FeedbackForm) -> ::texts::Text {
     match (form.pending, form.uncertain()) {
         (FeedbackPending::Sending, _) => copy::FEEDBACK_SENDING,
         (_, true) => copy::FEEDBACK_SEND_AGAIN,
-        (_, false) => copy::FEEDBACK_SEND,
+        (_, false) => copy::COMMON_SEND_FEEDBACK,
     }
 }
 
@@ -225,13 +225,14 @@ pub fn feedback_dialog(props: FeedbackDialogProps, cx: &App) -> Div {
         .max_h_full()
         .overflow_hidden()
         .child(
-            gpui_base::h_flex().justify_between().child(section_title(copy::FEEDBACK_TITLE)).child(
-                text_action(
+            gpui_base::h_flex()
+                .justify_between()
+                .child(section_title(copy::COMMON_SEND_FEEDBACK))
+                .child(text_action(
                     FEEDBACK_CLOSE_ID,
-                    copy::FEEDBACK_CLOSE,
+                    copy::COMMON_CLOSE,
                     action_press_if(!form.locked(), props.on_action, FeedbackAction::Close),
-                ),
-            ),
+                )),
         )
         .child(muted_text(copy::FEEDBACK_PRIVACY))
         .child(anonymous_row(form, &props))

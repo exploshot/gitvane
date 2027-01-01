@@ -40,7 +40,7 @@ pub fn blame_hovercard(
             .child(div().text_color(rgb(theme::palette().text_muted)).child(commit.when.clone()))
             .child(sha_line),
         [
-            on_show.map(|show| (BLAME_CARD_SHOW_ID, copy::BLAME_SHOW_COMMIT, Some(show))),
+            on_show.map(|show| (BLAME_CARD_SHOW_ID, copy::COMMON_SHOW_COMMIT, Some(show))),
             on_before.map(|before| (BLAME_CARD_BEFORE_ID, copy::BLAME_BEFORE_CHANGE, Some(before))),
         ]
         .into_iter()

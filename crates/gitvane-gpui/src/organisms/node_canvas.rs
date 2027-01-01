@@ -625,12 +625,12 @@ fn state_line(state: &AnalysisState) -> Option<StateLine> {
         AnalysisState::Failed => Some((
             copy::CONSTELLATION_FAILED.as_str(),
             Some(copy::CONSTELLATION_FAILED_DETAIL.as_str()),
-            Some((copy::CONSTELLATION_RETRY.as_str(), CanvasAction::Analyse)),
+            Some((copy::COMMON_TRY_AGAIN.as_str(), CanvasAction::Analyse)),
         )),
         AnalysisState::Unlinked => Some((
             copy::CONSTELLATION_UNLINKED.as_str(),
             Some(copy::CONSTELLATION_UNLINKED_DETAIL.as_str()),
-            Some((copy::CONSTELLATION_OPEN_REPOSITORY.as_str(), CanvasAction::OpenRepository)),
+            Some((copy::COMMON_OPEN_REPOSITORY.as_str(), CanvasAction::OpenRepository)),
         )),
         AnalysisState::Idle | AnalysisState::Loading | AnalysisState::Ready(_) => None,
     }

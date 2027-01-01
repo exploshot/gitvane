@@ -56,7 +56,7 @@ fn land_dialog(
         .body(body)
         .cancel(
             on_action,
-            [STACK_LAND_CANCEL_ID, copy::CANCEL.as_str()],
+            [STACK_LAND_CANCEL_ID, copy::COMMON_CANCEL.as_str()],
             StackAction::CancelLand,
             button(
                 ButtonKind::Primary,

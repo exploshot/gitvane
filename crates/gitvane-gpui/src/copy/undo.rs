@@ -1,4 +1,4 @@
-use super::{REDO_LABEL, UNDO_LABEL, UNDO_OPERATION_IN_PROGRESS, UNDO_REMOTE_NOTE};
+use super::{COMMON_REDO, COMMON_UNDO, UNDO_OPERATION_IN_PROGRESS, UNDO_REMOTE_NOTE};
 
 use shared_errors::{UNDO_MAX_STEPS, UNDO_RETENTION_DAYS, UndoRejection};
 use shared_types::{UndoKind, UndoOutcome, UndoStep, text_safety::sanitize};
@@ -8,22 +8,22 @@ pub fn undo_kind(kind: UndoKind) -> &'static str {
     match kind {
         UndoKind::Commit => "Commit",
         UndoKind::Amend => super::UNDO_KIND_AMEND.as_str(),
-        UndoKind::MergeCommit => super::UNDO_KIND_MERGE_COMMIT.as_str(),
+        UndoKind::MergeCommit => super::COMMON_MERGE_COMMIT.as_str(),
         UndoKind::ResetSoft => super::UNDO_KIND_RESET_SOFT.as_str(),
         UndoKind::ResetMixed => super::UNDO_KIND_RESET_MIXED.as_str(),
-        UndoKind::ResetHard => super::UNDO_KIND_RESET_HARD.as_str(),
+        UndoKind::ResetHard => super::COMMON_HARD_RESET.as_str(),
         UndoKind::Merge => "Merge",
         UndoKind::Rebase => "Rebase",
         UndoKind::Checkout => "Checkout",
         UndoKind::CreateBranch => super::UNDO_KIND_CREATE_BRANCH.as_str(),
-        UndoKind::RenameBranch => super::UNDO_KIND_RENAME_BRANCH.as_str(),
+        UndoKind::RenameBranch => super::COMMON_RENAME_BRANCH.as_str(),
         UndoKind::DeleteBranch => super::UNDO_KIND_DELETE_BRANCH.as_str(),
-        UndoKind::CreateTag => super::UNDO_KIND_CREATE_TAG.as_str(),
-        UndoKind::DeleteTag => super::UNDO_KIND_DELETE_TAG.as_str(),
+        UndoKind::CreateTag => super::COMMON_CREATE_TAG.as_str(),
+        UndoKind::DeleteTag => super::COMMON_DELETE_TAG.as_str(),
         UndoKind::StashSave => super::UNDO_KIND_STASH_SAVE.as_str(),
-        UndoKind::StashApply => super::UNDO_KIND_STASH_APPLY.as_str(),
-        UndoKind::StashDrop => super::UNDO_KIND_STASH_DROP.as_str(),
-        UndoKind::StashPop => super::UNDO_KIND_STASH_POP.as_str(),
+        UndoKind::StashApply => super::COMMON_APPLY_STASH.as_str(),
+        UndoKind::StashDrop => super::COMMON_DROP_STASH.as_str(),
+        UndoKind::StashPop => super::COMMON_POP_STASH.as_str(),
         UndoKind::CherryPick => "Cherry-pick",
         UndoKind::Revert => "Revert",
         UndoKind::HistoryEdit => super::UNDO_KIND_HISTORY_EDIT.as_str(),
@@ -31,7 +31,7 @@ pub fn undo_kind(kind: UndoKind) -> &'static str {
 }
 
 pub fn undo_step(step: &UndoStep, redo: bool) -> String {
-    let action = if redo { REDO_LABEL } else { UNDO_LABEL };
+    let action = if redo { COMMON_REDO } else { COMMON_UNDO };
     let text = described_step(action.as_str(), step);
     match step.ref_effect.as_ref().and_then(|effect| undo_effect(effect, redo)) {
         Some(effect) => format!("{text}: {}", sanitize(&effect)),
@@ -126,7 +126,7 @@ pub fn undo_rejection(reason: &UndoRejection) -> String {
         UndoRejection::DeletionNotRecordable { .. } => super::UNDO_NOT_RECORDABLE.to_owned(),
         UndoRejection::DeletedWithoutUndo { branch, tip } => super::undo_deleted_without_undo(
             branch,
-            super::MANAGE_WORKTREES,
+            super::COMMON_WORKTREES,
             super::MANAGE_REPOSITORY,
             super::WORKTREES_NEW,
             tip,

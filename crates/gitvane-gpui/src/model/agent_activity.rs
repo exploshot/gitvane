@@ -86,7 +86,7 @@ pub fn bus_sender(entry: &BusConversationEntry) -> String {
     let from_human = message.provenance == BusProvenance::Human;
     match message.sender.0.strip_prefix(PHONE_PRINCIPAL_PREFIX) {
         Some(fingerprint) if from_human => copy::agent_bus_from_phone(fingerprint),
-        _ if from_human => copy::AGENT_BUS_FROM_YOU.to_owned(),
+        _ if from_human => copy::COMMON_YOU.to_owned(),
         _ => escape_control(&message.sender.0),
     }
 }
@@ -180,13 +180,13 @@ fn end_row(detail: &AgentRunDetail) -> Option<ActivityRow> {
     let run = &detail.run;
     let (kind, text) = match run.state {
         RunState::Idle | RunState::Completed => {
-            (ActivityKind::Finished, copy::AGENT_RUN_GROUP_FINISHED.to_owned())
+            (ActivityKind::Finished, copy::COMMON_FINISHED.to_owned())
         }
         RunState::Failed | RunState::RecoveryBlocked => (
             ActivityKind::Failed,
             run.failure
                 .as_ref()
-                .map_or_else(|| copy::AGENT_PAGE_FAILED.as_str().to_owned(), failure_line),
+                .map_or_else(|| copy::COMMON_FAILED.as_str().to_owned(), failure_line),
         ),
         RunState::Cancelled => (ActivityKind::Stopped, copy::AGENT_RUN_TAIL_STOPPED.to_owned()),
         _ => return None,

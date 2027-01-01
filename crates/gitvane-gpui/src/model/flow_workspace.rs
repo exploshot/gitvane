@@ -216,8 +216,7 @@ pub fn step_summary(node: &FlowNode, accounts: &[RunAccount]) -> String {
         FlowReleaseSettings::Command { command, .. } => command.clone(),
     });
     let first = agent.or(release);
-    let automatic =
-        (first.is_none() && tries.is_none()).then(|| copy::FLOW_STEP_AUTOMATIC.to_owned());
+    let automatic = (first.is_none() && tries.is_none()).then(|| copy::COMMON_AUTOMATIC.to_owned());
     let parts: Vec<String> = [automatic, first, parallel, tries].into_iter().flatten().collect();
     parts.join(symbols::DOT_SEPARATOR)
 }

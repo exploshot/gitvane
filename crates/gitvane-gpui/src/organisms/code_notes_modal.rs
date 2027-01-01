@@ -40,7 +40,7 @@ pub fn code_notes_modal(
 ) -> AnyElement {
     modal(CODE_NOTES_MODAL_SELECTOR, focus)
         .size(theme::CODE_NOTES_MODAL_WIDTH_PX, theme::CODE_NOTES_MODAL_HEIGHT_PX)
-        .title(copy::CODE_NOTES_TITLE)
+        .title(copy::COMMON_NOTES)
         .close(
             on_action,
             [CODE_NOTES_CLOSE_ID, copy::CODE_NOTES_CLOSE.as_str()],
@@ -68,7 +68,7 @@ pub fn code_note_removal_panel(file: &str, on_action: &CodeNotesHandler) -> Div 
     let text = ManagementConfirmation {
         title: copy::CODE_NOTES_REMOVE_TITLE.as_str(),
         warning: copy::CODE_NOTES_REMOVE_WARNING.as_str(),
-        confirm: copy::CODE_NOTES_REMOVE.as_str(),
+        confirm: copy::COMMON_REMOVE.as_str(),
         subject: file.to_owned(),
     };
     consequence_confirmation(
@@ -161,7 +161,7 @@ fn list_body(model: &CodeNotesModel, dialog: &NotesDialog, on_action: &CodeNotes
         let line = match (model.loaded(), model.failed()) {
             (true, _) => copy::CODE_NOTES_EMPTY,
             (false, true) => copy::CODE_NOTES_LOAD_FAILED,
-            (false, false) => copy::CODE_NOTES_LOADING,
+            (false, false) => copy::COMMON_LOADING_NOTES,
         };
         return modal_empty(line, CODE_NOTES_EMPTY_SELECTOR);
     }
@@ -181,7 +181,7 @@ fn author(model: &CodeNotesModel, entry: &CodeNoteEntry) -> SharedString {
         return SharedString::from(copy::code_note_agent(&shown_text(agent), unknown));
     }
     match (model.is_own(entry), entry.unknown_device) {
-        (true, _) => SharedString::from(copy::CODE_NOTES_OWN),
+        (true, _) => SharedString::from(copy::COMMON_YOU),
         (false, true) => SharedString::from(copy::code_note_unknown_device(device)),
         (false, false) => SharedString::from(copy::code_note_device(device)),
     }
@@ -208,7 +208,7 @@ fn note_card(
             .child(
                 text_action(
                     code_note_edit_id(&note.id),
-                    copy::CODE_NOTES_EDIT.as_str(),
+                    copy::COMMON_EDIT.as_str(),
                     action_press_if(allowed, on_action, CodeNotesAction::Edit(note.id.clone())),
                 )
                 .when(!allowed, |action| action.opacity(theme::DISABLED_OPACITY)),
@@ -216,7 +216,7 @@ fn note_card(
             .child(button(
                 ButtonKind::Danger,
                 code_note_remove_id(&note.id),
-                copy::CODE_NOTES_REMOVE.as_str(),
+                copy::COMMON_REMOVE.as_str(),
                 action_press_if(allowed, on_action, CodeNotesAction::AskRemove(note.id.clone())),
             ))
     });
@@ -248,7 +248,7 @@ fn footer(model: &CodeNotesModel, dialog: &NotesDialog, on_action: &CodeNotesHan
         .justify_end()
         .child(secondary_button(
             CODE_NOTES_CANCEL_ID,
-            copy::CANCEL.as_str(),
+            copy::COMMON_CANCEL.as_str(),
             action_click(on_action, CodeNotesAction::Back),
         ))
         .child(button(

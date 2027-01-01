@@ -18,7 +18,8 @@ pub fn not_discarded(new: usize, staged: usize, conflicted: usize) -> Option<Str
     let named: Vec<String> = [
         (new > 0).then(|| super::kept_new_files(new)),
         (staged > 0).then(|| super::kept_staged_changes(staged)),
-        (conflicted > 0).then(|| super::kept_conflicted_files(conflicted)),
+        (conflicted > 0)
+            .then(|| super::common_count_one_conflicted_file_other_conflicted(conflicted)),
     ]
     .into_iter()
     .flatten()

@@ -125,7 +125,7 @@ fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
             div().flex_none().child(button(
                 ButtonKind::Secondary,
                 REVIEW_CHECK_LOG_RERUN_ID,
-                copy::REVIEW_CHECK_RERUN,
+                copy::COMMON_RE_RUN,
                 press_if(
                     rerun_ready,
                     action_click(on_action, ReviewAction::RerunCheckJob(job_id.clone())),
@@ -143,7 +143,7 @@ fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
         .child(div().flex_none().child(button(
             ButtonKind::Secondary,
             REVIEW_CHECK_LOG_BROWSER_ID,
-            copy::REPO_PR_OPEN_BROWSER,
+            copy::COMMON_OPEN_IN_BROWSER,
             press_if(
                 check.url.is_some(),
                 action_click(on_action, ReviewAction::OpenCheckUrl(check.url.clone())),
@@ -162,7 +162,7 @@ fn header(props: &CheckLogModal<'_>, on_action: &ReviewHandler) -> Div {
             copy::REVIEW_CHECK_RERUN_TITLE.as_str(),
             &check.name,
             copy::REVIEW_CHECK_RERUN_WARNING.as_str(),
-            copy::REVIEW_CHECK_RERUN.as_str(),
+            copy::COMMON_RE_RUN.as_str(),
             Box::new(action_click(on_action, ReviewAction::ConfirmRerunCheckJob)),
             Box::new(action_click(on_action, ReviewAction::CancelRerunCheckJob)),
         ))
@@ -200,7 +200,7 @@ fn error_navigator(log: &CheckLog, on_action: &ReviewHandler) -> Div {
 
 fn toolbar(props: &CheckLogModal<'_>, log: &CheckLog, on_action: &ReviewHandler) -> Div {
     let fold_label =
-        if log.all_collapsed() { copy::REVIEW_EXPAND_ALL } else { copy::REVIEW_COLLAPSE_ALL };
+        if log.all_collapsed() { copy::COMMON_EXPAND_ALL } else { copy::COMMON_COLLAPSE_ALL };
     modal_bar()
         .child(error_navigator(log, on_action))
         .child(log_find(props.find, log))
@@ -213,7 +213,7 @@ fn toolbar(props: &CheckLogModal<'_>, log: &CheckLog, on_action: &ReviewHandler)
         ))
         .child(log_toggle(
             REVIEW_CHECK_LOG_WRAP_ID,
-            copy::REVIEW_CHECK_LOG_WRAP,
+            copy::COMMON_WRAP,
             log.flow().wrap(),
             action_click(on_action, ReviewAction::ToggleCheckLogWrap),
         ))

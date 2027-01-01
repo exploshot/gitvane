@@ -83,7 +83,7 @@ fn terminal_tab(
             .child(icon_button(
                 terminal_tab_rename_cancel_id(id),
                 IconName::X,
-                copy::CANCEL.as_str(),
+                copy::COMMON_CANCEL.as_str(),
                 IconButtonKind::Compact,
                 action_press(on_action, TerminalPanelAction::CancelRename),
             )),
@@ -99,7 +99,7 @@ fn terminal_tab(
             .child(icon_button(
                 terminal_tab_close_id(id),
                 IconName::X,
-                copy::TERMINAL_CLOSE_TAB.as_str(),
+                copy::COMMON_CLOSE_TAB.as_str(),
                 IconButtonKind::Compact,
                 action_press(on_action, TerminalPanelAction::CloseTab(id)),
             )),
@@ -211,7 +211,7 @@ pub fn terminal_search_bar(
         .child(div().w(px(theme::TERMINAL_SEARCH_COUNT_WIDTH_PX)).flex_none().children(
             match_summary.map(|(index, total)| {
                 muted_text(if total == 0 {
-                    copy::TERMINAL_SEARCH_NO_MATCH.to_owned()
+                    copy::COMMON_NO_MATCHES.to_owned()
                 } else {
                     copy::terminal_search_match_count(index, total)
                 })
@@ -221,14 +221,14 @@ pub fn terminal_search_bar(
         .child(icon_button(
             TERMINAL_SEARCH_PREVIOUS_ID,
             IconName::ChevronUp,
-            copy::TERMINAL_SEARCH_PREVIOUS,
+            copy::COMMON_PREVIOUS_MATCH,
             IconButtonKind::Compact,
             action_press(on_action, TerminalPanelAction::SearchPrevious),
         ))
         .child(icon_button(
             TERMINAL_SEARCH_NEXT_ID,
             IconName::ChevronDown,
-            copy::TERMINAL_SEARCH_NEXT,
+            copy::COMMON_NEXT_MATCH,
             IconButtonKind::Compact,
             action_press(on_action, TerminalPanelAction::SearchNext),
         ))
@@ -270,7 +270,7 @@ pub fn terminal_end_message(
                 icon_button(
                     terminal_restart_id(id),
                     IconName::RefreshCw,
-                    copy::TERMINAL_RESTART.as_str(),
+                    copy::COMMON_START_AGAIN.as_str(),
                     IconButtonKind::Compact,
                     action_press(on_action, TerminalPanelAction::RestartTab(id)),
                 )
@@ -299,7 +299,7 @@ fn program_confirmation(
         ids,
         text,
         &consequence,
-        (ButtonKind::Primary, copy::CANCEL.as_str(), None),
+        (ButtonKind::Primary, copy::COMMON_CANCEL.as_str(), None),
         true,
         on_confirm,
         on_cancel,
@@ -417,7 +417,11 @@ fn terminal_paste_footer(on_action: &ActionHandler<TerminalPanelAction>) -> Div 
                     .child(ConfirmHint),
                 )
                 .child(focus_ring(
-                    secondary_button(TERMINAL_PASTE_CANCEL_ID, copy::CANCEL.as_str(), cancel_click),
+                    secondary_button(
+                        TERMINAL_PASTE_CANCEL_ID,
+                        copy::COMMON_CANCEL.as_str(),
+                        cancel_click,
+                    ),
                     focus,
                 ))
                 .into_any_element()

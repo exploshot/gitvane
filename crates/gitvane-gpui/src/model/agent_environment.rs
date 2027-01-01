@@ -49,9 +49,9 @@ pub fn approval_rows(approval: &AgentHostApprovalStatus) -> Vec<(&'static str, S
     let rows = |label, values: &[String]| {
         values.iter().map(|value| (label, escape_control(value))).collect::<Vec<_>>()
     };
-    let mut all = rows(copy::AGENT_ENV_SETUP_COMMAND.as_str(), &approval.setup_commands);
+    let mut all = rows(copy::COMMON_COMMAND.as_str(), &approval.setup_commands);
     all.extend(rows(copy::AGENT_ENV_HOST_SETUP.as_str(), &approval.setup_hosts));
-    all.extend(rows(copy::AGENT_ENV_HOST_AGENT.as_str(), &approval.hosts));
+    all.extend(rows(copy::COMMON_AGENT.as_str(), &approval.hosts));
     all
 }
 
@@ -137,7 +137,7 @@ impl AgentEnvironmentModel {
         let text = ManagementConfirmation {
             title: copy::AGENT_ENV_APPROVE_TITLE.as_str(),
             warning: copy::AGENT_ENV_APPROVE_WARNING.as_str(),
-            confirm: copy::CONSENT_APPROVE.as_str(),
+            confirm: copy::COMMON_APPROVE.as_str(),
             subject,
         };
         Some((text, ConsequenceView { lines, ..ConsequenceView::none() }))

@@ -937,7 +937,7 @@ impl PullRequestPanel {
         self.review_open_generation += 1;
         let generation = self.review_open_generation;
         self.spawn_tracked(
-            copy::JOB_OPENING_NOTIFIED_REVIEW,
+            copy::COMMON_OPENING_PULL_REQUEST,
             resolving,
             cx,
             move |panel, outcome, cx| {

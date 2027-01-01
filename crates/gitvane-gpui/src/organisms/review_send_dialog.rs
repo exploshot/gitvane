@@ -41,12 +41,12 @@ pub fn review_send_dialog(
         )
         .cancel(
             on_action,
-            [LOCAL_REVIEW_SEND_AGENT_CANCEL_ID, copy::CANCEL.as_str()],
+            [LOCAL_REVIEW_SEND_AGENT_CANCEL_ID, copy::COMMON_CANCEL.as_str()],
             LocalReviewAction::CancelSend,
             button(
                 ButtonKind::Primary,
                 LOCAL_REVIEW_SEND_AGENT_CONFIRM_ID,
-                copy::LOCAL_REVIEW_SEND_AGENT_CONFIRM,
+                copy::COMMON_SEND,
                 action_press_if(
                     sending.message.is_some(),
                     on_action,

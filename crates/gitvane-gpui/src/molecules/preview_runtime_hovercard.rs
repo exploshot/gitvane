@@ -36,7 +36,7 @@ pub fn preview_runtime_hovercard(
     let body = if installable {
         body.child(
             layout::row(layout::COMPACT)
-                .child(muted_text(copy::REVIEW_PREVIEW_CARD_MISSING_LABEL))
+                .child(muted_text(copy::COMMON_MISSING))
                 .child(div().child(copy::REVIEW_PREVIEW_CARD_MISSING)),
         )
     } else {

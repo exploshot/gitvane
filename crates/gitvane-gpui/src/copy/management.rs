@@ -1,4 +1,4 @@
-use super::{ACTION_REMOVE, HEALTH_REMOVE, HEALTH_REMOVE_SELECTED, STASH_DROP};
+use super::{COMMON_REMOVE, HEALTH_REMOVE, HEALTH_REMOVE_SELECTED, STASH_DROP};
 
 use crate::symbols::LIST_SEPARATOR;
 
@@ -62,7 +62,7 @@ pub fn drop_subject(label: &str) -> String {
 }
 
 pub fn remove_subject(path: &str) -> String {
-    format!("{ACTION_REMOVE} {path}")
+    format!("{COMMON_REMOVE} {path}")
 }
 
 pub fn cleanup_recovery_line(path: &str, detail: Option<&str>, recovery: &[String]) -> String {
@@ -119,7 +119,7 @@ pub fn dirty_counts(modified: u32, staged: u32, untracked: u32) -> String {
     .flatten()
     .collect();
     if parts.is_empty() {
-        return super::SUBMODULE_DIRTY.as_str().to_owned();
+        return super::COMMON_DIRTY.as_str().to_owned();
     }
     parts.join(LIST_SEPARATOR)
 }

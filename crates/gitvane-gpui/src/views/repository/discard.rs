@@ -87,7 +87,7 @@ pub(crate) fn restore_discard_action<V: 'static>(
     cx: &Context<V>,
 ) -> ToastAction {
     let view = cx.entity().downgrade();
-    let action = ToastAction::new(copy::ACTION_RESTORE, move |_, cx| {
+    let action = ToastAction::new(copy::COMMON_RESTORE, move |_, cx| {
         let (id, path) = (id.clone(), path.clone());
         if view.update(cx, |view, cx| restore(view, id, path, cx)).is_err() {
             let messages = messages.clone();

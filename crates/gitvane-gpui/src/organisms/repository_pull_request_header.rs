@@ -247,7 +247,7 @@ fn overflow(
     let release = model.repository_offline_synced_at().map(|_| {
         item(
             REPO_PR_RELEASE_REPOSITORY_OFFLINE_ID,
-            copy::PR_RELEASE_REPOSITORY_OFFLINE.as_str(),
+            copy::COMMON_RELEASE_OFFLINE_COPIES.as_str(),
             RepositoryPullRequestsAction::AskReleaseRepositoryOffline,
         )
     });
@@ -307,10 +307,10 @@ fn release_confirmation(
     let repository = model.repository().filter(|_| model.release_confirming)?;
     let card = discard_confirmation(
         REPO_PR_RELEASE_CONFIRMATION,
-        copy::PR_RELEASE_REPOSITORY_OFFLINE.as_str(),
+        copy::COMMON_RELEASE_OFFLINE_COPIES.as_str(),
         &repository.full_path,
         copy::PR_RELEASE_OFFLINE_WARNING.as_str(),
-        copy::PR_RELEASE_REPOSITORY_OFFLINE.as_str(),
+        copy::COMMON_RELEASE_OFFLINE_COPIES.as_str(),
         Box::new(action_click(on_action, RepositoryPullRequestsAction::ReleaseRepositoryOffline)),
         Box::new(action_click(
             on_action,
@@ -337,13 +337,13 @@ pub fn repository_pull_request_header(
     let chips = model.view_chips();
     let header = pull_request_header(
         PullRequestHeader {
-            title: copy::REPO_PR_OPEN,
+            title: copy::COMMON_PULL_REQUESTS,
             count: Some(model.listed_count()),
             search: search.into_any_element(),
             sync: sync_control(
                 freshness,
                 now_seconds,
-                if model.syncing() { copy::PR_SYNCING } else { copy::REPO_PR_SYNC },
+                if model.syncing() { copy::PR_SYNCING } else { copy::COMMON_SYNC },
                 model.syncing(),
                 on_action,
             )

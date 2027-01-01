@@ -118,19 +118,19 @@ pub fn toggle_promotion_mode(definition: &mut FlowDefinition, id: &str) -> Resul
 
 pub fn flow_step_name(kind: FlowNodeType) -> ::texts::Text {
     match kind {
-        FlowNodeType::PackageReceived => copy::FLOW_STEP_PACKAGE_RECEIVED,
-        FlowNodeType::AgentsPlan => copy::FLOW_STEP_PLAN,
-        FlowNodeType::AgentsRun => copy::FLOW_STEP_RUN,
-        FlowNodeType::AgentsReview => copy::FLOW_STEP_REVIEW,
-        FlowNodeType::ControlRetry => copy::FLOW_STEP_RETRY,
-        FlowNodeType::ControlAttention => copy::FLOW_STEP_ATTENTION,
-        FlowNodeType::DeliveryHarvest => copy::FLOW_STEP_HARVEST,
-        FlowNodeType::DeliveryIntegrate => copy::FLOW_STEP_INTEGRATE,
-        FlowNodeType::DeliveryCleanup => copy::FLOW_STEP_CLEANUP,
-        FlowNodeType::ReleaseFetch => copy::FLOW_STEP_RELEASE_FETCH,
-        FlowNodeType::ReleasePromote => copy::FLOW_STEP_RELEASE_PROMOTE,
-        FlowNodeType::ReleaseTag => copy::FLOW_STEP_RELEASE_TAG,
-        FlowNodeType::ReleasePush => copy::FLOW_STEP_RELEASE_PUSH,
+        FlowNodeType::PackageReceived => copy::COMMON_TASK_RECEIVED,
+        FlowNodeType::AgentsPlan => copy::COMMON_PLAN_THE_TASKS,
+        FlowNodeType::AgentsRun => copy::COMMON_DO_THE_WORK,
+        FlowNodeType::AgentsReview => copy::COMMON_REVIEW,
+        FlowNodeType::ControlRetry => copy::COMMON_TRY_AGAIN,
+        FlowNodeType::ControlAttention => copy::COMMON_ASK_A_PERSON,
+        FlowNodeType::DeliveryHarvest => copy::COMMON_COLLECT_THE_WORK,
+        FlowNodeType::DeliveryIntegrate => copy::COMMON_TEST_AND_MERGE,
+        FlowNodeType::DeliveryCleanup => copy::COMMON_TIDY_UP,
+        FlowNodeType::ReleaseFetch => copy::COMMON_UPDATE_FROM_THE_SERVER,
+        FlowNodeType::ReleasePromote => copy::COMMON_MOVE_BRANCH_FORWARD,
+        FlowNodeType::ReleaseTag => copy::COMMON_CREATE_TAG,
+        FlowNodeType::ReleasePush => copy::COMMON_UPLOAD,
         FlowNodeType::ReleaseCommand => copy::FLOW_STEP_RELEASE_COMMAND,
     }
 }

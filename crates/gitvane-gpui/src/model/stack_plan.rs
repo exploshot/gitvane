@@ -37,11 +37,11 @@ super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum PlanSourceKind {
         Existing => (
-            copy::STACK_PLAN_SOURCE_EXISTING.as_str(),
+            copy::COMMON_EXISTING_BRANCH.as_str(),
             StackPlanLayerSource::Existing { branch: String::new() },
         ),
         Commits => (
-            copy::STACK_PLAN_SOURCE_COMMITS.as_str(),
+            copy::COMMON_COMMITS.as_str(),
             StackPlanLayerSource::Commits { oids: Vec::new() },
         ),
         Empty => (copy::STACK_PLAN_SOURCE_EMPTY.as_str(), StackPlanLayerSource::Empty),

@@ -16,7 +16,7 @@ pub fn list(listing: &SubtreeListing) -> String {
     let rows = listing.entries.iter().map(row).collect();
     let headers = [
         copy::SUBTREE_HEADER_PREFIX.as_str(),
-        copy::SUBTREE_HEADER_REMOTE.as_str(),
+        copy::COMMON_REMOTE.as_str(),
         copy::SUBTREE_HEADER_LAST_SYNC.as_str(),
     ];
     let mut rendered = render_table(&copy::SUBTREE_TITLE, headers, rows);

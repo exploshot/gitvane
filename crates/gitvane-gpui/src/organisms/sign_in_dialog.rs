@@ -40,7 +40,7 @@ pub fn sign_in_dialog(
         button(
             ButtonKind::Primary,
             element_ids::SIGN_IN_RESTART_ID,
-            copy::SIGN_IN_RESTART,
+            copy::COMMON_START_AGAIN,
             press(action_click(on_action, SignInAction::Restart)),
         )
     } else if !pastes {
@@ -59,7 +59,7 @@ pub fn sign_in_dialog(
         button(
             ButtonKind::Primary,
             element_ids::SIGN_IN_SEND_ID,
-            copy::SIGN_IN_SEND,
+            copy::COMMON_SIGN_IN,
             press_if(ready, action_click(on_action, SignInAction::Send)),
         )
     };
@@ -77,7 +77,7 @@ pub fn sign_in_dialog(
         .body(body)
         .cancel(
             on_action,
-            [element_ids::SIGN_IN_CANCEL_ID, copy::CANCEL.as_str()],
+            [element_ids::SIGN_IN_CANCEL_ID, copy::COMMON_CANCEL.as_str()],
             SignInAction::Close,
             submit,
         )

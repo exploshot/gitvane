@@ -1,6 +1,5 @@
 commit-suggestion-button = Suggest message
 commit-suggestion-running = Suggesting…
-commit-suggestion-cancel = Cancel
 commit-suggestion-again = Again
 commit-suggestion-shorter = Shorter
 commit-suggestion-more-detail = More detail
@@ -9,7 +8,6 @@ commit-suggestion-offer-notice = A suggestion is ready; your typed text was kept
 commit-suggestion-offer-use = Use the suggestion
 commit-suggestion-offer-dismiss = Keep what I typed
 commit-suggestion-off = Turn on AI help to suggest a message.
-commit-suggestion-off-settings = Settings
 commit-suggestion-nothing-staged = Stage a change first.
 commit-suggestion-failed = The commit message could not be suggested
 commit-suggestion-operation-blocked = { $operation }; suggest a message once it is resolved.

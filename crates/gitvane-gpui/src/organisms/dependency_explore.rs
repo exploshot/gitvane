@@ -60,7 +60,7 @@ fn usage_group(group: &UsageGroupView, on_action: &ActionHandler<DependencyActio
         .children((group.hidden > 0).then(|| {
             text_action(
                 dependencies_part_id(DEPENDENCIES_PART_USAGE, group.title),
-                SharedString::from(copy::dependency_usage_more(group.hidden)),
+                SharedString::from(copy::common_and_more_und_weitere(group.hidden)),
                 action_press(on_action, DependencyAction::ShowAllUsages),
             )
         }))
@@ -87,7 +87,7 @@ fn bump_plan(plan: &BumpPlanView, busy: bool, on_action: &ActionHandler<Dependen
                 .child(button(
                     ButtonKind::Ghost,
                     dependencies_part_id(DEPENDENCIES_PART_FIX, "cancel"),
-                    copy::CANCEL.as_str(),
+                    copy::COMMON_CANCEL.as_str(),
                     action_press_if(!busy, on_action, DependencyAction::DismissBump),
                 )),
         )
@@ -157,7 +157,7 @@ pub fn dependency_fix_dialog(fix: &FixView, on_action: &ActionHandler<Dependency
         .child(button(
             ButtonKind::Ghost,
             dependencies_part_id(DEPENDENCIES_PART_FIX, "close"),
-            copy::CANCEL.as_str(),
+            copy::COMMON_CANCEL.as_str(),
             action_press_if(!fix.busy, on_action, DependencyAction::DismissBump),
         ))
 }

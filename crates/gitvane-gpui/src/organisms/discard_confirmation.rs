@@ -88,7 +88,7 @@ pub fn consequence_confirmation(
         ids,
         text,
         consequence,
-        (ButtonKind::Secondary, copy::CANCEL.as_str(), None),
+        (ButtonKind::Secondary, copy::COMMON_CANCEL.as_str(), None),
         shortcut_enabled,
         on_confirm,
         on_cancel,

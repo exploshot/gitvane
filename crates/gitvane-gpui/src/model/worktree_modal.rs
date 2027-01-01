@@ -23,10 +23,10 @@ const BRANCH_PATH_REPLACEMENT: &str = "-";
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     pub enum WorktreeGroup {
-        Current => (copy::WORKTREE_GROUP_CURRENT.as_str(), "worktree-current"),
+        Current => (copy::COMMON_CURRENT.as_str(), "worktree-current"),
         Changes => (copy::WORKTREE_GROUP_CHANGES.as_str(), "worktree-changes"),
-        Clean => (copy::WORKTREE_GROUP_CLEAN.as_str(), "worktree-clean"),
-        Locked => (copy::WORKTREE_GROUP_LOCKED.as_str(), "worktree-locked"),
+        Clean => (copy::COMMON_CLEAN.as_str(), "worktree-clean"),
+        Locked => (copy::COMMON_LOCKED.as_str(), "worktree-locked"),
         Stale => (copy::WORKTREE_GROUP_STALE.as_str(), "worktree-stale"),
     }
     label: &'static str = 0;
@@ -389,7 +389,7 @@ impl WorktreeModalModel {
         };
         Ok(ManagementPlan {
             operation,
-            job: copy::JOB_ADDING_WORKTREE,
+            job: copy::COMMON_ADDING_WORKTREE,
             failure: copy::WORKTREE_ADD_FAILED,
         })
     }

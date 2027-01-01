@@ -80,7 +80,7 @@ impl AppShell {
             form.set_text(SourceField::Url, std::mem::take(&mut self.clone_address));
             match default_clone_folder(self.last_clone_folder.as_deref()) {
                 Ok(folder) => form.set_text(SourceField::Destination, folder),
-                Err(error) => self.report(copy::CLONE_TITLE, error, cx),
+                Err(error) => self.report(copy::COMMON_CLONE_A_REPOSITORY, error, cx),
             }
         }
         self.source_dialog = Some(form);
@@ -219,7 +219,7 @@ impl AppShell {
             cx,
             |shell, outcome, cx| {
                 if let Err(error) = outcome {
-                    shell.report(copy::SETTINGS_WRITE_FAILED, error, cx);
+                    shell.report(copy::COMMON_THE_SETTING_COULD_NOT_BE_SAVED, error, cx);
                 }
             },
         );

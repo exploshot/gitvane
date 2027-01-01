@@ -24,13 +24,13 @@ fn server_detail(server: &RepositoryServer) -> SharedString {
     let note = match server.state {
         SwitchState::Changed => Some(copy::SERVER_CHANGED.as_str()),
         SwitchState::Missing => Some(copy::SERVER_MISSING.as_str()),
-        SwitchState::Refused => Some(copy::SERVER_REFUSED.as_str()),
+        SwitchState::Refused => Some(copy::COMMON_NOT_USABLE.as_str()),
         SwitchState::On | SwitchState::Off => None,
     };
     let source = if server.from_file {
         copy::SERVER_SOURCE_FILE.as_str()
     } else {
-        copy::SERVER_SOURCE_SETTINGS.as_str()
+        copy::COMMON_THIS_REPOSITORYS_SETTINGS.as_str()
     };
     let shown = match note {
         Some(note) => note,
@@ -59,7 +59,7 @@ fn server_row(server: &RepositoryServer, on_action: &RulesHandler) -> AnyElement
         controls.push(
             text_action(
                 id("view"),
-                copy::SERVER_VIEW,
+                copy::COMMON_VIEW,
                 action_press(on_action, RulesAction::ViewServer(server.name.clone())),
             )
             .into_any_element(),
@@ -68,15 +68,15 @@ fn server_row(server: &RepositoryServer, on_action: &RulesHandler) -> AnyElement
     if !server.from_file {
         let edit = action_press(on_action, RulesAction::EditServer(server.name.clone()));
         let removal = RulesAction::Remove(Removal::Server(server.name.clone()));
-        controls.push(text_action(id("edit"), copy::SERVER_EDIT, edit).into_any_element());
+        controls.push(text_action(id("edit"), copy::COMMON_EDIT, edit).into_any_element());
         controls.push(
-            text_action(id("remove"), copy::SERVER_REMOVE, action_press(on_action, removal))
+            text_action(id("remove"), copy::COMMON_REMOVE, action_press(on_action, removal))
                 .into_any_element(),
         );
     }
     entry_row(
         &server.name,
-        copy::MCP_GROUP.as_str(),
+        copy::COMMON_MCP_SERVERS.as_str(),
         server_detail(server),
         (server_entry_id(&server.name, "row"), &copy::SERVER_SWITCH_ABOUT),
         controls,
@@ -91,8 +91,8 @@ pub(super) fn server_group(servers: &[RepositoryServer], on_action: &RulesHandle
     );
     let rows = servers.iter().map(|server| server_row(server, on_action)).collect();
     explained_group(
-        copy::MCP_GROUP.as_str(),
-        about(MCP_ABOUT_ID, copy::MCP_GROUP, &copy::MCP_ABOUT),
+        copy::COMMON_MCP_SERVERS.as_str(),
+        about(MCP_ABOUT_ID, copy::COMMON_MCP_SERVERS, &copy::MCP_ABOUT),
         Some(add.into_any_element()),
         listed(rows, copy::MCP_EMPTY.as_str(), MCP_EMPTY_SELECTOR),
     )
@@ -116,7 +116,7 @@ pub(super) fn server_dialog(
     let name = (!editor.existing).then(|| {
         explained_input(
             SERVER_NAME_ID,
-            copy::SERVER_NAME,
+            copy::COMMON_NAME,
             &copy::SERVER_NAME_ABOUT,
             input(SERVER_NAME_ID, &editor.name, ServerField::Name, on_action).autofocus(true),
         )
@@ -149,7 +149,7 @@ pub(super) fn server_dialog(
         .body(body)
         .cancel(
             on_action,
-            [SERVER_CANCEL_ID, copy::CANCEL.as_str()],
+            [SERVER_CANCEL_ID, copy::COMMON_CANCEL.as_str()],
             RulesAction::Dismiss,
             secondary_button(
                 SERVER_SAVE_ID,
@@ -166,7 +166,7 @@ pub(super) fn server_confirm(
     on_action: &RulesHandler,
 ) -> AnyElement {
     let on = server.state == SwitchState::On;
-    let label = if on { copy::SERVER_SWITCH_OFF } else { copy::SERVER_SWITCH_ON };
+    let label = if on { copy::COMMON_SWITCH_OFF } else { copy::COMMON_SWITCH_ON };
     let shown = server.launch.as_ref().map(|launch| {
         let warning =
             if launch.is_address() { copy::SERVER_ADDRESS_WARNING } else { copy::SERVER_WARNING };
@@ -183,7 +183,7 @@ pub(super) fn server_confirm(
         .body(div().flex().flex_col().child(section_title(server.name.clone())).children(shown))
         .cancel(
             on_action,
-            [SERVER_CLOSE_ID, copy::SKILL_CLOSE.as_str()],
+            [SERVER_CLOSE_ID, copy::COMMON_CLOSE.as_str()],
             RulesAction::Dismiss,
             secondary_button(
                 SERVER_SWITCH_ID,

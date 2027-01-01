@@ -17,8 +17,8 @@ use crate::molecules::label_actions_row;
 
 fn step_row(number: usize, step: &SetupStep, on_action: &ActionHandler<AgentSetupAction>) -> Div {
     let (label, tone) = match step.state {
-        SetupStepState::Checking => (copy::AGENT_SETUP_STEP_CHECKING, BadgeTone::Neutral),
-        SetupStepState::Unknown => (copy::AGENT_SETUP_STEP_UNKNOWN, BadgeTone::Neutral),
+        SetupStepState::Checking => (copy::COMMON_CHECKING, BadgeTone::Neutral),
+        SetupStepState::Unknown => (copy::COMMON_NOT_CHECKED, BadgeTone::Neutral),
         SetupStepState::Done => (copy::AGENT_SETUP_STEP_DONE, BadgeTone::Success),
         SetupStepState::Missing => (copy::AGENT_SETUP_STEP_TODO, BadgeTone::Warning),
     };
@@ -73,12 +73,12 @@ pub fn agent_setup_guide(
     let content = v_flex().child(title_row(can_check, explanation(repository_choice), on_action));
     match (choice_load, repository_choice) {
         (ChoiceLoad::Loading, _) => content.child(meta_text(copy::AGENT_SETUP_CHECKING)),
-        (ChoiceLoad::Failed, _) => content.child(meta_text(copy::AGENT_SETUP_STEP_UNKNOWN)),
+        (ChoiceLoad::Failed, _) => content.child(meta_text(copy::COMMON_NOT_CHECKED)),
         (ChoiceLoad::Loaded, Some(RepositoryAgentChoice::NotAllowed)) => {
-            let state = badge(copy::AGENT_SETUP_NOT_ALLOWED, BadgeTone::Warning);
+            let state = badge(copy::COMMON_NOT_ALLOWED, BadgeTone::Warning);
             content.child(label_actions_row(
                 AGENT_SETUP_DENIED_ID.into(),
-                copy::AGENT_SETUP_AGENTS,
+                copy::COMMON_AGENTS,
                 &copy::ABOUT_ROW_AGENT_DENIED,
                 [state.into_any_element()],
             ))

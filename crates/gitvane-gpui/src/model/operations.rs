@@ -64,7 +64,7 @@ impl OperationRefusal {
             Self::FirstStepFolds => copy::REFUSAL_FIRST_STEP_FOLDS,
             Self::BlankRewordMessage => copy::REFUSAL_BLANK_REWORD_MESSAGE,
             Self::ActionUnsupported => copy::REFUSAL_ACTION_UNSUPPORTED,
-            Self::EmptyName => copy::REFUSAL_EMPTY_NAME,
+            Self::EmptyName => copy::COMMON_ENTER_A_NAME_FIRST,
             Self::RootCommit => copy::REFUSAL_ROOT_REVERT,
             Self::InvalidMainline => copy::REFUSAL_INVALID_MAINLINE,
             Self::InvalidRebaseDate => copy::REFUSAL_INVALID_REBASE_DATE,
@@ -259,8 +259,8 @@ pub fn integration_commits_line(candidate: &BranchIntegrationCandidate) -> Strin
 pub fn integration_label(operation: BranchIntegrationOperation) -> ::texts::Text {
     match operation {
         BranchIntegrationOperation::FastForward => copy::INTEGRATION_FAST_FORWARD,
-        BranchIntegrationOperation::Merge => copy::INTEGRATION_MERGE,
-        BranchIntegrationOperation::Rebase => copy::INTEGRATION_REBASE,
+        BranchIntegrationOperation::Merge => copy::COMMON_MERGE_COMMIT,
+        BranchIntegrationOperation::Rebase => copy::COMMON_REBASE,
     }
 }
 

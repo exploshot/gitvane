@@ -73,7 +73,7 @@ fn inspector_actions(inspector: &StackInspector, on_action: &StackHandler) -> Di
                 .children(inspector.checkout.map(|action| {
                     stack_button(
                         STACK_INSPECTOR_CHECKOUT_ID,
-                        copy::STACK_ACTION_CHECKOUT,
+                        copy::COMMON_CHECK_OUT,
                         action_press(on_action, action),
                     )
                 }))

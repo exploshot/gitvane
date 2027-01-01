@@ -79,7 +79,7 @@ pub fn layer_dialog(
             ))
             .cancel(
                 on_action,
-                [LAYER_CANCEL_ID, copy::CANCEL.as_str()],
+                [LAYER_CANCEL_ID, copy::COMMON_CANCEL.as_str()],
                 LayerAction::Cancel,
                 button(
                     ButtonKind::Primary,

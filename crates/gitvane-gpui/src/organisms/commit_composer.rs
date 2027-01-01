@@ -63,7 +63,7 @@ fn suggestion_row(state: &CommitSuggestionState, handlers: CommitSuggestionHandl
     if !matches!(state.phase, AskPhase::Idle) {
         return row.child(muted_text(copy::COMMIT_SUGGESTION_RUNNING)).child(text_action(
             COMMIT_SUGGEST_CANCEL_ID,
-            copy::COMMIT_SUGGESTION_CANCEL,
+            copy::COMMON_CANCEL,
             press(move |event, window, cx| on_cancel(event, window, cx)),
         ));
     }
@@ -95,7 +95,7 @@ fn suggestion_row(state: &CommitSuggestionState, handlers: CommitSuggestionHandl
             .when(state.show_settings_link, |row| {
                 row.child(text_action(
                     COMMIT_SUGGEST_OFF_SETTINGS_ID,
-                    copy::COMMIT_SUGGESTION_OFF_SETTINGS,
+                    copy::COMMON_SETTINGS,
                     press(move |event, window, cx| on_off_settings(event, window, cx)),
                 ))
             })
@@ -268,7 +268,7 @@ pub fn commit_composer(
             copy::COMPOSER_AUTHOR_EDIT
         };
         let commit_label = match (props.committing, props.amend, props.staged) {
-            _ if props.unfinished.is_some() => SharedString::from(copy::OPS_CONTINUE),
+            _ if props.unfinished.is_some() => SharedString::from(copy::COMMON_CONTINUE),
             (true, _, _) => SharedString::from(copy::COMPOSER_COMMITTING),
             (false, true, _) => SharedString::from(copy::COMPOSER_AMEND),
             (false, false, 0) => SharedString::from(copy::COMPOSER_STAGE_TO_COMMIT),
@@ -367,7 +367,7 @@ pub fn commit_composer(
                     .child(muted_text(line).min_w_0())
                     .child(div().flex_shrink_0().child(text_action(
                         COMPOSER_SUGGESTION_ID,
-                        copy::COMPOSER_SUGGESTION_APPLY,
+                        copy::COMMON_APPLY,
                         press_if(!props.committing, move |event, window, cx| {
                             on_suggestion(event, window, cx)
                         }),

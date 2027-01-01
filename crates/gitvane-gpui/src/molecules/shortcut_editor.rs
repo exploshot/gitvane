@@ -49,13 +49,13 @@ fn shortcut_row(
         (
             SETTING_CONTROL_SHORTCUT_RESET,
             IconName::Undo2,
-            copy::SETTINGS_DEFAULT,
+            copy::COMMON_DEFAULT,
             ShortcutCommand::Rebind(entry.id, Rebinding::Reset),
         ),
         (
             SETTING_CONTROL_SHORTCUT_CLEAR,
             IconName::X,
-            copy::SETTINGS_SHORTCUT_CLEAR,
+            copy::COMMON_CLEAR,
             ShortcutCommand::Rebind(entry.id, Rebinding::Clear),
         ),
     ]
@@ -69,8 +69,7 @@ fn shortcut_row(
         )
         .into_any_element()
     });
-    let changed =
-        entry.changed.then(|| muted_text(copy::SETTINGS_SHORTCUT_CHANGED).into_any_element());
+    let changed = entry.changed.then(|| muted_text(copy::COMMON_CHANGED).into_any_element());
     label_actions_row(
         setting_entry_row_id(entry.id),
         entry.label,

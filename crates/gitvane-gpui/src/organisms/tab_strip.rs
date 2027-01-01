@@ -181,7 +181,7 @@ fn overflow(tabs: &[Tab], open: bool, on_action: &ActionHandler<ChromeAction>) -
 
 fn source_menu(open: bool, on_action: &ActionHandler<ChromeAction>) -> Option<AnyElement> {
     let rows = [
-        (SOURCE_REMOTE_ID, IconName::Server, copy::SOURCE_REMOTE, ChromeAction::OpenRemoteConnect),
+        (SOURCE_REMOTE_ID, IconName::Server, copy::COMMON_REMOTE, ChromeAction::OpenRemoteConnect),
         (
             SOURCE_CLONE_ID,
             IconName::FolderDown,
@@ -220,7 +220,7 @@ fn open_button(open: bool, opening: bool, on_action: &ActionHandler<ChromeAction
             .bg(rgb(palette.surface_raised))
             .type_primary()
             .child(icon(IconName::Folder, palette.text_secondary))
-            .child(copy::SOURCE_OPEN),
+            .child(copy::COMMON_OPEN_OEFFNEN),
         SOURCE_OPEN_ID,
         action_press_if(!opening, on_action, ChromeAction::OpenRepository),
     )
@@ -266,7 +266,7 @@ fn search_trigger(hint: Option<SharedString>) -> Stateful<Div> {
                 .type_primary()
                 .text_color(rgb(palette.text_secondary))
                 .child(icon(IconName::Search, palette.text_secondary))
-                .child(layout::flexible().truncate().child(copy::SEARCH_TRIGGER.as_str()))
+                .child(layout::flexible().truncate().child(copy::COMMON_SEARCH.as_str()))
                 .children(hint.map(|hint| {
                     div().flex_none().font_family(theme::MONO_FONT_FAMILY).child(hint)
                 })),
@@ -274,11 +274,11 @@ fn search_trigger(hint: Option<SharedString>) -> Stateful<Div> {
             press(|_, window, cx| window.dispatch_action(Box::new(OpenCommandPalette), cx)),
         ),
         Role::Button,
-        copy::SEARCH_TRIGGER.as_str(),
+        copy::COMMON_SEARCH.as_str(),
     )
     .when_some(shortcut, |trigger, shortcut| trigger.aria_keyshortcuts(shortcut))
     .debug_selector(|| SEARCH_TRIGGER_ID.to_owned())
-    .hint(copy::SEARCH_TRIGGER.as_str())
+    .hint(copy::COMMON_SEARCH.as_str())
 }
 
 pub fn tab_strip(

@@ -1,5 +1,3 @@
-no-repository = No repository open
-shortcuts-label = Shortcuts
 clean-tree = clean
 fetch-age-unavailable = Fetch time unavailable
 not-fetched-yet = Repository not fetched yet

@@ -23,8 +23,8 @@ fn edge_label(
         (Some(evidence), _) => truncated(evidence).into(),
         (None, MultiplanDependencyKind::Stack) => copy::MULTIPLAN_EDGE_STACK.into(),
         (None, MultiplanDependencyKind::Production) => copy::MULTIPLAN_EDGE_PRODUCTION.into(),
-        (None, MultiplanDependencyKind::Relates) => copy::MULTIPLAN_EDGE_RELATES.into(),
-        (None, MultiplanDependencyKind::MergeFirst) => copy::MULTIPLAN_EDGE_MERGE_FIRST.into(),
+        (None, MultiplanDependencyKind::Relates) => copy::COMMON_RELATED.into(),
+        (None, MultiplanDependencyKind::MergeFirst) => copy::COMMON_MUST_MERGE_FIRST.into(),
     };
     match (prs.get(edge.from_pr_id.as_str()), relates) {
         (Some(blocker), false)

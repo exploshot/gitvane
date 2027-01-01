@@ -46,12 +46,12 @@ const ROOT_PARENT_COUNT: usize = 0;
 const MERGE_PARENT_COUNT: usize = 1;
 const SINGLE_PARENT_COUNT: usize = 1;
 const NAME_STAGES: &[::texts::Text] = &[];
-const TAG_STAGES: &[::texts::Text] = &[copy::PROMPT_CREATE_TAG];
+const TAG_STAGES: &[::texts::Text] = &[copy::COMMON_TAG_NAME];
 const ANNOTATED_TAG_STAGES: &[::texts::Text] =
-    &[copy::PROMPT_CREATE_TAG, copy::PROMPT_TAG_ANNOTATION];
+    &[copy::COMMON_TAG_NAME, copy::PROMPT_TAG_ANNOTATION];
 const WORKTREE_STAGES: &[::texts::Text] = &[copy::PROMPT_WORKTREE_NAME, copy::PROMPT_WORKTREE_PATH];
 const COMPARE_STAGES: &[::texts::Text] = &[copy::PROMPT_COMPARE_TARGET];
-const EDIT_MESSAGE_STAGES: &[::texts::Text] = &[copy::PROMPT_EDIT_MESSAGE];
+const EDIT_MESSAGE_STAGES: &[::texts::Text] = &[copy::COMMON_COMMIT_MESSAGE];
 const PASTE_PATCH_STAGES: &[::texts::Text] = &[copy::PROMPT_PASTE_PATCH];
 const RENAME_STAGES: &[::texts::Text] = &[copy::PROMPT_RENAME];
 const UPSTREAM_STAGES: &[::texts::Text] = &[copy::PROMPT_SET_UPSTREAM];
@@ -316,7 +316,7 @@ pub struct FolderDeletion {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum ContextCommand {
-        Checkout => (copy::MENU_CHECKOUT.as_str(), "checkout"),
+        Checkout => (copy::COMMON_CHECKOUT.as_str(), "checkout"),
         CheckoutCommit => (copy::MENU_CHECKOUT_COMMIT.as_str(), "checkout-commit"),
         Merge => (copy::MENU_MERGE_INTO_CURRENT.as_str(), "merge"),
         MergeFastForwardOnly => (
@@ -324,14 +324,14 @@ super::enum_metadata! {
             "merge-ff-only",
         ),
         Rebase => (copy::MENU_REBASE_CURRENT_ONTO.as_str(), "rebase"),
-        Rename => (copy::MENU_RENAME_BRANCH.as_str(), "rename"),
+        Rename => (copy::COMMON_RENAME_BRANCH.as_str(), "rename"),
         Delete => (copy::MENU_DELETE_BRANCH.as_str(), "delete"),
         DeleteRemote => (copy::MENU_DELETE_REMOTE_BRANCH.as_str(), "delete-remote"),
-        DeleteTag => (copy::MENU_DELETE_TAG.as_str(), "delete-tag"),
+        DeleteTag => (copy::COMMON_DELETE_TAG.as_str(), "delete-tag"),
         SetUpstream => (copy::MENU_SET_UPSTREAM.as_str(), "set-upstream"),
-        Push => (copy::MENU_PUSH.as_str(), "push"),
+        Push => (copy::COMMON_PUSH.as_str(), "push"),
         PushTag => (copy::MENU_PUSH_TAG.as_str(), "push-tag"),
-        Pull => (copy::MENU_PULL.as_str(), "pull"),
+        Pull => (copy::COMMON_PULL.as_str(), "pull"),
         CreateTag => (copy::MENU_CREATE_TAG.as_str(), "create-tag"),
         CreateAnnotatedTag => (
             copy::MENU_CREATE_ANNOTATED_TAG.as_str(),
@@ -340,19 +340,19 @@ super::enum_metadata! {
         CreateWorktree => (copy::MENU_CREATE_WORKTREE.as_str(), "create-worktree"),
         EditMessage => (copy::MENU_EDIT_MESSAGE.as_str(), "edit-message"),
         DropCommit => (copy::MENU_DROP_COMMIT.as_str(), "drop-commit"),
-        MoveDown => (copy::MENU_MOVE_DOWN.as_str(), "move-down"),
-        MoveUp => (copy::MENU_MOVE_UP.as_str(), "move-up"),
+        MoveDown => (copy::COMMON_MOVE_COMMIT_DOWN.as_str(), "move-down"),
+        MoveUp => (copy::COMMON_MOVE_COMMIT_UP.as_str(), "move-up"),
         CreateBranch => (copy::MENU_CREATE_BRANCH.as_str(), "create-branch"),
-        CopyName => (copy::MENU_COPY_NAME.as_str(), "copy-name"),
+        CopyName => (copy::COMMON_COPY_NAME.as_str(), "copy-name"),
         CopySha => (copy::MENU_COPY_SHA.as_str(), "copy-sha"),
         Revert => (copy::MENU_REVERT.as_str(), "revert"),
         ResetCurrent => (copy::MENU_RESET_CURRENT.as_str(), "reset-current"),
         ResetSoft => (copy::MENU_RESET_SOFT.as_str(), "reset-soft"),
         ResetMixed => (copy::MENU_RESET_MIXED.as_str(), "reset-mixed"),
         ResetHard => (copy::MENU_RESET_HARD.as_str(), "reset-hard"),
-        ApplyStash => (copy::MENU_APPLY_STASH.as_str(), "apply-stash"),
-        PopStash => (copy::MENU_POP_STASH.as_str(), "pop-stash"),
-        DropStash => (copy::MENU_DROP_STASH.as_str(), "drop-stash"),
+        ApplyStash => (copy::COMMON_APPLY_STASH.as_str(), "apply-stash"),
+        PopStash => (copy::COMMON_POP_STASH.as_str(), "pop-stash"),
+        DropStash => (copy::COMMON_DROP_STASH.as_str(), "drop-stash"),
         OpenDiff => (copy::MENU_OPEN_DIFF.as_str(), "open-diff"),
         CopyPath => (copy::MENU_COPY_PATH.as_str(), "copy-path"),
         OpenDefault => (copy::MENU_OPEN_DEFAULT.as_str(), "open-default"),
@@ -365,14 +365,14 @@ super::enum_metadata! {
         SelectCommit => (copy::MENU_SELECT_COMMIT.as_str(), "select-commit"),
         Bisect => (copy::BISECT_COMMIT_MENU_ACTION.as_str(), "bisect"),
         CiRuns => (copy::CI_COMMIT_MENU_ACTION.as_str(), "ci-runs"),
-        Explain => (copy::MENU_EXPLAIN.as_str(), "explain"),
+        Explain => (copy::COMMON_EXPLAIN.as_str(), "explain"),
         CherryPick => (copy::OPS_CHERRY_PICK.as_str(), "cherry-pick"),
         RebaseFromHere => (copy::MENU_REBASE_FROM_HERE.as_str(), "rebase-from-here"),
         CompareWorkdir => (copy::MENU_COMPARE_WORKDIR.as_str(), "compare-workdir"),
         PinToLeft => (copy::MENU_PIN_TO_LEFT.as_str(), "pin-to-left"),
         UnpinFromLeft => (copy::MENU_UNPIN_FROM_LEFT.as_str(), "unpin-from-left"),
-        HideRef => (copy::MENU_HIDE_REF.as_str(), "hide-ref"),
-        ShowRef => (copy::MENU_SHOW_REF.as_str(), "show-ref"),
+        HideRef => (copy::COMMON_HIDE.as_str(), "hide-ref"),
+        ShowRef => (copy::COMMON_SHOW_IN_GRAPH.as_str(), "show-ref"),
         SoloRef => (copy::MENU_SOLO_REF.as_str(), "solo-ref"),
         UnsoloRef => (copy::MENU_UNSOLO_REF.as_str(), "unsolo-ref"),
         ApplyPatch => (copy::MENU_APPLY_PATCH.as_str(), "apply-patch"),
@@ -391,7 +391,7 @@ super::enum_metadata! {
         InspectWorktree => (copy::MENU_INSPECT_WORKTREE.as_str(), "inspect-worktree"),
         OpenWorktreeTab => (copy::MENU_OPEN_WORKTREE_TAB.as_str(), "open-worktree-tab"),
         OpenWorktreeTerminal => (
-            copy::MENU_OPEN_WORKTREE_TERMINAL.as_str(),
+            copy::COMMON_OPEN_TERMINAL.as_str(),
             "open-worktree-terminal",
         ),
         RemoveWorktree => (copy::MENU_REMOVE_WORKTREE.as_str(), "remove-worktree"),
@@ -403,20 +403,20 @@ super::enum_metadata! {
         UnlockWorktree => (copy::WORKTREE_UNLOCK.as_str(), "unlock-worktree"),
         CompareWorktree => (copy::MENU_COMPARE_WORKTREE.as_str(), "compare-worktree"),
         RunAgentHere => (copy::MENU_RUN_AGENT_HERE.as_str(), "run-agent-here"),
-        StageFile => (copy::MENU_STAGE_FILE.as_str(), "stage-file"),
-        UnstageFile => (copy::MENU_UNSTAGE_FILE.as_str(), "unstage-file"),
-        RestoreFile => (copy::MENU_RESTORE_FILE.as_str(), "restore-file"),
+        StageFile => (copy::COMMON_STAGE.as_str(), "stage-file"),
+        UnstageFile => (copy::COMMON_UNSTAGE.as_str(), "unstage-file"),
+        RestoreFile => (copy::COMMON_RESTORE.as_str(), "restore-file"),
         StashFiles => (copy::MENU_STASH_FILES.as_str(), "stash-files"),
         StashUntrackedFiles => (
             copy::MENU_STASH_UNTRACKED_FILES.as_str(),
             "stash-untracked-files",
         ),
         IgnoreFile => (copy::MENU_IGNORE_FILE.as_str(), "ignore-file"),
-        OpenSettings => (copy::REPOSITORY_SETTINGS.as_str(), "open-settings"),
+        OpenSettings => (copy::COMMON_SETTINGS.as_str(), "open-settings"),
         OpenRelease => (copy::PALETTE_ACTION_RELEASE.as_str(), "open-release"),
-        ExpandAllFolders => (copy::MENU_EXPAND_ALL_FOLDERS.as_str(), "expand-all-folders"),
+        ExpandAllFolders => (copy::COMMON_EXPAND_ALL.as_str(), "expand-all-folders"),
         CollapseAllFolders => (
-            copy::MENU_COLLAPSE_ALL_FOLDERS.as_str(),
+            copy::COMMON_COLLAPSE_ALL.as_str(),
             "collapse-all-folders",
         ),
         CopyFolderPrefix => (copy::MENU_COPY_FOLDER_PREFIX.as_str(), "copy-folder-prefix"),
@@ -428,14 +428,14 @@ super::enum_metadata! {
             copy::MENU_DELETE_FOLDER_REMOTE_BRANCHES.as_str(),
             "delete-folder-remote-branches",
         ),
-        FetchRemote => (copy::MENU_FETCH_REMOTE.as_str(), "fetch-remote"),
+        FetchRemote => (copy::COMMON_FETCH.as_str(), "fetch-remote"),
         CopyRemoteUrl => (copy::MENU_COPY_REMOTE_URL.as_str(), "copy-remote-url"),
-        EditRemote => (copy::MENU_EDIT_REMOTE.as_str(), "edit-remote"),
+        EditRemote => (copy::COMMON_EDIT_REMOTE.as_str(), "edit-remote"),
         RemoveRemote => (copy::MENU_REMOVE_REMOTE.as_str(), "remove-remote"),
-        SavedEdit => (copy::SAVED_EDIT.as_str(), "saved-edit"),
+        SavedEdit => (copy::COMMON_EDIT.as_str(), "saved-edit"),
         SavedMoveUp => (copy::MODEL_ACTION_MOVE_UP.as_str(), "saved-move-up"),
         SavedMoveDown => (copy::MODEL_ACTION_MOVE_DOWN.as_str(), "saved-move-down"),
-        SavedDelete => (copy::SAVED_DELETE.as_str(), "saved-delete"),
+        SavedDelete => (copy::COMMON_DELETE.as_str(), "saved-delete"),
         AddNote => (copy::MENU_ADD_NOTE.as_str(), "add-note"),
         FileNotes => (copy::MENU_FILE_NOTES.as_str(), "file-notes"),
         ToggleSection(kind: RefSectionKind) => (kind.title(), kind.slug()),
@@ -539,12 +539,14 @@ impl ContextCommand {
     fn job(self) -> Option<(::texts::Text, ::texts::Text)> {
         match self {
             Self::Rename => Some((copy::JOB_CONTEXT_RENAME, copy::RENAME_FAILED)),
-            Self::Delete | Self::DeleteTag => Some((copy::JOB_CONTEXT_DELETE, copy::DELETE_FAILED)),
+            Self::Delete | Self::DeleteTag => {
+                Some((copy::JOB_CONTEXT_DELETE, copy::COMMON_COULD_NOT_DELETE))
+            }
             Self::SetUpstream => Some((copy::JOB_CONTEXT_UPSTREAM, copy::UPSTREAM_FAILED)),
             Self::CreateTag | Self::CreateAnnotatedTag => {
                 Some((copy::JOB_CONTEXT_TAG, copy::TAG_FAILED))
             }
-            Self::CreateWorktree => Some((copy::JOB_CONTEXT_WORKTREE, copy::WORKTREE_ADD_FAILED)),
+            Self::CreateWorktree => Some((copy::COMMON_ADDING_WORKTREE, copy::WORKTREE_ADD_FAILED)),
             Self::EditMessage | Self::DropCommit | Self::MoveUp | Self::MoveDown => {
                 Some((copy::JOB_CONTEXT_HISTORY_EDIT, copy::HISTORY_EDIT_FAILED))
             }
@@ -2070,7 +2072,7 @@ impl ContextMenu {
                 _ if remote_tag => copy::TAG_DELETE_AT_REMOTE_WARNING.as_str(),
                 _ => confirm.command.warning()?,
             },
-            confirm: copy::CONFIRM_ACTION.as_str(),
+            confirm: copy::COMMON_CONFIRM.as_str(),
             subject,
         })
     }

@@ -1,12 +1,9 @@
 source-save = Save file
 source-cancel = Cancel editing
-source-dirty = Unsaved changes
-source-saving = Saving…
 source-reload = Discard my edits and reload
 source-placeholder = Empty file
 job-opening-file = Opening file
 job-saving-file = Saving file
-source-open-failed = Could not open the file
 source-save-failed = Could not save the file; your text is kept
 source-unavailable = This file cannot be edited
 source-missing = This file is no longer present in the working tree.

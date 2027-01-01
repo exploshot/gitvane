@@ -160,7 +160,7 @@ pub fn agent_bus_panel(
             )
         }))
         .child(titled_section(
-            copy::AGENT_BUS_CONVERSATION,
+            copy::COMMON_CONVERSATION,
             older,
             model.threads().iter().map(|thread| thread_rows(mailboxes, thread)),
             copy::AGENT_BUS_EMPTY,
@@ -175,7 +175,7 @@ pub fn agent_bus_panel(
         .children(snapshot.is_some_and(|snapshot| snapshot.more_held).then(|| {
             secondary_button(
                 AGENT_BUS_HELD_MORE_ID,
-                copy::AGENT_RUNS_LOAD_MORE,
+                copy::COMMON_LOAD_MORE,
                 action_click(on_action, ChannelAction::LoadMore(BusList::Held)),
             )
         }));
@@ -184,7 +184,7 @@ pub fn agent_bus_panel(
             button(
                 ButtonKind::Primary,
                 AGENT_BUS_STEER_SEND_ID,
-                copy::AGENT_BUS_STEER_SEND,
+                copy::COMMON_SEND,
                 action_press_if(model.draft_ready(), on_action, ChannelAction::SendSteer),
             ),
         );

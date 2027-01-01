@@ -393,9 +393,11 @@ impl RepositoryView {
                     view.settings.set_agent_choice(choice);
                     view.load_review_settings(cx);
                 }
-                Err(error) => {
-                    view.report_operation_error(copy::AGENT_ACCESS_SAVE_FAILED, &error, cx)
-                }
+                Err(error) => view.report_operation_error(
+                    copy::COMMON_THE_SETTING_COULD_NOT_BE_SAVED,
+                    &error,
+                    cx,
+                ),
             }
             cx.notify();
         });

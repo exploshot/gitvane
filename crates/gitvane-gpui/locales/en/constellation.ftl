@@ -1,6 +1,5 @@
 job-loading-constellation = Analysing the review
 constellation-load-failed = Could not load the review analysis
-review-mode-files = Files
 review-mode-constellation = Constellation
 constellation-fit = Fit to content
 canvas-zoom-reset = Reset zoom to 100%
@@ -13,13 +12,10 @@ constellation-failed = The review analysis could not be prepared
 constellation-analyse = Analyse
 constellation-unlinked = No local repository is linked to this pull request's repository
 constellation-unlinked-detail = Open the repository once so it can be linked, then analyse again
-constellation-open-repository = Open repository
-constellation-retry = Try again
 constellation-failed-detail = Refresh the review to try again
 constellation-reviewed-expand = ▸ Expand
 constellation-fold-open = ▾ Collapse
 constellation-hunk-collapse = ▴ Show fewer lines
-constellation-note-pending = Pending
 constellation-linked = {$hunks ->
     [one] {$hunks} linked hunk
    *[other] {$hunks} linked hunks
@@ -29,15 +25,12 @@ fit-found-in-code = found in the code
 fit-this-side = This side
 fit-loading = Reading how the changes fit together
 fit-no-changes = No changes to show
-fit-close = Close
 fit-failed = Could not show how the changes fit together
 fit-working-folder = Working folder
 fit-save-failed = The suggestions could not be kept
 fit-ask = Ask the AI help
 fit-asking = Asking the AI help what else belongs together
 fit-ask-failed = Could not get suggestions
-fit-confirm = Confirm
-fit-remove = Remove
 fit-open-first = Open first place
 fit-open-second = Open second place
 fit-said-by-agent = said by the agent

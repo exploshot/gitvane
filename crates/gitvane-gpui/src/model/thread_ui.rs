@@ -422,7 +422,7 @@ impl ThreadCompose {
             ThreadComposeKind::Reply { .. } => copy::THREAD_REPLY_TITLE,
             ThreadComposeKind::Edit { .. } => copy::THREAD_EDIT_TITLE,
             ThreadComposeKind::NewThread { .. } => copy::THREAD_NEW_TITLE,
-            ThreadComposeKind::Conversation => copy::THREAD_CONVERSATION_TITLE,
+            ThreadComposeKind::Conversation => copy::COMMON_COMMENT_ON_THE_PULL_REQUEST,
             ThreadComposeKind::EditPending => copy::THREAD_PENDING_EDIT_TITLE,
             ThreadComposeKind::DismissReview { .. } => copy::THREAD_DISMISS_TITLE,
         }
@@ -432,11 +432,9 @@ impl ThreadCompose {
         match self.kind {
             ThreadComposeKind::Reply { .. }
             | ThreadComposeKind::NewThread { .. }
-            | ThreadComposeKind::Conversation => copy::THREAD_COMPOSE_SEND,
-            ThreadComposeKind::Edit { .. } | ThreadComposeKind::EditPending => {
-                copy::THREAD_COMPOSE_SAVE
-            }
-            ThreadComposeKind::DismissReview { .. } => copy::THREAD_DISMISS_CONFIRM,
+            | ThreadComposeKind::Conversation => copy::COMMON_SEND,
+            ThreadComposeKind::Edit { .. } | ThreadComposeKind::EditPending => copy::COMMON_SAVE,
+            ThreadComposeKind::DismissReview { .. } => copy::COMMON_DISMISS,
         }
     }
 

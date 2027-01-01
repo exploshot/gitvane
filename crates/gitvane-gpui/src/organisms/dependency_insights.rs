@@ -93,7 +93,7 @@ fn list(props: &DependencyInventoryPanel, on_action: &ActionHandler<DependencyAc
         .when(props.view.filtered, |empty| {
             empty.child(secondary_button(
                 DEPENDENCIES_EMPTY_CLEAR_ID,
-                copy::DEPENDENCY_CLEAR_FILTERS,
+                copy::COMMON_CLEAR_FILTERS,
                 action_click(on_action, DependencyAction::ClearFilters),
             ))
         }),
@@ -246,7 +246,7 @@ pub fn dependency_inventory_panel(
             [false, true],
             view.tree_mode,
             |index| dependencies_part_id(LIST_MODE, index),
-            |tree| if tree { copy::DEPENDENCY_VIEW_TREE } else { copy::DEPENDENCY_VIEW_TABLE },
+            |tree| if tree { copy::COMMON_TREE } else { copy::COMMON_TABLE },
             DependencyAction::SetTreeMode,
             on_action,
         )

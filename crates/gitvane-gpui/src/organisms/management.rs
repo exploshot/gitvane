@@ -102,7 +102,7 @@ pub fn manage_modal(
         .header_extra(badges)
         .close(
             on_action,
-            [MANAGEMENT_CLOSE_ID, copy::MANAGE_CLOSE.as_str()],
+            [MANAGEMENT_CLOSE_ID, copy::COMMON_CLOSE.as_str()],
             ManagementAction::Close,
         )
         .body(body)
@@ -144,7 +144,7 @@ pub fn management_dialog(
         .body(v_flex().children(form_fields(&form, on_action, on_edit)))
         .cancel(
             on_action,
-            [MANAGEMENT_CANCEL_ID, copy::CANCEL.as_str()],
+            [MANAGEMENT_CANCEL_ID, copy::COMMON_CANCEL.as_str()],
             ManagementAction::CloseForm,
             secondary_button(
                 MANAGEMENT_SUBMIT_ID,
@@ -166,7 +166,7 @@ fn section_actions(tab: ManagementTab, on_action: &ManagementHandler) -> Vec<Sta
             ),
             action(
                 MANAGEMENT_REFRESH_ID,
-                copy::MANAGEMENT_REFRESH,
+                copy::COMMON_REFRESH,
                 ManagementAction::RefreshSubmodules,
             ),
         ],
@@ -223,12 +223,12 @@ fn health_line(label: SharedString, status: SharedString, numbers: [SharedString
 
 fn health_header() -> Div {
     health_line(
-        copy::COLUMN_BRANCH.into(),
-        copy::HEALTH_COLUMN_STATUS.into(),
+        copy::COMMON_BRANCH.into(),
+        copy::COMMON_STATUS.into(),
         [
             copy::HEALTH_COLUMN_AGE.into(),
-            copy::HEALTH_COLUMN_AHEAD.into(),
-            copy::HEALTH_COLUMN_BEHIND.into(),
+            copy::COMMON_AHEAD.into(),
+            copy::COMMON_BEHIND.into(),
             copy::HEALTH_COLUMN_DEBT.into(),
         ],
     )
@@ -413,7 +413,7 @@ pub fn confirmation_card(
         DISCARD_CONFIRMATION,
         text,
         consequence,
-        (ButtonKind::Danger, copy::CANCEL.as_str(), None),
+        (ButtonKind::Danger, copy::COMMON_CANCEL.as_str(), None),
         true,
         on_confirm,
         on_cancel,
@@ -435,7 +435,7 @@ pub fn issue_branch_panel(
         ISSUE_BRANCH_CONFIRMATION,
         text,
         &ConsequenceView::none(),
-        (ButtonKind::Primary, copy::CANCEL.as_str(), alternative),
+        (ButtonKind::Primary, copy::COMMON_CANCEL.as_str(), alternative),
         true,
         on_confirm,
         on_cancel,

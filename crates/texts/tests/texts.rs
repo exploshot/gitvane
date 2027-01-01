@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -209,4 +210,28 @@ fn a_sentence_has_its_own_note_before_the_code() {
     let full = error_note("validation", refused, "the disk is full");
     assert_eq!(full, "Die Festplatte ist voll.");
     assert_eq!(error_note("tag_exists", refused, "unknown"), "Den Tag gibt es bereits.");
+}
+
+fn messages(root: &str, language: &str) -> BTreeMap<String, String> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(root).join(language);
+    fs::read_dir(folder)
+        .unwrap()
+        .flat_map(|entry| parse(&fs::read_to_string(entry.unwrap().path()).unwrap()).unwrap())
+        .map(|(key, message)| (key, format!("{message:?}")))
+        .collect()
+}
+
+#[test]
+fn no_two_keys_carry_the_same_text_in_both_languages() {
+    for root in LOCALE_ROOTS {
+        let (english, german) = (messages(root, "en"), messages(root, "de"));
+        assert!(!english.is_empty(), "{root}");
+        let mut keys: BTreeMap<(&String, Option<&String>), Vec<&String>> = BTreeMap::new();
+        for (key, text) in english.iter().filter(|(key, _)| !key.contains('.')) {
+            keys.entry((text, german.get(key))).or_default().push(key);
+        }
+        keys.retain(|_, same| same.len() > 1);
+        let same: Vec<_> = keys.into_values().collect();
+        assert!(same.is_empty(), "{root}: one key is enough for each of {same:?}");
+    }
 }

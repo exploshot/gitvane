@@ -1,6 +1,4 @@
-use super::{
-    REPO_SETTINGS_PROVIDER_FORGEJO, REPO_SETTINGS_PROVIDER_GITHUB, REPO_SETTINGS_PROVIDER_GITLAB,
-};
+use super::{COMMON_FORGEJO, COMMON_GITHUB, COMMON_GITLAB};
 
 use shared_errors::PullRequestStartRejection;
 use shared_types::provider::ProviderKind;
@@ -11,9 +9,9 @@ pub fn pr_action_subject(reference: &str, title: &str) -> String {
 
 pub fn provider_label(kind: ProviderKind) -> ::texts::Text {
     match kind {
-        ProviderKind::GitHub => REPO_SETTINGS_PROVIDER_GITHUB,
-        ProviderKind::GitLab => REPO_SETTINGS_PROVIDER_GITLAB,
-        ProviderKind::Forgejo => REPO_SETTINGS_PROVIDER_FORGEJO,
+        ProviderKind::GitHub => COMMON_GITHUB,
+        ProviderKind::GitLab => COMMON_GITLAB,
+        ProviderKind::Forgejo => COMMON_FORGEJO,
     }
 }
 

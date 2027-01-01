@@ -495,7 +495,7 @@ fn gitvane_state_label(state: GitVaneConnectionState) -> ::texts::Text {
         GitVaneConnectionState::Pending => copy::ACCOUNT_GITVANE_PENDING,
         GitVaneConnectionState::Connected => copy::ACCOUNT_GITVANE_CONNECTED,
         GitVaneConnectionState::Revoked => copy::ACCOUNT_GITVANE_REVOKED,
-        GitVaneConnectionState::Denied => copy::ACCOUNT_GITVANE_DENIED,
+        GitVaneConnectionState::Denied => copy::COMMON_DENIED,
         GitVaneConnectionState::Expired => copy::ACCOUNT_GITVANE_EXPIRED,
         GitVaneConnectionState::Cancelled => copy::ACCOUNT_GITVANE_CANCELLED,
     }
@@ -522,7 +522,7 @@ fn announce_enrollment(enrollment: &GitVaneEnrollment) -> Result<(), Failure> {
     let mut stderr = std::io::stderr();
     let prompt = format!(
         "{}\n{}\n",
-        copy::account_announce_enrollment(&enrollment.verification_url, &enrollment.user_code),
+        copy::common_open_and_enter_code(&enrollment.verification_url, &enrollment.user_code),
         texts::copy::ACCOUNT_INVITE_ONLY
     );
     stderr
@@ -952,7 +952,7 @@ fn sign_in_text(status: &ProviderSignInStatus) -> String {
     let mut text =
         format!("{}  {}  {}\n", status.attempt_id, status.kind, texts::words(&status.state));
     if let (Some(url), Some(code)) = (&status.verification_url, &status.user_code) {
-        text.push_str(&format!("{}\n", copy::account_open_enter_code(url, code)));
+        text.push_str(&format!("{}\n", copy::common_open_and_enter_code(url, code)));
     }
     if let Some(account) = &status.account {
         let connected = copy::account_connected_as(account.kind, &account.login);

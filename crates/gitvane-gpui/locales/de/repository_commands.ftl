@@ -1,6 +1,3 @@
-command-fetch = Fetch
-command-pull = Pull
-command-push = Push
 job-fetching = Fetch läuft
 job-automatic-fetching = Automatischer Fetch läuft
 job-pulling = Pull läuft
@@ -20,13 +17,11 @@ command-options-unavailable = Die Optionen für Fetch, Pull und Push sind noch n
 command-no-branch-pull = Checke vor dem Pull einen lokalen Branch aus
 command-no-branch-push = Checke vor dem Push einen lokalen Branch aus
 command-no-remote = Kein Remote eingerichtet. Wähle eines in den Optionen
-command-remote-label = Remote
 command-prune-label = Gelöschte Remote-Refs entfernen
 command-tags-label = Tags herunterladen
 command-no-verify-label = Pre-Push-Hook überspringen
 command-last-pull = Letzter Pull
 command-policy-label = Beim Pull
-policy-fast-forward-only = Nur Fast-Forward
 policy-merge = Änderungen des Upstreams mergen
 policy-rebase = Lokale Commits rebasen
 fetch-hint = Lädt neue Commits und Refs herunter, ohne deine Branches zu ändern.
@@ -72,15 +67,11 @@ compare-needs-revisions = Gib beide Revisionen zum Vergleichen ein
 compare-revision-too-long = Diese Revision ist zu lang
 compare-needs-commit = Wähle einen Commit, der mit dem aktuellen HEAD verglichen wird
 menu-delete-branch = Branch löschen…
-view-history = Verlauf
 view-menu = Weitere Ansichten des Repositories
 view-prs = PRs
 switch-repository = Repository wechseln
 switcher-checkout = Branch auschecken
 branch-switcher-hint = Lokale Branches · ist ein Branch in einem Worktree offen, öffnet sich dieser.
-remotes-switcher-tooltip = Remotes
-branch-detached = losgelöst
-branches-label = Branches
 no-remotes = Keine Remotes
 no-branches = Keine Branches
 rejected-push-title = Der Push braucht deine Aufmerksamkeit
@@ -99,7 +90,6 @@ rejected-push-no-target = Pull ist nicht verfügbar: Der Remote-Branch und der C
 rejected-push-unsupported = Bei diesem Anbieter lässt sich der Schutz von Branches nicht prüfen
 rejected-push-pull-with = Pullen mit
 rejected-push-merge = Merge
-rejected-push-rebase = Rebase
 rejected-push-remote-changed = Der Remote-Branch hat sich noch einmal geändert. Sieh dir die neuen Commits an, bevor du es erneut versuchst.
 rejected-push-ff-only = In Git ist pull.ff=only eingestellt. Auseinandergelaufene Branches lassen sich damit nicht pullen.
 command-unshallow = Ganzen Verlauf holen
@@ -148,10 +138,6 @@ rejected-push-loss-at-least = { $count ->
 }
 rejected-push-older = Ältere Commits fehlen hier: hole zuerst den ganzen Verlauf.
 commits-over-limit = mehr als { $limit } Commits
-commits-counted = { $count ->
-    [one] { $count } Commit
-   *[other] { $count } Commits
-}
 rejected-push-commit-lost = { $oid }  { $subject } · { $author } · ginge verloren
 rejected-push-default = { $branch } ist der Standard-Branch auf { $remote }. Nutze stattdessen einen Pull Request.
 rejected-push-unprotected-unknown = GitVane konnte nicht prüfen, ob dieser Branch geschützt ist: { $reason }

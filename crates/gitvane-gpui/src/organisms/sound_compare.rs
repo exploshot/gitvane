@@ -93,7 +93,7 @@ fn controls(
     let sources =
         [BEFORE_SIDE, AFTER_SIDE].map(|side| sides[side].as_ref().map(|r| Arc::clone(&r.samples)));
     let play = deck.clone();
-    let label = if playing { copy::SOUND_PAUSE } else { copy::SOUND_PLAY };
+    let label = if playing { copy::COMMON_PAUSE } else { copy::SOUND_PLAY };
     let mut row = h_flex().gap_2().items_center().child(button(
         ButtonKind::Secondary,
         "sound-play",
@@ -104,8 +104,8 @@ fn controls(
     ));
     if let [Some(before), Some(after)] = sides {
         for (index, id, label) in [
-            (BEFORE_SIDE, "sound-before", copy::IMAGE_BEFORE),
-            (AFTER_SIDE, "sound-after", copy::IMAGE_AFTER),
+            (BEFORE_SIDE, "sound-before", copy::COMMON_BEFORE),
+            (AFTER_SIDE, "sound-after", copy::COMMON_AFTER),
         ] {
             let listen = deck.clone();
             row = row.child(mode_pill(id, label, !difference && side == index, move |_, _, cx| {
@@ -146,14 +146,14 @@ impl RenderOnce for SoundCompare {
                 .child(picture_strip(&picture, 1.0)),
             None => arrange
                 .child(side_strip(
-                    copy::IMAGE_BEFORE.as_str(),
+                    copy::COMMON_BEFORE.as_str(),
                     self.before.as_ref(),
                     self.before_lfs.as_ref(),
                     lfs_download_id(&format!("{}-before", self.key)),
                     longest,
                 ))
                 .child(side_strip(
-                    copy::IMAGE_AFTER.as_str(),
+                    copy::COMMON_AFTER.as_str(),
                     self.after.as_ref(),
                     self.after_lfs.as_ref(),
                     lfs_download_id(&format!("{}-after", self.key)),

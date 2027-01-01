@@ -3,7 +3,6 @@ space-group-spaces = Spaces
 space-group-elsewhere = Other spaces
 space-none = No space yet
 space-unavailable = Not available here
-space-account-title = GitVane account
 space-fingerprint-title = Fingerprint of this device
 space-open-accounts = Open accounts
 space-open-page = Open team space
@@ -21,10 +20,8 @@ space-version-taken = took the version of the space
 space-drop-trust = Drop manual trust
 space-trusted-line = Still trusted manually
 space-removed-member = removed member
-space-retry = Try again
 space-mark-seen = Mark as seen
 space-badge-yours = Yours
-space-link-group = Team space
 space-link = Link to a space
 space-link-open = Link repository
 space-link-linked = Already linked
@@ -67,14 +64,11 @@ space-devices = {$devices ->
    *[other] {$devices} devices
 }
 space-code-index-label = Share code index
-space-code-index-off = Off
-space-code-index-on = On
 space-code-index-unavailable = Not available on this server
 code-share-failed = The code index could not be shared
 space-device-name-label = Name of this device
 space-device-name-placeholder = Work laptop
 space-continue = Continue
-space-done = Done
 space-code-placeholder = Paste the code
 space-compared = I compared the fingerprint over another channel and it is the same
 space-no-new-code = Continue without a new code
@@ -129,11 +123,9 @@ space-unsaved-entries = { $count ->
    *[other] { $count } entries were removed from the space without being in the copy that replaced them. This device sends their content again
 }
 space-same-member-device = Another device of the member with { $device }
-space-state-waiting = Waiting
 space-state-synced = Synced
 space-state-busy = Busy
 space-state-failed = Error
-space-role-member = Member
 space-recovery-code-set = recovery code set
 space-recovery-code-none = no recovery code
 space-summary-devices = Devices: { $count }

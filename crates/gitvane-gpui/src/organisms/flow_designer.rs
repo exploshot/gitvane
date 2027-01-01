@@ -25,7 +25,7 @@ pub struct FlowDesigner<'a> {
 fn problem_label(problem: FlowNodeProblem) -> ::texts::Text {
     match problem {
         FlowNodeProblem::Settings => copy::FLOW_PROBLEM_SETTINGS,
-        FlowNodeProblem::UnwiredOutcome => copy::FLOW_PROBLEM_UNWIRED,
+        FlowNodeProblem::UnwiredOutcome => copy::COMMON_NOT_CONNECTED,
         FlowNodeProblem::Unreachable => copy::FLOW_PROBLEM_UNREACHABLE,
     }
 }

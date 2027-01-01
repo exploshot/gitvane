@@ -39,7 +39,7 @@ fn overflow_groups(
         })
     };
     let review = (open_review_listed && !view.review_open).then_some((
-        Caption::from(copy::REPO_PR_OPEN_REVIEW),
+        Caption::from(copy::COMMON_OPEN_REVIEW),
         PullRequestBarAction::OpenReview,
         None,
     ));
@@ -53,7 +53,7 @@ fn overflow_groups(
         )
     });
     let copies = [
-        row.web_url.clone().map(|url| (copy::REPO_PR_COPY_LINK, url, copy::COPIED_LINK)),
+        row.web_url.clone().map(|url| (copy::COMMON_COPY_LINK, url, copy::COPIED_LINK)),
         Some((copy::REPO_PR_COPY_REFERENCE, row.reference.clone(), copy::COPIED_REFERENCE)),
     ]
     .into_iter()
@@ -68,7 +68,7 @@ fn overflow_groups(
     ));
     let panel_only = [
         (Caption::from(copy::OFFLINE_TAKE_ACTION), PullRequestBarAction::TakeOffline, None),
-        (Caption::from(copy::PR_DEFER_ACTION), PullRequestBarAction::Defer, None),
+        (Caption::from(copy::COMMON_DEFER), PullRequestBarAction::Defer, None),
     ]
     .into_iter()
     .filter(|_| !view.local_repository_open);
@@ -86,7 +86,11 @@ fn overflow_groups(
         .chain(stack)
         .collect(),
         copies
-            .chain([(copy::REPO_PR_OPEN_BROWSER.into(), PullRequestBarAction::OpenInBrowser, None)])
+            .chain([(
+                copy::COMMON_OPEN_IN_BROWSER.into(),
+                PullRequestBarAction::OpenInBrowser,
+                None,
+            )])
             .chain(panel_only)
             .collect(),
     ]
@@ -129,7 +133,7 @@ fn overflow_menu<A: Clone + 'static>(
     let trigger = icon_button(
         REPO_PR_MORE_ID,
         IconName::Ellipsis,
-        copy::REPO_PR_MORE,
+        copy::COMMON_MORE_MEHR,
         IconButtonKind::Compact,
         action_press(on_action, wrap(PullRequestBarAction::SetOverflow(!view.overflow_open))),
     );
@@ -296,7 +300,7 @@ pub fn pull_request_action_bar<A: Clone + 'static>(
         button(
             ButtonKind::Primary,
             REPO_PR_OPEN_REVIEW_ID,
-            copy::REPO_PR_OPEN_REVIEW,
+            copy::COMMON_OPEN_REVIEW,
             action_press(on_action, wrap(PullRequestBarAction::OpenReview)),
         )
         .debug_selector(|| REPO_PR_OPEN_REVIEW_ID.to_owned())

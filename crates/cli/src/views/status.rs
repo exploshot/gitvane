@@ -78,11 +78,8 @@ pub fn render(status: &RepositoryStatus, paths: &PathDisplay) -> Result<String, 
     }
     let rows =
         status.entries.iter().map(|entry| row(entry, paths)).collect::<Result<Vec<_>, _>>()?;
-    let headers = [
-        copy::STATUS_HEADER_INDEX.as_str(),
-        copy::STATUS_HEADER_WORKTREE.as_str(),
-        copy::STATUS_HEADER_PATH.as_str(),
-    ];
+    let headers =
+        [copy::COMMON_INDEX.as_str(), copy::COMMON_WORKTREE.as_str(), copy::COMMON_PATH.as_str()];
     output.push_str(&render_table(&copy::STATUS_TITLE, headers, rows));
     Ok(output)
 }

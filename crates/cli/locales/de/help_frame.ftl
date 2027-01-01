@@ -10,7 +10,6 @@ help-print-help = Hilfe zeigen
 help-print-version = Version zeigen
 help-print-subcommand = Diese Hilfe oder die eines Unterbefehls zeigen
 help-subcommands = [Unterbefehle:
-help-error = Fehler:
 help-usage-multiple = das Argument '%' darf nur einmal vorkommen
 help-usage-conflict = das Argument '%' passt nicht zu '%'
 help-usage-conflicts = das Argument '%' passt nicht zu:

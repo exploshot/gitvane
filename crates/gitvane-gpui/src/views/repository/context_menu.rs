@@ -411,7 +411,7 @@ impl RepositoryView {
         let deleting = self.runtime.mutate_each(self.path.clone(), operations);
         self.settle_each(
             copy::JOB_CONTEXT_DELETE,
-            copy::DELETE_FAILED,
+            copy::COMMON_COULD_NOT_DELETE,
             names,
             deleting,
             |_, _, _| {},
@@ -605,7 +605,7 @@ impl RepositoryView {
         let opening =
             self.runtime.review_browser_url(target.connection_id, target.remote_id, target.number);
         self.open_browser_job(
-            copy::JOB_OPENING_PULL_REQUEST,
+            copy::COMMON_OPENING_PULL_REQUEST,
             copy::REVIEW_OPEN_FAILED,
             opening,
             cx,
@@ -653,7 +653,7 @@ impl RepositoryView {
             if let Err(error) =
                 track(&jobs, &messages, copy::JOB_OPENING_WORKING_FILE, opening, cx).await
             {
-                push_failure(&messages, copy::WORKDIR_FILE_FAILED, &error, cx);
+                push_failure(&messages, copy::COMMON_COULD_NOT_OPEN_THE_FILE, &error, cx);
             }
         })
         .detach();

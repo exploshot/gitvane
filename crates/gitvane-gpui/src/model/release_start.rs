@@ -373,10 +373,10 @@ fn action_lines(action: &ReleaseAction) -> Vec<String> {
             match change {
                 PromotionChange::Nothing {} => lines.push(copy::RELEASE_NOTHING.to_owned()),
                 PromotionChange::FastForward { commits } => {
-                    lines.push(copy::labelled(copy::FLOW_RELEASE_FAST_FORWARD_ONLY, commits));
+                    lines.push(copy::labelled(copy::COMMON_FAST_FORWARD_ONLY, commits));
                 }
                 PromotionChange::Merge { commits, .. } => {
-                    lines.push(copy::labelled(copy::FLOW_RELEASE_MERGE_COMMIT, commits));
+                    lines.push(copy::labelled(copy::COMMON_MERGE_COMMIT, commits));
                 }
                 PromotionChange::Conflict { paths, omitted, .. } => {
                     lines.push(copy::RELEASE_CONFLICT.to_owned());

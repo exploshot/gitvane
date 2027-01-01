@@ -41,7 +41,7 @@ impl DashboardView {
     fn render_show_all(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
         (self.model.preview_truncated || self.model.preview_expanded).then(|| {
             let label = if self.model.preview_expanded {
-                copy::SHOW_FEWER
+                copy::COMMON_SHOW_FEWER
             } else {
                 copy::SHOW_ALL_REPOSITORIES
             };
@@ -68,8 +68,8 @@ impl DashboardView {
             )
         };
         layout::inline(layout::NORMAL)
-            .child(toggle(SORT_ACTIVITY_ID, copy::SORT_ACTIVITY, RepositorySort::Activity, cx))
-            .child(toggle(SORT_NAME_ID, copy::SORT_NAME, RepositorySort::Name, cx))
+            .child(toggle(SORT_ACTIVITY_ID, copy::COMMON_ACTIVITY, RepositorySort::Activity, cx))
+            .child(toggle(SORT_NAME_ID, copy::COMMON_NAME, RepositorySort::Name, cx))
     }
 
     fn sorted_rows(&self) -> Vec<&RowView> {
@@ -113,13 +113,13 @@ impl DashboardView {
             let open = button(
                 ButtonKind::Primary,
                 RECENTS_OPEN_ID,
-                copy::WELCOME_OPEN,
+                copy::COMMON_OPEN_OEFFNEN,
                 press(cx.listener(|this, _: &ClickEvent, _, cx| this.pick_and_open(cx))),
             );
             let clone = button(
                 ButtonKind::Secondary,
                 RECENTS_CLONE_ID,
-                copy::SOURCE_CLONE,
+                copy::COMMON_CLONE,
                 press(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(DashboardEvent::OpenClone))),
             );
             layout::row(layout::NORMAL).child(tab_reachable(open)).child(tab_reachable(clone))
@@ -134,7 +134,7 @@ impl DashboardView {
             .flex_grow(theme::DASHBOARD_RECENTS_GROW)
             .min_h_0()
             .child(
-                panel_header(copy::REPOSITORIES_TITLE)
+                panel_header(copy::COMMON_REPOSITORIES)
                     .child(self.render_sort(cx))
                     .children(self.render_show_all(cx)),
             )

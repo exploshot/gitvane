@@ -1,8 +1,6 @@
 ai-paid-note = may cost money
 ai-local-note = goes to a service on this computer
 ai-unknown-cost-note = cost not known
-ai-key-yes = yes
-ai-key-no = no
 ai-key-unknown = not known
 ai-no-account = none, a service on this computer
 ai-disabled = AI help is off

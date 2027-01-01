@@ -45,7 +45,7 @@ fn row_action(
         ForgeRowMode::CloneEach { folder } => tab_reachable(
             text_action(
                 forge_row_clone_id(index),
-                copy::FORGE_CLONE.as_str(),
+                copy::COMMON_CLONE.as_str(),
                 press(action_click(on_action, ForgeAction::CloneRow(index))),
             )
             .hint(copy::forge_clone_target(folder, &row.name)),
@@ -113,7 +113,7 @@ fn rows(
                 .h(px(theme::sized(theme::ROW_H_PX)))
                 .child(tab_reachable(text_action(
                     FORGE_MORE_ID,
-                    copy::FORGE_LOAD_MORE,
+                    copy::COMMON_LOAD_MORE,
                     press(action_click(on_action, ForgeAction::LoadMore)),
                 )))
                 .into_any_element(),
@@ -153,7 +153,7 @@ fn without_rows(browser: &ForgeBrowser, on_action: &ForgeHandler) -> Div {
             },
             FORGE_FAILED_SELECTOR,
             FORGE_RETRY_ID,
-            copy::RETRY.as_str(),
+            copy::COMMON_RETRY.as_str(),
             ForgeAction::Retry,
             on_action,
         ),
@@ -161,7 +161,7 @@ fn without_rows(browser: &ForgeBrowser, on_action: &ForgeHandler) -> Div {
             copy::FORGE_NOT_CONNECTED.as_str(),
             FORGE_EMPTY_SELECTOR,
             FORGE_CONNECT_ID,
-            copy::FORGE_CONNECT.as_str(),
+            copy::COMMON_CONNECT_ACCOUNT.as_str(),
             ForgeAction::Connect,
             on_action,
         ),

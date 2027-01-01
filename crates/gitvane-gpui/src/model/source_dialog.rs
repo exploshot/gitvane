@@ -52,8 +52,8 @@ const REMOTE_FIELDS: [SourceField; 5] = [
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum SourceKind {
-        Clone => (copy::CLONE_TITLE.as_str(), copy::SOURCE_CLONE.as_str()),
-        Remote => (copy::REMOTE_TITLE.as_str(), copy::REMOTE_CONNECT.as_str()),
+        Clone => (copy::COMMON_CLONE_A_REPOSITORY.as_str(), copy::COMMON_CLONE.as_str()),
+        Remote => (copy::REMOTE_TITLE.as_str(), copy::COMMON_CONNECT.as_str()),
     }
     title: &'static str = 0;
     submit_label: &'static str = 1;
@@ -74,8 +74,8 @@ const TARGET_SLUG_REMOTE: &str = "remote";
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum CloneTarget {
-        Local => (copy::CLONE_TARGET_LOCAL.as_str(), TARGET_SLUG_LOCAL),
-        Remote => (copy::CLONE_TARGET_REMOTE.as_str(), TARGET_SLUG_REMOTE),
+        Local => (copy::COMMON_LOCAL.as_str(), TARGET_SLUG_LOCAL),
+        Remote => (copy::COMMON_REMOTE.as_str(), TARGET_SLUG_REMOTE),
     }
     label: &'static str = 0;
     slug: &'static str = 1;
@@ -101,13 +101,13 @@ super::enum_metadata! {
             copy::CLONE_DESTINATION_PLACEHOLDER.as_str(),
             "destination",
         ),
-        Host => (copy::REMOTE_HOST.as_str(), symbols::REMOTE_HOST_PLACEHOLDER, "host"),
-        User => (copy::REMOTE_USER.as_str(), copy::REMOTE_USER_PLACEHOLDER.as_str(), "user"),
-        Port => (copy::REMOTE_PORT.as_str(), copy::REMOTE_PORT_PLACEHOLDER.as_str(), "port"),
-        Path => (copy::REMOTE_PATH.as_str(), copy::REMOTE_PATH_PLACEHOLDER.as_str(), "path"),
-        Label => (copy::REMOTE_LABEL.as_str(), copy::REMOTE_LABEL_PLACEHOLDER.as_str(), "label"),
+        Host => (copy::COMMON_HOST.as_str(), symbols::REMOTE_HOST_PLACEHOLDER, "host"),
+        User => (copy::COMMON_USER.as_str(), copy::REMOTE_USER_PLACEHOLDER.as_str(), "user"),
+        Port => (copy::COMMON_PORT.as_str(), copy::REMOTE_PORT_PLACEHOLDER.as_str(), "port"),
+        Path => (copy::COMMON_REPOSITORY_PATH.as_str(), copy::REMOTE_PATH_PLACEHOLDER.as_str(), "path"),
+        Label => (copy::COMMON_LABEL.as_str(), copy::COMMON_REPOSITORY_NAME.as_str(), "label"),
         Search => (copy::REMOTE_SEARCH.as_str(), copy::REMOTE_SEARCH_PLACEHOLDER.as_str(), "search"),
-        Name => (copy::CLONE_NAME.as_str(), copy::CLONE_NAME_PLACEHOLDER.as_str(), "name"),
+        Name => (copy::COMMON_REPOSITORY_NAME.as_str(), copy::CLONE_NAME_PLACEHOLDER.as_str(), "name"),
     }
     label: &'static str = 0;
     placeholder: &'static str = 1;
@@ -296,13 +296,13 @@ impl SourceForm {
         match detect_forge(&url, &[]) {
             Ok(target) => match target.kind {
                 ForgeKind::GitHub => {
-                    copy::clone_hint(copy::CLONE_FORGE_GITHUB.as_str(), transport.as_str())
+                    copy::clone_hint(copy::COMMON_GITHUB.as_str(), transport.as_str())
                 }
                 ForgeKind::GitLab => {
-                    copy::clone_hint(copy::CLONE_FORGE_GITLAB.as_str(), transport.as_str())
+                    copy::clone_hint(copy::COMMON_GITLAB.as_str(), transport.as_str())
                 }
                 ForgeKind::Forgejo => {
-                    copy::clone_hint(copy::CLONE_FORGE_FORGEJO.as_str(), transport.as_str())
+                    copy::clone_hint(copy::COMMON_FORGEJO.as_str(), transport.as_str())
                 }
                 ForgeKind::Unknown => transport.to_owned(),
             },

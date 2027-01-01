@@ -350,9 +350,9 @@ pub fn available_stacks(listing: StackListing) -> Result<Vec<Stack>> {
 fn failure_label(failure: Option<MultiplanFailure>) -> ::texts::Text {
     match failure {
         Some(MultiplanFailure::CiRed) => copy::MULTIPLAN_CI_RED,
-        Some(MultiplanFailure::Conflicting) => copy::MULTIPLAN_FAILURE_CONFLICTS,
-        Some(MultiplanFailure::ChangesRequested) => copy::MULTIPLAN_FAILURE_CHANGES_REQUESTED,
-        Some(MultiplanFailure::ChecksFailed) => copy::MULTIPLAN_FAILURE_CHECKS,
+        Some(MultiplanFailure::Conflicting) => copy::COMMON_CONFLICTS,
+        Some(MultiplanFailure::ChangesRequested) => copy::COMMON_CHANGES_REQUESTED,
+        Some(MultiplanFailure::ChecksFailed) => copy::COMMON_CHECKS_FAILED,
         Some(MultiplanFailure::NeedsFix) | None => copy::MULTIPLAN_STATUS_NEEDS_FIX,
     }
 }
@@ -364,16 +364,16 @@ fn standing_pill(
     reported: bool,
 ) -> PillView {
     let (label, tone) = match standing.state {
-        MultiplanStandingState::Merged => (copy::MULTIPLAN_STATUS_MERGED, BadgeTone::Success),
-        MultiplanStandingState::Closed => (copy::MULTIPLAN_STATUS_CLOSED, BadgeTone::Neutral),
+        MultiplanStandingState::Merged => (copy::COMMON_MERGED, BadgeTone::Success),
+        MultiplanStandingState::Closed => (copy::COMMON_CLOSED, BadgeTone::Neutral),
         MultiplanStandingState::Running => (copy::MULTIPLAN_STATUS_BUILDING, BadgeTone::Info),
         MultiplanStandingState::NeedsAnswer => {
             (copy::MULTIPLAN_STATUS_WAITS_YOU, BadgeTone::Accent)
         }
         MultiplanStandingState::Failing => (failure_label(standing.failure), BadgeTone::Danger),
-        MultiplanStandingState::Blocked => (copy::MULTIPLAN_STATUS_BLOCKED, BadgeTone::Warning),
+        MultiplanStandingState::Blocked => (copy::COMMON_BLOCKED, BadgeTone::Warning),
         MultiplanStandingState::Unavailable if reported => {
-            (copy::MULTIPLAN_OUTCOME_PLANNED, BadgeTone::Neutral)
+            (copy::COMMON_PLANNED, BadgeTone::Neutral)
         }
         MultiplanStandingState::Unavailable => (
             match repository_notice(pr) {
@@ -385,13 +385,11 @@ fn standing_pill(
         MultiplanStandingState::NeedsApproval => {
             (copy::MULTIPLAN_STATUS_NEEDS_APPROVAL, BadgeTone::Accent)
         }
-        MultiplanStandingState::ReadyToMerge => {
-            (copy::MULTIPLAN_STATUS_READY_MERGE, BadgeTone::Success)
-        }
+        MultiplanStandingState::ReadyToMerge => (copy::COMMON_READY_TO_MERGE, BadgeTone::Success),
         MultiplanStandingState::ReadyToBuild => {
             return PillView::new(copy::multiplan_queue_ready(window_start), BadgeTone::Teal);
         }
-        MultiplanStandingState::Approved => (copy::MULTIPLAN_APPROVAL_APPROVED, BadgeTone::Teal),
+        MultiplanStandingState::Approved => (copy::COMMON_APPROVED, BadgeTone::Teal),
     };
     PillView::new(label, tone)
 }
@@ -426,7 +424,7 @@ pub(super) fn read_pill(snapshot: &MultiplanSnapshot, pr: &MultiplanPr) -> PillV
         Some(mark) if mark.read_content_hash == pr.content_hash => {
             (copy::MULTIPLAN_READ_READ, BadgeTone::Success)
         }
-        Some(_) => (copy::MULTIPLAN_READ_CHANGED, BadgeTone::Warning),
+        Some(_) => (copy::COMMON_CHANGED, BadgeTone::Warning),
     };
     PillView::new(label, tone)
 }
@@ -778,26 +776,18 @@ fn queue_groups(analysis: &MultiplanAnalysis) -> Result<Vec<MultiplanQueueGroup>
                 MultiplanBucket::NeedsAnswer => {
                     (copy::MULTIPLAN_QUEUE_ANSWER.to_owned(), copy::MULTIPLAN_ANSWER_ACTION, true)
                 }
-                MultiplanBucket::NeedsApproval => (
-                    copy::MULTIPLAN_QUEUE_APPROVE.to_owned(),
-                    copy::MULTIPLAN_QUEUE_APPROVE_ACTION,
-                    true,
-                ),
-                MultiplanBucket::ReadyToBuild => (
-                    copy::multiplan_queue_ready(window_start),
-                    copy::MULTIPLAN_QUEUE_VIEW_ACTION,
-                    false,
-                ),
-                MultiplanBucket::Waiting => (
-                    copy::MULTIPLAN_QUEUE_WAITING.to_owned(),
-                    copy::MULTIPLAN_QUEUE_VIEW_ACTION,
-                    false,
-                ),
-                MultiplanBucket::InProgress => (
-                    copy::MULTIPLAN_QUEUE_RUNNING.to_owned(),
-                    copy::MULTIPLAN_QUEUE_VIEW_ACTION,
-                    false,
-                ),
+                MultiplanBucket::NeedsApproval => {
+                    (copy::MULTIPLAN_QUEUE_APPROVE.to_owned(), copy::COMMON_APPROVE, true)
+                }
+                MultiplanBucket::ReadyToBuild => {
+                    (copy::multiplan_queue_ready(window_start), copy::COMMON_VIEW, false)
+                }
+                MultiplanBucket::Waiting => {
+                    (copy::MULTIPLAN_QUEUE_WAITING.to_owned(), copy::COMMON_VIEW, false)
+                }
+                MultiplanBucket::InProgress => {
+                    (copy::MULTIPLAN_QUEUE_RUNNING.to_owned(), copy::COMMON_VIEW, false)
+                }
             };
             let rows = group
                 .pr_ids

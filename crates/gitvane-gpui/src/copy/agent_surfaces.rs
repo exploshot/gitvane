@@ -25,8 +25,8 @@ pub fn agent_run_address(host: &str, port: u16) -> String {
 
 pub fn agent_run_runs_in(isolation: IsolationClass) -> &'static str {
     match isolation {
-        IsolationClass::MicroVm => super::AGENT_RUN_IN_VM.as_str(),
-        IsolationClass::Host => super::AGENT_RUN_IN_HOST.as_str(),
+        IsolationClass::MicroVm => super::COMMON_VIRTUAL_MACHINE.as_str(),
+        IsolationClass::Host => super::COMMON_THIS_COMPUTER.as_str(),
     }
 }
 

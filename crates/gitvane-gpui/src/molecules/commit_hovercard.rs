@@ -156,7 +156,7 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
             .text_color(rgb(palette.text_secondary))
             .child(body.clone())
     });
-    let author = hovercard_field(copy::COMMIT_CARD_AUTHOR).child(identity(
+    let author = hovercard_field(copy::COMMON_AUTHOR).child(identity(
         &card.initials,
         card.picture.clone(),
         &card.author,

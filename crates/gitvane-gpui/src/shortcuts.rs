@@ -290,9 +290,9 @@ macro_rules! group_spec {
 group_spec!(nav, copy::SHORTCUT_GROUP_NAVIGATION);
 group_spec!(workspace, copy::SHORTCUT_GROUP_WORKSPACE);
 group_spec!(repo, copy::SHORTCUT_GROUP_REPO_ACTIONS);
-group_spec!(review, copy::SHORTCUT_GROUP_REVIEW);
-group_spec!(diff, copy::SHORTCUT_GROUP_DIFF);
-group_spec!(issues, copy::SHORTCUT_GROUP_ISSUES);
+group_spec!(review, copy::COMMON_REVIEW);
+group_spec!(diff, copy::COMMON_DIFF);
+group_spec!(issues, copy::COMMON_ISSUES);
 
 impl ShortcutSpec {
     fn aliased(mut self, aliases: &'static [Chord]) -> Self {
@@ -471,9 +471,9 @@ static SPECS: LazyLock<Vec<ShortcutSpec>> = LazyLock::new(|| {
             alt("down"),
         )
         .outside_text(),
-        repo::<UndoRepository>(UNDO_REPOSITORY_ID, copy::UNDO_LABEL, primary("z"))
+        repo::<UndoRepository>(UNDO_REPOSITORY_ID, copy::COMMON_UNDO, primary("z"))
             .scoped(GIT_UNDO_SCOPE),
-        repo::<RedoRepository>(REDO_REPOSITORY_ID, copy::REDO_LABEL, primary_shift("z"))
+        repo::<RedoRepository>(REDO_REPOSITORY_ID, copy::COMMON_REDO, primary_shift("z"))
             .scoped(GIT_UNDO_SCOPE),
         repo::<CommitStaged>(COMMIT_STAGED_ID, copy::SHORTCUT_COMMIT_LABEL, primary("enter"))
             .scoped(OUTSIDE_DIALOG),
@@ -604,8 +604,12 @@ static SPECS: LazyLock<Vec<ShortcutSpec>> = LazyLock::new(|| {
             plain("m"),
         )
         .outside_text(),
-        review::<ReviewApprove>(REVIEW_APPROVE_ID, copy::SHORTCUT_REVIEW_APPROVE_LABEL, plain("a"))
-            .outside_text(),
+        review::<ReviewApprove>(
+            REVIEW_APPROVE_ID,
+            copy::COMMON_APPROVE_THE_PULL_REQUEST,
+            plain("a"),
+        )
+        .outside_text(),
         review::<ReviewRequestChanges>(
             REVIEW_REQUEST_CHANGES_ID,
             copy::SHORTCUT_REVIEW_REQUEST_CHANGES_LABEL,

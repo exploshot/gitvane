@@ -40,13 +40,13 @@ use shared_types::bisect::BisectMark;
 const BAR_BUTTONS: [(BisectBarAction, &str, ::texts::Text); 9] = [
     (BisectBarAction::Good, BISECT_GOOD_BUTTON_ID, copy::BISECT_GOOD),
     (BisectBarAction::Bad, BISECT_BAD_BUTTON_ID, copy::BISECT_BAD),
-    (BisectBarAction::Skip, BISECT_SKIP_BUTTON_ID, copy::BISECT_SKIP),
+    (BisectBarAction::Skip, BISECT_SKIP_BUTTON_ID, copy::COMMON_SKIP),
     (BisectBarAction::Next, BISECT_NEXT_BUTTON_ID, copy::BISECT_NEXT),
     (BisectBarAction::TakeBack, BISECT_TAKE_BACK_BUTTON_ID, copy::BISECT_TAKE_BACK),
-    (BisectBarAction::OpenWorktree, BISECT_OPEN_BUTTON_ID, copy::BISECT_OPEN),
+    (BisectBarAction::OpenWorktree, BISECT_OPEN_BUTTON_ID, copy::COMMON_OPEN_OEFFNEN),
     (BisectBarAction::Automatic, BISECT_AUTOMATIC_BUTTON_ID, copy::BISECT_AUTOMATIC),
     (BisectBarAction::ViewResult, BISECT_VIEW_RESULT_BUTTON_ID, copy::BISECT_VIEW_RESULT),
-    (BisectBarAction::Stop, BISECT_STOP_BUTTON_ID, copy::BISECT_STOP),
+    (BisectBarAction::Stop, BISECT_STOP_BUTTON_ID, copy::COMMON_STOP),
 ];
 
 pub fn bisect_state_actions(
@@ -199,12 +199,12 @@ pub fn bisect_preview_modal(
         .child(button(
             ButtonKind::Primary,
             BISECT_START_ID,
-            copy::BISECT_START,
+            copy::COMMON_START,
             action_press_if(can_start, on_action, BisectPreviewAction::Start),
         ))
         .child(text_action(
             BISECT_CANCEL_ID,
-            copy::BISECT_CANCEL,
+            copy::COMMON_CANCEL,
             press(action_click(on_action, BisectPreviewAction::Cancel)),
         ));
     modal(BISECT_PREVIEW_SELECTOR, focus)
@@ -264,7 +264,7 @@ fn pull_request_row(
             .child(muted_text(copy::BISECT_RESULT_PULL_REQUEST_FAILED))
             .child(secondary_button(
                 BISECT_RESULT_PR_RETRY_ID,
-                copy::RETRY,
+                copy::COMMON_RETRY,
                 action_click(on_action, BisectResultAction::RetryPullRequests),
             ))
             .into_any_element(),
@@ -329,7 +329,7 @@ fn revert_confirm_row(
         ))
         .child(text_action(
             BISECT_REVERT_CANCEL_ID,
-            copy::BISECT_CANCEL,
+            copy::COMMON_CANCEL,
             press(action_click(on_action, BisectResultAction::CancelRevert)),
         ))
 }
@@ -387,7 +387,7 @@ fn result_footer(props: &BisectResultProps, on_action: &ActionHandler<BisectResu
         .child(button(
             ButtonKind::Secondary,
             BISECT_RESULT_OPEN_ID,
-            copy::BISECT_RESULT_OPEN,
+            copy::COMMON_OPEN_OEFFNEN,
             open_click,
         ))
         .child(secondary_button(
@@ -402,7 +402,7 @@ fn result_footer(props: &BisectResultProps, on_action: &ActionHandler<BisectResu
         ))
         .child(text_action(
             BISECT_RESULT_CLOSE_ID,
-            copy::BISECT_RESULT_CLOSE,
+            copy::COMMON_CLOSE,
             press(action_click(on_action, BisectResultAction::Close)),
         ))
 }
@@ -489,7 +489,7 @@ fn bisect_run_body(
         }
         BisectRunStage::Blocked(reason) => layout::column(layout::NORMAL)
             .p_3()
-            .child(section_title(copy::BISECT_RUN_NOT_ALLOWED_TITLE))
+            .child(section_title(copy::COMMON_NOT_ALLOWED))
             .child(muted_text(SharedString::from(*reason))),
         BisectRunStage::AskAccess => bisect_run_access_body(model, on_action),
         BisectRunStage::Ready(location) => bisect_run_form_body(model, *location, on_action),
@@ -504,7 +504,7 @@ fn bisect_run_body(
             .min_h_0()
             .min_w_0()
             .overflow_hidden()
-            .child(section_title(copy::BISECT_RUN_STOPPED))
+            .child(section_title(copy::COMMON_STOPPED))
             .child(muted_text(SharedString::from(reason.clone())))
             .child(bisect_run_output(model)),
     }
@@ -549,19 +549,17 @@ fn bisect_run_form_body(
         .min_h_0()
         .overflow_hidden()
         .child(
-            layout::column(layout::COMPACT)
-                .child(section_title(copy::BISECT_RUN_COMMAND_LABEL))
-                .child(
-                    text_input(
-                        BISECT_RUN_COMMAND_INPUT_ID,
-                        &model.command,
-                        copy::BISECT_RUN_COMMAND_PLACEHOLDER,
-                        move |value, _, cx| command_handler(BisectRunAction::SetCommand(value), cx),
-                    )
-                    .selector(BISECT_RUN_COMMAND_INPUT_ID)
-                    .autofocus(true)
-                    .on_enter_action(on_action, BisectRunAction::Start),
-                ),
+            layout::column(layout::COMPACT).child(section_title(copy::COMMON_COMMAND)).child(
+                text_input(
+                    BISECT_RUN_COMMAND_INPUT_ID,
+                    &model.command,
+                    copy::BISECT_RUN_COMMAND_PLACEHOLDER,
+                    move |value, _, cx| command_handler(BisectRunAction::SetCommand(value), cx),
+                )
+                .selector(BISECT_RUN_COMMAND_INPUT_ID)
+                .autofocus(true)
+                .on_enter_action(on_action, BisectRunAction::Start),
+            ),
         )
         .child(
             layout::column(layout::COMPACT)
@@ -624,31 +622,30 @@ fn bisect_run_footer(
         button(ButtonKind::Primary, id, label, on_click)
     };
     let (lead, dismiss) = match stage {
-        BisectRunStage::Resolving => (None, Some(copy::BISECT_CANCEL)),
-        BisectRunStage::Blocked(_) => (None, Some(copy::BISECT_RESULT_CLOSE)),
+        BisectRunStage::Resolving => (None, Some(copy::COMMON_CANCEL)),
+        BisectRunStage::Blocked(_) => (None, Some(copy::COMMON_CLOSE)),
         BisectRunStage::AskAccess => {
             let can_confirm = model.picked_access().is_some();
             let on_click = action_press_if(can_confirm, on_action, BisectRunAction::ConfirmAccess);
-            let save = primary(BISECT_RUN_CONFIRM_ID, copy::AGENT_ACCESS_SAVE.as_str(), on_click);
-            (Some(save), Some(copy::BISECT_CANCEL))
+            let save = primary(BISECT_RUN_CONFIRM_ID, copy::COMMON_SAVE.as_str(), on_click);
+            (Some(save), Some(copy::COMMON_CANCEL))
         }
         BisectRunStage::Ready(_) => {
             let on_click = action_press_if(model.can_start(), on_action, BisectRunAction::Start);
-            let run = primary(BISECT_RUN_RUN_ID, copy::BISECT_RUN_RUN.as_str(), on_click);
-            (Some(run), Some(copy::BISECT_CANCEL))
+            let run = primary(BISECT_RUN_RUN_ID, copy::COMMON_RUN.as_str(), on_click);
+            (Some(run), Some(copy::COMMON_CANCEL))
         }
         BisectRunStage::Paused { .. } => {
             let on_click = action_press(on_action, BisectRunAction::ConfirmPause);
-            let confirm =
-                primary(BISECT_RUN_CONFIRM_ID, copy::BISECT_RUN_CONFIRM.as_str(), on_click);
-            (Some(confirm), Some(copy::BISECT_CANCEL))
+            let confirm = primary(BISECT_RUN_CONFIRM_ID, copy::COMMON_CONFIRM.as_str(), on_click);
+            (Some(confirm), Some(copy::COMMON_CANCEL))
         }
         BisectRunStage::Running | BisectRunStage::Stopping => {
             let stopping = matches!(stage, BisectRunStage::Stopping);
             let stop = button(
                 ButtonKind::Danger,
                 BISECT_RUN_STOP_ID,
-                if stopping { copy::BISECT_RUN_STOPPING } else { copy::BISECT_RUN_STOP },
+                if stopping { copy::BISECT_RUN_STOPPING } else { copy::COMMON_STOP },
                 action_press_if(!stopping, on_action, BisectRunAction::Stop),
             );
             (Some(stop), None)
@@ -656,10 +653,10 @@ fn bisect_run_footer(
         BisectRunStage::Stopped { .. } => {
             let back = secondary_button(
                 BISECT_RUN_BACK_ID,
-                copy::BISECT_RUN_BACK,
+                copy::COMMON_BACK,
                 action_click(on_action, BisectRunAction::Back),
             );
-            (Some(back), Some(copy::BISECT_RESULT_CLOSE))
+            (Some(back), Some(copy::COMMON_CLOSE))
         }
     };
     modal_footer().children(lead).children(dismiss.map(|label| {

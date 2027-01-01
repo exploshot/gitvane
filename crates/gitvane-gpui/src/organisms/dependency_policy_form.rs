@@ -200,7 +200,7 @@ pub fn dependency_policy_form(
             ))
         }))
         .child(field(
-            copy::DEPENDENCY_POLICY_REASON_LABEL.as_str(),
+            copy::COMMON_REASON.as_str(),
             policy_input(
                 DEPENDENCY_POLICY_REASON_ID,
                 &draft.reason,
@@ -223,7 +223,7 @@ pub fn dependency_policy_form(
                 button(
                     ButtonKind::Ghost,
                     DEPENDENCY_POLICY_CANCEL_ID,
-                    copy::CANCEL.as_str(),
+                    copy::COMMON_CANCEL.as_str(),
                     action_press(on_action, DependencyAction::CancelPolicyForm),
                 ),
                 DEPENDENCY_POLICY_CANCEL_ID,

@@ -1,4 +1,3 @@
-messages-title = Nachrichten
 messages-empty = Keine Nachrichten
 toast-details = Technische Details
 reason-in-details = Das hat nicht geklappt. Der Grund steht in den technischen Details.
@@ -60,9 +59,7 @@ markdown-link-open-failed = Der Link konnte nicht geöffnet werden
 automatic-fetch-question = {$repository} / {$remote} automatisch fetchen?
 remote-fetched-by-hand = {$address} (Fetch nur von Hand)
 automatic-fetch-refused = Der automatische Fetch überspringt { $repository } / { $remote }. Von Hand geht es weiterhin.
-toast-more = +{$count} weitere
 toast-dismiss = Benachrichtigung schließen
-relocate-prompt = Repository suchen
 dismiss-message = Nachricht schließen
 messages-fetch-by-hand = Führe den Fetch für dieses Remote von Hand aus, um weiterzumachen.
 messages-check-host-key = Öffne die technischen Details und prüfe den Host-Key wie dort beschrieben.

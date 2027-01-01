@@ -33,7 +33,7 @@ pub struct SetupStep {
 
 const PROVIDER_PAGES: &[(AgentSetupAction, ::texts::Text, &str)] = &[(
     AgentSetupAction::OpenSettings(ManagedPage::ModelProviders),
-    copy::AGENT_SETUP_OPEN_PROVIDERS,
+    copy::COMMON_OPEN_MODEL_PROVIDERS,
     crate::element_ids::AGENT_SETUP_PROVIDERS_ID,
 )];
 

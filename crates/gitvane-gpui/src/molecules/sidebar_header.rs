@@ -58,7 +58,7 @@ pub fn sidebar_header(
                 .child(header_button(
                     SIDEBAR_NEW_BRANCH_ID,
                     IconName::Plus,
-                    copy::SIDEBAR_NEW_BRANCH,
+                    copy::COMMON_NEW_BRANCH,
                     new_branch,
                 ))
                 .child(header_button(

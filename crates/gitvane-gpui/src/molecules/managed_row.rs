@@ -17,7 +17,7 @@ use crate::theme;
 pub fn detail_text(row: &ManagedRow) -> String {
     match &row.detail {
         ManagedDetail::Text(text) => text.clone(),
-        ManagedDetail::Unset => copy::VALUE_UNSET.to_owned(),
+        ManagedDetail::Unset => copy::COMMON_NOT_SET.to_owned(),
     }
 }
 

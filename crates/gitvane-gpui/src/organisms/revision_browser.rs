@@ -43,7 +43,7 @@ pub fn revision_browser(
         .title(copy::revision_browser_title(props.short_revision))
         .close(
             on_action,
-            [REVISION_BROWSER_CLOSE_ID, copy::REVISION_BROWSER_CLOSE.as_str()],
+            [REVISION_BROWSER_CLOSE_ID, copy::COMMON_CLOSE.as_str()],
             RevisionBrowserAction::Close,
         )
         .toolbar(toolbar(props, on_action))
@@ -65,7 +65,7 @@ fn toolbar(props: &RevisionBrowser<'_>, on_action: &RevisionBrowserHandler) -> D
             .child(button(
                 ButtonKind::Secondary,
                 REVISION_BROWSER_BACK_ID,
-                copy::REVISION_BROWSER_BACK,
+                copy::COMMON_BACK,
                 press(action_click(on_action, RevisionBrowserAction::Back)),
             ))
             .child(mono_text(
@@ -116,7 +116,7 @@ fn body(props: &RevisionBrowser<'_>, on_action: &RevisionBrowserHandler) -> Div 
         return empty(copy::REVISION_BROWSER_LOADING.as_str());
     }
     if model.searching() {
-        return empty(copy::REVISION_BROWSER_SEARCHING.as_str());
+        return empty(copy::COMMON_SEARCHING_FILE_CONTENTS.as_str());
     }
     if model.search_unavailable() {
         return empty(copy::REVISION_BROWSER_UNAVAILABLE.as_str());
@@ -199,10 +199,10 @@ fn row(position: usize, entry: &BrowserRow, on_action: &RevisionBrowserHandler) 
 fn footer(props: &RevisionBrowser<'_>) -> Div {
     let model = props.model;
     let count = if model.show_hits() {
-        copy::revision_browser_shown(model.row_count(), model.row_count())
+        copy::common_showing_of(model.row_count(), model.row_count())
     } else {
-        copy::revision_browser_shown(model.row_count(), model.total_paths())
+        copy::common_showing_of(model.row_count(), model.total_paths())
     };
     let truncated = model.truncated().then(|| copy::REVISION_BROWSER_TRUNCATED.as_str().to_owned());
-    hint_footer([count].into_iter().chain(truncated), copy::REVISION_BROWSER_KEY_HINT)
+    hint_footer([count].into_iter().chain(truncated), copy::COMMON_ESC_CLOSES)
 }

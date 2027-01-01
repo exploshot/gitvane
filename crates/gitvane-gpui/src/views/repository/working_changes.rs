@@ -715,7 +715,7 @@ impl RepositoryView {
                 let on_clear: ClickHandler = Box::new(move |_, _, cx| {
                     entity.update(cx, |view, cx| view.clear_lines(file, hunk, cx))
                 });
-                (hunk_clear_id(file, hunk).into(), copy::ACTION_CLEAR_LINES.as_str(), on_clear)
+                (hunk_clear_id(file, hunk).into(), copy::COMMON_CLEAR_SELECTION.as_str(), on_clear)
             });
             match side {
                 WorkingGroup::Conflicted => None,
@@ -780,14 +780,14 @@ impl RepositoryView {
             ComposerField::Summary => (
                 COMPOSER_SUMMARY_ID,
                 self.composer.summary(),
-                copy::COMPOSER_SUMMARY_PLACEHOLDER,
+                copy::COMMON_SUMMARY,
                 theme::COMPOSER_SUMMARY_MIN_HEIGHT_PX,
                 false,
             ),
             ComposerField::Description => (
                 COMPOSER_DESCRIPTION_ID,
                 self.composer.description(),
-                copy::COMPOSER_DESCRIPTION_PLACEHOLDER,
+                copy::COMMON_DESCRIPTION,
                 theme::COMPOSER_DESCRIPTION_MIN_HEIGHT_PX,
                 true,
             ),
@@ -843,7 +843,7 @@ impl RepositoryView {
         text_input(
             COMPOSER_STEP_MESSAGE_ID,
             &message,
-            copy::COMPOSER_DESCRIPTION_PLACEHOLDER,
+            copy::COMMON_DESCRIPTION,
             move |text, _, cx| {
                 let commit = commit.clone();
                 entity.update(cx, |this, cx| {
@@ -908,7 +908,7 @@ impl RepositoryView {
             icon_button(
                 WORKING_DISCARDS_OPEN_ID,
                 IconName::ArchiveRestore,
-                copy::DISCARDS_OPEN,
+                copy::COMMON_DISCARDED_CHANGES,
                 IconButtonKind::Compact,
                 press(move |_, _, cx| {
                     entity

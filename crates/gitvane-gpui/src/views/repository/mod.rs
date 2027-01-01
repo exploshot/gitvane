@@ -1098,7 +1098,7 @@ impl RepositoryView {
         let comment = self.triage.holds_comment().then_some(copy::REVIEW_UNSENT_ISSUE_COMMENT);
         let form = self.repository_pull_requests.local_form.holds_text()
             || self.new_pull_request.holds_text();
-        let pull_request = form.then_some(copy::REVIEW_UNSENT_NEW_PULL_REQUEST);
+        let pull_request = form.then_some(copy::COMMON_NEW_PULL_REQUEST);
         let prompts = self.context.typed_commands().map(|command| {
             if command == ContextCommand::PastePatch {
                 copy::REVIEW_UNSENT_PATCH
@@ -1836,7 +1836,7 @@ impl RepositoryView {
                 push_note(&self.messages, copy::SOURCE_UNAVAILABLE, Some(reason), cx)
             }
             SourceEffect::Failed(detail) => {
-                push_note(&self.messages, copy::SOURCE_OPEN_FAILED, Some(detail), cx)
+                push_note(&self.messages, copy::COMMON_COULD_NOT_OPEN_THE_FILE, Some(detail), cx)
             }
             SourceEffect::Opened | SourceEffect::Saved | SourceEffect::Stale => {}
         }
@@ -2184,7 +2184,7 @@ fn switcher_spec(menu: SwitcherMenu) -> SwitcherSpec {
         },
         SwitcherMenu::Remotes => SwitcherSpec {
             trigger: REMOTES_SWITCHER_ID,
-            title: copy::REMOTES_SWITCHER_TOOLTIP,
+            title: copy::COMMON_REMOTES,
             placeholder: copy::REMOTES_SEARCH_PLACEHOLDER,
             empty: copy::NO_REMOTES,
         },

@@ -388,7 +388,7 @@ impl SettingsView {
             .into_any_element(),
             secondary_button(
                 COMPANION_DECLINE_PHONE_ID,
-                copy::COMPANION_DECLINE,
+                copy::COMMON_REJECT,
                 cx.listener(move |view, _: &ClickEvent, _, cx| {
                     view.run_managed(decline.clone(), cx)
                 }),
@@ -480,8 +480,7 @@ impl SettingsView {
             (!devices.is_empty()).then(|| group(copy::COMPANION_GROUP_PHONES.as_str(), devices)),
         );
         groups.extend(pair.map(|row| Self::companion_pair_row(row, &on_command, busy)));
-        groups
-            .extend(endpoint.map(|row| group(copy::COMPANION_ENDPOINT_TITLE.as_str(), vec![row])));
+        groups.extend(endpoint.map(|row| group(copy::COMMON_THIS_COMPUTER.as_str(), vec![row])));
         groups.extend(
             (!activity.is_empty())
                 .then(|| group(copy::COMPANION_GROUP_ACTIVITY.as_str(), activity)),
@@ -567,7 +566,7 @@ impl SettingsView {
                 content,
                 secondary_button(
                     COMPANION_MODAL_CLOSE_ID,
-                    copy::COMPANION_CLOSE,
+                    copy::COMMON_CLOSE,
                     cx.listener(|view, _: &ClickEvent, _, cx| view.close_companion_dialog(cx)),
                 ),
                 &self.companion_focus.trap,

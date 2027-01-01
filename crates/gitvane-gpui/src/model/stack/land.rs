@@ -79,12 +79,12 @@ fn landing_after(run: StackLandRun, stop: &StackLandStop) -> Option<Landing> {
 
 fn state_chip(state: StackLandState, position: Option<i64>) -> StackChip {
     let (label, tone) = match state {
-        StackLandState::Merged => (copy::STACK_LAND_MERGED.to_owned(), BadgeTone::Success),
-        StackLandState::Closed => (copy::STACK_LAND_CLOSED.to_owned(), BadgeTone::Neutral),
+        StackLandState::Merged => (copy::COMMON_MERGED.to_owned(), BadgeTone::Success),
+        StackLandState::Closed => (copy::COMMON_CLOSED.to_owned(), BadgeTone::Neutral),
         StackLandState::NotMerged => (copy::STACK_LAND_NOT_MERGED.to_owned(), BadgeTone::Warning),
-        StackLandState::Uncertain => (copy::STACK_LAND_UNCERTAIN.to_owned(), BadgeTone::Warning),
-        StackLandState::Stopped => (copy::STACK_LAND_STOPPED_CHIP.to_owned(), BadgeTone::Warning),
-        StackLandState::Pending => (copy::STACK_LAND_PENDING.to_owned(), BadgeTone::Quiet),
+        StackLandState::Uncertain => (copy::COMMON_UNCERTAIN.to_owned(), BadgeTone::Warning),
+        StackLandState::Stopped => (copy::COMMON_STOPPED.to_owned(), BadgeTone::Warning),
+        StackLandState::Pending => (copy::COMMON_WAITING.to_owned(), BadgeTone::Quiet),
         StackLandState::Queued => (copy::stack_land_queued(position), BadgeTone::Info),
     };
     chip(label, tone)

@@ -119,13 +119,13 @@ impl Render for ReviewView {
                             field: REVIEW_COMPOSER_FIELD_ID.into(),
                             save_id: REVIEW_COMPOSER_SAVE_ID.into(),
                             cancel_id: REVIEW_COMPOSER_CANCEL_ID.into(),
-                            placeholder: copy::REVIEW_DRAFT_PLACEHOLDER.into(),
+                            placeholder: copy::COMMON_WRITE_THE_COMMENT.into(),
                             save_label: if busy {
-                                copy::REVIEW_DRAFT_SAVING.into()
+                                copy::COMMON_SAVING.into()
                             } else {
                                 copy::REVIEW_DRAFT_SAVE.into()
                             },
-                            cancel_label: copy::CANCEL.into(),
+                            cancel_label: copy::COMMON_CANCEL.into(),
                             buffer: &body,
                             height_px: theme::REVIEW_BODY_MIN_HEIGHT_PX,
                             blocked: blocked.map(Into::into),
@@ -285,7 +285,7 @@ impl Render for ReviewView {
         let dialog_props = match (&self.thread_compose, dialog_composer, form.verdict()) {
             (Some(compose), _, _) => Some(ReviewSubmitDialog {
                 title: compose.title().as_str(),
-                placeholder: copy::THREAD_COMPOSE_PLACEHOLDER.into(),
+                placeholder: copy::COMMON_WRITE_THE_COMMENT.into(),
                 confirm_label: compose.confirm_label().into(),
                 busy_label: copy::THREAD_COMPOSE_BUSY.into(),
                 confirm: ReviewAction::SubmitThreadCompose,
@@ -299,9 +299,9 @@ impl Render for ReviewView {
             }),
             (None, Some(composer), _) => Some(ReviewSubmitDialog {
                 title: composer.title(),
-                placeholder: copy::REVIEW_DRAFT_PLACEHOLDER.into(),
+                placeholder: copy::COMMON_WRITE_THE_COMMENT.into(),
                 confirm_label: copy::REVIEW_DRAFT_SAVE.into(),
-                busy_label: copy::REVIEW_DRAFT_SAVING.into(),
+                busy_label: copy::COMMON_SAVING.into(),
                 confirm: ReviewAction::SaveDraftComment,
                 cancel: ReviewAction::CancelDraftComment,
                 dismiss: ReviewAction::DismissReviewDialog,

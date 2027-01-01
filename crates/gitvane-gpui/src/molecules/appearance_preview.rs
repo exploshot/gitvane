@@ -11,7 +11,7 @@ pub fn appearance_preview() -> Div {
         .gap(px(theme::SPACE_8_PX))
         .p_4()
         .mt_3()
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(copy::APPEARANCE_PREVIEW_TITLE))
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(copy::COMMON_PREVIEW))
         .child(div().child(copy::APPEARANCE_PREVIEW_TEXT))
         .child(
             div().flex().child(

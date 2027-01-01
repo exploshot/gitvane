@@ -91,7 +91,7 @@ impl CiBucket {
         match self {
             Self::Success => copy::PR_FACET_CI_SUCCESS,
             Self::Failure => copy::PR_FACET_CI_FAILURE,
-            Self::Pending => copy::PR_FACET_CI_PENDING,
+            Self::Pending => copy::COMMON_PENDING,
         }
     }
 
@@ -130,8 +130,8 @@ impl Vocabulary for ReviewBucket {
 impl ReviewBucket {
     pub fn label(self) -> ::texts::Text {
         match self {
-            Self::Approved => copy::PR_FACET_REVIEW_APPROVED,
-            Self::Changes => copy::PR_FACET_REVIEW_CHANGES,
+            Self::Approved => copy::COMMON_APPROVED_GENEHMIGT,
+            Self::Changes => copy::COMMON_CHANGES_REQUESTED,
             Self::Required => copy::PR_FACET_REVIEW_REQUIRED,
             Self::Unreviewed => copy::PR_FACET_REVIEW_NONE,
         }
@@ -1024,14 +1024,14 @@ impl PrFacet {
 
     pub fn title(self) -> ::texts::Text {
         match self {
-            Self::Author => copy::PR_FACET_AUTHOR,
-            Self::Label => copy::PR_FACET_LABEL,
-            Self::Reviews => copy::PR_FACET_REVIEWS,
-            Self::Assignee => copy::PR_FACET_ASSIGNEE,
-            Self::Ci => copy::PR_FACET_CI,
+            Self::Author => copy::COMMON_AUTHOR,
+            Self::Label => copy::COMMON_LABEL_LABEL,
+            Self::Reviews => copy::COMMON_REVIEWS,
+            Self::Assignee => copy::COMMON_ASSIGNEE,
+            Self::Ci => copy::COMMON_CI,
             Self::Sort => copy::PR_FACET_SORT,
-            Self::Scope => copy::PR_HEADER_SCOPE_TITLE,
-            Self::Overflow => copy::PR_HEADER_MORE,
+            Self::Scope => copy::COMMON_VIEW_ANSICHT,
+            Self::Overflow => copy::COMMON_MORE_MEHR,
         }
     }
 

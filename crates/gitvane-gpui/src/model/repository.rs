@@ -109,15 +109,15 @@ pub struct RefGroup {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum RefSectionKind {
-        RemoteHost => (copy::SECTION_REMOTE_HOST.as_str(), "section-remote-host"),
-        Branches => (copy::SECTION_BRANCHES.as_str(), "section-branches"),
-        Remotes => (copy::SECTION_REMOTES.as_str(), "section-remotes"),
+        RemoteHost => (copy::COMMON_REMOTE_HOST.as_str(), "section-remote-host"),
+        Branches => (copy::COMMON_LOCAL.as_str(), "section-branches"),
+        Remotes => (copy::COMMON_REMOTES.as_str(), "section-remotes"),
         Tags => (copy::SECTION_TAGS.as_str(), "section-tags"),
-        Stashes => (copy::SECTION_STASHES.as_str(), "section-stashes"),
-        Worktrees => (copy::SECTION_WORKTREES.as_str(), "section-worktrees"),
-        Submodules => (copy::SECTION_SUBMODULES.as_str(), "section-submodules"),
-        Subtrees => (copy::SECTION_SUBTREES.as_str(), "section-subtrees"),
-        PullRequests => (copy::SECTION_PULL_REQUESTS.as_str(), "section-pull-requests"),
+        Stashes => (copy::COMMON_STASHES.as_str(), "section-stashes"),
+        Worktrees => (copy::COMMON_WORKTREES.as_str(), "section-worktrees"),
+        Submodules => (copy::COMMON_SUBMODULES.as_str(), "section-submodules"),
+        Subtrees => (copy::COMMON_SUBTREES.as_str(), "section-subtrees"),
+        PullRequests => (copy::COMMON_PULL_REQUESTS.as_str(), "section-pull-requests"),
     }
     title: &'static str = 0;
     slug: &'static str = 1;
@@ -219,7 +219,7 @@ impl HeadChip {
         match self.changes {
             None | Some(0) if self.unborn => copy::HISTORY_EMPTY.to_owned(),
             None => symbols::SIDEBAR_COUNT_UNKNOWN.to_owned(),
-            Some(0) => copy::SIDEBAR_HEAD_CLEAN.to_owned(),
+            Some(0) => copy::COMMON_CLEAN.to_owned(),
             Some(count) => copy::change_count(count),
         }
     }
@@ -227,10 +227,10 @@ impl HeadChip {
 
 pub const STOPPED_ACTIONS: [(&str, ::texts::Text, OperationAction); 5] = [
     (OPERATION_FORGET_SLUG, copy::OPS_FORGET, OperationAction::Forget),
-    (OPERATION_CONFLICTS_SLUG, copy::OPS_CONFLICTS, OperationAction::Conflicts),
-    (OPERATION_CONTINUE_SLUG, copy::OPS_CONTINUE, OperationAction::Continue),
-    (OPERATION_SKIP_SLUG, copy::OPS_SKIP, OperationAction::Skip),
-    (OPERATION_ABORT_SLUG, copy::OPS_ABORT, OperationAction::Abort),
+    (OPERATION_CONFLICTS_SLUG, copy::COMMON_CONFLICTS, OperationAction::Conflicts),
+    (OPERATION_CONTINUE_SLUG, copy::COMMON_CONTINUE, OperationAction::Continue),
+    (OPERATION_SKIP_SLUG, copy::COMMON_SKIP, OperationAction::Skip),
+    (OPERATION_ABORT_SLUG, copy::COMMON_ABORT, OperationAction::Abort),
 ];
 
 pub type OfferedOperations = [bool; STOPPED_ACTIONS.len()];
@@ -535,8 +535,8 @@ impl RepositoryData {
     pub fn job_actions(&self) -> impl Iterator<Item = (&'static str, OperationAction)> + '_ {
         [
             (copy::OPS_FORGET, OperationAction::Forget),
-            (copy::OPS_CONTINUE, OperationAction::Continue),
-            (copy::OPS_ABORT, OperationAction::Abort),
+            (copy::COMMON_CONTINUE, OperationAction::Continue),
+            (copy::COMMON_ABORT, OperationAction::Abort),
         ]
         .into_iter()
         .filter(|(_, action)| self.offers(*action))
@@ -892,8 +892,8 @@ fn branch_card(full_name: &str, link: BranchLink, counted: Option<(u32, u32)>) -
     let card = TooltipCard::titled(full_name);
     let counts = |card: TooltipCard| match counted {
         Some((ahead, behind)) => card
-            .row(copy::BRANCH_TIP_AHEAD, copy::commit_count(ahead))
-            .row(copy::BRANCH_TIP_BEHIND, copy::commit_count(behind)),
+            .row(copy::COMMON_AHEAD, copy::commit_count(ahead))
+            .row(copy::COMMON_BEHIND, copy::commit_count(behind)),
         None => card,
     };
     match link {
@@ -1076,7 +1076,7 @@ pub fn stash_index(id: &str) -> Option<usize> {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum StashRowAction {
-        Apply => (copy::STASH_APPLY.as_str(),),
+        Apply => (copy::COMMON_APPLY.as_str(),),
         Pop => (copy::STASH_POP.as_str(),),
         Drop => (copy::STASH_DROP.as_str(),),
     }
@@ -1124,7 +1124,7 @@ pub(crate) fn stash_meta(stash: &StashEntry, now: i64) -> String {
     match (stash.created_at, stash.branch_name.as_deref()) {
         (Some(created), _) => relative_short(created, now),
         (None, Some(branch)) => branch.to_owned(),
-        (None, None) => copy::STASH_NO_BRANCH.to_owned(),
+        (None, None) => copy::COMMON_DETACHED.to_owned(),
     }
 }
 
@@ -1184,9 +1184,7 @@ fn worktree_group(data: &RepositoryData, query: &str) -> RefGroup {
                         .is_some_and(|branch| matches_query(branch, query))
             })
             .map(|worktree| RefRowView {
-                meta: worktree
-                    .unavailable_reason
-                    .map(|_| copy::WORKTREE_ROW_UNAVAILABLE.to_owned()),
+                meta: worktree.unavailable_reason.map(|_| copy::COMMON_UNAVAILABLE.to_owned()),
                 tooltip: Some(TooltipCard::titled(worktree_tooltip(
                     &worktree.path,
                     worktree.unavailable_reason,

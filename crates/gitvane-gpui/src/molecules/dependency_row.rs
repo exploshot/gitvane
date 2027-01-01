@@ -69,14 +69,14 @@ const DELTA_COLUMNS: [DependencyColumn; 6] = [
 fn inventory_spec(column: DependencyColumn) -> ColumnSpec {
     let label = match column {
         DependencyColumn::Package => copy::DEPENDENCY_COLUMN_PACKAGE,
-        DependencyColumn::Manifest => copy::DEPENDENCY_COLUMN_MANIFEST,
-        DependencyColumn::Current => copy::DEPENDENCY_COLUMN_CURRENT,
-        DependencyColumn::Wanted => copy::DEPENDENCY_COLUMN_WANTED,
-        DependencyColumn::Latest => copy::DEPENDENCY_COLUMN_LATEST,
+        DependencyColumn::Manifest => copy::COMMON_MANIFEST,
+        DependencyColumn::Current => copy::COMMON_CURRENT_DERZEIT,
+        DependencyColumn::Wanted => copy::COMMON_WANTED,
+        DependencyColumn::Latest => copy::COMMON_LATEST,
         DependencyColumn::Age => copy::DEPENDENCY_COLUMN_AGE,
         DependencyColumn::Update => copy::DEPENDENCY_COLUMN_UPDATE,
         DependencyColumn::Advisories => copy::DEPENDENCY_COLUMN_ADVISORIES,
-        DependencyColumn::Status => copy::DEPENDENCY_COLUMN_STATUS,
+        DependencyColumn::Status => copy::COMMON_STATUS,
     };
     let width = match column {
         DependencyColumn::Package => None,
@@ -393,7 +393,7 @@ fn tree_name(tree: &TreeRowView) -> Div {
     let palette = theme::palette();
     let name = match (tree.family, tree.more) {
         (Some(count), _) => copy::dependency_family_windows(count),
-        (None, Some(_)) if tree.expanded => copy::DEPENDENCY_TREE_FEWER.to_string(),
+        (None, Some(_)) if tree.expanded => copy::COMMON_SHOW_FEWER.to_string(),
         (None, Some(count)) => copy::dependency_tree_more(count),
         (None, None) => tree.name.clone(),
     };
@@ -637,16 +637,16 @@ fn delta_cell(spec: &ColumnSpec, row: &DependencyDeltaRowView) -> Div {
         DependencyColumn::Update => {
             frame.child(div().child(badge(row.kind.label(), row.kind.tone())))
         }
-        DependencyColumn::Status => {
-            match row.status {
-                Some(cell) if !cell.unreported => {
-                    frame.child(status_mark(row.key, cell.status, &StatusNote::None))
-                }
-                other => frame.child(div().text_color(rgb(palette.text_faint)).child(
-                    other.map_or(copy::DEPENDENCY_FACET_UNASSESSED, |cell| cell.status.label),
-                )),
+        DependencyColumn::Status => match row.status {
+            Some(cell) if !cell.unreported => {
+                frame.child(status_mark(row.key, cell.status, &StatusNote::None))
             }
-        }
+            other => frame.child(
+                div()
+                    .text_color(rgb(palette.text_faint))
+                    .child(other.map_or(copy::COMMON_NOT_CHECKED, |cell| cell.status.label)),
+            ),
+        },
         _ => frame.child(advisory_chips(row.introduced.clone(), row.fixed.clone())),
     }
 }

@@ -47,12 +47,12 @@ pub fn defer_pull_request_modal(
         )
         .cancel(
             handler,
-            [PR_DEFER_CANCEL_ID, copy::CANCEL.as_str()],
+            [PR_DEFER_CANCEL_ID, copy::COMMON_CANCEL.as_str()],
             DeferAction::Cancel,
             button(
                 ButtonKind::Primary,
                 PR_DEFER_SUBMIT_ID,
-                copy::PR_DEFER_CONFIRM,
+                copy::COMMON_DEFER,
                 press(action_click(handler, DeferAction::Submit)),
             ),
         )

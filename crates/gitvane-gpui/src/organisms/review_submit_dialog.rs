@@ -48,7 +48,7 @@ pub fn review_submit_panel<A: Clone + 'static>(
             cancel_id: REVIEW_SUBMIT_CANCEL_ID.into(),
             placeholder: dialog.placeholder,
             save_label: if dialog.submitting { dialog.busy_label } else { dialog.confirm_label },
-            cancel_label: copy::CANCEL.into(),
+            cancel_label: copy::COMMON_CANCEL.into(),
             buffer: dialog.body,
             height_px: theme::REVIEW_BODY_MIN_HEIGHT_PX,
             blocked: dialog.blocked,

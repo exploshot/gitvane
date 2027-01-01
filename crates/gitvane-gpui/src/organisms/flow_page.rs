@@ -54,7 +54,7 @@ fn header(page: &FlowPage<'_>) -> Div {
     let back = button(
         ButtonKind::Ghost,
         FLOW_PAGE_BACK_ID,
-        copy::AGENT_PAGE_BACK_TO_RUNS,
+        copy::COMMON_RUNS,
         action_press_if(true, page.on_page, AgentRunAction::SetMode(AgentsMode::Runs)),
     );
     let idle = !page.model.pending;
@@ -63,13 +63,13 @@ fn header(page: &FlowPage<'_>) -> Div {
         .px(px(theme::SPACE_14_PX))
         .py(px(theme::SPACE_8_PX))
         .child(back)
-        .child(section_title(copy::FLOWS_TITLE))
+        .child(section_title(copy::COMMON_FLOWS))
         .children(page.repository.clone().map(meta_text))
         .child(div().flex_1())
         .child(action(
             ButtonKind::Ghost,
             FLOW_IMPORT_ID,
-            copy::FLOWS_IMPORT.as_str(),
+            copy::COMMON_IMPORT.as_str(),
             idle,
             FlowAction::ShowWindow(FlowWindow::Import),
             page.on_action,
@@ -212,9 +212,9 @@ fn state_line(model: &FlowLibraryModel, summary: &FlowSummary) -> Div {
         } else {
             copy::flow_version_stays(version)
         };
-        (copy::FLOW_UNSAVED.to_owned(), BadgeTone::Warning, why)
+        (copy::COMMON_UNSAVED_CHANGES.to_owned(), BadgeTone::Warning, why)
     } else {
-        let why = if included { copy::FLOW_WHY_INCLUDED } else { copy::FLOW_WHY_SAVED };
+        let why = if included { copy::FLOW_WHY_INCLUDED } else { copy::COMMON_SAVED };
         (copy::flow_version_label(version), BadgeTone::Success, why.to_owned())
     };
     let shape = model.working().map(|definition| {
@@ -271,7 +271,7 @@ fn actions(
             .child(button(
                 ButtonKind::Primary,
                 FLOW_RESTORE_ID,
-                copy::FLOW_RESTORE.as_str(),
+                copy::COMMON_RESTORE.as_str(),
                 true,
                 restore,
             ))
@@ -307,7 +307,7 @@ fn actions(
         .child(button(
             ButtonKind::Ghost,
             FLOW_DISCARD_ID,
-            copy::FLOW_DISCARD.as_str(),
+            copy::COMMON_DISCARD.as_str(),
             model.can_discard(),
             FlowAction::Discard,
         ))
@@ -331,7 +331,7 @@ fn actions(
         FlowAction::OpenRun,
     ))
     .children((!fresh).then(|| {
-        button(edit_kind, FLOW_EDIT_ID, copy::FLOW_EDIT.as_str(), true, FlowAction::StartEditing)
+        button(edit_kind, FLOW_EDIT_ID, copy::COMMON_EDIT.as_str(), true, FlowAction::StartEditing)
     }))
     .children((!fresh).then(|| {
         duplicate(ButtonKind::Secondary, FLOW_DUPLICATE_ID, copy::FLOW_DUPLICATE.as_str())
@@ -355,7 +355,7 @@ fn actions(
 fn tabs(active: FlowTab, on_action: &ActionHandler<FlowAction>) -> Div {
     let entries = [
         (FLOW_TAB_DESIGNER_ID, copy::FLOW_TAB_DESIGNER, FlowTab::Designer),
-        (FLOW_TAB_RUNS_ID, copy::FLOW_TAB_RUNS, FlowTab::Runs),
+        (FLOW_TAB_RUNS_ID, copy::COMMON_RUNS, FlowTab::Runs),
         (FLOW_TAB_SIMULATE_ID, copy::FLOW_TAB_SIMULATE, FlowTab::Simulate),
     ];
     layout::inline(layout::COMPACT).flex_none().children(entries.into_iter().map(

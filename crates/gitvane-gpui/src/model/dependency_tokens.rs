@@ -81,7 +81,7 @@ fn step(from: &str, to: &str) -> Option<(::texts::Text, BadgeTone)> {
         (std::cmp::Ordering::Greater, _) => (copy::DEPENDENCY_CARD_STEP_BACK, BadgeTone::Warning),
         (_, UpdateKind::Major) => (copy::DEPENDENCY_CARD_STEP_MAJOR, BadgeTone::Warning),
         (_, UpdateKind::Minor) => (copy::DEPENDENCY_CARD_STEP_MINOR, BadgeTone::Neutral),
-        (_, UpdateKind::Patch) => (copy::DEPENDENCY_CARD_STEP_PATCH, BadgeTone::Neutral),
+        (_, UpdateKind::Patch) => (copy::COMMON_PATCH, BadgeTone::Neutral),
     })
 }
 

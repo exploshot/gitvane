@@ -21,9 +21,7 @@ hash-reveal = Commit im Verlauf zeigen
 detail-file-not-in-diff = Die ausgewählte Datei ist nicht im geladenen Diff
 job-loading-detail = Commit-Details werden geladen
 detail-files-eyebrow = GEÄNDERTE DATEIEN
-detail-history = Verlauf
 detail-blame = Blame
-detail-view-tree = Baum
 detail-view-list = Liste
 detail-stats-failed = Die Zeilenzahlen konnten nicht geladen werden
 inspection-failed = Verlauf oder Blame der Datei konnte nicht geladen werden
@@ -33,7 +31,6 @@ blame-line-number-overflow = Eine Zeilennummer im Blame liegt außerhalb des unt
 blame-lines-out-of-order = Die Zeilen im Blame sind nicht in der richtigen Reihenfolge nummeriert
 blame-this-commit = Dieser Commit
 blame-before-history = Älter als der Verlauf hier
-blame-show-commit = Commit zeigen
 blame-needs-target = Für Blame brauchst du eine ausgewählte Datei an einem bekannten Commit
 blame-before-change = Blame vor dieser Änderung
 job-loading-file-history = Verlauf der Datei wird geladen
@@ -43,10 +40,6 @@ stats-binary = bin
 stats-pending-reason = Geänderte Zeilen werden im Hintergrund gezählt
 stats-unavailable-provider = Der Anbieter hat für diese Datei keine Zeilenzahlen gemeldet
 detail-committed = committet {$when}
-detail-files = {$count ->
-    [one] {$count} Datei geändert
-   *[other] {$count} Dateien geändert
-}
 stats-truncated = Zeilenzahlen für {$shown} von {$total} Dateien
 detail-copy-full-hash = Vollständigen Commit-Hash kopieren
 blame-needs-repository = Blame braucht einen lokalen Klon dieses Repositorys

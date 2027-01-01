@@ -6,7 +6,8 @@ use std::process::{Command, Stdio};
 use clap::CommandFactory;
 use gitvane_cli::Cli;
 use gitvane_cli::help::{
-    about_key, after_help_key, argument_key, command_path, german_texts, long_about_key, translated,
+    about_key, after_help_key, argument_key, command_path, german_texts, long_about_key,
+    shared_argument_key, translated,
 };
 use gitvane_cli::language::language_of;
 use texts::Language;
@@ -108,6 +109,7 @@ const ENGLISH_LOCALE: &str = "C";
 struct Keys {
     known: BTreeSet<String>,
     required: BTreeSet<String>,
+    required_arguments: BTreeSet<(String, String)>,
 }
 
 fn collect(command: &clap::Command, path: &str, complete: bool, keys: &mut Keys) {
@@ -119,10 +121,11 @@ fn collect(command: &clap::Command, path: &str, complete: bool, keys: &mut Keys)
     }
     for argument in command.get_arguments() {
         let key = argument_key(path, argument);
+        let shared = shared_argument_key(argument);
         if (complete || argument.is_global_set()) && !argument.is_hide_set() {
-            keys.required.insert(key.clone());
+            keys.required_arguments.insert((key.clone(), shared.clone()));
         }
-        keys.known.insert(key);
+        keys.known.extend([key, shared]);
     }
     for subcommand in command.get_subcommands() {
         let complete =
@@ -139,6 +142,13 @@ fn german_help_names_only_real_commands_and_covers_the_finished_groups() {
     assert!(keys.required.len() > COMPLETE_GROUPS.len());
     let missing: Vec<_> = keys.required.difference(&german).collect();
     assert!(missing.is_empty(), "no German help for {missing:?}");
+    assert!(keys.required_arguments.len() > COMPLETE_GROUPS.len());
+    let missing: Vec<_> = keys
+        .required_arguments
+        .iter()
+        .filter(|(own, shared)| !german.contains(own) && !german.contains(shared))
+        .collect();
+    assert!(missing.is_empty(), "no German argument help for {missing:?}");
     let unknown: Vec<_> = german.difference(&keys.known).collect();
     assert!(unknown.is_empty(), "German help without a command: {unknown:?}");
     translated(Cli::command(), "", &german_texts().unwrap()).debug_assert();

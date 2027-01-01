@@ -39,14 +39,14 @@ pub fn find_bar(
         .child(icon_button(
             FIND_PREVIOUS_ID,
             IconName::ChevronUp,
-            copy::FIND_PREVIOUS,
+            copy::COMMON_PREVIOUS_MATCH,
             IconButtonKind::Compact,
             stepping.then_some(handlers.previous),
         ))
         .child(icon_button(
             FIND_NEXT_ID,
             IconName::ChevronDown,
-            copy::FIND_NEXT,
+            copy::COMMON_NEXT_MATCH,
             IconButtonKind::Compact,
             stepping.then_some(handlers.next),
         ))

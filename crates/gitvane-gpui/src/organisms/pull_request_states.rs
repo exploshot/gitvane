@@ -54,7 +54,7 @@ pub fn pull_request_loading_card() -> Div {
         .min_h_0()
         .p_4()
         .bg(rgb(theme::palette().surface))
-        .child(section_title(copy::PR_CARD_TITLE))
+        .child(section_title(copy::COMMON_PULL_REQUESTS))
         .child(progress_bar_indeterminate())
         .child(skeleton_rows(theme::PR_SKELETON_ROWS))
 }

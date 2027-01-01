@@ -94,7 +94,7 @@ fn manifests_status(view: &DependencyInventoryView) -> AnyElement {
 
 fn view_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyAction>) -> Div {
     section(
-        copy::DEPENDENCY_SECTION_VIEW,
+        copy::COMMON_VIEW_ANSICHT,
         [
             (
                 DEPENDENCIES_GROUP_SWITCH_ID,
@@ -120,14 +120,10 @@ fn ref_row(
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     let (selector, label, value) = match side {
-        RefSide::Base => {
-            (DEPENDENCIES_REF_BASE_SELECTOR, copy::DEPENDENCY_REF_BASE_LABEL, refs.base.as_deref())
+        RefSide::Base => (DEPENDENCIES_REF_BASE_SELECTOR, copy::COMMON_BASE, refs.base.as_deref()),
+        RefSide::Head => {
+            (DEPENDENCIES_REF_HEAD_SELECTOR, copy::COMMON_HEAD, Some(refs.head.as_str()))
         }
-        RefSide::Head => (
-            DEPENDENCIES_REF_HEAD_SELECTOR,
-            copy::DEPENDENCY_REF_HEAD_LABEL,
-            Some(refs.head.as_str()),
-        ),
     };
     let open = refs.menu == Some(side);
     let value = SharedString::from(
@@ -291,10 +287,8 @@ fn cooldown_stepper(
             action_press_if(enabled, on_action, DependencyAction::StepCooldown(field, delta)),
         )
     };
-    let value = days.map_or_else(
-        || copy::DEPENDENCY_COOLDOWN_INHERIT.to_owned(),
-        copy::dependency_cooldown_days,
-    );
+    let value = days
+        .map_or_else(|| copy::COMMON_DEFAULT_STANDARD.to_owned(), copy::dependency_cooldown_days);
     labelled_row(
         label,
         layout::inline(layout::COMPACT)
@@ -331,7 +325,7 @@ fn overrides_rows(
     let open = [
         cooldown_stepper(
             DEPENDENCIES_COOLDOWN_CARGO_ID,
-            copy::DEPENDENCY_COOLDOWN_CARGO,
+            copy::COMMON_CARGO,
             cooldown.crates_io_days,
             cooldown.global_days,
             CooldownField::Cargo,
@@ -339,7 +333,7 @@ fn overrides_rows(
         ),
         cooldown_stepper(
             DEPENDENCIES_COOLDOWN_NPM_ID,
-            copy::DEPENDENCY_COOLDOWN_NPM,
+            copy::COMMON_NPM,
             cooldown.npm_days,
             cooldown.global_days,
             CooldownField::Npm,

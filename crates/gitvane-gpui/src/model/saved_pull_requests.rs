@@ -175,15 +175,15 @@ pub enum SavedField {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum ClauseField {
-        State => (copy::SAVED_FIELD_STATE.as_str(),),
-        Author => (copy::PR_FACET_AUTHOR.as_str(),),
-        Label => (copy::PR_FACET_LABEL.as_str(),),
+        State => (copy::COMMON_STATE.as_str(),),
+        Author => (copy::COMMON_AUTHOR.as_str(),),
+        Label => (copy::COMMON_LABEL_LABEL.as_str(),),
         TitleContains => (copy::SAVED_FIELD_TITLE.as_str(),),
-        RepoPattern => (copy::SAVED_FIELD_REPO_PATTERN.as_str(),),
+        RepoPattern => (copy::COMMON_REPOSITORY_NAME_CONTAINS.as_str(),),
         RepoId => (copy::SAVED_FIELD_REPO_ID.as_str(),),
         HeadOid => (copy::SAVED_FIELD_HEAD.as_str(),),
-        Assignee => (copy::PR_FACET_ASSIGNEE.as_str(),),
-        ReviewRequested => (copy::PR_GROUP_REVIEW.as_str(),),
+        Assignee => (copy::COMMON_ASSIGNEE.as_str(),),
+        ReviewRequested => (copy::COMMON_REVIEW_REQUESTED.as_str(),),
         CiStatus => (copy::SAVED_FIELD_CI.as_str(),),
         HasConflict => (copy::SAVED_FIELD_CONFLICT.as_str(),),
         IsStacked => (copy::SAVED_FIELD_STACKED.as_str(),),
@@ -192,16 +192,16 @@ super::enum_metadata! {
         ReviewedBy => (copy::SAVED_FIELD_REVIEWED_BY.as_str(),),
         ApprovedBy => (copy::SAVED_FIELD_APPROVED_BY.as_str(),),
         Involves => (copy::SAVED_FIELD_INVOLVES.as_str(),),
-        Base => (copy::SAVED_FIELD_BASE.as_str(),),
-        Head => (copy::SAVED_FIELD_HEAD_BRANCH.as_str(),),
-        Review => (copy::SAVED_FIELD_REVIEW.as_str(),),
+        Base => (copy::COMMON_BASE_BRANCH.as_str(),),
+        Head => (copy::COMMON_HEAD_BRANCH.as_str(),),
+        Review => (copy::COMMON_REVIEW_STATUS.as_str(),),
         HasAssignee => (copy::SAVED_FIELD_HAS_ASSIGNEE.as_str(),),
         HasLabel => (copy::SAVED_FIELD_HAS_LABEL.as_str(),),
-        Created => (copy::SAVED_FIELD_CREATED.as_str(),),
-        Updated => (copy::SAVED_FIELD_UPDATED.as_str(),),
-        Merged => (copy::SAVED_FIELD_MERGED.as_str(),),
-        Closed => (copy::SAVED_FIELD_CLOSED.as_str(),),
-        Comments => (copy::SAVED_FIELD_COMMENTS.as_str(),),
+        Created => (copy::COMMON_CREATED.as_str(),),
+        Updated => (copy::COMMON_UPDATED.as_str(),),
+        Merged => (copy::COMMON_MERGED.as_str(),),
+        Closed => (copy::COMMON_CLOSED.as_str(),),
+        Comments => (copy::COMMON_COMMENTS.as_str(),),
     }
     label: &'static str = 0;
 }
@@ -286,7 +286,7 @@ impl ClauseField {
                 copy::SAVED_DATE_PLACEHOLDER
             }
             Self::Comments => copy::SAVED_COUNT_PLACEHOLDER,
-            _ => copy::SAVED_VALUE_PLACEHOLDER,
+            _ => copy::COMMON_VALUE,
         }
     }
 

@@ -47,7 +47,7 @@ pub fn flow_discard_confirmation(
             copy::FLOW_DISCARD_TITLE.as_str(),
             &escape_control(&copy::flow_name(&summary.id, &summary.name)),
             warning.as_str(),
-            copy::FLOW_DISCARD.as_str(),
+            copy::COMMON_DISCARD.as_str(),
             Box::new(action_click(on_action, FlowAction::ConfirmDiscard)),
             Box::new(action_click(on_action, FlowAction::CloseWindow)),
         ))

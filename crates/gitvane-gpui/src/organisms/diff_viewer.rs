@@ -687,7 +687,7 @@ fn table_switch(props: &DiffViewer, top: usize) -> Option<Div> {
         })
     };
     let loading = state == Some(TableState::Loading);
-    let label = if loading { copy::TABLE_LOADING } else { copy::DIFF_VIEW_TABLE };
+    let label = if loading { copy::COMMON_LOADING } else { copy::COMMON_TABLE };
     let note = match &state {
         Some(TableState::Ready(sheet)) if !sheet.notes.is_empty() => Some(
             div()
@@ -701,7 +701,7 @@ fn table_switch(props: &DiffViewer, top: usize) -> Option<Div> {
     };
     let switch = segmented_control(vec![
         segment(DIFF_TABLE_ID, label.as_str(), true),
-        segment(DIFF_TEXT_ID, copy::DIFF_VIEW_TEXT.as_str(), false),
+        segment(DIFF_TEXT_ID, copy::COMMON_TEXT.as_str(), false),
     ]);
     Some(layout::inline(px(theme::SPACE_8_PX)).min_w_0().children(note).child(switch.flex_none()))
 }
@@ -958,7 +958,7 @@ fn header_action(props: &DiffViewer, diff_mode: bool, tool: HeaderTool) -> Optio
         HeaderTool::History => props.tools.and_then(|tools| {
             let open = tools.inspection.is_open();
             let run = tools.on_history?;
-            Some(action(DIFF_HISTORY_ID, copy::DETAIL_HISTORY, open, ToolLook::Segment, run))
+            Some(action(DIFF_HISTORY_ID, copy::COMMON_HISTORY, open, ToolLook::Segment, run))
         }),
         HeaderTool::Whitespace => props.tools.filter(|_| diff_mode).and_then(|tools| {
             let look = ToolLook::Toggle(IconName::Pilcrow);
@@ -968,7 +968,7 @@ fn header_action(props: &DiffViewer, diff_mode: bool, tool: HeaderTool) -> Optio
         }),
         HeaderTool::Wrap => diff_mode.then(|| {
             let wrap = model.flow().wrap();
-            action(DIFF_WRAP_ID, copy::DIFF_WRAP, wrap, ToolLook::Segment, props.on_wrap)
+            action(DIFF_WRAP_ID, copy::COMMON_WRAP, wrap, ToolLook::Segment, props.on_wrap)
         }),
     }
 }
@@ -1276,7 +1276,7 @@ fn diff_body(props: &DiffViewer, heights: &RowHeights, top: usize) -> AnyElement
         DiffStatus::Idle => Some(Some(copy::DIFF_IDLE)),
         DiffStatus::Loading => return loading_body(),
         DiffStatus::Failed => Some(None),
-        DiffStatus::Unavailable => Some(Some(copy::REPOSITORY_UNAVAILABLE)),
+        DiffStatus::Unavailable => Some(Some(copy::COMMON_REPOSITORY_UNAVAILABLE)),
         DiffStatus::TooLarge => Some(Some(copy::DIFF_TOO_LARGE)),
         DiffStatus::Ready if model.is_empty() => Some(Some(copy::DIFF_NO_CHANGES)),
         DiffStatus::Ready => None,

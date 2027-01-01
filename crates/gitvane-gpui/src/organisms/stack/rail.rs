@@ -31,7 +31,7 @@ fn rail_buttons(sections: &StackSections, on_action: &StackHandler) -> Div {
         .children(sections.empty.can_import.then(|| {
             stack_button(
                 STACK_IMPORT_ID,
-                copy::STACK_ACTION_IMPORT,
+                copy::COMMON_IMPORT,
                 action_press(on_action, StackAction::OpenImport),
             )
             .flex_1()
@@ -42,7 +42,7 @@ fn draft_row(on_action: &StackHandler) -> Stateful<Div> {
     flow_rail_row(
         RailRowView {
             selector: STACK_PLAN_DRAFT_ROW_ID.into(),
-            label: copy::STACK_PLAN_DRAFT_ROW.into(),
+            label: copy::COMMON_DRAFT_PLAN.into(),
             meta: Some(copy::STACK_PLAN_SAVED_BADGE.into()),
             detail: None,
             selected: false,
@@ -118,13 +118,13 @@ pub fn stack_rail(
         .pr_2()
         .child(
             layout::inline(layout::NORMAL)
-                .child(caps_title(copy::STACK_RAIL_TITLE))
+                .child(caps_title(copy::COMMON_STACKS))
                 .child(div().flex_1())
                 .child(count_badge(sections.stacks.len().to_string()))
                 .child(icon_button(
                     STACK_REFRESH_ID,
                     IconName::RefreshCw,
-                    copy::STACK_REFRESH,
+                    copy::COMMON_REFRESH,
                     IconButtonKind::Compact,
                     action_press(on_action, StackAction::Refresh),
                 )),

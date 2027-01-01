@@ -38,10 +38,10 @@ fn failure_summary(error: &Error) -> ::texts::Text {
 
 fn field_label(field: JiraField) -> ::texts::Text {
     match field {
-        JiraField::Priority => copy::ISSUES_COLUMN_PRIORITY,
-        JiraField::Assignee => copy::ISSUES_COLUMN_ASSIGNEE,
-        JiraField::Status => copy::ISSUES_COLUMN_STATE,
-        JiraField::Comment => copy::JIRA_COMMENT,
+        JiraField::Priority => copy::COMMON_PRIORITY,
+        JiraField::Assignee => copy::COMMON_ASSIGNEE,
+        JiraField::Status => copy::COMMON_STATE,
+        JiraField::Comment => copy::COMMON_COMMENT_KOMMENTIEREN,
     }
 }
 
@@ -203,10 +203,10 @@ impl RepositoryView {
             let conflict =
                 matches!(entry.state, OutboxState::Conflict(OutboxConflictReason::HeadMoved));
             let status = match entry.state {
-                OutboxState::Queued => copy::JIRA_QUEUE_PENDING,
+                OutboxState::Queued => copy::COMMON_QUEUED,
                 OutboxState::Uncertain | OutboxState::Sending => copy::JIRA_QUEUE_UNCERTAIN,
-                OutboxState::Conflict(_) if conflict => copy::JIRA_QUEUE_CONFLICT,
-                OutboxState::Conflict(_) => copy::JIRA_QUEUE_REJECTED,
+                OutboxState::Conflict(_) if conflict => copy::COMMON_CONFLICT,
+                OutboxState::Conflict(_) => copy::COMMON_FAILED,
                 OutboxState::Sent => return div(),
             };
             let edit = &entry.edit;
@@ -248,7 +248,7 @@ impl RepositoryView {
                     cx.listener(move |this, _, _, cx| this.queue_action(action.clone(), cx)),
                 ));
             }
-            let discard = if conflict { copy::JIRA_QUEUE_REMOTE } else { copy::OUTBOX_DISCARD };
+            let discard = if conflict { copy::JIRA_QUEUE_REMOTE } else { copy::COMMON_DISCARD };
             row.child(secondary_button(
                 ("jira-discard", id),
                 discard,

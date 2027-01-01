@@ -143,10 +143,10 @@ impl FacetGroup {
     pub fn title(self) -> ::texts::Text {
         match self {
             Self::Change => copy::DEPENDENCY_COLUMN_CHANGE,
-            Self::Status => copy::DEPENDENCY_FACET_STATUS,
+            Self::Status => copy::COMMON_STATUS,
             Self::Update => copy::DEPENDENCY_FACET_UPDATE_TYPE,
             Self::Ecosystem => copy::DEPENDENCY_FACET_ECOSYSTEM,
-            Self::Manifest => copy::DEPENDENCY_FACET_MANIFEST,
+            Self::Manifest => copy::COMMON_MANIFEST,
             Self::Relation => copy::DEPENDENCY_FACET_RELATION,
         }
     }
@@ -183,13 +183,13 @@ impl StatusFacet {
     pub fn label(self) -> ::texts::Text {
         match self {
             Self::Vulnerable => copy::DEPENDENCY_FILTER_VULNERABLE,
-            Self::Outdated => copy::DEPENDENCY_FILTER_OUTDATED,
+            Self::Outdated => copy::COMMON_OUTDATED,
             Self::Cooling => copy::DEPENDENCY_STATUS_COOLING,
             Self::Deferred => copy::DEPENDENCY_STATUS_DEFERRED,
-            Self::Skipped => copy::DEPENDENCY_STATUS_SKIPPED,
-            Self::UpToDate => copy::DEPENDENCY_FACET_UP_TO_DATE,
+            Self::Skipped => copy::COMMON_SKIPPED,
+            Self::UpToDate => copy::COMMON_UP_TO_DATE,
             Self::NoKnownProblem => copy::DEPENDENCY_STATUS_CLEAR,
-            Self::Unassessed => copy::DEPENDENCY_FACET_UNASSESSED,
+            Self::Unassessed => copy::COMMON_NOT_CHECKED,
             Self::Unmaintained => copy::DEPENDENCY_GROUP_UNMAINTAINED,
             Self::Licence => copy::DEPENDENCY_GROUP_LICENCE,
         }
@@ -214,7 +214,7 @@ const UPDATE_FACETS: [UpdateKind; 3] = [UpdateKind::Patch, UpdateKind::Minor, Up
 
 fn update_label(kind: UpdateKind) -> ::texts::Text {
     match kind {
-        UpdateKind::Patch => copy::DEPENDENCY_FACET_UPDATE_PATCH,
+        UpdateKind::Patch => copy::COMMON_PATCH,
         UpdateKind::Minor => copy::DEPENDENCY_FACET_UPDATE_MINOR,
         UpdateKind::Major => copy::DEPENDENCY_FACET_UPDATE_MAJOR,
     }
@@ -231,8 +231,8 @@ const RELATION_FACETS: [RelationFacet; 2] = [RelationFacet::Direct, RelationFace
 impl RelationFacet {
     pub fn label(self) -> ::texts::Text {
         match self {
-            Self::Direct => copy::DEPENDENCY_FILTER_DIRECT,
-            Self::Transitive => copy::DEPENDENCY_FILTER_TRANSITIVE,
+            Self::Direct => copy::COMMON_DIRECT,
+            Self::Transitive => copy::COMMON_TRANSITIVE,
         }
     }
 
@@ -320,7 +320,7 @@ pub const CHIP_FACETS: [(FacetValue, ::texts::Text); 5] = [
     (FacetValue::Status(StatusFacet::Licence), copy::DEPENDENCY_GROUP_LICENCE),
     (FacetValue::Status(StatusFacet::Unmaintained), copy::DEPENDENCY_GROUP_UNMAINTAINED),
     (FacetValue::Status(StatusFacet::Outdated), copy::DEPENDENCY_GROUP_UPDATE),
-    (FacetValue::Status(StatusFacet::Unassessed), copy::DEPENDENCY_FACET_UNASSESSED),
+    (FacetValue::Status(StatusFacet::Unassessed), copy::COMMON_NOT_CHECKED),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

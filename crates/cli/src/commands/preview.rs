@@ -1428,7 +1428,7 @@ fn unavailable_for(command: &'static str, reason: PreviewUnavailable) -> Result<
 
 fn value_state(state: PreviewValueState) -> texts::Text {
     match state {
-        PreviewValueState::Missing => copy::PREVIEW_VALUE_MISSING,
+        PreviewValueState::Missing => copy::COMMON_MISSING,
         PreviewValueState::Created => copy::PREVIEW_VALUE_CREATED,
         PreviewValueState::Taken => copy::PREVIEW_VALUE_TAKEN,
     }

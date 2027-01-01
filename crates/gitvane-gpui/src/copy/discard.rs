@@ -29,9 +29,9 @@ pub fn discard_not_saved_detail(reason: DiscardNotSavedReason) -> &'static str {
 
 pub fn discard_operation_label(operation: DiscardOperation) -> &'static str {
     match operation {
-        DiscardOperation::Paths => super::DISCARD_OPERATION_FILES.as_str(),
+        DiscardOperation::Paths => super::COMMON_FILES.as_str(),
         DiscardOperation::Hunk => "Hunk",
-        DiscardOperation::ResetHard => super::DISCARD_OPERATION_RESET.as_str(),
+        DiscardOperation::ResetHard => super::COMMON_HARD_RESET.as_str(),
         DiscardOperation::Merge => "Merge",
         DiscardOperation::Rebase => "Rebase",
     }

@@ -1,4 +1,3 @@
-release-close = Close
 release-from = From tag
 release-to = To tag
 release-build = Build release notes

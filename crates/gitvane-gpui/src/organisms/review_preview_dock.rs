@@ -42,8 +42,8 @@ pub struct PreviewDock {
 
 fn side_label(side: PreviewSide) -> ::texts::Text {
     match side {
-        PreviewSide::Base => copy::PREVIEW_BEFORE,
-        PreviewSide::Head => copy::PREVIEW_AFTER,
+        PreviewSide::Base => copy::COMMON_BEFORE,
+        PreviewSide::Head => copy::COMMON_AFTER,
     }
 }
 

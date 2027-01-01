@@ -29,10 +29,10 @@ pub fn flow_outcome_text(outcome: &str) -> Option<::texts::Text> {
         "exhausted" => Some(super::FLOW_OUTCOME_EXHAUSTED),
         "passed" => Some(super::FLOW_OUTCOME_PASSED),
         "resumed" => Some(super::FLOW_OUTCOME_RESUMED),
-        "interrupted" => Some(super::FLOW_OUTCOME_INTERRUPTED),
+        "interrupted" => Some(super::COMMON_INTERRUPTED),
         "interrupted_before_start" => Some(super::FLOW_OUTCOME_INTERRUPTED_BEFORE_START),
         "task_completed" => Some(super::FLOW_OUTCOME_TASK_COMPLETED),
-        "approved" => Some(super::FLOW_OUTCOME_APPROVED),
+        "approved" => Some(super::COMMON_APPROVED),
         _ => None,
     }
 }
@@ -50,7 +50,7 @@ pub fn flow_edge(outcome: &str, target: &str) -> String {
 
 pub fn flow_agent_label(value: &str) -> &str {
     match value {
-        FLOW_AGENT_AUTOMATIC => super::FLOWS_AUTOMATIC.as_str(),
+        FLOW_AGENT_AUTOMATIC => super::COMMON_AUTOMATIC.as_str(),
         FLOW_AGENT_CODEX => "Codex",
         FLOW_AGENT_CLAUDE => "Claude Code",
         FLOW_AGENT_ANTIGRAVITY => "Antigravity",
@@ -103,7 +103,7 @@ pub const RELEASE_APPROVAL_HINT: &[::texts::Text] = &[super::RELEASE_APPROVAL_HI
 pub fn flow_row_meta(steps: Option<usize>, version: u32, unsaved: bool) -> String {
     let parts = [
         steps.map(super::flow_step_count),
-        (version > 0).then(|| super::flow_version_lower(version)),
+        (version > 0).then(|| super::common_version(version)),
         unsaved.then(|| super::FLOW_UNSAVED_MARK.as_str().to_owned()),
     ];
     parts.into_iter().flatten().collect::<Vec<_>>().join(DOT_SEPARATOR)
@@ -197,7 +197,11 @@ pub fn flow_plan_line(number: usize, task: &str) -> String {
 }
 
 pub fn flow_text_title(version: u32) -> String {
-    format!("{}{DOT_SEPARATOR}{}", super::FLOW_AS_TEXT.as_str(), super::flow_version_lower(version))
+    format!(
+        "{}{DOT_SEPARATOR}{}",
+        super::COMMON_FLOW_AS_TEXT.as_str(),
+        super::common_version(version)
+    )
 }
 
 pub fn flow_run_title(name: Option<&str>) -> String {

@@ -83,9 +83,9 @@ fn account_control(
 ) -> Div {
     let value = match &load.effective().account {
         Some(id) => account_name(&load.accounts, id),
-        None => copy::RUN_ACCOUNT_AUTOMATIC.as_str(),
+        None => copy::COMMON_AUTOMATIC.as_str(),
     };
-    let automatic = (copy::RUN_ACCOUNT_AUTOMATIC.to_owned(), ReviewSettingsAction::Account(None));
+    let automatic = (copy::COMMON_AUTOMATIC.to_owned(), ReviewSettingsAction::Account(None));
     let choices = load.accounts.iter().filter(|account| !account.person_only).map(|account| {
         (account.name.clone(), ReviewSettingsAction::Account(Some(account.id.clone())))
     });
@@ -224,14 +224,14 @@ pub fn automatic_review_settings_group(
         ),
         row(
             AUTOMATIC_REVIEW_ACCOUNT_ID,
-            copy::REVIEW_ACCOUNT.as_str(),
+            copy::COMMON_ACCOUNT.as_str(),
             &copy::ABOUT_REVIEW_ACCOUNT,
             false,
             account_control(form, load, on_action),
         ),
         row(
             AUTOMATIC_REVIEW_MODEL_ID,
-            copy::REVIEW_MODEL.as_str(),
+            copy::COMMON_MODEL.as_str(),
             &copy::ABOUT_REVIEW_MODEL,
             true,
             model_control(form, load, on_action),

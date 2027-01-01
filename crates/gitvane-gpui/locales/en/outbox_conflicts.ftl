@@ -1,8 +1,6 @@
 outbox-section = Outbox
 outbox-re-anchor = Re-anchor
 outbox-send-as-general = Send as general
-outbox-retry = Retry
-outbox-discard = Discard
 job-resolving-outbox = Resolving outbox conflict
 outbox-load-failed = Could not read outbox conflicts
 outbox-resolve-failed = Could not resolve the outbox conflict
@@ -16,7 +14,6 @@ outbox-reason-discarded = Discarded
 outbox-reason-rejected = The provider rejected it
 outbox-reason-validation = It failed validation
 outbox-kind-resolve-thread = Resolve thread
-outbox-kind-review = Review
 outbox-kind-pull-request-action = Pull request action
 outbox-kind-review-draft = Review draft
 outbox-kind-approval = Review: approval

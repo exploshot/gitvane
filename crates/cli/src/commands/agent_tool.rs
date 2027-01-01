@@ -298,8 +298,7 @@ pub async fn run_with_service(
                 .ok_or(Error::AgentTooling { reason: AgentToolingRejection::CallNotWaiting })?;
             let approved = decision == CallDecision::Approve && allowed_once(&held.call).await?;
             held.answer(approved, ToolCallAnswerer::Cli).await?;
-            let text =
-                if approved { copy::AGENT_TOOL_APPROVED_ONCE } else { copy::AGENT_TOOL_DENIED };
+            let text = if approved { copy::AGENT_TOOL_APPROVED_ONCE } else { copy::COMMON_DENIED };
             output(ANSWER_COMMAND, &AnsweredCall { call_id, approved }, text.to_owned())
         }
     }

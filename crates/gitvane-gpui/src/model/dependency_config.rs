@@ -12,9 +12,9 @@ pub struct DependencyConfigDialog {
 
 pub fn config_tool_label(tool: ConfigTool) -> ::texts::Text {
     match tool {
-        ConfigTool::Cargo => copy::DEPENDENCY_CONFIG_TOOL_CARGO,
+        ConfigTool::Cargo => copy::COMMON_CARGO,
         ConfigTool::Pnpm => copy::DEPENDENCY_CONFIG_TOOL_PNPM,
-        ConfigTool::Npm => copy::DEPENDENCY_CONFIG_TOOL_NPM,
+        ConfigTool::Npm => copy::COMMON_NPM,
         ConfigTool::Yarn => copy::DEPENDENCY_CONFIG_TOOL_YARN,
         ConfigTool::Dependabot => copy::DEPENDENCY_CONFIG_TOOL_DEPENDABOT,
         ConfigTool::Waivers => copy::DEPENDENCY_CONFIG_TOOL_WAIVERS,

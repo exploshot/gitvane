@@ -39,8 +39,8 @@ pub fn hygiene(report: &BranchHygieneReport) -> String {
                     .join(", ")
             };
             let dirty = match entry.worktree_dirty {
-                Some(true) => copy::HYGIENE_YES.as_str(),
-                Some(false) => copy::HYGIENE_NO.as_str(),
+                Some(true) => copy::COMMON_YES.as_str(),
+                Some(false) => copy::COMMON_NO.as_str(),
                 None => "-",
             };
             [
@@ -53,10 +53,10 @@ pub fn hygiene(report: &BranchHygieneReport) -> String {
         })
         .collect();
     let headers = [
-        copy::BRANCHES_HEADER_BRANCH.as_str(),
-        copy::HYGIENE_HEADER_VERDICT.as_str(),
+        copy::COMMON_BRANCH.as_str(),
+        copy::COMMON_VERDICT.as_str(),
         copy::HYGIENE_HEADER_SINCE_FORK.as_str(),
-        copy::HYGIENE_HEADER_WORKTREE.as_str(),
+        copy::COMMON_WORKTREE.as_str(),
         copy::HYGIENE_HEADER_DIRTY.as_str(),
     ];
     render_table(&copy::HYGIENE_TITLE, headers, rows)
@@ -93,8 +93,8 @@ pub fn containment(branches: &[BranchRemoteContainment]) -> String {
         })
         .collect();
     let headers = [
-        copy::BRANCHES_HEADER_BRANCH.as_str(),
-        copy::BRANCHES_HEADER_UPSTREAM.as_str(),
+        copy::COMMON_BRANCH.as_str(),
+        copy::COMMON_UPSTREAM.as_str(),
         copy::BRANCHES_HEADER_AHEAD.as_str(),
         copy::BRANCHES_HEADER_BEHIND.as_str(),
         copy::BRANCHES_HEADER_CONTAINED.as_str(),
@@ -108,10 +108,10 @@ pub fn render(branches: &[BranchRef]) -> String {
     }
     let rows = ordered_by_kind(branches).into_iter().map(row).collect();
     let headers = [
-        copy::BRANCHES_HEADER_KIND.as_str(),
-        copy::BRANCHES_HEADER_NAME.as_str(),
+        copy::COMMON_KIND.as_str(),
+        copy::COMMON_NAME.as_str(),
         copy::BRANCHES_HEADER_TARGET.as_str(),
-        copy::BRANCHES_HEADER_UPSTREAM.as_str(),
+        copy::COMMON_UPSTREAM.as_str(),
         copy::BRANCHES_HEADER_AHEAD.as_str(),
         copy::BRANCHES_HEADER_BEHIND.as_str(),
     ];

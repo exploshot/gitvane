@@ -79,7 +79,7 @@ impl PreviewField {
         match self {
             Self::Start => copy::PREVIEW_FIELD_START,
             Self::Install => copy::PREVIEW_FIELD_INSTALL,
-            Self::Port => copy::PREVIEW_FIELD_PORT,
+            Self::Port => copy::COMMON_PORT,
             Self::Environment => copy::PREVIEW_FIELD_ENVIRONMENT,
             Self::BackendAddress => copy::PREVIEW_FIELD_BACKEND_ADDRESS,
             Self::BackendVariable => copy::PREVIEW_FIELD_BACKEND_VARIABLE,
@@ -312,15 +312,15 @@ pub fn preview_pair_refusal(reason: PreviewUnavailable) -> &'static str {
 
 fn phase_line(phase: PreviewPhase) -> ::texts::Text {
     match phase {
-        PreviewPhase::Preparing => copy::PREVIEW_PHASE_PREPARING,
+        PreviewPhase::Preparing => copy::COMMON_PREPARING,
         PreviewPhase::BuildingServices => copy::PREVIEW_PHASE_BUILDING_SERVICES,
         PreviewPhase::Installing => copy::PREVIEW_PHASE_INSTALLING,
-        PreviewPhase::Starting => copy::PREVIEW_PHASE_STARTING,
-        PreviewPhase::Running => copy::PREVIEW_PHASE_RUNNING,
-        PreviewPhase::Ready => copy::PREVIEW_PHASE_READY,
-        PreviewPhase::Failed => copy::PREVIEW_PHASE_FAILED,
+        PreviewPhase::Starting => copy::COMMON_STARTING,
+        PreviewPhase::Running => copy::COMMON_RUNNING,
+        PreviewPhase::Ready => copy::COMMON_READY,
+        PreviewPhase::Failed => copy::COMMON_FAILED,
         PreviewPhase::Stopping => copy::PREVIEW_PHASE_STOPPING,
-        PreviewPhase::Stopped => copy::PREVIEW_PHASE_STOPPED,
+        PreviewPhase::Stopped => copy::COMMON_STOPPED,
     }
 }
 

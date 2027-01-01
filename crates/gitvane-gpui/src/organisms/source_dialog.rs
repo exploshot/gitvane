@@ -202,7 +202,7 @@ fn details_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
 fn cancel(on_action: &Handler) -> Stateful<Div> {
     secondary_button(
         SOURCE_DIALOG_CANCEL_ID,
-        copy::CANCEL.as_str(),
+        copy::COMMON_CANCEL.as_str(),
         action_click(on_action, SourceDialogAction::Cancel),
     )
 }
@@ -260,7 +260,7 @@ fn connect_body(on_action: &Handler) -> Vec<AnyElement> {
         layout::row(layout::NORMAL)
             .child(secondary_button(
                 SOURCE_CONNECT_ID,
-                copy::CLONE_REMOTE_CONNECT,
+                copy::COMMON_CONNECT,
                 action_click(on_action, SourceDialogAction::ConnectRemote),
             ))
             .child(cancel(on_action))

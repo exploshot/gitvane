@@ -1,6 +1,5 @@
 subtree-title = Subtrees
 subtree-header-prefix = ORDNER
-subtree-header-remote = REMOTE
 subtree-header-last-sync = LETZTER ABGLEICH
 subtree-none = Keine Subtrees.
 subtree-incomplete = Liste unvollständig: ältere Commits sind vielleicht nicht durchsucht oder haben unlesbare Metadaten.

@@ -84,8 +84,8 @@ impl AgentsMode {
 
     pub fn label(self) -> ::texts::Text {
         match self {
-            Self::Runs => copy::FLOWS_RAIL_RUNS_TITLE,
-            Self::Flows => copy::AGENT_RUNS_MODE_FLOWS,
+            Self::Runs => copy::COMMON_RUNS,
+            Self::Flows => copy::COMMON_FLOWS,
         }
     }
 
@@ -108,9 +108,9 @@ super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
     pub enum RunGroup {
         NeedsYou => (copy::AGENT_RUN_GROUP_NEEDS_YOU.as_str(),),
-        Active => (copy::AGENT_RUN_GROUP_ACTIVE.as_str(),),
-        Queued => (copy::AGENT_RUN_GROUP_QUEUED.as_str(),),
-        Finished => (copy::AGENT_RUN_GROUP_FINISHED.as_str(),),
+        Active => (copy::COMMON_RUNNING.as_str(),),
+        Queued => (copy::COMMON_QUEUED.as_str(),),
+        Finished => (copy::COMMON_FINISHED.as_str(),),
     }
     title: &'static str = 0;
 }
@@ -143,15 +143,15 @@ impl RunGroup {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum RunControl {
-        Pause => (copy::AGENT_RUN_CONTROL_PAUSE.as_str(), copy::JOB_PAUSING_AGENT_RUN, "pause"),
-        Resume => (copy::AGENT_RUN_CONTROL_RESUME.as_str(), copy::JOB_RESUMING_AGENT_RUN, "resume"),
+        Pause => (copy::COMMON_PAUSE.as_str(), copy::JOB_PAUSING_AGENT_RUN, "pause"),
+        Resume => (copy::COMMON_RESUME.as_str(), copy::JOB_RESUMING_AGENT_RUN, "resume"),
         CheckInbox => (
             copy::AGENT_RUN_CONTROL_CHECK_INBOX.as_str(),
             copy::JOB_CHECKING_AGENT_RUN_INBOX,
             "check-inbox",
         ),
         Finish => (copy::AGENT_RUN_CONTROL_FINISH.as_str(), copy::JOB_FINISHING_AGENT_RUN, element_ids::AGENT_RUN_FINISH_SLUG),
-        Cancel => (copy::AGENT_RUN_CONTROL_CANCEL.as_str(), copy::JOB_CANCELLING_AGENT_RUN, "cancel"),
+        Cancel => (copy::COMMON_CANCEL_RUN.as_str(), copy::JOB_CANCELLING_AGENT_RUN, "cancel"),
         RunAgain => (
             copy::AGENT_RUN_CONTROL_RUN_AGAIN.as_str(),
             copy::JOB_STARTING_AGENT_RUN,
@@ -197,16 +197,16 @@ pub fn run_controls(state: RunState, kind: RunKind) -> Vec<RunControl> {
 
 pub fn run_state_label(state: RunState) -> ::texts::Text {
     match state {
-        RunState::Queued => copy::AGENT_RUN_STATE_QUEUED,
+        RunState::Queued => copy::COMMON_QUEUED,
         RunState::WaitingForAccount => copy::AGENT_RUN_STATE_WAITING_FOR_ACCOUNT,
-        RunState::Preparing => copy::AGENT_RUN_STATE_PREPARING,
-        RunState::Running => copy::AGENT_RUN_STATE_RUNNING,
+        RunState::Preparing => copy::COMMON_PREPARING,
+        RunState::Running => copy::COMMON_RUNNING,
         RunState::Pausing => copy::AGENT_RUN_STATE_PAUSING,
         RunState::Paused => copy::AGENT_RUN_STATE_PAUSED,
         RunState::Cancelling => copy::AGENT_RUN_STATE_CANCELLING,
-        RunState::Idle | RunState::Completed => copy::AGENT_RUN_STATE_COMPLETED,
-        RunState::Failed => copy::AGENT_RUN_STATE_FAILED,
-        RunState::Cancelled => copy::AGENT_RUN_STATE_CANCELLED,
+        RunState::Idle | RunState::Completed => copy::COMMON_COMPLETED,
+        RunState::Failed => copy::COMMON_FAILED,
+        RunState::Cancelled => copy::COMMON_CANCELLED,
         RunState::RecoveryBlocked => copy::AGENT_RUN_STATE_RECOVERY_BLOCKED,
     }
 }
@@ -228,9 +228,9 @@ pub fn run_state_tone(state: RunState) -> BadgeTone {
 pub fn run_kind_label(kind: RunKind) -> ::texts::Text {
     match kind {
         RunKind::LocalTask => copy::AGENT_RUN_KIND_LOCAL_TASK,
-        RunKind::Author => copy::AGENT_RUN_KIND_AUTHOR,
-        RunKind::Reviewer => copy::AGENT_RUN_KIND_REVIEWER,
-        RunKind::Conflict => copy::AGENT_RUN_KIND_CONFLICT,
+        RunKind::Author => copy::COMMON_AUTHOR,
+        RunKind::Reviewer => copy::COMMON_REVIEWER,
+        RunKind::Conflict => copy::COMMON_CONFLICT,
         RunKind::UserLayerBuild => copy::AGENT_RUN_KIND_USER_LAYER_BUILD,
         RunKind::AccountSignIn => copy::AGENT_RUN_KIND_ACCOUNT_SIGN_IN,
     }
@@ -245,8 +245,8 @@ pub fn step_kind_label(kind: RunStepKind) -> ::texts::Text {
         RunStepKind::EgressDenied => copy::AGENT_RUN_STEP_EGRESS_DENIED,
         RunStepKind::GuestExit => copy::AGENT_RUN_STEP_GUEST_EXIT,
         RunStepKind::OutputArtifact => copy::AGENT_RUN_STEP_OUTPUT_ARTIFACT,
-        RunStepKind::Pause => copy::AGENT_RUN_STEP_PAUSE,
-        RunStepKind::Stop => copy::AGENT_RUN_STEP_STOP,
+        RunStepKind::Pause => copy::COMMON_PAUSE,
+        RunStepKind::Stop => copy::COMMON_STOP,
         RunStepKind::Reconcile => copy::AGENT_RUN_STEP_RECONCILE,
         RunStepKind::WorktreeCleanup => copy::AGENT_RUN_STEP_WORKTREE_CLEANUP,
     }
@@ -255,10 +255,10 @@ pub fn step_kind_label(kind: RunStepKind) -> ::texts::Text {
 fn worktree_availability_label(availability: AgentHistoryWorktreeAvailability) -> ::texts::Text {
     match availability {
         AgentHistoryWorktreeAvailability::None => copy::AGENT_RUN_WORKTREE_NONE,
-        AgentHistoryWorktreeAvailability::Available => copy::AGENT_RUN_WORKTREE_AVAILABLE,
-        AgentHistoryWorktreeAvailability::Removed => copy::AGENT_RUN_WORKTREE_REMOVED,
-        AgentHistoryWorktreeAvailability::Missing => copy::AGENT_RUN_WORKTREE_MISSING,
-        AgentHistoryWorktreeAvailability::Unavailable => copy::AGENT_RUN_WORKTREE_UNAVAILABLE,
+        AgentHistoryWorktreeAvailability::Available => copy::COMMON_AVAILABLE,
+        AgentHistoryWorktreeAvailability::Removed => copy::COMMON_REMOVED,
+        AgentHistoryWorktreeAvailability::Missing => copy::COMMON_MISSING,
+        AgentHistoryWorktreeAvailability::Unavailable => copy::COMMON_UNAVAILABLE,
     }
 }
 
@@ -388,7 +388,7 @@ pub fn failure_line(failure: &RunFailure) -> String {
             copy::AGENT_RUN_FAILURE_TOOL_SERVER
         }
         RunFailure::InvalidRequest | RunFailure::InvalidRequestAt(_) => {
-            copy::AGENT_RUN_FAILURE_INVALID_REQUEST
+            copy::COMMON_INVALID_REQUEST
         }
         RunFailure::Validation { reason } => {
             return copy::agent_runs_failure_with_detail(
@@ -665,7 +665,7 @@ fn egress_reason_label(reason: EgressDenyReason) -> ::texts::Text {
         EgressDenyReason::SocketStalled => copy::AGENT_RUN_EGRESS_SOCKET_STALLED,
         EgressDenyReason::ResolutionTimedOut => copy::AGENT_RUN_EGRESS_RESOLUTION_TIMED_OUT,
         EgressDenyReason::AddressForbidden => copy::AGENT_RUN_EGRESS_ADDRESS_FORBIDDEN,
-        EgressDenyReason::InvalidRequest => copy::AGENT_RUN_EGRESS_INVALID_REQUEST,
+        EgressDenyReason::InvalidRequest => copy::COMMON_INVALID_REQUEST,
         EgressDenyReason::RequestTooLarge => copy::AGENT_RUN_EGRESS_REQUEST_TOO_LARGE,
         EgressDenyReason::IdentityUnverified => copy::AGENT_RUN_EGRESS_IDENTITY_UNVERIFIED,
         EgressDenyReason::RedirectNotAllowed => copy::AGENT_RUN_EGRESS_REDIRECT_NOT_ALLOWED,
@@ -864,7 +864,7 @@ pub(super) fn named_run_title(name: Option<&str>, kind: RunKind, run_id: AgentRu
         Some(name) => escape_control(name),
         None => {
             let label = match kind {
-                RunKind::Reviewer => copy::AGENT_RUN_TITLE_REVIEW,
+                RunKind::Reviewer => copy::COMMON_REVIEW,
                 RunKind::AccountSignIn => return run_kind_label(kind).to_owned(),
                 RunKind::LocalTask
                 | RunKind::Author
@@ -906,7 +906,7 @@ pub(super) fn cost_label<'a>(
         rows.peek().is_some() && rows.all(|row| row.subscription_run_count == row.run_count);
     match cost {
         Some(micros) => Some(copy::agent_runs_cost_usd(micros)),
-        None => included.then(|| copy::AGENT_RUNS_COST_INCLUDED.to_owned()),
+        None => included.then(|| copy::COMMON_SUBSCRIPTION.to_owned()),
     }
 }
 
@@ -2143,9 +2143,9 @@ impl AgentRunsModel {
             isolation.map(|class| {
                 (copy::AGENT_RUN_FACT_ISOLATION.as_str(), copy::agent_run_runs_in(class).to_owned())
             }),
-            self.duration_label(now_seconds).map(|time| (copy::AGENT_RUN_FACT_TIME.as_str(), time)),
+            self.duration_label(now_seconds).map(|time| (copy::COMMON_TIME_ZEIT.as_str(), time)),
             Some((
-                copy::AGENT_RUN_FACT_STARTED.as_str(),
+                copy::COMMON_STARTED.as_str(),
                 run_started_label(run.created_at_ms, now_seconds),
             )),
             input.map(|count| (copy::AGENT_RUN_FACT_TOKENS_IN.as_str(), group_thousands(count))),
@@ -2207,7 +2207,7 @@ impl AgentRunsModel {
             flow.map(|value| (copy::AGENT_RUN_FACT_FLOW, value)),
             run.provider
                 .as_deref()
-                .map(|provider| (copy::AGENT_RUN_FACT_PROVIDER.as_str(), escape_control(provider))),
+                .map(|provider| (copy::COMMON_PROVIDER.as_str(), escape_control(provider))),
             lease.map(|value| (copy::AGENT_RUN_FACT_LEASE.as_str(), value)),
             Some((copy::AGENT_RUN_FACT_ATTEMPT.as_str(), run.attempt.value().to_string())),
             conflict.map(|value| (copy::AGENT_RUN_FACT_CONFLICT.as_str(), value)),

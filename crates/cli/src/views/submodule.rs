@@ -58,10 +58,10 @@ pub fn inspect(inspection: &SubmoduleInspection) -> String {
 
 fn headers() -> [&'static str; 4] {
     [
-        copy::SUBMODULE_HEADER_PATH.as_str(),
-        copy::SUBMODULE_HEADER_REMOTE.as_str(),
+        copy::COMMON_PATH.as_str(),
+        copy::COMMON_REMOTE.as_str(),
         copy::SUBMODULE_HEADER_PRESENCE.as_str(),
-        copy::SUBMODULE_HEADER_COMMIT.as_str(),
+        copy::COMMON_COMMIT.as_str(),
     ]
 }
 

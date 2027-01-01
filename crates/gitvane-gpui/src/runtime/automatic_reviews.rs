@@ -59,7 +59,7 @@ pub fn save_review_settings(
         }
         (ReviewSettingsSave::ForgetMuted, Some(common)) => forget_muted_patterns(store, common),
         (ReviewSettingsSave::Repository(_) | ReviewSettingsSave::ForgetMuted, None) => {
-            Err(Error::Validation { reason: crate::copy::REPOSITORY_UNAVAILABLE.to_owned() })
+            Err(Error::Validation { reason: crate::copy::COMMON_REPOSITORY_UNAVAILABLE.to_owned() })
         }
     }
 }

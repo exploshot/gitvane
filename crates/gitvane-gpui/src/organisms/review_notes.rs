@@ -52,7 +52,7 @@ pub fn review_notes_block(notes: ReviewNotes) -> Div {
     };
     layout::column(layout::NORMAL)
         .debug_selector(|| REVIEW_NOTES_SELECTOR.to_owned())
-        .child(section_title(copy::NOTES_TITLE.as_str()))
+        .child(section_title(copy::COMMON_NOTES.as_str()))
         .child(muted_text(copy::NOTES_PRIVATE.as_str()))
         .children(note_status(notes.review, notes.shown_head).into_iter().map(muted_text))
         .children(notes.review_again.then(|| {

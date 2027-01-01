@@ -259,7 +259,7 @@ impl RenderOnce for Description {
             id: key,
             inline: gpui::div().into_any_element(),
             size,
-            title: copy::FULL_SIZE_IMAGE.into(),
+            title: copy::COMMON_IMAGE.into(),
             source: None,
             content: Rc::new(move |scale| div_image(source.clone(), size, scale)),
             opens_on_click: false,

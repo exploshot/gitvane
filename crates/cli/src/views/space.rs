@@ -59,8 +59,7 @@ pub fn spaces(spaces: &[SpaceSummary]) -> String {
                 space.space_id.clone(),
                 role_word(space.role).to_owned(),
                 space.linked_repositories.to_string(),
-                if space.pending_change { copy::SPACE_PENDING } else { copy::SPACE_NOT_PENDING }
-                    .to_owned(),
+                if space.pending_change { copy::SPACE_PENDING } else { copy::COMMON_NO }.to_owned(),
             ]
         })
         .collect();

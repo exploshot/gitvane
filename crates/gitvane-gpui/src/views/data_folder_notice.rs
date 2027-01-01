@@ -58,7 +58,7 @@ impl Render for DataFolderNotice {
         let retry = button(
             ButtonKind::Primary,
             DATA_FOLDER_TRY_AGAIN_ID,
-            copy::DATA_FOLDER_TRY_AGAIN,
+            copy::COMMON_TRY_AGAIN,
             Some(Box::new(cx.listener(|view, _, _, cx| view.try_again(cx)))),
         );
         let quit = button(

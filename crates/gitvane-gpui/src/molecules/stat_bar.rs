@@ -52,17 +52,20 @@ fn summary_text(text: impl Into<SharedString>, color: u32) -> Div {
 pub fn stat_summary(file_count: usize, counts: Option<LineCounts>) -> Div {
     let palette = theme::palette();
     let Some(counts) = counts else {
-        return div()
-            .px(px(theme::SPACE_16_PX))
-            .py(px(theme::SPACE_8_PX))
-            .child(summary_text(copy::detail_files(file_count), palette.text_muted));
+        return div().px(px(theme::SPACE_16_PX)).py(px(theme::SPACE_8_PX)).child(summary_text(
+            copy::common_count_one_file_changed_other_files(file_count),
+            palette.text_muted,
+        ));
     };
     layout::inline(px(theme::INLINE_GROUP_GAP_PX))
         .px(px(theme::SPACE_16_PX))
         .py(px(theme::SPACE_12_PX))
         .border_y_1()
         .border_color(rgb(palette.border))
-        .child(summary_text(copy::detail_files(file_count), palette.text_secondary))
+        .child(summary_text(
+            copy::common_count_one_file_changed_other_files(file_count),
+            palette.text_secondary,
+        ))
         .child(summary_text(copy::stat_additions(counts.additions), palette.success))
         .child(summary_text(copy::stat_deletions(counts.deletions), palette.danger))
         .child(change_bar(counts))

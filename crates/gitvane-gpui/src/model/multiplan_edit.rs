@@ -180,7 +180,7 @@ impl PlanField {
     fn edit(&self, typed: &str) -> Result<MultiplanEdit> {
         let typed = typed.trim();
         let text = || match typed {
-            "" => Err(invalid(copy::MULTIPLAN_TEXT_NEEDED.as_str())),
+            "" => Err(invalid(copy::COMMON_ENTER_A_NAME_FIRST.as_str())),
             text => Ok(text.to_owned()),
         };
         Ok(match self {
@@ -275,7 +275,7 @@ impl MultiplanTab {
 
     pub fn typed_request(&self) -> Result<EditRequest> {
         let field =
-            self.plan.field().ok_or_else(|| invalid(copy::MULTIPLAN_TEXT_NEEDED.as_str()))?;
+            self.plan.field().ok_or_else(|| invalid(copy::COMMON_ENTER_A_NAME_FIRST.as_str()))?;
         let (id, edits, current) = self.edit_request(vec![field.edit(&self.plan.text)?])?;
         let changed = self
             .plan
@@ -299,7 +299,7 @@ impl MultiplanTab {
             .chosen
             .as_ref()
             .filter(|_| !title.is_empty())
-            .ok_or_else(|| invalid(copy::MULTIPLAN_TEXT_NEEDED.as_str()))?;
+            .ok_or_else(|| invalid(copy::COMMON_ENTER_A_NAME_FIRST.as_str()))?;
         Ok((multiplan.id.clone(), PathBuf::from(path), title.to_owned(), multiplan.revision))
     }
 

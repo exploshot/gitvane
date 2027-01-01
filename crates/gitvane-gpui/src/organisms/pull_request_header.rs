@@ -123,7 +123,7 @@ fn scope<A: Clone + 'static>(spec: HeaderScope<A>, on_action: &ActionHandler<A>)
             width_px: theme::MENU_WIDTH_PX,
             panel: open.then(|| {
                 switcher_panel(SwitcherPanel {
-                    title: Some(copy::PR_HEADER_SCOPE_TITLE.into()),
+                    title: Some(copy::COMMON_VIEW_ANSICHT.into()),
                     search: None,
                     rows: rows.into_iter().map(|row| scope_row(row, on_action)).collect(),
                     highlighted: None,
@@ -145,7 +145,7 @@ fn overflow<A: Clone + 'static>(
     overflow_menu(
         OverflowMenu {
             trigger_id: PR_HEADER_OVERFLOW_ID,
-            tooltip: copy::PR_HEADER_MORE.into(),
+            tooltip: copy::COMMON_MORE_MEHR.into(),
             items,
             open,
             focus: None,

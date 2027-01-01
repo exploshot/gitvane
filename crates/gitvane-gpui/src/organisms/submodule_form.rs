@@ -18,7 +18,7 @@ use crate::theme;
 const FIELDS: [(&str, ::texts::Text, ::texts::Caption); 3] = [
     (
         SUBMODULE_FORM_ADDRESS_ID,
-        copy::SUBMODULE_FORM_ADDRESS,
+        copy::COMMON_ADDRESS,
         ::texts::Caption::Plain(symbols::REMOTE_URL_PLACEHOLDER),
     ),
     (
@@ -43,9 +43,7 @@ pub fn submodule_form_dialog(
 ) -> AnyElement {
     let (title, submit_label, shown) = match form {
         SubmoduleForm::Add => (copy::SUBMODULE_ADD, copy::SUBMODULE_ADD_SUBMIT, FIELDS.len()),
-        SubmoduleForm::Address { .. } => {
-            (copy::SUBMODULE_CHANGE_URL, copy::SUBMODULE_CHANGE_SUBMIT, 1)
-        }
+        SubmoduleForm::Address { .. } => (copy::SUBMODULE_CHANGE_URL, copy::COMMON_CHANGE, 1),
     };
     let fields = drafts.iter().zip(FIELDS).take(shown).enumerate().map(
         |(index, (draft, (id, label, placeholder)))| -> Div {
@@ -71,7 +69,7 @@ pub fn submodule_form_dialog(
         ))
         .cancel(
             on_action,
-            [SUBMODULE_FORM_CANCEL_ID, copy::CANCEL.as_str()],
+            [SUBMODULE_FORM_CANCEL_ID, copy::COMMON_CANCEL.as_str()],
             ManagementAction::CloseForm,
             secondary_button(
                 SUBMODULE_FORM_SUBMIT_ID,

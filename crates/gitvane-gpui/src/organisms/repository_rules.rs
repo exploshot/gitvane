@@ -48,20 +48,20 @@ fn rule_row(rule: &RepositoryRule, on_action: &RulesHandler) -> AnyElement {
     entry_row(
         &rule.value,
         copy::RULE_FIELD.as_str(),
-        copy::RULE_SOURCE.into(),
+        copy::COMMON_THIS_REPOSITORYS_SETTINGS.into(),
         (rule_entry_id(&rule.id, "row"), &copy::RULE_SWITCH_ABOUT),
         [
             toggle(id("switch"), rule.enabled, press(action_click(on_action, switch)))
                 .into_any_element(),
             text_action(
                 id("edit"),
-                copy::RULE_EDIT,
+                copy::COMMON_EDIT,
                 action_press(on_action, RulesAction::Edit(rule.id.clone())),
             )
             .into_any_element(),
             text_action(
                 id("remove"),
-                copy::RULE_REMOVE,
+                copy::COMMON_REMOVE,
                 action_press(on_action, RulesAction::Remove(Removal::Rule(rule.id.clone()))),
             )
             .into_any_element(),
@@ -73,7 +73,7 @@ fn skill_detail(skill: &RepositorySkill) -> SharedString {
     let note = match skill.state {
         SwitchState::Changed => Some(copy::SKILL_CHANGED),
         SwitchState::Missing => Some(copy::SKILL_MISSING),
-        SwitchState::Refused => Some(copy::SKILL_REFUSED),
+        SwitchState::Refused => Some(copy::COMMON_NOT_USABLE),
         SwitchState::On | SwitchState::Off => None,
     };
     let shown = note.map(|text| text.to_owned()).or_else(|| skill.path.clone());
@@ -93,7 +93,7 @@ fn skill_row(skill: &RepositorySkill, on_action: &RulesHandler) -> AnyElement {
     let view = skill.digest.is_some().then(|| {
         text_action(
             id("view"),
-            copy::SKILL_VIEW,
+            copy::COMMON_VIEW,
             action_press(on_action, RulesAction::View(skill.id.clone())),
         )
         .into_any_element()
@@ -130,7 +130,7 @@ pub(super) fn listed(
 fn groups(instructions: &RepositoryInstructions, on_action: &RulesHandler) -> [Div; 3] {
     let add = secondary_button(
         RULE_ADD_ID,
-        copy::RULE_ADD.as_str(),
+        copy::COMMON_ADD_RULE.as_str(),
         action_click(on_action, RulesAction::Add),
     );
     let rules = instructions.rules.iter().map(|rule| rule_row(rule, on_action)).collect();
@@ -140,7 +140,7 @@ fn groups(instructions: &RepositoryInstructions, on_action: &RulesHandler) -> [D
             copy::RULES_GROUP.as_str(),
             about(RULES_ABOUT_ID, copy::RULES_GROUP, &copy::RULES_ABOUT),
             Some(add.into_any_element()),
-            listed(rules, copy::RULES_EMPTY.as_str(), RULES_EMPTY_SELECTOR),
+            listed(rules, copy::COMMON_NO_RULES_YET.as_str(), RULES_EMPTY_SELECTOR),
         ),
         explained_group(
             copy::SKILLS_GROUP.as_str(),
@@ -166,7 +166,7 @@ fn rule_dialog(editor: &RuleEditor, focus: &FocusHandle, on_action: &RulesHandle
         .body(explained_input(RULE_INPUT_ID, copy::RULE_FIELD, &copy::RULE_FIELD_ABOUT, input))
         .cancel(
             on_action,
-            [RULE_CANCEL_ID, copy::CANCEL.as_str()],
+            [RULE_CANCEL_ID, copy::COMMON_CANCEL.as_str()],
             RulesAction::Dismiss,
             secondary_button(
                 RULE_SAVE_ID,
@@ -183,14 +183,14 @@ fn skill_dialog(
     on_action: &RulesHandler,
 ) -> AnyElement {
     let on = skill.state == SwitchState::On;
-    let label = if on { copy::SKILL_SWITCH_OFF } else { copy::SKILL_SWITCH_ON };
+    let label = if on { copy::COMMON_SWITCH_OFF } else { copy::COMMON_SWITCH_ON };
     let lines = skill.content.lines().map(|line| mono_text(line.to_owned(), theme::palette().text));
     modal(SKILL_DIALOG_SELECTOR, focus)
         .title(copy::SKILLS_GROUP)
         .body(div().flex().flex_col().children(skill.path.clone().map(muted_text)).children(lines))
         .cancel(
             on_action,
-            [SKILL_CLOSE_ID, copy::SKILL_CLOSE.as_str()],
+            [SKILL_CLOSE_ID, copy::COMMON_CLOSE.as_str()],
             RulesAction::Dismiss,
             secondary_button(
                 SKILL_SWITCH_ID,
@@ -219,7 +219,7 @@ fn removal_dialog(
         title.as_str(),
         &subject,
         copy::REMOVE_WARNING.as_str(),
-        copy::REMOVE_CONFIRM.as_str(),
+        copy::COMMON_REMOVE.as_str(),
         Box::new(action_click(on_action, RulesAction::ConfirmRemove)),
         Box::new(action_click(on_action, RulesAction::Dismiss)),
     );

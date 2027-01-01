@@ -172,7 +172,7 @@ fn default_tab_name(directory: &Path) -> String {
         .filter(|name| !name.is_empty());
     match candidate {
         Some(name) => name,
-        None => copy::TERMINAL_UNNAMED_TAB.as_str().to_owned(),
+        None => copy::COMMON_TERMINAL.as_str().to_owned(),
     }
 }
 

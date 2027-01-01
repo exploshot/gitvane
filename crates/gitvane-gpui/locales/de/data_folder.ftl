@@ -1,6 +1,5 @@
 data-folder-title = GitVane kann nicht starten
 data-folder-open = Ordner öffnen
-data-folder-try-again = Erneut versuchen
 data-folder-full-reason = Die Festplatte mit deinen GitVane-Daten ist voll.
 data-folder-full-advice = Gib etwas Speicherplatz frei und wähle dann Erneut versuchen.
 data-folder-read-only-reason = GitVane kann nicht in seinen Datenordner schreiben.

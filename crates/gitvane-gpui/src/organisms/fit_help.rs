@@ -48,9 +48,9 @@ fn suggestion_row(index: usize, found: &FitSuggested, on_action: &ActionHandler<
             .child(button(LOCAL_FIT_FIRST_ID, copy::FIT_OPEN_FIRST, open(false)))
             .child(button(LOCAL_FIT_SECOND_ID, copy::FIT_OPEN_SECOND, open(true)))
             .children((!confirmed).then(|| {
-                button(LOCAL_FIT_CONFIRM_ID, copy::FIT_CONFIRM, FitAction::Confirm(index))
+                button(LOCAL_FIT_CONFIRM_ID, copy::COMMON_CONFIRM, FitAction::Confirm(index))
             }))
-            .child(button(LOCAL_FIT_REMOVE_ID, copy::FIT_REMOVE, FitAction::Remove(index))),
+            .child(button(LOCAL_FIT_REMOVE_ID, copy::COMMON_REMOVE, FitAction::Remove(index))),
     )
 }
 

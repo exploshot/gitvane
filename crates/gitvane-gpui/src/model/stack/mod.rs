@@ -131,8 +131,8 @@ super::enum_metadata! {
     pub enum StackMode {
         #[default]
         Native => (copy::STACK_MODE_NATIVE.as_str(),),
-        Tree => (copy::STACK_MODE_TREE.as_str(),),
-        Overview => (copy::STACK_MODE_OVERVIEW.as_str(),),
+        Tree => (copy::COMMON_TREE.as_str(),),
+        Overview => (copy::COMMON_OVERVIEW.as_str(),),
     }
     label: &'static str = 0;
 }
@@ -790,7 +790,7 @@ fn outcome_label(outcome: &StackNodeOutcome) -> ::texts::Text {
         StackNodeOutcome::TipMovedExternally => copy::STACK_OUTCOME_TIP_MOVED,
         StackNodeOutcome::ParentMovedAndTipMovedExternally { .. } => copy::STACK_OUTCOME_BOTH_MOVED,
         StackNodeOutcome::ParentMerged { .. } => copy::STACK_OUTCOME_PARENT_MERGED,
-        StackNodeOutcome::Conflicted => copy::STACK_OUTCOME_CONFLICTED,
+        StackNodeOutcome::Conflicted => copy::COMMON_CONFLICTED,
         StackNodeOutcome::Orphaned => copy::STACK_OUTCOME_ORPHANED,
         StackNodeOutcome::JoinBlocked { .. } => copy::STACK_OUTCOME_JOIN_BLOCKED,
     }
@@ -807,7 +807,7 @@ fn verdict_label(verdict: StackNodePreviewVerdict) -> ::texts::Text {
     match verdict {
         StackNodePreviewVerdict::Unchanged => copy::STACK_VERDICT_UNCHANGED,
         StackNodePreviewVerdict::Clean => copy::STACK_VERDICT_CLEAN,
-        StackNodePreviewVerdict::AutoResolved => copy::STACK_VERDICT_AUTO_RESOLVED,
+        StackNodePreviewVerdict::AutoResolved => copy::COMMON_AUTO_RESOLVED,
         StackNodePreviewVerdict::NeedsResolution => copy::STACK_VERDICT_NEEDS_RESOLUTION,
         StackNodePreviewVerdict::JoinTreeDiverged => copy::STACK_VERDICT_JOIN_DIVERGED,
         StackNodePreviewVerdict::BlockedByUpstreamConflict => copy::STACK_VERDICT_BLOCKED,
@@ -824,27 +824,29 @@ fn unavailable_label(reason: StackBranchUnavailable) -> ::texts::Text {
 
 pub(super) fn review_label(decision: PrReviewDecision) -> ::texts::Text {
     match decision {
-        PrReviewDecision::Approved => copy::STACK_REVIEW_APPROVED,
-        PrReviewDecision::ChangesRequested => copy::STACK_REVIEW_CHANGES,
+        PrReviewDecision::Approved => copy::COMMON_APPROVED_2,
+        PrReviewDecision::ChangesRequested => {
+            copy::COMMON_CHANGES_REQUESTED_AENDERUNGEN_ANGEFORDERT
+        }
         PrReviewDecision::ReviewRequired => copy::STACK_REVIEW_REQUIRED,
     }
 }
 
 fn operation_state_label(state: &StackOperationState) -> ::texts::Text {
     match state {
-        StackOperationState::Planned => copy::STACK_OPERATION_PLANNED,
-        StackOperationState::Running => copy::STACK_OPERATION_RUNNING,
+        StackOperationState::Planned => copy::COMMON_PLANNED,
+        StackOperationState::Running => copy::COMMON_RUNNING,
         StackOperationState::Paused { .. } => copy::STACK_OPERATION_PAUSED,
-        StackOperationState::Completed => copy::STACK_OPERATION_COMPLETED,
+        StackOperationState::Completed => copy::COMMON_COMPLETED,
         StackOperationState::Aborted => copy::STACK_OPERATION_ABORTED,
-        StackOperationState::Failed { .. } => copy::STACK_OPERATION_FAILED,
+        StackOperationState::Failed { .. } => copy::COMMON_FAILED,
     }
 }
 
 fn operation_kind_label(kind: StackOperationKind) -> ::texts::Text {
     match kind {
         StackOperationKind::Restack => copy::STACK_KIND_RESTACK,
-        StackOperationKind::Submit => copy::STACK_KIND_SUBMIT,
+        StackOperationKind::Submit => copy::COMMON_SUBMIT,
         StackOperationKind::Import => copy::STACK_KIND_IMPORT,
     }
 }
@@ -952,7 +954,7 @@ fn shown_pull_request(
 
 fn pull_request_pill(node: &StackNode, summary: Option<&StackBranchSummary>) -> StackChip {
     let Some(binding) = &node.provider_binding else {
-        return chip(copy::STACK_NO_PR, BadgeTone::Neutral);
+        return chip(copy::COMMON_NO_PULL_REQUEST, BadgeTone::Neutral);
     };
     match live_pull_request(summary) {
         Some(request) => chip(
@@ -965,13 +967,13 @@ fn pull_request_pill(node: &StackNode, summary: Option<&StackBranchSummary>) -> 
 
 fn ci_chip(status: &str) -> StackChip {
     match CheckOutcome::of(status) {
-        CheckOutcome::Passed => chip(copy::REVIEW_CHECK_PASSED, BadgeTone::Success),
-        CheckOutcome::Failed => chip(copy::REVIEW_CHECK_FAILED, BadgeTone::Danger),
-        CheckOutcome::Cancelled => chip(copy::REVIEW_CHECK_CANCELLED, BadgeTone::Warning),
-        CheckOutcome::Neutral => chip(copy::REVIEW_CHECK_NEUTRAL, BadgeTone::Neutral),
-        CheckOutcome::Running => chip(copy::REVIEW_CHECK_RUNNING, BadgeTone::Info),
-        CheckOutcome::Pending => chip(copy::STACK_CI_PENDING, BadgeTone::Neutral),
-        CheckOutcome::Unknown => chip(copy::STACK_CI_UNKNOWN, BadgeTone::Neutral),
+        CheckOutcome::Passed => chip(copy::COMMON_PASSED, BadgeTone::Success),
+        CheckOutcome::Failed => chip(copy::COMMON_FAILED, BadgeTone::Danger),
+        CheckOutcome::Cancelled => chip(copy::COMMON_CANCELLED, BadgeTone::Warning),
+        CheckOutcome::Neutral => chip(copy::COMMON_SKIPPED, BadgeTone::Neutral),
+        CheckOutcome::Running => chip(copy::COMMON_RUNNING, BadgeTone::Info),
+        CheckOutcome::Pending => chip(copy::COMMON_QUEUED, BadgeTone::Neutral),
+        CheckOutcome::Unknown => chip(copy::COMMON_UNKNOWN, BadgeTone::Neutral),
     }
 }
 
@@ -1008,13 +1010,13 @@ fn aggregate_ci(rows: &[&PullRequestRowView]) -> Option<StackChip> {
         return None;
     }
     Some(if tones.iter().any(|tone| matches!(tone, BadgeTone::Danger | BadgeTone::Critical)) {
-        chip(copy::REVIEW_CHECK_FAILED, BadgeTone::Danger)
+        chip(copy::COMMON_FAILED, BadgeTone::Danger)
     } else if tones.contains(&BadgeTone::Warning) {
-        chip(copy::REVIEW_CHECK_CANCELLED, BadgeTone::Warning)
+        chip(copy::COMMON_CANCELLED, BadgeTone::Warning)
     } else if tones.iter().all(|tone| matches!(tone, BadgeTone::Success)) {
-        chip(copy::REVIEW_CHECK_PASSED, BadgeTone::Success)
+        chip(copy::COMMON_PASSED, BadgeTone::Success)
     } else {
-        chip(copy::REVIEW_CHECK_RUNNING, BadgeTone::Info)
+        chip(copy::COMMON_RUNNING, BadgeTone::Info)
     })
 }
 
@@ -1191,17 +1193,17 @@ fn operation_entry(
             for pause in pauses {
                 parts.push(format!("{} ({})", pause.branch_name, pause_reason_label(pause.reason)));
             }
-            actions.push((StackAction::Continue(index), copy::STACK_ACTION_CONTINUE.as_str()));
+            actions.push((StackAction::Continue(index), copy::COMMON_CONTINUE.as_str()));
             actions.push((StackAction::Skip(index), copy::STACK_ACTION_SKIP.as_str()));
-            actions.push((StackAction::Abort(index), copy::STACK_ACTION_ABORT.as_str()));
+            actions.push((StackAction::Abort(index), copy::COMMON_ABORT.as_str()));
         }
         StackOperationState::Failed { .. } => {
             if operation.kind == StackOperationKind::Restack {
-                actions.push((StackAction::Abort(index), copy::STACK_ACTION_ABORT.as_str()));
+                actions.push((StackAction::Abort(index), copy::COMMON_ABORT.as_str()));
             }
         }
         StackOperationState::Planned | StackOperationState::Running => {
-            actions.push((StackAction::Abort(index), copy::STACK_ACTION_ABORT.as_str()));
+            actions.push((StackAction::Abort(index), copy::COMMON_ABORT.as_str()));
         }
         StackOperationState::Completed | StackOperationState::Aborted => {}
     }
@@ -1285,7 +1287,7 @@ fn recovery_entries(data: &StackPanelData) -> Vec<StackEntry> {
                     operation_kind_label(operation.kind).to_owned(),
                 ]),
                 actions: position
-                    .map(|index| (StackAction::Select(index), copy::STACK_ACTION_OPEN.as_str()))
+                    .map(|index| (StackAction::Select(index), copy::COMMON_OPEN_OEFFNEN.as_str()))
                     .into_iter()
                     .collect(),
             }
@@ -1538,7 +1540,7 @@ fn overview_groups(rows: &[StackTableRow]) -> Vec<StackOverviewGroup> {
         group(copy::STACK_COLUMN_PULL_REQUEST.as_str(), |row| {
             (&row.pull_request, row.show_pull_request)
         }),
-        group(copy::STACK_COLUMN_CI.as_str(), |row| (&row.ci, None)),
+        group(copy::COMMON_CI.as_str(), |row| (&row.ci, None)),
         group(copy::STACK_COLUMN_SYNC.as_str(), |row| (&row.sync, None)),
     ]
 }
@@ -1624,9 +1626,9 @@ fn merge_detail(detection: &StackMergeDetection) -> Option<MergeDetail<'_>> {
 
 fn merge_kind_label(kind: StackMergeKind) -> ::texts::Text {
     match kind {
-        StackMergeKind::MergeCommit => copy::STACK_MERGE_KIND_COMMIT,
-        StackMergeKind::Rebase => copy::STACK_MERGE_KIND_REBASE,
-        StackMergeKind::Squash => copy::STACK_MERGE_KIND_SQUASH,
+        StackMergeKind::MergeCommit => copy::COMMON_MERGE_COMMIT,
+        StackMergeKind::Rebase => copy::COMMON_REBASE,
+        StackMergeKind::Squash => copy::COMMON_SQUASH,
     }
 }
 
@@ -1639,12 +1641,13 @@ fn upstream_entry(
     let (label, detail) = match &check.banner {
         Some(banner) => {
             if stacks.iter().any(|stack| stack.id.as_str() == banner.plan.stack_id) {
-                actions.push((StackAction::SelectUpstreamStack, copy::STACK_ACTION_OPEN.as_str()));
+                actions
+                    .push((StackAction::SelectUpstreamStack, copy::COMMON_OPEN_OEFFNEN.as_str()));
             }
             actions.push((StackAction::ReparentUpstream, copy::STACK_ACTION_REPARENT.as_str()));
             if merge_detail(&banner.plan.detection).is_some() {
                 let label = match reviewing {
-                    true => copy::STACK_UPSTREAM_HIDE.as_str(),
+                    true => copy::COMMON_HIDE_COMMITS.as_str(),
                     false => copy::STACK_UPSTREAM_REVIEW.as_str(),
                 };
                 actions.push((StackAction::ToggleUpstreamReview, label));
@@ -1839,10 +1842,10 @@ fn row_preview(preview: &StackPreview, stack: &Stack, branch: &str) -> StackRowP
     }));
     details.extend(node.conflicted_paths.iter().map(|path| sanitize(path)));
     if node.more_conflicted_paths > 0 {
-        details.push(copy::stack_more_conflicts(node.more_conflicted_paths));
+        details.push(copy::common_and_more_und_weitere(node.more_conflicted_paths));
     }
     let cell = match change {
-        StackRowChange::Conflicts => copy::STACK_PREVIEW_CONFLICT.to_owned(),
+        StackRowChange::Conflicts => copy::COMMON_CONFLICT.to_owned(),
         StackRowChange::Waits => match blocking_branch(preview, branch) {
             Some(blocker) => copy::stack_preview_waits(blocker),
             None => verdict_label(node.verdict).to_owned(),

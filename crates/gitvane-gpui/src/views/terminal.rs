@@ -406,7 +406,7 @@ impl Render for TerminalView {
             .id(terminal_surface_id(selector_id))
             .debug_selector(move || terminal_surface_id(selector_id).to_string())
             .role(Role::Terminal)
-            .aria_label(copy::TERMINAL_UNNAMED_TAB.as_str())
+            .aria_label(copy::COMMON_TERMINAL.as_str())
             .on_a11y_action(AccessibleAction::ReplaceSelectedText, {
                 let entity = entity.clone();
                 move |data, _, cx| {

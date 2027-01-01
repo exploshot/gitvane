@@ -318,7 +318,7 @@ impl CleanupChange {
                 let name = views::sanitize(branch_name);
                 match planned {
                     true => copy::cleanup_planned_branch(name),
-                    false => copy::cleanup_removed_branch(name),
+                    false => copy::common_removed_branch(name),
                 }
             }
         }
@@ -588,9 +588,12 @@ async fn hygiene_mutation(command: HygieneCommand, target: &Target) -> Result<Ou
                 .await?;
             expect_mutation!(result, RemoveBranchAndWorktree(outcome), HYGIENE_REMOVE_COMMAND);
             let mut text =
-                format!("{}\n", copy::removal_done(views::sanitize(&outcome.branch_name)));
+                format!("{}\n", copy::common_removed_branch(views::sanitize(&outcome.branch_name)));
             if let Some(path) = &outcome.removed_worktree_path {
-                text.push_str(&format!("{}\n", copy::removal_worktree(views::sanitize(path))));
+                text.push_str(&format!(
+                    "{}\n",
+                    copy::common_removed_worktree(views::sanitize(path))
+                ));
             }
             let undoable =
                 outcome.cleanup_recovery.iter().all(|entry| entry.path != outcome.branch_name);

@@ -7,8 +7,6 @@ review-use-default = Standard verwenden
 review-prepare-requested = Meine Reviews vorbereiten
 review-check-own = Meine eigenen Pull Requests prüfen
 review-strictness = Strenge
-review-account = Konto
-review-model = Modell
 review-model-placeholder = Modell des Kontos; Enter speichert
 review-daily-limit = Reviews pro Tag
 review-forget = Ausgeblendete Arten
@@ -17,7 +15,6 @@ review-choice-missing = Agent-Zugriff festlegen
 review-choice-not-allowed = Agents nicht erlaubt
 review-own-ask-title = Eigene Pull Requests prüfen?
 review-own-ask-warning = Der Agent liest jede Datei und sendet sie an den Dienst des Kontos. „Reviews pro Tag“ und die Limits des Kontos begrenzen die Runs.
-review-ask-confirm = Einschalten
 review-settings-load-failed = Die Einstellungen für automatische Reviews konnten nicht geladen werden
 review-settings-save-failed = Die Einstellungen für automatische Reviews konnten nicht gespeichert werden
 job-loading-review-settings = Einstellungen für automatische Reviews werden geladen
@@ -41,7 +38,6 @@ review-daily-runs = { $runs ->
     [one] Höchstens { $runs } Agent-Run pro Tag und Repository.
    *[other] Höchstens { $runs } Agent-Runs pro Tag und Repository.
 }
-notes-title = Notizen
 notes-private = Nur du siehst das
 note-go-to-line = Zur Zeile
 note-not-useful = Nicht hilfreich

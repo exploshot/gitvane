@@ -715,7 +715,7 @@ impl AppShell {
             _ => return,
         };
         let Some(remote) = self.remote_runtime() else { return };
-        let action = ToastAction::new(copy::REMOTE_RECONNECT, move |_, _| {
+        let action = ToastAction::new(copy::COMMON_RECONNECT, move |_, _| {
             remote.reconnection().retry_now(&session)
         });
         self.messages.update(cx, |messages, cx| {
@@ -1111,7 +1111,7 @@ impl AppShell {
 
     fn follow_keychain(&mut self, cx: &mut Context<Self>) {
         let shell = cx.weak_entity();
-        let ask_again = ToastAction::new(copy::KEYCHAIN_ASK_AGAIN, move |_, cx| {
+        let ask_again = ToastAction::new(copy::COMMON_ASK_AGAIN, move |_, cx| {
             if let Some(shell) = shell.upgrade() {
                 shell.update(cx, |shell, cx| shell.ask_keychain_again(cx));
             }
@@ -1299,7 +1299,7 @@ impl AppShell {
             cx,
             move |shell, outcome, cx| match outcome {
                 Ok(_) => shell.apply_settings(&store, cx),
-                Err(error) => shell.report(copy::SETTINGS_WRITE_FAILED, error, cx),
+                Err(error) => shell.report(copy::COMMON_THE_SETTING_COULD_NOT_BE_SAVED, error, cx),
             },
         );
     }

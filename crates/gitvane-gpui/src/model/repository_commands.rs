@@ -70,9 +70,9 @@ impl ToolbarSpace {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum CommandKind {
-        Fetch => ("fetch", shortcuts::FETCH_REPOSITORY_ID, copy::COMMAND_FETCH.as_str(), copy::JOB_FETCHING),
-        Pull => ("pull", shortcuts::PULL_REPOSITORY_ID, copy::COMMAND_PULL.as_str(), copy::JOB_PULLING),
-        Push => ("push", shortcuts::PUSH_REPOSITORY_ID, copy::COMMAND_PUSH.as_str(), copy::JOB_PUSHING),
+        Fetch => ("fetch", shortcuts::FETCH_REPOSITORY_ID, copy::COMMON_FETCH.as_str(), copy::JOB_FETCHING),
+        Pull => ("pull", shortcuts::PULL_REPOSITORY_ID, copy::COMMON_PULL.as_str(), copy::JOB_PULLING),
+        Push => ("push", shortcuts::PUSH_REPOSITORY_ID, copy::COMMON_PUSH.as_str(), copy::JOB_PUSHING),
     }
     slug: &'static str = 0;
     shortcut_id: &'static str = 1;
@@ -114,7 +114,7 @@ super::enum_metadata! {
     pub enum ToolbarAction {
         Refresh => (
             "refresh",
-            copy::REPOSITORY_REFRESH.as_str(),
+            copy::COMMON_REFRESH.as_str(),
             Some(shortcuts::REFRESH_REPOSITORY_ID),
         ),
         Commit => (
@@ -123,7 +123,7 @@ super::enum_metadata! {
             Some(shortcuts::COMMIT_STAGED_ID),
         ),
         Branch => ("branches", copy::MANAGE_BRANCHES.as_str(), None),
-        Settings => ("settings", copy::REPOSITORY_SETTINGS.as_str(), None),
+        Settings => ("settings", copy::COMMON_SETTINGS.as_str(), None),
     }
     slug: &'static str = 0;
     label: &'static str = 1;
@@ -248,12 +248,12 @@ impl ToolbarMenu {
                 ),
                 MenuItem::new(
                     element_ids::OPERATION_MERGE_SLUG,
-                    copy::OPS_MERGE.as_str(),
+                    copy::COMMON_MERGE.as_str(),
                     MenuChoice::Operation(OperationAction::Merge),
                 ),
                 MenuItem::new(
                     element_ids::OPERATION_MERGE_FAST_FORWARD_ONLY_SLUG,
-                    copy::OPS_MERGE_FAST_FORWARD_ONLY.as_str(),
+                    copy::COMMON_FAST_FORWARD_ONLY.as_str(),
                     MenuChoice::Operation(OperationAction::MergeFastForwardOnly),
                 ),
                 MenuItem::new(
@@ -341,7 +341,7 @@ pub const PULL_POLICIES: [PullPolicy; 3] =
 
 pub fn policy_label(policy: PullPolicy) -> ::texts::Text {
     match policy {
-        PullPolicy::FastForwardOnly => copy::POLICY_FAST_FORWARD_ONLY,
+        PullPolicy::FastForwardOnly => copy::COMMON_FAST_FORWARD_ONLY,
         PullPolicy::Merge => copy::POLICY_MERGE,
         PullPolicy::Rebase => copy::POLICY_REBASE,
     }
@@ -616,7 +616,7 @@ impl CommandPlan {
         let report = match (outcome.status, outcome.refusal_reason) {
             (PullStatus::UpToDate, _) => CommandReport::info(copy::PULL_UP_TO_DATE.to_owned()),
             (PullStatus::FastForwarded, _) => {
-                CommandReport::info(copy::pull_done(copy::POLICY_FAST_FORWARD_ONLY))
+                CommandReport::info(copy::pull_done(copy::COMMON_FAST_FORWARD_ONLY))
             }
             (PullStatus::Merged, _) => CommandReport::info(copy::pull_done(copy::POLICY_MERGE)),
             (PullStatus::Rebased, _) => CommandReport::info(copy::pull_done(copy::POLICY_REBASE)),

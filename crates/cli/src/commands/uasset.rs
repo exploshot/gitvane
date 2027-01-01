@@ -23,7 +23,7 @@ type Names = fn(&UassetPackageSummary) -> Option<&[String]>;
 
 fn lists() -> [(&'static str, texts::Text, Names); 3] {
     [
-        ("dependencies", copy::UASSET_DEPENDENCIES, |summary| Some(&summary.imported_packages)),
+        ("dependencies", copy::DEPENDENCY_LIST_TITLE, |summary| Some(&summary.imported_packages)),
         ("imports", copy::UASSET_IMPORTS, |summary| summary.imports.as_deref()),
         ("exports", copy::UASSET_EXPORTS, |summary| summary.exports.as_deref()),
     ]
@@ -224,7 +224,7 @@ fn field(before: Option<String>, after: Option<String>) -> String {
             format!("{} -> {}", sanitize(&before), sanitize(&after))
         }
         (_, Some(value)) | (Some(value), None) => sanitize(&value),
-        (None, None) => copy::UASSET_UNKNOWN.to_string(),
+        (None, None) => copy::COMMON_UNKNOWN.to_string(),
     }
 }
 

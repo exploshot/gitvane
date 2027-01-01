@@ -25,7 +25,7 @@ fn current_pill() -> Div {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(color))
         .child(icon_sized(IconName::Check, IconSize::Chip, color))
-        .child(copy::GRAPH_REF_MENU_CURRENT)
+        .child(copy::COMMON_CURRENT)
 }
 
 pub fn ref_menu_title(entry: &GraphRefView) -> SharedString {
@@ -53,7 +53,7 @@ pub fn ref_menu_row(
     let title = ref_menu_title(entry);
     let action = match entry.action {
         GraphRefAction::Switch => Some(copy::GRAPH_REF_MENU_SWITCH),
-        GraphRefAction::OpenWorktree => Some(copy::GRAPH_REF_MENU_OPEN_WORKTREE),
+        GraphRefAction::OpenWorktree => Some(copy::COMMON_OPEN_WORKTREE),
         GraphRefAction::None => None,
     };
     let row_selector = graph_ref_row_selector(&entry.id);

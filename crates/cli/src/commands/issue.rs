@@ -1004,7 +1004,7 @@ fn warn_unknown_ssh_host(store: &store::SqlStore, repo_path: &str) -> Result<(),
     }
     if let Some(host) = ssh_authority(repo_path)?.filter(|host| !known.contains(host)) {
         let known = if known.is_empty() {
-            copy::ISSUE_NO_KNOWN_SSH_HOSTS.to_owned()
+            copy::COMMON_NONE_KEINE.to_owned()
         } else {
             known.into_iter().collect::<Vec<_>>().join(", ")
         };

@@ -29,7 +29,7 @@ use crate::runtime::RuntimeFuture;
 fn saving_access_job() -> RunsJob {
     RunsJob::new(
         Some(copy::JOB_SAVING_AGENT_ACCESS),
-        copy::AGENT_ACCESS_SAVE_FAILED,
+        copy::COMMON_THE_SETTING_COULD_NOT_BE_SAVED,
         element_ids::AGENT_ACCESS_GROUP,
     )
 }
@@ -89,11 +89,11 @@ impl AgentsView {
         let picked = self.start_question.picked();
         let mut question = AgentAccessModal {
             selector: AGENT_ACCESS_CHOICE_MODAL_SELECTOR,
-            title: copy::AGENT_ACCESS_CHOICE_TITLE,
+            title: copy::COMMON_AGENT_RUNS,
             body: repository_label,
             options: &CHOICE_OPTIONS,
             picked,
-            confirm_label: copy::AGENT_ACCESS_SAVE,
+            confirm_label: copy::COMMON_SAVE,
             can_confirm: picked.is_some(),
             focus: &self.question_focus.trap,
             documented: false,
@@ -109,7 +109,7 @@ impl AgentsView {
                     None => prompt,
                 });
                 question.options = &[];
-                question.confirm_label = copy::AGENT_ACCESS_FORK_RUN;
+                question.confirm_label = copy::COMMON_RUN;
                 question.can_confirm = true;
             }
             AgentStartQuestion::AccountPreference(preference) => {

@@ -43,7 +43,7 @@ pub fn heat_legend() -> Div {
                 .iter()
                 .map(|opacity| swatch(theme::palette().success, *opacity)),
         )
-        .child(meta_text(copy::INSIGHTS_MORE_ACTIVITY))
+        .child(meta_text(copy::COMMON_MORE_MEHR))
 }
 
 pub fn churn_legend() -> Div {

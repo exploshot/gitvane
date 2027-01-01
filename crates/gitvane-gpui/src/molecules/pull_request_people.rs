@@ -10,7 +10,7 @@ use crate::theme;
 fn reviewer_card(reviewer: &ReviewerView) -> TooltipCard {
     let card = TooltipCard::titled(reviewer.login.clone());
     match &reviewer.state {
-        Some(state) => card.row(copy::REPO_PR_REVIEWER_STATE, state.label.clone()),
+        Some(state) => card.row(copy::COMMON_STATE, state.label.clone()),
         None => card,
     }
 }

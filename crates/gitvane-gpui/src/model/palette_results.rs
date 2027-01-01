@@ -75,7 +75,7 @@ impl CommitRanking {
                 self.best.keep(matched.errors, || {
                     let mut found = PaletteEntry::new(
                         &format!("commit-{}", node.sha),
-                        copy::PALETTE_SECTION_COMMITS.as_str(),
+                        copy::COMMON_COMMITS.as_str(),
                         node.summary.clone(),
                         matched,
                         PaletteTarget::Commit(node.sha.clone()),
@@ -115,7 +115,7 @@ impl FileRanking {
                 self.best.keep(matched.errors, || {
                     PaletteEntry::new(
                         &format!("file-{path}"),
-                        copy::PALETTE_SECTION_FILES.as_str(),
+                        copy::COMMON_FILES.as_str(),
                         path.clone(),
                         matched,
                         PaletteTarget::File(path.clone()),

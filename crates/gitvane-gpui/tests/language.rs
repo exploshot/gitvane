@@ -141,8 +141,8 @@ impl Render for Titled {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
             .size(px(100.))
-            .debug_selector(|| copy::SETTINGS_TITLE.to_owned())
-            .child(copy::SETTINGS_TITLE)
+            .debug_selector(|| copy::COMMON_SETTINGS.to_owned())
+            .child(copy::COMMON_SETTINGS)
     }
 }
 
@@ -159,10 +159,10 @@ fn an_open_window_changes_its_label_and_changes_it_back(cx: &mut TestAppContext)
     let _language = LANGUAGE.lock().unwrap_or_else(PoisonError::into_inner);
     cx.update(gpui_component::init);
     let (_, window) = cx.add_window_view(|_, _| Titled);
-    let english = copy::SETTINGS_TITLE.english();
+    let english = copy::COMMON_SETTINGS.english();
 
     switch(window, LanguageChoice::De);
-    let german = copy::SETTINGS_TITLE.as_str();
+    let german = copy::COMMON_SETTINGS.as_str();
     assert_ne!(german, english);
     assert!(window.debug_bounds(german).is_some());
     assert!(window.debug_bounds(english).is_none());

@@ -34,11 +34,11 @@ pub fn flow_run_header() -> Div {
         .border_b_1()
         .border_color(rgb(palette.border))
         .child(fixed(theme::FLOW_RUN_COLUMN_STATUS_PX, div()))
-        .child(flexible().child(label(copy::FLOW_COLUMN_TASK.into())))
+        .child(flexible().child(label(copy::COMMON_TASK.into())))
         .child(flexible().child(label(copy::FLOW_COLUMN_STEP.into())))
-        .child(fixed(theme::FLOW_RUN_COLUMN_BRANCH_PX, label(copy::FLOW_COLUMN_BRANCH.into())))
-        .child(fixed(theme::FLOW_RUN_COLUMN_TIME_PX, label(copy::FLOW_COLUMN_STARTED.into())))
-        .child(fixed(theme::FLOW_RUN_COLUMN_TIME_PX, label(copy::FLOW_COLUMN_DURATION.into())))
+        .child(fixed(theme::FLOW_RUN_COLUMN_BRANCH_PX, label(copy::COMMON_INTO_BRANCH.into())))
+        .child(fixed(theme::FLOW_RUN_COLUMN_TIME_PX, label(copy::COMMON_STARTED.into())))
+        .child(fixed(theme::FLOW_RUN_COLUMN_TIME_PX, label(copy::COMMON_TIME.into())))
 }
 
 pub fn flow_run_row(

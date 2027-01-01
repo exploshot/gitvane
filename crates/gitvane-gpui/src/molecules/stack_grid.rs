@@ -51,7 +51,7 @@ pub fn stack_layer_row(
         .children(layer.state.as_ref().map(|state| badge(state.label.clone(), state.tone)))
         .child(match layer.number {
             Some(number) => meta_text(copy::pr_number(number)),
-            None => meta_text(copy::REVIEW_STACK_UNBOUND),
+            None => meta_text(copy::COMMON_NO_PULL_REQUEST),
         })
         .debug_selector(move || stack_layer_row_selector(&branch));
     match on_click {

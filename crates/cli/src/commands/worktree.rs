@@ -303,7 +303,7 @@ async fn remove(
             .await
             .map_err(|err| echo_worktree_argument(err, &path))?;
         expect_mutation!(&result, RemoveWorktree(state), REMOVE_COMMAND);
-        let line = copy::worktree_removed(views::sanitize(&state.worktree.path));
+        let line = copy::common_removed_worktree(views::sanitize(&state.worktree.path));
         let mut human = format!("{line}\n");
         human.push_str(&views::merge_cleanup_recovery(&state.cleanup_recovery));
         return Output::new(REMOVE_COMMAND, &result, human);

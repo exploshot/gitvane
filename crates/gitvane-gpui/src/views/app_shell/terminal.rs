@@ -1020,10 +1020,10 @@ impl AppShell {
         };
         let (title, confirm_label) = match action {
             TerminalBusyAction::RestartTab(_) => {
-                (copy::TERMINAL_RESTART.as_str(), copy::TERMINAL_RESTART.as_str())
+                (copy::COMMON_START_AGAIN.as_str(), copy::COMMON_START_AGAIN.as_str())
             }
             TerminalBusyAction::CloseTab(_) | TerminalBusyAction::CloseRepositoryTabs(_) => {
-                (copy::TERMINAL_CLOSE_TAB.as_str(), copy::TERMINAL_CLOSE_TAB_CONFIRM.as_str())
+                (copy::COMMON_CLOSE_TAB.as_str(), copy::COMMON_CLOSE_TAB.as_str())
             }
         };
         let unsent = match action {

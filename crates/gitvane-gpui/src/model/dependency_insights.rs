@@ -320,7 +320,7 @@ pub(super) fn compare_optional_versions(left: Option<&str>, right: Option<&str>)
 
 pub fn ecosystem_tag(ecosystem: Ecosystem) -> ::texts::Text {
     match ecosystem {
-        Ecosystem::Npm => copy::DEPENDENCY_ECOSYSTEM_NPM,
+        Ecosystem::Npm => copy::COMMON_NPM,
         Ecosystem::CratesIo => copy::DEPENDENCY_TAG_CARGO,
         Ecosystem::NuGet => copy::DEPENDENCY_TAG_NUGET,
         Ecosystem::PyPi => copy::DEPENDENCY_TAG_PYPI,
@@ -464,7 +464,7 @@ pub(super) fn status_copy(state: Option<DependencyInsightStatus>) -> DependencyS
         ),
         Some(S::Unknown) => short_status(
             copy::DEPENDENCY_STATUS_UNKNOWN,
-            copy::DEPENDENCY_LABEL_UNKNOWN,
+            copy::COMMON_NOT_CHECKED,
             BadgeTone::Neutral,
             IconName::Search,
         ),
@@ -476,20 +476,20 @@ pub(super) fn status_copy(state: Option<DependencyInsightStatus>) -> DependencyS
         ),
         Some(S::Stale) => short_status(
             copy::DEPENDENCY_STATUS_STALE,
-            copy::DEPENDENCY_LABEL_STALE,
+            copy::COMMON_STALE,
             BadgeTone::Warning,
             IconName::Clock,
         ),
         Some(S::Offline) => NOT_CHECKED_STATUS,
         Some(S::Failed) => short_status(
             copy::DEPENDENCY_FAILED,
-            copy::DEPENDENCY_LABEL_FAILED,
+            copy::COMMON_FAILED,
             BadgeTone::Danger,
             IconName::CircleX,
         ),
         None => short_status(
             copy::DEPENDENCY_STATUS_ABSENT,
-            copy::DEPENDENCY_LABEL_ABSENT,
+            copy::COMMON_UNAVAILABLE,
             BadgeTone::Neutral,
             IconName::FileMinus,
         ),
@@ -542,13 +542,11 @@ fn file_state(file: &DependencyFileSummary) -> (DependencyStatus, String) {
 fn unavailable_status(reason: DependencyUnavailable) -> DependencyStatus {
     let label = match reason {
         DependencyUnavailable::Revision => copy::DEPENDENCY_LABEL_REVISION_MISSING,
-        DependencyUnavailable::Path | DependencyUnavailable::Repository => {
-            copy::DEPENDENCY_LABEL_ABSENT
-        }
+        DependencyUnavailable::Path | DependencyUnavailable::Repository => copy::COMMON_UNAVAILABLE,
     };
     let text = match reason {
         DependencyUnavailable::Path => copy::DEPENDENCY_STATUS_PATH_UNAVAILABLE,
-        DependencyUnavailable::Repository => copy::DEPENDENCY_STATUS_REPOSITORY_UNAVAILABLE,
+        DependencyUnavailable::Repository => copy::COMMON_REPOSITORY_UNAVAILABLE,
         DependencyUnavailable::Revision => copy::DEPENDENCY_STATUS_REVISION_UNAVAILABLE,
     };
     short_status(text, label, BadgeTone::Neutral, IconName::GitBranch)
@@ -569,7 +567,7 @@ fn row_view(file: &DependencyFileSummary, summary: &DependencyDiffSummary) -> De
         (None, Some(notice)) => (
             short_status(
                 copy::DEPENDENCY_STATUS_MANIFEST_UNREADABLE,
-                copy::DEPENDENCY_LABEL_MANIFEST_UNREADABLE,
+                copy::COMMON_UNREADABLE,
                 BadgeTone::Neutral,
                 IconName::FileMinus,
             ),
@@ -1158,13 +1156,9 @@ fn release_timeline(
     let neutral = |version: &'static str| (version.to_owned(), BadgeTone::Neutral);
     let tagged = facts
         .latest()
-        .map(|version| (version, neutral(copy::DEPENDENCY_VERSION_LATEST.as_str())))
+        .map(|version| (version, neutral(copy::COMMON_LATEST.as_str())))
         .into_iter()
-        .chain(
-            facts
-                .wanted()
-                .map(|version| (version, neutral(copy::DEPENDENCY_VERSION_WANTED.as_str()))),
-        )
+        .chain(facts.wanted().map(|version| (version, neutral(copy::COMMON_WANTED.as_str()))))
         .chain(facts.findings.iter().flat_map(|card| {
             fix_versions(ecosystem, card)
                 .filter(|version| compare_versions(version, current) == Compare::Greater)
@@ -1175,7 +1169,7 @@ fn release_timeline(
                     )
                 })
         }))
-        .chain([(current, neutral(copy::DEPENDENCY_VERSION_CURRENT.as_str()))]);
+        .chain([(current, neutral(copy::COMMON_CURRENT_DERZEIT.as_str()))]);
     let mut entries: Vec<TimelineEntryView> = Vec::new();
     let cooldown = facts
         .release
@@ -1291,7 +1285,7 @@ fn release_changelog(
 
 pub(super) const NOT_CHECKED_STATUS: DependencyStatus = short_status(
     copy::DEPENDENCY_STATUS_NOT_CHECKED,
-    copy::DEPENDENCY_LABEL_NOT_CHECKED,
+    copy::COMMON_NOT_CHECKED,
     BadgeTone::Neutral,
     IconName::Search,
 );
@@ -1300,10 +1294,10 @@ const UNMAINTAINED_STATUS: DependencyStatus =
     status_badge(copy::DEPENDENCY_GROUP_UNMAINTAINED, BadgeTone::Info, IconName::TriangleAlert);
 
 const LICENCE_STATUS: DependencyStatus =
-    status_badge(copy::DEPENDENCY_STATUS_LICENCE, BadgeTone::Warning, IconName::Scale);
+    status_badge(copy::COMMON_LICENCE, BadgeTone::Warning, IconName::Scale);
 
 const UP_TO_DATE_STATUS: DependencyStatus =
-    status_badge(copy::DEPENDENCY_GROUP_UP_TO_DATE, BadgeTone::Success, IconName::Check);
+    status_badge(copy::COMMON_UP_TO_DATE, BadgeTone::Success, IconName::Check);
 
 pub(super) const NO_KNOWN_PROBLEM_STATUS: DependencyStatus =
     status_badge(copy::DEPENDENCY_STATUS_CLEAR, BadgeTone::Success, IconName::Check);
@@ -1485,13 +1479,10 @@ impl NodeFacts {
 fn update_status_parts(status: &UpdateStatus, today: i64) -> (DependencyStatus, StatusNote) {
     let marker = |text: &str, tone| StatusNote::Marker(text.to_owned(), tone);
     let version = |version: &str| marker(version, BadgeTone::Neutral);
-    let days = |days: i64| StatusNote::Inline(copy::dependency_status_days_left(days));
+    let days = |days: i64| StatusNote::Inline(copy::common_d_left(days));
     let waived = |expires: Option<i64>| {
         expires.map_or(StatusNote::None, |day| {
-            marker(
-                &copy::dependency_status_days_left(day.saturating_sub(today)),
-                BadgeTone::Neutral,
-            )
+            marker(&copy::common_d_left(day.saturating_sub(today)), BadgeTone::Neutral)
         })
     };
     match status {
@@ -1530,7 +1521,7 @@ fn update_status_parts(status: &UpdateStatus, today: i64) -> (DependencyStatus, 
             days_left.map_or(StatusNote::None, days),
         ),
         UpdateStatus::Skipped { version: skipped, .. } => (
-            status_badge(copy::DEPENDENCY_STATUS_SKIPPED, BadgeTone::Accent, IconName::EyeOff),
+            status_badge(copy::COMMON_SKIPPED, BadgeTone::Accent, IconName::EyeOff),
             version(skipped),
         ),
         UpdateStatus::Stayed { version: stayed, .. } => (
@@ -1538,7 +1529,7 @@ fn update_status_parts(status: &UpdateStatus, today: i64) -> (DependencyStatus, 
             version(stayed),
         ),
         UpdateStatus::Outdated { lapsed } => (
-            status_badge(copy::DEPENDENCY_FILTER_OUTDATED, BadgeTone::Warning, IconName::CircleDot),
+            status_badge(copy::COMMON_OUTDATED, BadgeTone::Warning, IconName::CircleDot),
             lapsed.map_or(StatusNote::None, |_| {
                 marker(copy::DEPENDENCY_STATUS_LAPSED.as_str(), BadgeTone::Warning)
             }),
@@ -1658,7 +1649,7 @@ impl InventoryData {
         view.advisories_status = if state.syncing || state.matching {
             Some(copy::DEPENDENCY_DATA_SYNCING.to_owned())
         } else if self.advisories_missing || !self.advisories_matched {
-            Some(copy::DEPENDENCY_DATA_NOT_CHECKED.to_owned())
+            Some(copy::COMMON_NOT_CHECKED_NICHT_GEPRUEFT.to_owned())
         } else if self.releases_offline {
             let local = self.data_millis().map_or_else(
                 || copy::DEPENDENCY_DATA_LOCAL.to_owned(),
@@ -1671,7 +1662,10 @@ impl InventoryData {
                 match self.releases_unchecked {
                     0 => checked,
                     count => {
-                        format!("{checked}, {count} {}", copy::DEPENDENCY_DATA_NOT_CHECKED.as_str())
+                        format!(
+                            "{checked}, {count} {}",
+                            copy::COMMON_NOT_CHECKED_NICHT_GEPRUEFT.as_str()
+                        )
                     }
                 }
             })
@@ -1901,11 +1895,8 @@ impl InventoryState {
 
     fn group_view(&self, group: NeedGroup, count: usize, collapsed: bool) -> DependencyGroupView {
         let syncing = self.syncing || self.reevaluating || self.releases_pending;
-        let label = if self.checking() {
-            copy::DEPENDENCY_FACET_SYNCING
-        } else {
-            risk_label(group, syncing)
-        };
+        let label =
+            if self.checking() { copy::COMMON_CHECKING } else { risk_label(group, syncing) };
         DependencyGroupView { group, label: label.as_str(), count, collapsed }
     }
 
@@ -2242,7 +2233,7 @@ fn inventory_row_view(
         stay_allowed: matches!(facts.update(), Some(UpdateKind::Major)),
         policy_actions: policy_actions(state, &node.resolved_version, facts),
         status: if pending {
-            status_badge(copy::DEPENDENCY_FACET_SYNCING, BadgeTone::Neutral, IconName::Clock)
+            status_badge(copy::COMMON_CHECKING, BadgeTone::Neutral, IconName::Clock)
         } else {
             facts.shown()
         },
@@ -2355,8 +2346,8 @@ fn risk_label(group: NeedGroup, syncing: bool) -> ::texts::Text {
         NeedGroup::Licence => copy::DEPENDENCY_GROUP_LICENCE,
         NeedGroup::Unmaintained => copy::DEPENDENCY_GROUP_UNMAINTAINED,
         NeedGroup::Update => copy::DEPENDENCY_GROUP_UPDATE,
-        NeedGroup::NotChecked if syncing => copy::DEPENDENCY_FACET_SYNCING,
-        NeedGroup::NotChecked => copy::DEPENDENCY_FACET_UNASSESSED,
+        NeedGroup::NotChecked if syncing => copy::COMMON_CHECKING,
+        NeedGroup::NotChecked => copy::COMMON_NOT_CHECKED,
         NeedGroup::Fine => copy::DEPENDENCY_GROUP_FINE,
     }
 }
@@ -3368,9 +3359,9 @@ impl DependencyInsightsModel {
             .map(|row| row.declared.raw.as_str())
             .filter(|raw| raw.trim_start_matches('=').trim() != node.resolved_version);
         let versions = [
-            (copy::DEPENDENCY_VERSION_CURRENT, Some(node.resolved_version.as_str()), None),
-            (copy::DEPENDENCY_VERSION_WANTED, facts.wanted(), requirement),
-            (copy::DEPENDENCY_VERSION_LATEST, facts.latest(), None),
+            (copy::COMMON_CURRENT_DERZEIT, Some(node.resolved_version.as_str()), None),
+            (copy::COMMON_WANTED, facts.wanted(), requirement),
+            (copy::COMMON_LATEST, facts.latest(), None),
         ]
         .into_iter()
         .filter_map(|(tag, version, requirement)| {

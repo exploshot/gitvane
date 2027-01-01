@@ -1,4 +1,4 @@
-use super::{ISSUE_MORE_NOT_SHOWN, JIRA_QUEUE_AUTO_OFF, JIRA_QUEUE_AUTO_ON};
+use super::{COMMON_MANUAL, ISSUE_MORE_NOT_SHOWN, JIRA_QUEUE_AUTO_ON};
 
 use crate::symbols::DETAIL_SEPARATOR;
 use shared_types::jira_outbox::JiraEntryError;
@@ -74,12 +74,12 @@ pub const TRIAGE_KEY_LIST: &[::texts::Text] = &[
 ];
 
 pub const TRIAGE_FILTER_NAMES: [::texts::Text; 7] = [
-    super::TRIAGE_FILTER_NAMES_0,
-    super::TRIAGE_FILTER_NAMES_1,
-    super::TRIAGE_FILTER_NAMES_2,
-    super::TRIAGE_FILTER_NAMES_3,
-    super::TRIAGE_FILTER_NAMES_4,
-    super::TRIAGE_FILTER_NAMES_5,
+    super::COMMON_PROJECT,
+    super::COMMON_TYPE,
+    super::COMMON_STATUS,
+    super::COMMON_ASSIGNEE,
+    super::COMMON_PRIORITY,
+    super::COMMON_LABEL_LABEL,
     super::TRIAGE_FILTER_NAMES_6,
 ];
 
@@ -99,7 +99,7 @@ pub fn triage_pr(number: u64, title: &str) -> String {
 }
 
 pub fn jira_queue_title(count: usize, attention: usize, automatic: bool) -> String {
-    let mode = if automatic { JIRA_QUEUE_AUTO_ON } else { JIRA_QUEUE_AUTO_OFF };
+    let mode = if automatic { JIRA_QUEUE_AUTO_ON } else { COMMON_MANUAL };
     if attention > 0 {
         super::jira_queue_pending_review(count, super::jira_queue_review(attention), mode)
     } else {

@@ -25,7 +25,7 @@ fn card_actions(card: &PolicyCardView, on_action: &ActionHandler<DependencyActio
         .child(button(
             ButtonKind::Danger,
             dependency_policy_remove_id(card.index),
-            copy::DEPENDENCY_POLICY_REMOVE.as_str(),
+            copy::COMMON_REMOVE.as_str(),
             action_press(on_action, DependencyAction::RemovePolicy(card.index)),
         ))
 }

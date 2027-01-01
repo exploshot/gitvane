@@ -47,12 +47,8 @@ fn kind_row(
 }
 
 const FIELD_COPY: [(&str, ::texts::Text, ::texts::Text); TASK_FIELD_COUNT] = [
-    (AGENT_TASK_TITLE_ID, copy::AGENT_TASK_TITLE_LABEL, copy::AGENT_TASK_TITLE_PLACEHOLDER),
-    (
-        AGENT_TASK_INSTRUCTIONS_ID,
-        copy::AGENT_TASK_INSTRUCTIONS_LABEL,
-        copy::AGENT_TASK_INSTRUCTIONS_PLACEHOLDER,
-    ),
+    (AGENT_TASK_TITLE_ID, copy::COMMON_TITLE, copy::AGENT_TASK_TITLE_PLACEHOLDER),
+    (AGENT_TASK_INSTRUCTIONS_ID, copy::COMMON_TASK, copy::AGENT_TASK_INSTRUCTIONS_PLACEHOLDER),
     (AGENT_TASK_BASE_ID, copy::AGENT_TASK_BASE_LABEL, copy::AGENT_TASK_REVISION_PLACEHOLDER),
     (AGENT_TASK_HEAD_ID, copy::AGENT_TASK_HEAD_LABEL, copy::AGENT_TASK_REVISION_PLACEHOLDER),
 ];
@@ -140,7 +136,7 @@ fn review_target_picker(
         ReviewTargetKind::Branch => vec![task_branch_select(
             draft,
             BranchSlot::Review,
-            (AGENT_TASK_BRANCH_ID, Some(copy::AGENT_TASK_BRANCH_LABEL.into())),
+            (AGENT_TASK_BRANCH_ID, Some(copy::COMMON_BRANCH.into())),
             (draft.review_branch(), None),
             on_action,
         )],
@@ -177,7 +173,7 @@ fn base_branch_select(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentRun
     task_branch_select(
         draft,
         BranchSlot::Base,
-        (AGENT_TASK_BASE_BRANCH_ID, Some(copy::AGENT_TASK_BASE_BRANCH_LABEL.into())),
+        (AGENT_TASK_BASE_BRANCH_ID, Some(copy::COMMON_BASE_BRANCH.into())),
         (draft.base_branch(), Some(unchosen.into())),
         on_action,
     )
@@ -190,15 +186,15 @@ fn account_select(
 ) -> Div {
     let value = match draft.account() {
         Some(id) => account_name(accounts, id),
-        None => copy::RUN_ACCOUNT_AUTOMATIC.as_str(),
+        None => copy::COMMON_AUTOMATIC.as_str(),
     };
-    let automatic = (copy::RUN_ACCOUNT_AUTOMATIC.to_owned(), AgentRunAction::PickTaskAccount(None));
+    let automatic = (copy::COMMON_AUTOMATIC.to_owned(), AgentRunAction::PickTaskAccount(None));
     let choices = accounts.iter().map(|account| {
         (account.name.clone(), AgentRunAction::PickTaskAccount(Some(account.id.clone())))
     });
     select_row(
         AGENT_TASK_ACCOUNT_ID,
-        copy::RUN_ACCOUNT_LABEL,
+        copy::COMMON_ACCOUNT,
         value.to_owned(),
         SelectState { open: draft.account_menu, enabled: true },
         AgentRunAction::SetTaskAccountMenu,
@@ -251,7 +247,7 @@ fn task_body(
                 base.label(),
                 Some(secondary_button(
                     AGENT_TASK_BASE_CLEAR_ID,
-                    copy::AGENT_TASK_BASE_CLEAR,
+                    copy::COMMON_CLEAR,
                     action_click(on_action, AgentRunAction::ClearTaskBase),
                 )),
             )
@@ -263,11 +259,7 @@ fn task_body(
                 .map(|field| task_field(draft, field, on_action)),
         )
         .children(one_agent.then(|| {
-            explained_heading(
-                AGENT_TASK_ROLE_KEY,
-                copy::AGENT_TASK_ROLE_LABEL,
-                &copy::AGENT_TASK_ROLE_ABOUT,
-            )
+            explained_heading(AGENT_TASK_ROLE_KEY, copy::COMMON_ROLE, &copy::AGENT_TASK_ROLE_ABOUT)
         }))
         .children(
             TASK_KINDS
@@ -296,14 +288,14 @@ fn task_footer(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentRunAction>
         .children(draft.description_failed().then(|| {
             secondary_button(
                 AGENT_TASK_RETRY_ID,
-                copy::RETRY,
+                copy::COMMON_RETRY,
                 action_click(on_action, AgentRunAction::RetryTicketDescription),
             )
         }))
         .child(button(
             ButtonKind::Secondary,
             AGENT_TASK_CANCEL_ID,
-            copy::CANCEL.as_str(),
+            copy::COMMON_CANCEL.as_str(),
             press_if(!draft.is_pending(), action_click(on_action, AgentRunAction::CloseTask)),
         ))
         .child(button(

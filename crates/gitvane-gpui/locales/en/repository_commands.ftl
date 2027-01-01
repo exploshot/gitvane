@@ -1,6 +1,3 @@
-command-fetch = Fetch
-command-pull = Pull
-command-push = Push
 job-fetching = Fetching
 job-automatic-fetching = Fetching automatically
 job-pulling = Pulling
@@ -20,13 +17,11 @@ command-options-unavailable = Repository command options are not loaded yet
 command-no-branch-pull = Check out a local branch before pulling
 command-no-branch-push = Check out a local branch before pushing
 command-no-remote = No remote is configured; choose one in the options
-command-remote-label = Remote
 command-prune-label = Prune deleted remote references
 command-tags-label = Download tags
 command-no-verify-label = Skip the pre-push hook
 command-last-pull = Last pull
 command-policy-label = Integration policy
-policy-fast-forward-only = Fast-forward only
 policy-merge = Merge upstream changes
 policy-rebase = Rebase local commits
 fetch-hint = Download new commits and references without changing your branches.
@@ -72,15 +67,11 @@ compare-needs-revisions = Enter both revisions to compare
 compare-revision-too-long = That revision is too long
 compare-needs-commit = Select a commit to compare with the current HEAD
 menu-delete-branch = Delete branch…
-view-history = History
 view-menu = More repository views
 view-prs = PRs
 switch-repository = Switch repository
 switcher-checkout = Check out branch
 branch-switcher-hint = Local branches · branches in use open their worktree.
-remotes-switcher-tooltip = Remotes
-branch-detached = detached
-branches-label = Branches
 no-remotes = No remotes
 no-branches = No branches
 rejected-push-title = Push needs your attention
@@ -99,7 +90,6 @@ rejected-push-no-target = Pull is unavailable: the remote branch and commit coul
 rejected-push-unsupported = This provider does not support branch protection checks
 rejected-push-pull-with = Pull with
 rejected-push-merge = Merge
-rejected-push-rebase = Rebase
 rejected-push-remote-changed = The remote branch changed again. Review the updated commits before retrying.
 rejected-push-ff-only = Git is configured with pull.ff=only. Diverged branches cannot be pulled with this policy.
 command-unshallow = Fetch full history
@@ -148,10 +138,6 @@ rejected-push-loss-at-least = { $count ->
 }
 rejected-push-older = Older commits are not here: fetch the full history first.
 commits-over-limit = more than { $limit } commits
-commits-counted = { $count ->
-    [one] { $count } commit
-   *[other] { $count } commits
-}
 rejected-push-commit-lost = { $oid }  { $subject } · { $author } · would be lost
 rejected-push-default = { $branch } is the default branch on { $remote }. Use a pull request instead.
 rejected-push-unprotected-unknown = GitVane could not check whether this branch is protected: { $reason }

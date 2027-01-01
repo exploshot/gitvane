@@ -139,7 +139,7 @@ fn verdict_lines(view: &DependencyCardView) -> Vec<Div> {
             .chain([card_line(
                 IconName::ShieldQuestionMark,
                 palette.text_muted,
-                copy::DEPENDENCY_CARD_UNCHECKED.as_str(),
+                copy::COMMON_NOT_CHECKED_YET.as_str(),
                 None,
                 [reason.as_str().to_owned()],
             )])

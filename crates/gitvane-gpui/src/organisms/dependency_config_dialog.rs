@@ -104,7 +104,7 @@ pub fn dependency_config_dialog(
         .child(dialog_actions(
             secondary_button(
                 DEPENDENCIES_CONFIG_CANCEL_ID,
-                copy::CANCEL.as_str(),
+                copy::COMMON_CANCEL.as_str(),
                 action_click(on_action, DependencyAction::CloseConfig),
             ),
             button(

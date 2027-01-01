@@ -222,7 +222,7 @@ pub fn branch_section(
                                 .child(layout::flexible().truncate().child(commit.subject.clone()))
                                 .child(text_action(
                                     stack_commit_action_id(index, position),
-                                    copy::STACK_ACTION_HISTORY,
+                                    copy::COMMON_SHOW_IN_GRAPH,
                                     action_press(on_action, commit.action),
                                 ))
                                 .debug_selector({

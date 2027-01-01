@@ -24,7 +24,7 @@ fn ready_state(summary: &ReadySummary) -> Div {
         (Some(conflicts), _) => {
             icon_badge(IconName::TriangleAlert, conflicts.clone(), BadgeTone::Danger)
         }
-        (None, 0) => icon_badge(IconName::CircleCheck, copy::STATE_CLEAN, BadgeTone::Success),
+        (None, 0) => icon_badge(IconName::CircleCheck, copy::COMMON_CLEAN, BadgeTone::Success),
         (None, changed) => {
             icon_badge(IconName::CircleDot, copy::state_changed(changed), BadgeTone::Warning)
         }
@@ -43,9 +43,9 @@ fn unavailable_state(
 
 fn state_badge(row: &RowView) -> Div {
     match &row.body {
-        RowBody::Loading => icon_badge(IconName::Loader, copy::STATE_CHECKING, BadgeTone::Neutral),
+        RowBody::Loading => icon_badge(IconName::Loader, copy::COMMON_CHECKING, BadgeTone::Neutral),
         RowBody::Ready(summary) => ready_state(summary),
-        RowBody::Stale(_) => icon_badge(IconName::Clock, copy::STATE_STALE, BadgeTone::Warning),
+        RowBody::Stale(_) => icon_badge(IconName::Clock, copy::COMMON_STALE, BadgeTone::Warning),
         RowBody::Unavailable(message) => {
             unavailable_state(message.clone(), BadgeTone::Danger, IconName::CircleX, &row.path)
         }
@@ -95,7 +95,7 @@ fn sync_chip(row: &RowView) -> Option<Div> {
             }
         }
         RowBody::Remote { live: false } => {
-            Some(outline_chip(copy::QUEUE_ACTION_RECONNECT, BadgeTone::Danger, ChipSize::Regular))
+            Some(outline_chip(copy::COMMON_RECONNECT, BadgeTone::Danger, ChipSize::Regular))
         }
         RowBody::Loading | RowBody::Unavailable(_) | RowBody::Remote { live: true } => None,
     }
@@ -156,7 +156,7 @@ fn title_line(row: &RowView, blocked: bool) -> Div {
             div()
                 .debug_selector(move || current)
                 .flex_none()
-                .child(badge(copy::CURRENT.as_str(), BadgeTone::Accent))
+                .child(badge(copy::COMMON_CURRENT.as_str(), BadgeTone::Accent))
         }))
 }
 
@@ -244,7 +244,7 @@ pub fn repository_row(
                     row_action(
                         &row.path,
                         RecentAction::Remove,
-                        copy::REMOVE_FROM_RECENTS,
+                        copy::COMMON_REMOVE,
                         remove,
                         missing,
                         focus,

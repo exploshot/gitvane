@@ -139,7 +139,7 @@ pub fn merge_method(method: ProviderMergeMethod) -> &'static str {
 
 pub fn merge_options(options: &ProviderMergeOptions) -> String {
     let methods = if options.methods.is_empty() {
-        copy::PR_NONE.to_owned()
+        copy::COMMON_NONE_KEINE.to_owned()
     } else {
         options
             .methods
@@ -221,7 +221,7 @@ pub fn inbox(page: &PrInboxPage) -> String {
             copy::STACK_HEADER_TITLE.as_str(),
             copy::PR_HEADER_REPOSITORY.as_str(),
             copy::PR_HEADER_ACCOUNT.as_str(),
-            copy::STACK_HEADER_STATE.as_str(),
+            copy::COMMON_STATE.as_str(),
         ],
         rows,
     )
@@ -235,11 +235,7 @@ pub fn inbox_filters(page: &SavedPrInboxFilterPage) -> String {
         .collect();
     render_table(
         &copy::PR_FILTER_TITLE,
-        [
-            copy::STACK_HEADER_ORDER.as_str(),
-            copy::STACK_HEADER_NAME.as_str(),
-            copy::STACK_HEADER_ID.as_str(),
-        ],
+        [copy::STACK_HEADER_ORDER.as_str(), copy::COMMON_NAME.as_str(), copy::COMMON_ID.as_str()],
         rows,
     )
 }
@@ -261,8 +257,8 @@ pub fn saved_views(page: &SavedPrViewPage) -> String {
         &copy::PR_VIEWS_TITLE,
         [
             copy::STACK_HEADER_ORDER.as_str(),
-            copy::STACK_HEADER_NAME.as_str(),
-            copy::STACK_HEADER_ID.as_str(),
+            copy::COMMON_NAME.as_str(),
+            copy::COMMON_ID.as_str(),
             copy::PR_HEADER_ORIGIN.as_str(),
         ],
         rows,
@@ -294,7 +290,9 @@ pub fn saved_view_matches(matches: &SavedPrViewResults) -> String {
 
 pub fn link(outcome: &ForwardRepositoryLinkOutcome) -> String {
     let verdict = match &outcome.resolution {
-        ForwardRepositoryLinkResolution::Unavailable => copy::PR_REPOSITORY_UNAVAILABLE.to_owned(),
+        ForwardRepositoryLinkResolution::Unavailable => {
+            copy::COMMON_REPOSITORY_UNAVAILABLE.to_owned()
+        }
         ForwardRepositoryLinkResolution::Superseded { replacement_remote_id, .. } => {
             match replacement_remote_id {
                 Some(remote_id) => copy::pr_superseded_by(sanitize(remote_id)),
@@ -408,12 +406,12 @@ pub fn pull_request_list(result: &PrPageResponse) -> String {
         [
             copy::PR_HEADER_NUMBER.as_str(),
             copy::STACK_HEADER_TITLE.as_str(),
-            copy::STACK_HEADER_STATE.as_str(),
+            copy::COMMON_STATE.as_str(),
             copy::PR_HEADER_DRAFT.as_str(),
             copy::PR_HEADER_AUTHOR.as_str(),
             copy::PR_HEADER_LABELS.as_str(),
             copy::STACK_HEADER_BASE.as_str(),
-            copy::STACK_HEADER_HEAD.as_str(),
+            copy::COMMON_HEAD.as_str(),
             copy::PR_HEADER_REVIEW.as_str(),
             copy::PR_HEADER_COMMENTS.as_str(),
             copy::PR_HEADER_UPDATED.as_str(),
@@ -455,7 +453,7 @@ pub fn pull_request_show(result: &NormalizedPullRequest) -> String {
             let kind = match reviewer.kind {
                 Some(PullRequestReviewerDisplayKind::User) => copy::PR_REVIEWER_USER,
                 Some(PullRequestReviewerDisplayKind::Team) => copy::PR_REVIEWER_TEAM,
-                None => copy::PR_UNAVAILABLE,
+                None => copy::COMMON_UNAVAILABLE,
             };
             with_detail(
                 format!("{kind}: {}", sanitize(&reviewer.login)),
@@ -499,9 +497,9 @@ fn with_detail(name: String, detail: Option<&str>) -> String {
 
 fn listed<T>(items: Option<&[T]>, render: impl Fn(&T) -> String) -> String {
     match items {
-        Some([]) => copy::PR_NONE.to_owned(),
+        Some([]) => copy::COMMON_NONE_KEINE.to_owned(),
         Some(items) => items.iter().map(render).collect::<Vec<_>>().join(", "),
-        None => copy::PR_UNAVAILABLE.to_owned(),
+        None => copy::COMMON_UNAVAILABLE.to_owned(),
     }
 }
 
@@ -515,14 +513,14 @@ fn ci_state(rollup: Option<&str>) -> String {
 fn available(value: Option<&str>) -> String {
     match value {
         Some(value) => sanitize(value),
-        None => copy::PR_UNAVAILABLE.to_owned(),
+        None => copy::COMMON_UNAVAILABLE.to_owned(),
     }
 }
 
 fn optional_value(value: Option<impl ToString>) -> String {
     match value {
         Some(value) => value.to_string(),
-        None => copy::PR_UNAVAILABLE.to_owned(),
+        None => copy::COMMON_UNAVAILABLE.to_owned(),
     }
 }
 

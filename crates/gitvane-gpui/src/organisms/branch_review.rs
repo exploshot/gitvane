@@ -83,7 +83,7 @@ fn snapshot_sections(
                 ReviewVerdict::from(verdict.verdict).label(),
             ))
         }))
-        .child(section_title(copy::BRANCH_REVIEW_THREADS))
+        .child(section_title(copy::COMMON_THREADS))
         .children(count_lines(snapshot))
         .children(snapshot.threads.is_empty().then(|| muted_row(copy::BRANCH_REVIEW_NO_THREADS)))
         .children(snapshot.threads.iter().enumerate().map(|(index, thread)| {
@@ -112,12 +112,12 @@ pub fn branch_review_panel(
                 .child(section_title(copy::BRANCH_REVIEW_TITLE))
                 .child(text_action(
                     BRANCH_REVIEW_CLOSE_ID,
-                    copy::BRANCH_REVIEW_CLOSE,
+                    copy::COMMON_CLOSE,
                     press(action_click(on_action, BranchReviewAction::Close)),
                 )),
         )
         .child(branch_select(
-            (BRANCH_REVIEW_BRANCH_ID, Some(copy::BRANCH_REVIEW_BRANCH.into())),
+            (BRANCH_REVIEW_BRANCH_ID, Some(copy::COMMON_BRANCH.into())),
             (Some(model.text(BranchReviewField::Branch)), None),
             branches,
             SelectState { open: model.menu, enabled: true },
@@ -155,7 +155,7 @@ pub fn branch_review_panel(
                 .child(field(
                     model,
                     BranchReviewField::Body,
-                    copy::BRANCH_REVIEW_BODY.as_str(),
+                    copy::COMMON_COMMENT.as_str(),
                     copy::BRANCH_REVIEW_BODY_PLACEHOLDER.as_str(),
                     on_action,
                 ))

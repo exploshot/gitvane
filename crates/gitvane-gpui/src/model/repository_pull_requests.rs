@@ -212,7 +212,7 @@ impl RowContext<'_> {
         let reference_urls =
             kind.map(|kind| Arc::new(ReferenceUrls::new(kind, &repository.web_url)));
         let detail = row_detail(pull_request, origin, *now_seconds);
-        let draft = detail.draft.then(|| PillView::new(copy::PR_DRAFT, BadgeTone::Neutral));
+        let draft = detail.draft.then(|| PillView::new(copy::COMMON_DRAFT, BadgeTone::Neutral));
         let decision = detail.decision.clone();
         let ci = detail.ci.as_ref().map(|ci| ci.pill.clone());
         let size = detail.change.map(|change| change_pill(change.additions, change.deletions));
@@ -252,8 +252,8 @@ pub fn local_rows(records: &[LocalPullRequest], now_seconds: i64) -> Vec<LocalRo
 
 fn local_row(record: &LocalPullRequest, now_seconds: i64) -> LocalRowView {
     let state = match record.state {
-        LocalPullRequestState::Open => copy::REPO_PR_LOCAL_OPEN,
-        LocalPullRequestState::Merged => copy::REPO_PR_LOCAL_MERGED,
+        LocalPullRequestState::Open => copy::COMMON_OPEN,
+        LocalPullRequestState::Merged => copy::COMMON_MERGED,
     };
     LocalRowView {
         merged: record.state == LocalPullRequestState::Merged,
@@ -306,10 +306,10 @@ super::enum_metadata! {
     #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum PullRequestStateFilter {
         #[default]
-        Open => (copy::REPO_PR_STATE_OPEN.as_str(), Some(PrQueryState::Open)),
-        Closed => (copy::REPO_PR_STATE_CLOSED.as_str(), Some(PrQueryState::Closed)),
-        Merged => (copy::REPO_PR_STATE_MERGED.as_str(), Some(PrQueryState::Merged)),
-        All => (copy::REPO_PR_STATE_ALL.as_str(), None),
+        Open => (copy::COMMON_OPEN.as_str(), Some(PrQueryState::Open)),
+        Closed => (copy::COMMON_CLOSED.as_str(), Some(PrQueryState::Closed)),
+        Merged => (copy::COMMON_MERGED.as_str(), Some(PrQueryState::Merged)),
+        All => (copy::COMMON_ALL.as_str(), None),
     }
     label: &'static str = 0;
     query_state: Option<PrQueryState> = 1;

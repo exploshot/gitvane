@@ -37,7 +37,7 @@ fn project_row(
         )))
         .child(meta_text(project.key.clone()))
         .child(div().flex_1().min_w_0().truncate().child(project.name.clone()))
-        .children(suggested.then(|| soft_badge(copy::PROJECTS_SUGGESTED, BadgeTone::Info)))
+        .children(suggested.then(|| soft_badge(copy::COMMON_SUGGESTED, BadgeTone::Info)))
         .into_any_element()
 }
 
@@ -92,12 +92,12 @@ pub fn project_picker(
         .body(body)
         .cancel(
             on_action,
-            [PROJECT_PICKER_CANCEL_ID, copy::CANCEL.as_str()],
+            [PROJECT_PICKER_CANCEL_ID, copy::COMMON_CANCEL.as_str()],
             ProjectPickerAction::Close,
             button(
                 ButtonKind::Primary,
                 PROJECT_PICKER_SAVE_ID,
-                copy::PROJECTS_SAVE,
+                copy::COMMON_SAVE,
                 action_press(on_action, ProjectPickerAction::Save),
             ),
         )

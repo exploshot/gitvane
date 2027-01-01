@@ -204,5 +204,5 @@ pub fn stash_drop_confirm(
                 .hint(detail),
         )
         .child(decision(true, IconName::Check, copy::STASH_DROP_CONFIRM_YES.into()))
-        .child(decision(false, IconName::X, copy::CANCEL.into()))
+        .child(decision(false, IconName::X, copy::COMMON_CANCEL.into()))
 }

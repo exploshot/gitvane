@@ -289,7 +289,7 @@ impl AppUpdates {
             Ok(Some(check)) => {
                 let (found, outcome) = match check {
                     UpdateCheck::Available(update) => (Some(update), None),
-                    UpdateCheck::UpToDate => (None, Some(copy::UPDATE_UP_TO_DATE)),
+                    UpdateCheck::UpToDate => (None, Some(copy::COMMON_UP_TO_DATE)),
                     UpdateCheck::NotPublished => (None, Some(copy::UPDATE_NOT_PUBLISHED)),
                 };
                 self.found = found;
@@ -299,7 +299,7 @@ impl AppUpdates {
             }
             Ok(None) => {}
             Err(error) => {
-                self.outcome = Some(copy::UPDATE_CHECK_FAILED_LINE);
+                self.outcome = Some(copy::COMMON_CHECK_FAILED);
                 let detail = failure_detail(&error);
                 push_note(&self.messages, copy::UPDATE_CHECK_FAILED, Some(detail), cx);
             }
@@ -441,7 +441,7 @@ impl AppUpdates {
 
     fn status_line(&self) -> String {
         if self.checking {
-            return copy::UPDATE_CHECKING.to_owned();
+            return copy::COMMON_CHECKING.to_owned();
         }
         let found = self.fitting().map(|update| copy::update_available(&update.version));
         let outcome = found.as_deref().or(self.outcome.map(|text| text.as_str()));
@@ -452,7 +452,7 @@ impl AppUpdates {
                 copy::update_last_checked(&age, outcome)
             }
             (None, Some(outcome)) => outcome.to_owned(),
-            (None, None) => copy::UPDATE_NEVER_CHECKED.to_owned(),
+            (None, None) => copy::COMMON_NOT_CHECKED_YET.to_owned(),
         }
     }
 

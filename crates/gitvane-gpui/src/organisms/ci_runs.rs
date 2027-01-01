@@ -127,12 +127,12 @@ fn toolbar(model: &CiRunsModel, on_action: &ActionHandler<CiViewAction>) -> Div 
                 ))
                 .child(secondary_button(
                     CI_APPLY_ID,
-                    copy::CI_APPLY,
+                    copy::COMMON_APPLY,
                     action_click(on_action, CiViewAction::ApplyFilter),
                 ))
                 .child(secondary_button(
                     CI_CLEAR_ID,
-                    copy::CI_CLEAR,
+                    copy::COMMON_CLEAR,
                     action_click(on_action, CiViewAction::ClearFilter),
                 ))
                 .child(
@@ -231,7 +231,7 @@ fn run_list(props: &CiPanel<'_>, on_action: &ActionHandler<CiViewAction>) -> Div
         .children(model.next_page.map(|_| {
             secondary_button(
                 CI_MORE_ID,
-                copy::CI_LOAD_MORE,
+                copy::COMMON_LOAD_MORE,
                 action_click(on_action, CiViewAction::LoadMore),
             )
         }))
@@ -252,7 +252,7 @@ fn run_actions(model: &CiRunsModel, run: &CiRun, on_action: &ActionHandler<CiVie
         ),
         (
             CI_CANCEL_RUN_ID,
-            copy::CI_CANCEL_RUN,
+            copy::COMMON_CANCEL_RUN,
             CiAction::Cancel,
             finished.then_some(copy::CI_REASON_FINISHED),
         ),
@@ -276,13 +276,13 @@ fn run_actions(model: &CiRunsModel, run: &CiRun, on_action: &ActionHandler<CiVie
     }
     let commit = secondary_button(
         CI_SHOW_COMMIT_ID,
-        copy::CI_SHOW_COMMIT,
+        copy::COMMON_SHOW_COMMIT,
         action_click(on_action, CiViewAction::ShowCommit(run.head_oid.clone())),
     );
     let browser = run.web_url.clone().map(|url| {
         secondary_button(
             CI_OPEN_RUN_ID,
-            copy::CI_OPEN_IN_BROWSER,
+            copy::COMMON_OPEN_IN_BROWSER,
             action_click(on_action, CiViewAction::OpenUrl(url)),
         )
     });
@@ -290,7 +290,7 @@ fn run_actions(model: &CiRunsModel, run: &CiRun, on_action: &ActionHandler<CiVie
         layout::wrap(layout::NORMAL).children(buttons).child(commit).children(browser).child(
             secondary_button(
                 CI_CLOSE_RUN_ID,
-                copy::CI_CLOSE_RUN,
+                copy::COMMON_CLOSE,
                 action_click(on_action, CiViewAction::CloseRun),
             ),
         ),
@@ -344,7 +344,7 @@ fn job_detail(
                     button(
                         ButtonKind::Secondary,
                         CI_OPEN_LOG_ID,
-                        copy::CI_OPEN_LOG,
+                        copy::COMMON_OPEN_LOG,
                         press_if(
                             reason.is_none(),
                             action_click(on_action, CiViewAction::OpenLog(job.id.clone())),
@@ -355,7 +355,7 @@ fn job_detail(
                 .children(job.web_url.clone().map(|url| {
                     secondary_button(
                         SharedString::from(format!("{CI_OPEN_RUN_ID}-job")),
-                        copy::CI_OPEN_IN_BROWSER,
+                        copy::COMMON_OPEN_IN_BROWSER,
                         action_click(on_action, CiViewAction::OpenUrl(url)),
                     )
                 })),

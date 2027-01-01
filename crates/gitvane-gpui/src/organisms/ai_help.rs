@@ -54,9 +54,9 @@ fn meaning_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction>) -> Di
     let click =
         enabled.then(|| action_press(on_action, AiHelpAction::SwitchCodeMeaning(!on))).flatten();
     let state = match view.meaning {
-        _ if view.meaning_busy => copy::CODE_MEANING_CHECKING.to_owned(),
+        _ if view.meaning_busy => copy::COMMON_CHECKING.to_owned(),
         Some(model) => copy::code_meaning_on(model),
-        None => copy::AI_HELP_CHOICE_OFF.to_owned(),
+        None => copy::COMMON_OFF.to_owned(),
     };
     let control = toggle(CODE_MEANING_SWITCH_ID, on, click);
     let picker = select_control(
@@ -156,12 +156,12 @@ fn account_row(
     };
     let providers = text_action(
         AI_HELP_ACCOUNTS_LINK_ID,
-        copy::AI_HELP_ACCOUNT_OPEN_PROVIDERS,
+        copy::COMMON_OPEN_MODEL_PROVIDERS,
         action_press(on_action, AiHelpAction::OpenModelProviders),
     );
     settings_select_row(
         AI_HELP_ACCOUNT_MENU_ID,
-        RowHeading::new(copy::AI_HELP_ACCOUNT_LABEL, &copy::ABOUT_AI_ACCOUNT),
+        RowHeading::new(copy::COMMON_ACCOUNT, &copy::ABOUT_AI_ACCOUNT),
         (
             selected.into(),
             SelectState { open: form.account_menu, enabled: !view.accounts.is_empty() },
@@ -189,7 +189,7 @@ fn assignment_row(form: &AiHelpForm, on_action: &ActionHandler<AiHelpAction>) ->
     };
     settings_select_row(
         AI_HELP_ASSIGNMENT_MENU_ID,
-        RowHeading::new(copy::AI_HELP_ASSIGNMENT_LABEL, &copy::ABOUT_AI_ASSIGNMENT),
+        RowHeading::new(copy::COMMON_MODELS, &copy::ABOUT_AI_ASSIGNMENT),
         (
             value.into(),
             SelectState { open: form.assignment_menu, enabled: true },
@@ -303,7 +303,7 @@ fn destination_line(view: &AiHelpView) -> String {
         AiHelpServiceChoice::Off => copy::AI_HELP_DESTINATION_OFF.to_owned(),
         AiHelpServiceChoice::Local => {
             match gitvane_core::ai_help::validate_ai_help_local_address(form.address.trim()) {
-                Ok(()) => copy::ai_help_destination_local(form.address.trim()),
+                Ok(()) => copy::common_to(form.address.trim()),
                 Err(_) => copy::AI_HELP_DESTINATION_INVALID.to_owned(),
             }
         }
@@ -312,7 +312,7 @@ fn destination_line(view: &AiHelpView) -> String {
             AiHelpAccountState::Unavailable => copy::AI_HELP_ACCOUNT_UNAVAILABLE.to_owned(),
             AiHelpAccountState::Available(account) => {
                 match account.credential.service_url(account.tool) {
-                    Some(address) => copy::ai_help_destination_account(address),
+                    Some(address) => copy::common_to(address),
                     None => copy::AI_HELP_ACCOUNT_UNAVAILABLE.to_owned(),
                 }
             }
@@ -324,7 +324,7 @@ pub fn ai_help_save_row(view: &AiHelpView, on_action: &ActionHandler<AiHelpActio
     let row = div().flex().items_center().gap_3().child(button(
         ButtonKind::Primary,
         AI_HELP_SAVE_ID,
-        copy::AI_HELP_SAVE,
+        copy::COMMON_SAVE,
         action_press_if(
             view.dirty && view.form.submit_with_accounts(view.accounts).is_ok(),
             on_action,
@@ -412,8 +412,7 @@ fn readable_consent_row(
     on_action: &ActionHandler<AiHelpAction>,
 ) -> AnyElement {
     let unused = copy::ai_help_consent_unused(record.made_for);
-    let answer =
-        if record.granted { copy::AI_HELP_CONSENT_ALLOWED } else { copy::AI_HELP_CONSENT_DECLINED };
+    let answer = if record.granted { copy::COMMON_ALLOWED } else { copy::COMMON_NOT_ALLOWED };
     consent_row(
         &record.id,
         record.repository_directory.clone(),
@@ -489,7 +488,7 @@ pub fn ai_help_section(view: &AiHelpView, on_action: &ActionHandler<AiHelpAction
         settings_group(copy::AI_HELP_SERVICE_LABEL, None, [service.into_any_element()])
             .into_any_element(),
         settings_group(
-            copy::CODE_MEANING_GROUP,
+            copy::COMMON_CODE_SEARCH,
             None,
             [meaning_row(view, on_action).into_any_element()],
         )

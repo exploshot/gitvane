@@ -66,7 +66,7 @@ impl TabStatus {
             Ok(RepositoryEndpoint::Remote { .. }) => match host_of(text) {
                 Ok(host) => Self::Remote { host, health: RemoteHealth::Connected },
                 Err(Error::RemoteSessionUnavailable) => Self::Remote {
-                    host: copy::TAB_REMOTE_FALLBACK_HOST.to_owned(),
+                    host: copy::COMMON_REMOTE_HOST.to_owned(),
                     health: RemoteHealth::Disconnected,
                 },
                 Err(_) => Self::Unresolved,

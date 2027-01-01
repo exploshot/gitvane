@@ -116,7 +116,7 @@ pub fn release_panel(
                 .child(section_title(copy::RELEASE_TITLE.as_str()))
                 .child(text_action(
                     RELEASE_CLOSE_ID,
-                    copy::RELEASE_CLOSE,
+                    copy::COMMON_CLOSE,
                     action_press(on_action, ReleaseAction::Close),
                 )),
         )

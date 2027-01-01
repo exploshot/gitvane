@@ -40,13 +40,13 @@ fn counts_cell(path: &str, counts: ChangeCounts) -> Div {
     let entries = [
         CountEntry {
             symbol: symbols::GRAPH_WIP_CONFLICTED,
-            tooltip: copy::graph_wip_conflicted_count,
+            tooltip: copy::common_count_one_conflicted_file_other_conflicted,
             count: counts.conflicted,
             color: palette.danger,
             hidden_when_zero: true,
         },
         CountEntry {
-            symbol: copy::GRAPH_WIP_MODIFIED.as_str(),
+            symbol: copy::COMMON_M.as_str(),
             tooltip: copy::graph_wip_modified_count,
             count: counts.modified,
             color: palette.warning,
@@ -138,7 +138,7 @@ fn unavailable_marker(path: &str, reason: Option<WorktreeUnavailableReason>) -> 
         .text_size(px(theme::sized(theme::TEXT_10_PX)))
         .text_color(rgb(theme::palette().text_muted))
         .hint(SharedString::from(tooltip))
-        .child(SharedString::from(copy::WORKTREE_ROW_UNAVAILABLE.as_str()))
+        .child(SharedString::from(copy::COMMON_UNAVAILABLE.as_str()))
 }
 
 pub struct UncommittedRowHandlers {

@@ -85,7 +85,7 @@ pub fn agent_no_repository(
     use workspace_runtime::agent_runs::AgentRunsUnavailableReason;
     let (title, detail) = match reason {
         AgentRunsUnavailableReason::NoRepository => {
-            (copy::AGENT_RUNS_NO_REPOSITORY_TITLE, copy::AGENT_RUNS_NO_REPOSITORY)
+            (copy::COMMON_NO_REPOSITORY_OPEN, copy::COMMON_OPEN_A_REPOSITORY_TO_SEE_ITS)
         }
         AgentRunsUnavailableReason::RemoteRepository => {
             (copy::AGENT_RUNS_REMOTE_UNAVAILABLE_TITLE, copy::AGENT_RUNS_REMOTE_UNAVAILABLE)

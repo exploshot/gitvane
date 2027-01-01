@@ -5,7 +5,7 @@ use super::{
 use crate::symbols::DOT_SEPARATOR;
 
 pub const MULTIPLAN_GUIDE: [(::texts::Text, ::texts::Text); 4] = [
-    (super::MULTIPLAN_GUIDE_TITLE_0, super::MULTIPLAN_GUIDE_DETAIL_0),
+    (super::COMMON_ADD_PULL_REQUESTS, super::MULTIPLAN_GUIDE_DETAIL_0),
     (super::MULTIPLAN_GUIDE_TITLE_1, super::MULTIPLAN_GUIDE_DETAIL_1),
     (super::MULTIPLAN_GUIDE_TITLE_2, super::MULTIPLAN_GUIDE_DETAIL_2),
     (super::MULTIPLAN_GUIDE_TITLE_3, super::MULTIPLAN_GUIDE_DETAIL_3),
@@ -95,13 +95,13 @@ pub fn multiplan_missing_group(id: &str) -> String {
 }
 
 pub const MULTIPLAN_WEEKDAYS: [::texts::Text; 7] = [
-    super::MULTIPLAN_WEEKDAYS_0,
-    super::MULTIPLAN_WEEKDAYS_1,
-    super::MULTIPLAN_WEEKDAYS_2,
-    super::MULTIPLAN_WEEKDAYS_3,
-    super::MULTIPLAN_WEEKDAYS_4,
-    super::MULTIPLAN_WEEKDAYS_5,
-    super::MULTIPLAN_WEEKDAYS_6,
+    super::COMMON_MON,
+    super::COMMON_TUE,
+    super::COMMON_WED,
+    super::COMMON_THU,
+    super::COMMON_FRI,
+    super::COMMON_SAT,
+    super::COMMON_SUN,
 ];
 
 pub fn multiplan_window(start: &str, end: Option<&str>, days: &[i32], enabled: bool) -> String {

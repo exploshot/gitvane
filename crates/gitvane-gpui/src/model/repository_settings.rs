@@ -44,13 +44,13 @@ super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum RepositorySettingsTab {
         General => (
-            copy::REPO_SETTINGS_TAB_GENERAL.as_str(),
-            copy::REPO_SETTINGS_GROUP_OVERVIEW.as_str(),
+            copy::COMMON_GENERAL.as_str(),
+            copy::COMMON_OVERVIEW.as_str(),
             "general",
         ),
         Integrations => (
             copy::REPO_SETTINGS_TAB_INTEGRATIONS.as_str(),
-            copy::REPO_SETTINGS_GROUP_REMOTES.as_str(),
+            copy::COMMON_REMOTES.as_str(),
             "integrations",
         ),
         Rules => (
@@ -59,13 +59,13 @@ super::enum_metadata! {
             "rules",
         ),
         Access => (
-            copy::REPO_SETTINGS_TAB_ACCESS.as_str(),
+            copy::COMMON_REPOSITORY_ACCESS.as_str(),
             copy::REPO_SETTINGS_GROUP_GRANTS.as_str(),
             "access",
         ),
         Agents => (
-            copy::REPO_SETTINGS_TAB_AGENTS.as_str(),
-            copy::REPO_SETTINGS_GROUP_AGENTS.as_str(),
+            copy::COMMON_AGENTS.as_str(),
+            copy::COMMON_AGENT_RUNS.as_str(),
             "agents",
         ),
     }
@@ -311,7 +311,7 @@ fn integration_line(status: &RemoteIntegrationStatus) -> String {
         RemoteIntegrationStatus::Unknown => copy::REPO_SETTINGS_PROVIDER_UNKNOWN.to_owned(),
         RemoteIntegrationStatus::Unchecked(kind) => copy::provider_label(*kind).to_owned(),
         RemoteIntegrationStatus::NotConnected(kind) => {
-            [copy::provider_label(*kind).as_str(), copy::REPO_SETTINGS_NOT_CONNECTED.as_str()]
+            [copy::provider_label(*kind).as_str(), copy::COMMON_NOT_CONNECTED.as_str()]
                 .join(symbols::DETAIL_SEPARATOR)
         }
         RemoteIntegrationStatus::Connected { kind, logins } => {
@@ -326,7 +326,7 @@ fn integration_line(status: &RemoteIntegrationStatus) -> String {
 }
 
 fn state_text(enabled: bool) -> ::texts::Text {
-    if enabled { copy::EFFECT_ENABLED } else { copy::EFFECT_DISABLED }
+    if enabled { copy::COMMON_ENABLED } else { copy::EFFECT_DISABLED }
 }
 
 fn agent_choice_rank(choice: RepositoryAgentChoice) -> u8 {
@@ -713,7 +713,7 @@ impl RepositorySettingsModel {
             PendingChange::Disconnect(remote) => Some(ManagementConfirmation {
                 title: copy::REPO_SETTINGS_DISCONNECT_TITLE.as_str(),
                 warning: copy::REPO_SETTINGS_DISCONNECT_WARNING.as_str(),
-                confirm: copy::ACTION_DISCONNECT.as_str(),
+                confirm: copy::COMMON_DISCONNECT.as_str(),
                 subject: remote.clone(),
             }),
             PendingChange::RemoveTracker(id) => {
@@ -722,7 +722,7 @@ impl RepositorySettingsModel {
             PendingChange::DiscardKept(run_id) => Some(ManagementConfirmation {
                 title: copy::KEPT_DISCARD_TITLE.as_str(),
                 warning: copy::KEPT_DISCARD_WARNING.as_str(),
-                confirm: copy::KEPT_DISCARD.as_str(),
+                confirm: copy::COMMON_DISCARD.as_str(),
                 subject: self.kept_row(*run_id)?.path.display().to_string(),
             }),
             PendingChange::StopActiveAgentRuns => {
@@ -782,7 +782,7 @@ impl RepositorySettingsModel {
     fn general(&self, context: RepositorySettingsContext<'_>) -> Option<RepositorySettingsBody> {
         let path = RepositorySettingsRow::plain(
             &copy::ABOUT_REPOSITORY_PATH,
-            copy::REPO_SETTINGS_PATH.as_str(),
+            copy::COMMON_REPOSITORY_PATH.as_str(),
             context.path,
         );
         if context.kind.history_only() {
@@ -811,7 +811,7 @@ impl RepositorySettingsModel {
             ),
             RepositorySettingsRow::plain(
                 &copy::ABOUT_REPOSITORY_REMOTES,
-                copy::REPO_SETTINGS_REMOTES.as_str(),
+                copy::COMMON_REMOTES.as_str(),
                 remotes,
             ),
             RepositorySettingsRow::toggle(
@@ -838,7 +838,7 @@ impl RepositorySettingsModel {
                     ),
                     (
                         RepositorySettingsAction::EditTracker(tracker.connection_id.clone()),
-                        copy::REPO_SETTINGS_EDIT.as_str(),
+                        copy::COMMON_EDIT.as_str(),
                     ),
                     (
                         RepositorySettingsAction::EditTracker(tracker.connection_id.clone()),
@@ -846,7 +846,7 @@ impl RepositorySettingsModel {
                     ),
                     (
                         RepositorySettingsAction::RemoveTracker(tracker.connection_id.clone()),
-                        copy::ACTION_DISCONNECT.as_str(),
+                        copy::COMMON_DISCONNECT.as_str(),
                     ),
                 ],
                 toggled: None,
@@ -859,11 +859,11 @@ impl RepositorySettingsModel {
             let action = match &integration.status {
                 RemoteIntegrationStatus::NotConnected(_) => Some((
                     RepositorySettingsAction::ConnectRemote(integration.name.clone()),
-                    copy::REPO_SETTINGS_CONNECT.as_str(),
+                    copy::COMMON_CONNECT.as_str(),
                 )),
                 RemoteIntegrationStatus::Connected { .. } => Some((
                     RepositorySettingsAction::DisconnectRemote(integration.name.clone()),
-                    copy::ACTION_DISCONNECT.as_str(),
+                    copy::COMMON_DISCONNECT.as_str(),
                 )),
                 RemoteIntegrationStatus::Unknown | RemoteIntegrationStatus::Unchecked(_) => None,
             };

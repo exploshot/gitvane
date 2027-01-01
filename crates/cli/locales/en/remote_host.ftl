@@ -1,7 +1,5 @@
 remote-host-probe-succeeded = Connection probe succeeded
 remote-host-resource-bundle = Resource bundle: { $state }
-remote-host-bundle-unknown = unknown
-remote-host-bundle-missing = missing
 remote-host-bundle-failed = failed verification
 remote-host-bundle-available = available
 remote-host-specs = CPU: { $cpus }

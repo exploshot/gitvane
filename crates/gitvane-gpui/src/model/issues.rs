@@ -90,7 +90,7 @@ super::enum_metadata! {
     pub enum IssueFilter {
         #[default]
         Open => (copy::ISSUES_SCOPE_OPEN.as_str(), IssueScope::Open),
-        Assigned => (copy::ISSUES_SCOPE_ASSIGNED.as_str(), IssueScope::Assigned),
+        Assigned => (copy::COMMON_ASSIGNED_TO_ME.as_str(), IssueScope::Assigned),
         Mentioned => (copy::ISSUES_SCOPE_MENTIONED.as_str(), IssueScope::Open),
     }
     label: &'static str = 0;
@@ -105,9 +105,9 @@ super::enum_metadata! {
     #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
     pub enum IssueStateFilter {
         #[default]
-        Open => (copy::ISSUES_FILTER_OPEN.as_str(), ProviderIssueState::Open),
+        Open => (copy::COMMON_OPEN.as_str(), ProviderIssueState::Open),
         InProgress => (copy::ISSUES_FILTER_IN_PROGRESS.as_str(), ProviderIssueState::Open),
-        Closed => (copy::ISSUES_FILTER_CLOSED.as_str(), ProviderIssueState::Closed),
+        Closed => (copy::COMMON_CLOSED.as_str(), ProviderIssueState::Closed),
     }
     label: &'static str = 0;
     provider_state: ProviderIssueState = 1;
@@ -130,8 +130,8 @@ super::enum_metadata! {
     #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
     pub enum IssueSort {
         #[default]
-        Updated => (copy::ISSUES_SORT_UPDATED.as_str(),),
-        Title => (copy::ISSUES_SORT_TITLE.as_str(),),
+        Updated => (copy::COMMON_UPDATED.as_str(),),
+        Title => (copy::COMMON_TITLE.as_str(),),
         Id => (copy::ISSUES_SORT_LABEL.as_str(),),
     }
     label: &'static str = 0;
@@ -424,8 +424,8 @@ enum ProviderListing {
 
 fn provider_transition_label(transition: ProviderIssueTransition) -> ::texts::Text {
     match transition {
-        ProviderIssueTransition::Reopen => copy::ISSUE_TRANSITION_OPEN,
-        ProviderIssueTransition::Close => copy::ISSUE_TRANSITION_CLOSED,
+        ProviderIssueTransition::Reopen => copy::COMMON_OPEN,
+        ProviderIssueTransition::Close => copy::COMMON_CLOSED,
         ProviderIssueTransition::CloseNotPlanned => copy::ISSUE_TRANSITION_NOT_PLANNED,
     }
 }
@@ -452,8 +452,7 @@ impl ProviderEntry {
             },
             issue_type: None,
             state: Some(TrackerField {
-                name: if open { copy::ISSUES_FILTER_OPEN } else { copy::ISSUES_FILTER_CLOSED }
-                    .to_owned(),
+                name: if open { copy::COMMON_OPEN } else { copy::COMMON_CLOSED }.to_owned(),
                 color: None,
             }),
             state_category: if open {
@@ -644,10 +643,10 @@ pub(super) fn lookup_failure_detail(failures: &[TrackerProjectLookupFailure]) ->
 
 pub fn source_name(source: IssueOrigin) -> ::texts::Text {
     match source {
-        IssueOrigin::GitHub => copy::ISSUES_SOURCE_GITHUB,
-        IssueOrigin::GitLab => copy::ISSUES_SOURCE_GITLAB,
-        IssueOrigin::Forgejo => copy::ISSUES_SOURCE_FORGEJO,
-        IssueOrigin::YouTrack => copy::ISSUES_SOURCE_YOUTRACK,
+        IssueOrigin::GitHub => copy::COMMON_GITHUB,
+        IssueOrigin::GitLab => copy::COMMON_GITLAB,
+        IssueOrigin::Forgejo => copy::COMMON_FORGEJO,
+        IssueOrigin::YouTrack => copy::COMMON_YOUTRACK,
         IssueOrigin::Jira => copy::ISSUES_SOURCE_JIRA,
     }
 }

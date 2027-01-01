@@ -231,7 +231,7 @@ impl RepositoryView {
                 return;
             }
             LoadEffect::Unreadable(detail) => {
-                push_note(&self.messages, copy::REPOSITORY_UNAVAILABLE, Some(detail), cx);
+                push_note(&self.messages, copy::COMMON_REPOSITORY_UNAVAILABLE, Some(detail), cx);
                 self.mark_unavailable(RepositoryUnavailableReason::PermissionDenied, cx);
                 self.sync_operation_job(cx);
                 cx.notify();
@@ -252,7 +252,7 @@ impl RepositoryView {
                 if matches!(self.state, RepositoryState::Ready(_)) {
                     return;
                 }
-                RepositoryState::Failed(copy::JOB_CANCELLED.to_owned())
+                RepositoryState::Failed(copy::COMMON_CANCELLED.to_owned())
             }
             LoadEffect::Failed(detail) => {
                 push_note(&self.messages, copy::REPOSITORY_LOAD_FAILED, Some(detail.clone()), cx);

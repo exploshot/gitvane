@@ -1,12 +1,9 @@
 source-save = Datei speichern
 source-cancel = Bearbeiten abbrechen
-source-dirty = Ungespeicherte Änderungen
-source-saving = Wird gespeichert…
 source-reload = Meine Änderungen verwerfen und neu laden
 source-placeholder = Leere Datei
 job-opening-file = Datei wird geöffnet
 job-saving-file = Datei wird gespeichert
-source-open-failed = Die Datei konnte nicht geöffnet werden
 source-save-failed = Die Datei konnte nicht gespeichert werden. Dein Text bleibt erhalten
 source-unavailable = Diese Datei kann nicht bearbeitet werden
 source-missing = Diese Datei gibt es im Arbeitsbereich nicht mehr.

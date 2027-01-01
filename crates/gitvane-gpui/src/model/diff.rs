@@ -695,7 +695,7 @@ impl DiscardTarget {
             confirm: if lines {
                 copy::ACTION_DISCARD_LINES.as_str()
             } else {
-                copy::ACTION_DISCARD.as_str()
+                copy::COMMON_DISCARD.as_str()
             },
             subject: self.subject.clone(),
         }

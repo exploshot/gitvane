@@ -12,7 +12,7 @@ use crate::molecules::{DropdownAlign, dropdown_host, menu_row, open_on_arrows};
 use crate::theme;
 
 fn trigger(on_intent: &ActionHandler<ReviewRunsIntent>, intent: ReviewRunsIntent) -> Stateful<Div> {
-    secondary_button(REVIEW_OPEN_RUN_ID, copy::REVIEW_OPEN_RUN, action_click(on_intent, intent))
+    secondary_button(REVIEW_OPEN_RUN_ID, copy::COMMON_OPEN_RUN, action_click(on_intent, intent))
 }
 
 pub fn open_run_control(

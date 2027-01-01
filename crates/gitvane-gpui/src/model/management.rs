@@ -57,12 +57,12 @@ const TERTIARY_FIELD: usize = 2;
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum ManagementTab {
-        Worktrees => (copy::MANAGE_WORKTREES.as_str(), "worktrees"),
-        Stashes => (copy::MANAGE_STASHES.as_str(), "stashes"),
-        Submodules => (copy::MANAGE_SUBMODULES.as_str(), "submodules"),
-        Subtrees => (copy::MANAGE_SUBTREES.as_str(), "subtrees"),
+        Worktrees => (copy::COMMON_WORKTREES.as_str(), "worktrees"),
+        Stashes => (copy::COMMON_STASHES.as_str(), "stashes"),
+        Submodules => (copy::COMMON_SUBMODULES.as_str(), "submodules"),
+        Subtrees => (copy::COMMON_SUBTREES.as_str(), "subtrees"),
         BranchHealth => (copy::MANAGE_BRANCH_HEALTH.as_str(), "branch-health"),
-        Remotes => (copy::MANAGE_REMOTES.as_str(), "remotes"),
+        Remotes => (copy::COMMON_REMOTES.as_str(), "remotes"),
         TeamDocuments => (copy::MANAGE_TEAM_DOCUMENTS.as_str(), "team-documents"),
     }
     label: &'static str = 0;
@@ -121,8 +121,8 @@ const fn field(label: ::texts::Text, placeholder: ::texts::Caption) -> Managemen
 const STASH_FIELDS: &[ManagementField] =
     &[field(copy::FIELD_MESSAGE, ::texts::Caption::Key(copy::STASH_MESSAGE_PLACEHOLDER))];
 const REMOTE_FIELDS: &[ManagementField] = &[
-    field(copy::FIELD_NAME, ::texts::Caption::Key(copy::REMOTE_NAME_PLACEHOLDER)),
-    field(copy::FIELD_URL, ::texts::Caption::Plain(symbols::REMOTE_URL_PLACEHOLDER)),
+    field(copy::COMMON_NAME, ::texts::Caption::Key(copy::REMOTE_NAME_PLACEHOLDER)),
+    field(copy::COMMON_URL, ::texts::Caption::Plain(symbols::REMOTE_URL_PLACEHOLDER)),
 ];
 const TEAM_DOCUMENT_ACTIONS: &[(::texts::Text, ManagementAction)] = &[
     (copy::TEAM_DOCUMENT_REBIND, ManagementAction::RebindTeamDocument),
@@ -130,11 +130,11 @@ const TEAM_DOCUMENT_ACTIONS: &[(::texts::Text, ManagementAction)] = &[
 ];
 const TEAM_DOCUMENT_FIELDS: &[ManagementField] = &[
     field(copy::FIELD_DOCUMENT, ::texts::Caption::Key(copy::TEAM_DOCUMENT_PLACEHOLDER)),
-    field(copy::FIELD_REMOTE, ::texts::Caption::Key(copy::REMOTE_NAME_PLACEHOLDER)),
+    field(copy::COMMON_REMOTE, ::texts::Caption::Key(copy::REMOTE_NAME_PLACEHOLDER)),
 ];
 const SUBTREE_FIELDS: &[ManagementField] = &[
     field(copy::FIELD_PREFIX, ::texts::Caption::Plain(symbols::SUBTREE_PREFIX_PLACEHOLDER)),
-    field(copy::FIELD_REPOSITORY, ::texts::Caption::Plain(symbols::REMOTE_URL_PLACEHOLDER)),
+    field(copy::COMMON_REPOSITORY, ::texts::Caption::Plain(symbols::REMOTE_URL_PLACEHOLDER)),
     field(copy::FIELD_REF, ::texts::Caption::Key(copy::SUBTREE_REF_PLACEHOLDER)),
 ];
 const HEALTH_FIELDS: &[ManagementField] =
@@ -274,7 +274,7 @@ pub enum SubtreeDraft {
 super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum ManagementRefusal {
-        EmptyName => (copy::REFUSAL_NAME_EMPTY.as_str(),),
+        EmptyName => (copy::COMMON_ENTER_A_NAME_FIRST.as_str(),),
         InvalidName => (copy::REFUSAL_NAME_INVALID.as_str(),),
         NoParent => (copy::REFUSAL_NO_PARENT.as_str(),),
         NoSubtreeRemote => (copy::REFUSAL_NO_SUBTREE_REMOTE.as_str(),),
@@ -347,7 +347,7 @@ impl ManagementConfirmation {
         Self {
             title: copy::REPO_SETTINGS_REMOVE_TRACKER_TITLE.as_str(),
             warning: copy::REPO_SETTINGS_REMOVE_TRACKER_WARNING.as_str(),
-            confirm: copy::ACTION_DISCONNECT.as_str(),
+            confirm: copy::COMMON_DISCONNECT.as_str(),
             subject: label,
         }
     }
@@ -379,8 +379,8 @@ impl ManagementConfirmation {
         Self {
             title: copy::AGENT_ACCESS_ASK_TITLE.as_str(),
             warning: copy::AGENT_ACCESS_ON_THIS_COMPUTER_WARNING.as_str(),
-            confirm: copy::AGENT_ACCESS_ASK_CONFIRM.as_str(),
-            subject: copy::AGENT_ACCESS_ON_THIS_COMPUTER_LABEL.to_owned(),
+            confirm: copy::COMMON_ALLOW.as_str(),
+            subject: copy::COMMON_ON_THIS_COMPUTER.to_owned(),
         }
     }
 
@@ -388,7 +388,7 @@ impl ManagementConfirmation {
         Self {
             title: copy::REVIEW_OWN_ASK_TITLE.as_str(),
             warning: copy::REVIEW_OWN_ASK_WARNING.as_str(),
-            confirm: copy::REVIEW_ASK_CONFIRM.as_str(),
+            confirm: copy::COMMON_TURN_ON.as_str(),
             subject: cost,
         }
     }
@@ -676,7 +676,7 @@ impl ManagementModel {
 
     pub fn dialog_title(&self) -> Option<&'static str> {
         match &self.remote_form {
-            Some(RemoteForm::Edit { .. }) => Some(copy::REMOTE_EDIT_TITLE.as_str()),
+            Some(RemoteForm::Edit { .. }) => Some(copy::COMMON_EDIT_REMOTE.as_str()),
             _ => self.dialog_input().map(|input| input.submit_label),
         }
     }
@@ -1418,7 +1418,7 @@ impl ManagementModel {
                 (
                     copy::REMOVE_WORKTREE_TITLE.as_str(),
                     copy::REMOVE_WORKTREE_WARNING.as_str(),
-                    copy::ACTION_REMOVE.as_str(),
+                    copy::COMMON_REMOVE.as_str(),
                     copy::remove_subject(&worktree.path),
                 )
             }
@@ -1474,7 +1474,7 @@ impl ManagementModel {
             Pending::RemoveSubmodule => (
                 copy::REMOVE_SUBMODULE_TITLE.as_str(),
                 copy::REMOVE_SUBMODULE_WARNING.as_str(),
-                copy::ACTION_REMOVE.as_str(),
+                copy::COMMON_REMOVE.as_str(),
                 copy::remove_submodule_subject(&self.submodule_path(self.pending_submodule()?)?),
             ),
             Pending::CheckoutSubmoduleCommit => {
@@ -1494,7 +1494,7 @@ impl ManagementModel {
                 (
                     copy::REMOVE_REMOTE_TITLE.as_str(),
                     copy::REMOVE_REMOTE_WARNING.as_str(),
-                    copy::ACTION_REMOVE.as_str(),
+                    copy::COMMON_REMOVE.as_str(),
                     copy::remove_remote_subject(&remote.name),
                 )
             }
@@ -2020,7 +2020,7 @@ impl ManagementModel {
             actions: [
                 Some((
                     ManagementAction::Open(ManagementTab::BranchHealth),
-                    copy::MANAGEMENT_REFRESH.as_str(),
+                    copy::COMMON_REFRESH.as_str(),
                 )),
                 (selected > 0).then_some((
                     ManagementAction::RemoveSelected,
@@ -2196,8 +2196,8 @@ fn remote_row(
     fetch_by_hand: Option<&BTreeSet<String>>,
 ) -> ManagementRow {
     let mut actions = vec![
-        (ManagementAction::EditRemote(index), copy::REMOTE_EDIT.as_str()),
-        (ManagementAction::RemoveRemote(index), copy::ACTION_REMOVE.as_str()),
+        (ManagementAction::EditRemote(index), copy::COMMON_EDIT.as_str()),
+        (ManagementAction::RemoveRemote(index), copy::COMMON_REMOVE.as_str()),
     ];
     let mut detail = remote.sanitized_url.clone();
     if let Some(by_hand) = fetch_by_hand {
@@ -2290,7 +2290,7 @@ fn stash_row((index, stash): (usize, &StashEntry)) -> ManagementRow {
         label: stash_label(stash),
         detail: stash.branch_name.clone().into_iter().collect(),
         actions: vec![
-            (ManagementAction::ApplyStash(index), copy::STASH_APPLY.as_str()),
+            (ManagementAction::ApplyStash(index), copy::COMMON_APPLY.as_str()),
             (ManagementAction::PopStash(index), copy::STASH_POP.as_str()),
             (ManagementAction::DropStash(index), copy::STASH_DROP.as_str()),
         ],
@@ -2301,7 +2301,7 @@ fn presence_line(presence: &SubmodulePresence) -> String {
     match presence {
         SubmodulePresence::Missing => copy::SUBMODULE_MISSING.to_owned(),
         SubmodulePresence::Empty => copy::SUBMODULE_EMPTY_DIRECTORY.to_owned(),
-        SubmodulePresence::NotARepository => copy::SUBMODULE_NOT_REPOSITORY.to_owned(),
+        SubmodulePresence::NotARepository => copy::COMMON_NOT_A_REPOSITORY.to_owned(),
         SubmodulePresence::Present => copy::SUBMODULE_PRESENT.to_owned(),
         SubmodulePresence::Refused { reason } => refused_line(*reason),
     }
@@ -2324,7 +2324,7 @@ fn head_oid(head: &SubmoduleHead) -> Option<&str> {
 }
 
 fn pin_lines(head: &SubmodulePin, index: &SubmoduleIndexPin) -> Vec<String> {
-    let head_value = pin_field(copy::SUBMODULE_FIELD_HEAD_PIN, head).value;
+    let head_value = pin_field(copy::COMMON_HEAD_PIN, head).value;
     match (head, index) {
         (SubmodulePin::Pinned { oid: head_oid }, SubmoduleIndexPin::Staged { oid })
             if head_oid == oid =>
@@ -2332,15 +2332,12 @@ fn pin_lines(head: &SubmodulePin, index: &SubmoduleIndexPin) -> Vec<String> {
             vec![field_line(copy::PIN_PINNED.as_str(), &head_value)]
         }
         (_, SubmoduleIndexPin::Absent | SubmoduleIndexPin::NotGitlink) => {
-            vec![field_line(copy::SUBMODULE_FIELD_HEAD_PIN.as_str(), &head_value)]
+            vec![field_line(copy::COMMON_HEAD_PIN.as_str(), &head_value)]
         }
         _ => {
             let index_value = index_pin_fields(index).into_iter().next().map(|field| field.value);
-            std::iter::once(field_line(copy::SUBMODULE_FIELD_HEAD_PIN.as_str(), &head_value))
-                .chain(
-                    index_value
-                        .map(|value| field_line(copy::SUBMODULE_FIELD_INDEX_PIN.as_str(), &value)),
-                )
+            std::iter::once(field_line(copy::COMMON_HEAD_PIN.as_str(), &head_value))
+                .chain(index_value.map(|value| field_line(copy::COMMON_INDEX_PIN.as_str(), &value)))
                 .collect()
         }
     }
@@ -2352,7 +2349,7 @@ fn field_line(label: &str, value: &str) -> String {
 
 fn dirty_line(dirty: &SubmoduleDirty) -> String {
     match dirty {
-        SubmoduleDirty::Clean => copy::SUBMODULE_CLEAN.to_owned(),
+        SubmoduleDirty::Clean => copy::COMMON_CLEAN.to_owned(),
         SubmoduleDirty::Dirty { modified, staged, untracked, .. } => {
             copy::dirty_counts(*modified, *staged, *untracked)
         }
@@ -2367,13 +2364,13 @@ fn refused_line(reason: SubmoduleRefusal) -> String {
 fn checkout_line(checkout: &SubmoduleCheckout) -> String {
     match checkout {
         SubmoduleCheckout::Missing => copy::SUBMODULE_MISSING.to_owned(),
-        SubmoduleCheckout::NotARepository => copy::SUBMODULE_NOT_REPOSITORY.to_owned(),
+        SubmoduleCheckout::NotARepository => copy::COMMON_NOT_A_REPOSITORY.to_owned(),
         SubmoduleCheckout::Refused { reason } => refused_line(*reason),
         SubmoduleCheckout::Unreadable { reason } => copy::submodule_state_with_reason(
-            copy::SUBMODULE_UNREADABLE.as_str(),
+            copy::COMMON_UNREADABLE.as_str(),
             open_failure_reason(*reason).as_str(),
         ),
-        SubmoduleCheckout::Available { .. } => copy::SUBMODULE_AVAILABLE.to_owned(),
+        SubmoduleCheckout::Available { .. } => copy::COMMON_AVAILABLE.to_owned(),
     }
 }
 
@@ -2441,7 +2438,7 @@ fn stage_field(label: ::texts::Text, stage: Option<&str>) -> InspectorField {
 }
 
 fn index_pin_fields(pin: &SubmoduleIndexPin) -> Vec<InspectorField> {
-    let label = copy::SUBMODULE_FIELD_INDEX_PIN;
+    let label = copy::COMMON_INDEX_PIN;
     match pin {
         SubmoduleIndexPin::Staged { oid } => vec![oid_field(label, short_oid(oid), oid)],
         SubmoduleIndexPin::Absent => vec![plain_field(label, copy::PIN_ABSENT)],
@@ -2449,9 +2446,9 @@ fn index_pin_fields(pin: &SubmoduleIndexPin) -> Vec<InspectorField> {
         SubmoduleIndexPin::Unavailable => vec![plain_field(label, copy::PIN_UNAVAILABLE)],
         SubmoduleIndexPin::Conflicted { base, ours, theirs } => vec![
             plain_field(label, copy::PIN_CONFLICTED),
-            stage_field(copy::SUBMODULE_FIELD_BASE, base.as_deref()),
-            stage_field(copy::SUBMODULE_FIELD_OURS, ours.as_deref()),
-            stage_field(copy::SUBMODULE_FIELD_THEIRS, theirs.as_deref()),
+            stage_field(copy::COMMON_BASE, base.as_deref()),
+            stage_field(copy::COMMON_OURS, ours.as_deref()),
+            stage_field(copy::COMMON_THEIRS, theirs.as_deref()),
         ],
     }
 }
@@ -2469,7 +2466,7 @@ fn scheme_line(scheme: SubmoduleUrlScheme) -> ::texts::Text {
 }
 
 fn url_field(metadata: &SubmoduleMetadata) -> InspectorField {
-    let label = copy::SUBMODULE_FIELD_URL;
+    let label = copy::COMMON_URL;
     match metadata {
         SubmoduleMetadata::Configured { url: Some(url), .. } => plain_field(
             label,
@@ -2491,7 +2488,7 @@ fn answer_field(label: ::texts::Text, answer: Option<bool>) -> InspectorField {
         match answer {
             Some(true) => copy::SUBMODULE_ANSWER_YES,
             Some(false) => copy::SUBMODULE_ANSWER_NO,
-            None => copy::HEALTH_UNKNOWN,
+            None => copy::COMMON_UNKNOWN,
         },
     )
 }
@@ -2508,7 +2505,7 @@ fn child_head_field(head: &SubmoduleHead) -> InspectorField {
 }
 
 fn checkout_fields(checkout: &SubmoduleCheckout) -> Vec<InspectorField> {
-    let state = plain_field(copy::SUBMODULE_FIELD_CHECKOUT, checkout_line(checkout));
+    let state = plain_field(copy::COMMON_CHECKOUT, checkout_line(checkout));
     match checkout {
         SubmoduleCheckout::Available {
             workdir_path,
@@ -2522,7 +2519,7 @@ fn checkout_fields(checkout: &SubmoduleCheckout) -> Vec<InspectorField> {
             child_head_field(head),
             answer_field(copy::SUBMODULE_FIELD_MATCHES_HEAD, *matches_head_pin),
             answer_field(copy::SUBMODULE_FIELD_MATCHES_INDEX, *matches_index_pin),
-            plain_field(copy::SUBMODULE_FIELD_DIRTY, dirty_line(dirty)),
+            plain_field(copy::COMMON_DIRTY, dirty_line(dirty)),
         ],
         SubmoduleCheckout::Missing
         | SubmoduleCheckout::NotARepository
@@ -2556,11 +2553,13 @@ fn inspector_actions(
             ManagementAction::SyncSubmoduleUrl(index),
             copy::SUBMODULE_SYNC_URL.as_str(),
         )),
-        present
-            .then_some((ManagementAction::UpdateSubmodule(index), copy::SUBMODULE_UPDATE.as_str())),
+        present.then_some((ManagementAction::UpdateSubmodule(index), copy::COMMON_UPDATE.as_str())),
         removable
-            .then_some((ManagementAction::RemoveSubmodule(index), copy::ACTION_REMOVE.as_str())),
-        openable.then_some((ManagementAction::OpenSubmodule(index), copy::SUBMODULE_OPEN.as_str())),
+            .then_some((ManagementAction::RemoveSubmodule(index), copy::COMMON_REMOVE.as_str())),
+        openable.then_some((
+            ManagementAction::OpenSubmodule(index),
+            copy::COMMON_OPEN_OEFFNEN.as_str(),
+        )),
     ]
     .into_iter()
     .flatten()
@@ -2575,7 +2574,7 @@ fn inspector_fields(
     [url_field(&entry.metadata)]
         .into_iter()
         .chain(resolved_field(&entry.metadata, address_base))
-        .chain([pin_field(copy::SUBMODULE_FIELD_HEAD_PIN, &entry.head_pin)])
+        .chain([pin_field(copy::COMMON_HEAD_PIN, &entry.head_pin)])
         .chain(index_pin_fields(&entry.index_pin))
         .chain([plain_field(copy::SUBMODULE_FIELD_PRESENCE, presence_line(&entry.presence))])
         .chain(checkout_fields(checkout))
@@ -2652,11 +2651,11 @@ fn local_branches(branches: &[BranchRef]) -> impl Iterator<Item = &BranchRef> {
 
 fn reason_line(reason: BranchHealthReason) -> ::texts::Text {
     match reason {
-        BranchHealthReason::Unknown => copy::HEALTH_UNKNOWN,
-        BranchHealthReason::Merged => copy::HEALTH_MERGED,
-        BranchHealthReason::Stale => copy::HEALTH_STALE,
+        BranchHealthReason::Unknown => copy::COMMON_UNKNOWN,
+        BranchHealthReason::Merged => copy::COMMON_MERGED,
+        BranchHealthReason::Stale => copy::COMMON_STALE,
         BranchHealthReason::Diverged => copy::HEALTH_DIVERGED,
-        BranchHealthReason::Current => copy::HEALTH_CURRENT,
+        BranchHealthReason::Current => copy::COMMON_CURRENT,
     }
 }
 
@@ -2747,7 +2746,7 @@ fn health_row(
         actions: [
             removable.then_some((
                 ManagementAction::ToggleHealthSelection(index),
-                if chosen { copy::HEALTH_DESELECT.as_str() } else { copy::HEALTH_SELECT.as_str() },
+                if chosen { copy::HEALTH_DESELECT.as_str() } else { copy::COMMON_SELECT.as_str() },
             )),
             row.tip_oid.is_some().then_some((
                 ManagementAction::OpenHealthGraph(index),

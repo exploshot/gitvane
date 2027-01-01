@@ -132,7 +132,7 @@ fn empty_hero(empty: &StackEmpty, on_action: &StackHandler) -> Div {
                 .children(empty.can_import.then(|| {
                     stack_button(
                         STACK_IMPORT_ID,
-                        copy::STACK_ACTION_IMPORT,
+                        copy::COMMON_IMPORT,
                         action_press(on_action, StackAction::OpenImport),
                     )
                 })),
@@ -148,7 +148,7 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
     let primary: Option<(&'static str, SharedString, StackAction)> = if previewing {
         None
     } else if sections.can_submit {
-        Some((STACK_SUBMIT_ID, copy::STACK_ACTION_SUBMIT.into(), StackAction::Submit))
+        Some((STACK_SUBMIT_ID, copy::COMMON_SUBMIT.into(), StackAction::Submit))
     } else if restack {
         Some((
             STACK_RESTACK_ID,
@@ -203,7 +203,7 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
                     sections.draft,
                     Some(Box::new(action_click(on_action, StackAction::ToggleDraft))),
                 ))
-                .child(muted_text(copy::NEW_PR_DRAFT))
+                .child(muted_text(copy::COMMON_DRAFT))
         }))
         .children((!previewing && sections.can_submit).then(|| discard_button(on_action)))
 }
@@ -320,7 +320,7 @@ pub fn centre_column(
         ))
         .children(stack_grid(STACK_MERGE_UNMATCHED_SELECTOR, &sections.upstream_unmatched))
         .children(entry_section(
-            copy::STACK_ATTENTION_TITLE,
+            copy::COMMON_NEEDS_ATTENTION,
             &sections.attention,
             stack_attention_id,
             stack_attention_action_id,

@@ -55,7 +55,7 @@ pub fn review_thread(
     on_select: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
-    let resolve_label = if view.resolved { copy::REOPEN } else { copy::LOCAL_REVIEW_RESOLVE };
+    let resolve_label = if view.resolved { copy::REOPEN } else { copy::COMMON_RESOLVE };
     let id = local_review_thread_id(index);
     let selector_id = id.clone();
     layout::column(layout::COMPACT)
@@ -74,9 +74,7 @@ pub fn review_thread(
                 )
                 .child(
                     layout::inline(layout::NORMAL)
-                        .children(
-                            view.resolved.then(|| muted_text(copy::LOCAL_REVIEW_RESOLVED_TAG)),
-                        )
+                        .children(view.resolved.then(|| muted_text(copy::COMMON_RESOLVED)))
                         .child({
                             let resolve_id = local_review_resolve_id(index);
                             let selector_id = resolve_id.clone();
@@ -92,15 +90,13 @@ pub fn review_thread(
 
 fn confirmation(choice: MergeChoice, subject: &str, on_action: &LocalReviewHandler) -> AnyElement {
     let (title, warning, label) = match choice {
-        MergeChoice::Merge => (
-            copy::LOCAL_REVIEW_MERGE_TITLE,
-            copy::LOCAL_REVIEW_MERGE_WARNING,
-            copy::LOCAL_REVIEW_MERGE,
-        ),
+        MergeChoice::Merge => {
+            (copy::LOCAL_REVIEW_MERGE_TITLE, copy::LOCAL_REVIEW_MERGE_WARNING, copy::COMMON_MERGE)
+        }
         MergeChoice::Squash => (
             copy::LOCAL_REVIEW_SQUASH_TITLE,
             copy::LOCAL_REVIEW_SQUASH_WARNING,
-            copy::LOCAL_REVIEW_SQUASH,
+            copy::COMMON_SQUASH,
         ),
     };
     modal_around(discard_confirmation(
@@ -155,7 +151,7 @@ fn settle_buttons(
             ),
             (
                 local_review_reject_id(index),
-                copy::LOCAL_REVIEW_REJECT.as_str(),
+                copy::COMMON_REJECT.as_str(),
                 LocalReviewAction::SettleSuggestion(row.id.clone(), false),
             ),
         ],
@@ -268,7 +264,7 @@ fn checks(view: &LocalReviewView<'_>) -> Div {
 
 fn comments(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
     layout::column(layout::COMPACT)
-        .child(section_title(copy::LOCAL_REVIEW_THREADS_TITLE))
+        .child(section_title(copy::COMMON_THREADS))
         .children(view.threads.is_empty().then(|| muted_text(copy::LOCAL_REVIEW_THREADS_EMPTY)))
         .children(view.threads.iter().enumerate().map(|(index, view)| {
             review_thread(
@@ -371,11 +367,11 @@ fn actions(view: Option<&LocalReviewView<'_>>, on_action: &LocalReviewHandler) -
                 LocalReviewAction::RunChecks,
             ),
             control(
-                (LOCAL_REVIEW_MERGE_ID, IconName::GitMerge, copy::LOCAL_REVIEW_MERGE.as_str()),
+                (LOCAL_REVIEW_MERGE_ID, IconName::GitMerge, copy::COMMON_MERGE.as_str()),
                 LocalReviewAction::Ask(MergeChoice::Merge),
             ),
             control(
-                (LOCAL_REVIEW_SQUASH_ID, IconName::Layers, copy::LOCAL_REVIEW_SQUASH.as_str()),
+                (LOCAL_REVIEW_SQUASH_ID, IconName::Layers, copy::COMMON_SQUASH.as_str()),
                 LocalReviewAction::Ask(MergeChoice::Squash),
             ),
         ]),
@@ -423,7 +419,7 @@ fn tree(
     pane(width)
         .gap_1()
         .p_3()
-        .child(section_title(copy::LOCAL_REVIEW_FILES_TITLE))
+        .child(section_title(copy::COMMON_FILES))
         .children(
             view.files
                 .as_ref()

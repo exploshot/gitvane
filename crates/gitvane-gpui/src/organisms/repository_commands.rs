@@ -420,7 +420,7 @@ fn command_panel(
                 .child(state.focusable(
                     secondary_button(
                         COMMAND_CANCEL_ID,
-                        copy::CANCEL.as_str(),
+                        copy::COMMON_CANCEL.as_str(),
                         action_click(on_action, CommandAction::Close),
                     ),
                     COMMAND_CANCEL_ID,
@@ -517,7 +517,7 @@ fn remote_group(
                     .focusable(
                         text_action(
                             COMMAND_RETRY_ID,
-                            copy::MANAGED_RETRY,
+                            copy::COMMON_RETRY,
                             action_press(handlers.command, CommandAction::Retry),
                         ),
                         COMMAND_RETRY_ID,
@@ -527,7 +527,7 @@ fn remote_group(
         );
     }
     option_group(
-        copy::COMMAND_REMOTE_LABEL,
+        copy::COMMON_REMOTE,
         panel.repository.remotes.iter().enumerate().map(|(index, remote)| {
             let id = command_choice_id(COMMAND_REMOTE_ID, index);
             state.focusable(

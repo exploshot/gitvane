@@ -1,8 +1,5 @@
 submodule-title = Submodules
-submodule-header-path = PATH
-submodule-header-remote = REMOTE
 submodule-header-presence = PRESENCE
-submodule-header-commit = COMMIT
 submodule-none = No submodules.
 submodule-incomplete = Submodule listing unavailable or incomplete.
 submodule-truncated = Listing truncated.

@@ -51,7 +51,7 @@ fn rule_row(
             rule_action(
                 key,
                 index,
-                copy::SETTINGS_RULE_UP,
+                copy::COMMON_UP,
                 index > 0,
                 ListEdit::Swap(index, index.saturating_sub(1)),
                 edit,
@@ -59,12 +59,12 @@ fn rule_row(
             rule_action(
                 key,
                 index,
-                copy::SETTINGS_RULE_DOWN,
+                copy::COMMON_DOWN,
                 index < last,
                 ListEdit::Swap(index, (index + 1).min(last)),
                 edit,
             ),
-            rule_action(key, index, copy::ACTION_REMOVE, true, ListEdit::Remove(index), edit),
+            rule_action(key, index, copy::COMMON_REMOVE, true, ListEdit::Remove(index), edit),
         ])),
     )
 }
@@ -77,12 +77,12 @@ pub fn derivation_editor(
     edit: &ActionHandler<SettingEdit>,
 ) -> Div {
     let list = if rules.is_empty() {
-        layout::column(layout::COMPACT).child(muted_text(copy::SETTINGS_RULE_NONE))
+        layout::column(layout::COMPACT).child(muted_text(copy::COMMON_NO_RULES_YET))
     } else {
         layout::column(layout::NORMAL)
             .child(rule_columns(
                 [
-                    copy::SETTINGS_RULE_KIND.into(),
+                    copy::COMMON_KIND.into(),
                     copy::SETTINGS_RULE_SOURCE.into(),
                     copy::SETTINGS_RULE_DERIVED.into(),
                 ],

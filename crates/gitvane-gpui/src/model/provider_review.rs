@@ -1897,8 +1897,8 @@ impl ProviderReviewModel {
     fn name_unsuccessful(&self, card: TooltipCard) -> TooltipCard {
         let current = self.checks.iter().filter(|check| !check.outdated);
         let unsuccessful: Vec<_> = [
-            (ReviewCheckState::Failed, copy::REVIEW_CHECK_FAILED),
-            (ReviewCheckState::Cancelled, copy::REVIEW_CHECK_CANCELLED),
+            (ReviewCheckState::Failed, copy::COMMON_FAILED),
+            (ReviewCheckState::Cancelled, copy::COMMON_CANCELLED),
         ]
         .into_iter()
         .flat_map(|(state, label)| {
@@ -2432,10 +2432,10 @@ pub(super) fn query_state(state: ProviderRequestState) -> PrQueryState {
 
 pub(super) fn state_label(state: ProviderRequestState) -> ::texts::Text {
     match state {
-        ProviderRequestState::Open => copy::REVIEW_STATE_OPEN,
-        ProviderRequestState::Closed => copy::REVIEW_STATE_CLOSED,
-        ProviderRequestState::Merged => copy::REVIEW_STATE_MERGED,
-        ProviderRequestState::Locked => copy::REVIEW_STATE_LOCKED,
+        ProviderRequestState::Open => copy::COMMON_OPEN,
+        ProviderRequestState::Closed => copy::COMMON_CLOSED,
+        ProviderRequestState::Merged => copy::COMMON_MERGED,
+        ProviderRequestState::Locked => copy::COMMON_LOCKED,
     }
 }
 

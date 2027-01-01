@@ -185,7 +185,7 @@ pub fn pull_request_browser(
                     .child(crate::atoms::button(
                         crate::atoms::ButtonKind::Secondary,
                         crate::element_ids::pr_bucket_more_id(*bucket),
-                        copy::PR_LOAD_MORE.as_str(),
+                        copy::COMMON_LOAD_MORE.as_str(),
                         crate::atoms::action_press_if(
                             !inputs.loading,
                             on_action,

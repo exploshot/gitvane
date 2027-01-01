@@ -335,7 +335,7 @@ fn dependencies_panel(frame: &Frame, dependencies: &PeriodDependencies) -> Div {
     };
     dashboard_panel(
         INSIGHTS_DEPENDENCIES_SELECTOR,
-        header(frame, copy::INSIGHTS_DEPENDENCIES_SECTION, extras),
+        header(frame, copy::COMMON_DEPENDENCIES, extras),
         state,
     )
 }
@@ -348,7 +348,7 @@ fn ready_dependencies(rows: &[DependencyRowView]) -> PanelState {
         layout::column(layout::COMPACT)
             .children(rows.iter().take(theme::INSIGHTS_DEPENDENCY_ROWS).map(dependency_row))
             .children((rows.len() > theme::INSIGHTS_DEPENDENCY_ROWS).then(|| {
-                meta_text(copy::insights_more_rows(rows.len() - theme::INSIGHTS_DEPENDENCY_ROWS))
+                meta_text(copy::common_more(rows.len() - theme::INSIGHTS_DEPENDENCY_ROWS))
             }))
             .into_any_element(),
     )
@@ -356,7 +356,7 @@ fn ready_dependencies(rows: &[DependencyRowView]) -> PanelState {
 
 fn matches_panel(frame: &Frame, ready: &InsightsReady, label: String) -> Div {
     let more =
-        ready.matches_more.then_some((copy::INSIGHTS_LOAD_MORE, InsightsAction::LoadMoreMatches));
+        ready.matches_more.then_some((copy::COMMON_LOAD_MORE, InsightsAction::LoadMoreMatches));
     let state = match &ready.matches {
         Some(lines) if !lines.is_empty() => PanelState::Ready(
             commit_lines(lines, more, INSIGHTS_LOAD_MORE_ID, frame.on_action).into_any_element(),
@@ -366,12 +366,12 @@ fn matches_panel(frame: &Frame, ready: &InsightsReady, label: String) -> Div {
     dashboard_panel(
         INSIGHTS_MATCHES_SELECTOR,
         PanelHeader {
-            title: copy::INSIGHTS_MATCHES.into(),
+            title: copy::COMMON_MATCHING_COMMITS.into(),
             range: Some(label),
             extras: vec![
                 text_action(
                     INSIGHTS_CLEAR_ID,
-                    copy::INSIGHTS_CLEAR_SELECTION,
+                    copy::COMMON_CLEAR_SELECTION,
                     action_press(frame.on_action, InsightsAction::ClearPick),
                 )
                 .into_any_element(),

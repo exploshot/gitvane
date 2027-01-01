@@ -137,7 +137,7 @@ pub fn message_list(
                 .justify_between()
                 .px(px(theme::SPACE_4_PX))
                 .pb(px(theme::SPACE_6_PX))
-                .child(caps_title(copy::MESSAGES_TITLE))
+                .child(caps_title(copy::COMMON_MESSAGES))
                 .children((!rows.is_empty()).then(|| {
                     div().child(button(
                         ButtonKind::Secondary,

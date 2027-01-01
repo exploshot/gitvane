@@ -31,7 +31,7 @@ impl BisectMarkKind {
             Self::Current => copy::BISECT_MARK_CURRENT,
             Self::Good => copy::BISECT_MARK_GOOD,
             Self::Bad => copy::BISECT_MARK_BAD,
-            Self::Skipped => copy::BISECT_MARK_SKIPPED,
+            Self::Skipped => copy::COMMON_SKIPPED,
         }
     }
 }
@@ -184,7 +184,7 @@ pub fn bisect_verdict_label(verdict: BisectVerdict) -> ::texts::Text {
     match verdict {
         BisectVerdict::Good => copy::BISECT_GOOD,
         BisectVerdict::Bad => copy::BISECT_BAD,
-        BisectVerdict::Skip => copy::BISECT_SKIP,
+        BisectVerdict::Skip => copy::COMMON_SKIP,
         BisectVerdict::Next => copy::BISECT_BAR_TESTING,
         BisectVerdict::TakeBack => copy::BISECT_TAKE_BACK,
     }
@@ -294,8 +294,12 @@ pub fn bisect_bar<'a>(
         BisectPhase::FixedSince { .. } => {
             (copy::BISECT_BAR_FIXED_SINCE.to_owned(), FIXED_SINCE_ACTIONS)
         }
-        BisectPhase::NeedsGood => (copy::BISECT_BAR_NEEDS_GOOD.to_owned(), TESTING_ACTIONS),
-        BisectPhase::NeedsBad => (copy::BISECT_BAR_NEEDS_BAD.to_owned(), TESTING_ACTIONS),
+        BisectPhase::NeedsGood => {
+            (copy::COMMON_MARK_THE_CURRENT_COMMIT_GOOD_OR.to_owned(), TESTING_ACTIONS)
+        }
+        BisectPhase::NeedsBad => {
+            (copy::COMMON_MARK_THE_CURRENT_COMMIT_GOOD_OR.to_owned(), TESTING_ACTIONS)
+        }
         BisectPhase::OffCommit => (copy::BISECT_BAR_OFF_COMMIT.to_owned(), OFF_COMMIT_ACTIONS),
         BisectPhase::Leftover => (copy::BISECT_BAR_LEFTOVER.to_owned(), OPEN_ONLY_ACTIONS),
         BisectPhase::WithoutCheckout => {

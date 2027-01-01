@@ -34,10 +34,10 @@ pub struct DiscardsModal<'a> {
 pub fn discards_modal(props: &DiscardsModal<'_>, on_action: &DiscardsModalHandler) -> AnyElement {
     modal(DISCARDS_MODAL_SELECTOR, props.focus)
         .size(theme::DISCARDS_MODAL_WIDTH_PX, theme::DISCARDS_MODAL_HEIGHT_PX)
-        .title(copy::DISCARDS_MODAL_TITLE)
+        .title(copy::COMMON_DISCARDED_CHANGES)
         .close(
             on_action,
-            [DISCARDS_CLOSE_ID, copy::DISCARDS_CLOSE.as_str()],
+            [DISCARDS_CLOSE_ID, copy::COMMON_CLOSE.as_str()],
             DiscardsModalAction::Close,
         )
         .body(body(props, on_action))
@@ -90,9 +90,9 @@ fn column_header() -> Div {
         theme::DISCARDS_ROW_HEIGHT_PX,
         [
             (Some(theme::DISCARDS_OPERATION_WIDTH_PX), None),
-            (None, Some(copy::DISCARDS_COLUMN_FILES)),
-            (Some(theme::DISCARDS_SIZE_WIDTH_PX), Some(copy::DISCARDS_COLUMN_SIZE)),
-            (Some(theme::DISCARDS_TIME_WIDTH_PX), Some(copy::DISCARDS_COLUMN_TIME)),
+            (None, Some(copy::COMMON_FILES)),
+            (Some(theme::DISCARDS_SIZE_WIDTH_PX), Some(copy::COMMON_SIZE)),
+            (Some(theme::DISCARDS_TIME_WIDTH_PX), Some(copy::COMMON_TIME_ZEIT)),
             (Some(theme::DISCARDS_ACTIONS_WIDTH_PX), None),
         ],
     )
@@ -153,7 +153,7 @@ fn row_actions(row: &DiscardRow, on_action: &DiscardsModalHandler) -> Div {
         .child(button(
             ButtonKind::Ghost,
             discards_action_id(&row.id, DISCARD_ACTION_RESTORE),
-            copy::ACTION_RESTORE.as_str(),
+            copy::COMMON_RESTORE.as_str(),
             press(action_click(on_action, DiscardsModalAction::Restore(row.id.clone()))),
         ))
         .child(button(
@@ -169,5 +169,5 @@ fn footer(props: &DiscardsModal<'_>) -> Div {
     let unreadable = props.model.unreadable_entries().len();
     let unreadable = (unreadable > 0).then(|| copy::discards_unreadable_note(unreadable));
     let budget = budget.map(|(used, max, days)| copy::discards_budget_line(used, max, days));
-    hint_footer(budget.into_iter().chain(unreadable), copy::DISCARDS_KEY_HINT)
+    hint_footer(budget.into_iter().chain(unreadable), copy::COMMON_ESC_CLOSES)
 }

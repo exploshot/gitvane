@@ -6,7 +6,6 @@ bisect-saved = Lokale Änderungen, die sich sichern ließen: siehe gv discard li
 bisect-test = Teste { $commit }
 bisect-plan = { $commits } Commits; verbleibende Schritte: { $steps }
 bisect-steps = Verbleibende Schritte: { $steps }
-bisect-unknown = unbekannt
 bisect-testing = Wird getestet
 bisect-needs-good = Ein guter Commit fehlt
 bisect-needs-bad = Ein schlechter Commit fehlt

@@ -40,10 +40,10 @@ pub fn ai_help_test_result(report: &AiHelpTestReport) -> String {
 
 pub fn ai_help_problem(problem: AiHelpProblem) -> &'static str {
     match problem {
-        AiHelpProblem::AccountUnavailable => super::AI_HELP_PROBLEM_ACCOUNT.as_str(),
+        AiHelpProblem::AccountUnavailable => super::COMMON_ACCOUNT_UNAVAILABLE.as_str(),
         AiHelpProblem::AddressNotAllowed => super::AI_HELP_PROBLEM_ADDRESS.as_str(),
         AiHelpProblem::KeychainUnavailable => super::AI_HELP_PROBLEM_KEYCHAIN.as_str(),
-        AiHelpProblem::KeyMissing => super::AI_HELP_PROBLEM_KEY.as_str(),
+        AiHelpProblem::KeyMissing => super::COMMON_NO_KEY_STORED.as_str(),
         AiHelpProblem::OpenAiKeysDisabled => super::AI_HELP_PROBLEM_OPENAI.as_str(),
     }
 }
@@ -132,7 +132,7 @@ pub fn ai_help_answer_note(facts: &AiHelpAnswerFacts) -> Option<(String, String)
     let full: Vec<String> = cut_off
         .into_iter()
         .chain(files.into_iter().take(AI_HELP_ANSWER_NOTE_FILES))
-        .chain((unlisted > 0).then(|| super::ai_help_unlisted(unlisted)))
+        .chain((unlisted > 0).then(|| super::common_and_more(unlisted)))
         .collect();
     (!summary.is_empty()).then(|| (summary.join(", "), full.join("\n")))
 }

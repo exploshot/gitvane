@@ -185,9 +185,9 @@ fn tracker_rows_offer_edit_replace_and_disconnect() {
         let global = tracker_rows(std::slice::from_ref(&tracker));
         assert_eq!(global.len(), 1);
         assert_eq!(global[0].actions.len(), 3);
-        assert_eq!(global[0].actions[0].label, copy::REPO_SETTINGS_EDIT.as_str());
+        assert_eq!(global[0].actions[0].label, copy::COMMON_EDIT.as_str());
         assert_eq!(global[0].actions[1].label, "Replace token");
-        assert_eq!(global[0].actions[2].label, copy::ACTION_DISCONNECT.as_str());
+        assert_eq!(global[0].actions[2].label, copy::COMMON_DISCONNECT.as_str());
         assert_eq!(global[0].actions[0].command, ManagedCommand::BeginEditTracker(tracker.clone()));
         assert_eq!(global[0].actions[1].command, global[0].actions[0].command);
         assert_eq!(
@@ -207,12 +207,12 @@ fn tracker_rows_offer_edit_replace_and_disconnect() {
                 ),
                 (
                     RepositorySettingsAction::EditTracker("tracker".into()),
-                    copy::REPO_SETTINGS_EDIT.as_str()
+                    copy::COMMON_EDIT.as_str()
                 ),
                 (RepositorySettingsAction::EditTracker("tracker".into()), "Replace token"),
                 (
                     RepositorySettingsAction::RemoveTracker("tracker".into()),
-                    copy::ACTION_DISCONNECT.as_str()
+                    copy::COMMON_DISCONNECT.as_str()
                 ),
             ]
         );

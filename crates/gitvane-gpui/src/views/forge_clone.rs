@@ -286,7 +286,7 @@ impl ForgeCloneView {
             .child(tab_reachable(button(
                 ButtonKind::Secondary,
                 FORGE_BROWSE_ID,
-                copy::FORGE_CHANGE_FOLDER,
+                copy::COMMON_CHANGE,
                 press(action_click(on_action, ForgeAction::Browse)),
             )))
     }
@@ -300,18 +300,18 @@ impl ForgeCloneView {
                     copy::WELCOME_CONNECT_LINE,
                     start_button(
                         WELCOME_CONNECT_ID,
-                        copy::FORGE_CONNECT,
+                        copy::COMMON_CONNECT_ACCOUNT,
                         ForgeAction::Connect,
                         on_action,
                     ),
                 ))
                 .child(start_row(
                     IconName::Download,
-                    copy::WELCOME_CLONE_TITLE,
+                    copy::COMMON_CLONE_A_REPOSITORY,
                     copy::WELCOME_CLONE_LINE,
                     start_button(
                         WELCOME_CLONE_ID,
-                        copy::FORGE_CLONE.as_str(),
+                        copy::COMMON_CLONE.as_str(),
                         ForgeAction::StartClone,
                         on_action,
                     ),
@@ -322,7 +322,7 @@ impl ForgeCloneView {
                     copy::WELCOME_OPEN_LINE,
                     start_button(
                         WELCOME_OPEN_ID,
-                        copy::WELCOME_OPEN,
+                        copy::COMMON_OPEN_OEFFNEN,
                         ForgeAction::OpenFolder,
                         on_action,
                     ),
@@ -339,7 +339,7 @@ impl ForgeCloneView {
             button(
                 ButtonKind::Secondary,
                 FORGE_CLOSE_ID,
-                copy::FORGE_CLOSE,
+                copy::COMMON_CLOSE,
                 press(action_click(on_action, ForgeAction::Close)),
             ),
         ))
@@ -370,7 +370,7 @@ impl ForgeCloneView {
             .child(tab_reachable(button(
                 ButtonKind::Ghost,
                 FORGE_SKIP_ID,
-                copy::FORGE_SKIP,
+                copy::COMMON_SKIP,
                 press(action_click(on_action, ForgeAction::Skip)),
             )))
             .child(
@@ -379,7 +379,7 @@ impl ForgeCloneView {
                         tab_reachable(button(
                             ButtonKind::Secondary,
                             FORGE_BACK_ID,
-                            copy::FORGE_BACK,
+                            copy::COMMON_BACK,
                             press(action_click(on_action, ForgeAction::Back)),
                         ))
                     }))

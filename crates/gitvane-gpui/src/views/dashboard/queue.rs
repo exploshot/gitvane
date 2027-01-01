@@ -198,7 +198,7 @@ impl DashboardView {
             let connect = button(
                 ButtonKind::Primary,
                 QUEUE_CONNECT_ID,
-                copy::FORGE_CONNECT,
+                copy::COMMON_CONNECT_ACCOUNT,
                 press(cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.update_review_queue(cx, PullRequestPanel::request_accounts_settings)
                 })),

@@ -307,7 +307,7 @@ impl ReviewDrafts {
             .filter(|(_, location)| line_in(range, i64::from(location.line)))
             .map(|(comment, location)| CardNote {
                 line: i64::from(location.line),
-                author: SharedString::from(copy::CONSTELLATION_NOTE_PENDING),
+                author: SharedString::from(copy::COMMON_PENDING),
                 body: SharedString::from(comment.body.clone()),
             })
             .collect()

@@ -1,17 +1,13 @@
 branch-review-title = Branch review
-branch-review-close = Close
-branch-review-branch = Branch
 branch-review-path = File path
 branch-review-path-placeholder = File path for a new thread
 branch-review-line = Line
 branch-review-line-placeholder = Line number for a new thread
-branch-review-body = Comment
 branch-review-body-placeholder = Comment text
 branch-review-load = Show review
 branch-review-open-thread = Open thread
 branch-review-reply = Reply to selected thread
 branch-review-verdicts = Verdicts
-branch-review-threads = Threads
 branch-review-no-threads = This branch has no review threads at this head.
 branch-review-no-verdicts = No verdicts at this head.
 branch-review-reanchored = { $count ->

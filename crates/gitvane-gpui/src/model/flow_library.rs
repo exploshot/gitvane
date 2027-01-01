@@ -1069,7 +1069,7 @@ impl FlowLibraryModel {
             Some(IsolationGate::Failed) => return Some(copy::FLOW_ISOLATION_FAILED.to_owned()),
             Some(IsolationGate::Unchosen) => return None,
             Some(IsolationGate::Checking) | None => {
-                return Some(copy::FLOW_ISOLATION_CHECKING.to_owned());
+                return Some(copy::COMMON_CHECKING_AGENT_ISOLATION.to_owned());
             }
         };
         if preflight.ready() {

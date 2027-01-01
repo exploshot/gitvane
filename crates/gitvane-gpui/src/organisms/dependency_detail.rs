@@ -56,11 +56,7 @@ fn origin_row(
 
 fn sub_row(row: &DependencyInventoryRowView) -> Div {
     let palette = theme::palette();
-    let relation = if row.direct {
-        copy::DEPENDENCY_DETAIL_DIRECT
-    } else {
-        copy::DEPENDENCY_DETAIL_TRANSITIVE
-    };
+    let relation = if row.direct { copy::COMMON_DIRECT } else { copy::COMMON_TRANSITIVE };
     layout::inline(layout::NORMAL)
         .flex_wrap()
         .mt_1()

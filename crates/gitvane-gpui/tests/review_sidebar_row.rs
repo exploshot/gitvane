@@ -213,12 +213,12 @@ fn a_superseded_failure_is_not_counted() {
 fn a_listed_failure_gives_way_to_the_loaded_checks() {
     let listed = listed_row();
     let target = ReviewTarget::from_row(&listed);
-    assert!(listed.pills.iter().any(|pill| pill.label == copy::PR_CHECKS_FAILED.as_str()));
+    assert!(listed.pills.iter().any(|pill| pill.label == copy::COMMON_CHECKS_FAILED.as_str()));
     let passed = ProviderCheck { conclusion: Some("success".to_owned()), ..failed_check(0) };
     let review = opened(target.clone(), &listed, check_page(vec![passed], None));
     let row = review.pull_request_row().expect("sidebar row");
     assert!(row.pills.iter().any(|pill| pill.label == copy::PR_CHECKS_PASSED.as_str()));
-    assert!(row.pills.iter().all(|pill| pill.label != copy::PR_CHECKS_FAILED.as_str()));
+    assert!(row.pills.iter().all(|pill| pill.label != copy::COMMON_CHECKS_FAILED.as_str()));
 
     let failing = opened(target, &listed, check_page(vec![failed_check(0)], None));
     let ci = failing.pull_request_row().and_then(|row| row.detail.ci.as_ref()).expect("checks");

@@ -303,7 +303,7 @@ impl StackModel {
             actions: vec![(
                 StackAction::ToggleRecoveries,
                 if self.show_recoveries {
-                    copy::STACK_RECOVERY_HIDE.as_str()
+                    copy::COMMON_HIDE.as_str()
                 } else {
                     copy::STACK_RECOVERY_REVIEW.as_str()
                 },
@@ -352,8 +352,8 @@ impl StackModel {
         let submit = import_summary_entry(
             offer,
             vec![
-                (StackAction::Import(index), copy::STACK_ACTION_IMPORT.as_str()),
-                (StackAction::CloseImportReview, copy::STACK_ACTION_DISMISS_IMPORT.as_str()),
+                (StackAction::Import(index), copy::COMMON_IMPORT.as_str()),
+                (StackAction::CloseImportReview, copy::COMMON_NOT_NOW.as_str()),
             ],
         );
         std::iter::once(count)
@@ -839,7 +839,7 @@ impl StackModel {
         let summary = node_summary(data, &node.branch_name);
         let reconciled = node_outcome(data, &node.branch_name);
         let mut fields = vec![InspectorField {
-            label: copy::STACK_FIELD_STATE,
+            label: copy::COMMON_STATE,
             value: sync_chip(reconciled).label,
             copy: None,
         }];
@@ -854,7 +854,7 @@ impl StackModel {
                 .then(|| copy::STACK_FROZEN_VALUE.to_owned()),
         );
         push(
-            copy::STACK_FIELD_PARENT,
+            copy::COMMON_PARENT,
             Some(match primary_parent(selected, &node.branch_name) {
                 Some(edge) => edge.parent_branch.clone(),
                 None => selected.trunk_branch.clone(),
@@ -875,7 +875,7 @@ impl StackModel {
             ),
         );
         push(
-            copy::STACK_FIELD_BASE,
+            copy::COMMON_PR_BASE,
             node.provider_binding.as_ref().map(|binding| binding.target_branch.clone()),
         );
         push(
@@ -950,7 +950,7 @@ impl StackModel {
                 let listed = summary.is_some_and(|summary| !summary.commits.is_empty());
                 let expanded = self.expanded.contains(&node.branch_name);
                 let mut actions: Vec<_> = checkout_action(summary, index)
-                    .map(|action| (action, copy::STACK_ACTION_CHECKOUT.as_str()))
+                    .map(|action| (action, copy::COMMON_CHECK_OUT.as_str()))
                     .into_iter()
                     .collect();
                 let resolvable = matches!(outcome, Some(StackNodeOutcome::Conflicted))
@@ -962,7 +962,7 @@ impl StackModel {
                 if resolvable {
                     actions.push((
                         StackAction::ResolveBranch(index),
-                        copy::STACK_ACTION_RESOLVE.as_str(),
+                        copy::COMMON_RESOLVE_CONFLICTS.as_str(),
                     ));
                 }
                 if matches!(outcome, Some(StackNodeOutcome::ParentMerged { .. })) {
@@ -984,13 +984,10 @@ impl StackModel {
                 }
                 if locatable {
                     actions
-                        .push((StackAction::History(index), copy::STACK_ACTION_HISTORY.as_str()));
+                        .push((StackAction::History(index), copy::COMMON_SHOW_IN_GRAPH.as_str()));
                 }
                 if locatable && summary.is_some_and(|summary| summary.base_oid.is_some()) {
-                    actions.push((
-                        StackAction::OpenDiff(index),
-                        copy::STACK_ACTION_OPEN_DIFF.as_str(),
-                    ));
+                    actions.push((StackAction::OpenDiff(index), copy::COMMON_DIFF.as_str()));
                 }
                 if node.provider_binding.is_some() {
                     actions.push((
@@ -998,14 +995,14 @@ impl StackModel {
                         copy::STACK_ACTION_OPEN_PR.as_str(),
                     ));
                 }
-                actions.push((StackAction::CopyName(index), copy::STACK_ACTION_COPY_NAME.as_str()));
+                actions.push((StackAction::CopyName(index), copy::COMMON_COPY_NAME.as_str()));
                 if listed {
                     actions.push((
                         StackAction::ToggleCommits(index),
                         if expanded {
-                            copy::STACK_ACTION_HIDE_COMMITS.as_str()
+                            copy::COMMON_HIDE_COMMITS.as_str()
                         } else {
-                            copy::STACK_ACTION_SHOW_COMMITS.as_str()
+                            copy::COMMON_COMMITS.as_str()
                         },
                     ));
                 }
@@ -1106,7 +1103,7 @@ impl StackModel {
 
     fn candidate_overflow(&self, total: usize) -> Option<String> {
         (total > CANDIDATE_VISIBLE_LIMIT).then(|| match self.all_candidates {
-            true => copy::SHOW_FEWER.to_owned(),
+            true => copy::COMMON_SHOW_FEWER.to_owned(),
             false => copy::show_all(total),
         })
     }
@@ -1114,7 +1111,7 @@ impl StackModel {
     fn restore_overflow(&self, data: &StackPanelData) -> Option<String> {
         (data.restore_points.len() > RESTORE_POINT_VISIBLE_LIMIT).then(|| {
             if self.all_restores {
-                copy::SHOW_FEWER.to_owned()
+                copy::COMMON_SHOW_FEWER.to_owned()
             } else {
                 copy::show_all(data.restore_points.len())
             }
@@ -1230,13 +1227,13 @@ impl StackModel {
             Pending::Abort(id) => Some(ManagementConfirmation {
                 title: copy::STACK_CONFIRM_ABORT_TITLE.as_str(),
                 warning: copy::STACK_CONFIRM_ABORT_WARNING.as_str(),
-                confirm: copy::STACK_ACTION_ABORT.as_str(),
+                confirm: copy::COMMON_ABORT.as_str(),
                 subject: id.clone(),
             }),
             Pending::Submit(preview) => Some(ManagementConfirmation {
                 title: copy::STACK_CONFIRM_SUBMIT_TITLE.as_str(),
                 warning: copy::STACK_CONFIRM_SUBMIT_WARNING.as_str(),
-                confirm: copy::STACK_ACTION_SUBMIT.as_str(),
+                confirm: copy::COMMON_SUBMIT.as_str(),
                 subject: self.submit_subject(preview),
             }),
             Pending::AdoptRewritten(_, _, subject) => Some(ManagementConfirmation {
@@ -1287,7 +1284,7 @@ impl StackModel {
     pub fn cancel_label(&self) -> &'static str {
         match self.pending {
             Some(Pending::RefreshCheckout(..)) => copy::STACK_CONFIRM_REFRESH_CANCEL.as_str(),
-            _ => copy::CANCEL.as_str(),
+            _ => copy::COMMON_CANCEL.as_str(),
         }
     }
 

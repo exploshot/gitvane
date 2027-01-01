@@ -23,11 +23,11 @@ pub fn commit_row_name(short: &str, summary: &str, author: &str) -> String {
 }
 
 pub fn changed_files(count: usize) -> String {
-    super::rows_changed_files(count)
+    super::common_count_one_changed_file_other_changed(count)
 }
 
 pub fn conflict_files(count: usize) -> String {
-    super::offline_conflicts(count)
+    super::common_count_one_conflict_other_conflicts(count)
 }
 
 pub fn ahead_arrow(count: u32) -> String {

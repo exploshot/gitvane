@@ -1,4 +1,4 @@
-use super::{AGENT_ACCESS_NOT_ALLOWED_LABEL, AGENT_RUNS_TITLE};
+use super::{COMMON_AGENTS, COMMON_NOT_ALLOWED};
 
 use crate::model::RunAccount;
 use crate::symbols::DOT_SEPARATOR;
@@ -90,8 +90,8 @@ pub const AGENT_TOOLS_ABOUT: &[::texts::Text] = &[
 
 pub fn agent_notes_choice(allowed: bool) -> &'static str {
     match allowed {
-        true => super::AGENT_NOTES_ON.as_str(),
-        false => super::AGENT_NOTES_OFF.as_str(),
+        true => super::COMMON_ON.as_str(),
+        false => super::COMMON_OFF.as_str(),
     }
 }
 
@@ -107,16 +107,16 @@ pub fn agent_tool_group(group: ToolGroup) -> &'static str {
 
 pub fn agent_tool_permission(permission: ToolPermission) -> &'static str {
     match permission {
-        ToolPermission::Allowed => super::AGENT_PERMISSION_ALLOWED.as_str(),
+        ToolPermission::Allowed => super::COMMON_ALLOWED.as_str(),
         ToolPermission::AskMe => super::AGENT_PERMISSION_ASK.as_str(),
-        ToolPermission::NotAllowed => AGENT_ACCESS_NOT_ALLOWED_LABEL.as_str(),
+        ToolPermission::NotAllowed => COMMON_NOT_ALLOWED.as_str(),
     }
 }
 
 pub fn agents_tab(needs_you: usize) -> String {
     match needs_you {
-        0 => AGENT_RUNS_TITLE.to_owned(),
-        count => format!("{AGENT_RUNS_TITLE} ({count})"),
+        0 => COMMON_AGENTS.to_owned(),
+        count => format!("{COMMON_AGENTS} ({count})"),
     }
 }
 pub const AGENT_RUN_USER_LAYER_ABOUT: &[::texts::Text] = &[super::AGENT_RUN_USER_LAYER_ABOUT_0];

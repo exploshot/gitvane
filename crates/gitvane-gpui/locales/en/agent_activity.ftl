@@ -1,4 +1,3 @@
-agent-page-failed = Failed
 agent-activity-prepared-machine = Prepared the virtual machine
 agent-activity-prepared-run = Prepared the run
 agent-activity-refused = { $count ->

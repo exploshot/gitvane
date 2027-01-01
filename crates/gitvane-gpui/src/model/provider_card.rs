@@ -145,26 +145,26 @@ impl CardView {
             description: view.description.clone(),
             badges: Vec::new(),
             sections: vec![
-                (copy::ISSUE_FIELD_PROJECT.as_str(), plain([issue.project.name.clone()])),
-                named(copy::ISSUE_FIELD_TYPE.as_str(), &issue.issue_type),
-                named(copy::ISSUE_FIELD_STATE.as_str(), &issue.state),
-                named(copy::ISSUES_COLUMN_PRIORITY.as_str(), &issue.priority),
+                (copy::COMMON_PROJECT.as_str(), plain([issue.project.name.clone()])),
+                named(copy::COMMON_TYPE.as_str(), &issue.issue_type),
+                named(copy::COMMON_STATE.as_str(), &issue.state),
+                named(copy::COMMON_PRIORITY.as_str(), &issue.priority),
                 (copy::ISSUE_FIELD_REPORTER.as_str(), people(issue.reporter.as_slice())),
                 (
-                    copy::ISSUE_FIELD_ASSIGNEES.as_str(),
+                    copy::COMMON_ASSIGNEES.as_str(),
                     and_more(people(&issue.assignees), issue.more_assignees),
                 ),
                 (
-                    copy::ISSUE_LABELS.as_str(),
+                    copy::COMMON_LABELS.as_str(),
                     and_more(chips(issue.labels.clone()), issue.more_labels),
                 ),
-                (copy::ISSUE_BRANCHES.as_str(), plain(view.branches.clone())),
+                (copy::COMMON_BRANCHES.as_str(), plain(view.branches.clone())),
                 (
                     copy::ISSUE_LINKED_ISSUES.as_str(),
                     issue.linked_issues.iter().map(CardValue::from).collect(),
                 ),
                 (copy::ISSUE_LINKED_PULL_REQUESTS.as_str(), plain(pull_requests)),
-                (copy::ISSUE_COMMENTS.as_str(), plain(comments)),
+                (copy::COMMON_COMMENTS.as_str(), plain(comments)),
             ],
         }
     }
@@ -194,7 +194,7 @@ impl CardView {
                     let review = review_badge(*review_decision, diagnostics);
                     let badges = [
                         Some((state_label(request.state).as_str(), state_tone(request.state))),
-                        request.draft.then_some((copy::PR_DRAFT.as_str(), BadgeTone::Neutral)),
+                        request.draft.then_some((copy::COMMON_DRAFT.as_str(), BadgeTone::Neutral)),
                         review,
                     ];
                     Self {
@@ -203,16 +203,16 @@ impl CardView {
                         description: None,
                         badges: badges.into_iter().flatten().collect(),
                         sections: [
-                            (copy::PROVIDER_CARD_AUTHOR.as_str(), plain([request.author.clone()])),
+                            (copy::COMMON_AUTHOR.as_str(), plain([request.author.clone()])),
                             (
-                                copy::PROVIDER_CARD_BRANCHES.as_str(),
+                                copy::COMMON_BRANCHES.as_str(),
                                 plain([copy::repo_pr_branches(
                                     request.source_branch.as_deref(),
                                     &request.target_branch,
                                 )]),
                             ),
                             (
-                                copy::PROVIDER_CARD_CHECKS.as_str(),
+                                copy::COMMON_CHECKS.as_str(),
                                 plain(checks_line(checks.as_ref(), statuses.as_ref())),
                             ),
                         ]
@@ -235,9 +235,9 @@ impl CardView {
 
     fn issue(key: &str, issue: &ProviderIssue) -> Self {
         let source = match issue.source {
-            ProviderKind::GitHub => copy::ISSUES_SOURCE_GITHUB.as_str(),
-            ProviderKind::GitLab => copy::ISSUES_SOURCE_GITLAB.as_str(),
-            ProviderKind::Forgejo => copy::ISSUES_SOURCE_FORGEJO.as_str(),
+            ProviderKind::GitHub => copy::COMMON_GITHUB.as_str(),
+            ProviderKind::GitLab => copy::COMMON_GITLAB.as_str(),
+            ProviderKind::Forgejo => copy::COMMON_FORGEJO.as_str(),
         };
         Self {
             target: CardTarget::Issue,
@@ -249,11 +249,11 @@ impl CardView {
             ],
             sections: [
                 (
-                    copy::ISSUE_FIELD_ASSIGNEES.as_str(),
+                    copy::COMMON_ASSIGNEES.as_str(),
                     and_more(plain(issue.assignees.clone()), issue.more_assignees),
                 ),
                 (
-                    copy::ISSUE_LABELS.as_str(),
+                    copy::COMMON_LABELS.as_str(),
                     and_more(chips(issue.labels.clone()), issue.more_labels),
                 ),
             ]
@@ -303,5 +303,5 @@ fn checks_line(
             CheckOutcome::Running | CheckOutcome::Pending | CheckOutcome::Unknown => pending += 1,
         }
     }
-    Some(copy::provider_card_checks(passed, failed, cancelled, neutral, pending))
+    Some(copy::common_checks(passed, failed, cancelled, neutral, pending))
 }

@@ -47,9 +47,9 @@ const fn open_view(name: ::texts::Text, query: &'static str, counts_teams: bool)
 }
 
 const BUILT_IN_VIEWS: [BuiltInView; 6] = [
-    open_view(copy::PR_VIEW_REVIEW_REQUESTED_NAME, copy::PR_VIEW_REVIEW_REQUESTED_QUERY, true),
+    open_view(copy::COMMON_REVIEW_REQUESTED, copy::PR_VIEW_REVIEW_REQUESTED_QUERY, true),
     open_view(copy::PR_VIEW_MY_TEAMS_NAME, copy::PR_VIEW_MY_TEAMS_QUERY, true),
-    open_view(copy::PR_VIEW_MINE_NAME, copy::PR_VIEW_MINE_QUERY, false),
+    open_view(copy::COMMON_MINE, copy::PR_VIEW_MINE_QUERY, false),
     open_view(copy::PR_VIEW_DRAFTS_NAME, symbols::PR_VIEW_DRAFTS_QUERY, false),
     open_view(copy::PR_VIEW_FAILING_CI_NAME, symbols::PR_VIEW_FAILING_CI_QUERY, false),
     BuiltInView {

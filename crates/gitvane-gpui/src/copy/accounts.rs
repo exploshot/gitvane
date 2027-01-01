@@ -1,9 +1,9 @@
 use super::{
     ACCOUNT_CREDENTIAL_DENIED, ACCOUNT_CREDENTIAL_LOCKED, ACCOUNT_CREDENTIAL_PROMPT_CLOSED,
     ACCOUNT_CREDENTIAL_SERVICE_MISSING, ACCOUNT_CREDENTIAL_UNFINISHED,
-    ACCOUNT_CREDENTIAL_UNOPENABLE, ACCOUNT_CREDENTIAL_UNRECOGNISED, ACCOUNT_GITVANE_CONNECTED,
-    ACCOUNT_GITVANE_DISCONNECTED, ACCOUNT_GITVANE_FAILED, ACCOUNT_SIGN_IN_DENIED,
-    ACCOUNT_SIGN_IN_EXPIRED, ACCOUNT_SIGN_IN_FAILED,
+    ACCOUNT_CREDENTIAL_UNOPENABLE, ACCOUNT_CREDENTIAL_UNRECOGNISED, ACCOUNT_GITVANE_FAILED,
+    ACCOUNT_SIGN_IN_DENIED, ACCOUNT_SIGN_IN_EXPIRED, ACCOUNT_SIGN_IN_FAILED, COMMON_CONNECTED,
+    COMMON_NOT_CONNECTED,
 };
 
 use crate::symbols::ORIGIN_DEFAULT_PORT;
@@ -27,13 +27,13 @@ pub fn sign_in_failure(state: ProviderSignInState) -> ::texts::Text {
 pub fn gitvane_state_line(state: GitVaneConnectionState) -> &'static str {
     match state {
         GitVaneConnectionState::Pending => super::ACCOUNT_GITVANE_WAITING.as_str(),
-        GitVaneConnectionState::Connected => ACCOUNT_GITVANE_CONNECTED.as_str(),
+        GitVaneConnectionState::Connected => COMMON_CONNECTED.as_str(),
         GitVaneConnectionState::Revoked => super::ACCOUNT_GITVANE_REVOKED.as_str(),
         GitVaneConnectionState::Unconfigured => super::ACCOUNT_GITVANE_NO_SERVER.as_str(),
         GitVaneConnectionState::Disconnected
         | GitVaneConnectionState::Denied
         | GitVaneConnectionState::Expired
-        | GitVaneConnectionState::Cancelled => ACCOUNT_GITVANE_DISCONNECTED.as_str(),
+        | GitVaneConnectionState::Cancelled => COMMON_NOT_CONNECTED.as_str(),
     }
 }
 

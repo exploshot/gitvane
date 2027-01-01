@@ -17,7 +17,7 @@ use crate::theme;
 fn review_status(row: &PullRequestRowView) -> Option<Div> {
     row.detail.decision.as_ref().map(|decision| {
         layout::inline(px(theme::SPACE_4_PX))
-            .child(meta_text(copy::PR_HOVERCARD_REVIEW))
+            .child(meta_text(copy::COMMON_REVIEW))
             .child(badge(decision.label.clone(), decision.tone))
     })
 }
@@ -41,7 +41,7 @@ pub fn pull_request_hovercard(
                 .children(row.detail.ci.as_ref().map(|ci| ci_status(&row.key, ci)))
                 .children(review_status(row)),
         ),
-        [(PR_HOVERCARD_OPEN_ID, copy::PR_HOVERCARD_OPEN, Some(open()))],
+        [(PR_HOVERCARD_OPEN_ID, copy::COMMON_OPEN_PULL_REQUEST, Some(open()))],
         on_browser.map(|handler| (PR_HOVERCARD_BROWSER_ID, handler)),
     )
 }

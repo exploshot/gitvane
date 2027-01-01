@@ -14,7 +14,7 @@ impl UnsavedWork {
 
     pub fn of_quit(composing: bool, mut lost: Vec<::texts::Text>) -> Self {
         if composing {
-            lost.insert(0, copy::REVIEW_UNSENT_COMMIT_MESSAGE);
+            lost.insert(0, copy::COMMON_COMMIT_MESSAGE);
         }
         lost.dedup();
         Self { saveable: false, lost }

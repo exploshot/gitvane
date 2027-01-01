@@ -1210,7 +1210,7 @@ fn stats_output(stats: &RepositoryAgentRunStatsOutcome) -> Result<Output, Failur
             .collect::<Vec<_>>()
             .join("\n"),
         RepositoryAgentRunStatsOutcome::RepositoryUnavailable => {
-            copy::AGENT_STATS_REPOSITORY_UNAVAILABLE.to_owned()
+            copy::COMMON_REPOSITORY_UNAVAILABLE.to_owned()
         }
     };
     bounded_output(STATS_COMMAND, stats, text)

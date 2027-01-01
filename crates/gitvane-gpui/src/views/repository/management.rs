@@ -107,7 +107,7 @@ impl RepositoryView {
                         self.load_consequence(request, cx);
                     }
                 }
-                _ => self.refuse_management(copy::REPOSITORY_UNAVAILABLE.as_str(), cx),
+                _ => self.refuse_management(copy::COMMON_REPOSITORY_UNAVAILABLE.as_str(), cx),
             },
             ManagementAction::RemoveBranch(index) => {
                 if let Some(request) = self.management.request_branch_removal(index) {
@@ -131,7 +131,7 @@ impl RepositoryView {
             },
             ManagementAction::SetHealthBaseMenu(true) => match &self.state {
                 RepositoryState::Ready(data) => self.management.open_base_menu(&data.branches),
-                _ => self.refuse_management(copy::REPOSITORY_UNAVAILABLE.as_str(), cx),
+                _ => self.refuse_management(copy::COMMON_REPOSITORY_UNAVAILABLE.as_str(), cx),
             },
             ManagementAction::SetHealthBaseMenu(false) => self.management.close_base_menu(),
             ManagementAction::PickHealthBase(index) => {
@@ -389,7 +389,7 @@ impl RepositoryView {
                     this.load_submodule_history(cx);
                 }
                 Err(error) => {
-                    let retry = this.retry_action(copy::RETRY, cx, move |view, cx| {
+                    let retry = this.retry_action(copy::COMMON_RETRY, cx, move |view, cx| {
                         view.inspect_submodule(path.clone(), cx)
                     });
                     let retry = retry.tracked(this.jobs.clone(), copy::JOB_INSPECTING_SUBMODULE);

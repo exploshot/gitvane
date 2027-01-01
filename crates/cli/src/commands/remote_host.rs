@@ -86,8 +86,8 @@ impl RemoteHostProbe {
 
 fn resource_bundle_text(status: ResourceBundleStatus) -> texts::Text {
     match status {
-        ResourceBundleStatus::Unknown => copy::REMOTE_HOST_BUNDLE_UNKNOWN,
-        ResourceBundleStatus::Missing => copy::REMOTE_HOST_BUNDLE_MISSING,
+        ResourceBundleStatus::Unknown => copy::COMMON_UNKNOWN,
+        ResourceBundleStatus::Missing => copy::COMMON_MISSING,
         ResourceBundleStatus::FailedVerification => copy::REMOTE_HOST_BUNDLE_FAILED,
         ResourceBundleStatus::Available => copy::REMOTE_HOST_BUNDLE_AVAILABLE,
     }

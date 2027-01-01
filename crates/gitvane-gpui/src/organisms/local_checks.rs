@@ -34,7 +34,7 @@ pub fn checks_setup_row(remote: bool, on_action: &ActionHandler<AgentRunAction>)
     });
     let row = settings_row_frame(
         CHECKS_SETUP_SELECTOR.to_owned(),
-        RowHeading::new(copy::CHECKS_TITLE, &copy::CHECKS_ABOUT),
+        RowHeading::new(copy::COMMON_CHECKS, &copy::CHECKS_ABOUT),
         state,
         open,
     );
@@ -61,12 +61,12 @@ fn check_rows(form: &ChecksForm, on_action: &Handler) -> Vec<AnyElement> {
         let remove = ChecksAction::Remove(check.name.clone());
         entry_row(
             &escape_control(&check.name),
-            copy::CHECKS_TITLE.as_str(),
+            copy::COMMON_CHECKS.as_str(),
             SharedString::from(check_line(check)),
             (check_entry_id(&check.name, "row"), &copy::CHECK_ROW_ABOUT),
             [text_action(
                 SharedString::from(check_entry_id(&check.name, "remove")),
-                copy::CHECK_REMOVE.as_str(),
+                copy::COMMON_REMOVE.as_str(),
                 action_press(on_action, remove),
             )
             .into_any_element()],
@@ -80,13 +80,13 @@ fn check_form(form: &ChecksForm, on_action: &Handler) -> Div {
     layout::column(layout::NORMAL)
         .child(explained_field(
             (CHECK_NAME_ID, ChecksField::Name),
-            (copy::CHECK_NAME.as_str(), &copy::CHECK_NAME_ABOUT),
+            (copy::COMMON_NAME.as_str(), &copy::CHECK_NAME_ABOUT),
             &form.name,
             on_action,
         ))
         .child(explained_field(
             (CHECK_COMMAND_ID, ChecksField::Command),
-            (copy::CHECK_COMMAND.as_str(), &copy::CHECK_COMMAND_ABOUT),
+            (copy::COMMON_COMMAND.as_str(), &copy::CHECK_COMMAND_ABOUT),
             &form.command,
             on_action,
         ))
@@ -99,21 +99,21 @@ fn check_form(form: &ChecksForm, on_action: &Handler) -> Div {
         .child(layout::inline(layout::NORMAL).justify_end().child(button(
             ButtonKind::Secondary,
             CHECK_SAVE_ID,
-            copy::CHECK_SAVE,
+            copy::COMMON_SAVE,
             action_press_if(savable, on_action, ChecksAction::Save),
         )))
 }
 
 pub fn checks_modal(form: &ChecksForm, focus: &FocusHandle, on_action: &Handler) -> AnyElement {
-    let about = info_hint(CHECKS_ABOUT_ID, copy::CHECKS_TITLE, &copy::CHECKS_ABOUT);
+    let about = info_hint(CHECKS_ABOUT_ID, copy::COMMON_CHECKS, &copy::CHECKS_ABOUT);
     let list = scroll_column(CHECKS_LIST_ID).child(settings_rows(check_rows(form, on_action)));
     let body =
         v_flex().flex_1().min_h_0().gap_4().p_4().child(list).child(check_form(form, on_action));
     modal(CHECKS_DIALOG_SELECTOR, focus)
         .size(theme::AGENT_WINDOW_WIDTH_PX, theme::AGENT_WINDOW_HEIGHT_PX)
-        .title(copy::CHECKS_TITLE)
+        .title(copy::COMMON_CHECKS)
         .header_extra([about])
-        .close(on_action, [CHECKS_CLOSE_ID, copy::CHECKS_CLOSE.as_str()], ChecksAction::Close)
+        .close(on_action, [CHECKS_CLOSE_ID, copy::COMMON_CLOSE.as_str()], ChecksAction::Close)
         .body(body)
         .show()
 }

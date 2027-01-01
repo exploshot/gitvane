@@ -33,7 +33,7 @@ use crate::theme;
 
 const AGENT_STEPS: [(::texts::Text, &[FlowNodeType]); 3] = [
     (
-        copy::FLOW_GROUP_AGENTS,
+        copy::COMMON_AGENTS,
         &[FlowNodeType::AgentsPlan, FlowNodeType::AgentsRun, FlowNodeType::AgentsReview],
     ),
     (copy::FLOW_GROUP_WRONG, &[FlowNodeType::ControlRetry, FlowNodeType::ControlAttention]),
@@ -47,7 +47,7 @@ const AGENT_STEPS: [(::texts::Text, &[FlowNodeType]); 3] = [
     ),
 ];
 const RELEASE_STEPS: [(::texts::Text, &[FlowNodeType]); 1] = [(
-    copy::RELEASE_FLOW_TITLE,
+    copy::COMMON_RELEASE,
     &[
         FlowNodeType::ReleaseFetch,
         FlowNodeType::ReleasePromote,
@@ -93,7 +93,7 @@ fn shell(window: Sheet, focus: &FocusHandle, on_action: &ActionHandler<FlowActio
         .size(window.size.0, window.size.1)
         .title(window.title)
         .header_extra(window.info)
-        .close(on_action, [FLOW_WINDOW_CLOSE_ID, copy::FLOW_STEP_CLOSE.as_str()], window.close)
+        .close(on_action, [FLOW_WINDOW_CLOSE_ID, copy::COMMON_CLOSE.as_str()], window.close)
         .body(body)
         .footer(window.footer)
         .show()
@@ -182,7 +182,7 @@ fn add_step(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> 
             let label = flow_step_name(kind);
             button(
                 ButtonKind::Secondary,
-                flow_action_id(label.as_str(), copy::FLOW_PALETTE_TITLE.as_str()),
+                flow_action_id(label.as_str(), copy::COMMON_ADD_STEP.as_str()),
                 label,
                 action_press(on_action, FlowAction::AddNode(kind)),
             )
@@ -192,18 +192,18 @@ fn add_step(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> 
             .child(layout::wrap(layout::NORMAL).children(choices))
     }));
     let mut window =
-        sheet(copy::FLOW_PALETTE_TITLE, body, footer(copy::CANCEL.as_str(), None, on_action));
-    window.info = Some(info_hint(FLOW_ADD_HINT_ID, copy::FLOW_PALETTE_TITLE, copy::FLOW_ADD_HINT));
+        sheet(copy::COMMON_ADD_STEP, body, footer(copy::COMMON_CANCEL.as_str(), None, on_action));
+    window.info = Some(info_hint(FLOW_ADD_HINT_ID, copy::COMMON_ADD_STEP, copy::FLOW_ADD_HINT));
     Some(window)
 }
 
 fn release_field(field: ReleaseField) -> (&'static str, &'static str) {
     match field {
-        ReleaseField::Remote => ("flow-release-remote", copy::FLOW_RELEASE_REMOTE.as_str()),
+        ReleaseField::Remote => ("flow-release-remote", copy::COMMON_REMOTE.as_str()),
         ReleaseField::From => ("flow-release-from", copy::FLOW_RELEASE_FROM.as_str()),
         ReleaseField::To => ("flow-release-to", copy::FLOW_RELEASE_TO.as_str()),
-        ReleaseField::Branch => ("flow-release-branch", copy::FLOW_RELEASE_BRANCH.as_str()),
-        ReleaseField::Command => ("flow-release-command", copy::FLOW_RELEASE_COMMAND.as_str()),
+        ReleaseField::Branch => ("flow-release-branch", copy::COMMON_BRANCH.as_str()),
+        ReleaseField::Command => ("flow-release-command", copy::COMMON_COMMAND.as_str()),
         ReleaseField::Message => ("flow-release-message", copy::FLOW_RELEASE_MESSAGE.as_str()),
         ReleaseField::Timeout => ("flow-release-timeout", copy::FLOW_RELEASE_TIMEOUT.as_str()),
     }
@@ -221,8 +221,8 @@ fn release_fields(
         });
     let mode = match release {
         FlowReleaseSettings::Promote { mode, .. } => Some(match mode {
-            PromotionMode::FastForwardOnly => copy::FLOW_RELEASE_FAST_FORWARD_ONLY,
-            PromotionMode::MergeCommit => copy::FLOW_RELEASE_MERGE_COMMIT,
+            PromotionMode::FastForwardOnly => copy::COMMON_FAST_FORWARD_ONLY,
+            PromotionMode::MergeCommit => copy::COMMON_MERGE_COMMIT,
         }),
         _ => None,
     };
@@ -243,7 +243,7 @@ fn settings(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> 
     let runs_agents = node.kind == FlowNodeType::AgentsRun;
     let provider = match node.settings.provider.as_deref() {
         Some(provider) => agent_name(provider, &model.accounts),
-        None => copy::FLOW_INSPECTOR_PROVIDER_NONE.as_str(),
+        None => copy::COMMON_NOT_SET.as_str(),
     };
     let agent = runs_agents.then(|| {
         let agents = FLOW_AGENT_CHOICES.iter().map(|agent| {
@@ -255,7 +255,7 @@ fn settings(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> 
         });
         select_row(
             FLOW_PROVIDER_ID,
-            copy::FLOW_INSPECTOR_PROVIDER.as_str(),
+            copy::COMMON_AGENT.as_str(),
             provider.to_owned(),
             SelectState { open: model.agent_menu, enabled: true },
             FlowAction::SetAgentMenu,
@@ -268,7 +268,7 @@ fn settings(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> 
             model,
             FlowField::NodeRole,
             FLOW_ROLE_ID,
-            copy::FLOW_INSPECTOR_ROLE.as_str(),
+            copy::COMMON_ROLE.as_str(),
             copy::FLOW_INSPECTOR_ROLE_PLACEHOLDER.as_str(),
             None,
             on_action,
@@ -287,7 +287,7 @@ fn settings(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> 
             model,
             FlowField::NodeLabel,
             FLOW_LABEL_ID,
-            copy::FLOW_INSPECTOR_LABEL.as_str(),
+            copy::COMMON_NAME.as_str(),
             copy::FLOW_INSPECTOR_LABEL_PLACEHOLDER.as_str(),
             None,
             on_action,
@@ -308,7 +308,7 @@ fn settings(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> 
     Some(sheet(
         copy::FLOW_STEP_SETTINGS.as_str(),
         body,
-        footer(copy::CANCEL.as_str(), Some(apply), on_action),
+        footer(copy::COMMON_CANCEL.as_str(), Some(apply), on_action),
     ))
 }
 
@@ -331,9 +331,9 @@ fn limits(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Op
         on_action,
     );
     Some(sheet(
-        copy::FLOW_INSPECTOR_LIMITS_TITLE.as_str(),
+        copy::COMMON_LIMITS.as_str(),
         body,
-        footer(copy::CANCEL.as_str(), Some(apply), on_action),
+        footer(copy::COMMON_CANCEL.as_str(), Some(apply), on_action),
     ))
 }
 
@@ -351,7 +351,7 @@ fn connect(
     let body = layout::column(layout::COMPACT).children(targets.map(|node| {
         button(
             ButtonKind::Secondary,
-            flow_action_id(&node.id, copy::FLOW_CONNECT.as_str()),
+            flow_action_id(&node.id, copy::COMMON_CONNECT.as_str()),
             copy::step_name(&node.id, &node.label),
             action_press(on_action, FlowAction::ConnectTo(node.id.clone())),
         )
@@ -359,7 +359,7 @@ fn connect(
     Some(sheet(
         copy::flow_connect_title(outcome),
         body,
-        footer(copy::CANCEL.as_str(), None, on_action),
+        footer(copy::COMMON_CANCEL.as_str(), None, on_action),
     ))
 }
 
@@ -382,7 +382,7 @@ fn new_flow(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> 
         FlowAction::Create,
         on_action,
     );
-    sheet(copy::FLOWS_NEW, body, footer(copy::CANCEL.as_str(), Some(create), on_action))
+    sheet(copy::FLOWS_NEW, body, footer(copy::COMMON_CANCEL.as_str(), Some(create), on_action))
 }
 
 fn import(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Sheet {
@@ -390,7 +390,7 @@ fn import(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Sh
         model,
         FlowField::ImportText,
         FLOW_IMPORT_TEXT_ID,
-        copy::FLOWS_IMPORT_TEXT_LABEL.as_str(),
+        copy::COMMON_FLOW_AS_TEXT.as_str(),
         copy::FLOWS_IMPORT_TEXT_PLACEHOLDER.as_str(),
         Some(theme::FLOW_IMPORT_TEXT_MIN_HEIGHT_PX),
         on_action,
@@ -403,13 +403,17 @@ fn import(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Sh
     );
     let submit = primary(
         FLOW_IMPORT_SUBMIT_ID,
-        copy::FLOWS_IMPORT.as_str(),
+        copy::COMMON_IMPORT.as_str(),
         model.can_import(),
         FlowAction::SubmitImport,
         on_action,
     );
     let body = layout::column(layout::NORMAL).child(input).child(layout::row(px(0.0)).child(file));
-    sheet(copy::FLOW_IMPORT_TITLE, body, footer(copy::CANCEL.as_str(), Some(submit), on_action))
+    sheet(
+        copy::FLOW_IMPORT_TITLE,
+        body,
+        footer(copy::COMMON_CANCEL.as_str(), Some(submit), on_action),
+    )
 }
 
 fn text_view(
@@ -423,7 +427,7 @@ fn text_view(
     let mut window = sheet(
         copy::flow_text_title(number),
         body,
-        footer(copy::FLOW_STEP_CLOSE.as_str(), None, on_action),
+        footer(copy::COMMON_CLOSE.as_str(), None, on_action),
     );
     window.size = (theme::AGENT_WIDE_WINDOW_WIDTH_PX, theme::AGENT_WIDE_WINDOW_HEIGHT_PX);
     window
@@ -434,7 +438,7 @@ fn text_edit(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) ->
         model,
         FlowField::Yaml,
         FLOW_YAML_ID,
-        copy::FLOWS_IMPORT_TEXT_LABEL.as_str(),
+        copy::COMMON_FLOW_AS_TEXT.as_str(),
         copy::FLOWS_IMPORT_TEXT_PLACEHOLDER.as_str(),
         Some(theme::FLOW_YAML_HEIGHT_PX),
         on_action,
@@ -449,7 +453,7 @@ fn text_edit(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) ->
     let mut window = sheet(
         copy::FLOW_YAML_SHOW,
         layout::column(layout::NORMAL).child(input),
-        footer(copy::CANCEL.as_str(), Some(apply), on_action),
+        footer(copy::COMMON_CANCEL.as_str(), Some(apply), on_action),
     );
     window.size = (theme::AGENT_WIDE_WINDOW_WIDTH_PX, theme::AGENT_WIDE_WINDOW_HEIGHT_PX);
     window
@@ -461,7 +465,7 @@ fn details(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> O
     let fact = |label, value: String| inspector_field_row(label, value, None);
     let started_from = match model.runs().started_from(&execution.id) {
         Some(starter) => starter,
-        None => copy::FLOW_THIS_COMPUTER.to_owned(),
+        None => copy::COMMON_THIS_COMPUTER.to_owned(),
     };
     let plan =
         execution.plan.iter().enumerate().map(|(index, task)| {
@@ -477,7 +481,7 @@ fn details(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> O
     let body = layout::column(layout::NORMAL)
         .child(fact(copy::FLOW_RUN_TITLE_LABEL, escape_control(&package.title)))
         .child(fact(copy::FLOW_RUN_BRIEF_LABEL, escape_control(&package.brief)))
-        .child(fact(copy::FLOW_RUN_BRANCH_LABEL, escape_control(&package.target_branch)))
+        .child(fact(copy::COMMON_INTO_BRANCH, escape_control(&package.target_branch)))
         .child(fact(copy::FLOW_RUN_DETAIL_VERSION, execution.version.to_string()))
         .child(fact(copy::FLOW_STARTED_FROM, started_from))
         .child(muted_text(copy::FLOW_PLAN_TITLE))
@@ -487,7 +491,7 @@ fn details(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> O
     Some(sheet(
         copy::FLOW_DETAILS_TITLE,
         body,
-        footer(copy::FLOW_STEP_CLOSE.as_str(), None, on_action),
+        footer(copy::COMMON_CLOSE.as_str(), None, on_action),
     ))
 }
 
@@ -495,7 +499,7 @@ fn run_branch(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -
     let run = model.run();
     let chosen = run.text(RunField::TargetBranch);
     branch_select(
-        (FLOW_RUN_BRANCH_ID, Some(copy::FLOW_RUN_BRANCH_LABEL.into())),
+        (FLOW_RUN_BRANCH_ID, Some(copy::COMMON_INTO_BRANCH.into())),
         (Some(chosen), None),
         run.branches(),
         SelectState { open: run.branch_menu, enabled: true },
@@ -549,7 +553,7 @@ pub(super) fn repository_choices(
     });
     select_row(
         FLOW_RUN_REPOSITORY_ID,
-        copy::FLOW_RUN_REPOSITORY_LABEL,
+        copy::COMMON_REPOSITORY,
         value,
         SelectState { open: run.repository_menu, enabled: !model.repositories().is_empty() },
         FlowAction::SetRunRepositoryMenu,
@@ -581,12 +585,12 @@ fn run_dialog(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -
         .child(button(
             ButtonKind::Secondary,
             FLOW_RUN_CANCEL_ID,
-            copy::CANCEL.as_str(),
+            copy::COMMON_CANCEL.as_str(),
             action_press(on_action, FlowAction::CloseRun),
         ))
         .child(primary(
             FLOW_RUN_START_ID,
-            copy::FLOW_RUN_START.as_str(),
+            copy::COMMON_START.as_str(),
             model.can_start(),
             FlowAction::StartRun,
             on_action,

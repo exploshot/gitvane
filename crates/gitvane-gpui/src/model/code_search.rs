@@ -25,7 +25,7 @@ super::enum_metadata! {
         Idle => (None,),
         Searching => (None,),
         Empty => (Some(copy::CODE_SEARCH_EMPTY),),
-        Found => (Some(copy::CODE_SEARCH_FOUND),),
+        Found => (Some(copy::COMMON_MATCHING_COMMITS),),
         Truncated => (Some(copy::CODE_SEARCH_TRUNCATED),),
         Unsearched => (Some(copy::CODE_SEARCH_UNSEARCHED),),
         TruncatedUnsearched => (Some(copy::CODE_SEARCH_TRUNCATED_UNSEARCHED),),

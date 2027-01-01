@@ -30,7 +30,7 @@ fn classify(preview: Option<&UassetPreview>) -> (Option<&UassetReady>, Option<&U
 type NameList = fn(&UassetReady) -> Option<&[String]>;
 
 const LISTS: [(::texts::Text, NameList); 3] = [
-    (copy::UASSET_DEPENDENCIES, |ready| Some(&ready.imported_packages)),
+    (copy::COMMON_DEPENDENCIES, |ready| Some(&ready.imported_packages)),
     (copy::UASSET_IMPORTS, |ready| ready.imports.as_deref()),
     (copy::UASSET_EXPORTS, |ready| ready.exports.as_deref()),
 ];
@@ -129,7 +129,7 @@ impl RenderOnce for UassetCompare {
                 let class = changed_text(
                     before_ready.and_then(|ready| ready.asset_class.as_deref()),
                     after_ready.and_then(|ready| ready.asset_class.as_deref()),
-                    copy::UASSET_CLASS_UNKNOWN,
+                    copy::COMMON_UNKNOWN,
                 );
                 let engine_version = changed_text(
                     before_ready.map(|ready| ready.engine_version.as_str()),

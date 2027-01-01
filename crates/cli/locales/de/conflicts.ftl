@@ -1,5 +1,4 @@
 conflicts-title = Merge-Konflikte
-conflicts-header-path = PFAD
 conflicts-header-hunks = HUNKS
 conflicts-none = Keine Konflikte.
 conflicts-structural-title = Strukturell gelöst

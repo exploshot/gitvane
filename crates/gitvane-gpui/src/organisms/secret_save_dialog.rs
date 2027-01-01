@@ -41,11 +41,11 @@ pub fn secret_save_dialog(
         enabled: filled && !dialog.busy,
     };
     let title = labeled_input(
-        copy::SECRET_SAVE_ITEM_TITLE,
+        copy::COMMON_TITLE,
         text_input(
             SECRET_SAVE_TITLE_ID,
             &dialog.item.title,
-            copy::SECRET_SAVE_ITEM_TITLE,
+            copy::COMMON_TITLE,
             edit_action(on_action, SecretSaveAction::EditTitle),
         )
         .autofocus(true)
@@ -54,7 +54,7 @@ pub fn secret_save_dialog(
     let account = (dialog.accounts.len() > 1).then(|| {
         select_row(
             SECRET_SAVE_ACCOUNT_ID,
-            copy::SECRET_SAVE_ACCOUNT,
+            copy::COMMON_ACCOUNT,
             shown(dialog.chosen_account().map(copy::password_account)),
             state(SecretSaveMenu::Account, true),
             menu(SecretSaveMenu::Account),
@@ -88,12 +88,12 @@ pub fn secret_save_dialog(
         )
         .cancel(
             on_action,
-            [SECRET_SAVE_CANCEL_ID, copy::CANCEL.as_str()],
+            [SECRET_SAVE_CANCEL_ID, copy::COMMON_CANCEL.as_str()],
             SecretSaveAction::Close,
             button(
                 ButtonKind::Primary,
                 SECRET_SAVE_SUBMIT_ID,
-                if dialog.busy { copy::SECRET_SAVE_WAITING } else { copy::SECRET_SAVE_SUBMIT },
+                if dialog.busy { copy::SECRET_SAVE_WAITING } else { copy::COMMON_SAVE },
                 action_press_if(dialog.target().is_some(), on_action, SecretSaveAction::Submit),
             ),
         )

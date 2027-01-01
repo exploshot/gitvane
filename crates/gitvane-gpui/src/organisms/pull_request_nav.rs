@@ -101,7 +101,7 @@ fn programmes(
             Some(on_multiplan),
         )
     });
-    v_flex().child(group_heading(copy::PR_NAV_PROGRAMMES, Some(compose))).children(opener).children(
+    v_flex().child(group_heading(copy::COMMON_PROGRAMMES, Some(compose))).children(opener).children(
         view.programmes.iter().map(|choice| {
             let handler = on_programme(&choice.id);
             node(
@@ -126,7 +126,7 @@ fn local_bucket(view: &PullRequestNavView<'_>, on_local: ClickHandler) -> Div {
     v_flex().child(node(
         Node {
             id: SharedString::from(PR_LOCAL_NAV_ID),
-            label: SharedString::from(copy::PR_NAV_LOCAL),
+            label: SharedString::from(copy::COMMON_LOCAL),
             count: Some(view.local_count.to_string()),
             selected: view.local_selected,
             cursor: false,
@@ -153,9 +153,9 @@ fn saved_node(
     };
     let more_open = Rc::clone(&open);
     let more = icon_button(
-        saved_row_action_id(kind.slug(), &row.id, copy::SAVED_MORE_ACTIONS.as_str()),
+        saved_row_action_id(kind.slug(), &row.id, copy::COMMON_MORE_ACTIONS.as_str()),
         IconName::Ellipsis,
-        copy::SAVED_MORE_ACTIONS.as_str(),
+        copy::COMMON_MORE_ACTIONS.as_str(),
         IconButtonKind::Compact,
         press(move |event, _, cx| more_open(event.position(), cx)),
     );

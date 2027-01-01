@@ -165,13 +165,13 @@ fn head(run: &AgentRun, page: &RunPage, on_action: &Handler) -> Div {
         .flex_none()
         .child(window_button(
             AGENT_PAGE_MESSAGES_ID,
-            copy::AGENT_PAGE_MESSAGES,
+            copy::COMMON_MESSAGES,
             AgentWindow::Messages,
             on_action,
         ))
         .child(window_button(
             AGENT_PAGE_DETAILS_ID,
-            copy::AGENT_PAGE_DETAILS,
+            copy::COMMON_DETAILS,
             AgentWindow::Details,
             on_action,
         ))
@@ -256,11 +256,11 @@ fn result_card(run: &AgentRun, model: &AgentRunsModel, on_action: &Handler) -> O
         RunState::Failed | RunState::RecoveryBlocked => {
             model.refusal_reason().or_else(|| model.failure_reason()).map(|reason| {
                 card(BadgeTone::Danger)
-                    .child(section_title(copy::AGENT_PAGE_FAILED.as_str()))
+                    .child(section_title(copy::COMMON_FAILED.as_str()))
                     .child(div().type_primary().child(SharedString::from(reason)))
                     .child(layout::row(layout::COMPACT).child(window_button(
                         AGENT_PAGE_REASON_LOG_ID,
-                        copy::AGENT_PAGE_OPEN_LOG,
+                        copy::COMMON_OPEN_LOG,
                         AgentWindow::Log,
                         on_action,
                     )))
@@ -268,7 +268,7 @@ fn result_card(run: &AgentRun, model: &AgentRunsModel, on_action: &Handler) -> O
         }
         RunState::Completed | RunState::Idle if model.answer_pending() => Some(
             card(BadgeTone::Neutral)
-                .child(section_title(copy::AGENT_PAGE_RESULT))
+                .child(section_title(copy::COMMON_RESULT))
                 .child(muted_text(copy::JOB_LOADING_AGENT_RUN_OUTPUT)),
         ),
         RunState::Completed | RunState::Idle => model.answer().map(|answer| {
@@ -277,7 +277,7 @@ fn result_card(run: &AgentRun, model: &AgentRunsModel, on_action: &Handler) -> O
                 v_flex().child(section_title(copy::AGENT_PAGE_LATER_REPLY)).child(body)
             });
             card(BadgeTone::Success)
-                .child(section_title(copy::AGENT_PAGE_RESULT))
+                .child(section_title(copy::COMMON_RESULT))
                 .child(answer_body(&agent_run_answer_id(&run.run_id), answer))
                 .children(later)
         }),
@@ -370,7 +370,7 @@ fn activity_row(index: usize, row: &ActivityRow, run: &AgentRun, on_action: &Han
 }
 
 fn happened(run: &AgentRun, page: &RunPage, on_action: &Handler) -> Div {
-    let heading = h_flex().justify_between().child(caps_title(copy::AGENT_PAGE_HAPPENED)).child(
+    let heading = h_flex().justify_between().child(caps_title(copy::COMMON_WHAT_HAPPENED)).child(
         window_button(AGENT_PAGE_LOG_ID, copy::AGENT_PAGE_FULL_LOG, AgentWindow::Log, on_action),
     );
     let rows = page.activity.iter().enumerate();

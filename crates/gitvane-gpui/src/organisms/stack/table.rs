@@ -61,13 +61,13 @@ fn table_header(lane_px: f32) -> Div {
     layout::inline(layout::NORMAL)
         .px_2()
         .child(cell(theme::STACK_NUMBER_COLUMN_PX).child(muted_text(symbols::STACK_COLUMN_NUMBER)))
-        .child(cell(lane_px).child(muted_text(copy::STACK_COLUMN_LANE)))
+        .child(cell(lane_px).child(muted_text(copy::COMMON_GRAPH)))
         .child(wrapping_columns(
             grow_cell().child(muted_text(copy::STACK_COLUMN_LAYER)),
             [
                 cell(theme::STACK_PULL_REQUEST_COLUMN_PX)
                     .child(muted_text(copy::STACK_COLUMN_PULL_REQUEST)),
-                cell(theme::STACK_CI_COLUMN_PX).child(muted_text(copy::STACK_COLUMN_CI)),
+                cell(theme::STACK_CI_COLUMN_PX).child(muted_text(copy::COMMON_CI)),
                 cell(theme::STACK_SYNC_COLUMN_PX).child(muted_text(copy::STACK_COLUMN_SYNC)),
             ],
         ))

@@ -161,7 +161,7 @@ fn usage_footer(model: &AgentRunsModel, on_action: &ActionHandler<AgentRunAction
         .child(button(
             ButtonKind::Ghost,
             AGENT_USAGE_MORE_ID,
-            copy::AGENT_PAGE_MORE,
+            copy::COMMON_MORE_MEHR,
             action_press_if(true, on_action, AgentRunAction::OpenWindow(AgentWindow::Usage)),
         ));
     let bars = (usage.runs >= theme::AGENT_USAGE_BARS_MIN_RUNS).then(|| day_bars(&usage));

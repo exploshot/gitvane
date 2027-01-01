@@ -58,7 +58,7 @@ fn toolbar(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> D
         .child(button(
             ButtonKind::Ghost,
             FLOW_RUNS_REFRESH_ID,
-            copy::FLOW_RUNS_REFRESH,
+            copy::COMMON_REFRESH,
             action_press(on_action, FlowAction::RefreshRuns),
         ))
         .child(run_button(model, on_action))
@@ -146,7 +146,7 @@ fn release_actions(
             taken(
                 ButtonKind::Primary,
                 RELEASE_RESOLVE_ID,
-                copy::RELEASE_RESOLVE.as_str(),
+                copy::COMMON_RESOLVE_CONFLICTS.as_str(),
                 ReleaseStartAction::OpenConflict(id.clone()),
             )
         }),
@@ -162,7 +162,7 @@ fn release_actions(
             taken(
                 ButtonKind::Secondary,
                 RELEASE_PULL_REQUEST_ID,
-                copy::RELEASE_OPEN_PULL_REQUEST.as_str(),
+                copy::COMMON_OPEN_PULL_REQUEST.as_str(),
                 ReleaseStartAction::OpenPullRequest(id.clone()),
             )
         }),
@@ -198,7 +198,7 @@ fn bar(execution: &FlowExecution, on_action: &ActionHandler<FlowAction>) -> Div 
         .child(button(
             ButtonKind::Secondary,
             FLOW_DETAILS_ID,
-            copy::FLOW_DETAILS,
+            copy::COMMON_DETAILS,
             action_press(on_action, FlowAction::ShowWindow(FlowWindow::Details)),
         ))
 }
@@ -249,21 +249,18 @@ fn decision_card(execution: &FlowExecution, on_action: &ActionHandler<FlowAction
 
 fn facts(execution: &FlowExecution, now_seconds: i64) -> Div {
     let fact = |label, value: String| inspector_field_row(label, value, None);
-    section(copy::FLOW_RUN_FACTS.as_str())
+    section(copy::COMMON_RUN_RUN.as_str())
         .child(fact(
-            copy::FLOW_RUN_BRANCH_LABEL,
+            copy::COMMON_INTO_BRANCH,
             escape_control(theme::branch_name(&execution.package.target_branch)),
         ))
         .child(fact(copy::FLOW_RUN_DETAIL_VERSION, execution.version.to_string()))
-        .child(fact(
-            copy::FLOW_RUN_DETAIL_STARTED,
-            run_started_label(execution.created_at_ms, now_seconds),
-        ))
-        .child(fact(copy::FLOW_RUN_DETAIL_DURATION, run_duration_label(execution, now_seconds)))
+        .child(fact(copy::COMMON_STARTED, run_started_label(execution.created_at_ms, now_seconds)))
+        .child(fact(copy::COMMON_TIME, run_duration_label(execution, now_seconds)))
 }
 
 fn events(execution: &FlowExecution) -> Div {
-    section(copy::FLOW_RUN_EVENTS_TITLE.as_str()).children(run_events(execution).into_iter().map(
+    section(copy::COMMON_WHAT_HAPPENED.as_str()).children(run_events(execution).into_iter().map(
         |event| {
             let marker = status_icon(StatusKind::of_tone(event.tone), event.tone.color());
             let line = muted_text(event.text);
@@ -279,13 +276,13 @@ fn events(execution: &FlowExecution) -> Div {
 fn agent_runs(execution: &FlowExecution, on_action: &ActionHandler<FlowAction>) -> Option<Div> {
     let links = execution_run_links(execution);
     (!links.is_empty()).then(|| {
-        section(copy::FLOW_AGENT_RUNS.as_str()).children(links.into_iter().map(|link| {
-            let id = flow_action_id(&link.run_id, copy::FLOW_RUN_OPEN_AGENT.as_str());
+        section(copy::COMMON_AGENT_RUNS.as_str()).children(links.into_iter().map(|link| {
+            let id = flow_action_id(&link.run_id, copy::COMMON_OPEN_RUN.as_str());
             let open = action_press(on_action, FlowAction::OpenAgentRun(link.run_id));
             layout::inline(layout::NORMAL)
                 .justify_between()
                 .child(muted_text(link.label).min_w_0().truncate())
-                .child(text_action(id, copy::FLOW_RUN_OPEN_AGENT.as_str(), open))
+                .child(text_action(id, copy::COMMON_OPEN_RUN.as_str(), open))
         }))
     })
 }

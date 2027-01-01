@@ -361,7 +361,7 @@ impl PullRequestPanel {
         };
         self.tracked(
             copy::JOB_DELETING_SAVED,
-            copy::SAVED_DELETE_FAILED,
+            copy::COMMON_COULD_NOT_DELETE,
             deleting,
             |panel, (), cx| panel.load_saved(cx),
             cx,

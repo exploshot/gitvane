@@ -164,7 +164,6 @@ pub fn settings_tree(
                 .then(|| settings_nav_list(SettingGroup::ALL.into_iter().filter_map(group))),
         )
         .children(
-            unmatched
-                .then(|| empty_state(copy::SETTINGS_NO_MATCHES, None, SETTINGS_EMPTY_SELECTOR)),
+            unmatched.then(|| empty_state(copy::COMMON_NO_MATCHES, None, SETTINGS_EMPTY_SELECTOR)),
         )
 }

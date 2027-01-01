@@ -53,7 +53,7 @@ pub const REVIEW_TARGET_KINDS: [ReviewTargetOption; 2] = [
     ReviewTargetOption {
         mode: ReviewTargetKind::Branch,
         slug: "target-branch",
-        label: copy::AGENT_TASK_TARGET_BRANCH,
+        label: copy::COMMON_LOCAL_BRANCH,
     },
     ReviewTargetOption {
         mode: ReviewTargetKind::CommitRange,
@@ -70,11 +70,11 @@ pub struct TaskKindOption {
 }
 
 pub const TASK_KINDS: [TaskKindOption; 2] = [
-    TaskKindOption { kind: TaskKind::Feature, slug: "feature", label: copy::AGENT_RUN_KIND_AUTHOR },
+    TaskKindOption { kind: TaskKind::Feature, slug: "feature", label: copy::COMMON_AUTHOR },
     TaskKindOption {
         kind: TaskKind::Reviewer(ReviewTargetKind::Branch),
         slug: "reviewer",
-        label: copy::AGENT_RUN_KIND_REVIEWER,
+        label: copy::COMMON_REVIEWER,
     },
 ];
 

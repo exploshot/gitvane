@@ -391,7 +391,7 @@ impl RepositoryView {
         let reading = self.runtime.read_stacks(self.path.clone(), wanted);
         self.spawn_single_flight(
             LoadKind::Stacks,
-            copy::JOB_LOADING_STACKS,
+            copy::COMMON_LOADING_STACKS,
             reading,
             cx,
             move |view, outcome, cx| {
@@ -426,10 +426,10 @@ impl RepositoryView {
                     Err(error) => {
                         view.stack.mark_restores_unloaded();
                         view.stack.take_preview_request();
-                        let retry = view.retry_action(copy::RETRY, cx, move |view, cx| {
+                        let retry = view.retry_action(copy::COMMON_RETRY, cx, move |view, cx| {
                             view.load_stacks(retry_target.clone(), cx)
                         });
-                        let retry = retry.tracked(view.jobs.clone(), copy::JOB_LOADING_STACKS);
+                        let retry = retry.tracked(view.jobs.clone(), copy::COMMON_LOADING_STACKS);
                         view.report_operation_error_with_action(
                             copy::STACK_LOAD_FAILED,
                             &error,
@@ -610,7 +610,7 @@ impl RepositoryView {
             return;
         };
         let reading = self.runtime.stranded_by(path, old_tip);
-        self.spawn_tracked(copy::JOB_LOADING_STACKS, reading, cx, |view, outcome, cx| {
+        self.spawn_tracked(copy::COMMON_LOADING_STACKS, reading, cx, |view, outcome, cx| {
             let (above, stack) = match outcome {
                 Ok(found) => found,
                 Err(error) => {

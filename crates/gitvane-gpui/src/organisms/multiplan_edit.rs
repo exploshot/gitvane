@@ -37,7 +37,7 @@ type Act = ActionHandler<MultiplanAction>;
 
 const SIZES: [(MultiplanSize, ::texts::Text); 3] = [
     (MultiplanSize::S, copy::MULTIPLAN_SIZE_S),
-    (MultiplanSize::M, copy::MULTIPLAN_SIZE_M),
+    (MultiplanSize::M, copy::COMMON_M),
     (MultiplanSize::L, copy::MULTIPLAN_SIZE_L),
 ];
 
@@ -81,10 +81,9 @@ fn opened_by(field: &PlanField) -> (SharedString, &'static str) {
         PlanField::Programme => {
             (MULTIPLAN_RENAME_ID.into(), copy::MULTIPLAN_NAME_PLACEHOLDER.as_str())
         }
-        PlanField::Title(pr) => (
-            prefixed_id(MULTIPLAN_PR_RENAME_PREFIX, pr),
-            copy::MULTIPLAN_TITLE_PLACEHOLDER.as_str(),
-        ),
+        PlanField::Title(pr) => {
+            (prefixed_id(MULTIPLAN_PR_RENAME_PREFIX, pr), copy::COMMON_TITLE.as_str())
+        }
         PlanField::Estimate(pr) => (
             prefixed_id(MULTIPLAN_PR_ESTIMATE_PREFIX, pr),
             copy::MULTIPLAN_ESTIMATE_PLACEHOLDER.as_str(),
@@ -95,13 +94,10 @@ fn opened_by(field: &PlanField) -> (SharedString, &'static str) {
         PlanField::GroupName(_) => {
             (MULTIPLAN_GROUP_RENAME_ID.into(), copy::MULTIPLAN_GROUP_PLACEHOLDER.as_str())
         }
-        PlanField::NewStep(_) => {
-            (MULTIPLAN_STEP_ADD_ID.into(), copy::MULTIPLAN_STEP_PLACEHOLDER.as_str())
+        PlanField::NewStep(_) => (MULTIPLAN_STEP_ADD_ID.into(), copy::COMMON_STEP.as_str()),
+        PlanField::Step { step, .. } => {
+            (prefixed_id(MULTIPLAN_STEP_RENAME_PREFIX, step), copy::COMMON_STEP.as_str())
         }
-        PlanField::Step { step, .. } => (
-            prefixed_id(MULTIPLAN_STEP_RENAME_PREFIX, step),
-            copy::MULTIPLAN_STEP_PLACEHOLDER.as_str(),
-        ),
     }
 }
 
@@ -122,12 +118,12 @@ fn field_or(tab: &MultiplanTab, on: &Act, field: &PlanField, shown: impl FnOnce(
         .child(layout::flexible().child(input))
         .child(labelled(
             MULTIPLAN_FIELD_SAVE_ID,
-            copy::SAVED_SAVE,
+            copy::COMMON_SAVE,
             idle(tab, on, PlanAction::Submit),
         ))
         .child(labelled(
             MULTIPLAN_FIELD_CANCEL_ID,
-            copy::CANCEL.as_str(),
+            copy::COMMON_CANCEL.as_str(),
             plan(on, PlanAction::Close),
         ))
 }
@@ -245,7 +241,7 @@ fn size_row(tab: &MultiplanTab, card: &PlanCardView, on: &Act) -> Div {
             ))
         });
         option_row(
-            copy::MULTIPLAN_SIZE,
+            copy::COMMON_SIZE,
             inline_row().children(sizes).child(opener(tab, on, estimate.clone(), label)),
         )
     })
@@ -284,7 +280,7 @@ fn card_actions(tab: &MultiplanTab, card: &PlanCardView, on: &Act) -> Div {
     field_or(tab, on, &title, || {
         inline_row()
             .flex_wrap()
-            .child(opener(tab, on, title.clone(), copy::MULTIPLAN_RENAME_PR))
+            .child(opener(tab, on, title.clone(), copy::COMMON_RENAME))
             .children(card.planned.then(|| {
                 menu(
                     tab,
@@ -292,14 +288,14 @@ fn card_actions(tab: &MultiplanTab, card: &PlanCardView, on: &Act) -> Div {
                     PlanMenu::Link(card.id.clone()),
                     (
                         prefixed_id(MULTIPLAN_PR_LINK_PREFIX, &card.id),
-                        copy::MULTIPLAN_LINK_PR.into(),
+                        copy::COMMON_LINK_PULL_REQUEST.into(),
                     ),
                     || picks(tab.link_choices(&card.id)),
                 )
             }))
             .child(labelled(
                 prefixed_id(MULTIPLAN_PR_REMOVE_PREFIX, &card.id),
-                copy::MULTIPLAN_REMOVE_PR.as_str(),
+                copy::COMMON_REMOVE.as_str(),
                 change(tab, on, MultiplanEdit::RemovePr { pr: card.id.clone() }),
             ))
     })
@@ -385,7 +381,7 @@ pub(super) fn step_editor(tab: &MultiplanTab, card: &PlanCardView, on: &Act) -> 
         .child(section_title(copy::MULTIPLAN_STEPS))
         .children(steps)
         .child(field_or(tab, on, &new, || {
-            inline_row().child(opener(tab, on, new.clone(), copy::MULTIPLAN_STEP_ADD))
+            inline_row().child(opener(tab, on, new.clone(), copy::COMMON_ADD_STEP))
         }))
 }
 
@@ -446,7 +442,7 @@ pub(super) fn new_pr_form(tab: &MultiplanTab, on: &Act) -> Div {
             text_input(
                 MULTIPLAN_NEW_PR_TITLE_ID,
                 &draft.title,
-                copy::MULTIPLAN_TITLE_PLACEHOLDER.as_str(),
+                copy::COMMON_TITLE.as_str(),
                 edit_action(on, |text| MultiplanAction::Plan(PlanAction::NewTitle(text))),
             )
             .on_enter_action(on, submit.clone()),

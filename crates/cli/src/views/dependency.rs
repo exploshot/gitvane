@@ -21,7 +21,7 @@ const UNKNOWN_TREE_NODE: &str = "dependency tree names a node it does not hold";
 
 fn headers() -> [&'static str; 4] {
     [
-        copy::DEPENDENCY_HEADER_NAME.as_str(),
+        copy::COMMON_NAME.as_str(),
         copy::DEPENDENCY_HEADER_VERSION.as_str(),
         copy::DEPENDENCY_HEADER_ECOSYSTEM.as_str(),
         copy::DEPENDENCY_HEADER_FILE.as_str(),
@@ -345,7 +345,7 @@ pub fn locations(identity: &DependencyIdentity, locations: &DependencyLocations)
     let [name, version, ecosystem, file] = headers();
     render_table(
         &copy::DEPENDENCY_LOCATE_TITLE,
-        [copy::DEPENDENCY_HEADER_SOURCE.as_str(), name, version, ecosystem, file],
+        [copy::COMMON_SOURCE.as_str(), name, version, ecosystem, file],
         rows,
     )
 }
@@ -375,8 +375,8 @@ pub fn usages(report: &DependencyUsageReport) -> String {
         &copy::DEPENDENCY_USAGES_TITLE,
         [
             copy::DEPENDENCY_HEADER_LOCATION.as_str(),
-            copy::DEPENDENCY_HEADER_KIND.as_str(),
-            copy::DEPENDENCY_HEADER_SOURCE.as_str(),
+            copy::COMMON_KIND.as_str(),
+            copy::COMMON_SOURCE.as_str(),
         ],
         rows,
     );

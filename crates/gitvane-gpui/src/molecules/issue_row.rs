@@ -136,17 +136,16 @@ pub fn issue_headings(show_source: bool) -> Div {
                 .child(cell(theme::ICON_MD_PX))
                 .child(cell(theme::ICON_MD_PX))
                 .child(cell(theme::ISSUE_ID_WIDTH_PX).child(copy::ISSUES_COLUMN_ID))
-                .child(title_cell(copy::ISSUES_COLUMN_TITLE.as_str(), None))
-                .child(cell(theme::ISSUE_STATE_WIDTH_PX).child(copy::ISSUES_COLUMN_STATE))
+                .child(title_cell(copy::COMMON_TITLE.as_str(), None))
+                .child(cell(theme::ISSUE_STATE_WIDTH_PX).child(copy::COMMON_STATE))
                 .child(cell(theme::sized(theme::CONTROL_H_PX)).child(copy::ISSUES_POINTS_SHORT))
                 .child(cell(theme::sized(theme::CONTROL_H_PX)).child(copy::ISSUES_PRIORITY_SHORT))
-                .child(cell(theme::ISSUE_ASSIGNEE_WIDTH_PX).child(copy::ISSUES_COLUMN_ASSIGNEE))
+                .child(cell(theme::ISSUE_ASSIGNEE_WIDTH_PX).child(copy::COMMON_ASSIGNEE))
                 .children(
-                    show_source.then(|| {
-                        cell(theme::ISSUE_SOURCE_WIDTH_PX).child(copy::ISSUES_COLUMN_SOURCE)
-                    }),
+                    show_source
+                        .then(|| cell(theme::ISSUE_SOURCE_WIDTH_PX).child(copy::COMMON_SOURCE)),
                 )
-                .child(cell(theme::ISSUE_UPDATED_WIDTH_PX).child(copy::ISSUES_COLUMN_UPDATED)),
+                .child(cell(theme::ISSUE_UPDATED_WIDTH_PX).child(copy::COMMON_UPDATED)),
         )
         .child(cell(theme::ISSUE_ACTIONS_WIDTH_PX))
 }
@@ -358,9 +357,9 @@ pub fn issue_row(
                 .flex()
                 .items_center()
                 .child(icon_button(
-                    issue_action_id(index, copy::ISSUE_OPEN.as_str()),
+                    issue_action_id(index, copy::COMMON_OPEN_OEFFNEN.as_str()),
                     IconName::ExternalLink,
-                    copy::ISSUE_OPEN.as_str(),
+                    copy::COMMON_OPEN_OEFFNEN.as_str(),
                     IconButtonKind::Compact,
                     press(action_click(on_action, IssuesAction::OpenIssue(index))),
                 ))

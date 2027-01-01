@@ -77,7 +77,7 @@ fn value_row(
             let input = text_input(
                 SharedString::from(id.clone()),
                 typed,
-                copy::PREVIEW_SETUP_MISSING,
+                copy::COMMON_MISSING,
                 edit_action(send, move |text| {
                     PreviewSetupAction::TypeValue(name.clone(), PreviewPlanValue::new(text))
                 }),
@@ -107,7 +107,7 @@ fn rows(
         PR_PREVIEW_SETUP_COMPOSE_ID,
         match &view.compose_file {
             Some(file) => file.clone(),
-            None => copy::PREVIEW_SETUP_MISSING.to_owned(),
+            None => copy::COMMON_MISSING.to_owned(),
         },
         state(PreviewSetupMenu::Compose),
         toggle(PreviewSetupMenu::Compose),
@@ -218,12 +218,12 @@ pub fn preview_setup_dialog(
         )
         .cancel(
             &send,
-            [PR_PREVIEW_SETUP_CLOSE_ID, copy::CANCEL.as_str()],
+            [PR_PREVIEW_SETUP_CLOSE_ID, copy::COMMON_CANCEL.as_str()],
             PreviewSetupAction::Close,
             button(
                 ButtonKind::Primary,
                 PR_PREVIEW_SETUP_SAVE_ID,
-                copy::PREVIEW_CONFIGURE_SAVE,
+                copy::COMMON_SAVE,
                 press_if(
                     form.view.is_some() && !busy,
                     action_click(&send, PreviewSetupAction::Save),

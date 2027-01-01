@@ -21,7 +21,7 @@ fn consent_row(grant: &RemoteDeploymentConsentGrant) -> ManagedRow {
     let key = grant.consent_key();
     let destination = copy::consent_destination(grant.user.as_deref(), &grant.host, grant.port);
     let (granted, failure) = match grant_time_label(grant.granted_at_unix_seconds, &grant.host) {
-        Ok(label) => (Some(copy::labelled(copy::ENGINE_CONSENT_GRANTED.as_str(), label)), None),
+        Ok(label) => (Some(copy::labelled(copy::COMMON_APPROVED.as_str(), label)), None),
         Err(error) => {
             (None, Some((copy::REPO_SETTINGS_GRANT_TIMESTAMP_INVALID.as_str(), error.to_string())))
         }
@@ -68,21 +68,21 @@ fn repository_rows(path: &Path, data: &RepositoryData) -> Vec<ManagedRow> {
     let mut rows = vec![
         row(
             REPOSITORY_ROW_ID,
-            copy::ENGINE_REPOSITORY,
+            copy::COMMON_REPOSITORY,
             &name,
             Vec::new(),
             &copy::ABOUT_REPOSITORY_REMOTES,
         ),
         row(
             PATH_ROW_ID,
-            copy::ENGINE_PATH,
+            copy::COMMON_PATH,
             copy::home_relative(path),
             Vec::new(),
             &copy::ABOUT_REPOSITORY_PATH,
         ),
         row(
             BRANCH_ROW_ID,
-            copy::ENGINE_BRANCH,
+            copy::COMMON_BRANCH,
             &branch_label,
             Vec::new(),
             &copy::ABOUT_REPOSITORY_BRANCH,
@@ -98,11 +98,11 @@ fn repository_rows(path: &Path, data: &RepositoryData) -> Vec<ManagedRow> {
         ));
     }
     rows.extend(data.remotes.iter().map(|remote| {
-        let fetch = action(copy::COMMAND_FETCH, ManagedCommand::Fetch(remote.name.clone()));
+        let fetch = action(copy::COMMON_FETCH, ManagedCommand::Fetch(remote.name.clone()));
         let push = match branch {
-            Some(_) => action(copy::COMMAND_PUSH, ManagedCommand::Push(remote.name.clone())),
+            Some(_) => action(copy::COMMON_PUSH, ManagedCommand::Push(remote.name.clone())),
             None => unavailable_action(
-                copy::COMMAND_PUSH,
+                copy::COMMON_PUSH,
                 ManagedCommand::Push(remote.name.clone()),
                 copy::COMMAND_NO_BRANCH_PUSH.as_str(),
             ),

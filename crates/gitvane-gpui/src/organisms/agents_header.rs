@@ -23,7 +23,7 @@ pub fn agent_mode_header(
         .py(px(theme::SPACE_8_PX))
         .border_b_1()
         .border_color(rgb(theme::palette().panel_border))
-        .child(section_title(copy::AGENT_RUNS_TITLE))
+        .child(section_title(copy::COMMON_AGENTS))
         .children(repository.map(meta_text))
         .child(div().flex_1());
     let ghost = |id: &'static str, label: &'static str, action: AgentRunAction| {
@@ -31,7 +31,7 @@ pub fn agent_mode_header(
     };
     let toolbar = toolbar.child(ghost(
         AGENT_MODE_FLOWS_ID,
-        copy::AGENT_RUNS_MODE_FLOWS.as_str(),
+        copy::COMMON_FLOWS.as_str(),
         AgentRunAction::SetMode(AgentsMode::Flows),
     ));
     if model.scope() == AgentsScope::AllRepositories {

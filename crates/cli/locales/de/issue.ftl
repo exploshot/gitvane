@@ -1,5 +1,4 @@
 issue-unknown-ssh-host = Warnung: keine Tracker-Zuordnung für --ssh-host { $host }; Hosts mit Zuordnung: { $known }
-issue-no-known-ssh-hosts = keine
 issue-token-env-missing = Die Umgebungsvariable mit dem Token des Issue-Trackers ist nicht verfügbar
 issue-connected = Issue-Tracker verbunden
 issue-connect-partial = Die Verbindung zum Issue-Tracker muss repariert werden

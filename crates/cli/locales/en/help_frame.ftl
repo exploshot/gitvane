@@ -10,7 +10,6 @@ help-print-help = Print help
 help-print-version = Print version
 help-print-subcommand = Print this message or the help of the given subcommand(s)
 help-subcommands = [subcommands:
-help-error = error:
 help-usage-multiple = the argument '%' cannot be used multiple times
 help-usage-conflict = the argument '%' cannot be used with '%'
 help-usage-conflicts = the argument '%' cannot be used with:

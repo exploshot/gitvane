@@ -68,7 +68,7 @@ pub fn image_sheet(preview: &ImagePreview) -> Div {
         id: ElementId::NamedInteger("image-sheet".into(), image.image.id()),
         inline: inline.into_any_element(),
         size,
-        title: copy::FULL_SIZE_IMAGE.into(),
+        title: copy::COMMON_IMAGE.into(),
         source: None,
         content: Rc::new(move |scale| image_canvas(&images, scale).into_any_element()),
         opens_on_click: true,
@@ -227,13 +227,13 @@ impl RenderOnce for ImageCompare {
                 .flex_1()
                 .min_h_0()
                 .child(side(
-                    copy::IMAGE_BEFORE.as_str(),
+                    copy::COMMON_BEFORE.as_str(),
                     self.before.as_ref(),
                     self.before_lfs.as_ref(),
                     lfs_download_id(&format!("{}-before", self.key)),
                 ))
                 .child(side(
-                    copy::IMAGE_AFTER.as_str(),
+                    copy::COMMON_AFTER.as_str(),
                     self.after.as_ref(),
                     self.after_lfs.as_ref(),
                     lfs_download_id(&format!("{}-after", self.key)),
@@ -268,7 +268,7 @@ impl RenderOnce for ImageCompare {
             inline: block.into_any_element(),
             content: Rc::new(move |scale| image_canvas(&images, scale).into_any_element()),
             size,
-            title: copy::FULL_SIZE_IMAGE.into(),
+            title: copy::COMMON_IMAGE.into(),
             source: None,
             opens_on_click: false,
             open_on_mount: false,

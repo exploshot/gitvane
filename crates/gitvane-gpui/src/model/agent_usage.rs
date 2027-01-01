@@ -20,8 +20,8 @@ const LIST_SEPARATOR: &str = ", ";
 const MIDNIGHT_GAP_HOURS: u32 = 1;
 
 pub const KIND_HEADERS: [::texts::Text; 6] = [
-    copy::AGENT_USAGE_COLUMN_KIND,
-    copy::AGENT_USAGE_RUNS,
+    copy::COMMON_KIND,
+    copy::COMMON_RUNS,
     copy::AGENT_USAGE_SUCCESS,
     copy::AGENT_USAGE_COLUMN_DURATION,
     copy::AGENT_USAGE_TOKENS,

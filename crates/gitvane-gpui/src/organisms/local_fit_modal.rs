@@ -43,7 +43,7 @@ pub fn local_fit_modal(
     modal(LOCAL_FIT_MODAL_SELECTOR, focus)
         .size(theme::FIT_MODAL_WIDTH_PX, theme::FIT_MODAL_HEIGHT_PX)
         .title(title)
-        .close(on_action, [LOCAL_FIT_CLOSE_ID, copy::FIT_CLOSE.as_str()], FitAction::Close)
+        .close(on_action, [LOCAL_FIT_CLOSE_ID, copy::COMMON_CLOSE.as_str()], FitAction::Close)
         .body(
             gpui_base::v_flex().flex_1().min_h_0().child(content).child(fit_help(&help, on_action)),
         )

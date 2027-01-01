@@ -75,7 +75,7 @@ impl QueueKind {
             Self::AgentNeedsYou => copy::QUEUE_LABEL_AGENT_NEEDS_YOU,
             Self::RemoteClosed => copy::QUEUE_LABEL_REMOTE,
             Self::PathMissing => copy::QUEUE_LABEL_MISSING,
-            Self::ReviewRequested => copy::QUEUE_LABEL_REVIEW,
+            Self::ReviewRequested => copy::COMMON_REVIEW_REQUESTED,
             Self::ChecksFailing => copy::QUEUE_LABEL_CHECKS,
             Self::MergeConflicts => copy::QUEUE_LABEL_CONFLICTS,
             Self::AgentFinished => copy::QUEUE_LABEL_AGENT,
@@ -124,10 +124,10 @@ impl QueueGroup {
 
     pub fn label(self) -> ::texts::Text {
         match self {
-            Self::All => copy::QUEUE_FILTER_ALL,
-            Self::Reviews => copy::QUEUE_FILTER_REVIEWS,
+            Self::All => copy::COMMON_ALL,
+            Self::Reviews => copy::COMMON_REVIEWS,
             Self::Plans => copy::QUEUE_FILTER_PLANS,
-            Self::Sync => copy::QUEUE_FILTER_SYNC,
+            Self::Sync => copy::COMMON_SYNC,
         }
     }
 
@@ -157,7 +157,7 @@ fn row_items(row: &RowView) -> Vec<QueueItem> {
                     QueueKind::MergeConflicts,
                     text,
                     age.clone(),
-                    copy::QUEUE_ACTION_REPOSITORY.to_owned(),
+                    copy::COMMON_OPEN_REPOSITORY.to_owned(),
                     QueueTarget::Repository(row.path.clone()),
                 )
             });
@@ -166,7 +166,7 @@ fn row_items(row: &RowView) -> Vec<QueueItem> {
                     QueueKind::BehindRemote,
                     copy::queue_behind_text(&summary.head, count),
                     age.clone(),
-                    copy::QUEUE_ACTION_REPOSITORY.to_owned(),
+                    copy::COMMON_OPEN_REPOSITORY.to_owned(),
                     QueueTarget::Repository(row.path.clone()),
                 )
             });
@@ -176,7 +176,7 @@ fn row_items(row: &RowView) -> Vec<QueueItem> {
             QueueKind::RemoteClosed,
             copy::REMOTE_CLOSED.to_owned(),
             None,
-            copy::QUEUE_ACTION_RECONNECT.to_owned(),
+            copy::COMMON_RECONNECT.to_owned(),
             QueueTarget::Reconnect(row.path.clone()),
         )],
         RowBody::Unavailable(message) if row.actions.primary == RecentAction::Relocate => {
@@ -200,7 +200,7 @@ pub fn review_item(count: usize) -> Option<QueueItem> {
     (count > 0).then(|| QueueItem {
         kind: QueueKind::ReviewRequested,
         text: copy::queue_review_text(count),
-        source: copy::QUEUE_SOURCE_PULL_REQUESTS.to_owned(),
+        source: copy::COMMON_PULL_REQUESTS.to_owned(),
         age: None,
         action: copy::QUEUE_ACTION_INBOX.to_owned(),
         target: QueueTarget::Inbox,
@@ -265,7 +265,7 @@ pub fn plan_items(state: &SourceState<Vec<MultiplanChoice>>) -> Vec<QueueItem> {
             Some(QueueItem {
                 kind: QueueKind::PlanNeedsYou,
                 text: copy::queue_plan_text(&choice.title, needs_you),
-                source: copy::ACTIVITY_PROGRAMMES.to_owned(),
+                source: copy::COMMON_PROGRAMMES.to_owned(),
                 age: None,
                 action: copy::QUEUE_ACTION_PLAN.to_owned(),
                 target: QueueTarget::Programme(choice.id.clone()),

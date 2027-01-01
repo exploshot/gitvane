@@ -143,8 +143,8 @@ fn removed_rows(space: &SpaceRow) -> impl Iterator<Item = AnyElement> {
 
 fn code_sharing_row(space: &SpaceRow, ready: bool, on_action: &Handler) -> AnyElement {
     let (state, on) = match space.code_index {
-        CodeSharing::Off => (copy::SPACE_CODE_INDEX_OFF, false),
-        CodeSharing::On => (copy::SPACE_CODE_INDEX_ON, true),
+        CodeSharing::Off => (copy::COMMON_OFF, false),
+        CodeSharing::On => (copy::COMMON_ON, true),
         CodeSharing::Unavailable => (copy::SPACE_CODE_INDEX_UNAVAILABLE, true),
     };
     let action = SpaceAction::ShareCodeIndex(space.space, !on);
@@ -233,7 +233,7 @@ fn device_group(
         | GitVaneConnectionState::Expired
         | GitVaneConnectionState::Cancelled => Some(control(
             copy::ACCOUNT_GITVANE_CONNECT.as_str(),
-            copy::SPACE_ACCOUNT_TITLE.as_str(),
+            copy::COMMON_GITVANE_ACCOUNT.as_str(),
             true,
             on_action,
             open,
@@ -242,15 +242,15 @@ fn device_group(
         | GitVaneConnectionState::Connected
         | GitVaneConnectionState::Revoked => Some(control(
             copy::SPACE_OPEN_ACCOUNTS.as_str(),
-            copy::SPACE_ACCOUNT_TITLE.as_str(),
+            copy::COMMON_GITVANE_ACCOUNT.as_str(),
             true,
             on_action,
             open,
         )),
     };
     let account_row = row(
-        copy::SPACE_ACCOUNT_TITLE.as_str(),
-        RowHeading::new(copy::SPACE_ACCOUNT_TITLE, &copy::ABOUT_ROW_SPACE_ACCOUNT),
+        copy::COMMON_GITVANE_ACCOUNT.as_str(),
+        RowHeading::new(copy::COMMON_GITVANE_ACCOUNT, &copy::ABOUT_ROW_SPACE_ACCOUNT),
         Some(muted_text(copy::gitvane_state_line(account)).into_any_element()),
         control,
     );
@@ -271,7 +271,7 @@ pub fn space_page(model: &SpacesModel, on_action: &Handler) -> Div {
     let Some(overview) = &model.overview else {
         let retry = !model.loading;
         return muted_row(copy::JOB_SPACE_LOADING.as_str()).child(control(
-            copy::SPACE_RETRY.as_str(),
+            copy::COMMON_TRY_AGAIN.as_str(),
             page.as_str(),
             retry,
             on_action,
@@ -317,7 +317,7 @@ pub fn space_link_offer(model: &SpacesModel, on_action: &Handler) -> AnyElement 
             let press = press(action_click(on_action, SpaceAction::Open(step)));
             return text_action(id, label, press).into_any_element();
         }
-        Err(LinkBlock::NoRepository) => copy::SETTINGS_NO_REPOSITORY,
+        Err(LinkBlock::NoRepository) => copy::COMMON_NO_REPOSITORY_OPEN,
         Err(LinkBlock::NoSpace) => copy::SPACE_NONE,
         Err(LinkBlock::Reading) => copy::JOB_SPACE_LINK_LOADING,
         Err(LinkBlock::Linked) => copy::SPACE_LINK_LINKED,
@@ -349,17 +349,17 @@ pub fn space_link_group(model: &SpacesModel, path: &str, on_action: &Handler) ->
             (copy::space_name(*space), about, vec![share, unlink])
         }
         RepositoryLink::Unlinked => (
-            copy::SPACE_LINK_GROUP.to_owned(),
+            copy::COMMON_TEAM_SPACE.to_owned(),
             &copy::ABOUT_SPACE_UNLINKED,
             vec![link, step(copy::SPACE_ALLOW_GIT.as_str(), true, unlink(true))],
         ),
         RepositoryLink::NotLinked => (
-            copy::SPACE_LINK_GROUP.to_owned(),
+            copy::COMMON_TEAM_SPACE.to_owned(),
             if linkable { &copy::ABOUT_SPACE_NOT_LINKED } else { &copy::ABOUT_SPACE_NEEDS_SPACE },
             vec![link],
         ),
     };
     let heading = RowHeading::new(title, about);
-    let row = row(copy::SPACE_LINK_GROUP.as_str(), heading, None, controls);
-    Some(settings_group(copy::SPACE_LINK_GROUP, None, [row]))
+    let row = row(copy::COMMON_TEAM_SPACE.as_str(), heading, None, controls);
+    Some(settings_group(copy::COMMON_TEAM_SPACE, None, [row]))
 }

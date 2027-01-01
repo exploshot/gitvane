@@ -150,7 +150,7 @@ fn connection_form(form: &AccountForm, on_action: &ActionHandler<AccountAction>)
         explained_select_row(
             ACCOUNT_KIND_ID,
             RowHeading::new(
-                if tracker { copy::ACCOUNT_SOURCE } else { copy::ACCOUNT_PROVIDER },
+                if tracker { copy::COMMON_SOURCE } else { copy::COMMON_PROVIDER },
                 &copy::ABOUT_ACCOUNT_KIND,
             ),
             form.kind_label(),
@@ -243,12 +243,12 @@ pub fn account_dialog(
     let title = match (editing, tracker) {
         (true, _) => copy::ACCOUNT_EDIT_TRACKER,
         (false, true) => copy::ACCOUNT_CONNECT_TRACKER,
-        (false, false) => copy::ACCOUNT_CONNECT,
+        (false, false) => copy::COMMON_CONNECT_ACCOUNT,
     };
     let submit_label = match (editing, form.text(AccountField::Token).trim().is_empty()) {
-        (true, true) => copy::ACCOUNT_SAVE_EDIT,
+        (true, true) => copy::COMMON_SAVE,
         (true, false) => copy::ACCOUNT_REPLACE_TOKEN,
-        (false, _) => copy::ACCOUNT_CONNECT_SUBMIT,
+        (false, _) => copy::COMMON_CONNECT,
     };
     let token_page = sign_in.is_none() || form.tab() == AccountTab::Token;
     let body = match sign_in.filter(|_| !tracker) {
@@ -260,7 +260,7 @@ pub fn account_dialog(
         .body(body)
         .cancel(
             on_action,
-            [ACCOUNT_CANCEL_ID, copy::CANCEL.as_str()],
+            [ACCOUNT_CANCEL_ID, copy::COMMON_CANCEL.as_str()],
             AccountAction::Close,
             button(
                 ButtonKind::Primary,
@@ -292,7 +292,7 @@ pub fn account_connect(
 ) -> Div {
     let add = open_button(
         ACCOUNT_OPEN_ID,
-        copy::ACCOUNT_CONNECT,
+        copy::COMMON_CONNECT_ACCOUNT,
         IntegrationKind::GitHub,
         focus,
         on_action,

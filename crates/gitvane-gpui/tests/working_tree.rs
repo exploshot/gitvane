@@ -437,7 +437,7 @@ fn a_typed_commit_message_is_asked_about_before_quit() {
     composer.set_active_text("half a message".into());
     drafts.keep("/repo".into(), &composer);
     let work = UnsavedWork::of_quit(drafts.holds_text_where(|_, _| true), Vec::new());
-    assert_eq!(work.names(), gitvane_gpui::copy::REVIEW_UNSENT_COMMIT_MESSAGE.as_str());
+    assert_eq!(work.names(), gitvane_gpui::copy::COMMON_COMMIT_MESSAGE.as_str());
 }
 
 #[test]

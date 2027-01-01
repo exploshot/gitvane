@@ -29,7 +29,7 @@ super::enum_metadata! {
             true,
             false,
             Self::Unstaged,
-            copy::ACTION_UNSTAGE.as_str(),
+            copy::COMMON_UNSTAGE.as_str(),
         ),
         Unstaged => (
             copy::GROUP_UNSTAGED.as_str(),
@@ -38,7 +38,7 @@ super::enum_metadata! {
             true,
             true,
             Self::Staged,
-            copy::ACTION_STAGE.as_str(),
+            copy::COMMON_STAGE.as_str(),
         ),
         Conflicted => (
             copy::GROUP_UNSTAGED.as_str(),
@@ -47,7 +47,7 @@ super::enum_metadata! {
             false,
             false,
             Self::Staged,
-            copy::ACTION_STAGE.as_str(),
+            copy::COMMON_STAGE.as_str(),
         ),
         Untracked => (
             copy::GROUP_UNTRACKED.as_str(),
@@ -56,7 +56,7 @@ super::enum_metadata! {
             true,
             true,
             Self::Staged,
-            copy::ACTION_STAGE.as_str(),
+            copy::COMMON_STAGE.as_str(),
         ),
     }
     label: &'static str = 0;

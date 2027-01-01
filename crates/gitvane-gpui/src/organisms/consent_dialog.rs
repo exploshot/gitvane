@@ -40,9 +40,9 @@ fn request_details(request: &RemoteDeploymentConsentRequest) -> Div {
             &copy::consent_destination(request.user(), request.host(), request.port()),
             !request.host_keys().is_empty(),
         ))))
-        .child(detail(copy::CONSENT_HOST.as_str(), request.host().to_owned()))
-        .children(request.user().map(|user| detail(copy::CONSENT_USER.as_str(), user.to_owned())))
-        .child(detail(copy::CONSENT_PORT.as_str(), request.port().to_string()))
+        .child(detail(copy::COMMON_HOST.as_str(), request.host().to_owned()))
+        .children(request.user().map(|user| detail(copy::COMMON_USER.as_str(), user.to_owned())))
+        .child(detail(copy::COMMON_PORT.as_str(), request.port().to_string()))
         .children(
             request
                 .host_keys()
@@ -67,7 +67,7 @@ fn request_details(request: &RemoteDeploymentConsentRequest) -> Div {
                 ),
                 detail(copy::CONSENT_PROTOCOL.as_str(), artifact.protocol_version.to_string()),
                 digest_detail((CONSENT_ARTIFACT_DIGEST_ID, index), &artifact.sha256),
-                detail(copy::CONSENT_SIZE.as_str(), copy::consent_bytes(artifact.byte_length)),
+                detail(copy::COMMON_SIZE.as_str(), copy::consent_bytes(artifact.byte_length)),
             ]
         }))
         .child(detail(copy::CONSENT_RESOURCES.as_str(), request.resources().len().to_string()))
@@ -75,7 +75,7 @@ fn request_details(request: &RemoteDeploymentConsentRequest) -> Div {
             [
                 detail(copy::CONSENT_RESOURCE_PREFIX.as_str(), resource.path.clone()),
                 digest_detail((CONSENT_RESOURCE_DIGEST_ID, index), &resource.sha256),
-                detail(copy::CONSENT_SIZE.as_str(), copy::consent_bytes(resource.byte_length)),
+                detail(copy::COMMON_SIZE.as_str(), copy::consent_bytes(resource.byte_length)),
             ]
         }))
         .child(detail(copy::CONSENT_STAGING.as_str(), request.remote_staging_path().to_owned()))
@@ -133,7 +133,7 @@ pub fn consent_dialog(
             button(
                 ButtonKind::Primary,
                 CONSENT_APPROVE_ID,
-                copy::CONSENT_APPROVE,
+                copy::COMMON_APPROVE,
                 press_if(approvable, move |event, window, cx| on_approve(event, window, cx)),
             ),
         ))

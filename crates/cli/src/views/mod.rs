@@ -145,7 +145,7 @@ pub fn error(code: &str, class: ErrorClass, message: &str) -> String {
         Language::English => format!("{ERROR_PREFIX}{}\n", sanitize(message)),
         Language::German => format!(
             "{} {}\n{COLUMN_GAP}{}\n",
-            copy::ERROR_LEAD,
+            copy::COMMON_ERROR,
             error_note(code, class, message),
             sanitize(message)
         ),
@@ -153,7 +153,7 @@ pub fn error(code: &str, class: ErrorClass, message: &str) -> String {
 }
 
 pub fn told(sentence: &str) -> String {
-    format!("{} {}\n", copy::ERROR_LEAD, sanitize(sentence))
+    format!("{} {}\n", copy::COMMON_ERROR, sanitize(sentence))
 }
 
 pub fn render_table<const C: usize>(

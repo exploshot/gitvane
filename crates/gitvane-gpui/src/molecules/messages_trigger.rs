@@ -40,7 +40,7 @@ pub fn messages_trigger(
             .child(div().debug_selector(|| FOOTER_WARNING_ICON_SELECTOR.to_owned()).child(
                 icon_sized(IconName::TriangleAlert, IconSize::Tiny, theme::palette().text_muted),
             ))
-            .child(copy::MESSAGES_TITLE)
+            .child(copy::COMMON_MESSAGES)
             .children(props.unread.into_iter().filter(|(_, count)| *count > 0).map(
                 |(severity, count)| {
                     div()

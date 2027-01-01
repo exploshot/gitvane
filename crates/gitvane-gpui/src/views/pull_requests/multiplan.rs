@@ -527,7 +527,7 @@ impl PullRequestPanel {
         let stacks = async move { available_stacks(listing.await?) };
         let generation = self.multiplan_generation;
         self.spawn_multiplan(
-            copy::JOB_LOADING_MULTIPLAN_STACKS,
+            copy::COMMON_LOADING_STACKS,
             copy::MULTIPLAN_STACKS_FAILED,
             generation,
             stacks,
@@ -662,7 +662,9 @@ impl PullRequestPanel {
                         panel.send_multiplan_read(request, cx);
                         cx.emit(MultiplanReviewRequested(target));
                     }
-                    Err(error) => panel.report_error(copy::MULTIPLAN_OPEN_PR_FAILED, &error, cx),
+                    Err(error) => {
+                        panel.report_error(copy::COMMON_COULD_NOT_OPEN_THE_PULL_REQUEST, &error, cx)
+                    }
                 }
             },
         );
@@ -860,7 +862,7 @@ impl PullRequestPanel {
 
     fn offer_undo(&mut self, id: String, revision: i64, cx: &mut Context<Self>) {
         let view = cx.weak_entity();
-        let action = ToastAction::new(copy::UNDO_REMOVE, move |_, cx| {
+        let action = ToastAction::new(copy::COMMON_UNDO, move |_, cx| {
             let (view, id) = (view.clone(), id.clone());
             cx.defer(move |cx| {
                 if let Some(panel) = view.upgrade() {
@@ -1011,13 +1013,15 @@ impl PullRequestPanel {
                 cx.notify();
                 return;
             }
-            Err(error) => return self.report_error(copy::MULTIPLAN_OPEN_PR_FAILED, &error, cx),
+            Err(error) => {
+                return self.report_error(copy::COMMON_COULD_NOT_OPEN_THE_PULL_REQUEST, &error, cx);
+            }
         }
         let runtime = self.runtime.clone();
         let draft = self.multiplan.draft_pr();
         self.run_multiplan_action(
             copy::JOB_OPENING_MULTIPLAN_PR,
-            copy::MULTIPLAN_OPEN_PR_FAILED,
+            copy::COMMON_COULD_NOT_OPEN_THE_PULL_REQUEST,
             async move {
                 let opening = runtime.open_multiplan_pull_request(
                     target.multiplan_id.clone(),
@@ -1311,7 +1315,9 @@ impl PullRequestPanel {
                     cx.notify();
                 }
             }
-            Err(error) => panel.report_error(copy::SETTINGS_WRITE_FAILED, &error, cx),
+            Err(error) => {
+                panel.report_error(copy::COMMON_THE_SETTING_COULD_NOT_BE_SAVED, &error, cx)
+            }
         });
     }
 

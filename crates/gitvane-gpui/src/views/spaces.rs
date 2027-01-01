@@ -465,7 +465,7 @@ impl SpacesView {
 
     fn outcome_offer(space: SpaceId, outcome: &AdminOutcome) -> Offer {
         match outcome.access_pending.is_some() || !outcome.held.is_empty() {
-            true => (copy::SPACE_RETRY.as_str(), SpaceAction::Sync(space)),
+            true => (copy::COMMON_TRY_AGAIN.as_str(), SpaceAction::Sync(space)),
             false => {
                 (copy::SPACE_OPEN_PAGE.as_str(), SpaceAction::OpenSettings(ManagedPage::TeamSpace))
             }
@@ -554,12 +554,12 @@ impl SpacesView {
             Some(RelaySpaceError::OwnerMakesRoom) => (
                 copy::space_line(space, copy::SPACE_FULL.as_str()),
                 copy::SPACE_FULL_STEP.to_owned(),
-                (copy::SPACE_RETRY.as_str(), SpaceAction::Sync(space)),
+                (copy::COMMON_TRY_AGAIN.as_str(), SpaceAction::Sync(space)),
             ),
             _ => (
                 copy::space_line(space, copy::SPACE_SYNC_FAILED.as_str()),
                 error.to_string(),
-                (copy::SPACE_RETRY.as_str(), SpaceAction::Sync(space)),
+                (copy::COMMON_TRY_AGAIN.as_str(), SpaceAction::Sync(space)),
             ),
         };
         self.report(MessageSeverity::Error, summary, detail, offer, cx);

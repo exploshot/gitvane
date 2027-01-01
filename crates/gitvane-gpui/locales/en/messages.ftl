@@ -1,4 +1,3 @@
-messages-title = Messages
 messages-empty = No messages
 toast-details = Technical details
 reason-in-details = GitVane could not do this. The technical details say why.
@@ -60,9 +59,7 @@ markdown-link-open-failed = Could not open the link
 automatic-fetch-question = Fetch {$repository} / {$remote} automatically?
 remote-fetched-by-hand = {$address} (fetched only by hand)
 automatic-fetch-refused = Automatic fetch skips {$repository} / {$remote}. You can still fetch it by hand.
-toast-more = +{$count} more
 toast-dismiss = Dismiss notification
-relocate-prompt = Locate repository
 dismiss-message = Dismiss message
 messages-fetch-by-hand = Fetch this remote by hand to continue.
 messages-check-host-key = Open the technical details and check the host key as described there.

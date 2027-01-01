@@ -444,7 +444,7 @@ impl DashboardView {
     }
 
     pub fn pick_and_open(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(directory_options(copy::OPEN_REPOSITORY));
+        let picked = cx.prompt_for_paths(directory_options(copy::COMMON_OPEN_REPOSITORY));
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -729,7 +729,7 @@ impl DashboardView {
     }
 
     pub(super) fn relocate_row(&mut self, path: String, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(directory_options(copy::RELOCATE_PROMPT));
+        let picked = cx.prompt_for_paths(directory_options(copy::COMMON_LOCATE_REPOSITORY));
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -1001,7 +1001,7 @@ fn undo_action(
     removed: RecentRepositoryEntry,
     repin: bool,
 ) -> ToastAction {
-    ToastAction::new(copy::UNDO_REMOVE, move |_, cx| {
+    ToastAction::new(copy::COMMON_UNDO, move |_, cx| {
         let entry = removed.clone();
         if view.update(cx, |view, cx| view.restore_removed(entry, repin, cx)).is_err() {
             let messages = messages.clone();

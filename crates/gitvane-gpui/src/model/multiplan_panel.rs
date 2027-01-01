@@ -90,7 +90,7 @@ pub enum RepositoryAction {
 impl RepositoryAction {
     pub fn label(&self) -> ::texts::Text {
         match self {
-            Self::Open(_) => copy::MULTIPLAN_REPOSITORY_OPEN_ACTION,
+            Self::Open(_) => copy::COMMON_OPEN_REPOSITORY,
             Self::Clone => copy::MULTIPLAN_REPOSITORY_CLONE_ACTION,
         }
     }
@@ -168,9 +168,7 @@ pub(super) fn repository_notice(pr: &MultiplanPr) -> Option<MultiplanRepositoryN
         MultiplanRepositoryState::Unavailable { reason } => (
             match reason {
                 RepositoryUnavailableReason::Missing => copy::MULTIPLAN_REPOSITORY_MISSING,
-                RepositoryUnavailableReason::InvalidRepository => {
-                    copy::MULTIPLAN_REPOSITORY_INVALID
-                }
+                RepositoryUnavailableReason::InvalidRepository => copy::COMMON_NOT_A_REPOSITORY,
                 RepositoryUnavailableReason::PermissionDenied => copy::MULTIPLAN_REPOSITORY_DENIED,
             },
             open(),
@@ -192,19 +190,19 @@ fn location_label(location: MultiplanVerifyLocation) -> ::texts::Text {
 
 fn outcome_pill(outcome: MultiplanVerifyOutcome) -> PillView {
     let (label, tone) = match outcome {
-        MultiplanVerifyOutcome::Planned => (copy::MULTIPLAN_OUTCOME_PLANNED, BadgeTone::Neutral),
-        MultiplanVerifyOutcome::Running => (copy::MULTIPLAN_OUTCOME_RUNNING, BadgeTone::Accent),
-        MultiplanVerifyOutcome::Passed => (copy::MULTIPLAN_OUTCOME_PASSED, BadgeTone::Success),
-        MultiplanVerifyOutcome::Failed => (copy::MULTIPLAN_OUTCOME_FAILED, BadgeTone::Danger),
+        MultiplanVerifyOutcome::Planned => (copy::COMMON_PLANNED, BadgeTone::Neutral),
+        MultiplanVerifyOutcome::Running => (copy::COMMON_RUNNING, BadgeTone::Accent),
+        MultiplanVerifyOutcome::Passed => (copy::COMMON_PASSED, BadgeTone::Success),
+        MultiplanVerifyOutcome::Failed => (copy::COMMON_FAILED, BadgeTone::Danger),
     };
     PillView::new(label, tone)
 }
 
 fn step_view(step: &MultiplanStep) -> MultiplanCheckView {
     let outcome = if step.done {
-        PillView::new(copy::MULTIPLAN_STEP_DONE, BadgeTone::Success)
+        PillView::new(copy::COMMON_DONE, BadgeTone::Success)
     } else {
-        PillView::new(copy::MULTIPLAN_OUTCOME_PLANNED, BadgeTone::Neutral)
+        PillView::new(copy::COMMON_PLANNED, BadgeTone::Neutral)
     };
     MultiplanCheckView {
         label: step.label.clone(),
@@ -217,11 +215,9 @@ fn step_view(step: &MultiplanStep) -> MultiplanCheckView {
 fn state_pill(state: MultiplanQuestionState) -> PillView {
     let (label, tone) = match state {
         MultiplanQuestionState::Open | MultiplanQuestionState::Withdrawn => {
-            (copy::MULTIPLAN_QUESTION_OPEN, BadgeTone::Accent)
+            (copy::COMMON_OPEN, BadgeTone::Accent)
         }
-        MultiplanQuestionState::Suggested => {
-            (copy::MULTIPLAN_QUESTION_SUGGESTED, BadgeTone::Warning)
-        }
+        MultiplanQuestionState::Suggested => (copy::COMMON_SUGGESTED, BadgeTone::Warning),
         MultiplanQuestionState::Answered => (copy::MULTIPLAN_QUESTION_ANSWERED, BadgeTone::Success),
     };
     PillView::new(label, tone)

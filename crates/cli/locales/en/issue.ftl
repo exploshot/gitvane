@@ -1,5 +1,4 @@
 issue-unknown-ssh-host = warning: no tracker binding for --ssh-host { $host }; hosts with bindings: { $known }
-issue-no-known-ssh-hosts = none
 issue-token-env-missing = issue tracker token environment variable is unavailable
 issue-connected = Issue tracker connected
 issue-connect-partial = Issue tracker connection requires repair

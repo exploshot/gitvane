@@ -725,7 +725,7 @@ impl RepositoryView {
                     match outcome {
                         Ok(()) => view.reload_pull_request_views(cx),
                         Err(error) => {
-                            view.report_operation_error(copy::SAVED_DELETE_FAILED, &error, cx)
+                            view.report_operation_error(copy::COMMON_COULD_NOT_DELETE, &error, cx)
                         }
                     }
                 });

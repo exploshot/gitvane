@@ -231,7 +231,7 @@ fn seeded_accounts() -> SavedAccounts {
 fn exposed_text(row: &ManagedRow) -> String {
     let detail = match &row.detail {
         ManagedDetail::Text(text) => text.clone(),
-        ManagedDetail::Unset => copy::VALUE_UNSET.to_owned(),
+        ManagedDetail::Unset => copy::COMMON_NOT_SET.to_owned(),
     };
     let actions: Vec<String> =
         row.actions.iter().map(|action| format!("{} {:?}", action.label, action.command)).collect();

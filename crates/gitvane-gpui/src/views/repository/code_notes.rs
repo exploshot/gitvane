@@ -58,7 +58,7 @@ impl RepositoryView {
         let loading = self.runtime.code_notes(checkout, self.code_notes.model.identity());
         self.spawn_single_flight(
             LoadKind::CodeNotes,
-            copy::JOB_LOADING_CODE_NOTES,
+            copy::COMMON_LOADING_NOTES,
             loading,
             cx,
             move |view, outcome, cx| {

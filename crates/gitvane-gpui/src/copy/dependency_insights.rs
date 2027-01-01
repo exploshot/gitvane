@@ -1,8 +1,8 @@
 use super::{
-    DEPENDENCY_NO_ADVISORIES, DEPENDENCY_POLICY_ACCEPT_RISK, DEPENDENCY_POLICY_HINT_READY,
-    DEPENDENCY_POLICY_KIND_DEFER, DEPENDENCY_POLICY_KIND_SKIP, DEPENDENCY_POLICY_KIND_STAY,
-    DEPENDENCY_POLICY_KIND_WAIVER, DEPENDENCY_RANGE_FIXED, DEPENDENCY_RANGE_LAST_AFFECTED,
-    DEPENDENCY_RANGE_LIMIT, DEPENDENCY_UNKNOWN,
+    COMMON_DEFER, COMMON_SKIP, DEPENDENCY_NO_ADVISORIES, DEPENDENCY_POLICY_ACCEPT_RISK,
+    DEPENDENCY_POLICY_HINT_READY, DEPENDENCY_POLICY_KIND_STAY, DEPENDENCY_POLICY_KIND_WAIVER,
+    DEPENDENCY_RANGE_FIXED, DEPENDENCY_RANGE_LAST_AFFECTED, DEPENDENCY_RANGE_LIMIT,
+    DEPENDENCY_UNKNOWN,
 };
 
 use crate::symbols::{ARROW, DOT_SEPARATOR};
@@ -108,10 +108,8 @@ pub fn dependency_policy_action(
     latest: &str,
 ) -> String {
     match kind {
-        shared_types::PolicyKind::Defer => {
-            super::dependency_defer_for(DEPENDENCY_POLICY_KIND_DEFER, latest)
-        }
-        shared_types::PolicyKind::Skip => format!("{DEPENDENCY_POLICY_KIND_SKIP} {latest}"),
+        shared_types::PolicyKind::Defer => super::dependency_defer_for(COMMON_DEFER, latest),
+        shared_types::PolicyKind::Skip => format!("{COMMON_SKIP} {latest}"),
         shared_types::PolicyKind::Stay => {
             let series = match current.split('.').collect::<Vec<_>>().as_slice() {
                 ["0", minor, ..] => format!("0.{minor}.x"),
@@ -125,8 +123,8 @@ pub fn dependency_policy_action(
 }
 pub fn dependency_policy_kind_label(kind: shared_types::PolicyKind) -> ::texts::Text {
     match kind {
-        shared_types::PolicyKind::Defer => DEPENDENCY_POLICY_KIND_DEFER,
-        shared_types::PolicyKind::Skip => DEPENDENCY_POLICY_KIND_SKIP,
+        shared_types::PolicyKind::Defer => COMMON_DEFER,
+        shared_types::PolicyKind::Skip => COMMON_SKIP,
         shared_types::PolicyKind::Stay => DEPENDENCY_POLICY_KIND_STAY,
         shared_types::PolicyKind::Waiver => DEPENDENCY_POLICY_KIND_WAIVER,
     }

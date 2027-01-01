@@ -1,4 +1,3 @@
-release-close = Schließen
 release-from = Von Tag
 release-to = Bis Tag
 release-build = Release Notes erstellen

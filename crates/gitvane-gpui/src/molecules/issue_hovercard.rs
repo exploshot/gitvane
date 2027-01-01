@@ -93,8 +93,8 @@ pub fn issue_hovercard(
         CardTarget::Issue
         | CardTarget::PullRequest(_)
         | CardTarget::Reference(_)
-        | CardTarget::Commit { .. } => copy::ISSUE_OPEN.as_str(),
-        CardTarget::Link(_) => copy::REPO_PR_OPEN_BROWSER.as_str(),
+        | CardTarget::Commit { .. } => copy::COMMON_OPEN_OEFFNEN.as_str(),
+        CardTarget::Link(_) => copy::COMMON_OPEN_IN_BROWSER.as_str(),
     };
     hovercard_frame(
         ISSUE_CARD_SELECTOR,
@@ -253,7 +253,7 @@ impl RenderOnce for RelationLine {
         let menu = self.on_browser.filter(|_| *state.read(cx)).map(|browser| {
             menu_row(
                 (self.id.clone(), "browser"),
-                copy::REPO_PR_OPEN_BROWSER,
+                copy::COMMON_OPEN_IN_BROWSER,
                 false,
                 press(move |_, _, cx| {
                     pick.update(cx, |open, cx| {
@@ -384,7 +384,7 @@ fn linked_issues_section(
                 }
             }
             let label = if expanded {
-                copy::SHOW_FEWER.to_owned()
+                copy::COMMON_SHOW_FEWER.to_owned()
             } else {
                 copy::issue_linked_folded(resolved.len())
             };
@@ -503,15 +503,15 @@ pub fn issue_detail_content(
     }
     .children(
         [
-            (copy::ISSUES_COLUMN_ASSIGNEE, Some(people)),
+            (copy::COMMON_ASSIGNEE, Some(people)),
             (copy::ISSUE_FIELD_REPORTER, reporter),
-            (copy::ISSUES_COLUMN_PRIORITY, issue.priority.as_ref().map(|field| field.name.clone())),
+            (copy::COMMON_PRIORITY, issue.priority.as_ref().map(|field| field.name.clone())),
             (
                 copy::TRIAGE_POINTS,
                 jira.and_then(|jira| jira.story_points.clone())
                     .or_else(|| shows_points.then(|| symbols::STATS_UNAVAILABLE.to_owned())),
             ),
-            (copy::ISSUE_LABELS, (!labels.is_empty()).then_some(labels)),
+            (copy::COMMON_LABELS, (!labels.is_empty()).then_some(labels)),
         ]
         .into_iter()
         .filter_map(|(label, value)| Some(property(label, value?, compact))),
@@ -549,12 +549,12 @@ pub fn issue_detail_content(
     };
     let description_section = match description {
         Some(text) => Some(section(
-            copy::TRIAGE_DESCRIPTION.as_str(),
+            copy::COMMON_DESCRIPTION.as_str(),
             None,
             div().child(markdown("detail-description".into(), text.clone().into())),
         )),
         None if description_loading => Some(section(
-            copy::TRIAGE_DESCRIPTION.as_str(),
+            copy::COMMON_DESCRIPTION.as_str(),
             None,
             skeleton_block(&[
                 theme::ISSUE_CARD_SKELETON_LONG,
@@ -587,13 +587,13 @@ pub fn issue_detail_content(
                 &mut markdown,
                 on_action,
             )
-            .map(|(switch, body)| section(copy::TRIAGE_COMMENTS.as_str(), switch, body)),
+            .map(|(switch, body)| section(copy::COMMON_COMMENTS.as_str(), switch, body)),
         )
         .children(
             details.filter(|details| details.partial).map(|_| muted_text(copy::TRIAGE_PARTIAL)),
         );
     let side = layout::column(layout::NORMAL)
-        .child(section(copy::TRIAGE_DETAILS.as_str(), None, fields))
+        .child(section(copy::COMMON_DETAILS.as_str(), None, fields))
         .children(development.map(|body| section(copy::JIRA_DEVELOPMENT.as_str(), None, body)));
     let late = layout::column(layout::NORMAL)
         .children(

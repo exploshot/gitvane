@@ -14,7 +14,7 @@ use team_docs::{DeviceId, RecordChange, SpaceId};
 use workspace_runtime::space_admin::{AccessCut, AdminOutcome, Removal};
 use workspace_runtime::space_replica::{PullOutcome, TakenVersion};
 
-use super::CANCEL;
+use super::COMMON_CANCEL;
 use crate::model::{SpaceState, SpaceStep};
 
 const SHORT_ID_CHARS: usize = 8;
@@ -38,7 +38,7 @@ fn step(title: &'static str, submit: &'static str) -> SpaceStepText {
     SpaceStepText {
         title,
         text: String::new(),
-        cancel: CANCEL.as_str(),
+        cancel: COMMON_CANCEL.as_str(),
         submit,
         shown: "",
         field: None,
@@ -106,12 +106,12 @@ pub fn space_step(of: &SpaceStep) -> SpaceStepText {
                 .shown(super::SPACE_NEW_DEVICE_FINGERPRINT.as_str())
                 .confirm(super::SPACE_COMPARED.as_str())
         }
-        SpaceStep::Admitted { .. } => step(SPACE_ADD_DEVICE.as_str(), super::SPACE_DONE.as_str())
+        SpaceStep::Admitted { .. } => step(SPACE_ADD_DEVICE.as_str(), super::COMMON_DONE.as_str())
             .text(super::SPACE_ADMITTED_TEXT.as_str())
             .shown(super::SPACE_ADMISSION_CODE_ONCE.as_str()),
         SpaceStep::RecoveryCode { forced, .. } => SpaceStepText {
             cancel: super::SPACE_NO_NEW_CODE.as_str(),
-            ..step(SPACE_NEW_RECOVERY.as_str(), super::SPACE_DONE.as_str())
+            ..step(SPACE_NEW_RECOVERY.as_str(), super::COMMON_DONE.as_str())
         }
         .text(match *forced {
             true => format!(
@@ -237,7 +237,7 @@ pub fn space_seat_same_member(label: &str, device: DeviceId) -> String {
 
 pub fn space_state_label(state: SpaceState) -> &'static str {
     match state {
-        SpaceState::Waiting => super::SPACE_STATE_WAITING.as_str(),
+        SpaceState::Waiting => super::COMMON_WAITING.as_str(),
         SpaceState::Synced => super::SPACE_STATE_SYNCED.as_str(),
         SpaceState::Busy => super::SPACE_STATE_BUSY.as_str(),
         SpaceState::Failed => super::SPACE_STATE_FAILED.as_str(),
@@ -247,7 +247,7 @@ pub fn space_state_label(state: SpaceState) -> &'static str {
 pub fn space_role_label(role: SpaceRole) -> &'static str {
     match role {
         SpaceRole::Admin => "Admin",
-        SpaceRole::Writer => super::SPACE_ROLE_MEMBER.as_str(),
+        SpaceRole::Writer => super::COMMON_MEMBER.as_str(),
         SpaceRole::Recovery => super::SPACE_ROLE_RECOVERY.as_str(),
     }
 }

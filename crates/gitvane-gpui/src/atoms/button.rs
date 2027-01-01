@@ -82,7 +82,7 @@ pub fn refresh_button(
     id: impl Into<ElementId>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    secondary_button(id, crate::copy::REFRESH.as_str(), on_click)
+    secondary_button(id, crate::copy::COMMON_REFRESH.as_str(), on_click)
 }
 
 pub fn text_action(

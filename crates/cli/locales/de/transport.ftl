@@ -1,15 +1,9 @@
-transport-header-ref = REF
-transport-header-old = ALT
-transport-header-new = NEU
 transport-no-updates = Nichts Neues.
 transport-fetched = Von { $remote } gefetcht
 transport-pushed = Gepusht
-transport-header-remote = REMOTE
-transport-header-branch = BRANCH
 transport-header-local = LOKAL
 transport-header-old-remote-oid = ALTE_REMOTE_OID
 transport-header-remote-oid = REMOTE_OID
-transport-none = (keine)
 transport-worktree-note = lokale Ref { $source } bei { $oid } gepusht; dieser Worktree steht auf { $head } bei { $head_oid }
 transport-worktree-hint = Tipp: gv push { $remote } { $head }:{ $destination }
 transport-deleted-branch = Remote-Branch gelöscht

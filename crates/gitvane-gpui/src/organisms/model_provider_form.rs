@@ -77,7 +77,7 @@ fn antigravity_terms(sign_in: bool, on_action: &ActionHandler<ModelFormAction>) 
         MODEL_TERMS_CONFIRMATION,
         &text,
         &ConsequenceView::none(),
-        (ButtonKind::Primary, copy::CANCEL.as_str(), None),
+        (ButtonKind::Primary, copy::COMMON_CANCEL.as_str(), None),
         true,
         Box::new(action_click(on_action, ModelFormAction::Submit)),
         Box::new(action_click(on_action, ModelFormAction::Cancel)),
@@ -143,7 +143,7 @@ pub fn model_provider_dialog(
             )
             .cancel(
                 on_action,
-                [MODEL_CANCEL_ID, copy::CANCEL.as_str()],
+                [MODEL_CANCEL_ID, copy::COMMON_CANCEL.as_str()],
                 ModelFormAction::Cancel,
                 button(
                     ButtonKind::Primary,

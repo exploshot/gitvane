@@ -12,6 +12,6 @@ pub fn render(remotes: &[RemoteEntry]) -> String {
         .iter()
         .map(|remote| [sanitize(&remote.name), sanitize(&remote.sanitized_url)])
         .collect();
-    let headers = [copy::REMOTE_HEADER_NAME.as_str(), copy::REMOTE_HEADER_URL.as_str()];
+    let headers = [copy::COMMON_NAME.as_str(), copy::REMOTE_HEADER_URL.as_str()];
     render_table(&copy::REMOTE_TITLE, headers, rows)
 }

@@ -23,22 +23,22 @@ super::enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum IntegrationKind {
         GitHub => (
-            copy::ACCOUNT_GITHUB.as_str(),
+            copy::COMMON_GITHUB.as_str(),
             IntegrationTarget::Provider(ProviderKind::GitHub),
             &AccountField::PROVIDER,
         ),
         GitLab => (
-            copy::ACCOUNT_GITLAB.as_str(),
+            copy::COMMON_GITLAB.as_str(),
             IntegrationTarget::Provider(ProviderKind::GitLab),
             &AccountField::PROVIDER,
         ),
         Forgejo => (
-            copy::ACCOUNT_FORGEJO.as_str(),
+            copy::COMMON_FORGEJO.as_str(),
             IntegrationTarget::Provider(ProviderKind::Forgejo),
             &AccountField::PROVIDER,
         ),
         YouTrack => (
-            copy::ACCOUNT_YOUTRACK.as_str(),
+            copy::COMMON_YOUTRACK.as_str(),
             IntegrationTarget::Tracker(TrackerSource::YouTrack),
             &AccountField::YOUTRACK,
         ),
@@ -131,7 +131,7 @@ pub const ACCOUNT_TABS: [AccountTab; 2] = [AccountTab::SignIn, AccountTab::Token
 
 pub fn account_tab_text(tab: AccountTab) -> ::texts::Text {
     match tab {
-        AccountTab::SignIn => copy::MODEL_ACTION_SIGN_IN,
+        AccountTab::SignIn => copy::COMMON_SIGN_IN,
         AccountTab::Token => copy::ACCOUNT_TAB_TOKEN,
     }
 }
@@ -190,7 +190,7 @@ super::enum_metadata! {
         Proxy => (copy::ACCOUNT_PROXY.as_str(), copy::ACCOUNT_PROXY_PLACEHOLDER.as_str()),
         TrustedRoot => (copy::ACCOUNT_TRUSTED_ROOT.as_str(), copy::ACCOUNT_TRUSTED_ROOT_PLACEHOLDER.as_str()),
         BaseUrl => (copy::ACCOUNT_BASE_URL.as_str(), symbols::ACCOUNT_BASE_URL_PLACEHOLDER),
-        Email => (copy::ACCOUNT_EMAIL.as_str(), copy::ACCOUNT_EMAIL_PLACEHOLDER.as_str()),
+        Email => (copy::ACCOUNT_EMAIL.as_str(), copy::COMMON_YOU_EXAMPLE_COM.as_str()),
         Label => (copy::ACCOUNT_LABEL.as_str(), copy::ACCOUNT_LABEL_PLACEHOLDER.as_str()),
     }
     label: &'static str = 0;

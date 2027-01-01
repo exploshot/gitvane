@@ -55,11 +55,11 @@ impl DeltaKind {
 
     pub fn label(self) -> ::texts::Text {
         match self {
-            Self::Added => copy::DEPENDENCY_DELTA_ADDED,
-            Self::Removed => copy::DEPENDENCY_DELTA_REMOVED,
+            Self::Added => copy::COMMON_ADDED,
+            Self::Removed => copy::COMMON_REMOVED,
             Self::Upgraded => copy::DEPENDENCY_DELTA_UPGRADED,
             Self::Downgraded => copy::DEPENDENCY_DELTA_DOWNGRADED,
-            Self::Changed => copy::DEPENDENCY_DELTA_CHANGED,
+            Self::Changed => copy::COMMON_CHANGED,
         }
     }
 
@@ -314,8 +314,8 @@ fn version_lines(version: Option<&str>) -> Vec<String> {
 pub fn delta_detail(entry: &ClassifiedDelta) -> DependencyDeltaDetailView {
     let delta = &entry.delta;
     let mut blocks = vec![
-        (copy::DEPENDENCY_REF_BASE_LABEL.as_str(), version_lines(delta.from.as_deref())),
-        (copy::DEPENDENCY_REF_HEAD_LABEL.as_str(), version_lines(delta.to.as_deref())),
+        (copy::COMMON_BASE.as_str(), version_lines(delta.from.as_deref())),
+        (copy::COMMON_HEAD.as_str(), version_lines(delta.to.as_deref())),
     ];
     if !delta.introduced.is_empty() {
         blocks.push((

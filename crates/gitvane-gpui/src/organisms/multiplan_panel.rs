@@ -89,24 +89,14 @@ fn question(
             copy::MULTIPLAN_ANSWER_ACTION.as_str(),
             QuestionAction::Answer,
         ),
-        (
-            reopen,
-            MULTIPLAN_REOPEN_ID,
-            copy::MULTIPLAN_REOPEN_ACTION.as_str(),
-            QuestionAction::Reopen,
-        ),
+        (reopen, MULTIPLAN_REOPEN_ID, copy::COMMON_REOPEN.as_str(), QuestionAction::Reopen),
         (
             resolve,
             MULTIPLAN_ACCEPT_ID,
             copy::MULTIPLAN_ACCEPT_ACTION.as_str(),
             QuestionAction::Accept,
         ),
-        (
-            resolve,
-            MULTIPLAN_DISMISS_ID,
-            copy::MULTIPLAN_DISMISS_ACTION.as_str(),
-            QuestionAction::Dismiss,
-        ),
+        (resolve, MULTIPLAN_DISMISS_ID, copy::COMMON_DISMISS.as_str(), QuestionAction::Dismiss),
     ];
     layout::column(layout::COMPACT)
         .child(
@@ -168,7 +158,7 @@ fn ask_form(
         .child(field(
             MULTIPLAN_ASK_PROMPT_ID,
             &ask.prompt,
-            copy::MULTIPLAN_ASK_PROMPT_PLACEHOLDER.as_str(),
+            copy::COMMON_QUESTION.as_str(),
             AskField::Prompt,
         ))
         .child(
@@ -302,7 +292,7 @@ fn state_body(
         MultiplanDetailState::Running => column.child(muted_text(copy::MULTIPLAN_RUNNING)),
     };
     let start_label = match state {
-        MultiplanDetailState::Verify => copy::MULTIPLAN_RERUN_ACTION,
+        MultiplanDetailState::Verify => copy::COMMON_RE_RUN,
         _ => copy::MULTIPLAN_START_ACTION,
     };
     let startable = approval.can_start && state != MultiplanDetailState::Approval;
@@ -314,7 +304,7 @@ fn state_body(
             .children(approval.can_open_pr.then(|| {
                 inline_row()
                     .child(toggle(MULTIPLAN_DRAFT_ID, draft_pr, Some(on_toggle_draft_pr)))
-                    .child(muted_text(copy::NEW_PR_DRAFT))
+                    .child(muted_text(copy::COMMON_DRAFT))
             }))
             .children(approval.can_open_pr.then(|| {
                 button(
@@ -322,7 +312,7 @@ fn state_body(
                     MULTIPLAN_OPEN_PR_ID,
                     match approval.open_pr_armed {
                         true => copy::MULTIPLAN_OPEN_PR_CONFIRM_ACTION,
-                        false => copy::MULTIPLAN_OPEN_PR_ACTION,
+                        false => copy::COMMON_OPEN_PULL_REQUEST,
                     },
                     Some(on_open_pr),
                 )
@@ -331,7 +321,7 @@ fn state_body(
                 ButtonKind::Ghost,
                 MULTIPLAN_ASK_ID,
                 match panel.ask {
-                    Some(_) => copy::CANCEL.as_str(),
+                    Some(_) => copy::COMMON_CANCEL.as_str(),
                     None => copy::MULTIPLAN_ASK_ACTION.as_str(),
                 },
                 press_if(panel.can_ask, on_ask(AskAction::Toggle)),
@@ -377,7 +367,7 @@ pub fn multiplan_detail(
         .child(icon_button(
             MULTIPLAN_CLOSE_ID,
             IconName::X,
-            copy::MULTIPLAN_PANEL_CLOSE,
+            copy::COMMON_CLOSE,
             IconButtonKind::Compact,
             Some(on_close),
         ));
@@ -413,11 +403,7 @@ pub fn multiplan_detail(
         .children(group(copy::MULTIPLAN_VERIFICATION.as_str(), &panel.checks, check_row))
         .child(state_body(&panel, approval, actions))
         .children(group(copy::MULTIPLAN_PANEL_ANSWERED.as_str(), &panel.answered, render_question))
-        .children(group(
-            copy::MULTIPLAN_PANEL_SUGGESTIONS.as_str(),
-            &panel.suggested,
-            render_question,
-        ))
+        .children(group(copy::COMMON_SUGGESTIONS.as_str(), &panel.suggested, render_question))
         .children(
             links(
                 copy::MULTIPLAN_DEPENDS_ON.as_str(),

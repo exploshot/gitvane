@@ -321,7 +321,7 @@ const ACTIONS: [ActionSpec; 28] = [
     operation(OperationAction::Skip, "action-skip", copy::PALETTE_ACTION_SKIP),
     operation(OperationAction::Abort, "action-abort", copy::PALETTE_ACTION_ABORT),
     operation(OperationAction::Forget, "action-forget", copy::PALETTE_ACTION_FORGET),
-    operation(OperationAction::Conflicts, "action-conflicts", copy::PALETTE_ACTION_CONFLICTS),
+    operation(OperationAction::Conflicts, "action-conflicts", copy::COMMON_RESOLVE_CONFLICTS),
     action(
         PaletteAction::SplitChanges,
         "action-split-changes",
@@ -367,7 +367,7 @@ const ACTIONS: [ActionSpec; 28] = [
     action(
         PaletteAction::BranchForm,
         "action-branch",
-        copy::PALETTE_ACTION_BRANCH,
+        copy::COMMON_NEW_BRANCH,
         PaletteNeed::Repository,
     ),
     action(
@@ -663,7 +663,7 @@ fn repositories(
         },
         |row, matched| {
             let target = PaletteTarget::Repository(PathBuf::from(&row.path));
-            let section = copy::PALETTE_SECTION_REPOSITORIES;
+            let section = copy::COMMON_REPOSITORIES;
             let mut found =
                 PaletteEntry::new(&row.path, section.as_str(), row.title.clone(), matched, target);
             found.detail = Some(row.display_path.clone());
@@ -720,7 +720,7 @@ fn pull_requests(
         },
         |row, matched| {
             let target = PaletteTarget::PullRequest(Box::new(row.clone()));
-            let section = copy::PALETTE_SECTION_PULL_REQUESTS;
+            let section = copy::COMMON_PULL_REQUESTS;
             let mut found = PaletteEntry::new(
                 &row.key,
                 section.as_str(),
@@ -737,7 +737,7 @@ fn pull_requests(
 fn history_search(term: &str) -> PaletteEntry {
     PaletteEntry::new(
         "history-search",
-        copy::PALETTE_SECTION_COMMITS.as_str(),
+        copy::COMMON_COMMITS.as_str(),
         copy::PALETTE_SHOW_ALL_IN_HISTORY.to_owned(),
         PaletteMatch::default(),
         PaletteTarget::HistorySearch(term.to_owned()),

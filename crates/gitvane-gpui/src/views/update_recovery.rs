@@ -159,9 +159,13 @@ impl Render for UpdateRecovery {
             }
             RecoveryOffer::Busy(holders) => vec![
                 muted_text(copy::update_busy(&holders)).into_any_element(),
-                choice(ButtonKind::Primary, UPDATE_RETRY_ID, copy::UPDATE_RETRY, cx, |view, cx| {
-                    view.restart_after(|_| Ok(()), cx)
-                }),
+                choice(
+                    ButtonKind::Primary,
+                    UPDATE_RETRY_ID,
+                    copy::COMMON_TRY_AGAIN,
+                    cx,
+                    |view, cx| view.restart_after(|_| Ok(()), cx),
+                ),
                 choice(ButtonKind::Secondary, UPDATE_QUIT_ID, copy::UPDATE_QUIT, cx, |view, cx| {
                     if !view.working {
                         App::quit(cx)

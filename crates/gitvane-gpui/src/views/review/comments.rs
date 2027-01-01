@@ -447,7 +447,7 @@ impl ReviewView {
     ) {
         let url = self.model.request().map(|request| request.web_url.clone());
         let messages = self.messages.clone();
-        let look = ToastAction::new(copy::REPO_PR_OPEN_BROWSER, move |_, cx| {
+        let look = ToastAction::new(copy::COMMON_OPEN_IN_BROWSER, move |_, cx| {
             let url = Ok(url.clone());
             open_external(url, copy::REVIEW_OPEN_FAILED, &messages, None, cx);
         });

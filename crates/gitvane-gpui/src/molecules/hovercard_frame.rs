@@ -50,7 +50,7 @@ fn hovercard_footer(
     browser: Option<(&'static str, ClickHandler)>,
 ) -> Option<Div> {
     let browser = browser
-        .map(|(id, handler)| (id, SharedString::from(copy::REPO_PR_OPEN_BROWSER), Some(handler)));
+        .map(|(id, handler)| (id, SharedString::from(copy::COMMON_OPEN_IN_BROWSER), Some(handler)));
     let actions = actions.into_iter().map(|(id, label, handler)| (id, label.into(), handler));
     let actions: Vec<(_, SharedString, _)> = actions.chain(browser).collect();
     (!actions.is_empty()).then(|| {

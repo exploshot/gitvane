@@ -41,7 +41,7 @@ pub fn list(
         .collect::<Result<Vec<_>, Failure>>()?;
     let rows =
         entries.iter().map(|(path, conflict)| [path.clone(), hunks_cell(conflict)]).collect();
-    let headers = [copy::CONFLICTS_HEADER_PATH.as_str(), copy::CONFLICTS_HEADER_HUNKS.as_str()];
+    let headers = [copy::COMMON_PATH.as_str(), copy::CONFLICTS_HEADER_HUNKS.as_str()];
     let mut output = render_table(&copy::CONFLICTS_TITLE, headers, rows);
     for (path, conflict) in entries {
         for (index, hunk) in conflict.hunks.iter().enumerate() {

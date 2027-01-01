@@ -42,7 +42,15 @@ pub fn after_help_key(path: &str) -> String {
 
 pub fn argument_key(path: &str, argument: &Arg) -> String {
     let scope = if argument.is_global_set() { "-global" } else { path };
-    format!("{ARGUMENT_KEY}{scope}-{}", argument.get_id().as_str().replace('_', "-"))
+    format!("{ARGUMENT_KEY}{scope}-{}", argument_name(argument))
+}
+
+pub fn shared_argument_key(argument: &Arg) -> String {
+    format!("{ARGUMENT_KEY}-{}", argument_name(argument))
+}
+
+fn argument_name(argument: &Arg) -> String {
+    argument.get_id().as_str().replace('_', "-")
 }
 
 pub fn command_path(parent: &str, command: &Command) -> String {
@@ -51,9 +59,12 @@ pub fn command_path(parent: &str, command: &Command) -> String {
 
 pub fn translated(command: Command, path: &str, texts: &BTreeMap<String, String>) -> Command {
     let mut command = command
-        .mut_args(|argument| match texts.get(&argument_key(path, &argument)) {
-            Some(text) => argument.help(text.clone()).long_help(None::<&'static str>),
-            None => argument,
+        .mut_args(|argument| {
+            let own = texts.get(&argument_key(path, &argument));
+            match own.or_else(|| texts.get(&shared_argument_key(&argument))) {
+                Some(text) => argument.help(text.clone()).long_help(None::<&'static str>),
+                None => argument,
+            }
         })
         .mut_subcommands(|subcommand| {
             let path = command_path(path, &subcommand);
@@ -119,8 +130,8 @@ fn retold_line(line: &str) -> String {
     let end = &line[body.len()..];
     let sentence = body.trim_start();
     let indent = &body[..body.len() - sentence.len()];
-    let (prefix, sentence) = match sentence.strip_prefix(copy::HELP_ERROR.english()) {
-        Some(rest) => (format!("{} ", copy::HELP_ERROR), rest.trim_start()),
+    let (prefix, sentence) = match sentence.strip_prefix(copy::COMMON_ERROR.english()) {
+        Some(rest) => (format!("{} ", copy::COMMON_ERROR), rest.trim_start()),
         None => (String::new(), sentence),
     };
     let found = SENTENCES.iter().find_map(|known| retold(sentence, known.english(), known));

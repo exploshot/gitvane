@@ -19,7 +19,7 @@ impl AiHelpServiceChoice {
 
     pub fn label(self) -> ::texts::Text {
         match self {
-            Self::Off => copy::AI_HELP_CHOICE_OFF,
+            Self::Off => copy::COMMON_OFF,
             Self::Local => copy::AI_HELP_CHOICE_LOCAL,
             Self::Account => copy::AI_HELP_CHOICE_ACCOUNT,
         }
@@ -29,10 +29,10 @@ impl AiHelpServiceChoice {
 enum_metadata! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum AiHelpFormField {
-        Address => (copy::AI_HELP_FIELD_ADDRESS.as_str(), symbols::AI_HELP_ADDRESS_PLACEHOLDER),
-        SharedModel => (copy::AI_HELP_FIELD_SHARED_MODEL.as_str(), copy::AI_HELP_MODEL_PLACEHOLDER.as_str()),
+        Address => (copy::COMMON_ADDRESS.as_str(), symbols::AI_HELP_ADDRESS_PLACEHOLDER),
+        SharedModel => (copy::COMMON_MODEL.as_str(), copy::AI_HELP_MODEL_PLACEHOLDER.as_str()),
         MessageModel => (copy::AI_HELP_FIELD_MESSAGE_MODEL.as_str(), copy::AI_HELP_MODEL_PLACEHOLDER.as_str()),
-        ExplainModel => (copy::AI_HELP_FIELD_EXPLAIN_MODEL.as_str(), copy::AI_HELP_MODEL_PLACEHOLDER.as_str()),
+        ExplainModel => (copy::COMMON_EXPLAIN.as_str(), copy::AI_HELP_MODEL_PLACEHOLDER.as_str()),
         SplitModel => (copy::AI_HELP_FIELD_SPLIT_MODEL.as_str(), copy::AI_HELP_MODEL_PLACEHOLDER.as_str()),
     }
     label: &'static str = 0;

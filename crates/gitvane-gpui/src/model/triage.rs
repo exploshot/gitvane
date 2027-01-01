@@ -298,7 +298,7 @@ impl Facet {
         }
         let special: &[(&str, &str)] = match self {
             Self::Assignee => &[
-                (crate::copy::TRIAGE_ME.as_str(), "assignee = currentUser()"),
+                (crate::copy::COMMON_ASSIGNED_TO_ME.as_str(), "assignee = currentUser()"),
                 (crate::copy::ISSUE_UNASSIGNED.as_str(), "assignee IS EMPTY"),
             ],
             Self::Sprint => &[

@@ -957,7 +957,7 @@ impl SettingsView {
     fn offer_again(&mut self, command: ManagedCommand, error: &Error, cx: &mut Context<Self>) {
         let summary = command.failure(error);
         let view = cx.weak_entity();
-        let again = ToastAction::new(copy::MANAGED_RETRY, move |_, cx| {
+        let again = ToastAction::new(copy::COMMON_RETRY, move |_, cx| {
             if let Some(view) = view.upgrade() {
                 view.update(cx, |view, cx| view.run_managed(command.clone(), cx));
             }
@@ -1218,7 +1218,7 @@ impl SettingsView {
         ToastAction::new(copy::SETTINGS_START_DEFAULTS, move |_, cx| {
             let path = path.clone();
             if view.update(cx, |view, cx| view.ask_default_settings(path, scope, cx)).is_err() {
-                push_note(&messages, copy::SETTINGS_WRITE_FAILED, None, cx);
+                push_note(&messages, copy::COMMON_THE_SETTING_COULD_NOT_BE_SAVED, None, cx);
             }
         })
     }
@@ -1238,7 +1238,12 @@ impl SettingsView {
             Ok(()) => self.apply_event(SettingsEvent::Changed(scope), cx),
             Err(error) => {
                 let code = Some(path.display().to_string());
-                self.report(code, copy::SETTINGS_WRITE_FAILED, error.to_string(), cx);
+                self.report(
+                    code,
+                    copy::COMMON_THE_SETTING_COULD_NOT_BE_SAVED,
+                    error.to_string(),
+                    cx,
+                );
             }
         }
         cx.notify();
@@ -1289,7 +1294,7 @@ impl SettingsView {
 
     fn push_limit_offer(&mut self, cx: &mut Context<Self>) {
         let view = cx.weak_entity();
-        let turn_on = ToastAction::new(copy::LIMIT_TURN_ON, move |_, cx| {
+        let turn_on = ToastAction::new(copy::COMMON_TURN_ON, move |_, cx| {
             if let Err(error) = view.update(cx, |view, cx| view.turn_on_limit_switch(cx)) {
                 tracing::warn!(%error, "the settings view is gone");
             }
@@ -1356,7 +1361,7 @@ impl SettingsView {
                 }
                 Err(error) => view.report(
                     Some(key.config_key().to_owned()),
-                    copy::SETTINGS_WRITE_FAILED,
+                    copy::COMMON_THE_SETTING_COULD_NOT_BE_SAVED,
                     error.to_string(),
                     cx,
                 ),
@@ -1391,7 +1396,7 @@ impl SettingsView {
                 Err(error) => {
                     view.report(
                         Some(report_key.to_owned()),
-                        copy::SETTINGS_WRITE_FAILED,
+                        copy::COMMON_THE_SETTING_COULD_NOT_BE_SAVED,
                         error.to_string(),
                         cx,
                     );
@@ -1404,7 +1409,7 @@ impl SettingsView {
     fn reject(&self, key: &'static str, reason: SettingsEditRejection, cx: &mut Context<Self>) {
         self.report(
             Some(key.to_owned()),
-            copy::SETTINGS_WRITE_FAILED,
+            copy::COMMON_THE_SETTING_COULD_NOT_BE_SAVED,
             Error::SettingsEdit { key, reason }.to_string(),
             cx,
         );
@@ -1816,8 +1821,8 @@ impl SettingsView {
             .w_full()
             .children(
                 [
-                    (SettingScope::Global, copy::SETTINGS_SCOPE_GLOBAL),
-                    (SettingScope::Repository, copy::SETTINGS_SCOPE_REPOSITORY),
+                    (SettingScope::Global, copy::COMMON_APPLICATION),
+                    (SettingScope::Repository, copy::COMMON_REPOSITORY),
                 ]
                 .map(|(scope, label)| {
                     pressable(
@@ -1896,7 +1901,7 @@ impl SettingsView {
     fn retry_button(page: ManagedPage, cx: &mut Context<Self>) -> impl IntoElement {
         secondary_button(
             SETTINGS_MANAGED_RETRY_ID,
-            copy::MANAGED_RETRY,
+            copy::COMMON_RETRY,
             cx.listener(move |this, _: &ClickEvent, _, cx| this.select_managed(page, cx)),
         )
     }
@@ -2025,7 +2030,7 @@ impl SettingsView {
         settings_page(
             header.map(|(group, title)| SettingsPageHeader {
                 breadcrumb: copy::breadcrumb(
-                    copy::SETTINGS_TITLE.as_str(),
+                    copy::COMMON_SETTINGS.as_str(),
                     copy::group_label(group),
                     &title,
                 )
@@ -2058,7 +2063,7 @@ impl SettingsView {
                 div().debug_selector(|| SETTINGS_UNAVAILABLE_SELECTOR.to_owned())
             }
             (SettingScope::Repository, RepositoryTarget::None, _) => {
-                empty_state(copy::SETTINGS_NO_REPOSITORY, None, SETTINGS_UNAVAILABLE_SELECTOR)
+                empty_state(copy::COMMON_NO_REPOSITORY_OPEN, None, SETTINGS_UNAVAILABLE_SELECTOR)
             }
             (SettingScope::Repository, RepositoryTarget::Remote, _) => {
                 empty_state(copy::SETTINGS_REMOTE_STATE, None, SETTINGS_UNAVAILABLE_SELECTOR)
@@ -2157,7 +2162,7 @@ impl Render for SettingsView {
             );
         }
         let search_input = self.search.get_or_insert_with(|| {
-            SearchInput::new(copy::SETTINGS_SEARCH_PLACEHOLDER, window, cx, |view, query, _, cx| {
+            SearchInput::new(copy::COMMON_SEARCH, window, cx, |view, query, _, cx| {
                 view.change_model(|model| model.set_query(query), cx);
                 cx.notify();
             })
@@ -2193,7 +2198,7 @@ impl Render for SettingsView {
         let companion_dialog = self.companion_dialog(window, cx);
         let close = div().debug_selector(|| SETTINGS_CLOSE_ID.to_owned()).child(back_action(
             SETTINGS_CLOSE_ID,
-            copy::SETTINGS_CLOSE,
+            copy::COMMON_CLOSE,
             press(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx))),
         ));
         let controls = self.managed.is_none().then(|| {
@@ -2209,7 +2214,7 @@ impl Render for SettingsView {
             .flatten()
             .and_then(Path::file_name)
             .map(|name| SharedString::from(name.to_string_lossy().into_owned()));
-        settings_shell(copy::SETTINGS_TITLE.as_str(), subtitle, controls, close, tree, page)
+        settings_shell(copy::COMMON_SETTINGS.as_str(), subtitle, controls, close, tree, page)
             .debug_selector(|| SETTINGS_VIEW_SELECTOR.to_owned())
             .children(account_modal)
             .children(gitvane_modal)

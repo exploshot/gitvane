@@ -1,6 +1,5 @@
 job-loading-constellation = Review wird analysiert
 constellation-load-failed = Die Review-Analyse konnte nicht geladen werden
-review-mode-files = Dateien
 review-mode-constellation = Konstellation
 constellation-fit = An Inhalt anpassen
 canvas-zoom-reset = Zoom auf 100 % zurücksetzen
@@ -13,13 +12,10 @@ constellation-failed = Die Review-Analyse konnte nicht vorbereitet werden
 constellation-analyse = Analysieren
 constellation-unlinked = Mit dem Repository dieses Pull Requests ist kein lokales Repository verknüpft
 constellation-unlinked-detail = Öffne das Repository einmal, damit es verknüpft werden kann, und analysiere dann erneut
-constellation-open-repository = Repository öffnen
-constellation-retry = Erneut versuchen
 constellation-failed-detail = Aktualisiere das Review, um es erneut zu versuchen
 constellation-reviewed-expand = ▸ Ausklappen
 constellation-fold-open = ▾ Einklappen
 constellation-hunk-collapse = ▴ Weniger Zeilen zeigen
-constellation-note-pending = Ausstehend
 constellation-linked = {$hunks ->
     [one] {$hunks} verknüpfter Hunk
    *[other] {$hunks} verknüpfte Hunks
@@ -29,15 +25,12 @@ fit-found-in-code = im Code gefunden
 fit-this-side = Diese Seite
 fit-loading = Zusammenhang der Änderungen wird gelesen
 fit-no-changes = Keine Änderungen zum Anzeigen
-fit-close = Schließen
 fit-failed = Der Zusammenhang der Änderungen konnte nicht gezeigt werden
 fit-working-folder = Arbeitsordner
 fit-save-failed = Die Vorschläge konnten nicht gespeichert werden
 fit-ask = KI-Hilfe fragen
 fit-asking = KI-Hilfe wird gefragt, was sonst noch zusammengehört
 fit-ask-failed = Es konnten keine Vorschläge geholt werden
-fit-confirm = Bestätigen
-fit-remove = Entfernen
 fit-open-first = Erste Stelle öffnen
 fit-open-second = Zweite Stelle öffnen
 fit-said-by-agent = vom Agent genannt

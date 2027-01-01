@@ -4,9 +4,9 @@ use shared_types::history_purge::{PurgeFinalized, PurgeManifest, PurgeReport};
 
 fn ref_headers() -> [&'static str; 4] {
     [
-        copy::HISTORY_HEADER_REF.as_str(),
-        copy::HISTORY_HEADER_OLD.as_str(),
-        copy::HISTORY_HEADER_NEW.as_str(),
+        copy::COMMON_REF.as_str(),
+        copy::COMMON_OLD.as_str(),
+        copy::COMMON_NEW.as_str(),
         copy::HISTORY_HEADER_BACKUP.as_str(),
     ]
 }
@@ -24,7 +24,7 @@ pub fn report(report: &PurgeReport, dry_run: bool) -> String {
     let mut text: String = summary.iter().map(|line| format!("{line}\n")).collect();
     if report.removed_path_count > 0 {
         text.push_str(&format!("{}\n", copy::HISTORY_MATCHED));
-        for path in report.reported_paths(copy::history_more_paths) {
+        for path in report.reported_paths(copy::common_and_more) {
             text.push_str(&format!("{path}\n"));
         }
     }

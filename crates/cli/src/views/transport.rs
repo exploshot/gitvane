@@ -17,11 +17,7 @@ pub fn fetch(outcome: &FetchOutcome) -> String {
             [sanitize(&update.ref_name), sanitize(&update.old_oid), sanitize(&update.new_oid)]
         })
         .collect();
-    let headers = [
-        copy::TRANSPORT_HEADER_REF.as_str(),
-        copy::TRANSPORT_HEADER_OLD.as_str(),
-        copy::TRANSPORT_HEADER_NEW.as_str(),
-    ];
+    let headers = [copy::COMMON_REF.as_str(), copy::COMMON_OLD.as_str(), copy::COMMON_NEW.as_str()];
     render_table(&title, headers, rows)
 }
 
@@ -77,7 +73,7 @@ fn refusal_word(reason: PullRefusalReason) -> &'static str {
 pub fn push(outcome: &PushOutcome) -> String {
     let advertised_oid = match &outcome.advertised_remote_oid {
         Some(oid) => sanitize(oid),
-        None => copy::TRANSPORT_NONE.to_owned(),
+        None => copy::COMMON_NONE.to_owned(),
     };
     let remote_oid = sanitize(&outcome.remote_oid);
     let row = [
@@ -88,8 +84,8 @@ pub fn push(outcome: &PushOutcome) -> String {
         remote_oid,
     ];
     let headers = [
-        copy::TRANSPORT_HEADER_REMOTE.as_str(),
-        copy::TRANSPORT_HEADER_BRANCH.as_str(),
+        copy::COMMON_REMOTE.as_str(),
+        copy::COMMON_BRANCH.as_str(),
         copy::TRANSPORT_HEADER_LOCAL.as_str(),
         copy::TRANSPORT_HEADER_OLD_REMOTE_OID.as_str(),
         copy::TRANSPORT_HEADER_REMOTE_OID.as_str(),

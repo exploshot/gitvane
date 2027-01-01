@@ -139,8 +139,11 @@ pub fn covered_list(
     rows: Vec<AnyElement>,
     covered_px: f32,
 ) -> Stateful<Div> {
-    let body =
-        div().flex().flex_col().child(spacer(covered_px)).child(flow_rows(heights, window, rows));
+    let body = div()
+        .flex()
+        .flex_col()
+        .child(spacer(covered_px))
+        .child(flow_rows(heights, window, rows).flex_none().min_h_full());
     framed_rows(id.into(), handle, heights.row_px(), body, None)
 }
 

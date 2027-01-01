@@ -308,13 +308,18 @@ impl RepositoryView {
         }
     }
 
-    pub(super) fn graph_covered_px(&self) -> f32 {
-        if self.code_search.shows_results() { theme::CODE_SEARCH_PANEL_HEIGHT_PX } else { 0.0 }
+    pub(super) fn cover_graph(&mut self) {
+        let covered =
+            if self.code_search.shows_results() { theme::CODE_SEARCH_PANEL_HEIGHT_PX } else { 0.0 };
+        let offset = self.graph_scroll.offset();
+        let kept = (offset.y - px(covered - self.graph_covered_px)).min(px(0.0));
+        self.graph_scroll.set_offset(gpui::point(offset.x, kept));
+        self.graph_covered_px = covered;
     }
 
     pub(super) fn reveal_graph_row(&self, row: usize) {
         let row_px = theme::sized(theme::COMMIT_ROW_HEIGHT_PX);
-        reveal_row_covered(&self.graph_scroll, row, row_px, self.graph_covered_px());
+        reveal_row_covered(&self.graph_scroll, row, row_px, self.graph_covered_px);
     }
 
     fn scroll_graph_to_sha(&mut self, sha: &str) {

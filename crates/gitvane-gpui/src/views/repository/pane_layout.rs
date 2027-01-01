@@ -944,6 +944,7 @@ impl RepositoryView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        self.cover_graph();
         self.page_history(cx);
         let entity = cx.entity();
         let found = self.graph.find_hits(self.find.query());
@@ -1033,7 +1034,7 @@ impl RepositoryView {
         let on_command: CommandHandler = bind(&entity, Self::command_action);
         let history = commit_graph(
             &CommitGraph {
-                covered_px: self.graph_covered_px(),
+                covered_px: self.graph_covered_px,
                 model: &self.graph,
                 found: &found,
                 scroll: &self.graph_scroll,

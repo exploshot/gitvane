@@ -532,6 +532,7 @@ fn rebase_result(paused: bool) -> MutationResult {
     MutationResult::ExecuteRebase(RebaseExecution {
         sequencer_head_oid: HEAD_OID.to_owned(),
         applied_step_count: 1,
+        conflicted_commit_count: 0,
         pause: paused.then(pause),
     })
 }
@@ -604,6 +605,7 @@ fn recovery(can_continue: bool, can_abort: bool) -> RebaseRecoveryEntry {
         execution: RebaseExecution {
             sequencer_head_oid: HEAD_OID.to_owned(),
             applied_step_count: 1,
+            conflicted_commit_count: 0,
             pause: Some(pause()),
         },
         phase: RebaseRecoveryPhase::Edit,
@@ -750,6 +752,7 @@ fn a_paused_rebase_finishing_keeps_integration_picks_through_reread() {
     let result = MutationResult::ContinueRebase(RebaseExecution {
         sequencer_head_oid: FEATURE_OID.to_owned(),
         applied_step_count: EXPECTED_STEPS as u32,
+        conflicted_commit_count: 0,
         pause: None,
     });
     assert_eq!(classify_results(&[result], None), OperationOutcome::Completed);

@@ -38,6 +38,7 @@ kept-content = { $sources }: content that could not be checked stays in { $place
 kept-protected-pack = { $path }, which a .keep file protects from repacking
 kept-partial-clone-pack = { $path }, which came from the remote of a partial clone
 kept-other-repository = the alternate object store { $path }, which belongs to another repository
+jujutsu-conflicts = Commits with a conflict: { $count }. The conflict stays in the commit until you resolve it there.
 jujutsu-describes = In a Jujutsu repository this describes the current commit (@); the commit before it stays as it is.
 jujutsu-left-out = Too large, so not in the commit: { $files }
 jujutsu-not-in-git = Git does not accept these branch names, so only jj knows them: { $branches }

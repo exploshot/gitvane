@@ -1170,7 +1170,7 @@ impl RebaseAction {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RebaseStep {
     pub action: RebaseAction,
@@ -1188,7 +1188,7 @@ pub struct RebaseStepMessage {
     pub message: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RebasePlan {
     pub upstream_oid: String,
@@ -1211,6 +1211,8 @@ pub enum RebaseAvailability {
 pub struct RebaseExecution {
     pub sequencer_head_oid: String,
     pub applied_step_count: u32,
+    #[serde(default)]
+    pub conflicted_commit_count: u32,
     pub pause: Option<RebasePause>,
 }
 
@@ -2234,7 +2236,7 @@ pub enum CommitMoveDirection {
     Newer,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum HistoryEdit {
     Reword {

@@ -212,6 +212,7 @@ impl MenuChoice {
     pub fn write_action(self) -> Option<WriteAction> {
         match self {
             Self::BranchForm => Some(WriteAction::Branch),
+            Self::Operation(OperationAction::Rebase) => Some(WriteAction::Rewrite),
             Self::Operation(_) => Some(WriteAction::Rebase),
             Self::Command(CommandAction::Run(kind) | CommandAction::Options(kind)) => {
                 kind.write_action()
@@ -321,7 +322,7 @@ impl RepositoryShortcut {
         match self {
             Self::Commit => Some(WriteAction::Commit),
             Self::Stage | Self::Unstage => Some(WriteAction::Stage),
-            Self::MoveCommit(_) => Some(WriteAction::Rebase),
+            Self::MoveCommit(_) => Some(WriteAction::Rewrite),
             Self::Run(kind) => kind.write_action(),
             Self::FocusSearch
             | Self::ToggleBlame
@@ -654,7 +655,12 @@ impl CommandPlan {
                 CommandReport::info(copy::pull_done(copy::COMMON_FAST_FORWARD_ONLY))
             }
             (PullStatus::Merged, _) => CommandReport::info(copy::pull_done(copy::POLICY_MERGE)),
-            (PullStatus::Rebased, _) => CommandReport::info(copy::pull_done(copy::POLICY_REBASE)),
+            (PullStatus::Rebased, _) => match &outcome.rebase {
+                Some(rebase) if rebase.conflicted_commit_count > 0 => {
+                    CommandReport::warning(copy::jujutsu_conflicts(rebase.conflicted_commit_count))
+                }
+                _ => CommandReport::info(copy::pull_done(copy::POLICY_REBASE)),
+            },
             (PullStatus::Paused, _) => CommandReport::warning(copy::PULL_PAUSED.to_owned()),
             (PullStatus::Cancelled, _) => CommandReport::warning(copy::PULL_CANCELLED.to_owned()),
             (PullStatus::Refused, Some(reason)) => {

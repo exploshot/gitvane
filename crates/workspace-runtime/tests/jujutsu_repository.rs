@@ -17,6 +17,7 @@ use jj_lib::settings::UserSettings;
 use jj_lib::workspace::{DefaultWorkspaceLoaderFactory, Workspace, WorkspaceLoaderFactory as _};
 use pollster::block_on;
 use shared_errors::{Error, JujutsuRefusal};
+use shared_types::split_changes::{SplitCommit, SplitCommitRequest, SplitPlan};
 use shared_types::{CommitRequest, DiffTarget, Signature, WorkingTreeStatus};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
@@ -217,6 +218,33 @@ async fn a_commit_git_published_meanwhile_is_followed_and_not_rewritten() {
         assert_eq!(commit.parent_id(0).unwrap(), shared, "{published_as}");
         assert_eq!(git.refname_to_id(published_as).unwrap(), shared, "{published_as}");
     }
+}
+
+#[tokio::test]
+async fn listed_blocks_become_commits_and_the_rest_stays_in_the_folder() {
+    let mut fixture = Fixture::beside_git();
+    fixture.write(NOTE, "one\n");
+    fixture.commit("First");
+    fixture.write(NOTE, "two\n");
+    fixture.write(EXTRA, "extra\n");
+    let opened = Opened::new(fixture.root());
+    let listed = opened.read(ReadOperation::ListSplitBlocks {}).await.unwrap();
+    let listed = listed.into_list_split_blocks().unwrap();
+    let extra = listed.blocks.iter().find(|block| block.path == EXTRA).unwrap().number;
+    let commits = vec![SplitCommit { message: "Extra".to_owned(), blocks: vec![extra] }];
+    let request = SplitCommitRequest {
+        plan: SplitPlan { fingerprint: listed.fingerprint, commits },
+        author: commit_request("").author,
+        no_verify: false,
+    };
+    let split = opened.write(MutationOperation::CreateSplitCommits { request }).await.unwrap();
+    let split = split.into_create_split_commits().unwrap();
+    assert_eq!(split.commits.len(), 1);
+    assert_eq!(split.rest.len(), 1);
+    assert_eq!(opened.resolve("@-").await.unwrap(), split.commits[0].commit_oid);
+    let status = opened.read(ReadOperation::Status {}).await.unwrap().into_status().unwrap();
+    let paths: Vec<_> = status.entries.iter().map(|entry| entry.path.as_str()).collect();
+    assert_eq!(paths, [NOTE]);
 }
 
 fn load(root: &Path) -> (Workspace, Arc<ReadonlyRepo>) {

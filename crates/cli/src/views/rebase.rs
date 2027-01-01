@@ -36,12 +36,20 @@ pub fn execution(execution: &RebaseExecution) -> String {
             copy::rebase_paused_line(pause.next_step_index, sanitize(&pause.edit_commit_oid))
         ),
         None => format!(
-            "{}\n",
+            "{}\n{}",
             copy::rebase_applied(
                 execution.applied_step_count,
                 sanitize(&execution.sequencer_head_oid)
-            )
+            ),
+            conflicts(execution)
         ),
+    }
+}
+
+pub fn conflicts(execution: &RebaseExecution) -> String {
+    match execution.conflicted_commit_count {
+        0 => String::new(),
+        count => format!("{}\n", copy::jujutsu_conflicts(count)),
     }
 }
 

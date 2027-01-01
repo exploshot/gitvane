@@ -155,6 +155,55 @@ pub fn refuse_split_markers(repo_path: &str, plan: &SplitPlan) -> Result<()> {
     crate::conflict_leftovers::refuse_tree_markers(&repo, tree)
 }
 
+#[derive(Debug, Clone)]
+pub struct SplitTrees {
+    pub base: String,
+    pub full: String,
+    pub planned: Vec<String>,
+    pub rest: Vec<u32>,
+}
+
+pub fn split_trees(
+    repo_path: &str,
+    plan: &SplitPlan,
+    checkpoint: &dyn Fn() -> Result<()>,
+) -> Result<SplitTrees> {
+    plan.validate()?;
+    let repo = open_repository(repo_path)?;
+    let snapshot = capture(&repo, checkpoint)?;
+    let planned = planned_trees(&repo, &snapshot, plan)?;
+    let chosen: BTreeSet<u32> =
+        plan.commits.iter().flat_map(|commit| &commit.blocks).copied().collect();
+    let numbers = snapshot.listing.blocks.iter().map(|block| block.number);
+    Ok(SplitTrees {
+        base: snapshot.base.to_string(),
+        full: snapshot.full.to_string(),
+        planned: planned.iter().map(Oid::to_string).collect(),
+        rest: numbers.filter(|number| !chosen.contains(number)).collect(),
+    })
+}
+
+fn planned_trees(repo: &Repository, snapshot: &Snapshot, plan: &SplitPlan) -> Result<Vec<Oid>> {
+    if plan.fingerprint != snapshot.listing.fingerprint {
+        return Err(invalid(STALE));
+    }
+    let population = snapshot.listing.blocks.len();
+    if plan.commits.iter().flat_map(|commit| &commit.blocks).any(|n| *n as usize > population) {
+        return Err(invalid(UNKNOWN_SPLIT_BLOCK));
+    }
+    let all = snapshot.listing.blocks.iter().map(|block| block.number).collect();
+    if selected_tree(repo, snapshot, &all)? != snapshot.full {
+        return Err(invalid(UNREPRESENTABLE));
+    }
+    let mut selected = BTreeSet::new();
+    let mut planned = Vec::new();
+    for commit in &plan.commits {
+        selected.extend(&commit.blocks);
+        planned.push(selected_tree(repo, snapshot, &selected)?);
+    }
+    Ok(planned)
+}
+
 pub fn create_split_commits(
     repo_path: &str,
     request: &SplitCommitRequest,
@@ -167,29 +216,7 @@ pub fn create_split_commits(
     }
     let repo = open_repository(repo_path)?;
     let snapshot = capture(&repo, checkpoint)?;
-    if request.plan.fingerprint != snapshot.listing.fingerprint {
-        return Err(invalid(STALE));
-    }
-    let population = snapshot.listing.blocks.len();
-    if request
-        .plan
-        .commits
-        .iter()
-        .flat_map(|commit| &commit.blocks)
-        .any(|n| *n as usize > population)
-    {
-        return Err(invalid(UNKNOWN_SPLIT_BLOCK));
-    }
-    let all = snapshot.listing.blocks.iter().map(|block| block.number).collect();
-    if selected_tree(&repo, &snapshot, &all)? != snapshot.full {
-        return Err(invalid(UNREPRESENTABLE));
-    }
-    let mut selected = BTreeSet::new();
-    let mut planned = Vec::new();
-    for commit in &request.plan.commits {
-        selected.extend(&commit.blocks);
-        planned.push(selected_tree(&repo, &snapshot, &selected)?);
-    }
+    let planned = planned_trees(&repo, &snapshot, &request.plan)?;
     checkpoint()?;
     if !changed_paths(&repo, &snapshot, checkpoint)?.is_empty()
         || IndexBackup::read(&repo)?.entries != snapshot.index.entries

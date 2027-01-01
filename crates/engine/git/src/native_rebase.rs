@@ -265,7 +265,12 @@ fn run_native_rebase_with_autostash(
             .map_err(|error| git_err(OPERATION, error))?;
         u32::try_from(applied).map_err(|_| rebase_error(APPLIED_COUNT_OVERFLOW.to_owned()))?
     };
-    Ok(RebaseExecution { sequencer_head_oid: head_oid(&repo)?, applied_step_count, pause: None })
+    Ok(RebaseExecution {
+        sequencer_head_oid: head_oid(&repo)?,
+        applied_step_count,
+        conflicted_commit_count: 0,
+        pause: None,
+    })
 }
 
 pub fn require_no_ignored_collision(repo_path: &str, target_oid: &str) -> Result<(), Error> {

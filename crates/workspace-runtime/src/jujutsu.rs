@@ -3,16 +3,22 @@ use std::sync::OnceLock;
 
 use engine_git::GitEnvironmentPolicy;
 use engine_jujutsu::{
-    Checkpoint, JujutsuBookmarkChange, JujutsuChange, JujutsuChangedFile, JujutsuComparison,
-    JujutsuRepository, JujutsuStep, JujutsuSteps, MAX_FILE_BYTES,
+    Checkpoint, JujutsuBookmarkChange, JujutsuChange, JujutsuChanged, JujutsuChangedFile,
+    JujutsuComparison, JujutsuPart, JujutsuRepository, JujutsuRewrite, JujutsuSplit, JujutsuStep,
+    JujutsuSteps, MAX_FILE_BYTES,
 };
 use engine_shared::JUJUTSU_DIRECTORY;
 use shared_errors::{Error, JujutsuRefusal, UndoRejection};
+use shared_types::history_reorder::{
+    HistoryReorderPreflight, HistoryReorderRefusal, HistoryReorderRow,
+};
+use shared_types::split_changes::SplitOutcome;
 use shared_types::{
     AmendedAuthor, BranchFastForwardOutcome, BranchRef, CheckoutOutcome, CommitIdentity,
-    CommitMarks, CommitNode, CommitOutcome, CommitRequest, DiffFile, DiffFileStats, DiffTarget,
-    RepositoryStatus, SwitchChangesChoice, SwitchWithChangesOutcome, UndoKind, UndoOutcome,
-    UndoRequest, UndoStep, UndoStepStatus, UndoStepsListing,
+    CommitMarks, CommitNode, CommitOutcome, CommitRequest, DestructiveOperation, DiffFile,
+    DiffFileStats, DiffTarget, RebaseExecution, RepositoryStatus, SwitchChangesChoice,
+    SwitchWithChangesOutcome, UndoKind, UndoOutcome, UndoRequest, UndoStep, UndoStepStatus,
+    UndoStepsListing,
 };
 use store::jujutsu_index::JujutsuIndex;
 use texts::copy;
@@ -62,6 +68,10 @@ pub(crate) fn writes(operation: &MutationOperation) -> bool {
             | MutationOperation::SetBranchUpstream { .. }
             | MutationOperation::Undo { .. }
             | MutationOperation::Redo { .. }
+            | MutationOperation::HistoryEdit { .. }
+            | MutationOperation::ExecuteRebase { .. }
+            | MutationOperation::RunNativeRebase { keep_other_branches: false, .. }
+            | MutationOperation::CreateSplitCommits { .. }
     )
 }
 
@@ -81,7 +91,8 @@ pub(crate) fn write(
     }
     let root = admission.canonical();
     let seen = colocated(root)?.ok_or(Error::JujutsuRepository)?;
-    let change = change_of(operation.guarded()).ok_or(Error::JujutsuRepository)?;
+    let (change, rest) = prepared(path_of(root)?, operation.guarded(), checkpoint)?;
+    let change = change.ok_or(Error::JujutsuRepository)?;
     if let MutationOperation::SwitchWithChanges { request } = operation.guarded() {
         engine_git::require_expected_head(repository_str(admission)?, request)?;
     }
@@ -112,6 +123,20 @@ pub(crate) fn write(
     };
     let changed =
         JujutsuRepository::open_to_write(root, identity.as_ref())?.change(&change, checkpoint)?;
+    let execution = execution(&change, &changed)?;
+    let parts = changed.parts.iter().map(|part| CommitOutcome {
+        commit_oid: part.clone(),
+        stdout: None,
+        stderr: None,
+    });
+    let split = SplitOutcome {
+        commits: parts.collect(),
+        rest,
+        stopped: None,
+        hook_changed_files: false,
+        hook_changed_paths: Vec::new(),
+        recovery_entry_id: changed.operation.clone(),
+    };
     let left_out =
         (!changed.left_out.is_empty()).then(|| copy::jujutsu_left_out(changed.left_out.join(", ")));
     let unexported = (!changed.unexported.is_empty())
@@ -159,6 +184,10 @@ pub(crate) fn write(
         MutationOperation::DeleteBranch { .. } => MutationResult::DeleteBranch(()),
         MutationOperation::RenameBranch { .. } => MutationResult::RenameBranch(()),
         MutationOperation::SetBranchUpstream { .. } => MutationResult::SetBranchUpstream(()),
+        MutationOperation::HistoryEdit { .. } => MutationResult::HistoryEdit(execution),
+        MutationOperation::ExecuteRebase { .. } => MutationResult::ExecuteRebase(execution),
+        MutationOperation::RunNativeRebase { .. } => MutationResult::RunNativeRebase(execution),
+        MutationOperation::CreateSplitCommits { .. } => MutationResult::CreateSplitCommits(split),
         MutationOperation::FastForwardBranch { request } => {
             let previous_oid = previous.ok_or(Error::JujutsuRepository)?;
             MutationResult::FastForwardBranch(BranchFastForwardOutcome {
@@ -176,6 +205,58 @@ pub(crate) fn write(
             post_checkout_warning: None,
         }),
     }))
+}
+
+fn prepared(
+    path: &str,
+    operation: &MutationOperation,
+    checkpoint: Checkpoint<'_>,
+) -> Result<(Option<JujutsuChange>, Vec<u32>), Error> {
+    Ok(match operation {
+        MutationOperation::CreateSplitCommits { request } => {
+            let trees = engine_git::split_trees(path, &request.plan, checkpoint)?;
+            let parts = request.plan.commits.iter().zip(trees.planned);
+            let split = JujutsuSplit {
+                base: trees.base,
+                full: trees.full,
+                parts: parts
+                    .map(|(commit, tree)| JujutsuPart { message: commit.message.clone(), tree })
+                    .collect(),
+                author: CommitIdentity {
+                    name: request.author.name.clone(),
+                    email: request.author.email.clone(),
+                },
+            };
+            (Some(JujutsuChange::Rewrite(JujutsuRewrite::Split(split))), trees.rest)
+        }
+        MutationOperation::RunNativeRebase {
+            upstream_oid, newbase_oid, expected_head_oid, ..
+        } => {
+            let plan = engine_git::build_rebase_plan(path, upstream_oid, expected_head_oid)?;
+            let rebase = JujutsuRewrite::Rebase { plan, onto: newbase_oid.clone() };
+            (Some(JujutsuChange::Rewrite(rebase)), Vec::new())
+        }
+        operation => (change_of(operation), Vec::new()),
+    })
+}
+
+pub(crate) fn execution(
+    change: &JujutsuChange,
+    changed: &JujutsuChanged,
+) -> Result<RebaseExecution, Error> {
+    let steps = match change {
+        JujutsuChange::Rewrite(JujutsuRewrite::Rebase { plan, .. }) => plan.steps.len(),
+        _ => 1,
+    };
+    let counted = |count: usize| {
+        u32::try_from(count).map_err(|error| Error::Validation { reason: error.to_string() })
+    };
+    Ok(RebaseExecution {
+        sequencer_head_oid: changed.commit.clone(),
+        applied_step_count: counted(steps)?,
+        conflicted_commit_count: counted(changed.conflicted)?,
+        pause: None,
+    })
 }
 
 fn change_of(operation: &MutationOperation) -> Option<JujutsuChange> {
@@ -219,6 +300,12 @@ fn change_of(operation: &MutationOperation) -> Option<JujutsuChange> {
             revision: request.target.clone()?,
             expected: request.expected_tip_oid.clone(),
         }),
+        MutationOperation::HistoryEdit { edit } => {
+            Some(JujutsuChange::Rewrite(JujutsuRewrite::Edit(edit.clone())))
+        }
+        MutationOperation::ExecuteRebase { plan } => {
+            Some(JujutsuChange::Rewrite(JujutsuRewrite::Rebase { plan: plan.clone(), onto: None }))
+        }
         MutationOperation::SetBranchUpstream { request } => {
             let name = request.branch_name.trim_start_matches(LOCAL_BRANCHES);
             let upstream = request.upstream_ref.trim_start_matches(REMOTE_BRANCHES);
@@ -396,6 +483,10 @@ fn differs_from_git(operation: &ReadOperation) -> bool {
                 | ReadOperation::Branches {}
                 | ReadOperation::BranchRefs {}
                 | ReadOperation::ListUndoSteps {}
+                | ReadOperation::HistoryReorderPreflight { .. }
+                | ReadOperation::DestructivePreview {
+                    operation: DestructiveOperation::DropCommit { .. }
+                }
         )
 }
 
@@ -476,6 +567,9 @@ impl JujutsuReads<'_> {
                     cursor_budget_bytes,
                 })
             }
+            ReadOperation::HistoryReorderPreflight { .. } => {
+                Answer::Own(ReadResult::HistoryReorderPreflight(self.movable()?))
+            }
             operation => Answer::Git(operation),
         })
     }
@@ -501,6 +595,7 @@ impl JujutsuReads<'_> {
             ReadResult::Branches(branches) => {
                 with_jujutsu_branches(&self.repository, branches, self.checkpoint)?;
             }
+            ReadResult::DestructivePreview(preview) => preview.blockers.clear(),
             ReadResult::CommitRange(range) => range.marks = self.marks(&range.nodes)?,
             ReadResult::RevealCommit(reveal) => {
                 if let Some(range) = &mut reveal.range {
@@ -515,6 +610,20 @@ impl JujutsuReads<'_> {
             _ => {}
         }
         Ok(result)
+    }
+
+    fn movable(&self) -> Result<HistoryReorderPreflight, Error> {
+        let line = self.repository.movable_commits()?;
+        let (Some(head), Some(base), true) = (line.first(), line.last(), line.len() > 2) else {
+            let reason = HistoryReorderRefusal::NoRange;
+            return Ok(HistoryReorderPreflight::Refused { reason });
+        };
+        let plan = engine_git::build_rebase_plan(self.path, base, head)?;
+        let rows = plan
+            .steps
+            .iter()
+            .map(|step| HistoryReorderRow { commit_oid: step.commit_oid.clone(), refusal: None });
+        Ok(HistoryReorderPreflight::Reorderable { rows: rows.collect(), plan })
     }
 
     fn marks(&self, nodes: &[CommitNode]) -> Result<CommitMarks, Error> {

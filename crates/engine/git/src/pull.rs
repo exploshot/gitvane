@@ -577,6 +577,7 @@ fn pull_branch_with_conflict_policy(
                 RebaseExecution {
                     sequencer_head_oid: paused_head.to_string(),
                     applied_step_count,
+                    conflicted_commit_count: 0,
                     pause: None,
                 }
             }

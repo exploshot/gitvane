@@ -1409,6 +1409,7 @@ pub enum WriteAction {
     Branch,
     Tag,
     Rebase,
+    Rewrite,
     Pull,
     Stash,
     Worktree,
@@ -1427,6 +1428,7 @@ const JUJUTSU_OPEN: &[WriteAction] = &[
     WriteAction::Branch,
     WriteAction::Pull,
     WriteAction::Undo,
+    WriteAction::Rewrite,
 ];
 const LORE_OPEN: &[WriteAction] = &[WriteAction::Commit, WriteAction::Stage];
 

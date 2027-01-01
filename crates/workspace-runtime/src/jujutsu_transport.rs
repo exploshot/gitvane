@@ -1,13 +1,18 @@
 use std::path::Path;
 
 use engine_git::{CredentialSource, GitEnvironmentPolicy, TransportCheckpointPhase};
-use engine_jujutsu::{Checkpoint, JujutsuChange, JujutsuExchange, JujutsuLease, JujutsuRepository};
+use engine_jujutsu::{
+    Checkpoint, JujutsuChange, JujutsuExchange, JujutsuLease, JujutsuRepository, JujutsuRewrite,
+};
 use shared_errors::Error;
 use shared_types::{
-    FetchRequest, PullOutcome, PullRefusalReason, PullRequest, PullStatus, PushOutcome, PushWarning,
+    CommitIdentity, FetchRequest, PullOutcome, PullPolicy, PullRefusalReason, PullRequest,
+    PullStatus, PushOutcome, PushWarning,
 };
 
-use crate::jujutsu::{LOCAL_BRANCHES, REMOTE_BRANCHES, colocated, path_of, with_jujutsu_branches};
+use crate::jujutsu::{
+    LOCAL_BRANCHES, REMOTE_BRANCHES, colocated, execution, path_of, with_jujutsu_branches,
+};
 use crate::repository_scope::RepositoryAdmission;
 use crate::transport::{LazyPublication, TransportOperation, TransportResult};
 
@@ -31,6 +36,8 @@ pub(crate) struct Pull {
     remote: String,
     before: Option<String>,
     expected: Option<String>,
+    policy: PullPolicy,
+    identity: Option<CommitIdentity>,
 }
 
 pub(crate) fn prepared(
@@ -152,8 +159,11 @@ impl Exchange {
                 let joined = JujutsuExchange::Joined { remote: &pull.remote, name: &pull.name };
                 let (repository, not_in_git) = follow(joined)?;
                 let checkpoint = || checkpoint(TransportCheckpointPhase::BeforeDispatch);
-                let outcome = pull.finished(root, &repository, &checkpoint)?;
-                result = TransportResult::Pull(PullOutcome { not_in_git, ..outcome });
+                let mut outcome = pull.finished(root, &repository, &checkpoint)?;
+                if outcome.status != PullStatus::Rebased {
+                    outcome.not_in_git = not_in_git;
+                }
+                result = TransportResult::Pull(outcome);
             }
         }
         Ok(result)
@@ -175,37 +185,65 @@ impl Pull {
         let upstream = format!("{REMOTE_BRANCHES}{}/{}", self.remote, self.name);
         let theirs = named(&upstream);
         let mut outcome = PullOutcome {
-            remote_name: Some(self.remote),
+            remote_name: Some(self.remote.clone()),
             upstream_ref: Some(upstream),
             previous_oid: self.before.clone(),
             target_oid: theirs.map(|branch| branch.target_sha.clone()),
-            head_oid: self.before,
+            head_oid: self.before.clone(),
             status: PullStatus::UpToDate,
-            ..unstarted(Some(self.name))
+            ..unstarted(Some(self.name.clone()))
         };
         let (Some(own), Some(theirs)) = (own, theirs) else {
             return Ok(refused(outcome, PullRefusalReason::UpstreamGone));
         };
-        if self.expected.is_some_and(|expected| expected != theirs.target_sha) {
+        if self.expected.as_ref().is_some_and(|expected| *expected != theirs.target_sha) {
             return Ok(refused(outcome, PullRefusalReason::RemoteChanged));
         }
         if own.conflicted || !repository.is_ancestor(&theirs.target_sha, &own.target_sha)? {
-            return Ok(refused(outcome, PullRefusalReason::Diverged));
+            return self.rebased(outcome, root, repository, checkpoint);
         }
         outcome.head_oid = Some(own.target_sha.clone());
         if repository.is_ancestor(&own.target_sha, PARENT)? {
             return Ok(outcome);
         }
         if !repository.is_ancestor(PARENT, &own.target_sha)? {
-            return Ok(refused(outcome, PullRefusalReason::Diverged));
+            return self.rebased(outcome, root, repository, checkpoint);
         }
         if !repository.status(checkpoint)?.status.entries.is_empty() {
             return Ok(refused(outcome, PullRefusalReason::DirtyWorktree));
         }
         let new = JujutsuChange::New { revision: own.target_sha.clone() };
-        JujutsuRepository::open_to_write(root, None)?.change(&new, checkpoint)?;
+        JujutsuRepository::open_to_write(root, self.identity.as_ref())?.change(&new, checkpoint)?;
         outcome.status = PullStatus::FastForwarded;
         Ok(outcome)
+    }
+
+    fn rebased(
+        &self,
+        outcome: PullOutcome,
+        root: &Path,
+        repository: &JujutsuRepository,
+        checkpoint: Checkpoint<'_>,
+    ) -> Result<PullOutcome, Error> {
+        let (PullPolicy::Rebase, Some(before), Some(theirs)) =
+            (self.policy, &outcome.previous_oid, &outcome.target_oid)
+        else {
+            return Ok(refused(outcome, PullRefusalReason::Diverged));
+        };
+        let above = repository.is_ancestor(before, PARENT)?;
+        let head = if above { repository.revision(PARENT)?.commit.sha } else { before.clone() };
+        let plan = engine_git::build_rebase_plan(path_of(root)?, theirs, &head)?;
+        let change = JujutsuChange::Rewrite(JujutsuRewrite::Rebase { plan, onto: None });
+        let changed = JujutsuRepository::open_to_write(root, self.identity.as_ref())?
+            .change(&change, checkpoint)?;
+        let rebase = execution(&change, &changed)?;
+        Ok(PullOutcome {
+            head_oid: Some(changed.commit),
+            status: PullStatus::Rebased,
+            rebase: Some(rebase),
+            not_in_git: changed.unexported,
+            ..outcome
+        })
     }
 }
 
@@ -291,7 +329,12 @@ fn pull(
         return Err(Error::JujutsuRepository);
     }
     let expected = request.target.as_ref().map(|target| target.expected_oid.clone());
-    Ok(Prepared::Dispatched(fetch, Exchange::Pulled(Pull { name, remote, before, expected })))
+    let policy = request.policy;
+    let identity = engine_git::get_commit_identity(path, environment)?;
+    Ok(Prepared::Dispatched(
+        fetch,
+        Exchange::Pulled(Pull { name, remote, before, expected, policy, identity }),
+    ))
 }
 
 fn unstarted(branch_name: Option<String>) -> PullOutcome {

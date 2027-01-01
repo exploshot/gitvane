@@ -123,8 +123,12 @@ fn blocked_completion(repository: &Repository, name: &str) -> PathBuf {
     std::fs::remove_dir_all(&path).unwrap();
     std::fs::write(&path, b"file instead of sequencer directory").unwrap();
     assert_eq!(recovery_registrations(repository).unwrap().len(), 1);
-    let execution =
-        RebaseExecution { sequencer_head_oid: String::new(), applied_step_count: 0, pause: None };
+    let execution = RebaseExecution {
+        sequencer_head_oid: String::new(),
+        applied_step_count: 0,
+        conflicted_commit_count: 0,
+        pause: None,
+    };
     assert!(
         finish_session(
             Ok(execution),

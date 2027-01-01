@@ -201,6 +201,7 @@ pub(super) fn replay_plan(
     Ok(ReplayResult::Completed(RebaseExecution {
         sequencer_head_oid: head.id().to_string(),
         applied_step_count: session.applied_step_count,
+        conflicted_commit_count: 0,
         pause: None,
     }))
 }

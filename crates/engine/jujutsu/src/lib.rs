@@ -9,6 +9,7 @@ mod places;
 mod read;
 mod references;
 mod repository;
+mod rewrite;
 mod settings;
 mod working_copy;
 
@@ -21,6 +22,7 @@ pub use history::{JujutsuHistory, JujutsuRevision, WORKING_COPY_REVISION};
 pub use operations::{JujutsuStep, JujutsuSteps};
 pub use references::JujutsuReference;
 pub use repository::JujutsuRepository;
+pub use rewrite::{JujutsuPart, JujutsuRewrite, JujutsuSplit};
 pub use working_copy::JujutsuStatus;
 
 pub type Checkpoint<'a> = &'a dyn Fn() -> Result<(), Error>;

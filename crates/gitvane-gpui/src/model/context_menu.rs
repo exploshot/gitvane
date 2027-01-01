@@ -1056,6 +1056,21 @@ fn blocked(
     }
 }
 
+fn blocked_in_jujutsu(
+    target: &ContextTarget,
+    command: ContextCommand,
+    head: Option<&BranchRef>,
+) -> Option<&'static str> {
+    match command {
+        C::Checkout | C::Delete | C::EditMessage | C::DropCommit => None,
+        C::MoveUp | C::MoveDown => tip(target).and_then(|tip| {
+            let linear = tip.parent_labels.len() == SINGLE_PARENT_COUNT;
+            needs(linear, copy::MENU_REASON_NOT_LINEAR.as_str())
+        }),
+        _ => blocked(target, command, head),
+    }
+}
+
 fn picks_of(target: &ContextTarget) -> Option<&Picks> {
     match target {
         ContextTarget::Commit { picks, .. } => picks.as_ref(),
@@ -1110,20 +1125,20 @@ fn write_action(command: ContextCommand) -> Option<WriteAction> {
         C::CreateTag | C::CreateAnnotatedTag | C::DeleteTag => Some(WriteAction::Tag),
         C::Merge
         | C::MergeFastForwardOnly
-        | C::Rebase
-        | C::EditMessage
-        | C::DropCommit
-        | C::MoveDown
-        | C::MoveUp
         | C::Revert
         | C::CherryPick
-        | C::RebaseFromHere
         | C::ResetCurrent
         | C::ResetSoft
         | C::ResetMixed
         | C::ResetHard
         | C::PurgeHistory
         | C::Bisect => Some(WriteAction::Rebase),
+        C::Rebase
+        | C::RebaseFromHere
+        | C::EditMessage
+        | C::DropCommit
+        | C::MoveDown
+        | C::MoveUp => Some(WriteAction::Rewrite),
         C::Pull => Some(WriteAction::Pull),
         C::ApplyStash | C::PopStash | C::DropStash | C::StashFiles | C::StashUntrackedFiles => {
             Some(WriteAction::Stash)
@@ -1155,10 +1170,9 @@ pub fn items_in(
                     let reason = kind
                         .refusal_for(write_action(*command))
                         .map(|text| text.as_str())
-                        .or_else(|| {
-                            let free = kind == RepositoryKind::Jujutsu
-                                && matches!(command, C::Checkout | C::Delete);
-                            blocked(target, *command, head).filter(|_| !free)
+                        .or_else(|| match kind {
+                            RepositoryKind::Jujutsu => blocked_in_jujutsu(target, *command, head),
+                            _ => blocked(target, *command, head),
                         });
                     ContextItem {
                         command: *command,

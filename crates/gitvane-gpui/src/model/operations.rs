@@ -712,6 +712,7 @@ pub enum OperationOutcome {
     Conflicted(Option<Box<BranchIntegrationSession>>),
     Paused,
     HeadKept(String),
+    ConflictsInCommits(u32),
 }
 
 fn result_outcome(
@@ -749,6 +750,9 @@ fn result_outcome(
         | MutationResult::ContinueRebase(execution)
         | MutationResult::HistoryEdit(execution) => match execution.pause {
             Some(_) => OperationOutcome::Paused,
+            None if execution.conflicted_commit_count > 0 => {
+                OperationOutcome::ConflictsInCommits(execution.conflicted_commit_count)
+            }
             None => OperationOutcome::Completed,
         },
         _ => OperationOutcome::Completed,
@@ -829,9 +833,9 @@ pub fn classify_results(
     {
         return conflicted.clone();
     }
-    if let Some(kept) =
-        outcomes.iter().find(|outcome| matches!(outcome, OperationOutcome::HeadKept(_)))
-    {
+    if let Some(kept) = outcomes.iter().find(|outcome| {
+        matches!(outcome, OperationOutcome::HeadKept(_) | OperationOutcome::ConflictsInCommits(_))
+    }) {
         return kept.clone();
     }
     if outcomes.contains(&OperationOutcome::Paused) {

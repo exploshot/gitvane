@@ -158,7 +158,10 @@ async fn step(
 ) -> Result<Result<Step, UndoRejection>, Error> {
     let stopped = |reason| Ok(Err(UndoRejection::Stopped { reason }));
     let prefix = if redo { REDONE } else { UNDONE };
-    let target = followed(loader, latest, prefix).await?;
+    let mut target = followed(loader, latest, prefix).await?;
+    while !redo && let Some(earlier) = before_exchange(loader, &target).await? {
+        target = earlier;
+    }
     let metadata = target.metadata();
     let elsewhere = metadata.workspace_name.as_deref().is_some_and(|workspace| workspace != name);
     if redo && !metadata.description.starts_with(UNDONE) {
@@ -191,6 +194,27 @@ async fn step(
         return Ok(Err(UndoRejection::NothingToUndo));
     }
     Ok(Ok(Step { target, now, restored, then }))
+}
+
+async fn before_exchange(
+    loader: &RepoLoader,
+    target: &Operation,
+) -> Result<Option<Operation>, Error> {
+    if target.metadata().description != EXCHANGED_REFERENCES {
+        return Ok(None);
+    }
+    let parents = target.parents().await.map_err(unreadable)?;
+    let [parent] = parents.as_slice() else {
+        return Ok(None);
+    };
+    let earlier = followed(loader, parent.clone(), UNDONE).await?;
+    let now = target.view().await.map_err(unreadable)?;
+    let then = earlier.view().await.map_err(unreadable)?;
+    let (now, then) = (now.store_view(), then.store_view());
+    let same = now.local_bookmarks == then.local_bookmarks
+        && now.local_tags == then.local_tags
+        && now.wc_commit_ids == then.wc_commit_ids;
+    Ok(same.then_some(earlier))
 }
 
 async fn followed(

@@ -575,7 +575,7 @@ fn write_action(target: &PaletteTarget) -> Option<WriteAction> {
             COMMIT_STAGED_ID => Some(WriteAction::Commit),
             STAGE_SELECTED_ID | UNSTAGE_SELECTED_ID => Some(WriteAction::Stage),
             UNDO_REPOSITORY_ID | REDO_REPOSITORY_ID => Some(WriteAction::Undo),
-            MOVE_COMMIT_UP_ID | MOVE_COMMIT_DOWN_ID => Some(WriteAction::Rebase),
+            MOVE_COMMIT_UP_ID | MOVE_COMMIT_DOWN_ID => Some(WriteAction::Rewrite),
             PULL_REPOSITORY_ID => Some(WriteAction::Pull),
             _ => None,
         },

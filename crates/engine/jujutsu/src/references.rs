@@ -59,16 +59,15 @@ impl JujutsuRepository {
             let index = self.repo.index();
             let (mut below, mut above) = (Vec::new(), Vec::new());
             for (name, target) in self.repo.view().local_bookmarks() {
-                let Some(id) = target.as_normal() else {
-                    continue;
-                };
-                if index.is_ancestor(id, working_copy.id()).await.map_err(unreadable)? {
-                    below.push((name.as_str(), id));
-                } else if let [parent] = working_copy.parent_ids()
-                    && !self.is_root(parent)
-                    && index.is_ancestor(parent, id).await.map_err(unreadable)?
-                {
-                    above.push((name.as_str(), id));
+                for id in target.present_adds() {
+                    if index.is_ancestor(id, working_copy.id()).await.map_err(unreadable)? {
+                        below.push((name.as_str(), id));
+                    } else if let [parent] = working_copy.parent_ids()
+                        && !self.is_root(parent)
+                        && index.is_ancestor(parent, id).await.map_err(unreadable)?
+                    {
+                        above.push((name.as_str(), id));
+                    }
                 }
             }
             let nearest =

@@ -596,12 +596,14 @@ fn run_session(
         SessionPhase::Complete { head_oid } => ReplayResult::Completed(RebaseExecution {
             sequencer_head_oid: head_oid.clone(),
             applied_step_count: session.applied_step_count,
+            conflicted_commit_count: 0,
             pause: None,
         }),
         SessionPhase::Replay if session.publication_only => {
             ReplayResult::Completed(RebaseExecution {
                 sequencer_head_oid: session.plan.upstream_oid.clone(),
                 applied_step_count: session.applied_step_count,
+                conflicted_commit_count: 0,
                 pause: None,
             })
         }
@@ -686,6 +688,7 @@ fn paused_execution(
     Ok(RebaseExecution {
         sequencer_head_oid: head.id().to_string(),
         applied_step_count: session.applied_step_count,
+        conflicted_commit_count: 0,
         pause: Some(RebasePause {
             sequencer_path: path_to_string(path)?,
             edit_commit_oid: session.edit_commit_oid.clone(),

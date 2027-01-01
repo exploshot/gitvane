@@ -1022,6 +1022,10 @@ impl RepositoryView {
                 let (severity, summary) = (MessageSeverity::Warning, copy::ABORT_KEPT_HEAD);
                 push_severity(&self.messages, severity, summary, Some(detail), None, cx);
             }
+            OperationOutcome::ConflictsInCommits(count) => {
+                self.close_finished(ends, cx);
+                self.warn(Label::sentence(move || copy::jujutsu_conflicts(count)), None, cx);
+            }
             OperationOutcome::Paused => self.announce(copy::REBASE_PAUSED, cx),
             OperationOutcome::Conflicted(session) => {
                 let scope = match (session, self.operations.conflicts.as_ref()) {

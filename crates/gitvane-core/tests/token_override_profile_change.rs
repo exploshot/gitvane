@@ -1,12 +1,10 @@
+use crate::provider_service_support;
 use providers::transport::SpendCaller;
 use std::sync::Arc;
 
 use gitvane_core::provider_service::{OAUTH_TOKEN_OVERRIDE_UNSUPPORTED, ProviderService};
 use shared_errors::Error;
-use shared_types::provider::{
-    ProviderAccount, ProviderDeployment, ProviderKind, ProviderOAuthGrant,
-    ProviderOAuthGrantRecord, ProviderProfile, ProviderTokenKind,
-};
+use shared_types::provider::{ProviderOAuthGrant, ProviderOAuthGrantRecord, ProviderTokenKind};
 
 const CONNECTION_ID: &str = "github|https://api.github.com:443|1634";
 
@@ -14,22 +12,7 @@ const CONNECTION_ID: &str = "github|https://api.github.com:443|1634";
 async fn token_override_refuses_profile_changed_to_oauth_before_restoration() {
     let directory = tempfile::tempdir().expect("data directory");
     let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("SQL store"));
-    let mut profile = ProviderProfile {
-        account: ProviderAccount {
-            connection_id: CONNECTION_ID.to_owned(),
-            kind: ProviderKind::GitHub,
-            deployment: ProviderDeployment::Cloud,
-            account_id: "1634".to_owned(),
-            login: "reviewer".to_owned(),
-            api_origin: "https://api.github.com:443".to_owned(),
-            web_origin: "https://github.com:443".to_owned(),
-            server_version: None,
-        },
-        token_kind: ProviderTokenKind::PersonalAccess,
-        proxy: None,
-        trusted_root_pem: None,
-        oauth: None,
-    };
+    let mut profile = provider_service_support::github_profile(CONNECTION_ID, "1634", "reviewer");
     store::put_provider_profile(&sql, &profile).expect("personal token profile");
     let service =
         ProviderService::new(Arc::clone(&sql), Arc::clone(&sql), SpendCaller::ManualRefresh)

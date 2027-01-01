@@ -1,3 +1,4 @@
+use crate::provider_service_support;
 use crate::record_seed::SeedStore;
 
 use std::collections::BTreeSet;
@@ -58,10 +59,10 @@ use shared_types::companion::{
     CompanionWorkNote, CompanionWorkspace, CompanionWrite, MAX_COMPANION_REPLY_BYTES, PairingLink,
 };
 use shared_types::provider::{
-    ProviderAccount, ProviderChangedFile, ProviderCommentKind, ProviderCommentPermissions,
-    ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderMergeMethod,
-    ProviderOAuthGrant, ProviderOAuthGrantRecord, ProviderProfile, ProviderRepository,
-    ProviderReviewComment, ProviderTokenKind,
+    ProviderChangedFile, ProviderCommentKind, ProviderCommentPermissions, ProviderConnectRequest,
+    ProviderDeployment, ProviderKind, ProviderMergeMethod, ProviderOAuthGrant,
+    ProviderOAuthGrantRecord, ProviderProfile, ProviderRepository, ProviderReviewComment,
+    ProviderTokenKind,
 };
 use shared_types::pull_request_snapshot::{
     PullRequestSnapshotKey, PullRequestSnapshotManifest, SnapshotDelta, SnapshotMark,
@@ -797,28 +798,20 @@ impl OAuthCredentialStore for ReadOnlySignIn {
 }
 
 fn read_only_profile() -> ProviderProfile {
-    ProviderProfile {
-        account: ProviderAccount {
-            connection_id: "github|https://api.github.com:443|1".to_owned(),
-            kind: ProviderKind::GitHub,
-            deployment: ProviderDeployment::Cloud,
-            account_id: "1".to_owned(),
-            login: "viewer".to_owned(),
-            api_origin: "https://api.github.com:443".to_owned(),
-            web_origin: "https://github.com:443".to_owned(),
-            server_version: None,
-        },
-        token_kind: ProviderTokenKind::OAuth,
-        proxy: None,
-        trusted_root_pem: None,
-        oauth: Some(ProviderOAuthGrantRecord {
-            grant: ProviderOAuthGrant::DeviceCode,
-            client_id: SIGN_IN_CLIENT.to_owned(),
-            scopes: vec!["read:user".to_owned()],
-            expires_at: Some(FAR_EXPIRY),
-            refreshable: false,
-        }),
-    }
+    let mut profile = provider_service_support::github_profile(
+        "github|https://api.github.com:443|1",
+        "1",
+        "viewer",
+    );
+    profile.token_kind = ProviderTokenKind::OAuth;
+    profile.oauth = Some(ProviderOAuthGrantRecord {
+        grant: ProviderOAuthGrant::DeviceCode,
+        client_id: SIGN_IN_CLIENT.to_owned(),
+        scopes: vec!["read:user".to_owned()],
+        expires_at: Some(FAR_EXPIRY),
+        refreshable: false,
+    });
+    profile
 }
 
 async fn hold_pull_request(

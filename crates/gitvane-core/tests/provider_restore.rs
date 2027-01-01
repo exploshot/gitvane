@@ -1,13 +1,10 @@
-use providers::transport::SpendCaller;
+use crate::provider_service_support;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
-use gitvane_core::provider_adapter::SystemProviderTransportFactory;
 use gitvane_core::provider_restore::ProviderRestoreOutcome;
-use gitvane_core::provider_service::ProviderService;
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
-use providers::oauth::secret::OsOAuthCredentialStore;
 use shared_errors::Error;
 use shared_types::provider::ProviderProfile;
 
@@ -38,20 +35,6 @@ impl ApiCredentialStore for BlockingCredentials {
     }
 }
 
-fn deferred_service(
-    sql: &Arc<store::SqlStore>,
-    credentials: Arc<dyn ApiCredentialStore>,
-) -> Result<ProviderService, Error> {
-    ProviderService::deferred_with_dependencies(
-        Arc::clone(sql),
-        Arc::clone(sql),
-        credentials,
-        Arc::new(OsOAuthCredentialStore),
-        Arc::new(SystemProviderTransportFactory),
-        SpendCaller::ManualRefresh,
-    )
-}
-
 fn profile() -> ProviderProfile {
     serde_json::from_value(serde_json::json!({
         "account": { "connectionId": PROFILE_CONNECTION, "kind": "gitHub",
@@ -76,7 +59,10 @@ async fn restore_once_rearms_when_cancelled_mid_restore() {
         entered: Mutex::new(Some(entered_tx)),
         release: Mutex::new(release_rx),
     });
-    let service = Arc::new(deferred_service(&database, credentials).expect("provider service"));
+    let service = Arc::new(
+        provider_service_support::deferred_service(&database, credentials)
+            .expect("provider service"),
+    );
 
     let pending = tokio::spawn({
         let service = Arc::clone(&service);

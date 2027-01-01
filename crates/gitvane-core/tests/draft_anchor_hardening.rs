@@ -1,3 +1,4 @@
+use crate::provider_service_support;
 use crate::record_seed::SeedStore;
 use test_support::commit_blob_tree;
 
@@ -17,9 +18,7 @@ use gitvane_core::review_drafts::{
 use gitvane_core::stack_commands::delete_stack_impl;
 use providers::contract::time::Clock;
 use shared_errors::{Error, ReviewAnchorRejection, StackRejection};
-use shared_types::provider::{
-    ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
-};
+use shared_types::provider::{ProviderDeployment, ProviderKind, ProviderProfile};
 use shared_types::{AnchorResolution, STACK_SCHEMA_VERSION};
 use store::{
     CommitOid, CredentialReference, DraftCommentRecord, OutboxState, ProviderAccountRecord,
@@ -86,22 +85,16 @@ impl Clock for SavingClock {
 
 fn profile(web_origin: &str) -> ProviderProfile {
     let api_origin = format!("{web_origin}/api/v4");
-    ProviderProfile {
-        account: ProviderAccount {
-            connection_id: format!("gitlab|{api_origin}|{ACCOUNT_NUMBER}"),
-            kind: ProviderKind::GitLab,
-            deployment: ProviderDeployment::SelfHosted,
-            account_id: ACCOUNT_NUMBER.to_owned(),
-            login: "reviewer".to_owned(),
-            api_origin,
-            web_origin: web_origin.to_owned(),
-            server_version: None,
-        },
-        token_kind: ProviderTokenKind::PersonalAccess,
-        proxy: None,
-        trusted_root_pem: None,
-        oauth: None,
-    }
+    let mut profile = provider_service_support::token_profile(
+        ProviderKind::GitLab,
+        format!("gitlab|{api_origin}|{ACCOUNT_NUMBER}"),
+        ACCOUNT_NUMBER,
+        "reviewer",
+        &api_origin,
+        web_origin,
+    );
+    profile.account.deployment = ProviderDeployment::SelfHosted;
+    profile
 }
 
 fn profile_account(origin: &str) -> ProviderAccountRecord {

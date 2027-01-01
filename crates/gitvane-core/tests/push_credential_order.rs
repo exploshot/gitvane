@@ -1,3 +1,4 @@
+use crate::provider_service_support;
 use crate::repository_issues_page::{repository_issue_node, repository_issues_page};
 
 use std::sync::Arc;
@@ -31,8 +32,7 @@ use reqwest::{Request, StatusCode, header::HeaderMap};
 use shared_errors::{Error, Result};
 use shared_types::RemoteEntry;
 use shared_types::provider::{
-    ProviderAccount, ProviderDeployment, ProviderKind, ProviderOAuthGrant,
-    ProviderOAuthGrantRecord, ProviderProfile, ProviderTokenKind,
+    ProviderKind, ProviderOAuthGrant, ProviderOAuthGrantRecord, ProviderProfile, ProviderTokenKind,
 };
 
 const CONNECTION_ID: &str = "github|https://api.github.com:443|1538";
@@ -46,32 +46,17 @@ const LOCK_WAIT: Duration = Duration::from_millis(100);
 const LOCK_READY_WAIT: Duration = Duration::from_secs(1);
 
 fn profile(oauth: bool) -> ProviderProfile {
-    ProviderProfile {
-        account: ProviderAccount {
-            connection_id: CONNECTION_ID.to_owned(),
-            kind: ProviderKind::GitHub,
-            deployment: ProviderDeployment::Cloud,
-            account_id: "1538".to_owned(),
-            login: "reviewer".to_owned(),
-            api_origin: "https://api.github.com:443".to_owned(),
-            web_origin: "https://github.com:443".to_owned(),
-            server_version: None,
-        },
-        token_kind: if oauth {
-            ProviderTokenKind::OAuth
-        } else {
-            ProviderTokenKind::PersonalAccess
-        },
-        proxy: None,
-        trusted_root_pem: None,
-        oauth: oauth.then(|| ProviderOAuthGrantRecord {
-            grant: ProviderOAuthGrant::DeviceCode,
-            client_id: "test-client".to_owned(),
-            scopes: vec!["repo".to_owned()],
-            expires_at: Some(FUTURE),
-            refreshable: true,
-        }),
-    }
+    let mut profile = provider_service_support::github_profile(CONNECTION_ID, "1538", "reviewer");
+    profile.token_kind =
+        if oauth { ProviderTokenKind::OAuth } else { ProviderTokenKind::PersonalAccess };
+    profile.oauth = oauth.then(|| ProviderOAuthGrantRecord {
+        grant: ProviderOAuthGrant::DeviceCode,
+        client_id: "test-client".to_owned(),
+        scopes: vec!["repo".to_owned()],
+        expires_at: Some(FUTURE),
+        refreshable: true,
+    });
+    profile
 }
 
 struct NoApiCredentials;

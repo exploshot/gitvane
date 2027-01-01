@@ -1,4 +1,5 @@
 use crate::credential_cause_grouping::eager_service;
+use crate::provider_service_support;
 use crate::record_seed::SeedStore;
 
 use std::sync::Arc;
@@ -6,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
-use gitvane_core::provider_adapter::{ProviderTransportFactory, SystemProviderTransportFactory};
+use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::review_analysis::{get_review_analysis_manifest, resolve_review_record};
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
@@ -17,8 +18,7 @@ use reqwest::{Request, StatusCode, header::HeaderMap};
 use shared_errors::{CredentialStoreUnavailableReason, Error, Result};
 use shared_types::WorkspaceReview;
 use shared_types::provider::{
-    ProviderAccount, ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderProfile,
-    ProviderTokenKind,
+    ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
 const CONNECTION_ID: &str = "github|https://api.github.com:443|1807";
 const ACCOUNT_ID: &str = "1807";
@@ -118,37 +118,8 @@ impl HttpTransport for AccountTransport {
     }
 }
 
-fn deferred_service(
-    sql: &Arc<store::SqlStore>,
-    credentials: Arc<dyn ApiCredentialStore>,
-) -> Result<ProviderService> {
-    ProviderService::deferred_with_dependencies(
-        Arc::clone(sql),
-        Arc::clone(sql),
-        credentials,
-        Arc::new(OsOAuthCredentialStore),
-        Arc::new(SystemProviderTransportFactory),
-        SpendCaller::ManualRefresh,
-    )
-}
-
 fn profile() -> ProviderProfile {
-    ProviderProfile {
-        account: ProviderAccount {
-            connection_id: CONNECTION_ID.to_owned(),
-            kind: ProviderKind::GitHub,
-            deployment: ProviderDeployment::Cloud,
-            account_id: ACCOUNT_ID.to_owned(),
-            login: "reviewer".to_owned(),
-            api_origin: "https://api.github.com:443".to_owned(),
-            web_origin: "https://github.com:443".to_owned(),
-            server_version: None,
-        },
-        token_kind: ProviderTokenKind::PersonalAccess,
-        proxy: None,
-        trusted_root_pem: None,
-        oauth: None,
-    }
+    provider_service_support::github_profile(CONNECTION_ID, ACCOUNT_ID, "reviewer")
 }
 
 #[tokio::test]
@@ -162,7 +133,10 @@ async fn connect_during_keychain_approval_survives_restore() {
     let (release_tx, release_rx) = mpsc::channel();
     let credentials =
         Arc::new(StalledCredentials { started: started_tx, release: Mutex::new(release_rx) });
-    let service = Arc::new(deferred_service(&sql, credentials).expect("deferred provider service"));
+    let service = Arc::new(
+        provider_service_support::deferred_service(&sql, credentials)
+            .expect("deferred provider service"),
+    );
     let restoring = {
         let service = Arc::clone(&service);
         tokio::spawn(async move { service.restore().await })
@@ -426,7 +400,8 @@ async fn a_restore_dropped_half_way_is_no_keychain_wait() {
     let (release_tx, release_rx) = mpsc::channel();
     let credentials =
         Arc::new(StalledCredentials { started: started_tx, release: Mutex::new(release_rx) });
-    let service = deferred_service(&sql, credentials).expect("deferred provider service");
+    let service = provider_service_support::deferred_service(&sql, credentials)
+        .expect("deferred provider service");
 
     let dropped = tokio::time::timeout(SETTLE, service.restore()).await;
     release_tx.send(()).expect("release credential access");

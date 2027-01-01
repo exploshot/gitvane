@@ -10,10 +10,7 @@ use providers::transport::{
 use reqwest::{Method, Request, StatusCode, header::HeaderMap};
 use serde_json::{Value, json};
 use shared_errors::Error;
-use shared_types::provider::{
-    ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderRepository,
-    ProviderTokenKind,
-};
+use shared_types::provider::{ProviderKind, ProviderProfile, ProviderRepository};
 
 const CONNECTION: &str = "github|https://api.github.com:443|1";
 const WEB_URL: &str = "https://github.com/group/project";
@@ -36,22 +33,7 @@ fn answered(status: StatusCode, value: Value) -> TransportResult {
 }
 
 fn profile() -> ProviderProfile {
-    ProviderProfile {
-        account: ProviderAccount {
-            connection_id: CONNECTION.to_owned(),
-            kind: ProviderKind::GitHub,
-            deployment: ProviderDeployment::Cloud,
-            account_id: "1".to_owned(),
-            login: "starter".to_owned(),
-            api_origin: "https://api.github.com:443".to_owned(),
-            web_origin: "https://github.com:443".to_owned(),
-            server_version: None,
-        },
-        token_kind: ProviderTokenKind::PersonalAccess,
-        proxy: None,
-        trusted_root_pem: None,
-        oauth: None,
-    }
+    provider_service_support::github_profile(CONNECTION, "1", "starter")
 }
 
 #[tokio::test]

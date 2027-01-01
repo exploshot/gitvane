@@ -12,9 +12,7 @@ use providers::transport::{
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Request, StatusCode};
 use serde_json::{Value, json};
-use shared_types::provider::{
-    ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
-};
+use shared_types::provider::{ProviderKind, ProviderProfile};
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
 use store::{ProviderRepositoryRecord, RecordId};
 use workspace_runtime::pull_request_sync_coordinator::DeltaSourceFactory;
@@ -131,22 +129,14 @@ async fn a_rejected_thread_mirror_retains_comments_without_a_validator() {
     let directory = tempfile::tempdir().unwrap();
     let transport =
         Arc::new(ScriptedTransport { replies: Mutex::new(VecDeque::from([discussions_reply()])) });
-    let profile = ProviderProfile {
-        account: ProviderAccount {
-            connection_id: format!("gitlab|https://gitlab.com:443/api/v4|{ACCOUNT_ID}"),
-            kind: ProviderKind::GitLab,
-            deployment: ProviderDeployment::Cloud,
-            account_id: ACCOUNT_ID.to_owned(),
-            login: LOGIN.to_owned(),
-            api_origin: API_ORIGIN.to_owned(),
-            web_origin: WEB_ORIGIN.to_owned(),
-            server_version: None,
-        },
-        token_kind: ProviderTokenKind::PersonalAccess,
-        proxy: None,
-        trusted_root_pem: None,
-        oauth: None,
-    };
+    let profile = provider_service_support::token_profile(
+        ProviderKind::GitLab,
+        format!("gitlab|https://gitlab.com:443/api/v4|{ACCOUNT_ID}"),
+        ACCOUNT_ID,
+        LOGIN,
+        API_ORIGIN,
+        WEB_ORIGIN,
+    );
     let (sql, key) = seeded_store(&directory, &profile).await;
     let provider = provider_service_support::restored(
         Arc::clone(&sql),
@@ -197,22 +187,11 @@ async fn a_finished_job_leaves_only_its_newest_status_in_the_snapshot() {
         ("/check-runs", reply(&json!({"total_count": 0, "check_runs": []}))),
         ("/statuses", reply(&statuses)),
     ]));
-    let profile = ProviderProfile {
-        account: ProviderAccount {
-            connection_id: format!("github|{GITHUB_API_ORIGIN}|{ACCOUNT_ID}"),
-            kind: ProviderKind::GitHub,
-            deployment: ProviderDeployment::Cloud,
-            account_id: ACCOUNT_ID.to_owned(),
-            login: LOGIN.to_owned(),
-            api_origin: GITHUB_API_ORIGIN.to_owned(),
-            web_origin: GITHUB_WEB_ORIGIN.to_owned(),
-            server_version: None,
-        },
-        token_kind: ProviderTokenKind::PersonalAccess,
-        proxy: None,
-        trusted_root_pem: None,
-        oauth: None,
-    };
+    let profile = provider_service_support::github_profile(
+        format!("github|{GITHUB_API_ORIGIN}|{ACCOUNT_ID}"),
+        ACCOUNT_ID,
+        LOGIN,
+    );
     let directory = tempfile::tempdir().unwrap();
     let (sql, key) = seeded_store(&directory, &profile).await;
     let provider = provider_service_support::restored(

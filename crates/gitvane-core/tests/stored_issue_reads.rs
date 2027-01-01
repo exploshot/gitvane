@@ -17,8 +17,7 @@ use reqwest::{Request, StatusCode, header::HeaderMap};
 use serde_json::{Value, json};
 use shared_errors::{CredentialStoreUnavailableReason, Error, Result};
 use shared_types::provider::{
-    ProviderAccount, ProviderDeployment, ProviderIssuePage, ProviderIssueState, ProviderKind,
-    ProviderProfile, ProviderRepository, ProviderTokenKind,
+    ProviderIssuePage, ProviderIssueState, ProviderProfile, ProviderRepository,
 };
 use store::issue_cache::{self, CacheKey, Stored};
 
@@ -59,22 +58,7 @@ impl HttpTransport for SignInExpired {
 }
 
 fn profile() -> ProviderProfile {
-    ProviderProfile {
-        account: ProviderAccount {
-            connection_id: CONNECTION.to_owned(),
-            kind: ProviderKind::GitHub,
-            deployment: ProviderDeployment::Cloud,
-            account_id: "1".to_owned(),
-            login: "reader".to_owned(),
-            api_origin: "https://api.github.com:443".to_owned(),
-            web_origin: "https://github.com:443".to_owned(),
-            server_version: None,
-        },
-        token_kind: ProviderTokenKind::PersonalAccess,
-        proxy: None,
-        trusted_root_pem: None,
-        oauth: None,
-    }
+    provider_service_support::github_profile(CONNECTION, "1", "reader")
 }
 
 fn repository() -> ProviderRepository {

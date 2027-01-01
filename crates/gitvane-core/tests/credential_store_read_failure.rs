@@ -1,3 +1,4 @@
+use crate::provider_service_support;
 use std::sync::Arc;
 
 use gitvane_core::provider_accounts::session_dependencies;
@@ -6,9 +7,7 @@ use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::oauth::secret::OsOAuthCredentialStore;
 use providers::transport::SpendCaller;
 use shared_errors::{Error, Result};
-use shared_types::provider::{
-    ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
-};
+use shared_types::provider::ProviderProfile;
 const API_ORIGIN: &str = "https://api.github.com:443";
 const WEB_ORIGIN: &str = "https://github.com:443";
 const ACCOUNT_ID: &str = "1046";
@@ -31,22 +30,11 @@ impl ApiCredentialStore for FailingCredentialStore {
 }
 
 fn profile() -> ProviderProfile {
-    ProviderProfile {
-        account: ProviderAccount {
-            connection_id: format!("github|{API_ORIGIN}|{ACCOUNT_ID}"),
-            kind: ProviderKind::GitHub,
-            deployment: ProviderDeployment::Cloud,
-            account_id: ACCOUNT_ID.to_owned(),
-            login: "reviewer".to_owned(),
-            api_origin: API_ORIGIN.to_owned(),
-            web_origin: WEB_ORIGIN.to_owned(),
-            server_version: None,
-        },
-        token_kind: ProviderTokenKind::PersonalAccess,
-        proxy: None,
-        trusted_root_pem: None,
-        oauth: None,
-    }
+    provider_service_support::github_profile(
+        format!("github|{API_ORIGIN}|{ACCOUNT_ID}"),
+        ACCOUNT_ID,
+        "reviewer",
+    )
 }
 
 #[test]

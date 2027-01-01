@@ -1,3 +1,4 @@
+use crate::provider_service_support;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -11,9 +12,7 @@ use gitvane_core::repository_provider_links::{
 };
 use providers::contract::auth::ApiToken;
 use shared_errors::{DispatchPhase, Error};
-use shared_types::provider::{
-    ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
-};
+use shared_types::provider::ProviderKind;
 use store::{CredentialReference, ProviderAccountRecord, RecordId};
 
 fn commit(repository: &git2::Repository, files: &[(&str, &str)]) -> String {
@@ -110,27 +109,16 @@ fn a_branch_that_was_never_pushed_is_said_to_need_a_push() {
 fn linked_account() -> LinkedAccount {
     let web_origin = "https://github.com:443".to_owned();
     LinkedAccount {
-        profile: ProviderProfile {
-            account: ProviderAccount {
-                connection_id: "github|https://api.github.com:443|1".to_owned(),
-                kind: ProviderKind::GitHub,
-                deployment: ProviderDeployment::Cloud,
-                account_id: "1".to_owned(),
-                login: "author".to_owned(),
-                api_origin: "https://api.github.com:443".to_owned(),
-                web_origin: web_origin.clone(),
-                server_version: None,
-            },
-            token_kind: ProviderTokenKind::PersonalAccess,
-            proxy: None,
-            trusted_root_pem: None,
-            oauth: None,
-        },
+        profile: provider_service_support::github_profile(
+            "github|https://api.github.com:443|1",
+            "1",
+            "author",
+        ),
         account: ProviderAccountRecord {
             origin: web_origin,
             ..crate::record_seed::github_account(
                 RecordId::generate().expect("record id"),
-                "1".to_owned(),
+                "1",
                 CredentialReference::parse("keychain:credential-1").expect("reference"),
             )
         },

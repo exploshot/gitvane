@@ -1,3 +1,4 @@
+use crate::provider_service_support;
 use providers::transport::SpendCaller;
 use std::sync::Arc;
 
@@ -7,9 +8,7 @@ use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
 use providers::oauth::secret::OsOAuthCredentialStore;
 use shared_errors::{CredentialStoreUnavailableReason, Error, Result};
-use shared_types::provider::{
-    ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
-};
+use shared_types::provider::ProviderProfile;
 
 const SAVED_ACCOUNTS: usize = 4;
 const MINIMUM_SHARED_CAUSE_ACCOUNTS: usize = 2;
@@ -33,22 +32,11 @@ impl ApiCredentialStore for FailingCredentials {
 }
 
 fn profile(number: usize) -> ProviderProfile {
-    ProviderProfile {
-        account: ProviderAccount {
-            connection_id: format!("github|https://api.github.com:443|{number}"),
-            kind: ProviderKind::GitHub,
-            deployment: ProviderDeployment::Cloud,
-            account_id: number.to_string(),
-            login: format!("reviewer-{number}"),
-            api_origin: "https://api.github.com:443".to_owned(),
-            web_origin: "https://github.com:443".to_owned(),
-            server_version: None,
-        },
-        token_kind: ProviderTokenKind::PersonalAccess,
-        proxy: None,
-        trusted_root_pem: None,
-        oauth: None,
-    }
+    provider_service_support::github_profile(
+        format!("github|https://api.github.com:443|{number}"),
+        &number.to_string(),
+        &format!("reviewer-{number}"),
+    )
 }
 
 async fn unavailable_reasons(

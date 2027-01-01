@@ -1,3 +1,4 @@
+use crate::provider_service_support;
 use crate::record_seed::SeedStore;
 
 use std::sync::Arc;
@@ -12,9 +13,7 @@ use providers::oauth::secret::OsOAuthCredentialStore;
 use providers::transport::{HttpResponse, HttpTransport, ResponseFuture};
 use reqwest::{Request, StatusCode, header::HeaderMap};
 use shared_errors::Result;
-use shared_types::provider::{
-    ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
-};
+use shared_types::provider::{ProviderKind, ProviderProfile};
 use store::{CredentialReference, ProviderAccountRecord, ProviderRepositoryRecord, RecordId};
 
 const CONNECTION_ID: &str = "gitlab|https://gitlab.com:443/api/v4|4242";
@@ -34,22 +33,14 @@ const REASSIGNED_REMOTE_ID: &str = "43";
 const MAINTAINER_ACCESS_LEVEL: u64 = 40;
 
 fn profile() -> ProviderProfile {
-    ProviderProfile {
-        account: ProviderAccount {
-            connection_id: CONNECTION_ID.to_owned(),
-            kind: ProviderKind::GitLab,
-            deployment: ProviderDeployment::Cloud,
-            account_id: "4242".to_owned(),
-            login: "reviewer".to_owned(),
-            api_origin: "https://gitlab.com:443/api/v4".to_owned(),
-            web_origin: "https://gitlab.com:443".to_owned(),
-            server_version: None,
-        },
-        token_kind: ProviderTokenKind::PersonalAccess,
-        proxy: None,
-        trusted_root_pem: None,
-        oauth: None,
-    }
+    provider_service_support::token_profile(
+        ProviderKind::GitLab,
+        CONNECTION_ID,
+        "4242",
+        "reviewer",
+        "https://gitlab.com:443/api/v4",
+        "https://gitlab.com:443",
+    )
 }
 
 struct StoredToken;

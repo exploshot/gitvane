@@ -17,10 +17,7 @@ use shared_errors::{Error, ReviewCaptureRejection};
 use shared_types::{
     CiInsights, ReviewAnalysisScope, ReviewChangeKind, ReviewFile, ReviewFileLineCoverage,
     ReviewLineUnavailableReason, ReviewPriority, WorkspaceReview,
-    provider::{
-        ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderRepository,
-        ProviderTokenKind,
-    },
+    provider::{ProviderKind, ProviderProfile, ProviderRepository},
 };
 use workspace_runtime::repository_scope::{GrantSource, RepositoryScope};
 const STORE_DIRECTORY: &str = "app";
@@ -63,22 +60,7 @@ impl HttpTransport for MissingRepositoryHttp {
 }
 
 fn github_profile() -> ProviderProfile {
-    ProviderProfile {
-        account: ProviderAccount {
-            connection_id: CONNECTION_ID.to_owned(),
-            kind: ProviderKind::GitHub,
-            deployment: ProviderDeployment::Cloud,
-            account_id: REMOTE_ACCOUNT_ID.to_owned(),
-            login: "fixture".to_owned(),
-            api_origin: API_ORIGIN.to_owned(),
-            web_origin: WEB_ORIGIN.to_owned(),
-            server_version: None,
-        },
-        token_kind: ProviderTokenKind::PersonalAccess,
-        proxy: None,
-        trusted_root_pem: None,
-        oauth: None,
-    }
+    provider_service_support::github_profile(CONNECTION_ID, REMOTE_ACCOUNT_ID, "fixture")
 }
 
 async fn connected_service(

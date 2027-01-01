@@ -1,6 +1,7 @@
 use shared_errors::{
     AccessRefusal, AgentRunError, BYTES_PER_MEGABYTE, CredentialHelperFailure, Error, HelperAnswer,
-    MicroVmRefusal, PreviewImageRefusal, RebasedLeft, TransportCause, local_network_may_block,
+    MicroVmRefusal, PreviewImageRefusal, RebasedLeft, TransportCause, holders_in_held_reason,
+    local_network_may_block,
 };
 
 use crate::errors::{german_note, shown, shown_reason};
@@ -12,6 +13,13 @@ pub(crate) mod german {
 }
 
 const LIST_SEPARATOR: &str = ", ";
+
+pub fn shown_failure(reason: &str) -> String {
+    match (language(), holders_in_held_reason(reason)) {
+        (Language::German, Some(holders)) => german::store_held_by_other_version(holders),
+        _ => reason.to_owned(),
+    }
+}
 
 pub fn of(error: &Error) -> Option<String> {
     if language() == Language::English {
@@ -122,6 +130,7 @@ pub fn of(error: &Error) -> Option<String> {
         Error::WorktreeOccupiedByAgent { owner, task_id, worktree_path, .. } => {
             german::worktree_occupied_by_agent(worktree_path, owner, task_id)
         }
+        Error::StoreHeldByOtherVersion { holders } => german::store_held_by_other_version(holders),
         Error::RepositoryLeaseBusy { owner, task_id, worktree_path, .. } => {
             german::repository_lease_busy(owner, task_id, worktree_path)
         }

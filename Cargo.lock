@@ -12987,6 +12987,8 @@ dependencies = [
  "libc",
  "lore-engine",
  "notify 7.0.0",
+ "postcard",
+ "redb",
  "review-analysis",
  "rustix",
  "serde",

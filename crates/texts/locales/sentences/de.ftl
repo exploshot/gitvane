@@ -38,6 +38,7 @@ worktree-remove-nested = In { $worktree_path } liegt ein weiterer Worktree: { $n
 worktree-remove-locked = Der Worktree { $worktree_path } ist gesperrt. Hebe die Sperre zuerst auf.
 worktree-occupied-by-agent = In { $worktree_path } arbeitet der Agent { $owner } an der Aufgabe { $task_id }.
 repository-lease-busy = { $owner } ({ $task_id }) ändert gerade dieses Repository in { $worktree_path }.
+store-held-by-other-version = Eine andere GitVane-Version hat diese Daten geöffnet: { $holders }. Es reicht, sie zu beenden oder ihre neue Version zu starten; versuche es dann erneut.
 signing-failed = Das Signieren mit „{ $program }“ ist fehlgeschlagen: { $detail }
 program-missing = Das eingerichtete Programm „{ $program }“ ist nicht verfügbar. Eingestellt ist es in { $configured_by }.
 working-file-stale = { $path } hat sich auf der Festplatte geändert, seit du die Datei geöffnet hast.

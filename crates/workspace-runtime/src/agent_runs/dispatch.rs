@@ -3,6 +3,8 @@ use crate::automatic_review::{automatic_review_tools, is_automatic_review};
 use super::*;
 use crate::repository_servers;
 
+const OPEN_RUN_DIRECTORY_OPERATION: &str = "open_agent_run_directory";
+
 impl RunServices {
     pub(super) async fn dispatch(
         &self,
@@ -1256,9 +1258,7 @@ impl RunServices {
             RunKind::Reviewer => AgentRole::Reviewer,
             RunKind::Conflict => AgentRole::Conflict,
         };
-        let branch_name = match current_worktree_branch(repository_path)
-            .map_err(|_| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?
-        {
+        let branch_name = match current_worktree_branch(repository_path)? {
             WorktreeBranch::Named(name) => Some(name),
             WorktreeBranch::Detached => None,
         };
@@ -1369,7 +1369,7 @@ impl RunServices {
             run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() })
         })?;
         let directory = WorktreeDirectoryIdentity::from_open_directory(inspected_directory)
-            .map_err(|_| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?;
+            .map_err(|error| unreadable_directory(&identity.canonical_path, error))?;
         let worktree_path = identity
             .canonical_path
             .to_str()
@@ -1499,13 +1499,9 @@ impl RunServices {
                 OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
                 Mode::empty(),
             )
-            .map_err(|_| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?,
+            .map_err(|error| unreadable_directory(admission.common(), error.into()))?,
         );
-        if !admission
-            .metadata()
-            .matches_common_directory(&common_directory)
-            .map_err(|_| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?
-        {
+        if !admission.metadata().matches_common_directory(&common_directory)? {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }));
         }
         let repository_identity = repository_identity_from_directory(admission.common())?;
@@ -1516,10 +1512,13 @@ impl RunServices {
             common_directory,
             checkout_directory: directory.directory(),
         });
-        let worktree_handle = self
-            .leases
-            .register_worktree(authority)
-            .map_err(|_| run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() }))?;
+        let worktree_handle =
+            self.leases.register_worktree(authority).map_err(|error| match error {
+                LeaseError::AuthorityRefused => {
+                    run_error(AgentRunError::WorktreeChanged { run_id: run_id.to_hex() })
+                }
+                error => map_lease_error(&admission, error),
+            })?;
         let guest_mcp = Box::pin(self.guest_mcp_admission(
             GuestMcpRun { run_id, run_kind: prepared.run.kind },
             repository_identity.as_str(),
@@ -1573,5 +1572,13 @@ impl RunServices {
         ))
         .await?;
         Ok((record, handle, host_mcp, Arc::clone(&grant.permit)))
+    }
+}
+
+fn unreadable_directory(path: &Path, error: std::io::Error) -> Error {
+    Error::Repo {
+        operation: OPEN_RUN_DIRECTORY_OPERATION,
+        path: Some(path.to_path_buf()),
+        detail: error.to_string(),
     }
 }

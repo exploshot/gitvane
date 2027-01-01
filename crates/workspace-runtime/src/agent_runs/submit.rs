@@ -126,6 +126,9 @@ impl RunServices {
             let _ = parse_author_task(&request.task_ref)?;
         }
         let mut request = self.authorize_request(request)?;
+        let source = self.scope.admit(Path::new(&request.repository_path))?;
+        LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases))
+            .admit_worktree(Arc::new(source))?;
         let stored_input = match self.store.get_agent_run(request.run_id).await {
             Ok(record) => Some(record.input.ok_or_else(|| {
                 Error::invalid_agent_run(InvalidRequestSite::StoredRunInputMissing)
@@ -554,16 +557,12 @@ impl RunServices {
             return Ok(false);
         }
         let path = PathBuf::from(record.source_worktree_path.ok_or_else(persistence)?);
-        let admission = self.scope.admit(&path).map_err(|_| {
-            run_error(AgentRunError::WorktreeChanged { run_id: run.run_id.to_hex() })
-        })?;
+        let admission = self.scope.admit(&path)?;
         if admission.common() != Path::new(&run.repository_id) || admission.canonical() != path {
             return Err(run_error(AgentRunError::WorktreeChanged { run_id: run.run_id.to_hex() }));
         }
         let path_text = path.to_str().ok_or_else(persistence)?;
-        let branch_name = match current_worktree_branch(path_text).map_err(|_| {
-            run_error(AgentRunError::WorktreeChanged { run_id: run.run_id.to_hex() })
-        })? {
+        let branch_name = match current_worktree_branch(path_text)? {
             WorktreeBranch::Named(name) => Some(name),
             WorktreeBranch::Detached => None,
         };
@@ -617,6 +616,7 @@ impl RunServices {
         let owner = format!("{RUN_OWNER_PREFIX}{run_id}");
         let worktree_path = agent_worktree_path(&repository_path, run_id)?;
         let gate = LeaseMutationAdmission::new(Arc::clone(&self.scope), Arc::clone(&self.leases));
+        gate.admit_worktree(Arc::clone(&admission))?;
         let permit = Arc::new(
             gate.acquire_run_lease(
                 Arc::clone(&admission),

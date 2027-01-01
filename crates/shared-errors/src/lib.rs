@@ -296,11 +296,16 @@ fn schema_update_guidance(found: &u32, expected: &u32) -> &'static str {
     if found > expected { NEWER_WRITER_GUIDANCE } else { "" }
 }
 
+const HELD_BY_OTHER_VERSION_LEAD: &str = "another version of GitVane has this open: ";
+const HELD_BY_OTHER_VERSION_ADVICE: &str =
+    ". Closing it, or starting its new version, is enough; then try again";
+
 pub(crate) fn held_by_other_version(holders: &str) -> String {
-    format!(
-        "another version of GitVane has this open: {holders}. Closing it, or starting its new \
-         version, is enough; then try again"
-    )
+    format!("{HELD_BY_OTHER_VERSION_LEAD}{holders}{HELD_BY_OTHER_VERSION_ADVICE}")
+}
+
+pub fn holders_in_held_reason(reason: &str) -> Option<&str> {
+    reason.strip_prefix(HELD_BY_OTHER_VERSION_LEAD)?.strip_suffix(HELD_BY_OTHER_VERSION_ADVICE)
 }
 
 const REJECTION_SEPARATOR: &str = "; ";

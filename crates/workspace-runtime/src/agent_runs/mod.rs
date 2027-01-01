@@ -842,6 +842,10 @@ fn launch_error_transition(error: &Error) -> RunTransition {
         Error::AgentRun { reason: AgentRunError::ModelRequired } => {
             RunTransition::Failed(RunFailure::ModelRequired)
         }
+        kept
+        @ (Error::StoreHeldByOtherVersion { .. } | Error::Store { operation: "lease", .. }) => {
+            RunTransition::Failed(RunFailure::Validation { reason: kept.to_string() })
+        }
         Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed } => {
             RunTransition::Failed(RunFailure::SubscriptionRefreshFailed)
         }

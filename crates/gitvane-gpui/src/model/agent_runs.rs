@@ -387,7 +387,7 @@ pub fn failure_line(failure: &RunFailure) -> String {
         RunFailure::Validation { reason } => {
             return copy::agent_runs_failure_with_detail(
                 copy::AGENT_RUN_FAILURE_VALIDATION.as_str(),
-                &escape_control(reason),
+                &escape_control(&texts::sentences::shown_failure(reason)),
             );
         }
         RunFailure::OutputUnread => copy::AGENT_RUN_FAILURE_OUTPUT_UNREAD,

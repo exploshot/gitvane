@@ -49,6 +49,8 @@ git2 = { workspace = true }
 tokio = { workspace = true, features = ["sync", "rt", "macros", "time", "test-util"] }
 tempfile = { workspace = true }
 git-fixtures = { package = "test-support", path = "../test-support" }
+postcard = { workspace = true }
+redb = { workspace = true }
 
 [[test]]
 name = "workspace_runtime_integration"

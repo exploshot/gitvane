@@ -3,6 +3,8 @@
 use git_fixtures::commit_blob_tree;
 
 use std::os::unix::fs::PermissionsExt;
+#[path = "../../store/tests/support/engine_format.rs"]
+mod engine_format;
 #[path = "agent_runs/flow_local_tasks.rs"]
 mod flow_local_tasks;
 #[path = "agent_runs/guest_binding.rs"]
@@ -503,4 +505,34 @@ async fn an_automatic_review_waits_for_the_setting_and_keeps_forks_off_this_comp
         assert_eq!(claim().await.expect("claim"), ReviewClaim::Skipped(skip));
     }
     assert_eq!(reviews_started_today(&fixture.store, &common, REVIEW_DAY).expect("count"), 0);
+}
+
+#[tokio::test]
+async fn a_lease_ledger_held_by_an_older_version_refuses_the_run_before_its_checkout() {
+    let fixture = live_fixture().await;
+    let admission = fixture.scope.admit(&fixture.path).expect("admission");
+    let ledger = admission.common().join(store::lease_ledger::LEASE_LEDGER_FILE_NAME);
+    engine_format::set_format(&ledger, store::engine::ENGINE_FORMAT - 1);
+    let _held = redb::Database::builder()
+        .set_concurrency_mode(redb::ConcurrencyMode::MultiWriter)
+        .open(&ledger)
+        .expect("older holder");
+    let mut older = std::process::Command::new("sleep").arg("60").spawn().expect("older program");
+    let peers = ledger.with_extension("peers");
+    std::fs::create_dir_all(&peers).expect("peers");
+    let record = peers.join(format!("{}.json", older.id()));
+    std::fs::write(&record, b"{}").expect("record");
+    let lock = std::fs::File::create(record.with_extension("lock")).expect("lock file");
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockShared).expect("lock");
+    let submitted = request(&fixture.path);
+    let run_id = submitted.run_id;
+    let refused = fixture.services.submit(submitted).await;
+    older.kill().expect("kill");
+    older.wait().expect("wait");
+    assert!(
+        matches!(&refused, Err(Error::StoreHeldByOtherVersion { holders }) if holders.contains("sleep")),
+        "{refused:?}"
+    );
+    assert!(fixture.store.get_agent_run(run_id).await.is_err());
+    assert!(!agent_root(&fixture.path).exists());
 }

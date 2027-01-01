@@ -112,7 +112,7 @@ fn verdict_lines(view: &DependencyCardView) -> Vec<Div> {
                 if card.record.notice == Some(AdvisoryNotice::Unmaintained) {
                     return card_line(
                         IconName::TriangleAlert,
-                        palette.warning,
+                        BadgeTone::Info.color(),
                         copy::DEPENDENCY_GROUP_UNMAINTAINED.as_str(),
                         Some(card.id.clone()),
                         None,

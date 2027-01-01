@@ -14,6 +14,7 @@ use crate::theme;
 fn summary_row(summary: &DependencyCompareSummary) -> Div {
     let palette = theme::palette();
     layout::inline(layout::LOOSE)
+        .flex_wrap()
         .debug_selector(|| DEPENDENCIES_DELTA_SUMMARY_SELECTOR.to_owned())
         .ml_auto()
         .font_weight(FontWeight::SEMIBOLD)
@@ -35,6 +36,8 @@ fn summary_row(summary: &DependencyCompareSummary) -> Div {
             .filter(|(count, _)| *count > 0)
             .map(|(count, label)| copy::dependency_delta_count(label.as_str(), count)),
         )
+        .children(summary.deny_toml_changed.then(|| copy::DEPENDENCY_DENY_CHANGED.to_string()))
+        .children(summary.licenses_unread.as_deref().map(copy::dependency_licences_unread))
 }
 
 pub fn dependency_chips(

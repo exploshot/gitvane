@@ -125,6 +125,8 @@ impl ClassifiedDelta {
 pub struct CompareResult {
     pub partial: bool,
     pub incomparable: usize,
+    pub licenses_unread: Option<String>,
+    pub deny_toml_changed: bool,
     pub deltas: Vec<ClassifiedDelta>,
 }
 
@@ -133,6 +135,8 @@ impl CompareResult {
         let mut result = Self {
             partial: diff.comparison.incomplete.is_some(),
             incomparable: diff.comparison.incomparable.len(),
+            licenses_unread: diff.licenses_unread,
+            deny_toml_changed: diff.deny_toml_changed,
             deltas: diff
                 .changed
                 .into_iter()
@@ -211,6 +215,8 @@ pub struct DependencyDeltaRowView {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyCompareSummary {
+    pub licenses_unread: Option<String>,
+    pub deny_toml_changed: bool,
     pub kinds: Vec<(DeltaKind, usize)>,
     pub introduced: usize,
     pub fixed: usize,
@@ -358,6 +364,8 @@ pub fn delta_body(
         return (DependencyInventoryBody::Identical, None);
     }
     let summary = DependencyCompareSummary {
+        licenses_unread: result.licenses_unread.clone(),
+        deny_toml_changed: result.deny_toml_changed,
         kinds: DeltaKind::ALL
             .into_iter()
             .map(|kind| (kind, result.deltas.iter().filter(|entry| entry.kind == kind).count()))

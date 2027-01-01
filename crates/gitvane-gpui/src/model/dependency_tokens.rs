@@ -259,7 +259,7 @@ impl DependencyTokens {
                 .flat_map(|summary| &summary.changes)
                 .find(|change| same_package(&change.before, insight));
             let tone = if only_unmaintained(&insight.findings) {
-                BadgeTone::Warning
+                BadgeTone::Info
             } else {
                 insight_state(insight.status, insight.provenance.freshness).tone
             };

@@ -158,10 +158,12 @@ pub enum StatusFacet {
     NoKnownProblem,
     Unassessed,
     Unmaintained,
+    Licence,
 }
 
-const STATUS_FACETS: [StatusFacet; 9] = [
+const STATUS_FACETS: [StatusFacet; 10] = [
     StatusFacet::Vulnerable,
+    StatusFacet::Licence,
     StatusFacet::Unmaintained,
     StatusFacet::Outdated,
     StatusFacet::Cooling,
@@ -184,6 +186,7 @@ impl StatusFacet {
             Self::NoKnownProblem => copy::DEPENDENCY_STATUS_CLEAR,
             Self::Unassessed => copy::DEPENDENCY_FACET_UNASSESSED,
             Self::Unmaintained => copy::DEPENDENCY_GROUP_UNMAINTAINED,
+            Self::Licence => copy::DEPENDENCY_GROUP_LICENCE,
         }
     }
 
@@ -284,6 +287,7 @@ impl FacetValue {
                 status,
                 StatusFacet::Vulnerable
                     | StatusFacet::Unmaintained
+                    | StatusFacet::Licence
                     | StatusFacet::NoKnownProblem
                     | StatusFacet::Unassessed
             ),
@@ -306,8 +310,10 @@ impl FacetValue {
     }
 }
 
-pub const CHIP_FACETS: [(FacetValue, ::texts::Text); 3] = [
+pub const CHIP_FACETS: [(FacetValue, ::texts::Text); 5] = [
     (FacetValue::Status(StatusFacet::Vulnerable), copy::DEPENDENCY_FILTER_VULNERABLE),
+    (FacetValue::Status(StatusFacet::Licence), copy::DEPENDENCY_GROUP_LICENCE),
+    (FacetValue::Status(StatusFacet::Unmaintained), copy::DEPENDENCY_GROUP_UNMAINTAINED),
     (FacetValue::Status(StatusFacet::Outdated), copy::DEPENDENCY_GROUP_UPDATE),
     (FacetValue::Status(StatusFacet::Unassessed), copy::DEPENDENCY_FACET_UNASSESSED),
 ];

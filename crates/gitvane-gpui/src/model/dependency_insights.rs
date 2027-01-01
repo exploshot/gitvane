@@ -1284,7 +1284,7 @@ const NOT_CHECKED_STATUS: DependencyStatus = short_status(
 );
 
 const UNMAINTAINED_STATUS: DependencyStatus =
-    status_badge(copy::DEPENDENCY_GROUP_UNMAINTAINED, BadgeTone::Warning, IconName::TriangleAlert);
+    status_badge(copy::DEPENDENCY_GROUP_UNMAINTAINED, BadgeTone::Info, IconName::TriangleAlert);
 
 const LICENCE_STATUS: DependencyStatus =
     status_badge(copy::DEPENDENCY_STATUS_LICENCE, BadgeTone::Warning, IconName::Scale);
@@ -1359,7 +1359,10 @@ impl NodeFacts {
             package,
             ecosystem: node.identity.ecosystem,
             manifest: &node.identity.manifest_path,
-            status: self.facet,
+            status: match self.need() {
+                NeedGroup::Licence => StatusFacet::Licence,
+                _ => self.facet,
+            },
             update: self.update(),
             relation: Some(RelationFacet::of(&node.relation)),
             change: None,
@@ -2172,7 +2175,8 @@ fn risk_label(group: NeedGroup, syncing: bool) -> ::texts::Text {
 fn risk_tone(group: NeedGroup) -> BadgeTone {
     match group {
         NeedGroup::Problem => BadgeTone::Critical,
-        NeedGroup::Licence | NeedGroup::Unmaintained => BadgeTone::Warning,
+        NeedGroup::Licence => BadgeTone::Warning,
+        NeedGroup::Unmaintained => BadgeTone::Info,
         NeedGroup::Update => BadgeTone::Accent,
         NeedGroup::NotChecked => BadgeTone::Quiet,
         NeedGroup::Fine => BadgeTone::Success,

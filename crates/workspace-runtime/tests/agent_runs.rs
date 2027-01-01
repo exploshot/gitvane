@@ -526,7 +526,7 @@ async fn a_lease_ledger_held_by_an_older_version_refuses_the_run_before_its_chec
     rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockShared).expect("lock");
     let submitted = request(&fixture.path);
     let run_id = submitted.run_id;
-    let refused = fixture.services.submit(submitted).await;
+    let refused = run_guards::with_guest_runner(&fixture).submit(submitted).await;
     older.kill().expect("kill");
     older.wait().expect("wait");
     assert!(

@@ -216,7 +216,7 @@ fn a_long_history_reaches_the_guest_as_a_few_files_and_its_new_commit_comes_back
     let staged = worktree.join(MICROVM_WORKTREE_GIT_DIRECTORY);
     assert!(files_below(&staged) <= MAX_GUEST_FILES, "{} files", files_below(&staged));
     fs::write(staged.join("config"), BARE_CONFIG).expect("bare guest config");
-    let guest = Repository::open_bare(&staged).expect("guest repository");
+    let guest = Repository::open(&staged).expect("guest repository");
     let objects = guest.odb().expect("guest objects");
     assert!(objects.exists(head));
     assert!(!objects.exists(unreachable) && !objects.exists(secret) && !objects.exists(first));

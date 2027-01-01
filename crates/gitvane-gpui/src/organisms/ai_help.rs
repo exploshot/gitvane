@@ -3,6 +3,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, Stateful, div, px};
 use shared_types::account_registry::AccountProfile;
 use shared_types::ai_help::AiHelpProblem;
+use texts::ai_help::consent_scope;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, action_press, action_press_if, button, edit_action, muted_text,
@@ -379,7 +380,7 @@ pub fn ai_help_consent_revoke(
     record: &AiHelpConsentRecord,
     on_action: &ActionHandler<AiHelpAction>,
 ) -> Stateful<Div> {
-    let service = format!("{} ({})", consent_service(record), record.scope);
+    let service = format!("{} ({})", consent_service(record), consent_scope(record.scope));
     revoke_action(
         &record.id,
         copy::ai_help_consent_subject(&record.repository_directory, &service),
@@ -418,7 +419,7 @@ fn readable_consent_row(
     consent_row(
         &record.id,
         record.repository_directory.clone(),
-        [consent_service(record), texts::ai_help::consent_scope(record.scope).to_owned()]
+        [consent_service(record), consent_scope(record.scope).to_owned()]
             .into_iter()
             .chain(unused.map(str::to_owned)),
         unused.is_none().then_some(answer.as_str()),

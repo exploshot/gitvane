@@ -38,6 +38,7 @@ use workspace_runtime::agent_environment::{
     EnvironmentTarget, environment_host_approval, environment_status, environment_target,
     prune_environment, rebuild_environment,
 };
+use workspace_runtime::agent_run_accounts::tool_for_cli;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_ownership::{
     MAX_AGENT_RUN_RESULT_BYTES, ownership_field, ownership_page,
@@ -1197,7 +1198,7 @@ fn stats_output(stats: &RepositoryAgentRunStatsOutcome) -> Result<Output, Failur
 }
 
 fn agent_tool_line(row: &AgentToolRunStats) -> String {
-    let agent = row.agent.map(|agent| agent.to_string());
+    let agent = row.agent.map(|cli| tool_for_cli(cli).to_string());
     let named = |name: Option<String>| match name {
         Some(name) => name.escape_debug().to_string(),
         None => copy::AGENT_STATS_NOT_REPORTED.to_owned(),

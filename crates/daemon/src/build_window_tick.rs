@@ -37,7 +37,9 @@ pub(crate) async fn run(binding: DaemonReadBinding) -> Infallible {
                     .iter()
                     .filter(|failure| !is_isolation_unavailable(&failure.error))
                     .map(ToString::to_string);
-                for line in failures.chain(report.stopped.iter().map(ToString::to_string)) {
+                let stopped =
+                    report.stopped.iter().map(|stop| format!("{}: {:?}", stop.title, stop.reason));
+                for line in failures.chain(stopped) {
                     if reported.insert(line.clone()) {
                         eprintln!("{BUILD_START_FAILED}: {line}");
                     }

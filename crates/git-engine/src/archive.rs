@@ -63,14 +63,29 @@ impl<W: Write> Write for CappedWriter<W> {
     }
 }
 
-fn write_archive<W: Write>(repo_path: &str, revision: &str, sink: W) -> Result<W, Error> {
+struct Bounds {
+    entries: usize,
+    input: usize,
+    output: usize,
+}
+
+const REPLY_BOUNDS: Bounds =
+    Bounds { entries: MAX_TREE_ENTRIES, input: MAX_ARCHIVE_INPUT_BYTES, output: MAX_ARCHIVE_BYTES };
+const FILE_BOUNDS: Bounds = Bounds { entries: usize::MAX, input: usize::MAX, output: usize::MAX };
+
+fn write_archive<W: Write>(
+    repo_path: &str,
+    revision: &str,
+    entry_limit: usize,
+    sink: W,
+) -> Result<W, Error> {
     let repo = open_repository(repo_path)?;
     let tree = revision_tree(&repo, revision)?;
     let entries = walk_entries(
         &repo,
         &tree,
         true,
-        MAX_TREE_ENTRIES,
+        entry_limit,
         OPERATION,
         refused("", TREE_TOO_LARGE),
         |path, item| {
@@ -108,20 +123,38 @@ fn write_archive<W: Write>(repo_path: &str, revision: &str, sink: W) -> Result<W
     builder.into_inner().map_err(io_failure(revision))
 }
 
+fn encode<W: Write>(
+    repo_path: &str,
+    revision: &str,
+    format: ArchiveFormat,
+    bounds: &Bounds,
+    sink: W,
+) -> Result<W, Error> {
+    let output = CappedWriter(sink, 0, bounds.output, io::ErrorKind::FileTooLarge);
+    match format {
+        ArchiveFormat::Tar => Ok(write_archive(repo_path, revision, bounds.entries, output)?.0),
+        ArchiveFormat::TarGz => {
+            let encoder = GzEncoder::new(output, Compression::default());
+            let input = CappedWriter(encoder, 0, bounds.input, io::ErrorKind::QuotaExceeded);
+            let encoder = write_archive(repo_path, revision, bounds.entries, input)?.0;
+            Ok(encoder.finish().map_err(io_failure(revision))?.0)
+        }
+    }
+}
+
 pub fn archive_tree(
     repo_path: &str,
     revision: &str,
     format: ArchiveFormat,
 ) -> Result<Vec<u8>, Error> {
-    let output = || CappedWriter(Vec::new(), 0, MAX_ARCHIVE_BYTES, io::ErrorKind::FileTooLarge);
-    match format {
-        ArchiveFormat::Tar => Ok(write_archive(repo_path, revision, output())?.0),
-        ArchiveFormat::TarGz => {
-            let encoder = GzEncoder::new(output(), Compression::default());
-            let input =
-                CappedWriter(encoder, 0, MAX_ARCHIVE_INPUT_BYTES, io::ErrorKind::QuotaExceeded);
-            let encoder = write_archive(repo_path, revision, input)?.0;
-            Ok(encoder.finish().map_err(io_failure(revision))?.0)
-        }
-    }
+    encode(repo_path, revision, format, &REPLY_BOUNDS, Vec::new())
+}
+
+pub fn archive_tree_into<W: Write>(
+    repo_path: &str,
+    revision: &str,
+    format: ArchiveFormat,
+    sink: W,
+) -> Result<W, Error> {
+    encode(repo_path, revision, format, &FILE_BOUNDS, sink)
 }

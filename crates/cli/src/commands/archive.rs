@@ -4,7 +4,7 @@ use clap::Args;
 use serde::Serialize;
 use shared_errors::Error;
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{BufWriter, Seek, Write};
 use std::path::{Path, PathBuf};
 use workspace_runtime::reads::ReadOperation;
 
@@ -32,36 +32,64 @@ pub struct ArchiveArgs {
 struct ArchiveWritten {
     revision: String,
     output: String,
-    bytes: usize,
+    bytes: u64,
 }
 
 fn write_error(path: &Path, detail: String) -> Error {
     Error::Repo { operation: WRITE_OPERATION, path: Some(path.to_path_buf()), detail }
 }
 
-fn write_atomically(output: &Path, bytes: &[u8]) -> Result<(), Error> {
+fn write_atomically(
+    output: &Path,
+    write: impl FnOnce(&mut File) -> Result<(), Failure>,
+) -> Result<u64, Failure> {
     let temporary =
         PathBuf::from(format!("{}.{}.{TEMPORARY_SUFFIX}", output.display(), std::process::id()));
-    let mut file =
-        File::create_new(&temporary).map_err(|error| write_error(output, error.to_string()))?;
-    file.write_all(bytes)
-        .and_then(|()| file.sync_all())
-        .and_then(|()| fs::rename(&temporary, output))
-        .map_err(|error| {
-            let detail = match fs::remove_file(&temporary) {
-                Ok(()) => error.to_string(),
-                Err(cleanup) => format!("{error}; {CLEANUP_FAILED}: {cleanup}"),
-            };
-            write_error(output, detail)
+    let failed = |error: std::io::Error| Failure::from(write_error(output, error.to_string()));
+    let mut file = File::create_new(&temporary).map_err(failed)?;
+    write(&mut file)
+        .and_then(|()| {
+            let bytes = file.stream_position().map_err(failed)?;
+            file.sync_all().and_then(|()| fs::rename(&temporary, output)).map_err(failed)?;
+            Ok(bytes)
+        })
+        .or_else(|failure| match fs::remove_file(&temporary) {
+            Ok(()) => Err(failure),
+            Err(cleanup) => {
+                let detail = format!("{}; {CLEANUP_FAILED}: {cleanup}", failure.message());
+                Err(write_error(output, detail).into())
+            }
         })
 }
 
 pub async fn run(target: &Target, args: ArchiveArgs) -> Result<Output, Failure> {
     let ArchiveArgs { rev: revision, format, output } = args;
-    let read = ReadOperation::ArchiveTree { revision: revision.clone(), format };
-    let bytes = target.read(read).await?.into_file_at_revision()?;
-    write_atomically(Path::new(&output), &bytes)?;
+    let bytes = match target {
+        Target::Local(local) => {
+            let repository = local.repository_path()?;
+            write_atomically(Path::new(&output), |file| {
+                let mut sink = git_engine::archive_tree_into(
+                    repository,
+                    &revision,
+                    format,
+                    BufWriter::new(file),
+                )?;
+                Ok(sink
+                    .flush()
+                    .map_err(|error| write_error(Path::new(&output), error.to_string()))?)
+            })?
+        }
+        Target::Remote(_) => {
+            let read = ReadOperation::ArchiveTree { revision: revision.clone(), format };
+            let bytes = target.read(read).await?.into_file_at_revision()?;
+            write_atomically(Path::new(&output), |file| {
+                Ok(file
+                    .write_all(&bytes)
+                    .map_err(|error| write_error(Path::new(&output), error.to_string()))?)
+            })?
+        }
+    };
     let text = format!("{output}{NEWLINE}");
-    let data = ArchiveWritten { revision, output, bytes: bytes.len() };
+    let data = ArchiveWritten { revision, output, bytes };
     Output::new(COMMAND, &OperationResult { operation: COMMAND, data }, text)
 }

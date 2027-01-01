@@ -215,7 +215,7 @@ pub use agent_worktrees::{
     remove_clean_agent_worktree, remove_unheld_agent_worktree, uncommitted_agent_worktree_files,
     validate_agent_worktree_directory,
 };
-pub use archive::{ArchiveFormat, MAX_ARCHIVE_BYTES, archive_tree};
+pub use archive::{ArchiveFormat, MAX_ARCHIVE_BYTES, archive_tree, archive_tree_into};
 pub use bisect::{
     BisectRangeQuery, BisectStopOptions, is_own_bisect_worktree_path, mark_bisect_run,
     possible_bisect_commits, preview_bisect, read_bisect_states, start_bisect, step_bisect,

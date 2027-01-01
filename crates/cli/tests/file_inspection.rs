@@ -1,6 +1,7 @@
 use crate::common::{TRACKED, assert_success, json_in, repository};
 
 const EXPECTED_HISTORY: usize = 2;
+const BEYOND_ONE_REPLY_BYTES: usize = git_engine::MAX_ARCHIVE_BYTES + 1;
 
 #[test]
 fn gv_log_follow_and_path_alias_emit_file_history_json() {
@@ -38,4 +39,21 @@ fn gv_blame_revision_emits_line_commit_and_subject_json() {
     assert_success(&reply, "blame", "fileBlame");
     assert_eq!(reply["result"]["data"]["lines"][0]["sha"], fixture.head.to_string());
     assert_eq!(reply["result"]["data"]["lines"][0]["summary"], "fixture");
+}
+
+#[test]
+fn gv_archive_writes_a_file_larger_than_one_reply() {
+    let fixture = repository();
+    let content = vec![b'a'; BEYOND_ONE_REPLY_BYTES];
+    crate::common::commit_file(&fixture, "large.bin", &content);
+    let output = fixture.temp.path().join("out.tar");
+    let output_text = output.to_str().unwrap();
+
+    let (code, reply) =
+        json_in(&fixture.path, ["archive", "HEAD", "--format", "tar", "-o", output_text]);
+
+    assert_eq!(code, 0, "{reply}");
+    let written = std::fs::metadata(&output).unwrap().len();
+    assert!(written > BEYOND_ONE_REPLY_BYTES as u64);
+    assert_eq!(reply["result"]["data"]["bytes"], written);
 }

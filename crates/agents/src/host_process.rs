@@ -1,7 +1,7 @@
+use crate::process::Lifeline;
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use std::ffi::OsString;
-use std::io::PipeWriter;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -81,7 +81,7 @@ pub struct HostProcessIo {
     pub input: Option<(ChildStdin, Vec<u8>)>,
     pub stdout: ChildStdout,
     pub stderr: ChildStderr,
-    pub lifeline: Option<PipeWriter>,
+    pub lifeline: Option<Lifeline>,
 }
 
 pub(crate) fn spawn_host_run(

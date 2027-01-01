@@ -5,6 +5,8 @@ use crate::worker::{
     WorkerTiming, spawn_owned,
 };
 use crate::{LeaseId, LeaseService, MutationPermit, WorktreeHandle};
+#[cfg(target_os = "linux")]
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use serde::{Deserialize, Serialize};
 use shared_errors::microvm::{ResidueKind, TeardownResidue};
 use shared_errors::{Error, InvalidRequestSite, WorkerError, WorkerProcessWaitError, WorkerResult};
@@ -19,6 +21,8 @@ use std::fs::File;
 use std::future::Future;
 #[cfg(target_os = "linux")]
 use std::io::ErrorKind;
+#[cfg(target_os = "linux")]
+use std::mem::ManuallyDrop;
 use std::os::unix::ffi::OsStrExt;
 #[cfg(target_os = "linux")]
 use std::os::{
@@ -60,6 +64,10 @@ pub const PROCESS_IDENTITY_JSON_MAX_BYTES: usize = 512;
 const EXECUTABLE_UUID_BYTES: usize = 16;
 #[cfg(target_os = "linux")]
 const F_SETSIG: libc::c_int = 10;
+#[cfg(target_os = "linux")]
+pub(crate) const CHILD_ISOLATION_FAILURE_ERRNO: i32 = 0x4756_0004;
+#[cfg(target_os = "linux")]
+const LAST_READER_WAIT: Timespec = Timespec { tv_sec: 0, tv_nsec: 100_000_000 };
 #[cfg(target_os = "linux")]
 const PROCESS_START_FIELD_INDEX: usize = 19;
 #[cfg(target_os = "macos")]
@@ -271,9 +279,26 @@ pub(crate) fn process_identity_with_executable(pid: u32) -> WorkerResult<Process
 }
 
 #[cfg(target_os = "linux")]
+pub struct Lifeline(ManuallyDrop<std::io::PipeWriter>);
+
+#[cfg(not(target_os = "linux"))]
+pub type Lifeline = std::convert::Infallible;
+
+#[cfg(target_os = "linux")]
+impl Drop for Lifeline {
+    fn drop(&mut self) {
+        let mut writer = [PollFd::new(&*self.0, PollFlags::empty())];
+        let no_reader_left = poll(&mut writer, Some(&LAST_READER_WAIT)) == Ok(1);
+        if no_reader_left {
+            unsafe { ManuallyDrop::drop(&mut self.0) };
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 pub(crate) fn end_with_this_program(
     command: &mut std::process::Command,
-) -> std::io::Result<std::io::PipeWriter> {
+) -> std::io::Result<Lifeline> {
     let (parent_end, lifeline) = std::io::pipe()?;
     unsafe {
         command.pre_exec(move || {
@@ -283,12 +308,12 @@ pub(crate) fn end_with_this_program(
                 || libc::fcntl(parent_end, libc::F_SETFL, libc::O_ASYNC) != 0
                 || libc::fcntl(parent_end, libc::F_SETFD, 0) != 0
             {
-                return Err(std::io::Error::last_os_error());
+                return Err(std::io::Error::from_raw_os_error(CHILD_ISOLATION_FAILURE_ERRNO));
             }
             Ok(())
         });
     }
-    Ok(lifeline)
+    Ok(Lifeline(ManuallyDrop::new(lifeline)))
 }
 
 pub(crate) fn child_identity_json(child: &tokio::process::Child) -> WorkerResult<String> {

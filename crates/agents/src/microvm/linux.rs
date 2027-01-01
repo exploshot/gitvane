@@ -37,6 +37,8 @@ use shared_types::{
 };
 use url::Url;
 
+use crate::process::{CHILD_ISOLATION_FAILURE_ERRNO, Lifeline, end_with_this_program};
+
 use super::backend::{
     BackendDriver, BackendHandle, ConsoleTail, Device, DevicePlan, GuestExitFuture,
     KERNEL_COMMAND_LINE, LinuxApiStatusFailure, LinuxApiTransportCause, LinuxApiTransportStage,
@@ -110,7 +112,6 @@ const PROC_FD_PATH_PREFIX: &str = "/proc/self/fd/";
 const PROC_UID_MAP: &str = "/proc/self/uid_map";
 const INITIAL_UID_MAP: [&str; 3] = ["0", "0", "4294967295"];
 pub const CHILD_SIDECAR_FAILURE_ERRNO: i32 = 0x4756_0003;
-const CHILD_ISOLATION_FAILURE_ERRNO: i32 = 0x4756_0004;
 const HELD_SHARE_PATH: &str = ".";
 const VSOCK_OK_PREFIX: &[u8] = b"OK ";
 const POWER_BUTTON_SUCCESS: &[u8] = b"HTTP/1.1 204 ";
@@ -235,9 +236,9 @@ impl LinuxSidecars {
         ] {
             let (mut command, executable) = self.command(program)?;
             command.arg("--version").stdout(Stdio::null()).stderr(Stdio::null());
-            let _lifeline = prepare_child(&mut command, &[&executable], None)
+            let (child, _lifeline) = spawn_helper(command, &[&executable], None)
                 .map_err(|_| insufficient_isolation())?;
-            let mut probe = Some(command.spawn().map_err(|_| insufficient_isolation())?);
+            let mut probe = Some(child);
             let confined = probe
                 .as_ref()
                 .map(|probe| confinement.check_process(program, probe.id()))
@@ -1127,7 +1128,7 @@ struct RecoveryProof {
 struct Children {
     vm: Option<Child>,
     virtiofsd: Option<Child>,
-    lifelines: Vec<io::PipeWriter>,
+    lifelines: Vec<Lifeline>,
     exit: Option<GuestExit>,
     stopped: Option<Result<GuestExit>>,
 }
@@ -1291,14 +1292,13 @@ impl LinuxDriver {
         {
             virtio.arg("--readonly");
         }
-        let spawn_failure =
-            |error: io::Error| child_spawn_error(&error, MicroVmStage::Mount, &self.session_id);
-        let lifeline = prepare_child(&mut virtio, &[&virtio_executable], Some(share))
-            .map_err(spawn_failure)?;
-        let child = virtio.spawn().map_err(spawn_failure)?;
-        self.lock()?.lifelines.push(lifeline);
+        let (child, lifeline) = spawn_helper(virtio, &[&virtio_executable], Some(share))
+            .map_err(|error| child_spawn_error(&error, MicroVmStage::Mount, &self.session_id))?;
         let virtio_pid = child.id();
-        self.lock()?.virtiofsd = Some(child);
+        let mut state = self.lock()?;
+        state.virtiofsd = Some(child);
+        state.lifelines.push(lifeline);
+        drop(state);
         self.confinement.check_process(SidecarName::Virtiofsd, virtio_pid)?;
         self.await_socket(&self.paths.virtiofs, false)?;
         self.await_child(false, confinement::share_ready, || {
@@ -1336,13 +1336,13 @@ impl LinuxDriver {
         inherited.extend(plan.layer_files().iter());
         inherited.extend(plan.account_file());
         inherited.extend(super::inherited_lock::runtime_child_lock());
-        let spawn_failure =
-            |error: io::Error| child_spawn_error(&error, MicroVmStage::Boot, &self.session_id);
-        let lifeline = prepare_child(&mut vm, &inherited, None).map_err(spawn_failure)?;
-        let child = vm.spawn().map_err(spawn_failure)?;
-        self.lock()?.lifelines.push(lifeline);
+        let (child, lifeline) = spawn_helper(vm, &inherited, None)
+            .map_err(|error| child_spawn_error(&error, MicroVmStage::Boot, &self.session_id))?;
         let vm_pid = child.id();
-        self.lock()?.vm = Some(child);
+        let mut state = self.lock()?;
+        state.vm = Some(child);
+        state.lifelines.push(lifeline);
+        drop(state);
         self.confinement.check_process(SidecarName::CloudHypervisor, vm_pid)?;
         let mut state = self.lock()?;
         let child =
@@ -1856,11 +1856,11 @@ fn build_vm_args(
     Ok(())
 }
 
-pub fn prepare_child(
-    command: &mut Command,
+pub fn spawn_helper(
+    mut command: Command,
     files: &[&File],
     working_directory: Option<&File>,
-) -> io::Result<io::PipeWriter> {
+) -> io::Result<(Child, Lifeline)> {
     command.env_clear().env("PATH", CHILD_PATH);
     let descriptors: Vec<i32> = files.iter().map(|file| file.as_raw_fd()).collect();
     let directory_descriptor = working_directory.map(|file| file.as_raw_fd());
@@ -1894,7 +1894,10 @@ pub fn prepare_child(
             setup().map_err(|_| io::Error::from_raw_os_error(CHILD_ISOLATION_FAILURE_ERRNO))
         });
     }
-    crate::process::end_with_this_program(command)
+    let lifeline = end_with_this_program(&mut command)?;
+    let child = command.spawn();
+    drop(command);
+    Ok((child?, lifeline))
 }
 
 fn wait_readable(descriptor: &impl std::os::fd::AsFd, deadline: Instant) -> io::Result<bool> {

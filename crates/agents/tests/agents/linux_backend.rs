@@ -4,7 +4,7 @@ use agents::microvm::linux::confinement::{
     HostConfinement, apparmor_active, share_sandboxed, user_namespaces_allowed,
 };
 use agents::microvm::linux::{
-    CHILD_SIDECAR_FAILURE_ERRNO, LinuxSidecars, child_spawn_error, prepare_child,
+    CHILD_SIDECAR_FAILURE_ERRNO, LinuxSidecars, child_spawn_error, spawn_helper,
 };
 use agents::microvm::session::{SessionArtifactFiles, SessionArtifacts};
 use sha2::{Digest, Sha256};
@@ -215,8 +215,7 @@ fn a_helper_that_lost_its_death_signal_still_ends_with_its_parent() {
             let mut helper = Command::new("setpriv");
             let script = format!("echo; echo {READY}; exec sleep 30");
             helper.args(["--pdeathsig", "clear", "sh", "-c", &script]);
-            let lifeline = prepare_child(&mut helper, &[], None).expect("lifeline");
-            (helper.spawn().expect("helper"), lifeline)
+            spawn_helper(helper, &[], None).expect("helper")
         });
         let (mut helper, _lifeline) = started.join().expect("starting thread");
         helper.wait().expect("helper exit");

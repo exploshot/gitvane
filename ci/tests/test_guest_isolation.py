@@ -44,7 +44,7 @@ class GuestIsolationTests(unittest.TestCase):
         macos = MACOS_BACKEND.read_text()
         self.assertIn('virtio.arg("--readonly")', linux)
         self.assertIn('Device::Share { read_only: true, .. }', linux)
-        self.assertIn('crate::process::end_with_this_program(command)', linux)
+        self.assertIn('end_with_this_program(&mut command)', linux)
         self.assertIn('VZSharedDirectory::initWithURL_readOnly(', macos)
         self.assertIn('*read_only,', macos)
 

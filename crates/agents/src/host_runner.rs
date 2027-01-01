@@ -7,7 +7,7 @@ use crate::host_process::{
 use crate::microvm::session::failed_guest_exit;
 use crate::microvm::session::helpers::{failed, lock};
 use crate::microvm::task_protocol::MAX_OUTPUT_BYTES;
-use crate::process::{RecordedProcess, recorded_process};
+use crate::process::{Lifeline, RecordedProcess, recorded_process};
 use crate::run_lifecycle::runner_lost;
 use crate::run_value_redaction::RunValueRedactor;
 use crate::{
@@ -269,7 +269,7 @@ struct SupervisedHost {
     child: tokio::process::Child,
     host_key: Option<HostKeyRunCredential>,
     conflict_bundle: Option<tempfile::TempDir>,
-    _lifeline: Option<std::io::PipeWriter>,
+    _lifeline: Option<Lifeline>,
 }
 
 impl SupervisedHost {

@@ -218,7 +218,6 @@ explain-nothing-to-explain = Hier gibt es nichts zu erklären.
 explain-range-not-expressible = Dieser Bereich mischt unabhängige Verläufe und lässt sich nicht als eine Änderung erklären.
 explain-remote-workspace-unsupported = Erklärungen gibt es nur für ein Repository auf diesem Computer.
 explain-selection-changed = Die Auswahl oder das Repository hat sich inzwischen geändert. Frage erneut.
-export-subst-placeholder-is-not-supported = GitVane kann diesen Platzhalter für export-subst nicht einsetzen.
 feedback-attachment-invalid = Der Anhang ist ungültig.
 feedback-attachment-limit = Der Anhang ist zu groß, oder es sind zu viele.
 feedback-delivery-uncertain = Unklar, ob dein Feedback angekommen ist. Prüfe das, bevor du es erneut sendest.

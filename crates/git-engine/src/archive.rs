@@ -12,7 +12,7 @@ use shared_types::remote_protocol::MAX_RESPONSE_BYTES;
 use tar::{Builder, EntryType, Header};
 
 use crate::file_inspection::{refused, revision_tree, walk_entries};
-use crate::log_text::LogText;
+use crate::log_text::ExportSubstitution;
 use crate::repository::{git_err, open_repository};
 use crate::revision::revparse_peeled;
 use crate::tree_search::{MAX_TREE_ENTRIES, TREE_TOO_LARGE};
@@ -26,6 +26,7 @@ const JSON_BYTE_EXPANSION: usize = 4;
 pub const MAX_ARCHIVE_BYTES: usize = MAX_RESPONSE_BYTES / JSON_BYTE_EXPANSION;
 const MAX_ARCHIVE_INPUT_BYTES: usize = 256 * 1024 * 1024;
 const ARCHIVE_INPUT_TOO_LARGE: &str = "archive input exceeds the size limit";
+const MAX_SUBSTITUTION_GROWTH_BYTES: usize = MAX_ARCHIVE_BYTES;
 const ARCHIVE_TOO_LARGE: &str = "archive exceeds the size limit";
 const UNSUPPORTED_FORMAT: &str = "archive format is not supported";
 const UNSAFE_ENTRY_PATH: &str = "tree entry path escapes the archive root";
@@ -109,7 +110,7 @@ fn write_archive<W: Write>(
     revision: &str,
     entry_limit: usize,
     sink: W,
-) -> Result<W, Error> {
+) -> Result<(W, Vec<String>), Error> {
     let repo = open_repository(repo_path)?;
     let tree = revision_tree(&repo, revision)?;
     let entries = walk_entries(
@@ -130,7 +131,8 @@ fn write_archive<W: Write>(
         Err(Error::RevisionNotCommit { .. }) => None,
         Err(error) => return Err(error),
     };
-    let mut pretty = None;
+    let mut substitution = None;
+    let mut kept_unknown = Vec::new();
     let mut builder = Builder::new(sink);
     for (raw, mode, oid) in entries.into_iter().flatten() {
         let path = Path::new(OsStr::from_bytes(&raw));
@@ -146,11 +148,19 @@ fn write_archive<W: Write>(
             Some(commit)
                 if mode != SYMLINK_MODE && attribute_set(&repo, &raw, EXPORT_SUBST_ATTRIBUTE)? =>
             {
-                let reader = match pretty.take() {
+                let reader = match substitution.take() {
                     Some(reader) => reader,
-                    None => LogText::new(&repo, true)?,
+                    None => ExportSubstitution::new(&repo, repo_path, commit)?,
                 };
-                Cow::Owned(pretty.insert(reader).substitute(commit, &display, blob.content())?)
+                let limit = blob.content().len().saturating_add(MAX_SUBSTITUTION_GROWTH_BYTES);
+                let expanded = substitution
+                    .insert(reader)
+                    .substitute(blob.content(), limit)?
+                    .ok_or_else(|| refused(&display, ARCHIVE_TOO_LARGE))?;
+                if expanded.kept_unknown {
+                    kept_unknown.push(display.to_string());
+                }
+                Cow::Owned(expanded.content)
             }
             _ => Cow::Borrowed(blob.content()),
         };
@@ -172,7 +182,7 @@ fn write_archive<W: Write>(
         header.set_size(content.len() as u64);
         builder.append_data(&mut header, path, content.as_ref()).map_err(io_failure(revision))?;
     }
-    builder.into_inner().map_err(io_failure(revision))
+    Ok((builder.into_inner().map_err(io_failure(revision))?, kept_unknown))
 }
 
 fn encode<W: Write>(
@@ -181,15 +191,19 @@ fn encode<W: Write>(
     format: ArchiveFormat,
     bounds: &Bounds,
     sink: W,
-) -> Result<W, Error> {
+) -> Result<(W, Vec<String>), Error> {
     let output = CappedWriter(sink, 0, bounds.output, io::ErrorKind::FileTooLarge);
     match format {
-        ArchiveFormat::Tar => Ok(write_archive(repo_path, revision, bounds.entries, output)?.0),
+        ArchiveFormat::Tar => {
+            let (output, kept_unknown) =
+                write_archive(repo_path, revision, bounds.entries, output)?;
+            Ok((output.0, kept_unknown))
+        }
         ArchiveFormat::TarGz => {
             let encoder = GzEncoder::new(output, Compression::default());
             let input = CappedWriter(encoder, 0, bounds.input, io::ErrorKind::QuotaExceeded);
-            let encoder = write_archive(repo_path, revision, bounds.entries, input)?.0;
-            Ok(encoder.finish().map_err(io_failure(revision))?.0)
+            let (input, kept_unknown) = write_archive(repo_path, revision, bounds.entries, input)?;
+            Ok((input.0.finish().map_err(io_failure(revision))?.0, kept_unknown))
         }
     }
 }
@@ -199,7 +213,7 @@ pub fn archive_tree(
     revision: &str,
     format: ArchiveFormat,
 ) -> Result<Vec<u8>, Error> {
-    encode(repo_path, revision, format, &REPLY_BOUNDS, Vec::new())
+    Ok(encode(repo_path, revision, format, &REPLY_BOUNDS, Vec::new())?.0)
 }
 
 pub fn archive_tree_into<W: Write>(
@@ -207,6 +221,6 @@ pub fn archive_tree_into<W: Write>(
     revision: &str,
     format: ArchiveFormat,
     sink: W,
-) -> Result<W, Error> {
+) -> Result<(W, Vec<String>), Error> {
     encode(repo_path, revision, format, &FILE_BOUNDS, sink)
 }

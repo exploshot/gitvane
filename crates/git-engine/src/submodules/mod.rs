@@ -956,12 +956,18 @@ fn update_disabled(config: &Config, submodule: &Submodule<'_>, name: &str) -> Re
     }
 }
 
-pub fn submodule_update_disabled(repo_path: &str, name: &str) -> Result<bool, Error> {
+pub fn submodule_update_disabled(repo_path: &str, path: &str) -> Result<bool, Error> {
     let failed = |error| git_err(SUBMODULE_UPDATE_OPERATION, error);
     let repository = open_repository(repo_path)?;
     let config = repository.config().and_then(|mut config| config.snapshot()).map_err(failed)?;
-    let submodule = repository.find_submodule(name).map_err(failed)?;
-    update_disabled(&config, &submodule, name)
+    let submodule = match repository.find_submodule(path) {
+        Ok(submodule) => submodule,
+        Err(error) if matches!(error.code(), ErrorCode::NotFound | ErrorCode::Exists) => {
+            return Ok(false);
+        }
+        Err(error) => return Err(failed(error)),
+    };
+    update_disabled(&config, &submodule, submodule.name().map_err(failed)?)
 }
 
 pub fn submodules_to_update(

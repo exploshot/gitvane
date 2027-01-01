@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{
-    BranchRef, CommitNode, DiffFile, GraphCursor, GraphPage, GraphPageRequest, GraphSeedFilter,
-    GraphTruncation, HistorySearchMode, HistorySearchRequest, RefKind,
+    CommitNode, DiffFile, GraphCursor, GraphPage, GraphPageRequest, GraphSeedFilter,
+    GraphTruncation, HistorySearchMode, HistorySearchRequest,
 };
 use std::collections::HashMap;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -958,15 +958,7 @@ async fn decorations(target: &Target) -> Result<HashMap<String, Vec<String>>, Fa
     let ordered = views::ordered_by_kind(branches);
     let mut map: HashMap<String, Vec<String>> = HashMap::new();
     for branch in ordered {
-        map.entry(branch.target_sha.clone()).or_default().push(label(branch));
+        map.entry(branch.target_sha.clone()).or_default().push(branch.decoration());
     }
     Ok(map)
-}
-
-fn label(branch: &BranchRef) -> String {
-    match branch.kind {
-        RefKind::Tag => format!("tag: {}", branch.name),
-        RefKind::LocalBranch if branch.is_head => format!("HEAD -> {}", branch.name),
-        RefKind::LocalBranch | RefKind::RemoteBranch => branch.name.clone(),
-    }
 }

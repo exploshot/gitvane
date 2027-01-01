@@ -1,15 +1,20 @@
+use std::cell::{OnceCell, RefCell};
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
 
 use encoding_rs::{Encoding, UTF_8};
-use git2::{Commit, ErrorCode, Mailmap, Odb, Oid, Repository, Time};
+use git2::{
+    Commit, DescribeFormatOptions, DescribeOptions, ErrorCode, Mailmap, Odb, Oid, Repository, Time,
+};
 use jiff::Timestamp;
 use jiff::fmt::strtime;
 use jiff::tz::{Offset, TimeZone};
 use shared_errors::Error;
+use shared_types::BranchRef;
 use unicode_width::UnicodeWidthStr;
 
-use crate::file_inspection::refused;
+use crate::branches::list_branch_refs;
 use crate::git_environment::{optional_config, readable_repo_config};
 use crate::history_topology::ReplaceMap;
 use crate::log_walk::{LOG_OPERATION, log_author, log_mailmap, mapped_signature};
@@ -32,7 +37,9 @@ const FORMAT_OPENING: &[u8] = b"$Format:";
 const FORMAT_CLOSING: u8 = b'$';
 const PLACEHOLDER_SIGN: u8 = b'%';
 const HEXADECIMAL: u32 = 16;
-const UNSUPPORTED_PLACEHOLDER: &str = "export-subst placeholder is not supported";
+const DESCRIBE_OPENING: &[u8] = b"(describe";
+const DESCRIBE_CLOSING: u8 = b')';
+const DESCRIBE_LIMIT: usize = 8;
 const PERSON_DATES: [(u8, &str); 7] = [
     (b'd', "default"),
     (b'D', "rfc"),
@@ -127,114 +134,6 @@ impl<'a> LogText<'a> {
         Ok(text)
     }
 
-    pub(crate) fn substitute(
-        &self,
-        oid: Oid,
-        path: &str,
-        content: &[u8],
-    ) -> Result<Vec<u8>, Error> {
-        let commit = self.repo.find_commit(self.replace.resolve(oid)).map_err(log_error)?;
-        let mut expanded = Vec::with_capacity(content.len());
-        let mut rest = content;
-        while let Some(start) =
-            rest.windows(FORMAT_OPENING.len()).position(|window| window == FORMAT_OPENING)
-        {
-            let (before, opened) = rest.split_at(start);
-            let template = &opened[FORMAT_OPENING.len()..];
-            let Some(end) = template.iter().position(|byte| *byte == FORMAT_CLOSING) else {
-                break;
-            };
-            expanded.extend_from_slice(before);
-            self.expand(&mut expanded, oid, &commit, path, &template[..end])?;
-            rest = &template[end + 1..];
-        }
-        expanded.extend_from_slice(rest);
-        Ok(expanded)
-    }
-
-    fn expand(
-        &self,
-        text: &mut Vec<u8>,
-        oid: Oid,
-        commit: &Commit<'_>,
-        path: &str,
-        template: &[u8],
-    ) -> Result<(), Error> {
-        let mut rest = template;
-        while let Some(at) = rest.iter().position(|byte| *byte == PLACEHOLDER_SIGN) {
-            text.extend_from_slice(&rest[..at]);
-            rest = &rest[at + 1..];
-            let (value, taken) = match rest {
-                [] | [PLACEHOLDER_SIGN, ..] => (vec![PLACEHOLDER_SIGN], rest.len().min(1)),
-                [b'n', ..] => (vec![b'\n'], 1),
-                [b'x', high, low, ..] if high.is_ascii_hexdigit() && low.is_ascii_hexdigit() => {
-                    let digits = String::from_utf8_lossy(&rest[1..3]);
-                    let byte = u8::from_str_radix(&digits, HEXADECIMAL).map_err(log_failure)?;
-                    (vec![byte], 3)
-                }
-                [who @ (b'a' | b'c'), field, ..] => {
-                    (self.person(commit, path, *who, *field)?.into_bytes(), 2)
-                }
-                [field, ..] => (self.commit_field(oid, commit, path, *field)?.into_bytes(), 1),
-            };
-            text.extend(value);
-            rest = &rest[taken..];
-        }
-        text.extend_from_slice(rest);
-        Ok(())
-    }
-
-    fn commit_field(
-        &self,
-        oid: Oid,
-        commit: &Commit<'_>,
-        path: &str,
-        field: u8,
-    ) -> Result<String, Error> {
-        let encoding = commit.message_encoding().map_err(log_error)?;
-        let message = decode_bytes(commit.message_raw_bytes(), encoding);
-        Ok(match field {
-            b'H' => oid.to_string(),
-            b'h' => self.abbreviated(oid)?,
-            b'T' => commit.tree_id().to_string(),
-            b't' => self.abbreviated(commit.tree_id())?,
-            b'P' => {
-                commit.parent_ids().map(|parent| parent.to_string()).collect::<Vec<_>>().join(" ")
-            }
-            b'p' => commit
-                .parent_ids()
-                .map(|parent| self.abbreviated(parent))
-                .collect::<Result<Vec<_>, _>>()?
-                .join(" "),
-            b's' => subject_and_body(&message).0,
-            b'b' => subject_and_body(&message).1.to_owned(),
-            b'B' => message.into_owned(),
-            _ => return Err(unsupported(path, &[field])),
-        })
-    }
-
-    fn person(&self, commit: &Commit<'_>, path: &str, who: u8, field: u8) -> Result<String, Error> {
-        let raw = if who == b'a' { commit.author() } else { commit.committer() };
-        let encoding = commit.message_encoding().map_err(log_error)?;
-        let mapped = matches!(field, b'N' | b'E')
-            && !raw.name_bytes().is_empty()
-            && !raw.email_bytes().is_empty();
-        let (signature, encoding) = if mapped {
-            let mailmap = self.repo.mailmap().map_err(log_error)?;
-            (mapped_signature(&raw, encoding, Some(&mailmap))?, None)
-        } else {
-            (raw.to_owned(), encoding)
-        };
-        match field {
-            b'n' | b'N' => Ok(decode_bytes(signature.name_bytes(), encoding).into_owned()),
-            b'e' | b'E' => Ok(decode_bytes(signature.email_bytes(), encoding).into_owned()),
-            _ => match PERSON_DATES.iter().find(|(letter, _)| *letter == field) {
-                Some((_, style)) => DateStyle::named(style)?.render(signature.when()),
-                None => Err(unsupported(path, &[who, field])),
-            },
-        }
-    }
-
     fn push_merge(
         &self,
         text: &mut String,
@@ -292,11 +191,6 @@ impl<'a> LogText<'a> {
     }
 }
 
-fn unsupported(path: &str, placeholder: &[u8]) -> Error {
-    let shown = String::from_utf8_lossy(placeholder);
-    refused(&format!("{path}: %{shown}"), UNSUPPORTED_PLACEHOLDER)
-}
-
 fn subject_and_body(message: &str) -> (String, &str) {
     let blank = |line: &&str| line.trim_end_matches(BLANKS).is_empty();
     let mut lines = message.split_inclusive('\n').peekable();
@@ -313,6 +207,246 @@ fn subject_and_body(message: &str) -> (String, &str) {
         read += line.len();
     }
     (subject.join(" "), &message[read..])
+}
+
+pub(crate) struct Substituted {
+    pub(crate) content: Vec<u8>,
+    pub(crate) kept_unknown: bool,
+}
+
+pub(crate) struct ExportSubstitution<'a> {
+    log: LogText<'a>,
+    repo_path: &'a str,
+    oid: Oid,
+    commit: Commit<'a>,
+    message: String,
+    mailmap: Mailmap,
+    decorations: OnceCell<String>,
+    descriptions: RefCell<HashMap<Vec<u8>, String>>,
+}
+
+impl<'a> ExportSubstitution<'a> {
+    pub(crate) fn new(repo: &'a Repository, repo_path: &'a str, oid: Oid) -> Result<Self, Error> {
+        let log = LogText::new(repo, true)?;
+        let commit = repo.find_commit(log.replace.resolve(oid)).map_err(log_error)?;
+        let encoding = commit.message_encoding().map_err(log_error)?;
+        let message = decode_bytes(commit.message_raw_bytes(), encoding).into_owned();
+        Ok(Self {
+            log,
+            repo_path,
+            oid,
+            commit,
+            message,
+            mailmap: repo.mailmap().map_err(log_error)?,
+            decorations: OnceCell::new(),
+            descriptions: RefCell::new(HashMap::new()),
+        })
+    }
+
+    pub(crate) fn substitute(
+        &self,
+        content: &[u8],
+        limit: usize,
+    ) -> Result<Option<Substituted>, Error> {
+        let mut expanded = Substituted { content: Vec::new(), kept_unknown: false };
+        let mut rest = content;
+        while let Some(start) =
+            rest.windows(FORMAT_OPENING.len()).position(|window| window == FORMAT_OPENING)
+        {
+            let (before, opened) = rest.split_at(start);
+            let template = &opened[FORMAT_OPENING.len()..];
+            let Some(end) = template.iter().position(|byte| *byte == FORMAT_CLOSING) else {
+                break;
+            };
+            expanded.content.extend_from_slice(before);
+            if !self.expand(&mut expanded, &template[..end], limit)? {
+                return Ok(None);
+            }
+            rest = &template[end + 1..];
+        }
+        expanded.content.extend_from_slice(rest);
+        Ok((expanded.content.len() <= limit).then_some(expanded))
+    }
+
+    fn expand(
+        &self,
+        expanded: &mut Substituted,
+        template: &[u8],
+        limit: usize,
+    ) -> Result<bool, Error> {
+        let mut rest = template;
+        while let Some(at) = rest.iter().position(|byte| *byte == PLACEHOLDER_SIGN) {
+            expanded.content.extend_from_slice(&rest[..at]);
+            rest = &rest[at + 1..];
+            let taken = match self.placeholder(rest)? {
+                Some((value, taken)) => {
+                    expanded.content.extend(value);
+                    taken
+                }
+                None => {
+                    expanded.content.push(PLACEHOLDER_SIGN);
+                    expanded.kept_unknown = true;
+                    0
+                }
+            };
+            if expanded.content.len() > limit {
+                return Ok(false);
+            }
+            rest = &rest[taken..];
+        }
+        expanded.content.extend_from_slice(rest);
+        Ok(expanded.content.len() <= limit)
+    }
+
+    fn placeholder(&self, rest: &[u8]) -> Result<Option<(Vec<u8>, usize)>, Error> {
+        Ok(match rest {
+            [] | [PLACEHOLDER_SIGN, ..] => Some((vec![PLACEHOLDER_SIGN], rest.len().min(1))),
+            [b'n', ..] => Some((vec![b'\n'], 1)),
+            [b'x', high, low, ..] if high.is_ascii_hexdigit() && low.is_ascii_hexdigit() => {
+                let digits = String::from_utf8_lossy(&rest[1..3]);
+                let byte = u8::from_str_radix(&digits, HEXADECIMAL).map_err(log_failure)?;
+                Some((vec![byte], 3))
+            }
+            [b'(', ..] => self.described(rest)?,
+            [who @ (b'a' | b'c'), field, ..] => {
+                self.person(*who, *field)?.map(|value| (value.into_bytes(), 2))
+            }
+            [field, ..] => self.commit_field(*field)?.map(|value| (value.into_bytes(), 1)),
+        })
+    }
+
+    fn commit_field(&self, field: u8) -> Result<Option<String>, Error> {
+        let commit = &self.commit;
+        Ok(Some(match field {
+            b'H' => self.oid.to_string(),
+            b'h' => self.log.abbreviated(self.oid)?,
+            b'T' => commit.tree_id().to_string(),
+            b't' => self.log.abbreviated(commit.tree_id())?,
+            b'P' => commit.parent_ids().map(|id| id.to_string()).collect::<Vec<_>>().join(" "),
+            b'p' => commit
+                .parent_ids()
+                .map(|parent| self.log.abbreviated(parent))
+                .collect::<Result<Vec<_>, _>>()?
+                .join(" "),
+            b's' => subject_and_body(&self.message).0,
+            b'b' => subject_and_body(&self.message).1.to_owned(),
+            b'B' => self.message.clone(),
+            b'D' => self.decorations()?.to_owned(),
+            b'd' => match self.decorations()? {
+                "" => String::new(),
+                names => format!(" ({names})"),
+            },
+            _ => return Ok(None),
+        }))
+    }
+
+    fn person(&self, who: u8, field: u8) -> Result<Option<String>, Error> {
+        let raw = if who == b'a' { self.commit.author() } else { self.commit.committer() };
+        let encoding = self.commit.message_encoding().map_err(log_error)?;
+        let mapped = matches!(field, b'N' | b'E')
+            && !raw.name_bytes().is_empty()
+            && !raw.email_bytes().is_empty();
+        let (signature, encoding) = if mapped {
+            (mapped_signature(&raw, encoding, Some(&self.mailmap))?, None)
+        } else {
+            (raw.to_owned(), encoding)
+        };
+        Ok(match field {
+            b'n' | b'N' => Some(decode_bytes(signature.name_bytes(), encoding).into_owned()),
+            b'e' | b'E' => Some(decode_bytes(signature.email_bytes(), encoding).into_owned()),
+            _ => match PERSON_DATES.iter().find(|(letter, _)| *letter == field) {
+                Some((_, style)) => Some(DateStyle::named(style)?.render(signature.when())?),
+                None => None,
+            },
+        })
+    }
+
+    fn decorations(&self) -> Result<&str, Error> {
+        if let Some(names) = self.decorations.get() {
+            return Ok(names);
+        }
+        let repo = self.log.repo;
+        let sha = self.oid.to_string();
+        let mut names = Vec::new();
+        if repo.head_detached().map_err(log_error)?
+            && repo.head().map_err(log_error)?.target() == Some(self.oid)
+        {
+            names.push("HEAD".to_owned());
+        }
+        let refs = list_branch_refs(self.repo_path)?;
+        names.extend(refs.iter().filter(|name| name.target_sha == sha).map(BranchRef::decoration));
+        Ok(self.decorations.get_or_init(|| names.join(", ")))
+    }
+
+    fn described(&self, rest: &[u8]) -> Result<Option<(Vec<u8>, usize)>, Error> {
+        let Some(after) = rest.strip_prefix(DESCRIBE_OPENING) else { return Ok(None) };
+        let Some(end) = after.iter().position(|byte| *byte == DESCRIBE_CLOSING) else {
+            return Ok(None);
+        };
+        let options = &after[..end];
+        let taken = DESCRIBE_OPENING.len() + end + 1;
+        if let Some(described) = self.descriptions.borrow().get(options) {
+            return Ok(Some((described.clone().into_bytes(), taken)));
+        }
+        if self.descriptions.borrow().len() == DESCRIBE_LIMIT {
+            return Ok(None);
+        }
+        let Some(request) = DescribeRequest::parse(options) else { return Ok(None) };
+        let described = self.describe(&request)?;
+        self.descriptions.borrow_mut().insert(options.to_vec(), described.clone());
+        Ok(Some((described.into_bytes(), taken)))
+    }
+
+    fn describe(&self, request: &DescribeRequest<'_>) -> Result<String, Error> {
+        let object = self.log.repo.find_object(self.oid, None).map_err(log_error)?;
+        let mut options = DescribeOptions::new();
+        if request.tags {
+            options.describe_tags();
+        }
+        if let Some(pattern) = request.pattern {
+            options.pattern(pattern).map_err(log_error)?;
+        }
+        let description = match object.describe(&options) {
+            Ok(description) => description,
+            Err(error) if error.code() == ErrorCode::NotFound => return Ok(String::new()),
+            Err(error) => return Err(log_error(error)),
+        };
+        let abbreviation = match request.abbreviation {
+            Some(length) => length,
+            None => u32::try_from(self.log.abbreviation).map_err(log_failure)?,
+        };
+        let mut format = DescribeFormatOptions::new();
+        format.abbreviated_size(abbreviation);
+        description.format(Some(&format)).map_err(log_error)
+    }
+}
+
+#[derive(Default)]
+struct DescribeRequest<'a> {
+    tags: bool,
+    abbreviation: Option<u32>,
+    pattern: Option<&'a str>,
+}
+
+impl<'a> DescribeRequest<'a> {
+    fn parse(options: &'a [u8]) -> Option<Self> {
+        let mut request = Self::default();
+        if options.is_empty() {
+            return Some(request);
+        }
+        for option in std::str::from_utf8(options).ok()?.strip_prefix(':')?.split(',') {
+            match option.split_once('=') {
+                None if option == "tags" => request.tags = true,
+                Some(("tags", value)) => request.tags = value.parse().ok()?,
+                Some(("abbrev", value)) => request.abbreviation = Some(value.parse().ok()?),
+                Some(("match", value)) if request.pattern.is_none() => {
+                    request.pattern = Some(value);
+                }
+                _ => return None,
+            }
+        }
+        Some(request)
+    }
 }
 
 fn log_error(error: git2::Error) -> Error {

@@ -7,3 +7,4 @@ git-files-revealed = { $path } im Dateimanager gezeigt
 git-files-hunk-reverted = Hunk in { $path } revertiert
 git-files-hunk-discarded = Hunk in { $path } verworfen
 git-files-resolved = { $paths } gelöst
+git-files-placeholder-kept = { $path }: unbekannte Platzhalter für export-subst bleiben als Text stehen

@@ -7,3 +7,4 @@ git-files-revealed = Revealed { $path }
 git-files-hunk-reverted = Reverted hunk in { $path }
 git-files-hunk-discarded = Discarded hunk in { $path }
 git-files-resolved = Resolved { $paths }
+git-files-placeholder-kept = { $path }: unknown export-subst placeholders stay as text

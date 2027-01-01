@@ -311,7 +311,14 @@ async fn update(target: &Target, args: SubmoduleUpdateArgs, mcp: bool) -> Result
     }
     if let Some(path) = path {
         let submodule_path = target.subproject_path_argument(&path)?;
-        if update_disabled(target, &submodule_path).await? {
+        let disabled = match target {
+            Target::Local(local) => {
+                let repository = local.repository_path()?;
+                git_engine::submodule_update_disabled(repository, &submodule_path)?
+            }
+            Target::Remote(_) => false,
+        };
+        if disabled {
             if init {
                 initialize(target, &submodule_path).await?;
             }
@@ -359,17 +366,6 @@ async fn initialize(target: &Target, submodule_path: &str) -> Result<(), Failure
     let result = target.mutate(MutationOperation::InitSubmodule { submodule_path }).await?;
     expect_mutation!(result, InitSubmodule(_), INIT_COMMAND);
     Ok(())
-}
-
-async fn update_disabled(target: &Target, submodule_path: &str) -> Result<bool, Failure> {
-    let Target::Local(local) = target else { return Ok(false) };
-    let listing = addressed_listing(target, UPDATE_COMMAND).await?;
-    let entry = listing.entries.iter().find(|entry| entry.path == submodule_path);
-    let Some(SubmoduleMetadata::Configured { name, .. }) = entry.map(|entry| &entry.metadata)
-    else {
-        return Ok(false);
-    };
-    Ok(git_engine::submodule_update_disabled(local.repository_path()?, name)?)
 }
 
 async fn update_one(

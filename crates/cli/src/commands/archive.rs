@@ -1,5 +1,7 @@
+use crate::copy;
 use crate::reply::{Failure, OperationResult, Output};
 use crate::target::Target;
+use crate::views;
 use clap::Args;
 use serde::Serialize;
 use shared_errors::Error;
@@ -86,16 +88,18 @@ fn write_atomically(
 
 pub async fn run(target: &Target, args: ArchiveArgs) -> Result<Output, Failure> {
     let ArchiveArgs { rev: revision, format, output } = args;
+    let mut kept_unknown = Vec::new();
     let bytes = match target {
         Target::Local(local) => {
             let repository = local.repository_path()?;
             write_atomically(Path::new(&output), |file| {
-                let mut sink = git_engine::archive_tree_into(
+                let (mut sink, kept) = git_engine::archive_tree_into(
                     repository,
                     &revision,
                     format,
                     BufWriter::new(file),
                 )?;
+                kept_unknown = kept;
                 Ok(sink
                     .flush()
                     .map_err(|error| write_error(Path::new(&output), error.to_string()))?)
@@ -113,5 +117,11 @@ pub async fn run(target: &Target, args: ArchiveArgs) -> Result<Output, Failure> 
     };
     let text = format!("{output}{NEWLINE}");
     let data = ArchiveWritten { revision, output, bytes };
-    Output::new(COMMAND, &OperationResult { operation: COMMAND, data }, text)
+    let notes: Vec<_> = kept_unknown
+        .iter()
+        .map(|path| copy::git_files_placeholder_kept(views::sanitize(path)))
+        .collect();
+    let warning = (!notes.is_empty()).then(|| notes.join("\n"));
+    let reply = OperationResult { operation: COMMAND, data };
+    Ok(Output::new(COMMAND, &reply, text)?.with_warning(warning))
 }

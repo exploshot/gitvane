@@ -119,29 +119,64 @@ fn an_interrupted_gv_archive_leaves_no_partial_file() {
 }
 
 #[test]
-fn gv_archive_expands_export_subst_and_refuses_what_it_cannot_expand() {
+fn gv_archive_expands_export_subst_and_keeps_unknown_placeholders() {
     let fixture = repository();
     crate::common::commit_file(&fixture, ".gitattributes", "*.version export-subst\n");
     crate::common::commit_file(&fixture, "a.version", "id=$Format:%H|%an|%s|%%$ $Format:open\n");
+    crate::common::commit_file(
+        &fixture,
+        "b.version",
+        "names=$Format:%D$\ndescribe=$Format:%(describe:tags=true,match=v*)$\n\
+         kept=$Format:%q %(describe:exclude=v*)$\n",
+    );
     let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    fixture.repo.tag_lightweight("v1.0", head.as_object(), false).unwrap();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
     let output = fixture.temp.path().join("out.tar");
-    let archive = ["archive", "HEAD", "--format", "tar", "-o", output.to_str().unwrap()];
 
-    let (code, reply) = json_in(&fixture.path, archive);
+    let (code, reply) = json_in(
+        &fixture.path,
+        ["archive", "HEAD", "--format", "tar", "-o", output.to_str().unwrap()],
+    );
 
     assert_eq!(code, 0, "{reply}");
     let written = String::from_utf8_lossy(&std::fs::read(&output).unwrap()).into_owned();
-    let expected = format!(
-        "id={}|{}|{}|% $Format:open\n",
-        head.id(),
-        head.author().name().unwrap(),
-        head.summary().unwrap().unwrap(),
-    );
-    assert!(written.contains(&expected), "{written}");
+    let author = head.author().name().unwrap().to_owned();
+    let subject = head.summary().unwrap().unwrap();
+    for expected in [
+        format!("id={}|{author}|{subject}|% $Format:open\n", head.id()),
+        format!("names=HEAD -> {branch}, tag: v1.0\n"),
+        "describe=v1.0\nkept=%q %(describe:exclude=v*)\n".to_owned(),
+    ] {
+        assert!(written.contains(&expected), "{expected}: {written}");
+    }
+    let warning = reply.to_string();
+    assert_eq!(warning.matches("b.version").count(), 1, "{warning}");
+    assert!(!warning.contains("a.version"), "{warning}");
+}
 
-    crate::common::commit_file(&fixture, "b.version", "$Format:%d$\n");
-    let (code, reply) = json_in(&fixture.path, archive);
+#[test]
+fn gv_archive_stops_an_expansion_that_outgrows_the_limit() {
+    let fixture = repository();
+    crate::common::commit_file(&fixture, ".gitattributes", "*.version export-subst\n");
+    let repeated = format!("$Format:{}$\n", "%B".repeat(git_engine::MAX_ARCHIVE_BYTES / 1024));
+    test_support::write_and_stage(&fixture.repo, "a.version", &repeated);
+    let head = fixture.repo.head().unwrap().target().unwrap();
+    test_support::commit_staged_to(
+        &fixture.repo,
+        Some("HEAD"),
+        &[head],
+        &"m".repeat(4096),
+        &crate::common::signature(),
+    );
+    let output = fixture.temp.path().join("out.tar");
+
+    let (code, reply) = json_in(
+        &fixture.path,
+        ["archive", "HEAD", "--format", "tar", "-o", output.to_str().unwrap()],
+    );
 
     assert_ne!(code, 0, "{reply}");
-    assert!(reply["message"].as_str().unwrap().contains("%d"), "{reply}");
+    assert!(reply["message"].as_str().unwrap().contains("size limit"), "{reply}");
+    assert!(!output.exists());
 }

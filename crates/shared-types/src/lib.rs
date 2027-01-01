@@ -617,6 +617,14 @@ pub struct BranchRef {
 }
 
 impl BranchRef {
+    pub fn decoration(&self) -> String {
+        match self.kind {
+            RefKind::Tag => format!("tag: {}", self.name),
+            RefKind::LocalBranch if self.is_head => format!("HEAD -> {}", self.name),
+            RefKind::LocalBranch | RefKind::RemoteBranch => self.name.clone(),
+        }
+    }
+
     pub fn listing_order(&self, other: &Self) -> std::cmp::Ordering {
         let rank = |kind: RefKind| match kind {
             RefKind::LocalBranch => 0,

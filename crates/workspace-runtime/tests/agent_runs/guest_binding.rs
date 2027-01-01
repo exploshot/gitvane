@@ -574,8 +574,8 @@ async fn a_cancel_during_preparation_ends_the_run_without_starting_a_machine() {
     let (release, released) = std::sync::mpsc::channel::<()>();
     let released = Mutex::new(released);
     let hold: Arc<BaseViewHold> = Arc::new(move || {
-        drop(entered.send(()));
-        drop(released.lock().expect("release gate").recv());
+        let _ = entered.send(());
+        let _ = released.lock().expect("release gate").recv();
         Ok(Arc::new(()) as Arc<dyn Any + Send + Sync>)
     });
     let accounts = [(PINNED_ACCOUNT, PINNED_ACCOUNT)];

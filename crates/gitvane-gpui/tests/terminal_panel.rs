@@ -79,6 +79,18 @@ fn fixture() -> (Runtime, tempfile::TempDir) {
     (Runtime::new().expect("tokio runtime"), root)
 }
 
+fn open_terminal_panel(window: &mut VisualTestContext) {
+    repository_mount::wait_until(window, "terminal panel never opened", |window| {
+        if support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some() {
+            return true;
+        }
+        if support::bounds(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned()).is_some() {
+            click_support::click(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned());
+        }
+        false
+    });
+}
+
 #[test]
 fn terminal_panel_toggles_open_and_closed() {
     let (tokio, root) = fixture();
@@ -88,13 +100,7 @@ fn terminal_panel_toggles_open_and_closed() {
 
     assert!(support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_none());
 
-    repository_mount::wait_until(window, "terminal footer toggle never appeared", |window| {
-        support::bounds(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned()).is_some()
-    });
-    click_support::click(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned());
-    repository_mount::wait_until(window, "terminal panel never opened", |window| {
-        support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some()
-    });
+    open_terminal_panel(window);
 
     click_support::click(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned());
     repository_mount::wait_until(window, "terminal panel never closed", |window| {
@@ -109,13 +115,7 @@ fn an_idle_terminal_tab_closes_without_a_confirmation() {
     cx.executor().allow_parking();
     let (_shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
 
-    repository_mount::wait_until(window, "terminal footer toggle never appeared", |window| {
-        support::bounds(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned()).is_some()
-    });
-    click_support::click(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned());
-    repository_mount::wait_until(window, "terminal panel never opened", |window| {
-        support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some()
-    });
+    open_terminal_panel(window);
 
     click_support::click(window, first_terminal_tab_close_selector());
     repository_mount::wait_until(window, "an idle tab never closed", |window| {
@@ -131,13 +131,7 @@ fn closing_a_repository_tab_ends_its_terminal_tabs() {
     cx.executor().allow_parking();
     let (_shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
 
-    repository_mount::wait_until(window, "terminal footer toggle never appeared", |window| {
-        support::bounds(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned()).is_some()
-    });
-    click_support::click(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned());
-    repository_mount::wait_until(window, "terminal panel never opened", |window| {
-        support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some()
-    });
+    open_terminal_panel(window);
     repository_mount::wait_until(window, "the opened terminal tab was never counted", |window| {
         support::bounds(window, terminal_footer_tab_count_id(1)).is_some()
     });
@@ -169,13 +163,7 @@ fn a_busy_terminal_tab_asks_before_it_closes() {
         Rc::clone(&tracker),
     );
 
-    repository_mount::wait_until(window, "terminal footer toggle never appeared", |window| {
-        support::bounds(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned()).is_some()
-    });
-    click_support::click(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned());
-    repository_mount::wait_until(window, "terminal panel never opened", |window| {
-        support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some()
-    });
+    open_terminal_panel(window);
     repository_mount::wait_until(window, "the terminal session was never tracked", |_window| {
         !tracker.borrow().is_empty()
     });
@@ -218,13 +206,7 @@ fn a_repository_tab_asks_about_its_busy_terminal_while_the_panel_is_closed() {
         Rc::clone(&tracker),
     );
 
-    repository_mount::wait_until(window, "terminal footer toggle never appeared", |window| {
-        support::bounds(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned()).is_some()
-    });
-    click_support::click(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned());
-    repository_mount::wait_until(window, "terminal panel never opened", |window| {
-        support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some()
-    });
+    open_terminal_panel(window);
     repository_mount::wait_until(window, "the terminal session was never tracked", |_window| {
         !tracker.borrow().is_empty()
     });
@@ -260,13 +242,7 @@ fn quitting_with_a_busy_terminal_asks_first() {
         Rc::clone(&tracker),
     );
 
-    repository_mount::wait_until(window, "terminal footer toggle never appeared", |window| {
-        support::bounds(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned()).is_some()
-    });
-    click_support::click(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned());
-    repository_mount::wait_until(window, "terminal panel never opened", |window| {
-        support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some()
-    });
+    open_terminal_panel(window);
     repository_mount::wait_until(window, "the terminal session was never tracked", |_window| {
         !tracker.borrow().is_empty()
     });
@@ -343,13 +319,7 @@ fn opening_feedback_blanks_the_terminal_picture() {
     cx.executor().allow_parking();
     let (_shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
 
-    repository_mount::wait_until(window, "terminal footer toggle never appeared", |window| {
-        support::bounds(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned()).is_some()
-    });
-    click_support::click(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned());
-    repository_mount::wait_until(window, "terminal panel never opened", |window| {
-        support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some()
-    });
+    open_terminal_panel(window);
 
     repository_mount::wait_until(window, "the terminal content never appeared", |window| {
         support::bounds(window, first_terminal_surface_content_selector()).is_some()
@@ -369,13 +339,7 @@ fn pasting_multiple_lines_asks_before_it_reaches_the_terminal() {
     cx.executor().allow_parking();
     let (_shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
 
-    repository_mount::wait_until(window, "terminal footer toggle never appeared", |window| {
-        support::bounds(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned()).is_some()
-    });
-    click_support::click(window, TERMINAL_FOOTER_TOGGLE_ID.to_owned());
-    repository_mount::wait_until(window, "terminal panel never opened", |window| {
-        support::bounds(window, TERMINAL_PANEL_SELECTOR.to_owned()).is_some()
-    });
+    open_terminal_panel(window);
     repository_mount::wait_until(window, "terminal surface never appeared", |window| {
         support::bounds(window, first_terminal_surface_content_selector()).is_some()
     });

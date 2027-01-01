@@ -28,9 +28,13 @@ fn unavailable(reason: AgentRunChangesUnavailable) -> AgentRunChanges {
 }
 
 pub(crate) fn is_internal(path: &[u8]) -> bool {
+    let (first, nested) = match path.iter().position(|byte| *byte == b'/') {
+        Some(end) => (&path[..end], true),
+        None => (path, false),
+    };
     path == MICROVM_MOUNT_NONCE_FILE.as_bytes()
-        || path.starts_with(MICROVM_WORKTREE_GIT_DIRECTORY.as_bytes())
-        || path.starts_with(STAGE_PENDING_PREFIX.as_bytes())
+        || first == MICROVM_WORKTREE_GIT_DIRECTORY.as_bytes()
+        || nested && first.starts_with(STAGE_PENDING_PREFIX.as_bytes())
 }
 
 pub fn agent_worktree_changes(

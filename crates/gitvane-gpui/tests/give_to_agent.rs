@@ -4,7 +4,7 @@ use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     AGENT_MODE_FLOWS_ID, FLOW_RUN_DIALOG_SELECTOR, FLOW_RUN_ID, RAIL_AGENTS_ID,
 };
-use gitvane_gpui::model::{AgentTaskDraft, IssueTicket, TaskField};
+use gitvane_gpui::model::{AgentTaskDraft, IssueTarget, IssueTicket, TaskField};
 use gpui::{TestAppContext, VisualTestContext};
 
 use crate::click_support::click;
@@ -29,16 +29,20 @@ fn click_until(window: &mut VisualTestContext, pressed: &str, shown: &str) {
     });
 }
 
-#[test]
-fn a_ticket_fills_the_agent_form_once_its_description_is_there() {
-    let long = "one\ntwo\nthree\nfour\nfive";
-    let mut filled = AgentTaskDraft::for_ticket(&IssueTicket {
+fn described_ticket() -> IssueTicket {
+    IssueTicket {
         repository: Path::new("/repository").to_owned(),
-        key: "PROJ-1".to_owned(),
+        issue: IssueTarget { connection_id: "tracker".to_owned(), issue_id: "PROJ-1".to_owned() },
         summary: "Alpha".to_owned(),
         description: None,
         describing: true,
-    });
+    }
+}
+
+#[test]
+fn a_ticket_fills_the_agent_form_once_its_description_is_there() {
+    let long = "one\ntwo\nthree\nfour\nfive";
+    let mut filled = AgentTaskDraft::for_ticket(&described_ticket());
     assert_eq!(filled.text(TaskField::Title), "PROJ-1: Alpha");
     assert_eq!(filled.blocker(), Some(copy::AGENT_TASK_LOADING_DESCRIPTION));
     filled.described("PROJ-1", Some(Some(long.to_owned())));
@@ -47,17 +51,11 @@ fn a_ticket_fills_the_agent_form_once_its_description_is_there() {
 
 #[test]
 fn a_ticket_can_start_with_its_title_once_the_description_could_not_be_loaded() {
-    let mut draft = AgentTaskDraft::for_ticket(&IssueTicket {
-        repository: Path::new("/repository").to_owned(),
-        key: "PROJ-1".to_owned(),
-        summary: "Alpha".to_owned(),
-        description: None,
-        describing: true,
-    });
+    let mut draft = AgentTaskDraft::for_ticket(&described_ticket());
     draft.described("PROJ-1", None);
     assert_eq!(draft.blocker(), None);
     assert!(draft.description_failed());
-    assert_eq!(draft.retry_description().as_deref(), Some("PROJ-1"));
+    assert_eq!(draft.retry_description(), Some(described_ticket().issue));
     assert_eq!(draft.blocker(), Some(copy::AGENT_TASK_LOADING_DESCRIPTION));
 }
 

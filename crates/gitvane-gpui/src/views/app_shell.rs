@@ -1614,9 +1614,9 @@ impl AppShell {
 
     fn open_run_ticket(&mut self, event: &AgentTicketRequested, cx: &mut Context<Self>) {
         let (opened, key) = (event.repository.clone(), event.key.clone());
-        if event.describe {
+        if let Some(issue) = event.describe.clone() {
             match (self.tab_view(&opened), &self.agents) {
-                (Some(view), _) => view.update(cx, |view, cx| view.describe_ticket_again(key, cx)),
+                (Some(view), _) => view.update(cx, |view, cx| view.describe_for_ticket(issue, cx)),
                 (None, Some(agents)) => {
                     agents.update(cx, |view, cx| view.describe_ticket(&opened, &key, None, cx))
                 }

@@ -39,10 +39,10 @@ use crate::model::{
     AgentSetupModel, AgentStartQuestionModel, AgentTaskDraft, AgentWindow, AgentsMode, AgentsScope,
     CanvasBounds, ChangesTarget, ChecksForm, ControlRequest, DecisionGate, DecisionRequest,
     DragOutcome, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab,
-    FlowWindow, IssueTicket, ManagedPage, ModelSignIn, PendingAgentStart, Rect, ReplayOutcome,
-    RepositoryChoice, RunControl, RunRow, Selection, SourceState, SplitSide, TaskBase, TaskDrafts,
-    TerminalTabKind, TerminalWriters, Worktrees, canvas_centre, is_included_flow,
-    needs_agent_choice, output_note, publish_notice, run_title, step_target,
+    FlowWindow, IssueTarget, IssueTicket, ManagedPage, ModelSignIn, PendingAgentStart, Rect,
+    ReplayOutcome, RepositoryChoice, RunControl, RunRow, Selection, SourceState, SplitSide,
+    TaskBase, TaskDrafts, TerminalTabKind, TerminalWriters, Worktrees, canvas_centre,
+    is_included_flow, needs_agent_choice, output_note, publish_notice, run_title, step_target,
 };
 use crate::molecules::{DialogFocus, PickerRow};
 use crate::organisms::{
@@ -92,7 +92,7 @@ impl EventEmitter<AgentWorktreeRequested> for AgentsView {}
 pub struct AgentTicketRequested {
     pub repository: PathBuf,
     pub key: String,
-    pub describe: bool,
+    pub describe: Option<IssueTarget>,
 }
 
 impl EventEmitter<AgentTicketRequested> for AgentsView {}
@@ -1338,13 +1338,14 @@ impl AgentsView {
             }
             AgentRunAction::OpenTicket(key) => {
                 if let Some(repository) = self.selected_folder() {
-                    cx.emit(AgentTicketRequested { repository, key, describe: false });
+                    cx.emit(AgentTicketRequested { repository, key, describe: None });
                 }
             }
             AgentRunAction::RetryTicketDescription => {
-                let key = self.task.as_mut().and_then(AgentTaskDraft::retry_description);
-                if let Some((repository, key)) = self.task_repository.clone().zip(key) {
-                    cx.emit(AgentTicketRequested { repository, key, describe: true });
+                let issue = self.task.as_mut().and_then(AgentTaskDraft::retry_description);
+                if let Some((repository, issue)) = self.task_repository.clone().zip(issue) {
+                    let key = issue.issue_id.clone();
+                    cx.emit(AgentTicketRequested { repository, key, describe: Some(issue) });
                 }
             }
             AgentRunAction::SetTaskFlowMenu(open) => {

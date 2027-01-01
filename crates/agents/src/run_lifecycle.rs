@@ -1500,13 +1500,10 @@ impl RunLifecycle {
             .await
         {
             Ok(record) => Ok((record, handle)),
-            Err(error) => {
-                let report = self.runner.stop(&handle).await?;
-                if !report.confirmed() {
-                    return Err(stop_unconfirmed(run_id));
-                }
-                Err(error)
-            }
+            Err(error) => match self.runner.stop(&handle).await {
+                Ok(report) if report.confirmed() => Err(error),
+                Ok(_) | Err(_) => Err(stop_unconfirmed(run_id)),
+            },
         }
     }
 

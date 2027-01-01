@@ -1601,11 +1601,7 @@ impl IssuesModel {
         })
     }
 
-    pub fn ticket_of(
-        &self,
-        issue: &TrackerIssuePreview,
-        repository: PathBuf,
-    ) -> (IssueTicket, Option<IssueTarget>) {
+    pub fn ticket_of(&self, issue: &TrackerIssuePreview, repository: PathBuf) -> IssueTicket {
         let target = IssueTarget {
             connection_id: issue.connection_id.clone(),
             issue_id: issue.issue_id.clone(),
@@ -1614,19 +1610,18 @@ impl IssuesModel {
             is_target(listed, &target)
                 && !matches!(origin, Some(IssueOrigin::YouTrack | IssueOrigin::Jira))
         });
-        let (description, pending) = match self.loaded_detail(issue) {
-            Some(detail) => (full_description(detail), None),
-            None if from_tracker => (issue.description_excerpt.clone(), None),
-            None => (None, Some(target)),
+        let (description, describing) = match self.loaded_detail(issue) {
+            Some(detail) => (full_description(detail), false),
+            None if from_tracker => (issue.description_excerpt.clone(), false),
+            None => (None, true),
         };
-        let ticket = IssueTicket {
+        IssueTicket {
             repository,
-            key: issue.issue_id.clone(),
+            issue: target,
             summary: issue.summary.clone(),
             description,
-            describing: pending.is_some(),
-        };
-        (ticket, pending)
+            describing,
+        }
     }
 
     pub fn connection_id(&self, index: usize) -> Option<&str> {

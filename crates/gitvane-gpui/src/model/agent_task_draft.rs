@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use super::issues::IssueTarget;
 use crate::copy;
 use shared_types::account_registry::AccountId;
 use shared_types::review_target::ReviewTarget;
@@ -80,7 +81,7 @@ pub const TASK_KINDS: [TaskKindOption; 2] = [
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueTicket {
     pub repository: PathBuf,
-    pub key: String,
+    pub issue: IssueTarget,
     pub summary: String,
     pub description: Option<String>,
     pub describing: bool,
@@ -88,8 +89,8 @@ pub struct IssueTicket {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum AwaitedDescription {
-    Loading(String),
-    Failed(String),
+    Loading(IssueTarget),
+    Failed(IssueTarget),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,11 +158,12 @@ pub struct AgentTaskDraft {
 impl AgentTaskDraft {
     pub fn for_ticket(ticket: &IssueTicket) -> Self {
         let mut draft = Self { from_ticket: true, ..Self::default() };
-        draft.set(TaskField::Title, ticket_title(&ticket.key, &ticket.summary));
+        draft.set(TaskField::Title, ticket_title(&ticket.issue.issue_id, &ticket.summary));
         if let Some(description) = &ticket.description {
             draft.set(TaskField::Instructions, description.clone());
         }
-        draft.awaited = ticket.describing.then(|| AwaitedDescription::Loading(ticket.key.clone()));
+        draft.awaited =
+            ticket.describing.then(|| AwaitedDescription::Loading(ticket.issue.clone()));
         draft
     }
 
@@ -173,11 +175,11 @@ impl AgentTaskDraft {
         matches!(self.awaited, Some(AwaitedDescription::Failed(_)))
     }
 
-    pub fn retry_description(&mut self) -> Option<String> {
-        let Some(AwaitedDescription::Failed(key)) = &self.awaited else { return None };
-        let key = key.clone();
-        self.awaited = Some(AwaitedDescription::Loading(key.clone()));
-        Some(key)
+    pub fn retry_description(&mut self) -> Option<IssueTarget> {
+        let Some(AwaitedDescription::Failed(issue)) = &self.awaited else { return None };
+        let issue = issue.clone();
+        self.awaited = Some(AwaitedDescription::Loading(issue.clone()));
+        Some(issue)
     }
 
     pub fn described(&mut self, key: &str, loaded: Option<Option<String>>) {
@@ -187,11 +189,11 @@ impl AgentTaskDraft {
             }
             None => return,
         };
-        if awaited != key {
+        if awaited.issue_id != key {
             return;
         }
         let Some(description) = loaded else {
-            self.awaited = Some(AwaitedDescription::Failed(key.to_owned()));
+            self.awaited = Some(AwaitedDescription::Failed(awaited.clone()));
             return;
         };
         self.awaited = None;

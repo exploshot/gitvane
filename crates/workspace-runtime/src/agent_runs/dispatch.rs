@@ -1598,7 +1598,9 @@ impl RunServices {
         }
         let settled = if matches!(
             result,
-            Err(Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } })
+            Err(Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } }
+                | Error::MicroVmTeardown { .. }
+                | Error::PrimaryCleanup { .. })
         ) {
             RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed)
         } else {

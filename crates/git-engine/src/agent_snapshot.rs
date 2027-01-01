@@ -691,7 +691,10 @@ fn copy_recent_history(
     let reader = Repository::open_bare(guest.path()).map_err(failed)?;
     reader.set_odb(&host_objects).map_err(failed)?;
     let mut selection = Selection::new(&reader, cancel, stage);
-    let cut = selection.add_commits(head, GUEST_HISTORY_DEPTH, &|_| Ok(false))?;
+    let shallow = source.is_shallow();
+    let cut = selection.add_commits(head, GUEST_HISTORY_DEPTH, &|commit| {
+        Ok(shallow && !host_objects.exists(commit))
+    })?;
     selection.add_index(&source.index().map_err(failed)?);
     selection.write_pack(guest)?;
     let boundary: BTreeSet<String> = cut.iter().map(|(commit, _)| format!("{commit}\n")).collect();

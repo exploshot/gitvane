@@ -140,7 +140,7 @@ class LaneOptionTests(unittest.TestCase):
         run = source[source.index('private laneGateRun('):source.index('private async verifyBody(')]
         concurrency = re.findall(r'const (\w+) = Math\.min\(gates\.length, testJobs, MAX_CONCURRENT_TEST_SHARDS\)', run)
         self.assertEqual(len(concurrency), 1)
-        divisors = re.findall(r"withEnvVariable\('RUST_TEST_THREADS', String\(sizeRustTestThreads\(testJobs, (\w+)\)\)\)", run)
+        divisors = re.findall(r"withEnvVariable\('RUST_TEST_THREADS', String\(sizePackageTestThreads\(testJobs, (\w+), gate\.packageName\)\)\)", run)
         self.assertEqual(divisors, concurrency)
         self.assertEqual(re.findall(r'maxConcurrent: (\w+)', run), concurrency)
         self.assertEqual(run.count('RUST_TEST_THREADS'), 1)

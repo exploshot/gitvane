@@ -5,7 +5,7 @@ import { nixCacheFetch, nixPackage, nixTests } from './nix_package.js'
 import { NIX_CACHE_ARCHITECTURE } from './nix_package_rules.js'
 import { sidecarBundle } from './sidecar_bundle.js'
 import { debVersion, requireReleaseTag } from './deb-version.js'
-import { AUTO_SIZING, sizeGate, sizePackageTestJobs, sizeHeavyRustcThreads, sizeReleaseBuild, sizeRustTestThreads, sizeRustcTokens, sizeTestWorkers, type EngineCapacity, type ReleaseSizing } from './resource-sizing.js'
+import { AUTO_SIZING, sizeGate, sizePackageTestJobs, sizeHeavyRustcThreads, sizeReleaseBuild, sizePackageTestThreads, sizeRustTestThreads, sizeRustcTokens, sizeTestWorkers, type EngineCapacity, type ReleaseSizing } from './resource-sizing.js'
 import { ADMISSION_LANE_NAMES, MACOS_CLIPPY_LANE, CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, RUST_LANE, VERIFY_LANE_NAMES, selectLanes } from './verify-lane-names.js'
 import { DEFAULT_VERIFY_MINUTES, VERIFY_TIMEOUT_MS, limitConcurrency, outsideTimeoutMs, verifyLanes, verifyTimeoutMs } from './verify-lanes.js'
 import shardPaths from './sharded_cargo_paths.json' with { type: 'json' }
@@ -1595,9 +1595,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withoutEnvVariable('RUSTC_WRAPPER')
       .withDirectory(CARGO_TARGET_PATH, built.directory(PACKAGE_TEST_COPY_ROOT), { owner: RUST_TEST_USER })
       .withExec(['install', '-d', '-o', RUST_TEST_USER, CARGO_TARGET_PATH, CARGO_TARGET_TMP_PATH])
-      .withEnvVariable('RUST_TEST_THREADS', String(sizeRustTestThreads(testJobs, concurrentGates)))
     const largestFirst = [...gates].sort((left, right) => right.testTargets.length - left.testTargets.length)
-    return verifyLanes(largestFirst.map(gate => ({ name: gate.packageName, run: () => detached.withExec(['python3', PACKAGE_TEST_RUNNER, gate.packageName, ...gate.testTargets, ...laneRootSkips(gate.packageName)]).stdout() })), { maxConcurrent: concurrentGates, reportAll: true, timeoutMs })
+    return verifyLanes(largestFirst.map(gate => ({ name: gate.packageName, run: () => detached.withEnvVariable('RUST_TEST_THREADS', String(sizePackageTestThreads(testJobs, concurrentGates, gate.packageName))).withExec(['python3', PACKAGE_TEST_RUNNER, gate.packageName, ...gate.testTargets, ...laneRootSkips(gate.packageName)]).stdout() })), { maxConcurrent: concurrentGates, reportAll: true, timeoutMs })
   }
 
   private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, laneGates: LaneGate[] = [], timeoutMs: number = VERIFY_TIMEOUT_MS, changedPaths?: File, lanes: string = '', buildCommit: string = '', outside: boolean = false, nixCache: string = ''): Promise<string> {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { sizeHeavyRustcThreads, sizeGate, sizeReleaseBuild, sizeRustTestThreads } from '../src/resource-sizing.ts'
+import { sizeHeavyRustcThreads, sizeGate, sizePackageTestThreads, sizeReleaseBuild, sizeRustTestThreads } from '../src/resource-sizing.ts'
 import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, VERIFY_LANE_NAMES, selectLanes } from '../src/verify-lane-names.ts'
 
 const GIB = 1024 ** 3
@@ -50,6 +50,20 @@ test('Rust test workers share a bounded lane budget across active shards', () =>
   assert.ok(checked > 0)
   assert.equal(checked, cases.length)
   assert.equal(sizeRustTestThreads(198), 8)
+})
+
+test('the package with the most test work gets one more thread while CPUs are free', () => {
+  const cases = [[10, 4, 3], [9, 4, 3], [8, 4, 2], [2, 2, 1], [198, 4, 3], [10, 1, 9]]
+  let checked = 0
+  for (const [jobs, gates, expected] of cases) {
+    const heaviest = sizePackageTestThreads(jobs, gates, 'git-engine')
+    const other = sizePackageTestThreads(jobs, gates, 'gitvane-cli')
+    assert.equal(heaviest, expected)
+    assert.equal(other, sizeRustTestThreads(jobs, gates))
+    assert.ok(heaviest + other * (gates - 1) <= jobs)
+    checked += 1
+  }
+  assert.equal(checked, cases.length)
 })
 
 test('Rust test worker sizing refuses invalid and over-budget shard allocations', () => {

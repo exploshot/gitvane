@@ -14,6 +14,8 @@ const HEAVY_RUSTC_THREAD_MEMORY_BUDGET_BYTES: Record<string, number> = {
   'gitvane-daemon': 1.25 * GIB,
 }
 const MAX_CONCURRENT_RUST_TESTS = 8
+const HEAVIEST_TEST_PACKAGE = 'git-engine'
+const HEAVIEST_TEST_PACKAGE_EXTRA_THREADS = 1
 const VERIFY_LANE_PROCESS_RESERVE_BYTES = GIB
 const MIN_CARGO_JOBS_PER_LANE = 3
 const SHARED_CARGO_PROCESSES = 2
@@ -150,4 +152,10 @@ export function sizeRustTestThreads(cargoJobs: number, concurrentShards: number 
   const budget = Math.min(jobs, MAX_CONCURRENT_RUST_TESTS)
   if (shards > budget) throw new Error('Concurrent test shards exceed the test worker budget')
   return Math.floor(budget / shards)
+}
+
+export function sizePackageTestThreads(testJobs: number, concurrentGates: number, packageName: string): number {
+  const share = sizeRustTestThreads(testJobs, concurrentGates)
+  if (packageName !== HEAVIEST_TEST_PACKAGE) return share
+  return share + Math.min(HEAVIEST_TEST_PACKAGE_EXTRA_THREADS, testJobs - share * concurrentGates)
 }

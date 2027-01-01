@@ -205,14 +205,13 @@ fn verify_required_profile() -> std::result::Result<(), shared_errors::RemoteCon
     }
     Ok(())
 }
+fn is_readiness_nonce(nonce: &str) -> bool {
+    nonce.len() == DAEMON_READY_NONCE_HEX_BYTES
+        && nonce.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
 fn launch_refusal(marker: &str, exit: i32, error: impl std::fmt::Display) -> ! {
     match std::env::var(DAEMON_READY_NONCE_ENV) {
-        Ok(nonce)
-            if nonce.len() == DAEMON_READY_NONCE_HEX_BYTES
-                && nonce
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) =>
-        {
+        Ok(nonce) if is_readiness_nonce(&nonce) => {
             eprintln!("{marker} {nonce}");
         }
         Ok(_) | Err(_) => eprintln!("{FAILED}: invalid readiness nonce"),
@@ -621,14 +620,7 @@ async fn serve_listener(
     config::verify_directory(&runtime.config).map_err(owned_runtime::lifecycle)?;
     let mut output = std::io::stdout().lock();
     let ready_line = match std::env::var(DAEMON_READY_NONCE_ENV) {
-        Ok(nonce)
-            if nonce.len() == DAEMON_READY_NONCE_HEX_BYTES
-                && nonce
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) =>
-        {
-            daemon_ready_line(&nonce)
-        }
+        Ok(nonce) if is_readiness_nonce(&nonce) => daemon_ready_line(&nonce),
         Ok(_) => return Err(owned_runtime::lifecycle(invalid())),
         Err(std::env::VarError::NotPresent) => DAEMON_READY_LINE.to_vec(),
         Err(std::env::VarError::NotUnicode(_)) => return Err(owned_runtime::lifecycle(invalid())),

@@ -1774,8 +1774,16 @@ fn a_licence_text_which_is_not_recognised_is_said() {
     let mut model = DependencyInsightsModel::default();
     let load = model.begin_inventory();
     let _ = model.apply_inventory(load.generation, inventory);
-    let _ = model.select_row(PackageId::of(&root_identity())).expect("root selected");
-    let facts = model.selection_view().and_then(|view| view.facts).expect("package facts");
-    assert_eq!(facts.license, None);
-    assert!(facts.licence_note.is_some_and(|note| note.ends_with("Proprietary")));
+    let _ = model
+        .apply_releases(load.generation, evaluated(UpdateStatus::UpToDate, RiskGroup::UpToDate));
+    model.finish_releases(load.generation);
+    let DependencyInventoryBody::Rows { lines, .. } = model.inventory_view(|total| 0..total).body
+    else {
+        panic!("expected a populated inventory");
+    };
+    let why = lines.iter().find_map(|line| match line {
+        DependencyLineView::Row(row) => row.why.as_deref(),
+        _ => None,
+    });
+    assert!(why.is_some_and(|why| why.ends_with("Proprietary")), "{why:?}");
 }

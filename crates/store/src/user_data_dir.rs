@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use text_sources::copy;
 
 use shared_errors::{Error, Result};
 
@@ -13,8 +14,6 @@ const XDG_DATA_HOME_ENV_VAR: &str = "XDG_DATA_HOME";
 const LINUX_DATA_SUBDIRECTORY: [&str; 2] = [".local", "share"];
 
 const MISSING_HOME_DIRECTORY: &str = "HOME environment variable is not set or empty";
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-const UNSUPPORTED_PLATFORM: &str = "no app data directory is defined for this platform";
 
 fn non_empty_env_path(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
@@ -44,5 +43,5 @@ pub fn user_data_dir() -> Result<PathBuf> {
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn user_data_dir() -> Result<PathBuf> {
-    Err(Error::Validation { reason: UNSUPPORTED_PLATFORM.to_owned() })
+    Err(Error::Validation { reason: copy::UNSUPPORTED_PLATFORM_STORE.to_owned() })
 }

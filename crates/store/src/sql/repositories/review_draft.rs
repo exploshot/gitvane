@@ -1,5 +1,6 @@
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
+use text_sources::copy;
 
 use crate::engine::{REVIEW_DRAFTS, REVIEW_DRAFTS_BY_PULL_REQUEST, RecordKey, Snapshot, WriteSet};
 use crate::error::store_err;
@@ -25,7 +26,6 @@ pub const REVIEW_DRAFT_REVISION_CONFLICT: &str =
 const LIVE_DRAFT_CONFLICT: &str =
     "the pull request already has an open review draft; reload it before saving";
 const REVISION_OPERATION: &str = "revision";
-const LIST_LIMIT_UNREPRESENTABLE: &str = "review draft list limit is unrepresentable as usize";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct DraftReconciliation {
@@ -296,8 +296,9 @@ pub(crate) fn stage_sweep_interrupted_submissions(
 }
 
 fn bounded_newest_first(mut drafts: Vec<StoredReviewDraft>) -> Result<Vec<ReviewDraftRecord>> {
-    let limit = usize::try_from(REVIEW_DRAFT_LIST_LIMIT)
-        .map_err(|_| Error::Validation { reason: LIST_LIMIT_UNREPRESENTABLE.to_string() })?;
+    let limit = usize::try_from(REVIEW_DRAFT_LIST_LIMIT).map_err(|_| Error::Validation {
+        reason: copy::LIST_LIMIT_UNREPRESENTABLE_3.to_string(),
+    })?;
     if drafts.len() > limit {
         return Err(list_limit_exceeded(
             LIST_OPERATION,

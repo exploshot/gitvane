@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use shared_types::{PrQuery, PrQueryState};
+use text_sources::copy;
 
 use crate::sql::error::sql_err;
 use crate::sql::records::{MAX_TEXT_FIELD_BYTES, validate_text_field};
@@ -21,9 +22,6 @@ pub const UNSUPPORTED_IS_STACKED: &str = "is_stacked";
 const ROOT_DEPTH: usize = 1;
 const ENCODE_OPERATION: &str = "saved_view_filter_encode";
 const DECODE_OPERATION: &str = "saved_view_filter_decode";
-const TOO_DEEP: &str = "saved view filter nesting exceeds its budget";
-const TOO_MANY_CLAUSES: &str = "saved view filter clause count exceeds its budget";
-const EMPTY_GROUP: &str = "saved view filter group needs at least one clause";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -129,16 +127,16 @@ impl SavedViewFilter {
 
     fn walk(&self, depth: usize, clauses: &mut usize) -> Result<()> {
         if depth > SAVED_VIEW_FILTER_MAX_DEPTH {
-            return Err(Error::Validation { reason: TOO_DEEP.to_string() });
+            return Err(Error::Validation { reason: copy::TOO_DEEP_STORE.to_string() });
         }
         *clauses += 1;
         if *clauses > SAVED_VIEW_FILTER_MAX_CLAUSES {
-            return Err(Error::Validation { reason: TOO_MANY_CLAUSES.to_string() });
+            return Err(Error::Validation { reason: copy::TOO_MANY_CLAUSES_STORE.to_string() });
         }
         match self {
             Self::All(group) | Self::Any(group) => {
                 if group.is_empty() {
-                    return Err(Error::Validation { reason: EMPTY_GROUP.to_string() });
+                    return Err(Error::Validation { reason: copy::EMPTY_GROUP.to_string() });
                 }
                 for clause in group {
                     clause.walk(depth + 1, clauses)?;

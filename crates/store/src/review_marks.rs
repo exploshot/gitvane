@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use text_sources::copy;
 
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
@@ -16,11 +17,6 @@ pub const RETAINED_REVIEW_MARK_HEADS: usize = 2;
 
 const MAX_HEAD_OID_BYTES: usize = 64;
 const CONTENT_ANCHOR_HEX_BYTES: usize = 64;
-const INVALID_NODE: &str = "review mark node id is empty or too long";
-const INVALID_HEAD: &str = "review mark head oid is empty or too long";
-const INVALID_ANCHOR: &str = "review mark content anchor is invalid";
-const MARK_LIMIT: &str = "review mark limit reached for pull request";
-const INVALID_SCOPE: &str = "review mark scope does not name an owned pull request";
 const FILE_KIND: &str = "file";
 const SECTION_KIND: &str = "section";
 const EMPTY_SECTION: &str = "";
@@ -72,7 +68,7 @@ fn node_parts(node: &ReviewNodeId) -> Result<NodeParts> {
         || section_id.len() > MAX_REVIEW_MARK_NODE_ID_BYTES
         || (kind == SECTION_KIND && section_id.is_empty())
     {
-        return Err(Error::Validation { reason: INVALID_NODE.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_NODE.to_owned() });
     }
     Ok(NodeParts { kind, file_id: file_id.to_owned(), section_id: section_id.to_owned() })
 }
@@ -86,14 +82,14 @@ fn validate_anchor(parts: &NodeParts, content_anchor: Option<&str>) -> Result<()
         || (parts.kind == SECTION_KIND && content_anchor.is_none())
         || (parts.kind == FILE_KIND && content_anchor.is_some())
     {
-        return Err(Error::Validation { reason: INVALID_ANCHOR.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_ANCHOR.to_owned() });
     }
     Ok(())
 }
 
 fn validate_head(scope: &ReviewAnalysisScope) -> Result<()> {
     if scope.head_oid.is_empty() || scope.head_oid.len() > MAX_HEAD_OID_BYTES {
-        return Err(Error::Validation { reason: INVALID_HEAD.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_HEAD_STORE.to_owned() });
     }
     Ok(())
 }
@@ -107,7 +103,7 @@ fn node_id(mark: &StoredReviewMark) -> Result<ReviewNodeId> {
             file_id: mark.file_id.clone(),
             section_id: mark.section_id.clone(),
         }),
-        _ => Err(Error::Validation { reason: INVALID_NODE.to_owned() }),
+        _ => Err(Error::Validation { reason: copy::INVALID_NODE.to_owned() }),
     }
 }
 
@@ -193,7 +189,7 @@ impl SqlStore {
         let durable = self.durable_handle();
         let owner_found = self.read(move || owner_matches(&durable.snapshot()?, &owned)).await?;
         if !owner_found {
-            return Err(Error::Validation { reason: INVALID_SCOPE.to_owned() });
+            return Err(Error::Validation { reason: copy::INVALID_SCOPE.to_owned() });
         }
         Ok(())
     }
@@ -216,7 +212,7 @@ impl SqlStore {
             let mut retained = retain(snapshot, scope, HeadWrite::Always)?;
             let others = retained.marks.iter().filter(|(existing, _)| *existing != key).count();
             if others >= MAX_REVIEW_MARKS_PER_PR {
-                return Err(Error::Validation { reason: MARK_LIMIT.to_owned() });
+                return Err(Error::Validation { reason: copy::MARK_LIMIT.to_owned() });
             }
             retained.writes.put(&REVIEW_MARKS, &key, &mark)?;
             Ok((retained.writes, ()))
@@ -263,7 +259,7 @@ impl SqlStore {
             Ok((retained.writes, retained.marks))
         })?;
         if marks.len() > MAX_REVIEW_MARKS_PER_PR {
-            return Err(Error::Validation { reason: MARK_LIMIT.to_owned() });
+            return Err(Error::Validation { reason: copy::MARK_LIMIT.to_owned() });
         }
         let mut result = ReviewMarkSet { current: Vec::new(), older_head: Vec::new() };
         for (_, stored) in marks {

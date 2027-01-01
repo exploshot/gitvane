@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use text_sources::copy;
 
 use serde::Deserialize;
 use shared_errors::{Error, Result};
@@ -17,7 +18,6 @@ use crate::sql::subjects::AGENT_RUN_DELIVERIES_TABLE;
 use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 const TOOLS: &str = "list_agent_run_tools";
-const INVALID_RUN: &str = "agent run id is invalid";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,7 +38,7 @@ fn delivery_key(delivery: &StoredAgentRunDelivery) -> RecordKey {
 }
 
 fn invalid_run() -> Error {
-    store_failure(TOOLS, AGENT_RUN_DELIVERIES_TABLE, INVALID_RUN)
+    store_failure(TOOLS, AGENT_RUN_DELIVERIES_TABLE, copy::INVALID_RUN)
 }
 
 impl SqlStore {

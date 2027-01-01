@@ -1,6 +1,7 @@
 use shared_errors::{Error, Result};
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::time::{SystemTime, UNIX_EPOCH};
+use text_sources::copy;
 
 use crate::durable_engine::DurableEngine;
 use crate::engine::{Snapshot, WriteSet};
@@ -23,17 +24,13 @@ const CREDENTIAL_REFERENCE_MISMATCH: &str = "provider account credential referen
 const ACCOUNT_NOT_FOUND: &str = "provider account not found";
 const REBIND_RECORD_MISMATCH: &str = "provider account expected record mismatch";
 const CURSOR_SCOPE_MISMATCH: &str = "pull request cache cursor scope mismatch";
-const CURSOR_REVISION_MISMATCH: &str = "pull request cache cursor revision changed";
-const CURSOR_EMPTY_PAGE: &str = "pull request cache page returned no items to anchor cursor";
-const PAGE_LIMIT_UNREPRESENTABLE: &str = "pull request cache page limit is not representable";
-const CURRENT_TIME_UNAVAILABLE: &str = "pull request cache clock is unavailable";
 
 fn current_unix_seconds() -> Result<i64> {
     let elapsed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_err(|_| Error::Validation { reason: CURRENT_TIME_UNAVAILABLE.to_owned() })?;
+        .map_err(|_| Error::Validation { reason: copy::CURRENT_TIME_UNAVAILABLE.to_owned() })?;
     i64::try_from(elapsed.as_secs())
-        .map_err(|_| Error::Validation { reason: CURRENT_TIME_UNAVAILABLE.to_owned() })
+        .map_err(|_| Error::Validation { reason: copy::CURRENT_TIME_UNAVAILABLE.to_owned() })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -446,13 +443,14 @@ fn validate_cursor(
     let cursor_observed = match (cursor.observed_generation, cursor.observed_revision) {
         (Some(generation), Some(revision)) => Some((generation, revision)),
         (None, None) => None,
-        _ => return Err(Error::Validation { reason: CURSOR_REVISION_MISMATCH.to_owned() }),
+        _ => return Err(Error::Validation { reason: copy::CURSOR_REVISION_MISMATCH.to_owned() }),
     };
     if cursor_observed != current_observed || cursor.observed_sort_revision != current_sort_revision
     {
         return Err(Error::Validation {
             reason: format!(
-                "{CURSOR_REVISION_MISMATCH}: cursor {cursor_observed:?}, current {current_observed:?}"
+                "{CURSOR_REVISION_MISMATCH}: cursor {cursor_observed:?}, current {current_observed:?}",
+                CURSOR_REVISION_MISMATCH = copy::CURSOR_REVISION_MISMATCH
             ),
         });
     }
@@ -477,7 +475,7 @@ pub fn read_pull_request_cache_filtered(
         validate_cursor(cursor, scope, current_observed, current_sort_revision)?;
     }
     let page_rows = usize::try_from(PULL_REQUEST_LIST_LIMIT)
-        .map_err(|_| Error::Validation { reason: PAGE_LIMIT_UNREPRESENTABLE.to_owned() })?;
+        .map_err(|_| Error::Validation { reason: copy::PAGE_LIMIT_UNREPRESENTABLE.to_owned() })?;
     let all_rows = pull_request::filter_views_for_provider_repository(
         snapshot,
         &scope.provider_repository_id,
@@ -493,7 +491,7 @@ pub fn read_pull_request_cache_filtered(
     let next_cursor = if has_more {
         let last = rows
             .last()
-            .ok_or_else(|| Error::Validation { reason: CURSOR_EMPTY_PAGE.to_owned() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::CURSOR_EMPTY_PAGE.to_owned() })?;
         Some(PullRequestCacheCursor::new(
             scope.clone(),
             current_observed,
@@ -530,7 +528,7 @@ pub fn list_pull_request_cache_targets(
 ) -> Result<PullRequestCacheTargets> {
     let now = current_unix_seconds()?;
     let page_rows = usize::try_from(PROVIDER_REPOSITORY_LIST_LIMIT)
-        .map_err(|_| Error::Validation { reason: PAGE_LIMIT_UNREPRESENTABLE.to_owned() })?;
+        .map_err(|_| Error::Validation { reason: copy::PAGE_LIMIT_UNREPRESENTABLE.to_owned() })?;
     let mut repositories: Vec<ProviderRepositoryRecord> =
         provider_repository::list_active(snapshot)?
             .into_iter()
@@ -542,7 +540,7 @@ pub fn list_pull_request_cache_targets(
     let next_cursor = if has_more {
         let last = repositories
             .last()
-            .ok_or_else(|| Error::Validation { reason: CURSOR_EMPTY_PAGE.to_owned() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::CURSOR_EMPTY_PAGE.to_owned() })?;
         Some(PullRequestCacheTargetCursor::new(last.id.clone()))
     } else {
         None

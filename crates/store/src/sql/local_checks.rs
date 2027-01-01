@@ -6,13 +6,12 @@ use shared_types::{
     MAX_LOCAL_CHECK_OUTPUT_BYTES, MAX_LOCAL_CHECK_PROGRAM_BYTES, MAX_LOCAL_CHECK_RUN_RESULTS,
     MAX_LOCAL_CHECK_TIMEOUT_SECS,
 };
+use text_sources::copy;
 
 use crate::engine::{
     Engine, LOCAL_CHECK_DEFINITIONS, LOCAL_CHECK_RUNS, RecordKey, RecordVersion, Snapshot,
 };
 
-const INVALID_DEFINITION: &str = "local check definition is invalid";
-const INVALID_RUN: &str = "local check run is invalid";
 const COMMIT_OID_BYTES: usize = 40;
 pub const MAX_LOCAL_CHECK_RUNS_PER_HEAD: i64 = 20;
 const JSON_ESCAPE_FACTOR: usize = 6;
@@ -26,11 +25,11 @@ const MAX_ARGUMENTS_JSON_BYTES: usize = MAX_LOCAL_CHECK_ARGUMENTS
 const _: () = assert!(MAX_ARGUMENTS_JSON_BYTES <= MAX_ARGUMENTS_JSON_STORAGE_BYTES);
 
 fn invalid_definition() -> Error {
-    Error::Validation { reason: INVALID_DEFINITION.to_owned() }
+    Error::Validation { reason: copy::INVALID_DEFINITION.to_owned() }
 }
 
 fn invalid_run() -> Error {
-    Error::Validation { reason: INVALID_RUN.to_owned() }
+    Error::Validation { reason: copy::INVALID_RUN_STORE.to_owned() }
 }
 
 fn repository_key(repository_identity: &LocalRepositoryIdentity) -> RecordKey {
@@ -69,7 +68,7 @@ pub fn validate_local_check_definition(definition: &LocalCheckDefinition) -> Res
         })
         && (1..=MAX_LOCAL_CHECK_TIMEOUT_SECS).contains(&definition.timeout_secs);
     if !fields_valid {
-        return Err(Error::Validation { reason: INVALID_DEFINITION.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_DEFINITION.to_owned() });
     }
     Ok(())
 }
@@ -254,7 +253,7 @@ fn validate_run(run: &LocalCheckRun) -> Result<()> {
                 }
         });
     if !valid {
-        return Err(Error::Validation { reason: INVALID_RUN.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_RUN_STORE.to_owned() });
     }
     Ok(())
 }

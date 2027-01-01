@@ -1,15 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
+use text_sources::copy;
 
 use shared_errors::Result;
 use shared_types::{AdvisoryFinding, DEPENDENCY_ECOSYSTEMS, Ecosystem, MAX_ADVISORY_FINDINGS};
 
 use super::records::{self, AdvisoryPackage, AdvisoryProvenanceRecord, MAX_METADATA_BYTES};
-use super::{INVALID_STATE, database_error, invalid};
+use super::{database_error, invalid};
 use crate::engine::{
     ADVISORY_PACKAGES, ADVISORY_PROVENANCE, ADVISORY_REJECTED, RecordKey, Snapshot,
 };
-
-const JSON_OVERSIZED: &str = "stored advisory metadata exceeds its bound";
 
 pub(super) fn ecosystem_prefix(ecosystem: Ecosystem) -> RecordKey {
     RecordKey::new().text(ecosystem.name())
@@ -56,8 +55,9 @@ fn occupied_bytes_of(snapshot: &Snapshot, ecosystems: &[Ecosystem]) -> Result<u6
     let mut total = 0u64;
     for ecosystem in ecosystems {
         if let Some(record) = provenance(snapshot, *ecosystem)? {
-            total =
-                total.checked_add(record.occupied_bytes).ok_or_else(|| invalid(INVALID_STATE))?;
+            total = total
+                .checked_add(record.occupied_bytes)
+                .ok_or_else(|| invalid(copy::INVALID_STATE_STORE))?;
         }
     }
     Ok(total)
@@ -85,14 +85,14 @@ pub(super) fn rejected_identifiers(
     let rows =
         snapshot.scan_prefix(&ADVISORY_REJECTED, &name_prefix(ecosystem, &normalized_name))?;
     if rows.len() > MAX_ADVISORY_FINDINGS {
-        return Err(invalid(records::COUNT_EXCEEDED));
+        return Err(invalid(copy::COUNT_EXCEEDED));
     }
     let mut identifiers = Vec::with_capacity(rows.len());
     for (_, record) in rows {
         let (identifier, code) = record.value;
         records::text(&identifier, shared_types::MAX_DEPENDENCY_NAME_BYTES)?;
         if code != shared_types::AdvisoryRejectionCode::AdvisoryRecordInvalid.name() {
-            return Err(invalid(INVALID_STATE));
+            return Err(invalid(copy::INVALID_STATE_STORE));
         }
         identifiers.push(identifier);
     }
@@ -108,7 +108,7 @@ pub(super) fn lookup(
     let rows =
         snapshot.scan_prefix(&ADVISORY_PACKAGES, &name_prefix(ecosystem, &normalized_name))?;
     if rows.len() > MAX_ADVISORY_FINDINGS {
-        return Err(invalid(records::COUNT_EXCEEDED));
+        return Err(invalid(copy::COUNT_EXCEEDED));
     }
     rows.into_iter()
         .map(|(_, record)| {
@@ -116,7 +116,7 @@ pub(super) fn lookup(
             if ecosystem.package_key(&stored.name) != normalized_name
                 || stored.finding_json.len() > MAX_METADATA_BYTES
             {
-                return Err(invalid(JSON_OVERSIZED));
+                return Err(invalid(copy::JSON_OVERSIZED));
             }
             let finding: AdvisoryFinding =
                 serde_json::from_str(&stored.finding_json).map_err(database_error)?;

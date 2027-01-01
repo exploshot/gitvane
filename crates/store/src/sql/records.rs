@@ -1,4 +1,5 @@
 use shared_errors::{Error, Result};
+use text_sources::copy;
 
 use crate::sql::limits::{
     MAX_LABEL_BYTES, MAX_PULL_REQUEST_LABELS, MAX_PULL_REQUEST_REVIEWERS,
@@ -18,17 +19,11 @@ pub const MAX_TEXT_FIELD_BYTES: usize = shared_types::PR_QUERY_MAX_TEXT_BYTES;
 pub const MAX_BODY_BYTES: usize = 65_536;
 pub const MIN_LINE_NUMBER: i32 = 1;
 
-const EMPTY_FIELD: &str = "field must not be empty";
 const OVERSIZED_FIELD: &str = "field exceeds its stored budget";
-const CONTROL_CHARACTER: &str = "field must not contain control characters";
-const INVERTED_LINE_RANGE: &str = "comment line range must not be inverted";
-const NEGATIVE_LINE: &str = "comment line numbers must be positive";
 const FOREIGN_DRAFT_COMMENT: &str = "draft comment does not belong to the draft it is saved with";
 const NEGATIVE_PROVIDER_TIMESTAMP: &str = "provider updated timestamp must not be negative";
 const NEGATIVE_LINK_UPDATED_AT: &str = "repository provider link updated_at must not be negative";
-const EMPTY_LABEL: &str = "pull request label must not be empty";
 const OVERSIZED_LABEL: &str = "pull request label exceeds byte limit";
-const CONTROL_IN_LABEL: &str = "pull request label must not contain control characters";
 const DUPLICATE_LABEL: &str = "pull request label list contains duplicate";
 const TOO_MANY_LABELS: &str = "pull request label count exceeds limit";
 const OVERSIZED_LABELS_JSON: &str = "serialized labels json exceeds byte limit";
@@ -40,28 +35,32 @@ const LOGIN_FORBIDDEN: [char; 3] = ['/', '\\', ':'];
 const HTTPS_SCHEME: &str = "https";
 const MAX_PROVIDER_ORIGIN_BYTES: usize = 512;
 const MAX_PROVIDER_BASE_PATH_SEGMENTS: usize = 8;
-const INVALID_PROVIDER_ORIGIN: &str = "provider account origin is not canonical for its host";
 const MAX_PULL_REQUEST_DISPLAY_BYTES: usize = 524_288;
 const LABEL_COLOR_BYTES: usize = 7;
-const INVALID_PULL_REQUEST_DISPLAY: &str = "pull request display payload is invalid";
 
 pub(crate) fn serialize_pull_request_display(display: &PullRequestDisplay) -> Result<String> {
     validate_pull_request_display(display)?;
     let raw = serde_json::to_string(display).map_err(|error| Error::Validation {
-        reason: format!("{INVALID_PULL_REQUEST_DISPLAY}: {error}"),
+        reason: format!(
+            "{INVALID_PULL_REQUEST_DISPLAY}: {error}",
+            INVALID_PULL_REQUEST_DISPLAY = copy::INVALID_PULL_REQUEST_DISPLAY
+        ),
     })?;
     if raw.len() > MAX_PULL_REQUEST_DISPLAY_BYTES {
-        return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_PULL_REQUEST_DISPLAY.to_owned() });
     }
     Ok(raw)
 }
 
 pub(crate) fn deserialize_pull_request_display(raw: &str) -> Result<PullRequestDisplay> {
     if raw.len() > MAX_PULL_REQUEST_DISPLAY_BYTES {
-        return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_PULL_REQUEST_DISPLAY.to_owned() });
     }
     let display = serde_json::from_str(raw).map_err(|error| Error::Validation {
-        reason: format!("{INVALID_PULL_REQUEST_DISPLAY}: {error}"),
+        reason: format!(
+            "{INVALID_PULL_REQUEST_DISPLAY}: {error}",
+            INVALID_PULL_REQUEST_DISPLAY = copy::INVALID_PULL_REQUEST_DISPLAY
+        ),
     })?;
     validate_pull_request_display(&display)?;
     Ok(display)
@@ -98,7 +97,9 @@ fn validate_pull_request_display(display: &PullRequestDisplay) -> Result<()> {
     .flatten()
     {
         if count < 0 {
-            return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
+            return Err(Error::Validation {
+                reason: copy::INVALID_PULL_REQUEST_DISPLAY.to_owned(),
+            });
         }
     }
     validate_avatar_url(display.author_avatar_url.as_deref())?;
@@ -110,7 +111,9 @@ fn validate_pull_request_display(display: &PullRequestDisplay) -> Result<()> {
     }
     if let Some(labels) = &display.labels {
         if labels.len() > MAX_PULL_REQUEST_LABELS {
-            return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
+            return Err(Error::Validation {
+                reason: copy::INVALID_PULL_REQUEST_DISPLAY.to_owned(),
+            });
         }
         for label in labels {
             validate_text_field(&label.name, MAX_LABEL_BYTES)?;
@@ -119,7 +122,9 @@ fn validate_pull_request_display(display: &PullRequestDisplay) -> Result<()> {
                     || !color.starts_with('#')
                     || !color[1..].bytes().all(|byte| byte.is_ascii_hexdigit()))
             {
-                return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
+                return Err(Error::Validation {
+                    reason: copy::INVALID_PULL_REQUEST_DISPLAY.to_owned(),
+                });
             }
         }
     }
@@ -128,7 +133,7 @@ fn validate_pull_request_display(display: &PullRequestDisplay) -> Result<()> {
 
 fn validate_actor_displays(actors: &[shared_types::PullRequestReviewerDisplay]) -> Result<()> {
     if actors.len() > MAX_PULL_REQUEST_REVIEWERS {
-        return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_PULL_REQUEST_DISPLAY.to_owned() });
     }
     for actor in actors {
         validate_login(&actor.login)?;
@@ -144,20 +149,20 @@ fn validate_avatar_url(avatar_url: Option<&str>) -> Result<()> {
     validate_text_field(avatar_url, MAX_AVATAR_URL_BYTES)?;
     match url::Url::parse(avatar_url) {
         Ok(parsed) if matches!(parsed.scheme(), "https" | "http") => Ok(()),
-        _ => Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() }),
+        _ => Err(Error::Validation { reason: copy::INVALID_PULL_REQUEST_DISPLAY.to_owned() }),
     }
 }
 
 pub(crate) fn validate_provider_origin(host: &ProviderHost, origin: &str) -> Result<()> {
     validate_text_field(origin, MAX_PROVIDER_ORIGIN_BYTES)?;
     let parsed = url::Url::parse(origin)
-        .map_err(|_| Error::Validation { reason: INVALID_PROVIDER_ORIGIN.to_string() })?;
+        .map_err(|_| Error::Validation { reason: copy::INVALID_PROVIDER_ORIGIN.to_string() })?;
     let parsed_host = parsed
         .host_str()
-        .ok_or_else(|| Error::Validation { reason: INVALID_PROVIDER_ORIGIN.to_string() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::INVALID_PROVIDER_ORIGIN.to_string() })?;
     let port = parsed
         .port_or_known_default()
-        .ok_or_else(|| Error::Validation { reason: INVALID_PROVIDER_ORIGIN.to_string() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::INVALID_PROVIDER_ORIGIN.to_string() })?;
     let base_path = parsed.path().trim_end_matches('/');
     let segments: Vec<&str> = base_path.split('/').skip(1).collect();
     let canonical = format!("{HTTPS_SCHEME}://{parsed_host}:{port}{base_path}");
@@ -172,7 +177,7 @@ pub(crate) fn validate_provider_origin(host: &ProviderHost, origin: &str) -> Res
         || segments.iter().any(|segment| segment.is_empty())
         || origin != canonical
     {
-        return Err(Error::Validation { reason: INVALID_PROVIDER_ORIGIN.to_string() });
+        return Err(Error::Validation { reason: copy::INVALID_PROVIDER_ORIGIN.to_string() });
     }
     Ok(())
 }
@@ -450,7 +455,7 @@ pub struct StoredDraftComment {
 
 pub fn validate_text_field(value: &str, budget: usize) -> Result<()> {
     if value.is_empty() {
-        return Err(Error::Validation { reason: EMPTY_FIELD.to_string() });
+        return Err(Error::Validation { reason: copy::EMPTY_FIELD_STORE.to_string() });
     }
     if value.len() > budget {
         return Err(Error::Validation {
@@ -458,7 +463,7 @@ pub fn validate_text_field(value: &str, budget: usize) -> Result<()> {
         });
     }
     if value.chars().any(char::is_control) {
-        return Err(Error::Validation { reason: CONTROL_CHARACTER.to_string() });
+        return Err(Error::Validation { reason: copy::CONTROL_CHARACTER.to_string() });
     }
     Ok(())
 }
@@ -523,7 +528,7 @@ pub(crate) fn validate_labels(labels: &[String]) -> Result<()> {
     let mut seen = std::collections::HashSet::with_capacity(labels.len());
     for label in labels {
         if label.is_empty() {
-            return Err(Error::Validation { reason: EMPTY_LABEL.to_string() });
+            return Err(Error::Validation { reason: copy::EMPTY_LABEL.to_string() });
         }
         if label.len() > MAX_LABEL_BYTES {
             return Err(Error::Validation {
@@ -531,7 +536,7 @@ pub(crate) fn validate_labels(labels: &[String]) -> Result<()> {
             });
         }
         if label.chars().any(char::is_control) {
-            return Err(Error::Validation { reason: CONTROL_IN_LABEL.to_string() });
+            return Err(Error::Validation { reason: copy::CONTROL_IN_LABEL.to_string() });
         }
         if !seen.insert(label.as_str()) {
             return Err(Error::Validation { reason: format!("{DUPLICATE_LABEL}: {label}") });
@@ -669,10 +674,10 @@ impl DraftCommentRecord {
     pub fn validated(&self) -> Result<()> {
         validate_text_field(&self.context_hash, MAX_TEXT_FIELD_BYTES)?;
         if self.line_start < MIN_LINE_NUMBER || self.line_end < MIN_LINE_NUMBER {
-            return Err(Error::Validation { reason: NEGATIVE_LINE.to_string() });
+            return Err(Error::Validation { reason: copy::NEGATIVE_LINE.to_string() });
         }
         if self.line_start > self.line_end {
-            return Err(Error::Validation { reason: INVERTED_LINE_RANGE.to_string() });
+            return Err(Error::Validation { reason: copy::INVERTED_LINE_RANGE.to_string() });
         }
         validate_body_field(&self.body)
     }

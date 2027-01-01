@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
+use text_sources::copy;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use shared_errors::{Error, Result};
@@ -23,14 +24,6 @@ const PREFIX_BYTES: usize = 16;
 const PATH_LIMIT: usize = 4096;
 const IDENTITY_LIMIT: usize = 256;
 const KEY_SEPARATOR: char = '|';
-const INVALID_CONNECTION: &str = "invalid issue tracker connection";
-const INVALID_BINDING: &str = "invalid issue tracker repository binding";
-const INVALID_RECORD: &str = "invalid issue tracker stored record";
-const LIMIT_REACHED: &str = "issue tracker storage limit reached";
-const CONNECTION_MISSING: &str = "issue tracker connection does not exist";
-const CONNECTION_ORIGIN_CHANGED: &str = "remove the connection before changing its base URL";
-const AMBIGUOUS_PREFIX: &str = "issue prefix is already assigned to another tracker connection";
-const REPOSITORY_CHANGED: &str = "repository identity changed during tracker configuration";
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -41,7 +34,7 @@ struct BindingRecord {
 
 pub fn validate_tracker_connection(connection: &TrackerConnection) -> Result<()> {
     shared_types::validate_tracker_connection(connection)
-        .map_err(|_| invalid(INVALID_CONNECTION))?;
+        .map_err(|_| invalid(copy::INVALID_CONNECTION))?;
     Ok(())
 }
 
@@ -51,7 +44,7 @@ pub(crate) fn validate_id(id: &str) -> Result<()> {
         || !id.bytes().next().is_some_and(|byte| byte.is_ascii_alphanumeric())
         || !id.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
     {
-        return Err(invalid(INVALID_CONNECTION));
+        return Err(invalid(copy::INVALID_CONNECTION));
     }
     Ok(())
 }
@@ -70,7 +63,7 @@ fn validate_binding(binding: &RepositoryTrackerBinding) -> Result<()> {
         || binding.prefixes.is_empty()
         || binding.prefixes.len() > MAX_REPOSITORY_ISSUE_PREFIXES
     {
-        return Err(invalid(INVALID_BINDING));
+        return Err(invalid(copy::INVALID_BINDING));
     }
     let mut seen = BTreeSet::new();
     for prefix in &binding.prefixes {
@@ -81,7 +74,7 @@ fn validate_binding(binding: &RepositoryTrackerBinding) -> Result<()> {
                 .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
             || !seen.insert(prefix)
         {
-            return Err(invalid(INVALID_BINDING));
+            return Err(invalid(copy::INVALID_BINDING));
         }
     }
     Ok(())
@@ -92,7 +85,7 @@ fn binding_key(identity: &str, connection_id: &str) -> Result<String> {
         || identity.len() > IDENTITY_LIMIT
         || !identity.bytes().all(|b| b.is_ascii_graphic() && b != KEY_SEPARATOR as u8)
     {
-        return Err(invalid(INVALID_BINDING));
+        return Err(invalid(copy::INVALID_BINDING));
     }
     validate_id(connection_id)?;
     Ok(format!("{identity}{KEY_SEPARATOR}{connection_id}"))
@@ -100,9 +93,9 @@ fn binding_key(identity: &str, connection_id: &str) -> Result<String> {
 
 fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>> {
     let mut bytes = vec![TRACKER_ENCODING_VERSION];
-    bytes.extend(serde_json::to_vec(value).map_err(|_| invalid(INVALID_RECORD))?);
+    bytes.extend(serde_json::to_vec(value).map_err(|_| invalid(copy::INVALID_RECORD))?);
     if bytes.len() > TRACKER_RECORD_BUDGET_BYTES {
-        return Err(invalid(LIMIT_REACHED));
+        return Err(invalid(copy::ISSUE_TRACKER_LIMIT_REACHED));
     }
     Ok(bytes)
 }
@@ -110,19 +103,19 @@ fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>> {
 fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     if bytes.len() > TRACKER_RECORD_BUDGET_BYTES || bytes.first() != Some(&TRACKER_ENCODING_VERSION)
     {
-        return Err(invalid(INVALID_RECORD));
+        return Err(invalid(copy::INVALID_RECORD));
     }
-    serde_json::from_slice(&bytes[1..]).map_err(|_| invalid(INVALID_RECORD))
+    serde_json::from_slice(&bytes[1..]).map_err(|_| invalid(copy::INVALID_RECORD))
 }
 
 fn decode_connection(key: &str, bytes: &[u8]) -> Result<TrackerConnection> {
     let mut value: TrackerConnection = decode(bytes)?;
     value.base_url = shared_types::validate_tracker_connection(&value)
-        .map_err(|_| invalid(INVALID_CONNECTION))?
+        .map_err(|_| invalid(copy::INVALID_CONNECTION))?
         .as_str()
         .to_owned();
     if value.connection_id != key {
-        return Err(invalid(INVALID_RECORD));
+        return Err(invalid(copy::INVALID_RECORD));
     }
     Ok(value)
 }
@@ -131,7 +124,7 @@ fn decode_binding(key: &str, bytes: &[u8]) -> Result<BindingRecord> {
     let value: BindingRecord = decode(bytes)?;
     validate_binding(&value.binding)?;
     if binding_key(&value.repository_identity, &value.binding.connection_id)? != key {
-        return Err(invalid(INVALID_RECORD));
+        return Err(invalid(copy::INVALID_RECORD));
     }
     Ok(value)
 }
@@ -199,7 +192,7 @@ pub fn list_tracker_connections(store: &SqlStore) -> Result<Vec<TrackerConnectio
 pub fn put_tracker_connection(store: &SqlStore, connection: &TrackerConnection) -> Result<()> {
     let mut canonical = connection.clone();
     canonical.base_url = shared_types::validate_tracker_connection(connection)
-        .map_err(|_| invalid(INVALID_CONNECTION))?
+        .map_err(|_| invalid(copy::INVALID_CONNECTION))?
         .as_str()
         .to_owned();
     let bytes = encode(&canonical)?;
@@ -213,10 +206,10 @@ pub fn put_tracker_connection(store: &SqlStore, connection: &TrackerConnection) 
             let count = connection_count(snapshot)?;
             match &existing {
                 Some(previous) if previous.base_url != base_url => {
-                    return Err(invalid(CONNECTION_ORIGIN_CHANGED));
+                    return Err(invalid(copy::CONNECTION_ORIGIN_CHANGED));
                 }
                 None if count >= TRACKER_CONNECTION_LIMIT => {
-                    return Err(invalid(LIMIT_REACHED));
+                    return Err(invalid(copy::ISSUE_TRACKER_LIMIT_REACHED));
                 }
                 _ => {}
             }
@@ -241,7 +234,7 @@ pub fn remove_tracker_connection(store: &SqlStore, id: &str) -> Result<()> {
     store.write_blocking(payload_bytes_of(&id)?, move || {
         durable.update(|snapshot, writes| {
             connection_count(snapshot)?;
-            stored_connection(snapshot, &id)?.ok_or_else(|| invalid(CONNECTION_MISSING))?;
+            stored_connection(snapshot, &id)?.ok_or_else(|| invalid(copy::CONNECTION_MISSING))?;
             for row in stored_bindings(snapshot, &RecordKey::new())? {
                 let record = decode_binding(&row.key, &row.payload)?;
                 if record.binding.connection_id == id {
@@ -290,10 +283,10 @@ impl PinnedRepository {
             .map_err(store_err("canonicalize", TRACKER_BINDINGS.name()))?;
         #[cfg(unix)]
         {
-            let (identity, directory) =
-                RepositoryIdentity::open_directory(&path).map_err(|_| invalid(INVALID_BINDING))?;
+            let (identity, directory) = RepositoryIdentity::open_directory(&path)
+                .map_err(|_| invalid(copy::INVALID_BINDING))?;
             let path_text =
-                path.to_str().map(str::to_owned).ok_or_else(|| invalid(INVALID_BINDING))?;
+                path.to_str().map(str::to_owned).ok_or_else(|| invalid(copy::INVALID_BINDING))?;
             Ok(Self {
                 key: identity.as_str().to_owned(),
                 path: path_text,
@@ -311,9 +304,9 @@ impl PinnedRepository {
             return Ok(());
         };
         let current = RepositoryIdentity::from_directory(&pin.path)
-            .map_err(|_| invalid(REPOSITORY_CHANGED))?;
+            .map_err(|_| invalid(copy::REPOSITORY_CHANGED))?;
         if current != pin.identity {
-            return Err(invalid(REPOSITORY_CHANGED));
+            return Err(invalid(copy::REPOSITORY_CHANGED));
         }
         Ok(())
     }
@@ -341,13 +334,13 @@ pub fn get_repository_tracker_bindings(
     for row in bindings {
         let mut record = decode_binding(&row.key, &row.payload)?;
         stored_connection(&snapshot, &record.binding.connection_id)?
-            .ok_or_else(|| invalid(CONNECTION_MISSING))?;
+            .ok_or_else(|| invalid(copy::CONNECTION_MISSING))?;
         for configured in &record.binding.prefixes {
             if !prefixes.insert(configured.clone()) {
-                return Err(invalid(AMBIGUOUS_PREFIX));
+                return Err(invalid(copy::AMBIGUOUS_PREFIX));
             }
             if prefixes.len() > MAX_REPOSITORY_ISSUE_PREFIXES {
-                return Err(invalid(LIMIT_REACHED));
+                return Err(invalid(copy::ISSUE_TRACKER_LIMIT_REACHED));
             }
         }
         record.binding.repository_path = path.clone();
@@ -377,12 +370,12 @@ pub fn put_repository_tracker_binding(
         durable.update(|snapshot, writes| {
             connection_count(snapshot)?;
             stored_connection(snapshot, &record.binding.connection_id)?
-                .ok_or_else(|| invalid(CONNECTION_MISSING))?;
+                .ok_or_else(|| invalid(copy::CONNECTION_MISSING))?;
             let count = durable_blob::count(snapshot, &TRACKER_BINDINGS, &RecordKey::new())?;
             bounded(count, TRACKER_BINDING_LIMIT)?;
             let existing = snapshot.version(&TRACKER_BINDINGS, &record_key)?;
             if count >= TRACKER_BINDING_LIMIT && existing == RecordVersion::ABSENT {
-                return Err(invalid(LIMIT_REACHED));
+                return Err(invalid(copy::ISSUE_TRACKER_LIMIT_REACHED));
             }
             let mut prefixes: BTreeSet<_> = record.binding.prefixes.iter().cloned().collect();
             for stored in stored_bindings(snapshot, &prefix)? {
@@ -390,10 +383,10 @@ pub fn put_repository_tracker_binding(
                 if stored.key != key {
                     for configured in other.binding.prefixes {
                         if !prefixes.insert(configured) {
-                            return Err(invalid(AMBIGUOUS_PREFIX));
+                            return Err(invalid(copy::AMBIGUOUS_PREFIX));
                         }
                         if prefixes.len() > MAX_REPOSITORY_ISSUE_PREFIXES {
-                            return Err(invalid(LIMIT_REACHED));
+                            return Err(invalid(copy::ISSUE_TRACKER_LIMIT_REACHED));
                         }
                     }
                 }
@@ -424,7 +417,7 @@ pub fn remove_repository_tracker_binding(
     let durable = store.durable_handle();
     store.write_blocking(payload_bytes_of(&key)?, move || {
         if !durable.delete_if_present(&TRACKER_BINDINGS, &record_key)? {
-            return Err(invalid(INVALID_BINDING));
+            return Err(invalid(copy::INVALID_BINDING));
         }
         Ok(())
     })?;
@@ -434,7 +427,7 @@ pub fn remove_repository_tracker_binding(
 
 fn bounded(count: u64, limit: u64) -> Result<()> {
     if count > limit {
-        return Err(invalid(LIMIT_REACHED));
+        return Err(invalid(copy::ISSUE_TRACKER_LIMIT_REACHED));
     }
     Ok(())
 }

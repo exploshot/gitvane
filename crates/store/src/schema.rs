@@ -1,4 +1,5 @@
 use std::path::Path;
+use text_sources::copy;
 
 use redb::{TableDefinition, TableHandle};
 use sha2::{Digest, Sha256};
@@ -77,8 +78,6 @@ pub const APP_SETTINGS_CURRENT_KEY: &str = "current";
 pub const WORKSPACE_SESSION_CURRENT_SLOT: &str = "current";
 
 const WORKTREE_VIEW_STATE_KEY_OPERATION: &str = "worktree_view_state_key";
-const DIRECTORY_IDENTITY_REQUIRES_DIRECTORY: &str =
-    "store identity must refer to an existing directory";
 
 pub(crate) fn remote_endpoint_key(path: &Path) -> Result<Option<String>, shared_errors::Error> {
     match path.to_str() {
@@ -126,7 +125,7 @@ fn directory_identity(
         })?;
     if !canonical.is_dir() {
         return Err(shared_errors::Error::Validation {
-            reason: DIRECTORY_IDENTITY_REQUIRES_DIRECTORY.to_string(),
+            reason: copy::DIRECTORY_IDENTITY_REQUIRES_DIRECTORY.to_string(),
         });
     }
     canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {

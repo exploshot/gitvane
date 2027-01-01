@@ -1,13 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
+use text_sources::copy;
 
 use shared_errors::{Error, Result};
 use shared_types::pull_request_issue_links::{MAX_PULL_REQUEST_ISSUE_LINKS, PullRequestIssueScope};
 
 use crate::engine::{PULL_REQUEST_ISSUE_LINKS, RecordKey, Snapshot};
 use crate::{RecordId, SqlStore, find_pull_request_by_provider_repository_and_number};
-
-const LINK_LIMIT: &str = "pull request issue link limit reached";
-const INVALID_NUMBER: &str = "invalid pull request number in issue link";
 
 fn repository_prefix(account: &str, remote: &str) -> RecordKey {
     RecordKey::new().text(account).text(remote)
@@ -35,7 +33,7 @@ impl SqlStore {
             if keys.contains(&issue_key) != linked_wanted {
                 if linked_wanted {
                     if keys.len() >= MAX_PULL_REQUEST_ISSUE_LINKS {
-                        return Err(Error::Validation { reason: LINK_LIMIT.to_owned() });
+                        return Err(Error::Validation { reason: copy::LINK_LIMIT.to_owned() });
                     }
                     keys.push(issue_key.clone());
                     keys.sort();
@@ -67,7 +65,7 @@ impl SqlStore {
                         crate::error::store_failure(
                             "decode",
                             PULL_REQUEST_ISSUE_LINKS.name(),
-                            INVALID_NUMBER,
+                            copy::INVALID_NUMBER,
                         )
                     })?;
                 for issue in record.value {
@@ -93,7 +91,7 @@ impl SqlStore {
             let mut titles = BTreeMap::new();
             for &number in numbers.range(..=i32::MAX as u64) {
                 let cached_number = i32::try_from(number)
-                    .map_err(|_| Error::Validation { reason: INVALID_NUMBER.to_owned() })?;
+                    .map_err(|_| Error::Validation { reason: copy::INVALID_NUMBER.to_owned() })?;
                 if let Some(request) = find_pull_request_by_provider_repository_and_number(
                     &snapshot,
                     &repository,

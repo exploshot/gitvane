@@ -57,6 +57,7 @@ pub(crate) use crate::sql::repositories::worktree::stage_upsert as upsert_worktr
 pub use crate::sql::repositories::worktree::{
     find as find_worktree, list_for_repository as list_worktrees,
 };
+use text_sources::copy;
 
 use std::collections::HashSet;
 
@@ -94,10 +95,6 @@ const EXPECTED_REPOSITORY_PROVIDER_LINK_CHANGED: &str =
 const DISCARD_STATE_CONFLICT: &str = "only a drafting or unconfirmed review draft can be discarded";
 const SUBMISSION_PULL_REQUEST_CHANGED: &str = "review draft pull request changed during submission";
 const SAVED_PR_VIEW_NOT_FOUND: &str = "saved pr view was not found";
-const SAVED_PR_VIEW_LIMIT_UNREPRESENTABLE: &str =
-    "saved view account limit is unrepresentable as usize";
-const AMBIGUOUS_PROVIDER_REPOSITORY_PATH: &str =
-    "provider repository path matches multiple rows in one account";
 
 pub(crate) fn cache_provider_repository(
     engine: &DurableEngine,
@@ -179,7 +176,7 @@ pub fn find_linked_repositories_by_accounts_and_full_path(
     for provider_repository in &provider_repositories {
         if !matched_accounts.insert(&provider_repository.provider_account_id) {
             return Err(Error::Validation {
-                reason: AMBIGUOUS_PROVIDER_REPOSITORY_PATH.to_string(),
+                reason: copy::AMBIGUOUS_PROVIDER_REPOSITORY_PATH.to_string(),
             });
         }
     }
@@ -666,7 +663,7 @@ pub(crate) fn upsert_saved_pr_view_for_account(
         }
         if !saved_pr_view::exists_owned(snapshot, account_id, &record.id)? {
             let limit = usize::try_from(SAVED_PR_VIEW_LIST_LIMIT).map_err(|_| {
-                Error::Validation { reason: SAVED_PR_VIEW_LIMIT_UNREPRESENTABLE.to_string() }
+                Error::Validation { reason: copy::SAVED_PR_VIEW_LIMIT_UNREPRESENTABLE.to_string() }
             })?;
             if saved_pr_view::count_owned(snapshot, account_id)? >= limit {
                 return Err(Error::SavedPrView {

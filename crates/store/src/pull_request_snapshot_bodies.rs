@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use text_sources::copy;
 
 use serde::{Serialize, de::DeserializeOwned};
 use shared_errors::{Error, Result};
@@ -21,11 +22,6 @@ use crate::error::store_err;
 use crate::pull_request_snapshot::{
     manifest_key, pinned_manifest, put_manifest, require_repository,
 };
-
-const BODY_BYTES_OVERFLOW: &str = "snapshot body bytes overflow";
-const BODY_BYTES_UNDERFLOW: &str = "snapshot body bytes underflow";
-const DELTA_RESOURCE_MISMATCH: &str = "snapshot delta resource does not match its body type";
-const DELTA_ID_MISMATCH: &str = "snapshot delta upsert id does not match its body stable id";
 
 pub trait SnapshotBody: Serialize + DeserializeOwned {
     const KEYSPACE: Keyspace<String>;
@@ -97,13 +93,13 @@ fn body_size(key: &RecordKey, value_len: usize) -> u64 {
 fn grow(total: u64, bytes: u64) -> Result<u64> {
     total
         .checked_add(bytes)
-        .ok_or_else(|| Error::Validation { reason: BODY_BYTES_OVERFLOW.to_owned() })
+        .ok_or_else(|| Error::Validation { reason: copy::BODY_BYTES_OVERFLOW.to_owned() })
 }
 
 fn shrink(total: u64, bytes: u64) -> Result<u64> {
     total
         .checked_sub(bytes)
-        .ok_or_else(|| Error::Validation { reason: BODY_BYTES_UNDERFLOW.to_owned() })
+        .ok_or_else(|| Error::Validation { reason: copy::BODY_BYTES_UNDERFLOW.to_owned() })
 }
 
 fn stored_body_size<T: SnapshotBody>(snapshot: &Snapshot, key: &RecordKey) -> Result<u64> {
@@ -152,14 +148,14 @@ impl SqlStore {
     ) -> Result<PullRequestSnapshotManifest> {
         require_repository(&key.provider_repository_id)?;
         if delta.resource != T::RESOURCE {
-            return Err(Error::Validation { reason: DELTA_RESOURCE_MISMATCH.to_owned() });
+            return Err(Error::Validation { reason: copy::DELTA_RESOURCE_MISMATCH.to_owned() });
         }
         let upserted = delta
             .upserts
             .iter()
             .map(|upsert| {
                 if upsert.id != upsert.body.stable_id() {
-                    return Err(Error::Validation { reason: DELTA_ID_MISMATCH.to_owned() });
+                    return Err(Error::Validation { reason: copy::DELTA_ID_MISMATCH.to_owned() });
                 }
                 Ok((body_key(&key, upsert.body.stable_id()), encode_body(&upsert.body)?))
             })

@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use text_sources::copy;
 
 use shared_errors::{Error, Result};
 
@@ -23,17 +24,13 @@ use crate::sql::types::{
     PullRequestSyncStatus, RecordId,
 };
 
-const NEGATIVE_TIMESTAMP: &str = "timestamp must not be negative";
 const NON_POSITIVE_GENERATION: &str = "generation must be positive";
 const NEGATIVE_REVISION: &str = "revision must not be negative";
 const PAGE_SIZE_EXCEEDED: &str = "page size exceeds limit";
 const NON_POSITIVE_PR_NUMBER: &str = "pull request number must be positive";
 const DUPLICATE_PR_IN_PAGE: &str = "duplicate pull request natural key in page";
-const GENERATION_OVERFLOW: &str = "generation counter overflow";
-const REVISION_OVERFLOW: &str = "revision counter overflow";
 const REPOSITORY_NOT_FOUND: &str = "provider repository not found";
 const REPOSITORY_OWNERSHIP_MISMATCH: &str = "provider repository not owned by account";
-const SYNC_NOT_BEGUN: &str = "pull request sync refresh was not begun";
 const INVALID_STATUS_FOR_OPERATION: &str = "sync state status does not permit this operation";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,7 +110,11 @@ impl PullRequestPage {
     pub fn validated(&self) -> Result<()> {
         if self.observed_at < 0 {
             return Err(Error::Validation {
-                reason: format!("{NEGATIVE_TIMESTAMP}: {}", self.observed_at),
+                reason: format!(
+                    "{NEGATIVE_TIMESTAMP}: {}",
+                    self.observed_at,
+                    NEGATIVE_TIMESTAMP = copy::NEGATIVE_TIMESTAMP_4
+                ),
             });
         }
         if self.generation <= 0 {
@@ -209,7 +210,7 @@ fn fenced_state(
 ) -> Result<StoredPullRequestSyncState> {
     verify_ownership(snapshot, scope)?;
     let current = find_stored_state(snapshot, &scope.provider_repository_id)?
-        .ok_or_else(|| Error::Validation { reason: SYNC_NOT_BEGUN.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::SYNC_NOT_BEGUN.to_owned() })?;
     if current.record.generation != generation {
         return Err(Error::PullRequestSyncSuperseded {
             current: current.record.generation,
@@ -237,7 +238,12 @@ pub(crate) fn begin(
     full_refresh: bool,
 ) -> Result<PullRequestSyncState> {
     if started_at < 0 {
-        return Err(Error::Validation { reason: format!("{NEGATIVE_TIMESTAMP}: {started_at}") });
+        return Err(Error::Validation {
+            reason: format!(
+                "{NEGATIVE_TIMESTAMP}: {started_at}",
+                NEGATIVE_TIMESTAMP = copy::NEGATIVE_TIMESTAMP_4
+            ),
+        });
     }
     engine.update(|snapshot, writes| {
         verify_ownership(snapshot, scope)?;
@@ -245,10 +251,9 @@ pub(crate) fn begin(
         let (generation, next_cursor, last_page_at, last_complete_at) = match existing.as_ref() {
             Some(current) => {
                 let recorded = &current.record;
-                let next_generation = recorded
-                    .generation
-                    .checked_add(1)
-                    .ok_or_else(|| Error::Validation { reason: GENERATION_OVERFLOW.to_owned() })?;
+                let next_generation = recorded.generation.checked_add(1).ok_or_else(|| {
+                    Error::Validation { reason: copy::GENERATION_OVERFLOW_STORE.to_owned() }
+                })?;
                 let cursor = if full_refresh || current.fact_refresh_pending {
                     None
                 } else {
@@ -372,7 +377,7 @@ fn stage_page_completion(
     let next_revision = page
         .expected_revision
         .checked_add(1)
-        .ok_or_else(|| Error::Validation { reason: REVISION_OVERFLOW.to_owned() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::REVISION_OVERFLOW.to_owned() })?;
     let (status, next_cursor, last_complete_at) = match page.next_cursor {
         Some(ref cursor) => {
             (PullRequestSyncStatus::Partial, Some(cursor.clone()), current.record.last_complete_at)
@@ -435,7 +440,12 @@ pub(crate) fn fail(
     failed_at: i64,
 ) -> Result<PullRequestSyncState> {
     if failed_at < 0 {
-        return Err(Error::Validation { reason: format!("{NEGATIVE_TIMESTAMP}: {failed_at}") });
+        return Err(Error::Validation {
+            reason: format!(
+                "{NEGATIVE_TIMESTAMP}: {failed_at}",
+                NEGATIVE_TIMESTAMP = copy::NEGATIVE_TIMESTAMP_4
+            ),
+        });
     }
     if generation <= 0 {
         return Err(Error::Validation {
@@ -470,7 +480,7 @@ pub(crate) fn stage_revision_advance(
             .record
             .revision
             .checked_add(1)
-            .ok_or_else(|| Error::Validation { reason: REVISION_OVERFLOW.to_owned() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::REVISION_OVERFLOW.to_owned() })?;
         let state = PullRequestSyncState { revision, ..current.record };
         stage_state(writes, &state, current.fact_refresh_pending)?;
     }

@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use text_sources::copy;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -16,7 +17,6 @@ use crate::{SqlStore, StoreHandle, TrackerPreviewVersion};
 const OPERATION: &str = "issue_cache";
 const SUBJECT: &str = "issue_cache_v1";
 const OVERSIZED: &str = "issue page exceeds the cache budget";
-const INVALID: &str = "issue page does not match cache scope";
 const STALE: &str = "issue tracker connection changed";
 const TRACKER: &str = issue_cache_store::TRACKER_SCOPE;
 const FORGE: &str = "forge";
@@ -52,7 +52,7 @@ pub trait IssuePage: Serialize + DeserializeOwned + Send + 'static {
 }
 
 fn invalid() -> Error {
-    store_failure(OPERATION, SUBJECT, INVALID)
+    store_failure(OPERATION, SUBJECT, copy::INVALID)
 }
 
 impl IssuePage for TrackerIssueListOutcome {

@@ -1,4 +1,5 @@
 use shared_errors::{Error, Result};
+use text_sources::copy;
 
 use crate::engine::{
     PROVIDER_ACCOUNTS, PROVIDER_ACCOUNTS_BY_HOST, PROVIDER_ACCOUNTS_BY_NATURAL_KEY, RecordKey,
@@ -16,7 +17,6 @@ const LIST_OPERATION: &str = "provider_account_list";
 const FIND_OPERATION: &str = "provider_account_find";
 const KEY_OWNED_ELSEWHERE: &str =
     "provider account natural key is already recorded against another record";
-const ACCOUNT_LIMIT_EXCEEDED: &str = "provider account count exceeds configured limit";
 
 fn account_key(id: &RecordId) -> RecordKey {
     RecordKey::new().text(id.as_str())
@@ -69,13 +69,14 @@ pub(crate) fn stage_upsert(
             writes.delete(&PROVIDER_ACCOUNTS_BY_HOST, &host_key(&prior.host, &prior.id))?;
         }
         None => {
-            let capacity = usize::try_from(PROVIDER_ACCOUNT_LIST_LIMIT)
-                .map_err(|_| Error::Validation { reason: ACCOUNT_LIMIT_EXCEEDED.to_owned() })?;
+            let capacity = usize::try_from(PROVIDER_ACCOUNT_LIST_LIMIT).map_err(|_| {
+                Error::Validation { reason: copy::ACCOUNT_LIMIT_EXCEEDED.to_owned() }
+            })?;
             if all_accounts(snapshot)?.len() >= capacity {
                 return Err(Error::Store {
                     operation: UPSERT_OPERATION,
                     table: PROVIDER_ACCOUNT_TABLE.to_string(),
-                    detail: ACCOUNT_LIMIT_EXCEEDED.to_string(),
+                    detail: copy::ACCOUNT_LIMIT_EXCEEDED.to_string(),
                 });
             }
         }

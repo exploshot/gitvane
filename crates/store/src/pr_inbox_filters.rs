@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use shared_types::{PrInboxFilter, PrQuery};
+use text_sources::copy;
 
 use crate::SqlStore;
 use crate::engine::{PR_INBOX_LAST_USED_FILTER, RecordKey, SAVED_PR_INBOX_FILTERS};
@@ -11,10 +12,8 @@ use crate::sql::{
     validate_text_field,
 };
 
-const NEGATIVE_TIMESTAMP: &str = "inbox filter timestamp must not be negative";
 const NAME_OWNED_ELSEWHERE: &str = "saved inbox filter name is already recorded against another id";
 const SAVED_FILTER_NOT_FOUND: &str = "saved inbox filter was not found";
-const LIST_LIMIT_UNREPRESENTABLE: &str = "saved inbox filter page bound is unrepresentable";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedPrInboxFilterRecord {
@@ -87,7 +86,12 @@ impl StoredSavedPrInboxFilter {
 
 fn require_non_negative(timestamp: i64) -> Result<()> {
     if timestamp < 0 {
-        return Err(Error::Validation { reason: format!("{NEGATIVE_TIMESTAMP}: {timestamp}") });
+        return Err(Error::Validation {
+            reason: format!(
+                "{NEGATIVE_TIMESTAMP}: {timestamp}",
+                NEGATIVE_TIMESTAMP = copy::NEGATIVE_TIMESTAMP
+            ),
+        });
     }
     Ok(())
 }
@@ -149,7 +153,7 @@ pub fn upsert_saved_pr_inbox_filter(
 
 pub fn load_saved_pr_inbox_filters(store: &SqlStore) -> Result<SavedPrInboxFilterLoad> {
     let page = usize::try_from(SAVED_PR_INBOX_FILTER_LIST_LIMIT)
-        .map_err(|_| Error::Validation { reason: LIST_LIMIT_UNREPRESENTABLE.to_owned() })?;
+        .map_err(|_| Error::Validation { reason: copy::LIST_LIMIT_UNREPRESENTABLE.to_owned() })?;
     let mut rows = store.durable().scan_values(&SAVED_PR_INBOX_FILTERS)?;
     rows.sort_by(|left, right| {
         left.sort_order.cmp(&right.sort_order).then_with(|| left.id.cmp(&right.id))

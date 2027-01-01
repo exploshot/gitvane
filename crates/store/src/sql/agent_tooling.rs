@@ -3,6 +3,7 @@ use serde::de::DeserializeOwned;
 use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_tooling::ToolCallRecord;
+use text_sources::copy;
 
 use crate::agent_records::StoredAgentToolCall;
 use crate::engine::{AGENT_RUNS, AGENT_TOOL_CALLS, RecordKey, Snapshot};
@@ -14,12 +15,11 @@ use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 const APPEND_OPERATION: &str = "agent_tool_call_append";
 const LIST_OPERATION: &str = "agent_tool_call_list";
-const INVALID_RECORD: &str = "agent tooling record is invalid";
 const CORRUPT_RECORD: &str = "agent tooling record is corrupt";
 pub const MAX_TOOL_CALLS_PER_RUN: i64 = 10_000;
 
 fn invalid(operation: &'static str, table: &'static str) -> Error {
-    store_failure(operation, table, INVALID_RECORD)
+    store_failure(operation, table, copy::INVALID_RECORD_3)
 }
 
 fn corrupt(table: &'static str) -> Error {

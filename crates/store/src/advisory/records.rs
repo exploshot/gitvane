@@ -5,6 +5,7 @@ use shared_types::{
     MAX_ADVISORY_ALIASES, MAX_ADVISORY_LINKS, MAX_ADVISORY_SUMMARY_BYTES,
     MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_VERSION_BYTES,
 };
+use text_sources::copy;
 
 use super::invalid;
 
@@ -15,13 +16,6 @@ const MAX_LINK_BYTES: usize = 2_048;
 const MAX_LICENCE_BYTES: usize = 4_096;
 const MAX_IDENTIFIER_BYTES: usize = 256;
 const MAX_SEVERITY_BYTES: usize = 1_024;
-pub(super) const COUNT_EXCEEDED: &str = "advisory collection exceeds its count bound";
-pub(super) const REJECTIONS_EXCEEDED: &str =
-    "changed records leave the corpus empty or mostly rejected";
-pub(super) const EMPTY_CORPUS: &str = "an empty replacement cannot establish corpus coverage";
-const TEXT_INVALID: &str = "advisory field is empty, oversized, or contains control characters";
-const DIGEST_INVALID: &str = "bundle revision must be a lowercase SHA-256 digest";
-pub(super) const METADATA_MISMATCH: &str = "advisory metadata differs between affected packages";
 
 pub use shared_types::dependency_insights::AdvisoryPackage;
 
@@ -48,7 +42,7 @@ pub struct AdvisoryPointerRecord {
 
 pub(super) fn text(value: &str, maximum: usize) -> Result<()> {
     if value.is_empty() || value.len() > maximum || value.chars().any(char::is_control) {
-        return Err(invalid(TEXT_INVALID));
+        return Err(invalid(copy::TEXT_INVALID));
     }
     Ok(())
 }
@@ -59,7 +53,7 @@ pub(super) fn grouped_package_bytes(package: &AdvisoryPackage) -> Result<u64> {
         .len()
         .checked_add(package.name.len())
         .and_then(|bytes| bytes.checked_add(package.finding.identifier.primary.len()))
-        .ok_or_else(|| invalid(COUNT_EXCEEDED))?;
+        .ok_or_else(|| invalid(copy::COUNT_EXCEEDED))?;
     u64::try_from(bytes).map_err(super::database_error)
 }
 
@@ -67,7 +61,7 @@ pub(super) fn revision(value: &str) -> Result<()> {
     if value.len() != ADVISORY_BUNDLE_DIGEST_HEX_LENGTH
         || !value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     {
-        return Err(invalid(DIGEST_INVALID));
+        return Err(invalid(copy::DIGEST_INVALID));
     }
     Ok(())
 }
@@ -84,7 +78,7 @@ pub(super) fn validate(package: &AdvisoryPackage) -> Result<()> {
         || finding.affected_versions.len() > MAX_ADVISORY_AFFECTED_VERSIONS
         || finding.fixed_versions.len() > MAX_PACKAGE_RANGES
     {
-        return Err(invalid(COUNT_EXCEEDED));
+        return Err(invalid(copy::COUNT_EXCEEDED));
     }
     for alias in &finding.identifier.aliases {
         text(alias, MAX_IDENTIFIER_BYTES)?;
@@ -98,7 +92,7 @@ pub(super) fn validate(package: &AdvisoryPackage) -> Result<()> {
     for range in &finding.affected_ranges {
         text(&range.introduced, MAX_DEPENDENCY_VERSION_BYTES)?;
         if range.fixed.is_some() && range.last_affected.is_some() {
-            return Err(invalid(TEXT_INVALID));
+            return Err(invalid(copy::TEXT_INVALID));
         }
         for endpoint in [&range.fixed, &range.last_affected, &range.limit].into_iter().flatten() {
             text(endpoint, MAX_DEPENDENCY_VERSION_BYTES)?;
@@ -126,7 +120,7 @@ pub(super) fn merge(existing: &mut AdvisoryPackage, incoming: AdvisoryPackage) -
     let target = &mut existing.finding;
     let source = incoming.finding;
     if !same_metadata(target, &source) {
-        return Err(invalid(METADATA_MISMATCH));
+        return Err(invalid(copy::METADATA_MISMATCH));
     }
     for alias in source.identifier.aliases {
         if !target.identifier.aliases.contains(&alias) {
@@ -156,7 +150,7 @@ pub(super) fn validate_marker(
     marker: &shared_types::RejectedAdvisoryPackage,
 ) -> Result<()> {
     if marker.ecosystem != ecosystem {
-        return Err(invalid(TEXT_INVALID));
+        return Err(invalid(copy::TEXT_INVALID));
     }
     text(&marker.name, MAX_DEPENDENCY_NAME_BYTES)?;
     text(&marker.identifier, MAX_IDENTIFIER_BYTES)
@@ -167,7 +161,7 @@ pub(super) fn validate_markers(
     markers: &[shared_types::RejectedAdvisoryPackage],
 ) -> Result<()> {
     if markers.len() > shared_types::MAX_ADVISORY_REJECTED_PACKAGES {
-        return Err(invalid(COUNT_EXCEEDED));
+        return Err(invalid(copy::COUNT_EXCEEDED));
     }
     let mut counts = std::collections::BTreeMap::new();
     for marker in markers {
@@ -176,7 +170,7 @@ pub(super) fn validate_markers(
         let identifiers: &mut std::collections::BTreeSet<&str> = counts.entry(name).or_default();
         identifiers.insert(marker.identifier.as_str());
         if identifiers.len() > shared_types::MAX_ADVISORY_FINDINGS {
-            return Err(invalid(COUNT_EXCEEDED));
+            return Err(invalid(copy::COUNT_EXCEEDED));
         }
     }
     Ok(())

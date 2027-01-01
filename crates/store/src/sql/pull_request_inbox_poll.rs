@@ -1,4 +1,5 @@
 use shared_errors::{Error, Result};
+use text_sources::copy;
 
 use crate::durable_blob::{self, plain_key};
 use crate::durable_engine::DurableEngine;
@@ -10,8 +11,6 @@ const POLL_KEY_PREFIX: &str = "pr_inbox_poll:";
 const CLAIM_OPERATION: &str = "claim_pull_request_inbox_poll";
 const EXTEND_OPERATION: &str = "extend_pull_request_inbox_poll";
 const INVALID_SCHEDULE: &str = "stored inbox poll schedule is invalid";
-const NEGATIVE_TIMESTAMP: &str = "inbox poll timestamp must not be negative";
-const POLL_SCHEDULE_OVERFLOW: &str = "inbox poll schedule overflows";
 const MISSING_CLAIM: &str = "inbox poll schedule has no claim";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,7 +58,7 @@ pub fn unclaimable_pull_request_inbox_poll(
     now: i64,
 ) -> Result<Option<PullRequestInboxPollClaim>> {
     if now < 0 {
-        return Err(Error::Validation { reason: NEGATIVE_TIMESTAMP.to_owned() });
+        return Err(Error::Validation { reason: copy::NEGATIVE_TIMESTAMP_3.to_owned() });
     }
     Ok(read(snapshot, &key(account))?
         .filter(|next_poll_at| now < *next_poll_at)
@@ -73,7 +72,7 @@ pub fn claim_pull_request_inbox_poll(
     minimum_delay_seconds: u32,
 ) -> Result<PullRequestInboxPollClaim> {
     if now < 0 {
-        return Err(Error::Validation { reason: NEGATIVE_TIMESTAMP.to_owned() });
+        return Err(Error::Validation { reason: copy::NEGATIVE_TIMESTAMP_3.to_owned() });
     }
     let key = key(account);
     durable.commit_optimistic(|snapshot| {
@@ -87,7 +86,7 @@ pub fn claim_pull_request_inbox_poll(
         }
         let next_poll_at = now
             .checked_add(i64::from(minimum_delay_seconds))
-            .ok_or_else(|| Error::Validation { reason: POLL_SCHEDULE_OVERFLOW.to_owned() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::POLL_SCHEDULE_OVERFLOW.to_owned() })?;
         Ok((write(&key, next_poll_at)?, PullRequestInboxPollClaim { claimed: true, next_poll_at }))
     })
 }
@@ -98,7 +97,7 @@ pub fn extend_pull_request_inbox_poll(
     next_poll_at: i64,
 ) -> Result<i64> {
     if next_poll_at < 0 {
-        return Err(Error::Validation { reason: NEGATIVE_TIMESTAMP.to_owned() });
+        return Err(Error::Validation { reason: copy::NEGATIVE_TIMESTAMP_3.to_owned() });
     }
     let key = key(account);
     durable.commit_optimistic(|snapshot| {

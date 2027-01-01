@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use text_sources::copy;
 
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result, StackRejection};
@@ -38,26 +39,11 @@ const NON_IMPORTED_PROVENANCE_REQUIRED: &str =
     "write_stack rejects imported provenance; use import_stack";
 const IMPORTED_PROVENANCE_REQUIRED: &str =
     "import_stack requires imported provenance; use write_stack";
-const SUBMISSION_BINDING_MISMATCH: &str =
-    "submission binding does not match its dispatched creation step";
-const COMPLETED_STACK_IMPORT_MISMATCH: &str =
-    "a completed restack carries an import record exactly when the stack is imported";
-const COMPLETED_STACK_OPERATION_MISMATCH: &str =
-    "the completed stack is not the restacked stack of the completing operation";
 const IMPORT_REPOSITORY_MISMATCH: &str =
     "apply_stack_import received a stack of another repository identity";
-const IMPORT_REVISION_CHANGED: &str = "stack import preview no longer matches the store revision";
-const REPLACEMENT_STACK_MISMATCH: &str =
-    "replacement stack identity or provenance differs from the observed stack";
 const RENAME_STACK_OPERATION: &str = "rename_stack";
-const OPERATION_NOT_FOUND: &str = "stack operation was not found for the given scope";
-const OPERATION_EXISTS: &str = "stack operation already exists";
-const OPERATION_ALREADY_TERMINAL: &str = "stack operation state is already terminal";
-const DISALLOWED_TRANSITION: &str = "stack operation transition is not allowed from its state";
-const STEP_NOT_FOUND: &str = "stack operation step was not found";
 const FIRST_COUNT: i64 = 1;
 const NO_COUNT: i64 = 0;
-const UNREPRESENTABLE_LIMIT: &str = "stack group limit is unrepresentable";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredDroppedChange {
@@ -70,7 +56,7 @@ pub struct StackGroup<'engine> {
 }
 
 fn bound(limit: i64) -> Result<usize> {
-    usize::try_from(limit).map_err(|_| rejected(UNREPRESENTABLE_LIMIT))
+    usize::try_from(limit).map_err(|_| rejected(copy::UNREPRESENTABLE_LIMIT))
 }
 
 fn rejected(reason: &str) -> Error {
@@ -419,8 +405,9 @@ fn stage_transition(
 ) -> Result<StackOperationRecord> {
     next_state.validated()?;
     let key = scoped_key(repository_identity, id.as_str());
-    let current =
-        snapshot.get(&STACK_OPERATIONS, &key)?.ok_or_else(|| rejected(OPERATION_NOT_FOUND))?;
+    let current = snapshot
+        .get(&STACK_OPERATIONS, &key)?
+        .ok_or_else(|| rejected(copy::OPERATION_NOT_FOUND_STORE))?;
     let current_tag = current.value.state.tag();
     let next_tag = next_state.tag();
     let reopened_failure = current_tag == StoredStackOperationStateTag::Failed
@@ -429,10 +416,10 @@ fn stage_transition(
             StoredStackOperationStateTag::Aborted | StoredStackOperationStateTag::Completed
         );
     if current_tag.is_terminal() && !reopened_failure {
-        return Err(rejected(OPERATION_ALREADY_TERMINAL));
+        return Err(rejected(copy::OPERATION_ALREADY_TERMINAL));
     }
     if !is_allowed_transition(current_tag, next_tag) {
-        return Err(rejected(DISALLOWED_TRANSITION));
+        return Err(rejected(copy::DISALLOWED_TRANSITION));
     }
     let mut record = current.value;
     record.state = next_state.clone();
@@ -451,7 +438,7 @@ fn open_operation(
 ) -> Result<Record<StackOperationRecord>> {
     snapshot
         .get(&STACK_OPERATIONS, &scoped_key(repository_identity, id.as_str()))?
-        .ok_or_else(|| rejected(OPERATION_NOT_FOUND))
+        .ok_or_else(|| rejected(copy::OPERATION_NOT_FOUND_STORE))
 }
 
 fn excluded_by_operation(
@@ -660,7 +647,7 @@ impl<'engine> StackGroup<'engine> {
         binding.validated()?;
         self.engine.commit_optimistic(|snapshot| {
             let operation = open_operation(snapshot, operation_id, repository_identity)
-                .map_err(|_| rejected(SUBMISSION_BINDING_MISMATCH))?
+                .map_err(|_| rejected(copy::SUBMISSION_BINDING_MISMATCH))?
                 .value;
             let tag = operation.state.tag();
             let valid_step = operation.steps.iter().any(|step| {
@@ -678,23 +665,23 @@ impl<'engine> StackGroup<'engine> {
                 StoredStackOperationStateTag::Running | StoredStackOperationStateTag::Failed
             );
             if operation.kind != StoredStackOperationKind::Submit || !valid_state || !valid_step {
-                return Err(rejected(SUBMISSION_BINDING_MISMATCH));
+                return Err(rejected(copy::SUBMISSION_BINDING_MISMATCH));
             }
             let mut stack = snapshot
                 .get(&STACK_RECORDS, &scoped_key(repository_identity, &operation.stack_id))?
-                .ok_or_else(|| rejected(SUBMISSION_BINDING_MISMATCH))?
+                .ok_or_else(|| rejected(copy::SUBMISSION_BINDING_MISMATCH))?
                 .value;
             let node = stack
                 .nodes
                 .iter_mut()
                 .find(|node| node.branch_name == branch_name)
-                .ok_or_else(|| rejected(SUBMISSION_BINDING_MISMATCH))?;
+                .ok_or_else(|| rejected(copy::SUBMISSION_BINDING_MISMATCH))?;
             if binding.source_repository_id.is_some()
                 || binding.state != StoredProviderRequestState::Open
                 || node.tip_oid != binding.last_seen_head_oid
                 || node.provider_binding.as_ref().is_some_and(|current| current != binding)
             {
-                return Err(rejected(SUBMISSION_BINDING_MISMATCH));
+                return Err(rejected(copy::SUBMISSION_BINDING_MISMATCH));
             }
             node.provider_binding = Some(binding.clone());
             stack.updated_at_unix_ms = updated_at;
@@ -710,7 +697,7 @@ impl<'engine> StackGroup<'engine> {
         self.engine.update(|snapshot, writes| {
             let key = scoped_key(repository, record.id.as_str());
             if snapshot.get(&STACK_OPERATIONS, &key)?.is_some() {
-                return Err(rejected(OPERATION_EXISTS));
+                return Err(rejected(copy::OPERATION_EXISTS));
             }
             writes.put_if(&STACK_OPERATIONS, &key, RecordVersion::ABSENT, record)?;
             if record.kind == StoredStackOperationKind::Restack {
@@ -751,10 +738,10 @@ impl<'engine> StackGroup<'engine> {
     ) -> Result<StackOperationRecord> {
         let imported = matches!(completion.stack.provenance, StackProvenanceRecord::Imported);
         if imported != completion.import.is_some() {
-            return Err(rejected(COMPLETED_STACK_IMPORT_MISMATCH));
+            return Err(rejected(copy::COMPLETED_STACK_IMPORT_MISMATCH));
         }
         if completion.stack.repository_identity != completion.repository_identity {
-            return Err(rejected(COMPLETED_STACK_OPERATION_MISMATCH));
+            return Err(rejected(copy::COMPLETED_STACK_OPERATION_MISMATCH));
         }
         self.engine.update(|snapshot, writes| {
             let completed = stage_transition(
@@ -768,7 +755,7 @@ impl<'engine> StackGroup<'engine> {
             if completed.kind != StoredStackOperationKind::Restack
                 || completed.stack_id != completion.stack.id
             {
-                return Err(rejected(COMPLETED_STACK_OPERATION_MISMATCH));
+                return Err(rejected(copy::COMPLETED_STACK_OPERATION_MISMATCH));
             }
             let operations = operations_of(snapshot, &completion.repository_identity)?;
             if has_incomplete(&operations, &completion.stack.id, Some(&completion.operation_id)) {
@@ -794,14 +781,14 @@ impl<'engine> StackGroup<'engine> {
             let rolled_back_failure = tag == StoredStackOperationStateTag::Failed
                 && state == StoredStackStepState::RolledBack;
             if tag.is_terminal() && !rolled_back_failure {
-                return Err(rejected(OPERATION_ALREADY_TERMINAL));
+                return Err(rejected(copy::OPERATION_ALREADY_TERMINAL));
             }
             let mut record = current.value;
             let step = record
                 .steps
                 .iter_mut()
                 .find(|step| step.ordinal == ordinal)
-                .ok_or_else(|| rejected(STEP_NOT_FOUND))?;
+                .ok_or_else(|| rejected(copy::STEP_NOT_FOUND))?;
             step.state = state;
             record.updated_at_unix_ms = updated_at;
             writes.put_if(
@@ -824,7 +811,7 @@ impl<'engine> StackGroup<'engine> {
         self.engine.update(|snapshot, writes| {
             let current = open_operation(snapshot, operation_id, repository_identity)?;
             if current.value.state.tag().is_terminal() {
-                return Err(rejected(OPERATION_ALREADY_TERMINAL));
+                return Err(rejected(copy::OPERATION_ALREADY_TERMINAL));
             }
             validate_steps_from(current.value.kind, current.value.steps.len(), steps)?;
             if steps.is_empty() {
@@ -957,7 +944,7 @@ impl<'engine> StackGroup<'engine> {
             || replacement.repository_identity != expected.stack.repository_identity
             || replacement.provenance != expected.stack.provenance
         {
-            return Err(rejected(REPLACEMENT_STACK_MISMATCH));
+            return Err(rejected(copy::REPLACEMENT_STACK_MISMATCH));
         }
         self.engine.update(|snapshot, writes| {
             let current = load_with_import(
@@ -1040,7 +1027,7 @@ impl<'engine> StackGroup<'engine> {
         self.engine.update(|snapshot, writes| {
             let revision = counter_value(snapshot, &STACK_REVISIONS, &repository_key(identity))?;
             if revision != application.expected_revision {
-                return Err(rejected(IMPORT_REVISION_CHANGED));
+                return Err(rejected(copy::IMPORT_REVISION_CHANGED));
             }
             let operations = operations_of(snapshot, identity)?;
             if let Some(record) =
@@ -1117,7 +1104,7 @@ impl<'engine> StackGroup<'engine> {
                 | StoredStackStepState::Diverged
                 | StoredStackStepState::Failed
         ) {
-            return Err(rejected(DISALLOWED_TRANSITION));
+            return Err(rejected(copy::DISALLOWED_TRANSITION));
         }
         self.engine.commit_optimistic(|snapshot| {
             let current = open_operation(snapshot, operation_id, repository_identity)?;
@@ -1125,13 +1112,13 @@ impl<'engine> StackGroup<'engine> {
             if record.kind != StoredStackOperationKind::Submit
                 || record.state.tag() != StoredStackOperationStateTag::Failed
             {
-                return Err(rejected(OPERATION_ALREADY_TERMINAL));
+                return Err(rejected(copy::OPERATION_ALREADY_TERMINAL));
             }
             let step = record
                 .steps
                 .iter_mut()
                 .find(|step| step.ordinal == ordinal)
-                .ok_or_else(|| rejected(STEP_NOT_FOUND))?;
+                .ok_or_else(|| rejected(copy::STEP_NOT_FOUND))?;
             let retarget =
                 matches!(step.action, StoredStackStepAction::SubmissionRetargetBase { .. });
             let resolvable = retarget
@@ -1141,13 +1128,13 @@ impl<'engine> StackGroup<'engine> {
                         | StoredStackStepAction::CreateChangeRequest { .. }
                 );
             if !resolvable || (state == StoredStackStepState::Failed && !retarget) {
-                return Err(rejected(DISALLOWED_TRANSITION));
+                return Err(rejected(copy::DISALLOWED_TRANSITION));
             }
             if step.state == state {
                 return Ok((WriteSet::new(), record));
             }
             if step.state != StoredStackStepState::Uncertain {
-                return Err(rejected(DISALLOWED_TRANSITION));
+                return Err(rejected(copy::DISALLOWED_TRANSITION));
             }
             step.state = state;
             record.state = StackOperationStateRecord::Failed {

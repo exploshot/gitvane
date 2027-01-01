@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use text_sources::copy;
 
 use shared_errors::{Error, Result};
 
@@ -14,8 +15,6 @@ use crate::sql::types::{AnchorState, CommitOid, DiffSide, RecordId};
 const LIST_OPERATION: &str = "draft_comment_list";
 const CEILING_EXCEEDED: &str = "review draft holds more comments than its ceiling allows";
 const DUPLICATE_COMMENT: &str = "draft comment id is already in use";
-const LIST_LIMIT_UNREPRESENTABLE: &str = "draft comment list limit is unrepresentable as usize";
-const CEILING_UNREPRESENTABLE: &str = "draft comment ceiling is unrepresentable as usize";
 
 fn draft_prefix(review_draft_id: &RecordId) -> RecordKey {
     RecordKey::new().text(review_draft_id.as_str())
@@ -31,7 +30,7 @@ fn owner_key(comment_id: &RecordId) -> RecordKey {
 
 fn ceiling() -> Result<usize> {
     usize::try_from(MAX_DRAFT_COMMENTS_PER_DRAFT)
-        .map_err(|_| Error::Validation { reason: CEILING_UNREPRESENTABLE.to_string() })
+        .map_err(|_| Error::Validation { reason: copy::CEILING_UNREPRESENTABLE.to_string() })
 }
 
 fn enforce_ceiling(held: usize) -> Result<()> {
@@ -215,8 +214,9 @@ pub fn list_for_draft(
     snapshot: &Snapshot,
     review_draft_id: &RecordId,
 ) -> Result<Vec<StoredDraftComment>> {
-    let limit = usize::try_from(DRAFT_COMMENT_LIST_LIMIT)
-        .map_err(|_| Error::Validation { reason: LIST_LIMIT_UNREPRESENTABLE.to_string() })?;
+    let limit = usize::try_from(DRAFT_COMMENT_LIST_LIMIT).map_err(|_| Error::Validation {
+        reason: copy::LIST_LIMIT_UNREPRESENTABLE_STORE.to_string(),
+    })?;
     let mut held = stored_for_draft(snapshot, review_draft_id)?;
     if held.len() > limit {
         return Err(list_limit_exceeded(
@@ -237,5 +237,5 @@ pub fn list_for_draft(
 
 pub fn count_for_draft(snapshot: &Snapshot, review_draft_id: &RecordId) -> Result<i64> {
     i64::try_from(stored_for_draft(snapshot, review_draft_id)?.len())
-        .map_err(|_| Error::Validation { reason: CEILING_UNREPRESENTABLE.to_string() })
+        .map_err(|_| Error::Validation { reason: copy::CEILING_UNREPRESENTABLE.to_string() })
 }

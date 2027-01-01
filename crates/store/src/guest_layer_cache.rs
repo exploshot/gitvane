@@ -11,6 +11,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
+use text_sources::copy;
 
 mod preview_images;
 pub use preview_images::{PreviewImageRecord, PreviewServiceDisk};
@@ -27,9 +28,6 @@ const FETCH_LOCK_DIRECTORY: &str = ".fetching";
 const IMPORT_DIRECTORY: &str = ".import";
 const IMPORT_LOCK_DIRECTORY: &str = ".import-locks";
 const IMPORT_BLOB_DIRECTORY: &str = "blobs/sha256";
-const IMPORT_BLOBS_EXCEEDED: &str = "guest layer import has too many blobs";
-const IMPORT_CHUNK_OUT_OF_ORDER: &str =
-    "guest layer import chunk offset does not match the staged bytes";
 const INDEX_FILE: &str = "installed-v2.json";
 const LEGACY_INDEX_FILE: &str = "installed-v1.json";
 const LOCK_FILE: &str = ".guest-layers.lock";
@@ -592,7 +590,9 @@ impl GuestLayerCache {
         let relative = blobs.join(digest);
         let mut file = if offset == 0 {
             if self.root.file_exists(&relative)? {
-                return Err(Error::Validation { reason: IMPORT_CHUNK_OUT_OF_ORDER.to_owned() });
+                return Err(Error::Validation {
+                    reason: copy::IMPORT_CHUNK_OUT_OF_ORDER.to_owned(),
+                });
             }
             let file =
                 self.root.open(&relative, OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL, false)?;
@@ -605,7 +605,7 @@ impl GuestLayerCache {
             }
             if stored > import.max_blobs {
                 self.root.remove_file(&relative)?;
-                return Err(Error::Validation { reason: IMPORT_BLOBS_EXCEEDED.to_owned() });
+                return Err(Error::Validation { reason: copy::IMPORT_BLOBS_EXCEEDED.to_owned() });
             }
             file
         } else {
@@ -613,7 +613,7 @@ impl GuestLayerCache {
         };
         flock(&file, FlockOperation::LockExclusive).map_err(|_| unavailable())?;
         if file.metadata().map_err(|_| unavailable())?.len() != offset {
-            return Err(Error::Validation { reason: IMPORT_CHUNK_OUT_OF_ORDER.to_owned() });
+            return Err(Error::Validation { reason: copy::IMPORT_CHUNK_OUT_OF_ORDER.to_owned() });
         }
         file.write_all(bytes).map_err(|_| unwritable())
     }

@@ -1,16 +1,14 @@
 use shared_errors::{Error, Result};
+use text_sources::copy;
 
 use crate::SqlStore;
 use crate::engine::{RecordKey, STACK_RECORDED_RESOLUTIONS};
 
 const TREE_OID_LENGTH: usize = 40;
-const INVALID_TREE_OID: &str = "recorded stack resolution has invalid tree oid";
-const EMPTY_REPOSITORY_IDENTITY: &str =
-    "recorded stack resolution has an empty repository identity";
 
 fn validate_tree_oid(value: &str) -> Result<()> {
     if value.len() != TREE_OID_LENGTH || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(Error::Validation { reason: INVALID_TREE_OID.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_RECORDED_TREE.to_owned() });
     }
     Ok(())
 }
@@ -22,7 +20,7 @@ fn resolution_key(
     theirs_tree_oid: &str,
 ) -> Result<RecordKey> {
     if repository_identity.is_empty() {
-        return Err(Error::Validation { reason: EMPTY_REPOSITORY_IDENTITY.to_owned() });
+        return Err(Error::Validation { reason: copy::EMPTY_REPOSITORY_IDENTITY.to_owned() });
     }
     for oid in [ancestor_tree_oid, ours_tree_oid, theirs_tree_oid] {
         validate_tree_oid(oid)?;

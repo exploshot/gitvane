@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use text_sources::copy;
 
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
@@ -37,17 +38,10 @@ pub const RECENT_REPOSITORY_PATH_MAX_BYTES: usize = MAX_SSH_ABSOLUTE_PATH_BYTES
     + REMOTE_RECENT_LABEL_MAX_BYTES;
 const FRONT_ENTRY_COUNT: usize = 1;
 const MAX_OPENED_AT_MILLIS: i64 = 8_640_000_000_000_000;
-const INVALID_ENTRY: &str = "recent repository entry is invalid";
-const TOO_MANY_ENTRIES: &str = "recent repository list exceeds its limit";
-const ORDER_EXHAUSTED: &str = "recent repository order is exhausted";
-const RELOCATE_SOURCE_NOT_LISTED: &str = "relocated repository is not in the recent list";
-const NOT_LISTED: &str = "repository is not in the recent list";
-const PIN_LIMIT_REACHED: &str = "pinned repositories would fill the recent list";
-const DUPLICATE_PATH: &str = "recent repository path occurs more than once";
 
 fn validate(entries: &[RecentRepositoryEntry], limit: usize) -> Result<()> {
     if entries.len() > limit {
-        return Err(Error::Validation { reason: TOO_MANY_ENTRIES.to_string() });
+        return Err(Error::Validation { reason: copy::TOO_MANY_ENTRIES.to_string() });
     }
     let mut paths = HashSet::new();
     for entry in entries {
@@ -56,10 +50,10 @@ fn validate(entries: &[RecentRepositoryEntry], limit: usize) -> Result<()> {
             || entry.opened_at < 0
             || entry.opened_at > MAX_OPENED_AT_MILLIS
         {
-            return Err(Error::Validation { reason: INVALID_ENTRY.to_string() });
+            return Err(Error::Validation { reason: copy::INVALID_ENTRY.to_string() });
         }
         if !paths.insert(entry.path.as_str()) {
-            return Err(Error::Validation { reason: DUPLICATE_PATH.to_string() });
+            return Err(Error::Validation { reason: copy::DUPLICATE_PATH.to_string() });
         }
     }
     Ok(())
@@ -181,7 +175,7 @@ pub fn record_recent_repository(
             let after = existing
                 .opened_at
                 .checked_add(1)
-                .ok_or_else(|| Error::Validation { reason: ORDER_EXHAUSTED.to_string() })?;
+                .ok_or_else(|| Error::Validation { reason: copy::ORDER_EXHAUSTED.to_string() })?;
             front.opened_at = front.opened_at.max(after);
             kept.push(existing);
         }
@@ -196,7 +190,7 @@ pub fn record_recent_repository(
                 .skip(FRONT_ENTRY_COUNT)
                 .rev()
                 .min_by_key(|(_, entry)| pins.iter().any(|(_, pin)| pin.value == entry.path))
-                .ok_or_else(|| Error::Validation { reason: TOO_MANY_ENTRIES.to_string() })?;
+                .ok_or_else(|| Error::Validation { reason: copy::TOO_MANY_ENTRIES.to_string() })?;
             let evicted = kept.remove(evicted);
             dropped_pin =
                 pins.iter().any(|(_, pin)| pin.value == evicted.path).then_some(evicted.path);
@@ -215,7 +209,7 @@ pub fn remove_recent_repository(
         let removed = listed(&stored_rows(snapshot, profile)?)?
             .into_iter()
             .find(|entry| entry.path == path)
-            .ok_or_else(|| Error::Validation { reason: NOT_LISTED.to_string() })?;
+            .ok_or_else(|| Error::Validation { reason: copy::NOT_LISTED.to_string() })?;
         writes.delete(&RECENT_REPOSITORIES, &key)?;
         writes.delete(&PINNED_REPOSITORIES, &key)?;
         Ok(removed)
@@ -231,10 +225,9 @@ pub fn relocate_recent_repository(
     engine.update(|snapshot, writes| {
         let stored = stored_rows(snapshot, profile)?;
         let current = listed(&stored)?;
-        let source = current
-            .iter()
-            .find(|entry| entry.path == from)
-            .ok_or_else(|| Error::Validation { reason: RELOCATE_SOURCE_NOT_LISTED.to_string() })?;
+        let source = current.iter().find(|entry| entry.path == from).ok_or_else(|| {
+            Error::Validation { reason: copy::RELOCATE_SOURCE_NOT_LISTED.to_string() }
+        })?;
         let relocated = RecentRepositoryEntry { opened_at: source.opened_at, ..to.clone() };
         let mut entries = Vec::with_capacity(current.len());
         for entry in &current {
@@ -280,11 +273,11 @@ pub fn set_pinned_repository(
             return Ok(());
         }
         if snapshot.get(&RECENT_REPOSITORIES, &key)?.is_none() {
-            return Err(Error::Validation { reason: NOT_LISTED.to_string() });
+            return Err(Error::Validation { reason: copy::NOT_LISTED.to_string() });
         }
         let pins = snapshot.scan_prefix(&PINNED_REPOSITORIES, &profile_prefix(profile))?;
         if pins.iter().filter(|(_, pin)| pin.value != path).count() + 1 >= RECENT_REPOSITORY_LIMIT {
-            return Err(Error::Validation { reason: PIN_LIMIT_REACHED.to_string() });
+            return Err(Error::Validation { reason: copy::PIN_LIMIT_REACHED.to_string() });
         }
         writes.put(&PINNED_REPOSITORIES, &key, &path.to_owned())
     })

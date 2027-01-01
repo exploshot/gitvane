@@ -1,4 +1,5 @@
 use std::net::Ipv6Addr;
+use text_sources::copy;
 
 use shared_errors::{Error, Result};
 
@@ -12,8 +13,6 @@ const LABEL_HYPHEN: char = '-';
 const LABEL_UNDERSCORE: char = '_';
 const IPV6_LITERAL_OPEN: char = '[';
 const IPV6_LITERAL_CLOSE: char = ']';
-const MALFORMED_PROVIDER_HOST: &str =
-    "provider host must be a dns name or ipv6 literal with no scheme, port or path";
 
 // One normalization shared by the write and the lookup side, so a
 // stored host never drifts out of SQLite BINARY equality with a remote host.
@@ -66,7 +65,7 @@ fn is_label_character(value: char) -> bool {
 }
 
 fn refused() -> Error {
-    Error::Validation { reason: MALFORMED_PROVIDER_HOST.to_string() }
+    Error::Validation { reason: copy::MALFORMED_PROVIDER_HOST.to_string() }
 }
 
 text_newtype!(ProviderHost);

@@ -1,6 +1,7 @@
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use text_sources::copy;
 
 use shared_errors::{Error, Result};
 use shared_types::check_outcome::CheckOutcome;
@@ -30,8 +31,6 @@ use crate::sql::types::{
 };
 
 const LABEL_ENCODE_FAILURE: &str = "pull request label filter could not be encoded";
-const NOT_A_RANGE: &str = "pull request query clause is not a range";
-const PAGE_LIMIT_UNREPRESENTABLE: &str = "pull request list limit is unrepresentable as usize";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedPrViewMatches {
@@ -222,8 +221,9 @@ impl<'a> QueryEvaluator<'a> {
     }
 
     fn in_range(&self, pull_request: &PullRequestFilterView, query: &PrQuery) -> Result<bool> {
-        let (field, range) =
-            query.ranged().ok_or_else(|| Error::Validation { reason: NOT_A_RANGE.to_string() })?;
+        let (field, range) = query
+            .ranged()
+            .ok_or_else(|| Error::Validation { reason: copy::NOT_A_RANGE.to_string() })?;
         let value = match field {
             PrQueryRangeField::Created => self.stored_of(pull_request)?.created_at,
             PrQueryRangeField::Updated => pull_request.provider_updated_at,
@@ -504,14 +504,16 @@ pub(crate) fn count_matching_scoped(
             Ok(())
         })?;
     }
-    let matched = i64::try_from(counted.min(limit))
-        .map_err(|_| Error::Validation { reason: PAGE_LIMIT_UNREPRESENTABLE.to_string() })?;
+    let matched = i64::try_from(counted.min(limit)).map_err(|_| Error::Validation {
+        reason: copy::PAGE_LIMIT_UNREPRESENTABLE_STORE.to_string(),
+    })?;
     Ok(SavedPrViewMatchCount { matched, truncated: counted > limit })
 }
 
 fn list_limit() -> Result<usize> {
-    usize::try_from(PULL_REQUEST_LIST_LIMIT)
-        .map_err(|_| Error::Validation { reason: PAGE_LIMIT_UNREPRESENTABLE.to_string() })
+    usize::try_from(PULL_REQUEST_LIST_LIMIT).map_err(|_| Error::Validation {
+        reason: copy::PAGE_LIMIT_UNREPRESENTABLE_STORE.to_string(),
+    })
 }
 
 fn visit_matching(

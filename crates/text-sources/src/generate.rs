@@ -5,8 +5,8 @@ use std::path::Path;
 use shared_errors::Error;
 
 use crate::pattern::{ATTRIBUTES, Message, Part, parse, refused};
+use crate::sentences::{file, literals, read};
 
-const EXTENSION: &str = "ftl";
 const ENGLISH: &str = "en";
 const GERMAN: &str = "de";
 
@@ -26,39 +26,40 @@ pub fn build_german(source: &Path, output: &Path) -> Result<(), Error> {
     fs::write(output, generate(&source, "")?).map_err(|error| file(output, &error))
 }
 
-fn table(source: &str) -> Result<String, Error> {
-    let mut rows = String::new();
-    for (key, message) in &parse(source)? {
-        let [Part::Literal(text)] = message.as_slice() else {
-            return Err(refused(format!("{key}: a note takes no argument")));
-        };
-        rows.push_str(&format!("({key:?}, {text:?}),\n"));
-    }
-    Ok(format!("pub(super) const NOTES: &[(&str, &str)] = &[\n{rows}];\n"))
-}
-
-fn file(path: &Path, error: &std::io::Error) -> Error {
-    refused(format!("{}: {error}", path.display()))
-}
-
-fn read(folder: &Path) -> Result<String, Error> {
-    let mut paths = Vec::new();
-    for entry in fs::read_dir(folder).map_err(|error| file(folder, &error))? {
-        let path = entry.map_err(|error| file(folder, &error))?.path();
-        if path.extension().is_some_and(|extension| extension == EXTENSION) {
-            paths.push(path);
+pub fn build_notes(german: &Path, sentences: &Path, output: &Path) -> Result<(), Error> {
+    println!("cargo:rerun-if-changed={}", sentences.display());
+    let english: BTreeMap<_, _> = literals(&read(&sentences.join(ENGLISH))?)?.into_iter().collect();
+    let mut source = fs::read_to_string(german).map_err(|error| file(german, &error))?;
+    source.push('\n');
+    source.push_str(&read(&sentences.join(GERMAN))?);
+    let mut notes = BTreeMap::new();
+    for (key, note) in literals(&source)? {
+        let found = english.get(&key).map_or_else(|| key.clone(), |sentence| slug(sentence));
+        if notes.insert(found, note.clone()).is_some_and(|known| known != note) {
+            return Err(refused(format!("{key}: a second German text for one sentence")));
         }
     }
-    if paths.is_empty() {
-        return Err(refused(format!("{}: no language files", folder.display())));
-    }
-    paths.sort();
-    let mut source = String::new();
-    for path in paths {
-        source.push_str(&fs::read_to_string(&path).map_err(|error| file(&path, &error))?);
-        source.push('\n');
-    }
-    Ok(source)
+    fs::write(output, rows(&notes)).map_err(|error| file(output, &error))
+}
+
+pub fn slug(sentence: &str) -> String {
+    let words = sentence.to_ascii_lowercase();
+    words
+        .split(|character: char| !character.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+        .trim_start_matches(|character: char| !character.is_ascii_lowercase())
+        .to_owned()
+}
+
+fn rows(notes: &BTreeMap<String, String>) -> String {
+    let rows: String = notes.iter().map(|(key, text)| format!("({key:?}, {text:?}),\n")).collect();
+    format!("pub(super) const NOTES: &[(&str, &str)] = &[\n{rows}];\n")
+}
+
+fn table(source: &str) -> Result<String, Error> {
+    Ok(rows(&literals(source)?.into_iter().collect()))
 }
 
 pub fn generate(english: &str, german: &str) -> Result<String, Error> {

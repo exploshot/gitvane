@@ -3,20 +3,17 @@ use shared_types::{
     DependencyPolicyState, MAX_POLICIES_PER_REPOSITORY, MAX_POLICY_FIELD_BYTES,
     MAX_POLICY_REASON_BYTES,
 };
+use text_sources::copy;
 
 use crate::SqlStore;
 use crate::engine::{DEPENDENCY_POLICIES, RecordKey};
 
-const TOO_MANY_POLICIES: &str = "dependency policy limit reached for repository";
-const OVERSIZED_POLICY: &str = "dependency policy field exceeds its byte limit";
-const INVALID_COOLDOWN: &str = "dependency cooldown days exceed the maximum";
-
 fn validate(state: &DependencyPolicyState) -> Result<()> {
     if state.policies.len() > MAX_POLICIES_PER_REPOSITORY {
-        return Err(Error::Validation { reason: TOO_MANY_POLICIES.to_owned() });
+        return Err(Error::Validation { reason: copy::TOO_MANY_POLICIES.to_owned() });
     }
     if !state.cooldown.is_valid() {
-        return Err(Error::Validation { reason: INVALID_COOLDOWN.to_owned() });
+        return Err(Error::Validation { reason: copy::INVALID_COOLDOWN.to_owned() });
     }
     let oversized = state.policies.iter().any(|policy| {
         policy.reason.len() > MAX_POLICY_REASON_BYTES
@@ -30,7 +27,7 @@ fn validate(state: &DependencyPolicyState) -> Result<()> {
                 .any(|field| field.len() > MAX_POLICY_FIELD_BYTES)
     });
     if oversized {
-        return Err(Error::Validation { reason: OVERSIZED_POLICY.to_owned() });
+        return Err(Error::Validation { reason: copy::OVERSIZED_POLICY.to_owned() });
     }
     Ok(())
 }

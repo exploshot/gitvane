@@ -1,8 +1,8 @@
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 use shared_types::NewDroppedEntityChange;
+use text_sources::copy;
 
-const INVALID_RECORD: &str = "dropped entity change has invalid fields";
 const MAX_DROPPED_TEXT_BYTES: usize = 1024 * 1024;
 const GIT_OID_HEX_LENGTH: usize = 40;
 const SHA256_HEX_LENGTH: usize = 64;
@@ -28,7 +28,7 @@ pub(super) fn validate(record: &NewDroppedEntityChange) -> Result<()> {
         || !valid_hex(&record.content_sha256, SHA256_HEX_LENGTH)
         || record.content_sha256 != format!("{:x}", Sha256::digest(record.dropped_text.as_bytes()))
     {
-        return Err(Error::Validation { reason: INVALID_RECORD.to_string() });
+        return Err(Error::Validation { reason: copy::INVALID_RECORD_4.to_string() });
     }
     Ok(())
 }

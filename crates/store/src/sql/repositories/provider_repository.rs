@@ -1,4 +1,5 @@
 use shared_errors::{Error, Result};
+use text_sources::copy;
 
 use crate::engine::{
     PROVIDER_ACCOUNTS, PROVIDER_REPOSITORIES, PROVIDER_REPOSITORIES_BY_FULL_PATH,
@@ -15,13 +16,10 @@ use crate::sql::subjects::{PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE};
 use crate::sql::types::RecordId;
 
 const RENAME_TARGET_NOT_FOUND: &str = "provider repository to rename is not recorded";
-const SUPERSEDE_TARGET_NOT_FOUND: &str = "provider repository to supersede is not active";
-const ACCOUNT_NOT_RECORDED: &str = "provider repository account is not recorded";
 const KEY_OWNED_ELSEWHERE: &str =
     "provider repository natural key is already recorded against another record";
 const FULL_PATH_OWNED_ELSEWHERE: &str =
     "provider repository full path is already recorded against another record";
-const PAGE_LIMIT_UNREPRESENTABLE: &str = "provider repository page limit is unrepresentable";
 
 fn repository_key(id: &RecordId) -> RecordKey {
     RecordKey::new().text(id.as_str())
@@ -60,7 +58,7 @@ pub(crate) fn stage_upsert(
     if !account_recorded {
         return Err(Error::RecordNotFound {
             table: PROVIDER_ACCOUNT_TABLE,
-            detail: ACCOUNT_NOT_RECORDED.to_owned(),
+            detail: copy::ACCOUNT_NOT_RECORDED_STORE.to_owned(),
         });
     }
     let prior = find_history(snapshot, &record.id)?;
@@ -150,7 +148,7 @@ pub(crate) fn stage_supersede(
         find_history(snapshot, id)?.filter(|history| !history.superseded).ok_or_else(|| {
             Error::RecordNotFound {
                 table: PROVIDER_REPOSITORY_TABLE,
-                detail: SUPERSEDE_TARGET_NOT_FOUND.to_owned(),
+                detail: copy::SUPERSEDE_TARGET_NOT_FOUND.to_owned(),
             }
         })?;
     stage_release(writes, &active.repository)?;
@@ -189,7 +187,7 @@ pub fn list_for_account(
     provider_account_id: &RecordId,
 ) -> Result<ProviderRepositoryListing> {
     let page_rows = usize::try_from(PROVIDER_REPOSITORY_LIST_LIMIT)
-        .map_err(|_| Error::Validation { reason: PAGE_LIMIT_UNREPRESENTABLE.to_owned() })?;
+        .map_err(|_| Error::Validation { reason: copy::PAGE_LIMIT_UNREPRESENTABLE_3.to_owned() })?;
     let mut repositories = all_for_account(snapshot, provider_account_id)?;
     repositories.sort_by(|left, right| {
         (&left.display_name, &left.id).cmp(&(&right.display_name, &right.id))

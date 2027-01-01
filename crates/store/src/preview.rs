@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::Path;
+use text_sources::copy;
 
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
@@ -26,12 +27,6 @@ use crate::{CommitOid, RecordId};
 pub const PREVIEW_LOG_CAPACITY_BYTES: usize = 1024 * 1024;
 
 const SESSION_OPERATION: &str = "preview_session";
-const INVALID_RECORD: &str = "invalid preview record";
-const INVALID_INPUT: &str = "invalid preview input";
-const CONFIGURATION_UNAPPROVED: &str =
-    "approve the preview configuration before the hosts it wants to reach";
-const SESSION_MISSING: &str = "preview session is unavailable";
-const REVISION_STALE: &str = "preview revision is no longer current";
 const MAX_PREVIEW_JSON_BYTES: usize = 64 * 1024;
 const MAX_PREVIEW_LAYERS_JSON_BYTES: usize =
     MAX_PREVIEW_JSON_BYTES * (MAX_CONFIGURATION_LAYERS + 1);
@@ -143,19 +138,19 @@ struct LoadedSettings {
 }
 
 fn invalid_input() -> Error {
-    Error::Validation { reason: INVALID_INPUT.to_owned() }
+    Error::Validation { reason: copy::INVALID_INPUT_STORE.to_owned() }
 }
 
 fn configuration_unapproved() -> Error {
-    Error::Validation { reason: CONFIGURATION_UNAPPROVED.to_owned() }
+    Error::Validation { reason: copy::CONFIGURATION_UNAPPROVED.to_owned() }
 }
 
 fn session_missing() -> Error {
-    Error::Validation { reason: SESSION_MISSING.to_owned() }
+    Error::Validation { reason: copy::SESSION_MISSING.to_owned() }
 }
 
 fn corrupt(table: &str) -> Error {
-    store_failure(SESSION_OPERATION, table, INVALID_RECORD)
+    store_failure(SESSION_OPERATION, table, copy::INVALID_RECORD_STORE)
 }
 
 fn valid_identity(identity: &PreviewIdentity) -> Result<()> {
@@ -891,7 +886,7 @@ impl SqlStore {
         if phase == PreviewPhase::Starting
             && self.pull_request_is_current(&identity)? == Some(false)
         {
-            return Err(Error::Validation { reason: REVISION_STALE.to_owned() });
+            return Err(Error::Validation { reason: copy::REVISION_STALE.to_owned() });
         }
         self.mutate_session(&identity, |_, stored| {
             if stored.generation != generation {

@@ -1,6 +1,7 @@
 use shared_errors::{Error, Result};
 use shared_types::agent_runtime::{AgentRunId, validate_repository_id};
 use shared_types::repository_insights::AgentRunUsage;
+use text_sources::copy;
 
 use crate::agent_records::StoredAgentRunUsage;
 use crate::engine::{AGENT_RUN_USAGE, AGENT_RUNS, RecordKey, RecordVersion, Snapshot};
@@ -10,10 +11,9 @@ use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 const RECORD: &str = "record_agent_run_usage";
 const LIST: &str = "list_agent_run_usage";
-const INVALID: &str = "agent run usage is invalid";
 
 fn invalid(operation: &'static str) -> Error {
-    store_failure(operation, AGENT_RUN_USAGE_TABLE, INVALID)
+    store_failure(operation, AGENT_RUN_USAGE_TABLE, copy::INVALID_STORE)
 }
 
 fn to_stored(run_id: &AgentRunId, usage: &AgentRunUsage) -> Result<StoredAgentRunUsage> {

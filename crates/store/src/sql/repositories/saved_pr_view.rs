@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use text_sources::copy;
 
 use shared_errors::{Error, Result, SavedPrViewRejection};
 
@@ -13,8 +14,6 @@ use crate::sql::limits::SAVED_PR_VIEW_LIST_LIMIT;
 use crate::sql::types::RecordId;
 
 const KEY_OWNED_ELSEWHERE: &str = "saved view name is already recorded against another record";
-const ORDER_POSITION_UNREPRESENTABLE: &str = "saved view order position exceeds the stored column";
-const LIST_LIMIT_UNREPRESENTABLE: &str = "saved view page bound is unrepresentable as usize";
 
 fn view_key(id: &RecordId) -> RecordKey {
     RecordKey::new().text(id.as_str())
@@ -66,8 +65,9 @@ fn page(mut views: Vec<StoredSavedPrView>) -> Result<SavedPrViewLoad> {
     views.sort_by(|left, right| {
         left.sort_order.cmp(&right.sort_order).then_with(|| left.id.cmp(&right.id))
     });
-    let limit = usize::try_from(SAVED_PR_VIEW_LIST_LIMIT)
-        .map_err(|_| Error::Validation { reason: LIST_LIMIT_UNREPRESENTABLE.to_string() })?;
+    let limit = usize::try_from(SAVED_PR_VIEW_LIST_LIMIT).map_err(|_| Error::Validation {
+        reason: copy::LIST_LIMIT_UNREPRESENTABLE_4.to_string(),
+    })?;
     let truncated = views.len() > limit;
     views.truncate(limit);
     Ok(collect(truncated, views))
@@ -146,7 +146,7 @@ pub(crate) fn stage_reorder_owned(
     }
     for (position, candidate) in ordered_ids.iter().enumerate() {
         let sort_order = i32::try_from(position).map_err(|_| Error::Validation {
-            reason: ORDER_POSITION_UNREPRESENTABLE.to_string(),
+            reason: copy::ORDER_POSITION_UNREPRESENTABLE.to_string(),
         })?;
         let current =
             owned.iter().find(|view| view.id == *candidate).ok_or_else(|| not_owned(candidate))?;

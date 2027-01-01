@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use text_sources::copy;
 
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentToolingRejection, Error, Result};
@@ -21,7 +22,6 @@ const LIST_OPERATION: &str = "mcp_server_activation_list";
 const APPROVAL_LIST_OPERATION: &str = "mcp_tool_approval_list";
 const APPROVALS_SUBJECT: &str = "mcp_tool_approvals";
 const ACTIVATIONS_SUBJECT: &str = "mcp_server_activations";
-const APPROVAL_SCOPE_MISMATCH: &str = "tool approval scope does not match the configured scope";
 const CORRUPT_RECORD: &str = "agent tooling record is corrupt";
 const EMPTY_SCOPE_KEY: &str = "";
 const NO_APPROVAL_BOUNDARY: u64 = 0;
@@ -211,7 +211,7 @@ fn stage_approval(
     ToolApproval::validate_lookup(repository_identity, approval.configuration_digest())?;
     let (scope, scope_version) = read_scope(snapshot)?;
     if scope != approval.scope() {
-        return Err(Error::Validation { reason: APPROVAL_SCOPE_MISMATCH.to_owned() });
+        return Err(Error::Validation { reason: copy::APPROVAL_SCOPE_MISMATCH.to_owned() });
     }
     let active = read_digest(snapshot, repository_identity)?;
     let (digest, digest_version) = match active {

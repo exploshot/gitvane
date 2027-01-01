@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use text_sources::copy;
 
 use jiff::tz::TimeZone;
 use serde::de::DeserializeOwned;
@@ -34,7 +35,6 @@ const QUESTION_ENTITY: &str = "multiplan_question";
 const DEPENDENCY_ENTITY: &str = "multiplan_dependency";
 const ENTITY_ID_TAKEN: &str = "row violates a uniqueness constraint";
 const SAVE: &str = "save_multiplan";
-const INVALID: &str = "multiplan record is invalid";
 const MAX_ID_BYTES: usize = 256;
 const MAX_TEXT_BYTES: usize = 65_536;
 const MAX_MULTIPLAN_ENTRIES: usize = 4_096;
@@ -155,7 +155,7 @@ pub(crate) struct BuildWindowRow {
 }
 
 fn invalid() -> Error {
-    Error::Validation { reason: INVALID.to_owned() }
+    Error::Validation { reason: copy::INVALID_3.to_owned() }
 }
 
 fn rejected(reason: MultiplanRejection) -> Error {

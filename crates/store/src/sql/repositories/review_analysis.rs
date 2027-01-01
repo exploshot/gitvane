@@ -2,6 +2,7 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::mem::size_of;
 use std::sync::Arc;
+use text_sources::copy;
 
 use shared_errors::{Error, Result, ReviewRepositoryRejection};
 use shared_types::provider::ProviderKind;
@@ -35,18 +36,10 @@ use crate::sql::review_analysis_records::{
 };
 use crate::sql::types::{CommitOid, RecordId, StoredProviderKind, column_labels};
 
-const PUBLICATION_MANIFEST_MISSING: &str = "review analysis publication manifest is missing";
 const FILE_NODE_KIND: &str = "file";
 const SECTION_NODE_KIND: &str = "section";
 const SECTION_NODE_SEPARATOR: char = ':';
-const STALE_COMPARISON: &str = "review analysis comparison capture is stale";
-const UNKNOWN_OWNERSHIP: &str = "review analysis scope does not name an owned pull request";
-const MISSING_PUBLICATION_STATE: &str = "review publication state does not exist";
-const PUBLICATION_GENERATION_OVERFLOW: &str = "review publication generation overflowed";
-const PUBLICATION_EPOCH_OVERFLOW: &str = "review publication lifetime epoch overflowed";
-const PROJECTION_GENERATION_OVERFLOW: &str = "review publication projection generation overflowed";
 const INVALID_CAPTURE: &str = "review analysis comparison capture is invalid";
-const INVALID_PROVENANCE: &str = "review analysis provenance is invalid";
 const RETENTION_DAYS: i64 = 90;
 const INVALID_RETENTION_DAYS: i64 = 7;
 const SECONDS_PER_DAY: i64 = 86_400;
@@ -397,16 +390,16 @@ fn resolve_publication_selector(
     let account_id = RecordId::parse(&selector.provider_account_id)?;
     let repository_id = RecordId::parse(&selector.provider_repository_id)?;
     let pull_request_id = RecordId::parse(&selector.pull_request_id)?;
-    let account =
-        account_store::find(snapshot, &account_id)?.ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
+    let account = account_store::find(snapshot, &account_id)?
+        .ok_or_else(|| invalid(copy::UNKNOWN_OWNERSHIP))?;
     let repository = repository_store::find(snapshot, &repository_id)?
-        .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
+        .ok_or_else(|| invalid(copy::UNKNOWN_OWNERSHIP))?;
     let pull_request = pull_request_store::find(snapshot, &pull_request_id)?
-        .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
+        .ok_or_else(|| invalid(copy::UNKNOWN_OWNERSHIP))?;
     if repository.provider_account_id != account_id
         || pull_request.provider_repository_id != repository_id
     {
-        return Err(invalid(UNKNOWN_OWNERSHIP));
+        return Err(invalid(copy::UNKNOWN_OWNERSHIP));
     }
     Ok(OwnedPullRequest {
         account_id,
@@ -428,7 +421,7 @@ fn resolve_scope(snapshot: &Snapshot, scope: &ReviewAnalysisScope) -> Result<Own
     };
     let owned = resolve_publication_selector(snapshot, &selector)?;
     if owned.provider_kind != provider_kind(scope.provider_kind) || owned.head_oid != head_oid {
-        return Err(invalid(UNKNOWN_OWNERSHIP));
+        return Err(invalid(copy::UNKNOWN_OWNERSHIP));
     }
     Ok(OwnedScope {
         account_id: owned.account_id,
@@ -521,7 +514,7 @@ fn decode_manifest(
             != manifest.pending_stack_ids.as_slice()
         || manifest.complete && !manifest.pending_stack_ids.is_empty()
     {
-        return Err(invalid(INVALID_PROVENANCE));
+        return Err(invalid(copy::INVALID_PROVENANCE));
     }
     Ok(manifest)
 }
@@ -583,7 +576,7 @@ fn publication_state(
     snapshot
         .get(&REVIEW_PUBLICATION_STATES, &pull_request_key(pull_request_id))?
         .map(|record| record.value)
-        .ok_or_else(|| invalid(MISSING_PUBLICATION_STATE))
+        .ok_or_else(|| invalid(copy::MISSING_PUBLICATION_STATE))
 }
 
 struct ReviewAggregate {
@@ -621,12 +614,12 @@ impl ReviewAggregate {
     }
 
     fn state(&self) -> Result<StoredReviewPublicationState> {
-        self.state.ok_or_else(|| invalid(MISSING_PUBLICATION_STATE))
+        self.state.ok_or_else(|| invalid(copy::MISSING_PUBLICATION_STATE))
     }
 
     fn state_mut(&mut self) -> Result<&mut StoredReviewPublicationState> {
         self.state_dirty = true;
-        self.state.as_mut().ok_or_else(|| invalid(MISSING_PUBLICATION_STATE))
+        self.state.as_mut().ok_or_else(|| invalid(copy::MISSING_PUBLICATION_STATE))
     }
 
     fn register_inserted(&mut self) -> Result<()> {
@@ -636,11 +629,11 @@ impl ReviewAggregate {
                 lifetime_epoch: current
                     .lifetime_epoch
                     .checked_add(1)
-                    .ok_or_else(|| invalid(PUBLICATION_EPOCH_OVERFLOW))?,
+                    .ok_or_else(|| invalid(copy::PUBLICATION_EPOCH_OVERFLOW))?,
                 publication_generation: current
                     .publication_generation
                     .checked_add(1)
-                    .ok_or_else(|| invalid(PUBLICATION_GENERATION_OVERFLOW))?,
+                    .ok_or_else(|| invalid(copy::PUBLICATION_GENERATION_OVERFLOW))?,
                 projection_generation: current.projection_generation,
             },
             None => StoredReviewPublicationState {
@@ -655,12 +648,12 @@ impl ReviewAggregate {
     fn advance_generation(&mut self, expected_projection_generation: i64) -> Result<()> {
         let state = self.state_mut()?;
         if state.projection_generation != expected_projection_generation {
-            return Err(invalid(STALE_COMPARISON));
+            return Err(invalid(copy::STALE_COMPARISON));
         }
         state.publication_generation = state
             .publication_generation
             .checked_add(1)
-            .ok_or_else(|| invalid(PUBLICATION_GENERATION_OVERFLOW))?;
+            .ok_or_else(|| invalid(copy::PUBLICATION_GENERATION_OVERFLOW))?;
         Ok(())
     }
 
@@ -669,7 +662,7 @@ impl ReviewAggregate {
         state.projection_generation = state
             .projection_generation
             .checked_add(1)
-            .ok_or_else(|| invalid(PROJECTION_GENERATION_OVERFLOW))?;
+            .ok_or_else(|| invalid(copy::PROJECTION_GENERATION_OVERFLOW))?;
         self.comparison = Some(comparison);
         self.comparison_dirty = true;
         Ok(())
@@ -728,7 +721,9 @@ impl ReviewAggregate {
 
     fn analysis_mut(&mut self, analysis_id: &str) -> Result<&mut StoredReviewAnalysis> {
         self.dirty.insert(analysis_id.to_owned());
-        self.analyses.get_mut(analysis_id).ok_or_else(|| invalid(PUBLICATION_MANIFEST_MISSING))
+        self.analyses
+            .get_mut(analysis_id)
+            .ok_or_else(|| invalid(copy::PUBLICATION_MANIFEST_MISSING))
     }
 
     fn insert_analysis(&mut self, analysis: StoredReviewAnalysis) {
@@ -748,7 +743,7 @@ impl ReviewAggregate {
                     && row.generation == generation
             })
             .cloned()
-            .ok_or_else(|| invalid(PUBLICATION_MANIFEST_MISSING))
+            .ok_or_else(|| invalid(copy::PUBLICATION_MANIFEST_MISSING))
     }
 
     fn finish(mut self, writes: &mut WriteSet) -> Result<()> {
@@ -756,7 +751,7 @@ impl ReviewAggregate {
             let analysis = self
                 .analyses
                 .get(analysis_id)
-                .ok_or_else(|| invalid(PUBLICATION_MANIFEST_MISSING))?;
+                .ok_or_else(|| invalid(copy::PUBLICATION_MANIFEST_MISSING))?;
             writes.put(
                 &REVIEW_ANALYSES,
                 &analysis_key(&self.pull_request_id, analysis_id),
@@ -861,12 +856,12 @@ fn validate_capture_ownership(
     let values = capture_values(capture)?;
     let (target_repository_id, _, head_oid, effective_base_oid) = &values;
     if head_oid != &owned.head_oid || effective_base_oid != &owned.base_oid {
-        return Err(invalid(STALE_COMPARISON));
+        return Err(invalid(copy::STALE_COMPARISON));
     }
     let target_repository = repository_store::find(snapshot, target_repository_id)?
-        .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
+        .ok_or_else(|| invalid(copy::UNKNOWN_OWNERSHIP))?;
     if target_repository.provider_account_id != owned.account_id {
-        return Err(invalid(UNKNOWN_OWNERSHIP));
+        return Err(invalid(copy::UNKNOWN_OWNERSHIP));
     }
     Ok(values)
 }
@@ -1085,12 +1080,12 @@ pub(crate) fn publish_review_analysis(
         let mut aggregate = ReviewAggregate::load(snapshot, &owned.pull_request_id)?;
         let state = aggregate.state()?;
         if !baseline_matches(baseline, &owned, &state) {
-            return Err(invalid(STALE_COMPARISON));
+            return Err(invalid(copy::STALE_COMPARISON));
         }
         let next_projection_generation = state
             .projection_generation
             .checked_add(1)
-            .ok_or_else(|| invalid(PROJECTION_GENERATION_OVERFLOW))?;
+            .ok_or_else(|| invalid(copy::PROJECTION_GENERATION_OVERFLOW))?;
         stage_replace_comparison(snapshot, &mut aggregate, &owned, capture)?;
         stage_save(
             snapshot,
@@ -1126,7 +1121,7 @@ pub(crate) fn begin_review_analysis_publication(
         let mut aggregate = ReviewAggregate::load(snapshot, &owned.pull_request_id)?;
         let state = aggregate.state()?;
         if !baseline_matches(baseline, &owned, &state) {
-            return Err(invalid(STALE_COMPARISON));
+            return Err(invalid(copy::STALE_COMPARISON));
         }
         let generation = stage_save(
             snapshot,
@@ -1297,7 +1292,7 @@ fn fetch_review_analysis_header(
         || row.reconciliation_digest != comparison.reconciliation_digest
         || row.candidate_metadata != comparison.candidate_metadata
     {
-        return Err(invalid(INVALID_PROVENANCE));
+        return Err(invalid(copy::INVALID_PROVENANCE));
     }
     shared_types::validate_id(&row.generation, "review analysis generation")?;
     Ok(Some(row))
@@ -1431,7 +1426,7 @@ pub(crate) fn load_review_node_expansions(
 
 fn require_account(snapshot: &Snapshot, provider_account_id: &str) -> Result<RecordId> {
     let account_id = RecordId::parse(provider_account_id)?;
-    account_store::find(snapshot, &account_id)?.ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
+    account_store::find(snapshot, &account_id)?.ok_or_else(|| invalid(copy::UNKNOWN_OWNERSHIP))?;
     Ok(account_id)
 }
 
@@ -1576,7 +1571,7 @@ fn set_review_nodes_in_scope(
 ) -> Result<()> {
     engine.update(|snapshot, writes| {
         let stored = fetch_review_analysis_header(snapshot, scope)?
-            .ok_or_else(|| invalid(STALE_COMPARISON))?;
+            .ok_or_else(|| invalid(copy::STALE_COMPARISON))?;
         for node_id in node_ids {
             stage_node_expansion(snapshot, writes, stored.id.as_str(), node_id, expanded)?;
         }

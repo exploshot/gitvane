@@ -3,6 +3,7 @@ use shared_types::outbox::{
     OutboxAnchorResolution, OutboxConflictReason, OutboxEnqueue, OutboxEntry, OutboxOperation,
     OutboxState,
 };
+use text_sources::copy;
 
 use crate::SqlStore;
 use crate::engine::{
@@ -20,13 +21,6 @@ use crate::sql::{
 
 pub const OUTBOX_TABLE: &str = "outbox_operations";
 pub const OUTBOX_PER_PULL_REQUEST_LIMIT: usize = 1_000;
-const EMPTY_FIELD: &str = "outbox pull request id, idempotency key and expected head must be set";
-const LEGACY_KIND_ENQUEUE: &str = "review drafts enter the outbox through the draft store";
-const LEGACY_SUBMISSION_START: &str =
-    "review draft submission starts through the draft store, which reads the provider clock";
-const LIMIT_REACHED: &str = "outbox holds too many operations for this pull request";
-const UNKNOWN_OPERATION: &str = "no outbox operation carries this idempotency key";
-const HEAD_DISAGREES: &str = "outbox expected head disagrees with the operation's expected head";
 const CODEC_ENCODE: &str = "encode";
 const CODEC_DECODE: &str = "decode";
 
@@ -48,7 +42,7 @@ fn sequence_key(pull_request_id: &str, idempotency_key: &str) -> RecordKey {
 
 fn require_set(fields: &[&str]) -> Result<()> {
     if fields.iter().any(|field| field.is_empty()) {
-        return Err(Error::Validation { reason: EMPTY_FIELD.to_owned() });
+        return Err(Error::Validation { reason: copy::EMPTY_FIELD.to_owned() });
     }
     Ok(())
 }
@@ -86,7 +80,7 @@ fn finished_operation(idempotency_key: &str) -> Error {
 }
 
 fn unknown_operation() -> Error {
-    Error::RecordNotFound { table: OUTBOX_TABLE, detail: UNKNOWN_OPERATION.to_owned() }
+    Error::RecordNotFound { table: OUTBOX_TABLE, detail: copy::UNKNOWN_OPERATION.to_owned() }
 }
 
 const CONFLICT_STATE_LABEL: &str = "Conflict";
@@ -120,7 +114,7 @@ fn require_allowed_transition(from: OutboxState, to: OutboxState) -> Result<()> 
 fn require_consistent_head(enqueue: &OutboxEnqueue) -> Result<()> {
     match enqueue.operation.embedded_expected_head() {
         Some(embedded) if embedded != enqueue.expected_head => {
-            Err(Error::Validation { reason: HEAD_DISAGREES.to_owned() })
+            Err(Error::Validation { reason: copy::HEAD_DISAGREES.to_owned() })
         }
         Some(_) | None => Ok(()),
     }
@@ -175,7 +169,7 @@ fn transition_legacy_draft(
     }
     require_transition(idempotency_key, draft.state, expected, next)?;
     if (expected, next) == (OutboxState::Queued, OutboxState::Sending) {
-        return Err(Error::Validation { reason: LEGACY_SUBMISSION_START.to_owned() });
+        return Err(Error::Validation { reason: copy::LEGACY_SUBMISSION_START.to_owned() });
     }
     stage_review_draft_transition(snapshot, writes, &id, expected, next, transitioned_at)?;
     let transitioned = ReviewDraftRecord { state: next, updated_at: transitioned_at, ..draft };
@@ -191,7 +185,7 @@ impl SqlStore {
     ) -> Result<OutboxEntry> {
         require_set(&[&pull_request_id, &enqueue.idempotency_key, &enqueue.expected_head])?;
         if matches!(enqueue.operation, OutboxOperation::ReviewDraft { .. }) {
-            return Err(Error::Validation { reason: LEGACY_KIND_ENQUEUE.to_owned() });
+            return Err(Error::Validation { reason: copy::LEGACY_KIND_ENQUEUE.to_owned() });
         }
         require_consistent_head(&enqueue)?;
         self.durable().update(|snapshot, writes| {
@@ -216,7 +210,7 @@ impl SqlStore {
                 });
             }
             if live_count(snapshot, &pull_request_id)? >= OUTBOX_PER_PULL_REQUEST_LIMIT {
-                return Err(Error::Validation { reason: LIMIT_REACHED.to_owned() });
+                return Err(Error::Validation { reason: copy::OUTBOX_LIMIT_REACHED.to_owned() });
             }
             let counter = snapshot
                 .get(&OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY, &counter_key(&pull_request_id))?;
@@ -224,9 +218,9 @@ impl SqlStore {
                 Some(record) => (record.value, record.version),
                 None => (0, RecordVersion::ABSENT),
             };
-            let following = sequence
-                .checked_add(1)
-                .ok_or_else(|| Error::Validation { reason: LIMIT_REACHED.to_owned() })?;
+            let following = sequence.checked_add(1).ok_or_else(|| Error::Validation {
+                reason: copy::OUTBOX_LIMIT_REACHED.to_owned(),
+            })?;
             let entry = OutboxEntry {
                 pull_request_id: pull_request_id.clone(),
                 idempotency_key: enqueue.idempotency_key.clone(),

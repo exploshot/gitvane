@@ -1,4 +1,5 @@
 use shared_errors::{Error, Result};
+use text_sources::copy;
 
 use crate::LocalDirectoryPath;
 use crate::engine::{
@@ -9,7 +10,6 @@ use crate::sql::store as queries;
 use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 const PEER_ENTROPY_FAILED: &str = "team document peer id generation failed";
-const NEGATIVE_PULL_REQUEST_NUMBER: &str = "cached pull request number is negative";
 
 fn key(repository: &str, document: &str) -> RecordKey {
     RecordKey::new().text(repository).text(document)
@@ -70,11 +70,9 @@ pub fn linked_pull_requests(
     };
     let mut numbers = Vec::new();
     for (_, number) in queries::list_pull_request_identities(&snapshot, &repository.id)? {
-        numbers.push(
-            u64::try_from(number).map_err(|_| Error::Validation {
-                reason: NEGATIVE_PULL_REQUEST_NUMBER.to_owned(),
-            })?,
-        );
+        numbers.push(u64::try_from(number).map_err(|_| Error::Validation {
+            reason: copy::NEGATIVE_PULL_REQUEST_NUMBER.to_owned(),
+        })?);
     }
     let prefix = repository_prefix(repository.id.as_str());
     for (_, record) in snapshot.scan_prefix(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &prefix)? {

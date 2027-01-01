@@ -11,7 +11,7 @@ path = "src/lib.rs"
 test = false
 
 [build-dependencies]
-shared-errors = { workspace = true }
+text-sources = { workspace = true }
 
 [features]
 gpui = ["dep:gpui"]
@@ -20,6 +20,7 @@ gpui = ["dep:gpui"]
 gpui = { workspace = true, optional = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
+text-sources = { workspace = true }
 
 [[test]]
 name = "texts_integration"

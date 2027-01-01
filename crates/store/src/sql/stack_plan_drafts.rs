@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use text_sources::copy;
 
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
@@ -9,10 +10,6 @@ use crate::sql::limits::STACK_MAX_NODES;
 use crate::sql::records::{MAX_TEXT_FIELD_BYTES, validate_text_field};
 
 const MAX_COMMITS_PER_LAYER: usize = 256;
-const NO_LAYERS: &str = "stack plan draft has no layers";
-const TOO_MANY_LAYERS: &str = "stack plan draft has too many layers";
-const TOO_MANY_COMMITS: &str = "stack plan layer has too many commits";
-const DUPLICATE_LAYER_ID: &str = "stack plan draft repeats a layer id";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StackPlanLayerSource {
@@ -48,7 +45,7 @@ impl StackPlanLayerSource {
             Self::Existing { branch } => validate_draft_text(branch),
             Self::Commits { oids } => {
                 if oids.len() > MAX_COMMITS_PER_LAYER {
-                    return Err(Error::Validation { reason: TOO_MANY_COMMITS.to_owned() });
+                    return Err(Error::Validation { reason: copy::TOO_MANY_COMMITS.to_owned() });
                 }
                 oids.iter().try_for_each(|oid| validate_draft_text(oid))
             }
@@ -61,15 +58,15 @@ impl StackPlanDraft {
     fn validated(&self) -> Result<()> {
         validate_draft_text(&self.display_name)?;
         if self.layers.is_empty() {
-            return Err(Error::Validation { reason: NO_LAYERS.to_owned() });
+            return Err(Error::Validation { reason: copy::NO_LAYERS.to_owned() });
         }
         if self.layers.len() > STACK_MAX_NODES {
-            return Err(Error::Validation { reason: TOO_MANY_LAYERS.to_owned() });
+            return Err(Error::Validation { reason: copy::TOO_MANY_LAYERS.to_owned() });
         }
         let mut seen_ids = HashSet::with_capacity(self.layers.len());
         for layer in &self.layers {
             if !seen_ids.insert(layer.id) {
-                return Err(Error::Validation { reason: DUPLICATE_LAYER_ID.to_owned() });
+                return Err(Error::Validation { reason: copy::DUPLICATE_LAYER_ID.to_owned() });
             }
             validate_draft_text(&layer.branch_name)?;
             validate_draft_text(&layer.title)?;

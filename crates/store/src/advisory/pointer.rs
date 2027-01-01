@@ -1,17 +1,18 @@
 use sha2::{Digest, Sha256};
 use shared_errors::Result;
 use shared_types::{DEPENDENCY_ECOSYSTEMS, Ecosystem};
+use text_sources::copy;
 
 use super::records::AdvisoryPointerRecord;
-use super::{AdvisoryStore, INVALID_STATE, invalid, queries};
+use super::{AdvisoryStore, invalid, queries};
 use crate::engine::{ADVISORY_POINTER, RecordKey, Snapshot};
 
-const POINTER_MISMATCH: &str = "published pointer does not match committed corpus provenance";
 const POINTER_IDENTITY_DOMAIN: &[u8] = b"gitvane-advisory-pointer-v1";
 
 impl AdvisoryStore {
     pub fn update_pointer(&mut self, now_millis: i64) -> Result<()> {
-        let corpus_path = self.path.to_str().ok_or_else(|| invalid(INVALID_STATE))?.to_string();
+        let corpus_path =
+            self.path.to_str().ok_or_else(|| invalid(copy::INVALID_STATE_STORE))?.to_string();
         self.engine.update(|snapshot, writes| {
             super::status::read_status(snapshot, self.budget_bytes, now_millis)?;
             let (revision, fetched_at) = corpus_identity(snapshot)?;
@@ -53,11 +54,11 @@ pub(super) fn corpus_identity_for_ecosystems(
 pub(super) fn validate_pointer(snapshot: &Snapshot) -> Result<()> {
     let row = snapshot
         .get(&ADVISORY_POINTER, &RecordKey::new())?
-        .ok_or_else(|| invalid(POINTER_MISMATCH))?
+        .ok_or_else(|| invalid(copy::POINTER_MISMATCH))?
         .value;
     let (revision, fetched_at) = corpus_identity(snapshot)?;
     if row.revision != revision || row.fetched_at != fetched_at {
-        return Err(invalid(POINTER_MISMATCH));
+        return Err(invalid(copy::POINTER_MISMATCH));
     }
     Ok(())
 }

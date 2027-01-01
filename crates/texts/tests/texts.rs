@@ -12,7 +12,8 @@ use texts::{
     Entry, Label, Language, Text, generate, outcomes, parse, sentences, set_language, words,
 };
 
-const LOCALE_ROOTS: [&str; 3] = ["locales", "../cli/locales", "../gitvane-gpui/locales"];
+const LOCALE_ROOTS: [&str; 4] =
+    ["locales", "locales/core", "../cli/locales", "../gitvane-gpui/locales"];
 const NOTES_FILE: &str = "locales/errors/de.ftl";
 const WORD_FILES: [&str; 2] = ["locales/words/de.ftl", "locales/words/en.ftl"];
 const FEWEST_NOTES: usize = 800;

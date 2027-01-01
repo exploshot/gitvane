@@ -2,6 +2,7 @@ use shared_errors::{Error, Result};
 use shared_types::pull_request_snapshot::{
     PullRequestSnapshotKey, PullRequestSnapshotManifest, SnapshotResource, SnapshotResourceState,
 };
+use text_sources::copy;
 
 use crate::SqlStore;
 use crate::engine::{
@@ -20,8 +21,6 @@ pub enum SnapshotEvictionOutcome {
 
 pub const PULL_REQUEST_SNAPSHOT_TABLE: &str = "pull_request_snapshot_manifests";
 const NEGATIVE_PINNED_AT: &str = "pinned_at must not be negative";
-const NOT_CACHED: &str = "pull request snapshot is not cached";
-const EMPTY_REPOSITORY: &str = "provider repository id must not be empty";
 
 pub(crate) fn body_keyspaces() -> [&'static Keyspace<String>; 4] {
     [
@@ -52,7 +51,7 @@ pub(crate) fn pinned_manifest(
         snapshot.get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &manifest_key(key))?.ok_or_else(|| {
             Error::RecordNotFound {
                 table: PULL_REQUEST_SNAPSHOT_TABLE,
-                detail: NOT_CACHED.to_owned(),
+                detail: copy::SNAPSHOT_NOT_CACHED.to_owned(),
             }
         })?;
     if existing.value.head_oid != expected_head {
@@ -70,7 +69,7 @@ pub(crate) fn manifest_key(key: &PullRequestSnapshotKey) -> RecordKey {
 
 pub(crate) fn require_repository(provider_repository_id: &str) -> Result<()> {
     if provider_repository_id.is_empty() {
-        return Err(Error::Validation { reason: EMPTY_REPOSITORY.to_owned() });
+        return Err(Error::Validation { reason: copy::EMPTY_REPOSITORY.to_owned() });
     }
     Ok(())
 }
@@ -154,7 +153,7 @@ impl SqlStore {
                 .get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &record_key)?
                 .ok_or_else(|| Error::RecordNotFound {
                     table: PULL_REQUEST_SNAPSHOT_TABLE,
-                    detail: NOT_CACHED.to_owned(),
+                    detail: copy::SNAPSHOT_NOT_CACHED.to_owned(),
                 })?;
             let mut manifest = existing.value;
             change(&mut manifest);

@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use text_sources::copy;
 
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -32,19 +33,15 @@ use crate::sql::types::{
 
 pub const FIRST_INBOX_SWEEP_GENERATION: i64 = 1;
 
-const NEGATIVE_TIMESTAMP: &str = "inbox timestamp must not be negative";
 const NON_POSITIVE_GENERATION: &str = "inbox sweep generation must be positive";
-const GENERATION_OVERFLOW: &str = "inbox sweep generation counter overflow";
 const PAGE_SIZE_EXCEEDED: &str = "inbox page size exceeds limit";
 const DUPLICATE_IN_PAGE: &str = "duplicate pull request natural key in inbox page";
-const SWEEP_NOT_BEGUN: &str = "inbox sweep was not begun";
 const GENERATION_MISMATCH: &str = "inbox sweep generation fence mismatch";
 const SWEEP_NOT_PARTIAL: &str = "inbox sweep is no longer accepting pages";
 const LIMIT_OUT_OF_RANGE: &str = "inbox list limit is out of range";
 const TOO_MANY_ACCOUNTS: &str = "inbox account scope exceeds limit";
 const ENTRY_MISSING: &str = "inbox row has no membership entry for its account";
 const ACCOUNT_MISSING: &str = "inbox row has no provider account";
-const LIMIT_UNREPRESENTABLE: &str = "inbox list limit is unrepresentable as usize";
 const RECENT_SCOPE_KEY_SUFFIX: &str = "/recent";
 const BUCKETS: [PullRequestInboxBucket; 2] =
     [PullRequestInboxBucket::Authored, PullRequestInboxBucket::ReviewRequested];
@@ -254,7 +251,12 @@ fn stage_state(
 
 fn require_non_negative(timestamp: i64) -> Result<()> {
     if timestamp < 0 {
-        return Err(Error::Validation { reason: format!("{NEGATIVE_TIMESTAMP}: {timestamp}") });
+        return Err(Error::Validation {
+            reason: format!(
+                "{NEGATIVE_TIMESTAMP}: {timestamp}",
+                NEGATIVE_TIMESTAMP = copy::NEGATIVE_TIMESTAMP_STORE
+            ),
+        });
     }
     Ok(())
 }
@@ -296,7 +298,7 @@ fn validate_page(items: &[PullRequestInboxObservation]) -> Result<()> {
 
 fn fence(snapshot: &Snapshot, sweep: &PullRequestInboxSweep) -> Result<PullRequestInboxState> {
     let current = find_state(snapshot, &sweep.provider_account_id, sweep.bucket, sweep.scope)?
-        .ok_or_else(|| Error::Validation { reason: SWEEP_NOT_BEGUN.to_string() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::SWEEP_NOT_BEGUN.to_string() })?;
     if current.sweep_generation != sweep.generation {
         return Err(Error::Validation {
             reason: format!(
@@ -333,10 +335,9 @@ pub(crate) fn begin_pull_request_inbox_sweep(
         let existing = find_state(snapshot, provider_account_id, bucket, scope)?;
         let (generation, last_complete_at, previous_status, previous_failure) = match existing {
             Some(current) => (
-                current
-                    .sweep_generation
-                    .checked_add(1)
-                    .ok_or_else(|| Error::Validation { reason: GENERATION_OVERFLOW.to_string() })?,
+                current.sweep_generation.checked_add(1).ok_or_else(|| Error::Validation {
+                    reason: copy::GENERATION_OVERFLOW.to_string(),
+                })?,
                 current.last_complete_at,
                 Some(current.status),
                 current.failure,
@@ -774,7 +775,7 @@ pub fn list_pull_request_inbox(
         });
     }
     let page = usize::try_from(limit)
-        .map_err(|_| Error::Validation { reason: LIMIT_UNREPRESENTABLE.to_string() })?;
+        .map_err(|_| Error::Validation { reason: copy::LIMIT_UNREPRESENTABLE.to_string() })?;
     let mut identities: BTreeMap<RecordId, AccountIdentity> = BTreeMap::new();
     for account in &accounts {
         if let Some(record) = provider_account::find(snapshot, account)? {

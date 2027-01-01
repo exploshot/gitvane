@@ -1,5 +1,6 @@
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
+use text_sources::copy;
 
 use half::f16;
 use serde::{Deserialize, Serialize};
@@ -16,7 +17,6 @@ pub const CODE_EMBEDDING_MODEL_BUDGET_BYTES: u64 = 64 * 1024 * 1024;
 pub const CODE_EMBEDDING_RESIDENT_MODELS: usize = 2;
 const SHARDS: u32 = 256;
 const ROW_OVERHEAD_BYTES: u64 = 80;
-const INVALID_VECTOR: &str = "code embedding vector does not fit its model";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EmbeddingModel {
@@ -43,7 +43,7 @@ impl EmbeddingModel {
         let fits = u32::try_from(vector.len()).is_ok_and(|length| length == self.dimensions)
             && vector.iter().all(|value| value.is_finite());
         if !fits {
-            return Err(Error::Validation { reason: INVALID_VECTOR.to_owned() });
+            return Err(Error::Validation { reason: copy::INVALID_VECTOR.to_owned() });
         }
         Ok(())
     }

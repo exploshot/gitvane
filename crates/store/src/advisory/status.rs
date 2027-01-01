@@ -3,10 +3,9 @@ use shared_types::{
     AdvisoryCorpusStatus, AdvisoryFreshness, AdvisoryProvenance, AdvisorySourceKind,
     DEPENDENCY_ECOSYSTEMS, Ecosystem, EcosystemAdvisoryCount,
 };
+use text_sources::copy;
 
-use super::{
-    AdvisoryStore, INVALID_STATE, check_budget, invalid, pointer, queries, read_provenance,
-};
+use super::{AdvisoryStore, check_budget, invalid, pointer, queries, read_provenance};
 use crate::engine::Snapshot;
 
 impl AdvisoryStore {
@@ -39,7 +38,7 @@ pub(super) fn read_status_for_ecosystems(
     ecosystems: &[Ecosystem],
 ) -> Result<AdvisoryCorpusStatus> {
     if now_millis < 0 {
-        return Err(invalid(INVALID_STATE));
+        return Err(invalid(copy::INVALID_STATE_STORE));
     }
     if ecosystems.iter().any(|ecosystem| !DEPENDENCY_ECOSYSTEMS.contains(ecosystem))
         || ecosystems
@@ -47,7 +46,7 @@ pub(super) fn read_status_for_ecosystems(
             .enumerate()
             .any(|(index, ecosystem)| ecosystems[..index].contains(ecosystem))
     {
-        return Err(invalid(INVALID_STATE));
+        return Err(invalid(copy::INVALID_STATE_STORE));
     }
     let sourced: Vec<Ecosystem> =
         ecosystems.iter().copied().filter(|ecosystem| ecosystem.has_public_data()).collect();
@@ -72,9 +71,9 @@ pub(super) fn read_status_for_ecosystems(
         let count =
             queries::provenance(snapshot, *ecosystem)?.map_or(0, |record| record.advisory_count);
         if (count == 0) != (provenance.freshness == AdvisoryFreshness::Absent) {
-            return Err(invalid(INVALID_STATE));
+            return Err(invalid(copy::INVALID_STATE_STORE));
         }
-        total = total.checked_add(count).ok_or_else(|| invalid(INVALID_STATE))?;
+        total = total.checked_add(count).ok_or_else(|| invalid(copy::INVALID_STATE_STORE))?;
         counts_by_ecosystem.push(EcosystemAdvisoryCount { ecosystem: *ecosystem, count });
     }
     let record_count = total;

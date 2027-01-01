@@ -3,6 +3,7 @@ use shared_types::{
     StackProjectedBase, StackProjectedChain, StackProviderBinding, StackSubmissionLayer,
     StackSubmissionRemoteTip,
 };
+use text_sources::copy;
 
 use crate::sql::limits::{
     STACK_FAILURE_DETAIL_MAX_BYTES, STACK_MAX_BINDINGS, STACK_MAX_EDGES,
@@ -16,12 +17,10 @@ use crate::sql::types::{
     StoredStackResolutionTier, StoredStackStepState,
 };
 
-const EMPTY_FIELD: &str = "field must not be empty";
 const OVERSIZED_FIELD: &str = "field exceeds its stored budget";
 const TOO_MANY_NODES: &str = "stack node count exceeds limit";
 const TOO_MANY_EDGES: &str = "stack edge count exceeds limit";
 const TOO_MANY_BINDINGS: &str = "stack provider binding count exceeds limit";
-const TOO_MANY_STEPS: &str = "stack operation step count exceeds limit";
 const TOO_MANY_NATIVE_CHAIN_OVERRIDES: &str = "stack native chain override count exceeds limit";
 const DUPLICATE_BRANCH: &str = "stack node branch name is duplicated";
 const UNKNOWN_FROZEN_BRANCH: &str = "stack frozen branch is not a known node";
@@ -29,30 +28,17 @@ const DUPLICATE_FROZEN_BRANCH: &str = "stack frozen branch is duplicated";
 const UNKNOWN_EDGE_CHILD: &str = "stack edge child branch is not a known node";
 const MULTIPLE_PRIMARY_PARENTS: &str = "stack edge child has more than one primary parent";
 const NO_PRIMARY_PARENT: &str = "stack edge child has no primary parent";
-const SELF_REFERENTIAL_EDGE: &str = "stack edge child and parent must differ";
 const UNKNOWN_NATIVE_CHAIN_OVERRIDE_BRANCH: &str =
     "stack native chain override branch is not a known node";
 const DUPLICATE_NATIVE_CHAIN_OVERRIDE_FORK: &str =
     "stack native chain override fork branch is duplicated";
-const SELF_REFERENTIAL_NATIVE_CHAIN_OVERRIDE: &str =
-    "stack native chain override fork and child must differ";
-const NEGATIVE_TIMESTAMP: &str = "stack timestamp must not be negative";
 const NON_POSITIVE_SCHEMA_VERSION: &str = "stack schema version must be positive";
 const NON_POSITIVE_CHANGE_REQUEST: &str = "change request number must be positive";
-const NON_SEQUENTIAL_ORDINALS: &str =
-    "stack operation step ordinals must continue the journal sequentially";
 const MALFORMED_STEP_ACTION_JSON: &str = "serialized stack step action json is invalid";
 const OVERSIZED_STEP_ACTION_JSON: &str = "serialized stack step action json exceeds byte limit";
 const UNKNOWN_STEP_ACTION_VERSION: &str = "serialized stack step action version is unsupported";
-const STEP_ACTION_VERSION_MISMATCH: &str =
-    "serialized stack step action does not match its recorded version";
-const STEP_ACTION_KIND_MISMATCH: &str = "stack operation kind does not support the step action";
-const STEP_ACTION_BRANCH_MISMATCH: &str =
-    "stack operation step branch does not match the action payload";
 const TOO_MANY_COLLAPSES: &str = "stack merge base collapse count exceeds limit";
 const DUPLICATE_COLLAPSE_BRANCH: &str = "stack merge base collapse branch name is duplicated";
-const RESOLUTION_DETAIL_TIER_MISMATCH: &str =
-    "stack step resolution detail must be recorded exactly for the structural tier";
 
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub enum StackProvenanceRecord {
@@ -155,7 +141,12 @@ pub struct StackWithImport {
 
 fn validate_non_negative_timestamp(value: i64) -> Result<()> {
     if value < 0 {
-        return Err(Error::Validation { reason: format!("{NEGATIVE_TIMESTAMP}: {value}") });
+        return Err(Error::Validation {
+            reason: format!(
+                "{NEGATIVE_TIMESTAMP}: {value}",
+                NEGATIVE_TIMESTAMP = copy::NEGATIVE_TIMESTAMP_5
+            ),
+        });
     }
     Ok(())
 }
@@ -167,7 +158,7 @@ impl StackRecord {
         validate_text_field(&self.trunk_branch, MAX_TEXT_FIELD_BYTES)?;
         if let Some(display_name) = &self.display_name {
             if display_name.trim().is_empty() {
-                return Err(Error::Validation { reason: EMPTY_FIELD.to_string() });
+                return Err(Error::Validation { reason: copy::EMPTY_FIELD_STORE.to_string() });
             }
             validate_text_field(display_name, MAX_TEXT_FIELD_BYTES)?;
         }
@@ -231,7 +222,7 @@ impl StackRecord {
         for edge in &self.edges {
             validate_text_field(&edge.parent_branch, MAX_TEXT_FIELD_BYTES)?;
             if edge.child_branch == edge.parent_branch {
-                return Err(Error::Validation { reason: SELF_REFERENTIAL_EDGE.to_string() });
+                return Err(Error::Validation { reason: copy::SELF_REFERENTIAL_EDGE.to_string() });
             }
             if !seen_branches.contains(edge.child_branch.as_str()) {
                 return Err(Error::Validation {
@@ -276,7 +267,7 @@ impl StackRecord {
             validate_text_field(&override_record.native_child_branch, MAX_TEXT_FIELD_BYTES)?;
             if override_record.fork_branch == override_record.native_child_branch {
                 return Err(Error::Validation {
-                    reason: SELF_REFERENTIAL_NATIVE_CHAIN_OVERRIDE.to_string(),
+                    reason: copy::SELF_REFERENTIAL_NATIVE_CHAIN_OVERRIDE.to_string(),
                 });
             }
             if !seen_branches.contains(override_record.fork_branch.as_str())
@@ -396,7 +387,7 @@ impl StoredStackStepAction {
                 )
         );
         if !kind_matches {
-            return Err(Error::Validation { reason: STEP_ACTION_KIND_MISMATCH.to_string() });
+            return Err(Error::Validation { reason: copy::STEP_ACTION_KIND_MISMATCH.to_string() });
         }
         let branch_matches = match self {
             Self::LeasePush { layer, .. } => step_branch == layer.branch_name.as_str(),
@@ -416,7 +407,9 @@ impl StoredStackStepAction {
             | Self::RecordImport { .. } => true,
         };
         if !branch_matches {
-            return Err(Error::Validation { reason: STEP_ACTION_BRANCH_MISMATCH.to_string() });
+            return Err(Error::Validation {
+                reason: copy::STEP_ACTION_BRANCH_MISMATCH.to_string(),
+            });
         }
         Ok(())
     }
@@ -461,7 +454,7 @@ pub(crate) fn deserialize_step_action(
         Error::Validation { reason: format!("{MALFORMED_STEP_ACTION_JSON}: {error}") }
     })?;
     if action.version() != action_version {
-        return Err(Error::Validation { reason: STEP_ACTION_VERSION_MISMATCH.to_string() });
+        return Err(Error::Validation { reason: copy::STEP_ACTION_VERSION_MISMATCH.to_string() });
     }
     Ok(action)
 }
@@ -558,7 +551,7 @@ impl StackOperationStateRecord {
     pub fn validated(&self) -> Result<()> {
         if let Self::Failed { detail } = self {
             if detail.is_empty() {
-                return Err(Error::Validation { reason: EMPTY_FIELD.to_string() });
+                return Err(Error::Validation { reason: copy::EMPTY_FIELD_STORE.to_string() });
             }
             if detail.len() > STACK_FAILURE_DETAIL_MAX_BYTES {
                 return Err(Error::Validation {
@@ -596,7 +589,9 @@ pub(crate) fn validate_resolution_detail(
 ) -> Result<()> {
     let structural = resolution == Some(StoredStackResolutionTier::Structural);
     if structural != detail.is_some() {
-        return Err(Error::Validation { reason: RESOLUTION_DETAIL_TIER_MISMATCH.to_string() });
+        return Err(Error::Validation {
+            reason: copy::RESOLUTION_DETAIL_TIER_MISMATCH_STORE.to_string(),
+        });
     }
     Ok(())
 }
@@ -633,10 +628,13 @@ pub(crate) fn validate_steps_from(
 ) -> Result<()> {
     let total = existing_steps
         .checked_add(steps.len())
-        .ok_or_else(|| Error::Validation { reason: TOO_MANY_STEPS.to_string() })?;
+        .ok_or_else(|| Error::Validation { reason: copy::TOO_MANY_STEPS.to_string() })?;
     if total > STACK_MAX_STEPS_PER_OPERATION {
         return Err(Error::Validation {
-            reason: format!("{TOO_MANY_STEPS}: {total} exceeds {STACK_MAX_STEPS_PER_OPERATION}"),
+            reason: format!(
+                "{TOO_MANY_STEPS}: {total} exceeds {STACK_MAX_STEPS_PER_OPERATION}",
+                TOO_MANY_STEPS = copy::TOO_MANY_STEPS
+            ),
         });
     }
     for (offset, step) in steps.iter().enumerate() {
@@ -646,9 +644,11 @@ pub(crate) fn validate_steps_from(
         let expected = existing_steps
             .checked_add(offset)
             .and_then(|index| i32::try_from(index).ok())
-            .ok_or_else(|| Error::Validation { reason: NON_SEQUENTIAL_ORDINALS.to_string() })?;
+            .ok_or_else(|| Error::Validation {
+                reason: copy::NON_SEQUENTIAL_ORDINALS.to_string(),
+            })?;
         if step.ordinal != expected {
-            return Err(Error::Validation { reason: NON_SEQUENTIAL_ORDINALS.to_string() });
+            return Err(Error::Validation { reason: copy::NON_SEQUENTIAL_ORDINALS.to_string() });
         }
     }
     Ok(())

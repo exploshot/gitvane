@@ -5,6 +5,7 @@ mod status;
 
 pub use records::{AdvisoryPackage, MAX_CORPUS_PACKAGES, MAX_PACKAGE_RANGES};
 pub use shared_types::MAX_ADVISORY_REJECTED_PACKAGES as MAX_CORPUS_REJECTED_PACKAGES;
+use text_sources::copy;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -29,9 +30,6 @@ use records::{AdvisoryProvenanceRecord, StoredAdvisoryPackage};
 pub const ADVISORY_DATABASE_FILE_NAME: &str = "advisories.redb";
 pub const MILLIS_PER_HOUR: i64 = 3_600_000;
 const OPERATION: &str = "advisory_corpus";
-const INVALID_STATE: &str = "invalid advisory corpus state";
-const INVALID_PATH: &str = "corpus path must be bounded UTF-8";
-const FUTURE_TIMESTAMP: &str = "corpus timestamp is in the future";
 const MARKER_OVERHEAD_BYTES: u64 = 16;
 
 pub struct AdvisoryStore {
@@ -61,7 +59,7 @@ impl AdvisoryStore {
     pub fn open_with_budget(app_data_dir: &Path, budget_bytes: u64) -> Result<Self> {
         validate_budget(budget_bytes)?;
         let path = app_data_dir.join(ADVISORY_DATABASE_FILE_NAME);
-        let rendered = path.to_str().ok_or_else(|| invalid(INVALID_PATH))?;
+        let rendered = path.to_str().ok_or_else(|| invalid(copy::INVALID_PATH))?;
         records::text(rendered, shared_types::MAX_DEPENDENCY_PATH_BYTES)?;
         let engine = open_engine(&path)?;
         check_budget(queries::occupied_bytes(&engine.snapshot()?)?, budget_bytes)?;
@@ -85,7 +83,7 @@ impl AdvisoryStore {
     {
         records::revision(revision)?;
         if fetched_at_millis < 0 {
-            return Err(invalid(INVALID_STATE));
+            return Err(invalid(copy::INVALID_STATE_STORE));
         }
         records::validate_markers(ecosystem, markers)?;
         let budget = self.budget_bytes;
@@ -94,7 +92,7 @@ impl AdvisoryStore {
         let (mut grouped, grouped_bytes) =
             group_packages(ecosystem, packages, retained_bytes, budget)?;
         if grouped.is_empty() {
-            return Err(invalid(records::EMPTY_CORPUS));
+            return Err(invalid(copy::EMPTY_CORPUS));
         }
         let aliases = queries::aliases_by_identifier(&grouped);
         self.engine.commit_optimistic(|snapshot| {
@@ -129,7 +127,7 @@ impl AdvisoryStore {
             .iter()
             .any(|package| !changes.identifiers.contains(&package.finding.identifier.primary))
         {
-            return Err(invalid(INVALID_STATE));
+            return Err(invalid(copy::INVALID_STATE_STORE));
         }
         let budget = self.budget_bytes;
         let (mut grouped, added_bytes) =
@@ -143,7 +141,7 @@ impl AdvisoryStore {
                     record.value.revision == changes.base_revision
                         && record.value.fetched_at <= changes.fetched_at_millis
                 })
-                .ok_or_else(|| invalid(INVALID_STATE))?;
+                .ok_or_else(|| invalid(copy::INVALID_STATE_STORE))?;
             let mut writes = WriteSet::new();
             let mut removed = BTreeSet::new();
             let mut removed_bytes = 0u64;
@@ -173,7 +171,7 @@ impl AdvisoryStore {
             }
             if kept_markers + changes.rejected.len() > shared_types::MAX_ADVISORY_REJECTED_PACKAGES
             {
-                return Err(invalid(records::COUNT_EXCEEDED));
+                return Err(invalid(copy::COUNT_EXCEEDED));
             }
             put_packages(&mut writes, ecosystem, &mut grouped, &aliases)?;
             let marker_bytes = put_markers(&mut writes, ecosystem, &changes.rejected)?;
@@ -181,11 +179,11 @@ impl AdvisoryStore {
                 .ok()
                 .and_then(|removed| current.value.advisory_count.checked_sub(removed))
                 .and_then(|kept| kept.checked_add(aliases.len() as u64))
-                .ok_or_else(|| invalid(INVALID_STATE))?;
+                .ok_or_else(|| invalid(copy::INVALID_STATE_STORE))?;
             let rejected_records =
                 (rejected_identifiers.len() as u64).saturating_add(changes.rejected_records);
             if advisory_count == 0 || advisory_rejections_exceed(advisory_count, rejected_records) {
-                return Err(invalid(records::REJECTIONS_EXCEEDED));
+                return Err(invalid(copy::REJECTIONS_EXCEEDED));
             }
             let occupied_bytes = current
                 .value
@@ -243,7 +241,7 @@ impl AdvisoryReader {
         name: &str,
     ) -> Result<Vec<String>> {
         if self.admitted(ecosystem, name)?.freshness != AdvisoryFreshness::Fresh {
-            return Err(invalid(INVALID_STATE));
+            return Err(invalid(copy::INVALID_STATE_STORE));
         }
         queries::rejected_identifiers(&self.snapshot, ecosystem, name)
     }
@@ -257,10 +255,14 @@ impl AdvisoryReader {
         match provenance.freshness {
             AdvisoryFreshness::Fresh => queries::lookup(&self.snapshot, ecosystem, name),
             AdvisoryFreshness::Stale => {
-                let fetched = provenance.fetched_at_millis.ok_or_else(|| invalid(INVALID_STATE))?;
-                let age =
-                    self.now_millis.checked_sub(fetched).ok_or_else(|| invalid(INVALID_STATE))?
-                        / MILLIS_PER_HOUR;
+                let fetched = provenance
+                    .fetched_at_millis
+                    .ok_or_else(|| invalid(copy::INVALID_STATE_STORE))?;
+                let age = self
+                    .now_millis
+                    .checked_sub(fetched)
+                    .ok_or_else(|| invalid(copy::INVALID_STATE_STORE))?
+                    / MILLIS_PER_HOUR;
                 Err(Error::DependencyInsights {
                     reason: DependencyInsightsRejection::CorpusStaleBeyondHorizon {
                         age_hours: u64::try_from(age).map_err(database_error)?,
@@ -271,7 +273,7 @@ impl AdvisoryReader {
             AdvisoryFreshness::Absent => {
                 Err(Error::DependencyInsights { reason: DependencyInsightsRejection::CorpusAbsent })
             }
-            AdvisoryFreshness::Invalid => Err(invalid(INVALID_STATE)),
+            AdvisoryFreshness::Invalid => Err(invalid(copy::INVALID_STATE_STORE)),
         }
     }
 }
@@ -292,7 +294,7 @@ where
     let mut grouped_bytes = 0u64;
     for (position, package) in packages.into_iter().enumerate() {
         if position >= MAX_CORPUS_PACKAGES {
-            return Err(invalid(records::COUNT_EXCEEDED));
+            return Err(invalid(copy::COUNT_EXCEEDED));
         }
         let package = package?;
         records::validate(&package)?;
@@ -306,7 +308,7 @@ where
             grouped_bytes = grouped_bytes
                 .checked_sub(before)
                 .and_then(|bytes| bytes.checked_add(after))
-                .ok_or_else(|| invalid(records::COUNT_EXCEEDED))?;
+                .ok_or_else(|| invalid(copy::COUNT_EXCEEDED))?;
         } else {
             match first_name_by_identifier.get(&identifier) {
                 Some(first) => {
@@ -315,7 +317,7 @@ where
                             records::same_metadata(&known.finding, &package.finding)
                         });
                     if !consistent {
-                        return Err(invalid(records::METADATA_MISMATCH));
+                        return Err(invalid(copy::METADATA_MISMATCH));
                     }
                 }
                 None => {
@@ -324,7 +326,7 @@ where
             }
             grouped_bytes = grouped_bytes
                 .checked_add(records::grouped_package_bytes(&package)?)
-                .ok_or_else(|| invalid(records::COUNT_EXCEEDED))?;
+                .ok_or_else(|| invalid(copy::COUNT_EXCEEDED))?;
             grouped.insert(key, package);
         }
         check_budget(grouped_bytes.saturating_add(retained_bytes), budget)?;
@@ -380,7 +382,7 @@ fn put_markers(
 }
 
 fn key_texts(key: &RecordKey) -> Result<[String; 3]> {
-    <[String; 3]>::try_from(key.texts()?).map_err(|_| invalid(INVALID_STATE))
+    <[String; 3]>::try_from(key.texts()?).map_err(|_| invalid(copy::INVALID_STATE_STORE))
 }
 
 fn validate_budget(bytes: u64) -> Result<()> {
@@ -428,12 +430,13 @@ fn read_provenance(
         Some(row) => {
             records::revision(&row.revision)?;
             if row.fetched_at < 0 {
-                return Err(invalid(INVALID_STATE));
+                return Err(invalid(copy::INVALID_STATE_STORE));
             }
-            let age =
-                now_millis.checked_sub(row.fetched_at).ok_or_else(|| invalid(INVALID_STATE))?;
+            let age = now_millis
+                .checked_sub(row.fetched_at)
+                .ok_or_else(|| invalid(copy::INVALID_STATE_STORE))?;
             if age < 0 {
-                return Err(invalid(FUTURE_TIMESTAMP));
+                return Err(invalid(copy::FUTURE_TIMESTAMP));
             }
             let freshness = if age > i64::from(ADVISORY_FRESHNESS_HORIZON_HOURS) * MILLIS_PER_HOUR {
                 AdvisoryFreshness::Stale

@@ -1,4 +1,5 @@
 use shared_errors::{Error, Result};
+use text_sources::copy;
 
 use crate::engine::{RecordKey, Snapshot, WORKTREES, WORKTREES_BY_REPOSITORY, WriteSet};
 use crate::sql::limits::WORKTREE_LIST_LIMIT;
@@ -9,7 +10,6 @@ use crate::sql::subjects::{REPOSITORY_TABLE, WORKTREE_TABLE};
 use crate::sql::types::RecordId;
 
 const LIST_OPERATION: &str = "worktree_list";
-const REPOSITORY_NOT_RECORDED: &str = "worktree repository is not recorded";
 
 fn worktree_key(id: &RecordId) -> RecordKey {
     RecordKey::new().text(id.as_str())
@@ -27,7 +27,7 @@ pub(crate) fn stage_upsert(
     if repository::find(snapshot, &record.repository_id)?.is_none() {
         return Err(Error::RecordNotFound {
             table: REPOSITORY_TABLE,
-            detail: REPOSITORY_NOT_RECORDED.to_owned(),
+            detail: copy::REPOSITORY_NOT_RECORDED.to_owned(),
         });
     }
     if let Some(prior) = find(snapshot, &record.id)?

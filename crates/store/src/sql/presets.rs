@@ -1,6 +1,7 @@
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 use shared_types::{PrQuery, PrQueryState};
+use text_sources::copy;
 
 use crate::engine::{Snapshot, WriteSet};
 use crate::sql::filter::SavedPrViewRecord;
@@ -29,8 +30,6 @@ const PRESET_SORT_ORDER_REVIEW: i32 = 1;
 const PRESET_SORT_ORDER_FAILING_CI: i32 = 2;
 const PRESET_SORT_ORDER_STACKED: i32 = 3;
 const DEFAULT_PRESET_TIMESTAMP: i64 = 0;
-const PRESET_LIMIT_UNREPRESENTABLE: &str = "saved view list limit is unrepresentable as usize";
-pub const PRESET_LOGIN_ABSENT: &str = "provider account has no stored login to seed presets from";
 pub const CURRENT_ACCOUNT_IDENTITY: &str = "@me";
 const HASH_PAYLOAD_PREFIX: &[u8] = b"saved_pr_view:preset:";
 const PRESET_HASH_BYTES_TAKEN: usize = 8;
@@ -62,7 +61,7 @@ pub enum PresetSeedOutcome {
 
 pub fn default_presets(account: &ProviderAccountRecord) -> Result<Vec<SavedPrViewRecord>> {
     if account.login.is_none() {
-        return Err(Error::Validation { reason: PRESET_LOGIN_ABSENT.to_string() });
+        return Err(Error::Validation { reason: copy::PRESET_LOGIN_ABSENT.to_string() });
     }
     let assigned_id = preset_id(&account.id, PRESET_ASSIGNED_TO_ME_SLOT)?;
     let review_id = preset_id(&account.id, PRESET_REVIEW_REQUESTED_SLOT)?;
@@ -164,8 +163,9 @@ fn stage_seed_within_limit(
     }
 
     let owned = saved_pr_view::count_owned(snapshot, &account.id)?;
-    let limit = usize::try_from(SAVED_PR_VIEW_LIST_LIMIT)
-        .map_err(|_| Error::Validation { reason: PRESET_LIMIT_UNREPRESENTABLE.to_string() })?;
+    let limit = usize::try_from(SAVED_PR_VIEW_LIST_LIMIT).map_err(|_| Error::Validation {
+        reason: copy::PRESET_LIMIT_UNREPRESENTABLE.to_string(),
+    })?;
     if pending.len() > limit.saturating_sub(owned) {
         return Ok((DefaultPresetSeed { seeded, skipped }, true));
     }

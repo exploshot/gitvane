@@ -1,9 +1,8 @@
 use shared_errors::{Error, Result};
+use text_sources::copy;
 
 use crate::SqlStore;
 use crate::engine::{RecordKey, RecordVersion, STACK_LANDINGS};
-
-const KEY_WITHOUT_STACK: &str = "stack landing key names no stack";
 
 fn landing_key(repository_identity: &str, stack_id: &str) -> RecordKey {
     RecordKey::new().text(repository_identity).text(stack_id)
@@ -48,7 +47,7 @@ pub fn remembered_stack_landings(
         .into_iter()
         .map(|(key, record)| {
             let Some(stack_id) = key.texts()?.pop() else {
-                return Err(Error::Validation { reason: KEY_WITHOUT_STACK.to_owned() });
+                return Err(Error::Validation { reason: copy::KEY_WITHOUT_STACK.to_owned() });
             };
             Ok((stack_id, record.map(|record| record.value)))
         })

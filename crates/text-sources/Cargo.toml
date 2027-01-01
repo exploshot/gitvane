@@ -1,0 +1,16 @@
+[package]
+name = "text-sources"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "text_sources"
+path = "src/lib.rs"
+test = false
+
+[build-dependencies]
+shared-errors = { workspace = true }
+
+[dependencies]
+shared-errors = { workspace = true }

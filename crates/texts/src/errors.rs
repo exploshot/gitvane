@@ -1,4 +1,5 @@
 use shared_errors::ErrorClass;
+pub use text_sources::slug;
 
 use crate::{Language, Text, copy, language};
 
@@ -26,17 +27,6 @@ pub(crate) fn german_note(sentence: &str) -> Option<&'static str> {
     let slug = slug(sentence);
     let found = NOTES.binary_search_by_key(&slug.as_str(), |(key, _)| *key).ok()?;
     Some(NOTES[found].1)
-}
-
-pub fn slug(sentence: &str) -> String {
-    let words = sentence.to_ascii_lowercase();
-    words
-        .split(|character: char| !character.is_ascii_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .collect::<Vec<_>>()
-        .join("-")
-        .trim_start_matches(|character: char| !character.is_ascii_lowercase())
-        .to_owned()
 }
 
 fn class_note(class: ErrorClass) -> Text {

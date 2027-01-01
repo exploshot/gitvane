@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use text_sources::copy;
 
 use shared_errors::{Error, Result};
 
@@ -19,13 +20,9 @@ const KEY_OWNED_ELSEWHERE: &str =
     "pull request natural key is already recorded against another record";
 const UNKNOWN_PULL_REQUEST: &str = "pull request does not exist";
 const DANGLING_INDEX: &str = "pull request index entry has no record";
-const MISSING_CACHE_REVISION: &str = "pull request cache revision is not recorded";
 pub(crate) const REGISTERED_CACHE_REVISION: i64 = 0;
-const REVISION_OVERFLOW: &str = "pull request cache revision overflowed";
 const AMBIGUOUS_PULL_REQUEST_NUMBER: &str =
     "provider repository has multiple pull requests with the requested number";
-const REVIEW_IDENTITY_NUMBER_MISMATCH: &str =
-    "provider pull request identity has a different number";
 
 fn merged_fact<T>(fetched: bool, incoming: Option<T>, stored: Option<T>) -> Option<T> {
     if fetched || incoming.is_some() { incoming } else { stored }
@@ -97,9 +94,9 @@ impl StagedPullRequests {
             }
             None => cache_revision(snapshot, provider_repository_id)?,
         };
-        let next = current
-            .checked_add(1)
-            .ok_or_else(|| Error::Validation { reason: REVISION_OVERFLOW.to_owned() })?;
+        let next = current.checked_add(1).ok_or_else(|| Error::Validation {
+            reason: copy::REVISION_OVERFLOW_STORE.to_owned(),
+        })?;
         writes.put(
             &PULL_REQUEST_CACHE_REVISIONS,
             &repository_prefix(provider_repository_id),
@@ -147,7 +144,7 @@ pub(crate) fn cache_revision(
         .get(&PULL_REQUEST_CACHE_REVISIONS, &repository_prefix(provider_repository_id))?
         .ok_or_else(|| Error::RecordNotFound {
             table: PULL_REQUEST_CACHE_REVISION_TABLE,
-            detail: MISSING_CACHE_REVISION.to_owned(),
+            detail: copy::MISSING_CACHE_REVISION.to_owned(),
         })?
         .value)
 }
@@ -316,7 +313,7 @@ pub(crate) fn stage_insert_for_review_identity(
             let existing = indexed(snapshot, &owner)?;
             if existing.number != record.number {
                 return Err(Error::Validation {
-                    reason: REVIEW_IDENTITY_NUMBER_MISMATCH.to_owned(),
+                    reason: copy::REVIEW_IDENTITY_NUMBER_MISMATCH.to_owned(),
                 });
             }
             Ok(owner)

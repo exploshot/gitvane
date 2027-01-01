@@ -1,5 +1,6 @@
 use shared_errors::{Error, Result};
 use shared_types::{ViewerTeam, ViewerTeams};
+use text_sources::copy;
 
 use crate::durable_engine::DurableEngine;
 use crate::engine::{
@@ -10,10 +11,7 @@ use crate::sql::subjects::PROVIDER_ACCOUNT_TABLE;
 use crate::sql::types::RecordId;
 
 const FULL_PATH_SEPARATOR: char = '/';
-const INVALID_TEAM_KEY: &str = "stored viewer team key is malformed";
-const ACCOUNT_NOT_RECORDED: &str = "provider account for viewer teams is not recorded";
 
-const RESERVED_TEAM_REFRESH_TIMESTAMP: &str = "viewer team refresh timestamp is reserved";
 pub const UNAVAILABLE_TEAM_REFRESH_TIMESTAMP: i64 = i64::MAX;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,7 +42,7 @@ fn stage_replace(
     if provider_account::find(snapshot, provider_account_id)?.is_none() {
         return Err(Error::RecordNotFound {
             table: PROVIDER_ACCOUNT_TABLE,
-            detail: ACCOUNT_NOT_RECORDED.to_owned(),
+            detail: copy::ACCOUNT_NOT_RECORDED.to_owned(),
         });
     }
     writes.delete_prefix(&PROVIDER_ACCOUNT_TEAMS, &account_key(provider_account_id))?;
@@ -93,7 +91,9 @@ pub(crate) fn replace_provider_account_teams(
     refreshed_at: i64,
 ) -> Result<()> {
     if refreshed_at == UNAVAILABLE_TEAM_REFRESH_TIMESTAMP {
-        return Err(Error::Validation { reason: RESERVED_TEAM_REFRESH_TIMESTAMP.to_string() });
+        return Err(Error::Validation {
+            reason: copy::RESERVED_TEAM_REFRESH_TIMESTAMP.to_string(),
+        });
     }
     engine.update(|snapshot, writes| {
         stage_replace(snapshot, writes, provider_account_id, teams, refreshed_at)
@@ -114,7 +114,9 @@ pub(crate) fn replace_provider_account_teams_if_newer(
             return Ok((writes, false));
         }
         if refreshed_at == UNAVAILABLE_TEAM_REFRESH_TIMESTAMP {
-            return Err(Error::Validation { reason: RESERVED_TEAM_REFRESH_TIMESTAMP.to_string() });
+            return Err(Error::Validation {
+                reason: copy::RESERVED_TEAM_REFRESH_TIMESTAMP.to_string(),
+            });
         }
         stage_replace(snapshot, &mut writes, provider_account_id, teams, refreshed_at)?;
         Ok((writes, true))
@@ -155,7 +157,7 @@ fn find_provider_account_teams(
         .map(|(key, _)| {
             let texts = key.texts()?;
             let [_, organization_login, team_slug] = <[String; 3]>::try_from(texts)
-                .map_err(|_| Error::Validation { reason: INVALID_TEAM_KEY.to_owned() })?;
+                .map_err(|_| Error::Validation { reason: copy::INVALID_TEAM_KEY.to_owned() })?;
             ViewerTeam::new(&organization_login, &team_slug)
         })
         .collect::<Result<Vec<_>>>()?;

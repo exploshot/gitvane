@@ -11344,6 +11344,7 @@ dependencies = [
  "tar",
  "tempfile",
  "test-support",
+ "text-sources",
  "tokio",
  "toml 0.8.23",
  "toml_edit 0.22.27",
@@ -11814,6 +11815,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "text-sources"
+version = "0.1.0"
+dependencies = [
+ "shared-errors",
+]
+
+[[package] "text-sources",
+]
 name = "texts"
 version = "0.1.0"
 dependencies = [

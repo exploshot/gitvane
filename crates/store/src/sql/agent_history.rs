@@ -805,7 +805,6 @@ impl SqlStore {
             None => EGRESS_UNKNOWN_PORT,
         };
         let reason = serde_json::to_string(&reason).map_err(|_| invalid())?;
-        let state = next.run.state;
         let durable = self.durable_handle();
         self.write(
             payload_bytes_of(&(
@@ -879,8 +878,7 @@ impl SqlStore {
                 })
             },
         )
-        .await?;
-        self.publish_run_state(run_id, state)
+        .await
     }
 
     pub async fn record_agent_egress_allowed(
@@ -1039,7 +1037,6 @@ impl SqlStore {
                 return Err(error);
             }
         };
-        let state = transition.as_ref().map(|(_, next, _)| next.run.state);
         let durable = self.durable_handle();
         let result = self
             .write(
@@ -1100,12 +1097,7 @@ impl SqlStore {
             )
             .await;
         match result {
-            Ok(artifacts) => {
-                if let Some(state) = state {
-                    self.publish_run_state(run_id, state)?;
-                }
-                Ok(artifacts)
-            }
+            Ok(artifacts) => Ok(artifacts),
             Err(error) => {
                 for destination in destinations {
                     fs::remove_file(destination).map_err(|_| unavailable())?;

@@ -44,8 +44,8 @@ fn vectors_round_trip_only_under_their_own_model() {
     let (first, other) = (model("first"), model("other"));
     store.put_embeddings(namespace, &first, &[embedding(&first)], 2).unwrap();
 
-    assert_eq!(store.embeddings(namespace, &first, "blob").unwrap(), vec![embedding(&first)]);
-    assert!(store.embeddings(namespace, &other, "blob").unwrap().is_empty());
+    assert_eq!(store.model_embeddings(namespace, &first).unwrap(), vec![embedding(&first)]);
+    assert!(store.model_embeddings(namespace, &other).unwrap().is_empty());
     assert!(matches!(
         embedding(&first).similarity(&other, &[1.0, 0.0, 0.0]),
         Err(Error::CodeEmbeddingMismatch)
@@ -63,7 +63,7 @@ fn a_third_model_evicts_the_least_recently_used_one() {
 
     let resident: Vec<bool> = models
         .iter()
-        .map(|held| !store.embeddings(namespace, held, "blob").unwrap().is_empty())
+        .map(|held| !store.model_embeddings(namespace, held).unwrap().is_empty())
         .collect();
     assert_eq!(resident, vec![false, true, true]);
 }

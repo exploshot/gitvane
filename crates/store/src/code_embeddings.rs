@@ -129,21 +129,6 @@ impl CodeIndexStore {
             self.engine.snapshot()?.scan_prefix(&CODE_EMBEDDINGS, &model_key(namespace, model))?;
         Ok(stored.into_iter().flat_map(|(_, record)| decoded(model, record.value)).collect())
     }
-
-    pub fn embeddings(
-        &self,
-        namespace: CodeIndexNamespace,
-        model: &EmbeddingModel,
-        blob_oid: &str,
-    ) -> Result<Vec<CodeEmbedding>> {
-        let key = shard_key(namespace, model, shard_of(blob_oid));
-        let Some(stored) = self.engine.snapshot()?.get(&CODE_EMBEDDINGS, &key)? else {
-            return Ok(Vec::new());
-        };
-        let mut found = decoded(model, stored.value);
-        found.retain(|embedding| embedding.blob_oid == blob_oid);
-        Ok(found)
-    }
 }
 
 fn decoded(model: &EmbeddingModel, shard: StoredEmbeddingShard) -> Vec<CodeEmbedding> {

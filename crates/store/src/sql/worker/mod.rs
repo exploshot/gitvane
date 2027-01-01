@@ -5,13 +5,13 @@ use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use shared_errors::{
     AgentBusRejection, AgentRunError, Error, FlowRejection, RelaySpaceError, Result,
 };
-use shared_types::agent_runtime::{AgentRunId, RunState};
+use shared_types::agent_runtime::AgentRunId;
 use shared_types::{
     ConditionalValidatorRecord, LocalCheckDefinition, LocalCheckRun, LocalCheckVerdict,
     LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity, PrInboxFilter, PrInboxStateScope,
@@ -200,8 +200,6 @@ thread_local! {
 
 type CompanionRightsObserver = Box<dyn Fn() -> Result<()> + Send + Sync>;
 
-type RunStateObserver = Box<dyn Fn(AgentRunId, RunState) -> Result<()> + Send + Sync>;
-
 pub struct SqlStore {
     path: PathBuf,
     settings_migration: SettingsMigrationReport,
@@ -216,7 +214,6 @@ pub struct SqlStore {
     bus_receipt_changes: watch::Sender<u64>,
     pub(crate) profile_changes: ProfileChangeWatcher,
     multiplan_changes: Arc<tokio::sync::Notify>,
-    run_state_observers: Mutex<Vec<RunStateObserver>>,
     companion_rights_observers: Mutex<Vec<CompanionRightsObserver>>,
     issue_cache: OnceLock<Arc<StoreHandle>>,
 }
@@ -882,7 +879,6 @@ fn start_store(path: PathBuf, gui_owner_lock: Option<GuiOwnerLock>) -> Result<Sq
         bus_receipt_changes,
         profile_changes,
         multiplan_changes: Arc::default(),
-        run_state_observers: Mutex::new(Vec::new()),
         companion_rights_observers: Mutex::new(Vec::new()),
         issue_cache: OnceLock::new(),
         settings_migration: SettingsMigrationReport::default(),
@@ -1011,24 +1007,6 @@ impl SqlStore {
                 eprintln!("sql companion rights notification lock failed after commit: {error}");
             }
         }
-    }
-
-    pub fn observe_run_states(
-        &self,
-        observer: impl Fn(AgentRunId, RunState) -> Result<()> + Send + Sync + 'static,
-    ) -> Result<()> {
-        self.run_state_observers()?.push(Box::new(observer));
-        Ok(())
-    }
-
-    pub(crate) fn publish_run_state(&self, run_id: AgentRunId, state: RunState) -> Result<()> {
-        self.run_state_observers()?.iter().try_for_each(|observer| observer(run_id, state))
-    }
-
-    fn run_state_observers(&self) -> Result<MutexGuard<'_, Vec<RunStateObserver>>> {
-        self.run_state_observers
-            .lock()
-            .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })
     }
 
     pub(crate) fn notify_bus_receipt_changes(&self) -> Result<()> {

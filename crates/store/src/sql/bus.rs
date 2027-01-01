@@ -1912,6 +1912,28 @@ where
     })
 }
 
+fn new_delivery(
+    message_id: String,
+    message_seq: i64,
+    recipient: &StoredBusRecipient,
+) -> Result<StoredBusDeliveryRow> {
+    Ok(StoredBusDeliveryRow {
+        id: new_id()?,
+        message_id,
+        message_seq,
+        recipient_id: recipient.principal_id.clone(),
+        state: recipient.state.clone(),
+        attempts: 0,
+        claim_generation: 0,
+        lease_owner: None,
+        lease_fence: None,
+        claimed_at_ms: None,
+        leased_until_ms: None,
+        acked_at_ms: None,
+        refusal_reason: recipient.refusal_reason.clone(),
+    })
+}
+
 fn extend_review_delivery(
     tx: &mut Tx<'_>,
     existing: &StoredBusExisting,
@@ -1929,21 +1951,7 @@ fn extend_review_delivery(
         .ok_or_else(invalid_reference)?;
     let message = record.value;
     let seq = tx.next_seq()?;
-    tx.put_delivery(StoredBusDeliveryRow {
-        id: new_id()?,
-        message_id: message.id.clone(),
-        message_seq: seq,
-        recipient_id: recipient.principal_id.clone(),
-        state: recipient.state.clone(),
-        attempts: 0,
-        claim_generation: 0,
-        lease_owner: None,
-        lease_fence: None,
-        claimed_at_ms: None,
-        leased_until_ms: None,
-        acked_at_ms: None,
-        refusal_reason: recipient.refusal_reason.clone(),
-    })?;
+    tx.put_delivery(new_delivery(message.id.clone(), seq, recipient)?)?;
     Ok(StoredBusSendOutcome {
         message_id: BusMessageId(message.id),
         seq,
@@ -2020,21 +2028,7 @@ fn insert_bus_outbox_in(tx: &mut Tx<'_>, send: StoredBusSend) -> Result<StoredBu
             .iter()
             .find(|row| row.principal_id == recipient_id)
             .ok_or_else(|| bus_storage_error("recipient disappeared during outbox insert"))?;
-        let row = StoredBusDeliveryRow {
-            id: new_id()?,
-            message_id: send.id.0.clone(),
-            message_seq: seq,
-            recipient_id: recipient.principal_id.clone(),
-            state: recipient.state.clone(),
-            attempts: 0,
-            claim_generation: 0,
-            lease_owner: None,
-            lease_fence: None,
-            claimed_at_ms: None,
-            leased_until_ms: None,
-            acked_at_ms: None,
-            refusal_reason: recipient.refusal_reason.clone(),
-        };
+        let row = new_delivery(send.id.0.clone(), seq, recipient)?;
         tx.put_delivery(row.clone())?;
         rows.push(row);
     }

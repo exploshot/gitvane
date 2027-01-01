@@ -77,7 +77,6 @@ pub const APP_SETTINGS_CURRENT_KEY: &str = "current";
 pub const WORKSPACE_SESSION_CURRENT_SLOT: &str = "current";
 
 const WORKTREE_VIEW_STATE_KEY_OPERATION: &str = "worktree_view_state_key";
-const REPOSITORY_CONFIGURATION_KEY_OPERATION: &str = "repository_configuration_identity";
 const DIRECTORY_IDENTITY_REQUIRES_DIRECTORY: &str =
     "store identity must refer to an existing directory";
 
@@ -111,16 +110,6 @@ pub fn worktree_view_state_key(worktree_path: &Path) -> Result<String, shared_er
         worktree_path,
         WORKTREE_VIEW_STATE_KEY_OPERATION,
         WORKTREE_VIEW_STATE_TABLE.name(),
-    )
-}
-
-pub fn repository_configuration_identity(
-    repository_path: &Path,
-) -> Result<String, shared_errors::Error> {
-    directory_identity(
-        repository_path,
-        REPOSITORY_CONFIGURATION_KEY_OPERATION,
-        crate::engine::REPOSITORY_CONFIGURATION.name(),
     )
 }
 

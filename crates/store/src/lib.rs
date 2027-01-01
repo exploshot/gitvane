@@ -374,8 +374,6 @@ pub use remote_consent::{
     record_remote_deployment_consent, remove_remote_deployment_consent,
 };
 
-pub use schema::repository_configuration_identity;
-
 pub use sql::AccountRegistryMutation;
 
 pub use agent_records::{

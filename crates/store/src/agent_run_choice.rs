@@ -32,6 +32,18 @@ pub fn get_repository_agent_choice(
     Ok(Some(record.value.choice))
 }
 
+fn stored_choice(
+    repository_identity: &RepositoryIdentity,
+    choice: RepositoryAgentChoice,
+    set_at_ms: i64,
+) -> StoredRepositoryAgentChoice {
+    StoredRepositoryAgentChoice {
+        choice,
+        directory_identity: repository_identity.as_str().to_owned(),
+        set_at_ms,
+    }
+}
+
 pub fn set_first_repository_agent_choice(
     store: &SqlStore,
     repository_directory: &str,
@@ -40,11 +52,7 @@ pub fn set_first_repository_agent_choice(
     set_at_ms: i64,
 ) -> Result<()> {
     let key = choice_key(repository_directory);
-    let stored = StoredRepositoryAgentChoice {
-        choice,
-        directory_identity: repository_identity.as_str().to_owned(),
-        set_at_ms,
-    };
+    let stored = stored_choice(repository_identity, choice, set_at_ms);
     store.durable().commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
         if snapshot.version(&AGENT_RUN_CHOICES, &key)? == RecordVersion::ABSENT {
@@ -62,11 +70,7 @@ pub fn set_repository_agent_choice(
     set_at_ms: i64,
 ) -> Result<()> {
     let key = choice_key(repository_directory);
-    let stored = StoredRepositoryAgentChoice {
-        choice,
-        directory_identity: repository_identity.as_str().to_owned(),
-        set_at_ms,
-    };
+    let stored = stored_choice(repository_identity, choice, set_at_ms);
     store.durable().put(&AGENT_RUN_CHOICES, &key, &stored)
 }
 

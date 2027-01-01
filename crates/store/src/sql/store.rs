@@ -198,54 +198,8 @@ pub fn find_linked_repositories_by_accounts_and_full_path(
     Ok(linked)
 }
 
-pub(crate) fn persist_repository_provider_link(
-    engine: &DurableEngine,
-    repository: &RepositoryRecord,
-    provider_repository: &ProviderRepositoryRecord,
-    updated_at: i64,
-) -> Result<RepositoryProviderLinkOutcome> {
-    write_repository_provider_link(
-        engine,
-        repository,
-        provider_repository,
-        updated_at,
-        LinkWriteMode::Persist,
-    )
-}
-
-pub(crate) fn relink_repository_provider_link(
-    engine: &DurableEngine,
-    repository: &RepositoryRecord,
-    provider_repository: &ProviderRepositoryRecord,
-    updated_at: i64,
-) -> Result<RepositoryProviderLinkOutcome> {
-    write_repository_provider_link(
-        engine,
-        repository,
-        provider_repository,
-        updated_at,
-        LinkWriteMode::Relink,
-    )
-}
-
-pub(crate) fn relink_repository_provider_link_if_current(
-    engine: &DurableEngine,
-    repository: &RepositoryRecord,
-    provider_repository: &ProviderRepositoryRecord,
-    updated_at: i64,
-    expected_link: &RepositoryProviderLinkRecord,
-) -> Result<RepositoryProviderLinkOutcome> {
-    write_repository_provider_link(
-        engine,
-        repository,
-        provider_repository,
-        updated_at,
-        LinkWriteMode::RelinkIfCurrent(expected_link),
-    )
-}
-
 #[derive(Clone, Copy)]
-enum LinkWriteMode<'a> {
+pub(crate) enum LinkWriteMode<'a> {
     Persist,
     Relink,
     RelinkIfCurrent(&'a RepositoryProviderLinkRecord),
@@ -268,7 +222,7 @@ impl<'a> LinkWriteMode<'a> {
     }
 }
 
-fn write_repository_provider_link(
+pub(crate) fn write_repository_provider_link(
     engine: &DurableEngine,
     repository: &RepositoryRecord,
     provider_repository: &ProviderRepositoryRecord,

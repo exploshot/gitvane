@@ -255,11 +255,12 @@ impl SqlStore {
         self.write_durable(
             payload_bytes_of(&(&repository, &provider_repository))?,
             move |durable| {
-                store::persist_repository_provider_link(
+                store::write_repository_provider_link(
                     durable,
                     &repository,
                     &provider_repository,
                     updated_at,
+                    store::LinkWriteMode::Persist,
                 )
             },
         )
@@ -275,11 +276,12 @@ impl SqlStore {
         self.write_durable(
             payload_bytes_of(&(&repository, &provider_repository))?,
             move |durable| {
-                store::relink_repository_provider_link(
+                store::write_repository_provider_link(
                     durable,
                     &repository,
                     &provider_repository,
                     updated_at,
+                    store::LinkWriteMode::Relink,
                 )
             },
         )
@@ -296,12 +298,12 @@ impl SqlStore {
         self.write_durable(
             payload_bytes_of(&(&repository, &provider_repository, &expected_link))?,
             move |durable| {
-                store::relink_repository_provider_link_if_current(
+                store::write_repository_provider_link(
                     durable,
                     &repository,
                     &provider_repository,
                     updated_at,
-                    &expected_link,
+                    store::LinkWriteMode::RelinkIfCurrent(&expected_link),
                 )
             },
         )

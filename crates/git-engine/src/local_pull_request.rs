@@ -438,21 +438,13 @@ pub fn open_local_pull_request(
     id: &LocalPullRequestId,
 ) -> Result<OpenLocalPullRequestOutcome, Error> {
     let repository = open_repository(repo_path)?;
-    let name = ref_name(id);
-    let reference = match repository.find_reference(&name) {
-        Ok(reference) => reference,
-        Err(error) if error.code() == ErrorCode::NotFound => {
-            return Ok(OpenLocalPullRequestOutcome::Missing);
+    Ok(match local_pull_request_for_merge(&repository, id)? {
+        LocalPullRequestForMerge::Found(found) => OpenLocalPullRequestOutcome::Found(found),
+        LocalPullRequestForMerge::Missing => OpenLocalPullRequestOutcome::Missing,
+        LocalPullRequestForMerge::Corrupt(cause) => {
+            OpenLocalPullRequestOutcome::Refused(LocalPullRequestReadRefusal::Corrupt(cause))
         }
-        Err(error) => return Err(git_err("open_local_pull_request_ref", error)),
-    };
-    match read_reference(&repository, &reference, id) {
-        Ok(found) => Ok(OpenLocalPullRequestOutcome::Found(found)),
-        Err(ReadFailure::Corrupt(cause)) => {
-            Ok(OpenLocalPullRequestOutcome::Refused(LocalPullRequestReadRefusal::Corrupt(cause)))
-        }
-        Err(ReadFailure::Unexpected(error)) => Err(error),
-    }
+    })
 }
 
 pub fn open_local_pull_request_revision(

@@ -187,25 +187,7 @@ impl AppShell {
         if self.forge_clone.is_none() {
             return;
         }
-        let write = cx.background_spawn(async move {
-            update_app_settings(&store, |settings| {
-                settings.setup_offered = true;
-                Ok(())
-            })
-        });
-        spawn_tracked_with(
-            self.dashboard.read(cx).jobs().clone(),
-            self.messages.clone(),
-            Some(copy::JOB_SAVING_SETTING.as_str()),
-            JobTracking::routine(),
-            write,
-            cx,
-            |shell, outcome, cx| {
-                if let Err(error) = outcome {
-                    shell.report(copy::SETTINGS_WRITE_FAILED, error, cx);
-                }
-            },
-        );
+        self.save_app_setting(store, |settings| settings.setup_offered = true, cx);
     }
 
     fn remember_clone_folder(&mut self, folder: String, cx: &mut Context<Self>) {
@@ -213,9 +195,18 @@ impl AppShell {
         let Some(store) = self.store.clone() else {
             return;
         };
+        self.save_app_setting(store, |settings| settings.clone_folder = Some(folder), cx);
+    }
+
+    fn save_app_setting(
+        &mut self,
+        store: Arc<SqlStore>,
+        edit: impl FnOnce(&mut AppSettings) + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let write = cx.background_spawn(async move {
             update_app_settings(&store, |settings| {
-                settings.clone_folder = Some(folder);
+                edit(settings);
                 Ok(())
             })
         });

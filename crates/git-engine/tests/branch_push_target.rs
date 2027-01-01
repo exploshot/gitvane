@@ -35,4 +35,8 @@ fn a_target_follows_configuration_then_the_remembered_remote_then_origin() {
     assert_eq!(target(Some("origin")), to("fork", "topic"));
     config.set_str("branch.7-topic.merge", "refs/heads/moved").unwrap();
     assert!(asked().is_err());
+    config.set_str("branch.7-topic.merge", "refs/heads/7-topic").unwrap();
+    assert_eq!(target(None), to("fork", "7-topic"));
+    config.set_multivar("branch.7-topic.merge", "^$", "refs/heads/7-topic").unwrap();
+    assert!(asked().is_err());
 }

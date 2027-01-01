@@ -177,6 +177,11 @@ pub(crate) fn branch_upstream_config(
     Ok(remote.zip(merge))
 }
 
+pub(crate) fn has_multiple_upstreams(config: &Config, branch_name: &str) -> Result<bool, Error> {
+    let merge_key = format!("branch.{branch_name}{BRANCH_MERGE_CONFIG_SUFFIX}");
+    Ok(config_values(config, &merge_key)?.len() > 1)
+}
+
 fn tracking_from_refspec(refspec: &str, merge_ref: &str) -> Option<String> {
     let spec = match refspec.strip_prefix('+') {
         Some(spec) => spec,
@@ -355,8 +360,7 @@ fn pull_branch_with_conflict_policy(
             let Some((remote, merge_ref)) = branch_upstream_config(&config, branch_name)? else {
                 return Ok(refused(outcome, PullRefusalReason::MissingUpstream));
             };
-            let merge_key = format!("branch.{branch_name}{BRANCH_MERGE_CONFIG_SUFFIX}");
-            if config_values(&config, &merge_key)?.len() > 1 {
+            if has_multiple_upstreams(&config, branch_name)? {
                 return Err(validation(MULTIPLE_UPSTREAMS));
             }
             if remote == "." || !git2::Reference::is_valid_name(&merge_ref) {

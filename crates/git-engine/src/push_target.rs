@@ -6,7 +6,7 @@ use crate::{
     GitEnvironmentPolicy,
     credentials::RemoteIntent,
     git_environment::optional_config,
-    pull::branch_upstream_config,
+    pull::{branch_upstream_config, has_multiple_upstreams},
     pull_request_branch::NO_PUSH_REMOTE,
     ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
     remotes::{effective_remote_url, effective_remotes},
@@ -212,6 +212,13 @@ fn push_target(
         let key = format!("{BRANCH_CONFIG_PREFIX}{branch}{suffix}");
         optional_config(config.get_string(&key), PUSH)
     };
+    if !publish
+        && tracked.is_some_and(|(remote, ..)| remote == remote_name)
+        && matches!(push_default.as_deref(), None | Some(SIMPLE | UPSTREAM | TRACKING))
+        && has_multiple_upstreams(config, branch)?
+    {
+        return Err(validation(format!("branch {branch} has multiple upstream branches")));
+    }
     let recorded = match tracked {
         Some((remote, upstream_branch, merge_ref))
             if !publish
